@@ -19,6 +19,11 @@ a{color:#0a0a0a}a:hover{color:#555}
 .fig img,.tile img{position:absolute;user-select:none}
 .fig{max-width:96%}
 .fig img{inset:0;width:100%;height:100%;object-fit:contain;object-position:bottom}
+@keyframes tk-line{0.000%{transform:translateY(0px)}7.051%{transform:translateY(0px)}8.333%{transform:translateY(-20px)}15.385%{transform:translateY(-20px)}16.667%{transform:translateY(-40px)}23.718%{transform:translateY(-40px)}25.000%{transform:translateY(-60px)}32.051%{transform:translateY(-60px)}33.333%{transform:translateY(-80px)}40.385%{transform:translateY(-80px)}41.667%{transform:translateY(-100px)}48.718%{transform:translateY(-100px)}50.000%{transform:translateY(-120px)}57.051%{transform:translateY(-120px)}58.333%{transform:translateY(-140px)}65.385%{transform:translateY(-140px)}66.667%{transform:translateY(-160px)}73.718%{transform:translateY(-160px)}75.000%{transform:translateY(-180px)}82.051%{transform:translateY(-180px)}83.333%{transform:translateY(-200px)}90.385%{transform:translateY(-200px)}91.667%{transform:translateY(-220px)}98.718%{transform:translateY(-220px)}100%{transform:translateY(-240px)}}
+@keyframes tk-name{0.000%{transform:translateY(0px)}32.051%{transform:translateY(0px)}33.333%{transform:translateY(-16px)}65.385%{transform:translateY(-16px)}66.667%{transform:translateY(-32px)}98.718%{transform:translateY(-32px)}100%{transform:translateY(-48px)}}
+@keyframes tk-face{0%{transform:translateX(0);animation-timing-function:step-end}7.692%{transform:translateX(-34px);animation-timing-function:step-end}16.026%{transform:translateX(-68px);animation-timing-function:step-end}24.359%{transform:translateX(-102px);animation-timing-function:step-end}32.692%{transform:translateX(-136px);animation-timing-function:step-end}41.026%{transform:translateX(-170px);animation-timing-function:step-end}49.359%{transform:translateX(-204px);animation-timing-function:step-end}57.692%{transform:translateX(-238px);animation-timing-function:step-end}66.026%{transform:translateX(-272px);animation-timing-function:step-end}74.359%{transform:translateX(-306px);animation-timing-function:step-end}82.692%{transform:translateX(-340px);animation-timing-function:step-end}91.026%{transform:translateX(-374px);animation-timing-function:step-end}99.359%{transform:translateX(-408px)}100%{transform:translateX(-408px)}}
+@keyframes tk-move{0.000%{left:50.0%}30.449%{left:50.0%;animation-timing-function:cubic-bezier(.6,0,.2,1)}33.333%{left:83.3333%}63.782%{left:83.3333%;animation-timing-function:cubic-bezier(.6,0,.2,1)}66.667%{left:16.6667%}97.115%{left:16.6667%;animation-timing-function:cubic-bezier(.6,0,.2,1)}100%{left:50.0%}}
+.tk{animation:tk-move 31.2s infinite}.tk-line{animation:tk-line 31.2s infinite cubic-bezier(.6,0,.2,1)}.tk-name{animation:tk-name 31.2s infinite cubic-bezier(.6,0,.2,1)}.tk-face{animation:tk-face 31.2s infinite}@media (max-width: 720px){.tk{animation:none;left:50%}}@media (prefers-reduced-motion: reduce){.tk,.tk-line,.tk-name,.tk-face{animation:none}}
 </style>
 </head>
 <body>
@@ -62,14 +67,11 @@ a{color:#0a0a0a}a:hover{color:#555}
 <img src="img/erlang-face.png" alt="">
 </div>
 </div>
-<div style="position: absolute; top: 0; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 12px; padding: 10px 22px 12px 12px; background: #0a0a0a; color: #fff; border-radius: 0 0 22px 22px; white-space: nowrap">
-<div class="tile" style="position: relative; width: 34px; height: 34px; border-radius: 9px; overflow: hidden; background: #f4efe4; box-shadow: 0 0 14px rgba(255,150,170,0.55)">
-<img src="img/kerckhoffs.png" alt="" style="width: 121.3%; left: -9.9%; top: 8.1%">
-<img src="img/kerckhoffs-face.png" alt="" style="width: 121.3%; left: -9.9%; top: 8.1%">
-</div>
-<div style="display: flex; flex-direction: column; gap: 1px">
-<span style="font-size: 12px; color: #9a9a9a">Kerckhoffs</span>
-<span style="font-size: 15px">Reading migrations</span>
+<div class="tk" aria-hidden="true" style="position: absolute; top: 0; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 12px; padding: 10px 20px 10px 10px; background: #0a0a0a; color: #f7f7f5; white-space: nowrap">
+<div style="position: relative; width: 34px; height: 34px; overflow: hidden; border-radius: 50%; flex: none; box-shadow: 0 0 0 1.5px #3a3a3a"><img class="tk-face" src="img/status-faces.png" alt="" style="position: absolute; top: 0; left: 0; height: 34px; width: 442px; max-width: none"></div>
+<div style="display: flex; flex-direction: column; gap: 1px; width: 156px">
+<div style="height: 16px; overflow: hidden; font-size: 12px; color: #9a9a9a"><div class="tk-name"><span style="display: block; height: 16px; line-height: 16px">Kerckhoffs</span><span style="display: block; height: 16px; line-height: 16px">Erlang</span><span style="display: block; height: 16px; line-height: 16px">Itten</span><span style="display: block; height: 16px; line-height: 16px">Kerckhoffs</span></div></div>
+<div style="height: 20px; overflow: hidden; font-family: 'Inter Tight', Inter, sans-serif; font-size: 15px; letter-spacing: -0.01em"><div class="tk-line"><span style="display: block; height: 20px; line-height: 20px">Reading migrations</span><span style="display: block; height: 20px; line-height: 20px">Reading access rules</span><span style="display: block; height: 20px; line-height: 20px">Scanning the bundle</span><span style="display: block; height: 20px; line-height: 20px">Clean</span><span style="display: block; height: 20px; line-height: 20px">Reading the service</span><span style="display: block; height: 20px; line-height: 20px">Checking timeouts</span><span style="display: block; height: 20px; line-height: 20px">Counting queries</span><span style="display: block; height: 20px; line-height: 20px">1 finding</span><span style="display: block; height: 20px; line-height: 20px">Rendering in WebKit</span><span style="display: block; height: 20px; line-height: 20px">Measuring spacing</span><span style="display: block; height: 20px; line-height: 20px">Checking contrast</span><span style="display: block; height: 20px; line-height: 20px">2 findings</span><span style="display: block; height: 20px; line-height: 20px">Reading migrations</span></div></div>
 </div>
 </div>
 </div>
