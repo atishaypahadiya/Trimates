@@ -32,7 +32,11 @@ export function TextInput({
       if (key.escape) return onCancel?.();
       if (key.backspace || key.delete) return change(latest.current.slice(0, -1));
       if (key.ctrl || key.meta || key.tab || key.upArrow || key.downArrow || key.leftArrow || key.rightArrow) return;
-      change(latest.current + input.replace(/[\r\n]/g, ''));
+      // Over a slow link, typed text and its Enter can arrive in one read.
+      const enter = input.search(/[\r\n]/);
+      if (enter === -1) return change(latest.current + input);
+      change(latest.current + input.slice(0, enter));
+      onSubmit(latest.current);
     },
     { isActive: active },
   );

@@ -59,6 +59,13 @@ describe('the blank chat', () => {
     expect(lines(r.lastFrame())[12]).toMatch(/^│ > fas +│$/);
   });
 
+  it('exits on /exit typed together with its Enter, as a slow link delivers it', async () => {
+    const r = renderAt(<App version="0.0.1" folder={FOLDER} services={services()} />, 80);
+    await tick();
+    r.stdin.write('/exit\r');
+    await expect(r.instance.waitUntilExit()).resolves.toBeUndefined();
+  });
+
   it('exits on /exit', async () => {
     const r = renderAt(<App version="0.0.1" folder={FOLDER} services={services()} />, 80);
     await tick();
