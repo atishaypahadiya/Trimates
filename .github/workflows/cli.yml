@@ -1,0 +1,32 @@
+# The CLI's checks run only when the CLI or its dependencies change, so site edits never wait on them.
+# macOS on Apple Silicon only: the package's os and cpu fields refuse anything else.
+name: cli
+
+on:
+  push:
+    paths: ['cli/**', 'package.json', 'package-lock.json', '.github/workflows/cli.yml']
+  pull_request:
+    paths: ['cli/**', 'package.json', 'package-lock.json', '.github/workflows/cli.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: macos-15
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [22, 24, 26]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck -w cli
+      - run: npm test -w cli
+      - run: npm run pack:check -w cli
