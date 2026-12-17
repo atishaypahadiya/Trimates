@@ -50,6 +50,8 @@ describe('the chat', () => {
     expect(system).toContain('not connected yet');
     expect(system).toContain('"shop"');
     expect(system).not.toContain(FOLDER);
+    for (const rule of ['Answer first', 'Short, plain sentences', 'No em dashes', 'No closing pleasantries', 'No emoji']) expect(system).toContain(rule);
+    expect(system).not.toContain('\u2014');
   });
 
   it('sends the conversation so far with each message', async () => {
