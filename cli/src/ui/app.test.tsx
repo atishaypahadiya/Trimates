@@ -50,6 +50,15 @@ describe('the blank chat', () => {
     expect(lines(r.lastFrame())[12]).toMatch(/^│ > check +│$/);
   });
 
+  it('keeps every key typed faster than the screen redraws', async () => {
+    const r = renderAt(<App version="0.0.1" folder={FOLDER} services={services()} />, 80);
+    await tick();
+    for (const key of 'fast') r.stdin.write(key);
+    r.stdin.write('\x7f');
+    await tick();
+    expect(lines(r.lastFrame())[12]).toMatch(/^│ > fas +│$/);
+  });
+
   it('exits on /exit', async () => {
     const r = renderAt(<App version="0.0.1" folder={FOLDER} services={services()} />, 80);
     await tick();
