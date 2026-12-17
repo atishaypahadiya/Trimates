@@ -74,11 +74,11 @@ describe('connecting a local model', () => {
     });
     await press(r, '2', '1');
     expect(body(r.lastFrame())).toMatchSnapshot('starting');
-    expect(server.start).toHaveBeenCalledWith('/opt/homebrew/bin/llama-server', ON_DISK.path);
+    expect(server.start).toHaveBeenCalledWith('/opt/homebrew/bin/llama-server', ON_DISK.path, ON_DISK.name);
     server.finish();
     await tick();
     expect(body(r.lastFrame())).toMatchSnapshot('ready');
-    expect(s.config.read().brain).toEqual({ kind: 'local', server: 'llama-server', url: 'http://127.0.0.1:50123', model: ON_DISK.path, file: ON_DISK.path });
+    expect(s.config.read().brain).toEqual({ kind: 'local', server: 'llama-server', url: 'http://127.0.0.1:50123', model: ON_DISK.name, file: ON_DISK.path });
     await press(r, '\r');
     expect(r.lastFrame()).toMatch(/Qwen3-14B-Q4_K_M · no agent$/m);
     expect(server.stop).not.toHaveBeenCalled();
@@ -128,6 +128,27 @@ describe('connecting a local model', () => {
     expect(s.config.read().brain).toMatchObject({ server: 'openai-compatible', url: 'http://localhost:8081', model: 'mistral-small' });
   });
 
+  it('names an Ollama model on disk by its name everywhere, never by its hashed file', async () => {
+    const server = startable();
+    const blob: DiskModel = { source: 'Ollama', name: 'qwen3:4b', path: '/Users/someone/.ollama/models/blobs/sha256-3f9a0c', bytes: 2.5 * GB };
+    const { s, r } = open({ scanDisk: () => [blob], llamaServer: '/opt/homebrew/bin/llama-server', start: server.start });
+    await press(r, '2', '1');
+    expect(server.start).toHaveBeenCalledWith('/opt/homebrew/bin/llama-server', blob.path, 'qwen3:4b');
+    server.finish();
+    await press(r, '\r');
+    expect(r.allFrames()).not.toContain('sha256');
+    expect(r.lastFrame()).toMatch(/qwen3:4b · no agent$/m);
+    expect(s.config.read().brain).toMatchObject({ model: 'qwen3:4b', file: blob.path });
+  });
+
+  it('leaves out models on disk that a running Ollama or LM Studio already serves', async () => {
+    const blob: DiskModel = { source: 'Ollama', name: 'qwen3:8b', path: '/x/blobs/sha256-1', bytes: GB };
+    const { r } = open({ detect: async () => [OLLAMA], scanDisk: () => [blob, ON_DISK], llamaServer: '/opt/homebrew/bin/llama-server' });
+    await press(r, '2');
+    expect(r.lastFrame().match(/qwen3:8b/g)).toHaveLength(1);
+    expect(r.lastFrame()).toContain('Qwen3-14B-Q4_K_M');
+  });
+
   it('starts the same file again on the next launch', async () => {
     const server = startable();
     const { r } = open(
@@ -135,7 +156,7 @@ describe('connecting a local model', () => {
       { brain: { kind: 'local', server: 'llama-server', url: 'http://127.0.0.1:40000', model: ON_DISK.path, file: ON_DISK.path } },
     );
     await tick();
-    expect(server.start).toHaveBeenCalledWith('/opt/homebrew/bin/llama-server', ON_DISK.path);
+    expect(server.start).toHaveBeenCalledWith('/opt/homebrew/bin/llama-server', ON_DISK.path, 'Qwen3-14B-Q4_K_M');
     expect(r.lastFrame()).toContain('Starting llama-server with');
   });
 });

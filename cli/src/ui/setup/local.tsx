@@ -2,7 +2,7 @@ import { Box, Text, useInput } from 'ink';
 import { useEffect, useState } from 'react';
 import type { Brain } from '../../brain/brain.js';
 import type { BrainChoice } from '../../config/store.js';
-import { type FoundServer, type LocalModel, parseAddress, SERVER_NAMES } from '../../local/detect.js';
+import { type FoundServer, type LocalModel, modelName, parseAddress, SERVER_NAMES } from '../../local/detect.js';
 import type { DiskModel } from '../../local/disk.js';
 import { StartError } from '../../local/start.js';
 import type { Services } from '../../services.js';
@@ -28,7 +28,7 @@ const gb = (bytes: number) => `${(bytes / GB).toFixed(bytes < 10 * GB ? 1 : 0)} 
 
 export function LocalSetup({ services, restart, onDone, onBack }: { services: Services; restart?: LocalChoice; onDone: (brain: Brain) => void; onBack: () => void }) {
   const { local } = services;
-  const restartModel = restart?.file ? { source: 'LM Studio' as const, name: restart.model, path: restart.file, bytes: 0 } : undefined;
+  const restartModel = restart?.file ? { source: 'LM Studio' as const, name: modelName(restart.model), path: restart.file, bytes: 0 } : undefined;
   const [step, setStep] = useState<Step>(restartModel ? { name: 'starting', model: restartModel } : { name: 'looking' });
   const [address, setAddress] = useState('');
 
@@ -66,16 +66,15 @@ export function LocalSetup({ services, restart, onDone, onBack }: { services: Se
     let live = true;
     let serving = false;
     void local
-      .start(binary, model.path)
+      .start(binary, model.path, model.name)
       .then(async (started) => {
         stop = started.stop;
         if (!live) return started.stop();
         await started.ready;
         if (!live) return;
-        // llama-server names its model by the path it was given.
         serving = true;
-        save({ kind: 'local', server: 'llama-server', url: started.url, model: model.path, file: model.path });
-        setStep({ name: 'ready', brain: services.localBrain('llama-server', started.url, model.path, started.apiKey), server: 'llama-server', started: true, loadsLater: false });
+        save({ kind: 'local', server: 'llama-server', url: started.url, model: model.name, file: model.path });
+        setStep({ name: 'ready', brain: services.localBrain('llama-server', started.url, model.name, started.apiKey), server: 'llama-server', started: true, loadsLater: false });
       })
       .catch((error: unknown) => {
         if (live) setStep({ name: 'failed', model, error: error instanceof StartError ? error : new StartError(String(error), []) });
@@ -126,7 +125,10 @@ export function LocalSetup({ services, restart, onDone, onBack }: { services: Se
           detail: `${SERVER_NAMES[server.kind]}${model.loaded ? ' · loaded' : ''}`,
         })),
       );
-      const onDisk: Option<Pick>[] = step.disk.map((model) => ({
+      // A server that is running already serves its own models from disk.
+      const served = new Set(step.servers.map((s) => s.kind));
+      const disk = step.disk.filter((m) => !(m.source === 'Ollama' && served.has('ollama')) && !(m.source === 'LM Studio' && served.has('lmstudio')));
+      const onDisk: Option<Pick>[] = disk.map((model) => ({
         value: { type: 'disk' as const, model },
         label: printable(model.name),
         detail: `${model.source} · ${gb(model.bytes)}${local.llamaServer ? '' : ' · needs llama-server'}`,

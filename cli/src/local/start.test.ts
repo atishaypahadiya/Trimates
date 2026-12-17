@@ -34,7 +34,7 @@ http.createServer((req, res) => {
   if (req.url === '/health') return loading ? send(503, { error: { code: 503, message: 'Loading model' } }) : send(200, { status: 'ok' });
   if (req.headers.authorization !== 'Bearer ' + key) return send(401, { error: { code: 401, message: 'Invalid API Key' } });
   if (req.url === '/props') return send(200, { build_info: 'b1-test', total_slots: 1, model_path: arg('-m') });
-  if (req.url === '/v1/models') return send(200, { object: 'list', data: [{ id: arg('-m'), owned_by: 'llamacpp' }] });
+  if (req.url === '/v1/models') return send(200, { object: 'list', data: [{ id: arg('--alias') ?? arg('-m'), owned_by: 'llamacpp' }] });
   send(404, {});
 }).listen(Number(arg('--port')), arg('--host'));`,
 );
@@ -42,7 +42,7 @@ const failing = fake('llama-server-oom', `console.error('load_tensors: loading m
 
 describe('starting llama-server for a file on disk', () => {
   it('waits through loading, then serves the file behind a key that never goes on the command line', async () => {
-    const started = await startLlamaServer(serving, '/models/My Model Q4.gguf');
+    const started = await startLlamaServer(serving, '/Users/someone/.ollama/models/blobs/sha256-9f1e', 'qwen3:4b');
     try {
       await started.ready;
       expect(started.url).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
@@ -51,7 +51,7 @@ describe('starting llama-server for a file on disk', () => {
       expect(started.apiKey.length).toBeGreaterThanOrEqual(32);
       expect(existsSync(keyFile), 'the key file is removed once the server has read it').toBe(false);
       const models = await fetch(`${started.url}/v1/models`, { headers: { authorization: `Bearer ${started.apiKey}` } }).then((r) => r.json());
-      expect(models).toMatchObject({ data: [{ id: '/models/My Model Q4.gguf' }] });
+      expect(models).toMatchObject({ data: [{ id: 'qwen3:4b' }] });
       expect((await fetch(`${started.url}/v1/models`)).status).toBe(401);
     } finally {
       started.stop();
@@ -59,7 +59,7 @@ describe('starting llama-server for a file on disk', () => {
   });
 
   it('reports the last lines when it stops, and knows an out-of-memory stop', async () => {
-    const started = await startLlamaServer(failing, '/models/huge.gguf');
+    const started = await startLlamaServer(failing, '/models/huge.gguf', 'huge');
     const error = await started.ready.catch((e: unknown) => e);
     expect(error).toBeInstanceOf(StartError);
     expect((error as StartError).message).toBe('llama-server stopped with exit code 1');

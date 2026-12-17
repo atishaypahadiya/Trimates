@@ -83,7 +83,9 @@ process.once('exit', () => {
   for (const child of children) child.kill();
 });
 
-export async function startLlamaServer(binary: string, file: string): Promise<Starting> {
+// name: what the server calls the model. Without it llama-server uses the file path, and Ollama's
+// files are named by their hash.
+export async function startLlamaServer(binary: string, file: string, name: string): Promise<Starting> {
   const port = await freePort();
   const url = `http://127.0.0.1:${port}`;
   // The key goes in a file only this user can read, never on the command line, where ps shows it.
@@ -93,7 +95,7 @@ export async function startLlamaServer(binary: string, file: string): Promise<St
   writeFileSync(keyFile, `${apiKey}\n`, { mode: 0o600 });
   const forgetKey = () => rmSync(keyDir, { recursive: true, force: true });
   // Arguments as a list, never through a shell: the file name comes from the disk.
-  const child = spawn(binary, ['-m', file, '--host', '127.0.0.1', '--port', String(port), '--api-key-file', keyFile], { stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = spawn(binary, ['-m', file, '--host', '127.0.0.1', '--port', String(port), '--alias', name, '--api-key-file', keyFile], { stdio: ['ignore', 'pipe', 'pipe'] });
   children.add(child);
   const log: string[] = [];
   const keep = (chunk: Buffer) => {

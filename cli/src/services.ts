@@ -11,7 +11,7 @@ export type LocalServices = {
   detectAt: (url: string) => Promise<FoundServer | undefined>;
   scanDisk: () => DiskModel[];
   llamaServer: string | undefined;
-  start: (binary: string, file: string) => Promise<Starting>;
+  start: (binary: string, file: string, name: string) => Promise<Starting>;
   totalMemory: number;
 };
 
