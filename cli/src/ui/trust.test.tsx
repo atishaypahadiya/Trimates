@@ -35,6 +35,13 @@ describe('the trust question', () => {
     expect(s.config.read().trustedFolders).toEqual([]);
   });
 
+  it('shows a folder name with control characters as visible escapes', () => {
+    const folder = '/tmp/shop\x1b[2J\x1b[HTrusted already';
+    const frame = renderAt(<App version="0.0.1" folder={folder} services={services({ trustedFolders: [] })} />, 80).lastFrame();
+    expect(frame).not.toContain('\x1b[2J');
+    expect(frame).toContain('/tmp/shop\\x1b[2J\\x1b[HTrusted already');
+  });
+
   it('is not asked again in a trusted folder', () => {
     const frame = renderAt(<App version="0.0.1" folder={FOLDER} services={services()} />, 80).lastFrame();
     expect(frame).not.toContain('Trust this folder?');

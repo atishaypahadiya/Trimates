@@ -1,11 +1,12 @@
 import { Box, Text } from 'ink';
+import { printable } from './printable.js';
 import { Select } from './select.js';
 
 export function TrustPrompt({ folder, onAnswer }: { folder: string; onAnswer: (trusted: boolean) => void }) {
   return (
     <Box flexDirection="column">
       <Text>Trust this folder? Trimates will read its files.</Text>
-      <Text dimColor>{folder}</Text>
+      <Text dimColor>{printable(folder)}</Text>
       <Text> </Text>
       <Select
         options={[
