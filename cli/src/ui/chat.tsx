@@ -1,8 +1,10 @@
-import { Box, Text, useInput } from 'ink';
+import { Box, Text, useInput, useWindowSize } from 'ink';
 import { type ReactNode, useRef, useState } from 'react';
 import { type Brain, BrainError, type ChatMessage, hint } from '../brain/brain.js';
 import { systemPrompt } from '../brain/system.js';
 import { modelName } from '../local/detect.js';
+import { LinesView } from './lines.js';
+import { markdown } from './markdown.js';
 import { printable } from './printable.js';
 import { TextInput } from './text-input.js';
 
@@ -17,6 +19,7 @@ export type Entry =
   | { kind: 'note'; text: string };
 
 export function EntryView({ entry }: { entry: Entry }) {
+  const { columns } = useWindowSize();
   switch (entry.kind) {
     case 'user':
       return (
@@ -29,7 +32,7 @@ export function EntryView({ entry }: { entry: Entry }) {
       return (
         <Box flexDirection="column">
           {entry.thoughtMs !== undefined && <Text dimColor>{`Thought for ${seconds(entry.thoughtMs)}`}</Text>}
-          <Text>{printable(entry.text, { multiline: true })}</Text>
+          <LinesView lines={markdown(entry.text, columns)} />
           {entry.stopped && <Text dimColor>stopped</Text>}
         </Box>
       );
@@ -76,6 +79,7 @@ export function Chat({
   // Shown in place of the input, such as the model list; the conversation stays.
   overlay?: ReactNode;
 }) {
+  const { columns } = useWindowSize();
   const [text, setText] = useState('');
   const [reply, setReply] = useState<string | undefined>(undefined);
   const history = useRef<ChatMessage[]>([]);
@@ -127,8 +131,8 @@ export function Chat({
   return (
     <>
       {streaming && (
-        <Box marginBottom={1}>
-          <Text>{reply ? printable(reply, { multiline: true }) : <Text dimColor>Thinking…</Text>}</Text>
+        <Box marginBottom={1} flexDirection="column">
+          {reply ? <LinesView lines={markdown(reply, columns)} /> : <Text dimColor>Thinking…</Text>}
         </Box>
       )}
       {overlay || (
