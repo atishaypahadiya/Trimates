@@ -69,8 +69,6 @@ export function ApiKeySetup({ services, onDone, onBack }: { services: Services; 
             onSelect={choose}
             onCancel={onBack}
           />
-          <Text> </Text>
-          <Text dimColor>enter to choose · esc to go back</Text>
         </Box>
       );
     case 'paste':

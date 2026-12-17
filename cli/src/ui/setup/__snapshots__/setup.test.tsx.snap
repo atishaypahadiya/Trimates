@@ -8,7 +8,7 @@ agent makes the fixes.
 ❯ 1. API key  Anthropic, OpenAI, xAI, Google
   2. Local model  llama-server, LM Studio, Ollama
 
-↑↓ or a number to choose · enter to confirm · ctrl+c to quit"
+↑↓ or a number to choose · enter to confirm"
 `;
 
 exports[`connecting with an API key > lists the four providers, and names a key found in the environment 1`] = `
@@ -19,7 +19,7 @@ exports[`connecting with an API key > lists the four providers, and names a key 
   3. xAI  key from XAI_API_KEY
   4. Google
 
-enter to choose · esc to go back"
+↑↓ or a number to choose · enter to confirm · esc to go back"
 `;
 
 exports[`connecting with an API key > masks a pasted key, checks it, keeps it in the key store and saves the choice > connected 1`] = `
@@ -54,5 +54,7 @@ exports[`connecting with an API key > says what happened and what to try when th
 The provider refused the key. Check it, or paste a new one.
 
 ❯ 1. Paste another key
-  2. Back"
+  2. Back
+
+↑↓ or a number to choose · enter to confirm · esc to go back"
 `;

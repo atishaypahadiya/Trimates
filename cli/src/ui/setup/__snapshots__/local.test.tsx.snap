@@ -16,7 +16,9 @@ This Mac has 24 GB of memory. A model on disk starts in llama-server.
   3. Qwen3-14B-Q4_K_M  Hugging Face · 9.3 GB
   4. Enter a server address
   5. Look again
-  6. Back"
+  6. Back
+
+↑↓ or a number to choose · enter to confirm · esc to go back"
 `;
 
 exports[`connecting a local model > says when nothing is found, and names a server that has no chat model 1`] = `
@@ -27,7 +29,9 @@ server on another port.
 
 ❯ 1. Enter a server address
   2. Look again
-  3. Back"
+  3. Back
+
+↑↓ or a number to choose · enter to confirm · esc to go back"
 `;
 
 exports[`connecting a local model > says why llama-server stopped, and what to try when memory ran out 1`] = `
@@ -37,7 +41,9 @@ The model needs more memory than is free; this Mac has 24 GB. Try a smaller
 file, such as a lower quantization, or close other apps.
 
 ❯ 1. Choose another model
-  2. Back"
+  2. Back
+
+↑↓ or a number to choose · enter to confirm · esc to go back"
 `;
 
 exports[`connecting a local model > starts llama-server for a file on disk, then is ready without stopping it > ready 1`] = `

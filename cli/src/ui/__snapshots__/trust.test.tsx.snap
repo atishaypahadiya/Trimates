@@ -16,5 +16,7 @@ Trust this folder? Trimates will read its files.
 /Users/someone/projects/shop
 
 ❯ 1. Yes
-  2. No"
+  2. No
+
+↑↓ or a number to choose · enter to confirm · esc for No"
 `;

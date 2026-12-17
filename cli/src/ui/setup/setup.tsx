@@ -25,8 +25,6 @@ export function Setup({ services, restart, onDone }: { services: Services; resta
         ]}
         onSelect={setWay}
       />
-      <Text> </Text>
-      <Text dimColor>↑↓ or a number to choose · enter to confirm · ctrl+c to quit</Text>
     </Box>
   );
 }

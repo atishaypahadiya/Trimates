@@ -165,7 +165,8 @@ export function LocalSetup({ services, restart, onDone, onBack }: { services: Se
               onCancel={() => setStep({ name: 'looking' })}
             />
           </Box>
-          {step.error ? <Text color="#C1282D">{printable(step.error)}</Text> : <Text dimColor>enter to connect · esc to go back</Text>}
+          {step.error && <Text color="#C1282D">{printable(step.error)}</Text>}
+          <Text dimColor>enter to connect · esc to go back</Text>
         </Box>
       );
     case 'starting':

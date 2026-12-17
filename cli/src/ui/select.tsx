@@ -6,19 +6,22 @@ export type Option<T> = { value: T; label: string; detail?: string; disabled?: b
 const MARKER_COLOR = '#E8A951';
 
 // limit: show at most this many options, scrolling with the marker. numbers: pick by digit,
-// off where digits are typed into a filter.
+// off where digits are typed into a filter. Every choice carries its key hint, built from the
+// keys this list handles unless the screen words it itself.
 export function Select<T>({
   options,
   onSelect,
   onCancel,
   limit,
   numbers = true,
+  hint,
 }: {
   options: Option<T>[];
   onSelect: (value: T) => void;
   onCancel?: () => void;
   limit?: number;
   numbers?: boolean;
+  hint?: string;
 }) {
   const first = () => Math.max(0, options.findIndex((o) => !o.disabled));
   const [index, setIndex] = useState(first);
@@ -66,6 +69,8 @@ export function Select<T>({
         );
       })}
       {size < options.length && <Text dimColor>{`  ${start + 1}–${start + size} of ${options.length}`}</Text>}
+      <Text> </Text>
+      <Text dimColor>{hint ?? `↑↓${numbers ? ' or a number' : ''} to choose · enter to confirm${onCancel ? ' · esc to go back' : ''}`}</Text>
     </Box>
   );
 }

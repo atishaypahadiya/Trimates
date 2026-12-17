@@ -15,6 +15,7 @@ export function TrustPrompt({ folder, onAnswer }: { folder: string; onAnswer: (t
         ]}
         onSelect={onAnswer}
         onCancel={() => onAnswer(false)}
+        hint="↑↓ or a number to choose · enter to confirm · esc for No"
       />
     </Box>
   );
