@@ -16,5 +16,12 @@ switch (command.kind) {
     process.exitCode = EXIT_USAGE;
     break;
   case 'chat':
+    // Ink needs raw input from a terminal; piped input would fail inside Ink with a less useful error.
+    if (!process.stdin.isTTY || !process.stdout.isTTY) {
+      process.stderr.write('trimates: the chat needs a terminal; run trimates in one\n');
+      process.exitCode = EXIT_USAGE;
+      break;
+    }
+    await (await import('./launch.js')).launch(version());
     break;
 }

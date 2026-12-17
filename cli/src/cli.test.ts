@@ -39,3 +39,13 @@ describe('an invocation trimates does not accept', () => {
     });
   }
 });
+
+describe('trimates with no arguments', () => {
+  it('refuses to start the chat without a terminal, with exit 64', () => {
+    // spawnSync gives the child pipes, not a terminal.
+    const r = run();
+    expect(r.code).toBe(64);
+    expect(r.stdout).toBe('');
+    expect(r.stderr).toContain('trimates: the chat needs a terminal');
+  });
+});

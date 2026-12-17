@@ -9,8 +9,10 @@ class FakeStdout extends EventEmitter {
   constructor(public columns: number, public rows: number) {
     super();
   }
-  write = (frame: string) => {
-    this.frames.push(frame);
+  // Ink resolves waitUntilExit only after a final empty write calls back.
+  write = (frame: string, callback?: () => void) => {
+    if (frame) this.frames.push(frame);
+    callback?.();
     return true;
   };
 }
