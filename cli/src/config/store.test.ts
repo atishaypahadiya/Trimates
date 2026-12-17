@@ -10,9 +10,9 @@ afterEach(() => {
   for (const h of homes.splice(0)) rmSync(h, { recursive: true, force: true });
 });
 const scratchHome = () => {
-  const h = join(mkdtempSync(join(tmpdir(), 'trimates-home-')), '.trimates');
-  homes.push(h);
-  return h;
+  const parent = mkdtempSync(join(tmpdir(), 'trimates-home-'));
+  homes.push(parent);
+  return join(parent, '.trimates');
 };
 
 describe('the user config', () => {
