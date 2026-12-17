@@ -1,5 +1,5 @@
 import OpenAI from 'openai';
-import { type Brain, BrainError, type ChatMessage, classify } from './brain.js';
+import { type Brain, BrainError, type ChatMessage, classify, type StreamPart, ThinkSplitter } from './brain.js';
 
 export type OpenAICompatibleOptions = { provider: string; model: string; baseURL: string; apiKey: string };
 
@@ -19,16 +19,21 @@ export class OpenAICompatibleBrain implements Brain {
     return new OpenAICompatibleBrain({ ...this.options, model });
   }
 
-  async *stream(system: string, messages: readonly ChatMessage[], signal: AbortSignal): AsyncIterable<string> {
+  async *stream(system: string, messages: readonly ChatMessage[], signal: AbortSignal): AsyncIterable<StreamPart> {
     try {
       const stream = await this.client.chat.completions.create(
         { model: this.model, stream: true, messages: [{ role: 'system', content: system }, ...messages] },
         { signal },
       );
+      const inline = new ThinkSplitter();
       for await (const chunk of stream) {
-        const text = chunk.choices[0]?.delta?.content;
-        if (text) yield text;
+        // Reasoning outside the reply: llama-server and DeepSeek name it reasoning_content, Ollama reasoning.
+        const delta = chunk.choices[0]?.delta as { content?: string | null; reasoning_content?: string | null; reasoning?: string | null } | undefined;
+        const thinking = delta?.reasoning_content ?? delta?.reasoning;
+        if (thinking) yield { type: 'thinking', text: thinking };
+        if (delta?.content) yield* inline.push(delta.content);
       }
+      yield* inline.flush();
     } catch (error) {
       throw this.wrap(error);
     }

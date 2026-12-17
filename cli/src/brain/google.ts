@@ -1,5 +1,5 @@
 import { ApiError, GoogleGenAI } from '@google/genai';
-import { type Brain, BrainError, type ChatMessage, classify } from './brain.js';
+import { type Brain, BrainError, type ChatMessage, classify, type StreamPart } from './brain.js';
 
 export class GoogleBrain implements Brain {
   readonly provider = 'google';
@@ -17,7 +17,7 @@ export class GoogleBrain implements Brain {
     return new GoogleBrain(model, this.apiKey, this.baseUrl);
   }
 
-  async *stream(system: string, messages: readonly ChatMessage[], signal: AbortSignal): AsyncIterable<string> {
+  async *stream(system: string, messages: readonly ChatMessage[], signal: AbortSignal): AsyncIterable<StreamPart> {
     try {
       const stream = await this.client.models.generateContentStream({
         model: this.model,
@@ -25,8 +25,9 @@ export class GoogleBrain implements Brain {
         config: { systemInstruction: system, abortSignal: signal },
       });
       for await (const chunk of stream) {
-        const text = chunk.text;
-        if (text) yield text;
+        for (const part of chunk.candidates?.[0]?.content?.parts ?? []) {
+          if (part.text) yield { type: part.thought ? 'thinking' : 'text', text: part.text };
+        }
       }
     } catch (error) {
       throw this.wrap(error);

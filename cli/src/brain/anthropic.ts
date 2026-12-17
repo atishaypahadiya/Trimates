@@ -1,5 +1,5 @@
 import Anthropic from '@anthropic-ai/sdk';
-import { type Brain, BrainError, type ChatMessage, classify } from './brain.js';
+import { type Brain, BrainError, type ChatMessage, classify, type StreamPart } from './brain.js';
 
 // Models that take output_config.effort and server-side refusal fallbacks (checked 2026-12-17).
 const CURRENT = /^claude-(opus-5|opus-5-5|sonnet-5-5|fable-5-[12]|haiku-5-5)$/;
@@ -21,7 +21,7 @@ export class AnthropicBrain implements Brain {
     return new AnthropicBrain(model, this.apiKey, this.baseURL);
   }
 
-  async *stream(system: string, messages: readonly ChatMessage[], signal: AbortSignal): AsyncIterable<string> {
+  async *stream(system: string, messages: readonly ChatMessage[], signal: AbortSignal): AsyncIterable<StreamPart> {
     try {
       // Effort is set explicitly: Claude Opus 5.5 defaults to medium. A chat turn does not need more.
       const current = CURRENT.test(this.model);
@@ -31,13 +31,16 @@ export class AnthropicBrain implements Brain {
           max_tokens: 16000,
           system,
           messages: messages.map((m) => ({ role: m.role, content: m.content })),
-          ...(current ? { output_config: { effort: 'medium' as const } } : {}),
+          // Summarized, so the collapsed "Thought for" line has something to open; the default sends none.
+          ...(current ? { output_config: { effort: 'medium' as const }, thinking: { type: 'adaptive' as const, display: 'summarized' as const } } : {}),
           ...(FALLBACKS.test(this.model) ? { betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' as const } : {}),
         },
         { signal },
       );
       for await (const event of stream) {
-        if (event.type === 'content_block_delta' && event.delta.type === 'text_delta') yield event.delta.text;
+        if (event.type !== 'content_block_delta') continue;
+        if (event.delta.type === 'text_delta') yield { type: 'text', text: event.delta.text };
+        else if (event.delta.type === 'thinking_delta' && event.delta.thinking) yield { type: 'thinking', text: event.delta.thinking };
       }
       const final = await stream.finalMessage();
       if (final.stop_reason === 'refusal') throw new BrainError('refused', 'The model declined to answer.');

@@ -90,6 +90,13 @@ describe('the chat', () => {
     expect(r.lastFrame()).toContain('before\\x1b[2J\\x1b[Hafter\\u{202e}right-to-left');
   });
 
+  it('collapses a thinking model\'s reasoning to one dim line and never shows it', async () => {
+    const { r } = chat({ replies: [[{ thinking: 'The user wants a number. Secret chain of thought.' }, 'Four.']] });
+    await say(r, '2+2?');
+    expect(r.allFrames()).not.toContain('Secret chain of thought');
+    expect(r.lastFrame()).toMatch(/^Thought for \d+s\nFour\.$/m);
+  });
+
   it('names a command it does not know', async () => {
     const { r, brain } = chat();
     await say(r, '/nope');

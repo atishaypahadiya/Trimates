@@ -1,8 +1,9 @@
-import { type Brain, BrainError, type ChatMessage } from '../brain/brain.js';
+import { type Brain, BrainError, type ChatMessage, type StreamPart } from '../brain/brain.js';
 
 // delayMs spaces the parts of a reply out, so a test can stop one partway.
 // failTimes: how many calls fail with failWith before the rest succeed; every call fails without it.
-export type FakeBrainScript = { models?: string[]; failWith?: BrainError; failTimes?: number; replies?: string[][]; delayMs?: number };
+// A reply part is its text, or { thinking } for reasoning.
+export type FakeBrainScript = { models?: string[]; failWith?: BrainError; failTimes?: number; replies?: (string | { thinking: string })[][]; delayMs?: number };
 
 export class FakeBrain implements Brain {
   // Shared with the brains withModel makes, so a test sees every call in order.
@@ -19,14 +20,14 @@ export class FakeBrain implements Brain {
     if (this.script.failWith) throw this.script.failWith;
     return this.script.models ?? [this.model];
   }
-  async *stream(system: string, messages: readonly ChatMessage[], signal: AbortSignal): AsyncIterable<string> {
+  async *stream(system: string, messages: readonly ChatMessage[], signal: AbortSignal): AsyncIterable<StreamPart> {
     this.sent.push({ model: this.model, system, messages: [...messages] });
     if (this.script.failWith && (this.script.failTimes === undefined || this.script.failTimes-- > 0)) throw this.script.failWith;
     const reply = this.script.replies?.shift() ?? ['ok'];
     for (const part of reply) {
       if (this.script.delayMs) await new Promise((resolve) => setTimeout(resolve, this.script.delayMs));
       if (signal.aborted) throw new BrainError('network', 'Request was aborted.');
-      yield part;
+      yield typeof part === 'string' ? { type: 'text', text: part } : { type: 'thinking', text: part.thinking };
     }
   }
 }

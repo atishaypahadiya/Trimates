@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { fakeServer, type FakeServer, json, sse } from '../test/fake-server.js';
 import { AnthropicBrain } from './anthropic.js';
-import { BrainError, type Brain } from './brain.js';
+import { BrainError, type Brain, type StreamPart } from './brain.js';
 import { GoogleBrain } from './google.js';
 import { OpenAICompatibleBrain } from './openai-compatible.js';
 
@@ -16,10 +16,14 @@ const serve = async (routes: Parameters<typeof fakeServer>[0]) => {
   return s;
 };
 
+async function parts(brain: Brain) {
+  const out: StreamPart[] = [];
+  for await (const part of brain.stream('Be brief.', [{ role: 'user', content: 'hi' }], new AbortController().signal)) out.push(part);
+  return out;
+}
+
 async function collect(brain: Brain) {
-  let text = '';
-  for await (const part of brain.stream('Be brief.', [{ role: 'user', content: 'hi' }], new AbortController().signal)) text += part;
-  return text;
+  return (await parts(brain)).filter((p) => p.type === 'text').map((p) => p.text).join('');
 }
 
 async function failure(promise: Promise<unknown>): Promise<BrainError> {
@@ -32,11 +36,19 @@ async function failure(promise: Promise<unknown>): Promise<BrainError> {
   throw new Error('expected a BrainError');
 }
 
-const openaiChunk = (content: string) =>
-  JSON.stringify({ id: 'c1', object: 'chat.completion.chunk', created: 0, model: 'm', choices: [{ index: 0, delta: { content }, finish_reason: null }] });
+const openaiDelta = (delta: Record<string, string>) =>
+  JSON.stringify({ id: 'c1', object: 'chat.completion.chunk', created: 0, model: 'm', choices: [{ index: 0, delta, finish_reason: null }] });
+const openaiChunk = (content: string) => openaiDelta({ content });
 
-const anthropicEvents = (texts: string[], stop = 'end_turn') => [
+const anthropicEvents = (texts: string[], stop = 'end_turn', thinking?: string) => [
   { event: 'message_start', data: { type: 'message_start', message: { id: 'msg_1', type: 'message', role: 'assistant', model: 'm', content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 1, output_tokens: 0 } } } },
+  ...(thinking
+    ? [
+        { event: 'content_block_start', data: { type: 'content_block_start', index: 1, content_block: { type: 'thinking', thinking: '', signature: '' } } },
+        { event: 'content_block_delta', data: { type: 'content_block_delta', index: 1, delta: { type: 'thinking_delta', thinking } } },
+        { event: 'content_block_stop', data: { type: 'content_block_stop', index: 1 } },
+      ]
+    : []),
   { event: 'content_block_start', data: { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } } },
   ...texts.map((text) => ({ event: 'content_block_delta', data: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text } } })),
   { event: 'content_block_stop', data: { type: 'content_block_stop', index: 0 } },
@@ -45,6 +57,29 @@ const anthropicEvents = (texts: string[], stop = 'end_turn') => [
 ];
 
 describe('the OpenAI-compatible brain', () => {
+  it('keeps reasoning apart, wherever the server puts it', async () => {
+    const s = await serve({
+      'POST /v1/chat/completions': (_req, res) =>
+        sse(res, [openaiDelta({ reasoning_content: 'llama-server thinks. ' }), openaiDelta({ reasoning: 'Ollama thinks.' }), openaiChunk('Answer.'), '[DONE]']),
+    });
+    const brain = new OpenAICompatibleBrain({ provider: 'llama-server', model: 'qwen3:4b', baseURL: `${s.url}/v1`, apiKey: 'local' });
+    expect(await parts(brain)).toEqual([
+      { type: 'thinking', text: 'llama-server thinks. ' },
+      { type: 'thinking', text: 'Ollama thinks.' },
+      { type: 'text', text: 'Answer.' },
+    ]);
+  });
+
+  it('takes a leading <think> block out of the reply, even split across chunks', async () => {
+    const s = await serve({
+      'POST /v1/chat/completions': (_req, res) => sse(res, [openaiChunk('<thi'), openaiChunk('nk>Let me see.</th'), openaiChunk('ink>\n\nIt is 4.'), '[DONE]']),
+    });
+    const brain = new OpenAICompatibleBrain({ provider: 'ollama', model: 'qwen3:4b', baseURL: `${s.url}/v1`, apiKey: 'local' });
+    const out = await parts(brain);
+    expect(out.filter((p) => p.type === 'thinking').map((p) => p.text).join('')).toBe('Let me see.');
+    expect(await collect(brain)).toBe('It is 4.');
+  });
+
   it('streams a reply over Chat Completions with the system prompt first', async () => {
     const s = await serve({
       'POST /v1/chat/completions': (_req, res) => sse(res, [openaiChunk('Hel'), openaiChunk('lo'), '[DONE]']),
@@ -88,10 +123,18 @@ describe('the Anthropic brain', () => {
     const brain = new AnthropicBrain('claude-opus-5-5', KEY, s.url);
     expect(await collect(brain)).toBe('Hello');
     const sent = JSON.parse(s.requests[0]!.body);
-    expect(sent).toMatchObject({ model: 'claude-opus-5-5', system: 'Be brief.', stream: true, output_config: { effort: 'medium' }, fallbacks: 'default' });
+    expect(sent).toMatchObject({ model: 'claude-opus-5-5', system: 'Be brief.', stream: true, output_config: { effort: 'medium' }, fallbacks: 'default', thinking: { type: 'adaptive', display: 'summarized' } });
     expect(sent.messages).toEqual([{ role: 'user', content: 'hi' }]);
     expect(s.requests[0]!.headers['anthropic-beta']).toContain('server-side-fallback-2026-07-01');
     expect(s.requests[0]!.headers.authorization).toBe(`Bearer ${KEY}`);
+  });
+
+  it('keeps summarized thinking apart from the reply', async () => {
+    const s = await serve({ 'POST /v1/messages': (_req, res) => sse(res, anthropicEvents(['Yes.'], 'end_turn', 'Checked the question.')) });
+    expect(await parts(new AnthropicBrain('claude-opus-5-5', KEY, s.url))).toEqual([
+      { type: 'thinking', text: 'Checked the question.' },
+      { type: 'text', text: 'Yes.' },
+    ]);
   });
 
   it('sends neither effort nor fallbacks to a model that does not take them', async () => {
@@ -124,9 +167,10 @@ describe('the Anthropic brain', () => {
 
 describe('the Google brain', () => {
   it('streams a reply, with the system prompt as the system instruction', async () => {
-    const chunk = (text: string) => JSON.stringify({ candidates: [{ content: { parts: [{ text }], role: 'model' }, index: 0 }] });
-    const s = await serve({ 'POST /v1/models/gemini-test:streamGenerateContent': (_req, res) => sse(res, [chunk('Hel'), chunk('lo')]) });
+    const chunk = (text: string, thought = false) => JSON.stringify({ candidates: [{ content: { parts: [{ text, ...(thought ? { thought } : {}) }], role: 'model' }, index: 0 }] });
+    const s = await serve({ 'POST /v1/models/gemini-test:streamGenerateContent': (_req, res) => sse(res, [chunk('Pondering.', true), chunk('Hel'), chunk('lo')]) });
     expect(await collect(new GoogleBrain('gemini-test', KEY, s.url))).toBe('Hello');
+    expect((await parts(new GoogleBrain('gemini-test', KEY, s.url)))[0]).toEqual({ type: 'thinking', text: 'Pondering.' });
     const sent = JSON.parse(s.requests[0]!.body);
     expect(sent.contents).toEqual([{ role: 'user', parts: [{ text: 'hi' }] }]);
     expect(JSON.stringify(sent.systemInstruction)).toContain('Be brief.');

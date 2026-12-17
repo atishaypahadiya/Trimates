@@ -12,7 +12,7 @@ const HINT_INDENT = 4;
 
 export type Entry =
   | { kind: 'user'; text: string }
-  | { kind: 'assistant'; text: string; stopped: boolean }
+  | { kind: 'assistant'; text: string; stopped: boolean; thinking?: string; thoughtMs?: number }
   | { kind: 'error'; text: string; hint: string }
   | { kind: 'note'; text: string };
 
@@ -28,6 +28,7 @@ export function EntryView({ entry }: { entry: Entry }) {
     case 'assistant':
       return (
         <Box flexDirection="column">
+          {entry.thoughtMs !== undefined && <Text dimColor>{`Thought for ${seconds(entry.thoughtMs)}`}</Text>}
           <Text>{printable(entry.text, { multiline: true })}</Text>
           {entry.stopped && <Text dimColor>stopped</Text>}
         </Box>
@@ -45,6 +46,11 @@ export function EntryView({ entry }: { entry: Entry }) {
     case 'note':
       return <Text dimColor>{printable(entry.text, { multiline: true })}</Text>;
   }
+}
+
+export function seconds(ms: number): string {
+  const s = Math.max(1, Math.round(ms / 1000));
+  return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${s % 60}s`;
 }
 
 function Hint({ brain, streaming }: { brain: Brain; streaming: boolean }) {
@@ -86,12 +92,21 @@ export function Chat({
     const abort = new AbortController();
     controller.current = abort;
     let answer = '';
+    let thinking = '';
+    let thoughtMs: number | undefined;
+    const started = Date.now();
     setReply('');
     try {
       for await (const part of brain.stream(systemPrompt(folder), messages, abort.signal)) {
-        answer += part;
+        if (part.type === 'thinking') {
+          thinking += part.text;
+          continue;
+        }
+        if (thinking && thoughtMs === undefined) thoughtMs = Date.now() - started;
+        answer += part.text;
         setReply(answer);
       }
+      if (thinking && thoughtMs === undefined) thoughtMs = Date.now() - started;
     } catch (error) {
       if (!abort.signal.aborted) {
         // A failed turn stays on screen but leaves the conversation, so the next message is sent as if it never happened.
@@ -104,7 +119,7 @@ export function Chat({
       controller.current = undefined;
     }
     const stopped = abort.signal.aborted;
-    onEntry({ kind: 'assistant', text: answer, stopped });
+    onEntry({ kind: 'assistant', text: answer, stopped, ...(thinking ? { thinking, thoughtMs: thoughtMs ?? Date.now() - started } : {}) });
     if (answer) history.current = [...messages, { role: 'assistant', content: answer }];
     setReply(undefined);
   };
@@ -113,7 +128,7 @@ export function Chat({
     <>
       {streaming && (
         <Box marginBottom={1}>
-          <Text>{reply ? printable(reply, { multiline: true }) : <Text dimColor>…</Text>}</Text>
+          <Text>{reply ? printable(reply, { multiline: true }) : <Text dimColor>Thinking…</Text>}</Text>
         </Box>
       )}
       {overlay || (
