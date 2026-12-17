@@ -72,10 +72,10 @@ export function LocalSetup({ services, restart, onDone, onBack }: { services: Se
         if (!live) return started.stop();
         await started.ready;
         if (!live) return;
-        const id = (await local.detectAt(started.url))?.models[0]?.id ?? model.path;
+        // llama-server names its model by the path it was given.
         serving = true;
-        save({ kind: 'local', server: 'llama-server', url: started.url, model: id, file: model.path });
-        setStep({ name: 'ready', brain: services.localBrain('llama-server', started.url, id), server: 'llama-server', started: true, loadsLater: false });
+        save({ kind: 'local', server: 'llama-server', url: started.url, model: model.path, file: model.path });
+        setStep({ name: 'ready', brain: services.localBrain('llama-server', started.url, model.path, started.apiKey), server: 'llama-server', started: true, loadsLater: false });
       })
       .catch((error: unknown) => {
         if (live) setStep({ name: 'failed', model, error: error instanceof StartError ? error : new StartError(String(error), []) });
@@ -170,6 +170,7 @@ export function LocalSetup({ services, restart, onDone, onBack }: { services: Se
       return (
         <Box flexDirection="column">
           <Text>{`Starting llama-server with ${printable(step.model.name)}${step.model.bytes ? ` (${gb(step.model.bytes)})` : ''}…`}</Text>
+          {local.llamaServer && <Text dimColor>{printable(local.llamaServer)}</Text>}
           <Text dimColor>Large models take a minute to load · esc to stop</Text>
           {!local.llamaServer && <Text color="#C1282D">llama-server is not installed. Install it with: brew install llama.cpp</Text>}
         </Box>

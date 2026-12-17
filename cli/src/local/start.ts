@@ -1,13 +1,29 @@
 import { type ChildProcess, spawn } from 'node:child_process';
-import { accessSync, constants } from 'node:fs';
+import { randomBytes } from 'node:crypto';
+import { accessSync, constants, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
-import { delimiter, join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { delimiter, isAbsolute, join, relative } from 'node:path';
 
-export function findLlamaServer(env: NodeJS.ProcessEnv = process.env): string | undefined {
-  for (const dir of (env.PATH ?? '').split(delimiter).filter(Boolean)) {
-    const path = join(dir, 'llama-server');
+// The folder Trimates runs in is code under inspection: a llama-server inside it, or one found
+// through a relative PATH entry such as ".", could be anything.
+export function findLlamaServer(env: NodeJS.ProcessEnv = process.env, project = process.cwd()): string | undefined {
+  let root = project;
+  try {
+    root = realpathSync(project);
+  } catch {}
+  const within = (path: string) => {
+    const rel = relative(root, path);
+    return !rel.startsWith('..') && !isAbsolute(rel);
+  };
+  for (const dir of (env.PATH ?? '').split(delimiter)) {
+    if (!isAbsolute(dir)) continue;
     try {
+      // Neither the PATH entry nor the file a link there leads to may be in the project.
+      if (within(realpathSync(dir))) continue;
+      const path = realpathSync(join(dir, 'llama-server'));
       accessSync(path, constants.X_OK);
+      if (within(path)) continue;
       return path;
     } catch {}
   }
@@ -44,7 +60,20 @@ export class StartError extends Error {
   }
 }
 
-export type Starting = { url: string; ready: Promise<void>; stop: () => void };
+export type Starting = { url: string; apiKey: string; ready: Promise<void>; stop: () => void };
+
+// Another process could take the port between freePort() and llama-server binding it, and answer
+// /health. Only the server Trimates started knows the key, and it reports the file it was given.
+export async function isOurServer(url: string, apiKey: string, file: string): Promise<boolean> {
+  try {
+    const res = await fetch(`${url}/props`, { headers: { authorization: `Bearer ${apiKey}` }, signal: AbortSignal.timeout(1000), redirect: 'error' });
+    if (!res.ok) return false;
+    const props = (await res.json()) as { model_path?: unknown };
+    return props.model_path === file;
+  } catch {
+    return false;
+  }
+}
 
 const LOG_LINES = 60;
 const children = new Set<ChildProcess>();
@@ -56,8 +85,14 @@ process.once('exit', () => {
 export async function startLlamaServer(binary: string, file: string): Promise<Starting> {
   const port = await freePort();
   const url = `http://127.0.0.1:${port}`;
+  // The key goes in a file only this user can read, never on the command line, where ps shows it.
+  const apiKey = randomBytes(24).toString('base64url');
+  const keyDir = mkdtempSync(join(tmpdir(), 'trimates-'));
+  const keyFile = join(keyDir, 'key');
+  writeFileSync(keyFile, `${apiKey}\n`, { mode: 0o600 });
+  const forgetKey = () => rmSync(keyDir, { recursive: true, force: true });
   // Arguments as a list, never through a shell: the file name comes from the disk.
-  const child = spawn(binary, ['-m', file, '--host', '127.0.0.1', '--port', String(port)], { stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = spawn(binary, ['-m', file, '--host', '127.0.0.1', '--port', String(port), '--api-key-file', keyFile], { stdio: ['ignore', 'pipe', 'pipe'] });
   children.add(child);
   const log: string[] = [];
   const keep = (chunk: Buffer) => {
@@ -73,6 +108,7 @@ export async function startLlamaServer(binary: string, file: string): Promise<St
     const exited = new Promise<never>((_, fail) => {
       child.once('exit', (code, signal) => {
         children.delete(child);
+        forgetKey();
         fail(new StartError(stopped ? 'stopped' : `llama-server stopped${code !== null ? ` with exit code ${code}` : ` on ${signal}`}`, log));
       });
       child.once('error', (error) => fail(new StartError(error.message, log)));
@@ -85,7 +121,10 @@ export async function startLlamaServer(binary: string, file: string): Promise<St
     const poll = async () => {
       try {
         const res = await fetch(`${url}/health`, { signal: AbortSignal.timeout(1000) });
-        if (res.ok) return resolve();
+        if (res.ok && child.exitCode === null && (await isOurServer(url, apiKey, file))) {
+          forgetKey();
+          return resolve();
+        }
       } catch {}
       if (child.exitCode === null && !stopped) timer = setTimeout(poll, 250);
     };
@@ -94,6 +133,7 @@ export async function startLlamaServer(binary: string, file: string): Promise<St
 
   return {
     url,
+    apiKey,
     ready,
     stop: () => {
       stopped = true;

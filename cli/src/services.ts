@@ -21,6 +21,6 @@ export type Services = {
   keys: KeyStore;
   env: NodeJS.ProcessEnv;
   apiBrain: (id: ProviderId, model: string, key: string) => Brain;
-  localBrain: (kind: ServerKind, url: string, model: string) => Brain;
+  localBrain: (kind: ServerKind, url: string, model: string, apiKey?: string) => Brain;
   local: LocalServices;
 };

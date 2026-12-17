@@ -49,5 +49,6 @@ enter to start"
 
 exports[`connecting a local model > starts llama-server for a file on disk, then is ready without stopping it > starting 1`] = `
 "Starting llama-server with Qwen3-14B-Q4_K_M (9.3 GB)…
+/opt/homebrew/bin/llama-server
 Large models take a minute to load · esc to stop"
 `;

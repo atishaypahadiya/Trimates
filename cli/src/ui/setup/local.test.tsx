@@ -31,7 +31,7 @@ function startable() {
     finish = resolve;
     fail = reject;
   });
-  const start = vi.fn(async (): Promise<Starting> => ({ url: 'http://127.0.0.1:50123', ready, stop }));
+  const start = vi.fn(async (): Promise<Starting> => ({ url: 'http://127.0.0.1:50123', apiKey: 'k', ready, stop }));
   return { start, stop, finish: () => finish(), fail: (e: StartError) => fail(e) };
 }
 
@@ -71,7 +71,6 @@ describe('connecting a local model', () => {
       scanDisk: () => [ON_DISK],
       llamaServer: '/opt/homebrew/bin/llama-server',
       start: server.start,
-      detectAt: async (url: string) => ({ kind: 'llama-server' as const, url, models: [{ id: ON_DISK.path, name: ON_DISK.name, loaded: true }] }),
     });
     await press(r, '2', '1');
     expect(body(r.lastFrame())).toMatchSnapshot('starting');

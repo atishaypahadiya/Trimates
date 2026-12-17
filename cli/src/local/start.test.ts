@@ -1,29 +1,39 @@
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, describe, expect, it } from 'vitest';
-import { detectAt } from './detect.js';
-import { findLlamaServer, StartError, startLlamaServer } from './start.js';
+import { afterAll, afterEach, describe, expect, it } from 'vitest';
+import { type FakeServer, fakeServer, json } from '../test/fake-server.js';
+import { findLlamaServer, isOurServer, StartError, startLlamaServer } from './start.js';
 
-const dir = mkdtempSync(join(tmpdir(), 'trimates-start-'));
+const dir = realpathSync(mkdtempSync(join(tmpdir(), 'trimates-start-')));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
+const servers: FakeServer[] = [];
+afterEach(async () => {
+  await Promise.all(servers.splice(0).map((s) => s.close()));
+});
 
-// Stand-ins for llama-server: one that loads and serves, one that runs out of memory.
+// Stand-ins for llama-server: one that loads and serves behind its key file, as the real one
+// does (b12359: /health is open, /props and /v1/models answer 401 without the key), and one that runs out of memory.
 function fake(name: string, body: string): string {
   const path = join(dir, name);
   writeFileSync(path, `#!/usr/bin/env node\nconst args = process.argv.slice(2);\nconst arg = (f) => args[args.indexOf(f) + 1];\n${body}\n`);
   chmodSync(path, 0o755);
   return path;
 }
+const ARGV = join(dir, 'argv.json');
 const serving = fake(
   'llama-server',
   `const http = require('node:http');
+const fs = require('node:fs');
+fs.writeFileSync(${JSON.stringify(ARGV)}, JSON.stringify({ args, keyFile: arg('--api-key-file') }));
+const key = fs.readFileSync(arg('--api-key-file'), 'utf8').trim();
 let loading = true;
 setTimeout(() => (loading = false), 300);
 http.createServer((req, res) => {
   const send = (status, body) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(body)); };
   if (req.url === '/health') return loading ? send(503, { error: { code: 503, message: 'Loading model' } }) : send(200, { status: 'ok' });
-  if (req.url === '/props') return send(200, { build_info: 'b1-test', total_slots: 1 });
+  if (req.headers.authorization !== 'Bearer ' + key) return send(401, { error: { code: 401, message: 'Invalid API Key' } });
+  if (req.url === '/props') return send(200, { build_info: 'b1-test', total_slots: 1, model_path: arg('-m') });
   if (req.url === '/v1/models') return send(200, { object: 'list', data: [{ id: arg('-m'), owned_by: 'llamacpp' }] });
   send(404, {});
 }).listen(Number(arg('--port')), arg('--host'));`,
@@ -31,12 +41,18 @@ http.createServer((req, res) => {
 const failing = fake('llama-server-oom', `console.error('load_tensors: loading model tensors');\nconsole.error('ggml_metal_buffer_init: error: failed to allocate buffer, size = 18000.00 MiB');\nprocess.exit(1);`);
 
 describe('starting llama-server for a file on disk', () => {
-  it('waits through loading, then serves the file on a local port', async () => {
+  it('waits through loading, then serves the file behind a key that never goes on the command line', async () => {
     const started = await startLlamaServer(serving, '/models/My Model Q4.gguf');
     try {
       await started.ready;
       expect(started.url).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
-      expect(await detectAt(started.url, ['llama-server'])).toMatchObject({ models: [{ name: 'My Model Q4' }] });
+      const { args, keyFile } = JSON.parse(readFileSync(ARGV, 'utf8')) as { args: string[]; keyFile: string };
+      expect(args.join(' ')).not.toContain(started.apiKey);
+      expect(started.apiKey.length).toBeGreaterThanOrEqual(32);
+      expect(existsSync(keyFile), 'the key file is removed once the server has read it').toBe(false);
+      const models = await fetch(`${started.url}/v1/models`, { headers: { authorization: `Bearer ${started.apiKey}` } }).then((r) => r.json());
+      expect(models).toMatchObject({ data: [{ id: '/models/My Model Q4.gguf' }] });
+      expect((await fetch(`${started.url}/v1/models`)).status).toBe(401);
     } finally {
       started.stop();
     }
@@ -50,6 +66,19 @@ describe('starting llama-server for a file on disk', () => {
     expect((error as StartError).log.at(-1)).toContain('failed to allocate buffer');
     expect((error as StartError).outOfMemory).toBe(true);
     expect((error as StartError).reason).toEqual(['ggml_metal_buffer_init: error: failed to allocate buffer, size = 18000.00 MiB']);
+  });
+
+  it('does not take another process on the port for the server it started', async () => {
+    const impostor = await fakeServer({
+      'GET /health': (_, res) => json(res, 200, { status: 'ok' }),
+      'GET /props': (_, res) => json(res, 200, { build_info: 'b1', total_slots: 1, model_path: '/models/other.gguf' }),
+    });
+    servers.push(impostor);
+    expect(await isOurServer(impostor.url, 'the-key', '/models/mine.gguf')).toBe(false);
+    const keyless = await fakeServer({ 'GET /props': (req, res) => (req.headers.authorization === 'Bearer the-key' ? json(res, 200, { model_path: '/models/mine.gguf' }) : json(res, 401, {})) });
+    servers.push(keyless);
+    expect(await isOurServer(keyless.url, 'the-key', '/models/mine.gguf')).toBe(true);
+    expect(await isOurServer(keyless.url, 'a-guess', '/models/mine.gguf')).toBe(false);
   });
 
   it('picks the cause out of llama-server\'s log, without timestamps', () => {
@@ -66,9 +95,33 @@ describe('starting llama-server for a file on disk', () => {
     ]);
     expect(new StartError('stopped', ['a', 'b']).reason).toEqual(['a', 'b']);
   });
+});
 
-  it('finds llama-server on the PATH', () => {
-    expect(findLlamaServer({ PATH: `/nonexistent:${dir}` })).toBe(serving);
-    expect(findLlamaServer({ PATH: '/nonexistent' })).toBeUndefined();
+describe('finding llama-server', () => {
+  const project = join(dir, 'project');
+  const inProject = join(project, 'node_modules', '.bin');
+  mkdirSync(inProject, { recursive: true });
+  symlinkSync(serving, join(inProject, 'llama-server'));
+  const linked = join(dir, 'bin');
+  mkdirSync(linked);
+  symlinkSync(serving, join(linked, 'llama-server'));
+  const planted = join(project, 'tools', 'llama-server');
+  mkdirSync(join(project, 'tools'));
+  writeFileSync(planted, '#!/bin/sh\n');
+  chmodSync(planted, 0o755);
+  const leadsIn = join(dir, 'leads-in');
+  mkdirSync(leadsIn);
+  symlinkSync(planted, join(leadsIn, 'llama-server'));
+
+  it('takes the first one on the PATH, by its real path', () => {
+    expect(findLlamaServer({ PATH: `/nonexistent:${linked}` }, project)).toBe(serving);
+    expect(findLlamaServer({ PATH: '/nonexistent' }, project)).toBeUndefined();
+  });
+
+  it('skips relative PATH entries and anything inside the project folder', () => {
+    expect(findLlamaServer({ PATH: `node_modules/.bin:.:${inProject}` }, project)).toBeUndefined();
+    expect(findLlamaServer({ PATH: `${inProject}:${linked}` }, project)).toBe(serving);
+    expect(findLlamaServer({ PATH: leadsIn }, project), 'a link outside that leads into the project').toBeUndefined();
+    expect(findLlamaServer({ PATH: leadsIn }, join(dir, 'elsewhere'))).toBe(planted);
   });
 });

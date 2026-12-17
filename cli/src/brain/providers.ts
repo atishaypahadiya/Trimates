@@ -39,7 +39,8 @@ export function apiBrain(id: ProviderId, model: string, key: string): Brain {
   }
 }
 
-// Local servers take no key, but the SDK requires one; this placeholder is all they see.
-export function localBrain(kind: ServerKind, url: string, model: string): Brain {
-  return new OpenAICompatibleBrain({ provider: kind, model, baseURL: `${url}/v1`, apiKey: 'local' });
+// A server the user runs takes no key, but the SDK requires one: the placeholder is all it sees.
+// A llama-server Trimates started has its own key.
+export function localBrain(kind: ServerKind, url: string, model: string, apiKey = 'local'): Brain {
+  return new OpenAICompatibleBrain({ provider: kind, model, baseURL: `${url}/v1`, apiKey });
 }
