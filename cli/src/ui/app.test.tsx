@@ -16,7 +16,7 @@ describe('the blank chat', () => {
     expect(out[11]).toMatch(/^╭─+╮$/);
     expect(out[12]).toMatch(/^│ > +│$/);
     expect(out[13]).toMatch(/^╰─+╯$/);
-    expect(out[14]).toMatch(/^    \/ for commands · \? for shortcuts +no model · no agent$/);
+    expect(out[14]).toMatch(/^    \/ for commands · \? for shortcuts +claude-opus-5-5 · no agent$/);
   });
 
   it('gives the rule, the version, the box and the hint one right edge, the terminal width', () => {

@@ -1,0 +1,39 @@
+import { AnthropicBrain } from './anthropic.js';
+import type { Brain } from './brain.js';
+import { GoogleBrain } from './google.js';
+import { OpenAICompatibleBrain } from './openai-compatible.js';
+
+export type ProviderId = 'anthropic' | 'openai' | 'xai' | 'google';
+
+export type Provider = { id: ProviderId; name: string; envVar: string; model: string; baseURL?: string };
+
+// Trimates' model per provider, checked on 2026-12-17 against each provider's own models page:
+// - Anthropic: "start with Claude Opus 5.5 for most workloads" (platform.claude.com/docs/en/models/overview).
+// - OpenAI: GPT-6.2 Sol, "our go-to model for everyday work" (developers.openai.com/api/docs/models).
+// - xAI: "for everything else, including code, use Grok 4.7" (docs.grok.com/docs/models).
+// - Google: "for any new projects, use Gemini 4 Hydrogen or 3.5 Flash-Lite" (aistudio.google.com/docs/models).
+export const PROVIDERS: readonly Provider[] = [
+  { id: 'anthropic', name: 'Anthropic', envVar: 'ANTHROPIC_API_KEY', model: 'claude-opus-5-5' },
+  { id: 'openai', name: 'OpenAI', envVar: 'OPENAI_API_KEY', model: 'gpt-6.2-sol', baseURL: 'https://api.openai.com/v1' },
+  { id: 'xai', name: 'xAI', envVar: 'XAI_API_KEY', model: 'grok-4.7', baseURL: 'https://api.x.ai/v1' },
+  { id: 'google', name: 'Google', envVar: 'GEMINI_API_KEY', model: 'gemini-4-hydrogen' },
+];
+
+export function provider(id: string): Provider {
+  const found = PROVIDERS.find((p) => p.id === id);
+  if (!found) throw new Error(`unknown provider ${id}`);
+  return found;
+}
+
+export function apiBrain(id: ProviderId, model: string, key: string): Brain {
+  const p = provider(id);
+  switch (id) {
+    case 'anthropic':
+      return new AnthropicBrain(model, key);
+    case 'google':
+      return new GoogleBrain(model, key);
+    case 'openai':
+    case 'xai':
+      return new OpenAICompatibleBrain({ provider: id, model, baseURL: p.baseURL!, apiKey: key });
+  }
+}

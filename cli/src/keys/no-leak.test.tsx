@@ -1,0 +1,122 @@
+import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { BrainError } from '../brain/brain.js';
+import { FileConfigStore } from '../config/store.js';
+import { renderAt, tick, unmountAll } from '../test/render.js';
+import { FOLDER, services } from '../test/services.js';
+import { App } from '../ui/app.js';
+import { KeychainStore } from './keys.js';
+
+const spawned: unknown[][] = vi.hoisted(() => []);
+vi.mock('node:child_process', async (original) => {
+  const real = await original<typeof import('node:child_process')>();
+  const record = (name: string) => (...args: unknown[]) => {
+    spawned.push([name, ...args]);
+    throw new Error('Trimates must not start a process here');
+  };
+  return { ...real, spawn: record('spawn'), spawnSync: record('spawnSync'), exec: record('exec'), execSync: record('execSync'), execFile: record('execFile'), execFileSync: record('execFileSync'), fork: record('fork') };
+});
+
+// The real KeychainStore, over an in-memory stand-in for the native binding.
+const keychain = vi.hoisted(() => new Map<string, string>());
+vi.mock('@napi-rs/keyring', () => ({
+  Entry: class {
+    constructor(private service: string, private account: string) {}
+    setPassword(p: string) { keychain.set(`${this.service}/${this.account}`, p); }
+    getPassword() { return keychain.get(`${this.service}/${this.account}`) ?? null; }
+    deletePassword() { return keychain.delete(`${this.service}/${this.account}`); }
+  },
+}));
+
+const KEY = 'sk-leakcheck-7f3a9c2e1b8d4f6a0e5c';
+const ENV_KEY = 'sk-leakcheck-env-5b1d9e7c3a2f8e4d';
+const paste = (text: string) => `\x1b[200~${text}\x1b[201~`;
+
+// Any 8 characters in a row from a key would be a leak; the masked field shows none.
+function leaks(text: string, key: string): boolean {
+  for (let i = 0; i + 8 <= key.length; i++) if (text.includes(key.slice(i, i + 8))) return true;
+  return false;
+}
+
+const home = mkdtempSync(join(tmpdir(), 'trimates-leak-'));
+afterAll(() => rmSync(home, { recursive: true, force: true }));
+
+let logged: string[];
+beforeEach(() => {
+  logged = [];
+  spawned.length = 0;
+  keychain.clear();
+  const capture = (...args: unknown[]) => { logged.push(args.map(String).join(' ')); };
+  for (const method of ['log', 'info', 'warn', 'error', 'debug', 'trace'] as const) vi.spyOn(console, method).mockImplementation(capture);
+  vi.spyOn(process.stdout, 'write').mockImplementation((chunk) => (capture(chunk), true));
+  vi.spyOn(process.stderr, 'write').mockImplementation((chunk) => (capture(chunk), true));
+});
+afterEach(() => {
+  unmountAll();
+  vi.restoreAllMocks();
+});
+
+async function press(r: ReturnType<typeof renderAt>, ...keys: string[]) {
+  for (const key of keys) {
+    await tick();
+    r.stdin.write(key);
+  }
+  await tick();
+}
+
+describe('a key never leaves the Keychain except to its provider', () => {
+  it('through pasting, checking, connecting and chatting', async () => {
+    const s = { ...services({ brain: undefined }, { env: {} }), config: new FileConfigStore(home), keys: new KeychainStore() };
+    s.config.write({ trustedFolders: [FOLDER] });
+    const r = renderAt(<App version="0.0.1" folder={FOLDER} services={s} />, 80);
+    await press(r, '\r', '1', paste(KEY), '\r', '\r', 'hello');
+
+    expect(keychain.get('trimates/anthropic')).toBe(KEY);
+    expect(r.lastFrame()).toMatch(/claude-opus-5-5 · no agent$/m);
+    expect(leaks(r.allFrames(), KEY), 'drawn on screen').toBe(false);
+    expect(leaks(logged.join('\n'), KEY), 'logged').toBe(false);
+    expect(leaks(readFileSync(join(home, 'config.json'), 'utf8'), KEY), 'in config.json').toBe(false);
+    expect(spawned, 'a process was started').toEqual([]);
+    expect(leaks([...process.argv, ...process.execArgv].join(' '), KEY), 'in argv').toBe(false);
+  });
+
+  it('when a provider echoes the key back in its error', async () => {
+    const s = services({ brain: undefined }, { env: {}, script: { failWith: new BrainError('auth', `Incorrect API key provided: ${KEY}.`) } });
+    const r = renderAt(<App version="0.0.1" folder={FOLDER} services={s} />, 80);
+    await press(r, '\r', '3', paste(KEY), '\r');
+    expect(r.lastFrame()).toContain('xAI refused the key.');
+    expect(leaks(r.allFrames(), KEY)).toBe(false);
+    expect(leaks(logged.join('\n'), KEY)).toBe(false);
+  });
+
+  it('from the environment: read, shown by name, never written', async () => {
+    const s = { ...services({ brain: undefined }, { env: { GEMINI_API_KEY: ENV_KEY } }), keys: new KeychainStore() };
+    const r = renderAt(<App version="0.0.1" folder={FOLDER} services={s} />, 80);
+    await press(r, '\r', '4');
+    expect(r.lastFrame()).toContain('key from GEMINI_API_KEY');
+    expect(keychain.size).toBe(0);
+    expect(leaks(r.allFrames(), ENV_KEY)).toBe(false);
+    expect(leaks(JSON.stringify(s.config.read()), ENV_KEY)).toBe(false);
+  });
+});
+
+describe('the source and the snapshots', () => {
+  const files = (dir: string): string[] =>
+    readdirSync(dir).flatMap((name) => {
+      const path = join(dir, name);
+      return statSync(path).isDirectory() ? files(path) : [path];
+    });
+  const src = join(import.meta.dirname, '..');
+
+  it('never use the security command, which puts a key in ps', () => {
+    for (const file of files(src).filter((f) => /\.tsx?$/.test(f) && !f.endsWith('no-leak.test.tsx')))
+      expect(readFileSync(file, 'utf8'), file).not.toMatch(/(add|find)-generic-password|['"`]security['"`]/);
+  });
+
+  it('hold nothing shaped like a real key', () => {
+    for (const file of files(src).filter((f) => f.endsWith('.snap')))
+      expect(readFileSync(file, 'utf8'), file).not.toMatch(/sk-(ant-|proj-)?[A-Za-z0-9_-]{20,}|xai-[A-Za-z0-9]{20,}|AIza[0-9A-Za-z_-]{30,}/);
+  });
+});

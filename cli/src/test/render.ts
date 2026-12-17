@@ -42,10 +42,11 @@ const mounted: Instance[] = [];
 
 export function renderAt(tree: ReactElement, columns: number, rows = 40) {
   const stdout = new FakeStdout(columns, rows);
+  const stderr = new FakeStdout(columns, rows);
   const stdin = new FakeStdin();
   const instance = render(tree, {
     stdout: stdout as unknown as NodeJS.WriteStream,
-    stderr: new FakeStdout(columns, rows) as unknown as NodeJS.WriteStream,
+    stderr: stderr as unknown as NodeJS.WriteStream,
     stdin: stdin as unknown as NodeJS.ReadStream,
     debug: true,
     exitOnCtrlC: false,
@@ -56,6 +57,8 @@ export function renderAt(tree: ReactElement, columns: number, rows = 40) {
     instance,
     stdin,
     // Skip writes of control sequences alone, such as showing the cursor again on exit.
+    // Every frame ever drawn, for checks that something never appeared at all.
+    allFrames: () => [...stdout.frames, ...stderr.frames].join('\n'),
     lastFrame: () => stdout.frames.filter((f) => f.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '').trim() !== '').at(-1) ?? '',
     resize(newColumns: number) {
       stdout.columns = newColumns;

@@ -1,0 +1,13 @@
+import { findKey } from '../keys/keys.js';
+import type { Services } from '../services.js';
+import type { Brain } from './brain.js';
+
+// The brain chosen last time, if its key can still be found. Not checked with the provider here:
+// the first message shows any problem, so launch does not wait on the network.
+export function resumeBrain(services: Services): Brain | undefined {
+  const choice = services.config.read().brain;
+  if (choice?.kind !== 'api') return undefined;
+  const id = choice.provider as Parameters<typeof findKey>[0];
+  const found = findKey(id, services.keys, services.env);
+  return found ? services.apiBrain(id, choice.model, found.key) : undefined;
+}

@@ -12,7 +12,7 @@ Three verifiers for your web app.                                 v0.0.1
 ╭──────────────────────────────────────────────────────────────────────╮
 │ >                                                                    │
 ╰──────────────────────────────────────────────────────────────────────╯
-    / for commands · ? for shortcuts                 no model · no agent"
+    / for commands · ? for shortcuts          claude-opus-5-5 · no agent"
 `;
 
 exports[`the blank chat > matches the blank screen at 80 columns 1`] = `
@@ -30,7 +30,7 @@ Three verifiers for your web app.                                         v0.0.1
 ╭──────────────────────────────────────────────────────────────────────────────╮
 │ >                                                                            │
 ╰──────────────────────────────────────────────────────────────────────────────╯
-    / for commands · ? for shortcuts                         no model · no agent"
+    / for commands · ? for shortcuts                  claude-opus-5-5 · no agent"
 `;
 
 exports[`the blank chat > matches the blank screen at 120 columns 1`] = `
@@ -48,5 +48,5 @@ Three verifiers for your web app.                                               
 ╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
 │ >                                                                                                                    │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
-    / for commands · ? for shortcuts                                                                 no model · no agent"
+    / for commands · ? for shortcuts                                                          claude-opus-5-5 · no agent"
 `;
