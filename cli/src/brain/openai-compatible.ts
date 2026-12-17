@@ -1,7 +1,8 @@
 import OpenAI from 'openai';
 import { type Brain, BrainError, type ChatMessage, classify, type StreamPart, ThinkSplitter } from './brain.js';
 
-export type OpenAICompatibleOptions = { provider: string; model: string; baseURL: string; apiKey: string };
+// startsInThought: asked once per stream, whether this model's output begins inside its reasoning.
+export type OpenAICompatibleOptions = { provider: string; model: string; baseURL: string; apiKey: string; startsInThought?: (model: string, signal: AbortSignal) => Promise<boolean> };
 
 // Chat Completions, not the Responses API: llama-server, LM Studio, Ollama and xAI all serve it.
 export class OpenAICompatibleBrain implements Brain {
@@ -25,12 +26,15 @@ export class OpenAICompatibleBrain implements Brain {
         { model: this.model, stream: true, messages: [{ role: 'system', content: system }, ...messages] },
         { signal },
       );
-      const inline = new ThinkSplitter();
+      const inline = new ThinkSplitter((await this.options.startsInThought?.(this.model, signal)) ?? false);
       for await (const chunk of stream) {
         // Reasoning outside the reply: llama-server and DeepSeek name it reasoning_content, Ollama reasoning.
         const delta = chunk.choices[0]?.delta as { content?: string | null; reasoning_content?: string | null; reasoning?: string | null } | undefined;
         const thinking = delta?.reasoning_content ?? delta?.reasoning;
-        if (thinking) yield { type: 'thinking', text: thinking };
+        if (thinking) {
+          inline.separated();
+          yield { type: 'thinking', text: thinking };
+        }
         if (delta?.content) yield* inline.push(delta.content);
       }
       yield* inline.flush();

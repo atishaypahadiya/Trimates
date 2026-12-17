@@ -1,7 +1,8 @@
 export type ChatMessage = { role: 'user' | 'assistant'; content: string };
 
 // Reasoning models send their thinking before the answer; the screen keeps it apart.
-export type StreamPart = { type: 'text' | 'thinking'; text: string };
+// replacesThinking: what was sent as thinking was the reply after all, as when a reasoning block never closed.
+export type StreamPart = { type: 'text' | 'thinking'; text: string; replacesThinking?: boolean };
 
 export interface Brain {
   readonly provider: string;
@@ -57,9 +58,23 @@ const CLOSE = '</think>';
 
 // Some models write their reasoning inline as <think>...</think> at the start of the reply, and a
 // tag can be split across chunks. Only a leading tag counts: a reply may mention "<think>" later.
+// startsInThought: the server's chat template opens <think> in the prompt, so the model's output begins
+// inside its reasoning and only </think> comes over the wire (Ollama with qwen3).
 export class ThinkSplitter {
-  private state: 'start' | 'thinking' | 'after' | 'text' = 'start';
+  private state: 'start' | 'thinking' | 'after' | 'text';
   private held = '';
+  private implicit: boolean;
+  private thought = '';
+
+  constructor(startsInThought = false) {
+    this.implicit = startsInThought;
+    this.state = 'start';
+  }
+
+  // The server separates reasoning itself, so the content is the reply.
+  separated() {
+    if (this.implicit && this.state === 'start' && !this.held) this.implicit = false;
+  }
 
   push(chunk: string): StreamPart[] {
     let text = this.held + chunk;
@@ -74,17 +89,18 @@ export class ThinkSplitter {
       if (lead.startsWith(OPEN)) {
         this.state = 'thinking';
         text = lead.slice(OPEN.length);
-      } else this.state = 'text';
+      } else this.state = this.implicit ? 'thinking' : 'text';
     }
     if (this.state === 'thinking') {
       const end = text.indexOf(CLOSE);
       if (end === -1) {
         const keep = partialSuffix(text, CLOSE);
-        if (text.length > keep) out.push({ type: 'thinking', text: text.slice(0, text.length - keep) });
+        if (text.length > keep) out.push(this.think(text.slice(0, text.length - keep)));
         this.held = text.slice(text.length - keep);
         return out;
       }
-      if (end > 0) out.push({ type: 'thinking', text: text.slice(0, end) });
+      if (end > 0) out.push(this.think(text.slice(0, end)));
+      this.implicit = false;
       this.state = 'after';
       text = text.slice(end + CLOSE.length);
     }
@@ -100,8 +116,18 @@ export class ThinkSplitter {
   flush(): StreamPart[] {
     const rest = this.held;
     this.held = '';
+    // Reasoning that was only assumed and never closed was the reply all along.
+    if (this.implicit && this.state === 'thinking') {
+      const all = this.thought + rest;
+      return all ? [{ type: 'text', text: all.trimStart(), replacesThinking: true }] : [];
+    }
     if (!rest) return [];
     return [{ type: this.state === 'thinking' ? 'thinking' : 'text', text: rest }];
+  }
+
+  private think(text: string): StreamPart {
+    if (this.implicit) this.thought += text;
+    return { type: 'thinking', text };
   }
 }
 

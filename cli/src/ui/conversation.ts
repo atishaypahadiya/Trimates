@@ -27,6 +27,7 @@ export function useConversation(folder: string, initial: { entries?: Entry[]; me
     setLive({ ...state });
     try {
       for await (const part of brain.stream(systemPrompt(folder), turn, abort.signal)) {
+        if (part.replacesThinking) state.thinking = '';
         if (part.type === 'thinking') state.thinking += part.text;
         else {
           state.firstTextAt ??= Date.now();

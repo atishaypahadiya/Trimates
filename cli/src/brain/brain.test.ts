@@ -57,15 +57,15 @@ const anthropicEvents = (texts: string[], stop = 'end_turn', thinking?: string) 
 ];
 
 describe('the OpenAI-compatible brain', () => {
-  it('keeps reasoning apart, wherever the server puts it', async () => {
+  it('keeps reasoning apart when the server sends it in reasoning_content or reasoning', async () => {
     const s = await serve({
       'POST /v1/chat/completions': (_req, res) =>
-        sse(res, [openaiDelta({ reasoning_content: 'llama-server thinks. ' }), openaiDelta({ reasoning: 'Ollama thinks.' }), openaiChunk('Answer.'), '[DONE]']),
+        sse(res, [openaiDelta({ reasoning_content: 'One field. ' }), openaiDelta({ reasoning: 'The other.' }), openaiChunk('Answer.'), '[DONE]']),
     });
     const brain = new OpenAICompatibleBrain({ provider: 'llama-server', model: 'qwen3:4b', baseURL: `${s.url}/v1`, apiKey: 'local' });
     expect(await parts(brain)).toEqual([
-      { type: 'thinking', text: 'llama-server thinks. ' },
-      { type: 'thinking', text: 'Ollama thinks.' },
+      { type: 'thinking', text: 'One field. ' },
+      { type: 'thinking', text: 'The other.' },
       { type: 'text', text: 'Answer.' },
     ]);
   });
@@ -74,7 +74,7 @@ describe('the OpenAI-compatible brain', () => {
     const s = await serve({
       'POST /v1/chat/completions': (_req, res) => sse(res, [openaiChunk('<thi'), openaiChunk('nk>Let me see.</th'), openaiChunk('ink>\n\nIt is 4.'), '[DONE]']),
     });
-    const brain = new OpenAICompatibleBrain({ provider: 'ollama', model: 'qwen3:4b', baseURL: `${s.url}/v1`, apiKey: 'local' });
+    const brain = new OpenAICompatibleBrain({ provider: 'llama-server', model: 'qwen3:4b', baseURL: `${s.url}/v1`, apiKey: 'local' });
     const out = await parts(brain);
     expect(out.filter((p) => p.type === 'thinking').map((p) => p.text).join('')).toBe('Let me see.');
     expect(await collect(brain)).toBe('It is 4.');

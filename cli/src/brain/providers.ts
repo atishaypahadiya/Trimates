@@ -42,5 +42,25 @@ export function apiBrain(id: ProviderId, model: string, key: string): Brain {
 // A server the user runs takes no key, but the SDK requires one: the placeholder is all it sees.
 // A llama-server Trimates started has its own key.
 export function localBrain(kind: ServerKind, url: string, model: string, apiKey = 'local'): Brain {
-  return new OpenAICompatibleBrain({ provider: kind, model, baseURL: `${url}/v1`, apiKey });
+  return new OpenAICompatibleBrain({ provider: kind, model, baseURL: `${url}/v1`, apiKey, ...(kind === 'ollama' ? { startsInThought: ollamaStartsInThought(url) } : {}) });
+}
+
+// Ollama's OpenAI endpoint leaves a thinking model's reasoning in the reply, and its chat template
+// opens <think> in the prompt, so only </think> arrives. Its own /api/show says which models do this.
+export function ollamaStartsInThought(url: string) {
+  const known = new Map<string, boolean>();
+  return async (model: string, signal: AbortSignal): Promise<boolean> => {
+    const cached = known.get(model);
+    if (cached !== undefined) return cached;
+    try {
+      const res = await fetch(`${url}/api/show`, { method: 'POST', body: JSON.stringify({ model }), headers: { 'content-type': 'application/json' }, signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]) });
+      const show = (await res.json()) as { capabilities?: unknown; template?: unknown };
+      const thinks = Array.isArray(show.capabilities) && show.capabilities.includes('thinking') && typeof show.template === 'string' && show.template.includes('</think>');
+      known.set(model, thinks);
+      return thinks;
+    } catch {
+      // Without the answer the reply streams as it comes; a leading <think> is still caught.
+      return false;
+    }
+  };
 }
