@@ -4,7 +4,6 @@ import { AMBER } from './theme.js';
 
 export type Option<T> = { value: T; label: string; detail?: string; disabled?: boolean };
 
-
 // limit: show at most this many options, scrolling with the marker. numbers: pick by digit,
 // off where digits are typed into a filter. Every choice carries its key hint, built from the
 // keys this list handles unless the screen words it itself.

@@ -5,6 +5,9 @@ import type { Entry } from './blocks.js';
 
 export type Live = { text: string; thinking: string; startedAt: number; firstTextAt?: number };
 
+// A run this long ends with one dim line saying how long it took; a quick reply does not need it.
+export const WORKED_MS = 10_000;
+
 // The conversation: what is on screen, what the model has been sent, and the reply in progress.
 export function useConversation(folder: string, initial: { entries?: Entry[]; messages?: ChatMessage[] } = {}) {
   const [entries, setEntries] = useState<Entry[]>(initial.entries ?? []);
@@ -15,7 +18,7 @@ export function useConversation(folder: string, initial: { entries?: Entry[]; me
   const append = (...more: Entry[]) => setEntries((now) => [...now, ...more]);
 
   // Resolves once the reply is done, failed or stopped; says which.
-  const send = async (brain: Brain, text: string): Promise<'done' | 'failed' | 'stopped'> => {
+  const send = async (brain: Brain, text: string): Promise<{ outcome: 'done' | 'failed' | 'stopped'; ms: number }> => {
     append({ kind: 'user', text });
     const turn: ChatMessage[] = [...messages.current, { role: 'user', content: text }];
     const abort = new AbortController();
@@ -38,7 +41,7 @@ export function useConversation(folder: string, initial: { entries?: Entry[]; me
         append({ kind: 'error', text: e.message, hint: hint(e) });
         setLive(undefined);
         controller.current = undefined;
-        return 'failed';
+        return { outcome: 'failed', ms: Date.now() - state.startedAt };
       }
     }
     controller.current = undefined;
@@ -51,10 +54,12 @@ export function useConversation(folder: string, initial: { entries?: Entry[]; me
         ...(state.thinking ? { thinking: state.thinking, thoughtMs: (state.firstTextAt ?? Date.now()) - state.startedAt } : {}),
       });
     if (stopped) reply.push({ kind: 'interrupted' });
+    const ms = Date.now() - state.startedAt;
+    if (!stopped && ms >= WORKED_MS) reply.push({ kind: 'worked', ms });
     append(...reply);
     if (state.text) messages.current = [...turn, { role: 'assistant', content: state.text }];
     setLive(undefined);
-    return stopped ? 'stopped' : 'done';
+    return { outcome: stopped ? 'stopped' : 'done', ms };
   };
 
   const stop = () => controller.current?.abort();

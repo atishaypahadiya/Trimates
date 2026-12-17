@@ -28,9 +28,11 @@ type Props = {
   hint: React.ReactNode;
   onSubmit: (text: string) => void;
   onCommand: (name: string, arg: string) => boolean;
+  // Down past the newest message: the rows under the box take the keys if there are any.
+  onDownOut?: () => void;
 };
 
-export function PromptBox({ active, history, commands, load, hint, onSubmit, onCommand }: Props) {
+export function PromptBox({ active, history, commands, load, hint, onSubmit, onCommand, onDownOut }: Props) {
   const [value, setValue] = useState('');
   const [selected, setSelected] = useState(0);
   const [error, setError] = useState<string | undefined>(undefined);
@@ -113,6 +115,7 @@ export function PromptBox({ active, history, commands, load, hint, onSubmit, onC
       }
       if (key.upArrow || key.downArrow) {
         if (menu) return setSelected((s) => (s + (key.upArrow ? -1 : 1) + matches.length) % matches.length);
+        if (key.downArrow && !walk.current && onDownOut) return onDownOut();
         return recall(key.upArrow ? -1 : 1);
       }
       if (key.backspace || key.delete) {

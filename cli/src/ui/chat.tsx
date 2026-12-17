@@ -1,10 +1,12 @@
 import { Box, Text, useInput, useWindowSize } from 'ink';
+import { useState } from 'react';
 import type { Brain } from '../brain/brain.js';
 import { modelName } from '../local/detect.js';
 import type { Command } from './commands.js';
 import type { Live } from './conversation.js';
 import { printable } from './printable.js';
 import { type Draft, PromptBox } from './prompt.js';
+import { type Run, Runs } from './runs.js';
 import { Status } from './status.js';
 
 // Indented to the text typed in the box: its border, its padding and the "> ".
@@ -32,6 +34,7 @@ type ChatInputProps = {
   brain: Brain;
   live: Live | undefined;
   queued: string[];
+  runs?: Run[];
   history: string[];
   commands: Command[];
   load?: Draft;
@@ -42,8 +45,9 @@ type ChatInputProps = {
 };
 
 // The bottom of the chat: what is working, what waits its turn, the input box and the hint line.
-export function ChatInput({ brain, live, queued, history, commands, load, notice, onSubmit, onCommand, onStop }: ChatInputProps) {
-  const running = live !== undefined;
+export function ChatInput({ brain, live, queued, runs = [], history, commands, load, notice, onSubmit, onCommand, onStop }: ChatInputProps) {
+  const running = live !== undefined || runs.length > 0;
+  const [inRuns, setInRuns] = useState(false);
   useInput(
     (_input, key) => {
       if (key.escape) onStop();
@@ -60,14 +64,16 @@ export function ChatInput({ brain, live, queued, history, commands, load, notice
       ))}
       {(live || queued.length > 0) && <Text> </Text>}
       <PromptBox
-        active
+        active={!inRuns}
         history={history}
         commands={commands}
         {...(load ? { load } : {})}
         hint={<Hint brain={brain} running={running} {...(notice ? { notice } : {})} />}
         onSubmit={onSubmit}
         onCommand={onCommand}
+        {...(runs.length ? { onDownOut: () => setInRuns(true) } : {})}
       />
+      <Runs runs={runs} focused={inRuns} onLeave={() => setInRuns(false)} />
     </>
   );
 }

@@ -47,6 +47,11 @@ export class TerminalInput extends EventEmitter {
     this.emit('readable');
   };
 
+  // A bell, and a desktop notification where the terminal shows OSC 9 (iTerm2, WezTerm, Ghostty); others ignore it.
+  notify(message: string) {
+    writeNow(`\x07\x1b]9;${message.replace(/[\x00-\x1f\x7f]/g, ' ')}\x07`);
+  }
+
   read = () => {
     const out = this.buffer;
     this.buffer = null;

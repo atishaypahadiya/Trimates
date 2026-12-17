@@ -1,5 +1,5 @@
 import { Text, useApp, useInput, useWindowSize } from 'ink';
-import { Component, type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
+import { Component, type ReactNode, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import type { Brain } from '../brain/brain.js';
 import { provider, PROVIDERS } from '../brain/providers.js';
 import { resumeBrain } from '../brain/resume.js';
@@ -7,18 +7,20 @@ import type { BrainChoice } from '../config/store.js';
 import { isTrusted, trust } from '../config/trust.js';
 import { modelName } from '../local/detect.js';
 import type { Services } from '../services.js';
-import { duration, entryLines, stack } from './blocks.js';
+import { collapsible, duration, entryLines, stack } from './blocks.js';
 import { ChatInput } from './chat.js';
 import { COMMANDS, SHORTCUTS } from './commands.js';
 import { useConversation } from './conversation.js';
 import { headerLines } from './header-lines.js';
 import { ModelPicker } from './model-picker.js';
 import type { Draft } from './prompt.js';
-import { Screen } from './screen.js';
+import { Screen, TerminalContext } from './screen.js';
 import { Setup } from './setup/setup.js';
 import { TrustPrompt } from './trust.js';
 
 const DOUBLE_PRESS_MS = 2000;
+// A run this long rings when it ends, if the terminal is not in front.
+const NOTIFY_MS = 30_000;
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 type LocalChoice = Extract<BrainChoice, { kind: 'local' }>;
@@ -84,6 +86,8 @@ function Shell({ version, folder, services, resume = false, dev = false, onRepor
   const [lastCtrlC, setLastCtrlC] = useState(0);
   const [load, setLoad] = useState<Draft | undefined>(undefined);
   const [queued, setQueued] = useState<string[]>([]);
+  const [expanded, setExpanded] = useState<ReadonlySet<number>>(new Set());
+  const terminal = useContext(TerminalContext);
   const fill = (text: string) => setLoad((d) => ({ text, seq: (d?.seq ?? 0) + 1 }));
 
   // Saved after each finished turn, so --continue has it however Trimates stops.
@@ -122,6 +126,15 @@ function Shell({ version, folder, services, resume = false, dev = false, onRepor
   }, [lastCtrlC]);
 
   useInput((input, key) => {
+    if (key.ctrl && input === 'o') {
+      const latest = convo.entries.findLastIndex(collapsible);
+      if (latest === -1) return;
+      return setExpanded((now) => {
+        const next = new Set(now);
+        if (!next.delete(latest)) next.add(latest);
+        return next;
+      });
+    }
     if (!(key.ctrl && input === 'c')) return;
     if (lastCtrlC && Date.now() - lastCtrlC <= DOUBLE_PRESS_MS) return leave();
     setLastCtrlC(Date.now());
@@ -131,10 +144,10 @@ function Shell({ version, folder, services, resume = false, dev = false, onRepor
   });
 
   const lines = useMemo(() => {
-    const blocks = [headerLines(columns, version), ...convo.entries.map((e) => entryLines(e, columns))];
+    const blocks = [headerLines(columns, version), ...convo.entries.map((e, i) => entryLines(e, columns, expanded.has(i)))];
     if (convo.live?.text) blocks.push(entryLines({ kind: 'assistant', text: convo.live.text }, columns));
     return stack(blocks);
-  }, [columns, version, convo.entries, convo.live]);
+  }, [columns, version, convo.entries, convo.live, expanded]);
   const tail = `${convo.entries.length}:${convo.live?.text.length ?? -1}`;
 
   const answer = (trusted: boolean) => {
@@ -172,6 +185,7 @@ function Shell({ version, folder, services, resume = false, dev = false, onRepor
       }
       case '/clear':
         convo.clear();
+        setExpanded(new Set());
         return true;
     }
     if (dev && name === '/crash') {
@@ -185,10 +199,16 @@ function Shell({ version, folder, services, resume = false, dev = false, onRepor
     return false;
   };
 
+  const run = (brain: Brain, text: string) => {
+    sentHere.current++;
+    void convo.send(brain, text).then(({ outcome, ms }) => {
+      if (outcome !== 'stopped' && ms >= NOTIFY_MS && terminal?.focused === false) terminal.notify(`Trimates: ${outcome === 'done' ? 'the reply is ready' : 'the reply failed'} after ${duration(ms)}`);
+    });
+  };
+
   const send = (brain: Brain, text: string) => {
     if (convo.live) return setQueued((q) => [...q, text]);
-    sentHere.current++;
-    void convo.send(brain, text);
+    run(brain, text);
   };
 
   // A queued message goes when the reply before it is done; an interrupt hands the queue back to the input instead.
@@ -197,8 +217,7 @@ function Shell({ version, folder, services, resume = false, dev = false, onRepor
     if (convo.live || !queued.length || !brainNow) return;
     const [next, ...rest] = queued;
     setQueued(rest);
-    sentHere.current++;
-    void convo.send(brainNow, next!);
+    run(brainNow, next!);
   }, [convo.live, queued, brainNow]);
 
   const stop = () => {
