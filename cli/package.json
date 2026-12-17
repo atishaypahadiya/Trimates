@@ -30,7 +30,8 @@
     "build": "rm -rf dist && tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit",
     "test": "npm run build && vitest run",
-    "prepack": "npm run build"
+    "prepack": "npm run build",
+    "pack:check": "node scripts/pack-check.js"
   },
   "dependencies": {
     "ink": "^8.0.0",
