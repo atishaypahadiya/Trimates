@@ -1,0 +1,135 @@
+import { Box, Text, useInput } from 'ink';
+import { useRef, useState } from 'react';
+import { type Brain, BrainError, type ChatMessage, hint } from '../brain/brain.js';
+import { systemPrompt } from '../brain/system.js';
+import { modelName } from '../local/detect.js';
+import { printable } from './printable.js';
+import { TextInput } from './text-input.js';
+
+export const PROMPT_COLOR = '#E8A951';
+// Indented to the text typed in the box: its border, its padding and the "> ".
+const HINT_INDENT = 4;
+
+export type Entry =
+  | { kind: 'user'; text: string }
+  | { kind: 'assistant'; text: string; stopped: boolean }
+  | { kind: 'error'; text: string; hint: string }
+  | { kind: 'note'; text: string };
+
+export function EntryView({ entry }: { entry: Entry }) {
+  switch (entry.kind) {
+    case 'user':
+      return (
+        <Text>
+          <Text color={PROMPT_COLOR}>{'> '}</Text>
+          {printable(entry.text)}
+        </Text>
+      );
+    case 'assistant':
+      return (
+        <Box flexDirection="column">
+          <Text>{printable(entry.text, { multiline: true })}</Text>
+          {entry.stopped && <Text dimColor>stopped</Text>}
+        </Box>
+      );
+    case 'error':
+      return (
+        <Box flexDirection="column">
+          <Text>
+            <Text color="#C1282D">✗ </Text>
+            {printable(entry.text)}
+          </Text>
+          <Text dimColor>{entry.hint}</Text>
+        </Box>
+      );
+    case 'note':
+      return <Text dimColor>{printable(entry.text, { multiline: true })}</Text>;
+  }
+}
+
+function Hint({ brain, streaming }: { brain: Brain; streaming: boolean }) {
+  return (
+    <Box justifyContent="space-between" paddingLeft={HINT_INDENT}>
+      <Text dimColor>{streaming ? 'esc to stop' : '/ for commands · ? for shortcuts'}</Text>
+      <Text dimColor>{`${printable(modelName(brain.model))} · no agent`}</Text>
+    </Box>
+  );
+}
+
+export function Chat({
+  brain,
+  folder,
+  onEntry,
+  onCommand,
+}: {
+  brain: Brain;
+  folder: string;
+  onEntry: (entry: Entry) => void;
+  onCommand: (command: string) => boolean;
+}) {
+  const [text, setText] = useState('');
+  const [reply, setReply] = useState<string | undefined>(undefined);
+  const history = useRef<ChatMessage[]>([]);
+  const controller = useRef<AbortController | undefined>(undefined);
+  const streaming = reply !== undefined;
+
+  useInput((_input, key) => {
+    if (key.escape) controller.current?.abort();
+  }, { isActive: streaming });
+
+  const send = async (message: string) => {
+    onEntry({ kind: 'user', text: message });
+    const messages: ChatMessage[] = [...history.current, { role: 'user', content: message }];
+    const abort = new AbortController();
+    controller.current = abort;
+    let answer = '';
+    setReply('');
+    try {
+      for await (const part of brain.stream(systemPrompt(folder), messages, abort.signal)) {
+        answer += part;
+        setReply(answer);
+      }
+    } catch (error) {
+      if (!abort.signal.aborted) {
+        // A failed turn stays on screen but leaves the conversation, so the next message is sent as if it never happened.
+        const e = error instanceof BrainError ? error : new BrainError('other', String(error));
+        onEntry({ kind: 'error', text: e.message, hint: hint(e) });
+        setReply(undefined);
+        return;
+      }
+    } finally {
+      controller.current = undefined;
+    }
+    const stopped = abort.signal.aborted;
+    onEntry({ kind: 'assistant', text: answer, stopped });
+    if (answer) history.current = [...messages, { role: 'assistant', content: answer }];
+    setReply(undefined);
+  };
+
+  return (
+    <>
+      {streaming && (
+        <Box marginBottom={1}>
+          <Text>{reply ? printable(reply, { multiline: true }) : <Text dimColor>…</Text>}</Text>
+        </Box>
+      )}
+      <Box borderStyle="round" borderDimColor paddingX={1}>
+        <Text color={PROMPT_COLOR}>{'> '}</Text>
+        <TextInput
+          value={text}
+          onChange={setText}
+          active={!streaming}
+          onCancel={() => setText('')}
+          onSubmit={(value) => {
+            const message = value.trim();
+            if (!message) return;
+            setText('');
+            if (message.startsWith('/') && onCommand(message)) return;
+            void send(message);
+          }}
+        />
+      </Box>
+      <Hint brain={brain} streaming={streaming} />
+    </>
+  );
+}

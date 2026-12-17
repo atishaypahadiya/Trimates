@@ -1,6 +1,8 @@
 import { type Brain, BrainError, type ChatMessage } from '../brain/brain.js';
 
-export type FakeBrainScript = { models?: string[]; failWith?: BrainError; replies?: string[][] };
+// delayMs spaces the parts of a reply out, so a test can stop one partway.
+// failTimes: how many calls fail with failWith before the rest succeed; every call fails without it.
+export type FakeBrainScript = { models?: string[]; failWith?: BrainError; failTimes?: number; replies?: string[][]; delayMs?: number };
 
 export class FakeBrain implements Brain {
   readonly sent: { system: string; messages: ChatMessage[] }[] = [];
@@ -16,10 +18,14 @@ export class FakeBrain implements Brain {
     if (this.script.failWith) throw this.script.failWith;
     return this.script.models ?? [this.model];
   }
-  async *stream(system: string, messages: readonly ChatMessage[]): AsyncIterable<string> {
+  async *stream(system: string, messages: readonly ChatMessage[], signal: AbortSignal): AsyncIterable<string> {
     this.sent.push({ system, messages: [...messages] });
-    if (this.script.failWith) throw this.script.failWith;
+    if (this.script.failWith && (this.script.failTimes === undefined || this.script.failTimes-- > 0)) throw this.script.failWith;
     const reply = this.script.replies?.shift() ?? ['ok'];
-    for (const part of reply) yield part;
+    for (const part of reply) {
+      if (this.script.delayMs) await new Promise((resolve) => setTimeout(resolve, this.script.delayMs));
+      if (signal.aborted) throw new BrainError('network', 'Request was aborted.');
+      yield part;
+    }
   }
 }
