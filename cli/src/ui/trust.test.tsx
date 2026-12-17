@@ -1,0 +1,43 @@
+import { afterEach, describe, expect, it } from 'vitest';
+import { renderAt, tick, unmountAll } from '../test/render.js';
+import { FOLDER, services } from '../test/services.js';
+import { App } from './app.js';
+
+afterEach(unmountAll);
+
+describe('the trust question', () => {
+  it('is asked in a folder Trimates has not seen', () => {
+    const frame = renderAt(<App version="0.0.1" folder={FOLDER} services={services({ trustedFolders: [] })} />, 80).lastFrame();
+    expect(frame).toContain('Trust this folder? Trimates will read its files.');
+    expect(frame).toContain(FOLDER);
+    expect(frame).toMatch(/❯ 1\. Yes\n {2}2\. No/);
+    expect(frame).not.toContain('/ for commands');
+    expect(frame).toMatchSnapshot();
+  });
+
+  it('remembers Yes and opens the chat', async () => {
+    const s = services({ trustedFolders: [] });
+    const r = renderAt(<App version="0.0.1" folder={FOLDER} services={s} />, 80);
+    await tick();
+    r.stdin.write('\r');
+    await tick();
+    expect(s.config.read().trustedFolders).toEqual([FOLDER]);
+    expect(r.lastFrame()).toContain('/ for commands');
+  });
+
+  it('stops on No, without recording anything', async () => {
+    const s = services({ trustedFolders: [] });
+    const r = renderAt(<App version="0.0.1" folder={FOLDER} services={s} />, 80);
+    await tick();
+    r.stdin.write('2');
+    await expect(r.instance.waitUntilExit()).resolves.toBeUndefined();
+    expect(r.lastFrame()).toContain('Not trusted. Trimates read nothing and stopped.');
+    expect(s.config.read().trustedFolders).toEqual([]);
+  });
+
+  it('is not asked again in a trusted folder', () => {
+    const frame = renderAt(<App version="0.0.1" folder={FOLDER} services={services()} />, 80).lastFrame();
+    expect(frame).not.toContain('Trust this folder?');
+    expect(frame).toContain('/ for commands');
+  });
+});

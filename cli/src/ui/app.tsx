@@ -1,8 +1,13 @@
 import { Box, Text, useApp, useInput } from 'ink';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import type { ConfigStore } from '../config/store.js';
+import { isTrusted, trust } from '../config/trust.js';
 import { Header } from './header.js';
+import { TrustPrompt } from './trust.js';
 
 const PROMPT_COLOR = '#E8A951';
+
+export type Services = { config: ConfigStore };
 
 function Input() {
   const { exit } = useApp();
@@ -44,13 +49,35 @@ function Hint() {
   );
 }
 
-export function App({ version }: { version: string }) {
+function Declined() {
+  const { exit } = useApp();
+  useEffect(() => exit(), [exit]);
+  return <Text>Not trusted. Trimates read nothing and stopped.</Text>;
+}
+
+type Stage = 'trust' | 'declined' | 'chat';
+
+export function App({ version, folder, services }: { version: string; folder: string; services: Services }) {
+  const [stage, setStage] = useState<Stage>(() => (isTrusted(services.config, folder) ? 'chat' : 'trust'));
+
+  const answer = (trusted: boolean) => {
+    if (!trusted) return setStage('declined');
+    trust(services.config, folder);
+    setStage('chat');
+  };
+
   return (
     <Box flexDirection="column">
       <Header version={version} />
       <Text> </Text>
-      <Input />
-      <Hint />
+      {stage === 'trust' && <TrustPrompt folder={folder} onAnswer={answer} />}
+      {stage === 'declined' && <Declined />}
+      {stage === 'chat' && (
+        <>
+          <Input />
+          <Hint />
+        </>
+      )}
     </Box>
   );
 }

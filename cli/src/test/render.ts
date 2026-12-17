@@ -55,7 +55,8 @@ export function renderAt(tree: ReactElement, columns: number, rows = 40) {
   return {
     instance,
     stdin,
-    lastFrame: () => stdout.frames.at(-1) ?? '',
+    // Skip writes of control sequences alone, such as showing the cursor again on exit.
+    lastFrame: () => stdout.frames.filter((f) => f.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '').trim() !== '').at(-1) ?? '',
     resize(newColumns: number) {
       stdout.columns = newColumns;
       stdout.emit('resize');
