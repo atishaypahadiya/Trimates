@@ -32,9 +32,12 @@ function Input() {
   );
 }
 
+// Indented to the text typed in the box: its border, its padding and the "> ".
+const HINT_INDENT = 4;
+
 function Hint() {
   return (
-    <Box justifyContent="space-between" paddingX={2}>
+    <Box justifyContent="space-between" paddingLeft={HINT_INDENT}>
       <Text dimColor>/ for commands · ? for shortcuts</Text>
       <Text dimColor>no model · no agent</Text>
     </Box>

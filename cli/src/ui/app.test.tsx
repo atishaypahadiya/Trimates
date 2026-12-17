@@ -9,20 +9,31 @@ const lines = (frame: string) => frame.split('\n');
 describe('the blank chat', () => {
   it('shows the header, an empty input box and the hint line, and nothing else', () => {
     const out = lines(renderAt(<App version="0.0.1" />, 80).lastFrame());
-    // Ink drops trailing spaces, so the hint ends at its text: two columns in from the edge, under the box's text.
     // 10 header rows, a blank line, the three rows of the input box, the hint line.
     expect(out).toHaveLength(15);
     expect(out[10]).toBe('');
     expect(out[11]).toMatch(/^╭─+╮$/);
     expect(out[12]).toMatch(/^│ > +│$/);
     expect(out[13]).toMatch(/^╰─+╯$/);
-    expect(out[14]).toMatch(/^  \/ for commands · \? for shortcuts +no model · no agent$/);
+    expect(out[14]).toMatch(/^    \/ for commands · \? for shortcuts +no model · no agent$/);
   });
 
-  it('spans the terminal width', () => {
-    const out = lines(renderAt(<App version="0.0.1" />, 120).lastFrame());
-    expect(out[11]).toHaveLength(120);
-    expect(out[14]).toHaveLength(118);
+  it('gives the rule, the version, the box and the hint one right edge, the terminal width', () => {
+    for (const columns of [80, 120]) {
+      const out = lines(renderAt(<App version="0.0.1" />, columns).lastFrame());
+      for (const i of [8, 9, 11, 12, 13, 14]) expect(out[i], `line ${i} at ${columns} columns`).toHaveLength(columns);
+    }
+  });
+
+  it('starts the box at the wordmark column and the hint at the column of typed text', async () => {
+    const r = renderAt(<App version="0.0.1" />, 80);
+    await tick();
+    r.stdin.write('x');
+    await tick();
+    const out = lines(r.lastFrame());
+    expect(out[0]!.indexOf(',')).toBe(0);
+    expect(out[11]!.indexOf('╭')).toBe(0);
+    expect(out[14]!.indexOf('/')).toBe(out[12]!.indexOf('x'));
   });
 
   it('shows what is typed', async () => {

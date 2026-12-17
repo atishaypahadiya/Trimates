@@ -22,23 +22,24 @@ function Row({ row }: { row: string }) {
   );
 }
 
+// The wordmark keeps its drawn size; the rule and the tagline line span the terminal, as the input box does.
 export function Header({ version }: { version: string }) {
   const { columns } = useWindowSize();
   const art = columns >= LARGE_WIDTH ? LARGE : SMALL;
-  const width = Math.max(...art.map((row) => row.length));
-  const label = `v${version}`;
-  const gap = Math.max(1, width - TAGLINE.length - label.length);
   return (
     <Box flexDirection="column">
       {art.map((row, i) => (
         <Row key={i} row={row} />
       ))}
       <Text dimColor wrap="truncate-end">
-        {'─'.repeat(width)}
+        {'─'.repeat(columns)}
       </Text>
-      <Text dimColor wrap="truncate-end">
-        {TAGLINE + ' '.repeat(gap) + label}
-      </Text>
+      <Box justifyContent="space-between">
+        <Text dimColor wrap="truncate-end">
+          {TAGLINE}
+        </Text>
+        <Text dimColor>{`v${version}`}</Text>
+      </Box>
     </Box>
   );
 }
