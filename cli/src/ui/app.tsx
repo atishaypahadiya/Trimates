@@ -9,15 +9,17 @@ import { modelName } from '../local/detect.js';
 import type { Services } from '../services.js';
 import { duration, entryLines, stack } from './blocks.js';
 import { ChatInput } from './chat.js';
+import { COMMANDS, SHORTCUTS } from './commands.js';
 import { useConversation } from './conversation.js';
 import { headerLines } from './header-lines.js';
 import { ModelPicker } from './model-picker.js';
+import type { Draft } from './prompt.js';
 import { Screen } from './screen.js';
 import { Setup } from './setup/setup.js';
 import { TrustPrompt } from './trust.js';
 
-const COMMANDS = ['/model', '/exit'];
 const DOUBLE_PRESS_MS = 2000;
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 type LocalChoice = Extract<BrainChoice, { kind: 'local' }>;
 type Stage = { name: 'trust' } | { name: 'declined' } | { name: 'setup'; restart?: LocalChoice } | { name: 'chat'; brain: Brain };
@@ -80,7 +82,9 @@ function Shell({ version, folder, services, resume = false, dev = false, onRepor
   const startedAt = useRef(Date.now());
   const sentHere = useRef(0);
   const [lastCtrlC, setLastCtrlC] = useState(0);
-  const [clears, setClears] = useState(0);
+  const [load, setLoad] = useState<Draft | undefined>(undefined);
+  const [queued, setQueued] = useState<string[]>([]);
+  const fill = (text: string) => setLoad((d) => ({ text, seq: (d?.seq ?? 0) + 1 }));
 
   // Saved after each finished turn, so --continue has it however Trimates stops.
   useEffect(() => {
@@ -93,7 +97,7 @@ function Shell({ version, folder, services, resume = false, dev = false, onRepor
     if (!convo.messages.current.length) return { lines: [] };
     const n = sentHere.current;
     const model = stage.name === 'chat' ? modelName(stage.brain.model) : undefined;
-    const summary = n ? `${n} ${n === 1 ? 'message' : 'messages'}${model ? ` with ${model}` : ''} · ${duration(Date.now() - startedAt.current)}` : 'No new messages.';
+    const summary = n ? `${plural(n, 'message')}${model ? ` with ${model}` : ''} · ${duration(Date.now() - startedAt.current)}` : 'No new messages.';
     return { lines: [{ text: summary, dim: true }, { text: 'Resume with trimates --continue' }] };
   };
   useEffect(() => {
@@ -121,7 +125,8 @@ function Shell({ version, folder, services, resume = false, dev = false, onRepor
     if (!(key.ctrl && input === 'c')) return;
     if (lastCtrlC && Date.now() - lastCtrlC <= DOUBLE_PRESS_MS) return leave();
     setLastCtrlC(Date.now());
-    setClears((c) => c + 1);
+    fill('');
+    setQueued([]);
     convo.stop();
   });
 
@@ -138,24 +143,73 @@ function Shell({ version, folder, services, resume = false, dev = false, onRepor
     setStage(afterTrust());
   };
 
-  const command = (line: string) => {
-    const [name, arg] = line.split(/\s+/);
-    if (name === '/exit') return leave();
-    if (name === '/model') return setPicking(true);
+  // True when the command exists; the input box says so when it does not.
+  const command = (brain: Brain, name: string, arg: string): boolean => {
+    switch (name) {
+      case '/exit':
+        leave();
+        return true;
+      case '/model':
+        setPicking(true);
+        return true;
+      case '/help':
+        convo.append({ kind: 'info', rows: COMMANDS.map((c) => [c.name, c.description]) }, { kind: 'info', rows: SHORTCUTS });
+        return true;
+      case '/status': {
+        const choice = services.config.read().brain;
+        const where = choice?.kind === 'local' ? `${choice.server} at ${choice.url}` : choice ? (PROVIDERS.find((p) => p.id === choice.provider)?.name ?? choice.provider) : 'not set up';
+        convo.append({
+          kind: 'info',
+          rows: [
+            ['Model', modelName(brain.model)],
+            ['Runs on', where],
+            ['Folder', folder],
+            ['Agent', 'none yet: coding agents come next'],
+            ['Conversation', plural(convo.messages.current.filter((m) => m.role === 'user').length, 'message')],
+          ],
+        });
+        return true;
+      }
+      case '/clear':
+        convo.clear();
+        return true;
+    }
     if (dev && name === '/crash') {
       if (arg === 'later')
-        return void setTimeout(() => {
+        setTimeout(() => {
           throw new Error('a crash asked for with /crash later');
         }, 0);
-      return setCrashing(true);
+      else setCrashing(true);
+      return true;
     }
-    convo.append({ kind: 'note', text: `${name} is not a command. Commands: ${COMMANDS.join(' ')}` });
+    return false;
   };
 
   const send = (brain: Brain, text: string) => {
+    if (convo.live) return setQueued((q) => [...q, text]);
     sentHere.current++;
     void convo.send(brain, text);
   };
+
+  // A queued message goes when the reply before it is done; an interrupt hands the queue back to the input instead.
+  const brainNow = stage.name === 'chat' ? stage.brain : undefined;
+  useEffect(() => {
+    if (convo.live || !queued.length || !brainNow) return;
+    const [next, ...rest] = queued;
+    setQueued(rest);
+    sentHere.current++;
+    void convo.send(brainNow, next!);
+  }, [convo.live, queued, brainNow]);
+
+  const stop = () => {
+    convo.stop();
+    if (queued.length) {
+      fill(queued.join('\n'));
+      setQueued([]);
+    }
+  };
+
+  const history = useMemo(() => convo.entries.flatMap((e) => (e.kind === 'user' ? [e.text] : [])), [convo.entries]);
 
   const pickFor = (brain: Brain): { pick?: string } => (PROVIDERS.some((p) => p.id === brain.provider) ? { pick: provider(brain.provider).model } : {});
 
@@ -183,10 +237,14 @@ function Shell({ version, folder, services, resume = false, dev = false, onRepor
           <ChatInput
             brain={stage.brain}
             live={convo.live}
-            clears={clears}
+            queued={queued}
+            history={history}
+            commands={dev ? [...COMMANDS, { name: '/crash', description: 'Crash on purpose, to test the way out' }] : COMMANDS}
+            {...(load ? { load } : {})}
             {...(notice ? { notice } : {})}
-            onStop={convo.stop}
-            onSubmit={(text) => (text.startsWith('/') ? command(text) : send(stage.brain, text))}
+            onStop={stop}
+            onSubmit={(text) => send(stage.brain, text)}
+            onCommand={(name, arg) => command(stage.brain, name, arg)}
           />
         ))}
       {stage.name !== 'chat' && notice && <Text dimColor>{notice}</Text>}

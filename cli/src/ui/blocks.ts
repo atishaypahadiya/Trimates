@@ -35,7 +35,9 @@ export function entryLines(entry: Entry, columns: number, expanded = false): Lin
       return entry.text.split('\n').flatMap((para) => wrap([{ text: para, dim: true }], prose(columns)));
     case 'info': {
       const left = Math.max(...entry.rows.map(([a]) => [...a].length)) + 3;
-      return entry.rows.flatMap(([a, b]) => wrap([{ text: a.padEnd(left) }, { text: b, dim: true }], prose(columns), [{ text: ' '.repeat(left) }]));
+      return entry.rows.flatMap(([a, b]) =>
+        wrap([{ text: b, dim: true }], Math.max(10, prose(columns) - left)).map((l, i) => [{ text: i === 0 ? a.padEnd(left) : ' '.repeat(left) }, ...l]),
+      );
     }
     case 'error':
       return [

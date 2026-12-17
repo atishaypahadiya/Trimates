@@ -1,12 +1,11 @@
 import { Box, Text, useInput, useWindowSize } from 'ink';
-import { useEffect, useState } from 'react';
 import type { Brain } from '../brain/brain.js';
 import { modelName } from '../local/detect.js';
+import type { Command } from './commands.js';
 import type { Live } from './conversation.js';
 import { printable } from './printable.js';
+import { type Draft, PromptBox } from './prompt.js';
 import { Status } from './status.js';
-import { TextInput } from './text-input.js';
-import { AMBER } from './theme.js';
 
 // Indented to the text typed in the box: its border, its padding and the "> ".
 const HINT_INDENT = 4;
@@ -29,20 +28,21 @@ function Hint({ brain, running, notice }: { brain: Brain; running: boolean; noti
   );
 }
 
-// The bottom of the chat: what is working, the input box and the hint line.
 type ChatInputProps = {
   brain: Brain;
   live: Live | undefined;
-  // Bumped by each Ctrl+C, which clears what is typed.
-  clears?: number;
+  queued: string[];
+  history: string[];
+  commands: Command[];
+  load?: Draft;
   notice?: string;
   onSubmit: (text: string) => void;
+  onCommand: (name: string, arg: string) => boolean;
   onStop: () => void;
 };
 
-export function ChatInput({ brain, live, clears = 0, notice, onSubmit, onStop }: ChatInputProps) {
-  const [text, setText] = useState('');
-  useEffect(() => setText(''), [clears]);
+// The bottom of the chat: what is working, what waits its turn, the input box and the hint line.
+export function ChatInput({ brain, live, queued, history, commands, load, notice, onSubmit, onCommand, onStop }: ChatInputProps) {
   const running = live !== undefined;
   useInput(
     (_input, key) => {
@@ -53,23 +53,21 @@ export function ChatInput({ brain, live, clears = 0, notice, onSubmit, onStop }:
   return (
     <>
       {live && <Status verb={live.text ? 'Writing' : 'Thinking'} since={live.startedAt} />}
-      {live && <Text> </Text>}
-      <Box borderStyle="round" borderDimColor paddingX={1}>
-        <Text color={AMBER}>{'> '}</Text>
-        <TextInput
-          value={text}
-          onChange={setText}
-          active={!running}
-          onCancel={() => setText('')}
-          onSubmit={(value) => {
-            const message = value.trim();
-            if (!message) return;
-            setText('');
-            onSubmit(message);
-          }}
-        />
-      </Box>
-      <Hint brain={brain} running={running} {...(notice ? { notice } : {})} />
+      {queued.map((text, i) => (
+        <Text key={i} dimColor wrap="truncate-end">
+          {`> ${printable(text.split('\n')[0]!)}  · queued`}
+        </Text>
+      ))}
+      {(live || queued.length > 0) && <Text> </Text>}
+      <PromptBox
+        active
+        history={history}
+        commands={commands}
+        {...(load ? { load } : {})}
+        hint={<Hint brain={brain} running={running} {...(notice ? { notice } : {})} />}
+        onSubmit={onSubmit}
+        onCommand={onCommand}
+      />
     </>
   );
 }

@@ -129,7 +129,7 @@ describe('the real terminal', { timeout: 40_000 }, () => {
   });
 
   it('keeps /crash for development: without TRIMATES_DEV it is not a command', () => {
-    const r = run([READY, { send: '/crash' }, { sleep: 0.1 }, { send: '\r' }, { wait: 'not a command' }, { send: '/exit' }, { sleep: 0.1 }, { send: '\r' }]);
+    const r = run([READY, { send: '/crash' }, { sleep: 0.1 }, { send: '\r' }, { wait: 'Unknown command /crash' }, { send: '\x03' }, { sleep: 0.1 }, { send: '/exit' }, { sleep: 0.1 }, { send: '\r' }]);
     expectRestored(r);
     expect(r.code).toBe(0);
   });

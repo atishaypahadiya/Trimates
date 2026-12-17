@@ -59,5 +59,11 @@ export function useConversation(folder: string, initial: { entries?: Entry[]; me
 
   const stop = () => controller.current?.abort();
 
-  return { entries, live, append, send, stop, messages };
+  const clear = () => {
+    stop();
+    messages.current = [];
+    setEntries([]);
+  };
+
+  return { entries, live, append, send, stop, clear, messages };
 }
