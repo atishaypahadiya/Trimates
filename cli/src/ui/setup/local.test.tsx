@@ -3,13 +3,13 @@ import type { FoundServer } from '../../local/detect.js';
 import type { DiskModel } from '../../local/disk.js';
 import type { LocalServices } from '../../services.js';
 import { StartError, type Starting } from '../../local/start.js';
-import { renderAt, tick, unmountAll } from '../../test/render.js';
+import { panel, renderAt, tick, unmountAll } from '../../test/render.js';
 import { FOLDER, services } from '../../test/services.js';
 import { App } from '../app.js';
 
 afterEach(unmountAll);
 
-const body = (frame: string) => frame.split('\n').slice(11).join('\n');
+const body = panel;
 const GB = 1024 ** 3;
 
 const OLLAMA: FoundServer = {

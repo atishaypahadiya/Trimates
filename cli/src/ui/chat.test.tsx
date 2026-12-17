@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { BrainError } from '../brain/brain.js';
 import type { FakeBrainScript } from '../test/fake-brain.js';
-import { renderAt, tick, unmountAll } from '../test/render.js';
+import { body, renderAt, tick, unmountAll } from '../test/render.js';
 import { FOLDER, services } from '../test/services.js';
 import { App } from './app.js';
 
@@ -21,16 +21,13 @@ async function say(r: ReturnType<typeof renderAt>, text: string) {
   await tick();
 }
 
-// The screen below the header.
-const body = (frame: string) => frame.split('\n').slice(11).join('\n');
-
 describe('the chat', () => {
   it('waits for the user to speak first', async () => {
     const { r, brain } = chat();
     await tick();
     await tick();
     expect(brain().sent).toEqual([]);
-    expect(r.lastFrame().split('\n')).toHaveLength(15);
+    expect(body(r.lastFrame())).toBe('');
   });
 
   it('streams a reply under the message, then keeps both above the input', async () => {
@@ -65,10 +62,11 @@ describe('the chat', () => {
     ]);
   });
 
-  it('stops a reply on Esc, keeps what came, and says it stopped', async () => {
+  it('stops a reply on Esc, keeps what came, and asks what to do instead', async () => {
     const { r, brain } = chat({ delayMs: 40, replies: [['Part one. ', 'Part two. ', 'Part three.'], ['next']] });
     await say(r, 'go');
-    expect(r.lastFrame()).toMatch(/^ {4}esc to stop +claude-opus-5-5 · no agent$/m);
+    expect(r.lastFrame()).toMatch(/^ {4}esc to interrupt +claude-opus-5-5 · no agent$/m);
+    expect(r.lastFrame()).toMatch(/^. Thinking…  0s · esc to interrupt$/m);
     await new Promise((resolve) => setTimeout(resolve, 30));
     r.stdin.write('\x1b');
     await new Promise((resolve) => setTimeout(resolve, 150));

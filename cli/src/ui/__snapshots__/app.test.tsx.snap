@@ -1,18 +1,30 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
-exports[`the blank chat > matches the blank screen at 72 columns, with the small wordmark 1`] = `
+exports[`the blank chat > matches the blank screen at 60 columns 1`] = `
 "d8888888     d8                    aa                 ● ● ●
    d8    abaaaa aaaaa,aaaa, ,aaaa,a8ba,.aaaa, .aaaa,
    d8    8P\`\`d8 d8\` d8P "8b'P\` \`8b\`db\`\`dP\` "8bd8, "P\`
    d8    8b  d8 db  d8,  8bad8PP8b db '8PPPPPP PP88b,
    d8    8b  d8 db  d8,  8bd8a,a8b dba,8ba,a8bd8a,a8b
-────────────────────────────────────────────────────────────────────────
-Three verifiers for your web app.                                 v0.0.1
+────────────────────────────────────────────────────────────
+Three verifiers for your web app.                     v0.0.1
 
-╭──────────────────────────────────────────────────────────────────────╮
-│ >                                                                    │
-╰──────────────────────────────────────────────────────────────────────╯
-    / for commands · ? for shortcuts          claude-opus-5-5 · no agent"
+
+
+
+
+
+
+
+
+
+
+
+
+╭──────────────────────────────────────────────────────────╮
+│ >                                                        │
+╰──────────────────────────────────────────────────────────╯
+    / for commands                claude-opus-5-5 · no agent"
 `;
 
 exports[`the blank chat > matches the blank screen at 80 columns 1`] = `
@@ -26,6 +38,15 @@ d8888888888P      Y88"                           aab
     d88     d8b   '88 d88   d88   '88 "88888P88  '888b \`888888P\` P88888P\`
 ────────────────────────────────────────────────────────────────────────────────
 Three verifiers for your web app.                                         v0.0.1
+
+
+
+
+
+
+
+
+
 
 ╭──────────────────────────────────────────────────────────────────────────────╮
 │ >                                                                            │
@@ -44,6 +65,15 @@ d8888888888P      Y88"                           aab
     d88     d8b   '88 d88   d88   '88 "88888P88  '888b \`888888P\` P88888P\`
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 Three verifiers for your web app.                                                                                 v0.0.1
+
+
+
+
+
+
+
+
+
 
 ╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
 │ >                                                                                                                    │

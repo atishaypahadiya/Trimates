@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { BrainError } from '../../brain/brain.js';
-import { renderAt, tick, unmountAll } from '../../test/render.js';
+import { panel, renderAt, tick, unmountAll } from '../../test/render.js';
 import { FOLDER, services } from '../../test/services.js';
 import { App } from '../app.js';
 
@@ -9,7 +9,7 @@ afterEach(unmountAll);
 const KEY = 'sk-test-0123456789abcdefghijklmnop';
 const paste = (text: string) => `\x1b[200~${text}\x1b[201~`;
 // The screen below the header.
-const body = (frame: string) => frame.split('\n').slice(11).join('\n');
+const body = panel;
 
 function start(options: Parameters<typeof services>[1] = {}) {
   const s = services({ brain: undefined }, { env: {}, ...options });

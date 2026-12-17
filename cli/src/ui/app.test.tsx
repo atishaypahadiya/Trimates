@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { renderAt, tick, unmountAll } from '../test/render.js';
+import { renderAt, screen, tick, unmountAll } from '../test/render.js';
 import { FOLDER, services } from '../test/services.js';
 import { App } from './app.js';
 
@@ -8,21 +8,22 @@ afterEach(unmountAll);
 const lines = (frame: string) => frame.split('\n');
 
 describe('the blank chat', () => {
-  it('shows the header, an empty input box and the hint line, and nothing else', () => {
-    const out = lines(renderAt(<App version="0.0.1" folder={FOLDER} services={services()} />, 80).lastFrame());
-    // 10 header rows, a blank line, the three rows of the input box, the hint line.
-    expect(out).toHaveLength(15);
-    expect(out[10]).toBe('');
-    expect(out[11]).toMatch(/^╭─+╮$/);
-    expect(out[12]).toMatch(/^│ > +│$/);
-    expect(out[13]).toMatch(/^╰─+╯$/);
-    expect(out[14]).toMatch(/^    \/ for commands · \? for shortcuts +claude-opus-5-5 · no agent$/);
+  it('fills the window: the header at the top, the input box and hint pinned to the bottom', () => {
+    const out = lines(renderAt(<App version="0.0.1" folder={FOLDER} services={services()} />, 80, 24).lastFrame());
+    expect(out).toHaveLength(24);
+    expect(out[0]!.startsWith(',')).toBe(true);
+    expect(out.slice(10, 20).every((l) => l === '')).toBe(true);
+    expect(out[20]).toMatch(/^╭─+╮$/);
+    expect(out[21]).toMatch(/^│ > +│$/);
+    expect(out[22]).toMatch(/^╰─+╯$/);
+    expect(out[23]).toMatch(/^    \/ for commands · \? for shortcuts +claude-opus-5-5 · no agent$/);
   });
 
   it('gives the rule, the version, the box and the hint one right edge, the terminal width', () => {
-    for (const columns of [80, 120]) {
-      const out = lines(renderAt(<App version="0.0.1" folder={FOLDER} services={services()} />, columns).lastFrame());
-      for (const i of [8, 9, 11, 12, 13, 14]) expect(out[i], `line ${i} at ${columns} columns`).toHaveLength(columns);
+    for (const columns of [60, 80, 120]) {
+      const out = lines(renderAt(<App version="0.0.1" folder={FOLDER} services={services()} />, columns, 24).lastFrame());
+      const ruleAt = columns >= 80 ? 8 : 5;
+      for (const i of [ruleAt, ruleAt + 1, 20, 21, 22, 23]) expect(out[i], `line ${i} at ${columns} columns`).toHaveLength(columns);
     }
   });
 
@@ -31,10 +32,10 @@ describe('the blank chat', () => {
     await tick();
     r.stdin.write('x');
     await tick();
-    const out = lines(r.lastFrame());
+    const { lines: out, box, below } = screen(r.lastFrame());
     expect(out[0]!.indexOf(',')).toBe(0);
-    expect(out[11]!.indexOf('╭')).toBe(0);
-    expect(out[14]!.indexOf('/')).toBe(out[12]!.indexOf('x'));
+    expect(box[0]!.indexOf('╭')).toBe(0);
+    expect(below[0]!.indexOf('/')).toBe(box[1]!.indexOf('x'));
   });
 
   it('shows what is typed', async () => {
@@ -44,10 +45,10 @@ describe('the blank chat', () => {
     await tick();
     r.stdin.write('s');
     await tick();
-    expect(lines(r.lastFrame())[12]).toMatch(/^│ > checks +│$/);
+    expect(screen(r.lastFrame()).box[1]).toMatch(/^│ > checks +│$/);
     r.stdin.write('\x7f');
     await tick();
-    expect(lines(r.lastFrame())[12]).toMatch(/^│ > check +│$/);
+    expect(screen(r.lastFrame()).box[1]).toMatch(/^│ > check +│$/);
   });
 
   it('keeps every key typed faster than the screen redraws', async () => {
@@ -56,7 +57,7 @@ describe('the blank chat', () => {
     for (const key of 'fast') r.stdin.write(key);
     r.stdin.write('\x7f');
     await tick();
-    expect(lines(r.lastFrame())[12]).toMatch(/^│ > fas +│$/);
+    expect(screen(r.lastFrame()).box[1]).toMatch(/^│ > fas +│$/);
   });
 
   it('exits on /exit typed together with its Enter, as a slow link delivers it', async () => {
@@ -75,15 +76,8 @@ describe('the blank chat', () => {
     await expect(r.instance.waitUntilExit()).resolves.toBeUndefined();
   });
 
-  it('matches the blank screen at 80 columns', () => {
-    expect(renderAt(<App version="0.0.1" folder={FOLDER} services={services()} />, 80).lastFrame()).toMatchSnapshot();
-  });
-
-  it('matches the blank screen at 120 columns', () => {
-    expect(renderAt(<App version="0.0.1" folder={FOLDER} services={services()} />, 120).lastFrame()).toMatchSnapshot();
-  });
-
-  it('matches the blank screen at 72 columns, with the small wordmark', () => {
-    expect(renderAt(<App version="0.0.1" folder={FOLDER} services={services()} />, 72).lastFrame()).toMatchSnapshot();
-  });
+  for (const columns of [60, 80, 120])
+    it(`matches the blank screen at ${columns} columns`, () => {
+      expect(renderAt(<App version="0.0.1" folder={FOLDER} services={services()} />, columns, 24).lastFrame()).toMatchSnapshot();
+    });
 });

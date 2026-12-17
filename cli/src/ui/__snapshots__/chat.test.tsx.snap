@@ -4,34 +4,20 @@ exports[`the chat > shows what went wrong and what to try, and leaves the failed
 "> hello
 
 ✗ 429 Rate limit reached for requests
-The provider is limiting requests or the account is out of credit. Wait, or
-check the account.
-
-╭──────────────────────────────────────────────────────────────────────────────╮
-│ >                                                                            │
-╰──────────────────────────────────────────────────────────────────────────────╯
-    / for commands · ? for shortcuts                  claude-opus-5-5 · no agent"
+  The provider is limiting requests or the account is out of credit. Wait,
+  or check the account."
 `;
 
-exports[`the chat > stops a reply on Esc, keeps what came, and says it stopped 1`] = `
+exports[`the chat > stops a reply on Esc, keeps what came, and asks what to do instead 1`] = `
 "> go
 
 Part one.
-stopped
 
-╭──────────────────────────────────────────────────────────────────────────────╮
-│ >                                                                            │
-╰──────────────────────────────────────────────────────────────────────────────╯
-    / for commands · ? for shortcuts                  claude-opus-5-5 · no agent"
+Interrupted · what should Trimates do instead?"
 `;
 
 exports[`the chat > streams a reply under the message, then keeps both above the input 1`] = `
 "> what does Itten do?
 
-Itten checks design; it is not connected yet.
-
-╭──────────────────────────────────────────────────────────────────────────────╮
-│ >                                                                            │
-╰──────────────────────────────────────────────────────────────────────────────╯
-    / for commands · ? for shortcuts                  claude-opus-5-5 · no agent"
+Itten checks design; it is not connected yet."
 `;

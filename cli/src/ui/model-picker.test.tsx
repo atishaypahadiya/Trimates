@@ -1,14 +1,14 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { BrainError } from '../brain/brain.js';
 import type { FakeBrainScript } from '../test/fake-brain.js';
-import { renderAt, tick, unmountAll } from '../test/render.js';
+import { panel, renderAt, tick, unmountAll } from '../test/render.js';
 import { CONNECTED, FOLDER, services } from '../test/services.js';
 import { App } from './app.js';
 
 afterEach(unmountAll);
 
 const ANTHROPIC_MODELS = ['claude-fable-5-2', 'claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5', 'claude-opus-5'];
-const body = (frame: string) => frame.split('\n').slice(11).join('\n');
+const body = panel;
 
 function chat(script: FakeBrainScript = { models: ANTHROPIC_MODELS }, config = {}, env: NodeJS.ProcessEnv = { ANTHROPIC_API_KEY: 'sk-ant-test' }) {
   const s = services(config, { script, env });

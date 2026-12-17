@@ -60,8 +60,9 @@ export function renderAt(tree: ReactElement, columns: number, rows = 40) {
     // Every frame ever drawn, for checks that something never appeared at all.
     allFrames: () => [...stdout.frames, ...stderr.frames].join('\n'),
     lastFrame: () => stdout.frames.filter((f) => f.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '').trim() !== '').at(-1) ?? '',
-    resize(newColumns: number) {
+    resize(newColumns: number, newRows = stdout.rows) {
       stdout.columns = newColumns;
+      stdout.rows = newRows;
       stdout.emit('resize');
     },
   };
@@ -72,3 +73,22 @@ export function unmountAll() {
 }
 
 export const tick = () => new Promise((resolve) => setTimeout(resolve, 20));
+
+// The full-screen layout: the conversation from the top, the input box and its rows at the bottom.
+export function screen(frame: string) {
+  const lines = frame.split('\n');
+  const top = lines.findLastIndex((l) => l.startsWith('╭'));
+  const transcript = lines.slice(0, top);
+  while (transcript.length && transcript.at(-1) === '') transcript.pop();
+  return { lines, transcript, box: lines.slice(top, top + 3), below: lines.slice(top + 3) };
+}
+
+// What the conversation shows under the header.
+export const body = (frame: string) => screen(frame).transcript.slice(11).join('\n');
+
+// A screen drawn under the header, without the blank rows that push it to the bottom of the window.
+export function panel(frame: string) {
+  const lines = frame.split('\n').slice(10);
+  while (lines.length && lines[0] === '') lines.shift();
+  return lines.join('\n');
+}

@@ -7,7 +7,7 @@ afterEach(unmountAll);
 
 describe('the trust question', () => {
   it('is asked in a folder Trimates has not seen', () => {
-    const frame = renderAt(<App version="0.0.1" folder={FOLDER} services={services({ trustedFolders: [] })} />, 80).lastFrame();
+    const frame = renderAt(<App version="0.0.1" folder={FOLDER} services={services({ trustedFolders: [] })} />, 80, 24).lastFrame();
     expect(frame).toContain('Trust this folder? Trimates will read its files.');
     expect(frame).toContain(FOLDER);
     expect(frame).toMatch(/❯ 1\. Yes\n {2}2\. No/);
