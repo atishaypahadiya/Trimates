@@ -1,0 +1,68 @@
+import { EventEmitter } from 'node:events';
+import { render, type Instance } from 'ink';
+import type { ReactElement } from 'react';
+
+// ink-testing-library fixes the terminal at 100 columns; the header and the chat depend on the width.
+class FakeStdout extends EventEmitter {
+  frames: string[] = [];
+  isTTY = true;
+  constructor(public columns: number, public rows: number) {
+    super();
+  }
+  write = (frame: string) => {
+    this.frames.push(frame);
+    return true;
+  };
+}
+
+class FakeStdin extends EventEmitter {
+  isTTY = true;
+  private data: string | null = null;
+  setEncoding() {}
+  setRawMode() {}
+  resume() {}
+  pause() {}
+  ref() {}
+  unref() {}
+  read = () => {
+    const { data } = this;
+    this.data = null;
+    return data;
+  };
+  write(data: string) {
+    this.data = data;
+    this.emit('readable');
+    this.emit('data', data);
+  }
+}
+
+const mounted: Instance[] = [];
+
+export function renderAt(tree: ReactElement, columns: number, rows = 40) {
+  const stdout = new FakeStdout(columns, rows);
+  const stdin = new FakeStdin();
+  const instance = render(tree, {
+    stdout: stdout as unknown as NodeJS.WriteStream,
+    stderr: new FakeStdout(columns, rows) as unknown as NodeJS.WriteStream,
+    stdin: stdin as unknown as NodeJS.ReadStream,
+    debug: true,
+    exitOnCtrlC: false,
+    patchConsole: false,
+  });
+  mounted.push(instance);
+  return {
+    instance,
+    stdin,
+    lastFrame: () => stdout.frames.at(-1) ?? '',
+    resize(newColumns: number) {
+      stdout.columns = newColumns;
+      stdout.emit('resize');
+    },
+  };
+}
+
+export function unmountAll() {
+  for (const instance of mounted.splice(0)) instance.unmount();
+}
+
+export const tick = () => new Promise((resolve) => setTimeout(resolve, 20));
