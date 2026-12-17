@@ -133,4 +133,13 @@ describe('the real terminal', { timeout: 40_000 }, () => {
     expectRestored(r);
     expect(r.code).toBe(0);
   });
+
+  it('opens the gallery with TRIMATES_DEV=1, moves on the arrows and restores the terminal on Ctrl+C', () => {
+    const r = run([{ wait: '1 of \\d+ · Header' }, { send: '\x1b[C' }, { wait: '2 of \\d+ · Input box' }, { send: '\x03' }], { args: ['gallery'], dev: true });
+    expect(r.timed_out).toBeNull();
+    expect(r.code).toBe(0);
+    expect(r.output).toContain(ENTER_ALT);
+    expect(r.output.lastIndexOf(LEAVE_ALT)).toBeGreaterThan(r.output.lastIndexOf(ENTER_ALT));
+    expect(r.modes_restored).toBe(true);
+  });
 });

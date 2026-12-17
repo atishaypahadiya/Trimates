@@ -30,7 +30,7 @@ describe('trimates --version', () => {
 });
 
 describe('an invocation trimates does not accept', () => {
-  for (const args of [['--nope'], ['--help'], ['--version', 'extra'], ['chat'], ['--continue', 'extra']]) {
+  for (const args of [['--nope'], ['--help'], ['--version', 'extra'], ['chat'], ['--continue', 'extra'], ['gallery']]) {
     it(`exits 64 for ${args.join(' ')}, with the usage line and nothing on stdout`, () => {
       const r = run(...args);
       expect(r.code).toBe(64);

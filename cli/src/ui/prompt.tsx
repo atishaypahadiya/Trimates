@@ -9,7 +9,7 @@ const COLLAPSE_LINES = 4;
 const COLLAPSE_CHARS = 800;
 const MENU_ROWS = 6;
 
-export type Draft = { text: string; seq: number };
+export type Draft = { text: string; seq: number; error?: string };
 
 export function pasteLabel(text: string): string {
   const n = text.split('\n').length;
@@ -26,13 +26,15 @@ type Props = {
   load?: Draft;
   // Shown in place of the hint line while there is no menu or error.
   hint: React.ReactNode;
+  // Straight under the box, above any menu or hint: the rows of running work.
+  below?: React.ReactNode;
   onSubmit: (text: string) => void;
   onCommand: (name: string, arg: string) => boolean;
   // Down past the newest message: the rows under the box take the keys if there are any.
   onDownOut?: () => void;
 };
 
-export function PromptBox({ active, history, commands, load, hint, onSubmit, onCommand, onDownOut }: Props) {
+export function PromptBox({ active, history, commands, load, hint, below, onSubmit, onCommand, onDownOut }: Props) {
   const [value, setValue] = useState('');
   const [selected, setSelected] = useState(0);
   const [error, setError] = useState<string | undefined>(undefined);
@@ -59,7 +61,9 @@ export function PromptBox({ active, history, commands, load, hint, onSubmit, onC
     set(text);
   };
   useEffect(() => {
-    if (load) reset(load.text);
+    if (!load) return;
+    reset(load.text);
+    if (load.error) setError(load.error);
   }, [load?.seq]);
 
   const expand = (text: string) => {
@@ -172,6 +176,7 @@ export function PromptBox({ active, history, commands, load, hint, onSubmit, onC
           ))}
         </Box>
       </Box>
+      {below}
       {error ? (
         <Box paddingLeft={4}>
           <Text color={ERROR}>{`✗ ${error}`}</Text>

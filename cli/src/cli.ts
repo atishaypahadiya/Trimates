@@ -10,7 +10,7 @@ const fail = (what: string, tryThis: string) => {
   process.exitCode = EXIT_USAGE;
 };
 
-const command = parse(process.argv.slice(2));
+const command = parse(process.argv.slice(2), process.env);
 
 switch (command.kind) {
   case 'version':
@@ -26,5 +26,12 @@ switch (command.kind) {
       break;
     }
     process.exitCode = await (await import('./launch.js')).launch(version(), { resume: command.resume });
+    break;
+  case 'gallery':
+    if (!process.stdin.isTTY || !process.stdout.isTTY) {
+      fail('The gallery needs a terminal.', 'Run it in a terminal window, not with its input or output piped.');
+      break;
+    }
+    await (await import('./launch.js')).gallery();
     break;
 }

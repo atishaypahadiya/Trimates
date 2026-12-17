@@ -72,8 +72,8 @@ export function ChatInput({ brain, live, queued, runs = [], history, commands, l
         onSubmit={onSubmit}
         onCommand={onCommand}
         {...(runs.length ? { onDownOut: () => setInRuns(true) } : {})}
+        below={<Runs runs={runs} focused={inRuns} onLeave={() => setInRuns(false)} />}
       />
-      <Runs runs={runs} focused={inRuns} onLeave={() => setInRuns(false)} />
     </>
   );
 }

@@ -12,6 +12,7 @@ import type { Services } from './services.js';
 import { dimLine, errorLines, errorMessage, EXIT, writeLog } from './term/errors.js';
 import { FOCUS_OFF, FOCUS_ON, MOUSE_OFF, MOUSE_ON, TerminalInput, writeNow } from './term/terminal.js';
 import { App, type ExitReport } from './ui/app.js';
+import { Gallery } from './ui/gallery.js';
 import { TerminalContext } from './ui/screen.js';
 
 const SIGTERM_EXIT = 128 + 15;
@@ -104,4 +105,9 @@ export async function launch(version: string, { resume }: { resume: boolean }): 
   process.off('SIGTERM', onTerm);
   if (code === SIGTERM_EXIT) process.exit(code);
   return code;
+}
+
+export async function gallery(): Promise<void> {
+  const app = render(<Gallery />, { alternateScreen: true, exitOnCtrlC: false, kittyKeyboard: { mode: 'auto', flags: ['disambiguateEscapeCodes'] } });
+  await app.waitUntilExit();
 }
