@@ -1,0 +1,46 @@
+{
+  "name": "trimates",
+  "version": "0.0.1",
+  "description": "Three verifiers for your web app.",
+  "license": "MIT",
+  "author": "Atishay Pahadiya",
+  "homepage": "https://atishaypahadiya.github.io/Trimates/",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/atishaypahadiya/Trimates.git",
+    "directory": "cli"
+  },
+  "type": "module",
+  "bin": {
+    "trimates": "dist/cli.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "os": [
+    "darwin"
+  ],
+  "cpu": [
+    "arm64"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run --passWithNoTests",
+    "prepack": "npm run build"
+  },
+  "dependencies": {
+    "ink": "^8.0.0",
+    "react": "^19.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.8",
+    "@types/react": "^19.3.4",
+    "ink-testing-library": "^4.0.0",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}

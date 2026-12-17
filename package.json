@@ -1,0 +1,7 @@
+{
+  "name": "trimates-repo",
+  "private": true,
+  "workspaces": [
+    "cli"
+  ]
+}
