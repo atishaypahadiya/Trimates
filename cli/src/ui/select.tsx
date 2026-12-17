@@ -1,12 +1,31 @@
 import { Box, Text, useInput } from 'ink';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 
 export type Option<T> = { value: T; label: string; detail?: string; disabled?: boolean };
 
 const MARKER_COLOR = '#E8A951';
 
-export function Select<T>({ options, onSelect, onCancel }: { options: Option<T>[]; onSelect: (value: T) => void; onCancel?: () => void }) {
-  const [index, setIndex] = useState(() => Math.max(0, options.findIndex((o) => !o.disabled)));
+// limit: show at most this many options, scrolling with the marker. numbers: pick by digit,
+// off where digits are typed into a filter.
+export function Select<T>({
+  options,
+  onSelect,
+  onCancel,
+  limit,
+  numbers = true,
+}: {
+  options: Option<T>[];
+  onSelect: (value: T) => void;
+  onCancel?: () => void;
+  limit?: number;
+  numbers?: boolean;
+}) {
+  const first = () => Math.max(0, options.findIndex((o) => !o.disabled));
+  const [index, setIndex] = useState(first);
+  useEffect(() => {
+    if (index >= options.length) setIndex(first());
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [options.length]);
 
   const move = (step: number) => {
     let next = index;
@@ -24,21 +43,29 @@ export function Select<T>({ options, onSelect, onCancel }: { options: Option<T>[
     else if (key.return) {
       const option = options[index];
       if (option && !option.disabled) onSelect(option.value);
-    } else if (/^[1-9]$/.test(input)) {
+    } else if (numbers && /^[1-9]$/.test(input)) {
       const option = options[Number(input) - 1];
       if (option && !option.disabled) onSelect(option.value);
     }
   });
 
+  const size = limit && options.length > limit ? limit : options.length;
+  const start = Math.min(Math.max(0, index - Math.floor(size / 2)), options.length - size);
+  const shown = options.slice(start, start + size);
+
   return (
     <Box flexDirection="column">
-      {options.map((o, i) => (
-        <Text key={i} dimColor={o.disabled}>
-          <Text color={MARKER_COLOR}>{i === index ? '❯ ' : '  '}</Text>
-          {`${i + 1}. ${o.label}`}
-          {o.detail && <Text dimColor>{`  ${o.detail}`}</Text>}
-        </Text>
-      ))}
+      {shown.map((o, j) => {
+        const i = start + j;
+        return (
+          <Text key={i} dimColor={o.disabled}>
+            <Text color={MARKER_COLOR}>{i === index ? '❯ ' : '  '}</Text>
+            {numbers ? `${i + 1}. ${o.label}` : o.label}
+            {o.detail && <Text dimColor>{`  ${o.detail}`}</Text>}
+          </Text>
+        );
+      })}
+      {size < options.length && <Text dimColor>{`  ${start + 1}–${start + size} of ${options.length}`}</Text>}
     </Box>
   );
 }

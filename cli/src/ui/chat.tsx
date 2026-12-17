@@ -1,5 +1,5 @@
 import { Box, Text, useInput } from 'ink';
-import { useRef, useState } from 'react';
+import { type ReactNode, useRef, useState } from 'react';
 import { type Brain, BrainError, type ChatMessage, hint } from '../brain/brain.js';
 import { systemPrompt } from '../brain/system.js';
 import { modelName } from '../local/detect.js';
@@ -61,11 +61,14 @@ export function Chat({
   folder,
   onEntry,
   onCommand,
+  overlay,
 }: {
   brain: Brain;
   folder: string;
   onEntry: (entry: Entry) => void;
   onCommand: (command: string) => boolean;
+  // Shown in place of the input, such as the model list; the conversation stays.
+  overlay?: ReactNode;
 }) {
   const [text, setText] = useState('');
   const [reply, setReply] = useState<string | undefined>(undefined);
@@ -113,23 +116,27 @@ export function Chat({
           <Text>{reply ? printable(reply, { multiline: true }) : <Text dimColor>…</Text>}</Text>
         </Box>
       )}
-      <Box borderStyle="round" borderDimColor paddingX={1}>
-        <Text color={PROMPT_COLOR}>{'> '}</Text>
-        <TextInput
-          value={text}
-          onChange={setText}
-          active={!streaming}
-          onCancel={() => setText('')}
-          onSubmit={(value) => {
-            const message = value.trim();
-            if (!message) return;
-            setText('');
-            if (message.startsWith('/') && onCommand(message)) return;
-            void send(message);
-          }}
-        />
-      </Box>
-      <Hint brain={brain} streaming={streaming} />
+      {overlay || (
+        <>
+          <Box borderStyle="round" borderDimColor paddingX={1}>
+            <Text color={PROMPT_COLOR}>{'> '}</Text>
+            <TextInput
+              value={text}
+              onChange={setText}
+              active={!streaming}
+              onCancel={() => setText('')}
+              onSubmit={(value) => {
+                const message = value.trim();
+                if (!message) return;
+                setText('');
+                if (message.startsWith('/') && onCommand(message)) return;
+                void send(message);
+              }}
+            />
+          </Box>
+          <Hint brain={brain} streaming={streaming} />
+        </>
+      )}
     </>
   );
 }

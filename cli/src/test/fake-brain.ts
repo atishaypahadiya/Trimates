@@ -5,21 +5,22 @@ import { type Brain, BrainError, type ChatMessage } from '../brain/brain.js';
 export type FakeBrainScript = { models?: string[]; failWith?: BrainError; failTimes?: number; replies?: string[][]; delayMs?: number };
 
 export class FakeBrain implements Brain {
-  readonly sent: { system: string; messages: ChatMessage[] }[] = [];
+  // Shared with the brains withModel makes, so a test sees every call in order.
   constructor(
     readonly provider: string,
     readonly model: string,
     private readonly script: FakeBrainScript = {},
+    readonly sent: { model: string; system: string; messages: ChatMessage[] }[] = [],
   ) {}
   withModel(model: string): Brain {
-    return new FakeBrain(this.provider, model, this.script);
+    return new FakeBrain(this.provider, model, this.script, this.sent);
   }
   async listModels(): Promise<string[]> {
     if (this.script.failWith) throw this.script.failWith;
     return this.script.models ?? [this.model];
   }
   async *stream(system: string, messages: readonly ChatMessage[], signal: AbortSignal): AsyncIterable<string> {
-    this.sent.push({ system, messages: [...messages] });
+    this.sent.push({ model: this.model, system, messages: [...messages] });
     if (this.script.failWith && (this.script.failTimes === undefined || this.script.failTimes-- > 0)) throw this.script.failWith;
     const reply = this.script.replies?.shift() ?? ['ok'];
     for (const part of reply) {

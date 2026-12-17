@@ -93,7 +93,7 @@ describe('the chat', () => {
   it('names a command it does not know', async () => {
     const { r, brain } = chat();
     await say(r, '/nope');
-    expect(r.lastFrame()).toContain('/nope is not a command. Commands: /exit');
+    expect(r.lastFrame()).toContain('/nope is not a command. Commands: /model /exit');
     expect(brain().sent).toEqual([]);
   });
 });
