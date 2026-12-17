@@ -2,19 +2,26 @@ import { realpathSync } from 'node:fs';
 import { totalmem } from 'node:os';
 import { render } from 'ink';
 import { apiBrain, localBrain } from './brain/providers.js';
+import { FileSessionStore } from './config/sessions.js';
 import { FileConfigStore, trimatesHome } from './config/store.js';
 import { KeychainStore } from './keys/keys.js';
 import { detectAt, detectDefaults } from './local/detect.js';
 import { scanDisk } from './local/disk.js';
 import { findLlamaServer, startLlamaServer } from './local/start.js';
 import type { Services } from './services.js';
+import { dimLine, errorLines, errorMessage, EXIT, writeLog } from './term/errors.js';
 import { FOCUS_OFF, FOCUS_ON, MOUSE_OFF, MOUSE_ON, TerminalInput, writeNow } from './term/terminal.js';
 import { App, type ExitReport } from './ui/app.js';
 import { TerminalContext } from './ui/screen.js';
 
-export async function launch(version: string): Promise<void> {
+const SIGTERM_EXIT = 128 + 15;
+
+// Resolves with the exit code once the terminal is back as it was.
+export async function launch(version: string, { resume }: { resume: boolean }): Promise<number> {
+  const home = trimatesHome();
   const services: Services = {
-    config: new FileConfigStore(trimatesHome()),
+    config: new FileConfigStore(home),
+    sessions: new FileSessionStore(home),
     keys: new KeychainStore(),
     env: process.env,
     apiBrain,
@@ -31,26 +38,70 @@ export async function launch(version: string): Promise<void> {
   const folder = realpathSync(process.cwd());
   const input = new TerminalInput(process.stdin);
   let report: ExitReport = { lines: [] };
+  let crash: unknown;
+  let code = 0;
 
   // Ink leaves the alternate screen itself, on unmount and on signals; the mouse and focus reports
   // are Trimates' own, so it turns them off on every way out, a crash included.
   const restore = () => writeNow(MOUSE_OFF + FOCUS_OFF);
   process.once('exit', restore);
+  writeNow(MOUSE_ON + FOCUS_ON);
 
   const app = render(
     <TerminalContext.Provider value={input}>
-      <App version={version} folder={folder} services={services} onExit={(r) => (report = r)} />
+      <App
+        version={version}
+        folder={folder}
+        services={services}
+        resume={resume}
+        dev={process.env.TRIMATES_DEV === '1'}
+        onReport={(r) => (report = r)}
+        onCrash={(error) => fail(error)}
+      />
     </TerminalContext.Provider>,
     {
       stdin: input as unknown as NodeJS.ReadStream,
       alternateScreen: true,
       incrementalRendering: true,
+      exitOnCtrlC: false,
+      patchConsole: true,
       kittyKeyboard: { mode: 'auto', flags: ['disambiguateEscapeCodes'] },
     },
   );
-  writeNow(MOUSE_ON + FOCUS_ON);
-  await app.waitUntilExit();
+
+  function fail(error: unknown) {
+    if (crash !== undefined) return;
+    crash = error ?? new Error('unknown error');
+    code = EXIT.internal;
+    app.unmount();
+  }
+  const onTerm = () => {
+    code = SIGTERM_EXIT;
+    app.unmount();
+  };
+  // Trimates takes these over from Ink's exit hook, so it can print the resume line before it goes.
+  process.on('uncaughtException', fail);
+  process.on('unhandledRejection', fail);
+  process.on('SIGTERM', onTerm);
+
+  try {
+    await app.waitUntilExit();
+  } catch (error) {
+    fail(error);
+  }
   restore();
   process.stdin.pause();
-  if (report.lines.length) process.stdout.write(`${report.lines.join('\n')}\n`);
+  if (crash !== undefined) {
+    let where: string;
+    try {
+      where = `The details are in ${writeLog(home, crash)}.`;
+    } catch {
+      where = 'Its details could not be written to ~/.trimates/logs.';
+    }
+    process.stderr.write(errorLines(`Trimates stopped on an internal error: ${errorMessage(crash)}`, `${where} Please report it with that file.`));
+  }
+  for (const line of report.lines) process.stdout.write(line.dim ? dimLine(line.text) : `${line.text}\n`);
+  process.off('SIGTERM', onTerm);
+  if (code === SIGTERM_EXIT) process.exit(code);
+  return code;
 }

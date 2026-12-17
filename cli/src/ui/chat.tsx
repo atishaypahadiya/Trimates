@@ -1,5 +1,5 @@
 import { Box, Text, useInput, useWindowSize } from 'ink';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { Brain } from '../brain/brain.js';
 import { modelName } from '../local/detect.js';
 import type { Live } from './conversation.js';
@@ -12,10 +12,10 @@ import { AMBER } from './theme.js';
 const HINT_INDENT = 4;
 
 // In a narrow window the hint keeps its first part and the model's name is cut, so it stays one line.
-function Hint({ brain, running }: { brain: Brain; running: boolean }) {
+function Hint({ brain, running, notice }: { brain: Brain; running: boolean; notice?: string }) {
   const { columns } = useWindowSize();
   const right = `${printable(modelName(brain.model))} · no agent`;
-  const full = running ? 'esc to interrupt' : '/ for commands · ? for shortcuts';
+  const full = notice ?? (running ? 'esc to interrupt' : '/ for commands · ? for shortcuts');
   const left = HINT_INDENT + full.length + 2 + right.length <= columns ? full : full.split(' · ')[0]!;
   return (
     <Box justifyContent="space-between" paddingLeft={HINT_INDENT}>
@@ -30,8 +30,19 @@ function Hint({ brain, running }: { brain: Brain; running: boolean }) {
 }
 
 // The bottom of the chat: what is working, the input box and the hint line.
-export function ChatInput({ brain, live, onSubmit, onStop }: { brain: Brain; live: Live | undefined; onSubmit: (text: string) => void; onStop: () => void }) {
+type ChatInputProps = {
+  brain: Brain;
+  live: Live | undefined;
+  // Bumped by each Ctrl+C, which clears what is typed.
+  clears?: number;
+  notice?: string;
+  onSubmit: (text: string) => void;
+  onStop: () => void;
+};
+
+export function ChatInput({ brain, live, clears = 0, notice, onSubmit, onStop }: ChatInputProps) {
   const [text, setText] = useState('');
+  useEffect(() => setText(''), [clears]);
   const running = live !== undefined;
   useInput(
     (_input, key) => {
@@ -58,7 +69,7 @@ export function ChatInput({ brain, live, onSubmit, onStop }: { brain: Brain; liv
           }}
         />
       </Box>
-      <Hint brain={brain} running={running} />
+      <Hint brain={brain} running={running} {...(notice ? { notice } : {})} />
     </>
   );
 }

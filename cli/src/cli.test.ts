@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 
 const bin = new URL('../dist/cli.js', import.meta.url).pathname;
 const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string };
-const usage = 'usage: trimates | trimates --version';
+const usage = 'usage: trimates [--continue] | trimates --version';
 
 function run(...args: string[]) {
   const r = spawnSync(process.execPath, [bin, ...args], { encoding: 'utf8' });
@@ -30,12 +30,12 @@ describe('trimates --version', () => {
 });
 
 describe('an invocation trimates does not accept', () => {
-  for (const args of [['--nope'], ['--help'], ['--version', 'extra'], ['chat']]) {
+  for (const args of [['--nope'], ['--help'], ['--version', 'extra'], ['chat'], ['--continue', 'extra']]) {
     it(`exits 64 for ${args.join(' ')}, with the usage line and nothing on stdout`, () => {
       const r = run(...args);
       expect(r.code).toBe(64);
       expect(r.stdout).toBe('');
-      expect(r.stderr).toContain(usage);
+      expect(r.stderr).toBe(`✗ trimates does not take ${args.join(' ')}\n  ${usage}\n`);
     });
   }
 });
@@ -46,6 +46,6 @@ describe('trimates with no arguments', () => {
     const r = run();
     expect(r.code).toBe(64);
     expect(r.stdout).toBe('');
-    expect(r.stderr).toContain('trimates: the chat needs a terminal');
+    expect(r.stderr).toMatch(/^✗ The chat needs a terminal\.\n {2}Run trimates in a terminal window/);
   });
 });

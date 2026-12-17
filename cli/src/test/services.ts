@@ -1,4 +1,5 @@
 import type { BrainChoice, UserConfig } from '../config/store.js';
+import { MemorySessionStore } from '../config/sessions.js';
 import { MemoryConfigStore } from '../config/store.js';
 import { MemoryKeyStore } from '../keys/keys.js';
 import type { LocalServices, Services } from '../services.js';
@@ -7,7 +8,7 @@ import { FakeBrain, type FakeBrainScript } from './fake-brain.js';
 export const FOLDER = '/Users/someone/projects/shop';
 export const CONNECTED: BrainChoice = { kind: 'api', provider: 'anthropic', model: 'claude-opus-5-5' };
 
-export type TestServices = Services & { config: MemoryConfigStore; keys: MemoryKeyStore; brains: FakeBrain[]; keysSeen: string[] };
+export type TestServices = Services & { config: MemoryConfigStore; sessions: MemorySessionStore; keys: MemoryKeyStore; brains: FakeBrain[]; keysSeen: string[] };
 
 export const NO_LOCAL: LocalServices = {
   detect: async () => [],
@@ -33,6 +34,7 @@ export function services(
   };
   return {
     config: new MemoryConfigStore({ trustedFolders: [FOLDER], brain: CONNECTED, ...config }),
+    sessions: new MemorySessionStore(),
     keys: new MemoryKeyStore(),
     env: options.env ?? { ANTHROPIC_API_KEY: 'sk-ant-test' },
     apiBrain: (id, model, key) => {
