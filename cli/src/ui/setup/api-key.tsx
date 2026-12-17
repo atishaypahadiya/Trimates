@@ -7,6 +7,7 @@ import type { Services } from '../../services.js';
 import { printable } from '../printable.js';
 import { Select } from '../select.js';
 import { TextInput } from '../text-input.js';
+import { ERROR, SUCCESS } from '../theme.js';
 
 type Step =
   | { name: 'providers' }
@@ -98,7 +99,7 @@ export function ApiKeySetup({ services, onDone, onBack }: { services: Services; 
       return (
         <Box flexDirection="column">
           <Text>
-            <Text color="#1F8F52">✓ </Text>
+            <Text color={SUCCESS}>✓ </Text>
             {`Connected to ${provider(step.id).name} · ${printable(step.brain.model)} · ${describeSource(step.found)}`}
           </Text>
           <Text> </Text>
@@ -119,7 +120,7 @@ function Refused({ step, onPaste, onBack }: { step: Extract<Step, { name: 'refus
   return (
     <Box flexDirection="column">
       <Text>
-        <Text color="#C1282D">✗ </Text>
+        <Text color={ERROR}>✗ </Text>
         {what}
       </Text>
       <Text dimColor>{printable(redact(step.error.message, step.found.key))}</Text>

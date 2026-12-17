@@ -1,10 +1,11 @@
 import { LARGE, SMALL } from './header-art.js';
 import type { Line } from './lines.js';
+import { INSPECTORS } from './theme.js';
 
 const TAGLINE = 'Three verifiers for your web app.';
 const LARGE_WIDTH = 80;
-// The first dot takes the terminal's own foreground, as the letters do.
-const DOT_COLORS: readonly (string | undefined)[] = [undefined, '#1F8F52', '#C1282D'];
+// The logo's three dots are the three inspectors, in this order.
+const DOT_COLORS = [INSPECTORS.itten.color, INSPECTORS.kerckhoffs.color, INSPECTORS.erlang.color];
 
 // The wordmark keeps its drawn size; the rule and the tagline line span the terminal.
 export function headerLines(columns: number, version: string): Line[] {

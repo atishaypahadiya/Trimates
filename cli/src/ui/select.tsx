@@ -1,9 +1,9 @@
 import { Box, Text, useInput } from 'ink';
 import { useEffect, useState } from 'react';
+import { AMBER } from './theme.js';
 
 export type Option<T> = { value: T; label: string; detail?: string; disabled?: boolean };
 
-const MARKER_COLOR = '#E8A951';
 
 // limit: show at most this many options, scrolling with the marker. numbers: pick by digit,
 // off where digits are typed into a filter. Every choice carries its key hint, built from the
@@ -62,7 +62,7 @@ export function Select<T>({
         const i = start + j;
         return (
           <Text key={i} dimColor={o.disabled}>
-            <Text color={MARKER_COLOR}>{i === index ? '❯ ' : '  '}</Text>
+            <Text color={AMBER}>{i === index ? '❯ ' : '  '}</Text>
             {numbers ? `${i + 1}. ${o.label}` : o.label}
             {o.detail && <Text dimColor>{`  ${o.detail}`}</Text>}
           </Text>

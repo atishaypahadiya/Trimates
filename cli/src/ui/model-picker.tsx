@@ -5,6 +5,7 @@ import { modelName } from '../local/detect.js';
 import { printable } from './printable.js';
 import { Select } from './select.js';
 import { TextInput } from './text-input.js';
+import { ERROR } from './theme.js';
 
 // Providers list every model they serve; these cannot hold a conversation.
 const NOT_CHAT = /embed|tts|whisper|dall-e|davinci|babbage|moderation|image|audio|realtime|transcribe|search|sora|rerank|veo|imagen/i;
@@ -40,7 +41,7 @@ export function ModelPicker({ brain, pick, onPick, onCancel }: { brain: Brain; p
     return (
       <Box flexDirection="column">
         <Text>
-          <Text color="#C1282D">✗ </Text>
+          <Text color={ERROR}>✗ </Text>
           {printable(state.error.message)}
         </Text>
         <Text dimColor>{hint(state.error)}</Text>

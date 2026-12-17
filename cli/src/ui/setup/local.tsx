@@ -9,6 +9,7 @@ import type { Services } from '../../services.js';
 import { printable } from '../printable.js';
 import { type Option, Select } from '../select.js';
 import { TextInput } from '../text-input.js';
+import { ERROR, SUCCESS } from '../theme.js';
 
 type LocalChoice = Extract<BrainChoice, { kind: 'local' }>;
 
@@ -165,7 +166,15 @@ export function LocalSetup({ services, restart, onDone, onBack }: { services: Se
               onCancel={() => setStep({ name: 'looking' })}
             />
           </Box>
-          {step.error && <Text color="#C1282D">{printable(step.error)}</Text>}
+          {step.error && (
+            <>
+              <Text>
+                <Text color={ERROR}>✗ </Text>
+                {printable(step.error)}
+              </Text>
+              <Text dimColor>{'  Type the address the server listens on, such as http://127.0.0.1:8080'}</Text>
+            </>
+          )}
           <Text dimColor>enter to connect · esc to go back</Text>
         </Box>
       );
@@ -175,14 +184,22 @@ export function LocalSetup({ services, restart, onDone, onBack }: { services: Se
           <Text>{`Starting llama-server with ${printable(step.model.name)}${step.model.bytes ? ` (${gb(step.model.bytes)})` : ''}…`}</Text>
           {local.llamaServer && <Text dimColor>{printable(local.llamaServer)}</Text>}
           <Text dimColor>Large models take a minute to load · esc to stop</Text>
-          {!local.llamaServer && <Text color="#C1282D">llama-server is not installed. Install it with: brew install llama.cpp</Text>}
+          {!local.llamaServer && (
+            <>
+              <Text>
+                <Text color={ERROR}>✗ </Text>
+                llama-server is not installed.
+              </Text>
+              <Text dimColor>{'  Install it with brew install llama.cpp, then try again.'}</Text>
+            </>
+          )}
         </Box>
       );
     case 'ready':
       return (
         <Box flexDirection="column">
           <Text>
-            <Text color="#1F8F52">✓ </Text>
+            <Text color={SUCCESS}>✓ </Text>
             {`Connected to ${step.server} · ${printable(step.brain.model.startsWith('/') ? step.brain.model.split('/').at(-1)!.replace(/\.gguf$/i, '') : step.brain.model)}`}
           </Text>
           {step.started && <Text dimColor>Trimates started llama-server and stops it when you quit.</Text>}
@@ -195,7 +212,7 @@ export function LocalSetup({ services, restart, onDone, onBack }: { services: Se
       return (
         <Box flexDirection="column">
           <Text>
-            <Text color="#C1282D">✗ </Text>
+            <Text color={ERROR}>✗ </Text>
             {`llama-server stopped before ${printable(step.model.name)} was ready.`}
           </Text>
           {step.error.reason.map((line, i) => (
