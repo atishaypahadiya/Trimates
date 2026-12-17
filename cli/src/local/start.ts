@@ -3,7 +3,7 @@ import { randomBytes } from 'node:crypto';
 import { accessSync, constants, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
-import { delimiter, isAbsolute, join, relative } from 'node:path';
+import { delimiter, isAbsolute, join, relative, sep } from 'node:path';
 
 // The folder Trimates runs in is code under inspection: a llama-server inside it, or one found
 // through a relative PATH entry such as ".", could be anything.
@@ -12,9 +12,10 @@ export function findLlamaServer(env: NodeJS.ProcessEnv = process.env, project = 
   try {
     root = realpathSync(project);
   } catch {}
+  // A folder named "..tools" inside the project is still inside it.
   const within = (path: string) => {
     const rel = relative(root, path);
-    return !rel.startsWith('..') && !isAbsolute(rel);
+    return !(rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel));
   };
   for (const dir of (env.PATH ?? '').split(delimiter)) {
     if (!isAbsolute(dir)) continue;

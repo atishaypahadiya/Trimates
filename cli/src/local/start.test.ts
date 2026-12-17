@@ -118,6 +118,13 @@ describe('finding llama-server', () => {
     expect(findLlamaServer({ PATH: '/nonexistent' }, project)).toBeUndefined();
   });
 
+  it('counts a folder whose name starts with two dots as inside the project', () => {
+    const dotted = join(project, '..tools');
+    mkdirSync(dotted);
+    symlinkSync(serving, join(dotted, 'llama-server'));
+    expect(findLlamaServer({ PATH: dotted }, project)).toBeUndefined();
+  });
+
   it('skips relative PATH entries and anything inside the project folder', () => {
     expect(findLlamaServer({ PATH: `node_modules/.bin:.:${inProject}` }, project)).toBeUndefined();
     expect(findLlamaServer({ PATH: `${inProject}:${linked}` }, project)).toBe(serving);
