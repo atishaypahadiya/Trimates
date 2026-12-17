@@ -1,6 +1,8 @@
 import { Box, Text, useApp } from 'ink';
 import { useEffect, useState } from 'react';
 import type { Brain } from '../brain/brain.js';
+import type { BrainChoice } from '../config/store.js';
+import { modelName } from '../local/detect.js';
 import { resumeBrain } from '../brain/resume.js';
 import { isTrusted, trust } from '../config/trust.js';
 import type { Services } from '../services.js';
@@ -19,7 +21,7 @@ function Hint({ brain }: { brain: Brain }) {
   return (
     <Box justifyContent="space-between" paddingLeft={HINT_INDENT}>
       <Text dimColor>/ for commands · ? for shortcuts</Text>
-      <Text dimColor>{`${printable(brain.model)} · no agent`}</Text>
+      <Text dimColor>{`${printable(modelName(brain.model))} · no agent`}</Text>
     </Box>
   );
 }
@@ -50,10 +52,13 @@ function Declined() {
   return <Text>Not trusted. Trimates read nothing and stopped.</Text>;
 }
 
-type Stage = { name: 'trust' } | { name: 'declined' } | { name: 'setup' } | { name: 'chat'; brain: Brain };
+type LocalChoice = Extract<BrainChoice, { kind: 'local' }>;
+type Stage = { name: 'trust' } | { name: 'declined' } | { name: 'setup'; restart?: LocalChoice } | { name: 'chat'; brain: Brain };
 
 export function App({ version, folder, services }: { version: string; folder: string; services: Services }) {
   const afterTrust = (): Stage => {
+    const choice = services.config.read().brain;
+    if (choice?.kind === 'local' && choice.file) return { name: 'setup', restart: choice };
     const brain = resumeBrain(services);
     return brain ? { name: 'chat', brain } : { name: 'setup' };
   };
@@ -71,7 +76,7 @@ export function App({ version, folder, services }: { version: string; folder: st
       <Text> </Text>
       {stage.name === 'trust' && <TrustPrompt folder={folder} onAnswer={answer} />}
       {stage.name === 'declined' && <Declined />}
-      {stage.name === 'setup' && <Setup services={services} onDone={(brain) => setStage({ name: 'chat', brain })} />}
+      {stage.name === 'setup' && <Setup services={services} {...(stage.restart ? { restart: stage.restart } : {})} onDone={(brain) => setStage({ name: 'chat', brain })} />}
       {stage.name === 'chat' && <Chat brain={stage.brain} />}
     </Box>
   );

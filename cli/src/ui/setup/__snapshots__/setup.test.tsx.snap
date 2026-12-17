@@ -6,7 +6,7 @@ This model talks with you and decides which inspector to send. Your own coding
 agent makes the fixes.
 
 ❯ 1. API key  Anthropic, OpenAI, xAI, Google
-  2. Local model
+  2. Local model  llama-server, LM Studio, Ollama
 
 ↑↓ or a number to choose · enter to confirm · ctrl+c to quit"
 `;

@@ -1,7 +1,7 @@
 import type { BrainChoice, UserConfig } from '../config/store.js';
 import { MemoryConfigStore } from '../config/store.js';
 import { MemoryKeyStore } from '../keys/keys.js';
-import type { Services } from '../services.js';
+import type { LocalServices, Services } from '../services.js';
 import { FakeBrain, type FakeBrainScript } from './fake-brain.js';
 
 export const FOLDER = '/Users/someone/projects/shop';
@@ -9,21 +9,38 @@ export const CONNECTED: BrainChoice = { kind: 'api', provider: 'anthropic', mode
 
 export type TestServices = Services & { config: MemoryConfigStore; keys: MemoryKeyStore; brains: FakeBrain[]; keysSeen: string[] };
 
+export const NO_LOCAL: LocalServices = {
+  detect: async () => [],
+  detectAt: async () => undefined,
+  scanDisk: () => [],
+  llamaServer: undefined,
+  start: () => Promise.reject(new Error('no llama-server in this test')),
+  totalMemory: 24 * 1024 ** 3,
+};
+
 // By default the folder is trusted and an Anthropic brain is connected through ANTHROPIC_API_KEY,
 // so a test lands in the chat unless it says otherwise.
-export function services(config: Partial<UserConfig> = {}, options: { env?: NodeJS.ProcessEnv; script?: FakeBrainScript } = {}): TestServices {
+export function services(
+  config: Partial<UserConfig> = {},
+  options: { env?: NodeJS.ProcessEnv; script?: FakeBrainScript; local?: Partial<LocalServices> } = {},
+): TestServices {
   const brains: FakeBrain[] = [];
   const keysSeen: string[] = [];
+  const brain = (provider: string, model: string) => {
+    const b = new FakeBrain(provider, model, options.script);
+    brains.push(b);
+    return b;
+  };
   return {
     config: new MemoryConfigStore({ trustedFolders: [FOLDER], brain: CONNECTED, ...config }),
     keys: new MemoryKeyStore(),
     env: options.env ?? { ANTHROPIC_API_KEY: 'sk-ant-test' },
     apiBrain: (id, model, key) => {
       keysSeen.push(key);
-      const brain = new FakeBrain(id, model, options.script);
-      brains.push(brain);
-      return brain;
+      return brain(id, model);
     },
+    localBrain: (kind, _url, model) => brain(kind, model),
+    local: { ...NO_LOCAL, ...options.local },
     brains,
     keysSeen,
   };

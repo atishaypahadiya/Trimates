@@ -2,6 +2,18 @@ import type { Brain } from './brain/brain.js';
 import type { ProviderId } from './brain/providers.js';
 import type { ConfigStore } from './config/store.js';
 import type { KeyStore } from './keys/keys.js';
+import type { FoundServer, ServerKind } from './local/detect.js';
+import type { DiskModel } from './local/disk.js';
+import type { Starting } from './local/start.js';
+
+export type LocalServices = {
+  detect: () => Promise<FoundServer[]>;
+  detectAt: (url: string) => Promise<FoundServer | undefined>;
+  scanDisk: () => DiskModel[];
+  llamaServer: string | undefined;
+  start: (binary: string, file: string) => Promise<Starting>;
+  totalMemory: number;
+};
 
 // What the app reaches outside itself through, so tests can stand in for each piece.
 export type Services = {
@@ -9,4 +21,6 @@ export type Services = {
   keys: KeyStore;
   env: NodeJS.ProcessEnv;
   apiBrain: (id: ProviderId, model: string, key: string) => Brain;
+  localBrain: (kind: ServerKind, url: string, model: string) => Brain;
+  local: LocalServices;
 };

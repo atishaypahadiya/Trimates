@@ -2,6 +2,7 @@ import { AnthropicBrain } from './anthropic.js';
 import type { Brain } from './brain.js';
 import { GoogleBrain } from './google.js';
 import { OpenAICompatibleBrain } from './openai-compatible.js';
+import type { ServerKind } from '../local/detect.js';
 
 export type ProviderId = 'anthropic' | 'openai' | 'xai' | 'google';
 
@@ -36,4 +37,9 @@ export function apiBrain(id: ProviderId, model: string, key: string): Brain {
     case 'xai':
       return new OpenAICompatibleBrain({ provider: id, model, baseURL: p.baseURL!, apiKey: key });
   }
+}
+
+// Local servers take no key, but the SDK requires one; this placeholder is all they see.
+export function localBrain(kind: ServerKind, url: string, model: string): Brain {
+  return new OpenAICompatibleBrain({ provider: kind, model, baseURL: `${url}/v1`, apiKey: 'local' });
 }

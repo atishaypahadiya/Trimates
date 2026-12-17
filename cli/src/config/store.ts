@@ -4,7 +4,8 @@ import { join } from 'node:path';
 
 export type BrainChoice =
   | { kind: 'api'; provider: string; model: string }
-  | { kind: 'local'; server: string; url: string; model: string };
+  // file: the model file Trimates started llama-server with, so the next launch can start it again.
+  | { kind: 'local'; server: string; url: string; model: string; file?: string };
 
 export type UserConfig = {
   trustedFolders: string[];

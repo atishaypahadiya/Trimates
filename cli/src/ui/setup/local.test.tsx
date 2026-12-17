@@ -1,0 +1,142 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { FoundServer } from '../../local/detect.js';
+import type { DiskModel } from '../../local/disk.js';
+import type { LocalServices } from '../../services.js';
+import { StartError, type Starting } from '../../local/start.js';
+import { renderAt, tick, unmountAll } from '../../test/render.js';
+import { FOLDER, services } from '../../test/services.js';
+import { App } from '../app.js';
+
+afterEach(unmountAll);
+
+const body = (frame: string) => frame.split('\n').slice(11).join('\n');
+const GB = 1024 ** 3;
+
+const OLLAMA: FoundServer = {
+  kind: 'ollama',
+  url: 'http://127.0.0.1:11434',
+  models: [
+    { id: 'qwen3:8b', name: 'qwen3:8b', loaded: true },
+    { id: 'llama3.2:3b', name: 'llama3.2:3b', loaded: false },
+  ],
+};
+const ON_DISK: DiskModel = { source: 'Hugging Face', name: 'Qwen3-14B-Q4_K_M', path: '/Users/someone/.cache/huggingface/hub/models--x--y/snapshots/r/Qwen3-14B-Q4_K_M.gguf', bytes: 9.3 * GB };
+
+// A llama-server that the test finishes or fails by hand.
+function startable() {
+  const stop = vi.fn();
+  let finish!: () => void;
+  let fail!: (e: StartError) => void;
+  const ready = new Promise<void>((resolve, reject) => {
+    finish = resolve;
+    fail = reject;
+  });
+  const start = vi.fn(async (): Promise<Starting> => ({ url: 'http://127.0.0.1:50123', ready, stop }));
+  return { start, stop, finish: () => finish(), fail: (e: StartError) => fail(e) };
+}
+
+async function press(r: ReturnType<typeof renderAt>, ...keys: string[]) {
+  for (const key of keys) {
+    await tick();
+    r.stdin.write(key);
+  }
+  await tick();
+}
+
+function open(local: Partial<LocalServices>, config = {}) {
+  const s = services({ brain: undefined, ...config }, { env: {}, local });
+  const r = renderAt(<App version="0.0.1" folder={FOLDER} services={s} />, 80);
+  return { s, r };
+}
+
+describe('connecting a local model', () => {
+  it('lists the models of running servers, then models on disk with their size', async () => {
+    const { r } = open({ detect: async () => [OLLAMA], scanDisk: () => [ON_DISK], llamaServer: '/opt/homebrew/bin/llama-server' });
+    await press(r, '2');
+    expect(body(r.lastFrame())).toMatchSnapshot();
+  });
+
+  it('connects to a running server, saves the choice and names the model in the hint line', async () => {
+    const { s, r } = open({ detect: async () => [OLLAMA] });
+    await press(r, '2', '2');
+    expect(body(r.lastFrame())).toMatchSnapshot();
+    expect(s.config.read().brain).toEqual({ kind: 'local', server: 'ollama', url: 'http://127.0.0.1:11434', model: 'llama3.2:3b' });
+    await press(r, '\r');
+    expect(r.lastFrame()).toMatch(/llama3\.2:3b · no agent$/m);
+  });
+
+  it('starts llama-server for a file on disk, then is ready without stopping it', async () => {
+    const server = startable();
+    const { s, r } = open({
+      scanDisk: () => [ON_DISK],
+      llamaServer: '/opt/homebrew/bin/llama-server',
+      start: server.start,
+      detectAt: async (url: string) => ({ kind: 'llama-server' as const, url, models: [{ id: ON_DISK.path, name: ON_DISK.name, loaded: true }] }),
+    });
+    await press(r, '2', '1');
+    expect(body(r.lastFrame())).toMatchSnapshot('starting');
+    expect(server.start).toHaveBeenCalledWith('/opt/homebrew/bin/llama-server', ON_DISK.path);
+    server.finish();
+    await tick();
+    expect(body(r.lastFrame())).toMatchSnapshot('ready');
+    expect(s.config.read().brain).toEqual({ kind: 'local', server: 'llama-server', url: 'http://127.0.0.1:50123', model: ON_DISK.path, file: ON_DISK.path });
+    await press(r, '\r');
+    expect(r.lastFrame()).toMatch(/Qwen3-14B-Q4_K_M · no agent$/m);
+    expect(server.stop).not.toHaveBeenCalled();
+  });
+
+  it('stops the server when the user leaves while it loads', async () => {
+    const server = startable();
+    const { r } = open({ scanDisk: () => [ON_DISK], llamaServer: '/usr/local/bin/llama-server', start: server.start });
+    await press(r, '2', '1');
+    await press(r, '\x1b');
+    await tick();
+    expect(server.stop).toHaveBeenCalled();
+    expect(r.lastFrame()).toContain('Which model?');
+  });
+
+  it('says why llama-server stopped, and what to try when memory ran out', async () => {
+    const server = startable();
+    const { r } = open({ scanDisk: () => [ON_DISK], llamaServer: '/opt/homebrew/bin/llama-server', start: server.start });
+    await press(r, '2', '1');
+    server.fail(new StartError('llama-server stopped with exit code 1', ['load_tensors: loading model tensors', 'ggml_metal_buffer_init: error: failed to allocate buffer, size = 18000.00 MiB']));
+    await tick();
+    expect(body(r.lastFrame())).toMatchSnapshot();
+  });
+
+  it('says when nothing is found, and names a server that has no chat model', async () => {
+    const { r } = open({ detect: async () => [{ ...OLLAMA, models: [] }] });
+    await press(r, '2');
+    expect(body(r.lastFrame())).toMatchSnapshot();
+  });
+
+  it('cannot start a model on disk without llama-server, and says so', async () => {
+    const { r } = open({ scanDisk: () => [ON_DISK] });
+    await press(r, '2');
+    expect(r.lastFrame()).toContain('Qwen3-14B-Q4_K_M  Hugging Face · 9.3 GB · needs llama-server');
+  });
+
+  it('connects to a server at an address the user enters', async () => {
+    const detectAt = vi.fn(async (url: string) => (url === 'http://localhost:8081' ? { kind: 'openai-compatible' as const, url, models: [{ id: 'mistral-small', name: 'mistral-small', loaded: true }] } : undefined));
+    const { s, r } = open({ detectAt });
+    await press(r, '2', '1');
+    await press(r, 'nothing-here:1', '\r');
+    expect(r.lastFrame()).toContain('Nothing at http://nothing-here:1 answered like a model server.');
+    for (let i = 0; i < 14; i++) r.stdin.write('\x7f');
+    await press(r, 'localhost:8081/v1', '\r');
+    await press(r, '1');
+    expect(r.lastFrame()).toContain('Connected to OpenAI-compatible server · mistral-small');
+    expect(s.config.read().brain).toMatchObject({ server: 'openai-compatible', url: 'http://localhost:8081', model: 'mistral-small' });
+  });
+
+  it('starts the same file again on the next launch', async () => {
+    const server = startable();
+    const { r } = open(
+      { llamaServer: '/opt/homebrew/bin/llama-server', start: server.start },
+      { brain: { kind: 'local', server: 'llama-server', url: 'http://127.0.0.1:40000', model: ON_DISK.path, file: ON_DISK.path } },
+    );
+    await tick();
+    expect(server.start).toHaveBeenCalledWith('/opt/homebrew/bin/llama-server', ON_DISK.path);
+    expect(r.lastFrame()).toContain('Starting llama-server with');
+  });
+});
