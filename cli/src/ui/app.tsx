@@ -167,6 +167,7 @@ function Shell({ version, folder, services, resume = false, dev = false, onRepor
       trimatesHome: services.trimatesHome,
     },
     inspectors: {
+      root: folder,
       // One not found at start is looked for again, so installing it mid-session needs no restart.
       found: async (id) => {
         const first = (await (inspectorLook.current ??= detectInspectors(services.env))).find((f) => f.id === id);

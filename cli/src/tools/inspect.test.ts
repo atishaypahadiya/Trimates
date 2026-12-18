@@ -47,7 +47,7 @@ function setup(plan: FakeInspectorPlan | 'none' = {}, mode: SessionRules['mode']
     signal: new AbortController().signal,
     env,
     permit: { rules, ask: async (r) => (asked.push(r), answer), declined: () => declined++ },
-    inspectors: { found: async (id) => (await look).find((f) => f.id === id), runs, timeoutMs: 20_000, trimatesHome: join(home, '.trimates') },
+    inspectors: { root: project, found: async (id) => (await look).find((f) => f.id === id), runs, timeoutMs: 20_000, trimatesHome: join(home, '.trimates') },
   };
   return { ctx, fake, asked, runs, project, other, home, declined: () => declined };
 }
@@ -80,11 +80,25 @@ describe('run_inspector', () => {
         command: 'kerckhoffs ~/other',
         cwd: '',
         tier: 2,
-        reason: 'That folder is outside ~/shop, the project you are working in. Kerckhoffs reads it, its .env files included, and changes nothing.',
+        reason: 'That folder is outside ~/shop, the project Trimates was started in. Kerckhoffs reads it, its .env files included, and changes nothing.',
       },
     ]);
     expect(outer.fake!.calls()[0]!.cwd).toBe(outer.other);
     expect(outcome.summary).toMatch(/^no findings · /);
+  });
+
+  it('asks for another project even after the working directory moved there, since the model can move it', async () => {
+    const { ctx, asked, other } = setup();
+    ctx.cwd = other;
+    await call(ctx, { inspector: 'kerckhoffs' });
+    expect(asked.map((a) => a.title)).toEqual(['Run Kerckhoffs (read-only) in ~/other']);
+  });
+
+  it('asks for every scan when Trimates was started in the home folder', async () => {
+    const { ctx, asked, home } = setup();
+    ctx.inspectors = { ...ctx.inspectors!, root: home };
+    await call(ctx, { inspector: 'kerckhoffs' });
+    expect(asked).toMatchObject([{ title: 'Run Kerckhoffs (read-only) in ~/shop', reason: 'Kerckhoffs reads it, its .env files included, and changes nothing.' }]);
   });
 
   it('stops the turn when the person says no, and runs nothing', async () => {

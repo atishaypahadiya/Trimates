@@ -3,7 +3,7 @@ import { INSPECTORS, inspectorOf } from '../inspectors/index.js';
 import { refusedFolder } from '../inspectors/runner.js';
 import { bySeverity, countsText, type Finding, type InspectorAdapter, type InspectorResult } from '../inspectors/types.js';
 import { failed } from './fs.js';
-import { oneLine, projectRoot, resolvePath, tidy } from './paths.js';
+import { holdsSecrets, oneLine, projectRoot, resolvePath, tidy } from './paths.js';
 import type { Tool, ToolContext, ToolOutcome } from './types.js';
 
 // The most findings the model is sent one by one; the rest go as a count, and all of them stay a Ctrl+O away.
@@ -33,10 +33,12 @@ async function roster(ctx: ToolContext): Promise<string> {
 }
 
 // Whether the scan may go ahead. An offline inspector reads and changes nothing outside the fence, so inside the
-// project Trimates works in it runs in every mode, read-only too. A folder outside that project, or an inspector
-// that reaches the network, asks first.
-async function permitted(adapter: InspectorAdapter, target: string, ctx: ToolContext): Promise<true | ToolOutcome> {
-  const ours = inside(real(target), real(projectRoot(ctx.cwd)));
+// project Trimates was started in it runs in every mode, read-only too. Anywhere else asks first, set_workdir
+// or not, as does an inspector that reaches the network. Started in the home folder or above, nothing is the
+// project, and every scan asks.
+async function permitted(adapter: InspectorAdapter, target: string, root: string, ctx: ToolContext): Promise<true | ToolOutcome> {
+  const project = projectRoot(root);
+  const ours = !holdsSecrets(real(project), ctx.home) && inside(real(target), real(project));
   if (adapter.offline && ours) return true;
   if (!ctx.permit) return failed('Ran', adapter.name, `Running ${adapter.name} there needs the user's yes, and there is no one to ask here.`);
   const decision = await ctx.permit.ask({
@@ -45,7 +47,7 @@ async function permitted(adapter: InspectorAdapter, target: string, ctx: ToolCon
     cwd: '',
     tier: 2,
     reason: [
-      ours ? '' : `That folder is outside ${oneLine(tidy(projectRoot(ctx.cwd), ctx.home))}, the project you are working in.`,
+      ours ? '' : holdsSecrets(real(project), ctx.home) ? '' : `That folder is outside ${oneLine(tidy(project, ctx.home))}, the project Trimates was started in.`,
       `${adapter.name} reads it${adapter.readsSecrets ? ', its .env files included,' : ''} and changes nothing.`,
       adapter.offline ? '' : 'It reaches the network.',
     ]
@@ -111,7 +113,7 @@ export const runInspector: Tool = {
     const refused = refusedFolder(real(target), ctx.home);
     if (refused) return failed('Ran', adapter.name, `${refused[0]!.toUpperCase()}${refused.slice(1)}.`);
 
-    const yes = await permitted(adapter, target, ctx);
+    const yes = await permitted(adapter, target, ctx.inspectors.root, ctx);
     if (yes !== true) return yes;
 
     const where = tidy(target, ctx.home);
