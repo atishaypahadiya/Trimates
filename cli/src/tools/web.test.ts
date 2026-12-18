@@ -39,6 +39,10 @@ const record = (req: IncomingMessage, then: (body: string) => void) => {
   });
 };
 routes['/ddg'] = (q, r) => record(q, () => r.writeHead(200, { 'content-type': 'text/html' }).end(DDG));
+const LITE = `<table><tr><td><a rel="nofollow" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fnodejs.org%2Fen%2Fabout%2Freleases&amp;rut=x" class='result-link'>Node.js — Releases</a></td></tr>
+<tr><td class='result-snippet'>Major versions enter <b>Current</b> status.</td></tr>
+<tr><td><a rel="nofollow" href="https://github.com/nodejs/Release" class='result-link'>nodejs/Release</a></td></tr></table>`;
+routes['/ddg-lite'] = (q, r) => record(q, () => r.writeHead(200, { 'content-type': 'text/html' }).end(LITE));
 routes['/ddg-blocked'] = (q, r) => record(q, () => r.writeHead(200, { 'content-type': 'text/html' }).end('<p>Unusual traffic from your network</p>'));
 routes['/tavily'] = (q, r) => record(q, () => r.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ results: [{ title: 'Tea', url: 'https://tea.example/', content: 'About tea.' }] })));
 routes['/tavily-denied'] = (q, r) => record(q, () => r.writeHead(401).end());
@@ -198,12 +202,20 @@ describe('web_fetch', () => {
 describe('web_search', () => {
   const at = (path: string) => `http://127.0.0.1:${port}${path}`;
 
-  it('searches DuckDuckGo without a key, with real addresses and no ads', async () => {
-    setSearchEndpoints({ duckduckgo: at('/ddg') });
+  it("searches DuckDuckGo's light page without a key", async () => {
+    setSearchEndpoints({ duckduckgoLite: at('/ddg-lite') });
+    const { outcome, forModel } = await search({ query: 'node.js releases' });
+    expect(outcome.detail).toEqual(['https://nodejs.org/en/about/releases · Node.js — Releases', 'https://github.com/nodejs/Release · nodejs/Release']);
+    expect(forModel).toContain('Node.js — Releases\n   https://nodejs.org/en/about/releases\n   Major versions enter Current status.\n2. nodejs/Release');
+    expect(seen[0]!.url).toBe('/ddg-lite?q=node.js+releases');
+  });
+
+  it('turns to the other DuckDuckGo page when the light one refuses, with real addresses and no ads', async () => {
+    setSearchEndpoints({ duckduckgoLite: at('/ddg-blocked'), duckduckgo: at('/ddg') });
     const { outcome, forModel } = await search({ query: 'green tea' });
     expect(outcome).toMatchObject({ verb: 'Searched', target: '"green tea"', summary: '2 results', detail: ['https://tea.example/green · Green tea', 'https://cups.example/ · Cups & mugs'] });
     expect(forModel).toBe('2 results from DuckDuckGo for "green tea":\n1. Green tea\n   https://tea.example/green\n   All about green tea.\n2. Cups & mugs\n   https://cups.example/\n   Cups.');
-    expect(seen[0]!.body).toBe('q=green+tea');
+    expect(seen[1]!.body).toBe('q=green+tea');
   });
 
   it('uses Brave or Tavily when there is a key, and sends the key only there', async () => {
@@ -222,19 +234,19 @@ describe('web_search', () => {
   });
 
   it('takes anything key-shaped out of the query before it leaves', async () => {
-    setSearchEndpoints({ duckduckgo: at('/ddg') });
+    setSearchEndpoints({ duckduckgoLite: at('/ddg-lite') });
     const key = ['sk', 'ant', 'api03', 'B'.repeat(30)].join('-');
     const { forModel } = await search({ query: `why does ${key} fail` });
-    expect(seen[0]!.body).not.toContain('BBBB');
+    expect(seen[0]!.url).not.toContain('BBBB');
     expect(forModel).toContain('something that looked like a key was taken out of the query');
   });
 
   it('fails cleanly, and says what would help', async () => {
-    setSearchEndpoints({ duckduckgo: at('/ddg-blocked'), tavily: at('/tavily-denied') });
+    setSearchEndpoints({ duckduckgoLite: at('/ddg-blocked'), duckduckgo: at('/ddg-blocked'), tavily: at('/tavily-denied') });
     const blocked = await search({ query: 'tea' });
     expect(blocked.outcome).toMatchObject({ failed: true, summary: expect.stringMatching(/^Web search is unavailable: DuckDuckGo is refusing automated searches for now\. Set BRAVE_API_KEY or TAVILY_API_KEY/) });
     expect((await search({ query: 'tea' }, { TAVILY_API_KEY: 'x' })).forModel).toBe('Web search is unavailable: the search service did not accept its key.');
-    setSearchEndpoints({ duckduckgo: 'http://127.0.0.1:1/' });
+    setSearchEndpoints({ duckduckgoLite: 'http://127.0.0.1:1/', duckduckgo: 'http://127.0.0.1:1/' });
     expect((await search({ query: 'tea' })).forModel).toMatch(/^Web search is unavailable: DuckDuckGo could not be reached/);
   });
 });

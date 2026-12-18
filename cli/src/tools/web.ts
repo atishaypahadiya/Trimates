@@ -356,7 +356,12 @@ export const SEARCH_RESULTS = 5;
 const MAX_SEARCH_RESULTS = 10;
 
 // Where each search service lives; a test points them at its own server.
-const SEARCH_ENDPOINTS = { brave: 'https://api.search.brave.com/res/v1/web/search', tavily: 'https://api.tavily.com/search', duckduckgo: 'https://html.duckduckgo.com/html/' };
+const SEARCH_ENDPOINTS = {
+  brave: 'https://api.search.brave.com/res/v1/web/search',
+  tavily: 'https://api.tavily.com/search',
+  duckduckgoLite: 'https://lite.duckduckgo.com/lite/',
+  duckduckgo: 'https://html.duckduckgo.com/html/',
+};
 let endpoints = { ...SEARCH_ENDPOINTS };
 export function setSearchEndpoints(next?: Partial<typeof SEARCH_ENDPOINTS>) {
   endpoints = { ...SEARCH_ENDPOINTS, ...next };
@@ -385,29 +390,48 @@ async function tavily(query: string, count: number, key: string, signal: AbortSi
   return (data.results ?? []).flatMap((r) => (r.url ? [{ title: r.title ?? r.url, url: r.url, ...(r.content ? { snippet: r.content } : {}) }] : []));
 }
 
-// DuckDuckGo's page for browsers without JavaScript: no key, but it may refuse automated clients at any time.
-async function duckduckgo(query: string, count: number, signal: AbortSignal): Promise<SearchResult[]> {
-  const res = await fetch(endpoints.duckduckgo, { method: 'POST', signal, headers: { 'user-agent': USER_AGENT, 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ q: query }).toString() });
-  if (!res.ok) throw new SearchFailed(`DuckDuckGo answered ${res.status}`);
-  const html = await res.text();
+// DuckDuckGo's pages for browsers without JavaScript: no key, but either may refuse automated clients at
+// any time, so the light one goes first and the other is tried when it refuses.
+export function parseDuckDuckGo(html: string, count: number): SearchResult[] {
   const results: SearchResult[] = [];
-  const links = [...html.matchAll(/<a[^>]*class="[^"]*result__a[^"]*"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/g)];
-  const snippets = [...html.matchAll(/<a[^>]*class="[^"]*result__snippet[^"]*"[^>]*>([\s\S]*?)<\/a>/g)];
+  // The light page puts href before class and quotes with ', the other the other way round.
+  const links = [...html.matchAll(/<a\b([^>]*)>([\s\S]*?)<\/a>/g)].filter((m) => /class=["'][^"']*(result__a|result-link)\b/.test(m[1]!));
+  const snippets = [...html.matchAll(/<(a|td)\b[^>]*class=["'][^"']*result(?:__|-)snippet[^"']*["'][^>]*>([\s\S]*?)<\/\1>/g)];
   for (const [i, m] of links.entries()) {
     // A result's extract comes after its link and before the next one; some results have none.
     const next = links[i + 1]?.index ?? html.length;
     const extract = snippets.find((x) => x.index! > m.index! && x.index! < next);
-    let href = decode(m[1]!);
+    const attr = /href=(?:"([^"]+)"|'([^']+)')/.exec(m[1]!);
+    if (!attr) continue;
+    let href = decode(attr[1] ?? attr[2]!);
     // Results link through DuckDuckGo; the address itself is in uddg.
     const through = /[?&]uddg=([^&]+)/.exec(href);
     if (through) href = decodeURIComponent(through[1]!);
     if (href.startsWith('//')) href = `https:${href}`;
     if (!/^https?:\/\//.test(href) || /duckduckgo\.com\/y\.js/.test(href)) continue;
-    results.push({ title: htmlToText(m[2]!).text, url: href, ...(extract ? { snippet: htmlToText(extract[1]!).text } : {}) });
+    results.push({ title: htmlToText(m[2]!).text, url: href, ...(extract ? { snippet: htmlToText(extract[2]!).text } : {}) });
     if (results.length >= count) break;
   }
+  return results;
+}
+
+async function duckduckgoPage(url: string, init: RequestInit, count: number, signal: AbortSignal): Promise<SearchResult[]> {
+  // Without asking for HTML in a language, as every browser does, the pages answer with a refusal.
+  const res = await fetch(url, { ...init, signal, headers: { 'user-agent': USER_AGENT, accept: 'text/html', 'accept-language': 'en', ...init.headers } });
+  if (!res.ok) throw new SearchFailed(`DuckDuckGo answered ${res.status}`);
+  const html = await res.text();
+  const results = parseDuckDuckGo(html, count);
   if (!results.length && /anomaly|captcha|unusual traffic/i.test(html)) throw new SearchFailed('DuckDuckGo is refusing automated searches for now');
   return results;
+}
+
+async function duckduckgo(query: string, count: number, signal: AbortSignal): Promise<SearchResult[]> {
+  try {
+    return await duckduckgoPage(`${endpoints.duckduckgoLite}?${new URLSearchParams({ q: query })}`, {}, count, signal);
+  } catch (error) {
+    if (!(error instanceof SearchFailed)) throw error;
+    return duckduckgoPage(endpoints.duckduckgo, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ q: query }).toString() }, count, signal);
+  }
 }
 
 const UNAVAILABLE = 'Set BRAVE_API_KEY or TAVILY_API_KEY to search with one of those services, or use web_fetch on an address you know.';
