@@ -74,7 +74,7 @@ export function CommandPermission({ request, onAnswer }: { request: PermissionRe
     <Box borderStyle="round" borderDimColor paddingX={1} flexDirection="column" width={Math.min(columns, widest + 4)}>
       {warning && <Text color={ERROR}>{warning}</Text>}
       {warning && <Text> </Text>}
-      <Text>{request.title ?? 'Run this command?'}</Text>
+      <Text>{request.title ? printable(request.title) : 'Run this command?'}</Text>
       <Text> </Text>
       {command.map((line, i) => (
         <Text key={i}>{`  ${line}`}</Text>

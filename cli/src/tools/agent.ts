@@ -1,8 +1,9 @@
 import { existsSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { ADAPTERS } from '../agents/adapters.js';
 import { AGENT_IDS, AGENTS, type AgentId, isAgentId } from '../agents/agents.js';
 import { blocked, failed } from './fs.js';
-import { isSecret, resolvePath, tidy } from './paths.js';
+import { holdsSecrets, isSecret, oneLine, resolvePath, tidy } from './paths.js';
 import type { Tool, ToolContext, ToolOutcome } from './types.js';
 
 const NO_AGENT = 'No coding agent is chosen. Tell the user they can choose one with /agent; do not ask again until they have.';
@@ -24,19 +25,23 @@ const seconds = (ms: number) => `${(ms / 1000).toFixed(1)}s`;
 
 // Whether the call may go ahead. It spends the person's own agent plan or credits, so it asks first, unless
 // they said not to for this agent this session or auto mode is on. Read-only mode asks too: the call reads
-// and writes nothing, and the question still guards the quota.
+// and writes nothing, and the question still guards the quota. An agent Trimates cannot fence (Codex, whose
+// own sandbox cannot run inside another) is asked about even in auto mode, since it can read any file.
 async function permitted(id: AgentId, cwd: string, prompt: string, ctx: ToolContext): Promise<true | ToolOutcome> {
   const name = AGENTS[id].name;
+  const fenced = ADAPTERS[id].fence;
   if (!ctx.permit) return failed('Asked', name, `Asking ${name} needs the user's yes, and there is no one to ask here.`);
-  if (ctx.permit.rules.mode === 'auto' || ctx.permit.rules.hasAgent(id)) return true;
+  if ((ctx.permit.rules.mode === 'auto' && fenced) || ctx.permit.rules.hasAgent(id)) return true;
   const lines = prompt.split('\n');
   const shown = lines.length > SHOWN_LINES ? [...lines.slice(0, SHOWN_LINES), `… ${lines.length - SHOWN_LINES} more lines`] : lines;
   const decision = await ctx.permit.ask({
-    title: `Ask ${name} (read-only) in ${tidy(cwd, ctx.home)}`,
+    title: `Ask ${name} (read-only) in ${oneLine(tidy(cwd, ctx.home))}`,
     command: shown.join('\n'),
     cwd: '',
     tier: 2,
-    reason: `It reads the project and can change nothing. It uses your own ${name} plan or credits.`,
+    reason: fenced
+      ? `It reads the project and can change nothing. It uses your own ${name} plan or credits.`
+      : `Its own sandbox stops it changing anything, but it can read any file you can, ~/.ssh included. It uses your own ${name} plan or credits.`,
     always: `Yes, and don't ask again for ${name} in this session`,
   });
   if (decision === 'no') {
@@ -51,7 +56,7 @@ export const askCodingAgent: Tool = {
   spec: {
     name: 'ask_coding_agent',
     description:
-      "Ask the user's coding agent (Claude Code, Codex, Grok Build or Antigravity, whichever they chose with /agent) a question about code, and get its answer. It runs read-only: it can read and search the project but cannot change, create or delete any file, run commands or reach credentials. Use it for a second opinion or a deep look across a codebase. The user is asked first, since it uses their agent's plan or credits. Write a complete, self-contained question: the agent sees nothing of this conversation.",
+      "Ask the user's coding agent (Claude Code, Codex, Grok Build or Antigravity, whichever they chose with /agent) a question about code, and get its answer. It runs read-only: it can read and search the project but cannot change, create or delete any file. Use it for a second opinion or a deep look across a codebase. The user is asked first, since it uses their agent's plan or credits. Write a complete, self-contained question: the agent sees nothing of this conversation.",
     parameters: {
       type: 'object',
       properties: {
@@ -88,6 +93,8 @@ export const askCodingAgent: Tool = {
     } catch {}
     if (!folder) return failed('Asked', target, `No such folder: ${tidy(cwd, ctx.home)}`);
     if (isSecret(cwd, ctx.home)) return blocked('Asked', cwd, ctx.home);
+    // An agent works through the whole folder it is given, as a search does: not one that holds the credential folders.
+    if (holdsSecrets(cwd, ctx.home)) return failed('Asked', target, `${tidy(cwd, ctx.home)} holds the home folder's credentials. Ask from a project folder, with cwd.`);
 
     const yes = await permitted(id, cwd, prompt, ctx);
     if (yes !== true) return yes;

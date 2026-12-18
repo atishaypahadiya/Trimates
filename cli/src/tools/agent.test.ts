@@ -144,8 +144,26 @@ describe('ask_coding_agent', () => {
     expect(readFileSync(join(project, 'README.md'), 'utf8')).toBe('hello\n');
   });
 
-  it('refuses a credential folder and a folder that is not there, before asking', async () => {
+  it('asks about Codex even in auto mode, saying it can read any file, since Trimates cannot fence it', async () => {
+    const { ctx, asked, fakes } = setup({ chosen: 'codex', plans: { codex: { lines: ['ok'] } }, mode: 'auto' });
+    await ask(ctx, { prompt: 'Q?' });
+    expect(asked).toHaveLength(1);
+    expect(asked[0]!.reason).toBe('Its own sandbox stops it changing anything, but it can read any file you can, ~/.ssh included. It uses your own Codex plan or credits.');
+    expect(fakes.calls()).toHaveLength(1);
+  });
+
+  it('keeps a folder name to one printable line in the box', async () => {
+    const odd = join(project, 'a\u001b[2Jb\nc');
+    mkdirSync(odd);
+    const { ctx, asked } = setup({ chosen: 'claude', plans: { claude: {} }, cwd: odd });
+    await ask(ctx, { prompt: 'Q?' });
+    expect(asked[0]!.title).toBe('Ask Claude Code (read-only) in ~/shop/a?[2Jb?c');
+  });
+
+  it('refuses a credential folder, the home folder or one above it, and a folder that is not there, before asking', async () => {
     const { ctx, asked } = setup({ chosen: 'claude', plans: { claude: {} } });
+    expect((await ask(ctx, { prompt: 'Q', cwd: home })).forModel).toBe("~ holds the home folder's credentials. Ask from a project folder, with cwd.");
+    expect((await ask(ctx, { prompt: 'Q', cwd: '/' })).forModel).toBe("/ holds the home folder's credentials. Ask from a project folder, with cwd.");
     expect((await ask(ctx, { prompt: 'Q', cwd: join(home, '.ssh') })).outcome.summary).toBe('Sensitive credential path');
     expect((await ask(ctx, { prompt: 'Q', cwd: 'nowhere' })).forModel).toBe('No such folder: ~/shop/nowhere');
     expect(asked).toEqual([]);
