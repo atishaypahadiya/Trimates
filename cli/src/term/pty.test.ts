@@ -69,7 +69,8 @@ const plain = (output: string) => output.replace(/\x1b\[[0-9;?<>]*[A-Za-z]/g, ''
 const after = (output: string) => output.slice(output.lastIndexOf(LEAVE_ALT) + LEAVE_ALT.length);
 
 function expectRestored(r: Result) {
-  expect(r.timed_out).toBeNull();
+  // On a timeout, what the screen last showed is what tells why.
+  expect(r.timed_out, `waited in vain; the output ended with:\n${JSON.stringify(plain(r.output).slice(-1500))}`).toBeNull();
   expect(r.killed).toBe(false);
   expect(r.output).toContain(ENTER_ALT);
   expect(r.output.lastIndexOf(LEAVE_ALT)).toBeGreaterThan(r.output.lastIndexOf(ENTER_ALT));
