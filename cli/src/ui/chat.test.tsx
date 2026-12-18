@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { BrainError } from '../brain/brain.js';
 import type { FakeBrainScript } from '../test/fake-brain.js';
-import { body, renderAt, tick, unmountAll } from '../test/render.js';
+import { body, renderAt, tick, unmountAll, until } from '../test/render.js';
 import { FOLDER, services } from '../test/services.js';
 import { App } from './app.js';
 
@@ -63,14 +63,15 @@ describe('the chat', () => {
   });
 
   it('stops a reply on Esc, keeps what came, and asks what to do instead', async () => {
-    const { r, brain } = chat({ delayMs: 40, replies: [['Part one. ', 'Part two. ', 'Part three.'], ['next']] });
+    // Parts far enough apart that a slow machine still presses Esc between the first and the second.
+    const { r, brain } = chat({ delayMs: 400, replies: [['Part one. ', 'Part two. ', 'Part three.'], ['next']] });
     await say(r, 'go');
     expect(r.lastFrame()).toMatch(/^ {2}\/ for commands · esc to stop +claude-opus-5-5 · no agent$/m);
     expect(r.lastFrame()).toMatch(/^ {2}. Working… \(0s\)$/m);
     expect(r.lastFrame()).toMatch(/^ {4}└ Tip: \S/m);
-    await new Promise((resolve) => setTimeout(resolve, 30));
+    await until(r, (f) => f.includes('Part one.'));
     r.stdin.write('\x1b');
-    await new Promise((resolve) => setTimeout(resolve, 150));
+    await until(r, (f) => f.includes('Interrupted'));
     expect(body(r.lastFrame())).toMatchSnapshot();
     await say(r, 'again');
     await new Promise((resolve) => setTimeout(resolve, 100));

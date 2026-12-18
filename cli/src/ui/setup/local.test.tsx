@@ -78,7 +78,7 @@ describe('connecting a local model', () => {
     expect(body(r.lastFrame())).toMatchSnapshot('starting');
     expect(server.start).toHaveBeenCalledWith('/opt/homebrew/bin/llama-server', ON_DISK.path, ON_DISK.name);
     server.finish();
-    await tick();
+    await until(r, (f) => f.includes('✓ Connected to llama-server'));
     expect(body(r.lastFrame())).toMatchSnapshot('ready');
     expect(s.config.read().brain).toEqual({ kind: 'local', server: 'llama-server', url: 'http://127.0.0.1:50123', model: ON_DISK.name, file: ON_DISK.path });
     await press(r, '\r');
@@ -101,7 +101,7 @@ describe('connecting a local model', () => {
     const { r } = open({ scanDisk: () => [ON_DISK], llamaServer: '/opt/homebrew/bin/llama-server', start: server.start });
     await press(r, '3', '1');
     server.fail(new StartError('llama-server stopped with exit code 1', ['load_tensors: loading model tensors', 'ggml_metal_buffer_init: error: failed to allocate buffer, size = 18000.00 MiB']));
-    await tick();
+    await until(r, (f) => f.includes('stopped before'));
     expect(body(r.lastFrame())).toMatchSnapshot();
   });
 
