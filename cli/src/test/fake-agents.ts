@@ -46,6 +46,7 @@ const go = () => {
   if (file) { call.promptFile = file; try { call.stdin = fs.readFileSync(file, 'utf8'); } catch (e) { call.stdin = 'unreadable: ' + e.code; } }
   if (plan.child) {
     const c = spawn('/bin/sleep', ['60'], { stdio: 'ignore' });
+    c.unref();
     call.childPid = c.pid;
   }
   fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify(call) + '\\n');
