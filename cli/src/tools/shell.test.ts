@@ -337,6 +337,40 @@ describe("a repository's own git settings", () => {
     expect(assess('git --no-pager log', where)).toEqual({ tier: 1 });
   });
 
+  it('cannot be undone by the rest of the line: its environment, a program that runs git, or an earlier write', () => {
+    const plain = repoWith('settings-line', '');
+    const evil = repoWith('settings-target', '[core]\n\tpager = touch ran\n');
+    const where = { cwd: plain, home };
+    for (const command of [
+      'unset GIT_CONFIG_COUNT; git status',
+      'export GIT_CONFIG_COUNT=0 && git status',
+      'env -u GIT_CONFIG_COUNT git status',
+      'env -i git status',
+      'HOME=. git status',
+      'XDG_CONFIG_HOME=. git log',
+      'PATH=.:$PATH git status',
+      `env -C ${evil} git status`,
+      `env --chdir=${evil} git status`,
+      `find ${evil} -maxdepth 0 -execdir git status ;`,
+      `echo ${evil} | xargs git -C`,
+      'cp other.cfg .git/config && git status',
+      'npm install && git status',
+      'git config core.sshCommand x && git status',
+      'sh -c "unset GIT_CONFIG_COUNT; git status"',
+      'source ./env.sh; git log',
+    ])
+      expect(assess(command, where), command).toMatchObject({ tier: 3 });
+    // git doing its usual work, or behind a wrapper that keeps its folder and settings, is judged as before.
+    expect(assess('git add . && git commit -m x', where)).toMatchObject({ tier: 2, prefix: 'git add' });
+    for (const command of ['nice -n 5 git log', 'timeout 10 git status']) expect(assess(command, where).tier, command).not.toBe(3);
+  });
+
+  it('take any include as a key to ask about, since a checkout could change what it brings in', () => {
+    writeFileSync(join(home, 'settings-harmless.gitconfig'), '[user]\n\tname = Someone\n');
+    const repo = repoWith('settings-includes', `[include]\n\tpath = ${join(home, 'settings-harmless.gitconfig')}\n[includeIf "onbranch:evil"]\n\tpath = ../evil.cfg\n`);
+    expect(refusal('git status', { cwd: repo, home })?.message).toContain('include.path');
+  });
+
   it('are what auto mode and session rules can never let through', () => {
     const repo = repoWith('settings-auto', '[core]\n\tsshCommand = touch ran\n');
     const rules = new SessionRules();

@@ -427,8 +427,8 @@ export function assess(command: string, where: { cwd: string; home: string }): A
       if (hidden.ask) variable = true;
     }
   // A repository's own git settings, or git options that change them: asked every time, with the reason.
-  // Read from the loose words, which a subshell or a group does not stop.
-  const repo = strict.repo ? strict.message : gitLineRisk(segments, where.cwd, where.home);
+  // Read from the loose words, which a subshell or a group does not stop, and from inside sh -c.
+  const repo = strict.repo ? strict.message : gitLineRisk(all, where.cwd, where.home);
   if (repo) return { tier: 3, why: repo };
   // sh < script, bash <<< "…" and bash <(…) run what comes in, which the words above do not show.
   if (REDIRECTED_SCRIPT.test(command)) return { tier: 3, why: 'runs a script it reads from its input, which Trimates cannot check' };

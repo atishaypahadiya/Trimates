@@ -330,27 +330,60 @@ export function refusal(command: string, ctx: Pick<ToolContext, 'home'> & { cwd:
   return repo ?? first;
 }
 
-// Why any git in a line could run a program it does not show, looked at in every folder git could run in:
-// where the line starts, and wherever a cd in it goes. A cd in a subshell does not last, but which is
-// which is not followed here, so every one counts.
+// Why any git in a line could run a program it does not show, if it could. Read whole, since one part can
+// change what git meets in another:
+// - the environment: any variable set, or any GIT_* one named, in a line that runs git, since git reads its
+//   settings from HOME, finds itself on PATH, and loses the overrides that make hooksPath and fsmonitor
+//   safe without GIT_CONFIG_*;
+// - git run by another program, which may choose its folder (env -C, find -execdir, xargs);
+// - an earlier part that could rewrite git's settings, unless it is git doing its usual work;
+// - git's own options and the repository's settings, in every folder git could run in: where the line
+//   starts, and wherever a cd in it goes. A cd in a subshell does not last, but which is which is not
+//   followed here, so every one counts.
 export function gitLineRisk(segments: string[][], cwd: string, home: string): string | undefined {
+  const isGit = (w: string) => basename(w) === 'git';
+  if (!segments.some((words) => words.some(isGit))) return undefined;
+  const parts = segments.map((words) => words.slice(words.findIndex((w) => !SHELL_WORDS.has(w))));
+  for (const words of parts) {
+    const set = words.find((w) => /^[A-Za-z_][A-Za-z0-9_]*=/.test(w) || /^GIT_[A-Z0-9_]+$/.test(w));
+    if (set) return `${set.split('=')[0]} is set in a line that runs git, which can change what git runs`;
+    if (words[0] && ENV_CHANGERS.has(words[0])) return `${words[0]} changes the environment of a line that runs git, which can change what git runs`;
+  }
   const dirs = [cwd];
-  for (const words of segments) {
-    // Wherever git is in the words, so nice git, env git and /usr/bin/git count too.
-    const g = words.findIndex((w) => basename(w) === 'git');
-    // GIT_DIR=… git status, or env GIT_CONFIG_COUNT=… git log: settings for git given as its environment.
-    const gitVar = words.find((w) => /^GIT_[A-Z0-9_]*=/.test(w));
-    if (gitVar && g !== -1) return `${gitVar.split('=')[0]} can change what git runs, or which repository it reads`;
-    if (g !== -1) {
-      const risk = dirs.map((dir) => gitRisk(words.slice(g + 1), dir, home)).find(Boolean);
-      if (risk) return risk;
+  let changed: string | undefined;
+  for (const words of parts) {
+    const g = words.findIndex(isGit);
+    if (g === -1) {
+      const c = words.findIndex((w) => w === 'cd' || w === 'pushd');
+      if (c !== -1) dirs.push(resolvePath(words.slice(c + 1).find((a) => !a.startsWith('-')) ?? home, { cwd: dirs.at(-1)!, home }));
+      else if (words.length && commandRefusal(words[0]!, words.slice(1))) changed ??= words[0];
+      continue;
     }
-    // Wherever cd is too, as in { cd x; git log; }: a folder too many is only one more look.
-    const c = words.findIndex((w) => w === 'cd' || w === 'pushd');
-    if (c !== -1) dirs.push(resolvePath(words.slice(c + 1).find((a) => !a.startsWith('-')) ?? home, { cwd: dirs.at(-1)!, home }));
+    const by = words.slice(0, g).find((w) => !PLAIN_WRAPPERS.has(basename(w)) && !w.startsWith('-') && !/^\d+(\.\d+)?[smhd]?$/.test(w));
+    if (by) return `git runs under ${by}, which can choose its folder or settings`;
+    const args = words.slice(g + 1);
+    const risk = dirs.map((dir) => gitRisk(args, dir, home)).find(Boolean);
+    if (risk) return risk;
+    if (changed) return `${changed} runs before git in the same line, and could change the settings git reads`;
+    if (!GIT_LEAVES_SETTINGS.has(gitSub(args) ?? '')) changed = 'git ' + (gitSub(args) ?? '');
   }
   return undefined;
 }
+
+// Shell words that only open or close a part of a line.
+const SHELL_WORDS = new Set(['{', '}', '(', ')', '!', 'if', 'then', 'else', 'elif', 'fi', 'do', 'done', 'while', 'until']);
+const ENV_CHANGERS = new Set(['unset', 'export', 'declare', 'typeset', 'readonly', 'local', 'set', 'source', '.', 'eval', 'alias', 'hash']);
+// Programs that run git in the same folder with the same settings.
+const PLAIN_WRAPPERS = new Set(['nice', 'nohup', 'time', 'timeout', 'command', 'builtin', 'exec', 'caffeinate']);
+// git's usual work, which never touches its config or info/attributes; includes, which a checkout could
+// change, are not allowed in the config at all.
+const GIT_LEAVES_SETTINGS = new Set(['add', 'commit', 'checkout', 'switch', 'restore', 'stash', 'reset', 'merge', 'rebase', 'pull', 'fetch', 'push', 'tag', 'branch', 'cherry-pick', 'revert', 'rm', 'mv', 'clean', 'status', 'log', 'diff', 'show', 'blame', 'grep', 'ls-files', 'rev-parse', 'describe', 'shortlog', 'reflog', 'notes', 'am', 'apply', 'format-patch', 'bisect', 'gc', 'prune', 'fsck', 'count-objects']);
+
+const gitSub = (args: string[]) => {
+  let i = 0;
+  while (i < args.length && args[i]!.startsWith('-')) i += args[i] === '-C' ? 2 : 1;
+  return args[i];
+};
 
 // git's own options that change nothing it runs or reads.
 const GIT_PLAIN = new Set(['--no-pager', '-P', '--no-optional-locks', '--no-replace-objects', '--literal-pathspecs', '--glob-pathspecs', '--noglob-pathspecs', '--icase-pathspecs']);
@@ -397,8 +430,6 @@ const SAFE_CONFIG: RegExp[] = [
   /^(commit\.(gpgsign|verbose|cleanup|status)|tag\.(gpgsign|sort|forcesignannotated)|rerere\.(enabled|autoupdate)|protocol\.version)$/i,
   /^blame\.(date|showemail|blankboundary|showroot|coloring|markunblamablelines|markignoredlines)$/i,
   /^grep\.(linenumber|column|patterntype|extendedregexp|threads|fullname|fallbacktonoindex)$/i,
-  // What an include brings in is listed under the same scope, and checked like the rest.
-  /^(include\.path|includeif\..+\.path)$/i,
 ];
 
 export const CONFIG_QUERY = ['config', '--show-scope', '--includes', '--list', '-z'];
