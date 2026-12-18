@@ -117,7 +117,8 @@ export function ChatInput({ brain, live, served, queued, runs = [], jobs, busy, 
   const where = focus === 'runs' && !runs.length ? 'input' : focus === 'jobs' && !jobList.length ? 'input' : focus;
   const chord = useRef(0);
   const { columns } = useWindowSize();
-  const busyJobs = jobList.filter((j) => j.status === 'running').length;
+  const busyJobs = jobList.filter((j) => j.status === 'running' && j.kind !== 'agent').length;
+  const busyAgents = jobList.filter((j) => j.status === 'running' && j.kind === 'agent').length;
   // The model that last answered, while the brain is still the one that asked it.
   const model = served?.asked === brain.model ? served.model : brain.model;
   const warning = contextWarning(context);
@@ -126,7 +127,7 @@ export function ChatInput({ brain, live, served, queued, runs = [], jobs, busy, 
     mode,
     running,
     jobs: busyJobs,
-    agents: runs.length,
+    agents: runs.length + busyAgents,
     model: printable(modelName(model)),
     // The program asks apps to say when a request uses the person's ChatGPT plan.
     tail: `${brain.provider === 'chatgpt' ? ' · Using ChatGPT plan' : ''} · ${agent ? printable(agent) : 'no agent'}`,
@@ -168,7 +169,7 @@ export function ChatInput({ brain, live, served, queued, runs = [], jobs, busy, 
         {...(placeholderFor({ queued: queued.length, running, fresh: !!fresh }) ? { placeholder: placeholderFor({ queued: queued.length, running, fresh: !!fresh })! } : {})}
         {...(folder ? { bangPlaceholder: `run shell command in ${folder}` } : {})}
         {...(runs.length || jobList.length ? { onDownOut: () => setFocus(runs.length ? 'runs' : 'jobs') } : {})}
-        {...(runs.length || busyJobs ? { onLeftOut: () => setFocus(busyJobs ? 'jobs' : 'runs') } : {})}
+        {...(runs.length || busyJobs || busyAgents ? { onLeftOut: () => setFocus(busyJobs || busyAgents ? 'jobs' : 'runs') } : {})}
         below={
           <>
             <Runs runs={runs} focused={where === 'runs'} onLeave={() => setFocus('input')} />

@@ -30,6 +30,7 @@ export async function launch(version: string, { resume }: { resume: boolean }): 
     keys: new KeychainStore(),
     env: process.env,
     home: homedir(),
+    trimatesHome: home,
     apiBrain,
     localBrain,
     local: {
