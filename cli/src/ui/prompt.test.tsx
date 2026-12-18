@@ -1,3 +1,4 @@
+import { textOf } from '../brain/brain.js';
 import { afterEach, describe, expect, it } from 'vitest';
 import { renderAt, screen, tick, unmountAll } from '../test/render.js';
 import { FOLDER, services } from '../test/services.js';
@@ -18,7 +19,7 @@ function chat(script = {}) {
     await tick();
   };
   const frame = () => screen(r.lastFrame());
-  return { r, s, type, frame, sent: () => s.brains[0]?.sent.map((x) => x.messages.at(-1)!.content) ?? [] };
+  return { r, s, type, frame, sent: () => s.brains[0]?.sent.map((x) => textOf(x.messages.at(-1)!)) ?? [] };
 }
 
 describe('the slash menu', () => {

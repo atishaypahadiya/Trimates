@@ -23,7 +23,7 @@ export const NO_LOCAL: LocalServices = {
 // so a test lands in the chat unless it says otherwise.
 export function services(
   config: Partial<UserConfig> = {},
-  options: { env?: NodeJS.ProcessEnv; script?: FakeBrainScript; local?: Partial<LocalServices>; clipboard?: (text: string) => Promise<void>; chatgpt?: Services['chatgpt'] } = {},
+  options: { env?: NodeJS.ProcessEnv; script?: FakeBrainScript; local?: Partial<LocalServices>; clipboard?: (text: string) => Promise<void>; chatgpt?: Services['chatgpt']; home?: string } = {},
 ): TestServices {
   const brains: FakeBrain[] = [];
   const keysSeen: string[] = [];
@@ -38,6 +38,7 @@ export function services(
     sessions: new MemorySessionStore(),
     keys: new MemoryKeyStore(),
     env: options.env ?? { ANTHROPIC_API_KEY: 'sk-ant-test' },
+    home: options.home ?? '/Users/someone',
     apiBrain: (id, model, key) => {
       keysSeen.push(key);
       return brain(id, model);

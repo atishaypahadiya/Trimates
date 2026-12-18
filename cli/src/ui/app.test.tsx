@@ -12,7 +12,7 @@ describe('the blank chat', () => {
     const out = lines(renderAt(<App version="0.0.1" folder={FOLDER} services={services()} />, 80, 24).lastFrame());
     expect(out).toHaveLength(24);
     expect(out[0]).toMatch(/^ {2}d8888888 .*● ● ● +v0\.0\.1$/);
-    expect(out[5]).toBe('  Anthropic · claude-opus-5-5 · /Users/someone/projects/shop');
+    expect(out[5]).toBe('  Anthropic · claude-opus-5-5 · ~/projects/shop');
     expect(out.slice(6, 20).every((l) => l.trim() === '')).toBe(true);
     expect(out[20]).toBe(`  ${'─'.repeat(77)}`);
     expect(out[21]).toMatch(/^ {2}> *$/);

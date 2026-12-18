@@ -12,6 +12,8 @@ export type BrainChoice =
 export type UserConfig = {
   trustedFolders: string[];
   brain?: BrainChoice;
+  // Rounds of tool calls one message may take before Trimates asks whether to go on (src/agent/loop.ts).
+  toolRounds?: number;
   // This install's registration with ChatGPT, kept after a sign-out so the next sign-in reuses it. Not secret.
   chatgpt?: { hostId: string; clientId?: string; welcomed?: boolean };
 };

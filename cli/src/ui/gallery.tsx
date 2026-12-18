@@ -112,8 +112,21 @@ export const PAGES: { name: string; render: (columns: number) => ReactNode }[] =
       </Box>
     ),
   },
+  {
+    name: 'Tool calls',
+    render: (c) =>
+      lines(
+        [
+          { kind: 'tool', verb: 'Listed', target: '~/projects/shop', summary: '12 entries', detail: [] },
+          { kind: 'tool', verb: 'Read', target: '~/projects/shop/PLAN.md', summary: '94 lines', detail: [] },
+          { kind: 'tool', verb: 'Blocked', target: '~/.ssh/id_rsa', summary: 'Sensitive credential path', detail: [], failed: true },
+          { kind: 'tool', verb: 'Ran', target: 'git log --oneline -5 · ~/projects/shop', summary: 'exit 0 · 5 lines', detail: [] },
+        ],
+        c,
+      ),
+  },
   { name: 'Worked for', render: (c) => lines([{ kind: 'assistant', text: 'All seven findings are proved.' }, { kind: 'worked', ms: 73_000 }], c) },
-  { name: 'A message queued while a reply runs', render: () => chatInput({ live: { text: 'Part', thinking: '', startedAt: Date.now() }, queued: ['and check the signup page too'] }) },
+  { name: 'A message queued while a reply runs', render: () => chatInput({ live: { text: 'Part', thinking: '', startedAt: Date.now(), tools: [] }, queued: ['and check the signup page too'] }) },
   { name: 'Interrupted', render: (c) => lines([{ kind: 'user', text: 'attack every route' }, { kind: 'assistant', text: 'Starting with /api/login.' }, { kind: 'interrupted' }], c) },
   { name: 'Slash menu', render: () => chatInput({ load: { text: '/', seq: 1 } }) },
   { name: 'Unknown command', render: () => chatInput({ load: { text: '/foo', seq: 1, error: 'Unknown command /foo · try /help' } }) },

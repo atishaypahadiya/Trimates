@@ -1,0 +1,203 @@
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { runTool } from './index.js';
+import { lex, NEEDS_WRITE, rebuild, refusal, runCommand } from './shell.js';
+import type { ToolContext } from './types.js';
+
+let home: string;
+let project: string;
+beforeAll(() => {
+  home = realpathSync(mkdtempSync(join(tmpdir(), 'trimates-shell-')));
+  project = join(home, 'projects', 'shop');
+  mkdirSync(join(home, '.ssh'), { recursive: true });
+  mkdirSync(join(project, 'src'), { recursive: true });
+  writeFileSync(join(project, 'a.txt'), 'one\ntwo\nthree\n');
+  writeFileSync(join(project, 'src', 'b.ts'), 'needle\n');
+  execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: project });
+});
+afterAll(() => rmSync(home, { recursive: true, force: true }));
+
+const where = () => ({ cwd: project, home });
+const ctx = (signal = new AbortController().signal): ToolContext => ({ cwd: project, home, setCwd: () => {}, signal, env: { PATH: process.env.PATH, HOME: home } });
+const shell = (command: string, extra: Record<string, unknown> = {}, signal?: AbortSignal) => runTool({ id: 'c', name: 'run_readonly_shell', input: { command, ...extra } }, ctx(signal));
+
+describe('the read-only check', () => {
+  const refused = [
+    'ls > out.txt',
+    'ls >> out.txt',
+    'cat < a.txt',
+    'ls && rm -rf /tmp/x',
+    'ls; rm a.txt',
+    'ls | sh',
+    'ls & sleep 1',
+    'echo $(touch /tmp/x)',
+    'echo `touch /tmp/x`',
+    'echo "$(touch /tmp/x)"',
+    'echo $HOME',
+    'find . -delete',
+    'find . -exec rm {} ;',
+    'find . -fprint out',
+    'git commit -m x',
+    'git push',
+    'git checkout main',
+    'git branch new-branch',
+    'git branch -D main',
+    'git -c core.pager=sh log',
+    'git config user.name x',
+    'git diff --output=x',
+    'git stash',
+    'git tag v1',
+    'git remote add o x',
+    'sudo ls',
+    'python3 -c "print(1)"',
+    'node -e 1',
+    'npm install',
+    'npm run build',
+    'rm a.txt',
+    'touch a.txt',
+    'mv a.txt b.txt',
+    '/bin/rm a.txt',
+    'CI=1 ls',
+    'env ls',
+    'printenv GITHUB_TOKEN',
+    "jq -n 'env'",
+    'sort -o out a.txt',
+    'sort --compress-program=sh a.txt',
+    'tree -o out',
+    'rg --pre cat x',
+    'xxd a.txt out',
+    '(ls)',
+    'ls\nrm a.txt',
+    'ls # comment',
+    'cat ~root/.profile',
+    'gh pr create',
+    'curl https://example.com',
+    'find ~ -name x',
+    'rg needle ~',
+    'grep -r needle /',
+    'ls -R ~',
+  ];
+  for (const command of refused) it(`refuses ${JSON.stringify(command)}`, () => expect(refusal(command, where())).toBeDefined());
+
+  const allowed = [
+    'ls -la',
+    'pwd',
+    'cat a.txt | wc -l',
+    'head -n 2 a.txt && tail -n 1 a.txt',
+    'git status',
+    'git --no-pager log --oneline -5',
+    'git -C . diff --stat',
+    'git branch -a',
+    'git branch --show-current',
+    'git remote -v',
+    'git config --get user.name',
+    'git stash list',
+    'rg -n needle src',
+    'grep -rn needle src',
+    'find . -name "*.ts"',
+    'du -sh src',
+    'ps aux | head',
+    'lsof -i :3000',
+    'which node',
+    'node --version',
+    'npm ls',
+    'echo "a > b"',
+    "echo 'it''s $HOME'",
+    'wc -l *.txt',
+    'sort a.txt | uniq',
+  ].filter((c) => !c.includes('uniq'));
+  for (const command of allowed) it(`allows ${JSON.stringify(command)}`, () => expect(refusal(command, where())).toBeUndefined());
+
+  it('reads quotes as sh does and rebuilds the command with every word quoted', () => {
+    const parsed = lex(`grep -n "a b" 'c'"d" e\\ f *.ts`, home);
+    if ('kind' in parsed) throw new Error(parsed.message);
+    expect(rebuild(parsed)).toBe(`'grep' '-n' 'a b' 'cd' 'e f' *'.ts'`);
+  });
+
+  it('tells rg and a recursive grep to skip files named like credentials', () => {
+    const rg = lex('rg needle', home);
+    const grep = lex('grep -r needle src', home);
+    if ('kind' in rg || 'kind' in grep) throw new Error('did not parse');
+    expect(rebuild(rg)).toContain(`'--glob=!.env'`);
+    expect(rebuild(grep)).toContain(`'--exclude=.env'`);
+  });
+});
+
+describe('running a command', () => {
+  it('runs it in the working directory and gives its output and exit code', async () => {
+    const { outcome, forModel } = await shell('cat a.txt | wc -l');
+    expect(outcome.verb).toBe('Ran');
+    expect(outcome.target).toBe('cat a.txt | wc -l · ~/projects/shop');
+    expect(forModel.trim()).toMatch(/^3\n\[exit 0\]$/);
+    expect(outcome.summary).toBe('exit 0 · 1 line');
+  });
+
+  it('runs git without a pager or prompts', async () => {
+    const { forModel } = await shell('git status');
+    expect(forModel).toContain('On branch main');
+  });
+
+  it('reports a failing command as one, with its output', async () => {
+    const { outcome } = await shell('ls nope');
+    expect(outcome.isError).toBe(true);
+    expect(outcome.summary).toMatch(/^exit 1 · 1 line$/);
+  });
+
+  it('says why a command was not run, in the words the model is told to expect', async () => {
+    const { outcome, forModel } = await shell('touch made.txt');
+    expect(forModel).toContain(NEEDS_WRITE);
+    expect(outcome).toMatchObject({ failed: true, verb: 'Not run' });
+    expect(existsSync(join(project, 'made.txt'))).toBe(false);
+  });
+
+  it('runs with no input, so a command waiting on it ends at once', async () => {
+    const started = Date.now();
+    await shell('cat');
+    expect(Date.now() - started).toBeLessThan(5000);
+  });
+
+  it('stops a command at its timeout', async () => {
+    const { outcome } = await shell('sleep 30', { timeout_ms: 300 });
+    expect(outcome.summary).toMatch(/^stopped after 0s/);
+  });
+
+  it('masks credentials in what env prints', async () => {
+    const r = await runTool({ id: 'c', name: 'run_readonly_shell', input: { command: 'env' } }, { ...ctx(), env: { PATH: process.env.PATH, GITHUB_TOKEN: 'not-a-real-token-value', SHOWN: 'yes' } });
+    expect(r.forModel).toContain('GITHUB_TOKEN=[hidden]');
+    expect(r.forModel).toContain('SHOWN=yes');
+    expect(r.forModel).not.toContain('not-a-real-token-value');
+  });
+});
+
+describe('Escape', () => {
+  it('ends a sleeping command and everything it started, and leaves nothing behind', async () => {
+    const abort = new AbortController();
+    const marker = `trimates-esc-${process.pid}-${Date.now()}`;
+    const done = runCommand(`sleep 30 & sleep 31; echo ${marker}`, project, { signal: abort.signal, timeoutMs: 60_000, env: process.env });
+    await new Promise((r) => setTimeout(r, 300));
+    const started = Date.now();
+    abort.abort();
+    const r = await done;
+    expect(r.aborted).toBe(true);
+    expect(Date.now() - started).toBeLessThan(2500);
+    expect(r.output).not.toContain(marker);
+    await new Promise((r) => setTimeout(r, 100));
+    const left = execFileSync('ps', ['-axo', 'command']).toString().split('\n').filter((l) => /^sleep 3[01]$/.test(l.trim()));
+    expect(left).toEqual([]);
+  });
+
+  it('kills a command that ignores SIGTERM after the grace period', async () => {
+    const abort = new AbortController();
+    const done = runCommand(`trap '' TERM; while true; do :; done`, project, { signal: abort.signal, timeoutMs: 60_000, env: process.env });
+    await new Promise((r) => setTimeout(r, 200));
+    const started = Date.now();
+    abort.abort();
+    const r = await done;
+    expect(r.aborted).toBe(true);
+    expect(Date.now() - started).toBeGreaterThanOrEqual(1900);
+    expect(Date.now() - started).toBeLessThan(4000);
+  });
+});

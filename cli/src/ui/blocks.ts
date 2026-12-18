@@ -1,4 +1,4 @@
-import { indentLines, type Line, pad, plain, type Seg, wrap } from './lines.js';
+import { hardWrap, indentLines, type Line, pad, plain, type Seg, wrap } from './lines.js';
 import { markdown } from './markdown.js';
 import { AMBER, DIFF, ERROR, type Inspector, INSPECTORS, PROSE_WIDTH, REPLY_WIDTH, SUCCESS, USER_BAND } from './theme.js';
 
@@ -17,10 +17,12 @@ export type Entry =
   | { kind: 'action'; by?: Inspector; what: string; result: string; detail: string[]; failed?: boolean }
   | { kind: 'diff'; path: string; hunks: Hunk[] }
   | { kind: 'plan'; items: PlanItem[] }
+  // A tool Trimates ran: what and on what, then a one-line result, with its output a Ctrl+O away.
+  | { kind: 'tool'; verb: string; target: string; summary: string; detail: string[]; failed?: boolean }
   | { kind: 'worked'; ms: number };
 
 // Entries Ctrl+O opens and closes.
-export const collapsible = (e: Entry) => (e.kind === 'action' && e.detail.length > 0) || (e.kind === 'assistant' && !!e.thinking);
+export const collapsible = (e: Entry) => ((e.kind === 'action' || e.kind === 'tool') && e.detail.length > 0) || (e.kind === 'assistant' && !!e.thinking);
 
 export function duration(ms: number): string {
   const s = Math.max(1, Math.round(ms / 1000));
@@ -58,6 +60,8 @@ export function entryLines(entry: Entry, columns: number, expanded = false): Lin
     }
     case 'action':
       return actionLines(entry, columns, expanded);
+    case 'tool':
+      return toolLines(entry, columns, expanded);
     case 'diff':
       return diffLines(entry.path, entry.hunks, columns);
     case 'plan':
@@ -87,6 +91,21 @@ function actionLines(entry: Extract<Entry, { kind: 'action' }>, columns: number,
   const result = wrap([mark, { text: entry.result, dim: !entry.failed }, ...more], width - 2, [{ text: '  ' }]).map((l) => [{ text: '  ' }, ...l]);
   const detail = expanded ? entry.detail.flatMap((d) => wrap([{ text: d, dim: true }], width - 4).map((l) => [{ text: '    ' }, ...l])) : [];
   return [...head, ...result, ...detail];
+}
+
+// The tool's line, its result under it, and, opened, its output: kept as it is, broken at the edge.
+export function toolLines(entry: Extract<Entry, { kind: 'tool' }>, columns: number, expanded = false): Line[] {
+  const width = prose(columns);
+  const mark: Seg = entry.failed ? { text: '✗ ', color: ERROR, chrome: true } : { text: '● ', chrome: true };
+  const head = wrap([mark, { text: `${entry.verb} ${entry.target}` }], width, [{ text: '  ' }]);
+  const summary = wrap([{ text: entry.summary, dim: true }], width - 2, [{ text: '  ' }]).map((l) => [{ text: '  ', chrome: true }, ...l]);
+  const detail = expanded ? entry.detail.flatMap((d) => hardWrap([{ text: d.replace(/\t/g, '  ') || ' ', dim: true }], Math.max(1, columns - 4)).map((l) => [{ text: '    ', chrome: true }, ...l])) : [];
+  return [...head, ...summary, ...detail];
+}
+
+// The line of a tool still running, with the spinner's frame.
+export function runningToolLine(frame: string, verb: string, target: string, columns: number): Line[] {
+  return wrap([{ text: `${frame} `, chrome: true }, { text: `${verb} ${target}`, dim: true }], prose(columns), [{ text: '  ' }]);
 }
 
 const s = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;

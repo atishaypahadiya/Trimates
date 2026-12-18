@@ -1,5 +1,6 @@
 import OpenAI from 'openai';
-import { type Brain, BrainError, type ChatMessage, classify, type StreamPart, ThinkSplitter } from './brain.js';
+import type { ChatCompletionMessageParam } from 'openai/resources/chat/completions';
+import { type Brain, BrainError, type ChatMessage, classify, inWords, parseArguments, type StreamPart, ThinkSplitter, type ToolSpec } from './brain.js';
 
 // startsInThought: asked once per stream, whether this model's output begins inside its reasoning.
 export type OpenAICompatibleOptions = { provider: string; model: string; baseURL: string; apiKey: string; startsInThought?: (model: string, signal: AbortSignal) => Promise<boolean> };
@@ -9,6 +10,8 @@ export class OpenAICompatibleBrain implements Brain {
   readonly provider: string;
   readonly model: string;
   private readonly client: OpenAI;
+  // Set once the server has said this model takes no tools; from then on it is asked without them.
+  private noTools = false;
 
   constructor(private readonly options: OpenAICompatibleOptions) {
     this.provider = options.provider;
@@ -20,12 +23,30 @@ export class OpenAICompatibleBrain implements Brain {
     return new OpenAICompatibleBrain({ ...this.options, model });
   }
 
-  async *stream(system: string, messages: readonly ChatMessage[], signal: AbortSignal): AsyncIterable<StreamPart> {
+  async *stream(system: string, messages: readonly ChatMessage[], signal: AbortSignal, tools?: readonly ToolSpec[]): AsyncIterable<StreamPart> {
     try {
-      const stream = await this.client.chat.completions.create(
-        { model: this.model, stream: true, messages: [{ role: 'system', content: system }, ...messages] },
-        { signal },
-      );
+      const ask = (withTools: boolean) =>
+        this.client.chat.completions.create(
+          {
+            model: this.model,
+            stream: true,
+            messages: [{ role: 'system', content: system }, ...(withTools ? toChat(messages) : inWords(messages))],
+            ...(withTools ? { tools: tools!.map((t) => ({ type: 'function' as const, function: { name: t.name, description: t.description, parameters: t.parameters } })) } : {}),
+          },
+          { signal },
+        );
+      let stream;
+      const useTools = !!tools?.length && !this.noTools;
+      try {
+        stream = await ask(useTools);
+      } catch (error) {
+        // Ollama says "does not support tools" with a 400; llama-server without --jinja refuses the tools field.
+        if (!useTools || !(error instanceof OpenAI.APIError) || !/tool/i.test(error.message)) throw error;
+        this.noTools = true;
+        yield { type: 'notice', text: `${this.model} does not support tools; answering without local access` };
+        stream = await ask(false);
+      }
+      const calls = new Map<number, { id: string; name: string; args: string }>();
       const inline = new ThinkSplitter((await this.options.startsInThought?.(this.model, signal)) ?? false);
       for await (const chunk of stream) {
         // Reasoning outside the reply: llama-server and DeepSeek name it reasoning_content, Ollama reasoning.
@@ -36,7 +57,16 @@ export class OpenAICompatibleBrain implements Brain {
           yield { type: 'thinking', text: thinking };
         }
         if (delta?.content) yield* inline.push(delta.content);
+        for (const piece of chunk.choices[0]?.delta?.tool_calls ?? []) {
+          const call = calls.get(piece.index) ?? { id: '', name: '', args: '' };
+          call.id ||= piece.id ?? '';
+          call.name += piece.function?.name ?? '';
+          call.args += piece.function?.arguments ?? '';
+          calls.set(piece.index, call);
+        }
       }
+      if (!signal.aborted)
+        for (const [index, c] of [...calls].sort(([a], [b]) => a - b)) yield { type: 'tool_call', call: { id: c.id || `call_${index}`, name: c.name, input: parseArguments(c.args) } };
       // A stopped stream ends here: what is held is unfinished, and unclosed reasoning is never the reply.
       if (!signal.aborted) yield* inline.flush();
     } catch (error) {
@@ -60,4 +90,13 @@ export class OpenAICompatibleBrain implements Brain {
     if (error instanceof OpenAI.APIError) return classify(error.status, error.message, this.options.apiKey);
     return classify(0, String(error), this.options.apiKey);
   }
+}
+
+export function toChat(messages: readonly ChatMessage[]): ChatCompletionMessageParam[] {
+  return messages.flatMap((m): ChatCompletionMessageParam[] => {
+    if (m.role === 'user') return [{ role: 'user', content: m.content }];
+    if (m.role === 'tool') return m.results.map((r) => ({ role: 'tool', tool_call_id: r.id, content: r.output }));
+    if (!m.toolCalls?.length) return [{ role: 'assistant', content: m.content }];
+    return [{ role: 'assistant', content: m.content || null, tool_calls: m.toolCalls.map((c) => ({ id: c.id, type: 'function', function: { name: c.name, arguments: JSON.stringify(c.input) } })) }];
+  });
 }

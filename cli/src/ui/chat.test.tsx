@@ -39,13 +39,13 @@ describe('the chat', () => {
     expect(brain().sent[0]!.messages).toEqual([{ role: 'user', content: 'what does Itten do?' }]);
   });
 
-  it('tells the model what Trimates is and the folder\'s name, never its full path', async () => {
+  it('tells the model what Trimates is and where it works, with the home folder as ~', async () => {
     const { r, brain } = chat();
     await say(r, 'hi');
     const { system } = brain().sent[0]!;
     expect(system).toContain('Itten for design, Kerckhoffs for security and Erlang for load');
     expect(system).toContain('not connected yet');
-    expect(system).toContain('"shop"');
+    expect(system).toContain('The working directory is ~/projects/shop.');
     expect(system).not.toContain(FOLDER);
     for (const rule of ['Answer first', 'Short, plain sentences', 'No em dashes', 'No closing pleasantries', 'No emoji']) expect(system).toContain(rule);
     expect(system).not.toContain('\u2014');

@@ -1,3 +1,4 @@
+import { homedir } from 'node:os';
 import { realpathSync } from 'node:fs';
 import { totalmem } from 'node:os';
 import { render } from 'ink';
@@ -28,6 +29,7 @@ export async function launch(version: string, { resume }: { resume: boolean }): 
     sessions: new FileSessionStore(home),
     keys: new KeychainStore(),
     env: process.env,
+    home: homedir(),
     apiBrain,
     localBrain,
     local: {

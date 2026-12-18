@@ -1,0 +1,73 @@
+import { realpathSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { isAbsolute, join, resolve, sep } from 'node:path';
+
+// Folders and files under the home folder that hold credentials. Nothing in them is read, listed or searched.
+const HOME_SECRETS = [
+  '.ssh',
+  '.aws',
+  '.gnupg',
+  '.config/gh/hosts.yml',
+  '.config/gcloud',
+  '.netrc',
+  '.git-credentials',
+  'Library/Keychains',
+  '.npmrc',
+  '.pypirc',
+  '.codex',
+  '.claude',
+  '.claude.json',
+  '.docker/config.json',
+  '.kube/config',
+];
+// Names that hold credentials wherever they are, checked against every part of a path.
+const SECRET_NAMES = [/^\.env(\..*)?$/i, /\.pem$/i, /\.key$/i, /\.p12$/i, /\.pfx$/i, /credentials.*\.json$/i, /secret/i, /^id_(rsa|dsa|ecdsa|ed25519)$/];
+
+export const BLOCKED = 'Blocked: sensitive credential path';
+
+export type Where = { cwd: string; home?: string };
+
+// ~ and relative paths, against the working directory.
+export function resolvePath(path: string, { cwd, home = homedir() }: Where): string {
+  if (path === '~') return home;
+  if (path.startsWith('~/')) return join(home, path.slice(2));
+  return isAbsolute(path) ? resolve(path) : resolve(cwd, path);
+}
+
+// The root folder already ends in the separator.
+const within = (path: string, dir: string) => path === dir || path.startsWith(dir.endsWith(sep) ? dir : dir + sep);
+
+function named(path: string, home: string): boolean {
+  if (HOME_SECRETS.some((s) => within(path, join(home, s)))) return true;
+  return path.split(sep).some((part) => SECRET_NAMES.some((re) => re.test(part)));
+}
+
+// Whether a path is a credential, as written and, when it exists, where a symlink leads.
+export function isSecret(path: string, home = homedir()): boolean {
+  const abs = resolve(path);
+  if (named(abs, home)) return true;
+  try {
+    return named(realpathSync(abs), home);
+  } catch {
+    return false;
+  }
+}
+
+// A directory a whole-tree search from would reach a credential folder: the home folder or any folder above
+// one of them, such as ~/.config or ~/Library.
+export function holdsSecrets(dir: string, home = homedir()): boolean {
+  const abs = resolve(dir);
+  let real = abs;
+  try {
+    real = realpathSync(abs);
+  } catch {}
+  return [abs, real].some((d) => HOME_SECRETS.some((s) => within(join(home, s), d)) || within(home, d));
+}
+
+// For the screen: the home folder as ~.
+export function tidy(path: string, home = homedir()): string {
+  return within(path, home) ? `~${path.slice(home.length)}` : path;
+}
+
+// What a search skips by name: the same patterns as globs, for rg and grep.
+export const SECRET_GLOBS = ['.env', '.env.*', '*.pem', '*.key', '*.p12', '*.pfx', '*credentials*.json', '*secret*', '*Secret*', '*SECRET*', 'id_rsa', 'id_dsa', 'id_ecdsa', 'id_ed25519'];

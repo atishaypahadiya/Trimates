@@ -6,26 +6,36 @@ import { scrub } from '../term/errors.js';
 import type { Entry } from '../ui/blocks.js';
 
 // The last conversation in a folder: what was on screen, and what the model was sent.
-export type Session = { folder: string; savedAt: string; entries: Entry[]; messages: ChatMessage[] };
+// cwd: where set_workdir had moved the tools, when that is not the folder itself.
+export type Session = { folder: string; savedAt: string; entries: Entry[]; messages: ChatMessage[]; cwd?: string };
 
 export interface SessionStore {
   load(folder: string): Session | undefined;
   save(session: Session): void;
 }
 
-const ENTRY_KINDS = new Set(['user', 'assistant', 'interrupted', 'note', 'info', 'error']);
+const ENTRY_KINDS = new Set(['user', 'assistant', 'interrupted', 'note', 'info', 'error', 'tool', 'worked']);
+
+const isCall = (c: unknown) => !!c && typeof c === 'object' && typeof (c as { id?: unknown }).id === 'string' && typeof (c as { name?: unknown }).name === 'string' && typeof (c as { input?: unknown }).input === 'object';
+const isResult = (r: unknown) => !!r && typeof r === 'object' && typeof (r as { id?: unknown }).id === 'string' && typeof (r as { output?: unknown }).output === 'string';
+function isMessage(m: unknown): m is ChatMessage {
+  if (!m || typeof m !== 'object') return false;
+  const x = m as { role?: unknown; content?: unknown; toolCalls?: unknown; results?: unknown };
+  if (x.role === 'user') return typeof x.content === 'string';
+  if (x.role === 'assistant') return typeof x.content === 'string' && (x.toolCalls === undefined || (Array.isArray(x.toolCalls) && x.toolCalls.every(isCall)));
+  if (x.role === 'tool') return Array.isArray(x.results) && x.results.every(isResult);
+  return false;
+}
 
 // A session file is read back as data from disk: anything not in the shape is dropped, not trusted.
 export function parseSession(raw: unknown, folder: string): Session | undefined {
   if (!raw || typeof raw !== 'object') return undefined;
   const s = raw as Partial<Session>;
   if (s.folder !== folder || !Array.isArray(s.entries) || !Array.isArray(s.messages)) return undefined;
-  const messages = s.messages.filter(
-    (m): m is ChatMessage => !!m && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string',
-  );
+  const messages = s.messages.filter(isMessage);
   const entries = s.entries.filter((e): e is Entry => !!e && typeof e === 'object' && ENTRY_KINDS.has((e as Entry).kind));
   if (!messages.length) return undefined;
-  return { folder, savedAt: typeof s.savedAt === 'string' ? s.savedAt : '', entries, messages };
+  return { folder, savedAt: typeof s.savedAt === 'string' ? s.savedAt : '', entries, messages, ...(typeof s.cwd === 'string' ? { cwd: s.cwd } : {}) };
 }
 
 // One file per folder, named by a hash so the folder's path is not in the file name.

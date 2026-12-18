@@ -48,7 +48,8 @@ async function anthropic(replies: ReturnType<typeof reply>[]) {
 
 async function all(brain: AnthropicBrain) {
   const out: StreamPart[] = [];
-  for await (const part of brain.stream('s', [{ role: 'user', content: 'hi' }], new AbortController().signal)) out.push(part);
+  // The content blocks kept for the next request are not what these tests are about.
+  for await (const part of brain.stream('s', [{ role: 'user', content: 'hi' }], new AbortController().signal)) if (part.type !== 'native') out.push(part);
   return out;
 }
 

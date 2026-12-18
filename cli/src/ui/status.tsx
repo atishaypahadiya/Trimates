@@ -2,7 +2,7 @@ import { Text } from 'ink';
 import { useEffect, useState } from 'react';
 import { duration } from './blocks.js';
 
-const FRAMES = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
+export const FRAMES = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
 
 // While working: a spinner, a short verb, the time so far and how to stop. `now` freezes it for the gallery and tests.
 export function Status({ verb, since, now }: { verb: string; since: number; now?: number }) {

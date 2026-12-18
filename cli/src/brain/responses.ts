@@ -1,6 +1,7 @@
 import OpenAI from 'openai';
 import { scrub } from '../term/errors.js';
-import { type Brain, BrainError, type ChatMessage, classify, redact, type StreamPart } from './brain.js';
+import type { ResponseInputItem } from 'openai/resources/responses/responses';
+import { type Brain, BrainError, type ChatMessage, classify, parseArguments, redact, type StreamPart, type ToolSpec } from './brain.js';
 
 export type ResponsesOptions = {
   provider: string;
@@ -47,11 +48,18 @@ export class ResponsesBrain implements Brain {
     return new ResponsesBrain({ ...this.options, model });
   }
 
-  async *stream(system: string, messages: readonly ChatMessage[], signal: AbortSignal): AsyncIterable<StreamPart> {
+  async *stream(system: string, messages: readonly ChatMessage[], signal: AbortSignal, tools?: readonly ToolSpec[]): AsyncIterable<StreamPart> {
     let completed = false;
     try {
       const stream = await this.client.responses.create(
-        { model: this.model, instructions: system, input: messages.map((m) => ({ role: m.role, content: m.content })), stream: true, store: false },
+        {
+          model: this.model,
+          instructions: system,
+          input: toResponses(messages),
+          ...(tools?.length ? { tools: tools.map((t) => ({ type: 'function' as const, name: t.name, description: t.description, parameters: t.parameters, strict: false })) } : {}),
+          stream: true,
+          store: false,
+        },
         { signal },
       );
       for await (const event of stream) {
@@ -63,6 +71,9 @@ export class ResponsesBrain implements Brain {
           case 'response.reasoning_summary_text.delta':
           case 'response.reasoning_text.delta':
             if (event.delta) yield { type: 'thinking', text: event.delta };
+            break;
+          case 'response.output_item.done':
+            if (event.item.type === 'function_call') yield { type: 'tool_call', call: { id: event.item.call_id, name: event.item.name, input: parseArguments(event.item.arguments) } };
             break;
           case 'response.completed':
             completed = true;
@@ -114,6 +125,18 @@ export class ResponsesBrain implements Brain {
     }
     return clean(classify(0, String(error), secret));
   }
+}
+
+// The conversation as input items: with nothing stored at the provider, every call and its output go back each time.
+export function toResponses(messages: readonly ChatMessage[]): ResponseInputItem[] {
+  return messages.flatMap((m): ResponseInputItem[] => {
+    if (m.role === 'user') return [{ role: 'user', content: m.content }];
+    if (m.role === 'tool') return m.results.map((r) => ({ type: 'function_call_output', call_id: r.id, output: r.output }));
+    return [
+      ...(m.content ? [{ role: 'assistant' as const, content: m.content }] : []),
+      ...(m.toolCalls ?? []).map((c) => ({ type: 'function_call' as const, call_id: c.id, name: c.name, arguments: JSON.stringify(c.input) })),
+    ];
+  });
 }
 
 function fromCode(code: string | undefined, message: string): BrainError {

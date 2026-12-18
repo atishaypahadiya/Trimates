@@ -6,7 +6,7 @@ exports[`the blank chat > matches the blank screen at 60 columns 1`] = `
      d8    8P\`\`d8 d8\` d8P "8b'P\` \`8b\`db\`\`dP\` "8bd8, "P\`
      d8    8b  d8 db  d8,  8bad8PP8b db '8PPPPPP PP88b,
      d8    8b  d8 db  d8,  8bd8a,a8b dba,8ba,a8bd8a,a8b
-  Anthropic · claude-opus-5-5 · …eone/projects/shop  v0.0.1
+  Anthropic · claude-opus-5-5 · ~/projects/shop      v0.0.1
 
 
 
@@ -33,7 +33,7 @@ exports[`the blank chat > matches the blank screen at 80 columns 1`] = `
      d8    8P\`\`d8 d8\` d8P "8b'P\` \`8b\`db\`\`dP\` "8bd8, "P\`
      d8    8b  d8 db  d8,  8bad8PP8b db '8PPPPPP PP88b,
      d8    8b  d8 db  d8,  8bd8a,a8b dba,8ba,a8bd8a,a8b
-  Anthropic · claude-opus-5-5 · /Users/someone/projects/shop
+  Anthropic · claude-opus-5-5 · ~/projects/shop
 
 
 
@@ -63,7 +63,7 @@ exports[`the blank chat > matches the blank screen at 120 columns 1`] = `
       d8b     d8b   '88 d8b   d88   .88 ad88PPP88  d8b  d8PPPPPPPP \`PP888bb
       d8b     d8b   '88 d8b   d88   .88 d8b   a88  d8b, d8b,   aaaaaa,  ,88
       d88     d8b   '88 d88   d88   '88 "88888P88  '888b \`888888P\` P88888P\`
-  Anthropic · claude-opus-5-5 · /Users/someone/projects/shop
+  Anthropic · claude-opus-5-5 · ~/projects/shop
 
 
 

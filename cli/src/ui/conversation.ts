@@ -1,9 +1,12 @@
 import { useRef, useState } from 'react';
-import { type Brain, BrainError, type ChatMessage, hint } from '../brain/brain.js';
+import { MAX_ROUNDS, runTurn, type TurnEnd, type Workspace } from '../agent/loop.js';
+import { type Brain, BrainError, type ChatMessage, hint, type ToolCall } from '../brain/brain.js';
 import { systemPrompt } from '../brain/system.js';
-import type { Entry } from './blocks.js';
+import type { ToolOutcome } from '../tools/types.js';
+import { duration, type Entry } from './blocks.js';
 
-export type Live = { text: string; thinking: string; startedAt: number; firstTextAt?: number };
+// tools: the calls running now, each as the line it shows.
+export type Live = { text: string; thinking: string; startedAt: number; firstTextAt?: number; tools: { id: string; verb: string; target: string }[] };
 
 // The model that answered last, and the one that was asked: they differ when the provider fell back.
 export type Served = { asked: string; model: string };
@@ -11,8 +14,10 @@ export type Served = { asked: string; model: string };
 // A run this long ends with one dim line saying how long it took; a quick reply does not need it.
 export const WORKED_MS = 10_000;
 
+const toolEntry = (o: ToolOutcome): Entry => ({ kind: 'tool', verb: o.verb, target: o.target, summary: o.summary, detail: o.detail, ...(o.failed || o.blocked ? { failed: true } : {}) });
+
 // The conversation: what is on screen, what the model has been sent, and the reply in progress.
-export function useConversation(folder: string, initial: { entries?: Entry[]; messages?: ChatMessage[] } = {}) {
+export function useConversation(_folder: string, initial: { entries?: Entry[]; messages?: ChatMessage[] } = {}) {
   const [entries, setEntries] = useState<Entry[]>(initial.entries ?? []);
   const [live, setLive] = useState<Live | undefined>(undefined);
   const [served, setServed] = useState<Served | undefined>(undefined);
@@ -22,53 +27,92 @@ export function useConversation(folder: string, initial: { entries?: Entry[]; me
   const append = (...more: Entry[]) => setEntries((now) => [...now, ...more]);
 
   // Resolves once the reply is done, failed or stopped; says which.
-  const send = async (brain: Brain, text: string): Promise<{ outcome: 'done' | 'failed' | 'stopped'; ms: number }> => {
+  const send = async (brain: Brain, text: string, workspace: Workspace, maxRounds = MAX_ROUNDS): Promise<{ outcome: 'done' | 'failed' | 'stopped' | 'limit'; ms: number }> => {
     append({ kind: 'user', text });
     const turn: ChatMessage[] = [...messages.current, { role: 'user', content: text }];
     const abort = new AbortController();
     controller.current = abort;
-    const state: Live = { text: '', thinking: '', startedAt: Date.now() };
-    setLive({ ...state });
+    const state: Live = { text: '', thinking: '', startedAt: Date.now(), tools: [] };
+    // When the current round began: the first, or the one after the last tools finished.
+    let roundStart = state.startedAt;
+    const pending: { call: ToolCall; outcome?: ToolOutcome }[] = [];
+    const show = () => setLive({ ...state, tools: [...state.tools] });
+    show();
+    let end: TurnEnd;
     try {
-      for await (const part of brain.stream(systemPrompt(folder), turn, abort.signal)) {
-        if (abort.signal.aborted) break;
-        if (part.type === 'served') {
-          setServed({ asked: brain.model, model: part.model });
-          continue;
-        }
-        if (part.replacesThinking) state.thinking = '';
-        if (part.type === 'thinking') state.thinking += part.text;
-        else {
-          state.firstTextAt ??= Date.now();
-          state.text += part.text;
-        }
-        setLive({ ...state });
-      }
+      end = await runTurn({
+        brain,
+        system: (cwd) => systemPrompt(cwd, workspace.home),
+        messages: turn,
+        workspace,
+        signal: abort.signal,
+        maxRounds,
+        events: {
+          part(part) {
+            if (part.replacesThinking) state.thinking = '';
+            if (part.type === 'thinking') state.thinking += part.text;
+            else {
+              state.firstTextAt ??= Date.now();
+              state.text += part.text;
+            }
+            show();
+          },
+          served: (model) => setServed({ asked: brain.model, model }),
+          notice: (note) => append({ kind: 'note', text: note }),
+          round() {
+            // What the model wrote before asking for tools stays above their lines.
+            const thoughtMs = (state.firstTextAt ?? Date.now()) - roundStart;
+            if (state.text || state.thinking) append({ kind: 'assistant', text: state.text, ...(state.thinking ? { thinking: state.thinking, thoughtMs } : {}) });
+            state.text = '';
+            state.thinking = '';
+            delete state.firstTextAt;
+            show();
+          },
+          toolStart(call, label) {
+            pending.push({ call });
+            state.tools.push({ id: call.id, ...label });
+            show();
+          },
+          toolEnd(call, outcome) {
+            pending.find((p) => p.call === call)!.outcome = outcome;
+            state.tools = state.tools.filter((t) => t.id !== call.id);
+            // In the order they were asked for, each as soon as those before it are done too.
+            const done: Entry[] = [];
+            while (pending[0]?.outcome) done.push(toolEntry(pending.shift()!.outcome!));
+            if (done.length) append(...done);
+            if (!pending.length) roundStart = Date.now();
+            show();
+          },
+        },
+      });
     } catch (error) {
-      if (!abort.signal.aborted) {
-        // A failed turn stays on screen but leaves the conversation, so the next message is sent as if it never happened.
-        const e = error instanceof BrainError ? error : new BrainError('other', String(error));
-        append({ kind: 'error', text: e.message, hint: hint(e) });
-        setLive(undefined);
-        controller.current = undefined;
-        return { outcome: 'failed', ms: Date.now() - state.startedAt };
-      }
+      // A failed turn stays on screen but leaves the conversation, so the next message is sent as if it never happened.
+      const e = error instanceof BrainError ? error : new BrainError('other', String(error));
+      append({ kind: 'error', text: e.message, hint: hint(e) });
+      setLive(undefined);
+      controller.current = undefined;
+      return { outcome: 'failed', ms: Date.now() - state.startedAt };
     }
     controller.current = undefined;
-    const stopped = abort.signal.aborted;
+    const stopped = abort.signal.aborted || end.outcome === 'stopped';
     const reply: Entry[] = [];
-    const thoughtMs = (state.firstTextAt ?? Date.now()) - state.startedAt;
+    const thoughtMs = (state.firstTextAt ?? Date.now()) - roundStart;
     // Stopped mid-thought, the reasoning is unfinished and dropped: at most the line saying how long it ran stays.
     const cutOff = stopped && state.firstTextAt === undefined;
     const thought = !state.thinking ? {} : cutOff ? (thoughtMs >= 1000 ? { thoughtMs } : {}) : { thinking: state.thinking, thoughtMs };
     if (state.text || 'thoughtMs' in thought) reply.push({ kind: 'assistant', text: state.text, ...thought });
     if (stopped) reply.push({ kind: 'interrupted' });
+    if (end.outcome === 'limit') reply.push({ kind: 'note', text: `Trimates stopped after ${maxRounds} rounds of tool calls. Say continue to let it go on.` });
     const ms = Date.now() - state.startedAt;
-    if (!stopped && ms >= WORKED_MS) reply.push({ kind: 'worked', ms });
+    // With no tools, the thinking line already says how long it took when the two are the same.
+    const same = end.toolsRan === 0 && 'thoughtMs' in thought && duration(thought.thoughtMs!) === duration(ms);
+    if (!stopped && ms >= WORKED_MS && !same) reply.push({ kind: 'worked', ms });
     append(...reply);
-    if (state.text) messages.current = [...turn, { role: 'assistant', content: state.text }];
+    const history = stopped && state.text ? [...end.history, { role: 'assistant' as const, content: state.text }] : end.history;
+    // A turn stopped before anything came of it leaves the conversation, as a failed one does.
+    if (!stopped || state.text || end.toolsRan) messages.current = history;
     setLive(undefined);
-    return { outcome: stopped ? 'stopped' : 'done', ms };
+    return { outcome: stopped ? 'stopped' : end.outcome, ms };
   };
 
   const stop = () => controller.current?.abort();

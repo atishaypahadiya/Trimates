@@ -1,0 +1,31 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`tool calls on screen > stack as two-line entries, then one blank line and the reply, at 80 columns 1`] = `
+"  > what is the plan?
+
+  ● I will look around.
+
+  ● Listed ~/shop
+    2 entries
+  ● Read ~/shop/PLAN.md
+    94 lines
+  ✗ Blocked ~/.ssh/id_rsa
+    Sensitive credential path
+
+  ● The plan has 94 steps."
+`;
+
+exports[`tool calls on screen > stack as two-line entries, then one blank line and the reply, at 120 columns 1`] = `
+"  > what is the plan?
+
+  ● I will look around.
+
+  ● Listed ~/shop
+    2 entries
+  ● Read ~/shop/PLAN.md
+    94 lines
+  ✗ Blocked ~/.ssh/id_rsa
+    Sensitive credential path
+
+  ● The plan has 94 steps."
+`;

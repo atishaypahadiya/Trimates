@@ -24,7 +24,7 @@ async function all(brain: Brain) {
 }
 
 // What is written: the reply and the thinking.
-const parts = async (brain: Brain) => (await all(brain)).filter((p): p is TextPart => p.type !== 'served');
+const parts = async (brain: Brain) => (await all(brain)).filter((p): p is TextPart => p.type === 'text' || p.type === 'thinking');
 
 async function collect(brain: Brain) {
   return (await parts(brain)).filter((p) => p.type === 'text').map((p) => p.text).join('');
@@ -128,7 +128,7 @@ describe('the Anthropic brain', () => {
     expect(await collect(brain)).toBe('Hello');
     const sent = JSON.parse(s.requests[0]!.body);
     expect(sent).toMatchObject({ model: 'claude-opus-5-5', system: 'Be brief.', stream: true, output_config: { effort: 'medium' }, fallbacks: 'default', thinking: { type: 'adaptive', display: 'summarized' } });
-    expect(sent.messages).toEqual([{ role: 'user', content: 'hi' }]);
+    expect(sent.messages).toEqual([{ role: 'user', content: [{ type: 'text', text: 'hi' }] }]);
     expect(s.requests[0]!.headers['anthropic-beta']).toContain('server-side-fallback-2026-07-01');
     expect(s.requests[0]!.headers.authorization).toBe(`Bearer ${KEY}`);
   });
