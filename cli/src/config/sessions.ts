@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ChatMessage } from '../brain/brain.js';
+import { scrub } from '../term/errors.js';
 import type { Entry } from '../ui/blocks.js';
 
 // The last conversation in a folder: what was on screen, and what the model was sent.
@@ -30,7 +31,10 @@ export function parseSession(raw: unknown, folder: string): Session | undefined 
 // One file per folder, named by a hash so the folder's path is not in the file name.
 export class FileSessionStore implements SessionStore {
   private readonly dir: string;
-  constructor(home: string) {
+  constructor(
+    home: string,
+    private readonly env: NodeJS.ProcessEnv = process.env,
+  ) {
     this.dir = join(home, 'sessions');
   }
   private file(folder: string) {
@@ -47,9 +51,17 @@ export class FileSessionStore implements SessionStore {
     mkdirSync(this.dir, { recursive: true, mode: 0o700 });
     const file = this.file(session.folder);
     const temp = `${file}.${process.pid}`;
-    writeFileSync(temp, JSON.stringify(session), { mode: 0o600 });
+    writeFileSync(temp, this.scrubbed(session), { mode: 0o600 });
     chmodSync(temp, 0o600);
     renameSync(temp, file);
+  }
+  // A key pasted into the chat, or said back by the model, goes through the same scrub as the logs before
+  // it reaches the disk. The folder is left as it is: loading checks it, and it is not text anyone typed.
+  private scrubbed(session: Session): string {
+    const env = this.env;
+    return JSON.stringify(session, function (this: unknown, key, value: unknown) {
+      return typeof value === 'string' && !(this === session && key === 'folder') ? scrub(value, env) : value;
+    });
   }
 }
 
