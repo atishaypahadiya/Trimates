@@ -1,6 +1,7 @@
 import stringWidth from 'string-width';
 import { type Finding, SEVERITIES } from '../inspectors/types.js';
 import { hardWrap, indentLines, type Line, pad, plain, type Seg, wrap } from './lines.js';
+import { printable } from './printable.js';
 import { markdown } from './markdown.js';
 import { AMBER, DIFF, ERROR, type Inspector, INSPECTORS, PROSE_WIDTH, REPLY_WIDTH, SUCCESS, USER_BAND } from './theme.js';
 
@@ -129,7 +130,9 @@ const LEAST_MESSAGE = 24;
 
 // An inspector's findings, most severe first, under a heading per severity with its count: the rule and the
 // message side by side, the place dim under the message. Narrow, the message goes under the rule.
-export function findingLines(findings: Finding[], width: number): Line[] {
+export function findingLines(all: Finding[], width: number): Line[] {
+  // Laid out as drawn: a control character in a report shows as an escape, wider than itself.
+  const findings = all.map((f) => ({ ...f, rule: printable(f.rule), file: printable(f.file), message: printable(f.message) }));
   const room = Math.max(1, width - INDENT);
   // The column fits the rules that fit in it; a longer one goes on a line of its own rather than push every message right.
   const most = Math.floor(room * 0.4);

@@ -133,6 +133,11 @@ describe('the findings, opened', () => {
     ]);
   });
 
+  it('line up a rule with a control character in it by the escape that is drawn', () => {
+    const lines = findingLines([{ rule: 'a\u0007b', severity: 'low', file: 'f', message: 'M' }, { rule: 'longer-rule', severity: 'low', file: 'g', message: 'N' }], 76).map((l) => l.map((s) => s.text).join('').trimEnd());
+    expect(lines).toEqual(['    Low · 2', '    a\\x07b       M', '                 f', '    longer-rule  N', '                 g']);
+  });
+
   it('put the message under the rule when there is no room beside it', () => {
     expect(text(30)).toEqual([
       '    High · 2',

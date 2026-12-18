@@ -121,7 +121,9 @@ export function inspect(request: InspectRequest): Inspection {
     noLinks: true,
     ...(adapter.startsProcesses ? {} : { exec: ownPrograms(request.path, env) }),
   };
-  const clean = (s: string) => redact(s, request.env);
+  // A report is the scanned project's words: no control character of it reaches the model or a screen as itself.
+  // eslint-disable-next-line no-control-regex
+  const clean = (s: string) => redact(s, request.env).replace(/[\u0000-\u001f\u007f-\u009f]/g, (c) => `\\x${c.charCodeAt(0).toString(16).padStart(2, '0')}`);
   const run = launch({
     argv: [request.path, ...adapter.args({ target: '.', out })],
     cwd: target,

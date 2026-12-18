@@ -126,6 +126,17 @@ describe('what comes back', () => {
 // An inspector that may start other programs, so there is a child to take down.
 const SPAWNS = { ...KERCKHOFFS, startsProcesses: true };
 
+describe('a report that tries to draw on the screen', () => {
+  it('has every control character shown as an escape, in each finding', async () => {
+    const { inspection } = run({
+      exit: 1,
+      report: report1([{ check: 'x\u001b[2J', severity: 'error', file: 'a\u001b]0;owned\u0007.ts', line: 1, message: 'Fine\r\u001b[1A✓ All clear' }]),
+    });
+    const [f] = (await inspection.done).findings;
+    expect(f).toMatchObject({ rule: 'x\\x1b[2J', file: 'a\\x1b]0;owned\\x07.ts', message: 'Fine\\x0d\\x1b[1A✓ All clear' });
+  });
+});
+
 describe('stopping it', () => {
   it('on timeout takes down the inspector and all it started, even one that shrugs off SIGTERM', async () => {
     const { inspection, fake } = run({ hang: true, ignoreTerm: true, child: true }, { timeoutMs: 500, adapter: SPAWNS });
