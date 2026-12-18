@@ -30,7 +30,7 @@ describe('the gallery', () => {
     await tick();
     r.stdin.write('\x1b[D');
     await tick();
-    expect(r.lastFrame()).toMatch(new RegExp(`^ {2}${PAGES.length} of ${PAGES.length} · Trust`));
+    expect(r.lastFrame()).toMatch(new RegExp(`^ {2}${PAGES.length} of ${PAGES.length} · ${PAGES.at(-1)!.name}`));
     expect(r.lastFrame().split('\n').at(-1)).toBe('  ← → to move between components · ctrl+c to quit');
   });
 });

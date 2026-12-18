@@ -157,16 +157,18 @@ export function PromptBox({ active, history, commands, load, hint, below, onSubm
     walk.current = index === history.length ? undefined : { index, draft: now.draft };
   };
 
-  const lines = value.split('\n');
+  // A leading ! runs the rest in the shell: it becomes the prompt mark, and the box shows what follows it.
+  const bang = value.startsWith('!');
+  const lines = (bang ? value.slice(1) : value).split('\n');
   const cursorRow = value.slice(0, line.cursor).split('\n').length - 1;
-  const cursorCol = line.cursor - (value.lastIndexOf('\n', line.cursor - 1) + 1);
+  const cursorCol = Math.max(0, line.cursor - (value.lastIndexOf('\n', line.cursor - 1) + 1) - (bang && cursorRow === 0 ? 1 : 0));
   const nameWidth = Math.max(...commands.map((c) => c.name.length)) + 3;
   const first = Math.max(0, Math.min(selected - MENU_ROWS + 1, matches.length - MENU_ROWS));
   return (
     <>
       <Text dimColor>{'─'.repeat(width)}</Text>
       <Box>
-        <Text color={AMBER}>{'> '}</Text>
+        <Text color={AMBER}>{bang ? '! ' : '> '}</Text>
         <Box flexDirection="column" flexGrow={1}>
           {lines.map((text, i) => (active && i === cursorRow ? <WithCursor key={i} text={text} col={cursorCol} /> : <Text key={i}>{printable(text)}</Text>))}
         </Box>
@@ -194,6 +196,8 @@ export function PromptBox({ active, history, commands, load, hint, below, onSubm
             </Text>
           ))}
         </Box>
+      ) : bang ? (
+        <Text dimColor>shell · enter to run</Text>
       ) : (
         hint
       )}

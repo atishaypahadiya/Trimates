@@ -1,10 +1,12 @@
 import { Box, Text, useInput, useWindowSize } from 'ink';
 import { useState } from 'react';
+import type { Job } from '../agent/background.js';
 import type { Brain } from '../brain/brain.js';
 import { modelName } from '../local/detect.js';
 import type { Command } from './commands.js';
 import type { Live, Served } from './conversation.js';
 import { printable } from './printable.js';
+import { Jobs } from './jobs.js';
 import { type Draft, PromptBox } from './prompt.js';
 import { type Run, Runs } from './runs.js';
 import { Status } from './status.js';
@@ -37,6 +39,10 @@ type ChatInputProps = {
   served?: Served;
   queued: string[];
   runs?: Run[];
+  // Background shells, and what they need to show and stop themselves.
+  jobs?: { list: Job[]; frame: number; tail: (id: string, n: number) => string[]; viewRows: number; onStop: (id: string) => void };
+  // A command run with ! that has not finished.
+  busy?: { verb: string; since: number };
   history: string[];
   commands: Command[];
   load?: Draft;
@@ -47,18 +53,21 @@ type ChatInputProps = {
 };
 
 // The bottom of the chat: what is working, what waits its turn, the input box and the hint line.
-export function ChatInput({ brain, live, served, queued, runs = [], history, commands, load, notice, onSubmit, onCommand, onStop }: ChatInputProps) {
-  const running = live !== undefined || runs.length > 0;
-  const [inRuns, setInRuns] = useState(false);
+export function ChatInput({ brain, live, served, queued, runs = [], jobs, busy, history, commands, load, notice, onSubmit, onCommand, onStop }: ChatInputProps) {
+  const running = live !== undefined || runs.length > 0 || busy !== undefined;
+  const [focus, setFocus] = useState<'input' | 'runs' | 'jobs'>('input');
+  const jobList = jobs?.list ?? [];
+  const where = focus === 'runs' && !runs.length ? 'input' : focus === 'jobs' && !jobList.length ? 'input' : focus;
   useInput(
-    (_input, key) => {
-      if (key.escape) onStop();
+    (input, key) => {
+      if (key.ctrl && input === 'b' && jobList.length) return setFocus(where === 'jobs' ? 'input' : 'jobs');
+      if (key.escape && running && where === 'input') onStop();
     },
-    { isActive: running },
   );
   return (
     <>
       {live && <Status verb={live.text ? 'Writing' : 'Thinking'} since={live.startedAt} />}
+      {!live && busy && <Status verb={busy.verb} since={busy.since} />}
       {queued.map((text, i) => (
         <Text key={i} dimColor wrap="truncate-end">
           {`> ${printable(text.split('\n')[0]!)}  · queued`}
@@ -66,15 +75,20 @@ export function ChatInput({ brain, live, served, queued, runs = [], history, com
       ))}
       {(live || queued.length > 0) && <Text> </Text>}
       <PromptBox
-        active={!inRuns}
+        active={where === 'input'}
         history={history}
         commands={commands}
         {...(load ? { load } : {})}
         hint={<Hint brain={brain} {...(served ? { served } : {})} {...(notice ? { notice } : {})} />}
         onSubmit={onSubmit}
         onCommand={onCommand}
-        {...(runs.length ? { onDownOut: () => setInRuns(true) } : {})}
-        below={<Runs runs={runs} focused={inRuns} onLeave={() => setInRuns(false)} />}
+        {...(runs.length || jobList.length ? { onDownOut: () => setFocus(runs.length ? 'runs' : 'jobs') } : {})}
+        below={
+          <>
+            <Runs runs={runs} focused={where === 'runs'} onLeave={() => setFocus('input')} />
+            {jobs && <Jobs jobs={jobList} focused={where === 'jobs'} frame={jobs.frame} tail={jobs.tail} viewRows={jobs.viewRows} onLeave={() => setFocus('input')} onStop={jobs.onStop} />}
+          </>
+        }
       />
     </>
   );

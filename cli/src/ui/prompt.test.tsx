@@ -28,8 +28,8 @@ describe('the slash menu', () => {
     await tick();
     await c.type('/');
     const below = c.frame().below;
-    expect(below[0]).toMatch(/^ {2}❯ \/help {5}What Trimates can do, and its keys$/);
-    expect(below.map((l) => l.trim().split(/\s+/)[l.trim().startsWith('❯') ? 1 : 0])).toEqual(['/help', '/model', '/status', '/copy', '/clear', '/logout', '/exit']);
+    expect(below[0]).toMatch(/^ {2}❯ \/help {10}What Trimates can do, and its keys$/);
+    expect(below.map((l) => l.trim().split(/\s+/)[l.trim().startsWith('❯') ? 1 : 0])).toEqual(['/help', '/model', '/status', '/copy', '/clear', '/logout', '/permissions', '/exit']);
   });
 
   it('filters as you type, moves with the arrows and runs the chosen one on Enter', async () => {
@@ -92,7 +92,7 @@ describe('the slash menu', () => {
     await tick();
     await c.type('/help\r');
     const t = c.frame().transcript.join('\n');
-    expect(t).toMatch(/^ {2}\/clear {4}Start a new conversation$/m);
+    expect(t).toMatch(/^ {2}\/clear {9}Start a new conversation$/m);
     expect(t).toMatch(/^ {2}shift\+enter {4}new line/m);
     expect(t).toMatch(/^ {2}←→ option\+←→ {3}move; ctrl\+a\/e ends, ctrl\+w\/u delete back$/m);
     await c.type('?');

@@ -7,11 +7,13 @@ export const COMMANDS: Command[] = [
   { name: '/copy', description: 'Copy the last reply' },
   { name: '/clear', description: 'Start a new conversation' },
   { name: '/logout', description: 'Sign out and remove saved credentials' },
+  { name: '/permissions', description: 'Commands allowed without asking, this session' },
   { name: '/exit', description: 'Leave Trimates' },
 ];
 
 export const SHORTCUTS: [string, string][] = [
   ['/', 'commands'],
+  ['!', 'run a shell command yourself; !cd moves Trimates'],
   ['↑ ↓', 'earlier messages'],
   ['←→ option+←→', 'move; ctrl+a/e ends, ctrl+w/u delete back'],
   ['shift+enter', 'new line (or option+enter, or \\ then enter)'],
@@ -20,6 +22,7 @@ export const SHORTCUTS: [string, string][] = [
   ['pgup pgdn', 'scroll the conversation (or the mouse wheel)'],
   ['drag', 'select and copy; double-click a word, triple-click a line'],
   ['ctrl+o', 'open or close the latest result'],
+  ['ctrl+b', 'background shells: see their output, x to stop'],
 ];
 
 // Prefix matches first, then names that contain what was typed.

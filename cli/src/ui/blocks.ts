@@ -19,10 +19,16 @@ export type Entry =
   | { kind: 'plan'; items: PlanItem[] }
   // A tool Trimates ran: what and on what, then a one-line result, with its output a Ctrl+O away.
   | { kind: 'tool'; verb: string; target: string; summary: string; detail: string[]; failed?: boolean }
-  | { kind: 'worked'; ms: number };
+  | { kind: 'worked'; ms: number }
+  // A command the person ran with !: until code is set it is still running. note says what !cd did.
+  | { kind: 'shell'; command: string; output: string[]; code?: number | null; ms?: number; stopped?: boolean; note?: string };
+
+// A ! command shows its last lines; Ctrl+O shows the rest.
+export const SHELL_PREVIEW = 10;
 
 // Entries Ctrl+O opens and closes.
-export const collapsible = (e: Entry) => ((e.kind === 'action' || e.kind === 'tool') && e.detail.length > 0) || (e.kind === 'assistant' && !!e.thinking);
+export const collapsible = (e: Entry) =>
+  ((e.kind === 'action' || e.kind === 'tool') && e.detail.length > 0) || (e.kind === 'assistant' && !!e.thinking) || (e.kind === 'shell' && e.output.length > SHELL_PREVIEW);
 
 export function duration(ms: number): string {
   const s = Math.max(1, Math.round(ms / 1000));
@@ -68,6 +74,8 @@ export function entryLines(entry: Entry, columns: number, expanded = false): Lin
       return planLines(entry.items, columns);
     case 'worked':
       return [plain(`Worked for ${duration(entry.ms)}`, { dim: true })];
+    case 'shell':
+      return shellLines(entry, columns, expanded);
     case 'error':
       return [
         ...wrap([{ text: '✗ ', color: ERROR }, { text: entry.text }], prose(columns), [{ text: '  ' }]),
@@ -101,6 +109,26 @@ export function toolLines(entry: Extract<Entry, { kind: 'tool' }>, columns: numb
   const summary = wrap([{ text: entry.summary, dim: true }], width - 2, [{ text: '  ' }]).map((l) => [{ text: '  ', chrome: true }, ...l]);
   const detail = expanded ? entry.detail.flatMap((d) => hardWrap([{ text: d.replace(/\t/g, '  ') || ' ', dim: true }], Math.max(1, columns - 4)).map((l) => [{ text: '    ', chrome: true }, ...l])) : [];
   return [...head, ...summary, ...detail];
+}
+
+// The command in the band the person's messages have, marked !, then its output as the shell gave it.
+export function shellLines(entry: Extract<Entry, { kind: 'shell' }>, columns: number, expanded = false): Line[] {
+  const band = { bg: USER_BAND.bg, color: USER_BAND.fg };
+  const head = entry.command
+    .split('\n')
+    .flatMap((para) => wrap([{ text: para, ...band }], Math.max(1, columns - 2)))
+    .map((line, i) => pad([{ text: i === 0 ? '! ' : '  ', color: AMBER, bg: USER_BAND.bg, chrome: true }, ...line], columns, band));
+  const shown = expanded || entry.output.length <= SHELL_PREVIEW ? entry.output : entry.output.slice(-SHELL_PREVIEW);
+  const hidden = entry.output.length - shown.length;
+  const indent: Seg = { text: '  ', chrome: true };
+  const out: Line[] = hidden ? [[indent, { text: `… ${hidden} earlier lines · ctrl+o to show them`, dim: true }]] : [];
+  for (const line of shown) out.push(...hardWrap([{ text: line.replace(/\t/g, '  ') || ' ' }], Math.max(1, columns - 2)).map((l) => [indent, ...l]));
+  if (entry.note) out.push([indent, { text: entry.note, dim: true }]);
+  if (entry.code !== undefined && (entry.stopped || entry.code !== 0)) {
+    const ms = entry.ms ?? 0;
+    out.push([indent, { text: '✗ ', color: ERROR }, { text: entry.stopped ? `stopped after ${duration(ms)}` : `exit ${entry.code ?? '?'} · ${duration(ms)}`, dim: true }]);
+  }
+  return [...head, ...out];
 }
 
 // The line of a tool still running, with the spinner's frame.
