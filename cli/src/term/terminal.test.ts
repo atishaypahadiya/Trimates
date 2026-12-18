@@ -1,9 +1,10 @@
 import { EventEmitter } from 'node:events';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { TerminalInput } from './terminal.js';
 
 function input() {
-  const real = Object.assign(new EventEmitter(), { setRawMode() {}, resume() {}, pause() {}, ref() {}, unref() {} });
+  const raw: boolean[] = [];
+  const real = Object.assign(new EventEmitter(), { setRawMode: (m: boolean) => raw.push(m), resume() {}, pause() {}, ref() {}, unref() {} });
   const t = new TerminalInput(real as unknown as NodeJS.ReadStream);
   const got: string[] = [];
   t.on('readable', () => got.push(t.read() ?? ''));
@@ -11,7 +12,7 @@ function input() {
   t.on('wheel', (d: number) => wheel.push(d));
   const focus: boolean[] = [];
   t.on('focus', (f: boolean) => focus.push(f));
-  return { send: (s: string) => real.emit('data', Buffer.from(s)), got, wheel, focus, t };
+  return { send: (s: string) => real.emit('data', Buffer.from(s)), got, wheel, focus, t, raw };
 }
 
 describe('the terminal input', () => {
@@ -42,5 +43,50 @@ describe('the terminal input', () => {
     i.send('\x1b[<0;3;4M\x1b[<0;3;4m');
     expect(i.got).toEqual([]);
     expect(i.wheel).toEqual([]);
+  });
+
+  it('takes the answer to the kitty keyboard query out, alone or among keys', () => {
+    const i = input();
+    i.send('\x1b[I\x1b[?0u');
+    i.send('a\x1b[?1ub');
+    expect(i.got).toEqual(['ab']);
+  });
+
+  it('takes out a report cut across two chunks, and passes on a cut-off start that turns out to be typed', async () => {
+    vi.useFakeTimers();
+    try {
+      const i = input();
+      i.send('x\x1b[');
+      i.send('Iy\x1b[?');
+      i.send('0u');
+      expect(i.got).toEqual(['x', 'y']);
+      expect(i.focus).toEqual([true]);
+      i.send('\x1b[');
+      await vi.advanceTimersByTimeAsync(60);
+      expect(i.got).toEqual(['x', 'y', '\x1b[']);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('knows the terminal speaks the kitty protocol when it answers the query, and not when it stays silent', async () => {
+    const i = input();
+    const asked = i.t.kittyKeyboard();
+    i.send('\x1b[?0u');
+    expect(await asked).toBe(true);
+    expect(await input().t.kittyKeyboard(20)).toBe(false);
+    expect(i.got).toEqual([]);
+  });
+
+  it('keeps raw mode on while held, whatever Ink asks, and gives Ink its last wish on release', () => {
+    const i = input();
+    i.t.hold();
+    i.t.setRawMode(true);
+    i.t.setRawMode(false);
+    expect(i.raw).toEqual([true]);
+    i.t.release();
+    expect(i.raw).toEqual([true, false]);
+    i.t.setRawMode(true);
+    expect(i.raw).toEqual([true, false, true]);
   });
 });

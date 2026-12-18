@@ -15,6 +15,7 @@ const MOUSE_OFF = '\x1b[?1006l\x1b[?1000l';
 const FOCUS_OFF = '\x1b[?1004l';
 const AUTOWRAP_OFF = '\x1b[?7l';
 const AUTOWRAP_ON = '\x1b[?7h';
+const CLEAR_HOME = '\x1b[2J\x1b[H';
 
 type Step = { send: string } | { wait: string; timeout?: number; new?: boolean } | { sleep: number } | { signal: string } | { resize: [number, number] };
 type Result = { code: number | null; killed: boolean; timed_out: string | null; modes_restored: boolean; output: string };
@@ -93,6 +94,38 @@ describe('the real terminal', { timeout: 40_000 }, () => {
     const tail = after(r.output);
     expect(tail).toMatch(/1 message with qwen3:4b · \d+s/);
     expect(tail).toContain('Resume with trimates --continue');
+  });
+
+  it('never prints the answers a terminal sends at launch, such as the focus report and kitty reply from VS Code', () => {
+    // Answered the moment they are asked, as VS Code does; bytes sent before Trimates starts would be echoed by any program.
+    const r = run([
+      { wait: '\\x1b\\[\\?u' },
+      { send: '\x1b[?0u' },
+      { wait: '\\x1b\\[\\?1004h' },
+      { send: '\x1b[I' },
+      READY,
+      { send: '\x1b[O' },
+      { sleep: 0.1 },
+      { send: '\x1b[I' },
+      { sleep: 0.1 },
+      { send: 'x' },
+      { sleep: 0.3 },
+      { send: '\x03' },
+      { wait: 'press Ctrl\\+C again to exit' },
+      { send: '\x03' },
+    ]);
+    expectRestored(r);
+    expect(r.output).not.toContain('^[');
+    expect(plain(r.output)).not.toMatch(/\[\?\d*u|\[[IO]/);
+    const dots = r.output.indexOf('●');
+    const row0 = plain(r.output.slice(Math.max(r.output.lastIndexOf('\n', dots) + 1, r.output.lastIndexOf(CLEAR_HOME, dots) + CLEAR_HOME.length), r.output.indexOf('\r\n', dots)));
+    expect(row0).toMatch(/^ {2}d8888888 .*● ● ● +v0\.0\.1$/);
+    expect(row0).toHaveLength(79);
+    // Ink redraws only what changed: the last write at column 5, where the input starts, holds only the x.
+    const input = r.output.slice(r.output.lastIndexOf('\x1b[5G'));
+    expect(plain(input.slice(0, input.indexOf('\r\n'))).trim()).toBe('x');
+    // Ink was told the terminal speaks the kitty protocol, and turns it off again on the way out.
+    expect(r.output.indexOf('\x1b[<u')).toBeGreaterThan(r.output.indexOf('\x1b[>1u'));
   });
 
   it('reopens the last conversation in the folder with --continue', () => {
