@@ -1,8 +1,24 @@
 import { Text, useWindowSize } from 'ink';
 import { contentWidth, PROSE_WIDTH } from './theme.js';
+import stringWidth from 'string-width';
 import { printable } from './printable.js';
 
-export type Seg = { text: string; color?: string; bg?: string; bold?: boolean; dim?: boolean; italic?: boolean; strike?: boolean };
+// For copying a selection: chrome is drawn but never copied (bullets, the band's prompt, hanging
+// indents, padding); code marks a code block's lines, copied exactly; soft, on a line's last segment,
+// says the line goes on in the next one: after a space ('space') or straight on ('join').
+export type Seg = {
+  text: string;
+  color?: string;
+  bg?: string;
+  bold?: boolean;
+  dim?: boolean;
+  italic?: boolean;
+  strike?: boolean;
+  inverse?: boolean;
+  chrome?: boolean;
+  code?: boolean;
+  soft?: 'space' | 'join';
+};
 export type Line = Seg[];
 
 export const blank = (): Line => [];
@@ -30,9 +46,11 @@ export function wrap(segs: Seg[], max: number, indent: Line = []): Line[] {
     else line.push({ text, ...style });
     used += width(text);
   };
-  const breakLine = () => {
+  const breakLine = (soft: 'space' | 'join') => {
+    const last = line.at(-1);
+    if (last) last.soft = soft;
     lines.push(line);
-    line = indent.map((s) => ({ ...s }));
+    line = indent.map((s) => ({ ...s, chrome: true }));
     used = 0;
     pendingSpace = undefined;
   };
@@ -43,18 +61,18 @@ export function wrap(segs: Seg[], max: number, indent: Line = []): Line[] {
     }
     let word = tok.text;
     const spaceWidth = pendingSpace ? 1 : 0;
-    if (used > 0 && used + spaceWidth + width(word) > room(lines.length === 0)) breakLine();
+    if (used > 0 && used + spaceWidth + width(word) > room(lines.length === 0)) breakLine('space');
     else if (pendingSpace) push(' ', pendingSpace.style);
     pendingSpace = undefined;
     while (width(word) > room(lines.length === 0) - used) {
       const fit = room(lines.length === 0) - used;
       if (fit <= 0) {
-        breakLine();
+        breakLine('space');
         continue;
       }
       push([...word].slice(0, fit).join(''), tok.style);
       word = [...word].slice(fit).join('');
-      breakLine();
+      breakLine('join');
     }
     if (word) push(word, tok.style);
   }
@@ -69,6 +87,8 @@ export function hardWrap(segs: Seg[], max: number): Line[] {
   for (const { text, ...style } of segs) {
     for (const ch of text) {
       if (used === max) {
+        const full = lines.at(-1)!.at(-1);
+        if (full) full.soft = 'join';
         lines.push([]);
         used = 0;
       }
@@ -83,25 +103,37 @@ export function hardWrap(segs: Seg[], max: number): Line[] {
 }
 
 function sameStyle(a: Seg, b: Omit<Seg, 'text'>) {
-  return a.color === b.color && a.bg === b.bg && !!a.bold === !!b.bold && !!a.dim === !!b.dim && !!a.italic === !!b.italic && !!a.strike === !!b.strike;
+  return (
+    a.color === b.color &&
+    a.bg === b.bg &&
+    !!a.bold === !!b.bold &&
+    !!a.dim === !!b.dim &&
+    !!a.italic === !!b.italic &&
+    !!a.strike === !!b.strike &&
+    !!a.inverse === !!b.inverse &&
+    !!a.chrome === !!b.chrome &&
+    !!a.code === !!b.code
+  );
 }
 
-// Pads a line to a width with its last background, for blocks that carry one.
+// Pads a line to a width with its last background, for blocks that carry one. The padding is never copied.
 export function pad(line: Line, to: number, style: Omit<Seg, 'text'> = {}): Line {
   const gap = to - lineWidth(line);
-  return gap > 0 ? [...line, { text: ' '.repeat(gap), ...style }] : line;
+  return gap > 0 ? [...line, { text: ' '.repeat(gap), ...style, chrome: true }] : line;
 }
 
 export function indentLines(lines: Line[], prefix: Line): Line[] {
   return lines.map((l) => [...prefix.map((s) => ({ ...s })), ...l]);
 }
 
-export function LineView({ line }: { line: Line }) {
+// selected: the columns [from, to) drawn as selected.
+export function LineView({ line, selected }: { line: Line; selected?: [number, number] | undefined }) {
   if (!line.length) return <Text> </Text>;
+  const segs = selected ? highlighted(line, selected) : line;
   return (
     <Text wrap="truncate-end">
-      {line.map((s, i) => (
-        <Text key={i} color={s.color} backgroundColor={s.bg} bold={s.bold} dimColor={s.dim} italic={s.italic} strikethrough={s.strike}>
+      {segs.map((s, i) => (
+        <Text key={i} color={s.color} backgroundColor={s.bg} bold={s.bold} dimColor={s.dim} italic={s.italic} strikethrough={s.strike} inverse={s.inverse}>
           {printable(s.text)}
         </Text>
       ))}
@@ -115,12 +147,47 @@ export function Paragraph({ text, dim }: { text: string; dim?: boolean }) {
   return <LinesView lines={wrap([{ text, ...(dim ? { dim } : {}) }], width)} />;
 }
 
-export function LinesView({ lines }: { lines: Line[] }) {
+export function LinesView({ lines, selected }: { lines: Line[]; selected?: (i: number) => [number, number] | undefined }) {
   return (
     <>
       {lines.map((line, i) => (
-        <LineView key={i} line={line} />
+        <LineView key={i} line={line} selected={selected?.(i)} />
       ))}
     </>
   );
+}
+
+// The line with the selected cells in reverse video: the terminal's own colours swapped, so it reads on any
+// theme and in 256 colours, and every cell keeps its width.
+export function highlighted(line: Line, [from, to]: [number, number]): Line {
+  const out: Line = [];
+  for (const cell of cells(line)) {
+    const on = cell.col + cell.width > from && cell.col < to;
+    const { text: _, soft: __, ...style } = cell.seg;
+    const s: Omit<Seg, 'text'> = on ? { ...style, inverse: true, dim: false } : style;
+    const last = out.at(-1);
+    if (last && sameStyle(last, s)) last.text += cell.text;
+    else out.push({ text: cell.text, ...s });
+  }
+  return out;
+}
+
+export type Cell = { text: string; col: number; width: number; seg: Seg };
+
+const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+
+// Each character as the terminal draws it, with the column it starts at: wide ones (CJK, emoji) take two.
+// From the drawn text, escapes and all, so a selection copies what the person saw and never a hidden
+// control or direction character that would paste into a shell as something else.
+export function cells(line: Line): Cell[] {
+  const out: Cell[] = [];
+  let col = 0;
+  for (const seg of line) {
+    for (const { segment } of graphemes.segment(printable(seg.text))) {
+      const w = stringWidth(segment);
+      out.push({ text: segment, col, width: w, seg });
+      col += w;
+    }
+  }
+  return out;
 }

@@ -11,7 +11,8 @@ const driver = new URL('../test/pty.py', import.meta.url).pathname;
 
 const ENTER_ALT = '\x1b[?1049h';
 const LEAVE_ALT = '\x1b[?1049l';
-const MOUSE_OFF = '\x1b[?1006l\x1b[?1000l';
+const MOUSE_ON = '\x1b[?1000h\x1b[?1002h\x1b[?1006h';
+const MOUSE_OFF = '\x1b[?1006l\x1b[?1002l\x1b[?1000l';
 const FOCUS_OFF = '\x1b[?1004l';
 const AUTOWRAP_OFF = '\x1b[?7l';
 const AUTOWRAP_ON = '\x1b[?7h';
@@ -51,8 +52,8 @@ afterAll(() => {
   rmSync(folder, { recursive: true, force: true });
 });
 
-function run(steps: Step[], { args = [] as string[], dev = false } = {}): Result {
-  const env: Record<string, string> = { PATH: process.env.PATH ?? '', TERM: 'xterm-256color', TRIMATES_HOME: home, HOME: home, LANG: 'en_US.UTF-8' };
+function run(steps: Step[], { args = [] as string[], dev = false, extraEnv = {} as Record<string, string>, pathFirst = '' } = {}): Result {
+  const env: Record<string, string> = { PATH: `${pathFirst ? `${pathFirst}:` : ''}${process.env.PATH ?? ''}`, TERM: 'xterm-256color', TRIMATES_HOME: home, HOME: home, LANG: 'en_US.UTF-8', ...extraEnv };
   if (dev) env.TRIMATES_DEV = '1';
   const spec = { argv: [process.execPath, bin, ...args], env, cwd: folder, size: [80, 24], steps };
   const r = spawnSync('python3', ['-I', driver, JSON.stringify(spec)], { encoding: 'utf8', timeout: 30_000 });
@@ -168,6 +169,56 @@ describe('the real terminal', { timeout: 40_000 }, () => {
     const r = run([READY, { send: '/crash' }, { sleep: 0.1 }, { send: '\r' }, { wait: 'Unknown command /crash' }, { send: '\x03' }, { sleep: 0.1 }, { send: '/exit' }, { sleep: 0.1 }, { send: '\r' }]);
     expectRestored(r);
     expect(r.code).toBe(0);
+  });
+
+  it('copies a mouse selection on release through pbcopy and OSC 52, says so, and lets no mouse report into the input', () => {
+    const bin = mkdtempSync(join(tmpdir(), 'trimates-pbcopy-'));
+    const out = join(bin, 'copied.txt');
+    writeFileSync(join(bin, 'pbcopy'), '#!/bin/sh\ncat > "$PBCOPY_OUT"\n', { mode: 0o755 });
+    try {
+      const r = run(
+        [
+          READY,
+          { send: 'what is two and two' },
+          { sleep: 0.1 },
+          { send: '\r' },
+          { wait: 'Four\\.' },
+          // From the top-left corner to well below the last line, which ends the selection at the end of the reply.
+          // The press comes in two pieces, a drag is cut right after its Escape, and the wheel turns once on the way.
+          { send: '\x1b[<0;1;' },
+          { sleep: 0.01 },
+          { send: '1M' },
+          { send: '\x1b' },
+          { sleep: 0.01 },
+          { send: '[<32;20;5M' },
+          { send: '\x1b[<65;20;5M' },
+          { send: '\x1b[<32;40;16M\x1b[<0;40;16m' },
+          { wait: 'Copied \\d+ lines' },
+          { wait: 'for commands', new: true, timeout: 5 },
+          { send: '/exit' },
+          { sleep: 0.1 },
+          { send: '\r' },
+        ],
+        { extraEnv: { PBCOPY_OUT: out }, pathFirst: bin },
+      );
+      expectRestored(r);
+      expect(r.code).toBe(0);
+      expect(r.output).toContain(MOUSE_ON);
+      const copied = readFileSync(out, 'utf8');
+      expect(copied).toMatch(/v0\.0\.1\n/);
+      expect(copied.endsWith('\n\nwhat is two and two\n\nFour.')).toBe(true);
+      expect(r.output).toContain(`\x1b]52;c;${Buffer.from(copied).toString('base64')}\x07`);
+      // Nothing of a report was typed: /exit ran, and no piece of one was ever drawn.
+      expect(plain(r.output)).not.toMatch(/\[<\d|\d+;\d+;\d+[Mm]/);
+    } finally {
+      rmSync(bin, { recursive: true, force: true });
+    }
+  });
+
+  it('turns the mouse off on the way out through Ctrl+C twice as well', () => {
+    const r = run([READY, { send: '\x1b[<0;3;3M\x1b[<0;3;3m' }, { send: '\x03' }, { wait: 'press Ctrl\\+C again to exit' }, { send: '\x03' }]);
+    expectRestored(r);
+    expect(r.output.lastIndexOf(MOUSE_OFF)).toBeGreaterThan(r.output.lastIndexOf(MOUSE_ON));
   });
 
   it('opens the gallery with TRIMATES_DEV=1, moves on the arrows and restores the terminal on Ctrl+C', () => {

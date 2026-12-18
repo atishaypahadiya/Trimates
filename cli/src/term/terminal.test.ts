@@ -1,18 +1,21 @@
 import { EventEmitter } from 'node:events';
 import { describe, expect, it, vi } from 'vitest';
-import { TerminalInput } from './terminal.js';
+import { type MouseEvent, TerminalInput } from './terminal.js';
 
 function input() {
   const raw: boolean[] = [];
   const real = Object.assign(new EventEmitter(), { setRawMode: (m: boolean) => raw.push(m), resume() {}, pause() {}, ref() {}, unref() {} });
-  const t = new TerminalInput(real as unknown as NodeJS.ReadStream);
+  const written: string[] = [];
+  const t = new TerminalInput(real as unknown as NodeJS.ReadStream, (text) => written.push(text));
   const got: string[] = [];
   t.on('readable', () => got.push(t.read() ?? ''));
   const wheel: number[] = [];
   t.on('wheel', (d: number) => wheel.push(d));
   const focus: boolean[] = [];
   t.on('focus', (f: boolean) => focus.push(f));
-  return { send: (s: string) => real.emit('data', Buffer.from(s)), got, wheel, focus, t, raw };
+  const mouse: MouseEvent[] = [];
+  t.on('mouse', (m: MouseEvent) => mouse.push(m));
+  return { send: (s: string) => real.emit('data', Buffer.from(s)), got, wheel, focus, mouse, written, t, raw };
 }
 
 describe('the terminal input', () => {
@@ -32,17 +35,60 @@ describe('the terminal input', () => {
     expect(i.got).toEqual(['ab']);
   });
 
-  it('passes every other key through unchanged, Escape and arrows included', () => {
+  it('passes every other key through unchanged, arrows included', () => {
     const i = input();
-    for (const key of ['\x1b', '\x1b[A', '\x1b[5~', 'hello\r', '\x1b[13;2u']) i.send(key);
-    expect(i.got).toEqual(['\x1b', '\x1b[A', '\x1b[5~', 'hello\r', '\x1b[13;2u']);
+    for (const key of ['\x1b[A', '\x1b[5~', 'hello\r', '\x1b[13;2u', '\x1bb']) i.send(key);
+    expect(i.got).toEqual(['\x1b[A', '\x1b[5~', 'hello\r', '\x1b[13;2u', '\x1bb']);
   });
 
-  it('ignores clicks, which Trimates never asks for but a terminal may still send', () => {
+  it('passes Escape on alone after a moment, in case it was the start of a mouse report', () => {
+    vi.useFakeTimers();
+    try {
+      const i = input();
+      i.send('\x1b');
+      expect(i.got).toEqual([]);
+      vi.advanceTimersByTime(60);
+      expect(i.got).toEqual(['\x1b']);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('turns left-button presses, drags and releases into mouse events, at 0-based cells', () => {
     const i = input();
-    i.send('\x1b[<0;3;4M\x1b[<0;3;4m');
+    i.send('\x1b[<0;3;4M\x1b[<32;5;4M\x1b[<36;6;5M\x1b[<0;6;5m');
+    expect(i.mouse).toEqual([
+      { kind: 'press', col: 2, row: 3 },
+      { kind: 'drag', col: 4, row: 3 },
+      { kind: 'drag', col: 5, row: 4 },
+      { kind: 'release', col: 5, row: 4 },
+    ]);
     expect(i.got).toEqual([]);
     expect(i.wheel).toEqual([]);
+  });
+
+  it('drops the middle and right buttons and motion with no button, and lets none of it through', () => {
+    const i = input();
+    i.send('\x1b[<1;3;4M\x1b[<2;3;4M\x1b[<2;3;4m\x1b[<35;9;9M');
+    expect(i.mouse).toEqual([]);
+    expect(i.got).toEqual([]);
+  });
+
+  it('puts a report together when it arrives in pieces, wherever it was cut, the Escape included', () => {
+    const packet = '\x1b[<0;12;7M';
+    for (let cut = 1; cut < packet.length; cut++) {
+      const i = input();
+      i.send(`a${packet.slice(0, cut)}`);
+      i.send(`${packet.slice(cut)}b`);
+      expect(i.mouse, `cut at ${cut}`).toEqual([{ kind: 'press', col: 11, row: 6 }]);
+      expect(i.got.join(''), `cut at ${cut}`).toBe('ab');
+    }
+  });
+
+  it('sends a copy to the terminal clipboard as OSC 52', () => {
+    const i = input();
+    i.t.copy('héllo\nworld');
+    expect(i.written).toEqual([`\x1b]52;c;${Buffer.from('héllo\nworld').toString('base64')}\x07`]);
   });
 
   it('takes the answer to the kitty keyboard query out, alone or among keys', () => {

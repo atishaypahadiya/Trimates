@@ -37,13 +37,13 @@ export function entryLines(entry: Entry, columns: number, expanded = false): Lin
       return entry.text
         .split('\n')
         .flatMap((para) => wrap([{ text: para, ...band }], Math.max(1, columns - 2)))
-        .map((line, i) => pad([{ text: i === 0 ? '> ' : '  ', color: AMBER, bg: USER_BAND.bg }, ...line], columns, band));
+        .map((line, i) => pad([{ text: i === 0 ? '> ' : '  ', color: AMBER, bg: USER_BAND.bg, chrome: true }, ...line], columns, band));
     }
     case 'assistant': {
       const thought: Line[] = entry.thoughtMs === undefined ? [] : [plain(`Thought for ${duration(entry.thoughtMs)}`, { dim: true })];
       if (expanded && entry.thinking) thought.push(...indentLines(wrap([{ text: entry.thinking.trim(), dim: true }], prose(columns) - 2), [{ text: '  ' }]), []);
       // The reply hangs under its bullet: every line after the first starts where the text does.
-      const reply = markdown(entry.text, Math.min(columns - 2, REPLY_WIDTH)).map((line, i): Line => (line.length ? [{ text: i === 0 ? '● ' : '  ', ...(i === 0 ? { color: AMBER } : {}) }, ...line] : line));
+      const reply = markdown(entry.text, Math.min(columns - 2, REPLY_WIDTH)).map((line, i): Line => (line.length ? [{ text: i === 0 ? '● ' : '  ', chrome: true, ...(i === 0 ? { color: AMBER } : {}) }, ...line] : line));
       return [...thought, ...reply];
     }
     case 'interrupted':

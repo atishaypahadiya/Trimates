@@ -102,12 +102,12 @@ export function inline(text: string): Seg[] {
 export function codeBlock(code: string[], lang: string, columns: number): Line[] {
   const inner = Math.max(...code.map((l) => [...l].length), 0);
   const width = Math.max(1, Math.min(columns, Math.max(inner + 2, Math.min(PROSE_WIDTH, columns))));
-  const base = { bg: CODE.bg, color: CODE.fg };
+  const base = { bg: CODE.bg, color: CODE.fg, code: true };
   const rows = code.length ? code : [''];
   // One column of background either side; long code lines break at the edge rather than run off it.
   return rows.flatMap((text) => {
     const segs = highlight(text, lang).map((s) => ({ ...base, ...s, bg: CODE.bg }));
-    return hardWrap(segs, Math.max(1, width - 2)).map((l) => pad([{ text: ' ', ...base }, ...l], width, base));
+    return hardWrap(segs, Math.max(1, width - 2)).map((l) => pad([{ text: ' ', ...base, chrome: true }, ...l], width, base));
   });
 }
 

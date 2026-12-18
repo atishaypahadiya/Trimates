@@ -22,6 +22,8 @@ import { contentWidth } from './theme.js';
 import { TrustPrompt } from './trust.js';
 
 const DOUBLE_PRESS_MS = 2000;
+// How long the hint line says what a selection copied.
+export const TOAST_MS = 1500;
 // A run this long rings when it ends, if the terminal is not in front.
 const NOTIFY_MS = 30_000;
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
@@ -93,6 +95,23 @@ function Shell({ version, folder, services, resume = false, dev = false, onRepor
   const [queued, setQueued] = useState<string[]>([]);
   const [expanded, setExpanded] = useState<ReadonlySet<number>>(new Set());
   const terminal = useContext(TerminalContext);
+  const [toast, setToast] = useState<string | undefined>(undefined);
+  const toastTimer = useRef<NodeJS.Timeout | undefined>(undefined);
+  const pbcopyFailed = useRef(false);
+  useEffect(() => () => clearTimeout(toastTimer.current), []);
+  // Both ways at once: pbcopy for this Mac, OSC 52 for a terminal that copies itself, as over SSH.
+  const copySelection = (text: string) => {
+    terminal?.copy(text);
+    services.clipboard(text).catch((error: unknown) => {
+      if (pbcopyFailed.current) return;
+      pbcopyFailed.current = true;
+      convo.append({ kind: 'note', text: `pbcopy failed (${errorMessage(error)}), so selections are copied through the terminal only.` });
+    });
+    const n = text.split('\n').length;
+    setToast(n === 1 ? 'Copied' : `Copied ${n} lines`);
+    clearTimeout(toastTimer.current);
+    toastTimer.current = setTimeout(() => setToast(undefined), TOAST_MS);
+  };
   const fill = (text: string) => setLoad((d) => ({ text, seq: (d?.seq ?? 0) + 1 }));
 
   // Saved after each finished turn, so --continue has it however Trimates stops.
@@ -268,9 +287,9 @@ function Shell({ version, folder, services, resume = false, dev = false, onRepor
     setStage({ name: 'chat', brain: brain.withModel(model) });
   };
 
-  const notice = lastCtrlC ? 'press Ctrl+C again to exit' : undefined;
+  const notice = lastCtrlC ? 'press Ctrl+C again to exit' : toast;
   return (
-    <Screen lines={lines} tail={tail}>
+    <Screen lines={lines} tail={tail} onCopy={copySelection}>
       {crashing && <Crash />}
       <Text> </Text>
       {stage.name === 'trust' && <TrustPrompt folder={folder} onAnswer={answer} />}

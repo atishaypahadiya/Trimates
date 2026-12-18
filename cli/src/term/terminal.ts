@@ -1,10 +1,10 @@
 import { EventEmitter } from 'node:events';
 import { writeSync } from 'node:fs';
 
-// Mouse reports (wheel only, in SGR form) and focus reports. Trimates turns these on itself, so it
-// turns them off on every way out.
-export const MOUSE_ON = '\x1b[?1000h\x1b[?1006h';
-export const MOUSE_OFF = '\x1b[?1006l\x1b[?1000l';
+// Mouse reports in SGR form, presses, releases and drags with a button held (1002) as well as the wheel,
+// and focus reports. Trimates turns these on itself, so it turns them off on every way out.
+export const MOUSE_ON = '\x1b[?1000h\x1b[?1002h\x1b[?1006h';
+export const MOUSE_OFF = '\x1b[?1006l\x1b[?1002l\x1b[?1000l';
 export const FOCUS_ON = '\x1b[?1004h';
 export const FOCUS_OFF = '\x1b[?1004l';
 // Line wrapping, off while Trimates draws. On a resize Ink draws one frame at the old width before
@@ -17,21 +17,26 @@ export const CLEAR_HOME = '\x1b[2J\x1b[H';
 const KITTY_QUERY = '\x1b[?u';
 
 // eslint-disable-next-line no-control-regex
-const MOUSE = /\x1b\[<(\d+);\d+;\d+[Mm]/g;
+const MOUSE = /\x1b\[<(\d+);(\d+);(\d+)([Mm])/g;
 // eslint-disable-next-line no-control-regex
 const FOCUS = /\x1b\[([IO])/g;
 // The answer to the kitty keyboard query: CSI ? flags u.
 // eslint-disable-next-line no-control-regex
 const KITTY_REPLY = /\x1b\[\?\d*u/g;
-// The start of a report cut off at the end of a chunk; a lone Escape is a key and is never held.
+// The start of a report cut off at the end of a chunk. A lone Escape at the end is held too, for at most
+// PARTIAL_MS: it may be the first byte of a mouse report whose rest is in the next chunk, and passed on
+// as a key it would stop the reply. An Escape pressed alone goes on after that short wait.
 // eslint-disable-next-line no-control-regex
-const PARTIAL = /\x1b\[(?:<[\d;]*|\?\d*)?$/;
+const PARTIAL = /\x1b(?:\[(?:<[\d;]*|\?\d*)?)?$/;
 const PARTIAL_MS = 50;
-const WHEEL_UP = 64;
-const WHEEL_DOWN = 65;
-const MODIFIERS = 4 | 8 | 16;
+const WHEEL = 64;
+const MOTION = 32;
+const LEFT = 0;
 
-// Stands between the terminal and Ink: takes the mouse wheel, focus reports and the kitty keyboard
+// A left-button press, a drag with it held, or its release, at a 0-based column and row of the window.
+export type MouseEvent = { kind: 'press' | 'drag' | 'release'; col: number; row: number };
+
+// Stands between the terminal and Ink: takes mouse reports, focus reports and the kitty keyboard
 // answer out of the input, so they never reach Ink as keys, and passes everything else through unchanged.
 export class TerminalInput extends EventEmitter {
   readonly isTTY = true;
@@ -44,7 +49,10 @@ export class TerminalInput extends EventEmitter {
   private inkRaw = false;
   private kittyWaiter: (() => void) | undefined;
 
-  constructor(private readonly real: NodeJS.ReadStream) {
+  constructor(
+    private readonly real: NodeJS.ReadStream,
+    private readonly write: (text: string) => void = writeNow,
+  ) {
     super();
     real.on('data', this.receive);
   }
@@ -68,10 +76,17 @@ export class TerminalInput extends EventEmitter {
       this.kittyWaiter?.();
       return '';
     });
-    text = text.replace(MOUSE, (_, button: string) => {
-      const b = Number(button) & ~MODIFIERS;
-      if (b === WHEEL_UP) this.emit('wheel', -1);
-      else if (b === WHEEL_DOWN) this.emit('wheel', 1);
+    text = text.replace(MOUSE, (_, button: string, x: string, y: string, final: string) => {
+      const b = Number(button);
+      // The low two bits name the button, the next three the modifier keys, then motion and wheel.
+      if (b & WHEEL) {
+        if ((b & 3) === 0) this.emit('wheel', -1);
+        else if ((b & 3) === 1) this.emit('wheel', 1);
+        return '';
+      }
+      if ((b & 3) !== LEFT) return '';
+      const kind = final === 'm' ? 'release' : b & MOTION ? 'drag' : 'press';
+      this.emit('mouse', { kind, col: Number(x) - 1, row: Number(y) - 1 } satisfies MouseEvent);
       return '';
     });
     text = text.replace(FOCUS, (_, state: string) => {
@@ -102,7 +117,7 @@ export class TerminalInput extends EventEmitter {
   }
 
   // Whether the terminal speaks the kitty keyboard protocol: it answers the query, or says nothing in time.
-  kittyKeyboard(timeoutMs = 200, write: (text: string) => void = writeNow): Promise<boolean> {
+  kittyKeyboard(timeoutMs = 200, write: (text: string) => void = this.write): Promise<boolean> {
     return new Promise((resolve) => {
       const timer = setTimeout(() => {
         this.kittyWaiter = undefined;
@@ -119,7 +134,13 @@ export class TerminalInput extends EventEmitter {
 
   // A bell, and a desktop notification where the terminal shows OSC 9 (iTerm2, WezTerm, Ghostty); others ignore it.
   notify(message: string) {
-    writeNow(`\x07\x1b]9;${message.replace(/[\x00-\x1f\x7f]/g, ' ')}\x07`);
+    this.write(`\x07\x1b]9;${message.replace(/[\x00-\x1f\x7f]/g, ' ')}\x07`);
+  }
+
+  // The terminal's own clipboard (OSC 52), which reaches the Mac's even over SSH, in iTerm2, Ghostty,
+  // WezTerm, kitty and VS Code; terminals without it ignore the sequence.
+  copy(text: string) {
+    this.write(`\x1b]52;c;${Buffer.from(text, 'utf8').toString('base64')}\x07`);
   }
 
   read = () => {

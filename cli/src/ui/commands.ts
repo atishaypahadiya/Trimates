@@ -17,6 +17,7 @@ export const SHORTCUTS: [string, string][] = [
   ['esc', 'stop what is running'],
   ['ctrl+c', 'clear the input; twice to exit'],
   ['pgup pgdn', 'scroll the conversation (or the mouse wheel)'],
+  ['drag', 'select and copy; double-click a word, triple-click a line'],
   ['ctrl+o', 'open or close the latest result'],
 ];
 
