@@ -155,8 +155,9 @@ exports[`every component > A failed action at 120 columns 1`] = `
 exports[`every component > A message queued while a reply runs at 60 columns 1`] = `
 "  16 of 28 · A message queued while a reply runs
 
-  ⠋ Working… (0s · ↓ 1 tokens · writing)
-  > and check the signup page too  · queued
+  > and check the signup page too
+    └ Queued · ctrl+x ctrl+s to send now
+  ⠋ Working… (0s · ↓ 1 token · writing)
 
   ─────────────────────────────────────────────────────────
   >
@@ -167,8 +168,9 @@ exports[`every component > A message queued while a reply runs at 60 columns 1`]
 exports[`every component > A message queued while a reply runs at 80 columns 1`] = `
 "  16 of 28 · A message queued while a reply runs
 
-  ⠋ Working… (0s · ↓ 1 tokens · writing)
-  > and check the signup page too  · queued
+  > and check the signup page too
+    └ Queued · ctrl+x ctrl+s to send now
+  ⠋ Working… (0s · ↓ 1 token · writing)
 
   ─────────────────────────────────────────────────────────────────────────────
   >
@@ -179,8 +181,9 @@ exports[`every component > A message queued while a reply runs at 80 columns 1`]
 exports[`every component > A message queued while a reply runs at 120 columns 1`] = `
 "  16 of 28 · A message queued while a reply runs
 
-  ⠋ Working… (0s · ↓ 1 tokens · writing)
-  > and check the signup page too  · queued
+  > and check the signup page too
+    └ Queued · ctrl+x ctrl+s to send now
+  ⠋ Working… (0s · ↓ 1 token · writing)
 
   ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
   >

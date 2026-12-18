@@ -9,6 +9,7 @@ const live = (extra: Partial<Live> = {}): Live => ({ text: '', thinking: '', sta
 
 describe('the working line', () => {
   it('counts tokens in thousands past a thousand', () => {
+    expect(formatTokens(1)).toBe('1 token');
     expect(formatTokens(3)).toBe('3 tokens');
     expect(formatTokens(999)).toBe('999 tokens');
     expect(formatTokens(1000)).toBe('1k tokens');

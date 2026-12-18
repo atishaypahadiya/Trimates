@@ -32,7 +32,7 @@ export const collapsible = (e: Entry) =>
 
 // 950 tokens, 6.2k tokens, 48k tokens.
 export function formatTokens(n: number): string {
-  return n < 1000 ? `${n} tokens` : `${(n / 1000).toFixed(n < 10_000 ? 1 : 0).replace(/\.0$/, '')}k tokens`;
+  return n < 1000 ? `${n} token${n === 1 ? '' : 's'}` : `${(n / 1000).toFixed(n < 10_000 ? 1 : 0).replace(/\.0$/, '')}k tokens`;
 }
 
 export function duration(ms: number): string {

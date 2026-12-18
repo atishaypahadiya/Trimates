@@ -1,5 +1,6 @@
 import { Box, Text, useInput, useWindowSize } from 'ink';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
+import stringWidth from 'string-width';
 import type { Job } from '../agent/background.js';
 import type { Brain } from '../brain/brain.js';
 import { modelName } from '../local/detect.js';
@@ -20,6 +21,39 @@ export function contextWarning(context: { used: number; window: number } | undef
   const pct = Math.min(100, Math.round((context.used / context.window) * 100));
   if (pct < 75) return undefined;
   return { text: `${pct}% ctx`, color: pct >= 90 ? ERROR : AMBER };
+}
+
+const QUEUE_BAND = '#2E2E2E';
+const QUEUE_LINES = 3;
+// ctrl+x then ctrl+s, the second within this long of the first.
+export const CHORD_MS = 1500;
+
+// Messages waiting for the reply to end, on a band so they read as not sent yet; a long one shows its start.
+function Queue({ queued }: { queued: string[] }) {
+  const width = contentWidth(useWindowSize().columns);
+  const band = (text: string, key: string, dim = false) => {
+    const fits = printable(text);
+    return (
+      <Text key={key} backgroundColor={QUEUE_BAND} dimColor={dim} wrap="truncate-end">
+        {fits + ' '.repeat(Math.max(0, width - stringWidth(fits)))}
+      </Text>
+    );
+  };
+  return (
+    <>
+      {queued.flatMap((text, i) => {
+        const lines = text.split('\n');
+        const shown = lines.length > QUEUE_LINES ? lines.slice(0, QUEUE_LINES) : lines;
+        return [
+          ...shown.map((line, j) => band(`${j ? '  ' : '> '}${line}`, `${i}.${j}`)),
+          ...(shown.length < lines.length ? [band(`  ... +${lines.length - shown.length} lines`, `${i}.more`, true)] : []),
+        ];
+      })}
+      <Text dimColor wrap="truncate-end">
+        {queued.length === 1 ? '  └ Queued · ctrl+x ctrl+s to send now' : `  └ ${queued.length} queued · ctrl+x ctrl+s to send next`}
+      </Text>
+    </>
+  );
 }
 
 function Hint({ brain, served, notice, context }: { brain: Brain; served?: Served; notice?: string; context?: { used: number; window: number } }) {
@@ -65,6 +99,10 @@ type ChatInputProps = {
   onSubmit: (text: string) => void;
   onCommand: (name: string, arg: string) => boolean;
   onStop: () => void;
+  // ctrl+x ctrl+s: the oldest queued message, now.
+  onSendNow?: () => void;
+  // ↑ in an empty box: the newest queued message, taken off the queue to edit.
+  onPullQueued?: () => string | undefined;
   mentions?: { index: MentionIndex; cwd: string; home: string };
 };
 
@@ -75,26 +113,32 @@ export function phaseOf(live: Live): string | undefined {
   return live.last === 'text' ? 'writing' : live.last;
 }
 
-export function ChatInput({ brain, live, served, queued, runs = [], jobs, busy, tip, history, commands, load, notice, context, onSubmit, onCommand, onStop, mentions }: ChatInputProps) {
+export function ChatInput({ brain, live, served, queued, runs = [], jobs, busy, tip, history, commands, load, notice, context, onSubmit, onCommand, onStop, onSendNow, onPullQueued, mentions }: ChatInputProps) {
   const running = live !== undefined || runs.length > 0 || busy !== undefined;
   const [focus, setFocus] = useState<'input' | 'runs' | 'jobs'>('input');
   const jobList = jobs?.list ?? [];
   const where = focus === 'runs' && !runs.length ? 'input' : focus === 'jobs' && !jobList.length ? 'input' : focus;
+  const chord = useRef(0);
   useInput(
     (input, key) => {
+      if (key.ctrl && input === 'x') {
+        chord.current = Date.now();
+        return;
+      }
+      if (key.ctrl && input === 's' && Date.now() - chord.current <= CHORD_MS) {
+        chord.current = 0;
+        return onSendNow?.();
+      }
+      chord.current = 0;
       if (key.ctrl && input === 'b' && jobList.length) return setFocus(where === 'jobs' ? 'input' : 'jobs');
       if (key.escape && running && where === 'input') onStop();
     },
   );
   return (
     <>
+      {queued.length > 0 && <Queue queued={queued} />}
       {live && <Status verb="Working" since={live.startedAt} tokens={live.tokens} effort={brain.effort} {...(phaseOf(live) ? { phase: phaseOf(live)! } : {})} {...(tip ? { tip } : {})} />}
       {!live && busy && <Status verb={busy.verb} since={busy.since} />}
-      {queued.map((text, i) => (
-        <Text key={i} dimColor wrap="truncate-end">
-          {`> ${printable(text.split('\n')[0]!)}  · queued`}
-        </Text>
-      ))}
       {(live || queued.length > 0) && <Text> </Text>}
       <PromptBox
         active={where === 'input'}
@@ -105,6 +149,7 @@ export function ChatInput({ brain, live, served, queued, runs = [], jobs, busy, 
         onSubmit={onSubmit}
         onCommand={onCommand}
         {...(mentions ? { mentions } : {})}
+        {...(onPullQueued && queued.length ? { onUpOut: onPullQueued } : {})}
         {...(runs.length || jobList.length ? { onDownOut: () => setFocus(runs.length ? 'runs' : 'jobs') } : {})}
         below={
           <>

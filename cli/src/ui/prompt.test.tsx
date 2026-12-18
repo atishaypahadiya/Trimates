@@ -309,29 +309,104 @@ describe('pasting', () => {
 });
 
 describe('typing while a reply runs', () => {
-  it('queues the message, shows it dim as queued, and sends it when the reply is done', async () => {
+  const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+  it('queues the message above the working line, and sends it when the reply is done', async () => {
     const c = chat({ delayMs: 60, replies: [['one ', 'two ', 'three'], ['next']] });
     await tick();
     await c.type('first\r');
     await c.type('second\r');
-    await expect.poll(() => c.r.lastFrame()).toMatch(/^ {2}> second {2}· queued$/m);
+    await expect.poll(() => c.r.lastFrame()).toMatch(/^ {2}> second *\n {4}└ Queued · ctrl\+x ctrl\+s to send now\n {2}⠋ Working/m);
     expect(c.sent()).toEqual(['first']);
-    await new Promise((resolve) => setTimeout(resolve, 400));
-    expect(c.sent()).toEqual(['first', 'second']);
-    expect(c.r.lastFrame()).not.toContain('queued');
+    await expect.poll(() => c.sent()).toEqual(['first', 'second']);
+    expect(c.r.lastFrame()).not.toContain('Queued');
   });
 
-  it('on Esc, stops the reply, asks what to do instead and gives the queued message back to edit', async () => {
-    const c = chat({ delayMs: 60, replies: [['one ', 'two ', 'three']] });
+  it('sends several in the order they came, and says how many wait', async () => {
+    const c = chat({ delayMs: 60, replies: [['one ', 'two ', 'three'], ['a'], ['b']] });
     await tick();
     await c.type('first\r');
     await c.type('second\r');
-    await new Promise((resolve) => setTimeout(resolve, 80));
+    await c.type('third\r');
+    await expect.poll(() => c.r.lastFrame()).toContain('└ 2 queued · ctrl+x ctrl+s to send next');
+    await expect.poll(() => c.sent(), { timeout: 3000 }).toEqual(['first', 'second', 'third']);
+  });
+
+  it('shows the first three lines of a long message and how many more', async () => {
+    const c = chat({ delayMs: 200, replies: [['one ', 'two']] });
+    await tick();
+    await c.type('first\r');
+    await c.type('\x1b[200~l1\nl2\nl3\nl4\nl5\x1b[201~\r');
+    await expect.poll(() => c.r.lastFrame()).toMatch(/^ {2}> l1 *\n {4}l2 *\n {4}l3 *\n {4}\.\.\. \+2 lines *\n {4}└ Queued/m);
+  });
+
+  it('on Esc, stops the reply and keeps the queue, which waits until something is sent', async () => {
+    const c = chat({ delayMs: 60, replies: [['one ', 'two ', 'three'], ['later']] });
+    await tick();
+    await c.type('first\r');
+    await c.type('second\r');
+    await wait(80);
     await c.type(ESC);
     // Ink waits a moment after a lone Escape, in case more of a key sequence follows.
-    await new Promise((resolve) => setTimeout(resolve, 150));
-    expect(c.frame().transcript.at(-1)).toBe('  Interrupted · what should Trimates do instead?');
-    expect(c.frame().box[1]).toMatch(/^ {2}> second *$/);
+    await expect.poll(() => c.frame().transcript).toContain('  Interrupted · what should Trimates do instead?');
+    await wait(300);
     expect(c.sent()).toEqual(['first']);
+    expect(c.r.lastFrame()).toMatch(/^ {2}> second *\n {4}└ Queued/m);
+    expect(c.frame().box[1]).toMatch(/^ {2}> *$/);
+    await c.type('\x18');
+    await c.type('\x13');
+    await expect.poll(() => c.sent()).toEqual(['first', 'second']);
+  });
+
+  it('↑ in an empty box takes the newest queued message back to edit, then history once the queue is empty', async () => {
+    const c = chat({ delayMs: 80, replies: [['one ', 'two ', 'three ', 'four'], ['done']] });
+    await tick();
+    await c.type('first\r');
+    await c.type('second\r');
+    await c.type('third\r');
+    await expect.poll(() => c.r.lastFrame()).toContain('2 queued');
+    await c.type(UP);
+    expect(c.frame().box[1]).toMatch(/^ {2}> third *$/);
+    expect(c.r.lastFrame()).toContain('└ Queued');
+    await c.type(' edited\r');
+    await expect.poll(() => c.r.lastFrame()).toContain('2 queued');
+    await c.type(UP);
+    await c.type('\x15');
+    await c.type(UP);
+    expect(c.frame().box[1]).toMatch(/^ {2}> second *$/);
+    await c.type('\x15');
+    expect(c.r.lastFrame()).not.toContain('Queued');
+    await c.type(UP);
+    expect(c.frame().box[1]).toMatch(/^ {2}> first *$/);
+  });
+
+  it('ctrl+x ctrl+s stops the reply and sends the oldest queued message now', async () => {
+    const c = chat({ delayMs: 80, replies: [['one ', 'two ', 'three ', 'four ', 'five'], ['now'], ['after']] });
+    await tick();
+    await c.type('first\r');
+    await c.type('second\r');
+    await c.type('third\r');
+    await wait(100);
+    await c.type('\x18');
+    await c.type('\x13');
+    await expect.poll(() => c.sent()).toEqual(['first', 'second']);
+    expect(c.r.lastFrame()).toContain('Interrupted');
+    expect(c.r.lastFrame()).not.toContain('five');
+    // What was left in the queue goes after, as it would have.
+    await expect.poll(() => c.sent(), { timeout: 3000 }).toEqual(['first', 'second', 'third']);
+  });
+
+  it('ctrl+s alone, or long after ctrl+x, does nothing', async () => {
+    const c = chat({ delayMs: 100, replies: [['one ', 'two ', 'three ', 'four'], ['now']] });
+    await tick();
+    await c.type('first\r');
+    await c.type('second\r');
+    await c.type('\x13');
+    await c.type('\x18');
+    await c.type('x');
+    await c.type('\x13');
+    await wait(60);
+    expect(c.sent()).toEqual(['first']);
+    expect(c.r.lastFrame()).not.toContain('Interrupted');
   });
 });

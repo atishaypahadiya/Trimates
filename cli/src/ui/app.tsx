@@ -178,6 +178,13 @@ function Shell({ version, folder, services, resume = false, dev = false, onRepor
   const [lastCtrlC, setLastCtrlC] = useState(0);
   const [load, setLoad] = useState<Draft | undefined>(undefined);
   const [queued, setQueued] = useState<string[]>([]);
+  // The queue as of the last render, for a key that takes from it before the next.
+  const queuedNow = useRef<string[]>([]);
+  queuedNow.current = queued;
+  // After Esc the queue waits for the person rather than going on; sending anything lets it go on again.
+  const [held, setHeld] = useState(false);
+  // Taken from the queue by ctrl+x ctrl+s, to send once the reply it stopped has ended.
+  const sendNext = useRef<string | undefined>(undefined);
   const [expanded, setExpanded] = useState<ReadonlySet<number>>(new Set());
   const terminal = useContext(TerminalContext);
   const [toast, setToast] = useState<string | undefined>(undefined);
@@ -268,6 +275,8 @@ function Shell({ version, folder, services, resume = false, dev = false, onRepor
     setLastCtrlC(Date.now());
     fill('');
     setQueued([]);
+    setHeld(false);
+    sendNext.current = undefined;
     convo.stop();
     bangStop.current?.();
   });
@@ -475,25 +484,51 @@ function Shell({ version, folder, services, resume = false, dev = false, onRepor
 
   const send = (brain: Brain, text: string) => {
     if (convo.live || bang) return setQueued((q) => [...q, text]);
+    setHeld(false);
     run(brain, text);
   };
 
-  // A queued message goes when the reply before it is done; an interrupt hands the queue back to the input instead.
+  // Queued messages go in the order they came, each when the reply before it is done, unless Esc holds them.
   const brainNow = stage.name === 'chat' ? stage.brain : undefined;
   useEffect(() => {
-    if (convo.live || bang || !queued.length || !brainNow) return;
+    if (convo.live || bang || !brainNow) return;
+    if (sendNext.current !== undefined) {
+      const text = sendNext.current;
+      sendNext.current = undefined;
+      return run(brainNow, text);
+    }
+    if (held || !queued.length) return;
     const [next, ...rest] = queued;
     setQueued(rest);
     run(brainNow, next!);
-  }, [convo.live, bang, queued, brainNow]);
+  }, [convo.live, bang, queued, brainNow, held]);
 
+  // Esc stops what is running and keeps the queue, to edit with ↑ or send with ctrl+x ctrl+s.
   const stop = () => {
     convo.stop();
     bangStop.current?.();
-    if (queued.length) {
-      fill(queued.join('\n'));
-      setQueued([]);
-    }
+    if (queuedNow.current.length) setHeld(true);
+  };
+
+  // ctrl+x ctrl+s: the oldest queued message goes now, stopping the reply in its way the way Esc does.
+  const sendNow = () => {
+    const [first, ...rest] = queuedNow.current;
+    if (first === undefined || !brainNow) return;
+    setQueued(rest);
+    setHeld(false);
+    if (!convo.live && !bang) return run(brainNow, first);
+    sendNext.current = first;
+    convo.stop();
+    bangStop.current?.();
+  };
+
+  // ↑ in an empty box takes back the newest queued message to edit; Enter queues it again.
+  const pullQueued = (): string | undefined => {
+    const last = queuedNow.current.at(-1);
+    if (last === undefined) return undefined;
+    queuedNow.current = queuedNow.current.slice(0, -1);
+    setQueued(queuedNow.current);
+    return last;
   };
 
   const history = useMemo(() => convo.entries.flatMap((e) => (e.kind === 'user' ? [e.text] : e.kind === 'shell' ? [`!${e.command}`] : [])), [convo.entries]);
@@ -596,6 +631,8 @@ function Shell({ version, folder, services, resume = false, dev = false, onRepor
             {...(notice ? { notice } : {})}
             {...(fullness ? { context: fullness } : {})}
             onStop={stop}
+            onSendNow={sendNow}
+            onPullQueued={pullQueued}
             onSubmit={(text) => send(stage.brain, text)}
             mentions={{ index: mentionIndex, cwd, home: services.home }}
             onCommand={(name, arg) => command(stage.brain, name, arg)}

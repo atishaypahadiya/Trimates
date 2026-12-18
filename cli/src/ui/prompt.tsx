@@ -34,11 +34,13 @@ type Props = {
   onCommand: (name: string, arg: string) => boolean;
   // Down past the newest message: the rows under the box take the keys if there are any.
   onDownOut?: () => void;
+  // ↑ in an empty box, before history: text to edit, or nothing to go on to history.
+  onUpOut?: () => string | undefined;
   // Where @ finds files and folders: the working directory, and the home folder for ~.
   mentions?: { index: MentionIndex; cwd: string; home: string };
 };
 
-export function PromptBox({ active, history, commands, load, hint, below, onSubmit, onCommand, onDownOut, mentions }: Props) {
+export function PromptBox({ active, history, commands, load, hint, below, onSubmit, onCommand, onDownOut, onUpOut, mentions }: Props) {
   const width = contentWidth(useWindowSize().columns);
   const [line, setLine] = useState<edit.Line>(() => edit.lineOf(''));
   const [selected, setSelected] = useState(0);
@@ -139,6 +141,10 @@ export function PromptBox({ active, history, commands, load, hint, below, onSubm
       if (key.upArrow || key.downArrow) {
         if (menu) return setSelected((s) => (s + (key.upArrow ? -1 : 1) + matches.length) % matches.length);
         if (key.downArrow && !walk.current && onDownOut) return onDownOut();
+        if (key.upArrow && !walk.current && !latest.current.value && onUpOut) {
+          const taken = onUpOut();
+          if (taken !== undefined) return set(taken);
+        }
         return recall(key.upArrow ? -1 : 1);
       }
       if (key.backspace || key.delete) return change(edit.backspace(latest.current));
