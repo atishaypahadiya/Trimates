@@ -14,6 +14,7 @@ export function Select<T>({
   limit,
   numbers = true,
   hint,
+  active = true,
 }: {
   options: Option<T>[];
   onSelect: (value: T) => void;
@@ -21,6 +22,7 @@ export function Select<T>({
   limit?: number;
   numbers?: boolean;
   hint?: string;
+  active?: boolean;
 }) {
   const first = () => Math.max(0, options.findIndex((o) => !o.disabled));
   const [index, setIndex] = useState(first);
@@ -49,7 +51,7 @@ export function Select<T>({
       const option = options[Number(input) - 1];
       if (option && !option.disabled) onSelect(option.value);
     }
-  });
+  }, { isActive: active });
 
   const size = limit && options.length > limit ? limit : options.length;
   const start = Math.min(Math.max(0, index - Math.floor(size / 2)), options.length - size);

@@ -7,6 +7,7 @@ import type { FakeBrainScript } from '../test/fake-brain.js';
 import { body, renderAt, screen, tick, unmountAll, until } from '../test/render.js';
 import { services } from '../test/services.js';
 import { App, type ExitReport } from './app.js';
+import { ANSWER_GUARD_MS } from './permission.js';
 
 let home: string;
 let folder: string;
@@ -36,6 +37,12 @@ async function say(r: ReturnType<typeof renderAt>, text: string) {
   await tick();
   r.stdin.write('\r');
 }
+// The box takes answers only once the keys have been quiet for a moment.
+async function answer(r: ReturnType<typeof renderAt>, key: string) {
+  await until(r, (f) => f.includes('Run this command?'));
+  await new Promise((resolve) => setTimeout(resolve, ANSWER_GUARD_MS + 50));
+  r.stdin.write(key);
+}
 const touch = (name: string, reason = 'To make the file.'): FakeBrainScript => ({
   replies: [[{ tool: 'run_shell', input: { command: `touch ${name}`, reason } }], ['Done.']],
 });
@@ -52,8 +59,7 @@ describe('the permission box', () => {
   it('runs the command on Yes, and the reply goes on', async () => {
     const { r } = app(touch('yes.txt'));
     await say(r, 'make it');
-    await until(r, (f) => f.includes('Run this command?'));
-    r.stdin.write('\r');
+    await answer(r, '\r');
     await until(r, (f) => f.includes('Done.'));
     expect(existsSync(join(folder, 'yes.txt'))).toBe(true);
     expect(body(r.lastFrame())).toContain('● Ran touch yes.txt');
@@ -63,7 +69,7 @@ describe('the permission box', () => {
     const { r } = app({ replies: [[{ tool: 'run_shell', input: { command: 'touch one.txt' } }], ['One.'], [{ tool: 'run_shell', input: { command: 'touch two.txt' } }], ['Two.']] });
     await say(r, 'one');
     await until(r, (f) => f.includes('don\'t ask again for "touch"'));
-    r.stdin.write('2');
+    await answer(r, '2');
     await until(r, (f) => f.includes('One.'));
     await say(r, 'two');
     await until(r, (f) => f.includes('Two.'));
@@ -85,6 +91,21 @@ describe('the permission box', () => {
     await say(r, 'call it yes.txt instead');
     await until(r, (f) => f.includes('Then I will not.'));
     expect(lastSent()).toBe('call it yes.txt instead');
+  });
+
+  it('takes no answer from keys typed as it appears, only once they have been quiet', async () => {
+    const { r } = app(touch('race.txt'));
+    await say(r, 'make race.txt');
+    await until(r, (f) => f.includes('Run this command?'));
+    for (const key of ['2', 'a', '\r', '1', '\r']) {
+      r.stdin.write(key);
+      await new Promise((resolve) => setTimeout(resolve, ANSWER_GUARD_MS / 3));
+    }
+    expect(r.lastFrame()).toContain('Run this command?');
+    expect(existsSync(join(folder, 'race.txt'))).toBe(false);
+    await answer(r, '\r');
+    await until(r, (f) => f.includes('Done.'));
+    expect(existsSync(join(folder, 'race.txt'))).toBe(true);
   });
 
   it('warns in red about a dangerous command and offers only to run it once', async () => {
@@ -124,8 +145,7 @@ describe('background shells under the input', () => {
   it('tell the model how a job ended with the next message', async () => {
     const { r, lastSent } = app({ replies: [[{ tool: 'start_background_shell', input: { command: 'sleep 1.5; echo built; exit 2', label: 'build' } }], ['Started.'], ['I see it failed.']] });
     await say(r, 'build it');
-    await until(r, (f) => f.includes('Run this command?'));
-    r.stdin.write('\r');
+    await answer(r, '\r');
     await until(r, (f) => f.includes('Started.'));
     await until(r, (f) => /✗ Shell · build · exit 2/.test(f), 5000);
     await say(r, 'how did it go?');

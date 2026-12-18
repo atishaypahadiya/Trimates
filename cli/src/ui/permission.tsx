@@ -1,4 +1,5 @@
-import { Box, Text, useWindowSize } from 'ink';
+import { Box, Text, useInput, useWindowSize } from 'ink';
+import { useEffect, useRef, useState } from 'react';
 import type { Decision, PermissionRequest } from '../tools/permissions.js';
 import { printable } from './printable.js';
 import { type Option, Select } from './select.js';
@@ -30,9 +31,29 @@ export function Permission({ question, detail, onAnswer }: { question: string; d
 // Asked before Trimates runs a command that can change something. A dangerous one says why in red and
 // cannot become a rule; Esc is No.
 const HINT = '↑↓ or a number to choose · enter to confirm · esc for No';
+// The box takes no answer until the keys have been quiet this long, so what was being typed when it
+// appeared cannot answer it. Esc, which can only say No, works at once.
+export const ANSWER_GUARD_MS = 500;
 
 export function CommandPermission({ request, onAnswer }: { request: PermissionRequest; onAnswer: (decision: Decision) => void }) {
   const columns = contentWidth(useWindowSize().columns);
+  const [ready, setReady] = useState(false);
+  const timer = useRef<NodeJS.Timeout | undefined>(undefined);
+  const arm = () => {
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => setReady(true), ANSWER_GUARD_MS);
+  };
+  useEffect(() => {
+    arm();
+    return () => clearTimeout(timer.current);
+  }, []);
+  useInput(
+    (_input, key) => {
+      if (key.escape) return onAnswer('no');
+      arm();
+    },
+    { isActive: !ready },
+  );
   const options: Option<Decision>[] =
     request.tier === 3
       ? [
@@ -59,7 +80,7 @@ export function CommandPermission({ request, onAnswer }: { request: PermissionRe
       <Text dimColor>{`  in ${printable(request.cwd)}`}</Text>
       {request.reason && <Text dimColor>{`  ${printable(request.reason)}`}</Text>}
       <Text> </Text>
-      <Select options={options} onSelect={onAnswer} onCancel={() => onAnswer('no')} hint={HINT} />
+      <Select options={options} onSelect={onAnswer} onCancel={() => onAnswer('no')} hint={HINT} active={ready} />
     </Box>
   );
 }
