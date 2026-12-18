@@ -339,7 +339,10 @@ function gitDeepRefusal(args: string[], cwd: string, home: string): Refusal | un
         return { kind: 'write', message: `${part} names a file's contents by id, which Trimates cannot check for credentials` };
     }
   // Filters run on git status and diff; the empty-tree attributes stop .gitattributes, not .git/info/attributes.
-  if (git(['config', '--get-regexp', '^filter\\.'], cwd)) return { kind: 'write', message: 'this repository sets up filter programs for git to run' };
+  // Only the repository's own config counts: one the person installed, such as git-lfs in the global or
+  // system config, is theirs.
+  const filters = git(['config', '--show-scope', '--includes', '--get-regexp', '^filter\\.'], cwd);
+  if (filters.split('\n').some((l) => /^(local|worktree)\t/.test(l))) return { kind: 'write', message: 'this repository sets up filter programs for git to run' };
   const gitDir = git(['rev-parse', '--absolute-git-dir'], cwd);
   if (gitDir && existsSync(`${gitDir}/info/attributes`)) return { kind: 'write', message: 'this repository has its own attributes, which can run programs' };
   return undefined;
