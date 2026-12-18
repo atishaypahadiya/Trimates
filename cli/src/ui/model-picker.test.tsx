@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { BrainError } from '../brain/brain.js';
 import type { FakeBrainScript } from '../test/fake-brain.js';
-import { panel, renderAt, tick, unmountAll } from '../test/render.js';
+import { panel, renderAt, tick, unmountAll, until } from '../test/render.js';
 import { CONNECTED, FOLDER, services } from '../test/services.js';
 import { App } from './app.js';
 
@@ -44,13 +44,17 @@ describe('/model', () => {
   });
 
   it('narrows the list as the user types, digits included', async () => {
-    const { r } = chat();
-    await type(r, '/model', '\r', '5-5');
-    expect(r.lastFrame()).toContain('claude-sonnet-5-5');
-    expect(r.lastFrame()).not.toContain('claude-fable-5-2');
-    expect(r.lastFrame()).not.toContain('claude-opus-5 ');
+    // The list comes late, as from a provider on a slow day: the filter takes keys only once it shows.
+    const { r } = chat({ models: ANTHROPIC_MODELS, modelsDelayMs: 100 });
+    await type(r, '/model', '\r');
+    await until(r, (frame) => frame.includes('Which model?'));
+    await type(r, '5-5');
+    const frame = await until(r, (f) => !f.includes('claude-fable-5-2'));
+    expect(frame).toContain('claude-sonnet-5-5');
+    expect(frame).not.toContain('claude-fable-5-2');
+    expect(frame).not.toContain('claude-opus-5 ');
     await type(r, 'zzz');
-    expect(r.lastFrame()).toContain('No model matches.');
+    expect(await until(r, (f) => f.includes('No model matches.'))).toContain('No model matches.');
   });
 
   it('leaves out models that cannot chat, and scrolls a long list', async () => {

@@ -1,9 +1,9 @@
 import { type Brain, BrainError, type ChatMessage, type StreamPart } from '../brain/brain.js';
 
-// delayMs spaces the parts of a reply out, so a test can stop one partway.
+// delayMs spaces the parts of a reply out, so a test can stop one partway; modelsDelayMs holds back the model list.
 // failTimes: how many calls fail with failWith before the rest succeed; every call fails without it.
 // A reply part is its text, or { thinking } for reasoning.
-export type FakeBrainScript = { models?: string[]; failWith?: BrainError; failTimes?: number; replies?: (string | { thinking: string })[][]; delayMs?: number };
+export type FakeBrainScript = { models?: string[]; failWith?: BrainError; failTimes?: number; replies?: (string | { thinking: string })[][]; delayMs?: number; modelsDelayMs?: number };
 
 export class FakeBrain implements Brain {
   // Shared with the brains withModel makes, so a test sees every call in order.
@@ -17,6 +17,7 @@ export class FakeBrain implements Brain {
     return new FakeBrain(this.provider, model, this.script, this.sent);
   }
   async listModels(): Promise<string[]> {
+    if (this.script.modelsDelayMs) await new Promise((resolve) => setTimeout(resolve, this.script.modelsDelayMs));
     if (this.script.failWith) throw this.script.failWith;
     return this.script.models ?? [this.model];
   }

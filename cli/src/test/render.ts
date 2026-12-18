@@ -74,6 +74,12 @@ export function unmountAll() {
 
 export const tick = () => new Promise((resolve) => setTimeout(resolve, 20));
 
+// For what waits on something outside the frame, such as a provider's answer: a fixed tick is too short on a slow machine.
+export async function until(r: { lastFrame: () => string }, shown: (frame: string) => boolean, ms = 2000) {
+  for (const start = Date.now(); !shown(r.lastFrame()) && Date.now() - start < ms; ) await tick();
+  return r.lastFrame();
+}
+
 // The full-screen layout: the conversation from the top, then the input between its two rules, then
 // what is under it. box holds the top rule, the input lines and the bottom rule.
 export function screen(frame: string) {
