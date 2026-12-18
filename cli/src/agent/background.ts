@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import { scrub } from '../term/errors.js';
-import { KILL_GRACE_MS } from '../tools/shell.js';
+import { commandEnv, KILL_GRACE_MS, maskEnv } from '../tools/shell.js';
 
 export type JobStatus = 'running' | 'done' | 'failed' | 'stopped';
 
@@ -49,7 +49,7 @@ class Output {
     this.partial = '';
   }
   private push(raw: string) {
-    const line = scrub(raw.replace(ANSI, '').split('\r').filter(Boolean).at(-1) ?? '', this.env);
+    const line = maskEnv(scrub(raw.replace(ANSI, '').split('\r').filter(Boolean).at(-1) ?? '', this.env));
     this.lines.push(line);
     this.bytes += line.length + 1;
     while (this.lines.length > MAX_LINES || this.bytes > MAX_BYTES) {
@@ -97,7 +97,7 @@ export class BackgroundShells extends EventEmitter<{ change: []; end: [Job] }> {
       cwd: options.cwd,
       detached: true,
       stdio: ['ignore', 'pipe', 'pipe'],
-      env: { ...(options.env ?? this.env), CI: '1', PAGER: 'cat', GIT_PAGER: 'cat', GIT_TERMINAL_PROMPT: '0' },
+      env: commandEnv(options.env ?? this.env),
     });
     const job: Job = {
       id: `bg-${this.next++}`,

@@ -3,7 +3,7 @@ import { scrub } from '../term/errors.js';
 import { blocked, failed } from './fs.js';
 import { resolvePath, tidy } from './paths.js';
 import { assess } from './permissions.js';
-import { DEFAULT_TIMEOUT_MS, lex, maskEnv, MAX_TIMEOUT_MS, NEEDS_WRITE, type Parsed, printsEnvironment, rebuild, runCommand } from './shell.js';
+import { DEFAULT_TIMEOUT_MS, lex, maskEnv, MAX_TIMEOUT_MS, NEEDS_WRITE, type Parsed, rebuild, runCommand } from './shell.js';
 import type { Tool, ToolContext, ToolOutcome } from './types.js';
 
 // A command the person said yes to may build or test for a while; one that only reads should not.
@@ -67,8 +67,8 @@ const runShell: Tool = {
     const [fallback, max] = g.tier === 1 ? [DEFAULT_TIMEOUT_MS, MAX_TIMEOUT_MS] : [APPROVED_TIMEOUT_MS, MAX_APPROVED_TIMEOUT_MS];
     const timeoutMs = typeof input.timeout_ms === 'number' && input.timeout_ms > 0 ? Math.min(max, input.timeout_ms) : fallback;
     const r = await runCommand(g.run, cwd, { signal: ctx.signal, timeoutMs, env: ctx.env });
-    let text = scrub(r.output, ctx.env).replace(/\s+$/, '');
-    if (g.parsed && printsEnvironment(g.parsed)) text = maskEnv(text);
+    // Any command can print an environment, an approved one included; credential-like values never reach the model.
+    const text = maskEnv(scrub(r.output, ctx.env).replace(/\s+$/, ''));
     const rows = text ? text.split('\n') : [];
     const ended = r.aborted ? 'stopped' : r.timedOut ? `stopped after ${Math.round(timeoutMs / 1000)}s` : `exit ${r.code}`;
     const summary = `${ended} · ${rows.length ? `${rows.length} ${rows.length === 1 ? 'line' : 'lines'}` : 'no output'}`;

@@ -286,7 +286,7 @@ describe('Escape', () => {
   it('ends a sleeping command and everything it started, and leaves nothing behind', async () => {
     const abort = new AbortController();
     const marker = `trimates-esc-${process.pid}-${Date.now()}`;
-    const done = runCommand(`sleep 30 & sleep 31; echo ${marker}`, project, { signal: abort.signal, timeoutMs: 60_000, env: process.env });
+    const done = runCommand(`sleep 33 & sleep 34; echo ${marker}`, project, { signal: abort.signal, timeoutMs: 60_000, env: process.env });
     await new Promise((r) => setTimeout(r, 300));
     const started = Date.now();
     abort.abort();
@@ -295,7 +295,7 @@ describe('Escape', () => {
     expect(Date.now() - started).toBeLessThan(2500);
     expect(r.output).not.toContain(marker);
     await new Promise((r) => setTimeout(r, 100));
-    const left = execFileSync('ps', ['-axo', 'command']).toString().split('\n').filter((l) => /^sleep 3[01]$/.test(l.trim()));
+    const left = execFileSync('ps', ['-axo', 'command']).toString().split('\n').filter((l) => /^sleep 3[34]$/.test(l.trim()));
     expect(left).toEqual([]);
   });
 

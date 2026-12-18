@@ -443,6 +443,21 @@ const without = (env: NodeJS.ProcessEnv, name: string) => {
   return rest;
 };
 
+// The environment every command Trimates runs gets, in the foreground or the background: no prompts, no
+// pager, no colour, and git with the repository's own programs turned off.
+export const commandEnv = (env: NodeJS.ProcessEnv): NodeJS.ProcessEnv => ({
+  ...without(env, 'GIT_EXTERNAL_DIFF'),
+  CI: '1',
+  PAGER: 'cat',
+  GIT_PAGER: 'cat',
+  GIT_OPTIONAL_LOCKS: '0',
+  GIT_TERMINAL_PROMPT: '0',
+  NO_COLOR: '1',
+  TERM: 'dumb',
+  GH_PROMPT_DISABLED: '1',
+  ...GIT_SAFETY,
+});
+
 export function killGroup(pid: number, signal: NodeJS.Signals) {
   try {
     process.kill(-pid, signal);
@@ -456,7 +471,7 @@ export function runCommand(command: string, cwd: string, options: { signal: Abor
       cwd,
       detached: true,
       stdio: ['ignore', 'pipe', 'pipe'],
-      env: { ...without(options.env, 'GIT_EXTERNAL_DIFF'), CI: '1', PAGER: 'cat', GIT_PAGER: 'cat', GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0', NO_COLOR: '1', TERM: 'dumb', GH_PROMPT_DISABLED: '1', ...GIT_SAFETY },
+      env: commandEnv(options.env),
     });
     let output = '';
     let truncated = false;

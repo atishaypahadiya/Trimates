@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs';
 import { basename } from 'node:path';
-import { isSecret, resolvePath } from './paths.js';
+import { holdsSecrets, isSecret, resolvePath } from './paths.js';
 import { refusal } from './shell.js';
 
 // Tier 1 runs at once, tier 2 asks, tier 3 asks with a warning and never becomes a rule. denied never runs.
@@ -20,6 +20,8 @@ const SUBCOMMANDS = new Set(['git', 'npm', 'npx', 'pnpm', 'yarn', 'bunx', 'cargo
 // Words that run whatever follows them, so a rule for them would allow anything.
 const WRAPPERS = new Set(['command', 'builtin', 'exec', 'nohup', 'time', 'nice', 'env', 'xargs', 'timeout', 'caffeinate', 'watch']);
 const NEVER_A_RULE = new Set(['sudo', 'su', 'doas', 'eval', 'source', '.', ...WRAPPERS]);
+// sh's own words, which start a block rather than run a command; the command is what follows.
+const RESERVED = new Set(['{', '}', '!', 'if', 'then', 'else', 'elif', 'fi', 'do', 'done', 'while', 'until', 'for', 'in', 'case', 'esac', 'select', 'function', 'coproc', '[[', ']]']);
 
 // The words of every command in a line, read loosely: quotes removed, and every operator, redirection,
 // subshell and substitution taken as the start of another command, so nothing hidden inside one is missed.
@@ -79,7 +81,9 @@ function unwrap(words: string[]): string[] {
   let i = 0;
   while (i < words.length) {
     const w = words[i]!;
-    if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(w)) i++;
+    if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(w) || RESERVED.has(w)) i++;
+    // for x in a b: the loop's words are not a command.
+    else if (i > 0 && RESERVED.has(words[i - 1]!) && (words[i - 1] === 'for' || words[i - 1] === 'select')) i = words.length;
     else if (WRAPPERS.has(basename(w))) {
       i++;
       // Their own flags, and timeout's duration.
@@ -118,16 +122,36 @@ function danger(words: string[], next?: string[]): string | undefined {
     if (INTERPRETERS.has(into) || into === 'sudo') return 'runs a script straight from the internet';
   }
   // A shell given a string runs it: what is in the string counts.
-  if ((SHELLS.has(cmd) && flags.includes('c')) || cmd === 'eval') {
-    for (const inner of args.filter((a) => !a.startsWith('-'))) {
-      const segs = looseSegments(inner, '');
-      for (let i = 0; i < segs.length; i++) {
-        const why = danger(segs[i]!, segs[i + 1]);
-        if (why) return why;
-      }
-    }
+  for (const segs of innerCommands(words, '')) for (let i = 0; i < segs.length; i++) {
+    const why = danger(segs[i]!, segs[i + 1]);
+    if (why) return why;
   }
   return undefined;
+}
+
+// The commands inside a sh -c or eval string.
+function innerCommands(words: string[], home: string): string[][][] {
+  const [first, ...args] = unwrap(words);
+  if (!first) return [];
+  const cmd = basename(first);
+  if (!((SHELLS.has(cmd) && flagsOf(args).includes('c')) || cmd === 'eval')) return [];
+  return args.filter((a) => !a.startsWith('-')).map((inner) => looseSegments(inner, home));
+}
+
+const GLOB = /[*?[]/;
+
+// A word that names files in a way no check can see through: a pattern whose fixed part is a credential
+// folder, the home folder or above it; or a path built from a variable.
+function unchecked(words: string[], cwd: string, home: string): { deny?: string; ask?: string } {
+  for (const w of words) {
+    const v = w.startsWith('-') && w.includes('=') ? w.slice(w.indexOf('=') + 1) : w;
+    if (/\$\{?[A-Za-z_]/.test(v) && v.includes('/')) return { ask: v };
+    if (!GLOB.test(v) || !(v.includes('/') || v.startsWith('~'))) continue;
+    const fixed = v.slice(0, v.search(GLOB));
+    const dir = resolvePath(fixed.slice(0, fixed.lastIndexOf('/') + 1) || '.', { cwd, home });
+    if (isSecret(dir, home) || holdsSecrets(dir, home)) return { deny: v };
+  }
+  return {};
 }
 
 // The words of a command that name files: anything with a slash, starting with a dot, or naming something
@@ -144,7 +168,7 @@ function namedPaths(words: string[], cwd: string, home: string): string[] {
 // What a rule allowing this command would be called, or nothing when no safe one exists.
 export function rulePrefix(words: string[]): string | undefined {
   const [first, ...args] = words;
-  if (!first || NEVER_A_RULE.has(first) || first.includes('*')) return undefined;
+  if (!first || NEVER_A_RULE.has(basename(first)) || RESERVED.has(first) || /[/*?[$]/.test(first)) return undefined;
   if (INTERPRETERS.has(first)) {
     // python3 manage.py, never python3 -c.
     const script = args[0];
@@ -168,15 +192,20 @@ export function assess(command: string, where: { cwd: string; home: string }): A
   if (strict.kind === 'wide') return { tier: 'denied', message: strict.message };
   const segments = looseSegments(command, where.home);
   if (!segments.length) return { tier: 'denied', message: 'the command is empty' };
-  for (const words of segments) {
+  let variable = false;
+  for (const words of [...segments, ...segments.flatMap((s) => innerCommands(s, where.home).flat())]) {
     const secret = namedPaths(words, where.cwd, where.home).find((p) => isSecret(p, where.home));
     if (secret) return { tier: 'denied', message: 'it touches a credential', path: secret };
+    const hidden = unchecked(words, where.cwd, where.home);
+    if (hidden.deny) return { tier: 'denied', message: `the pattern ${hidden.deny} could reach credentials, which Trimates cannot check` };
+    if (hidden.ask) variable = true;
   }
   for (let i = 0; i < segments.length; i++) {
     const why = danger(segments[i]!, segments[i + 1]);
     if (why) return { tier: 3, why };
   }
-  const prefix = rulePrefix(segments[0]!);
+  // A path from a variable is shown and asked about, but never becomes a rule.
+  const prefix = variable ? undefined : rulePrefix(segments[0]!);
   return prefix ? { tier: 2, prefix } : { tier: 2 };
 }
 
@@ -194,7 +223,7 @@ export class SessionRules {
     this.prefixes.clear();
   }
   allows(command: string, where: { cwd: string; home: string }): boolean {
-    if (!this.prefixes.size || /[`<>()]|\$\(/.test(command)) return false;
+    if (!this.prefixes.size || /[`<>()$*?[]/.test(command)) return false;
     const a = assess(command, where);
     if (a.tier !== 2) return a.tier === 1;
     const segments = looseSegments(command, where.home);

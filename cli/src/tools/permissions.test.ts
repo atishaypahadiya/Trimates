@@ -77,6 +77,11 @@ describe('the three tiers', () => {
       'FOO=1 sudo ls',
       'nohup sudo make',
       'npm test && rm -rf dist',
+      'if true; then rm -rf build; fi',
+      '{ rm -rf build; }',
+      '! sudo ls',
+      'for f in a b; do sudo rm $f; done',
+      'while true; do kill -9 1; done',
     ])
       expect(assess(command, where()).tier, command).toBe(3);
   });
@@ -88,6 +93,17 @@ describe('the three tiers', () => {
     }
     expect(assess('rg needle ~', where())).toMatchObject({ tier: 'denied' });
   });
+
+  it('never runs a pattern that could reach credentials, nor a credential inside sh -c or eval', () => {
+    for (const command of ['cat ~/.ss*/config', 'cp ~/* /tmp/backup', 'tar czf x.tgz ~/.a?s', 'sh -c "cat ~/.ssh/id_rsa"', 'bash -c \'cp .env /tmp/x\'', 'eval "cp ~/.aws/credentials x"'])
+      expect(assess(command, where()).tier, command).toBe('denied');
+    expect(assess('rm build/*.log', where())).toEqual({ tier: 2, prefix: 'rm' });
+  });
+
+  it('asks about a path built from a variable, and never makes it a rule', () => {
+    expect(assess('cp $SRC/a.txt b.txt', where())).toEqual({ tier: 2 });
+    expect(assess('/usr/bin/make install', where())).toEqual({ tier: 2 });
+  });
 });
 
 describe('session rules', () => {
@@ -96,7 +112,8 @@ describe('session rules', () => {
     expect(rules.allows('npm test', where())).toBe(false);
     rules.add('npm test');
     for (const c of ['npm test', 'npm test -- --watch=false', 'npm test | tail -5']) expect(rules.allows(c, where()), c).toBe(true);
-    for (const c of ['npm install', 'npm testing', 'npm test && touch x', 'npm test > out.txt', 'npm test $(touch x)', 'npm test && rm -rf dist']) expect(rules.allows(c, where()), c).toBe(false);
+    for (const c of ['npm install', 'npm testing', 'npm test && touch x', 'npm test > out.txt', 'npm test $(touch x)', 'npm test && rm -rf dist', 'npm test $HOME/x', 'npm test *.js', 'npm test; if true; then touch x; fi'])
+      expect(rules.allows(c, where()), c).toBe(false);
     rules.add('git push');
     expect(rules.allows('git push --force', where())).toBe(false);
     expect(rules.list()).toEqual(['npm test', 'git push']);
@@ -179,6 +196,17 @@ describe('background shells as tools', () => {
     const stopped = await run(ctx, 'stop_background_job', { id: 'bg-1' });
     expect(stopped.outcome.summary).toMatch(/^stopped \(\d+s\)$/);
     expect((await run(ctx, 'read_background_output', { id: 'bg-9' })).forModel).toContain('There is no background job bg-9. The jobs are bg-1 (server).');
+  });
+
+  it('hide credential-like values in whatever a command prints, in the background too', async () => {
+    const { ctx } = permitted('once');
+    const value = 'not-a-real-token-value';
+    const env = { ...ctx.env, GITHUB_TOKEN: value };
+    const job = await run({ ...ctx, env, jobs: new BackgroundShells(env) }, 'start_background_shell', { command: 'printenv' });
+    expect(job.forModel).toContain('GITHUB_TOKEN=[hidden]');
+    expect(job.forModel).not.toContain(value);
+    const approved = await run(ctx, 'run_shell', { command: `touch t.txt && echo API_TOKEN=${value}` });
+    expect(approved.forModel).toContain('API_TOKEN=[hidden]');
   });
 
   it('ask before starting a command that changes something', async () => {
