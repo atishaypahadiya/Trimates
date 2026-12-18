@@ -131,14 +131,24 @@ export class MentionIndex {
   }
 }
 
+// Characters a shell reads as themselves in a word; any other name is quoted, since a file can be called
+// $(anything) or a;b, and ~ stays outside the quotes so the shell still expands it.
+const SHELL_SAFE = /^[A-Za-z0-9_./+,:=%@-]*$/;
+export function forShell(path: string): string {
+  const [lead, rest] = path.startsWith('~/') ? ['~/', path.slice(2)] : ['', path];
+  // A name starting with - would read as an option.
+  const named = !lead && rest.startsWith('-') ? `./${rest}` : rest;
+  return lead + (SHELL_SAFE.test(named) ? named : `'${named.replace(/'/g, `'\\''`)}'`);
+}
+
 // What accepting a suggestion puts in place of the word: text replaces from..to, and the cursor goes after it.
 // A folder keeps the menu open on what is in it; a file ends the word with a space, the one already there if
 // there is one. In a ! command the shell gets the path itself, without the @. A name with a space goes in
 // quotes, which ends the word too.
 export function accept(value: string, at: Mention, s: Suggestion, shell: boolean): { from: number; to: number; text: string } {
   const spaced = /\s/.test(s.path);
-  const word = spaced ? (shell ? `'${s.path.replace(/'/g, `'\\''`)}'` : `@"${s.path}"`) : shell && !s.dir ? s.path : `@${s.path}`;
-  if (s.dir && !spaced) return { from: at.start, to: at.end, text: word };
+  const word = shell && (!s.dir || spaced || !SHELL_SAFE.test(s.path)) ? forShell(s.path) : spaced ? `@"${s.path}"` : `@${s.path}`;
+  if (s.dir && !spaced && !(shell && word !== `@${s.path}`)) return { from: at.start, to: at.end, text: word };
   return { from: at.start, to: value[at.end] === ' ' ? at.end + 1 : at.end, text: `${word} ` };
 }
 

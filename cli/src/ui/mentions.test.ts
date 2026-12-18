@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { accept, describeReferences, MentionIndex, mentionAt, references, score } from './mentions.js';
+import { accept, describeReferences, forShell, MentionIndex, mentionAt, references, score } from './mentions.js';
 
 // home holds shop, the project, and a credentials folder; shop has a .gitignore and the usual noise.
 let home: string;
@@ -93,6 +93,17 @@ describe('accepting a suggestion', () => {
     expect(take('!cat @ap', 8, 'src/app.ts', false, true)).toBe('!cat src/app.ts ');
     expect(take('!cat @my', 8, 'my docs/plan.md', false, true)).toBe("!cat 'my docs/plan.md' ");
     expect(take('!ls @sr', 7, 'src/', true, true)).toBe('!ls @src/');
+  });
+
+  it('quotes in a ! command any name the shell would read as more than a name', () => {
+    expect(forShell('src/app.ts')).toBe('src/app.ts');
+    expect(forShell('$(touch x).txt')).toBe("'$(touch x).txt'");
+    expect(forShell('a;rm b')).toBe("'a;rm b'");
+    expect(forShell("it's")).toBe("'it'\\''s'");
+    expect(forShell('~/my notes/a.md')).toBe("~/'my notes/a.md'");
+    expect(forShell('-rf')).toBe('./-rf');
+    expect(take('!cat @a', 7, 'a`id`.txt', false, true)).toBe("!cat 'a`id`.txt' ");
+    expect(take('!ls @d', 6, 'd$(x)/', true, true)).toBe("!ls 'd$(x)/' ");
   });
 });
 
