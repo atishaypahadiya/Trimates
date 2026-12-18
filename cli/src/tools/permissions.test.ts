@@ -285,8 +285,8 @@ describe('braces, wrappers and the input, written out as sh would', () => {
     expect(assess('cp src/{a,b}.ts dist/', where())).toEqual({ tier: 2, prefix: 'cp' });
   });
 
-  it('sees past the values wrapper options take, and inside env -S', () => {
-    for (const command of ['env -C /tmp rm -rf x', 'timeout -s KILL 5 rm -rf x', 'nice -n 5 sudo make', 'env -S "rm -rf x"', 'xargs -I {} rm -rf {}'])
+  it('sees past the values wrapper options take', () => {
+    for (const command of ['env -C /tmp rm -rf x', 'timeout -s KILL 5 rm -rf x', 'nice -n 5 sudo make', 'xargs -I {} rm -rf {}'])
       expect(assess(command, where()).tier, command).toBe(3);
     for (const command of ['env -C ~ cat .ssh/id_rsa', 'git -C.. show HEAD:.ssh/id_rsa', 'tar -C~ -czf x.tgz .ssh', 'env --chdir=.. cp .ssh/id_rsa x'])
       expect(assess(command, where()).tier, command).toBe('denied');
@@ -297,5 +297,22 @@ describe('braces, wrappers and the input, written out as sh would', () => {
       expect(assess(command, where()).tier, command).toBe(3);
     expect(assess('CDPATH=~ cd .ssh && cat id_rsa', where()).tier).toBe('denied');
     expect(assess('export CDPATH=~; cd .aws', where()).tier).toBe('denied');
+  });
+});
+
+describe('the shapes that remain', () => {
+  it('reads CDPATH however it is quoted or cased, and refuses env -S', () => {
+    for (const command of ['CD"PATH"=~ cd .ssh && cat id_rsa', 'export CD\\PATH=~; cd .aws', 'cdpath=(~) cd .ssh', 'eval "CDPATH=~"; cd .ssh', 'env -S "cat ~/.ssh/id_rsa"', 'env --split-string="rm -rf x"'])
+      expect(assess(command, where()).tier, command).toBe('denied');
+  });
+
+  it('keeps reading braces past one that never closes', () => {
+    expect(expandBraces('{x{a,b}')).toEqual(['{xa', '{xb']);
+    expect(assess('cp {x{~/.ssh/id_rsa,y} z', where()).tier).toBe('denied');
+  });
+
+  it('takes the word after an optional-value flag as the command it may be', () => {
+    expect(assess('xargs -i rm -rf x', where()).tier).toBe(3);
+    expect(assess('xargs -l sudo ls', where()).tier).toBe(3);
   });
 });

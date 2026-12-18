@@ -12,7 +12,8 @@ export type Assessment =
   | { tier: 'denied'; message: string; path?: string };
 
 export type Decision = 'once' | 'always' | 'no';
-export type PermissionRequest = { command: string; cwd: string; reason?: string; tier: 2 | 3; why?: string; prefix?: string };
+// title: the question, when it is not about running a command; cwd is left out when empty.
+export type PermissionRequest = { command: string; cwd: string; reason?: string; tier: 2 | 3; why?: string; prefix?: string; title?: string };
 
 const SHELLS = new Set(['sh', 'bash', 'zsh', 'fish', 'dash', 'ksh', 'csh', 'tcsh']);
 const INTERPRETERS = new Set(['python', 'python3', 'node', 'ruby', 'perl', 'php', 'bun', 'deno', ...SHELLS]);
@@ -21,13 +22,14 @@ const SUBCOMMANDS = new Set(['git', 'npm', 'npx', 'pnpm', 'yarn', 'bunx', 'cargo
 // Words that run whatever follows them, so a rule for them would allow anything.
 const WRAPPERS = new Set(['command', 'builtin', 'exec', 'nohup', 'time', 'nice', 'env', 'xargs', 'timeout', 'caffeinate', 'watch']);
 const NEVER_A_RULE = new Set(['sudo', 'su', 'doas', 'eval', 'source', '.', ...WRAPPERS]);
-// Wrapper options whose value is the next word, which is then not the command.
+// Wrapper options whose value is always the next word, which is then not the command. One whose value is
+// optional, as xargs -i, is left out: the next word may be the command.
 const WRAPPER_VALUES: Record<string, string[]> = {
   env: ['-C', '--chdir', '-u', '--unset'],
   timeout: ['-s', '--signal', '-k', '--kill-after'],
   nice: ['-n', '--adjustment'],
-  xargs: ['-I', '-i', '-n', '-P', '-L', '-l', '-d', '-E', '-e', '-s', '-a', '--arg-file', '--delimiter', '--max-args', '--max-procs'],
-  watch: ['-n', '--interval', '-d'],
+  xargs: ['-I', '-n', '-P', '-L', '-d', '-E', '-s', '-a', '--arg-file', '--delimiter', '--max-args', '--max-procs'],
+  watch: ['-n', '--interval'],
   caffeinate: ['-t', '-w'],
 };
 // sh's own words, which start a block rather than run a command; the command is what follows.
@@ -99,13 +101,7 @@ function unwrap(words: string[]): string[] {
       i++;
       // Their own flags and the values some take, and timeout's duration.
       while (i < words.length && (words[i]!.startsWith('-') || /^[A-Za-z_][A-Za-z0-9_]*=/.test(words[i]!) || /^\d+[smhd]?$/.test(words[i]!))) {
-        const flag = words[i]!;
-        // env -S splits its string into the command and its words.
-        if (basename(w) === 'env' && (flag === '-S' || flag === '--split-string' || /^-S./.test(flag) || flag.startsWith('--split-string='))) {
-          const text = flag === '-S' || flag === '--split-string' ? (words[i + 1] ?? '') : flag.replace(/^(-S|--split-string=)/, '');
-          return unwrap([...text.split(/\s+/).filter(Boolean), ...words.slice(flag === '-S' || flag === '--split-string' ? i + 2 : i + 1)]);
-        }
-        i += takesValue.includes(flag) ? 2 : 1;
+        i += takesValue.includes(words[i]!) ? 2 : 1;
       }
     } else break;
   }
@@ -240,7 +236,8 @@ export function expandBraces(word: string): string[] | undefined {
       else if (c === '}' && --depth === 0) break;
       else if (c === ',' && depth === 1) commas.push(j);
     }
-    if (j >= word.length) return [word];
+    // A { that never closes is a plain character; one after it may still open a group.
+    if (j >= word.length) continue;
     const inner = word.slice(i + 1, j);
     let alternatives: string[];
     if (commas.length) alternatives = [i, ...commas].map((at, k) => word.slice(at + 1, k < commas.length ? commas[k] : j));
@@ -396,8 +393,13 @@ export function assess(command: string, where: { cwd: string; home: string }): A
   // Braces are written out first, as sh does: every word they make is checked.
   const written = all.map((words) => words.flatMap((w) => expandBraces(w) ?? [UNKNOWN]));
   if (written.some((words) => words.includes(UNKNOWN))) return { tier: 'denied', message: 'its braces make more words than Trimates can check' };
-  // CDPATH sends cd somewhere else; commands run without it, so only one that sets it here could.
-  const dirs = COMPUTED_CD.test(command) || /\bCDPATH\b/.test(command) ? undefined : folders(written, where.cwd, where.home);
+  // env -S splits its string by rules of its own, which these words do not follow.
+  if (written.some((words) => words.some((w) => /^(-S|--split-string)/.test(w)) && words.some((w) => basename(w) === 'env')))
+    return { tier: 'denied', message: 'env -S splits its string in ways Trimates cannot check' };
+  // CDPATH (cdpath in zsh) sends cd somewhere else. Commands run without it, so only one that sets it here
+  // could; the words are read with quotes and escapes gone.
+  const cdpath = /cdpath/i.test(command) || written.some((words) => words.some((w) => /cdpath/i.test(w)));
+  const dirs = COMPUTED_CD.test(command) || cdpath ? undefined : folders(written, where.cwd, where.home);
   if (!dirs) return { tier: 'denied', message: 'it changes to a folder Trimates cannot know in advance, so its paths cannot be checked' };
   for (const words of written)
     for (const dir of dirs) {
