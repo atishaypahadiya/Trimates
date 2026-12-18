@@ -78,7 +78,9 @@ describe('a key never leaves the Keychain except to its provider', () => {
     expect(leaks(r.allFrames(), KEY), 'drawn on screen').toBe(false);
     expect(leaks(logged.join('\n'), KEY), 'logged').toBe(false);
     expect(leaks(readFileSync(join(home, 'config.json'), 'utf8'), KEY), 'in config.json').toBe(false);
-    expect(spawned, 'a process was started').toEqual([]);
+    // The quiet look at the folder runs git; nothing else may start, and nothing started may carry the key.
+    expect(spawned.filter(([name, file]) => !(name === 'execFile' && file === 'git')), 'a process was started').toEqual([]);
+    expect(leaks(JSON.stringify(spawned), KEY), 'given to a process').toBe(false);
     expect(leaks([...process.argv, ...process.execArgv].join(' '), KEY), 'in argv').toBe(false);
   });
 

@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { Ambient, lookAround } from './ambient.js';
+import { Ambient, keyless, lookAround } from './ambient.js';
 
 // A home folder of its own with a projects folder: shop (a git repository with a remote), and two others.
 let root: string;
@@ -97,6 +97,10 @@ describe('the look around the working directory', () => {
     } finally {
       rmSync(many, { recursive: true });
     }
+  });
+
+  it('hands git none of the variables that may hold a key', () => {
+    expect(keyless({ PATH: '/bin', ANTHROPIC_API_KEY: 'k', GITHUB_TOKEN: 't', DB_PASSWORD: 'p', LANG: 'C' })).toEqual({ PATH: '/bin', LANG: 'C' });
   });
 
   it('gives what it has when the time is up, and nothing it has not', async () => {

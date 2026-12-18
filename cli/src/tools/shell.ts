@@ -434,7 +434,7 @@ const GIT_SAFETY: Record<string, string> = {
   GIT_ATTR_SOURCE: '4b825dc642cb6eb9a060e54bf8d69288fbee4904',
 };
 
-const SENSITIVE_VAR = /KEY|TOKEN|SECRET|PASS(WORD)?$|PASSWD|AUTH|CRED|COOKIE|SESSION|PRIVATE/i;
+export const SENSITIVE_VAR = /KEY|TOKEN|SECRET|PASS(WORD)?$|PASSWD|AUTH|CRED|COOKIE|SESSION|PRIVATE/i;
 
 // env and printenv print every variable; values with credential-like names are hidden.
 export function maskEnv(text: string): string {

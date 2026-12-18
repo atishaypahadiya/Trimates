@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs';
 import { readdir } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { isSecret, tidy } from '../tools/paths.js';
-import { commandEnv, FILTER_QUERY, ownFilters } from '../tools/shell.js';
+import { commandEnv, FILTER_QUERY, ownFilters, SENSITIVE_VAR } from '../tools/shell.js';
 
 // Long enough for a quick look at most folders; what is not ready by then is left out, not waited for.
 export const AMBIENT_BUDGET_MS = 300;
@@ -66,9 +66,12 @@ function rows(names: string[], more: number, login: string): string[] {
   return out;
 }
 
+// Git needs no key, so the look hands it none of the variables that may hold one.
+export const keyless = (env: NodeJS.ProcessEnv) => Object.fromEntries(Object.entries(env).filter(([name]) => !SENSITIVE_VAR.test(name)));
+
 function run(args: string[], cwd: string, env: NodeJS.ProcessEnv, signal: AbortSignal): Promise<{ status: number | null; stdout: string }> {
   return new Promise((resolve) => {
-    execFile('git', args, { cwd, env: commandEnv(env), signal, maxBuffer: 4 * 1024 * 1024 }, (error, stdout) => {
+    execFile('git', args, { cwd, env: commandEnv(keyless(env)), signal, maxBuffer: 4 * 1024 * 1024 }, (error, stdout) => {
       const status = error ? (typeof (error as { code?: unknown }).code === 'number' ? ((error as { code: number }).code) : null) : 0;
       resolve({ status, stdout: String(stdout ?? '') });
     });
