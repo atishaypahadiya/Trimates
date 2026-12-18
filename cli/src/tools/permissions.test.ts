@@ -217,3 +217,31 @@ describe('background shells as tools', () => {
     expect(ctx.jobs!.list()).toEqual([]);
   });
 });
+
+describe('patterns, nesting and scripts from input', () => {
+  it('expands braces and patterns against the folder before deciding', () => {
+    for (const command of ['cat ~/.ss{h,x}/id_rsa', 'cat .en*', 'cp ./.en? /tmp/x', 'cat */.env', 'tar czf x.tgz {src,.env}', 'cp .e[n]v x'])
+      expect(assess(command, where()).tier, command).toBe('denied');
+    expect(assess('rm src/{a,b}.ts', where())).toEqual({ tier: 2, prefix: 'rm' });
+  });
+
+  it('checks sh -c inside sh -c, and refuses nesting too deep to check', () => {
+    expect(assess(`sh -c "bash -c 'cat .env'"`, where()).tier).toBe('denied');
+    expect(assess(`sh -c "sh -c 'rm -rf build'"`, where()).tier).toBe(3);
+    const deep = ['ls'].concat(Array(5).fill('')).reduce((inner) => `sh -c ${JSON.stringify(inner)}`, 'ls');
+    expect(assess(deep, where())).toMatchObject({ tier: 'denied', message: 'it nests sh -c or eval too deep to check' });
+  });
+
+  it('warns about a shell or interpreter that runs whatever comes in', () => {
+    for (const command of ['cat x | sh', 'cat x | python3', 'python3 -', 'bash -s < install.sh', 'bash <<< "make"', 'sh < install.sh', 'bash <(cat install.sh)'])
+      expect(assess(command, where()), command).toMatchObject({ tier: 3, why: 'runs a script it reads from its input, which Trimates cannot check' });
+    for (const command of ['python3 script.py', 'node server.js < input.txt', 'bash -c "make"', 'node -e 1', 'python3 -c "print(1)"'])
+      expect(assess(command, where()).tier, command).toBe(2);
+  });
+
+  it('never lets a session rule cover braces', () => {
+    const rules = new SessionRules();
+    rules.add('rm');
+    expect(rules.allows('rm src/{a,b}.ts', where())).toBe(false);
+  });
+});

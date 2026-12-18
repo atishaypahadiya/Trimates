@@ -1,7 +1,8 @@
-import { existsSync } from 'node:fs';
-import { basename } from 'node:path';
+import { existsSync, readdirSync } from 'node:fs';
+import { basename, join } from 'node:path';
 import { holdsSecrets, isSecret, resolvePath } from './paths.js';
 import { refusal } from './shell.js';
+import { globToRegExp } from './walk.js';
 
 // Tier 1 runs at once, tier 2 asks, tier 3 asks with a warning and never becomes a rule. denied never runs.
 export type Assessment =
@@ -117,6 +118,7 @@ function danger(words: string[], next?: string[]): string | undefined {
     if (sub === 'reset' && has(rest, '--hard')) return 'throws away uncommitted changes';
     if (sub === 'clean' && /f/.test(restFlags) && /d/.test(restFlags)) return 'deletes every untracked file and folder';
   }
+  if (INTERPRETERS.has(cmd) && readsScriptFromInput(cmd, args)) return 'runs a script it reads from its input, which Trimates cannot check';
   if ((cmd === 'curl' || cmd === 'wget') && next) {
     const into = basename(unwrap(next)[0] ?? '');
     if (INTERPRETERS.has(into) || into === 'sudo') return 'runs a script straight from the internet';
@@ -129,6 +131,18 @@ function danger(words: string[], next?: string[]): string | undefined {
   return undefined;
 }
 
+// Code given on the command line, which is at least visible in the box.
+const INLINE: Record<string, string[]> = { python: ['-c'], python3: ['-c'], node: ['-e', '--eval', '-p', '--print'], bun: ['-e', '--eval', '-p', '--print'], ruby: ['-e'], perl: ['-e', '-E'], php: ['-r'] };
+
+// sh, python3 or node with no script named: what they run comes from a pipe or a redirection, unseen.
+function readsScriptFromInput(cmd: string, args: string[]): boolean {
+  if (args.some((a) => /^--?(version|help)$/.test(a) || a === '-V' || a === '-h')) return false;
+  if (SHELLS.has(cmd) && flagsOf(args).includes('c')) return false;
+  if (args.some((a) => (INLINE[cmd] ?? []).includes(a) || (INLINE[cmd] ?? []).some((f) => f.length === 2 && a.startsWith(f) && a.length > 2))) return false;
+  if (cmd === 'deno') return false;
+  return args.includes('-') || args.includes('-s') || !args.some((a) => !a.startsWith('-'));
+}
+
 // The commands inside a sh -c or eval string.
 function innerCommands(words: string[], home: string): string[][][] {
   const [first, ...args] = unwrap(words);
@@ -138,18 +152,76 @@ function innerCommands(words: string[], home: string): string[][][] {
   return args.filter((a) => !a.startsWith('-')).map((inner) => looseSegments(inner, home));
 }
 
-const GLOB = /[*?[]/;
+// Every command at every depth of sh -c and eval strings. Past MAX_DEPTH nothing is checked, so it is refused.
+const MAX_DEPTH = 4;
+function everyCommand(segments: string[][], home: string, depth = 0): string[][] | undefined {
+  const out = [...segments];
+  for (const s of segments) {
+    const inner = innerCommands(s, home);
+    if (!inner.length) continue;
+    if (depth >= MAX_DEPTH) return undefined;
+    for (const segs of inner) {
+      const deeper = everyCommand(segs, home, depth + 1);
+      if (!deeper) return undefined;
+      out.push(...deeper);
+    }
+  }
+  return out;
+}
 
-// A word that names files in a way no check can see through: a pattern whose fixed part is a credential
-// folder, the home folder or above it; or a path built from a variable.
+const GLOB = /[*?[]/;
+// sh writes {a,b} and {1..3} out before it globs; as a check, each such group may as well be anything.
+const BRACES = /\{[^{}]*(?:,|\.\.)[^{}]*\}/g;
+// How many names a pattern may be checked against before it is refused unchecked.
+const MAX_MATCHES = 5000;
+
+// The files a pattern names, as sh would expand it: no dot files unless the part starts with a dot. undefined
+// when there are too many to check.
+// A part that had braces in it may name a dot file, so dot files count for it.
+function globMatches(pattern: string, cwd: string, home: string, braced: Set<number> = new Set()): string[] | undefined {
+  const parts = pattern.split('/');
+  const first = parts.findIndex((p) => GLOB.test(p));
+  const root = resolvePath(parts.slice(0, first).join('/') + (first === 0 ? '' : '/') || '.', { cwd, home });
+  let paths = [root];
+  let seen = 0;
+  for (const [i, part] of parts.entries()) {
+    if (i < first || !part) continue;
+    if (!GLOB.test(part)) {
+      paths = paths.map((p) => join(p, part));
+      continue;
+    }
+    const re = globToRegExp(part);
+    const next: string[] = [];
+    for (const dir of paths) {
+      let names: string[];
+      try {
+        names = readdirSync(dir);
+      } catch {
+        continue;
+      }
+      seen += names.length;
+      if (seen > MAX_MATCHES) return undefined;
+      for (const n of names) if ((part.startsWith('.') || braced.has(i) || !n.startsWith('.')) && re.test(n)) next.push(join(dir, n));
+    }
+    paths = next;
+  }
+  return paths;
+}
+
+// A word that names files in a way no check can see through: a pattern that matches a credential, or that
+// starts in a credential folder, the home folder or above it; or a path built from a variable.
 function unchecked(words: string[], cwd: string, home: string): { deny?: string; ask?: string } {
   for (const w of words) {
     const v = w.startsWith('-') && w.includes('=') ? w.slice(w.indexOf('=') + 1) : w;
     if (/\$\{?[A-Za-z_]/.test(v) && v.includes('/')) return { ask: v };
-    if (!GLOB.test(v) || !(v.includes('/') || v.startsWith('~'))) continue;
-    const fixed = v.slice(0, v.search(GLOB));
+    const pattern = v.replace(BRACES, '*');
+    if (!GLOB.test(pattern)) continue;
+    const fixed = pattern.slice(0, pattern.search(GLOB));
     const dir = resolvePath(fixed.slice(0, fixed.lastIndexOf('/') + 1) || '.', { cwd, home });
-    if (isSecret(dir, home) || holdsSecrets(dir, home)) return { deny: v };
+    if ((v.includes('/') || v.startsWith('~')) && (isSecret(dir, home) || holdsSecrets(dir, home))) return { deny: v };
+    const braced = new Set(v.split('/').flatMap((part, i) => (part.replace(BRACES, '*') !== part ? [i] : [])));
+    const matches = globMatches(pattern, cwd, home, braced);
+    if (!matches || matches.some((m) => isSecret(m, home))) return { deny: v };
   }
   return {};
 }
@@ -184,6 +256,8 @@ export function rulePrefix(words: string[]): string | undefined {
   return first;
 }
 
+const REDIRECTED_SCRIPT = new RegExp(`(?:^|[\\s|;&(\`/])(?:${[...INTERPRETERS].join('|')})(?:\\s+-\\S*)*\\s*<`);
+
 // Which tier a command is in, judged on what it would really run.
 export function assess(command: string, where: { cwd: string; home: string }): Assessment {
   const strict = refusal(command, where);
@@ -193,13 +267,17 @@ export function assess(command: string, where: { cwd: string; home: string }): A
   const segments = looseSegments(command, where.home);
   if (!segments.length) return { tier: 'denied', message: 'the command is empty' };
   let variable = false;
-  for (const words of [...segments, ...segments.flatMap((s) => innerCommands(s, where.home).flat())]) {
+  const all = everyCommand(segments, where.home);
+  if (!all) return { tier: 'denied', message: 'it nests sh -c or eval too deep to check' };
+  for (const words of all) {
     const secret = namedPaths(words, where.cwd, where.home).find((p) => isSecret(p, where.home));
     if (secret) return { tier: 'denied', message: 'it touches a credential', path: secret };
     const hidden = unchecked(words, where.cwd, where.home);
     if (hidden.deny) return { tier: 'denied', message: `the pattern ${hidden.deny} could reach credentials, which Trimates cannot check` };
     if (hidden.ask) variable = true;
   }
+  // sh < script, bash <<< "…" and bash <(…) run what comes in, which the words above do not show.
+  if (REDIRECTED_SCRIPT.test(command)) return { tier: 3, why: 'runs a script it reads from its input, which Trimates cannot check' };
   for (let i = 0; i < segments.length; i++) {
     const why = danger(segments[i]!, segments[i + 1]);
     if (why) return { tier: 3, why };
@@ -223,7 +301,7 @@ export class SessionRules {
     this.prefixes.clear();
   }
   allows(command: string, where: { cwd: string; home: string }): boolean {
-    if (!this.prefixes.size || /[`<>()$*?[]/.test(command)) return false;
+    if (!this.prefixes.size || /[`<>()$*?[{]/.test(command)) return false;
     const a = assess(command, where);
     if (a.tier !== 2) return a.tier === 1;
     const segments = looseSegments(command, where.home);
