@@ -29,6 +29,13 @@ const KITTY_REPLY = /\x1b\[\?\d*u/g;
 // eslint-disable-next-line no-control-regex
 const PARTIAL = /\x1b(?:\[(?:<[\d;]*|\?\d*)?)?$/;
 const PARTIAL_MS = 50;
+// No key starts with ESC [ <, so the start of a mouse report can wait much longer for its rest.
+const MOUSE_PARTIAL_MS = 1000;
+// The rest of a report that comes this soon after its Escape (or ESC [) was passed on as a key is still
+// a report: on a loaded machine the two halves can arrive further apart than PARTIAL_MS.
+const ORPHAN_MS = 500;
+// eslint-disable-next-line no-control-regex
+const MOUSE_AT_START = /^\x1b\[<\d+;\d+;\d+[Mm]/;
 const WHEEL = 64;
 const MOTION = 32;
 const LEFT = 0;
@@ -46,6 +53,9 @@ export class TerminalInput extends EventEmitter {
   private partial = '';
   private partialTimer: NodeJS.Timeout | undefined;
   private partialFlush: NodeJS.Immediate | undefined;
+  private flushed: { text: string; at: number } | undefined;
+  // The left button is down: reports keep coming until it is released.
+  private buttonDown = false;
   private held = false;
   private inkRaw = false;
   private kittyWaiter: (() => void) | undefined;
@@ -63,20 +73,25 @@ export class TerminalInput extends EventEmitter {
     clearImmediate(this.partialFlush);
     let text = this.partial + (typeof chunk === 'string' ? chunk : chunk.toString('utf8'));
     this.partial = '';
+    // Put a report back together with the part of it already passed on, so none of it is typed; the
+    // part passed on had its effect as a key, which is all that is lost.
+    const flushed = this.flushed;
+    this.flushed = undefined;
+    if (flushed && Date.now() - flushed.at < ORPHAN_MS) {
+      const joined = flushed.text + text;
+      const m = MOUSE_AT_START.exec(joined);
+      if (m && m[0].length > flushed.text.length) text = joined;
+    }
+    // An Escape held for the next report that did not come: it was the key, and goes on first, before the
+    // report that came instead, so Escape can still cancel a drag.
+    if (text.startsWith('\x1b\x1b')) {
+      this.pass('\x1b');
+      text = text.slice(1);
+    }
     const cut = PARTIAL.exec(text);
     if (cut) {
       this.partial = cut[0];
       text = text.slice(0, cut.index);
-      // Not a report after all, such as Alt+[: it goes on as typed. Timers run before reads in each turn
-      // of the event loop, so after a busy moment (a long redraw) the rest may already be waiting:
-      // one more turn lets it be read first.
-      this.partialTimer = setTimeout(() => {
-        this.partialFlush = setImmediate(() => {
-          const held = this.partial;
-          this.partial = '';
-          this.pass(held);
-        });
-      }, PARTIAL_MS);
     }
     text = text.replace(KITTY_REPLY, () => {
       this.kittyWaiter?.();
@@ -92,6 +107,7 @@ export class TerminalInput extends EventEmitter {
       }
       if ((b & 3) !== LEFT) return '';
       const kind = final === 'm' ? 'release' : b & MOTION ? 'drag' : 'press';
+      this.buttonDown = kind !== 'release';
       this.emit('mouse', { kind, col: Number(x) - 1, row: Number(y) - 1 } satisfies MouseEvent);
       return '';
     });
@@ -101,7 +117,28 @@ export class TerminalInput extends EventEmitter {
       return '';
     });
     this.pass(text);
+    // Set after the reports before it are read, so a press in the same chunk counts.
+    if (this.partial) this.holdPartial();
   };
+
+  // Not a report after all, such as Alt+[: it goes on as typed. Timers run before reads in each turn of
+  // the event loop, so after a busy moment (a long redraw) the rest may already be waiting: one more turn
+  // lets it be read first. While the button is down another report is on its way, so an Escape is most
+  // likely its start and waits as long as one.
+  private holdPartial() {
+    const long = this.partial.startsWith('\x1b[<') || (this.partial === '\x1b' && this.buttonDown);
+    this.partialTimer = setTimeout(
+      () => {
+        this.partialFlush = setImmediate(() => {
+          const held = this.partial;
+          this.partial = '';
+          this.flushed = { text: held, at: Date.now() };
+          this.pass(held);
+        });
+      },
+      long ? MOUSE_PARTIAL_MS : PARTIAL_MS,
+    );
+  }
 
   private pass(text: string) {
     if (!text) return;

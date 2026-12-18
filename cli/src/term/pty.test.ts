@@ -185,12 +185,13 @@ describe('the real terminal', { timeout: 40_000 }, () => {
           { send: '\r' },
           { wait: 'Four\\.' },
           // From the top-left corner to well below the last line, which ends the selection at the end of the reply.
-          // The press comes in two pieces, a drag is cut right after its Escape, and the wheel turns once on the way.
+          // The press comes in two pieces, a drag is cut right after its Escape with the rest later than an
+          // Escape key waits, and the wheel turns once on the way.
           { send: '\x1b[<0;1;' },
-          { sleep: 0.01 },
+          { sleep: 0.1 },
           { send: '1M' },
           { send: '\x1b' },
-          { sleep: 0.01 },
+          { sleep: 0.08 },
           { send: '[<32;20;5M' },
           { send: '\x1b[<65;20;5M' },
           { send: '\x1b[<32;40;16M\x1b[<0;40;16m' },

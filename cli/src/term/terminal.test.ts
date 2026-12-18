@@ -101,6 +101,69 @@ describe('the terminal input', () => {
     }
   });
 
+  it('waits longer for the rest of a report it has the start of, since no key begins that way', () => {
+    vi.useFakeTimers();
+    try {
+      const i = input();
+      i.send('\x1b[<0;12;');
+      vi.advanceTimersByTime(500);
+      i.send('7M');
+      expect(i.mouse).toEqual([{ kind: 'press', col: 11, row: 6 }]);
+      expect(i.got).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('types none of a report whose Escape went on as a key before the rest arrived', () => {
+    vi.useFakeTimers();
+    try {
+      for (const [first, rest] of [
+        ['\x1b', '[<32;20;5M'],
+        ['\x1b[', '<32;20;5M'],
+      ]) {
+        const i = input();
+        i.send(first!);
+        vi.runAllTimers();
+        expect(i.got).toEqual([first]);
+        vi.advanceTimersByTime(200);
+        i.send(`${rest}x`);
+        expect(i.mouse).toEqual([{ kind: 'drag', col: 19, row: 4 }]);
+        expect(i.got).toEqual([first, 'x']);
+      }
+      // Later, the same characters are typing again.
+      const i = input();
+      i.send('\x1b');
+      vi.runAllTimers();
+      vi.advanceTimersByTime(600);
+      i.send('[<32;20;5M');
+      expect(i.mouse).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('while the button is down, holds an Escape for the next report, and passes it on first if it was the key', () => {
+    vi.useFakeTimers();
+    try {
+      const i = input();
+      const order: string[] = [];
+      i.t.on('readable', () => order.push('key'));
+      i.t.on('mouse', (m: MouseEvent) => order.push(m.kind));
+      i.send('\x1b[<0;3;4M\x1b');
+      vi.advanceTimersByTime(300);
+      i.send('[<32;5;4M');
+      expect(i.got).toEqual([]);
+      i.send('\x1b');
+      vi.advanceTimersByTime(300);
+      i.send('\x1b[<0;5;4m');
+      expect(i.got).toEqual(['\x1b']);
+      expect(order).toEqual(['press', 'drag', 'key', 'release']);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('sends a copy to the terminal clipboard as OSC 52', () => {
     const i = input();
     i.t.copy('héllo\nworld');
