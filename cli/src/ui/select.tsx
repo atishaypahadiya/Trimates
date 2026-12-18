@@ -15,6 +15,7 @@ export function Select<T>({
   numbers = true,
   hint,
   active = true,
+  initial,
 }: {
   options: Option<T>[];
   onSelect: (value: T) => void;
@@ -23,9 +24,11 @@ export function Select<T>({
   numbers?: boolean;
   hint?: string;
   active?: boolean;
+  // Where the marker starts, when not on the first option that can be chosen.
+  initial?: number;
 }) {
   const first = () => Math.max(0, options.findIndex((o) => !o.disabled));
-  const [index, setIndex] = useState(first);
+  const [index, setIndex] = useState(() => (initial !== undefined && options[initial] && !options[initial]!.disabled ? initial : first()));
   useEffect(() => {
     if (index >= options.length) setIndex(first());
     // eslint-disable-next-line react-hooks/exhaustive-deps

@@ -707,6 +707,7 @@ exports[`every component > Slash menu at 60 columns 1`] = `
   ─────────────────────────────────────────────────────────
   ❯ /help          What Trimates can do, and its keys
     /model         Choose the model Trimates talks to
+    /agent         Choose coding agent for handoffs
     /status        The model, the folder and the agent in …
     /copy          Copy the last reply
     /clear         Start a new conversation
@@ -723,6 +724,7 @@ exports[`every component > Slash menu at 80 columns 1`] = `
   ─────────────────────────────────────────────────────────────────────────────
   ❯ /help          What Trimates can do, and its keys
     /model         Choose the model Trimates talks to
+    /agent         Choose coding agent for handoffs
     /status        The model, the folder and the agent in use
     /copy          Copy the last reply
     /clear         Start a new conversation
@@ -739,6 +741,7 @@ exports[`every component > Slash menu at 120 columns 1`] = `
   ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
   ❯ /help          What Trimates can do, and its keys
     /model         Choose the model Trimates talks to
+    /agent         Choose coding agent for handoffs
     /status        The model, the folder and the agent in use
     /copy          Copy the last reply
     /clear         Start a new conversation

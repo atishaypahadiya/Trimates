@@ -10,6 +10,8 @@ import { AMBER, contentWidth, ERROR } from './theme.js';
 const COLLAPSE_LINES = 4;
 const COLLAPSE_CHARS = 800;
 const MENU_ROWS = 8;
+// Every command fits without scrolling.
+const COMMAND_ROWS = 10;
 
 export type Draft = { text: string; seq: number; error?: string };
 
@@ -198,7 +200,7 @@ export function PromptBox({ active, history, commands, load, hint, below, onSubm
   const cursorCol = Math.max(0, line.cursor - (value.lastIndexOf('\n', line.cursor - 1) + 1) - (bang && cursorRow === 0 ? 1 : 0));
   const ghost = value === '' ? placeholder : value === '!' ? bangPlaceholder : undefined;
   const nameWidth = Math.max(...commands.map((c) => c.name.length)) + 3;
-  const first = Math.max(0, Math.min(selected - MENU_ROWS + 1, matches.length - MENU_ROWS));
+  const first = Math.max(0, Math.min(selected - COMMAND_ROWS + 1, matches.length - COMMAND_ROWS));
   const firstFound = Math.max(0, Math.min(selected - MENU_ROWS + 1, found.length - MENU_ROWS));
   return (
     <>
@@ -237,7 +239,7 @@ export function PromptBox({ active, history, commands, load, hint, below, onSubm
         </Box>
       ) : menu ? (
         <Box flexDirection="column">
-          {matches.slice(first, first + MENU_ROWS).map((c, i) => (
+          {matches.slice(first, first + COMMAND_ROWS).map((c, i) => (
             <Text key={c.name} wrap="truncate-end">
               <Text color={AMBER}>{first + i === selected ? '❯ ' : '  '}</Text>
               {c.name.padEnd(nameWidth)}

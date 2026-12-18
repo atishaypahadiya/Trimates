@@ -2,7 +2,7 @@ import { EventEmitter } from 'node:events';
 import stringWidth from 'string-width';
 import { afterEach, describe, expect, it } from 'vitest';
 import { TerminalInput } from '../term/terminal.js';
-import { renderAt, tick, unmountAll, until } from '../test/render.js';
+import { renderAt, settled, tick, unmountAll, until } from '../test/render.js';
 import { FOLDER, services } from '../test/services.js';
 import { App, TOAST_MS } from './app.js';
 import { type Entry, entryLines, stack } from './blocks.js';
@@ -250,8 +250,8 @@ describe('selecting with the mouse in the app', () => {
     await a.press(from);
     await a.drag({ ...from, col: from.col + 8 });
     a.r.resize(100);
-    // The selection is dropped once the new width is drawn; a person cannot release before that.
-    await until(a.r, (f) => f.split('\n').some((l) => l.trim() === '─'.repeat(97)));
+    // The selection is dropped once the new width is drawn and its effects have run; a person cannot release before that.
+    await settled(a.r, (f) => f.split('\n').some((l) => l.trim() === '─'.repeat(97)));
     await a.release({ ...from, col: from.col + 8 });
     expect(a.s.copied, 'after a resize').toEqual([]);
   });

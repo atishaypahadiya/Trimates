@@ -64,7 +64,7 @@ export function CommandPermission({ request, onAnswer }: { request: PermissionRe
         ]
       : [
           { value: 'once', label: 'Yes' },
-          ...(request.prefix ? [{ value: 'always' as const, label: `Yes, and don't ask again for "${printable(request.prefix)}" in this session` }] : []),
+          ...(request.always ? [{ value: 'always' as const, label: printable(request.always) }] : request.prefix ? [{ value: 'always' as const, label: `Yes, and don't ask again for "${printable(request.prefix)}" in this session` }] : []),
           { value: 'no', label: 'No, and tell Trimates what to do instead' },
         ];
   const command = request.command.split('\n').map((l) => printable(l));
@@ -74,7 +74,7 @@ export function CommandPermission({ request, onAnswer }: { request: PermissionRe
     <Box borderStyle="round" borderDimColor paddingX={1} flexDirection="column" width={Math.min(columns, widest + 4)}>
       {warning && <Text color={ERROR}>{warning}</Text>}
       {warning && <Text> </Text>}
-      <Text>{request.title ?? 'Run this command?'}</Text>
+      <Text>{request.title ? printable(request.title) : 'Run this command?'}</Text>
       <Text> </Text>
       {command.map((line, i) => (
         <Text key={i}>{`  ${line}`}</Text>

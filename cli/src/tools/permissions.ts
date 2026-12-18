@@ -13,7 +13,8 @@ export type Assessment =
 
 export type Decision = 'once' | 'always' | 'no';
 // title: the question, when it is not about running a command; cwd is left out when empty.
-export type PermissionRequest = { command: string; cwd: string; reason?: string; tier: 2 | 3; why?: string; prefix?: string; title?: string };
+// always: the words of the "don't ask again" answer, where the prefix alone would not say what it covers.
+export type PermissionRequest = { command: string; cwd: string; reason?: string; tier: 2 | 3; why?: string; prefix?: string; title?: string; always?: string };
 
 const SHELLS = new Set(['sh', 'bash', 'zsh', 'fish', 'dash', 'ksh', 'csh', 'tcsh']);
 const INTERPRETERS = new Set(['python', 'python3', 'node', 'ruby', 'perl', 'php', 'bun', 'deno', ...SHELLS]);
@@ -456,6 +457,8 @@ export const MODES: readonly Mode[] = ['ask', 'auto', 'read-only'];
 export class SessionRules {
   private readonly prefixes = new Set<string>();
   private readonly origins = new Set<string>();
+  // Coding agents the person said to ask without asking them first, this session.
+  private readonly agents = new Set<string>();
   mode: Mode = 'ask';
   // Auto mode's yes: a tier 2 command whose every part reads, or has a prefix a rule could hold, with
   // nothing substituted, redirected or globbed, which no rule could cover either. Each part on its own, so a
@@ -481,9 +484,19 @@ export class SessionRules {
   listOrigins(): string[] {
     return [...this.origins];
   }
+  addAgent(name: string) {
+    this.agents.add(name);
+  }
+  hasAgent(name: string): boolean {
+    return this.agents.has(name);
+  }
+  listAgents(): string[] {
+    return [...this.agents];
+  }
   clear() {
     this.prefixes.clear();
     this.origins.clear();
+    this.agents.clear();
   }
   allows(command: string, where: { cwd: string; home: string }): boolean {
     if (!this.prefixes.size || /[`<>()$*?[{]/.test(command)) return false;

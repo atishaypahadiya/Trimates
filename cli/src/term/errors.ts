@@ -18,7 +18,7 @@ export const dimLine = (text: string, stream: NodeJS.WriteStream = process.stdou
 
 // A JWT is three base64url parts; ChatGPT's access and identity tokens are JWTs.
 const KEY_SHAPES = /sk-(ant-|proj-)?[A-Za-z0-9_-]{20,}|xai-[A-Za-z0-9]{20,}|AIza[0-9A-Za-z_-]{30,}|eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}|(Bearer\s+)[A-Za-z0-9._~+/=-]{16,}/g;
-const KEY_VARS = ['OPENAI_API_KEY', 'ANTHROPIC_API_KEY', 'XAI_API_KEY', 'GEMINI_API_KEY'];
+export const KEY_VARS = ['OPENAI_API_KEY', 'ANTHROPIC_API_KEY', 'XAI_API_KEY', 'GEMINI_API_KEY'];
 
 // Secrets this process holds that have no known shape, such as a ChatGPT refresh token.
 const kept = new Set<string>();

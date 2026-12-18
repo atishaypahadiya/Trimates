@@ -25,6 +25,8 @@ export type Services = {
   env: NodeJS.ProcessEnv;
   // The home folder, which paths shown to the person and sent to the model write as ~.
   home: string;
+  // Where Trimates keeps its config and saved conversations, which no coding agent may read or change.
+  trimatesHome: string;
   apiBrain: (id: ProviderId, model: string, key: string) => Brain;
   localBrain: (kind: ServerKind, url: string, model: string, apiKey?: string) => Brain;
   local: LocalServices;

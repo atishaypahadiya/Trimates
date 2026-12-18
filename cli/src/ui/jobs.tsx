@@ -50,7 +50,7 @@ export function Jobs({ jobs, focused, frame, tail, viewRows, onLeave, onStop }: 
     return (
       <Box flexDirection="column">
         <Row job={shown} frame={frame} marker="  " />
-        <Text dimColor wrap="truncate-end">{`    $ ${printable(shown.command)}`}</Text>
+        <Text dimColor wrap="truncate-end">{shown.kind === 'agent' ? `    asked: ${printable(shown.command.split('\n')[0] ?? '')}` : `    $ ${printable(shown.command)}`}</Text>
         {lines.length ? (
           lines.map((line, i) => (
             <Text key={i} wrap="truncate-end">{`    ${printable(line)}`}</Text>
@@ -78,8 +78,17 @@ function Row({ job, frame, marker }: { job: Job; frame: number; marker: string }
     <Text wrap="truncate-end">
       <Text color={AMBER}>{marker}</Text>
       {mark}
-      {` Shell · ${printable(job.label)} · `}
-      <Text dimColor>{jobState(job)}</Text>
+      {job.kind === 'agent' ? ` ${printable(job.label)} · ` : ` Shell · ${printable(job.label)} · `}
+      <Text dimColor>{job.kind === 'agent' ? agentState(job) : jobState(job)}</Text>
     </Text>
   );
+}
+
+// A coding agent's row: what it is doing and for how long, in whole seconds as it counts.
+export function agentState(job: Job, now = Date.now()): string {
+  const s = Math.max(0, Math.round(((job.endedAt ?? now) - job.startedAt) / 1000));
+  if (job.status === 'running') return `analyzing · ${s}s`;
+  if (job.status === 'done') return `answered · ${s}s`;
+  if (job.status === 'stopped') return `stopped · ${s}s`;
+  return `${'timedOut' in job && job.timedOut ? 'timed out' : `exit ${job.exitCode ?? '?'}`} · ${s}s`;
 }

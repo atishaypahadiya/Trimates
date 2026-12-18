@@ -39,6 +39,7 @@ export function services(
     keys: new MemoryKeyStore(),
     env: options.env ?? { ANTHROPIC_API_KEY: 'sk-ant-test' },
     home: options.home ?? '/Users/someone',
+    trimatesHome: `${options.home ?? '/Users/someone'}/.trimates`,
     apiBrain: (id, model, key) => {
       keysSeen.push(key);
       return brain(id, model);

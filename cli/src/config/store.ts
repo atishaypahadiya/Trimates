@@ -16,6 +16,11 @@ export type UserConfig = {
   toolRounds?: number;
   // This install's registration with ChatGPT, kept after a sign-out so the next sign-in reuses it. Not secret.
   chatgpt?: { hostId: string; clientId?: string; welcomed?: boolean };
+  // The coding agent chosen with /agent: claude, codex, grok, agy or none. Kept when the program goes missing,
+  // so it comes back once installed again.
+  agent?: string;
+  // How long one call to a coding agent may run before it is stopped (src/agents/runner.ts).
+  agentTimeoutMs?: number;
 };
 
 export interface ConfigStore {

@@ -3,7 +3,7 @@ import { homedir } from 'node:os';
 import { isAbsolute, join, resolve, sep } from 'node:path';
 
 // Folders and files under the home folder that hold credentials. Nothing in them is read, listed or searched.
-const HOME_SECRETS = [
+export const HOME_SECRETS = [
   '.ssh',
   '.aws',
   '.gnupg',

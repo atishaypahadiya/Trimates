@@ -1,6 +1,10 @@
 import { spawn } from 'node:child_process';
 import { statSync } from 'node:fs';
 import { BackgroundShells, type Job } from '../agent/background.js';
+import { AgentRuns } from '../agents/runs.js';
+import { AGENT_TIMEOUT_MS } from '../agents/runner.js';
+import { AGENTS, type AgentId, isAgentId } from '../agents/agents.js';
+import { type Detected, detectAgents } from '../agents/detect.js';
 import { Ambient } from '../agent/ambient.js';
 import { describeReferences, MentionIndex, references } from './mentions.js';
 import { MAX_ROUNDS, type Workspace } from '../agent/loop.js';
@@ -10,7 +14,7 @@ import { type Mode, MODES, SessionRules } from '../tools/permissions.js';
 import { KILL_GRACE_MS } from '../tools/shell.js';
 import { forModel } from '../tools/truncate.js';
 import { Text, useApp, useInput, useWindowSize } from 'ink';
-import { Component, type ReactNode, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { Component, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import type { Brain } from '../brain/brain.js';
 import { revoke, savedCredential } from '../auth/chatgpt.js';
 import { provider, type ProviderId, PROVIDERS } from '../brain/providers.js';
@@ -25,6 +29,7 @@ import { ChatInput } from './chat.js';
 import { COMMANDS, SHORTCUTS } from './commands.js';
 import { useConversation } from './conversation.js';
 import { type HeaderInfo, headerLines } from './header-lines.js';
+import { type AgentChoice, AgentPicker } from './agent-picker.js';
 import { ModelPicker } from './model-picker.js';
 import { CommandPermission } from './permission.js';
 import type { Draft } from './prompt.js';
@@ -110,6 +115,7 @@ function Shell({ version, folder, services, resume = false, dev = false, onRepor
   };
   const [stage, setStage] = useState<Stage>(() => (isTrusted(services.config, folder) ? afterTrust() : { name: 'trust' }));
   const [picking, setPicking] = useState(false);
+  const [pickingAgent, setPickingAgent] = useState(false);
   const [crashing, setCrashing] = useState(false);
   const [saved] = useState(() => (resume && isTrusted(services.config, folder) ? services.sessions.load(folder) : undefined));
   const convo = useConversation(folder, saved ? { entries: [...saved.entries, { kind: 'note', text: 'Continuing the last conversation in this folder.' }], messages: saved.messages } : resume ? { entries: [{ kind: 'note', text: 'No earlier conversation in this folder. This is a new one.' }] } : {});
@@ -130,6 +136,10 @@ function Shell({ version, folder, services, resume = false, dev = false, onRepor
     setMode(rules.mode);
   };
   const [jobs] = useState(() => new BackgroundShells(services.env));
+  const [agentRuns] = useState(() => new AgentRuns());
+  // Read by the tool as it runs, so a choice made with /agent mid-session counts at once.
+  const agentNow = useRef<AgentId | undefined>(undefined);
+  const lastLook = useRef<Promise<Detected[]> | undefined>(undefined);
   const [ambient] = useState(() => new Ambient(services.home, services.env, services.lookBudgetMs));
   // The files @ suggests, read the first time @ is typed in a folder; the screen redraws as they come in.
   const [, setFilesRead] = useState(0);
@@ -143,6 +153,16 @@ function Shell({ version, folder, services, resume = false, dev = false, onRepor
     home: services.home,
     env: services.env,
     jobs,
+    agents: {
+      chosen: () => agentNow.current,
+      path: async (id) => {
+        const look = (await lastLook.current)?.find((d) => d.id === id);
+        return look?.status === 'found' ? look.path : undefined;
+      },
+      runs: agentRuns,
+      timeoutMs: services.config.read().agentTimeoutMs ?? AGENT_TIMEOUT_MS,
+      trimatesHome: services.trimatesHome,
+    },
   };
   // What the next message tells the model first: ! commands the person ran since the last one.
   const context = useRef<string[]>([]);
@@ -150,7 +170,7 @@ function Shell({ version, folder, services, resume = false, dev = false, onRepor
   const bangStop = useRef<(() => void) | undefined>(undefined);
   const [, setJobTick] = useState(0);
   const [frame, setFrame] = useState(0);
-  const toolsRunning = !!convo.live?.tools.length || jobs.running().length > 0 || bang !== undefined;
+  const toolsRunning = !!convo.live?.tools.length || jobs.running().length > 0 || agentRuns.running().length > 0 || bang !== undefined;
   useEffect(() => {
     if (!toolsRunning) return;
     const timer = setInterval(() => setFrame((f) => f + 1), 100);
@@ -170,10 +190,13 @@ function Shell({ version, folder, services, resume = false, dev = false, onRepor
     };
     jobs.on('change', changed);
     jobs.on('end', ended);
+    agentRuns.on('change', changed);
     return () => {
       clearTimeout(timer);
       jobs.off('change', changed);
       jobs.off('end', ended);
+      agentRuns.off('change', changed);
+      void agentRuns.stopAll();
       // Closed from outside, by SIGTERM or the terminal going away: the jobs go at once, and the summary still counts them.
       const running = jobs.running().length;
       if (running && !leaving.current) {
@@ -250,9 +273,10 @@ function Shell({ version, folder, services, resume = false, dev = false, onRepor
       onReport?.(report());
       exit();
     };
-    if (!running) return finish();
-    setToast(`Stopping ${plural(running, 'background job')}…`);
-    void jobs.shutdown().then(finish);
+    const asking = agentRuns.running().length;
+    if (!running && !asking) return finish();
+    setToast(running ? `Stopping ${plural(running, 'background job')}…` : `Stopping ${plural(asking, 'coding agent')}…`);
+    void Promise.all([jobs.shutdown(), agentRuns.stopAll()]).then(finish);
   };
 
   useEffect(() => {
@@ -302,6 +326,41 @@ function Shell({ version, folder, services, resume = false, dev = false, onRepor
     return () => clearTimeout(later);
   }, [chatting, cwd, ambient]);
 
+  // The coding agent chosen with /agent, and what the last look on PATH found. Until that look is back the
+  // choice stands; after it, an agent no longer there is not used.
+  const [agentChoice, setAgentChoice] = useState<AgentChoice>(() => {
+    const saved = services.config.read().agent;
+    return isAgentId(saved) ? saved : 'none';
+  });
+  const [detected, setDetected] = useState<Detected[] | undefined>(undefined);
+  const detect = useCallback(() => {
+    const look = detectAgents(services.env).then((d) => (setDetected(d), d));
+    lastLook.current = look;
+    return look;
+  }, [services.env]);
+  useEffect(() => {
+    if (chatting) void detect();
+  }, [chatting, detect]);
+  const chosenFound = agentChoice === 'none' ? undefined : detected?.find((d) => d.id === agentChoice);
+  const agentGone = agentChoice !== 'none' && chosenFound !== undefined && chosenFound.status !== 'found';
+  const activeAgent = agentChoice === 'none' || agentGone ? undefined : agentChoice;
+  agentNow.current = activeAgent;
+  const goneNoted = useRef(false);
+  useEffect(() => {
+    if (!agentGone || goneNoted.current) return;
+    goneNoted.current = true;
+    const name = AGENTS[agentChoice].name;
+    convo.append({ kind: 'note', text: chosenFound?.status === 'hung' ? `${name} did not answer, so no coding agent is in use. /agent chooses another.` : `${name} is no longer on your PATH, so no coding agent is in use. /agent chooses another.` });
+  }, [agentGone, agentChoice]);
+  const pickAgent = (choice: AgentChoice) => {
+    setPickingAgent(false);
+    goneNoted.current = false;
+    if (choice === agentChoice && !agentGone) return;
+    services.config.write({ ...services.config.read(), agent: choice });
+    setAgentChoice(choice);
+    convo.append({ kind: 'note', text: choice === 'none' ? 'No coding agent now.' : `${AGENTS[choice].name} is the coding agent now. Trimates asks it read-only.` });
+  };
+
   const width = contentWidth(columns);
   const info = useMemo((): HeaderInfo => {
     const home = services.home;
@@ -346,6 +405,9 @@ function Shell({ version, folder, services, resume = false, dev = false, onRepor
       case '/model':
         setPicking(true);
         return true;
+      case '/agent':
+        setPickingAgent(true);
+        return true;
       case '/help':
         convo.append({ kind: 'info', rows: COMMANDS.map((c) => [c.name, c.description]) }, { kind: 'info', rows: SHORTCUTS });
         return true;
@@ -358,7 +420,7 @@ function Shell({ version, folder, services, resume = false, dev = false, onRepor
             ['Model', modelName(brain.model)],
             ['Runs on', where],
             ['Folder', cwd],
-            ['Agent', 'none yet: coding agents come next'],
+            ['Agent', agentStatus()],
             ['Conversation', plural(convo.messages.current.filter((m) => m.role === 'user').length, 'message')],
           ],
         });
@@ -386,19 +448,22 @@ function Shell({ version, folder, services, resume = false, dev = false, onRepor
       case '/permissions': {
         const allowed = rules.list();
         const addresses = rules.listOrigins();
+        const asked = rules.listAgents().flatMap((id) => (isAgentId(id) ? [AGENTS[id].name] : []));
+        const any = allowed.length || addresses.length || asked.length;
         convo.append(
-          allowed.length || addresses.length
+          any
             ? {
                 kind: 'info',
                 rows: [
                   ...(allowed.length ? [['Allowed without asking', allowed.join(', ')] as [string, string]] : []),
                   ...(addresses.length ? [['Addresses to fetch', addresses.join(', ')] as [string, string]] : []),
+                  ...(asked.length ? [['Agents to ask', asked.join(', ')] as [string, string]] : []),
                   ['Lasts', 'until Trimates quits'],
                 ],
               }
             : { kind: 'note', text: MODE_NOTE[mode] },
         );
-        if ((allowed.length || addresses.length) && mode !== 'ask') convo.append({ kind: 'note', text: MODE_NOTE[mode] });
+        if (any && mode !== 'ask') convo.append({ kind: 'note', text: MODE_NOTE[mode] });
         return true;
       }
     }
@@ -411,6 +476,14 @@ function Shell({ version, folder, services, resume = false, dev = false, onRepor
       return true;
     }
     return false;
+  };
+
+  const agentStatus = (): string => {
+    if (agentChoice === 'none') return 'none';
+    const name = AGENTS[agentChoice].name;
+    if (agentGone) return `none (${name} is not on your PATH)`;
+    const version = chosenFound?.status === 'found' ? chosenFound.version : undefined;
+    return `${name}${version ? ` ${version}` : ''}, read-only`;
   };
 
   // A ! command the person runs themselves: no question asked, Escape stops it, and the model hears of it
@@ -553,7 +626,8 @@ function Shell({ version, folder, services, resume = false, dev = false, onRepor
     : jobs.list().length
       ? 'Press Ctrl+B to see background shells'
       : TIPS[sentHere.current % TIPS.length]!;
-  const shownJobs = jobs.list().filter((j) => j.status === 'running' || Date.now() - (j.endedAt ?? 0) < JOB_LINGER_MS);
+  const shownJobs = [...jobs.list(), ...agentRuns.list()].filter((j) => j.status === 'running' || Date.now() - (j.endedAt ?? 0) < JOB_LINGER_MS);
+  const isAgentRun = (id: string) => id.startsWith('ag-');
 
   // Forgets the model in use and what it was reached with, then goes back to choosing one.
   const logout = () => {
@@ -627,6 +701,8 @@ function Shell({ version, folder, services, resume = false, dev = false, onRepor
       {stage.name === 'chat' &&
         (convo.asking ? (
           <CommandPermission key={convo.asking.id} request={convo.asking.request} onAnswer={convo.asking.answer} />
+        ) : pickingAgent ? (
+          <AgentPicker detect={detect} current={agentChoice} onPick={pickAgent} onCancel={() => setPickingAgent(false)} />
         ) : picking ? (
           <ModelPicker brain={stage.brain} {...pickFor(stage.brain)} onPick={(model) => switchModel(stage.brain, model)} onCancel={() => setPicking(false)} />
         ) : (
@@ -636,12 +712,13 @@ function Shell({ version, folder, services, resume = false, dev = false, onRepor
             {...(convo.served ? { served: convo.served } : {})}
             queued={queued}
             mode={mode}
+            {...(activeAgent ? { agent: AGENTS[activeAgent].binary } : {})}
             onCycleMode={cycleMode}
             folder={info.folder}
             fresh={!convo.entries.some((e) => e.kind === 'user')}
             tip={tip}
             {...(bang ? { busy: { verb: 'Running', since: bang.startedAt } } : {})}
-            jobs={{ list: shownJobs, frame, tail: (id, n) => jobs.tail(id, n), viewRows: Math.max(4, rows - 14), onStop: (id) => void jobs.stop(id) }}
+            jobs={{ list: shownJobs, frame, tail: (id, n) => (isAgentRun(id) ? agentRuns.tail(id, n) : jobs.tail(id, n)), viewRows: Math.max(4, rows - 14), onStop: (id) => void (isAgentRun(id) ? agentRuns.stop(id) : jobs.stop(id)) }}
             history={history}
             commands={dev ? [...COMMANDS, { name: '/crash', description: 'Crash on purpose, to test the way out' }] : COMMANDS}
             {...(load ? { load } : {})}

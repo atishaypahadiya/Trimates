@@ -6,6 +6,8 @@ import { commandEnv, KILL_GRACE_MS, maskEnv } from '../tools/shell.js';
 export type JobStatus = 'running' | 'done' | 'failed' | 'stopped';
 
 export type Job = {
+  // A shell the model started, or a call to a coding agent; absent means a shell.
+  kind?: 'shell' | 'agent';
   id: string;
   label: string;
   command: string;

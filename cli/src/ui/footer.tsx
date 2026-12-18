@@ -31,7 +31,7 @@ export function badge(jobs: number, agents: number): string {
 }
 
 // Cut to a width, with an ellipsis when anything goes.
-function cut(text: string, width: number): string {
+export function cut(text: string, width: number): string {
   if (stringWidth(text) <= width) return text;
   if (width <= 0) return '';
   let out = '';

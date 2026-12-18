@@ -3,6 +3,7 @@ export type Command = { name: string; description: string };
 export const COMMANDS: Command[] = [
   { name: '/help', description: 'What Trimates can do, and its keys' },
   { name: '/model', description: 'Choose the model Trimates talks to' },
+  { name: '/agent', description: 'Choose coding agent for handoffs' },
   { name: '/status', description: 'The model, the folder and the agent in use' },
   { name: '/copy', description: 'Copy the last reply' },
   { name: '/clear', description: 'Start a new conversation' },
