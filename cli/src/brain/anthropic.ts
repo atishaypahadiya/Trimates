@@ -37,10 +37,22 @@ export class AnthropicBrain implements Brain {
         },
         { signal },
       );
+      // With fallbacks the answer can come from another model: message_start names the one that starts it,
+      // and a fallback block marks a switch partway. The final message is built from message_start, so it
+      // would name the first model even after a switch.
+      let served: string | undefined;
+      const serve = function* (model: string | undefined): Generator<StreamPart> {
+        if (!model || model === served) return;
+        served = model;
+        yield { type: 'served', model };
+      };
       for await (const event of stream) {
-        if (event.type !== 'content_block_delta') continue;
-        if (event.delta.type === 'text_delta') yield { type: 'text', text: event.delta.text };
-        else if (event.delta.type === 'thinking_delta' && event.delta.thinking) yield { type: 'thinking', text: event.delta.thinking };
+        if (event.type === 'message_start') yield* serve(event.message.model);
+        else if (event.type === 'content_block_start' && event.content_block.type === 'fallback') yield* serve(event.content_block.to.model);
+        else if (event.type === 'content_block_delta') {
+          if (event.delta.type === 'text_delta') yield { type: 'text', text: event.delta.text };
+          else if (event.delta.type === 'thinking_delta' && event.delta.thinking) yield { type: 'thinking', text: event.delta.thinking };
+        }
       }
       const final = await stream.finalMessage();
       if (final.stop_reason === 'refusal') throw new BrainError('refused', 'The model declined to answer.');

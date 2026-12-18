@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { fakeServer, type FakeServer, json, sse } from '../test/fake-server.js';
 import { AnthropicBrain } from './anthropic.js';
-import { BrainError, type Brain, type StreamPart } from './brain.js';
+import { BrainError, type Brain, type StreamPart, type TextPart } from './brain.js';
 import { GoogleBrain } from './google.js';
 import { OpenAICompatibleBrain } from './openai-compatible.js';
 
@@ -16,11 +16,15 @@ const serve = async (routes: Parameters<typeof fakeServer>[0]) => {
   return s;
 };
 
-async function parts(brain: Brain) {
+// Every part, including which model answered.
+async function all(brain: Brain) {
   const out: StreamPart[] = [];
   for await (const part of brain.stream('Be brief.', [{ role: 'user', content: 'hi' }], new AbortController().signal)) out.push(part);
   return out;
 }
+
+// What is written: the reply and the thinking.
+const parts = async (brain: Brain) => (await all(brain)).filter((p): p is TextPart => p.type !== 'served');
 
 async function collect(brain: Brain) {
   return (await parts(brain)).filter((p) => p.type === 'text').map((p) => p.text).join('');

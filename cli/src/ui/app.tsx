@@ -283,6 +283,7 @@ function Shell({ version, folder, services, resume = false, dev = false, onRepor
           <ChatInput
             brain={stage.brain}
             live={convo.live}
+            {...(convo.served ? { served: convo.served } : {})}
             queued={queued}
             history={history}
             commands={dev ? [...COMMANDS, { name: '/crash', description: 'Crash on purpose, to test the way out' }] : COMMANDS}

@@ -5,6 +5,9 @@ import type { Entry } from './blocks.js';
 
 export type Live = { text: string; thinking: string; startedAt: number; firstTextAt?: number };
 
+// The model that answered last, and the one that was asked: they differ when the provider fell back.
+export type Served = { asked: string; model: string };
+
 // A run this long ends with one dim line saying how long it took; a quick reply does not need it.
 export const WORKED_MS = 10_000;
 
@@ -12,6 +15,7 @@ export const WORKED_MS = 10_000;
 export function useConversation(folder: string, initial: { entries?: Entry[]; messages?: ChatMessage[] } = {}) {
   const [entries, setEntries] = useState<Entry[]>(initial.entries ?? []);
   const [live, setLive] = useState<Live | undefined>(undefined);
+  const [served, setServed] = useState<Served | undefined>(undefined);
   const messages = useRef<ChatMessage[]>(initial.messages ?? []);
   const controller = useRef<AbortController | undefined>(undefined);
 
@@ -28,6 +32,10 @@ export function useConversation(folder: string, initial: { entries?: Entry[]; me
     try {
       for await (const part of brain.stream(systemPrompt(folder), turn, abort.signal)) {
         if (abort.signal.aborted) break;
+        if (part.type === 'served') {
+          setServed({ asked: brain.model, model: part.model });
+          continue;
+        }
         if (part.replacesThinking) state.thinking = '';
         if (part.type === 'thinking') state.thinking += part.text;
         else {
@@ -71,5 +79,5 @@ export function useConversation(folder: string, initial: { entries?: Entry[]; me
     setEntries([]);
   };
 
-  return { entries, live, append, send, stop, clear, messages };
+  return { entries, live, served, append, send, stop, clear, messages };
 }

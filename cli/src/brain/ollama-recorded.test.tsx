@@ -5,7 +5,7 @@ import { type FakeServer, fakeServer } from '../test/fake-server.js';
 import { body, renderAt, screen, tick, unmountAll } from '../test/render.js';
 import { FOLDER, services } from '../test/services.js';
 import { App } from '../ui/app.js';
-import type { StreamPart } from './brain.js';
+import type { TextPart } from './brain.js';
 import { localBrain } from './providers.js';
 
 // Recorded from Ollama 0.12.3 with qwen3:4b on 2026-12-17: our own request for "wassup", the reply
@@ -45,8 +45,8 @@ async function ollama(show: Buffer | null = SHOW) {
 }
 
 async function parts(url: string) {
-  const out: StreamPart[] = [];
-  for await (const p of localBrain('ollama', url, 'qwen3:4b').stream('system', [{ role: 'user', content: 'wassup' }], new AbortController().signal)) out.push(p);
+  const out: TextPart[] = [];
+  for await (const p of localBrain('ollama', url, 'qwen3:4b').stream('system', [{ role: 'user', content: 'wassup' }], new AbortController().signal)) if (p.type !== 'served') out.push(p);
   return out;
 }
 
@@ -137,10 +137,10 @@ describe('Ollama with qwen3:4b, stopped while it is still thinking', () => {
   it('gives no reasoning back as the reply when the stream is stopped', async () => {
     const s = await stillThinking();
     const abort = new AbortController();
-    const out: StreamPart[] = [];
+    const out: TextPart[] = [];
     const run = (async () => {
       try {
-        for await (const p of localBrain('ollama', s.url, 'qwen3:4b').stream('system', [{ role: 'user', content: 'wassup' }], abort.signal)) out.push(p);
+        for await (const p of localBrain('ollama', s.url, 'qwen3:4b').stream('system', [{ role: 'user', content: 'wassup' }], abort.signal)) if (p.type !== 'served') out.push(p);
       } catch {}
     })();
     for (let i = 0; i < 50 && !out.length; i++) await tick();

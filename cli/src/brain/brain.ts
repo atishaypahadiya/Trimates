@@ -2,7 +2,9 @@ export type ChatMessage = { role: 'user' | 'assistant'; content: string };
 
 // Reasoning models send their thinking before the answer; the screen keeps it apart.
 // replacesThinking: what was sent as thinking was the reply after all, as when a reasoning block never closed.
-export type StreamPart = { type: 'text' | 'thinking'; text: string; replacesThinking?: boolean };
+// served: the model that is answering, when the provider can answer with another than the one asked for.
+export type TextPart = { type: 'text' | 'thinking'; text: string; replacesThinking?: boolean };
+export type StreamPart = TextPart | { type: 'served'; model: string };
 
 export interface Brain {
   readonly provider: string;
@@ -78,10 +80,10 @@ export class ThinkSplitter {
     if (this.implicit && this.state === 'start' && !this.held) this.implicit = false;
   }
 
-  push(chunk: string): StreamPart[] {
+  push(chunk: string): TextPart[] {
     let text = this.held + chunk;
     this.held = '';
-    const out: StreamPart[] = [];
+    const out: TextPart[] = [];
     if (this.state === 'start') {
       const lead = text.trimStart();
       if (OPEN.startsWith(lead) && lead.length < OPEN.length) {
@@ -115,7 +117,7 @@ export class ThinkSplitter {
     return out;
   }
 
-  flush(): StreamPart[] {
+  flush(): TextPart[] {
     const rest = this.held;
     this.held = '';
     // Reasoning that was only assumed and never closed was the reply all along.
@@ -127,7 +129,7 @@ export class ThinkSplitter {
     return [{ type: this.state === 'thinking' ? 'thinking' : 'text', text: rest }];
   }
 
-  private think(text: string): StreamPart {
+  private think(text: string): TextPart {
     if (this.implicit) this.thought += text;
     return { type: 'thinking', text };
   }

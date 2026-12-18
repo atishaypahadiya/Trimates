@@ -3,7 +3,7 @@ import { useState } from 'react';
 import type { Brain } from '../brain/brain.js';
 import { modelName } from '../local/detect.js';
 import type { Command } from './commands.js';
-import type { Live } from './conversation.js';
+import type { Live, Served } from './conversation.js';
 import { printable } from './printable.js';
 import { type Draft, PromptBox } from './prompt.js';
 import { type Run, Runs } from './runs.js';
@@ -11,10 +11,12 @@ import { Status } from './status.js';
 import { contentWidth } from './theme.js';
 
 // In a narrow window the hint keeps its first part and the model's name is cut, so it stays one line.
-function Hint({ brain, notice }: { brain: Brain; notice?: string }) {
+function Hint({ brain, served, notice }: { brain: Brain; served?: Served; notice?: string }) {
   const width = contentWidth(useWindowSize().columns);
+  // The model that last answered, while the brain is still the one that asked it.
+  const model = served?.asked === brain.model ? served.model : brain.model;
   // The program asks apps to say when a request uses the person's ChatGPT plan.
-  const right = `${printable(modelName(brain.model))}${brain.provider === 'chatgpt' ? ' · Using ChatGPT plan' : ''} · no agent`;
+  const right = `${printable(modelName(model))}${brain.provider === 'chatgpt' ? ' · Using ChatGPT plan' : ''} · no agent`;
   const full = notice ?? '/ for commands · esc to stop';
   const left = full.length + 2 + right.length <= width ? full : full.split(' · ')[0]!;
   return (
@@ -32,6 +34,7 @@ function Hint({ brain, notice }: { brain: Brain; notice?: string }) {
 type ChatInputProps = {
   brain: Brain;
   live: Live | undefined;
+  served?: Served;
   queued: string[];
   runs?: Run[];
   history: string[];
@@ -44,7 +47,7 @@ type ChatInputProps = {
 };
 
 // The bottom of the chat: what is working, what waits its turn, the input box and the hint line.
-export function ChatInput({ brain, live, queued, runs = [], history, commands, load, notice, onSubmit, onCommand, onStop }: ChatInputProps) {
+export function ChatInput({ brain, live, served, queued, runs = [], history, commands, load, notice, onSubmit, onCommand, onStop }: ChatInputProps) {
   const running = live !== undefined || runs.length > 0;
   const [inRuns, setInRuns] = useState(false);
   useInput(
@@ -67,7 +70,7 @@ export function ChatInput({ brain, live, queued, runs = [], history, commands, l
         history={history}
         commands={commands}
         {...(load ? { load } : {})}
-        hint={<Hint brain={brain} {...(notice ? { notice } : {})} />}
+        hint={<Hint brain={brain} {...(served ? { served } : {})} {...(notice ? { notice } : {})} />}
         onSubmit={onSubmit}
         onCommand={onCommand}
         {...(runs.length ? { onDownOut: () => setInRuns(true) } : {})}
