@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { AgentId } from '../agents/agents.js';
 import { AgentRuns } from '../agents/runs.js';
-import { type FakeAgentPlan, fakeAgents } from '../test/fake-agents.js';
+import { type FakeAgentPlan, fakeAgents, gone } from '../test/fake-agents.js';
 import { projectRoot } from './agent.js';
 import { runTool } from './index.js';
 import { type Decision, type Mode, type PermissionRequest, SessionRules } from './permissions.js';
@@ -180,7 +180,7 @@ describe('ask_coding_agent', () => {
     expect(outcome.summary).toMatch(/^stopped after/);
     expect(runs.list()[0]!.status).toBe('stopped');
     const { pid, childPid } = fakes.calls()[0]!;
-    for (const p of [pid, childPid]) expect(() => process.kill(p!, 0)).toThrow();
+    for (const p of [pid, childPid]) expect(await gone(p)).toBe(true);
   });
 
   it('tells the model when the person stopped it from its row, with what it had said', async () => {

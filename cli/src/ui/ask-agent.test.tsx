@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
-import { type FakeAgentPlan, fakeAgents } from '../test/fake-agents.js';
+import { type FakeAgentPlan, fakeAgents, gone } from '../test/fake-agents.js';
 import type { FakeBrainScript } from '../test/fake-brain.js';
 import { body, renderAt, screen, tick, unmountAll, until } from '../test/render.js';
 import { services } from '../test/services.js';
@@ -107,7 +107,7 @@ describe('asking the coding agent', () => {
     r.stdin.write('x');
     await until(r, (f) => /Claude Code · stopped · \d+s/.test(f), 6000);
     const { pid, childPid } = fakes.calls().find((c) => c.argv.includes('-p'))!;
-    for (const p of [pid, childPid]) expect(() => process.kill(p!, 0)).toThrow();
+    for (const p of [pid, childPid]) expect(await gone(p)).toBe(true);
     await until(r, (f) => f.includes('It is in src/cart.ts.'));
   });
 });

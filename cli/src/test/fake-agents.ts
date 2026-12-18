@@ -103,12 +103,16 @@ export function fakeAgents(dir: string, plans: Partial<Record<AgentId, FakeAgent
 }
 
 // Whether a process is still there.
-export function alive(pid: number | undefined): boolean {
-  if (!pid) return false;
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
+// Whether a process has ended within ms. Straight after SIGKILL it still answers signal 0 for a moment
+// while the kernel takes it down, so a single look can see one that is already on its way out.
+export async function gone(pid: number | undefined, ms = 1000): Promise<boolean> {
+  if (!pid) return true;
+  for (const start = Date.now(); Date.now() - start < ms; await new Promise((resolve) => setTimeout(resolve, 10))) {
+    try {
+      process.kill(pid, 0);
+    } catch {
+      return true;
+    }
   }
+  return false;
 }

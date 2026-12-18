@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { alive, type FakeAgentPlan, fakeAgents } from '../test/fake-agents.js';
+import { type FakeAgentPlan, fakeAgents, gone } from '../test/fake-agents.js';
 import { MAX_ARGV_PROMPT } from './adapters.js';
 import { AGENTS, type AgentId } from './agents.js';
 import { cleanLine, fenceProfile, nocase, ProcessRunner, SECRET_PARTS } from './runner.js';
@@ -211,8 +211,8 @@ describe('stopping a call', () => {
       // SIGTERM at the time limit, then SIGKILL two seconds later.
       expect(Date.now() - started).toBeLessThan(4500);
       const call = fakes.calls()[0]!;
-      expect(alive(call.pid), 'the agent').toBe(false);
-      expect(alive(call.childPid), 'what it started').toBe(false);
+      expect(await gone(call.pid), 'the agent').toBe(true);
+      expect(await gone(call.childPid), 'what it started').toBe(true);
     });
 
   it('stops at once on stop(), Antigravity under script included, with no orphan', async () => {
@@ -223,8 +223,8 @@ describe('stopping a call', () => {
     const r = await handle.done;
     expect(r).toMatchObject({ stopped: true, timedOut: false });
     const call = fakes.calls()[0]!;
-    expect(alive(call.pid)).toBe(false);
-    expect(alive(call.childPid)).toBe(false);
+    expect(await gone(call.pid)).toBe(true);
+    expect(await gone(call.childPid)).toBe(true);
   });
 
   it('stops when the turn is aborted, as Esc does', async () => {
@@ -234,13 +234,13 @@ describe('stopping a call', () => {
     await expect.poll(() => fakes.calls().length).toBe(1);
     abort.abort();
     expect(await handle.done).toMatchObject({ stopped: true });
-    expect(alive(fakes.calls()[0]!.childPid)).toBe(false);
+    expect(await gone(fakes.calls()[0]!.childPid)).toBe(true);
   });
 
   it('leaves nothing behind when the agent ends by itself but its child does not', async () => {
     const { fakes, run } = setup('grok', { child: true });
     await run(PROMPT).done;
-    expect(alive(fakes.calls()[0]!.childPid)).toBe(false);
+    expect(await gone(fakes.calls()[0]!.childPid)).toBe(true);
   });
 });
 
