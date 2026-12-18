@@ -293,7 +293,7 @@ function Shell({ version, folder, services, resume = false, dev = false, onRepor
 
   const run = (brain: Brain, text: string) => {
     sentHere.current++;
-    void convo.send(brain, text, workspace, services.config.read().toolRounds ?? MAX_ROUNDS).then(({ outcome, ms }) => {
+    void convo.send(brain, text, workspace, { maxRounds: services.config.read().toolRounds ?? MAX_ROUNDS }).then(({ outcome, ms }) => {
       if (outcome !== 'stopped' && ms >= NOTIFY_MS && terminal?.focused === false) terminal.notify(`Trimates: ${outcome === 'done' ? 'the reply is ready' : 'the reply failed'} after ${duration(ms)}`);
     });
   };

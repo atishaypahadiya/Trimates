@@ -1,10 +1,8 @@
 import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, readdirSync } from 'node:fs';
-import { dirname, join } from 'node:path';
-import { scrub } from '../term/errors.js';
-import { blocked, failed } from './fs.js';
+import { dirname } from 'node:path';
 import { holdsSecrets, isSecret, resolvePath, SECRET_GLOBS, tidy } from './paths.js';
-import type { Tool, ToolContext, ToolOutcome } from './types.js';
+import type { ToolContext } from './types.js';
 import { globToRegExp } from './walk.js';
 
 export const NEEDS_WRITE = 'Command requires write/execution permission (not enabled in read-only mode yet).';
@@ -292,12 +290,11 @@ export function refusal(command: string, ctx: Pick<ToolContext, 'home'> & { cwd:
     const { paths, unchecked } = pathsIn(words, ctx.cwd);
     if (unchecked) return { kind: 'write', message: `the glob ${unchecked} reaches into folders Trimates cannot check` };
     // git names a file in a commit as rev:path, which no path check above sees.
-    const inCommits = cmd === 'git' ? args.filter((a) => /^[^-][^:]*:./.test(a)).map((a) => resolvePath(a.slice(a.indexOf(':') + 1), { cwd, home: ctx.home })) : [];
-    const secret = [cwd, ...paths, ...inCommits].find((p) => isSecret(p, ctx.home));
+    const secret = [cwd, ...paths].find((p) => isSecret(p, ctx.home));
     if (secret) return { kind: 'blocked', message: 'it reads a credential', path: secret };
     if (cmd === 'git') {
-      const blob = gitBlobArgument(args, cwd);
-      if (blob) return { kind: 'write', message: `${blob} names a file's contents by id, which Trimates cannot check for credentials` };
+      const deep = gitDeepRefusal(args, cwd, ctx.home);
+      if (deep) return deep;
     }
     if (RECURSIVE(cmd!, args)) {
       const roots = paths.filter((p) => existsSync(p));
@@ -308,23 +305,43 @@ export function refusal(command: string, ctx: Pick<ToolContext, 'home'> & { cwd:
   return undefined;
 }
 
-// A revision that is really a file's contents: git show <blob id> prints it, and a tag can point at one.
-// Each operand of show, diff and log is asked about, with the repository's programs off.
-function gitBlobArgument(args: string[], cwd: string): string | undefined {
+const git = (args: string[], cwd: string) => {
+  try {
+    return execFileSync('git', args, { cwd, env: { ...process.env, ...GIT_SAFETY }, stdio: ['ignore', 'pipe', 'ignore'], timeout: 3000 }).toString().trim();
+  } catch {
+    return '';
+  }
+};
+
+// What git itself would reach that a path check cannot see: a file named inside a revision (HEAD:path,
+// :path, :2:path), a revision that is really a file's contents (a blob id, or a tag that peels to one), and
+// a repository that sets up filter programs.
+function gitDeepRefusal(args: string[], cwd: string, home: string): Refusal | undefined {
   let i = 0;
   while (i < args.length && args[i]!.startsWith('-')) i += args[i] === '-C' ? 2 : 1;
   const sub = args[i];
-  if (!sub || !['show', 'diff', 'log', 'whatchanged'].includes(sub)) return undefined;
+  if (!sub) return undefined;
   const rest = args.slice(i + 1);
   const end = rest.indexOf('--');
-  for (const a of end === -1 ? rest : rest.slice(0, end)) {
-    if (a.startsWith('-') || /^[^:]*:./.test(a) || existsSync(resolvePath(a, { cwd }))) continue;
-    let type = '';
-    try {
-      type = execFileSync('git', ['cat-file', '-t', a], { cwd, env: { ...process.env, ...GIT_SAFETY }, stdio: ['ignore', 'pipe', 'ignore'], timeout: 3000 }).toString().trim();
-    } catch {}
-    if (type === 'blob') return a;
-  }
+  const operands = (end === -1 ? rest : rest.slice(0, end)).filter((a) => !a.startsWith('-'));
+  const top = git(['rev-parse', '--show-toplevel'], cwd) || cwd;
+  for (const operand of operands)
+    for (const part of operand.replace(/^\^/, '').split(/\.{2,3}/)) {
+      if (!part) continue;
+      const colon = part.indexOf(':');
+      if (colon !== -1) {
+        // git reads the path after the colon from the repository's root, or from here with ./ or ../.
+        const path = part.startsWith(':') ? part.replace(/^:(\d:)?/, '') : part.slice(colon + 1);
+        if (!path) continue;
+        const secret = [resolvePath(path, { cwd, home }), resolvePath(path, { cwd: top, home }), resolvePath(path, { cwd: home, home })].find((p) => isSecret(p, home));
+        if (secret) return { kind: 'blocked', message: 'it reads a credential', path: secret };
+      } else if (['show', 'diff', 'log', 'whatchanged'].includes(sub) && git(['cat-file', '-t', `${part}^{}`], cwd) === 'blob')
+        return { kind: 'write', message: `${part} names a file's contents by id, which Trimates cannot check for credentials` };
+    }
+  // Filters run on git status and diff; the empty-tree attributes stop .gitattributes, not .git/info/attributes.
+  if (git(['config', '--get-regexp', '^filter\\.'], cwd)) return { kind: 'write', message: 'this repository sets up filter programs for git to run' };
+  const gitDir = git(['rev-parse', '--absolute-git-dir'], cwd);
+  if (gitDir && existsSync(`${gitDir}/info/attributes`)) return { kind: 'write', message: 'this repository has its own attributes, which can run programs' };
   return undefined;
 }
 
@@ -339,14 +356,10 @@ function gitArgs(args: string[], cwd: string, home: string): string[] {
   if (!sub || !GIT_CONTENT.has(sub)) return args;
   const head = args.slice(0, i + 1);
   let rest = args.slice(i + 1);
-  // After everything given, so they win over an option given earlier; git grep reads whatever follows its
-  // pattern as revisions, and gets its one flag first.
+  // First, where no option given before them can take them as its value; anything given after that would
+  // undo them (--ext-diff, --textconv and their abbreviations) is refused.
   const safety = sub === 'grep' || sub === 'blame' ? ['--no-textconv'] : ['--no-ext-diff', '--no-textconv'];
-  const withSafety = (r: string[]) => {
-    if (sub === 'grep') return [...head, ...safety, ...r];
-    const end = r.indexOf('--');
-    return end === -1 ? [...head, ...r, ...safety] : [...head, ...r.slice(0, end), ...safety, ...r.slice(end)];
-  };
+  const withSafety = (r: string[]) => [...head, ...safety, ...r];
   // blame names one file, already checked; a file named as rev:path is checked by the caller too.
   if (sub === 'blame' || rest.some((a) => /^[^-][^:]*:./.test(a))) return withSafety(rest);
   // git grep reads its first operand as the pattern unless -e or -f gives it.
@@ -415,7 +428,7 @@ const GIT_SAFETY: Record<string, string> = {
 const SENSITIVE_VAR = /KEY|TOKEN|SECRET|PASS(WORD)?$|PASSWD|AUTH|CRED|COOKIE|SESSION|PRIVATE/i;
 
 // env and printenv print every variable; values with credential-like names are hidden.
-function maskEnv(text: string): string {
+export function maskEnv(text: string): string {
   return text
     .split('\n')
     .map((l) => {
@@ -481,42 +494,5 @@ export function runCommand(command: string, cwd: string, options: { signal: Abor
   });
 }
 
-const str = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : undefined);
-
-export const shellTool: Tool = {
-  spec: {
-    name: 'run_readonly_shell',
-    description:
-      'Run a read-only shell command, such as ls, cat, head, rg, grep, find, wc, du, ps, lsof, which or a read-only git command (status, log, diff, show, branch, ls-files, remote -v). Pipes are fine. Commands that write, delete, install, redirect output, expand variables or run code are refused. Use it when the dedicated tools do not cover what you need.',
-    parameters: {
-      type: 'object',
-      properties: {
-        command: { type: 'string', description: 'The command, as typed into a shell.' },
-        cwd: { type: 'string', description: 'Folder to run it in. Default: the working directory.' },
-        timeout_ms: { type: 'integer', description: `Stop it after this long, up to ${MAX_TIMEOUT_MS}. Default ${DEFAULT_TIMEOUT_MS}.` },
-      },
-      required: ['command'],
-    },
-  },
-  label: (input, ctx) => ({ verb: 'Ran', target: `${str(input.command) ?? ''} · ${tidy(resolvePath(str(input.cwd) ?? '.', ctx), ctx.home)}` }),
-  async run(input, ctx): Promise<ToolOutcome> {
-    const command = str(input.command);
-    const cwd = resolvePath(str(input.cwd) ?? '.', ctx);
-    const target = `${command ?? ''} · ${tidy(cwd, ctx.home)}`;
-    if (!command) return failed('Ran', target, 'run_readonly_shell needs a command.');
-    const why = refusal(command, { cwd, home: ctx.home });
-    if (why?.kind === 'blocked') return blocked('Ran', why.path!, ctx.home);
-    if (why?.kind === 'wide') return failed('Not run', target, `Not run: ${why.message}.`);
-    if (why) return { output: `${NEEDS_WRITE} Not run: ${why.message}.`, isError: true, failed: true, verb: 'Not run', target, summary: 'needs write permission, not enabled yet', detail: [why.message] };
-    const timeoutMs = typeof input.timeout_ms === 'number' && input.timeout_ms > 0 ? Math.min(MAX_TIMEOUT_MS, input.timeout_ms) : DEFAULT_TIMEOUT_MS;
-    const parsed = lex(command, ctx.home) as Parsed;
-    const r = await runCommand(rebuild(parsed, cwd, ctx.home), cwd, { signal: ctx.signal, timeoutMs, env: ctx.env });
-    let text = scrub(r.output, ctx.env).replace(/\s+$/, '');
-    if (/^(env|printenv)$/.test(value(parsed.segments[0]![0]!)) || parsed.segments.some((s) => /^(env|printenv)$/.test(value(s[0]!)))) text = maskEnv(text);
-    const rows = text ? text.split('\n') : [];
-    const ended = r.aborted ? 'stopped' : r.timedOut ? `stopped after ${Math.round(timeoutMs / 1000)}s` : `exit ${r.code}`;
-    const summary = `${ended} · ${rows.length ? `${rows.length} ${rows.length === 1 ? 'line' : 'lines'}` : 'no output'}`;
-    const note = r.timedOut ? `\n[stopped after ${timeoutMs} ms; ask for a longer timeout_ms if it needs more]` : r.truncated ? '\n[output cut at 1 MB]' : '';
-    return { output: `${text || '(no output)'}\n[${ended}]${note}`, verb: 'Ran', target, summary, detail: rows, ...(r.code !== 0 ? { isError: true } : {}) };
-  },
-};
+// Whether a command prints the environment, whose credential-like values are then hidden.
+export const printsEnvironment = (parsed: Parsed) => parsed.segments.some((s) => /^(env|printenv)$/.test(value(s[0]!)));

@@ -77,7 +77,7 @@ describe('tool calls on screen', () => {
   });
 
   it('shows a running tool with the spinner, then its result', async () => {
-    const { r } = app({ replies: [[{ tool: 'run_readonly_shell', input: { command: 'sleep 0.6' } }], ['Slept.']] });
+    const { r } = app({ replies: [[{ tool: 'run_shell', input: { command: 'sleep 0.6' } }], ['Slept.']] });
     await say(r, 'sleep');
     await until(r, (f) => /[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] Ran sleep 0\.6 · ~\/shop/.test(f));
     await until(r, (f) => f.includes('● Ran sleep 0.6 · ~/shop'));

@@ -47,8 +47,8 @@ describe('a turn with tools', () => {
       replies: [
         [
           'Looking.',
-          { tool: 'run_readonly_shell', input: { command: 'sleep 0.6 && cat a.txt' }, id: 'slow' },
-          { tool: 'run_readonly_shell', input: { command: 'sleep 0.6 && cat b.txt' }, id: 'fast' },
+          { tool: 'run_shell', input: { command: 'sleep 0.6 && cat a.txt' }, id: 'slow' },
+          { tool: 'run_shell', input: { command: 'sleep 0.6 && cat b.txt' }, id: 'fast' },
         ],
         ['Both read.'],
       ],
@@ -74,7 +74,7 @@ describe('a turn with tools', () => {
     expect(end).toMatchObject({ outcome: 'done', toolsRan: 2 });
     expect(brain.sent.map((s) => s.system)).toEqual([`cwd ${dir}`, 'cwd /', 'cwd /']);
     expect(toolMessage(brain.sent[2]!.messages.slice(3)).results[0]!.output).toContain('alpha');
-    expect(brain.sent[0]!.tools!.map((t) => t.name)).toEqual(['list_dir', 'read_file', 'glob_files', 'grep_text', 'set_workdir', 'run_readonly_shell']);
+    expect(brain.sent[0]!.tools!.map((t) => t.name)).toEqual(['list_dir', 'read_file', 'glob_files', 'grep_text', 'set_workdir', 'run_shell', 'start_background_shell', 'read_background_output', 'wait_background_job', 'stop_background_job']);
   });
 
   it('stops after the round cap and says so, so the person can let it go on', async () => {
@@ -96,7 +96,7 @@ describe('a turn with tools', () => {
 
   it('stops at once on Escape, ending the running command', async () => {
     const abort = new AbortController();
-    const { done } = turn({ replies: [[{ tool: 'run_readonly_shell', input: { command: 'sleep 20' } }], ['never']] }, { signal: abort.signal, events: { toolStart: () => setTimeout(() => abort.abort(), 100) } });
+    const { done } = turn({ replies: [[{ tool: 'run_shell', input: { command: 'sleep 20' } }], ['never']] }, { signal: abort.signal, events: { toolStart: () => setTimeout(() => abort.abort(), 100) } });
     const started = Date.now();
     const end = await done;
     expect(end.outcome).toBe('stopped');

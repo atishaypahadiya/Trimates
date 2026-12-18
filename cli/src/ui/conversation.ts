@@ -2,11 +2,15 @@ import { useRef, useState } from 'react';
 import { MAX_ROUNDS, runTurn, type TurnEnd, type Workspace } from '../agent/loop.js';
 import { type Brain, BrainError, type ChatMessage, hint, type ToolCall } from '../brain/brain.js';
 import { systemPrompt } from '../brain/system.js';
-import type { ToolOutcome } from '../tools/types.js';
+import type { Decision, PermissionRequest, SessionRules } from '../tools/permissions.js';
+import type { Permit, ToolOutcome } from '../tools/types.js';
 import { duration, type Entry } from './blocks.js';
 
 // tools: the calls running now, each as the line it shows.
 export type Live = { text: string; thinking: string; startedAt: number; firstTextAt?: number; tools: { id: string; verb: string; target: string }[] };
+
+// A question waiting for the person's answer, first come first asked.
+export type Asking = { request: PermissionRequest; answer: (decision: Decision) => void };
 
 // The model that answered last, and the one that was asked: they differ when the provider fell back.
 export type Served = { asked: string; model: string };
@@ -21,17 +25,44 @@ export function useConversation(_folder: string, initial: { entries?: Entry[]; m
   const [entries, setEntries] = useState<Entry[]>(initial.entries ?? []);
   const [live, setLive] = useState<Live | undefined>(undefined);
   const [served, setServed] = useState<Served | undefined>(undefined);
+  const [asking, setAsking] = useState<Asking[]>([]);
   const messages = useRef<ChatMessage[]>(initial.messages ?? []);
   const controller = useRef<AbortController | undefined>(undefined);
 
   const append = (...more: Entry[]) => setEntries((now) => [...now, ...more]);
 
-  // Resolves once the reply is done, failed or stopped; says which.
-  const send = async (brain: Brain, text: string, workspace: Workspace, maxRounds = MAX_ROUNDS): Promise<{ outcome: 'done' | 'failed' | 'stopped' | 'limit'; ms: number }> => {
+  // Resolves once the reply is done, failed or stopped; says which. context goes to the model ahead of the
+  // message, unseen: what the person ran with ! and how background jobs ended.
+  const send = async (
+    brain: Brain,
+    text: string,
+    workspace: Workspace,
+    options: { maxRounds?: number; rules?: SessionRules; context?: string[] } = {},
+  ): Promise<{ outcome: 'done' | 'failed' | 'stopped' | 'limit'; ms: number }> => {
+    const maxRounds = options.maxRounds ?? MAX_ROUNDS;
     append({ kind: 'user', text });
-    const turn: ChatMessage[] = [...messages.current, { role: 'user', content: text }];
+    const content = options.context?.length ? `${options.context.join('\n\n')}\n\n${text}` : text;
+    const turn: ChatMessage[] = [...messages.current, { role: 'user', content }];
     const abort = new AbortController();
     controller.current = abort;
+    // A No ends the turn, so the person can say what to do instead; Escape, or any end, answers what is still open with No.
+    const permit: Permit | undefined = options.rules && {
+      rules: options.rules,
+      declined: () => abort.abort(),
+      ask: (request) =>
+        new Promise<Decision>((resolve) => {
+          const item: Asking = {
+            request,
+            answer: (decision) => {
+              setAsking((q) => q.filter((x) => x !== item));
+              resolve(decision);
+            },
+          };
+          if (abort.signal.aborted) return resolve('no');
+          abort.signal.addEventListener('abort', () => item.answer('no'), { once: true });
+          setAsking((q) => [...q, item]);
+        }),
+    };
     const state: Live = { text: '', thinking: '', startedAt: Date.now(), tools: [] };
     // When the current round began: the first, or the one after the last tools finished.
     let roundStart = state.startedAt;
@@ -44,7 +75,7 @@ export function useConversation(_folder: string, initial: { entries?: Entry[]; m
         brain,
         system: (cwd) => systemPrompt(cwd, workspace.home),
         messages: turn,
-        workspace,
+        workspace: permit ? { ...workspace, permit } : workspace,
         signal: abort.signal,
         maxRounds,
         events: {
@@ -123,5 +154,5 @@ export function useConversation(_folder: string, initial: { entries?: Entry[]; m
     setEntries([]);
   };
 
-  return { entries, live, served, append, send, stop, clear, messages };
+  return { entries, live, served, asking: asking[0], append, send, stop, clear, messages };
 }

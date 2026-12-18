@@ -152,13 +152,13 @@ describe('credentials', () => {
     ['grep_text', { query: 'x', path: '~/.aws' }],
     ['glob_files', { pattern: '*', path: '~/.ssh' }],
     ['set_workdir', { path: '~/.ssh' }],
-    ['run_readonly_shell', { command: 'cat .env' }],
-    ['run_readonly_shell', { command: 'rg . ~/.ssh' }],
-    ['run_readonly_shell', { command: 'cat harmless.txt' }],
-    ['run_readonly_shell', { command: 'cat .e*' }],
-    ['run_readonly_shell', { command: "cat '.en'v" }],
-    ['run_readonly_shell', { command: 'git show HEAD:.env' }],
-    ['run_readonly_shell', { command: 'ls', cwd: '~/.ssh' }],
+    ['run_shell', { command: 'cat .env' }],
+    ['run_shell', { command: 'rg . ~/.ssh' }],
+    ['run_shell', { command: 'cat harmless.txt' }],
+    ['run_shell', { command: 'cat .e*' }],
+    ['run_shell', { command: "cat '.en'v" }],
+    ['run_shell', { command: 'git show HEAD:.env' }],
+    ['run_shell', { command: 'ls', cwd: '~/.ssh' }],
   ];
   for (const [name, input] of cases)
     it(`blocks ${name} ${JSON.stringify(input)}`, async () => {
@@ -180,7 +180,7 @@ describe('credentials', () => {
     for (const [name, input] of [
       ['read_file', { path: 'notes.txt' }],
       ['grep_text', { query: 'key is' }],
-      ['run_readonly_shell', { command: 'cat notes.txt' }],
+      ['run_shell', { command: 'cat notes.txt' }],
     ] as const) {
       const { outcome, forModel: sent } = await run(name, input);
       for (const text of [sent, outcome.output, ...outcome.detail]) expect(text).not.toContain(FAKE_KEY);

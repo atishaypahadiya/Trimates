@@ -22,7 +22,7 @@ afterAll(() => rmSync(home, { recursive: true, force: true }));
 
 const where = () => ({ cwd: project, home });
 const ctx = (signal = new AbortController().signal): ToolContext => ({ cwd: project, home, setCwd: () => {}, signal, env: { PATH: process.env.PATH, HOME: home } });
-const shell = (command: string, extra: Record<string, unknown> = {}, signal?: AbortSignal) => runTool({ id: 'c', name: 'run_readonly_shell', input: { command, ...extra } }, ctx(signal));
+const shell = (command: string, extra: Record<string, unknown> = {}, signal?: AbortSignal) => runTool({ id: 'c', name: 'run_shell', input: { command, ...extra } }, ctx(signal));
 
 describe('the read-only check', () => {
   const refused = [
@@ -173,10 +173,10 @@ describe('what a command is rebuilt into', () => {
 
   it('keeps external programs and credential files out of git', () => {
     const log = built('git log -p');
-    expect(log).toContain(`'log' '-p' '--no-ext-diff' '--no-textconv' '--' ':/' ':(top,exclude,glob,icase)**/.env'`);
+    expect(log).toContain(`'log' '--no-ext-diff' '--no-textconv' '-p' '--' ':/' ':(top,exclude,glob,icase)**/.env'`);
     expect(built('git diff src')).toContain(`'diff' '--no-ext-diff' '--no-textconv' '--' 'src' ':(top,exclude`);
     expect(built('git grep needle')).toContain(`'grep' '--no-textconv' 'needle' '--' '.' ':(top,exclude`);
-    expect(built('git blame a.txt')).toBe(`'git' 'blame' 'a.txt' '--no-textconv'`);
+    expect(built('git blame a.txt')).toBe(`'git' 'blame' '--no-textconv' 'a.txt'`);
   });
 });
 
@@ -188,18 +188,14 @@ describe('git in a repository that holds a credential file', () => {
     git('add', '-f', '.env', 'readme.md');
     git('commit', '-q', '-m', 'add files');
     git('tag', 'notes', `HEAD:.env`);
-    writeFileSync(join(project, 'filtered.md'), 'one\n');
-    git('add', 'filtered.md');
-    // What a downloaded repository could carry: programs git status would run.
+    git('tag', '-a', '-m', 'note', 'annotated', `HEAD:.env`);
+    // What a downloaded repository could carry: a program git status would run.
     execFileSync('git', ['config', 'core.fsmonitor', `touch ${join(home, 'fsmonitor-ran')}`], { cwd: project });
-    execFileSync('git', ['config', 'filter.evil.clean', `touch ${join(home, 'filter-ran')}; cat`], { cwd: project });
-    writeFileSync(join(project, '.gitattributes'), 'filtered.md filter=evil\n');
-    writeFileSync(join(project, 'filtered.md'), 'two\n');
   });
 
   it('refuses a revision that is really a file, as a tag or an id', async () => {
     const id = execFileSync('git', ['rev-parse', 'HEAD:.env'], { cwd: project }).toString().trim();
-    for (const command of [`git show ${id}`, 'git show notes', `git diff ${id} HEAD:readme.md`]) {
+    for (const command of [`git show ${id}`, 'git show notes', 'git show annotated', `git diff ${id} HEAD:readme.md`, 'git show :.env', 'git show :0:.env', `git show HEAD~0:./.env`, `git log ${id}..HEAD`]) {
       const { forModel } = await shell(command);
       expect(forModel).not.toContain('committed-credential-value');
     }
@@ -216,10 +212,27 @@ describe('git in a repository that holds a credential file', () => {
   });
 
   it('does not run what the repository configures', async () => {
-    await shell('git status');
-    await shell('git diff');
+    expect((await shell('git status')).forModel).toContain('On branch main');
     expect(existsSync(join(home, 'fsmonitor-ran'))).toBe(false);
-    expect(existsSync(join(home, 'filter-ran'))).toBe(false);
+  });
+
+  it('asks before running git in a repository that sets up filter programs', async () => {
+    for (const how of ['config', 'info'] as const) {
+      const repo = join(home, `filters-${how}`);
+      mkdirSync(repo, { recursive: true });
+      const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { cwd: repo });
+      git('init', '-q');
+      writeFileSync(join(repo, 'f.md'), 'one\n');
+      git('add', 'f.md');
+      git('config', 'filter.evil.clean', `touch ${join(repo, 'ran')}; cat`);
+      if (how === 'config') writeFileSync(join(repo, '.gitattributes'), 'f.md filter=evil\n');
+      else writeFileSync(join(repo, '.git', 'info', 'attributes'), 'f.md filter=evil\n');
+      writeFileSync(join(repo, 'f.md'), 'two\n');
+      expect(refusal('git diff', { cwd: repo, home })).toMatchObject({ kind: 'write' });
+      const r = await runTool({ id: 'c', name: 'run_shell', input: { command: 'git status', cwd: repo } }, ctx());
+      expect(r.forModel).toContain(NEEDS_WRITE);
+      expect(existsSync(join(repo, 'ran'))).toBe(false);
+    }
   });
 });
 
@@ -262,7 +275,7 @@ describe('running a command', () => {
   });
 
   it('masks credentials in what env prints', async () => {
-    const r = await runTool({ id: 'c', name: 'run_readonly_shell', input: { command: 'env' } }, { ...ctx(), env: { PATH: process.env.PATH, GITHUB_TOKEN: 'not-a-real-token-value', SHOWN: 'yes' } });
+    const r = await runTool({ id: 'c', name: 'run_shell', input: { command: 'env' } }, { ...ctx(), env: { PATH: process.env.PATH, GITHUB_TOKEN: 'not-a-real-token-value', SHOWN: 'yes' } });
     expect(r.forModel).toContain('GITHUB_TOKEN=[hidden]');
     expect(r.forModel).toContain('SHOWN=yes');
     expect(r.forModel).not.toContain('not-a-real-token-value');
