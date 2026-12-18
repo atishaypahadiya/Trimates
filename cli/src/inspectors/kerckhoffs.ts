@@ -23,6 +23,7 @@ export const KERCKHOFFS: InspectorAdapter = {
   install: 'ln -s <kerckhoffs checkout>/bin/kerckhoffs.js ~/.local/bin/kerckhoffs',
   offline: true,
   readsSecrets: true,
+  startsProcesses: false,
   args: ({ target, out }) => [target, '--out', out],
   parse: parseKerckhoffs,
 };

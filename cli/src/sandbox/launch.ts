@@ -1,6 +1,6 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { scrub } from '../term/errors.js';
-import { KILL_GRACE_MS, maskEnv } from '../tools/shell.js';
+import { KILL_GRACE_MS, maskEnv, SENSITIVE_VAR } from '../tools/shell.js';
 import { type Fence, fenceProfile } from './fence.js';
 
 // What a call keeps of its output: the newest lines, within both limits.
@@ -60,6 +60,15 @@ const signal = (target: number, sig: NodeJS.Signals) => {
 const running = new Set<{ kill: () => void }>();
 let exitHook = false;
 
+// What a program says, as it may reach the model, the screen or a saved conversation: key shapes and
+// Trimates' keys scrubbed, NAME=value lines of credential-like names hidden, and the value of every such
+// variable in the person's environment hidden wherever it shows up on its own.
+export function redact(text: string, env: NodeJS.ProcessEnv): string {
+  let out = maskEnv(scrub(text, env));
+  for (const [name, value] of Object.entries(env)) if (value && value.length >= 8 && SENSITIVE_VAR.test(name)) out = out.split(value).join('[hidden]');
+  return out;
+}
+
 export type LaunchSpec = {
   // The program and its arguments; inside the fence when one is given.
   argv: string[];
@@ -113,7 +122,7 @@ export function launch(spec: LaunchSpec): Launched {
   // is one line that says it was hidden.
   let inKey = false;
   const push = (raw: string) => {
-    let line = maskEnv(scrub(cleanLine(raw), request.env));
+    let line = redact(cleanLine(raw), request.env);
     if (inKey) {
       if (KEY_END.test(line)) inKey = false;
       return;

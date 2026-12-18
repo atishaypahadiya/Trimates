@@ -55,6 +55,8 @@ export type InspectorAdapter = {
   // Whether it must read files named like credentials in the folder it inspects (.env, *.pem), as a
   // security scanner must. Its own code is readable either way.
   readsSecrets: boolean;
+  // Whether a run starts other programs. One that does not may start nothing but itself and its interpreter.
+  startsProcesses: boolean;
   // The arguments for one read-only run on target, writing its report to out.
   args(input: { target: string; out: string }): string[];
   // The result, from however the run went. Never throws: anything it cannot read is an error result.

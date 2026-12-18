@@ -46,8 +46,9 @@ export function readReport(json: string): Report | { error: string } {
   let r: unknown;
   try {
     r = JSON.parse(json);
-  } catch (error) {
-    return { error: `the report is not JSON (${(error as Error).message})` };
+  } catch {
+    // Not the parser's message: it quotes the start of the file, and the file is not to be trusted.
+    return { error: 'the report is not JSON' };
   }
   if (!r || typeof r !== 'object') return { error: 'the report is not an object' };
   const o = r as Record<string, unknown>;

@@ -46,8 +46,12 @@ export type Fence = {
   // Folders whose files it may read whatever their names, a scanner's project and its own code among them.
   // The home folder's credential folders and the hidden ones stay refused inside them.
   readable?: string[];
-  // No network at all: no socket, no lookup.
+  // No network at all, and no way round it through another app: no Apple events, no pasteboard.
   offline?: boolean;
+  // The only programs it may start, by path; any other is refused. Left out, it may start any.
+  exec?: string[];
+  // No link of either kind made anywhere: one could point what Trimates reads afterwards at a credential.
+  noLinks?: boolean;
 };
 
 // Writing is refused everywhere but the scratch folders and the agent's own; inside the protected folders
@@ -79,6 +83,8 @@ export function fenceProfile(fence: Fence): string {
     // An agent that cannot find its sign-in starts a new one in the browser (seen with agy); it should fail
     // instead, for the person to sign in to it outside Trimates.
     `(deny process-exec (literal "${OPEN}"))`,
-    ...(fence.offline ? ['(deny network*)'] : []),
+    ...(fence.offline ? ['(deny network*)', '(deny appleevent-send)', '(deny mach-lookup (global-name "com.apple.pasteboard.1"))'] : []),
+    ...(fence.exec ? ['(deny process-exec)', `(allow process-exec${[...new Set([...fence.exec, ...real(fence.exec)])].map((p) => ` (literal ${quote(p)})`).join('')})`] : []),
+    ...(fence.noLinks ? ['(deny file-link)', '(deny file-write-create (vnode-type SYMLINK))'] : []),
   ].join('\n');
 }
