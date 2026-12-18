@@ -342,9 +342,8 @@ function gitDeepRefusal(args: string[], cwd: string, home: string): Refusal | un
   // Only the repository's own config counts: one the person installed, such as git-lfs in the global or
   // system config, is theirs.
   // git config exits 1 when nothing matches; any other failure, such as a git too old for --show-scope, asks.
-  const filters = spawnSync('git', ['config', '--show-scope', '--includes', '--get-regexp', '^filter\\.'], { cwd, env: { ...process.env, ...GIT_SAFETY }, stdio: ['ignore', 'pipe', 'ignore'], timeout: 3000 });
-  const ownFilter = filters.status === 0 ? filters.stdout.toString().split('\n').some((l) => /^(local|worktree)\t/.test(l)) : filters.status !== 1;
-  if (ownFilter) return { kind: 'write', message: 'this repository sets up filter programs for git to run' };
+  const filters = spawnSync('git', FILTER_QUERY, { cwd, env: { ...process.env, ...GIT_SAFETY }, stdio: ['ignore', 'pipe', 'ignore'], timeout: 3000 });
+  if (ownFilters(filters.status, filters.stdout.toString())) return { kind: 'write', message: 'this repository sets up filter programs for git to run' };
   const gitDir = git(['rev-parse', '--absolute-git-dir'], cwd);
   if (gitDir && existsSync(`${gitDir}/info/attributes`)) return { kind: 'write', message: 'this repository has its own attributes, which can run programs' };
   return undefined;
@@ -407,6 +406,11 @@ export function rebuild(parsed: Parsed, cwd: string, home: string): string {
     })
     .reduce((acc, seg, i) => (i === 0 ? seg : `${acc} ${parsed.ops[i - 1]} ${seg}`), '');
 }
+
+// The arguments that list every filter git would run here, and whether the answer names one the repository
+// set up itself. Any failure but exit 1 (nothing found) counts as one, so an old git is treated as unsafe.
+export const FILTER_QUERY = ['config', '--show-scope', '--includes', '--get-regexp', '^filter\\.'];
+export const ownFilters = (status: number | null, stdout: string) => (status === 0 ? stdout.split('\n').some((l) => /^(local|worktree)\t/.test(l)) : status !== 1);
 
 // Settings for git that override a repository's own, since a downloaded repository's config could otherwise
 // run a program: on git status (core.fsmonitor), on any command (core.hooksPath), to check a signature (gpg),

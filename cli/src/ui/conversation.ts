@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react';
 import { MAX_ROUNDS, runTurn, type TurnEnd, type Workspace } from '../agent/loop.js';
+import type { Ambient } from '../agent/ambient.js';
 import { type Brain, BrainError, type ChatMessage, hint, type ToolCall } from '../brain/brain.js';
 import { systemPrompt } from '../brain/system.js';
 import type { Decision, PermissionRequest, SessionRules } from '../tools/permissions.js';
@@ -48,7 +49,7 @@ export function useConversation(_folder: string, initial: { entries?: Entry[]; m
     brain: Brain,
     text: string,
     workspace: Workspace,
-    options: { maxRounds?: number; rules?: SessionRules; context?: string[] } = {},
+    options: { maxRounds?: number; rules?: SessionRules; context?: string[]; ambient?: Ambient } = {},
   ): Promise<{ outcome: 'done' | 'failed' | 'stopped' | 'limit'; ms: number }> => {
     const maxRounds = options.maxRounds ?? MAX_ROUNDS;
     append({ kind: 'user', text });
@@ -92,9 +93,11 @@ export function useConversation(_folder: string, initial: { entries?: Entry[]; m
     show();
     let end: TurnEnd;
     try {
+      // Started when the folder was entered, so usually ready; it never takes longer than its budget.
+      await options.ambient?.look(workspace.cwd());
       end = await runTurn({
         brain,
-        system: (cwd) => systemPrompt(cwd, workspace.home),
+        system: (cwd) => systemPrompt(cwd, workspace.home, options.ambient?.now(cwd)),
         messages: turn,
         workspace: permit ? { ...workspace, permit } : workspace,
         signal: abort.signal,

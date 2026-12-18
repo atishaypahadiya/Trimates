@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
 import { statSync } from 'node:fs';
 import { BackgroundShells, type Job } from '../agent/background.js';
+import { Ambient } from '../agent/ambient.js';
 import { MAX_ROUNDS, type Workspace } from '../agent/loop.js';
 import { jobState } from '../tools/commands.js';
 import { isSecret, resolvePath, tidy } from '../tools/paths.js';
@@ -116,6 +117,7 @@ function Shell({ version, folder, services, resume = false, dev = false, onRepor
   // For the whole session: what the person allowed without asking, and the shells running in the background.
   const [rules] = useState(() => new SessionRules());
   const [jobs] = useState(() => new BackgroundShells(services.env));
+  const [ambient] = useState(() => new Ambient(services.home, services.env));
   const workspace: Workspace = {
     cwd: () => cwdNow.current,
     setCwd: (dir) => {
@@ -265,6 +267,15 @@ function Shell({ version, folder, services, resume = false, dev = false, onRepor
     convo.stop();
     bangStop.current?.();
   });
+
+  // A quiet look at the folder for the model, once it is trusted and the chat is on screen, and again on
+  // each move; a turn waits for it at most its short budget.
+  const chatting = stage.name === 'chat';
+  useEffect(() => {
+    if (!chatting) return;
+    const later = setTimeout(() => void ambient.look(cwd), 0);
+    return () => clearTimeout(later);
+  }, [chatting, cwd, ambient]);
 
   const width = contentWidth(columns);
   const info = useMemo((): HeaderInfo => {
@@ -443,7 +454,7 @@ function Shell({ version, folder, services, resume = false, dev = false, onRepor
   const run = (brain: Brain, text: string) => {
     if (text.startsWith('!')) return runBang(text);
     sentHere.current++;
-    void convo.send(brain, text, workspace, { maxRounds: services.config.read().toolRounds ?? MAX_ROUNDS, rules, context: takeContext() }).then(({ outcome, ms }) => {
+    void convo.send(brain, text, workspace, { maxRounds: services.config.read().toolRounds ?? MAX_ROUNDS, rules, context: takeContext(), ambient }).then(({ outcome, ms }) => {
       if (outcome !== 'stopped' && ms >= NOTIFY_MS && terminal?.focused === false) terminal.notify(`Trimates: ${outcome === 'done' ? 'the reply is ready' : 'the reply failed'} after ${duration(ms)}`);
     });
   };

@@ -86,6 +86,21 @@ describe('tool calls on screen', () => {
     expect(body(r.lastFrame())).toContain('    exit 0 · no output');
   });
 
+  it('tells the model what is in the folder, without showing it, and looks again after a move', async () => {
+    const { s, r } = app({ replies: [['Noted.'], [{ tool: 'set_workdir', input: { path: 'src' } }, 'Moved.'], ['There.']] });
+    await say(r, 'hi');
+    await until(r, (f) => f.includes('Noted.'));
+    const sent = () => s.brains.flatMap((b) => b.sent);
+    expect(sent()[0]!.system).toContain('The working directory is ~/shop. What was in it when you arrived');
+    expect(sent()[0]!.system).toMatch(/Top level \(2\):\n {2}src\/, PLAN\.md/);
+    expect(r.lastFrame()).not.toContain('Top level');
+    await say(r, 'go to src');
+    await until(r, (f) => f.includes('Moved.'));
+    await say(r, 'and now?');
+    await until(r, (f) => f.includes('There.'));
+    expect(sent().at(-1)!.system).toMatch(/The working directory is ~\/shop\/src\. What was in it when you arrived[^]*Top level \(1\):\n {2}app\.ts/);
+  });
+
   it("shows a provider's own search between what it wrote before and after", async () => {
     const { r } = app({ replies: [['Let me look. ', { search: 'tea prices 2026', results: [{ title: 'Tea prices', url: 'https://tea.example/prices' }, { title: 'Cups', url: 'https://cups.example/' }] }, 'About $5 a box.']] }, 80, 60);
     await say(r, 'what does tea cost?');
