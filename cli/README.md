@@ -4,4 +4,16 @@ Three verifiers for your web app, in one terminal app: Itten for design, Kerckho
 
 ## Install
 
-`npm install -g trimates` on macOS with Apple Silicon and Node 22 or later.
+```
+npm install -g trimates
+```
+
+Or with Homebrew:
+
+```
+brew tap atishaypahadiya/trimates https://github.com/atishaypahadiya/Trimates
+brew trust --formula atishaypahadiya/trimates/trimates
+brew install trimates
+```
+
+It runs on macOS with Apple Silicon and Node 22 or later.
