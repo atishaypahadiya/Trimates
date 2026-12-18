@@ -101,8 +101,8 @@ const WRITING_FLAGS: Record<string, RegExp> = {
   sort: /^(-[A-Za-z]*o|--output|--compress-program)/,
   tree: /^-[A-Za-z]*o$/,
   file: /^-C$/,
-  // --pre runs a program on each file; -L and --follow lead through links, as into ~/.ssh.
-  rg: /^(--pre|--follow$|-[A-Za-z]*L)/,
+  // -z runs a decompressor on each file; -L leads through links, as into ~/.ssh. Long options are listed below.
+  rg: /^-[A-Za-z]*[Lz]/,
   // -S follows links and -d sets what a folder does; diff -r reads both trees whole, links included.
   grep: /^-[A-Za-z]*[SdD]/,
   egrep: /^-[A-Za-z]*[SdD]/,
@@ -117,6 +117,20 @@ const LONG_OPTIONS: Record<string, Set<string>> = {
   grep: new Set(['color', 'colour', 'count', 'ignore-case', 'no-ignore-case', 'line-number', 'files-with-matches', 'files-without-match', 'include', 'exclude', 'exclude-dir', 'invert-match', 'word-regexp', 'line-regexp', 'fixed-strings', 'extended-regexp', 'basic-regexp', 'perl-regexp', 'max-count', 'after-context', 'before-context', 'context', 'only-matching', 'quiet', 'silent', 'no-messages', 'with-filename', 'no-filename', 'null', 'text', 'binary-files', 'recursive', 'regexp', 'null-data', 'initial-tab', 'byte-offset', 'label', 'line-buffered', 'help', 'version']),
   diff: new Set(['unified', 'context', 'brief', 'ignore-case', 'ignore-all-space', 'ignore-space-change', 'ignore-blank-lines', 'ignore-trailing-space', 'ignore-tab-expansion', 'side-by-side', 'color', 'text', 'normal', 'strip-trailing-cr', 'suppress-common-lines', 'width', 'minimal', 'label', 'expand-tabs', 'report-identical-files', 'left-column', 'help', 'version']),
 };
+// rg's long options that only choose what to search and how to print it. Left out: --pre and --search-zip,
+// which run a program on each file, --hostname-bin and --hyperlink-format, which can run one to name the
+// host, --follow, which leads through links, and --ignore-file, which reads a file it is given.
+LONG_OPTIONS.rg = new Set([
+  'files', 'files-with-matches', 'files-without-match', 'count', 'count-matches', 'ignore-case', 'case-sensitive', 'smart-case',
+  'line-number', 'no-line-number', 'column', 'no-column', 'heading', 'no-heading', 'with-filename', 'no-filename', 'glob', 'iglob',
+  'type', 'type-not', 'type-list', 'hidden', 'no-hidden', 'no-ignore', 'no-ignore-vcs', 'no-ignore-dot', 'no-ignore-parent',
+  'no-ignore-global', 'no-ignore-exclude', 'no-ignore-files', 'unrestricted', 'max-count', 'max-depth', 'maxdepth', 'max-filesize',
+  'after-context', 'before-context', 'context', 'only-matching', 'invert-match', 'word-regexp', 'line-regexp', 'fixed-strings',
+  'regexp', 'multiline', 'multiline-dotall', 'pcre2', 'engine', 'json', 'color', 'colors', 'null', 'null-data', 'quiet', 'sort',
+  'sortr', 'stats', 'text', 'binary', 'no-binary', 'trim', 'vimgrep', 'replace', 'passthru', 'no-messages', 'max-columns',
+  'max-columns-preview', 'encoding', 'crlf', 'one-file-system', 'threads', 'line-buffered', 'block-buffered', 'byte-offset',
+  'context-separator', 'field-match-separator', 'field-context-separator', 'path-separator', 'no-config', 'help', 'version',
+]);
 LONG_OPTIONS.egrep = LONG_OPTIONS.grep!;
 LONG_OPTIONS.fgrep = LONG_OPTIONS.grep!;
 const longName = (a: string) => a.slice(2).split('=')[0]!;

@@ -22,7 +22,7 @@ const where = () => ({ cwd: project, home });
 
 describe('the three tiers', () => {
   it('runs read-only commands at once', () => {
-    for (const c of ['ls', 'git status', 'rg needle', 'cat a.txt | wc -l']) expect(assess(c, where())).toEqual({ tier: 1 });
+    for (const c of ['ls', 'git status', 'rg needle', 'cat a.txt | wc -l', 'rg -n --glob=*.ts --max-count=3 needle', 'rg --no-config -i needle']) expect(assess(c, where())).toEqual({ tier: 1 });
   });
 
   it('asks before anything else, with the rule it could become', () => {
