@@ -8,34 +8,41 @@ afterEach(unmountAll);
 const lines = (frame: string) => frame.split('\n');
 
 describe('the blank chat', () => {
-  it('fills the window: the header at the top, the input box and hint pinned to the bottom', () => {
+  it('fills the window: the header scrolls with the conversation, the input between two rules pinned to the bottom', () => {
     const out = lines(renderAt(<App version="0.0.1" folder={FOLDER} services={services()} />, 80, 24).lastFrame());
     expect(out).toHaveLength(24);
-    expect(out[0]!.startsWith(',')).toBe(true);
-    expect(out.slice(10, 20).every((l) => l === '')).toBe(true);
-    expect(out[20]).toMatch(/^╭─+╮$/);
-    expect(out[21]).toMatch(/^│ > +│$/);
-    expect(out[22]).toMatch(/^╰─+╯$/);
-    expect(out[23]).toMatch(/^    \/ for commands · \? for shortcuts +claude-opus-5-5 · no agent$/);
+    expect(out[0]).toMatch(/^ {2}d8888888 .*● ● ● +v0\.0\.1$/);
+    expect(out[5]).toBe('  Anthropic · claude-opus-5-5 · /Users/someone/projects/shop');
+    expect(out.slice(6, 20).every((l) => l.trim() === '')).toBe(true);
+    expect(out[20]).toBe(`  ${'─'.repeat(77)}`);
+    expect(out[21]).toMatch(/^ {2}> *$/);
+    expect(out[22]).toBe(`  ${'─'.repeat(77)}`);
+    expect(out[23]).toMatch(/^ {2}\/ for commands · esc to stop +claude-opus-5-5 · no agent$/);
   });
 
-  it('gives the rule, the version, the box and the hint one right edge, the terminal width', () => {
+  it('keeps two columns free on the left and one on the right, with the rules, version and hint ending at the same column', () => {
     for (const columns of [60, 80, 120]) {
       const out = lines(renderAt(<App version="0.0.1" folder={FOLDER} services={services()} />, columns, 24).lastFrame());
-      const ruleAt = columns >= 80 ? 8 : 5;
-      for (const i of [ruleAt, ruleAt + 1, 20, 21, 22, 23]) expect(out[i], `line ${i} at ${columns} columns`).toHaveLength(columns);
+      for (const line of out) {
+        expect(line.slice(0, 2).trim(), `${columns}: ${line}`).toBe('');
+        expect([...line].length, `${columns}: ${line}`).toBeLessThanOrEqual(columns - 1);
+      }
+      for (const i of [20, 22, 23]) expect(out[i], `line ${i} at ${columns} columns`).toHaveLength(columns - 1);
+      expect(out.find((l) => l.includes('v0.0.1')), `${columns}`).toHaveLength(columns - 1);
     }
   });
 
-  it('starts the box at the wordmark column and the hint at the column of typed text', async () => {
+  it('starts the wordmark, the rules, the prompt and the hint at column 2, and typed text at column 4', async () => {
     const r = renderAt(<App version="0.0.1" folder={FOLDER} services={services()} />, 80);
     await tick();
     r.stdin.write('x');
     await tick();
     const { lines: out, box, below } = screen(r.lastFrame());
-    expect(out[0]!.indexOf(',')).toBe(0);
-    expect(box[0]!.indexOf('╭')).toBe(0);
-    expect(below[0]!.indexOf('/')).toBe(box[1]!.indexOf('x'));
+    expect(out[0]!.search(/\S/)).toBe(2);
+    expect(box[0]!.indexOf('─')).toBe(2);
+    expect(box[1]!.indexOf('>')).toBe(2);
+    expect(box[1]!.indexOf('x')).toBe(4);
+    expect(below[0]!.indexOf('/')).toBe(2);
   });
 
   it('shows what is typed', async () => {
@@ -45,10 +52,10 @@ describe('the blank chat', () => {
     await tick();
     r.stdin.write('s');
     await tick();
-    expect(screen(r.lastFrame()).box[1]).toMatch(/^│ > checks +│$/);
+    expect(screen(r.lastFrame()).box[1]).toMatch(/^ {2}> checks *$/);
     r.stdin.write('\x7f');
     await tick();
-    expect(screen(r.lastFrame()).box[1]).toMatch(/^│ > check +│$/);
+    expect(screen(r.lastFrame()).box[1]).toMatch(/^ {2}> check *$/);
   });
 
   it('keeps every key typed faster than the screen redraws', async () => {
@@ -57,7 +64,7 @@ describe('the blank chat', () => {
     for (const key of 'fast') r.stdin.write(key);
     r.stdin.write('\x7f');
     await tick();
-    expect(screen(r.lastFrame()).box[1]).toMatch(/^│ > fas +│$/);
+    expect(screen(r.lastFrame()).box[1]).toMatch(/^ {2}> fas *$/);
   });
 
   it('exits on /exit typed together with its Enter, as a slow link delivers it', async () => {

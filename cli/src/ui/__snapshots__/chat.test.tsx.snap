@@ -1,23 +1,23 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
 exports[`the chat > shows what went wrong and what to try, and leaves the failed turn out of the conversation 1`] = `
-"> hello
+"  > hello
 
-✗ 429 Rate limit reached for requests
-  The provider is limiting requests or the account is out of credit. Wait,
-  or check the account."
+  ✗ 429 Rate limit reached for requests
+    The provider is limiting requests or the account is out of credit. Wait,
+    or check the account."
 `;
 
 exports[`the chat > stops a reply on Esc, keeps what came, and asks what to do instead 1`] = `
-"> go
+"  > go
 
-Part one.
+  ● Part one.
 
-Interrupted · what should Trimates do instead?"
+  Interrupted · what should Trimates do instead?"
 `;
 
 exports[`the chat > streams a reply under the message, then keeps both above the input 1`] = `
-"> what does Itten do?
+"  > what does Itten do?
 
-Itten checks design; it is not connected yet."
+  ● Itten checks design; it is not connected yet."
 `;

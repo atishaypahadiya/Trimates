@@ -1,60 +1,60 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
 exports[`connecting a local model > connects to a running server, saves the choice and names the model in the hint line 1`] = `
-"✓ Connected to Ollama · llama3.2:3b
-The model loads with your first message.
+"  ✓ Connected to Ollama · llama3.2:3b
+  The model loads with your first message.
 
-enter to start"
+  enter to start"
 `;
 
 exports[`connecting a local model > lists the models of running servers, then models on disk with their size 1`] = `
-"Which model?
-This Mac has 24 GB of memory. A model on disk starts in llama-server.
+"  Which model?
+  This Mac has 24 GB of memory. A model on disk starts in llama-server.
 
-❯ 1. qwen3:8b  Ollama · loaded
-  2. llama3.2:3b  Ollama
-  3. Qwen3-14B-Q4_K_M  Hugging Face · 9.3 GB
-  4. Enter a server address
-  5. Look again
-  6. Back
+  ❯ 1. qwen3:8b  Ollama · loaded
+    2. llama3.2:3b  Ollama
+    3. Qwen3-14B-Q4_K_M  Hugging Face · 9.3 GB
+    4. Enter a server address
+    5. Look again
+    6. Back
 
-↑↓ or a number to choose · enter to confirm · esc to go back"
+  ↑↓ or a number to choose · enter to confirm · esc to go back"
 `;
 
 exports[`connecting a local model > says when nothing is found, and names a server that has no chat model 1`] = `
-"No local model found.
-Ollama is running at http://127.0.0.1:11434 but has no chat model.
-Start llama-server, LM Studio or Ollama with a model, or enter the address of a
-server on another port.
+"  No local model found.
+  Ollama is running at http://127.0.0.1:11434 but has no chat model.
+  Start llama-server, LM Studio or Ollama with a model, or enter the address of
+  a server on another port.
 
-❯ 1. Enter a server address
-  2. Look again
-  3. Back
+  ❯ 1. Enter a server address
+    2. Look again
+    3. Back
 
-↑↓ or a number to choose · enter to confirm · esc to go back"
+  ↑↓ or a number to choose · enter to confirm · esc to go back"
 `;
 
 exports[`connecting a local model > says why llama-server stopped, and what to try when memory ran out 1`] = `
-"✗ llama-server stopped before Qwen3-14B-Q4_K_M was ready.
-ggml_metal_buffer_init: error: failed to allocate buffer, size = 18000.00 MiB
-The model needs more memory than is free; this Mac has 24 GB. Try a smaller
-file, such as a lower quantization, or close other apps.
+"  ✗ llama-server stopped before Qwen3-14B-Q4_K_M was ready.
+  ggml_metal_buffer_init: error: failed to allocate buffer, size = 18000.00 MiB
+  The model needs more memory than is free; this Mac has 24 GB. Try a smaller
+  file, such as a lower quantization, or close other apps.
 
-❯ 1. Choose another model
-  2. Back
+  ❯ 1. Choose another model
+    2. Back
 
-↑↓ or a number to choose · enter to confirm · esc to go back"
+  ↑↓ or a number to choose · enter to confirm · esc to go back"
 `;
 
 exports[`connecting a local model > starts llama-server for a file on disk, then is ready without stopping it > ready 1`] = `
-"✓ Connected to llama-server · Qwen3-14B-Q4_K_M
-Trimates started llama-server and stops it when you quit.
+"  ✓ Connected to llama-server · Qwen3-14B-Q4_K_M
+  Trimates started llama-server and stops it when you quit.
 
-enter to start"
+  enter to start"
 `;
 
 exports[`connecting a local model > starts llama-server for a file on disk, then is ready without stopping it > starting 1`] = `
-"Starting llama-server with Qwen3-14B-Q4_K_M (9.3 GB)…
-/opt/homebrew/bin/llama-server
-Large models take a minute to load · esc to stop"
+"  Starting llama-server with Qwen3-14B-Q4_K_M (9.3 GB)…
+  /opt/homebrew/bin/llama-server
+  Large models take a minute to load · esc to stop"
 `;

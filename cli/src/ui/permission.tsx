@@ -1,6 +1,7 @@
 import { Box, Text, useWindowSize } from 'ink';
 import { printable } from './printable.js';
 import { Select } from './select.js';
+import { contentWidth } from './theme.js';
 
 export type Answer = 'yes' | 'always' | 'no';
 
@@ -13,7 +14,7 @@ const ANSWERS: { value: Answer; label: string }[] = [
 // Asked before Trimates starts a VM, hands a fix to the agent or merges. The border sets the question
 // apart from the conversation above it; Esc is No.
 export function Permission({ question, detail, onAnswer }: { question: string; detail?: string; onAnswer: (answer: Answer) => void }) {
-  const { columns } = useWindowSize();
+  const columns = contentWidth(useWindowSize().columns);
   const widest = Math.max(question.length, detail?.length ?? 0, ...ANSWERS.map((a) => a.label.length + 5), 46);
   return (
     <Box borderStyle="round" borderDimColor paddingX={1} flexDirection="column" width={Math.min(columns, widest + 4)}>

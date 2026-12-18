@@ -10,6 +10,7 @@ import { printable } from '../printable.js';
 import { type Option, Select } from '../select.js';
 import { TextInput } from '../text-input.js';
 import { ERROR, SUCCESS } from '../theme.js';
+import { Paragraph } from '../lines.js';
 
 type LocalChoice = Extract<BrainChoice, { kind: 'local' }>;
 
@@ -246,7 +247,7 @@ function NoneFound({ servers, options, onPick, onBack }: { servers: FoundServer[
       {servers.map((s) => (
         <Text key={s.url} dimColor>{`${SERVER_NAMES[s.kind]} is running at ${s.url} but has no chat model.`}</Text>
       ))}
-      <Text dimColor>Start llama-server, LM Studio or Ollama with a model, or enter the address of a server on another port.</Text>
+      <Paragraph dim text="Start llama-server, LM Studio or Ollama with a model, or enter the address of a server on another port." />
       <Text> </Text>
       <Select options={options} onSelect={onPick} onCancel={onBack} />
     </Box>

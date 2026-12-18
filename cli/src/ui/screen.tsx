@@ -2,6 +2,7 @@ import { Box, type DOMElement, measureElement, Text, useInput, useWindowSize } f
 import { createContext, type ReactNode, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { TerminalInput } from '../term/terminal.js';
 import { type Line, LinesView } from './lines.js';
+import { MARGIN } from './theme.js';
 
 export const TerminalContext = createContext<TerminalInput | null>(null);
 
@@ -41,7 +42,7 @@ export function Screen({ lines, tail, children }: { lines: Line[]; tail: string;
   const off = Math.min(offset, max);
   const shown = lines.length <= height ? lines : lines.slice(lines.length - height - off, lines.length - off);
   return (
-    <Box flexDirection="column" width={columns} height={rows}>
+    <Box flexDirection="column" width={columns} height={rows} paddingLeft={MARGIN.left} paddingRight={MARGIN.right}>
       <Box ref={view} flexDirection="column" flexGrow={1} flexShrink={1} overflow="hidden">
         <LinesView lines={off > 0 ? shown.slice(0, -1) : shown} />
         {off > 0 && <Text dimColor>{`↓ ${off} more ${off === 1 ? 'line' : 'lines'} · PgDn`}</Text>}

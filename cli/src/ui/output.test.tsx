@@ -29,7 +29,7 @@ describe('Ctrl+O', () => {
     expect(r.lastFrame()).not.toContain('Two and two');
     r.stdin.write('\x0f');
     await tick();
-    expect(screen(r.lastFrame()).transcript.join('\n')).toMatch(/Thought for \d+s\n {2}Two and two make four\.\n\nFour\./);
+    expect(screen(r.lastFrame()).transcript.join('\n')).toMatch(/ {2}Thought for \d+s\n {4}Two and two make four\.\n\n {2}● Four\./);
     r.stdin.write('\x0f');
     await tick();
     expect(r.lastFrame()).not.toContain('Two and two');
@@ -71,7 +71,7 @@ describe('a long run', () => {
 
   it('ends with one dim line saying how long it worked', async () => {
     const { r } = await longRun(true, 73);
-    expect(screen(r.lastFrame()).transcript.slice(-1)).toEqual(['Worked for 1m 13s']);
+    expect(screen(r.lastFrame()).transcript.slice(-1)).toEqual(['  Worked for 1m 13s']);
   });
 
   it('rings and notifies when the terminal is not in front', async () => {

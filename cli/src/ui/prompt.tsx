@@ -1,8 +1,8 @@
-import { Box, Text, useInput, usePaste } from 'ink';
+import { Box, Text, useInput, usePaste, useWindowSize } from 'ink';
 import { useEffect, useRef, useState } from 'react';
 import { type Command, matchCommands, SHORTCUTS } from './commands.js';
 import { printable } from './printable.js';
-import { AMBER, ERROR } from './theme.js';
+import { AMBER, contentWidth, ERROR } from './theme.js';
 
 // A paste this long shows as one line in the box and is sent whole.
 const COLLAPSE_LINES = 4;
@@ -35,6 +35,7 @@ type Props = {
 };
 
 export function PromptBox({ active, history, commands, load, hint, below, onSubmit, onCommand, onDownOut }: Props) {
+  const width = contentWidth(useWindowSize().columns);
   const [value, setValue] = useState('');
   const [selected, setSelected] = useState(0);
   const [error, setError] = useState<string | undefined>(undefined);
@@ -165,7 +166,8 @@ export function PromptBox({ active, history, commands, load, hint, below, onSubm
   const first = Math.max(0, Math.min(selected - MENU_ROWS + 1, matches.length - MENU_ROWS));
   return (
     <>
-      <Box borderStyle="round" borderDimColor paddingX={1}>
+      <Text dimColor>{'─'.repeat(width)}</Text>
+      <Box>
         <Text color={AMBER}>{'> '}</Text>
         <Box flexDirection="column" flexGrow={1}>
           {lines.map((line, i) => (
@@ -176,13 +178,12 @@ export function PromptBox({ active, history, commands, load, hint, below, onSubm
           ))}
         </Box>
       </Box>
+      <Text dimColor>{'─'.repeat(width)}</Text>
       {below}
       {error ? (
-        <Box paddingLeft={4}>
-          <Text color={ERROR}>{`✗ ${error}`}</Text>
-        </Box>
+        <Text color={ERROR}>{`✗ ${error}`}</Text>
       ) : shortcuts ? (
-        <Box flexDirection="column" paddingLeft={4}>
+        <Box flexDirection="column">
           {SHORTCUTS.map(([keys, what]) => (
             <Text key={keys} wrap="truncate-end">
               {keys.padEnd(14)}
@@ -191,7 +192,7 @@ export function PromptBox({ active, history, commands, load, hint, below, onSubm
           ))}
         </Box>
       ) : menu ? (
-        <Box flexDirection="column" paddingLeft={2}>
+        <Box flexDirection="column">
           {matches.slice(first, first + MENU_ROWS).map((c, i) => (
             <Text key={c.name} wrap="truncate-end">
               <Text color={AMBER}>{first + i === selected ? '❯ ' : '  '}</Text>

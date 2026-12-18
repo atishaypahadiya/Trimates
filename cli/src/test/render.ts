@@ -74,21 +74,30 @@ export function unmountAll() {
 
 export const tick = () => new Promise((resolve) => setTimeout(resolve, 20));
 
-// The full-screen layout: the conversation from the top, the input box and its rows at the bottom.
+// The full-screen layout: the conversation from the top, then the input between its two rules, then
+// what is under it. box holds the top rule, the input lines and the bottom rule.
 export function screen(frame: string) {
   const lines = frame.split('\n');
-  const top = lines.findLastIndex((l) => l.startsWith('╭'));
+  const rules = lines.flatMap((l, i) => (/^ {2}─{20,}$/.test(l.trimEnd()) ? [i] : []));
+  const top = rules.at(-2) ?? lines.length;
+  const bottom = rules.at(-1) ?? lines.length;
   const transcript = lines.slice(0, top);
-  while (transcript.length && transcript.at(-1) === '') transcript.pop();
-  return { lines, transcript, box: lines.slice(top, top + 3), below: lines.slice(top + 3) };
+  while (transcript.length && transcript.at(-1)!.trim() === '') transcript.pop();
+  return { lines, transcript, box: lines.slice(top, bottom + 1), below: lines.slice(bottom + 1) };
 }
 
+// The header runs to its first blank line.
+const afterHeader = (lines: string[]) => {
+  const blank = lines.findIndex((l) => l.trim() === '');
+  return blank === -1 ? [] : lines.slice(blank + 1);
+};
+
 // What the conversation shows under the header.
-export const body = (frame: string) => screen(frame).transcript.slice(11).join('\n');
+export const body = (frame: string) => afterHeader(screen(frame).transcript).join('\n');
 
 // A screen drawn under the header, without the blank rows that push it to the bottom of the window.
 export function panel(frame: string) {
-  const lines = frame.split('\n').slice(10);
-  while (lines.length && lines[0] === '') lines.shift();
+  const lines = afterHeader(frame.split('\n'));
+  while (lines.length && lines[0]!.trim() === '') lines.shift();
   return lines.join('\n');
 }

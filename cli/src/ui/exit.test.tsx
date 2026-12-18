@@ -25,8 +25,8 @@ describe('Ctrl+C', () => {
     r.stdin.write(CTRL_C);
     await tick();
     const { box, below } = screen(r.lastFrame());
-    expect(box[1]).toMatch(/^│ > +│$/);
-    expect(below[0]).toMatch(/^ {4}press Ctrl\+C again to exit +claude-opus-5-5 · no agent$/);
+    expect(box[1]).toMatch(/^ {2}> *$/);
+    expect(below[0]).toMatch(/^ {2}press Ctrl\+C again to exit +claude-opus-5-5 · no agent$/);
     r.stdin.write(CTRL_C);
     await expect(r.instance.waitUntilExit()).resolves.toBeUndefined();
   });
@@ -37,7 +37,7 @@ describe('Ctrl+C', () => {
     r.stdin.write(CTRL_C);
     await tick();
     await new Promise((resolve) => setTimeout(resolve, 2100));
-    expect(screen(r.lastFrame()).below[0]).toMatch(/^ {4}\/ for commands/);
+    expect(screen(r.lastFrame()).below[0]).toMatch(/^ {2}\/ for commands/);
     r.stdin.write(CTRL_C);
     await tick();
     expect(screen(r.lastFrame()).below[0]).toMatch(/press Ctrl\+C again to exit/);

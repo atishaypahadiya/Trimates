@@ -35,7 +35,7 @@ describe('the chat', () => {
     await say(r, 'what does Itten do?');
     await tick();
     expect(body(r.lastFrame())).toMatchSnapshot();
-    expect(r.lastFrame().split('\n')[0]!.startsWith(',')).toBe(true);
+    expect(r.lastFrame().split('\n')[0]).toMatch(/^ {2}d8888888/);
     expect(brain().sent[0]!.messages).toEqual([{ role: 'user', content: 'what does Itten do?' }]);
   });
 
@@ -65,8 +65,8 @@ describe('the chat', () => {
   it('stops a reply on Esc, keeps what came, and asks what to do instead', async () => {
     const { r, brain } = chat({ delayMs: 40, replies: [['Part one. ', 'Part two. ', 'Part three.'], ['next']] });
     await say(r, 'go');
-    expect(r.lastFrame()).toMatch(/^ {4}esc to interrupt +claude-opus-5-5 · no agent$/m);
-    expect(r.lastFrame()).toMatch(/^. Thinking…  0s · esc to interrupt$/m);
+    expect(r.lastFrame()).toMatch(/^ {2}\/ for commands · esc to stop +claude-opus-5-5 · no agent$/m);
+    expect(r.lastFrame()).toMatch(/^ {2}. Thinking…  0s · esc to interrupt$/m);
     await new Promise((resolve) => setTimeout(resolve, 30));
     r.stdin.write('\x1b');
     await new Promise((resolve) => setTimeout(resolve, 150));
@@ -94,7 +94,7 @@ describe('the chat', () => {
     const { r } = chat({ replies: [[{ thinking: 'The user wants a number. Secret chain of thought.' }, 'Four.']] });
     await say(r, '2+2?');
     expect(r.allFrames()).not.toContain('Secret chain of thought');
-    expect(r.lastFrame()).toMatch(/^Thought for \d+s\nFour\.$/m);
+    expect(r.lastFrame()).toMatch(/^ {2}Thought for \d+s\n {2}● Four\.$/m);
   });
 
 });

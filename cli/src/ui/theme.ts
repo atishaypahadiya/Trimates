@@ -20,3 +20,13 @@ export const DIFF = { addBg: '#1E3A24', removeBg: '#4A1F1F', fg: '#E6E6E6', gutt
 
 // Wrapped prose stops here however wide the terminal is.
 export const PROSE_WIDTH = 76;
+// A reply's text starts after "● " and stops here: at 80 columns, flush with the input's rules.
+export const REPLY_WIDTH = 75;
+
+// Every line keeps two columns free on the left and one on the right.
+export const MARGIN = { left: 2, right: 1 } as const;
+export const contentWidth = (columns: number) => Math.max(1, columns - MARGIN.left - MARGIN.right);
+
+// The faint band behind the user's own messages. It sets its text colour too, so it reads the same on light and dark terminals.
+// A pure grey, so a 256-colour terminal such as Terminal.app falls back to its grey ramp (236) and not to a much lighter cube colour.
+export const USER_BAND = { bg: '#2E2E2E', fg: '#E6E6E6' };

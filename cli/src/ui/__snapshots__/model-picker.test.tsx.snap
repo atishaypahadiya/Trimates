@@ -1,15 +1,15 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
 exports[`/model > lists the provider's models, the current one first 1`] = `
-"Which model?
+"  Which model?
 
-filter
+  filter
 
-❯ claude-opus-5-5  current
-  claude-fable-5-2
-  claude-sonnet-5-5
-  claude-haiku-5-5
-  claude-opus-5
+  ❯ claude-opus-5-5  current
+    claude-fable-5-2
+    claude-sonnet-5-5
+    claude-haiku-5-5
+    claude-opus-5
 
-type to filter · ↑↓ to move · enter to switch · esc to keep the current model"
+  type to filter · ↑↓ to move · enter to switch · esc to keep the current model"
 `;

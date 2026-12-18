@@ -1,3 +1,4 @@
+import { homedir } from 'node:os';
 import { Text, useApp, useInput, useWindowSize } from 'ink';
 import { Component, type ReactNode, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import type { Brain } from '../brain/brain.js';
@@ -5,17 +6,18 @@ import { provider, PROVIDERS } from '../brain/providers.js';
 import { resumeBrain } from '../brain/resume.js';
 import type { BrainChoice } from '../config/store.js';
 import { isTrusted, trust } from '../config/trust.js';
-import { modelName } from '../local/detect.js';
+import { modelName, SERVER_NAMES, type ServerKind } from '../local/detect.js';
 import type { Services } from '../services.js';
 import { collapsible, duration, entryLines, stack } from './blocks.js';
 import { ChatInput } from './chat.js';
 import { COMMANDS, SHORTCUTS } from './commands.js';
 import { useConversation } from './conversation.js';
-import { headerLines } from './header-lines.js';
+import { type HeaderInfo, headerLines } from './header-lines.js';
 import { ModelPicker } from './model-picker.js';
 import type { Draft } from './prompt.js';
 import { Screen, TerminalContext } from './screen.js';
 import { Setup } from './setup/setup.js';
+import { contentWidth } from './theme.js';
 import { TrustPrompt } from './trust.js';
 
 const DOUBLE_PRESS_MS = 2000;
@@ -143,11 +145,20 @@ function Shell({ version, folder, services, resume = false, dev = false, onRepor
     convo.stop();
   });
 
+  const width = contentWidth(columns);
+  const info = useMemo((): HeaderInfo => {
+    const home = homedir();
+    const shown = folder === home || folder.startsWith(`${home}/`) ? `~${folder.slice(home.length)}` : folder;
+    if (stage.name !== 'chat') return { folder: shown };
+    const choice = services.config.read().brain;
+    const where = choice?.kind === 'local' ? (SERVER_NAMES[choice.server as ServerKind] ?? choice.server) : choice ? (PROVIDERS.find((p) => p.id === choice.provider)?.name ?? choice.provider) : undefined;
+    return { ...(where ? { where } : {}), model: modelName(stage.brain.model), folder: shown };
+  }, [stage, folder, services.config]);
   const lines = useMemo(() => {
-    const blocks = [headerLines(columns, version), ...convo.entries.map((e, i) => entryLines(e, columns, expanded.has(i)))];
-    if (convo.live?.text) blocks.push(entryLines({ kind: 'assistant', text: convo.live.text }, columns));
+    const blocks = [headerLines(width, version, info), ...convo.entries.map((e, i) => entryLines(e, width, expanded.has(i)))];
+    if (convo.live?.text) blocks.push(entryLines({ kind: 'assistant', text: convo.live.text }, width));
     return stack(blocks);
-  }, [columns, version, convo.entries, convo.live, expanded]);
+  }, [width, version, info, convo.entries, convo.live, expanded]);
   const tail = `${convo.entries.length}:${convo.live?.text.length ?? -1}`;
 
   const answer = (trusted: boolean) => {

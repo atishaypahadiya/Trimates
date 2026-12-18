@@ -51,7 +51,7 @@ describe('the slash menu', () => {
     await tick();
     await c.type('/st');
     await c.type(TAB);
-    expect(c.frame().box[1]).toMatch(/^│ > \/status +│$/);
+    expect(c.frame().box[1]).toMatch(/^ {2}> \/status *$/);
   });
 
   it('runs a command typed in part, as the menu shows it', async () => {
@@ -60,9 +60,9 @@ describe('the slash menu', () => {
     await c.type('/sta');
     await c.type('\r');
     const t = c.frame().transcript.join('\n');
-    expect(t).toMatch(/^Model {10}claude-opus-5-5$/m);
-    expect(t).toMatch(/^Folder {9}\/Users\/someone\/projects\/shop$/m);
-    expect(t).toMatch(/^Conversation {3}0 messages$/m);
+    expect(t).toMatch(/^ {2}Model {10}claude-opus-5-5$/m);
+    expect(t).toMatch(/^ {2}Folder {9}\/Users\/someone\/projects\/shop$/m);
+    expect(t).toMatch(/^ {2}Conversation {3}0 messages$/m);
   });
 
   it('gives one red line for an unknown command and keeps what was typed', async () => {
@@ -70,8 +70,8 @@ describe('the slash menu', () => {
     await tick();
     await c.type('/foo bar');
     await c.type('\r');
-    expect(c.frame().box[1]).toMatch(/^│ > \/foo bar +│$/);
-    expect(c.frame().below).toEqual(['    ✗ Unknown command /foo · try /help']);
+    expect(c.frame().box[1]).toMatch(/^ {2}> \/foo bar *$/);
+    expect(c.frame().below).toEqual(['  ✗ Unknown command /foo · try /help']);
     expect(c.sent()).toEqual([]);
     await c.type('\x7f');
     expect(c.frame().below[0]).toMatch(/for commands/);
@@ -82,7 +82,7 @@ describe('the slash menu', () => {
     await tick();
     await c.type('/');
     await c.type(ESC);
-    expect(c.frame().box[1]).toMatch(/^│ > +│$/);
+    expect(c.frame().box[1]).toMatch(/^ {2}> *$/);
     expect(c.frame().below[0]).toMatch(/for commands/);
   });
 
@@ -91,13 +91,13 @@ describe('the slash menu', () => {
     await tick();
     await c.type('/help\r');
     const t = c.frame().transcript.join('\n');
-    expect(t).toMatch(/^\/clear {4}Start a new conversation$/m);
-    expect(t).toMatch(/^shift\+enter {3}new line/m);
+    expect(t).toMatch(/^ {2}\/clear {4}Start a new conversation$/m);
+    expect(t).toMatch(/^ {2}shift\+enter {3}new line/m);
     await c.type('?');
-    expect(c.frame().box[1]).toMatch(/^│ > +│$/);
-    expect(c.frame().below[0]).toMatch(/^ {4}\/ {13}commands$/);
+    expect(c.frame().box[1]).toMatch(/^ {2}> *$/);
+    expect(c.frame().below[0]).toMatch(/^ {2}\/ {13}commands$/);
     await c.type('x');
-    expect(c.frame().box[1]).toMatch(/^│ > x +│$/);
+    expect(c.frame().box[1]).toMatch(/^ {2}> x *$/);
   });
 
   it('starts a new conversation on /clear', async () => {
@@ -123,14 +123,14 @@ describe('history', () => {
     await tick();
     await c.type('draft');
     await c.type(UP);
-    expect(c.frame().box[1]).toMatch(/> second /);
+    expect(c.frame().box[1]).toMatch(/^ {2}> second *$/);
     await c.type(UP);
-    expect(c.frame().box[1]).toMatch(/> first /);
+    expect(c.frame().box[1]).toMatch(/^ {2}> first *$/);
     await c.type(UP);
-    expect(c.frame().box[1]).toMatch(/> first /);
+    expect(c.frame().box[1]).toMatch(/^ {2}> first *$/);
     await c.type(DOWN);
     await c.type(DOWN);
-    expect(c.frame().box[1]).toMatch(/> draft /);
+    expect(c.frame().box[1]).toMatch(/^ {2}> draft *$/);
   });
 });
 
@@ -145,7 +145,7 @@ describe('new lines', () => {
       await c.type('one');
       await c.type(key);
       await c.type('two');
-      expect(c.frame().box.slice(1, 3)).toEqual([expect.stringMatching(/^│ > one +│$/), expect.stringMatching(/^│ {3}two +│$/)]);
+      expect(c.frame().box.slice(1, 3)).toEqual([expect.stringMatching(/^ {2}> one *$/), expect.stringMatching(/^ {4}two *$/)]);
       expect(c.sent()).toEqual([]);
       await c.type('\r');
       await tick();
@@ -171,7 +171,7 @@ describe('pasting', () => {
     await tick();
     await c.type('look: ');
     await c.type(`\x1b[200~${forty}\x1b[201~`);
-    expect(c.frame().box[1]).toMatch(/^│ > look: \[pasted 40 lines\] +│$/);
+    expect(c.frame().box[1]).toMatch(/^ {2}> look: \[pasted 40 lines\] *$/);
     await c.type('\r');
     await tick();
     expect(c.sent()).toEqual([`look: ${forty}`]);
@@ -190,14 +190,14 @@ describe('pasting', () => {
     await tick();
     await c.type(`x\x1b[200~${forty}\x1b[201~`);
     await c.type('\x7f');
-    expect(c.frame().box[1]).toMatch(/^│ > x +│$/);
+    expect(c.frame().box[1]).toMatch(/^ {2}> x *$/);
   });
 
   it('keeps a short paste as it is', async () => {
     const c = chat();
     await tick();
     await c.type('\x1b[200~two\nlines\x1b[201~');
-    expect(c.frame().box.slice(1, 3)).toEqual([expect.stringMatching(/^│ > two +│$/), expect.stringMatching(/^│ {3}lines +│$/)]);
+    expect(c.frame().box.slice(1, 3)).toEqual([expect.stringMatching(/^ {2}> two *$/), expect.stringMatching(/^ {4}lines *$/)]);
   });
 });
 
@@ -207,7 +207,7 @@ describe('typing while a reply runs', () => {
     await tick();
     await c.type('first\r');
     await c.type('second\r');
-    expect(c.r.lastFrame()).toMatch(/^> second {2}· queued$/m);
+    expect(c.r.lastFrame()).toMatch(/^ {2}> second {2}· queued$/m);
     expect(c.sent()).toEqual(['first']);
     await new Promise((resolve) => setTimeout(resolve, 400));
     expect(c.sent()).toEqual(['first', 'second']);
@@ -223,8 +223,8 @@ describe('typing while a reply runs', () => {
     await c.type(ESC);
     // Ink waits a moment after a lone Escape, in case more of a key sequence follows.
     await new Promise((resolve) => setTimeout(resolve, 150));
-    expect(c.frame().transcript.at(-1)).toBe('Interrupted · what should Trimates do instead?');
-    expect(c.frame().box[1]).toMatch(/^│ > second +│$/);
+    expect(c.frame().transcript.at(-1)).toBe('  Interrupted · what should Trimates do instead?');
+    expect(c.frame().box[1]).toMatch(/^ {2}> second *$/);
     expect(c.sent()).toEqual(['first']);
   });
 });

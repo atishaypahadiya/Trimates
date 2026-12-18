@@ -9,6 +9,7 @@ import { LinesView } from './lines.js';
 import { Permission } from './permission.js';
 import type { Run } from './runs.js';
 import { Status } from './status.js';
+import { contentWidth, MARGIN } from './theme.js';
 import { TrustPrompt } from './trust.js';
 
 // A brain that is never asked anything: the gallery shows the screens, not a conversation.
@@ -57,7 +58,7 @@ const ACTION: Entry = {
 
 // Every piece of the shell with sample data, one per page. The snapshot tests draw these same pages.
 export const PAGES: { name: string; render: (columns: number) => ReactNode }[] = [
-  { name: 'Header', render: (c) => <LinesView lines={headerLines(c, '0.0.1')} /> },
+  { name: 'Header', render: (c) => <LinesView lines={headerLines(c, '0.0.1', { where: 'Ollama', model: 'qwen3:4b', folder: '~/projects/trimates' })} /> },
   { name: 'Input box and hint line', render: () => chatInput() },
   { name: 'Your message and a reply in markdown', render: (c) => lines([{ kind: 'user', text: 'what did Kerckhoffs find?' }, { kind: 'assistant', text: REPLY }], c) },
   { name: 'Reasoning, collapsed', render: (c) => lines([{ kind: 'assistant', text: 'Four.', thinking: 'Two and two make four.', thoughtMs: 4000 }], c) },
@@ -126,10 +127,10 @@ export const PAGES: { name: string; render: (columns: number) => ReactNode }[] =
 export function Page({ index, columns }: { index: number; columns: number }) {
   const page = PAGES[index]!;
   return (
-    <Box flexDirection="column">
+    <Box flexDirection="column" paddingLeft={MARGIN.left} paddingRight={MARGIN.right}>
       <Text dimColor wrap="truncate-end">{`${index + 1} of ${PAGES.length} · ${page.name}`}</Text>
       <Text> </Text>
-      {page.render(columns)}
+      {page.render(contentWidth(columns))}
     </Box>
   );
 }
@@ -148,7 +149,9 @@ export function Gallery() {
       <Box flexDirection="column" flexGrow={1} overflow="hidden">
         <Page key={index} index={index} columns={columns} />
       </Box>
-      <Text dimColor>← → to move between components · ctrl+c to quit</Text>
+      <Box paddingLeft={MARGIN.left}>
+        <Text dimColor>← → to move between components · ctrl+c to quit</Text>
+      </Box>
     </Box>
   );
 }

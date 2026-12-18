@@ -1,4 +1,5 @@
-import { Text } from 'ink';
+import { Text, useWindowSize } from 'ink';
+import { contentWidth } from './theme.js';
 import { printable } from './printable.js';
 
 export type Seg = { text: string; color?: string; bg?: string; bold?: boolean; dim?: boolean; italic?: boolean; strike?: boolean };
@@ -106,6 +107,12 @@ export function LineView({ line }: { line: Line }) {
       ))}
     </Text>
   );
+}
+
+// A paragraph wrapped by Trimates rather than Ink, whose wrapping keeps the space at a break.
+export function Paragraph({ text, dim }: { text: string; dim?: boolean }) {
+  const width = contentWidth(useWindowSize().columns);
+  return <LinesView lines={wrap([{ text, ...(dim ? { dim } : {}) }], width)} />;
 }
 
 export function LinesView({ lines }: { lines: Line[] }) {

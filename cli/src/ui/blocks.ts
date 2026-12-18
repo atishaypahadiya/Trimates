@@ -1,6 +1,6 @@
 import { indentLines, type Line, pad, plain, type Seg, wrap } from './lines.js';
 import { markdown } from './markdown.js';
-import { AMBER, DIFF, ERROR, type Inspector, INSPECTORS, PROSE_WIDTH, SUCCESS } from './theme.js';
+import { AMBER, DIFF, ERROR, type Inspector, INSPECTORS, PROSE_WIDTH, REPLY_WIDTH, SUCCESS, USER_BAND } from './theme.js';
 
 export type DiffLine = { type: ' ' | '+' | '-'; text: string };
 export type Hunk = { oldStart: number; newStart: number; lines: DiffLine[] };
@@ -29,17 +29,22 @@ export function duration(ms: number): string {
 
 const prose = (columns: number) => Math.min(PROSE_WIDTH, columns);
 
-// Each entry as lines at a width. expanded opens what is collapsed, such as a model's thinking.
+// Each entry as lines at the content width, the window less its margins. expanded opens what is collapsed, such as a model's thinking.
 export function entryLines(entry: Entry, columns: number, expanded = false): Line[] {
   switch (entry.kind) {
-    case 'user':
+    case 'user': {
+      const band = { bg: USER_BAND.bg, color: USER_BAND.fg };
       return entry.text
         .split('\n')
-        .flatMap((para, i) => wrap([{ text: i === 0 ? '> ' : '  ', color: AMBER }, { text: para }], prose(columns), [{ text: '  ' }]));
+        .flatMap((para) => wrap([{ text: para, ...band }], Math.max(1, columns - 2)))
+        .map((line, i) => pad([{ text: i === 0 ? '> ' : '  ', color: AMBER, bg: USER_BAND.bg }, ...line], columns, band));
+    }
     case 'assistant': {
       const thought: Line[] = entry.thoughtMs === undefined ? [] : [plain(`Thought for ${duration(entry.thoughtMs)}`, { dim: true })];
       if (expanded && entry.thinking) thought.push(...indentLines(wrap([{ text: entry.thinking.trim(), dim: true }], prose(columns) - 2), [{ text: '  ' }]), []);
-      return [...thought, ...markdown(entry.text, columns)];
+      // The reply hangs under its bullet: every line after the first starts where the text does.
+      const reply = markdown(entry.text, Math.min(columns - 2, REPLY_WIDTH)).map((line, i): Line => (line.length ? [{ text: i === 0 ? '● ' : '  ', ...(i === 0 ? { color: AMBER } : {}) }, ...line] : line));
+      return [...thought, ...reply];
     }
     case 'interrupted':
       return [plain('Interrupted · what should Trimates do instead?')];

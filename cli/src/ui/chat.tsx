@@ -8,18 +8,16 @@ import { printable } from './printable.js';
 import { type Draft, PromptBox } from './prompt.js';
 import { type Run, Runs } from './runs.js';
 import { Status } from './status.js';
-
-// Indented to the text typed in the box: its border, its padding and the "> ".
-const HINT_INDENT = 4;
+import { contentWidth } from './theme.js';
 
 // In a narrow window the hint keeps its first part and the model's name is cut, so it stays one line.
-function Hint({ brain, running, notice }: { brain: Brain; running: boolean; notice?: string }) {
-  const { columns } = useWindowSize();
+function Hint({ brain, notice }: { brain: Brain; notice?: string }) {
+  const width = contentWidth(useWindowSize().columns);
   const right = `${printable(modelName(brain.model))} · no agent`;
-  const full = notice ?? (running ? 'esc to interrupt' : '/ for commands · ? for shortcuts');
-  const left = HINT_INDENT + full.length + 2 + right.length <= columns ? full : full.split(' · ')[0]!;
+  const full = notice ?? '/ for commands · esc to stop';
+  const left = full.length + 2 + right.length <= width ? full : full.split(' · ')[0]!;
   return (
-    <Box justifyContent="space-between" paddingLeft={HINT_INDENT}>
+    <Box justifyContent="space-between">
       <Box flexShrink={0} marginRight={2}>
         <Text dimColor>{left}</Text>
       </Box>
@@ -68,7 +66,7 @@ export function ChatInput({ brain, live, queued, runs = [], history, commands, l
         history={history}
         commands={commands}
         {...(load ? { load } : {})}
-        hint={<Hint brain={brain} running={running} {...(notice ? { notice } : {})} />}
+        hint={<Hint brain={brain} {...(notice ? { notice } : {})} />}
         onSubmit={onSubmit}
         onCommand={onCommand}
         {...(runs.length ? { onDownOut: () => setInRuns(true) } : {})}
