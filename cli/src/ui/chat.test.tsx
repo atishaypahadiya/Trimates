@@ -27,7 +27,7 @@ describe('the chat', () => {
     await tick();
     await tick();
     expect(brain().sent).toEqual([]);
-    expect(body(r.lastFrame())).toBe('');
+    await expect.poll(() => body(r.lastFrame())).toBe('');
   });
 
   it('streams a reply under the message, then keeps both above the input', async () => {
@@ -35,7 +35,7 @@ describe('the chat', () => {
     await say(r, 'what does Itten do?');
     await tick();
     expect(body(r.lastFrame())).toMatchSnapshot();
-    expect(r.lastFrame().split('\n')[0]).toMatch(/^ {2}d8888888/);
+    await expect.poll(() => r.lastFrame().split('\n')[0]).toMatch(/^ {2}d8888888/);
     expect(brain().sent[0]!.messages).toEqual([{ role: 'user', content: 'what does Itten do?' }]);
   });
 
@@ -66,9 +66,9 @@ describe('the chat', () => {
     // Parts far enough apart that a slow machine still presses Esc between the first and the second.
     const { r, brain } = chat({ delayMs: 400, replies: [['Part one. ', 'Part two. ', 'Part three.'], ['next']] });
     await say(r, 'go');
-    expect(r.lastFrame()).toMatch(/^ {2}\/ for commands · esc to stop +claude-opus-5-5 · no agent$/m);
-    expect(r.lastFrame()).toMatch(/^ {2}. Working… \(0s\)$/m);
-    expect(r.lastFrame()).toMatch(/^ {4}└ Tip: \S/m);
+    await expect.poll(() => r.lastFrame()).toMatch(/^ {2}\/ for commands · esc to stop +claude-opus-5-5 · no agent$/m);
+    await expect.poll(() => r.lastFrame()).toMatch(/^ {2}. Working… \(0s\)$/m);
+    await expect.poll(() => r.lastFrame()).toMatch(/^ {4}└ Tip: \S/m);
     await until(r, (f) => f.includes('Part one.'));
     r.stdin.write('\x1b');
     await until(r, (f) => f.includes('Interrupted'));
@@ -89,14 +89,14 @@ describe('the chat', () => {
   it('shows control characters in a reply instead of obeying them', async () => {
     const { r } = chat({ replies: [['before\x1b[2J\x1b[Hafter\u202Eright-to-left']] });
     await say(r, 'x');
-    expect(r.lastFrame()).toContain('before\\x1b[2J\\x1b[Hafter\\u{202e}right-to-left');
+    await expect.poll(() => r.lastFrame()).toContain('before\\x1b[2J\\x1b[Hafter\\u{202e}right-to-left');
   });
 
   it('collapses a thinking model\'s reasoning to one dim line and never shows it', async () => {
     const { r } = chat({ replies: [[{ thinking: 'The user wants a number. Secret chain of thought.' }, 'Four.']] });
     await say(r, '2+2?');
     expect(r.allFrames()).not.toContain('Secret chain of thought');
-    expect(r.lastFrame()).toMatch(/^ {2}Thought for \d+s\n {2}● Four\.$/m);
+    await expect.poll(() => r.lastFrame()).toMatch(/^ {2}Thought for \d+s\n {2}● Four\.$/m);
   });
 
 });

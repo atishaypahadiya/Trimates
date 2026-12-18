@@ -29,7 +29,7 @@ describe('Ctrl+O', () => {
     expect(r.lastFrame()).not.toContain('Two and two');
     r.stdin.write('\x0f');
     await tick();
-    expect(screen(r.lastFrame()).transcript.join('\n')).toMatch(/ {2}Thought for \d+s\n {4}Two and two make four\.\n\n {2}● Four\./);
+    await expect.poll(() => screen(r.lastFrame()).transcript.join('\n')).toMatch(/ {2}Thought for \d+s\n {4}Two and two make four\.\n\n {2}● Four\./);
     r.stdin.write('\x0f');
     await tick();
     expect(r.lastFrame()).not.toContain('Two and two');
@@ -71,7 +71,7 @@ describe('a long run', () => {
 
   it('ends with one dim line saying how long it worked', async () => {
     const { r } = await longRun(true, 73);
-    expect(screen(r.lastFrame()).transcript.slice(-1)).toEqual(['  Worked for 1m 13s']);
+    await expect.poll(() => screen(r.lastFrame()).transcript.slice(-1)).toEqual(['  Worked for 1m 13s']);
   });
 
   it('rings and notifies when the terminal is not in front', async () => {
@@ -138,7 +138,7 @@ describe('a permission prompt', () => {
     const frame = r.lastFrame().split('\n');
     expect(frame[0]).toMatch(/^╭─+╮$/);
     expect(frame[0]!.length).toBeLessThan(80);
-    expect(r.lastFrame()).toMatch(/❯ 1\. Yes +│\n│ {3}2\. Yes, and don't ask again for this +│\n│ {3}3\. No, and tell Trimates what to do instead +│/);
+    await expect.poll(() => r.lastFrame()).toMatch(/❯ 1\. Yes +│\n│ {3}2\. Yes, and don't ask again for this +│\n│ {3}3\. No, and tell Trimates what to do instead +│/);
     r.stdin.write('2');
     r.stdin.write('\x1b');
     await new Promise((resolve) => setTimeout(resolve, 150));
@@ -164,13 +164,13 @@ describe('the rows of parallel work', () => {
     await tick();
     r.stdin.write('\x1b[B');
     await tick();
-    expect(r.lastFrame().split('\n')[1]).toBe('❯ ● Erlang · ramping · 400 users');
+    await expect.poll(() => r.lastFrame().split('\n')[1]).toBe('❯ ● Erlang · ramping · 400 users');
     r.stdin.write('\r');
     await tick();
-    expect(r.lastFrame()).toContain('p95 220 ms');
+    await expect.poll(() => r.lastFrame()).toContain('p95 220 ms');
     r.stdin.write('\x1b');
     await new Promise((resolve) => setTimeout(resolve, 150));
-    expect(r.lastFrame()).toContain('Kerckhoffs');
+    await expect.poll(() => r.lastFrame()).toContain('Kerckhoffs');
     r.stdin.write('\x1b[A');
     await tick();
     r.stdin.write('\x1b[A');

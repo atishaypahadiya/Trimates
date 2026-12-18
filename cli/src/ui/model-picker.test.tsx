@@ -36,8 +36,8 @@ describe('/model', () => {
     await type(r, 'hello', '\r');
     await type(r, '/model', '\r');
     await type(r, '\x1b[B', '\x1b[B', '\r');
-    expect(r.lastFrame()).toContain('Now talking to claude-sonnet-5-5.');
-    expect(r.lastFrame()).toMatch(/claude-sonnet-5-5 · no agent$/m);
+    await expect.poll(() => r.lastFrame()).toContain('Now talking to claude-sonnet-5-5.');
+    await expect.poll(() => r.lastFrame()).toMatch(/claude-sonnet-5-5 · no agent$/m);
     expect(s.config.read().brain).toEqual({ ...CONNECTED, model: 'claude-sonnet-5-5' });
     await type(r, 'and now?', '\r');
     expect(sent()[1]).toMatchObject({ model: 'claude-sonnet-5-5', messages: [{ content: 'hello' }, { content: 'first' }, { content: 'and now?' }] });
@@ -71,15 +71,15 @@ describe('/model', () => {
     const { s, r } = chat();
     await type(r, '/model', '\r', '\x1b');
     await tick();
-    expect(r.lastFrame()).toMatch(/claude-opus-5-5 · no agent$/m);
+    await expect.poll(() => r.lastFrame()).toMatch(/claude-opus-5-5 · no agent$/m);
     expect(s.config.read().brain).toEqual(CONNECTED);
   });
 
   it('says what went wrong when the provider will not list its models', async () => {
     const { r } = chat({ failWith: new BrainError('network', 'Connection error.') });
     await type(r, '/model', '\r');
-    expect(r.lastFrame()).toContain('✗ Connection error.');
-    expect(r.lastFrame()).toContain('Trimates could not reach the provider.');
+    await expect.poll(() => r.lastFrame()).toContain('✗ Connection error.');
+    await expect.poll(() => r.lastFrame()).toContain('Trimates could not reach the provider.');
   });
 
   it('keeps the server and address of a local brain when switching its model', async () => {

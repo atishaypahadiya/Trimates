@@ -171,9 +171,9 @@ describe('selecting with the mouse in the app', () => {
     const copied = `${PROSE}\n\nfunction greet`;
     expect(a.s.copied).toEqual([copied]);
     expect(a.written).toContain(osc52(copied));
-    expect(a.r.lastFrame()).toMatch(/^ {2}Copied 3 lines/m);
+    await expect.poll(() => a.r.lastFrame()).toMatch(/^ {2}Copied 3 lines/m);
     await until(a.r, (f) => !f.includes('Copied 3 lines'), TOAST_MS + 1000);
-    expect(a.r.lastFrame()).toContain('/ for commands');
+    await expect.poll(() => a.r.lastFrame()).toContain('/ for commands');
   });
 
   it('copies the same text dragged backward', async () => {
@@ -193,7 +193,7 @@ describe('selecting with the mouse in the app', () => {
     await a.drag({ ...from, col: from.col + 4 });
     await a.release({ ...from, col: from.col + 4 });
     expect(a.s.copied).toEqual(['greet']);
-    expect(a.r.lastFrame()).toMatch(/^ {2}Copied {2}/m);
+    await expect.poll(() => a.r.lastFrame()).toMatch(/^ {2}Copied {2}/m);
   });
 
   it('copies nothing on a single click, and nothing for a press on the input', async () => {

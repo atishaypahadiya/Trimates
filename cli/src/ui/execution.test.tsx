@@ -62,7 +62,7 @@ describe('the permission box', () => {
     await answer(r, '\r');
     await until(r, (f) => f.includes('Done.'));
     expect(existsSync(join(folder, 'yes.txt'))).toBe(true);
-    expect(body(r.lastFrame())).toContain('● Ran touch yes.txt');
+    await expect.poll(() => body(r.lastFrame())).toContain('● Ran touch yes.txt');
   });
 
   it("remembers \"don't ask again\" for the session, and /permissions lists it", async () => {
@@ -76,7 +76,7 @@ describe('the permission box', () => {
     expect(existsSync(join(folder, 'two.txt'))).toBe(true);
     await say(r, '/permissions');
     await until(r, (f) => f.includes('Allowed without asking'));
-    expect(body(r.lastFrame())).toMatch(/Allowed without asking {3}touch/);
+    await expect.poll(() => body(r.lastFrame())).toMatch(/Allowed without asking {3}touch/);
   });
 
   it('takes Esc as No: nothing runs, the turn ends, and the next message says what to do instead', async () => {
@@ -101,7 +101,7 @@ describe('the permission box', () => {
       r.stdin.write(key);
       await new Promise((resolve) => setTimeout(resolve, ANSWER_GUARD_MS / 3));
     }
-    expect(r.lastFrame()).toContain('Run this command?');
+    await expect.poll(() => r.lastFrame()).toContain('Run this command?');
     expect(existsSync(join(folder, 'race.txt'))).toBe(false);
     await answer(r, '\r');
     await until(r, (f) => f.includes('Done.'));
@@ -115,7 +115,7 @@ describe('the permission box', () => {
     await until(r, (f) => (f.match(/Ran touch twice\.txt/g) ?? []).length >= 1 && f.includes('Run this command?'));
     r.stdin.write('\r');
     await tick();
-    expect(r.lastFrame()).toContain('Run this command?');
+    await expect.poll(() => r.lastFrame()).toContain('Run this command?');
     await answer(r, '\r');
     await until(r, (f) => f.includes('Twice.'));
   });
@@ -141,13 +141,13 @@ describe('background shells under the input', () => {
     const { r } = app(server());
     await say(r, 'start the server');
     await until(r, (f) => f.includes('It is running.'));
-    expect(screen(r.lastFrame()).below.join('\n')).toMatch(/⠋|⠙|⠹|⠸|⠼|⠴|⠦|⠧|⠇|⠏/);
-    expect(r.lastFrame()).toMatch(/ Shell · dev server · running \d+s/);
+    await expect.poll(() => screen(r.lastFrame()).below.join('\n')).toMatch(/⠋|⠙|⠹|⠸|⠼|⠴|⠦|⠧|⠇|⠏/);
+    await expect.poll(() => r.lastFrame()).toMatch(/ Shell · dev server · running \d+s/);
     r.stdin.write(CTRL_B);
     await until(r, (f) => f.includes('❯ ') && f.includes('enter to see output'));
     r.stdin.write('\r');
     await until(r, (f) => f.includes('    listening on 3000'));
-    expect(r.lastFrame()).toContain('$ echo listening on 3000; sleep 30');
+    await expect.poll(() => r.lastFrame()).toContain('$ echo listening on 3000; sleep 30');
     r.stdin.write('x');
     await until(r, (f) => /Shell · dev server · stopped \(\d+s\)/.test(f));
     r.stdin.write(ESC);
@@ -193,7 +193,7 @@ describe('! commands', () => {
     const { r, lastSent } = app({ replies: [['I see the greeting.']] });
     await say(r, '!echo hello there && touch bang.txt');
     await until(r, (f) => f.includes('  hello there'));
-    expect(body(r.lastFrame())).toContain('! echo hello there && touch bang.txt');
+    await expect.poll(() => body(r.lastFrame())).toContain('! echo hello there && touch bang.txt');
     await until(r, () => existsSync(join(folder, 'bang.txt')));
     expect(existsSync(join(folder, 'bang.txt'))).toBe(true);
     await say(r, 'what did it say?');
@@ -205,7 +205,7 @@ describe('! commands', () => {
     const { r } = app({ replies: [] });
     await say(r, '!echo broken >&2; exit 4');
     await until(r, (f) => /✗ exit 4 · \d+s/.test(f));
-    expect(body(r.lastFrame())).toContain('  broken');
+    await expect.poll(() => body(r.lastFrame())).toContain('  broken');
   });
 
   it('stop on Esc', async () => {
@@ -224,6 +224,6 @@ describe('! commands', () => {
     await until(r, (f) => f.includes('No such folder: ~/.ssh') || f.includes('Blocked'));
     r.stdin.write('\x1b[A');
     await tick();
-    expect(screen(r.lastFrame()).box[1]).toMatch(/^ {2}! cd ~\/\.ssh *$/);
+    await expect.poll(() => screen(r.lastFrame()).box[1]).toMatch(/^ {2}! cd ~\/\.ssh *$/);
   });
 });

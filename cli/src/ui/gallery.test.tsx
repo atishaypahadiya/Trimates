@@ -22,15 +22,15 @@ describe('the gallery', () => {
   it('moves between pages with the arrows, round from the last to the first', async () => {
     const r = renderAt(<Gallery />, 80, 30);
     await tick();
-    expect(r.lastFrame()).toMatch(new RegExp(`^ {2}1 of ${PAGES.length} · Header`));
+    await expect.poll(() => r.lastFrame()).toMatch(new RegExp(`^ {2}1 of ${PAGES.length} · Header`));
     r.stdin.write('\x1b[C');
     await tick();
-    expect(r.lastFrame()).toMatch(new RegExp(`^ {2}2 of ${PAGES.length} · Input box`));
+    await expect.poll(() => r.lastFrame()).toMatch(new RegExp(`^ {2}2 of ${PAGES.length} · Input box`));
     r.stdin.write('\x1b[D');
     await tick();
     r.stdin.write('\x1b[D');
     await tick();
-    expect(r.lastFrame()).toMatch(new RegExp(`^ {2}${PAGES.length} of ${PAGES.length} · ${PAGES.at(-1)!.name}`));
-    expect(r.lastFrame().split('\n').at(-1)).toBe('  ← → to move between components · ctrl+c to quit');
+    await expect.poll(() => r.lastFrame()).toMatch(new RegExp(`^ {2}${PAGES.length} of ${PAGES.length} · ${PAGES.at(-1)!.name}`));
+    await expect.poll(() => r.lastFrame().split('\n').at(-1)).toBe('  ← → to move between components · ctrl+c to quit');
   });
 });

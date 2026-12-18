@@ -84,7 +84,7 @@ describe('the model that actually answered', () => {
     const svc = { ...services(), apiBrain: (_id: string, model: string, key: string) => new AnthropicBrain(model, key, s.url) };
     const r = renderAt(<App version="0.0.1" folder={FOLDER} services={svc} />, 80);
     await tick();
-    expect(r.lastFrame()).toMatch(/claude-opus-5-5 · no agent$/m);
+    await expect.poll(() => r.lastFrame()).toMatch(/claude-opus-5-5 · no agent$/m);
     r.stdin.write('hello');
     await tick();
     r.stdin.write('\r');

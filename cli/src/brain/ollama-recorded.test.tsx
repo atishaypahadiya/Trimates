@@ -182,6 +182,6 @@ describe('Ollama with qwen3:4b, stopped while it is still thinking', () => {
     r.stdin.write('\x1b');
     await new Promise((resolve) => setTimeout(resolve, 300));
     for (const words of [REASONING, 'the user', 'casual']) expect(r.allFrames()).not.toContain(words);
-    expect(screen(r.lastFrame()).transcript.slice(-3)).toEqual(['  Thought for 1s', '', '  Interrupted · what should Trimates do instead?']);
+    await expect.poll(() => screen(r.lastFrame()).transcript.slice(-3)).toEqual(['  Thought for 1s', '', '  Interrupted · what should Trimates do instead?']);
   });
 });

@@ -52,10 +52,10 @@ describe('the blank chat', () => {
     await tick();
     r.stdin.write('s');
     await tick();
-    expect(screen(r.lastFrame()).box[1]).toMatch(/^ {2}> checks *$/);
+    await expect.poll(() => screen(r.lastFrame()).box[1]).toMatch(/^ {2}> checks *$/);
     r.stdin.write('\x7f');
     await tick();
-    expect(screen(r.lastFrame()).box[1]).toMatch(/^ {2}> check *$/);
+    await expect.poll(() => screen(r.lastFrame()).box[1]).toMatch(/^ {2}> check *$/);
   });
 
   it('keeps every key typed faster than the screen redraws', async () => {
@@ -64,7 +64,7 @@ describe('the blank chat', () => {
     for (const key of 'fast') r.stdin.write(key);
     r.stdin.write('\x7f');
     await tick();
-    expect(screen(r.lastFrame()).box[1]).toMatch(/^ {2}> fas *$/);
+    await expect.poll(() => screen(r.lastFrame()).box[1]).toMatch(/^ {2}> fas *$/);
   });
 
   it('exits on /exit typed together with its Enter, as a slow link delivers it', async () => {

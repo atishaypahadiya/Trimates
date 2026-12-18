@@ -70,8 +70,8 @@ describe('tool calls on screen', () => {
     await until(r, (f) => f.includes('The plan has 94 steps.'));
     r.stdin.write('\x0f');
     await until(r, (f) => f.includes('step 94'));
-    expect(body(r.lastFrame())).toContain('      1  step 1');
-    expect(body(r.lastFrame())).toContain('PLAN.md  ');
+    await expect.poll(() => body(r.lastFrame())).toContain('      1  step 1');
+    await expect.poll(() => body(r.lastFrame())).toContain('PLAN.md  ');
     r.stdin.write('\x0f');
     await until(r, (f) => !f.includes('step 94'));
   });
@@ -80,10 +80,10 @@ describe('tool calls on screen', () => {
     const { r } = app({ replies: [[{ tool: 'run_shell', input: { command: 'sleep 0.6' } }], ['Slept.']] });
     await say(r, 'sleep');
     await until(r, (f) => /[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] Ran sleep 0\.6 · ~\/shop/.test(f));
-    expect(r.lastFrame()).toMatch(/^ {2}. Working… \(0s · ↓ \d+ tokens · running 1 tool\)$/m);
-    expect(r.lastFrame()).toMatch(/^ {4}└ Tip: Press Ctrl\+O to expand tool output$/m);
+    await expect.poll(() => r.lastFrame()).toMatch(/^ {2}. Working… \(0s · ↓ \d+ tokens · running 1 tool\)$/m);
+    await expect.poll(() => r.lastFrame()).toMatch(/^ {4}└ Tip: Press Ctrl\+O to expand tool output$/m);
     await until(r, (f) => f.includes('● Ran sleep 0.6 · ~/shop'));
-    expect(body(r.lastFrame())).toContain('    exit 0 · no output');
+    await expect.poll(() => body(r.lastFrame())).toContain('    exit 0 · no output');
   });
 
   it('tells the model what is in the folder, without showing it, and looks again after a move', async () => {
@@ -122,7 +122,7 @@ describe('tool calls on screen', () => {
     const { r } = app({ replies: [['Let me look. ', { search: 'tea prices 2026', results: [{ title: 'Tea prices', url: 'https://tea.example/prices' }, { title: 'Cups', url: 'https://cups.example/' }] }, 'About $5 a box.']] }, 80, 60);
     await say(r, 'what does tea cost?');
     await until(r, (f) => f.includes('About $5 a box.'));
-    expect(body(r.lastFrame())).toContain('  ● Let me look.\n\n  ● Searched "tea prices 2026"\n    2 results\n\n  ● About $5 a box.');
+    await expect.poll(() => body(r.lastFrame())).toContain('  ● Let me look.\n\n  ● Searched "tea prices 2026"\n    2 results\n\n  ● About $5 a box.');
     r.stdin.write('\x0f');
     await until(r, (f) => f.includes('https://tea.example/prices · Tea prices'));
   });
@@ -131,7 +131,7 @@ describe('tool calls on screen', () => {
     const { r, s } = app({ replies: [[{ tool: 'set_workdir', input: { path: 'src' } }], ['Moved.']] });
     await say(r, 'go to src');
     await until(r, (f) => f.includes('Moved.'));
-    expect(r.lastFrame()).toContain('~/shop/src');
+    await expect.poll(() => r.lastFrame()).toContain('~/shop/src');
     await until(r, () => s.sessions.load(folder)?.cwd === join(folder, 'src'));
   });
 
@@ -143,7 +143,7 @@ describe('tool calls on screen', () => {
     vi.setSystemTime(Date.now() + 12_000);
     await until(r, (f) => f.includes('Four.'));
     await tick();
-    expect(body(r.lastFrame())).toContain('Thought for 12s');
+    await expect.poll(() => body(r.lastFrame())).toContain('Thought for 12s');
     expect(body(r.lastFrame())).not.toContain('Worked for');
   });
 });

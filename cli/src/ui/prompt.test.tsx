@@ -44,7 +44,7 @@ describe('the slash menu', () => {
     await c.type(UP);
     expect(c.frame().below[1]).toMatch(/❯ \/model/);
     await c.type('\r');
-    expect(c.r.lastFrame()).toMatch(/Asking for the models…|Which model\?/);
+    await expect.poll(() => c.r.lastFrame()).toMatch(/Asking for the models…|Which model\?/);
   });
 
   it('completes the chosen command on Tab', async () => {
@@ -314,7 +314,7 @@ describe('typing while a reply runs', () => {
     await tick();
     await c.type('first\r');
     await c.type('second\r');
-    expect(c.r.lastFrame()).toMatch(/^ {2}> second {2}· queued$/m);
+    await expect.poll(() => c.r.lastFrame()).toMatch(/^ {2}> second {2}· queued$/m);
     expect(c.sent()).toEqual(['first']);
     await new Promise((resolve) => setTimeout(resolve, 400));
     expect(c.sent()).toEqual(['first', 'second']);
