@@ -7,6 +7,11 @@ export const MOUSE_ON = '\x1b[?1000h\x1b[?1006h';
 export const MOUSE_OFF = '\x1b[?1006l\x1b[?1000l';
 export const FOCUS_ON = '\x1b[?1004h';
 export const FOCUS_OFF = '\x1b[?1004l';
+// Line wrapping, off while Trimates draws. On a resize Ink draws one frame at the old width before
+// React has the new one; with wrapping on, its long lines wrap, the frame outgrows the screen and its
+// top rows scroll away for good. With wrapping off they are cut at the edge and the next frame is right.
+export const AUTOWRAP_OFF = '\x1b[?7l';
+export const AUTOWRAP_ON = '\x1b[?7h';
 
 // eslint-disable-next-line no-control-regex
 const MOUSE = /\x1b\[<(\d+);\d+;\d+[Mm]/g;

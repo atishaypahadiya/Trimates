@@ -71,7 +71,7 @@ export function App(props: Props) {
 
 function Shell({ version, folder, services, resume = false, dev = false, onReport }: Props) {
   const { exit } = useApp();
-  const { columns } = useWindowSize();
+  const { columns, rows } = useWindowSize();
   const afterTrust = (): Stage => {
     const choice = services.config.read().brain;
     if (choice?.kind === 'local' && choice.file) return { name: 'setup', restart: choice };
@@ -155,10 +155,11 @@ function Shell({ version, folder, services, resume = false, dev = false, onRepor
     return { ...(where ? { where } : {}), model: modelName(stage.brain.model), folder: shown };
   }, [stage, folder, services.config]);
   const lines = useMemo(() => {
-    const blocks = [headerLines(width, version, info), ...convo.entries.map((e, i) => entryLines(e, width, expanded.has(i)))];
+    // The input takes five rows: a blank one, its two rules, the input row and the status row.
+    const blocks = [headerLines(width, version, info, rows - 5), ...convo.entries.map((e, i) => entryLines(e, width, expanded.has(i)))];
     if (convo.live?.text) blocks.push(entryLines({ kind: 'assistant', text: convo.live.text }, width));
     return stack(blocks);
-  }, [width, version, info, convo.entries, convo.live, expanded]);
+  }, [width, rows, version, info, convo.entries, convo.live, expanded]);
   const tail = `${convo.entries.length}:${convo.live?.text.length ?? -1}`;
 
   const answer = (trusted: boolean) => {

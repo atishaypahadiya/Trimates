@@ -103,3 +103,34 @@ describe('the band on a 256-colour terminal', () => {
     expect(Math.round(((r! - 8) / 247) * 24) + 232).toBe(236);
   });
 });
+
+describe('the header in wide windows', () => {
+  for (const columns of [105, 120]) {
+    it(`keeps the three dots and the version on the wordmark's top row at ${columns} columns`, async () => {
+      const lines = await opened(columns, 30);
+      const top = lines[0]!;
+      expect(top).toMatch(/^ {2}\S.*● ● ● +v0\.0\.1$/);
+      expect(top.length).toBe(columns - 1);
+      expect(lines[1]).toMatch(/^ {2}d8888888888P/);
+      expect(lines.slice(0, 9).join('\n')).toMatchSnapshot();
+    });
+  }
+
+  it('uses the small wordmark when the window is too short for the large one, so its top row still shows', async () => {
+    // Fourteen rows leave nine above the input: the large wordmark's eight and the line under it.
+    expect((await opened(105, 14))[1]).toMatch(/^ {2}d8888888888P/);
+    for (const rows of [13, 11]) {
+      const lines = await opened(105, rows);
+      expect(lines[0]).toMatch(/^ {2}d8888888 .*● ● ● +v0\.0\.1$/);
+      expect(lines[0]!.length).toBe(104);
+    }
+  });
+});
+
+async function opened(columns: number, rows: number) {
+  const s = services({ trustedFolders: [FOLDER], brain: { kind: 'local', server: 'ollama', url: 'http://127.0.0.1:11434', model: 'qwen3:4b' } });
+  const r = renderAt(<App version="0.0.1" folder={FOLDER} services={s} />, columns, rows);
+  await tick();
+  await tick();
+  return r.lastFrame().split('\n');
+}

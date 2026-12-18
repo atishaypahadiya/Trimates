@@ -14,9 +14,11 @@ const dots = (row: string): Seg[] =>
 
 // The first lines of the conversation, at the content width: the wordmark with the version on its
 // first row, flush right, then one dim line of what Trimates is connected to. It scrolls away with the rest.
-export function headerLines(width: number, version: string, info?: HeaderInfo): Line[] {
+// `height` is how many lines can show above the input: the large wordmark is used only if it fits
+// whole, since the screen keeps the end of the conversation and a taller header would lose its top row.
+export function headerLines(width: number, version: string, info?: HeaderInfo, height = Infinity): Line[] {
   const v = `v${version}`;
-  const large = width >= [...LARGE[0]!].length + 2 + v.length;
+  const large = width >= [...LARGE[0]!].length + 2 + v.length && height >= LARGE.length + 1;
   const art = [...(large ? LARGE : SMALL)];
   // In the narrowest windows the dots move left to stay on screen; the letters never reach them.
   const first = art[0]!;

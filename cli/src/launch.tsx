@@ -10,7 +10,7 @@ import { scanDisk } from './local/disk.js';
 import { findLlamaServer, startLlamaServer } from './local/start.js';
 import type { Services } from './services.js';
 import { dimLine, errorLines, errorMessage, EXIT, writeLog } from './term/errors.js';
-import { FOCUS_OFF, FOCUS_ON, MOUSE_OFF, MOUSE_ON, TerminalInput, writeNow } from './term/terminal.js';
+import { AUTOWRAP_OFF, AUTOWRAP_ON, FOCUS_OFF, FOCUS_ON, MOUSE_OFF, MOUSE_ON, TerminalInput, writeNow } from './term/terminal.js';
 import { App, type ExitReport } from './ui/app.js';
 import { Gallery } from './ui/gallery.js';
 import { TerminalContext } from './ui/screen.js';
@@ -44,9 +44,9 @@ export async function launch(version: string, { resume }: { resume: boolean }): 
 
   // Ink leaves the alternate screen itself, on unmount and on signals; the mouse and focus reports
   // are Trimates' own, so it turns them off on every way out, a crash included.
-  const restore = () => writeNow(MOUSE_OFF + FOCUS_OFF);
+  const restore = () => writeNow(MOUSE_OFF + FOCUS_OFF + AUTOWRAP_ON);
   process.once('exit', restore);
-  writeNow(MOUSE_ON + FOCUS_ON);
+  writeNow(MOUSE_ON + FOCUS_ON + AUTOWRAP_OFF);
 
   const app = render(
     <TerminalContext.Provider value={input}>

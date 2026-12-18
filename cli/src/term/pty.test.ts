@@ -13,6 +13,8 @@ const ENTER_ALT = '\x1b[?1049h';
 const LEAVE_ALT = '\x1b[?1049l';
 const MOUSE_OFF = '\x1b[?1006l\x1b[?1000l';
 const FOCUS_OFF = '\x1b[?1004l';
+const AUTOWRAP_OFF = '\x1b[?7l';
+const AUTOWRAP_ON = '\x1b[?7h';
 
 type Step = { send: string } | { wait: string; timeout?: number; new?: boolean } | { sleep: number } | { signal: string } | { resize: [number, number] };
 type Result = { code: number | null; killed: boolean; timed_out: string | null; modes_restored: boolean; output: string };
@@ -71,6 +73,7 @@ function expectRestored(r: Result) {
   expect(r.output.lastIndexOf(LEAVE_ALT)).toBeGreaterThan(r.output.lastIndexOf(ENTER_ALT));
   expect(r.output).toContain(MOUSE_OFF);
   expect(r.output).toContain(FOCUS_OFF);
+  expect(r.output.lastIndexOf(AUTOWRAP_ON)).toBeGreaterThan(r.output.indexOf(AUTOWRAP_OFF));
   expect(r.output.lastIndexOf('\x1b[?25h')).toBeGreaterThan(r.output.lastIndexOf('\x1b[?25l'));
   expect(r.modes_restored).toBe(true);
 }
