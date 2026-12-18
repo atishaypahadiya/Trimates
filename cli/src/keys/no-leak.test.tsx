@@ -71,7 +71,7 @@ describe('a key never leaves the Keychain except to its provider', () => {
     const s = { ...services({ brain: undefined }, { env: {} }), config: new FileConfigStore(home), keys: new KeychainStore() };
     s.config.write({ trustedFolders: [FOLDER] });
     const r = renderAt(<App version="0.0.1" folder={FOLDER} services={s} />, 80);
-    await press(r, '\r', '1', paste(KEY), '\r', '\r', 'hello');
+    await press(r, '2', '1', paste(KEY), '\r', '\r', 'hello');
 
     expect(keychain.get('trimates/anthropic')).toBe(KEY);
     expect(r.lastFrame()).toMatch(/claude-opus-5-5 · no agent$/m);
@@ -85,7 +85,7 @@ describe('a key never leaves the Keychain except to its provider', () => {
   it('when a provider echoes the key back in its error', async () => {
     const s = services({ brain: undefined }, { env: {}, script: { failWith: new BrainError('auth', `Incorrect API key provided: ${KEY}.`) } });
     const r = renderAt(<App version="0.0.1" folder={FOLDER} services={s} />, 80);
-    await press(r, '\r', '3', paste(KEY), '\r');
+    await press(r, '2', '3', paste(KEY), '\r');
     expect(r.lastFrame()).toContain('xAI refused the key.');
     expect(leaks(r.allFrames(), KEY)).toBe(false);
     expect(leaks(logged.join('\n'), KEY)).toBe(false);
@@ -94,7 +94,7 @@ describe('a key never leaves the Keychain except to its provider', () => {
   it('from the environment: read, shown by name, never written', async () => {
     const s = { ...services({ brain: undefined }, { env: { GEMINI_API_KEY: ENV_KEY } }), keys: new KeychainStore() };
     const r = renderAt(<App version="0.0.1" folder={FOLDER} services={s} />, 80);
-    await press(r, '\r', '4');
+    await press(r, '2', '4');
     expect(r.lastFrame()).toContain('key from GEMINI_API_KEY');
     expect(keychain.size).toBe(0);
     expect(leaks(r.allFrames(), ENV_KEY)).toBe(false);

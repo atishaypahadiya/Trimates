@@ -52,13 +52,13 @@ function open(local: Partial<LocalServices>, config = {}) {
 describe('connecting a local model', () => {
   it('lists the models of running servers, then models on disk with their size', async () => {
     const { r } = open({ detect: async () => [OLLAMA], scanDisk: () => [ON_DISK], llamaServer: '/opt/homebrew/bin/llama-server' });
-    await press(r, '2');
+    await press(r, '3');
     expect(body(r.lastFrame())).toMatchSnapshot();
   });
 
   it('connects to a running server, saves the choice and names the model in the hint line', async () => {
     const { s, r } = open({ detect: async () => [OLLAMA] });
-    await press(r, '2', '2');
+    await press(r, '3', '2');
     expect(body(r.lastFrame())).toMatchSnapshot();
     expect(s.config.read().brain).toEqual({ kind: 'local', server: 'ollama', url: 'http://127.0.0.1:11434', model: 'llama3.2:3b' });
     await press(r, '\r');
@@ -72,7 +72,7 @@ describe('connecting a local model', () => {
       llamaServer: '/opt/homebrew/bin/llama-server',
       start: server.start,
     });
-    await press(r, '2', '1');
+    await press(r, '3', '1');
     expect(body(r.lastFrame())).toMatchSnapshot('starting');
     expect(server.start).toHaveBeenCalledWith('/opt/homebrew/bin/llama-server', ON_DISK.path, ON_DISK.name);
     server.finish();
@@ -87,7 +87,7 @@ describe('connecting a local model', () => {
   it('stops the server when the user leaves while it loads', async () => {
     const server = startable();
     const { r } = open({ scanDisk: () => [ON_DISK], llamaServer: '/usr/local/bin/llama-server', start: server.start });
-    await press(r, '2', '1');
+    await press(r, '3', '1');
     await press(r, '\x1b');
     await tick();
     expect(server.stop).toHaveBeenCalled();
@@ -97,7 +97,7 @@ describe('connecting a local model', () => {
   it('says why llama-server stopped, and what to try when memory ran out', async () => {
     const server = startable();
     const { r } = open({ scanDisk: () => [ON_DISK], llamaServer: '/opt/homebrew/bin/llama-server', start: server.start });
-    await press(r, '2', '1');
+    await press(r, '3', '1');
     server.fail(new StartError('llama-server stopped with exit code 1', ['load_tensors: loading model tensors', 'ggml_metal_buffer_init: error: failed to allocate buffer, size = 18000.00 MiB']));
     await tick();
     expect(body(r.lastFrame())).toMatchSnapshot();
@@ -105,20 +105,20 @@ describe('connecting a local model', () => {
 
   it('says when nothing is found, and names a server that has no chat model', async () => {
     const { r } = open({ detect: async () => [{ ...OLLAMA, models: [] }] });
-    await press(r, '2');
+    await press(r, '3');
     expect(body(r.lastFrame())).toMatchSnapshot();
   });
 
   it('cannot start a model on disk without llama-server, and says so', async () => {
     const { r } = open({ scanDisk: () => [ON_DISK] });
-    await press(r, '2');
+    await press(r, '3');
     expect(r.lastFrame()).toContain('Qwen3-14B-Q4_K_M  Hugging Face · 9.3 GB · needs llama-server');
   });
 
   it('connects to a server at an address the user enters', async () => {
     const detectAt = vi.fn(async (url: string) => (url === 'http://localhost:8081' ? { kind: 'openai-compatible' as const, url, models: [{ id: 'mistral-small', name: 'mistral-small', loaded: true }] } : undefined));
     const { s, r } = open({ detectAt });
-    await press(r, '2', '1');
+    await press(r, '3', '1');
     await press(r, 'nothing-here:1', '\r');
     expect(r.lastFrame()).toContain('Nothing at http://nothing-here:1 answered like a model server.');
     for (let i = 0; i < 14; i++) r.stdin.write('\x7f');
@@ -132,7 +132,7 @@ describe('connecting a local model', () => {
     const server = startable();
     const blob: DiskModel = { source: 'Ollama', name: 'qwen3:4b', path: '/Users/someone/.ollama/models/blobs/sha256-3f9a0c', bytes: 2.5 * GB };
     const { s, r } = open({ scanDisk: () => [blob], llamaServer: '/opt/homebrew/bin/llama-server', start: server.start });
-    await press(r, '2', '1');
+    await press(r, '3', '1');
     expect(server.start).toHaveBeenCalledWith('/opt/homebrew/bin/llama-server', blob.path, 'qwen3:4b');
     server.finish();
     await press(r, '\r');
@@ -144,7 +144,7 @@ describe('connecting a local model', () => {
   it('leaves out models on disk that a running Ollama or LM Studio already serves', async () => {
     const blob: DiskModel = { source: 'Ollama', name: 'qwen3:8b', path: '/x/blobs/sha256-1', bytes: GB };
     const { r } = open({ detect: async () => [OLLAMA], scanDisk: () => [blob, ON_DISK], llamaServer: '/opt/homebrew/bin/llama-server' });
-    await press(r, '2');
+    await press(r, '3');
     expect(r.lastFrame().match(/qwen3:8b/g)).toHaveLength(1);
     expect(r.lastFrame()).toContain('Qwen3-14B-Q4_K_M');
   });

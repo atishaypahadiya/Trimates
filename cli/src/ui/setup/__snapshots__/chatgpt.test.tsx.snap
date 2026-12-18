@@ -1,0 +1,29 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`signing in with ChatGPT > registers this install, signs in through the browser, keeps the tokens in the key store and chats on the plan > signed in, first time 1`] = `
+"  ✓ Signed in with ChatGPT · gpt-6.2-sol · Using ChatGPT plan
+
+  You're using your ChatGPT plan
+  Eligible usage in Trimates uses your ChatGPT plan. Manage usage at
+  https://chatgpt.com/settings/usage
+
+  enter to start"
+`;
+
+exports[`signing in with ChatGPT > says the sign-in was declined, offers to try again, and stores nothing > declined 1`] = `
+"  ✗ The sign-in was declined in the browser.
+  The user declined.
+  Try again and allow Trimates, or connect another way.
+
+  ❯ 1. Try again
+    2. Back
+
+  ↑↓ or a number to choose · enter to confirm · esc to go back"
+`;
+
+exports[`signing in with ChatGPT > shows the waiting screen with its keys, and copies the sign-in link on c > waiting 1`] = `
+"  Continue with ChatGPT in your browser.
+  If no browser opened, copy the sign-in link and paste it into one.
+
+  c to copy the link · esc to cancel"
+`;

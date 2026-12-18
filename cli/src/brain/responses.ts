@@ -101,6 +101,8 @@ export class ResponsesBrain implements Brain {
     const secret = typeof this.options.apiKey === 'string' ? this.options.apiKey : undefined;
     const clean = (e: BrainError) => new BrainError(e.kind, scrub(redact(e.message, secret)), e.advice);
     if (error instanceof BrainError) return clean(error);
+    // The SDK wraps what the token function throws, such as a sign-in that has ended.
+    if (error instanceof OpenAI.OpenAIError && error.cause instanceof BrainError) return clean(error.cause);
     if (error instanceof OpenAI.APIConnectionError) return clean(classify(undefined, error.message, secret));
     if (error instanceof OpenAI.APIError) {
       const message = error.message.replace(/^\d{3} /, '');

@@ -23,7 +23,7 @@ export const NO_LOCAL: LocalServices = {
 // so a test lands in the chat unless it says otherwise.
 export function services(
   config: Partial<UserConfig> = {},
-  options: { env?: NodeJS.ProcessEnv; script?: FakeBrainScript; local?: Partial<LocalServices>; clipboard?: (text: string) => Promise<void> } = {},
+  options: { env?: NodeJS.ProcessEnv; script?: FakeBrainScript; local?: Partial<LocalServices>; clipboard?: (text: string) => Promise<void>; chatgpt?: Services['chatgpt'] } = {},
 ): TestServices {
   const brains: FakeBrain[] = [];
   const keysSeen: string[] = [];
@@ -45,6 +45,8 @@ export function services(
     localBrain: (kind, _url, model) => brain(kind, model),
     local: { ...NO_LOCAL, ...options.local },
     clipboard: options.clipboard ?? (async (text) => void copied.push(text)),
+    // Nowhere: a test that signs in brings its own fake ChatGPT.
+    chatgpt: options.chatgpt ?? { endpoints: { issuer: 'http://127.0.0.1:9', authorize: 'http://127.0.0.1:9/authorize', token: 'http://127.0.0.1:9/token', jwks: 'http://127.0.0.1:9/jwks', api: 'http://127.0.0.1:9/v1' }, openBrowser: async () => {} },
     brains,
     keysSeen,
     copied,

@@ -5,8 +5,9 @@ exports[`connecting with an API key > asks how to connect when no brain is set u
   This model talks with you and decides which inspector to send. Your own
   coding agent makes the fixes.
 
-  ❯ 1. API key  Anthropic, OpenAI, xAI, Google
-    2. Local model  llama-server, LM Studio, Ollama
+  ❯ 1. Sign in with ChatGPT  uses your ChatGPT plan
+    2. API key  Anthropic, OpenAI, xAI, Google
+    3. Local model  llama-server, LM Studio, Ollama
 
   ↑↓ or a number to choose · enter to confirm"
 `;

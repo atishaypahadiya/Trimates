@@ -13,7 +13,8 @@ import { contentWidth } from './theme.js';
 // In a narrow window the hint keeps its first part and the model's name is cut, so it stays one line.
 function Hint({ brain, notice }: { brain: Brain; notice?: string }) {
   const width = contentWidth(useWindowSize().columns);
-  const right = `${printable(modelName(brain.model))} · no agent`;
+  // The program asks apps to say when a request uses the person's ChatGPT plan.
+  const right = `${printable(modelName(brain.model))}${brain.provider === 'chatgpt' ? ' · Using ChatGPT plan' : ''} · no agent`;
   const full = notice ?? '/ for commands · esc to stop';
   const left = full.length + 2 + right.length <= width ? full : full.split(' · ')[0]!;
   return (

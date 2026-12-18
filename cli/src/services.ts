@@ -1,3 +1,4 @@
+import type { ChatGPTEndpoints } from './auth/chatgpt.js';
 import type { Brain } from './brain/brain.js';
 import type { ProviderId } from './brain/providers.js';
 import type { SessionStore } from './config/sessions.js';
@@ -26,4 +27,5 @@ export type Services = {
   localBrain: (kind: ServerKind, url: string, model: string, apiKey?: string) => Brain;
   local: LocalServices;
   clipboard: (text: string) => Promise<void>;
+  chatgpt: { endpoints: ChatGPTEndpoints; openBrowser: (url: string) => Promise<void> };
 };

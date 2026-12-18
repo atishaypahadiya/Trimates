@@ -16,12 +16,21 @@ export function errorLines(what: string, tryThis: string, stream: NodeJS.WriteSt
 
 export const dimLine = (text: string, stream: NodeJS.WriteStream = process.stdout) => (tty(stream) ? `\x1b[2m${text}\x1b[22m\n` : `${text}\n`);
 
-const KEY_SHAPES = /sk-(ant-|proj-)?[A-Za-z0-9_-]{20,}|xai-[A-Za-z0-9]{20,}|AIza[0-9A-Za-z_-]{30,}|(Bearer\s+)[A-Za-z0-9._~+/=-]{16,}/g;
+// A JWT is three base64url parts; ChatGPT's access and identity tokens are JWTs.
+const KEY_SHAPES = /sk-(ant-|proj-)?[A-Za-z0-9_-]{20,}|xai-[A-Za-z0-9]{20,}|AIza[0-9A-Za-z_-]{30,}|eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}|(Bearer\s+)[A-Za-z0-9._~+/=-]{16,}/g;
 const KEY_VARS = ['OPENAI_API_KEY', 'ANTHROPIC_API_KEY', 'XAI_API_KEY', 'GEMINI_API_KEY'];
 
-// An error can carry a request with its key in it; nothing key-shaped reaches the screen or a log.
+// Secrets this process holds that have no known shape, such as a ChatGPT refresh token.
+const kept = new Set<string>();
+export function keepSecret(secret: string | undefined) {
+  if (secret && secret.length >= 8) kept.add(secret);
+}
+
+// An error can carry a request with its key in it; nothing key-shaped reaches the screen, a log or a saved conversation.
 export function scrub(text: string, env: NodeJS.ProcessEnv = process.env): string {
-  let out = text.replace(KEY_SHAPES, (_m, _p, bearer: string | undefined) => `${bearer ?? ''}[key]`);
+  let out = text;
+  for (const secret of kept) out = out.split(secret).join('[key]');
+  out = out.replace(KEY_SHAPES, (_m, _p, bearer: string | undefined) => `${bearer ?? ''}[key]`);
   for (const name of KEY_VARS) {
     const value = env[name];
     if (value && value.length >= 8) out = out.split(value).join('[key]');

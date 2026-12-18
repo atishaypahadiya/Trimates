@@ -1,37 +1,40 @@
 import { Entry } from '@napi-rs/keyring';
 import { provider, type ProviderId } from '../brain/providers.js';
 
+// A provider's API key, or the ChatGPT sign-in's tokens as one JSON record.
+export type KeyName = ProviderId | 'chatgpt';
+
 export interface KeyStore {
-  get(provider: ProviderId): string | undefined;
-  set(provider: ProviderId, key: string): void;
-  delete(provider: ProviderId): void;
+  get(name: KeyName): string | undefined;
+  set(name: KeyName, key: string): void;
+  delete(name: KeyName): void;
 }
 
 // The Keychain through a native binding, in this process: a key never goes on a command line,
 // where ps would show it, as it would with the macOS security tool's -w option.
 export class KeychainStore implements KeyStore {
   constructor(private readonly service = 'trimates') {}
-  get(id: ProviderId): string | undefined {
-    return new Entry(this.service, id).getPassword() ?? undefined;
+  get(name: KeyName): string | undefined {
+    return new Entry(this.service, name).getPassword() ?? undefined;
   }
-  set(id: ProviderId, key: string): void {
-    new Entry(this.service, id).setPassword(key);
+  set(name: KeyName, key: string): void {
+    new Entry(this.service, name).setPassword(key);
   }
-  delete(id: ProviderId): void {
-    new Entry(this.service, id).deletePassword();
+  delete(name: KeyName): void {
+    new Entry(this.service, name).deletePassword();
   }
 }
 
 export class MemoryKeyStore implements KeyStore {
-  private readonly keys = new Map<ProviderId, string>();
-  get(id: ProviderId) {
-    return this.keys.get(id);
+  private readonly keys = new Map<KeyName, string>();
+  get(name: KeyName) {
+    return this.keys.get(name);
   }
-  set(id: ProviderId, key: string) {
-    this.keys.set(id, key);
+  set(name: KeyName, key: string) {
+    this.keys.set(name, key);
   }
-  delete(id: ProviderId) {
-    this.keys.delete(id);
+  delete(name: KeyName) {
+    this.keys.delete(name);
   }
 }
 

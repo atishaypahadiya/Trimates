@@ -33,7 +33,7 @@ describe('connecting with an API key', () => {
 
   it('lists the four providers, and names a key found in the environment', async () => {
     const { r } = start({ env: { XAI_API_KEY: 'xai-from-env' } });
-    await press(r, '\r');
+    await press(r, '2');
     expect(body(r.lastFrame())).toMatchSnapshot();
     expect(r.lastFrame()).toContain('key from XAI_API_KEY');
     expect(r.allFrames()).not.toContain('xai-from-env');
@@ -41,7 +41,7 @@ describe('connecting with an API key', () => {
 
   it('masks a pasted key, checks it, keeps it in the key store and saves the choice', async () => {
     const { s, r } = start();
-    await press(r, '\r', '2');
+    await press(r, '2', '2');
     expect(body(r.lastFrame())).toMatchSnapshot('paste');
     await press(r, paste(KEY));
     expect(body(r.lastFrame())).toMatchSnapshot('pasted');
@@ -55,7 +55,7 @@ describe('connecting with an API key', () => {
 
   it('uses a key from the environment without asking for one, and never stores it', async () => {
     const { s, r } = start({ env: { ANTHROPIC_API_KEY: KEY } });
-    await press(r, '\r', '\r');
+    await press(r, '2', '\r');
     expect(r.lastFrame()).toContain('Connected to Anthropic · claude-opus-5-5 · key from ANTHROPIC_API_KEY');
     expect(s.keysSeen).toEqual([KEY]);
     expect(s.keys.get('anthropic')).toBeUndefined();
@@ -63,7 +63,7 @@ describe('connecting with an API key', () => {
 
   it('says what happened and what to try when the provider refuses a key', async () => {
     const { s, r } = start({ script: { failWith: new BrainError('auth', `401 Incorrect API key provided: ${KEY}`) } });
-    await press(r, '\r', '4');
+    await press(r, '2', '4');
     await press(r, paste(KEY));
     await press(r, '\r');
     expect(body(r.lastFrame())).toMatchSnapshot();
@@ -73,7 +73,7 @@ describe('connecting with an API key', () => {
 
   it('tells the user to fix the variable when a key from the environment is refused', async () => {
     const { r } = start({ env: { OPENAI_API_KEY: KEY }, script: { failWith: new BrainError('auth', '401') } });
-    await press(r, '\r', '2');
+    await press(r, '2', '2');
     expect(r.lastFrame()).toContain('OpenAI refused the key in OPENAI_API_KEY.');
     expect(r.lastFrame()).toContain('Fix or unset OPENAI_API_KEY; Trimates reads it but never changes it.');
     expect(r.lastFrame()).not.toContain('Paste another key');
@@ -81,7 +81,7 @@ describe('connecting with an API key', () => {
 
   it('goes back on Esc', async () => {
     const { r } = start();
-    await press(r, '\r');
+    await press(r, '2');
     await press(r, '\x1b');
     expect(r.lastFrame()).toContain('How should Trimates connect to a model?');
   });

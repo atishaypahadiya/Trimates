@@ -1,6 +1,7 @@
 import { realpathSync } from 'node:fs';
 import { totalmem } from 'node:os';
 import { render } from 'ink';
+import { CHATGPT } from './auth/chatgpt.js';
 import { apiBrain, localBrain } from './brain/providers.js';
 import { FileSessionStore } from './config/sessions.js';
 import { FileConfigStore, trimatesHome } from './config/store.js';
@@ -9,6 +10,7 @@ import { detectAt, detectDefaults } from './local/detect.js';
 import { scanDisk } from './local/disk.js';
 import { findLlamaServer, startLlamaServer } from './local/start.js';
 import type { Services } from './services.js';
+import { openBrowser } from './term/browser.js';
 import { pbcopy } from './term/clipboard.js';
 import { dimLine, errorLines, errorMessage, EXIT, writeLog } from './term/errors.js';
 import { AUTOWRAP_OFF, AUTOWRAP_ON, CLEAR_HOME, ENTER_ALT, FOCUS_OFF, FOCUS_ON, MOUSE_OFF, MOUSE_ON, TerminalInput, writeNow } from './term/terminal.js';
@@ -37,6 +39,7 @@ export async function launch(version: string, { resume }: { resume: boolean }): 
       totalMemory: totalmem(),
     },
     clipboard: pbcopy,
+    chatgpt: { endpoints: CHATGPT, openBrowser },
   };
   const folder = realpathSync(process.cwd());
   const input = new TerminalInput(process.stdin);

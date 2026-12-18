@@ -5,11 +5,15 @@ import { join } from 'node:path';
 export type BrainChoice =
   | { kind: 'api'; provider: string; model: string }
   // file: the model file Trimates started llama-server with, so the next launch can start it again.
-  | { kind: 'local'; server: string; url: string; model: string; file?: string };
+  | { kind: 'local'; server: string; url: string; model: string; file?: string }
+  // Signed in with ChatGPT: the tokens are in the Keychain.
+  | { kind: 'chatgpt'; model: string };
 
 export type UserConfig = {
   trustedFolders: string[];
   brain?: BrainChoice;
+  // This install's registration with ChatGPT, kept after a sign-out so the next sign-in reuses it. Not secret.
+  chatgpt?: { hostId: string; clientId?: string; welcomed?: boolean };
 };
 
 export interface ConfigStore {

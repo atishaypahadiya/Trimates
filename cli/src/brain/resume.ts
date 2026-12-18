@@ -1,3 +1,4 @@
+import { ChatGPTSession, chatgptBrain, savedCredential } from '../auth/chatgpt.js';
 import { findKey } from '../keys/keys.js';
 import type { Services } from '../services.js';
 import type { ServerKind } from '../local/detect.js';
@@ -9,6 +10,11 @@ import type { Brain } from './brain.js';
 export function resumeBrain(services: Services): Brain | undefined {
   const choice = services.config.read().brain;
   if (choice?.kind === 'local') return choice.file ? undefined : services.localBrain(choice.server as ServerKind, choice.url, choice.model);
+  if (choice?.kind === 'chatgpt') {
+    const credential = savedCredential(services.keys);
+    const { endpoints } = services.chatgpt;
+    return credential ? chatgptBrain(choice.model, new ChatGPTSession(credential, { endpoints, keys: services.keys }), endpoints) : undefined;
+  }
   if (choice?.kind !== 'api') return undefined;
   const id = choice.provider as Parameters<typeof findKey>[0];
   const found = findKey(id, services.keys, services.env);

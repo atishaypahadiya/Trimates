@@ -25,6 +25,8 @@ const DOUBLE_PRESS_MS = 2000;
 // A run this long rings when it ends, if the terminal is not in front.
 const NOTIFY_MS = 30_000;
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
+const providerName = (choice: Exclude<BrainChoice, { kind: 'local' }>) =>
+  choice.kind === 'chatgpt' ? 'ChatGPT plan' : (PROVIDERS.find((p) => p.id === choice.provider)?.name ?? choice.provider);
 
 type LocalChoice = Extract<BrainChoice, { kind: 'local' }>;
 type Stage = { name: 'trust' } | { name: 'declined' } | { name: 'setup'; restart?: LocalChoice } | { name: 'chat'; brain: Brain };
@@ -152,7 +154,7 @@ function Shell({ version, folder, services, resume = false, dev = false, onRepor
     const shown = folder === home || folder.startsWith(`${home}/`) ? `~${folder.slice(home.length)}` : folder;
     if (stage.name !== 'chat') return { folder: shown };
     const choice = services.config.read().brain;
-    const where = choice?.kind === 'local' ? (SERVER_NAMES[choice.server as ServerKind] ?? choice.server) : choice ? (PROVIDERS.find((p) => p.id === choice.provider)?.name ?? choice.provider) : undefined;
+    const where = choice?.kind === 'local' ? (SERVER_NAMES[choice.server as ServerKind] ?? choice.server) : choice ? providerName(choice) : undefined;
     return { ...(where ? { where } : {}), model: modelName(stage.brain.model), folder: shown };
   }, [stage, folder, services.config]);
   const lines = useMemo(() => {
@@ -183,7 +185,7 @@ function Shell({ version, folder, services, resume = false, dev = false, onRepor
         return true;
       case '/status': {
         const choice = services.config.read().brain;
-        const where = choice?.kind === 'local' ? `${choice.server} at ${choice.url}` : choice ? (PROVIDERS.find((p) => p.id === choice.provider)?.name ?? choice.provider) : 'not set up';
+        const where = choice?.kind === 'local' ? `${choice.server} at ${choice.url}` : choice ? providerName(choice) : 'not set up';
         convo.append({
           kind: 'info',
           rows: [
