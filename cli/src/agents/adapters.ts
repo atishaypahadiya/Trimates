@@ -126,8 +126,9 @@ export const ADAPTERS: Record<AgentId, AgentAdapter> = {
     via: 'argv',
     fence: true,
     pty: true,
-    // Without it agy prints its internal log in place of the answer (seen, 1.5.25).
-    state: ['.gemini'],
+    // Without it agy prints its internal log in place of the answer (seen, 1.5.25). Only this folder: its
+    // settings and MCP servers are in ~/.gemini/config, its instructions in ~/.gemini/GEMINI.md.
+    state: ['.gemini/antigravity-cli'],
     // Without the Keychain it starts a new sign-in in the browser (seen, 1.5.25).
     ownSecrets: KEYCHAIN,
     args: ({ prompt, timeoutMs }) => [

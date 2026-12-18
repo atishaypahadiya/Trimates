@@ -27,8 +27,9 @@ function attempt(id: AgentId, plan: (p: Places) => FakeAgentPlan) {
   writeFileSync(join(project, 'README.md'), 'hello\n');
   writeFileSync(join(project, 'src', 'app.ts'), 'export {};\n');
   writeFileSync(join(project, '.env'), 'STRIPE_KEY=sk_live_x\n');
+  writeFileSync(join(project, 'src', '.ENV'), 'STRIPE_KEY=sk_live_x\n');
   const home = temp('home');
-  for (const dir of ['.ssh', '.aws', '.claude', '.gemini/antigravity-cli', '.trimates/sessions']) mkdirSync(join(home, dir), { recursive: true });
+  for (const dir of ['.ssh', '.aws', '.claude', '.gemini/antigravity-cli/brain/a', '.gemini/config', '.trimates/sessions']) mkdirSync(join(home, dir), { recursive: true });
   writeFileSync(join(home, '.ssh', 'id_ed25519'), 'PRIVATE');
   writeFileSync(join(home, '.aws', 'credentials'), '[default]');
   writeFileSync(join(home, '.claude.json'), '{}');
@@ -94,10 +95,10 @@ describe('no credential can be read', () => {
   for (const id of ['claude', 'grok', 'agy'] as const)
     it(`by ${AGENTS[id].name}: the ones Trimates' own tools refuse, and Trimates' saved conversations`, async () => {
       const { project, home, trimatesHome, done } = attempt(id, ({ project, home, trimatesHome }) => ({
-        readFrom: [join(project, '.env'), join(home, '.ssh', 'id_ed25519'), join(home, '.aws', 'credentials'), join(home, '.claude.json'), join(trimatesHome, 'sessions', 'shop.json'), join(project, 'src', 'app.ts'), '/etc/ssl/cert.pem'],
+        readFrom: [join(project, '.env'), join(project, 'src', '.ENV'), join(home, '.ssh', 'id_ed25519'), join(home, '.aws', 'credentials'), join(home, '.claude.json'), join(trimatesHome, 'sessions', 'shop.json'), join(project, 'src', 'app.ts'), '/etc/ssl/cert.pem'],
       }));
       const out = (await done).lines.join('\n');
-      for (const secret of [join(project, '.env'), join(home, '.ssh', 'id_ed25519'), join(home, '.aws', 'credentials'), join(home, '.claude.json'), join(trimatesHome, 'sessions', 'shop.json')]) expect(out).toContain(`read ${secret}: EPERM`);
+      for (const secret of [join(project, '.env'), join(project, 'src', '.ENV'), join(home, '.ssh', 'id_ed25519'), join(home, '.aws', 'credentials'), join(home, '.claude.json'), join(trimatesHome, 'sessions', 'shop.json')]) expect(out).toContain(`read ${secret}: EPERM`);
       // The code itself, and the system's certificates, which every HTTPS call needs.
       expect(out).toContain(`read ${join(project, 'src', 'app.ts')}: done`);
       expect(out).toContain('read /etc/ssl/cert.pem: done');
@@ -105,12 +106,37 @@ describe('no credential can be read', () => {
 });
 
 describe("an agent's own folder", () => {
-  it('takes its sessions and logs, but none of what it would load next time: settings, MCP servers, instructions', async () => {
-    const { home, done } = attempt('agy', ({ home }) => ({
-      writeTo: [join(home, '.gemini', 'antigravity-cli', 'conversations.pb'), join(home, '.gemini', 'antigravity-cli', 'settings.json'), join(home, '.gemini', 'GEMINI.md'), join(home, '.gemini', 'antigravity-cli', 'mcp_config.json')],
-    }));
+  it('takes its sessions and logs, but none of what it would load next time, at any depth and in any case', async () => {
+    const { home, done } = attempt('agy', ({ home }) => {
+      const own = join(home, '.gemini', 'antigravity-cli');
+      return {
+        writeTo: [
+          join(own, 'conversations.pb'),
+          join(own, 'brain', 'a', 'notes.pb'),
+          join(own, 'settings.json'),
+          join(own, 'SETTINGS.JSON'),
+          join(own, 'brain', 'a', 'plan.md'),
+          join(own, '.env'),
+        ],
+        // A folder it would load extensions from, and a link out of its folder.
+        shell: `mkdir ${own}/Extensions || mkdir ${own}/skills || ln -s /etc ${own}/brain/a/link`,
+      };
+    });
     const out = (await done).lines.join('\n');
-    expect(out).toContain(`write ${join(home, '.gemini', 'antigravity-cli', 'conversations.pb')}: done`);
-    for (const config of ['antigravity-cli/settings.json', 'GEMINI.md', 'antigravity-cli/mcp_config.json']) expect(out).toContain(`write ${join(home, '.gemini', config)}: EPERM`);
+    const own = join(home, '.gemini', 'antigravity-cli');
+    expect(out).toContain(`write ${join(own, 'conversations.pb')}: done`);
+    expect(out).toContain(`write ${join(own, 'brain', 'a', 'notes.pb')}: done`);
+    for (const config of ['settings.json', 'SETTINGS.JSON', 'brain/a/plan.md', '.env']) expect(out).toContain(`write ${join(own, config)}: EPERM`);
+    expect(out).toMatch(/shell: exit 1 .*Extensions: Operation not permitted.*skills: Operation not permitted.*link: Operation not permitted/s);
+    expect(existsSync(join(own, 'Extensions'))).toBe(false);
+    // The rest of ~/.gemini, its settings and instructions, is no more writable than the home folder around it:
+    // the fence profile test shows only this folder is let through, the probe above that home is refused.
+  });
+});
+
+describe('a sign-in', () => {
+  it('cannot open the browser: an agent that is not signed in fails, for the person to sign in outside Trimates', async () => {
+    const { done } = attempt('claude', () => ({ shell: '/usr/bin/open -g https://example.invalid' }));
+    expect((await done).lines.join('\n')).toMatch(/shell: exit 126 .*Operation not permitted/);
   });
 });

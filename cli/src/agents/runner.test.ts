@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { alive, type FakeAgentPlan, fakeAgents } from '../test/fake-agents.js';
 import { MAX_ARGV_PROMPT } from './adapters.js';
 import { AGENTS, type AgentId } from './agents.js';
-import { cleanLine, fenceProfile, ProcessRunner } from './runner.js';
+import { cleanLine, fenceProfile, nocase, ProcessRunner, SECRET_PARTS } from './runner.js';
 
 const dirs: string[] = [];
 const temp = (name: string) => {
@@ -245,31 +245,42 @@ describe('stopping a call', () => {
 });
 
 describe('the fence profile', () => {
-  it('refuses every write but scratch and the agent\'s own folder, less its config, and the protected folders most of all', () => {
+  it('refuses every write but scratch and the agent\'s own folder, less its config and links, and the protected folders most of all', () => {
     const home = temp('home');
     const project = temp('fence');
     const link = join(temp('links'), 'project');
     symlinkSync(project, link);
-    mkdirSync(join(home, '.gemini'));
-    const lines = fenceProfile({ protect: [link, join(project, 'gone')], home, state: ['.gemini', '.absent'], ownSecrets: ['Library/Keychains'], hide: [join(home, '.trimates')] }).split('\n');
+    mkdirSync(join(home, '.gemini', 'antigravity-cli'), { recursive: true });
+    const state = join(home, '.gemini', 'antigravity-cli');
+    const lines = fenceProfile({ protect: [link, join(project, 'gone')], home, state: ['.gemini/antigravity-cli', '.absent'], ownSecrets: ['Library/Keychains'], hide: [join(home, '.trimates')] }).split('\n');
     expect(lines.slice(0, 3)).toEqual(['(version 1)', '(allow default)', '(deny file-write*)']);
-    expect(lines[3]).toBe(`(allow file-write* (subpath "/dev") (subpath "/private/tmp") (subpath "/private/var/tmp") (subpath "/private/var/folders") (subpath "${home}/.gemini"))`);
-    expect(lines[4]).toBe(`(deny file-write* (regex #"^${home.replace(/\./g, '\\.')}/\\.gemini/([^/]+/)?[^/]*\\.(json|toml|ya?ml|md|sh)$"))`);
+    expect(lines[3]).toBe(`(allow file-write* (subpath "/dev") (subpath "/private/tmp") (subpath "/private/var/tmp") (subpath "/private/var/folders") (subpath "${state}"))`);
+    expect(lines[4]).toMatch(new RegExp(`^\\(deny file-write\\* \\(regex #"\\^${state.replace(/[.]/g, '\\\\\\.')}/\\(\\.\\*/\\)\\?`));
+    expect(lines[5]).toBe(`(deny file-link (subpath "${state}"))`);
+    expect(lines[6]).toBe(`(deny file-write-create (require-all (require-any (subpath "${state}")) (vnode-type SYMLINK)))`);
     // The link is followed to the project; a folder that does not exist names nothing.
-    expect(lines[5]).toBe(`(deny file-write* (subpath "${project}"))`);
-    expect(lines[6]).toContain(`(subpath "${home}/.ssh")`);
-    expect(lines[6]).toContain(`(subpath "${home}/.claude")`);
-    expect(lines[6]).not.toContain('Library/Keychains');
-    expect(lines).toHaveLength(7);
+    expect(lines[7]).toBe(`(deny file-write* (subpath "${project}"))`);
+    expect(lines[8]).toContain(`(subpath "${home}/.ssh")`);
+    expect(lines[8]).toContain(`(subpath "${home}/.claude")`);
+    expect(lines[8]).not.toContain('Library/Keychains');
+    expect(lines[9]).toBe('(deny process-exec (literal "/usr/bin/open"))');
+    expect(lines).toHaveLength(10);
   });
 
   it('names credentials only under the home folder and the project, so the system\'s certificates stay readable', () => {
     const home = temp('home');
     const project = temp('project');
-    const read = fenceProfile({ protect: [project], home }).split('\n').at(-1)!;
-    expect(read).toContain(`^${home.replace(/\./g, '\\.')}/(.*/)?\\.env`);
-    expect(read).toContain(`^${project.replace(/\./g, '\\.')}/(.*/)?\\.env`);
+    const read = fenceProfile({ protect: [project], home }).split('\n').at(-2)!;
+    expect(read).toContain(`^${home.replace(/\./g, '\\.')}/(.*/)?\\.[eE][nN][vV]`);
+    expect(read).toContain(`^${project.replace(/\./g, '\\.')}/(.*/)?\\.[eE][nN][vV]`);
     expect(read).not.toMatch(/regex #"\^\/etc|regex #"\^\/private\/etc/);
+  });
+
+  it('matches names in any case, as the disk does, and leaves escapes alone', () => {
+    expect(nocase('\\.env')).toBe('\\.[eE][nN][vV]');
+    expect(nocase('id_(rsa)')).toBe('[iI][dD]_([rR][sS][aA])');
+    for (const name of ['.ENV', '.Env.local', 'Prod.PEM', 'AWS_Credentials.JSON', 'MySecret.txt', 'ID_RSA']) expect(SECRET_PARTS.some((p) => new RegExp(`^${p}$`).test(name))).toBe(true);
+    for (const name of ['README.md', 'environment.ts', 'keys.ts']) expect(SECRET_PARTS.some((p) => new RegExp(`^${p}$`).test(name))).toBe(false);
   });
 });
 

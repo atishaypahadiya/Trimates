@@ -20,6 +20,7 @@ const TRACK_MS = 1000;
 const SANDBOX_EXEC = '/usr/bin/sandbox-exec';
 const SCRIPT = '/usr/bin/script';
 const PS = '/bin/ps';
+const OPEN = '/usr/bin/open';
 
 export type AgentRequest = {
   agent: AgentId;
@@ -81,11 +82,14 @@ const real = (paths: string[]) => [
 
 // Where any program may write: devices (script's terminal among them) and the temporary folders.
 const SCRATCH = ['/dev', '/private/tmp', '/private/var/tmp', '/private/var/folders'];
+// Seatbelt's regular expressions have no flag to ignore case, and the disk ignores it: .ENV opens the same
+// file as .env would. Each letter becomes both of its cases.
+export const nocase = (re: string) => re.replace(/\\.|[a-z]/gi, (c) => (c.length === 2 ? c : `[${c.toLowerCase()}${c.toUpperCase()}]`));
 // File names that hold credentials wherever they are, as src/tools/paths.ts names them, one path part each.
-export const SECRET_PARTS = ['\\.env(\\.[^/]*)?', '[^/]*\\.pem', '[^/]*\\.key', '[^/]*\\.p12', '[^/]*\\.pfx', '[^/]*credentials[^/]*\\.json', '[^/]*[Ss][Ee][Cc][Rr][Ee][Tt][^/]*', 'id_(rsa|dsa|ecdsa|ed25519)'];
+export const SECRET_PARTS = ['\\.env(\\.[^/]*)?', '[^/]*\\.pem', '[^/]*\\.key', '[^/]*\\.p12', '[^/]*\\.pfx', '[^/]*credentials[^/]*\\.json', '[^/]*secret[^/]*', 'id_(rsa|dsa|ecdsa|ed25519)'].map(nocase);
 // In an agent's own folder it keeps its sessions and logs, but not what it would load next time it starts:
-// settings, MCP servers, hooks, instructions.
-const CONFIG_FILE = '[^/]*\\.(json|toml|ya?ml|md|sh)';
+// settings, MCP servers, hooks, instructions, extensions, at any depth.
+const CONFIG = nocase('(.*/)?([^/]*\\.(json|jsonc|toml|ya?ml|md|sh|env)|(extensions|skills|plugins|hooks|commands|workflows|rules|agents)(/.*)?)');
 
 export type Fence = {
   // Folders nothing may be written in: the project and Trimates' own home.
@@ -119,9 +123,13 @@ export function fenceProfile(fence: Fence): string {
     '(allow default)',
     '(deny file-write*)',
     `(allow file-write*${subpaths([...SCRATCH, ...state])})`,
-    ...(state.length ? [`(deny file-write*${state.map((p) => ` (regex #"^${literal(p)}/([^/]+/)?${CONFIG_FILE}$")`).join('')})`] : []),
+    // A link made there could lead a later write anywhere; a hard link from elsewhere Seatbelt already refuses.
+    ...(state.length ? [`(deny file-write*${state.map((p) => ` (regex #"^${literal(p)}/${CONFIG}$")`).join('')})`, `(deny file-link${subpaths(state)})`, `(deny file-write-create (require-all (require-any${subpaths(state)}) (vnode-type SYMLINK)))`] : []),
     ...(protect.length ? [`(deny file-write*${subpaths(protect)})`] : []),
     `(deny file-read*${subpaths([...secrets, ...real(fence.hide ?? [])])}${names})`,
+    // An agent that cannot find its sign-in starts a new one in the browser (seen with agy); it should fail
+    // instead, for the person to sign in to it outside Trimates.
+    `(deny process-exec (literal "${OPEN}"))`,
   ].join('\n');
 }
 
