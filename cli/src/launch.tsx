@@ -9,6 +9,7 @@ import { detectAt, detectDefaults } from './local/detect.js';
 import { scanDisk } from './local/disk.js';
 import { findLlamaServer, startLlamaServer } from './local/start.js';
 import type { Services } from './services.js';
+import { pbcopy } from './term/clipboard.js';
 import { dimLine, errorLines, errorMessage, EXIT, writeLog } from './term/errors.js';
 import { AUTOWRAP_OFF, AUTOWRAP_ON, CLEAR_HOME, ENTER_ALT, FOCUS_OFF, FOCUS_ON, MOUSE_OFF, MOUSE_ON, TerminalInput, writeNow } from './term/terminal.js';
 import { App, type ExitReport } from './ui/app.js';
@@ -35,6 +36,7 @@ export async function launch(version: string, { resume }: { resume: boolean }): 
       start: startLlamaServer,
       totalMemory: totalmem(),
     },
+    clipboard: pbcopy,
   };
   const folder = realpathSync(process.cwd());
   const input = new TerminalInput(process.stdin);

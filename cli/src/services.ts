@@ -25,4 +25,5 @@ export type Services = {
   apiBrain: (id: ProviderId, model: string, key: string) => Brain;
   localBrain: (kind: ServerKind, url: string, model: string, apiKey?: string) => Brain;
   local: LocalServices;
+  clipboard: (text: string) => Promise<void>;
 };

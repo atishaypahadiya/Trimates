@@ -7,6 +7,7 @@ import { resumeBrain } from '../brain/resume.js';
 import type { BrainChoice } from '../config/store.js';
 import { isTrusted, trust } from '../config/trust.js';
 import { modelName, SERVER_NAMES, type ServerKind } from '../local/detect.js';
+import { errorMessage } from '../term/errors.js';
 import type { Services } from '../services.js';
 import { collapsible, duration, entryLines, stack } from './blocks.js';
 import { ChatInput } from './chat.js';
@@ -193,6 +194,18 @@ function Shell({ version, folder, services, resume = false, dev = false, onRepor
             ['Conversation', plural(convo.messages.current.filter((m) => m.role === 'user').length, 'message')],
           ],
         });
+        return true;
+      }
+      case '/copy': {
+        const last = convo.entries.findLast((e) => e.kind === 'assistant' && e.text.trim() !== '');
+        if (!last || last.kind !== 'assistant') {
+          convo.append({ kind: 'note', text: 'No reply to copy yet' });
+          return true;
+        }
+        services.clipboard(last.text).then(
+          () => convo.append({ kind: 'note', text: 'Copied last reply' }),
+          (error: unknown) => convo.append({ kind: 'error', text: 'Could not copy the reply.', hint: errorMessage(error) }),
+        );
         return true;
       }
       case '/clear':

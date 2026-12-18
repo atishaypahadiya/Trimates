@@ -8,7 +8,7 @@ import { FakeBrain, type FakeBrainScript } from './fake-brain.js';
 export const FOLDER = '/Users/someone/projects/shop';
 export const CONNECTED: BrainChoice = { kind: 'api', provider: 'anthropic', model: 'claude-opus-5-5' };
 
-export type TestServices = Services & { config: MemoryConfigStore; sessions: MemorySessionStore; keys: MemoryKeyStore; brains: FakeBrain[]; keysSeen: string[] };
+export type TestServices = Services & { config: MemoryConfigStore; sessions: MemorySessionStore; keys: MemoryKeyStore; brains: FakeBrain[]; keysSeen: string[]; copied: string[] };
 
 export const NO_LOCAL: LocalServices = {
   detect: async () => [],
@@ -23,10 +23,11 @@ export const NO_LOCAL: LocalServices = {
 // so a test lands in the chat unless it says otherwise.
 export function services(
   config: Partial<UserConfig> = {},
-  options: { env?: NodeJS.ProcessEnv; script?: FakeBrainScript; local?: Partial<LocalServices> } = {},
+  options: { env?: NodeJS.ProcessEnv; script?: FakeBrainScript; local?: Partial<LocalServices>; clipboard?: (text: string) => Promise<void> } = {},
 ): TestServices {
   const brains: FakeBrain[] = [];
   const keysSeen: string[] = [];
+  const copied: string[] = [];
   const brain = (provider: string, model: string) => {
     const b = new FakeBrain(provider, model, options.script);
     brains.push(b);
@@ -43,7 +44,9 @@ export function services(
     },
     localBrain: (kind, _url, model) => brain(kind, model),
     local: { ...NO_LOCAL, ...options.local },
+    clipboard: options.clipboard ?? (async (text) => void copied.push(text)),
     brains,
     keysSeen,
+    copied,
   };
 }
