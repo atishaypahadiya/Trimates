@@ -16,19 +16,24 @@ export type ChatMessage =
 // served: the model that is answering, when the provider can answer with another than the one asked for.
 // tool_call: a call the model made, complete; native: the turn in the provider's form, at its end;
 // notice: something to tell the person in one dim line, such as a model that cannot use tools.
+// search: a web search the provider ran itself, with what it found or why it failed.
+export type SearchPart = { type: 'search'; query: string; results: { title: string; url: string }[]; error?: string };
 export type TextPart = { type: 'text' | 'thinking'; text: string; replacesThinking?: boolean };
 export type StreamPart =
   | TextPart
   | { type: 'served'; model: string }
   | { type: 'tool_call'; call: ToolCall }
   | { type: 'native'; native: Native }
-  | { type: 'notice'; text: string };
+  | { type: 'notice'; text: string }
+  | SearchPart;
 
 export interface Brain {
   readonly provider: string;
   readonly model: string;
   // The effort Trimates asks this model for, where the provider takes one.
   readonly effort?: string;
+  // Whether the provider searches the web itself; if not, Trimates offers its own web_search tool.
+  readonly nativeSearch?: boolean;
   // Yields the reply as it arrives. Throws a BrainError. With tools, the reply may end in tool calls.
   stream(system: string, messages: readonly ChatMessage[], signal: AbortSignal, tools?: readonly ToolSpec[]): AsyncIterable<StreamPart>;
   listModels(signal?: AbortSignal): Promise<string[]>;

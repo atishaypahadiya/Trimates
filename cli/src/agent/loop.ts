@@ -1,4 +1,4 @@
-import type { Brain, ChatMessage, Native, TextPart, ToolCall, ToolResult } from '../brain/brain.js';
+import type { Brain, ChatMessage, Native, SearchPart, TextPart, ToolCall, ToolResult } from '../brain/brain.js';
 import { runTool, TOOL_SPECS, toolLabel } from '../tools/index.js';
 import type { ToolContext, ToolOutcome } from '../tools/types.js';
 
@@ -9,6 +9,8 @@ export type LoopEvents = {
   part: (part: TextPart) => void;
   served: (model: string) => void;
   notice: (text: string) => void;
+  // The provider searched the web itself, partway through its reply.
+  search?: (part: SearchPart) => void;
   // A round ended in tool calls: what the model wrote before them.
   round: () => void;
   toolStart: (call: ToolCall, label: { verb: string; target: string }) => void;
@@ -32,7 +34,9 @@ export async function runTurn(options: { brain: Brain; system: (cwd: string) => 
     const calls: ToolCall[] = [];
     let native: Native | undefined;
     try {
-      for await (const part of brain.stream(options.system(workspace.cwd()), history, signal, TOOL_SPECS)) {
+      // A provider that searches by itself gets no second web_search of Trimates'.
+      const specs = brain.nativeSearch ? TOOL_SPECS.filter((s) => s.name !== 'web_search') : TOOL_SPECS;
+      for await (const part of brain.stream(options.system(workspace.cwd()), history, signal, specs)) {
         if (signal.aborted) break;
         if (part.type === 'text' || part.type === 'thinking') {
           if (part.type === 'text') text = part.replacesThinking ? part.text : text + part.text;
@@ -40,6 +44,7 @@ export async function runTurn(options: { brain: Brain; system: (cwd: string) => 
         } else if (part.type === 'tool_call') calls.push(part.call);
         else if (part.type === 'native') native = part.native;
         else if (part.type === 'served') events.served(part.model);
+        else if (part.type === 'search') events.search?.(part);
         else events.notice(part.text);
       }
     } catch (error) {

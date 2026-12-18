@@ -5,7 +5,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { runTool } from './index.js';
 import { type Decision, type PermissionRequest, SessionRules } from './permissions.js';
 import type { ToolContext } from './types.js';
-import { htmlToText, isLocal, MAX_BYTES, plain, setNetwork } from './web.js';
+import { htmlToText, isLocal, MAX_BYTES, plain, setNetwork, setSearchEndpoints } from './web.js';
 
 const PAGE = `<!doctype html><html><head><title>Shop &amp; Co</title><script>var secret = 1</script><style>body{}</style></head>
 <body><nav>Home | About</nav><h1>Welcome</h1><p>We sell <b>tea</b> &mdash; and cups.</p><svg><text>logo</text></svg>
@@ -25,6 +25,24 @@ const routes: Record<string, (req: IncomingMessage, res: ServerResponse) => void
   '/slow': () => {},
   '/to-intranet': (_q, r) => r.writeHead(302, { location: 'http://intranet.test/' }).end(),
 };
+const DDG = `<div class="result"><a rel="nofollow" class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Ftea.example%2Fgreen&amp;rut=x">Green <b>tea</b></a>
+<a class="result__snippet" href="x">All about green tea.</a></div>
+<div class="result"><a class="result__a" href="https://duckduckgo.com/y.js?ad=1">An ad</a></div>
+<div class="result"><a class="result__a" href="https://cups.example/">Cups &amp; mugs</a><a class="result__snippet" href="y">Cups.</a></div>`;
+const seen: { url: string; headers: IncomingMessage['headers']; body: string }[] = [];
+const record = (req: IncomingMessage, then: (body: string) => void) => {
+  let body = '';
+  req.on('data', (c) => (body += c));
+  req.on('end', () => {
+    seen.push({ url: req.url!, headers: req.headers, body });
+    then(body);
+  });
+};
+routes['/ddg'] = (q, r) => record(q, () => r.writeHead(200, { 'content-type': 'text/html' }).end(DDG));
+routes['/ddg-blocked'] = (q, r) => record(q, () => r.writeHead(200, { 'content-type': 'text/html' }).end('<p>Unusual traffic from your network</p>'));
+routes['/tavily'] = (q, r) => record(q, () => r.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ results: [{ title: 'Tea', url: 'https://tea.example/', content: 'About tea.' }] })));
+routes['/tavily-denied'] = (q, r) => record(q, () => r.writeHead(401).end());
+
 for (let i = 0; i < 7; i++) routes[`/hop${i}`] = (_q, r) => r.writeHead(301, { location: `/hop${i + 1}` }).end();
 routes['/hop3'] = (_q, r) => r.writeHead(200, { 'content-type': 'text/plain' }).end('arrived');
 
@@ -32,7 +50,7 @@ const routed: string[] = [];
 beforeAll(async () => {
   server = createServer((req, res) => {
     hits.push(req.url!);
-    (routes[req.url!] ?? ((_q: IncomingMessage, r: ServerResponse) => r.writeHead(404).end()))(req, res);
+    (routes[req.url!.split('?')[0]!] ?? ((_q: IncomingMessage, r: ServerResponse) => r.writeHead(404).end()))(req, res);
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   port = (server.address() as AddressInfo).port;
@@ -45,6 +63,8 @@ afterAll(() => {
 afterEach(() => {
   hits.length = 0;
   routed.length = 0;
+  seen.length = 0;
+  setSearchEndpoints();
 });
 
 // site.test is on the internet; intranet.test and metadata.test are not. Every address really goes to the test server.
@@ -64,6 +84,7 @@ function context(answer?: Decision, signal = new AbortController().signal) {
   const ctx: ToolContext = { cwd: '/', home: '/Users/someone', setCwd: () => {}, signal, env: {}, ...(answer ? { permit: { rules, ask: async (r) => (asked.push(r), answer), declined: () => declined++ } } : {}) };
   return { ctx, asked, rules, declined: () => declined };
 }
+const search = (input: Record<string, unknown>, env: NodeJS.ProcessEnv = {}) => runTool({ id: 's', name: 'web_search', input }, { ...context().ctx, env });
 const fetchUrl = (url: string, ctx = context().ctx) => runTool({ id: 'c', name: 'web_fetch', input: { url } }, ctx);
 
 describe('web_fetch', () => {
@@ -171,6 +192,50 @@ describe('web_fetch', () => {
     network();
     await fetchUrl('http://site.test/notes.txt');
     expect(routed).toEqual(['93.184.216.34']);
+  });
+});
+
+describe('web_search', () => {
+  const at = (path: string) => `http://127.0.0.1:${port}${path}`;
+
+  it('searches DuckDuckGo without a key, with real addresses and no ads', async () => {
+    setSearchEndpoints({ duckduckgo: at('/ddg') });
+    const { outcome, forModel } = await search({ query: 'green tea' });
+    expect(outcome).toMatchObject({ verb: 'Searched', target: '"green tea"', summary: '2 results', detail: ['Green tea · https://tea.example/green', 'Cups & mugs · https://cups.example/'] });
+    expect(forModel).toBe('2 results from DuckDuckGo for "green tea":\n1. Green tea\n   https://tea.example/green\n   All about green tea.\n2. Cups & mugs\n   https://cups.example/\n   Cups.');
+    expect(seen[0]!.body).toBe('q=green+tea');
+  });
+
+  it('uses Brave or Tavily when there is a key, and sends the key only there', async () => {
+    const brave = await new Promise<string>((resolve) => {
+      routes['/brave'] = (q, r) => record(q, () => (resolve(q.url!), r.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ web: { results: [{ title: '<strong>Tea</strong>', url: 'https://tea.example/', description: 'All <strong>tea</strong>.' }] } }))));
+      setSearchEndpoints({ brave: at('/brave') });
+      void search({ query: 'tea', count: 3 }, { BRAVE_API_KEY: 'brave-test-value' }).then((r) => expect(r.forModel).toContain('1. Tea\n   https://tea.example/\n   All tea.'));
+    });
+    expect(brave).toBe('/brave?q=tea&count=3');
+    expect(seen.at(-1)!.headers['x-subscription-token']).toBe('brave-test-value');
+    setSearchEndpoints({ tavily: at('/tavily') });
+    const t = await search({ query: 'tea' }, { TAVILY_API_KEY: 'tavily-test-value' });
+    expect(t.forModel).toMatch(/^1 results from Tavily/);
+    expect(seen.at(-1)!.headers.authorization).toBe('Bearer tavily-test-value');
+    expect(JSON.parse(seen.at(-1)!.body)).toEqual({ query: 'tea', max_results: 5 });
+  });
+
+  it('takes anything key-shaped out of the query before it leaves', async () => {
+    setSearchEndpoints({ duckduckgo: at('/ddg') });
+    const key = ['sk', 'ant', 'api03', 'B'.repeat(30)].join('-');
+    const { forModel } = await search({ query: `why does ${key} fail` });
+    expect(seen[0]!.body).not.toContain('BBBB');
+    expect(forModel).toContain('something that looked like a key was taken out of the query');
+  });
+
+  it('fails cleanly, and says what would help', async () => {
+    setSearchEndpoints({ duckduckgo: at('/ddg-blocked'), tavily: at('/tavily-denied') });
+    const blocked = await search({ query: 'tea' });
+    expect(blocked.outcome).toMatchObject({ failed: true, summary: expect.stringMatching(/^Web search is unavailable: DuckDuckGo is refusing automated searches for now\. Set BRAVE_API_KEY or TAVILY_API_KEY/) });
+    expect((await search({ query: 'tea' }, { TAVILY_API_KEY: 'x' })).forModel).toBe('Web search is unavailable: the search service did not accept its key.');
+    setSearchEndpoints({ duckduckgo: 'http://127.0.0.1:1/' });
+    expect((await search({ query: 'tea' })).forModel).toMatch(/^Web search is unavailable: DuckDuckGo could not be reached/);
   });
 });
 

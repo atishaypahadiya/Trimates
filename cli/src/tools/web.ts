@@ -351,4 +351,101 @@ export const webFetch: Tool = {
   },
 };
 
-export const WEB_TOOLS: Tool[] = [webFetch];
+export type SearchResult = { title: string; url: string; snippet?: string };
+export const SEARCH_RESULTS = 5;
+const MAX_SEARCH_RESULTS = 10;
+
+// Where each search service lives; a test points them at its own server.
+const SEARCH_ENDPOINTS = { brave: 'https://api.search.brave.com/res/v1/web/search', tavily: 'https://api.tavily.com/search', duckduckgo: 'https://html.duckduckgo.com/html/' };
+let endpoints = { ...SEARCH_ENDPOINTS };
+export function setSearchEndpoints(next?: Partial<typeof SEARCH_ENDPOINTS>) {
+  endpoints = { ...SEARCH_ENDPOINTS, ...next };
+}
+
+class SearchFailed extends Error {}
+
+async function getJson(url: string, init: RequestInit, signal: AbortSignal): Promise<unknown> {
+  const res = await fetch(url, { ...init, signal, headers: { 'user-agent': USER_AGENT, accept: 'application/json', ...init.headers } });
+  if (res.status === 401 || res.status === 403) throw new SearchFailed('the search service did not accept its key');
+  if (res.status === 429) throw new SearchFailed('the search service is limiting requests for now');
+  if (!res.ok) throw new SearchFailed(`the search service answered ${res.status}`);
+  return res.json();
+}
+
+async function brave(query: string, count: number, key: string, signal: AbortSignal): Promise<SearchResult[]> {
+  const url = `${endpoints.brave}?${new URLSearchParams({ q: query, count: String(count) })}`;
+  const data = (await getJson(url, { headers: { 'x-subscription-token': key } }, signal)) as { web?: { results?: { title?: string; url?: string; description?: string }[] } };
+  return (data.web?.results ?? []).flatMap((r) => (r.url ? [{ title: htmlToText(r.title ?? r.url).text, url: r.url, ...(r.description ? { snippet: htmlToText(r.description).text } : {}) }] : []));
+}
+
+async function tavily(query: string, count: number, key: string, signal: AbortSignal): Promise<SearchResult[]> {
+  const data = (await getJson(endpoints.tavily, { method: 'POST', headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' }, body: JSON.stringify({ query, max_results: count }) }, signal)) as {
+    results?: { title?: string; url?: string; content?: string }[];
+  };
+  return (data.results ?? []).flatMap((r) => (r.url ? [{ title: r.title ?? r.url, url: r.url, ...(r.content ? { snippet: r.content } : {}) }] : []));
+}
+
+// DuckDuckGo's page for browsers without JavaScript: no key, but it may refuse automated clients at any time.
+async function duckduckgo(query: string, count: number, signal: AbortSignal): Promise<SearchResult[]> {
+  const res = await fetch(endpoints.duckduckgo, { method: 'POST', signal, headers: { 'user-agent': USER_AGENT, 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ q: query }).toString() });
+  if (!res.ok) throw new SearchFailed(`DuckDuckGo answered ${res.status}`);
+  const html = await res.text();
+  const results: SearchResult[] = [];
+  const links = [...html.matchAll(/<a[^>]*class="[^"]*result__a[^"]*"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/g)];
+  const snippets = [...html.matchAll(/<a[^>]*class="[^"]*result__snippet[^"]*"[^>]*>([\s\S]*?)<\/a>/g)];
+  for (const [i, m] of links.entries()) {
+    // A result's extract comes after its link and before the next one; some results have none.
+    const next = links[i + 1]?.index ?? html.length;
+    const extract = snippets.find((x) => x.index! > m.index! && x.index! < next);
+    let href = decode(m[1]!);
+    // Results link through DuckDuckGo; the address itself is in uddg.
+    const through = /[?&]uddg=([^&]+)/.exec(href);
+    if (through) href = decodeURIComponent(through[1]!);
+    if (href.startsWith('//')) href = `https:${href}`;
+    if (!/^https?:\/\//.test(href) || /duckduckgo\.com\/y\.js/.test(href)) continue;
+    results.push({ title: htmlToText(m[2]!).text, url: href, ...(extract ? { snippet: htmlToText(extract[1]!).text } : {}) });
+    if (results.length >= count) break;
+  }
+  if (!results.length && /anomaly|captcha|unusual traffic/i.test(html)) throw new SearchFailed('DuckDuckGo is refusing automated searches for now');
+  return results;
+}
+
+const UNAVAILABLE = 'Set BRAVE_API_KEY or TAVILY_API_KEY to search with one of those services, or use web_fetch on an address you know.';
+
+export const webSearch: Tool = {
+  spec: {
+    name: 'web_search',
+    description: 'Search the web and get the top results: title, address and a short extract of each. Read a result in full with web_fetch. The query leaves this computer, so never put private details in it.',
+    parameters: {
+      type: 'object',
+      properties: { query: { type: 'string', description: 'What to search for, as you would type it into a search engine.' }, count: { type: 'number', description: `How many results, 1 to ${MAX_SEARCH_RESULTS}; ${SEARCH_RESULTS} if left out.` } },
+      required: ['query'],
+    },
+  },
+  label: (input) => ({ verb: 'Searching', target: `"${String(input.query ?? '')}"` }),
+  async run(input, ctx): Promise<ToolOutcome> {
+    const asked = typeof input.query === 'string' ? input.query.trim() : '';
+    if (!asked) return failed('Searched', '""', 'The search needs a query.');
+    // Nothing that looks like a key leaves in a query; what is left is still searched.
+    const query = scrub(asked, ctx.env);
+    const target = `"${query}"`;
+    const count = Math.min(MAX_SEARCH_RESULTS, Math.max(1, Math.floor(Number(input.count) || SEARCH_RESULTS)));
+    const signal = AbortSignal.any([ctx.signal, AbortSignal.timeout(timeoutMs)]);
+    const service = ctx.env.BRAVE_API_KEY ? 'Brave' : ctx.env.TAVILY_API_KEY ? 'Tavily' : 'DuckDuckGo';
+    let results: SearchResult[];
+    try {
+      results =
+        service === 'Brave' ? await brave(query, count, ctx.env.BRAVE_API_KEY!, signal) : service === 'Tavily' ? await tavily(query, count, ctx.env.TAVILY_API_KEY!, signal) : await duckduckgo(query, count, signal);
+    } catch (error) {
+      const why = error instanceof SearchFailed ? error.message : ctx.signal.aborted ? 'stopped' : signal.aborted ? `no answer within ${timeoutMs / 1000} seconds` : `${service} could not be reached`;
+      return failed('Searched', target, `Web search is unavailable: ${why}. ${service === 'DuckDuckGo' ? UNAVAILABLE : ''}`.trim());
+    }
+    results = results.slice(0, count);
+    const output = results.length
+      ? [`${results.length} results from ${service} for ${target}${query !== asked ? ' (something that looked like a key was taken out of the query)' : ''}:`, ...results.map((r, i) => `${i + 1}. ${r.title}\n   ${r.url}${r.snippet ? `\n   ${r.snippet.slice(0, 300)}` : ''}`)].join('\n')
+      : `No results from ${service} for ${target}.`;
+    return { output, verb: 'Searched', target, summary: `${results.length} result${results.length === 1 ? '' : 's'}`, detail: results.map((r) => `${r.title} · ${r.url}`) };
+  },
+};
+
+export const WEB_TOOLS: Tool[] = [webFetch, webSearch];

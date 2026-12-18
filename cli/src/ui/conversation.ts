@@ -80,6 +80,15 @@ export function useConversation(_folder: string, initial: { entries?: Entry[]; m
     let roundStart = state.startedAt;
     const pending: { call: ToolCall; outcome?: ToolOutcome }[] = [];
     const show = () => setLive({ ...state, tools: [...state.tools] });
+    // What the model wrote before a tool call or a search stays above its lines.
+    const flush = () => {
+      const thoughtMs = (state.firstTextAt ?? Date.now()) - roundStart;
+      if (state.text || state.thinking) append({ kind: 'assistant', text: state.text, ...(state.thinking ? { thinking: state.thinking, thoughtMs } : {}) });
+      state.text = '';
+      state.thinking = '';
+      delete state.firstTextAt;
+      show();
+    };
     show();
     let end: TurnEnd;
     try {
@@ -104,14 +113,18 @@ export function useConversation(_folder: string, initial: { entries?: Entry[]; m
           },
           served: (model) => setServed({ asked: brain.model, model }),
           notice: (note) => append({ kind: 'note', text: note }),
-          round() {
-            // What the model wrote before asking for tools stays above their lines.
-            const thoughtMs = (state.firstTextAt ?? Date.now()) - roundStart;
-            if (state.text || state.thinking) append({ kind: 'assistant', text: state.text, ...(state.thinking ? { thinking: state.thinking, thoughtMs } : {}) });
-            state.text = '';
-            state.thinking = '';
-            delete state.firstTextAt;
-            show();
+          round: flush,
+          // A search the provider ran mid-reply sits between what came before it and what comes after.
+          search(part) {
+            flush();
+            append({
+              kind: 'tool',
+              verb: 'Searched',
+              target: `"${part.query}"`,
+              summary: part.error ? part.error : `${part.results.length} result${part.results.length === 1 ? '' : 's'}`,
+              detail: part.results.map((r) => `${r.title} · ${r.url}`),
+              ...(part.error ? { failed: true } : {}),
+            });
           },
           toolStart(call, label) {
             state.received += JSON.stringify(call.input).length;
