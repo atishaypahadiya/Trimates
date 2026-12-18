@@ -1,6 +1,6 @@
-import { realpathSync } from 'node:fs';
+import { existsSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { isAbsolute, join, resolve, sep } from 'node:path';
+import { dirname, isAbsolute, join, resolve, sep } from 'node:path';
 
 // Folders and files under the home folder that hold credentials. Nothing in them is read, listed or searched.
 export const HOME_SECRETS = [
@@ -75,3 +75,11 @@ export function tidy(path: string, home = homedir()): string {
 
 // What a search skips by name: the same patterns as globs, for rg and grep.
 export const SECRET_GLOBS = ['.env', '.env.*', '*.pem', '*.key', '*.p12', '*.pfx', '*credentials*.json', '*secret*', '*Secret*', '*SECRET*', 'id_rsa', 'id_dsa', 'id_ecdsa', 'id_ed25519'];
+
+// The project a folder is in: the nearest folder above it with a .git, or the folder itself.
+export function projectRoot(dir: string): string {
+  for (let d = dir; ; d = dirname(d)) {
+    if (existsSync(join(d, '.git'))) return d;
+    if (dirname(d) === d) return dir;
+  }
+}

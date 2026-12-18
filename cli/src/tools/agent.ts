@@ -1,9 +1,10 @@
-import { existsSync, statSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { statSync } from 'node:fs';
 import { ADAPTERS } from '../agents/adapters.js';
 import { AGENT_IDS, AGENTS, type AgentId, isAgentId } from '../agents/agents.js';
 import { blocked, failed } from './fs.js';
-import { holdsSecrets, isSecret, oneLine, resolvePath, tidy } from './paths.js';
+import { holdsSecrets, isSecret, oneLine, projectRoot, resolvePath, tidy } from './paths.js';
+
+export { projectRoot } from './paths.js';
 import type { Tool, ToolContext, ToolOutcome } from './types.js';
 
 const NO_AGENT = 'No coding agent is chosen. Tell the user they can choose one with /agent; do not ask again until they have.';
@@ -12,14 +13,6 @@ const DECLINED = 'The user said no to asking the coding agent. Stop here and wai
 const SHOWN_LINES = 8;
 
 const str = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : undefined);
-
-// The project a folder is in: the nearest folder above it with a .git, or the folder itself.
-export function projectRoot(dir: string): string {
-  for (let d = dir; ; d = dirname(d)) {
-    if (existsSync(join(d, '.git'))) return d;
-    if (dirname(d) === d) return dir;
-  }
-}
 
 const seconds = (ms: number) => `${(ms / 1000).toFixed(1)}s`;
 

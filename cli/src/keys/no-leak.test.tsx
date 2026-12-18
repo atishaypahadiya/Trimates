@@ -115,7 +115,8 @@ describe('the source and the snapshots', () => {
 
   it('never use the security command, which puts a key in ps', () => {
     for (const file of files(src).filter((f) => /\.tsx?$/.test(f) && !f.endsWith('no-leak.test.tsx')))
-      expect(readFileSync(file, 'utf8'), file).not.toMatch(/(add|find)-generic-password|['"`]security['"`]/);
+      // An inspector's kind is the one other 'security' in the source, and names no command.
+      expect(readFileSync(file, 'utf8').replace(/kind: 'security'|InspectorKind = 'security'/g, ''), file).not.toMatch(/(add|find)-generic-password|['"`]security['"`]/);
   });
 
   it('hold nothing shaped like a real key', () => {

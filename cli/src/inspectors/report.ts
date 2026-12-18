@@ -1,0 +1,82 @@
+import { type Finding, type Severity } from './types.js';
+
+// report/1 and finding/1: the one format Itten, Kerckhoffs and Erlang all write, defined by Itten's schemas
+// (pinned by Kerckhoffs 0.6.0 at Itten v0.3.5; read 2026-12-18). A report has status complete, partial or
+// refused, a reason unless complete, and findings; a finding has check, severity (error, warning or info),
+// message and where: locations (file, line), endpoints (method, route), resources (kind, name) or elements.
+//
+// error is a failing finding, warning one that fails a run too but may be the brief's mistake rather than
+// the code's, info never fails a run. Trimates' scale has more steps than the format; nothing in it is
+// critical or low.
+export const SEVERITY_OF: Record<string, Severity> = { error: 'high', warning: 'medium', info: 'info' };
+
+export type Report = { status: 'complete' | 'partial' | 'refused'; reason?: string; findings: Finding[]; unread: number };
+
+const text = (v: unknown, max = 2000): string | undefined => (typeof v === 'string' && v.trim() ? v.slice(0, max) : undefined);
+const first = (v: unknown): Record<string, unknown> | undefined => (Array.isArray(v) && v[0] && typeof v[0] === 'object' ? (v[0] as Record<string, unknown>) : undefined);
+
+// Where a finding is, as one place: its first location, else its first endpoint, resource or element.
+function placeOf(where: unknown): { file: string; line?: number } | undefined {
+  if (!where || typeof where !== 'object') return undefined;
+  const w = where as Record<string, unknown>;
+  const loc = first(w.locations);
+  if (loc && text(loc.file)) return { file: text(loc.file, 500)!, ...(Number.isInteger(loc.line) && (loc.line as number) > 0 ? { line: loc.line as number } : {}) };
+  const ep = first(w.endpoints);
+  if (ep && text(ep.method) && text(ep.route)) return { file: `${text(ep.method, 20)} ${text(ep.route, 500)}` };
+  const res = first(w.resources);
+  if (res && text(res.kind) && text(res.name)) return { file: `${text(res.kind, 40)} ${text(res.name, 500)}` };
+  const el = first(w.elements);
+  if (el) return { file: text(el.selector, 500) ?? text(el.page, 500) ?? 'the page' };
+  return undefined;
+}
+
+export function readFinding(v: unknown): Finding | undefined {
+  if (!v || typeof v !== 'object') return undefined;
+  const f = v as Record<string, unknown>;
+  const rule = text(f.check, 200);
+  const severity = typeof f.severity === 'string' ? SEVERITY_OF[f.severity] : undefined;
+  const message = text(f.message);
+  const place = placeOf(f.where);
+  if (!rule || !severity || !message || !place) return undefined;
+  return { rule, severity, ...place, message };
+}
+
+// A report as written, or why it cannot be read. A finding that is not one is counted, not fatal.
+export function readReport(json: string): Report | { error: string } {
+  let r: unknown;
+  try {
+    r = JSON.parse(json);
+  } catch (error) {
+    return { error: `the report is not JSON (${(error as Error).message})` };
+  }
+  if (!r || typeof r !== 'object') return { error: 'the report is not an object' };
+  const o = r as Record<string, unknown>;
+  if (o.schema !== 'report/1') return { error: `the report is ${typeof o.schema === 'string' ? o.schema.slice(0, 40) : 'of no known schema'}, not report/1` };
+  if (o.status !== 'complete' && o.status !== 'partial' && o.status !== 'refused') return { error: 'the report has no status' };
+  if (!Array.isArray(o.findings)) return { error: 'the report has no findings list' };
+  const findings: Finding[] = [];
+  let unread = 0;
+  for (const f of o.findings) {
+    const read = readFinding(f);
+    if (read) findings.push(read);
+    else unread++;
+  }
+  return { status: o.status, ...(text(o.reason) ? { reason: text(o.reason)! } : {}), findings, unread };
+}
+
+// The line a specialist prints per finding: severity padded, check, file:line, message, two spaces between.
+const LINE = /^(error|warning|info)\s+(\S+) {2}(.*?) {2}(.*)$/;
+
+// Findings from what was printed, for when the report cannot be read.
+export function findingsFromOutput(lines: string[]): Finding[] {
+  const out: Finding[] = [];
+  for (const l of lines) {
+    const m = LINE.exec(l);
+    if (!m) continue;
+    const [, sev, rule, where, message] = m;
+    const at = /^(.*):(\d*)$/.exec(where!);
+    const line = at?.[2] ? Number(at[2]) : undefined;
+    out.push({ rule: rule!, severity: SEVERITY_OF[sev!]!, file: (at ? at[1] : where) || '(no location)', ...(line ? { line } : {}), message: message! });
+  }
+  return out;
+}
