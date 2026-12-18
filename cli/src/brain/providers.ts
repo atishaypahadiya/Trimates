@@ -44,7 +44,35 @@ export function apiBrain(id: ProviderId, model: string, key: string): Brain {
 // A server the user runs takes no key, but the SDK requires one: the placeholder is all it sees.
 // A llama-server Trimates started has its own key.
 export function localBrain(kind: ServerKind, url: string, model: string, apiKey = 'local'): Brain {
-  return new OpenAICompatibleBrain({ provider: kind, model, baseURL: `${url}/v1`, apiKey, ...(kind === 'ollama' ? { startsInThought: ollamaStartsInThought(url) } : {}) });
+  return new OpenAICompatibleBrain({ provider: kind, model, baseURL: `${url}/v1`, apiKey, contextLength: localContextLength(kind, url), ...(kind === 'ollama' ? { startsInThought: ollamaStartsInThought(url) } : {}) });
+}
+
+const count = (n: unknown) => (typeof n === 'number' && n > 0 ? n : undefined);
+
+// The context each server runs the model with, which is less than the model could take: Ollama's for a
+// loaded model, LM Studio's for a loaded one or else the model's most, llama-server's for its slots.
+export function localContextLength(kind: ServerKind, url: string) {
+  return async (model: string, signal?: AbortSignal): Promise<number | undefined> => {
+    const get = async (path: string) => {
+      const res = await fetch(`${url}${path}`, { signal: AbortSignal.any([...(signal ? [signal] : []), AbortSignal.timeout(3000)]) });
+      return res.ok ? ((await res.json()) as Record<string, unknown>) : {};
+    };
+    try {
+      if (kind === 'ollama') {
+        const ps = (await get('/api/ps')) as { models?: { name?: string; model?: string; context_length?: unknown }[] };
+        return count(ps.models?.find((m) => m.name === model || m.model === model)?.context_length);
+      }
+      if (kind === 'lmstudio') {
+        const m = await get(`/api/v0/models/${encodeURIComponent(model)}`);
+        return count(m.loaded_context_length) ?? count(m.max_context_length);
+      }
+      if (kind === 'llama-server') {
+        const props = (await get('/props')) as { default_generation_settings?: { n_ctx?: unknown }; n_ctx?: unknown };
+        return count(props.default_generation_settings?.n_ctx) ?? count(props.n_ctx);
+      }
+    } catch {}
+    return undefined;
+  };
 }
 
 // Ollama's OpenAI endpoint leaves a thinking model's reasoning in the reply, and its chat template

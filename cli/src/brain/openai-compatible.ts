@@ -3,7 +3,15 @@ import type { ChatCompletionMessageParam } from 'openai/resources/chat/completio
 import { type Brain, BrainError, type ChatMessage, classify, inWords, parseArguments, type StreamPart, ThinkSplitter, type ToolSpec } from './brain.js';
 
 // startsInThought: asked once per stream, whether this model's output begins inside its reasoning.
-export type OpenAICompatibleOptions = { provider: string; model: string; baseURL: string; apiKey: string; startsInThought?: (model: string, signal: AbortSignal) => Promise<boolean> };
+// contextLength: how many tokens the server holds for this model, from the server's own API.
+export type OpenAICompatibleOptions = {
+  provider: string;
+  model: string;
+  baseURL: string;
+  apiKey: string;
+  startsInThought?: (model: string, signal: AbortSignal) => Promise<boolean>;
+  contextLength?: (model: string, signal?: AbortSignal) => Promise<number | undefined>;
+};
 
 // Chat Completions, for the local servers only: llama-server, LM Studio and Ollama serve it, and not all of them the Responses API.
 export class OpenAICompatibleBrain implements Brain {
@@ -12,6 +20,7 @@ export class OpenAICompatibleBrain implements Brain {
   private readonly client: OpenAI;
   // Set once the server has said this model takes no tools; from then on it is asked without them.
   private noTools = false;
+  private noUsage = false;
 
   constructor(private readonly options: OpenAICompatibleOptions) {
     this.provider = options.provider;
@@ -30,6 +39,8 @@ export class OpenAICompatibleBrain implements Brain {
           {
             model: this.model,
             stream: true,
+            // The count comes in a last chunk with no choices; a server that knows no such field is asked without it.
+            ...(this.noUsage ? {} : { stream_options: { include_usage: true } }),
             messages: [{ role: 'system', content: system }, ...(withTools ? toChat(messages) : inWords(messages))],
             ...(withTools ? { tools: tools!.map((t) => ({ type: 'function' as const, function: { name: t.name, description: t.description, parameters: t.parameters } })) } : {}),
           },
@@ -38,7 +49,11 @@ export class OpenAICompatibleBrain implements Brain {
       let stream;
       const useTools = !!tools?.length && !this.noTools;
       try {
-        stream = await ask(useTools);
+        stream = await ask(useTools).catch((error: unknown) => {
+          if (this.noUsage || !(error instanceof OpenAI.APIError) || error.status !== 400 || !/stream_options|include_usage/i.test(error.message)) throw error;
+          this.noUsage = true;
+          return ask(useTools);
+        });
       } catch (error) {
         // Ollama says "does not support tools" with a 400; llama-server without --jinja refuses the tools field.
         if (!useTools || !(error instanceof OpenAI.APIError) || !/tool/i.test(error.message)) throw error;
@@ -49,6 +64,7 @@ export class OpenAICompatibleBrain implements Brain {
       const calls = new Map<number, { id: string; name: string; args: string }>();
       const inline = new ThinkSplitter((await this.options.startsInThought?.(this.model, signal)) ?? false);
       for await (const chunk of stream) {
+        if (chunk.usage) yield { type: 'usage', input: chunk.usage.prompt_tokens, output: chunk.usage.completion_tokens };
         // Reasoning outside the reply: llama-server and DeepSeek name it reasoning_content, Ollama reasoning.
         const delta = chunk.choices[0]?.delta as { content?: string | null; reasoning_content?: string | null; reasoning?: string | null } | undefined;
         const thinking = delta?.reasoning_content ?? delta?.reasoning;
@@ -72,6 +88,11 @@ export class OpenAICompatibleBrain implements Brain {
     } catch (error) {
       throw this.wrap(error);
     }
+  }
+
+  // Asked again until the server knows: Ollama says only once the model is loaded.
+  async contextWindow(signal?: AbortSignal): Promise<number | undefined> {
+    return this.options.contextLength?.(this.model, signal);
   }
 
   async listModels(signal?: AbortSignal): Promise<string[]> {

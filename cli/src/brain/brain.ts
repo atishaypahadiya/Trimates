@@ -19,6 +19,9 @@ export type ChatMessage =
 // search: a web search the provider ran itself, with what it found or why it failed. results is left out
 // when the provider does not say, as when its sources only show as citations in the reply.
 export type SearchPart = { type: 'search'; query: string; results?: { title: string; url: string }[]; error?: string };
+// usage: the provider's own count for this request so far: input is everything it was sent, output what it
+// has written, thinking included. Either can come alone, and output grows as the reply does.
+export type UsagePart = { type: 'usage'; input?: number; output?: number };
 export type TextPart = { type: 'text' | 'thinking'; text: string; replacesThinking?: boolean };
 export type StreamPart =
   | TextPart
@@ -26,7 +29,8 @@ export type StreamPart =
   | { type: 'tool_call'; call: ToolCall }
   | { type: 'native'; native: Native }
   | { type: 'notice'; text: string }
-  | SearchPart;
+  | SearchPart
+  | UsagePart;
 
 export interface Brain {
   readonly provider: string;
@@ -35,6 +39,8 @@ export interface Brain {
   readonly effort?: string;
   // Whether the provider searches the web itself; if not, Trimates offers its own web_search tool.
   readonly nativeSearch?: boolean;
+  // How many tokens the model can be sent, where the provider says; undefined where it does not.
+  contextWindow?(signal?: AbortSignal): Promise<number | undefined>;
   // Yields the reply as it arrives. Throws a BrainError. With tools, the reply may end in tool calls.
   stream(system: string, messages: readonly ChatMessage[], signal: AbortSignal, tools?: readonly ToolSpec[]): AsyncIterable<StreamPart>;
   listModels(signal?: AbortSignal): Promise<string[]>;

@@ -1,22 +1,17 @@
 import { Box, Text } from 'ink';
 import { useEffect, useState } from 'react';
-import { duration } from './blocks.js';
+import { duration, formatTokens } from './blocks.js';
 import { AMBER } from './theme.js';
 
 export const FRAMES = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
 
-// About four characters a token: close enough to watch a reply grow, and the providers' counts only
-// arrive when it ends.
-export function tokens(characters: number): string {
-  const n = Math.round(characters / 4);
-  return n < 1000 ? `${n} tokens` : `${(n / 1000).toFixed(n < 10_000 ? 1 : 0).replace(/\.0$/, '')}k tokens`;
-}
+
 
 type Props = {
   verb: string;
   since: number;
-  // Characters received so far, shown as an estimate of tokens.
-  received?: number;
+  // Tokens written so far this turn.
+  tokens?: number;
   // What the model is doing now: thinking, writing, running 2 tools.
   phase?: string;
   effort?: string;
@@ -26,7 +21,7 @@ type Props = {
 };
 
 // While working: a spinner, a verb, and in dim what it has cost so far; under it, one tip.
-export function Status({ verb, since, received, phase, effort, tip, now }: Props) {
+export function Status({ verb, since, tokens, phase, effort, tip, now }: Props) {
   const [tick, setTick] = useState(0);
   useEffect(() => {
     if (now !== undefined) return;
@@ -34,7 +29,7 @@ export function Status({ verb, since, received, phase, effort, tip, now }: Props
     return () => clearInterval(timer);
   }, [now]);
   const elapsed = (now ?? Date.now()) - since;
-  const facts = [elapsed < 1000 ? '0s' : duration(elapsed), ...(received ? [`↓ ${tokens(received)}`] : []), ...(phase ? [phase] : []), ...(effort ? [`effort: ${effort}`] : [])];
+  const facts = [elapsed < 1000 ? '0s' : duration(elapsed), ...(tokens ? [`↓ ${formatTokens(tokens)}`] : []), ...(phase ? [phase] : []), ...(effort ? [`effort: ${effort}`] : [])];
   return (
     <Box flexDirection="column">
       <Text wrap="truncate-end">

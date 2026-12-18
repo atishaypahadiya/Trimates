@@ -555,6 +555,20 @@ function Shell({ version, folder, services, resume = false, dev = false, onRepor
   };
 
   const notice = lastCtrlC ? 'press Ctrl+C again to exit' : toast;
+  // The model's context window, asked again after each reply until the provider says: Ollama knows only once loaded.
+  const [modelWindow, setWindow] = useState<{ model: string; tokens: number } | undefined>(undefined);
+  const chatBrain = stage.name === 'chat' ? stage.brain : undefined;
+  useEffect(() => {
+    if (!chatBrain?.contextWindow || modelWindow?.model === chatBrain.model || convo.live) return;
+    let current = true;
+    void chatBrain.contextWindow().then((tokens) => {
+      if (current && tokens) setWindow({ model: chatBrain.model, tokens });
+    });
+    return () => {
+      current = false;
+    };
+  }, [chatBrain, convo.live, modelWindow?.model]);
+  const fullness = convo.context !== undefined && modelWindow?.model === chatBrain?.model && modelWindow ? { used: convo.context, window: modelWindow.tokens } : undefined;
   return (
     <Screen lines={lines} tail={tail} onCopy={copySelection}>
       {crashing && <Crash />}
@@ -580,6 +594,7 @@ function Shell({ version, folder, services, resume = false, dev = false, onRepor
             commands={dev ? [...COMMANDS, { name: '/crash', description: 'Crash on purpose, to test the way out' }] : COMMANDS}
             {...(load ? { load } : {})}
             {...(notice ? { notice } : {})}
+            {...(fullness ? { context: fullness } : {})}
             onStop={stop}
             onSubmit={(text) => send(stage.brain, text)}
             mentions={{ index: mentionIndex, cwd, home: services.home }}

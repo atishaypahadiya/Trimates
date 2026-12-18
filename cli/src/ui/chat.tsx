@@ -11,15 +11,24 @@ import { Jobs } from './jobs.js';
 import { type Draft, PromptBox } from './prompt.js';
 import { type Run, Runs } from './runs.js';
 import { Status } from './status.js';
-import { contentWidth } from './theme.js';
+import { AMBER, contentWidth, ERROR } from './theme.js';
 
 // In a narrow window the hint keeps its first part and the model's name is cut, so it stays one line.
-function Hint({ brain, served, notice }: { brain: Brain; served?: Served; notice?: string }) {
+// How full the model's context is, said only once it starts to matter: from 75% in amber, from 90% in red.
+export function contextWarning(context: { used: number; window: number } | undefined): { text: string; color: string } | undefined {
+  if (!context || context.window <= 0) return undefined;
+  const pct = Math.min(100, Math.round((context.used / context.window) * 100));
+  if (pct < 75) return undefined;
+  return { text: `${pct}% ctx`, color: pct >= 90 ? ERROR : AMBER };
+}
+
+function Hint({ brain, served, notice, context }: { brain: Brain; served?: Served; notice?: string; context?: { used: number; window: number } }) {
   const width = contentWidth(useWindowSize().columns);
   // The model that last answered, while the brain is still the one that asked it.
   const model = served?.asked === brain.model ? served.model : brain.model;
   // The program asks apps to say when a request uses the person's ChatGPT plan.
-  const right = `${printable(modelName(model))}${brain.provider === 'chatgpt' ? ' · Using ChatGPT plan' : ''} · no agent`;
+  const warning = contextWarning(context);
+  const right = `${warning ? `${warning.text} · ` : ''}${printable(modelName(model))}${brain.provider === 'chatgpt' ? ' · Using ChatGPT plan' : ''} · no agent`;
   const full = notice ?? '/ for commands · esc to stop';
   const left = full.length + 2 + right.length <= width ? full : full.split(' · ')[0]!;
   return (
@@ -27,8 +36,9 @@ function Hint({ brain, served, notice }: { brain: Brain; served?: Served; notice
       <Box flexShrink={0} marginRight={2}>
         <Text dimColor>{left}</Text>
       </Box>
-      <Text dimColor wrap="truncate-end">
-        {right}
+      <Text wrap="truncate-end">
+        {warning && <Text color={warning.color} dimColor={warning.color === AMBER}>{warning.text}</Text>}
+        <Text dimColor>{warning ? right.slice(warning.text.length) : right}</Text>
       </Text>
     </Box>
   );
@@ -50,6 +60,8 @@ type ChatInputProps = {
   commands: Command[];
   load?: Draft;
   notice?: string;
+  // Tokens the last request filled, against what the model can take.
+  context?: { used: number; window: number };
   onSubmit: (text: string) => void;
   onCommand: (name: string, arg: string) => boolean;
   onStop: () => void;
@@ -63,7 +75,7 @@ export function phaseOf(live: Live): string | undefined {
   return live.last === 'text' ? 'writing' : live.last;
 }
 
-export function ChatInput({ brain, live, served, queued, runs = [], jobs, busy, tip, history, commands, load, notice, onSubmit, onCommand, onStop, mentions }: ChatInputProps) {
+export function ChatInput({ brain, live, served, queued, runs = [], jobs, busy, tip, history, commands, load, notice, context, onSubmit, onCommand, onStop, mentions }: ChatInputProps) {
   const running = live !== undefined || runs.length > 0 || busy !== undefined;
   const [focus, setFocus] = useState<'input' | 'runs' | 'jobs'>('input');
   const jobList = jobs?.list ?? [];
@@ -76,7 +88,7 @@ export function ChatInput({ brain, live, served, queued, runs = [], jobs, busy, 
   );
   return (
     <>
-      {live && <Status verb="Working" since={live.startedAt} received={live.received} effort={brain.effort} {...(phaseOf(live) ? { phase: phaseOf(live)! } : {})} {...(tip ? { tip } : {})} />}
+      {live && <Status verb="Working" since={live.startedAt} tokens={live.tokens} effort={brain.effort} {...(phaseOf(live) ? { phase: phaseOf(live)! } : {})} {...(tip ? { tip } : {})} />}
       {!live && busy && <Status verb={busy.verb} since={busy.since} />}
       {queued.map((text, i) => (
         <Text key={i} dimColor wrap="truncate-end">
@@ -89,7 +101,7 @@ export function ChatInput({ brain, live, served, queued, runs = [], jobs, busy, 
         history={history}
         commands={commands}
         {...(load ? { load } : {})}
-        hint={<Hint brain={brain} {...(served ? { served } : {})} {...(notice ? { notice } : {})} />}
+        hint={<Hint brain={brain} {...(served ? { served } : {})} {...(notice ? { notice } : {})} {...(context ? { context } : {})} />}
         onSubmit={onSubmit}
         onCommand={onCommand}
         {...(mentions ? { mentions } : {})}

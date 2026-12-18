@@ -59,6 +59,9 @@ export class AnthropicBrain implements Brain {
       // Every block of the reply, across the requests a paused turn takes.
       const content: BetaContentBlock[] = [];
       let served: string | undefined;
+      // Output across the requests a paused turn takes, and this request's own so far.
+      let earlierOutput = 0;
+      let output = 0;
       const serve = function* (model: string | undefined): Generator<StreamPart> {
         if (!model || model === served) return;
         served = model;
@@ -87,8 +90,17 @@ export class AnthropicBrain implements Brain {
             started = true;
             // With fallbacks the answer can come from another model: message_start names the one that starts
             // it, and a fallback block marks a switch partway.
-            if (event.type === 'message_start') yield* serve(event.message.model);
-            else if (event.type === 'content_block_start' && event.content_block.type === 'fallback') yield* serve(event.content_block.to.model);
+            if (event.type === 'message_start') {
+              yield* serve(event.message.model);
+              const u = event.message.usage;
+              output = u.output_tokens ?? 0;
+              // Cached input is still input: all of it fills the context window.
+              yield { type: 'usage', input: (u.input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0), output: earlierOutput + output };
+            } else if (event.type === 'message_delta' && event.usage?.output_tokens != null) {
+              output = event.usage.output_tokens;
+              yield { type: 'usage', output: earlierOutput + output };
+            }
+            if (event.type === 'content_block_start' && event.content_block.type === 'fallback') yield* serve(event.content_block.to.model);
             else if (event.type === 'content_block_delta') {
               if (event.delta.type === 'text_delta') yield { type: 'text', text: event.delta.text };
               else if (event.delta.type === 'thinking_delta' && event.delta.thinking) yield { type: 'thinking', text: event.delta.thinking };
@@ -110,6 +122,8 @@ export class AnthropicBrain implements Brain {
         }
         const final = await stream.finalMessage();
         content.push(...final.content);
+        earlierOutput += output;
+        output = 0;
         if (final.stop_reason === 'refusal') throw new BrainError('refused', 'The model declined to answer.');
         if (final.stop_reason === 'pause_turn' && leg < MAX_LEGS - 1) continue;
         break;
@@ -121,6 +135,15 @@ export class AnthropicBrain implements Brain {
     } catch (error) {
       throw this.wrap(error);
     }
+  }
+
+  private window?: Promise<number | undefined>;
+  contextWindow(signal?: AbortSignal): Promise<number | undefined> {
+    this.window ??= this.client.models.retrieve(this.model, {}, { signal: signal ?? null }).then(
+      (m) => m.max_input_tokens ?? undefined,
+      () => undefined,
+    );
+    return this.window;
   }
 
   async listModels(signal?: AbortSignal): Promise<string[]> {

@@ -8,7 +8,7 @@ export type PlanItem = { text: string; state: 'done' | 'current' | 'todo' };
 
 export type Entry =
   | { kind: 'user'; text: string }
-  | { kind: 'assistant'; text: string; thinking?: string; thoughtMs?: number }
+  | { kind: 'assistant'; text: string; thinking?: string; thoughtMs?: number; tokens?: number }
   | { kind: 'interrupted' }
   | { kind: 'note'; text: string }
   | { kind: 'info'; rows: [string, string][] }
@@ -19,7 +19,7 @@ export type Entry =
   | { kind: 'plan'; items: PlanItem[] }
   // A tool Trimates ran: what and on what, then a one-line result, with its output a Ctrl+O away.
   | { kind: 'tool'; verb: string; target: string; summary: string; detail: string[]; failed?: boolean }
-  | { kind: 'worked'; ms: number }
+  | { kind: 'worked'; ms: number; tokens?: number }
   // A command the person ran with !: until code is set it is still running. note says what !cd did.
   | { kind: 'shell'; command: string; output: string[]; code?: number | null; ms?: number; stopped?: boolean; note?: string };
 
@@ -29,6 +29,11 @@ export const SHELL_PREVIEW = 10;
 // Entries Ctrl+O opens and closes.
 export const collapsible = (e: Entry) =>
   ((e.kind === 'action' || e.kind === 'tool') && e.detail.length > 0) || (e.kind === 'assistant' && !!e.thinking) || (e.kind === 'shell' && e.output.length > SHELL_PREVIEW);
+
+// 950 tokens, 6.2k tokens, 48k tokens.
+export function formatTokens(n: number): string {
+  return n < 1000 ? `${n} tokens` : `${(n / 1000).toFixed(n < 10_000 ? 1 : 0).replace(/\.0$/, '')}k tokens`;
+}
 
 export function duration(ms: number): string {
   const s = Math.max(1, Math.round(ms / 1000));
@@ -48,7 +53,7 @@ export function entryLines(entry: Entry, columns: number, expanded = false): Lin
         .map((line, i) => pad([{ text: i === 0 ? '> ' : '  ', color: AMBER, bg: USER_BAND.bg, chrome: true }, ...line], columns, band));
     }
     case 'assistant': {
-      const thought: Line[] = entry.thoughtMs === undefined ? [] : [plain(`Thought for ${duration(entry.thoughtMs)}`, { dim: true })];
+      const thought: Line[] = entry.thoughtMs === undefined ? [] : [plain(`Thought for ${duration(entry.thoughtMs)}${entry.tokens ? ` · ↓ ${formatTokens(entry.tokens)}` : ''}`, { dim: true })];
       if (expanded && entry.thinking) thought.push(...indentLines(wrap([{ text: entry.thinking.trim(), dim: true }], prose(columns) - 2), [{ text: '  ' }]), []);
       // The reply hangs under its bullet: every line after the first starts where the text does.
       const reply = markdown(entry.text, Math.min(columns - 2, REPLY_WIDTH)).map((line, i): Line => (line.length ? [{ text: i === 0 ? '● ' : '  ', chrome: true, ...(i === 0 ? { color: AMBER } : {}) }, ...line] : line));
@@ -73,7 +78,7 @@ export function entryLines(entry: Entry, columns: number, expanded = false): Lin
     case 'plan':
       return planLines(entry.items, columns);
     case 'worked':
-      return [plain(`Worked for ${duration(entry.ms)}`, { dim: true })];
+      return [plain(`Worked for ${duration(entry.ms)}${entry.tokens ? ` · ↓ ${formatTokens(entry.tokens)}` : ''}`, { dim: true })];
     case 'shell':
       return shellLines(entry, columns, expanded);
     case 'error':

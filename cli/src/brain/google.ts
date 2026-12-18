@@ -52,6 +52,9 @@ export class GoogleBrain implements Brain {
       const kept: Part[] = [];
       let n = 0;
       for await (const chunk of stream) {
+        // Gemini counts its thinking apart from the reply; both are what it wrote.
+        const u = chunk.usageMetadata;
+        if (u) yield { type: 'usage', ...(u.promptTokenCount != null ? { input: u.promptTokenCount } : {}), output: (u.candidatesTokenCount ?? 0) + (u.thoughtsTokenCount ?? 0) };
         const grounding = chunk.candidates?.[0]?.groundingMetadata;
         for (const q of grounding?.webSearchQueries ?? []) queries.add(q);
         for (const c of grounding?.groundingChunks ?? []) if (c.web?.uri) sources.set(c.web.uri, c.web.title ?? c.web.uri);
@@ -69,6 +72,15 @@ export class GoogleBrain implements Brain {
     } catch (error) {
       throw this.wrap(error);
     }
+  }
+
+  private window?: Promise<number | undefined>;
+  contextWindow(): Promise<number | undefined> {
+    this.window ??= this.client.models.get({ model: this.model }).then(
+      (m) => m.inputTokenLimit ?? undefined,
+      () => undefined,
+    );
+    return this.window;
   }
 
   async listModels(): Promise<string[]> {

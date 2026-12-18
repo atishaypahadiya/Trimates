@@ -1,4 +1,4 @@
-import type { Brain, ChatMessage, Native, SearchPart, TextPart, ToolCall, ToolResult } from '../brain/brain.js';
+import type { Brain, ChatMessage, Native, SearchPart, TextPart, ToolCall, ToolResult, UsagePart } from '../brain/brain.js';
 import { runTool, TOOL_SPECS, toolLabel } from '../tools/index.js';
 import type { ToolContext, ToolOutcome } from '../tools/types.js';
 
@@ -11,6 +11,8 @@ export type LoopEvents = {
   notice: (text: string) => void;
   // The provider searched the web itself, partway through its reply.
   search?: (part: SearchPart) => void;
+  // The provider's count of tokens for the request this round, as it arrives.
+  usage?: (part: UsagePart) => void;
   // A round ended in tool calls: what the model wrote before them.
   round: () => void;
   toolStart: (call: ToolCall, label: { verb: string; target: string }) => void;
@@ -45,6 +47,7 @@ export async function runTurn(options: { brain: Brain; system: (cwd: string) => 
         else if (part.type === 'native') native = part.native;
         else if (part.type === 'served') events.served(part.model);
         else if (part.type === 'search') events.search?.(part);
+        else if (part.type === 'usage') events.usage?.(part);
         else events.notice(part.text);
       }
     } catch (error) {

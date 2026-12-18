@@ -71,7 +71,7 @@ describe('a long run', () => {
 
   it('ends with one dim line saying how long it worked', async () => {
     const { r } = await longRun(true, 73);
-    await expect.poll(() => screen(r.lastFrame()).transcript.slice(-1)).toEqual(['  Worked for 1m 13s']);
+    await expect.poll(() => screen(r.lastFrame()).transcript.slice(-1)).toEqual(['  Worked for 1m 13s · ↓ 2 tokens']);
   });
 
   it('rings and notifies when the terminal is not in front', async () => {
@@ -82,7 +82,7 @@ describe('a long run', () => {
   it('does not ring when the terminal is in front, or for a quick reply', async () => {
     expect((await longRun(true, 40)).notify).not.toHaveBeenCalled();
     unmountAll();
-    const quick = await longRun(false, 2);
+    const quick = await longRun(false, 1);
     expect(quick.notify).not.toHaveBeenCalled();
     expect(quick.r.lastFrame()).not.toContain('Worked for');
   });

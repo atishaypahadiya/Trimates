@@ -116,7 +116,7 @@ export const PAGES: { name: string; render: (columns: number) => ReactNode }[] =
     name: 'Working',
     render: () => (
       <Box flexDirection="column">
-        <Status verb="Working" since={0} now={66_000} received={24_800} phase="thinking" effort="medium" tip="Press Ctrl+O to expand tool output" />
+        <Status verb="Working" since={0} now={66_000} tokens={6_200} phase="thinking" effort="medium" tip="Press Ctrl+O to expand tool output" />
       </Box>
     ),
   },
@@ -134,7 +134,7 @@ export const PAGES: { name: string; render: (columns: number) => ReactNode }[] =
       ),
   },
   { name: 'Worked for', render: (c) => lines([{ kind: 'assistant', text: 'All seven findings are proved.' }, { kind: 'worked', ms: 73_000 }], c) },
-  { name: 'A message queued while a reply runs', render: () => chatInput({ live: { text: 'Part', thinking: '', startedAt: Date.now(), tools: [], received: 4, last: 'text' }, queued: ['and check the signup page too'] }) },
+  { name: 'A message queued while a reply runs', render: () => chatInput({ live: { text: 'Part', thinking: '', startedAt: Date.now(), tools: [], tokens: 1, last: 'text' }, queued: ['and check the signup page too'] }) },
   { name: 'Interrupted', render: (c) => lines([{ kind: 'user', text: 'attack every route' }, { kind: 'assistant', text: 'Starting with /api/login.' }, { kind: 'interrupted' }], c) },
   { name: 'Slash menu', render: () => chatInput({ load: { text: '/', seq: 1 } }) },
   { name: 'Unknown command', render: () => chatInput({ load: { text: '/foo', seq: 1, error: 'Unknown command /foo · try /help' } }) },

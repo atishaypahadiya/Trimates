@@ -100,9 +100,12 @@ export class ResponsesBrain implements Brain {
               if (found) yield found;
             }
             break;
-          case 'response.completed':
+          case 'response.completed': {
             completed = true;
+            const u = event.response.usage;
+            if (u) yield { type: 'usage', input: u.input_tokens, output: u.output_tokens };
             break;
+          }
           case 'response.failed':
             throw fromCode(event.response.error?.code, event.response.error?.message ?? 'The reply failed.');
           case 'response.incomplete':

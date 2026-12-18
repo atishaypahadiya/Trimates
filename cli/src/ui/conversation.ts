@@ -8,14 +8,14 @@ import type { Permit, ToolOutcome } from '../tools/types.js';
 import { duration, type Entry } from './blocks.js';
 
 // tools: the calls running now, each as the line it shows.
-// received counts the characters the model has sent this turn, all rounds, for the estimate of tokens.
+// tokens: what the model has written this turn, all rounds; it only ever goes up while shown.
 export type Live = {
   text: string;
   thinking: string;
   startedAt: number;
   firstTextAt?: number;
   tools: { id: string; verb: string; target: string }[];
-  received: number;
+  tokens: number;
   last?: 'thinking' | 'text';
 };
 
@@ -26,8 +26,8 @@ export type Asking = { id: number; request: PermissionRequest; answer: (decision
 // The model that answered last, and the one that was asked: they differ when the provider fell back.
 export type Served = { asked: string; model: string };
 
-// A run this long ends with one dim line saying how long it took; a quick reply does not need it.
-export const WORKED_MS = 10_000;
+// A run this long, or one that ran tools, ends with one dim line saying how long it took and what it wrote.
+export const WORKED_MS = 2_000;
 
 const toolEntry = (o: ToolOutcome): Entry => ({ kind: 'tool', verb: o.verb, target: o.target, summary: o.summary, detail: o.detail, ...(o.failed || o.blocked ? { failed: true } : {}) });
 
@@ -40,6 +40,8 @@ export function useConversation(_folder: string, initial: { entries?: Entry[]; m
   const messages = useRef<ChatMessage[]>(initial.messages ?? []);
   const controller = useRef<AbortController | undefined>(undefined);
   const asked = useRef(0);
+  // How many tokens the last request filled of the model's context, as the provider counted them.
+  const [context, setContext] = useState<number | undefined>(undefined);
 
   const append = (...more: Entry[]) => setEntries((now) => [...now, ...more]);
 
@@ -76,7 +78,27 @@ export function useConversation(_folder: string, initial: { entries?: Entry[]; m
           setAsking((q) => [...q, item]);
         }),
     };
-    const state: Live = { text: '', thinking: '', startedAt: Date.now(), tools: [], received: 0 };
+    const state: Live = { text: '', thinking: '', startedAt: Date.now(), tools: [], tokens: 0 };
+    // Tokens per request: estimated from characters while it streams, the provider's count once it gives
+    // one, whichever is more, so the number on screen never goes back. done adds up the finished requests.
+    // A request is over when its round ends, but its tool calls are counted after that, so it is closed only
+    // when the next one starts sending, or the turn ends.
+    const count = { done: 0, chars: 0, output: undefined as number | undefined, input: undefined as number | undefined, over: false };
+    const estimate = () => Math.round(count.chars / 4);
+    const recount = () => {
+      state.tokens = Math.max(state.tokens, count.done + Math.max(count.output ?? 0, estimate()));
+    };
+    // A request is over: its own count if the provider gave one, and what it filled of the context.
+    const settle = () => {
+      count.over = false;
+      if (!count.chars && count.output === undefined) return;
+      const written = count.output ?? estimate();
+      count.done += written;
+      if (count.input !== undefined) setContext(count.input + written);
+      count.chars = 0;
+      count.output = undefined;
+      count.input = undefined;
+    };
     // When the current round began: the first, or the one after the last tools finished.
     let roundStart = state.startedAt;
     const pending: { call: ToolCall; outcome?: ToolOutcome }[] = [];
@@ -105,7 +127,9 @@ export function useConversation(_folder: string, initial: { entries?: Entry[]; m
         events: {
           part(part) {
             if (part.replacesThinking) state.thinking = '';
-            state.received += part.text.length;
+            if (count.over) settle();
+            count.chars += part.text.length;
+            recount();
             state.last = part.type === 'thinking' ? 'thinking' : 'text';
             if (part.type === 'thinking') state.thinking += part.text;
             else {
@@ -116,7 +140,17 @@ export function useConversation(_folder: string, initial: { entries?: Entry[]; m
           },
           served: (model) => setServed({ asked: brain.model, model }),
           notice: (note) => append({ kind: 'note', text: note }),
-          round: flush,
+          round() {
+            count.over = true;
+            flush();
+          },
+          usage(part) {
+            if (count.over) settle();
+            if (part.output !== undefined) count.output = part.output;
+            if (part.input !== undefined) count.input = part.input;
+            recount();
+            show();
+          },
           // A search the provider ran mid-reply sits between what came before it and what comes after.
           search(part) {
             flush();
@@ -130,7 +164,8 @@ export function useConversation(_folder: string, initial: { entries?: Entry[]; m
             });
           },
           toolStart(call, label) {
-            state.received += JSON.stringify(call.input).length;
+            count.chars += JSON.stringify(call.input).length;
+            recount();
             pending.push({ call });
             state.tools.push({ id: call.id, ...label });
             show();
@@ -156,19 +191,23 @@ export function useConversation(_folder: string, initial: { entries?: Entry[]; m
       return { outcome: 'failed', ms: Date.now() - state.startedAt };
     }
     controller.current = undefined;
+    settle();
     const stopped = abort.signal.aborted || end.outcome === 'stopped';
     const reply: Entry[] = [];
     const thoughtMs = (state.firstTextAt ?? Date.now()) - roundStart;
     // Stopped mid-thought, the reasoning is unfinished and dropped: at most the line saying how long it ran stays.
     const cutOff = stopped && state.firstTextAt === undefined;
     const thought = !state.thinking ? {} : cutOff ? (thoughtMs >= 1000 ? { thoughtMs } : {}) : { thinking: state.thinking, thoughtMs };
-    if (state.text || 'thoughtMs' in thought) reply.push({ kind: 'assistant', text: state.text, ...thought });
+    const ms = Date.now() - state.startedAt;
+    const worked = !stopped && (end.toolsRan > 0 || ms >= WORKED_MS);
+    // With no tools, the thinking line already says how long it took when the two are the same: it takes the
+    // count, and no second line repeats the time.
+    const same = end.toolsRan === 0 && 'thoughtMs' in thought && duration(thought.thoughtMs!) === duration(ms);
+    const tokens = count.done ? { tokens: count.done } : {};
+    if (state.text || 'thoughtMs' in thought) reply.push({ kind: 'assistant', text: state.text, ...thought, ...(worked && same ? tokens : {}) });
     if (stopped) reply.push({ kind: 'interrupted' });
     if (end.outcome === 'limit') reply.push({ kind: 'note', text: `Trimates stopped after ${maxRounds} rounds of tool calls. Say continue to let it go on.` });
-    const ms = Date.now() - state.startedAt;
-    // With no tools, the thinking line already says how long it took when the two are the same.
-    const same = end.toolsRan === 0 && 'thoughtMs' in thought && duration(thought.thoughtMs!) === duration(ms);
-    if (!stopped && ms >= WORKED_MS && !same) reply.push({ kind: 'worked', ms });
+    if (worked && !same) reply.push({ kind: 'worked', ms, ...tokens });
     append(...reply);
     const history = stopped && state.text ? [...end.history, { role: 'assistant' as const, content: state.text }] : end.history;
     // A turn stopped before anything came of it leaves the conversation, as a failed one does.
@@ -181,9 +220,10 @@ export function useConversation(_folder: string, initial: { entries?: Entry[]; m
 
   const clear = () => {
     stop();
+    setContext(undefined);
     messages.current = [];
     setEntries([]);
   };
 
-  return { entries, live, served, asking: asking[0], append, send, stop, clear, messages };
+  return { entries, live, served, asking: asking[0], append, send, stop, clear, messages, context };
 }
