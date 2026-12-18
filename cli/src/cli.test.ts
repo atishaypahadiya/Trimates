@@ -1,5 +1,6 @@
 import { spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { readFileSync, statSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 const bin = new URL('../dist/cli.js', import.meta.url).pathname;
@@ -26,6 +27,21 @@ describe('trimates --version', () => {
       const source = readFileSync(new URL(`../dist/${file}`, import.meta.url), 'utf8');
       expect(source).not.toMatch(/^import [^;]*from ['"](ink|react)/m);
     }
+  });
+});
+
+describe('the built bin', () => {
+  it('starts with the node shebang, in the source and the build, and can be run as a program', () => {
+    for (const file of ['../src/cli.ts', '../dist/cli.js']) expect(readFileSync(new URL(file, import.meta.url), 'utf8').split('\n')[0]).toBe('#!/usr/bin/env node');
+    expect(statSync(bin).mode & 0o111).toBe(0o111);
+  });
+
+  it('runs as node_modules/.bin/trimates from the root of the repository', () => {
+    const root = new URL('../../', import.meta.url).pathname;
+    // The node running the tests, so the shebang finds the same version.
+    const env = { ...process.env, PATH: `${dirname(process.execPath)}:${process.env.PATH ?? ''}` };
+    const r = spawnSync(join(root, 'node_modules/.bin/trimates'), ['--version'], { cwd: root, env, encoding: 'utf8' });
+    expect({ error: r.error?.message, code: r.status, stdout: r.stdout }).toEqual({ error: undefined, code: 0, stdout: `trimates ${pkg.version}\n` });
   });
 });
 
