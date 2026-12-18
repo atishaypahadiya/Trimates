@@ -30,7 +30,7 @@
     "build": "rm -rf dist && tsc -p tsconfig.build.json && chmod +x dist/cli.js",
     "typecheck": "tsc --noEmit",
     "test": "npm run build && vitest run",
-    "prepack": "npm run build",
+    "prepare": "npm run build",
     "pack:check": "node scripts/pack-check.js"
   },
   "dependencies": {
