@@ -234,12 +234,14 @@ describe('selecting with the mouse in the app', () => {
     // Ink holds a lone Escape 20 ms in case a sequence follows; the release must not arrive inside that hold.
     await new Promise((resolve) => setTimeout(resolve, 100));
     await a.release({ ...from, col: from.col + 8 });
+    expect(a.s.copied, 'after Escape').toEqual([]);
     await a.press(from);
     await a.drag({ ...from, col: from.col + 8 });
     a.r.resize(100);
-    await tick();
+    // The selection is dropped once the new width is drawn; a person cannot release before that.
+    await until(a.r, (f) => f.split('\n').some((l) => l.trim() === '─'.repeat(97)));
     await a.release({ ...from, col: from.col + 8 });
-    expect(a.s.copied).toEqual([]);
+    expect(a.s.copied, 'after a resize').toEqual([]);
   });
 
   it('keeps hold of text that scrolls away: the wheel and a drag at the top edge move the end, not the start', async () => {

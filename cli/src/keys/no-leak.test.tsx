@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { BrainError } from '../brain/brain.js';
 import { FileConfigStore } from '../config/store.js';
-import { renderAt, tick, unmountAll } from '../test/render.js';
+import { renderAt, tick, unmountAll, until } from '../test/render.js';
 import { FOLDER, services } from '../test/services.js';
 import { App } from '../ui/app.js';
 import { KeychainStore } from './keys.js';
@@ -72,6 +72,7 @@ describe('a key never leaves the Keychain except to its provider', () => {
     s.config.write({ trustedFolders: [FOLDER] });
     const r = renderAt(<App version="0.0.1" folder={FOLDER} services={s} />, 80);
     await press(r, '2', '1', paste(KEY), '\r', '\r', 'hello');
+    await until(r, (f) => /claude-opus-5-5 · no agent$/m.test(f));
 
     expect(keychain.get('trimates/anthropic')).toBe(KEY);
     expect(r.lastFrame()).toMatch(/claude-opus-5-5 · no agent$/m);
