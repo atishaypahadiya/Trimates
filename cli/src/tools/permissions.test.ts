@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { BackgroundShells } from '../agent/background.js';
 import { runTool } from './index.js';
-import { assess, type Decision, type PermissionRequest, SessionRules } from './permissions.js';
+import { assess, type Decision, expandBraces, type PermissionRequest, SessionRules } from './permissions.js';
 import type { ToolContext } from './types.js';
 
 let home: string;
@@ -264,5 +264,38 @@ describe('folders, groups and input under other names', () => {
       expect(assess(command, where()), command).toMatchObject({ tier: 3, why: 'runs a script it reads from its input, which Trimates cannot check' });
     expect(assess('python3 -m http.server', where()).tier).toBe(2);
     expect(assess('bash -o posix build.sh', where())).toEqual({ tier: 2 });
+  });
+});
+
+describe('braces, wrappers and the input, written out as sh would', () => {
+  it('writes braces out as sh does', () => {
+    expect(expandBraces('a{b,c}d')).toEqual(['abd', 'acd']);
+    expect(expandBraces('{a,{b,c}}')).toEqual(['a', 'b', 'c']);
+    expect(expandBraces('f{1..3}')).toEqual(['f1', 'f2', 'f3']);
+    expect(expandBraces('{c..a}')).toEqual(['c', 'b', 'a']);
+    expect(expandBraces('${HOME}/x')).toEqual(['${HOME}/x']);
+    expect(expandBraces('{a}')).toEqual(['{a}']);
+    expect(expandBraces('{1..1000}')).toBeUndefined();
+    expect(expandBraces('{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}')).toBeUndefined();
+  });
+
+  it('checks every word the braces make', () => {
+    for (const command of ['cp .{.,x}/.ssh/id_rsa y', 'cp {..,x}/.ssh/id_rsa y', 'cp ~/.{ssh,x}/id_rsa y', 'cp {a,.env} y', 'cp x{1..300}y z'])
+      expect(assess(command, where()).tier, command).toBe('denied');
+    expect(assess('cp src/{a,b}.ts dist/', where())).toEqual({ tier: 2, prefix: 'cp' });
+  });
+
+  it('sees past the values wrapper options take, and inside env -S', () => {
+    for (const command of ['env -C /tmp rm -rf x', 'timeout -s KILL 5 rm -rf x', 'nice -n 5 sudo make', 'env -S "rm -rf x"', 'xargs -I {} rm -rf {}'])
+      expect(assess(command, where()).tier, command).toBe(3);
+    for (const command of ['env -C ~ cat .ssh/id_rsa', 'git -C.. show HEAD:.ssh/id_rsa', 'tar -C~ -czf x.tgz .ssh', 'env --chdir=.. cp .ssh/id_rsa x'])
+      expect(assess(command, where()).tier, command).toBe('denied');
+  });
+
+  it('knows the input under any spelling, and refuses a cd that CDPATH could move', () => {
+    for (const command of ['cat x | python3 /dev//stdin', 'cat x | python3 ../../../../../../../../dev/stdin', 'cat x | bash /dev/./fd/0'])
+      expect(assess(command, where()).tier, command).toBe(3);
+    expect(assess('CDPATH=~ cd .ssh && cat id_rsa', where()).tier).toBe('denied');
+    expect(assess('export CDPATH=~; cd .aws', where()).tier).toBe('denied');
   });
 });

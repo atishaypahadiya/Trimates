@@ -1,5 +1,5 @@
-import { existsSync, readdirSync } from 'node:fs';
-import { basename, join } from 'node:path';
+import { existsSync, readdirSync, realpathSync } from 'node:fs';
+import { basename, join, resolve } from 'node:path';
 import { holdsSecrets, isSecret, resolvePath } from './paths.js';
 import { refusal } from './shell.js';
 import { globToRegExp } from './walk.js';
@@ -21,6 +21,15 @@ const SUBCOMMANDS = new Set(['git', 'npm', 'npx', 'pnpm', 'yarn', 'bunx', 'cargo
 // Words that run whatever follows them, so a rule for them would allow anything.
 const WRAPPERS = new Set(['command', 'builtin', 'exec', 'nohup', 'time', 'nice', 'env', 'xargs', 'timeout', 'caffeinate', 'watch']);
 const NEVER_A_RULE = new Set(['sudo', 'su', 'doas', 'eval', 'source', '.', ...WRAPPERS]);
+// Wrapper options whose value is the next word, which is then not the command.
+const WRAPPER_VALUES: Record<string, string[]> = {
+  env: ['-C', '--chdir', '-u', '--unset'],
+  timeout: ['-s', '--signal', '-k', '--kill-after'],
+  nice: ['-n', '--adjustment'],
+  xargs: ['-I', '-i', '-n', '-P', '-L', '-l', '-d', '-E', '-e', '-s', '-a', '--arg-file', '--delimiter', '--max-args', '--max-procs'],
+  watch: ['-n', '--interval', '-d'],
+  caffeinate: ['-t', '-w'],
+};
 // sh's own words, which start a block rather than run a command; the command is what follows.
 const RESERVED = new Set(['{', '}', '!', 'if', 'then', 'else', 'elif', 'fi', 'do', 'done', 'while', 'until', 'for', 'in', 'case', 'esac', 'select', 'function', 'coproc', '[[', ']]']);
 
@@ -86,9 +95,18 @@ function unwrap(words: string[]): string[] {
     // for x in a b: the loop's words are not a command.
     else if (i > 0 && RESERVED.has(words[i - 1]!) && (words[i - 1] === 'for' || words[i - 1] === 'select')) i = words.length;
     else if (WRAPPERS.has(basename(w))) {
+      const takesValue = WRAPPER_VALUES[basename(w)] ?? [];
       i++;
-      // Their own flags, and timeout's duration.
-      while (i < words.length && (words[i]!.startsWith('-') || /^[A-Za-z_][A-Za-z0-9_]*=/.test(words[i]!) || /^\d+[smhd]?$/.test(words[i]!))) i++;
+      // Their own flags and the values some take, and timeout's duration.
+      while (i < words.length && (words[i]!.startsWith('-') || /^[A-Za-z_][A-Za-z0-9_]*=/.test(words[i]!) || /^\d+[smhd]?$/.test(words[i]!))) {
+        const flag = words[i]!;
+        // env -S splits its string into the command and its words.
+        if (basename(w) === 'env' && (flag === '-S' || flag === '--split-string' || /^-S./.test(flag) || flag.startsWith('--split-string='))) {
+          const text = flag === '-S' || flag === '--split-string' ? (words[i + 1] ?? '') : flag.replace(/^(-S|--split-string=)/, '');
+          return unwrap([...text.split(/\s+/).filter(Boolean), ...words.slice(flag === '-S' || flag === '--split-string' ? i + 2 : i + 1)]);
+        }
+        i += takesValue.includes(flag) ? 2 : 1;
+      }
     } else break;
   }
   return words.slice(i);
@@ -98,7 +116,7 @@ const flagsOf = (args: string[]) => args.filter((a) => /^-[A-Za-z]/.test(a)).map
 const has = (args: string[], ...long: string[]) => args.some((a) => long.includes(a));
 
 // Why one command can do lasting damage, or nothing.
-function danger(words: string[], next?: string[]): string | undefined {
+function danger(words: string[], next: string[] | undefined, cwd: string): string | undefined {
   const [first, ...args] = unwrap(words);
   if (!first) return undefined;
   const cmd = basename(first);
@@ -118,14 +136,14 @@ function danger(words: string[], next?: string[]): string | undefined {
     if (sub === 'reset' && has(rest, '--hard')) return 'throws away uncommitted changes';
     if (sub === 'clean' && /f/.test(restFlags) && /d/.test(restFlags)) return 'deletes every untracked file and folder';
   }
-  if (INTERPRETERS.has(cmd) && readsScriptFromInput(cmd, args)) return 'runs a script it reads from its input, which Trimates cannot check';
+  if (INTERPRETERS.has(cmd) && readsScriptFromInput(cmd, args, cwd)) return 'runs a script it reads from its input, which Trimates cannot check';
   if ((cmd === 'curl' || cmd === 'wget') && next) {
     const into = basename(unwrap(next)[0] ?? '');
     if (INTERPRETERS.has(into) || into === 'sudo') return 'runs a script straight from the internet';
   }
   // A shell given a string runs it: what is in the string counts.
   for (const segs of innerCommands(words, '')) for (let i = 0; i < segs.length; i++) {
-    const why = danger(segs[i]!, segs[i + 1]);
+    const why = danger(segs[i]!, segs[i + 1], cwd);
     if (why) return why;
   }
   return undefined;
@@ -146,6 +164,16 @@ const valueOptions = (cmd: string) => VALUE_OPTIONS[SHELLS.has(cmd) ? 'sh' : cmd
 // The standard input under another name.
 const INPUT_DEVICE = /^\/(?:dev\/(?:stdin|fd\/\d+)|proc\/[^/]+\/fd\/\d+)$/;
 
+// /dev/stdin by any spelling: /dev//stdin, ../../dev/fd/0, or a link to one. Anything under /dev or /proc
+// counts, since none of it is a script on disk.
+function isInput(script: string, cwd: string): boolean {
+  let path = resolve(cwd, script);
+  try {
+    path = realpathSync(path);
+  } catch {}
+  return INPUT_DEVICE.test(path) || /^\/(?:dev|proc)\//.test(path) || /^\/private\/var\/run\/fd\//.test(path);
+}
+
 // The script an interpreter would run, past its options and their values.
 function scriptOperand(cmd: string, args: string[]): string | undefined {
   const takesValue = valueOptions(cmd);
@@ -159,13 +187,13 @@ function scriptOperand(cmd: string, args: string[]): string | undefined {
 
 // sh, python3 or node with no script named, or told to read it from input: what they run comes from a
 // pipe or a redirection, unseen.
-function readsScriptFromInput(cmd: string, args: string[]): boolean {
+function readsScriptFromInput(cmd: string, args: string[], cwd: string): boolean {
   if (args.some((a) => /^--?(version|help)$/.test(a) || a === '-V' || a === '-h')) return false;
   if (SHELLS.has(cmd) && flagsOf(args).includes('c')) return false;
   if (args.some((a) => (INLINE[cmd] ?? []).includes(a) || (INLINE[cmd] ?? []).some((f) => f.length === 2 && a.startsWith(f) && a.length > 2))) return false;
   if (cmd === 'deno' || (cmd.startsWith('python') && args.includes('-m'))) return false;
   const script = scriptOperand(cmd, args);
-  return script === undefined || script === '-' || INPUT_DEVICE.test(script) || (SHELLS.has(cmd) && args.includes('-s'));
+  return script === undefined || script === '-' || isInput(script, cwd) || (SHELLS.has(cmd) && args.includes('-s'));
 }
 
 // The commands inside a sh -c or eval string.
@@ -195,15 +223,52 @@ function everyCommand(segments: string[][], home: string, depth = 0): string[][]
 }
 
 const GLOB = /[*?[]/;
-// sh writes {a,b} and {1..3} out before it globs; as a check, each such group may as well be anything.
-const BRACES = /\{[^{}]*(?:,|\.\.)[^{}]*\}/g;
+// The most words one word may stand for once its braces are written out.
+const MAX_WORDS = 256;
+
+// Every word sh makes of one with braces, {a,b} and {1..3} nested or not, before it expands ~ and patterns.
+// undefined when there are more than MAX_WORDS.
+export function expandBraces(word: string): string[] | undefined {
+  for (let i = 0; i < word.length; i++) {
+    if (word[i] !== '{' || word[i - 1] === '$') continue;
+    let depth = 0;
+    let j = i;
+    const commas: number[] = [];
+    for (; j < word.length; j++) {
+      const c = word[j];
+      if (c === '{') depth++;
+      else if (c === '}' && --depth === 0) break;
+      else if (c === ',' && depth === 1) commas.push(j);
+    }
+    if (j >= word.length) return [word];
+    const inner = word.slice(i + 1, j);
+    let alternatives: string[];
+    if (commas.length) alternatives = [i, ...commas].map((at, k) => word.slice(at + 1, k < commas.length ? commas[k] : j));
+    else {
+      const range = /^(-?\d+|[A-Za-z])\.\.(-?\d+|[A-Za-z])(?:\.\.(-?\d+))?$/.exec(inner);
+      if (!range) continue;
+      const numeric = /\d/.test(range[1]!);
+      const [from, to] = numeric ? [Number(range[1]), Number(range[2])] : [range[1]!.charCodeAt(0), range[2]!.charCodeAt(0)];
+      const step = Math.abs(Number(range[3] ?? 1)) || 1;
+      if (Math.abs(to - from) / step + 1 > MAX_WORDS) return undefined;
+      alternatives = [];
+      for (let k = from; from <= to ? k <= to : k >= to; k += from <= to ? step : -step) alternatives.push(numeric ? String(k) : String.fromCharCode(k));
+    }
+    const out: string[] = [];
+    for (const alt of alternatives) {
+      const more = expandBraces(word.slice(0, i) + alt + word.slice(j + 1));
+      if (!more || out.push(...more) > MAX_WORDS) return undefined;
+    }
+    return out;
+  }
+  return [word];
+}
 // How many names a pattern may be checked against before it is refused unchecked.
 const MAX_MATCHES = 5000;
 
 // The files a pattern names, as sh would expand it: no dot files unless the part starts with a dot. undefined
 // when there are too many to check.
-// A part that had braces in it may name a dot file, so dot files count for it.
-function globMatches(pattern: string, cwd: string, home: string, braced: Set<number> = new Set()): string[] | undefined {
+function globMatches(pattern: string, cwd: string, home: string): string[] | undefined {
   const parts = pattern.split('/');
   const first = parts.findIndex((p) => GLOB.test(p));
   const root = resolvePath(parts.slice(0, first).join('/') + (first === 0 ? '' : '/') || '.', { cwd, home });
@@ -226,7 +291,7 @@ function globMatches(pattern: string, cwd: string, home: string, braced: Set<num
       }
       seen += names.length;
       if (seen > MAX_MATCHES) return undefined;
-      for (const n of names) if ((part.startsWith('.') || braced.has(i) || !n.startsWith('.')) && re.test(n)) next.push(join(dir, n));
+      for (const n of names) if ((part.startsWith('.') || !n.startsWith('.')) && re.test(n)) next.push(join(dir, n));
     }
     paths = next;
   }
@@ -239,15 +304,12 @@ function unchecked(words: string[], cwd: string, home: string): { deny?: string;
   for (const w of words) {
     const v = w.startsWith('-') && w.includes('=') ? w.slice(w.indexOf('=') + 1) : w;
     if (/\$\{?[A-Za-z_]/.test(v) && v.includes('/')) return { ask: v };
-    // A group that holds a folder, as in {~/.ssh/id_rsa,x}, names paths no single pattern stands for.
-    if ((v.match(BRACES) ?? []).some((g) => g.includes('/') || g.includes('~'))) return { deny: v };
-    const pattern = v.replace(BRACES, '*');
+    const pattern = v;
     if (!GLOB.test(pattern)) continue;
     const fixed = pattern.slice(0, pattern.search(GLOB));
     const dir = resolvePath(fixed.slice(0, fixed.lastIndexOf('/') + 1) || '.', { cwd, home });
     if ((v.includes('/') || v.startsWith('~')) && (isSecret(dir, home) || holdsSecrets(dir, home))) return { deny: v };
-    const braced = new Set(v.split('/').flatMap((part, i) => (part.replace(BRACES, '*') !== part ? [i] : [])));
-    const matches = globMatches(pattern, cwd, home, braced);
+    const matches = globMatches(pattern, cwd, home);
     if (!matches || matches.some((m) => isSecret(m, home))) return { deny: v };
   }
   return {};
@@ -283,11 +345,13 @@ function folders(all: string[][], cwd: string, home: string): string[] | undefin
       if (target === undefined) dirs.add(home);
       else add(target);
     }
-    for (let i = 0; i < args.length; i++) {
-      const a = args[i]!;
+    // Every word, not only the command's own: env -C moves what it runs.
+    for (let i = 0; i < words.length; i++) {
+      const a = words[i]!;
       const eq = a.indexOf('=');
       if (eq > 0 && DIR_OPTIONS.has(a.slice(0, eq))) add(a.slice(eq + 1));
-      else if (DIR_OPTIONS.has(a) && args[i + 1]) add(args[++i]!);
+      else if (DIR_OPTIONS.has(a) && words[i + 1]) add(words[++i]!);
+      else if (/^-C./.test(a)) add(a.slice(2));
     }
   }
   return [...dirs];
@@ -315,6 +379,7 @@ export function rulePrefix(words: string[]): string | undefined {
 // An option's value may follow it, so a script named after options may be taken for one: the warning errs that way.
 const REDIRECTED_SCRIPT = new RegExp(`(?:^|[\\s|;&(\`/])(?:${[...INTERPRETERS].join('|')})(?:\\s+[-+]\\S*(?:\\s+[^-+<\\s]\\S*)?)*\\s*\\d*<`);
 // cd "$(…)" and cd `…`: the folder is only known when it runs.
+const UNKNOWN = '\0';
 const COMPUTED_CD = /(?:^|[\s;&|(])(?:cd|pushd)\s+["']?[$`]/;
 
 // Which tier a command is in, judged on what it would really run.
@@ -328,9 +393,13 @@ export function assess(command: string, where: { cwd: string; home: string }): A
   let variable = false;
   const all = everyCommand(segments, where.home);
   if (!all) return { tier: 'denied', message: 'it nests sh -c or eval too deep to check' };
-  const dirs = COMPUTED_CD.test(command) ? undefined : folders(all, where.cwd, where.home);
+  // Braces are written out first, as sh does: every word they make is checked.
+  const written = all.map((words) => words.flatMap((w) => expandBraces(w) ?? [UNKNOWN]));
+  if (written.some((words) => words.includes(UNKNOWN))) return { tier: 'denied', message: 'its braces make more words than Trimates can check' };
+  // CDPATH sends cd somewhere else; commands run without it, so only one that sets it here could.
+  const dirs = COMPUTED_CD.test(command) || /\bCDPATH\b/.test(command) ? undefined : folders(written, where.cwd, where.home);
   if (!dirs) return { tier: 'denied', message: 'it changes to a folder Trimates cannot know in advance, so its paths cannot be checked' };
-  for (const words of all)
+  for (const words of written)
     for (const dir of dirs) {
       const secret = namedPaths(words, dir, where.home).find((p) => isSecret(p, where.home));
       if (secret) return { tier: 'denied', message: 'it touches a credential', path: secret };
@@ -341,7 +410,7 @@ export function assess(command: string, where: { cwd: string; home: string }): A
   // sh < script, bash <<< "…" and bash <(…) run what comes in, which the words above do not show.
   if (REDIRECTED_SCRIPT.test(command)) return { tier: 3, why: 'runs a script it reads from its input, which Trimates cannot check' };
   for (let i = 0; i < segments.length; i++) {
-    const why = danger(segments[i]!, segments[i + 1]);
+    const why = danger(segments[i]!, segments[i + 1], where.cwd);
     if (why) return { tier: 3, why };
   }
   // A path from a variable is shown and asked about, but never becomes a rule.

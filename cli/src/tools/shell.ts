@@ -450,8 +450,9 @@ const without = (env: NodeJS.ProcessEnv, name: string) => {
 
 // The environment every command Trimates runs gets, in the foreground or the background: no prompts, no
 // pager, no colour, and git with the repository's own programs turned off.
+// CDPATH goes too: with it, cd .ssh could land in ~/.ssh, which the path checks would not see.
 export const commandEnv = (env: NodeJS.ProcessEnv): NodeJS.ProcessEnv => ({
-  ...without(env, 'GIT_EXTERNAL_DIFF'),
+  ...without(without(env, 'GIT_EXTERNAL_DIFF'), 'CDPATH'),
   CI: '1',
   PAGER: 'cat',
   GIT_PAGER: 'cat',
