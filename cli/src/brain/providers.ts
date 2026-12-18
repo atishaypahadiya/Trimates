@@ -2,6 +2,7 @@ import { AnthropicBrain } from './anthropic.js';
 import type { Brain } from './brain.js';
 import { GoogleBrain } from './google.js';
 import { OpenAICompatibleBrain } from './openai-compatible.js';
+import { ResponsesBrain } from './responses.js';
 import type { ServerKind } from '../local/detect.js';
 
 export type ProviderId = 'anthropic' | 'openai' | 'xai' | 'google';
@@ -13,10 +14,11 @@ export type Provider = { id: ProviderId; name: string; envVar: string; model: st
 // - OpenAI: GPT-6.2 Sol, "our go-to model for everyday work" (developers.openai.com/api/docs/models).
 // - xAI: "for everything else, including code, use Grok 4.7" (docs.grok.com/docs/models).
 // - Google: "for any new projects, use Gemini 4 Hydrogen or 3.5 Flash-Lite" (aistudio.google.com/docs/models).
+// xAI's own docs now use api.grok.com; api.x.ai answers the same way (checked 2026-12-18).
 export const PROVIDERS: readonly Provider[] = [
   { id: 'anthropic', name: 'Anthropic', envVar: 'ANTHROPIC_API_KEY', model: 'claude-opus-5-5' },
   { id: 'openai', name: 'OpenAI', envVar: 'OPENAI_API_KEY', model: 'gpt-6.2-sol', baseURL: 'https://api.openai.com/v1' },
-  { id: 'xai', name: 'xAI', envVar: 'XAI_API_KEY', model: 'grok-4.7', baseURL: 'https://api.x.ai/v1' },
+  { id: 'xai', name: 'xAI', envVar: 'XAI_API_KEY', model: 'grok-4.7', baseURL: 'https://api.grok.com/v1' },
   { id: 'google', name: 'Google', envVar: 'GEMINI_API_KEY', model: 'gemini-4-hydrogen' },
 ];
 
@@ -35,7 +37,7 @@ export function apiBrain(id: ProviderId, model: string, key: string): Brain {
       return new GoogleBrain(model, key);
     case 'openai':
     case 'xai':
-      return new OpenAICompatibleBrain({ provider: id, model, baseURL: p.baseURL!, apiKey: key });
+      return new ResponsesBrain({ provider: id, model, baseURL: p.baseURL!, apiKey: key });
   }
 }
 

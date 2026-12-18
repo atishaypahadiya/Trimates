@@ -4,7 +4,7 @@ import { type Brain, BrainError, type ChatMessage, classify, type StreamPart, Th
 // startsInThought: asked once per stream, whether this model's output begins inside its reasoning.
 export type OpenAICompatibleOptions = { provider: string; model: string; baseURL: string; apiKey: string; startsInThought?: (model: string, signal: AbortSignal) => Promise<boolean> };
 
-// Chat Completions, not the Responses API: llama-server, LM Studio, Ollama and xAI all serve it.
+// Chat Completions, for the local servers only: llama-server, LM Studio and Ollama serve it, and not all of them the Responses API.
 export class OpenAICompatibleBrain implements Brain {
   readonly provider: string;
   readonly model: string;

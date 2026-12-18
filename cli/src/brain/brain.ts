@@ -16,9 +16,11 @@ export interface Brain {
 export type BrainErrorKind = 'auth' | 'rate' | 'network' | 'refused' | 'not-found' | 'other';
 
 export class BrainError extends Error {
+  // advice: what to try, when the provider's answer says more than the kind of error does.
   constructor(
     readonly kind: BrainErrorKind,
     message: string,
+    readonly advice?: string,
   ) {
     super(message);
     this.name = 'BrainError';
@@ -35,7 +37,7 @@ const HINTS: Record<BrainErrorKind, string> = {
 };
 
 export function hint(error: BrainError): string {
-  return HINTS[error.kind];
+  return error.advice ?? HINTS[error.kind];
 }
 
 // A provider's error text can quote what it was sent; the key must never reach the screen or a log.
