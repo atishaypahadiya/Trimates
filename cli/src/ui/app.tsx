@@ -5,6 +5,8 @@ import { AgentRuns } from '../agents/runs.js';
 import { AGENT_TIMEOUT_MS } from '../agents/runner.js';
 import { AGENTS, type AgentId, isAgentId } from '../agents/agents.js';
 import { type Detected, detectAgents } from '../agents/detect.js';
+import { detectInspectors, type InspectorFound } from '../inspectors/index.js';
+import { INSPECT_TIMEOUT_MS } from '../inspectors/runner.js';
 import { Ambient } from '../agent/ambient.js';
 import { describeReferences, MentionIndex, references } from './mentions.js';
 import { MAX_ROUNDS, type Workspace } from '../agent/loop.js';
@@ -140,6 +142,7 @@ function Shell({ version, folder, services, resume = false, dev = false, onRepor
   // Read by the tool as it runs, so a choice made with /agent mid-session counts at once.
   const agentNow = useRef<AgentId | undefined>(undefined);
   const lastLook = useRef<Promise<Detected[]> | undefined>(undefined);
+  const inspectorLook = useRef<Promise<InspectorFound[]> | undefined>(undefined);
   const [ambient] = useState(() => new Ambient(services.home, services.env, services.lookBudgetMs));
   // The files @ suggests, read the first time @ is typed in a folder; the screen redraws as they come in.
   const [, setFilesRead] = useState(0);
@@ -161,6 +164,18 @@ function Shell({ version, folder, services, resume = false, dev = false, onRepor
       },
       runs: agentRuns,
       timeoutMs: services.config.read().agentTimeoutMs ?? AGENT_TIMEOUT_MS,
+      trimatesHome: services.trimatesHome,
+    },
+    inspectors: {
+      // One not found at start is looked for again, so installing it mid-session needs no restart.
+      found: async (id) => {
+        const first = (await (inspectorLook.current ??= detectInspectors(services.env))).find((f) => f.id === id);
+        if (first?.status === 'found') return first;
+        inspectorLook.current = detectInspectors(services.env);
+        return (await inspectorLook.current).find((f) => f.id === id);
+      },
+      runs: agentRuns,
+      timeoutMs: INSPECT_TIMEOUT_MS,
       trimatesHome: services.trimatesHome,
     },
   };
@@ -273,9 +288,10 @@ function Shell({ version, folder, services, resume = false, dev = false, onRepor
       onReport?.(report());
       exit();
     };
-    const asking = agentRuns.running().length;
-    if (!running && !asking) return finish();
-    setToast(running ? `Stopping ${plural(running, 'background job')}…` : `Stopping ${plural(asking, 'coding agent')}…`);
+    const asking = agentRuns.running().filter((r) => r.kind === 'agent').length;
+    const scanning = agentRuns.running().length - asking;
+    if (!running && !asking && !scanning) return finish();
+    setToast(running ? `Stopping ${plural(running, 'background job')}…` : asking ? `Stopping ${plural(asking, 'coding agent')}…` : `Stopping ${plural(scanning, 'scan')}…`);
     void Promise.all([jobs.shutdown(), agentRuns.stopAll()]).then(finish);
   };
 
@@ -339,8 +355,10 @@ function Shell({ version, folder, services, resume = false, dev = false, onRepor
     return look;
   }, [services.env]);
   useEffect(() => {
-    if (chatting) void detect();
-  }, [chatting, detect]);
+    if (!chatting) return;
+    void detect();
+    inspectorLook.current = detectInspectors(services.env);
+  }, [chatting, detect, services.env]);
   const chosenFound = agentChoice === 'none' ? undefined : detected?.find((d) => d.id === agentChoice);
   const agentGone = agentChoice !== 'none' && chosenFound !== undefined && chosenFound.status !== 'found';
   const activeAgent = agentChoice === 'none' || agentGone ? undefined : agentChoice;
@@ -627,7 +645,7 @@ function Shell({ version, folder, services, resume = false, dev = false, onRepor
       ? 'Press Ctrl+B to see background shells'
       : TIPS[sentHere.current % TIPS.length]!;
   const shownJobs = [...jobs.list(), ...agentRuns.list()].filter((j) => j.status === 'running' || Date.now() - (j.endedAt ?? 0) < JOB_LINGER_MS);
-  const isAgentRun = (id: string) => id.startsWith('ag-');
+  const isAgentRun = (id: string) => agentRuns.has(id);
 
   // Forgets the model in use and what it was reached with, then goes back to choosing one.
   const logout = () => {

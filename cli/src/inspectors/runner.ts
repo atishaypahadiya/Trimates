@@ -137,8 +137,8 @@ export function inspect(request: InspectRequest): Inspection {
     rmSync(outDir, { recursive: true, force: true });
     const raw = r.dropped ? [`[the first ${r.dropped} lines were dropped]`, ...r.lines] : r.lines;
     if (r.error) return failed(`${adapter.name} could not be run: ${r.error}`, r.ms, raw);
-    if (r.stopped) return failed(`${adapter.name} was stopped after ${(r.ms / 1000).toFixed(1)}s, before it finished.`, r.ms, raw);
-    if (r.timedOut) return failed(`${adapter.name} did not finish within ${Math.round((request.timeoutMs ?? INSPECT_TIMEOUT_MS) / 1000)}s and was stopped.`, r.ms, raw);
+    if (r.stopped) return { ...failed(`${adapter.name} was stopped after ${(r.ms / 1000).toFixed(1)}s, before it finished.`, r.ms, raw), ended: 'stopped' };
+    if (r.timedOut) return { ...failed(`${adapter.name} did not finish within ${Math.round((request.timeoutMs ?? INSPECT_TIMEOUT_MS) / 1000)}s and was stopped.`, r.ms, raw), ended: 'timedOut' };
     let parsed: Omit<InspectorResult, 'ms' | 'raw'>;
     try {
       parsed = adapter.parse({ code: r.code, lines: r.lines, ...report });

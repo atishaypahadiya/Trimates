@@ -6,6 +6,7 @@ import { systemPrompt } from '../brain/system.js';
 import type { Decision, PermissionRequest, SessionRules } from '../tools/permissions.js';
 import type { Permit, ToolOutcome } from '../tools/types.js';
 import { duration, type Entry } from './blocks.js';
+import { type Inspector, INSPECTORS } from './theme.js';
 
 // tools: the calls running now, each as the line it shows.
 // tokens: what the model has written this turn, all rounds; it only ever goes up while shown.
@@ -29,7 +30,16 @@ export type Served = { asked: string; model: string };
 // A run this long, or one that ran tools, ends with one dim line saying how long it took and what it wrote.
 export const WORKED_MS = 2_000;
 
-const toolEntry = (o: ToolOutcome): Entry => ({ kind: 'tool', verb: o.verb, target: o.target, summary: o.summary, detail: o.detail, ...(o.failed || o.blocked ? { failed: true } : {}) });
+const toolEntry = (o: ToolOutcome): Entry => ({
+  kind: 'tool',
+  verb: o.verb,
+  target: o.target,
+  summary: o.summary,
+  detail: o.detail,
+  ...(o.failed || o.blocked ? { failed: true } : {}),
+  ...(o.inspector && o.inspector in INSPECTORS ? { by: o.inspector as Inspector } : {}),
+  ...(o.findings?.length ? { findings: o.findings } : {}),
+});
 
 // The conversation: what is on screen, what the model has been sent, and the reply in progress.
 export function useConversation(_folder: string, initial: { entries?: Entry[]; messages?: ChatMessage[] } = {}) {

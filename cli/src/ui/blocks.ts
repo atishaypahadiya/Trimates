@@ -1,3 +1,5 @@
+import stringWidth from 'string-width';
+import { type Finding, SEVERITIES } from '../inspectors/types.js';
 import { hardWrap, indentLines, type Line, pad, plain, type Seg, wrap } from './lines.js';
 import { markdown } from './markdown.js';
 import { AMBER, DIFF, ERROR, type Inspector, INSPECTORS, PROSE_WIDTH, REPLY_WIDTH, SUCCESS, USER_BAND } from './theme.js';
@@ -17,8 +19,9 @@ export type Entry =
   | { kind: 'action'; by?: Inspector; what: string; result: string; detail: string[]; failed?: boolean }
   | { kind: 'diff'; path: string; hunks: Hunk[] }
   | { kind: 'plan'; items: PlanItem[] }
-  // A tool Trimates ran: what and on what, then a one-line result, with its output a Ctrl+O away.
-  | { kind: 'tool'; verb: string; target: string; summary: string; detail: string[]; failed?: boolean }
+  // A tool Trimates ran: what and on what, then a one-line result, with its output a Ctrl+O away. An
+  // inspector's run is by it, and Ctrl+O opens its findings.
+  | { kind: 'tool'; verb: string; target: string; summary: string; detail: string[]; failed?: boolean; by?: Inspector; findings?: Finding[] }
   | { kind: 'worked'; ms: number; tokens?: number }
   // A command the person ran with !: until code is set it is still running. note says what !cd did.
   | { kind: 'shell'; command: string; output: string[]; code?: number | null; ms?: number; stopped?: boolean; note?: string };
@@ -28,7 +31,7 @@ export const SHELL_PREVIEW = 10;
 
 // Entries Ctrl+O opens and closes.
 export const collapsible = (e: Entry) =>
-  ((e.kind === 'action' || e.kind === 'tool') && e.detail.length > 0) || (e.kind === 'assistant' && !!e.thinking) || (e.kind === 'shell' && e.output.length > SHELL_PREVIEW);
+  ((e.kind === 'action' || e.kind === 'tool') && e.detail.length > 0) || (e.kind === 'tool' && !!e.findings?.length) || (e.kind === 'assistant' && !!e.thinking) || (e.kind === 'shell' && e.output.length > SHELL_PREVIEW);
 
 // 950 tokens, 6.2k tokens, 48k tokens.
 export function formatTokens(n: number): string {
@@ -109,11 +112,51 @@ function actionLines(entry: Extract<Entry, { kind: 'action' }>, columns: number,
 // The tool's line, its result under it, and, opened, its output: kept as it is, broken at the edge.
 export function toolLines(entry: Extract<Entry, { kind: 'tool' }>, columns: number, expanded = false): Line[] {
   const width = prose(columns);
-  const mark: Seg = entry.failed ? { text: '✗ ', color: ERROR, chrome: true } : { text: '● ', chrome: true };
-  const head = wrap([mark, { text: `${entry.verb} ${entry.target}` }], width, [{ text: '  ' }]);
+  const color = entry.by ? INSPECTORS[entry.by].color : undefined;
+  const mark: Seg = entry.failed ? { text: '✗ ', color: ERROR, chrome: true } : { text: '● ', chrome: true, ...(color ? { color } : {}) };
+  const what: Seg[] = entry.by ? [{ text: `${entry.verb} ` }, { text: entry.target, ...(color ? { color } : {}) }] : [{ text: `${entry.verb} ${entry.target}` }];
+  const head = wrap([mark, ...what], width, [{ text: '  ' }]);
   const summary = wrap([{ text: entry.summary, dim: true }], width - 2, [{ text: '  ' }]).map((l) => [{ text: '  ', chrome: true }, ...l]);
+  if (expanded && entry.findings?.length) return [...head, ...summary, ...findingLines(entry.findings, width)];
   const detail = expanded ? entry.detail.flatMap((d) => hardWrap([{ text: d.replace(/\t/g, '  ') || ' ', dim: true }], Math.max(1, columns - 4)).map((l) => [{ text: '    ', chrome: true }, ...l])) : [];
   return [...head, ...summary, ...detail];
+}
+
+const INDENT = 4;
+const GAP = 2;
+// Below this a message has too little room beside its rule, and goes under it.
+const LEAST_MESSAGE = 24;
+
+// An inspector's findings, most severe first, under a heading per severity with its count: the rule and the
+// message side by side, the place dim under the message. Narrow, the message goes under the rule.
+export function findingLines(findings: Finding[], width: number): Line[] {
+  const room = Math.max(1, width - INDENT);
+  // The column fits the rules that fit in it; a longer one goes on a line of its own rather than push every message right.
+  const most = Math.floor(room * 0.4);
+  const ruleWidth = Math.max(1, ...findings.map((f) => stringWidth(f.rule)).filter((w) => w <= most));
+  const side = room - ruleWidth - GAP >= LEAST_MESSAGE;
+  const at = side ? ruleWidth + GAP : GAP;
+  const indent: Seg = { text: ' '.repeat(INDENT), chrome: true };
+  const under: Seg = { text: ' '.repeat(INDENT + at), chrome: true };
+  const out: Line[] = [];
+  for (const severity of SEVERITIES) {
+    const these = findings.filter((f) => f.severity === severity);
+    if (!these.length) continue;
+    out.push([indent, { text: `${severity[0]!.toUpperCase()}${severity.slice(1)} · ${these.length}`, bold: true }]);
+    for (const f of these) {
+      const where = f.line ? `${f.file}:${f.line}` : f.file;
+      const message = wrap([{ text: f.message }], Math.max(1, room - at));
+      const place = hardWrap([{ text: where, dim: true }], Math.max(1, room - at));
+      if (side && stringWidth(f.rule) <= ruleWidth) {
+        out.push(...message.map((l, i) => [indent, { text: i === 0 ? f.rule.padEnd(ruleWidth + GAP) : ' '.repeat(at) }, ...l]));
+      } else {
+        out.push(...hardWrap([{ text: f.rule }], room).map((l) => [indent, ...l]));
+        out.push(...message.map((l) => [under, ...l]));
+      }
+      out.push(...place.map((l) => [under, ...l]));
+    }
+  }
+  return out;
 }
 
 // The command in the band the person's messages have, marked !, then its output as the shell gave it.

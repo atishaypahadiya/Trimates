@@ -1,5 +1,7 @@
 import { EventEmitter } from 'node:events';
 import type { Job } from '../agent/background.js';
+import { inspect, type InspectRequest } from '../inspectors/runner.js';
+import { countsText, type InspectorResult } from '../inspectors/types.js';
 import { AGENTS } from './agents.js';
 import { type AgentRequest, type AgentResult, type CodingAgentRunner, ProcessRunner } from './runner.js';
 
@@ -7,9 +9,13 @@ import { type AgentRequest, type AgentResult, type CodingAgentRunner, ProcessRun
 // their output view and x to stop serve both. label is the agent's name; command is what it was asked.
 export type AgentRun = Job & { kind: 'agent'; timedOut?: boolean };
 
-type Entry = { run: AgentRun; lines: string[]; stop: () => void; done: Promise<AgentResult> };
+// An inspector's scan, as a row of the same list: label is the inspector's name, command the folder it
+// scans, found what it found once it has ended.
+export type InspectorRun = Job & { kind: 'inspector'; inspector: string; timedOut?: boolean; found?: string };
 
-// The calls this session has made, newest last.
+type Entry = { run: AgentRun | InspectorRun; lines: string[]; stop: () => void; done: Promise<unknown> };
+
+// The calls to coding agents and the scans this session has made, newest last.
 export class AgentRuns extends EventEmitter<{ change: [] }> {
   private readonly entries = new Map<string, Entry>();
   private next = 1;
@@ -47,11 +53,46 @@ export class AgentRuns extends EventEmitter<{ change: [] }> {
     return { run, done };
   }
 
-  list(): AgentRun[] {
+  // shown: the folder as the person reads it, for the row's output view.
+  inspect(request: Omit<InspectRequest, 'onLine'>, shown: string, runner: typeof inspect = inspect): { run: InspectorRun; done: Promise<InspectorResult> } {
+    const lines: string[] = [];
+    const handle = runner({ ...request, onLine: (line) => (lines.push(line), this.emit('change')) });
+    const run: InspectorRun = {
+      kind: 'inspector',
+      inspector: request.adapter.id,
+      id: `in-${this.next++}`,
+      label: request.adapter.name,
+      command: shown,
+      cwd: request.target,
+      pid: handle.pid ?? -1,
+      pgid: handle.pid ?? -1,
+      status: 'running',
+      exitCode: null,
+      startedAt: Date.now(),
+      reported: true,
+    };
+    const done = handle.done.then((result) => {
+      run.endedAt = Date.now();
+      run.timedOut = result.ended === 'timedOut';
+      run.status = result.ended === 'stopped' ? 'stopped' : result.status === 'error' ? 'failed' : 'done';
+      run.found = countsText(result.counts);
+      this.emit('change');
+      return result;
+    });
+    this.entries.set(run.id, { run, lines, stop: handle.stop, done });
+    this.emit('change');
+    return { run, done };
+  }
+
+  has(id: string): boolean {
+    return this.entries.has(id);
+  }
+
+  list(): (AgentRun | InspectorRun)[] {
     return [...this.entries.values()].map((e) => e.run);
   }
 
-  running(): AgentRun[] {
+  running(): (AgentRun | InspectorRun)[] {
     return this.list().filter((r) => r.status === 'running');
   }
 

@@ -33,6 +33,8 @@ export type InspectorResult = {
   partial?: string;
   // Why there is no result to rely on, when status is error.
   error?: string;
+  // Set when it was cut short rather than ending by itself.
+  ended?: 'stopped' | 'timedOut';
   ms: number;
   // Everything it printed, cleaned and scrubbed, newest kept when there was too much.
   raw: string[];
