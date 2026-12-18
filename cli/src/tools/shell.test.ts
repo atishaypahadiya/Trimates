@@ -79,6 +79,18 @@ describe('the read-only check', () => {
     'rg needle ~',
     'grep -r needle /',
     'ls -R ~',
+    'git grep -O x',
+    'git grep --open-files-in-pager=vim x',
+    'git cat-file -p HEAD',
+    'git log --textconv',
+    'ps eww',
+    'ps -E',
+    'ps -ef',
+    'rg -L x',
+    'rg --follow x',
+    'grep -S -r x src',
+    'diff -r src src',
+    'grep -d recurse x ~',
   ];
   for (const command of refused) it(`refuses ${JSON.stringify(command)}`, () => expect(refusal(command, where())).toBeDefined());
 
@@ -107,22 +119,75 @@ describe('the read-only check', () => {
     'echo "a > b"',
     "echo 'it''s $HOME'",
     'wc -l *.txt',
-    'sort a.txt | uniq',
-  ].filter((c) => !c.includes('uniq'));
+    'ps aux',
+    'ps -o user,pid -p 1',
+  ];
   for (const command of allowed) it(`allows ${JSON.stringify(command)}`, () => expect(refusal(command, where())).toBeUndefined());
 
   it('reads quotes as sh does and rebuilds the command with every word quoted', () => {
     const parsed = lex(`grep -n "a b" 'c'"d" e\\ f *.ts`, home);
     if ('kind' in parsed) throw new Error(parsed.message);
-    expect(rebuild(parsed)).toBe(`'grep' '-n' 'a b' 'cd' 'e f' *'.ts'`);
+    expect(rebuild(parsed, project, home)).toBe(`'grep' '-n' 'a b' 'cd' 'e f' '*.ts'`);
   });
 
   it('tells rg and a recursive grep to skip files named like credentials', () => {
     const rg = lex('rg needle', home);
     const grep = lex('grep -r needle src', home);
     if ('kind' in rg || 'kind' in grep) throw new Error('did not parse');
-    expect(rebuild(rg)).toContain(`'--glob=!.env'`);
-    expect(rebuild(grep)).toContain(`'--exclude=.env'`);
+    expect(rebuild(rg, project, home)).toContain(`'--glob=!.env'`);
+    expect(rebuild(grep, project, home)).toContain(`'--exclude=.env'`);
+  });
+});
+
+describe('what a command is rebuilt into', () => {
+  const built = (command: string, cwd = project) => {
+    const parsed = lex(command, home);
+    if ('kind' in parsed) throw new Error(parsed.message);
+    return rebuild(parsed, cwd, home);
+  };
+
+  it('expands globs itself, so a file named like an option stays a file', () => {
+    const dir = join(home, 'globs');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, '--pre=evil.txt'), '');
+    writeFileSync(join(dir, 'b.txt'), '');
+    expect(built('rg x *.txt', dir)).toMatch(/ '\.\/--pre=evil\.txt' 'b\.txt'$/);
+  });
+
+  it('turns grep -R into -r, which does not follow links', () => {
+    expect(built('grep -Rn x src')).toContain(`'-rn'`);
+  });
+
+  it('keeps external programs and credential files out of git', () => {
+    const log = built('git log -p');
+    expect(log).toContain(`'log' '--no-ext-diff' '--no-textconv' '-p' '--' ':/' ':(exclude,glob,icase)**/.env'`);
+    expect(built('git diff src')).toContain(`'diff' '--no-ext-diff' '--no-textconv' '--' 'src' ':(exclude`);
+    expect(built('git grep needle')).toContain(`'grep' '--no-textconv' 'needle' '--' '.' ':(exclude`);
+  });
+});
+
+describe('git in a repository that holds a credential file', () => {
+  beforeAll(() => {
+    const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { cwd: project });
+    writeFileSync(join(project, '.env'), 'TOKEN=committed-credential-value\n');
+    writeFileSync(join(project, 'readme.md'), 'committed credential notes\n');
+    git('add', '-f', '.env', 'readme.md');
+    git('commit', '-q', '-m', 'add files');
+    // What a downloaded repository could carry: a program git status would run.
+    execFileSync('git', ['config', 'core.fsmonitor', `touch ${join(home, 'fsmonitor-ran')}`], { cwd: project });
+  });
+
+  it('never prints the committed credential file', async () => {
+    for (const command of ['git log -p', 'git show HEAD', 'git grep committed', 'git diff HEAD~0 HEAD --stat', 'git log -p -- .']) {
+      const { forModel } = await shell(command);
+      expect(forModel).not.toContain('committed-credential-value');
+    }
+    expect((await shell('git grep committed')).forModel).toContain('readme.md');
+  });
+
+  it('does not run what the repository configures', async () => {
+    await shell('git status');
+    expect(existsSync(join(home, 'fsmonitor-ran'))).toBe(false);
   });
 });
 

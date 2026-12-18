@@ -103,15 +103,42 @@ const WRITING_FLAGS: Record<string, RegExp> = {
   sort: /^(-[A-Za-z]*o|--output|--compress-program)/,
   tree: /^-[A-Za-z]*o$/,
   file: /^-C$/,
-  rg: /^--pre/,
+  // --pre runs a program on each file; -L and --follow lead through links, as into ~/.ssh.
+  rg: /^(--pre|--follow$|-[A-Za-z]*L)/,
+  // -S follows links; diff -r reads both trees whole, links included.
+  grep: /^(-[A-Za-z]*S|--dereference-recursive)/,
+  egrep: /^(-[A-Za-z]*S|--dereference-recursive)/,
+  fgrep: /^(-[A-Za-z]*S|--dereference-recursive)/,
+  diff: /^(-[A-Za-z]*r|--recursive)/,
   find: /^-(delete|exec|execdir|ok|okdir|fprint|fprint0|fprintf|fls)$/,
   date: /^-s$/,
 };
 // Commands that walk a whole tree, and so must not start at the home folder or above it.
+const GREPS = new Set(['grep', 'egrep', 'fgrep']);
 const RECURSIVE = (cmd: string, args: string[]) =>
-  cmd === 'rg' || cmd === 'find' || cmd === 'du' || cmd === 'tree' || ((cmd === 'grep' || cmd === 'egrep' || cmd === 'fgrep') && args.some((a) => /^(-[a-zA-Z]*[rR]|--recursive|--dereference-recursive)/.test(a))) || (cmd === 'ls' && args.some((a) => /^-[a-zA-Z]*R/.test(a)));
+  cmd === 'rg' ||
+  cmd === 'find' ||
+  cmd === 'du' ||
+  cmd === 'tree' ||
+  (GREPS.has(cmd) && args.some((a, i) => /^(-[a-zA-Z]*[rR]|--recursive|--directories=recurse)/.test(a) || (/^-[a-zA-Z]*d$/.test(a) && args[i + 1] === 'recurse'))) ||
+  (cmd === 'ls' && args.some((a) => /^-[a-zA-Z]*R/.test(a)));
 
-const GIT_READ = new Set(['status', 'log', 'diff', 'show', 'rev-parse', 'ls-files', 'ls-tree', 'blame', 'shortlog', 'describe', 'cat-file', 'grep', 'rev-list', 'merge-base', 'name-rev', 'whatchanged', 'version', 'count-objects']);
+// ps flags that print each process's environment, which is where tokens live.
+function psRefusal(args: string[]): string | undefined {
+  const takesValue = /^-[A-Za-z]*[oOpUuGgtMN]$/;
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i]!;
+    const cluster = a.startsWith('-') ? !a.startsWith('--') : i === 0 && /^[A-Za-z]+$/.test(a);
+    if (cluster && /[eE]/.test(a)) return `ps ${a} prints environments, which hold credentials; use ps aux`;
+    if (takesValue.test(a)) i++;
+  }
+  return undefined;
+}
+
+// cat-file is left out: it prints any object by id, a committed credential file included.
+const GIT_READ = new Set(['status', 'log', 'diff', 'show', 'rev-parse', 'ls-files', 'ls-tree', 'blame', 'shortlog', 'describe', 'grep', 'rev-list', 'merge-base', 'name-rev', 'whatchanged', 'version', 'count-objects']);
+// Subcommands that print file contents, which get exclusions for credential files and lose external programs.
+const GIT_CONTENT = new Set(['log', 'diff', 'show', 'grep', 'whatchanged']);
 
 function gitRefusal(args: string[]): string | undefined {
   let i = 0;
@@ -123,7 +150,8 @@ function gitRefusal(args: string[]): string | undefined {
   }
   const [sub, ...rest] = args.slice(i);
   if (!sub) return undefined;
-  if (rest.some((a) => /^(--output|--ext-diff)/.test(a))) return 'it writes its output to a file or runs an external diff';
+  if (rest.some((a) => /^(--output|--ext-diff|--textconv)/.test(a))) return 'it writes its output to a file or runs an external program';
+  if (sub === 'grep' && rest.some((a) => /^(-O|--open-files-in-pager)/.test(a))) return 'git grep -O opens the files in a program';
   if (GIT_READ.has(sub)) return undefined;
   const has = (re: RegExp) => rest.some((a) => re.test(a));
   const positional = rest.filter((a) => !a.startsWith('-'));
@@ -178,6 +206,8 @@ function commandRefusal(cmd: string, args: string[]): string | undefined {
     case 'jq':
       // jq can read the environment itself, past the masking env and printenv get.
       return args.some((a) => /\benv\b|\$ENV/.test(a)) ? 'jq reading the environment would print credentials' : undefined;
+    case 'ps':
+      return psRefusal(args);
     case 'hostname':
       return args.length ? 'hostname with arguments changes it' : undefined;
     case 'date':
@@ -186,20 +216,22 @@ function commandRefusal(cmd: string, args: string[]): string | undefined {
   return undefined;
 }
 
-// What a glob in the last part of a path would match, as sh expands it: no dot files unless asked for.
+// What a glob in the last part of a path matches, written as sh would write it: no dot files unless asked
+// for, the pattern itself when nothing matches. A name that starts with - gets ./, so a file cannot pass
+// itself off as an option.
 function expand(word: string, cwd: string): string[] {
-  const abs = resolvePath(word, { cwd });
-  const dir = dirname(abs);
-  if (GLOB.test(dir)) return [];
-  const base = abs.slice(dir.length + 1);
+  const cut = word.lastIndexOf('/');
+  const prefix = word.slice(0, cut + 1);
+  const base = word.slice(cut + 1);
   const re = globToRegExp(base);
+  let names: string[];
   try {
-    return readdirSync(dir)
-      .filter((n) => (base.startsWith('.') || !n.startsWith('.')) && re.test(n))
-      .map((n) => join(dir, n));
+    names = readdirSync(resolvePath(prefix || '.', { cwd })).filter((n) => (base.startsWith('.') || !n.startsWith('.')) && re.test(n));
   } catch {
-    return [];
+    names = [];
   }
+  if (!names.length) return [word];
+  return names.sort().map((n) => (prefix ? prefix + n : n.startsWith('-') ? `./${n}` : n));
 }
 
 // The words a command reads as files or folders: every operand that looks like a path or names one that
@@ -211,7 +243,7 @@ function pathsIn(words: Word[], cwd: string): { paths: string[]; unchecked?: str
     const v = value(w);
     if (globby(w)) {
       if (GLOB.test(dirname(v))) return { paths: out, unchecked: v };
-      out.push(...expand(v, cwd));
+      out.push(...expand(v, cwd).map((m) => resolvePath(m, { cwd })));
       continue;
     }
     const candidate = v.startsWith('-') ? (v.includes('=') ? v.slice(v.indexOf('=') + 1) : '') : v;
@@ -247,40 +279,70 @@ export function refusal(command: string, ctx: Pick<ToolContext, 'home'> & { cwd:
   return undefined;
 }
 
-// sh quoting: every literal in single quotes, glob characters left bare so sh still expands them.
-function quote(word: Word): string {
-  let out = '';
-  let literal = '';
-  const flush = () => {
-    if (literal) out += `'${literal.replace(/'/g, `'\\''`)}'`;
-    literal = '';
-  };
-  for (const p of word)
-    for (const t of p.quoted ? [p.text] : p.text.split(/([*?[\]])/))
-      if (!p.quoted && /^[*?[\]]$/.test(t)) {
-        flush();
-        out += t;
-      } else literal += t;
-  flush();
-  return out || "''";
+const quote = (text: string) => `'${text.replace(/'/g, `'\\''`)}'`;
+
+// git's arguments with every external program it could run turned off, and credential files left out of
+// what it prints.
+function gitArgs(args: string[], cwd: string, home: string): string[] {
+  let i = 0;
+  while (i < args.length && args[i]!.startsWith('-')) i += args[i] === '-C' ? 2 : 1;
+  const sub = args[i];
+  if (!sub || !GIT_CONTENT.has(sub)) return args;
+  const head = args.slice(0, i + 1);
+  let rest = args.slice(i + 1);
+  // git grep reads its first operand as the pattern unless -e or -f gives it.
+  const patternFirst = sub === 'grep' && !rest.some((a) => /^(-e|-f|--regexp|--file)/.test(a));
+  // A file named as rev:path is checked by the caller; pathspecs do not apply to it.
+  if (rest.some((a) => /^[^-][^:]*:./.test(a))) return [...head, ...(sub === 'grep' ? ['--no-textconv'] : ['--no-ext-diff', '--no-textconv']), ...rest];
+  const excludes = SECRET_GLOBS.map((g) => `:(exclude,glob,icase)**/${g}`);
+  if (rest.includes('--')) rest = [...rest, ...excludes];
+  else {
+    let seenPattern = !patternFirst;
+    const at = rest.findIndex((a) => {
+      if (a.startsWith('-')) return false;
+      if (!seenPattern) {
+        seenPattern = true;
+        return false;
+      }
+      return existsSync(resolvePath(a, { cwd, home }));
+    });
+    rest = at === -1 ? [...rest, '--', sub === 'grep' ? '.' : ':/', ...excludes] : [...rest.slice(0, at), '--', ...rest.slice(at), ...excludes];
+  }
+  return [...head, ...(sub === 'grep' ? ['--no-textconv'] : ['--no-ext-diff', '--no-textconv']), ...rest];
 }
 
-// The command as Trimates will run it: rebuilt from the checked words, with rg and a recursive grep told to
-// skip files named like credentials.
-export function rebuild(parsed: Parsed): string {
+// The command as Trimates will run it: rebuilt from the checked words, every one quoted and every glob already
+// expanded, with rg and a recursive grep told to skip files named like credentials.
+export function rebuild(parsed: Parsed, cwd: string, home: string): string {
   return parsed.segments
     .map((words) => {
-      const [cmd, ...args] = words.map(value);
+      const cmd = value(words[0]!);
+      let args = words.slice(1).flatMap((w) => (globby(w) ? expand(value(w), cwd) : [value(w)]));
+      // GNU grep -R follows links; -r does not, and BSD grep reads them the same.
+      if (GREPS.has(cmd)) args = args.map((a) => (/^-[A-Za-z]+$/.test(a) ? a.replace(/R/g, 'r') : a));
+      if (cmd === 'git') args = gitArgs(args, cwd, home);
       const extra =
         cmd === 'rg'
           ? SECRET_GLOBS.map((g) => `--glob=!${g}`)
-          : RECURSIVE(cmd!, args) && /grep$/.test(cmd!)
+          : GREPS.has(cmd) && RECURSIVE(cmd, args)
             ? [...SECRET_GLOBS.map((g) => `--exclude=${g}`), '--exclude-dir=*secret*', '--exclude-dir=.ssh', '--exclude-dir=.aws', '--exclude-dir=.gnupg']
             : [];
-      return [quote(words[0]!), ...extra.map((e) => quote([{ text: e, quoted: true }])), ...words.slice(1).map(quote)].join(' ');
+      return [cmd, ...extra, ...args].map(quote).join(' ');
     })
     .reduce((acc, seg, i) => (i === 0 ? seg : `${acc} ${parsed.ops[i - 1]} ${seg}`), '');
 }
+
+// Settings for git that override a repository's own: a downloaded repository's config could otherwise run a
+// program on git status (core.fsmonitor) or on any command (core.hooksPath).
+const GIT_SAFETY: Record<string, string> = {
+  GIT_CONFIG_COUNT: '3',
+  GIT_CONFIG_KEY_0: 'core.fsmonitor',
+  GIT_CONFIG_VALUE_0: 'false',
+  GIT_CONFIG_KEY_1: 'core.hooksPath',
+  GIT_CONFIG_VALUE_1: '/dev/null',
+  GIT_CONFIG_KEY_2: 'safe.bareRepository',
+  GIT_CONFIG_VALUE_2: 'explicit',
+};
 
 const SENSITIVE_VAR = /KEY|TOKEN|SECRET|PASS(WORD)?$|PASSWD|AUTH|CRED|COOKIE|SESSION|PRIVATE/i;
 
@@ -295,6 +357,11 @@ function maskEnv(text: string): string {
     .join('\n');
 }
 
+const without = (env: NodeJS.ProcessEnv, name: string) => {
+  const { [name]: _, ...rest } = env;
+  return rest;
+};
+
 export function killGroup(pid: number, signal: NodeJS.Signals) {
   try {
     process.kill(-pid, signal);
@@ -308,7 +375,7 @@ export function runCommand(command: string, cwd: string, options: { signal: Abor
       cwd,
       detached: true,
       stdio: ['ignore', 'pipe', 'pipe'],
-      env: { ...options.env, CI: '1', PAGER: 'cat', GIT_PAGER: 'cat', GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0', NO_COLOR: '1', TERM: 'dumb', GH_PROMPT_DISABLED: '1' },
+      env: { ...without(options.env, 'GIT_EXTERNAL_DIFF'), CI: '1', PAGER: 'cat', GIT_PAGER: 'cat', GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0', NO_COLOR: '1', TERM: 'dumb', GH_PROMPT_DISABLED: '1', ...GIT_SAFETY },
     });
     let output = '';
     let truncated = false;
@@ -375,7 +442,7 @@ export const shellTool: Tool = {
     if (why) return { output: `${NEEDS_WRITE} Not run: ${why.message}.`, isError: true, failed: true, verb: 'Not run', target, summary: 'needs write permission, not enabled yet', detail: [why.message] };
     const timeoutMs = typeof input.timeout_ms === 'number' && input.timeout_ms > 0 ? Math.min(MAX_TIMEOUT_MS, input.timeout_ms) : DEFAULT_TIMEOUT_MS;
     const parsed = lex(command, ctx.home) as Parsed;
-    const r = await runCommand(rebuild(parsed), cwd, { signal: ctx.signal, timeoutMs, env: ctx.env });
+    const r = await runCommand(rebuild(parsed, cwd, ctx.home), cwd, { signal: ctx.signal, timeoutMs, env: ctx.env });
     let text = scrub(r.output, ctx.env).replace(/\s+$/, '');
     if (/^(env|printenv)$/.test(value(parsed.segments[0]![0]!)) || parsed.segments.some((s) => /^(env|printenv)$/.test(value(s[0]!)))) text = maskEnv(text);
     const rows = text ? text.split('\n') : [];
