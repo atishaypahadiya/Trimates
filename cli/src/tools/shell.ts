@@ -1,6 +1,6 @@
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { existsSync, readdirSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { basename, dirname } from 'node:path';
 import { holdsSecrets, isSecret, resolvePath, SECRET_GLOBS, tidy } from './paths.js';
 import type { ToolContext } from './types.js';
 import { globToRegExp } from './walk.js';
@@ -15,7 +15,9 @@ const MAX_OUTPUT = 1024 ** 2;
 type Piece = { text: string; quoted: boolean };
 export type Word = Piece[];
 export type Parsed = { segments: Word[][]; ops: string[] };
-export type Refusal = { kind: 'write' | 'blocked' | 'wide' | 'syntax'; message: string; path?: string };
+// repo: git could run a program the command does not show, from the repository's own settings or from
+// options that change them. Such a line is always asked about, with the reason, and never allowed by a rule.
+export type Refusal = { kind: 'write' | 'blocked' | 'wide' | 'syntax'; message: string; path?: string; repo?: true };
 
 const value = (w: Word) => w.map((p) => p.text).join('');
 const GLOB = /[*?[]/;
@@ -292,13 +294,21 @@ function pathsIn(words: Word[], cwd: string): { paths: string[]; unchecked?: str
 
 // Why a command cannot run in read-only mode, or nothing when it can. Fails closed: whatever is not known
 // to be safe is refused.
+// A line is read whole: a credential or a search too wide refuses it at once; otherwise a risk from git's
+// settings comes ahead of an ordinary write, wherever in the line either is.
 export function refusal(command: string, ctx: Pick<ToolContext, 'home'> & { cwd: string }): Refusal | undefined {
   const parsed = lex(command, ctx.home);
   if ('kind' in parsed) return parsed;
+  let first: Refusal | undefined;
+  const risk = gitLineRisk(parsed.segments.map((words) => words.map(value)), ctx.cwd, ctx.home);
+  const repo: Refusal | undefined = risk ? { kind: 'write', message: risk, repo: true } : undefined;
   for (const words of parsed.segments) {
     const [cmd, ...args] = words.map(value);
     const why = commandRefusal(cmd!, args);
-    if (why) return { kind: 'write', message: why };
+    if (why) {
+      first ??= { kind: 'write', message: why };
+      continue;
+    }
     let cwd = ctx.cwd;
     if (cmd === 'git' && args[0] === '-C' && args[1]) cwd = resolvePath(args[1], { cwd, home: ctx.home });
     const { paths, unchecked } = pathsIn(words, ctx.cwd);
@@ -308,7 +318,8 @@ export function refusal(command: string, ctx: Pick<ToolContext, 'home'> & { cwd:
     if (secret) return { kind: 'blocked', message: 'it reads a credential', path: secret };
     if (cmd === 'git') {
       const deep = gitDeepRefusal(args, cwd, ctx.home);
-      if (deep) return deep;
+      if (deep?.kind === 'blocked') return deep;
+      if (deep) first ??= deep;
     }
     if (RECURSIVE(cmd!, args)) {
       const roots = paths.filter((p) => existsSync(p));
@@ -316,6 +327,107 @@ export function refusal(command: string, ctx: Pick<ToolContext, 'home'> & { cwd:
       if (wide) return { kind: 'wide', message: `searching all of ${tidy(wide, ctx.home)} would reach folders that hold credentials; search a narrower folder`, path: wide };
     }
   }
+  return repo ?? first;
+}
+
+// Why any git in a line could run a program it does not show, looked at in every folder git could run in:
+// where the line starts, and wherever a cd in it goes. A cd in a subshell does not last, but which is
+// which is not followed here, so every one counts.
+export function gitLineRisk(segments: string[][], cwd: string, home: string): string | undefined {
+  const dirs = [cwd];
+  for (const words of segments) {
+    // Wherever git is in the words, so nice git, env git and /usr/bin/git count too.
+    const g = words.findIndex((w) => basename(w) === 'git');
+    // GIT_DIR=… git status, or env GIT_CONFIG_COUNT=… git log: settings for git given as its environment.
+    const gitVar = words.find((w) => /^GIT_[A-Z0-9_]*=/.test(w));
+    if (gitVar && g !== -1) return `${gitVar.split('=')[0]} can change what git runs, or which repository it reads`;
+    if (g !== -1) {
+      const risk = dirs.map((dir) => gitRisk(words.slice(g + 1), dir, home)).find(Boolean);
+      if (risk) return risk;
+    }
+    // Wherever cd is too, as in { cd x; git log; }: a folder too many is only one more look.
+    const c = words.findIndex((w) => w === 'cd' || w === 'pushd');
+    if (c !== -1) dirs.push(resolvePath(words.slice(c + 1).find((a) => !a.startsWith('-')) ?? home, { cwd: dirs.at(-1)!, home }));
+  }
+  return undefined;
+}
+
+// git's own options that change nothing it runs or reads.
+const GIT_PLAIN = new Set(['--no-pager', '-P', '--no-optional-locks', '--no-replace-objects', '--literal-pathspecs', '--glob-pathspecs', '--noglob-pathspecs', '--icase-pathspecs']);
+
+// Why git could run a program this command does not show, if it could: options that set its config or point
+// it at another repository or program, options that run one, or the repository's own settings.
+export function gitRisk(args: string[], cwd: string, home: string): string | undefined {
+  let i = 0;
+  let dir = cwd;
+  while (i < args.length && args[i]!.startsWith('-')) {
+    const a = args[i]!;
+    if (a === '-C' && args[i + 1] !== undefined) {
+      dir = resolvePath(args[i + 1]!, { cwd: dir, home });
+      i += 2;
+    } else if (GIT_PLAIN.has(a)) i++;
+    else return `git ${a.split('=')[0]} can change what git runs, or which repository it reads`;
+  }
+  const [sub, ...rest] = args.slice(i);
+  const end = rest.indexOf('--');
+  const bad = (end === -1 ? rest : rest.slice(0, end)).find(gitDangerous);
+  if (sub && bad) return `git ${sub} ${bad.split('=')[0]} runs a program or writes where Trimates cannot check`;
+  return repoRisk(dir);
+}
+
+// The settings in a repository's own config that cannot make git run a program, or read a file Trimates has
+// not checked. core.hooksPath and core.fsmonitor are here because every git Trimates runs overrides them.
+const SAFE_CONFIG: RegExp[] = [
+  /^core\.(repositoryformatversion|filemode|bare|logallrefupdates|ignorecase|precomposeunicode|symlinks|autocrlf|eol|safecrlf|quotepath|checkstat|trustctime|untrackedcache|splitindex|commitgraph|multipackindex|compression|loosecompression|abbrev|longpaths|sparsecheckout|sparsecheckoutcone|whitespace|preloadindex|fscache|hookspath|fsmonitor)$/i,
+  /^remote\..+\.(url|pushurl|fetch|push|tagopt|prune|prunetags|mirror|skipdefaultupdate|skipfetchall|promisor|partialclonefilter|gh-resolved)$/i,
+  /^branch\..+\.(remote|pushremote|merge|rebase|description|vscode-merge-base|github-pr-owner-number)$/i,
+  /^submodule\..+\.(url|active|branch|shallow|ignore|fetchrecursesubmodules)$/i,
+  /^(user\.(name|email|signingkey|useconfigonly)|init\.defaultbranch|pull\.(rebase|ff)|gpg\.format)$/i,
+  /^push\.(default|autosetupremote|followtags|recursesubmodules|gpgsign)$/i,
+  /^fetch\.(prune|prunetags|writecommitgraph|recursesubmodules|parallel|showforcedupdates|fsckobjects)$/i,
+  /^lfs\.(url|pushurl|repositoryformatversion|locksverify|fetchinclude|fetchexclude|concurrenttransfers|activitytimeout|dialtimeout|tlstimeout|setlockablereadonly|skipdownloaderrors)$/i,
+  /^lfs\.https?:\/\/.+\.(access|locksverify)$/i,
+  /^extensions\.(objectformat|worktreeconfig|partialclone|preciousobjects|refstorage|noop)$/i,
+  /^(color|advice|maintenance)\.[^.]+$/i,
+  /^color\.(diff|status|branch|interactive|grep|decorate|remote|transport|push|advice)\.[^.]+$/i,
+  /^(gc|pack|index|log|status|feature)\.[^.]+$/i,
+  /^diff\.(renames|renamelimit|algorithm|mnemonicprefix|noprefix|colormoved|colormovedws|submodule|ignoresubmodules|context|interhunkcontext|indentheuristic|suppressblankempty|statgraphwidth|dirstat|autorefreshindex)$/i,
+  /^merge\.(ff|conflictstyle|log|renames|renamelimit|stat|autostash|directoryrenames)$/i,
+  /^rebase\.(autosquash|autostash|updaterefs|missingcommitscheck|abbreviatecommands|stat|forkpoint|instructionformat|rebasemerges)$/i,
+  /^(commit\.(gpgsign|verbose|cleanup|status)|tag\.(gpgsign|sort|forcesignannotated)|rerere\.(enabled|autoupdate)|protocol\.version)$/i,
+  /^blame\.(date|showemail|blankboundary|showroot|coloring|markunblamablelines|markignoredlines)$/i,
+  /^grep\.(linenumber|column|patterntype|extendedregexp|threads|fullname|fallbacktonoindex)$/i,
+  // What an include brings in is listed under the same scope, and checked like the rest.
+  /^(include\.path|includeif\..+\.path)$/i,
+];
+
+export const CONFIG_QUERY = ['config', '--show-scope', '--includes', '--list', '-z'];
+
+// The keys a repository sets for itself (local and worktree scope) that are not known to be safe, or
+// undefined when git could not list them. What the person set in their global or system config is theirs.
+export function unsafeKeys(status: number | null, stdout: string): string[] | undefined {
+  if (status !== 0) return undefined;
+  const parts = stdout.split('\0');
+  const keys: string[] = [];
+  for (let i = 0; i + 1 < parts.length; i += 2) {
+    const key = parts[i + 1]!.split('\n')[0]!;
+    if ((parts[i] === 'local' || parts[i] === 'worktree') && !SAFE_CONFIG.some((safe) => safe.test(key))) keys.push(key);
+  }
+  return keys;
+}
+
+// The repository's own settings, read before any git command runs in it. A folder that is not there yet
+// has none.
+function repoRisk(dir: string): string | undefined {
+  if (!existsSync(dir)) return undefined;
+  const config = spawnSync('git', CONFIG_QUERY, { cwd: dir, env: { ...process.env, ...GIT_SAFETY }, stdio: ['ignore', 'pipe', 'ignore'], timeout: 3000 });
+  const keys = unsafeKeys(config.status, config.stdout?.toString() ?? '');
+  if (!keys) return 'git could not list this repository’s settings, so Trimates cannot check what it would run';
+  if (keys.some((k) => /^filter\./i.test(k))) return 'this repository sets up filter programs for git to run';
+  if (keys.length) return `this repository’s git config sets ${keys.slice(0, 3).join(', ')}${keys.length > 3 ? ` and ${keys.length - 3} more` : ''}, which Trimates does not run git with unasked`;
+  // The empty-tree attributes stop .gitattributes, not .git/info/attributes.
+  const gitDir = git(['rev-parse', '--absolute-git-dir'], dir);
+  if (gitDir && existsSync(`${gitDir}/info/attributes`)) return 'this repository has its own attributes, which can run programs';
   return undefined;
 }
 
@@ -352,14 +464,6 @@ function gitDeepRefusal(args: string[], cwd: string, home: string): Refusal | un
       } else if (['show', 'diff', 'log', 'whatchanged'].includes(sub) && git(['cat-file', '-t', `${part}^{}`], cwd) === 'blob')
         return { kind: 'write', message: `${part} names a file's contents by id, which Trimates cannot check for credentials` };
     }
-  // Filters run on git status and diff; the empty-tree attributes stop .gitattributes, not .git/info/attributes.
-  // Only the repository's own config counts: one the person installed, such as git-lfs in the global or
-  // system config, is theirs.
-  // git config exits 1 when nothing matches; any other failure, such as a git too old for --show-scope, asks.
-  const filters = spawnSync('git', FILTER_QUERY, { cwd, env: { ...process.env, ...GIT_SAFETY }, stdio: ['ignore', 'pipe', 'ignore'], timeout: 3000 });
-  if (ownFilters(filters.status, filters.stdout.toString())) return { kind: 'write', message: 'this repository sets up filter programs for git to run' };
-  const gitDir = git(['rev-parse', '--absolute-git-dir'], cwd);
-  if (gitDir && existsSync(`${gitDir}/info/attributes`)) return { kind: 'write', message: 'this repository has its own attributes, which can run programs' };
   return undefined;
 }
 
@@ -423,8 +527,6 @@ export function rebuild(parsed: Parsed, cwd: string, home: string): string {
 
 // The arguments that list every filter git would run here, and whether the answer names one the repository
 // set up itself. Any failure but exit 1 (nothing found) counts as one, so an old git is treated as unsafe.
-export const FILTER_QUERY = ['config', '--show-scope', '--includes', '--get-regexp', '^filter\\.'];
-export const ownFilters = (status: number | null, stdout: string) => (status === 0 ? stdout.split('\n').some((l) => /^(local|worktree)\t/.test(l)) : status !== 1);
 
 // Settings for git that override a repository's own, since a downloaded repository's config could otherwise
 // run a program: on git status (core.fsmonitor), on any command (core.hooksPath), to check a signature (gpg),

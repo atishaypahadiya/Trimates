@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -67,17 +67,25 @@ describe('the look around the working directory', () => {
     expect(text).toBe('Not a git repository.\nThis is the home folder; list it only if the person asks about what is in it.');
   });
 
-  it("does not count changes where the repository sets up programs for git, since git status would run them", async () => {
-    const own = join(home, 'projects', 'own');
-    mkdirSync(own);
-    git(own, 'init', '-q');
-    git(own, 'config', 'filter.x.clean', 'touch ran');
-    writeFileSync(join(own, 'a.txt'), 'a');
-    try {
-      const text = await lookAround(own, home, env, 3000);
-      expect(text).toMatch(/^Git: on main, no upstream\.\nChanges not counted: this repository sets up programs for git to run\./);
-    } finally {
-      rmSync(own, { recursive: true });
+  it("does not count changes where the repository's own settings could make git status run a program", async () => {
+    for (const [key, value] of [
+      ['filter.x.clean', 'touch ran'],
+      ['core.fsmonitor.x', 'touch ran'],
+      ['core.sshCommand', 'touch ran'],
+      ['diff.x.textconv', 'touch ran'],
+    ]) {
+      const own = join(home, 'projects', 'own');
+      mkdirSync(own);
+      git(own, 'init', '-q');
+      git(own, 'config', key!, value!);
+      writeFileSync(join(own, 'a.txt'), 'a');
+      try {
+        const text = await lookAround(own, home, env, 3000);
+        expect(text, key).toMatch(/^Git: on main, no upstream\.\nChanges not counted: this repository’s git settings could run programs\./);
+        expect(existsSync(join(own, 'ran')), key).toBe(false);
+      } finally {
+        rmSync(own, { recursive: true });
+      }
     }
   });
 

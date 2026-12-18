@@ -1,9 +1,10 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { runTool } from './index.js';
+import { assess, SessionRules } from './permissions.js';
 import { lex, NEEDS_WRITE, rebuild, refusal, runCommand } from './shell.js';
 import type { ToolContext } from './types.js';
 
@@ -264,6 +265,86 @@ describe('git in a repository that holds a credential file', () => {
       if (before === undefined) delete process.env.GIT_CONFIG_GLOBAL;
       else process.env.GIT_CONFIG_GLOBAL = before;
     }
+  });
+});
+
+describe("a repository's own git settings", () => {
+  const repoWith = (name: string, config: string) => {
+    const repo = join(home, name);
+    mkdirSync(repo, { recursive: true });
+    execFileSync('git', ['init', '-q'], { cwd: repo });
+    appendFileSync(join(repo, '.git', 'config'), config);
+    return repo;
+  };
+
+  it('let read-only git run unasked when every key is known to be safe, hooksPath and fsmonitor included', () => {
+    const repo = repoWith(
+      'settings-safe',
+      '[remote "origin"]\n\turl = https://example.com/r.git\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n[branch "main"]\n\tremote = origin\n\tmerge = refs/heads/main\n[user]\n\tname = Someone\n[core]\n\thooksPath = .husky\n\tfsmonitor = true\n[pull]\n\trebase = true\n[color]\n\tui = auto\n',
+    );
+    expect(refusal('git status', { cwd: repo, home })).toBeUndefined();
+    expect(assess('git log --oneline', { cwd: repo, home })).toEqual({ tier: 1 });
+  });
+
+  it('ask every time, with the key named, about any key that could run a program or reach a file', () => {
+    for (const [key, config] of [
+      ['core.sshcommand', '[core]\n\tsshCommand = touch ran\n'],
+      ['core.pager', '[core]\n\tpager = touch ran\n'],
+      ['core.editor', '[core]\n\teditor = touch ran\n'],
+      ['credential.helper', '[credential]\n\thelper = !touch ran\n'],
+      ['diff.external', '[diff]\n\texternal = touch ran\n'],
+      ['diff.x.textconv', '[diff "x"]\n\ttextconv = touch ran\n'],
+      ['merge.x.driver', '[merge "x"]\n\tdriver = touch ran\n'],
+      ['core.worktree', '[core]\n\tworktree = /\n'],
+      ['core.askpass', '[core]\n\taskPass = touch ran\n'],
+      ['remote.origin.uploadpack', '[remote "origin"]\n\tuploadpack = touch ran\n'],
+      ['sequence.editor', '[sequence]\n\teditor = touch ran\n'],
+      ['alias.st', '[alias]\n\tst = !touch ran\n'],
+      ['pager.log', '[pager]\n\tlog = touch ran\n'],
+    ]) {
+      const repo = repoWith(`settings-${key}`, config!);
+      const r = refusal('git status', { cwd: repo, home });
+      expect(r, key).toMatchObject({ kind: 'write', repo: true });
+      expect(r!.message, key).toContain(key!);
+      expect(assess('git status', { cwd: repo, home }), key).toEqual({ tier: 3, why: r!.message });
+    }
+  });
+
+  it('name filters as filters, and count what an include brings in', () => {
+    const repo = repoWith('settings-filter', `[filter "x"]\n\tclean = touch ran\n\tsmudge = touch ran\n`);
+    expect(refusal('git diff', { cwd: repo, home })).toMatchObject({ message: 'this repository sets up filter programs for git to run', repo: true });
+    writeFileSync(join(home, 'settings-extra.gitconfig'), '[core]\n\tsshCommand = touch ran\n');
+    const included = repoWith('settings-include', `[include]\n\tpath = ${join(home, 'settings-extra.gitconfig')}\n`);
+    expect(refusal('git log', { cwd: included, home })?.message).toContain('core.sshcommand');
+  });
+
+  it('ask when git cannot list them', () => {
+    const repo = repoWith('settings-broken', '[core\n');
+    expect(refusal('git status', { cwd: repo, home })).toMatchObject({ message: expect.stringMatching(/could not list/), repo: true });
+  });
+
+  it('are read in every folder the line takes git to', () => {
+    const evil = repoWith('settings-elsewhere', '[core]\n\tpager = touch ran\n');
+    const where = { cwd: repoWith('settings-start', ''), home };
+    for (const command of [`cd ${evil} && git status`, `git -C ${evil} log`, `pushd ${evil}; git diff`, `touch a && git -C ${evil} status`, `(cd ${evil} && git status)`, `{ cd ${evil}; git log; }`, `nice git -C ${evil} log`])
+      expect(assess(command, where), command).toMatchObject({ tier: 3, why: expect.stringContaining('core.pager') });
+  });
+
+  it('ask every time about git options and variables that change its settings or where it looks', () => {
+    const where = { cwd: repoWith('settings-plain', ''), home };
+    for (const command of ['git -c core.fsmonitor=true status', 'git --git-dir=../x/.git status', 'git --work-tree=/ status', 'git --exec-path=/tmp log', 'git --config-env=core.pager=X log', 'git diff --ext-diff', 'GIT_DIR=../x/.git git status', 'env GIT_CONFIG_COUNT=1 git log', 'nice git -c core.fsmonitor=true status', '/usr/bin/git --git-dir=x log'])
+      expect(assess(command, where), command).toMatchObject({ tier: 3 });
+    expect(assess('git --no-pager log', where)).toEqual({ tier: 1 });
+  });
+
+  it('are what auto mode and session rules can never let through', () => {
+    const repo = repoWith('settings-auto', '[core]\n\tsshCommand = touch ran\n');
+    const rules = new SessionRules();
+    rules.add('git status');
+    rules.add('git commit');
+    rules.mode = 'auto';
+    for (const command of ['git status', 'git commit -m x'])
+      for (const check of [rules.allows(command, { cwd: repo, home }), rules.autoApproves(command, { cwd: repo, home })]) expect(check, command).toBe(false);
   });
 });
 

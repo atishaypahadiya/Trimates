@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs';
 import { readdir } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { isSecret, oneLine as plain, tidy } from '../tools/paths.js';
-import { commandEnv, FILTER_QUERY, ownFilters, SENSITIVE_VAR } from '../tools/shell.js';
+import { CONFIG_QUERY, commandEnv, SENSITIVE_VAR, unsafeKeys } from '../tools/shell.js';
 
 // Long enough for a quick look at most folders; what is not ready by then is left out, not waited for.
 export const AMBIENT_BUDGET_MS = 300;
@@ -91,14 +91,15 @@ async function gitState(cwd: string, env: NodeJS.ProcessEnv, signal: AbortSignal
   if (!top || !gitDir) return undefined;
   const branch = ref.status === 0 ? ref.stdout.trim() : '';
   ready({ top, ...(branch ? { branch } : {}) });
-  const [upstream, filters] = await Promise.all([run(['rev-list', '--left-right', '--count', 'HEAD...@{upstream}'], cwd, env, signal), run(FILTER_QUERY, cwd, env, signal)]);
+  const [upstream, filters] = await Promise.all([run(['rev-list', '--left-right', '--count', 'HEAD...@{upstream}'], cwd, env, signal), run(CONFIG_QUERY, cwd, env, signal)]);
   const counts = /^(\d+)\s+(\d+)/.exec(upstream.stdout.trim());
   if (counts) {
     const name = await run(['rev-parse', '--abbrev-ref', '@{upstream}'], cwd, env, signal);
     ready({ ahead: Number(counts[1]), behind: Number(counts[2]), ...(name.status === 0 ? { upstream: name.stdout.trim() } : {}) });
   }
-  // git status runs the filter programs a repository sets up for itself, so they go uncounted there.
-  if (ownFilters(filters.status, filters.stdout) || existsSync(join(gitDir, 'info', 'attributes'))) {
+  // git status could run what a repository's own settings name, so where any is not known to be safe, or
+  // git cannot list them, the changes go uncounted.
+  if (unsafeKeys(filters.status, filters.stdout)?.length !== 0 || existsSync(join(gitDir, 'info', 'attributes'))) {
     ready({ programs: true });
     return undefined;
   }
@@ -115,7 +116,7 @@ function gitLines(git: Git, home: string, cwd: string): string[] {
   const sync =
     git.ahead === undefined ? (git.branch ? ', no upstream' : '') : git.ahead || git.behind ? `, ${[git.ahead ? `${git.ahead} ahead of` : '', git.behind ? `${git.behind} behind` : ''].filter(Boolean).join(' and ')} ${plain(git.upstream ?? 'its upstream')}` : `, even with ${plain(git.upstream ?? 'its upstream')}`;
   const changes = git.programs
-    ? 'Changes not counted: this repository sets up programs for git to run.'
+    ? 'Changes not counted: this repository’s git settings could run programs.'
     : git.modified === undefined
       ? undefined
       : git.modified || git.untracked

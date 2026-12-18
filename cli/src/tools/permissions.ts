@@ -1,7 +1,7 @@
 import { existsSync, readdirSync, realpathSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import { holdsSecrets, isSecret, resolvePath } from './paths.js';
-import { refusal } from './shell.js';
+import { gitLineRisk, refusal } from './shell.js';
 import { globToRegExp } from './walk.js';
 
 // Tier 1 runs at once, tier 2 asks, tier 3 asks with a warning and never becomes a rule. denied never runs.
@@ -426,6 +426,10 @@ export function assess(command: string, where: { cwd: string; home: string }): A
       if (hidden.deny) return { tier: 'denied', message: `the pattern ${hidden.deny} could reach credentials, which Trimates cannot check` };
       if (hidden.ask) variable = true;
     }
+  // A repository's own git settings, or git options that change them: asked every time, with the reason.
+  // Read from the loose words, which a subshell or a group does not stop.
+  const repo = strict.repo ? strict.message : gitLineRisk(segments, where.cwd, where.home);
+  if (repo) return { tier: 3, why: repo };
   // sh < script, bash <<< "…" and bash <(…) run what comes in, which the words above do not show.
   if (REDIRECTED_SCRIPT.test(command)) return { tier: 3, why: 'runs a script it reads from its input, which Trimates cannot check' };
   for (let i = 0; i < segments.length; i++) {
