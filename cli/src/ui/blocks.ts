@@ -47,7 +47,7 @@ export function entryLines(entry: Entry, columns: number, expanded = false): Lin
       return [...thought, ...reply];
     }
     case 'interrupted':
-      return [plain('Interrupted · what should Trimates do instead?')];
+      return [plain('Interrupted · what should Trimates do instead?', { dim: true })];
     case 'note':
       return entry.text.split('\n').flatMap((para) => wrap([{ text: para, dim: true }], prose(columns)));
     case 'info': {

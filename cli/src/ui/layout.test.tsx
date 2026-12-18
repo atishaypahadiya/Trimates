@@ -1,9 +1,10 @@
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { renderAt, tick, unmountAll } from '../test/render.js';
+import { renderAt, screen, tick, unmountAll } from '../test/render.js';
 import { services } from '../test/services.js';
 import { App } from './app.js';
+import { entryLines } from './blocks.js';
 
 afterEach(unmountAll);
 
@@ -124,6 +125,26 @@ describe('the header in wide windows', () => {
       expect(lines[0]).toMatch(/^ {2}d8888888 .*● ● ● +v0\.0\.1$/);
       expect(lines[0]!.length).toBe(104);
     }
+  });
+});
+
+describe('an interrupted reply', () => {
+  it('says so dim, with a blank line above and below, even when the conversation reaches the input', async () => {
+    expect(entryLines({ kind: 'interrupted' }, 77)).toEqual([[{ text: 'Interrupted · what should Trimates do instead?', dim: true }]]);
+    const s = services({ trustedFolders: [FOLDER] }, { script: { delayMs: 60, replies: [['one ', 'two ', 'three']] } });
+    // Twelve rows leave eight for the conversation: the header, your message and the interruption fill them.
+    const r = renderAt(<App version="0.0.1" folder={FOLDER} services={s} />, 80, 12);
+    await tick();
+    r.stdin.write('first');
+    await tick();
+    r.stdin.write('\r');
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    r.stdin.write('\x1b');
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    const { lines } = screen(r.lastFrame());
+    const at = lines.indexOf('  Interrupted · what should Trimates do instead?');
+    expect(at).toBeGreaterThan(1);
+    expect(lines.slice(at - 1, at + 3)).toEqual(['', '  Interrupted · what should Trimates do instead?', '', '  ' + '─'.repeat(77)]);
   });
 });
 
