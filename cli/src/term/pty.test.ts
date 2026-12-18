@@ -70,7 +70,7 @@ const after = (output: string) => output.slice(output.lastIndexOf(LEAVE_ALT) + L
 
 function expectRestored(r: Result) {
   // On a timeout, what the screen last showed is what tells why.
-  expect(r.timed_out, `waited in vain; the output ended with:\n${JSON.stringify(plain(r.output).slice(-1500))}`).toBeNull();
+  expect(r.timed_out, `waited in vain for ${r.timed_out}; the output ended with:\n${JSON.stringify(plain(r.output).slice(-1500))}`).toBeNull();
   expect(r.killed).toBe(false);
   expect(r.output).toContain(ENTER_ALT);
   expect(r.output.lastIndexOf(LEAVE_ALT)).toBeGreaterThan(r.output.lastIndexOf(ENTER_ALT));
@@ -230,5 +230,91 @@ describe('the real terminal', { timeout: 40_000 }, () => {
     expect(r.output).toContain(ENTER_ALT);
     expect(r.output.lastIndexOf(LEAVE_ALT)).toBeGreaterThan(r.output.lastIndexOf(ENTER_ALT));
     expect(r.modes_restored).toBe(true);
+  });
+});
+
+// A model slow enough to type over: the first message gets a long reply in small pieces; any other is
+// answered with what it said, so the screen shows what was really sent.
+const SLOW_MODEL = `
+const chunk = (content) => 'data: ' + JSON.stringify({ id: 'c', object: 'chat.completion.chunk', created: 0, model: 'qwen3:4b', choices: [{ index: 0, delta: { content }, finish_reason: null }] }) + '\\n\\n';
+const s = require('node:http').createServer((req, res) => {
+  let body = '';
+  req.on('data', (d) => (body += d));
+  req.on('end', () => {
+    if (req.method !== 'POST') return res.writeHead(404).end('{}');
+    const last = JSON.parse(body).messages.at(-1);
+    const text = (typeof last.content === 'string' ? last.content : last.content.map((p) => p.text ?? '').join('')).trim().split('\\n').at(-1);
+    res.writeHead(200, { 'content-type': 'text/event-stream' });
+    if (text !== 'first') return res.end(chunk('Got: ' + text) + 'data: [DONE]\\n\\n');
+    let n = 0;
+    const timer = setInterval(() => {
+      if (++n > 60) {
+        clearInterval(timer);
+        return res.end(chunk(' END-OF-FIRST') + 'data: [DONE]\\n\\n');
+      }
+      res.write(chunk('tick '));
+    }, 150);
+    res.on('close', () => clearInterval(timer));
+  });
+});
+s.listen(0, '127.0.0.1', () => console.log(s.address().port));
+`;
+
+describe('typing over a running reply, in the real terminal', { timeout: 40_000 }, () => {
+  let slow: ChildProcess;
+  let slowHome: string;
+
+  beforeAll(async () => {
+    slow = spawn(process.execPath, ['-e', SLOW_MODEL], { stdio: ['ignore', 'pipe', 'inherit'] });
+    const port = await new Promise<string>((resolve) => slow.stdout!.once('data', (d: Buffer) => resolve(d.toString().trim())));
+    slowHome = mkdtempSync(join(tmpdir(), 'trimates-pty-slow-'));
+    writeFileSync(join(slowHome, 'config.json'), JSON.stringify({ trustedFolders: [folder], brain: { kind: 'local', server: 'llama-server', url: `http://127.0.0.1:${port}`, model: 'qwen3:4b' } }));
+  });
+
+  afterAll(() => {
+    slow.kill();
+    rmSync(slowHome, { recursive: true, force: true });
+  });
+
+  it('cycles the mode with shift+tab, queues a message, edits it with ↑, and sends it now with ctrl+x ctrl+s', () => {
+    const r = run(
+      [
+        READY,
+        { send: '\x1b[Z' },
+        { wait: 'auto mode on' },
+        { send: 'first' },
+        { sleep: 0.1 },
+        { send: '\r' },
+        // Ink writes only what changed, a word or the end of a line, so this is what shows the reply under way.
+        { wait: 'tokens · writing' },
+        { send: 'second' },
+        { sleep: 0.1 },
+        { send: '\r' },
+        { wait: 'Queued · ctrl\\+x ctrl\\+s to send now' },
+        { send: '\x1b[A' },
+        { sleep: 0.3 },
+        { send: ' edited' },
+        { sleep: 0.1 },
+        { send: '\r' },
+        { wait: 'second edited', new: true },
+        { sleep: 0.2 },
+        { send: '\x18' },
+        { sleep: 0.1 },
+        { send: '\x13' },
+        { wait: 'Got: second edited' },
+        { send: '\x03' },
+        { wait: 'press Ctrl\\+C again to exit' },
+        { send: '\x03' },
+      ],
+      { extraEnv: { TRIMATES_HOME: slowHome, HOME: slowHome } },
+    );
+    expectRestored(r);
+    expect(r.code).toBe(0);
+    const screen = plain(r.output);
+    expect(screen).toContain('Interrupted');
+    expect(screen).not.toContain('END-OF-FIRST');
+    // The cursor block sat on the placeholder's first letter, in inverse video, rather than before it.
+    expect(r.output).toMatch(/\x1b\[7m(?:\x1b\[[0-9;]*m)*A(?:\x1b\[[0-9;]*m)*sk Trimates/);
+    expect(after(r.output)).toMatch(/2 messages with qwen3:4b/);
   });
 });
