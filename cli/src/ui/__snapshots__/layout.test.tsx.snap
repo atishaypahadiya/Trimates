@@ -1,0 +1,25 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`the header in wide windows > keeps the three dots and the version on the wordmark's top row at 105 columns 1`] = `
+"  ,,,,,,,,,,,       .a,                                                     ● ● ●                 v0.0.1
+  d8888888888P      Y88"                           aab
+      d8b     aa,,aa,aa ,aa,,aa, ,,aa,    ,aaa,, .ad8baa  ,,aaa,    ,aaa,,
+      d8b     d8b8PPY88 d8b8PP88bPPP88b ,d8PPP88b'P88PPP a8PPP88b,.d8PPP88b
+      d8b     d8P   '88 d88   d88   '88    ,,,a88  d8b  d8b,,,,d8b'88a,,,
+      d8b     d8b   '88 d8b   d88   .88 ad88PPP88  d8b  d8PPPPPPPP \`PP888bb
+      d8b     d8b   '88 d8b   d88   .88 d8b   a88  d8b, d8b,   aaaaaa,  ,88
+      d88     d8b   '88 d88   d88   '88 "88888P88  '888b \`888888P\` P88888P\`
+  Ollama · qwen3:4b · ~/projects/trimates"
+`;
+
+exports[`the header in wide windows > keeps the three dots and the version on the wordmark's top row at 120 columns 1`] = `
+"  ,,,,,,,,,,,       .a,                                                     ● ● ●                                v0.0.1
+  d8888888888P      Y88"                           aab
+      d8b     aa,,aa,aa ,aa,,aa, ,,aa,    ,aaa,, .ad8baa  ,,aaa,    ,aaa,,
+      d8b     d8b8PPY88 d8b8PP88bPPP88b ,d8PPP88b'P88PPP a8PPP88b,.d8PPP88b
+      d8b     d8P   '88 d88   d88   '88    ,,,a88  d8b  d8b,,,,d8b'88a,,,
+      d8b     d8b   '88 d8b   d88   .88 ad88PPP88  d8b  d8PPPPPPPP \`PP888bb
+      d8b     d8b   '88 d8b   d88   .88 d8b   a88  d8b, d8b,   aaaaaa,  ,88
+      d88     d8b   '88 d88   d88   '88 "88888P88  '888b \`888888P\` P88888P\`
+  Ollama · qwen3:4b · ~/projects/trimates"
+`;

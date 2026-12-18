@@ -1,0 +1,139 @@
+import { indentLines, type Line, pad, plain, type Seg, wrap } from './lines.js';
+import { markdown } from './markdown.js';
+import { AMBER, DIFF, ERROR, type Inspector, INSPECTORS, PROSE_WIDTH, REPLY_WIDTH, SUCCESS, USER_BAND } from './theme.js';
+
+export type DiffLine = { type: ' ' | '+' | '-'; text: string };
+export type Hunk = { oldStart: number; newStart: number; lines: DiffLine[] };
+export type PlanItem = { text: string; state: 'done' | 'current' | 'todo' };
+
+export type Entry =
+  | { kind: 'user'; text: string }
+  | { kind: 'assistant'; text: string; thinking?: string; thoughtMs?: number }
+  | { kind: 'interrupted' }
+  | { kind: 'note'; text: string }
+  | { kind: 'info'; rows: [string, string][] }
+  | { kind: 'error'; text: string; hint: string }
+  // One thing done: who did it and what, then its result in one line, with the whole of it a Ctrl+O away.
+  | { kind: 'action'; by?: Inspector; what: string; result: string; detail: string[]; failed?: boolean }
+  | { kind: 'diff'; path: string; hunks: Hunk[] }
+  | { kind: 'plan'; items: PlanItem[] }
+  | { kind: 'worked'; ms: number };
+
+// Entries Ctrl+O opens and closes.
+export const collapsible = (e: Entry) => (e.kind === 'action' && e.detail.length > 0) || (e.kind === 'assistant' && !!e.thinking);
+
+export function duration(ms: number): string {
+  const s = Math.max(1, Math.round(ms / 1000));
+  return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${s % 60}s`;
+}
+
+const prose = (columns: number) => Math.min(PROSE_WIDTH, columns);
+
+// Each entry as lines at the content width, the window less its margins. expanded opens what is collapsed, such as a model's thinking.
+export function entryLines(entry: Entry, columns: number, expanded = false): Line[] {
+  switch (entry.kind) {
+    case 'user': {
+      const band = { bg: USER_BAND.bg, color: USER_BAND.fg };
+      return entry.text
+        .split('\n')
+        .flatMap((para) => wrap([{ text: para, ...band }], Math.max(1, columns - 2)))
+        .map((line, i) => pad([{ text: i === 0 ? '> ' : '  ', color: AMBER, bg: USER_BAND.bg, chrome: true }, ...line], columns, band));
+    }
+    case 'assistant': {
+      const thought: Line[] = entry.thoughtMs === undefined ? [] : [plain(`Thought for ${duration(entry.thoughtMs)}`, { dim: true })];
+      if (expanded && entry.thinking) thought.push(...indentLines(wrap([{ text: entry.thinking.trim(), dim: true }], prose(columns) - 2), [{ text: '  ' }]), []);
+      // The reply hangs under its bullet: every line after the first starts where the text does.
+      const reply = markdown(entry.text, Math.min(columns - 2, REPLY_WIDTH)).map((line, i): Line => (line.length ? [{ text: i === 0 ? '● ' : '  ', chrome: true, ...(i === 0 ? { color: AMBER } : {}) }, ...line] : line));
+      return [...thought, ...reply];
+    }
+    case 'interrupted':
+      return [plain('Interrupted · what should Trimates do instead?', { dim: true })];
+    case 'note':
+      return entry.text.split('\n').flatMap((para) => wrap([{ text: para, dim: true }], prose(columns)));
+    case 'info': {
+      const left = Math.max(...entry.rows.map(([a]) => [...a].length)) + 3;
+      return entry.rows.flatMap(([a, b]) =>
+        wrap([{ text: b, dim: true }], Math.max(10, prose(columns) - left)).map((l, i) => [{ text: i === 0 ? a.padEnd(left) : ' '.repeat(left) }, ...l]),
+      );
+    }
+    case 'action':
+      return actionLines(entry, columns, expanded);
+    case 'diff':
+      return diffLines(entry.path, entry.hunks, columns);
+    case 'plan':
+      return planLines(entry.items, columns);
+    case 'worked':
+      return [plain(`Worked for ${duration(entry.ms)}`, { dim: true })];
+    case 'error':
+      return [
+        ...wrap([{ text: '✗ ', color: ERROR }, { text: entry.text }], prose(columns), [{ text: '  ' }]),
+        ...wrap([{ text: entry.hint, dim: true }], prose(columns) - 2).map((l) => [{ text: '  ' }, ...l]),
+      ];
+  }
+}
+
+// An inspector's name in its colour; nothing else of the line takes it.
+export function who(by: Inspector | undefined): Seg[] {
+  if (!by) return [{ text: '● ' }];
+  const { name, color } = INSPECTORS[by];
+  return [{ text: '● ', ...(color ? { color } : {}) }, { text: name, bold: true, ...(color ? { color } : {}) }, { text: ' · ' }];
+}
+
+function actionLines(entry: Extract<Entry, { kind: 'action' }>, columns: number, expanded: boolean): Line[] {
+  const width = prose(columns);
+  const head = wrap([...who(entry.by), { text: entry.what }], width, [{ text: '  ' }]);
+  const mark: Seg = entry.failed ? { text: '✗ ', color: ERROR } : { text: '└ ', dim: true };
+  const more = entry.detail.length && !expanded ? [{ text: ' · ctrl+o to open', dim: true }] : [];
+  const result = wrap([mark, { text: entry.result, dim: !entry.failed }, ...more], width - 2, [{ text: '  ' }]).map((l) => [{ text: '  ' }, ...l]);
+  const detail = expanded ? entry.detail.flatMap((d) => wrap([{ text: d, dim: true }], width - 4).map((l) => [{ text: '    ' }, ...l])) : [];
+  return [...head, ...result, ...detail];
+}
+
+const s = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
+// The path, then each changed line with its number: removals on red, additions on green, then a count.
+export function diffLines(path: string, hunks: Hunk[], columns: number): Line[] {
+  const width = Math.min(columns, PROSE_WIDTH + 4);
+  const top = Math.max(...hunks.map((h) => Math.max(h.oldStart, h.newStart) + h.lines.length), 1);
+  const gutter = String(top).length;
+  let added = 0;
+  let removed = 0;
+  const body = hunks.flatMap((h, hi) => {
+    let oldN = h.oldStart;
+    let newN = h.newStart;
+    const rows = h.lines.flatMap((l): Line[] => {
+      const n = l.type === '-' ? oldN++ : l.type === '+' ? newN++ : (oldN++, newN++);
+      if (l.type === '+') added++;
+      if (l.type === '-') removed++;
+      const bg = l.type === '+' ? DIFF.addBg : l.type === '-' ? DIFF.removeBg : undefined;
+      const style = bg ? { bg, color: DIFF.fg } : {};
+      const sign: Seg = { text: `${l.type} `, ...(bg ? { bg, color: l.type === '+' ? SUCCESS : ERROR } : { dim: true }) };
+      const num: Seg = { text: `${String(n).padStart(gutter)} `, dim: true };
+      const text = l.text.replace(/\t/g, '  ');
+      const room = width - gutter - 3;
+      const chunks = text.length ? (text.match(new RegExp(`.{1,${Math.max(1, room)}}`, 'gu')) ?? ['']) : [''];
+      return chunks.map((chunk, i) => {
+        const line: Line = [i === 0 ? num : { text: ' '.repeat(gutter + 1) }, i === 0 ? sign : { text: '  ', ...style }, { text: chunk, ...(bg ? style : {}) }];
+        return bg ? pad(line, width, style) : line;
+      });
+    });
+    return hi === 0 ? rows : [[{ text: ' '.repeat(gutter) + ' ⋮', dim: true }], ...rows];
+  });
+  const counts = [added ? s(added, 'addition', 'additions') : '', removed ? s(removed, 'removal', 'removals') : ''].filter(Boolean).join(', ') || 'No changes';
+  return [[{ text: path, bold: true }], ...body, plain(counts, { dim: true })];
+}
+
+// A run's plan: done items struck through and dim, the current one in bold, the rest plain.
+export function planLines(items: PlanItem[], columns: number): Line[] {
+  const width = prose(columns);
+  return items.flatMap((item) => {
+    const style = item.state === 'done' ? { dim: true, strike: true } : item.state === 'current' ? { bold: true } : {};
+    const mark: Seg = item.state === 'done' ? { text: '✓ ', dim: true } : item.state === 'current' ? { text: '▸ ', bold: true } : { text: '○ ' };
+    return wrap([mark, { text: item.text, ...style }], width, [{ text: '  ' }]);
+  });
+}
+
+// Blocks with one blank line between them.
+export function stack(blocks: Line[][]): Line[] {
+  return blocks.filter((b) => b.length).flatMap((b, i) => (i === 0 ? b : [[], ...b]));
+}

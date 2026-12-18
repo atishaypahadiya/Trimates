@@ -1,0 +1,28 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`the trust question > is asked in a folder Trimates has not seen 1`] = `
+"  d8888888     d8                    aa                 ● ● ●            v0.0.1
+     d8    abaaaa aaaaa,aaaa, ,aaaa,a8ba,.aaaa, .aaaa,
+     d8    8P\`\`d8 d8\` d8P "8b'P\` \`8b\`db\`\`dP\` "8bd8, "P\`
+     d8    8b  d8 db  d8,  8bad8PP8b db '8PPPPPP PP88b,
+     d8    8b  d8 db  d8,  8bd8a,a8b dba,8ba,a8bd8a,a8b
+  /Users/someone/projects/shop
+
+
+
+
+
+
+
+
+
+
+
+  Trust this folder? Trimates will read its files.
+  /Users/someone/projects/shop
+
+  ❯ 1. Yes
+    2. No
+
+  ↑↓ or a number to choose · enter to confirm · esc for No"
+`;

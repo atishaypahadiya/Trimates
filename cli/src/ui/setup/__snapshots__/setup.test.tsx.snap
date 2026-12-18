@@ -1,0 +1,61 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`connecting with an API key > asks how to connect when no brain is set up 1`] = `
+"  How should Trimates connect to a model?
+  This model talks with you and decides which inspector to send. Your own
+  coding agent makes the fixes.
+
+  ❯ 1. Sign in with ChatGPT  uses your ChatGPT plan
+    2. API key  Anthropic, OpenAI, xAI, Google
+    3. Local model  llama-server, LM Studio, Ollama
+
+  ↑↓ or a number to choose · enter to confirm"
+`;
+
+exports[`connecting with an API key > lists the four providers, and names a key found in the environment 1`] = `
+"  Which provider?
+
+  ❯ 1. Anthropic
+    2. OpenAI
+    3. xAI  key from XAI_API_KEY
+    4. Google
+
+  ↑↓ or a number to choose · enter to confirm · esc to go back"
+`;
+
+exports[`connecting with an API key > masks a pasted key, checks it, keeps it in the key store and saves the choice > connected 1`] = `
+"  ✓ Connected to OpenAI · gpt-6.2-sol · key in the Keychain
+
+  enter to start"
+`;
+
+exports[`connecting with an API key > masks a pasted key, checks it, keeps it in the key store and saves the choice > paste 1`] = `
+"  Paste your OpenAI API key. Trimates keeps it in the macOS Keychain.
+  Or set OPENAI_API_KEY before starting Trimates.
+
+  ╭───────────────────────────────────────────────────────────────────────────╮
+  │                                                                           │
+  ╰───────────────────────────────────────────────────────────────────────────╯
+  enter to check the key · esc to go back"
+`;
+
+exports[`connecting with an API key > masks a pasted key, checks it, keeps it in the key store and saves the choice > pasted 1`] = `
+"  Paste your OpenAI API key. Trimates keeps it in the macOS Keychain.
+  Or set OPENAI_API_KEY before starting Trimates.
+
+  ╭───────────────────────────────────────────────────────────────────────────╮
+  │ ••••••••••••••••••••••••••••••••…   34 characters                         │
+  ╰───────────────────────────────────────────────────────────────────────────╯
+  enter to check the key · esc to go back"
+`;
+
+exports[`connecting with an API key > says what happened and what to try when the provider refuses a key 1`] = `
+"  ✗ Google refused the key.
+  401 Incorrect API key provided: [key]
+  The provider refused the key. Check it, or paste a new one.
+
+  ❯ 1. Paste another key
+    2. Back
+
+  ↑↓ or a number to choose · enter to confirm · esc to go back"
+`;
