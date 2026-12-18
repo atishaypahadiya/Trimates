@@ -194,6 +194,7 @@ describe('! commands', () => {
     await say(r, '!echo hello there && touch bang.txt');
     await until(r, (f) => f.includes('  hello there'));
     expect(body(r.lastFrame())).toContain('! echo hello there && touch bang.txt');
+    await until(r, () => existsSync(join(folder, 'bang.txt')));
     expect(existsSync(join(folder, 'bang.txt'))).toBe(true);
     await say(r, 'what did it say?');
     await until(r, (f) => f.includes('I see the greeting.'));
