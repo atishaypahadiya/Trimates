@@ -302,7 +302,7 @@ describe('braces, wrappers and the input, written out as sh would', () => {
 
 describe('the shapes that remain', () => {
   it('reads CDPATH however it is quoted or cased, and refuses env -S', () => {
-    for (const command of ['CD"PATH"=~ cd .ssh && cat id_rsa', 'export CD\\PATH=~; cd .aws', 'cdpath=(~) cd .ssh', 'eval "CDPATH=~"; cd .ssh', 'env -S "cat ~/.ssh/id_rsa"', 'env --split-string="rm -rf x"', 'env -iS "cat ~/.ssh/id_rsa"', 'env --sp="rm -rf x"'])
+    for (const command of ['CD"PATH"=~ cd .ssh && cat id_rsa', 'export CD\\PATH=~; cd .aws', 'cdpath=(~) cd .ssh', 'eval "CDPATH=~"; cd .ssh', 'env -S "cat ~/.ssh/id_rsa"', 'env --split-string="rm -rf x"', 'env -iS "cat ~/.ssh/id_rsa"', 'env --sp="rm -rf x"', 'env --s "rm -rf x"', 'env -0S "rm -rf x"', 'env -vS "x"'])
       expect(assess(command, where()).tier, command).toBe('denied');
   });
 
@@ -314,5 +314,10 @@ describe('the shapes that remain', () => {
   it('takes the word after an optional-value flag as the command it may be', () => {
     expect(assess('xargs -i rm -rf x', where()).tier).toBe(3);
     expect(assess('xargs -l sudo ls', where()).tier).toBe(3);
+  });
+
+  it('lets env set up a command with the options it knows', () => {
+    expect(assess('env -i FOO=1 -u BAR make', where()).tier).toBe(2);
+    expect(assess('env -C src -- make', where()).tier).toBe(2);
   });
 });

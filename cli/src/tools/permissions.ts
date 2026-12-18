@@ -354,6 +354,24 @@ function folders(all: string[][], cwd: string, home: string): string[] | undefin
   return [...dirs];
 }
 
+// env's options that only set up what it runs; any other, -S above all, could change what runs.
+const ENV_SAFE = new Set(['-', '--', '-i', '--ignore-environment', '-u', '--unset', '-C', '--chdir', '-0', '--null', '-v', '--debug']);
+const ENV_VALUE = new Set(['-u', '--unset', '-C', '--chdir']);
+function unknownEnvOption(words: string[]): boolean {
+  for (let i = 0; i < words.length; i++) {
+    if (basename(words[i]!) !== 'env') continue;
+    for (let j = i + 1; j < words.length; j++) {
+      const w = words[j]!;
+      if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(w)) continue;
+      if (!w.startsWith('-') || w === '--') break;
+      if (/^(-u|-C).|^--(unset|chdir)=/.test(w)) continue;
+      if (!ENV_SAFE.has(w)) return true;
+      if (ENV_VALUE.has(w)) j++;
+    }
+  }
+  return false;
+}
+
 // What a rule allowing this command would be called, or nothing when no safe one exists.
 export function rulePrefix(words: string[]): string | undefined {
   const [first, ...args] = words;
@@ -394,9 +412,7 @@ export function assess(command: string, where: { cwd: string; home: string }): A
   const written = all.map((words) => words.flatMap((w) => expandBraces(w) ?? [UNKNOWN]));
   if (written.some((words) => words.includes(UNKNOWN))) return { tier: 'denied', message: 'its braces make more words than Trimates can check' };
   // env -S splits its string by rules of its own, which these words do not follow.
-  // -S in a bundle such as -iS counts, and so does any abbreviation of --split-string.
-  if (written.some((words) => words.some((w) => /^-[A-Za-z]*S/.test(w) || /^--sp/.test(w)) && words.some((w) => basename(w) === 'env')))
-    return { tier: 'denied', message: 'env -S splits its string in ways Trimates cannot check' };
+  if (written.some(unknownEnvOption)) return { tier: 'denied', message: 'env has an option Trimates does not know, such as -S, which splits its string in ways Trimates cannot check' };
   // CDPATH (cdpath in zsh) sends cd somewhere else. Commands run without it, so only one that sets it here
   // could; the words are read with quotes and escapes gone.
   const cdpath = /cdpath/i.test(command) || written.some((words) => words.some((w) => /cdpath/i.test(w)));
