@@ -8,6 +8,8 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 // terminal's modes come back. Needs python3, which macOS has.
 const bin = new URL('../../dist/cli.js', import.meta.url).pathname;
 const driver = new URL('../test/pty.py', import.meta.url).pathname;
+const { version } = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')) as { version: string };
+const VERSION = version.replaceAll('.', '\\.');
 
 const ENTER_ALT = '\x1b[?1049h';
 const LEAVE_ALT = '\x1b[?1049l';
@@ -121,7 +123,7 @@ describe('the real terminal', { timeout: 40_000 }, () => {
     expect(plain(r.output)).not.toMatch(/\[\?\d*u|\[[IO]/);
     const dots = r.output.indexOf('●');
     const row0 = plain(r.output.slice(Math.max(r.output.lastIndexOf('\n', dots) + 1, r.output.lastIndexOf(CLEAR_HOME, dots) + CLEAR_HOME.length), r.output.indexOf('\r\n', dots)));
-    expect(row0).toMatch(/^ {2}d8888888 .*● ● ● +v0\.0\.1$/);
+    expect(row0).toMatch(new RegExp(`^ {2}d8888888 .*● ● ● +v${VERSION}$`));
     expect(row0).toHaveLength(79);
     // Ink redraws only what changed: the last write at column 5, where the input starts, holds only the x.
     const input = r.output.slice(r.output.lastIndexOf('\x1b[5G'));
@@ -207,7 +209,7 @@ describe('the real terminal', { timeout: 40_000 }, () => {
       expect(r.code).toBe(0);
       expect(r.output).toContain(MOUSE_ON);
       const copied = readFileSync(out, 'utf8');
-      expect(copied).toMatch(/v0\.0\.1\n/);
+      expect(copied).toMatch(new RegExp(`v${VERSION}\n`));
       expect(copied.endsWith('\n\nwhat is two and two\n\nFour.')).toBe(true);
       expect(r.output).toContain(`\x1b]52;c;${Buffer.from(copied).toString('base64')}\x07`);
       // Nothing of a report was typed: /exit ran, and no piece of one was ever drawn.
