@@ -1,3 +1,4 @@
+import { textOf } from '../brain/brain.js';
 import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -90,15 +91,15 @@ describe('saved conversations hold no keys', () => {
     r.stdin.write('\r');
     for (let i = 0; i < 50 && !store.load(FOLDER); i++) await tick();
 
-    expect(s.brains[0]!.sent[0]!.messages.at(-1)!.content).toContain(KEYS.openai);
+    expect((s.brains[0]!.sent[0]!.messages.at(-1)! as { content: string }).content).toContain(KEYS.openai);
     const files = everyFile(h);
     expect(files).toHaveLength(1);
     for (const secret of [...Object.values(KEYS), ENV_KEY]) for (const file of files) expect(file).not.toContain(secret);
     const saved = store.load(FOLDER)!;
-    expect(saved.messages.map((m) => m.content)).toEqual([
+    expect(saved.messages.map(textOf)).toEqual([
       'why does this fail? OPENAI_API_KEY=[key]\nANTHROPIC_API_KEY="[key]"\nXAI_API_KEY=[key]\nGEMINI_API_KEY=\'[key]\'\nLEGACY_TOKEN=[key]\nDATABASE_URL=postgres://localhost/shop',
       'Your Anthropic key [key] is set; DATABASE_URL is fine.',
     ]);
-    expect(saved.entries.find((e) => e.kind === 'user')).toEqual({ kind: 'user', text: saved.messages[0]!.content });
+    expect(saved.entries.find((e) => e.kind === 'user')).toEqual({ kind: 'user', text: textOf(saved.messages[0]!) });
   });
 });

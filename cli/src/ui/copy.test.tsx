@@ -40,7 +40,7 @@ describe('/copy', () => {
     await tick();
     expect(c.s.copied).toEqual([]);
     expect(c.transcript().at(-1)).toBe('  No reply to copy yet');
-    expect(screen(c.r.lastFrame()).box[1]).toMatch(/^ {2}> *$/);
+    await expect.poll(() => screen(c.r.lastFrame()).box[1]).toMatch(/^ {2}> Ask Trimates anything, or type \/ for commands$/);
   });
 
   it('skips a reply stopped before it wrote anything', async () => {
@@ -69,7 +69,7 @@ describe('/copy', () => {
     await tick();
     await c.type('one', '\r');
     await c.type('/co');
-    expect(screen(c.r.lastFrame()).below[0]).toMatch(/^ {2}❯ \/copy +Copy the last reply$/);
+    await expect.poll(() => screen(c.r.lastFrame()).below[0]).toMatch(/^ {2}❯ \/copy +Copy the last reply$/);
     await c.type('\r');
     await tick();
     expect(c.s.copied).toEqual(['hi']);

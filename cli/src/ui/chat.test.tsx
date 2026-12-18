@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { BrainError } from '../brain/brain.js';
 import type { FakeBrainScript } from '../test/fake-brain.js';
-import { body, renderAt, tick, unmountAll } from '../test/render.js';
+import { body, renderAt, tick, unmountAll, until } from '../test/render.js';
 import { FOLDER, services } from '../test/services.js';
 import { App } from './app.js';
 
@@ -27,7 +27,7 @@ describe('the chat', () => {
     await tick();
     await tick();
     expect(brain().sent).toEqual([]);
-    expect(body(r.lastFrame())).toBe('');
+    await expect.poll(() => body(r.lastFrame())).toBe('');
   });
 
   it('streams a reply under the message, then keeps both above the input', async () => {
@@ -35,17 +35,17 @@ describe('the chat', () => {
     await say(r, 'what does Itten do?');
     await tick();
     expect(body(r.lastFrame())).toMatchSnapshot();
-    expect(r.lastFrame().split('\n')[0]).toMatch(/^ {2}d8888888/);
+    await expect.poll(() => r.lastFrame().split('\n')[0]).toMatch(/^ {2}d8888888/);
     expect(brain().sent[0]!.messages).toEqual([{ role: 'user', content: 'what does Itten do?' }]);
   });
 
-  it('tells the model what Trimates is and the folder\'s name, never its full path', async () => {
+  it('tells the model what Trimates is and where it works, with the home folder as ~', async () => {
     const { r, brain } = chat();
     await say(r, 'hi');
     const { system } = brain().sent[0]!;
     expect(system).toContain('Itten for design, Kerckhoffs for security and Erlang for load');
     expect(system).toContain('not connected yet');
-    expect(system).toContain('"shop"');
+    expect(system).toContain('The working directory is ~/projects/shop.');
     expect(system).not.toContain(FOLDER);
     for (const rule of ['Answer first', 'Short, plain sentences', 'No em dashes', 'No closing pleasantries', 'No emoji']) expect(system).toContain(rule);
     expect(system).not.toContain('\u2014');
@@ -63,13 +63,15 @@ describe('the chat', () => {
   });
 
   it('stops a reply on Esc, keeps what came, and asks what to do instead', async () => {
-    const { r, brain } = chat({ delayMs: 40, replies: [['Part one. ', 'Part two. ', 'Part three.'], ['next']] });
+    // Parts far enough apart that a slow machine still presses Esc between the first and the second.
+    const { r, brain } = chat({ delayMs: 400, replies: [['Part one. ', 'Part two. ', 'Part three.'], ['next']] });
     await say(r, 'go');
-    expect(r.lastFrame()).toMatch(/^ {2}\/ for commands · esc to stop +claude-opus-5-5 · no agent$/m);
-    expect(r.lastFrame()).toMatch(/^ {2}. Thinking…  0s · esc to interrupt$/m);
-    await new Promise((resolve) => setTimeout(resolve, 30));
+    await expect.poll(() => r.lastFrame()).toMatch(/^ {2}▸ ask on writes \(shift\+tab\) · esc to interrupt +claude-opus-5-5 · no agent$/m);
+    await expect.poll(() => r.lastFrame()).toMatch(/^ {2}. Working… \(0s\)$/m);
+    await expect.poll(() => r.lastFrame()).toMatch(/^ {4}└ Tip: \S/m);
+    await until(r, (f) => f.includes('Part one.'));
     r.stdin.write('\x1b');
-    await new Promise((resolve) => setTimeout(resolve, 150));
+    await until(r, (f) => f.includes('Interrupted'));
     expect(body(r.lastFrame())).toMatchSnapshot();
     await say(r, 'again');
     await new Promise((resolve) => setTimeout(resolve, 100));
@@ -87,14 +89,14 @@ describe('the chat', () => {
   it('shows control characters in a reply instead of obeying them', async () => {
     const { r } = chat({ replies: [['before\x1b[2J\x1b[Hafter\u202Eright-to-left']] });
     await say(r, 'x');
-    expect(r.lastFrame()).toContain('before\\x1b[2J\\x1b[Hafter\\u{202e}right-to-left');
+    await expect.poll(() => r.lastFrame()).toContain('before\\x1b[2J\\x1b[Hafter\\u{202e}right-to-left');
   });
 
   it('collapses a thinking model\'s reasoning to one dim line and never shows it', async () => {
     const { r } = chat({ replies: [[{ thinking: 'The user wants a number. Secret chain of thought.' }, 'Four.']] });
     await say(r, '2+2?');
     expect(r.allFrames()).not.toContain('Secret chain of thought');
-    expect(r.lastFrame()).toMatch(/^ {2}Thought for \d+s\n {2}● Four\.$/m);
+    await expect.poll(() => r.lastFrame()).toMatch(/^ {2}Thought for \d+s\n {2}● Four\.$/m);
   });
 
 });

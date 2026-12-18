@@ -22,7 +22,7 @@ describe('the trust question', () => {
     r.stdin.write('\r');
     await tick();
     expect(s.config.read().trustedFolders).toEqual([FOLDER]);
-    expect(r.lastFrame()).toContain('/ for commands');
+    await expect.poll(() => r.lastFrame()).toContain('/ for commands');
   });
 
   it('stops on No, without recording anything', async () => {
@@ -31,7 +31,7 @@ describe('the trust question', () => {
     await tick();
     r.stdin.write('2');
     await expect(r.instance.waitUntilExit()).resolves.toBeUndefined();
-    expect(r.lastFrame()).toContain('Not trusted. Trimates read nothing and stopped.');
+    await expect.poll(() => r.lastFrame()).toContain('Not trusted. Trimates read nothing and stopped.');
     expect(s.config.read().trustedFolders).toEqual([]);
   });
 

@@ -1,5 +1,3 @@
-import { homedir } from 'node:os';
-import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { renderAt, screen, tick, unmountAll } from '../test/render.js';
 import { services } from '../test/services.js';
@@ -8,7 +6,7 @@ import { entryLines } from './blocks.js';
 
 afterEach(unmountAll);
 
-const FOLDER = join(homedir(), 'projects', 'trimates');
+const FOLDER = '/Users/someone/projects/trimates';
 const REPLY = 'Ready when you are. Point me at a repo or pick an inspector to get started. Continuation lines align at col 4, never col 2, and never start with an extra leading space.';
 
 // The wireframe, below the wordmark, as you drew it at 80 columns; each line ends at its last character.
@@ -26,7 +24,7 @@ const COMPOSER = [
   '  ' + '─'.repeat(77),
   '  >',
   '  ' + '─'.repeat(77),
-  '  / for commands · esc to stop                              qwen3:4b · no agent',
+  '  ▸ ask on writes (shift+tab) · / for commands              qwen3:4b · no agent',
 ];
 
 async function wassup(columns: number, rows = 24) {

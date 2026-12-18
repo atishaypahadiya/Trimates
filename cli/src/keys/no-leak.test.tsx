@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { BrainError } from '../brain/brain.js';
 import { FileConfigStore } from '../config/store.js';
-import { renderAt, tick, unmountAll } from '../test/render.js';
+import { renderAt, tick, unmountAll, until } from '../test/render.js';
 import { FOLDER, services } from '../test/services.js';
 import { App } from '../ui/app.js';
 import { KeychainStore } from './keys.js';
@@ -72,13 +72,16 @@ describe('a key never leaves the Keychain except to its provider', () => {
     s.config.write({ trustedFolders: [FOLDER] });
     const r = renderAt(<App version="0.0.1" folder={FOLDER} services={s} />, 80);
     await press(r, '2', '1', paste(KEY), '\r', '\r', 'hello');
+    await until(r, (f) => /claude-opus-5-5 · no agent$/m.test(f));
 
     expect(keychain.get('trimates/anthropic')).toBe(KEY);
-    expect(r.lastFrame()).toMatch(/claude-opus-5-5 · no agent$/m);
+    await expect.poll(() => r.lastFrame()).toMatch(/claude-opus-5-5 · no agent$/m);
     expect(leaks(r.allFrames(), KEY), 'drawn on screen').toBe(false);
     expect(leaks(logged.join('\n'), KEY), 'logged').toBe(false);
     expect(leaks(readFileSync(join(home, 'config.json'), 'utf8'), KEY), 'in config.json').toBe(false);
-    expect(spawned, 'a process was started').toEqual([]);
+    // The quiet look at the folder runs git; nothing else may start, and nothing started may carry the key.
+    expect(spawned.filter(([name, file]) => !(name === 'execFile' && file === 'git')), 'a process was started').toEqual([]);
+    expect(leaks(JSON.stringify(spawned), KEY), 'given to a process').toBe(false);
     expect(leaks([...process.argv, ...process.execArgv].join(' '), KEY), 'in argv').toBe(false);
   });
 
@@ -86,7 +89,7 @@ describe('a key never leaves the Keychain except to its provider', () => {
     const s = services({ brain: undefined }, { env: {}, script: { failWith: new BrainError('auth', `Incorrect API key provided: ${KEY}.`) } });
     const r = renderAt(<App version="0.0.1" folder={FOLDER} services={s} />, 80);
     await press(r, '2', '3', paste(KEY), '\r');
-    expect(r.lastFrame()).toContain('xAI refused the key.');
+    await expect.poll(() => r.lastFrame()).toContain('xAI refused the key.');
     expect(leaks(r.allFrames(), KEY)).toBe(false);
     expect(leaks(logged.join('\n'), KEY)).toBe(false);
   });
@@ -95,7 +98,7 @@ describe('a key never leaves the Keychain except to its provider', () => {
     const s = { ...services({ brain: undefined }, { env: { GEMINI_API_KEY: ENV_KEY } }), keys: new KeychainStore() };
     const r = renderAt(<App version="0.0.1" folder={FOLDER} services={s} />, 80);
     await press(r, '2', '4');
-    expect(r.lastFrame()).toContain('key from GEMINI_API_KEY');
+    await expect.poll(() => r.lastFrame()).toContain('key from GEMINI_API_KEY');
     expect(keychain.size).toBe(0);
     expect(leaks(r.allFrames(), ENV_KEY)).toBe(false);
     expect(leaks(JSON.stringify(s.config.read()), ENV_KEY)).toBe(false);

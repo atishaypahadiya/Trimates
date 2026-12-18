@@ -160,6 +160,18 @@ async function app(options: { clipboard?: (text: string) => Promise<void>; rows?
 const osc52 = (text: string) => `\x1b]52;c;${Buffer.from(text).toString('base64')}\x07`;
 
 describe('selecting with the mouse in the app', () => {
+  it('never takes the hint in the empty box', async () => {
+    const a = await app();
+    a.r.stdin.write('!');
+    await expect.poll(() => a.r.lastFrame()).toContain('run shell command in');
+    const from = a.at('run shell');
+    const to = a.at('command in', 'command in'.length - 1);
+    await a.press(from);
+    await a.drag(to);
+    await a.release(to);
+    expect(a.s.copied.join('')).not.toContain('run shell');
+  });
+
   it('copies a drag on release to pbcopy and the terminal, says so, then puts the hint back', async () => {
     const a = await app();
     const from = a.at('Selections copy');
@@ -171,9 +183,9 @@ describe('selecting with the mouse in the app', () => {
     const copied = `${PROSE}\n\nfunction greet`;
     expect(a.s.copied).toEqual([copied]);
     expect(a.written).toContain(osc52(copied));
-    expect(a.r.lastFrame()).toMatch(/^ {2}Copied 3 lines/m);
+    await expect.poll(() => a.r.lastFrame()).toMatch(/^ {2}Copied 3 lines/m);
     await until(a.r, (f) => !f.includes('Copied 3 lines'), TOAST_MS + 1000);
-    expect(a.r.lastFrame()).toContain('/ for commands');
+    await expect.poll(() => a.r.lastFrame()).toContain('/ for commands');
   });
 
   it('copies the same text dragged backward', async () => {
@@ -193,7 +205,7 @@ describe('selecting with the mouse in the app', () => {
     await a.drag({ ...from, col: from.col + 4 });
     await a.release({ ...from, col: from.col + 4 });
     expect(a.s.copied).toEqual(['greet']);
-    expect(a.r.lastFrame()).toMatch(/^ {2}Copied {2}/m);
+    await expect.poll(() => a.r.lastFrame()).toMatch(/^ {2}Copied {2}/m);
   });
 
   it('copies nothing on a single click, and nothing for a press on the input', async () => {
@@ -231,14 +243,17 @@ describe('selecting with the mouse in the app', () => {
     await a.press(from);
     await a.drag({ ...from, col: from.col + 8 });
     a.r.stdin.write('\x1b');
-    await tick();
+    // Ink holds a lone Escape 20 ms in case a sequence follows; the release must not arrive inside that hold.
+    await new Promise((resolve) => setTimeout(resolve, 100));
     await a.release({ ...from, col: from.col + 8 });
+    expect(a.s.copied, 'after Escape').toEqual([]);
     await a.press(from);
     await a.drag({ ...from, col: from.col + 8 });
     a.r.resize(100);
-    await tick();
+    // The selection is dropped once the new width is drawn; a person cannot release before that.
+    await until(a.r, (f) => f.split('\n').some((l) => l.trim() === '─'.repeat(97)));
     await a.release({ ...from, col: from.col + 8 });
-    expect(a.s.copied).toEqual([]);
+    expect(a.s.copied, 'after a resize').toEqual([]);
   });
 
   it('keeps hold of text that scrolls away: the wheel and a drag at the top edge move the end, not the start', async () => {

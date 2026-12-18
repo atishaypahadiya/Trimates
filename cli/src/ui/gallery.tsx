@@ -1,12 +1,13 @@
 import { Box, Text, useApp, useInput, useWindowSize } from 'ink';
 import { type ReactNode, useState } from 'react';
+import type { Job } from '../agent/background.js';
 import type { Brain } from '../brain/brain.js';
 import { type Entry, entryLines, stack } from './blocks.js';
 import { ChatInput } from './chat.js';
 import { COMMANDS } from './commands.js';
 import { headerLines } from './header-lines.js';
 import { LinesView } from './lines.js';
-import { Permission } from './permission.js';
+import { CommandPermission, Permission } from './permission.js';
 import type { Run } from './runs.js';
 import { Status } from './status.js';
 import { contentWidth, MARGIN } from './theme.js';
@@ -47,6 +48,13 @@ const noop = () => {};
 const chatInput = (extra: Partial<Parameters<typeof ChatInput>[0]> = {}) => (
   <ChatInput brain={BRAIN} live={undefined} queued={[]} history={[]} commands={COMMANDS} onSubmit={noop} onCommand={() => true} onStop={noop} {...extra} />
 );
+
+const job = (id: string, label: string, status: Job['status'], seconds: number, exitCode: number | null = null): Job => {
+  const now = Date.now();
+  const ended = status === 'running' ? {} : { endedAt: now };
+  return { id, label, command: label, cwd: '/Users/someone/projects/shop', pid: 0, pgid: 0, status, exitCode, startedAt: now - seconds * 1000, ...ended, reported: false };
+};
+const jobs = (): Job[] => [job('bg-1', 'pytest', 'running', 18), job('bg-2', 'npm run build', 'done', 12, 0), job('bg-3', 'npm run lint', 'failed', 19, 1)];
 
 const ACTION: Entry = {
   kind: 'action',
@@ -108,12 +116,25 @@ export const PAGES: { name: string; render: (columns: number) => ReactNode }[] =
     name: 'Working',
     render: () => (
       <Box flexDirection="column">
-        <Status verb="Proving" since={0} now={73_000} />
+        <Status verb="Working" since={0} now={66_000} tokens={6_200} phase="thinking" effort="medium" tip="Press Ctrl+O to expand tool output" />
       </Box>
     ),
   },
+  {
+    name: 'Tool calls',
+    render: (c) =>
+      lines(
+        [
+          { kind: 'tool', verb: 'Listed', target: '~/projects/shop', summary: '12 entries', detail: [] },
+          { kind: 'tool', verb: 'Read', target: '~/projects/shop/PLAN.md', summary: '94 lines', detail: [] },
+          { kind: 'tool', verb: 'Blocked', target: '~/.ssh/id_rsa', summary: 'Sensitive credential path', detail: [], failed: true },
+          { kind: 'tool', verb: 'Ran', target: 'git log --oneline -5 · ~/projects/shop', summary: 'exit 0 · 5 lines', detail: [] },
+        ],
+        c,
+      ),
+  },
   { name: 'Worked for', render: (c) => lines([{ kind: 'assistant', text: 'All seven findings are proved.' }, { kind: 'worked', ms: 73_000 }], c) },
-  { name: 'A message queued while a reply runs', render: () => chatInput({ live: { text: 'Part', thinking: '', startedAt: Date.now() }, queued: ['and check the signup page too'] }) },
+  { name: 'A message queued while a reply runs', render: () => chatInput({ live: { text: 'Part', thinking: '', startedAt: Date.now(), tools: [], tokens: 1, last: 'text' }, queued: ['and check the signup page too'] }) },
   { name: 'Interrupted', render: (c) => lines([{ kind: 'user', text: 'attack every route' }, { kind: 'assistant', text: 'Starting with /api/login.' }, { kind: 'interrupted' }], c) },
   { name: 'Slash menu', render: () => chatInput({ load: { text: '/', seq: 1 } }) },
   { name: 'Unknown command', render: () => chatInput({ load: { text: '/foo', seq: 1, error: 'Unknown command /foo · try /help' } }) },
@@ -122,6 +143,21 @@ export const PAGES: { name: string; render: (columns: number) => ReactNode }[] =
   { name: 'Error', render: (c) => lines([{ kind: 'error', text: '429 Rate limit reached for requests', hint: 'The provider is limiting requests or the account is out of credit. Wait, or check the account.' }], c) },
   { name: 'Status', render: (c) => lines([{ kind: 'info', rows: [['Model', 'claude-opus-5-5'], ['Runs on', 'Anthropic'], ['Folder', '/Users/someone/projects/shop'], ['Agent', 'none yet: coding agents come next'], ['Conversation', '3 messages']] }], c) },
   { name: 'Trust', render: () => <TrustPrompt folder="/Users/someone/projects/shop" onAnswer={noop} /> },
+  { name: 'Asking to run a command', render: () => <CommandPermission request={{ command: 'npm install zod', cwd: '~/projects/shop', reason: 'To add the validation library.', tier: 2, prefix: 'npm install' }} onAnswer={noop} /> },
+  { name: 'A dangerous command', render: () => <CommandPermission request={{ command: 'rm -rf dist node_modules', cwd: '~/projects/shop', tier: 3, why: 'deletes files recursively without asking' }} onAnswer={noop} /> },
+  { name: 'Background shells', render: () => chatInput({ jobs: { list: jobs(), frame: 0, tail: () => [], viewRows: 10, onStop: noop } }) },
+  {
+    name: 'A ! command',
+    render: (c) =>
+      lines(
+        [
+          { kind: 'shell', command: 'git status --short', output: [' M src/auth.ts', '?? src/rate-limit.ts'], code: 0, ms: 80 },
+          { kind: 'shell', command: 'npm test', output: ['FAIL src/auth.test.ts', '  login › rejects a wrong password'], code: 1, ms: 4200 },
+          { kind: 'shell', command: 'cd src', output: [], code: 0, ms: 0, note: 'Working directory: ~/projects/shop/src' },
+        ],
+        c,
+      ),
+  },
 ];
 
 export function Page({ index, columns }: { index: number; columns: number }) {

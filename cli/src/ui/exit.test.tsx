@@ -25,7 +25,7 @@ describe('Ctrl+C', () => {
     r.stdin.write(CTRL_C);
     await tick();
     const { box, below } = screen(r.lastFrame());
-    expect(box[1]).toMatch(/^ {2}> *$/);
+    expect(box[1]).toMatch(/^ {2}> Ask Trimates anything, or type \/ for commands$/);
     expect(below[0]).toMatch(/^ {2}press Ctrl\+C again to exit +claude-opus-5-5 · no agent$/);
     r.stdin.write(CTRL_C);
     await expect(r.instance.waitUntilExit()).resolves.toBeUndefined();
@@ -37,10 +37,10 @@ describe('Ctrl+C', () => {
     r.stdin.write(CTRL_C);
     await tick();
     await new Promise((resolve) => setTimeout(resolve, 2100));
-    expect(screen(r.lastFrame()).below[0]).toMatch(/^ {2}\/ for commands/);
+    await expect.poll(() => screen(r.lastFrame()).below[0]).toMatch(/^ {2}▸ ask on writes/);
     r.stdin.write(CTRL_C);
     await tick();
-    expect(screen(r.lastFrame()).below[0]).toMatch(/press Ctrl\+C again to exit/);
+    await expect.poll(() => screen(r.lastFrame()).below[0]).toMatch(/press Ctrl\+C again to exit/);
   }, 10_000);
 });
 
@@ -90,6 +90,6 @@ describe('leaving and coming back', () => {
   it('says so when there is nothing to continue', async () => {
     const { r } = app(services(), { resume: true });
     await tick();
-    expect(screen(r.lastFrame()).transcript.join('\n')).toContain('No earlier conversation in this folder. This is a new one.');
+    await expect.poll(() => screen(r.lastFrame()).transcript.join('\n')).toContain('No earlier conversation in this folder. This is a new one.');
   });
 });

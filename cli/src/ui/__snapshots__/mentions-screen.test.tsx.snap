@@ -1,0 +1,17 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`@ in the input > opens a menu of the folder's files at 80 columns, as / opens one of commands 1`] = `
+"  ❯ src/
+    package.json
+    PLAN.md"
+`;
+
+exports[`@ in the input > opens a menu of the folder's files at 80 columns, as / opens one of commands 2`] = `"  ❯ src/components/Cart.tsx"`;
+
+exports[`@ in the input > opens a menu of the folder's files at 120 columns, as / opens one of commands 1`] = `
+"  ❯ src/
+    package.json
+    PLAN.md"
+`;
+
+exports[`@ in the input > opens a menu of the folder's files at 120 columns, as / opens one of commands 2`] = `"  ❯ src/components/Cart.tsx"`;

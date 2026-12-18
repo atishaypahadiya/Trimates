@@ -23,7 +23,7 @@ export const NO_LOCAL: LocalServices = {
 // so a test lands in the chat unless it says otherwise.
 export function services(
   config: Partial<UserConfig> = {},
-  options: { env?: NodeJS.ProcessEnv; script?: FakeBrainScript; local?: Partial<LocalServices>; clipboard?: (text: string) => Promise<void>; chatgpt?: Services['chatgpt'] } = {},
+  options: { env?: NodeJS.ProcessEnv; script?: FakeBrainScript; local?: Partial<LocalServices>; clipboard?: (text: string) => Promise<void>; chatgpt?: Services['chatgpt']; home?: string } = {},
 ): TestServices {
   const brains: FakeBrain[] = [];
   const keysSeen: string[] = [];
@@ -38,6 +38,7 @@ export function services(
     sessions: new MemorySessionStore(),
     keys: new MemoryKeyStore(),
     env: options.env ?? { ANTHROPIC_API_KEY: 'sk-ant-test' },
+    home: options.home ?? '/Users/someone',
     apiBrain: (id, model, key) => {
       keysSeen.push(key);
       return brain(id, model);
@@ -47,6 +48,7 @@ export function services(
     clipboard: options.clipboard ?? (async (text) => void copied.push(text)),
     // Nowhere: a test that signs in brings its own fake ChatGPT.
     chatgpt: options.chatgpt ?? { endpoints: { issuer: 'http://127.0.0.1:9', authorize: 'http://127.0.0.1:9/authorize', token: 'http://127.0.0.1:9/token', revoke: 'http://127.0.0.1:9/revoke', jwks: 'http://127.0.0.1:9/jwks', api: 'http://127.0.0.1:9/v1' }, openBrowser: async () => {} },
+    lookBudgetMs: 5000,
     brains,
     keysSeen,
     copied,

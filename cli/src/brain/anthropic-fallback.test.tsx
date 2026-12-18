@@ -48,7 +48,8 @@ async function anthropic(replies: ReturnType<typeof reply>[]) {
 
 async function all(brain: AnthropicBrain) {
   const out: StreamPart[] = [];
-  for await (const part of brain.stream('s', [{ role: 'user', content: 'hi' }], new AbortController().signal)) out.push(part);
+  // The content blocks kept for the next request, and the token counts, are not what these tests are about.
+  for await (const part of brain.stream('s', [{ role: 'user', content: 'hi' }], new AbortController().signal)) if (part.type !== 'native' && part.type !== 'usage') out.push(part);
   return out;
 }
 
@@ -83,7 +84,7 @@ describe('the model that actually answered', () => {
     const svc = { ...services(), apiBrain: (_id: string, model: string, key: string) => new AnthropicBrain(model, key, s.url) };
     const r = renderAt(<App version="0.0.1" folder={FOLDER} services={svc} />, 80);
     await tick();
-    expect(r.lastFrame()).toMatch(/claude-opus-5-5 · no agent$/m);
+    await expect.poll(() => r.lastFrame()).toMatch(/claude-opus-5-5 · no agent$/m);
     r.stdin.write('hello');
     await tick();
     r.stdin.write('\r');

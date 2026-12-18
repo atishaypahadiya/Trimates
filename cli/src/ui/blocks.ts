@@ -1,4 +1,4 @@
-import { indentLines, type Line, pad, plain, type Seg, wrap } from './lines.js';
+import { hardWrap, indentLines, type Line, pad, plain, type Seg, wrap } from './lines.js';
 import { markdown } from './markdown.js';
 import { AMBER, DIFF, ERROR, type Inspector, INSPECTORS, PROSE_WIDTH, REPLY_WIDTH, SUCCESS, USER_BAND } from './theme.js';
 
@@ -8,7 +8,7 @@ export type PlanItem = { text: string; state: 'done' | 'current' | 'todo' };
 
 export type Entry =
   | { kind: 'user'; text: string }
-  | { kind: 'assistant'; text: string; thinking?: string; thoughtMs?: number }
+  | { kind: 'assistant'; text: string; thinking?: string; thoughtMs?: number; tokens?: number }
   | { kind: 'interrupted' }
   | { kind: 'note'; text: string }
   | { kind: 'info'; rows: [string, string][] }
@@ -17,10 +17,23 @@ export type Entry =
   | { kind: 'action'; by?: Inspector; what: string; result: string; detail: string[]; failed?: boolean }
   | { kind: 'diff'; path: string; hunks: Hunk[] }
   | { kind: 'plan'; items: PlanItem[] }
-  | { kind: 'worked'; ms: number };
+  // A tool Trimates ran: what and on what, then a one-line result, with its output a Ctrl+O away.
+  | { kind: 'tool'; verb: string; target: string; summary: string; detail: string[]; failed?: boolean }
+  | { kind: 'worked'; ms: number; tokens?: number }
+  // A command the person ran with !: until code is set it is still running. note says what !cd did.
+  | { kind: 'shell'; command: string; output: string[]; code?: number | null; ms?: number; stopped?: boolean; note?: string };
+
+// A ! command shows its last lines; Ctrl+O shows the rest.
+export const SHELL_PREVIEW = 10;
 
 // Entries Ctrl+O opens and closes.
-export const collapsible = (e: Entry) => (e.kind === 'action' && e.detail.length > 0) || (e.kind === 'assistant' && !!e.thinking);
+export const collapsible = (e: Entry) =>
+  ((e.kind === 'action' || e.kind === 'tool') && e.detail.length > 0) || (e.kind === 'assistant' && !!e.thinking) || (e.kind === 'shell' && e.output.length > SHELL_PREVIEW);
+
+// 950 tokens, 6.2k tokens, 48k tokens.
+export function formatTokens(n: number): string {
+  return n < 1000 ? `${n} token${n === 1 ? '' : 's'}` : `${(n / 1000).toFixed(n < 10_000 ? 1 : 0).replace(/\.0$/, '')}k tokens`;
+}
 
 export function duration(ms: number): string {
   const s = Math.max(1, Math.round(ms / 1000));
@@ -40,7 +53,7 @@ export function entryLines(entry: Entry, columns: number, expanded = false): Lin
         .map((line, i) => pad([{ text: i === 0 ? '> ' : '  ', color: AMBER, bg: USER_BAND.bg, chrome: true }, ...line], columns, band));
     }
     case 'assistant': {
-      const thought: Line[] = entry.thoughtMs === undefined ? [] : [plain(`Thought for ${duration(entry.thoughtMs)}`, { dim: true })];
+      const thought: Line[] = entry.thoughtMs === undefined ? [] : [plain(`Thought for ${duration(entry.thoughtMs)}${entry.tokens ? ` · ↓ ${formatTokens(entry.tokens)}` : ''}`, { dim: true })];
       if (expanded && entry.thinking) thought.push(...indentLines(wrap([{ text: entry.thinking.trim(), dim: true }], prose(columns) - 2), [{ text: '  ' }]), []);
       // The reply hangs under its bullet: every line after the first starts where the text does.
       const reply = markdown(entry.text, Math.min(columns - 2, REPLY_WIDTH)).map((line, i): Line => (line.length ? [{ text: i === 0 ? '● ' : '  ', chrome: true, ...(i === 0 ? { color: AMBER } : {}) }, ...line] : line));
@@ -58,12 +71,16 @@ export function entryLines(entry: Entry, columns: number, expanded = false): Lin
     }
     case 'action':
       return actionLines(entry, columns, expanded);
+    case 'tool':
+      return toolLines(entry, columns, expanded);
     case 'diff':
       return diffLines(entry.path, entry.hunks, columns);
     case 'plan':
       return planLines(entry.items, columns);
     case 'worked':
-      return [plain(`Worked for ${duration(entry.ms)}`, { dim: true })];
+      return [plain(`Worked for ${duration(entry.ms)}${entry.tokens ? ` · ↓ ${formatTokens(entry.tokens)}` : ''}`, { dim: true })];
+    case 'shell':
+      return shellLines(entry, columns, expanded);
     case 'error':
       return [
         ...wrap([{ text: '✗ ', color: ERROR }, { text: entry.text }], prose(columns), [{ text: '  ' }]),
@@ -87,6 +104,41 @@ function actionLines(entry: Extract<Entry, { kind: 'action' }>, columns: number,
   const result = wrap([mark, { text: entry.result, dim: !entry.failed }, ...more], width - 2, [{ text: '  ' }]).map((l) => [{ text: '  ' }, ...l]);
   const detail = expanded ? entry.detail.flatMap((d) => wrap([{ text: d, dim: true }], width - 4).map((l) => [{ text: '    ' }, ...l])) : [];
   return [...head, ...result, ...detail];
+}
+
+// The tool's line, its result under it, and, opened, its output: kept as it is, broken at the edge.
+export function toolLines(entry: Extract<Entry, { kind: 'tool' }>, columns: number, expanded = false): Line[] {
+  const width = prose(columns);
+  const mark: Seg = entry.failed ? { text: '✗ ', color: ERROR, chrome: true } : { text: '● ', chrome: true };
+  const head = wrap([mark, { text: `${entry.verb} ${entry.target}` }], width, [{ text: '  ' }]);
+  const summary = wrap([{ text: entry.summary, dim: true }], width - 2, [{ text: '  ' }]).map((l) => [{ text: '  ', chrome: true }, ...l]);
+  const detail = expanded ? entry.detail.flatMap((d) => hardWrap([{ text: d.replace(/\t/g, '  ') || ' ', dim: true }], Math.max(1, columns - 4)).map((l) => [{ text: '    ', chrome: true }, ...l])) : [];
+  return [...head, ...summary, ...detail];
+}
+
+// The command in the band the person's messages have, marked !, then its output as the shell gave it.
+export function shellLines(entry: Extract<Entry, { kind: 'shell' }>, columns: number, expanded = false): Line[] {
+  const band = { bg: USER_BAND.bg, color: USER_BAND.fg };
+  const head = entry.command
+    .split('\n')
+    .flatMap((para) => wrap([{ text: para, ...band }], Math.max(1, columns - 2)))
+    .map((line, i) => pad([{ text: i === 0 ? '! ' : '  ', color: AMBER, bg: USER_BAND.bg, chrome: true }, ...line], columns, band));
+  const shown = expanded || entry.output.length <= SHELL_PREVIEW ? entry.output : entry.output.slice(-SHELL_PREVIEW);
+  const hidden = entry.output.length - shown.length;
+  const indent: Seg = { text: '  ', chrome: true };
+  const out: Line[] = hidden ? [[indent, { text: `… ${hidden} earlier lines · ctrl+o to show them`, dim: true }]] : [];
+  for (const line of shown) out.push(...hardWrap([{ text: line.replace(/\t/g, '  ') || ' ' }], Math.max(1, columns - 2)).map((l) => [indent, ...l]));
+  if (entry.note) out.push([indent, { text: entry.note, dim: true }]);
+  if (entry.code !== undefined && (entry.stopped || entry.code !== 0)) {
+    const ms = entry.ms ?? 0;
+    out.push([indent, { text: '✗ ', color: ERROR }, { text: entry.stopped ? `stopped after ${duration(ms)}` : `exit ${entry.code ?? '?'} · ${duration(ms)}`, dim: true }]);
+  }
+  return [...head, ...out];
+}
+
+// The line of a tool still running, with the spinner's frame.
+export function runningToolLine(frame: string, verb: string, target: string, columns: number): Line[] {
+  return wrap([{ text: `${frame} `, chrome: true }, { text: `${verb} ${target}`, dim: true }], prose(columns), [{ text: '  ' }]);
 }
 
 const s = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;

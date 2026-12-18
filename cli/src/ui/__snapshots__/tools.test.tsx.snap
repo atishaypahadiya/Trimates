@@ -1,0 +1,77 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`tool calls on screen > draws a search and its results at 80 columns 1`] = `
+"  > tea?
+
+  ● Searched "green tea prices 2026"
+    2 results
+
+  ● About $5 a box."
+`;
+
+exports[`tool calls on screen > draws a search and its results at 80 columns 2`] = `
+"  > tea?
+
+  ● Searched "green tea prices 2026"
+    2 results
+      https://tea.example/prices/2026/green?region=all · Green tea prices in 20
+      26, by region and grade, with a long title that runs on
+      https://cups.example/ · Cups
+
+  ● About $5 a box."
+`;
+
+exports[`tool calls on screen > draws a search and its results at 120 columns 1`] = `
+"  > tea?
+
+  ● Searched "green tea prices 2026"
+    2 results
+
+  ● About $5 a box."
+`;
+
+exports[`tool calls on screen > draws a search and its results at 120 columns 2`] = `
+"  > tea?
+
+  ● Searched "green tea prices 2026"
+    2 results
+      https://tea.example/prices/2026/green?region=all · Green tea prices in 2026, by region and grade, with a long tit
+      le that runs on
+      https://cups.example/ · Cups
+
+  ● About $5 a box."
+`;
+
+exports[`tool calls on screen > stack as two-line entries, then one blank line and the reply, at 80 columns 1`] = `
+"  > what is the plan?
+
+  ● I will look around.
+
+  ● Listed ~/shop
+    2 entries
+  ● Read ~/shop/PLAN.md
+    94 lines
+  ✗ Blocked ~/.ssh/id_rsa
+    Sensitive credential path
+
+  ● The plan has 94 steps.
+
+  Worked for Ns · ↓ 22 tokens"
+`;
+
+exports[`tool calls on screen > stack as two-line entries, then one blank line and the reply, at 120 columns 1`] = `
+"  > what is the plan?
+
+  ● I will look around.
+
+  ● Listed ~/shop
+    2 entries
+  ● Read ~/shop/PLAN.md
+    94 lines
+  ✗ Blocked ~/.ssh/id_rsa
+    Sensitive credential path
+
+  ● The plan has 94 steps.
+
+  Worked for Ns · ↓ 22 tokens"
+`;

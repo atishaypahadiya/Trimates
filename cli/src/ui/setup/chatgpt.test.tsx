@@ -58,7 +58,7 @@ describe('signing in with ChatGPT', () => {
     expect(JSON.stringify(config)).not.toContain(chatgpt.current().refresh);
 
     await press(r, '\r');
-    expect(r.lastFrame()).toMatch(/gpt-6\.2-sol · Using ChatGPT plan · no agent$/m);
+    await expect.poll(() => r.lastFrame()).toMatch(/gpt-6\.2-sol · Using ChatGPT plan · no agent$/m);
     await press(r, 'hello', '\r');
     await until(r, (f) => f.includes('Hello from your plan.'));
     const sent = chatgpt.server.requests.find((x) => x.path === '/v1/responses')!;
@@ -148,7 +148,7 @@ describe('a saved ChatGPT sign-in', () => {
     const before = first.chatgpt.current();
     const r = renderAt(<App version="0.0.1" folder={FOLDER} services={first.s} />, 80);
     await tick();
-    expect(r.lastFrame()).toMatch(/gpt-6\.2-sol · Using ChatGPT plan · no agent$/m);
+    await expect.poll(() => r.lastFrame()).toMatch(/gpt-6\.2-sol · Using ChatGPT plan · no agent$/m);
     await press(r, 'hi', '\r');
     await until(r, (f) => f.includes('Hello from your plan.'));
     const after = first.chatgpt.current();

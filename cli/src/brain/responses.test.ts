@@ -62,6 +62,7 @@ describe('the Responses brain, with xAI', () => {
       { type: 'thinking', text: ' for more.' },
       { type: 'text', text: 'Neural' },
       { type: 'text', text: ' nets.' },
+      { type: 'usage', input: 1, output: 2 },
     ]);
     const req = s.requests[0]!;
     expect(req.headers.authorization).toBe(`Bearer ${KEY}`);

@@ -12,12 +12,12 @@ describe('the blank chat', () => {
     const out = lines(renderAt(<App version="0.0.1" folder={FOLDER} services={services()} />, 80, 24).lastFrame());
     expect(out).toHaveLength(24);
     expect(out[0]).toMatch(/^ {2}d8888888 .*● ● ● +v0\.0\.1$/);
-    expect(out[5]).toBe('  Anthropic · claude-opus-5-5 · /Users/someone/projects/shop');
+    expect(out[5]).toBe('  Anthropic · claude-opus-5-5 · ~/projects/shop');
     expect(out.slice(6, 20).every((l) => l.trim() === '')).toBe(true);
     expect(out[20]).toBe(`  ${'─'.repeat(77)}`);
-    expect(out[21]).toMatch(/^ {2}> *$/);
+    expect(out[21]).toMatch(/^ {2}> Ask Trimates anything, or type \/ for commands$/);
     expect(out[22]).toBe(`  ${'─'.repeat(77)}`);
-    expect(out[23]).toMatch(/^ {2}\/ for commands · esc to stop +claude-opus-5-5 · no agent$/);
+    expect(out[23]).toMatch(/^ {2}▸ ask on writes \(shift\+tab\) · \/ for commands +claude-opus-5-5 · no agent$/);
   });
 
   it('keeps two columns free on the left and one on the right, with the rules, version and hint ending at the same column', () => {
@@ -42,7 +42,7 @@ describe('the blank chat', () => {
     expect(box[0]!.indexOf('─')).toBe(2);
     expect(box[1]!.indexOf('>')).toBe(2);
     expect(box[1]!.indexOf('x')).toBe(4);
-    expect(below[0]!.indexOf('/')).toBe(2);
+    expect(below[0]!.indexOf('▸')).toBe(2);
   });
 
   it('shows what is typed', async () => {
@@ -52,10 +52,10 @@ describe('the blank chat', () => {
     await tick();
     r.stdin.write('s');
     await tick();
-    expect(screen(r.lastFrame()).box[1]).toMatch(/^ {2}> checks *$/);
+    await expect.poll(() => screen(r.lastFrame()).box[1]).toMatch(/^ {2}> checks *$/);
     r.stdin.write('\x7f');
     await tick();
-    expect(screen(r.lastFrame()).box[1]).toMatch(/^ {2}> check *$/);
+    await expect.poll(() => screen(r.lastFrame()).box[1]).toMatch(/^ {2}> check *$/);
   });
 
   it('keeps every key typed faster than the screen redraws', async () => {
@@ -64,7 +64,7 @@ describe('the blank chat', () => {
     for (const key of 'fast') r.stdin.write(key);
     r.stdin.write('\x7f');
     await tick();
-    expect(screen(r.lastFrame()).box[1]).toMatch(/^ {2}> fas *$/);
+    await expect.poll(() => screen(r.lastFrame()).box[1]).toMatch(/^ {2}> fas *$/);
   });
 
   it('exits on /exit typed together with its Enter, as a slow link delivers it', async () => {

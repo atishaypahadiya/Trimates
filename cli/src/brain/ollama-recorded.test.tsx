@@ -46,7 +46,7 @@ async function ollama(show: Buffer | null = SHOW) {
 
 async function parts(url: string) {
   const out: TextPart[] = [];
-  for await (const p of localBrain('ollama', url, 'qwen3:4b').stream('system', [{ role: 'user', content: 'wassup' }], new AbortController().signal)) if (p.type !== 'served') out.push(p);
+  for await (const p of localBrain('ollama', url, 'qwen3:4b').stream('system', [{ role: 'user', content: 'wassup' }], new AbortController().signal)) if (p.type === 'text' || p.type === 'thinking') out.push(p);
   return out;
 }
 
@@ -140,7 +140,7 @@ describe('Ollama with qwen3:4b, stopped while it is still thinking', () => {
     const out: TextPart[] = [];
     const run = (async () => {
       try {
-        for await (const p of localBrain('ollama', s.url, 'qwen3:4b').stream('system', [{ role: 'user', content: 'wassup' }], abort.signal)) if (p.type !== 'served') out.push(p);
+        for await (const p of localBrain('ollama', s.url, 'qwen3:4b').stream('system', [{ role: 'user', content: 'wassup' }], abort.signal)) if (p.type === 'text' || p.type === 'thinking') out.push(p);
       } catch {}
     })();
     for (let i = 0; i < 50 && !out.length; i++) await tick();
@@ -182,6 +182,6 @@ describe('Ollama with qwen3:4b, stopped while it is still thinking', () => {
     r.stdin.write('\x1b');
     await new Promise((resolve) => setTimeout(resolve, 300));
     for (const words of [REASONING, 'the user', 'casual']) expect(r.allFrames()).not.toContain(words);
-    expect(screen(r.lastFrame()).transcript.slice(-3)).toEqual(['  Thought for 1s', '', '  Interrupted · what should Trimates do instead?']);
+    await expect.poll(() => screen(r.lastFrame()).transcript.slice(-3)).toEqual(['  Thought for 1s', '', '  Interrupted · what should Trimates do instead?']);
   });
 });

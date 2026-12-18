@@ -1,16 +1,48 @@
-export type ChatMessage = { role: 'user' | 'assistant'; content: string };
+export type ToolCall = { id: string; name: string; input: Record<string, unknown> };
+export type ToolResult = { id: string; name: string; output: string; isError?: boolean };
+// A tool as the model is told of it: its parameters are a JSON Schema object.
+export type ToolSpec = { name: string; description: string; parameters: Record<string, unknown> };
+// The provider's own form of an assistant turn, sent back as it came: Anthropic needs its thinking blocks
+// and Gemini its thought signatures back unchanged when tools are in use. Any other provider ignores it.
+export type Native = { provider: string; data: unknown };
+
+export type ChatMessage =
+  | { role: 'user'; content: string }
+  | { role: 'assistant'; content: string; toolCalls?: ToolCall[]; native?: Native }
+  | { role: 'tool'; results: ToolResult[] };
 
 // Reasoning models send their thinking before the answer; the screen keeps it apart.
 // replacesThinking: what was sent as thinking was the reply after all, as when a reasoning block never closed.
 // served: the model that is answering, when the provider can answer with another than the one asked for.
+// tool_call: a call the model made, complete; native: the turn in the provider's form, at its end;
+// notice: something to tell the person in one dim line, such as a model that cannot use tools.
+// search: a web search the provider ran itself, with what it found or why it failed. results is left out
+// when the provider does not say, as when its sources only show as citations in the reply.
+export type SearchPart = { type: 'search'; query: string; results?: { title: string; url: string }[]; error?: string };
+// usage: the provider's own count for this request so far: input is everything it was sent, output what it
+// has written, thinking included. Either can come alone, and output grows as the reply does.
+export type UsagePart = { type: 'usage'; input?: number; output?: number };
 export type TextPart = { type: 'text' | 'thinking'; text: string; replacesThinking?: boolean };
-export type StreamPart = TextPart | { type: 'served'; model: string };
+export type StreamPart =
+  | TextPart
+  | { type: 'served'; model: string }
+  | { type: 'tool_call'; call: ToolCall }
+  | { type: 'native'; native: Native }
+  | { type: 'notice'; text: string }
+  | SearchPart
+  | UsagePart;
 
 export interface Brain {
   readonly provider: string;
   readonly model: string;
-  // Yields the reply as it arrives. Throws a BrainError.
-  stream(system: string, messages: readonly ChatMessage[], signal: AbortSignal): AsyncIterable<StreamPart>;
+  // The effort Trimates asks this model for, where the provider takes one.
+  readonly effort?: string;
+  // Whether the provider searches the web itself; if not, Trimates offers its own web_search tool.
+  readonly nativeSearch?: boolean;
+  // How many tokens the model can be sent, where the provider says; undefined where it does not.
+  contextWindow?(signal?: AbortSignal): Promise<number | undefined>;
+  // Yields the reply as it arrives. Throws a BrainError. With tools, the reply may end in tool calls.
+  stream(system: string, messages: readonly ChatMessage[], signal: AbortSignal, tools?: readonly ToolSpec[]): AsyncIterable<StreamPart>;
   listModels(signal?: AbortSignal): Promise<string[]>;
   withModel(model: string): Brain;
 }
@@ -37,6 +69,36 @@ const HINTS: Record<BrainErrorKind, string> = {
   'not-found': 'The provider does not know this model. Pick another with /model.',
   other: 'Something went wrong talking to the provider.',
 };
+
+// What a message says in words: tool results say nothing.
+export const textOf = (m: ChatMessage) => (m.role === 'tool' ? '' : m.content);
+
+// A tool call's arguments as JSON text from the provider; anything that is not an object is no arguments.
+export function parseArguments(text: string | undefined): Record<string, unknown> {
+  try {
+    const value: unknown = JSON.parse(text || '{}');
+    return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+  } catch {
+    return {};
+  }
+}
+
+// For a model that cannot take tools: what earlier tool calls found, said in words.
+export function inWords(messages: readonly ChatMessage[]): { role: 'user' | 'assistant'; content: string }[] {
+  const out: { role: 'user' | 'assistant'; content: string }[] = [];
+  for (const m of messages) {
+    const next =
+      m.role === 'tool'
+        ? { role: 'user' as const, content: m.results.map((r) => `[${r.name} returned]\n${r.output}`).join('\n\n') }
+        : m.role === 'assistant'
+          ? { role: 'assistant' as const, content: [m.content, ...(m.toolCalls ?? []).map((c) => `[called ${c.name} ${JSON.stringify(c.input)}]`)].filter(Boolean).join('\n') }
+          : m;
+    const last = out.at(-1);
+    if (last && last.role === next.role) last.content += `\n\n${next.content}`;
+    else if (next.content) out.push({ ...next });
+  }
+  return out;
+}
 
 export function hint(error: BrainError): string {
   return error.advice ?? HINTS[error.kind];

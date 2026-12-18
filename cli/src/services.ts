@@ -23,9 +23,13 @@ export type Services = {
   sessions: SessionStore;
   keys: KeyStore;
   env: NodeJS.ProcessEnv;
+  // The home folder, which paths shown to the person and sent to the model write as ~.
+  home: string;
   apiBrain: (id: ProviderId, model: string, key: string) => Brain;
   localBrain: (kind: ServerKind, url: string, model: string, apiKey?: string) => Brain;
   local: LocalServices;
   clipboard: (text: string) => Promise<void>;
   chatgpt: { endpoints: ChatGPTEndpoints; openBrowser: (url: string) => Promise<void> };
+  // How long the quiet look at a folder may take; AMBIENT_BUDGET_MS when left out. Tests on busy machines need longer.
+  lookBudgetMs?: number;
 };

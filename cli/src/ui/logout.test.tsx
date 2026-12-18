@@ -35,7 +35,7 @@ async function signedIn(revokeAt?: string) {
   s.keys.set('chatgpt', JSON.stringify(credential));
   const r = renderAt(<App version="0.0.1" folder={FOLDER} services={s} />, 80);
   await tick();
-  expect(r.lastFrame()).toContain('Using ChatGPT plan');
+  await expect.poll(() => r.lastFrame()).toContain('Using ChatGPT plan');
   return { chatgpt, credential, s, r };
 }
 

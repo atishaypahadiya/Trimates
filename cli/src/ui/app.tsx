@@ -1,4 +1,14 @@
-import { homedir } from 'node:os';
+import { spawn } from 'node:child_process';
+import { statSync } from 'node:fs';
+import { BackgroundShells, type Job } from '../agent/background.js';
+import { Ambient } from '../agent/ambient.js';
+import { describeReferences, MentionIndex, references } from './mentions.js';
+import { MAX_ROUNDS, type Workspace } from '../agent/loop.js';
+import { jobState } from '../tools/commands.js';
+import { isSecret, oneLine, resolvePath, tidy } from '../tools/paths.js';
+import { type Mode, MODES, SessionRules } from '../tools/permissions.js';
+import { KILL_GRACE_MS } from '../tools/shell.js';
+import { forModel } from '../tools/truncate.js';
 import { Text, useApp, useInput, useWindowSize } from 'ink';
 import { Component, type ReactNode, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import type { Brain } from '../brain/brain.js';
@@ -8,26 +18,34 @@ import { resumeBrain } from '../brain/resume.js';
 import type { BrainChoice } from '../config/store.js';
 import { isTrusted, trust } from '../config/trust.js';
 import { modelName, SERVER_NAMES, type ServerKind } from '../local/detect.js';
-import { errorMessage } from '../term/errors.js';
+import { errorMessage, scrub } from '../term/errors.js';
 import type { Services } from '../services.js';
-import { collapsible, duration, entryLines, stack } from './blocks.js';
+import { collapsible, duration, entryLines, runningToolLine, stack } from './blocks.js';
 import { ChatInput } from './chat.js';
 import { COMMANDS, SHORTCUTS } from './commands.js';
 import { useConversation } from './conversation.js';
 import { type HeaderInfo, headerLines } from './header-lines.js';
 import { ModelPicker } from './model-picker.js';
+import { CommandPermission } from './permission.js';
 import type { Draft } from './prompt.js';
 import { Screen, TerminalContext } from './screen.js';
 import { Setup } from './setup/setup.js';
 import { contentWidth } from './theme.js';
+import { FRAMES } from './status.js';
 import { TrustPrompt } from './trust.js';
 
 const DOUBLE_PRESS_MS = 2000;
+// A finished background shell stays under the input this long.
+const JOB_LINGER_MS = 120_000;
+// What a ! command keeps of its output, for the screen and the model.
+const BANG_LINES = 2000;
 // How long the hint line says what a selection copied.
 export const TOAST_MS = 1500;
 // A run this long rings when it ends, if the terminal is not in front.
 const NOTIFY_MS = 30_000;
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
+// Shown under the working line when nothing on the screen calls for a tip of its own; one a turn.
+const TIPS = ['Start a message with ! to run a shell command yourself', 'Keep typing: a message sent now waits its turn', '/permissions lists what runs without asking this session'];
 const providerName = (choice: Exclude<BrainChoice, { kind: 'local' }>) =>
   choice.kind === 'chatgpt' ? 'ChatGPT plan' : (PROVIDERS.find((p) => p.id === choice.provider)?.name ?? choice.provider);
 
@@ -67,6 +85,12 @@ function Crash(): ReactNode {
   throw new Error('a crash asked for with /crash');
 }
 
+const MODE_NOTE: Record<Mode, string> = {
+  ask: 'Every command that changes something asks first. Answer "don\'t ask again" to allow one for this session.',
+  auto: 'Auto mode: a command that "don\'t ask again" could allow runs without asking. Anything Trimates warns about still asks, and credentials stay refused.',
+  'read-only': 'Read-only mode: only commands that read run, and nothing is fetched from this computer or its network.',
+};
+
 export function App(props: Props) {
   return (
     <Boundary {...(props.onCrash ? { onCrash: props.onCrash } : {})}>
@@ -89,11 +113,90 @@ function Shell({ version, folder, services, resume = false, dev = false, onRepor
   const [crashing, setCrashing] = useState(false);
   const [saved] = useState(() => (resume && isTrusted(services.config, folder) ? services.sessions.load(folder) : undefined));
   const convo = useConversation(folder, saved ? { entries: [...saved.entries, { kind: 'note', text: 'Continuing the last conversation in this folder.' }], messages: saved.messages } : resume ? { entries: [{ kind: 'note', text: 'No earlier conversation in this folder. This is a new one.' }] } : {});
+  // Where the tools work from: the launch folder until set_workdir moves it, kept with the conversation.
+  const [cwd, setCwdState] = useState(() => {
+    try {
+      if (saved?.cwd && statSync(saved.cwd).isDirectory()) return saved.cwd;
+    } catch {}
+    return folder;
+  });
+  const cwdNow = useRef(cwd);
+  // For the whole session: what the person allowed without asking, and the shells running in the background.
+  const [rules] = useState(() => new SessionRules());
+  // Kept on the rules, where the tools read it as they run, and here to redraw the footer.
+  const [mode, setMode] = useState<Mode>(rules.mode);
+  const cycleMode = () => {
+    rules.mode = MODES[(MODES.indexOf(rules.mode) + 1) % MODES.length]!;
+    setMode(rules.mode);
+  };
+  const [jobs] = useState(() => new BackgroundShells(services.env));
+  const [ambient] = useState(() => new Ambient(services.home, services.env, services.lookBudgetMs));
+  // The files @ suggests, read the first time @ is typed in a folder; the screen redraws as they come in.
+  const [, setFilesRead] = useState(0);
+  const [mentionIndex] = useState(() => new MentionIndex(services.home, () => setFilesRead((n) => n + 1)));
+  const workspace: Workspace = {
+    cwd: () => cwdNow.current,
+    setCwd: (dir) => {
+      cwdNow.current = dir;
+      setCwdState(dir);
+    },
+    home: services.home,
+    env: services.env,
+    jobs,
+  };
+  // What the next message tells the model first: ! commands the person ran since the last one.
+  const context = useRef<string[]>([]);
+  const [bang, setBang] = useState<{ command: string; output: string[]; startedAt: number } | undefined>(undefined);
+  const bangStop = useRef<(() => void) | undefined>(undefined);
+  const [, setJobTick] = useState(0);
+  const [frame, setFrame] = useState(0);
+  const toolsRunning = !!convo.live?.tools.length || jobs.running().length > 0 || bang !== undefined;
+  useEffect(() => {
+    if (!toolsRunning) return;
+    const timer = setInterval(() => setFrame((f) => f + 1), 100);
+    return () => clearInterval(timer);
+  }, [toolsRunning]);
+  useEffect(() => {
+    let timer: NodeJS.Timeout | undefined;
+    const changed = () => {
+      timer ??= setTimeout(() => {
+        timer = undefined;
+        setJobTick((n) => n + 1);
+      }, 100);
+    };
+    // A job that ends while the person is in another window rings, as a long reply does.
+    const ended = (job: Job) => {
+      if (terminal?.focused === false) terminal.notify(`Trimates: ${job.label} ${jobState(job)}`);
+    };
+    jobs.on('change', changed);
+    jobs.on('end', ended);
+    return () => {
+      clearTimeout(timer);
+      jobs.off('change', changed);
+      jobs.off('end', ended);
+      // Closed from outside, by SIGTERM or the terminal going away: the jobs go at once, and the summary still counts them.
+      const running = jobs.running().length;
+      if (running && !leaving.current) {
+        stoppedJobs.current = running;
+        onReport?.(reportNow.current());
+      }
+      jobs.killAll();
+    };
+  }, []);
+  const stoppedJobs = useRef(0);
+  const leaving = useRef(false);
   const startedAt = useRef(Date.now());
   const sentHere = useRef(0);
   const [lastCtrlC, setLastCtrlC] = useState(0);
   const [load, setLoad] = useState<Draft | undefined>(undefined);
   const [queued, setQueued] = useState<string[]>([]);
+  // The queue as of the last render, for a key that takes from it before the next.
+  const queuedNow = useRef<string[]>([]);
+  queuedNow.current = queued;
+  // After Esc the queue waits for the person rather than going on; sending anything lets it go on again.
+  const [held, setHeld] = useState(false);
+  // Taken from the queue by ctrl+x ctrl+s, to send once the reply it stopped has ended.
+  const sendNext = useRef<string | undefined>(undefined);
   const [expanded, setExpanded] = useState<ReadonlySet<number>>(new Set());
   const terminal = useContext(TerminalContext);
   const [toast, setToast] = useState<string | undefined>(undefined);
@@ -118,24 +221,38 @@ function Shell({ version, folder, services, resume = false, dev = false, onRepor
   // Saved after each finished turn, so --continue has it however Trimates stops.
   useEffect(() => {
     if (convo.live || !convo.messages.current.length) return;
-    services.sessions.save({ folder, savedAt: new Date().toISOString(), entries: convo.entries, messages: convo.messages.current });
-  }, [convo.entries, convo.live, folder, services.sessions, convo.messages]);
+    services.sessions.save({ folder, savedAt: new Date().toISOString(), entries: convo.entries, messages: convo.messages.current, ...(cwd !== folder ? { cwd } : {}) });
+  }, [convo.entries, convo.live, folder, services.sessions, convo.messages, cwd]);
 
   const report = (): ExitReport => {
     if (stage.name === 'declined') return { lines: [{ text: 'Not trusted. Trimates read nothing and stopped.' }] };
-    if (!convo.messages.current.length) return { lines: [] };
+    const stopped = stoppedJobs.current ? [{ text: `Stopped ${plural(stoppedJobs.current, 'background job')}`, dim: true }] : [];
+    if (!convo.messages.current.length) return { lines: stopped };
     const n = sentHere.current;
     const model = stage.name === 'chat' ? modelName(stage.brain.model) : undefined;
     const summary = n ? `${plural(n, 'message')}${model ? ` with ${model}` : ''} · ${duration(Date.now() - startedAt.current)}` : 'No new messages.';
-    return { lines: [{ text: summary, dim: true }, { text: 'Resume with trimates --continue' }] };
+    return { lines: [{ text: summary, dim: true }, ...stopped, { text: 'Resume with trimates --continue' }] };
   };
+  const reportNow = useRef(report);
+  reportNow.current = report;
   useEffect(() => {
     onReport?.(report());
   });
 
+  // Background shells are stopped first, and the summary says how many there were.
   const leave = () => {
-    onReport?.(report());
-    exit();
+    if (leaving.current) return;
+    leaving.current = true;
+    bangStop.current?.();
+    const running = jobs.running().length;
+    const finish = () => {
+      stoppedJobs.current = running;
+      onReport?.(report());
+      exit();
+    };
+    if (!running) return finish();
+    setToast(`Stopping ${plural(running, 'background job')}…`);
+    void jobs.shutdown().then(finish);
   };
 
   useEffect(() => {
@@ -154,9 +271,14 @@ function Shell({ version, folder, services, resume = false, dev = false, onRepor
     if (key.ctrl && input === 'o') {
       const latest = convo.entries.findLastIndex(collapsible);
       if (latest === -1) return;
+      // Tools that ran together open together.
+      let first = latest;
+      while (convo.entries[latest]!.kind === 'tool' && convo.entries[first - 1]?.kind === 'tool') first--;
+      const group = Array.from({ length: latest - first + 1 }, (_, i) => first + i).filter((i) => collapsible(convo.entries[i]!));
       return setExpanded((now) => {
         const next = new Set(now);
-        if (!next.delete(latest)) next.add(latest);
+        const open = next.has(latest);
+        for (const i of group) open ? next.delete(i) : next.add(i);
         return next;
       });
     }
@@ -165,25 +287,49 @@ function Shell({ version, folder, services, resume = false, dev = false, onRepor
     setLastCtrlC(Date.now());
     fill('');
     setQueued([]);
+    setHeld(false);
+    sendNext.current = undefined;
     convo.stop();
+    bangStop.current?.();
   });
+
+  // A quiet look at the folder for the model, once it is trusted and the chat is on screen, and again on
+  // each move; a turn waits for it at most its short budget.
+  const chatting = stage.name === 'chat';
+  useEffect(() => {
+    if (!chatting) return;
+    const later = setTimeout(() => void ambient.look(cwd), 0);
+    return () => clearTimeout(later);
+  }, [chatting, cwd, ambient]);
 
   const width = contentWidth(columns);
   const info = useMemo((): HeaderInfo => {
-    const home = homedir();
-    const shown = folder === home || folder.startsWith(`${home}/`) ? `~${folder.slice(home.length)}` : folder;
+    const home = services.home;
+    const shown = cwd === home || cwd.startsWith(`${home}/`) ? `~${cwd.slice(home.length)}` : cwd;
     if (stage.name !== 'chat') return { folder: shown };
     const choice = services.config.read().brain;
     const where = choice?.kind === 'local' ? (SERVER_NAMES[choice.server as ServerKind] ?? choice.server) : choice ? providerName(choice) : undefined;
     return { ...(where ? { where } : {}), model: modelName(stage.brain.model), folder: shown };
-  }, [stage, folder, services.config]);
+  }, [stage, cwd, services.config]);
   const lines = useMemo(() => {
     // The input takes five rows: a blank one, its two rules, the input row and the status row.
-    const blocks = [headerLines(width, version, info, rows - 5), ...convo.entries.map((e, i) => entryLines(e, width, expanded.has(i)))];
+    const blocks = [headerLines(width, version, info, rows - 5)];
+    // Tools one after another stack without blank lines between them; a blank line comes before the reply.
+    convo.entries.forEach((e, i) => {
+      const block = entryLines(e, width, expanded.has(i));
+      if (e.kind === 'tool' && convo.entries[i - 1]?.kind === 'tool') blocks.at(-1)!.push(...block);
+      else blocks.push(block);
+    });
+    const running = (convo.live?.tools ?? []).flatMap((t) => runningToolLine(FRAMES[frame % FRAMES.length]!, t.verb, t.target, width));
+    if (running.length) {
+      if (convo.entries.at(-1)?.kind === 'tool') blocks.at(-1)!.push(...running);
+      else blocks.push(running);
+    }
     if (convo.live?.text) blocks.push(entryLines({ kind: 'assistant', text: convo.live.text }, width));
+    if (bang) blocks.push(entryLines({ kind: 'shell', command: bang.command, output: bang.output }, width));
     return stack(blocks);
-  }, [width, rows, version, info, convo.entries, convo.live, expanded]);
-  const tail = `${convo.entries.length}:${convo.live?.text.length ?? -1}`;
+  }, [width, rows, version, info, convo.entries, convo.live, expanded, frame, bang]);
+  const tail = `${convo.entries.length}:${convo.live?.text.length ?? -1}:${bang?.output.length ?? -1}`;
 
   const answer = (trusted: boolean) => {
     if (!trusted) return setStage({ name: 'declined' });
@@ -211,7 +357,7 @@ function Shell({ version, folder, services, resume = false, dev = false, onRepor
           rows: [
             ['Model', modelName(brain.model)],
             ['Runs on', where],
-            ['Folder', folder],
+            ['Folder', cwd],
             ['Agent', 'none yet: coding agents come next'],
             ['Conversation', plural(convo.messages.current.filter((m) => m.role === 'user').length, 'message')],
           ],
@@ -237,6 +383,24 @@ function Shell({ version, folder, services, resume = false, dev = false, onRepor
       case '/logout':
         logout();
         return true;
+      case '/permissions': {
+        const allowed = rules.list();
+        const addresses = rules.listOrigins();
+        convo.append(
+          allowed.length || addresses.length
+            ? {
+                kind: 'info',
+                rows: [
+                  ...(allowed.length ? [['Allowed without asking', allowed.join(', ')] as [string, string]] : []),
+                  ...(addresses.length ? [['Addresses to fetch', addresses.join(', ')] as [string, string]] : []),
+                  ['Lasts', 'until Trimates quits'],
+                ],
+              }
+            : { kind: 'note', text: MODE_NOTE[mode] },
+        );
+        if ((allowed.length || addresses.length) && mode !== 'ask') convo.append({ kind: 'note', text: MODE_NOTE[mode] });
+        return true;
+      }
     }
     if (dev && name === '/crash') {
       if (arg === 'later')
@@ -249,36 +413,147 @@ function Shell({ version, folder, services, resume = false, dev = false, onRepor
     return false;
   };
 
+  // A ! command the person runs themselves: no question asked, Escape stops it, and the model hears of it
+  // with their next message.
+  const runBang = (raw: string) => {
+    const command = raw.slice(1).trim();
+    if (!command) return;
+    const home = services.home;
+    const cd = /^cd(?:\s+(.+))?$/.exec(command);
+    if (cd) {
+      const target = resolvePath((cd[1] ?? '~').trim().replace(/^(["'])(.*)\1$/, '$2'), { cwd: cwdNow.current, home });
+      let folder = false;
+      try {
+        folder = statSync(target).isDirectory();
+      } catch {}
+      if (!folder || isSecret(target, home)) return convo.append({ kind: 'shell', command, output: [folder ? 'Blocked: sensitive credential path' : `No such folder: ${tidy(target, home)}`], code: 1, ms: 0 });
+      workspace.setCwd(target);
+      context.current.push(`The user moved the working directory to ${oneLine(tidy(target, home))}.`);
+      return convo.append({ kind: 'shell', command, output: [], code: 0, ms: 0, note: `Working directory: ${tidy(target, home)}` });
+    }
+    const dir = cwdNow.current;
+    const startedAt = Date.now();
+    const output: string[] = [];
+    let partial = '';
+    let stopped = false;
+    setBang({ command, output: [], startedAt });
+    const child = spawn(services.env.SHELL || '/bin/zsh', ['-lc', command], { cwd: dir, detached: true, stdio: ['ignore', 'pipe', 'pipe'], env: services.env });
+    const take = (chunk: Buffer) => {
+      const parts = (partial + chunk.toString('utf8')).split('\n');
+      partial = parts.pop()!;
+      for (const p of parts) output.push(scrub(p.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '').split('\r').filter(Boolean).at(-1) ?? '', services.env));
+      if (output.length > BANG_LINES) output.splice(0, output.length - BANG_LINES);
+      setBang({ command, output: [...output], startedAt });
+    };
+    child.stdout.on('data', take);
+    child.stderr.on('data', take);
+    let killer: NodeJS.Timeout | undefined;
+    const kill = (signal: NodeJS.Signals) => {
+      try {
+        process.kill(-child.pid!, signal);
+      } catch {}
+    };
+    bangStop.current = () => {
+      stopped = true;
+      kill('SIGTERM');
+      killer = setTimeout(() => kill('SIGKILL'), KILL_GRACE_MS);
+    };
+    const finish = (code: number | null, error?: Error) => {
+      clearTimeout(killer);
+      kill('SIGKILL');
+      bangStop.current = undefined;
+      if (partial) output.push(scrub(partial, services.env));
+      if (error) output.push(error.message);
+      const ms = Date.now() - startedAt;
+      setBang(undefined);
+      convo.append({ kind: 'shell', command, output, code, ms, ...(stopped ? { stopped: true } : {}) });
+      const ended = stopped ? 'stopped' : `exit ${code ?? '?'}`;
+      context.current.push(`The user ran this in their own shell, in ${oneLine(tidy(dir, home))}:\n$ ${command}\n${forModel(output.join('\n')) || '(no output)'}\n[${ended}]`);
+    };
+    child.on('error', (error) => finish(null, error));
+    child.on('close', (code) => finish(code));
+  };
+
+  // What the model is told first: ! commands since the last message, and background jobs that ended without its hearing.
+  const takeContext = (): string[] => {
+    const notes = context.current.splice(0);
+    for (const job of jobs.list())
+      if (job.status !== 'running' && !job.reported) {
+        job.reported = true;
+        notes.push(`Background job ${job.id} (${job.label}) ended: ${jobState(job)}. read_background_output with id ${job.id} shows its output.`);
+      }
+    return notes;
+  };
+
   const run = (brain: Brain, text: string) => {
+    if (text.startsWith('!')) return runBang(text);
     sentHere.current++;
-    void convo.send(brain, text).then(({ outcome, ms }) => {
+    // Read when the message goes, which for a queued one may be after a move.
+    const pointed = describeReferences(references(text, cwdNow.current, services.home).refs, services.home);
+    void convo.send(brain, text, workspace, { maxRounds: services.config.read().toolRounds ?? MAX_ROUNDS, rules, context: [...takeContext(), ...(pointed ? [pointed] : [])], ambient }).then(({ outcome, ms }) => {
       if (outcome !== 'stopped' && ms >= NOTIFY_MS && terminal?.focused === false) terminal.notify(`Trimates: ${outcome === 'done' ? 'the reply is ready' : 'the reply failed'} after ${duration(ms)}`);
     });
   };
 
   const send = (brain: Brain, text: string) => {
-    if (convo.live) return setQueued((q) => [...q, text]);
+    if (convo.live || bang) return setQueued((q) => [...q, text]);
+    setHeld(false);
     run(brain, text);
   };
 
-  // A queued message goes when the reply before it is done; an interrupt hands the queue back to the input instead.
+  // Queued messages go in the order they came, each when the reply before it is done, unless Esc holds them.
   const brainNow = stage.name === 'chat' ? stage.brain : undefined;
   useEffect(() => {
-    if (convo.live || !queued.length || !brainNow) return;
+    if (convo.live || bang || !brainNow) return;
+    if (sendNext.current !== undefined) {
+      const text = sendNext.current;
+      sendNext.current = undefined;
+      return run(brainNow, text);
+    }
+    if (held || !queued.length) return;
     const [next, ...rest] = queued;
     setQueued(rest);
     run(brainNow, next!);
-  }, [convo.live, queued, brainNow]);
+  }, [convo.live, bang, queued, brainNow, held]);
 
+  // Esc stops what is running and keeps the queue, to edit with ↑ or send with ctrl+x ctrl+s.
   const stop = () => {
     convo.stop();
-    if (queued.length) {
-      fill(queued.join('\n'));
-      setQueued([]);
-    }
+    bangStop.current?.();
+    if (queuedNow.current.length) setHeld(true);
   };
 
-  const history = useMemo(() => convo.entries.flatMap((e) => (e.kind === 'user' ? [e.text] : [])), [convo.entries]);
+  // ctrl+x ctrl+s: the oldest queued message goes now, stopping the reply in its way the way Esc does.
+  const sendNow = () => {
+    const [first, ...rest] = queuedNow.current;
+    if (first === undefined || !brainNow) return;
+    setQueued(rest);
+    setHeld(false);
+    if (!convo.live && !bang) return run(brainNow, first);
+    sendNext.current = first;
+    convo.stop();
+    bangStop.current?.();
+  };
+
+  // ↑ in an empty box takes back the newest queued message to edit; Enter queues it again.
+  const pullQueued = (): string | undefined => {
+    const last = queuedNow.current.at(-1);
+    if (last === undefined) return undefined;
+    queuedNow.current = queuedNow.current.slice(0, -1);
+    setQueued(queuedNow.current);
+    return last;
+  };
+
+  const history = useMemo(() => convo.entries.flatMap((e) => (e.kind === 'user' ? [e.text] : e.kind === 'shell' ? [`!${e.command}`] : [])), [convo.entries]);
+  // The tip fits what is on the screen: output to open, then shells to see, then one of the rest.
+  const lastUser = convo.entries.findLastIndex((e) => e.kind === 'user');
+  const toolOutput = !!convo.live?.tools.length || convo.entries.some((e, i) => i > lastUser && e.kind === 'tool' && e.detail.length > 0);
+  const tip = toolOutput
+    ? `Press Ctrl+O to ${convo.entries.some((e, i) => i > lastUser && expanded.has(i)) ? 'collapse' : 'expand'} tool output`
+    : jobs.list().length
+      ? 'Press Ctrl+B to see background shells'
+      : TIPS[sentHere.current % TIPS.length]!;
+  const shownJobs = jobs.list().filter((j) => j.status === 'running' || Date.now() - (j.endedAt ?? 0) < JOB_LINGER_MS);
 
   // Forgets the model in use and what it was reached with, then goes back to choosing one.
   const logout = () => {
@@ -328,6 +603,20 @@ function Shell({ version, folder, services, resume = false, dev = false, onRepor
   };
 
   const notice = lastCtrlC ? 'press Ctrl+C again to exit' : toast;
+  // The model's context window, asked again after each reply until the provider says: Ollama knows only once loaded.
+  const [modelWindow, setWindow] = useState<{ model: string; tokens: number } | undefined>(undefined);
+  const chatBrain = stage.name === 'chat' ? stage.brain : undefined;
+  useEffect(() => {
+    if (!chatBrain?.contextWindow || modelWindow?.model === chatBrain.model || convo.live) return;
+    let current = true;
+    void chatBrain.contextWindow().then((tokens) => {
+      if (current && tokens) setWindow({ model: chatBrain.model, tokens });
+    });
+    return () => {
+      current = false;
+    };
+  }, [chatBrain, convo.live, modelWindow?.model]);
+  const fullness = convo.context !== undefined && modelWindow?.model === chatBrain?.model && modelWindow ? { used: convo.context, window: modelWindow.tokens } : undefined;
   return (
     <Screen lines={lines} tail={tail} onCopy={copySelection}>
       {crashing && <Crash />}
@@ -336,7 +625,9 @@ function Shell({ version, folder, services, resume = false, dev = false, onRepor
       {stage.name === 'declined' && <Text>Not trusted. Trimates read nothing and stopped.</Text>}
       {stage.name === 'setup' && <Setup services={services} {...(stage.restart ? { restart: stage.restart } : {})} onDone={(brain) => setStage({ name: 'chat', brain })} />}
       {stage.name === 'chat' &&
-        (picking ? (
+        (convo.asking ? (
+          <CommandPermission key={convo.asking.id} request={convo.asking.request} onAnswer={convo.asking.answer} />
+        ) : picking ? (
           <ModelPicker brain={stage.brain} {...pickFor(stage.brain)} onPick={(model) => switchModel(stage.brain, model)} onCancel={() => setPicking(false)} />
         ) : (
           <ChatInput
@@ -344,12 +635,23 @@ function Shell({ version, folder, services, resume = false, dev = false, onRepor
             live={convo.live}
             {...(convo.served ? { served: convo.served } : {})}
             queued={queued}
+            mode={mode}
+            onCycleMode={cycleMode}
+            folder={info.folder}
+            fresh={!convo.entries.some((e) => e.kind === 'user')}
+            tip={tip}
+            {...(bang ? { busy: { verb: 'Running', since: bang.startedAt } } : {})}
+            jobs={{ list: shownJobs, frame, tail: (id, n) => jobs.tail(id, n), viewRows: Math.max(4, rows - 14), onStop: (id) => void jobs.stop(id) }}
             history={history}
             commands={dev ? [...COMMANDS, { name: '/crash', description: 'Crash on purpose, to test the way out' }] : COMMANDS}
             {...(load ? { load } : {})}
             {...(notice ? { notice } : {})}
+            {...(fullness ? { context: fullness } : {})}
             onStop={stop}
+            onSendNow={sendNow}
+            onPullQueued={pullQueued}
             onSubmit={(text) => send(stage.brain, text)}
+            mentions={{ index: mentionIndex, cwd, home: services.home }}
             onCommand={(name, arg) => command(stage.brain, name, arg)}
           />
         ))}

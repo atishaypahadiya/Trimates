@@ -1,91 +1,198 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
+exports[`every component > A ! command at 60 columns 1`] = `
+"  28 of 28 · A ! command
+
+  ! git status --short
+     M src/auth.ts
+    ?? src/rate-limit.ts
+
+  ! npm test
+    FAIL src/auth.test.ts
+      login › rejects a wrong password
+    ✗ exit 1 · 4s
+
+  ! cd src
+    Working directory: ~/projects/shop/src"
+`;
+
+exports[`every component > A ! command at 80 columns 1`] = `
+"  28 of 28 · A ! command
+
+  ! git status --short
+     M src/auth.ts
+    ?? src/rate-limit.ts
+
+  ! npm test
+    FAIL src/auth.test.ts
+      login › rejects a wrong password
+    ✗ exit 1 · 4s
+
+  ! cd src
+    Working directory: ~/projects/shop/src"
+`;
+
+exports[`every component > A ! command at 120 columns 1`] = `
+"  28 of 28 · A ! command
+
+  ! git status --short
+     M src/auth.ts
+    ?? src/rate-limit.ts
+
+  ! npm test
+    FAIL src/auth.test.ts
+      login › rejects a wrong password
+    ✗ exit 1 · 4s
+
+  ! cd src
+    Working directory: ~/projects/shop/src"
+`;
+
 exports[`every component > A big paste, collapsed at 60 columns 1`] = `
-"  19 of 23 · A big paste, collapsed
+"  20 of 28 · A big paste, collapsed
 
   ─────────────────────────────────────────────────────────
   > [pasted 40 lines]
   ─────────────────────────────────────────────────────────
-  / for commands · esc to stop   claude-opus-5-5 · no agent"
+  ▸ ask on writes                claude-opus-5-5 · no agent"
 `;
 
 exports[`every component > A big paste, collapsed at 80 columns 1`] = `
-"  19 of 23 · A big paste, collapsed
+"  20 of 28 · A big paste, collapsed
 
   ─────────────────────────────────────────────────────────────────────────────
   > [pasted 40 lines]
   ─────────────────────────────────────────────────────────────────────────────
-  / for commands · esc to stop                       claude-opus-5-5 · no agent"
+  ▸ ask on writes (shift+tab) · / for commands       claude-opus-5-5 · no agent"
 `;
 
 exports[`every component > A big paste, collapsed at 120 columns 1`] = `
-"  19 of 23 · A big paste, collapsed
+"  20 of 28 · A big paste, collapsed
 
   ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
   > [pasted 40 lines]
   ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-  / for commands · esc to stop                                                               claude-opus-5-5 · no agent"
+  ▸ ask on writes (shift+tab to cycle) · / for commands                                      claude-opus-5-5 · no agent"
+`;
+
+exports[`every component > A dangerous command at 60 columns 1`] = `
+"  26 of 28 · A dangerous command
+
+  ╭───────────────────────────────────────────────────────╮
+  │ ✗ This command deletes files recursively without      │
+  │ asking                                                │
+  │                                                       │
+  │ Run this command?                                     │
+  │                                                       │
+  │   rm -rf dist node_modules                            │
+  │   in ~/projects/shop                                  │
+  │                                                       │
+  │ ❯ 1. Yes, run once                                    │
+  │   2. No                                               │
+  │                                                       │
+  │ ↑↓ or a number to choose · enter to confirm · esc for │
+  │  No                                                   │
+  ╰───────────────────────────────────────────────────────╯"
+`;
+
+exports[`every component > A dangerous command at 80 columns 1`] = `
+"  26 of 28 · A dangerous command
+
+  ╭──────────────────────────────────────────────────────────╮
+  │ ✗ This command deletes files recursively without asking  │
+  │                                                          │
+  │ Run this command?                                        │
+  │                                                          │
+  │   rm -rf dist node_modules                               │
+  │   in ~/projects/shop                                     │
+  │                                                          │
+  │ ❯ 1. Yes, run once                                       │
+  │   2. No                                                  │
+  │                                                          │
+  │ ↑↓ or a number to choose · enter to confirm · esc for No │
+  ╰──────────────────────────────────────────────────────────╯"
+`;
+
+exports[`every component > A dangerous command at 120 columns 1`] = `
+"  26 of 28 · A dangerous command
+
+  ╭──────────────────────────────────────────────────────────╮
+  │ ✗ This command deletes files recursively without asking  │
+  │                                                          │
+  │ Run this command?                                        │
+  │                                                          │
+  │   rm -rf dist node_modules                               │
+  │   in ~/projects/shop                                     │
+  │                                                          │
+  │ ❯ 1. Yes, run once                                       │
+  │   2. No                                                  │
+  │                                                          │
+  │ ↑↓ or a number to choose · enter to confirm · esc for No │
+  ╰──────────────────────────────────────────────────────────╯"
 `;
 
 exports[`every component > A failed action at 60 columns 1`] = `
-"  8 of 23 · A failed action
+"  8 of 28 · A failed action
 
   ● Erlang · started k6
     ✗ k6 is not installed. Install it with brew install k6."
 `;
 
 exports[`every component > A failed action at 80 columns 1`] = `
-"  8 of 23 · A failed action
+"  8 of 28 · A failed action
 
   ● Erlang · started k6
     ✗ k6 is not installed. Install it with brew install k6."
 `;
 
 exports[`every component > A failed action at 120 columns 1`] = `
-"  8 of 23 · A failed action
+"  8 of 28 · A failed action
 
   ● Erlang · started k6
     ✗ k6 is not installed. Install it with brew install k6."
 `;
 
 exports[`every component > A message queued while a reply runs at 60 columns 1`] = `
-"  15 of 23 · A message queued while a reply runs
+"  16 of 28 · A message queued while a reply runs
 
-  ⠋ Writing…  0s · esc to interrupt
-  > and check the signup page too  · queued
+  > and check the signup page too
+    └ Queued · ctrl+x ctrl+s to send now
+  ⠋ Working… (0s · ↓ 1 token · writing)
 
   ─────────────────────────────────────────────────────────
-  >
+  > Press up to edit queued messages
   ─────────────────────────────────────────────────────────
-  / for commands · esc to stop   claude-opus-5-5 · no agent"
+  ▸ ask on writes · esc          claude-opus-5-5 · no agent"
 `;
 
 exports[`every component > A message queued while a reply runs at 80 columns 1`] = `
-"  15 of 23 · A message queued while a reply runs
+"  16 of 28 · A message queued while a reply runs
 
-  ⠋ Writing…  0s · esc to interrupt
-  > and check the signup page too  · queued
+  > and check the signup page too
+    └ Queued · ctrl+x ctrl+s to send now
+  ⠋ Working… (0s · ↓ 1 token · writing)
 
   ─────────────────────────────────────────────────────────────────────────────
-  >
+  > Press up to edit queued messages
   ─────────────────────────────────────────────────────────────────────────────
-  / for commands · esc to stop                       claude-opus-5-5 · no agent"
+  ▸ ask on writes (shift+tab) · esc to interrupt     claude-opus-5-5 · no agent"
 `;
 
 exports[`every component > A message queued while a reply runs at 120 columns 1`] = `
-"  15 of 23 · A message queued while a reply runs
+"  16 of 28 · A message queued while a reply runs
 
-  ⠋ Writing…  0s · esc to interrupt
-  > and check the signup page too  · queued
+  > and check the signup page too
+    └ Queued · ctrl+x ctrl+s to send now
+  ⠋ Working… (0s · ↓ 1 token · writing)
 
   ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-  >
+  > Press up to edit queued messages
   ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-  / for commands · esc to stop                                                               claude-opus-5-5 · no agent"
+  ▸ ask on writes (shift+tab to cycle) · esc to interrupt                                    claude-opus-5-5 · no agent"
 `;
 
 exports[`every component > Actions, one per inspector at 60 columns 1`] = `
-"  6 of 23 · Actions, one per inspector
+"  6 of 28 · Actions, one per inspector
 
   ● Kerckhoffs · attacked /api/login
     └ 3 findings · ctrl+o to open
@@ -98,7 +205,7 @@ exports[`every component > Actions, one per inspector at 60 columns 1`] = `
 `;
 
 exports[`every component > Actions, one per inspector at 80 columns 1`] = `
-"  6 of 23 · Actions, one per inspector
+"  6 of 28 · Actions, one per inspector
 
   ● Kerckhoffs · attacked /api/login
     └ 3 findings · ctrl+o to open
@@ -111,7 +218,7 @@ exports[`every component > Actions, one per inspector at 80 columns 1`] = `
 `;
 
 exports[`every component > Actions, one per inspector at 120 columns 1`] = `
-"  6 of 23 · Actions, one per inspector
+"  6 of 28 · Actions, one per inspector
 
   ● Kerckhoffs · attacked /api/login
     └ 3 findings · ctrl+o to open
@@ -124,7 +231,7 @@ exports[`every component > Actions, one per inspector at 120 columns 1`] = `
 `;
 
 exports[`every component > An action, opened with Ctrl+O at 60 columns 1`] = `
-"  7 of 23 · An action, opened with Ctrl+O
+"  7 of 28 · An action, opened with Ctrl+O
 
   ● Kerckhoffs · attacked /api/login
     └ 3 findings
@@ -134,7 +241,7 @@ exports[`every component > An action, opened with Ctrl+O at 60 columns 1`] = `
 `;
 
 exports[`every component > An action, opened with Ctrl+O at 80 columns 1`] = `
-"  7 of 23 · An action, opened with Ctrl+O
+"  7 of 28 · An action, opened with Ctrl+O
 
   ● Kerckhoffs · attacked /api/login
     └ 3 findings
@@ -144,7 +251,7 @@ exports[`every component > An action, opened with Ctrl+O at 80 columns 1`] = `
 `;
 
 exports[`every component > An action, opened with Ctrl+O at 120 columns 1`] = `
-"  7 of 23 · An action, opened with Ctrl+O
+"  7 of 28 · An action, opened with Ctrl+O
 
   ● Kerckhoffs · attacked /api/login
     └ 3 findings
@@ -153,8 +260,100 @@ exports[`every component > An action, opened with Ctrl+O at 120 columns 1`] = `
       Session id in the URL"
 `;
 
+exports[`every component > Asking to run a command at 60 columns 1`] = `
+"  25 of 28 · Asking to run a command
+
+  ╭───────────────────────────────────────────────────────╮
+  │ Run this command?                                     │
+  │                                                       │
+  │   npm install zod                                     │
+  │   in ~/projects/shop                                  │
+  │   To add the validation library.                      │
+  │                                                       │
+  │ ❯ 1. Yes                                              │
+  │   2. Yes, and don't ask again for "npm install" in    │
+  │ this session                                          │
+  │   3. No, and tell Trimates what to do instead         │
+  │                                                       │
+  │ ↑↓ or a number to choose · enter to confirm · esc for │
+  │  No                                                   │
+  ╰───────────────────────────────────────────────────────╯"
+`;
+
+exports[`every component > Asking to run a command at 80 columns 1`] = `
+"  25 of 28 · Asking to run a command
+
+  ╭─────────────────────────────────────────────────────────────────╮
+  │ Run this command?                                               │
+  │                                                                 │
+  │   npm install zod                                               │
+  │   in ~/projects/shop                                            │
+  │   To add the validation library.                                │
+  │                                                                 │
+  │ ❯ 1. Yes                                                        │
+  │   2. Yes, and don't ask again for "npm install" in this session │
+  │   3. No, and tell Trimates what to do instead                   │
+  │                                                                 │
+  │ ↑↓ or a number to choose · enter to confirm · esc for No        │
+  ╰─────────────────────────────────────────────────────────────────╯"
+`;
+
+exports[`every component > Asking to run a command at 120 columns 1`] = `
+"  25 of 28 · Asking to run a command
+
+  ╭─────────────────────────────────────────────────────────────────╮
+  │ Run this command?                                               │
+  │                                                                 │
+  │   npm install zod                                               │
+  │   in ~/projects/shop                                            │
+  │   To add the validation library.                                │
+  │                                                                 │
+  │ ❯ 1. Yes                                                        │
+  │   2. Yes, and don't ask again for "npm install" in this session │
+  │   3. No, and tell Trimates what to do instead                   │
+  │                                                                 │
+  │ ↑↓ or a number to choose · enter to confirm · esc for No        │
+  ╰─────────────────────────────────────────────────────────────────╯"
+`;
+
+exports[`every component > Background shells at 60 columns 1`] = `
+"  27 of 28 · Background shells
+
+  ─────────────────────────────────────────────────────────
+  >
+  ─────────────────────────────────────────────────────────
+    ⠋ Shell · pytest · running 18s
+    ● Shell · npm run build · done (12s)
+    ✗ Shell · npm run lint · exit 1 (19s)
+  ▸ ask on writes · ← 1 job      claude-opus-5-5 · no agent"
+`;
+
+exports[`every component > Background shells at 80 columns 1`] = `
+"  27 of 28 · Background shells
+
+  ─────────────────────────────────────────────────────────────────────────────
+  >
+  ─────────────────────────────────────────────────────────────────────────────
+    ⠋ Shell · pytest · running 18s
+    ● Shell · npm run build · done (12s)
+    ✗ Shell · npm run lint · exit 1 (19s)
+  ▸ ask on writes · / for commands · ← 1 job         claude-opus-5-5 · no agent"
+`;
+
+exports[`every component > Background shells at 120 columns 1`] = `
+"  27 of 28 · Background shells
+
+  ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  >
+  ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+    ⠋ Shell · pytest · running 18s
+    ● Shell · npm run build · done (12s)
+    ✗ Shell · npm run lint · exit 1 (19s)
+  ▸ ask on writes (shift+tab to cycle) · / for commands · ← 1 job                            claude-opus-5-5 · no agent"
+`;
+
 exports[`every component > Ctrl+C once at 60 columns 1`] = `
-"  20 of 23 · Ctrl+C once
+"  21 of 28 · Ctrl+C once
 
   ─────────────────────────────────────────────────────────
   >
@@ -163,7 +362,7 @@ exports[`every component > Ctrl+C once at 60 columns 1`] = `
 `;
 
 exports[`every component > Ctrl+C once at 80 columns 1`] = `
-"  20 of 23 · Ctrl+C once
+"  21 of 28 · Ctrl+C once
 
   ─────────────────────────────────────────────────────────────────────────────
   >
@@ -172,7 +371,7 @@ exports[`every component > Ctrl+C once at 80 columns 1`] = `
 `;
 
 exports[`every component > Ctrl+C once at 120 columns 1`] = `
-"  20 of 23 · Ctrl+C once
+"  21 of 28 · Ctrl+C once
 
   ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
   >
@@ -181,7 +380,7 @@ exports[`every component > Ctrl+C once at 120 columns 1`] = `
 `;
 
 exports[`every component > Diff at 60 columns 1`] = `
-"  9 of 23 · Diff
+"  9 of 28 · Diff
 
   src/auth.ts
   12   const user = await find(email);
@@ -195,7 +394,7 @@ exports[`every component > Diff at 60 columns 1`] = `
 `;
 
 exports[`every component > Diff at 80 columns 1`] = `
-"  9 of 23 · Diff
+"  9 of 28 · Diff
 
   src/auth.ts
   12   const user = await find(email);
@@ -209,7 +408,7 @@ exports[`every component > Diff at 80 columns 1`] = `
 `;
 
 exports[`every component > Diff at 120 columns 1`] = `
-"  9 of 23 · Diff
+"  9 of 28 · Diff
 
   src/auth.ts
   12   const user = await find(email);
@@ -223,7 +422,7 @@ exports[`every component > Diff at 120 columns 1`] = `
 `;
 
 exports[`every component > Error at 60 columns 1`] = `
-"  21 of 23 · Error
+"  22 of 28 · Error
 
   ✗ 429 Rate limit reached for requests
     The provider is limiting requests or the account is out
@@ -231,7 +430,7 @@ exports[`every component > Error at 60 columns 1`] = `
 `;
 
 exports[`every component > Error at 80 columns 1`] = `
-"  21 of 23 · Error
+"  22 of 28 · Error
 
   ✗ 429 Rate limit reached for requests
     The provider is limiting requests or the account is out of credit. Wait,
@@ -239,7 +438,7 @@ exports[`every component > Error at 80 columns 1`] = `
 `;
 
 exports[`every component > Error at 120 columns 1`] = `
-"  21 of 23 · Error
+"  22 of 28 · Error
 
   ✗ 429 Rate limit reached for requests
     The provider is limiting requests or the account is out of credit. Wait,
@@ -247,7 +446,7 @@ exports[`every component > Error at 120 columns 1`] = `
 `;
 
 exports[`every component > Header at 60 columns 1`] = `
-"  1 of 23 · Header
+"  1 of 28 · Header
 
   d8888888     d8                    aa               ● ● ●
      d8    abaaaa aaaaa,aaaa, ,aaaa,a8ba,.aaaa, .aaaa,
@@ -258,7 +457,7 @@ exports[`every component > Header at 60 columns 1`] = `
 `;
 
 exports[`every component > Header at 80 columns 1`] = `
-"  1 of 23 · Header
+"  1 of 28 · Header
 
   d8888888     d8                    aa                 ● ● ●            v0.0.1
      d8    abaaaa aaaaa,aaaa, ,aaaa,a8ba,.aaaa, .aaaa,
@@ -269,7 +468,7 @@ exports[`every component > Header at 80 columns 1`] = `
 `;
 
 exports[`every component > Header at 120 columns 1`] = `
-"  1 of 23 · Header
+"  1 of 28 · Header
 
   ,,,,,,,,,,,       .a,                                                     ● ● ●                                v0.0.1
   d8888888888P      Y88"                           aab
@@ -283,34 +482,34 @@ exports[`every component > Header at 120 columns 1`] = `
 `;
 
 exports[`every component > Input box and hint line at 60 columns 1`] = `
-"  2 of 23 · Input box and hint line
+"  2 of 28 · Input box and hint line
 
   ─────────────────────────────────────────────────────────
   >
   ─────────────────────────────────────────────────────────
-  / for commands · esc to stop   claude-opus-5-5 · no agent"
+  ▸ ask on writes                claude-opus-5-5 · no agent"
 `;
 
 exports[`every component > Input box and hint line at 80 columns 1`] = `
-"  2 of 23 · Input box and hint line
+"  2 of 28 · Input box and hint line
 
   ─────────────────────────────────────────────────────────────────────────────
   >
   ─────────────────────────────────────────────────────────────────────────────
-  / for commands · esc to stop                       claude-opus-5-5 · no agent"
+  ▸ ask on writes (shift+tab) · / for commands       claude-opus-5-5 · no agent"
 `;
 
 exports[`every component > Input box and hint line at 120 columns 1`] = `
-"  2 of 23 · Input box and hint line
+"  2 of 28 · Input box and hint line
 
   ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
   >
   ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-  / for commands · esc to stop                                                               claude-opus-5-5 · no agent"
+  ▸ ask on writes (shift+tab to cycle) · / for commands                                      claude-opus-5-5 · no agent"
 `;
 
 exports[`every component > Interrupted at 60 columns 1`] = `
-"  16 of 23 · Interrupted
+"  17 of 28 · Interrupted
 
   > attack every route
 
@@ -320,7 +519,7 @@ exports[`every component > Interrupted at 60 columns 1`] = `
 `;
 
 exports[`every component > Interrupted at 80 columns 1`] = `
-"  16 of 23 · Interrupted
+"  17 of 28 · Interrupted
 
   > attack every route
 
@@ -330,7 +529,7 @@ exports[`every component > Interrupted at 80 columns 1`] = `
 `;
 
 exports[`every component > Interrupted at 120 columns 1`] = `
-"  16 of 23 · Interrupted
+"  17 of 28 · Interrupted
 
   > attack every route
 
@@ -340,43 +539,43 @@ exports[`every component > Interrupted at 120 columns 1`] = `
 `;
 
 exports[`every component > Parallel work under the input at 60 columns 1`] = `
-"  12 of 23 · Parallel work under the input
+"  12 of 28 · Parallel work under the input
 
   ─────────────────────────────────────────────────────────
-  >
+  > Type to queue a follow-up message...
   ─────────────────────────────────────────────────────────
     ● Kerckhoffs · proving · 3 of 7
     ● Erlang · ramping · 400 users
     ● Itten · cross-check · judging · 2 of 5 pages
-  / for commands · esc to stop   claude-opus-5-5 · no agent"
+  ▸ ask on writes · ← 3 agents   claude-opus-5-5 · no agent"
 `;
 
 exports[`every component > Parallel work under the input at 80 columns 1`] = `
-"  12 of 23 · Parallel work under the input
+"  12 of 28 · Parallel work under the input
 
   ─────────────────────────────────────────────────────────────────────────────
-  >
+  > Type to queue a follow-up message...
   ─────────────────────────────────────────────────────────────────────────────
     ● Kerckhoffs · proving · 3 of 7
     ● Erlang · ramping · 400 users
     ● Itten · cross-check · judging · 2 of 5 pages
-  / for commands · esc to stop                       claude-opus-5-5 · no agent"
+  ▸ ask on writes · esc to interrupt · ← 3 agents    claude-opus-5-5 · no agent"
 `;
 
 exports[`every component > Parallel work under the input at 120 columns 1`] = `
-"  12 of 23 · Parallel work under the input
+"  12 of 28 · Parallel work under the input
 
   ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-  >
+  > Type to queue a follow-up message...
   ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
     ● Kerckhoffs · proving · 3 of 7
     ● Erlang · ramping · 400 users
     ● Itten · cross-check · judging · 2 of 5 pages
-  / for commands · esc to stop                                                               claude-opus-5-5 · no agent"
+  ▸ ask on writes (shift+tab to cycle) · esc to interrupt · ← 3 agents                       claude-opus-5-5 · no agent"
 `;
 
 exports[`every component > Permission at 60 columns 1`] = `
-"  11 of 23 · Permission
+"  11 of 28 · Permission
 
   ╭───────────────────────────────────────────────────────╮
   │ Start a VM to attack a copy of the app?               │
@@ -393,7 +592,7 @@ exports[`every component > Permission at 60 columns 1`] = `
 `;
 
 exports[`every component > Permission at 80 columns 1`] = `
-"  11 of 23 · Permission
+"  11 of 28 · Permission
 
   ╭─────────────────────────────────────────────────────────────╮
   │ Start a VM to attack a copy of the app?                     │
@@ -408,7 +607,7 @@ exports[`every component > Permission at 80 columns 1`] = `
 `;
 
 exports[`every component > Permission at 120 columns 1`] = `
-"  11 of 23 · Permission
+"  11 of 28 · Permission
 
   ╭─────────────────────────────────────────────────────────────╮
   │ Start a VM to attack a copy of the app?                     │
@@ -423,7 +622,7 @@ exports[`every component > Permission at 120 columns 1`] = `
 `;
 
 exports[`every component > Plan at 60 columns 1`] = `
-"  10 of 23 · Plan
+"  10 of 28 · Plan
 
   ✓ Copy the app to a VM
   ✓ Map the routes
@@ -433,7 +632,7 @@ exports[`every component > Plan at 60 columns 1`] = `
 `;
 
 exports[`every component > Plan at 80 columns 1`] = `
-"  10 of 23 · Plan
+"  10 of 28 · Plan
 
   ✓ Copy the app to a VM
   ✓ Map the routes
@@ -443,7 +642,7 @@ exports[`every component > Plan at 80 columns 1`] = `
 `;
 
 exports[`every component > Plan at 120 columns 1`] = `
-"  10 of 23 · Plan
+"  10 of 28 · Plan
 
   ✓ Copy the app to a VM
   ✓ Map the routes
@@ -453,28 +652,28 @@ exports[`every component > Plan at 120 columns 1`] = `
 `;
 
 exports[`every component > Reasoning, collapsed at 60 columns 1`] = `
-"  4 of 23 · Reasoning, collapsed
+"  4 of 28 · Reasoning, collapsed
 
   Thought for 4s
   ● Four."
 `;
 
 exports[`every component > Reasoning, collapsed at 80 columns 1`] = `
-"  4 of 23 · Reasoning, collapsed
+"  4 of 28 · Reasoning, collapsed
 
   Thought for 4s
   ● Four."
 `;
 
 exports[`every component > Reasoning, collapsed at 120 columns 1`] = `
-"  4 of 23 · Reasoning, collapsed
+"  4 of 28 · Reasoning, collapsed
 
   Thought for 4s
   ● Four."
 `;
 
 exports[`every component > Reasoning, opened with Ctrl+O at 60 columns 1`] = `
-"  5 of 23 · Reasoning, opened with Ctrl+O
+"  5 of 28 · Reasoning, opened with Ctrl+O
 
   Thought for 4s
     Two and two make four. The user wants only the number.
@@ -483,7 +682,7 @@ exports[`every component > Reasoning, opened with Ctrl+O at 60 columns 1`] = `
 `;
 
 exports[`every component > Reasoning, opened with Ctrl+O at 80 columns 1`] = `
-"  5 of 23 · Reasoning, opened with Ctrl+O
+"  5 of 28 · Reasoning, opened with Ctrl+O
 
   Thought for 4s
     Two and two make four. The user wants only the number.
@@ -492,7 +691,7 @@ exports[`every component > Reasoning, opened with Ctrl+O at 80 columns 1`] = `
 `;
 
 exports[`every component > Reasoning, opened with Ctrl+O at 120 columns 1`] = `
-"  5 of 23 · Reasoning, opened with Ctrl+O
+"  5 of 28 · Reasoning, opened with Ctrl+O
 
   Thought for 4s
     Two and two make four. The user wants only the number.
@@ -501,52 +700,55 @@ exports[`every component > Reasoning, opened with Ctrl+O at 120 columns 1`] = `
 `;
 
 exports[`every component > Slash menu at 60 columns 1`] = `
-"  17 of 23 · Slash menu
+"  18 of 28 · Slash menu
 
   ─────────────────────────────────────────────────────────
   > /
   ─────────────────────────────────────────────────────────
-  ❯ /help     What Trimates can do, and its keys
-    /model    Choose the model Trimates talks to
-    /status   The model, the folder and the agent in use
-    /copy     Copy the last reply
-    /clear    Start a new conversation
-    /logout   Sign out and remove saved credentials
-    /exit     Leave Trimates"
+  ❯ /help          What Trimates can do, and its keys
+    /model         Choose the model Trimates talks to
+    /status        The model, the folder and the agent in …
+    /copy          Copy the last reply
+    /clear         Start a new conversation
+    /logout        Sign out and remove saved credentials
+    /permissions   Commands allowed without asking, this s…
+    /exit          Leave Trimates"
 `;
 
 exports[`every component > Slash menu at 80 columns 1`] = `
-"  17 of 23 · Slash menu
+"  18 of 28 · Slash menu
 
   ─────────────────────────────────────────────────────────────────────────────
   > /
   ─────────────────────────────────────────────────────────────────────────────
-  ❯ /help     What Trimates can do, and its keys
-    /model    Choose the model Trimates talks to
-    /status   The model, the folder and the agent in use
-    /copy     Copy the last reply
-    /clear    Start a new conversation
-    /logout   Sign out and remove saved credentials
-    /exit     Leave Trimates"
+  ❯ /help          What Trimates can do, and its keys
+    /model         Choose the model Trimates talks to
+    /status        The model, the folder and the agent in use
+    /copy          Copy the last reply
+    /clear         Start a new conversation
+    /logout        Sign out and remove saved credentials
+    /permissions   Commands allowed without asking, this session
+    /exit          Leave Trimates"
 `;
 
 exports[`every component > Slash menu at 120 columns 1`] = `
-"  17 of 23 · Slash menu
+"  18 of 28 · Slash menu
 
   ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
   > /
   ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-  ❯ /help     What Trimates can do, and its keys
-    /model    Choose the model Trimates talks to
-    /status   The model, the folder and the agent in use
-    /copy     Copy the last reply
-    /clear    Start a new conversation
-    /logout   Sign out and remove saved credentials
-    /exit     Leave Trimates"
+  ❯ /help          What Trimates can do, and its keys
+    /model         Choose the model Trimates talks to
+    /status        The model, the folder and the agent in use
+    /copy          Copy the last reply
+    /clear         Start a new conversation
+    /logout        Sign out and remove saved credentials
+    /permissions   Commands allowed without asking, this session
+    /exit          Leave Trimates"
 `;
 
 exports[`every component > Status at 60 columns 1`] = `
-"  22 of 23 · Status
+"  23 of 28 · Status
 
   Model          claude-opus-5-5
   Runs on        Anthropic
@@ -556,7 +758,7 @@ exports[`every component > Status at 60 columns 1`] = `
 `;
 
 exports[`every component > Status at 80 columns 1`] = `
-"  22 of 23 · Status
+"  23 of 28 · Status
 
   Model          claude-opus-5-5
   Runs on        Anthropic
@@ -566,7 +768,7 @@ exports[`every component > Status at 80 columns 1`] = `
 `;
 
 exports[`every component > Status at 120 columns 1`] = `
-"  22 of 23 · Status
+"  23 of 28 · Status
 
   Model          claude-opus-5-5
   Runs on        Anthropic
@@ -575,8 +777,56 @@ exports[`every component > Status at 120 columns 1`] = `
   Conversation   3 messages"
 `;
 
+exports[`every component > Tool calls at 60 columns 1`] = `
+"  14 of 28 · Tool calls
+
+  ● Listed ~/projects/shop
+    12 entries
+
+  ● Read ~/projects/shop/PLAN.md
+    94 lines
+
+  ✗ Blocked ~/.ssh/id_rsa
+    Sensitive credential path
+
+  ● Ran git log --oneline -5 · ~/projects/shop
+    exit 0 · 5 lines"
+`;
+
+exports[`every component > Tool calls at 80 columns 1`] = `
+"  14 of 28 · Tool calls
+
+  ● Listed ~/projects/shop
+    12 entries
+
+  ● Read ~/projects/shop/PLAN.md
+    94 lines
+
+  ✗ Blocked ~/.ssh/id_rsa
+    Sensitive credential path
+
+  ● Ran git log --oneline -5 · ~/projects/shop
+    exit 0 · 5 lines"
+`;
+
+exports[`every component > Tool calls at 120 columns 1`] = `
+"  14 of 28 · Tool calls
+
+  ● Listed ~/projects/shop
+    12 entries
+
+  ● Read ~/projects/shop/PLAN.md
+    94 lines
+
+  ✗ Blocked ~/.ssh/id_rsa
+    Sensitive credential path
+
+  ● Ran git log --oneline -5 · ~/projects/shop
+    exit 0 · 5 lines"
+`;
+
 exports[`every component > Trust at 60 columns 1`] = `
-"  23 of 23 · Trust
+"  24 of 28 · Trust
 
   Trust this folder? Trimates will read its files.
   /Users/someone/projects/shop
@@ -588,7 +838,7 @@ exports[`every component > Trust at 60 columns 1`] = `
 `;
 
 exports[`every component > Trust at 80 columns 1`] = `
-"  23 of 23 · Trust
+"  24 of 28 · Trust
 
   Trust this folder? Trimates will read its files.
   /Users/someone/projects/shop
@@ -600,7 +850,7 @@ exports[`every component > Trust at 80 columns 1`] = `
 `;
 
 exports[`every component > Trust at 120 columns 1`] = `
-"  23 of 23 · Trust
+"  24 of 28 · Trust
 
   Trust this folder? Trimates will read its files.
   /Users/someone/projects/shop
@@ -612,7 +862,7 @@ exports[`every component > Trust at 120 columns 1`] = `
 `;
 
 exports[`every component > Unknown command at 60 columns 1`] = `
-"  18 of 23 · Unknown command
+"  19 of 28 · Unknown command
 
   ─────────────────────────────────────────────────────────
   > /foo
@@ -621,7 +871,7 @@ exports[`every component > Unknown command at 60 columns 1`] = `
 `;
 
 exports[`every component > Unknown command at 80 columns 1`] = `
-"  18 of 23 · Unknown command
+"  19 of 28 · Unknown command
 
   ─────────────────────────────────────────────────────────────────────────────
   > /foo
@@ -630,7 +880,7 @@ exports[`every component > Unknown command at 80 columns 1`] = `
 `;
 
 exports[`every component > Unknown command at 120 columns 1`] = `
-"  18 of 23 · Unknown command
+"  19 of 28 · Unknown command
 
   ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
   > /foo
@@ -639,7 +889,7 @@ exports[`every component > Unknown command at 120 columns 1`] = `
 `;
 
 exports[`every component > Worked for at 60 columns 1`] = `
-"  14 of 23 · Worked for
+"  15 of 28 · Worked for
 
   ● All seven findings are proved.
 
@@ -647,7 +897,7 @@ exports[`every component > Worked for at 60 columns 1`] = `
 `;
 
 exports[`every component > Worked for at 80 columns 1`] = `
-"  14 of 23 · Worked for
+"  15 of 28 · Worked for
 
   ● All seven findings are proved.
 
@@ -655,7 +905,7 @@ exports[`every component > Worked for at 80 columns 1`] = `
 `;
 
 exports[`every component > Worked for at 120 columns 1`] = `
-"  14 of 23 · Worked for
+"  15 of 28 · Worked for
 
   ● All seven findings are proved.
 
@@ -663,25 +913,28 @@ exports[`every component > Worked for at 120 columns 1`] = `
 `;
 
 exports[`every component > Working at 60 columns 1`] = `
-"  13 of 23 · Working
+"  13 of 28 · Working
 
-  ⠋ Proving…  1m 13s · esc to interrupt"
+  ⠋ Working… (1m 6s · ↓ 6.2k tokens · thinking · effort: m…
+    └ Tip: Press Ctrl+O to expand tool output"
 `;
 
 exports[`every component > Working at 80 columns 1`] = `
-"  13 of 23 · Working
+"  13 of 28 · Working
 
-  ⠋ Proving…  1m 13s · esc to interrupt"
+  ⠋ Working… (1m 6s · ↓ 6.2k tokens · thinking · effort: medium)
+    └ Tip: Press Ctrl+O to expand tool output"
 `;
 
 exports[`every component > Working at 120 columns 1`] = `
-"  13 of 23 · Working
+"  13 of 28 · Working
 
-  ⠋ Proving…  1m 13s · esc to interrupt"
+  ⠋ Working… (1m 6s · ↓ 6.2k tokens · thinking · effort: medium)
+    └ Tip: Press Ctrl+O to expand tool output"
 `;
 
 exports[`every component > Your message and a reply in markdown at 60 columns 1`] = `
-"  3 of 23 · Your message and a reply in markdown
+"  3 of 28 · Your message and a reply in markdown
 
   > what did Kerckhoffs find?
 
@@ -701,7 +954,7 @@ exports[`every component > Your message and a reply in markdown at 60 columns 1`
 `;
 
 exports[`every component > Your message and a reply in markdown at 80 columns 1`] = `
-"  3 of 23 · Your message and a reply in markdown
+"  3 of 28 · Your message and a reply in markdown
 
   > what did Kerckhoffs find?
 
@@ -719,7 +972,7 @@ exports[`every component > Your message and a reply in markdown at 80 columns 1`
 `;
 
 exports[`every component > Your message and a reply in markdown at 120 columns 1`] = `
-"  3 of 23 · Your message and a reply in markdown
+"  3 of 28 · Your message and a reply in markdown
 
   > what did Kerckhoffs find?
 

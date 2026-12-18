@@ -1,6 +1,7 @@
 import { Box, Text, useInput, usePaste, useWindowSize } from 'ink';
 import { useEffect, useRef, useState } from 'react';
 import { type Command, matchCommands, SHORTCUTS } from './commands.js';
+import { accept, type MentionIndex, mentionAt, references } from './mentions.js';
 import * as edit from './edit.js';
 import { printable } from './printable.js';
 import { AMBER, contentWidth, ERROR } from './theme.js';
@@ -33,9 +34,18 @@ type Props = {
   onCommand: (name: string, arg: string) => boolean;
   // Down past the newest message: the rows under the box take the keys if there are any.
   onDownOut?: () => void;
+  // ← in an empty box: into the rows under it.
+  onLeftOut?: () => void;
+  // Dim text in the empty box, gone at the first key; bangPlaceholder follows a lone !.
+  placeholder?: string;
+  bangPlaceholder?: string;
+  // ↑ in an empty box, before history: text to edit, or nothing to go on to history.
+  onUpOut?: () => string | undefined;
+  // Where @ finds files and folders: the working directory, and the home folder for ~.
+  mentions?: { index: MentionIndex; cwd: string; home: string };
 };
 
-export function PromptBox({ active, history, commands, load, hint, below, onSubmit, onCommand, onDownOut }: Props) {
+export function PromptBox({ active, history, commands, load, hint, below, onSubmit, onCommand, onDownOut, onUpOut, onLeftOut, placeholder, bangPlaceholder, mentions }: Props) {
   const width = contentWidth(useWindowSize().columns);
   const [line, setLine] = useState<edit.Line>(() => edit.lineOf(''));
   const [selected, setSelected] = useState(0);
@@ -68,6 +78,19 @@ export function PromptBox({ active, history, commands, load, hint, below, onSubm
 
   const matches = matchCommands(value, commands);
   const menu = active && matches.length > 0 && !value.includes(' ');
+  // The @ menu: the word the cursor is in, until Escape closes it for that word as typed.
+  const [dismissed, setDismissed] = useState<string | undefined>(undefined);
+  const at = active && mentions ? mentionAt(value, line.cursor) : undefined;
+  const atKey = at && `${at.start}:${at.query}`;
+  const found = at && atKey !== dismissed ? mentions!.index.suggest(at.query, mentions!.cwd) : [];
+  const atMenu = found.length > 0;
+  const chooseMention = () => {
+    const now = mentionAt(latest.current.value, latest.current.cursor);
+    const pick = found[Math.min(selected, found.length - 1)];
+    if (!now || !pick) return;
+    const r = accept(latest.current.value, now, pick, latest.current.value.startsWith('!'));
+    change(edit.splice(latest.current, r.from, r.to, r.text));
+  };
 
   const submit = () => {
     const typed = latest.current.value.trim();
@@ -82,6 +105,9 @@ export function PromptBox({ active, history, commands, load, hint, below, onSubm
       return reset();
     }
     const text = edit.expand(edit.trim(latest.current));
+    // Each @path must lead somewhere that is not a credential; a ! command goes to the shell as typed.
+    const problem = mentions && !typed.startsWith('!') ? references(text, mentions.cwd, mentions.home).error : undefined;
+    if (problem) return setError(problem);
     reset();
     onSubmit(text);
   };
@@ -101,9 +127,12 @@ export function PromptBox({ active, history, commands, load, hint, below, onSubm
         if (key.escape) return;
       }
       if (key.escape) {
+        if (atMenu) return setDismissed(atKey);
         if (menu) set('');
         return;
       }
+      if (atMenu && ((key.tab && !key.shift) || (key.return && !key.shift && !key.meta))) return chooseMention();
+      if (atMenu && (key.upArrow || key.downArrow)) return setSelected((s) => (s + (key.upArrow ? -1 : 1) + found.length) % found.length);
       if (key.return) {
         if (key.shift || key.meta) return insert('\n');
         const { value: now, cursor } = latest.current;
@@ -111,19 +140,24 @@ export function PromptBox({ active, history, commands, load, hint, below, onSubm
         return submit();
       }
       if (key.tab) {
+        if (key.shift) return;
         if (menu) set(`${matches[Math.min(selected, matches.length - 1)]!.name} `);
         return;
       }
       if (key.upArrow || key.downArrow) {
         if (menu) return setSelected((s) => (s + (key.upArrow ? -1 : 1) + matches.length) % matches.length);
         if (key.downArrow && !walk.current && onDownOut) return onDownOut();
+        if (key.upArrow && !walk.current && !latest.current.value && onUpOut) {
+          const taken = onUpOut();
+          if (taken !== undefined) return set(taken);
+        }
         return recall(key.upArrow ? -1 : 1);
       }
       if (key.backspace || key.delete) return change(edit.backspace(latest.current));
       // Option+arrow arrives as Esc b or Esc f from most Mac terminals, or as an arrow with Alt held.
       if ((key.meta && key.leftArrow) || (key.meta && !key.ctrl && input === 'b')) return move(edit.wordLeft);
       if ((key.meta && key.rightArrow) || (key.meta && !key.ctrl && input === 'f')) return move(edit.wordRight);
-      if (key.leftArrow) return move(edit.left);
+      if (key.leftArrow) return !latest.current.value && onLeftOut ? onLeftOut() : move(edit.left);
       if (key.rightArrow) return move(edit.right);
       if (key.home || (key.ctrl && input === 'a')) return move(edit.home);
       if (key.end || (key.ctrl && input === 'e')) return move(edit.end);
@@ -157,18 +191,26 @@ export function PromptBox({ active, history, commands, load, hint, below, onSubm
     walk.current = index === history.length ? undefined : { index, draft: now.draft };
   };
 
-  const lines = value.split('\n');
+  // A leading ! runs the rest in the shell: it becomes the prompt mark, and the box shows what follows it.
+  const bang = value.startsWith('!');
+  const lines = (bang ? value.slice(1) : value).split('\n');
   const cursorRow = value.slice(0, line.cursor).split('\n').length - 1;
-  const cursorCol = line.cursor - (value.lastIndexOf('\n', line.cursor - 1) + 1);
+  const cursorCol = Math.max(0, line.cursor - (value.lastIndexOf('\n', line.cursor - 1) + 1) - (bang && cursorRow === 0 ? 1 : 0));
+  const ghost = value === '' ? placeholder : value === '!' ? bangPlaceholder : undefined;
   const nameWidth = Math.max(...commands.map((c) => c.name.length)) + 3;
   const first = Math.max(0, Math.min(selected - MENU_ROWS + 1, matches.length - MENU_ROWS));
+  const firstFound = Math.max(0, Math.min(selected - MENU_ROWS + 1, found.length - MENU_ROWS));
   return (
     <>
       <Text dimColor>{'─'.repeat(width)}</Text>
       <Box>
-        <Text color={AMBER}>{'> '}</Text>
+        <Text color={AMBER}>{bang ? '! ' : '> '}</Text>
         <Box flexDirection="column" flexGrow={1}>
-          {lines.map((text, i) => (active && i === cursorRow ? <WithCursor key={i} text={text} col={cursorCol} /> : <Text key={i}>{printable(text)}</Text>))}
+          {ghost !== undefined ? (
+            <Ghost text={ghost} cursor={active} />
+          ) : (
+            lines.map((text, i) => (active && i === cursorRow ? <WithCursor key={i} text={text} col={cursorCol} /> : <Text key={i}>{printable(text)}</Text>))
+          )}
         </Box>
       </Box>
       <Text dimColor>{'─'.repeat(width)}</Text>
@@ -184,6 +226,15 @@ export function PromptBox({ active, history, commands, load, hint, below, onSubm
             </Text>
           ))}
         </Box>
+      ) : atMenu ? (
+        <Box flexDirection="column">
+          {found.slice(firstFound, firstFound + MENU_ROWS).map((s, i) => (
+            <Text key={s.path} wrap="truncate-end">
+              <Text color={AMBER}>{firstFound + i === selected ? '❯ ' : '  '}</Text>
+              {printable(s.path)}
+            </Text>
+          ))}
+        </Box>
       ) : menu ? (
         <Box flexDirection="column">
           {matches.slice(first, first + MENU_ROWS).map((c, i) => (
@@ -194,6 +245,8 @@ export function PromptBox({ active, history, commands, load, hint, below, onSubm
             </Text>
           ))}
         </Box>
+      ) : bang ? (
+        <Text dimColor>shell · enter to run</Text>
       ) : (
         hint
       )}
@@ -204,6 +257,19 @@ export function PromptBox({ active, history, commands, load, hint, below, onSubm
 const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 
 // The cursor is the character under it shown inverse, or an inverse space past the end of the line.
+// The cursor sits on the hint's first letter rather than pushing it along.
+function Ghost({ text, cursor }: { text: string; cursor: boolean }) {
+  const first = graphemes.segment(text)[Symbol.iterator]().next().value?.segment ?? '';
+  return (
+    <Text wrap="truncate-end">
+      <Text inverse={cursor} dimColor={!cursor}>
+        {first}
+      </Text>
+      <Text dimColor>{text.slice(first.length)}</Text>
+    </Text>
+  );
+}
+
 function WithCursor({ text, col }: { text: string; col: number }) {
   const rest = text.slice(col);
   const under = graphemes.segment(rest)[Symbol.iterator]().next().value?.segment ?? '';

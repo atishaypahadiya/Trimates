@@ -35,7 +35,7 @@ describe('connecting with an API key', () => {
     const { r } = start({ env: { XAI_API_KEY: 'xai-from-env' } });
     await press(r, '2');
     expect(body(r.lastFrame())).toMatchSnapshot();
-    expect(r.lastFrame()).toContain('key from XAI_API_KEY');
+    await expect.poll(() => r.lastFrame()).toContain('key from XAI_API_KEY');
     expect(r.allFrames()).not.toContain('xai-from-env');
   });
 
@@ -50,13 +50,13 @@ describe('connecting with an API key', () => {
     expect(s.keys.get('openai')).toBe(KEY);
     expect(s.config.read().brain).toEqual({ kind: 'api', provider: 'openai', model: 'gpt-6.2-sol' });
     await press(r, '\r');
-    expect(r.lastFrame()).toMatch(/gpt-6\.2-sol · no agent$/m);
+    await expect.poll(() => r.lastFrame()).toMatch(/gpt-6\.2-sol · no agent$/m);
   });
 
   it('uses a key from the environment without asking for one, and never stores it', async () => {
     const { s, r } = start({ env: { ANTHROPIC_API_KEY: KEY } });
     await press(r, '2', '\r');
-    expect(r.lastFrame()).toContain('Connected to Anthropic · claude-opus-5-5 · key from ANTHROPIC_API_KEY');
+    await expect.poll(() => r.lastFrame()).toContain('Connected to Anthropic · claude-opus-5-5 · key from ANTHROPIC_API_KEY');
     expect(s.keysSeen).toEqual([KEY]);
     expect(s.keys.get('anthropic')).toBeUndefined();
   });
@@ -74,8 +74,8 @@ describe('connecting with an API key', () => {
   it('tells the user to fix the variable when a key from the environment is refused', async () => {
     const { r } = start({ env: { OPENAI_API_KEY: KEY }, script: { failWith: new BrainError('auth', '401') } });
     await press(r, '2', '2');
-    expect(r.lastFrame()).toContain('OpenAI refused the key in OPENAI_API_KEY.');
-    expect(r.lastFrame()).toContain('Fix or unset OPENAI_API_KEY; Trimates reads it but never changes it.');
+    await expect.poll(() => r.lastFrame()).toContain('OpenAI refused the key in OPENAI_API_KEY.');
+    await expect.poll(() => r.lastFrame()).toContain('Fix or unset OPENAI_API_KEY; Trimates reads it but never changes it.');
     expect(r.lastFrame()).not.toContain('Paste another key');
   });
 
@@ -83,6 +83,6 @@ describe('connecting with an API key', () => {
     const { r } = start();
     await press(r, '2');
     await press(r, '\x1b');
-    expect(r.lastFrame()).toContain('How should Trimates connect to a model?');
+    await expect.poll(() => r.lastFrame()).toContain('How should Trimates connect to a model?');
   });
 });
