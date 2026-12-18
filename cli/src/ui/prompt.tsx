@@ -1,6 +1,7 @@
 import { Box, Text, useInput, usePaste, useWindowSize } from 'ink';
 import { useEffect, useRef, useState } from 'react';
 import { type Command, matchCommands, SHORTCUTS } from './commands.js';
+import { accept, type MentionIndex, mentionAt, references } from './mentions.js';
 import * as edit from './edit.js';
 import { printable } from './printable.js';
 import { AMBER, contentWidth, ERROR } from './theme.js';
@@ -33,9 +34,11 @@ type Props = {
   onCommand: (name: string, arg: string) => boolean;
   // Down past the newest message: the rows under the box take the keys if there are any.
   onDownOut?: () => void;
+  // Where @ finds files and folders: the working directory, and the home folder for ~.
+  mentions?: { index: MentionIndex; cwd: string; home: string };
 };
 
-export function PromptBox({ active, history, commands, load, hint, below, onSubmit, onCommand, onDownOut }: Props) {
+export function PromptBox({ active, history, commands, load, hint, below, onSubmit, onCommand, onDownOut, mentions }: Props) {
   const width = contentWidth(useWindowSize().columns);
   const [line, setLine] = useState<edit.Line>(() => edit.lineOf(''));
   const [selected, setSelected] = useState(0);
@@ -68,6 +71,19 @@ export function PromptBox({ active, history, commands, load, hint, below, onSubm
 
   const matches = matchCommands(value, commands);
   const menu = active && matches.length > 0 && !value.includes(' ');
+  // The @ menu: the word the cursor is in, until Escape closes it for that word as typed.
+  const [dismissed, setDismissed] = useState<string | undefined>(undefined);
+  const at = active && mentions ? mentionAt(value, line.cursor) : undefined;
+  const atKey = at && `${at.start}:${at.query}`;
+  const found = at && atKey !== dismissed ? mentions!.index.suggest(at.query, mentions!.cwd) : [];
+  const atMenu = found.length > 0;
+  const chooseMention = () => {
+    const now = mentionAt(latest.current.value, latest.current.cursor);
+    const pick = found[Math.min(selected, found.length - 1)];
+    if (!now || !pick) return;
+    const r = accept(latest.current.value, now, pick, latest.current.value.startsWith('!'));
+    change(edit.splice(latest.current, r.from, r.to, r.text));
+  };
 
   const submit = () => {
     const typed = latest.current.value.trim();
@@ -82,6 +98,9 @@ export function PromptBox({ active, history, commands, load, hint, below, onSubm
       return reset();
     }
     const text = edit.expand(edit.trim(latest.current));
+    // Each @path must lead somewhere that is not a credential; a ! command goes to the shell as typed.
+    const problem = mentions && !typed.startsWith('!') ? references(text, mentions.cwd, mentions.home).error : undefined;
+    if (problem) return setError(problem);
     reset();
     onSubmit(text);
   };
@@ -101,9 +120,12 @@ export function PromptBox({ active, history, commands, load, hint, below, onSubm
         if (key.escape) return;
       }
       if (key.escape) {
+        if (atMenu) return setDismissed(atKey);
         if (menu) set('');
         return;
       }
+      if (atMenu && (key.tab || (key.return && !key.shift && !key.meta))) return chooseMention();
+      if (atMenu && (key.upArrow || key.downArrow)) return setSelected((s) => (s + (key.upArrow ? -1 : 1) + found.length) % found.length);
       if (key.return) {
         if (key.shift || key.meta) return insert('\n');
         const { value: now, cursor } = latest.current;
@@ -164,6 +186,7 @@ export function PromptBox({ active, history, commands, load, hint, below, onSubm
   const cursorCol = Math.max(0, line.cursor - (value.lastIndexOf('\n', line.cursor - 1) + 1) - (bang && cursorRow === 0 ? 1 : 0));
   const nameWidth = Math.max(...commands.map((c) => c.name.length)) + 3;
   const first = Math.max(0, Math.min(selected - MENU_ROWS + 1, matches.length - MENU_ROWS));
+  const firstFound = Math.max(0, Math.min(selected - MENU_ROWS + 1, found.length - MENU_ROWS));
   return (
     <>
       <Text dimColor>{'─'.repeat(width)}</Text>
@@ -183,6 +206,15 @@ export function PromptBox({ active, history, commands, load, hint, below, onSubm
             <Text key={keys} wrap="truncate-end">
               {keys.padEnd(14)}
               <Text dimColor>{what}</Text>
+            </Text>
+          ))}
+        </Box>
+      ) : atMenu ? (
+        <Box flexDirection="column">
+          {found.slice(firstFound, firstFound + MENU_ROWS).map((s, i) => (
+            <Text key={s.path} wrap="truncate-end">
+              <Text color={AMBER}>{firstFound + i === selected ? '❯ ' : '  '}</Text>
+              {printable(s.path)}
             </Text>
           ))}
         </Box>

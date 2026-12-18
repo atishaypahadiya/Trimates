@@ -14,6 +14,7 @@ export const COMMANDS: Command[] = [
 export const SHORTCUTS: [string, string][] = [
   ['/', 'commands'],
   ['!', 'run a shell command yourself; !cd moves Trimates'],
+  ['@', 'point at a file or folder; tab goes into a folder'],
   ['↑ ↓', 'earlier messages'],
   ['←→ option+←→', 'move; ctrl+a/e ends, ctrl+w/u delete back'],
   ['shift+enter', 'new line (or option+enter, or \\ then enter)'],

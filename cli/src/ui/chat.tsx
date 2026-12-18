@@ -5,6 +5,7 @@ import type { Brain } from '../brain/brain.js';
 import { modelName } from '../local/detect.js';
 import type { Command } from './commands.js';
 import type { Live, Served } from './conversation.js';
+import type { MentionIndex } from './mentions.js';
 import { printable } from './printable.js';
 import { Jobs } from './jobs.js';
 import { type Draft, PromptBox } from './prompt.js';
@@ -52,6 +53,7 @@ type ChatInputProps = {
   onSubmit: (text: string) => void;
   onCommand: (name: string, arg: string) => boolean;
   onStop: () => void;
+  mentions?: { index: MentionIndex; cwd: string; home: string };
 };
 
 // The bottom of the chat: what is working, what waits its turn, the input box and the hint line.
@@ -61,7 +63,7 @@ export function phaseOf(live: Live): string | undefined {
   return live.last === 'text' ? 'writing' : live.last;
 }
 
-export function ChatInput({ brain, live, served, queued, runs = [], jobs, busy, tip, history, commands, load, notice, onSubmit, onCommand, onStop }: ChatInputProps) {
+export function ChatInput({ brain, live, served, queued, runs = [], jobs, busy, tip, history, commands, load, notice, onSubmit, onCommand, onStop, mentions }: ChatInputProps) {
   const running = live !== undefined || runs.length > 0 || busy !== undefined;
   const [focus, setFocus] = useState<'input' | 'runs' | 'jobs'>('input');
   const jobList = jobs?.list ?? [];
@@ -90,6 +92,7 @@ export function ChatInput({ brain, live, served, queued, runs = [], jobs, busy, 
         hint={<Hint brain={brain} {...(served ? { served } : {})} {...(notice ? { notice } : {})} />}
         onSubmit={onSubmit}
         onCommand={onCommand}
+        {...(mentions ? { mentions } : {})}
         {...(runs.length || jobList.length ? { onDownOut: () => setFocus(runs.length ? 'runs' : 'jobs') } : {})}
         below={
           <>

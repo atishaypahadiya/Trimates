@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import { statSync } from 'node:fs';
 import { BackgroundShells, type Job } from '../agent/background.js';
 import { Ambient } from '../agent/ambient.js';
+import { describeReferences, MentionIndex, references } from './mentions.js';
 import { MAX_ROUNDS, type Workspace } from '../agent/loop.js';
 import { jobState } from '../tools/commands.js';
 import { isSecret, oneLine, resolvePath, tidy } from '../tools/paths.js';
@@ -118,6 +119,9 @@ function Shell({ version, folder, services, resume = false, dev = false, onRepor
   const [rules] = useState(() => new SessionRules());
   const [jobs] = useState(() => new BackgroundShells(services.env));
   const [ambient] = useState(() => new Ambient(services.home, services.env, services.lookBudgetMs));
+  // The files @ suggests, read the first time @ is typed in a folder; the screen redraws as they come in.
+  const [, setFilesRead] = useState(0);
+  const [mentionIndex] = useState(() => new MentionIndex(services.home, () => setFilesRead((n) => n + 1)));
   const workspace: Workspace = {
     cwd: () => cwdNow.current,
     setCwd: (dir) => {
@@ -454,7 +458,9 @@ function Shell({ version, folder, services, resume = false, dev = false, onRepor
   const run = (brain: Brain, text: string) => {
     if (text.startsWith('!')) return runBang(text);
     sentHere.current++;
-    void convo.send(brain, text, workspace, { maxRounds: services.config.read().toolRounds ?? MAX_ROUNDS, rules, context: takeContext(), ambient }).then(({ outcome, ms }) => {
+    // Read when the message goes, which for a queued one may be after a move.
+    const pointed = describeReferences(references(text, cwdNow.current, services.home).refs, services.home);
+    void convo.send(brain, text, workspace, { maxRounds: services.config.read().toolRounds ?? MAX_ROUNDS, rules, context: [...takeContext(), ...(pointed ? [pointed] : [])], ambient }).then(({ outcome, ms }) => {
       if (outcome !== 'stopped' && ms >= NOTIFY_MS && terminal?.focused === false) terminal.notify(`Trimates: ${outcome === 'done' ? 'the reply is ready' : 'the reply failed'} after ${duration(ms)}`);
     });
   };
@@ -568,6 +574,7 @@ function Shell({ version, folder, services, resume = false, dev = false, onRepor
             {...(notice ? { notice } : {})}
             onStop={stop}
             onSubmit={(text) => send(stage.brain, text)}
+            mentions={{ index: mentionIndex, cwd, home: services.home }}
             onCommand={(name, arg) => command(stage.brain, name, arg)}
           />
         ))}
