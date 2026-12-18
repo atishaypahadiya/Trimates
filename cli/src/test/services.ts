@@ -48,6 +48,7 @@ export function services(
     clipboard: options.clipboard ?? (async (text) => void copied.push(text)),
     // Nowhere: a test that signs in brings its own fake ChatGPT.
     chatgpt: options.chatgpt ?? { endpoints: { issuer: 'http://127.0.0.1:9', authorize: 'http://127.0.0.1:9/authorize', token: 'http://127.0.0.1:9/token', revoke: 'http://127.0.0.1:9/revoke', jwks: 'http://127.0.0.1:9/jwks', api: 'http://127.0.0.1:9/v1' }, openBrowser: async () => {} },
+    lookBudgetMs: 5000,
     brains,
     keysSeen,
     copied,

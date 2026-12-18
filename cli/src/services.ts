@@ -30,4 +30,6 @@ export type Services = {
   local: LocalServices;
   clipboard: (text: string) => Promise<void>;
   chatgpt: { endpoints: ChatGPTEndpoints; openBrowser: (url: string) => Promise<void> };
+  // How long the quiet look at a folder may take; AMBIENT_BUDGET_MS when left out. Tests on busy machines need longer.
+  lookBudgetMs?: number;
 };

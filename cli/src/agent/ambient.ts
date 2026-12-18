@@ -55,7 +55,13 @@ const STACK: [RegExp, string][] = [
 const NOISE = new Set(['.git', '.DS_Store', 'Thumbs.db']);
 
 const MAX_NAME = 40;
-const short = (name: string) => (name.length > MAX_NAME ? `${name.slice(0, MAX_NAME - 1)}…` : name);
+// A name can hold anything but / and NUL, a new line included, and these go into the system prompt: each
+// becomes one plain line of text that cannot start a line of its own.
+const plain = (name: string) => name.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, '?');
+const short = (name: string) => {
+  const clean = plain(name);
+  return clean.length > MAX_NAME ? `${clean.slice(0, MAX_NAME - 1)}…` : clean;
+};
 
 // The system prompt names home as ~ so the person's login name stays here; a file name could carry it too.
 function rows(names: string[], more: number, login: string): string[] {
@@ -107,10 +113,10 @@ async function gitState(cwd: string, env: NodeJS.ProcessEnv, signal: AbortSignal
 }
 
 function gitLines(git: Git, home: string, cwd: string): string[] {
-  const where = git.top === cwd ? '' : ` (repository at ${tidy(git.top, home)})`;
-  const on = git.branch ? `on ${git.branch}` : 'on a detached HEAD';
+  const where = git.top === cwd ? '' : ` (repository at ${plain(tidy(git.top, home))})`;
+  const on = git.branch ? `on ${plain(git.branch)}` : 'on a detached HEAD';
   const sync =
-    git.ahead === undefined ? (git.branch ? ', no upstream' : '') : git.ahead || git.behind ? `, ${[git.ahead ? `${git.ahead} ahead of` : '', git.behind ? `${git.behind} behind` : ''].filter(Boolean).join(' and ')} ${git.upstream ?? 'its upstream'}` : `, even with ${git.upstream ?? 'its upstream'}`;
+    git.ahead === undefined ? (git.branch ? ', no upstream' : '') : git.ahead || git.behind ? `, ${[git.ahead ? `${git.ahead} ahead of` : '', git.behind ? `${git.behind} behind` : ''].filter(Boolean).join(' and ')} ${plain(git.upstream ?? 'its upstream')}` : `, even with ${plain(git.upstream ?? 'its upstream')}`;
   const changes = git.programs
     ? 'Changes not counted: this repository sets up programs for git to run.'
     : git.modified === undefined
@@ -132,9 +138,10 @@ export async function lookAround(cwd: string, home: string, env: NodeJS.ProcessE
   // Home holds the person's life, not a project: its names go out only when they ask for a listing.
   const atHome = cwd === home;
   const listing = atHome ? Promise.resolve(undefined) : within(readdir(cwd, { withFileTypes: true }));
-  // Beside home or at the root, the folders around are the system's, not the person's projects.
+  // Right inside home, the folders around are home's own, as private as its listing; beside home they are other
+  // accounts, and at the root the system's.
   const parent = dirname(cwd);
-  const nearby = cwd === home || parent === cwd || parent === '/' ? Promise.resolve(undefined) : within(readdir(parent, { withFileTypes: true }));
+  const nearby = [home, dirname(home), cwd, '/'].includes(parent) || cwd === home ? Promise.resolve(undefined) : within(readdir(parent, { withFileTypes: true }));
   const looked = within(gitState(cwd, env, stop.signal, (part) => Object.assign(git, part)));
   const [entries, around] = await Promise.all([listing, nearby, looked]);
   clearTimeout(timer);
@@ -159,7 +166,7 @@ export async function lookAround(cwd: string, home: string, env: NodeJS.ProcessE
       .filter((e) => e.isDirectory() && !e.name.startsWith('.') && e.name !== here && !isSecret(join(parent, e.name), home))
       .map((e) => e.name)
       .sort((a, b) => a.localeCompare(b));
-    if (folders.length) lines.push(`Folders beside it in ${tidy(parent, home)}:`, ...rows(folders.slice(0, MAX_SIBLINGS), folders.length - MAX_SIBLINGS, basename(home)));
+    if (folders.length) lines.push(`Folders beside it in ${plain(tidy(parent, home))}:`, ...rows(folders.slice(0, MAX_SIBLINGS), folders.length - MAX_SIBLINGS, basename(home)));
   }
   return lines.join('\n');
 }
@@ -171,8 +178,11 @@ export class Ambient {
   constructor(
     private readonly home: string,
     private readonly env: NodeJS.ProcessEnv,
-    private readonly budgetMs = AMBIENT_BUDGET_MS,
-  ) {}
+    budgetMs?: number,
+  ) {
+    this.budgetMs = budgetMs ?? AMBIENT_BUDGET_MS;
+  }
+  private readonly budgetMs: number;
 
   look(cwd: string): Promise<string> {
     if (this.current?.cwd !== cwd) {

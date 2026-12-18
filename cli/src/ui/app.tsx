@@ -117,7 +117,7 @@ function Shell({ version, folder, services, resume = false, dev = false, onRepor
   // For the whole session: what the person allowed without asking, and the shells running in the background.
   const [rules] = useState(() => new SessionRules());
   const [jobs] = useState(() => new BackgroundShells(services.env));
-  const [ambient] = useState(() => new Ambient(services.home, services.env));
+  const [ambient] = useState(() => new Ambient(services.home, services.env, services.lookBudgetMs));
   const workspace: Workspace = {
     cwd: () => cwdNow.current,
     setCwd: (dir) => {
