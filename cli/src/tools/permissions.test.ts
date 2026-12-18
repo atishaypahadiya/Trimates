@@ -182,6 +182,76 @@ describe('run_shell with permission', () => {
   });
 });
 
+describe('the modes shift+tab cycles', () => {
+  it('auto runs what "don\'t ask again" could allow, without asking or making a rule', async () => {
+    const { ctx, asked, rules } = permitted('no');
+    rules.mode = 'auto';
+    const { outcome } = await run(ctx, 'run_shell', { command: 'touch auto.txt' });
+    expect(asked).toEqual([]);
+    expect(outcome.summary).toBe('exit 0 · no output');
+    expect(existsSync(join(project, 'auto.txt'))).toBe(true);
+    expect(rules.list()).toEqual([]);
+  });
+
+  it('auto still asks about what no rule could cover, and anything it warns about', async () => {
+    const { ctx, asked, rules } = permitted('no');
+    rules.mode = 'auto';
+    mkdirSync(join(project, 'keep', 'deep'), { recursive: true });
+    for (const command of ['rm -rf keep', 'touch a.txt > b.txt', 'touch $(echo c.txt)', 'touch *.md', 'touch "$HOME/x.txt"']) await run(ctx, 'run_shell', { command });
+    expect(asked.map((a) => [a.command, a.tier])).toEqual([
+      ['rm -rf keep', 3],
+      ['touch a.txt > b.txt', 2],
+      ['touch $(echo c.txt)', 2],
+      ['touch *.md', 2],
+      ['touch "$HOME/x.txt"', 2],
+    ]);
+    expect(existsSync(join(project, 'keep', 'deep'))).toBe(true);
+  });
+
+  it('auto and read-only never run anything that touches a credential', async () => {
+    for (const mode of ['auto', 'read-only'] as const) {
+      const { ctx, asked, rules } = permitted('once');
+      rules.mode = mode;
+      for (const command of ['cat ~/.ssh/id_rsa', 'cp .env leaked.txt', 'tar czf out.tgz ~/.ssh']) {
+        const { outcome } = await run(ctx, 'run_shell', { command });
+        expect(outcome.blocked || outcome.failed, `${mode}: ${command}`).toBe(true);
+        expect(outcome.verb, `${mode}: ${command}`).not.toBe('Ran');
+      }
+      expect(asked).toEqual([]);
+      expect(existsSync(join(project, 'leaked.txt'))).toBe(false);
+    }
+  });
+
+  it('read-only runs only what reads, refuses the rest without asking, and lets the turn go on', async () => {
+    const { ctx, asked, rules, declined } = permitted('once');
+    rules.mode = 'read-only';
+    rules.add('touch');
+    const read = await run(ctx, 'run_shell', { command: 'ls' });
+    expect(read.outcome.failed).toBeFalsy();
+    for (const command of ['touch ro.txt', 'rm -rf src']) {
+      const { outcome, forModel } = await run(ctx, 'run_shell', { command });
+      expect(outcome).toMatchObject({ verb: 'Not run', summary: 'read-only mode' });
+      expect(forModel).toContain('read-only mode');
+    }
+    const background = await run(ctx, 'start_background_shell', { command: 'touch bg.txt' });
+    expect(background.outcome.summary).toBe('read-only mode');
+    expect(asked).toEqual([]);
+    expect(declined()).toBe(0);
+    expect(existsSync(join(project, 'ro.txt'))).toBe(false);
+    expect(existsSync(join(project, 'bg.txt'))).toBe(false);
+  });
+
+  it('takes effect from the next command, the way the footer shows it', async () => {
+    const { ctx, asked, rules } = permitted('once');
+    await run(ctx, 'run_shell', { command: 'touch first.txt' });
+    rules.mode = 'auto';
+    await run(ctx, 'run_shell', { command: 'touch second.txt' });
+    rules.mode = 'ask';
+    await run(ctx, 'run_shell', { command: 'touch third.txt' });
+    expect(asked.map((a) => a.command)).toEqual(['touch first.txt', 'touch third.txt']);
+  });
+});
+
 describe('background shells as tools', () => {
   it('start a job, read it, wait for a line, and stop it', async () => {
     const { ctx, asked } = permitted('once');

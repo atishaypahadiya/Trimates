@@ -1,4 +1,4 @@
-import { Box, Text, useInput, useWindowSize } from 'ink';
+import { Text, useInput, useWindowSize } from 'ink';
 import { useRef, useState } from 'react';
 import stringWidth from 'string-width';
 import type { Job } from '../agent/background.js';
@@ -12,6 +12,8 @@ import { Jobs } from './jobs.js';
 import { type Draft, PromptBox } from './prompt.js';
 import { type Run, Runs } from './runs.js';
 import { Status } from './status.js';
+import type { Mode } from '../tools/permissions.js';
+import { Footer } from './footer.js';
 import { AMBER, contentWidth, ERROR } from './theme.js';
 
 // In a narrow window the hint keeps its first part and the model's name is cut, so it stays one line.
@@ -64,28 +66,6 @@ function Queue({ queued }: { queued: string[] }) {
   );
 }
 
-function Hint({ brain, served, notice, context }: { brain: Brain; served?: Served; notice?: string; context?: { used: number; window: number } }) {
-  const width = contentWidth(useWindowSize().columns);
-  // The model that last answered, while the brain is still the one that asked it.
-  const model = served?.asked === brain.model ? served.model : brain.model;
-  // The program asks apps to say when a request uses the person's ChatGPT plan.
-  const warning = contextWarning(context);
-  const right = `${warning ? `${warning.text} · ` : ''}${printable(modelName(model))}${brain.provider === 'chatgpt' ? ' · Using ChatGPT plan' : ''} · no agent`;
-  const full = notice ?? '/ for commands · esc to stop';
-  const left = full.length + 2 + right.length <= width ? full : full.split(' · ')[0]!;
-  return (
-    <Box justifyContent="space-between">
-      <Box flexShrink={0} marginRight={2}>
-        <Text dimColor>{left}</Text>
-      </Box>
-      <Text wrap="truncate-end">
-        {warning && <Text color={warning.color} dimColor={warning.color === AMBER}>{warning.text}</Text>}
-        <Text dimColor>{warning ? right.slice(warning.text.length) : right}</Text>
-      </Text>
-    </Box>
-  );
-}
-
 type ChatInputProps = {
   brain: Brain;
   live: Live | undefined;
@@ -111,6 +91,9 @@ type ChatInputProps = {
   folder?: string;
   // Nothing has been asked yet in this conversation.
   fresh?: boolean;
+  // The permission mode, and shift+tab's next one.
+  mode?: Mode;
+  onCycleMode?: () => void;
   // ctrl+x ctrl+s: the oldest queued message, now.
   onSendNow?: () => void;
   // ↑ in an empty box: the newest queued message, taken off the queue to edit.
@@ -125,12 +108,29 @@ export function phaseOf(live: Live): string | undefined {
   return live.last === 'text' ? 'writing' : live.last;
 }
 
-export function ChatInput({ brain, live, served, queued, runs = [], jobs, busy, tip, history, commands, load, notice, context, folder, fresh, onSubmit, onCommand, onStop, onSendNow, onPullQueued, mentions }: ChatInputProps) {
+export function ChatInput({ brain, live, served, queued, runs = [], jobs, busy, tip, history, commands, load, notice, context, folder, fresh, mode = 'ask', onCycleMode, onSubmit, onCommand, onStop, onSendNow, onPullQueued, mentions }: ChatInputProps) {
   const running = live !== undefined || runs.length > 0 || busy !== undefined;
   const [focus, setFocus] = useState<'input' | 'runs' | 'jobs'>('input');
   const jobList = jobs?.list ?? [];
   const where = focus === 'runs' && !runs.length ? 'input' : focus === 'jobs' && !jobList.length ? 'input' : focus;
   const chord = useRef(0);
+  const { columns } = useWindowSize();
+  const busyJobs = jobList.filter((j) => j.status === 'running').length;
+  // The model that last answered, while the brain is still the one that asked it.
+  const model = served?.asked === brain.model ? served.model : brain.model;
+  const warning = contextWarning(context);
+  const footer = {
+    columns,
+    mode,
+    running,
+    jobs: busyJobs,
+    agents: runs.length,
+    model: printable(modelName(model)),
+    // The program asks apps to say when a request uses the person's ChatGPT plan.
+    tail: `${brain.provider === 'chatgpt' ? ' · Using ChatGPT plan' : ''} · no agent`,
+    ...(warning ? { warning: warning.text } : {}),
+    ...(notice ? { notice } : {}),
+  };
   useInput(
     (input, key) => {
       if (key.ctrl && input === 'x') {
@@ -142,6 +142,7 @@ export function ChatInput({ brain, live, served, queued, runs = [], jobs, busy, 
         return onSendNow?.();
       }
       chord.current = 0;
+      if (key.tab && key.shift) return onCycleMode?.();
       if (key.ctrl && input === 'b' && jobList.length) return setFocus(where === 'jobs' ? 'input' : 'jobs');
       if (key.escape && running && where === 'input') onStop();
     },
@@ -157,7 +158,7 @@ export function ChatInput({ brain, live, served, queued, runs = [], jobs, busy, 
         history={history}
         commands={commands}
         {...(load ? { load } : {})}
-        hint={<Hint brain={brain} {...(served ? { served } : {})} {...(notice ? { notice } : {})} {...(context ? { context } : {})} />}
+        hint={<Footer input={footer} {...(warning ? { warningColor: warning.color } : {})} />}
         onSubmit={onSubmit}
         onCommand={onCommand}
         {...(mentions ? { mentions } : {})}
@@ -165,6 +166,7 @@ export function ChatInput({ brain, live, served, queued, runs = [], jobs, busy, 
         {...(placeholderFor({ queued: queued.length, running, fresh: !!fresh }) ? { placeholder: placeholderFor({ queued: queued.length, running, fresh: !!fresh })! } : {})}
         {...(folder ? { bangPlaceholder: `run shell command in ${folder}` } : {})}
         {...(runs.length || jobList.length ? { onDownOut: () => setFocus(runs.length ? 'runs' : 'jobs') } : {})}
+        {...(runs.length || busyJobs ? { onLeftOut: () => setFocus(busyJobs ? 'jobs' : 'runs') } : {})}
         below={
           <>
             <Runs runs={runs} focused={where === 'runs'} onLeave={() => setFocus('input')} />

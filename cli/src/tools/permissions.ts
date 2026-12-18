@@ -442,9 +442,24 @@ export function assess(command: string, where: { cwd: string; home: string }): A
 // What the person allowed for the session: command prefixes, and apart from them, addresses web_fetch may
 // read on this computer or network. Kept apart so an approved address can never pass for a command: a
 // repository can hold a program at ./http:/intranet.test, which the shell runs as http://intranet.test.
+//
+// The mode, which shift+tab cycles: ask puts every command past reading to the person; auto runs without
+// asking what a "don't ask again" answer could have covered, and still asks about the rest and anything it
+// warns about; read-only runs nothing past reading. Credentials stay refused in every mode.
+export type Mode = 'ask' | 'auto' | 'read-only';
+export const MODES: readonly Mode[] = ['ask', 'auto', 'read-only'];
+
 export class SessionRules {
   private readonly prefixes = new Set<string>();
   private readonly origins = new Set<string>();
+  mode: Mode = 'ask';
+  // Auto mode's yes: a tier 2 command with a prefix a rule could hold, and nothing in it substituted,
+  // redirected or globbed, which no rule could cover either.
+  autoApproves(command: string, where: { cwd: string; home: string }): boolean {
+    if (this.mode !== 'auto' || /[`<>()$*?[{]/.test(command)) return false;
+    const a = assess(command, where);
+    return a.tier === 2 && a.prefix !== undefined;
+  }
   add(prefix: string) {
     this.prefixes.add(prefix);
   }

@@ -14,6 +14,7 @@ export const START_WAIT_MS = 1000;
 export const MAX_WAIT_MS = 30_000;
 
 const str = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : undefined);
+const READ_ONLY = 'Not run: Trimates is in read-only mode, which runs only commands that read. Say what you would run and why; the user can change the mode with shift+tab.';
 const DECLINED = 'The user said no to running this command. Stop here and wait for them to say what to do instead.';
 
 type Gate = { run: string; tier: 1 | 2 | 3; parsed?: Parsed } | { outcome: ToolOutcome };
@@ -30,7 +31,9 @@ async function gate(command: string, cwd: string, reason: string | undefined, ct
     return { run: rebuild(parsed, cwd, ctx.home), tier: 1, parsed };
   }
   if (!ctx.permit) return { outcome: { output: NEEDS_WRITE, isError: true, failed: true, verb: 'Not run', target, summary: 'needs permission', detail: [] } };
-  if (a.tier === 2 && ctx.permit.rules.allows(command, where)) return { run: command, tier: 2 };
+  // Not a No: the turn goes on, so the model can say what it would have run.
+  if (ctx.permit.rules.mode === 'read-only') return { outcome: { output: READ_ONLY, isError: true, failed: true, verb: 'Not run', target, summary: 'read-only mode', detail: [] } };
+  if (a.tier === 2 && (ctx.permit.rules.allows(command, where) || ctx.permit.rules.autoApproves(command, where))) return { run: command, tier: 2 };
   const decision = await ctx.permit.ask({ command, cwd: tidy(cwd, ctx.home), tier: a.tier, ...(reason ? { reason } : {}), ...(a.tier === 3 ? { why: a.why } : {}), ...(a.tier === 2 && a.prefix ? { prefix: a.prefix } : {}) });
   if (decision === 'no') {
     ctx.permit.declined();

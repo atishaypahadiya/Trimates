@@ -17,7 +17,7 @@ describe('the blank chat', () => {
     expect(out[20]).toBe(`  ${'─'.repeat(77)}`);
     expect(out[21]).toMatch(/^ {2}> Ask Trimates anything, or type \/ for commands$/);
     expect(out[22]).toBe(`  ${'─'.repeat(77)}`);
-    expect(out[23]).toMatch(/^ {2}\/ for commands · esc to stop +claude-opus-5-5 · no agent$/);
+    expect(out[23]).toMatch(/^ {2}▸ ask on writes \(shift\+tab\) · \/ for commands +claude-opus-5-5 · no agent$/);
   });
 
   it('keeps two columns free on the left and one on the right, with the rules, version and hint ending at the same column', () => {
@@ -42,7 +42,7 @@ describe('the blank chat', () => {
     expect(box[0]!.indexOf('─')).toBe(2);
     expect(box[1]!.indexOf('>')).toBe(2);
     expect(box[1]!.indexOf('x')).toBe(4);
-    expect(below[0]!.indexOf('/')).toBe(2);
+    expect(below[0]!.indexOf('▸')).toBe(2);
   });
 
   it('shows what is typed', async () => {

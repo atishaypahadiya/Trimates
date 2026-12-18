@@ -172,10 +172,13 @@ async function check(url: URL): Promise<Check> {
 const origin = (url: URL) => `${url.protocol}//${url.host}`;
 
 // The person's yes for an address on this computer or its network: once, for the session, or no.
-async function permitted(url: URL, kind: 'local' | 'metadata', ctx: ToolContext): Promise<boolean | 'declined'> {
+// Read-only mode fetches nothing that needs a yes; auto mode fetches local addresses but still asks about metadata.
+async function permitted(url: URL, kind: 'local' | 'metadata', ctx: ToolContext): Promise<boolean | 'declined' | 'read-only'> {
   const rule = origin(url);
+  if (ctx.permit?.rules.mode === 'read-only') return 'read-only';
   if (kind === 'local' && ctx.permit?.rules.hasOrigin(rule)) return true;
   if (!ctx.permit) return false;
+  if (kind === 'local' && ctx.permit.rules.mode === 'auto') return true;
   const decision = await ctx.permit.ask({
     title: 'Fetch this address?',
     command: url.href,
@@ -203,6 +206,7 @@ async function fetchPage(start: URL, ctx: ToolContext): Promise<Fetched> {
     if ('ask' in c) {
       const yes = await permitted(url, c.ask, ctx);
       if (yes === 'declined') throw new Stop(DECLINED);
+      if (yes === 'read-only') throw new Stop(`${url.host} is on this computer or its local network, which Trimates does not fetch in read-only mode.`);
       if (!yes) throw new Stop(`${url.host} is on this computer or its local network, which Trimates only fetches with your yes.`);
     }
     let res: IncomingMessage;

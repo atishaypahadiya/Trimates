@@ -37,7 +37,7 @@ describe('Ctrl+C', () => {
     r.stdin.write(CTRL_C);
     await tick();
     await new Promise((resolve) => setTimeout(resolve, 2100));
-    await expect.poll(() => screen(r.lastFrame()).below[0]).toMatch(/^ {2}\/ for commands/);
+    await expect.poll(() => screen(r.lastFrame()).below[0]).toMatch(/^ {2}▸ ask on writes/);
     r.stdin.write(CTRL_C);
     await tick();
     await expect.poll(() => screen(r.lastFrame()).below[0]).toMatch(/press Ctrl\+C again to exit/);

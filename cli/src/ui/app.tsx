@@ -6,7 +6,7 @@ import { describeReferences, MentionIndex, references } from './mentions.js';
 import { MAX_ROUNDS, type Workspace } from '../agent/loop.js';
 import { jobState } from '../tools/commands.js';
 import { isSecret, oneLine, resolvePath, tidy } from '../tools/paths.js';
-import { SessionRules } from '../tools/permissions.js';
+import { type Mode, MODES, SessionRules } from '../tools/permissions.js';
 import { KILL_GRACE_MS } from '../tools/shell.js';
 import { forModel } from '../tools/truncate.js';
 import { Text, useApp, useInput, useWindowSize } from 'ink';
@@ -85,6 +85,12 @@ function Crash(): ReactNode {
   throw new Error('a crash asked for with /crash');
 }
 
+const MODE_NOTE: Record<Mode, string> = {
+  ask: 'Every command that changes something asks first. Answer "don\'t ask again" to allow one for this session.',
+  auto: 'Auto mode: a command that "don\'t ask again" could allow runs without asking. Anything Trimates warns about still asks, and credentials stay refused.',
+  'read-only': 'Read-only mode: only commands that read run, and nothing is fetched from this computer or its network.',
+};
+
 export function App(props: Props) {
   return (
     <Boundary {...(props.onCrash ? { onCrash: props.onCrash } : {})}>
@@ -117,6 +123,12 @@ function Shell({ version, folder, services, resume = false, dev = false, onRepor
   const cwdNow = useRef(cwd);
   // For the whole session: what the person allowed without asking, and the shells running in the background.
   const [rules] = useState(() => new SessionRules());
+  // Kept on the rules, where the tools read it as they run, and here to redraw the footer.
+  const [mode, setMode] = useState<Mode>(rules.mode);
+  const cycleMode = () => {
+    rules.mode = MODES[(MODES.indexOf(rules.mode) + 1) % MODES.length]!;
+    setMode(rules.mode);
+  };
   const [jobs] = useState(() => new BackgroundShells(services.env));
   const [ambient] = useState(() => new Ambient(services.home, services.env, services.lookBudgetMs));
   // The files @ suggests, read the first time @ is typed in a folder; the screen redraws as they come in.
@@ -384,8 +396,9 @@ function Shell({ version, folder, services, resume = false, dev = false, onRepor
                   ['Lasts', 'until Trimates quits'],
                 ],
               }
-            : { kind: 'note', text: 'Every command that changes something asks first. Answer "don\'t ask again" to allow one for this session.' },
+            : { kind: 'note', text: MODE_NOTE[mode] },
         );
+        if ((allowed.length || addresses.length) && mode !== 'ask') convo.append({ kind: 'note', text: MODE_NOTE[mode] });
         return true;
       }
     }
@@ -622,6 +635,8 @@ function Shell({ version, folder, services, resume = false, dev = false, onRepor
             live={convo.live}
             {...(convo.served ? { served: convo.served } : {})}
             queued={queued}
+            mode={mode}
+            onCycleMode={cycleMode}
             folder={info.folder}
             fresh={!convo.entries.some((e) => e.kind === 'user')}
             tip={tip}

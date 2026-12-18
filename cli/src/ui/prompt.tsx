@@ -34,6 +34,8 @@ type Props = {
   onCommand: (name: string, arg: string) => boolean;
   // Down past the newest message: the rows under the box take the keys if there are any.
   onDownOut?: () => void;
+  // ← in an empty box: into the rows under it.
+  onLeftOut?: () => void;
   // Dim text in the empty box, gone at the first key; bangPlaceholder follows a lone !.
   placeholder?: string;
   bangPlaceholder?: string;
@@ -43,7 +45,7 @@ type Props = {
   mentions?: { index: MentionIndex; cwd: string; home: string };
 };
 
-export function PromptBox({ active, history, commands, load, hint, below, onSubmit, onCommand, onDownOut, onUpOut, placeholder, bangPlaceholder, mentions }: Props) {
+export function PromptBox({ active, history, commands, load, hint, below, onSubmit, onCommand, onDownOut, onUpOut, onLeftOut, placeholder, bangPlaceholder, mentions }: Props) {
   const width = contentWidth(useWindowSize().columns);
   const [line, setLine] = useState<edit.Line>(() => edit.lineOf(''));
   const [selected, setSelected] = useState(0);
@@ -129,7 +131,7 @@ export function PromptBox({ active, history, commands, load, hint, below, onSubm
         if (menu) set('');
         return;
       }
-      if (atMenu && (key.tab || (key.return && !key.shift && !key.meta))) return chooseMention();
+      if (atMenu && ((key.tab && !key.shift) || (key.return && !key.shift && !key.meta))) return chooseMention();
       if (atMenu && (key.upArrow || key.downArrow)) return setSelected((s) => (s + (key.upArrow ? -1 : 1) + found.length) % found.length);
       if (key.return) {
         if (key.shift || key.meta) return insert('\n');
@@ -138,6 +140,7 @@ export function PromptBox({ active, history, commands, load, hint, below, onSubm
         return submit();
       }
       if (key.tab) {
+        if (key.shift) return;
         if (menu) set(`${matches[Math.min(selected, matches.length - 1)]!.name} `);
         return;
       }
@@ -154,7 +157,7 @@ export function PromptBox({ active, history, commands, load, hint, below, onSubm
       // Option+arrow arrives as Esc b or Esc f from most Mac terminals, or as an arrow with Alt held.
       if ((key.meta && key.leftArrow) || (key.meta && !key.ctrl && input === 'b')) return move(edit.wordLeft);
       if ((key.meta && key.rightArrow) || (key.meta && !key.ctrl && input === 'f')) return move(edit.wordRight);
-      if (key.leftArrow) return move(edit.left);
+      if (key.leftArrow) return !latest.current.value && onLeftOut ? onLeftOut() : move(edit.left);
       if (key.rightArrow) return move(edit.right);
       if (key.home || (key.ctrl && input === 'a')) return move(edit.home);
       if (key.end || (key.ctrl && input === 'e')) return move(edit.end);

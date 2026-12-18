@@ -66,7 +66,7 @@ describe('the chat', () => {
     // Parts far enough apart that a slow machine still presses Esc between the first and the second.
     const { r, brain } = chat({ delayMs: 400, replies: [['Part one. ', 'Part two. ', 'Part three.'], ['next']] });
     await say(r, 'go');
-    await expect.poll(() => r.lastFrame()).toMatch(/^ {2}\/ for commands · esc to stop +claude-opus-5-5 · no agent$/m);
+    await expect.poll(() => r.lastFrame()).toMatch(/^ {2}▸ ask on writes \(shift\+tab\) · esc to interrupt +claude-opus-5-5 · no agent$/m);
     await expect.poll(() => r.lastFrame()).toMatch(/^ {2}. Working… \(0s\)$/m);
     await expect.poll(() => r.lastFrame()).toMatch(/^ {4}└ Tip: \S/m);
     await until(r, (f) => f.includes('Part one.'));

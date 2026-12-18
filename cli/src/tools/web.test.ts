@@ -202,6 +202,33 @@ describe('web_fetch', () => {
   });
 });
 
+describe('web_fetch in the modes shift+tab cycles', () => {
+  it('auto fetches a local address without asking, and still asks about a metadata service', async () => {
+    network();
+    const local = context('no');
+    local.rules.mode = 'auto';
+    expect((await fetchUrl('http://intranet.test/notes.txt', local.ctx)).forModel).toContain('plain notes');
+    expect(local.asked).toEqual([]);
+    const metadata = context('no');
+    metadata.rules.mode = 'auto';
+    await fetchUrl('http://metadata.test/', metadata.ctx);
+    expect(metadata.asked).toMatchObject([{ tier: 3 }]);
+  });
+
+  it('read-only fetches nothing local, even an address allowed earlier, and asks nothing', async () => {
+    network();
+    const { ctx, asked, rules, declined } = context('once');
+    rules.addOrigin('http://intranet.test');
+    rules.mode = 'read-only';
+    const { outcome, forModel } = await fetchUrl('http://intranet.test/notes.txt', ctx);
+    expect(outcome.failed).toBe(true);
+    expect(forModel).toContain('read-only mode');
+    expect(asked).toEqual([]);
+    expect(declined()).toBe(0);
+    expect((await fetchUrl('http://site.test/', ctx)).outcome.failed).toBeFalsy();
+  });
+});
+
 describe('web_search', () => {
   const at = (path: string) => `http://127.0.0.1:${port}${path}`;
 

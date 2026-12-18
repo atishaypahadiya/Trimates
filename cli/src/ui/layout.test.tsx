@@ -24,7 +24,7 @@ const COMPOSER = [
   '  ' + '─'.repeat(77),
   '  >',
   '  ' + '─'.repeat(77),
-  '  / for commands · esc to stop                              qwen3:4b · no agent',
+  '  ▸ ask on writes (shift+tab) · / for commands              qwen3:4b · no agent',
 ];
 
 async function wassup(columns: number, rows = 24) {
