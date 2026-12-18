@@ -65,6 +65,10 @@ export function holdsSecrets(dir: string, home = homedir()): boolean {
 }
 
 // For the screen: the home folder as ~.
+// A path or name can hold anything but NUL, a new line included. Where one goes into what the model reads as
+// instructions, each control character becomes ?, so it stays one line and cannot start a line of its own.
+export const oneLine = (text: string) => text.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, '?');
+
 export function tidy(path: string, home = homedir()): string {
   return within(path, home) ? `~${path.slice(home.length)}` : path;
 }

@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { readdir } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
-import { isSecret, tidy } from '../tools/paths.js';
+import { isSecret, oneLine as plain, tidy } from '../tools/paths.js';
 import { commandEnv, FILTER_QUERY, ownFilters, SENSITIVE_VAR } from '../tools/shell.js';
 
 // Long enough for a quick look at most folders; what is not ready by then is left out, not waited for.
@@ -55,9 +55,6 @@ const STACK: [RegExp, string][] = [
 const NOISE = new Set(['.git', '.DS_Store', 'Thumbs.db']);
 
 const MAX_NAME = 40;
-// A name can hold anything but / and NUL, a new line included, and these go into the system prompt: each
-// becomes one plain line of text that cannot start a line of its own.
-const plain = (name: string) => name.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, '?');
 const short = (name: string) => {
   const clean = plain(name);
   return clean.length > MAX_NAME ? `${clean.slice(0, MAX_NAME - 1)}…` : clean;

@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process';
 import { accessSync, constants } from 'node:fs';
 import { open, readdir, readFile, stat } from 'node:fs/promises';
 import { delimiter, join, relative } from 'node:path';
-import { BLOCKED, holdsSecrets, isSecret, resolvePath, SECRET_GLOBS, tidy } from './paths.js';
+import { BLOCKED, holdsSecrets, isSecret, oneLine, resolvePath, SECRET_GLOBS, tidy } from './paths.js';
 import type { Tool, ToolContext, ToolOutcome } from './types.js';
 import { globMatcher, NOISE, walk } from './walk.js';
 
@@ -379,7 +379,7 @@ const setWorkdir: Tool = {
       return failed('Moved to', target, `No such folder: ${target}`);
     }
     ctx.setCwd(dir);
-    return { output: `The working directory is now ${target}.`, verb: 'Moved to', target, summary: 'working directory', detail: [] };
+    return { output: `The working directory is now ${oneLine(target)}.`, verb: 'Moved to', target, summary: 'working directory', detail: [] };
   },
 };
 

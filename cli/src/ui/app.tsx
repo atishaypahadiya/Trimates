@@ -4,7 +4,7 @@ import { BackgroundShells, type Job } from '../agent/background.js';
 import { Ambient } from '../agent/ambient.js';
 import { MAX_ROUNDS, type Workspace } from '../agent/loop.js';
 import { jobState } from '../tools/commands.js';
-import { isSecret, resolvePath, tidy } from '../tools/paths.js';
+import { isSecret, oneLine, resolvePath, tidy } from '../tools/paths.js';
 import { SessionRules } from '../tools/permissions.js';
 import { KILL_GRACE_MS } from '../tools/shell.js';
 import { forModel } from '../tools/truncate.js';
@@ -394,7 +394,7 @@ function Shell({ version, folder, services, resume = false, dev = false, onRepor
       } catch {}
       if (!folder || isSecret(target, home)) return convo.append({ kind: 'shell', command, output: [folder ? 'Blocked: sensitive credential path' : `No such folder: ${tidy(target, home)}`], code: 1, ms: 0 });
       workspace.setCwd(target);
-      context.current.push(`The user moved the working directory to ${tidy(target, home)}.`);
+      context.current.push(`The user moved the working directory to ${oneLine(tidy(target, home))}.`);
       return convo.append({ kind: 'shell', command, output: [], code: 0, ms: 0, note: `Working directory: ${tidy(target, home)}` });
     }
     const dir = cwdNow.current;
@@ -434,7 +434,7 @@ function Shell({ version, folder, services, resume = false, dev = false, onRepor
       setBang(undefined);
       convo.append({ kind: 'shell', command, output, code, ms, ...(stopped ? { stopped: true } : {}) });
       const ended = stopped ? 'stopped' : `exit ${code ?? '?'}`;
-      context.current.push(`The user ran this in their own shell, in ${tidy(dir, home)}:\n$ ${command}\n${forModel(output.join('\n')) || '(no output)'}\n[${ended}]`);
+      context.current.push(`The user ran this in their own shell, in ${oneLine(tidy(dir, home))}:\n$ ${command}\n${forModel(output.join('\n')) || '(no output)'}\n[${ended}]`);
     };
     child.on('error', (error) => finish(null, error));
     child.on('close', (code) => finish(code));
