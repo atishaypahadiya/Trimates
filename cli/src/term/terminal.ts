@@ -45,6 +45,7 @@ export class TerminalInput extends EventEmitter {
   private buffer: string | null = null;
   private partial = '';
   private partialTimer: NodeJS.Timeout | undefined;
+  private partialFlush: NodeJS.Immediate | undefined;
   private held = false;
   private inkRaw = false;
   private kittyWaiter: (() => void) | undefined;
@@ -59,17 +60,22 @@ export class TerminalInput extends EventEmitter {
 
   receive = (chunk: Buffer | string) => {
     clearTimeout(this.partialTimer);
+    clearImmediate(this.partialFlush);
     let text = this.partial + (typeof chunk === 'string' ? chunk : chunk.toString('utf8'));
     this.partial = '';
     const cut = PARTIAL.exec(text);
     if (cut) {
       this.partial = cut[0];
       text = text.slice(0, cut.index);
-      // Not a report after all, such as Alt+[: it goes on as typed.
+      // Not a report after all, such as Alt+[: it goes on as typed. Timers run before reads in each turn
+      // of the event loop, so after a busy moment (a long redraw) the rest may already be waiting:
+      // one more turn lets it be read first.
       this.partialTimer = setTimeout(() => {
-        const held = this.partial;
-        this.partial = '';
-        this.pass(held);
+        this.partialFlush = setImmediate(() => {
+          const held = this.partial;
+          this.partial = '';
+          this.pass(held);
+        });
       }, PARTIAL_MS);
     }
     text = text.replace(KITTY_REPLY, () => {

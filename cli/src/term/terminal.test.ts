@@ -85,6 +85,22 @@ describe('the terminal input', () => {
     }
   });
 
+  it('still puts a report together when its wait ran out while the rest was already on its way', () => {
+    vi.useFakeTimers();
+    try {
+      const i = input();
+      i.send('\x1b[<0;12;');
+      // The wait ends in a busy moment, before the event loop has read the next chunk.
+      vi.advanceTimersToNextTimer();
+      i.send('7M');
+      vi.runAllTimers();
+      expect(i.mouse).toEqual([{ kind: 'press', col: 11, row: 6 }]);
+      expect(i.got).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('sends a copy to the terminal clipboard as OSC 52', () => {
     const i = input();
     i.t.copy('héllo\nworld');
