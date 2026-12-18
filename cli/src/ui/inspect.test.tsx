@@ -55,16 +55,17 @@ const LEFT = '\x1b[D';
 describe('a Kerckhoffs scan on the screen', () => {
   for (const columns of [60, 80, 105, 120])
     it(`shows a row while it scans and ← 1 scan in the footer, without asking, at ${columns} columns`, async () => {
-      const { r } = app({ delayMs: 2500 }, columns);
+      // It scans until the test ends, so a slow machine cannot see it finish before the row is checked.
+      const { r } = app({ hang: true }, columns);
       await say(r, 'is my app secure?');
       // The spinner turns every 100ms, so quiet here means between two of its frames.
-      const frame = await settled(r, (f) => f.includes('scanning') && f.includes('← 1 scan'), { quietMs: 60 });
+      const frame = await settled(r, (f) => f.includes('scanning') && f.includes('← 1 scan'), { quietMs: 60, ms: 8000 });
       expect(frame).not.toContain('(read-only) in');
       const below = screen(frame).below.map((l) => l.trimEnd());
       expect(below.find((l) => l.includes('scanning'))!.trim()).toMatch(/^[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] Kerckhoffs · scanning · \d+s$/);
       expect(below.at(-1)).toMatch(/← 1 scan/);
       expect(steady(below.join('\n'))).toMatchSnapshot();
-    });
+    }, 15_000);
 
   for (const columns of [60, 80, 105, 120])
     it(`says what it found in one line, and Ctrl+O opens the findings by severity, at ${columns} columns`, async () => {

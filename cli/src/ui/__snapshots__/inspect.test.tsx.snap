@@ -237,6 +237,11 @@ exports[`a Kerckhoffs scan on the screen > shows a row while it scans and ← 1 
   ▸ ask on writes · esc to interrupt · ← 1 scan      claude-opus-5-5 · no agent"
 `;
 
+exports[`a Kerckhoffs scan on the screen > shows a row while it scans and ← 1 scan in the footer, without asking, at 80 columns 2`] = `
+"    ⠋ Kerckhoffs · scanning · 4s
+  ▸ ask on writes · esc to interrupt · ← 1 scan      claude-opus-5-5 · no agent"
+`;
+
 exports[`a Kerckhoffs scan on the screen > shows a row while it scans and ← 1 scan in the footer, without asking, at 105 columns 1`] = `
 "    ⠋ Kerckhoffs · scanning · 4s
   ▸ ask on writes (shift+tab to cycle) · esc to interrupt · ← 1 scan          claude-opus-5-5 · no agent"
