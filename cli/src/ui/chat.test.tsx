@@ -66,7 +66,8 @@ describe('the chat', () => {
     const { r, brain } = chat({ delayMs: 40, replies: [['Part one. ', 'Part two. ', 'Part three.'], ['next']] });
     await say(r, 'go');
     expect(r.lastFrame()).toMatch(/^ {2}\/ for commands · esc to stop +claude-opus-5-5 · no agent$/m);
-    expect(r.lastFrame()).toMatch(/^ {2}. Thinking…  0s · esc to interrupt$/m);
+    expect(r.lastFrame()).toMatch(/^ {2}. Working… \(0s\)$/m);
+    expect(r.lastFrame()).toMatch(/^ {4}└ Tip: \S/m);
     await new Promise((resolve) => setTimeout(resolve, 30));
     r.stdin.write('\x1b');
     await new Promise((resolve) => setTimeout(resolve, 150));

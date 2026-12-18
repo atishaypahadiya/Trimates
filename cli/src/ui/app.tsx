@@ -42,6 +42,8 @@ export const TOAST_MS = 1500;
 // A run this long rings when it ends, if the terminal is not in front.
 const NOTIFY_MS = 30_000;
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
+// Shown under the working line when nothing on the screen calls for a tip of its own; one a turn.
+const TIPS = ['Start a message with ! to run a shell command yourself', 'Keep typing: a message sent now waits its turn', '/permissions lists what runs without asking this session'];
 const providerName = (choice: Exclude<BrainChoice, { kind: 'local' }>) =>
   choice.kind === 'chatgpt' ? 'ChatGPT plan' : (PROVIDERS.find((p) => p.id === choice.provider)?.name ?? choice.provider);
 
@@ -470,6 +472,14 @@ function Shell({ version, folder, services, resume = false, dev = false, onRepor
   };
 
   const history = useMemo(() => convo.entries.flatMap((e) => (e.kind === 'user' ? [e.text] : e.kind === 'shell' ? [`!${e.command}`] : [])), [convo.entries]);
+  // The tip fits what is on the screen: output to open, then shells to see, then one of the rest.
+  const lastUser = convo.entries.findLastIndex((e) => e.kind === 'user');
+  const toolOutput = !!convo.live?.tools.length || convo.entries.some((e, i) => i > lastUser && e.kind === 'tool' && e.detail.length > 0);
+  const tip = toolOutput
+    ? `Press Ctrl+O to ${convo.entries.some((e, i) => i > lastUser && expanded.has(i)) ? 'collapse' : 'expand'} tool output`
+    : jobs.list().length
+      ? 'Press Ctrl+B to see background shells'
+      : TIPS[sentHere.current % TIPS.length]!;
   const shownJobs = jobs.list().filter((j) => j.status === 'running' || Date.now() - (j.endedAt ?? 0) < JOB_LINGER_MS);
 
   // Forgets the model in use and what it was reached with, then goes back to choosing one.
@@ -538,6 +548,7 @@ function Shell({ version, folder, services, resume = false, dev = false, onRepor
             live={convo.live}
             {...(convo.served ? { served: convo.served } : {})}
             queued={queued}
+            tip={tip}
             {...(bang ? { busy: { verb: 'Running', since: bang.startedAt } } : {})}
             jobs={{ list: shownJobs, frame, tail: (id, n) => jobs.tail(id, n), viewRows: Math.max(4, rows - 14), onStop: (id) => void jobs.stop(id) }}
             history={history}

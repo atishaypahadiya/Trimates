@@ -7,7 +7,16 @@ import type { Permit, ToolOutcome } from '../tools/types.js';
 import { duration, type Entry } from './blocks.js';
 
 // tools: the calls running now, each as the line it shows.
-export type Live = { text: string; thinking: string; startedAt: number; firstTextAt?: number; tools: { id: string; verb: string; target: string }[] };
+// received counts the characters the model has sent this turn, all rounds, for the estimate of tokens.
+export type Live = {
+  text: string;
+  thinking: string;
+  startedAt: number;
+  firstTextAt?: number;
+  tools: { id: string; verb: string; target: string }[];
+  received: number;
+  last?: 'thinking' | 'text';
+};
 
 // A question waiting for the person's answer, first come first asked.
 // id is new for every question, even one asking about the same command again.
@@ -66,7 +75,7 @@ export function useConversation(_folder: string, initial: { entries?: Entry[]; m
           setAsking((q) => [...q, item]);
         }),
     };
-    const state: Live = { text: '', thinking: '', startedAt: Date.now(), tools: [] };
+    const state: Live = { text: '', thinking: '', startedAt: Date.now(), tools: [], received: 0 };
     // When the current round began: the first, or the one after the last tools finished.
     let roundStart = state.startedAt;
     const pending: { call: ToolCall; outcome?: ToolOutcome }[] = [];
@@ -84,6 +93,8 @@ export function useConversation(_folder: string, initial: { entries?: Entry[]; m
         events: {
           part(part) {
             if (part.replacesThinking) state.thinking = '';
+            state.received += part.text.length;
+            state.last = part.type === 'thinking' ? 'thinking' : 'text';
             if (part.type === 'thinking') state.thinking += part.text;
             else {
               state.firstTextAt ??= Date.now();
@@ -103,6 +114,7 @@ export function useConversation(_folder: string, initial: { entries?: Entry[]; m
             show();
           },
           toolStart(call, label) {
+            state.received += JSON.stringify(call.input).length;
             pending.push({ call });
             state.tools.push({ id: call.id, ...label });
             show();

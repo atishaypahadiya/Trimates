@@ -43,6 +43,8 @@ type ChatInputProps = {
   jobs?: { list: Job[]; frame: number; tail: (id: string, n: number) => string[]; viewRows: number; onStop: (id: string) => void };
   // A command run with ! that has not finished.
   busy?: { verb: string; since: number };
+  // One line under the working line, about what is on the screen now.
+  tip?: string;
   history: string[];
   commands: Command[];
   load?: Draft;
@@ -53,7 +55,13 @@ type ChatInputProps = {
 };
 
 // The bottom of the chat: what is working, what waits its turn, the input box and the hint line.
-export function ChatInput({ brain, live, served, queued, runs = [], jobs, busy, history, commands, load, notice, onSubmit, onCommand, onStop }: ChatInputProps) {
+// What the model is doing this moment; nothing before its first word.
+export function phaseOf(live: Live): string | undefined {
+  if (live.tools.length) return `running ${live.tools.length} tool${live.tools.length === 1 ? '' : 's'}`;
+  return live.last === 'text' ? 'writing' : live.last;
+}
+
+export function ChatInput({ brain, live, served, queued, runs = [], jobs, busy, tip, history, commands, load, notice, onSubmit, onCommand, onStop }: ChatInputProps) {
   const running = live !== undefined || runs.length > 0 || busy !== undefined;
   const [focus, setFocus] = useState<'input' | 'runs' | 'jobs'>('input');
   const jobList = jobs?.list ?? [];
@@ -66,7 +74,7 @@ export function ChatInput({ brain, live, served, queued, runs = [], jobs, busy, 
   );
   return (
     <>
-      {live && <Status verb={live.text ? 'Writing' : 'Thinking'} since={live.startedAt} />}
+      {live && <Status verb="Working" since={live.startedAt} received={live.received} effort={brain.effort} {...(phaseOf(live) ? { phase: phaseOf(live)! } : {})} {...(tip ? { tip } : {})} />}
       {!live && busy && <Status verb={busy.verb} since={busy.since} />}
       {queued.map((text, i) => (
         <Text key={i} dimColor wrap="truncate-end">

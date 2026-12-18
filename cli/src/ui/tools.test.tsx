@@ -80,6 +80,8 @@ describe('tool calls on screen', () => {
     const { r } = app({ replies: [[{ tool: 'run_shell', input: { command: 'sleep 0.6' } }], ['Slept.']] });
     await say(r, 'sleep');
     await until(r, (f) => /[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] Ran sleep 0\.6 · ~\/shop/.test(f));
+    expect(r.lastFrame()).toMatch(/^ {2}. Working… \(0s · ↓ \d+ tokens · running 1 tool\)$/m);
+    expect(r.lastFrame()).toMatch(/^ {4}└ Tip: Press Ctrl\+O to expand tool output$/m);
     await until(r, (f) => f.includes('● Ran sleep 0.6 · ~/shop'));
     expect(body(r.lastFrame())).toContain('    exit 0 · no output');
   });

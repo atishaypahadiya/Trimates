@@ -27,6 +27,8 @@ export type StreamPart =
 export interface Brain {
   readonly provider: string;
   readonly model: string;
+  // The effort Trimates asks this model for, where the provider takes one.
+  readonly effort?: string;
   // Yields the reply as it arrives. Throws a BrainError. With tools, the reply may end in tool calls.
   stream(system: string, messages: readonly ChatMessage[], signal: AbortSignal, tools?: readonly ToolSpec[]): AsyncIterable<StreamPart>;
   listModels(signal?: AbortSignal): Promise<string[]>;

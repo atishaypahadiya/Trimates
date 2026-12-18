@@ -155,7 +155,7 @@ exports[`every component > A failed action at 120 columns 1`] = `
 exports[`every component > A message queued while a reply runs at 60 columns 1`] = `
 "  16 of 28 · A message queued while a reply runs
 
-  ⠋ Writing…  0s · esc to interrupt
+  ⠋ Working… (0s · ↓ 1 tokens · writing)
   > and check the signup page too  · queued
 
   ─────────────────────────────────────────────────────────
@@ -167,7 +167,7 @@ exports[`every component > A message queued while a reply runs at 60 columns 1`]
 exports[`every component > A message queued while a reply runs at 80 columns 1`] = `
 "  16 of 28 · A message queued while a reply runs
 
-  ⠋ Writing…  0s · esc to interrupt
+  ⠋ Working… (0s · ↓ 1 tokens · writing)
   > and check the signup page too  · queued
 
   ─────────────────────────────────────────────────────────────────────────────
@@ -179,7 +179,7 @@ exports[`every component > A message queued while a reply runs at 80 columns 1`]
 exports[`every component > A message queued while a reply runs at 120 columns 1`] = `
 "  16 of 28 · A message queued while a reply runs
 
-  ⠋ Writing…  0s · esc to interrupt
+  ⠋ Working… (0s · ↓ 1 tokens · writing)
   > and check the signup page too  · queued
 
   ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -912,19 +912,22 @@ exports[`every component > Worked for at 120 columns 1`] = `
 exports[`every component > Working at 60 columns 1`] = `
 "  13 of 28 · Working
 
-  ⠋ Proving…  1m 13s · esc to interrupt"
+  ⠋ Working… (1m 6s · ↓ 6.2k tokens · thinking · effort: m…
+    └ Tip: Press Ctrl+O to expand tool output"
 `;
 
 exports[`every component > Working at 80 columns 1`] = `
 "  13 of 28 · Working
 
-  ⠋ Proving…  1m 13s · esc to interrupt"
+  ⠋ Working… (1m 6s · ↓ 6.2k tokens · thinking · effort: medium)
+    └ Tip: Press Ctrl+O to expand tool output"
 `;
 
 exports[`every component > Working at 120 columns 1`] = `
 "  13 of 28 · Working
 
-  ⠋ Proving…  1m 13s · esc to interrupt"
+  ⠋ Working… (1m 6s · ↓ 6.2k tokens · thinking · effort: medium)
+    └ Tip: Press Ctrl+O to expand tool output"
 `;
 
 exports[`every component > Your message and a reply in markdown at 60 columns 1`] = `

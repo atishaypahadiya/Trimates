@@ -22,10 +22,14 @@ export class AnthropicBrain implements Brain {
     return new AnthropicBrain(model, this.apiKey, this.baseURL);
   }
 
+  // Set explicitly: Claude Opus 5.5 defaults to medium. A chat turn does not need more.
+  get effort(): string | undefined {
+    return CURRENT.test(this.model) ? 'medium' : undefined;
+  }
+
   async *stream(system: string, messages: readonly ChatMessage[], signal: AbortSignal, tools?: readonly ToolSpec[]): AsyncIterable<StreamPart> {
     try {
-      // Effort is set explicitly: Claude Opus 5.5 defaults to medium. A chat turn does not need more.
-      const current = CURRENT.test(this.model);
+      const current = this.effort !== undefined;
       const stream = this.client.beta.messages.stream(
         {
           model: this.model,
@@ -34,7 +38,7 @@ export class AnthropicBrain implements Brain {
           messages: toAnthropic(messages),
           ...(tools?.length ? { tools: tools.map((t): BetaToolUnion => ({ name: t.name, description: t.description, input_schema: t.parameters as { type: 'object' } })) } : {}),
           // Summarized, so the collapsed "Thought for" line has something to open; the default sends none.
-          ...(current ? { output_config: { effort: 'medium' as const }, thinking: { type: 'adaptive' as const, display: 'summarized' as const } } : {}),
+          ...(current ? { output_config: { effort: this.effort as 'medium' }, thinking: { type: 'adaptive' as const, display: 'summarized' as const } } : {}),
           ...(FALLBACKS.test(this.model) ? { betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' as const } : {}),
         },
         { signal },
