@@ -364,9 +364,17 @@ function Shell({ version, folder, services, resume = false, dev = false, onRepor
         return true;
       case '/permissions': {
         const allowed = rules.list();
+        const addresses = rules.listOrigins();
         convo.append(
-          allowed.length
-            ? { kind: 'info', rows: [['Allowed without asking', allowed.join(', ')], ['Lasts', 'until Trimates quits']] }
+          allowed.length || addresses.length
+            ? {
+                kind: 'info',
+                rows: [
+                  ...(allowed.length ? [['Allowed without asking', allowed.join(', ')] as [string, string]] : []),
+                  ...(addresses.length ? [['Addresses to fetch', addresses.join(', ')] as [string, string]] : []),
+                  ['Lasts', 'until Trimates quits'],
+                ],
+              }
             : { kind: 'note', text: 'Every command that changes something asks first. Answer "don\'t ask again" to allow one for this session.' },
         );
         return true;

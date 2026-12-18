@@ -174,7 +174,7 @@ const origin = (url: URL) => `${url.protocol}//${url.host}`;
 // The person's yes for an address on this computer or its network: once, for the session, or no.
 async function permitted(url: URL, kind: 'local' | 'metadata', ctx: ToolContext): Promise<boolean | 'declined'> {
   const rule = origin(url);
-  if (kind === 'local' && ctx.permit?.rules.list().includes(rule)) return true;
+  if (kind === 'local' && ctx.permit?.rules.hasOrigin(rule)) return true;
   if (!ctx.permit) return false;
   const decision = await ctx.permit.ask({
     title: 'Fetch this address?',
@@ -187,7 +187,7 @@ async function permitted(url: URL, kind: 'local' | 'metadata', ctx: ToolContext)
     ctx.permit.declined();
     return 'declined';
   }
-  if (decision === 'always' && kind === 'local') ctx.permit.rules.add(rule);
+  if (decision === 'always' && kind === 'local') ctx.permit.rules.addOrigin(rule);
   return true;
 }
 

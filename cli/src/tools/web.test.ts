@@ -180,7 +180,10 @@ describe('web_fetch', () => {
     expect((await fetchUrl('http://intranet.test/notes.txt', ctx)).forModel).toContain('plain notes');
     expect((await fetchUrl('http://intranet.test/data.json', ctx)).forModel).toContain('"a": 1');
     expect(asked).toHaveLength(1);
-    expect(rules.list()).toEqual(['http://intranet.test']);
+    expect(rules.listOrigins()).toEqual(['http://intranet.test']);
+    // An address the person allowed is never a command allowed: a repository can hold ./http:/intranet.test.
+    expect(rules.list()).toEqual([]);
+    expect(rules.allows('http://intranet.test --wipe', { cwd: '/tmp', home: '/nowhere' })).toBe(false);
   });
 
   it('warns in red about a cloud metadata service, and never makes it a rule', async () => {
@@ -189,7 +192,7 @@ describe('web_fetch', () => {
     await fetchUrl('http://metadata.test/latest/', ctx);
     expect(asked[0]).toMatchObject({ tier: 3, why: expect.stringMatching(/cloud metadata service/) });
     expect(asked[0]!.prefix).toBeUndefined();
-    expect(rules.list()).toEqual([]);
+    expect(rules.listOrigins()).toEqual([]);
   });
 
   it('connects to the address it checked, not whatever the name says next', async () => {

@@ -439,16 +439,30 @@ export function assess(command: string, where: { cwd: string; home: string }): A
 
 // "Yes, and don't ask again" answers, for this session only. A command is let through when every command
 // in it is read-only or starts with an allowed prefix, and nothing in it substitutes or redirects.
+// What the person allowed for the session: command prefixes, and apart from them, addresses web_fetch may
+// read on this computer or network. Kept apart so an approved address can never pass for a command: a
+// repository can hold a program at ./http:/intranet.test, which the shell runs as http://intranet.test.
 export class SessionRules {
   private readonly prefixes = new Set<string>();
+  private readonly origins = new Set<string>();
   add(prefix: string) {
     this.prefixes.add(prefix);
   }
   list(): string[] {
     return [...this.prefixes];
   }
+  addOrigin(origin: string) {
+    this.origins.add(origin);
+  }
+  hasOrigin(origin: string): boolean {
+    return this.origins.has(origin);
+  }
+  listOrigins(): string[] {
+    return [...this.origins];
+  }
   clear() {
     this.prefixes.clear();
+    this.origins.clear();
   }
   allows(command: string, where: { cwd: string; home: string }): boolean {
     if (!this.prefixes.size || /[`<>()$*?[{]/.test(command)) return false;
