@@ -1,6 +1,7 @@
 import { Box, Text, useInput, usePaste, useWindowSize } from 'ink';
 import { useEffect, useRef, useState } from 'react';
 import { type Command, matchCommands, SHORTCUTS } from './commands.js';
+import * as edit from './edit.js';
 import { printable } from './printable.js';
 import { AMBER, contentWidth, ERROR } from './theme.js';
 
@@ -36,29 +37,27 @@ type Props = {
 
 export function PromptBox({ active, history, commands, load, hint, below, onSubmit, onCommand, onDownOut }: Props) {
   const width = contentWidth(useWindowSize().columns);
-  const [value, setValue] = useState('');
+  const [line, setLine] = useState<edit.Line>(() => edit.lineOf(''));
   const [selected, setSelected] = useState(0);
   const [error, setError] = useState<string | undefined>(undefined);
   const [shortcuts, setShortcuts] = useState(false);
   // Keys can arrive faster than the screen redraws; each must build on the one before, not on the last render.
-  const latest = useRef('');
-  const pastes = useRef<{ label: string; text: string }[]>([]);
-  const walk = useRef<{ index: number; draft: string } | undefined>(undefined);
+  const latest = useRef<edit.Line>(line);
+  const walk = useRef<{ index: number; draft: edit.Line } | undefined>(undefined);
+  const value = line.value;
 
-  const set = (next: string) => {
+  const apply = (next: edit.Line) => {
+    const changed = next.value !== latest.current.value;
     latest.current = next;
-    setValue(next);
+    setLine(next);
+    if (!changed) return;
     setError(undefined);
     setSelected(0);
   };
+  const set = (next: string) => apply(edit.lineOf(next));
   const reset = (text = '') => {
-    pastes.current = [];
     walk.current = undefined;
-    if (shouldCollapse(text)) {
-      const label = pasteLabel(text);
-      pastes.current.push({ label, text });
-      return set(label);
-    }
+    if (shouldCollapse(text)) return apply(edit.insert(edit.lineOf(''), pasteLabel(text), { label: pasteLabel(text), text }));
     set(text);
   };
   useEffect(() => {
@@ -67,17 +66,11 @@ export function PromptBox({ active, history, commands, load, hint, below, onSubm
     if (load.error) setError(load.error);
   }, [load?.seq]);
 
-  const expand = (text: string) => {
-    let out = text;
-    for (const p of pastes.current) out = out.replace(p.label, () => p.text);
-    return out;
-  };
-
   const matches = matchCommands(value, commands);
   const menu = active && matches.length > 0 && !value.includes(' ');
 
   const submit = () => {
-    const typed = latest.current.trim();
+    const typed = latest.current.value.trim();
     if (!typed) return;
     if (typed.startsWith('/')) {
       const [name = '', ...rest] = typed.split(/\s+/);
@@ -88,15 +81,17 @@ export function PromptBox({ active, history, commands, load, hint, below, onSubm
       }
       return reset();
     }
-    const text = expand(typed);
+    const text = edit.expand(edit.trim(latest.current));
     reset();
     onSubmit(text);
   };
 
-  const insert = (text: string) => {
+  const change = (next: edit.Line) => {
     walk.current = undefined;
-    set(latest.current + text);
+    apply(next);
   };
+  const insert = (text: string) => change(edit.insert(latest.current, text));
+  const move = (to: (line: edit.Line) => edit.Line) => apply(to(latest.current));
 
   useInput(
     (input, key) => {
@@ -111,7 +106,8 @@ export function PromptBox({ active, history, commands, load, hint, below, onSubm
       }
       if (key.return) {
         if (key.shift || key.meta) return insert('\n');
-        if (latest.current.endsWith('\\')) return set(`${latest.current.slice(0, -1)}\n`);
+        const { value: now, cursor } = latest.current;
+        if (now[cursor - 1] === '\\') return change(edit.splice(latest.current, cursor - 1, cursor, '\n'));
         return submit();
       }
       if (key.tab) {
@@ -123,16 +119,18 @@ export function PromptBox({ active, history, commands, load, hint, below, onSubm
         if (key.downArrow && !walk.current && onDownOut) return onDownOut();
         return recall(key.upArrow ? -1 : 1);
       }
-      if (key.backspace || key.delete) {
-        const last = pastes.current.at(-1);
-        if (last && latest.current.endsWith(last.label)) {
-          pastes.current.pop();
-          return set(latest.current.slice(0, -last.label.length));
-        }
-        return set([...latest.current].slice(0, -1).join(''));
-      }
-      if (key.ctrl || key.meta || key.leftArrow || key.rightArrow || key.pageUp || key.pageDown || key.home || key.end) return;
-      if (input === '?' && latest.current === '') return setShortcuts(true);
+      if (key.backspace || key.delete) return change(edit.backspace(latest.current));
+      // Option+arrow arrives as Esc b or Esc f from most Mac terminals, or as an arrow with Alt held.
+      if ((key.meta && key.leftArrow) || (key.meta && !key.ctrl && input === 'b')) return move(edit.wordLeft);
+      if ((key.meta && key.rightArrow) || (key.meta && !key.ctrl && input === 'f')) return move(edit.wordRight);
+      if (key.leftArrow) return move(edit.left);
+      if (key.rightArrow) return move(edit.right);
+      if (key.home || (key.ctrl && input === 'a')) return move(edit.home);
+      if (key.end || (key.ctrl && input === 'e')) return move(edit.end);
+      if (key.ctrl && input === 'w') return change(edit.deleteWordBack(latest.current));
+      if (key.ctrl && input === 'u') return change(edit.deleteToLineStart(latest.current));
+      if (key.ctrl || key.meta || key.pageUp || key.pageDown) return;
+      if (input === '?' && latest.current.value === '') return setShortcuts(true);
       // Without bracketed paste, a paste arrives as typed text with line breaks inside it.
       const at = input.search(/[\r\n]/);
       if (at === -1) return insert(input);
@@ -146,8 +144,7 @@ export function PromptBox({ active, history, commands, load, hint, below, onSubm
   const paste = (text: string) => {
     if (!shouldCollapse(text)) return insert(text);
     const label = pasteLabel(text);
-    pastes.current.push({ label, text });
-    insert(label);
+    change(edit.insert(latest.current, label, { label, text }));
   };
   usePaste((text) => paste(text.replace(/\r\n?/g, '\n')), { isActive: active });
 
@@ -155,13 +152,14 @@ export function PromptBox({ active, history, commands, load, hint, below, onSubm
     if (!history.length) return;
     const now = walk.current ?? { index: history.length, draft: latest.current };
     const index = Math.max(0, Math.min(history.length, now.index + step));
-    const keepPastes = pastes.current;
-    reset(index === history.length ? now.draft : history[index]!);
-    if (index === history.length) pastes.current = keepPastes;
+    if (index === history.length) apply(now.draft);
+    else reset(history[index]!);
     walk.current = index === history.length ? undefined : { index, draft: now.draft };
   };
 
   const lines = value.split('\n');
+  const cursorRow = value.slice(0, line.cursor).split('\n').length - 1;
+  const cursorCol = line.cursor - (value.lastIndexOf('\n', line.cursor - 1) + 1);
   const nameWidth = Math.max(...commands.map((c) => c.name.length)) + 3;
   const first = Math.max(0, Math.min(selected - MENU_ROWS + 1, matches.length - MENU_ROWS));
   return (
@@ -170,12 +168,7 @@ export function PromptBox({ active, history, commands, load, hint, below, onSubm
       <Box>
         <Text color={AMBER}>{'> '}</Text>
         <Box flexDirection="column" flexGrow={1}>
-          {lines.map((line, i) => (
-            <Text key={i}>
-              {printable(line)}
-              {i === lines.length - 1 && active && <Text inverse> </Text>}
-            </Text>
-          ))}
+          {lines.map((text, i) => (active && i === cursorRow ? <WithCursor key={i} text={text} col={cursorCol} /> : <Text key={i}>{printable(text)}</Text>))}
         </Box>
       </Box>
       <Text dimColor>{'─'.repeat(width)}</Text>
@@ -205,5 +198,20 @@ export function PromptBox({ active, history, commands, load, hint, below, onSubm
         hint
       )}
     </>
+  );
+}
+
+const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+
+// The cursor is the character under it shown inverse, or an inverse space past the end of the line.
+function WithCursor({ text, col }: { text: string; col: number }) {
+  const rest = text.slice(col);
+  const under = graphemes.segment(rest)[Symbol.iterator]().next().value?.segment ?? '';
+  return (
+    <Text>
+      {printable(text.slice(0, col))}
+      <Text inverse>{under ? printable(under) : ' '}</Text>
+      {printable(rest.slice(under.length))}
+    </Text>
   );
 }

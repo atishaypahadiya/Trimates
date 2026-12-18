@@ -163,6 +163,90 @@ describe('new lines', () => {
   });
 });
 
+describe('editing the line', () => {
+  // Types the text, presses the keys, then types | where the cursor ended up.
+  async function edited(text: string, keys: string[]) {
+    const c = chat({ replies: [['ok']] });
+    await tick();
+    await c.type(text);
+    for (const key of keys) await c.type(key);
+    await c.type('|');
+    return c;
+  }
+  const box = (c: Awaited<ReturnType<typeof edited>>) => c.frame().box[1]!.replace(/^ {2}> /, '').trimEnd();
+
+  const LEFT = '\x1b[D';
+  const RIGHT = '\x1b[C';
+  for (const [name, keys, shown] of [
+    ['← moves back one character', [LEFT, LEFT], 'hello big wor|ld'],
+    ['→ moves forward one character', [LEFT, LEFT, LEFT, RIGHT], 'hello big wor|ld'],
+    ['← stops at the start, → at the end', [...Array(20).fill(LEFT), RIGHT, ...Array(3).fill(LEFT)], '|hello big world'],
+    ['Home as CSI H', ['\x1b[H'], '|hello big world'],
+    ['Home as CSI 1 ~', ['\x1b[1~'], '|hello big world'],
+    ['Home as SS3 H', ['\x1bOH'], '|hello big world'],
+    ['End as CSI F', ['\x1b[H', '\x1b[F'], 'hello big world|'],
+    ['End as CSI 4 ~', ['\x1b[H', '\x1b[4~'], 'hello big world|'],
+    ['Ctrl+A', ['\x01'], '|hello big world'],
+    ['Ctrl+A from the kitty keyboard protocol', ['\x1b[97;5u'], '|hello big world'],
+    ['Ctrl+E', ['\x01', '\x05'], 'hello big world|'],
+    ['Ctrl+E from the kitty keyboard protocol', ['\x01', '\x1b[101;5u'], 'hello big world|'],
+    ['Option+← as Esc b', ['\x1bb'], 'hello big |world'],
+    ['Option+← as Esc b, twice', ['\x1bb', '\x1bb'], 'hello |big world'],
+    ['Option+← as Alt and the arrow', ['\x1b[1;3D', '\x1b[1;3D'], 'hello |big world'],
+    ['Option+← from the kitty keyboard protocol', ['\x1b[98;3u'], 'hello big |world'],
+    ['Option+→ as Esc f', ['\x01', '\x1bf'], 'hello| big world'],
+    ['Option+→ as Esc f, twice', ['\x01', '\x1bf', '\x1bf'], 'hello big| world'],
+    ['Option+→ as Alt and the arrow', ['\x01', '\x1b[1;3C'], 'hello| big world'],
+    ['Ctrl+W deletes the word before the cursor', ['\x17'], 'hello big |'],
+    ['Ctrl+W twice', ['\x17', '\x17'], 'hello |'],
+    ['Ctrl+W in the middle of the line', ['\x1bb', '\x17'], 'hello |world'],
+    ['Ctrl+W from the kitty keyboard protocol', ['\x1b[119;5u'], 'hello big |'],
+    ['Ctrl+U clears to the start of the line', ['\x1bb', '\x15'], '|world'],
+    ['Ctrl+U from the kitty keyboard protocol', ['\x1b[117;5u'], '|'],
+  ] as const)
+    it(name, async () => {
+      expect(box(await edited('hello big world', [...keys]))).toBe(shown);
+    });
+
+  it('types and deletes where the cursor is, and sends the line as it shows', async () => {
+    const c = await edited('helo world', ['\x1bb', LEFT, LEFT, 'l', RIGHT, RIGHT, RIGHT, '\x7f', '\x05', '!']);
+    expect(box(c)).toBe('hello orld!|');
+    await c.type('\x7f\r');
+    await tick();
+    expect(c.sent()).toEqual(['hello orld!']);
+  });
+
+  it('works on the line the cursor is on, in a message of several lines', async () => {
+    const c = chat({ replies: [['ok']] });
+    await tick();
+    await c.type('first line');
+    await c.type('\x1b\r');
+    await c.type('second line');
+    await c.type('\x01');
+    await c.type('>');
+    await c.type('\x05');
+    await c.type('\x15');
+    await c.type('third');
+    await c.type('\r');
+    await tick();
+    expect(c.sent()).toEqual(['first line\nthird']);
+  });
+
+  it('steps over a flag and a letter with its accent as one character each', async () => {
+    const c = await edited('a🇮🇳e\u0301', [LEFT, LEFT, '\x7f']);
+    expect(box(c)).toBe('|🇮🇳e\u0301');
+  });
+
+  it('leaves the line whole where the cursor is drawn', async () => {
+    const c = await edited('hello', []);
+    await c.type('\x7f');
+    await c.type('\x01');
+    expect(box(c)).toBe('hello');
+    await c.type(RIGHT);
+    expect(box(c)).toBe('hello');
+  });
+});
+
 describe('pasting', () => {
   const forty = Array.from({ length: 40 }, (_, i) => `row ${i + 1}`).join('\n');
 
@@ -191,6 +275,26 @@ describe('pasting', () => {
     await c.type(`x\x1b[200~${forty}\x1b[201~`);
     await c.type('\x7f');
     expect(c.frame().box[1]).toMatch(/^ {2}> x *$/);
+  });
+
+  it('takes a paste as one piece when moving and deleting, and sends each where it was moved', async () => {
+    const c = chat({ replies: [['ok']] });
+    await tick();
+    await c.type(`\x1b[200~${forty}\x1b[201~`);
+    await c.type(' and ');
+    await c.type(`\x1b[200~${forty.toUpperCase()}\x1b[201~`);
+    expect(c.frame().box[1]).toMatch(/^ {2}> \[pasted 40 lines\] and \[pasted 40 lines\] *$/);
+    await c.type('\x1b[D');
+    await c.type('<');
+    await c.type('\x01');
+    await c.type('\x1b[C');
+    await c.type('>');
+    expect(c.frame().box[1]).toMatch(/^ {2}> \[pasted 40 lines\]> and <\[pasted 40 lines\] *$/);
+    await c.type('\x1b[D');
+    await c.type('\x17');
+    await c.type('\r');
+    await tick();
+    expect(c.sent()).toEqual([`> and <${forty.toUpperCase()}`]);
   });
 
   it('keeps a short paste as it is', async () => {
