@@ -125,7 +125,7 @@ export function useConversation(_folder: string, initial: { entries?: Entry[]; m
               verb: 'Searched',
               target: `"${part.query}"`,
               summary: part.error ?? (part.results ? `${part.results.length} result${part.results.length === 1 ? '' : 's'}` : 'sources cited in the reply'),
-              detail: (part.results ?? []).map((r) => `${r.title} · ${r.url}`),
+              detail: (part.results ?? []).map((r) => `${r.url} · ${r.title}`),
               ...(part.error ? { failed: true } : {}),
             });
           },

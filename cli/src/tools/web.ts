@@ -444,7 +444,7 @@ export const webSearch: Tool = {
     const output = results.length
       ? [`${results.length} results from ${service} for ${target}${query !== asked ? ' (something that looked like a key was taken out of the query)' : ''}:`, ...results.map((r, i) => `${i + 1}. ${r.title}\n   ${r.url}${r.snippet ? `\n   ${r.snippet.slice(0, 300)}` : ''}`)].join('\n')
       : `No results from ${service} for ${target}.`;
-    return { output, verb: 'Searched', target, summary: `${results.length} result${results.length === 1 ? '' : 's'}`, detail: results.map((r) => `${r.title} · ${r.url}`) };
+    return { output, verb: 'Searched', target, summary: `${results.length} result${results.length === 1 ? '' : 's'}`, detail: results.map((r) => `${r.url} · ${r.title}`) };
   },
 };
 

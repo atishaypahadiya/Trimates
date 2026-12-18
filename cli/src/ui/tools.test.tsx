@@ -101,13 +101,28 @@ describe('tool calls on screen', () => {
     expect(sent().at(-1)!.system).toMatch(/The working directory is ~\/shop\/src\. What was in it when you arrived[^]*Top level \(1\):\n {2}app\.ts/);
   });
 
+  for (const columns of [80, 120])
+    it(`draws a search and its results at ${columns} columns`, async () => {
+      const results = [
+        { title: 'Green tea prices in 2026, by region and grade, with a long title that runs on', url: 'https://tea.example/prices/2026/green?region=all' },
+        { title: 'Cups', url: 'https://cups.example/' },
+      ];
+      const { r } = app({ replies: [[{ search: 'green tea prices 2026', results }, 'About $5 a box.']] }, columns, 40);
+      await say(r, 'tea?');
+      await until(r, (f) => f.includes('About $5 a box.'));
+      expect(body(r.lastFrame())).toMatchSnapshot();
+      r.stdin.write('\x0f');
+      await until(r, (f) => f.includes('cups.example'));
+      expect(body(r.lastFrame())).toMatchSnapshot();
+    });
+
   it("shows a provider's own search between what it wrote before and after", async () => {
     const { r } = app({ replies: [['Let me look. ', { search: 'tea prices 2026', results: [{ title: 'Tea prices', url: 'https://tea.example/prices' }, { title: 'Cups', url: 'https://cups.example/' }] }, 'About $5 a box.']] }, 80, 60);
     await say(r, 'what does tea cost?');
     await until(r, (f) => f.includes('About $5 a box.'));
     expect(body(r.lastFrame())).toContain('  ● Let me look.\n\n  ● Searched "tea prices 2026"\n    2 results\n\n  ● About $5 a box.');
     r.stdin.write('\x0f');
-    await until(r, (f) => f.includes('Tea prices · https://tea.example/prices'));
+    await until(r, (f) => f.includes('https://tea.example/prices · Tea prices'));
   });
 
   it('moves the header and status to where set_workdir went, and keeps it with the conversation', async () => {

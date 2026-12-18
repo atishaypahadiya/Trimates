@@ -201,7 +201,7 @@ describe('web_search', () => {
   it('searches DuckDuckGo without a key, with real addresses and no ads', async () => {
     setSearchEndpoints({ duckduckgo: at('/ddg') });
     const { outcome, forModel } = await search({ query: 'green tea' });
-    expect(outcome).toMatchObject({ verb: 'Searched', target: '"green tea"', summary: '2 results', detail: ['Green tea · https://tea.example/green', 'Cups & mugs · https://cups.example/'] });
+    expect(outcome).toMatchObject({ verb: 'Searched', target: '"green tea"', summary: '2 results', detail: ['https://tea.example/green · Green tea', 'https://cups.example/ · Cups & mugs'] });
     expect(forModel).toBe('2 results from DuckDuckGo for "green tea":\n1. Green tea\n   https://tea.example/green\n   All about green tea.\n2. Cups & mugs\n   https://cups.example/\n   Cups.');
     expect(seen[0]!.body).toBe('q=green+tea');
   });
