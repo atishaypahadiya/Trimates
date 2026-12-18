@@ -102,6 +102,6 @@ describe('the ChatGPT sign-in is Trimates\' own', () => {
     const code = source.replace(/^\s*\/\/.*$/gm, '');
     expect(code).not.toMatch(/\.codex|auth\.json|readFileSync|homedir/);
     // Only the program's first-sign-in entry point, or the client issued to this install.
-    expect(code.match(/client_id: [^,}]+/g)).toEqual(['client_id: reg.clientId ?? FIRST_SIGN_IN', 'client_id: answer.clientId', 'client_id: c.clientId']);
+    expect(code.match(/client_id: [^,}]+/g)).toEqual(['client_id: reg.clientId ?? FIRST_SIGN_IN', 'client_id: answer.clientId', 'client_id: c.clientId', 'client_id: credential.clientId ']);
   });
 });

@@ -511,6 +511,7 @@ exports[`every component > Slash menu at 60 columns 1`] = `
     /status   The model, the folder and the agent in use
     /copy     Copy the last reply
     /clear    Start a new conversation
+    /logout   Sign out and remove saved credentials
     /exit     Leave Trimates"
 `;
 
@@ -525,6 +526,7 @@ exports[`every component > Slash menu at 80 columns 1`] = `
     /status   The model, the folder and the agent in use
     /copy     Copy the last reply
     /clear    Start a new conversation
+    /logout   Sign out and remove saved credentials
     /exit     Leave Trimates"
 `;
 
@@ -539,6 +541,7 @@ exports[`every component > Slash menu at 120 columns 1`] = `
     /status   The model, the folder and the agent in use
     /copy     Copy the last reply
     /clear    Start a new conversation
+    /logout   Sign out and remove saved credentials
     /exit     Leave Trimates"
 `;
 

@@ -2,7 +2,8 @@ import { homedir } from 'node:os';
 import { Text, useApp, useInput, useWindowSize } from 'ink';
 import { Component, type ReactNode, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import type { Brain } from '../brain/brain.js';
-import { provider, PROVIDERS } from '../brain/providers.js';
+import { revoke, savedCredential } from '../auth/chatgpt.js';
+import { provider, type ProviderId, PROVIDERS } from '../brain/providers.js';
 import { resumeBrain } from '../brain/resume.js';
 import type { BrainChoice } from '../config/store.js';
 import { isTrusted, trust } from '../config/trust.js';
@@ -233,6 +234,9 @@ function Shell({ version, folder, services, resume = false, dev = false, onRepor
         convo.clear();
         setExpanded(new Set());
         return true;
+      case '/logout':
+        logout();
+        return true;
     }
     if (dev && name === '/crash') {
       if (arg === 'later')
@@ -275,6 +279,42 @@ function Shell({ version, folder, services, resume = false, dev = false, onRepor
   };
 
   const history = useMemo(() => convo.entries.flatMap((e) => (e.kind === 'user' ? [e.text] : [])), [convo.entries]);
+
+  // Forgets the model in use and what it was reached with, then goes back to choosing one.
+  const logout = () => {
+    convo.stop();
+    setQueued([]);
+    setPicking(false);
+    const config = services.config.read();
+    const choice = config.brain;
+    const { brain: _, ...rest } = config;
+    services.config.write(rest);
+    const forget = (name: Parameters<typeof services.keys.delete>[0]) => {
+      try {
+        services.keys.delete(name);
+      } catch {}
+    };
+    const notes: string[] = [];
+    if (choice?.kind === 'chatgpt') {
+      const credential = savedCredential(services.keys);
+      forget('chatgpt');
+      notes.push('Signed out of ChatGPT');
+      // Removed here first, so an offline sign-out is still a sign-out; OpenAI is told when it can be reached.
+      if (credential)
+        void revoke(credential, services.chatgpt.endpoints).then((ok) => {
+          if (!ok) convo.append({ kind: 'note', text: 'OpenAI could not be reached, so the sign-in was removed from this Mac only.' });
+        });
+    } else if (choice?.kind === 'api') {
+      const p = PROVIDERS.find((x) => x.id === choice.provider);
+      forget(choice.provider as ProviderId);
+      notes.push(`Signed out of ${p?.name ?? choice.provider}`);
+      if (p && services.env[p.envVar]?.trim()) notes.push(`The key comes from ${p.envVar}; Trimates cannot remove it.`);
+    } else if (choice?.kind === 'local') {
+      notes.push(`Disconnected from ${SERVER_NAMES[choice.server as ServerKind] ?? choice.server}`);
+    } else notes.push('Nothing was signed in');
+    for (const text of notes) convo.append({ kind: 'note', text });
+    setStage({ name: 'setup' });
+  };
 
   const pickFor = (brain: Brain): { pick?: string } => (PROVIDERS.some((p) => p.id === brain.provider) ? { pick: provider(brain.provider).model } : {});
 

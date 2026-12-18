@@ -61,6 +61,16 @@ export async function fakeChatGPT(options: FakeChatGPTOptions = {}): Promise<Fak
 
   const server = await fakeServer({
     'GET /.well-known/jwks.json': (_req, res) => json(res, 200, { keys: [jwk] }),
+    // Ends the sign-in: neither token works after.
+    'POST /api/accounts/oauth/revoke': (req, res) => {
+      const form = new URLSearchParams(req.body);
+      if (form.get('client_id') !== ISSUED_CLIENT) return json(res, 401, { error: 'invalid_client' });
+      if (form.get('token') === refresh) {
+        refresh = '';
+        access = '';
+      }
+      return json(res, 200, {});
+    },
     'POST /api/accounts/oauth/token': (req, res) => {
       const form = new URLSearchParams(req.body);
       if (form.get('resource') !== 'https://api.openai.com/v1') return json(res, 400, { error: 'invalid_target' });
@@ -117,7 +127,7 @@ export async function fakeChatGPT(options: FakeChatGPTOptions = {}): Promise<Fak
   };
 
   return {
-    endpoints: { issuer: url, authorize: `${url}/api/accounts/authorize`, token: `${url}/api/accounts/oauth/token`, jwks: `${url}/.well-known/jwks.json`, api: `${url}/v1` },
+    endpoints: { issuer: url, authorize: `${url}/api/accounts/authorize`, token: `${url}/api/accounts/oauth/token`, revoke: `${url}/api/accounts/oauth/revoke`, jwks: `${url}/.well-known/jwks.json`, api: `${url}/v1` },
     server,
     opened,
     openBrowser,

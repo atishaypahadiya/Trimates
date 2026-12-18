@@ -6,6 +6,7 @@ export const COMMANDS: Command[] = [
   { name: '/status', description: 'The model, the folder and the agent in use' },
   { name: '/copy', description: 'Copy the last reply' },
   { name: '/clear', description: 'Start a new conversation' },
+  { name: '/logout', description: 'Sign out and remove saved credentials' },
   { name: '/exit', description: 'Leave Trimates' },
 ];
 

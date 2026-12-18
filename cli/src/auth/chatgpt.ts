@@ -12,13 +12,14 @@ import type { ConfigStore } from '../config/store.js';
 import type { KeyStore } from '../keys/keys.js';
 import { keepSecret } from '../term/errors.js';
 
-export type ChatGPTEndpoints = { issuer: string; authorize: string; token: string; jwks: string; api: string };
+export type ChatGPTEndpoints = { issuer: string; authorize: string; token: string; revoke: string; jwks: string; api: string };
 
 // From https://auth.openai.com/.well-known/openid-configuration and the inference page.
 export const CHATGPT: ChatGPTEndpoints = {
   issuer: 'https://auth.openai.com',
   authorize: 'https://auth.openai.com/api/accounts/authorize',
   token: 'https://auth.openai.com/api/accounts/oauth/token',
+  revoke: 'https://auth.openai.com/api/accounts/oauth/revoke',
   jwks: 'https://auth.openai.com/.well-known/jwks.json',
   api: 'https://api.openai.com/v1',
 };
@@ -272,6 +273,26 @@ export class ChatGPTSession {
       }
       throw new BrainError('network', (error as Error).message);
     }
+  }
+}
+
+// Sign-out wait for the revocation at most this long: offline, the sign-in is still removed here.
+export const REVOKE_MS = 5000;
+
+// Asks OpenAI to end the sign-in (RFC 7009): revoking the refresh token ends the access tokens made from it.
+// Best effort: true when OpenAI said yes. It never throws, and nothing it says can carry a token.
+export async function revoke(credential: Credential, endpoints: ChatGPTEndpoints, timeoutMs = REVOKE_MS): Promise<boolean> {
+  try {
+    const res = await fetch(endpoints.revoke, {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded', accept: 'application/json' },
+      body: new URLSearchParams({ token: credential.refreshToken, token_type_hint: 'refresh_token', client_id: credential.clientId }).toString(),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    await res.body?.cancel();
+    return res.ok;
+  } catch {
+    return false;
   }
 }
 

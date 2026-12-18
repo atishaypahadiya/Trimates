@@ -8,7 +8,7 @@ import { AMBER, contentWidth, ERROR } from './theme.js';
 // A paste this long shows as one line in the box and is sent whole.
 const COLLAPSE_LINES = 4;
 const COLLAPSE_CHARS = 800;
-const MENU_ROWS = 6;
+const MENU_ROWS = 8;
 
 export type Draft = { text: string; seq: number; error?: string };
 
