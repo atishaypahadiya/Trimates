@@ -87,7 +87,8 @@ describe('tool calls on screen', () => {
   });
 
   it('tells the model what is in the folder, without showing it, and looks again after a move', async () => {
-    const { s, r } = app({ replies: [['Noted.'], [{ tool: 'set_workdir', input: { path: 'src' } }, 'Moved.'], ['There.']] });
+    // Turn two asks twice: for the move, then for what follows it.
+    const { s, r } = app({ replies: [['Noted.'], [{ tool: 'set_workdir', input: { path: 'src' } }], ['Moved.'], ['There.']] });
     await say(r, 'hi');
     await until(r, (f) => f.includes('Noted.'));
     const sent = () => s.brains.flatMap((b) => b.sent);
@@ -98,6 +99,7 @@ describe('tool calls on screen', () => {
     await until(r, (f) => f.includes('Moved.'));
     await say(r, 'and now?');
     await until(r, (f) => f.includes('There.'));
+    expect(sent()).toHaveLength(4);
     expect(sent().at(-1)!.system).toMatch(/The working directory is ~\/shop\/src\. What was in it when you arrived[^]*Top level \(1\):\n {2}app\.ts/);
   });
 
