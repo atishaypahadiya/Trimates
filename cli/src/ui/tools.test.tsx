@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { FakeBrainScript } from '../test/fake-brain.js';
-import { body, renderAt, tick, unmountAll, until } from '../test/render.js';
+import { body, renderAt, settled, tick, unmountAll, until } from '../test/render.js';
 import { services } from '../test/services.js';
 import { App } from './app.js';
 
@@ -49,9 +49,9 @@ describe('tool calls on screen', () => {
     it(`stack as two-line entries, then one blank line and the reply, at ${columns} columns`, async () => {
       const { r } = app(readAround(), columns);
       await say(r, 'what is the plan?');
-      await until(r, (f) => f.includes('Worked for'));
+      const frame = await settled(r, (f) => f.includes('Worked for'));
       // How long it took depends on the machine.
-      expect(body(r.lastFrame()).replace(/Worked for [\dhms ]+·/, 'Worked for Ns ·')).toMatchSnapshot();
+      expect(body(frame).replace(/Worked for [\dhms ]+·/, 'Worked for Ns ·')).toMatchSnapshot();
     });
 
   it('shows what each tool did, a refusal in red words, and nothing of the credential', async () => {

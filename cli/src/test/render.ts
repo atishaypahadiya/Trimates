@@ -59,6 +59,7 @@ export function renderAt(tree: ReactElement, columns: number, rows = 40) {
     // Skip writes of control sequences alone, such as showing the cursor again on exit.
     // Every frame ever drawn, for checks that something never appeared at all.
     allFrames: () => [...stdout.frames, ...stderr.frames].join('\n'),
+    drawn: () => stdout.frames.length,
     lastFrame: () => stdout.frames.filter((f) => f.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '').trim() !== '').at(-1) ?? '',
     resize(newColumns: number, newRows = stdout.rows) {
       stdout.columns = newColumns;
@@ -77,6 +78,23 @@ export const tick = () => new Promise((resolve) => setTimeout(resolve, 20));
 // For what waits on something outside the frame, such as a provider's answer: a fixed tick is too short on a slow machine.
 export async function until(r: { lastFrame: () => string }, shown: (frame: string) => boolean, ms = 2000) {
   for (const start = Date.now(); !shown(r.lastFrame()) && Date.now() - start < ms; ) await tick();
+  return r.lastFrame();
+}
+
+// For a check on the whole screen: until it shows what is wanted and nothing new has been drawn for quietMs.
+// A frame that matches can still be followed by one drawn mid-change, and an effect of the last render
+// (a selection dropped on resize) runs only after its frame is out.
+export async function settled(r: { lastFrame: () => string; drawn: () => number }, shown: (frame: string) => boolean, { quietMs = 150, ms = 4000 } = {}) {
+  const start = Date.now();
+  let count = r.drawn();
+  let since = Date.now();
+  while (Date.now() - start < ms) {
+    await tick();
+    if (r.drawn() !== count) {
+      count = r.drawn();
+      since = Date.now();
+    } else if (Date.now() - since >= quietMs && shown(r.lastFrame())) return r.lastFrame();
+  }
   return r.lastFrame();
 }
 
