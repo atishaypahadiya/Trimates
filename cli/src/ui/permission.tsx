@@ -69,17 +69,17 @@ export function CommandPermission({ request, onAnswer }: { request: PermissionRe
         ];
   const command = request.command.split('\n').map((l) => printable(l));
   const warning = request.tier === 3 ? `✗ This command ${printable(request.why ?? 'can do lasting damage')}` : '';
-  const widest = Math.max(...command.map((l) => l.length + 2), request.cwd.length + 5, (request.reason?.length ?? 0) + 2, warning.length, ...options.map((o) => o.label.length + 5), HINT.length);
+  const widest = Math.max(...command.map((l) => l.length + 2), (request.cwd ? request.cwd.length + 5 : 0), (request.reason?.length ?? 0) + 2, (request.title?.length ?? 0), warning.length, ...options.map((o) => o.label.length + 5), HINT.length);
   return (
     <Box borderStyle="round" borderDimColor paddingX={1} flexDirection="column" width={Math.min(columns, widest + 4)}>
       {warning && <Text color={ERROR}>{warning}</Text>}
       {warning && <Text> </Text>}
-      <Text>Run this command?</Text>
+      <Text>{request.title ?? 'Run this command?'}</Text>
       <Text> </Text>
       {command.map((line, i) => (
         <Text key={i}>{`  ${line}`}</Text>
       ))}
-      <Text dimColor>{`  in ${printable(request.cwd)}`}</Text>
+      {request.cwd && <Text dimColor>{`  in ${printable(request.cwd)}`}</Text>}
       {request.reason && <Text dimColor>{`  ${printable(request.reason)}`}</Text>}
       <Text> </Text>
       <Select options={options} onSelect={onAnswer} onCancel={() => onAnswer('no')} hint={HINT} active={ready} />

@@ -1,0 +1,321 @@
+import { lookup as dnsLookup } from 'node:dns/promises';
+import { STATUS_CODES, request as httpRequest, type IncomingMessage } from 'node:http';
+import { request as httpsRequest } from 'node:https';
+import { BlockList, isIP } from 'node:net';
+import { createBrotliDecompress, createGunzip, createInflate } from 'node:zlib';
+import { scrub } from '../term/errors.js';
+import { failed, size } from './fs.js';
+import type { Tool, ToolContext, ToolOutcome } from './types.js';
+
+export const FETCH_TIMEOUT_MS = 10_000;
+export const MAX_REDIRECTS = 5;
+export const MAX_BYTES = 2 * 1024 * 1024;
+// What the model gets of one page: about 3000 tokens.
+export const MAX_CHARS = 12_000;
+const USER_AGENT = 'Mozilla/5.0 (compatible; Trimates)';
+const DECLINED = 'The user said no to fetching this address. Stop here and wait for them to say what to do instead.';
+
+// Addresses on this computer or the network it sits on. A page on the internet must not be able to reach
+// them by redirecting there, or by a name that resolves there, so each one needs the person's yes.
+const LOCAL = new BlockList();
+for (const [net, bits] of [
+  ['0.0.0.0', 8],
+  ['10.0.0.0', 8],
+  ['100.64.0.0', 10],
+  ['127.0.0.0', 8],
+  ['169.254.0.0', 16],
+  ['172.16.0.0', 12],
+  ['192.0.0.0', 24],
+  ['192.168.0.0', 16],
+  ['198.18.0.0', 15],
+  ['224.0.0.0', 4],
+  ['240.0.0.0', 4],
+] as const)
+  LOCAL.addSubnet(net, bits, 'ipv4');
+for (const [net, bits] of [
+  ['::', 128],
+  ['::1', 128],
+  ['fc00::', 7],
+  ['fe80::', 10],
+  ['ff00::', 8],
+  ['64:ff9b::', 96],
+] as const)
+  LOCAL.addSubnet(net, bits, 'ipv6');
+// Cloud metadata services hand out the machine's credentials; reaching one is worth a red warning.
+const METADATA = new Set(['169.254.169.254', 'fd00:ec2::254', '169.254.170.2', '100.100.100.200']);
+
+// ::ffff:10.0.0.1 is 10.0.0.1.
+const plain = (ip: string) => ip.replace(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/i, '$1');
+export function isLocal(ip: string): boolean {
+  const v4 = plain(ip);
+  return isIP(v4) === 4 ? LOCAL.check(v4, 'ipv4') : LOCAL.check(ip, 'ipv6');
+}
+
+type Address = { address: string; family: 4 | 6 };
+// Test seams: how names resolve, and where a pinned address really connects.
+let resolveName = async (host: string): Promise<Address[]> => (await dnsLookup(host, { all: true, verbatim: true })) as Address[];
+let route: ((address: string, port: number) => { address: string; port: number }) | undefined;
+let timeoutMs = FETCH_TIMEOUT_MS;
+export function setNetwork(options: { resolve?: typeof resolveName; route?: typeof route; timeoutMs?: number }) {
+  if (options.resolve) resolveName = options.resolve;
+  route = options.route;
+  timeoutMs = options.timeoutMs ?? FETCH_TIMEOUT_MS;
+}
+
+type Fetched = { status: number; type: string; charset?: string; body: Buffer; bytes: number; cut: boolean; url: URL };
+type Hop = { url: URL; address: Address };
+
+// One request, to the address that was checked rather than whatever the name resolves to by then.
+function once(hop: Hop, signal: AbortSignal): Promise<IncomingMessage> {
+  const { url, address } = hop;
+  const port = Number(url.port) || (url.protocol === 'https:' ? 443 : 80);
+  const to = route ? route(address.address, port) : { address: address.address, port };
+  const request = url.protocol === 'https:' ? httpsRequest : httpRequest;
+  return new Promise((resolve, reject) => {
+    const req = request(
+      {
+        protocol: url.protocol,
+        hostname: url.hostname.replace(/^\[|\]$/g, ''),
+        port: to.port,
+        path: `${url.pathname}${url.search}`,
+        method: 'GET',
+        headers: { 'user-agent': USER_AGENT, accept: 'text/html,application/json;q=0.9,text/*;q=0.8,*/*;q=0.5', 'accept-encoding': 'gzip, deflate, br' },
+        lookup: (_host, options, callback) => {
+          const family = isIP(to.address) as 4 | 6;
+          // Node asks for every address when autoSelectFamily is on, and for one otherwise.
+          if ((options as { all?: boolean }).all) (callback as unknown as (e: null, a: { address: string; family: number }[]) => void)(null, [{ address: to.address, family }]);
+          else callback(null, to.address, family);
+        },
+        signal,
+      },
+      resolve,
+    );
+    req.on('error', reject);
+    req.end();
+  });
+}
+
+async function readBody(res: IncomingMessage): Promise<{ body: Buffer; bytes: number; cut: boolean }> {
+  const encoding = String(res.headers['content-encoding'] ?? '').toLowerCase();
+  const stream = encoding === 'gzip' ? res.pipe(createGunzip()) : encoding === 'deflate' ? res.pipe(createInflate()) : encoding === 'br' ? res.pipe(createBrotliDecompress()) : res;
+  const chunks: Buffer[] = [];
+  let bytes = 0;
+  let cut = false;
+  for await (const chunk of stream as AsyncIterable<Buffer>) {
+    if (bytes + chunk.length > MAX_BYTES) {
+      chunks.push(chunk.subarray(0, MAX_BYTES - bytes));
+      bytes = MAX_BYTES;
+      cut = true;
+      res.destroy();
+      break;
+    }
+    chunks.push(chunk);
+    bytes += chunk.length;
+  }
+  return { body: Buffer.concat(chunks), bytes, cut };
+}
+
+// A reason to stop before any request: an address Trimates never fetches, or one it asks about first.
+type Check = { refuse: string } | { ask: 'local' | 'metadata'; address: Address } | { address: Address };
+async function check(url: URL): Promise<Check> {
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') return { refuse: `Only http and https addresses can be fetched, not ${url.protocol.replace(/:$/, '')}.` };
+  if (url.username || url.password) return { refuse: 'The address holds a user name or password, which Trimates does not send.' };
+  if (scrub(url.href, {}) !== url.href) return { refuse: 'The address holds what looks like a key or token, which Trimates does not send anywhere.' };
+  const host = url.hostname.replace(/^\[|\]$/g, '');
+  let addresses: Address[];
+  try {
+    addresses = isIP(host) ? [{ address: host, family: isIP(host) as 4 | 6 }] : await resolveName(host);
+  } catch {
+    return { refuse: `${host} could not be found.` };
+  }
+  if (!addresses.length) return { refuse: `${host} could not be found.` };
+  // Every address the name has, since a connection could go to any of them.
+  const first = addresses[0]!;
+  if (addresses.some((a) => METADATA.has(plain(a.address)))) return { ask: 'metadata', address: first };
+  if (addresses.some((a) => isLocal(a.address))) return { ask: 'local', address: first };
+  return { address: first };
+}
+
+const origin = (url: URL) => `${url.protocol}//${url.host}`;
+
+// The person's yes for an address on this computer or its network: once, for the session, or no.
+async function permitted(url: URL, kind: 'local' | 'metadata', ctx: ToolContext): Promise<boolean | 'declined'> {
+  const rule = origin(url);
+  if (kind === 'local' && ctx.permit?.rules.list().includes(rule)) return true;
+  if (!ctx.permit) return false;
+  const decision = await ctx.permit.ask({
+    title: 'Fetch this address?',
+    command: url.href,
+    cwd: '',
+    tier: kind === 'metadata' ? 3 : 2,
+    ...(kind === 'metadata' ? { why: 'is a cloud metadata service, which hands out the machine’s credentials' } : { reason: 'It is on this computer or your local network, which Trimates only reads with your yes.', prefix: rule }),
+  });
+  if (decision === 'no') {
+    ctx.permit.declined();
+    return 'declined';
+  }
+  if (decision === 'always' && kind === 'local') ctx.permit.rules.add(rule);
+  return true;
+}
+
+class Stop extends Error {}
+
+async function fetchPage(start: URL, ctx: ToolContext): Promise<Fetched> {
+  const timeout = AbortSignal.timeout(timeoutMs);
+  const signal = AbortSignal.any([ctx.signal, timeout]);
+  let url = start;
+  for (let hop = 0; ; hop++) {
+    const c = await check(url);
+    if ('refuse' in c) throw new Stop(c.refuse);
+    if ('ask' in c) {
+      const yes = await permitted(url, c.ask, ctx);
+      if (yes === 'declined') throw new Stop(DECLINED);
+      if (!yes) throw new Stop(`${url.host} is on this computer or its local network, which Trimates only fetches with your yes.`);
+    }
+    let res: IncomingMessage;
+    try {
+      res = await once({ url, address: c.address }, signal);
+    } catch (error) {
+      if (timeout.aborted) throw new Stop(`No answer from ${url.host} within ${timeoutMs / 1000} seconds.`);
+      if (ctx.signal.aborted) throw new Stop('Stopped.');
+      throw new Stop(`Could not reach ${url.host}: ${(error as Error).message}`);
+    }
+    const status = res.statusCode ?? 0;
+    const location = res.headers.location;
+    if (status >= 300 && status < 400 && location) {
+      res.resume();
+      if (hop >= MAX_REDIRECTS) throw new Stop(`More than ${MAX_REDIRECTS} redirects, the last to ${location}.`);
+      url = new URL(location, url);
+      continue;
+    }
+    const [type = 'application/octet-stream', ...params] = String(res.headers['content-type'] ?? 'application/octet-stream')
+      .split(';')
+      .map((p) => p.trim());
+    const charset = params.find((p) => /^charset=/i.test(p))?.slice(8).replace(/"/g, '');
+    try {
+      const { body, bytes, cut } = await readBody(res);
+      return { status, type: type.toLowerCase(), ...(charset ? { charset } : {}), body, bytes, cut, url };
+    } catch (error) {
+      if (timeout.aborted) throw new Stop(`${url.host} took longer than ${timeoutMs / 1000} seconds to send the page.`);
+      throw new Stop(`The page from ${url.host} could not be read: ${(error as Error).message}`);
+    }
+  }
+}
+
+const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', mdash: '—', ndash: '–', hellip: '…', copy: '©', reg: '®', rsquo: '’', lsquo: '‘', rdquo: '”', ldquo: '“' };
+const decode = (text: string) =>
+  text.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (all, e: string) => {
+    if (e[0] === '#') {
+      const code = e[1]!.toLowerCase() === 'x' ? parseInt(e.slice(2), 16) : Number(e.slice(1));
+      return Number.isFinite(code) && code > 0 && code < 0x110000 ? String.fromCodePoint(code) : all;
+    }
+    return ENTITIES[e.toLowerCase()] ?? all;
+  });
+
+// The readable text of a page: its title, then what a person would read, without scripts, styles,
+// navigation, footers and drawings.
+export function htmlToText(html: string): { title?: string; text: string } {
+  const title = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(html)?.[1];
+  let t = html
+    .replace(/<!--[\s\S]*?-->/g, '')
+    .replace(/<(script|style|nav|footer|svg|noscript|template|iframe|head|form|button|select)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, '')
+    .replace(/<(h[1-6])\b[^>]*>/gi, (_, h: string) => `\n\n${'#'.repeat(Number(h[1]))} `)
+    .replace(/<li\b[^>]*>/gi, '\n- ')
+    .replace(/<(br|hr)\b[^>]*>/gi, '\n')
+    .replace(/<\/?(p|div|section|article|main|header|aside|ul|ol|table|tr|blockquote|pre|figure|figcaption|dl|dt|dd|h[1-6])\b[^>]*>/gi, '\n\n')
+    .replace(/<\/?(td|th)\b[^>]*>/gi, ' ')
+    .replace(/<[^>]+>/g, '');
+  t = decode(t)
+    .split('\n')
+    .map((l) => l.replace(/[ \t\u00a0]+/g, ' ').trim())
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+  const named = title && decode(title).replace(/\s+/g, ' ').trim();
+  return { ...(named ? { title: named } : {}), text: t };
+}
+
+const cap = (text: string) => (text.length > MAX_CHARS ? `${text.slice(0, MAX_CHARS)}\n[cut at ${MAX_CHARS} of ${text.length} characters]` : text);
+
+function decodeText(body: Buffer, charset = 'utf-8'): string {
+  try {
+    return new TextDecoder(charset).decode(body);
+  } catch {
+    return new TextDecoder('utf-8').decode(body);
+  }
+}
+
+const TEXTUAL = /^(text\/|application\/(json|xml|xhtml\+xml|javascript|ld\+json|rss\+xml|atom\+xml|x-ndjson)|[^/]+\/[^;]+\+(json|xml)$)/;
+
+// What the model reads of a page, and the lines Ctrl+O opens.
+export function render(page: Fetched): { output: string; detail: string[] } {
+  const head = [`URL: ${page.url.href}`, `Status: ${page.status} ${STATUS_CODES[page.status] ?? ''}`.trimEnd()];
+  if (page.cut) head.push(`Only the first ${size(MAX_BYTES)} were read.`);
+  if (!TEXTUAL.test(page.type)) {
+    const note = `Binary content: ${page.type}, ${size(page.bytes)}. Trimates does not read it.`;
+    return { output: [...head, '', note].join('\n'), detail: [note] };
+  }
+  const raw = decodeText(page.body, page.charset);
+  let body: string;
+  let title: string | undefined;
+  if (page.type === 'text/html' || page.type === 'application/xhtml+xml') {
+    const r = htmlToText(raw);
+    title = r.title;
+    body = r.text;
+  } else if (/json/.test(page.type)) {
+    try {
+      body = JSON.stringify(JSON.parse(raw), null, 2);
+    } catch {
+      body = raw;
+    }
+  } else body = raw;
+  const capped = cap(body);
+  return { output: [...(title ? [`Title: ${title}`] : []), ...head, '', capped].join('\n'), detail: capped.split('\n') };
+}
+
+const where = (url: URL) => `${url.host}${url.pathname === '/' && !url.search ? '' : url.pathname}${url.search}`;
+
+export const webFetch: Tool = {
+  spec: {
+    name: 'web_fetch',
+    description:
+      'Fetch a web page or API by its http(s) address and read it as text: HTML becomes readable text with its title, JSON is formatted, other text comes as it is, and a binary file is only described. Follows up to 5 redirects; gives up after 10 seconds. Addresses on this computer or its local network ask the user first.',
+    parameters: { type: 'object', properties: { url: { type: 'string', description: 'The full address, starting with http:// or https://.' } }, required: ['url'] },
+  },
+  label: (input) => {
+    try {
+      return { verb: 'Fetching', target: where(new URL(String(input.url))) };
+    } catch {
+      return { verb: 'Fetching', target: String(input.url ?? '') };
+    }
+  },
+  async run(input, ctx): Promise<ToolOutcome> {
+    const text = typeof input.url === 'string' ? input.url.trim() : '';
+    let url: URL;
+    try {
+      url = new URL(/^[a-z][a-z0-9+.-]*:/i.test(text) ? text : `https://${text}`);
+    } catch {
+      return failed('Fetched', text, `That is not a web address: ${text}`);
+    }
+    let page: Fetched;
+    try {
+      page = await fetchPage(url, ctx);
+    } catch (error) {
+      if (!(error instanceof Stop)) throw error;
+      const declined = error.message === DECLINED;
+      return { output: error.message, isError: true, failed: true, verb: declined ? 'Declined' : 'Fetched', target: where(url), summary: declined ? 'You said no' : error.message, detail: [] };
+    }
+    const { output, detail } = render(page);
+    const bad = page.status >= 400;
+    return {
+      output,
+      ...(bad ? { isError: true, failed: true } : {}),
+      verb: 'Fetched',
+      target: where(page.url),
+      summary: `${size(page.bytes)} · ${page.status} ${STATUS_CODES[page.status] ?? ''}`.trimEnd(),
+      detail,
+    };
+  },
+};
+
+export const WEB_TOOLS: Tool[] = [webFetch];

@@ -74,7 +74,7 @@ describe('a turn with tools', () => {
     expect(end).toMatchObject({ outcome: 'done', toolsRan: 2 });
     expect(brain.sent.map((s) => s.system)).toEqual([`cwd ${dir}`, 'cwd /', 'cwd /']);
     expect(toolMessage(brain.sent[2]!.messages.slice(3)).results[0]!.output).toContain('alpha');
-    expect(brain.sent[0]!.tools!.map((t) => t.name)).toEqual(['list_dir', 'read_file', 'glob_files', 'grep_text', 'set_workdir', 'run_shell', 'start_background_shell', 'read_background_output', 'wait_background_job', 'stop_background_job']);
+    expect(brain.sent[0]!.tools!.map((t) => t.name)).toEqual(['list_dir', 'read_file', 'glob_files', 'grep_text', 'set_workdir', 'run_shell', 'start_background_shell', 'read_background_output', 'wait_background_job', 'stop_background_job', 'web_fetch']);
   });
 
   it('stops after the round cap and says so, so the person can let it go on', async () => {

@@ -22,7 +22,7 @@ export const blocked = (_verb: string, path: string, home: string): ToolOutcome 
 
 export const failed = (verb: string, target: string, message: string): ToolOutcome => ({ output: message, isError: true, verb, target, summary: message, detail: [], failed: true });
 
-function size(bytes: number): string {
+export function size(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 ** 2) return `${(bytes / 1024).toFixed(1)} KB`;
   if (bytes < 1024 ** 3) return `${(bytes / 1024 ** 2).toFixed(1)} MB`;

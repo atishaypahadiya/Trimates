@@ -2,10 +2,11 @@ import type { ToolCall, ToolSpec } from '../brain/brain.js';
 import { scrub } from '../term/errors.js';
 import { failed, FS_TOOLS } from './fs.js';
 import { COMMAND_TOOLS } from './commands.js';
+import { WEB_TOOLS } from './web.js';
 import { forModel } from './truncate.js';
 import type { Tool, ToolContext, ToolOutcome } from './types.js';
 
-export const TOOLS: Tool[] = [...FS_TOOLS, ...COMMAND_TOOLS];
+export const TOOLS: Tool[] = [...FS_TOOLS, ...COMMAND_TOOLS, ...WEB_TOOLS];
 export const TOOL_SPECS: ToolSpec[] = TOOLS.map((t) => t.spec);
 // What Ctrl+O can open of one result; the model gets far less (src/tools/truncate.ts).
 const SCREEN_LINES = 2000;
