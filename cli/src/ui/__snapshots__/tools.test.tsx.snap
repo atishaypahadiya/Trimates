@@ -56,7 +56,7 @@ exports[`tool calls on screen > stack as two-line entries, then one blank line a
 
   ● The plan has 94 steps.
 
-  Worked for 1s · ↓ 22 tokens"
+  Worked for Ns · ↓ 22 tokens"
 `;
 
 exports[`tool calls on screen > stack as two-line entries, then one blank line and the reply, at 120 columns 1`] = `
@@ -73,5 +73,5 @@ exports[`tool calls on screen > stack as two-line entries, then one blank line a
 
   ● The plan has 94 steps.
 
-  Worked for 1s · ↓ 22 tokens"
+  Worked for Ns · ↓ 22 tokens"
 `;
