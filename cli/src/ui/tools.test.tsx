@@ -86,6 +86,15 @@ describe('tool calls on screen', () => {
     expect(body(r.lastFrame())).toContain('    exit 0 · no output');
   });
 
+  it("shows a provider's own search between what it wrote before and after", async () => {
+    const { r } = app({ replies: [['Let me look. ', { search: 'tea prices 2026', results: [{ title: 'Tea prices', url: 'https://tea.example/prices' }, { title: 'Cups', url: 'https://cups.example/' }] }, 'About $5 a box.']] }, 80, 60);
+    await say(r, 'what does tea cost?');
+    await until(r, (f) => f.includes('About $5 a box.'));
+    expect(body(r.lastFrame())).toContain('  ● Let me look.\n\n  ● Searched "tea prices 2026"\n    2 results\n\n  ● About $5 a box.');
+    r.stdin.write('\x0f');
+    await until(r, (f) => f.includes('Tea prices · https://tea.example/prices'));
+  });
+
   it('moves the header and status to where set_workdir went, and keeps it with the conversation', async () => {
     const { r, s } = app({ replies: [[{ tool: 'set_workdir', input: { path: 'src' } }], ['Moved.']] });
     await say(r, 'go to src');

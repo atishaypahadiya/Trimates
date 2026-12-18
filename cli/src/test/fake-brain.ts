@@ -2,8 +2,9 @@ import { type Brain, BrainError, type ChatMessage, type StreamPart, type ToolSpe
 
 // delayMs spaces the parts of a reply out, so a test can stop one partway; modelsDelayMs holds back the model list.
 // failTimes: how many calls fail with failWith before the rest succeed; every call fails without it.
-// A reply part is its text, { thinking } for reasoning, or { tool, input } for a tool call, whose id is made up.
-export type FakePart = string | { thinking: string } | { tool: string; input: Record<string, unknown>; id?: string };
+// A reply part is its text, { thinking } for reasoning, { tool, input } for a tool call, whose id is made up,
+// or { search, results } for a search the provider ran itself.
+export type FakePart = string | { thinking: string } | { tool: string; input: Record<string, unknown>; id?: string } | { search: string; results: { title: string; url: string }[] };
 export type FakeBrainScript = { models?: string[]; failWith?: BrainError; failTimes?: number; replies?: FakePart[][]; delayMs?: number; modelsDelayMs?: number };
 
 let calls = 0;
@@ -33,6 +34,7 @@ export class FakeBrain implements Brain {
       if (signal.aborted) throw new BrainError('network', 'Request was aborted.');
       if (typeof part === 'string') yield { type: 'text', text: part };
       else if ('thinking' in part) yield { type: 'thinking', text: part.thinking };
+      else if ('search' in part) yield { type: 'search', query: part.search, results: part.results };
       else yield { type: 'tool_call', call: { id: part.id ?? `call_${++calls}`, name: part.tool, input: part.input } };
     }
   }
