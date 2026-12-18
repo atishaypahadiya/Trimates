@@ -231,7 +231,8 @@ describe('selecting with the mouse in the app', () => {
     await a.press(from);
     await a.drag({ ...from, col: from.col + 8 });
     a.r.stdin.write('\x1b');
-    await tick();
+    // Ink holds a lone Escape 20 ms in case a sequence follows; the release must not arrive inside that hold.
+    await new Promise((resolve) => setTimeout(resolve, 100));
     await a.release({ ...from, col: from.col + 8 });
     await a.press(from);
     await a.drag({ ...from, col: from.col + 8 });
