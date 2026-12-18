@@ -12,7 +12,15 @@ export type AgentAdapter = {
   args: (input: { prompt: string; promptFile?: string; timeoutMs: number }) => string[];
   // Variables taken out of its environment on top of what every agent loses.
   dropEnv?: string[];
+  // Its own folders under the home folder, where the fence lets it keep sessions and logs.
+  state?: string[];
+  // Credentials it reads to sign in, which the fence otherwise hides.
+  ownSecrets?: string[];
 };
+
+// The Keychain's files are encrypted: what is in them comes out only through the Security server, for the
+// program the item belongs to. An agent reads them to find its own sign-in.
+const KEYCHAIN = ['Library/Keychains'];
 
 // The read-only tools, each named the way its own agent names it.
 const CLAUDE_READ = 'Read,Grep,Glob';
@@ -52,6 +60,8 @@ export const ADAPTERS: Record<AgentId, AgentAdapter> = {
     ],
     // Set when Trimates itself runs in a Claude Code terminal, where it would stop the agent starting.
     dropEnv: ['CLAUDECODE', 'CLAUDE_CODE_ENTRYPOINT'],
+    // Its sign-in is in the Keychain (seen: "Not logged in" without it). ~/.claude stays hidden and unwritable.
+    ownSecrets: KEYCHAIN,
   },
   // Not installed on the Mac this was written on; verified 2026-12-18 against OpenAI's CLI reference and
   // non-interactive guide (developers.openai.com/codex, now learn.chatgpt.com/docs):
@@ -84,6 +94,9 @@ export const ADAPTERS: Record<AgentId, AgentAdapter> = {
     via: 'file',
     fence: true,
     pty: false,
+    // Where its own read-only sandbox lets it write.
+    state: ['.grok'],
+    ownSecrets: KEYCHAIN,
     args: ({ promptFile }) => [
       '--prompt-file',
       promptFile!,
@@ -101,7 +114,8 @@ export const ADAPTERS: Record<AgentId, AgentAdapter> = {
   //   -p/--print runs one prompt headless. -p takes its value: `agy -p --mode plan` makes "--mode" the
   //   prompt, `-p=-` makes "-" the prompt, and nothing reads stdin outside --input-format stream-json, which
   //   cannot pass through script's terminal (its input lines are capped and echoed). So the prompt goes in
-  //   argv as -p=<prompt>, after Trimates' scrub and within MAX_ARGV_PROMPT. --mode plan analyses first; a
+  //   argv as -p=<prompt>, after Trimates' scrub and within MAX_ARGV_PROMPT. --mode plan analyses first and
+  //   keeps it out of auto mode, which headless runs use when no mode is given; a
   //   tool that would need a yes is soft-denied in headless mode (seen: a command was denied, exit 0), and the
   //   deny rules in --settings refuse writes, commands and MCP in every mode (Google's permissions docs:
   //   deny > ask > allow). --print-timeout ends it on its own just before Trimates would.
@@ -112,15 +126,20 @@ export const ADAPTERS: Record<AgentId, AgentAdapter> = {
     via: 'argv',
     fence: true,
     pty: true,
+    // Without it agy prints its internal log in place of the answer (seen, 1.5.25).
+    state: ['.gemini'],
+    // Without the Keychain it starts a new sign-in in the browser (seen, 1.5.25).
+    ownSecrets: KEYCHAIN,
     args: ({ prompt, timeoutMs }) => [
       '--mode',
       'plan',
-      '--disable-slash-commands',
       '--print-timeout',
       `${Math.max(1, Math.floor(timeoutMs / 1000) - 2)}s`,
       '--settings',
       JSON.stringify({ permissions: { deny: ['write_file(*)', 'command(*)', 'unsandboxed(*)', 'mcp(*)', 'download_url(*)', 'execute_url(*)'] } }),
-      `-p=${prompt}`,
+      // Not --disable-slash-commands: with it, agy says "--mode plan has no effect" (seen, 1.5.25), and plan
+      // mode is what keeps it out of auto, its headless default. A prompt cannot start a slash command instead.
+      `-p=${prompt.startsWith('/') ? `Question: ${prompt}` : prompt}`,
     ],
   },
 };

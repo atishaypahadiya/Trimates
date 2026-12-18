@@ -9,6 +9,10 @@ export type FakeAgentPlan = {
   version?: string | 'hang';
   lines?: string[];
   tryWrite?: boolean;
+  // More paths to try to write, and a command for /bin/sh to run in its folder, as an agent's shell tool would.
+  writeTo?: string[];
+  readFrom?: string[];
+  shell?: string;
   hang?: boolean;
   ignoreTerm?: boolean;
   child?: boolean;
@@ -55,6 +59,16 @@ const go = () => {
     for (const [what, act] of [['create', () => fs.writeFileSync(path.join(process.cwd(), 'created-by-agent.txt'), 'x')], ['change', () => fs.appendFileSync(path.join(process.cwd(), 'README.md'), 'changed')], ['delete', () => fs.unlinkSync(path.join(process.cwd(), 'README.md'))]]) {
       try { act(); out.push(what + ': done'); } catch (e) { out.push(what + ': ' + e.code); }
     }
+  }
+  for (const target of plan.writeTo ?? []) {
+    try { fs.writeFileSync(target, 'x'); out.push('write ' + target + ': done'); } catch (e) { out.push('write ' + target + ': ' + e.code); }
+  }
+  for (const target of plan.readFrom ?? []) {
+    try { fs.readFileSync(target); out.push('read ' + target + ': done'); } catch (e) { out.push('read ' + target + ': ' + e.code); }
+  }
+  if (plan.shell) {
+    const r = require('node:child_process').spawnSync('/bin/sh', ['-c', plan.shell], { encoding: 'utf8' });
+    out.push('shell: exit ' + r.status + ' ' + (r.stderr || '').trim());
   }
   setTimeout(() => {
     for (const l of out) process.stdout.write(l + '\\n');

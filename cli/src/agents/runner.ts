@@ -3,6 +3,7 @@ import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { scrub } from '../term/errors.js';
+import { HOME_SECRETS } from '../tools/paths.js';
 import { KILL_GRACE_MS, maskEnv } from '../tools/shell.js';
 import { ADAPTERS, MAX_ARGV_PROMPT } from './adapters.js';
 import type { AgentId } from './agents.js';
@@ -30,6 +31,9 @@ export type AgentRequest = {
   env: NodeJS.ProcessEnv;
   // Folders the agent may not write in, whatever it is told: the project and Trimates' own home.
   protect: string[];
+  // The home folder, whose credentials it may not read; and folders it may not read at all.
+  home: string;
+  hide?: string[];
   timeoutMs?: number;
   signal?: AbortSignal;
   // Each line as it comes, cleaned and scrubbed.
@@ -45,6 +49,8 @@ export interface CodingAgentRunner {
   start(request: AgentRequest): AgentHandle;
 }
 
+const KEY_BEGIN = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/;
+const KEY_END = /-----END [A-Z0-9 ]*PRIVATE KEY-----/;
 const ANSI = /\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-Z\\-_]/g;
 
 // A line as a terminal would show it: escapes gone, a carriage return's redraw kept as its last state, each
@@ -59,23 +65,64 @@ export function cleanLine(raw: string): string {
 
 // Seatbelt's quoting: a path is a string literal.
 const quote = (path: string) => `"${path.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
+// A path as the start of a Seatbelt regular expression.
+const literal = (path: string) => path.replace(/[\\^$.|?*+()[\]{}"]/g, (c) => `\\${c}`);
+const real = (paths: string[]) => [
+  ...new Set(
+    paths.flatMap((p) => {
+      try {
+        return [realpathSync(p)];
+      } catch {
+        return [];
+      }
+    }),
+  ),
+];
 
-// Everything is allowed but writing under the protected folders, by the agent and every program it starts.
-// Paths are resolved first: Seatbelt sees the real path a write goes to, so a link cannot get around it.
-export function fenceProfile(protect: string[]): string {
-  const real = [
-    ...new Set(
-      protect.flatMap((p) => {
-        try {
-          return [realpathSync(p)];
-        } catch {
-          return [];
-        }
-      }),
-    ),
-  ];
-  const deny = real.map((p) => ` (subpath ${quote(p)})`).join('');
-  return `(version 1)(allow default)${real.length ? `(deny file-write*${deny})` : ''}`;
+// Where any program may write: devices (script's terminal among them) and the temporary folders.
+const SCRATCH = ['/dev', '/private/tmp', '/private/var/tmp', '/private/var/folders'];
+// File names that hold credentials wherever they are, as src/tools/paths.ts names them, one path part each.
+export const SECRET_PARTS = ['\\.env(\\.[^/]*)?', '[^/]*\\.pem', '[^/]*\\.key', '[^/]*\\.p12', '[^/]*\\.pfx', '[^/]*credentials[^/]*\\.json', '[^/]*[Ss][Ee][Cc][Rr][Ee][Tt][^/]*', 'id_(rsa|dsa|ecdsa|ed25519)'];
+// In an agent's own folder it keeps its sessions and logs, but not what it would load next time it starts:
+// settings, MCP servers, hooks, instructions.
+const CONFIG_FILE = '[^/]*\\.(json|toml|ya?ml|md|sh)';
+
+export type Fence = {
+  // Folders nothing may be written in: the project and Trimates' own home.
+  protect: string[];
+  home: string;
+  // The agent's own folders under the home folder, where it may write all but its configuration.
+  state?: string[];
+  // Credentials the agent itself must read to sign in, left readable for it alone.
+  ownSecrets?: string[];
+  // Folders it may not read either: Trimates' home, with saved conversations.
+  hide?: string[];
+};
+
+// Writing is refused everywhere but the scratch folders and the agent's own; inside the protected folders
+// even those give way. Reading is refused for every credential Trimates' own tools refuse. Later rules win,
+// so each one narrows the one before. Paths are resolved first: Seatbelt sees the real path an access goes
+// to, so a link cannot get around it.
+export function fenceProfile(fence: Fence): string {
+  const home = real([fence.home])[0] ?? fence.home;
+  const protect = real(fence.protect);
+  const state = real((fence.state ?? []).map((s) => join(home, s)));
+  const own = new Set(fence.ownSecrets ?? []);
+  const secrets = HOME_SECRETS.filter((s) => !own.has(s)).map((s) => join(home, s));
+  const subpaths = (paths: string[]) => paths.map((p) => ` (subpath ${quote(p)})`).join('');
+  // Credential names count under the home folder and the project; nowhere else, so the system's own
+  // certificate bundle stays readable.
+  const roots = [home, ...protect.filter((p) => p !== home && !p.startsWith(`${home}/`))];
+  const names = roots.flatMap((root) => SECRET_PARTS.map((part) => ` (regex #"^${literal(root)}/(.*/)?${part}(/.*)?$")`)).join('');
+  return [
+    '(version 1)',
+    '(allow default)',
+    '(deny file-write*)',
+    `(allow file-write*${subpaths([...SCRATCH, ...state])})`,
+    ...(state.length ? [`(deny file-write*${state.map((p) => ` (regex #"^${literal(p)}/([^/]+/)?${CONFIG_FILE}$")`).join('')})`] : []),
+    ...(protect.length ? [`(deny file-write*${subpaths(protect)})`] : []),
+    `(deny file-read*${subpaths([...secrets, ...real(fence.hide ?? [])])}${names})`,
+  ].join('\n');
 }
 
 // Each process under root, found through ps: pid and process group.
@@ -143,7 +190,8 @@ export class ProcessRunner implements CodingAgentRunner {
 
     const args = adapter.args({ prompt, timeoutMs, ...(promptFile ? { promptFile } : {}) });
     const program = [...(adapter.pty ? [SCRIPT, '-q', '/dev/null'] : []), request.path, ...args];
-    const argv = adapter.fence ? [SANDBOX_EXEC, '-p', fenceProfile(request.protect), ...program] : program;
+    const fence = { protect: request.protect, home: request.home, ...(adapter.state ? { state: adapter.state } : {}), ...(adapter.ownSecrets ? { ownSecrets: adapter.ownSecrets } : {}), ...(request.hide ? { hide: request.hide } : {}) };
+    const argv = adapter.fence ? [SANDBOX_EXEC, '-p', fenceProfile(fence), ...program] : program;
     const env = agentEnv(request.env);
     for (const name of adapter.dropEnv ?? []) delete env[name];
 
@@ -159,8 +207,19 @@ export class ProcessRunner implements CodingAgentRunner {
     let dropped = 0;
     let bytes = 0;
     let partial = '';
+    // A private key spans lines, and no one line of it has a key's shape: from its first line to its last it
+    // is one line that says it was hidden.
+    let inKey = false;
     const push = (raw: string) => {
-      const line = maskEnv(scrub(cleanLine(raw), request.env));
+      let line = maskEnv(scrub(cleanLine(raw), request.env));
+      if (inKey) {
+        if (KEY_END.test(line)) inKey = false;
+        return;
+      }
+      if (KEY_BEGIN.test(line)) {
+        inKey = !KEY_END.test(line);
+        line = line.replace(/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*$/, '[private key hidden]');
+      }
       lines.push(line);
       bytes += line.length + 1;
       while (lines.length > MAX_LINES || bytes > MAX_BYTES) {

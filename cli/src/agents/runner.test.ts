@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -24,7 +24,8 @@ function setup(id: AgentId, plan: FakeAgentPlan = {}) {
   writeFileSync(join(project, 'README.md'), 'hello\n');
   const env: NodeJS.ProcessEnv = { PATH: fakes.path, HOME: process.env.HOME };
   const path = join(fakes.path.split(':')[0]!, AGENTS[id].binary);
-  const run = (prompt: string, more: Partial<Parameters<ProcessRunner['start']>[0]> = {}) => new ProcessRunner().start({ agent: id, path, prompt, cwd: project, env, protect: [project], ...more });
+  const home = temp('home');
+  const run = (prompt: string, more: Partial<Parameters<ProcessRunner['start']>[0]> = {}) => new ProcessRunner().start({ agent: id, path, prompt, cwd: project, env, protect: [project], home, ...more });
   return { fakes, project, env, run };
 }
 
@@ -78,20 +79,22 @@ describe('each agent runs read-only, with the flags verified for it', () => {
     ]);
   });
 
-  it('Antigravity: plan mode, no slash commands, deny rules for writes, commands and MCP, its own time limit, -p last', async () => {
+  it('Antigravity: plan mode, deny rules for writes, commands and MCP, its own time limit, -p last', async () => {
     const { fakes, run } = setup('agy');
     await run(PROMPT, { timeoutMs: 60_000 }).done;
     const argv = fakes.calls()[0]!.argv;
     expect(argv.slice(0, -1)).toEqual([
       '--mode',
       'plan',
-      '--disable-slash-commands',
       '--print-timeout',
       '58s',
       '--settings',
       '{"permissions":{"deny":["write_file(*)","command(*)","unsandboxed(*)","mcp(*)","download_url(*)","execute_url(*)"]}}',
     ]);
     expect(argv.at(-1)).toBe(`-p=${PROMPT}`);
+    // A prompt cannot run one of its slash commands.
+    await run('/clear everything').done;
+    expect(fakes.calls()[1]!.argv.at(-1)).toBe('-p=Question: /clear everything');
   });
 
   it('never passes a flag that would let an agent write or skip its checks, whatever the prompt says', async () => {
@@ -241,12 +244,38 @@ describe('stopping a call', () => {
   });
 });
 
-describe('the write fence', () => {
-  it('names each protected folder by its real path, and nothing else', () => {
+describe('the fence profile', () => {
+  it('refuses every write but scratch and the agent\'s own folder, less its config, and the protected folders most of all', () => {
+    const home = temp('home');
     const project = temp('fence');
     const link = join(temp('links'), 'project');
     symlinkSync(project, link);
-    expect(fenceProfile([link, join(project, 'gone')])).toBe(`(version 1)(allow default)(deny file-write* (subpath "${project}"))`);
-    expect(fenceProfile(['/no/such/place'])).toBe('(version 1)(allow default)');
+    mkdirSync(join(home, '.gemini'));
+    const lines = fenceProfile({ protect: [link, join(project, 'gone')], home, state: ['.gemini', '.absent'], ownSecrets: ['Library/Keychains'], hide: [join(home, '.trimates')] }).split('\n');
+    expect(lines.slice(0, 3)).toEqual(['(version 1)', '(allow default)', '(deny file-write*)']);
+    expect(lines[3]).toBe(`(allow file-write* (subpath "/dev") (subpath "/private/tmp") (subpath "/private/var/tmp") (subpath "/private/var/folders") (subpath "${home}/.gemini"))`);
+    expect(lines[4]).toBe(`(deny file-write* (regex #"^${home.replace(/\./g, '\\.')}/\\.gemini/([^/]+/)?[^/]*\\.(json|toml|ya?ml|md|sh)$"))`);
+    // The link is followed to the project; a folder that does not exist names nothing.
+    expect(lines[5]).toBe(`(deny file-write* (subpath "${project}"))`);
+    expect(lines[6]).toContain(`(subpath "${home}/.ssh")`);
+    expect(lines[6]).toContain(`(subpath "${home}/.claude")`);
+    expect(lines[6]).not.toContain('Library/Keychains');
+    expect(lines).toHaveLength(7);
+  });
+
+  it('names credentials only under the home folder and the project, so the system\'s certificates stay readable', () => {
+    const home = temp('home');
+    const project = temp('project');
+    const read = fenceProfile({ protect: [project], home }).split('\n').at(-1)!;
+    expect(read).toContain(`^${home.replace(/\./g, '\\.')}/(.*/)?\\.env`);
+    expect(read).toContain(`^${project.replace(/\./g, '\\.')}/(.*/)?\\.env`);
+    expect(read).not.toMatch(/regex #"\^\/etc|regex #"\^\/private\/etc/);
+  });
+});
+
+describe('a private key in the output', () => {
+  it('is one line saying it was hidden, however many lines it took', async () => {
+    const { run } = setup('claude', { lines: ['Found this:', '-----BEGIN OPENSSH PRIVATE KEY-----', 'b3BlbnNzaC1rZXktdjEAAAAABG5vbmU', 'AAAAAAAAAAAAAAAA', '-----END OPENSSH PRIVATE KEY-----', 'That is all.'] });
+    expect((await run(PROMPT).done).lines).toEqual(['Found this:', '[private key hidden]', 'That is all.']);
   });
 });
