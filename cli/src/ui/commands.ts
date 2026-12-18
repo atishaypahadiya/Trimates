@@ -12,6 +12,7 @@ export const COMMANDS: Command[] = [
 export const SHORTCUTS: [string, string][] = [
   ['/', 'commands'],
   ['↑ ↓', 'earlier messages'],
+  ['←→ option+←→', 'move; ctrl+a/e ends, ctrl+w/u delete back'],
   ['shift+enter', 'new line (or option+enter, or \\ then enter)'],
   ['esc', 'stop what is running'],
   ['ctrl+c', 'clear the input; twice to exit'],

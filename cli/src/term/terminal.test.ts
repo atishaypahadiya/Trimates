@@ -71,10 +71,13 @@ describe('the terminal input', () => {
 
   it('knows the terminal speaks the kitty protocol when it answers the query, and not when it stays silent', async () => {
     const i = input();
-    const asked = i.t.kittyKeyboard();
+    const written: string[] = [];
+    const asked = i.t.kittyKeyboard(200, (text) => written.push(text));
+    expect(written).toEqual(['\x1b[?u']);
     i.send('\x1b[?0u');
     expect(await asked).toBe(true);
-    expect(await input().t.kittyKeyboard(20)).toBe(false);
+    expect(await input().t.kittyKeyboard(20, (text) => written.push(text))).toBe(false);
+    expect(written).toEqual(['\x1b[?u', '\x1b[?u']);
     expect(i.got).toEqual([]);
   });
 

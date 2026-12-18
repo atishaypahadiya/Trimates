@@ -92,10 +92,12 @@ describe('the slash menu', () => {
     await c.type('/help\r');
     const t = c.frame().transcript.join('\n');
     expect(t).toMatch(/^ {2}\/clear {4}Start a new conversation$/m);
-    expect(t).toMatch(/^ {2}shift\+enter {3}new line/m);
+    expect(t).toMatch(/^ {2}shift\+enter {4}new line/m);
+    expect(t).toMatch(/^ {2}←→ option\+←→ {3}move; ctrl\+a\/e ends, ctrl\+w\/u delete back$/m);
     await c.type('?');
     expect(c.frame().box[1]).toMatch(/^ {2}> *$/);
     expect(c.frame().below[0]).toMatch(/^ {2}\/ {13}commands$/);
+    expect(c.frame().below).toContainEqual(expect.stringMatching(/^ {2}←→ option\+←→ {2}move; ctrl\+a\/e ends, ctrl\+w\/u delete back$/));
     await c.type('x');
     expect(c.frame().box[1]).toMatch(/^ {2}> x *$/);
   });

@@ -102,7 +102,7 @@ export class TerminalInput extends EventEmitter {
   }
 
   // Whether the terminal speaks the kitty keyboard protocol: it answers the query, or says nothing in time.
-  kittyKeyboard(timeoutMs = 200): Promise<boolean> {
+  kittyKeyboard(timeoutMs = 200, write: (text: string) => void = writeNow): Promise<boolean> {
     return new Promise((resolve) => {
       const timer = setTimeout(() => {
         this.kittyWaiter = undefined;
@@ -113,7 +113,7 @@ export class TerminalInput extends EventEmitter {
         this.kittyWaiter = undefined;
         resolve(true);
       };
-      writeNow(KITTY_QUERY);
+      write(KITTY_QUERY);
     });
   }
 
