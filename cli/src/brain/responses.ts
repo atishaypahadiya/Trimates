@@ -1,7 +1,7 @@
 import OpenAI from 'openai';
 import { scrub } from '../term/errors.js';
 import type { ResponseInputItem } from 'openai/resources/responses/responses';
-import { type Brain, BrainError, type ChatMessage, classify, parseArguments, redact, type StreamPart, type ToolSpec } from './brain.js';
+import { type Brain, BrainError, type ChatMessage, classify, parseArguments, redact, type SearchPart, type StreamPart, type ToolSpec } from './brain.js';
 
 export type ResponsesOptions = {
   provider: string;
@@ -48,20 +48,41 @@ export class ResponsesBrain implements Brain {
     return new ResponsesBrain({ ...this.options, model });
   }
 
+  // Turned off for this brain once the provider refuses its own web search tool.
+  private searchOff = false;
+  get nativeSearch(): boolean {
+    return !this.searchOff;
+  }
+
+  private request(system: string, messages: readonly ChatMessage[], signal: AbortSignal, tools: readonly ToolSpec[] | undefined, search: boolean) {
+    const own = (tools ?? []).map((t) => ({ type: 'function' as const, name: t.name, description: t.description, parameters: t.parameters, strict: false }));
+    return this.client.responses.create(
+      {
+        model: this.model,
+        instructions: system,
+        input: toResponses(messages),
+        ...(own.length || search ? { tools: [...own, ...(search ? [{ type: 'web_search' as const }] : [])] } : {}),
+        stream: true,
+        store: false,
+      },
+      { signal },
+    );
+  }
+
   async *stream(system: string, messages: readonly ChatMessage[], signal: AbortSignal, tools?: readonly ToolSpec[]): AsyncIterable<StreamPart> {
     let completed = false;
     try {
-      const stream = await this.client.responses.create(
-        {
-          model: this.model,
-          instructions: system,
-          input: toResponses(messages),
-          ...(tools?.length ? { tools: tools.map((t) => ({ type: 'function' as const, name: t.name, description: t.description, parameters: t.parameters, strict: false })) } : {}),
-          stream: true,
-          store: false,
-        },
-        { signal },
-      );
+      const search = !!tools?.length && !this.searchOff;
+      let stream: Awaited<ReturnType<ResponsesBrain['request']>>;
+      try {
+        stream = await this.request(system, messages, signal, tools, search);
+      } catch (error) {
+        // Refused for the search tool: the same request without it, and none again for this brain.
+        if (!search || !(error instanceof OpenAI.APIError) || error.status !== 400 || !/web.?search|tool type|unsupported tool/i.test(error.message)) throw error;
+        this.searchOff = true;
+        yield { type: 'notice', text: `Web search through ${this.provider === 'chatgpt' ? 'ChatGPT' : this.provider === 'xai' ? 'xAI' : 'OpenAI'} is not available here, so Trimates searches by itself.` };
+        stream = await this.request(system, messages, signal, tools, false);
+      }
       for await (const event of stream) {
         switch (event.type) {
           case 'response.output_text.delta':
@@ -74,6 +95,10 @@ export class ResponsesBrain implements Brain {
             break;
           case 'response.output_item.done':
             if (event.item.type === 'function_call') yield { type: 'tool_call', call: { id: event.item.call_id, name: event.item.name, input: parseArguments(event.item.arguments) } };
+            else if (event.item.type === 'web_search_call') {
+              const found = searchPart(event.item);
+              if (found) yield found;
+            }
             break;
           case 'response.completed':
             completed = true;
@@ -125,6 +150,16 @@ export class ResponsesBrain implements Brain {
     }
     return clean(classify(0, String(error), secret));
   }
+}
+
+// A finished web_search_call as a search part. Only a search names a query; opening or reading a page does not.
+function searchPart(item: { status?: string; action?: unknown }): SearchPart | undefined {
+  const action = item.action as { type?: string; query?: string; sources?: { url?: string; title?: string }[] } | undefined;
+  if (action && action.type !== 'search') return undefined;
+  const query = action?.query || 'the web';
+  if (item.status === 'failed') return { type: 'search', query, error: 'search failed' };
+  const sources = action?.sources?.flatMap((s) => (s.url ? [{ title: s.title ?? s.url, url: s.url }] : []));
+  return { type: 'search', query, ...(sources?.length ? { results: sources } : {}) };
 }
 
 // The conversation as input items: with nothing stored at the provider, every call and its output go back each time.

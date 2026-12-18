@@ -17,21 +17,44 @@ export class GoogleBrain implements Brain {
     return new GoogleBrain(model, this.apiKey, this.baseUrl);
   }
 
+  // Turned off for this brain once the model refuses Google Search next to function calls.
+  private searchOff = false;
+  get nativeSearch(): boolean {
+    return !this.searchOff;
+  }
+
+  private request(system: string, messages: readonly ChatMessage[], signal: AbortSignal, tools: readonly ToolSpec[] | undefined, search: boolean) {
+    const own = tools?.length ? [{ functionDeclarations: tools.map((t) => ({ name: t.name, description: t.description, parametersJsonSchema: t.parameters })) }] : [];
+    return this.client.models.generateContentStream({
+      model: this.model,
+      contents: toGemini(messages),
+      config: { systemInstruction: system, abortSignal: signal, ...(own.length || search ? { tools: [...own, ...(search ? [{ googleSearch: {} }] : [])] } : {}) },
+    });
+  }
+
   async *stream(system: string, messages: readonly ChatMessage[], signal: AbortSignal, tools?: readonly ToolSpec[]): AsyncIterable<StreamPart> {
     try {
-      const stream = await this.client.models.generateContentStream({
-        model: this.model,
-        contents: toGemini(messages),
-        config: {
-          systemInstruction: system,
-          abortSignal: signal,
-          ...(tools?.length ? { tools: [{ functionDeclarations: tools.map((t) => ({ name: t.name, description: t.description, parametersJsonSchema: t.parameters })) }] } : {}),
-        },
-      });
+      const search = !!tools?.length && !this.searchOff;
+      let stream: Awaited<ReturnType<GoogleBrain['request']>>;
+      try {
+        stream = await this.request(system, messages, signal, tools, search);
+      } catch (error) {
+        // Some models take Google Search or function calls, not both: the same request without the search.
+        if (!search || !(error instanceof ApiError) || error.status !== 400 || !/google.?search|search|tool use|built-in tool|function calling/i.test(error.message)) throw error;
+        this.searchOff = true;
+        yield { type: 'notice', text: `${this.model} cannot use Google Search alongside Trimates' tools, so Trimates searches by itself.` };
+        stream = await this.request(system, messages, signal, tools, false);
+      }
+      // Grounding comes with the last chunks: the queries Gemini ran and the pages it drew on.
+      const queries = new Set<string>();
+      const sources = new Map<string, string>();
       // Kept to send back: Gemini needs its thought signatures returned with the calls they came with.
       const kept: Part[] = [];
       let n = 0;
       for await (const chunk of stream) {
+        const grounding = chunk.candidates?.[0]?.groundingMetadata;
+        for (const q of grounding?.webSearchQueries ?? []) queries.add(q);
+        for (const c of grounding?.groundingChunks ?? []) if (c.web?.uri) sources.set(c.web.uri, c.web.title ?? c.web.uri);
         for (const part of chunk.candidates?.[0]?.content?.parts ?? []) {
           if (part.text) yield { type: part.thought ? 'thinking' : 'text', text: part.text };
           if (part.functionCall) {
@@ -41,6 +64,7 @@ export class GoogleBrain implements Brain {
           } else if (!part.thought || part.thoughtSignature) kept.push(part.thought ? { thought: true, thoughtSignature: part.thoughtSignature! } : part);
         }
       }
+      if (queries.size) yield { type: 'search', query: [...queries].join('", "'), results: [...sources].map(([url, title]) => ({ title, url })) };
       yield { type: 'native', native: { provider: 'google', data: kept } };
     } catch (error) {
       throw this.wrap(error);

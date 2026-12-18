@@ -3,6 +3,8 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { type LoopEvents, runTurn } from '../agent/loop.js';
 import { fakeServer, type FakeServer, json, sse } from '../test/fake-server.js';
 import { AnthropicBrain } from './anthropic.js';
+import { GoogleBrain } from './google.js';
+import { ResponsesBrain } from './responses.js';
 import type { Brain, SearchPart } from './brain.js';
 
 const KEY = 'test-key-0123456789';
@@ -124,5 +126,91 @@ describe('Anthropic web search', () => {
     const s = await inTurn('/v1/messages', (res) => sse(res, [start, ...text(0, 'Hi.'), ...end('end_turn')]));
     await turn(new AnthropicBrain('claude-haiku-4-5', KEY, s.url));
     expect((body(s, 0).tools as { name: string }[]).find((t) => t.name === 'web_search')).toEqual({ type: 'web_search_20250305', name: 'web_search', max_uses: 5 });
+  });
+});
+
+describe('Responses web search', () => {
+  const ev = (type: string, rest: Record<string, unknown> = {}) => ({ event: type, data: { type, sequence_number: 0, ...rest } });
+  const created = ev('response.created', { response: { id: 'r', status: 'in_progress', output: [] } });
+  const completed = ev('response.completed', { response: { id: 'r', status: 'completed', output: [] } });
+  const said = (t: string) => ev('response.output_text.delta', { item_id: 'm', output_index: 0, content_index: 0, delta: t });
+  const searchedItem = (action: unknown, status = 'completed') => ev('response.output_item.done', { output_index: 1, item: { type: 'web_search_call', id: 'ws_1', status, action } });
+  const brain = (s: FakeServer, provider = 'openai') => new ResponsesBrain({ provider, model: 'gpt-5.5', baseURL: `${s.url}/v1`, apiKey: KEY, maxRetries: 0 });
+
+  it('asks for the built-in search, and shows each search with its sources when given', async () => {
+    const s = await inTurn('/v1/responses', (res) =>
+      sse(res, [
+        created,
+        said('Looking. '),
+        searchedItem({ type: 'search', query: 'tea prices 2026', sources: [{ type: 'url', url: 'https://tea.example/prices' }] }),
+        searchedItem({ type: 'open_page', url: 'https://tea.example/prices' }),
+        said('About $5.'),
+        completed,
+      ]),
+    );
+    const { seen } = await turn(brain(s));
+    expect(seen).toEqual(['Looking. ', { type: 'search', query: 'tea prices 2026', results: [{ title: 'https://tea.example/prices', url: 'https://tea.example/prices' }] }, 'About $5.']);
+    const tools = body(s, 0).tools as { type: string; name?: string }[];
+    expect(tools).toContainEqual({ type: 'web_search' });
+    expect(tools.filter((t) => t.name === 'web_search')).toEqual([]);
+  });
+
+  it('leaves the results unknown when the provider gives no sources, and says when a search failed', async () => {
+    const s = await inTurn('/v1/responses', (res) => sse(res, [created, searchedItem({ type: 'search', query: 'tea' }), searchedItem({ type: 'search', query: 'cups' }, 'failed'), said('Done.'), completed]));
+    const { seen } = await turn(brain(s));
+    expect(seen.slice(0, 2)).toEqual([
+      { type: 'search', query: 'tea' },
+      { type: 'search', query: 'cups', error: 'search failed' },
+    ]);
+  });
+
+  it('asks again without it when the provider refuses the tool, and offers its own from then on', async () => {
+    const s = await inTurn(
+      '/v1/responses',
+      (res) => json(res, 400, { error: { message: "Unsupported tool type: 'web_search'", type: 'invalid_request_error', code: null } }),
+      (res) => sse(res, [created, said('Fine.'), completed]),
+    );
+    const b = brain(s, 'chatgpt');
+    const { end: done, notices } = await turn(b);
+    expect(done.text).toBe('Fine.');
+    expect(notices).toEqual(['Web search through ChatGPT is not available here, so Trimates searches by itself.']);
+    expect(b.nativeSearch).toBe(false);
+    expect((body(s, 1).tools as { type: string }[]).some((t) => t.type === 'web_search')).toBe(false);
+  });
+});
+
+describe('Gemini web search', () => {
+  const chunk = (parts: unknown[], grounding?: unknown) => JSON.stringify({ candidates: [{ content: { parts, role: 'model' }, index: 0, ...(grounding ? { groundingMetadata: grounding } : {}) }] });
+
+  it('asks for Google Search and shows the queries it ran with the pages it drew on', async () => {
+    const s = await inTurn('/v1/models/gemini-test:streamGenerateContent', (res) =>
+      sse(res, [
+        chunk([{ text: 'About $5.' }]),
+        chunk([], {
+          webSearchQueries: ['tea prices 2026'],
+          groundingChunks: [{ web: { uri: 'https://grounding.example/redirect/1', title: 'tea.example' } }, { web: { uri: 'https://grounding.example/redirect/2', title: 'cups.example' } }],
+        }),
+      ]),
+    );
+    const { seen } = await turn(new GoogleBrain('gemini-test', KEY, s.url));
+    expect(seen).toEqual([
+      'About $5.',
+      { type: 'search', query: 'tea prices 2026', results: [{ title: 'tea.example', url: 'https://grounding.example/redirect/1' }, { title: 'cups.example', url: 'https://grounding.example/redirect/2' }] },
+    ]);
+    expect(body(s, 0).tools).toContainEqual({ googleSearch: {} });
+  });
+
+  it('asks again without it when the model will not search alongside function calls', async () => {
+    const s = await inTurn(
+      '/v1/models/gemini-test:streamGenerateContent',
+      (res) => json(res, 400, { error: { code: 400, message: 'Tool use with function calling is unsupported for google_search', status: 'INVALID_ARGUMENT' } }),
+      (res) => sse(res, [chunk([{ text: 'Fine.' }])]),
+    );
+    const b = new GoogleBrain('gemini-test', KEY, s.url);
+    const { end: done, notices } = await turn(b);
+    expect(done.text).toBe('Fine.');
+    expect(notices).toEqual(["gemini-test cannot use Google Search alongside Trimates' tools, so Trimates searches by itself."]);
+    expect(b.nativeSearch).toBe(false);
+    expect(body(s, 1).tools).not.toContainEqual({ googleSearch: {} });
   });
 });

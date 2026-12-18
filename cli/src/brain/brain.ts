@@ -16,8 +16,9 @@ export type ChatMessage =
 // served: the model that is answering, when the provider can answer with another than the one asked for.
 // tool_call: a call the model made, complete; native: the turn in the provider's form, at its end;
 // notice: something to tell the person in one dim line, such as a model that cannot use tools.
-// search: a web search the provider ran itself, with what it found or why it failed.
-export type SearchPart = { type: 'search'; query: string; results: { title: string; url: string }[]; error?: string };
+// search: a web search the provider ran itself, with what it found or why it failed. results is left out
+// when the provider does not say, as when its sources only show as citations in the reply.
+export type SearchPart = { type: 'search'; query: string; results?: { title: string; url: string }[]; error?: string };
 export type TextPart = { type: 'text' | 'thinking'; text: string; replacesThinking?: boolean };
 export type StreamPart =
   | TextPart
