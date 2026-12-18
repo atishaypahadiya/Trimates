@@ -1,4 +1,4 @@
-import { execFileSync, spawn } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { existsSync, readdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { holdsSecrets, isSecret, resolvePath, SECRET_GLOBS, tidy } from './paths.js';
@@ -341,8 +341,10 @@ function gitDeepRefusal(args: string[], cwd: string, home: string): Refusal | un
   // Filters run on git status and diff; the empty-tree attributes stop .gitattributes, not .git/info/attributes.
   // Only the repository's own config counts: one the person installed, such as git-lfs in the global or
   // system config, is theirs.
-  const filters = git(['config', '--show-scope', '--includes', '--get-regexp', '^filter\\.'], cwd);
-  if (filters.split('\n').some((l) => /^(local|worktree)\t/.test(l))) return { kind: 'write', message: 'this repository sets up filter programs for git to run' };
+  // git config exits 1 when nothing matches; any other failure, such as a git too old for --show-scope, asks.
+  const filters = spawnSync('git', ['config', '--show-scope', '--includes', '--get-regexp', '^filter\\.'], { cwd, env: { ...process.env, ...GIT_SAFETY }, stdio: ['ignore', 'pipe', 'ignore'], timeout: 3000 });
+  const ownFilter = filters.status === 0 ? filters.stdout.toString().split('\n').some((l) => /^(local|worktree)\t/.test(l)) : filters.status !== 1;
+  if (ownFilter) return { kind: 'write', message: 'this repository sets up filter programs for git to run' };
   const gitDir = git(['rev-parse', '--absolute-git-dir'], cwd);
   if (gitDir && existsSync(`${gitDir}/info/attributes`)) return { kind: 'write', message: 'this repository has its own attributes, which can run programs' };
   return undefined;

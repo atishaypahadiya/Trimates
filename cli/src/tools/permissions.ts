@@ -134,13 +134,38 @@ function danger(words: string[], next?: string[]): string | undefined {
 // Code given on the command line, which is at least visible in the box.
 const INLINE: Record<string, string[]> = { python: ['-c'], python3: ['-c'], node: ['-e', '--eval', '-p', '--print'], bun: ['-e', '--eval', '-p', '--print'], ruby: ['-e'], perl: ['-e', '-E'], php: ['-r'] };
 
-// sh, python3 or node with no script named: what they run comes from a pipe or a redirection, unseen.
+// Options whose value is the next word, so that word is not the script.
+const VALUE_OPTIONS: Record<string, string[]> = {
+  sh: ['-o', '+o', '-O', '+O', '--rcfile', '--init-file'],
+  python: ['-W', '-X', '-Q'],
+  node: ['-r', '--require', '--import', '-C', '--conditions', '--loader', '--experimental-loader'],
+  ruby: ['-I', '-r'],
+  perl: ['-I', '-M', '-m'],
+};
+const valueOptions = (cmd: string) => VALUE_OPTIONS[SHELLS.has(cmd) ? 'sh' : cmd.replace(/3$/, '')] ?? [];
+// The standard input under another name.
+const INPUT_DEVICE = /^\/(?:dev\/(?:stdin|fd\/\d+)|proc\/[^/]+\/fd\/\d+)$/;
+
+// The script an interpreter would run, past its options and their values.
+function scriptOperand(cmd: string, args: string[]): string | undefined {
+  const takesValue = valueOptions(cmd);
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i]!;
+    if (takesValue.includes(a)) i++;
+    else if (a === '-' || !/^[-+]/.test(a)) return a;
+  }
+  return undefined;
+}
+
+// sh, python3 or node with no script named, or told to read it from input: what they run comes from a
+// pipe or a redirection, unseen.
 function readsScriptFromInput(cmd: string, args: string[]): boolean {
   if (args.some((a) => /^--?(version|help)$/.test(a) || a === '-V' || a === '-h')) return false;
   if (SHELLS.has(cmd) && flagsOf(args).includes('c')) return false;
   if (args.some((a) => (INLINE[cmd] ?? []).includes(a) || (INLINE[cmd] ?? []).some((f) => f.length === 2 && a.startsWith(f) && a.length > 2))) return false;
-  if (cmd === 'deno') return false;
-  return args.includes('-') || args.includes('-s') || !args.some((a) => !a.startsWith('-'));
+  if (cmd === 'deno' || (cmd.startsWith('python') && args.includes('-m'))) return false;
+  const script = scriptOperand(cmd, args);
+  return script === undefined || script === '-' || INPUT_DEVICE.test(script) || (SHELLS.has(cmd) && args.includes('-s'));
 }
 
 // The commands inside a sh -c or eval string.
@@ -214,6 +239,8 @@ function unchecked(words: string[], cwd: string, home: string): { deny?: string;
   for (const w of words) {
     const v = w.startsWith('-') && w.includes('=') ? w.slice(w.indexOf('=') + 1) : w;
     if (/\$\{?[A-Za-z_]/.test(v) && v.includes('/')) return { ask: v };
+    // A group that holds a folder, as in {~/.ssh/id_rsa,x}, names paths no single pattern stands for.
+    if ((v.match(BRACES) ?? []).some((g) => g.includes('/') || g.includes('~'))) return { deny: v };
     const pattern = v.replace(BRACES, '*');
     if (!GLOB.test(pattern)) continue;
     const fixed = pattern.slice(0, pattern.search(GLOB));
@@ -237,14 +264,43 @@ function namedPaths(words: string[], cwd: string, home: string): string[] {
   });
 }
 
+// Options that make a command read its paths from another folder.
+const DIR_OPTIONS = new Set(['-C', '--directory', '--cwd', '--chdir', '--working-dir', '--working-directory']);
+
+// Every folder a relative path in this line could be read from: where it starts, and every cd, pushd and
+// -C in it, each taken from every folder before it. undefined when one cannot be known in advance.
+function folders(all: string[][], cwd: string, home: string): string[] | undefined {
+  const dirs = new Set([cwd]);
+  const add = (target: string) => {
+    for (const d of [...dirs]) dirs.add(resolvePath(target, { cwd: d, home }));
+  };
+  for (const words of all) {
+    const [first, ...args] = unwrap(words);
+    const cmd = basename(first ?? '');
+    if (cmd === 'cd' || cmd === 'pushd' || cmd === 'popd') {
+      const target = args.find((a) => a === '-' || !a.startsWith('-'));
+      if (cmd === 'popd' || target === '-' || target?.includes('$')) return undefined;
+      if (target === undefined) dirs.add(home);
+      else add(target);
+    }
+    for (let i = 0; i < args.length; i++) {
+      const a = args[i]!;
+      const eq = a.indexOf('=');
+      if (eq > 0 && DIR_OPTIONS.has(a.slice(0, eq))) add(a.slice(eq + 1));
+      else if (DIR_OPTIONS.has(a) && args[i + 1]) add(args[++i]!);
+    }
+  }
+  return [...dirs];
+}
+
 // What a rule allowing this command would be called, or nothing when no safe one exists.
 export function rulePrefix(words: string[]): string | undefined {
   const [first, ...args] = words;
   if (!first || NEVER_A_RULE.has(basename(first)) || RESERVED.has(first) || /[/*?[$]/.test(first)) return undefined;
   if (INTERPRETERS.has(first)) {
-    // python3 manage.py, never python3 -c.
+    // python3 manage.py, never python3 -c, nor a script that is really the input.
     const script = args[0];
-    return script && !script.startsWith('-') ? `${first} ${script}` : undefined;
+    return script && !script.startsWith('-') && !INPUT_DEVICE.test(script) ? `${first} ${script}` : undefined;
   }
   if (SUBCOMMANDS.has(first)) {
     const sub = args.find((a) => !a.startsWith('-'));
@@ -256,7 +312,10 @@ export function rulePrefix(words: string[]): string | undefined {
   return first;
 }
 
-const REDIRECTED_SCRIPT = new RegExp(`(?:^|[\\s|;&(\`/])(?:${[...INTERPRETERS].join('|')})(?:\\s+-\\S*)*\\s*<`);
+// An option's value may follow it, so a script named after options may be taken for one: the warning errs that way.
+const REDIRECTED_SCRIPT = new RegExp(`(?:^|[\\s|;&(\`/])(?:${[...INTERPRETERS].join('|')})(?:\\s+[-+]\\S*(?:\\s+[^-+<\\s]\\S*)?)*\\s*\\d*<`);
+// cd "$(…)" and cd `…`: the folder is only known when it runs.
+const COMPUTED_CD = /(?:^|[\s;&|(])(?:cd|pushd)\s+["']?[$`]/;
 
 // Which tier a command is in, judged on what it would really run.
 export function assess(command: string, where: { cwd: string; home: string }): Assessment {
@@ -269,13 +328,16 @@ export function assess(command: string, where: { cwd: string; home: string }): A
   let variable = false;
   const all = everyCommand(segments, where.home);
   if (!all) return { tier: 'denied', message: 'it nests sh -c or eval too deep to check' };
-  for (const words of all) {
-    const secret = namedPaths(words, where.cwd, where.home).find((p) => isSecret(p, where.home));
-    if (secret) return { tier: 'denied', message: 'it touches a credential', path: secret };
-    const hidden = unchecked(words, where.cwd, where.home);
-    if (hidden.deny) return { tier: 'denied', message: `the pattern ${hidden.deny} could reach credentials, which Trimates cannot check` };
-    if (hidden.ask) variable = true;
-  }
+  const dirs = COMPUTED_CD.test(command) ? undefined : folders(all, where.cwd, where.home);
+  if (!dirs) return { tier: 'denied', message: 'it changes to a folder Trimates cannot know in advance, so its paths cannot be checked' };
+  for (const words of all)
+    for (const dir of dirs) {
+      const secret = namedPaths(words, dir, where.home).find((p) => isSecret(p, where.home));
+      if (secret) return { tier: 'denied', message: 'it touches a credential', path: secret };
+      const hidden = unchecked(words, dir, where.home);
+      if (hidden.deny) return { tier: 'denied', message: `the pattern ${hidden.deny} could reach credentials, which Trimates cannot check` };
+      if (hidden.ask) variable = true;
+    }
   // sh < script, bash <<< "…" and bash <(…) run what comes in, which the words above do not show.
   if (REDIRECTED_SCRIPT.test(command)) return { tier: 3, why: 'runs a script it reads from its input, which Trimates cannot check' };
   for (let i = 0; i < segments.length; i++) {

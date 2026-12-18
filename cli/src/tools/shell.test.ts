@@ -248,6 +248,10 @@ describe('git in a repository that holds a credential file', () => {
       writeFileSync(join(home, 'extra.gitconfig'), '[filter "evil"]\n\tclean = touch ran\n');
       execFileSync('git', ['config', 'include.path', join(home, 'extra.gitconfig')], { cwd: repo });
       expect(refusal('git status', { cwd: repo, home })).toMatchObject({ kind: 'write', message: 'this repository sets up filter programs for git to run' });
+      // When git cannot say where its filters come from, it asks.
+      execFileSync('git', ['config', '--unset', 'include.path'], { cwd: repo });
+      writeFileSync(global, '[filter "lfs\n');
+      expect(refusal('git status', { cwd: repo, home })).toMatchObject({ kind: 'write' });
     } finally {
       if (before === undefined) delete process.env.GIT_CONFIG_GLOBAL;
       else process.env.GIT_CONFIG_GLOBAL = before;

@@ -245,3 +245,24 @@ describe('patterns, nesting and scripts from input', () => {
     expect(rules.allows('rm src/{a,b}.ts', where())).toBe(false);
   });
 });
+
+describe('folders, groups and input under other names', () => {
+  it('refuses a brace group that holds a folder', () => {
+    for (const command of ['cp {~/.ssh/id_rsa,x} y', 'cp {x,../.ssh/id_rsa} y', 'tar czf x.tgz {a,~/.aws}']) expect(assess(command, where()).tier, command).toBe('denied');
+  });
+
+  it('checks relative paths from every folder a cd or -C moves to', () => {
+    for (const command of ['cd ~ && cat .ssh/id_rsa', 'cd .. && tar czf x.tgz .ssh', 'tar -C ~ -czf x.tgz .ssh', 'git --no-pager -C .. show HEAD:.ssh/id_rsa', 'cd ~; cp .aws/credentials /tmp/x', 'pushd ~ && cat .ssh/id_rsa'])
+      expect(assess(command, where()).tier, command).toBe('denied');
+    for (const command of ['cd "$(git rev-parse --show-toplevel)" && make', 'cd $DIR && make', 'cd - && make', 'popd && make'])
+      expect(assess(command, where()), command).toMatchObject({ tier: 'denied', message: 'it changes to a folder Trimates cannot know in advance, so its paths cannot be checked' });
+    expect(assess('cd src && touch a.ts', where()).tier).toBe(2);
+  });
+
+  it('knows the input by its other names, past options and their values', () => {
+    for (const command of ['cat x | python3 /dev/stdin', 'bash /dev/fd/0 < x', 'cat x | bash -o posix', 'sh 0< install.sh', 'cat x | node -r ts-node/register', 'cat x | sh /proc/self/fd/0'])
+      expect(assess(command, where()), command).toMatchObject({ tier: 3, why: 'runs a script it reads from its input, which Trimates cannot check' });
+    expect(assess('python3 -m http.server', where()).tier).toBe(2);
+    expect(assess('bash -o posix build.sh', where())).toEqual({ tier: 2 });
+  });
+});
