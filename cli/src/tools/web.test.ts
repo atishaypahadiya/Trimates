@@ -5,7 +5,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { runTool } from './index.js';
 import { type Decision, type PermissionRequest, SessionRules } from './permissions.js';
 import type { ToolContext } from './types.js';
-import { htmlToText, isLocal, MAX_BYTES, setNetwork } from './web.js';
+import { htmlToText, isLocal, MAX_BYTES, plain, setNetwork } from './web.js';
 
 const PAGE = `<!doctype html><html><head><title>Shop &amp; Co</title><script>var secret = 1</script><style>body{}</style></head>
 <body><nav>Home | About</nav><h1>Welcome</h1><p>We sell <b>tea</b> &mdash; and cups.</p><svg><text>logo</text></svg>
@@ -178,6 +178,19 @@ describe('the parts', () => {
   it('knows local addresses in both families', () => {
     for (const ip of ['127.0.0.1', '10.1.2.3', '172.20.0.1', '192.168.0.1', '169.254.169.254', '100.64.0.1', '0.0.0.0', '::1', 'fe80::1', 'fd12::1', '::ffff:10.0.0.1', '::ffff:127.0.0.1']) expect(isLocal(ip), ip).toBe(true);
     for (const ip of ['93.184.216.34', '8.8.8.8', '2606:4700::1111', '::ffff:8.8.8.8']) expect(isLocal(ip), ip).toBe(false);
+  });
+
+  it('finds the IPv4 address inside any IPv6 spelling of it', () => {
+    for (const ip of ['::ffff:169.254.169.254', '::ffff:a9fe:a9fe', '0:0:0:0:0:ffff:a9fe:a9fe', '64:ff9b::a9fe:a9fe', '64:ff9b::169.254.169.254']) expect(plain(ip), ip).toBe('169.254.169.254');
+    expect(plain('2606:4700::1111')).toBe('2606:4700::1111');
+    for (const ip of ['::ffff:a00:1', '64:ff9b::7f00:1']) expect(isLocal(ip), ip).toBe(true);
+  });
+
+  it('warns about the metadata service under an IPv6 spelling too', async () => {
+    setNetwork({ resolve: async () => [{ address: '::ffff:a9fe:a9fe', family: 6 }], route: () => ({ address: '127.0.0.1', port }) });
+    const { ctx, asked } = context('no');
+    await fetchUrl('http://sneaky.test/', ctx);
+    expect(asked[0]).toMatchObject({ tier: 3 });
   });
 
   it('turns entities and blocks into plain text', () => {

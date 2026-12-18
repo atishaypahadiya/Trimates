@@ -42,10 +42,43 @@ for (const [net, bits] of [
 ] as const)
   LOCAL.addSubnet(net, bits, 'ipv6');
 // Cloud metadata services hand out the machine's credentials; reaching one is worth a red warning.
-const METADATA = new Set(['169.254.169.254', 'fd00:ec2::254', '169.254.170.2', '100.100.100.200']);
+const METADATA = new BlockList();
+for (const ip of ['169.254.169.254', '169.254.170.2', '100.100.100.200']) METADATA.addAddress(ip, 'ipv4');
+METADATA.addAddress('fd00:ec2::254', 'ipv6');
+const isMetadata = (ip: string) => {
+  const v4 = plain(ip);
+  return isIP(v4) === 4 ? METADATA.check(v4, 'ipv4') : METADATA.check(ip, 'ipv6');
+};
 
-// ::ffff:10.0.0.1 is 10.0.0.1.
-const plain = (ip: string) => ip.replace(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/i, '$1');
+// The sixteen bytes of an IPv6 address, however it is written.
+function bytes6(ip: string): number[] | undefined {
+  let text = ip.toLowerCase().replace(/%.*$/, '');
+  const dotted = /(\d+\.\d+\.\d+\.\d+)$/.exec(text);
+  if (dotted) {
+    const [a, b, c, d] = dotted[1]!.split('.').map(Number) as [number, number, number, number];
+    text = `${text.slice(0, dotted.index)}${((a << 8) | b).toString(16)}:${((c << 8) | d).toString(16)}`;
+  }
+  const [head, tail] = text.split('::') as [string, string | undefined];
+  const left = head ? head.split(':') : [];
+  const right = tail ? tail.split(':') : [];
+  const groups = tail === undefined ? left : [...left, ...Array(8 - left.length - right.length).fill('0'), ...right];
+  if (groups.length !== 8) return undefined;
+  return groups.flatMap((g) => {
+    const n = parseInt(g || '0', 16);
+    return [n >> 8, n & 255];
+  });
+}
+
+// The IPv4 address an IPv6 one carries, as ::ffff:10.0.0.1, ::ffff:a00:1 or 64:ff9b::a00:1 do; else the address itself.
+export function plain(ip: string): string {
+  if (isIP(ip) !== 6) return ip;
+  const b = bytes6(ip);
+  if (!b) return ip;
+  const mapped = b.slice(0, 10).every((x) => x === 0) && b[10] === 255 && b[11] === 255;
+  const nat64 = b[0] === 0 && b[1] === 0x64 && b[2] === 0xff && b[3] === 0x9b && b.slice(4, 12).every((x) => x === 0);
+  return mapped || nat64 ? b.slice(12).join('.') : ip;
+}
+
 export function isLocal(ip: string): boolean {
   const v4 = plain(ip);
   return isIP(v4) === 4 ? LOCAL.check(v4, 'ipv4') : LOCAL.check(ip, 'ipv6');
@@ -131,7 +164,7 @@ async function check(url: URL): Promise<Check> {
   if (!addresses.length) return { refuse: `${host} could not be found.` };
   // Every address the name has, since a connection could go to any of them.
   const first = addresses[0]!;
-  if (addresses.some((a) => METADATA.has(plain(a.address)))) return { ask: 'metadata', address: first };
+  if (addresses.some((a) => isMetadata(a.address))) return { ask: 'metadata', address: first };
   if (addresses.some((a) => isLocal(a.address))) return { ask: 'local', address: first };
   return { address: first };
 }

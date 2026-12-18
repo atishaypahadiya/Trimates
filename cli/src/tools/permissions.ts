@@ -394,7 +394,8 @@ export function assess(command: string, where: { cwd: string; home: string }): A
   const written = all.map((words) => words.flatMap((w) => expandBraces(w) ?? [UNKNOWN]));
   if (written.some((words) => words.includes(UNKNOWN))) return { tier: 'denied', message: 'its braces make more words than Trimates can check' };
   // env -S splits its string by rules of its own, which these words do not follow.
-  if (written.some((words) => words.some((w) => /^(-S|--split-string)/.test(w)) && words.some((w) => basename(w) === 'env')))
+  // -S in a bundle such as -iS counts, and so does any abbreviation of --split-string.
+  if (written.some((words) => words.some((w) => /^-[A-Za-z]*S/.test(w) || /^--sp/.test(w)) && words.some((w) => basename(w) === 'env')))
     return { tier: 'denied', message: 'env -S splits its string in ways Trimates cannot check' };
   // CDPATH (cdpath in zsh) sends cd somewhere else. Commands run without it, so only one that sets it here
   // could; the words are read with quotes and escapes gone.
