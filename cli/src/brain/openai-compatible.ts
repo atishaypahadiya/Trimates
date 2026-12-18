@@ -37,7 +37,8 @@ export class OpenAICompatibleBrain implements Brain {
         }
         if (delta?.content) yield* inline.push(delta.content);
       }
-      yield* inline.flush();
+      // A stopped stream ends here: what is held is unfinished, and unclosed reasoning is never the reply.
+      if (!signal.aborted) yield* inline.flush();
     } catch (error) {
       throw this.wrap(error);
     }

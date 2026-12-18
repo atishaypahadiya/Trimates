@@ -1,7 +1,8 @@
 import { readFileSync } from 'node:fs';
+import type { ServerResponse } from 'node:http';
 import { afterEach, describe, expect, it } from 'vitest';
 import { type FakeServer, fakeServer } from '../test/fake-server.js';
-import { renderAt, screen, tick, unmountAll } from '../test/render.js';
+import { body, renderAt, screen, tick, unmountAll } from '../test/render.js';
 import { FOLDER, services } from '../test/services.js';
 import { App } from '../ui/app.js';
 import type { StreamPart } from './brain.js';
@@ -17,8 +18,10 @@ const REASONING = 'Okay, the user said "wassup"';
 const REPLY = "Hi! Trimates here. I can't run inspections or read files yet—those features are offline.";
 
 const servers: FakeServer[] = [];
+const held: ServerResponse[] = [];
 afterEach(async () => {
   unmountAll();
+  for (const res of held.splice(0)) res.destroy();
   for (const s of servers.splice(0)) await s.close();
 });
 
@@ -103,5 +106,82 @@ describe('Ollama with qwen3:4b, replayed from a recording', () => {
     const last = out.at(-1)!;
     expect(last).toMatchObject({ type: 'text', replacesThinking: true });
     expect(last.text.startsWith(REASONING)).toBe(true);
+  });
+});
+
+// The first events of the recording, all reasoning, then the connection held open as a model still thinking.
+const EVENTS = STREAM.toString('utf8').split('\n\n').filter(Boolean);
+const CLOSE_AT = EVENTS.findIndex((e) => e.includes('\\u003c/think\\u003e'));
+
+async function stillThinking() {
+  const s = await fakeServer({
+    'POST /v1/chat/completions': (_req, res) => {
+      res.writeHead(200, { 'content-type': 'text/event-stream' });
+      res.write(`${EVENTS.slice(0, 60).join('\n\n')}\n\n`);
+      held.push(res);
+    },
+    'POST /api/show': (_req, res) => {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(SHOW);
+    },
+  });
+  servers.push(s);
+  return s;
+}
+
+describe('Ollama with qwen3:4b, stopped while it is still thinking', () => {
+  it('has not reached </think> in the replayed part', () => {
+    expect(CLOSE_AT).toBeGreaterThan(60);
+  });
+
+  it('gives no reasoning back as the reply when the stream is stopped', async () => {
+    const s = await stillThinking();
+    const abort = new AbortController();
+    const out: StreamPart[] = [];
+    const run = (async () => {
+      try {
+        for await (const p of localBrain('ollama', s.url, 'qwen3:4b').stream('system', [{ role: 'user', content: 'wassup' }], abort.signal)) out.push(p);
+      } catch {}
+    })();
+    for (let i = 0; i < 50 && !out.length; i++) await tick();
+    expect(out.length).toBeGreaterThan(0);
+    abort.abort();
+    await run;
+    expect(out.every((p) => p.type === 'thinking')).toBe(true);
+  });
+
+  it('shows no reasoning anywhere on screen after Esc, only that it was interrupted', async () => {
+    const s = await stillThinking();
+    const svc = { ...services({ brain: { kind: 'local', server: 'ollama', url: s.url, model: 'qwen3:4b' } }), localBrain };
+    const r = renderAt(<App version="0.0.1" folder={FOLDER} services={svc} />, 80, 30);
+    await tick();
+    r.stdin.write('wassup');
+    await tick();
+    r.stdin.write('\r');
+    for (let i = 0; i < 20 && !r.lastFrame().includes('Thinking…'); i++) await tick();
+    await tick();
+    r.stdin.write('\x1b');
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    const all = r.allFrames();
+    for (const words of [REASONING, 'the user', 'casual', 'Trimates, the terminal app', '</think>']) expect(all).not.toContain(words);
+    const transcript = screen(r.lastFrame()).transcript;
+    expect(transcript.at(-1)).toBe('  Interrupted · what should Trimates do instead?');
+    expect(body(r.lastFrame())).not.toContain('●');
+    expect(svc.sessions.load(FOLDER)).toBeUndefined();
+  });
+
+  it('keeps only how long it thought when stopped after a second or more', async () => {
+    const s = await stillThinking();
+    const svc = { ...services({ brain: { kind: 'local', server: 'ollama', url: s.url, model: 'qwen3:4b' } }), localBrain };
+    const r = renderAt(<App version="0.0.1" folder={FOLDER} services={svc} />, 80, 30);
+    await tick();
+    r.stdin.write('wassup');
+    await tick();
+    r.stdin.write('\r');
+    await new Promise((resolve) => setTimeout(resolve, 1100));
+    r.stdin.write('\x1b');
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    for (const words of [REASONING, 'the user', 'casual']) expect(r.allFrames()).not.toContain(words);
+    expect(screen(r.lastFrame()).transcript.slice(-3)).toEqual(['  Thought for 1s', '', '  Interrupted · what should Trimates do instead?']);
   });
 });

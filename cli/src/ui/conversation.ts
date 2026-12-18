@@ -27,6 +27,7 @@ export function useConversation(folder: string, initial: { entries?: Entry[]; me
     setLive({ ...state });
     try {
       for await (const part of brain.stream(systemPrompt(folder), turn, abort.signal)) {
+        if (abort.signal.aborted) break;
         if (part.replacesThinking) state.thinking = '';
         if (part.type === 'thinking') state.thinking += part.text;
         else {
@@ -48,12 +49,11 @@ export function useConversation(folder: string, initial: { entries?: Entry[]; me
     controller.current = undefined;
     const stopped = abort.signal.aborted;
     const reply: Entry[] = [];
-    if (state.text || state.thinking)
-      reply.push({
-        kind: 'assistant',
-        text: state.text,
-        ...(state.thinking ? { thinking: state.thinking, thoughtMs: (state.firstTextAt ?? Date.now()) - state.startedAt } : {}),
-      });
+    const thoughtMs = (state.firstTextAt ?? Date.now()) - state.startedAt;
+    // Stopped mid-thought, the reasoning is unfinished and dropped: at most the line saying how long it ran stays.
+    const cutOff = stopped && state.firstTextAt === undefined;
+    const thought = !state.thinking ? {} : cutOff ? (thoughtMs >= 1000 ? { thoughtMs } : {}) : { thinking: state.thinking, thoughtMs };
+    if (state.text || 'thoughtMs' in thought) reply.push({ kind: 'assistant', text: state.text, ...thought });
     if (stopped) reply.push({ kind: 'interrupted' });
     const ms = Date.now() - state.startedAt;
     if (!stopped && ms >= WORKED_MS) reply.push({ kind: 'worked', ms });
