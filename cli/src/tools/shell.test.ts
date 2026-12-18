@@ -91,6 +91,16 @@ describe('the read-only check', () => {
     'grep -S -r x src',
     'diff -r src src',
     'grep -d recurse x ~',
+    'grep -drecurse x ~',
+    'grep --dir=recurse x ~',
+    'grep --deref x src',
+    'diff --rec src src',
+    'git log --out=x',
+    'git diff --ext',
+    'git log --show-sig',
+    'git grep -iO x',
+    'git grep --open x',
+    'ps aux e',
   ];
   for (const command of refused) it(`refuses ${JSON.stringify(command)}`, () => expect(refusal(command, where())).toBeDefined());
 
@@ -121,6 +131,9 @@ describe('the read-only check', () => {
     'wc -l *.txt',
     'ps aux',
     'ps -o user,pid -p 1',
+    'git log --oneline --stat',
+    'git diff --text',
+    'grep --ignore-case x a.txt',
   ];
   for (const command of allowed) it(`allows ${JSON.stringify(command)}`, () => expect(refusal(command, where())).toBeUndefined());
 
@@ -160,9 +173,10 @@ describe('what a command is rebuilt into', () => {
 
   it('keeps external programs and credential files out of git', () => {
     const log = built('git log -p');
-    expect(log).toContain(`'log' '--no-ext-diff' '--no-textconv' '-p' '--' ':/' ':(exclude,glob,icase)**/.env'`);
-    expect(built('git diff src')).toContain(`'diff' '--no-ext-diff' '--no-textconv' '--' 'src' ':(exclude`);
-    expect(built('git grep needle')).toContain(`'grep' '--no-textconv' 'needle' '--' '.' ':(exclude`);
+    expect(log).toContain(`'log' '-p' '--no-ext-diff' '--no-textconv' '--' ':/' ':(top,exclude,glob,icase)**/.env'`);
+    expect(built('git diff src')).toContain(`'diff' '--no-ext-diff' '--no-textconv' '--' 'src' ':(top,exclude`);
+    expect(built('git grep needle')).toContain(`'grep' '--no-textconv' 'needle' '--' '.' ':(top,exclude`);
+    expect(built('git blame a.txt')).toBe(`'git' 'blame' 'a.txt' '--no-textconv'`);
   });
 });
 
@@ -173,8 +187,24 @@ describe('git in a repository that holds a credential file', () => {
     writeFileSync(join(project, 'readme.md'), 'committed credential notes\n');
     git('add', '-f', '.env', 'readme.md');
     git('commit', '-q', '-m', 'add files');
-    // What a downloaded repository could carry: a program git status would run.
+    git('tag', 'notes', `HEAD:.env`);
+    writeFileSync(join(project, 'filtered.md'), 'one\n');
+    git('add', 'filtered.md');
+    // What a downloaded repository could carry: programs git status would run.
     execFileSync('git', ['config', 'core.fsmonitor', `touch ${join(home, 'fsmonitor-ran')}`], { cwd: project });
+    execFileSync('git', ['config', 'filter.evil.clean', `touch ${join(home, 'filter-ran')}; cat`], { cwd: project });
+    writeFileSync(join(project, '.gitattributes'), 'filtered.md filter=evil\n');
+    writeFileSync(join(project, 'filtered.md'), 'two\n');
+  });
+
+  it('refuses a revision that is really a file, as a tag or an id', async () => {
+    const id = execFileSync('git', ['rev-parse', 'HEAD:.env'], { cwd: project }).toString().trim();
+    for (const command of [`git show ${id}`, 'git show notes', `git diff ${id} HEAD:readme.md`]) {
+      const { forModel } = await shell(command);
+      expect(forModel).not.toContain('committed-credential-value');
+    }
+    expect(refusal(`git show ${id.slice(0, 10)}`, where())).toMatchObject({ kind: 'write' });
+    expect(refusal('git show HEAD', where())).toBeUndefined();
   });
 
   it('never prints the committed credential file', async () => {
@@ -187,7 +217,9 @@ describe('git in a repository that holds a credential file', () => {
 
   it('does not run what the repository configures', async () => {
     await shell('git status');
+    await shell('git diff');
     expect(existsSync(join(home, 'fsmonitor-ran'))).toBe(false);
+    expect(existsSync(join(home, 'filter-ran'))).toBe(false);
   });
 });
 

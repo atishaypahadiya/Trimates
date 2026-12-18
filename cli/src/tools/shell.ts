@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, readdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { scrub } from '../term/errors.js';
@@ -105,14 +105,24 @@ const WRITING_FLAGS: Record<string, RegExp> = {
   file: /^-C$/,
   // --pre runs a program on each file; -L and --follow lead through links, as into ~/.ssh.
   rg: /^(--pre|--follow$|-[A-Za-z]*L)/,
-  // -S follows links; diff -r reads both trees whole, links included.
-  grep: /^(-[A-Za-z]*S|--dereference-recursive)/,
-  egrep: /^(-[A-Za-z]*S|--dereference-recursive)/,
-  fgrep: /^(-[A-Za-z]*S|--dereference-recursive)/,
-  diff: /^(-[A-Za-z]*r|--recursive)/,
+  // -S follows links and -d sets what a folder does; diff -r reads both trees whole, links included.
+  grep: /^-[A-Za-z]*[SdD]/,
+  egrep: /^-[A-Za-z]*[SdD]/,
+  fgrep: /^-[A-Za-z]*[SdD]/,
+  diff: /^-[A-Za-z]*r/,
   find: /^-(delete|exec|execdir|ok|okdir|fprint|fprint0|fprintf|fls)$/,
   date: /^-s$/,
 };
+// Long options are taken only whole and from these lists: grep and diff accept any unambiguous abbreviation,
+// so --deref would otherwise pass for --dereference-recursive.
+const LONG_OPTIONS: Record<string, Set<string>> = {
+  grep: new Set(['color', 'colour', 'count', 'ignore-case', 'no-ignore-case', 'line-number', 'files-with-matches', 'files-without-match', 'include', 'exclude', 'exclude-dir', 'invert-match', 'word-regexp', 'line-regexp', 'fixed-strings', 'extended-regexp', 'basic-regexp', 'perl-regexp', 'max-count', 'after-context', 'before-context', 'context', 'only-matching', 'quiet', 'silent', 'no-messages', 'with-filename', 'no-filename', 'null', 'text', 'binary-files', 'recursive', 'regexp', 'null-data', 'initial-tab', 'byte-offset', 'label', 'line-buffered', 'help', 'version']),
+  diff: new Set(['unified', 'context', 'brief', 'ignore-case', 'ignore-all-space', 'ignore-space-change', 'ignore-blank-lines', 'ignore-trailing-space', 'ignore-tab-expansion', 'side-by-side', 'color', 'text', 'normal', 'strip-trailing-cr', 'suppress-common-lines', 'width', 'minimal', 'label', 'expand-tabs', 'report-identical-files', 'left-column', 'help', 'version']),
+};
+LONG_OPTIONS.egrep = LONG_OPTIONS.grep!;
+LONG_OPTIONS.fgrep = LONG_OPTIONS.grep!;
+const longName = (a: string) => a.slice(2).split('=')[0]!;
+
 // Commands that walk a whole tree, and so must not start at the home folder or above it.
 const GREPS = new Set(['grep', 'egrep', 'fgrep']);
 const RECURSIVE = (cmd: string, args: string[]) =>
@@ -120,7 +130,7 @@ const RECURSIVE = (cmd: string, args: string[]) =>
   cmd === 'find' ||
   cmd === 'du' ||
   cmd === 'tree' ||
-  (GREPS.has(cmd) && args.some((a, i) => /^(-[a-zA-Z]*[rR]|--recursive|--directories=recurse)/.test(a) || (/^-[a-zA-Z]*d$/.test(a) && args[i + 1] === 'recurse'))) ||
+  (GREPS.has(cmd) && args.some((a) => /^(-[a-zA-Z]*[rR]|--recursive$)/.test(a))) ||
   (cmd === 'ls' && args.some((a) => /^-[a-zA-Z]*R/.test(a)));
 
 // ps flags that print each process's environment, which is where tokens live.
@@ -128,8 +138,8 @@ function psRefusal(args: string[]): string | undefined {
   const takesValue = /^-[A-Za-z]*[oOpUuGgtMN]$/;
   for (let i = 0; i < args.length; i++) {
     const a = args[i]!;
-    const cluster = a.startsWith('-') ? !a.startsWith('--') : i === 0 && /^[A-Za-z]+$/.test(a);
-    if (cluster && /[eE]/.test(a)) return `ps ${a} prints environments, which hold credentials; use ps aux`;
+    // ps reads letters without a dash as options too, wherever they stand.
+    if (/^-?[A-Za-z]+$/.test(a) && /[eE]/.test(a)) return `ps ${a} prints environments, which hold credentials; use ps aux`;
     if (takesValue.test(a)) i++;
   }
   return undefined;
@@ -138,7 +148,16 @@ function psRefusal(args: string[]): string | undefined {
 // cat-file is left out: it prints any object by id, a committed credential file included.
 const GIT_READ = new Set(['status', 'log', 'diff', 'show', 'rev-parse', 'ls-files', 'ls-tree', 'blame', 'shortlog', 'describe', 'grep', 'rev-list', 'merge-base', 'name-rev', 'whatchanged', 'version', 'count-objects']);
 // Subcommands that print file contents, which get exclusions for credential files and lose external programs.
-const GIT_CONTENT = new Set(['log', 'diff', 'show', 'grep', 'whatchanged']);
+const GIT_CONTENT = new Set(['log', 'diff', 'show', 'grep', 'whatchanged', 'blame']);
+// Options that write a file or run a program. git takes any unambiguous abbreviation of a long option,
+// so a prefix of one of these is refused too, unless it is an option's whole name.
+const GIT_DANGEROUS = ['output', 'output-directory', 'ext-diff', 'textconv', 'open-files-in-pager', 'exec', 'exec-path', 'show-signature', 'upload-pack', 'receive-pack', 'config-env', 'git-dir', 'work-tree', 'namespace', 'attr-source'];
+const GIT_WHOLE = new Set(['text', 'oneline', 'stat', 'name-only', 'name-status', 'no-ext-diff', 'no-textconv']);
+const gitDangerous = (a: string) => {
+  if (!a.startsWith('--') || a === '--') return false;
+  const name = longName(a);
+  return !GIT_WHOLE.has(name) && name.length > 0 && GIT_DANGEROUS.some((d) => d.startsWith(name));
+};
 
 function gitRefusal(args: string[]): string | undefined {
   let i = 0;
@@ -150,8 +169,11 @@ function gitRefusal(args: string[]): string | undefined {
   }
   const [sub, ...rest] = args.slice(i);
   if (!sub) return undefined;
-  if (rest.some((a) => /^(--output|--ext-diff|--textconv)/.test(a))) return 'it writes its output to a file or runs an external program';
-  if (sub === 'grep' && rest.some((a) => /^(-O|--open-files-in-pager)/.test(a))) return 'git grep -O opens the files in a program';
+  const end = rest.indexOf('--');
+  const options = end === -1 ? rest : rest.slice(0, end);
+  const bad = options.find(gitDangerous);
+  if (bad) return `git ${sub} ${bad} writes a file or runs a program`;
+  if (sub === 'grep' && options.some((a) => /^-[A-Za-z]*O/.test(a))) return 'git grep -O opens the files in a program';
   if (GIT_READ.has(sub)) return undefined;
   const has = (re: RegExp) => rest.some((a) => re.test(a));
   const positional = rest.filter((a) => !a.startsWith('-'));
@@ -187,6 +209,9 @@ function commandRefusal(cmd: string, args: string[]): string | undefined {
   if (!READERS.has(cmd)) return `${cmd} is not a command Trimates knows to be read-only`;
   const flag = WRITING_FLAGS[cmd];
   if (flag && args.some((a) => flag.test(a))) return `${cmd} ${args.find((a) => flag.test(a))} writes or runs something`;
+  const long = LONG_OPTIONS[cmd];
+  const unknown = long && args.find((a) => a.startsWith('--') && a !== '--' && !long.has(longName(a)));
+  if (unknown) return `${cmd} ${unknown} is not an option Trimates knows to be safe`;
   switch (cmd) {
     case 'git':
       return gitRefusal(args);
@@ -270,11 +295,35 @@ export function refusal(command: string, ctx: Pick<ToolContext, 'home'> & { cwd:
     const inCommits = cmd === 'git' ? args.filter((a) => /^[^-][^:]*:./.test(a)).map((a) => resolvePath(a.slice(a.indexOf(':') + 1), { cwd, home: ctx.home })) : [];
     const secret = [cwd, ...paths, ...inCommits].find((p) => isSecret(p, ctx.home));
     if (secret) return { kind: 'blocked', message: 'it reads a credential', path: secret };
+    if (cmd === 'git') {
+      const blob = gitBlobArgument(args, cwd);
+      if (blob) return { kind: 'write', message: `${blob} names a file's contents by id, which Trimates cannot check for credentials` };
+    }
     if (RECURSIVE(cmd!, args)) {
       const roots = paths.filter((p) => existsSync(p));
       const wide = (roots.length ? roots : [cwd]).find((p) => holdsSecrets(p, ctx.home));
       if (wide) return { kind: 'wide', message: `searching all of ${tidy(wide, ctx.home)} would reach folders that hold credentials; search a narrower folder`, path: wide };
     }
+  }
+  return undefined;
+}
+
+// A revision that is really a file's contents: git show <blob id> prints it, and a tag can point at one.
+// Each operand of show, diff and log is asked about, with the repository's programs off.
+function gitBlobArgument(args: string[], cwd: string): string | undefined {
+  let i = 0;
+  while (i < args.length && args[i]!.startsWith('-')) i += args[i] === '-C' ? 2 : 1;
+  const sub = args[i];
+  if (!sub || !['show', 'diff', 'log', 'whatchanged'].includes(sub)) return undefined;
+  const rest = args.slice(i + 1);
+  const end = rest.indexOf('--');
+  for (const a of end === -1 ? rest : rest.slice(0, end)) {
+    if (a.startsWith('-') || /^[^:]*:./.test(a) || existsSync(resolvePath(a, { cwd }))) continue;
+    let type = '';
+    try {
+      type = execFileSync('git', ['cat-file', '-t', a], { cwd, env: { ...process.env, ...GIT_SAFETY }, stdio: ['ignore', 'pipe', 'ignore'], timeout: 3000 }).toString().trim();
+    } catch {}
+    if (type === 'blob') return a;
   }
   return undefined;
 }
@@ -290,11 +339,20 @@ function gitArgs(args: string[], cwd: string, home: string): string[] {
   if (!sub || !GIT_CONTENT.has(sub)) return args;
   const head = args.slice(0, i + 1);
   let rest = args.slice(i + 1);
+  // After everything given, so they win over an option given earlier; git grep reads whatever follows its
+  // pattern as revisions, and gets its one flag first.
+  const safety = sub === 'grep' || sub === 'blame' ? ['--no-textconv'] : ['--no-ext-diff', '--no-textconv'];
+  const withSafety = (r: string[]) => {
+    if (sub === 'grep') return [...head, ...safety, ...r];
+    const end = r.indexOf('--');
+    return end === -1 ? [...head, ...r, ...safety] : [...head, ...r.slice(0, end), ...safety, ...r.slice(end)];
+  };
+  // blame names one file, already checked; a file named as rev:path is checked by the caller too.
+  if (sub === 'blame' || rest.some((a) => /^[^-][^:]*:./.test(a))) return withSafety(rest);
   // git grep reads its first operand as the pattern unless -e or -f gives it.
   const patternFirst = sub === 'grep' && !rest.some((a) => /^(-e|-f|--regexp|--file)/.test(a));
-  // A file named as rev:path is checked by the caller; pathspecs do not apply to it.
-  if (rest.some((a) => /^[^-][^:]*:./.test(a))) return [...head, ...(sub === 'grep' ? ['--no-textconv'] : ['--no-ext-diff', '--no-textconv']), ...rest];
-  const excludes = SECRET_GLOBS.map((g) => `:(exclude,glob,icase)**/${g}`);
+  // top: from the repository's root, wherever in it git runs.
+  const excludes = SECRET_GLOBS.map((g) => `:(top,exclude,glob,icase)**/${g}`);
   if (rest.includes('--')) rest = [...rest, ...excludes];
   else {
     let seenPattern = !patternFirst;
@@ -308,7 +366,7 @@ function gitArgs(args: string[], cwd: string, home: string): string[] {
     });
     rest = at === -1 ? [...rest, '--', sub === 'grep' ? '.' : ':/', ...excludes] : [...rest.slice(0, at), '--', ...rest.slice(at), ...excludes];
   }
-  return [...head, ...(sub === 'grep' ? ['--no-textconv'] : ['--no-ext-diff', '--no-textconv']), ...rest];
+  return withSafety(rest);
 }
 
 // The command as Trimates will run it: rebuilt from the checked words, every one quoted and every glob already
@@ -332,16 +390,26 @@ export function rebuild(parsed: Parsed, cwd: string, home: string): string {
     .reduce((acc, seg, i) => (i === 0 ? seg : `${acc} ${parsed.ops[i - 1]} ${seg}`), '');
 }
 
-// Settings for git that override a repository's own: a downloaded repository's config could otherwise run a
-// program on git status (core.fsmonitor) or on any command (core.hooksPath).
+// Settings for git that override a repository's own, since a downloaded repository's config could otherwise
+// run a program: on git status (core.fsmonitor), on any command (core.hooksPath), to check a signature (gpg),
+// or as a filter its .gitattributes names, which git then reads from the empty tree instead.
+const GIT_OVERRIDES: [string, string][] = [
+  ['core.fsmonitor', 'false'],
+  ['core.hooksPath', '/dev/null'],
+  ['safe.bareRepository', 'explicit'],
+  ['core.attributesFile', '/dev/null'],
+  ['log.showSignature', 'false'],
+  ['gpg.program', 'false'],
+  ['gpg.ssh.program', 'false'],
+  ['gpg.x509.program', 'false'],
+];
 const GIT_SAFETY: Record<string, string> = {
-  GIT_CONFIG_COUNT: '3',
-  GIT_CONFIG_KEY_0: 'core.fsmonitor',
-  GIT_CONFIG_VALUE_0: 'false',
-  GIT_CONFIG_KEY_1: 'core.hooksPath',
-  GIT_CONFIG_VALUE_1: '/dev/null',
-  GIT_CONFIG_KEY_2: 'safe.bareRepository',
-  GIT_CONFIG_VALUE_2: 'explicit',
+  GIT_CONFIG_COUNT: String(GIT_OVERRIDES.length),
+  ...Object.fromEntries(GIT_OVERRIDES.flatMap(([k, v], i) => [
+    [`GIT_CONFIG_KEY_${i}`, k],
+    [`GIT_CONFIG_VALUE_${i}`, v],
+  ])),
+  GIT_ATTR_SOURCE: '4b825dc642cb6eb9a060e54bf8d69288fbee4904',
 };
 
 const SENSITIVE_VAR = /KEY|TOKEN|SECRET|PASS(WORD)?$|PASSWD|AUTH|CRED|COOKIE|SESSION|PRIVATE/i;
