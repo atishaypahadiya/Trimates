@@ -3,7 +3,7 @@ import type { FoundServer } from '../../local/detect.js';
 import type { DiskModel } from '../../local/disk.js';
 import type { LocalServices } from '../../services.js';
 import { StartError, type Starting } from '../../local/start.js';
-import { panel, renderAt, tick, unmountAll } from '../../test/render.js';
+import { panel, renderAt, tick, unmountAll, until } from '../../test/render.js';
 import { FOLDER, services } from '../../test/services.js';
 import { App } from '../app.js';
 
@@ -59,6 +59,8 @@ describe('connecting a local model', () => {
   it('connects to a running server, saves the choice and names the model in the hint line', async () => {
     const { s, r } = open({ detect: async () => [OLLAMA] });
     await press(r, '3', '2');
+    // Connecting is asynchronous; a slow runner can still be on the list.
+    await until(r, (f) => f.includes('✓ Connected to Ollama'));
     expect(body(r.lastFrame())).toMatchSnapshot();
     expect(s.config.read().brain).toEqual({ kind: 'local', server: 'ollama', url: 'http://127.0.0.1:11434', model: 'llama3.2:3b' });
     await press(r, '\r');
