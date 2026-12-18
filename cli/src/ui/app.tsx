@@ -529,7 +529,7 @@ function Shell({ version, folder, services, resume = false, dev = false, onRepor
       {stage.name === 'setup' && <Setup services={services} {...(stage.restart ? { restart: stage.restart } : {})} onDone={(brain) => setStage({ name: 'chat', brain })} />}
       {stage.name === 'chat' &&
         (convo.asking ? (
-          <CommandPermission key={convo.asking.request.command} request={convo.asking.request} onAnswer={convo.asking.answer} />
+          <CommandPermission key={convo.asking.id} request={convo.asking.request} onAnswer={convo.asking.answer} />
         ) : picking ? (
           <ModelPicker brain={stage.brain} {...pickFor(stage.brain)} onPick={(model) => switchModel(stage.brain, model)} onCancel={() => setPicking(false)} />
         ) : (

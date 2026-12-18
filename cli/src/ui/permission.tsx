@@ -43,10 +43,12 @@ export function CommandPermission({ request, onAnswer }: { request: PermissionRe
     clearTimeout(timer.current);
     timer.current = setTimeout(() => setReady(true), ANSWER_GUARD_MS);
   };
+  // Each new question starts guarded, even in the same box.
   useEffect(() => {
+    setReady(false);
     arm();
     return () => clearTimeout(timer.current);
-  }, []);
+  }, [request]);
   useInput(
     (_input, key) => {
       if (key.escape) return onAnswer('no');

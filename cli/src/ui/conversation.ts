@@ -10,7 +10,8 @@ import { duration, type Entry } from './blocks.js';
 export type Live = { text: string; thinking: string; startedAt: number; firstTextAt?: number; tools: { id: string; verb: string; target: string }[] };
 
 // A question waiting for the person's answer, first come first asked.
-export type Asking = { request: PermissionRequest; answer: (decision: Decision) => void };
+// id is new for every question, even one asking about the same command again.
+export type Asking = { id: number; request: PermissionRequest; answer: (decision: Decision) => void };
 
 // The model that answered last, and the one that was asked: they differ when the provider fell back.
 export type Served = { asked: string; model: string };
@@ -28,6 +29,7 @@ export function useConversation(_folder: string, initial: { entries?: Entry[]; m
   const [asking, setAsking] = useState<Asking[]>([]);
   const messages = useRef<ChatMessage[]>(initial.messages ?? []);
   const controller = useRef<AbortController | undefined>(undefined);
+  const asked = useRef(0);
 
   const append = (...more: Entry[]) => setEntries((now) => [...now, ...more]);
 
@@ -52,6 +54,7 @@ export function useConversation(_folder: string, initial: { entries?: Entry[]; m
       ask: (request) =>
         new Promise<Decision>((resolve) => {
           const item: Asking = {
+            id: ++asked.current,
             request,
             answer: (decision) => {
               setAsking((q) => q.filter((x) => x !== item));

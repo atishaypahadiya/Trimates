@@ -108,6 +108,18 @@ describe('the permission box', () => {
     expect(existsSync(join(folder, 'race.txt'))).toBe(true);
   });
 
+  it('guards each question anew, even the same command asked twice in a row', async () => {
+    const { r } = app({ replies: [[{ tool: 'run_shell', input: { command: 'touch twice.txt' } }], [{ tool: 'run_shell', input: { command: 'touch twice.txt' } }], ['Twice.']] });
+    await say(r, 'make it twice');
+    await answer(r, '\r');
+    await until(r, (f) => (f.match(/Ran touch twice\.txt/g) ?? []).length >= 1 && f.includes('Run this command?'));
+    r.stdin.write('\r');
+    await tick();
+    expect(r.lastFrame()).toContain('Run this command?');
+    await answer(r, '\r');
+    await until(r, (f) => f.includes('Twice.'));
+  });
+
   it('warns in red about a dangerous command and offers only to run it once', async () => {
     const { r } = app({ replies: [[{ tool: 'run_shell', input: { command: 'rm -rf build' } }], ['Gone.']] });
     await say(r, 'clean');
