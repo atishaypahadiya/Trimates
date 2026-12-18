@@ -93,6 +93,8 @@ type ChatInputProps = {
   fresh?: boolean;
   // The permission mode, and shift+tab's next one.
   mode?: Mode;
+  // The coding agent in use, as its program is called.
+  agent?: string;
   onCycleMode?: () => void;
   // ctrl+x ctrl+s: the oldest queued message, now.
   onSendNow?: () => void;
@@ -108,7 +110,7 @@ export function phaseOf(live: Live): string | undefined {
   return live.last === 'text' ? 'writing' : live.last;
 }
 
-export function ChatInput({ brain, live, served, queued, runs = [], jobs, busy, tip, history, commands, load, notice, context, folder, fresh, mode = 'ask', onCycleMode, onSubmit, onCommand, onStop, onSendNow, onPullQueued, mentions }: ChatInputProps) {
+export function ChatInput({ brain, live, served, queued, runs = [], jobs, busy, tip, history, commands, load, notice, context, folder, fresh, mode = 'ask', agent, onCycleMode, onSubmit, onCommand, onStop, onSendNow, onPullQueued, mentions }: ChatInputProps) {
   const running = live !== undefined || runs.length > 0 || busy !== undefined;
   const [focus, setFocus] = useState<'input' | 'runs' | 'jobs'>('input');
   const jobList = jobs?.list ?? [];
@@ -127,7 +129,7 @@ export function ChatInput({ brain, live, served, queued, runs = [], jobs, busy, 
     agents: runs.length,
     model: printable(modelName(model)),
     // The program asks apps to say when a request uses the person's ChatGPT plan.
-    tail: `${brain.provider === 'chatgpt' ? ' · Using ChatGPT plan' : ''} · no agent`,
+    tail: `${brain.provider === 'chatgpt' ? ' · Using ChatGPT plan' : ''} · ${agent ? printable(agent) : 'no agent'}`,
     ...(warning ? { warning: warning.text } : {}),
     ...(notice ? { notice } : {}),
   };

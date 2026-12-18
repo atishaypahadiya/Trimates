@@ -1,0 +1,61 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`/agent > lists the four agents, each found one with its version and each missing one with how to get it, at 60 columns 1`] = `
+"  Which coding agent?
+  Trimates asks it about your code, read-only.
+
+    Claude Code        2.1.352
+    Codex              not installed
+    Grok Build         not installed
+    Antigravity        1.5.25
+  ❯ None (no agent)    current
+
+  ↑↓ to move · enter to choose · esc to go back"
+`;
+
+exports[`/agent > lists the four agents, each found one with its version and each missing one with how to get it, at 80 columns 1`] = `
+"  Which coding agent?
+  Trimates asks it about your code, read-only.
+
+    Claude Code        2.1.352
+    Codex              not installed · npm i -g @openai/codex
+    Grok Build         not installed
+    Antigravity        1.5.25
+  ❯ None (no agent)    current
+
+  ↑↓ to move · enter to choose · esc to go back"
+`;
+
+exports[`/agent > lists the four agents, each found one with its version and each missing one with how to get it, at 105 columns 1`] = `
+"  Which coding agent?
+  Trimates asks it about your code, read-only.
+
+    Claude Code        2.1.352
+    Codex              not installed · npm i -g @openai/codex
+    Grok Build         not installed · curl -fsSL https://x.ai/cli/install.sh | bash
+    Antigravity        1.5.25
+  ❯ None (no agent)    current
+
+  ↑↓ to move · enter to choose · esc to go back"
+`;
+
+exports[`/agent > lists the four agents, each found one with its version and each missing one with how to get it, at 120 columns 1`] = `
+"  Which coding agent?
+  Trimates asks it about your code, read-only.
+
+    Claude Code        2.1.352
+    Codex              not installed · npm i -g @openai/codex
+    Grok Build         not installed · curl -fsSL https://x.ai/cli/install.sh | bash
+    Antigravity        1.5.25
+  ❯ None (no agent)    current
+
+  ↑↓ to move · enter to choose · esc to go back"
+`;
+
+exports[`/agent > names the agent at the right of the footer at 60 columns 1`] = `"  ▸ ask on writes                  claude-opus-5-5 · claude"`;
+
+exports[`/agent > names the agent at the right of the footer at 80 columns 1`] = `"  ▸ ask on writes (shift+tab) · / for commands         claude-opus-5-5 · claude"`;
+
+exports[`/agent > names the agent at the right of the footer at 105 columns 1`] = `"  ▸ ask on writes (shift+tab to cycle) · / for commands                         claude-opus-5-5 · claude"`;
+
+exports[`/agent > names the agent at the right of the footer at 120 columns 1`] = `"  ▸ ask on writes (shift+tab to cycle) · / for commands                                        claude-opus-5-5 · claude"`;
