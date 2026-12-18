@@ -43,7 +43,9 @@ for (const [net, bits] of [
   LOCAL.addSubnet(net, bits, 'ipv6');
 // Cloud metadata services hand out the machine's credentials; reaching one is worth a red warning.
 const METADATA = new BlockList();
-for (const ip of ['169.254.169.254', '169.254.170.2', '100.100.100.200']) METADATA.addAddress(ip, 'ipv4');
+// All of link-local, where clouds put theirs, and Oracle's own address outside it.
+METADATA.addSubnet('169.254.0.0', 16, 'ipv4');
+for (const ip of ['100.100.100.200', '192.0.0.192']) METADATA.addAddress(ip, 'ipv4');
 METADATA.addAddress('fd00:ec2::254', 'ipv6');
 const isMetadata = (ip: string) => {
   const v4 = plain(ip);
@@ -172,13 +174,13 @@ async function check(url: URL): Promise<Check> {
 const origin = (url: URL) => `${url.protocol}//${url.host}`;
 
 // The person's yes for an address on this computer or its network: once, for the session, or no.
-// Read-only mode fetches nothing that needs a yes; auto mode fetches local addresses but still asks about metadata.
+// Read-only mode fetches nothing that needs a yes. Auto mode still asks: what the model fetches can come from
+// a page it read, and a public page can redirect to a local one.
 async function permitted(url: URL, kind: 'local' | 'metadata', ctx: ToolContext): Promise<boolean | 'declined' | 'read-only'> {
   const rule = origin(url);
   if (ctx.permit?.rules.mode === 'read-only') return 'read-only';
   if (kind === 'local' && ctx.permit?.rules.hasOrigin(rule)) return true;
   if (!ctx.permit) return false;
-  if (kind === 'local' && ctx.permit.rules.mode === 'auto') return true;
   const decision = await ctx.permit.ask({
     title: 'Fetch this address?',
     command: url.href,

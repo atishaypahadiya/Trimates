@@ -208,6 +208,17 @@ describe('the modes shift+tab cycles', () => {
     expect(existsSync(join(project, 'keep', 'deep'))).toBe(true);
   });
 
+  it('auto judges every part of a line on its own, so a harmless first command never stands for the rest', async () => {
+    const rules = new SessionRules();
+    rules.mode = 'auto';
+    for (const command of ['touch a.txt && ./run.sh', 'touch a.txt; sudo touch b.txt', 'mkdir out && sh -c "touch x"', 'touch a.txt && env touch b.txt', 'touch a.txt && python3 -c "print(1)"'])
+      expect(rules.autoApproves(command, where()), command).toBe(false);
+    for (const command of ['touch a.txt && mkdir out', 'mkdir -p out && ls out', 'npm install && npm test'])
+      expect(rules.autoApproves(command, where()), command).toBe(true);
+    rules.mode = 'ask';
+    expect(rules.autoApproves('touch a.txt', where())).toBe(false);
+  });
+
   it('auto and read-only never run anything that touches a credential', async () => {
     for (const mode of ['auto', 'read-only'] as const) {
       const { ctx, asked, rules } = permitted('once');

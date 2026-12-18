@@ -453,12 +453,14 @@ export class SessionRules {
   private readonly prefixes = new Set<string>();
   private readonly origins = new Set<string>();
   mode: Mode = 'ask';
-  // Auto mode's yes: a tier 2 command with a prefix a rule could hold, and nothing in it substituted,
-  // redirected or globbed, which no rule could cover either.
+  // Auto mode's yes: a tier 2 command whose every part reads, or has a prefix a rule could hold, with
+  // nothing substituted, redirected or globbed, which no rule could cover either. Each part on its own, so a
+  // harmless first command never stands for a second: touch a && ./run.sh still asks.
   autoApproves(command: string, where: { cwd: string; home: string }): boolean {
     if (this.mode !== 'auto' || /[`<>()$*?[{]/.test(command)) return false;
     const a = assess(command, where);
-    return a.tier === 2 && a.prefix !== undefined;
+    if (a.tier !== 2 || a.prefix === undefined) return false;
+    return looseSegments(command, where.home).every((words) => !refusal(words.map((w) => `'${w.replace(/'/g, `'\\''`)}'`).join(' '), where) || rulePrefix(words) !== undefined);
   }
   add(prefix: string) {
     this.prefixes.add(prefix);

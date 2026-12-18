@@ -203,16 +203,26 @@ describe('web_fetch', () => {
 });
 
 describe('web_fetch in the modes shift+tab cycles', () => {
-  it('auto fetches a local address without asking, and still asks about a metadata service', async () => {
+  it('auto still asks before a local address, even one a public page redirects to, and before a metadata service', async () => {
     network();
     const local = context('no');
     local.rules.mode = 'auto';
-    expect((await fetchUrl('http://intranet.test/notes.txt', local.ctx)).forModel).toContain('plain notes');
-    expect(local.asked).toEqual([]);
+    await fetchUrl('http://intranet.test/notes.txt', local.ctx);
+    await fetchUrl('http://site.test/to-intranet', local.ctx);
+    expect(local.asked).toMatchObject([{ tier: 2, command: 'http://intranet.test/notes.txt' }, { tier: 2, command: 'http://intranet.test/' }]);
     const metadata = context('no');
     metadata.rules.mode = 'auto';
     await fetchUrl('http://metadata.test/', metadata.ctx);
     expect(metadata.asked).toMatchObject([{ tier: 3 }]);
+  });
+
+  it('takes all of link-local, and Oracle cloud\'s address, for a metadata service', async () => {
+    for (const [name, ip] of [['linklocal.test', '169.254.1.1'], ['oracle.test', '192.0.0.192']]) {
+      setNetwork({ resolve: async (host) => (host === name ? [{ address: ip!, family: 4 }] : []), route: () => ({ address: '127.0.0.1', port }) });
+      const { ctx, asked } = context('no');
+      await fetchUrl(`http://${name}/`, ctx);
+      expect(asked, ip).toMatchObject([{ tier: 3 }]);
+    }
   });
 
   it('read-only fetches nothing local, even an address allowed earlier, and asks nothing', async () => {
