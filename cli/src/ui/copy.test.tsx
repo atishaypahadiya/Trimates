@@ -40,7 +40,7 @@ describe('/copy', () => {
     await tick();
     expect(c.s.copied).toEqual([]);
     expect(c.transcript().at(-1)).toBe('  No reply to copy yet');
-    await expect.poll(() => screen(c.r.lastFrame()).box[1]).toMatch(/^ {2}> *$/);
+    await expect.poll(() => screen(c.r.lastFrame()).box[1]).toMatch(/^ {2}> Ask Trimates anything, or type \/ for commands$/);
   });
 
   it('skips a reply stopped before it wrote anything', async () => {

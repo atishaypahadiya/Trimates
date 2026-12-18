@@ -15,7 +15,7 @@ describe('the blank chat', () => {
     expect(out[5]).toBe('  Anthropic · claude-opus-5-5 · ~/projects/shop');
     expect(out.slice(6, 20).every((l) => l.trim() === '')).toBe(true);
     expect(out[20]).toBe(`  ${'─'.repeat(77)}`);
-    expect(out[21]).toMatch(/^ {2}> *$/);
+    expect(out[21]).toMatch(/^ {2}> Ask Trimates anything, or type \/ for commands$/);
     expect(out[22]).toBe(`  ${'─'.repeat(77)}`);
     expect(out[23]).toMatch(/^ {2}\/ for commands · esc to stop +claude-opus-5-5 · no agent$/);
   });

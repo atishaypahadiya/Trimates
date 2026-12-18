@@ -83,7 +83,7 @@ describe('the slash menu', () => {
     await tick();
     await c.type('/');
     await c.type(ESC);
-    expect(c.frame().box[1]).toMatch(/^ {2}> *$/);
+    expect(c.frame().box[1]).toMatch(/^ {2}> Ask Trimates anything, or type \/ for commands$/);
     expect(c.frame().below[0]).toMatch(/for commands/);
   });
 
@@ -96,7 +96,7 @@ describe('the slash menu', () => {
     expect(t).toMatch(/^ {2}shift\+enter {4}new line/m);
     expect(t).toMatch(/^ {2}←→ option\+←→ {3}move; ctrl\+a\/e ends, ctrl\+w\/u delete back$/m);
     await c.type('?');
-    expect(c.frame().box[1]).toMatch(/^ {2}> *$/);
+    expect(c.frame().box[1]).toMatch(/^ {2}> Ask Trimates anything, or type \/ for commands$/);
     expect(c.frame().below[0]).toMatch(/^ {2}\/ {13}commands$/);
     expect(c.frame().below).toContainEqual(expect.stringMatching(/^ {2}←→ option\+←→ {2}move; ctrl\+a\/e ends, ctrl\+w\/u delete back$/));
     await c.type('x');
@@ -352,7 +352,7 @@ describe('typing while a reply runs', () => {
     await wait(300);
     expect(c.sent()).toEqual(['first']);
     expect(c.r.lastFrame()).toMatch(/^ {2}> second *\n {4}└ Queued/m);
-    expect(c.frame().box[1]).toMatch(/^ {2}> *$/);
+    expect(c.frame().box[1]).toMatch(/^ {2}> Press up to edit queued messages$/);
     await c.type('\x18');
     await c.type('\x13');
     await expect.poll(() => c.sent()).toEqual(['first', 'second']);

@@ -22,7 +22,7 @@ exports[`the blank chat > matches the blank screen at 60 columns 1`] = `
 
 
   ─────────────────────────────────────────────────────────
-  >
+  > Ask Trimates anything, or type / for commands
   ─────────────────────────────────────────────────────────
   / for commands · esc to stop   claude-opus-5-5 · no agent"
 `;
@@ -49,7 +49,7 @@ exports[`the blank chat > matches the blank screen at 80 columns 1`] = `
 
 
   ─────────────────────────────────────────────────────────────────────────────
-  >
+  > Ask Trimates anything, or type / for commands
   ─────────────────────────────────────────────────────────────────────────────
   / for commands · esc to stop                       claude-opus-5-5 · no agent"
 `;
@@ -76,7 +76,7 @@ exports[`the blank chat > matches the blank screen at 120 columns 1`] = `
 
 
   ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-  >
+  > Ask Trimates anything, or type / for commands
   ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
   / for commands · esc to stop                                                               claude-opus-5-5 · no agent"
 `;

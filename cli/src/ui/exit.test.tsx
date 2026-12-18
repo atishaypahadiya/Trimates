@@ -25,7 +25,7 @@ describe('Ctrl+C', () => {
     r.stdin.write(CTRL_C);
     await tick();
     const { box, below } = screen(r.lastFrame());
-    expect(box[1]).toMatch(/^ {2}> *$/);
+    expect(box[1]).toMatch(/^ {2}> Ask Trimates anything, or type \/ for commands$/);
     expect(below[0]).toMatch(/^ {2}press Ctrl\+C again to exit +claude-opus-5-5 · no agent$/);
     r.stdin.write(CTRL_C);
     await expect(r.instance.waitUntilExit()).resolves.toBeUndefined();

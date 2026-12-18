@@ -23,6 +23,14 @@ export function contextWarning(context: { used: number; window: number } | undef
   return { text: `${pct}% ctx`, color: pct >= 90 ? ERROR : AMBER };
 }
 
+// What an empty box says, the first that applies; once a conversation is going, nothing.
+export function placeholderFor({ queued, running, fresh }: { queued: number; running: boolean; fresh: boolean }): string | undefined {
+  if (queued) return 'Press up to edit queued messages';
+  if (running) return 'Type to queue a follow-up message...';
+  if (fresh) return 'Ask Trimates anything, or type / for commands';
+  return undefined;
+}
+
 const QUEUE_BAND = '#2E2E2E';
 const QUEUE_LINES = 3;
 // ctrl+x then ctrl+s, the second within this long of the first.
@@ -99,6 +107,10 @@ type ChatInputProps = {
   onSubmit: (text: string) => void;
   onCommand: (name: string, arg: string) => boolean;
   onStop: () => void;
+  // The folder as the header shows it, for the hint after a lone !.
+  folder?: string;
+  // Nothing has been asked yet in this conversation.
+  fresh?: boolean;
   // ctrl+x ctrl+s: the oldest queued message, now.
   onSendNow?: () => void;
   // ↑ in an empty box: the newest queued message, taken off the queue to edit.
@@ -113,7 +125,7 @@ export function phaseOf(live: Live): string | undefined {
   return live.last === 'text' ? 'writing' : live.last;
 }
 
-export function ChatInput({ brain, live, served, queued, runs = [], jobs, busy, tip, history, commands, load, notice, context, onSubmit, onCommand, onStop, onSendNow, onPullQueued, mentions }: ChatInputProps) {
+export function ChatInput({ brain, live, served, queued, runs = [], jobs, busy, tip, history, commands, load, notice, context, folder, fresh, onSubmit, onCommand, onStop, onSendNow, onPullQueued, mentions }: ChatInputProps) {
   const running = live !== undefined || runs.length > 0 || busy !== undefined;
   const [focus, setFocus] = useState<'input' | 'runs' | 'jobs'>('input');
   const jobList = jobs?.list ?? [];
@@ -150,6 +162,8 @@ export function ChatInput({ brain, live, served, queued, runs = [], jobs, busy, 
         onCommand={onCommand}
         {...(mentions ? { mentions } : {})}
         {...(onPullQueued && queued.length ? { onUpOut: onPullQueued } : {})}
+        {...(placeholderFor({ queued: queued.length, running, fresh: !!fresh }) ? { placeholder: placeholderFor({ queued: queued.length, running, fresh: !!fresh })! } : {})}
+        {...(folder ? { bangPlaceholder: `run shell command in ${folder}` } : {})}
         {...(runs.length || jobList.length ? { onDownOut: () => setFocus(runs.length ? 'runs' : 'jobs') } : {})}
         below={
           <>

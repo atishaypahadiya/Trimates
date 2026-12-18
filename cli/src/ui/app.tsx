@@ -622,6 +622,8 @@ function Shell({ version, folder, services, resume = false, dev = false, onRepor
             live={convo.live}
             {...(convo.served ? { served: convo.served } : {})}
             queued={queued}
+            folder={info.folder}
+            fresh={!convo.entries.some((e) => e.kind === 'user')}
             tip={tip}
             {...(bang ? { busy: { verb: 'Running', since: bang.startedAt } } : {})}
             jobs={{ list: shownJobs, frame, tail: (id, n) => jobs.tail(id, n), viewRows: Math.max(4, rows - 14), onStop: (id) => void jobs.stop(id) }}

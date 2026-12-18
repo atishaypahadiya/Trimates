@@ -160,7 +160,7 @@ exports[`every component > A message queued while a reply runs at 60 columns 1`]
   ⠋ Working… (0s · ↓ 1 token · writing)
 
   ─────────────────────────────────────────────────────────
-  >
+  > Press up to edit queued messages
   ─────────────────────────────────────────────────────────
   / for commands · esc to stop   claude-opus-5-5 · no agent"
 `;
@@ -173,7 +173,7 @@ exports[`every component > A message queued while a reply runs at 80 columns 1`]
   ⠋ Working… (0s · ↓ 1 token · writing)
 
   ─────────────────────────────────────────────────────────────────────────────
-  >
+  > Press up to edit queued messages
   ─────────────────────────────────────────────────────────────────────────────
   / for commands · esc to stop                       claude-opus-5-5 · no agent"
 `;
@@ -186,7 +186,7 @@ exports[`every component > A message queued while a reply runs at 120 columns 1`
   ⠋ Working… (0s · ↓ 1 token · writing)
 
   ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-  >
+  > Press up to edit queued messages
   ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
   / for commands · esc to stop                                                               claude-opus-5-5 · no agent"
 `;
@@ -542,7 +542,7 @@ exports[`every component > Parallel work under the input at 60 columns 1`] = `
 "  12 of 28 · Parallel work under the input
 
   ─────────────────────────────────────────────────────────
-  >
+  > Type to queue a follow-up message...
   ─────────────────────────────────────────────────────────
     ● Kerckhoffs · proving · 3 of 7
     ● Erlang · ramping · 400 users
@@ -554,7 +554,7 @@ exports[`every component > Parallel work under the input at 80 columns 1`] = `
 "  12 of 28 · Parallel work under the input
 
   ─────────────────────────────────────────────────────────────────────────────
-  >
+  > Type to queue a follow-up message...
   ─────────────────────────────────────────────────────────────────────────────
     ● Kerckhoffs · proving · 3 of 7
     ● Erlang · ramping · 400 users
@@ -566,7 +566,7 @@ exports[`every component > Parallel work under the input at 120 columns 1`] = `
 "  12 of 28 · Parallel work under the input
 
   ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-  >
+  > Type to queue a follow-up message...
   ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
     ● Kerckhoffs · proving · 3 of 7
     ● Erlang · ramping · 400 users

@@ -160,6 +160,18 @@ async function app(options: { clipboard?: (text: string) => Promise<void>; rows?
 const osc52 = (text: string) => `\x1b]52;c;${Buffer.from(text).toString('base64')}\x07`;
 
 describe('selecting with the mouse in the app', () => {
+  it('never takes the hint in the empty box', async () => {
+    const a = await app();
+    a.r.stdin.write('!');
+    await expect.poll(() => a.r.lastFrame()).toContain('run shell command in');
+    const from = a.at('run shell');
+    const to = a.at('command in', 'command in'.length - 1);
+    await a.press(from);
+    await a.drag(to);
+    await a.release(to);
+    expect(a.s.copied.join('')).not.toContain('run shell');
+  });
+
   it('copies a drag on release to pbcopy and the terminal, says so, then puts the hint back', async () => {
     const a = await app();
     const from = a.at('Selections copy');
