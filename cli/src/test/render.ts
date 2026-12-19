@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import { render, type Instance } from 'ink';
 import type { ReactElement } from 'react';
@@ -69,8 +70,32 @@ export function renderAt(tree: ReactElement, columns: number, rows = 40) {
   };
 }
 
+// Fakes a test keeps running until it ends, so a slow machine cannot see one finish before the screen it
+// draws is checked; each is stopped once the test is over. A fake's program is in a folder of its own, the
+// first on the PATH it gives or the one above it when that is a bin folder (Itten's script runs from the
+// checkout beside it), and only a process whose command names that folder is stopped: one already gone can have
+// its pid taken by another program.
+type Kept = { calls: () => { pid: number; childPid?: number }[]; path: string };
+const kept: Kept[] = [];
+
+export function keepAlive<T extends Kept>(fake: T): T {
+  kept.push(fake);
+  return fake;
+}
+
+const commandOf = (pid: number) => spawnSync('/bin/ps', ['-o', 'command=', '-p', String(pid)], { encoding: 'utf8' }).stdout ?? '';
+
 export function unmountAll() {
   for (const instance of mounted.splice(0)) instance.unmount();
+  for (const fake of kept.splice(0)) {
+    const folder = fake.path.split(':')[0]!.replace(/\/bin$/, '');
+    for (const call of fake.calls())
+      for (const pid of [call.pid, call.childPid])
+        if (pid && commandOf(pid).includes(folder))
+          try {
+            process.kill(pid, 'SIGKILL');
+          } catch {}
+  }
 }
 
 export const tick = () => new Promise((resolve) => setTimeout(resolve, 20));
@@ -96,6 +121,53 @@ export async function settled(r: { lastFrame: () => string; drawn: () => number 
     } else if (Date.now() - since >= quietMs && shown(r.lastFrame())) return r.lastFrame();
   }
   return r.lastFrame();
+}
+
+// The one way a screen test waits and acts, so none checks or types into a frame from before the one it waits
+// on. A spinner turns every 100ms: 60ms of quiet falls between two of its frames, and anything slower than a
+// spinner has finished drawing.
+export const QUIET_MS = 60;
+// Far past what any screen takes, so only a screen that never comes runs it out: a busy runner is slow, not wrong.
+export const SHOWS_MS = 10_000;
+// A test that waits with these needs this long, its own timeout.
+export const SCREEN_TEST_MS = 30_000;
+
+type Shown = string | RegExp | ((frame: string) => boolean);
+const matches = (shown: Shown) => (frame: string) => (typeof shown === 'string' ? frame.includes(shown) : shown instanceof RegExp ? shown.test(frame) : shown(frame));
+
+type Screen = { lastFrame: () => string; drawn: () => number; stdin: { write: (s: string) => unknown } };
+
+// The screen once it shows what is wanted and has been quiet QUIET_MS. One that never comes fails the test with
+// the last frame, rather than handing a frame from before it to the check.
+export async function shows(r: Screen, shown: Shown, ms = SHOWS_MS): Promise<string> {
+  const frame = await settled(r, matches(shown), { quietMs: QUIET_MS, ms });
+  if (!matches(shown)(frame)) throw new Error(`The screen did not show ${typeof shown === 'function' ? 'what was waited for' : String(shown)} within ${ms}ms. It last showed:\n${frame}`);
+  return frame;
+}
+
+// Keys for a screen once shows has it: one typed before, while the last step is still drawing, can be lost.
+export async function at(r: Screen, shown: Shown, ...keys: string[]): Promise<string> {
+  const frame = await shows(r, shown);
+  for (const key of keys) {
+    r.stdin.write(key);
+    await tick();
+  }
+  return frame;
+}
+
+// An answer to a box that takes none until the keys have been quiet guardMs, a time nothing on the screen
+// marks. The key goes once the box has been up that long, and again if the box is still up after it, as when
+// a slow machine starts the guard after it draws the box: what decides is that the box went, not the timer.
+const TRIES = 3;
+export async function answer(r: Screen, box: Shown, guardMs: number, key = '\r'): Promise<void> {
+  for (let tries = 0; tries < TRIES; tries++) {
+    await shows(r, box);
+    await new Promise((resolve) => setTimeout(resolve, guardMs + 50));
+    r.stdin.write(key);
+    const after = await settled(r, (f) => !matches(box)(f), { quietMs: QUIET_MS, ms: guardMs * 2 });
+    if (!matches(box)(after)) return;
+  }
+  throw new Error(`The box ${String(box)} took no answer in ${TRIES} tries. It last showed:\n${r.lastFrame()}`);
 }
 
 // The full-screen layout: the conversation from the top, then the input between its two rules, then

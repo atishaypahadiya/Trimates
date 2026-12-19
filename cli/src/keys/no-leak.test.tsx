@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { BrainError } from '../brain/brain.js';
 import { FileConfigStore } from '../config/store.js';
-import { renderAt, tick, unmountAll, until } from '../test/render.js';
+import { at, renderAt, SCREEN_TEST_MS, shows, unmountAll } from '../test/render.js';
 import { FOLDER, services } from '../test/services.js';
 import { App } from '../ui/app.js';
 import { KeychainStore } from './keys.js';
@@ -58,25 +58,11 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-async function press(r: ReturnType<typeof renderAt>, ...keys: string[]) {
-  for (const key of keys) {
-    await tick();
-    r.stdin.write(key);
-  }
-  await tick();
-}
-
-// Keys for a screen once it is drawn: one typed before, while the last step is still checking or drawing, is
-// lost, and the test then waits out its time on the screen before.
-async function at(r: ReturnType<typeof renderAt>, shown: string | RegExp, ...keys: string[]) {
-  await until(r, (f) => (typeof shown === 'string' ? f.includes(shown) : shown.test(f)), 3000);
-  await press(r, ...keys);
-}
 const START = 'How should Trimates connect to a model?';
 const PROVIDERS = 'Which provider?';
 
 describe('a key never leaves the Keychain except to its provider', () => {
-  it('through pasting, checking, connecting and chatting', { timeout: 15_000 }, async () => {
+  it('through pasting, checking, connecting and chatting', { timeout: SCREEN_TEST_MS }, async () => {
     const s = { ...services({ brain: undefined }, { env: {} }), config: new FileConfigStore(home), keys: new KeychainStore() };
     s.config.write({ trustedFolders: [FOLDER] });
     const r = renderAt(<App version="0.0.1" folder={FOLDER} services={s} />, 80);
@@ -86,7 +72,7 @@ describe('a key never leaves the Keychain except to its provider', () => {
     await at(r, `${KEY.length} characters`, '\r');
     await at(r, 'enter to start', '\r');
     await at(r, /claude-opus-5-5 · no agent$/m, 'hello');
-    await until(r, (f) => f.includes('hello'));
+    await shows(r, 'hello');
 
     expect(keychain.get('trimates/anthropic')).toBe(KEY);
     await expect.poll(() => r.lastFrame()).toMatch(/claude-opus-5-5 · no agent$/m);
@@ -99,7 +85,7 @@ describe('a key never leaves the Keychain except to its provider', () => {
     expect(leaks([...process.argv, ...process.execArgv].join(' '), KEY), 'in argv').toBe(false);
   });
 
-  it('when a provider echoes the key back in its error', { timeout: 15_000 }, async () => {
+  it('when a provider echoes the key back in its error', { timeout: SCREEN_TEST_MS }, async () => {
     const s = services({ brain: undefined }, { env: {}, script: { failWith: new BrainError('auth', `Incorrect API key provided: ${KEY}.`) } });
     const r = renderAt(<App version="0.0.1" folder={FOLDER} services={s} />, 80);
     await at(r, START, '2');
@@ -111,7 +97,7 @@ describe('a key never leaves the Keychain except to its provider', () => {
     expect(leaks(logged.join('\n'), KEY)).toBe(false);
   });
 
-  it('from the environment: read, shown by name, never written', { timeout: 15_000 }, async () => {
+  it('from the environment: read, shown by name, never written', { timeout: SCREEN_TEST_MS }, async () => {
     const s = { ...services({ brain: undefined }, { env: { GEMINI_API_KEY: ENV_KEY } }), keys: new KeychainStore() };
     const r = renderAt(<App version="0.0.1" folder={FOLDER} services={s} />, 80);
     await at(r, START, '2');

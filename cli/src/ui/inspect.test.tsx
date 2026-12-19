@@ -8,7 +8,7 @@ import { onPath } from '../agents/detect.js';
 import { gone } from '../test/fake-agents.js';
 import type { FakeBrainScript } from '../test/fake-brain.js';
 import { erlangReport, type FakeInspectorPlan, fakeErlang, fakeInspector, fakeItten, ittenReport, report1 } from '../test/fake-inspectors.js';
-import { body, renderAt, screen, settled, tick, unmountAll, until } from '../test/render.js';
+import { answer, at, body, keepAlive, renderAt, SCREEN_TEST_MS, screen, shows, unmountAll } from '../test/render.js';
 import { services } from '../test/services.js';
 import { App } from './app.js';
 import { findingLines } from './blocks.js';
@@ -41,11 +41,8 @@ function app(plan: FakeInspectorPlan, columns = 80) {
   return { r, fake };
 }
 async function say(r: ReturnType<typeof renderAt>, text: string) {
-  await until(r, (f) => f.includes('no agent'));
-  await tick();
-  r.stdin.write(text);
-  await tick();
-  r.stdin.write('\r');
+  await at(r, 'no agent', text);
+  await at(r, text, '\r');
 }
 const steady = (text: string) =>
   text
@@ -62,57 +59,49 @@ describe('a Kerckhoffs scan on the screen', () => {
       // It scans until the test ends, so a slow machine cannot see it finish before the row is checked.
       const { r } = app({ hang: true }, columns);
       await say(r, 'is my app secure?');
-      // The spinner turns every 100ms, so quiet here means between two of its frames.
-      const frame = await settled(r, (f) => f.includes('scanning') && f.includes('← 1 scan'), { quietMs: 60, ms: 8000 });
+      const frame = await shows(r, (f) => f.includes('scanning') && f.includes('← 1 scan'));
       expect(frame).not.toContain('(read-only) in');
       const below = screen(frame).below.map((l) => l.trimEnd());
       expect(below.find((l) => l.includes('scanning'))!.trim()).toMatch(/^[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] Kerckhoffs · scanning · \d+s$/);
       expect(below.at(-1)).toMatch(/← 1 scan/);
       expect(steady(below.join('\n'))).toMatchSnapshot();
-    }, 15_000);
+    }, SCREEN_TEST_MS);
 
   for (const columns of [60, 80, 105, 120])
     it(`says what it found in one line, and Ctrl+O opens the findings by severity, at ${columns} columns`, async () => {
       const { r } = app({}, columns);
       await say(r, 'is my app secure?');
-      const short = await settled(r, (f) => f.includes('two high-severity issues'));
-      const transcript = screen(short).transcript.join('\n');
+      const transcript = screen(await at(r, 'two high-severity issues', CTRL_O)).transcript.join('\n');
       expect(transcript).toMatch(/● Ran Kerckhoffs\n {4}2 high, 2 medium, 1 info · \d+\.\ds/);
       expect(transcript).not.toContain('rls-disabled');
       expect(steady(transcript)).toMatchSnapshot();
-      r.stdin.write(CTRL_O);
-      const open = await settled(r, (f) => f.includes('rls-disabled'));
+      const open = await shows(r, 'rls-disabled');
       expect(steady(screen(open).transcript.join('\n'))).toMatchSnapshot();
-    });
+    }, SCREEN_TEST_MS);
 
   it('says no findings when there are none, and the row says so too', async () => {
     const { r } = app({ report: report1([]), exit: 0 });
     await say(r, 'is my app secure?');
-    const frame = await settled(r, (f) => f.includes('two high-severity issues'));
+    const frame = await shows(r, 'two high-severity issues');
     expect(screen(frame).transcript.join('\n')).toMatch(/● Ran Kerckhoffs\n {4}no findings · \d+\.\ds/);
     expect(frame).toMatch(/● Kerckhoffs · no findings · \d+s/);
-  });
+  }, SCREEN_TEST_MS);
 
-  it('opens the output with Ctrl+B or ←, and x stops the scan', async () => {
+  it('opens the output with Ctrl+B or ←, holding back what it printed while it runs, and x stops the scan', async () => {
     const { r, fake } = app({ lines: ['reading supabase/migrations…'], hang: true, ignoreTerm: true });
     await say(r, 'is my app secure?');
-    await until(r, (f) => f.includes('scanning'), 4000);
-    await tick();
-    r.stdin.write(CTRL_B);
-    await until(r, (f) => /❯ [⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] Kerckhoffs · scanning/.test(f));
-    r.stdin.write('\x1b');
-    await tick();
-    r.stdin.write(LEFT);
-    await until(r, (f) => f.includes('enter to see output · x to stop'));
-    r.stdin.write('\r');
-    const open = await until(r, (f) => f.includes('reading supabase/migrations…'));
-    expect(open).toContain('in ~/shop');
-    r.stdin.write('x');
-    await until(r, (f) => /Kerckhoffs · stopped · \d+s/.test(f), 6000);
+    await at(r, 'scanning', CTRL_B);
+    await at(r, /❯ [⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] Kerckhoffs · scanning/, '\x1b', LEFT);
+    await at(r, 'enter to see output · x to stop', '\r');
+    // It reads credentials, so what it prints is held until it ends, when what to hide in it is known.
+    const open = await at(r, (f) => f.includes('in ~/shop') && f.includes('x to stop'), 'x');
+    expect(open).not.toContain('reading supabase/migrations…');
+    await shows(r, 'reading supabase/migrations…');
+    await shows(r, /Kerckhoffs · stopped · \d+s/);
     expect(await gone(fake.calls()[0]!.pid)).toBe(true);
-    const done = await until(r, (f) => f.includes('two high-severity issues'));
+    const done = await shows(r, 'two high-severity issues');
     expect(screen(done).transcript.join('\n')).toMatch(/✗ Ran Kerckhoffs\n {4}stopped after \d+\.\ds/);
-  });
+  }, SCREEN_TEST_MS);
 });
 
 const PAGE = ittenReport([
@@ -122,16 +111,14 @@ const PAGE = ittenReport([
 ]);
 const checking = (): FakeBrainScript => ({ replies: [[{ tool: 'run_inspector', input: { inspector: 'itten', url: 'http://localhost:5173/' } }], ['Itten found one layout error.']] });
 function ittenApp(plan: FakeInspectorPlan, columns = 80) {
-  const fake = fakeItten(mkdtempSync(join(dir, `fake-${n++}-`)), { report: PAGE, exit: 1, ...plan });
+  const made = fakeItten(mkdtempSync(join(dir, `fake-${n++}-`)), { report: PAGE, exit: 1, ...plan });
+  // One that checks until the test ends is stopped then.
+  const fake = plan.hang ? keepAlive(made) : made;
   const s = services({ trustedFolders: [folder] }, { env: { ANTHROPIC_API_KEY: 'sk-ant-test', PATH: fake.path }, script: checking(), home: dir });
   const r = renderAt(<App version="0.0.1" folder={folder} services={s} />, columns, 44);
   return { r, fake };
 }
-async function yes(r: ReturnType<typeof renderAt>) {
-  await until(r, (f) => f.includes('Run Itten (read-only)'), 4000);
-  await new Promise((resolve) => setTimeout(resolve, ANSWER_GUARD_MS + 50));
-  r.stdin.write('\r');
-}
+const yes = (r: ReturnType<typeof renderAt>, key = '\r') => answer(r, 'Run Itten (read-only)', ANSWER_GUARD_MS, key);
 
 describe('an Itten check on the screen', () => {
   for (const columns of [60, 80, 105, 120])
@@ -139,71 +126,62 @@ describe('an Itten check on the screen', () => {
       const { r, fake } = ittenApp({}, columns);
       await say(r, 'how does my landing page look?');
       // The row above the box spins while it waits, every 100ms.
-      const frame = await settled(r, (f) => f.includes('Run Itten (read-only)'), { quietMs: 60, ms: 8000 });
+      const frame = await shows(r, 'Run Itten (read-only)');
       expect(fake.calls()).toEqual([]);
       expect(body(frame)).toContain("don't ask again for Itten on");
       expect(steady(body(frame))).toMatchSnapshot();
-    }, 15_000);
+    }, SCREEN_TEST_MS);
 
   for (const columns of [60, 80, 105, 120])
     it(`shows a row while it checks and ← 1 scan in the footer, at ${columns} columns`, async () => {
       const { r } = ittenApp({ hang: true }, columns);
       await say(r, 'how does my landing page look?');
       await yes(r);
-      const frame = await settled(r, (f) => f.includes('scanning') && f.includes('← 1 scan'), { quietMs: 60, ms: 8000 });
+      const frame = await shows(r, (f) => f.includes('scanning') && f.includes('← 1 scan'));
       const below = screen(frame).below.map((l) => l.trimEnd());
       expect(below.find((l) => l.includes('scanning'))!.trim()).toMatch(/^[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] Itten · scanning · \d+s$/);
       expect(below.at(-1)).toMatch(/← 1 scan/);
       expect(steady(below.join('\n'))).toMatchSnapshot();
-    }, 15_000);
+    }, SCREEN_TEST_MS);
 
   for (const columns of [60, 80, 105, 120])
     it(`says what it found in one line, and Ctrl+O opens the findings by severity on their elements, at ${columns} columns`, async () => {
       const { r } = ittenApp({}, columns);
       await say(r, 'how does my landing page look?');
       await yes(r);
-      const short = await settled(r, (f) => f.includes('one layout error'));
-      const transcript = screen(short).transcript.join('\n');
+      // Its findings exist only once it has ended, so this waits for the screen that says so, however long a
+      // busy runner takes, and fails with what it showed if that never comes.
+      const transcript = screen(await at(r, (f) => f.includes('one layout error') && /● Ran Itten\n/.test(f), CTRL_O)).transcript.join('\n');
       expect(transcript).toMatch(/● Ran Itten\n {4}1 high, 1 medium, 1 info · \d+\.\ds/);
       expect(transcript).not.toContain('body > div.hero');
       expect(steady(transcript)).toMatchSnapshot();
-      r.stdin.write(CTRL_O);
-      const open = await settled(r, (f) => f.includes('body > div.hero'));
+      const open = await shows(r, 'body > div.hero');
       expect(steady(screen(open).transcript.join('\n'))).toMatchSnapshot();
-    }, 15_000);
+    }, SCREEN_TEST_MS);
 
   it("remembers don't ask again for that page's address, and /permissions lists it", async () => {
     const { r } = ittenApp({ report: ittenReport([]), exit: 0 });
     await say(r, 'how does my landing page look?');
-    await until(r, (f) => f.includes('Run Itten (read-only)'), 4000);
-    await new Promise((resolve) => setTimeout(resolve, ANSWER_GUARD_MS + 50));
-    r.stdin.write('2');
-    await until(r, (f) => f.includes('one layout error'), 6000);
-    await tick();
-    r.stdin.write('/permissions');
-    await tick();
-    r.stdin.write('\r');
-    const shown = await until(r, (f) => f.includes('Pages to inspect'));
+    await yes(r, '2');
+    await at(r, 'one layout error', '/permissions');
+    await at(r, '/permissions', '\r');
+    const shown = await shows(r, 'Pages to inspect');
     expect(shown).toMatch(/Pages to inspect +Itten on http:\/\/localhost:5173/);
-  }, 15_000);
+  }, SCREEN_TEST_MS);
 
   it('opens the output with ←, naming the page it is on, and x stops it', async () => {
     const { r, fake } = ittenApp({ lines: ['Loading http://localhost:5173/'], hang: true, ignoreTerm: true });
     await say(r, 'how does my landing page look?');
     await yes(r);
-    await until(r, (f) => f.includes('scanning'), 4000);
-    await tick();
-    r.stdin.write(LEFT);
-    await until(r, (f) => f.includes('enter to see output · x to stop'));
-    r.stdin.write('\r');
-    const open = await until(r, (f) => f.includes('Loading http://localhost:5173/'));
+    await at(r, 'scanning', LEFT);
+    await at(r, 'enter to see output · x to stop', '\r');
+    const open = await at(r, 'Loading http://localhost:5173/', 'x');
     expect(open).toContain('on http://localhost:5173/');
-    r.stdin.write('x');
-    await until(r, (f) => /Itten · stopped · \d+s/.test(f), 6000);
+    await shows(r, /Itten · stopped · \d+s/);
     expect(await gone(fake.calls()[0]!.pid)).toBe(true);
-    const done = await until(r, (f) => f.includes('one layout error'));
+    const done = await shows(r, 'one layout error');
     expect(screen(done).transcript.join('\n')).toMatch(/✗ Ran Itten\n {4}stopped after \d+\.\ds/);
-  }, 15_000);
+  }, SCREEN_TEST_MS);
 });
 
 describe('the findings, opened', () => {
@@ -275,10 +253,9 @@ describe('an Erlang scan of a service whose .env.example holds secrets', () => {
   it('names the key and the file, and no value reaches the screen, the findings, the model or the saved session', async () => {
     const { r, s, values } = leaky('service', {});
     await say(r, 'will my service hold up?');
-    const short = await settled(r, (f) => f.includes('connects directly'));
+    const short = await at(r, 'connects directly', CTRL_O);
     expect(steady(screen(short).transcript.join('\n'))).toMatchSnapshot();
-    r.stdin.write(CTRL_O);
-    const open = await settled(r, (f) => f.includes('pool-sizing'));
+    const open = await shows(r, 'pool-sizing');
     const findings = steady(screen(open).transcript.join('\n'));
     expect(findings).toContain('DATABASE_URL is');
     expect(findings).toContain("Supabase's direct connection ([hidden], port 5432), in");
@@ -287,26 +264,21 @@ describe('an Erlang scan of a service whose .env.example holds secrets', () => {
     const seen = [r.allFrames(), JSON.stringify(s.brains.map((b) => b.sent)), JSON.stringify([...s.sessions.saved.values()])].join('\n');
     expect(seen).toContain('DATABASE_URL');
     for (const value of values) expect(seen).not.toContain(value);
-  });
+  }, SCREEN_TEST_MS);
 
   it('holds back the output of a scan that is still running, and shows it with every value hidden once it ends', async () => {
     const { r, fake, values } = leaky('running-service', { hang: true });
     await say(r, 'will my service hold up?');
-    await until(r, (f) => f.includes('scanning'), 4000);
-    await until(r, () => fake.calls().length > 0, 4000);
-    await tick();
-    r.stdin.write(LEFT);
-    await until(r, (f) => f.includes('enter to see output · x to stop'));
-    r.stdin.write('\r');
-    const running = await settled(r, (f) => f.includes('Erlang') && f.includes('x to stop'), { quietMs: 60, ms: 4000 });
+    await at(r, (f) => f.includes('scanning') && fake.calls().length > 0, LEFT);
+    await at(r, 'enter to see output · x to stop', '\r');
+    const running = await at(r, (f) => f.includes('Erlang') && f.includes('x to stop'), 'x');
     expect(running).not.toContain('SESSION_SECRET');
-    r.stdin.write('x');
-    const output = await until(r, (f) => f.includes('SESSION_SECRET is'), 6000);
+    const output = await shows(r, 'SESSION_SECRET is');
     expect(output).toContain('DATABASE_URL is [hidden]');
     expect(output).toContain('SESSION_SECRET is [hidden]');
-    await until(r, (f) => /Erlang · stopped · \d+s/.test(f), 6000);
+    await shows(r, /Erlang · stopped · \d+s/);
     for (const value of values) expect(r.allFrames()).not.toContain(value);
-  }, 15_000);
+  }, SCREEN_TEST_MS);
 });
 
 describe('a Kerckhoffs scan of a repository with a .env committed', () => {
@@ -338,10 +310,9 @@ describe('a Kerckhoffs scan of a repository with a .env committed', () => {
   it('names the key, the file and a masked fingerprint, and no value reaches the screen, the findings, the model or the saved session', async () => {
     const { r, s, values } = committed('repo');
     await say(r, 'is anything secret committed?');
-    const short = await settled(r, (f) => f.includes('live Stripe key committed'));
+    const short = await at(r, 'live Stripe key committed', CTRL_O);
     expect(steady(screen(short).transcript.join('\n'))).toMatchSnapshot();
-    r.stdin.write(CTRL_O);
-    const open = await settled(r, (f) => f.includes('secret-in-repo'));
+    const open = await shows(r, 'secret-in-repo');
     const findings = steady(screen(open).transcript.join('\n'));
     expect(findings).toMatchSnapshot();
     const sent = JSON.stringify(s.brains.map((b) => b.sent));
@@ -350,7 +321,7 @@ describe('a Kerckhoffs scan of a repository with a .env committed', () => {
     expect(sent).toContain('secret-in-repo .env:2: Sets DATABASE_URL, whose name says it is secret, to a value. The file is committed.');
     const seen = [r.allFrames(), sent, JSON.stringify([...s.sessions.saved.values()])].join('\n');
     for (const value of values) expect(seen).not.toContain(value);
-  });
+  }, SCREEN_TEST_MS);
 });
 
 // The real Kerckhoffs through the whole app, only when asked for: TRIMATES_REAL_INSPECTORS=1, with it on PATH or
@@ -378,9 +349,8 @@ describe.skipIf(process.env.TRIMATES_REAL_INSPECTORS !== '1')('the real Kerckhof
     const s = services({ trustedFolders: [repo] }, { env: { ANTHROPIC_API_KEY: 'sk-ant-test', PATH: `${bin}:${dirname(process.execPath)}:/usr/bin:/bin:/usr/sbin:/sbin` }, script, home: dir });
     const r = renderAt(<App version="0.0.1" folder={repo} services={s} />, 100, 44);
     await say(r, 'is anything secret committed?');
-    await settled(r, (f) => f.includes('keys committed in .env'), { ms: 30_000 });
-    r.stdin.write(CTRL_O);
-    await settled(r, (f) => f.includes('secret-in-repo'));
+    await at(r, 'keys committed in .env', CTRL_O);
+    await shows(r, 'secret-in-repo');
     const sent = JSON.stringify(s.brains.map((b) => b.sent));
     expect(sent).toContain('secret-in-repo .env:1: Holds a secret key (stripe) in STRIPE_SECRET_KEY: sk_live_… (107 characters). The file is committed.');
     expect(sent).toContain('secret-in-repo .env:2: Holds an access key ID (aws) in AWS_ACCESS_KEY_ID: AKIA… (20 characters). The file is committed.');

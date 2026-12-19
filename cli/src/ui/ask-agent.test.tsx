@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { type FakeAgentPlan, fakeAgents, gone } from '../test/fake-agents.js';
 import type { FakeBrainScript } from '../test/fake-brain.js';
-import { body, renderAt, screen, settled, tick, unmountAll, until } from '../test/render.js';
+import { answer, at, body, keepAlive, renderAt, SCREEN_TEST_MS, screen, shows, unmountAll } from '../test/render.js';
 import { services } from '../test/services.js';
 import { App } from './app.js';
 import { ANSWER_GUARD_MS } from './permission.js';
@@ -26,23 +26,18 @@ const asking = (): FakeBrainScript => ({ replies: [[{ tool: 'ask_coding_agent', 
 
 let n = 0;
 function app(plan: FakeAgentPlan, columns = 80) {
-  const fakes = fakeAgents(mkdtempSync(join(dir, `fakes-${n++}-`)), { claude: { version: '2.1.352 (Claude Code)', ...plan } });
+  const made = fakeAgents(mkdtempSync(join(dir, `fakes-${n++}-`)), { claude: { version: '2.1.352 (Claude Code)', ...plan } });
+  // One that works until the test ends is stopped then.
+  const fakes = plan.hang ? keepAlive(made) : made;
   const s = services({ trustedFolders: [folder], agent: 'claude' }, { env: { ANTHROPIC_API_KEY: 'sk-ant-test', PATH: fakes.path }, script: asking(), home: dir });
   const r = renderAt(<App version="0.0.1" folder={folder} services={s} />, columns, 40);
   return { s, r, fakes };
 }
 async function say(r: ReturnType<typeof renderAt>, text: string) {
-  await until(r, (f) => f.includes('· claude'));
-  await tick();
-  r.stdin.write(text);
-  await tick();
-  r.stdin.write('\r');
+  await at(r, '· claude', text);
+  await at(r, text, '\r');
 }
-async function yes(r: ReturnType<typeof renderAt>) {
-  await until(r, (f) => f.includes('Ask Claude Code (read-only)'));
-  await new Promise((resolve) => setTimeout(resolve, ANSWER_GUARD_MS + 50));
-  r.stdin.write('\r');
-}
+const yes = (r: ReturnType<typeof renderAt>) => answer(r, 'Ask Claude Code (read-only)', ANSWER_GUARD_MS);
 // The spinner's frame and the seconds change from run to run.
 const steady = (text: string) =>
   text
@@ -58,9 +53,9 @@ describe('asking the coding agent', () => {
     it(`asks first in a box that names the agent, read-only, the folder and the question, at ${columns} columns`, async () => {
       const { r } = app({ lines: ANSWER }, columns);
       await say(r, 'where is the cart total?');
-      await until(r, (f) => f.includes('Ask Claude Code (read-only)'));
-      expect(steady(body(r.lastFrame()))).toMatchSnapshot();
-    });
+      const frame = await shows(r, 'Ask Claude Code (read-only)');
+      expect(steady(body(frame))).toMatchSnapshot();
+    }, SCREEN_TEST_MS);
 
   for (const columns of [60, 80, 105, 120])
     it(`shows a row while the agent works and ← 1 agent in the footer, at ${columns} columns`, async () => {
@@ -68,48 +63,37 @@ describe('asking the coding agent', () => {
       const { r } = app({ lines: ANSWER, hang: true }, columns);
       await say(r, 'where is the cart total?');
       await yes(r);
-      // The spinner turns every 100ms, so quiet here means between two of its frames.
-      const frame = await settled(r, (f) => f.includes('analyzing') && f.includes('← 1 agent'), { quietMs: 60, ms: 8000 });
+      const frame = await shows(r, (f) => f.includes('analyzing') && f.includes('← 1 agent'));
       const below = screen(frame).below.map((l) => l.trimEnd());
       expect(below.find((l) => l.includes('analyzing'))!.trim()).toMatch(/^[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] Claude Code · analyzing · \d+s$/);
       expect(below.at(-1)).toMatch(/← 1 agent/);
       expect(steady(below.join('\n'))).toMatchSnapshot();
-    }, 15_000);
+    }, SCREEN_TEST_MS);
 
   for (const columns of [60, 80, 105, 120])
     it(`says what the agent answered in one line, and Ctrl+O opens all of it, at ${columns} columns`, async () => {
       const { r } = app({ lines: ANSWER }, columns);
       await say(r, 'where is the cart total?');
       await yes(r);
-      await until(r, (f) => f.includes('It is in src/cart.ts.'));
-      const short = screen(r.lastFrame()).transcript.join('\n');
+      const short = screen(await at(r, 'It is in src/cart.ts.', CTRL_O)).transcript.join('\n');
       expect(short).toMatch(/● Asked Claude Code\n {4}18 lines · \d+\.\ds/);
       expect(short).not.toContain('Line 18 of the answer.');
-      await tick();
-      r.stdin.write(CTRL_O);
-      const open = await until(r, (f) => f.includes('Line 18 of the answer.'));
+      const open = await shows(r, 'Line 18 of the answer.');
       expect(steady(screen(open).transcript.join('\n'))).toMatchSnapshot();
-    });
+    }, SCREEN_TEST_MS);
 
   it('opens the output with Ctrl+B or ←, and x stops the agent with all it started', async () => {
     const { r, fakes } = app({ lines: ['Reading src/cart.ts…'], hang: true, child: true });
     await say(r, 'where is the cart total?');
     await yes(r);
-    await until(r, (f) => f.includes('analyzing'));
-    await tick();
-    r.stdin.write(CTRL_B);
-    await until(r, (f) => /❯ [⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] Claude Code · analyzing/.test(f));
-    r.stdin.write('\x1b');
-    await tick();
-    r.stdin.write(LEFT);
-    await until(r, (f) => f.includes('enter to see output · x to stop'));
-    r.stdin.write('\r');
-    const open = await until(r, (f) => f.includes('Reading src/cart.ts…'));
+    await at(r, 'analyzing', CTRL_B);
+    await at(r, /❯ [⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] Claude Code · analyzing/, '\x1b', LEFT);
+    await at(r, 'enter to see output · x to stop', '\r');
+    const open = await at(r, 'Reading src/cart.ts…', 'x');
     expect(open).toContain(`asked: ${QUESTION}`);
-    r.stdin.write('x');
-    await until(r, (f) => /Claude Code · stopped · \d+s/.test(f), 6000);
+    await shows(r, /Claude Code · stopped · \d+s/);
     const { pid, childPid } = fakes.calls().find((c) => c.argv.includes('-p'))!;
     for (const p of [pid, childPid]) expect(await gone(p)).toBe(true);
-    await until(r, (f) => f.includes('It is in src/cart.ts.'));
-  });
+    await shows(r, 'It is in src/cart.ts.');
+  }, SCREEN_TEST_MS);
 });
