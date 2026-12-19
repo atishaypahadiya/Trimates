@@ -6,7 +6,7 @@ import { agentEnv } from '../agents/env.js';
 import type { Fence } from '../sandbox/fence.js';
 import { launch, redact } from '../sandbox/launch.js';
 import { holdsSecrets, isSecret, projectRoot, tidy } from '../tools/paths.js';
-import { exampleValues, hiding } from './env-examples.js';
+import { exampleValues, hiding, unchanged } from './env-examples.js';
 import { type Finding, type InspectorAdapter, type InspectorResult, noCounts } from './types.js';
 
 // How long one inspection may run unless the config says otherwise.
@@ -161,8 +161,8 @@ export function inspect(request: InspectRequest): Inspection {
     offline: adapter.offline,
     ...(page ? { onlyPort: page.port } : {}),
     noLinks: true,
-    // Only when Trimates has read every one of them itself, so each value in them is known and hidden.
-    ...(examples && 'values' in examples ? { envExamples: [target] } : {}),
+    // Only the files Trimates has read whole itself, so each value in them is known and hidden.
+    ...(examples && 'files' in examples && examples.files.length ? { envExamples: examples.files.map((f) => join(target, f.name)) } : {}),
     ...(!adapter.startsProcesses ? { exec: own } : programs ? { exec: own, execUnder: programs } : {}),
   };
   // A report is the scanned project's words: no control character of it reaches the model or a screen as itself.
@@ -177,9 +177,10 @@ export function inspect(request: InspectRequest): Inspection {
     fence,
     timeoutMs: request.timeoutMs ?? INSPECT_TIMEOUT_MS,
     ...(request.signal ? { signal: request.signal } : {}),
-    ...(request.onLine ? { onLine: request.onLine } : {}),
+    // One that reads example env files has its lines held until the files are known not to have changed.
+    ...(request.onLine && !adapter.readsEnvExamples ? { onLine: request.onLine } : {}),
   });
-  const done = run.done.then((r): InspectorResult => {
+  const result = run.done.then((r): InspectorResult => {
     const report = readReportFile(out);
     rmSync(outDir, { recursive: true, force: true });
     const raw = r.dropped ? [`[the first ${r.dropped} lines were dropped]`, ...r.lines] : r.lines;
@@ -202,5 +203,13 @@ export function inspect(request: InspectRequest): Inspection {
       raw,
     };
   });
+  const done = !adapter.readsEnvExamples
+    ? result
+    : result.then((r): InspectorResult => {
+        // A file changed or added while it ran can hold a value Trimates never saw, so none of it is kept.
+        const kept = examples && 'files' in examples && examples.files.length && !unchanged(target, examples.files) ? failed(`An example env file changed while ${adapter.name} ran, so a value in it might not have been hidden; nothing ${adapter.name} said is kept.`, r.ms) : r;
+        for (const line of kept.raw) request.onLine?.(line);
+        return kept;
+      });
   return { pid: run.pid, done, stop: run.stop };
 }

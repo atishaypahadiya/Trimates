@@ -287,19 +287,22 @@ describe('an Erlang scan of a service whose .env.example holds secrets', () => {
     for (const value of values) expect(seen).not.toContain(value);
   });
 
-  it('shows no value in the output of a scan that is still running', async () => {
-    const { r, values } = leaky('running-service', { hang: true });
+  it('holds back the output of a scan that is still running, and shows it with every value hidden once it ends', async () => {
+    const { r, fake, values } = leaky('running-service', { hang: true });
     await say(r, 'will my service hold up?');
     await until(r, (f) => f.includes('scanning'), 4000);
+    await until(r, () => fake.calls().length > 0, 4000);
     await tick();
     r.stdin.write(LEFT);
     await until(r, (f) => f.includes('enter to see output · x to stop'));
     r.stdin.write('\r');
-    const output = await until(r, (f) => f.includes('SESSION_SECRET='));
+    const running = await settled(r, (f) => f.includes('Erlang') && f.includes('x to stop'), { quietMs: 60, ms: 4000 });
+    expect(running).not.toContain('SESSION_SECRET');
+    r.stdin.write('x');
+    const output = await until(r, (f) => f.includes('SESSION_SECRET='), 6000);
     expect(output).toContain('DATABASE_URL=[hidden]');
     expect(output).toContain('SESSION_SECRET=[hidden]');
-    r.stdin.write('x');
     await until(r, (f) => /Erlang · stopped · \d+s/.test(f), 6000);
     for (const value of values) expect(r.allFrames()).not.toContain(value);
-  });
+  }, 15_000);
 });

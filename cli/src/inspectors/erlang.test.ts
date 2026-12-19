@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { probe } from '../agents/detect.js';
+import { fenceProfile } from '../sandbox/fence.js';
 import { erlangReport, type FakeInspectorPlan, fakeErlang, fakeInspector, fakeItten, ittenReport } from '../test/fake-inspectors.js';
 import { ERLANG, parseErlang } from './erlang.js';
 import { ITTEN } from './itten.js';
@@ -258,6 +259,35 @@ describe("the fence's one exception to the env block, for Erlang alone", () => {
     writeFileSync(join(s.project, '.env.example'), `BIG=${'x'.repeat(300 * 1024)}\n`);
     const fake = fakeErlang(temp('e'), { readFrom: ['.env.example'], report: erlangReport([]) });
     expect((await inspect({ adapter: ERLANG, path: fake.program, target: s.project, env: { PATH: fake.path }, home: s.home, trimatesHome: s.trimatesHome }).done).raw).toContain('read .env.example: EPERM');
+  });
+
+  it('opens for the very files Trimates read, by their paths as named, and for no pattern a file made later could match', () => {
+    const profile = fenceProfile({ protect: ['/tmp/shop'], home: '/Users/someone', readable: ['/tmp/erlang'], envExamples: ['/tmp/shop/.env.example', '/tmp/shop/.env.prod.sample'] });
+    expect(profile).toContain('(allow file-read* (literal "/tmp/shop/.env.example") (literal "/tmp/shop/.env.prod.sample"))');
+    expect(profile).not.toMatch(/example\|sample/);
+    // After the deny of every credential name, and before the deny of the home folder's credential folders.
+    const lines = profile.split('\n');
+    const at = lines.findIndex((l) => l.includes('/tmp/shop/.env.example'));
+    expect(lines[at - 2]).toMatch(/^\(deny file-read\* \(regex/);
+    expect(lines[at + 1]).toMatch(/^\(deny file-read\* \(subpath "\/Users\/someone\/\.ssh"\)/);
+    expect(fenceProfile({ protect: ['/tmp/shop'], home: '/Users/someone', readable: ['/tmp/erlang'] })).not.toContain('.env.example');
+  });
+
+  it('keeps nothing from a run during which an example file changed, or one was added, and the added one stays refused', async () => {
+    for (const change of ['changed', 'added'] as const) {
+      const v = secrets();
+      const s = service();
+      writeFileSync(join(s.project, '.env.example'), 'PORT=3000\n');
+      const fake = fakeErlang(temp('e'), { delayMs: 400, printFrom: ['.env.example', '.env.sample'], report: erlangReport([]) });
+      const streamed: string[] = [];
+      const inspection = inspect({ adapter: ERLANG, path: fake.program, target: s.project, env: { PATH: fake.path }, home: s.home, trimatesHome: s.trimatesHome, onLine: (l) => streamed.push(l) });
+      // Trimates has read the files by now, and the fake is still waiting to finish.
+      writeFileSync(join(s.project, change === 'changed' ? '.env.example' : '.env.sample'), v.file);
+      const r = await inspection.done;
+      expect(r).toMatchObject({ status: 'error', findings: [], raw: [], error: 'An example env file changed while Erlang ran, so a value in it might not have been hidden; nothing Erlang said is kept.' });
+      expect(streamed).toEqual([]);
+      for (const secret of v.all) expect(JSON.stringify(r)).not.toContain(secret);
+    }
   });
 
   it('lets Erlang read a value, and what it prints of it comes back hidden', async () => {

@@ -29,9 +29,6 @@ const SCRATCH = ['/dev', '/private/tmp', '/private/var/tmp', '/private/var/folde
 export const nocase = (re: string) => re.replace(/\\.|[a-z]/gi, (c) => (c.length === 2 ? c : `[${c.toLowerCase()}${c.toUpperCase()}]`));
 // File names that hold credentials wherever they are, as src/tools/paths.ts names them, one path part each.
 export const SECRET_PARTS = ['\\.env(\\.[^/]*)?', '[^/]*\\.pem', '[^/]*\\.key', '[^/]*\\.p12', '[^/]*\\.pfx', '[^/]*credentials[^/]*\\.json', '[^/]*secret[^/]*', 'id_(rsa|dsa|ecdsa|ed25519)'].map(nocase);
-// Example env files, by suffix and not by a list of names: .env.example, .env.local.example, .env.sample,
-// .env.prod.template. The one exception to the block on env files, for Erlang alone (CONTRACT.md).
-export const ENV_EXAMPLE_PART = '\\.env(\\.[^/]*)?\\.(example|sample|template)';
 // In an agent's own folder it keeps its sessions and logs, but not what it would load next time it starts:
 // settings, MCP servers, hooks, instructions, extensions, at any depth.
 const CONFIG = nocase('(.*/)?([^/]*\\.(json|jsonc|toml|ya?ml|md|sh|env)|(extensions|skills|plugins|hooks|commands|workflows|rules|agents)(/.*)?)');
@@ -49,8 +46,8 @@ export type Fence = {
   // Folders whose files it may read whatever their names, a scanner's project and its own code among them.
   // The home folder's credential folders and the hidden ones stay refused inside them.
   readable?: string[];
-  // Folders whose example env files, at the top and by suffix (ENV_EXAMPLE_PART), it may read though every
-  // other env file stays refused: Erlang's alone, whose report must then name no value in them.
+  // Example env files it may read though every other env file stays refused, each by its own path: Erlang's
+  // alone, chosen by suffix in src/inspectors/env-examples.ts, never a link. Its report names no value in them.
   envExamples?: string[];
   // No network at all, and no way round it through another app: no Apple events, no pasteboard.
   offline?: boolean;
@@ -83,10 +80,8 @@ export function fenceProfile(fence: Fence): string {
   // certificate bundle stays readable.
   const roots = [home, ...protect.filter((p) => p !== home && !p.startsWith(`${home}/`))];
   const names = roots.flatMap((root) => SECRET_PARTS.map((part) => ` (regex #"^${literal(root)}/(.*/)?${part}(/.*)?$")`)).join('');
-  // The file itself only, by its real path: a link from that name to .env is read as .env, and refused.
-  const examples = real(fence.envExamples ?? [])
-    .map((dir) => ` (regex #"^${literal(dir)}/${nocase(ENV_EXAMPLE_PART)}$")`)
-    .join('');
+  // Each file as named, not resolved: resolving would turn a link to .env into a rule that allows .env.
+  const examples = (fence.envExamples ?? []).map((p) => ` (literal ${quote(p)})`).join('');
   return [
     '(version 1)',
     '(allow default)',
