@@ -5,14 +5,15 @@ import { homedir, tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { onPath } from '../agents/detect.js';
+import { ERLANG } from './erlang.js';
 import { detectInspectors } from './index.js';
 import { ITTEN } from './itten.js';
 import { KERCKHOFFS } from './kerckhoffs.js';
 import { inspect } from './runner.js';
 
-// The real Kerckhoffs and Itten, on throwaway projects, only when asked for: TRIMATES_REAL_INSPECTORS=1. Each is
-// found on PATH, or at TRIMATES_KERCKHOFFS (its bin/kerckhoffs.js) or TRIMATES_ITTEN (its inspector/inspect.js),
-// linked from a folder of the test's own.
+// The real Kerckhoffs, Itten and Erlang, on throwaway projects, only when asked for: TRIMATES_REAL_INSPECTORS=1.
+// Each is found on PATH, or at TRIMATES_KERCKHOFFS (its bin/kerckhoffs.js), TRIMATES_ITTEN (its
+// inspector/inspect.js) or TRIMATES_ERLANG (its bin/erlang.js), linked from a folder of the test's own.
 const REAL = process.env.TRIMATES_REAL_INSPECTORS === '1';
 const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'trimates-real-inspect-')));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
@@ -123,4 +124,33 @@ describe.skipIf(!REAL)('the real Itten', () => {
     expect(own()).toEqual(ownBefore);
     expect(existsSync(locks) ? readdirSync(locks).sort() : []).toEqual(locksBefore);
   }, 120_000);
+});
+
+describe.skipIf(!REAL)('the real Erlang', () => {
+  it('reads a throwaway service, finds the call with no deadline, says the example env file was kept from it, and changes no file there or in its own checkout', async () => {
+    const path = program('erlang', process.env.TRIMATES_ERLANG);
+    expect(path, 'erlang is not on PATH; set TRIMATES_ERLANG to its bin/erlang.js').toBeTruthy();
+    const env = { ...process.env, PATH: `${dirname(path!)}:${process.env.PATH}` };
+    expect((await detectInspectors(env)).find((f) => f.id === 'erlang')).toMatchObject({ status: 'found' });
+
+    const project = join(scratch, 'service');
+    mkdirSync(join(project, 'src'), { recursive: true });
+    writeFileSync(join(project, 'package.json'), JSON.stringify({ name: 'service', private: true, type: 'module' }));
+    writeFileSync(join(project, 'src', 'payments.js'), 'export async function charge(amount) {\n  const res = await fetch("https://payments.example.com/charge", { method: "POST", body: JSON.stringify({ amount }) });\n  return res.json();\n}\n');
+    writeFileSync(join(project, '.env.example'), 'DATABASE_URL=postgres://localhost:5432/service\n');
+    const before = snapshot(project);
+    // Where it writes a report when not given --out; Trimates always gives it one.
+    const reports = join(dirname(dirname(realpathSync(path!))), 'dist', 'reports');
+    const reportsBefore = existsSync(reports) ? readdirSync(reports).sort() : [];
+
+    const r = await inspect({ adapter: ERLANG, path: path!, target: project, env, home: homedir(), trimatesHome: join(homedir(), '.trimates') }).done;
+    expect(r.error).toBeUndefined();
+    expect(r.status).toBe('findings');
+    expect(r.findings.some((f) => f.rule === 'no-timeout' && f.file === 'src/payments.js' && f.line === 2)).toBe(true);
+    // The fence keeps every env file from an inspector that does not read credentials, and Erlang says so.
+    expect(r.partial).toContain('.env.example');
+
+    expect(snapshot(project)).toEqual(before);
+    expect(existsSync(reports) ? readdirSync(reports).sort() : []).toEqual(reportsBefore);
+  }, 60_000);
 });
