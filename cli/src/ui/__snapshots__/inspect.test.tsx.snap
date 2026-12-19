@@ -1,0 +1,248 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`a Kerckhoffs scan on the screen > says what it found in one line, and Ctrl+O opens the findings by severity, at 60 columns 1`] = `
+"  d8888888     d8                    aa               ● ● ●
+     d8    abaaaa aaaaa,aaaa, ,aaaa,a8ba,.aaaa, .aaaa,
+     d8    8P\`\`d8 d8\` d8P "8b'P\` \`8b\`db\`\`dP\` "8bd8, "P\`
+     d8    8b  d8 db  d8,  8bad8PP8b db '8PPPPPP PP88b,
+     d8    8b  d8 db  d8,  8bd8a,a8b dba,8ba,a8bd8a,a8b
+  Anthropic · claude-opus-5-5 · ~/shop               v0.0.1
+
+  > is my app secure?
+
+  ● Ran Kerckhoffs
+    2 high, 2 medium, 1 info · 2.1s
+
+  ● Kerckhoffs found two high-severity issues.
+
+  Worked for 1s · ↓ 18 tokens"
+`;
+
+exports[`a Kerckhoffs scan on the screen > says what it found in one line, and Ctrl+O opens the findings by severity, at 60 columns 2`] = `
+"  d8888888     d8                    aa               ● ● ●
+     d8    abaaaa aaaaa,aaaa, ,aaaa,a8ba,.aaaa, .aaaa,
+     d8    8P\`\`d8 d8\` d8P "8b'P\` \`8b\`db\`\`dP\` "8bd8, "P\`
+     d8    8b  d8 db  d8,  8bad8PP8b db '8PPPPPP PP88b,
+     d8    8b  d8 db  d8,  8bd8a,a8b dba,8ba,a8bd8a,a8b
+  Anthropic · claude-opus-5-5 · ~/shop               v0.0.1
+
+  > is my app secure?
+
+  ● Ran Kerckhoffs
+    2 high, 2 medium, 1 info · 2.1s
+      High · 2
+      secret-in-repo  A Stripe secret key is committed in
+                      STRIPE_SECRET_KEY.
+                      .env:2
+      rls-disabled    Row-level security is off on
+                      public.payouts: anyone with the anon
+                      key can read every row.
+                      supabase/migrations/001_payouts.sql:2
+      Medium · 2
+      csrf            A cross-site form can post here with
+                      the session cookie.
+                      POST /api/orders
+      brief-missing   public.payouts has no entry in the
+                      brief, so who may read it is not
+                      stated.
+                      supabase/migrations/001_payouts.sql:2
+      Info · 1
+      firebase-rules-permissive
+                      Reads are open, writes are not.
+                      storage.rules:4
+
+  ● Kerckhoffs found two high-severity issues.
+
+  Worked for 1s · ↓ 18 tokens"
+`;
+
+exports[`a Kerckhoffs scan on the screen > says what it found in one line, and Ctrl+O opens the findings by severity, at 80 columns 1`] = `
+"  d8888888     d8                    aa                 ● ● ●            v0.0.1
+     d8    abaaaa aaaaa,aaaa, ,aaaa,a8ba,.aaaa, .aaaa,
+     d8    8P\`\`d8 d8\` d8P "8b'P\` \`8b\`db\`\`dP\` "8bd8, "P\`
+     d8    8b  d8 db  d8,  8bad8PP8b db '8PPPPPP PP88b,
+     d8    8b  d8 db  d8,  8bd8a,a8b dba,8ba,a8bd8a,a8b
+  Anthropic · claude-opus-5-5 · ~/shop
+
+  > is my app secure?
+
+  ● Ran Kerckhoffs
+    2 high, 2 medium, 1 info · 2.1s
+
+  ● Kerckhoffs found two high-severity issues.
+
+  Worked for 1s · ↓ 18 tokens"
+`;
+
+exports[`a Kerckhoffs scan on the screen > says what it found in one line, and Ctrl+O opens the findings by severity, at 80 columns 2`] = `
+"  d8888888     d8                    aa                 ● ● ●            v0.0.1
+     d8    abaaaa aaaaa,aaaa, ,aaaa,a8ba,.aaaa, .aaaa,
+     d8    8P\`\`d8 d8\` d8P "8b'P\` \`8b\`db\`\`dP\` "8bd8, "P\`
+     d8    8b  d8 db  d8,  8bad8PP8b db '8PPPPPP PP88b,
+     d8    8b  d8 db  d8,  8bd8a,a8b dba,8ba,a8bd8a,a8b
+  Anthropic · claude-opus-5-5 · ~/shop
+
+  > is my app secure?
+
+  ● Ran Kerckhoffs
+    2 high, 2 medium, 1 info · 2.1s
+      High · 2
+      secret-in-repo             A Stripe secret key is committed in
+                                 STRIPE_SECRET_KEY.
+                                 .env:2
+      rls-disabled               Row-level security is off on public.payouts:
+                                 anyone with the anon key can read every row.
+                                 supabase/migrations/001_payouts.sql:2
+      Medium · 2
+      csrf                       A cross-site form can post here with the
+                                 session cookie.
+                                 POST /api/orders
+      brief-missing              public.payouts has no entry in the brief, so
+                                 who may read it is not stated.
+                                 supabase/migrations/001_payouts.sql:2
+      Info · 1
+      firebase-rules-permissive  Reads are open, writes are not.
+                                 storage.rules:4
+
+  ● Kerckhoffs found two high-severity issues.
+
+  Worked for 1s · ↓ 18 tokens"
+`;
+
+exports[`a Kerckhoffs scan on the screen > says what it found in one line, and Ctrl+O opens the findings by severity, at 105 columns 1`] = `
+"  ,,,,,,,,,,,       .a,                                                     ● ● ●                 v0.0.1
+  d8888888888P      Y88"                           aab
+      d8b     aa,,aa,aa ,aa,,aa, ,,aa,    ,aaa,, .ad8baa  ,,aaa,    ,aaa,,
+      d8b     d8b8PPY88 d8b8PP88bPPP88b ,d8PPP88b'P88PPP a8PPP88b,.d8PPP88b
+      d8b     d8P   '88 d88   d88   '88    ,,,a88  d8b  d8b,,,,d8b'88a,,,
+      d8b     d8b   '88 d8b   d88   .88 ad88PPP88  d8b  d8PPPPPPPP \`PP888bb
+      d8b     d8b   '88 d8b   d88   .88 d8b   a88  d8b, d8b,   aaaaaa,  ,88
+      d88     d8b   '88 d88   d88   '88 "88888P88  '888b \`888888P\` P88888P\`
+  Anthropic · claude-opus-5-5 · ~/shop
+
+  > is my app secure?
+
+  ● Ran Kerckhoffs
+    2 high, 2 medium, 1 info · 2.1s
+
+  ● Kerckhoffs found two high-severity issues.
+
+  Worked for 1s · ↓ 18 tokens"
+`;
+
+exports[`a Kerckhoffs scan on the screen > says what it found in one line, and Ctrl+O opens the findings by severity, at 105 columns 2`] = `
+"  ,,,,,,,,,,,       .a,                                                     ● ● ●                 v0.0.1
+  d8888888888P      Y88"                           aab
+      d8b     aa,,aa,aa ,aa,,aa, ,,aa,    ,aaa,, .ad8baa  ,,aaa,    ,aaa,,
+      d8b     d8b8PPY88 d8b8PP88bPPP88b ,d8PPP88b'P88PPP a8PPP88b,.d8PPP88b
+      d8b     d8P   '88 d88   d88   '88    ,,,a88  d8b  d8b,,,,d8b'88a,,,
+      d8b     d8b   '88 d8b   d88   .88 ad88PPP88  d8b  d8PPPPPPPP \`PP888bb
+      d8b     d8b   '88 d8b   d88   .88 d8b   a88  d8b, d8b,   aaaaaa,  ,88
+      d88     d8b   '88 d88   d88   '88 "88888P88  '888b \`888888P\` P88888P\`
+  Anthropic · claude-opus-5-5 · ~/shop
+
+  > is my app secure?
+
+  ● Ran Kerckhoffs
+    2 high, 2 medium, 1 info · 2.1s
+      High · 2
+      secret-in-repo             A Stripe secret key is committed in
+                                 STRIPE_SECRET_KEY.
+                                 .env:2
+      rls-disabled               Row-level security is off on public.payouts:
+                                 anyone with the anon key can read every row.
+                                 supabase/migrations/001_payouts.sql:2
+      Medium · 2
+      csrf                       A cross-site form can post here with the
+                                 session cookie.
+                                 POST /api/orders
+      brief-missing              public.payouts has no entry in the brief, so
+                                 who may read it is not stated.
+                                 supabase/migrations/001_payouts.sql:2
+      Info · 1
+      firebase-rules-permissive  Reads are open, writes are not.
+                                 storage.rules:4
+
+  ● Kerckhoffs found two high-severity issues.
+
+  Worked for 1s · ↓ 18 tokens"
+`;
+
+exports[`a Kerckhoffs scan on the screen > says what it found in one line, and Ctrl+O opens the findings by severity, at 120 columns 1`] = `
+"  ,,,,,,,,,,,       .a,                                                     ● ● ●                                v0.0.1
+  d8888888888P      Y88"                           aab
+      d8b     aa,,aa,aa ,aa,,aa, ,,aa,    ,aaa,, .ad8baa  ,,aaa,    ,aaa,,
+      d8b     d8b8PPY88 d8b8PP88bPPP88b ,d8PPP88b'P88PPP a8PPP88b,.d8PPP88b
+      d8b     d8P   '88 d88   d88   '88    ,,,a88  d8b  d8b,,,,d8b'88a,,,
+      d8b     d8b   '88 d8b   d88   .88 ad88PPP88  d8b  d8PPPPPPPP \`PP888bb
+      d8b     d8b   '88 d8b   d88   .88 d8b   a88  d8b, d8b,   aaaaaa,  ,88
+      d88     d8b   '88 d88   d88   '88 "88888P88  '888b \`888888P\` P88888P\`
+  Anthropic · claude-opus-5-5 · ~/shop
+
+  > is my app secure?
+
+  ● Ran Kerckhoffs
+    2 high, 2 medium, 1 info · 2.1s
+
+  ● Kerckhoffs found two high-severity issues.
+
+  Worked for 1s · ↓ 18 tokens"
+`;
+
+exports[`a Kerckhoffs scan on the screen > says what it found in one line, and Ctrl+O opens the findings by severity, at 120 columns 2`] = `
+"  ,,,,,,,,,,,       .a,                                                     ● ● ●                                v0.0.1
+  d8888888888P      Y88"                           aab
+      d8b     aa,,aa,aa ,aa,,aa, ,,aa,    ,aaa,, .ad8baa  ,,aaa,    ,aaa,,
+      d8b     d8b8PPY88 d8b8PP88bPPP88b ,d8PPP88b'P88PPP a8PPP88b,.d8PPP88b
+      d8b     d8P   '88 d88   d88   '88    ,,,a88  d8b  d8b,,,,d8b'88a,,,
+      d8b     d8b   '88 d8b   d88   .88 ad88PPP88  d8b  d8PPPPPPPP \`PP888bb
+      d8b     d8b   '88 d8b   d88   .88 d8b   a88  d8b, d8b,   aaaaaa,  ,88
+      d88     d8b   '88 d88   d88   '88 "88888P88  '888b \`888888P\` P88888P\`
+  Anthropic · claude-opus-5-5 · ~/shop
+
+  > is my app secure?
+
+  ● Ran Kerckhoffs
+    2 high, 2 medium, 1 info · 2.1s
+      High · 2
+      secret-in-repo             A Stripe secret key is committed in
+                                 STRIPE_SECRET_KEY.
+                                 .env:2
+      rls-disabled               Row-level security is off on public.payouts:
+                                 anyone with the anon key can read every row.
+                                 supabase/migrations/001_payouts.sql:2
+      Medium · 2
+      csrf                       A cross-site form can post here with the
+                                 session cookie.
+                                 POST /api/orders
+      brief-missing              public.payouts has no entry in the brief, so
+                                 who may read it is not stated.
+                                 supabase/migrations/001_payouts.sql:2
+      Info · 1
+      firebase-rules-permissive  Reads are open, writes are not.
+                                 storage.rules:4
+
+  ● Kerckhoffs found two high-severity issues.
+
+  Worked for 1s · ↓ 18 tokens"
+`;
+
+exports[`a Kerckhoffs scan on the screen > shows a row while it scans and ← 1 scan in the footer, without asking, at 60 columns 1`] = `
+"    ⠋ Kerckhoffs · scanning · 4s
+  ▸ ask on writes · ← 1 scan     claude-opus-5-5 · no agent"
+`;
+
+exports[`a Kerckhoffs scan on the screen > shows a row while it scans and ← 1 scan in the footer, without asking, at 80 columns 1`] = `
+"    ⠋ Kerckhoffs · scanning · 4s
+  ▸ ask on writes · esc to interrupt · ← 1 scan      claude-opus-5-5 · no agent"
+`;
+
+exports[`a Kerckhoffs scan on the screen > shows a row while it scans and ← 1 scan in the footer, without asking, at 105 columns 1`] = `
+"    ⠋ Kerckhoffs · scanning · 4s
+  ▸ ask on writes (shift+tab to cycle) · esc to interrupt · ← 1 scan          claude-opus-5-5 · no agent"
+`;
+
+exports[`a Kerckhoffs scan on the screen > shows a row while it scans and ← 1 scan in the footer, without asking, at 120 columns 1`] = `
+"    ⠋ Kerckhoffs · scanning · 4s
+  ▸ ask on writes (shift+tab to cycle) · esc to interrupt · ← 1 scan                         claude-opus-5-5 · no agent"
+`;

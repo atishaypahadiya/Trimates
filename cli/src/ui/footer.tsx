@@ -9,9 +9,10 @@ export type FooterInput = {
   columns: number;
   mode: Mode;
   running: boolean;
-  // Background shells running, and inspectors or coding agents.
+  // Background shells running, coding agents asked, and inspectors' scans.
   jobs: number;
   agents: number;
+  scans?: number;
   model: string;
   // Said after the model, never cut before the model is: the ChatGPT plan notice and the agent.
   tail: string;
@@ -25,8 +26,8 @@ export type FooterLayout = { label?: string; left: string; gap: number; right: s
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
-export function badge(jobs: number, agents: number): string {
-  const parts = [...(jobs ? [plural(jobs, 'job')] : []), ...(agents ? [plural(agents, 'agent')] : [])];
+export function badge(jobs: number, agents: number, scans = 0): string {
+  const parts = [...(jobs ? [plural(jobs, 'job')] : []), ...(agents ? [plural(agents, 'agent')] : []), ...(scans ? [plural(scans, 'scan')] : [])];
   return parts.length ? `← ${parts.join(', ')}` : '';
 }
 
@@ -67,7 +68,7 @@ export function footerLayout(input: FooterInput): FooterLayout {
   const label = MODE_LABEL[input.mode];
   const notes = input.columns >= 90 ? [' (shift+tab to cycle)', ' (shift+tab)', ''] : input.columns >= 70 ? [' (shift+tab)', ''] : [''];
   const hints = input.running ? ['esc to interrupt', 'esc'] : ['/ for commands'];
-  const jobs = badge(input.jobs, input.agents);
+  const jobs = badge(input.jobs, input.agents, input.scans);
   const rest = (note: string, hint?: string) => note + [hint, jobs].filter(Boolean).map((part) => ` · ${part}`).join('');
   const tries = [...notes.map((note) => rest(note, hints[0])), ...hints.slice(1).map((hint) => rest('', hint)), rest('')];
   const fitting = tries.find((left) => stringWidth(label + left) + 2 + stringWidth(rightOf(input.model)) <= room);

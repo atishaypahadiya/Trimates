@@ -1,0 +1,90 @@
+import { realpathSync } from 'node:fs';
+import { join } from 'node:path';
+import { HOME_SECRETS } from '../tools/paths.js';
+
+// The macOS sandbox profile every program Trimates hands work to runs in: coding agents and inspectors.
+
+const OPEN = '/usr/bin/open';
+
+// Seatbelt's quoting: a path is a string literal.
+const quote = (path: string) => `"${path.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
+// A path as the start of a Seatbelt regular expression.
+const literal = (path: string) => path.replace(/[\\^$.|?*+()[\]{}"]/g, (c) => `\\${c}`);
+const real = (paths: string[]) => [
+  ...new Set(
+    paths.flatMap((p) => {
+      try {
+        return [realpathSync(p)];
+      } catch {
+        return [];
+      }
+    }),
+  ),
+];
+
+// Where any program may write: devices (script's terminal among them) and the temporary folders.
+const SCRATCH = ['/dev', '/private/tmp', '/private/var/tmp', '/private/var/folders'];
+// Seatbelt's regular expressions have no flag to ignore case, and the disk ignores it: .ENV opens the same
+// file as .env would. Each letter becomes both of its cases.
+export const nocase = (re: string) => re.replace(/\\.|[a-z]/gi, (c) => (c.length === 2 ? c : `[${c.toLowerCase()}${c.toUpperCase()}]`));
+// File names that hold credentials wherever they are, as src/tools/paths.ts names them, one path part each.
+export const SECRET_PARTS = ['\\.env(\\.[^/]*)?', '[^/]*\\.pem', '[^/]*\\.key', '[^/]*\\.p12', '[^/]*\\.pfx', '[^/]*credentials[^/]*\\.json', '[^/]*secret[^/]*', 'id_(rsa|dsa|ecdsa|ed25519)'].map(nocase);
+// In an agent's own folder it keeps its sessions and logs, but not what it would load next time it starts:
+// settings, MCP servers, hooks, instructions, extensions, at any depth.
+const CONFIG = nocase('(.*/)?([^/]*\\.(json|jsonc|toml|ya?ml|md|sh|env)|(extensions|skills|plugins|hooks|commands|workflows|rules|agents)(/.*)?)');
+
+export type Fence = {
+  // Folders nothing may be written in: the project and Trimates' own home.
+  protect: string[];
+  home: string;
+  // The agent's own folders under the home folder, where it may write all but its configuration.
+  state?: string[];
+  // Credentials the agent itself must read to sign in, left readable for it alone.
+  ownSecrets?: string[];
+  // Folders it may not read either: Trimates' home, with saved conversations.
+  hide?: string[];
+  // Folders whose files it may read whatever their names, a scanner's project and its own code among them.
+  // The home folder's credential folders and the hidden ones stay refused inside them.
+  readable?: string[];
+  // No network at all, and no way round it through another app: no Apple events, no pasteboard.
+  offline?: boolean;
+  // The only programs it may start, by path; any other is refused. Left out, it may start any.
+  exec?: string[];
+  // No link of either kind made anywhere: one could point what Trimates reads afterwards at a credential.
+  noLinks?: boolean;
+};
+
+// Writing is refused everywhere but the scratch folders and the agent's own; inside the protected folders
+// even those give way. Reading is refused for every credential Trimates' own tools refuse. Later rules win,
+// so each one narrows the one before. Paths are resolved first: Seatbelt sees the real path an access goes
+// to, so a link cannot get around it.
+export function fenceProfile(fence: Fence): string {
+  const home = real([fence.home])[0] ?? fence.home;
+  const protect = real(fence.protect);
+  const state = real((fence.state ?? []).map((s) => join(home, s)));
+  const own = new Set(fence.ownSecrets ?? []);
+  const secrets = HOME_SECRETS.filter((s) => !own.has(s)).map((s) => join(home, s));
+  const subpaths = (paths: string[]) => paths.map((p) => ` (subpath ${quote(p)})`).join('');
+  // Credential names count under the home folder and the project; nowhere else, so the system's own
+  // certificate bundle stays readable.
+  const roots = [home, ...protect.filter((p) => p !== home && !p.startsWith(`${home}/`))];
+  const names = roots.flatMap((root) => SECRET_PARTS.map((part) => ` (regex #"^${literal(root)}/(.*/)?${part}(/.*)?$")`)).join('');
+  return [
+    '(version 1)',
+    '(allow default)',
+    '(deny file-write*)',
+    `(allow file-write*${subpaths([...SCRATCH, ...state])})`,
+    // A link made there could lead a later write anywhere; a hard link from elsewhere Seatbelt already refuses.
+    ...(state.length ? [`(deny file-write*${state.map((p) => ` (regex #"^${literal(p)}/${CONFIG}$")`).join('')})`, `(deny file-link${subpaths(state)})`, `(deny file-write-create (require-all (require-any${subpaths(state)}) (vnode-type SYMLINK)))`] : []),
+    ...(protect.length ? [`(deny file-write*${subpaths(protect)})`] : []),
+    ...(fence.readable?.length
+      ? [`(deny file-read*${names})`, `(allow file-read*${subpaths(real(fence.readable))})`, `(deny file-read*${subpaths([...secrets, ...real(fence.hide ?? [])])})`]
+      : [`(deny file-read*${subpaths([...secrets, ...real(fence.hide ?? [])])}${names})`]),
+    // An agent that cannot find its sign-in starts a new one in the browser (seen with agy); it should fail
+    // instead, for the person to sign in to it outside Trimates.
+    `(deny process-exec (literal "${OPEN}"))`,
+    ...(fence.offline ? ['(deny network*)', '(deny appleevent-send)', '(deny mach-lookup (global-name "com.apple.pasteboard.1"))'] : []),
+    ...(fence.exec ? ['(deny process-exec)', `(allow process-exec${[...new Set([...fence.exec, ...real(fence.exec)])].map((p) => ` (literal ${quote(p)})`).join('')})`] : []),
+    ...(fence.noLinks ? ['(deny file-link)', '(deny file-write-create (vnode-type SYMLINK))'] : []),
+  ].join('\n');
+}

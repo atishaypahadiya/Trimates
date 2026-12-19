@@ -44,6 +44,8 @@ describe('the footer', () => {
     expect(badge(3, 0)).toBe('← 3 jobs');
     expect(badge(0, 1)).toBe('← 1 agent');
     expect(badge(2, 3)).toBe('← 2 jobs, 3 agents');
+    expect(badge(0, 0, 1)).toBe('← 1 scan');
+    expect(badge(1, 1, 2)).toBe('← 1 job, 1 agent, 2 scans');
   });
 
   it('renders as one row, never wrapped, at the narrowest width', () => {

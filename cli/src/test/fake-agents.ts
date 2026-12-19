@@ -102,7 +102,6 @@ export function fakeAgents(dir: string, plans: Partial<Record<AgentId, FakeAgent
   };
 }
 
-// Whether a process is still there.
 // Whether a process has ended within ms. Straight after SIGKILL it still answers signal 0 for a moment
 // while the kernel takes it down, so a single look can see one that is already on its way out.
 export async function gone(pid: number | undefined, ms = 1000): Promise<boolean> {

@@ -1,0 +1,156 @@
+import { existsSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { afterAll, describe, expect, it } from 'vitest';
+import { fakeInspector, report1 } from '../test/fake-inspectors.js';
+import { detectInspectors, INSPECTORS, inspectorOf } from './index.js';
+import { KERCKHOFFS, parseKerckhoffs } from './kerckhoffs.js';
+import { findingsFromOutput, readReport } from './report.js';
+import { inspect } from './runner.js';
+import { bySeverity, countsText, noCounts } from './types.js';
+
+const dirs: string[] = [];
+const temp = (name: string) => {
+  const d = realpathSync(mkdtempSync(join(tmpdir(), `trimates-${name}-`)));
+  dirs.push(d);
+  return d;
+};
+afterAll(() => {
+  for (const d of dirs) rmSync(d, { recursive: true, force: true });
+});
+
+const FINDINGS = report1([
+  { check: 'brief-missing', severity: 'warning', file: 'supabase/migrations/001.sql', line: 2, message: 'public.payouts has no entry in the brief.' },
+  { check: 'rls-disabled', severity: 'error', file: 'supabase/migrations/001.sql', line: 2, message: 'Row-level security is off on public.payouts.' },
+  { check: 'csrf', severity: 'error', endpoint: 'POST /orders', message: 'A cross-site form can post to it with the session cookie.' },
+  { check: 'firebase-rules-permissive', severity: 'info', resource: 'storage/{all=**}', message: 'Reads only.' },
+]);
+
+describe('finding the inspectors', () => {
+  it('finds Kerckhoffs on PATH with its version, and says when it is not there', async () => {
+    const here = fakeInspector(temp('k'), {});
+    expect(await detectInspectors({ PATH: here.path })).toEqual([{ id: 'kerckhoffs', status: 'found', path: here.program, version: '0.6.0' }]);
+    expect(await detectInspectors({ PATH: '/usr/bin:/bin' })).toEqual([{ id: 'kerckhoffs', status: 'missing' }]);
+    // Only --version is ever run to find it.
+    expect(here.calls()).toEqual([]);
+  });
+
+  it('gives up on one that does not answer --version within the limit, and leaves nothing running', async () => {
+    const hung = fakeInspector(temp('k'), { version: 'hang' });
+    const started = Date.now();
+    expect(await detectInspectors({ PATH: hung.path }, 400)).toEqual([{ id: 'kerckhoffs', status: 'hung', path: hung.program }]);
+    expect(Date.now() - started).toBeLessThan(1500);
+  });
+
+  it('names each inspector with what it is for', () => {
+    expect(INSPECTORS.map((i) => `${i.id} ${i.name} ${i.kind} offline=${i.offline}`)).toEqual(['kerckhoffs Kerckhoffs security offline=true']);
+    expect(inspectorOf('kerckhoffs')).toBe(KERCKHOFFS);
+    expect(inspectorOf('itten')).toBeUndefined();
+    expect(KERCKHOFFS.args({ target: '.', out: '/tmp/r.json' })).toEqual(['.', '--out', '/tmp/r.json']);
+  });
+});
+
+describe('reading report/1', () => {
+  it('takes each finding with its rule, severity, place and message, wherever the place is', () => {
+    const r = readReport(JSON.stringify(FINDINGS));
+    expect(r).toEqual({
+      status: 'complete',
+      unread: 0,
+      findings: [
+        { rule: 'brief-missing', severity: 'medium', file: 'supabase/migrations/001.sql', line: 2, message: 'public.payouts has no entry in the brief.' },
+        { rule: 'rls-disabled', severity: 'high', file: 'supabase/migrations/001.sql', line: 2, message: 'Row-level security is off on public.payouts.' },
+        { rule: 'csrf', severity: 'high', file: 'POST /orders', message: 'A cross-site form can post to it with the session cookie.' },
+        { rule: 'firebase-rules-permissive', severity: 'info', file: 'table storage/{all=**}', message: 'Reads only.' },
+      ],
+    });
+  });
+
+  it('counts a finding it cannot read, and refuses what is not a report/1', () => {
+    const odd = { ...FINDINGS, findings: [...FINDINGS.findings, { check: 'x' }, 'nonsense'] };
+    expect((readReport(JSON.stringify(odd)) as { unread: number }).unread).toBe(2);
+    expect(readReport('{"schema":"report/1","status":"complete","findin')).toEqual({ error: expect.stringMatching(/^the report is not JSON/) });
+    expect(readReport('{"schema":"report/2","status":"complete","findings":[]}')).toEqual({ error: 'the report is report/2, not report/1' });
+    expect(readReport('[]')).toEqual({ error: 'the report is of no known schema, not report/1' });
+  });
+
+  it('reads findings from what was printed, for when the report is gone', () => {
+    expect(
+      findingsFromOutput([
+        'error   rls-disabled  supabase/migrations/001.sql:2  Row-level security is off on public.payouts.',
+        'warning csp-missing    No Content-Security-Policy.',
+        'complete: 2 finding(s). Report: out.json',
+      ]),
+    ).toEqual([
+      { rule: 'rls-disabled', severity: 'high', file: 'supabase/migrations/001.sql', line: 2, message: 'Row-level security is off on public.payouts.' },
+      { rule: 'csp-missing', severity: 'medium', file: '(no location)', message: 'No Content-Security-Policy.' },
+    ]);
+  });
+});
+
+describe("Kerckhoffs' exit codes", () => {
+  const empty = JSON.stringify(report1([]));
+  it('0 with no findings is a pass', () => {
+    expect(parseKerckhoffs({ code: 0, lines: [], report: empty })).toEqual({ status: 'pass', counts: noCounts(), findings: [] });
+  });
+
+  it('1 is findings, counted by severity', () => {
+    const r = parseKerckhoffs({ code: 1, lines: [], report: JSON.stringify(FINDINGS) });
+    expect(r.status).toBe('findings');
+    expect(r.counts).toEqual({ critical: 0, high: 2, medium: 1, low: 0, info: 1 });
+    expect(countsText(r.counts)).toBe('2 high, 1 medium, 1 info');
+  });
+
+  it('0 with info findings alone is a pass that still lists them', () => {
+    const r = parseKerckhoffs({ code: 0, lines: [], report: JSON.stringify(report1([{ check: 'x', severity: 'info', file: 'a.rules', message: 'Reads only.' }])) });
+    expect(r).toMatchObject({ status: 'pass', counts: { info: 1 } });
+  });
+
+  it('3 is a pass that says what could not be read, so its silence is not taken for clean', () => {
+    const r = parseKerckhoffs({ code: 3, lines: [], report: JSON.stringify({ ...report1([]), status: 'partial', reason: 'not everything could be read: .env.local: not read (EACCES)' }) });
+    expect(r).toEqual({ status: 'pass', counts: noCounts(), findings: [], partial: 'not everything could be read: .env.local: not read (EACCES)' });
+  });
+
+  it('2 is an error with the reason it refused', () => {
+    const r = parseKerckhoffs({ code: 2, lines: [], report: JSON.stringify({ ...report1([]), status: 'refused', reason: 'kerckhoffs.config.json cannot be read' }) });
+    expect(r).toEqual({ status: 'error', counts: noCounts(), findings: [], error: 'Kerckhoffs refused the scan: kerckhoffs.config.json cannot be read' });
+  });
+
+  it('64, 70, an unknown code or none is an error with what it said, never findings', () => {
+    expect(parseKerckhoffs({ code: 70, lines: ['kerckhoffs: internal failure during the scan (TypeError: x), so no report can be relied on'], report: empty }).error).toBe('Kerckhoffs failed (exit 70): kerckhoffs: internal failure during the scan (TypeError: x), so no report can be relied on');
+    expect(parseKerckhoffs({ code: 64, lines: ['usage: node bin/kerckhoffs.js <dir>'] }).error).toBe('Kerckhoffs was given a wrong argument (exit 64): usage: node bin/kerckhoffs.js <dir>');
+    expect(parseKerckhoffs({ code: 5, lines: [] }).status).toBe('error');
+    expect(parseKerckhoffs({ code: null, lines: [] }).error).toBe('Kerckhoffs ended without an exit code');
+  });
+
+  it('1 with a broken report takes the findings from what it printed, and says so', () => {
+    const r = parseKerckhoffs({ code: 1, lines: ['error   rls-disabled  supabase/migrations/001.sql:2  Row-level security is off.', 'complete: 1 finding(s).'], report: '{"schema":"report/1","findings":[{"che' });
+    expect(r).toMatchObject({ status: 'findings', counts: { high: 1 }, partial: expect.stringMatching(/^the report is not JSON.*; these are from what Kerckhoffs printed$/) });
+  });
+
+  it('1 with neither a report nor a finding printed is an error, not a pass', () => {
+    expect(parseKerckhoffs({ code: 1, lines: [], reportError: 'no report was written' })).toEqual({ status: 'error', counts: noCounts(), findings: [], error: 'Kerckhoffs found failing findings, but no report was written and its output names none' });
+  });
+
+  it('orders findings most severe first, then by place', () => {
+    const r = parseKerckhoffs({ code: 1, lines: [], report: JSON.stringify(FINDINGS) });
+    expect(bySeverity(r.findings).map((f) => f.rule)).toEqual(['csrf', 'rls-disabled', 'brief-missing', 'firebase-rules-permissive']);
+  });
+});
+
+describe('one run, end to end', () => {
+  it('runs the scan in the folder, the report to a file of its own that is gone afterwards, and reads it', async () => {
+    const project = temp('project');
+    const fake = fakeInspector(temp('k'), { report: FINDINGS, exit: 1, lines: ['error   rls-disabled  supabase/migrations/001.sql:2  Row-level security is off.'] });
+    const r = await inspect({ adapter: KERCKHOFFS, path: fake.program, target: project, env: { PATH: fake.path, ANTHROPIC_API_KEY: 'sk-ant-held-by-trimates-only' }, home: temp('home'), trimatesHome: temp('th') }).done;
+    expect(r).toMatchObject({ status: 'findings', counts: { high: 2, medium: 1, info: 1 } });
+    expect(r.raw).toEqual(['error   rls-disabled  supabase/migrations/001.sql:2  Row-level security is off.']);
+    const call = fake.calls()[0]!;
+    expect(call.argv).toEqual(['.', '--out', call.out]);
+    expect(call.cwd).toBe(project);
+    expect(dirname(call.out!)).toMatch(/trimates-report-/);
+    expect(existsSync(dirname(call.out!))).toBe(false);
+    // A key Trimates holds and the person's shell does not never reaches it.
+    expect(call.env.ANTHROPIC_API_KEY).toBeUndefined();
+    expect(call.env.NO_COLOR).toBe('1');
+  });
+});

@@ -1,0 +1,85 @@
+// The contract every inspector meets, whatever it inspects: Kerckhoffs now, Itten and Erlang next. The
+// runner, the tool and the screen know only this.
+
+export type InspectorKind = 'security' | 'design' | 'reliability';
+
+export type Severity = 'critical' | 'high' | 'medium' | 'low' | 'info';
+// Most severe first: the order findings are shown and sent in.
+export const SEVERITIES: readonly Severity[] = ['critical', 'high', 'medium', 'low', 'info'];
+
+export type Counts = Record<Severity, number>;
+
+export type Finding = {
+  // The check, as the inspector names it.
+  rule: string;
+  severity: Severity;
+  // Where it is: a file relative to the folder inspected, or, for a finding on no file, the endpoint or
+  // resource it is on (GET /orders, table public.payouts).
+  file: string;
+  line?: number;
+  message: string;
+  snippet?: string;
+};
+
+// pass: it judged and found nothing failing. findings: it found something. error: it judged nothing that
+// can be relied on (refused, crashed, timed out, stopped, or its report could not be read).
+export type InspectorStatus = 'pass' | 'findings' | 'error';
+
+export type InspectorResult = {
+  status: InspectorStatus;
+  counts: Counts;
+  findings: Finding[];
+  // Set when it ran but not everything could be judged: what was left out. Silence then vouches for nothing.
+  partial?: string;
+  // Why there is no result to rely on, when status is error.
+  error?: string;
+  // Set when it was cut short rather than ending by itself.
+  ended?: 'stopped' | 'timedOut';
+  ms: number;
+  // Everything it printed, cleaned and scrubbed, newest kept when there was too much.
+  raw: string[];
+};
+
+// What the runner hands an adapter to read: how the program ended, what it printed, and the report it wrote.
+export type RunOutput = { code: number | null; lines: string[]; report?: string; reportError?: string };
+
+export type InspectorAdapter = {
+  id: string;
+  name: string;
+  kind: InspectorKind;
+  description: string;
+  // The program on PATH, and how to get it when it is not there.
+  binary: string;
+  install: string;
+  // Whether a run reaches no network. An offline inspector is fenced off the network as well, and runs
+  // without asking inside the project; any other asks first, as a coding agent does.
+  offline: boolean;
+  // Whether it must read files named like credentials in the folder it inspects (.env, *.pem), as a
+  // security scanner must. Its own code is readable either way.
+  readsSecrets: boolean;
+  // Whether a run starts other programs. One that does not may start nothing but itself and its interpreter.
+  startsProcesses: boolean;
+  // The arguments for one read-only run on target, writing its report to out.
+  args(input: { target: string; out: string }): string[];
+  // The result, from however the run went. Never throws: anything it cannot read is an error result.
+  parse(run: RunOutput): Omit<InspectorResult, 'ms' | 'raw'>;
+};
+
+export const noCounts = (): Counts => ({ critical: 0, high: 0, medium: 0, low: 0, info: 0 });
+
+export function countOf(findings: Finding[]): Counts {
+  const counts = noCounts();
+  for (const f of findings) counts[f.severity]++;
+  return counts;
+}
+
+// Most severe first, then by file and line, so the same report always reads the same way.
+export function bySeverity(findings: Finding[]): Finding[] {
+  return [...findings].sort((a, b) => SEVERITIES.indexOf(a.severity) - SEVERITIES.indexOf(b.severity) || a.file.localeCompare(b.file) || (a.line ?? 0) - (b.line ?? 0) || a.rule.localeCompare(b.rule));
+}
+
+// "2 high, 1 medium", or "no findings".
+export function countsText(counts: Counts): string {
+  const parts = SEVERITIES.filter((s) => counts[s]).map((s) => `${counts[s]} ${s}`);
+  return parts.length ? parts.join(', ') : 'no findings';
+}
