@@ -3,7 +3,7 @@ import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, w
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
-import { exampleValues, hiding, isEnvExample, unchanged } from './env-examples.js';
+import { envFileValues, exampleValues, hiding, isEnvExample, locatedValues, unchanged } from './env-examples.js';
 
 const dirs: string[] = [];
 const temp = () => {
@@ -156,5 +156,69 @@ describe('the values Trimates hides', () => {
     rmSync(join(dir, '.env.sample'));
     rmSync(join(dir, '.env.example'));
     expect(unchanged(dir, r.files)).toBe(false);
+  });
+});
+
+describe('the values an inspector that reads credentials may say back', () => {
+  const secret = () => `${randomBytes(12).toString('base64url').replace(/[-_]/g, 'Q')}9`;
+
+  it('are every value of every env file in the folder and below, not under node_modules or .git, and never through a link', () => {
+    const dir = temp();
+    const outside = temp();
+    const [top, local, nested, vercel, deps, git, linked] = Array.from({ length: 7 }, secret);
+    mkdirSync(join(dir, 'apps', 'web', '.vercel'), { recursive: true });
+    mkdirSync(join(dir, 'node_modules', 'pkg'), { recursive: true });
+    mkdirSync(join(dir, '.git'), { recursive: true });
+    writeFileSync(join(dir, '.env'), `STRIPE_SECRET_KEY=${top}\n`);
+    writeFileSync(join(dir, '.env.local'), `export DB_PASSWORD="${local}"\n`);
+    writeFileSync(join(dir, 'apps', 'web', '.env.production'), `API_TOKEN: ${nested}\n`);
+    writeFileSync(join(dir, 'apps', 'web', '.vercel', '.env.development.local'), `VERCEL_TOKEN=${vercel}\n`);
+    writeFileSync(join(dir, 'node_modules', 'pkg', '.env'), `X=${deps}\n`);
+    writeFileSync(join(dir, '.git', '.env'), `X=${git}\n`);
+    writeFileSync(join(outside, '.env'), `X=${linked}\n`);
+    symlinkSync(join(outside, '.env'), join(dir, 'apps', '.env'));
+    symlinkSync(outside, join(dir, 'linked-folder'));
+    const values = envFileValues(dir);
+    for (const v of [top, local, nested, vercel]) expect(values).toContain(v);
+    for (const v of [deps, git, linked]) expect(values).not.toContain(v);
+    for (const key of ['STRIPE_SECRET_KEY', 'DB_PASSWORD', 'API_TOKEN', 'VERCEL_TOKEN']) expect(values).not.toContain(key);
+  });
+
+  it('include the value at each place a finding gives: the exact span, or every value on the line when there is no span to trust', () => {
+    const dir = temp();
+    const [inCode, onLine, wrongSpan] = [`sk_live_${secret()}`, secret(), secret()];
+    mkdirSync(join(dir, 'src'));
+    const code = `const client = new StripeClient('${inCode}');`;
+    writeFileSync(join(dir, 'src', 'pay.ts'), `import StripeClient from 'stripe';\n${code}\n`);
+    writeFileSync(join(dir, 'docker-compose.yml'), `services:\n  db:\n    environment:\n      POSTGRES_PASSWORD: ${onLine}\n      OTHER: ${wrongSpan}\n`);
+    const values = locatedValues(dir, [
+      { file: 'src/pay.ts', line: 2, column: code.indexOf(inCode) + 1, length: inCode.length, prefix: 'sk_live_' },
+      { file: 'docker-compose.yml', line: 4 },
+      // A span that does not open with its prefix is not trusted: the line is read whole instead.
+      { file: 'docker-compose.yml', line: 5, column: 1, length: 8, prefix: 'sk_live_' },
+    ]);
+    expect(values).toContain(inCode);
+    expect(values).toContain(onLine);
+    expect(values).toContain(wrongSpan);
+    // The span alone: the code around it stays readable, though read whole the line would hide it.
+    expect(values).not.toContain('StripeClient');
+    expect(values).not.toContain('POSTGRES_PASSWORD');
+  });
+
+  it('are read only from a plain file inside the folder: never through a link, above it or at an absolute path', () => {
+    const dir = temp();
+    const outside = temp();
+    const away = secret();
+    writeFileSync(join(outside, 'keys.txt'), `TOKEN=${away}\n`);
+    mkdirSync(join(dir, 'sub'));
+    symlinkSync(join(outside, 'keys.txt'), join(dir, 'keys.txt'));
+    symlinkSync(outside, join(dir, 'sub', 'out'));
+    const values = locatedValues(join(dir, 'sub'), [
+      { file: '../keys.txt', line: 1 },
+      { file: join(outside, 'keys.txt'), line: 1 },
+      { file: 'out/keys.txt', line: 1 },
+    ]);
+    expect(values).toEqual([]);
+    expect(locatedValues(dir, [{ file: 'keys.txt', line: 1 }, { file: 'missing.txt', line: 1 }, { file: 'sub', line: 1 }])).toEqual([]);
   });
 });
