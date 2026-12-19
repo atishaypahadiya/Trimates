@@ -459,6 +459,8 @@ export class SessionRules {
   private readonly origins = new Set<string>();
   // Coding agents the person said to ask without asking them first, this session.
   private readonly agents = new Set<string>();
+  // Inspectors of pages the person said to run without asking, each for one address, this session.
+  private readonly inspectors = new Set<string>();
   mode: Mode = 'ask';
   // Auto mode's yes: a tier 2 command whose every part reads, or has a prefix a rule could hold, with
   // nothing substituted, redirected or globbed, which no rule could cover either. Each part on its own, so a
@@ -493,10 +495,20 @@ export class SessionRules {
   listAgents(): string[] {
     return [...this.agents];
   }
+  addInspector(key: string) {
+    this.inspectors.add(key);
+  }
+  hasInspector(key: string): boolean {
+    return this.inspectors.has(key);
+  }
+  listInspectors(): string[] {
+    return [...this.inspectors];
+  }
   clear() {
     this.prefixes.clear();
     this.origins.clear();
     this.agents.clear();
+    this.inspectors.clear();
   }
   allows(command: string, where: { cwd: string; home: string }): boolean {
     if (!this.prefixes.size || /[`<>()$*?[{]/.test(command)) return false;

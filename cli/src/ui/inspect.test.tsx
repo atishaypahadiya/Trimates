@@ -4,11 +4,12 @@ import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { gone } from '../test/fake-agents.js';
 import type { FakeBrainScript } from '../test/fake-brain.js';
-import { type FakeInspectorPlan, fakeInspector, report1 } from '../test/fake-inspectors.js';
+import { type FakeInspectorPlan, fakeInspector, fakeItten, ittenReport, report1 } from '../test/fake-inspectors.js';
 import { body, renderAt, screen, settled, tick, unmountAll, until } from '../test/render.js';
 import { services } from '../test/services.js';
 import { App } from './app.js';
 import { findingLines } from './blocks.js';
+import { ANSWER_GUARD_MS } from './permission.js';
 
 let dir: string;
 let folder: string;
@@ -109,6 +110,97 @@ describe('a Kerckhoffs scan on the screen', () => {
     const done = await until(r, (f) => f.includes('two high-severity issues'));
     expect(screen(done).transcript.join('\n')).toMatch(/✗ Ran Kerckhoffs\n {4}stopped after \d+\.\ds/);
   });
+});
+
+const PAGE = ittenReport([
+  { check: 'spacing-scale', severity: 'warning', sel: 'body > main > h1', message: '21.44 px is fractional, usually compounded from em or percentage maths; used 2 times as margin-top, margin-bottom.' },
+  { check: 'overflow', severity: 'error', sel: 'body > div.hero', message: 'Sticks out 193 px past the right edge; the page scrolls sideways (WCAG 1.4.10, LAY-03).' },
+  { check: 'measure', severity: 'info', sel: 'main > p', message: 'Lines run to 92 characters at 1440 px.' },
+]);
+const checking = (): FakeBrainScript => ({ replies: [[{ tool: 'run_inspector', input: { inspector: 'itten', url: 'http://localhost:5173/' } }], ['Itten found one layout error.']] });
+function ittenApp(plan: FakeInspectorPlan, columns = 80) {
+  const fake = fakeItten(mkdtempSync(join(dir, `fake-${n++}-`)), { report: PAGE, exit: 1, ...plan });
+  const s = services({ trustedFolders: [folder] }, { env: { ANTHROPIC_API_KEY: 'sk-ant-test', PATH: fake.path }, script: checking(), home: dir });
+  const r = renderAt(<App version="0.0.1" folder={folder} services={s} />, columns, 44);
+  return { r, fake };
+}
+async function yes(r: ReturnType<typeof renderAt>) {
+  await until(r, (f) => f.includes('Run Itten (read-only)'), 4000);
+  await new Promise((resolve) => setTimeout(resolve, ANSWER_GUARD_MS + 50));
+  r.stdin.write('\r');
+}
+
+describe('an Itten check on the screen', () => {
+  for (const columns of [60, 80, 105, 120])
+    it(`asks first, naming the page and the one port the browser may reach, at ${columns} columns`, async () => {
+      const { r, fake } = ittenApp({}, columns);
+      await say(r, 'how does my landing page look?');
+      // The row above the box spins while it waits, every 100ms.
+      const frame = await settled(r, (f) => f.includes('Run Itten (read-only)'), { quietMs: 60, ms: 8000 });
+      expect(fake.calls()).toEqual([]);
+      expect(body(frame)).toContain("don't ask again for Itten on");
+      expect(steady(body(frame))).toMatchSnapshot();
+    }, 15_000);
+
+  for (const columns of [60, 80, 105, 120])
+    it(`shows a row while it checks and ← 1 scan in the footer, at ${columns} columns`, async () => {
+      const { r } = ittenApp({ hang: true }, columns);
+      await say(r, 'how does my landing page look?');
+      await yes(r);
+      const frame = await settled(r, (f) => f.includes('scanning') && f.includes('← 1 scan'), { quietMs: 60, ms: 8000 });
+      const below = screen(frame).below.map((l) => l.trimEnd());
+      expect(below.find((l) => l.includes('scanning'))!.trim()).toMatch(/^[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] Itten · scanning · \d+s$/);
+      expect(below.at(-1)).toMatch(/← 1 scan/);
+      expect(steady(below.join('\n'))).toMatchSnapshot();
+    }, 15_000);
+
+  for (const columns of [60, 80, 105, 120])
+    it(`says what it found in one line, and Ctrl+O opens the findings by severity on their elements, at ${columns} columns`, async () => {
+      const { r } = ittenApp({}, columns);
+      await say(r, 'how does my landing page look?');
+      await yes(r);
+      const short = await settled(r, (f) => f.includes('one layout error'));
+      const transcript = screen(short).transcript.join('\n');
+      expect(transcript).toMatch(/● Ran Itten\n {4}1 high, 1 medium, 1 info · \d+\.\ds/);
+      expect(transcript).not.toContain('body > div.hero');
+      expect(steady(transcript)).toMatchSnapshot();
+      r.stdin.write(CTRL_O);
+      const open = await settled(r, (f) => f.includes('body > div.hero'));
+      expect(steady(screen(open).transcript.join('\n'))).toMatchSnapshot();
+    }, 15_000);
+
+  it("remembers don't ask again for that page's address, and /permissions lists it", async () => {
+    const { r } = ittenApp({ report: ittenReport([]), exit: 0 });
+    await say(r, 'how does my landing page look?');
+    await until(r, (f) => f.includes('Run Itten (read-only)'), 4000);
+    await new Promise((resolve) => setTimeout(resolve, ANSWER_GUARD_MS + 50));
+    r.stdin.write('2');
+    await until(r, (f) => f.includes('one layout error'), 6000);
+    await tick();
+    r.stdin.write('/permissions');
+    await tick();
+    r.stdin.write('\r');
+    const shown = await until(r, (f) => f.includes('Pages to inspect'));
+    expect(shown).toMatch(/Pages to inspect +Itten on localhost:5173/);
+  }, 15_000);
+
+  it('opens the output with ←, naming the page it is on, and x stops it', async () => {
+    const { r, fake } = ittenApp({ lines: ['Loading http://localhost:5173/'], hang: true, ignoreTerm: true });
+    await say(r, 'how does my landing page look?');
+    await yes(r);
+    await until(r, (f) => f.includes('scanning'), 4000);
+    await tick();
+    r.stdin.write(LEFT);
+    await until(r, (f) => f.includes('enter to see output · x to stop'));
+    r.stdin.write('\r');
+    const open = await until(r, (f) => f.includes('Loading http://localhost:5173/'));
+    expect(open).toContain('on http://localhost:5173/');
+    r.stdin.write('x');
+    await until(r, (f) => /Itten · stopped · \d+s/.test(f), 6000);
+    expect(await gone(fake.calls()[0]!.pid)).toBe(true);
+    const done = await until(r, (f) => f.includes('one layout error'));
+    expect(screen(done).transcript.join('\n')).toMatch(/✗ Ran Itten\n {4}stopped after \d+\.\ds/);
+  }, 15_000);
 });
 
 describe('the findings, opened', () => {

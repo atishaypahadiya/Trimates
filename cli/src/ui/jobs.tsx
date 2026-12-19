@@ -50,7 +50,7 @@ export function Jobs({ jobs, focused, frame, tail, viewRows, onLeave, onStop }: 
     return (
       <Box flexDirection="column">
         <Row job={shown} frame={frame} marker="  " />
-        <Text dimColor wrap="truncate-end">{shown.kind === 'agent' ? `    asked: ${printable(shown.command.split('\n')[0] ?? '')}` : shown.kind === 'inspector' ? `    in ${printable(shown.command)}` : `    $ ${printable(shown.command)}`}</Text>
+        <Text dimColor wrap="truncate-end">{shown.kind === 'agent' ? `    asked: ${printable(shown.command.split('\n')[0] ?? '')}` : shown.kind === 'inspector' ? `    ${/^https?:\/\//.test(shown.command) ? 'on' : 'in'} ${printable(shown.command)}` : `    $ ${printable(shown.command)}`}</Text>
         {lines.length ? (
           lines.map((line, i) => (
             <Text key={i} wrap="truncate-end">{`    ${printable(line)}`}</Text>
