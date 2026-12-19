@@ -1,9 +1,10 @@
 import { spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { onPath } from '../agents/detect.js';
 import { gone } from '../test/fake-agents.js';
 import type { FakeBrainScript } from '../test/fake-brain.js';
 import { erlangReport, type FakeInspectorPlan, fakeErlang, fakeInspector, fakeItten, ittenReport, report1 } from '../test/fake-inspectors.js';
@@ -350,4 +351,41 @@ describe('a Kerckhoffs scan of a repository with a .env committed', () => {
     const seen = [r.allFrames(), sent, JSON.stringify([...s.sessions.saved.values()])].join('\n');
     for (const value of values) expect(seen).not.toContain(value);
   });
+});
+
+// The real Kerckhoffs through the whole app, only when asked for: TRIMATES_REAL_INSPECTORS=1, with it on PATH or
+// at TRIMATES_KERCKHOFFS (its bin/kerckhoffs.js).
+describe.skipIf(process.env.TRIMATES_REAL_INSPECTORS !== '1')('the real Kerckhoffs on a repository with a .env committed', () => {
+  it('names each key, the file and a masked fingerprint, and no value reaches the screen, the findings, the model or the saved session', async () => {
+    const real = process.env.TRIMATES_KERCKHOFFS ?? onPath('kerckhoffs', process.env);
+    expect(real, 'kerckhoffs is not on PATH; set TRIMATES_KERCKHOFFS to its bin/kerckhoffs.js').toBeTruthy();
+    const bin = mkdtempSync(join(dir, 'real-bin-'));
+    symlinkSync(real!, join(bin, 'kerckhoffs'));
+    const repo = join(dir, 'real-repo');
+    mkdirSync(repo, { recursive: true });
+    const run = (n: number, alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789') => Array.from(randomBytes(n), (b) => alphabet[b % alphabet.length]).join('');
+    const stripe = `sk_live_${run(99)}`;
+    const aws = `AKIA${run(16, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567')}`;
+    const session = randomBytes(16).toString('hex');
+    const password = `Pw-${run(14)}`;
+    const url = `postgres://app:${password}@db.${run(10, 'abcdefghij')}.example.co:5432/app`;
+    writeFileSync(join(repo, '.env'), `STRIPE_SECRET_KEY=${stripe}\nAWS_ACCESS_KEY_ID=${aws}\nSESSION_SECRET=${session}\nDATABASE_URL=${url}\n`);
+    const git = (...args: string[]) => expect(spawnSync('git', args, { cwd: repo, env: { PATH: process.env.PATH, HOME: dir, GIT_CONFIG_NOSYSTEM: '1', GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.invalid', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.invalid' } }).status).toBe(0);
+    git('init', '-q');
+    git('add', '.env');
+    git('commit', '-qm', 'init');
+    const script: FakeBrainScript = { replies: [[{ tool: 'run_inspector', input: { inspector: 'kerckhoffs' } }], ['Kerckhoffs found keys committed in .env.']] };
+    const s = services({ trustedFolders: [repo] }, { env: { ANTHROPIC_API_KEY: 'sk-ant-test', PATH: `${bin}:${dirname(process.execPath)}:/usr/bin:/bin:/usr/sbin:/sbin` }, script, home: dir });
+    const r = renderAt(<App version="0.0.1" folder={repo} services={s} />, 100, 44);
+    await say(r, 'is anything secret committed?');
+    await settled(r, (f) => f.includes('keys committed in .env'), { ms: 30_000 });
+    r.stdin.write(CTRL_O);
+    await settled(r, (f) => f.includes('secret-in-repo'));
+    const sent = JSON.stringify(s.brains.map((b) => b.sent));
+    expect(sent).toContain('secret-in-repo .env:1: Holds a secret key (stripe) in STRIPE_SECRET_KEY: sk_live_… (107 characters). The file is committed.');
+    expect(sent).toContain('secret-in-repo .env:2: Holds an access key ID (aws) in AWS_ACCESS_KEY_ID: AKIA… (20 characters). The file is committed.');
+    expect(sent).toContain('Sets SESSION_SECRET, whose name says it is secret, to a value.');
+    const seen = [r.allFrames(), sent, JSON.stringify([...s.sessions.saved.values()])].join('\n');
+    for (const value of [stripe, aws, session, url, password, stripe.slice(0, 16)]) expect(seen).not.toContain(value);
+  }, 60_000);
 });
