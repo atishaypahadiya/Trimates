@@ -2,7 +2,8 @@ import { existsSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
-import { fakeInspector, report1 } from '../test/fake-inspectors.js';
+import { fakeInspector, fakeItten, report1 } from '../test/fake-inspectors.js';
+import { ITTEN } from './itten.js';
 import { detectInspectors, INSPECTORS, inspectorOf } from './index.js';
 import { KERCKHOFFS, parseKerckhoffs } from './kerckhoffs.js';
 import { findingsFromOutput, readReport } from './report.js';
@@ -27,25 +28,42 @@ const FINDINGS = report1([
 ]);
 
 describe('finding the inspectors', () => {
-  it('finds Kerckhoffs on PATH with its version, and says when it is not there', async () => {
+  it('finds each on PATH with its version, and says which are not there', async () => {
     const here = fakeInspector(temp('k'), {});
-    expect(await detectInspectors({ PATH: here.path })).toEqual([{ id: 'kerckhoffs', status: 'found', path: here.program, version: '0.6.0' }]);
-    expect(await detectInspectors({ PATH: '/usr/bin:/bin' })).toEqual([{ id: 'kerckhoffs', status: 'missing' }]);
-    // Only --version is ever run to find it.
-    expect(here.calls()).toEqual([]);
+    expect(await detectInspectors({ PATH: here.path })).toEqual([
+      { id: 'kerckhoffs', status: 'found', path: here.program, version: '0.6.0' },
+      { id: 'itten', status: 'missing' },
+    ]);
+    const itten = fakeItten(temp('i'), {});
+    expect(await detectInspectors({ PATH: `${dirname(here.program)}:${itten.path}` })).toEqual([
+      { id: 'kerckhoffs', status: 'found', path: here.program, version: '0.6.0' },
+      { id: 'itten', status: 'found', path: itten.program, version: '0.5.3' },
+    ]);
+    expect(await detectInspectors({ PATH: '/usr/bin:/bin' })).toEqual([
+      { id: 'kerckhoffs', status: 'missing' },
+      { id: 'itten', status: 'missing' },
+    ]);
+    // Only --version is ever run to find them.
+    expect([...here.calls(), ...itten.calls()]).toEqual([]);
   });
 
-  it('gives up on one that does not answer --version within the limit, and leaves nothing running', async () => {
+  it('looks at all of them at once, and gives up on any that does not answer --version within the limit', async () => {
     const hung = fakeInspector(temp('k'), { version: 'hang' });
+    const alsoHung = fakeItten(temp('i'), { version: 'hang' });
     const started = Date.now();
-    expect(await detectInspectors({ PATH: hung.path }, 400)).toEqual([{ id: 'kerckhoffs', status: 'hung', path: hung.program }]);
-    expect(Date.now() - started).toBeLessThan(1500);
+    expect(await detectInspectors({ PATH: `${dirname(hung.program)}:${alsoHung.path}` }, 400)).toEqual([
+      { id: 'kerckhoffs', status: 'hung', path: hung.program },
+      { id: 'itten', status: 'hung', path: alsoHung.program },
+    ]);
+    // Two hung ones take the limit once, not twice.
+    expect(Date.now() - started).toBeLessThan(800);
   });
 
   it('names each inspector with what it is for', () => {
-    expect(INSPECTORS.map((i) => `${i.id} ${i.name} ${i.kind} offline=${i.offline}`)).toEqual(['kerckhoffs Kerckhoffs security offline=true']);
+    expect(INSPECTORS.map((i) => `${i.id} ${i.name} ${i.kind} offline=${i.offline} input=${i.input ?? 'folder'}`)).toEqual(['kerckhoffs Kerckhoffs security offline=true input=folder', 'itten Itten design offline=false input=page']);
     expect(inspectorOf('kerckhoffs')).toBe(KERCKHOFFS);
-    expect(inspectorOf('itten')).toBeUndefined();
+    expect(inspectorOf('itten')).toBe(ITTEN);
+    expect(inspectorOf('erlang')).toBeUndefined();
     expect(KERCKHOFFS.args({ target: '.', out: '/tmp/r.json', folder: '/tmp/shop' })).toEqual(['.', '--out', '/tmp/r.json']);
   });
 });

@@ -112,11 +112,14 @@ describe('run_inspector', () => {
   it('lists the inspectors when called with none, and with one it does not know', async () => {
     const { ctx } = setup();
     const list = await call(ctx, {});
-    expect(list.outcome).toMatchObject({ verb: 'Listed', target: 'inspectors', summary: '1 inspector' });
-    expect(list.forModel).toBe('The inspectors:\n- kerckhoffs: Kerckhoffs, security. Security scanner for apps on Supabase and Firebase: open tables, leaked keys, unchecked routes. installed, 0.6.0.');
-    const unknown = await call(ctx, { inspector: 'itten' });
-    expect(unknown.outcome).toMatchObject({ failed: true, summary: 'no inspector called itten' });
-    expect(unknown.forModel).toMatch(/^There is no inspector called itten\. The inspectors:\n- kerckhoffs: /);
+    expect(list.outcome).toMatchObject({ verb: 'Listed', target: 'inspectors', summary: '2 inspectors' });
+    expect(list.forModel).toBe(
+      'The inspectors:\n- kerckhoffs: Kerckhoffs, security. Security scanner for apps on Supabase and Firebase: open tables, leaked keys, unchecked routes. installed, 0.6.0.\n' +
+        '- itten: Itten, design. Design linter for rendered pages: content that sticks out, spacing and type off the scale, lines too long, at phone, tablet and desktop widths. not installed (in an Itten checkout, npm ci and npx playwright install chromium, then ln -s <itten checkout>/inspector/inspect.js ~/.local/bin/itten).',
+    );
+    const unknown = await call(ctx, { inspector: 'erlang' });
+    expect(unknown.outcome).toMatchObject({ failed: true, summary: 'no inspector called erlang' });
+    expect(unknown.forModel).toMatch(/^There is no inspector called erlang\. The inspectors:\n- kerckhoffs: .*\n- itten: /);
   });
 
   it('says how to install one that is not there, and that one did not answer', async () => {

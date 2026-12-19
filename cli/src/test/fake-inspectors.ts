@@ -1,4 +1,5 @@
-import { chmodSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
 // What a fake inspector does when it runs. report: what it writes to --out, as an object (JSON) or text as
@@ -74,10 +75,18 @@ if (plan.connect) {
 `;
 }
 
+// Where a fake writes down how it was called: a folder of its own, since the fence keeps an inspector from
+// writing in its own code's folder.
+function logFile(): string {
+  const dir = mkdtempSync(join(tmpdir(), 'trimates-fake-log-'));
+  process.once('exit', () => rmSync(dir, { recursive: true, force: true }));
+  return join(dir, 'calls.jsonl');
+}
+
 // A fake kerckhoffs in dir, which goes first on the PATH a test gives Trimates.
 export function fakeInspector(dir: string, plan: FakeInspectorPlan, binary = 'kerckhoffs'): { calls: () => FakeInspectorCall[]; path: string; program: string } {
   mkdirSync(dir, { recursive: true });
-  const log = join(dir, 'calls.jsonl');
+  const log = logFile();
   const program = join(dir, binary);
   writeFileSync(program, source(plan, log));
   chmodSync(program, 0o755);
@@ -94,7 +103,7 @@ export function fakeInspector(dir: string, plan: FakeInspectorPlan, binary = 'ke
 export function fakeItten(dir: string, plan: FakeInspectorPlan): { calls: () => FakeInspectorCall[]; path: string; program: string; script: string } {
   mkdirSync(join(dir, 'checkout', 'inspector'), { recursive: true });
   mkdirSync(join(dir, 'bin'), { recursive: true });
-  const log = join(dir, 'calls.jsonl');
+  const log = logFile();
   const script = join(dir, 'checkout', 'inspector', 'inspect.js');
   writeFileSync(script, source({ version: 'itten 0.5.3 d5679c7d5a55c8d2f7dc464239d55e2591732082', outFolder: true, ...plan }, log, '/usr/bin/env node'));
   chmodSync(script, 0o644);

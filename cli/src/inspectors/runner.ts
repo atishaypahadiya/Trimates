@@ -1,7 +1,7 @@
 import { closeSync, constants, fstatSync, mkdtempSync, openSync, readFileSync, readSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { onPath } from '../agents/detect.js';
+import { onPath, startOf } from '../agents/detect.js';
 import { agentEnv } from '../agents/env.js';
 import type { Fence } from '../sandbox/fence.js';
 import { launch, redact } from '../sandbox/launch.js';
@@ -17,8 +17,11 @@ export type InspectRequest = {
   adapter: InspectorAdapter;
   // The program as detection found it on PATH.
   path: string;
-  // The folder to inspect, absolute; the inspection runs in it.
+  // The folder to inspect, absolute; the inspection runs in it. For an inspector of pages, the project the
+  // page is from, which it reads its settings in.
   target: string;
+  // The page, for an inspector of pages.
+  url?: string;
   // The person's environment; the inspector gets it less Trimates' own keys and settings.
   env: NodeJS.ProcessEnv;
   home: string;
@@ -36,6 +39,26 @@ export function refusedFolder(dir: string, home: string): string | undefined {
   if (isSecret(dir, home)) return `${tidy(dir, home)} is a credential folder, which Trimates never reads`;
   if (holdsSecrets(dir, home)) return `${tidy(dir, home)} holds the home folder's credentials; inspect a project folder`;
   return undefined;
+}
+
+// The names this computer goes by in an address. Seatbelt's localhost is these, so the fence can hold the
+// browser to them; any other name could be anywhere.
+const LOOPBACK = new Set(['localhost', '127.0.0.1', '[::1]']);
+
+// A page an inspector may load: http or https, on this computer, with no credentials in it. Anywhere else
+// would put a browser on the network at an address the model chose. Its port is all the network the run gets.
+export function pageAddress(url: string | undefined): { url: string; port: number } | { error: string } {
+  if (!url) return { error: 'it needs the address of a page, such as http://localhost:5173/' };
+  let u: URL;
+  try {
+    u = new URL(url);
+  } catch {
+    return { error: `${url.slice(0, 200)} is not an address` };
+  }
+  if (u.protocol !== 'http:' && u.protocol !== 'https:') return { error: `it loads http and https pages, not ${u.protocol.slice(0, 20)} ones` };
+  if (u.username || u.password) return { error: 'the address has a name or password in it, which Trimates does not send' };
+  if (!LOOPBACK.has(u.hostname)) return { error: `it runs only on pages served on this computer (localhost, 127.0.0.1 or [::1]), and ${u.hostname.slice(0, 200)} is not one` };
+  return { url: u.href, port: u.port ? Number(u.port) : u.protocol === 'https:' ? 443 : 80 };
 }
 
 // The folder its own code is in: the checkout above its program (bin/kerckhoffs.js) when that checkout's
@@ -105,27 +128,37 @@ const failed = (error: string, ms = 0, raw: string[] = []): InspectorResult => (
 // it is offline, reaches no network. Its output and its findings are scrubbed as a tool's are.
 export function inspect(request: InspectRequest): Inspection {
   const { adapter, target, home } = request;
+  const notRun = (why: string): Inspection => ({ pid: undefined, done: Promise.resolve(failed(`${adapter.name} was not run: ${why}.`)), stop: () => {} });
   const refused = refusedFolder(target, home);
-  if (refused) return { pid: undefined, done: Promise.resolve(failed(`${adapter.name} was not run: ${refused}.`)), stop: () => {} };
+  if (refused) return notRun(refused);
+  const page = adapter.input === 'page' ? pageAddress(request.url) : undefined;
+  if (page && 'error' in page) return notRun(page.error);
+  const start = startOf(request.path, request.env, adapter.script);
+  if (!start) return notRun(`${adapter.binary} is a Node script, and there is no node on PATH to run it with`);
 
   const outDir = mkdtempSync(join(tmpdir(), 'trimates-report-'));
   const out = join(outDir, 'report.json');
   const code = ownCode(request.path, adapter.binary);
-  const env = agentEnv(request.env);
+  const env = { ...agentEnv(request.env), ...adapter.envFor?.(outDir) };
+  // A script is read by node, not started: node is the one program that is.
+  const own = adapter.script ? [start[0]!] : ownPrograms(request.path, env);
+  const programs = adapter.programs?.({ env: request.env, home, code });
   const fence: Fence = {
-    protect: [projectRoot(target), request.trimatesHome],
+    // Its own checkout too: Itten writes its timings there unless told otherwise.
+    protect: [projectRoot(target), request.trimatesHome, code],
     home,
     hide: [request.trimatesHome],
     readable: adapter.readsSecrets ? [target, code] : [code],
     offline: adapter.offline,
+    ...(page ? { onlyPort: page.port } : {}),
     noLinks: true,
-    ...(adapter.startsProcesses ? {} : { exec: ownPrograms(request.path, env) }),
+    ...(!adapter.startsProcesses ? { exec: own } : programs ? { exec: own, execUnder: programs } : {}),
   };
   // A report is the scanned project's words: no control character of it reaches the model or a screen as itself.
   // eslint-disable-next-line no-control-regex
   const clean = (s: string) => redact(s, request.env).replace(/[\u0000-\u001f\u007f-\u009f]/g, (c) => `\\x${c.charCodeAt(0).toString(16).padStart(2, '0')}`);
   const run = launch({
-    argv: [request.path, ...adapter.args({ target: '.', out, folder: target })],
+    argv: [...start, ...adapter.args({ target: '.', out, folder: target, ...(page ? { url: page.url } : {}) })],
     cwd: target,
     env,
     redact: request.env,

@@ -48,11 +48,19 @@ export type Fence = {
   readable?: string[];
   // No network at all, and no way round it through another app: no Apple events, no pasteboard.
   offline?: boolean;
+  // As offline, but for connections out to this one port on this computer: the page an inspector of pages
+  // loads, and nothing else there or anywhere.
+  onlyPort?: number;
   // The only programs it may start, by path; any other is refused. Left out, it may start any.
   exec?: string[];
+  // With exec, the folders any program inside of which it may start too: a browser and its helpers.
+  execUnder?: string[];
   // No link of either kind made anywhere: one could point what Trimates reads afterwards at a credential.
   noLinks?: boolean;
 };
+
+const execAllowed = (fence: Fence) =>
+  [...new Set([...(fence.exec ?? []), ...real(fence.exec ?? [])])].map((p) => ` (literal ${quote(p)})`).join('') + real(fence.execUnder ?? []).map((p) => ` (subpath ${quote(p)})`).join('');
 
 // Writing is refused everywhere but the scratch folders and the agent's own; inside the protected folders
 // even those give way. Reading is refused for every credential Trimates' own tools refuse. Later rules win,
@@ -83,8 +91,11 @@ export function fenceProfile(fence: Fence): string {
     // An agent that cannot find its sign-in starts a new one in the browser (seen with agy); it should fail
     // instead, for the person to sign in to it outside Trimates.
     `(deny process-exec (literal "${OPEN}"))`,
-    ...(fence.offline ? ['(deny network*)', '(deny appleevent-send)', '(deny mach-lookup (global-name "com.apple.pasteboard.1"))'] : []),
-    ...(fence.exec ? ['(deny process-exec)', `(allow process-exec${[...new Set([...fence.exec, ...real(fence.exec)])].map((p) => ` (literal ${quote(p)})`).join('')})`] : []),
+    ...(fence.offline || fence.onlyPort !== undefined ? ['(deny network*)', '(deny appleevent-send)', '(deny mach-lookup (global-name "com.apple.pasteboard.1"))'] : []),
+    // A port that is not one leaves the network shut rather than reaching Seatbelt as written.
+    ...(fence.onlyPort !== undefined && Number.isInteger(fence.onlyPort) && fence.onlyPort > 0 && fence.onlyPort < 65536 ? [`(allow network-outbound (remote ip "localhost:${fence.onlyPort}"))`] : []),
+    // An allow with nothing in it would allow every program, so an empty list allows none.
+    ...(fence.exec ? ['(deny process-exec)', ...(execAllowed(fence) ? [`(allow process-exec${execAllowed(fence)})`] : [])] : []),
     ...(fence.noLinks ? ['(deny file-link)', '(deny file-write-create (vnode-type SYMLINK))'] : []),
   ].join('\n');
 }
