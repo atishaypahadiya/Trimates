@@ -69,6 +69,32 @@ export function redact(text: string, env: NodeJS.ProcessEnv): string {
   return out;
 }
 
+// What a program printed, line by line, as it may reach the model, the screen or a saved conversation:
+// hidden, then redacted, and a private key, which spans lines and has a key's shape on none of them, one line
+// that says it was hidden from its first line to its last. undefined for a line that is not kept. Without env,
+// a private key alone is taken out: what a held line is until the rest is known.
+export function scrubber(env: NodeJS.ProcessEnv | undefined, hide?: (text: string) => string): (line: string) => string | undefined {
+  let inKey = false;
+  return (clean) => {
+    let line = env ? redact(hide ? hide(clean) : clean, env) : clean;
+    if (inKey) {
+      if (KEY_END.test(line)) inKey = false;
+      return undefined;
+    }
+    if (KEY_BEGIN.test(line)) {
+      inKey = !KEY_END.test(line);
+      line = line.replace(/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*$/, '[private key hidden]');
+    }
+    return line;
+  };
+}
+
+// Lines held as printed, as they may be shown once what is to be hidden in them is known.
+export function shownLines(lines: string[], env: NodeJS.ProcessEnv, hide?: (text: string) => string): string[] {
+  const scrub = scrubber(env, hide);
+  return lines.flatMap((l) => scrub(l) ?? []);
+}
+
 export type LaunchSpec = {
   // The program and its arguments; inside the fence when one is given.
   argv: string[];
@@ -79,6 +105,10 @@ export type LaunchSpec = {
   // Run on each line before redact, while what it hides is still whole: a key inside it would otherwise be
   // masked first and the rest no longer match.
   hide?: (text: string) => string;
+  // Keeps each line as printed, cleaned of control characters and of any private key but neither hidden nor
+  // redacted, and sends none on as it comes: for a program whose values to hide are known only once it has
+  // ended. Its lines must go through shownLines before anything reads them.
+  hold?: boolean;
   stdin?: string;
   fence?: Fence;
   timeoutMs: number;
@@ -121,26 +151,18 @@ export function launch(spec: LaunchSpec): Launched {
   let dropped = 0;
   let bytes = 0;
   let partial = '';
-  // A private key spans lines, and no one line of it has a key's shape: from its first line to its last it
-  // is one line that says it was hidden.
-  let inKey = false;
+  // A held line still has a private key taken out as it comes: the ring may drop the line it began on.
+  const scrub = scrubber(spec.hold ? undefined : request.env, spec.hide);
   const push = (raw: string) => {
-    let line = redact(spec.hide ? spec.hide(cleanLine(raw)) : cleanLine(raw), request.env);
-    if (inKey) {
-      if (KEY_END.test(line)) inKey = false;
-      return;
-    }
-    if (KEY_BEGIN.test(line)) {
-      inKey = !KEY_END.test(line);
-      line = line.replace(/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*$/, '[private key hidden]');
-    }
+    const line = scrub(cleanLine(raw));
+    if (line === undefined) return;
     lines.push(line);
     bytes += line.length + 1;
     while (lines.length > MAX_LINES || bytes > MAX_BYTES) {
       bytes -= lines.shift()!.length + 1;
       dropped++;
     }
-    request.onLine?.(line);
+    if (!spec.hold) request.onLine?.(line);
   };
   const take = (chunk: Buffer) => {
     const parts = (partial + chunk.toString('utf8')).split('\n');

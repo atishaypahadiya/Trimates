@@ -1,5 +1,5 @@
-import { findingsFromOutput, readReport } from './report.js';
-import { countOf, type InspectorAdapter, type InspectorResult, noCounts, type RunOutput } from './types.js';
+import { FINDING_LINE, findingsFromOutput, readReport } from './report.js';
+import { countOf, type Finding, type InspectorAdapter, type Located, noCounts, type Parsed, type RunOutput } from './types.js';
 
 // Kerckhoffs 0.6.0, read from ~/projects/kerckhoffs (bin/kerckhoffs.js and docs/CONTRACT.md) and run on its
 // fixtures, 2026-12-18. Not on npm (the package is private): the program is bin/kerckhoffs.js, linked onto
@@ -14,6 +14,10 @@ import { countOf, type InspectorAdapter, type InspectorResult, noCounts, type Ru
 // Network: none without --live or --live-db, which are never passed: "opens no sockets, makes no DNS lookups
 // and starts no processes". It reads only files: the folder, its .git as files, and git's ignore settings.
 // Writes: the report alone. There is no --fix or any flag that changes the folder.
+// A finding about a secret never holds its value: Kerckhoffs throws rather than write one of 8 or more
+// characters. It describes the secret in the extension instead: kerckhoffs.secret is { issuer, kind, test,
+// prefix, length }, prefix the issuer's fixed opening (sk_live_, AKIA, postgres://); kerckhoffs.basis is
+// value or name; kerckhoffs.variable the name it is set under; the location's column is where it starts.
 export const KERCKHOFFS: InspectorAdapter = {
   id: 'kerckhoffs',
   name: 'Kerckhoffs',
@@ -26,27 +30,127 @@ export const KERCKHOFFS: InspectorAdapter = {
   startsProcesses: false,
   args: ({ target, out }) => [target, '--out', out],
   parse: parseKerckhoffs,
+  retell: retellKerckhoffs,
 };
 
-const lastSaid = (lines: string[]) =>
-  lines
-    .filter((l) => l.trim())
-    .slice(-2)
-    .join(' ')
-    .slice(0, 400);
+// The checks whose findings are about a secret it read, for when its report cannot be read and only what it
+// printed is left; a report says so of each finding itself, with secret or basis.
+const SECRET_CHECKS = new Set(['secret-in-repo', 'secret-in-history', 'secret-in-bundle', 'secret-public-prefix', 'google-api-key', 'live-key-in-tests']);
+const ISSUER = /^[a-z0-9][a-z0-9-]{0,29}$/;
+const KIND = /^[A-Za-z0-9 ()',.-]{1,60}$/;
+const NAME = /^[A-Za-z_][A-Za-z0-9_.-]{0,99}$/;
+const PREFIX = /^[A-Za-z0-9_:/ -]{1,40}$/;
+const MAX_LENGTH = 1_000_000;
 
-export function parseKerckhoffs(run: RunOutput): Omit<InspectorResult, 'ms' | 'raw'> {
+// What Kerckhoffs says of the file, read for these fixed phrases alone, so none of its other words go on.
+const STATES: [RegExp, string][] = [
+  [/\bthe file is committed\b/, 'The file is committed.'],
+  [/\bnot committed yet\b/, 'The file is not committed yet, and no .gitignore rule keeps it out.'],
+  [/\bnot covered by any \.gitignore rule\b/, 'No .gitignore rule covers the file.'],
+  [/\bkept out of commits only by\b/, "Only this computer's own ignore settings keep the file out of commits."],
+];
+
+const record = (v: unknown): Record<string, unknown> => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
+const length = (v: unknown) => (Number.isInteger(v) && (v as number) >= 8 && (v as number) <= MAX_LENGTH ? (v as number) : undefined);
+
+// The masked fingerprint: the prefix only when it is the issuer's fixed opening, at most half the secret and
+// leaving 8 or more characters unsaid; else the length alone.
+function fingerprint(secret: Record<string, unknown>): { prefix?: string; length?: number } {
+  const n = length(secret.length);
+  if (!n) return {};
+  const p = secret.prefix;
+  return typeof p === 'string' && PREFIX.test(p) && p.length * 2 <= n && n - p.length >= 8 ? { prefix: p, length: n } : { length: n };
+}
+
+// The findings Trimates wrote in place of Kerckhoffs' own, so its printed lines can be told the same way.
+const told = new WeakSet<Finding>();
+
+// A finding about a secret in Trimates' words: where, what kind, the masked fingerprint and what is known of
+// the file. Kerckhoffs' message is dropped: only fields that hold no part of the value are read.
+function tell(rule: string, severity: Finding['severity'], written: Record<string, unknown>, ext: Record<string, unknown>): string {
+  const secret = record(ext.secret);
+  const kind = typeof secret.kind === 'string' && KIND.test(secret.kind) ? secret.kind : undefined;
+  const issuer = typeof secret.issuer === 'string' && ISSUER.test(secret.issuer) ? secret.issuer : undefined;
+  const variable = typeof ext.variable === 'string' && NAME.test(ext.variable) ? ext.variable : undefined;
+  const fp = fingerprint(secret);
+  const what = kind ? `${/^([aeiou]|RSA|EC |SSH)/i.test(kind) ? 'an' : 'a'} ${kind}${issuer ? ` (${issuer})` : ''}${secret.test === true ? ', a test key' : ''}` : 'a secret';
+  const opening = ext.basis === 'name' && !kind ? `Sets ${variable ?? 'a variable'}, whose name says it is secret, to a value` : `Holds ${what}${variable ? ` in ${variable}` : ''}`;
+  const masked = fp.length ? `: ${fp.prefix ?? ''}… (${fp.length} characters)` : '';
+  const message = typeof written.message === 'string' ? written.message : '';
+  const state = rule === 'secret-in-history' ? "It is in the repository's history." : rule === 'secret-in-bundle' ? 'It is in a built file.' : (STATES.find(([re]) => re.test(message))?.[1] ?? '');
+  const advice = severity === 'info' ? '' : 'Rotate it, then keep it out of the repository.';
+  return [`${opening}${masked}.`, state, advice].filter(Boolean).join(' ');
+}
+
+const isSecret = (rule: string, ext: Record<string, unknown>) => SECRET_CHECKS.has(rule) || Object.keys(record(ext.secret)).length > 0 || ext.basis === 'value' || ext.basis === 'name';
+
+function shapeSecret(written: Record<string, unknown>, f: Finding): Finding {
+  const ext = record(written.kerckhoffs);
+  if (!isSecret(f.rule, ext)) return f;
+  const out = { ...f, message: tell(f.rule, f.severity, written, ext) };
+  told.add(out);
+  return out;
+}
+
+// Where each secret is, for Trimates to read and hide: the place a finding about one gives.
+function locatedIn(report: string): Located[] {
+  let r: unknown;
+  try {
+    r = JSON.parse(report);
+  } catch {
+    return [];
+  }
+  const findings = record(r).findings;
+  if (!Array.isArray(findings)) return [];
+  const out: Located[] = [];
+  for (const v of findings) {
+    const written = record(v);
+    const ext = record(written.kerckhoffs);
+    if (typeof written.check !== 'string' || !isSecret(written.check, ext)) continue;
+    const at = record(Array.isArray(record(written.where).locations) ? (record(written.where).locations as unknown[])[0] : undefined);
+    if (typeof at.file !== 'string' || !Number.isInteger(at.line) || (at.line as number) < 1) continue;
+    const fp = fingerprint(record(ext.secret));
+    out.push({ file: at.file, line: at.line as number, ...(Number.isInteger(at.column) && (at.column as number) >= 1 ? { column: at.column as number } : {}), ...fp });
+  }
+  return out;
+}
+
+// Its printed lines with each finding in the words its finding has: Trimates' own for one about a secret, its
+// own only for one a finding says is about none. A line no finding matches, as in a run stopped before its
+// report, says none of its words.
+export function retellKerckhoffs(lines: string[], findings: Finding[]): string[] {
+  return lines.map((l) => {
+    const m = FINDING_LINE.exec(l);
+    if (!m) return l;
+    const [, , rule, where, said] = m;
+    const same = findings.filter((f) => f.rule === rule && (f.line ? `${f.file}:${f.line}` : f.file) === where);
+    const ours = same.find((f) => told.has(f));
+    if (!ours && same.length && !SECRET_CHECKS.has(rule!)) return l;
+    return `${l.slice(0, l.length - said!.length)}${ours?.message ?? (SECRET_CHECKS.has(rule!) ? 'A secret Kerckhoffs found; its words about it are not shown.' : 'Its words are not shown: no report says whether it is about a secret.')}`;
+  });
+}
+
+// Kerckhoffs reads credentials, and what it prints when it fails can quote a file it read: the model is told
+// how it ended, and what it printed stays with the run, hidden as the rest is.
+const SEE_OUTPUT = "what it printed is with the run's output on the user's screen, not here, since it can quote a file Kerckhoffs read";
+
+export function parseKerckhoffs(run: RunOutput): Parsed {
   const error = (why: string) => ({ status: 'error' as const, counts: noCounts(), findings: [], error: why });
   const { code } = run;
-  if (code === 64) return error(`Kerckhoffs was given a wrong argument (exit 64): ${lastSaid(run.lines) || 'no message'}`);
-  if (code === 70) return error(`Kerckhoffs failed (exit 70): ${lastSaid(run.lines) || 'no message'}`);
-  if (code !== 0 && code !== 1 && code !== 2 && code !== 3) return error(code === null ? 'Kerckhoffs ended without an exit code' : `Kerckhoffs ended with exit ${code}, which it never uses: ${lastSaid(run.lines) || 'no message'}`);
+  if (code === 64) return error(`Kerckhoffs was given a wrong argument (exit 64); ${SEE_OUTPUT}.`);
+  if (code === 70) return error(`Kerckhoffs failed (exit 70); ${SEE_OUTPUT}.`);
+  if (code !== 0 && code !== 1 && code !== 2 && code !== 3) return error(code === null ? 'Kerckhoffs ended without an exit code' : `Kerckhoffs ended with exit ${code}, which it never uses; ${SEE_OUTPUT}.`);
 
-  const report = run.report === undefined ? { error: run.reportError ?? 'no report was written' } : readReport(run.report);
+  const report = run.report === undefined ? { error: run.reportError ?? 'no report was written' } : readReport(run.report, shapeSecret);
   if ('error' in report) {
-    if (code === 2) return error(`Kerckhoffs refused the scan, and ${report.error}: ${lastSaid(run.lines)}`);
+    if (code === 2) return error(`Kerckhoffs refused the scan, and ${report.error}; ${SEE_OUTPUT}.`);
     // What it printed still says what it found; the exit code says whether that is all of it.
-    const findings = findingsFromOutput(run.lines);
+    const findings = findingsFromOutput(run.lines).map((f) => {
+      if (!SECRET_CHECKS.has(f.rule)) return f;
+      const out = { ...f, message: tell(f.rule, f.severity, { message: f.message }, {}) };
+      told.add(out);
+      return out;
+    });
     const failing = findings.some((f) => f.severity !== 'info');
     if (code === 1 && !failing) return error(`Kerckhoffs found failing findings, but ${report.error} and its output names none`);
     return {
@@ -58,6 +162,7 @@ export function parseKerckhoffs(run: RunOutput): Omit<InspectorResult, 'ms' | 'r
   }
   if (report.status === 'refused' || code === 2) return error(`Kerckhoffs refused the scan: ${report.reason ?? 'no reason given'}`);
   const failing = report.findings.some((f) => f.severity !== 'info');
+  const located = locatedIn(run.report!);
   const notes = [...(report.status === 'partial' ? [report.reason ?? 'not everything could be read'] : []), ...(report.unread ? [`${report.unread} finding${report.unread === 1 ? '' : 's'} in the report could not be read`] : [])];
   return {
     // The exit code and the report agree on a well-formed run; where they do not, the more cautious wins.
@@ -65,5 +170,6 @@ export function parseKerckhoffs(run: RunOutput): Omit<InspectorResult, 'ms' | 'r
     counts: countOf(report.findings),
     findings: report.findings,
     ...(notes.length ? { partial: notes.join('; ') } : {}),
+    ...(located.length ? { located } : {}),
   };
 }

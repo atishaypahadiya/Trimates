@@ -1,0 +1,183 @@
+import { randomBytes } from 'node:crypto';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, describe, expect, it } from 'vitest';
+import { type FakeInspectorPlan, fakeInspector, report1 } from '../test/fake-inspectors.js';
+import { KERCKHOFFS, parseKerckhoffs, retellKerckhoffs } from './kerckhoffs.js';
+import { inspect } from './runner.js';
+
+const dirs: string[] = [];
+const temp = (name: string) => {
+  const d = realpathSync(mkdtempSync(join(tmpdir(), `trimates-${name}-`)));
+  dirs.push(d);
+  return d;
+};
+afterAll(() => {
+  for (const d of dirs) rmSync(d, { recursive: true, force: true });
+});
+
+// Made up here, so no key-shaped text sits in the source.
+const letters = (n: number) => Array.from(randomBytes(n), (b) => 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789'[b % 62]).join('');
+const stripe = `sk_live_${letters(99)}`;
+const session = randomBytes(16).toString('hex');
+
+// A Kerckhoffs that slipped: its words quote the value, as its own check would refuse to.
+const slipped = report1([
+  { check: 'secret-in-repo', severity: 'error', file: '.env', line: 1, column: 19, message: `.env:1 holds ${stripe} in STRIPE_SECRET_KEY, and the file is committed.`, kerckhoffs: { basis: 'value', variable: 'STRIPE_SECRET_KEY', secret: { issuer: 'stripe', kind: 'secret key', test: false, prefix: 'sk_live_', length: stripe.length } } },
+  { check: 'secret-in-repo', severity: 'warning', file: '.env', line: 2, message: `.env:2 sets SESSION_SECRET to ${session}, and the file is not committed yet, but no .gitignore rule keeps it out of the next git add.`, kerckhoffs: { basis: 'name', variable: 'SESSION_SECRET' } },
+  { check: 'secret-in-history', severity: 'error', file: 'config/old.env', message: `A key ${stripe} was committed in a1b2c3d.`, kerckhoffs: { basis: 'value', secret: { issuer: 'stripe', kind: 'secret key', prefix: 'sk_live_', length: stripe.length } } },
+  { check: 'rls-disabled', severity: 'error', file: 'supabase/migrations/001.sql', line: 2, message: 'Row-level security is off on public.payouts.' },
+]);
+
+describe("a Kerckhoffs finding about a secret, in Trimates' words", () => {
+  it('says where, what kind and a masked fingerprint, from fields that hold no part of the value, and none of its own words', () => {
+    const r = parseKerckhoffs({ code: 1, lines: [], report: JSON.stringify(slipped) });
+    expect(r.findings.map((f) => [f.rule, f.file, f.line, f.message])).toEqual([
+      ['secret-in-repo', '.env', 1, 'Holds a secret key (stripe) in STRIPE_SECRET_KEY: sk_live_… (107 characters). The file is committed. Rotate it, then keep it out of the repository.'],
+      ['secret-in-repo', '.env', 2, 'Sets SESSION_SECRET, whose name says it is secret, to a value. The file is not committed yet, and no .gitignore rule keeps it out. Rotate it, then keep it out of the repository.'],
+      ['secret-in-history', 'config/old.env', undefined, "Holds a secret key (stripe): sk_live_… (107 characters). It is in the repository's history. Rotate it, then keep it out of the repository."],
+      // A finding about no secret keeps its words, hidden and scrubbed by the runner as any text is.
+      ['rls-disabled', 'supabase/migrations/001.sql', 2, 'Row-level security is off on public.payouts.'],
+    ]);
+    const all = JSON.stringify(r);
+    for (const v of [stripe, session, stripe.slice(0, 12)]) expect(all).not.toContain(v);
+  });
+
+  it('shows a prefix only when it is a short fixed opening, at most half the secret and leaving 8 characters unsaid, and a field that is not what it should be not at all', () => {
+    const told = (secret: Record<string, unknown>, more: Record<string, unknown> = {}) =>
+      parseKerckhoffs({ code: 1, lines: [], report: JSON.stringify(report1([{ check: 'secret-in-repo', severity: 'error', file: 'a.env', line: 1, message: 'x', kerckhoffs: { basis: 'value', secret, ...more } }])) }).findings[0]!.message;
+    expect(told({ kind: 'access key ID', issuer: 'aws', prefix: 'AKIA', length: 20 })).toMatch(/^Holds an access key ID \(aws\): AKIA… \(20 characters\)\./);
+    // The prefix is most of it, says more than its opening, or leaves under 8 characters unsaid.
+    expect(told({ kind: 'token', prefix: letters(12), length: 20 })).toMatch(/^Holds a token: … \(20 characters\)\./);
+    expect(told({ kind: 'token', prefix: `sk_${letters(30)}=`, length: 200 })).toMatch(/^Holds a token: … \(200 characters\)\./);
+    expect(told({ kind: 'token', prefix: 'tok_', length: 10 })).toMatch(/^Holds a token: … \(10 characters\)\./);
+    // A kind, an issuer or a name that is not shaped like one is left out; a length that is not one says nothing.
+    expect(told({ kind: `key ${stripe}`, issuer: 'Stripe Inc!', length: 'long' }, { variable: `A=${session}` })).toBe('Holds a secret. Rotate it, then keep it out of the repository.');
+    expect(told({ kind: 'secret key', issuer: 'stripe', test: true, prefix: 'sk_test_', length: 107 })).toMatch(/^Holds a secret key \(stripe\), a test key: sk_test_… \(107 characters\)\./);
+  });
+
+  it('is told the same way in what Kerckhoffs printed, and a line about a secret with no finding to match says none of its words', () => {
+    const r = parseKerckhoffs({ code: 1, lines: [], report: JSON.stringify(slipped) });
+    const printed = [
+      `error   secret-in-repo  .env:1  .env:1 holds ${stripe} in STRIPE_SECRET_KEY, and the file is committed.`,
+      `error   secret-in-repo  .env:9  .env:9 holds ${stripe} too.`,
+      'error   rls-disabled  supabase/migrations/001.sql:2  Row-level security is off on public.payouts.',
+      'complete: 4 finding(s). Report: ../report.json',
+    ];
+    expect(retellKerckhoffs(printed, r.findings)).toEqual([
+      'error   secret-in-repo  .env:1  Holds a secret key (stripe) in STRIPE_SECRET_KEY: sk_live_… (107 characters). The file is committed. Rotate it, then keep it out of the repository.',
+      'error   secret-in-repo  .env:9  A secret Kerckhoffs found; its words about it are not shown.',
+      'error   rls-disabled  supabase/migrations/001.sql:2  Row-level security is off on public.payouts.',
+      'complete: 4 finding(s). Report: ../report.json',
+    ]);
+    // A run that never got to its findings has its lines told in no words of Kerckhoffs' either, whatever check.
+    expect(retellKerckhoffs([printed[0]!, `error   dockerfile  Dockerfile:3  ARG STRIPE_SECRET_KEY=${stripe}`], [])).toEqual([
+      'error   secret-in-repo  .env:1  A secret Kerckhoffs found; its words about it are not shown.',
+      'error   dockerfile  Dockerfile:3  Its words are not shown: no report says whether it is about a secret.',
+    ]);
+  });
+
+  it('is told from what was printed when the report cannot be read, in fixed words only', () => {
+    const r = parseKerckhoffs({ code: 1, lines: [`error   secret-in-repo  .env:1  .env:1 holds ${stripe}, and the file is committed.`], report: '{"schema":' });
+    expect(r.findings).toMatchObject([{ rule: 'secret-in-repo', file: '.env', line: 1, message: 'Holds a secret. The file is committed. Rotate it, then keep it out of the repository.' }]);
+    expect(JSON.stringify(r)).not.toContain(stripe);
+  });
+
+  it('gives where each secret is, for Trimates to read and hide, and nothing for a finding about no secret', () => {
+    const r = parseKerckhoffs({ code: 1, lines: [], report: JSON.stringify(slipped) });
+    expect(r.located).toEqual([
+      { file: '.env', line: 1, column: 19, prefix: 'sk_live_', length: 107 },
+      { file: '.env', line: 2 },
+    ]);
+  });
+});
+
+describe('a Kerckhoffs scan of a project with secrets committed, through Trimates', () => {
+  // A project with a committed .env and a key in its code, and a Kerckhoffs that says every value back: in
+  // its findings, its printed lines and its notes.
+  function careless(plan: FakeInspectorPlan = {}) {
+    const home = temp('home');
+    const project = join(home, 'shop');
+    mkdirSync(join(project, '.git'), { recursive: true });
+    mkdirSync(join(project, 'src'));
+    const password = `Pw-${letters(14)}`;
+    const url = `postgres://app:${password}@db.${letters(12).toLowerCase()}.example.co:5432/app`;
+    const inCode = `sk_live_${letters(40)}`;
+    const code = `const client = new StripeClient('${inCode}');`;
+    writeFileSync(join(project, '.env'), `STRIPE_SECRET_KEY=${stripe}\nSESSION_SECRET=${session}\nDATABASE_URL=${url}\n`);
+    writeFileSync(join(project, 'src', 'pay.ts'), `${code}\n`);
+    const report = report1(
+      [
+        { check: 'secret-in-repo', severity: 'error', file: '.env', line: 1, column: 19, message: `.env:1 holds ${stripe}, and the file is committed.`, kerckhoffs: { basis: 'value', variable: 'STRIPE_SECRET_KEY', secret: { issuer: 'stripe', kind: 'secret key', prefix: 'sk_live_', length: stripe.length } } },
+        { check: 'secret-in-repo', severity: 'warning', file: '.env', line: 2, message: `.env:2 sets SESSION_SECRET to ${session}.`, kerckhoffs: { basis: 'name', variable: 'SESSION_SECRET' } },
+        { check: 'secret-in-repo', severity: 'error', file: 'src/pay.ts', line: 1, column: code.indexOf(inCode) + 1, message: `src/pay.ts:1 holds ${inCode}.`, kerckhoffs: { basis: 'value', secret: { issuer: 'stripe', kind: 'secret key', prefix: 'sk_live_', length: inCode.length } } },
+        // A finding about no secret that quotes one anyway: its words are kept, with every value in them hidden.
+        { check: 'rls-disabled', severity: 'error', file: 'supabase/migrations/001.sql', line: 2, message: `Anyone can read public.payouts, which the app reaches at ${url} with ${inCode}.` },
+      ],
+      { status: 'partial', reason: `.env.local could not be read; the last value seen was ${password}` },
+    );
+    const fake = fakeInspector(temp('k'), {
+      report,
+      exit: 1,
+      lines: [`error   secret-in-repo  .env:1  .env:1 holds ${stripe}, and the file is committed.`, `error   secret-in-repo  src/pay.ts:1  src/pay.ts:1 holds ${inCode}.`, `debug: connecting with ${url}`, `debug: key in code ${inCode}`],
+      printFrom: [join(project, '.env')],
+      ...plan,
+    });
+    const streamed: string[] = [];
+    const inspection = inspect({ adapter: KERCKHOFFS, path: fake.program, target: project, env: { PATH: fake.path }, home, trimatesHome: join(home, '.trimates'), onLine: (l) => streamed.push(l) });
+    return { inspection, streamed, values: [stripe, session, url, password, inCode] };
+  }
+
+  it('lets no value come back: not in a finding, a note, a line it printed or one streamed to the screen, while the key names and the file do', async () => {
+    const { inspection, streamed, values } = careless();
+    const r = await inspection.done;
+    expect(r.status).toBe('findings');
+    expect(r.findings.map((f) => `${f.file}:${f.line} ${f.message}`)).toEqual([
+      '.env:1 Holds a secret key (stripe) in STRIPE_SECRET_KEY: sk_live_… (107 characters). The file is committed. Rotate it, then keep it out of the repository.',
+      '.env:2 Sets SESSION_SECRET, whose name says it is secret, to a value. Rotate it, then keep it out of the repository.',
+      'src/pay.ts:1 Holds a secret key (stripe): sk_live_… (48 characters). Rotate it, then keep it out of the repository.',
+      'supabase/migrations/001.sql:2 Anyone can read public.payouts, which the app reaches at [hidden] with [hidden].',
+    ]);
+    expect(r.partial).toBe('.env.local could not be read; the last value seen was [hidden]');
+    expect(r.raw).toEqual([
+      'error   secret-in-repo  .env:1  Holds a secret key (stripe) in STRIPE_SECRET_KEY: sk_live_… (107 characters). The file is committed. Rotate it, then keep it out of the repository.',
+      'error   secret-in-repo  src/pay.ts:1  Holds a secret key (stripe): sk_live_… (48 characters). Rotate it, then keep it out of the repository.',
+      'debug: connecting with [hidden]',
+      'debug: key in code [hidden]',
+      '[hidden]',
+      '[hidden]',
+      '[hidden]',
+    ]);
+    expect(streamed).toEqual(r.raw);
+    const all = JSON.stringify({ r, streamed });
+    for (const v of values) expect(all).not.toContain(v);
+    expect(all).toContain('STRIPE_SECRET_KEY');
+  });
+
+  it('lets no value come back from a scan stopped before its report, though no finding says where one is', async () => {
+    const { inspection, streamed, values } = careless({ hang: true });
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    // It has printed every line and runs on: they are held, since what is to be hidden is known only once it ends.
+    expect(streamed).toEqual([]);
+    inspection.stop();
+    const r = await inspection.done;
+    expect(r.ended).toBe('stopped');
+    // The .env's values were read before it started; the key in its code, which no finding placed, is hidden by
+    // its shape.
+    const all = JSON.stringify(r);
+    for (const v of values) expect(all).not.toContain(v);
+    expect(r.raw).toContain('debug: key in code [hidden]');
+    expect(r.raw[0]).toBe('error   secret-in-repo  .env:1  A secret Kerckhoffs found; its words about it are not shown.');
+  });
+
+  it('takes a private key out of what it printed as it comes, so one longer than the lines kept is not left without its first line', async () => {
+    const body = Array.from({ length: 2100 }, () => randomBytes(48).toString('base64'));
+    const { inspection } = careless({ lines: ['-----BEGIN PRIVATE KEY-----', ...body, '-----END PRIVATE KEY-----', 'done'] });
+    const r = await inspection.done;
+    expect(r.raw).toContain('[private key hidden]');
+    expect(r.raw.at(-1)).toBe('[hidden]');
+    const all = r.raw.join('\n');
+    for (const line of body) expect(all).not.toContain(line);
+  });
+});

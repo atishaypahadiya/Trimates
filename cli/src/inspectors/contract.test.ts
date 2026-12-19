@@ -139,9 +139,10 @@ describe("Kerckhoffs' exit codes", () => {
     expect(r).toEqual({ status: 'error', counts: noCounts(), findings: [], error: 'Kerckhoffs refused the scan: kerckhoffs.config.json cannot be read' });
   });
 
-  it('64, 70, an unknown code or none is an error with what it said, never findings', () => {
-    expect(parseKerckhoffs({ code: 70, lines: ['kerckhoffs: internal failure during the scan (TypeError: x), so no report can be relied on'], report: empty }).error).toBe('Kerckhoffs failed (exit 70): kerckhoffs: internal failure during the scan (TypeError: x), so no report can be relied on');
-    expect(parseKerckhoffs({ code: 64, lines: ['usage: node bin/kerckhoffs.js <dir>'] }).error).toBe('Kerckhoffs was given a wrong argument (exit 64): usage: node bin/kerckhoffs.js <dir>');
+  it('64, 70, an unknown code or none is an error, never findings, that does not quote what it printed: that can quote a file it read', () => {
+    expect(parseKerckhoffs({ code: 70, lines: ['kerckhoffs: internal failure during the scan (TypeError: x), so no report can be relied on'], report: empty }).error).toBe("Kerckhoffs failed (exit 70); what it printed is with the run's output on the user's screen, not here, since it can quote a file Kerckhoffs read.");
+    expect(parseKerckhoffs({ code: 64, lines: ['usage: node bin/kerckhoffs.js <dir>'] }).error).toBe("Kerckhoffs was given a wrong argument (exit 64); what it printed is with the run's output on the user's screen, not here, since it can quote a file Kerckhoffs read.");
+    expect(parseKerckhoffs({ code: 5, lines: ['TOKEN=abcdefgh12345678'] }).error).toBe("Kerckhoffs ended with exit 5, which it never uses; what it printed is with the run's output on the user's screen, not here, since it can quote a file Kerckhoffs read.");
     expect(parseKerckhoffs({ code: 5, lines: [] }).status).toBe('error');
     expect(parseKerckhoffs({ code: null, lines: [] }).error).toBe('Kerckhoffs ended without an exit code');
   });

@@ -32,7 +32,11 @@ function placeOf(where: unknown): { file: string; line?: number } | undefined {
   return undefined;
 }
 
-export function readFinding(v: unknown): Finding | undefined {
+// An adapter's say in how one finding is read, given the finding as written: Kerckhoffs' findings about a
+// secret are told from their fields, never from its words.
+export type Shape = (written: Record<string, unknown>, finding: Finding) => Finding;
+
+export function readFinding(v: unknown, shape?: Shape): Finding | undefined {
   if (!v || typeof v !== 'object') return undefined;
   const f = v as Record<string, unknown>;
   const rule = text(f.check, 200);
@@ -40,11 +44,12 @@ export function readFinding(v: unknown): Finding | undefined {
   const message = text(f.message);
   const place = placeOf(f.where);
   if (!rule || !severity || !message || !place) return undefined;
-  return { rule, severity, ...place, message };
+  const read = { rule, severity, ...place, message };
+  return shape ? shape(f, read) : read;
 }
 
 // A report as written, or why it cannot be read. A finding that is not one is counted, not fatal.
-export function readReport(json: string): Report | { error: string } {
+export function readReport(json: string, shape?: Shape): Report | { error: string } {
   let r: unknown;
   try {
     r = JSON.parse(json);
@@ -60,7 +65,7 @@ export function readReport(json: string): Report | { error: string } {
   const findings: Finding[] = [];
   let unread = 0;
   for (const f of o.findings) {
-    const read = readFinding(f);
+    const read = readFinding(f, shape);
     if (read) findings.push(read);
     else unread++;
   }
@@ -68,13 +73,13 @@ export function readReport(json: string): Report | { error: string } {
 }
 
 // The line a specialist prints per finding: severity padded, check, file:line, message, two spaces between.
-const LINE = /^(error|warning|info)\s+(\S+) {2}(.*?) {2}(.*)$/;
+export const FINDING_LINE = /^(error|warning|info)\s+(\S+) {2}(.*?) {2}(.*)$/;
 
 // Findings from what was printed, for when the report cannot be read.
 export function findingsFromOutput(lines: string[]): Finding[] {
   const out: Finding[] = [];
   for (const l of lines) {
-    const m = LINE.exec(l);
+    const m = FINDING_LINE.exec(l);
     if (!m) continue;
     const [, sev, rule, where, message] = m;
     const at = /^(.*):(\d*)$/.exec(where!);

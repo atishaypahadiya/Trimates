@@ -1,8 +1,10 @@
+import { spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { onPath } from '../agents/detect.js';
 import { gone } from '../test/fake-agents.js';
 import type { FakeBrainScript } from '../test/fake-brain.js';
 import { erlangReport, type FakeInspectorPlan, fakeErlang, fakeInspector, fakeItten, ittenReport, report1 } from '../test/fake-inspectors.js';
@@ -25,7 +27,7 @@ afterEach(unmountAll);
 const FINDINGS = report1([
   { check: 'brief-missing', severity: 'warning', file: 'supabase/migrations/001_payouts.sql', line: 2, message: 'public.payouts has no entry in the brief, so who may read it is not stated.' },
   { check: 'rls-disabled', severity: 'error', file: 'supabase/migrations/001_payouts.sql', line: 2, message: 'Row-level security is off on public.payouts: anyone with the anon key can read every row.' },
-  { check: 'secret-in-repo', severity: 'error', file: '.env', line: 2, message: 'A Stripe secret key is committed in STRIPE_SECRET_KEY.' },
+  { check: 'secret-in-repo', severity: 'error', file: '.env', line: 2, message: 'A Stripe secret key is committed in STRIPE_SECRET_KEY.', kerckhoffs: { basis: 'value', variable: 'STRIPE_SECRET_KEY', secret: { issuer: 'stripe', kind: 'secret key', test: false, prefix: 'sk_live_', length: 107 } } },
   { check: 'csrf', severity: 'warning', endpoint: 'POST /api/orders', message: 'A cross-site form can post here with the session cookie.' },
   { check: 'firebase-rules-permissive', severity: 'info', file: 'storage.rules', line: 4, message: 'Reads are open, writes are not.' },
 ]);
@@ -305,4 +307,85 @@ describe('an Erlang scan of a service whose .env.example holds secrets', () => {
     await until(r, (f) => /Erlang · stopped · \d+s/.test(f), 6000);
     for (const value of values) expect(r.allFrames()).not.toContain(value);
   }, 15_000);
+});
+
+describe('a Kerckhoffs scan of a repository with a .env committed', () => {
+  // A real repository with the .env in a commit, its values made up here so none sits in the source, and a
+  // Kerckhoffs that says every one of them back.
+  function committed(name: string) {
+    const repo = join(dir, name);
+    mkdirSync(repo, { recursive: true });
+    const letters = (n: number) => Array.from(randomBytes(n), (b) => 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789'[b % 62]).join('');
+    const stripe = `sk_live_${letters(99)}`;
+    const password = `Pw-${letters(14)}`;
+    const url = `postgres://app:${password}@db.${letters(10).toLowerCase()}.example.co:5432/app`;
+    writeFileSync(join(repo, '.env'), `STRIPE_SECRET_KEY=${stripe}\nDATABASE_URL=${url}\n`);
+    const git = (...args: string[]) => expect(spawnSync('git', args, { cwd: repo, env: { PATH: process.env.PATH, HOME: dir, GIT_CONFIG_NOSYSTEM: '1', GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.invalid', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.invalid' } }).status).toBe(0);
+    git('init', '-q');
+    git('add', '.env');
+    git('commit', '-qm', 'init');
+    const report = report1([
+      { check: 'secret-in-repo', severity: 'error', file: '.env', line: 1, column: 19, message: `.env:1 holds ${stripe} in STRIPE_SECRET_KEY, and the file is committed.`, kerckhoffs: { basis: 'value', variable: 'STRIPE_SECRET_KEY', secret: { issuer: 'stripe', kind: 'secret key', test: false, prefix: 'sk_live_', length: stripe.length } } },
+      { check: 'secret-in-repo', severity: 'warning', file: '.env', line: 2, message: `.env:2 sets DATABASE_URL to ${url}, and the file is committed.`, kerckhoffs: { basis: 'name', variable: 'DATABASE_URL' } },
+    ]);
+    const fake = fakeInspector(mkdtempSync(join(dir, `fake-${n++}-`)), { report, exit: 1, lines: [`error   secret-in-repo  .env:1  .env:1 holds ${stripe}`, `warning secret-in-repo  .env:2  DATABASE_URL is ${url}`, `connected to ${url} as ${password}`] });
+    const script: FakeBrainScript = { replies: [[{ tool: 'run_inspector', input: { inspector: 'kerckhoffs' } }], ['Kerckhoffs found a live Stripe key committed in .env.']] };
+    const s = services({ trustedFolders: [repo] }, { env: { ANTHROPIC_API_KEY: 'sk-ant-test', PATH: fake.path }, script, home: dir });
+    const r = renderAt(<App version="0.0.1" folder={repo} services={s} />, 100, 44);
+    return { r, s, values: [stripe, url, password, stripe.slice(0, 16)] };
+  }
+
+  it('names the key, the file and a masked fingerprint, and no value reaches the screen, the findings, the model or the saved session', async () => {
+    const { r, s, values } = committed('repo');
+    await say(r, 'is anything secret committed?');
+    const short = await settled(r, (f) => f.includes('live Stripe key committed'));
+    expect(steady(screen(short).transcript.join('\n'))).toMatchSnapshot();
+    r.stdin.write(CTRL_O);
+    const open = await settled(r, (f) => f.includes('secret-in-repo'));
+    const findings = steady(screen(open).transcript.join('\n'));
+    expect(findings).toMatchSnapshot();
+    const sent = JSON.stringify(s.brains.map((b) => b.sent));
+    // What the model was sent: where, what kind and the fingerprint, from Trimates' words alone.
+    expect(sent).toContain('secret-in-repo .env:1: Holds a secret key (stripe) in STRIPE_SECRET_KEY: sk_live_… (107 characters). The file is committed.');
+    expect(sent).toContain('secret-in-repo .env:2: Sets DATABASE_URL, whose name says it is secret, to a value. The file is committed.');
+    const seen = [r.allFrames(), sent, JSON.stringify([...s.sessions.saved.values()])].join('\n');
+    for (const value of values) expect(seen).not.toContain(value);
+  });
+});
+
+// The real Kerckhoffs through the whole app, only when asked for: TRIMATES_REAL_INSPECTORS=1, with it on PATH or
+// at TRIMATES_KERCKHOFFS (its bin/kerckhoffs.js).
+describe.skipIf(process.env.TRIMATES_REAL_INSPECTORS !== '1')('the real Kerckhoffs on a repository with a .env committed', () => {
+  it('names each key, the file and a masked fingerprint, and no value reaches the screen, the findings, the model or the saved session', async () => {
+    const real = process.env.TRIMATES_KERCKHOFFS ?? onPath('kerckhoffs', process.env);
+    expect(real, 'kerckhoffs is not on PATH; set TRIMATES_KERCKHOFFS to its bin/kerckhoffs.js').toBeTruthy();
+    const bin = mkdtempSync(join(dir, 'real-bin-'));
+    symlinkSync(real!, join(bin, 'kerckhoffs'));
+    const repo = join(dir, 'real-repo');
+    mkdirSync(repo, { recursive: true });
+    const run = (n: number, alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789') => Array.from(randomBytes(n), (b) => alphabet[b % alphabet.length]).join('');
+    const stripe = `sk_live_${run(99)}`;
+    const aws = `AKIA${run(16, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567')}`;
+    const session = randomBytes(16).toString('hex');
+    const password = `Pw-${run(14)}`;
+    const url = `postgres://app:${password}@db.${run(10, 'abcdefghij')}.example.co:5432/app`;
+    writeFileSync(join(repo, '.env'), `STRIPE_SECRET_KEY=${stripe}\nAWS_ACCESS_KEY_ID=${aws}\nSESSION_SECRET=${session}\nDATABASE_URL=${url}\n`);
+    const git = (...args: string[]) => expect(spawnSync('git', args, { cwd: repo, env: { PATH: process.env.PATH, HOME: dir, GIT_CONFIG_NOSYSTEM: '1', GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.invalid', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.invalid' } }).status).toBe(0);
+    git('init', '-q');
+    git('add', '.env');
+    git('commit', '-qm', 'init');
+    const script: FakeBrainScript = { replies: [[{ tool: 'run_inspector', input: { inspector: 'kerckhoffs' } }], ['Kerckhoffs found keys committed in .env.']] };
+    const s = services({ trustedFolders: [repo] }, { env: { ANTHROPIC_API_KEY: 'sk-ant-test', PATH: `${bin}:${dirname(process.execPath)}:/usr/bin:/bin:/usr/sbin:/sbin` }, script, home: dir });
+    const r = renderAt(<App version="0.0.1" folder={repo} services={s} />, 100, 44);
+    await say(r, 'is anything secret committed?');
+    await settled(r, (f) => f.includes('keys committed in .env'), { ms: 30_000 });
+    r.stdin.write(CTRL_O);
+    await settled(r, (f) => f.includes('secret-in-repo'));
+    const sent = JSON.stringify(s.brains.map((b) => b.sent));
+    expect(sent).toContain('secret-in-repo .env:1: Holds a secret key (stripe) in STRIPE_SECRET_KEY: sk_live_… (107 characters). The file is committed.');
+    expect(sent).toContain('secret-in-repo .env:2: Holds an access key ID (aws) in AWS_ACCESS_KEY_ID: AKIA… (20 characters). The file is committed.');
+    expect(sent).toContain('Sets SESSION_SECRET, whose name says it is secret, to a value.');
+    const seen = [r.allFrames(), sent, JSON.stringify([...s.sessions.saved.values()])].join('\n');
+    for (const value of [stripe, aws, session, url, password, stripe.slice(0, 16)]) expect(seen).not.toContain(value);
+  }, 60_000);
 });
