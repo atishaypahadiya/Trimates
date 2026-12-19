@@ -16,8 +16,10 @@ import { countOf, type InspectorAdapter, type InspectorResult, noCounts, type Ru
 // internal failure, a module that would not load included. 75 is its load harnesses' alone and 124 it never
 // uses; both are read as a run that judged nothing.
 // Static only: it parses the service's source and runs nothing, sends no request and opens no socket. It
-// reads example env files (.env.example and the like) and never .env; the fence refuses both, as Trimates'
-// own tools do, and Erlang then says the example file could not be read and the run is partial.
+// reads example env files (.env.example and the like) for database settings, and never .env. The fence lets
+// it read those at the top of the folder, by suffix (.example, .sample, .template), and no other env file;
+// Trimates hides every value in them in all Erlang says (CONTRACT.md). An example file of another name, such
+// as .env.dist, stays refused, and Erlang then says it could not be read and the run is partial.
 // Writes: the report alone. Its fixes are suggestions in the report; lib/fix.js, which applies them, is never
 // called by a scan.
 // Live load testing (its Docker and k6 harnesses, npm run trace and npm run load) is not run from here: it

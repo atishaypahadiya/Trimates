@@ -161,6 +161,8 @@ export function inspect(request: InspectRequest): Inspection {
     offline: adapter.offline,
     ...(page ? { onlyPort: page.port } : {}),
     noLinks: true,
+    // Only when Trimates has read every one of them itself, so each value in them is known and hidden.
+    ...(examples && 'values' in examples ? { envExamples: [target] } : {}),
     ...(!adapter.startsProcesses ? { exec: own } : programs ? { exec: own, execUnder: programs } : {}),
   };
   // A report is the scanned project's words: no control character of it reaches the model or a screen as itself.
