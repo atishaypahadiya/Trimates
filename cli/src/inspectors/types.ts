@@ -1,4 +1,4 @@
-// The contract every inspector meets, whatever it inspects: Kerckhoffs now, Itten and Erlang next. The
+// The contract every inspector meets, whatever it inspects: Kerckhoffs and Itten now, Erlang next. The
 // runner, the tool and the screen know only this.
 
 export type InspectorKind = 'security' | 'design' | 'reliability';
@@ -51,6 +51,10 @@ export type InspectorAdapter = {
   // The program on PATH, and how to get it when it is not there.
   binary: string;
   install: string;
+  // What it inspects: a folder (left out), or a page served on this computer at an address.
+  input?: 'folder' | 'page';
+  // The program on PATH is a Node script linked there, run with the node on PATH: Itten's is not executable.
+  script?: boolean;
   // Whether a run reaches no network. An offline inspector is fenced off the network as well, and runs
   // without asking inside the project; any other asks first, as a coding agent does.
   offline: boolean;
@@ -59,8 +63,15 @@ export type InspectorAdapter = {
   readsSecrets: boolean;
   // Whether a run starts other programs. One that does not may start nothing but itself and its interpreter.
   startsProcesses: boolean;
-  // The arguments for one read-only run on target, writing its report to out.
-  args(input: { target: string; out: string }): string[];
+  // The folders whose programs one that starts others may start, as a browser's; left out, it may start any.
+  programs?(input: { env: NodeJS.ProcessEnv; home: string; code: string }): string[];
+  // Variables that send what it would write outside its report into scratch, the run's own folder.
+  envFor?(scratch: string): Record<string, string>;
+  // What a run leaves unchecked by design, for the model to pass on.
+  scope?: string;
+  // The arguments for one read-only run on target ('.', the folder it runs in, which is folder), writing its
+  // report to out; url is the page, for an inspector of pages.
+  args(input: { target: string; out: string; folder: string; url?: string }): string[];
   // The result, from however the run went. Never throws: anything it cannot read is an error result.
   parse(run: RunOutput): Omit<InspectorResult, 'ms' | 'raw'>;
 };

@@ -5,7 +5,7 @@ import { AgentRuns } from '../agents/runs.js';
 import { AGENT_TIMEOUT_MS } from '../agents/runner.js';
 import { AGENTS, type AgentId, isAgentId } from '../agents/agents.js';
 import { type Detected, detectAgents } from '../agents/detect.js';
-import { detectInspectors, type InspectorFound } from '../inspectors/index.js';
+import { detectInspectors, type InspectorFound, inspectorOf } from '../inspectors/index.js';
 import { INSPECT_TIMEOUT_MS } from '../inspectors/runner.js';
 import { Ambient } from '../agent/ambient.js';
 import { describeReferences, MentionIndex, references } from './mentions.js';
@@ -468,7 +468,11 @@ function Shell({ version, folder, services, resume = false, dev = false, onRepor
         const allowed = rules.list();
         const addresses = rules.listOrigins();
         const asked = rules.listAgents().flatMap((id) => (isAgentId(id) ? [AGENTS[id].name] : []));
-        const any = allowed.length || addresses.length || asked.length;
+        const pages = rules.listInspectors().map((key) => {
+          const [id, address] = key.split(' ');
+          return `${inspectorOf(id)?.name ?? id} on ${address}`;
+        });
+        const any = allowed.length || addresses.length || asked.length || pages.length;
         convo.append(
           any
             ? {
@@ -477,6 +481,7 @@ function Shell({ version, folder, services, resume = false, dev = false, onRepor
                   ...(allowed.length ? [['Allowed without asking', allowed.join(', ')] as [string, string]] : []),
                   ...(addresses.length ? [['Addresses to fetch', addresses.join(', ')] as [string, string]] : []),
                   ...(asked.length ? [['Agents to ask', asked.join(', ')] as [string, string]] : []),
+                  ...(pages.length ? [['Pages to inspect', pages.join(', ')] as [string, string]] : []),
                   ['Lasts', 'until Trimates quits'],
                 ],
               }

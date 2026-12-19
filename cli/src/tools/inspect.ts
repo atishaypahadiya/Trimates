@@ -1,6 +1,6 @@
 import { realpathSync, statSync } from 'node:fs';
 import { INSPECTORS, inspectorOf } from '../inspectors/index.js';
-import { refusedFolder } from '../inspectors/runner.js';
+import { pageAddress, refusedFolder } from '../inspectors/runner.js';
 import { bySeverity, countsText, type Finding, type InspectorAdapter, type InspectorResult } from '../inspectors/types.js';
 import { failed } from './fs.js';
 import { holdsSecrets, oneLine, projectRoot, resolvePath, tidy } from './paths.js';
@@ -32,13 +32,49 @@ async function roster(ctx: ToolContext): Promise<string> {
   }).join('\n');
 }
 
+const declinedOutcome = (ctx: ToolContext, adapter: InspectorAdapter): ToolOutcome => {
+  ctx.permit!.declined();
+  return { output: DECLINED, isError: true, failed: true, verb: 'Declined', target: `running ${adapter.name}`, summary: 'You said no', detail: [] };
+};
+
+// Whether a page may be inspected. The browser reaches one port on this computer and the fence holds the rest,
+// but which port is the model's choice, and it can come from something it read: any service listening there
+// gets the browser's requests. So every mode asks, auto too, as web_fetch does for an address on this
+// computer, unless the person said not to for that address this session.
+async function pagePermitted(adapter: InspectorAdapter, page: { url: string; port: number }, ours: boolean, project: string, ctx: ToolContext): Promise<true | ToolOutcome> {
+  if (!ctx.permit) return failed('Ran', adapter.name, `Running ${adapter.name} needs the user's yes, and there is no one to ask here.`);
+  // Scheme, name and the port in use, written out: URL's host leaves a default port out, which would let a yes
+  // to http://localhost (80) answer for https://localhost (443).
+  const u = new URL(page.url);
+  const address = `${u.protocol}//${u.hostname}:${page.port}`;
+  const key = `${adapter.id} ${address}`;
+  if (ctx.permit.rules.hasInspector(key)) return true;
+  const decision = await ctx.permit.ask({
+    title: `Run ${adapter.name} (read-only) on ${oneLine(page.url)}`,
+    command: `${adapter.binary} ${oneLine(page.url)}`,
+    cwd: '',
+    tier: 2,
+    reason: [
+      ours || holdsSecrets(real(project), ctx.home) ? '' : `Its settings come from a folder outside ${oneLine(tidy(project, ctx.home))}, the project Trimates was started in.`,
+      `${adapter.name} opens the page in a headless browser and measures it, and changes no file. The browser can reach port ${page.port} on this computer and nothing else.`,
+    ]
+      .filter(Boolean)
+      .join(' '),
+    always: `Yes, and don't ask again for ${adapter.name} on ${oneLine(address)} in this session`,
+  });
+  if (decision === 'no') return declinedOutcome(ctx, adapter);
+  if (decision === 'always') ctx.permit.rules.addInspector(key);
+  return true;
+}
+
 // Whether the scan may go ahead. An offline inspector reads and changes nothing outside the fence, so inside the
 // project Trimates was started in it runs in every mode, read-only too. Anywhere else asks first, set_workdir
 // or not, as does an inspector that reaches the network. Started in the home folder or above, nothing is the
 // project, and every scan asks.
-async function permitted(adapter: InspectorAdapter, target: string, root: string, ctx: ToolContext): Promise<true | ToolOutcome> {
+async function permitted(adapter: InspectorAdapter, target: string, root: string, ctx: ToolContext, page?: { url: string; port: number }): Promise<true | ToolOutcome> {
   const project = projectRoot(root);
   const ours = !holdsSecrets(real(project), ctx.home) && inside(real(target), real(project));
+  if (page) return pagePermitted(adapter, page, ours, project, ctx);
   if (adapter.offline && ours) return true;
   if (!ctx.permit) return failed('Ran', adapter.name, `Running ${adapter.name} there needs the user's yes, and there is no one to ask here.`);
   const decision = await ctx.permit.ask({
@@ -54,19 +90,17 @@ async function permitted(adapter: InspectorAdapter, target: string, root: string
       .filter(Boolean)
       .join(' '),
   });
-  if (decision === 'no') {
-    ctx.permit.declined();
-    return { output: DECLINED, isError: true, failed: true, verb: 'Declined', target: `running ${adapter.name}`, summary: 'You said no', detail: [] };
-  }
+  if (decision === 'no') return declinedOutcome(ctx, adapter);
   return true;
 }
 
 const place = (f: Finding) => (f.line ? `${f.file}:${f.line}` : f.file);
 const clip = (s: string) => (s.length > MESSAGE_CHARS ? `${s.slice(0, MESSAGE_CHARS - 1)}…` : s);
 
-// What the model hears: the totals, then the most severe findings one per line, then how many more.
-export function findingsForModel(name: string, where: string, r: InspectorResult): string {
-  const head = `${name} scanned ${where}, read-only, in ${seconds(r.ms)}: ${countsText(r.counts)}.`;
+// What the model hears: the totals, what was left out, then the most severe findings one per line, then how
+// many more.
+export function findingsForModel(name: string, where: string, r: InspectorResult, notes: string[] = []): string {
+  const head = `${name} scanned ${where}, read-only, in ${seconds(r.ms)}: ${countsText(r.counts)}.${notes.map((n) => `\n${n}`).join('')}`;
   const partial = r.partial ? `\nNot everything could be checked, so silence is not a clean bill: ${r.partial}` : '';
   if (!r.findings.length) return head + partial;
   const sorted = bySeverity(r.findings);
@@ -79,13 +113,14 @@ export const runInspector: Tool = {
   spec: {
     name: 'run_inspector',
     description:
-      "Run one of Trimates' inspectors on a project folder and get its findings. kerckhoffs is the security inspector: secrets committed to the repo, row-level security left off, cross-site request forgery, permissive storage rules and the like. It runs on this computer, offline, and changes no file. Call it with no inspector to list them and see which are installed.",
+      "Run one of Trimates' inspectors and get its findings; none changes a file. kerckhoffs is the security inspector, run on a project folder: secrets committed to the repo, row-level security left off, cross-site request forgery, permissive storage rules and the like. It runs offline. itten is the design inspector, run on a page the user's dev server is serving on this computer (give url): content that sticks out of the page, spacing and type off the scale, lines too long, at phone, tablet and desktop widths. Call it with no inspector to list them and see which are installed.",
     parameters: {
       type: 'object',
       properties: {
         inspector: { type: 'string', enum: INSPECTORS.map((i) => i.id), description: 'Which inspector to run.' },
+        url: { type: 'string', description: 'For itten, required: the address of the page on this computer, such as http://localhost:5173/. The dev server must already be running.' },
         cwd: { type: 'string', description: 'Folder to work from. Default: the working directory.' },
-        target: { type: 'string', description: 'Folder to inspect, relative to cwd. Default: cwd itself.' },
+        target: { type: 'string', description: "Relative to cwd, default cwd itself: for kerckhoffs the folder to scan; for itten the project folder, whose itten.system.json it uses if there is one." },
       },
     },
   },
@@ -103,6 +138,11 @@ export const runInspector: Tool = {
       const why = found?.status === 'hung' ? `${adapter.binary} is on PATH but did not answer --version.` : `${adapter.name} is not installed: there is no ${adapter.binary} on PATH. To install it: ${adapter.install}`;
       return { ...failed('Ran', adapter.name, why), summary: found?.status === 'hung' ? 'did not answer' : 'not installed' };
     }
+    const url = str(input.url);
+    const isPage = adapter.input === 'page';
+    if (!isPage && url) return failed('Ran', adapter.name, `${adapter.name} scans a folder, not a page: give target, and leave url out.`);
+    const page = isPage ? pageAddress(url) : undefined;
+    if (page && 'error' in page) return { ...failed('Ran', adapter.name, `${adapter.name} cannot run: ${page.error}.`), summary: url ? 'not a page on this computer' : 'no address given' };
     const cwd = resolvePath(str(input.cwd) ?? '.', ctx);
     const target = resolvePath(str(input.target) ?? '.', { ...ctx, cwd });
     let folder = false;
@@ -113,11 +153,11 @@ export const runInspector: Tool = {
     const refused = refusedFolder(real(target), ctx.home);
     if (refused) return failed('Ran', adapter.name, `${refused[0]!.toUpperCase()}${refused.slice(1)}.`);
 
-    const yes = await permitted(adapter, target, ctx.inspectors.root, ctx);
+    const yes = await permitted(adapter, target, ctx.inspectors.root, ctx, page);
     if (yes !== true) return yes;
 
-    const where = tidy(target, ctx.home);
-    const { run, done } = ctx.inspectors.runs.inspect({ adapter, path: found.path, target: real(target), env: ctx.env, home: ctx.home, trimatesHome: ctx.inspectors.trimatesHome, timeoutMs: ctx.inspectors.timeoutMs, signal: ctx.signal }, where);
+    const where = page ? page.url : tidy(target, ctx.home);
+    const { run, done } = ctx.inspectors.runs.inspect({ adapter, path: found.path, target: real(target), ...(page ? { url: page.url } : {}), env: ctx.env, home: ctx.home, trimatesHome: ctx.inspectors.trimatesHome, timeoutMs: ctx.inspectors.timeoutMs, signal: ctx.signal }, where);
     const r = await done;
     const took = seconds(r.ms);
     const base = { verb: 'Ran', target: adapter.name, inspector: adapter.id, detail: r.raw };
@@ -128,7 +168,10 @@ export const runInspector: Tool = {
     }
     return {
       ...base,
-      output: findingsForModel(adapter.name, where, r),
+      output: findingsForModel(adapter.name, where, r, [
+        ...(adapter.scope ? [adapter.scope] : []),
+        ...(page ? [`The browser could reach port ${page.port} on this computer and nothing else, so anything the page loads from another address (web fonts, scripts from a CDN, an API on another port) was blocked; a finding about a missing font or image may come from that.`] : []),
+      ]),
       summary: `${countsText(r.counts)}${r.partial ? ' · partial' : ''} · ${took}`,
       findings: bySeverity(r.findings),
     };

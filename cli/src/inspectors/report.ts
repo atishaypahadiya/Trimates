@@ -26,7 +26,9 @@ function placeOf(where: unknown): { file: string; line?: number } | undefined {
   const res = first(w.resources);
   if (res && text(res.kind) && text(res.name)) return { file: `${text(res.kind, 40)} ${text(res.name, 500)}` };
   const el = first(w.elements);
-  if (el) return { file: text(el.selector, 500) ?? text(el.page, 500) ?? 'the page' };
+  // finding/1 names the element's selector sel (Itten 0.5.3's schema/finding.schema.json); selector is kept
+  // for a report written to the contract's prose.
+  if (el) return { file: text(el.sel, 500) ?? text(el.selector, 500) ?? text(el.page, 500) ?? 'the page' };
   return undefined;
 }
 

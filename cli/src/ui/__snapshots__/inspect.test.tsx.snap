@@ -246,3 +246,383 @@ exports[`a Kerckhoffs scan on the screen > shows a row while it scans and ← 1 
 "    ⠋ Kerckhoffs · scanning · 4s
   ▸ ask on writes (shift+tab to cycle) · esc to interrupt · ← 1 scan                         claude-opus-5-5 · no agent"
 `;
+
+exports[`an Itten check on the screen > asks first, naming the page and the one port the browser may reach, at 60 columns 1`] = `
+"  > how does my landing page look?
+
+  ⠋ Ran Itten
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ╭───────────────────────────────────────────────────────╮
+  │ Run Itten (read-only) on http://localhost:5173/       │
+  │                                                       │
+  │   itten http://localhost:5173/                        │
+  │   Itten opens the page in a headless browser and      │
+  │ measures it, and changes no file. The browser can     │
+  │ reach port 5173 on this computer and nothing else.    │
+  │                                                       │
+  │ ❯ 1. Yes                                              │
+  │   2. Yes, and don't ask again for Itten on            │
+  │ http://localhost:5173 in this session                 │
+  │   3. No, and tell Trimates what to do instead         │
+  │                                                       │
+  │ ↑↓ or a number to choose · enter to confirm · esc for │
+  │  No                                                   │
+  ╰───────────────────────────────────────────────────────╯"
+`;
+
+exports[`an Itten check on the screen > asks first, naming the page and the one port the browser may reach, at 80 columns 1`] = `
+"  > how does my landing page look?
+
+  ⠋ Ran Itten
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ╭───────────────────────────────────────────────────────────────────────────╮
+  │ Run Itten (read-only) on http://localhost:5173/                           │
+  │                                                                           │
+  │   itten http://localhost:5173/                                            │
+  │   Itten opens the page in a headless browser and measures it, and changes │
+  │  no file. The browser can reach port 5173 on this computer and nothing    │
+  │ else.                                                                     │
+  │                                                                           │
+  │ ❯ 1. Yes                                                                  │
+  │   2. Yes, and don't ask again for Itten on http://localhost:5173 in this  │
+  │ session                                                                   │
+  │   3. No, and tell Trimates what to do instead                             │
+  │                                                                           │
+  │ ↑↓ or a number to choose · enter to confirm · esc for No                  │
+  ╰───────────────────────────────────────────────────────────────────────────╯"
+`;
+
+exports[`an Itten check on the screen > asks first, naming the page and the one port the browser may reach, at 105 columns 1`] = `
+"  > how does my landing page look?
+
+  ⠋ Ran Itten
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ╭────────────────────────────────────────────────────────────────────────────────────────────────────╮
+  │ Run Itten (read-only) on http://localhost:5173/                                                    │
+  │                                                                                                    │
+  │   itten http://localhost:5173/                                                                     │
+  │   Itten opens the page in a headless browser and measures it, and changes no file. The browser can │
+  │  reach port 5173 on this computer and nothing else.                                                │
+  │                                                                                                    │
+  │ ❯ 1. Yes                                                                                           │
+  │   2. Yes, and don't ask again for Itten on http://localhost:5173 in this session                   │
+  │   3. No, and tell Trimates what to do instead                                                      │
+  │                                                                                                    │
+  │ ↑↓ or a number to choose · enter to confirm · esc for No                                           │
+  ╰────────────────────────────────────────────────────────────────────────────────────────────────────╯"
+`;
+
+exports[`an Itten check on the screen > asks first, naming the page and the one port the browser may reach, at 120 columns 1`] = `
+"  > how does my landing page look?
+
+  ⠋ Ran Itten
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ╭───────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+  │ Run Itten (read-only) on http://localhost:5173/                                                                   │
+  │                                                                                                                   │
+  │   itten http://localhost:5173/                                                                                    │
+  │   Itten opens the page in a headless browser and measures it, and changes no file. The browser can reach port     │
+  │ 5173 on this computer and nothing else.                                                                           │
+  │                                                                                                                   │
+  │ ❯ 1. Yes                                                                                                          │
+  │   2. Yes, and don't ask again for Itten on http://localhost:5173 in this session                                  │
+  │   3. No, and tell Trimates what to do instead                                                                     │
+  │                                                                                                                   │
+  │ ↑↓ or a number to choose · enter to confirm · esc for No                                                          │
+  ╰───────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯"
+`;
+
+exports[`an Itten check on the screen > says what it found in one line, and Ctrl+O opens the findings by severity on their elements, at 60 columns 1`] = `
+"  d8888888     d8                    aa               ● ● ●
+     d8    abaaaa aaaaa,aaaa, ,aaaa,a8ba,.aaaa, .aaaa,
+     d8    8P\`\`d8 d8\` d8P "8b'P\` \`8b\`db\`\`dP\` "8bd8, "P\`
+     d8    8b  d8 db  d8,  8bad8PP8b db '8PPPPPP PP88b,
+     d8    8b  d8 db  d8,  8bd8a,a8b dba,8ba,a8bd8a,a8b
+  Anthropic · claude-opus-5-5 · ~/shop               v0.0.1
+
+  > how does my landing page look?
+
+  ● Ran Itten
+    1 high, 1 medium, 1 info · 2.1s
+
+  ● Itten found one layout error.
+
+  Worked for 1s · ↓ 20 tokens"
+`;
+
+exports[`an Itten check on the screen > says what it found in one line, and Ctrl+O opens the findings by severity on their elements, at 60 columns 2`] = `
+"  d8888888     d8                    aa               ● ● ●
+     d8    abaaaa aaaaa,aaaa, ,aaaa,a8ba,.aaaa, .aaaa,
+     d8    8P\`\`d8 d8\` d8P "8b'P\` \`8b\`db\`\`dP\` "8bd8, "P\`
+     d8    8b  d8 db  d8,  8bad8PP8b db '8PPPPPP PP88b,
+     d8    8b  d8 db  d8,  8bd8a,a8b dba,8ba,a8bd8a,a8b
+  Anthropic · claude-opus-5-5 · ~/shop               v0.0.1
+
+  > how does my landing page look?
+
+  ● Ran Itten
+    1 high, 1 medium, 1 info · 2.1s
+      High · 1
+      overflow       Sticks out 193 px past the right edge;
+                     the page scrolls sideways (WCAG
+                     1.4.10, LAY-03).
+                     body > div.hero
+      Medium · 1
+      spacing-scale  21.44 px is fractional, usually
+                     compounded from em or percentage
+                     maths; used 2 times as margin-top,
+                     margin-bottom.
+                     body > main > h1
+      Info · 1
+      measure        Lines run to 92 characters at 1440 px.
+                     main > p
+
+  ● Itten found one layout error.
+
+  Worked for 1s · ↓ 20 tokens"
+`;
+
+exports[`an Itten check on the screen > says what it found in one line, and Ctrl+O opens the findings by severity on their elements, at 80 columns 1`] = `
+"  d8888888     d8                    aa                 ● ● ●            v0.0.1
+     d8    abaaaa aaaaa,aaaa, ,aaaa,a8ba,.aaaa, .aaaa,
+     d8    8P\`\`d8 d8\` d8P "8b'P\` \`8b\`db\`\`dP\` "8bd8, "P\`
+     d8    8b  d8 db  d8,  8bad8PP8b db '8PPPPPP PP88b,
+     d8    8b  d8 db  d8,  8bd8a,a8b dba,8ba,a8bd8a,a8b
+  Anthropic · claude-opus-5-5 · ~/shop
+
+  > how does my landing page look?
+
+  ● Ran Itten
+    1 high, 1 medium, 1 info · 2.1s
+
+  ● Itten found one layout error.
+
+  Worked for 1s · ↓ 20 tokens"
+`;
+
+exports[`an Itten check on the screen > says what it found in one line, and Ctrl+O opens the findings by severity on their elements, at 80 columns 2`] = `
+"  d8888888     d8                    aa                 ● ● ●            v0.0.1
+     d8    abaaaa aaaaa,aaaa, ,aaaa,a8ba,.aaaa, .aaaa,
+     d8    8P\`\`d8 d8\` d8P "8b'P\` \`8b\`db\`\`dP\` "8bd8, "P\`
+     d8    8b  d8 db  d8,  8bad8PP8b db '8PPPPPP PP88b,
+     d8    8b  d8 db  d8,  8bd8a,a8b dba,8ba,a8bd8a,a8b
+  Anthropic · claude-opus-5-5 · ~/shop
+
+  > how does my landing page look?
+
+  ● Ran Itten
+    1 high, 1 medium, 1 info · 2.1s
+      High · 1
+      overflow       Sticks out 193 px past the right edge; the page scrolls
+                     sideways (WCAG 1.4.10, LAY-03).
+                     body > div.hero
+      Medium · 1
+      spacing-scale  21.44 px is fractional, usually compounded from em or
+                     percentage maths; used 2 times as margin-top,
+                     margin-bottom.
+                     body > main > h1
+      Info · 1
+      measure        Lines run to 92 characters at 1440 px.
+                     main > p
+
+  ● Itten found one layout error.
+
+  Worked for 1s · ↓ 20 tokens"
+`;
+
+exports[`an Itten check on the screen > says what it found in one line, and Ctrl+O opens the findings by severity on their elements, at 105 columns 1`] = `
+"  ,,,,,,,,,,,       .a,                                                     ● ● ●                 v0.0.1
+  d8888888888P      Y88"                           aab
+      d8b     aa,,aa,aa ,aa,,aa, ,,aa,    ,aaa,, .ad8baa  ,,aaa,    ,aaa,,
+      d8b     d8b8PPY88 d8b8PP88bPPP88b ,d8PPP88b'P88PPP a8PPP88b,.d8PPP88b
+      d8b     d8P   '88 d88   d88   '88    ,,,a88  d8b  d8b,,,,d8b'88a,,,
+      d8b     d8b   '88 d8b   d88   .88 ad88PPP88  d8b  d8PPPPPPPP \`PP888bb
+      d8b     d8b   '88 d8b   d88   .88 d8b   a88  d8b, d8b,   aaaaaa,  ,88
+      d88     d8b   '88 d88   d88   '88 "88888P88  '888b \`888888P\` P88888P\`
+  Anthropic · claude-opus-5-5 · ~/shop
+
+  > how does my landing page look?
+
+  ● Ran Itten
+    1 high, 1 medium, 1 info · 2.1s
+
+  ● Itten found one layout error.
+
+  Worked for 1s · ↓ 20 tokens"
+`;
+
+exports[`an Itten check on the screen > says what it found in one line, and Ctrl+O opens the findings by severity on their elements, at 105 columns 2`] = `
+"  ,,,,,,,,,,,       .a,                                                     ● ● ●                 v0.0.1
+  d8888888888P      Y88"                           aab
+      d8b     aa,,aa,aa ,aa,,aa, ,,aa,    ,aaa,, .ad8baa  ,,aaa,    ,aaa,,
+      d8b     d8b8PPY88 d8b8PP88bPPP88b ,d8PPP88b'P88PPP a8PPP88b,.d8PPP88b
+      d8b     d8P   '88 d88   d88   '88    ,,,a88  d8b  d8b,,,,d8b'88a,,,
+      d8b     d8b   '88 d8b   d88   .88 ad88PPP88  d8b  d8PPPPPPPP \`PP888bb
+      d8b     d8b   '88 d8b   d88   .88 d8b   a88  d8b, d8b,   aaaaaa,  ,88
+      d88     d8b   '88 d88   d88   '88 "88888P88  '888b \`888888P\` P88888P\`
+  Anthropic · claude-opus-5-5 · ~/shop
+
+  > how does my landing page look?
+
+  ● Ran Itten
+    1 high, 1 medium, 1 info · 2.1s
+      High · 1
+      overflow       Sticks out 193 px past the right edge; the page scrolls
+                     sideways (WCAG 1.4.10, LAY-03).
+                     body > div.hero
+      Medium · 1
+      spacing-scale  21.44 px is fractional, usually compounded from em or
+                     percentage maths; used 2 times as margin-top,
+                     margin-bottom.
+                     body > main > h1
+      Info · 1
+      measure        Lines run to 92 characters at 1440 px.
+                     main > p
+
+  ● Itten found one layout error.
+
+  Worked for 1s · ↓ 20 tokens"
+`;
+
+exports[`an Itten check on the screen > says what it found in one line, and Ctrl+O opens the findings by severity on their elements, at 120 columns 1`] = `
+"  ,,,,,,,,,,,       .a,                                                     ● ● ●                                v0.0.1
+  d8888888888P      Y88"                           aab
+      d8b     aa,,aa,aa ,aa,,aa, ,,aa,    ,aaa,, .ad8baa  ,,aaa,    ,aaa,,
+      d8b     d8b8PPY88 d8b8PP88bPPP88b ,d8PPP88b'P88PPP a8PPP88b,.d8PPP88b
+      d8b     d8P   '88 d88   d88   '88    ,,,a88  d8b  d8b,,,,d8b'88a,,,
+      d8b     d8b   '88 d8b   d88   .88 ad88PPP88  d8b  d8PPPPPPPP \`PP888bb
+      d8b     d8b   '88 d8b   d88   .88 d8b   a88  d8b, d8b,   aaaaaa,  ,88
+      d88     d8b   '88 d88   d88   '88 "88888P88  '888b \`888888P\` P88888P\`
+  Anthropic · claude-opus-5-5 · ~/shop
+
+  > how does my landing page look?
+
+  ● Ran Itten
+    1 high, 1 medium, 1 info · 2.1s
+
+  ● Itten found one layout error.
+
+  Worked for 1s · ↓ 20 tokens"
+`;
+
+exports[`an Itten check on the screen > says what it found in one line, and Ctrl+O opens the findings by severity on their elements, at 120 columns 2`] = `
+"  ,,,,,,,,,,,       .a,                                                     ● ● ●                                v0.0.1
+  d8888888888P      Y88"                           aab
+      d8b     aa,,aa,aa ,aa,,aa, ,,aa,    ,aaa,, .ad8baa  ,,aaa,    ,aaa,,
+      d8b     d8b8PPY88 d8b8PP88bPPP88b ,d8PPP88b'P88PPP a8PPP88b,.d8PPP88b
+      d8b     d8P   '88 d88   d88   '88    ,,,a88  d8b  d8b,,,,d8b'88a,,,
+      d8b     d8b   '88 d8b   d88   .88 ad88PPP88  d8b  d8PPPPPPPP \`PP888bb
+      d8b     d8b   '88 d8b   d88   .88 d8b   a88  d8b, d8b,   aaaaaa,  ,88
+      d88     d8b   '88 d88   d88   '88 "88888P88  '888b \`888888P\` P88888P\`
+  Anthropic · claude-opus-5-5 · ~/shop
+
+  > how does my landing page look?
+
+  ● Ran Itten
+    1 high, 1 medium, 1 info · 2.1s
+      High · 1
+      overflow       Sticks out 193 px past the right edge; the page scrolls
+                     sideways (WCAG 1.4.10, LAY-03).
+                     body > div.hero
+      Medium · 1
+      spacing-scale  21.44 px is fractional, usually compounded from em or
+                     percentage maths; used 2 times as margin-top,
+                     margin-bottom.
+                     body > main > h1
+      Info · 1
+      measure        Lines run to 92 characters at 1440 px.
+                     main > p
+
+  ● Itten found one layout error.
+
+  Worked for 1s · ↓ 20 tokens"
+`;
+
+exports[`an Itten check on the screen > shows a row while it checks and ← 1 scan in the footer, at 60 columns 1`] = `
+"    ⠋ Itten · scanning · 4s
+  ▸ ask on writes · ← 1 scan     claude-opus-5-5 · no agent"
+`;
+
+exports[`an Itten check on the screen > shows a row while it checks and ← 1 scan in the footer, at 80 columns 1`] = `
+"    ⠋ Itten · scanning · 4s
+  ▸ ask on writes · esc to interrupt · ← 1 scan      claude-opus-5-5 · no agent"
+`;
+
+exports[`an Itten check on the screen > shows a row while it checks and ← 1 scan in the footer, at 105 columns 1`] = `
+"    ⠋ Itten · scanning · 4s
+  ▸ ask on writes (shift+tab to cycle) · esc to interrupt · ← 1 scan          claude-opus-5-5 · no agent"
+`;
+
+exports[`an Itten check on the screen > shows a row while it checks and ← 1 scan in the footer, at 120 columns 1`] = `
+"    ⠋ Itten · scanning · 4s
+  ▸ ask on writes (shift+tab to cycle) · esc to interrupt · ← 1 scan                         claude-opus-5-5 · no agent"
+`;

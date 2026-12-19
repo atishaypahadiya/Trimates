@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { AgentRuns } from '../agents/runs.js';
 import { detectInspectors } from '../inspectors/index.js';
-import { type FakeInspectorPlan, fakeInspector, report1 } from '../test/fake-inspectors.js';
+import { type FakeInspectorPlan, fakeInspector, fakeItten, ittenReport, report1 } from '../test/fake-inspectors.js';
 import { runTool } from './index.js';
 import { MODEL_FINDINGS } from './inspect.js';
 import { type Decision, type PermissionRequest, SessionRules } from './permissions.js';
@@ -52,6 +52,21 @@ function setup(plan: FakeInspectorPlan | 'none' = {}, mode: SessionRules['mode']
   return { ctx, fake, asked, runs, project, other, home, declined: () => declined };
 }
 const call = (ctx: ToolContext, input: Record<string, unknown>) => runTool({ id: 't1', name: 'run_inspector', input }, ctx);
+
+// The same, with a fake itten on PATH instead.
+function setupItten(plan: FakeInspectorPlan = {}, mode: SessionRules['mode'] = 'ask', answer: Decision = 'once') {
+  const s = setup('none', mode, answer);
+  const fake = fakeItten(temp('i'), { report: ittenReport([]), ...plan });
+  const env = { PATH: fake.path };
+  const look = detectInspectors(env);
+  s.ctx.env = env;
+  s.ctx.inspectors = { ...s.ctx.inspectors!, found: async (id) => (await look).find((f) => f.id === id) };
+  return { ...s, fake };
+}
+const PAGE = ittenReport([
+  { check: 'spacing-scale', severity: 'warning', sel: 'body > h1', message: '21.44 px is fractional; used 2 times as margin-top, margin-bottom.' },
+  { check: 'overflow', severity: 'error', sel: 'body > div.hero', message: 'Sticks out 193 px past the right edge; the page scrolls sideways (WCAG 1.4.10, LAY-03).' },
+]);
 
 describe('run_inspector', () => {
   it('runs Kerckhoffs in the project without asking, in every mode, read-only too', async () => {
@@ -112,11 +127,14 @@ describe('run_inspector', () => {
   it('lists the inspectors when called with none, and with one it does not know', async () => {
     const { ctx } = setup();
     const list = await call(ctx, {});
-    expect(list.outcome).toMatchObject({ verb: 'Listed', target: 'inspectors', summary: '1 inspector' });
-    expect(list.forModel).toBe('The inspectors:\n- kerckhoffs: Kerckhoffs, security. Security scanner for apps on Supabase and Firebase: open tables, leaked keys, unchecked routes. installed, 0.6.0.');
-    const unknown = await call(ctx, { inspector: 'itten' });
-    expect(unknown.outcome).toMatchObject({ failed: true, summary: 'no inspector called itten' });
-    expect(unknown.forModel).toMatch(/^There is no inspector called itten\. The inspectors:\n- kerckhoffs: /);
+    expect(list.outcome).toMatchObject({ verb: 'Listed', target: 'inspectors', summary: '2 inspectors' });
+    expect(list.forModel).toBe(
+      'The inspectors:\n- kerckhoffs: Kerckhoffs, security. Security scanner for apps on Supabase and Firebase: open tables, leaked keys, unchecked routes. installed, 0.6.0.\n' +
+        '- itten: Itten, design. Design linter for rendered pages: content that sticks out, spacing and type off the scale, lines too long, at phone, tablet and desktop widths. not installed (in an Itten checkout, npm ci and npx playwright install chromium, then ln -s <itten checkout>/inspector/inspect.js ~/.local/bin/itten).',
+    );
+    const unknown = await call(ctx, { inspector: 'erlang' });
+    expect(unknown.outcome).toMatchObject({ failed: true, summary: 'no inspector called erlang' });
+    expect(unknown.forModel).toMatch(/^There is no inspector called erlang\. The inspectors:\n- kerckhoffs: .*\n- itten: /);
   });
 
   it('says how to install one that is not there, and that one did not answer', async () => {
@@ -185,5 +203,105 @@ describe('run_inspector', () => {
     expect(outcome.summary).toMatch(/^stopped after \d+\.\ds$/);
     expect(forModel).toMatch(/^The user stopped Kerckhoffs after \d+\.\ds\.$/);
     expect(runs.list()[0]!.status).toBe('stopped');
+  });
+});
+
+describe('run_inspector with itten', () => {
+  it('asks before opening a page in every mode, auto too, since the model chose the address, and runs it on the answer', async () => {
+    for (const mode of ['ask', 'read-only', 'auto'] as const) {
+      const { ctx, asked, fake, project } = setupItten({ report: PAGE, exit: 1 }, mode);
+      const { outcome } = await call(ctx, { inspector: 'itten', url: 'http://localhost:5173' });
+      expect(asked).toEqual([
+        {
+          title: 'Run Itten (read-only) on http://localhost:5173/',
+          command: 'itten http://localhost:5173/',
+          cwd: '',
+          tier: 2,
+          reason: 'Itten opens the page in a headless browser and measures it, and changes no file. The browser can reach port 5173 on this computer and nothing else.',
+          always: "Yes, and don't ask again for Itten on http://localhost:5173 in this session",
+        },
+      ]);
+      expect(fake.calls()[0]!.argv.slice(0, 2)).toEqual(['http://localhost:5173/', '--fast']);
+      expect(fake.calls()[0]!.cwd).toBe(project);
+      expect(outcome).toMatchObject({ verb: 'Ran', target: 'Itten', inspector: 'itten', summary: expect.stringMatching(/^1 high, 1 medium · \d+\.\ds$/) });
+    }
+  });
+
+  it('says when the settings would come from a folder outside the project', async () => {
+    const outer = setupItten({}, 'auto');
+    await call(outer.ctx, { inspector: 'itten', url: 'http://127.0.0.1:4173/', target: '../other' });
+    expect(outer.asked.map((a) => a.reason)).toEqual(['Its settings come from a folder outside ~/shop, the project Trimates was started in. Itten opens the page in a headless browser and measures it, and changes no file. The browser can reach port 4173 on this computer and nothing else.']);
+    expect(outer.fake.calls()[0]!.cwd).toBe(outer.other);
+  });
+
+  it("does not ask again for an address the person said yes to for the session, and asks for another port", async () => {
+    const { ctx, asked, fake } = setupItten({}, 'ask', 'always');
+    await call(ctx, { inspector: 'itten', url: 'http://localhost:5173/' });
+    await call(ctx, { inspector: 'itten', url: 'http://localhost:5173/pricing' });
+    expect(asked).toHaveLength(1);
+    expect(ctx.permit!.rules.listInspectors()).toEqual(['itten http://localhost:5173']);
+    await call(ctx, { inspector: 'itten', url: 'http://localhost:3000/' });
+    expect(asked).toHaveLength(2);
+    expect(fake.calls()).toHaveLength(3);
+  });
+
+  it('keys a yes to the port in use, so one for http://localhost does not answer for https://localhost', async () => {
+    const { ctx, asked } = setupItten({}, 'ask', 'always');
+    await call(ctx, { inspector: 'itten', url: 'http://localhost/' });
+    await call(ctx, { inspector: 'itten', url: 'http://localhost:80/about' });
+    expect(asked.map((a) => a.always)).toEqual(["Yes, and don't ask again for Itten on http://localhost:80 in this session"]);
+    await call(ctx, { inspector: 'itten', url: 'https://localhost/' });
+    expect(asked.map((a) => a.always)).toEqual(["Yes, and don't ask again for Itten on http://localhost:80 in this session", "Yes, and don't ask again for Itten on https://localhost:443 in this session"]);
+  });
+
+  it('stops the turn when the person says no, and opens nothing', async () => {
+    const { ctx, fake, declined } = setupItten({}, 'ask', 'no');
+    const { outcome } = await call(ctx, { inspector: 'itten', url: 'http://localhost:5173/' });
+    expect(outcome).toMatchObject({ verb: 'Declined', target: 'running Itten', failed: true });
+    expect(declined()).toBe(1);
+    expect(fake.calls()).toEqual([]);
+  });
+
+  it('runs on no page elsewhere and on no address at all, before asking anything; Kerckhoffs takes no address', async () => {
+    const { ctx, asked, fake } = setupItten({}, 'auto');
+    const far = await call(ctx, { inspector: 'itten', url: 'https://example.com/' });
+    expect(far.outcome).toMatchObject({ failed: true, summary: 'not a page on this computer' });
+    expect(far.forModel).toBe('Itten cannot run: it runs only on pages served on this computer (localhost, 127.0.0.1 or [::1]), and example.com is not one.');
+    const none = await call(ctx, { inspector: 'itten' });
+    expect(none.outcome).toMatchObject({ failed: true, summary: 'no address given' });
+    expect(none.forModel).toBe('Itten cannot run: it needs the address of a page, such as http://localhost:5173/.');
+    expect(asked).toEqual([]);
+    expect(fake.calls()).toEqual([]);
+    const k = setup();
+    const wrong = await call(k.ctx, { inspector: 'kerckhoffs', url: 'http://localhost:5173/' });
+    expect(wrong.forModel).toBe('Kerckhoffs scans a folder, not a page: give target, and leave url out.');
+    expect(k.fake!.calls()).toEqual([]);
+  });
+
+  it('tells the model what it found by selector, what the fast tier leaves out, and what the fence blocked', async () => {
+    const { ctx } = setupItten({ report: PAGE, exit: 1 }, 'auto');
+    const { outcome, forModel } = await call(ctx, { inspector: 'itten', url: 'http://localhost:5173/' });
+    expect(outcome.findings!.map((f) => `${f.rule} ${f.file}`)).toEqual(['overflow body > div.hero', 'spacing-scale body > h1']);
+    const lines = forModel.split('\n');
+    expect(lines[0]).toMatch(/^Itten scanned http:\/\/localhost:5173\/, read-only, in \d+\.\ds: 1 high, 1 medium\.$/);
+    expect(lines[1]).toBe("Itten's fast tier: layout, spacing, type and line checks at 320, 768 and 1440 px in Chromium. Contrast, fonts, motion, 200% text and other browsers were not checked.");
+    expect(lines[2]).toMatch(/^The browser could reach port 5173 on this computer and nothing else/);
+    expect(lines.slice(3)).toEqual(['Findings, most severe first:', 'high overflow body > div.hero: Sticks out 193 px past the right edge; the page scrolls sideways (WCAG 1.4.10, LAY-03).', 'medium spacing-scale body > h1: 21.44 px is fractional; used 2 times as margin-top, margin-bottom.']);
+  });
+
+  it('says how to install it when it is not there', async () => {
+    const { ctx } = setup('none', 'auto');
+    const { outcome, forModel } = await call(ctx, { inspector: 'itten', url: 'http://localhost:5173/' });
+    expect(outcome).toMatchObject({ failed: true, summary: 'not installed' });
+    expect(forModel).toBe('Itten is not installed: there is no itten on PATH. To install it: in an Itten checkout, npm ci and npx playwright install chromium, then ln -s <itten checkout>/inspector/inspect.js ~/.local/bin/itten');
+  });
+
+  it('shows as a row on the page while it runs, then what it found', async () => {
+    const { ctx, runs } = setupItten({ report: PAGE, exit: 1, delayMs: 300 }, 'auto');
+    const pending = call(ctx, { inspector: 'itten', url: 'http://localhost:5173/' });
+    for (const start = Date.now(); !runs.list().length && Date.now() - start < 3000; ) await new Promise((r) => setTimeout(r, 10));
+    expect(runs.running()).toMatchObject([{ kind: 'inspector', inspector: 'itten', label: 'Itten', command: 'http://localhost:5173/', status: 'running' }]);
+    await pending;
+    expect(runs.list()).toMatchObject([{ status: 'done', found: '1 high, 1 medium' }]);
   });
 });
