@@ -6,6 +6,7 @@ import { agentEnv } from '../agents/env.js';
 import type { Fence } from '../sandbox/fence.js';
 import { launch, redact } from '../sandbox/launch.js';
 import { holdsSecrets, isSecret, projectRoot, tidy } from '../tools/paths.js';
+import { exampleValues, hiding } from './env-examples.js';
 import { type Finding, type InspectorAdapter, type InspectorResult, noCounts } from './types.js';
 
 // How long one inspection may run unless the config says otherwise.
@@ -141,6 +142,9 @@ export function inspect(request: InspectRequest): Inspection {
   const start = startOf(request.path, request.env, adapter.script);
   if (!start) return notRun(`${adapter.binary} is a Node script, and there is no node on PATH to run it with`);
 
+  // Read before it starts, so no line it prints reaches the screen with a value in it.
+  const examples = adapter.readsEnvExamples ? exampleValues(target) : undefined;
+  const hideValues = hiding(examples && 'values' in examples ? examples.values : []);
   const outDir = mkdtempSync(join(tmpdir(), 'trimates-report-'));
   const out = join(outDir, 'report.json');
   const code = ownCode(request.path, adapter.binary);
@@ -161,12 +165,13 @@ export function inspect(request: InspectRequest): Inspection {
   };
   // A report is the scanned project's words: no control character of it reaches the model or a screen as itself.
   // eslint-disable-next-line no-control-regex
-  const clean = (s: string) => redact(s, request.env).replace(/[\u0000-\u001f\u007f-\u009f]/g, (c) => `\\x${c.charCodeAt(0).toString(16).padStart(2, '0')}`);
+  const clean = (s: string) => redact(hideValues(s), request.env).replace(/[\u0000-\u001f\u007f-\u009f]/g, (c) => `\\x${c.charCodeAt(0).toString(16).padStart(2, '0')}`);
   const run = launch({
     argv: [...start, ...adapter.args({ target: '.', out, folder: target, ...(page ? { url: page.url } : {}) })],
     cwd: target,
     env,
     redact: request.env,
+    hide: hideValues,
     fence,
     timeoutMs: request.timeoutMs ?? INSPECT_TIMEOUT_MS,
     ...(request.signal ? { signal: request.signal } : {}),

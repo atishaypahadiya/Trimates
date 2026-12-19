@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -164,5 +165,44 @@ describe("a run that couldn't test", () => {
     const r = await inspect({ adapter: ERLANG, path: fake.program, target: s.project, env: { PATH: fake.path }, home: s.home, trimatesHome: s.trimatesHome }).done;
     expect(r).toMatchObject({ status: 'error', findings: [], counts: noCounts() });
     expect(r.error).toBe(`Erlang was not run: erlang on PATH leads to nothing now, so its checkout has moved or gone. To install it again: ${ERLANG.install}.`);
+  });
+});
+
+// Made up here, so no secret-shaped text sits in the source: a database password and project in a URL, a
+// Stripe key and a session secret, as a project's .env.example can carry them by mistake.
+function secrets() {
+  const ref = Array.from(randomBytes(20), (b) => String.fromCharCode(97 + (b % 26))).join('');
+  const password = `Pw-${randomBytes(9).toString('base64url')}`;
+  const url = `postgresql://postgres.${ref}:${password}@db.${ref}.supabase.co:5432/postgres`;
+  const stripe = `sk_live_${randomBytes(18).toString('base64url').replace(/[-_]/g, 'a')}`;
+  const session = randomBytes(16).toString('hex');
+  const file = `# Copy to .env.local.\nDATABASE_URL="${url}"\nSTRIPE_SECRET_KEY=${stripe}\nSESSION_SECRET=${session}\nPORT=3000\n`;
+  return { url, password, host: `db.${ref}.supabase.co`, stripe, session, file, all: [url, password, `db.${ref}.supabase.co`, `postgres.${ref}`, stripe, session] };
+}
+
+describe('a value in an example env file', () => {
+  it('never comes back from Erlang: not in what it printed, as it printed it, nor in any finding or note, though the key and the file do', async () => {
+    const v = secrets();
+    const s = service();
+    writeFileSync(join(s.project, '.env.example'), v.file);
+    // An Erlang that read the file and says every value back, every way it could.
+    const report = erlangReport([{ check: 'pool-sizing', severity: 'warning', file: '.env.example', line: 2, message: `DATABASE_URL is Supabase's direct connection (${v.host}, port 5432), in .env.example: ${v.url}` }], { status: 'partial', reason: `not everything could be read: ${v.password} ${v.session}` });
+    const fake = fakeErlang(temp('e'), { report, exit: 1, lines: [`warning pool-sizing  .env.example:2  DATABASE_URL is ${v.url}`, `STRIPE_SECRET_KEY=${v.stripe}`, `SESSION_SECRET=${v.session}`, `password ${v.password} on ${v.host}`] });
+    const streamed: string[] = [];
+    const r = await inspect({ adapter: ERLANG, path: fake.program, target: s.project, env: { PATH: fake.path }, home: s.home, trimatesHome: s.trimatesHome, onLine: (l) => streamed.push(l) }).done;
+    const everything = JSON.stringify(r) + streamed.join('\n');
+    for (const secret of v.all) expect(everything).not.toContain(secret);
+    expect(r.findings[0]).toMatchObject({ rule: 'pool-sizing', file: '.env.example', line: 2, message: "DATABASE_URL is Supabase's direct connection ([hidden], port 5432), in .env.example: [hidden]" });
+    expect(r.partial).toBe('not everything could be read: [hidden] [hidden]');
+    expect(streamed).toEqual(['warning pool-sizing  .env.example:2  DATABASE_URL is [hidden]', 'STRIPE_SECRET_KEY=[hidden]', 'SESSION_SECRET=[hidden]', 'password [hidden] on [hidden]']);
+    expect(r.raw).toEqual(streamed);
+  });
+
+  it('is hidden only for Erlang: another inspector reads no example file, so there is nothing to hide', async () => {
+    const s = service();
+    writeFileSync(join(s.project, '.env.example'), 'SESSION_SECRET=0123456789abcdef0123\n');
+    const fake = fakeErlang(temp('e'), { lines: ['0123456789abcdef0123'], report: erlangReport([]) });
+    const r = await inspect({ adapter: { ...ERLANG, readsEnvExamples: undefined }, path: fake.program, target: s.project, env: { PATH: fake.path }, home: s.home, trimatesHome: s.trimatesHome }).done;
+    expect(r.raw).toEqual(['0123456789abcdef0123']);
   });
 });

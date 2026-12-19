@@ -76,6 +76,9 @@ export type LaunchSpec = {
   // What the program gets; redact is what its output is scrubbed against, the person's own environment.
   env: NodeJS.ProcessEnv;
   redact: NodeJS.ProcessEnv;
+  // Run on each line before redact, while what it hides is still whole: a key inside it would otherwise be
+  // masked first and the rest no longer match.
+  hide?: (text: string) => string;
   stdin?: string;
   fence?: Fence;
   timeoutMs: number;
@@ -122,7 +125,7 @@ export function launch(spec: LaunchSpec): Launched {
   // is one line that says it was hidden.
   let inKey = false;
   const push = (raw: string) => {
-    let line = redact(cleanLine(raw), request.env);
+    let line = redact(spec.hide ? spec.hide(cleanLine(raw)) : cleanLine(raw), request.env);
     if (inKey) {
       if (KEY_END.test(line)) inKey = false;
       return;

@@ -31,6 +31,7 @@ export const ERLANG: InspectorAdapter = {
   install: 'in an Erlang checkout, npm install --omit=dev, then ln -s <erlang checkout>/bin/erlang.js ~/.local/bin/erlang',
   offline: true,
   readsSecrets: false,
+  readsEnvExamples: true,
   startsProcesses: false,
   scope: "Erlang's static checks only: it read the service's source and ran nothing, so no load was sent and no number was measured. A clean result is not a load test.",
   args: ({ target, out }) => [target, '--out', out],

@@ -29,6 +29,9 @@ const SCRATCH = ['/dev', '/private/tmp', '/private/var/tmp', '/private/var/folde
 export const nocase = (re: string) => re.replace(/\\.|[a-z]/gi, (c) => (c.length === 2 ? c : `[${c.toLowerCase()}${c.toUpperCase()}]`));
 // File names that hold credentials wherever they are, as src/tools/paths.ts names them, one path part each.
 export const SECRET_PARTS = ['\\.env(\\.[^/]*)?', '[^/]*\\.pem', '[^/]*\\.key', '[^/]*\\.p12', '[^/]*\\.pfx', '[^/]*credentials[^/]*\\.json', '[^/]*secret[^/]*', 'id_(rsa|dsa|ecdsa|ed25519)'].map(nocase);
+// Example env files, by suffix and not by a list of names: .env.example, .env.local.example, .env.sample,
+// .env.prod.template. The one exception to the block on env files, for Erlang alone (CONTRACT.md).
+export const ENV_EXAMPLE_PART = '\\.env(\\.[^/]*)?\\.(example|sample|template)';
 // In an agent's own folder it keeps its sessions and logs, but not what it would load next time it starts:
 // settings, MCP servers, hooks, instructions, extensions, at any depth.
 const CONFIG = nocase('(.*/)?([^/]*\\.(json|jsonc|toml|ya?ml|md|sh|env)|(extensions|skills|plugins|hooks|commands|workflows|rules|agents)(/.*)?)');

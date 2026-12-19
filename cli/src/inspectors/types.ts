@@ -61,6 +61,10 @@ export type InspectorAdapter = {
   // Whether it must read files named like credentials in the folder it inspects (.env, *.pem), as a
   // security scanner must. Its own code is readable either way.
   readsSecrets: boolean;
+  // Whether it may read the example env files at the top of the folder it inspects (.env.example and the like),
+  // when it does not read credentials otherwise: Erlang alone, for the database settings in them. Their values
+  // are hidden in all it says (CONTRACT.md).
+  readsEnvExamples?: boolean;
   // Whether a run starts other programs. One that does not may start nothing but itself and its interpreter.
   startsProcesses: boolean;
   // The folders whose programs one that starts others may start, as a browser's; left out, it may start any.
