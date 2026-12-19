@@ -127,14 +127,15 @@ describe('run_inspector', () => {
   it('lists the inspectors when called with none, and with one it does not know', async () => {
     const { ctx } = setup();
     const list = await call(ctx, {});
-    expect(list.outcome).toMatchObject({ verb: 'Listed', target: 'inspectors', summary: '2 inspectors' });
+    expect(list.outcome).toMatchObject({ verb: 'Listed', target: 'inspectors', summary: '3 inspectors' });
     expect(list.forModel).toBe(
       'The inspectors:\n- kerckhoffs: Kerckhoffs, security. Security scanner for apps on Supabase and Firebase: open tables, leaked keys, unchecked routes. installed, 0.6.0.\n' +
-        '- itten: Itten, design. Design linter for rendered pages: content that sticks out, spacing and type off the scale, lines too long, at phone, tablet and desktop widths. not installed (in an Itten checkout, npm ci and npx playwright install chromium, then ln -s <itten checkout>/inspector/inspect.js ~/.local/bin/itten).',
+        '- itten: Itten, design. Design linter for rendered pages: content that sticks out, spacing and type off the scale, lines too long, at phone, tablet and desktop widths. not installed (in an Itten checkout, npm ci and npx playwright install chromium, then ln -s <itten checkout>/inspector/inspect.js ~/.local/bin/itten).\n' +
+        '- erlang: Erlang, reliability. Load checker for Node.js services, read from the source: calls with no timeout, unbounded queries, a query per item, pools and limits that break under load. not installed (in an Erlang checkout, npm install --omit=dev, then ln -s <erlang checkout>/bin/erlang.js ~/.local/bin/erlang).',
     );
-    const unknown = await call(ctx, { inspector: 'erlang' });
-    expect(unknown.outcome).toMatchObject({ failed: true, summary: 'no inspector called erlang' });
-    expect(unknown.forModel).toMatch(/^There is no inspector called erlang\. The inspectors:\n- kerckhoffs: .*\n- itten: /);
+    const unknown = await call(ctx, { inspector: 'k6' });
+    expect(unknown.outcome).toMatchObject({ failed: true, summary: 'no inspector called k6' });
+    expect(unknown.forModel).toMatch(/^There is no inspector called k6\. The inspectors:\n- kerckhoffs: .*\n- itten: .*\n- erlang: /);
   });
 
   it('says how to install one that is not there, and that one did not answer', async () => {

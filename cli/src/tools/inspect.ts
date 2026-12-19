@@ -113,14 +113,14 @@ export const runInspector: Tool = {
   spec: {
     name: 'run_inspector',
     description:
-      "Run one of Trimates' inspectors and get its findings; none changes a file. kerckhoffs is the security inspector, run on a project folder: secrets committed to the repo, row-level security left off, cross-site request forgery, permissive storage rules and the like. It runs offline. itten is the design inspector, run on a page the user's dev server is serving on this computer (give url): content that sticks out of the page, spacing and type off the scale, lines too long, at phone, tablet and desktop widths. Call it with no inspector to list them and see which are installed.",
+      "Run one of Trimates' inspectors and get its findings; none changes a file. kerckhoffs is the security inspector, run on a project folder: secrets committed to the repo, row-level security left off, cross-site request forgery, permissive storage rules and the like. It runs offline. itten is the design inspector, run on a page the user's dev server is serving on this computer (give url): content that sticks out of the page, spacing and type off the scale, lines too long, at phone, tablet and desktop widths. erlang is the load inspector, run on a Node.js service's folder: calls with no timeout, unbounded queries, a query per item, pools and limits that break under load. It reads the source and runs nothing, offline; it sends no traffic. Call it with no inspector to list them and see which are installed.",
     parameters: {
       type: 'object',
       properties: {
         inspector: { type: 'string', enum: INSPECTORS.map((i) => i.id), description: 'Which inspector to run.' },
         url: { type: 'string', description: 'For itten, required: the address of the page on this computer, such as http://localhost:5173/. The dev server must already be running.' },
         cwd: { type: 'string', description: 'Folder to work from. Default: the working directory.' },
-        target: { type: 'string', description: "Relative to cwd, default cwd itself: for kerckhoffs the folder to scan; for itten the project folder, whose itten.system.json it uses if there is one." },
+        target: { type: 'string', description: "Relative to cwd, default cwd itself: for kerckhoffs and erlang the folder to scan; for itten the project folder, whose itten.system.json it uses if there is one." },
       },
     },
   },

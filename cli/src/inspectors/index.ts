@@ -1,10 +1,11 @@
 import { type Probe, probe } from '../agents/detect.js';
+import { ERLANG } from './erlang.js';
 import { ITTEN } from './itten.js';
 import { KERCKHOFFS } from './kerckhoffs.js';
 import type { InspectorAdapter } from './types.js';
 
-// Every inspector Trimates can run. Erlang joins here, one adapter more.
-export const INSPECTORS: readonly InspectorAdapter[] = [KERCKHOFFS, ITTEN];
+// Every inspector Trimates can run.
+export const INSPECTORS: readonly InspectorAdapter[] = [KERCKHOFFS, ITTEN, ERLANG];
 
 export const inspectorOf = (id: unknown): InspectorAdapter | undefined => INSPECTORS.find((i) => i.id === id);
 
