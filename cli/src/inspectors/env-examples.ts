@@ -41,32 +41,33 @@ function partsOf(value: string): string[] {
   return [...parts, ...[u.password, decoded(u.password)].filter((s) => s.length >= 4), ...[u.username, decoded(u.username), u.hostname, ...u.searchParams.values()].filter((s) => !ordinary(s))];
 }
 
-// Everything in one file that is to be hidden. Assignments are read as Erlang reads them, and as other
-// grammars do (KEY: value, a key with a dot or a dash, an inline comment, a commented-out line); and since an
-// inspector may say a line back however it read it, every other run of 8 or more characters on any line,
-// comments and the lines of a value that spans several included, is hidden too. Only in that free text is
-// what a finding may name left: an env file's name, and a key this file assigns on a line of its own, not
-// commented out and not inside a value. A value is never left for looking like one.
+// Whether a quoted value ends on its own line: its last character, before any comment, is the quote it
+// opened with, not escaped.
+function closed(raw: string): boolean {
+  const v = raw.replace(/\s+#.*$/, '');
+  if (v.length < 2 || !v.endsWith(v[0]!)) return false;
+  const slashes = /\\*$/.exec(v.slice(0, -1))![0].length;
+  return slashes % 2 === 0;
+}
+
+// Everything in one file that is to be hidden. Each line whole, as an inspector that says a line back says
+// it. Assignments as Erlang reads them, and as other grammars do (KEY: value, a key with a dot or a dash, an
+// inline comment, a commented-out line). And every other run of 8 or more characters on any line, except what
+// a finding may name: an env file's name, and a key the file assigns on a line of its own, not commented
+// out. From the first quoted value that does not plainly end on its line, no later line names a key: where a
+// value ends is then a guess, and a wrong guess must hide more, never less.
 function secretsIn(text: string): string[] {
   const secrets: string[] = [];
   const keys = new Set<string>();
-  let open: string | undefined;
+  let unsure = false;
   const lines = text.split(/\r?\n/);
   for (const line of lines) {
-    // A line inside a value is read like any other, and hidden whole; it only never names a key. So a wrong
-    // guess that a value goes on can hide more, never less.
-    const inside = open !== undefined;
-    if (inside) {
-      if (line.trim().length >= 8) secrets.push(line.trim());
-      if (line.includes(open!)) open = undefined;
-    }
+    if (line.trim().length >= 8) secrets.push(line.trim());
     const m = /^\s*(#?)\s*(?:export\s+)?([A-Za-z_][\w.-]*)\s*[=:]\s*(.*)$/.exec(line);
     if (!m) continue;
-    if (!m[1] && !inside) keys.add(m[2]!);
+    if (!m[1] && !unsure) keys.add(m[2]!);
     const raw = m[3]!.trim();
-    const quote = /^["'`]/.exec(raw)?.[0];
-    // It goes on to the next lines only when its opening quote is not closed on this one, comment or not.
-    if (!inside && quote && raw.indexOf(quote, 1) === -1) open = quote;
+    if (/^["'`]/.test(raw) && !closed(raw)) unsure = true;
     for (const value of [raw, raw.replace(/\s+#.*$/, '')]) secrets.push(...partsOf(value.replace(/^(["'`])(.*)\1$/, '$2')));
   }
   for (const line of lines)

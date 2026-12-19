@@ -53,7 +53,8 @@ describe('the values Trimates hides', () => {
     const r = exampleValues(dir);
     if (!('values' in r)) throw new Error('unsafe');
     expect(r.files.map((f) => f.name)).toEqual(['.env.example', '.env.local.sample']);
-    expect(r.values[0]).toBe('postgresql://postgres.qwertyuiopasdfghjklz:Xk9-pT2v@db.qwertyuiopasdfghjklz.supabase.co:5432/postgres?sslmode=require&apikey=abcdef0123456789');
+    // The line whole first, then the value whole, then its parts.
+    expect(r.values.slice(0, 2)).toEqual(['DATABASE_URL="postgresql://postgres.qwertyuiopasdfghjklz:Xk9-pT2v@db.qwertyuiopasdfghjklz.supabase.co:5432/postgres?sslmode=require&apikey=abcdef0123456789"', 'postgresql://postgres.qwertyuiopasdfghjklz:Xk9-pT2v@db.qwertyuiopasdfghjklz.supabase.co:5432/postgres?sslmode=require&apikey=abcdef0123456789']);
     for (const v of ['db.qwertyuiopasdfghjklz.supabase.co', '8f2c1e9a7b6d5c4e3f2a1b0c9d8e7f6a', 'postgres.qwertyuiopasdfghjklz', 'correcthorsebattery', 'abcdef0123456789', 'production', 'Xk9-pT2v']) expect(r.values).toContain(v);
     // What a report may name, and what cannot be told from ordinary text, is left: the keys, the file names,
     // plain words, a port.
@@ -68,9 +69,11 @@ describe('the values Trimates hides', () => {
       [`# OLD_STRIPE_KEY=${stripe}`, `API_TOKEN: ${token}`, `WEBHOOK_SECRET=${webhook} # rotate monthly`, 'PRIVATE_KEY="-----BEGIN-----', body, '-----END-----"', `app.secret.salt=${salt}`, `# the old one was ${old}`].join('\n'),
     );
     for (const v of [stripe, token, webhook, body, salt, old]) expect(values).toContain(v);
-    for (const key of ['API_TOKEN', 'WEBHOOK_SECRET', 'PRIVATE_KEY', 'app.secret.salt']) expect(values).not.toContain(key);
-    // A name on a commented-out line is no key the file assigns, so it is hidden with the rest of the comment.
+    for (const key of ['API_TOKEN', 'WEBHOOK_SECRET', 'PRIVATE_KEY']) expect(values).not.toContain(key);
+    // A name on a commented-out line is no key the file assigns, and one after a value left open, as the
+    // private key's is, may be inside it: both are hidden.
     expect(values).toContain('OLD_STRIPE_KEY');
+    expect(values).toContain('app.secret.salt');
     expect(hiding(values)(`WEBHOOK_SECRET=${webhook} and ${body}`)).toBe('WEBHOOK_SECRET=[hidden] and [hidden]');
   });
 
@@ -94,18 +97,24 @@ describe('the values Trimates hides', () => {
       ].join('\n'),
     );
     for (const v of [assigned, 'ADMINUSER01', sig, inComment, asKey, 'INNER_NAME_0123', 'AWS_ACCESS_KEY_ID']) expect(values).toContain(v);
-    for (const key of ['S3_URL', 'ALIAS', 'CERT', 'ALIAS_TO_KEY']) expect(values).not.toContain(key);
+    for (const key of ['S3_URL', 'ALIAS', 'CERT']) expect(values).not.toContain(key);
+    expect(values).toContain('ALIAS_TO_KEY');
     expect(hiding(values)(`S3_URL signed with ${sig}`)).toBe('S3_URL signed with [hidden]');
   });
 
-  it('do not stop at a quoted value with a comment after it: the lines after it are read in full', () => {
-    const values = read(['TOKEN="short-one" # not a value that goes on', 'DB_URL=postgres://app:pw12@db.example.co/x', 'PHRASE=open sesame please']);
-    for (const v of ['pw12', 'db.example.co', 'open sesame please', 'short-one']) expect(values).toContain(v);
-    expect(values).not.toContain('DB_URL');
-    // Inside a value that does go on, every line is hidden whole, and none of them names a key.
-    const spanning = read(['CERT="first line', 'INNER_KEY=inner-value', 'last line"', 'AFTER=pw-after-cert']);
-    for (const v of ['INNER_KEY=inner-value', 'inner-value', 'INNER_KEY', 'last line"', 'pw-after-cert']) expect(spanning).toContain(v);
-    expect(spanning).not.toContain('AFTER');
+  it('do not stop at a quoted value with a comment after it: the lines after it are read in full and still name their keys', () => {
+    const values = read(['TOKEN="short-one" # not a value that goes on', 'DB_URL=postgres://app:pw12@db.example.co/x', 'PHRASE=open sesame please', 'DATABASE_URL=x']);
+    for (const v of ['pw12', 'db.example.co', 'open sesame please', 'short-one', 'PHRASE=open sesame please']) expect(values).toContain(v);
+    expect(values).not.toContain('DATABASE_URL');
+  });
+
+  it('name no key after a quoted value that does not plainly end on its line, an escaped quote included, so a guess about where it ends can only hide more', () => {
+    for (const opening of ['CERT="first line', 'CERT="ends in an escaped quote \\"', "CERT='closed later' and \"not\" here"]) {
+      const values = read([opening, 'MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSj=', 'last line"', 'AFTER_THE_CERT=pw-after-cert']);
+      for (const v of ['MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSj', 'last line"', 'pw-after-cert', 'AFTER_THE_CERT']) expect(values, opening).toContain(v);
+    }
+    // Every line is hidden whole as well.
+    expect(read(['A=1', 'SECRET_PHRASE=two words'])).toContain('SECRET_PHRASE=two words');
   });
 
   it('are hidden wherever they appear, the whole value before its parts', () => {

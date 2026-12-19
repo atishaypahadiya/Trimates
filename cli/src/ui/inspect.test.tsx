@@ -263,7 +263,7 @@ describe('an Erlang scan of a service whose .env.example holds secrets', () => {
     writeFileSync(join(service, '.env.example'), `DATABASE_URL=${url}\nSESSION_SECRET=${session}\n`);
     // An Erlang that read the file and says every value back.
     const report = erlangReport([{ check: 'pool-sizing', severity: 'warning', file: 'lib/db.ts', line: 3, message: `pool connects straight to the database: DATABASE_URL is Supabase's direct connection (db.${ref}.supabase.co, port 5432), in .env.example. Password ${password}, secret ${session}.` }]);
-    const fake = fakeErlang(mkdtempSync(join(dir, `fake-${n++}-`)), { report, exit: 1, lines: [`warning pool-sizing  lib/db.ts:3  DATABASE_URL=${url}`, `SESSION_SECRET=${session}`], ...plan });
+    const fake = fakeErlang(mkdtempSync(join(dir, `fake-${n++}-`)), { report, exit: 1, lines: [`warning pool-sizing  lib/db.ts:3  DATABASE_URL is ${url}`, `SESSION_SECRET is ${session}`], ...plan });
     const script: FakeBrainScript = { replies: [[{ tool: 'run_inspector', input: { inspector: 'erlang' } }], ['Erlang found one pool that connects directly.']] };
     const s = services({ trustedFolders: [service] }, { env: { ANTHROPIC_API_KEY: 'sk-ant-test', PATH: fake.path }, script, home: dir });
     const r = renderAt(<App version="0.0.1" folder={service} services={s} />, 100, 44);
@@ -299,9 +299,9 @@ describe('an Erlang scan of a service whose .env.example holds secrets', () => {
     const running = await settled(r, (f) => f.includes('Erlang') && f.includes('x to stop'), { quietMs: 60, ms: 4000 });
     expect(running).not.toContain('SESSION_SECRET');
     r.stdin.write('x');
-    const output = await until(r, (f) => f.includes('SESSION_SECRET='), 6000);
-    expect(output).toContain('DATABASE_URL=[hidden]');
-    expect(output).toContain('SESSION_SECRET=[hidden]');
+    const output = await until(r, (f) => f.includes('SESSION_SECRET is'), 6000);
+    expect(output).toContain('DATABASE_URL is [hidden]');
+    expect(output).toContain('SESSION_SECRET is [hidden]');
     await until(r, (f) => /Erlang · stopped · \d+s/.test(f), 6000);
     for (const value of values) expect(r.allFrames()).not.toContain(value);
   }, 15_000);

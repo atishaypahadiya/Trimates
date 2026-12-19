@@ -197,7 +197,8 @@ describe('a value in an example env file', () => {
     for (const secret of v.all) expect(everything).not.toContain(secret);
     expect(r.findings[0]).toMatchObject({ rule: 'pool-sizing', file: '.env.example', line: 2, message: "DATABASE_URL is Supabase's direct connection ([hidden], port 5432), in .env.example: [hidden]" });
     expect(r.partial).toBe('not everything could be read: [hidden] [hidden]');
-    expect(streamed).toEqual(['warning pool-sizing  .env.example:2  DATABASE_URL is [hidden]', 'STRIPE_SECRET_KEY=[hidden]', 'SESSION_SECRET=[hidden]', 'password [hidden] on [hidden]']);
+    // A line of the file said back whole is hidden whole, its key with it.
+    expect(streamed).toEqual(['warning pool-sizing  .env.example:2  DATABASE_URL is [hidden]', '[hidden]', '[hidden]', 'password [hidden] on [hidden]']);
     expect(r.raw).toEqual(streamed);
   });
 
@@ -296,7 +297,8 @@ describe("the fence's one exception to the env block, for Erlang alone", () => {
     writeFileSync(join(s.project, '.env.example'), v.file);
     const fake = fakeErlang(temp('e'), { printFrom: ['.env.example'], report: erlangReport([]) });
     const r = await inspect({ adapter: ERLANG, path: fake.program, target: s.project, env: { PATH: fake.path }, home: s.home, trimatesHome: s.trimatesHome }).done;
-    expect(r.raw).toEqual(['# Copy to .env.local.', 'DATABASE_URL="[hidden]"', 'STRIPE_SECRET_KEY=[hidden]', 'SESSION_SECRET=[hidden]', 'PORT=3000']);
+    // Each line of the file, said back whole, is hidden whole.
+    expect(r.raw).toEqual(['[hidden]', '[hidden]', '[hidden]', '[hidden]', '[hidden]']);
     for (const secret of v.all) expect(JSON.stringify(r)).not.toContain(secret);
   });
 });
