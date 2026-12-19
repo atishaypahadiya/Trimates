@@ -3,10 +3,11 @@ import { closeSync, constants, type Dirent, fstatSync, lstatSync, openSync, read
 import { isAbsolute, join, sep } from 'node:path';
 import type { Located } from './types.js';
 
-// The example env files an inspector that reads them may read: by suffix, at the top of the folder it
-// inspects, where Erlang looks for them. What it reports may name a key and the file, never a value, so
-// Trimates reads the same files itself, lets the inspector read those very files and no other, hides every
-// value in all that comes back, and keeps nothing if a file changed while it ran (cli/CONTRACT.md).
+// What an inspector may say about a value it read is the key and the file, never the value (cli/CONTRACT.md).
+// Erlang may read the example env files at the top of the folder it inspects, by suffix: Trimates reads the
+// same files itself, lets it read those very files and no other, hides every value in all that comes back, and
+// keeps nothing if a file changed while it ran. Kerckhoffs reads every credential: Trimates hides the values of
+// every env file in the folder, those at each place its findings give, and keys of a known shape.
 
 export const ENV_EXAMPLE = /^\.env(\.[^/]*)?\.(example|sample|template)$/i;
 export const isEnvExample = (name: string) => ENV_EXAMPLE.test(name);

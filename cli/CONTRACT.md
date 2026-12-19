@@ -8,9 +8,21 @@ An inspector runs inside a macOS sandbox profile that Trimates writes for that r
 
 - It writes nothing in the project, in Trimates' home folder or in its own checkout. Its report goes to a folder of Trimates' own, which is removed when the run ends.
 - It reads no credential file. Under the home folder and the project, these names are refused at any depth: `.env` and every `.env.*`, `*.pem`, `*.key`, `*.p12`, `*.pfx`, `*credentials*.json`, any name containing `secret`, and `id_rsa`, `id_dsa`, `id_ecdsa` or `id_ed25519`. The home folder's credential folders, such as `~/.ssh` and `~/.aws`, and Trimates' own home are refused whole.
-- Kerckhoffs is a security scanner and must find committed keys, so it reads the folder it scans whole, credentials included. Key-shaped text in what it reports is masked.
+- Kerckhoffs is a security scanner and must find committed keys, so it reads the folder it scans whole, credentials included. What it says about a secret is held to the rule below.
 - Itten keeps the full block. Erlang keeps it too, with the one exception below.
 - What an inspector prints and reports is scrubbed of keys before it reaches the screen, the model or a saved session.
+
+## What Kerckhoffs may say about a secret
+
+Kerckhoffs reads real `.env` files and keys in code by design. **What reaches the screen, a saved session, the run's output or the model about a secret is where it is, what kind it is and a masked fingerprint, never the value.** Kerckhoffs already refuses to write a value of 8 or more characters into a finding. Trimates enforces the rule itself as well:
+
+- Trimates writes each finding about a secret in its own words, from the fields of the report that hold no part of the value. These are the file and line, the issuer and kind, the variable's name, and the fingerprint: the issuer's fixed prefix, such as `sk_live_`, and the length. A prefix is shown only when it is at most half the secret and leaves 8 or more characters unsaid. Kerckhoffs' own message is dropped, and so is its printed line for that finding.
+- A printed finding line that no finding in the report vouches for, as in a run stopped before its report, shows none of Kerckhoffs' words.
+- Before the run, Trimates reads every env file in the folder and below: `.env`, every `.env.*`, any `*.env` and `.envrc`, except under `node_modules` and `.git`, and never through a link. After the run, it reads the exact span at each place a finding about a secret gives. Every value from both is hidden as `[hidden]` in all that comes back. Keys of known shapes are hidden too (Stripe, AWS, GitHub, Slack, GitLab, SendGrid, Supabase, Resend), and so is a URL's password.
+- Kerckhoffs' printed lines are held until it ends, so each is hidden with everything the run made known.
+- When Kerckhoffs fails, the model is told how it ended, not what it printed: that can quote any file it read. What it printed stays on the screen, hidden as the rest is.
+
+The limit: Trimates cannot know a value from a file other than an env file when no finding places it and it has no known key's shape. Such a value could appear only in text Kerckhoffs prints outside its findings, such as a crash message. That text reaches the screen and the saved session, never the model.
 
 ## The one exception: example env files, for Erlang
 
