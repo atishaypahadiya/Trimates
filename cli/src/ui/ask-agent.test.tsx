@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { type FakeAgentPlan, fakeAgents, gone } from '../test/fake-agents.js';
 import type { FakeBrainScript } from '../test/fake-brain.js';
-import { body, renderAt, screen, tick, unmountAll, until } from '../test/render.js';
+import { body, renderAt, screen, settled, tick, unmountAll, until } from '../test/render.js';
 import { services } from '../test/services.js';
 import { App } from './app.js';
 import { ANSWER_GUARD_MS } from './permission.js';
@@ -64,15 +64,17 @@ describe('asking the coding agent', () => {
 
   for (const columns of [60, 80, 105, 120])
     it(`shows a row while the agent works and ← 1 agent in the footer, at ${columns} columns`, async () => {
-      const { r } = app({ lines: ANSWER, delayMs: 2500 }, columns);
+      // It works until the test ends, so a slow machine cannot see it finish before the row is checked.
+      const { r } = app({ lines: ANSWER, hang: true }, columns);
       await say(r, 'where is the cart total?');
       await yes(r);
-      const frame = await until(r, (f) => f.includes('analyzing'));
+      // The spinner turns every 100ms, so quiet here means between two of its frames.
+      const frame = await settled(r, (f) => f.includes('analyzing') && f.includes('← 1 agent'), { quietMs: 60, ms: 8000 });
       const below = screen(frame).below.map((l) => l.trimEnd());
       expect(below.find((l) => l.includes('analyzing'))!.trim()).toMatch(/^[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] Claude Code · analyzing · \d+s$/);
       expect(below.at(-1)).toMatch(/← 1 agent/);
       expect(steady(below.join('\n'))).toMatchSnapshot();
-    });
+    }, 15_000);
 
   for (const columns of [60, 80, 105, 120])
     it(`says what the agent answered in one line, and Ctrl+O opens all of it, at ${columns} columns`, async () => {
