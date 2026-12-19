@@ -43,8 +43,11 @@ const declinedOutcome = (ctx: ToolContext, adapter: InspectorAdapter): ToolOutco
 // computer, unless the person said not to for that address this session.
 async function pagePermitted(adapter: InspectorAdapter, page: { url: string; port: number }, ours: boolean, project: string, ctx: ToolContext): Promise<true | ToolOutcome> {
   if (!ctx.permit) return failed('Ran', adapter.name, `Running ${adapter.name} needs the user's yes, and there is no one to ask here.`);
-  const { host } = new URL(page.url);
-  const key = `${adapter.id} ${host}`;
+  // Scheme, name and the port in use, written out: URL's host leaves a default port out, which would let a yes
+  // to http://localhost (80) answer for https://localhost (443).
+  const u = new URL(page.url);
+  const address = `${u.protocol}//${u.hostname}:${page.port}`;
+  const key = `${adapter.id} ${address}`;
   if (ctx.permit.rules.hasInspector(key)) return true;
   const decision = await ctx.permit.ask({
     title: `Run ${adapter.name} (read-only) on ${oneLine(page.url)}`,
@@ -57,7 +60,7 @@ async function pagePermitted(adapter: InspectorAdapter, page: { url: string; por
     ]
       .filter(Boolean)
       .join(' '),
-    always: `Yes, and don't ask again for ${adapter.name} on ${oneLine(host)} in this session`,
+    always: `Yes, and don't ask again for ${adapter.name} on ${oneLine(address)} in this session`,
   });
   if (decision === 'no') return declinedOutcome(ctx, adapter);
   if (decision === 'always') ctx.permit.rules.addInspector(key);

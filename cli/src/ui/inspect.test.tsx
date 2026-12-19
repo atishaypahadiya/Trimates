@@ -181,7 +181,7 @@ describe('an Itten check on the screen', () => {
     await tick();
     r.stdin.write('\r');
     const shown = await until(r, (f) => f.includes('Pages to inspect'));
-    expect(shown).toMatch(/Pages to inspect +Itten on localhost:5173/);
+    expect(shown).toMatch(/Pages to inspect +Itten on http:\/\/localhost:5173/);
   }, 15_000);
 
   it('opens the output with ←, naming the page it is on, and x stops it', async () => {

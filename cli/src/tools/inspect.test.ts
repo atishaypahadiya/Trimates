@@ -218,7 +218,7 @@ describe('run_inspector with itten', () => {
           cwd: '',
           tier: 2,
           reason: 'Itten opens the page in a headless browser and measures it, and changes no file. The browser can reach port 5173 on this computer and nothing else.',
-          always: "Yes, and don't ask again for Itten on localhost:5173 in this session",
+          always: "Yes, and don't ask again for Itten on http://localhost:5173 in this session",
         },
       ]);
       expect(fake.calls()[0]!.argv.slice(0, 2)).toEqual(['http://localhost:5173/', '--fast']);
@@ -239,10 +239,19 @@ describe('run_inspector with itten', () => {
     await call(ctx, { inspector: 'itten', url: 'http://localhost:5173/' });
     await call(ctx, { inspector: 'itten', url: 'http://localhost:5173/pricing' });
     expect(asked).toHaveLength(1);
-    expect(ctx.permit!.rules.listInspectors()).toEqual(['itten localhost:5173']);
+    expect(ctx.permit!.rules.listInspectors()).toEqual(['itten http://localhost:5173']);
     await call(ctx, { inspector: 'itten', url: 'http://localhost:3000/' });
     expect(asked).toHaveLength(2);
     expect(fake.calls()).toHaveLength(3);
+  });
+
+  it('keys a yes to the port in use, so one for http://localhost does not answer for https://localhost', async () => {
+    const { ctx, asked } = setupItten({}, 'ask', 'always');
+    await call(ctx, { inspector: 'itten', url: 'http://localhost/' });
+    await call(ctx, { inspector: 'itten', url: 'http://localhost:80/about' });
+    expect(asked.map((a) => a.always)).toEqual(["Yes, and don't ask again for Itten on http://localhost:80 in this session"]);
+    await call(ctx, { inspector: 'itten', url: 'https://localhost/' });
+    expect(asked.map((a) => a.always)).toEqual(["Yes, and don't ask again for Itten on http://localhost:80 in this session", "Yes, and don't ask again for Itten on https://localhost:443 in this session"]);
   });
 
   it('stops the turn when the person says no, and opens nothing', async () => {

@@ -469,8 +469,8 @@ function Shell({ version, folder, services, resume = false, dev = false, onRepor
         const addresses = rules.listOrigins();
         const asked = rules.listAgents().flatMap((id) => (isAgentId(id) ? [AGENTS[id].name] : []));
         const pages = rules.listInspectors().map((key) => {
-          const [id, host] = key.split(' ');
-          return `${inspectorOf(id)?.name ?? id} on ${host}`;
+          const [id, address] = key.split(' ');
+          return `${inspectorOf(id)?.name ?? id} on ${address}`;
         });
         const any = allowed.length || addresses.length || asked.length || pages.length;
         convo.append(
