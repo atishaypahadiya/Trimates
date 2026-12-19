@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
@@ -127,30 +127,59 @@ describe.skipIf(!REAL)('the real Itten', () => {
 });
 
 describe.skipIf(!REAL)('the real Erlang', () => {
-  it('reads a throwaway service, finds the call with no deadline, says the example env file was kept from it, and changes no file there or in its own checkout', async () => {
+  const erlang = () => {
     const path = program('erlang', process.env.TRIMATES_ERLANG);
     expect(path, 'erlang is not on PATH; set TRIMATES_ERLANG to its bin/erlang.js').toBeTruthy();
-    const env = { ...process.env, PATH: `${dirname(path!)}:${process.env.PATH}` };
-    expect((await detectInspectors(env)).find((f) => f.id === 'erlang')).toMatchObject({ status: 'found' });
+    return { path: path!, env: { ...process.env, PATH: `${dirname(path!)}:${process.env.PATH}` }, checkout: dirname(dirname(realpathSync(path!))) };
+  };
+  // Where it writes a report when not given --out; Trimates always gives it one.
+  const reportsIn = (checkout: string) => (existsSync(join(checkout, 'dist', 'reports')) ? readdirSync(join(checkout, 'dist', 'reports')).sort() : []);
 
+  it('reads a throwaway service with only a .env.example, finds the call with no deadline in a complete report, and changes no file there or in its own checkout', async () => {
+    const { path, env, checkout } = erlang();
+    expect((await detectInspectors(env)).find((f) => f.id === 'erlang')).toMatchObject({ status: 'found' });
     const project = join(scratch, 'service');
     mkdirSync(join(project, 'src'), { recursive: true });
     writeFileSync(join(project, 'package.json'), JSON.stringify({ name: 'service', private: true, type: 'module' }));
     writeFileSync(join(project, 'src', 'payments.js'), 'export async function charge(amount) {\n  const res = await fetch("https://payments.example.com/charge", { method: "POST", body: JSON.stringify({ amount }) });\n  return res.json();\n}\n');
     writeFileSync(join(project, '.env.example'), 'DATABASE_URL=postgres://localhost:5432/service\n');
     const before = snapshot(project);
-    // Where it writes a report when not given --out; Trimates always gives it one.
-    const reports = join(dirname(dirname(realpathSync(path!))), 'dist', 'reports');
-    const reportsBefore = existsSync(reports) ? readdirSync(reports).sort() : [];
+    const reportsBefore = reportsIn(checkout);
 
-    const r = await inspect({ adapter: ERLANG, path: path!, target: project, env, home: homedir(), trimatesHome: join(homedir(), '.trimates') }).done;
+    const r = await inspect({ adapter: ERLANG, path, target: project, env, home: homedir(), trimatesHome: join(homedir(), '.trimates') }).done;
     expect(r.error).toBeUndefined();
     expect(r.status).toBe('findings');
     expect(r.findings.some((f) => f.rule === 'no-timeout' && f.file === 'src/payments.js' && f.line === 2)).toBe(true);
-    // The fence keeps every env file from an inspector that does not read credentials, and Erlang says so.
-    expect(r.partial).toContain('.env.example');
+    // It read the example file, so nothing was left unread.
+    expect(r.partial).toBeUndefined();
 
     expect(snapshot(project)).toEqual(before);
-    expect(existsSync(reports) ? readdirSync(reports).sort() : []).toEqual(reportsBefore);
+    expect(reportsIn(checkout)).toEqual(reportsBefore);
+  }, 60_000);
+
+  it('names the key and the file of a direct database connection in a .env.example holding secrets, and none of their values', async () => {
+    const { path, env, checkout } = erlang();
+    // Erlang's own fixture for a serverless app with pools, whose findings quote the host of the URL they read.
+    const project = join(scratch, 'serverless');
+    cpSync(join(checkout, 'fixtures', 'L13-pool-sizing', 'serverless', 'planted'), project, { recursive: true });
+    // Made up here, so no secret-shaped text sits in the source.
+    const ref = Array.from(randomBytes(20), (b) => String.fromCharCode(97 + (b % 26))).join('');
+    const password = `Pw-${randomBytes(9).toString('base64url')}`;
+    const pooled = `postgresql://postgres.${ref}:${password}@aws-0-eu-west-1.pooler.supabase.com:6543/postgres`;
+    const direct = `postgresql://postgres:${password}@db.${ref}.supabase.co:5432/postgres`;
+    const stripe = `sk_live_${randomBytes(18).toString('base64url').replace(/[-_]/g, 'a')}`;
+    writeFileSync(
+      join(project, '.env.example'),
+      [`POSTGRES_URL="${pooled}"`, `POSTGRES_URL_NON_POOLING="${direct}"`, `REPORTING_DATABASE_URL="${direct}"`, `DATABASE_URL="${pooled}?connection_limit=1"`, `SESSIONS_URL="${pooled}"`, `DIRECT_URL="${direct}"`, `# STRIPE_SECRET_KEY=${stripe}`, ''].join('\n'),
+    );
+    const values = [pooled, direct, password, `db.${ref}.supabase.co`, `postgres.${ref}`, stripe];
+    const lines: string[] = [];
+
+    const r = await inspect({ adapter: ERLANG, path, target: project, env, home: homedir(), trimatesHome: join(homedir(), '.trimates'), onLine: (l) => lines.push(l) }).done;
+    expect(r.error).toBeUndefined();
+    expect(r.partial).toBeUndefined();
+    const direct1 = r.findings.find((f) => f.rule === 'pool-sizing' && f.message.includes('POSTGRES_URL_NON_POOLING'));
+    expect(direct1?.message).toContain("POSTGRES_URL_NON_POOLING is Supabase's direct connection ([hidden], port 5432), in .env.example");
+    for (const value of values) expect(JSON.stringify(r) + lines.join('\n')).not.toContain(value);
   }, 60_000);
 });
