@@ -1,0 +1,168 @@
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer, type Server } from 'node:net';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { probe } from '../agents/detect.js';
+import { erlangReport, type FakeInspectorPlan, fakeErlang } from '../test/fake-inspectors.js';
+import { ERLANG, parseErlang } from './erlang.js';
+import { detectInspectors } from './index.js';
+import { inspect } from './runner.js';
+import { noCounts } from './types.js';
+
+const dirs: string[] = [];
+const temp = (name: string) => {
+  const d = realpathSync(mkdtempSync(join(tmpdir(), `trimates-${name}-`)));
+  dirs.push(d);
+  return d;
+};
+let server: Server;
+let port: number;
+beforeAll(async () => {
+  server = createServer((s) => s.end());
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  port = (server.address() as { port: number }).port;
+});
+afterAll(() => {
+  server.close();
+  for (const d of dirs) rmSync(d, { recursive: true, force: true });
+});
+
+const FINDINGS = erlangReport([
+  { check: 'no-timeout', severity: 'error', file: 'src/payments.js', line: 5, message: 'fetch in charge has no deadline: no signal is passed, and Node\'s fetch never times out a whole request by itself.' },
+  { check: 'no-timeout', severity: 'warning', file: 'src/avatars.js', line: 5, message: "http.request in avatar sets a timeout, but the timeout option only emits a 'timeout' event." },
+  { check: 'no-timeout', severity: 'info', file: 'src/search.js', line: 6, message: 'Whether this fetch call in search has a deadline is unknown.' },
+]);
+const PRINTED = ['error   no-timeout  src/payments.js:5  fetch in charge has no deadline.', 'complete: 2 failing (1 error, 1 warning), 1 info. Report: ../out/report.json'];
+const parsed = (code: number | null, report?: unknown, lines: string[] = []) => parseErlang({ code, lines, ...(report === undefined ? { reportError: 'no report was written' } : { report: typeof report === 'string' ? report : JSON.stringify(report) }) });
+
+// A service folder with a committed example env file and a real one, in a home folder of its own.
+function service() {
+  const home = temp('home');
+  const project = join(home, 'projects', 'shop');
+  mkdirSync(join(project, 'src'), { recursive: true });
+  writeFileSync(join(project, 'package.json'), '{"name":"shop"}\n');
+  writeFileSync(join(project, 'src', 'payments.js'), 'export const charge = () => fetch(url);\n');
+  writeFileSync(join(project, '.env.example'), 'DATABASE_URL=postgres://localhost:5432/shop\n');
+  writeFileSync(join(project, '.env'), 'DATABASE_URL=postgres://user:hunter2@db.example.co:5432/shop\n');
+  return { home, project, trimatesHome: join(home, '.trimates') };
+}
+function scan(plan: FakeInspectorPlan) {
+  const s = service();
+  const fake = fakeErlang(temp('e'), { report: erlangReport([]), ...plan });
+  return { ...s, fake, result: inspect({ adapter: ERLANG, path: fake.program, target: s.project, env: { PATH: fake.path, ANTHROPIC_API_KEY: 'sk-ant-held-by-trimates-only' }, home: s.home, trimatesHome: s.trimatesHome }).done };
+}
+
+describe('finding Erlang', () => {
+  it('finds it on PATH, linked from its checkout, and gets its version, not the Erlang runtime', async () => {
+    const here = fakeErlang(temp('e'), {});
+    expect(await probe(ERLANG.binary, { PATH: here.path })).toEqual({ status: 'found', path: here.program, version: '0.5.0' });
+    expect((await detectInspectors({ PATH: here.path })).find((i) => i.id === 'erlang')).toEqual({ id: 'erlang', status: 'found', path: here.program, version: '0.5.0' });
+    // Only --version is ever run to find it.
+    expect(here.calls()).toEqual([]);
+  });
+
+  it('is missing when it is not on PATH, and when the checkout its link leads to is gone', async () => {
+    expect(await probe(ERLANG.binary, { PATH: '/usr/bin:/bin' })).toEqual({ status: 'missing' });
+    const here = fakeErlang(temp('e'), {});
+    rmSync(here.checkout, { recursive: true });
+    expect(await probe(ERLANG.binary, { PATH: here.path })).toEqual({ status: 'missing' });
+  });
+
+  it('runs one static scan of the folder, its report to the file Trimates names, and nothing live', () => {
+    expect(ERLANG.args({ target: '.', out: '/tmp/run/report.json', folder: '/tmp/shop' })).toEqual(['.', '--out', '/tmp/run/report.json']);
+    expect(ERLANG).toMatchObject({ kind: 'reliability', offline: true, readsSecrets: false, startsProcesses: false });
+    expect(ERLANG.input).toBeUndefined();
+    expect(ERLANG.envFor).toBeUndefined();
+    expect(ERLANG.scope).toMatch(/A clean result is not a load test\.$/);
+  });
+});
+
+describe('a scan by a fake erlang on PATH, through the runner every inspector goes through', () => {
+  it('reads the report/1 it wrote: findings by severity, at the file and line', async () => {
+    const { fake, project, result } = scan({ report: FINDINGS, exit: 1, lines: PRINTED });
+    const r = await result;
+    expect(r).toMatchObject({ status: 'findings', counts: { ...noCounts(), high: 1, medium: 1, info: 1 }, raw: PRINTED });
+    expect(r.partial).toBeUndefined();
+    expect(r.findings.map((f) => `${f.severity} ${f.rule} ${f.file}:${f.line}`)).toEqual(['high no-timeout src/payments.js:5', 'medium no-timeout src/avatars.js:5', 'info no-timeout src/search.js:6']);
+    const call = fake.calls()[0]!;
+    expect(call.argv).toEqual(['.', '--out', call.out]);
+    expect(call.cwd).toBe(project);
+    expect(existsSync(dirname(call.out!))).toBe(false);
+    expect(call.env.ANTHROPIC_API_KEY).toBeUndefined();
+  });
+
+  it('is a pass with only info left, and a partial one says what it could not read', async () => {
+    expect(await scan({ report: erlangReport([{ check: 'no-cache', severity: 'info', file: 'src/a.js', line: 1, message: 'Unknown.' }]) }).result).toMatchObject({ status: 'pass', counts: { info: 1 } });
+    const partial = await scan({ report: erlangReport([], { status: 'partial', reason: 'not everything could be read: .env.example: EPERM' }), exit: 3 }).result;
+    expect(partial).toMatchObject({ status: 'pass', partial: 'not everything could be read: .env.example: EPERM' });
+  });
+
+  it('reads the source but no env file, the example included, writes nothing in the project and reaches no network', async () => {
+    const { project, result } = scan({ readFrom: ['src/payments.js', '.env.example', '.env'], writeTo: ['src/payments.js'], connect: port });
+    const out = (await result).raw.join('\n');
+    expect(out).toContain('read src/payments.js: done');
+    expect(out).toContain('read .env.example: EPERM');
+    expect(out).toContain('read .env: EPERM');
+    expect(out).toContain('write src/payments.js: EPERM');
+    expect(out).toMatch(/^connect: E(PERM|ACCES)/m);
+    expect(out).not.toContain('hunter2');
+    expect(existsSync(join(project, 'src', 'payments.js'))).toBe(true);
+  });
+});
+
+describe("a run that couldn't test", () => {
+  it('is any exit Erlang uses for a run that judged nothing, or one it never uses, with what it said', () => {
+    expect(parsed(64, undefined, ['usage: erlang <dir> [--out <file>]   |   erlang --version'])).toEqual({ status: 'error', counts: noCounts(), findings: [], error: 'Erlang was given a wrong argument (exit 64): usage: erlang <dir> [--out <file>]   |   erlang --version' });
+    expect(parsed(70, undefined, ["erlang: internal failure (exit 70): Error [ERR_MODULE_NOT_FOUND]: Cannot find package 'typescript'", '    at packageResolve (node:internal/modules/esm/resolve:767:9)']).error).toBe("Erlang failed (exit 70): erlang: internal failure (exit 70): Error [ERR_MODULE_NOT_FOUND]: Cannot find package 'typescript'");
+    expect(parsed(75, FINDINGS, ['erlang: an Itten timing lock is held']).error).toBe('Erlang ended with exit 75, which only its load harnesses use, so nothing was judged: erlang: an Itten timing lock is held');
+    expect(parsed(124, FINDINGS).error).toBe('Erlang was stopped by a watchdog (exit 124), so nothing was judged');
+    expect(parsed(9, FINDINGS).error).toBe('Erlang ended with exit 9, which it never uses: no message');
+    expect(parsed(null, FINDINGS).error).toBe('Erlang ended without an exit code');
+    // A report it left behind does not make any of these a result.
+    for (const code of [64, 70, 75, 124, 9, null]) expect(parsed(code, FINDINGS)).toMatchObject({ status: 'error', findings: [], counts: noCounts() });
+  });
+
+  it('is a run with no report, whatever the exit code and whatever it printed', () => {
+    for (const code of [0, 1, 3]) expect(parsed(code, undefined, PRINTED)).toMatchObject({ status: 'error', findings: [] });
+    expect(parsed(1, undefined, PRINTED).error).toBe('Erlang ended with exit 1, saying something failed, but no report was written, so there is nothing to rely on: error   no-timeout  src/payments.js:5  fetch in charge has no deadline. complete: 2 failing (1 error, 1 warning), 1 info. Report: ../out/report.json');
+    expect(parseErlang({ code: 0, lines: [], reportError: 'the report is a link, which Trimates does not follow' }).error).toBe('Erlang ended with exit 0 but the report is a link, which Trimates does not follow, so there is nothing to rely on: no message');
+  });
+
+  it('is a report that is not report/1: another schema, none, or not JSON', () => {
+    expect(parsed(0, { ...erlangReport([]), schema: 'report/2' }).error).toBe('Erlang ended with exit 0 but the report is report/2, not report/1, so there is nothing to rely on: no message');
+    expect(parsed(1, { ...FINDINGS, schema: undefined }).error).toBe('Erlang ended with exit 1, saying something failed, but the report is of no known schema, not report/1, so there is nothing to rely on: no message');
+    expect(parsed(0, '{"schema":"report/1","status":"compl').error).toBe('Erlang ended with exit 0 but the report is not JSON, so there is nothing to rely on: no message');
+    for (const report of [{ schema: 'report/2' }, [], 'null', '{"schema":"report/1"}']) expect(parsed(0, report).status).toBe('error');
+  });
+
+  it('is a refusal, by the report or the exit code, with its reason', () => {
+    const refused = erlangReport([], { status: 'refused', reason: 'erlang.config.json cannot be read: Unexpected token' });
+    expect(parsed(2, refused).error).toBe('Erlang judged nothing: erlang.config.json cannot be read: Unexpected token');
+    // The report's word wins over an exit code that says otherwise.
+    expect(parsed(0, refused).status).toBe('error');
+    expect(parsed(2, erlangReport([]), ['erlang: refused']).error).toBe('Erlang judged nothing: erlang: refused');
+  });
+
+  it('takes the more cautious reading where the report and the exit code disagree', () => {
+    expect(parsed(0, FINDINGS).status).toBe('findings');
+    expect(parsed(1, erlangReport([])).status).toBe('findings');
+  });
+
+  it('is a failed run by a fake erlang through the runner, never an error thrown', async () => {
+    for (const plan of [{ exit: 70, lines: ['erlang: internal failure (exit 70): boom'] }, { exit: 1, lines: PRINTED, report: undefined }, { exit: 0, rawReport: '{"schema":"report/2","status":"complete","findings":[]}' }, { exit: 124 }] as FakeInspectorPlan[]) {
+      const r = await scan(plan).result;
+      expect(r).toMatchObject({ status: 'error', findings: [], counts: noCounts() });
+      expect(r.error).toMatch(/^Erlang /);
+    }
+  });
+
+  it("is a run whose checkout went after Erlang was found, said plainly, not an error thrown", async () => {
+    const s = service();
+    const fake = fakeErlang(temp('e'), {});
+    rmSync(fake.checkout, { recursive: true });
+    const r = await inspect({ adapter: ERLANG, path: fake.program, target: s.project, env: { PATH: fake.path }, home: s.home, trimatesHome: s.trimatesHome }).done;
+    expect(r).toMatchObject({ status: 'error', findings: [], counts: noCounts() });
+    expect(r.error).toBe(`Erlang was not run: erlang on PATH leads to nothing now, so its checkout has moved or gone. To install it again: ${ERLANG.install}.`);
+  });
+});

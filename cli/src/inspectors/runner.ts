@@ -1,4 +1,4 @@
-import { closeSync, constants, fstatSync, mkdtempSync, openSync, readFileSync, readSync, realpathSync, rmSync } from 'node:fs';
+import { closeSync, constants, existsSync, fstatSync, mkdtempSync, openSync, readFileSync, readSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { onPath, startOf } from '../agents/detect.js';
@@ -135,6 +135,9 @@ export function inspect(request: InspectRequest): Inspection {
   if (refused) return notRun(refused);
   const page = adapter.input === 'page' ? pageAddress(request.url) : undefined;
   if (page && 'error' in page) return notRun(page.error);
+  // It was found when Trimates started, and its checkout can have moved or gone since: the link on PATH then
+  // leads nowhere, and the fence would only say it could not start it.
+  if (!existsSync(request.path)) return notRun(`${adapter.binary} on PATH leads to nothing now, so its checkout has moved or gone. To install it again: ${adapter.install}`);
   const start = startOf(request.path, request.env, adapter.script);
   if (!start) return notRun(`${adapter.binary} is a Node script, and there is no node on PATH to run it with`);
 
