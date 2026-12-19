@@ -46,7 +46,7 @@ describe('finding the inspectors', () => {
     expect(INSPECTORS.map((i) => `${i.id} ${i.name} ${i.kind} offline=${i.offline}`)).toEqual(['kerckhoffs Kerckhoffs security offline=true']);
     expect(inspectorOf('kerckhoffs')).toBe(KERCKHOFFS);
     expect(inspectorOf('itten')).toBeUndefined();
-    expect(KERCKHOFFS.args({ target: '.', out: '/tmp/r.json' })).toEqual(['.', '--out', '/tmp/r.json']);
+    expect(KERCKHOFFS.args({ target: '.', out: '/tmp/r.json', folder: '/tmp/shop' })).toEqual(['.', '--out', '/tmp/r.json']);
   });
 });
 

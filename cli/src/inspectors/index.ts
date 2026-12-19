@@ -11,5 +11,5 @@ export type InspectorFound = Probe & { id: string };
 
 // Every inspector at once, each within the time limit of a --version; a missing or hung one is said, never thrown.
 export function detectInspectors(env: NodeJS.ProcessEnv, timeoutMs?: number): Promise<InspectorFound[]> {
-  return Promise.all(INSPECTORS.map(async (i) => ({ id: i.id, ...(await probe(i.binary, env, timeoutMs)) })));
+  return Promise.all(INSPECTORS.map(async (i) => ({ id: i.id, ...(await probe(i.binary, env, timeoutMs, { script: !!i.script })) })));
 }

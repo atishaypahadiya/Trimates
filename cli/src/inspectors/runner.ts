@@ -125,7 +125,7 @@ export function inspect(request: InspectRequest): Inspection {
   // eslint-disable-next-line no-control-regex
   const clean = (s: string) => redact(s, request.env).replace(/[\u0000-\u001f\u007f-\u009f]/g, (c) => `\\x${c.charCodeAt(0).toString(16).padStart(2, '0')}`);
   const run = launch({
-    argv: [request.path, ...adapter.args({ target: '.', out })],
+    argv: [request.path, ...adapter.args({ target: '.', out, folder: target })],
     cwd: target,
     env,
     redact: request.env,

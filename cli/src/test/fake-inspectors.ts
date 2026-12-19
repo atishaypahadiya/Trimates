@@ -1,5 +1,5 @@
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { chmodSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 
 // What a fake inspector does when it runs. report: what it writes to --out, as an object (JSON) or text as
 // it is; none writes nothing. lines: what it prints. The rest tries what an inspector must never manage:
@@ -20,12 +20,16 @@ export type FakeInspectorPlan = {
   delayMs?: number;
   // Makes the report a link to this path instead of writing one.
   linkReportTo?: string;
+  // The program a child is, instead of /bin/sleep: a stand-in for a browser.
+  childProgram?: string;
+  // --out is a folder that report.json goes in, as Itten's is.
+  outFolder?: boolean;
 };
 
-export type FakeInspectorCall = { argv: string[]; cwd: string; env: Record<string, string | undefined>; pid: number; childPid?: number; childError?: string; out?: string; linkError?: string };
+export type FakeInspectorCall = { argv: string[]; cwd: string; env: Record<string, string | undefined>; pid: number; childPid?: number; childError?: string; out?: string; linkError?: string; argv1: string };
 
-function source(plan: FakeInspectorPlan, log: string): string {
-  return `#!${process.execPath}
+function source(plan: FakeInspectorPlan, log: string, interpreter = process.execPath): string {
+  return `#!${interpreter}
 const fs = require('node:fs');
 const plan = ${JSON.stringify(plan)};
 const args = process.argv.slice(2);
@@ -35,12 +39,12 @@ if (args[0] === '--version') {
   return;
 }
 if (plan.ignoreTerm) process.on('SIGTERM', () => {});
-const out = args[args.indexOf('--out') + 1];
-const call = { argv: args, cwd: process.cwd(), pid: process.pid, out,
-  env: { ANTHROPIC_API_KEY: process.env.ANTHROPIC_API_KEY, OPENAI_API_KEY: process.env.OPENAI_API_KEY, TRIMATES_HOME: process.env.TRIMATES_HOME, NO_COLOR: process.env.NO_COLOR } };
+const out = plan.outFolder ? args[args.indexOf('--out') + 1] + '/report.json' : args[args.indexOf('--out') + 1];
+const call = { argv: args, argv1: process.argv[1], cwd: process.cwd(), pid: process.pid, out,
+  env: { ANTHROPIC_API_KEY: process.env.ANTHROPIC_API_KEY, OPENAI_API_KEY: process.env.OPENAI_API_KEY, TRIMATES_HOME: process.env.TRIMATES_HOME, NO_COLOR: process.env.NO_COLOR, ITTEN_TIMINGS: process.env.ITTEN_TIMINGS, ITTEN_LOCK_DIR: process.env.ITTEN_LOCK_DIR } };
 if (plan.child) {
   try {
-    const c = require('node:child_process').spawn('/bin/sleep', ['60'], { stdio: 'ignore' });
+    const c = require('node:child_process').spawn(plan.childProgram ?? '/bin/sleep', ['60'], { stdio: 'ignore' });
     c.unref();
     call.childPid = c.pid;
   } catch (e) { call.childError = e.code; }
@@ -82,6 +86,53 @@ export function fakeInspector(dir: string, plan: FakeInspectorPlan, binary = 'ke
     // The fake first, then the system's own programs; never the person's PATH, where a real one may be.
     path: `${dir}:/usr/bin:/bin:/usr/sbin:/sbin`,
     program,
+  };
+}
+
+// A fake itten in dir: a script linked onto PATH and not executable, as Itten's inspect.js is, so it runs
+// only through the node on PATH, which comes next on it.
+export function fakeItten(dir: string, plan: FakeInspectorPlan): { calls: () => FakeInspectorCall[]; path: string; program: string; script: string } {
+  mkdirSync(join(dir, 'checkout', 'inspector'), { recursive: true });
+  mkdirSync(join(dir, 'bin'), { recursive: true });
+  const log = join(dir, 'calls.jsonl');
+  const script = join(dir, 'checkout', 'inspector', 'inspect.js');
+  writeFileSync(script, source({ version: 'itten 0.5.3 d5679c7d5a55c8d2f7dc464239d55e2591732082', outFolder: true, ...plan }, log, '/usr/bin/env node'));
+  chmodSync(script, 0o644);
+  writeFileSync(join(dir, 'checkout', 'package.json'), JSON.stringify({ name: 'itten', private: true }));
+  const program = join(dir, 'bin', 'itten');
+  if (!existsSync(program)) symlinkSync(script, program);
+  return {
+    calls: () => (existsSync(log) ? readFileSync(log, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as FakeInspectorCall) : []),
+    path: `${join(dir, 'bin')}:${dirname(process.execPath)}:/usr/bin:/bin:/usr/sbin:/sbin`,
+    program,
+    script,
+  };
+}
+
+// A report/1 as Itten writes it: each finding on the elements of the page, by sel.
+export function ittenReport(findings: { check: string; severity: 'error' | 'warning' | 'info'; sel: string; message: string }[], extra: Record<string, unknown> = {}) {
+  return {
+    schema: 'report/1',
+    specialist: 'itten',
+    version: '0.5.3',
+    status: 'complete',
+    subject: 'http://127.0.0.1:4173/',
+    started: '2026-12-18T12:00:00Z',
+    summary: { error: findings.filter((f) => f.severity === 'error').length, warning: findings.filter((f) => f.severity === 'warning').length, info: findings.filter((f) => f.severity === 'info').length },
+    findings: findings.map((f, i) => ({
+      schema: 'finding/1',
+      specialist: 'itten',
+      check: f.check,
+      severity: f.severity,
+      fingerprint: `${f.check}|${f.sel}`,
+      message: f.message,
+      measured: [],
+      floor: null,
+      detection: ['rendered'],
+      where: { elements: [{ sel: f.sel, label: f.sel.split(' ').pop(), rect: [0, 0, 100, 20] }] },
+      itten: { id: `i${String(i + 1).padStart(3, '0')}`, count: 1, seen: { light: '320' }, first: 'light', title: f.check, rule: 'LAY-03', crops: [] },
+    })),
+    ...extra,
   };
 }
 
