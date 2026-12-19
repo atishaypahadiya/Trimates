@@ -225,7 +225,9 @@ const KEY_SHAPES = [
   /\bsbp_[a-f0-9]{40}\b/g,
   /\bre_[A-Za-z0-9_]{16,}/g,
 ];
-const URL_PASSWORD = /\b([a-z][a-z0-9+.-]*:\/\/[^\s:@/]*:)[^\s@/]+@/gi;
+// A password runs to the last @ before the next space: one left unencoded can hold an @ or a / of its own, and
+// hiding the host with it is the safe way to be wrong.
+const URL_PASSWORD = /\b([a-z][a-z0-9+.-]*:\/\/[^\s:@/]*:)\S*@/gi;
 
 export function hidingShapes(text: string): string {
   let out = text.replace(URL_PASSWORD, `$1${HIDDEN}@`);

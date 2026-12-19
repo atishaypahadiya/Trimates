@@ -3,7 +3,7 @@ import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, w
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
-import { envFileValues, exampleValues, hiding, isEnvExample, locatedValues, unchanged } from './env-examples.js';
+import { envFileValues, exampleValues, hiding, hidingShapes, isEnvExample, locatedValues, unchanged } from './env-examples.js';
 
 const dirs: string[] = [];
 const temp = () => {
@@ -223,5 +223,27 @@ describe('the values an inspector that reads credentials may say back', () => {
     ]);
     expect(values).toEqual([]);
     expect(locatedValues(dir, [{ file: 'keys.txt', line: 1 }, { file: 'missing.txt', line: 1 }, { file: 'sub', line: 1 }])).toEqual([]);
+  });
+});
+
+describe('a value Trimates did not read, from an inspector that reads credentials', () => {
+  const run = (n: number, alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789') => Array.from(randomBytes(n), (b) => alphabet[b % alphabet.length]).join('');
+
+  it("is hidden by its issuer's documented shape, and the words around it are not", () => {
+    // Made up here, so no key-shaped text sits in the source.
+    const keys = [`sk_live_${run(24)}`, `rk_test_${run(24)}`, `whsec_${run(32)}`, `AKIA${run(16, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567')}`, `ghp_${run(36)}`, `github_pat_${run(40)}`, `xoxb-${run(12, '0123456789')}-${run(24)}`, `glpat-${run(20)}`, `SG.${run(22)}.${run(43)}`, `sb_secret_${run(32)}`, `sbp_${run(40, '0123456789abcdef')}`, `re_${run(24)}`];
+    for (const key of keys) expect(hidingShapes(`found ${key} in src/pay.ts`), key).toBe('found [hidden] in src/pay.ts');
+    expect(hidingShapes('STRIPE_SECRET_KEY and AWS_ACCESS_KEY_ID stay; so does re_run and sk_live_.')).toBe('STRIPE_SECRET_KEY and AWS_ACCESS_KEY_ID stay; so does re_run and sk_live_.');
+  });
+
+  it("is hidden as a URL's password, whole, though it holds an @ or a / of its own", () => {
+    const pw = run(12);
+    expect(hidingShapes(`postgres://app:${pw}@db.example.co:5432/app`)).toBe('postgres://app:[hidden]@db.example.co:5432/app');
+    expect(hidingShapes(`connect redis://:${pw}@cache:6379 now`)).toBe('connect redis://:[hidden]@cache:6379 now');
+    for (const odd of [`${pw}@x`, `${pw}/x@y`, `a@b/${pw}`]) {
+      const out = hidingShapes(`postgres://app:${odd}@db.example.co/app`);
+      expect(out, odd).toBe('postgres://app:[hidden]@db.example.co/app');
+    }
+    expect(hidingShapes('https://example.co/a@b and mailto:x@y.co')).toBe('https://example.co/a@b and mailto:x@y.co');
   });
 });
