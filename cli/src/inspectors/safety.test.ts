@@ -7,7 +7,7 @@ import { gone } from '../test/fake-agents.js';
 import { type FakeInspectorPlan, fakeInspector, fakeItten, ittenReport, report1 } from '../test/fake-inspectors.js';
 import { ITTEN } from './itten.js';
 import { KERCKHOFFS } from './kerckhoffs.js';
-import { inspect, ownPrograms, pageAddress, readReportFile, refusedFolder } from './runner.js';
+import { inspect, ownCode, ownPrograms, pageAddress, readReportFile, refusedFolder } from './runner.js';
 import type { InspectorAdapter } from './types.js';
 
 const dirs: string[] = [];
@@ -228,6 +228,20 @@ describe("an inspector's own code", () => {
     expect(await said(marked.inspection)).toContain(`read ${marked.file}: done`);
     const unmarked = at(false);
     expect(await said(unmarked.inspection)).toContain(`read ${unmarked.file}: EPERM`);
+  });
+
+  it('is the whole checkout for a package with a scope before its name, so none of it can be written', async () => {
+    const p = places();
+    const checkout = join(p.home, 'tools', 'erlang');
+    mkdirSync(join(checkout, 'bin'), { recursive: true });
+    mkdirSync(join(checkout, 'dist'));
+    writeFileSync(join(checkout, 'package.json'), JSON.stringify({ name: '@atishaypahadiya/erlang', bin: { erlang: 'bin/erlang.js' } }));
+    const fake = fakeInspector(join(checkout, 'bin'), { writeTo: [join(checkout, 'dist', 'report.json')], report: report1([]) }, 'erlang');
+    expect(ownCode(fake.program, 'erlang')).toBe(checkout);
+    expect(ownCode(fake.program, 'kerckhoffs')).toBe(join(checkout, 'bin'));
+    const out = await said(inspect({ adapter: { ...KERCKHOFFS, binary: 'erlang' }, path: fake.program, target: p.project, env: { PATH: fake.path }, home: p.home, trimatesHome: p.trimatesHome }));
+    expect(out).toContain(`write ${join(checkout, 'dist', 'report.json')}: EPERM`);
+    expect(existsSync(join(checkout, 'dist', 'report.json'))).toBe(false);
   });
 });
 

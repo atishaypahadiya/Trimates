@@ -62,15 +62,17 @@ export function pageAddress(url: string | undefined): { url: string; port: numbe
 }
 
 // The folder its own code is in: the checkout above its program (bin/kerckhoffs.js) when that checkout's
-// package.json names the program, else the program's own folder alone.
-function ownCode(path: string, binary: string): string {
+// package.json names the program, a scope before the name or not (@atishaypahadiya/erlang), else the
+// program's own folder alone.
+export function ownCode(path: string, binary: string): string {
   let real = path;
   try {
     real = realpathSync(path);
   } catch {}
   const above = dirname(dirname(real));
   try {
-    if ((JSON.parse(readFileSync(join(above, 'package.json'), 'utf8')) as { name?: unknown }).name === binary) return above;
+    const name = (JSON.parse(readFileSync(join(above, 'package.json'), 'utf8')) as { name?: unknown }).name;
+    if (typeof name === 'string' && name.replace(/^@[^/]+\//, '') === binary) return above;
   } catch {}
   return dirname(real);
 }
