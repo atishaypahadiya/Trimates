@@ -63,7 +63,7 @@ export type InspectorAdapter = {
   readsSecrets: boolean;
   // Whether it may read the example env files at the top of the folder it inspects (.env.example and the like),
   // when it does not read credentials otherwise: Erlang alone, for the database settings in them. Their values
-  // are hidden in all it says (CONTRACT.md).
+  // are hidden in all it says (cli/CONTRACT.md).
   readsEnvExamples?: boolean;
   // Whether a run starts other programs. One that does not may start nothing but itself and its interpreter.
   startsProcesses: boolean;

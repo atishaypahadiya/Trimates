@@ -18,7 +18,7 @@ import { countOf, type InspectorAdapter, type InspectorResult, noCounts, type Ru
 // Static only: it parses the service's source and runs nothing, sends no request and opens no socket. It
 // reads example env files (.env.example and the like) for database settings, and never .env. The fence lets
 // it read those at the top of the folder, by suffix (.example, .sample, .template), and no other env file;
-// Trimates hides every value in them in all Erlang says (CONTRACT.md). An example file of another name, such
+// Trimates hides every value in them in all Erlang says (cli/CONTRACT.md). An example file of another name, such
 // as .env.dist, stays refused, and Erlang then says it could not be read and the run is partial.
 // Writes: the report alone. Its fixes are suggestions in the report; lib/fix.js, which applies them, is never
 // called by a scan.

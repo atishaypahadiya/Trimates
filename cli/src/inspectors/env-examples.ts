@@ -5,7 +5,7 @@ import { join } from 'node:path';
 // The example env files an inspector that reads them may read: by suffix, at the top of the folder it
 // inspects, where Erlang looks for them. What it reports may name a key and the file, never a value, so
 // Trimates reads the same files itself, lets the inspector read those very files and no other, hides every
-// value in all that comes back, and keeps nothing if a file changed while it ran (CONTRACT.md).
+// value in all that comes back, and keeps nothing if a file changed while it ran (cli/CONTRACT.md).
 
 export const ENV_EXAMPLE = /^\.env(\.[^/]*)?\.(example|sample|template)$/i;
 export const isEnvExample = (name: string) => ENV_EXAMPLE.test(name);
