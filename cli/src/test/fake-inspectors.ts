@@ -200,7 +200,8 @@ export function ittenReport(findings: { check: string; severity: 'error' | 'warn
 }
 
 // A report/1 as Kerckhoffs writes it, with findings in finding/1.
-export function report1(findings: { check: string; severity: 'error' | 'warning' | 'info'; file?: string; line?: number; message: string; endpoint?: string; resource?: string }[], extra: Record<string, unknown> = {}) {
+// kerckhoffs is the finding's extension: for a secret, { secret: { issuer, kind, test, prefix, length }, basis, variable }.
+export function report1(findings: { check: string; severity: 'error' | 'warning' | 'info'; file?: string; line?: number; column?: number; message: string; endpoint?: string; resource?: string; kerckhoffs?: Record<string, unknown> }[], extra: Record<string, unknown> = {}) {
   return {
     schema: 'report/1',
     specialist: 'kerckhoffs',
@@ -218,7 +219,8 @@ export function report1(findings: { check: string; severity: 'error' | 'warning'
       measured: [],
       floor: null,
       detection: ['static'],
-      where: f.file ? { locations: [{ file: f.file, ...(f.line ? { line: f.line } : {}) }] } : f.endpoint ? { endpoints: [{ method: f.endpoint.split(' ')[0], route: f.endpoint.split(' ')[1] }] } : { resources: [{ kind: 'table', name: f.resource }] },
+      where: f.file ? { locations: [{ file: f.file, ...(f.line ? { line: f.line } : {}), ...(f.column ? { column: f.column } : {}) }] } : f.endpoint ? { endpoints: [{ method: f.endpoint.split(' ')[0], route: f.endpoint.split(' ')[1] }] } : { resources: [{ kind: 'table', name: f.resource }] },
+      ...(f.kerckhoffs ? { kerckhoffs: f.kerckhoffs } : {}),
     })),
     ...extra,
   };

@@ -43,6 +43,14 @@ export type InspectorResult = {
 // What the runner hands an adapter to read: how the program ended, what it printed, and the report it wrote.
 export type RunOutput = { code: number | null; lines: string[]; report?: string; reportError?: string };
 
+// Where a value an inspector read is, as its report places it: a line of a file in the folder, and, when the
+// report says, the column it starts at, its length and the public prefix it opens with. Trimates reads it
+// there only to hide it.
+export type Located = { file: string; line: number; column?: number; length?: number; prefix?: string };
+
+// What an adapter makes of a run.
+export type Parsed = Omit<InspectorResult, 'ms' | 'raw'> & { located?: Located[] };
+
 export type InspectorAdapter = {
   id: string;
   name: string;
@@ -77,7 +85,10 @@ export type InspectorAdapter = {
   // report to out; url is the page, for an inspector of pages.
   args(input: { target: string; out: string; folder: string; url?: string }): string[];
   // The result, from however the run went. Never throws: anything it cannot read is an error result.
-  parse(run: RunOutput): Omit<InspectorResult, 'ms' | 'raw'>;
+  parse(run: RunOutput): Parsed;
+  // What it printed, as it may be shown, given the findings parse made of it (none when the run never got
+  // that far). One that reads credentials says them in its own words, which Trimates does not pass on.
+  retell?(lines: string[], findings: Finding[]): string[];
 };
 
 export const noCounts = (): Counts => ({ critical: 0, high: 0, medium: 0, low: 0, info: 0 });

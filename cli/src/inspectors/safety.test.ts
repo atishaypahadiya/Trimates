@@ -114,7 +114,8 @@ describe('what comes back', () => {
     const { inspection } = run({
       exit: 1,
       lines: [`found ${key} in .env`, 'token from env: ghp_tokenvalueinmyshell123'],
-      report: report1([{ check: 'secret-in-repo', severity: 'error', file: '.env', line: 2, message: `A live key ${key} is committed.` }]),
+      // A check about no secret, so its words are kept and scrubbed; one about a secret is told in Trimates' own.
+      report: report1([{ check: 'rls-disabled', severity: 'error', file: '.env', line: 2, message: `A live key ${key} is committed.` }]),
     }, { env: { GITHUB_TOKEN: 'ghp_tokenvalueinmyshell123' } });
     const r = await inspection.done;
     const all = JSON.stringify(r);

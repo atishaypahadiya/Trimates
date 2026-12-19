@@ -4,10 +4,10 @@ import { dirname, join } from 'node:path';
 import { onPath, startOf } from '../agents/detect.js';
 import { agentEnv } from '../agents/env.js';
 import type { Fence } from '../sandbox/fence.js';
-import { launch, redact } from '../sandbox/launch.js';
+import { launch, redact, shownLines } from '../sandbox/launch.js';
 import { holdsSecrets, isSecret, projectRoot, tidy } from '../tools/paths.js';
-import { exampleValues, hiding, unchanged } from './env-examples.js';
-import { type Finding, type InspectorAdapter, type InspectorResult, noCounts } from './types.js';
+import { envFileValues, exampleValues, hiding, locatedValues, unchanged } from './env-examples.js';
+import { type Finding, type InspectorAdapter, type InspectorResult, noCounts, type Parsed } from './types.js';
 
 // How long one inspection may run unless the config says otherwise.
 export const INSPECT_TIMEOUT_MS = 120_000;
@@ -142,9 +142,13 @@ export function inspect(request: InspectRequest): Inspection {
   const start = startOf(request.path, request.env, adapter.script);
   if (!start) return notRun(`${adapter.binary} is a Node script, and there is no node on PATH to run it with`);
 
-  // Read before it starts, so no line it prints reaches the screen with a value in it.
+  // Read before it starts, so no line it prints reaches the screen with a value in it. One that reads
+  // credentials has every env file's values hidden, and, once it has ended, the value at each place its
+  // findings give: its lines are held until then (cli/CONTRACT.md).
   const examples = adapter.readsEnvExamples ? exampleValues(target) : undefined;
-  const hideValues = hiding(examples && 'values' in examples ? examples.values : []);
+  const known = [...(examples && 'values' in examples ? examples.values : []), ...(adapter.readsSecrets ? envFileValues(target) : [])];
+  const hideValues = hiding(known.sort((a, b) => b.length - a.length));
+  const hold = adapter.readsSecrets;
   const outDir = mkdtempSync(join(tmpdir(), 'trimates-report-'));
   const out = join(outDir, 'report.json');
   const code = ownCode(request.path, adapter.binary);
@@ -167,43 +171,52 @@ export function inspect(request: InspectRequest): Inspection {
   };
   // A report is the scanned project's words: no control character of it reaches the model or a screen as itself.
   // eslint-disable-next-line no-control-regex
-  const clean = (s: string) => redact(hideValues(s), request.env).replace(/[\u0000-\u001f\u007f-\u009f]/g, (c) => `\\x${c.charCodeAt(0).toString(16).padStart(2, '0')}`);
+  const cleanWith = (hide: (s: string) => string) => (s: string) => redact(hide(s), request.env).replace(/[\u0000-\u001f\u007f-\u009f]/g, (c) => `\\x${c.charCodeAt(0).toString(16).padStart(2, '0')}`);
   const run = launch({
     argv: [...start, ...adapter.args({ target: '.', out, folder: target, ...(page ? { url: page.url } : {}) })],
     cwd: target,
     env,
     redact: request.env,
     hide: hideValues,
+    hold,
     fence,
     timeoutMs: request.timeoutMs ?? INSPECT_TIMEOUT_MS,
     ...(request.signal ? { signal: request.signal } : {}),
     // One that reads example env files has its lines held until the files are known not to have changed.
-    ...(request.onLine && !adapter.readsEnvExamples ? { onLine: request.onLine } : {}),
+    ...(request.onLine && !adapter.readsEnvExamples && !hold ? { onLine: request.onLine } : {}),
   });
   const result = run.done.then((r): InspectorResult => {
     const report = readReportFile(out);
     rmSync(outDir, { recursive: true, force: true });
-    const raw = r.dropped ? [`[the first ${r.dropped} lines were dropped]`, ...r.lines] : r.lines;
+    // Held lines are as printed: each is retold and hidden here, with what the run made known, before any is read.
+    const shown = (findings: Finding[], hide: (s: string) => string) => {
+      const lines = hold ? shownLines(adapter.retell ? adapter.retell(r.lines, findings) : r.lines, request.env, hide) : r.lines;
+      return r.dropped ? [`[the first ${r.dropped} lines were dropped]`, ...lines] : lines;
+    };
+    const raw = shown([], hideValues);
     if (r.error) return failed(`${adapter.name} could not be run: ${r.error}`, r.ms, raw);
     if (r.stopped) return { ...failed(`${adapter.name} was stopped after ${(r.ms / 1000).toFixed(1)}s, before it finished.`, r.ms, raw), ended: 'stopped' };
     if (r.timedOut) return { ...failed(`${adapter.name} did not finish within ${Math.round((request.timeoutMs ?? INSPECT_TIMEOUT_MS) / 1000)}s and was stopped.`, r.ms, raw), ended: 'timedOut' };
-    let parsed: Omit<InspectorResult, 'ms' | 'raw'>;
+    let parsed: Parsed;
     try {
       parsed = adapter.parse({ code: r.code, lines: r.lines, ...report });
     } catch (error) {
       parsed = { status: 'error', counts: noCounts(), findings: [], error: `${adapter.name}'s output could not be read (${(error as Error).message})` };
     }
-    const findings: Finding[] = parsed.findings.map((f) => ({ ...f, rule: clean(f.rule), file: clean(f.file), message: clean(f.message), ...(f.snippet ? { snippet: clean(f.snippet) } : {}) }));
+    const { located, ...judged } = parsed;
+    const hideAll = hold && located?.length ? hiding([...known, ...locatedValues(target, located)].sort((a, b) => b.length - a.length)) : hideValues;
+    const clean = cleanWith(hideAll);
+    const findings: Finding[] = judged.findings.map((f) => ({ ...f, rule: clean(f.rule), file: clean(f.file), message: clean(f.message), ...(f.snippet ? { snippet: clean(f.snippet) } : {}) }));
     return {
-      ...parsed,
+      ...judged,
       findings,
-      ...(parsed.partial ? { partial: clean(parsed.partial) } : {}),
-      ...(parsed.error ? { error: clean(parsed.error) } : {}),
+      ...(judged.partial ? { partial: clean(judged.partial) } : {}),
+      ...(judged.error ? { error: clean(judged.error) } : {}),
       ms: r.ms,
-      raw,
+      raw: shown(judged.findings, hideAll),
     };
   });
-  const done = !adapter.readsEnvExamples
+  const done = !adapter.readsEnvExamples && !hold
     ? result
     : result.then((r): InspectorResult => {
         // A file changed or added while it ran can hold a value Trimates never saw, so none of it is kept.

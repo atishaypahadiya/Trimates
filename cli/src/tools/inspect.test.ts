@@ -182,7 +182,9 @@ describe('run_inspector', () => {
     const crash = setup({ exit: 70, lines: ['kerckhoffs: internal failure during the scan (TypeError: x)'] });
     const c = await call(crash.ctx, { inspector: 'kerckhoffs' });
     expect(c.outcome).toMatchObject({ failed: true, isError: true, summary: expect.stringMatching(/^failed · /) });
-    expect(c.forModel).toBe('Kerckhoffs failed (exit 70): kerckhoffs: internal failure during the scan (TypeError: x)');
+    // What it printed when it failed is on the screen, never sent to the model: it can quote a file it read.
+    expect(c.forModel).toBe("Kerckhoffs failed (exit 70); what it printed is with the run's output on the user's screen, not here, since it can quote a file Kerckhoffs read.");
+    expect(c.outcome.detail).toEqual(['kerckhoffs: internal failure during the scan (TypeError: x)']);
   });
 
   it('shows as a row while it scans, then what it found', async () => {

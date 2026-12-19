@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
-import { lstatSync, readdirSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { closeSync, constants, type Dirent, fstatSync, lstatSync, openSync, readdirSync, readFileSync, readSync, realpathSync } from 'node:fs';
+import { isAbsolute, join, sep } from 'node:path';
+import type { Located } from './types.js';
 
 // The example env files an inspector that reads them may read: by suffix, at the top of the folder it
 // inspects, where Erlang looks for them. What it reports may name a key and the file, never a value, so
@@ -105,6 +106,99 @@ export function exampleValues(folder: string): Examples {
     for (const part of secretsIn(bytes.toString('utf8'))) values.add(part);
   }
   return { values: [...values].sort((a, b) => b.length - a.length), files };
+}
+
+// Env files as a security scanner reads them: .env and every .env.* in the folder and below, not under
+// node_modules or .git, never through a link. Bounded, so a huge tree costs a moment, not minutes: what lies
+// past the bounds is still covered for each finding by locatedValues.
+const ENV_FILE = /^\.env(\.[^/]*)?$/i;
+const SKIP = new Set(['node_modules', '.git']);
+const MAX_DIRS = 5000;
+const MAX_FILES = 500;
+const MAX_ENV_BYTES = 1024 * 1024;
+// A file a finding points into, such as a built bundle, is read up to this size.
+const MAX_LOCATED_BYTES = 8 * 1024 * 1024;
+const MAX_LOCATED = 200;
+
+// The start of a plain file, opened without following a link; undefined for anything else.
+function head(path: string, max: number): string | undefined {
+  let fd: number;
+  try {
+    fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  } catch {
+    return undefined;
+  }
+  try {
+    const st = fstatSync(fd);
+    if (!st.isFile()) return undefined;
+    const buf = Buffer.alloc(Math.min(st.size, max));
+    const n = readSync(fd, buf, 0, buf.length, 0);
+    return buf.subarray(0, n).toString('utf8');
+  } catch {
+    return undefined;
+  } finally {
+    closeSync(fd);
+  }
+}
+
+const longestFirst = (values: Set<string>) => [...values].sort((a, b) => b.length - a.length);
+
+// Every value in every env file in the folder and below, read before an inspector that reads credentials
+// runs, to be hidden in all it says.
+export function envFileValues(folder: string): string[] {
+  const values = new Set<string>();
+  const queue = [folder];
+  let dirs = 0;
+  let files = 0;
+  while (queue.length && dirs < MAX_DIRS) {
+    const dir = queue.shift()!;
+    dirs++;
+    let entries: Dirent[];
+    try {
+      entries = readdirSync(dir, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const e of entries) {
+      // A Dirent of a link is neither a directory nor a file, so no link is followed.
+      if (e.isDirectory() && !SKIP.has(e.name)) queue.push(join(dir, e.name));
+      else if (e.isFile() && ENV_FILE.test(e.name) && files < MAX_FILES) {
+        files++;
+        const text = head(join(dir, e.name), MAX_ENV_BYTES);
+        if (text !== undefined) for (const part of secretsIn(text)) values.add(part);
+      }
+    }
+  }
+  return longestFirst(values);
+}
+
+// The value at each place a report gives, read there only to be hidden: the exact span when its column and
+// length are known and it opens with its prefix, else every value on the line, read as an env file's line is.
+// Only a plain file inside the folder, never through a link.
+export function locatedValues(folder: string, located: Located[]): string[] {
+  const values = new Set<string>();
+  let root: string;
+  try {
+    root = realpathSync(folder);
+  } catch {
+    return [];
+  }
+  for (const at of located.slice(0, MAX_LOCATED)) {
+    if (isAbsolute(at.file) || at.file.split(/[\\/]/).includes('..')) continue;
+    let real: string;
+    try {
+      real = realpathSync(join(root, at.file));
+    } catch {
+      continue;
+    }
+    if (!real.startsWith(root + sep)) continue;
+    const line = head(real, MAX_LOCATED_BYTES)?.split(/\r?\n/)[at.line - 1];
+    if (line === undefined) continue;
+    const span = at.column && at.length ? line.slice(at.column - 1, at.column - 1 + at.length) : undefined;
+    if (span && span.length === at.length && (!at.prefix || span.startsWith(at.prefix))) for (const part of partsOf(span)) values.add(part);
+    else for (const part of secretsIn(line.slice(0, 4096))) values.add(part);
+  }
+  return longestFirst(values);
 }
 
 // Whether the folder's example files are still those read before the run, byte for byte, and no other.

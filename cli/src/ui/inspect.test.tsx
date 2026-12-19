@@ -25,7 +25,7 @@ afterEach(unmountAll);
 const FINDINGS = report1([
   { check: 'brief-missing', severity: 'warning', file: 'supabase/migrations/001_payouts.sql', line: 2, message: 'public.payouts has no entry in the brief, so who may read it is not stated.' },
   { check: 'rls-disabled', severity: 'error', file: 'supabase/migrations/001_payouts.sql', line: 2, message: 'Row-level security is off on public.payouts: anyone with the anon key can read every row.' },
-  { check: 'secret-in-repo', severity: 'error', file: '.env', line: 2, message: 'A Stripe secret key is committed in STRIPE_SECRET_KEY.' },
+  { check: 'secret-in-repo', severity: 'error', file: '.env', line: 2, message: 'A Stripe secret key is committed in STRIPE_SECRET_KEY.', kerckhoffs: { basis: 'value', variable: 'STRIPE_SECRET_KEY', secret: { issuer: 'stripe', kind: 'secret key', test: false, prefix: 'sk_live_', length: 107 } } },
   { check: 'csrf', severity: 'warning', endpoint: 'POST /api/orders', message: 'A cross-site form can post here with the session cookie.' },
   { check: 'firebase-rules-permissive', severity: 'info', file: 'storage.rules', line: 4, message: 'Reads are open, writes are not.' },
 ]);
