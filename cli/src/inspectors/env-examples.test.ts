@@ -74,7 +74,15 @@ describe('the values Trimates hides', () => {
       ].join('\n'),
     );
     for (const v of ['rk_live_0123456789abcdefABCDEF', 'tok_9f8e7d6c5b4a39281706', 'whsec_aaaaBBBB1111', 'MIIEvQIBADANBgkqhkiG9w0BAQEFAASC', 's4lt-s4lt-s4lt', 'Zm9vYmFyYmF6cXV4']) expect(values).toContain(v);
+    for (const key of ['OLD_STRIPE_KEY', 'API_TOKEN', 'WEBHOOK_SECRET', 'PRIVATE_KEY', 'app.secret.salt']) expect(values).not.toContain(key);
     expect(hiding(values)('WEBHOOK_SECRET=whsec_aaaaBBBB1111 and MIIEvQIBADANBgkqhkiG9w0BAQEFAASC')).toBe('WEBHOOK_SECRET=[hidden] and [hidden]');
+  });
+
+  it('are hidden even when shaped like a key name: only the names the file assigns are left', () => {
+    const values = read(['AWS_ACCESS_KEY_ID=AKIAQWERTYUIOPASDFGHJ', 'S3_URL=https://ADMINUSER01:Pw12@bucket.example.co/?Signature=ABCDEF0123456789XY', '# also AKIAZXCVBNMLKJHGFDSA', 'ALIAS=AWS_ACCESS_KEY_ID'].join('\n'));
+    for (const v of ['AKIAQWERTYUIOPASDFGHJ', 'ADMINUSER01', 'ABCDEF0123456789XY', 'AKIAZXCVBNMLKJHGFDSA']) expect(values).toContain(v);
+    for (const key of ['AWS_ACCESS_KEY_ID', 'S3_URL', 'ALIAS']) expect(values).not.toContain(key);
+    expect(hiding(values)('AWS_ACCESS_KEY_ID is AKIAQWERTYUIOPASDFGHJ')).toBe('AWS_ACCESS_KEY_ID is [hidden]');
   });
 
   it('are hidden wherever they appear, the whole value before its parts', () => {

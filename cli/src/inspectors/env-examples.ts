@@ -24,9 +24,9 @@ const decoded = (s: string) => {
     return s;
   }
 };
-// What may be named, and what cannot be told from ordinary text: a key (DATABASE_URL), an env file's name, a
-// plain lowercase word (postgres, password), anything shorter than 8 characters (a port, a flag).
-const nameable = (s: string) => s.length < 8 || /^[A-Z_][A-Z0-9_]*$/.test(s) || /^\.env\b/i.test(s) || /^[a-z]+$/.test(s);
+// What cannot be told from ordinary text: a plain lowercase word (postgres, password), anything shorter than
+// 8 characters (a port, a flag). Its shape alone never makes text a key: an AWS key ID is all capitals too.
+const ordinary = (s: string) => s.length < 8 || /^[a-z]+$/.test(s);
 
 // The value whole, and the parts of a URL that can carry what is private: its password (from 4 characters),
 // user, host and query values.
@@ -38,27 +38,31 @@ function partsOf(value: string): string[] {
   } catch {
     return parts;
   }
-  return [...parts, ...[u.password, decoded(u.password)].filter((s) => s.length >= 4), ...[u.username, decoded(u.username), u.hostname, ...u.searchParams.values()].filter((s) => !nameable(s))];
+  return [...parts, ...[u.password, decoded(u.password)].filter((s) => s.length >= 4), ...[u.username, decoded(u.username), u.hostname, ...u.searchParams.values()].filter((s) => !ordinary(s))];
 }
 
 // Everything in one file that is to be hidden. Assignments are read as Erlang reads them, and as other
 // grammars do (KEY: value, a key with a dot or a dash, an inline comment); and since an inspector may say a
 // line back however it read it, every other run of 8 or more characters on any line, comments and the
-// lines of a value that spans several included, is hidden too unless it is only nameable.
-function secretsIn(text: string): string[] {
-  const out: string[] = [];
-  for (const line of text.split(/\r?\n/)) {
-    const m = /^\s*#?\s*(?:export\s+)?[A-Za-z_][\w.-]*\s*[=:]\s*(.*)$/.exec(line);
-    if (m) {
-      const raw = m[1]!.trim();
-      for (const value of [raw, raw.replace(/\s+#.*$/, '')]) out.push(...partsOf(value.replace(/^(["'`])(.*)\1$/, '$2')));
-    }
+// lines of a value that spans several included, is hidden too. What a finding may name is left: the keys
+// the file assigns, by their exact names, and an env file's name.
+function secretsIn(text: string): { secrets: string[]; keys: string[] } {
+  const secrets: string[] = [];
+  const keys: string[] = [];
+  const lines = text.split(/\r?\n/);
+  for (const line of lines) {
+    const m = /^\s*#?\s*(?:export\s+)?([A-Za-z_][\w.-]*)\s*[=:]\s*(.*)$/.exec(line);
+    if (!m) continue;
+    keys.push(m[1]!);
+    const raw = m[2]!.trim();
+    for (const value of [raw, raw.replace(/\s+#.*$/, '')]) secrets.push(...partsOf(value.replace(/^(["'`])(.*)\1$/, '$2')));
+  }
+  for (const line of lines)
     for (const token of line.split(/[\s=:"'`#,;()[\]{}<>]+/)) {
       const t = token.replace(/[.,;!?]+$/, '');
-      if (!nameable(t)) out.push(t);
+      if (!ordinary(t) && !keys.includes(t) && !/^\.env\b/i.test(t)) secrets.push(t);
     }
-  }
-  return out;
+  return { secrets, keys };
 }
 
 // Every example file at the top of the folder, with what is to be hidden in them, longest first so a whole
@@ -72,6 +76,7 @@ export function exampleValues(folder: string): Examples {
     return { values: [], files: [] };
   }
   const values = new Set<string>();
+  const keys = new Set<string>();
   const files: ExampleFile[] = [];
   for (const name of names.filter(isEnvExample).sort()) {
     let bytes: Buffer;
@@ -85,9 +90,12 @@ export function exampleValues(folder: string): Examples {
       return { unsafe: `${name} could not be read (${(error as NodeJS.ErrnoException).code ?? 'error'})` };
     }
     files.push({ name, sha256: createHash('sha256').update(bytes).digest('hex') });
-    for (const part of secretsIn(bytes.toString('utf8'))) values.add(part);
+    const found = secretsIn(bytes.toString('utf8'));
+    for (const part of found.secrets) values.add(part);
+    for (const key of found.keys) keys.add(key);
   }
-  return { values: [...values].sort((a, b) => b.length - a.length), files };
+  // A key's name stays nameable even where another line gives it as a value (ALIAS=DATABASE_URL).
+  return { values: [...values].filter((v) => !keys.has(v)).sort((a, b) => b.length - a.length), files };
 }
 
 // Whether the folder's example files are still those read before the run, byte for byte, and no other.
