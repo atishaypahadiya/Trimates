@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -61,28 +62,40 @@ describe('the values Trimates hides', () => {
   });
 
   it('take in what another grammar or a careless inspector would read: a commented-out line, KEY: value, an inline comment, a value over several lines, a key with a dot', () => {
+    // Made up here, so no key-shaped text sits in the source.
+    const [stripe, token, webhook, body, salt, old] = ['rk_live_', 'tok_', 'whsec_', '', 's4lt-', ''].map((prefix) => `${prefix}${randomBytes(12).toString('base64url').replace(/[-_]/g, 'a')}9`);
     const values = read(
-      [
-        '# OLD_STRIPE_KEY=rk_live_0123456789abcdefABCDEF',
-        'API_TOKEN: tok_9f8e7d6c5b4a39281706',
-        'WEBHOOK_SECRET=whsec_aaaaBBBB1111 # rotate monthly',
-        'PRIVATE_KEY="-----BEGIN PRIVATE KEY-----',
-        'MIIEvQIBADANBgkqhkiG9w0BAQEFAASC',
-        '-----END PRIVATE KEY-----"',
-        'app.secret.salt=s4lt-s4lt-s4lt',
-        '# the old one was Zm9vYmFyYmF6cXV4',
-      ].join('\n'),
+      [`# OLD_STRIPE_KEY=${stripe}`, `API_TOKEN: ${token}`, `WEBHOOK_SECRET=${webhook} # rotate monthly`, 'PRIVATE_KEY="-----BEGIN-----', body, '-----END-----"', `app.secret.salt=${salt}`, `# the old one was ${old}`].join('\n'),
     );
-    for (const v of ['rk_live_0123456789abcdefABCDEF', 'tok_9f8e7d6c5b4a39281706', 'whsec_aaaaBBBB1111', 'MIIEvQIBADANBgkqhkiG9w0BAQEFAASC', 's4lt-s4lt-s4lt', 'Zm9vYmFyYmF6cXV4']) expect(values).toContain(v);
-    for (const key of ['OLD_STRIPE_KEY', 'API_TOKEN', 'WEBHOOK_SECRET', 'PRIVATE_KEY', 'app.secret.salt']) expect(values).not.toContain(key);
-    expect(hiding(values)('WEBHOOK_SECRET=whsec_aaaaBBBB1111 and MIIEvQIBADANBgkqhkiG9w0BAQEFAASC')).toBe('WEBHOOK_SECRET=[hidden] and [hidden]');
+    for (const v of [stripe, token, webhook, body, salt, old]) expect(values).toContain(v);
+    for (const key of ['API_TOKEN', 'WEBHOOK_SECRET', 'PRIVATE_KEY', 'app.secret.salt']) expect(values).not.toContain(key);
+    // A name on a commented-out line is no key the file assigns, so it is hidden with the rest of the comment.
+    expect(values).toContain('OLD_STRIPE_KEY');
+    expect(hiding(values)(`WEBHOOK_SECRET=${webhook} and ${body}`)).toBe('WEBHOOK_SECRET=[hidden] and [hidden]');
   });
 
-  it('are hidden even when shaped like a key name: only the names the file assigns are left', () => {
-    const values = read(['AWS_ACCESS_KEY_ID=AKIAQWERTYUIOPASDFGHJ', 'S3_URL=https://ADMINUSER01:Pw12@bucket.example.co/?Signature=ABCDEF0123456789XY', '# also AKIAZXCVBNMLKJHGFDSA', 'ALIAS=AWS_ACCESS_KEY_ID'].join('\n'));
-    for (const v of ['AKIAQWERTYUIOPASDFGHJ', 'ADMINUSER01', 'ABCDEF0123456789XY', 'AKIAZXCVBNMLKJHGFDSA']) expect(values).toContain(v);
-    for (const key of ['AWS_ACCESS_KEY_ID', 'S3_URL', 'ALIAS']) expect(values).not.toContain(key);
-    expect(hiding(values)('AWS_ACCESS_KEY_ID is AKIAQWERTYUIOPASDFGHJ')).toBe('AWS_ACCESS_KEY_ID is [hidden]');
+  it('are hidden even when shaped like a key name: only the names the file assigns on lines of their own are left', () => {
+    // Made up here, so no key-shaped text sits in the source.
+    const id = () => `AKIA${Array.from(randomBytes(16), (b) => 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'[b % 32]).join('')}`;
+    const [assigned, inComment, asKey] = [id(), id(), id()];
+    const sig = randomBytes(9).toString('hex').toUpperCase();
+    const values = read(
+      [
+        `AWS_ACCESS_KEY_ID=${assigned}`,
+        `S3_URL=https://ADMINUSER01:Pw12@bucket.example.co/?Signature=${sig}`,
+        `# also ${inComment}`,
+        // A name taken from a comment, a value spanning lines, or a value that is a name, is no key.
+        `# ${asKey}=old`,
+        'CERT="-----BEGIN-----',
+        'INNER_NAME_0123=x',
+        '-----END-----"',
+        `ALIAS=${asKey}`,
+        'ALIAS_TO_KEY=AWS_ACCESS_KEY_ID',
+      ].join('\n'),
+    );
+    for (const v of [assigned, 'ADMINUSER01', sig, inComment, asKey, 'INNER_NAME_0123', 'AWS_ACCESS_KEY_ID']) expect(values).toContain(v);
+    for (const key of ['S3_URL', 'ALIAS', 'CERT', 'ALIAS_TO_KEY']) expect(values).not.toContain(key);
+    expect(hiding(values)(`S3_URL signed with ${sig}`)).toBe('S3_URL signed with [hidden]');
   });
 
   it('are hidden wherever they appear, the whole value before its parts', () => {

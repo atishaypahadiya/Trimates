@@ -42,27 +42,35 @@ function partsOf(value: string): string[] {
 }
 
 // Everything in one file that is to be hidden. Assignments are read as Erlang reads them, and as other
-// grammars do (KEY: value, a key with a dot or a dash, an inline comment); and since an inspector may say a
-// line back however it read it, every other run of 8 or more characters on any line, comments and the
-// lines of a value that spans several included, is hidden too. What a finding may name is left: the keys
-// the file assigns, by their exact names, and an env file's name.
-function secretsIn(text: string): { secrets: string[]; keys: string[] } {
+// grammars do (KEY: value, a key with a dot or a dash, an inline comment, a commented-out line); and since an
+// inspector may say a line back however it read it, every other run of 8 or more characters on any line,
+// comments and the lines of a value that spans several included, is hidden too. Only in that free text is
+// what a finding may name left: an env file's name, and a key this file assigns on a line of its own, not
+// commented out and not inside a value. A value is never left for looking like one.
+function secretsIn(text: string): string[] {
   const secrets: string[] = [];
-  const keys: string[] = [];
+  const keys = new Set<string>();
+  let open: string | undefined;
   const lines = text.split(/\r?\n/);
   for (const line of lines) {
-    const m = /^\s*#?\s*(?:export\s+)?([A-Za-z_][\w.-]*)\s*[=:]\s*(.*)$/.exec(line);
+    if (open) {
+      if (line.trimEnd().endsWith(open)) open = undefined;
+      continue;
+    }
+    const m = /^\s*(#?)\s*(?:export\s+)?([A-Za-z_][\w.-]*)\s*[=:]\s*(.*)$/.exec(line);
     if (!m) continue;
-    keys.push(m[1]!);
-    const raw = m[2]!.trim();
+    if (!m[1]) keys.add(m[2]!);
+    const raw = m[3]!.trim();
+    const quote = /^["'`]/.exec(raw)?.[0];
+    if (quote && (raw.length === 1 || !raw.endsWith(quote))) open = quote;
     for (const value of [raw, raw.replace(/\s+#.*$/, '')]) secrets.push(...partsOf(value.replace(/^(["'`])(.*)\1$/, '$2')));
   }
   for (const line of lines)
     for (const token of line.split(/[\s=:"'`#,;()[\]{}<>]+/)) {
       const t = token.replace(/[.,;!?]+$/, '');
-      if (!ordinary(t) && !keys.includes(t) && !/^\.env\b/i.test(t)) secrets.push(t);
+      if (!ordinary(t) && !keys.has(t) && !/^\.env\b/i.test(t)) secrets.push(t);
     }
-  return { secrets, keys };
+  return secrets;
 }
 
 // Every example file at the top of the folder, with what is to be hidden in them, longest first so a whole
@@ -76,7 +84,6 @@ export function exampleValues(folder: string): Examples {
     return { values: [], files: [] };
   }
   const values = new Set<string>();
-  const keys = new Set<string>();
   const files: ExampleFile[] = [];
   for (const name of names.filter(isEnvExample).sort()) {
     let bytes: Buffer;
@@ -90,12 +97,9 @@ export function exampleValues(folder: string): Examples {
       return { unsafe: `${name} could not be read (${(error as NodeJS.ErrnoException).code ?? 'error'})` };
     }
     files.push({ name, sha256: createHash('sha256').update(bytes).digest('hex') });
-    const found = secretsIn(bytes.toString('utf8'));
-    for (const part of found.secrets) values.add(part);
-    for (const key of found.keys) keys.add(key);
+    for (const part of secretsIn(bytes.toString('utf8'))) values.add(part);
   }
-  // A key's name stays nameable even where another line gives it as a value (ALIAS=DATABASE_URL).
-  return { values: [...values].filter((v) => !keys.has(v)).sort((a, b) => b.length - a.length), files };
+  return { values: [...values].sort((a, b) => b.length - a.length), files };
 }
 
 // Whether the folder's example files are still those read before the run, byte for byte, and no other.
