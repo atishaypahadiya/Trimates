@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { fakeInspector, fakeItten, report1 } from '../test/fake-inspectors.js';
+import { ERLANG } from './erlang.js';
 import { ITTEN } from './itten.js';
 import { detectInspectors, INSPECTORS, inspectorOf } from './index.js';
 import { KERCKHOFFS, parseKerckhoffs } from './kerckhoffs.js';
@@ -33,15 +34,18 @@ describe('finding the inspectors', () => {
     expect(await detectInspectors({ PATH: here.path })).toEqual([
       { id: 'kerckhoffs', status: 'found', path: here.program, version: '0.6.0' },
       { id: 'itten', status: 'missing' },
+      { id: 'erlang', status: 'missing' },
     ]);
     const itten = fakeItten(temp('i'), {});
     expect(await detectInspectors({ PATH: `${dirname(here.program)}:${itten.path}` })).toEqual([
       { id: 'kerckhoffs', status: 'found', path: here.program, version: '0.6.0' },
       { id: 'itten', status: 'found', path: itten.program, version: '0.5.3' },
+      { id: 'erlang', status: 'missing' },
     ]);
     expect(await detectInspectors({ PATH: '/usr/bin:/bin' })).toEqual([
       { id: 'kerckhoffs', status: 'missing' },
       { id: 'itten', status: 'missing' },
+      { id: 'erlang', status: 'missing' },
     ]);
     // Only --version is ever run to find them.
     expect([...here.calls(), ...itten.calls()]).toEqual([]);
@@ -54,16 +58,18 @@ describe('finding the inspectors', () => {
     expect(await detectInspectors({ PATH: `${dirname(hung.program)}:${alsoHung.path}` }, 400)).toEqual([
       { id: 'kerckhoffs', status: 'hung', path: hung.program },
       { id: 'itten', status: 'hung', path: alsoHung.program },
+      { id: 'erlang', status: 'missing' },
     ]);
     // Two hung ones take the limit once, not twice.
     expect(Date.now() - started).toBeLessThan(800);
   });
 
   it('names each inspector with what it is for', () => {
-    expect(INSPECTORS.map((i) => `${i.id} ${i.name} ${i.kind} offline=${i.offline} input=${i.input ?? 'folder'}`)).toEqual(['kerckhoffs Kerckhoffs security offline=true input=folder', 'itten Itten design offline=false input=page']);
+    expect(INSPECTORS.map((i) => `${i.id} ${i.name} ${i.kind} offline=${i.offline} input=${i.input ?? 'folder'}`)).toEqual(['kerckhoffs Kerckhoffs security offline=true input=folder', 'itten Itten design offline=false input=page', 'erlang Erlang reliability offline=true input=folder']);
     expect(inspectorOf('kerckhoffs')).toBe(KERCKHOFFS);
     expect(inspectorOf('itten')).toBe(ITTEN);
-    expect(inspectorOf('erlang')).toBeUndefined();
+    expect(inspectorOf('erlang')).toBe(ERLANG);
+    expect(inspectorOf('k6')).toBeUndefined();
     expect(KERCKHOFFS.args({ target: '.', out: '/tmp/r.json', folder: '/tmp/shop' })).toEqual(['.', '--out', '/tmp/r.json']);
   });
 });

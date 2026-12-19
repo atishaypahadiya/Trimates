@@ -1,5 +1,5 @@
-// The contract every inspector meets, whatever it inspects: Kerckhoffs and Itten now, Erlang next. The
-// runner, the tool and the screen know only this.
+// The contract every inspector meets, whatever it inspects: Kerckhoffs, Itten and Erlang. The runner, the
+// tool and the screen know only this.
 
 export type InspectorKind = 'security' | 'design' | 'reliability';
 

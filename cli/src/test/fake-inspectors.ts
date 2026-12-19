@@ -118,6 +118,55 @@ export function fakeItten(dir: string, plan: FakeInspectorPlan): { calls: () => 
   };
 }
 
+// A fake erlang in dir, laid out as Erlang is: bin/erlang.js, executable, in a checkout whose package.json
+// names it with a scope, linked onto PATH as erlang.
+export function fakeErlang(dir: string, plan: FakeInspectorPlan): { calls: () => FakeInspectorCall[]; path: string; program: string; checkout: string } {
+  const checkout = join(dir, 'checkout');
+  mkdirSync(join(checkout, 'bin'), { recursive: true });
+  mkdirSync(join(dir, 'bin'), { recursive: true });
+  const log = logFile();
+  const script = join(checkout, 'bin', 'erlang.js');
+  writeFileSync(script, source({ version: 'erlang 0.5.0 (commit 66beba7d5e575bd8826f0ce04d5170928f697617): load and resilience checks (not the Erlang runtime)', ...plan }, log));
+  chmodSync(script, 0o755);
+  writeFileSync(join(checkout, 'package.json'), JSON.stringify({ name: '@atishaypahadiya/erlang', private: true, bin: { erlang: 'bin/erlang.js' } }));
+  const program = join(dir, 'bin', 'erlang');
+  if (!existsSync(program)) symlinkSync(script, program);
+  return {
+    calls: () => (existsSync(log) ? readFileSync(log, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as FakeInspectorCall) : []),
+    path: `${join(dir, 'bin')}:/usr/bin:/bin:/usr/sbin:/sbin`,
+    program,
+    checkout,
+  };
+}
+
+// A report/1 as Erlang writes it: each finding at a line of the service's source, with a suggested fix.
+export function erlangReport(findings: { check: string; severity: 'error' | 'warning' | 'info'; file: string; line: number; message: string }[], extra: Record<string, unknown> = {}) {
+  return {
+    schema: 'report/1',
+    specialist: 'erlang',
+    version: '0.5.0',
+    status: 'complete',
+    subject: '.',
+    started: '2026-12-18T12:00:00Z',
+    erlang: { scope: { config: null, exclude: [], notes: [] }, checks: {} },
+    findings: findings.map((f) => ({
+      schema: 'finding/1',
+      specialist: 'erlang',
+      check: f.check,
+      severity: f.severity,
+      fingerprint: `${f.check}|${f.file}`,
+      message: f.message,
+      measured: [],
+      floor: null,
+      detection: ['static'],
+      rules: ['TMO-01'],
+      where: { locations: [{ file: f.file, line: f.line, column: 3, symbol: 'handler' }] },
+      erlang: { strength: 'MUST', fix: { kind: 'auto', edits: [{ file: f.file, line: f.line, column: 20, length: 0, replace: ', { signal: AbortSignal.timeout(10_000) }' }], note: '10 s is a starting value.' } },
+    })),
+    ...extra,
+  };
+}
+
 // A report/1 as Itten writes it: each finding on the elements of the page, by sel.
 export function ittenReport(findings: { check: string; severity: 'error' | 'warning' | 'info'; sel: string; message: string }[], extra: Record<string, unknown> = {}) {
   return {

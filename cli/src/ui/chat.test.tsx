@@ -44,7 +44,7 @@ describe('the chat', () => {
     await say(r, 'hi');
     const { system } = brain().sent[0]!;
     expect(system).toContain('Itten for design, Kerckhoffs for security and Erlang for load');
-    expect(system).toContain('not connected yet');
+    expect(system).toContain('Kerckhoffs, Itten and Erlang are connected');
     expect(system).toContain('The working directory is ~/projects/shop.');
     expect(system).not.toContain(FOLDER);
     for (const rule of ['Answer first', 'Short, plain sentences', 'No em dashes', 'No closing pleasantries', 'No emoji']) expect(system).toContain(rule);
