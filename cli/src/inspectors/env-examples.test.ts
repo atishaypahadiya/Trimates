@@ -26,9 +26,9 @@ describe('an example env file', () => {
 });
 
 describe('the values Trimates hides', () => {
-  const read = (text: string) => {
+  const read = (text: string | string[]) => {
     const dir = temp();
-    writeFileSync(join(dir, '.env.example'), text);
+    writeFileSync(join(dir, '.env.example'), Array.isArray(text) ? text.join('\n') : text);
     const r = exampleValues(dir);
     if (!('values' in r)) throw new Error('unsafe');
     return r.values;
@@ -96,6 +96,16 @@ describe('the values Trimates hides', () => {
     for (const v of [assigned, 'ADMINUSER01', sig, inComment, asKey, 'INNER_NAME_0123', 'AWS_ACCESS_KEY_ID']) expect(values).toContain(v);
     for (const key of ['S3_URL', 'ALIAS', 'CERT', 'ALIAS_TO_KEY']) expect(values).not.toContain(key);
     expect(hiding(values)(`S3_URL signed with ${sig}`)).toBe('S3_URL signed with [hidden]');
+  });
+
+  it('do not stop at a quoted value with a comment after it: the lines after it are read in full', () => {
+    const values = read(['TOKEN="short-one" # not a value that goes on', 'DB_URL=postgres://app:pw12@db.example.co/x', 'PHRASE=open sesame please']);
+    for (const v of ['pw12', 'db.example.co', 'open sesame please', 'short-one']) expect(values).toContain(v);
+    expect(values).not.toContain('DB_URL');
+    // Inside a value that does go on, every line is hidden whole, and none of them names a key.
+    const spanning = read(['CERT="first line', 'INNER_KEY=inner-value', 'last line"', 'AFTER=pw-after-cert']);
+    for (const v of ['INNER_KEY=inner-value', 'inner-value', 'INNER_KEY', 'last line"', 'pw-after-cert']) expect(spanning).toContain(v);
+    expect(spanning).not.toContain('AFTER');
   });
 
   it('are hidden wherever they appear, the whole value before its parts', () => {

@@ -53,16 +53,20 @@ function secretsIn(text: string): string[] {
   let open: string | undefined;
   const lines = text.split(/\r?\n/);
   for (const line of lines) {
-    if (open) {
-      if (line.trimEnd().endsWith(open)) open = undefined;
-      continue;
+    // A line inside a value is read like any other, and hidden whole; it only never names a key. So a wrong
+    // guess that a value goes on can hide more, never less.
+    const inside = open !== undefined;
+    if (inside) {
+      if (line.trim().length >= 8) secrets.push(line.trim());
+      if (line.includes(open!)) open = undefined;
     }
     const m = /^\s*(#?)\s*(?:export\s+)?([A-Za-z_][\w.-]*)\s*[=:]\s*(.*)$/.exec(line);
     if (!m) continue;
-    if (!m[1]) keys.add(m[2]!);
+    if (!m[1] && !inside) keys.add(m[2]!);
     const raw = m[3]!.trim();
     const quote = /^["'`]/.exec(raw)?.[0];
-    if (quote && (raw.length === 1 || !raw.endsWith(quote))) open = quote;
+    // It goes on to the next lines only when its opening quote is not closed on this one, comment or not.
+    if (!inside && quote && raw.indexOf(quote, 1) === -1) open = quote;
     for (const value of [raw, raw.replace(/\s+#.*$/, '')]) secrets.push(...partsOf(value.replace(/^(["'`])(.*)\1$/, '$2')));
   }
   for (const line of lines)
