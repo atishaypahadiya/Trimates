@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -305,4 +306,48 @@ describe('an Erlang scan of a service whose .env.example holds secrets', () => {
     await until(r, (f) => /Erlang · stopped · \d+s/.test(f), 6000);
     for (const value of values) expect(r.allFrames()).not.toContain(value);
   }, 15_000);
+});
+
+describe('a Kerckhoffs scan of a repository with a .env committed', () => {
+  // A real repository with the .env in a commit, its values made up here so none sits in the source, and a
+  // Kerckhoffs that says every one of them back.
+  function committed(name: string) {
+    const repo = join(dir, name);
+    mkdirSync(repo, { recursive: true });
+    const letters = (n: number) => Array.from(randomBytes(n), (b) => 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789'[b % 62]).join('');
+    const stripe = `sk_live_${letters(99)}`;
+    const password = `Pw-${letters(14)}`;
+    const url = `postgres://app:${password}@db.${letters(10).toLowerCase()}.example.co:5432/app`;
+    writeFileSync(join(repo, '.env'), `STRIPE_SECRET_KEY=${stripe}\nDATABASE_URL=${url}\n`);
+    const git = (...args: string[]) => expect(spawnSync('git', args, { cwd: repo, env: { PATH: process.env.PATH, HOME: dir, GIT_CONFIG_NOSYSTEM: '1', GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.invalid', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.invalid' } }).status).toBe(0);
+    git('init', '-q');
+    git('add', '.env');
+    git('commit', '-qm', 'init');
+    const report = report1([
+      { check: 'secret-in-repo', severity: 'error', file: '.env', line: 1, column: 19, message: `.env:1 holds ${stripe} in STRIPE_SECRET_KEY, and the file is committed.`, kerckhoffs: { basis: 'value', variable: 'STRIPE_SECRET_KEY', secret: { issuer: 'stripe', kind: 'secret key', test: false, prefix: 'sk_live_', length: stripe.length } } },
+      { check: 'secret-in-repo', severity: 'warning', file: '.env', line: 2, message: `.env:2 sets DATABASE_URL to ${url}, and the file is committed.`, kerckhoffs: { basis: 'name', variable: 'DATABASE_URL' } },
+    ]);
+    const fake = fakeInspector(mkdtempSync(join(dir, `fake-${n++}-`)), { report, exit: 1, lines: [`error   secret-in-repo  .env:1  .env:1 holds ${stripe}`, `warning secret-in-repo  .env:2  DATABASE_URL is ${url}`, `connected to ${url} as ${password}`] });
+    const script: FakeBrainScript = { replies: [[{ tool: 'run_inspector', input: { inspector: 'kerckhoffs' } }], ['Kerckhoffs found a live Stripe key committed in .env.']] };
+    const s = services({ trustedFolders: [repo] }, { env: { ANTHROPIC_API_KEY: 'sk-ant-test', PATH: fake.path }, script, home: dir });
+    const r = renderAt(<App version="0.0.1" folder={repo} services={s} />, 100, 44);
+    return { r, s, values: [stripe, url, password, stripe.slice(0, 16)] };
+  }
+
+  it('names the key, the file and a masked fingerprint, and no value reaches the screen, the findings, the model or the saved session', async () => {
+    const { r, s, values } = committed('repo');
+    await say(r, 'is anything secret committed?');
+    const short = await settled(r, (f) => f.includes('live Stripe key committed'));
+    expect(steady(screen(short).transcript.join('\n'))).toMatchSnapshot();
+    r.stdin.write(CTRL_O);
+    const open = await settled(r, (f) => f.includes('secret-in-repo'));
+    const findings = steady(screen(open).transcript.join('\n'));
+    expect(findings).toMatchSnapshot();
+    const sent = JSON.stringify(s.brains.map((b) => b.sent));
+    // What the model was sent: where, what kind and the fingerprint, from Trimates' words alone.
+    expect(sent).toContain('secret-in-repo .env:1: Holds a secret key (stripe) in STRIPE_SECRET_KEY: sk_live_… (107 characters). The file is committed.');
+    expect(sent).toContain('secret-in-repo .env:2: Sets DATABASE_URL, whose name says it is secret, to a value. The file is committed.');
+    const seen = [r.allFrames(), sent, JSON.stringify([...s.sessions.saved.values()])].join('\n');
+    for (const value of values) expect(seen).not.toContain(value);
+  });
 });

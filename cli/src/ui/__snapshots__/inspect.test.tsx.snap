@@ -1,5 +1,57 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
+exports[`a Kerckhoffs scan of a repository with a .env committed > names the key, the file and a masked fingerprint, and no value reaches the screen, the findings, the model or the saved session 1`] = `
+"  ,,,,,,,,,,,       .a,                                                     ● ● ●            v0.0.1
+  d8888888888P      Y88"                           aab
+      d8b     aa,,aa,aa ,aa,,aa, ,,aa,    ,aaa,, .ad8baa  ,,aaa,    ,aaa,,
+      d8b     d8b8PPY88 d8b8PP88bPPP88b ,d8PPP88b'P88PPP a8PPP88b,.d8PPP88b
+      d8b     d8P   '88 d88   d88   '88    ,,,a88  d8b  d8b,,,,d8b'88a,,,
+      d8b     d8b   '88 d8b   d88   .88 ad88PPP88  d8b  d8PPPPPPPP \`PP888bb
+      d8b     d8b   '88 d8b   d88   .88 d8b   a88  d8b, d8b,   aaaaaa,  ,88
+      d88     d8b   '88 d88   d88   '88 "88888P88  '888b \`888888P\` P88888P\`
+  Anthropic · claude-opus-5-5 · ~/repo
+
+  > is anything secret committed?
+
+  ● Ran Kerckhoffs
+    1 high, 1 medium · 2.1s
+
+  ● Kerckhoffs found a live Stripe key committed in .env.
+
+  Worked for 1s · ↓ 20 tokens"
+`;
+
+exports[`a Kerckhoffs scan of a repository with a .env committed > names the key, the file and a masked fingerprint, and no value reaches the screen, the findings, the model or the saved session 2`] = `
+"  ,,,,,,,,,,,       .a,                                                     ● ● ●            v0.0.1
+  d8888888888P      Y88"                           aab
+      d8b     aa,,aa,aa ,aa,,aa, ,,aa,    ,aaa,, .ad8baa  ,,aaa,    ,aaa,,
+      d8b     d8b8PPY88 d8b8PP88bPPP88b ,d8PPP88b'P88PPP a8PPP88b,.d8PPP88b
+      d8b     d8P   '88 d88   d88   '88    ,,,a88  d8b  d8b,,,,d8b'88a,,,
+      d8b     d8b   '88 d8b   d88   .88 ad88PPP88  d8b  d8PPPPPPPP \`PP888bb
+      d8b     d8b   '88 d8b   d88   .88 d8b   a88  d8b, d8b,   aaaaaa,  ,88
+      d88     d8b   '88 d88   d88   '88 "88888P88  '888b \`888888P\` P88888P\`
+  Anthropic · claude-opus-5-5 · ~/repo
+
+  > is anything secret committed?
+
+  ● Ran Kerckhoffs
+    1 high, 1 medium · 2.1s
+      High · 1
+      secret-in-repo  Holds a secret key (stripe) in STRIPE_SECRET_KEY:
+                      sk_live_… (107 characters). The file is committed.
+                      Rotate it, then keep it out of the repository.
+                      .env:1
+      Medium · 1
+      secret-in-repo  Sets DATABASE_URL, whose name says it is secret, to a
+                      value. The file is committed. Rotate it, then keep it
+                      out of the repository.
+                      .env:2
+
+  ● Kerckhoffs found a live Stripe key committed in .env.
+
+  Worked for 1s · ↓ 20 tokens"
+`;
+
 exports[`a Kerckhoffs scan on the screen > says what it found in one line, and Ctrl+O opens the findings by severity, at 60 columns 1`] = `
 "  d8888888     d8                    aa               ● ● ●
      d8    abaaaa aaaaa,aaaa, ,aaaa,a8ba,.aaaa, .aaaa,
