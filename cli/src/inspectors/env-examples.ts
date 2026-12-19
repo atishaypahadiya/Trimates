@@ -108,16 +108,19 @@ export function exampleValues(folder: string): Examples {
   return { values: [...values].sort((a, b) => b.length - a.length), files };
 }
 
-// Env files as a security scanner reads them: .env and every .env.* in the folder and below, not under
-// node_modules or .git, never through a link. Bounded, so a huge tree costs a moment, not minutes: what lies
-// past the bounds is still covered for each finding by locatedValues.
-const ENV_FILE = /^\.env(\.[^/]*)?$/i;
+// Env files as a security scanner reads them: .env and every .env.* in the folder and below, a name ending in
+// .env (what a compose file's env_file often names) and .envrc, not under node_modules or .git, never through a
+// link. Bounded, so a huge tree costs a moment, not minutes: what lies past the bounds is still covered for
+// each finding by locatedValues, and by a key's shape.
+const ENV_FILE = /^\.env(\..*)?$|.\.env$|^\.envrc$/i;
 const SKIP = new Set(['node_modules', '.git']);
 const MAX_DIRS = 5000;
 const MAX_FILES = 500;
 const MAX_ENV_BYTES = 1024 * 1024;
-// A file a finding points into, such as a built bundle, is read up to this size.
+// A file a finding points into, such as a built bundle, is read up to this size, and a line in it with no span
+// to trust is read whole up to the next.
 const MAX_LOCATED_BYTES = 8 * 1024 * 1024;
+const MAX_LINE_READ = 64 * 1024;
 const MAX_LOCATED = 200;
 
 // The start of a plain file, opened without following a link; undefined for anything else.
@@ -196,7 +199,7 @@ export function locatedValues(folder: string, located: Located[]): string[] {
     if (line === undefined) continue;
     const span = at.column && at.length ? line.slice(at.column - 1, at.column - 1 + at.length) : undefined;
     if (span && span.length === at.length && (!at.prefix || span.startsWith(at.prefix))) for (const part of partsOf(span)) values.add(part);
-    else for (const part of secretsIn(line.slice(0, 4096))) values.add(part);
+    else for (const part of secretsIn(line.slice(0, MAX_LINE_READ))) values.add(part);
   }
   return longestFirst(values);
 }
@@ -205,6 +208,29 @@ export function locatedValues(folder: string, located: Located[]): string[] {
 export function unchanged(folder: string, files: ExampleFile[]): boolean {
   const now = exampleValues(folder);
   return 'files' in now && JSON.stringify(now.files) === JSON.stringify(files);
+}
+
+// Keys by their issuers' documented shapes, and the password in a URL: for an inspector that reads credentials,
+// a value it says back from a file Trimates did not read and no finding places is hidden by its shape.
+const KEY_SHAPES = [
+  /\b[rsp]k_(?:live|test)_[A-Za-z0-9]{16,}/g,
+  /\bwhsec_[A-Za-z0-9+/=]{16,}/g,
+  /\b(?:AKIA|ASIA|AGPA|AIDA|AROA|ANPA|ANVA|AIPA)[A-Z0-9]{16}\b/g,
+  /\bgh[pousr]_[A-Za-z0-9]{30,}/g,
+  /\bgithub_pat_[A-Za-z0-9_]{22,}/g,
+  /\bxox[abeoprs]-[A-Za-z0-9-]{10,}/g,
+  /\bglpat-[A-Za-z0-9_-]{20,}/g,
+  /\bSG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}/g,
+  /\bsb_(?:secret|publishable)_[A-Za-z0-9_-]{16,}/g,
+  /\bsbp_[a-f0-9]{40}\b/g,
+  /\bre_[A-Za-z0-9_]{16,}/g,
+];
+const URL_PASSWORD = /\b([a-z][a-z0-9+.-]*:\/\/[^\s:@/]*:)[^\s@/]+@/gi;
+
+export function hidingShapes(text: string): string {
+  let out = text.replace(URL_PASSWORD, `$1${HIDDEN}@`);
+  for (const shape of KEY_SHAPES) out = out.replace(shape, HIDDEN);
+  return out;
 }
 
 export function hiding(values: string[]): (text: string) => string {

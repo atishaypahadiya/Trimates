@@ -57,8 +57,11 @@ describe("a Kerckhoffs finding about a secret, in Trimates' words", () => {
       'error   rls-disabled  supabase/migrations/001.sql:2  Row-level security is off on public.payouts.',
       'complete: 4 finding(s). Report: ../report.json',
     ]);
-    // A run that never got to its findings has its lines about secrets told in no words of Kerckhoffs' either.
-    expect(retellKerckhoffs(printed.slice(0, 1), [])).toEqual(['error   secret-in-repo  .env:1  A secret Kerckhoffs found; its words about it are not shown.']);
+    // A run that never got to its findings has its lines told in no words of Kerckhoffs' either, whatever check.
+    expect(retellKerckhoffs([printed[0]!, `error   dockerfile  Dockerfile:3  ARG STRIPE_SECRET_KEY=${stripe}`], [])).toEqual([
+      'error   secret-in-repo  .env:1  A secret Kerckhoffs found; its words about it are not shown.',
+      'error   dockerfile  Dockerfile:3  Its words are not shown: no report says whether it is about a secret.',
+    ]);
   });
 
   it('is told from what was printed when the report cannot be read, in fixed words only', () => {

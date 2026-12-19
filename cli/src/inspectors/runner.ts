@@ -6,7 +6,7 @@ import { agentEnv } from '../agents/env.js';
 import type { Fence } from '../sandbox/fence.js';
 import { launch, redact, shownLines } from '../sandbox/launch.js';
 import { holdsSecrets, isSecret, projectRoot, tidy } from '../tools/paths.js';
-import { envFileValues, exampleValues, hiding, locatedValues, unchanged } from './env-examples.js';
+import { envFileValues, exampleValues, hiding, hidingShapes, locatedValues, unchanged } from './env-examples.js';
 import { type Finding, type InspectorAdapter, type InspectorResult, noCounts, type Parsed } from './types.js';
 
 // How long one inspection may run unless the config says otherwise.
@@ -147,8 +147,10 @@ export function inspect(request: InspectRequest): Inspection {
   // findings give: its lines are held until then (cli/CONTRACT.md).
   const examples = adapter.readsEnvExamples ? exampleValues(target) : undefined;
   const known = [...(examples && 'values' in examples ? examples.values : []), ...(adapter.readsSecrets ? envFileValues(target) : [])];
-  const hideValues = hiding(known.sort((a, b) => b.length - a.length));
   const hold = adapter.readsSecrets;
+  // Values first, while each is still whole, then what is left of a key's shape.
+  const withShapes = (hide: (s: string) => string) => (hold ? (s: string) => hidingShapes(hide(s)) : hide);
+  const hideValues = withShapes(hiding(known.sort((a, b) => b.length - a.length)));
   const outDir = mkdtempSync(join(tmpdir(), 'trimates-report-'));
   const out = join(outDir, 'report.json');
   const code = ownCode(request.path, adapter.binary);
@@ -204,7 +206,7 @@ export function inspect(request: InspectRequest): Inspection {
       parsed = { status: 'error', counts: noCounts(), findings: [], error: `${adapter.name}'s output could not be read (${(error as Error).message})` };
     }
     const { located, ...judged } = parsed;
-    const hideAll = hold && located?.length ? hiding([...known, ...locatedValues(target, located)].sort((a, b) => b.length - a.length)) : hideValues;
+    const hideAll = hold && located?.length ? withShapes(hiding([...known, ...locatedValues(target, located)].sort((a, b) => b.length - a.length))) : hideValues;
     const clean = cleanWith(hideAll);
     const findings: Finding[] = judged.findings.map((f) => ({ ...f, rule: clean(f.rule), file: clean(f.file), message: clean(f.message), ...(f.snippet ? { snippet: clean(f.snippet) } : {}) }));
     return {

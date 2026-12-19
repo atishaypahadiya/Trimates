@@ -165,7 +165,7 @@ describe('the values an inspector that reads credentials may say back', () => {
   it('are every value of every env file in the folder and below, not under node_modules or .git, and never through a link', () => {
     const dir = temp();
     const outside = temp();
-    const [top, local, nested, vercel, deps, git, linked] = Array.from({ length: 7 }, secret);
+    const [top, local, nested, vercel, deps, git, linked, composed, direnv] = Array.from({ length: 9 }, secret);
     mkdirSync(join(dir, 'apps', 'web', '.vercel'), { recursive: true });
     mkdirSync(join(dir, 'node_modules', 'pkg'), { recursive: true });
     mkdirSync(join(dir, '.git'), { recursive: true });
@@ -175,11 +175,14 @@ describe('the values an inspector that reads credentials may say back', () => {
     writeFileSync(join(dir, 'apps', 'web', '.vercel', '.env.development.local'), `VERCEL_TOKEN=${vercel}\n`);
     writeFileSync(join(dir, 'node_modules', 'pkg', '.env'), `X=${deps}\n`);
     writeFileSync(join(dir, '.git', '.env'), `X=${git}\n`);
+    // What a compose file's env_file often names, and direnv's.
+    writeFileSync(join(dir, 'apps', 'web', 'app.env'), `MAIL_KEY=${composed}\n`);
+    writeFileSync(join(dir, '.envrc'), `export GH_TOKEN=${direnv}\n`);
     writeFileSync(join(outside, '.env'), `X=${linked}\n`);
     symlinkSync(join(outside, '.env'), join(dir, 'apps', '.env'));
     symlinkSync(outside, join(dir, 'linked-folder'));
     const values = envFileValues(dir);
-    for (const v of [top, local, nested, vercel]) expect(values).toContain(v);
+    for (const v of [top, local, nested, vercel, composed, direnv]) expect(values).toContain(v);
     for (const v of [deps, git, linked]) expect(values).not.toContain(v);
     for (const key of ['STRIPE_SECRET_KEY', 'DB_PASSWORD', 'API_TOKEN', 'VERCEL_TOKEN']) expect(values).not.toContain(key);
   });

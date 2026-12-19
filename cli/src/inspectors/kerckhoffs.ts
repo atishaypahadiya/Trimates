@@ -115,16 +115,18 @@ function locatedIn(report: string): Located[] {
   return out;
 }
 
-// Its printed lines with each finding about a secret in the words Trimates gave it, or, with none to match,
-// in words of no secret at all.
+// Its printed lines with each finding in the words its finding has: Trimates' own for one about a secret, its
+// own only for one a finding says is about none. A line no finding matches, as in a run stopped before its
+// report, says none of its words.
 export function retellKerckhoffs(lines: string[], findings: Finding[]): string[] {
   return lines.map((l) => {
     const m = FINDING_LINE.exec(l);
     if (!m) return l;
     const [, , rule, where, said] = m;
-    const ours = findings.find((f) => told.has(f) && f.rule === rule && (f.line ? `${f.file}:${f.line}` : f.file) === where);
-    if (!ours && !SECRET_CHECKS.has(rule!)) return l;
-    return `${l.slice(0, l.length - said!.length)}${ours?.message ?? 'A secret Kerckhoffs found; its words about it are not shown.'}`;
+    const same = findings.filter((f) => f.rule === rule && (f.line ? `${f.file}:${f.line}` : f.file) === where);
+    const ours = same.find((f) => told.has(f));
+    if (!ours && same.length && !SECRET_CHECKS.has(rule!)) return l;
+    return `${l.slice(0, l.length - said!.length)}${ours?.message ?? (SECRET_CHECKS.has(rule!) ? 'A secret Kerckhoffs found; its words about it are not shown.' : 'Its words are not shown: no report says whether it is about a secret.')}`;
   });
 }
 

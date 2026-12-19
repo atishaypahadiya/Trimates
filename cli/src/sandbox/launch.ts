@@ -71,11 +71,12 @@ export function redact(text: string, env: NodeJS.ProcessEnv): string {
 
 // What a program printed, line by line, as it may reach the model, the screen or a saved conversation:
 // hidden, then redacted, and a private key, which spans lines and has a key's shape on none of them, one line
-// that says it was hidden from its first line to its last. undefined for a line that is not kept.
-export function scrubber(env: NodeJS.ProcessEnv, hide?: (text: string) => string): (line: string) => string | undefined {
+// that says it was hidden from its first line to its last. undefined for a line that is not kept. Without env,
+// a private key alone is taken out: what a held line is until the rest is known.
+export function scrubber(env: NodeJS.ProcessEnv | undefined, hide?: (text: string) => string): (line: string) => string | undefined {
   let inKey = false;
   return (clean) => {
-    let line = redact(hide ? hide(clean) : clean, env);
+    let line = env ? redact(hide ? hide(clean) : clean, env) : clean;
     if (inKey) {
       if (KEY_END.test(line)) inKey = false;
       return undefined;
@@ -104,9 +105,9 @@ export type LaunchSpec = {
   // Run on each line before redact, while what it hides is still whole: a key inside it would otherwise be
   // masked first and the rest no longer match.
   hide?: (text: string) => string;
-  // Keeps each line as printed, cleaned of control characters but neither hidden nor redacted, and sends none
-  // on as it comes: for a program whose values to hide are known only once it has ended. Its lines must go
-  // through shownLines before anything reads them.
+  // Keeps each line as printed, cleaned of control characters and of any private key but neither hidden nor
+  // redacted, and sends none on as it comes: for a program whose values to hide are known only once it has
+  // ended. Its lines must go through shownLines before anything reads them.
   hold?: boolean;
   stdin?: string;
   fence?: Fence;
@@ -150,7 +151,8 @@ export function launch(spec: LaunchSpec): Launched {
   let dropped = 0;
   let bytes = 0;
   let partial = '';
-  const scrub = spec.hold ? (clean: string) => clean : scrubber(request.env, spec.hide);
+  // A held line still has a private key taken out as it comes: the ring may drop the line it began on.
+  const scrub = scrubber(spec.hold ? undefined : request.env, spec.hide);
   const push = (raw: string) => {
     const line = scrub(cleanLine(raw));
     if (line === undefined) return;
