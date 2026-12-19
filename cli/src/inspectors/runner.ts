@@ -6,6 +6,7 @@ import { agentEnv } from '../agents/env.js';
 import type { Fence } from '../sandbox/fence.js';
 import { launch, redact } from '../sandbox/launch.js';
 import { holdsSecrets, isSecret, projectRoot, tidy } from '../tools/paths.js';
+import { exampleValues, hiding, unchanged } from './env-examples.js';
 import { type Finding, type InspectorAdapter, type InspectorResult, noCounts } from './types.js';
 
 // How long one inspection may run unless the config says otherwise.
@@ -141,6 +142,9 @@ export function inspect(request: InspectRequest): Inspection {
   const start = startOf(request.path, request.env, adapter.script);
   if (!start) return notRun(`${adapter.binary} is a Node script, and there is no node on PATH to run it with`);
 
+  // Read before it starts, so no line it prints reaches the screen with a value in it.
+  const examples = adapter.readsEnvExamples ? exampleValues(target) : undefined;
+  const hideValues = hiding(examples && 'values' in examples ? examples.values : []);
   const outDir = mkdtempSync(join(tmpdir(), 'trimates-report-'));
   const out = join(outDir, 'report.json');
   const code = ownCode(request.path, adapter.binary);
@@ -157,22 +161,26 @@ export function inspect(request: InspectRequest): Inspection {
     offline: adapter.offline,
     ...(page ? { onlyPort: page.port } : {}),
     noLinks: true,
+    // Only the files Trimates has read whole itself, so each value in them is known and hidden.
+    ...(examples && 'files' in examples && examples.files.length ? { envExamples: examples.files.map((f) => join(target, f.name)) } : {}),
     ...(!adapter.startsProcesses ? { exec: own } : programs ? { exec: own, execUnder: programs } : {}),
   };
   // A report is the scanned project's words: no control character of it reaches the model or a screen as itself.
   // eslint-disable-next-line no-control-regex
-  const clean = (s: string) => redact(s, request.env).replace(/[\u0000-\u001f\u007f-\u009f]/g, (c) => `\\x${c.charCodeAt(0).toString(16).padStart(2, '0')}`);
+  const clean = (s: string) => redact(hideValues(s), request.env).replace(/[\u0000-\u001f\u007f-\u009f]/g, (c) => `\\x${c.charCodeAt(0).toString(16).padStart(2, '0')}`);
   const run = launch({
     argv: [...start, ...adapter.args({ target: '.', out, folder: target, ...(page ? { url: page.url } : {}) })],
     cwd: target,
     env,
     redact: request.env,
+    hide: hideValues,
     fence,
     timeoutMs: request.timeoutMs ?? INSPECT_TIMEOUT_MS,
     ...(request.signal ? { signal: request.signal } : {}),
-    ...(request.onLine ? { onLine: request.onLine } : {}),
+    // One that reads example env files has its lines held until the files are known not to have changed.
+    ...(request.onLine && !adapter.readsEnvExamples ? { onLine: request.onLine } : {}),
   });
-  const done = run.done.then((r): InspectorResult => {
+  const result = run.done.then((r): InspectorResult => {
     const report = readReportFile(out);
     rmSync(outDir, { recursive: true, force: true });
     const raw = r.dropped ? [`[the first ${r.dropped} lines were dropped]`, ...r.lines] : r.lines;
@@ -195,5 +203,13 @@ export function inspect(request: InspectRequest): Inspection {
       raw,
     };
   });
+  const done = !adapter.readsEnvExamples
+    ? result
+    : result.then((r): InspectorResult => {
+        // A file changed or added while it ran can hold a value Trimates never saw, so none of it is kept.
+        const kept = examples && 'files' in examples && examples.files.length && !unchanged(target, examples.files) ? failed(`An example env file changed while ${adapter.name} ran, so a value in it might not have been hidden; nothing ${adapter.name} said is kept.`, r.ms) : r;
+        for (const line of kept.raw) request.onLine?.(line);
+        return kept;
+      });
   return { pid: run.pid, done, stop: run.stop };
 }

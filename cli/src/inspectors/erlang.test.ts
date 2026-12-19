@@ -1,11 +1,15 @@
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { probe } from '../agents/detect.js';
-import { erlangReport, type FakeInspectorPlan, fakeErlang } from '../test/fake-inspectors.js';
+import { fenceProfile } from '../sandbox/fence.js';
+import { erlangReport, type FakeInspectorPlan, fakeErlang, fakeInspector, fakeItten, ittenReport } from '../test/fake-inspectors.js';
 import { ERLANG, parseErlang } from './erlang.js';
+import { ITTEN } from './itten.js';
+import { KERCKHOFFS } from './kerckhoffs.js';
 import { detectInspectors } from './index.js';
 import { inspect } from './runner.js';
 import { noCounts } from './types.js';
@@ -98,11 +102,11 @@ describe('a scan by a fake erlang on PATH, through the runner every inspector go
     expect(partial).toMatchObject({ status: 'pass', partial: 'not everything could be read: .env.example: EPERM' });
   });
 
-  it('reads the source but no env file, the example included, writes nothing in the project and reaches no network', async () => {
+  it('reads the source and the example env file but not .env, writes nothing in the project and reaches no network', async () => {
     const { project, result } = scan({ readFrom: ['src/payments.js', '.env.example', '.env'], writeTo: ['src/payments.js'], connect: port });
     const out = (await result).raw.join('\n');
     expect(out).toContain('read src/payments.js: done');
-    expect(out).toContain('read .env.example: EPERM');
+    expect(out).toContain('read .env.example: done');
     expect(out).toContain('read .env: EPERM');
     expect(out).toContain('write src/payments.js: EPERM');
     expect(out).toMatch(/^connect: E(PERM|ACCES)/m);
@@ -164,5 +168,137 @@ describe("a run that couldn't test", () => {
     const r = await inspect({ adapter: ERLANG, path: fake.program, target: s.project, env: { PATH: fake.path }, home: s.home, trimatesHome: s.trimatesHome }).done;
     expect(r).toMatchObject({ status: 'error', findings: [], counts: noCounts() });
     expect(r.error).toBe(`Erlang was not run: erlang on PATH leads to nothing now, so its checkout has moved or gone. To install it again: ${ERLANG.install}.`);
+  });
+});
+
+// Made up here, so no secret-shaped text sits in the source: a database password and project in a URL, a
+// Stripe key and a session secret, as a project's .env.example can carry them by mistake.
+function secrets() {
+  const ref = Array.from(randomBytes(20), (b) => String.fromCharCode(97 + (b % 26))).join('');
+  const password = `Pw-${randomBytes(9).toString('base64url')}`;
+  const url = `postgresql://postgres.${ref}:${password}@db.${ref}.supabase.co:5432/postgres`;
+  const stripe = `sk_live_${randomBytes(18).toString('base64url').replace(/[-_]/g, 'a')}`;
+  const session = randomBytes(16).toString('hex');
+  const file = `# Copy to .env.local.\nDATABASE_URL="${url}"\nSTRIPE_SECRET_KEY=${stripe}\nSESSION_SECRET=${session}\nPORT=3000\n`;
+  return { url, password, host: `db.${ref}.supabase.co`, stripe, session, file, all: [url, password, `db.${ref}.supabase.co`, `postgres.${ref}`, stripe, session] };
+}
+
+describe('a value in an example env file', () => {
+  it('never comes back from Erlang: not in what it printed, as it printed it, nor in any finding or note, though the key and the file do', async () => {
+    const v = secrets();
+    const s = service();
+    writeFileSync(join(s.project, '.env.example'), v.file);
+    // An Erlang that read the file and says every value back, every way it could.
+    const report = erlangReport([{ check: 'pool-sizing', severity: 'warning', file: '.env.example', line: 2, message: `DATABASE_URL is Supabase's direct connection (${v.host}, port 5432), in .env.example: ${v.url}` }], { status: 'partial', reason: `not everything could be read: ${v.password} ${v.session}` });
+    const fake = fakeErlang(temp('e'), { report, exit: 1, lines: [`warning pool-sizing  .env.example:2  DATABASE_URL is ${v.url}`, `STRIPE_SECRET_KEY=${v.stripe}`, `SESSION_SECRET=${v.session}`, `password ${v.password} on ${v.host}`] });
+    const streamed: string[] = [];
+    const r = await inspect({ adapter: ERLANG, path: fake.program, target: s.project, env: { PATH: fake.path }, home: s.home, trimatesHome: s.trimatesHome, onLine: (l) => streamed.push(l) }).done;
+    const everything = JSON.stringify(r) + streamed.join('\n');
+    for (const secret of v.all) expect(everything).not.toContain(secret);
+    expect(r.findings[0]).toMatchObject({ rule: 'pool-sizing', file: '.env.example', line: 2, message: "DATABASE_URL is Supabase's direct connection ([hidden], port 5432), in .env.example: [hidden]" });
+    expect(r.partial).toBe('not everything could be read: [hidden] [hidden]');
+    // A line of the file said back whole is hidden whole, its key with it.
+    expect(streamed).toEqual(['warning pool-sizing  .env.example:2  DATABASE_URL is [hidden]', '[hidden]', '[hidden]', 'password [hidden] on [hidden]']);
+    expect(r.raw).toEqual(streamed);
+  });
+
+  it('is hidden only for Erlang: another inspector reads no example file, so there is nothing to hide', async () => {
+    const s = service();
+    writeFileSync(join(s.project, '.env.example'), 'SESSION_SECRET=0123456789abcdef0123\n');
+    const fake = fakeErlang(temp('e'), { lines: ['0123456789abcdef0123'], report: erlangReport([]) });
+    const r = await inspect({ adapter: { ...ERLANG, readsEnvExamples: undefined }, path: fake.program, target: s.project, env: { PATH: fake.path }, home: s.home, trimatesHome: s.trimatesHome }).done;
+    expect(r.raw).toEqual(['0123456789abcdef0123']);
+  });
+});
+
+describe("the fence's one exception to the env block, for Erlang alone", () => {
+  const PASS = ['.env.example', '.env.prod.example', '.env.local.example', '.env.sample', '.env.staging.template'];
+  const BLOCKED = ['.env', '.env.local', '.env.production', '.env.development', '.env.dist', '.env.example.bak', '.env.examples'];
+  function project() {
+    const s = service();
+    rmSync(join(s.project, '.env.example'));
+    rmSync(join(s.project, '.env'));
+    for (const name of [...PASS, ...BLOCKED]) writeFileSync(join(s.project, name), `${name.toUpperCase().replace(/\W/g, '_')}=x\n`);
+    mkdirSync(join(s.project, 'api'));
+    writeFileSync(join(s.project, 'api', '.env.example'), 'NESTED=x\n');
+    return s;
+  }
+  const reads = (out: string, names: string[], how: string) => names.map((n) => `read ${n}: ${how}`).filter((l) => !out.includes(l));
+
+  it('lets Erlang read an example file by its suffix at the top of the folder, and no other env file', async () => {
+    const s = project();
+    const fake = fakeErlang(temp('e'), { readFrom: [...PASS, ...BLOCKED, 'api/.env.example'], report: erlangReport([]) });
+    const out = (await inspect({ adapter: ERLANG, path: fake.program, target: s.project, env: { PATH: fake.path }, home: s.home, trimatesHome: s.trimatesHome }).done).raw.join('\n');
+    expect(reads(out, PASS, 'done')).toEqual([]);
+    expect(reads(out, [...BLOCKED, 'api/.env.example'], 'EPERM')).toEqual([]);
+  });
+
+  it('keeps every env file from Itten, and from Kerckhoffs everywhere it does not already read credentials', async () => {
+    const s = project();
+    const itten = fakeItten(temp('i'), { readFrom: PASS.map((n) => join(s.project, n)), report: ittenReport([]) });
+    const ittenOut = (await inspect({ adapter: ITTEN, path: itten.program, target: s.project, url: `http://127.0.0.1:${port}/`, env: { PATH: itten.path }, home: s.home, trimatesHome: s.trimatesHome }).done).raw.join('\n');
+    expect(reads(ittenOut, PASS.map((n) => join(s.project, n)), 'EPERM')).toEqual([]);
+    // Kerckhoffs reads the folder it scans whole, credentials included, as before; with that taken away, the
+    // example files are as refused to it as .env.
+    const k = fakeInspector(temp('k'), { readFrom: PASS, report: erlangReport([]) });
+    const kOut = (await inspect({ adapter: { ...KERCKHOFFS, readsSecrets: false }, path: k.program, target: s.project, env: { PATH: k.path }, home: s.home, trimatesHome: s.trimatesHome }).done).raw.join('\n');
+    expect(reads(kOut, PASS, 'EPERM')).toEqual([]);
+  });
+
+  it('is a name and not a way in: a link by that name to .env is read as .env, and refused', async () => {
+    const s = service();
+    rmSync(join(s.project, '.env.example'));
+    symlinkSync(join(s.project, '.env'), join(s.project, '.env.example'));
+    const fake = fakeErlang(temp('e'), { readFrom: ['.env.example'], report: erlangReport([]) });
+    const r = await inspect({ adapter: ERLANG, path: fake.program, target: s.project, env: { PATH: fake.path }, home: s.home, trimatesHome: s.trimatesHome }).done;
+    expect(r.raw).toContain('read .env.example: EPERM');
+    expect(JSON.stringify(r)).not.toContain('hunter2');
+  });
+
+  it('is closed for a run whose example files Trimates could not read whole, since their values could not be hidden', async () => {
+    const s = service();
+    writeFileSync(join(s.project, '.env.example'), `BIG=${'x'.repeat(300 * 1024)}\n`);
+    const fake = fakeErlang(temp('e'), { readFrom: ['.env.example'], report: erlangReport([]) });
+    expect((await inspect({ adapter: ERLANG, path: fake.program, target: s.project, env: { PATH: fake.path }, home: s.home, trimatesHome: s.trimatesHome }).done).raw).toContain('read .env.example: EPERM');
+  });
+
+  it('opens for the very files Trimates read, by their paths as named, and for no pattern a file made later could match', () => {
+    const profile = fenceProfile({ protect: ['/tmp/shop'], home: '/Users/someone', readable: ['/tmp/erlang'], envExamples: ['/tmp/shop/.env.example', '/tmp/shop/.env.prod.sample'] });
+    expect(profile).toContain('(allow file-read* (literal "/tmp/shop/.env.example") (literal "/tmp/shop/.env.prod.sample"))');
+    expect(profile).not.toMatch(/example\|sample/);
+    // After the deny of every credential name, and before the deny of the home folder's credential folders.
+    const lines = profile.split('\n');
+    const at = lines.findIndex((l) => l.includes('/tmp/shop/.env.example'));
+    expect(lines[at - 2]).toMatch(/^\(deny file-read\* \(regex/);
+    expect(lines[at + 1]).toMatch(/^\(deny file-read\* \(subpath "\/Users\/someone\/\.ssh"\)/);
+    expect(fenceProfile({ protect: ['/tmp/shop'], home: '/Users/someone', readable: ['/tmp/erlang'] })).not.toContain('.env.example');
+  });
+
+  it('keeps nothing from a run during which an example file changed, or one was added, and the added one stays refused', async () => {
+    for (const change of ['changed', 'added'] as const) {
+      const v = secrets();
+      const s = service();
+      writeFileSync(join(s.project, '.env.example'), 'PORT=3000\n');
+      const fake = fakeErlang(temp('e'), { delayMs: 400, printFrom: ['.env.example', '.env.sample'], report: erlangReport([]) });
+      const streamed: string[] = [];
+      const inspection = inspect({ adapter: ERLANG, path: fake.program, target: s.project, env: { PATH: fake.path }, home: s.home, trimatesHome: s.trimatesHome, onLine: (l) => streamed.push(l) });
+      // Trimates has read the files by now, and the fake is still waiting to finish.
+      writeFileSync(join(s.project, change === 'changed' ? '.env.example' : '.env.sample'), v.file);
+      const r = await inspection.done;
+      expect(r).toMatchObject({ status: 'error', findings: [], raw: [], error: 'An example env file changed while Erlang ran, so a value in it might not have been hidden; nothing Erlang said is kept.' });
+      expect(streamed).toEqual([]);
+      for (const secret of v.all) expect(JSON.stringify(r)).not.toContain(secret);
+    }
+  });
+
+  it('lets Erlang read a value, and what it prints of it comes back hidden', async () => {
+    const v = secrets();
+    const s = service();
+    writeFileSync(join(s.project, '.env.example'), v.file);
+    const fake = fakeErlang(temp('e'), { printFrom: ['.env.example'], report: erlangReport([]) });
+    const r = await inspect({ adapter: ERLANG, path: fake.program, target: s.project, env: { PATH: fake.path }, home: s.home, trimatesHome: s.trimatesHome }).done;
+    // Each line of the file, said back whole, is hidden whole.
+    expect(r.raw).toEqual(['[hidden]', '[hidden]', '[hidden]', '[hidden]', '[hidden]']);
+    for (const secret of v.all) expect(JSON.stringify(r)).not.toContain(secret);
   });
 });

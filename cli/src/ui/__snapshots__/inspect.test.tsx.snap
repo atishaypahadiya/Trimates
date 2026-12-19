@@ -247,6 +247,53 @@ exports[`a Kerckhoffs scan on the screen > shows a row while it scans and ← 1 
   ▸ ask on writes (shift+tab to cycle) · esc to interrupt · ← 1 scan                         claude-opus-5-5 · no agent"
 `;
 
+exports[`an Erlang scan of a service whose .env.example holds secrets > names the key and the file, and no value reaches the screen, the findings, the model or the saved session 1`] = `
+"  ,,,,,,,,,,,       .a,                                                     ● ● ●            v0.0.1
+  d8888888888P      Y88"                           aab
+      d8b     aa,,aa,aa ,aa,,aa, ,,aa,    ,aaa,, .ad8baa  ,,aaa,    ,aaa,,
+      d8b     d8b8PPY88 d8b8PP88bPPP88b ,d8PPP88b'P88PPP a8PPP88b,.d8PPP88b
+      d8b     d8P   '88 d88   d88   '88    ,,,a88  d8b  d8b,,,,d8b'88a,,,
+      d8b     d8b   '88 d8b   d88   .88 ad88PPP88  d8b  d8PPPPPPPP \`PP888bb
+      d8b     d8b   '88 d8b   d88   .88 d8b   a88  d8b, d8b,   aaaaaa,  ,88
+      d88     d8b   '88 d88   d88   '88 "88888P88  '888b \`888888P\` P88888P\`
+  Anthropic · claude-opus-5-5 · ~/service
+
+  > will my service hold up?
+
+  ● Ran Erlang
+    1 medium · 2.1s
+
+  ● Erlang found one pool that connects directly.
+
+  Worked for 1s · ↓ 17 tokens"
+`;
+
+exports[`an Erlang scan of a service whose .env.example holds secrets > names the key and the file, and no value reaches the screen, the findings, the model or the saved session 2`] = `
+"  ,,,,,,,,,,,       .a,                                                     ● ● ●            v0.0.1
+  d8888888888P      Y88"                           aab
+      d8b     aa,,aa,aa ,aa,,aa, ,,aa,    ,aaa,, .ad8baa  ,,aaa,    ,aaa,,
+      d8b     d8b8PPY88 d8b8PP88bPPP88b ,d8PPP88b'P88PPP a8PPP88b,.d8PPP88b
+      d8b     d8P   '88 d88   d88   '88    ,,,a88  d8b  d8b,,,,d8b'88a,,,
+      d8b     d8b   '88 d8b   d88   .88 ad88PPP88  d8b  d8PPPPPPPP \`PP888bb
+      d8b     d8b   '88 d8b   d88   .88 d8b   a88  d8b, d8b,   aaaaaa,  ,88
+      d88     d8b   '88 d88   d88   '88 "88888P88  '888b \`888888P\` P88888P\`
+  Anthropic · claude-opus-5-5 · ~/service
+
+  > will my service hold up?
+
+  ● Ran Erlang
+    1 medium · 2.1s
+      Medium · 1
+      pool-sizing  pool connects straight to the database: DATABASE_URL is
+                   Supabase's direct connection ([hidden], port 5432), in
+                   .env.example. Password [hidden], secret [hidden].
+                   lib/db.ts:3
+
+  ● Erlang found one pool that connects directly.
+
+  Worked for 1s · ↓ 17 tokens"
+`;
+
 exports[`an Itten check on the screen > asks first, naming the page and the one port the browser may reach, at 60 columns 1`] = `
 "  > how does my landing page look?
 

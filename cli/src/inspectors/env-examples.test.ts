@@ -1,0 +1,160 @@
+import { randomBytes } from 'node:crypto';
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, describe, expect, it } from 'vitest';
+import { exampleValues, hiding, isEnvExample, unchanged } from './env-examples.js';
+
+const dirs: string[] = [];
+const temp = () => {
+  const d = realpathSync(mkdtempSync(join(tmpdir(), 'trimates-examples-')));
+  dirs.push(d);
+  return d;
+};
+afterAll(() => {
+  for (const d of dirs) rmSync(d, { recursive: true, force: true });
+});
+
+describe('an example env file', () => {
+  it('is a .env name ending in .example, .sample or .template, whatever comes between, in any case', () => {
+    for (const name of ['.env.example', '.env.prod.example', '.env.local.example', '.env.sample', '.env.template', '.env.staging.template', '.ENV.EXAMPLE', '.env.Example']) expect(isEnvExample(name), name).toBe(true);
+  });
+
+  it('is never .env itself or any other env file, nor a name that only looks like one', () => {
+    for (const name of ['.env', '.env.local', '.env.production', '.env.development', '.env.dist', '.env.example.bak', '.env.example.local', '.envexample', '.env-example', 'env.example', 'x.env.example', '.env.example/', '.env.examples']) expect(isEnvExample(name), name).toBe(false);
+  });
+});
+
+describe('the values Trimates hides', () => {
+  const read = (text: string | string[]) => {
+    const dir = temp();
+    writeFileSync(join(dir, '.env.example'), Array.isArray(text) ? text.join('\n') : text);
+    const r = exampleValues(dir);
+    if (!('values' in r)) throw new Error('unsafe');
+    return r.values;
+  };
+
+  it('are every value at the top of the folder, whole, and the private parts of a URL, longest first', () => {
+    const dir = temp();
+    writeFileSync(
+      join(dir, '.env.example'),
+      [
+        '# Copy to .env.local and fill in the password.',
+        'DATABASE_URL="postgresql://postgres.qwertyuiopasdfghjklz:Xk9-pT2v@db.qwertyuiopasdfghjklz.supabase.co:5432/postgres?sslmode=require&apikey=abcdef0123456789"',
+        "export SESSION_SECRET='8f2c1e9a7b6d5c4e3f2a1b0c9d8e7f6a'",
+        'PORT=3000',
+        'NODE_ENV=production',
+      ].join('\n'),
+    );
+    writeFileSync(join(dir, '.env.local.sample'), 'SMTP_PASSWORD=correcthorsebattery\n');
+    writeFileSync(join(dir, '.env'), 'REAL=never-read-by-this-reader\n');
+    mkdirSync(join(dir, 'api'));
+    writeFileSync(join(dir, 'api', '.env.example'), 'NESTED=not-at-the-top-level\n');
+    const r = exampleValues(dir);
+    if (!('values' in r)) throw new Error('unsafe');
+    expect(r.files.map((f) => f.name)).toEqual(['.env.example', '.env.local.sample']);
+    // The line whole first, then the value whole, then its parts.
+    expect(r.values.slice(0, 2)).toEqual(['DATABASE_URL="postgresql://postgres.qwertyuiopasdfghjklz:Xk9-pT2v@db.qwertyuiopasdfghjklz.supabase.co:5432/postgres?sslmode=require&apikey=abcdef0123456789"', 'postgresql://postgres.qwertyuiopasdfghjklz:Xk9-pT2v@db.qwertyuiopasdfghjklz.supabase.co:5432/postgres?sslmode=require&apikey=abcdef0123456789']);
+    for (const v of ['db.qwertyuiopasdfghjklz.supabase.co', '8f2c1e9a7b6d5c4e3f2a1b0c9d8e7f6a', 'postgres.qwertyuiopasdfghjklz', 'correcthorsebattery', 'abcdef0123456789', 'production', 'Xk9-pT2v']) expect(r.values).toContain(v);
+    // What a report may name, and what cannot be told from ordinary text, is left: the keys, the file names,
+    // plain words, a port.
+    for (const v of ['DATABASE_URL', 'SESSION_SECRET', '.env.local', 'password', 'postgres', 'require', '3000', 'never-read-by-this-reader', 'not-at-the-top-level']) expect(r.values).not.toContain(v);
+    expect([...r.values].sort((a, b) => b.length - a.length)).toEqual(r.values);
+  });
+
+  it('take in what another grammar or a careless inspector would read: a commented-out line, KEY: value, an inline comment, a value over several lines, a key with a dot', () => {
+    // Made up here, so no key-shaped text sits in the source.
+    const [stripe, token, webhook, body, salt, old] = ['rk_live_', 'tok_', 'whsec_', '', 's4lt-', ''].map((prefix) => `${prefix}${randomBytes(12).toString('base64url').replace(/[-_]/g, 'a')}9`);
+    const values = read(
+      [`# OLD_STRIPE_KEY=${stripe}`, `API_TOKEN: ${token}`, `WEBHOOK_SECRET=${webhook} # rotate monthly`, 'PRIVATE_KEY="-----BEGIN-----', body, '-----END-----"', `app.secret.salt=${salt}`, `# the old one was ${old}`].join('\n'),
+    );
+    for (const v of [stripe, token, webhook, body, salt, old]) expect(values).toContain(v);
+    for (const key of ['API_TOKEN', 'WEBHOOK_SECRET', 'PRIVATE_KEY']) expect(values).not.toContain(key);
+    // A name on a commented-out line is no key the file assigns, and one after a value left open, as the
+    // private key's is, may be inside it: both are hidden.
+    expect(values).toContain('OLD_STRIPE_KEY');
+    expect(values).toContain('app.secret.salt');
+    expect(hiding(values)(`WEBHOOK_SECRET=${webhook} and ${body}`)).toBe('WEBHOOK_SECRET=[hidden] and [hidden]');
+  });
+
+  it('are hidden even when shaped like a key name: only the names the file assigns on lines of their own are left', () => {
+    // Made up here, so no key-shaped text sits in the source.
+    const id = () => `AKIA${Array.from(randomBytes(16), (b) => 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'[b % 32]).join('')}`;
+    const [assigned, inComment, asKey] = [id(), id(), id()];
+    const sig = randomBytes(9).toString('hex').toUpperCase();
+    const values = read(
+      [
+        `AWS_ACCESS_KEY_ID=${assigned}`,
+        `S3_URL=https://ADMINUSER01:Pw12@bucket.example.co/?Signature=${sig}`,
+        `# also ${inComment}`,
+        // A name taken from a comment, a value spanning lines, or a value that is a name, is no key.
+        `# ${asKey}=old`,
+        'CERT="-----BEGIN-----',
+        'INNER_NAME_0123=x',
+        '-----END-----"',
+        `ALIAS=${asKey}`,
+        'ALIAS_TO_KEY=AWS_ACCESS_KEY_ID',
+      ].join('\n'),
+    );
+    for (const v of [assigned, 'ADMINUSER01', sig, inComment, asKey, 'INNER_NAME_0123', 'AWS_ACCESS_KEY_ID']) expect(values).toContain(v);
+    for (const key of ['S3_URL', 'ALIAS', 'CERT']) expect(values).not.toContain(key);
+    expect(values).toContain('ALIAS_TO_KEY');
+    expect(hiding(values)(`S3_URL signed with ${sig}`)).toBe('S3_URL signed with [hidden]');
+  });
+
+  it('do not stop at a quoted value with a comment after it: the lines after it are read in full and still name their keys', () => {
+    const values = read(['TOKEN="short-one" # not a value that goes on', 'DB_URL=postgres://app:pw12@db.example.co/x', 'PHRASE=open sesame please', 'DATABASE_URL=x']);
+    for (const v of ['pw12', 'db.example.co', 'open sesame please', 'short-one', 'PHRASE=open sesame please']) expect(values).toContain(v);
+    expect(values).not.toContain('DATABASE_URL');
+  });
+
+  it('name no key after a quoted value that does not plainly end on its line, an escaped quote included, so a guess about where it ends can only hide more', () => {
+    for (const opening of ['CERT="first line', 'CERT="ends in an escaped quote \\"', "CERT='closed later' and \"not\" here"]) {
+      const values = read([opening, 'MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSj=', 'last line"', 'AFTER_THE_CERT=pw-after-cert']);
+      for (const v of ['MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSj', 'last line"', 'pw-after-cert', 'AFTER_THE_CERT']) expect(values, opening).toContain(v);
+    }
+    // Every line is hidden whole as well.
+    expect(read(['A=1', 'SECRET_PHRASE=two words'])).toContain('SECRET_PHRASE=two words');
+  });
+
+  it('are hidden wherever they appear, the whole value before its parts', () => {
+    const hide = hiding(['postgresql://app:Xk9-pT2v@db.example.co:5432/shop', 'db.example.co', 'Xk9-pT2v']);
+    expect(hide('DATABASE_URL is postgresql://app:Xk9-pT2v@db.example.co:5432/shop, in .env.example')).toBe('DATABASE_URL is [hidden], in .env.example');
+    expect(hide('direct connection (db.example.co, port 5432) with Xk9-pT2v')).toBe('direct connection ([hidden], port 5432) with [hidden]');
+    expect(hiding([])('unchanged')).toBe('unchanged');
+  });
+
+  it('cannot be all known when a file is a link, too big, not a file or unreadable, and then the run does without them', () => {
+    const linked = temp();
+    writeFileSync(join(linked, 'shared.txt'), 'TOKEN=linked-value-0123456789\n');
+    symlinkSync(join(linked, 'shared.txt'), join(linked, '.env.example'));
+    expect(exampleValues(linked)).toEqual({ unsafe: '.env.example is a link' });
+    const big = temp();
+    writeFileSync(join(big, '.env.example'), `A=${'x'.repeat(300 * 1024)}\n`);
+    expect(exampleValues(big)).toEqual({ unsafe: '.env.example is larger than 256 KB' });
+    const folder = temp();
+    mkdirSync(join(folder, '.env.sample'));
+    expect(exampleValues(folder)).toEqual({ unsafe: '.env.sample is not a file' });
+    const unreadable = temp();
+    writeFileSync(join(unreadable, '.env.template'), 'A=b\n');
+    chmodSync(join(unreadable, '.env.template'), 0o000);
+    expect(exampleValues(unreadable)).toEqual({ unsafe: '.env.template could not be read (EACCES)' });
+    expect(exampleValues(join(temp(), 'absent'))).toEqual({ values: [], files: [] });
+  });
+
+  it('are pinned: a file changed, added or taken away after they were read is told apart', () => {
+    const dir = temp();
+    writeFileSync(join(dir, '.env.example'), 'A=first-value-0001\n');
+    const r = exampleValues(dir);
+    if (!('files' in r)) throw new Error('unsafe');
+    expect(unchanged(dir, r.files)).toBe(true);
+    writeFileSync(join(dir, '.env.example'), 'A=first-value-0002\n');
+    expect(unchanged(dir, r.files)).toBe(false);
+    writeFileSync(join(dir, '.env.example'), 'A=first-value-0001\n');
+    writeFileSync(join(dir, '.env.sample'), 'B=added\n');
+    expect(unchanged(dir, r.files)).toBe(false);
+    rmSync(join(dir, '.env.sample'));
+    rmSync(join(dir, '.env.example'));
+    expect(unchanged(dir, r.files)).toBe(false);
+  });
+});

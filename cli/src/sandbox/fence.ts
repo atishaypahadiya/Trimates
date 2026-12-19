@@ -46,6 +46,9 @@ export type Fence = {
   // Folders whose files it may read whatever their names, a scanner's project and its own code among them.
   // The home folder's credential folders and the hidden ones stay refused inside them.
   readable?: string[];
+  // Example env files it may read though every other env file stays refused, each by its own path: Erlang's
+  // alone, chosen by suffix in src/inspectors/env-examples.ts, never a link. Its report names no value in them.
+  envExamples?: string[];
   // No network at all, and no way round it through another app: no Apple events, no pasteboard.
   offline?: boolean;
   // As offline, but for connections out to this one port on this computer: the page an inspector of pages
@@ -77,6 +80,8 @@ export function fenceProfile(fence: Fence): string {
   // certificate bundle stays readable.
   const roots = [home, ...protect.filter((p) => p !== home && !p.startsWith(`${home}/`))];
   const names = roots.flatMap((root) => SECRET_PARTS.map((part) => ` (regex #"^${literal(root)}/(.*/)?${part}(/.*)?$")`)).join('');
+  // Each file as named, not resolved: resolving would turn a link to .env into a rule that allows .env.
+  const examples = (fence.envExamples ?? []).map((p) => ` (literal ${quote(p)})`).join('');
   return [
     '(version 1)',
     '(allow default)',
@@ -85,8 +90,13 @@ export function fenceProfile(fence: Fence): string {
     // A link made there could lead a later write anywhere; a hard link from elsewhere Seatbelt already refuses.
     ...(state.length ? [`(deny file-write*${state.map((p) => ` (regex #"^${literal(p)}/${CONFIG}$")`).join('')})`, `(deny file-link${subpaths(state)})`, `(deny file-write-create (require-all (require-any${subpaths(state)}) (vnode-type SYMLINK)))`] : []),
     ...(protect.length ? [`(deny file-write*${subpaths(protect)})`] : []),
-    ...(fence.readable?.length
-      ? [`(deny file-read*${names})`, `(allow file-read*${subpaths(real(fence.readable))})`, `(deny file-read*${subpaths([...secrets, ...real(fence.hide ?? [])])})`]
+    ...(fence.readable?.length || examples
+      ? [
+          `(deny file-read*${names})`,
+          ...(fence.readable?.length ? [`(allow file-read*${subpaths(real(fence.readable))})`] : []),
+          ...(examples ? [`(allow file-read*${examples})`] : []),
+          `(deny file-read*${subpaths([...secrets, ...real(fence.hide ?? [])])})`,
+        ]
       : [`(deny file-read*${subpaths([...secrets, ...real(fence.hide ?? [])])}${names})`]),
     // An agent that cannot find its sign-in starts a new one in the browser (seen with agy); it should fail
     // instead, for the person to sign in to it outside Trimates.

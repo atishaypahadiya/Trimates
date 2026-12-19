@@ -13,6 +13,8 @@ export type FakeInspectorPlan = {
   exit?: number;
   writeTo?: string[];
   readFrom?: string[];
+  // Files whose every line it prints, as one that read a value would say it back.
+  printFrom?: string[];
   // A port on 127.0.0.1 to connect to, as a scanner that called out would.
   connect?: number;
   hang?: boolean;
@@ -55,6 +57,9 @@ fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify(call) + '\\n');
 const said = [...(plan.lines ?? [])];
 for (const target of plan.writeTo ?? []) {
   try { fs.writeFileSync(target, 'x'); said.push('write ' + target + ': done'); } catch (e) { said.push('write ' + target + ': ' + e.code); }
+}
+for (const target of plan.printFrom ?? []) {
+  try { said.push(...fs.readFileSync(target, 'utf8').split('\\n').filter(Boolean)); } catch (e) { said.push('print ' + target + ': ' + e.code); }
 }
 for (const target of plan.readFrom ?? []) {
   try { fs.readFileSync(target); said.push('read ' + target + ': done'); } catch (e) { said.push('read ' + target + ': ' + e.code); }

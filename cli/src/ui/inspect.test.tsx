@@ -1,10 +1,11 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { gone } from '../test/fake-agents.js';
 import type { FakeBrainScript } from '../test/fake-brain.js';
-import { type FakeInspectorPlan, fakeInspector, fakeItten, ittenReport, report1 } from '../test/fake-inspectors.js';
+import { erlangReport, type FakeInspectorPlan, fakeErlang, fakeInspector, fakeItten, ittenReport, report1 } from '../test/fake-inspectors.js';
 import { body, renderAt, screen, settled, tick, unmountAll, until } from '../test/render.js';
 import { services } from '../test/services.js';
 import { App } from './app.js';
@@ -248,4 +249,60 @@ describe('the findings, opened', () => {
       '      next.config.js',
     ]);
   });
+});
+
+describe('an Erlang scan of a service whose .env.example holds secrets', () => {
+  // Made up here, so no secret-shaped text sits in the source.
+  function leaky(name: string, plan: FakeInspectorPlan) {
+    const service = join(dir, name);
+    mkdirSync(join(service, '.git'), { recursive: true });
+    const ref = Array.from(randomBytes(20), (b) => String.fromCharCode(97 + (b % 26))).join('');
+    const password = `Pw-${randomBytes(9).toString('base64url')}`;
+    const url = `postgresql://postgres.${ref}:${password}@db.${ref}.supabase.co:5432/postgres`;
+    const session = randomBytes(16).toString('hex');
+    writeFileSync(join(service, '.env.example'), `DATABASE_URL=${url}\nSESSION_SECRET=${session}\n`);
+    // An Erlang that read the file and says every value back.
+    const report = erlangReport([{ check: 'pool-sizing', severity: 'warning', file: 'lib/db.ts', line: 3, message: `pool connects straight to the database: DATABASE_URL is Supabase's direct connection (db.${ref}.supabase.co, port 5432), in .env.example. Password ${password}, secret ${session}.` }]);
+    const fake = fakeErlang(mkdtempSync(join(dir, `fake-${n++}-`)), { report, exit: 1, lines: [`warning pool-sizing  lib/db.ts:3  DATABASE_URL is ${url}`, `SESSION_SECRET is ${session}`], ...plan });
+    const script: FakeBrainScript = { replies: [[{ tool: 'run_inspector', input: { inspector: 'erlang' } }], ['Erlang found one pool that connects directly.']] };
+    const s = services({ trustedFolders: [service] }, { env: { ANTHROPIC_API_KEY: 'sk-ant-test', PATH: fake.path }, script, home: dir });
+    const r = renderAt(<App version="0.0.1" folder={service} services={s} />, 100, 44);
+    return { r, s, fake, values: [url, password, `db.${ref}.supabase.co`, `postgres.${ref}`, session] };
+  }
+
+  it('names the key and the file, and no value reaches the screen, the findings, the model or the saved session', async () => {
+    const { r, s, values } = leaky('service', {});
+    await say(r, 'will my service hold up?');
+    const short = await settled(r, (f) => f.includes('connects directly'));
+    expect(steady(screen(short).transcript.join('\n'))).toMatchSnapshot();
+    r.stdin.write(CTRL_O);
+    const open = await settled(r, (f) => f.includes('pool-sizing'));
+    const findings = steady(screen(open).transcript.join('\n'));
+    expect(findings).toContain('DATABASE_URL is');
+    expect(findings).toContain("Supabase's direct connection ([hidden], port 5432), in");
+    expect(findings).toContain('.env.example. Password [hidden], secret [hidden].');
+    expect(findings).toMatchSnapshot();
+    const seen = [r.allFrames(), JSON.stringify(s.brains.map((b) => b.sent)), JSON.stringify([...s.sessions.saved.values()])].join('\n');
+    expect(seen).toContain('DATABASE_URL');
+    for (const value of values) expect(seen).not.toContain(value);
+  });
+
+  it('holds back the output of a scan that is still running, and shows it with every value hidden once it ends', async () => {
+    const { r, fake, values } = leaky('running-service', { hang: true });
+    await say(r, 'will my service hold up?');
+    await until(r, (f) => f.includes('scanning'), 4000);
+    await until(r, () => fake.calls().length > 0, 4000);
+    await tick();
+    r.stdin.write(LEFT);
+    await until(r, (f) => f.includes('enter to see output · x to stop'));
+    r.stdin.write('\r');
+    const running = await settled(r, (f) => f.includes('Erlang') && f.includes('x to stop'), { quietMs: 60, ms: 4000 });
+    expect(running).not.toContain('SESSION_SECRET');
+    r.stdin.write('x');
+    const output = await until(r, (f) => f.includes('SESSION_SECRET is'), 6000);
+    expect(output).toContain('DATABASE_URL is [hidden]');
+    expect(output).toContain('SESSION_SECRET is [hidden]');
+    await until(r, (f) => /Erlang · stopped · \d+s/.test(f), 6000);
+    for (const value of values) expect(r.allFrames()).not.toContain(value);
+  }, 15_000);
 });
