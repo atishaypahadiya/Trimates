@@ -66,13 +66,27 @@ async function press(r: ReturnType<typeof renderAt>, ...keys: string[]) {
   await tick();
 }
 
+// Keys for a screen once it is drawn: one typed before, while the last step is still checking or drawing, is
+// lost, and the test then waits out its time on the screen before.
+async function at(r: ReturnType<typeof renderAt>, shown: string | RegExp, ...keys: string[]) {
+  await until(r, (f) => (typeof shown === 'string' ? f.includes(shown) : shown.test(f)), 3000);
+  await press(r, ...keys);
+}
+const START = 'How should Trimates connect to a model?';
+const PROVIDERS = 'Which provider?';
+
 describe('a key never leaves the Keychain except to its provider', () => {
-  it('through pasting, checking, connecting and chatting', async () => {
+  it('through pasting, checking, connecting and chatting', { timeout: 15_000 }, async () => {
     const s = { ...services({ brain: undefined }, { env: {} }), config: new FileConfigStore(home), keys: new KeychainStore() };
     s.config.write({ trustedFolders: [FOLDER] });
     const r = renderAt(<App version="0.0.1" folder={FOLDER} services={s} />, 80);
-    await press(r, '2', '1', paste(KEY), '\r', '\r', 'hello');
-    await until(r, (f) => /claude-opus-5-5 · no agent$/m.test(f));
+    await at(r, START, '2');
+    await at(r, PROVIDERS, '1');
+    await at(r, 'Paste your Anthropic API key.', paste(KEY));
+    await at(r, `${KEY.length} characters`, '\r');
+    await at(r, 'enter to start', '\r');
+    await at(r, /claude-opus-5-5 · no agent$/m, 'hello');
+    await until(r, (f) => f.includes('hello'));
 
     expect(keychain.get('trimates/anthropic')).toBe(KEY);
     await expect.poll(() => r.lastFrame()).toMatch(/claude-opus-5-5 · no agent$/m);
@@ -85,19 +99,23 @@ describe('a key never leaves the Keychain except to its provider', () => {
     expect(leaks([...process.argv, ...process.execArgv].join(' '), KEY), 'in argv').toBe(false);
   });
 
-  it('when a provider echoes the key back in its error', async () => {
+  it('when a provider echoes the key back in its error', { timeout: 15_000 }, async () => {
     const s = services({ brain: undefined }, { env: {}, script: { failWith: new BrainError('auth', `Incorrect API key provided: ${KEY}.`) } });
     const r = renderAt(<App version="0.0.1" folder={FOLDER} services={s} />, 80);
-    await press(r, '2', '3', paste(KEY), '\r');
+    await at(r, START, '2');
+    await at(r, PROVIDERS, '3');
+    await at(r, 'Paste your xAI API key.', paste(KEY));
+    await at(r, `${KEY.length} characters`, '\r');
     await expect.poll(() => r.lastFrame()).toContain('xAI refused the key.');
     expect(leaks(r.allFrames(), KEY)).toBe(false);
     expect(leaks(logged.join('\n'), KEY)).toBe(false);
   });
 
-  it('from the environment: read, shown by name, never written', async () => {
+  it('from the environment: read, shown by name, never written', { timeout: 15_000 }, async () => {
     const s = { ...services({ brain: undefined }, { env: { GEMINI_API_KEY: ENV_KEY } }), keys: new KeychainStore() };
     const r = renderAt(<App version="0.0.1" folder={FOLDER} services={s} />, 80);
-    await press(r, '2', '4');
+    await at(r, START, '2');
+    await at(r, PROVIDERS, '4');
     await expect.poll(() => r.lastFrame()).toContain('key from GEMINI_API_KEY');
     expect(keychain.size).toBe(0);
     expect(leaks(r.allFrames(), ENV_KEY)).toBe(false);
