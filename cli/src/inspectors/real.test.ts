@@ -1,26 +1,28 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { onPath } from '../agents/detect.js';
 import { detectInspectors } from './index.js';
+import { ITTEN } from './itten.js';
 import { KERCKHOFFS } from './kerckhoffs.js';
 import { inspect } from './runner.js';
 
-// The real Kerckhoffs, on a throwaway project, only when asked for: TRIMATES_REAL_INSPECTORS=1. It is found on
-// PATH, or at TRIMATES_KERCKHOFFS (its bin/kerckhoffs.js), which is linked from a folder of the test's own.
+// The real Kerckhoffs and Itten, on throwaway projects, only when asked for: TRIMATES_REAL_INSPECTORS=1. Each is
+// found on PATH, or at TRIMATES_KERCKHOFFS (its bin/kerckhoffs.js) or TRIMATES_ITTEN (its inspector/inspect.js),
+// linked from a folder of the test's own.
 const REAL = process.env.TRIMATES_REAL_INSPECTORS === '1';
 const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'trimates-real-inspect-')));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
-function program(): string | undefined {
-  const given = process.env.TRIMATES_KERCKHOFFS;
-  if (!given) return onPath('kerckhoffs', process.env);
-  const bin = join(scratch, 'bin');
+function program(name = 'kerckhoffs', given = process.env.TRIMATES_KERCKHOFFS, script = false): string | undefined {
+  if (!given) return onPath(name, process.env, { readable: script });
+  const bin = join(scratch, `bin-${name}`);
   mkdirSync(bin, { recursive: true });
-  if (!existsSync(join(bin, 'kerckhoffs'))) symlinkSync(given, join(bin, 'kerckhoffs'));
-  return join(bin, 'kerckhoffs');
+  if (!existsSync(join(bin, name))) symlinkSync(given, join(bin, name));
+  return join(bin, name);
 }
 
 // Every file under dir with the hash of its bytes, its mode and when it last changed.
@@ -69,4 +71,56 @@ describe.skipIf(!REAL)('the real Kerckhoffs', () => {
     expect(snapshot(project)).toEqual(before);
     expect(existsSync(reports) ? readdirSync(reports).sort() : []).toEqual(reportsBefore);
   }, 60_000);
+});
+
+describe.skipIf(!REAL)('the real Itten', () => {
+  it('checks a throwaway page on this computer, finds what sticks out, and changes no file: not the project, the page, its own checkout or its lock folder', async () => {
+    const path = program('itten', process.env.TRIMATES_ITTEN, true);
+    expect(path, 'itten is not on PATH; set TRIMATES_ITTEN to its inspector/inspect.js').toBeTruthy();
+    const env = { ...process.env, PATH: `${dirname(path!)}:${process.env.PATH}` };
+    const found = (await detectInspectors(env)).find((f) => f.id === 'itten');
+    expect(found).toMatchObject({ status: 'found' });
+
+    const project = join(scratch, 'landing');
+    const site = join(project, 'dist');
+    mkdirSync(site, { recursive: true });
+    writeFileSync(join(project, 'package.json'), JSON.stringify({ name: 'landing', private: true }));
+    writeFileSync(
+      join(site, 'index.html'),
+      '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Landing</title>' +
+        '<style>body{font-family:sans-serif;margin:16px}.hero{width:520px;padding:8px}</style></head>' +
+        '<body><h1>Ship faster</h1><div class="hero">A box wider than a phone</div><p>Short copy.</p></body></html>',
+    );
+    const server = createServer((req, res) => {
+      if (req.url === '/' || req.url === '/index.html') {
+        res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+        res.end(readFileSync(join(site, 'index.html')));
+      } else {
+        res.writeHead(404);
+        res.end();
+      }
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const port = (server.address() as { port: number }).port;
+
+    // In its own checkout it writes dist/timings.json unless told not to; the rest of dist/ is its test runs,
+    // some made unreadable on purpose, so the folder is compared by its names.
+    const checkout = dirname(dirname(realpathSync(path!)));
+    const own = () => ({ names: existsSync(join(checkout, 'dist')) ? readdirSync(join(checkout, 'dist')).sort() : [], timings: existsSync(join(checkout, 'dist', 'timings.json')) ? createHash('sha256').update(readFileSync(join(checkout, 'dist', 'timings.json'))).digest('hex') : 'none' });
+    const ownBefore = own();
+    const locks = join(homedir(), '.local', 'state', 'itten', 'locks');
+    const locksBefore = existsSync(locks) ? readdirSync(locks).sort() : [];
+    const before = snapshot(project);
+    try {
+      const r = await inspect({ adapter: ITTEN, path: path!, target: project, url: `http://127.0.0.1:${port}/`, env, home: homedir(), trimatesHome: join(homedir(), '.trimates'), timeoutMs: 110_000 }).done;
+      expect(r.error).toBeUndefined();
+      expect(r.status).toBe('findings');
+      expect(r.findings.some((f) => f.rule === 'overflow' && f.file.includes('div'))).toBe(true);
+    } finally {
+      server.close();
+    }
+    expect(snapshot(project)).toEqual(before);
+    expect(own()).toEqual(ownBefore);
+    expect(existsSync(locks) ? readdirSync(locks).sort() : []).toEqual(locksBefore);
+  }, 120_000);
 });
