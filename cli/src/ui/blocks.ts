@@ -201,7 +201,7 @@ const cap = (text: string) => `${text[0]!.toUpperCase()}${text.slice(1)}`;
 // The run, on what, then each inspector's branch under its name, shown exactly, then the phases in order.
 export function runPlanLines(plan: RunPlan, columns: number): Line[] {
   const width = prose(columns);
-  const head = exactWrap([{ text: '● ', chrome: true }, { text: `${RUN_HEADING} ${plan.scope}` }], width, [{ text: '  ' }]);
+  const head = exactWrap([{ text: '● ', chrome: true }, { text: `${RUN_HEADING} ${printable(plan.scope)}` }], width, [{ text: '  ' }]);
   const names = plan.parts.map((p) => INSPECTORS[p.inspector].name);
   const column = 2 + Math.max(0, ...names.map((n) => n.length)) + 2;
   const parts = plan.parts.flatMap((p, i) => {

@@ -17,12 +17,12 @@ const byPart = (lines: Line[]) => lines.reduce<Line[][]>((parts, l) => (/^\S/.te
 const plan = (over: Partial<RunPlan> = {}): Entry => ({
   kind: 'run-plan',
   plan: {
-    id: 'k3f9a2',
+    id: 'k3fqa2mz',
     scope: 'src/checkout and src/cart',
     parts: [
-      { inspector: 'kerckhoffs', branch: 'trimates/kerckhoffs/k3f9a2' },
-      { inspector: 'itten', branch: 'trimates/itten/k3f9a2' },
-      { inspector: 'erlang', branch: 'trimates/erlang/k3f9a2' },
+      { inspector: 'kerckhoffs', branch: 'trimates/kerckhoffs/k3fqa2mz' },
+      { inspector: 'itten', branch: 'trimates/itten/k3fqa2mz' },
+      { inspector: 'erlang', branch: 'trimates/erlang/k3fqa2mz' },
     ],
     phases: PHASES,
     ...over,
@@ -49,7 +49,7 @@ describe("a run's plan", () => {
       const lines = entryLines(plan(), width);
       const shown = text(lines);
       expect(shown[0]).toMatch(/^● .*src\/checkout and src\/cart$/);
-      expect(shown.slice(1, 4)).toEqual(['  Kerckhoffs  trimates/kerckhoffs/k3f9a2', '  Itten       trimates/itten/k3f9a2', '  Erlang      trimates/erlang/k3f9a2']);
+      expect(shown.slice(1, 4)).toEqual(['  Kerckhoffs  trimates/kerckhoffs/k3fqa2mz', '  Itten       trimates/itten/k3fqa2mz', '  Erlang      trimates/erlang/k3fqa2mz']);
       expect(shown[4]).toBe(`  ${PHASES.join(' → ')}`);
       expect(shown).toHaveLength(5);
       const name = lines[1]!.find((s) => s.text === 'Kerckhoffs')!;
@@ -58,8 +58,8 @@ describe("a run's plan", () => {
     });
 
     it(`shows every branch exactly, wrapping a long one under its own column, at ${columns} columns`, () => {
-      const long = 'trimates/kerckhoffs/k3f9a2-checkout--and--the-cart_and_the_login_flow_too';
-      const lines = entryLines(plan({ parts: [{ inspector: 'kerckhoffs', branch: long }, { inspector: 'erlang', branch: 'trimates/erlang/k3f9a2' }] }), width);
+      const long = 'trimates/kerckhoffs/k3fqa2mz-checkout--and--the-cart_and_the_login_flow_too';
+      const lines = entryLines(plan({ parts: [{ inspector: 'kerckhoffs', branch: long }, { inspector: 'erlang', branch: 'trimates/erlang/k3fqa2mz' }] }), width);
       const part = lines.slice(1, -2);
       for (const line of lines) expect([...lineText(line)].length).toBeLessThanOrEqual(width);
       const column = '  Kerckhoffs  '.length;
@@ -68,7 +68,7 @@ describe("a run's plan", () => {
       expect(part.map((l) => lineText(l).slice(column)).join('')).toBe(long);
       if (Math.min(width, PROSE_WIDTH) - column < long.length) expect(part.length).toBeGreaterThan(1);
       else expect(part).toHaveLength(1);
-      expect(text(lines).at(-2)).toBe('  Erlang      trimates/erlang/k3f9a2');
+      expect(text(lines).at(-2)).toBe('  Erlang      trimates/erlang/k3fqa2mz');
     });
 
     it(`wraps a long scope under its indent, at ${columns} columns`, () => {
@@ -84,6 +84,12 @@ describe("a run's plan", () => {
 
   it('is never something Ctrl+O opens', () => {
     expect(collapsible(plan())).toBe(false);
+  });
+
+  it('shows a control character in its scope as its escape, never as itself', () => {
+    const text = entryLines(plan({ scope: 'src\x1b[2Jcart' }), 80).map(lineText).join('\n');
+    expect(text).not.toContain('\x1b');
+    expect(text).toContain('src\\x1b[2Jcart');
   });
 });
 

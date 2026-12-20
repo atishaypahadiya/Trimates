@@ -2,7 +2,9 @@ import { Box, Text, useApp, useInput, useWindowSize } from 'ink';
 import { type ReactNode, useState } from 'react';
 import type { Job } from '../agent/background.js';
 import type { Brain } from '../brain/brain.js';
-import { PHASES, type ProvedFinding } from '../run/types.js';
+import { planFor } from '../run/ids.js';
+import { STATIC_REASON } from '../run/proof.js';
+import type { ProvedFinding } from '../run/types.js';
 import { type Entry, entryLines, stack } from './blocks.js';
 import { ChatInput } from './chat.js';
 import { COMMANDS } from './commands.js';
@@ -67,19 +69,10 @@ const ACTION: Entry = {
 
 const RUN_PLAN: Entry = {
   kind: 'run-plan',
-  plan: {
-    id: 'k3f9a2',
-    scope: 'src/checkout and src/cart',
-    parts: [
-      { inspector: 'kerckhoffs', branch: 'trimates/kerckhoffs/k3f9a2' },
-      { inspector: 'itten', branch: 'trimates/itten/k3f9a2' },
-      { inspector: 'erlang', branch: 'trimates/erlang/k3f9a2' },
-    ],
-    phases: PHASES,
-  },
+  plan: planFor(['kerckhoffs', 'itten', 'erlang'], 'src/checkout and src/cart', 'k3fqa2mz'),
 };
 
-const NO_COPY = { state: 'couldnt-test', reason: 'no copy of the app could start, so nothing was tried against it' } as const;
+const NO_COPY = { state: 'couldnt-test', reason: STATIC_REASON } as const;
 const RUN_RESULT: Entry = {
   kind: 'run-result',
   parts: [

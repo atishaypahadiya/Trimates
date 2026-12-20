@@ -195,9 +195,9 @@ exports[`every component > A run's plan at 60 columns 1`] = `
 "  29 of 31 · A run's plan
 
   ● Report-only run on src/checkout and src/cart
-    Kerckhoffs  trimates/kerckhoffs/k3f9a2
-    Itten       trimates/itten/k3f9a2
-    Erlang      trimates/erlang/k3f9a2
+    Kerckhoffs  trimates/kerckhoffs/k3fqa2mz
+    Itten       trimates/itten/k3fqa2mz
+    Erlang      trimates/erlang/k3fqa2mz
     route → plan → read → prove → result"
 `;
 
@@ -205,9 +205,9 @@ exports[`every component > A run's plan at 80 columns 1`] = `
 "  29 of 31 · A run's plan
 
   ● Report-only run on src/checkout and src/cart
-    Kerckhoffs  trimates/kerckhoffs/k3f9a2
-    Itten       trimates/itten/k3f9a2
-    Erlang      trimates/erlang/k3f9a2
+    Kerckhoffs  trimates/kerckhoffs/k3fqa2mz
+    Itten       trimates/itten/k3fqa2mz
+    Erlang      trimates/erlang/k3fqa2mz
     route → plan → read → prove → result"
 `;
 
@@ -215,9 +215,9 @@ exports[`every component > A run's plan at 120 columns 1`] = `
 "  29 of 31 · A run's plan
 
   ● Report-only run on src/checkout and src/cart
-    Kerckhoffs  trimates/kerckhoffs/k3f9a2
-    Itten       trimates/itten/k3f9a2
-    Erlang      trimates/erlang/k3f9a2
+    Kerckhoffs  trimates/kerckhoffs/k3fqa2mz
+    Itten       trimates/itten/k3fqa2mz
+    Erlang      trimates/erlang/k3fqa2mz
     route → plan → read → prove → result"
 `;
 
@@ -251,8 +251,8 @@ exports[`every component > A run's result, opened with Ctrl+O at 60 columns 1`] 
 "  31 of 31 · A run's result, opened with Ctrl+O
 
   ● Kerckhoffs · 2 high, 1 medium · 3 couldn't test
-    Couldn't test: no copy of the app could start, so
-    nothing was tried against it
+    Couldn't test: proving it needs a running copy of the
+    app, which comes in a later version
       High · 2
       sql-injection   SQL injection in the email field
                       src/auth.ts:14
@@ -285,8 +285,8 @@ exports[`every component > A run's result, opened with Ctrl+O at 80 columns 1`] 
 "  31 of 31 · A run's result, opened with Ctrl+O
 
   ● Kerckhoffs · 2 high, 1 medium · 3 couldn't test
-    Couldn't test: no copy of the app could start, so nothing was tried
-    against it
+    Couldn't test: proving it needs a running copy of the app, which comes in
+    a later version
       High · 2
       sql-injection   SQL injection in the email field
                       src/auth.ts:14
@@ -315,8 +315,8 @@ exports[`every component > A run's result, opened with Ctrl+O at 120 columns 1`]
 "  31 of 31 · A run's result, opened with Ctrl+O
 
   ● Kerckhoffs · 2 high, 1 medium · 3 couldn't test
-    Couldn't test: no copy of the app could start, so nothing was tried
-    against it
+    Couldn't test: proving it needs a running copy of the app, which comes in
+    a later version
       High · 2
       sql-injection   SQL injection in the email field
                       src/auth.ts:14
