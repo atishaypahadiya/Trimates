@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { renderAt, screen, tick, unmountAll } from '../test/render.js';
+import { at, renderAt, SCREEN_TEST_MS, screen, shows, unmountAll } from '../test/render.js';
 import { services } from '../test/services.js';
 import { App } from './app.js';
 import { entryLines } from './blocks.js';
@@ -30,13 +30,11 @@ const COMPOSER = [
 async function wassup(columns: number, rows = 24) {
   const s = services({ trustedFolders: [FOLDER], brain: { kind: 'local', server: 'ollama', url: 'http://127.0.0.1:11434', model: 'qwen3:4b' } }, { script: { replies: [[{ thinking: 'a greeting' }, REPLY]] } });
   const r = renderAt(<App version="0.0.1" folder={FOLDER} services={s} />, columns, rows);
-  await tick();
-  r.stdin.write('wassup');
-  await tick();
-  r.stdin.write('\r');
-  await tick();
-  await tick();
-  return r.lastFrame().split('\n').map((l) => l.replace(/Thought for \d+s/, 'Thought for 2s'));
+  await at(r, 'no agent', 'wassup');
+  await at(r, /^ {2}> wassup *$/m, '\r');
+  // The reply comes in one part, so its last word on screen means all of it is.
+  const frame = await shows(r, (f) => /Thought for \d+s/.test(f) && /space\. *$/m.test(f) && /^ {2}> *$/m.test(f));
+  return frame.split('\n').map((l) => l.replace(/Thought for \d+s/, 'Thought for 2s'));
 }
 
 describe('the chat screen at 80 columns', () => {
@@ -47,14 +45,14 @@ describe('the chat screen at 80 columns', () => {
     expect(out.slice(art, art + WIREFRAME.length).map((l) => l.trimEnd())).toEqual(WIREFRAME);
     expect(out.slice(-4).map((l) => l.replace(/ +$/, ''))).toEqual(COMPOSER);
     expect(out.slice(art + WIREFRAME.length, -4).every((l) => l.trim() === '')).toBe(true);
-  });
+  }, SCREEN_TEST_MS);
 
   it('starts with the wordmark, its dots and the version flush with column 78', async () => {
     const out = await wassup(80);
     expect(out[0]!.slice(0, 2)).toBe('  ');
     expect(out[0]).toMatch(/● ● ● +v0\.0\.1$/);
     expect(out[0]!.indexOf('v0.0.1')).toBe(73);
-  });
+  }, SCREEN_TEST_MS);
 
   it('keeps every line off the left two columns and the last one, at any width from 60', async () => {
     for (const columns of [60, 80, 100, 120]) {
@@ -65,7 +63,7 @@ describe('the chat screen at 80 columns', () => {
       }
       unmountAll();
     }
-  });
+  }, SCREEN_TEST_MS);
 
   it('wraps a reply under its first letter, never with a leading space, at any width', async () => {
     for (const columns of [60, 80, 120]) {
@@ -76,7 +74,7 @@ describe('the chat screen at 80 columns', () => {
       for (const line of rest) expect(line, `${columns}`).toMatch(/^ {4}\S/);
       unmountAll();
     }
-  });
+  }, SCREEN_TEST_MS);
 });
 
 describe('your message', () => {
@@ -112,7 +110,7 @@ describe('the header in wide windows', () => {
       expect(top.length).toBe(columns - 1);
       expect(lines[1]).toMatch(/^ {2}d8888888888P/);
       expect(lines.slice(0, 9).join('\n')).toMatchSnapshot();
-    });
+    }, SCREEN_TEST_MS);
   }
 
   it('uses the small wordmark when the window is too short for the large one, so its top row still shows', async () => {
@@ -123,33 +121,28 @@ describe('the header in wide windows', () => {
       expect(lines[0]).toMatch(/^ {2}d8888888 .*● ● ● +v0\.0\.1$/);
       expect(lines[0]!.length).toBe(104);
     }
-  });
+  }, SCREEN_TEST_MS);
 });
 
 describe('an interrupted reply', () => {
   it('says so dim, with a blank line above and below, even when the conversation reaches the input', async () => {
     expect(entryLines({ kind: 'interrupted' }, 77)).toEqual([[{ text: 'Interrupted · what should Trimates do instead?', dim: true }]]);
-    const s = services({ trustedFolders: [FOLDER] }, { script: { delayMs: 60, replies: [['one ', 'two ', 'three']] } });
-    // Twelve rows leave eight for the conversation: the header, your message and the interruption fill them.
+    const s = services({ trustedFolders: [FOLDER] }, { script: { delayMs: 400, replies: [['one ', 'two ', 'three']] } });
+    // Parts far enough apart that a slow machine still presses Esc between the first and the second.
+    // Twelve rows leave eight for the conversation: the header, your message, the first part and the interruption fill them.
     const r = renderAt(<App version="0.0.1" folder={FOLDER} services={s} />, 80, 12);
-    await tick();
-    r.stdin.write('first');
-    await tick();
-    r.stdin.write('\r');
-    await new Promise((resolve) => setTimeout(resolve, 80));
-    r.stdin.write('\x1b');
-    await new Promise((resolve) => setTimeout(resolve, 150));
-    const { lines } = screen(r.lastFrame());
-    const at = lines.indexOf('  Interrupted · what should Trimates do instead?');
-    expect(at).toBeGreaterThan(1);
-    expect(lines.slice(at - 1, at + 3)).toEqual(['', '  Interrupted · what should Trimates do instead?', '', '  ' + '─'.repeat(77)]);
-  });
+    await at(r, 'no agent', 'first');
+    await at(r, /^ {2}> first *$/m, '\r');
+    await at(r, /^ {2}● one/m, '\x1b');
+    const { lines } = screen(await shows(r, 'Interrupted'));
+    const note = lines.indexOf('  Interrupted · what should Trimates do instead?');
+    expect(note).toBeGreaterThan(1);
+    expect(lines.slice(note - 1, note + 3)).toEqual(['', '  Interrupted · what should Trimates do instead?', '', '  ' + '─'.repeat(77)]);
+  }, SCREEN_TEST_MS);
 });
 
 async function opened(columns: number, rows: number) {
   const s = services({ trustedFolders: [FOLDER], brain: { kind: 'local', server: 'ollama', url: 'http://127.0.0.1:11434', model: 'qwen3:4b' } });
   const r = renderAt(<App version="0.0.1" folder={FOLDER} services={s} />, columns, rows);
-  await tick();
-  await tick();
-  return r.lastFrame().split('\n');
+  return (await shows(r, 'no agent')).split('\n');
 }

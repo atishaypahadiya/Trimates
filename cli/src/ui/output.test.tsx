@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { TerminalInput } from '../term/terminal.js';
-import { renderAt, screen, tick, unmountAll } from '../test/render.js';
+import { at, renderAt, SCREEN_TEST_MS, screen, shows, unmountAll } from '../test/render.js';
 import { FOLDER, services } from '../test/services.js';
 import { App } from './app.js';
 import { runTool, TOOLS, toolLabel } from '../tools/index.js';
@@ -19,23 +19,23 @@ afterEach(() => {
 });
 
 const text = (lines: ReturnType<typeof planLines>) => lines.map(lineText);
+const PLACEHOLDER = 'Ask Trimates anything';
+const typed = (frame: string) => (screen(frame).box[1] ?? '').trimEnd();
 
 describe('Ctrl+O', () => {
   it('opens and closes the latest collapsed result', async () => {
     const s = services({}, { script: { replies: [[{ thinking: 'Two and two make four.' }, 'Four.']] } });
     const r = renderAt(<App version="0.0.1" folder={FOLDER} services={s} />, 80, 24);
-    await tick();
-    r.stdin.write('2+2?\r');
-    await tick();
-    await tick();
-    expect(r.lastFrame()).not.toContain('Two and two');
+    await at(r, PLACEHOLDER, '2+2?');
+    await at(r, (f) => typed(f) === '  > 2+2?', '\r');
+    // The thinking line is added only once the turn has ended.
+    expect(await at(r, 'Thought for', '\x0f')).not.toContain('Two and two');
+    expect(screen(await shows(r, 'Two and two')).transcript.join('\n')).toMatch(/ {2}Thought for \d+s\n {4}Two and two make four\.\n\n {2}● Four\./);
     r.stdin.write('\x0f');
-    await tick();
-    await expect.poll(() => screen(r.lastFrame()).transcript.join('\n')).toMatch(/ {2}Thought for \d+s\n {4}Two and two make four\.\n\n {2}● Four\./);
-    r.stdin.write('\x0f');
-    await tick();
-    expect(r.lastFrame()).not.toContain('Two and two');
-  });
+    const closed = await shows(r, (f) => !f.includes('Two and two'));
+    expect(closed).toContain('Thought for');
+    expect(closed).toContain('● Four.');
+  }, SCREEN_TEST_MS);
 
   it('shows an action as one bullet line with its result collapsed under it', () => {
     const entry = { kind: 'action' as const, by: 'kerckhoffs' as const, what: 'attacked /api/login', result: '3 findings', detail: ['SQL injection in email', 'No rate limit', 'Session id in URL'] };
@@ -55,7 +55,8 @@ describe('a long run', () => {
     const terminal = new TerminalInput(real as unknown as NodeJS.ReadStream);
     terminal.focused = focused;
     const notify = vi.spyOn(terminal, 'notify').mockImplementation(() => {});
-    const s = services({}, { script: { delayMs: 40, replies: [['Done ', 'now.']] } });
+    // Spaced out so the clock moves on while the reply is still coming, however slow the machine.
+    const s = services({}, { script: { delayMs: 200, replies: [['Done ', 'now.']] } });
     const r = renderAt(
       <TerminalContext.Provider value={terminal}>
         <App version="0.0.1" folder={FOLDER} services={s} />
@@ -63,31 +64,34 @@ describe('a long run', () => {
       80,
       24,
     );
-    await tick();
-    r.stdin.write('go\r');
-    await tick();
+    await at(r, PLACEHOLDER, 'go');
+    await at(r, (f) => typed(f) === '  > go', '\r');
+    // The turn has started its clock once the brain has the message.
+    await vi.waitFor(() => expect(s.brains[0]?.sent).toHaveLength(1), { interval: 5 });
     vi.setSystemTime(new Date(Date.parse('2026-12-17T10:00:00Z') + seconds * 1000));
-    await new Promise((resolve) => setTimeout(resolve, 150));
-    return { r, notify };
+    // Saved only once the turn has ended, after the notification would have gone.
+    await vi.waitFor(() => expect(s.sessions.load(FOLDER)).toBeDefined());
+    const frame = await shows(r, '● Done now.');
+    return { r, notify, frame };
   }
 
   it('ends with one dim line saying how long it worked', async () => {
     const { r } = await longRun(true, 73);
-    await expect.poll(() => screen(r.lastFrame()).transcript.slice(-1)).toEqual(['  Worked for 1m 13s · ↓ 2 tokens']);
-  });
+    expect(screen(await shows(r, 'Worked for')).transcript.slice(-1)).toEqual(['  Worked for 1m 13s · ↓ 2 tokens']);
+  }, SCREEN_TEST_MS);
 
   it('rings and notifies when the terminal is not in front', async () => {
     const { notify } = await longRun(false, 40);
     expect(notify).toHaveBeenCalledWith('Trimates: the reply is ready after 40s');
-  });
+  }, SCREEN_TEST_MS);
 
   it('does not ring when the terminal is in front, or for a quick reply', async () => {
     expect((await longRun(true, 40)).notify).not.toHaveBeenCalled();
     unmountAll();
     const quick = await longRun(false, 1);
     expect(quick.notify).not.toHaveBeenCalled();
-    expect(quick.r.lastFrame()).not.toContain('Worked for');
-  });
+    expect(quick.frame).not.toContain('Worked for');
+  }, SCREEN_TEST_MS);
 });
 
 describe('a diff', () => {
@@ -136,16 +140,15 @@ describe('a permission prompt', () => {
   it('asks in a small box with three numbered answers, Esc meaning No', async () => {
     const answers: Answer[] = [];
     const r = renderAt(<Permission question="Start a VM to attack a copy of the app?" detail="A Linux VM with 4 GB of memory" onAnswer={(a) => answers.push(a)} />, 80, 20);
-    await tick();
-    const frame = r.lastFrame().split('\n');
+    const box = await shows(r, '3. No, and tell Trimates');
+    const frame = box.split('\n');
     expect(frame[0]).toMatch(/^╭─+╮$/);
     expect(frame[0]!.length).toBeLessThan(80);
-    await expect.poll(() => r.lastFrame()).toMatch(/❯ 1\. Yes +│\n│ {3}2\. Yes, and don't ask again for this +│\n│ {3}3\. No, and tell Trimates what to do instead +│/);
+    expect(box).toMatch(/❯ 1\. Yes +│\n│ {3}2\. Yes, and don't ask again for this +│\n│ {3}3\. No, and tell Trimates what to do instead +│/);
     r.stdin.write('2');
     r.stdin.write('\x1b');
-    await new Promise((resolve) => setTimeout(resolve, 150));
-    expect(answers).toEqual(['always', 'no']);
-  });
+    await vi.waitFor(() => expect(answers).toEqual(['always', 'no']));
+  }, SCREEN_TEST_MS);
 });
 
 describe('the rows of parallel work', () => {
@@ -163,22 +166,16 @@ describe('the rows of parallel work', () => {
   it('moves with the arrows, opens a row on Enter and closes it on Esc', async () => {
     let left = 0;
     const r = renderAt(<Runs runs={runs} focused onLeave={() => left++} />, 80);
-    await tick();
-    r.stdin.write('\x1b[B');
-    await tick();
-    await expect.poll(() => r.lastFrame().split('\n')[1]).toBe('❯ ● Erlang · ramping · 400 users');
-    r.stdin.write('\r');
-    await tick();
-    await expect.poll(() => r.lastFrame()).toContain('p95 220 ms');
+    await at(r, '❯ ● Kerckhoffs', '\x1b[B');
+    expect((await shows(r, '❯ ● Erlang')).split('\n')[1]).toBe('❯ ● Erlang · ramping · 400 users');
+    await at(r, '❯ ● Erlang', '\r');
+    expect(await shows(r, 'esc to close')).toContain('p95 220 ms');
     r.stdin.write('\x1b');
-    await new Promise((resolve) => setTimeout(resolve, 150));
-    await expect.poll(() => r.lastFrame()).toContain('Kerckhoffs');
-    r.stdin.write('\x1b[A');
-    await tick();
-    r.stdin.write('\x1b[A');
-    await tick();
-    expect(left).toBe(1);
-  });
+    expect(await shows(r, '↑↓ to choose')).toContain('Kerckhoffs');
+    await at(r, '❯ ● Erlang', '\x1b[A');
+    await at(r, '❯ ● Kerckhoffs', '\x1b[A');
+    await vi.waitFor(() => expect(left).toBe(1));
+  }, SCREEN_TEST_MS);
 });
 
 describe('the row of a tool under way', () => {

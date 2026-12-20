@@ -1,7 +1,8 @@
 import { spawn } from 'node:child_process';
-import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { Text, useInput } from 'ink';
 import { useState } from 'react';
 import { afterAll, afterEach, describe, expect, it } from 'vitest';
@@ -39,6 +40,15 @@ describe('the one way a screen test waits and acts', () => {
     const helper = await import('./render.js');
     expect(Object.keys(helper)).not.toContain('until');
     expect(Object.keys(helper)).not.toContain('settled');
+  });
+
+  it('keeps its fixed 20ms step to itself, and no module hands one on', async () => {
+    expect(Object.keys(await import('./render.js'))).not.toContain('tick');
+    const src = fileURLToPath(new URL('..', import.meta.url));
+    const files = readdirSync(src, { recursive: true, encoding: 'utf8' }).filter((f) => /\.tsx?$/.test(f));
+    expect(files.length).toBeGreaterThan(50);
+    const handing = files.filter((f) => /export\s*(?:\{[^}]*\btick\b[^}]*\}|(?:const|function|let)\s+tick\b)/.test(readFileSync(join(src, f), 'utf8')));
+    expect(handing).toEqual([]);
   });
 
   it('fails with the last frame when the screen never shows what it waits for, rather than handing on a frame from before', async () => {

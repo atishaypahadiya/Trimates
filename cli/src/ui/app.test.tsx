@@ -1,11 +1,13 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { renderAt, screen, tick, unmountAll } from '../test/render.js';
+import { at, renderAt, SCREEN_TEST_MS, screen, shows, unmountAll } from '../test/render.js';
 import { FOLDER, services } from '../test/services.js';
 import { App } from './app.js';
 
 afterEach(unmountAll);
 
 const lines = (frame: string) => frame.split('\n');
+const PLACEHOLDER = 'Ask Trimates anything';
+const input = (frame: string) => screen(frame).box[1] ?? '';
 
 describe('the blank chat', () => {
   it('fills the window: the header scrolls with the conversation, the input between two rules pinned to the bottom', () => {
@@ -34,54 +36,44 @@ describe('the blank chat', () => {
 
   it('starts the wordmark, the rules, the prompt and the hint at column 2, and typed text at column 4', async () => {
     const r = renderAt(<App version="0.0.1" folder={FOLDER} services={services()} />, 80);
-    await tick();
-    r.stdin.write('x');
-    await tick();
-    const { lines: out, box, below } = screen(r.lastFrame());
+    await at(r, PLACEHOLDER, 'x');
+    const { lines: out, box, below } = screen(await shows(r, (f) => /x\s*$/.test(input(f))));
     expect(out[0]!.search(/\S/)).toBe(2);
     expect(box[0]!.indexOf('─')).toBe(2);
     expect(box[1]!.indexOf('>')).toBe(2);
     expect(box[1]!.indexOf('x')).toBe(4);
     expect(below[0]!.indexOf('▸')).toBe(2);
-  });
+  }, SCREEN_TEST_MS);
 
   it('shows what is typed', async () => {
     const r = renderAt(<App version="0.0.1" folder={FOLDER} services={services()} />, 80);
-    await tick();
-    r.stdin.write('check');
-    await tick();
-    r.stdin.write('s');
-    await tick();
-    await expect.poll(() => screen(r.lastFrame()).box[1]).toMatch(/^ {2}> checks *$/);
+    await at(r, PLACEHOLDER, 'check');
+    await at(r, (f) => input(f).includes('check'), 's');
+    expect(input(await shows(r, (f) => input(f).includes('checks')))).toMatch(/^ {2}> checks *$/);
     r.stdin.write('\x7f');
-    await tick();
-    await expect.poll(() => screen(r.lastFrame()).box[1]).toMatch(/^ {2}> check *$/);
-  });
+    expect(input(await shows(r, (f) => !input(f).includes('checks')))).toMatch(/^ {2}> check *$/);
+  }, SCREEN_TEST_MS);
 
   it('keeps every key typed faster than the screen redraws', async () => {
     const r = renderAt(<App version="0.0.1" folder={FOLDER} services={services()} />, 80);
-    await tick();
+    await shows(r, PLACEHOLDER);
     for (const key of 'fast') r.stdin.write(key);
     r.stdin.write('\x7f');
-    await tick();
-    await expect.poll(() => screen(r.lastFrame()).box[1]).toMatch(/^ {2}> fas *$/);
-  });
+    expect(input(await shows(r, (f) => /^ {2}> fas *$/.test(input(f))))).toMatch(/^ {2}> fas *$/);
+  }, SCREEN_TEST_MS);
 
   it('exits on /exit typed together with its Enter, as a slow link delivers it', async () => {
     const r = renderAt(<App version="0.0.1" folder={FOLDER} services={services()} />, 80);
-    await tick();
-    r.stdin.write('/exit\r');
+    await at(r, PLACEHOLDER, '/exit\r');
     await expect(r.instance.waitUntilExit()).resolves.toBeUndefined();
-  });
+  }, SCREEN_TEST_MS);
 
   it('exits on /exit', async () => {
     const r = renderAt(<App version="0.0.1" folder={FOLDER} services={services()} />, 80);
-    await tick();
-    r.stdin.write('/exit');
-    await tick();
-    r.stdin.write('\r');
+    await at(r, PLACEHOLDER, '/exit');
+    await at(r, (f) => input(f).includes('/exit'), '\r');
     await expect(r.instance.waitUntilExit()).resolves.toBeUndefined();
-  });
+  }, SCREEN_TEST_MS);
 
   for (const columns of [60, 80, 120])
     it(`matches the blank screen at ${columns} columns`, () => {
