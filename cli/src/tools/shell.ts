@@ -1,6 +1,7 @@
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { existsSync, lstatSync, readdirSync, realpathSync } from 'node:fs';
 import { basename, dirname } from 'node:path';
+import { GIT_LOCATION, withoutGitLocation } from './git-location.js';
 import { holdsSecrets, isSecret, resolvePath, SECRET_GLOBS, tidy } from './paths.js';
 import type { ToolContext } from './types.js';
 import { globToRegExp } from './walk.js';
@@ -437,7 +438,7 @@ function nestedRepoRiskIn(sub: string, dir: string, depth: number, seen: Set<str
   seen.add(real);
   if (depth > 4) return `git ${sub} could look inside repositories nested deeper than Trimates follows`;
   if (seen.size > NESTED_LIMIT || performance.now() - start > NESTED_MS) return `git ${sub} could look inside more repositories nested in this one than Trimates reads in one go`;
-  const listed = spawnSync('git', ['ls-files', '--stage', '-z'], { cwd: top, env: { ...process.env, ...GIT_SAFETY }, stdio: ['ignore', 'pipe', 'ignore'], timeout: 3000, maxBuffer: 256 * 1024 ** 2 });
+  const listed = spawnSync('git', ['ls-files', '--stage', '-z'], { cwd: top, env: gitEnv(), stdio: ['ignore', 'pipe', 'ignore'], timeout: 3000, maxBuffer: 256 * 1024 ** 2 });
   if (listed.status !== 0) return `git could not list this repository’s files, so Trimates cannot check the repositories nested in it, which git ${sub} could look inside`;
   for (const entry of listed.stdout.toString().split('\0')) {
     if (!entry.startsWith('160000 ')) continue;
@@ -510,7 +511,7 @@ export function unsafeKeys(status: number | null, stdout: string): string[] | un
 // those of the repository its own git commands will find; it never overrides GIT_SAFETY.
 export function repoRisk(dir: string, env: Record<string, string> = {}): string | undefined {
   if (!existsSync(dir)) return undefined;
-  const config = spawnSync('git', CONFIG_QUERY, { cwd: dir, env: { ...process.env, ...env, ...GIT_SAFETY }, stdio: ['ignore', 'pipe', 'ignore'], timeout: 3000 });
+  const config = spawnSync('git', CONFIG_QUERY, { cwd: dir, env: gitEnv(env), stdio: ['ignore', 'pipe', 'ignore'], timeout: 3000 });
   const listing = config.stdout?.toString() ?? '';
   const keys = unsafeKeys(config.status, listing);
   if (!keys) return 'git could not list this repository’s settings, so Trimates cannot check what it would run';
@@ -541,7 +542,7 @@ const weakIgnore = (listed: string[]) =>
 function nestedRisk(config: string[], dir: string, env: Record<string, string>): string | undefined {
   if (weakIgnore(config)) return LOOKS_INSIDE;
   const run = (args: string[], input?: string) =>
-    spawnSync('git', args, { cwd: dir, env: { ...process.env, ...env, GIT_NO_LAZY_FETCH: '1', ...GIT_SAFETY }, input, stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'ignore'], timeout: 3000 });
+    spawnSync('git', args, { cwd: dir, env: gitEnv(env), input, stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'ignore'], timeout: 3000 });
   const sources: string[][] = [];
   const top = git(['rev-parse', '--show-toplevel'], dir, env);
   if (top && lstatSync(`${top}/.gitmodules`, { throwIfNoEntry: false })) sources.push(['--file', `${top}/.gitmodules`]);
@@ -561,7 +562,7 @@ function nestedRisk(config: string[], dir: string, env: Record<string, string>):
 
 const git = (args: string[], cwd: string, env: Record<string, string> = {}) => {
   try {
-    return execFileSync('git', args, { cwd, env: { ...process.env, ...env, ...GIT_SAFETY }, stdio: ['ignore', 'pipe', 'ignore'], timeout: 3000 }).toString().trim();
+    return execFileSync('git', args, { cwd, env: gitEnv(env), stdio: ['ignore', 'pipe', 'ignore'], timeout: 3000 }).toString().trim();
   } catch {
     return '';
   }
@@ -690,6 +691,23 @@ export const GIT_SAFETY: Readonly<Record<string, string>> = {
   GIT_NO_LAZY_FETCH: '1',
 };
 
+export { GIT_LOCATION };
+
+// What each git Trimates' own checks run gets: Trimates' environment less any variable that would point it at
+// another repository, then the caller's, then the safety settings, which nothing overrides.
+export const gitEnv = (env: Record<string, string> = {}): NodeJS.ProcessEnv => ({ ...withoutGitLocation(process.env), ...env, ...GIT_SAFETY });
+
+// git stops on an object a partial clone has not fetched, since Trimates runs it with that fetch off: say so,
+// where git says only that the object is bad or could not be fetched.
+const PARTIAL_CLONE = /lazy fetching disabled|from promisor remote/;
+const MISSING = /bad object|missing blob|unable to read [0-9a-f]{40}/;
+export function partialCloneNote(output: string, code: number | null, cwd: string): string | undefined {
+  if (code === 0 && !PARTIAL_CLONE.test(output)) return undefined;
+  const partial = PARTIAL_CLONE.test(output) || (MISSING.test(output) && git(['config', '--get-regexp', '^(extensions\\.partialclone|remote\\..+\\.promisor)$'], cwd).split('\n').some((l) => /^extensions\.partialclone /i.test(l) || / true$/i.test(l)));
+  if (!partial) return undefined;
+  return 'this is a partial clone, and git needed objects it has not fetched yet. Trimates runs git with that fetch off, since fetching runs the repository’s own settings, an ssh command among them. The user can run the command in a terminal of their own to fetch them';
+}
+
 export const SENSITIVE_VAR = /KEY|TOKEN|SECRET|PASS(WORD)?$|PASSWD|AUTH|CRED|COOKIE|SESSION|PRIVATE/i;
 
 // env and printenv print every variable; values with credential-like names are hidden.
@@ -712,7 +730,7 @@ const without = (env: NodeJS.ProcessEnv, name: string) => {
 // pager, no colour, and git with the repository's own programs turned off.
 // CDPATH goes too: with it, cd .ssh could land in ~/.ssh, which the path checks would not see.
 export const commandEnv = (env: NodeJS.ProcessEnv): NodeJS.ProcessEnv => ({
-  ...without(without(env, 'GIT_EXTERNAL_DIFF'), 'CDPATH'),
+  ...withoutGitLocation(without(without(env, 'GIT_EXTERNAL_DIFF'), 'CDPATH')),
   CI: '1',
   PAGER: 'cat',
   GIT_PAGER: 'cat',

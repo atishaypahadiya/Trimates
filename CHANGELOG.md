@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.2.1
+
+### Security
+
+Git commands that run without asking no longer run a program set up by a repository nested in your project, such as a filter or a diff program. A command that would is asked about first, with the reason.
+
+### Git
+
+Trimates no longer fetches the missing objects of a partial clone unasked, and says so when git needs one. Git variables inherited from your shell, such as `GIT_DIR`, no longer point Trimates, its agents or its inspectors at another repository.
+
+### Fixes
+
+A long key hint wraps between its phrases, and a command in the transcript keeps every space it has.
+
 ## 0.2.0
 
 ### Coding agents
