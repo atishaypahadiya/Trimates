@@ -3,9 +3,10 @@ import { dirname, join } from 'node:path';
 import { readReport } from './report.js';
 import { countOf, type InspectorAdapter, type InspectorResult, noCounts, type RunOutput } from './types.js';
 
-// Itten 0.5.3, read from ~/projects/itten (inspector/inspect.js, inspector/usage.js, docs/CONTRACT.md, the
-// schemas) and run inside Trimates' fence on a page served on 127.0.0.1, 2026-12-18. Not on npm and not a
-// program: inspector/inspect.js is committed without the executable bit (100644) and documented as
+// Itten 0.5.3, read at its v0.5.3 commit (a2b199f) in packages/itten (inspector/inspect.js, inspector/usage.js,
+// docs/CONTRACT.md, the schemas) and run inside Trimates' fence on a page served on 127.0.0.1, 2026-12-18.
+// Not on npm and not a program: inspector/inspect.js is committed without the executable bit (100644) and
+// documented as
 //   node <itten>/inspector/inspect.js <url> [flags]
 // so it is linked onto PATH as itten and run with the node on PATH, by its real path: Itten runs as a command
 // only when its argv[1], resolved, is its own file.
