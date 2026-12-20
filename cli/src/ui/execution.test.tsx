@@ -1,8 +1,9 @@
 import { type ChildProcess, execFileSync, spawn } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { closeSync, constants, existsSync, mkdirSync, mkdtempSync, openSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { once } from 'node:events';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { textOf } from '../brain/brain.js';
 import type { FakeBrainScript } from '../test/fake-brain.js';
 import { answer, at, body, renderAt, SCREEN_TEST_MS, screen, shows, unmountAll } from '../test/render.js';
@@ -198,8 +199,14 @@ function heldCommand(args: string) {
   return {
     command: `cat ../${name} ${args}`,
     letGo: () => (writer = spawn('/bin/sh', ['-c', ': > "$1"', 'sh', pipe], { stdio: 'ignore' })),
-    done: () => {
+    // A test that failed before the writer let go must still let go: removing the pipe does not wake a cat blocked
+    // opening it, which would outlive the run. The open needs no wait while cat is reading, and fails at once
+    // while it is not, so it is tried until cat has come to read or a short while has passed.
+    done: async () => {
+      if (writer && writer.exitCode === null) await Promise.race([once(writer, 'exit'), new Promise((resolve) => setTimeout(resolve, 2000))]);
+      const released = writer?.exitCode === 0;
       if (writer && writer.exitCode === null) writer.kill();
+      if (!released) await vi.waitFor(() => closeSync(openSync(pipe, constants.O_WRONLY | constants.O_NONBLOCK)), { timeout: 2000, interval: 20 }).catch(() => {});
       rmSync(pipe, { force: true });
     },
   };
@@ -233,7 +240,7 @@ describe("a command's rows in the transcript", () => {
         const done = await shows(r, 'Read it.');
         expect(row(done, /^ {2}● Ran cat/, columns === 60 ? 2 : 1)).toBe(`● Ran ${target}`);
       } finally {
-        held.done();
+        await held.done();
       }
     }, SCREEN_TEST_MS);
 });
