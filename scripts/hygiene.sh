@@ -61,13 +61,12 @@ mode=${1:-}
 # Paths no commit may hold at any depth, whatever the terms file says or
 # whether it exists: any private terms file, its link or backups
 # (private-terms, .trimates-private-terms, private-terms.bak1, private-terms~).
-# The name ends the path component, or goes on only as a backup does, so any
-# suffix after a dot, tilde, dash or underscore is still refused.
-always_private='(^|/)([^/]*-)?private-terms([.~_-][^/]*)?(/|$)'
-# The exception, kept to the bare name and source extensions: code that reads
-# a terms file (Itten's scripts/lib/private-terms.js) holds no terms, and its
-# content is scanned like any other file.
-terms_reader='(^|/)private-terms\.(js|mjs|cjs|ts)$'
+# Any suffix is refused, so a copy under a name no one foresaw is too.
+always_private='(^|/)([^/]*-)?private-terms'
+# The one exception: Itten's code that reads its terms file, at its paths in
+# Itten's own history and under packages/itten. It holds no terms, and it is
+# let through only when the terms file is here to scan its content.
+terms_reader='^(packages/itten/)?scripts/lib/private-terms\.js$'
 
 terms=""
 private=""
@@ -186,7 +185,7 @@ check_emails() {
 # $2, if given, labels the report.
 check_path() {
   local path=$1 label=${2:-$1} p lower
-  if printf '%s\n' "$path" | grep -q -i -E "$always_private" && ! printf '%s\n' "$path" | grep -q -E "$terms_reader"; then
+  if printf '%s\n' "$path" | grep -q -i -E "$always_private" && ! { [[ -n $terms ]] && printf '%s\n' "$path" | grep -q -E "$terms_reader"; }; then
     fail "$label is private and must not be committed"
     return 0
   fi

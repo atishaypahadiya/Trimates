@@ -240,12 +240,26 @@ terms_path_case terms-nested 'packages/itten/.itten-private-terms' fail
 terms_path_case terms-upper 'PRIVATE-TERMS' fail
 terms_path_case terms-dir 'private-terms/list' fail
 
+terms_path_case terms-digit 'private-terms2' fail
+terms_path_case terms-finder-copy 'private-terms copy' fail
+
 echo
-echo 'Code that reads a terms file is not one'
+echo "Itten's terms reader, at its own paths only, is not a terms file"
 terms_path_case terms-code 'scripts/lib/private-terms.js' pass
 terms_path_case terms-code-nested 'packages/itten/scripts/lib/private-terms.js' pass
-terms_path_case terms-code-ts 'src/private-terms.ts' pass
-terms_path_case terms-code-prefixed 'scripts/.itten-private-terms.js' fail
+terms_path_case terms-code-elsewhere 'src/private-terms.js' fail
+terms_path_case terms-code-other-package 'packages/erlang/scripts/lib/private-terms.js' fail
+terms_path_case terms-code-ts 'scripts/lib/private-terms.ts' fail
+terms_path_case terms-code-prefixed 'scripts/lib/.itten-private-terms.js' fail
+terms_path_case terms-code-upper 'scripts/lib/PRIVATE-TERMS.js' fail
+
+# Without a terms file nothing reads the reader's content, so it is refused.
+dir=$(repo terms-code-no-terms)
+rm "$dir/.trimates-private-terms"
+mkdir -p "$dir/scripts/lib"
+printf 'x\n' > "$dir/scripts/lib/private-terms.js"
+git_ -C "$dir" add scripts/lib/private-terms.js
+run "$dir" staged; expect 'terms-code-no-terms: staged' fail 'is private and must not be committed'
 
 # email_case <name> <author email> <committer email> <pass|fail>
 email_case() {
