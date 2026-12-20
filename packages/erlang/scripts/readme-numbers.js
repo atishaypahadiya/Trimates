@@ -57,11 +57,13 @@ must(cLoadMiss === loadMisses, `CHANGELOG.md says ${cLoadMiss} load expected mis
 must(cTrace + cTraceMiss + cTraceNone === planted, `trace: ${cTrace} + ${cTraceMiss} + ${cTraceNone} is not ${planted}`);
 must(cLoad + cLoadMiss + cLoadNone === planted, `load: ${cLoad} + ${cLoadMiss} + ${cLoadNone} is not ${planted}`);
 
-const ci = text('.github/workflows/ci.yml');
+// Erlang's CI workflow lives at the monorepo's top, where GitHub reads workflows.
+const CI = '../../.github/workflows/erlang-ci.yml';
+const ci = text(CI);
 const jobs = [...ci.slice(ci.indexOf('\njobs:')).matchAll(/^ {2}([a-z][a-z-]*):\s*$/gm)].map((m) => m[1]);
 // The load job is a matrix of every load form but L05, which load-long runs.
 const matrix = loadFormPaths.filter((p) => !p.startsWith('fixtures/L05-memory-growth/')).length;
-must(jobs.includes('load') && jobs.includes('load-long'), 'ci.yml no longer has the load and load-long jobs the job count assumes');
+must(jobs.includes('load') && jobs.includes('load-long'), 'erlang-ci.yml no longer has the load and load-long jobs the job count assumes');
 const ruleIds = new Set(readdirSync(join(ROOT, 'reference/rules')).flatMap((f) => text(`reference/rules/${f}`).match(/\b[A-Z]{3}-\d{2}\b/g) ?? []));
 const signup = match('CHANGELOG.md', /median ([\d.]+) ms on the Mac and ([\d.]+) ms in CI: /);
 
@@ -75,7 +77,7 @@ const SOURCES = {
   version: [json('package.json').version, 'package.json, version'],
   node: [json('package.json').engines.node.replace(/^>=/, ''), 'package.json, engines.node'],
   typescript: [json('package.json').dependencies.typescript, 'package.json, dependencies'],
-  k6: [match('.github/workflows/ci.yml', /Install k6 (v[\d.]+)/)[1], '.github/workflows/ci.yml, the k6 install step'],
+  k6: [match(CI, /Install k6 (v[\d.]+)/)[1], 'erlang-ci.yml, the k6 install step'],
   checks: [checkNames.length, 'lib/erlang.js, CHECKS'],
   rules: [ruleIds.size, 'reference/rules/, distinct rule ids'],
   'rule-files': [readdirSync(join(ROOT, 'reference/rules')).length, 'reference/rules/, files'],
@@ -106,7 +108,7 @@ const SOURCES = {
   repeats: [match('lib/timing.js', /export const MIN_REPEATS = (\d+);/)[1], 'lib/timing.js, MIN_REPEATS'],
   'headroom-max': [match('scripts/headroom/judge.js', /export const HEADROOM_MAX = ([\d.]+);/)[1], 'scripts/headroom/judge.js, HEADROOM_MAX'],
   'headroom-one': [match('scripts/headroom/judge.js', /export const HEADROOM_ONE = ([\d.]+);/)[1], 'scripts/headroom/judge.js, HEADROOM_ONE'],
-  'ci-jobs': [jobs.length - 1 + matrix, '.github/workflows/ci.yml jobs, with the load matrix counted per load form but L05'],
+  'ci-jobs': [jobs.length - 1 + matrix, 'erlang-ci.yml jobs, with the load matrix counted per load form but L05'],
   'signup-mac': [signup[1], 'CHANGELOG.md, 0.2.1, L09 trace (recorded)'],
   'signup-ci': [signup[2], 'CHANGELOG.md, 0.2.1, L09 trace (recorded)'],
 };

@@ -1,7 +1,7 @@
 // Check Itten. Exits 1 on any failure.
 // Usage: node scripts/check.js [--full] [--part fixtures|parity|rest]
 //   --part runs one of the three parts CI runs side by side
-//   (.github/workflows/full-check.yml): the fixtures with the finding format,
+//   (.github/workflows/itten-full-check.yml at the monorepo's top): the fixtures with the finding format,
 //   parity, or everything else. Without it, all three run.
 // On a machine whose Chromium draws in software (no GPU), the timing test
 // and the frozen captures are reported as not run: their cases need a GPU,
@@ -85,10 +85,11 @@
 
 import { readFileSync, writeFileSync, existsSync, readdirSync, statSync, lstatSync, readlinkSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
-import { join, dirname } from 'node:path';
+import { join, dirname, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { validate, register } from './lib/schema.js';
 import { namesSubject } from './lib/private-terms.js';
+import { WORKFLOWS } from './lib/workflows.js';
 import { readArgs, bad } from '../inspector/usage.js';
 // Before anything runs: an argument this command does not know ends it with exit 64.
 const CLI = { name: 'check.js', usage: 'node scripts/check.js [--full] [--part fixtures|parity|rest]', flags: { full: 'flag', part: 'value' } };
@@ -704,7 +705,7 @@ for (const dir of ['library/assets/fonts', 'library/assets/icons']) {
 // ----------------------------------------------------------------- Action
 // Third-party actions run with the job's token, so each is pinned to a
 // commit, not to a tag that can move.
-const workflows = ['action.yml', ...(existsSync(join(ROOT, '.github', 'workflows')) ? readdirSync(join(ROOT, '.github', 'workflows')).map((f) => `.github/workflows/${f}`) : [])];
+const workflows = ['action.yml', ...(existsSync(WORKFLOWS) ? readdirSync(WORKFLOWS).filter((f) => f.startsWith('itten-')).map((f) => relative(ROOT, join(WORKFLOWS, f))) : [])];
 for (const f of workflows) {
   if (!existsSync(join(ROOT, f))) { fail('Action', `${f} is missing`); continue; }
   readFileSync(join(ROOT, f), 'utf8').split('\n').forEach((l, i) => {

@@ -1,6 +1,6 @@
 # Releasing Itten
 
-A release is published only after all three jobs of the Full check workflow (`.github/workflows/full-check.yml`) have passed on its tag, and the full check has passed locally under the timing lock. If either fails, that tag is never released: the fix goes to main and the next patch version is tagged.
+A release is published only after all three jobs of the Full check workflow (`.github/workflows/itten-full-check.yml` at the monorepo's top) have passed on its tag, and the full check has passed locally under the timing lock. If either fails, that tag is never released: the fix goes to main and the next patch version is tagged.
 
 GitHub's runners draw in software, so there the timing test and the frozen captures are reported as not run. The local check, on a machine with a GPU, is the one that runs them.
 

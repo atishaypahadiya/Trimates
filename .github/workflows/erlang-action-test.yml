@@ -1,22 +1,26 @@
-name: action-test
+name: Erlang action-test
 
 on:
   push:
     paths:
-      - action.yml
-      - .github/workflows/action-test.yml
-      - bin/**
-      - lib/**
-      - checks/**
-      - core/**
-      - schema/**
-      - package.json
-      - package-lock.json
-      - fixtures/L07-no-timeout/**
+      - packages/erlang/action.yml
+      - .github/workflows/erlang-action-test.yml
+      - packages/erlang/bin/**
+      - packages/erlang/lib/**
+      - packages/erlang/checks/**
+      - packages/erlang/core/**
+      - packages/erlang/schema/**
+      - packages/erlang/package.json
+      - packages/erlang/package-lock.json
+      - packages/erlang/fixtures/L07-no-timeout/**
   workflow_dispatch:
 
 permissions:
   contents: read
+
+defaults:
+  run:
+    working-directory: packages/erlang
 
 jobs:
   action:
@@ -30,17 +34,17 @@ jobs:
       - name: Planted twin
         id: planted
         continue-on-error: true
-        uses: ./
+        uses: ./packages/erlang
         with:
-          path: fixtures/L07-no-timeout/planted
+          path: packages/erlang/fixtures/L07-no-timeout/planted
           name: erlang-report-planted
 
       - name: Clean twin
         id: clean
         continue-on-error: true
-        uses: ./
+        uses: ./packages/erlang
         with:
-          path: fixtures/L07-no-timeout/clean
+          path: packages/erlang/fixtures/L07-no-timeout/clean
           name: erlang-report-clean
 
       - name: The planted twin exits 1 and the clean twin exits 0

@@ -1,4 +1,4 @@
-// The monthly telemetry workflow (.github/workflows/telemetry.yml), as far as
+// The monthly telemetry workflow (.github/workflows/itten-telemetry.yml at the monorepo's top), as far as
 // it can be tested inside this repository: nothing here reaches GitHub.
 // - When it runs: one schedule, once a month (a day of the month from 1 to
 //   28, any month, any weekday), and by hand. Controls: a daily and a weekly
@@ -18,6 +18,7 @@
 
 import { readFileSync, writeFileSync, mkdtempSync, mkdirSync, rmSync, chmodSync, existsSync } from 'node:fs';
 import { join, dirname } from 'node:path';
+import { workflow } from './lib/workflows.js';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
@@ -53,7 +54,7 @@ export function stepScript(text, name) {
 
 export function run() {
   const fails = [];
-  const text = readFileSync(join(ROOT, '.github', 'workflows', 'telemetry.yml'), 'utf8');
+  const text = readFileSync(workflow('telemetry'), 'utf8');
 
   // When it runs.
   const on = triggers(text) ?? [];

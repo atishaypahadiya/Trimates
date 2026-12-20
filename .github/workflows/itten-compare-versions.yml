@@ -6,11 +6,14 @@
 # comparison (new.md, with the crops of every finding it lists) are uploaded as artifacts.
 #
 # Run it from the Actions tab or with:
-#   gh workflow run compare-versions.yml -f site-repo=owner/repo -f site-ref=<sha> -f pages='/, /about/' \
+#   gh workflow run itten-compare-versions.yml -f site-repo=owner/repo -f site-ref=<sha> -f pages='/, /about/' \
 #     -f version-a=v0.3.4 -f version-b=v0.3.5 -f modes=both [-f build='...'] [-f serve-dir=docs] [-f system=itten.system.json] [-f workers=1]
-# A pull request that changes this workflow or the script runs it on Itten's own distinct-value fixture, quick
-# mode, so the workflow is tested before it is merged.
-name: Compare versions
+#
+# By hand only in the monorepo, until it is rewritten: it checks Itten out from this repository at a v* tag or
+# commit and treats the checkout's top as Itten's, where Itten now sits at packages/itten and its tags are
+# itten-v*, and a bare v* tag here is Trimates' own. Its pull_request run on Itten's distinct-value fixture is
+# off for the same reason.
+name: Itten Compare versions
 
 on:
   workflow_dispatch:
@@ -57,10 +60,6 @@ on:
         description: 'Inspector workers per job, for versions with parallel jobs (0.3.5 on); empty: the inspector''s own default'
         required: false
         default: ''
-  pull_request:
-    paths:
-      - .github/workflows/compare-versions.yml
-      - scripts/compare-versions.mjs
 
 permissions:
   contents: read

@@ -1,15 +1,22 @@
 # The doc checks (scripts/docs/check.sh), on every push and every pull
-# request, Markdown-only changes included: ci.yml leaves those out under the
-# rule it shares with Itten and Kerckhoffs, and a page can break on its own.
-name: docs
+# request that changes packages/erlang, Markdown-only changes included:
+# erlang-ci.yml leaves those out under the rule it shares with Itten and
+# Kerckhoffs, and a page can break on its own.
+name: Erlang docs
 
 on:
   push:
+    paths: ['packages/erlang/**', '.github/workflows/erlang-docs.yml']
   pull_request:
+    paths: ['packages/erlang/**', '.github/workflows/erlang-docs.yml']
   workflow_dispatch:
 
 permissions:
   contents: read
+
+defaults:
+  run:
+    working-directory: packages/erlang
 
 jobs:
   docs:

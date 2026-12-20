@@ -126,7 +126,7 @@ No finding of `erlang` rests on a timing. Where the trace and load harnesses jud
 
 ## Continuous integration
 
-`.github/workflows/ci.yml` runs `npm ci` and `npm test` on every push to `main` and every pull request, except those that change only Markdown (`paths-ignore: ['**/*.md']`), and on every pushed `v*` tag. The rule is shared with Itten and Kerckhoffs.
+Erlang lives at `packages/erlang` in the Trimates monorepo. `.github/workflows/erlang-ci.yml`, at the monorepo's top, runs `npm ci` and `npm test` on every push to `main` and every pull request that changes `packages/erlang`, except those that change only its Markdown, and on every pushed `erlang-v*` tag: a bare `v*` tag is Trimates' own. The rule is shared with Itten and Kerckhoffs.
 
 ## Release gate
 

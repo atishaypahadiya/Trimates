@@ -1,22 +1,26 @@
-# The full check (npm run check), in three parts side by side, on every v* tag and on demand. A release is
+# The full check (npm run check), in three parts side by side, on every itten-v* tag and on demand. A release is
 # published only after all three pass on its tag and the full check has passed locally under the timing lock
 # (docs/RELEASING.md). GitHub's runners draw in software, so the timing test and the frozen captures are
 # reported as not run here and are kept for the local check. It runs on tags, not on every push, because the
 # full check takes many times as long as the self-test, which covers every push.
-name: Full check
+name: Itten Full check
 
 on:
   push:
     tags:
-      - 'v*'
+      - 'itten-v*'
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: full-check-${{ github.ref }}
+  group: itten-full-check-${{ github.ref }}
   cancel-in-progress: false
+
+defaults:
+  run:
+    working-directory: packages/itten
 
 jobs:
   check:

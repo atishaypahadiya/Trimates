@@ -1,7 +1,7 @@
 # The full mutation run (scripts/mutation-test.js), on demand. The recall it reports per check sets the floors in
 # fixtures/mutation/floors.json; a floor is raised only when a release catches more. It runs on GitHub so the Mac's
 # load does not decide the result, and its mutation.json and missed mutants are kept as an artifact.
-name: Mutation
+name: Itten Mutation
 
 on:
   workflow_dispatch:
@@ -20,8 +20,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: mutation-${{ github.ref }}
+  group: itten-mutation-${{ github.ref }}
   cancel-in-progress: false
+
+defaults:
+  run:
+    working-directory: packages/itten
 
 jobs:
   mutation:
@@ -49,5 +53,5 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: mutation
-          path: dist/mutation
+          path: packages/itten/dist/mutation
           if-no-files-found: warn

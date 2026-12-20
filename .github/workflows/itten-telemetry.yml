@@ -1,7 +1,7 @@
 # Once a month, reads the overrides of every public repository of this
 # repository's owner that includes Itten as a submodule, and opens or updates
 # one issue when a rule is overridden in three or more projects.
-name: Override telemetry
+name: Itten Override telemetry
 
 on:
   schedule:
@@ -10,6 +10,10 @@ on:
 
 permissions:
   contents: read
+
+defaults:
+  run:
+    working-directory: packages/itten
 
 jobs:
   telemetry:

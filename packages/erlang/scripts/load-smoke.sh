@@ -30,7 +30,7 @@ fi
 
 # CI's k6, from the workflow's install step, beside this machine's.
 here="$("$K6" version 2> /dev/null | head -1 | grep -oE 'v[0-9]+\.[0-9]+\.[0-9]+' | head -1 || true)"
-ci="$(grep -oE 'Install k6 v[0-9]+\.[0-9]+\.[0-9]+' .github/workflows/ci.yml | head -1 | grep -oE 'v[0-9.]+' || true)"
+ci="$(grep -oE 'Install k6 v[0-9]+\.[0-9]+\.[0-9]+' ../../.github/workflows/erlang-ci.yml | head -1 | grep -oE 'v[0-9.]+' || true)"
 if [ -n "$ci" ] && [ "$here" != "$ci" ]; then
   say "note: k6 here is ${here:-unknown}, CI's is $ci. The smoke checks that load mode runs, not that the two versions measure alike."
 else

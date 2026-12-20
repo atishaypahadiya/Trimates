@@ -1,22 +1,31 @@
 # Runs the Itten action from this checkout against the fixtures, on every push
-# and pull request, and fails unless it reproduces the fixture test: every
-# planted defect caught, nothing else reported, nothing on the clean twins.
-name: Self-test
+# and pull request that changes Itten, and fails unless it reproduces the
+# fixture test: every planted defect caught, nothing else reported, nothing on
+# the clean twins.
+name: Itten Self-test
 
-# No path or branch filter: main's required checks (checks, fixtures) must
-# report on every commit, and an unfiltered push covers main and v* tags.
-# The rule shared with the other specialists is "at least every non-Markdown
-# change"; this is more (scripts/ci-test.js holds it).
+# In the monorepo, every branch push and pull request that touches
+# packages/itten, and every itten-v* tag (GitHub does not apply path filters
+# to tags). The rule shared with the other specialists is "at least every
+# non-Markdown change" to the specialist; scripts/ci-test.js holds this one.
 on:
   push:
+    branches: ['**']
+    tags: ['itten-v*']
+    paths: ['packages/itten/**', '.github/workflows/itten-self-test.yml']
   pull_request:
+    paths: ['packages/itten/**', '.github/workflows/itten-self-test.yml']
 
 permissions:
   contents: read
 
 concurrency:
-  group: self-test-${{ github.ref }}
+  group: itten-self-test-${{ github.ref }}
   cancel-in-progress: true
+
+defaults:
+  run:
+    working-directory: packages/itten
 
 jobs:
   fixtures:
@@ -33,8 +42,9 @@ jobs:
 
       - name: Inspect the test print and its clean twin
         id: system
-        uses: ./
+        uses: ./packages/itten
         with:
+          working-directory: packages/itten
           static-dir: .
           pages: |
             fixtures/index.html
@@ -46,8 +56,9 @@ jobs:
 
       - name: Inspect the distinct-value pair without a system
         id: distinct
-        uses: ./
+        uses: ./packages/itten
         with:
+          working-directory: packages/itten
           static-dir: .
           pages: |
             fixtures/distinct.html
@@ -77,8 +88,8 @@ jobs:
         with:
           name: itten-fixtures-engines
           path: |
-            dist/fixtures/*/report.json
-            dist/fixtures/result.json
+            packages/itten/dist/fixtures/*/report.json
+            packages/itten/dist/fixtures/result.json
           if-no-files-found: warn
           overwrite: true
 
