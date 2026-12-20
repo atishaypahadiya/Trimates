@@ -153,7 +153,7 @@ base="$OUT/baseline-list"
 run "$dir" history main; expect 'baseline: the old blob fails with no baseline' fail 'matches a private term'
 printf '# kept in history\n%s  the old version\n' "$old" > "$base"
 export HYGIENE_BASELINE="$base"
-run "$dir" history main; expect 'baseline: full history passes with the old blob listed' pass '1 baseline blob(s) skipped'
+run "$dir" history main; expect 'baseline: full history passes with the old blob listed' pass '1 baseline blob(s) and'
 printf 'notes on zor[b]lax\nand more\n' > "$dir/old.txt"
 git_ -C "$dir" add old.txt
 run "$dir" staged; expect 'baseline: the line back in a new version, staged' fail 'matches a private term'
@@ -280,6 +280,46 @@ email_case email-noreply '1+someone@users.noreply.github.com' '1+someone@users.n
 email_case email-author 'someone@example.com' '1+someone@users.noreply.github.com' fail
 email_case email-committer '1+someone@users.noreply.github.com' 'someone@example.com' fail
 email_case email-lookalike 'someone@users.noreply.github.com.example' '1+someone@users.noreply.github.com' fail
+
+echo
+echo 'A baseline of addresses: history skips exactly the listed commit and field'
+dir=$(repo address-baseline)
+printf 'a\n' > "$dir/a.txt"; git_ -C "$dir" add a.txt
+GIT_AUTHOR_EMAIL=someone@gmail.com GIT_COMMITTER_EMAIL=someone@gmail.com git_ -C "$dir" commit -q -m 'both addresses personal'
+both=$(git_ -C "$dir" rev-parse HEAD)
+printf 'b\n' > "$dir/b.txt"; git_ -C "$dir" add b.txt
+GIT_COMMITTER_EMAIL=someone@gmail.com git_ -C "$dir" commit -q -m 'committer personal'
+committer=$(git_ -C "$dir" rev-parse HEAD)
+base="$OUT/address-baseline-list"
+nope='is not a GitHub noreply address'
+run "$dir" history main; expect 'address baseline: unlisted personal addresses fail' fail "$nope"
+printf '# imported\ncommit %s author\ncommit %s committer\ncommit %s committer  # only this field\n' "$both" "$both" "$committer" > "$base"
+export HYGIENE_BASELINE="$base"
+run "$dir" history main; expect 'address baseline: each listed commit and field is skipped' pass '3 baseline address(es) skipped'
+run "$dir" all; expect 'address baseline: all mode reads no baseline' fail "$nope"
+printf 'commit %s committer\ncommit %s committer\n' "$both" "$committer" > "$base"
+run "$dir" history main; expect 'address baseline: an unlisted field of a listed commit fails' fail "commit ${both:0:7}: the author address $nope"
+printf 'commit %s author\ncommit %s committer\ncommit %s author\n' "$both" "$both" "$committer" > "$base"
+run "$dir" history main; expect 'address baseline: the author field does not cover the committer' fail "commit ${committer:0:7}: the committer address $nope"
+printf 'commit %s author\ncommit %s committer\ncommit %s committer\n' "${both:0:7}" "$both" "$committer" > "$base"
+run "$dir" history main; expect 'address baseline: a short id is ignored, with a notice' fail "is not 'commit <40-character id> author|committer'; ignored"
+printf 'commit %s author\ncommit %s committer\ncommit %s committer\n' "$both" "$both" "$committer" > "$base"
+printf 'c\n' > "$dir/c.txt"; git_ -C "$dir" add c.txt
+GIT_AUTHOR_EMAIL=someone@gmail.com git_ -C "$dir" commit -q -m 'a new personal address'
+run "$dir" history main; expect 'address baseline: a new commit with a personal address fails' fail "commit $(git_ -C "$dir" rev-parse --short=7 HEAD): the author address $nope"
+unset HYGIENE_BASELINE
+
+echo
+echo 'A linked worktree reads the main checkout baseline'
+dir=$(repo baseline-main)
+printf 'a\n' > "$dir/a.txt"; git_ -C "$dir" add a.txt
+GIT_COMMITTER_EMAIL=someone@gmail.com git_ -C "$dir" commit -q -m 'committer personal'
+mkdir -p "$OUT/home/.config/specialists/baselines"
+printf 'commit %s committer\n' "$(git_ -C "$dir" rev-parse HEAD)" > "$OUT/home/.config/specialists/baselines/baseline-main"
+git_ -C "$dir" worktree add -q "$OUT/elsewhere-named" -b side
+cp "$dir/.trimates-private-terms" "$OUT/elsewhere-named/"
+HOME="$OUT/home" run "$OUT/elsewhere-named" history main; expect 'worktree: the baseline named after the main checkout counts' pass '1 baseline address(es) skipped'
+HOME="$OUT/home" run "$dir" history main; expect 'worktree: and in the main checkout itself' pass '1 baseline address(es) skipped'
 
 echo
 if [[ $failed -eq 0 ]]; then echo 'every hygiene case holds'; else echo 'hygiene cases FAILED'; fi
