@@ -1,4 +1,4 @@
-import { auth } from 'next-auth';
+import { auth } from '@/auth';
 
 export const dynamic = 'force-dynamic';
 

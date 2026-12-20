@@ -11,9 +11,12 @@
 //
 // "Reads the request" means, anywhere in that tree: cookies() or headers()
 // from next/headers, connection() from next/server, the page's searchParams
-// prop, or a session read from an auth library (AUTH_MODULES, or an imported
-// function named in AUTH_FUNCTIONS), which reads cookies where Erlang cannot
-// see.
+// prop, or a session read from an auth library (AUTH_MODULES, an imported
+// function named in AUTH_FUNCTIONS, or a call of a session reader the
+// project's own module destructured from an auth library's call, as next-auth
+// 5's `export const { auth } = NextAuth(...)`), which reads cookies where
+// Erlang cannot see. Only a call is a read: importing the reader, or passing
+// it on, is not.
 //
 // Reported, as warnings:
 //   - RND-01: a layout whose tree reads the request, when pages under it
@@ -75,6 +78,22 @@ export function run(root) {
   const isClient = (sf) => sf.statements.some((st) => ts.isExpressionStatement(st) && ts.isStringLiteralLike(st.expression) && st.expression.text === 'use client');
   const lineOf = (node) => ({ file: relOf(node.getSourceFile().fileName), line: position(node).line });
 
+  // next-auth 5 and its kin hand the session reader back from a call in the
+  // project's own module: `export const { auth } = NextAuth(...)`. The module
+  // an origin's binding was destructured from, when it is an auth library and
+  // the property is a session reader; found through the import, so the name
+  // the page gives it does not matter.
+  const readerFrom = (o) => {
+    if (o.k !== 'local' || !ts.isBindingElement(o.decl) || !ts.isObjectBindingPattern(o.decl.parent)) return null;
+    const key = o.decl.propertyName ?? o.decl.name;
+    const made = o.decl.parent.parent;
+    if (!ts.isIdentifier(key) || !AUTH_FUNCTIONS.includes(key.text) || !ts.isVariableDeclaration(made) || !made.initializer) return null;
+    const call = unwrap(made.initializer);
+    if (!ts.isCallExpression(call)) return null;
+    const lib = origin(cx, call.expression);
+    return lib.k === 'import' && AUTH_MODULES.includes(lib.module) ? lib.module : null;
+  };
+
   // A file's facts: what its default export's tree reads from the request,
   // its uncached fetches, and its dynamic and revalidate exports.
   const facts = new Map();
@@ -112,6 +131,7 @@ export function run(root) {
             const name = o.k === 'import' ? o.path.at(-1) : null;
             if (o.k === 'import' && (['next/headers', 'next/server'].includes(o.module) && REQUEST_APIS.includes(name))) f.reads.push({ node: n, text: `${name}()` });
             else if (o.k === 'import' && (AUTH_MODULES.includes(o.module) || AUTH_FUNCTIONS.includes(name)) && !functionOf(cx, n.expression)) f.reads.push({ node: n, text: `${n.expression.getText()}() from ${o.module}`, auth: true });
+            else if (readerFrom(o)) f.reads.push({ node: n, text: `${n.expression.getText()}() from ${readerFrom(o)}, through ${relOf(o.decl.getSourceFile().fileName)}`, auth: true });
             else if (isGlobal(o, 'fetch')) {
               const opts = evalObject(cx, n.arguments[1]);
               const cache = lookup(opts, 'cache');
