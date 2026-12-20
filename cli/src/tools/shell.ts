@@ -448,23 +448,24 @@ export function unsafeKeys(status: number | null, stdout: string): string[] | un
 }
 
 // The repository's own settings, read before any git command runs in it. A folder that is not there yet
-// has none.
-function repoRisk(dir: string): string | undefined {
+// has none. env is for a caller that limits where git looks for the repository, so the settings checked are
+// those of the repository its own git commands will find; it never overrides GIT_SAFETY.
+export function repoRisk(dir: string, env: Record<string, string> = {}): string | undefined {
   if (!existsSync(dir)) return undefined;
-  const config = spawnSync('git', CONFIG_QUERY, { cwd: dir, env: { ...process.env, ...GIT_SAFETY }, stdio: ['ignore', 'pipe', 'ignore'], timeout: 3000 });
+  const config = spawnSync('git', CONFIG_QUERY, { cwd: dir, env: { ...process.env, ...env, ...GIT_SAFETY }, stdio: ['ignore', 'pipe', 'ignore'], timeout: 3000 });
   const keys = unsafeKeys(config.status, config.stdout?.toString() ?? '');
   if (!keys) return 'git could not list this repository’s settings, so Trimates cannot check what it would run';
   if (keys.some((k) => /^filter\./i.test(k))) return 'this repository sets up filter programs for git to run';
   if (keys.length) return `this repository’s git config sets ${keys.slice(0, 3).join(', ')}${keys.length > 3 ? ` and ${keys.length - 3} more` : ''}, which Trimates does not run git with unasked`;
   // The empty-tree attributes stop .gitattributes, not .git/info/attributes.
-  const gitDir = git(['rev-parse', '--absolute-git-dir'], dir);
+  const gitDir = git(['rev-parse', '--absolute-git-dir'], dir, env);
   if (gitDir && existsSync(`${gitDir}/info/attributes`)) return 'this repository has its own attributes, which can run programs';
   return undefined;
 }
 
-const git = (args: string[], cwd: string) => {
+const git = (args: string[], cwd: string, env: Record<string, string> = {}) => {
   try {
-    return execFileSync('git', args, { cwd, env: { ...process.env, ...GIT_SAFETY }, stdio: ['ignore', 'pipe', 'ignore'], timeout: 3000 }).toString().trim();
+    return execFileSync('git', args, { cwd, env: { ...process.env, ...env, ...GIT_SAFETY }, stdio: ['ignore', 'pipe', 'ignore'], timeout: 3000 }).toString().trim();
   } catch {
     return '';
   }
@@ -572,7 +573,7 @@ const GIT_OVERRIDES: [string, string][] = [
   ['gpg.ssh.program', 'false'],
   ['gpg.x509.program', 'false'],
 ];
-const GIT_SAFETY: Record<string, string> = {
+export const GIT_SAFETY: Readonly<Record<string, string>> = {
   GIT_CONFIG_COUNT: String(GIT_OVERRIDES.length),
   ...Object.fromEntries(GIT_OVERRIDES.flatMap(([k, v], i) => [
     [`GIT_CONFIG_KEY_${i}`, k],
