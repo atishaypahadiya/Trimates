@@ -17,6 +17,7 @@ import { join, dirname } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { copyTwin } from './fixture-test.js';
+import { versionLine } from '../bin/kerckhoffs.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const OUT = join(ROOT, 'dist', 'cli');
@@ -201,6 +202,27 @@ const unverifiable = (name, access) => {
   const sha = spawnSync('git', ['-C', ROOT, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout.trim();
   const version = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')).version;
   ok('--version: the version and this checkout\'s commit, exit 0', r.status === 0 && r.stdout.startsWith(`kerckhoffs ${version} ${sha}`) && /^kerckhoffs \S+ [0-9a-f]{40}( \(uncommitted changes\))?\n$/.test(r.stdout), r.stdout.trim());
+}
+// Kerckhoffs also lives at packages/kerckhoffs in the Trimates repository:
+// there the commit is the monorepo's, and only edits under that folder count.
+// A copy anywhere else in a repository still names no commit.
+{
+  const mono = join(OUT, 'monorepo');
+  rmSync(mono, { recursive: true, force: true });
+  const own = join(mono, 'packages', 'kerckhoffs');
+  const elsewhere = join(mono, 'vendor', 'kerckhoffs');
+  for (const d of [own, elsewhere]) { mkdirSync(d, { recursive: true }); writeFileSync(join(d, 'package.json'), '{ "version": "9.9.9" }\n'); }
+  writeFileSync(join(mono, 'README.md'), 'the monorepo\n');
+  const git = (...a) => spawnSync('git', ['-C', mono, '-c', 'core.hooksPath=/dev/null', '-c', 'user.name=cli-test', '-c', 'user.email=cli-test@example.invalid', ...a], { encoding: 'utf8' });
+  git('init', '-q'); git('add', '-A'); git('commit', '-q', '-m', 'monorepo');
+  const head = git('rev-parse', 'HEAD').stdout.trim();
+  ok('--version in a monorepo: at packages/kerckhoffs, the monorepo\'s commit', versionLine(own) === `kerckhoffs 9.9.9 ${head}`, versionLine(own));
+  writeFileSync(join(mono, 'README.md'), 'an edit beside Kerckhoffs\n');
+  ok('--version in a monorepo: an edit outside packages/kerckhoffs is not Kerckhoffs\'s', versionLine(own) === `kerckhoffs 9.9.9 ${head}`, versionLine(own));
+  writeFileSync(join(own, 'package.json'), '{ "version": "9.9.10" }\n');
+  ok('--version in a monorepo: an edit under packages/kerckhoffs is uncommitted changes', versionLine(own) === `kerckhoffs 9.9.10 ${head} (uncommitted changes)`, versionLine(own));
+  ok('--version in a monorepo: a copy in another folder names no commit', versionLine(elsewhere) === 'kerckhoffs 9.9.9 commit unknown', versionLine(elsewhere));
+  rmSync(mono, { recursive: true, force: true });
 }
 for (const [label, args] of [['no arguments', []], ['--out with no file', [clean, '--out']], ['--out alone', ['--out', join(OUT, 'x.json')]], ['--version with a directory', ['--version', clean, '--out', join(OUT, 'x.json')]]]) {
   const r = cli(...args);

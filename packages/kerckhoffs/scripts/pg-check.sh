@@ -4,7 +4,7 @@
 # column privilege fixtures, checked by Postgres's own engine, and every
 # fixture's migrations applied (fixtures/CATALOGUE.md,
 # "Database for row-level security"). Development and CI only
-# (.github/workflows/postgres.yml); not part of npm test, since it needs
+# (.github/workflows/kerckhoffs-postgres.yml); not part of npm test, since it needs
 # Docker.
 #
 # The image is pinned by digest: the same image here and in CI. The

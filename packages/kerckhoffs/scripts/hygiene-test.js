@@ -173,4 +173,48 @@ const none = hygiene('history', 'HEAD~4..HEAD~3');
 ok('baseline: without it, the listed blob is refused again', none.status !== 0 && /:rule\.yml:2 matches a private term/.test(none.stderr), `exit ${none.status}: ${none.stderr.trim()}`);
 
 rmSync(SCRATCH, { recursive: true, force: true });
+// In a monorepo, with this script at packages/kerckhoffs/scripts as in
+// Trimates: only Kerckhoffs is checked, against the terms file beside it. A
+// term outside packages/kerckhoffs is another project's, even with a terms
+// file at the top, which a scan of the whole repository would read.
+{
+  const MONO = join(ROOT, 'dist', 'hygiene-test-monorepo');
+  rmSync(MONO, { recursive: true, force: true });
+  const pkg = join(MONO, 'packages', 'kerckhoffs');
+  mkdirSync(join(pkg, 'scripts'), { recursive: true });
+  mkdirSync(join(MONO, 'other'), { recursive: true });
+  copyFileSync(join(ROOT, 'scripts', 'hygiene.sh'), join(pkg, 'scripts', 'hygiene.sh'));
+  for (const d of [MONO, pkg]) writeFileSync(join(d, '.kerckhoffs-private-terms'), '# made-up terms\nsubject zorblax\nquintar\n');
+  const mgit = (...a) => execFileSync('git', ['-C', MONO, '-c', 'core.hooksPath=/dev/null', '-c', 'user.name=hygiene-test', '-c', 'user.email=hygiene-test@example.invalid', ...a], { encoding: 'utf8' });
+  mgit('init', '-q');
+  writeFileSync(join(MONO, '.git', 'info', 'exclude'), '.kerckhoffs-private-terms\n');
+  writeFileSync(join(pkg, 'README.md'), 'Kerckhoffs\n');
+  mgit('add', 'packages/kerckhoffs/README.md');
+  mgit('commit', '-q', '-m', 'kerckhoffs joins');
+  const run = (cwd, ...a) => spawnSync('bash', [join(pkg, 'scripts', 'hygiene.sh'), ...a], { cwd, encoding: 'utf8', env: { ...process.env, KERCKHOFFS_HYGIENE_BASELINE: BASELINE } });
+  const own = (out) => /(^|[\s:])notes\.txt:1 matches a private term/.test(out.stderr);
+  writeFileSync(join(MONO, 'other', 'notes.txt'), 'a zorblax here\n');
+  mgit('add', 'other/notes.txt');
+  let r = run(MONO, 'staged');
+  ok('monorepo: a term outside packages/kerckhoffs, staged, passes', r.status === 0, `exit ${r.status}: ${r.stderr.trim()}`);
+  mgit('commit', '-q', '-m', 'notes on zorblax elsewhere');
+  r = run(MONO, 'all');
+  ok('monorepo: and committed, all passes', r.status === 0, `exit ${r.status}: ${r.stderr.trim()}`);
+  r = run(join(MONO, 'other'), 'history', 'HEAD');
+  ok('monorepo: and committed, history from another folder passes', r.status === 0, `exit ${r.status}: ${r.stderr.trim()}`);
+  writeFileSync(join(pkg, 'notes.txt'), 'a zorblax here\n');
+  mgit('add', 'packages/kerckhoffs/notes.txt');
+  r = run(MONO, 'staged');
+  ok('monorepo: a term inside packages/kerckhoffs, staged, is refused under its own path', r.status !== 0 && own(r), `exit ${r.status}: ${r.stderr.trim()}`);
+  mgit('commit', '-q', '-m', 'kerckhoffs notes');
+  r = run(join(MONO, 'other'), 'all');
+  ok('monorepo: and committed, all from another folder is refused', r.status !== 0 && own(r), `exit ${r.status}: ${r.stderr.trim()}`);
+  r = run(MONO, 'history', 'HEAD');
+  ok('monorepo: and committed, history is refused', r.status !== 0 && own(r), `exit ${r.status}: ${r.stderr.trim()}`);
+  writeFileSync(join(MONO, '.git', 'TEST_MSG'), 'about zorblax\n');
+  r = run(join(MONO, 'other'), 'msg', '../.git/TEST_MSG');
+  ok('monorepo: a message file given relative to where it runs is read', r.status !== 0 && /commit message:1 matches a private term/.test(r.stderr), `exit ${r.status}: ${r.stderr.trim()}`);
+  rmSync(MONO, { recursive: true, force: true });
+}
+
 if (failed) { console.error(`hygiene-test: ${failed} case(s) failed`); process.exit(1); }

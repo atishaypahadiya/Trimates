@@ -294,17 +294,22 @@ export const exitCode = (r) => (r.status === 'refused' ? 2 : failing(r).length ?
 // runs git; a scan never starts a process.
 // A copy that is not its own checkout (the Agent Skill, installed into
 // another project's repository) must not name that repository's commit:
-// git is trusted only when its top level is this folder. gh skill install
-// records where a skill came from in SKILL.md's metadata (github-repo, and
-// github-ref: the tag or commit installed), and the line gives that.
+// git is trusted only when its top level is this folder, or when this folder
+// is packages/kerckhoffs in the Trimates monorepo, where only edits under it
+// count. gh skill install records where a skill came from in SKILL.md's
+// metadata (github-repo, and github-ref: the tag or commit installed), and
+// the line gives that.
+export const MONOREPO_PATH = 'packages/kerckhoffs';
 export function versionLine(root = ROOT) {
   const git = (...a) => execFileSync('git', ['-C', root, ...a], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
   const version = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).version;
   let commit = null;
   try {
-    if (realpathSync(git('rev-parse', '--show-toplevel')) === realpathSync(root)) {
+    const top = realpathSync(git('rev-parse', '--show-toplevel'));
+    const own = realpathSync(root);
+    if (own === top || own === join(top, MONOREPO_PATH)) {
       const sha = git('rev-parse', '--verify', 'HEAD');
-      commit = git('status', '--porcelain', '--untracked-files=no') ? `${sha} (uncommitted changes)` : sha;
+      commit = git('status', '--porcelain', '--untracked-files=no', '--', '.') ? `${sha} (uncommitted changes)` : sha;
     }
   } catch { /* not a git checkout, or no git */ }
   if (!commit) {

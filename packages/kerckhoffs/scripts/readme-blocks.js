@@ -4,7 +4,10 @@
 //
 // The sandbox is a scratch HOME under dist/readme-blocks/ in which
 //   ~/kerckhoffs         is a clone of this checkout's HEAD, as the
-//                        tutorial's network-only clone step would give, and
+//                        tutorial's network-only clone step would give (at
+//                        packages/kerckhoffs in the Trimates monorepo, a
+//                        repository whose one commit is that folder at HEAD,
+//                        since the clone step names Kerckhoffs's own), and
 //   ~/code/your-app      is a copy of the planted twin of the
 //   ~/kerckhoffs/my-app  jwt-unverified fixture, as the fixture test scans it,
 // so the tutorial's commands run as a reader types them. Blocks share the
@@ -33,6 +36,19 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const PAGES = process.argv.length > 2 ? process.argv.slice(2).map((p) => resolve(p)) : [join(ROOT, 'README.md'), join(ROOT, 'docs', 'tutorial.md')];
 const SANDBOX = join(ROOT, 'dist', 'readme-blocks');
 
+function cloneCheckout(dest) {
+  const git = (...a) => spawnSync('git', a, { encoding: 'utf8' });
+  const prefix = git('-C', ROOT, 'rev-parse', '--show-prefix');
+  if (prefix.status !== 0) return prefix;
+  const top = git('-C', ROOT, 'rev-parse', '--show-toplevel').stdout.trim();
+  const clone = git('clone', '--quiet', '--shared', ...(prefix.stdout.trim() ? ['--no-checkout'] : []), top, dest);
+  if (clone.status !== 0 || !prefix.stdout.trim()) return clone;
+  const tree = `HEAD:${prefix.stdout.trim().replace(/\/$/, '')}`;
+  const commit = git('-C', dest, '-c', 'user.name=readme-blocks', '-c', 'user.email=readme-blocks@example.invalid', 'commit-tree', '-m', 'Kerckhoffs at HEAD', tree);
+  if (commit.status !== 0) return commit;
+  return git('-C', dest, 'checkout', '--quiet', '-B', 'main', commit.stdout.trim());
+}
+
 let failed = 0;
 let ran = 0;
 const ok = (name, cond, detail = '') => { if (!cond) failed++; console.log(`${cond ? 'PASS' : 'FAIL'}  ${name}${detail ? `  (${detail})` : ''}`); };
@@ -54,7 +70,7 @@ for (const page of PAGES) {
   mkdirSync(join(HOME, 'code'), { recursive: true });
   // A clone, not a symlink: bin/kerckhoffs.js runs only when it is invoked by
   // its real path.
-  const clone = spawnSync('git', ['clone', '--quiet', '--shared', ROOT, join(HOME, 'kerckhoffs')], { encoding: 'utf8' });
+  const clone = cloneCheckout(join(HOME, 'kerckhoffs'));
   if (clone.status !== 0) { ok(`${name}: clone the checkout into the sandbox`, false, clone.stderr.trim()); continue; }
   for (const app of [join(HOME, 'code', 'your-app'), join(HOME, 'kerckhoffs', 'my-app')]) {
     cpSync(join(ROOT, 'fixtures', 'jwt-unverified', 'vulnerable'), app, { recursive: true });

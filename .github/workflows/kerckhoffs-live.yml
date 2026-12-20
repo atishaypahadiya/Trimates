@@ -2,21 +2,26 @@
 # fixtures/live-shop runs on 127.0.0.1 and is scanned with --live, then
 # stopped. Nothing outside the runner is contacted. Not part of npm test,
 # which starts no servers.
-name: live
+name: Kerckhoffs live
 
 on:
   push:
     branches: [main, 'build-*']
-    # Every change but prose runs this: no check or probe reads a .md file.
-    # A release tag runs every time: path filters do not apply to tag pushes.
-    tags: ['v*']
-    paths-ignore: ['**/*.md']
+    # A release tag runs every time: path filters do not apply to tag pushes,
+    # and a bare v* tag is Trimates' own.
+    tags: ['kerckhoffs-v*']
+    # Every change to Kerckhoffs but prose runs this: no check or probe reads a .md file.
+    paths: ['packages/kerckhoffs/**', '!packages/kerckhoffs/**/*.md', '.github/workflows/kerckhoffs-live.yml']
   pull_request:
-    paths-ignore: ['**/*.md']
+    paths: ['packages/kerckhoffs/**', '!packages/kerckhoffs/**/*.md', '.github/workflows/kerckhoffs-live.yml']
   workflow_dispatch:
 
 permissions:
   contents: read
+
+defaults:
+  run:
+    working-directory: packages/kerckhoffs
 
 jobs:
   live:

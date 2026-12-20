@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Scans every twin of the live database fixtures with --live-db against a
 # database on 127.0.0.1 and scores it (scripts/live-db-check.js): one line
-# per twin, PASS or FAIL. Development and CI (.github/workflows/live-db.yml);
+# per twin, PASS or FAIL. Development and CI (.github/workflows/kerckhoffs-live-db.yml);
 # not part of npm test, since it needs Docker.
 #
 # --stack stub: the pinned postgres image from scripts/pg-check.sh, with
@@ -14,7 +14,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 WORK="$ROOT/dist/live-db"
-# Kept equal to the version in .github/workflows/live-db.yml, so a local
+# Kept equal to the version in .github/workflows/kerckhoffs-live-db.yml, so a local
 # run and CI build the same stack.
 SUPABASE_CLI_VERSION="3.7.0"
 # The project the CLI starts, shared by every twin: one stack, reset per twin.

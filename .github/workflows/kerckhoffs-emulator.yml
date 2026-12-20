@@ -2,21 +2,26 @@
 # engines (scripts/emulator-check.sh): the Firestore, Realtime Database and
 # Storage emulators, offline, under a demo- project. Not part of npm test,
 # which needs neither Java nor the Firebase CLI.
-name: emulator
+name: Kerckhoffs emulator
 
 on:
   push:
     branches: [main, 'build-*']
-    # Every change but prose runs this: no check or probe reads a .md file.
-    # A release tag runs every time: path filters do not apply to tag pushes.
-    tags: ['v*']
-    paths-ignore: ['**/*.md']
+    # A release tag runs every time: path filters do not apply to tag pushes,
+    # and a bare v* tag is Trimates' own.
+    tags: ['kerckhoffs-v*']
+    # Every change to Kerckhoffs but prose runs this: no check or probe reads a .md file.
+    paths: ['packages/kerckhoffs/**', '!packages/kerckhoffs/**/*.md', '.github/workflows/kerckhoffs-emulator.yml']
   pull_request:
-    paths-ignore: ['**/*.md']
+    paths: ['packages/kerckhoffs/**', '!packages/kerckhoffs/**/*.md', '.github/workflows/kerckhoffs-emulator.yml']
   workflow_dispatch:
 
 permissions:
   contents: read
+
+defaults:
+  run:
+    working-directory: packages/kerckhoffs
 
 jobs:
   emulator:

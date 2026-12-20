@@ -2,7 +2,7 @@
 # Starts Firebase's Firestore, Realtime Database and Storage emulators on the
 # loopback interface and runs scripts/emulator-check.js against them: every
 # k04 planted row and decoy, checked by Firebase's own rules engines.
-# Development and CI only (.github/workflows/emulator.yml); not part of
+# Development and CI only (.github/workflows/kerckhoffs-emulator.yml); not part of
 # npm test, since it needs Java and the Firebase CLI.
 #
 # Needs Java 21 or later. Uses the firebase command when it is installed,

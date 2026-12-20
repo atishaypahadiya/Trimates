@@ -19,7 +19,10 @@
 #   is a local file, otherwise empty (with a warning), then link to it.
 set -euo pipefail
 
-root="$(git rev-parse --show-toplevel)"
+# Kerckhoffs's own folder, not git's top level: in the Trimates monorepo that
+# is the root of another project, and the link belongs beside Kerckhoffs's
+# scripts/hygiene.sh.
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 cd "$root"
 
 local_terms=".kerckhoffs-private-terms"
@@ -28,7 +31,11 @@ shared="$shared_dir/private-terms"
 
 chmod +x scripts/hygiene.sh scripts/hooks/*
 hooks="$(git config core.hooksPath || true)"
-if [[ -n "$hooks" && "$hooks" != scripts/hooks ]]; then
+# core.hooksPath is the whole repository's: in the monorepo it belongs to the
+# project at the top, whose hooks would stop running if Kerckhoffs took it over.
+if [[ "$root" != "$(cd "$(git rev-parse --show-toplevel)" && pwd -P)" ]]; then
+  echo "setup: Kerckhoffs is not the top of this repository; core.hooksPath left as it is"
+elif [[ -n "$hooks" && "$hooks" != scripts/hooks ]]; then
   echo "setup: core.hooksPath is $hooks; kept (its hooks must run scripts/hooks/pre-commit and commit-msg)"
 else
   git config core.hooksPath scripts/hooks

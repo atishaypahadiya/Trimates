@@ -1,6 +1,6 @@
 # The Postgres harness image
 
-Kerckhoffs checks its row-level security fixtures against Postgres itself (`scripts/pg-check.sh`, `.github/workflows/postgres.yml`). This file records the exact image, so another specialist (Erlang) can run the identical one.
+Kerckhoffs checks its row-level security fixtures against Postgres itself (`scripts/pg-check.sh`, `.github/workflows/kerckhoffs-postgres.yml`). This file records the exact image, so another specialist (Erlang) can run the identical one.
 
 ## The image
 

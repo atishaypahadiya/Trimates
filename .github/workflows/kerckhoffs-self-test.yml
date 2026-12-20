@@ -7,19 +7,26 @@
 # (scripts/docs-check.sh). No database, emulator or server outside the
 # runner; the doc tools are installed at pinned versions, checked against
 # their release digests.
-name: self-test
+name: Kerckhoffs self-test
 
 on:
   push:
-    # Every branch, so a branch is tested before main is moved to it. No
-    # path filter: the skill copies docs/CONTRACT.md, so a change to prose
-    # can break the skill check.
+    # Every branch that changes Kerckhoffs, so a branch is tested before main
+    # is moved to it. Prose counts: the skill copies docs/CONTRACT.md, so a
+    # change to prose can break the skill check. A release tag runs every
+    # time (path filters do not apply to tag pushes; a bare v* tag is
+    # Trimates' own).
     branches: ['**']
-    tags: ['v*']
+    tags: ['kerckhoffs-v*']
+    paths: ['packages/kerckhoffs/**', '.github/workflows/kerckhoffs-self-test.yml']
   workflow_dispatch:
 
 permissions:
   contents: read
+
+defaults:
+  run:
+    working-directory: packages/kerckhoffs
 
 jobs:
   self-test:
@@ -29,8 +36,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          # The self-scan reads git history; a shallow clone would leave it unread.
-          fetch-depth: 0
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22

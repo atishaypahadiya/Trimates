@@ -46,7 +46,16 @@
 # Setup on a fresh clone: scripts/setup.sh
 set -euo pipefail
 
-root="$(git rev-parse --show-toplevel)"
+# What is checked: Kerckhoffs's own folder when this script runs from it
+# inside the repository being checked (packages/kerckhoffs in the Trimates
+# monorepo, or the top of Kerckhoffs's own repository), and otherwise the
+# whole repository, as the tests' scratch repositories are. Paths are read and
+# reported from there.
+top="$(cd "$(git rev-parse --show-toplevel)" && pwd -P)"
+own="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
+case "$own/" in "$top/"*) root="$own" ;; *) root="$top" ;; esac
+if [[ "${1:-}" == msg && -n "${2:-}" && "${2:0:1}" != / ]]; then set -- "$1" "$PWD/$2"; fi
+cd "$root"
 terms_file="$root/.kerckhoffs-private-terms"
 baseline_file="${KERCKHOFFS_HYGIENE_BASELINE:-$HOME/.config/specialists/baselines/kerckhoffs}"
 baselined=" "
@@ -160,8 +169,8 @@ case "$mode" in
   staged)
     while IFS= read -r -d '' f; do
       check_path "$f" || continue
-      scan "$f" < <(git cat-file blob ":$f")
-    done < <(git diff --cached --name-only --diff-filter=ACMR -z)
+      scan "$f" < <(git cat-file blob ":./$f")
+    done < <(git diff --cached --name-only --diff-filter=ACMR --relative -z -- .)
     ;;
   msg)
     [[ -n "${2:-}" ]] || { echo "usage: scripts/hygiene.sh msg <file>" >&2; exit 2; }
@@ -176,7 +185,7 @@ case "$mode" in
     if git rev-parse --verify -q HEAD > /dev/null; then
       while IFS= read -r hash; do
         scan "commit ${hash:0:7}" < <(git log -1 --format=%B "$hash")
-      done < <(git rev-list HEAD)
+      done < <(git rev-list HEAD -- .)
     fi
     ;;
   history)
@@ -203,7 +212,7 @@ case "$mode" in
         contents=$((contents + 1))
         scan "$short:$f" < <(git cat-file blob "$obj")
       done < <(git ls-tree -r -z "$c")
-    done < <(git rev-list "$revs")
+    done < <(git rev-list "$revs" -- .)
     echo "hygiene: history $revs: $commits commits, $paths paths, $contents distinct contents checked, $skipped in the baseline skipped" >&2
     ;;
   *)

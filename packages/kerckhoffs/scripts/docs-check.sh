@@ -20,7 +20,7 @@ while IFS= read -r -d '' f; do pages+=("$f"); done < <(find docs -name '*.md' -p
 missing=()
 for tool in markdownlint-cli2 vale lychee gh; do command -v "$tool" > /dev/null || missing+=("$tool"); done
 if (( ${#missing[@]} )); then
-  fail "missing tools: ${missing[*]} (brew install markdownlint-cli2 vale lychee gh, or see .github/workflows/self-test.yml)"
+  fail "missing tools: ${missing[*]} (brew install markdownlint-cli2 vale lychee gh, or see .github/workflows/kerckhoffs-self-test.yml)"
   exit 1
 fi
 

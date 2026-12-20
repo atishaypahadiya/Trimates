@@ -4,7 +4,7 @@
 # scans it with --live, and stops it. Then both again as the hostile twin
 # (scripts/hostile-target.js), compared with the plain run. The fixture servers bind 127.0.0.1
 # only and are killed on exit, whatever happens. Nothing else is contacted.
-# Development and CI (.github/workflows/live.yml).
+# Development and CI (.github/workflows/kerckhoffs-live.yml).
 #
 # Usage: bash scripts/live-check.sh
 set -euo pipefail
