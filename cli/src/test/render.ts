@@ -99,7 +99,8 @@ export function unmountAll() {
   }
 }
 
-export const tick = () => new Promise((resolve) => setTimeout(resolve, 20));
+// Only the waits below poll with it: a test that sleeps a fixed step instead reads a frame that may not have come yet.
+const tick = () => new Promise((resolve) => setTimeout(resolve, 20));
 
 // Until the screen shows what is wanted and nothing new has been drawn for quietMs: a frame that matches can
 // still be followed by one drawn mid-change, and an effect of the last render (a selection dropped on resize)

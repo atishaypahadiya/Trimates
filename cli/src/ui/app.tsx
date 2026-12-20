@@ -41,7 +41,7 @@ import { contentWidth } from './theme.js';
 import { FRAMES } from './status.js';
 import { TrustPrompt } from './trust.js';
 
-const DOUBLE_PRESS_MS = 2000;
+export const DOUBLE_PRESS_MS = 2000;
 // A finished background shell stays under the input this long.
 const JOB_LINGER_MS = 120_000;
 // What a ! command keeps of its output, for the screen and the model.

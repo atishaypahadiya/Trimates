@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { at, renderAt, SCREEN_TEST_MS, screen, shows, unmountAll } from '../test/render.js';
 import { FOLDER, services } from '../test/services.js';
-import { App, type ExitReport } from './app.js';
+import { App, DOUBLE_PRESS_MS, type ExitReport } from './app.js';
 
 afterEach(() => {
   unmountAll();
@@ -10,8 +10,6 @@ afterEach(() => {
 
 const CTRL_C = '\x03';
 const PLACEHOLDER = 'Ask Trimates anything';
-// The window app.tsx gives a second Ctrl+C to exit, which it does not export.
-const DOUBLE_PRESS_MS = 2000;
 const typed = (frame: string) => (screen(frame).box[1] ?? '').trimEnd();
 const notice = (frame: string) => screen(frame).below[0] ?? '';
 
