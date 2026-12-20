@@ -1,13 +1,16 @@
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { type ChildProcess, execFileSync, spawn } from 'node:child_process';
+import { closeSync, constants, existsSync, mkdirSync, mkdtempSync, openSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { once } from 'node:events';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { textOf } from '../brain/brain.js';
 import type { FakeBrainScript } from '../test/fake-brain.js';
 import { answer, at, body, renderAt, SCREEN_TEST_MS, screen, shows, unmountAll } from '../test/render.js';
 import { services } from '../test/services.js';
 import { App, type ExitReport } from './app.js';
 import { ANSWER_GUARD_MS } from './permission.js';
+import { FRAMES } from './status.js';
 
 let home: string;
 let folder: string;
@@ -99,6 +102,19 @@ describe('the permission box', () => {
       expect(command.map((l, i) => (i === command.length - 1 ? inner(l).trimEnd() : inner(l))).join('')).toBe(spaced);
     }, SCREEN_TEST_MS);
 
+  const HINT = '↑↓ or a number to choose · enter to confirm · esc for No';
+  const PHRASES = HINT.split(' · ');
+  for (const columns of [60, 80, 120])
+    it(`breaks the key hint only between its phrases, each line from the same edge, at ${columns} columns`, async () => {
+      const { r } = app(touch('hint.txt'), columns);
+      await say(r, 'make hint.txt');
+      const box = body(await shows(r, BOX)).split('\n').filter((l) => l.startsWith('  │'));
+      const hint = box.slice(box.findIndex((l) => l.includes('↑↓'))).map((l) => inner(l, 0).trimEnd());
+      expect(hint.length).toBe(columns === 60 ? 2 : 1);
+      for (const line of hint) for (const phrase of line.split(' · ')) expect(PHRASES).toContain(phrase);
+      expect(hint.join(' · ')).toBe(HINT);
+    }, SCREEN_TEST_MS);
+
   it('runs the command on Yes, and the reply goes on', async () => {
     const { r } = app(touch('yes.txt'));
     await say(r, 'make it');
@@ -170,6 +186,63 @@ describe('the permission box', () => {
     expect(shown).toContain('2. No');
     expect(shown).not.toContain("don't ask again");
   }, SCREEN_TEST_MS);
+});
+
+// A command that runs until it is let go: cat waits on a pipe that nothing writes until a writer opens it and
+// closes it. The writer is a process of its own, so letting go waits on it, not on a clock.
+let pipes = 0;
+function heldCommand(args: string) {
+  const name = `held-${++pipes}`;
+  const pipe = join(home, name);
+  execFileSync('/usr/bin/mkfifo', [pipe]);
+  let writer: ChildProcess | undefined;
+  return {
+    command: `cat ../${name} ${args}`,
+    letGo: () => (writer = spawn('/bin/sh', ['-c', ': > "$1"', 'sh', pipe], { stdio: 'ignore' })),
+    // A test that failed before the writer let go must still let go: removing the pipe does not wake a cat blocked
+    // opening it, which would outlive the run. The open needs no wait while cat is reading, and fails at once
+    // while it is not, so it is tried until cat has come to read or a short while has passed.
+    done: async () => {
+      if (writer && writer.exitCode === null) await Promise.race([once(writer, 'exit'), new Promise((resolve) => setTimeout(resolve, 2000))]);
+      const released = writer?.exitCode === 0;
+      if (writer && writer.exitCode === null) writer.kill();
+      if (!released) await vi.waitFor(() => closeSync(openSync(pipe, constants.O_WRONLY | constants.O_NONBLOCK)), { timeout: 2000, interval: 20 }).catch(() => {});
+      rmSync(pipe, { force: true });
+    },
+  };
+}
+
+describe("a command's rows in the transcript", () => {
+  // Leading spaces inside quotes and runs of spaces, which a word wrap would close up.
+  const FILE = '  the  quarterly   report.txt';
+  beforeAll(() => writeFileSync(join(folder, FILE), 'Q3\n'));
+  const SPIN = `[${FRAMES.join('')}]`;
+  // The row and the lines it goes on to, each under the row's text.
+  const row = (frame: string, start: RegExp, count: number) => {
+    const lines = screen(frame).lines;
+    const from = lines.findIndex((l) => start.test(l));
+    expect(from).toBeGreaterThan(-1);
+    const rows = lines.slice(from, from + count);
+    for (const line of rows.slice(1)) expect(line).toMatch(/^ {4}/);
+    return rows.map((l, i) => (i === 0 ? l.slice(2) : l.slice(4))).join('');
+  };
+
+  for (const columns of [60, 80, 120])
+    it(`keep every space of the command while it runs and once it ran, at ${columns} columns`, async () => {
+      const held = heldCommand(`'${FILE}'`);
+      const target = `${held.command} · ~/shop`;
+      const { r } = app({ replies: [[{ tool: 'run_shell', input: { command: held.command } }], ['Read it.']] }, columns);
+      try {
+        await say(r, 'read the report');
+        const running = await shows(r, new RegExp(`${SPIN} Running cat`));
+        expect(row(running, new RegExp(`^ {2}${SPIN} Running cat`), columns === 60 ? 2 : 1).replace(new RegExp(`^${SPIN}`), '⠋')).toBe(`⠋ Running ${target}`);
+        held.letGo();
+        const done = await shows(r, 'Read it.');
+        expect(row(done, /^ {2}● Ran cat/, columns === 60 ? 2 : 1)).toBe(`● Ran ${target}`);
+      } finally {
+        await held.done();
+      }
+    }, SCREEN_TEST_MS);
 });
 
 describe('background shells under the input', () => {

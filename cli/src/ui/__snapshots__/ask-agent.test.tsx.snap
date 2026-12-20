@@ -31,8 +31,8 @@ exports[`asking the coding agent > asks first in a box that names the agent, rea
   │      session                                          │
   │   3. No, and tell Trimates what to do instead         │
   │                                                       │
-  │ ↑↓ or a number to choose · enter to confirm · esc for │
-  │  No                                                   │
+  │ ↑↓ or a number to choose · enter to confirm           │
+  │ esc for No                                            │
   ╰───────────────────────────────────────────────────────╯"
 `;
 

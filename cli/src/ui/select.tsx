@@ -1,6 +1,6 @@
 import { Box, Text, useInput } from 'ink';
 import { useEffect, useState } from 'react';
-import { lineText, wrap } from './lines.js';
+import { lineText, phraseWrap, wrap } from './lines.js';
 import { AMBER } from './theme.js';
 
 export type Option<T> = { value: T; label: string; detail?: string; disabled?: boolean };
@@ -28,7 +28,8 @@ export function Select<T>({
   active?: boolean;
   // Where the marker starts, when not on the first option that can be chosen.
   initial?: number;
-  // The room the list has, to wrap an option under its own text rather than against the edge.
+  // The room the list has, to wrap an option under its own text rather than against the edge, and the hint
+  // between its phrases rather than inside one.
   width?: number;
 }) {
   const first = () => Math.max(0, options.findIndex((o) => !o.disabled));
@@ -60,6 +61,7 @@ export function Select<T>({
     }
   }, { isActive: active });
 
+  const keys = hint ?? `↑↓${numbers ? ' or a number' : ''} to choose · enter to confirm${onCancel ? ' · esc to go back' : ''}`;
   const size = limit && options.length > limit ? limit : options.length;
   const start = Math.min(Math.max(0, index - Math.floor(size / 2)), options.length - size);
   const shown = options.slice(start, start + size);
@@ -80,7 +82,7 @@ export function Select<T>({
       })}
       {size < options.length && <Text dimColor>{`  ${start + 1}–${start + size} of ${options.length}`}</Text>}
       <Text> </Text>
-      <Text dimColor>{hint ?? `↑↓${numbers ? ' or a number' : ''} to choose · enter to confirm${onCancel ? ' · esc to go back' : ''}`}</Text>
+      <Text dimColor>{width ? phraseWrap(keys, width).join('\n') : keys}</Text>
     </Box>
   );
 }
