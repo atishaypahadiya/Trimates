@@ -1,5 +1,5 @@
 import { Text, useInput, useWindowSize } from 'ink';
-import { useRef, useState } from 'react';
+import { type Ref, useRef, useState } from 'react';
 import stringWidth from 'string-width';
 import type { Job } from '../agent/background.js';
 import type { Brain } from '../brain/brain.js';
@@ -9,7 +9,7 @@ import type { Live, Served } from './conversation.js';
 import type { MentionIndex } from './mentions.js';
 import { printable } from './printable.js';
 import { Jobs } from './jobs.js';
-import { type Draft, PromptBox } from './prompt.js';
+import { type Draft, PromptBox, type PromptHandle } from './prompt.js';
 import { type Run, Runs } from './runs.js';
 import { Status } from './status.js';
 import type { Mode } from '../tools/permissions.js';
@@ -101,6 +101,8 @@ type ChatInputProps = {
   // ↑ in an empty box: the newest queued message, taken off the queue to edit.
   onPullQueued?: () => string | undefined;
   mentions?: { index: MentionIndex; cwd: string; home: string };
+  // The input box, to empty it the moment Ctrl+C is handled.
+  prompt?: Ref<PromptHandle>;
 };
 
 // The bottom of the chat: what is working, what waits its turn, the input box and the hint line.
@@ -110,7 +112,7 @@ export function phaseOf(live: Live): string | undefined {
   return live.last === 'text' ? 'writing' : live.last;
 }
 
-export function ChatInput({ brain, live, served, queued, runs = [], jobs, busy, tip, history, commands, load, notice, context, folder, fresh, mode = 'ask', agent, onCycleMode, onSubmit, onCommand, onStop, onSendNow, onPullQueued, mentions }: ChatInputProps) {
+export function ChatInput({ brain, live, served, queued, runs = [], jobs, busy, tip, history, commands, load, notice, context, folder, fresh, mode = 'ask', agent, onCycleMode, onSubmit, onCommand, onStop, onSendNow, onPullQueued, mentions, prompt }: ChatInputProps) {
   const running = live !== undefined || runs.length > 0 || busy !== undefined;
   const [focus, setFocus] = useState<'input' | 'runs' | 'jobs'>('input');
   const jobList = jobs?.list ?? [];
@@ -159,6 +161,7 @@ export function ChatInput({ brain, live, served, queued, runs = [], jobs, busy, 
       {!live && busy && <Status verb={busy.verb} since={busy.since} />}
       {(live || queued.length > 0) && <Text> </Text>}
       <PromptBox
+        ref={prompt}
         active={where === 'input'}
         history={history}
         commands={commands}

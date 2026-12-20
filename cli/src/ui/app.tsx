@@ -34,7 +34,7 @@ import { type HeaderInfo, headerLines } from './header-lines.js';
 import { type AgentChoice, AgentPicker } from './agent-picker.js';
 import { ModelPicker } from './model-picker.js';
 import { CommandPermission } from './permission.js';
-import type { Draft } from './prompt.js';
+import type { PromptHandle } from './prompt.js';
 import { Screen, TerminalContext } from './screen.js';
 import { Setup } from './setup/setup.js';
 import { contentWidth } from './theme.js';
@@ -227,7 +227,7 @@ function Shell({ version, folder, services, resume = false, dev = false, onRepor
   const startedAt = useRef(Date.now());
   const sentHere = useRef(0);
   const [lastCtrlC, setLastCtrlC] = useState(0);
-  const [load, setLoad] = useState<Draft | undefined>(undefined);
+  const prompt = useRef<PromptHandle>(null);
   const [queued, setQueued] = useState<string[]>([]);
   // The queue as of the last render, for a key that takes from it before the next.
   const queuedNow = useRef<string[]>([]);
@@ -255,7 +255,6 @@ function Shell({ version, folder, services, resume = false, dev = false, onRepor
     clearTimeout(toastTimer.current);
     toastTimer.current = setTimeout(() => setToast(undefined), TOAST_MS);
   };
-  const fill = (text: string) => setLoad((d) => ({ text, seq: (d?.seq ?? 0) + 1 }));
 
   // Saved after each finished turn, so --continue has it however Trimates stops.
   useEffect(() => {
@@ -326,7 +325,8 @@ function Shell({ version, folder, services, resume = false, dev = false, onRepor
     if (!(key.ctrl && input === 'c')) return;
     if (lastCtrlC && Date.now() - lastCtrlC <= DOUBLE_PRESS_MS) return leave();
     setLastCtrlC(Date.now());
-    fill('');
+    // Emptied now rather than a render later: keys typed right after Ctrl+C go into the empty box, not out with it.
+    prompt.current?.clear();
     setQueued([]);
     setHeld(false);
     sendNext.current = undefined;
@@ -745,7 +745,7 @@ function Shell({ version, folder, services, resume = false, dev = false, onRepor
             jobs={{ list: shownJobs, frame, tail: (id, n) => (isAgentRun(id) ? agentRuns.tail(id, n) : jobs.tail(id, n)), viewRows: Math.max(4, rows - 14), onStop: (id) => void (isAgentRun(id) ? agentRuns.stop(id) : jobs.stop(id)) }}
             history={history}
             commands={dev ? [...COMMANDS, { name: '/crash', description: 'Crash on purpose, to test the way out' }] : COMMANDS}
-            {...(load ? { load } : {})}
+            prompt={prompt}
             {...(notice ? { notice } : {})}
             {...(fullness ? { context: fullness } : {})}
             onStop={stop}

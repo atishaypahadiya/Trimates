@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { renderAt, screen, tick, unmountAll } from '../test/render.js';
+import { at, renderAt, SCREEN_TEST_MS, screen, shows, tick, unmountAll } from '../test/render.js';
 import { FOLDER, services } from '../test/services.js';
 import { App, type ExitReport } from './app.js';
 
@@ -42,6 +42,17 @@ describe('Ctrl+C', () => {
     await tick();
     await expect.poll(() => screen(r.lastFrame()).below[0]).toMatch(/press Ctrl\+C again to exit/);
   }, 10_000);
+
+  it('empties a message recalled with ↑, and the next ↑ starts the walk through earlier messages over', async () => {
+    const { r } = app(services({}, { script: { replies: [['Four.']] } }));
+    const typed = (frame: string) => (screen(frame).box[1] ?? '').trimEnd();
+    await at(r, 'Ask Trimates anything', '2+2?');
+    await at(r, (f) => typed(f) === '  > 2+2?', '\r');
+    await at(r, 'Four.', '\x1b[A');
+    await at(r, (f) => typed(f) === '  > 2+2?', CTRL_C);
+    await at(r, (f) => /press Ctrl\+C again to exit/.test(screen(f).below[0] ?? '') && typed(f) === '  >', '\x1b[A');
+    await shows(r, (f) => typed(f) === '  > 2+2?');
+  }, SCREEN_TEST_MS);
 });
 
 describe('leaving and coming back', () => {

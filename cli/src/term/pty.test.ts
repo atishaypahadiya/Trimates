@@ -189,8 +189,14 @@ describe('the real terminal', { timeout: 90_000 }, () => {
   });
 
   it('keeps /crash for development: without TRIMATES_DEV it is not a command', () => {
-    // Ctrl+C empties the box a render after it is pressed: keys typed before then would be emptied with it.
-    const r = run([...enter('/crash'), { wait: 'Unknown command /crash' }, { send: '\x03' }, { shows: 'Ask Trimates anything' }, ...enter('/exit')]);
+    const r = run([...enter('/crash'), { wait: 'Unknown command /crash' }, { send: '\x03' }, ...enter('/exit')]);
+    expectRestored(r);
+    expect(r.code).toBe(0);
+  });
+
+  it('keeps the keys typed right after Ctrl+C: /exit typed before the emptied box is drawn still leaves', () => {
+    // Nothing waits for the screen between Ctrl+C and /exit: the box must take /exit, not empty it a render later.
+    const r = run([...type('a half thought'), { send: '\x03' }, { send: '/exit' }, { shows: '/exit' }, { send: '\r' }]);
     expectRestored(r);
     expect(r.code).toBe(0);
   });
