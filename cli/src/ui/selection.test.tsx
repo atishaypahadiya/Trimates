@@ -2,9 +2,9 @@ import { EventEmitter } from 'node:events';
 import stringWidth from 'string-width';
 import { afterEach, describe, expect, it } from 'vitest';
 import { TerminalInput } from '../term/terminal.js';
-import { renderAt, settled, tick, unmountAll, until } from '../test/render.js';
+import { at, renderAt, SCREEN_TEST_MS, shows, tick, unmountAll } from '../test/render.js';
 import { FOLDER, services } from '../test/services.js';
-import { App, TOAST_MS } from './app.js';
+import { App } from './app.js';
 import { type Entry, entryLines, stack } from './blocks.js';
 import { highlighted, type Line } from './lines.js';
 import { MULTI_CLICK_MS, TerminalContext } from './screen.js';
@@ -129,11 +129,9 @@ async function app(options: { clipboard?: (text: string) => Promise<void>; rows?
     80,
     options.rows ?? 40,
   );
-  await tick();
-  r.stdin.write('show me');
-  await tick();
-  r.stdin.write('\r');
-  await until(r, (f) => f.includes('dry-run'));
+  await at(r, 'no agent', 'show me');
+  await at(r, 'show me', '\r');
+  await shows(r, 'dry-run');
   const send = async (kind: 'M' | 'm', button: number, { row, col }: { row: number; col: number }) => {
     real.emit('data', Buffer.from(`\x1b[<${button};${col + 1};${row + 1}${kind}`));
     await tick();
@@ -163,14 +161,14 @@ describe('selecting with the mouse in the app', () => {
   it('never takes the hint in the empty box', async () => {
     const a = await app();
     a.r.stdin.write('!');
-    await expect.poll(() => a.r.lastFrame()).toContain('run shell command in');
+    await shows(a.r, 'run shell command in');
     const from = a.at('run shell');
     const to = a.at('command in', 'command in'.length - 1);
     await a.press(from);
     await a.drag(to);
     await a.release(to);
     expect(a.s.copied.join('')).not.toContain('run shell');
-  });
+  }, SCREEN_TEST_MS);
 
   it('copies a drag on release to pbcopy and the terminal, says so, then puts the hint back', async () => {
     const a = await app();
@@ -183,10 +181,9 @@ describe('selecting with the mouse in the app', () => {
     const copied = `${PROSE}\n\nfunction greet`;
     expect(a.s.copied).toEqual([copied]);
     expect(a.written).toContain(osc52(copied));
-    await expect.poll(() => a.r.lastFrame()).toMatch(/^ {2}Copied 3 lines/m);
-    await until(a.r, (f) => !f.includes('Copied 3 lines'), TOAST_MS + 1000);
-    await expect.poll(() => a.r.lastFrame()).toContain('/ for commands');
-  });
+    await shows(a.r, /^ {2}Copied 3 lines/m);
+    await shows(a.r, (f) => !f.includes('Copied 3 lines') && f.includes('/ for commands'));
+  }, SCREEN_TEST_MS);
 
   it('copies the same text dragged backward', async () => {
     const a = await app();
@@ -196,7 +193,7 @@ describe('selecting with the mouse in the app', () => {
     await a.drag(from);
     await a.release(from);
     expect(a.s.copied).toEqual([`${PROSE}\n\nfunction greet`]);
-  });
+  }, SCREEN_TEST_MS);
 
   it('says Copied for one line', async () => {
     const a = await app();
@@ -205,8 +202,8 @@ describe('selecting with the mouse in the app', () => {
     await a.drag({ ...from, col: from.col + 4 });
     await a.release({ ...from, col: from.col + 4 });
     expect(a.s.copied).toEqual(['greet']);
-    await expect.poll(() => a.r.lastFrame()).toMatch(/^ {2}Copied {2}/m);
-  });
+    await shows(a.r, /^ {2}Copied {2}/m);
+  }, SCREEN_TEST_MS);
 
   it('copies nothing on a single click, and nothing for a press on the input', async () => {
     const a = await app();
@@ -219,7 +216,7 @@ describe('selecting with the mouse in the app', () => {
     await a.release({ row: 2, col: 5 });
     expect(a.s.copied).toEqual([]);
     expect(a.written.filter((w) => w.startsWith('\x1b]52'))).toEqual([]);
-  });
+  }, SCREEN_TEST_MS);
 
   it('copies a word on a double-click and a code block on a triple-click', async () => {
     const a = await app();
@@ -235,7 +232,7 @@ describe('selecting with the mouse in the app', () => {
       await a.release(c);
     }
     expect(a.s.copied.at(-1)).toBe(CODE.join('\n'));
-  });
+  }, SCREEN_TEST_MS);
 
   it('drops the selection without copying when Escape is pressed mid-drag, or the window is resized', async () => {
     const a = await app();
@@ -251,10 +248,10 @@ describe('selecting with the mouse in the app', () => {
     await a.drag({ ...from, col: from.col + 8 });
     a.r.resize(100);
     // The selection is dropped once the new width is drawn and its effects have run; a person cannot release before that.
-    await settled(a.r, (f) => f.split('\n').some((l) => l.trim() === '─'.repeat(97)));
+    await shows(a.r, (f) => f.split('\n').some((l) => l.trim() === '─'.repeat(97)));
     await a.release({ ...from, col: from.col + 8 });
     expect(a.s.copied, 'after a resize').toEqual([]);
-  });
+  }, SCREEN_TEST_MS);
 
   it('keeps hold of text that scrolls away: the wheel and a drag at the top edge move the end, not the start', async () => {
     const long = Array.from({ length: 40 }, (_, i) => `- item ${i + 1}`).join('\n');
@@ -272,7 +269,7 @@ describe('selecting with the mouse in the app', () => {
     // began: 2 + 2 lines scrolled at the edge, 3 more by the wheel.
     expect(copied[0]).toBe(String(topBefore - 7).at(-1));
     expect(copied[1]).toBe(`• item ${topBefore - 6}`);
-  });
+  }, SCREEN_TEST_MS);
 
   it('still copies through the terminal when pbcopy fails, and says so once', async () => {
     const a = await app({ clipboard: () => Promise.reject(new Error('pbcopy: not found')) });
@@ -282,11 +279,12 @@ describe('selecting with the mouse in the app', () => {
       await a.release(p);
       await a.press(p);
       await a.release(p);
+      // Past the multi-click window, so the next two clicks are a double-click of their own.
       await new Promise((resolve) => setTimeout(resolve, MULTI_CLICK_MS + 50));
     }
     expect(a.written.filter((w) => w === osc52('~/projects/trimates/cli/src/ui.ts'))).toHaveLength(2);
-    const frame = await until(a.r, (f) => f.includes('pbcopy failed'));
+    const frame = await shows(a.r, 'pbcopy failed');
     expect(frame.match(/pbcopy failed/g)).toHaveLength(1);
     expect(frame).toContain('pbcopy failed (pbcopy: not found), so selections are copied through the');
-  });
+  }, SCREEN_TEST_MS);
 });

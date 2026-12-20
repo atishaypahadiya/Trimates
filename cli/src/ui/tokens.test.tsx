@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import type { FakeBrainScript } from '../test/fake-brain.js';
-import { renderAt, screen, tick, unmountAll, until } from '../test/render.js';
+import { at, renderAt, SCREEN_TEST_MS, screen, shows, unmountAll } from '../test/render.js';
 import { FOLDER, services } from '../test/services.js';
 import { App } from './app.js';
 import { contextWarning } from './chat.js';
@@ -13,10 +13,8 @@ function app(script: FakeBrainScript, columns = 80) {
   return { s, r };
 }
 async function say(r: ReturnType<typeof renderAt>, text: string) {
-  await tick();
-  r.stdin.write(text);
-  await tick();
-  r.stdin.write('\r');
+  await at(r, 'no agent', text);
+  await at(r, text, '\r');
 }
 // Every count the working line showed, in order.
 const counts = (frames: string) => [...frames.matchAll(/↓ ([\d.]+)(k?) tokens/g)].map((m) => Number(m[1]) * (m[2] ? 1000 : 1));
@@ -29,33 +27,30 @@ describe('the token count', () => {
       replies: [[{ tool: 'list_dir', input: { path: '.' } }], ['a'.repeat(400), { usage: { input: 1000, output: 40 } }, 'b'.repeat(40), { usage: { output: 500 } }, 'c']],
     });
     await say(r, 'go');
-    await until(r, (f) => f.includes('Worked for'), 5000);
+    const done = await shows(r, 'Worked for');
     const seen = counts(r.allFrames().split('Worked for')[0]!);
     expect(seen.length).toBeGreaterThan(2);
     expect(seen).toEqual([...seen].sort((a, b) => a - b));
     expect(seen).toContain(103);
     expect(seen).toContain(503);
     // At the end, the provider's own count for each request it counted; the estimate for the one it did not.
-    expect(screen(r.lastFrame()).transcript.at(-1)).toMatch(/^ {2}Worked for \ds · ↓ 503 tokens$/);
-  });
+    expect(screen(done).transcript.at(-1)).toMatch(/^ {2}Worked for \ds · ↓ 503 tokens$/);
+  }, SCREEN_TEST_MS);
 
   it('puts the count on the thinking line when the two would say the same time, and adds no second line', async () => {
     // Thinking takes the whole run, past the two seconds that earn a closing line.
     const { r } = app({ delayMs: 700, replies: [[{ thinking: 'Two' }, { thinking: ' and two.' }, { usage: { output: 1200 } }, 'Four.']] });
     await say(r, 'two and two?');
-    await until(r, (f) => f.includes('Four.'), 6000);
-    await until(r, (f) => f.includes('Thought for'));
-    expect(r.lastFrame()).toMatch(/Thought for \ds · ↓ 1\.2k tokens/);
-    expect(r.lastFrame()).not.toContain('Worked for');
-  });
+    const done = await shows(r, (f) => f.includes('Four.') && f.includes('Thought for'));
+    expect(done).toMatch(/Thought for \ds · ↓ 1\.2k tokens/);
+    expect(done).not.toContain('Worked for');
+  }, SCREEN_TEST_MS);
 
   it('says nothing more after a quick reply with no tools', async () => {
     const { r } = app({ replies: [['Hi.', { usage: { output: 3 } }]] });
     await say(r, 'hi');
-    await until(r, (f) => f.includes('Hi.'));
-    await tick();
-    expect(r.lastFrame()).not.toMatch(/Worked for|tokens/);
-  });
+    expect(await shows(r, 'Hi.')).not.toMatch(/Worked for|tokens/);
+  }, SCREEN_TEST_MS);
 });
 
 describe('how full the context is', () => {
@@ -73,18 +68,14 @@ describe('how full the context is', () => {
 
   it('shows in the footer once a reply has filled three quarters of the window', async () => {
     const { r } = app({ contextWindow: 2000, replies: [['Done.', { usage: { input: 1500, output: 60 } }]] });
-    await until(r, (f) => /no agent$/m.test(f));
-    expect(r.lastFrame()).not.toContain('% ctx');
+    expect(await shows(r, /no agent$/m)).not.toContain('% ctx');
     await say(r, 'go');
-    await until(r, (f) => f.includes('78% ctx'));
-    expect(screen(r.lastFrame()).below.join('\n')).toMatch(/78% ctx · claude-opus-5-5 · no agent$/m);
-  });
+    expect(screen(await shows(r, '78% ctx')).below.join('\n')).toMatch(/78% ctx · claude-opus-5-5 · no agent$/m);
+  }, SCREEN_TEST_MS);
 
   it('stays quiet where the provider does not say how much the model takes', async () => {
     const { r } = app({ replies: [['Done.', { usage: { input: 1_000_000, output: 60 } }]] });
     await say(r, 'go');
-    await until(r, (f) => f.includes('Done.'));
-    await tick();
-    expect(r.lastFrame()).not.toContain('% ctx');
-  });
+    expect(await shows(r, 'Done.')).not.toContain('% ctx');
+  }, SCREEN_TEST_MS);
 });

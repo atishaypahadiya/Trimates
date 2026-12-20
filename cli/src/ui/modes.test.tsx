@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import type { FakeBrainScript } from '../test/fake-brain.js';
-import { renderAt, screen, tick, unmountAll, until } from '../test/render.js';
+import { at, renderAt, SCREEN_TEST_MS, screen, shows, unmountAll } from '../test/render.js';
 import { services } from '../test/services.js';
 import { App } from './app.js';
 
@@ -24,17 +24,14 @@ const LEFT = '\x1b[D';
 function app(script: FakeBrainScript = {}, columns = 100) {
   const s = services({ trustedFolders: [folder] }, { script, home, env: { ANTHROPIC_API_KEY: 'sk-ant-test', PATH: process.env.PATH, SHELL: '/bin/sh' } });
   const r = renderAt(<App version="0.0.1" folder={folder} services={s} />, columns, 40);
-  return { s, r, footer: () => screen(r.lastFrame()).below.at(-1) ?? '' };
+  return { s, r };
 }
+const footer = (frame: string) => screen(frame).below.at(-1) ?? '';
+const input = (frame: string) => screen(frame).box[1] ?? '';
+const READY = 'no agent';
 async function say(r: ReturnType<typeof renderAt>, text: string) {
-  await tick();
-  r.stdin.write(text);
-  await tick();
-  r.stdin.write('\r');
-}
-async function press(r: ReturnType<typeof renderAt>, key: string) {
-  r.stdin.write(key);
-  await tick();
+  await at(r, READY, text);
+  await at(r, text, '\r');
 }
 
 describe('shift+tab', () => {
@@ -43,76 +40,64 @@ describe('shift+tab', () => {
     ['as the kitty keyboard protocol sends it', KITTY_SHIFT_TAB],
   ] as const)
     it(`cycles ask, auto and read-only, ${name}`, async () => {
-      const { r, footer } = app();
-      await until(r, (f) => f.includes('no agent'));
-      expect(footer()).toMatch(/^ {2}▸ ask on writes \(shift\+tab to cycle\) · \/ for commands +claude-opus-5-5 · no agent$/);
-      await press(r, key);
-      await expect.poll(footer).toMatch(/^ {2}▸▸ auto mode on \(shift\+tab to cycle\)/);
-      await press(r, key);
-      await expect.poll(footer).toMatch(/^ {2}▸ read-only \(shift\+tab to cycle\)/);
-      await press(r, key);
-      await expect.poll(footer).toMatch(/^ {2}▸ ask on writes/);
-      expect(screen(r.lastFrame()).box[1]).toMatch(/^ {2}> Ask Trimates/);
-    });
+      const { r } = app();
+      expect(footer(await at(r, READY, key))).toMatch(/^ {2}▸ ask on writes \(shift\+tab to cycle\) · \/ for commands +claude-opus-5-5 · no agent$/);
+      await at(r, (f) => /^ {2}▸▸ auto mode on \(shift\+tab to cycle\)/.test(footer(f)), key);
+      await at(r, (f) => /^ {2}▸ read-only \(shift\+tab to cycle\)/.test(footer(f)), key);
+      expect(input(await shows(r, (f) => /^ {2}▸ ask on writes/.test(footer(f))))).toMatch(/^ {2}> Ask Trimates/);
+    }, SCREEN_TEST_MS);
 
   it('does not complete a command in the slash menu', async () => {
     const { r } = app();
-    await tick();
-    await press(r, '/st');
-    await press(r, SHIFT_TAB);
-    expect(screen(r.lastFrame()).box[1]).toMatch(/^ {2}> \/st *$/);
-  });
+    await at(r, READY, '/st');
+    await at(r, (f) => /^ {2}> \/st *$/.test(input(f)), SHIFT_TAB);
+    expect(input(await shows(r, '/st'))).toMatch(/^ {2}> \/st *$/);
+  }, SCREEN_TEST_MS);
 });
 
 describe('the mode the footer shows is the one commands meet', () => {
   it('auto runs a command a rule could allow, with no question', async () => {
     const { r } = app({ replies: [[{ tool: 'run_shell', input: { command: 'touch auto.txt' } }], ['Made it.']] });
-    await tick();
-    await press(r, SHIFT_TAB);
+    await at(r, READY, SHIFT_TAB);
+    await shows(r, 'auto mode on');
     await say(r, 'make it');
-    await until(r, (f) => f.includes('Made it.'));
+    await shows(r, 'Made it.');
     expect(r.allFrames()).not.toContain('Run this command?');
     expect(existsSync(join(folder, 'auto.txt'))).toBe(true);
-  });
+  }, SCREEN_TEST_MS);
 
   it('auto still asks before deleting files recursively', async () => {
     const { r } = app({ replies: [[{ tool: 'run_shell', input: { command: 'rm -rf src' } }], ['Gone.']] });
-    await tick();
-    await press(r, SHIFT_TAB);
+    await at(r, READY, SHIFT_TAB);
+    await shows(r, 'auto mode on');
     await say(r, 'clean up');
-    await until(r, (f) => f.includes('Run this command?'));
+    await shows(r, 'Run this command?');
     expect(existsSync(join(folder, 'src'))).toBe(true);
-  });
+  }, SCREEN_TEST_MS);
 
   it('read-only refuses a write without asking, and the reply goes on', async () => {
     const { r } = app({ replies: [[{ tool: 'run_shell', input: { command: 'touch ro.txt' } }], ['I would have made ro.txt.']] });
-    await tick();
-    await press(r, SHIFT_TAB);
-    await press(r, SHIFT_TAB);
+    await at(r, READY, SHIFT_TAB);
+    await at(r, 'auto mode on', SHIFT_TAB);
+    await shows(r, '▸ read-only (');
     await say(r, 'make it');
-    await until(r, (f) => f.includes('I would have made ro.txt.'));
+    const done = await shows(r, 'I would have made ro.txt.');
     expect(r.allFrames()).not.toContain('Run this command?');
-    expect(r.lastFrame()).toContain('read-only mode');
+    expect(done).toContain('read-only mode');
     expect(existsSync(join(folder, 'ro.txt'))).toBe(false);
-  });
+  }, SCREEN_TEST_MS);
 });
 
 describe('the jobs badge', () => {
   it('counts what runs in the background, and ← in an empty box goes to the rows', async () => {
-    const { r, footer } = app({ replies: [[{ tool: 'start_background_shell', input: { command: 'sleep 30', label: 'watcher' } }], ['Started.']] });
+    const { r } = app({ replies: [[{ tool: 'start_background_shell', input: { command: 'sleep 30', label: 'watcher' } }], ['Started.']] });
     await say(r, 'watch');
-    await until(r, (f) => f.includes('Started.'));
-    await expect.poll(footer).toMatch(/· ← 1 job +claude-opus-5-5/);
-    await press(r, 'x');
-    await press(r, LEFT);
-    expect(r.lastFrame()).not.toContain('enter to see output');
+    await at(r, (f) => f.includes('Started.') && /· ← 1 job +claude-opus-5-5/.test(footer(f)), 'x');
+    await at(r, (f) => /^ {2}> x *$/.test(input(f)), LEFT);
     // With text in the box, ← only moves the cursor.
-    await press(r, '\x1b[C');
-    await press(r, '\x7f');
-    await press(r, LEFT);
-    await until(r, (f) => f.includes('❯ ') && f.includes('enter to see output'));
-    await press(r, 'x');
-    await until(r, (f) => /Shell · watcher · stopped/.test(f));
-    await expect.poll(footer).not.toContain('←');
-  });
+    expect(await at(r, (f) => /^ {2}> x *$/.test(input(f)), '\x1b[C', '\x7f')).not.toContain('enter to see output');
+    await at(r, (f) => /^ {2}> *$/.test(input(f)), LEFT);
+    await at(r, (f) => f.includes('❯ ') && f.includes('enter to see output'), 'x');
+    await shows(r, (f) => /Shell · watcher · stopped/.test(f) && !footer(f).includes('←'));
+  }, SCREEN_TEST_MS);
 });

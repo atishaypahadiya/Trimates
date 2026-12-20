@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import type { FakeBrainScript } from '../test/fake-brain.js';
-import { renderAt, screen, tick, unmountAll, until } from '../test/render.js';
+import { at, renderAt, SCREEN_TEST_MS, screen, shows, unmountAll } from '../test/render.js';
 import { services } from '../test/services.js';
 import { App } from './app.js';
 
@@ -26,64 +26,51 @@ function app(columns: number, script: FakeBrainScript = {}) {
   return { s, r };
 }
 // What is under the input box: the menu, or the hint line.
-const below = (r: ReturnType<typeof renderAt>) => screen(r.lastFrame()).below.join('\n');
-const box = (r: ReturnType<typeof renderAt>) => screen(r.lastFrame()).box[1]!;
-async function type(r: ReturnType<typeof renderAt>, ...keys: string[]) {
-  for (const key of keys) {
-    await tick();
-    r.stdin.write(key);
-  }
-  await tick();
-}
+const below = (frame: string) => screen(frame).below.join('\n');
+const box = (frame: string) => screen(frame).box[1]!;
+const READY = 'no agent';
 
 describe('@ in the input', () => {
   for (const columns of [80, 120])
     it(`opens a menu of the folder's files at ${columns} columns, as / opens one of commands`, async () => {
       const { r } = app(columns);
-      await type(r, 'look at @');
-      await until(r, () => below(r).includes('src/'));
-      expect(below(r)).toMatchSnapshot();
-      await type(r, 'cart');
-      await until(r, () => below(r).includes('Cart.tsx'));
-      expect(below(r)).toMatchSnapshot();
-    });
+      await at(r, READY, 'look at @');
+      expect(below(await at(r, (f) => below(f).includes('src/'), 'cart'))).toMatchSnapshot();
+      expect(below(await shows(r, (f) => below(f).includes('Cart.tsx')))).toMatchSnapshot();
+    }, SCREEN_TEST_MS);
 
   it('walks into a folder with Tab, takes a file with Enter, and closes with Escape', async () => {
     const { r } = app(80);
-    await type(r, '@sr');
-    await until(r, () => below(r).includes('❯ src/'));
-    await type(r, '\t');
-    await until(r, () => box(r).includes('@src/') && below(r).includes('src/components/'));
-    expect(below(r).split('\n').slice(0, 2)).toEqual(['  ❯ src/components/', '    src/app.ts']);
-    await type(r, '\x1b[B', '\r');
-    await until(r, () => box(r).includes('@src/app.ts '));
-    expect(below(r)).toContain('/ for commands');
-    await type(r, '@PL');
-    await until(r, () => below(r).includes('PLAN.md'));
-    await type(r, '\x1b');
-    await until(r, () => below(r).includes('/ for commands'));
-    expect(box(r)).toContain('@src/app.ts @PL');
-  });
+    await at(r, READY, '@sr');
+    await at(r, (f) => below(f).includes('❯ src/'), '\t');
+    const inside = await at(r, (f) => box(f).includes('@src/') && below(f).includes('src/components/'), '\x1b[B');
+    expect(below(inside).split('\n').slice(0, 2)).toEqual(['  ❯ src/components/', '    src/app.ts']);
+    await at(r, (f) => below(f).includes('❯ src/app.ts'), '\r');
+    // The space a taken file is followed by ends the line, where the screen drops it: the check after @PL shows it.
+    expect(below(await at(r, (f) => /> @src\/app\.ts$/.test(box(f).trimEnd()), '@PL'))).toContain('/ for commands');
+    await at(r, (f) => below(f).includes('PLAN.md'), '\x1b');
+    expect(box(await shows(r, (f) => below(f).includes('/ for commands')))).toContain('@src/app.ts @PL');
+  }, SCREEN_TEST_MS);
 
   it('never offers credentials or what is ignored', async () => {
     const { r } = app(80);
-    await type(r, '@');
-    await until(r, () => below(r).includes('src/'));
-    expect(below(r)).not.toMatch(/\.env|node_modules/);
-    await type(r, 'env');
-    await until(r, () => !below(r).includes('src/'));
-    expect(below(r)).not.toContain('.env');
-  });
+    await at(r, READY, '@');
+    expect(below(await at(r, (f) => below(f).includes('src/'), 'env'))).not.toMatch(/\.env|node_modules/);
+    expect(below(await shows(r, (f) => !below(f).includes('src/')))).not.toContain('.env');
+  }, SCREEN_TEST_MS);
 
   it('tells the model what each @ points at, and stops a message whose path leads nowhere', async () => {
     const { s, r } = app(80, { replies: [['Read it.']] });
-    await type(r, 'check @src/nope.ts', '\r');
-    await until(r, () => below(r).includes('Nothing at'));
-    expect(below(r)).toContain('✗ Nothing at @src/nope.ts in ~/shop');
-    expect(box(r)).toContain('check @src/nope.ts');
-    await type(r, '\x7f'.repeat('nope.ts'.length), 'app.ts', '\x1b', '\r');
-    await until(r, () => r.lastFrame().includes('Read it.'));
+    await at(r, READY, 'check @src/nope.ts');
+    await at(r, (f) => box(f).includes('check @src/nope.ts'), '\r');
+    const stopped = await at(r, (f) => below(f).includes('Nothing at'), '\x7f'.repeat('nope.ts'.length));
+    expect(below(stopped)).toContain('✗ Nothing at @src/nope.ts in ~/shop');
+    expect(box(stopped)).toContain('check @src/nope.ts');
+    await at(r, (f) => box(f).trimEnd().endsWith('check @src/'), 'app.ts');
+    await at(r, (f) => box(f).includes('check @src/app.ts'), '\x1b');
+    await at(r, (f) => below(f).includes('/ for commands'), '\r');
+    await shows(r, 'Read it.');
     const sent = s.brains.flatMap((b) => b.sent)[0]!.messages.at(-1)!;
     expect(sent.role === 'user' && sent.content).toBe('The user pointed at these with @:\n@src/app.ts is the file ~/shop/src/app.ts\n\ncheck @src/app.ts');
-  });
+  }, SCREEN_TEST_MS);
 });

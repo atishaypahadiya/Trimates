@@ -102,23 +102,24 @@ export const tick = () => new Promise((resolve) => setTimeout(resolve, 20));
 
 // For what waits on something outside the frame, such as a provider's answer: a fixed tick is too short on a slow machine.
 export async function until(r: { lastFrame: () => string }, shown: (frame: string) => boolean, ms = 2000) {
-  for (const start = Date.now(); !shown(r.lastFrame()) && Date.now() - start < ms; ) await tick();
+  for (const start = performance.now(); !shown(r.lastFrame()) && performance.now() - start < ms; ) await tick();
   return r.lastFrame();
 }
 
 // For a check on the whole screen: until it shows what is wanted and nothing new has been drawn for quietMs.
 // A frame that matches can still be followed by one drawn mid-change, and an effect of the last render
-// (a selection dropped on resize) runs only after its frame is out.
+// (a selection dropped on resize) runs only after its frame is out. It keeps time by the monotonic clock,
+// which a test that fakes Date leaves running.
 export async function settled(r: { lastFrame: () => string; drawn: () => number }, shown: (frame: string) => boolean, { quietMs = 150, ms = 4000 } = {}) {
-  const start = Date.now();
+  const start = performance.now();
   let count = r.drawn();
-  let since = Date.now();
-  while (Date.now() - start < ms) {
+  let since = performance.now();
+  while (performance.now() - start < ms) {
     await tick();
     if (r.drawn() !== count) {
       count = r.drawn();
-      since = Date.now();
-    } else if (Date.now() - since >= quietMs && shown(r.lastFrame())) return r.lastFrame();
+      since = performance.now();
+    } else if (performance.now() - since >= quietMs && shown(r.lastFrame())) return r.lastFrame();
   }
   return r.lastFrame();
 }
