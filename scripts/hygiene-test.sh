@@ -208,6 +208,45 @@ run "$dir" all; expect 'allow: nor in all mode' fail 'matches a private term'
 git_ -C "$dir" update-ref refs/remotes/origin/main HEAD
 run "$dir" history main; expect 'allow: once origin/main holds the allow file, it counts' pass
 
+# The root terms file is the scratch repository's own, so it is staged as it
+# is rather than written over, which would change the terms the run reads.
+# terms_path_case <name> <path to add> <pass|fail>
+terms_path_case() {
+  local name=$1 path=$2 want=$3 needle=''
+  [[ $want == pass ]] || needle='is private and must not be committed'
+  local dir
+  dir=$(repo "$name")
+  mkdir -p "$dir/$(dirname "$path")"
+  [[ -e $dir/$path ]] || printf 'x\n' > "$dir/$path"
+  git_ -C "$dir" add -f -- "$path"
+  run "$dir" staged; expect "$name: staged" "$want" "$needle"
+  git_ -C "$dir" commit -q -m 'adds a file'
+  run "$dir" all; expect "$name: all" "$want" "$needle"
+  run "$dir" history main; expect "$name: history" "$want" "$needle"
+}
+
+echo
+echo 'A private terms file, its link or a backup: refused whatever the terms file says'
+terms_path_case terms-trimates '.trimates-private-terms' fail
+terms_path_case terms-itten '.itten-private-terms' fail
+terms_path_case terms-erlang '.erlang-private-terms' fail
+terms_path_case terms-kerckhoffs '.kerckhoffs-private-terms' fail
+terms_path_case terms-bare 'private-terms' fail
+terms_path_case terms-bak 'private-terms.bak1' fail
+terms_path_case terms-dated-bak 'private-terms.bak-2026-12-06' fail
+terms_path_case terms-local '.trimates-private-terms.local' fail
+terms_path_case terms-tilde 'private-terms~' fail
+terms_path_case terms-nested 'packages/itten/.itten-private-terms' fail
+terms_path_case terms-upper 'PRIVATE-TERMS' fail
+terms_path_case terms-dir 'private-terms/list' fail
+
+echo
+echo 'Code that reads a terms file is not one'
+terms_path_case terms-code 'scripts/lib/private-terms.js' pass
+terms_path_case terms-code-nested 'packages/itten/scripts/lib/private-terms.js' pass
+terms_path_case terms-code-ts 'src/private-terms.ts' pass
+terms_path_case terms-code-prefixed 'scripts/.itten-private-terms.js' fail
+
 # email_case <name> <author email> <committer email> <pass|fail>
 email_case() {
   local name=$1 author=$2 committer=$3 want=$4 needle=''
