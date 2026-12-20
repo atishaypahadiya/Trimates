@@ -17,7 +17,7 @@ There is no `--help` flag. The command treats `--help` as an unknown option.
 | Flag | Value | Source |
 |---|---|---|
 | `<dir>` | The directory to scan. | Usage line |
-| `--out <file>` | Where the report is written. Without it, the report is written to `dist/reports/<basename of dir>/report.json` inside the Kerckhoffs checkout. | `OPTIONS` in `lib/options.js` |
+| `--out <file>` | The file the report goes to; by default, `dist/reports/<basename of dir>/report.json` inside the Kerckhoffs checkout. | `OPTIONS` in `lib/options.js` |
 | `--live <url>` | An app on loopback to send requests to, in addition to the static scan. | `OPTIONS` in `lib/options.js` |
 | `--live-db` | Also asks the owner's Postgres on loopback, at the URL in `KERCKHOFFS_LIVE_DATABASE_URL`, about the project's functions and protected columns, in transactions that are always rolled back. | `OPTIONS` in `lib/options.js` |
 | `--version` | Prints the version and the commit of this checkout on standard output. | `OPTIONS` in `lib/options.js` |

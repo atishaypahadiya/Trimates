@@ -6,7 +6,7 @@
 // value: the placeholder of the argument the flag takes, if it takes one.
 // alone: the flag is a whole invocation by itself, with no <dir>.
 export const OPTIONS = [
-  { flag: '--out', value: '<file>', description: 'Where the report is written. Without it, the report is written to `dist/reports/<basename of dir>/report.json` inside the Kerckhoffs checkout.' },
+  { flag: '--out', value: '<file>', description: 'The file the report goes to; by default, `dist/reports/<basename of dir>/report.json` inside the Kerckhoffs checkout.' },
   { flag: '--live', value: '<url>', description: 'An app on loopback to send requests to, in addition to the static scan.' },
   { flag: '--live-db', description: 'Also asks the owner\'s Postgres on loopback, at the URL in `KERCKHOFFS_LIVE_DATABASE_URL`, about the project\'s functions and protected columns, in transactions that are always rolled back.' },
   { flag: '--version', alone: true, description: 'Prints the version and the commit of this checkout on standard output.' },
