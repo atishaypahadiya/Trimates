@@ -1,5 +1,5 @@
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
-import { existsSync, readdirSync } from 'node:fs';
+import { existsSync, lstatSync, readdirSync } from 'node:fs';
 import { basename, dirname } from 'node:path';
 import { holdsSecrets, isSecret, resolvePath, SECRET_GLOBS, tidy } from './paths.js';
 import type { ToolContext } from './types.js';
@@ -403,9 +403,52 @@ export function gitRisk(args: string[], cwd: string, home: string): string | und
   }
   const [sub, ...rest] = args.slice(i);
   const end = rest.indexOf('--');
-  const bad = (end === -1 ? rest : rest.slice(0, end)).find(gitDangerous);
+  const options = end === -1 ? rest : rest.slice(0, end);
+  const bad = options.find(gitDangerous);
   if (sub && bad) return `git ${sub} ${bad.split('=')[0]} runs a program or writes where Trimates cannot check`;
-  return repoRisk(dir);
+  const inside = options.find((a) => looksInside(sub, a));
+  if (sub && inside) return `git ${sub} ${inside} looks inside the repositories nested in this one, whose own settings could run programs`;
+  return repoRisk(dir) ?? (sub && !SEES_NO_NESTED.has(sub) ? nestedRepoRisk(sub, dir) : undefined);
+}
+
+// Subcommands that, with the overrides and the options above, never look inside a nested repository.
+// git add and diff's plumbing check whether one's work tree changed whatever diff.ignoreSubmodules says, and
+// git add has no option to stop it, so any other subcommand first reads the settings of each one.
+const SEES_NO_NESTED = new Set([...GIT_READ, 'branch', 'tag', 'remote', 'reflog', 'config', 'worktree', 'version', 'help']);
+
+// What a repository committed inside this one, with its own .git, sets up that git would run, and so on
+// for those nested in it. A link in place of one could lead back up, so past a few levels Trimates asks.
+function nestedRepoRisk(sub: string, dir: string, depth = 0): string | undefined {
+  const top = git(['rev-parse', '--show-toplevel'], dir);
+  if (!top) return undefined;
+  if (depth > 4) return `git ${sub} could look inside repositories nested deeper than Trimates follows`;
+  const listed = spawnSync('git', ['ls-files', '--stage', '-z'], { cwd: top, env: { ...process.env, ...GIT_SAFETY }, stdio: ['ignore', 'pipe', 'ignore'], timeout: 3000, maxBuffer: 256 * 1024 ** 2 });
+  if (listed.status !== 0) return `git could not list this repository’s files, so Trimates cannot check the repositories nested in it, which git ${sub} could look inside`;
+  for (const entry of listed.stdout.toString().split('\0')) {
+    if (!entry.startsWith('160000 ')) continue;
+    const path = entry.slice(entry.indexOf('\t') + 1);
+    const inner = `${top}/${path}`;
+    if (!existsSync(`${inner}/.git`)) continue;
+    const why = repoRisk(inner) ?? nestedRepoRisk(sub, inner, depth + 1);
+    if (why) return `git ${sub} looks inside the repository nested at ${path}, where ${why}`;
+  }
+  return undefined;
+}
+
+// Options with which git looks inside a nested repository, or runs git there, with that repository's own
+// settings, which no check here reads. They outrank the overrides every git Trimates runs gets. Taken by any
+// abbreviation, as git takes them; --ignore-submodules alone means all, and --submodule alone means log, which
+// still reads the nested repository's objects with its settings, so a partial clone there could fetch.
+function looksInside(sub: string | undefined, a: string): boolean {
+  if (!a.startsWith('--') || a === '--') return false;
+  const name = longName(a);
+  const value = a.includes('=') ? a.slice(a.indexOf('=') + 1) : undefined;
+  if (!name) return false;
+  if ('recurse-submodules'.startsWith(name)) return true;
+  if ('ignore-submodules'.startsWith(name)) return value !== undefined && value !== 'all' && value !== 'dirty';
+  if ('submodule'.startsWith(name)) return value !== 'short';
+  // describe checks for changes with diff's plumbing, which no config keeps out of a nested work tree.
+  return sub === 'describe' && ('dirty'.startsWith(name) || 'broken'.startsWith(name));
 }
 
 // The settings in a repository's own config that cannot make git run a program, or read a file Trimates has
@@ -453,13 +496,51 @@ export function unsafeKeys(status: number | null, stdout: string): string[] | un
 export function repoRisk(dir: string, env: Record<string, string> = {}): string | undefined {
   if (!existsSync(dir)) return undefined;
   const config = spawnSync('git', CONFIG_QUERY, { cwd: dir, env: { ...process.env, ...env, ...GIT_SAFETY }, stdio: ['ignore', 'pipe', 'ignore'], timeout: 3000 });
-  const keys = unsafeKeys(config.status, config.stdout?.toString() ?? '');
+  const listing = config.stdout?.toString() ?? '';
+  const keys = unsafeKeys(config.status, listing);
   if (!keys) return 'git could not list this repository’s settings, so Trimates cannot check what it would run';
   if (keys.some((k) => /^filter\./i.test(k))) return 'this repository sets up filter programs for git to run';
   if (keys.length) return `this repository’s git config sets ${keys.slice(0, 3).join(', ')}${keys.length > 3 ? ` and ${keys.length - 3} more` : ''}, which Trimates does not run git with unasked`;
   // The empty-tree attributes stop .gitattributes, not .git/info/attributes.
   const gitDir = git(['rev-parse', '--absolute-git-dir'], dir, env);
-  if (gitDir && existsSync(`${gitDir}/info/attributes`)) return 'this repository has its own attributes, which can run programs';
+  if (!gitDir) return undefined;
+  if (existsSync(`${gitDir}/info/attributes`)) return 'this repository has its own attributes, which can run programs';
+  return nestedRisk(entries(listing, true), dir, env);
+}
+
+const LOOKS_INSIDE = 'this repository has git look inside the repositories nested in it, whose own settings could run programs';
+
+// Each key and value of git config --list -z, without the scope --show-scope puts before it.
+const entries = (listing: string, scoped: boolean) => listing.split('\0').filter((_, i) => !scoped || i % 2 === 1).filter(Boolean);
+
+// submodule.<name>.ignore, from the config or from .gitmodules, outranks the diff.ignoreSubmodules every git
+// Trimates runs gets, and none, untracked or a value git cannot read has it look inside the nested repository.
+const weakIgnore = (listed: string[]) =>
+  listed.some((e) => {
+    const [key, value] = e.includes('\n') ? [e.slice(0, e.indexOf('\n')), e.slice(e.indexOf('\n') + 1)] : [e, undefined];
+    return /^submodule\..+\.ignore$/i.test(key) && value !== 'all' && value !== 'dirty';
+  });
+
+// git reads .gitmodules from the work tree, or failing that from the index, or from HEAD; all three are read
+// here. A blob missing from a partial clone is never fetched for it.
+function nestedRisk(config: string[], dir: string, env: Record<string, string>): string | undefined {
+  if (weakIgnore(config)) return LOOKS_INSIDE;
+  const run = (args: string[], input?: string) =>
+    spawnSync('git', args, { cwd: dir, env: { ...process.env, ...env, GIT_NO_LAZY_FETCH: '1', ...GIT_SAFETY }, input, stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'ignore'], timeout: 3000 });
+  const sources: string[][] = [];
+  const top = git(['rev-parse', '--show-toplevel'], dir, env);
+  if (top && lstatSync(`${top}/.gitmodules`, { throwIfNoEntry: false })) sources.push(['--file', `${top}/.gitmodules`]);
+  const blobs = run(['cat-file', '--batch-check'], ':.gitmodules\nHEAD:.gitmodules\n');
+  if (blobs.status !== 0) return 'git could not say whether this repository has a .gitmodules, so Trimates cannot check whether git would look inside the repositories nested in it';
+  for (const line of blobs.stdout.toString().split('\n')) {
+    const blob = /^([0-9a-f]{40,64}) blob /.exec(line);
+    if (blob) sources.push(['--blob', blob[1]!]);
+  }
+  for (const source of sources) {
+    const listed = run(['config', '--list', '-z', ...source]);
+    if (listed.status !== 0) return 'git could not read this repository’s .gitmodules, so Trimates cannot check whether git would look inside the repositories nested in it';
+    if (weakIgnore(entries(listed.stdout.toString(), false))) return LOOKS_INSIDE;
+  }
   return undefined;
 }
 
@@ -563,7 +644,14 @@ export function rebuild(parsed: Parsed, cwd: string, home: string): string {
 // Settings for git that override a repository's own, since a downloaded repository's config could otherwise
 // run a program: on git status (core.fsmonitor), on any command (core.hooksPath), to check a signature (gpg),
 // or as a filter its .gitattributes names, which git then reads from the empty tree instead.
+// A repository nested inside keeps its own config, which nothing here reads, and git runs inside it with that
+// config to see whether its work tree changed (whose filters run), to show its diff, or to recurse into it,
+// a fetch or a pull included.
+// dirty still shows a nested repository whose committed commit moved, as a short line, without looking in.
 const GIT_OVERRIDES: [string, string][] = [
+  ['diff.ignoreSubmodules', 'dirty'],
+  ['diff.submodule', 'short'],
+  ['submodule.recurse', 'false'],
   ['core.fsmonitor', 'false'],
   ['core.hooksPath', '/dev/null'],
   ['safe.bareRepository', 'explicit'],
