@@ -129,6 +129,12 @@ describe('an Itten check on the screen', () => {
       const frame = await shows(r, 'Run Itten (read-only)');
       expect(fake.calls()).toEqual([]);
       expect(body(frame)).toContain("don't ask again for Itten on");
+      // Every line of why it is safe, wrapped or not, starts under the command, inside the border.
+      const box = body(frame).split('\n');
+      const from = box.findIndex((l) => l.includes('Itten opens the page'));
+      const explanation = box.slice(from, box.findIndex((l, i) => i > from && /^ {2}│ +│$/.test(l.trimEnd())));
+      expect(explanation.length).toBeGreaterThan(columns < 120 ? 1 : 0);
+      for (const line of explanation) expect(line).toMatch(/^ {2}│ {3}\S/);
       expect(steady(body(frame))).toMatchSnapshot();
     }, SCREEN_TEST_MS);
 
@@ -182,6 +188,33 @@ describe('an Itten check on the screen', () => {
     const done = await shows(r, 'one layout error');
     expect(screen(done).transcript.join('\n')).toMatch(/✗ Ran Itten\n {4}stopped after \d+\.\ds/);
   }, SCREEN_TEST_MS);
+});
+
+describe('the row of a scan under way', () => {
+  const transcript = (frame: string) => screen(frame).transcript.join('\n');
+  for (const columns of [60, 80, 120]) {
+    it(`says Running Itten while it checks, and Ran Itten once it has, at ${columns} columns`, async () => {
+      const running = ittenApp({ hang: true }, columns);
+      await say(running.r, 'how does my landing page look?');
+      await yes(running.r);
+      expect(transcript(await shows(running.r, /^ {2}[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] Running Itten *$/m))).not.toContain('Ran Itten');
+      const done = ittenApp({}, columns);
+      await say(done.r, 'how does my landing page look?');
+      await yes(done.r);
+      const finished = transcript(await shows(done.r, (f) => f.includes('one layout error') && /● Ran Itten\n/.test(f)));
+      expect(finished).not.toContain('Running Itten');
+    }, SCREEN_TEST_MS);
+
+    it(`says Running Kerckhoffs while it scans, and Ran Kerckhoffs once it has, at ${columns} columns`, async () => {
+      const running = app({ hang: true }, columns);
+      await say(running.r, 'is my app secure?');
+      expect(transcript(await shows(running.r, /^ {2}[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] Running Kerckhoffs *$/m))).not.toContain('Ran Kerckhoffs');
+      const done = app({}, columns);
+      await say(done.r, 'is my app secure?');
+      const finished = transcript(await shows(done.r, (f) => f.includes('two high-severity issues') && /● Ran Kerckhoffs\n/.test(f)));
+      expect(finished).not.toContain('Running Kerckhoffs');
+    }, SCREEN_TEST_MS);
+  }
 });
 
 describe('the findings, opened', () => {

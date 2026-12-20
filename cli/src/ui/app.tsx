@@ -26,7 +26,7 @@ import { isTrusted, trust } from '../config/trust.js';
 import { modelName, SERVER_NAMES, type ServerKind } from '../local/detect.js';
 import { errorMessage, scrub } from '../term/errors.js';
 import type { Services } from '../services.js';
-import { collapsible, duration, entryLines, runningToolLine, stack } from './blocks.js';
+import { ctrlOGroup, duration, entryLines, runningToolLine, stack } from './blocks.js';
 import { ChatInput } from './chat.js';
 import { COMMANDS, SHORTCUTS } from './commands.js';
 import { useConversation } from './conversation.js';
@@ -309,15 +309,11 @@ function Shell({ version, folder, services, resume = false, dev = false, onRepor
 
   useInput((input, key) => {
     if (key.ctrl && input === 'o') {
-      const latest = convo.entries.findLastIndex(collapsible);
-      if (latest === -1) return;
-      // Tools that ran together open together.
-      let first = latest;
-      while (convo.entries[latest]!.kind === 'tool' && convo.entries[first - 1]?.kind === 'tool') first--;
-      const group = Array.from({ length: latest - first + 1 }, (_, i) => first + i).filter((i) => collapsible(convo.entries[i]!));
+      const group = ctrlOGroup(convo.entries, !!convo.live?.tools.length);
+      if (!group.length) return;
       return setExpanded((now) => {
         const next = new Set(now);
-        const open = next.has(latest);
+        const open = next.has(group.at(-1)!);
         for (const i of group) open ? next.delete(i) : next.add(i);
         return next;
       });

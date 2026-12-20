@@ -4,7 +4,9 @@ import { TerminalInput } from '../term/terminal.js';
 import { renderAt, screen, tick, unmountAll } from '../test/render.js';
 import { FOLDER, services } from '../test/services.js';
 import { App } from './app.js';
-import { diffLines, entryLines, planLines } from './blocks.js';
+import { TOOLS, toolLabel } from '../tools/index.js';
+import type { ToolContext } from '../tools/types.js';
+import { diffLines, doing, entryLines, planLines, runningToolLine } from './blocks.js';
 import { lineText } from './lines.js';
 import { type Answer, Permission } from './permission.js';
 import { Runs } from './runs.js';
@@ -176,5 +178,17 @@ describe('the rows of parallel work', () => {
     r.stdin.write('\x1b[A');
     await tick();
     expect(left).toBe(1);
+  });
+});
+
+describe('the row of a tool under way', () => {
+  it('says what every tool is doing while it runs, from the label that says what it did', () => {
+    const ctx: ToolContext = { cwd: '/p', home: '/h', setCwd: () => {}, signal: new AbortController().signal, env: {} };
+    const inputs = [{}, { inspector: 'itten' }, { inspector: 'kerckhoffs' }];
+    const verbs = new Set(TOOLS.flatMap((t) => inputs.map((input) => toolLabel({ id: 'x', name: t.spec.name, input }, ctx).verb)));
+    verbs.add(toolLabel({ id: 'x', name: 'no_such_tool', input: {} }, ctx).verb);
+    for (const verb of verbs) expect(doing(verb).split(' ')[0], verb).toMatch(/ing$/);
+    expect(runningToolLine('⠋', 'Ran', 'Itten', 80).map(lineText)).toEqual(['⠋ Running Itten']);
+    expect(runningToolLine('⠋', 'Read output of', 'job-1 · dev server', 80).map(lineText)).toEqual(['⠋ Reading output of job-1 · dev server']);
   });
 });
