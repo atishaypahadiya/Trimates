@@ -1,0 +1,9 @@
+The Public Suffix List in this folder (public_suffix_list.dat) is licensed
+under the Mozilla Public License 2.0. The bundled file keeps the licence
+header it was published with; README.md in this folder names its source,
+the commit it was taken at and the lines removed from it.
+
+Full licence text: https://mozilla.org/MPL/2.0/
+
+The rest of this repository is under the MIT License in the LICENSE file at
+its root.

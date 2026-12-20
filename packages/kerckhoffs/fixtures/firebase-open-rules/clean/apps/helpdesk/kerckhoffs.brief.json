@@ -1,0 +1,13 @@
+{
+  "brief": 1,
+  "firestore": {
+    "{document=**}": {
+      "access": "signed-in",
+      "reason": "Only support staff have accounts, and every agent works every ticket."
+    },
+    "tickets/{ticketId}": {
+      "access": "signed-in",
+      "reason": "Every agent works every ticket."
+    }
+  }
+}

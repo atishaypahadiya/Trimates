@@ -1,0 +1,37 @@
+# Scans every twin of the live database fixtures with --live-db against a
+# real local Supabase, the database alone, started by the pinned Supabase
+# CLI on 127.0.0.1 (scripts/live-db-check.sh). Nothing outside the runner
+# is contacted but the image registries. Not part of npm test, which needs
+# no Docker.
+name: live-db
+
+on:
+  push:
+    branches: [main, 'build-*']
+    # Every change but prose runs this: no check or probe reads a .md file.
+    # A release tag runs every time: path filters do not apply to tag pushes.
+    tags: ['v*']
+    paths-ignore: ['**/*.md']
+  pull_request:
+    paths-ignore: ['**/*.md']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  live-db:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      # The version matches SUPABASE_CLI_VERSION in scripts/live-db-check.sh.
+      - uses: supabase/setup-cli@689adcfb80d947100a1eab127289b97d1fb07b13 # v3.2.0
+        with:
+          version: 3.7.0
+      - run: bash scripts/live-db-check.sh --stack supabase

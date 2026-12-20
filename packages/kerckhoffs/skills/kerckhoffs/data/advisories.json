@@ -1,0 +1,1488 @@
+{
+  "compiled": "2026-12-16",
+  "rows": [
+    {
+      "ghsa": "GHSA-8hc4-vh64-cxmj",
+      "cve": "CVE-2024-39338",
+      "package": "axios",
+      "affected": ">= 1.3.2, <= 1.7.3",
+      "fixed": [
+        "1.7.4"
+      ],
+      "severity": "high",
+      "reachability": "url-from-input",
+      "checked": "2026-12-18",
+      "source": "https://github.com/advisories/GHSA-8hc4-vh64-cxmj"
+    },
+    {
+      "ghsa": "GHSA-jr5f-v2jv-69x6",
+      "cve": "CVE-2025-27152",
+      "package": "axios",
+      "affected": [
+        "< 0.30.0",
+        ">= 1.0.0, < 1.8.2"
+      ],
+      "fixed": [
+        "0.30.0",
+        "1.8.2"
+      ],
+      "severity": "high",
+      "nvd": {
+        "severity": "medium",
+        "note": "NVD primary 5.3 MEDIUM; GitHub 7.7 HIGH."
+      },
+      "reachability": "url-from-input",
+      "checked": "2026-12-18",
+      "source": "https://github.com/advisories/GHSA-jr5f-v2jv-69x6"
+    },
+    {
+      "ghsa": "GHSA-4hjh-wcwx-xvwj",
+      "cve": "CVE-2025-58754",
+      "package": "axios",
+      "affected": [
+        ">= 0.28.0, < 0.30.2",
+        ">= 1.0.0, < 1.12.0"
+      ],
+      "fixed": [
+        "0.30.2",
+        "1.12.0"
+      ],
+      "severity": "high",
+      "reachability": "url-from-input",
+      "checked": "2026-12-18",
+      "source": "https://github.com/advisories/GHSA-4hjh-wcwx-xvwj"
+    },
+    {
+      "ghsa": "GHSA-43fc-jf86-j433",
+      "cve": "CVE-2026-25639",
+      "package": "axios",
+      "affected": [
+        "<= 0.30.2",
+        ">= 1.0.0, <= 1.13.4"
+      ],
+      "fixed": [
+        "0.30.3",
+        "1.13.5"
+      ],
+      "severity": "high",
+      "reachability": "always",
+      "lookFor": "A config object parsed from request input and passed to axios.",
+      "checked": "2026-12-18",
+      "source": "https://github.com/advisories/GHSA-43fc-jf86-j433"
+    },
+    {
+      "ghsa": "GHSA-6chq-wfr3-2hj9",
+      "cve": "CVE-2026-42035",
+      "package": "axios",
+      "affected": [
+        "<= 0.31.0",
+        ">= 1.0.0, < 1.15.1"
+      ],
+      "fixed": [
+        "0.31.1",
+        "1.15.1"
+      ],
+      "severity": "high",
+      "reachability": "always",
+      "lookFor": "Needs prototype pollution elsewhere in the process.",
+      "checked": "2026-12-18",
+      "source": "https://github.com/advisories/GHSA-6chq-wfr3-2hj9"
+    },
+    {
+      "ghsa": "GHSA-pf86-5x62-jrwf",
+      "cve": "CVE-2026-42033",
+      "package": "axios",
+      "affected": [
+        "<= 0.31.0",
+        ">= 1.0.0, < 1.15.1"
+      ],
+      "fixed": [
+        "0.31.1",
+        "1.15.1"
+      ],
+      "severity": "high",
+      "reachability": "always",
+      "lookFor": "Needs prototype pollution elsewhere in the process.",
+      "checked": "2026-12-18",
+      "source": "https://github.com/advisories/GHSA-pf86-5x62-jrwf"
+    },
+    {
+      "ghsa": "GHSA-pmwg-cvhr-8vh7",
+      "cve": "CVE-2026-42043",
+      "package": "axios",
+      "affected": [
+        "<= 0.31.0",
+        ">= 1.0.0, < 1.15.1"
+      ],
+      "fixed": [
+        "0.31.1",
+        "1.15.1"
+      ],
+      "severity": "high",
+      "nvd": {
+        "severity": "critical",
+        "note": "NVD primary 10.0 CRITICAL; GitHub 7.2 HIGH."
+      },
+      "reachability": "always",
+      "lookFor": "A proxy from HTTP_PROXY or HTTPS_PROXY with NO_PROXY as the boundary, and a URL from input or a redirect from a server the app calls.",
+      "checked": "2026-12-18",
+      "source": "https://github.com/advisories/GHSA-pmwg-cvhr-8vh7"
+    },
+    {
+      "ghsa": "GHSA-q8qp-cvcw-x6jj",
+      "cve": "CVE-2026-42264",
+      "package": "axios",
+      "affected": ">= 1.0.0, < 1.15.2",
+      "fixed": [
+        "1.15.2"
+      ],
+      "severity": "high",
+      "nvd": {
+        "severity": "critical",
+        "note": "NVD primary 9.1 CRITICAL; GitHub 7.4 HIGH."
+      },
+      "reachability": "always",
+      "lookFor": "Needs prototype pollution elsewhere in the process.",
+      "checked": "2026-12-18",
+      "source": "https://github.com/advisories/GHSA-q8qp-cvcw-x6jj"
+    },
+    {
+      "ghsa": "GHSA-35jp-ww65-95wh",
+      "cve": "CVE-2026-44494",
+      "package": "axios",
+      "affected": ">= 1.0.0, < 1.16.0",
+      "fixed": [
+        "1.16.0"
+      ],
+      "severity": "high",
+      "reachability": "always",
+      "lookFor": "Needs prototype pollution elsewhere in the process.",
+      "checked": "2026-12-18",
+      "source": "https://github.com/advisories/GHSA-35jp-ww65-95wh"
+    },
+    {
+      "ghsa": "GHSA-3g43-6gmg-66jw",
+      "cve": "CVE-2026-44495",
+      "package": "axios",
+      "affected": [
+        ">= 0.19.0, < 0.31.1",
+        ">= 1.0.0, < 1.15.2"
+      ],
+      "fixed": [
+        "0.31.1",
+        "1.15.2"
+      ],
+      "severity": "high",
+      "reachability": "always",
+      "lookFor": "Needs prototype pollution elsewhere in the process.",
+      "checked": "2026-12-18",
+      "source": "https://github.com/advisories/GHSA-3g43-6gmg-66jw"
+    },
+    {
+      "ghsa": "GHSA-pjwm-pj3p-43mv",
+      "cve": "CVE-2026-44492",
+      "package": "axios",
+      "affected": [
+        "<= 0.31.1",
+        ">= 1.15.0, < 1.16.0"
+      ],
+      "fixed": [
+        "0.32.0",
+        "1.16.0"
+      ],
+      "severity": "high",
+      "reachability": "always",
+      "lookFor": "A proxy from HTTP_PROXY or HTTPS_PROXY with NO_PROXY as the boundary, and a URL from input or a redirect from a server the app calls.",
+      "checked": "2026-12-18",
+      "source": "https://github.com/advisories/GHSA-pjwm-pj3p-43mv"
+    },
+    {
+      "ghsa": "GHSA-777c-7fjr-54vf",
+      "cve": "CVE-2026-44488",
+      "package": "axios",
+      "affected": ">= 1.7.0, < 1.16.0",
+      "fixed": [
+        "1.16.0"
+      ],
+      "severity": "high",
+      "reachability": "always",
+      "lookFor": "The fetch adapter (chosen or picked by the runtime) relied on for maxContentLength or maxBodyLength: a server the app calls can send an oversized body.",
+      "checked": "2026-12-18",
+      "source": "https://github.com/advisories/GHSA-777c-7fjr-54vf"
+    },
+    {
+      "ghsa": "GHSA-hfxv-24rg-xrqf",
+      "cve": "CVE-2026-44496",
+      "package": "axios",
+      "affected": [
+        "<= 0.31.1",
+        ">= 1.0.0, < 1.16.0"
+      ],
+      "fixed": [
+        "0.32.0",
+        "1.16.0"
+      ],
+      "severity": "high",
+      "reachability": "always",
+      "lookFor": "An XSRF cookie name taken from input, in a browser.",
+      "checked": "2026-12-18",
+      "source": "https://github.com/advisories/GHSA-hfxv-24rg-xrqf"
+    },
+    {
+      "ghsa": "GHSA-j5f8-grm9-p9fc",
+      "cve": "CVE-2026-44486",
+      "package": "axios",
+      "affected": [
+        "<= 0.31.1",
+        ">= 1.0.0, < 1.16.0"
+      ],
+      "fixed": [
+        "0.32.0",
+        "1.16.0"
+      ],
+      "severity": "high",
+      "reachability": "always",
+      "lookFor": "Node, an authenticated proxy and redirects followed: a server the app calls can redirect it and receive the proxy credentials.",
+      "checked": "2026-12-18",
+      "source": "https://github.com/advisories/GHSA-j5f8-grm9-p9fc"
+    },
+    {
+      "ghsa": "GHSA-p92q-9vqr-4j8v",
+      "cve": "CVE-2026-44487",
+      "package": "axios",
+      "affected": [
+        "<= 0.31.1",
+        ">= 1.0.0, < 1.16.0"
+      ],
+      "fixed": [
+        "0.32.0",
+        "1.16.0"
+      ],
+      "severity": "high",
+      "reachability": "always",
+      "lookFor": "Node, an authenticated proxy and redirects followed: a server the app calls can redirect it and receive the proxy credentials.",
+      "checked": "2026-12-18",
+      "source": "https://github.com/advisories/GHSA-p92q-9vqr-4j8v"
+    },
+    {
+      "ghsa": "GHSA-gcfj-64vw-6mp9",
+      "cve": "CVE-2026-67320",
+      "package": "axios",
+      "affected": [
+        ">= 0.31.1, < 0.33.0",
+        ">= 1.15.2, < 1.18.0"
+      ],
+      "fixed": [
+        "0.33.0",
+        "1.18.0"
+      ],
+      "severity": "high",
+      "reachability": "always",
+      "lookFor": "Needs prototype pollution elsewhere in the process.",
+      "checked": "2026-12-18",
+      "source": "https://github.com/advisories/GHSA-gcfj-64vw-6mp9"
+    },
+    {
+      "ghsa": "GHSA-3pq3-5fj3-cg6v",
+      "cve": "CVE-2026-101898",
+      "package": "axios",
+      "affected": ">= 1.13.0, < 1.20.0",
+      "fixed": [
+        "1.20.0"
+      ],
+      "severity": "high",
+      "reachability": "url-from-input",
+      "checked": "2026-12-18",
+      "source": "https://github.com/advisories/GHSA-3pq3-5fj3-cg6v"
+    },
+    {
+      "ghsa": "GHSA-542g-h47m-68v8",
+      "cve": "CVE-2026-101901",
+      "package": "axios",
+      "affected": ">= 1.13.0, < 1.20.0",
+      "fixed": [
+        "1.20.0"
+      ],
+      "severity": "high",
+      "reachability": "always",
+      "lookFor": "httpVersion: 2 on Node: an endpoint that is down, hostile or not HTTP/2 can crash the process.",
+      "checked": "2026-12-18",
+      "source": "https://github.com/advisories/GHSA-542g-h47m-68v8"
+    },
+    {
+      "ghsa": "GHSA-c29m-xwm3-cm6r",
+      "cve": "CVE-2026-101903",
+      "package": "axios",
+      "affected": ">= 1.16.1, < 1.20.0",
+      "fixed": [
+        "1.20.0"
+      ],
+      "severity": "high",
+      "reachability": "url-from-input",
+      "checked": "2026-12-18",
+      "source": "https://github.com/advisories/GHSA-c29m-xwm3-cm6r"
+    },
+    {
+      "ghsa": "GHSA-m8m8-qj5v-23w3",
+      "cve": "CVE-2026-101905",
+      "package": "axios",
+      "affected": ">= 1.15.2, < 1.20.0",
+      "fixed": [
+        "1.20.0"
+      ],
+      "severity": "high",
+      "reachability": "always",
+      "lookFor": "Needs prototype pollution elsewhere in the process.",
+      "checked": "2026-12-18",
+      "source": "https://github.com/advisories/GHSA-m8m8-qj5v-23w3"
+    },
+    {
+      "ghsa": "GHSA-mghh-pgcx-3jjj",
+      "cve": "CVE-2026-101906",
+      "package": "axios",
+      "affected": ">= 1.15.0, < 1.20.0",
+      "fixed": [
+        "1.20.0"
+      ],
+      "severity": "high",
+      "reachability": "always",
+      "lookFor": "NO_PROXY with a proxy from the environment, and redirects followed: a server the app calls can send a crafted Location.",
+      "checked": "2026-12-18",
+      "source": "https://github.com/advisories/GHSA-mghh-pgcx-3jjj"
+    },
+    {
+      "ghsa": "GHSA-r4gj-5m52-g5wh",
+      "cve": "CVE-2026-101907",
+      "package": "axios",
+      "affected": ">= 1.17.0, < 1.20.0",
+      "fixed": [
+        "1.20.0"
+      ],
+      "severity": "high",
+      "reachability": "always",
+      "lookFor": "The fetch adapter with maxRedirects: 0 relied on against SSRF: a URL from input or a server the app calls can redirect it.",
+      "checked": "2026-12-18",
+      "source": "https://github.com/advisories/GHSA-r4gj-5m52-g5wh"
+    },
+    {
+      "ghsa": "GHSA-x97p-jq2g-jp4f",
+      "cve": "CVE-2026-101909",
+      "package": "axios",
+      "affected": [
+        ">= 0.28.0, < 0.34.0",
+        ">= 1.15.1, < 1.20.0"
+      ],
+      "fixed": [
+        "0.34.0",
+        "1.20.0"
+      ],
+      "severity": "high",
+      "reachability": "always",
+      "lookFor": "Needs prototype pollution elsewhere in the process.",
+      "checked": "2026-12-18",
+      "source": "https://github.com/advisories/GHSA-x97p-jq2g-jp4f"
+    },
+    {
+      "ghsa": "GHSA-77r5-gw3j-2mpf",
+      "cve": "CVE-2024-34350",
+      "package": "next",
+      "affected": ">= 13.4.0, < 13.5.1",
+      "fixed": [
+        "13.5.1"
+      ],
+      "severity": "high",
+      "reachability": "always",
+      "lookFor": "A route that uses rewrites.",
+      "checked": "2026-12-18",
+      "source": "https://github.com/advisories/GHSA-77r5-gw3j-2mpf"
+    },
+    {
+      "ghsa": "GHSA-fr5h-rqp8-mj6g",
+      "cve": "CVE-2024-34351",
+      "package": "next",
+      "affected": ">= 13.4.0, < 14.1.1",
+      "fixed": [
+        "14.1.1"
+      ],
+      "severity": "high",
+      "reachability": "server-actions-app-router",
+      "checked": "2026-12-18",
+      "source": "https://github.com/advisories/GHSA-fr5h-rqp8-mj6g"
+    },
+    {
+      "ghsa": "GHSA-fq54-2j52-jc42",
+      "cve": "CVE-2024-39693",
+      "package": "next",
+      "affected": ">= 13.3.1, < 13.5.0",
+      "fixed": [
+        "13.5.0"
+      ],
+      "severity": "high",
+      "reachability": "always",
+      "checked": "2026-12-18",
+      "source": "https://github.com/advisories/GHSA-fq54-2j52-jc42"
+    },
+    {
+      "ghsa": "GHSA-gp8f-8m3g-qvj9",
+      "cve": "CVE-2024-46982",
+      "package": "next",
+      "affected": [
+        ">= 13.5.1, < 13.5.7",
+        ">= 14.0.0, < 14.2.10"
+      ],
+      "fixed": [
+        "13.5.7",
+        "14.2.10"
+      ],
+      "severity": "high",
+      "reachability": "always",
+      "lookFor": "Non-dynamic server-rendered routes in the Pages Router, not hosted on Vercel.",
+      "checked": "2026-12-18",
+      "source": "https://github.com/advisories/GHSA-gp8f-8m3g-qvj9"
+    },
+    {
+      "ghsa": "GHSA-7gfc-8cq8-jh5f",
+      "cve": "CVE-2024-51479",
+      "package": "next",
+      "affected": ">= 9.5.5, < 14.2.15",
+      "fixed": [
+        "14.2.15"
+      ],
+      "severity": "high",
+      "reachability": "middleware-auth",
+      "checked": "2026-12-18",
+      "source": "https://github.com/advisories/GHSA-7gfc-8cq8-jh5f"
+    },
+    {
+      "ghsa": "GHSA-f82v-jwr5-mffw",
+      "cve": "CVE-2025-29927",
+      "package": "next",
+      "affected": [
+        ">= 12.0.0, < 12.3.5",
+        ">= 13.0.0, < 13.5.9",
+        ">= 14.0.0, < 14.2.25",
+        ">= 15.0.0, < 15.2.3"
+      ],
+      "fixed": [
+        "12.3.5",
+        "13.5.9",
+        "14.2.25",
+        "15.2.3"
+      ],
+      "noFix": [
+        {
+          "range": ">= 11.1.4, < 12.0.0",
+          "nearest": "12.3.5",
+          "note": "11.x has no patch. GitHub's range starts at 12.0.0; the maintainer advisory and the CVE record start at 11.1.4."
+        }
+      ],
+      "severity": "critical",
+      "reachability": "middleware-auth",
+      "checked": "2026-12-18",
+      "source": "https://github.com/advisories/GHSA-f82v-jwr5-mffw"
+    },
+    {
+      "ghsa": "GHSA-67rr-84xm-4c7r",
+      "cve": "CVE-2025-49826",
+      "package": "next",
+      "affected": ">= 15.0.4-canary.51, < 15.1.8",
+      "fixed": [
+        "15.1.8"
+      ],
+      "severity": "high",
+      "reachability": "always",
+      "checked": "2026-12-18",
+      "source": "https://github.com/advisories/GHSA-67rr-84xm-4c7r"
+    },
+    {
+      "ghsa": "GHSA-9qr9-h5gf-34mp",
+      "cve": null,
+      "package": "next",
+      "affected": [
+        ">= 14.3.0-canary.77, < 15.0.5",
+        ">= 15.1.0-canary.0, < 15.1.9",
+        ">= 15.2.0-canary.0, < 15.2.6",
+        ">= 15.3.0-canary.0, < 15.3.6",
+        ">= 15.4.0-canary.0, < 15.4.8",
+        ">= 15.5.0-canary.0, < 15.5.7",
+        ">= 16.0.0-canary.0, < 16.0.7"
+      ],
+      "fixed": [
+        "15.0.5",
+        "15.1.9",
+        "15.2.6",
+        "15.3.6",
+        "15.4.8",
+        "15.5.7",
+        "16.0.7"
+      ],
+      "severity": "critical",
+      "reachability": "server-actions-app-router",
+      "checked": "2026-12-18",
+      "source": "https://github.com/advisories/GHSA-9qr9-h5gf-34mp"
+    },
+    {
+      "ghsa": "GHSA-mwv6-3258-q52c",
+      "cve": null,
+      "package": "next",
+      "affected": [
+        ">= 13.3.0, < 14.2.34",
+        ">= 15.0.0-canary.0, < 15.0.6",
+        ">= 15.1.1-canary.0, < 15.1.10",
+        ">= 15.2.0-canary.0, < 15.2.7",
+        ">= 15.3.0-canary.0, < 15.3.7",
+        ">= 15.4.0-canary.0, < 15.4.9",
+        ">= 15.5.1-canary.0, < 15.5.8",
+        ">= 15.6.0-canary.0, < 15.6.0-canary.59",
+        ">= 16.0.0-beta.0, < 16.0.9",
+        ">= 16.1.0-canary.0, < 16.1.0-canary.17"
+      ],
+      "fixed": [
+        "14.2.34",
+        "15.0.6",
+        "15.1.10",
+        "15.2.7",
+        "15.3.7",
+        "15.4.9",
+        "15.5.8",
+        "15.6.0-canary.59",
+        "16.0.9",
+        "16.1.0-canary.17"
+      ],
+      "severity": "high",
+      "reachability": "server-actions-app-router",
+      "checked": "2026-12-18",
+      "source": "https://github.com/advisories/GHSA-mwv6-3258-q52c"
+    },
+    {
+      "ghsa": "GHSA-5j59-xgg2-r9c4",
+      "cve": null,
+      "package": "next",
+      "affected": [
+        ">= 13.3.1-canary.0, < 14.2.35",
+        ">= 15.0.6, < 15.0.7",
+        ">= 15.1.10, < 15.1.11",
+        ">= 15.2.7, < 15.2.8",
+        ">= 15.3.7, < 15.3.8",
+        ">= 15.4.9, < 15.4.10",
+        ">= 15.5.8, < 15.5.9",
+        ">= 15.6.0-canary.59, < 15.6.0-canary.60",
+        ">= 16.0.9, < 16.0.10",
+        ">= 16.1.0-canary.17, < 16.1.0-canary.19"
+      ],
+      "fixed": [
+        "14.2.35",
+        "15.0.7",
+        "15.1.11",
+        "15.2.8",
+        "15.3.8",
+        "15.4.10",
+        "15.5.9",
+        "15.6.0-canary.60",
+        "16.0.10",
+        "16.1.0-canary.19"
+      ],
+      "severity": "high",
+      "reachability": "server-actions-app-router",
+      "checked": "2026-12-18",
+      "source": "https://github.com/advisories/GHSA-5j59-xgg2-r9c4"
+    },
+    {
+      "ghsa": "GHSA-h25m-26qc-wcjf",
+      "cve": null,
+      "package": "next",
+      "affected": [
+        ">= 13.0.0, < 15.0.8",
+        ">= 15.1.1-canary.0, < 15.1.12",
+        ">= 15.2.0-canary.0, < 15.2.9",
+        ">= 15.3.0-canary.0, < 15.3.9",
+        ">= 15.4.0-canary.0, < 15.4.11",
+        ">= 15.5.1-canary.0, < 15.5.10",
+        ">= 15.6.0-canary.0, < 15.6.0-canary.61",
+        ">= 16.0.0-beta.0, < 16.0.11",
+        ">= 16.1.0-canary.0, < 16.1.5"
+      ],
+      "fixed": [
+        "15.0.8",
+        "15.1.12",
+        "15.2.9",
+        "15.3.9",
+        "15.4.11",
+        "15.5.10",
+        "15.6.0-canary.61",
+        "16.0.11",
+        "16.1.5"
+      ],
+      "severity": "high",
+      "reachability": "server-actions-app-router",
+      "checked": "2026-12-18",
+      "source": "https://github.com/advisories/GHSA-h25m-26qc-wcjf"
+    },
+    {
+      "ghsa": "GHSA-q4gf-8mx6-v5v3",
+      "cve": null,
+      "package": "next",
+      "affected": [
+        ">= 13.0.0, < 15.5.15",
+        ">= 16.0.0-beta.0, < 16.2.3"
+      ],
+      "fixed": [
+        "15.5.15",
+        "16.2.3"
+      ],
+      "severity": "high",
+      "reachability": "server-actions-app-router",
+      "checked": "2026-12-18",
+      "source": "https://github.com/advisories/GHSA-q4gf-8mx6-v5v3"
+    },
+    {
+      "ghsa": "GHSA-267c-6grr-h53f",
+      "cve": "CVE-2026-44575",
+      "package": "next",
+      "affected": [
+        ">= 15.2.0, < 15.5.16",
+        ">= 16.0.0, < 16.2.5"
+      ],
+      "fixed": [
+        "15.5.16",
+        "16.2.5"
+      ],
+      "severity": "high",
+      "reachability": "middleware-auth",
+      "checked": "2026-12-18",
+      "source": "https://github.com/advisories/GHSA-267c-6grr-h53f"
+    },
+    {
+      "ghsa": "GHSA-26hh-7cqf-hhc6",
+      "cve": "CVE-2026-45109",
+      "package": "next",
+      "affected": [
+        ">= 15.2.0, < 15.5.18",
+        ">= 16.0.0, < 16.2.6"
+      ],
+      "fixed": [
+        "15.5.18",
+        "16.2.6"
+      ],
+      "severity": "high",
+      "reachability": "middleware-auth",
+      "checked": "2026-12-18",
+      "source": "https://github.com/advisories/GHSA-26hh-7cqf-hhc6"
+    },
+    {
+      "ghsa": "GHSA-36qx-fr4f-26g5",
+      "cve": "CVE-2026-44573",
+      "package": "next",
+      "affected": [
+        ">= 12.2.0, < 15.5.16",
+        ">= 16.0.0, < 16.2.5"
+      ],
+      "fixed": [
+        "15.5.16",
+        "16.2.5"
+      ],
+      "severity": "high",
+      "reachability": "middleware-auth",
+      "checked": "2026-12-18",
+      "source": "https://github.com/advisories/GHSA-36qx-fr4f-26g5"
+    },
+    {
+      "ghsa": "GHSA-492v-c6pp-mqqv",
+      "cve": "CVE-2026-44574",
+      "package": "next",
+      "affected": [
+        ">= 15.4.0, < 15.5.16",
+        ">= 16.0.0, < 16.2.5"
+      ],
+      "fixed": [
+        "15.5.16",
+        "16.2.5"
+      ],
+      "severity": "high",
+      "reachability": "middleware-auth",
+      "checked": "2026-12-18",
+      "source": "https://github.com/advisories/GHSA-492v-c6pp-mqqv"
+    },
+    {
+      "ghsa": "GHSA-8h8q-6873-q5fj",
+      "cve": null,
+      "package": "next",
+      "affected": [
+        ">= 13.0.0, < 15.5.16",
+        ">= 16.0.0, < 16.2.5"
+      ],
+      "fixed": [
+        "15.5.16",
+        "16.2.5"
+      ],
+      "severity": "high",
+      "reachability": "server-actions-app-router",
+      "checked": "2026-12-18",
+      "source": "https://github.com/advisories/GHSA-8h8q-6873-q5fj"
+    },
+    {
+      "ghsa": "GHSA-c4j6-fc7j-m34r",
+      "cve": "CVE-2026-44578",
+      "package": "next",
+      "affected": [
+        ">= 13.4.13, < 15.5.16",
+        ">= 16.0.0, < 16.2.5"
+      ],
+      "fixed": [
+        "15.5.16",
+        "16.2.5"
+      ],
+      "severity": "high",
+      "reachability": "websocket-upgrade",
+      "checked": "2026-12-18",
+      "source": "https://github.com/advisories/GHSA-c4j6-fc7j-m34r"
+    },
+    {
+      "ghsa": "GHSA-mg66-mrh9-m8jx",
+      "cve": "CVE-2026-44579",
+      "package": "next",
+      "affected": [
+        ">= 15.0.0, < 15.5.16",
+        ">= 16.0.0, < 16.2.5"
+      ],
+      "fixed": [
+        "15.5.16",
+        "16.2.5"
+      ],
+      "severity": "high",
+      "reachability": "server-actions-app-router",
+      "checked": "2026-12-18",
+      "source": "https://github.com/advisories/GHSA-mg66-mrh9-m8jx"
+    },
+    {
+      "ghsa": "GHSA-6gpp-xcg3-4w24",
+      "cve": "CVE-2026-64642",
+      "package": "next",
+      "affected": ">= 16.0.0, < 16.2.11",
+      "fixed": [
+        "16.2.11"
+      ],
+      "severity": "high",
+      "reachability": "middleware-auth",
+      "checked": "2026-12-18",
+      "source": "https://github.com/advisories/GHSA-6gpp-xcg3-4w24"
+    },
+    {
+      "ghsa": "GHSA-89xv-2m56-2m9x",
+      "cve": "CVE-2026-64649",
+      "package": "next",
+      "affected": [
+        ">= 14.1.1, < 15.5.21",
+        ">= 16.0.0, < 16.2.11"
+      ],
+      "fixed": [
+        "15.5.21",
+        "16.2.11"
+      ],
+      "severity": "high",
+      "nvd": {
+        "severity": "medium",
+        "note": "NVD primary 6.5 MEDIUM; GitHub 8.3 HIGH."
+      },
+      "reachability": "always",
+      "lookFor": "Server Actions with a Host header that isn't pinned: a custom server, next start or standalone output below 14.2, or no proxy in front that pins Host and X-Forwarded-Host.",
+      "checked": "2026-12-18",
+      "source": "https://github.com/advisories/GHSA-89xv-2m56-2m9x"
+    },
+    {
+      "ghsa": "GHSA-m99w-x7hq-7vfj",
+      "cve": "CVE-2026-64641",
+      "package": "next",
+      "affected": [
+        ">= 13.0.0, < 15.5.21",
+        ">= 16.0.0, < 16.2.11"
+      ],
+      "fixed": [
+        "15.5.21",
+        "16.2.11"
+      ],
+      "severity": "high",
+      "reachability": "server-actions-app-router",
+      "checked": "2026-12-18",
+      "source": "https://github.com/advisories/GHSA-m99w-x7hq-7vfj"
+    },
+    {
+      "ghsa": "GHSA-p9j2-gv94-2wf4",
+      "cve": "CVE-2026-64645",
+      "package": "next",
+      "affected": [
+        ">= 12.0.0, < 15.5.21",
+        ">= 16.0.0, < 16.2.11"
+      ],
+      "fixed": [
+        "15.5.21",
+        "16.2.11"
+      ],
+      "severity": "high",
+      "nvd": {
+        "severity": "medium",
+        "note": "NVD primary 6.1 MEDIUM; GitHub 8.3 HIGH."
+      },
+      "reachability": "rewrite-from-input",
+      "checked": "2026-12-18",
+      "source": "https://github.com/advisories/GHSA-p9j2-gv94-2wf4"
+    },
+    {
+      "ghsa": "GHSA-2xp9-vwfh-vxw4",
+      "cve": null,
+      "package": "next",
+      "affected": [
+        ">= 10.0.0, < 15.5.24",
+        ">= 16.0.0, < 16.3.3"
+      ],
+      "fixed": [
+        "15.5.24",
+        "16.3.3"
+      ],
+      "severity": "critical",
+      "reachability": "always",
+      "lookFor": "An AVIF source reaching the image optimizer (a local or remotePatterns image, or a static .avif import with a blur placeholder), whatever images.formats says; images.unoptimized or a custom loader avoids it.",
+      "checked": "2026-12-18",
+      "source": "https://github.com/advisories/GHSA-2xp9-vwfh-vxw4"
+    },
+    {
+      "ghsa": "GHSA-p293-qw3h-jr36",
+      "cve": "CVE-2026-75604",
+      "package": "next",
+      "affected": [
+        ">= 13.4.0, < 15.5.24",
+        ">= 16.0.0, < 16.3.3"
+      ],
+      "fixed": [
+        "15.5.24",
+        "16.3.3"
+      ],
+      "severity": "critical",
+      "reachability": "windows-hosting",
+      "checked": "2026-12-18",
+      "source": "https://github.com/advisories/GHSA-p293-qw3h-jr36"
+    },
+    {
+      "ghsa": "GHSA-vcvr-r3jv-pc5j",
+      "cve": null,
+      "package": "next",
+      "affected": ">= 16.2.0, < 16.3.6",
+      "fixed": [
+        "16.3.6"
+      ],
+      "severity": "critical",
+      "nvd": {
+        "severity": "medium",
+        "note": "The maintainer advisory names CVE-2026-94545, which GitHub lists on none; NVD has it as the upstream satori issue, deferred, with only GitHub's CNA score of 5.3 MEDIUM."
+      },
+      "reachability": "next-og",
+      "checked": "2026-12-18",
+      "source": "https://github.com/advisories/GHSA-vcvr-r3jv-pc5j"
+    },
+    {
+      "ghsa": "GHSA-cjq9-62q9-8jv4",
+      "cve": "CVE-2026-94483",
+      "package": "next",
+      "affected": ">= 16.0.0, < 16.3.8",
+      "fixed": [
+        "16.3.8"
+      ],
+      "severity": "high",
+      "nvd": {
+        "severity": "medium",
+        "note": "NVD primary 6.5 MEDIUM; GitHub 8.3 HIGH."
+      },
+      "reachability": "always",
+      "lookFor": "images.remotePatterns allowing a host whose DNS isn't trusted.",
+      "checked": "2026-12-18",
+      "source": "https://github.com/advisories/GHSA-cjq9-62q9-8jv4"
+    },
+    {
+      "ghsa": "GHSA-2464-fhr4-w9xw",
+      "cve": null,
+      "package": "next",
+      "affected": [
+        ">= 10.0.0, <= 15.5.27",
+        ">= 16.0.0, <= 16.4.0"
+      ],
+      "fixed": [
+        "15.5.28",
+        "16.4.1"
+      ],
+      "severity": "critical",
+      "nvd": {
+        "severity": "high",
+        "note": "The maintainer advisory names CVE-2026-96889, which GitHub lists on none; NVD shows Red Hat's 7.8 HIGH, awaiting analysis."
+      },
+      "reachability": "always",
+      "lookFor": "The image optimizer on glibc Linux with sharp below 0.35.5 (the fix only bumps sharp). The title names SVG files, but in 15.5.27 an SVG source never reaches sharp, so images.dangerouslyAllowSVG being off is not read as safe; images.unoptimized or a custom loader avoids the optimizer.",
+      "checked": "2026-12-18",
+      "source": "https://github.com/advisories/GHSA-2464-fhr4-w9xw"
+    },
+    {
+      "ghsa": "GHSA-673q-mjm6-r5xr",
+      "cve": null,
+      "package": "next",
+      "affected": ">= 16.0.0, <= 16.4.0",
+      "fixed": [
+        "16.4.1"
+      ],
+      "severity": "critical",
+      "reachability": "use-cache-typed-arrays",
+      "checked": "2026-12-18",
+      "source": "https://github.com/advisories/GHSA-673q-mjm6-r5xr"
+    },
+    {
+      "ghsa": "GHSA-p3m5-59mp-jv5r",
+      "cve": "CVE-2026-94482",
+      "package": "next",
+      "affected": [
+        ">= 13.0.0, <= 15.5.27",
+        ">= 16.0.0, <= 16.4.0"
+      ],
+      "fixed": [
+        "15.5.28",
+        "16.4.1"
+      ],
+      "severity": "high",
+      "reachability": "server-actions-app-router",
+      "checked": "2026-12-18",
+      "source": "https://github.com/advisories/GHSA-p3m5-59mp-jv5r"
+    },
+    {
+      "ghsa": "GHSA-fv66-9v8q-g76r",
+      "cve": "CVE-2025-55182",
+      "package": "react-server-dom-parcel",
+      "affected": [
+        "= 19.0.0",
+        ">= 19.1.0, < 19.1.2",
+        "= 19.2.0"
+      ],
+      "fixed": [
+        "19.0.1",
+        "19.1.2",
+        "19.2.1"
+      ],
+      "severity": "critical",
+      "reachability": "always",
+      "lookFor": "Any use of React Server Components through this package.",
+      "checked": "2026-12-18",
+      "source": "https://github.com/advisories/GHSA-fv66-9v8q-g76r"
+    },
+    {
+      "ghsa": "GHSA-2m3v-v2m8-q956",
+      "cve": "CVE-2025-55184",
+      "package": "react-server-dom-parcel",
+      "affected": [
+        ">= 19.0.0, < 19.0.2",
+        ">= 19.1.0, < 19.1.3",
+        ">= 19.2.0, < 19.2.2"
+      ],
+      "fixed": [
+        "19.0.2",
+        "19.1.3",
+        "19.2.2"
+      ],
+      "severity": "high",
+      "reachability": "always",
+      "lookFor": "Any use of React Server Components through this package.",
+      "checked": "2026-12-18",
+      "source": "https://github.com/advisories/GHSA-2m3v-v2m8-q956"
+    },
+    {
+      "ghsa": "GHSA-7gmr-mq3h-m5h9",
+      "cve": "CVE-2025-67779",
+      "package": "react-server-dom-parcel",
+      "affected": [
+        ">= 19.0.2, < 19.0.3",
+        ">= 19.1.3, < 19.1.4",
+        ">= 19.2.2, < 19.2.3"
+      ],
+      "fixed": [
+        "19.0.3",
+        "19.1.4",
+        "19.2.3"
+      ],
+      "severity": "high",
+      "reachability": "always",
+      "lookFor": "Any use of React Server Components through this package.",
+      "checked": "2026-12-18",
+      "source": "https://github.com/advisories/GHSA-7gmr-mq3h-m5h9"
+    },
+    {
+      "ghsa": "GHSA-83fc-fqcc-2hmg",
+      "cve": "CVE-2026-23864",
+      "package": "react-server-dom-parcel",
+      "affected": [
+        ">= 19.0.0, < 19.0.4",
+        ">= 19.1.0-canary-7130d0c6-20241212, < 19.1.5",
+        ">= 19.2.0-canary-63779030-20250328, < 19.2.4"
+      ],
+      "fixed": [
+        "19.0.4",
+        "19.1.5",
+        "19.2.4"
+      ],
+      "severity": "high",
+      "reachability": "always",
+      "lookFor": "Any use of React Server Components through this package.",
+      "checked": "2026-12-18",
+      "source": "https://github.com/advisories/GHSA-83fc-fqcc-2hmg"
+    },
+    {
+      "ghsa": "GHSA-479c-33wc-g2pg",
+      "cve": "CVE-2026-23869",
+      "package": "react-server-dom-parcel",
+      "affected": [
+        ">= 19.0.0, < 19.0.5",
+        ">= 19.1.0, < 19.1.6",
+        ">= 19.2.0, < 19.2.5"
+      ],
+      "fixed": [
+        "19.0.5",
+        "19.1.6",
+        "19.2.5"
+      ],
+      "severity": "high",
+      "reachability": "always",
+      "lookFor": "Any use of React Server Components through this package.",
+      "checked": "2026-12-18",
+      "source": "https://github.com/advisories/GHSA-479c-33wc-g2pg"
+    },
+    {
+      "ghsa": "GHSA-rv78-f8rc-xrxh",
+      "cve": "CVE-2026-23870",
+      "package": "react-server-dom-parcel",
+      "affected": [
+        ">= 19.0.0, < 19.0.6",
+        ">= 19.1.0, < 19.1.7",
+        ">= 19.2.0, < 19.2.6"
+      ],
+      "fixed": [
+        "19.0.6",
+        "19.1.7",
+        "19.2.6"
+      ],
+      "severity": "high",
+      "reachability": "always",
+      "lookFor": "Any use of React Server Components through this package.",
+      "checked": "2026-12-18",
+      "source": "https://github.com/advisories/GHSA-rv78-f8rc-xrxh"
+    },
+    {
+      "ghsa": "GHSA-wx67-qw84-cm4g",
+      "cve": "CVE-2026-44907",
+      "package": "react-server-dom-parcel",
+      "affected": [
+        ">= 19.1.0, < 19.1.9",
+        ">= 19.2.0, < 19.2.8"
+      ],
+      "fixed": [
+        "19.1.9",
+        "19.2.8"
+      ],
+      "severity": "high",
+      "reachability": "always",
+      "lookFor": "Any use of React Server Components through this package.",
+      "checked": "2026-12-18",
+      "source": "https://github.com/advisories/GHSA-wx67-qw84-cm4g"
+    },
+    {
+      "ghsa": "GHSA-xqc2-xf4c-x3h3",
+      "cve": "CVE-2026-126187",
+      "package": "react-server-dom-parcel",
+      "affected": [
+        ">= 19.0.0, < 19.0.9",
+        ">= 19.1.0, < 19.1.10",
+        ">= 19.2.0, < 19.2.9",
+        ">= 19.3.0, < 19.3.1"
+      ],
+      "fixed": [
+        "19.0.9",
+        "19.1.10",
+        "19.2.9",
+        "19.3.1"
+      ],
+      "severity": "critical",
+      "reachability": "always",
+      "lookFor": "Any use of React Server Components through this package.",
+      "checked": "2026-12-18",
+      "source": "https://github.com/advisories/GHSA-xqc2-xf4c-x3h3"
+    },
+    {
+      "ghsa": "GHSA-fv66-9v8q-g76r",
+      "cve": "CVE-2025-55182",
+      "package": "react-server-dom-turbopack",
+      "affected": [
+        "= 19.0.0",
+        ">= 19.1.0, < 19.1.2",
+        "= 19.2.0"
+      ],
+      "fixed": [
+        "19.0.1",
+        "19.1.2",
+        "19.2.1"
+      ],
+      "severity": "critical",
+      "reachability": "always",
+      "lookFor": "Any use of React Server Components through this package.",
+      "checked": "2026-12-18",
+      "source": "https://github.com/advisories/GHSA-fv66-9v8q-g76r"
+    },
+    {
+      "ghsa": "GHSA-2m3v-v2m8-q956",
+      "cve": "CVE-2025-55184",
+      "package": "react-server-dom-turbopack",
+      "affected": [
+        ">= 19.0.0, < 19.0.2",
+        ">= 19.1.0, < 19.1.3",
+        ">= 19.2.0, < 19.2.2"
+      ],
+      "fixed": [
+        "19.0.2",
+        "19.1.3",
+        "19.2.2"
+      ],
+      "severity": "high",
+      "reachability": "always",
+      "lookFor": "Any use of React Server Components through this package.",
+      "checked": "2026-12-18",
+      "source": "https://github.com/advisories/GHSA-2m3v-v2m8-q956"
+    },
+    {
+      "ghsa": "GHSA-7gmr-mq3h-m5h9",
+      "cve": "CVE-2025-67779",
+      "package": "react-server-dom-turbopack",
+      "affected": [
+        ">= 19.0.2, < 19.0.3",
+        ">= 19.1.3, < 19.1.4",
+        ">= 19.2.2, < 19.2.3"
+      ],
+      "fixed": [
+        "19.0.3",
+        "19.1.4",
+        "19.2.3"
+      ],
+      "severity": "high",
+      "reachability": "always",
+      "lookFor": "Any use of React Server Components through this package.",
+      "checked": "2026-12-18",
+      "source": "https://github.com/advisories/GHSA-7gmr-mq3h-m5h9"
+    },
+    {
+      "ghsa": "GHSA-83fc-fqcc-2hmg",
+      "cve": "CVE-2026-23864",
+      "package": "react-server-dom-turbopack",
+      "affected": [
+        ">= 19.0.0, < 19.0.4",
+        ">= 19.1.0-canary-7130d0c6-20241212, < 19.1.5",
+        ">= 19.2.0-canary-63779030-20250328, < 19.2.4"
+      ],
+      "fixed": [
+        "19.0.4",
+        "19.1.5",
+        "19.2.4"
+      ],
+      "severity": "high",
+      "reachability": "always",
+      "lookFor": "Any use of React Server Components through this package.",
+      "checked": "2026-12-18",
+      "source": "https://github.com/advisories/GHSA-83fc-fqcc-2hmg"
+    },
+    {
+      "ghsa": "GHSA-479c-33wc-g2pg",
+      "cve": "CVE-2026-23869",
+      "package": "react-server-dom-turbopack",
+      "affected": [
+        ">= 19.0.0, < 19.0.5",
+        ">= 19.1.0, < 19.1.6",
+        ">= 19.2.0, < 19.2.5"
+      ],
+      "fixed": [
+        "19.0.5",
+        "19.1.6",
+        "19.2.5"
+      ],
+      "severity": "high",
+      "reachability": "always",
+      "lookFor": "Any use of React Server Components through this package.",
+      "checked": "2026-12-18",
+      "source": "https://github.com/advisories/GHSA-479c-33wc-g2pg"
+    },
+    {
+      "ghsa": "GHSA-rv78-f8rc-xrxh",
+      "cve": "CVE-2026-23870",
+      "package": "react-server-dom-turbopack",
+      "affected": [
+        ">= 19.0.0, < 19.0.6",
+        ">= 19.1.0, < 19.1.7",
+        ">= 19.2.0, < 19.2.6"
+      ],
+      "fixed": [
+        "19.0.6",
+        "19.1.7",
+        "19.2.6"
+      ],
+      "severity": "high",
+      "reachability": "always",
+      "lookFor": "Any use of React Server Components through this package.",
+      "checked": "2026-12-18",
+      "source": "https://github.com/advisories/GHSA-rv78-f8rc-xrxh"
+    },
+    {
+      "ghsa": "GHSA-wx67-qw84-cm4g",
+      "cve": "CVE-2026-44907",
+      "package": "react-server-dom-turbopack",
+      "affected": [
+        ">= 19.0.0, < 19.0.8",
+        ">= 19.1.0, < 19.1.9",
+        ">= 19.2.0, < 19.2.8"
+      ],
+      "fixed": [
+        "19.0.8",
+        "19.1.9",
+        "19.2.8"
+      ],
+      "severity": "high",
+      "reachability": "always",
+      "lookFor": "Any use of React Server Components through this package.",
+      "checked": "2026-12-18",
+      "source": "https://github.com/advisories/GHSA-wx67-qw84-cm4g"
+    },
+    {
+      "ghsa": "GHSA-xqc2-xf4c-x3h3",
+      "cve": "CVE-2026-126187",
+      "package": "react-server-dom-turbopack",
+      "affected": [
+        ">= 19.0.0, < 19.0.9",
+        ">= 19.1.0, < 19.1.10",
+        ">= 19.2.0, < 19.2.9",
+        ">= 19.3.0, < 19.3.1"
+      ],
+      "fixed": [
+        "19.0.9",
+        "19.1.10",
+        "19.2.9",
+        "19.3.1"
+      ],
+      "severity": "critical",
+      "reachability": "always",
+      "lookFor": "Any use of React Server Components through this package.",
+      "checked": "2026-12-18",
+      "source": "https://github.com/advisories/GHSA-xqc2-xf4c-x3h3"
+    },
+    {
+      "ghsa": "GHSA-fv66-9v8q-g76r",
+      "cve": "CVE-2025-55182",
+      "package": "react-server-dom-webpack",
+      "affected": [
+        "= 19.0.0",
+        ">= 19.1.0, < 19.1.2",
+        "= 19.2.0"
+      ],
+      "fixed": [
+        "19.0.1",
+        "19.1.2",
+        "19.2.1"
+      ],
+      "severity": "critical",
+      "reachability": "always",
+      "lookFor": "Any use of React Server Components through this package.",
+      "checked": "2026-12-18",
+      "source": "https://github.com/advisories/GHSA-fv66-9v8q-g76r"
+    },
+    {
+      "ghsa": "GHSA-2m3v-v2m8-q956",
+      "cve": "CVE-2025-55184",
+      "package": "react-server-dom-webpack",
+      "affected": [
+        ">= 19.0.0, < 19.0.2",
+        ">= 19.1.0, < 19.1.3",
+        ">= 19.2.0, < 19.2.2"
+      ],
+      "fixed": [
+        "19.0.2",
+        "19.1.3",
+        "19.2.2"
+      ],
+      "severity": "high",
+      "reachability": "always",
+      "lookFor": "Any use of React Server Components through this package.",
+      "checked": "2026-12-18",
+      "source": "https://github.com/advisories/GHSA-2m3v-v2m8-q956"
+    },
+    {
+      "ghsa": "GHSA-7gmr-mq3h-m5h9",
+      "cve": "CVE-2025-67779",
+      "package": "react-server-dom-webpack",
+      "affected": [
+        ">= 19.0.2, < 19.0.3",
+        ">= 19.1.3, < 19.1.4",
+        ">= 19.2.2, < 19.2.3"
+      ],
+      "fixed": [
+        "19.0.3",
+        "19.1.4",
+        "19.2.3"
+      ],
+      "severity": "high",
+      "reachability": "always",
+      "lookFor": "Any use of React Server Components through this package.",
+      "checked": "2026-12-18",
+      "source": "https://github.com/advisories/GHSA-7gmr-mq3h-m5h9"
+    },
+    {
+      "ghsa": "GHSA-83fc-fqcc-2hmg",
+      "cve": "CVE-2026-23864",
+      "package": "react-server-dom-webpack",
+      "affected": [
+        ">= 19.0.0, < 19.0.4",
+        ">= 19.1.0-canary-7130d0c6-20241212, < 19.1.5",
+        ">= 19.2.0-canary-63779030-20250328, < 19.2.4"
+      ],
+      "fixed": [
+        "19.0.4",
+        "19.1.5",
+        "19.2.4"
+      ],
+      "severity": "high",
+      "reachability": "always",
+      "lookFor": "Any use of React Server Components through this package.",
+      "checked": "2026-12-18",
+      "source": "https://github.com/advisories/GHSA-83fc-fqcc-2hmg"
+    },
+    {
+      "ghsa": "GHSA-479c-33wc-g2pg",
+      "cve": "CVE-2026-23869",
+      "package": "react-server-dom-webpack",
+      "affected": [
+        ">= 19.0.0, < 19.0.5",
+        ">= 19.1.0, < 19.1.6",
+        ">= 19.2.0, < 19.2.5"
+      ],
+      "fixed": [
+        "19.0.5",
+        "19.1.6",
+        "19.2.5"
+      ],
+      "severity": "high",
+      "reachability": "always",
+      "lookFor": "Any use of React Server Components through this package.",
+      "checked": "2026-12-18",
+      "source": "https://github.com/advisories/GHSA-479c-33wc-g2pg"
+    },
+    {
+      "ghsa": "GHSA-rv78-f8rc-xrxh",
+      "cve": "CVE-2026-23870",
+      "package": "react-server-dom-webpack",
+      "affected": [
+        ">= 19.0.0, < 19.0.6",
+        ">= 19.1.0, < 19.1.7",
+        ">= 19.2.0, < 19.2.6"
+      ],
+      "fixed": [
+        "19.0.6",
+        "19.1.7",
+        "19.2.6"
+      ],
+      "severity": "high",
+      "reachability": "always",
+      "lookFor": "Any use of React Server Components through this package.",
+      "checked": "2026-12-18",
+      "source": "https://github.com/advisories/GHSA-rv78-f8rc-xrxh"
+    },
+    {
+      "ghsa": "GHSA-wx67-qw84-cm4g",
+      "cve": "CVE-2026-44907",
+      "package": "react-server-dom-webpack",
+      "affected": [
+        ">= 19.0.0, < 19.0.8",
+        ">= 19.1.0, < 19.1.9",
+        ">= 19.2.0, < 19.2.8"
+      ],
+      "fixed": [
+        "19.0.8",
+        "19.1.9",
+        "19.2.8"
+      ],
+      "severity": "high",
+      "reachability": "always",
+      "lookFor": "Any use of React Server Components through this package.",
+      "checked": "2026-12-18",
+      "source": "https://github.com/advisories/GHSA-wx67-qw84-cm4g"
+    },
+    {
+      "ghsa": "GHSA-xqc2-xf4c-x3h3",
+      "cve": "CVE-2026-126187",
+      "package": "react-server-dom-webpack",
+      "affected": [
+        ">= 19.0.0, < 19.0.9",
+        ">= 19.1.0, < 19.1.10",
+        ">= 19.2.0, < 19.2.9",
+        ">= 19.3.0, < 19.3.1"
+      ],
+      "fixed": [
+        "19.0.9",
+        "19.1.10",
+        "19.2.9",
+        "19.3.1"
+      ],
+      "severity": "critical",
+      "reachability": "always",
+      "lookFor": "Any use of React Server Components through this package.",
+      "checked": "2026-12-18",
+      "source": "https://github.com/advisories/GHSA-xqc2-xf4c-x3h3"
+    },
+    {
+      "ghsa": "GHSA-8cf7-32gw-wr33",
+      "cve": "CVE-2022-23539",
+      "package": "jsonwebtoken",
+      "affected": "<= 8.5.1",
+      "fixed": [
+        "9.0.0"
+      ],
+      "severity": "high",
+      "reachability": "always",
+      "lookFor": "jwt.verify with an asymmetric key type and algorithm pair outside the safe combinations.",
+      "checked": "2026-12-18",
+      "source": "https://github.com/advisories/GHSA-8cf7-32gw-wr33"
+    }
+  ],
+  "notInTable": [
+    {
+      "package": "react",
+      "searched": "2026-12-16",
+      "reason": "Searched 2026-12-16: GitHub Advisory Database (reviewed records in github/advisory-database, matched against every published npm version through the npm advisory feed); NVD and maintainer advisories checked for any CVE found. NVD was not keyword-searched. GitHub DB holds only two react advisories, both from before 2023 (XSS in <0.14.0). React2Shell and the other React Server Components advisories are filed under react-server-dom-*, not react."
+    },
+    {
+      "package": "react-dom",
+      "searched": "2026-12-16",
+      "reason": "Searched 2026-12-16: GitHub Advisory Database (reviewed records in github/advisory-database, matched against every published npm version through the npm advisory feed); NVD and maintainer advisories checked for any CVE found. NVD was not keyword-searched. GitHub DB holds one react-dom advisory, moderate, from 2019 (CVE-2018-6341)."
+    },
+    {
+      "package": "@supabase/supabase-js",
+      "searched": "2026-12-16",
+      "reason": "Searched 2026-12-16: GitHub Advisory Database (reviewed records in github/advisory-database, matched against every published npm version through the npm advisory feed); NVD and maintainer advisories checked for any CVE found. NVD was not keyword-searched. GitHub DB holds no advisories for this package."
+    },
+    {
+      "package": "@supabase/ssr",
+      "searched": "2026-12-16",
+      "reason": "Searched 2026-12-16: GitHub Advisory Database (reviewed records in github/advisory-database, matched against every published npm version through the npm advisory feed); NVD and maintainer advisories checked for any CVE found. NVD was not keyword-searched. GitHub DB holds no advisories for this package."
+    },
+    {
+      "package": "@supabase/auth-js",
+      "searched": "2026-12-16",
+      "reason": "Searched 2026-12-16: GitHub Advisory Database (reviewed records in github/advisory-database, matched against every published npm version through the npm advisory feed); NVD and maintainer advisories checked for any CVE found. NVD was not keyword-searched. Only one advisory, LOW: CVE-2025-48370 (GHSA-8r88-6cj9-9fh5, 2025-05-27). Nothing is filed under the old name @supabase/gotrue-js."
+    },
+    {
+      "package": "express",
+      "searched": "2026-12-16",
+      "reason": "Searched 2026-12-16: GitHub Advisory Database (reviewed records in github/advisory-database, matched against every published npm version through the npm advisory feed); NVD and maintainer advisories checked for any CVE found. NVD was not keyword-searched. Only moderate and low advisories since 2023, all from 2024: CVE-2024-29041 and CVE-2024-10491 (moderate), CVE-2024-43796 and CVE-2024-9266 (low)."
+    },
+    {
+      "package": "jsonwebtoken",
+      "searched": "2026-12-16",
+      "reason": "CVE-2022-23539 (high, below 9.0.0) is in the table, chosen by installed version. Its other December 2022 advisories are not: CVE-2022-23529 was withdrawn on 2023-01-27, and CVE-2022-23540 and CVE-2022-23541 are moderate."
+    }
+  ]
+}

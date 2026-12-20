@@ -1,0 +1,13 @@
+// Kerckhoffs fixture. Local only, never deployed.
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    match /{allPaths=**} {
+      allow read: if false;
+    }
+    match /logos/{fileName} {
+      allow read: if resource.metadata.visibility == 'public';
+      allow write: if false;
+    }
+  }
+}

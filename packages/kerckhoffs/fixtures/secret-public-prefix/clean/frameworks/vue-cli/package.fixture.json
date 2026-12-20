@@ -1,0 +1,9 @@
+{
+  "name": "fixture-vue-cli",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Kerckhoffs fixture. Never installed, never published.",
+  "devDependencies": {
+    "@vue/cli-service": "^5.0.0"
+  }
+}

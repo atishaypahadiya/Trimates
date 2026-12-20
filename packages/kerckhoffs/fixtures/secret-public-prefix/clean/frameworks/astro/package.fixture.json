@@ -1,0 +1,9 @@
+{
+  "name": "fixture-astro",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Kerckhoffs fixture. Never installed, never published.",
+  "devDependencies": {
+    "astro": "^5.0.0"
+  }
+}

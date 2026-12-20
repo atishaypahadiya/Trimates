@@ -1,0 +1,16 @@
+{
+  "brief": 1,
+  "firestore": {
+    "profiles/{userId}": { "access": "owner", "owner": "{userId}" },
+    "orders/{orderId}": { "access": "owner", "owner": "owner" },
+    "drafts/{userId}": { "access": "owner", "owner": "{userId}" },
+    "products/{productId}": { "access": "public-read", "reason": "The catalogue is public." },
+    "announcements/{id}": { "access": "signed-in-read", "reason": "Shown to every signed-in user." },
+    "wishlists/{userId}": { "access": "owner", "owner": "{userId}" },
+    "audit/{entryId}": { "access": "server", "reason": "Written by the server with the Admin SDK; no client reads it." }
+  },
+  "database": {
+    "users/$uid": { "access": "owner", "owner": "$uid" },
+    "carts/$cartId": { "access": "owner", "owner": "owner" }
+  }
+}

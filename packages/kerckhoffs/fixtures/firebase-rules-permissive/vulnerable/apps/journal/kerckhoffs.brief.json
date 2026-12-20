@@ -1,0 +1,13 @@
+{
+  "brief": 1,
+  "database": {
+    "journals": {
+      "access": "signed-in",
+      "reason": "Any signed-in user may see which journals exist."
+    },
+    "journals/$uid/entries/$entryId": {
+      "access": "owner",
+      "owner": "$uid"
+    }
+  }
+}

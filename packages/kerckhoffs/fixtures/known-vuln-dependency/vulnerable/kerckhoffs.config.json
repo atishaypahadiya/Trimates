@@ -1,0 +1,6 @@
+{
+  "advisories": [
+    "audit.json",
+    "legacy/osv-scanner.json"
+  ]
+}

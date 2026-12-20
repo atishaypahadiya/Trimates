@@ -1,0 +1,10 @@
+# Kerckhoffs fixture. Local only, never deployed.
+project_id = "kerckhoffs-fixture-k62-admin"
+
+[auth]
+site_url = "http://admin.example.test"
+additional_redirect_urls = ["shopadmin://auth-callback", "http://127.0.0.1:3000/**"]
+enable_refresh_token_rotation = true
+
+[auth.email]
+enable_signup = false

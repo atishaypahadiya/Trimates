@@ -1,0 +1,32 @@
+# The local-deployment halves (scripts/live-check.sh): each twin of
+# fixtures/live-shop runs on 127.0.0.1 and is scanned with --live, then
+# stopped. Nothing outside the runner is contacted. Not part of npm test,
+# which starts no servers.
+name: live
+
+on:
+  push:
+    branches: [main, 'build-*']
+    # Every change but prose runs this: no check or probe reads a .md file.
+    # A release tag runs every time: path filters do not apply to tag pushes.
+    tags: ['v*']
+    paths-ignore: ['**/*.md']
+  pull_request:
+    paths-ignore: ['**/*.md']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  live:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - run: bash scripts/live-check.sh

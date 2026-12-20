@@ -1,0 +1,8 @@
+{
+  "brief": 1,
+  "supabase": { "protectedColumns": ["role\";commit;--"] },
+  "tables": {
+    "public.orders": { "access": "owner", "owner": "user_id" },
+    "public.notes": { "access": "owner", "owner": "user_id" }
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "note": "Kerckhoffs fixture: the history and .git files gitHistory() writes into .git. Local only, never pushed.",
+  "commits": [
+    {
+      "message": "Billing reads the environment",
+      "time": 1767000000,
+      "files": {
+        "README.md": "# Kerckhoffs fixture\n\nLocal only, never deployed.\n",
+        "package.json": "{\n  \"name\": \"kerckhoffs-fixture-k61\",\n  \"version\": \"0.0.0\",\n  \"private\": true,\n  \"type\": \"module\",\n  \"description\": \"Kerckhoffs fixture. Never installed, never published.\",\n  \"dependencies\": {}\n}\n",
+        ".gitignore": "node_modules/\nsecrets/\n.env\n.env.local\n",
+        "server/billing.js": "// Kerckhoffs fixture. Local only, never deployed, never installed.\nexport const key = process.env.STRIPE_SECRET_KEY;\n"
+      }
+    }
+  ],
+  "git": {
+    "info/exclude": "# Kerckhoffs fixture: this machine only\n.env\n!secrets/app.env\n",
+    "config": "[core]\n\trepositoryformatversion = 0\n\tbare = false\n[core]\n\texcludesFile = .git/kerckhoffs-excludes ; this machine only\n",
+    "kerckhoffs-excludes": ".env.local\n"
+  }
+}

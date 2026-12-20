@@ -1,0 +1,506 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/atishaypahadiya/kerckhoffs/schema/brief.schema.json",
+  "title": "Kerckhoffs brief",
+  "description": "kerckhoffs.brief.json, written by the project's owner beside its supabase/ directory or firebase.json (or in a directory above it): who may reach each table, document path or storage path the client can reach. The row-level security checks judge each table's policies against it (AUZ-06, AUZ-10), privilege-column-writable takes its protected columns from it (INP-03), the Firebase checks each path's rules (AUZ-07, AUZ-10). Version 1; the Firebase sections, anonymousAuth, separate read and write access, publicWhen, Supabase Storage buckets and protectedColumns were added without changing it, and every section is optional.",
+  "type": "object",
+  "required": ["brief"],
+  "additionalProperties": false,
+  "properties": {
+    "$schema": { "type": "string" },
+    "brief": { "enum": [1], "description": "The format's version." },
+    "supabase": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Supabase: where the project's migrations are, when they are not in supabase/migrations, who may reach each Storage bucket, and which columns grant power.",
+      "properties": {
+        "migrations": {
+          "type": "string",
+          "pattern": "^(?!\\.\\.?(?:/|$))[A-Za-z0-9_.-]+(?:/(?!\\.\\.?(?:/|$))[A-Za-z0-9_.-]+)*$",
+          "description": "A directory, relative to this brief, holding the SQL migrations a tool other than the Supabase CLI applies to the Supabase database (as migrations/ or db/migrations). Every .sql file directly in it is read, in byte order of names; the Supabase defaults are assumed for exposed schemas and sign-ups. No . or .. segments: the directory is at or below the brief."
+        },
+        "protectedColumns": { "type": "array", "uniqueItems": true, "items": { "type": "string", "pattern": "^[^\\u0000]{1,63}$" }, "description": "Columns that grant power (a role, a plan, credits), which users must not set on their own rows: privilege-column-writable reports a table whose policies let a user write one. A name is any column name Postgres accepts, as it stores it: 1 to 63 bytes in UTF-8, no NUL. Replaces the default list (role, is_admin, admin, plan, tier, credits, balance, verified, subscription_status, stripe_customer_id); an empty list turns the check off." },
+        "buckets": {
+          "type": "object",
+          "description": "Supabase Storage: keyed by bucket id, as a migration inserts it into storage.buckets. The policies on storage.objects that test bucket_id = '<id>', and those that test no bucket, are judged against it; a bucket created public serves every file by URL to anyone, whatever the policies say.",
+          "propertyNames": { "pattern": "^[A-Za-z0-9_.-]+$" },
+          "additionalProperties": { "$ref": "#/$defs/bucket" }
+        }
+      }
+    },
+    "tables": {
+      "type": "object",
+      "description": "Keyed by schema-qualified table name, as public.orders, with each name as Postgres stores it (public.Post for a table created as \"Post\").",
+      "propertyNames": { "pattern": "^[A-Za-z_][A-Za-z0-9_$]*\\.[A-Za-z_][A-Za-z0-9_$]*$" },
+      "additionalProperties": { "$ref": "#/$defs/table" }
+    },
+    "anonymousAuth": {
+      "type": "boolean",
+      "description": "Firebase: whether anonymous sign-in is on in the project's Authentication settings, which live in the console, not the repository. true: a rule that admits any signed-in user admits anyone, since anyone can sign in anonymously. Absent: findings say it cannot be judged from the repository."
+    },
+    "firestore": {
+      "type": "object",
+      "description": "Cloud Firestore: keyed by document path pattern below /databases/{database}/documents, as users/{userId} or users/{userId}/notes/{noteId}. A last segment {name=**} stands for every document below the path before it. Wildcard names need not match the rules'.",
+      "propertyNames": { "pattern": "^(?:(?:[A-Za-z0-9_.~%@+:-]+|\\{[A-Za-z_][A-Za-z0-9_]*\\})(?:/(?:[A-Za-z0-9_.~%@+:-]+|\\{[A-Za-z_][A-Za-z0-9_]*\\}))*(?:/\\{[A-Za-z_][A-Za-z0-9_]*=\\*\\*\\})?|\\{[A-Za-z_][A-Za-z0-9_]*=\\*\\*\\})$" },
+      "additionalProperties": { "$ref": "#/$defs/firebasePath" }
+    },
+    "storage": {
+      "type": "object",
+      "description": "Cloud Storage: keyed by object path pattern below /b/{bucket}/o, as users/{userId}/{file=**}. The owner is a path wildcard.",
+      "propertyNames": { "pattern": "^(?:(?:[A-Za-z0-9_.~%@+:-]+|\\{[A-Za-z_][A-Za-z0-9_]*\\})(?:/(?:[A-Za-z0-9_.~%@+:-]+|\\{[A-Za-z_][A-Za-z0-9_]*\\}))*(?:/\\{[A-Za-z_][A-Za-z0-9_]*=\\*\\*\\})?|\\{[A-Za-z_][A-Za-z0-9_]*=\\*\\*\\})$" },
+      "additionalProperties": { "$ref": "#/$defs/firebasePath" }
+    },
+    "database": {
+      "type": "object",
+      "description": "Realtime Database: keyed by path, as users/$uid, with $ wildcards as the rules write them.",
+      "propertyNames": { "pattern": "^(?:[^./#$\\[\\]]+|\\$[A-Za-z_][A-Za-z0-9_]*)(?:/(?:[^./#$\\[\\]]+|\\$[A-Za-z_][A-Za-z0-9_]*))*$" },
+      "additionalProperties": { "$ref": "#/$defs/firebasePath" }
+    },
+    "live": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Live mode (--live <url>): how the probes sign in, the two test accounts they sign in as, and example requests. Accounts name environment variables holding the credentials, never the credentials themselves. Requests are non-destructive: reads, and writes only to records the probe itself creates.",
+      "properties": {
+        "signIn": {
+          "type": "object",
+          "required": ["method", "path", "body"],
+          "additionalProperties": false,
+          "description": "The sign-in request. In body, the strings {username} and {password} are replaced with the account's values from the environment.",
+          "properties": {
+            "method": { "enum": ["POST", "PUT"] },
+            "path": { "type": "string", "pattern": "^/" },
+            "body": { "type": "object", "additionalProperties": { "type": "string" } },
+            "token": { "type": "string", "minLength": 1, "description": "A field of the JSON response holding a bearer token. Without it, the session is the cookies the response sets." }
+          }
+        },
+        "accounts": {
+          "type": "object",
+          "required": ["a", "b"],
+          "additionalProperties": false,
+          "description": "Two ordinary (non-admin) test accounts that own different records.",
+          "properties": { "a": { "$ref": "#/$defs/liveAccount" }, "b": { "$ref": "#/$defs/liveAccount" } }
+        },
+        "examples": {
+          "type": "object",
+          "description": "Valid requests for creation routes the probes cannot invent a body for, keyed \"METHOD /route/template\". Each is sent as account a, with one field changed per probe (mass-assignment, client-derived-value, input-bounds), creating records the probe owns.",
+          "propertyNames": { "pattern": "^(?:POST|PUT|PATCH) /" },
+          "additionalProperties": { "type": "object", "required": ["body"], "additionalProperties": false, "properties": { "body": { "type": "object" } } }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "liveAccount": {
+      "type": "object",
+      "required": ["username", "password"],
+      "additionalProperties": false,
+      "properties": {
+        "username": { "type": "string", "pattern": "^KERCKHOFFS_LIVE_[A-Z0-9_]+$", "description": "An environment variable's name, never a value. It must start with KERCKHOFFS_LIVE_: a brief comes with the code it describes, and must not be able to send any other variable (a cloud key, say) to the target." },
+        "password": { "type": "string", "pattern": "^KERCKHOFFS_LIVE_[A-Z0-9_]+$", "description": "An environment variable's name, never a value, starting with KERCKHOFFS_LIVE_." }
+      }
+    },
+    "firebasePath": {
+      "oneOf": [
+        { "title": "owner", "$ref": "#/$defs/firebaseOwner" },
+        {
+          "title": "public-read or signed-in-read",
+          "type": "object",
+          "required": ["access"],
+          "additionalProperties": false,
+          "properties": {
+            "access": { "enum": ["public-read", "signed-in-read"], "description": "public-read: anyone may read it; no client may write it. signed-in-read: any signed-in user may read it; no client may write it." },
+            "reason": { "type": "string", "minLength": 1 },
+            "note": { "type": "string" }
+          }
+        },
+        {
+          "title": "public, signed-in or server, with a reason",
+          "type": "object",
+          "required": ["access", "reason"],
+          "additionalProperties": false,
+          "properties": {
+            "access": { "enum": ["public", "signed-in", "server"], "description": "public: anyone may read and write it. signed-in: any signed-in user may read and write it. server: no client can ever access this, not even a signed-in or privileged user; only the server does, with the Admin SDK, which rules do not apply to. If unsure, leave it undeclared (a brief-missing warning) rather than guess server: a policy that admits clients on a server entry is reported as the brief or the policy being wrong." },
+            "reason": { "type": "string", "minLength": 1, "description": "Why, in the owner's words. Required, because each is easy to choose by mistake." },
+            "note": { "type": "string" }
+          }
+        },
+        {
+          "title": "read and write declared separately",
+          "description": "Reads (get, list; read in the Realtime Database) and writes (create, update, delete; write) declared separately, as anyone reads and only the owner writes. Each half takes the access a whole path takes; public-read is the same as read public, write server, and signed-in-read as read signed-in, write server.",
+          "type": "object",
+          "required": ["read", "write"],
+          "additionalProperties": false,
+          "properties": {
+            "read": { "$ref": "#/$defs/firebaseRead", "description": "Who may read it." },
+            "write": { "$ref": "#/$defs/firebaseWrite", "description": "Who may write it." },
+            "note": { "type": "string" }
+          }
+        }
+      ]
+    },
+    "column": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_$]*$", "description": "A column as Postgres stores its name: an unquoted identifier folded to lower case (user_id), or a quoted one with its case kept (userId, for \"userId\", as Prisma generates). Compared exactly." },
+    "table": {
+      "oneOf": [
+        { "title": "owner, by a column", "$ref": "#/$defs/tableOwner" },
+        { "title": "owner, through a parent row", "$ref": "#/$defs/tableVia" },
+        { "title": "tenant", "$ref": "#/$defs/tableTenant" },
+        {
+          "title": "public-read",
+          "type": "object",
+          "required": ["access"],
+          "additionalProperties": false,
+          "properties": {
+            "access": { "enum": ["public-read"], "description": "Anyone may read every row; no client may write." },
+            "reason": { "type": "string", "minLength": 1 },
+            "note": { "type": "string" }
+          }
+        },
+        {
+          "title": "public or server, with a reason",
+          "type": "object",
+          "required": ["access", "reason"],
+          "additionalProperties": false,
+          "properties": {
+            "access": { "enum": ["public", "server"], "description": "public: anyone may read and write every row. server: no client can ever access this, not even a signed-in or privileged user (an admin or staff role is a client); only the server does, with the secret key. If unsure, leave it undeclared (a brief-missing warning) rather than guess server: a policy that admits clients on a server entry is reported as the brief or the policy being wrong." },
+            "reason": { "type": "string", "minLength": 1, "description": "Why, in the owner's words. Required, because both are easy to choose by mistake." },
+            "note": { "type": "string" }
+          }
+        },
+        {
+          "title": "read and write declared separately",
+          "description": "Reads (select) and writes (insert, update, delete) declared separately, as anyone reads and only the owner writes. Each half takes the access a whole table takes; public-read is the same as read public, write server.",
+          "type": "object",
+          "required": ["read", "write"],
+          "additionalProperties": false,
+          "properties": {
+            "read": { "$ref": "#/$defs/tableRead", "description": "Who may read (select) a row." },
+            "write": { "$ref": "#/$defs/tableWrite", "description": "Who may insert, update and delete a row." },
+            "note": { "type": "string" }
+          }
+        }
+      ]
+    },
+    "tableOwner": {
+      "title": "owner, by a column",
+      "type": "object",
+      "required": ["access", "owner"],
+      "additionalProperties": false,
+      "properties": {
+        "access": { "enum": ["owner"], "description": "Only the user whose id is in the owner column may read or write a row." },
+        "owner": { "$ref": "#/$defs/column", "description": "The column holding the owning user's id, compared with auth.uid()." },
+        "publicWhen": { "$ref": "#/$defs/publicWhenColumn" },
+        "note": { "type": "string" }
+      }
+    },
+    "tableVia": {
+      "title": "owner, through a parent row",
+      "type": "object",
+      "required": ["access", "via"],
+      "additionalProperties": false,
+      "properties": {
+        "access": { "enum": ["owner"] },
+        "via": {
+          "type": "object",
+          "required": ["column", "parent"],
+          "additionalProperties": false,
+          "description": "The row belongs to whoever owns the parent row it points to; the parent must be briefed as owner by a column.",
+          "properties": {
+            "column": { "$ref": "#/$defs/column", "description": "The column pointing at the parent row." },
+            "parent": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_$]*\\.[A-Za-z_][A-Za-z0-9_$]*$" },
+            "key": { "$ref": "#/$defs/column", "description": "The parent's key that column points at; default id." }
+          }
+        },
+        "publicWhen": { "$ref": "#/$defs/publicWhenColumn" },
+        "note": { "type": "string" }
+      }
+    },
+    "tableTenant": {
+      "title": "tenant",
+      "type": "object",
+      "required": ["access", "tenant", "members"],
+      "additionalProperties": false,
+      "properties": {
+        "access": { "enum": ["tenant"], "description": "Only members of the row's tenant may read or write it." },
+        "tenant": { "$ref": "#/$defs/column", "description": "The column holding the row's tenant id." },
+        "members": {
+          "type": "object",
+          "required": ["table", "tenant", "user"],
+          "additionalProperties": false,
+          "description": "The membership table: one row per (tenant, user).",
+          "properties": {
+            "table": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_$]*\\.[A-Za-z_][A-Za-z0-9_$]*$" },
+            "tenant": { "$ref": "#/$defs/column" },
+            "user": { "$ref": "#/$defs/column" }
+          }
+        },
+        "publicWhen": { "$ref": "#/$defs/publicWhenColumn" },
+        "note": { "type": "string" }
+      }
+    },
+    "tableRead": {
+      "oneOf": [
+        { "title": "owner, by a column", "$ref": "#/$defs/tableOwner" },
+        { "title": "owner, through a parent row", "$ref": "#/$defs/tableVia" },
+        { "title": "tenant", "$ref": "#/$defs/tableTenant" },
+        {
+          "title": "public",
+          "type": "object",
+          "required": ["access"],
+          "additionalProperties": false,
+          "properties": {
+            "access": { "enum": ["public"], "description": "Anyone may read every row." },
+            "reason": { "type": "string", "minLength": 1 },
+            "note": { "type": "string" }
+          }
+        },
+        {
+          "title": "server",
+          "type": "object",
+          "required": ["access"],
+          "additionalProperties": false,
+          "properties": {
+            "access": { "enum": ["server"], "description": "No client can ever read it, not even a signed-in or privileged user. If unsure, leave it undeclared (a brief-missing warning) rather than guess server: a policy that admits clients on a server entry is reported as the brief or the policy being wrong." },
+            "reason": { "type": "string", "minLength": 1 },
+            "note": { "type": "string" }
+          }
+        }
+      ]
+    },
+    "tableWrite": {
+      "oneOf": [
+        { "title": "owner, by a column", "$ref": "#/$defs/tableOwner" },
+        { "title": "owner, through a parent row", "$ref": "#/$defs/tableVia" },
+        { "title": "tenant", "$ref": "#/$defs/tableTenant" },
+        {
+          "title": "public, with a reason",
+          "type": "object",
+          "required": ["access", "reason"],
+          "additionalProperties": false,
+          "properties": {
+            "access": { "enum": ["public"], "description": "Anyone may insert, update and delete every row. A reason is required." },
+            "reason": { "type": "string", "minLength": 1 },
+            "note": { "type": "string" }
+          }
+        },
+        {
+          "title": "server",
+          "type": "object",
+          "required": ["access"],
+          "additionalProperties": false,
+          "properties": {
+            "access": { "enum": ["server"], "description": "No client can ever write it, not even a signed-in or privileged user; the server writes with the secret key. If unsure, leave it undeclared (a brief-missing warning) rather than guess server: a policy that admits clients on a server entry is reported as the brief or the policy being wrong." },
+            "reason": { "type": "string", "minLength": 1 },
+            "note": { "type": "string" }
+          }
+        }
+      ]
+    },
+    "firebaseOwner": {
+      "title": "owner",
+      "type": "object",
+      "required": ["access", "owner"],
+      "additionalProperties": false,
+      "properties": {
+        "access": { "enum": ["owner"], "description": "Only the signed-in user who owns it may read or write it." },
+        "owner": {
+          "type": "string",
+          "pattern": "^(?:\\{[A-Za-z_][A-Za-z0-9_]*\\}|\\$[A-Za-z_][A-Za-z0-9_]*|[A-Za-z_][A-Za-z0-9_]*)$",
+          "description": "Who owns it: a wildcard of the key holding the owner's user id ({userId}, or $uid in the Realtime Database), or a field of the document (Firestore) or child of the node (Realtime Database) holding it, compared with request.auth.uid or auth.uid."
+        },
+        "publicWhen": { "$ref": "#/$defs/publicWhenField" },
+        "note": { "type": "string" }
+      }
+    },
+    "firebaseRead": {
+      "oneOf": [
+        { "title": "owner", "$ref": "#/$defs/firebaseOwner" },
+        {
+          "title": "public/signed-in",
+          "type": "object",
+          "required": ["access"],
+          "additionalProperties": false,
+          "properties": {
+            "access": { "enum": ["public", "signed-in"], "description": "public: anyone may read it. signed-in: any signed-in user may read it." },
+            "reason": { "type": "string", "minLength": 1 },
+            "note": { "type": "string" }
+          }
+        },
+        {
+          "title": "server",
+          "type": "object",
+          "required": ["access"],
+          "additionalProperties": false,
+          "properties": {
+            "access": { "enum": ["server"], "description": "No client can ever read it, not even a signed-in or privileged user. If unsure, leave it undeclared (a brief-missing warning) rather than guess server: a policy that admits clients on a server entry is reported as the brief or the policy being wrong." },
+            "reason": { "type": "string", "minLength": 1 },
+            "note": { "type": "string" }
+          }
+        }
+      ]
+    },
+    "firebaseWrite": {
+      "oneOf": [
+        { "title": "owner", "$ref": "#/$defs/firebaseOwner" },
+        {
+          "title": "public/signed-in, with a reason",
+          "type": "object",
+          "required": ["access", "reason"],
+          "additionalProperties": false,
+          "properties": {
+            "access": { "enum": ["public", "signed-in"], "description": "public: anyone may create, update and delete it. signed-in: any signed-in user may. A reason is required." },
+            "reason": { "type": "string", "minLength": 1 },
+            "note": { "type": "string" }
+          }
+        },
+        {
+          "title": "server",
+          "type": "object",
+          "required": ["access"],
+          "additionalProperties": false,
+          "properties": {
+            "access": { "enum": ["server"], "description": "No client can ever write it, not even a signed-in or privileged user; the server writes with the Admin SDK, which rules do not apply to. If unsure, leave it undeclared (a brief-missing warning) rather than guess server: a policy that admits clients on a server entry is reported as the brief or the policy being wrong." },
+            "reason": { "type": "string", "minLength": 1 },
+            "note": { "type": "string" }
+          }
+        }
+      ]
+    },
+    "publicWhenColumn": {
+      "type": "object",
+      "required": ["column", "equals"],
+      "additionalProperties": false,
+      "description": "Reads only: a row is public, readable by anyone, when this column holds this value (is_public = true); the others keep the entry's access. Never applies to writes.",
+      "properties": {
+        "column": { "$ref": "#/$defs/column" },
+        "equals": { "type": ["boolean", "string", "number"] }
+      }
+    },
+    "publicWhenField": {
+      "type": "object",
+      "required": ["field", "equals"],
+      "additionalProperties": false,
+      "description": "Reads only, Cloud Firestore only: a document is public, readable by anyone, when this field holds this value (isPublic == true); the others keep the entry's access. Never applies to writes. On a Storage or Realtime Database path the entry is not judged (a note).",
+      "properties": {
+        "field": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" },
+        "equals": { "type": ["boolean", "string", "number"] }
+      }
+    },
+    "bucketOwnerFolder": {
+      "title": "owner, by a folder",
+      "type": "object",
+      "required": ["access", "folder"],
+      "additionalProperties": false,
+      "properties": {
+        "access": { "enum": ["owner"], "description": "Only the signed-in user whose id is the folder may read or write a file." },
+        "folder": { "type": "integer", "minimum": 1, "description": "Which folder of the file's path holds the owner's user id: 1 for <user id>/avatar.png, compared as (storage.foldername(name))[1] = auth.uid()::text." },
+        "note": { "type": "string" }
+      }
+    },
+    "bucketOwnerColumn": {
+      "title": "owner, by a column",
+      "type": "object",
+      "required": ["access", "owner"],
+      "additionalProperties": false,
+      "properties": {
+        "access": { "enum": ["owner"] },
+        "owner": { "enum": ["owner_id", "owner"], "description": "The storage.objects column holding the uploader: owner_id (text), or the older owner (uuid)." },
+        "note": { "type": "string" }
+      }
+    },
+    "bucketRead": {
+      "oneOf": [
+        { "title": "owner, by a folder", "$ref": "#/$defs/bucketOwnerFolder" },
+        { "title": "owner, by a column", "$ref": "#/$defs/bucketOwnerColumn" },
+        {
+          "title": "public",
+          "type": "object",
+          "required": ["access"],
+          "additionalProperties": false,
+          "properties": {
+            "access": { "enum": ["public"], "description": "Anyone may read every file." },
+            "reason": { "type": "string", "minLength": 1 },
+            "note": { "type": "string" }
+          }
+        },
+        {
+          "title": "server",
+          "type": "object",
+          "required": ["access"],
+          "additionalProperties": false,
+          "properties": {
+            "access": { "enum": ["server"], "description": "No client can ever read a file, not even a signed-in or privileged user. If unsure, leave it undeclared (a brief-missing warning) rather than guess server: a policy that admits clients on a server entry is reported as the brief or the policy being wrong." },
+            "reason": { "type": "string", "minLength": 1 },
+            "note": { "type": "string" }
+          }
+        }
+      ]
+    },
+    "bucketWrite": {
+      "oneOf": [
+        { "title": "owner, by a folder", "$ref": "#/$defs/bucketOwnerFolder" },
+        { "title": "owner, by a column", "$ref": "#/$defs/bucketOwnerColumn" },
+        {
+          "title": "public, with a reason",
+          "type": "object",
+          "required": ["access", "reason"],
+          "additionalProperties": false,
+          "properties": {
+            "access": { "enum": ["public"], "description": "Anyone may upload, change and delete every file. A reason is required." },
+            "reason": { "type": "string", "minLength": 1 },
+            "note": { "type": "string" }
+          }
+        },
+        {
+          "title": "server",
+          "type": "object",
+          "required": ["access"],
+          "additionalProperties": false,
+          "properties": {
+            "access": { "enum": ["server"], "description": "No client can ever write a file, not even a signed-in or privileged user; the server writes with the secret key. If unsure, leave it undeclared (a brief-missing warning) rather than guess server: a policy that admits clients on a server entry is reported as the brief or the policy being wrong." },
+            "reason": { "type": "string", "minLength": 1 },
+            "note": { "type": "string" }
+          }
+        }
+      ]
+    },
+    "bucket": {
+      "oneOf": [
+        { "title": "owner, by a folder", "$ref": "#/$defs/bucketOwnerFolder" },
+        { "title": "owner, by a column", "$ref": "#/$defs/bucketOwnerColumn" },
+        {
+          "title": "public-read",
+          "type": "object",
+          "required": ["access"],
+          "additionalProperties": false,
+          "properties": {
+            "access": { "enum": ["public-read"], "description": "Anyone may read every file; no client may write one." },
+            "reason": { "type": "string", "minLength": 1 },
+            "note": { "type": "string" }
+          }
+        },
+        {
+          "title": "public/server, with a reason",
+          "type": "object",
+          "required": ["access", "reason"],
+          "additionalProperties": false,
+          "properties": {
+            "access": { "enum": ["public", "server"], "description": "public: anyone may read and write every file. server: no client can ever access this, not even a signed-in or privileged user; only the server does, with the secret key. A reason is required. If unsure, leave it undeclared (a brief-missing warning) rather than guess server: a policy that admits clients on a server entry is reported as the brief or the policy being wrong." },
+            "reason": { "type": "string", "minLength": 1 },
+            "note": { "type": "string" }
+          }
+        },
+        {
+          "title": "read and write declared separately",
+          "type": "object",
+          "required": ["read", "write"],
+          "additionalProperties": false,
+          "properties": {
+            "read": { "$ref": "#/$defs/bucketRead" },
+            "write": { "$ref": "#/$defs/bucketWrite" },
+            "note": { "type": "string" }
+          }
+        }
+      ]
+    }
+  }
+}

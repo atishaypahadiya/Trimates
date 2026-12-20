@@ -1,0 +1,10 @@
+{
+  "brief": 1,
+  "supabase": {
+    "buckets": {
+      "exports": { "access": "server", "reason": "Reports the server writes and emails; no client reaches them." },
+      "avatars": { "access": "owner", "folder": 1 },
+      "invoices": { "access": "owner", "owner": "owner_id" }
+    }
+  }
+}

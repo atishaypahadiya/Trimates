@@ -1,0 +1,13 @@
+{
+  "brief": 1,
+  "storage": {
+    "{allPaths=**}": {
+      "access": "public-read",
+      "reason": "Logos and photos for the press."
+    },
+    "logos/{fileName}": {
+      "access": "public-read",
+      "reason": "Logos for the press."
+    }
+  }
+}

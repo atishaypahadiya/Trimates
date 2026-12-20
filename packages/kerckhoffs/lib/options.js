@@ -1,0 +1,29 @@
+// The command's flags, the one list of them: bin/kerckhoffs.js parses with
+// it and prints its usage line from it, and scripts/reference.js writes the
+// Flags table of docs/reference/command.md from it, so a flag added here is
+// accepted and documented with no other edit.
+//
+// value: the placeholder of the argument the flag takes, if it takes one.
+// alone: the flag is a whole invocation by itself, with no <dir>.
+export const OPTIONS = [
+  { flag: '--out', value: '<file>', description: 'Where the report is written. Without it, the report is written to `dist/reports/<basename of dir>/report.json` inside the Kerckhoffs checkout.' },
+  { flag: '--live', value: '<url>', description: 'An app on loopback to send requests to, in addition to the static scan.' },
+  { flag: '--live-db', description: 'Also asks the owner\'s Postgres on loopback, at the URL in `KERCKHOFFS_LIVE_DATABASE_URL`, about the project\'s functions and protected columns, in transactions that are always rolled back.' },
+  { flag: '--version', alone: true, description: 'Prints the version and the commit of this checkout on standard output.' },
+];
+
+const shown = (o) => (o.value ? `${o.flag} ${o.value}` : o.flag);
+export const USAGE = `usage: node bin/kerckhoffs.js <dir> ${OPTIONS.filter((o) => !o.alone).map((o) => `[${shown(o)}]`).join(' ')} | ${OPTIONS.filter((o) => o.alone).map(shown).join(' | ')}`;
+
+// Each flag counts at its first place in args, and the argument after a
+// flag that takes a value is that value even when it starts with --, so
+// each flag judges its own value. unknown: a --word that is neither a flag
+// nor a value, or an alone flag in a longer invocation.
+export function parseArgs(args) {
+  const at = new Map(OPTIONS.map((o) => [o.flag, args.indexOf(o.flag)]));
+  const valueAt = new Set(OPTIONS.filter((o) => o.value && at.get(o.flag) >= 0).map((o) => at.get(o.flag) + 1));
+  const given = new Map(OPTIONS.filter((o) => at.get(o.flag) >= 0).map((o) => [o.flag, o.value ? args[at.get(o.flag) + 1] : true]));
+  const alone = OPTIONS.find((o) => o.alone && args.length === 1 && args[0] === o.flag);
+  const unknown = args.some((a, i) => a.startsWith('--') && !at.has(a) && !valueAt.has(i)) || OPTIONS.some((o) => o.alone && given.has(o.flag) && !alone);
+  return { alone: alone?.flag, dir: args.find((a, i) => !a.startsWith('--') && !valueAt.has(i)), given, unknown };
+}

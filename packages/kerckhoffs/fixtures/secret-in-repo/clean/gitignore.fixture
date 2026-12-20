@@ -1,0 +1,6 @@
+node_modules/
+dist/
+.env*
+!.env.example
+# mail: RESEND_API_KEY lives in .env, ignored above
+# sms: TWILIO_AUTH_TOKEN lives in .env, ignored above

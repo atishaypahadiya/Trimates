@@ -1,0 +1,7 @@
+# Link check for the README and docs/ (scripts/docs-check.sh).
+# Network: GitHub links are checked through the API with GITHUB_TOKEN.
+max_retries = 3
+timeout = 20
+accept = ["200..=299", "429"]
+include_fragments = "anchor-only"
+exclude_path = ["^dist/", "^node_modules/", "^skills/"]

@@ -1,0 +1,9 @@
+# An agent's instructions file is never committed, so the docs don't refer
+# to one.
+extends: existence
+message: "'%s' names a private instructions file."
+level: error
+ignorecase: true
+nonword: true
+tokens:
+  - '\bAGENTS\.md'

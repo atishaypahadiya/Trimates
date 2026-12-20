@@ -1,0 +1,9 @@
+# Kerckhoffs fixture. Local only, never run or deployed.
+services:
+  web:
+    environment: !reset {}
+    ports: !reset []
+  worker:
+    environment: !override
+      NODE_ENV: development
+      ADMIN_PASSWORD: KERCKHOFFS-FIXTURE-NOT-A-PASSWORD

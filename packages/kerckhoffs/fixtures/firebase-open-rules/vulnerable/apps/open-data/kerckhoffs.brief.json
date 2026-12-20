@@ -1,0 +1,13 @@
+{
+  "brief": 1,
+  "firestore": {
+    "{document=**}": {
+      "access": "public-read",
+      "reason": "The datasets are published under an open licence."
+    },
+    "datasets/{datasetId}": {
+      "access": "public-read",
+      "reason": "Published under an open licence."
+    }
+  }
+}

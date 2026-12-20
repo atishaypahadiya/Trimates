@@ -1,0 +1,8 @@
+{
+  "name": "kerckhoffs-fixture-live-shop",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Kerckhoffs fixture. Never installed, never published.",
+  "dependencies": {}
+}

@@ -1,0 +1,13 @@
+{
+  "name": "kerckhoffs-fixture-k70",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Kerckhoffs fixture. Never installed, never published.",
+  "dependencies": {
+    "next": "^14.2.24",
+    "axios": "^1.11.0",
+    "jsonwebtoken": "^8.5.1",
+    "lodash": "^4.17.21",
+    "react-server-dom-webpack": "^19.2.9"
+  }
+}

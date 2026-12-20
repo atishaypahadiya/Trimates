@@ -1,0 +1,15 @@
+{
+  "brief": 1,
+  "firestore": {
+    "articles/{articleId}": {
+      "read": {
+        "access": "public",
+        "reason": "Published articles are public."
+      },
+      "write": {
+        "access": "owner",
+        "owner": "author"
+      }
+    }
+  }
+}

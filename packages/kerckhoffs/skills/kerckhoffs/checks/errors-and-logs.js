@@ -1,0 +1,261 @@
+// Errors and logs (ERR-01 to ERR-03). Three checks, all warnings (SHOULD):
+//   error-detail   ERR-01  a response (json, send, end, Response.json,
+//                          NextResponse.json, new Response) that carries a
+//                          caught error: its stack, message, or a driver's
+//                          detail, sql, query, hint or where, the error
+//                          itself, or it turned into text. Caught errors
+//                          are the names of catch (e), .catch((e) => ...),
+//                          and the first parameter of four-parameter error
+//                          middleware. Validation details (issues,
+//                          flatten(), format()) are for the client and are
+//                          not judged; a return in a catch block of
+//                          a Next.js server action (its value goes to the
+//                          browser) counts as a response, and a TypeScript
+//                          cast ((e as Error).message) is read through.
+//   debug-mode     ERR-02  configuration that runs development mode or
+//                          ships source maps: a start script (package.json
+//                          scripts.start, a Procfile web line, a Dockerfile
+//                          CMD or ENV) with NODE_ENV=development, next dev,
+//                          vite (the dev server), nodemon or --inspect; a
+//                          Vite build.sourcemap true, Next.js
+//                          productionBrowserSourceMaps true, or a Create
+//                          React App build with GENERATE_SOURCEMAP not set
+//                          to false; errorhandler() mounted unconditionally.
+//   secret-in-log  ERR-03  a log call (console.*, logger.*, log.*) given
+//                          the request's headers whole, its Authorization or
+//                          Cookie header, its cookies, its session, or a
+//                          value named for a password, token, secret, key
+//                          or session id, not passed through a function
+//                          named for masking (mask, redact, hash, scrub,
+//                          truncate) and not only tested (x ? ... : ...).
+// Live mode (--live) shows what a running server actually returns.
+// Messages name the token that matched (NODE_ENV=development, next dev),
+// never the whole script or line: other inline assignments may be secrets.
+
+import { notReadFindings } from '../lib/route-frameworks.js';
+import { readFileSync } from 'node:fs';
+import { join, posix } from 'node:path';
+import { walk, within } from '../lib/env.js';
+import { OUTPUT_DIRS } from '../lib/refs.js';
+import { tokenize, isName, isPunct, closing, parts, flat } from '../lib/js.js';
+import { perFile, decode } from '../lib/isolate.js';
+import { finding, fingerprint } from '../core/finding.js';
+import { checked } from '../lib/extension.js';
+
+export const CHECKS = ['error-detail', 'debug-mode', 'secret-in-log'];
+export const META = {
+  'error-detail': { rule: 'ERR-01', cwe: ['CWE-209'], asvs: ['v5.0.0-16.5.1'], top10: ['A10:2025'] },
+  'debug-mode': { rule: 'ERR-02', cwe: ['CWE-489'], asvs: ['v5.0.0-13.4.2'], top10: ['A02:2025'] },
+  'secret-in-log': { rule: 'ERR-03', cwe: ['CWE-532'], asvs: ['v5.0.0-16.2.5'], top10: ['A09:2025'] },
+};
+const CODE = /\.(?:[cm]?[jt]s|[jt]sx)$/;
+const TESTY = /(?:^|\/)(?:tests?|__tests__|spec|specs|fixtures?|examples?|samples?|e2e|cypress|mocks?|__mocks__|stories)\/|[._-](?:test|tests|spec|stories)\.[a-z]+$|\.d\.ts$/i;
+const outside = (f) => !f.split('/').some((p) => OUTPUT_DIRS.has(p));
+const LEAKY = new Set(['stack', 'message', 'detail', 'sql', 'query', 'hint', 'where', 'sqlMessage', 'cause']);
+const CLIENT_SAFE = new Set(['issues', 'flatten', 'format', 'errors', 'status', 'statusCode', 'code', 'name', 'expose']);
+const SECRET_NAME = /^(?:password|passwd|pwd|pass|token|accessToken|access_token|refreshToken|refresh_token|idToken|secret|clientSecret|apiKey|api_key|apikey|authorization|cookie|cookies|session|sessionId|session_id|sid|jwt|otp|privateKey|private_key)$/i;
+const MASK = /mask|redact|hash|scrub|truncate|censor|obfuscate|present/i;
+const LOG_OWNER = /^(?:console|logger|log|winston|pino)$/;
+const LOG_METHOD = /^(?:log|info|warn|error|debug|trace|fatal|verbose|silly)$/;
+const DEV_START = /\bNODE_ENV=(?:development|dev)\b|\bnext\s+dev\b|^vite(?:\s|$)|\bvite\s+(?:dev|serve)\b|\bnodemon\b|--inspect\b|\bnuxt\s+dev\b|\bastro\s+dev\b/;
+
+export function run(root) {
+  const findings = [];
+  const notes = [];
+  const gaps = [];
+  const counts = {};
+  const push = (check, file, loc, message, note, detection = 'static') => {
+    const m = META[check];
+    const key = `${check}|${file}`;
+    counts[key] = (counts[key] ?? 0) + 1;
+    const locations = [{ file, line: loc.line, ...(loc.column ? { column: loc.column } : {}) }];
+    findings.push(finding({
+      specialist: 'kerckhoffs', check, severity: 'warning',
+      fingerprint: fingerprint(check, file, String(counts[key])),
+      message, floor: 'security', detection: [detection], rules: [m.rule], where: { locations },
+      extension: checked({ strength: 'SHOULD', cwe: m.cwe, asvs: m.asvs, top10: m.top10, fix: { kind: 'guided', locations, note } }, file),
+    }));
+  };
+  for (const file of walk(root, (n) => CODE.test(n)).filter((f) => outside(f) && !TESTY.test(f))) perFile(gaps, file, () => {
+    const text = decode(readFileSync(join(root, file)));
+    if (!/catch|err|console|log|errorhandler/.test(text)) return;
+    let tokens;
+    try { tokens = tokenize(text, { jsx: /x$/.test(file) }); } catch (e) {
+      try { tokens = tokenize(text, { jsx: true }); } catch { notes.push(`${file}: not read as JavaScript (${e.message})`); return; }
+    }
+    errorDetail(file, tokens, push);
+    secretInLog(file, tokens, push);
+    for (let i = 0; i < tokens.length; i++) {
+      if (isName(tokens[i], 'errorhandler') && isPunct(tokens[i + 1], '(') && isPunct(tokens[i - 1], '(') && isName(tokens[i - 2], 'use')) {
+        const before = text.slice(Math.max(0, tokens[i].start - 200), tokens[i].start);
+        if (/NODE_ENV|development|isDev|dev\b/.test(before.split('\n').slice(-2).join('\n'))) continue;
+        push('debug-mode', file, { line: tokens[i].line, column: tokens[i].column }, `${file}:${tokens[i].line} mounts errorhandler() with no check of the environment: it is a development tool that sends every error's stack trace, and the source around it, to the browser. Mount it only when NODE_ENV is development.`, "Wrap it: if (process.env.NODE_ENV === 'development') app.use(errorhandler()); and keep a generic error handler for production.");
+      }
+    }
+  });
+  debugConfig(root, push, gaps);
+  findings.push(...notReadFindings(root, 'error-detail', { ...META['error-detail'], strength: 'SHOULD' }, 'errors its routes send back other than through json(), send(), end() or new Response()'));
+  return { findings, run: { notes }, incomplete: gaps };
+}
+
+function errorNames(tokens) {
+  const names = new Set();
+  for (let i = 0; i < tokens.length; i++) {
+    if (isName(tokens[i], 'catch') && isPunct(tokens[i + 1], '(') && tokens[i + 2]?.type === 'name' && isPunct(tokens[i + 3], ')')) names.add(tokens[i + 2].value);
+    if (isName(tokens[i], 'catch') && isPunct(tokens[i - 1], '.') && isPunct(tokens[i + 1], '(')) {
+      const p = isPunct(tokens[i + 2], '(') ? tokens[i + 3] : tokens[i + 2];
+      if (p?.type === 'name') names.add(p.value);
+    }
+    // (err, req, res, next) =>  /  function (err, req, res, next)
+    if (isPunct(tokens[i], '(') && [1, 3, 5, 7].every((k) => tokens[i + k]?.type === 'name') && [2, 4, 6].every((k) => isPunct(tokens[i + k], ',')) && isPunct(tokens[i + 8], ')') && /^(?:req|request)$/.test(tokens[i + 3].value)) names.add(tokens[i + 1].value);
+  }
+  return names;
+}
+
+// The caught error tokens args (a response's arguments) carry: a name,
+// e.message, (e as Error).stack, String(e); null when none.
+function leakIn(args, names) {
+  for (let k = 0; k < args.length; k++) {
+    const a = args[k];
+    if (a.type !== 'name' || !names.has(a.value) || isPunct(args[k - 1], '.') || isPunct(args[k + 1], ':')) continue;
+    // (err as Error).message: past the cast and its parenthesis.
+    let n = k + 1;
+    if (isName(args[n], 'as')) { while (n < args.length && !isPunct(args[n], ')')) n++; n++; }
+    const prop = isPunct(args[n], '.') || isPunct(args[n], '?.') ? args[n + 1]?.value : null;
+    if (prop && LEAKY.has(prop)) return `${a.value}.${prop}`;
+    if (prop && CLIENT_SAFE.has(prop)) continue;
+    if (!prop) return isName(args[k - 2], 'String') ? `String(${a.value})` : a.value;
+  }
+  return null;
+}
+
+// Whether the file holds Next.js server actions: what they return is sent
+// to the browser.
+const hasActions = (tokens) => tokens.some((t, i) => t.type === 'str' && t.value === 'use server' && (i === 0 || isPunct(tokens[i - 1], '{')));
+
+function errorDetail(file, tokens, push) {
+  const names = errorNames(tokens);
+  if (!names.size) return;
+  const found = [];
+  for (let i = 0; i < tokens.length; i++) {
+    const t = tokens[i];
+    if (t.type !== 'name' || !isPunct(tokens[i + 1], '(')) continue;
+    const dotted = isPunct(tokens[i - 1], '.');
+    const response = (dotted && ['json', 'send', 'end'].includes(t.value) && !isName(tokens[i - 2], 'JSON')) || (isName(t, 'Response') && isName(tokens[i - 1], 'new'));
+    if (!response) continue;
+    const close = closing(tokens, i + 1);
+    if (close < 0) continue;
+    const leak = leakIn(flat(tokens, i + 2, close - 1), names);
+    if (leak) found.push({ t, leak, verb: 'sends' });
+  }
+  // A server action's return value goes back to the browser: a return in
+  // a catch block, in a file with actions, is a response.
+  if (hasActions(tokens)) {
+    for (let i = 0; i < tokens.length; i++) {
+      if (!isName(tokens[i], 'catch') || !isPunct(tokens[i + 1], '(')) continue;
+      const pe = closing(tokens, i + 1);
+      if (pe < 0 || !isPunct(tokens[pe + 1], '{')) continue;
+      const be = closing(tokens, pe + 1);
+      for (let k = pe + 2; k < be; k++) {
+        if (!isName(tokens[k], 'return')) continue;
+        let e = k + 1;
+        let d = 0;
+        for (; e < be; e++) {
+          const u = tokens[e];
+          if (u.type === 'punct' && ['(', '[', '{'].includes(u.value)) d++;
+          else if (u.type === 'punct' && [')', ']', '}'].includes(u.value)) d--;
+          else if (d === 0 && isPunct(u, ';')) break;
+          if (d === 0 && e > k + 1 && u.line !== tokens[e - 1].line && !isPunct(tokens[e - 1], ',') && !isPunct(u, '.') && !isPunct(u, '?.')) break;
+        }
+        const leak = leakIn(flat(tokens, k + 1, e - 1), names);
+        if (leak && !found.some((f) => f.t.line === tokens[k].line)) found.push({ t: tokens[k], leak, verb: 'returns, from a server action,' });
+      }
+    }
+  }
+  for (const { t, leak, verb } of found) {
+    push('error-detail', file, { line: t.line, column: t.column }, `${file}:${t.line} ${verb} ${leak} to the client. Error text names the query, the table, the file and the framework, and a stack trace maps the server's code: it tells an attacker where to aim. Log the error on the server with a reference id, and answer with a generic message and that id.`,
+      "Replace the body with a generic message and a reference: const ref = crypto.randomUUID(); console.error(ref, err); res.status(500).json({ error: 'Something went wrong', ref }). Send details only for errors you raise for the client on purpose (validation), never for caught ones.");
+  }
+}
+
+function secretInLog(file, tokens, push) {
+  for (let i = 0; i < tokens.length; i++) {
+    const t = tokens[i];
+    if (t.type !== 'name' || !LOG_METHOD.test(t.value) || !isPunct(tokens[i - 1], '.') || !isPunct(tokens[i + 1], '(') || !LOG_OWNER.test(tokens[i - 2]?.value ?? '')) continue;
+    const close = closing(tokens, i + 1);
+    if (close < 0) continue;
+    let what = null;
+    for (const [a, b] of parts(tokens, i + 1, close)) {
+      const arg = flat(tokens, a, b);
+      for (let k = 0; k < arg.length && !what; k++) {
+        const x = arg[k];
+        if (x.type !== 'name') continue;
+        // Inside a masking call, or only tested: skip.
+        let masked = false;
+        let depth = 0;
+        for (let q = k - 1; q >= 0; q--) {
+          if (isPunct(arg[q], ')')) depth++;
+          else if (isPunct(arg[q], '(')) { if (depth === 0) { if (arg[q - 1]?.type === 'name' && MASK.test(arg[q - 1].value)) masked = true; } else depth--; }
+        }
+        if (masked) continue;
+        let end = k;
+        while (isPunct(arg[end + 1], '.') || isPunct(arg[end + 1], '?.') || (isPunct(arg[end + 1], '[') && arg[end + 2]?.type === 'str' && isPunct(arg[end + 3], ']'))) end += isPunct(arg[end + 1], '[') ? 3 : 2;
+        if (isPunct(arg[end + 1], '?')) { k = end; continue; }
+        const chain = arg.slice(k, end + 1).filter((y) => y.type === 'name' || y.type === 'str').map((y) => y.value);
+        if (isPunct(arg[k - 1], '.') || isPunct(arg[k - 1], '?.')) continue;
+        const last = chain.at(-1);
+        if (/^(?:req|request)$/.test(chain[0]) && chain.length === 2 && ['headers', 'cookies', 'session'].includes(chain[1]) && !isPunct(arg[end + 1], '(')) what = `the request's ${chain[1]}`;
+        else if (chain.includes('headers') && /^(?:authorization|cookie|x-api-key|proxy-authorization)$/i.test(last)) what = `the ${last} header`;
+        else if (isName(arg[end + 1], 'get') || (isPunct(arg[end + 1], '.') && isName(arg[end + 2], 'get') && arg[end + 4]?.type === 'str' && /^(?:authorization|cookie)$/i.test(arg[end + 4].value))) what = `the ${arg[end + 4].value} header`;
+        else if (SECRET_NAME.test(last) && !(chain.length === 1 && isPunct(arg[k + 1], ':'))) what = chain.join('.');
+        k = end;
+      }
+      if (what) break;
+    }
+    if (!what) continue;
+    push('secret-in-log', file, { line: t.line, column: t.column }, `${file}:${t.line} writes ${what} to the log. Logs are kept longer and read by more people and tools than the systems they record; a token, password or session id in them works for whoever reads it. Log that one was present, masked, never its value.`,
+      "Log a masked form instead (a helper such as mask = (v) => (v ? '[present]' : '-')), or configure the logger to redact the field (pino: redact: ['req.headers.authorization', 'req.headers.cookie']).");
+  }
+}
+
+function debugConfig(root, push, gaps) {
+  const files = walk(root, (n) => n === 'package.json' || n === 'Procfile' || /^Dockerfile(?:\..+)?$/.test(n) || /^(?:vite|next)\.config\.(?:[cm]?js|ts)$/.test(n)).filter(outside);
+  for (const file of files) perFile(gaps, file, () => {
+    if (!within(root, join(root, file))) return;
+    const text = decode(readFileSync(join(root, file)));
+    const lines = text.split('\n');
+    const base = posix.basename(file);
+    const lineOf = (re) => { const i = lines.findIndex((l) => re.test(l)); return i < 0 ? 1 : i + 1; };
+    if (base === 'package.json') {
+      const pkg = JSON.parse(text);
+      const start = pkg.scripts?.start;
+      if (typeof start === 'string' && DEV_START.test(start)) push('debug-mode', file, { line: lineOf(/"start"\s*:/) }, `${file}: the start script runs in development mode (${start.match(DEV_START)[0].trim()}), and start is what hosts run in production. Development mode shows full stack traces and source to the browser and skips production optimisations. Start the production build (NODE_ENV=production, next start, node on the built server).`, 'Set start to the production command (NODE_ENV=production node server.js, next start, vite preview is not a server either) and keep the development one under dev.', 'config');
+      const deps = { ...(pkg.dependencies ?? {}), ...(pkg.devDependencies ?? {}) };
+      if (deps['react-scripts'] && typeof pkg.scripts?.build === 'string' && !/GENERATE_SOURCEMAP=false/.test(pkg.scripts.build)) {
+        const dir = posix.dirname(file) === '.' ? '' : `${posix.dirname(file)}/`;
+        const envs = walk(root, (n) => /^\.env(?:\.production)?$/.test(n)).filter((f) => f.startsWith(dir) && !f.slice(dir.length).includes('/'));
+        const off = envs.some((f) => /^\s*GENERATE_SOURCEMAP\s*=\s*false\b/m.test(decode(readFileSync(join(root, f)))));
+        if (!off) push('debug-mode', file, { line: lineOf(/"build"\s*:/) }, `${file}: a Create React App build writes source maps by default, with the original source inside, and serves them with the app. Set GENERATE_SOURCEMAP=false for the build unless the source is public.`, "Prefix the build script with GENERATE_SOURCEMAP=false (or set it in .env.production); upload maps to an error tracker if you need them.", 'config');
+      }
+      return;
+    }
+    if (base === 'Procfile') {
+      const i = lines.findIndex((l) => /^web\s*:/.test(l) && (DEV_START.test(l.replace(/^web\s*:\s*/, '')) || /\b(?:npm|yarn|pnpm)\s+(?:run\s+)?dev\b/.test(l)));
+      if (i >= 0) push('debug-mode', file, { line: i + 1 }, `${file}:${i + 1}: the web process runs the development server. Run the production build.`, 'Point web at the production start command.', 'config');
+      return;
+    }
+    if (base.startsWith('Dockerfile')) {
+      const i = lines.findIndex((l) => (/^\s*ENV\s+NODE_ENV[\s=]+(?:development|dev)\b/i.test(l)) || (/^\s*(?:CMD|ENTRYPOINT)\b/i.test(l) && (/\b(?:npm|yarn|pnpm)["',\s]+(?:run["',\s]+)?dev\b/.test(l) || DEV_START.test(l.replace(/["\[\],]/g, ' ')))));
+      if (i >= 0) push('debug-mode', file, { line: i + 1 }, `${file}:${i + 1}: the image runs in development mode (${(lines[i].match(/NODE_ENV[\s=]+\w+/i) ?? lines[i].replace(/["\[\],]/g, ' ').match(DEV_START) ?? lines[i].match(/\b(?:npm|yarn|pnpm)\b.*?\bdev\b/) ?? ['a development command'])[0].trim()}). Development mode shows stack traces and source to the browser. Build and start the production server in the image.`, 'Set ENV NODE_ENV=production and CMD the production start command.', 'config');
+      return;
+    }
+    let tokens;
+    try { tokens = tokenize(text); } catch { return; }
+    for (let i = 0; i + 2 < tokens.length; i++) {
+      const vite = base.startsWith('vite') && isName(tokens[i], 'sourcemap') && isPunct(tokens[i + 1], ':') && (isName(tokens[i + 2], 'true') || (tokens[i + 2].type === 'str' && tokens[i + 2].value === 'inline'));
+      const next = base.startsWith('next') && isName(tokens[i], 'productionBrowserSourceMaps') && isPunct(tokens[i + 1], ':') && isName(tokens[i + 2], 'true');
+      if (!vite && !next) continue;
+      push('debug-mode', file, { line: tokens[i].line, column: tokens[i].column }, `${file}:${tokens[i].line} turns on source maps for the production build${vite ? ' (build.sourcemap)' : ' (productionBrowserSourceMaps)'}: the maps are served with the app, and their sourcesContent is the original source, comments included. Turn them off unless the source is public; upload them to an error tracker instead.`, `Set ${vite ? "sourcemap to false (or 'hidden', and keep the .map files off the server)" : 'productionBrowserSourceMaps to false'}.`, 'config');
+    }
+  });
+}

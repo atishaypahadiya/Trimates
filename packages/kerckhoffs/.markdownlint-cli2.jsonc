@@ -1,0 +1,14 @@
+// markdownlint for the README and docs/ (scripts/docs-check.sh).
+{
+  "config": {
+    "default": true,
+    // Prose lines are not wrapped; tables and generated pages run long.
+    "MD013": false,
+    // The same heading text appears once per section of a generated page.
+    "MD024": { "siblings_only": true },
+    // Tables are written compactly (|---|), as the generator writes them.
+    "MD060": false
+  },
+  "globs": ["README.md", "docs/**/*.md"],
+  "ignores": ["node_modules/**", "dist/**", "skills/**"]
+}

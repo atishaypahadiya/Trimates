@@ -1,0 +1,111 @@
+// unauthenticated-write (AUZ-02): a state-changing route with a path that
+// reaches a write before any authentication check. The commonest shape: the
+// handler checks ownership only inside if (session) { ... }, so a request
+// with no session skips the check and reaches the write.
+//
+// Read per route (lib/routes.js): the first write in the handler (a query
+// whose SQL inserts, updates or deletes, or an insert, update, upsert,
+// delete, remove or destroy call) where the caller is not yet known to be
+// authenticated: no auth middleware, no refusing guard at the handler's top
+// level before it (if (!session) return ...; also inside a top-level try,
+// when the guard leaves whichever way: lib/routes.js guardAt), and not
+// inside an if (session) block. Judged on DELETE, PUT and PATCH routes always, and on
+// POST routes whose handler reads the session itself (a sign-up, a
+// contact form or a webhook that never reads one is meant to be open).
+//
+// Not seen: authentication in a router mounted from another file, a
+// middleware whose name says nothing of auth, and a write in a helper the
+// handler calls.
+
+import { notReadFindings } from '../lib/route-frameworks.js';
+import { jsFiles, readJs, routesIn, authenticatedAt, middlewareOf, authMiddleware, CALLER } from '../lib/routes.js';
+import { closing, isName, isPunct, flat } from '../lib/js.js';
+import { perFile } from '../lib/isolate.js';
+import { finding, fingerprint } from '../core/finding.js';
+import { checked } from '../lib/extension.js';
+
+export const CHECK = 'unauthenticated-write';
+const WRITE_SQL = /^\s*(?:with\b[\s\S]*?\b)?(?:insert|update|delete|upsert|merge|truncate)\b/i;
+const WRITE_CALL = /^(?:insert|insertOne|insertMany|update|updateOne|updateMany|upsert|delete|deleteOne|deleteMany|remove|destroy|create|createMany)$/;
+const READS_SESSION = /^(?:sessionOf|getSession|getServerSession|getUser|currentUser|getCurrentUser|verifySession|readSession|getToken|getAuth|auth)$/;
+
+// The first write in a handler: its token index, or -1.
+function firstWrite(tokens, from, to) {
+  for (let i = from; i <= to; i++) {
+    const t = tokens[i];
+    if (t.type !== 'name' || !isPunct(tokens[i + 1], '(')) continue;
+    if (WRITE_CALL.test(t.value) && isPunct(tokens[i - 1], '.')) return i;
+    if (['query', 'execute', 'exec', 'run', 'none', 'any', 'one'].includes(t.value)) {
+      const close = closing(tokens, i + 1);
+      const first = tokens[i + 2];
+      if (close > 0 && first && (first.type === 'str' || first.type === 'tpl') && WRITE_SQL.test(first.value)) return i;
+    }
+  }
+  return -1;
+}
+
+const readsSession = (tokens, from, to, req) => flat(tokens, from, to).some((t, k, all) =>
+  (t.type === 'name' && READS_SESSION.test(t.value) && isPunct(all[k + 1], '('))
+  || (isName(t, req) && isPunct(all[k + 1], '.') && isName(all[k + 2], ['user', 'session', 'auth'])));
+
+export function run(root) {
+  const findings = [];
+  const notes = [];
+  const gaps = [];
+  let judged = 0;
+  for (const file of jsFiles(root)) perFile(gaps, file, () => {
+    const read = readJs(root, file, notes);
+    if (!read) return;
+    const { text, tokens } = read;
+    const { routes, uses } = routesIn(file, text, tokens);
+    for (const r of routes) {
+      if (!['POST', 'PUT', 'PATCH', 'DELETE', 'ALL'].includes(r.method) || !r.handler) continue;
+      const { from, to, req } = r.handler;
+      const reads = readsSession(tokens, from, to, req);
+      if (r.method === 'POST' && !reads) continue;
+      const w = firstWrite(tokens, from, to);
+      if (w < 0) continue;
+      judged++;
+      if (authenticatedAt(r, uses, tokens, w)) continue;
+      const route = { file, line: r.line };
+      const write = { file, line: tokens[w].line, column: tokens[w].column };
+      const locations = write.line === route.line ? [route] : [route, write];
+      if (r.uncovered) locations.push(r.uncovered);
+      // The first if before the write that tests the caller: the check a
+      // request with no session skips, and where the fix goes.
+      const branch = flat(tokens, from, w).find((t, k, all) => isName(t, 'if') && isPunct(all[k + 1], '(') && all.slice(k + 2, k + 12).some((x) => x.type === 'name' && CALLER.test(x.value)));
+      const branches = !!branch;
+      if (reads && branch && branch.line !== route.line && branch.line !== write.line) locations.push({ file, line: branch.line, column: branch.column });
+      const how = [
+        reads && branches ? 'the handler reads the session but checks it only in a branch (if (session) { ... }, if (session && ...)), so a request with no session skips the check'
+          : reads ? 'the handler reads the session and never refuses a request without one'
+            : 'nothing on the route authenticates the caller',
+        r.uncovered ? `; ${r.uncovered.file} authenticates the paths its matcher lists, and the matcher (line ${r.uncovered.line}) leaves ${r.path} out` : '',
+      ].join('');
+      findings.push(finding({
+        specialist: 'kerckhoffs',
+        check: CHECK,
+        severity: 'error',
+        fingerprint: fingerprint(CHECK, file, `${r.method} ${r.path}`),
+        message: `${r.method} ${r.path} reaches its write (${file}:${write.line}) with no authentication: ${how}. Anyone, signed in or not, can make this change. Refuse unauthenticated requests before the handler runs (auth middleware on the route${middlewareOf(r, uses).some((m) => authMiddleware(m.name)) ? '' : ', such as requireUser'}) or at its top (if (!session) return 401), and then check the caller may make the change.`,
+        floor: 'security',
+        detection: ['static'],
+        rules: ['AUZ-02'],
+        where: { endpoints: [{ method: r.method === 'ALL' ? 'POST' : r.method, route: r.path }], locations },
+        extension: checked({
+          strength: 'MUST',
+          cwe: ['CWE-862', 'CWE-306'],
+          asvs: ['v5.0.0-8.2.1'],
+          top10: ['A01:2025', 'A07:2025'],
+          fix: {
+            kind: 'guided',
+            locations,
+            note: 'Authenticate first, on every path: put the auth middleware on the route, or refuse at the top of the handler when there is no session, before any branch. Then check the caller owns what they change.',
+          },
+        }, file),
+      }));
+    }
+  });
+  findings.push(...notReadFindings(root, CHECK, { rule: 'AUZ-02', strength: 'MUST', cwe: ['CWE-862', 'CWE-306'], asvs: ['v5.0.0-8.2.1'], top10: ['A01:2025', 'A07:2025'] }, 'which of its routes change data with no sign-in'));
+  return { findings, run: { judged, notes }, incomplete: gaps };
+}

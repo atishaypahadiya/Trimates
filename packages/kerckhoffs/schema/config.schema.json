@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/atishaypahadiya/kerckhoffs/schema/config.schema.json",
+  "title": "kerckhoffs.config.json",
+  "description": "How Kerckhoffs scans a subject, read from the scan root only (lib/scope.js). Every report names the config and what it excludes.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "exclude": {
+      "description": "Paths relative to the scan root that are not part of the app, such as test fixtures with planted defects or generated reports. A directory (trailing / optional) excludes everything under it; a file excludes that file. No globs, no .., nothing absolute.",
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "pattern": "^(?!/)(?!.*\\\\)(?!.*(?:^|/)\\.\\.?(?:/|$))(?!.*//)[^*?\\[\\]{}]+$"
+      }
+    },
+    "history": {
+      "description": "How much git history secret-in-history reads. since: a commit id (7 to 40 hex characters) or a date (YYYY-MM-DD, or an ISO 8601 time): versions introduced before it are not read, and the report says so in a note. A commit that is not in .git refuses the scan.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "since": {
+          "type": "string",
+          "pattern": "^(?:[0-9a-f]{7,40}|[0-9]{4}-[0-9]{2}-[0-9]{2}(?:T[0-9]{2}:[0-9]{2}(?::[0-9]{2})?(?:Z|[+-][0-9]{2}:[0-9]{2})?)?)$"
+        }
+      }
+    },
+    "advisories": {
+      "description": "Advisory files the owner's own tooling wrote, relative to the scan root: the JSON of `npm audit --json` or of `osv-scanner --format json`. known-vuln-dependency matches them against the lockfiles; Kerckhoffs never fetches advisories. A file that cannot be read makes the scan partial.",
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "pattern": "^(?!/)(?!.*\\\\)(?!.*(?:^|/)\\.\\.?(?:/|$))(?!.*//)[^*?\\[\\]{}]+\\.json$"
+      }
+    }
+  }
+}

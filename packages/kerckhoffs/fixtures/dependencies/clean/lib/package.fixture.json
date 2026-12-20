@@ -1,0 +1,6 @@
+{
+  "name": "kerckhoffs-fixture-k48-lib",
+  "version": "0.0.0",
+  "main": "index.js",
+  "dependencies": { "ms": "2.1.3" }
+}

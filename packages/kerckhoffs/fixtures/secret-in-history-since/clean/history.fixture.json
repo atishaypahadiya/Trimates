@@ -1,0 +1,36 @@
+{
+  "note": "Kerckhoffs fixture: the history gitHistory() writes into .git. Local only, never pushed.",
+  "commits": [
+    {
+      "message": "Mail, before the cut",
+      "time": 1767600000,
+      "files": {
+        "kerckhoffs.config.json": "{\n  \"history\": {\n    \"since\": \"2026-01-10\"\n  }\n}\n",
+        "README.md": "# Kerckhoffs fixture\n\nLocal only, never deployed.\n",
+        "package.json": "{\n  \"name\": \"kerckhoffs-fixture-k57\",\n  \"version\": \"0.0.0\",\n  \"private\": true,\n  \"type\": \"module\",\n  \"description\": \"Kerckhoffs fixture. Never installed, never published.\",\n  \"dependencies\": {}\n}\n",
+        "server/mail.js": "// Kerckhoffs fixture. Local only, never deployed, never installed.\nexport const key = 'sk_test_KERCKHOFFS_FIXTURE_NOT_A_KEY_before';\n"
+      }
+    },
+    {
+      "message": "Mail reads the environment",
+      "time": 1767700000,
+      "files": {
+        "server/mail.js": "// Kerckhoffs fixture. Local only, never deployed, never installed.\nexport const key = process.env.MAIL_KEY;\n"
+      }
+    },
+    {
+      "message": "Search, after the cut",
+      "time": 1768300000,
+      "files": {
+        "server/search.js": "// Kerckhoffs fixture. Local only, never deployed, never installed.\nexport const key = process.env.SEARCH_KEY;\n"
+      }
+    },
+    {
+      "message": "Search reads the environment",
+      "time": 1768400000,
+      "files": {
+        "server/search.js": "// Kerckhoffs fixture. Local only, never deployed, never installed.\nexport const key = process.env.SEARCH_KEY;\n"
+      }
+    }
+  ]
+}

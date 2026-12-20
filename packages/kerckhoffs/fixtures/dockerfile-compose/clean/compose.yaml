@@ -1,0 +1,14 @@
+# Kerckhoffs fixture. Local only, never run or deployed.
+services:
+  api:
+    build:
+      context: ./services/api
+      dockerfile: ../../docker/api.Dockerfile
+      args:
+        NODE_ENV: production
+        NPM_CONFIG_LOGLEVEL: warn
+        NEXT_PUBLIC_API_URL: http://localhost:3000
+  web:
+    build: ./web
+  docs:
+    build: https://github.com/kerckhoffs-fixture/docs.git#main

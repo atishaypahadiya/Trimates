@@ -1,0 +1,26 @@
+// Kerckhoffs fixture. Local only, never deployed.
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isOwner(userId) {
+      return request.auth != null && request.auth.uid == userId;
+    }
+    match /users/{userId} {
+      allow read, write: if isOwner(userId);
+    }
+    match /orders/{orderId} {
+      allow read, update, delete: if request.auth != null && request.auth.uid == resource.data.owner; allow create: if request.auth != null && request.auth.uid == request.resource.data.owner;
+    }
+    match /products/{productId} {
+      allow read: if true;
+      allow write: if false;
+    }
+    match /announcements/{id} {
+      allow read: if request.auth != null;
+    }
+    match /notes/{noteId} {
+      // allow read, write: if true;  (the old test rule, kept for reference)
+      allow read: if request.auth != null && request.auth.uid == resource.data.owner && resource.data.tag != 'allow read: if true';
+    }
+  }
+}

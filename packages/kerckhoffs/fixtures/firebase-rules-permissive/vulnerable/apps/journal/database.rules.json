@@ -1,0 +1,15 @@
+{
+  "rules": {
+    "journals": {
+      ".write": "auth != null",
+      "$uid": {
+        "entries": {
+          "$entryId": {
+            ".read": "auth != null && auth.uid === $uid",
+            ".write": "auth != null && auth.uid === $uid"
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "rules": {
+    "lobby": {
+      "$messageId": {
+        ".write": "!data.exists() && newData.child('text').isString()"
+      }
+    }
+  }
+}

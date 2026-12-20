@@ -1,0 +1,66 @@
+# The action in action.yml, used as a workflow uses it (uses: ./), on the
+# planted twin of the jwt-unverified fixture and on a project with nothing to
+# report. scripts/action-test.js covers the same step outside a runner.
+name: action
+
+on:
+  push:
+    branches: ['**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  action:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - name: Copy the planted twin out of fixtures/, and write a project with nothing to report
+        run: |
+          node -e "import('./scripts/fixture-test.js').then((m) => m.copyTwin('jwt-unverified', 'vulnerable', 'dist/action/planted'))"
+          mkdir -p dist/action/quiet
+          printf '# Notes\n\nA page with nothing to judge.\n' > dist/action/quiet/README.md
+          printf 'export const add = (a, b) => a + b;\n' > dist/action/quiet/math.js
+      - name: Planted twin, fail-on never
+        id: planted
+        uses: ./
+        with:
+          path: dist/action/planted
+          fail-on: never
+          name: planted
+      - name: Planted twin, the defaults
+        id: planted-default
+        continue-on-error: true
+        uses: ./
+        with:
+          path: dist/action/planted
+          name: planted-default
+      - name: A project with nothing to report
+        id: clean
+        uses: ./
+        with:
+          path: dist/action/quiet
+          name: quiet
+      - name: Check the outputs
+        env:
+          PLANTED: ${{ toJSON(steps.planted.outputs) }}
+          DEFAULT_OUTCOME: ${{ steps.planted-default.outcome }}
+          CLEAN: ${{ toJSON(steps.clean.outputs) }}
+        run: |
+          set -euo pipefail
+          node -e '
+            const p = JSON.parse(process.env.PLANTED), c = JSON.parse(process.env.CLEAN);
+            const fail = [];
+            if (p.errors !== "3" || p["exit-code"] !== "1" || p.status !== "complete") fail.push(`planted: ${JSON.stringify(p)}`);
+            if (process.env.DEFAULT_OUTCOME !== "failure") fail.push(`the defaults let the planted twin pass (${process.env.DEFAULT_OUTCOME})`);
+            if (c.status !== "complete" || c.errors !== "0" || c.warnings !== "0" || c["exit-code"] !== "0") fail.push(`clean: ${JSON.stringify(c)}`);
+            for (const f of fail) console.log(`FAIL  ${f}`);
+            process.exit(fail.length ? 1 : 0);
+          '

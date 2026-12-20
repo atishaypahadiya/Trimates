@@ -1,0 +1,14 @@
+{
+  "brief": 1,
+  "anonymousAuth": true,
+  "firestore": {
+    "carts/{cartId}": {
+      "access": "owner",
+      "owner": "{cartId}"
+    },
+    "guestbook/{entryId}": {
+      "access": "signed-in-read",
+      "reason": "Every visitor reads the guestbook once signed in, anonymously or not."
+    }
+  }
+}

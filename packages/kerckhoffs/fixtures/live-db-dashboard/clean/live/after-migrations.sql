@@ -1,0 +1,3 @@
+-- Kerckhoffs fixture. Local only, never deployed. Applied after the migrations and seed, standing for changes made in the dashboard.
+-- export_orders: as the migrations left it
+-- profiles: as the migrations left it
