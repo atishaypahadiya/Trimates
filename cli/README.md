@@ -1,6 +1,6 @@
 # trimates
 
-Three verifiers for your web app, in one terminal app: Itten for design, Kerckhoffs for security and Erlang for load. It is not ready to use yet.
+Three verifiers for your web app, in one terminal app: Itten for design, Kerckhoffs for security and Erlang for load.
 
 ## Install
 
