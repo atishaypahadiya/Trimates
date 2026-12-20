@@ -30,40 +30,43 @@ calls() { [ -f "$T/gate-calls" ] && wc -l < "$T/gate-calls" | tr -d ' ' || echo 
 has() { g rev-parse --verify --quiet "refs/tags/$1" > /dev/null && echo 1 || echo 0; }
 
 echo 1 > "$T/gate-answer"
-out="$(g tag -a v1.0.0 -m x 2>&1)"; rc=$?
-ok "the gate does not hold: an annotated v* tag is refused and not created" "$([ $rc != 0 ] && [ "$(has v1.0.0)" = 0 ] && echo 1)" "exit $rc; $out"
-ok "  the refusal names the tag and the commit" "$(echo "$out" | grep -q "pre-tag: refused; the release gate does not hold for ${head:0:7}, so v1.0.0 is not created" && echo 1)" "$out"
+out="$(g tag -a erlang-v1.0.0 -m x 2>&1)"; rc=$?
+ok "the gate does not hold: an annotated erlang-v* tag is refused and not created" "$([ $rc != 0 ] && [ "$(has erlang-v1.0.0)" = 0 ] && echo 1)" "exit $rc; $out"
+ok "  the refusal names the tag and the commit" "$(echo "$out" | grep -q "pre-tag: refused; the release gate does not hold for ${head:0:7}, so erlang-v1.0.0 is not created" && echo 1)" "$out"
 ok "  the gate was given the tag's commit, not the tag object" "$([ "$(tail -1 "$T/gate-calls")" = "$head" ] && echo 1)" "$(tail -1 "$T/gate-calls" 2>/dev/null)"
-g tag v1.0.1 > /dev/null 2>&1; rc=$?
-ok "  a lightweight v* tag is refused too" "$([ $rc != 0 ] && [ "$(has v1.0.1)" = 0 ] && echo 1)" "exit $rc"
+g tag erlang-v1.0.1 > /dev/null 2>&1; rc=$?
+ok "  a lightweight erlang-v* tag is refused too" "$([ $rc != 0 ] && [ "$(has erlang-v1.0.1)" = 0 ] && echo 1)" "exit $rc"
 before="$(calls)"
 g tag -a release-notes -m x > /dev/null 2>&1; rc=$?
-ok "  a tag that is not v* is created, and the gate is not asked" "$([ $rc = 0 ] && [ "$(has release-notes)" = 1 ] && [ "$(calls)" = "$before" ] && echo 1)" "exit $rc; calls $before -> $(calls)"
+ok "  a tag that is not erlang-v* is created, and the gate is not asked" "$([ $rc = 0 ] && [ "$(has release-notes)" = 1 ] && [ "$(calls)" = "$before" ] && echo 1)" "exit $rc; calls $before -> $(calls)"
+g tag -a v1.0.0 -m x > /dev/null 2>&1; rc=$?
+ok "  a bare v* tag, Trimates' own, is created, and the gate is not asked" "$([ $rc = 0 ] && [ "$(has v1.0.0)" = 1 ] && [ "$(calls)" = "$before" ] && echo 1)" "exit $rc; calls $before -> $(calls)"
+g tag -d v1.0.0 > /dev/null 2>&1
 g commit -q --allow-empty -m two; rc=$?
 ok "  a commit is not held up" "$([ $rc = 0 ] && [ "$(calls)" = "$before" ] && echo 1)" "exit $rc"
 
 echo 0 > "$T/gate-answer"
-g tag -a v1.0.0 -m x "$head" > /dev/null 2>&1; rc=$?
-ok "the gate holds: the v* tag is created" "$([ $rc = 0 ] && [ "$(has v1.0.0)" = 1 ] && echo 1)" "exit $rc"
+g tag -a erlang-v1.0.0 -m x "$head" > /dev/null 2>&1; rc=$?
+ok "the gate holds: the erlang-v* tag is created" "$([ $rc = 0 ] && [ "$(has erlang-v1.0.0)" = 1 ] && echo 1)" "exit $rc"
 
 echo 1 > "$T/gate-answer"
-g tag -f -a v1.0.0 -m x HEAD > /dev/null 2>&1; rc=$?
-ok "the gate does not hold: moving a v* tag is refused, and it stays where it was" "$([ $rc != 0 ] && [ "$(g rev-parse 'v1.0.0^{commit}')" = "$head" ] && echo 1)" "exit $rc"
+g tag -f -a erlang-v1.0.0 -m x HEAD > /dev/null 2>&1; rc=$?
+ok "the gate does not hold: moving an erlang-v* tag is refused, and it stays where it was" "$([ $rc != 0 ] && [ "$(g rev-parse 'erlang-v1.0.0^{commit}')" = "$head" ] && echo 1)" "exit $rc"
 git init -q "$T/other"
 git -C "$T/other" -c user.name=test -c user.email=test@example.invalid commit -q --allow-empty -m theirs
-git -C "$T/other" -c user.name=test -c user.email=test@example.invalid tag -a v2.0.0 -m x
+git -C "$T/other" -c user.name=test -c user.email=test@example.invalid tag -a erlang-v2.0.0 -m x
 before="$(calls)"
 g remote add origin "$T/other"
-g fetch -q origin 'refs/tags/v2.0.0:refs/tags/v2.0.0' > /dev/null 2>&1; rc=$?
-ok "  a v* tag fetched from a remote that holds it is not judged" "$([ $rc = 0 ] && [ "$(has v2.0.0)" = 1 ] && [ "$(calls)" = "$before" ] && echo 1)" "exit $rc; calls $before -> $(calls)"
-g tag -d v2.0.0 > /dev/null 2>&1
-g tag -a v2.0.0 -m mine HEAD > /dev/null 2>&1; rc=$?
-ok "  the same name made here, at another object, is judged and refused" "$([ $rc != 0 ] && [ "$(has v2.0.0)" = 0 ] && [ "$(calls)" = "$((before + 1))" ] && echo 1)" "exit $rc; calls $before -> $(calls)"
+g fetch -q origin 'refs/tags/erlang-v2.0.0:refs/tags/erlang-v2.0.0' > /dev/null 2>&1; rc=$?
+ok "  an erlang-v* tag fetched from a remote that holds it is not judged" "$([ $rc = 0 ] && [ "$(has erlang-v2.0.0)" = 1 ] && [ "$(calls)" = "$before" ] && echo 1)" "exit $rc; calls $before -> $(calls)"
+g tag -d erlang-v2.0.0 > /dev/null 2>&1
+g tag -a erlang-v2.0.0 -m mine HEAD > /dev/null 2>&1; rc=$?
+ok "  the same name made here, at another object, is judged and refused" "$([ $rc != 0 ] && [ "$(has erlang-v2.0.0)" = 0 ] && [ "$(calls)" = "$((before + 1))" ] && echo 1)" "exit $rc; calls $before -> $(calls)"
 before="$(calls)"
-g tag -d v1.0.0 > /dev/null 2>&1; rc=$?
-ok "  deleting a v* tag is allowed" "$([ $rc = 0 ] && [ "$(has v1.0.0)" = 0 ] && [ "$(calls)" = "$before" ] && echo 1)" "exit $rc"
+g tag -d erlang-v1.0.0 > /dev/null 2>&1; rc=$?
+ok "  deleting an erlang-v* tag is allowed" "$([ $rc = 0 ] && [ "$(has erlang-v1.0.0)" = 0 ] && [ "$(calls)" = "$before" ] && echo 1)" "exit $rc"
 
-out="$(echo "0 $head refs/tags/v3.0.0" | (cd "$T/repo" && bash "$ROOT/scripts/pre-tag.sh" --gate "$T/gate" extra) 2>&1)"; rc=$?
+out="$(echo "0 $head refs/tags/erlang-v3.0.0" | (cd "$T/repo" && bash "$ROOT/scripts/pre-tag.sh" --gate "$T/gate" extra) 2>&1)"; rc=$?
 ok "pre-tag.sh with an argument it does not know: exit 64" "$([ $rc = 64 ] && echo 1)" "exit $rc; $out"
 
 # The real gate, on this repository's HEAD, with a gh that knows one green run.
@@ -73,7 +76,7 @@ if [ "$1 $2" = "run list" ]; then echo '[{"databaseId":1,"status":"completed","c
 exit 1
 EOS
 chmod +x "$T/bin/gh"
-out="$(echo "0000000000000000000000000000000000000000 $(git rev-parse HEAD) refs/tags/v0.0.0-test" | PATH="$T/bin:$PATH" bash scripts/pre-tag.sh 2>&1)"; rc=$?
+out="$(echo "0000000000000000000000000000000000000000 $(git rev-parse HEAD) refs/tags/erlang-v0.0.0-test" | PATH="$T/bin:$PATH" bash scripts/pre-tag.sh 2>&1)"; rc=$?
 ok "the real gate, one green run where five are needed: the tag is refused" "$([ $rc = 1 ] && echo "$out" | grep -q "only 1 completed run(s), 5 needed" && echo "$out" | grep -q "pre-tag: refused" && echo 1)" "exit $rc; $out"
 out="$(echo x | bash scripts/hooks/reference-transaction committed 2>&1)"; rc=$?
 ok "the hook does nothing outside the prepared phase" "$([ $rc = 0 ] && [ -z "$out" ] && echo 1)" "exit $rc; $out"

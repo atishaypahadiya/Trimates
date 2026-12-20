@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The release gate (docs/CONTRACT.md, "Release gate"): a commit may be tagged
 # only when
-#   1. its last five completed CI runs (workflow ci, any event but the tag's
+#   1. its last five completed CI runs (workflow erlang-ci, any event but the tag's
 #      own run) are all green, with no red run among them; and
 #   2. the trace reports those five runs uploaded (artifact trace-reports) are
 #      identical apart from what a machine measures (scripts/compare-reports.js),
@@ -50,7 +50,7 @@ rm -rf "$out"
 mkdir -p "$out"
 
 # The commit's CI runs, oldest first; the last five completed ones decide.
-gh run list --workflow ci.yml --commit "$sha" --limit 100 \
+gh run list --workflow erlang-ci.yml --commit "$sha" --limit 100 \
   --json databaseId,status,conclusion,event,createdAt > "$out/runs.json"
 # (No mapfile: macOS ships bash 3.2.)
 last=()
@@ -93,7 +93,8 @@ specs="$out/commit/fixtures"
 mkdir -p "$specs"
 while IFS= read -r path; do
   mkdir -p "$out/commit/$(dirname "$path")"
-  git show "$sha:$path" > "$out/commit/$path"
+  # ./ reads the path from here, packages/erlang in the monorepo, as ls-tree listed it.
+  git show "$sha:./$path" > "$out/commit/$path"
 done < <(git ls-tree -r --name-only "$sha" -- fixtures | grep '/trace/trace\.json$' || true)
 export ERLANG_FIXTURES_DIR="$PWD/$specs"
 

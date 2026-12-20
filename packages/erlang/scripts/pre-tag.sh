@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
-# Refuses a v* tag unless the release gate holds for its commit
+# Refuses an erlang-v* tag unless the release gate holds for its commit
 # (docs/CONTRACT.md, "Release gate"). Run by the reference-transaction hook
 # (scripts/hooks/reference-transaction), so it covers `git tag` however it is
 # called, where a step in a release script covers only that script.
 #
-# Reads git's "<old> <new> <ref>" lines on stdin. Only a v* tag that is
-# created or moved is judged; deleting one, and every other ref, passes. So
+# Reads git's "<old> <new> <ref>" lines on stdin. Only an erlang-v* tag that
+# is created or moved is judged (a bare v* tag is Trimates' own, in the
+# monorepo Erlang lives in); deleting one, and every other ref, passes. So
 # does a tag a remote already holds at the same object: that is a fetch of a
 # published tag, and git tells a hook nothing else that sets a fetch apart.
 # Usage: scripts/pre-tag.sh [--gate <command>] < lines
@@ -19,7 +20,7 @@ if [ "${1:-}" = "--gate" ] && [ -n "${2:-}" ]; then gate="$2"; shift 2; fi
 [ "$#" = "0" ] || { echo "usage: scripts/pre-tag.sh [--gate <command>] < lines" >&2; exit 64; }
 zero_re='^0+$'
 while read -r _old new ref; do
-  case "$ref" in refs/tags/v*) ;; *) continue ;; esac
+  case "$ref" in refs/tags/erlang-v*) ;; *) continue ;; esac
   [[ $new =~ $zero_re ]] && continue
   tag="${ref#refs/tags/}"
   published=0

@@ -210,5 +210,37 @@ git_ -C "$dir" update-ref refs/remotes/origin/main HEAD
 run "$dir" history main; expect 'allow: once origin/main holds the allow file, it counts' pass
 
 echo
+echo 'In a monorepo, run from packages/erlang: only Erlang is checked'
+# A repository with this script at packages/erlang/scripts/, as in Trimates, and
+# the terms file beside it. A term outside packages/erlang is another project's,
+# even with a terms file at the top, which a scan of the whole repository reads.
+mono=$(repo monorepo)
+mkdir -p "$mono/packages/erlang/scripts" "$mono/other"
+cp "$HYG" "$mono/packages/erlang/scripts/hygiene.sh"
+printf '# made-up terms\nsubject %s\n%s\nprivate secrets/\n' "$SUBJECT" "$AUTHORSHIP" > "$mono/packages/erlang/.erlang-private-terms"
+printf 'x\n' > "$mono/packages/erlang/README.md"
+# The script itself stays untracked: its comments spell the made-up terms.
+git_ -C "$mono" add packages/erlang/README.md
+git_ -C "$mono" commit -q -m 'erlang joins'
+MONO_HYG="$mono/packages/erlang/scripts/hygiene.sh"
+mono_run() { local dir=$1; shift; set +e; err=$(cd "$dir" && bash "$MONO_HYG" "$@" 2>&1 >/dev/null); code=$?; set -e; }
+printf 'notes on %s\n' "$SUBJECT" > "$mono/other/notes.txt"
+mkdir -p "$mono/other/secrets"; printf 'x\n' > "$mono/other/secrets/x"
+git_ -C "$mono" add other
+mono_run "$mono" staged; expect 'monorepo: a term and a private path outside packages/erlang, staged' pass
+git_ -C "$mono" commit -q -m "another project's notes on $SUBJECT"
+mono_run "$mono" all; expect 'monorepo: and committed, all' pass
+mono_run "$mono" history main; expect 'monorepo: and committed, history' pass
+mono_run "$mono/other" history main; expect 'monorepo: run from another folder, still only Erlang' pass
+printf 'notes on %s\n' "$SUBJECT" > "$mono/packages/erlang/notes.txt"
+git_ -C "$mono" add packages/erlang/notes.txt
+mono_run "$mono" staged; expect 'monorepo: a term inside packages/erlang, staged' fail 'notes.txt:1 matches a private term'
+git_ -C "$mono" commit -q -m 'erlang notes'
+mono_run "$mono/other" all; expect 'monorepo: and committed, all, from another folder' fail 'notes.txt:1 matches a private term'
+mono_run "$mono" history main; expect 'monorepo: and committed, history' fail 'notes.txt:1 matches a private term'
+printf 'this was %s\n' "$AUTHORSHIP" > "$mono/.git/TEST_MSG"
+mono_run "$mono/other" message ../.git/TEST_MSG; expect 'monorepo: a message file given relative to where it runs' fail 'matches a private term'
+
+echo
 if [[ $failed -eq 0 ]]; then echo 'every hygiene case holds'; else echo 'hygiene cases FAILED'; fi
 exit "$failed"

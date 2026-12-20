@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# A v* tag is created only when the release gate holds for its commit
+# An erlang-v* tag is created only when the release gate holds for its commit
 # (scripts/pre-tag.sh). git has no pre-tag hook; this one runs before any ref
 # changes and can refuse the change.
 set -uo pipefail
 [ "${1:-}" = "prepared" ] || exit 0
-exec bash "$(git rev-parse --show-toplevel)/scripts/pre-tag.sh"
+exec bash "$(cd "$(dirname "$0")/.." && pwd)/pre-tag.sh"

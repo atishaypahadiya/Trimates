@@ -25,7 +25,7 @@
 // warning fails a run; info never does, and the summary counts it apart.
 
 import { readFileSync, statSync, realpathSync, existsSync } from 'node:fs';
-import { resolve, relative, basename, join, dirname, isAbsolute } from 'node:path';
+import { resolve, relative, basename, join, dirname, isAbsolute, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { report, write } from '../core/report.js';
@@ -56,10 +56,16 @@ export const SPECIALIST = 'erlang';
 export const VERSION = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')).version;
 // The commit Erlang runs from, read from .git without running git: HEAD, a
 // ref it names (loose or packed), or a worktree's .git file pointing at its
-// git directory. A change not yet committed does not show. null outside a
-// checkout, such as an installed copy.
+// git directory. The checkout is Erlang's own, or the monorepo it lives in at
+// packages/erlang. A change not yet committed does not show. null outside a
+// checkout, such as an installed copy, or a copy anywhere else in another
+// repository.
+export const MONOREPO_PATH = join('packages', 'erlang');
 export function commit(root = ROOT) {
   try {
+    const top = existsSync(join(root, '.git')) ? root : root.endsWith(sep + MONOREPO_PATH) ? root.slice(0, -(MONOREPO_PATH.length + 1)) : null;
+    if (!top) return null;
+    root = top;
     let git = join(root, '.git');
     if (!existsSync(git)) return null;
     let common = git;
@@ -88,11 +94,12 @@ export function commit(root = ROOT) {
   } catch { return null; }
 }
 
-// Whether tracked files, staged or not, differ from HEAD: git diff --quiet
-// HEAD exits 1 when they do, 0 when not. Untracked files do not count. null
-// when git cannot say (no git, not a checkout), so nothing is claimed.
+// Whether Erlang's tracked files, staged or not, differ from HEAD: git diff
+// --quiet HEAD exits 1 when they do, 0 when not. Untracked files do not
+// count, and nor, in the monorepo, do files beside packages/erlang. null when
+// git cannot say (no git, not a checkout), so nothing is claimed.
 export function uncommitted(root = ROOT) {
-  const r = spawnSync('git', ['-C', root, 'diff', '--quiet', 'HEAD', '--'], { stdio: 'ignore', timeout: 10_000 });
+  const r = spawnSync('git', ['-C', root, 'diff', '--quiet', 'HEAD', '--', '.'], { stdio: 'ignore', timeout: 10_000 });
   return r.status === 1 ? true : r.status === 0 ? false : null;
 }
 

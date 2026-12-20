@@ -105,8 +105,10 @@ writeFileSync(join(refusedConfig, 'erlang.config.json'), '{ "exclude": ["../outs
   g('detached/.git/HEAD', `${C}\n`);
   g('none/x', '');
   g('escape/.git/HEAD', 'ref: refs/../../HEAD\n');
-  const got = ['packed', 'main', 'wt', 'detached', 'none', 'escape'].map((d) => commit(join(OUT, 'git', d)));
-  ok('commit(): packed ref, loose ref, worktree, detached, no checkout, a ref that leaves .git', JSON.stringify(got) === JSON.stringify([A, A, B, C, null, null]), JSON.stringify(got.map((x) => x && x[0])));
+  // The monorepo Erlang lives in, at packages/erlang: its commit. Anywhere else inside another repository: none.
+  g('mono/.git/HEAD', `${C}\n`); g('mono/packages/erlang/x', ''); g('mono/vendor/erlang/x', '');
+  const got = ['packed', 'main', 'wt', 'detached', 'none', 'escape', 'mono/packages/erlang', 'mono/vendor/erlang'].map((d) => commit(join(OUT, 'git', d)));
+  ok('commit(): packed ref, loose ref, worktree, detached, no checkout, a ref that leaves .git, the monorepo at packages/erlang, a copy elsewhere in it', JSON.stringify(got) === JSON.stringify([A, A, B, C, null, null, C, null]), JSON.stringify(got.map((x) => x && x[0])));
   // uncommitted() on a scratch repository: clean, an untracked file, an
   // unstaged edit, a staged edit, and a directory git cannot read (a
   // directory inside this checkout would answer for this checkout).
@@ -126,8 +128,19 @@ writeFileSync(join(refusedConfig, 'erlang.config.json'), '{ "exclude": ["../outs
   states.push(uncommitted(repo));
   states.push(uncommitted(join(OUT, 'git', 'does-not-exist')));
   ok('uncommitted(): clean, untracked only, unstaged edit, staged edit, and null where git cannot say', JSON.stringify(states) === JSON.stringify([false, false, true, true, null]), JSON.stringify(states));
+  // In the monorepo, only Erlang's own files count: an edit beside packages/erlang is another project's.
+  const pkg = join(repo, 'packages', 'erlang');
+  mkdirSync(pkg, { recursive: true });
+  writeFileSync(join(pkg, 'b.txt'), 'one\n');
+  git('add', '-A'); git('commit', '-q', '-m', 'two');
+  const scoped = [uncommitted(pkg)];
+  writeFileSync(join(repo, 'a.txt'), 'three\n');
+  scoped.push(uncommitted(pkg));
+  writeFileSync(join(pkg, 'b.txt'), 'two\n');
+  scoped.push(uncommitted(pkg));
+  ok('uncommitted() at packages/erlang: clean, an edit outside it, an edit inside it', JSON.stringify(scoped) === JSON.stringify([false, false, true]), JSON.stringify(scoped));
   const head = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: ROOT, encoding: 'utf8' }).trim();
-  const dirty = spawnSync('git', ['diff', '--quiet', 'HEAD', '--'], { cwd: ROOT }).status === 1;
+  const dirty = spawnSync('git', ['diff', '--quiet', 'HEAD', '--', '.'], { cwd: ROOT }).status === 1;
   ok(`--version: the version, the commit (as git names HEAD)${dirty ? ', and (uncommitted changes), since this checkout has some' : ', no suffix, since this checkout is clean'}; not the Erlang runtime; exit 0`, r.status === 0 && r.stdout.trim() === `erlang ${VERSION} (commit ${head}): load and resilience checks (not the Erlang runtime)${dirty ? ' (uncommitted changes)' : ''}`, r.stdout.trim());
 }
 for (const [label, args] of [['no arguments', []], ['--out with no file', [clean, '--out']], ['--out alone', ['--out', join(OUT, 'x.json')]], ['an unknown flag', [clean, '--fast']]]) {

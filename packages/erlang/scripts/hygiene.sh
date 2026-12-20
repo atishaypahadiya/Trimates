@@ -51,9 +51,17 @@ set -euo pipefail
 # characters stop at a sequence that is not valid in the locale.
 export LC_ALL=C
 
-root=$(git rev-parse --show-toplevel)
-terms_file="$root/.erlang-private-terms"
 mode=${1:-}
+# What is checked: Erlang's own folder when this script runs from it inside the
+# repository being checked (packages/erlang in the monorepo, or the top of
+# Erlang's own repository), and otherwise the whole repository, as the tests'
+# scratch repositories are. Paths are read and reported from there.
+top=$(cd "$(git rev-parse --show-toplevel)" && pwd -P)
+own=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
+case "$own/" in "$top/"*) root=$own ;; *) root=$top ;; esac
+if [[ $mode == message && -n ${2:-} && ${2:0:1} != / ]]; then set -- "$1" "$PWD/$2"; fi
+cd "$root"
+terms_file="$root/.erlang-private-terms"
 
 # Paths no commit may hold at any depth, whatever the terms file says or
 # whether it exists: any private terms file, its link or backups
@@ -101,7 +109,7 @@ for ref in refs/remotes/origin/main HEAD; do
   if git rev-parse -q --verify "$ref^{commit}" > /dev/null; then allow_ref=$ref; break; fi
 done
 allowed=""
-if [[ -n $allow_ref && -f $terms_file ]] && git cat-file -e "$allow_ref:.private-terms-allow" 2>/dev/null; then
+if [[ -n $allow_ref && -f $terms_file ]] && git cat-file -e "$allow_ref:./.private-terms-allow" 2>/dev/null; then
   n=0
   while IFS= read -r entry || [[ -n $entry ]]; do
     n=$((n + 1))
@@ -114,7 +122,7 @@ if [[ -n $allow_ref && -f $terms_file ]] && git cat-file -e "$allow_ref:.private
     else
       echo "hygiene: .private-terms-allow line $n matches no subject term in the terms file; ignored" >&2
     fi
-  done < <(git cat-file blob "$allow_ref:.private-terms-allow")
+  done < <(git cat-file blob "$allow_ref:./.private-terms-allow")
 fi
 
 # The patterns enforced: every authorship pattern, and every subject term not
@@ -187,8 +195,8 @@ case $mode in
     while IFS= read -r -d '' path; do
       check_path "$path"
       # The blob as stored, not git show: that would apply a textconv filter.
-      scan "$path" < <(git cat-file blob ":$path")
-    done < <(git diff --cached --name-only --diff-filter=ACMR -z)
+      scan "$path" < <(git cat-file blob ":./$path")
+    done < <(git diff --cached --name-only --diff-filter=ACMR --relative -z -- .)
     ;;
   message)
     file=${2:?usage: hygiene.sh message <file>}
@@ -207,13 +215,13 @@ case $mode in
     if git rev-parse -q --verify HEAD > /dev/null; then
       while IFS= read -r hash; do
         scan "commit ${hash:0:7}" < <(git log -1 --format=%B "$hash")
-      done < <(git rev-list HEAD)
+      done < <(git rev-list HEAD -- .)
     fi
     ;;
   history)
     revs=${2:-main}
     git rev-parse -q --verify "${revs##*..}^{commit}" > /dev/null || { echo "hygiene: no such revision: $revs" >&2; exit 2; }
-    commits=$(git rev-list "$revs")
+    commits=$(git rev-list "$revs" -- .)
     [[ -n $commits ]] || { echo "hygiene: no commits in $revs" >&2; exit 0; }
     seen=" "
     skipped=0

@@ -12,12 +12,20 @@
 # ignored by git, and the hygiene check refuses to commit it.
 set -euo pipefail
 
-root="$(git rev-parse --show-toplevel)"
+# Erlang's own folder, not git's top level: in the monorepo that is the root of
+# another project, and the link belongs beside Erlang's scripts/hygiene.sh.
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 cd "$root"
 
-git config core.hooksPath scripts/hooks
 chmod +x scripts/hygiene.sh scripts/hooks/*
-echo "setup: hooks enabled (core.hooksPath = scripts/hooks)"
+# core.hooksPath is the whole repository's: in the monorepo it belongs to the
+# project at the top, whose hooks would stop running if Erlang took it over.
+if [[ $root == "$(cd "$(git rev-parse --show-toplevel)" && pwd -P)" ]]; then
+  git config core.hooksPath scripts/hooks
+  echo "setup: hooks enabled (core.hooksPath = scripts/hooks)"
+else
+  echo "setup: Erlang is not the top of this repository; core.hooksPath left as it is"
+fi
 
 shared_dir="$HOME/.config/specialists"
 shared="$shared_dir/private-terms"

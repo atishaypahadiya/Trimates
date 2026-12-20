@@ -130,7 +130,7 @@ No finding of `erlang` rests on a timing. Where the trace and load harnesses jud
 
 ## Release gate
 
-A commit is tagged `v*` only when the release gate holds for it (`scripts/release-gate.sh`, run before tagging and again by CI on the tag, job `release-gate`). In a clone set up with `scripts/setup.sh`, git refuses to create or move a `v*` tag when it does not hold (`scripts/hooks/reference-transaction`, which runs `scripts/pre-tag.sh`); a tag fetched from a remote that already holds it is let through. The gate needs `gh`, signed in:
+A commit is tagged `erlang-v*` only when the release gate holds for it (`scripts/release-gate.sh`, run before tagging and again by CI on the tag, job `release-gate`). Where Erlang is the top of its clone, set up with `scripts/setup.sh`, git refuses to create or move an `erlang-v*` tag when it does not hold (`scripts/hooks/reference-transaction`, which runs `scripts/pre-tag.sh`); a tag fetched from a remote that already holds it is let through. In the monorepo the hooks are Trimates', so the gate is run by hand before tagging. The gate needs `gh`, signed in:
 
 1. Its last five completed CI runs are all green, with no red run among them. The tag's own run is left out; `workflow_dispatch` reruns the workflow on the same commit.
 2. The trace reports those runs uploaded (artifact `trace-reports`) are identical across them, and identical to a local trace run on a second machine, apart from what each finding itself lists as measured (`scripts/compare-reports.js`, which decides nothing per check):
