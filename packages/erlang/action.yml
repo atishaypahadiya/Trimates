@@ -1,0 +1,71 @@
+name: Erlang
+description: Read a Node.js service, report the code that breaks under load, and upload the report.
+author: Atishay Pahadiya
+
+inputs:
+  path:
+    description: The service directory to check, relative to the workspace.
+    required: true
+  node-version:
+    description: The Node.js version to run Erlang on. Erlang requires 22 or later.
+    required: false
+    default: '22'
+  name:
+    description: Names the artifact. Give each use of the action in one workflow its own name.
+    required: false
+    default: erlang-report
+
+outputs:
+  exit-code:
+    description: Erlang's exit code. 0 complete with no failing findings, 1 failing findings, 2 refused, 3 partial, 64 wrong usage, 70 internal failure.
+    value: ${{ steps.check.outputs.exit-code }}
+  report-dir:
+    description: The directory holding report.json.
+    value: ${{ steps.check.outputs.report-dir }}
+  artifact-url:
+    description: The uploaded report.
+    value: ${{ steps.upload.outputs.artifact-url }}
+
+runs:
+  using: composite
+  steps:
+    - name: Set up Node
+      uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      with:
+        node-version: ${{ inputs.node-version }}
+        package-manager-cache: false
+
+    - name: Install Erlang's dependencies
+      shell: bash
+      working-directory: ${{ github.action_path }}
+      run: npm ci --no-audit --no-fund
+
+    # The exit code is kept, not acted on, so the report is uploaded before
+    # the last step ends the action with it.
+    - name: Check
+      id: check
+      shell: bash
+      env:
+        ERLANG_PATH: ${{ inputs.path }}
+        ERLANG_OUT: ${{ runner.temp }}/erlang/${{ inputs.name }}
+      run: |
+        code=0
+        node "$GITHUB_ACTION_PATH/bin/erlang.js" "$ERLANG_PATH" --out "$ERLANG_OUT/report.json" || code=$?
+        echo "exit-code=$code" >> "$GITHUB_OUTPUT"
+        if [ -f "$ERLANG_OUT/report.json" ]; then echo "report-dir=$ERLANG_OUT" >> "$GITHUB_OUTPUT"; fi
+
+    - name: Upload the report
+      id: upload
+      if: always() && steps.check.outputs.report-dir != ''
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: ${{ inputs.name }}
+        path: ${{ steps.check.outputs.report-dir }}
+        if-no-files-found: warn
+        overwrite: true
+
+    - name: Exit with Erlang's code
+      shell: bash
+      env:
+        CODE: ${{ steps.check.outputs.exit-code }}
+      run: exit "${CODE:-70}"

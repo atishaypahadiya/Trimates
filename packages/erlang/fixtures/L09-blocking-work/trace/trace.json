@@ -1,0 +1,264 @@
+{
+  "fixture": "L09",
+  "form": "express",
+  "judge": "loop",
+  "entry": "trace-entry.js",
+  "env": {
+    "L09_ORDERS": "350000"
+  },
+  "scales": [
+    1
+  ],
+  "n": 1,
+  "runs": 6,
+  "requests": [
+    {
+      "id": "signup",
+      "method": "POST",
+      "path": "/signup",
+      "body": {
+        "email": "new@example.test",
+        "password": "correct horse"
+      },
+      "probes": [
+        "loop"
+      ]
+    },
+    {
+      "id": "export",
+      "method": "GET",
+      "path": "/export",
+      "probes": [
+        "loop"
+      ]
+    },
+    {
+      "id": "login",
+      "method": "POST",
+      "path": "/login",
+      "body": {
+        "email": "old@example.test",
+        "password": "correct horse"
+      },
+      "probes": [
+        "loop"
+      ]
+    },
+    {
+      "id": "changePassword",
+      "method": "PUT",
+      "path": "/password",
+      "body": {
+        "email": "old@example.test",
+        "password": "correct horse"
+      },
+      "probes": [
+        "loop"
+      ]
+    },
+    {
+      "id": "avatar",
+      "method": "GET",
+      "path": "/avatars/1",
+      "probes": [
+        "loop"
+      ]
+    },
+    {
+      "id": "handle",
+      "method": "PUT",
+      "path": "/profile/handle",
+      "body": {
+        "id": 1,
+        "handle": {
+          "$chars": "a",
+          "times": 27,
+          "after": "!"
+        }
+      },
+      "status": 400,
+      "rule": "OVL-13",
+      "probes": [
+        "loop"
+      ]
+    },
+    {
+      "id": "name",
+      "method": "PUT",
+      "path": "/profile/name",
+      "body": {
+        "id": 1,
+        "name": {
+          "$chars": " ",
+          "times": 40000,
+          "after": "x"
+        },
+        "tagline": "hello"
+      },
+      "rule": "OVL-13",
+      "probes": [
+        "loop"
+      ]
+    },
+    {
+      "id": "bio",
+      "method": "PUT",
+      "path": "/profile/bio",
+      "body": {
+        "id": 1,
+        "bio": {
+          "$chars": " ",
+          "times": 27,
+          "before": "<"
+        }
+      },
+      "rule": "OVL-13",
+      "probes": [
+        "loop"
+      ]
+    },
+    {
+      "id": "search",
+      "method": "POST",
+      "path": "/profiles/search",
+      "body": {
+        "min": {
+          "$chars": "1",
+          "times": 40000,
+          "after": "x"
+        }
+      },
+      "status": 400,
+      "rule": "OVL-13",
+      "probes": [
+        "loop"
+      ]
+    },
+    {
+      "id": "referral",
+      "method": "POST",
+      "path": "/profiles/referral",
+      "body": {
+        "code": {
+          "$chars": "1",
+          "times": 63,
+          "after": "x"
+        }
+      },
+      "rule": "OVL-13",
+      "probes": [
+        "loop"
+      ]
+    },
+    {
+      "id": "filter",
+      "method": "POST",
+      "path": "/profiles/filter",
+      "body": {
+        "id": 1,
+        "filter": {
+          "$chars": "a",
+          "times": 1300
+        }
+      },
+      "status": 400,
+      "rule": "OVL-13",
+      "probes": [
+        "loop"
+      ]
+    },
+    {
+      "id": "comment",
+      "method": "POST",
+      "path": "/profiles/comment",
+      "body": {
+        "id": 1,
+        "text": {
+          "$chars": "j",
+          "times": 26,
+          "before": "ja",
+          "after": "_"
+        }
+      },
+      "rule": "OVL-13",
+      "probes": [
+        "loop"
+      ]
+    }
+  ],
+  "defects": [
+    {
+      "check": "blocking-work",
+      "rule": "OVL-12",
+      "method": "POST",
+      "route": "/signup",
+      "linked": true
+    },
+    {
+      "check": "blocking-work",
+      "rule": "OVL-12",
+      "method": "POST",
+      "route": "/login",
+      "linked": true
+    },
+    {
+      "check": "blocking-work",
+      "rule": "OVL-12",
+      "method": "GET",
+      "route": "/export",
+      "linked": true
+    },
+    {
+      "check": "blocking-work",
+      "rule": "OVL-13",
+      "method": "PUT",
+      "route": "/profile/handle",
+      "linked": true
+    },
+    {
+      "check": "blocking-work",
+      "rule": "OVL-13",
+      "method": "PUT",
+      "route": "/profile/name",
+      "linked": true
+    },
+    {
+      "check": "blocking-work",
+      "rule": "OVL-13",
+      "method": "PUT",
+      "route": "/profile/bio",
+      "linked": true
+    },
+    {
+      "check": "blocking-work",
+      "rule": "OVL-13",
+      "method": "POST",
+      "route": "/profiles/search",
+      "linked": true
+    },
+    {
+      "check": "blocking-work",
+      "rule": "OVL-13",
+      "method": "POST",
+      "route": "/profiles/filter",
+      "linked": true
+    },
+    {
+      "check": "blocking-work",
+      "rule": "OVL-13",
+      "method": "POST",
+      "route": "/profiles/comment",
+      "linked": true
+    }
+  ],
+  "expectedMisses": [
+    {
+      "check": "blocking-work",
+      "rule": "OVL-12",
+      "method": "PUT",
+      "route": "/password",
+      "floor": "work that yields between slices: bcryptjs's asynchronous hash holds the loop about 100 ms at a time, under 70% of the request (L09-5, confirmed statically only)"
+    }
+  ],
+  "note": "Trace form (research/trace-harness.md) for L09: the static twins, served by scripts/trace.sh, from trace/overlay/trace-entry.js, which fills the twin's in-memory store and imports its src/app.js unchanged. The loop probe records the longest stretch the event loop could not run during each request (monitorEventLoopDelay). A request blocks the loop when that stretch is at least 50 ms and at least 70% of the request's own time, in the five runs after the warm-up; the share keeps out work that yields, such as bcryptjs's asynchronous compare, which runs in slices of up to 100 ms. A timing, judged under the relative timing rule (docs/decisions.md, Q8): a finding when every run clears the bar, none when no run does, and info (timing unreliable) for a mix; spread and load average are recorded only. GET /avatars/1 is driven but not a defect here: a synchronous read of a small file holds the loop for well under a millisecond, which no trace can tell from the asynchronous read, so L09-4 is confirmed statically only. POST /login (L09-2) compares with bcryptjs's compareSync in the planted twin, and with crypto.scrypt on the worker pool in the clean twin (docs/decisions.md, Q4). PUT /password (L09-5) is confirmed statically only: bcryptjs's asynchronous hash yields between its 100 ms slices, so its longest stretch is under 70% of the request, which the judge keeps out on purpose. It is an expected miss of the trace form (the owner, 20 November 2026), not a decoy: the planted twin is not required to report it, and the decoy margin does not apply to it. defects are what the planted twin must report and the clean twin must not; every other request is a decoy, in both twins. The overlay seeds L09_ORDERS orders for GET /export: 350,000 here (about 35 MB of JSON), where the load form seeds 1,000,000. The trace needs only the planted gzipSync's stretch and its share of the request; at 1,000,000 the 11.5 MB response took long enough to send that the share fell to 0.83 in one CI sample (run 44745932286), under the 0.85 the planted margin needs. The six patterns of src/routes/profiles.js (L09-6 to L09-11, OVL-13) each have a route of their own and a request whose input is the one the pattern is slow on, written as { $chars, times }: 27 characters or so for the three exponential patterns, 40,000 for the two quadratic ones and 1,300 for the one that is cubic in practice, sized for a stretch of some hundreds of milliseconds (docs/numbers.md). Three of them are slow in refusing, so their requests state the 400 they expect. POST /profiles/referral, whose input an earlier check keeps to 64 characters, is a decoy in both twins."
+}

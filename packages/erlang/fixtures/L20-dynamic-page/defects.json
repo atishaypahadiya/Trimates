@@ -1,0 +1,153 @@
+{
+  "note": "The fixture pair for dynamic-page (L20 in fixtures/CATALOGUE.md): a Next.js 16 App Router site with three route groups, without cacheComponents, scanned with dynamic-page alone. Written by hand: each planted defect is on one line and is fixed in place in the clean twin; apart from those lines the twins differ only in app/(site)/layout.tsx, whose clean twin also drops the import and the async that the cookie read needed and adds a comment line above the function. A finding catches a defect when its check matches and its locations name the defect's file, line, column and symbol, with the defect's severity. Decoys are in both twins; reporting one is a false positive. Paths are relative to each twin. Nothing here is installed or run.",
+  "check": "dynamic-page",
+  "plan": "L20",
+  "planted": "fixtures/L20-dynamic-page/planted",
+  "clean": "fixtures/L20-dynamic-page/clean",
+  "defects": [
+    {
+      "id": "L20-1",
+      "check": "dynamic-page",
+      "title": "A cookie read in the marketing layout makes home, pricing and about dynamic",
+      "severity": "warning",
+      "where": {
+        "file": "app/(site)/layout.tsx",
+        "line": 6,
+        "column": 24,
+        "symbol": "SiteLayout"
+      },
+      "fix": "guided",
+      "fixedInClean": "the theme is set in the browser by the client component"
+    },
+    {
+      "id": "L20-2",
+      "check": "dynamic-page",
+      "title": "The blog index fetched with no-store: rendered and fetched per visit",
+      "severity": "warning",
+      "where": {
+        "file": "app/(content)/blog/page.tsx",
+        "line": 3,
+        "column": 23,
+        "symbol": "Blog"
+      },
+      "fix": "guided",
+      "fixedInClean": "revalidate: 300"
+    },
+    {
+      "id": "L20-3",
+      "check": "dynamic-page",
+      "title": "force-dynamic on a changelog that reads nothing from the request",
+      "severity": "warning",
+      "where": {
+        "file": "app/(content)/changelog/page.tsx",
+        "line": 3,
+        "column": 14,
+        "symbol": "dynamic"
+      },
+      "fix": "guided",
+      "fixedInClean": "revalidate = 600"
+    },
+    {
+      "id": "L20-4",
+      "check": "dynamic-page",
+      "title": "revalidate: 0 on a fetch in a component the status page renders",
+      "severity": "warning",
+      "where": {
+        "file": "components/Uptime.tsx",
+        "line": 3,
+        "column": 24,
+        "symbol": "Uptime"
+      },
+      "fix": "guided",
+      "fixedInClean": "revalidate: 3600"
+    },
+    {
+      "id": "L20-5",
+      "check": "dynamic-page",
+      "title": "revalidate = 0 on the docs layout, over two pages of fixed text",
+      "severity": "warning",
+      "where": {
+        "file": "app/(content)/docs/layout.tsx",
+        "line": 1,
+        "column": 14,
+        "symbol": "revalidate"
+      },
+      "fix": "guided",
+      "fixedInClean": "revalidate = 86400"
+    }
+  ],
+  "decoys": [
+    {
+      "id": "L20-d1",
+      "title": "A page that reads its own cookie, under the layout that read one",
+      "where": {
+        "file": "app/(site)/account/page.tsx",
+        "line": 4,
+        "column": 26
+      }
+    },
+    {
+      "id": "L20-d2",
+      "title": "A fetch with a one-hour lifetime",
+      "where": {
+        "file": "app/(content)/blog/page.tsx",
+        "line": 4,
+        "column": 25
+      }
+    },
+    {
+      "id": "L20-d3",
+      "title": "A search page: searchParams and a no-store fetch",
+      "where": {
+        "file": "app/(content)/search/page.tsx",
+        "line": 4,
+        "column": 22
+      }
+    },
+    {
+      "id": "L20-d4",
+      "title": "force-dynamic on a page that reads the session through next-auth",
+      "where": {
+        "file": "app/(content)/team/page.tsx",
+        "line": 3,
+        "column": 14
+      }
+    },
+    {
+      "id": "L20-d5",
+      "title": "A layout that reads a cookie where every page under it reads the request itself",
+      "where": {
+        "file": "app/(app)/layout.tsx",
+        "line": 5,
+        "column": 26
+      }
+    },
+    {
+      "id": "L20-d6",
+      "title": "force-dynamic and a no-store fetch on a page that reads a header",
+      "where": {
+        "file": "app/(app)/dashboard/page.tsx",
+        "line": 3,
+        "column": 14
+      }
+    },
+    {
+      "id": "L20-d7",
+      "title": "A no-store fetch in a route handler",
+      "where": {
+        "file": "app/api/rates/route.ts",
+        "line": 3,
+        "column": 23
+      }
+    },
+    {
+      "id": "L20-d8",
+      "title": "A fetch with a ten-minute lifetime in a helper the changelog calls",
+      "where": {
+        "file": "lib/releases.ts",
+        "line": 2,
+        "column": 21
+      }
+    }
+  ]
+}

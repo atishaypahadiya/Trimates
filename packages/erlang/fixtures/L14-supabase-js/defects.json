@@ -1,0 +1,254 @@
+{
+  "note": "The fixture pair for the supabase-js reader (L14 in fixtures/CATALOGUE.md): a Next.js app whose route handlers reach PostgreSQL through supabase-js, scanned with the five data-access checks that read it. Written by hand: each planted defect is on one line and is fixed in place in the clean twin, line for line; the twins differ in nothing else. A finding catches a defect when its check matches and its locations name the defect's file, line, column and symbol, with the defect's severity. Decoys are in both twins; reporting one is a false positive. The clean twin adds one migration, supabase/migrations/20261102090000_indexes.sql, with the two indexes; each auto fix writes a migration of its own. Paths are relative to each twin. Nothing here is installed or run.",
+  "check": "n-plus-one",
+  "checks": [
+    "n-plus-one",
+    "per-row-writes",
+    "unbounded-query",
+    "missing-index",
+    "oversized-payload"
+  ],
+  "plan": "L14",
+  "planted": "fixtures/L14-supabase-js/planted",
+  "clean": "fixtures/L14-supabase-js/clean",
+  "defects": [
+    {
+      "id": "L14-1",
+      "check": "n-plus-one",
+      "title": "Each project's tasks read with a call of its own, awaited in a for loop over the projects",
+      "severity": "error",
+      "where": {
+        "file": "app/api/projects/route.ts",
+        "line": 8,
+        "column": 80,
+        "symbol": "GET"
+      },
+      "fix": "guided",
+      "fixedInClean": "the tasks embedded in the projects' select; the loop is gone"
+    },
+    {
+      "id": "L14-2",
+      "check": "n-plus-one",
+      "title": "An rpc called once per id the client sends",
+      "severity": "error",
+      "where": {
+        "file": "app/api/projects/archive/route.ts",
+        "line": 7,
+        "column": 31,
+        "symbol": "POST"
+      },
+      "fix": "guided",
+      "fixedInClean": "one rpc that takes the list"
+    },
+    {
+      "id": "L14-3",
+      "check": "unbounded-query",
+      "title": "A project's tasks selected with no limit and sent",
+      "severity": "error",
+      "where": {
+        "file": "app/api/tasks/route.ts",
+        "line": 17,
+        "column": 33,
+        "symbol": "GET"
+      },
+      "fix": "guided",
+      "fixedInClean": "a keyset page of 50"
+    },
+    {
+      "id": "L14-4",
+      "check": "oversized-payload",
+      "title": "select('*') on a list of tasks, whose body column the list does not show",
+      "severity": "warning",
+      "where": {
+        "file": "app/api/tasks/route.ts",
+        "line": 17,
+        "column": 33,
+        "symbol": "GET"
+      },
+      "fix": "guided",
+      "fixedInClean": "select('id, title, status')"
+    },
+    {
+      "id": "L14-5",
+      "check": "missing-index",
+      "title": "tasks filtered by assignee_id and sorted by created_at, with no index on assignee_id",
+      "severity": "warning",
+      "where": {
+        "file": "app/api/tasks/route.ts",
+        "line": 10,
+        "column": 34,
+        "symbol": "GET"
+      },
+      "fix": "auto",
+      "fixedInClean": "tasks (assignee_id, created_at)",
+      "fixedIn": [
+        "supabase/migrations/20261102090000_indexes.sql"
+      ]
+    },
+    {
+      "id": "L14-6",
+      "check": "per-row-writes",
+      "title": "Each imported task inserted with a call of its own",
+      "severity": "warning",
+      "where": {
+        "file": "app/api/tasks/route.ts",
+        "line": 25,
+        "column": 35,
+        "symbol": "POST"
+      },
+      "fix": "guided",
+      "fixedInClean": "one insert of the array"
+    },
+    {
+      "id": "L14-7",
+      "check": "unbounded-query",
+      "title": "The range's end taken from the request with no cap",
+      "severity": "error",
+      "where": {
+        "file": "app/api/comments/route.ts",
+        "line": 11,
+        "column": 36,
+        "symbol": "GET"
+      },
+      "fix": "auto",
+      "fixedInClean": "Math.min(Math.max(Number(size) || 50, 1), 200)"
+    },
+    {
+      "id": "L14-8",
+      "check": "n-plus-one",
+      "title": "Each comment's author read with a call of its own, started together in Promise.all",
+      "severity": "error",
+      "where": {
+        "file": "app/api/comments/route.ts",
+        "line": 12,
+        "column": 71,
+        "symbol": "GET"
+      },
+      "fix": "guided",
+      "fixedInClean": "one select with in('id', ids)"
+    },
+    {
+      "id": "L14-9",
+      "check": "missing-index",
+      "title": "The latest comments sorted by created_at with a limit, with no index on created_at",
+      "severity": "warning",
+      "where": {
+        "file": "app/api/comments/route.ts",
+        "line": 8,
+        "column": 36,
+        "symbol": "GET"
+      },
+      "fix": "auto",
+      "fixedInClean": "comments (created_at)",
+      "fixedIn": [
+        "supabase/migrations/20261102090000_indexes.sql"
+      ]
+    },
+    {
+      "id": "L14-10",
+      "check": "unbounded-query",
+      "title": "Every task's status loaded to count them in JavaScript",
+      "severity": "warning",
+      "where": {
+        "file": "app/api/stats/route.ts",
+        "line": 6,
+        "column": 32,
+        "symbol": "GET"
+      },
+      "fix": "guided",
+      "fixedInClean": "an rpc that counts in the database"
+    }
+  ],
+  "decoys": [
+    {
+      "id": "L14-d1",
+      "title": "A list read with a limit, filtered on an indexed column and a boolean",
+      "where": {
+        "file": "app/api/projects/route.ts",
+        "line": 7,
+        "column": 36
+      }
+    },
+    {
+      "id": "L14-d2",
+      "title": "An insert of the whole array in one call",
+      "where": {
+        "file": "app/api/projects/route.ts",
+        "line": 16,
+        "column": 33
+      }
+    },
+    {
+      "id": "L14-d3",
+      "title": "One row read by primary key with single(), with select('*')",
+      "where": {
+        "file": "app/api/tasks/route.ts",
+        "line": 14,
+        "column": 34
+      }
+    },
+    {
+      "id": "L14-d4",
+      "title": "A count per status over a fixed list of three, each with head: true",
+      "where": {
+        "file": "app/api/tasks/route.ts",
+        "line": 33,
+        "column": 61
+      }
+    },
+    {
+      "id": "L14-d5",
+      "title": "A page whose size is capped with Math.min, filtered by a list of keys",
+      "where": {
+        "file": "app/api/comments/route.ts",
+        "line": 20,
+        "column": 36
+      }
+    },
+    {
+      "id": "L14-d6",
+      "title": "Related rows read in one call with in('id', ids)",
+      "where": {
+        "file": "app/api/comments/route.ts",
+        "line": 21,
+        "column": 35
+      }
+    },
+    {
+      "id": "L14-d7",
+      "title": "A count read with head: true, which returns no rows",
+      "where": {
+        "file": "app/api/stats/route.ts",
+        "line": 8,
+        "column": 27
+      }
+    },
+    {
+      "id": "L14-d8",
+      "title": "select('*') with no limit on a table named under smallTables",
+      "where": {
+        "file": "app/api/labels/route.ts",
+        "line": 6,
+        "column": 34
+      }
+    },
+    {
+      "id": "L14-d9",
+      "title": "An unbounded select and an update per row in a script no request handler reaches",
+      "where": {
+        "file": "scripts/backfill.ts",
+        "line": 5,
+        "column": 31
+      }
+    },
+    {
+      "id": "L14-d10",
+      "title": "A filter on a foreign key that has an index",
+      "where": {
+        "file": "app/api/projects/route.ts",
+        "line": 7,
+        "column": 36
+      }
+    }
+  ]
+}

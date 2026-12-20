@@ -1,0 +1,239 @@
+{
+  "note": "The fixture pair for rls-cost (L15 in fixtures/CATALOGUE.md): the migrations of a team workspace on Supabase, scanned with rls-cost alone. Written by hand: each planted defect is on one line, and the clean twin fixes the wrapped calls and the subqueries in place, line for line; the twins differ in nothing else. A finding catches a defect when its check matches and its location names the defect's file, line, column and symbol (the policy), with the defect's severity. Decoys are in both twins; reporting one is a false positive. The clean twin adds one migration, supabase/migrations/20261109090000_policy_indexes.sql, with the three indexes; each auto fix writes a migration of its own. Paths are relative to each twin. Nothing here is installed or run.",
+  "check": "rls-cost",
+  "checks": [
+    "rls-cost"
+  ],
+  "plan": "L15",
+  "planted": "fixtures/L15-rls-cost/planted",
+  "clean": "fixtures/L15-rls-cost/clean",
+  "defects": [
+    {
+      "id": "L15-1",
+      "check": "rls-cost",
+      "title": "auth.uid() called bare in a USING expression",
+      "severity": "warning",
+      "where": {
+        "file": "supabase/migrations/20261101090000_init.sql",
+        "line": 46,
+        "column": 71,
+        "symbol": "Own todos"
+      },
+      "fix": "auto",
+      "fixedInClean": "(select auth.uid()) = user_id"
+    },
+    {
+      "id": "L15-2",
+      "check": "rls-cost",
+      "title": "auth.jwt() called bare in a WITH CHECK expression",
+      "severity": "warning",
+      "where": {
+        "file": "supabase/migrations/20261101090000_init.sql",
+        "line": 47,
+        "column": 94,
+        "symbol": "Team inserts documents"
+      },
+      "fix": "auto",
+      "fixedInClean": "(select auth.jwt()) ->> 'team_id'"
+    },
+    {
+      "id": "L15-3",
+      "check": "rls-cost",
+      "title": "auth.uid() and auth.role() called bare in one USING expression",
+      "severity": "warning",
+      "where": {
+        "file": "supabase/migrations/20261101090000_init.sql",
+        "line": 48,
+        "column": 68,
+        "symbol": "Own notes"
+      },
+      "fix": "auto",
+      "fixedInClean": "both calls wrapped in (select ...)"
+    },
+    {
+      "id": "L15-4",
+      "check": "rls-cost",
+      "title": "messages filtered by sender_id in a policy, with no index on sender_id",
+      "severity": "warning",
+      "where": {
+        "file": "supabase/migrations/20261101090000_init.sql",
+        "line": 49,
+        "column": 77,
+        "symbol": "Own messages"
+      },
+      "fix": "auto",
+      "fixedInClean": "messages (sender_id)",
+      "fixedIn": [
+        "supabase/migrations/20261109090000_policy_indexes.sql"
+      ]
+    },
+    {
+      "id": "L15-5",
+      "check": "rls-cost",
+      "title": "invoices filtered by account_id in a policy, with no index on account_id",
+      "severity": "warning",
+      "where": {
+        "file": "supabase/migrations/20261101090000_init.sql",
+        "line": 50,
+        "column": 81,
+        "symbol": "Account invoices"
+      },
+      "fix": "auto",
+      "fixedInClean": "invoices (account_id)",
+      "fixedIn": [
+        "supabase/migrations/20261109090000_policy_indexes.sql"
+      ]
+    },
+    {
+      "id": "L15-6",
+      "check": "rls-cost",
+      "title": "a subquery on members that names documents.team_id, run once per row",
+      "severity": "warning",
+      "where": {
+        "file": "supabase/migrations/20261101090000_init.sql",
+        "line": 51,
+        "column": 136,
+        "symbol": "Team reads documents"
+      },
+      "fix": "guided",
+      "fixedInClean": "team_id in (select team_id from members where user_id = (select auth.uid()))"
+    },
+    {
+      "id": "L15-7",
+      "check": "rls-cost",
+      "title": "a subquery on posts that names the comment's post_id without its table, run once per row",
+      "severity": "warning",
+      "where": {
+        "file": "supabase/migrations/20261101090000_init.sql",
+        "line": 52,
+        "column": 131,
+        "symbol": "Author reads comments"
+      },
+      "fix": "guided",
+      "fixedInClean": "post_id in (select id from posts where author_id = (select auth.uid()))"
+    },
+    {
+      "id": "L15-8",
+      "check": "rls-cost",
+      "title": "auth.uid() called bare, in a policy that also filters an unindexed column",
+      "severity": "warning",
+      "where": {
+        "file": "supabase/migrations/20261101090000_init.sql",
+        "line": 53,
+        "column": 73,
+        "symbol": "Own events"
+      },
+      "fix": "auto",
+      "fixedInClean": "(select auth.uid()) = actor_id"
+    },
+    {
+      "id": "L15-9",
+      "check": "rls-cost",
+      "title": "events filtered by actor_id in a policy, with no index on actor_id",
+      "severity": "warning",
+      "where": {
+        "file": "supabase/migrations/20261101090000_init.sql",
+        "line": 53,
+        "column": 86,
+        "symbol": "Own events"
+      },
+      "fix": "auto",
+      "fixedInClean": "events (actor_id)",
+      "fixedIn": [
+        "supabase/migrations/20261109090000_policy_indexes.sql"
+      ]
+    }
+  ],
+  "decoys": [
+    {
+      "id": "L15-d1",
+      "title": "A call already wrapped in a scalar subquery, on a primary key",
+      "where": {
+        "file": "supabase/migrations/20261101090000_init.sql",
+        "line": 45,
+        "column": 1
+      }
+    },
+    {
+      "id": "L15-d2",
+      "title": "auth.uid() inside a subquery that is computed once, on an indexed column",
+      "where": {
+        "file": "supabase/migrations/20261101090000_init.sql",
+        "line": 54,
+        "column": 1
+      }
+    },
+    {
+      "id": "L15-d3",
+      "title": "A policy with OR at its top level, which one index does not serve",
+      "where": {
+        "file": "supabase/migrations/20261101090000_init.sql",
+        "line": 55,
+        "column": 1
+      }
+    },
+    {
+      "id": "L15-d4",
+      "title": "A policy on a boolean column",
+      "where": {
+        "file": "supabase/migrations/20261101090000_init.sql",
+        "line": 56,
+        "column": 1
+      }
+    },
+    {
+      "id": "L15-d5",
+      "title": "A policy on an unindexed column of a table named under smallTables",
+      "where": {
+        "file": "supabase/migrations/20261101090000_init.sql",
+        "line": 57,
+        "column": 1
+      }
+    },
+    {
+      "id": "L15-d6",
+      "title": "A policy that calls a helper function inside a scalar subquery",
+      "where": {
+        "file": "supabase/migrations/20261101090000_init.sql",
+        "line": 58,
+        "column": 1
+      }
+    },
+    {
+      "id": "L15-d7",
+      "title": "auth.uid() in the body of a security definer function, not in a policy",
+      "where": {
+        "file": "supabase/migrations/20261101090000_init.sql",
+        "line": 43,
+        "column": 1
+      }
+    },
+    {
+      "id": "L15-d8",
+      "title": "A bare call in a policy that a later migration replaces with the wrapped form",
+      "where": {
+        "file": "supabase/migrations/20261101090000_init.sql",
+        "line": 59,
+        "column": 1
+      }
+    },
+    {
+      "id": "L15-d9",
+      "title": "A bare call in a policy that a later migration drops",
+      "where": {
+        "file": "supabase/migrations/20261101090000_init.sql",
+        "line": 60,
+        "column": 1
+      }
+    },
+    {
+      "id": "L15-d10",
+      "title": "A policy that is true for every row",
+      "where": {
+        "file": "supabase/migrations/20261101090000_init.sql",
+        "line": 61,
+        "column": 1
+      }
+    }
+  ]
+}

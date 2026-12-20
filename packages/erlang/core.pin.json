@@ -1,0 +1,22 @@
+{
+  "note": "A read-only copy of Kerckhoffs's core/, temporary until the shared core is extracted into its own repository. Never edit these files here: scripts/core-pin-test.js fails if any differs from the hash below. To update: copy core/ again from a newer Kerckhoffs commit with git show, record the commit and the new hashes here, and run npm test.",
+  "source": "kerckhoffs",
+  "branch": "main",
+  "tag": "v0.4.1",
+  "commit": "d3edf87f3488c4501200e3f73f5e6ef695b3a192",
+  "copied": "2026-12-08",
+  "contract": {
+    "from": "itten",
+    "tag": "v0.3.5",
+    "commit": "f79c18f"
+  },
+  "files": {
+    "core/finding.js": "f0e216c2a09153966ef561dab9facbb7ac628032e6a1fda9954ac1eb66940996",
+    "core/fixture-score.js": "514d1fb5bf324a5ec617c7983f7001df775c66f7ef3b3c6ddb74cdc0221a7e86",
+    "core/report.js": "b6be14675ba8c50a8a4aaa2da8015a270b097eccc09188795eb37dc9239dae9d",
+    "core/schema.js": "b81cb912164b99ea63ed1446a8f8b1f88321c259a2f68b25d4d9138df1061347",
+    "core/schema/README.md": "5fcbb6017a0bd4a78a9b4b428fa093621c51d76adc384d810f461b5b34bf87fc",
+    "core/schema/finding.schema.json": "40d045272bd878a15f5c804cb3fd78ce5b4bd3623d53910110a78f8f1d8d61b1",
+    "core/schema/report.schema.json": "00efc3e15d106ba40760fd8d6a26177909d02ccbb397b280636801ec95bb6d83"
+  }
+}

@@ -1,0 +1,54 @@
+name: action-test
+
+on:
+  push:
+    paths:
+      - action.yml
+      - .github/workflows/action-test.yml
+      - bin/**
+      - lib/**
+      - checks/**
+      - core/**
+      - schema/**
+      - package.json
+      - package-lock.json
+      - fixtures/L07-no-timeout/**
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  action:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # The action ends with Erlang's exit code, so the planted twin's step
+      # fails by design; the last step judges both codes.
+      - name: Planted twin
+        id: planted
+        continue-on-error: true
+        uses: ./
+        with:
+          path: fixtures/L07-no-timeout/planted
+          name: erlang-report-planted
+
+      - name: Clean twin
+        id: clean
+        continue-on-error: true
+        uses: ./
+        with:
+          path: fixtures/L07-no-timeout/clean
+          name: erlang-report-clean
+
+      - name: The planted twin exits 1 and the clean twin exits 0
+        env:
+          PLANTED: ${{ steps.planted.outputs.exit-code }}
+          PLANTED_OUTCOME: ${{ steps.planted.outcome }}
+          CLEAN: ${{ steps.clean.outputs.exit-code }}
+          CLEAN_OUTCOME: ${{ steps.clean.outcome }}
+        run: |
+          echo "planted: exit $PLANTED, step $PLANTED_OUTCOME; clean: exit $CLEAN, step $CLEAN_OUTCOME"
+          [ "$PLANTED" = "1" ] && [ "$PLANTED_OUTCOME" = "failure" ] && [ "$CLEAN" = "0" ] && [ "$CLEAN_OUTCOME" = "success" ]

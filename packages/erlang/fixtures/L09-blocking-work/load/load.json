@@ -1,0 +1,130 @@
+{
+  "fixture": "L09",
+  "form": "express",
+  "judge": "compare",
+  "check": "blocking-work",
+  "rule": "OVL-12",
+  "scale": 1,
+  "env": {
+    "L09_ORDERS": "1000000"
+  },
+  "repeats": 5,
+  "steps": [
+    {
+      "id": "signup",
+      "method": "GET",
+      "path": "/avatars/1",
+      "route": "/avatars/:id",
+      "okMs": 100,
+      "rate": 20,
+      "seconds": 10,
+      "background": {
+        "method": "POST",
+        "path": "/signup",
+        "route": "/signup",
+        "body": {
+          "email": "u$i@example.test",
+          "password": "correct horse"
+        },
+        "rate": 2
+      },
+      "metric": "loop-max",
+      "judge": "latency",
+      "ratio": 3,
+      "floor": 50,
+      "measure": [
+        "loop"
+      ]
+    },
+    {
+      "id": "login",
+      "plantedFailures": "Blocking work: the planted login hashes on the main thread, which now and then holds a request past k6's timeout (1 of about 144 in most repeats on CI).",
+      "method": "GET",
+      "path": "/avatars/1",
+      "route": "/avatars/:id",
+      "okMs": 100,
+      "rate": 20,
+      "seconds": 10,
+      "background": {
+        "method": "POST",
+        "path": "/login",
+        "route": "/login",
+        "body": {
+          "email": "old@example.test",
+          "password": "correct horse"
+        },
+        "rate": 5
+      },
+      "metric": "late-share",
+      "judge": "latency",
+      "ratio": 3,
+      "floor": 0.3
+    },
+    {
+      "id": "export",
+      "method": "GET",
+      "path": "/avatars/1",
+      "route": "/avatars/:id",
+      "okMs": 100,
+      "rate": 20,
+      "seconds": 10,
+      "background": {
+        "method": "GET",
+        "path": "/export",
+        "route": "/export",
+        "rate": 0.25
+      },
+      "metric": "loop-max",
+      "judge": "latency",
+      "ratio": 3,
+      "floor": 200,
+      "cleanMax": 100,
+      "measure": [
+        "loop"
+      ]
+    },
+    {
+      "id": "codes",
+      "method": "GET",
+      "path": "/avatars/1",
+      "route": "/avatars/:id",
+      "okMs": 100,
+      "rate": 20,
+      "seconds": 10,
+      "background": {
+        "method": "POST",
+        "path": "/codes",
+        "route": "/codes",
+        "body": {
+          "email": "old@example.test"
+        },
+        "rate": 20
+      },
+      "metric": "late-share",
+      "judge": "latency",
+      "ratio": 3,
+      "floor": 0.3
+    }
+  ],
+  "defects": [
+    {
+      "check": "blocking-work",
+      "rule": "OVL-12",
+      "step": "signup",
+      "linked": true
+    },
+    {
+      "check": "blocking-work",
+      "rule": "OVL-12",
+      "step": "login",
+      "linked": true
+    },
+    {
+      "check": "blocking-work",
+      "rule": "OVL-12",
+      "step": "export",
+      "linked": true
+    }
+  ],
+  "note": "Load form (research/load-harness.md) for L09: a cheap request (an avatar, about 1 ms) at 20 a second while a second scenario sends one route at a time at its own rate. Work on the main thread holds up every other request; work off it does not. For login the judged quantity is the share of avatar requests not answered within 100 ms; a twin reports at three times the other's share and at least 30%. Signup and export are judged on the event loop's longest stretch over the step (monitorEventLoopDelay), at three times the other twin's and at least 50 ms for signup and 200 ms for export, with signups at 2 a second: at 8 a second the hashing filled both CPUs in the clean twin too, off the main thread, so its avatars were as late as the planted twin's (CI run 44609939663; the owner, 19 November 2026). Signup's bar stays 50 ms (the owner, 10 December 2026): the planted margin is twice the bar, 100 ms, and the fastest runner's planted stretch, 242 ms, clears it 2.4 times, where a bar of 200 ms would fail the margin on an ordinary runner's 345 ms. A clean twin held to one CPU by a cgroup quota reached 91 ms here, which does not count against the bar: the quota pauses the process in 100 ms slices, and with no quota the clean twin peaks at 13 ms (CI run 48575886790). The one-time codes hash with bcryptjs at cost 4 in both twins: the decoy. Each step runs at a fixed arrival rate (k6), each twin judged against the other over 5 pairs in alternating order, every finding under the relative timing rule (all five pairs, none, or a mix: unreliable). defects are what the planted twin must report and the clean twin must not; every other judged step is a decoy, in both twins. GET /export (the owner, 20 November 2026): both twins make the export's JSON, encoded to bytes, and its ETag when the orders change, so a request only compresses (gzipSync on the request path in the planted twin; in the clean twin a worker thread that compresses and returns one buffer, since zlib.gzip's output, handed back to the main thread in 16 KiB chunks, cost the main thread allocations and garbage collections: 31 to 37 ms an export on a Mac, 105 ms on CI). The export holds 1,000,000 orders (\"env\" L09_ORDERS; the trace form seeds 200,000), about 100 MB of JSON, and one compression takes about 0.7 s on a CI runner. It is sent once every 4 s and judged on the loop's longest stretch (the owner, 10 December 2026). Through 0.3.0 it was sent at 2 a second and judged on the avatars' late share: against 0.7 s of work an export, that asked the clean twin's one worker for 1.6 times what it could do, so its exports queued for the whole step, each about 0.3 s slower than the last, and on a slow runner the last few passed k6's 10 s timeout (CI run 48548112936; reproduced in runs 48563348076, 48563713432 and 48566492171). At a rate the worker keeps up with, the late share cannot find the defect: it is at most the share of time the planted twin's loop is held, the rate times the work, about 0.27 at one export every 4 s, under the 0.3 bar (CI run 48569336262). The loop's longest stretch does not depend on the rate: gzipSync holds the planted twin's loop about 670 ms an export on CI, the clean twin's main thread only writes the response, 20 to 25 ms. At one export every 4 s the clean twin's worker is busy about 0.2 of the time, 0.4 on a runner twice as slow. Fixture targets: the planted twin's stretch at least 400 ms on the median (the bar stays 200 ms and 3x); the clean twin's at most 100 ms. Acceptance condition (cleanMax): the clean twin's longest stretch on this step is at most 100 ms in every pair of every run."
+}

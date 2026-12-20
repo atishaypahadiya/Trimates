@@ -1,0 +1,5 @@
+node_modules/
+dist/
+.DS_Store
+.itten-private-terms
+.erlang-private-terms*

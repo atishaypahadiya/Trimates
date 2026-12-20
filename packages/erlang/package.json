@@ -1,0 +1,22 @@
+{
+  "name": "@atishaypahadiya/erlang",
+  "version": "0.5.0",
+  "private": true,
+  "description": "Load verification for Node.js services.",
+  "type": "module",
+  "bin": {
+    "erlang": "bin/erlang.js"
+  },
+  "scripts": {
+    "test": "node scripts/core-pin-test.js && node scripts/unit-test.js && node scripts/fixture-test.js && node scripts/fix-test.js && node scripts/cli-test.js && node scripts/self-scan.js && node scripts/readme-numbers.js && node scripts/reference.mjs --check && bash scripts/hygiene-test.sh && bash scripts/pre-tag-test.sh && bash scripts/load-smoke.sh",
+    "trace": "scripts/trace.sh",
+    "load": "scripts/load.sh"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "typescript": "6.0.3"
+  }
+}

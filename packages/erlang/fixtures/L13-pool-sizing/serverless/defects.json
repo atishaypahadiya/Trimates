@@ -1,0 +1,135 @@
+{
+  "note": "The fixture pair for pool-sizing (L13 in fixtures/CATALOGUE.md), serverless form: a Next.js app with route handlers, pg and Prisma 6, and no deployment file, so its handlers are read as functions (Vercel, Netlify), scanned with pool-sizing alone. Written by hand: each planted defect is fixed in place in the clean twin, line for line, and the twins differ in nothing else. A finding catches a defect when its check matches and its locations name the defect's file, line, column and symbol (every place, when the defect lists several), with the defect's severity. Decoys are in both twins; reporting one is a false positive. The URLs in .env.example are placeholders with Supabase's host and port shapes. Paths are relative to each twin. Nothing here is installed or run.",
+  "check": "pool-sizing",
+  "checks": [
+    "pool-sizing"
+  ],
+  "plan": "L13",
+  "form": "serverless",
+  "planted": "fixtures/L13-pool-sizing/serverless/planted",
+  "clean": "fixtures/L13-pool-sizing/serverless/clean",
+  "defects": [
+    {
+      "id": "L13-s1",
+      "check": "pool-sizing",
+      "title": "A pool of 10 in every function instance",
+      "severity": "warning",
+      "where": {
+        "file": "lib/db.ts",
+        "line": 3,
+        "column": 21,
+        "symbol": "pool"
+      },
+      "fix": "auto",
+      "fixedInClean": "max 1"
+    },
+    {
+      "id": "L13-s2",
+      "check": "pool-sizing",
+      "title": "A pool on the variable for the direct connection, POSTGRES_URL_NON_POOLING",
+      "severity": "warning",
+      "where": [
+        {
+          "file": "lib/db.ts",
+          "line": 3,
+          "column": 21,
+          "symbol": "pool"
+        },
+        {
+          "file": ".env.example",
+          "line": 3,
+          "column": 1
+        }
+      ],
+      "fix": "guided",
+      "fixedInClean": "POSTGRES_URL, the transaction pooler on port 6543"
+    },
+    {
+      "id": "L13-s3",
+      "check": "pool-sizing",
+      "title": "A pool with no max (pg's default 10) in every function instance",
+      "severity": "warning",
+      "where": {
+        "file": "lib/reporting.ts",
+        "line": 3,
+        "column": 26,
+        "symbol": "reporting"
+      },
+      "fix": "auto",
+      "fixedInClean": "max 1"
+    },
+    {
+      "id": "L13-s4",
+      "check": "pool-sizing",
+      "title": "A pool whose URL the example environment file gives as Supabase's direct host",
+      "severity": "warning",
+      "where": [
+        {
+          "file": "lib/reporting.ts",
+          "line": 3,
+          "column": 26,
+          "symbol": "reporting"
+        },
+        {
+          "file": ".env.example",
+          "line": 4,
+          "column": 1
+        }
+      ],
+      "fix": "guided",
+      "fixedInClean": "the pooler host on port 6543"
+    },
+    {
+      "id": "L13-s5",
+      "check": "pool-sizing",
+      "title": "Prisma 6 through the transaction pooler with no pgbouncer=true",
+      "severity": "warning",
+      "where": {
+        "file": ".env.example",
+        "line": 5,
+        "column": 1,
+        "symbol": "DATABASE_URL"
+      },
+      "fix": "guided",
+      "fixedInClean": "?pgbouncer=true&connection_limit=1"
+    }
+  ],
+  "decoys": [
+    {
+      "id": "L13-s-d1",
+      "title": "A pool of 2 on the transaction pooler",
+      "where": {
+        "file": "lib/sessions.ts",
+        "line": 3,
+        "column": 25
+      }
+    },
+    {
+      "id": "L13-s-d2",
+      "title": "A pg Client on DIRECT_URL in a migration script no request handler reaches",
+      "where": {
+        "file": "scripts/migrate.ts",
+        "line": 4,
+        "column": 16
+      }
+    },
+    {
+      "id": "L13-s-d3",
+      "title": "Prisma's own pool with connection_limit=1 in its URL",
+      "where": {
+        "file": "lib/prisma.ts",
+        "line": 3,
+        "column": 23
+      }
+    },
+    {
+      "id": "L13-s-d4",
+      "title": "directUrl in schema.prisma, which only migrations use",
+      "where": {
+        "file": "prisma/schema.prisma",
+        "line": 8,
+        "column": 3
+      }
+    }
+  ]
+}

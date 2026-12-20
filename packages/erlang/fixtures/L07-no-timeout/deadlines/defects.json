@@ -1,0 +1,197 @@
+{
+  "note": "The fixture pair for deadline-order (L07 in fixtures/CATALOGUE.md), deadlines form: a Next.js app whose route files state maxDuration and whose handlers call out through fetch, axios, got and pg with timeouts of their own, some of them retried by a loop, by p-retry, by axios-retry or by got itself, scanned with deadline-order alone. Written by hand: each planted defect is fixed in place in the clean twin, line for line, and the twins differ in nothing else. A finding catches a defect when its check matches and its locations name the defect's file, line, column and symbol, with the defect's severity. Decoys are in both twins; reporting one is a false positive. Paths are relative to each twin. Nothing here is installed or run.",
+  "check": "deadline-order",
+  "plan": "L07",
+  "form": "deadlines",
+  "planted": "fixtures/L07-no-timeout/deadlines/planted",
+  "clean": "fixtures/L07-no-timeout/deadlines/clean",
+  "defects": [
+    {
+      "id": "L07-t1",
+      "check": "deadline-order",
+      "title": "fetch given 30 s under a 10 s maxDuration",
+      "severity": "warning",
+      "where": {
+        "file": "app/api/quote/route.ts",
+        "line": 5,
+        "column": 22,
+        "symbol": "GET"
+      },
+      "fix": "guided",
+      "fixedInClean": "5 s"
+    },
+    {
+      "id": "L07-t2",
+      "check": "deadline-order",
+      "title": "The payments client's 20 s timeout under checkout's 15 s maxDuration",
+      "severity": "warning",
+      "where": {
+        "file": "app/api/checkout/route.ts",
+        "line": 8,
+        "column": 24,
+        "symbol": "POST"
+      },
+      "fix": "guided",
+      "fixedInClean": "12 s on the client",
+      "fixedIn": [
+        "lib/payments.ts"
+      ]
+    },
+    {
+      "id": "L07-t3",
+      "check": "deadline-order",
+      "title": "The pool's 30 s statement_timeout under search's 5 s maxDuration",
+      "severity": "warning",
+      "where": {
+        "file": "lib/db.ts",
+        "line": 8,
+        "column": 3,
+        "symbol": "pool"
+      },
+      "fix": "guided",
+      "fixedInClean": "4 s"
+    },
+    {
+      "id": "L07-t4",
+      "check": "deadline-order",
+      "title": "got given 20 s under a 10 s maxDuration",
+      "severity": "warning",
+      "where": {
+        "file": "app/api/geo/route.ts",
+        "line": 8,
+        "column": 23,
+        "symbol": "GET"
+      },
+      "fix": "guided",
+      "fixedInClean": "8 s"
+    },
+    {
+      "id": "L07-t5",
+      "check": "deadline-order",
+      "title": "A fetch given 4 s, tried three times by a loop, under a 10 s maxDuration: 12 s",
+      "severity": "warning",
+      "where": {
+        "file": "app/api/rates/route.ts",
+        "line": 9,
+        "column": 25,
+        "symbol": "GET"
+      },
+      "fix": "guided",
+      "fixedInClean": "2.5 s for each attempt: 7.5 s"
+    },
+    {
+      "id": "L07-t6",
+      "check": "deadline-order",
+      "title": "got given 4 s, which got retries twice by default with 1 s and 2 s waits, under a 10 s maxDuration: 15 s",
+      "severity": "warning",
+      "where": {
+        "file": "app/api/weather/route.ts",
+        "line": 8,
+        "column": 26,
+        "symbol": "GET"
+      },
+      "fix": "guided",
+      "fixedInClean": "retry.limit 1: two attempts and a 1 s wait, 9 s"
+    },
+    {
+      "id": "L07-t7",
+      "check": "deadline-order",
+      "title": "An axios call given 3 s, tried four times by p-retry with 3.5 s of waits, under a 10 s maxDuration: 15.5 s",
+      "severity": "warning",
+      "where": {
+        "file": "lib/stock.ts",
+        "line": 8,
+        "column": 21,
+        "symbol": "stockOf"
+      },
+      "fix": "guided",
+      "fixedInClean": "retries: 1: two attempts and a 500 ms wait, 6.5 s",
+      "fixedIn": [
+        "app/api/stock/route.ts"
+      ]
+    }
+  ],
+  "decoys": [
+    {
+      "id": "L07-td1",
+      "title": "fetch given 4 s under a 10 s maxDuration",
+      "where": {
+        "file": "app/api/quote/route.ts",
+        "line": 6,
+        "column": 23
+      }
+    },
+    {
+      "id": "L07-td2",
+      "title": "A call with its own 2 s timeout, on a client whose default is over the deadline",
+      "where": {
+        "file": "app/api/checkout/route.ts",
+        "line": 14,
+        "column": 24
+      }
+    },
+    {
+      "id": "L07-td3",
+      "title": "fetch given 45 s under a 60 s maxDuration",
+      "where": {
+        "file": "app/api/reports/route.ts",
+        "line": 5,
+        "column": 24
+      }
+    },
+    {
+      "id": "L07-td4",
+      "title": "A 120 s timeout in a route that states no deadline",
+      "where": {
+        "file": "app/api/export/route.ts",
+        "line": 3,
+        "column": 27
+      }
+    },
+    {
+      "id": "L07-td5",
+      "title": "A 5 minute timeout in a script no request reaches",
+      "where": {
+        "file": "scripts/sync.ts",
+        "line": 2,
+        "column": 19
+      }
+    },
+    {
+      "id": "L07-td6",
+      "title": "The same loop with 2 s for each attempt: 6 s under a 10 s maxDuration",
+      "where": {
+        "file": "app/api/rates/route.ts",
+        "line": 24,
+        "column": 25
+      }
+    },
+    {
+      "id": "L07-td7",
+      "title": "A got POST given 6 s: got does not retry a POST by default",
+      "where": {
+        "file": "app/api/weather/route.ts",
+        "line": 16,
+        "column": 23
+      }
+    },
+    {
+      "id": "L07-td8",
+      "title": "An axios call retried three times by axios-retry, which takes every attempt out of the one 6 s timeout",
+      "where": {
+        "file": "app/api/stock/route.ts",
+        "line": 16,
+        "column": 24
+      }
+    },
+    {
+      "id": "L07-td9",
+      "title": "A got GET given 8 s with retry.limit 0",
+      "where": {
+        "file": "app/api/geo/route.ts",
+        "line": 8,
+        "column": 23
+      }
+    }
+  ]
+}
