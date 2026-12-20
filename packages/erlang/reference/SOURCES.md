@@ -94,7 +94,7 @@ Accessed 16 December 2026.
 
 | ID | Source | Status | Notes |
 |---|---|---|---|
-| S48 | V8. "An additional non-backtracking RegExp engine." 11 January 2021. https://v8.dev/blog/non-backtracking-regexp | Checked (a 2021 post; the linear engine it describes is behind flags there, and current defaults were not checked) | Irregexp backtracks and can take exponential time. |
+| S48 | V8. "An additional non-backtracking RegExp engine." 11 January 2021. https://v8.dev/blog/non-backtracking-regexp | Checked (a 2021 post; on Node 26.13.1 the engine is still off by default and behind the same flags, `node --v8-options`, 16 December 2026) | Irregexp backtracks and can take exponential time. |
 | S49 | React. "Removing Effect Dependencies." https://react.dev/learn/removing-effect-dependencies | Checked | Objects and functions made during rendering are new each time; unnecessary dependencies and loops. |
 | S50 | React. "useEffect." https://react.dev/reference/react/useEffect | Checked | An effect with no dependency list re-runs after every commit. |
 | S51 | SWR. "API." https://swr.vercel.app/docs/api | Checked (the page shows no library version) | The options and their defaults. |
@@ -108,5 +108,8 @@ Accessed 16 December 2026.
 | S59 | Next.js. "Caching and Revalidating (Previous Model)." https://nextjs.org/docs/app/guides/caching-without-cache-components | Checked (Next.js 16) | `force-dynamic`, `revalidate`, and uncached fetches making a route dynamic. |
 | S60 | Next.js. "Route Segment Config." https://nextjs.org/docs/app/api-reference/file-conventions/route-segment-config | Checked (Next.js 16) | Which exports are removed under Cache Components. |
 | S61 | Next.js. "Caching." https://nextjs.org/docs/app/getting-started/caching | Checked (Next.js 16; updated 15 December 2026) | The Cache Components model. |
+| S62 | node-re2. README. https://github.com/uhop/node-re2 | Checked (16 December 2026, version 1.27.2) | RE2's linear matching time, and what it does not support. |
+| S63 | axios. Security advisory GHSA-hfxv-24rg-xrqf. https://github.com/advisories/GHSA-hfxv-24rg-xrqf | Checked against the published packages, not the advisory page (1.15.2 builds the pattern, 1.16.0 splits and compares) | A pattern built from a value a caller controls. |
+| S64 | Node.js. "Node.js 24.0.0." 6 May 2025. https://nodejs.org/en/blog/release/v24.0.0 | Checked (16 December 2026) | V8 13.6 brings `RegExp.escape`. |
 
 Further studies used by the failure model are listed in `research/failure-model.md`.

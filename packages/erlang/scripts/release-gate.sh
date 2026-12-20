@@ -16,6 +16,8 @@
 #   4. the fit of every planted row judged on a fitted slope holds across
 #      the runs (scripts/fit-margin.js): median R² at least half way from the
 #      judge's bar to 1, no run under the bar.
+# The rows in 3 and 4 are the commit's own (its fixtures/**/trace/trace.json,
+# read with git show), whatever branch is checked out.
 # Run before tagging, and again by CI on the tag itself (job release-gate).
 #
 # Usage: scripts/release-gate.sh <commit> [--local <dir>] [--exclude-run <id>]
@@ -83,6 +85,17 @@ for line in ${last[@]+"${last[@]}"}; do
   dirs+=("$out/$id")
 done
 if [ -n "$local_dir" ]; then dirs+=("$local_dir"); fi
+
+# The rows the reports are held to are the judged commit's own trace specs,
+# read from git: with another branch checked out, the working tree's specs
+# name rows this commit never had.
+specs="$out/commit/fixtures"
+mkdir -p "$specs"
+while IFS= read -r path; do
+  mkdir -p "$out/commit/$(dirname "$path")"
+  git show "$sha:$path" > "$out/commit/$path"
+done < <(git ls-tree -r --name-only "$sha" -- fixtures | grep '/trace/trace\.json$' || true)
+export ERLANG_FIXTURES_DIR="$PWD/$specs"
 
 if [ "$held" = "1" ]; then
   rc=0

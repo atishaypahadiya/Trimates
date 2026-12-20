@@ -265,5 +265,27 @@ for (const [label, args] of [['no arguments', []], ['--out with no file', [clean
   }
 }
 
+// The gate on 0.5.0's commit, with whatever branch is checked out. The first
+// run of it from build-0.5.1 read that branch's rows and said the gate did not
+// hold. Needs the commit, gh signed in and the runs' artifacts, which GitHub
+// keeps for 90 days; without them it is noted, not failed.
+{
+  const RELEASED = 'c48948bc72e7336c3deb766aa37d1e02eb205ec7';
+  const has = (cmd, ...args) => spawnSync(cmd, args, { cwd: ROOT, encoding: 'utf8' }).status === 0;
+  const artifacts = () => {
+    const r = spawnSync('gh', ['api', `repos/{owner}/{repo}/actions/artifacts?name=trace-reports&per_page=100`, '-q', `[.artifacts[] | select(.workflow_run.head_sha == "${RELEASED}" and (.expired | not))] | length`], { cwd: ROOT, encoding: 'utf8' });
+    return r.status === 0 ? Number(r.stdout.trim()) : 0;
+  };
+  console.log('\nThe release gate judges a commit by its own rows');
+  if (!has('git', 'cat-file', '-e', `${RELEASED}^{commit}`)) console.log(`NOTE    not run: commit ${RELEASED.slice(0, 7)} is not in this clone`);
+  else if (!has('gh', 'auth', 'status')) console.log('NOTE    not run: gh is not signed in');
+  else if (artifacts() < 5) console.log(`NOTE    not run: fewer than five unexpired trace-reports artifacts for ${RELEASED.slice(0, 7)}`);
+  else {
+    const branch = spawnSync('git', ['rev-parse', '--abbrev-ref', 'HEAD'], { cwd: ROOT, encoding: 'utf8' }).stdout.trim();
+    const r = spawnSync('bash', [join(ROOT, 'scripts', 'release-gate.sh'), RELEASED], { cwd: ROOT, encoding: 'utf8' });
+    ok(`release-gate ${RELEASED.slice(0, 7)} from a checkout of ${branch}: it holds`, r.status === 0 && new RegExp(`^release-gate: holds for ${RELEASED}$`, 'm').test(r.stdout) && !/PLANTED-MISSING/.test(r.stdout + r.stderr), `exit ${r.status}, ${(r.stdout + r.stderr).trim().split('\n').slice(-2).join(' / ')}`);
+  }
+}
+
 console.log(failed ? `\n${failed} CLI case(s) failed` : '\nevery documented invocation behaves');
 process.exit(failed ? 1 : 0);

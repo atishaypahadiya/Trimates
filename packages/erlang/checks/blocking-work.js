@@ -34,6 +34,23 @@
 //     slice or substring from 0 or by an earlier `if (x.length > N)` that
 //     returns or throws; a cut does not clear an exponential one, which a
 //     few dozen characters make slow.
+//     The guided fix also names a linear-time engine where one can run the
+//     pattern (engineNote): RE2, which has no lookaheads, lookbehinds or
+//     backreferences, and V8's experimental non-backtracking engine, a flag
+//     on node's command line for the whole process. A pattern RE2 cannot
+//     run is told so, and keeps the rewrite or the length limit as its fix.
+//     Both claims are held to the engines in scripts/unit-test.js.
+//   - a pattern built at run time, new RegExp(...) or RegExp(...), whose
+//     source holds request input that was not escaped first: whoever sends
+//     the request writes part of the pattern (axios's cookie reader before
+//     1.16.0, GHSA-hfxv-24rg-xrqf). Escaped means RegExp.escape,
+//     escape-string-regexp, lodash's escapeRegExp, a replace whose
+//     replacement is '\\$&', a function of the project's that returns one of
+//     those, or Number, parseInt and parseFloat. Reported whatever text the
+//     pattern is matched against, since a few dozen characters of any text
+//     are enough. The fix names RegExp.escape when the project's Node has
+//     it (24 and later; read from package.json's engines, .nvmrc or
+//     .node-version), and escape-string-regexp otherwise.
 //     Guided only. Kerckhoffs owns the attacker's side of the same line.
 // Only code a request handler reaches is judged. With no request handler
 // found, nothing is reported: synchronous calls are ordinary in scripts and
@@ -46,8 +63,11 @@
 // calls with no promise form, child_process, or a call in a function that
 // is not async; the guided fix names the import too.
 
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { ts, build, position, relOf } from '../lib/program.js';
 import { unwrap, origin, symbolAt, functionName } from '../lib/resolve.js';
+import { functionOf } from '../lib/handlers.js';
 import { readSources } from '../lib/sources.js';
 import { perFile } from '../lib/isolate.js';
 import { findHandlers } from '../lib/handlers.js';
@@ -68,6 +88,72 @@ const COUNT = { 2: 'two', 3: 'three', 4: 'four' };
 const POWER = { 2: 'square', 3: 'cube' };
 // docs/numbers.md, Regular expressions.
 const MEASURED = { 2: 'about 4 s on 100,000 characters', 3: 'about 1.3 s on 2,000 characters and 10 s on 4,000' };
+// Node 24.0.0 (V8 13.6) is the first with RegExp.escape.
+const REGEXP_ESCAPE_NODE = 24;
+const ESCAPERS = { 'escape-string-regexp': 'default', 'lodash': 'escapeRegExp', 'lodash-es': 'escapeRegExp', 'lodash.escaperegexp': 'default', 'lodash/escapeRegExp': 'default', 'lodash/escapeRegExp.js': 'default' };
+const DIGITS_ONLY = new Set(['Number', 'parseInt', 'parseFloat']);
+const USES = { lookahead: 'a lookahead', lookbehind: 'a lookbehind', backreference: 'a backreference' };
+const list = (xs) => (xs.length > 1 ? `${xs.slice(0, -1).join(', ')} and ${xs.at(-1)}` : xs[0]);
+
+// Why RE2 would not run the pattern as it is written, as phrases; none when
+// it would. scripts/unit-test.js compiles each pattern on RE2 (the re2
+// package, a devDependency) and holds this to what RE2 does.
+export function re2Stops(slow) {
+  const uses = slow.uses ?? [];
+  const missing = uses.filter((u) => u in USES);
+  return [
+    ...(missing.length ? [`it has no lookaheads, lookbehinds or backreferences, and the pattern uses ${list(missing.map((u) => USES[u]))}`] : []),
+    ...(uses.includes('repeat-1000') ? ['it takes no repeat count over 1,000, counts inside counts multiplied'] : []),
+    ...(uses.includes('empty-class') ? ['it refuses an empty character class, [] or [^]'] : []),
+    ...(uses.includes('letter-escape') ? ['it refuses, or reads as something else, a backslash before a letter that JavaScript reads as the letter'] : []),
+  ];
+}
+// What keeps V8's non-backtracking engine from taking the pattern over,
+// measured on Node 26.13.1 (docs/numbers.md).
+export function v8Stops(slow, flags) {
+  const uses = slow.uses ?? [];
+  return [
+    ...(/i/.test(flags) ? ['its i flag'] : []),
+    ...(/[uv]/.test(flags) ? [`its ${/u/.test(flags) ? 'u' : 'v'} flag`] : []),
+    ...uses.filter((u) => u === 'lookahead' || u === 'backreference').map((u) => USES[u]),
+    ...(uses.includes('repeat-16') || uses.includes('repeat-1000') ? ['a repeat count over 16'] : []),
+  ];
+}
+
+// What a linear-time engine would do for one pattern, for the guided fix.
+export function engineNote(slow, flags) {
+  const cut = slow.growth === 'exponential' ? 'the rewrite is the fix' : 'the rewrite or the length limit is the fix';
+  const no = re2Stops(slow);
+  const re2 = no.length
+    ? `RE2 (the re2 package on npm), whose matching time is linear in the input, cannot run this pattern as it is written: ${no.join('; ')}`
+    : 'Or keep the pattern and run it on an engine whose matching time is linear in the input. RE2 (the re2 package on npm, a native addon) runs this one: it has no lookaheads, lookbehinds or backreferences, none of which the pattern uses, and it always matches in Unicode mode, so compare its results on your own inputs first';
+  const stops = v8Stops(slow, flags);
+  const v8 = stops.length
+    ? `V8's experimental non-backtracking engine does not take this pattern over${no.length ? ' either' : ''} (${list(stops)})${no.length ? `, so ${cut}` : ''}`
+    : `${no.length ? `V8's own non-backtracking engine can take it over, but it` : `V8's own non-backtracking engine`} is experimental and is set for the whole process by a flag on node's command line, which NODE_OPTIONS does not accept: with --enable-experimental-regexp-engine-on-excessive-backtracks a match moves to it after 50,000 backtracks${no.length ? `. Short of that, ${cut}` : ''}`;
+  return `${re2}. ${v8}.`;
+}
+
+// The lowest Node major the project says it runs on: { major, from, text }
+// or null. Only what the project wrote is read; nothing is run.
+export function nodeOf(root) {
+  const read = (name) => { try { return existsSync(join(root, name)) ? readFileSync(join(root, name), 'utf8') : null; } catch { return null; } };
+  const sources = [];
+  try { const range = JSON.parse(read('package.json') ?? '{}')?.engines?.node; if (typeof range === 'string') sources.push(['package.json', range.trim()]); } catch { /* not JSON: the next source */ }
+  for (const name of ['.nvmrc', '.node-version']) { const text = read(name)?.trim(); if (text) sources.push([name, text]); }
+  for (const [from, text] of sources) {
+    if (text.length > 100 || /^\s*</.test(text)) continue;
+    const majors = [...text.matchAll(/(?<![\d.])(\d+)(?:\.[\dx*]+)*/g)].map((m) => Number(m[1]));
+    if (majors.length) return { major: Math.min(...majors), from, text };
+  }
+  return null;
+}
+const escapeAdvice = (node) => (!node
+  ? `RegExp.escape(value) on Node ${REGEXP_ESCAPE_NODE} or later, or the escape-string-regexp package on an older one (the project names no Node version)`
+  : node.major >= REGEXP_ESCAPE_NODE
+    ? `RegExp.escape(value), which this project's Node has (${node.from} asks for ${node.text}; Node ${REGEXP_ESCAPE_NODE} is the first with it)`
+    : `the escape-string-regexp package (${node.from} allows Node ${node.major}, which has no RegExp.escape; Node ${REGEXP_ESCAPE_NODE} is the first with it)`);
+
 const REGEX_ON_PATTERN = new Set(['test', 'exec']);
 const REGEX_ON_STRING = new Set(['match', 'matchAll', 'replace', 'replaceAll', 'search', 'split']);
 
@@ -102,6 +188,7 @@ const GUIDED_NOTE = {
 };
 
 export function run(root, { handlers: brief = [] } = {}) {
+  const node = nodeOf(root);
   const { files, gaps } = readSources(root);
   const cx = { ...build(files), files };
   const rels = [...files.keys()].sort();
@@ -144,6 +231,83 @@ export function run(root, { handlers: brief = [] } = {}) {
     }
     return null;
   }
+  const isRegExp = (e) => (ts.isNewExpression(e) || ts.isCallExpression(e)) && ts.isIdentifier(e.expression) && e.expression.text === 'RegExp' && !cx.checker.getSymbolAtLocation(e.expression)?.declarations?.length;
+  const constOf = (e) => {
+    const d = ts.isIdentifier(e) ? cx.checker.getSymbolAtLocation(e)?.declarations?.[0] : null;
+    return d && ts.isVariableDeclaration(d) && d.initializer && (ts.getCombinedNodeFlags(d) & ts.NodeFlags.Const) ? d.initializer : null;
+  };
+  // The new RegExp(...) an expression holds whose source is not a literal.
+  function builtOf(e, depth = 0) {
+    e = unwrap(e);
+    if (!e) return null;
+    if (isRegExp(e)) { const src = unwrap(e.arguments?.[0]); return src && !ts.isStringLiteralLike(src) ? { node: e, src } : null; }
+    const init = depth < 2 ? constOf(e) : null;
+    return init ? builtOf(init, depth + 1) : null;
+  }
+  // The values a pattern's source is put together from.
+  function pieces(e, depth = 0, out = []) {
+    e = unwrap(e);
+    if (!e || depth > 6) return out;
+    if (ts.isBinaryExpression(e) && e.operatorToken.kind === ts.SyntaxKind.PlusToken) { pieces(e.left, depth + 1, out); pieces(e.right, depth + 1, out); }
+    else if (ts.isTemplateExpression(e)) for (const span of e.templateSpans) pieces(span.expression, depth + 1, out);
+    else if (ts.isStringLiteralLike(e)) return out;
+    else if (constOf(e) && [ts.SyntaxKind.BinaryExpression, ts.SyntaxKind.TemplateExpression].includes(unwrap(constOf(e)).kind)) pieces(constOf(e), depth + 1, out);
+    else out.push(e);
+    return out;
+  }
+  function escaped(e, depth = 0) {
+    e = unwrap(e);
+    if (!e || depth > 4) return false;
+    if (constOf(e)) return escaped(constOf(e), depth + 1);
+    if (!ts.isCallExpression(e)) return false;
+    const callee = unwrap(e.expression);
+    if (ts.isPropertyAccessExpression(callee)) {
+      const recv = unwrap(callee.expression);
+      if (callee.name.text === 'escape' && ts.isIdentifier(recv) && recv.text === 'RegExp' && !cx.checker.getSymbolAtLocation(recv)?.declarations?.length) return true;
+      const repl = unwrap(e.arguments[1]);
+      if (['replace', 'replaceAll'].includes(callee.name.text) && repl && ts.isStringLiteralLike(repl) && repl.text.includes('\\$&')) return true;
+    }
+    if (ts.isIdentifier(callee) && DIGITS_ONLY.has(callee.text) && !cx.checker.getSymbolAtLocation(callee)?.declarations?.length) return true;
+    const o = origin(cx, callee);
+    if (o.k === 'import' && o.path?.length && ESCAPERS[o.module] === o.path.at(-1)) return true;
+    const fn = functionOf(cx, callee);
+    if (!fn?.body) return false;
+    if (!ts.isBlock(fn.body)) return escaped(fn.body, depth + 1);
+    const rets = [];
+    const visit = (n) => { if (n !== fn.body && ts.isFunctionLike(n)) return; if (ts.isReturnStatement(n) && n.expression) rets.push(n.expression); ts.forEachChild(n, visit); };
+    visit(fn.body);
+    return rets.length > 0 && rets.every((r) => escaped(r, depth + 1));
+  }
+  function judgeBuilt(n, m) {
+    const built = builtOf(m.pattern);
+    if (!built) return;
+    stats.regexesBuilt = (stats.regexesBuilt ?? 0) + 1;
+    let from = null;
+    for (const piece of pieces(built.src)) {
+      if (escaped(piece)) continue;
+      const size = sizeOf(piece);
+      if (size.kind === 'request') { from = size; break; }
+    }
+    if (!from) { stats.skipped.regexBuiltNotRequestInput = (stats.skipped.regexBuiltNotRequestInput ?? 0) + 1; return; }
+    const reach = H.reach(n);
+    if (!reach.length) { stats.skipped.outsideRequests++; return; }
+    let named;
+    for (let f = n.parent; f && !named; f = f.parent) if (ts.isFunctionLike(f)) named = functionName(f);
+    const who = named ?? `The ${reach[0].label} handler`;
+    const labels = [...new Set(reach.map((h) => h.label))];
+    const endpoints = [...new Map(reach.filter((h) => h.endpoint).map((h) => [h.label, h.endpoint])).values()];
+    const loc = locationOf(n);
+    findings.push({
+      keyParts: [`${loc.file}#${loc.symbol ?? '<module>'}`, 'regex.built'],
+      locations: [loc], endpoints,
+      message: `${who} builds a pattern around request input (${from.text}) with RegExp, unescaped, in code that ${labels.join(' and ')} run${labels.length > 1 ? '' : 's'}: whoever sends the request writes part of the pattern. A repeat inside a repeat in it, such as (a+)+$, makes the match exponential in the text it is run on: each extra character about doubles it, so a few dozen characters hold the thread for seconds. V8 tries every way on the request thread, and while it runs, the process serves no other request (axios's cookie reader before 1.16.0, GHSA-hfxv-24rg-xrqf; OVL-13).`,
+      fix: { kind: 'guided', locations: [lineOnly(n), ...(lineOnly(built.node).line !== lineOnly(n).line || built.node.getSourceFile() !== n.getSourceFile() ? [lineOnly(built.node)] : [])], note: `Escape the input before it goes into the pattern, so that it is matched as the text it is: ${escapeAdvice(node)}. Or build no pattern: split the text and compare the pieces, or find a fixed text with includes or indexOf (OVL-13).` },
+      blocking: 'regex',
+      growth: 'exponential',
+      rule: 'OVL-13',
+      unresolved: false,
+    });
+  }
   const literalNumber = (e) => { e = unwrap(e); return e && ts.isNumericLiteral(e) ? Number(e.text.replaceAll('_', '')) : null; };
   // The most characters the input can have where the pattern meets it, as
   // far as a cut written in the code says; null when nothing cuts it.
@@ -183,6 +347,7 @@ export function run(root, { handlers: brief = [] } = {}) {
   function judgeRegex(n) {
     const m = matchOf(n);
     const p = m && patternOf(m.pattern);
+    if (m && !p) judgeBuilt(n, m);
     if (!p) return;
     stats.regexes++;
     if (p.source.length > MAX_PATTERN) { stats.skipped.regexTooLong = (stats.skipped.regexTooLong ?? 0) + 1; return; }
@@ -213,7 +378,7 @@ export function run(root, { handlers: brief = [] } = {}) {
       keyParts: [`${loc.file}#${loc.symbol ?? '<module>'}`, `regex.${slow.shape}`],
       locations: [loc], endpoints,
       message: `${who} matches request input (${from.text}) against /${p.source}/${p.flags} in code that ${labels.join(' and ')} run${labels.length > 1 ? '' : 's'}: ${how}. When the match fails, V8 tries them all on the request thread, and the time is ${slow.growth}: ${scale}. While it runs, the process serves no other request (Node.js, "Don't Block the Event Loop"; OVL-13).`,
-      fix: { kind: 'guided', locations: [lineOnly(n), ...(lineOnly(p.node).line !== lineOnly(n).line || p.node.getSourceFile() !== n.getSourceFile() ? [lineOnly(p.node)] : [])], note: GUIDED_NOTE.regex },
+      fix: { kind: 'guided', locations: [lineOnly(n), ...(lineOnly(p.node).line !== lineOnly(n).line || p.node.getSourceFile() !== n.getSourceFile() ? [lineOnly(p.node)] : [])], note: `${GUIDED_NOTE.regex} ${engineNote(slow, p.flags)}` },
       blocking: 'regex',
       growth: slow.growth, degree: slow.degree,
       rule: 'OVL-13',

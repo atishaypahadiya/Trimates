@@ -23,7 +23,7 @@ You need Node.js <!--n:node-->22<!--/n--> or later.
 ```sh
 git clone https://github.com/atishaypahadiya/Erlang.git
 cd Erlang
-npm install
+npm install --omit=dev
 node bin/erlang.js fixtures/L07-no-timeout/planted
 ```
 

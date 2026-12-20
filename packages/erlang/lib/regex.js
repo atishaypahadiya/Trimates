@@ -4,7 +4,7 @@
 // can split one run of characters in many ways makes that search exponential
 // or quadratic in the run's length.
 //
-// superLinear(source, flags) -> { growth, degree, shape, part, repeats, anywhere, pump } or null
+// superLinear(source, flags) -> { growth, degree, shape, part, repeats, anywhere, pump, uses } or null
 //   growth  'exponential', or by degree 'quadratic' (2), 'cubic' (3) or
 //           'polynomial' (4 and up)
 //   degree  k where the time grows as the input's length to the power k;
@@ -28,6 +28,16 @@
 //   prefix, pump, end   the slow input: the prefix, then the pump many
 //           times over, then a character the rest of the pattern refuses
 //           (slowInput)
+//
+//   uses    what in the pattern a linear-time engine may not run, anywhere
+//           in it; the fix a finding suggests depends on it. 'lookahead',
+//           'lookbehind' and 'backreference', none of which RE2 has;
+//           'repeat-1000', counted repeats that multiply out past 1,000,
+//           RE2's limit, and 'repeat-16', past 16, where V8's
+//           non-backtracking engine stops; 'empty-class', [] or [^], which
+//           RE2 refuses; 'letter-escape', a backslash before a letter that
+//           JavaScript reads as the letter and RE2 refuses or reads as
+//           something else (\Z, \A, \p{L} without the u flag).
 //
 // The rules are structural and sound only in one direction: a pattern they
 // name is slow on some input, as scripts/unit-test.js checks by running each
@@ -59,6 +69,7 @@ class Unparsed extends Error {}
 function parse(source, flags) {
   let i = 0;
   let depth = 0;
+  const uses = new Set();
   const sets = /[uv]/.test(flags);
   const classFlags = flags.replace(/[^iusv]/g, '');
   const peek = () => source[i];
@@ -107,7 +118,7 @@ function parse(source, flags) {
       if (++depth > MAX_DEPTH) throw new Unparsed();
       let look = false;
       if (source.startsWith('?:', i)) i += 2;
-      else if (/^\?<?[=!]/.test(source.slice(i, i + 3))) { look = true; i += source[i + 1] === '<' ? 3 : 2; }
+      else if (/^\?<?[=!]/.test(source.slice(i, i + 3))) { look = true; uses.add(source[i + 1] === '<' ? 'lookbehind' : 'lookahead'); i += source[i + 1] === '<' ? 3 : 2; }
       else if (source.startsWith('?<', i)) { const end = source.indexOf('>', i); if (end < 0) throw new Unparsed(); i = end + 1; }
       else if (peek() === '?') throw new Unparsed();
       const body = alt();
@@ -118,6 +129,7 @@ function parse(source, flags) {
     }
     if (c === '[') {
       const start = i;
+      if (/^\[\^?\]/.test(source.slice(i, i + 3))) uses.add('empty-class');
       let depth = 0;
       for (; i < source.length; i++) {
         if (source[i] === '\\') { i++; continue; }
@@ -126,6 +138,7 @@ function parse(source, flags) {
       }
       if (i >= source.length) throw new Unparsed();
       i++;
+      if (letterEscape(source.slice(start, i))) uses.add('letter-escape');
       return charNode(source.slice(start, i));
     }
     if (c === '^' || c === '$') { i++; return { t: 'assert', edge: c }; }
@@ -136,16 +149,38 @@ function parse(source, flags) {
       if (!m) throw new Unparsed();
       i += m[0].length;
       if (/^\\[bB]$/.test(m[0])) return { t: 'assert', word: m[0] === '\\b' };
-      if (/^\\(?:[1-9]|k<)/.test(m[0])) return { t: 'backref' };
+      if (/^\\(?:[1-9]|k<)/.test(m[0])) { uses.add('backreference'); return { t: 'backref' }; }
+      if (letterEscape(m[0])) uses.add('letter-escape');
       return charNode(m[0]);
     }
     i++;
     return charNode(/[\]{}/]/.test(c) ? `\\${c}` : c);
   }
 
+  // Without the u or v flag JavaScript reads \p, and a \c, \x or \u with
+  // nothing valid after it, as the letter.
+  function letterEscape(text) {
+    for (const m of text.matchAll(/\\(?:c[a-zA-Z]|x[0-9a-fA-F]{2}|u\{[0-9a-fA-F]+\}|u[0-9a-fA-F]{4}|k<[^>]*>|([\s\S]))/g)) {
+      if (m[1] && /[a-zA-Z]/.test(m[1]) && !'dDwWsSbBtnrfv'.includes(m[1]) && !(sets && 'pP'.includes(m[1]))) return true;
+    }
+    return false;
+  }
+  // The most times one atom is repeated by counts written in braces, the
+  // counts of repeats inside repeats multiplied.
+  function counted(n) {
+    if (n.t === 'quant') return (Number.isFinite(n.max) ? Math.max(n.max, 1) : Math.max(n.min, 1)) * counted(n.body);
+    if (n.t === 'group') return counted(n.body);
+    if (n.t === 'seq') return Math.max(1, ...n.items.map(counted));
+    if (n.t === 'alt') return Math.max(1, ...n.alts.map(counted));
+    return 1;
+  }
+
   const root = alt();
   if (i < source.length) throw new Unparsed();
-  return root;
+  const most = counted(root);
+  if (most > 1000) uses.add('repeat-1000');
+  else if (most > 16) uses.add('repeat-16');
+  return { root, uses: [...uses].sort() };
 }
 
 const flat = (items) => items.flatMap((x) => (x.t === 'group' && x.body.t === 'seq' ? flat(x.body.items) : [x]));
@@ -220,7 +255,7 @@ export function superLinear(source, flags = '') {
 }
 
 function read(source, flags) {
-  const root = parse(source, flags);
+  const { root, uses } = parse(source, flags);
   const candidates = [];
   const report = (growth, shape, part, pump, prefix, more = {}) => {
     if (pump) candidates.push({ growth, degree: null, shape, part, pump, prefix, ...more });
@@ -318,9 +353,9 @@ function read(source, flags) {
   for (const f of candidates) {
     if (!re || Date.now() > until) break;
     const end = ENDS.find((e) => ask(re, `${f.prefix}${f.pump.repeat(3)}${e}`) === false);
-    if (end !== undefined) return { ...f, end };
+    if (end !== undefined) return { ...f, end, uses };
   }
-  return candidates.length ? { ...candidates[0], end: ENDS[0] } : null;
+  return candidates.length ? { ...candidates[0], end: ENDS[0], uses } : null;
 }
 
 // An input the pattern is slow to refuse: the pump, n times over.

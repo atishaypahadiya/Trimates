@@ -56,7 +56,9 @@ for (const d of dirs) { const problem = directoryProblem(d); if (problem) badInp
 
 const REPORT_MEASURED = ['started', 'environment'];
 const UNRELIABLE_PER_RUN = 2;
-const FIXTURES = join(fileURLToPath(new URL('..', import.meta.url)), 'fixtures');
+// The release gate points this at the judged commit's own specs: the rows a
+// commit's reports are held to are that commit's, not the checked-out branch's.
+const FIXTURES = process.env.ERLANG_FIXTURES_DIR || join(fileURLToPath(new URL('..', import.meta.url)), 'fixtures');
 
 // The fixture's trace spec for a report, by its path <form>/<twin>/report.json.
 function rowsOf(name) {

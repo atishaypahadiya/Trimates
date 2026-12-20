@@ -580,7 +580,7 @@
         "cubic",
         "polynomial"
       ],
-      "description": "blocking-work, regex: how the pattern's matching time grows with its input's length."
+      "description": "blocking-work, regex: how the pattern's matching time grows with its input's length. A pattern built at run time around unescaped request input is exponential: the sender can write one that is."
     },
     "degree": {
       "type": "integer",

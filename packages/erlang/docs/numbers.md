@@ -14,8 +14,8 @@ Source: the `fixtures/` tree on the 0.5.0 branch, counted on 16 December 2026. T
 | --- | --- |
 | Defect classes (L01a to L20) | <!--n:classes-->18<!--/n--> |
 | Twin pairs with a defects file | <!--n:pairs-->27<!--/n--> |
-| Planted defects | <!--n:planted-->135<!--/n--> |
-| Decoys, present in both twins, that must not be reported | <!--n:decoys-->192<!--/n--> |
+| Planted defects | <!--n:planted-->138<!--/n--> |
+| Decoys, present in both twins, that must not be reported | <!--n:decoys-->194<!--/n--> |
 | Trace forms | <!--n:trace-forms-->19<!--/n--> |
 | Load forms | <!--n:load-forms-->14<!--/n--> |
 
@@ -23,13 +23,13 @@ Source: the `fixtures/` tree on the 0.5.0 branch, counted on 16 December 2026. T
 
 Source: a recount on 26 November 2026 from the fixtures' defects files, the trace and load forms, and the reports of the five release runs of 21 November 2026 on GitHub-hosted `ubuntu-24.04` runners, recorded in the opening of `CHANGELOG.md`. CI derives the planted total and the documented expected misses from the fixture files. It compares the found and not-exercised counts of the trace and load rows with the changelog's sentence and checks that each row adds up to the planted total. It does not derive those four counts again, because the run reports are not in the tree. The script that would is planned for a later release.
 
-The 24 defects that 0.4.0 added (L14, L15 and L13's serverless form) and the 19 that 0.5.0 adds in L16, L20 and L07's deadlines form are static only, so the trace and load rows count them as not exercised. L09's six patterns have a trace step, and the trace row counts them as found: CI run 49876531761 on 16 December 2026 traced all six, each holding the event loop for 312 ms to 673 ms at a stretch on the median.
+The 24 defects that 0.4.0 added (L14, L15 and L13's serverless form) and the 19 that 0.5.0 adds in L16, L20 and L07's deadlines form are static only, so the trace and load rows count them as not exercised. L09's six patterns have a trace step, and the trace row counts them as found: CI run 49876531761 on 16 December 2026 traced all six, each holding the event loop for 312 ms to 673 ms at a stretch on the median. The three axios rows added after 0.5.0 are counted as found from traces on the Mac on 16 December 2026 (493 ms, 498 ms and, for the cookie reader, 463 ms on the median, about 2 ms in the clean twin); no CI run has traced them yet.
 
 | Mode | Planted | Found | Documented expected misses | Not exercised |
 | --- | --- | --- | --- | --- |
-| Static | <!--n:planted-->135<!--/n--> | <!--n:static-found-->135<!--/n--> | 0 | 0 |
-| Trace | <!--n:planted-->135<!--/n--> | <!--n:trace-found-->71<!--/n--> | <!--n:trace-misses-->2<!--/n--> | <!--n:trace-none-->62<!--/n--> |
-| Load | <!--n:planted-->135<!--/n--> | <!--n:load-found-->33<!--/n--> | <!--n:load-misses-->1<!--/n--> | <!--n:load-none-->101<!--/n--> |
+| Static | <!--n:planted-->138<!--/n--> | <!--n:static-found-->138<!--/n--> | 0 | 0 |
+| Trace | <!--n:planted-->138<!--/n--> | <!--n:trace-found-->74<!--/n--> | <!--n:trace-misses-->2<!--/n--> | <!--n:trace-none-->62<!--/n--> |
+| Load | <!--n:planted-->138<!--/n--> | <!--n:load-found-->33<!--/n--> | <!--n:load-misses-->1<!--/n--> | <!--n:load-none-->104<!--/n--> |
 
 No clean twin reports anything. Recall and precision are 1.00 in each mode, stated over the defects that mode exercises and excluding the documented expected misses. These figures describe Erlang's own fixtures and nothing else.
 
@@ -74,5 +74,7 @@ Source: one run on 16 December 2026 on the Mac, Node 26.13.1, timing `RegExp.pro
 | `/.*(?:.*=.*)/` | 2,000 `a` | 1.4 s |
 | `/.*(?:.*=.*)/` | 4,000 `a` | 10.8 s |
 | `/^(a+b)+$/` (linear) | 100,000 `a` and a `!` | 0.1 ms |
+
+With V8's non-backtracking engine switched on (`node --enable-experimental-regexp-engine-on-excessive-backtracks`, same Mac and Node, 16 December 2026), `/.*(?:.*=.*)/` on 3,000 `a` took 68 ms, and about the same with the `s` or `m` flag or behind a lookbehind. It was not taken over, and took 3.3 s to 3.9 s, with the `i` flag, with the `u` flag, with a backreference, or followed by a counted repeat over 16 (`a{16}` 53 ms, `a{17}` 1.4 s on 2,000 `a`; counts inside counts multiply); a lookahead in front left 2,000 `a` at 1.1 s. `/^(a+)+$/` on 28 `a` and a `!` took 2 ms, and 12.3 s with the `i` flag. The flag is refused in `NODE_OPTIONS`. With `--enable-experimental-regexp-engine` a pattern can ask for the engine with the `l` flag, and one it cannot run, a lookahead, a backreference or the `i` or `u` flag among them, throws when it is built. These are what the fix in a `blocking-work` finding says about V8.
 
 The degree `blocking-work` reports is checked by measurement in `scripts/unit-test.js`: each pattern on its slow input at three lengths, each twice the last, and the slope of log time on log length. On this run the quadratic patterns measured 1.81 to 2.01, and the cubic ones 2.83 to 3.03, Cloudflare's among them at 2.90.

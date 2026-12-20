@@ -135,7 +135,7 @@ finding/1, Erlang's extension. The erlang object of a finding/1 written by Erlan
 | `trace.warmup.path` | string | yes | |
 | `across` | "fetch", "axios", "got", "node:http" | no | pool-exhaustion: the client of the other service a connection is held across. |
 | `blocking` | "crypto", "zlib", "fs", "child_process", "bcrypt", "bcryptjs", "regex" | no | blocking-work: what the synchronous call blocks on; regex for a pattern whose matching time grows faster than its input. |
-| `growth` | "exponential", "quadratic", "cubic", "polynomial" | no | blocking-work, regex: how the pattern's matching time grows with its input's length. |
+| `growth` | "exponential", "quadratic", "cubic", "polynomial" | no | blocking-work, regex: how the pattern's matching time grows with its input's length. A pattern built at run time around unescaped request input is exponential: the sender can write one that is. |
 | `degree` | integer | no | blocking-work, regex: the power of the input's length the matching time grows as (2 quadratic, 3 cubic); absent when the growth is exponential. It is the number of unbounded repeats in a row over the same characters, plus one when the pattern may start anywhere and the row begins it. |
 | `payload` | "select-star", "uncompressed", "chatty" | no | oversized-payload: what makes the response or the page view too big: every column selected, no compression, or one call per item. |
 | `load` | object | no | Load evidence (research/load-harness.md): one step of a load run at a fixed arrival rate (k6), repeated, this twin against the other. Every load finding carries the timing rule's verdict; an unreliable one is info. |

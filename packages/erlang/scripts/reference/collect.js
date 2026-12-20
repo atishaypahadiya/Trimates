@@ -47,6 +47,7 @@ export const THRESHOLDS = {
     BCRYPTJS_COST: 'bcryptjs cost: a call with a cost below this is not reported.',
     BCRYPTJS_DEFAULT: 'bcryptjs cost assumed for genSalt or genSaltSync called with no rounds.',
     REGEX_SAFE_LENGTH: 'Characters: a quadratic pattern on input cut to at most this many is not reported.',
+    REGEXP_ESCAPE_NODE: 'Node major version: the first with RegExp.escape; a project whose stated Node is at least this is told to use it, an older one to use escape-string-regexp.',
   },
   'checks/dynamic-page.js': {
     MAX_REACH: 'Components and functions followed from a page or a layout.',

@@ -197,6 +197,61 @@
         "flags": "i"
       },
       "growth": "exponential"
+    },
+    {
+      "id": "L09-12",
+      "check": "blocking-work",
+      "title": "A data: URL parsed with a media type whose two sides both accept the slash between them: quadratic on a run of slashes with no comma. The pattern of axios 1.16.1 to 1.19.0 (GHSA-c29m-xwm3-cm6r)",
+      "severity": "warning",
+      "where": {
+        "file": "src/routes/profiles.js",
+        "line": 86,
+        "column": 17,
+        "symbol": "savePicture"
+      },
+      "fix": "guided",
+      "fixedInClean": "the pattern of axios 1.20.0, whose two sides refuse the slash",
+      "pattern": {
+        "source": "^([^,;]+\\/[^,;]+)?((?:;[^,;=]+=[^,;]+)*)(;base64)?,([\\s\\S]*)$",
+        "flags": ""
+      },
+      "growth": "quadratic",
+      "degree": 2
+    },
+    {
+      "id": "L09-13",
+      "check": "blocking-work",
+      "title": "Trailing dots trimmed from a host with an unanchored repeat before $: quadratic on a run of dots that does not end the host. The pattern of axios 1.15.0 to 1.19.0's shouldBypassProxy (GHSA-mghh-pgcx-3jjj)",
+      "severity": "warning",
+      "where": {
+        "file": "src/routes/profiles.js",
+        "line": 94,
+        "column": 16,
+        "symbol": "saveWebsite"
+      },
+      "fix": "guided",
+      "fixedInClean": "the loop from the end that axios 1.20.0 put in its place",
+      "pattern": {
+        "source": "\\.+$",
+        "flags": ""
+      },
+      "growth": "quadratic",
+      "degree": 2
+    },
+    {
+      "id": "L09-14",
+      "check": "blocking-work",
+      "title": "A cookie read with a pattern built around its name, which comes from the query string unescaped: a name such as (a+)+$ makes the match exponential in the Cookie header. The reader of axios before 1.16.0 (GHSA-hfxv-24rg-xrqf)",
+      "severity": "warning",
+      "where": {
+        "file": "src/routes/preferences.js",
+        "line": 10,
+        "column": 17,
+        "symbol": "readCookie"
+      },
+      "fix": "guided",
+      "fixedInClean": "the name escaped with escape-string-regexp before it goes into the pattern",
+      "growth": "exponential"
     }
   ],
   "decoys": [
@@ -342,6 +397,24 @@
         "file": "src/routes/profiles.js",
         "line": 78,
         "column": 28
+      }
+    },
+    {
+      "id": "L09-d17",
+      "title": "A pattern built around request input that escape-string-regexp escaped first",
+      "where": {
+        "file": "src/routes/preferences.js",
+        "line": 22,
+        "column": 75
+      }
+    },
+    {
+      "id": "L09-d18",
+      "title": "A pattern built around request input escaped by hand, with a replace whose replacement is \\$&",
+      "where": {
+        "file": "src/routes/preferences.js",
+        "line": 30,
+        "column": 75
       }
     }
   ]

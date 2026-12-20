@@ -127,8 +127,9 @@ function loadRun(formDir, runDir) {
 // finding (erlang.trace.r2), one sample per run; a run without the finding
 // is a sample with no fit.
 function reportRuns(dirs) {
-  const forms = readdirSync(join(ROOT, 'fixtures')).flatMap((f) => {
-    const top = join(ROOT, 'fixtures', f);
+  const fixtures = process.env.ERLANG_FIXTURES_DIR || join(ROOT, 'fixtures');
+  const forms = readdirSync(fixtures).flatMap((f) => {
+    const top = join(fixtures, f);
     if (!statSync(top).isDirectory()) return [];
     const out = [];
     if (existsSync(join(top, 'trace', 'trace.json'))) out.push({ name: f, dir: top });

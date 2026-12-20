@@ -35,10 +35,12 @@ runs:
         node-version: ${{ inputs.node-version }}
         package-manager-cache: false
 
+    # --omit=dev: the devDependencies are for Erlang's own tests (re2 is a
+    # native addon), and a scan needs none of them.
     - name: Install Erlang's dependencies
       shell: bash
       working-directory: ${{ github.action_path }}
-      run: npm ci --no-audit --no-fund
+      run: npm ci --omit=dev --no-audit --no-fund
 
     # The exit code is kept, not acted on, so the report is uploaded before
     # the last step ends the action with it.

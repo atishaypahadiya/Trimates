@@ -20,7 +20,8 @@
 // while the stub is answering ("pool-during") and after the response
 // ("pool-after"), and for the event loop's delay over the request ("loop").
 // "timeoutMs" is how long the harness waits before giving up on a response,
-// recorded as timedOut. Other measurements, each optional in trace.json:
+// recorded as timedOut. "headers" are sent with the request, expanded as the
+// body is (L09's Cookie header). Other measurements, each optional in trace.json:
 //   "repeats": a request sent k times in a row with no reset between, for
 //     statements that every request repeats;
 //   "soaks": a request with a unique key ($i) sent n times, the twin's heap
@@ -245,10 +246,10 @@ from (select s.query, sum(s.calls)::int as calls, sum(s.rows)::int as rows, sum(
 }
 
 // One HTTP request to the twin, offering compression, with the bytes as sent.
-function send(port, method, path, body, timeoutMs = 30_000) {
+function send(port, method, path, body, timeoutMs = 30_000, headers = {}) {
   return new Promise((ok, fail) => {
     const data = body === undefined ? null : Buffer.from(JSON.stringify(body));
-    const req = httpRequest({ host: '127.0.0.1', port, method, path, headers: { 'accept-encoding': 'gzip, br', ...(data ? { 'content-type': 'application/json', 'content-length': data.length } : {}) } }, (res) => {
+    const req = httpRequest({ host: '127.0.0.1', port, method, path, headers: { 'accept-encoding': 'gzip, br', ...headers, ...(data ? { 'content-type': 'application/json', 'content-length': data.length } : {}) } }, (res) => {
       const chunks = [];
       res.on('data', (c) => chunks.push(c));
       res.on('end', () => ok({ status: res.statusCode, headers: res.headers, raw: Buffer.concat(chunks) }));
@@ -340,7 +341,7 @@ async function once(app, r, path, body) {
   const t0 = performance.now();
   let res = null;
   let timedOut = false;
-  try { res = await send(app.port, r.method, path, body, r.timeoutMs); } catch (e) { if (e.code === 'ERLANG_TIMEOUT') timedOut = true; else throw e; }
+  try { res = await send(app.port, r.method, path, body, r.timeoutMs, r.headers ? expand(r.headers, 0) : undefined); } catch (e) { if (e.code === 'ERLANG_TIMEOUT') timedOut = true; else throw e; }
   const ms = performance.now() - t0;
   const fromLog = markStart ? loggedBetween(markStart, mark(), since) : null;
   const logged = spec.params ? fromLog.statements : null;

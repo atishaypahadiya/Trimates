@@ -6,12 +6,12 @@ You give it the directory of a Node.js web service, and it gives back a report o
 
 ## Run it
 
-The static checks need Node.js <!--n:node-->22<!--/n--> or later and one `npm install`, which fetches TypeScript <!--n:typescript-->6.0.3<!--/n-->. The trace harness also needs Docker. The load harness needs Docker and k6, which you install yourself; CI uses k6 <!--n:k6-->v2.3.0<!--/n-->.
+The static checks need Node.js <!--n:node-->22<!--/n--> or later and one `npm install --omit=dev`, which fetches TypeScript <!--n:typescript-->6.0.3<!--/n-->. The trace harness also needs Docker. The load harness needs Docker and k6, which you install yourself; CI uses k6 <!--n:k6-->v2.3.0<!--/n-->.
 
 ```text
-npm install
+npm install --omit=dev
 node bin/erlang.js <dir> [--out <file>]
-npm test
+npm install && npm test
 npm run trace
 npm run load -- <form>
 ```

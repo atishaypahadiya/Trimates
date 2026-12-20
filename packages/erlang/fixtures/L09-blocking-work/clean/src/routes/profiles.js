@@ -77,3 +77,28 @@ profiles.get('/profiles/:id/filter', async function showFilter(req, res) {
   const profile = await store.profile(Number(req.params.id));
   res.json({ assignment: /^\w+=\w+$/.test(profile?.filter ?? '') });
 });
+
+// RFC 2397, data:[<mediatype>][;base64],<data>. The pattern is axios's (lib/helpers/fromDataURI.js, MIT).
+const DATA_URL_PATTERN = /^([^,;/]+\/[^,;/]+)?((?:;[^,;=]+=[^,;]+)*)(;base64)?,([\s\S]*)$/;
+
+// POST /profiles/picture: saves a picture sent as a data: URL.
+profiles.post('/profiles/picture', async function savePicture(req, res) {
+  const match = DATA_URL_PATTERN.exec(String(req.body.picture).slice('data:'.length));
+  if (!match) return res.status(400).json({ error: 'picture' });
+  await store.updateProfile(req.body.id, { picture: { type: match[1] ?? 'text/plain', base64: Boolean(match[3]) } });
+  res.status(204).end();
+});
+
+// PUT /profile/website: saves the website's host without the dots a fully qualified name ends in.
+profiles.put('/profile/website', async function saveWebsite(req, res) {
+  const host = trimTrailingDots(String(req.body.host).toLowerCase());
+  await store.updateProfile(req.body.id, { website: host });
+  res.status(204).end();
+});
+
+// axios's own replacement for /\.+$/ (lib/helpers/shouldBypassProxy.js, MIT): one pass from the end.
+function trimTrailingDots(value) {
+  let end = value.length;
+  while (end && value.charCodeAt(end - 1) === 46) end--;
+  return end === value.length ? value : value.slice(0, end);
+}

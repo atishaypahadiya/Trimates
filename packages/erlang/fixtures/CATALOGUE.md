@@ -101,7 +101,7 @@ IDs follow the ranks in `research/failure-model.md`. The rules each fixture exer
 | L16 | `client-load` | An effect that fetches on every render, polling in hidden tabs, SWR and TanStack Query on their refetch defaults for handlers that read the database, and a WebSocket that reconnects after a fixed second. | A memoised dependency, a dependency list, a visibility check, the refetching decided, and backoff with a random factor. | React effects and their dependency lists, timers, the two libraries' hooks and options, the WebSocket's close handler | None | None |
 | L20 | `dynamic-page` | A cookie read in a shared layout, fetches with no cache, and pages forced dynamic, on pages with nothing per-visitor on them. | The read moved to the browser, and lifetimes in place of no cache. | Pages, layouts and the components they render; the `dynamic` and `revalidate` exports; fetch options | None yet: the cost of a render against a cached page | None yet |
 
-L07 also has a `deadlines/` form for `deadline-order`: calls through fetch, axios, got and pg given longer than their route's `maxDuration`, and three given less that a loop, p-retry or got's own retries repeat past it; its clean twin sets each below it. L09 has six regular-expression defects in `src/routes/profiles.js`, two of them the patterns of Cloudflare's outage of 2 July 2019 and Wikimedia's of 23 June 2017, each on a route of its own, which the trace form drives with the input each pattern is slow on.
+L07 also has a `deadlines/` form for `deadline-order`: calls through fetch, axios, got and pg given longer than their route's `maxDuration`, and three given less that a loop, p-retry or got's own retries repeat past it; its clean twin sets each below it. L09 has eight regular-expression defects in `src/routes/profiles.js`, two of them the patterns of Cloudflare's outage of 2 July 2019 and Wikimedia's of 23 June 2017 and two the patterns of axios advisories (GHSA-c29m-xwm3-cm6r and GHSA-mghh-pgcx-3jjj, with axios 1.20.0's code as their clean twins), each on a route of its own, which the trace form drives with the input each pattern is slow on. A ninth, in `src/routes/preferences.js`, is a pattern built at run time around a cookie's name, as axios's reader built it before 1.16.0 (GHSA-hfxv-24rg-xrqf): the trace sends a name that is itself a slow pattern, and the clean twin escapes it with escape-string-regexp 5.0.0.
 
 L13 also has a `serverless/` form: a pool of 10 in every function instance, pools on the direct connection, and Prisma 6 through the transaction pooler with no `pgbouncer=true`; its clean twin sizes each pool at 1 and connects through the pooler on port 6543.
 
@@ -168,6 +168,7 @@ Added while building `pool-exhaustion` (L08):
 Added while building `blocking-work` (L09):
 
 - `crypto.randomBytes(16)`, synchronous but small, and `crypto.randomUUID()`;
+- a pattern built around request input that escape-string-regexp escaped, and one escaped by hand with a `replace` to `\$&`;
 - bcryptjs's asynchronous `hash` and `compare` at cost 4, for one-time codes (docs/decisions.md, Q4: at cost 10 or more bcryptjs is a defect, asynchronous or not), and a SHA-256 of the response with `createHash`;
 - a file read when the module loads, and templates read by a function only startup calls;
 - synchronous compression in a worker thread;
@@ -219,7 +220,7 @@ What the built checks do not cover, by decision. None of these is planned work; 
 
 Known false negatives:
 
-- **Slow patterns it does not name** (`blocking-work`). A pattern slow by a shape other than the four in `lib/regex.js` (for example a literal prefix that recurs, `<!--[\s\S]*?-->`), bounded repeats, and input that reaches the pattern through a validator library.
+- **Slow patterns it does not name** (`blocking-work`). A pattern slow by a shape other than the four in `lib/regex.js` (for example a literal prefix that recurs, `<!--[\s\S]*?-->`), a pattern built at run time from a value (axios before 1.16.0 built its cookie pattern from the cookie's name, GHSA-hfxv-24rg-xrqf), bounded repeats, and input that reaches the pattern through a validator library.
 - **Deadlines it cannot read** (`deadline-order`). `vercel.json`'s `maxDuration`, a proxy's timeout, a retry whose attempts it cannot count, and waits with jitter, which count as none.
 - **Request reads it cannot see** (`dynamic-page`). A session read through a package not in its list is not seen, so a page that reads one and is forced dynamic is reported though it is per-visitor.
 - **Frontends it does not read** (`client-load`). Anything but React; a URL passed into a project hook; EventSource.
