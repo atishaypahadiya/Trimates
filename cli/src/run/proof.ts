@@ -1,0 +1,26 @@
+import type { InspectorResult } from '../inspectors/types.js';
+import { INSPECTORS, type Inspector } from '../ui/theme.js';
+import type { PartResult, ProvedFinding } from './types.js';
+
+// Wording pending the owner's sign-off.
+export const STATIC_REASON = 'Proving it needs a running copy of the app, which comes in a later version.';
+
+function cutShort(inspector: Inspector, result: InspectorResult): string | undefined {
+  if (result.status !== 'error' && !result.ended) return undefined;
+  const said = result.error?.trim();
+  if (said) return said;
+  const name = INSPECTORS[inspector].name;
+  if (result.ended === 'stopped') return `${name} was stopped before it finished.`;
+  if (result.ended === 'timedOut') return `${name} ran out of time before it finished.`;
+  return `${name} did not finish, so nothing it found can be relied on.`;
+}
+
+// A static run has no evidence either way, so no finding is proved or ruled out until a running copy can try it.
+export function partResult(inspector: Inspector, result: InspectorResult): PartResult {
+  const findings: ProvedFinding[] = result.findings.map((f) => ({ ...f, inspector, proof: { state: 'couldnt-test', reason: STATIC_REASON } }));
+  const part: PartResult = { inspector, findings };
+  const couldntTest = cutShort(inspector, result);
+  if (couldntTest) part.couldntTest = couldntTest;
+  if (result.partial) part.partial = result.partial;
+  return part;
+}
