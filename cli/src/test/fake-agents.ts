@@ -1,5 +1,5 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import type { AgentId } from '../agents/agents.js';
 
 // What a fake coding agent does. version: its --version answer, or hang to never answer. lines: what it
@@ -37,6 +37,8 @@ const args = process.argv.slice(2);
 if (args[0] === '--version') {
   if (plan.version === 'hang') setInterval(() => {}, 1000);
   else console.log(plan.version ?? '1.0.0');
+  // Where a fence keeps it from writing, the answer is the same: the note of it is the test's, not the agent's.
+  try { fs.appendFileSync(${JSON.stringify(join(dirname(log), 'versions.jsonl'))}, JSON.stringify({ name: ${JSON.stringify(name)}, pid: process.pid }) + '\\n'); } catch {}
   return;
 }
 if (plan.ignoreTerm) process.on('SIGTERM', () => {});
@@ -86,9 +88,10 @@ else {
 }
 
 // Writes fakes for the agents named into dir, which goes first on the PATH a test gives Trimates.
-export function fakeAgents(dir: string, plans: Partial<Record<AgentId, FakeAgentPlan>>): { log: string; calls: () => FakeCall[]; path: string } {
+export function fakeAgents(dir: string, plans: Partial<Record<AgentId, FakeAgentPlan>>): { log: string; calls: () => FakeCall[]; versions: () => { name: string; pid: number }[]; path: string } {
   mkdirSync(dir, { recursive: true });
   const log = join(dir, 'calls.jsonl');
+  const versions = join(dir, 'versions.jsonl');
   for (const [id, plan] of Object.entries(plans) as [AgentId, FakeAgentPlan][]) {
     const file = join(dir, BINARIES[id]);
     writeFileSync(file, source(id, plan, log));
@@ -97,6 +100,9 @@ export function fakeAgents(dir: string, plans: Partial<Record<AgentId, FakeAgent
   return {
     log,
     calls: () => (existsSync(log) ? readFileSync(log, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as FakeCall) : []),
+    // The --version answers, kept apart from the calls, which are the runs a test counts: a look on PATH is
+    // marked by nothing on screen, so a test waits on these to know it is back.
+    versions: () => (existsSync(versions) ? readFileSync(versions, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as { name: string; pid: number }) : []),
     // The fakes first, then the system's own programs; never the person's PATH, where the real agents are.
     path: `${dir}:/usr/bin:/bin:/usr/sbin:/sbin`,
   };

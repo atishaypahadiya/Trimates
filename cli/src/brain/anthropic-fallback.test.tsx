@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { fakeServer, type FakeServer, sse } from '../test/fake-server.js';
-import { renderAt, tick, unmountAll, until } from '../test/render.js';
+import { at, renderAt, SCREEN_TEST_MS, shows, unmountAll } from '../test/render.js';
 import { FOLDER, services } from '../test/services.js';
 import { App } from '../ui/app.js';
 import { ChatInput } from '../ui/chat.js';
@@ -83,18 +83,12 @@ describe('the model that actually answered', () => {
     ]);
     const svc = { ...services(), apiBrain: (_id: string, model: string, key: string) => new AnthropicBrain(model, key, s.url) };
     const r = renderAt(<App version="0.0.1" folder={FOLDER} services={svc} />, 80);
-    await tick();
-    await expect.poll(() => r.lastFrame()).toMatch(/claude-opus-5-5 · no agent$/m);
-    r.stdin.write('hello');
-    await tick();
-    r.stdin.write('\r');
-    const after = await until(r, (f) => f.includes('then finished elsewhere.') && /claude-opus-4-8 · no agent$/m.test(f));
-    expect(after).toMatch(/claude-opus-4-8 · no agent$/m);
-    r.stdin.write('again');
-    await tick();
-    r.stdin.write('\r');
-    expect(await until(r, (f) => f.includes('Back on the asked model.') && /claude-opus-5-5 · no agent$/m.test(f))).toMatch(/claude-opus-5-5 · no agent$/m);
-  });
+    await at(r, /claude-opus-5-5 · no agent$/m, 'hello');
+    await at(r, 'hello', '\r');
+    await at(r, (f) => f.includes('then finished elsewhere.') && /claude-opus-4-8 · no agent$/m.test(f), 'again');
+    await at(r, 'again', '\r');
+    await shows(r, (f) => f.includes('Back on the asked model.') && /claude-opus-5-5 · no agent$/m.test(f));
+  }, SCREEN_TEST_MS);
 });
 
 describe('the hint line', () => {

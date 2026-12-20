@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { textOf } from '../brain/brain.js';
 import type { FakeBrainScript } from '../test/fake-brain.js';
-import { body, renderAt, screen, tick, unmountAll, until } from '../test/render.js';
+import { answer, at, body, renderAt, SCREEN_TEST_MS, screen, shows, unmountAll } from '../test/render.js';
 import { services } from '../test/services.js';
 import { App, type ExitReport } from './app.js';
 import { ANSWER_GUARD_MS } from './permission.js';
@@ -32,17 +32,12 @@ function app(script: FakeBrainScript, columns = 80, rows = 40) {
   return { s, r, report: () => report, lastSent };
 }
 async function say(r: ReturnType<typeof renderAt>, text: string) {
-  await tick();
-  r.stdin.write(text);
-  await tick();
-  r.stdin.write('\r');
+  await at(r, 'no agent', text);
+  // A leading ! marks the box rather than being typed into it.
+  await at(r, text.replace(/^!/, ''), '\r');
 }
-// The box takes answers only once the keys have been quiet for a moment.
-async function answer(r: ReturnType<typeof renderAt>, key: string) {
-  await until(r, (f) => f.includes('Run this command?'));
-  await new Promise((resolve) => setTimeout(resolve, ANSWER_GUARD_MS + 50));
-  r.stdin.write(key);
-}
+const BOX = 'Run this command?';
+const yes = (r: ReturnType<typeof renderAt>, key = '\r', box: Parameters<typeof shows>[1] = BOX) => answer(r, box, ANSWER_GUARD_MS, key);
 const touch = (name: string, reason = 'To make the file.'): FakeBrainScript => ({
   replies: [[{ tool: 'run_shell', input: { command: `touch ${name}`, reason } }], ['Done.']],
 });
@@ -52,84 +47,81 @@ describe('the permission box', () => {
     it(`shows the command, the folder and why, with three answers, at ${columns} columns`, async () => {
       const { r } = app(touch('a.txt'), columns);
       await say(r, 'make a.txt');
-      await until(r, (f) => f.includes('Run this command?'));
-      expect(body(r.lastFrame())).toMatchSnapshot();
-    });
+      // The row above the box spins while it waits, so which frame of the spinner shows is the clock's.
+      expect(body(await shows(r, BOX)).replace(/[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]/g, '⠋')).toMatchSnapshot();
+    }, SCREEN_TEST_MS);
 
   it('runs the command on Yes, and the reply goes on', async () => {
     const { r } = app(touch('yes.txt'));
     await say(r, 'make it');
-    await answer(r, '\r');
-    await until(r, (f) => f.includes('Done.'));
+    await yes(r);
+    expect(body(await shows(r, 'Done.'))).toContain('● Ran touch yes.txt');
     expect(existsSync(join(folder, 'yes.txt'))).toBe(true);
-    await expect.poll(() => body(r.lastFrame())).toContain('● Ran touch yes.txt');
-  });
+  }, SCREEN_TEST_MS);
 
   it("remembers \"don't ask again\" for the session, and /permissions lists it", async () => {
     const { r } = app({ replies: [[{ tool: 'run_shell', input: { command: 'touch one.txt' } }], ['One.'], [{ tool: 'run_shell', input: { command: 'touch two.txt' } }], ['Two.']] });
     await say(r, 'one');
-    await until(r, (f) => f.includes('don\'t ask again for "touch"'));
-    await answer(r, '2');
-    await until(r, (f) => f.includes('One.'));
+    await shows(r, 'don\'t ask again for "touch"');
+    await yes(r, '2');
+    await shows(r, 'One.');
     await say(r, 'two');
-    await until(r, (f) => f.includes('Two.'));
+    await shows(r, 'Two.');
     expect(existsSync(join(folder, 'two.txt'))).toBe(true);
     await say(r, '/permissions');
-    await until(r, (f) => f.includes('Allowed without asking'));
-    await expect.poll(() => body(r.lastFrame())).toMatch(/Allowed without asking {3}touch/);
-  });
+    expect(body(await shows(r, 'Allowed without asking'))).toMatch(/Allowed without asking {3}touch/);
+  }, SCREEN_TEST_MS);
 
   it('takes Esc as No: nothing runs, the turn ends, and the next message says what to do instead', async () => {
     const { r, s, lastSent } = app({ replies: [[{ tool: 'run_shell', input: { command: 'touch no.txt' } }], ['Then I will not.']] });
     await say(r, 'make no.txt');
-    await until(r, (f) => f.includes('Run this command?'));
-    r.stdin.write(ESC);
-    await until(r, (f) => f.includes('You said no'));
-    await tick();
+    await at(r, BOX, ESC);
+    await shows(r, 'You said no');
     expect(existsSync(join(folder, 'no.txt'))).toBe(false);
     expect(s.brains[0]!.sent).toHaveLength(1);
     await say(r, 'call it yes.txt instead');
-    await until(r, (f) => f.includes('Then I will not.'));
+    await shows(r, 'Then I will not.');
     expect(lastSent()).toBe('call it yes.txt instead');
-  });
+  }, SCREEN_TEST_MS);
 
   it('takes no answer from keys typed as it appears, only once they have been quiet', async () => {
     const { r } = app(touch('race.txt'));
     await say(r, 'make race.txt');
-    await until(r, (f) => f.includes('Run this command?'));
+    await shows(r, BOX);
+    // Keys typed faster than the guard, as one typing on as the box comes up does: the timing is what is tested.
     for (const key of ['2', 'a', '\r', '1', '\r']) {
       r.stdin.write(key);
       await new Promise((resolve) => setTimeout(resolve, ANSWER_GUARD_MS / 3));
     }
-    await expect.poll(() => r.lastFrame()).toContain('Run this command?');
+    await shows(r, BOX);
     expect(existsSync(join(folder, 'race.txt'))).toBe(false);
-    await answer(r, '\r');
-    await until(r, (f) => f.includes('Done.'));
+    await yes(r);
+    await shows(r, 'Done.');
     expect(existsSync(join(folder, 'race.txt'))).toBe(true);
-  });
+  }, SCREEN_TEST_MS);
 
   it('guards each question anew, even the same command asked twice in a row', async () => {
     const { r } = app({ replies: [[{ tool: 'run_shell', input: { command: 'touch twice.txt' } }], [{ tool: 'run_shell', input: { command: 'touch twice.txt' } }], ['Twice.']] });
     await say(r, 'make it twice');
-    await answer(r, '\r');
-    await until(r, (f) => (f.match(/Ran touch twice\.txt/g) ?? []).length >= 1 && f.includes('Run this command?'));
-    r.stdin.write('\r');
-    await tick();
-    await expect.poll(() => r.lastFrame()).toContain('Run this command?');
-    await answer(r, '\r');
-    await until(r, (f) => f.includes('Twice.'));
-  });
+    // Both boxes have the same title, and each has a row for its command above it, so the rows tell them apart.
+    const asking = (rows: number) => (f: string) => f.includes(BOX) && (f.match(/Ran touch twice\.txt/g) ?? []).length === rows;
+    await yes(r, '\r', asking(1));
+    await at(r, asking(2), '\r');
+    await shows(r, asking(2));
+    await yes(r, '\r', asking(2));
+    const done = await shows(r, 'Twice.');
+    expect(done.match(/● Ran touch twice\.txt/g)).toHaveLength(2);
+  }, SCREEN_TEST_MS);
 
   it('warns in red about a dangerous command and offers only to run it once', async () => {
     const { r } = app({ replies: [[{ tool: 'run_shell', input: { command: 'rm -rf build' } }], ['Gone.']] });
     await say(r, 'clean');
-    await until(r, (f) => f.includes('Run this command?'));
-    const shown = body(r.lastFrame());
+    const shown = body(await shows(r, BOX));
     expect(shown).toContain('✗ This command deletes files recursively without asking');
     expect(shown).toContain('1. Yes, run once');
     expect(shown).toContain('2. No');
     expect(shown).not.toContain("don't ask again");
-  });
+  }, SCREEN_TEST_MS);
 });
 
 describe('background shells under the input', () => {
@@ -140,90 +132,74 @@ describe('background shells under the input', () => {
   it('show a row while running; Ctrl+B and Enter show the output; x stops it', async () => {
     const { r } = app(server());
     await say(r, 'start the server');
-    await until(r, (f) => f.includes('It is running.'));
-    await expect.poll(() => screen(r.lastFrame()).below.join('\n')).toMatch(/⠋|⠙|⠹|⠸|⠼|⠴|⠦|⠧|⠇|⠏/);
-    await expect.poll(() => r.lastFrame()).toMatch(/ Shell · dev server · running \d+s/);
+    const running = await shows(r, (f) => f.includes('It is running.') && / Shell · dev server · running \d+s/.test(f));
+    expect(screen(running).below.join('\n')).toMatch(/⠋|⠙|⠹|⠸|⠼|⠴|⠦|⠧|⠇|⠏/);
     r.stdin.write(CTRL_B);
-    await until(r, (f) => f.includes('❯ ') && f.includes('enter to see output'));
-    r.stdin.write('\r');
-    await until(r, (f) => f.includes('    listening on 3000'));
-    await expect.poll(() => r.lastFrame()).toContain('$ echo listening on 3000; sleep 30');
-    r.stdin.write('x');
-    await until(r, (f) => /Shell · dev server · stopped \(\d+s\)/.test(f));
-    r.stdin.write(ESC);
-    await until(r, (f) => !f.includes('listening on 3000'));
-  });
+    await at(r, (f) => f.includes('❯ ') && f.includes('enter to see output'), '\r');
+    const output = await at(r, '    listening on 3000', 'x');
+    expect(output).toContain('$ echo listening on 3000; sleep 30');
+    await at(r, /Shell · dev server · stopped \(\d+s\)/, ESC);
+    await shows(r, (f) => !f.includes('listening on 3000'));
+  }, SCREEN_TEST_MS);
 
   it('tell the model how a job ended with the next message', async () => {
     const { r, lastSent } = app({ replies: [[{ tool: 'start_background_shell', input: { command: 'sleep 1.5; echo built; exit 2', label: 'build' } }], ['Started.'], ['I see it failed.']] });
     await say(r, 'build it');
-    await answer(r, '\r');
-    await until(r, (f) => f.includes('Started.'));
-    await until(r, (f) => /✗ Shell · build · exit 2/.test(f), 5000);
+    await yes(r);
+    await shows(r, (f) => f.includes('Started.') && /✗ Shell · build · exit 2/.test(f));
     await say(r, 'how did it go?');
-    await until(r, (f) => f.includes('I see it failed.'));
+    await shows(r, 'I see it failed.');
     expect(lastSent()).toMatch(/^Background job bg-1 \(build\) ended: exit 2 \(\d+s\)\. read_background_output/);
     expect(lastSent()).toMatch(/how did it go\?$/);
-  });
+  }, SCREEN_TEST_MS);
 
   it('are stopped on exit, and the summary says how many', async () => {
     const { r, report } = app(server());
     await say(r, 'start the server');
-    await until(r, (f) => f.includes('It is running.'));
-    r.stdin.write(CTRL_C);
-    await tick();
-    r.stdin.write(CTRL_C);
+    await at(r, 'It is running.', CTRL_C, CTRL_C);
     await r.instance.waitUntilExit();
     expect(report().lines.map((l) => l.text)).toContain('Stopped 1 background job');
-  });
+  }, SCREEN_TEST_MS);
 });
 
 describe('! commands', () => {
   it('mark the box with an amber ! and say it runs in the shell', async () => {
     const { r } = app({ replies: [] });
-    await tick();
-    r.stdin.write('!ls');
-    await tick();
-    const { box, below } = screen(r.lastFrame());
+    await at(r, 'no agent', '!ls');
+    const { box, below } = screen(await shows(r, 'shell · enter to run'));
     expect(box[1]).toMatch(/^ {2}! ls *$/);
     expect(below[0]).toMatch(/^ {2}shell · enter to run/);
-  });
+  }, SCREEN_TEST_MS);
 
   it('run in the shell without asking, and the next message carries what they printed', async () => {
     const { r, lastSent } = app({ replies: [['I see the greeting.']] });
     await say(r, '!echo hello there && touch bang.txt');
-    await until(r, (f) => f.includes('  hello there'));
-    await expect.poll(() => body(r.lastFrame())).toContain('! echo hello there && touch bang.txt');
-    await until(r, () => existsSync(join(folder, 'bang.txt')));
+    expect(body(await shows(r, '  hello there'))).toContain('! echo hello there && touch bang.txt');
     expect(existsSync(join(folder, 'bang.txt'))).toBe(true);
     await say(r, 'what did it say?');
-    await until(r, (f) => f.includes('I see the greeting.'));
+    await shows(r, 'I see the greeting.');
     expect(lastSent()).toContain('The user ran this in their own shell, in ~/shop:\n$ echo hello there && touch bang.txt\nhello there\n[exit 0]');
-  });
+  }, SCREEN_TEST_MS);
 
   it('show a failure with its exit code', async () => {
     const { r } = app({ replies: [] });
     await say(r, '!echo broken >&2; exit 4');
-    await until(r, (f) => /✗ exit 4 · \d+s/.test(f));
-    await expect.poll(() => body(r.lastFrame())).toContain('  broken');
-  });
+    expect(body(await shows(r, /✗ exit 4 · \d+s/))).toContain('  broken');
+  }, SCREEN_TEST_MS);
 
   it('stop on Esc', async () => {
     const { r } = app({ replies: [] });
     await say(r, '!sleep 20');
-    await until(r, (f) => f.includes('Running'));
-    r.stdin.write(ESC);
-    await until(r, (f) => /✗ stopped after \d+s/.test(f));
-  });
+    await at(r, 'Running', ESC);
+    await shows(r, /✗ stopped after \d+s/);
+  }, SCREEN_TEST_MS);
 
   it('move Trimates with !cd, and come back in history', async () => {
     const { r } = app({ replies: [] });
     await say(r, '!cd src');
-    await until(r, (f) => f.includes('Working directory: ~/shop/src'));
+    await shows(r, 'Working directory: ~/shop/src');
     await say(r, '!cd ~/.ssh');
-    await until(r, (f) => f.includes('No such folder: ~/.ssh') || f.includes('Blocked'));
-    r.stdin.write('\x1b[A');
-    await tick();
-    await expect.poll(() => screen(r.lastFrame()).box[1]).toMatch(/^ {2}! cd ~\/\.ssh *$/);
-  });
+    await at(r, (f) => f.includes('No such folder: ~/.ssh') || f.includes('Blocked'), '\x1b[A');
+    expect(screen(await shows(r, (f) => screen(f).box[1]!.includes('cd ~/.ssh'))).box[1]).toMatch(/^ {2}! cd ~\/\.ssh *$/);
+  }, SCREEN_TEST_MS);
 });
