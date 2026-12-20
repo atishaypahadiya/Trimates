@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { FakeBrainScript } from '../test/fake-brain.js';
-import { at, body, renderAt, SCREEN_TEST_MS, shows, tick, unmountAll } from '../test/render.js';
+import { at, body, renderAt, SCREEN_TEST_MS, shows, unmountAll } from '../test/render.js';
 import { services } from '../test/services.js';
 import { App } from './app.js';
 
@@ -44,11 +44,12 @@ function heldTool() {
   // Opened without waiting for a reader, so letting go never hangs: it tries until the tool is reading.
   let held = true;
   const letGo = async () => {
-    for (const start = performance.now(); held && performance.now() - start < 5000; await tick())
-      try {
-        closeSync(openSync(go, constants.O_WRONLY | constants.O_NONBLOCK));
-        held = false;
-      } catch {}
+    if (!held) return;
+    // A tool that never came to read leaves the test failing on its own check, not here.
+    await vi.waitFor(() => closeSync(openSync(go, constants.O_WRONLY | constants.O_NONBLOCK)), { timeout: 5000, interval: 20 }).then(
+      () => (held = false),
+      () => {},
+    );
   };
   return { call: { tool: 'run_shell', input: { command: 'cat ../go' } }, letGo, done: async () => (await letGo(), rmSync(go, { force: true })) };
 }
@@ -155,10 +156,10 @@ describe('tool calls on screen', () => {
 
   it('says how long a reply worked when tools ran, but not when it would repeat the thinking line', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
-    const { r } = app({ replies: [[{ thinking: 'Hmm.' }, 'Four.']], delayMs: 60 });
+    const { r, s } = app({ replies: [[{ thinking: 'Hmm.' }, 'Four.']], delayMs: 200 });
     await say(r, 'two and two?');
-    // The clock jumps while it thinks, which the reply's delay leaves a moment for.
-    await tick();
+    // The clock jumps once the turn has started it and before the reply's first words, which its delay leaves time for.
+    await vi.waitFor(() => expect(s.brains[0]?.sent).toHaveLength(1), { interval: 5 });
     vi.setSystemTime(Date.now() + 12_000);
     const done = body(await shows(r, (f) => f.includes('Four.') && f.includes('Thought for')));
     expect(done).toContain('Thought for 12s');

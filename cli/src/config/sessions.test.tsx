@@ -2,8 +2,8 @@ import { textOf } from '../brain/brain.js';
 import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
-import { renderAt, tick, unmountAll } from '../test/render.js';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { at, renderAt, SCREEN_TEST_MS, unmountAll } from '../test/render.js';
 import { FOLDER, services } from '../test/services.js';
 import { App } from '../ui/app.js';
 import { FileSessionStore, parseSession } from './sessions.js';
@@ -83,13 +83,11 @@ describe('saved conversations hold no keys', () => {
     const s = services({}, { script: { replies: [[`Your Anthropic key ${KEYS.anthropic} is set; `, 'DATABASE_URL is fine.']] } });
     const store = new FileSessionStore(h, { GEMINI_API_KEY: ENV_KEY });
     const r = renderAt(<App version="0.0.1" folder={FOLDER} services={{ ...s, sessions: store }} />, 80, 30);
-    await tick();
-    r.stdin.write('why does this fail? ');
-    await tick();
-    r.stdin.write(`\x1b[200~${ENV}\x1b[201~`);
-    await tick();
-    r.stdin.write('\r');
-    for (let i = 0; i < 50 && !store.load(FOLDER); i++) await tick();
+    await at(r, 'Ask Trimates anything', 'why does this fail? ');
+    await at(r, '> why does this fail?', `\x1b[200~${ENV}\x1b[201~`);
+    await at(r, '[pasted 6 lines]', '\r');
+    // Saved once the turn has ended.
+    await vi.waitFor(() => expect(store.load(FOLDER)).toBeDefined());
 
     expect((s.brains[0]!.sent[0]!.messages.at(-1)! as { content: string }).content).toContain(KEYS.openai);
     const files = everyFile(h);
@@ -101,5 +99,5 @@ describe('saved conversations hold no keys', () => {
       'Your Anthropic key [key] is set; DATABASE_URL is fine.',
     ]);
     expect(saved.entries.find((e) => e.kind === 'user')).toEqual({ kind: 'user', text: textOf(saved.messages[0]!) });
-  });
+  }, SCREEN_TEST_MS);
 });

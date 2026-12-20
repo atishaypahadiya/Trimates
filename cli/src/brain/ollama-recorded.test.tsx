@@ -1,8 +1,8 @@
 import { readFileSync } from 'node:fs';
 import type { ServerResponse } from 'node:http';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { type FakeServer, fakeServer } from '../test/fake-server.js';
-import { body, renderAt, screen, tick, unmountAll } from '../test/render.js';
+import { at, body, renderAt, SCREEN_TEST_MS, screen, shows, unmountAll } from '../test/render.js';
 import { FOLDER, services } from '../test/services.js';
 import { App } from '../ui/app.js';
 import type { TextPart } from './brain.js';
@@ -16,6 +16,11 @@ const SHOW = readFileSync(new URL('../test/fixtures/ollama-qwen3-4b.show.json', 
 
 const REASONING = 'Okay, the user said "wassup"';
 const REPLY = "Hi! Trimates here. I can't run inspections or read files yet—those features are offline.";
+const PLACEHOLDER = 'Ask Trimates anything';
+const INTERRUPTED = 'Interrupted · what should Trimates do instead?';
+// The live line counts the reasoning as it comes, and never shows its words.
+const REASONING_IN = /↓ \d+ tokens · thinking\)/;
+const typed = (frame: string) => (screen(frame).box[1] ?? '').trimEnd();
 
 const servers: FakeServer[] = [];
 const held: ServerResponse[] = [];
@@ -66,12 +71,10 @@ describe('Ollama with qwen3:4b, replayed from a recording', () => {
     const s = await ollama();
     const svc = { ...services({ brain: { kind: 'local', server: 'ollama', url: s.url, model: 'qwen3:4b' } }), localBrain };
     const r = renderAt(<App version="0.0.1" folder={FOLDER} services={svc} />, 80, 30);
-    await tick();
-    r.stdin.write('wassup');
-    await tick();
-    r.stdin.write('\r');
-    for (let i = 0; i < 20 && !r.lastFrame().includes('Hi! Trimates'); i++) await tick();
-    const frame = r.lastFrame();
+    await at(r, PLACEHOLDER, 'wassup');
+    await at(r, (f) => typed(f) === '  > wassup', '\r');
+    // The thinking line is added only once the turn has ended.
+    const frame = await shows(r, (f) => f.includes('Hi! Trimates') && f.includes('Thought for'));
     const transcript = screen(frame).transcript.join('\n');
     expect(r.allFrames()).not.toContain(REASONING);
     expect(r.allFrames()).not.toContain('</think>');
@@ -79,7 +82,7 @@ describe('Ollama with qwen3:4b, replayed from a recording', () => {
     expect(transcript).toContain("Hi! Trimates here. I can't run inspections or read files");
     expect(frame).toMatch(/qwen3:4b · no agent$/m);
     expect(frame).not.toMatch(/sha256|[0-9a-f]{12}/);
-  });
+  }, SCREEN_TEST_MS);
 
   it('streams the reply as it comes when Ollama cannot say whether the model thinks', async () => {
     const s = await ollama(null);
@@ -143,8 +146,7 @@ describe('Ollama with qwen3:4b, stopped while it is still thinking', () => {
         for await (const p of localBrain('ollama', s.url, 'qwen3:4b').stream('system', [{ role: 'user', content: 'wassup' }], abort.signal)) if (p.type === 'text' || p.type === 'thinking') out.push(p);
       } catch {}
     })();
-    for (let i = 0; i < 50 && !out.length; i++) await tick();
-    expect(out.length).toBeGreaterThan(0);
+    await vi.waitFor(() => expect(out.length).toBeGreaterThan(0));
     abort.abort();
     await run;
     expect(out.every((p) => p.type === 'thinking')).toBe(true);
@@ -154,34 +156,32 @@ describe('Ollama with qwen3:4b, stopped while it is still thinking', () => {
     const s = await stillThinking();
     const svc = { ...services({ brain: { kind: 'local', server: 'ollama', url: s.url, model: 'qwen3:4b' } }), localBrain };
     const r = renderAt(<App version="0.0.1" folder={FOLDER} services={svc} />, 80, 30);
-    await tick();
-    r.stdin.write('wassup');
-    await tick();
-    r.stdin.write('\r');
-    for (let i = 0; i < 20 && !r.lastFrame().includes('Thinking…'); i++) await tick();
-    await tick();
-    r.stdin.write('\x1b');
-    await new Promise((resolve) => setTimeout(resolve, 300));
+    await at(r, PLACEHOLDER, 'wassup');
+    await at(r, (f) => typed(f) === '  > wassup', '\r');
+    await at(r, REASONING_IN, '\x1b');
+    const frame = await shows(r, INTERRUPTED);
     const all = r.allFrames();
     for (const words of [REASONING, 'the user', 'casual', 'Trimates, the terminal app', '</think>']) expect(all).not.toContain(words);
-    const transcript = screen(r.lastFrame()).transcript;
-    expect(transcript.at(-1)).toBe('  Interrupted · what should Trimates do instead?');
-    expect(body(r.lastFrame())).not.toContain('●');
+    const transcript = screen(frame).transcript;
+    expect(transcript.at(-1)).toBe(`  ${INTERRUPTED}`);
+    expect(body(frame)).not.toContain('●');
     expect(svc.sessions.load(FOLDER)).toBeUndefined();
-  });
+  }, SCREEN_TEST_MS);
 
   it('keeps only how long it thought when stopped after a second or more', async () => {
     const s = await stillThinking();
     const svc = { ...services({ brain: { kind: 'local', server: 'ollama', url: s.url, model: 'qwen3:4b' } }), localBrain };
     const r = renderAt(<App version="0.0.1" folder={FOLDER} services={svc} />, 80, 30);
-    await tick();
-    r.stdin.write('wassup');
-    await tick();
+    await at(r, PLACEHOLDER, 'wassup');
+    await at(r, (f) => typed(f) === '  > wassup');
+    const sent = performance.now();
     r.stdin.write('\r');
-    await new Promise((resolve) => setTimeout(resolve, 1100));
+    await shows(r, REASONING_IN);
+    // The thinking time is real time from Enter, and only a second or more of it is kept.
+    await new Promise((resolve) => setTimeout(resolve, Math.max(0, 1100 - (performance.now() - sent))));
     r.stdin.write('\x1b');
-    await new Promise((resolve) => setTimeout(resolve, 300));
+    const frame = await shows(r, INTERRUPTED);
     for (const words of [REASONING, 'the user', 'casual']) expect(r.allFrames()).not.toContain(words);
-    await expect.poll(() => screen(r.lastFrame()).transcript.slice(-3)).toEqual(['  Thought for 1s', '', '  Interrupted · what should Trimates do instead?']);
-  });
+    expect(screen(frame).transcript.slice(-3)).toEqual(['  Thought for 1s', '', `  ${INTERRUPTED}`]);
+  }, SCREEN_TEST_MS);
 });
