@@ -1,5 +1,6 @@
 import { Box, Text, useInput } from 'ink';
 import { useEffect, useState } from 'react';
+import { lineText, wrap } from './lines.js';
 import { AMBER } from './theme.js';
 
 export type Option<T> = { value: T; label: string; detail?: string; disabled?: boolean };
@@ -16,6 +17,7 @@ export function Select<T>({
   hint,
   active = true,
   initial,
+  width,
 }: {
   options: Option<T>[];
   onSelect: (value: T) => void;
@@ -26,6 +28,8 @@ export function Select<T>({
   active?: boolean;
   // Where the marker starts, when not on the first option that can be chosen.
   initial?: number;
+  // The room the list has, to wrap an option under its own text rather than against the edge.
+  width?: number;
 }) {
   const first = () => Math.max(0, options.findIndex((o) => !o.disabled));
   const [index, setIndex] = useState(() => (initial !== undefined && options[initial] && !options[initial]!.disabled ? initial : first()));
@@ -64,10 +68,12 @@ export function Select<T>({
     <Box flexDirection="column">
       {shown.map((o, j) => {
         const i = start + j;
+        const label = numbers ? `${i + 1}. ${o.label}` : o.label;
+        const under = ' '.repeat(numbers ? `${i + 1}. `.length : 0);
         return (
           <Text key={i} dimColor={o.disabled}>
             <Text color={AMBER}>{i === index ? '❯ ' : '  '}</Text>
-            {numbers ? `${i + 1}. ${o.label}` : o.label}
+            {width ? wrap([{ text: label }], Math.max(1, width - 2), [{ text: under }]).map(lineText).join('\n  ') : label}
             {o.detail && <Text dimColor>{`  ${o.detail}`}</Text>}
           </Text>
         );

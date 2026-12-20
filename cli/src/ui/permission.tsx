@@ -1,7 +1,7 @@
 import { Box, Text, useInput, useWindowSize } from 'ink';
 import { useEffect, useRef, useState } from 'react';
 import type { Decision, PermissionRequest } from '../tools/permissions.js';
-import { lineText, wrap } from './lines.js';
+import { hardWrap, lineText, wrap } from './lines.js';
 import { printable } from './printable.js';
 import { type Option, Select } from './select.js';
 import { contentWidth, ERROR } from './theme.js';
@@ -74,15 +74,22 @@ export function CommandPermission({ request, onAnswer }: { request: PermissionRe
   const width = Math.min(columns, widest + 4);
   // Wrapped here, inside the border, its padding and the indent: Ink would start a line broken at a space with
   // that space, and give no wrapped line the indent the first one has.
-  const indented = (text: string) => wrap([{ text }], Math.max(1, width - 4 - 2)).map((line) => `  ${lineText(line)}`);
+  const room = Math.max(1, width - 4 - 2);
+  const indented = (text: string) => wrap([{ text }], room).map((line) => `  ${lineText(line)}`);
+  // The command as it will run: wrapped at its spaces where that changes none of it, and otherwise broken at
+  // the edge with every character kept, as the word wrap would close up a run of spaces or drop leading ones.
+  const commandLines = command.flatMap((line) => {
+    const words = wrap([{ text: line }], room).map(lineText);
+    return (words.join(' ') === line ? words : hardWrap([{ text: line }], room).map(lineText)).map((l) => `  ${l}`);
+  });
   return (
     <Box borderStyle="round" borderDimColor paddingX={1} flexDirection="column" width={width}>
       {warning && <Text color={ERROR}>{warning}</Text>}
       {warning && <Text> </Text>}
       <Text>{request.title ? printable(request.title) : 'Run this command?'}</Text>
       <Text> </Text>
-      {command.map((line, i) => (
-        <Text key={i}>{`  ${line}`}</Text>
+      {commandLines.map((line, i) => (
+        <Text key={i}>{line}</Text>
       ))}
       {[...(request.cwd ? indented(`in ${printable(request.cwd)}`) : []), ...(request.reason ? indented(printable(request.reason)) : [])].map((line, i) => (
         <Text key={`dim${i}`} dimColor>
@@ -90,7 +97,7 @@ export function CommandPermission({ request, onAnswer }: { request: PermissionRe
         </Text>
       ))}
       <Text> </Text>
-      <Select options={options} onSelect={onAnswer} onCancel={() => onAnswer('no')} hint={HINT} active={ready} />
+      <Select options={options} onSelect={onAnswer} onCancel={() => onAnswer('no')} hint={HINT} active={ready} width={width - 4} />
     </Box>
   );
 }

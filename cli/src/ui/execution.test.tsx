@@ -64,6 +64,41 @@ describe('the permission box', () => {
       expect(dim.map((l) => l.replace(/^ {2}│ {3}/, '').replace(/ *│ *$/, '')).join(' ')).toBe(`in ~/shop ${why}`);
     }, SCREEN_TEST_MS);
 
+  // A box line's text after its border, padding and indent, to the padding before the right border.
+  const inner = (line: string, indent = 2) => line.slice(4 + indent, line.lastIndexOf('│') - 1);
+  const between = (box: string[], from: (l: string) => boolean, to: (l: string) => boolean) => {
+    const start = box.findIndex(from);
+    return box.slice(start, box.findIndex((l, i) => i > start && to(l)));
+  };
+
+  for (const columns of [60, 80])
+    it(`wraps a long command at its spaces under its own indent, and a long answer under its own text, at ${columns} columns`, async () => {
+      const long = 'touch first-of-the-report-files.txt second-of-the-report-files.txt third-of-the-report-files.txt';
+      const { r } = app({ replies: [[{ tool: 'run_shell', input: { command: long } }], ['Done.']] }, columns);
+      await say(r, 'make the report files');
+      const box = body(await shows(r, BOX)).split('\n').filter((l) => l.startsWith('  │'));
+      const command = between(box, (l) => l.includes('touch first'), (l) => l.includes('in ~/shop'));
+      expect(command.length).toBeGreaterThan(1);
+      for (const line of command) expect(line).toMatch(/^ {2}│ {3}\S/);
+      expect(command.map((l) => inner(l).trimEnd()).join(' ')).toBe(long);
+      const always = between(box, (l) => /2\. Yes, and don't ask again/.test(l), (l) => /3\. No/.test(l));
+      expect(always.length).toBeGreaterThan(columns === 60 ? 1 : 0);
+      for (const line of always.slice(1)) expect(line).toMatch(/^ {2}│ {6}\S/);
+      expect(always.map((l) => inner(l, 5).trimEnd()).join(' ')).toBe('Yes, and don\'t ask again for "touch" in this session');
+    }, SCREEN_TEST_MS);
+
+  for (const columns of [60, 80])
+    it(`shows a command whose spaces matter with every one kept, broken at the edge, at ${columns} columns`, async () => {
+      const spaced = "touch 'the  quarterly  report.txt' 'the  monthly  summary.txt' 'the  weekly  digest.txt'";
+      const { r } = app({ replies: [[{ tool: 'run_shell', input: { command: spaced } }], ['Done.']] }, columns);
+      await say(r, 'make the reports');
+      const box = body(await shows(r, BOX)).split('\n').filter((l) => l.startsWith('  │'));
+      const command = between(box, (l) => l.includes("touch 'the"), (l) => l.includes('in ~/shop'));
+      expect(command.length).toBeGreaterThan(1);
+      for (const line of command) expect(line).toMatch(/^ {2}│ {3}/);
+      expect(command.map((l, i) => (i === command.length - 1 ? inner(l).trimEnd() : inner(l))).join('')).toBe(spaced);
+    }, SCREEN_TEST_MS);
+
   it('runs the command on Yes, and the reply goes on', async () => {
     const { r } = app(touch('yes.txt'));
     await say(r, 'make it');
