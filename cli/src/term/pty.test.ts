@@ -20,8 +20,15 @@ const AUTOWRAP_OFF = '\x1b[?7l';
 const AUTOWRAP_ON = '\x1b[?7h';
 const CLEAR_HOME = '\x1b[2J\x1b[H';
 
-type Step = { send: string } | { wait: string; timeout?: number; new?: boolean } | { sleep: number } | { signal: string } | { resize: [number, number] };
-type Result = { code: number | null; killed: boolean; timed_out: string | null; modes_restored: boolean; output: string };
+type Step =
+  | { send: string }
+  | { wait: string; timeout?: number; new?: boolean }
+  | { shows: string; timeout?: number }
+  | { ready: true; timeout?: number }
+  | { sleep: number }
+  | { signal: string }
+  | { resize: [number, number] };
+type Result = { code: number | null; killed: boolean; failed: string | null; keys: { at: number; send: string }[]; modes_restored: boolean; output: string };
 
 // The model answers from its own process: the driver runs synchronously and would block a server in this one.
 const MODEL = `
@@ -58,22 +65,34 @@ function run(steps: Step[], { args = [] as string[], dev = false, extraEnv = {} 
   const env: Record<string, string> = { PATH: `${pathFirst ? `${pathFirst}:` : ''}${process.env.PATH ?? ''}`, TERM: 'xterm-256color', TRIMATES_HOME: home, HOME: home, LANG: 'en_US.UTF-8', ...extraEnv };
   if (dev) env.TRIMATES_DEV = '1';
   const spec = { argv: [process.execPath, bin, ...args], env, cwd: folder, size: [80, 24], steps };
-  const r = spawnSync('python3', ['-I', driver, JSON.stringify(spec)], { encoding: 'utf8', timeout: 30_000 });
-  if (r.status !== 0) throw new Error(`the driver failed: ${r.stderr}`);
+  // Past every budget the driver keeps, so the driver is the one to stop the program and say how far it got.
+  const r = spawnSync('python3', ['-I', driver, JSON.stringify(spec)], { encoding: 'utf8', timeout: 80_000 });
+  if (!r.stdout.trim()) throw new Error(`the driver failed: ${r.error?.message ?? ''} ${r.stderr}`);
   return JSON.parse(r.stdout) as Result;
 }
 
-const READY = { wait: 'for commands' };
+// The input box is reading keys; a key sent sooner waits unread for the next one and lands with it.
+const READY: Step = { ready: true };
+
+// Text typed once the box reads keys, and on the screen before anything else is sent, so no later key
+// lands in the same read or reaches a box that has not taken it yet.
+const type = (text: string): Step[] => [READY, { send: text }, { shows: text.trim() }];
+const enter = (text: string): Step[] => [...type(text), { send: '\r' }];
 
 const plain = (output: string) => output.replace(/\x1b\[[0-9;?<>]*[A-Za-z]/g, '');
 
 // What is left on the normal screen after the alternate one closes.
 const after = (output: string) => output.slice(output.lastIndexOf(LEAVE_ALT) + LEAVE_ALT.length);
 
+// On a step or an exit that never came, what the screen last showed is what tells why.
+function expectFinished(r: Result) {
+  const why = `${r.failed ?? 'the driver killed the program'}; the output ended with:\n${JSON.stringify(plain(r.output).slice(-1500))}`;
+  expect(r.failed, why).toBeNull();
+  expect(r.killed, why).toBe(false);
+}
+
 function expectRestored(r: Result) {
-  // On a timeout, what the screen last showed is what tells why.
-  expect(r.timed_out, `waited in vain for ${r.timed_out}; the output ended with:\n${JSON.stringify(plain(r.output).slice(-1500))}`).toBeNull();
-  expect(r.killed).toBe(false);
+  expectFinished(r);
   expect(r.output).toContain(ENTER_ALT);
   expect(r.output.lastIndexOf(LEAVE_ALT)).toBeGreaterThan(r.output.lastIndexOf(ENTER_ALT));
   expect(r.output).toContain(MOUSE_OFF);
@@ -83,16 +102,16 @@ function expectRestored(r: Result) {
   expect(r.modes_restored).toBe(true);
 }
 
-describe('the real terminal', { timeout: 40_000 }, () => {
+describe('the real terminal', { timeout: 90_000 }, () => {
   it('enters the alternate screen at launch, and leaves it on /exit with nothing printed for an empty session', () => {
-    const r = run([READY, { send: '/exit' }, { sleep: 0.1 }, { send: '\r' }]);
+    const r = run(enter('/exit'));
     expectRestored(r);
     expect(r.code).toBe(0);
     expect(plain(after(r.output)).trim()).toBe('');
   });
 
   it('leaves on Ctrl+C twice, and prints the summary and how to resume', () => {
-    const r = run([READY, { send: '2+2?' }, { sleep: 0.1 }, { send: '\r' }, { wait: 'Four\\.' }, { send: '\x03' }, { wait: 'press Ctrl\\+C again to exit' }, { send: '\x03' }]);
+    const r = run([...enter('2+2?'), { wait: 'Four\\.' }, { send: '\x03' }, { wait: 'press Ctrl\\+C again to exit' }, { send: '\x03' }]);
     expectRestored(r);
     expect(r.code).toBe(0);
     const tail = after(r.output);
@@ -112,8 +131,7 @@ describe('the real terminal', { timeout: 40_000 }, () => {
       { sleep: 0.1 },
       { send: '\x1b[I' },
       { sleep: 0.1 },
-      { send: 'x' },
-      { sleep: 0.3 },
+      ...type('x'),
       { send: '\x03' },
       { wait: 'press Ctrl\\+C again to exit' },
       { send: '\x03' },
@@ -125,15 +143,17 @@ describe('the real terminal', { timeout: 40_000 }, () => {
     const row0 = plain(r.output.slice(Math.max(r.output.lastIndexOf('\n', dots) + 1, r.output.lastIndexOf(CLEAR_HOME, dots) + CLEAR_HOME.length), r.output.indexOf('\r\n', dots)));
     expect(row0).toMatch(new RegExp(`^ {2}d8888888 .*● ● ● +v${VERSION}$`));
     expect(row0).toHaveLength(79);
-    // Ink redraws only what changed: the last write at column 5, where the input starts, holds only the x.
-    const input = r.output.slice(r.output.lastIndexOf('\x1b[5G'));
+    // Ink redraws only what changed: up to Ctrl+C, the last write at column 5, where the input starts, holds only
+    // the x. Ctrl+C empties the box a render later, drawn there too or only in the last frame, as timing falls.
+    const typed = r.output.slice(0, r.keys.find((k) => k.send === '\x03')!.at);
+    const input = typed.slice(typed.lastIndexOf('\x1b[5G'));
     expect(plain(input.slice(0, input.indexOf('\r\n'))).trim()).toBe('x');
     // Ink was told the terminal speaks the kitty protocol, and turns it off again on the way out.
     expect(r.output.indexOf('\x1b[<u')).toBeGreaterThan(r.output.indexOf('\x1b[>1u'));
   });
 
   it('reopens the last conversation in the folder with --continue', () => {
-    const r = run([{ wait: 'Continuing the last conversation' }, { send: '/exit' }, { sleep: 0.1 }, { send: '\r' }], { args: ['--continue'] });
+    const r = run([{ wait: 'Continuing the last conversation' }, ...enter('/exit')], { args: ['--continue'] });
     expectRestored(r);
     expect(plain(r.output)).toContain('> 2+2?');
     expect(plain(r.output)).toContain('Four.');
@@ -141,14 +161,14 @@ describe('the real terminal', { timeout: 40_000 }, () => {
   });
 
   it('restores the terminal on SIGTERM, still says how to resume, and exits as a signal would', () => {
-    const r = run([READY, { send: 'again' }, { sleep: 0.1 }, { send: '\r' }, { wait: 'Four\\.' }, { signal: 'TERM' }]);
+    const r = run([...enter('again'), { wait: 'Four\\.' }, { signal: 'TERM' }]);
     expectRestored(r);
     expect(r.code).toBe(143);
     expect(after(r.output)).toContain('Resume with trimates --continue');
   });
 
   it('restores the terminal on a crash while drawing, logs the stack and exits 70', () => {
-    const r = run([READY, { send: '/crash' }, { sleep: 0.1 }, { send: '\r' }], { dev: true });
+    const r = run(enter('/crash'), { dev: true });
     expectRestored(r);
     expect(r.code).toBe(70);
     const tail = after(r.output);
@@ -162,14 +182,15 @@ describe('the real terminal', { timeout: 40_000 }, () => {
   });
 
   it('restores the terminal on a crash outside drawing, and exits 70', () => {
-    const r = run([READY, { send: '/crash later' }, { sleep: 0.1 }, { send: '\r' }], { dev: true });
+    const r = run(enter('/crash later'), { dev: true });
     expectRestored(r);
     expect(r.code).toBe(70);
     expect(after(r.output)).toContain('a crash asked for with /crash later');
   });
 
   it('keeps /crash for development: without TRIMATES_DEV it is not a command', () => {
-    const r = run([READY, { send: '/crash' }, { sleep: 0.1 }, { send: '\r' }, { wait: 'Unknown command /crash' }, { send: '\x03' }, { sleep: 0.1 }, { send: '/exit' }, { sleep: 0.1 }, { send: '\r' }]);
+    // Ctrl+C empties the box a render after it is pressed: keys typed before then would be emptied with it.
+    const r = run([...enter('/crash'), { wait: 'Unknown command /crash' }, { send: '\x03' }, { shows: 'Ask Trimates anything' }, ...enter('/exit')]);
     expectRestored(r);
     expect(r.code).toBe(0);
   });
@@ -181,10 +202,7 @@ describe('the real terminal', { timeout: 40_000 }, () => {
     try {
       const r = run(
         [
-          READY,
-          { send: 'what is two and two' },
-          { sleep: 0.1 },
-          { send: '\r' },
+          ...enter('what is two and two'),
           { wait: 'Four\\.' },
           // From the top-left corner to well below the last line, which ends the selection at the end of the reply.
           // The press comes in two pieces, a drag is cut right after its Escape with the rest later than an
@@ -199,9 +217,7 @@ describe('the real terminal', { timeout: 40_000 }, () => {
           { send: '\x1b[<32;40;16M\x1b[<0;40;16m' },
           { wait: 'Copied \\d+ lines' },
           { wait: 'for commands', new: true, timeout: 5 },
-          { send: '/exit' },
-          { sleep: 0.1 },
-          { send: '\r' },
+          ...enter('/exit'),
         ],
         { extraEnv: { PBCOPY_OUT: out }, pathFirst: bin },
       );
@@ -227,7 +243,7 @@ describe('the real terminal', { timeout: 40_000 }, () => {
 
   it('opens the gallery with TRIMATES_DEV=1, moves on the arrows and restores the terminal on Ctrl+C', () => {
     const r = run([{ wait: '1 of \\d+ · Header' }, { send: '\x1b[C' }, { wait: '2 of \\d+ · Input box' }, { send: '\x03' }], { args: ['gallery'], dev: true });
-    expect(r.timed_out).toBeNull();
+    expectFinished(r);
     expect(r.code).toBe(0);
     expect(r.output).toContain(ENTER_ALT);
     expect(r.output.lastIndexOf(LEAVE_ALT)).toBeGreaterThan(r.output.lastIndexOf(ENTER_ALT));
@@ -262,7 +278,7 @@ const s = require('node:http').createServer((req, res) => {
 s.listen(0, '127.0.0.1', () => console.log(s.address().port));
 `;
 
-describe('typing over a running reply, in the real terminal', { timeout: 40_000 }, () => {
+describe('typing over a running reply, in the real terminal', { timeout: 90_000 }, () => {
   let slow: ChildProcess;
   let slowHome: string;
 
@@ -284,20 +300,14 @@ describe('typing over a running reply, in the real terminal', { timeout: 40_000 
         READY,
         { send: '\x1b[Z' },
         { wait: 'auto mode on' },
-        { send: 'first' },
-        { sleep: 0.1 },
-        { send: '\r' },
+        ...enter('first'),
         // Ink writes only what changed, a word or the end of a line, so this is what shows the reply under way.
         { wait: 'tokens · writing' },
-        { send: 'second' },
-        { sleep: 0.1 },
-        { send: '\r' },
+        ...enter('second'),
         { wait: 'Queued · ctrl\\+x ctrl\\+s to send now' },
         { send: '\x1b[A' },
-        { sleep: 0.3 },
-        { send: ' edited' },
-        { sleep: 0.1 },
-        { send: '\r' },
+        { shows: 'second' },
+        ...enter(' edited'),
         { wait: 'second edited', new: true },
         { sleep: 0.2 },
         { send: '\x18' },
