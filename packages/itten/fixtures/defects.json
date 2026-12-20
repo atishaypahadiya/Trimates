@@ -1,0 +1,417 @@
+{
+  "page": "fixtures/index.html",
+  "twin": "fixtures/clean.html",
+  "system": "fixtures/itten.system.json",
+  "note": "Each defect is planted inside the section with its id. An inspector finding is a true positive when its check matches and it names an element inside that section, or the file given as the defect's resource. A resizeOnly defect must be seen only by the resize pass. needs names the pass a defect is seen in when it is not the default one, light at 100% text; the fast tier (--fast) runs only that pass.",
+  "breakpoints": 2,
+  "breakpointsNote": "fixture.css has one media query and one container query that change the layout between the default widths; the resize pass must find both, on both pages.",
+  "defects": [
+    {
+      "id": "d01",
+      "check": "spacing-scale",
+      "title": "Spacing off the scale",
+      "planted": "13 px padding above and below the text. The scale has 12 and 16.",
+      "css": ".d01 { padding: 0.8125rem 1rem; }",
+      "fixedInTwin": "The padding is 12 px above and below, from the scale."
+    },
+    {
+      "id": "d02",
+      "check": "type-scale",
+      "title": "Compounded type size",
+      "planted": "0.875em inside a 0.875rem parent, which renders at 12.25 px.",
+      "css": ".d02 .note { font-size: 0.875em; line-height: 20px; }",
+      "fixedInTwin": "The note is set in rem, so it renders at 14 px, a step of the scale."
+    },
+    {
+      "id": "d03",
+      "check": "near-miss-edge",
+      "title": "Near-miss edge",
+      "planted": "the next line starts 2 px to the right of the text above it.",
+      "css": ".d03 { text-indent: 2px; }",
+      "fixedInTwin": "The next line shares the left edge of the text above it."
+    },
+    {
+      "id": "d04",
+      "check": "sibling-gaps",
+      "title": "Unequal sibling gaps",
+      "planted": "the third item has an extra 8 px top margin, so the gaps run 8, 16, 8.",
+      "css": ".list li:nth-child(3) { margin-top: 0.5rem; }",
+      "fixedInTwin": "All four items are 8 px apart."
+    },
+    {
+      "id": "d05",
+      "check": "radius",
+      "title": "Radius off the set",
+      "planted": "a 6 px radius. The set is 4 and 12.",
+      "css": ".d05 { border-radius: 6px; }",
+      "fixedInTwin": "A 4 px radius, from the set."
+    },
+    {
+      "id": "d06",
+      "check": "radius-concentric",
+      "title": "Non-concentric corners",
+      "planted": "the inner box keeps the outer 12 px radius inside a 4 px inset; concentric is 8 px.",
+      "css": ".inner { border-radius: 12px; }",
+      "fixedInTwin": "The inner radius is 12 minus 4, so 8 px."
+    },
+    {
+      "id": "d07",
+      "check": "font-fallback",
+      "title": "Font fallback",
+      "planted": "the first family points at a file that does not exist, so the text falls back to a platform font.",
+      "css": "@font-face { font-family: \"Fixture Missing\"; src: url(\"missing-font.woff2\") format(\"woff2\"); }\n.d07 { font-family: \"Fixture Missing\", sans-serif; }",
+      "fixedInTwin": "The text is set in the loaded web font."
+    },
+    {
+      "id": "d08",
+      "check": "contrast",
+      "title": "Contrast against rendered pixels",
+      "planted": "white text over a light raster image. Its computed background is transparent, so only the rendered pixels show the problem.",
+      "css": ".photo p { color: #FFFFFF; }",
+      "fixedInTwin": "Dark text over the same light raster image."
+    },
+    {
+      "id": "d09",
+      "check": "target-size",
+      "title": "Target size",
+      "planted": "two 18 px icon buttons 4 px apart.",
+      "css": ".tools { gap: 0.25rem; }\n.tools button { width: 18px; height: 18px; }\n.tools svg { width: 10px; height: 10px; }",
+      "fixedInTwin": "Two 44 px icon buttons 8 px apart."
+    },
+    {
+      "id": "d10",
+      "check": "overflow",
+      "title": "Page overflow at a narrow width",
+      "planted": "a box with a 336 px minimum width. At 320 px the page scrolls sideways; from 360 px it fits.",
+      "css": ".banner { min-width: 336px; }",
+      "fixedInTwin": "The box is never wider than its column."
+    },
+    {
+      "id": "d11",
+      "check": "overflow",
+      "title": "Text spilling out of its box",
+      "planted": "a long word that cannot break, in a 96 px box.",
+      "css": ".tag { width: 96px; overflow-wrap: normal; }",
+      "fixedInTwin": "The box is as wide as the word, and never wider than its column; overflow-wrap: anywhere stays as the last resort, and is not needed."
+    },
+    {
+      "id": "d12",
+      "check": "clipping",
+      "title": "Clipping at 200% text",
+      "planted": "a fixed 40 px height with overflow hidden. The text fits at the default text size and is cut off when the browser text size is doubled.",
+      "css": ".fixed { height: 40px; overflow: hidden; }",
+      "fixedInTwin": "A 40 px minimum height, so the box grows with the text.",
+      "needs": "200% text"
+    },
+    {
+      "id": "d13",
+      "check": "overlap",
+      "title": "Overlapping text",
+      "planted": "a caption positioned 8 px down, over the line above it.",
+      "css": ".caption { position: absolute; top: 8px; left: 0; }",
+      "fixedInTwin": "The caption sits below the line, 8 px apart."
+    },
+    {
+      "id": "d15",
+      "check": "font-fallback",
+      "title": "Form control font",
+      "planted": "an empty text field left with the browser's own control font.",
+      "css": "#d15 input { font: revert; }",
+      "fixedInTwin": "The field inherits the page font."
+    },
+    {
+      "id": "d14",
+      "check": "hairline-subpixel",
+      "title": "Hairline off the pixel grid",
+      "planted": "a 1 px rule moved down half a pixel.",
+      "css": ".rule { transform: translateY(0.5px); }",
+      "fixedInTwin": "The rule sits on a whole pixel."
+    },
+    {
+      "id": "d16",
+      "check": "type-scale",
+      "title": "Undeclared fluid size",
+      "planted": "a lead paragraph set with clamp() from 16 to 18 px, a range the system does not declare. The h1 on both pages is fluid too, but declared, so it must not be reported.",
+      "css": "#d16 .lead { font-size: clamp(1rem, 0.875rem + 0.625vw, 1.125rem); line-height: 24px; }",
+      "fixedInTwin": "The lead is set at 16 px."
+    },
+    {
+      "id": "d17",
+      "check": "text-resize",
+      "title": "Text locked in px",
+      "planted": "a caption set at 14px, which stays 14 px when the reader doubles the browser text size.",
+      "css": "#d17 .fine-print { font-size: 14px; }",
+      "fixedInTwin": "The caption is set at 0.875rem, so it follows the setting."
+    },
+    {
+      "id": "d18",
+      "check": "type-scale",
+      "title": "Two steps at one size",
+      "planted": "a label at the body size with a 22 px line height. The system has two 16 px steps, body at 24 px and label at 20 px, so it fits neither.",
+      "css": "#d18 .label { line-height: 1.375rem; }",
+      "fixedInTwin": "The label is set 16/20 at weight 600, the label step. It shares its size with the body step, so it must be matched by its line height as well."
+    },
+    {
+      "id": "d19",
+      "check": "page-load",
+      "title": "Failed request",
+      "planted": "the figure draws from d19-missing.json, which does not exist. The page catches the 404 and shows a message in its place, so no script error is raised.",
+      "markup": "<div class=\"d19-figure\"></div>\n    <script>\n      fetch('d19-missing.json').then((r) => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })\n        .then((d) => { document.querySelector('.d19-figure').innerHTML = '<p>' + d.label + '</p>'; })\n        .catch((e) => { document.querySelector('.d19-figure').innerHTML = '<p>This figure could not be drawn: ' + e.message + '</p>'; });\n    </script>",
+      "fixedInTwin": "The figure draws from d19-data.json, which exists.",
+      "resource": "d19-missing.json"
+    },
+    {
+      "id": "d20",
+      "check": "page-load",
+      "title": "Drawn after the page went still",
+      "planted": "the figure draws 2.5 s after the load event, long after the page has gone still (nothing added for the settle window, 0.5 to 1.5 s).",
+      "markup": "<div class=\"d20-figure\"></div>\n    <script>\n      addEventListener('load', () => setTimeout(() => { document.querySelector('.d20-figure').innerHTML = '<p>Drawn 2.5 s after load</p>'; }, 2500));\n    </script>\n    <svg class=\"d20-chart\" width=\"96\" height=\"24\" aria-hidden=\"true\"></svg>\n    <script>\n      // On both pages: a chart drawn again on every resize, with ids from a counter. Not late.\n      let d20n = 0;\n      const d20draw = () => { document.querySelector('#d20 .d20-chart').innerHTML = '<path id=\"d20-arc-' + (d20n++) + '\" d=\"M0 20 Q48 0 96 20\" fill=\"none\" stroke=\"currentColor\"/>'; };\n      d20draw(); addEventListener('resize', d20draw);\n    </script>",
+      "fixedInTwin": "The figure draws as the page is read, before the load event."
+    },
+    {
+      "id": "d23",
+      "check": "widow",
+      "title": "Widow",
+      "planted": "a narrower measure, 220 px, leaves the last word alone, and text-wrap: pretty cannot move it.",
+      "css": "#d23 .note:not(.ref) { max-width: 220px; }",
+      "fixedInTwin": "At 288 px the note sets on one line."
+    },
+    {
+      "id": "d24",
+      "check": "orphan",
+      "title": "Orphan across columns",
+      "planted": "orphans and widows of 1, so the second paragraph leaves one line at the foot of the first column.",
+      "css": "#d24 .cols p { orphans: 1; widows: 1; }",
+      "fixedInTwin": "Orphans and widows of 2, the default, so the second paragraph breaks two lines and three."
+    },
+    {
+      "id": "d25",
+      "check": "rag",
+      "title": "Hole in the rag",
+      "planted": "hyphenation is off, so a long word leaves a line far short of the measure.",
+      "css": "#d25 .measure { hyphens: manual; }",
+      "fixedInTwin": "hyphens: auto, as on every paragraph, fills the line."
+    },
+    {
+      "id": "d26",
+      "check": "text-wrap-balance",
+      "title": "Unbalanced heading",
+      "planted": "text-wrap is plain wrap, so the heading leaves a short second line.",
+      "css": "#d26 h3 { text-wrap: wrap; }",
+      "fixedInTwin": "text-wrap: balance, as on every heading, evens the two lines."
+    },
+    {
+      "id": "d27",
+      "check": "text-wrap-pretty",
+      "title": "Plain wrapping",
+      "planted": "text-wrap is plain wrap, so the last line holds one word; text-wrap: pretty would bring a second word down.",
+      "css": "#d27 .measure { text-wrap: wrap; }",
+      "fixedInTwin": "text-wrap: pretty, as on every paragraph, closes on two words."
+    },
+    {
+      "id": "d28",
+      "check": "hyphenation",
+      "title": "Justified without hyphenation",
+      "planted": "justified text in a narrow measure with hyphenation off, so the word spaces stretch.",
+      "css": "#d28 .justified { hyphens: manual; }",
+      "fixedInTwin": "The same text with hyphens: auto, as on every paragraph."
+    },
+    {
+      "id": "d29",
+      "check": "hanging-punctuation",
+      "title": "Punctuation that should hang",
+      "planted": "the opening quote sits inside the text edge, though the system hangs punctuation.",
+      "css": "#d29 .quote { text-indent: 0; }",
+      "fixedInTwin": "A negative text-indent pulls the quote into the margin."
+    },
+    {
+      "id": "d30",
+      "check": "optical-margin",
+      "title": "Optical edge of display type",
+      "planted": "the large O sits on the box edge, so its ink starts inside the edge of the text below.",
+      "css": "#d30 .hero { text-indent: 0; }",
+      "fixedInTwin": "The line is pulled left until the ink of the O meets the text edge, an optical adjustment."
+    },
+    {
+      "id": "d31",
+      "check": "motion-timing",
+      "title": "Duration off the system",
+      "planted": "the hover transition runs 350 ms. The system has 100, 250 and 1000 ms.",
+      "css": "#d31 .lift { transition-duration: 350ms; }",
+      "fixedInTwin": "The transition runs 250 ms with the standard easing, both from the system."
+    },
+    {
+      "id": "d32",
+      "check": "reduced-motion",
+      "title": "Motion under Reduce Motion",
+      "planted": "the pulse keeps looping when the reader asks for reduced motion.",
+      "css": "@media (prefers-reduced-motion: reduce) { #d32 .pulse { animation: pulse 1000ms linear infinite alternate !important; } }",
+      "fixedInTwin": "The pulse stops under prefers-reduced-motion: reduce, as every animation on the page does."
+    },
+    {
+      "id": "d33",
+      "check": "motion-layout",
+      "title": "Animated width",
+      "planted": "the hover transition animates width, so the page is laid out again on every frame.",
+      "css": "#d33 .grow { transition-property: width; }\n#d33 .grow:hover { transform: none; width: 176px; }",
+      "fixedInTwin": "The same growth as a scale transform."
+    },
+    {
+      "id": "d34",
+      "check": "frame-timing",
+      "title": "Dropped frames while scrolling",
+      "planted": "the box's scroll handler holds the main thread for 80 ms each time it fires.",
+      "markup": "<div class=\"scroller\" tabindex=\"0\" aria-label=\"A scrolling box\"><div class=\"scroller-content\"></div></div>\n    <script>\n      document.querySelector('#d34 .scroller').addEventListener('scroll', () => { const t = performance.now(); while (performance.now() - t < 80) { /* busy */ } });\n    </script>",
+      "fixedInTwin": "The box has no scroll handler."
+    },
+    {
+      "id": "d35",
+      "check": "flash",
+      "title": "Flashing",
+      "planted": "the panel alternates dark and light every 100 ms, five flashes a second over its whole area.",
+      "css": "#d35 .strobe { animation-duration: 100ms; }",
+      "fixedInTwin": "The panel alternates once a second."
+    },
+    {
+      "id": "d36",
+      "check": "type-scale",
+      "title": "Matched on weight",
+      "planted": "regular text set at 16/20, the line height of the bold label step. Matched on size alone it passes as a label; at weight 400 it is body text, whose step sets 24.",
+      "css": "#d36 .tight { line-height: 1.25rem; }",
+      "fixedInTwin": "The text keeps the body step's 24 px line height. Its bold run takes the paragraph's step on both pages."
+    },
+    {
+      "id": "d37",
+      "check": "type-scale",
+      "title": "Weight off the steps",
+      "planted": "16 px text at weight 500. The steps at 16 px are body at 400 and label at 600.",
+      "css": "#d37 .medium { font-weight: 500; }",
+      "fixedInTwin": "The text is set at weight 400, the body step."
+    },
+    {
+      "id": "d38",
+      "check": "type-scale",
+      "title": "Family of another role",
+      "planted": "the pull quote is set in the text family. The quote step, 24/32 at weight 400, is set in the display family.",
+      "css": "#d38 .pull { font-family: \"Atkinson Hyperlegible Next\", sans-serif; }",
+      "fixedInTwin": "The pull quote is set in the display family, as its step says."
+    },
+    {
+      "id": "d39",
+      "check": "spacing-unit",
+      "title": "Spacing in px",
+      "planted": "the box's padding is written as 12px 16px. At the default text size it matches the rem padding of every other box; at 200% text it stays put while the text doubles.",
+      "css": "#d39 .tint { padding: 12px 16px; }",
+      "fixedInTwin": "The padding is 0.75rem 1rem, as everywhere else on the page."
+    },
+    {
+      "id": "d40",
+      "check": "spacing-scale",
+      "title": "Fluid spacing off its range",
+      "planted": "side padding from clamp(1rem, 5vw, 3rem). The system declares a fluid range from 16 px at 320 px wide to 48 px at 1120 px, which is clamp(1rem, 0.2rem + 4vw, 3rem); 5vw runs ahead of it between those widths.",
+      "css": "#d40 .fluid-pad { padding-inline: clamp(1rem, 5vw, 3rem); }",
+      "fixedInTwin": "The side padding follows the declared range."
+    },
+    {
+      "id": "d41",
+      "check": "frame-timing",
+      "title": "Long frames on the reference device",
+      "planted": "the box's scroll handler does a fixed amount of work, 200 rounds of the two loops the benchmark index times, about 140 ms on the reference device (benchmark index 400) and a fraction of that on a fast machine at full speed. The inspector slows the CPU to the reference device, so the frames run long there on any machine.",
+      "markup": "<div class=\"scroller\" tabindex=\"0\" aria-label=\"A second scrolling box\"><div class=\"scroller-content\"></div></div>\n    <script>\n      // Each round builds a 10,000-character string and copies a 100,000-item array, as the benchmark index does.\n      { const a = Array.from({ length: 100000 }, (_, i) => i), b = new Array(100000).fill(0); let d41 = 0;\n        document.querySelector('#d41 .scroller').addEventListener('scroll', () => {\n          for (let k = 0; k < 200; k++) { let s = ''; for (let j = 0; j < 10000; j++) s += 'a'; d41 += s.length; for (let j = 0; j < 100000; j++) b[j] = a[j]; }\n        }); }\n    </script>",
+      "fixedInTwin": "The box has no scroll handler."
+    },
+    {
+      "id": "d42",
+      "check": "motion-timing",
+      "title": "Motion started by focus",
+      "planted": "the focus ring transition runs 400 ms. Only the keyboard starts it: a mouse click does not match :focus-visible, and hovering does nothing.",
+      "css": "#d42 .ring { transition-duration: 400ms; }",
+      "fixedInTwin": "The focus ring transition runs 250 ms, from the system."
+    },
+    {
+      "id": "d43",
+      "check": "motion-layout",
+      "title": "Motion started by a click",
+      "planted": "pressing the toggle animates margin-left, so the page is laid out again on every frame.",
+      "markup": "<button type=\"button\" class=\"toggle\" aria-pressed=\"false\">Toggle</button>\n    <script>\n      { const b = document.querySelector('#d43 .toggle'); b.addEventListener('click', () => b.setAttribute('aria-pressed', String(b.getAttribute('aria-pressed') !== 'true'))); }\n    </script>\n    <style>#d43 .toggle { transition-property: margin-left; } #d43 .toggle[aria-pressed=\"true\"] { transform: none; margin-left: 0.5rem; }</style>",
+      "fixedInTwin": "The toggle moves with a transform."
+    },
+    {
+      "id": "d44",
+      "check": "broken-word",
+      "title": "Words broken without a hyphen",
+      "planted": "the table is laid out fixed, its first column 72 px wide, with overflow-wrap: break-word, so names longer than the column break mid-word without a hyphen (\"Bouvar|d's\", \"Verrier'|s\"). Seen on a real site in WebKit, where an automatic table layout let break-word narrow the column the same way.",
+      "css": "#d44 .data { table-layout: fixed; width: 160px; }\n#d44 .data .name { width: 72px; overflow-wrap: break-word; }",
+      "fixedInTwin": "The table is laid out automatically without break-word, so the first column is as wide as its longest word."
+    },
+    {
+      "id": "d45",
+      "check": "spacing-scale",
+      "title": "Spacing in a table in a figure",
+      "planted": "the table's cells are padded 5 px above and below. The scale has 4 and 8. A figure's table is text, measured like the rest of the page.",
+      "css": "#d45 .data td { padding: 0.3125rem 0.5rem; }",
+      "fixedInTwin": "The cells are padded 4 px above and below, from the scale."
+    },
+    {
+      "id": "d46",
+      "check": "rag",
+      "title": "Hole in the rag in a table cell",
+      "planted": "hyphenation is off in the note column of a table in a figure, so a long word leaves a line far short of the column. The column gives the note the same 240 px measure as d25.",
+      "css": "#d46 .notes td { hyphens: manual; }",
+      "fixedInTwin": "hyphens: auto, as on the table's cells, fills the line."
+    },
+    {
+      "id": "d47",
+      "check": "overflow",
+      "title": "Sized once, at load",
+      "planted": "a script sets the box's width in px from its column when the page loads, and never again. Opened at any width the box fits; made narrower after loading, it runs off the page. Only the resize pass sees it.",
+      "markup": "<div class=\"d47-box\"><p>A box as wide as its column was when the page loaded.</p></div>\n    <script>\n      addEventListener('load', () => { const b = document.querySelector('.d47-box'); b.style.width = b.parentElement.clientWidth + 'px'; });\n    </script>",
+      "fixedInTwin": "The box's width is left to CSS, so it follows the window.",
+      "resizeOnly": true,
+      "needs": "the resize pass"
+    },
+    {
+      "id": "d48",
+      "check": "near-miss-edge",
+      "title": "Baselines across type sizes",
+      "planted": "in the second row the note is moved 1 px down, off the baseline it shares with the figure beside it. In the first row a figure at the title step (24 px) and a note at the small step (14 px) share a baseline on both pages, and must not be reported: ITTEN 0.3.2 estimated baselines from canvas font metrics, which WebKit rounds to whole pixels, and put these two 0.6 px apart.",
+      "css": "#d48 tr:nth-child(2) .small { position: relative; top: 1px; }",
+      "fixedInTwin": "The notes in both rows sit on the baseline of the figure beside them."
+    },
+    {
+      "id": "d49",
+      "check": "line-start",
+      "title": "A line that begins with a separator",
+      "planted": "an ordinary space on each side of each \"·\", so the byline can break before one; it is set as wide as its first item, so it does, at every width and in every engine, and the second line begins \"·\". The note below has a space before its semicolon, so its second line begins \";\". On both pages a third line begins with the bar of an absolute value, \"|O − C|\", which opens a word and must not be reported, though the bar and the letter are in elements of their own. A fourth byline is narrower than 4 em (the line checks that need a measure skip it; line-start reads it) and breaks before a plain word: a decoy, never reported.",
+      "markup": "<p class=\"small byline\"><span class=\"whole\">Ada Lovelace</span> · 1843 · notes A to G</p>\n    <p class=\"small byline\"><span class=\"whole\">Bouvard, 1821</span> ; Paris</p>\n    <p class=\"small byline\"><span class=\"whole\">Median of</span> |<i>O</i> − <i>C</i>|</p>\n    <p class=\"small byline\"><span class=\"whole\">Bouvard</span> 1821 Paris</p>",
+      "fixedInTwin": "Each \"·\" follows a no-break space, so it stays at the end of the item before it, and the semicolon follows its word."
+    }
+  ],
+  "distinct": {
+    "page": "fixtures/distinct.html",
+    "twin": "fixtures/distinct-clean.html",
+    "note": "Inspected without a system file. Each defect must be reported with the severity given. The page and its twin must give the same totals across the sweep, since each fluid range counts as one value, as the fixed size that replaces it does.",
+    "defects": [
+      {
+        "id": "d21",
+        "check": "type-scale",
+        "title": "Fluid type without a system",
+        "planted": "a heading set with clamp() from 30 to 42 px between 750 and 1250 px wide. Without a system it must be listed once, as info.",
+        "css": "#d21 .display { font-size: clamp(1.875rem, 0.75rem + 2.4vw, 2.625rem); }",
+        "fixedInTwin": "The heading is set at 32 px.",
+        "severity": "info"
+      },
+      {
+        "id": "d22",
+        "check": "spacing-scale",
+        "title": "Fluid spacing without a system",
+        "planted": "side padding from 16 to 56 px, 4vw rounded to whole pixels. Without a system it must be listed once, as info, as fluid type is.",
+        "css": "#d22 .gutter { padding: 0.75rem round(clamp(1rem, 4vw, 3.5rem), 1px); }",
+        "fixedInTwin": "The side padding is 24 px.",
+        "severity": "info"
+      }
+    ],
+    "expectedNote": "An expected row is a finding both pages have: it must be reported on the page and on its twin, as info, and it counts as neither a catch nor a false positive. Every clean twin must still exit 0.",
+    "expected": []
+  }
+}

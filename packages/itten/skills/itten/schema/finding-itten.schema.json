@@ -1,0 +1,380 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/atishaypahadiya/itten/schema/finding-itten.schema.json",
+  "title": "finding/1, Itten's extension",
+  "description": "The \"itten\" object of a finding/1 that Itten wrote: its own fields, beside the core in schema/finding.schema.json.",
+  "type": "object",
+  "required": [
+    "id",
+    "count",
+    "seen",
+    "first",
+    "title",
+    "rule",
+    "crops"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^i\\d{3,}$",
+      "description": "The finding's id in this report (i001, ...), in the order findings were first seen. Not stable between runs; use the fingerprint."
+    },
+    "count": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "How many times the finding occurs, where more than its listed elements."
+    },
+    "seen": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      },
+      "description": "Per mode (light, dark, 200% text, an engine, a resize), the widths it was seen at, as ranges."
+    },
+    "first": {
+      "type": "string",
+      "description": "The pass it was first seen in."
+    },
+    "title": {
+      "type": "string"
+    },
+    "rule": {
+      "type": "string",
+      "description": "The rules it comes from, as shown to the reader: reference/ IDs and WCAG criteria. The IDs alone are also in the core's rules."
+    },
+    "crops": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "path",
+          "zoom",
+          "at",
+          "region"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "zoom": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "at": {
+            "type": "string"
+          },
+          "region": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "minItems": 4,
+            "maxItems": 4
+          },
+          "engine": {
+            "enum": [
+              "webkit",
+              "firefox"
+            ]
+          },
+          "composited": {
+            "enum": [
+              true
+            ],
+            "description": "Made from the frame the finding was measured in: the text laid over that frame's background."
+          },
+          "frame": {
+            "type": "object",
+            "description": "The frame the page was held at for this crop: the document timeline's time in ms, and how many animation frames the page had run. Absent where the page could not be held.",
+            "required": [
+              "time"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "time": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "frames": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 0
+              }
+            }
+          }
+        }
+      }
+    },
+    "notCropped": {
+      "type": "string",
+      "description": "Why the finding has no crop: none of its elements was in view at any width it was seen at."
+    },
+    "elements": {
+      "type": "array",
+      "description": "Per element of where.elements, in the same order: Itten's own fields, or null.",
+      "items": {
+        "type": [
+          "object",
+          "null"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "order": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "Position in document order."
+          },
+          "pseudo": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      }
+    },
+    "timing": {
+      "type": "object",
+      "description": "On a finding that rests on a measured time: whether it counts. It counts only when it is over its limit in all 3 measurements, with the 1-minute load average below half the CPU count before and after, and no software renderer; the spread is recorded and gates nothing. Otherwise the finding is info, reason is \"timing unreliable\", causes say why, and was is the severity it would have had.",
+      "required": [
+        "reliable",
+        "values",
+        "environment"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "reliable": {
+          "type": "boolean"
+        },
+        "reason": {
+          "enum": [
+            "timing unreliable"
+          ]
+        },
+        "causes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "was": {
+          "enum": [
+            "error",
+            "warning",
+            "info"
+          ]
+        },
+        "values": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "description": "What each measurement that was over the limit gave: ms, or a count."
+        },
+        "tries": {
+          "type": "integer",
+          "description": "How many measurements were made. The finding counts when every one was over the limit."
+        },
+        "spread": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "(max - min) / median of values. Recorded; it gates nothing."
+        },
+        "environment": {
+          "type": "object",
+          "required": [
+            "cpus",
+            "load",
+            "renderer"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "cpus": {
+              "type": "integer"
+            },
+            "renderer": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "load": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "before": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "after": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "scale": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "properties"
+      ],
+      "description": "On a scale finding (spacing-scale, type-scale's sizes and line heights, spacing-unit): what the fingerprint no longer holds. Its fingerprint names the properties and the elements only (fp/2).",
+      "properties": {
+        "kind": {
+          "enum": [
+            "fixed",
+            "fluid",
+            "line-height",
+            "unit"
+          ],
+          "description": "fixed: one value off the scale. fluid: a value that follows the viewport. line-height: a line height no step sets. unit: spacing set in px."
+        },
+        "value": {
+          "type": "number",
+          "description": "The value in px, for fixed and unit."
+        },
+        "properties": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The CSS properties measured, sides and axes named (padding-top, row-gap, font-size)."
+        }
+      }
+    },
+    "movingBackground": {
+      "enum": [
+        true
+      ],
+      "description": "A contrast finding over pixels that changed between two frames. With `frames`, it was judged across the fixed frames and is the same every run; without, its value depends on the frame it was measured in."
+    },
+    "abandoned": {
+      "type": "object",
+      "description": "A step that ran out of a time limit of its own and was abandoned: on a timed-out finding of severity info, where the rest of its width was still measured (the run is partial); on the flash finding `flash|controlled-clock`, where the motion pass read the flashes instead (the run stays complete). The step and its limit in seconds.",
+      "required": ["step", "limit"],
+      "additionalProperties": false,
+      "properties": {
+        "step": { "type": "string" },
+        "limit": { "type": "number" }
+      }
+    },
+    "counted": {
+      "type": "object",
+      "description": "A script's flashes counted on the controlled clock, where timers and animation frames follow page time and not the machine's: the seconds of page time counted, the frames stepped, and the most colour changes in any one second. A count, the same on any machine; the timing rule does not apply.",
+      "required": ["seconds", "frames", "changes"],
+      "additionalProperties": false,
+      "properties": {
+        "seconds": { "type": "number" },
+        "frames": { "type": "integer" },
+        "changes": { "type": "integer" }
+      }
+    },
+    "frames": {
+      "type": "object",
+      "description": "A contrast finding judged across a fixed set of frames: how many, how many animation frames apart, the value judged (the 10th percentile across the frames), and each frame's median and tenth-of-the-ground contrast, in order.",
+      "required": [
+        "count",
+        "every",
+        "judged",
+        "median",
+        "tenth"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "count": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "every": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "judged": {
+          "type": "number"
+        },
+        "median": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          }
+        },
+        "tenth": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          }
+        }
+      }
+    },
+    "resize": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "from",
+          "to",
+          "engine"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "from": {
+            "type": "number"
+          },
+          "to": {
+            "type": "number"
+          },
+          "engine": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "resources": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "URLs of failed requests (page-load)."
+    },
+    "render": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "required": [
+          "crisp",
+          "blurred"
+        ],
+        "properties": {
+          "crisp": {
+            "type": "integer"
+          },
+          "blurred": {
+            "type": "integer"
+          }
+        }
+      }
+    },
+    "broken": {
+      "type": "array"
+    }
+  }
+}

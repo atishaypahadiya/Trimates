@@ -1,0 +1,42 @@
+# The full check (npm run check), in three parts side by side, on every v* tag and on demand. A release is
+# published only after all three pass on its tag and the full check has passed locally under the timing lock
+# (docs/RELEASING.md). GitHub's runners draw in software, so the timing test and the frozen captures are
+# reported as not run here and are kept for the local check. It runs on tags, not on every push, because the
+# full check takes many times as long as the self-test, which covers every push.
+name: Full check
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: full-check-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: check (${{ matrix.part }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      # Each part's result stands on its own: one failing does not stop the others.
+      fail-fast: false
+      matrix:
+        part: [fixtures, parity, rest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Install Playwright, Chromium and WebKit
+        run: npm ci && npx playwright install --with-deps chromium webkit
+      - name: npm run check -- --part ${{ matrix.part }}
+        run: npm run check -- --part ${{ matrix.part }}

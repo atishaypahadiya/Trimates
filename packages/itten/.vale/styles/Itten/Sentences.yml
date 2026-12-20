@@ -1,0 +1,44 @@
+# Full sentences: a paragraph or a list item ends as a sentence does, with
+# a full stop, a question mark, an exclamation mark, a colon that introduces
+# what follows, or a semicolon between the items of one sentence. Emphasis,
+# brackets and quotes after the mark are allowed. Headings, table cells,
+# images, comments and code blocks are not checked.
+extends: script
+message: "Write a full sentence: this paragraph or list item does not end with '.', '?', '!', ':' or ';'."
+level: error
+scope: raw
+script: |
+  text := import("text")
+  matches := []
+  lines := text.split(scope, "\n")
+  pos := 0
+  fence := false
+  block := ""
+  start := 0
+  flush := func(endpos) {
+    t := text.trim_space(block)
+    if t != "" {
+      t = text.trim_right(t, "*_)\"”’")
+      if t == "" || !text.contains(".?!:;", t[len(t)-1:]) {
+        matches = append(matches, {begin: start, end: endpos})
+      }
+    }
+    block = ""
+  }
+  for line in lines {
+    l := text.trim_space(line)
+    if text.has_prefix(l, "```") {
+      if !fence { flush(pos) }
+      fence = !fence
+    } else if !fence {
+      plain := l != "" && !text.has_prefix(l, "#") && !text.has_prefix(l, "|") && !text.has_prefix(l, "<!--") && !text.has_prefix(l, "![") && !text.has_prefix(l, "[![")
+      item := text.has_prefix(l, "- ") || text.has_prefix(l, "* ") || text.re_match("^[0-9]+\\. ", l)
+      if !plain || item { flush(pos) }
+      if plain {
+        if block == "" { start = pos }
+        block = block + " " + l
+      }
+    }
+    pos = pos + len(line) + 1
+  }
+  flush(pos)

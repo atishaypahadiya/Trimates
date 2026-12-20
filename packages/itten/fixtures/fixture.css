@@ -1,0 +1,164 @@
+/* Shared by index.html (planted defects) and clean.html (the clean twin).
+   Every value here comes from fixtures/itten.system.json. The planted
+   defects live in index.html only, in a <style> block of their own. */
+
+@font-face {
+  font-family: "Atkinson Hyperlegible Next";
+  src: url("../library/assets/fonts/atkinson-hyperlegible-next/atkinson-hyperlegible-next-latin-wght-normal.woff2") format("woff2");
+  font-weight: 200 800;
+  font-display: block;
+}
+@font-face {
+  font-family: "Bodoni Moda";
+  src: url("../library/assets/fonts/bodoni-moda/bodoni-moda-latin-opsz-wght-normal.woff2") format("woff2");
+  font-weight: 400 900;
+  font-display: block;
+}
+
+:root {
+  color-scheme: light dark;
+  --ground: light-dark(#FFFFFF, #141414);
+  --text: light-dark(#1A1A1A, #EDEDED);
+  --muted: light-dark(#5C5C5C, #A8A8A8);
+  --tint: light-dark(#F0F0F0, #262626);
+  --tint-deep: light-dark(#E0E0E0, #333333);
+  --edge: light-dark(#8A8A8A, #777777);
+}
+
+* { box-sizing: border-box; }
+html, body, h1, h2, h3, p, ul, li, figure, figcaption { margin: 0; padding: 0; }
+body {
+  background: var(--ground);
+  color: var(--text);
+  font-family: "Atkinson Hyperlegible Next", sans-serif;
+  font-size: 1rem;
+  line-height: 1.5;
+}
+button { font: inherit; color: inherit; border: 0; padding: 0; }
+
+main { max-width: 720px; margin: 0 auto; padding: 4rem 1rem 6rem; display: flex; flex-direction: column; gap: 4rem; }
+header, section { display: flex; flex-direction: column; gap: 1rem; }
+h1 { font-size: clamp(2rem, 1.75rem + 1.25vw, 2.5rem); line-height: 3rem; font-weight: 600; overflow-wrap: break-word; }
+h2 { font-size: 1.5rem; line-height: 1.33334; font-weight: 600; overflow-wrap: break-word; }
+h3 { font-size: 1.5rem; line-height: 2rem; font-weight: 600; }
+/* Line breaking: headings balanced, paragraphs pretty and hyphenated. */
+h1, h2, h3 { text-wrap: balance; }
+p, li, figcaption { text-wrap: pretty; hyphens: auto; }
+.small { font-size: 0.875rem; line-height: 1.42858; color: var(--muted); }
+
+.tint { background: var(--tint); padding: 0.75rem 1rem; }
+
+/* Graphics the inspector must skip: an svg and a diagram drawn with divs (role="img"), in a figure. */
+figure { display: flex; flex-direction: column; gap: 0.5rem; }
+.diagram { display: flex; align-items: start; gap: 3px; height: 32px; padding: 3.5px; background: var(--tint); }
+.diagram span { flex: 1; height: 21.3px; background: var(--edge); border-radius: 3px; }
+
+/* d01 spacing */
+.d01 { padding: 0.75rem 1rem; }
+/* d02 type */
+.d02 { font-size: 0.875rem; }
+.d02 .note { font-size: 0.875rem; line-height: 1.42858; }
+/* d03 edge */
+/* d04 gaps */
+.list { list-style: none; display: flex; flex-direction: column; gap: 0.5rem; }
+/* d05 radius */
+.d05 { border-radius: 4px; }
+/* d06 concentric */
+.outer { background: var(--tint); padding: 0.25rem; border-radius: 12px; }
+.inner { background: var(--tint-deep); padding: 0.75rem; border-radius: 8px; }
+/* d08 contrast */
+.photo { position: relative; }
+.photo canvas { display: block; width: 100%; height: 96px; }
+.photo p { position: absolute; left: 16px; top: 36px; color: #1A1A1A; }
+/* d09 targets */
+.tools { display: flex; gap: 0.5rem; }
+.tools button { width: 44px; height: 44px; display: grid; place-items: center; background: var(--tint); border-radius: 4px; }
+.tools svg { width: 20px; height: 20px; }
+/* d10 page overflow */
+.banner { max-width: 100%; }
+/* d11 spill */
+.tag { width: max-content; min-width: 96px; max-width: 100%; padding: 0.25rem 0.5rem; box-shadow: inset 0 0 0 1px var(--edge); font-size: 0.875rem; line-height: 1.42858; overflow-wrap: anywhere; }
+/* d12 clipping */
+.fixed { min-height: 40px; padding: 0.5rem 1rem 0; background: var(--tint); }
+/* d13 overlap */
+.stack { position: relative; display: flex; flex-direction: column; gap: 0.5rem; }
+/* d15 control font */
+#d15 input { display: block; width: 100%; height: 44px; padding: 0 0.75rem; border: 0; border-radius: 4px; background: var(--tint); color: var(--text); font: inherit; }
+/* d17 text size */
+#d17 .fine-print { font-size: 0.875rem; line-height: 1.42858; }
+/* d14 hairline */
+.rule { height: 24px; border-top: 1px solid var(--edge); }
+/* d18 two steps at one size */
+#d18 .label { font-weight: 600; line-height: 1.25rem; }
+/* d23 to d28: a narrow measure, the same at every width */
+.measure { max-width: 240px; }
+.note { max-width: 288px; }
+/* Each section's note under its heading: about 80 characters a line (TYP-04). */
+section > h2 + p.small { max-width: 30rem; }
+/* d23, both pages: a column too narrow for widows to be judged */
+.narrow { max-width: 104px; hyphens: manual; }
+.ref { overflow-wrap: anywhere; }
+/* d24 columns */
+.cols { width: 100%; max-width: 288px; columns: 2; column-gap: 1rem; }
+/* d28 justified */
+.justified { text-align: justify; }
+/* d29 hanging punctuation */
+.quote { text-indent: -0.4em; }
+/* d30 optical edge */
+.hero { font-size: min(4rem, 20vw); line-height: 4.5rem; font-weight: 600; text-indent: -0.04em; }
+/* d31 to d35: motion, every value from the system's durations and easings */
+.lift { transition: transform 250ms cubic-bezier(0.2, 0, 0, 1); }
+.lift:hover { transform: translateY(-4px); }
+.reveal { margin-top: 0.75rem; transition: opacity 250ms cubic-bezier(0.2, 0, 0, 1); }
+.reveal.dim { opacity: 0.6; }
+.pulse { width: 96px; height: 24px; background: var(--tint-deep); animation: pulse 1000ms linear infinite alternate; }
+@keyframes pulse { to { opacity: 0.6; } }
+.grow { width: 160px; transform-origin: left; transition: transform 250ms cubic-bezier(0.2, 0, 0, 1); }
+.grow:hover { transform: scaleX(1.1); }
+.scroller { height: 96px; overflow-y: auto; background: var(--tint); }
+.scroller-content { height: 2400px; }
+.strobe { height: 80px; background: var(--text); animation: strobe 1000ms linear infinite alternate; }
+@keyframes strobe { from { background-color: var(--text); } to { background-color: var(--ground); } }
+/* d36 to d38: steps matched on size, weight and family role */
+.pull { font-family: "Bodoni Moda", serif; font-size: 1.5rem; line-height: 2rem; font-weight: 400; }
+/* d40: side padding on the system's fluid range, 16 px at 320 px wide to 48 px at 1120 px */
+.fluid-pad { padding-inline: clamp(1rem, 0.2rem + 4vw, 3rem); }
+/* d42 and d43: motion started by focus and by a click */
+.ring, .toggle { min-height: 44px; padding: 0 0.75rem; background: var(--tint); }
+.ring { transition: box-shadow 250ms cubic-bezier(0.2, 0, 0, 1); }
+.ring:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--text); }
+.toggle { transition: transform 250ms cubic-bezier(0.2, 0, 0, 1); }
+.toggle[aria-pressed="true"] { transform: translateX(0.5rem); }
+/* d44 a table, its first column narrow; the cells on the spacing scale */
+.data { border-collapse: collapse; }
+.data td { padding: 0.25rem 0.5rem; vertical-align: top; }
+.data .name { width: 64px; }
+/* d46 a table of dated notes in a figure: the date above each note, the note at a 240 px measure, hyphenated as running text is */
+.notes { width: 256px; max-width: 100%; table-layout: fixed; }
+.notes td { hyphens: auto; }
+/* On both pages, in d44: a reference mark and a word, each in an element
+   of its own with a space between them, in a block that allows emergency
+   breaks and is narrower than both on one line. The mark ends the first
+   line; no word is broken. neptune-fork's figure captions do this with a
+   link ("La" then "Lalande's"). */
+.ref-mark { width: 72px; overflow-wrap: break-word; hyphens: manual; }
+/* d48 figures and notes in two type sizes, on one baseline per row */
+.totals td { vertical-align: baseline; }
+.totals .sum { font-size: 1.5rem; line-height: 2rem; font-weight: 600; }
+/* d49 bylines as wide as their first item, which is kept whole, so the
+   line breaks right after it */
+.byline { width: min-content; }
+.byline .whole { white-space: nowrap; }
+/* d47 a box sized by script when the page loads */
+.d47-box { background: var(--tint); padding: 0.5rem; }
+/* Two breakpoints for the resize pass to cross, on both pages: a media
+   query between 768 and 1440 px, and a container query on d47's section,
+   narrower than 400 px only at 320 px. They set the cursor, which no check
+   measures, so they plant nothing. */
+@media (min-width: 1000px) { .d47-box { cursor: default; } }
+#d47 { container: d47 / inline-size; }
+@container d47 (width < 400px) { .d47-box { cursor: text; } }
+/* Under Reduce Motion nothing on the page moves (motion.reducedMotion: instant). */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}

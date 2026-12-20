@@ -1,0 +1,13 @@
+# No attribution of the work to an automated writing or coding tool, in prose
+# or in code. Tools named as subject matter are fine; saying one made these
+# files is not. The names of particular tools are in the local private list,
+# which scripts/docs-lint.js turns into PrivateTerms.yml beside this file.
+extends: existence
+message: "'%s' attributes the work to an automated tool."
+level: error
+scope: raw
+ignorecase: true
+tokens:
+  - '(?:generated|written|created|authored|produced|drafted|built|made) (?:by|with|using) (?:an? )?(?:AI|LLM|large language model|language model|chatbot|AI assistant|coding assistant|AI agent)\b'
+  - '\bAI[- ](?:generated|written|authored|assisted)\b'
+  - '\bco-authored-by\b'

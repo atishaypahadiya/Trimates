@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Crops in view</title>
+<style>
+  body { margin: 0; padding: 2rem; font: 16px/24px system-ui, sans-serif; color: #111; background: #fff; }
+  .box { width: 12rem; height: 3rem; margin: 0 0 1rem; background: #dde; }
+  .drawer { position: absolute; top: 2rem; left: -300px; width: 260px; }
+  @media (min-width: 900px) { .drawer.opens { left: 2rem; } main { margin-left: 300px; } }
+  .r5 { border-radius: 5px; } .r9 { border-radius: 9px; }
+</style>
+</head>
+<body>
+  <!-- scripts/crop-test.js: two boxes with a radius outside the system's 4 and 12 px, each in a drawer. -->
+  <!-- 5 px: the drawer is off the page's left edge below 900 px and in view from 900 px, so the crop is taken at 1024 px. -->
+  <aside class="drawer opens"><div class="box r5"></div></aside>
+  <!-- 9 px: the drawer never comes into view, so the finding has no crop and says why. -->
+  <aside class="drawer" style="top: 8rem"><div class="box r9"></div></aside>
+  <main><p>The page's content.</p></main>
+</body>
+</html>

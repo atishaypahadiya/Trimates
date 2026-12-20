@@ -1,0 +1,263 @@
+# Measures one site with two Itten versions and lists what the newer one finds that the older one does not,
+# so an upgrade can be judged before a project moves its pin, and heavy sweeps run on GitHub's machines instead
+# of a shared one. One job per version, page and mode, each with Itten checked out at its tag (or at a full
+# commit, to measure main before it is tagged), the site built
+# and served from the same commit; then scripts/compare-versions.mjs on all of them. Reports, crops and the
+# comparison (new.md, with the crops of every finding it lists) are uploaded as artifacts.
+#
+# Run it from the Actions tab or with:
+#   gh workflow run compare-versions.yml -f site-repo=owner/repo -f site-ref=<sha> -f pages='/, /about/' \
+#     -f version-a=v0.3.4 -f version-b=v0.3.5 -f modes=both [-f build='...'] [-f serve-dir=docs] [-f system=itten.system.json] [-f workers=1]
+# A pull request that changes this workflow or the script runs it on Itten's own distinct-value fixture, quick
+# mode, so the workflow is tested before it is merged.
+name: Compare versions
+
+on:
+  workflow_dispatch:
+    inputs:
+      site-repo:
+        description: 'Site repository, owner/name (public, or readable with this workflow''s token)'
+        required: true
+      site-ref:
+        description: 'Commit, branch or tag of the site to measure'
+        required: true
+      build:
+        description: 'Shell command run in the site checkout before serving (empty: none)'
+        required: false
+        default: ''
+      serve-dir:
+        description: 'Directory to serve, relative to the site checkout'
+        required: false
+        default: '.'
+      pages:
+        description: 'Pages, relative to the served directory, comma- or newline-separated'
+        required: true
+        default: '/'
+      system:
+        description: 'System file, relative to the site checkout (empty: distinct-value mode)'
+        required: false
+        default: ''
+      version-a:
+        description: 'Older Itten version: a tag such as v0.3.4, or a full commit'
+        required: true
+      version-b:
+        description: 'Newer Itten version: a tag such as v0.3.5, or a full commit (main before it is tagged)'
+        required: true
+      modes:
+        description: 'quick, full, or both'
+        required: true
+        type: choice
+        options: [quick, full, both]
+        default: quick
+      engines:
+        description: 'Second-opinion engines for the inspector'
+        required: false
+        default: 'webkit'
+      workers:
+        description: 'Inspector workers per job, for versions with parallel jobs (0.3.5 on); empty: the inspector''s own default'
+        required: false
+        default: ''
+  pull_request:
+    paths:
+      - .github/workflows/compare-versions.yml
+      - scripts/compare-versions.mjs
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      config: ${{ steps.plan.outputs.config }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: One job per version, mode and page
+        id: plan
+        env:
+          EVENT: ${{ github.event_name }}
+          # A pull request has no inputs: it measures this repository's fixture at the pull request's head.
+          SITE_REPO: ${{ inputs.site-repo || github.repository }}
+          SITE_REF: ${{ inputs.site-ref || github.event.pull_request.head.sha }}
+          BUILD: ${{ inputs.build }}
+          SERVE_DIR: ${{ inputs.serve-dir || '.' }}
+          PAGES: ${{ inputs.pages || 'fixtures/distinct.html' }}
+          SYSTEM: ${{ inputs.system }}
+          VERSION_A: ${{ inputs.version-a || 'v0.3.4' }}
+          VERSION_B: ${{ inputs.version-b || 'v0.3.5' }}
+          MODES: ${{ inputs.modes || 'quick' }}
+          ENGINES: ${{ inputs.engines || 'webkit' }}
+          WORKERS: ${{ inputs.workers }}
+        run: |
+          node --input-type=module -e '
+            import { appendFileSync } from "node:fs";
+            import { parsePages, pageName, slug } from "./scripts/action/run.js";
+            const e = process.env;
+            const pages = parsePages(e.PAGES);
+            const modes = e.MODES === "both" ? ["quick", "full"] : [e.MODES];
+            // Everything here reaches a checkout, a path or an artifact name: plain names only. No leading "-"
+            // (git would read it as an option), no ".." (a ref cannot hold one; a path would leave the checkout),
+            // no absolute paths.
+            // A version is a tag, or a full commit of this repository (to measure main before it is tagged).
+            const tag = /^(v\d+\.\d+\.\d+|[0-9a-f]{40})$/;
+            const refOf = (v) => (/^v/.test(v) ? `refs/tags/${v}` : v);
+            const repo = /^[A-Za-z0-9][\w.-]*\/[A-Za-z0-9][\w.-]*$/;
+            const ref = (x) => /^[A-Za-z0-9][\w.\/-]*$/.test(x) && !x.includes("..");
+            const rel = (x) => x === "" || x === "." || (/^[\w][\w.\/-]*$/.test(x) && !x.split("/").includes(".."));
+            const page = (x) => /^\/[\w.\/~%-]*$/.test(x) && !x.split("/").includes("..");
+            const bad = [!pages.length && "no pages", !repo.test(e.SITE_REPO) && "site-repo", !ref(e.SITE_REF) && "site-ref",
+              !tag.test(e.VERSION_A) && "version-a", !tag.test(e.VERSION_B) && "version-b", !modes.every((m) => ["quick", "full"].includes(m)) && "modes",
+              !rel(e.SERVE_DIR) && "serve-dir", !rel(e.SYSTEM) && "system", !pages.every((p) => page(pageName(p))) && "pages",
+              !/^[a-z]+(,[a-z]+)*$/.test(e.ENGINES) && "engines", !/^([1-9][0-9]{0,2})?$/.test(e.WORKERS) && "workers"].filter(Boolean);
+            if (bad.length) { console.error("bad inputs: " + bad.join(", ")); process.exit(64); }
+            const include = [];
+            for (const version of [e.VERSION_A, e.VERSION_B]) for (const mode of modes) for (const p of pages) include.push({ version, ref: refOf(version), mode, path: pageName(p), page: slug(pageName(p)) });
+            const config = { siteRepo: e.SITE_REPO, siteRef: e.SITE_REF, build: e.BUILD, serveDir: e.SERVE_DIR, system: e.SYSTEM, a: e.VERSION_A, b: e.VERSION_B, engines: e.ENGINES, workers: e.WORKERS };
+            appendFileSync(e.GITHUB_OUTPUT, `matrix=${JSON.stringify({ include })}\nconfig=${JSON.stringify(config)}\n`);
+            console.log(`${include.length} jobs: ${[e.VERSION_A, e.VERSION_B].join(" and ")}, ${modes.join(" and ")}, ${pages.length} page${pages.length === 1 ? "" : "s"} of ${e.SITE_REPO} at ${e.SITE_REF}`);
+          '
+
+  inspect:
+    needs: plan
+    name: ${{ matrix.version }} ${{ matrix.mode }} ${{ matrix.path }}
+    runs-on: ubuntu-24.04
+    # A full sweep of a long page by a version without parallel jobs can take more than an hour here.
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    env:
+      CONFIG: ${{ needs.plan.outputs.config }}
+      VERSION: ${{ matrix.version }}
+      MODE: ${{ matrix.mode }}
+      PAGE_PATH: ${{ matrix.path }}
+      PAGE: ${{ matrix.page }}
+    steps:
+      - name: Itten at ${{ matrix.version }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ matrix.ref }}
+          path: itten
+          persist-credentials: false
+          fetch-depth: 0
+      # A commit given by its hash must be on a branch of this repository. A hash that exists only in a fork (GitHub
+      # serves those through the parent) would run code nobody with write access here has pushed.
+      - name: The commit is on a branch of this repository
+        if: ${{ !startsWith(matrix.version, 'v') }}
+        working-directory: itten
+        run: |
+          if [ -z "$(git branch -r --contains HEAD)" ]; then echo "$VERSION is on no branch of this repository"; exit 64; fi
+          git branch -r --contains HEAD | head -5
+      - name: The site
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ fromJSON(needs.plan.outputs.config).siteRepo }}
+          ref: ${{ fromJSON(needs.plan.outputs.config).siteRef }}
+          path: site
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: The inspector's dependencies and browsers, as ${{ matrix.version }} pins them
+        working-directory: itten
+        run: |
+          npm ci --no-audit --no-fund
+          npx playwright install --with-deps chromium webkit
+      - name: Build the site
+        working-directory: site
+        run: |
+          build="$(node -p 'JSON.parse(process.env.CONFIG).build')"
+          if [ -n "$build" ]; then bash -euo pipefail -c "$build"; else echo "no build command"; fi
+      - name: Serve it, and record the build
+        run: |
+          dir="site/$(node -p 'JSON.parse(process.env.CONFIG).serveDir')"
+          # The same checksum on any machine: file paths in byte order, .git left out.
+          build="$(cd "$dir" && find . -path ./.git -prune -o -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum | cut -c1-16)"
+          echo "BUILD=$build" >> "$GITHUB_ENV"; echo "site build $build"
+          nohup python3 -m http.server 8080 --bind 127.0.0.1 --directory "$dir" > "$RUNNER_TEMP/server.log" 2>&1 &
+          for i in $(seq 1 30); do curl -sf -o /dev/null "http://127.0.0.1:8080$PAGE_PATH" && exit 0; sleep 1; done
+          echo "the page did not answer at http://127.0.0.1:8080$PAGE_PATH"; cat "$RUNNER_TEMP/server.log"; exit 1
+      - name: Inspect
+        working-directory: itten
+        run: |
+          out="$GITHUB_WORKSPACE/out/$VERSION/$MODE/$PAGE"; mkdir -p "$out"
+          system="$(node -p 'JSON.parse(process.env.CONFIG).system')"
+          flags=(--engines "$(node -p 'JSON.parse(process.env.CONFIG).engines')" --out "$out")
+          [ "$MODE" = full ] && flags+=(--full)
+          [ -n "$system" ] && flags+=(--system "$GITHUB_WORKSPACE/site/$system")
+          # Parallel jobs from 0.3.5: as many as asked (validated in the plan job), or the inspector's own default
+          # (CPU cores less two, capped by memory). An older inspector measures one width at a time.
+          want="$(node -p 'JSON.parse(process.env.CONFIG).workers || ""')"
+          case "$want" in ''|[1-9]|[1-9][0-9]|[1-9][0-9][0-9]) ;; *) echo "bad workers: $want"; exit 64 ;; esac
+          if [ -n "$want" ] && grep -q -- '--workers' inspector/inspect.js; then flags+=(--workers "$want"); fi
+          started="$(date -u +%FT%TZ)"
+          node inspector/inspect.js "http://127.0.0.1:8080$PAGE_PATH" "${flags[@]}" > "$out.log" 2>&1 || true
+          tail -3 "$out.log"
+          node -e '
+            const fs = require("fs"); const [out, version, mode, page, path, build, started] = process.argv.slice(1);
+            const r = JSON.parse(fs.readFileSync(out + "/report.json", "utf8"));
+            const c = JSON.parse(process.env.CONFIG);
+            fs.writeFileSync(out + "/meta.json", JSON.stringify({ version: r.version, tag: version, mode, page, path, build,
+              workers: (r.schedule && r.schedule.workers) || 1,
+              site: { repo: c.siteRepo, ref: c.siteRef }, started, finished: new Date().toISOString() }, null, 2));
+            // Only a whole report is compared: not refused or partial, every engine ran, and no step timed out.
+            // 0.3.4 has no status: it records a step that timed out as a finding of the check timed-out.
+            const notRun = (r.engines && r.engines.notRun) || {};
+            const timedOut = [...(r.issues || []), ...(r.findings || [])].filter((i) => i.check === "timed-out").length;
+            if (["refused", "partial"].includes(r.status) || Object.keys(notRun).length || timedOut) {
+              console.error("not whole:", r.status || "(no status)", r.reason || "", timedOut ? `${timedOut} timed-out` : "", JSON.stringify(notRun)); process.exit(1);
+            }
+          ' "$out" "$VERSION" "$MODE" "$PAGE" "$PAGE_PATH" "$BUILD" "$started"
+      - name: Upload the report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: report-${{ matrix.version }}-${{ matrix.mode }}-${{ matrix.page }}
+          path: out
+          retention-days: 30
+          if-no-files-found: error
+
+  compare:
+    needs: [plan, inspect]
+    if: ${{ !cancelled() && needs.plan.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: report-*
+          path: out
+          merge-multiple: true
+      - name: Compare
+        env:
+          CONFIG: ${{ needs.plan.outputs.config }}
+        run: |
+          a="$(node -p 'JSON.parse(process.env.CONFIG).a')"; b="$(node -p 'JSON.parse(process.env.CONFIG).b')"
+          echo "A=$a" >> "$GITHUB_ENV"; echo "B=$b" >> "$GITHUB_ENV"
+          node scripts/compare-versions.mjs out --a "$a" --b "$b" --out compare/new.md --crops compare && status=0 || status=$?
+          cat compare/new.md >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+      - name: Upload the comparison
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: compare-${{ env.A }}-${{ env.B }}
+          path: compare
+          retention-days: 30
+          if-no-files-found: error
