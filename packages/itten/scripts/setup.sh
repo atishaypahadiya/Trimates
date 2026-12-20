@@ -8,7 +8,9 @@
 # every repository.
 set -euo pipefail
 
-root="$(git rev-parse --show-toplevel)"
+# Itten's own folder, not git's top level: in the monorepo that is the root of
+# another project, and the link belongs beside Itten's scripts/check.js.
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$root"
 link=".itten-private-terms"
 shared="$HOME/.config/specialists/private-terms"

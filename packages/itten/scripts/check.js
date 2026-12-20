@@ -178,7 +178,8 @@ for (const f of BANNED.length || SUBJECT.length || PRIVATE.length ? files : []) 
   });
 }
 if (BANNED.length || SUBJECT.length) try {
-  const log = git('log', '--format=%H%n%B%n--end--');
+  // Commits that touch Itten's own files: in the monorepo, the rest of the history is not Itten's to judge.
+  const log = git('log', '--format=%H%n%B%n--end--', '--', '.');
   for (const block of log.split('--end--')) {
     const [hash, ...body] = block.trim().split('\n');
     const hit = body.find((l) => claims(l) || names(l));

@@ -1,8 +1,9 @@
 // The inspector's version and the commit it runs from, for --version.
 //
-// The commit is read with git from Itten's own checkout: a clone or a submodule. A copy of Itten that is not its
-// own checkout (files vendored into another repository, or the tarball GitHub downloads for an action) has no
-// commit of its own, and the line says so rather than naming the enclosing repository's commit. The Agent Skill,
+// The commit is read with git from Itten's own checkout: a clone, a submodule, or the monorepo Itten lives in at
+// packages/itten. A copy of Itten that is not its own checkout (files vendored into another repository anywhere
+// else, or the tarball GitHub downloads for an action) has no commit of its own, and the line says so rather than
+// naming the enclosing repository's commit. The Agent Skill,
 // installed with gh skill install, is such a copy, but gh records where it came from in SKILL.md's metadata
 // (github-repo, and github-ref: the tag or commit installed), and the line gives that.
 import { readFileSync, realpathSync, existsSync } from 'node:fs';
@@ -11,12 +12,16 @@ import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
 
 export const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
+export const MONOREPO_PATH = 'packages/itten';
 
 export function commitOf(root = ROOT) {
   const git = (...args) => execFileSync('git', ['-C', root, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
   try {
-    if (realpathSync(git('rev-parse', '--show-toplevel')) !== realpathSync(root)) return null;
-    return { sha: git('rev-parse', 'HEAD'), modified: git('status', '--porcelain', '--untracked-files=no') !== '' };
+    const top = realpathSync(git('rev-parse', '--show-toplevel'));
+    const own = realpathSync(root);
+    if (own !== top && own !== join(top, MONOREPO_PATH)) return null;
+    // Only Itten's own files count as a change: in the monorepo, an edit elsewhere is not one to Itten.
+    return { sha: git('rev-parse', 'HEAD'), modified: git('status', '--porcelain', '--untracked-files=no', '--', '.') !== '' };
   } catch { return null; }
 }
 

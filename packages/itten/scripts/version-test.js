@@ -1,5 +1,6 @@
-// --version prints the version and the commit, and runs nothing else; a copy of Itten that is not its own git
-// checkout says the commit is unknown instead of naming another repository's commit.
+// --version prints the version and the commit, and runs nothing else. Itten's own checkout, alone or at
+// packages/itten in its monorepo, gives its commit; a copy that is not says the commit is unknown instead of naming
+// another repository's commit.
 import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -49,6 +50,20 @@ export async function run() {
     writeFileSync(join(vendored, 'package.json'), JSON.stringify({ version: '9.9.9' }));
     git(outer, 'init', '-q'); git(outer, 'add', '.'); git(outer, ...ident, 'commit', '-qm', 'x');
     if (versionLine(vendored) !== unknown) fails.push(`copy inside another repository: "${versionLine(vendored)}"`);
+    // The monorepo, Itten at packages/itten: the monorepo's commit, changed only by an edit to Itten's own files.
+    const mono = join(tmp, 'mono'), packaged = join(mono, 'packages', 'itten'); mkdirSync(packaged, { recursive: true });
+    writeFileSync(join(packaged, 'package.json'), JSON.stringify({ version: '9.9.9' }));
+    writeFileSync(join(mono, 'other.txt'), 'x');
+    git(mono, 'init', '-q'); git(mono, 'add', '.'); git(mono, ...ident, 'commit', '-qm', 'x');
+    const monoHead = git(mono, 'rev-parse', 'HEAD');
+    if (versionLine(packaged) !== `itten 9.9.9 ${monoHead}`) fails.push(`monorepo at packages/itten: "${versionLine(packaged)}"`);
+    writeFileSync(join(mono, 'other.txt'), 'y');
+    if (versionLine(packaged) !== `itten 9.9.9 ${monoHead}`) fails.push(`monorepo, a change outside packages/itten: "${versionLine(packaged)}"`);
+    writeFileSync(join(packaged, 'package.json'), JSON.stringify({ version: '9.9.10' }));
+    if (versionLine(packaged) !== `itten 9.9.10 ${monoHead} (with uncommitted changes)`) fails.push(`monorepo, a change to Itten: "${versionLine(packaged)}"`);
+    const elsewhere = join(mono, 'vendor', 'itten'); mkdirSync(elsewhere, { recursive: true });
+    writeFileSync(join(elsewhere, 'package.json'), JSON.stringify({ version: '9.9.9' }));
+    if (versionLine(elsewhere) !== unknown) fails.push(`monorepo, a copy outside packages/itten: "${versionLine(elsewhere)}"`);
   } finally { rmSync(tmp, { recursive: true, force: true }); }
   return fails;
 }
