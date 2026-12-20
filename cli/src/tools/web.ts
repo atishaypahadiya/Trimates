@@ -323,9 +323,9 @@ export const webFetch: Tool = {
   },
   label: (input) => {
     try {
-      return { verb: 'Fetching', target: where(new URL(String(input.url))) };
+      return { verb: 'Fetched', target: where(new URL(String(input.url))) };
     } catch {
-      return { verb: 'Fetching', target: String(input.url ?? '') };
+      return { verb: 'Fetched', target: String(input.url ?? '') };
     }
   },
   async run(input, ctx): Promise<ToolOutcome> {
@@ -452,7 +452,7 @@ export const webSearch: Tool = {
       required: ['query'],
     },
   },
-  label: (input) => ({ verb: 'Searching', target: `"${String(input.query ?? '')}"` }),
+  label: (input) => ({ verb: 'Searched', target: `"${String(input.query ?? '')}"` }),
   async run(input, ctx): Promise<ToolOutcome> {
     const asked = typeof input.query === 'string' ? input.query.trim() : '';
     if (!asked) return failed('Searched', '""', 'The search needs a query.');

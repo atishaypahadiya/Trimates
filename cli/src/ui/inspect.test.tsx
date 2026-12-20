@@ -135,6 +135,12 @@ describe('an Itten check on the screen', () => {
       const explanation = box.slice(from, box.findIndex((l, i) => i > from && /^ {2}│ +│$/.test(l.trimEnd())));
       expect(explanation.length).toBeGreaterThan(columns < 120 ? 1 : 0);
       for (const line of explanation) expect(line).toMatch(/^ {2}│ {3}\S/);
+      // The answer that remembers the page wraps under its own text, past the marker and its number.
+      const two = box.findIndex((l) => /2\. Yes, and don't ask again for Itten/.test(l));
+      const always = box.slice(two, box.findIndex((l) => /3\. No/.test(l)));
+      expect(always.length).toBeGreaterThan(columns <= 80 ? 1 : 0);
+      for (const line of always.slice(1)) expect(line).toMatch(/^ {2}│ {6}\S/);
+      expect(always.map((l) => l.slice(9, l.lastIndexOf('│')).trim()).join(' ')).toBe("Yes, and don't ask again for Itten on http://localhost:5173 in this session");
       expect(steady(body(frame))).toMatchSnapshot();
     }, SCREEN_TEST_MS);
 

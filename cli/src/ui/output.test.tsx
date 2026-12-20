@@ -4,9 +4,9 @@ import { TerminalInput } from '../term/terminal.js';
 import { renderAt, screen, tick, unmountAll } from '../test/render.js';
 import { FOLDER, services } from '../test/services.js';
 import { App } from './app.js';
-import { TOOLS, toolLabel } from '../tools/index.js';
+import { runTool, TOOLS, toolLabel } from '../tools/index.js';
 import type { ToolContext } from '../tools/types.js';
-import { diffLines, doing, entryLines, planLines, runningToolLine } from './blocks.js';
+import { diffLines, doing, entryLines, planLines, runningToolLine, toolLines } from './blocks.js';
 import { lineText } from './lines.js';
 import { type Answer, Permission } from './permission.js';
 import { Runs } from './runs.js';
@@ -191,4 +191,21 @@ describe('the row of a tool under way', () => {
     expect(runningToolLine('⠋', 'Ran', 'Itten', 80).map(lineText)).toEqual(['⠋ Running Itten']);
     expect(runningToolLine('⠋', 'Read output of', 'job-1 · dev server', 80).map(lineText)).toEqual(['⠋ Reading output of job-1 · dev server']);
   });
+
+  for (const [name, input, did, does] of [
+    ['web_fetch', { url: 'https://example.com/pricing' }, 'Fetched', 'Fetching'],
+    ['web_search', { query: 'tea prices 2026' }, 'Searched', 'Searching'],
+  ] as const)
+    it(`says ${does} while ${name} runs, and ${did} on its error line when it crashes`, async () => {
+      const ctx: ToolContext = { cwd: '/p', home: '/h', setCwd: () => {}, signal: new AbortController().signal, env: {} };
+      const call = { id: 'x', name, input };
+      const { verb, target } = toolLabel(call, ctx);
+      expect(runningToolLine('⠋', verb, target, 80).map(lineText)).toEqual([`⠋ ${does} ${target}`]);
+      vi.spyOn(TOOLS.find((t) => t.spec.name === name)!, 'run').mockRejectedValue(new Error('the socket closed'));
+      const { outcome } = await runTool(call, ctx);
+      vi.restoreAllMocks();
+      expect(outcome.failed).toBe(true);
+      const shown = toolLines({ kind: 'tool', verb: outcome.verb, target: outcome.target, summary: outcome.summary, detail: outcome.detail, failed: true }, 80).map(lineText);
+      expect(shown[0]).toBe(`✗ ${did} ${target}`);
+    });
 });
