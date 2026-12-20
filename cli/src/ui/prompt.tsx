@@ -1,5 +1,5 @@
 import { Box, Text, useInput, usePaste, useWindowSize } from 'ink';
-import { useEffect, useRef, useState } from 'react';
+import { type Ref, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import { type Command, matchCommands, SHORTCUTS } from './commands.js';
 import { accept, type MentionIndex, mentionAt, references } from './mentions.js';
 import * as edit from './edit.js';
@@ -14,6 +14,8 @@ const MENU_ROWS = 8;
 const COMMAND_ROWS = 10;
 
 export type Draft = { text: string; seq: number; error?: string };
+// Empties the box at once, so keys that come before the next render build on the empty box.
+export type PromptHandle = { clear: () => void };
 
 export function pasteLabel(text: string): string {
   const n = text.split('\n').length;
@@ -45,9 +47,10 @@ type Props = {
   onUpOut?: () => string | undefined;
   // Where @ finds files and folders: the working directory, and the home folder for ~.
   mentions?: { index: MentionIndex; cwd: string; home: string };
+  ref?: Ref<PromptHandle>;
 };
 
-export function PromptBox({ active, history, commands, load, hint, below, onSubmit, onCommand, onDownOut, onUpOut, onLeftOut, placeholder, bangPlaceholder, mentions }: Props) {
+export function PromptBox({ ref, active, history, commands, load, hint, below, onSubmit, onCommand, onDownOut, onUpOut, onLeftOut, placeholder, bangPlaceholder, mentions }: Props) {
   const width = contentWidth(useWindowSize().columns);
   const [line, setLine] = useState<edit.Line>(() => edit.lineOf(''));
   const [selected, setSelected] = useState(0);
@@ -72,6 +75,7 @@ export function PromptBox({ active, history, commands, load, hint, below, onSubm
     if (shouldCollapse(text)) return apply(edit.insert(edit.lineOf(''), pasteLabel(text), { label: pasteLabel(text), text }));
     set(text);
   };
+  useImperativeHandle(ref, () => ({ clear: () => reset() }));
   useEffect(() => {
     if (!load) return;
     reset(load.text);

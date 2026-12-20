@@ -41,14 +41,15 @@ class FakeStdin extends EventEmitter {
 
 const mounted: Instance[] = [];
 
-export function renderAt(tree: ReactElement, columns: number, rows = 40) {
+// A test can give the stdin Ink reads, such as the TerminalInput the CLI puts between it and the terminal.
+export function renderAt(tree: ReactElement, columns: number, rows = 40, input?: NodeJS.ReadStream) {
   const stdout = new FakeStdout(columns, rows);
   const stderr = new FakeStdout(columns, rows);
   const stdin = new FakeStdin();
   const instance = render(tree, {
     stdout: stdout as unknown as NodeJS.WriteStream,
     stderr: stderr as unknown as NodeJS.WriteStream,
-    stdin: stdin as unknown as NodeJS.ReadStream,
+    stdin: input ?? (stdin as unknown as NodeJS.ReadStream),
     debug: true,
     exitOnCtrlC: false,
     patchConsole: false,

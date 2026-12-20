@@ -66,6 +66,11 @@ export class TerminalInput extends EventEmitter {
   ) {
     super();
     real.on('data', this.receive);
+    // Ink reads only when told there is something to read, and starts listening a moment after it first draws:
+    // keys that came before then would wait for the next key and land with it, so it hears of them once it listens.
+    this.on('newListener', (event) => {
+      if (event === 'readable') process.nextTick(() => this.buffer !== null && this.emit('readable'));
+    });
   }
 
   receive = (chunk: Buffer | string) => {

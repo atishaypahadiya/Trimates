@@ -19,6 +19,19 @@ function input() {
 }
 
 describe('the terminal input', () => {
+  it('tells a reader that starts listening late what came before it, once, and without the reports', async () => {
+    const real = Object.assign(new EventEmitter(), { setRawMode() {}, resume() {}, pause() {}, ref() {}, unref() {} });
+    const t = new TerminalInput(real as unknown as NodeJS.ReadStream, () => {});
+    real.emit('data', Buffer.from('\x1b[?0ua\x1b[Ib\x1b[<0;3;3M'));
+    const got: string[] = [];
+    t.on('readable', () => got.push(t.read() ?? ''));
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(got).toEqual(['ab']);
+    t.on('readable', () => got.push(t.read() ?? ''));
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(got).toEqual(['ab']);
+  });
+
   it('takes the mouse wheel out of the input, with or without modifier keys', () => {
     const i = input();
     i.send('\x1b[<64;10;5M\x1b[<65;10;5M\x1b[<68;1;1M');
