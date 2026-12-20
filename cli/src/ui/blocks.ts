@@ -34,6 +34,18 @@ export const SHELL_PREVIEW = 10;
 export const collapsible = (e: Entry) =>
   ((e.kind === 'action' || e.kind === 'tool') && e.detail.length > 0) || (e.kind === 'tool' && !!e.findings?.length) || (e.kind === 'assistant' && !!e.thinking) || (e.kind === 'shell' && e.output.length > SHELL_PREVIEW);
 
+// What Ctrl+O opens or closes: the latest result, with the tools that ran beside it. In a turn that ran tools that
+// is their output, which the screen offers, never the thought that came after them; with no tools, the thought.
+export function ctrlOGroup(entries: Entry[], toolsRunning: boolean): number[] {
+  const lastUser = entries.findLastIndex((e) => e.kind === 'user');
+  const results = entries.flatMap((e, i) => (i > lastUser && e.kind !== 'assistant' && collapsible(e) ? [i] : []));
+  const latest = toolsRunning || results.length ? (results.at(-1) ?? -1) : entries.findLastIndex(collapsible);
+  if (latest === -1) return [];
+  let first = latest;
+  while (entries[latest]!.kind === 'tool' && entries[first - 1]?.kind === 'tool') first--;
+  return Array.from({ length: latest - first + 1 }, (_, i) => first + i).filter((i) => collapsible(entries[i]!));
+}
+
 // 950 tokens, 6.2k tokens, 48k tokens.
 export function formatTokens(n: number): string {
   return n < 1000 ? `${n} token${n === 1 ? '' : 's'}` : `${(n / 1000).toFixed(n < 10_000 ? 1 : 0).replace(/\.0$/, '')}k tokens`;
@@ -182,9 +194,16 @@ export function shellLines(entry: Extract<Entry, { kind: 'shell' }>, columns: nu
   return [...head, ...out];
 }
 
+// A tool's label says what it did, as its finished line does; while it runs, its line says what it is doing.
+const DOING: Record<string, string> = { Asked: 'Asking', Called: 'Calling', Found: 'Finding', Listed: 'Listing', Moved: 'Moving', Ran: 'Running', Read: 'Reading', Searched: 'Searching', Started: 'Starting', Stopped: 'Stopping', Waited: 'Waiting' };
+export function doing(verb: string): string {
+  const [first = '', ...rest] = verb.split(' ');
+  return [DOING[first] ?? first, ...rest].join(' ');
+}
+
 // The line of a tool still running, with the spinner's frame.
 export function runningToolLine(frame: string, verb: string, target: string, columns: number): Line[] {
-  return wrap([{ text: `${frame} `, chrome: true }, { text: `${verb} ${target}`, dim: true }], prose(columns), [{ text: '  ' }]);
+  return wrap([{ text: `${frame} `, chrome: true }, { text: `${doing(verb)} ${target}`, dim: true }], prose(columns), [{ text: '  ' }]);
 }
 
 const s = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;

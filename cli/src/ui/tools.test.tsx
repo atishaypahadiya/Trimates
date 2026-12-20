@@ -36,6 +36,25 @@ async function say(r: ReturnType<typeof renderAt>, text: string) {
   await at(r, text, '\r');
 }
 
+// A tool that runs until the test lets it end, so a slow machine still draws it running: one that ran for a set
+// time could end before the screen showed it. cat ../go reads a pipe, which nothing writes to until then.
+function heldTool() {
+  const go = join(home, 'go');
+  execFileSync('/usr/bin/mkfifo', [go]);
+  // Opened without waiting for a reader, so letting go never hangs: it tries until the tool is reading.
+  let held = true;
+  const letGo = async () => {
+    for (const start = performance.now(); held && performance.now() - start < 5000; await tick())
+      try {
+        closeSync(openSync(go, constants.O_WRONLY | constants.O_NONBLOCK));
+        held = false;
+      } catch {}
+  };
+  return { call: { tool: 'run_shell', input: { command: 'cat ../go' } }, letGo, done: async () => (await letGo(), rmSync(go, { force: true })) };
+}
+const RUNNING_CAT = /[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] Running cat \.\.\/go · ~\/shop/;
+const CTRL_O = '\x0f';
+
 const readAround = (): FakeBrainScript => ({
   replies: [
     ['I will look around.', { tool: 'list_dir', input: {} }, { tool: 'read_file', input: { path: 'PLAN.md' } }, { tool: 'read_file', input: { path: '~/.ssh/id_rsa' } }],
@@ -73,31 +92,21 @@ describe('tool calls on screen', () => {
     await shows(r, (f) => !f.includes('step 94'));
   }, SCREEN_TEST_MS);
 
-  it('shows a running tool with the spinner, then its result', async () => {
-    // The tool runs until the test lets it end, so a slow machine still draws it running: one that ran for a
-    // set time could end before the screen showed it. It reads a pipe, which nothing writes to until then.
-    const go = join(home, 'go');
-    execFileSync('/usr/bin/mkfifo', [go]);
-    // Opened without waiting for a reader, so letting go never hangs: it tries until the tool is reading.
-    let held = true;
-    const letGo = async () => {
-      for (const start = performance.now(); held && performance.now() - start < 5000; await tick())
-        try {
-          closeSync(openSync(go, constants.O_WRONLY | constants.O_NONBLOCK));
-          held = false;
-        } catch {}
-    };
-    const { r } = app({ replies: [[{ tool: 'run_shell', input: { command: 'cat ../go' } }], ['Slept.']] });
+  it('shows a running tool with the spinner, saying what it is doing, then what it did', async () => {
+    const tool = heldTool();
+    const { r } = app({ replies: [[tool.call], ['Slept.']] });
     try {
       await say(r, 'sleep');
-      const running = await shows(r, /[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] Ran cat \.\.\/go · ~\/shop/);
+      const running = await shows(r, RUNNING_CAT);
+      expect(body(running)).not.toContain('Ran cat');
       expect(running).toMatch(/^ {2}. Working… \(0s · ↓ \d+ tokens · running 1 tool\)$/m);
       expect(running).toMatch(/^ {4}└ Tip: Press Ctrl\+O to expand tool output$/m);
-      await letGo();
-      expect(body(await shows(r, '● Ran cat ../go · ~/shop'))).toContain('    exit 0 · no output');
+      await tool.letGo();
+      const done = body(await shows(r, '● Ran cat ../go · ~/shop'));
+      expect(done).toContain('    exit 0 · no output');
+      expect(done).not.toContain('Running cat');
     } finally {
-      await letGo();
-      rmSync(go, { force: true });
+      await tool.done();
     }
   }, SCREEN_TEST_MS);
 
@@ -155,4 +164,46 @@ describe('tool calls on screen', () => {
     expect(done).toContain('Thought for 12s');
     expect(done).not.toContain('Worked for');
   }, SCREEN_TEST_MS);
+});
+
+describe('thinking around tools', () => {
+  const BEFORE = 'Weighing which file to read first.';
+  const AFTER = 'The plan is long; the answer is its length.';
+  const thoughts = (frame: string) => [BEFORE, AFTER].filter((t) => body(frame).includes(t));
+
+  for (const columns of [60, 80, 120])
+    it(`keeps each thought collapsed through a turn with a tool, and Ctrl+O opens the tool's output, at ${columns} columns`, async () => {
+      const { r } = app({ replies: [[{ thinking: BEFORE }, { tool: 'read_file', input: { path: 'PLAN.md' } }], [{ thinking: AFTER }, 'The plan has 94 steps.']] }, columns);
+      await say(r, 'how long is the plan?');
+      const done = await shows(r, 'The plan has 94 steps.');
+      expect(body(done).match(/Thought for \d+s/g)).toHaveLength(2);
+      expect(thoughts(done)).toEqual([]);
+      const open = await at(r, 'The plan has 94 steps.', CTRL_O).then(() => shows(r, 'step 94'));
+      expect(thoughts(open)).toEqual([]);
+      await at(r, 'step 94', CTRL_O);
+      expect(thoughts(await shows(r, (f) => f.includes('The plan has 94 steps.') && !f.includes('step 94')))).toEqual([]);
+    }, SCREEN_TEST_MS);
+
+  it('opens no thought with Ctrl+O while a tool runs, and none after it ends', async () => {
+    const tool = heldTool();
+    const { r } = app({ replies: [[{ thinking: BEFORE }, tool.call], [{ thinking: AFTER }, 'Slept.']] });
+    try {
+      await say(r, 'sleep');
+      await at(r, RUNNING_CAT, CTRL_O);
+      expect(thoughts(await shows(r, RUNNING_CAT))).toEqual([]);
+      await tool.letGo();
+      expect(thoughts(await shows(r, 'Slept.'))).toEqual([]);
+    } finally {
+      await tool.done();
+    }
+  }, SCREEN_TEST_MS);
+
+  for (const columns of [60, 80])
+    it(`opens and closes the thought with Ctrl+O when the turn ran no tool, at ${columns} columns`, async () => {
+      const { r } = app({ replies: [[{ thinking: AFTER }, 'Ninety-four.']] }, columns);
+      await say(r, 'how long?');
+      await at(r, 'Ninety-four.', CTRL_O);
+      await at(r, AFTER, CTRL_O);
+      expect(thoughts(await shows(r, (f) => f.includes('Ninety-four.') && !f.includes(AFTER)))).toEqual([]);
+    }, SCREEN_TEST_MS);
 });

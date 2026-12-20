@@ -51,6 +51,19 @@ describe('the permission box', () => {
       expect(body(await shows(r, BOX)).replace(/[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]/g, '⠋')).toMatchSnapshot();
     }, SCREEN_TEST_MS);
 
+  for (const columns of [60, 80, 120])
+    it(`keeps the folder and why under the command's indent when they wrap, at ${columns} columns`, async () => {
+      const why = 'To make the file the build script expects before it starts, so its first step does not stop on a file that is missing from the folder.';
+      const { r } = app(touch('wrap.txt', why), columns);
+      await say(r, 'make wrap.txt');
+      const box = body(await shows(r, BOX)).split('\n');
+      const from = box.findIndex((l) => l.includes('in ~/shop'));
+      const dim = box.slice(from, box.findIndex((l, i) => i > from && /^ {2}│ +│$/.test(l.trimEnd())));
+      expect(dim.length).toBeGreaterThan(columns < 120 ? 2 : 1);
+      for (const line of dim) expect(line).toMatch(/^ {2}│ {3}\S/);
+      expect(dim.map((l) => l.replace(/^ {2}│ {3}/, '').replace(/ *│ *$/, '')).join(' ')).toBe(`in ~/shop ${why}`);
+    }, SCREEN_TEST_MS);
+
   it('runs the command on Yes, and the reply goes on', async () => {
     const { r } = app(touch('yes.txt'));
     await say(r, 'make it');
@@ -104,7 +117,7 @@ describe('the permission box', () => {
     const { r } = app({ replies: [[{ tool: 'run_shell', input: { command: 'touch twice.txt' } }], [{ tool: 'run_shell', input: { command: 'touch twice.txt' } }], ['Twice.']] });
     await say(r, 'make it twice');
     // Both boxes have the same title, and each has a row for its command above it, so the rows tell them apart.
-    const asking = (rows: number) => (f: string) => f.includes(BOX) && (f.match(/Ran touch twice\.txt/g) ?? []).length === rows;
+    const asking = (rows: number) => (f: string) => f.includes(BOX) && (f.match(/(?:Running|Ran) touch twice\.txt/g) ?? []).length === rows;
     await yes(r, '\r', asking(1));
     await at(r, asking(2), '\r');
     await shows(r, asking(2));

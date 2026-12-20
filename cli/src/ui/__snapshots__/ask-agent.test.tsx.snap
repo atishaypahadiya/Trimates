@@ -3,7 +3,7 @@
 exports[`asking the coding agent > asks first in a box that names the agent, read-only, the folder and the question, at 60 columns 1`] = `
 "  > where is the cart total?
 
-  ⠋ Asked Claude Code
+  ⠋ Asking Claude Code
 
 
 
@@ -24,7 +24,7 @@ exports[`asking the coding agent > asks first in a box that names the agent, rea
   │   Where is the cart total computed? Name the file and │
   │  the function.                                        │
   │   It reads the project and can change nothing. It     │
-  │ uses your own Claude Code plan or credits.            │
+  │   uses your own Claude Code plan or credits.          │
   │                                                       │
   │ ❯ 1. Yes                                              │
   │   2. Yes, and don't ask again for Claude Code in this │
@@ -39,7 +39,7 @@ exports[`asking the coding agent > asks first in a box that names the agent, rea
 exports[`asking the coding agent > asks first in a box that names the agent, read-only, the folder and the question, at 80 columns 1`] = `
 "  > where is the cart total?
 
-  ⠋ Asked Claude Code
+  ⠋ Asking Claude Code
 
 
 
@@ -62,7 +62,7 @@ exports[`asking the coding agent > asks first in a box that names the agent, rea
   │                                                                           │
   │   Where is the cart total computed? Name the file and the function.       │
   │   It reads the project and can change nothing. It uses your own Claude    │
-  │ Code plan or credits.                                                     │
+  │   Code plan or credits.                                                   │
   │                                                                           │
   │ ❯ 1. Yes                                                                  │
   │   2. Yes, and don't ask again for Claude Code in this session             │
@@ -75,7 +75,7 @@ exports[`asking the coding agent > asks first in a box that names the agent, rea
 exports[`asking the coding agent > asks first in a box that names the agent, read-only, the folder and the question, at 105 columns 1`] = `
 "  > where is the cart total?
 
-  ⠋ Asked Claude Code
+  ⠋ Asking Claude Code
 
 
 
@@ -108,7 +108,7 @@ exports[`asking the coding agent > asks first in a box that names the agent, rea
 exports[`asking the coding agent > asks first in a box that names the agent, read-only, the folder and the question, at 120 columns 1`] = `
 "  > where is the cart total?
 
-  ⠋ Asked Claude Code
+  ⠋ Asking Claude Code
 
 
 
