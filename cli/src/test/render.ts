@@ -100,17 +100,12 @@ export function unmountAll() {
 
 export const tick = () => new Promise((resolve) => setTimeout(resolve, 20));
 
-// For what waits on something outside the frame, such as a provider's answer: a fixed tick is too short on a slow machine.
-export async function until(r: { lastFrame: () => string }, shown: (frame: string) => boolean, ms = 2000) {
-  for (const start = performance.now(); !shown(r.lastFrame()) && performance.now() - start < ms; ) await tick();
-  return r.lastFrame();
-}
-
-// For a check on the whole screen: until it shows what is wanted and nothing new has been drawn for quietMs.
-// A frame that matches can still be followed by one drawn mid-change, and an effect of the last render
-// (a selection dropped on resize) runs only after its frame is out. It keeps time by the monotonic clock,
-// which a test that fakes Date leaves running.
-export async function settled(r: { lastFrame: () => string; drawn: () => number }, shown: (frame: string) => boolean, { quietMs = 150, ms = 4000 } = {}) {
+// Until the screen shows what is wanted and nothing new has been drawn for quietMs: a frame that matches can
+// still be followed by one drawn mid-change, and an effect of the last render (a selection dropped on resize)
+// runs only after its frame is out. It hands back the last frame either way, so only the waits below, which
+// check what it hands back, use it. It keeps time by the monotonic clock, which a test that fakes Date
+// leaves running.
+async function settled(r: { lastFrame: () => string; drawn: () => number }, shown: (frame: string) => boolean, { quietMs, ms }: { quietMs: number; ms: number }) {
   const start = performance.now();
   let count = r.drawn();
   let since = performance.now();

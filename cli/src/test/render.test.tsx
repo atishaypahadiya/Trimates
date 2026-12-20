@@ -35,6 +35,12 @@ function Asking({ onAnswer }: { onAnswer: (d: string) => void }) {
 }
 
 describe('the one way a screen test waits and acts', () => {
+  it('is the only way: no wait that hands on a frame it timed out on can be imported', async () => {
+    const helper = await import('./render.js');
+    expect(Object.keys(helper)).not.toContain('until');
+    expect(Object.keys(helper)).not.toContain('settled');
+  });
+
   it('fails with the last frame when the screen never shows what it waits for, rather than handing on a frame from before', async () => {
     const r = renderAt(<Keys />, 60);
     await expect(shows(r, 'something else', 300)).rejects.toThrow(/did not show something else within 300ms\. It last showed:\n.*typed: nothing/);
