@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { delimiter, resolve } from 'node:path';
-import { GIT_SAFETY, repoRisk } from '../tools/shell.js';
+import { gitEnv, repoRisk } from '../tools/shell.js';
 
 export type RepoState = { kind: 'none' } | { kind: 'unsafe'; why: string } | { kind: 'git'; root: string; commonDir: string; head: string | null; dirty: boolean };
 
@@ -39,7 +39,7 @@ export function probeRepo(dir: string, home = homedir()): RepoState {
   if (why) return { kind: 'unsafe', why };
 
   const git = (args: string[]) =>
-    spawnSync('git', ['--no-pager', '--no-optional-locks', ...args], { cwd: dir, env: { ...process.env, ...ceiling, ...GIT_SAFETY }, stdio: ['ignore', 'pipe', 'ignore'], timeout: 3000 });
+    spawnSync('git', ['--no-pager', '--no-optional-locks', ...args], { cwd: dir, env: gitEnv(ceiling), stdio: ['ignore', 'pipe', 'ignore'], timeout: 3000 });
 
   const where = git(['rev-parse', '--show-toplevel', '--git-common-dir']);
   if (where.status === null) return { kind: 'unsafe', why: NO_ANSWER };

@@ -3,7 +3,7 @@ import { scrub } from '../term/errors.js';
 import { blocked, failed } from './fs.js';
 import { resolvePath, tidy } from './paths.js';
 import { assess } from './permissions.js';
-import { DEFAULT_TIMEOUT_MS, lex, maskEnv, MAX_TIMEOUT_MS, NEEDS_WRITE, type Parsed, rebuild, runCommand } from './shell.js';
+import { DEFAULT_TIMEOUT_MS, lex, maskEnv, MAX_TIMEOUT_MS, NEEDS_WRITE, type Parsed, partialCloneNote, rebuild, runCommand } from './shell.js';
 import type { Tool, ToolContext, ToolOutcome } from './types.js';
 
 // A command the person said yes to may build or test for a while; one that only reads should not.
@@ -75,7 +75,8 @@ const runShell: Tool = {
     const rows = text ? text.split('\n') : [];
     const ended = r.aborted ? 'stopped' : r.timedOut ? `stopped after ${Math.round(timeoutMs / 1000)}s` : `exit ${r.code}`;
     const summary = `${ended} · ${rows.length ? `${rows.length} ${rows.length === 1 ? 'line' : 'lines'}` : 'no output'}`;
-    const note = r.timedOut ? `\n[stopped after ${timeoutMs} ms; ask for a longer timeout_ms, or use start_background_shell]` : r.truncated ? '\n[output cut at 1 MB]' : '';
+    const partial = r.timedOut || r.aborted ? undefined : partialCloneNote(r.output, r.code, cwd);
+    const note = r.timedOut ? `\n[stopped after ${timeoutMs} ms; ask for a longer timeout_ms, or use start_background_shell]` : r.truncated ? '\n[output cut at 1 MB]' : partial ? `\n[${partial}]` : '';
     return { output: `${text || '(no output)'}\n[${ended}]${note}`, verb: 'Ran', target, summary, detail: rows, ...(r.code !== 0 ? { isError: true } : {}) };
   },
 };
