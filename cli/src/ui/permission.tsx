@@ -1,7 +1,7 @@
 import { Box, Text, useInput, useWindowSize } from 'ink';
 import { useEffect, useRef, useState } from 'react';
 import type { Decision, PermissionRequest } from '../tools/permissions.js';
-import { hardWrap, lineText, wrap } from './lines.js';
+import { exactWrap, lineText, wrap } from './lines.js';
 import { printable } from './printable.js';
 import { type Option, Select } from './select.js';
 import { contentWidth, ERROR } from './theme.js';
@@ -14,28 +14,30 @@ const ANSWERS: { value: Answer; label: string }[] = [
   { value: 'no', label: 'No, and tell Trimates what to do instead' },
 ];
 
+const HINT = '↑↓ or a number to choose · enter to confirm · esc for No';
+
 // Asked before Trimates starts a VM, hands a fix to the agent or merges. The border sets the question
 // apart from the conversation above it; Esc is No.
 export function Permission({ question, detail, onAnswer }: { question: string; detail?: string; onAnswer: (answer: Answer) => void }) {
   const columns = contentWidth(useWindowSize().columns);
   const widest = Math.max(question.length, detail?.length ?? 0, ...ANSWERS.map((a) => a.label.length + 5), 46);
+  const width = Math.min(columns, widest + 4);
   return (
-    <Box borderStyle="round" borderDimColor paddingX={1} flexDirection="column" width={Math.min(columns, widest + 4)}>
+    <Box borderStyle="round" borderDimColor paddingX={1} flexDirection="column" width={width}>
       <Text>{printable(question)}</Text>
       {detail && <Text dimColor>{printable(detail)}</Text>}
       <Text> </Text>
-      <Select options={ANSWERS} onSelect={onAnswer} onCancel={() => onAnswer('no')} hint="↑↓ or a number to choose · enter to confirm · esc for No" />
+      <Select options={ANSWERS} onSelect={onAnswer} onCancel={() => onAnswer('no')} hint={HINT} width={width - 4} />
     </Box>
   );
 }
 
-// Asked before Trimates runs a command that can change something. A dangerous one says why in red and
-// cannot become a rule; Esc is No.
-const HINT = '↑↓ or a number to choose · enter to confirm · esc for No';
 // The box takes no answer until the keys have been quiet this long, so what was being typed when it
 // appeared cannot answer it. Esc, which can only say No, works at once.
 export const ANSWER_GUARD_MS = 500;
 
+// Asked before Trimates runs a command that can change something. A dangerous one says why in red and
+// cannot become a rule; Esc is No.
 export function CommandPermission({ request, onAnswer }: { request: PermissionRequest; onAnswer: (decision: Decision) => void }) {
   const columns = contentWidth(useWindowSize().columns);
   const [ready, setReady] = useState(false);
@@ -76,12 +78,7 @@ export function CommandPermission({ request, onAnswer }: { request: PermissionRe
   // that space, and give no wrapped line the indent the first one has.
   const room = Math.max(1, width - 4 - 2);
   const indented = (text: string) => wrap([{ text }], room).map((line) => `  ${lineText(line)}`);
-  // The command as it will run: wrapped at its spaces where that changes none of it, and otherwise broken at
-  // the edge with every character kept, as the word wrap would close up a run of spaces or drop leading ones.
-  const commandLines = command.flatMap((line) => {
-    const words = wrap([{ text: line }], room).map(lineText);
-    return (words.join(' ') === line ? words : hardWrap([{ text: line }], room).map(lineText)).map((l) => `  ${l}`);
-  });
+  const commandLines = command.flatMap((line) => exactWrap([{ text: line }], room).map((l) => `  ${lineText(l)}`));
   return (
     <Box borderStyle="round" borderDimColor paddingX={1} flexDirection="column" width={width}>
       {warning && <Text color={ERROR}>{warning}</Text>}

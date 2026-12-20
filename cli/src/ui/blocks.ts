@@ -1,6 +1,6 @@
 import stringWidth from 'string-width';
 import { type Finding, SEVERITIES } from '../inspectors/types.js';
-import { hardWrap, indentLines, type Line, pad, plain, type Seg, wrap } from './lines.js';
+import { exactWrap, hardWrap, indentLines, type Line, pad, plain, type Seg, wrap } from './lines.js';
 import { printable } from './printable.js';
 import { markdown } from './markdown.js';
 import { AMBER, DIFF, ERROR, type Inspector, INSPECTORS, PROSE_WIDTH, REPLY_WIDTH, SUCCESS, USER_BAND } from './theme.js';
@@ -122,13 +122,14 @@ function actionLines(entry: Extract<Entry, { kind: 'action' }>, columns: number,
   return [...head, ...result, ...detail];
 }
 
-// The tool's line, its result under it, and, opened, its output: kept as it is, broken at the edge.
+// The tool's line, its result under it, and, opened, its output. The line shows what the tool ran on exactly,
+// wrapped as the approval box wraps a command; the output is kept as it is, broken at the edge.
 export function toolLines(entry: Extract<Entry, { kind: 'tool' }>, columns: number, expanded = false): Line[] {
   const width = prose(columns);
   const color = entry.by ? INSPECTORS[entry.by].color : undefined;
   const mark: Seg = entry.failed ? { text: '✗ ', color: ERROR, chrome: true } : { text: '● ', chrome: true, ...(color ? { color } : {}) };
   const what: Seg[] = entry.by ? [{ text: `${entry.verb} ` }, { text: entry.target, ...(color ? { color } : {}) }] : [{ text: `${entry.verb} ${entry.target}` }];
-  const head = wrap([mark, ...what], width, [{ text: '  ' }]);
+  const head = exactWrap([mark, ...what], width, [{ text: '  ' }]);
   const summary = wrap([{ text: entry.summary, dim: true }], width - 2, [{ text: '  ' }]).map((l) => [{ text: '  ', chrome: true }, ...l]);
   if (expanded && entry.findings?.length) return [...head, ...summary, ...findingLines(entry.findings, width)];
   const detail = expanded ? entry.detail.flatMap((d) => hardWrap([{ text: d.replace(/\t/g, '  ') || ' ', dim: true }], Math.max(1, columns - 4)).map((l) => [{ text: '    ', chrome: true }, ...l])) : [];
@@ -203,7 +204,7 @@ export function doing(verb: string): string {
 
 // The line of a tool still running, with the spinner's frame.
 export function runningToolLine(frame: string, verb: string, target: string, columns: number): Line[] {
-  return wrap([{ text: `${frame} `, chrome: true }, { text: `${doing(verb)} ${target}`, dim: true }], prose(columns), [{ text: '  ' }]);
+  return exactWrap([{ text: `${frame} `, chrome: true }, { text: `${doing(verb)} ${target}`, dim: true }], prose(columns), [{ text: '  ' }]);
 }
 
 const s = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;

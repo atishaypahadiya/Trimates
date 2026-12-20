@@ -80,16 +80,18 @@ export function wrap(segs: Seg[], max: number, indent: Line = []): Line[] {
   return lines;
 }
 
-// Breaks at the width exactly, keeping every space: for code, where indentation is meaning.
-export function hardWrap(segs: Seg[], max: number): Line[] {
+// Breaks at the width exactly, keeping every space: for code, where indentation is meaning. indent goes in
+// front of every line after the first.
+export function hardWrap(segs: Seg[], max: number, indent: Line = []): Line[] {
+  const room = (first: boolean) => Math.max(1, max - (first ? 0 : lineWidth(indent)));
   const lines: Line[] = [[]];
   let used = 0;
   for (const { text, ...style } of segs) {
     for (const ch of text) {
-      if (used === max) {
+      if (used === room(lines.length === 1)) {
         const full = lines.at(-1)!.at(-1);
         if (full) full.soft = 'join';
-        lines.push([]);
+        lines.push(indent.map((s) => ({ ...s, chrome: true })));
         used = 0;
       }
       const line = lines.at(-1)!;
@@ -99,6 +101,40 @@ export function hardWrap(segs: Seg[], max: number): Line[] {
       used++;
     }
   }
+  return lines;
+}
+
+// Text that must show exactly as it is, such as a command: word-wrapped where that changes none of it, and
+// otherwise broken at the edge with every character kept, as the word wrap closes up a run of spaces and
+// drops leading ones. Each continuation goes under the same indent either way.
+export function exactWrap(segs: Seg[], max: number, indent: Line = []): Line[] {
+  const words = wrap(segs, max, indent);
+  const text = segs.map((s) => s.text).join('');
+  // Text over several lines cannot show exactly on one row; it shows joined, as the word wrap joins it.
+  if (text.includes('\n')) return words;
+  const skip = lineText(indent).length;
+  const said = words.map((l, i) => (i === 0 ? '' : words[i - 1]!.at(-1)?.soft === 'space' ? ' ' : '') + lineText(l).slice(i === 0 ? 0 : skip)).join('');
+  if (said === text) return words;
+  // Broken as it is drawn: a control character, such as a tab, shows as its escape, wider than itself.
+  return hardWrap(segs.map((s) => ({ ...s, text: printable(s.text) })), max, indent);
+}
+
+// A key hint broken only between its phrases, so no key is parted from what it does; each line starts at the
+// same edge. A phrase wider than the room is word-wrapped.
+export function phraseWrap(text: string, max: number, sep = ' · '): string[] {
+  const lines: string[] = [];
+  let line = '';
+  for (const phrase of text.split(sep)) {
+    if (line && width(line + sep + phrase) <= max) {
+      line += sep + phrase;
+      continue;
+    }
+    if (line) lines.push(line);
+    const pieces = width(phrase) > max ? wrap([{ text: phrase }], max).map(lineText) : [phrase];
+    lines.push(...pieces.slice(0, -1));
+    line = pieces.at(-1) ?? '';
+  }
+  lines.push(line);
   return lines;
 }
 

@@ -90,8 +90,8 @@ exports[`every component > A dangerous command at 60 columns 1`] = `
   │ ❯ 1. Yes, run once                                    │
   │   2. No                                               │
   │                                                       │
-  │ ↑↓ or a number to choose · enter to confirm · esc for │
-  │  No                                                   │
+  │ ↑↓ or a number to choose · enter to confirm           │
+  │ esc for No                                            │
   ╰───────────────────────────────────────────────────────╯"
 `;
 
@@ -275,8 +275,8 @@ exports[`every component > Asking to run a command at 60 columns 1`] = `
   │      this session                                     │
   │   3. No, and tell Trimates what to do instead         │
   │                                                       │
-  │ ↑↓ or a number to choose · enter to confirm · esc for │
-  │  No                                                   │
+  │ ↑↓ or a number to choose · enter to confirm           │
+  │ esc for No                                            │
   ╰───────────────────────────────────────────────────────╯"
 `;
 
@@ -586,8 +586,8 @@ exports[`every component > Permission at 60 columns 1`] = `
   │   2. Yes, and don't ask again for this                │
   │   3. No, and tell Trimates what to do instead         │
   │                                                       │
-  │ ↑↓ or a number to choose · enter to confirm · esc for │
-  │  No                                                   │
+  │ ↑↓ or a number to choose · enter to confirm           │
+  │ esc for No                                            │
   ╰───────────────────────────────────────────────────────╯"
 `;
 
