@@ -262,9 +262,9 @@ describe('git in a repository with another nested inside it', () => {
 
   // Plumbing and git add check whether a nested repository's work tree changed whatever diff.ignoreSubmodules
   // says, and git add has no option to stop it.
-  it('asks every time about a git command that could look inside, when a nested repository sets up programs', async () => {
-    for (const args of [['add', '-A'], ['add', '-u'], ['add', 'nested'], ['diff-files'], ['diff-index', 'HEAD']]) {
-      const command = `git ${args.join(' ')}`;
+  // One command each, as each builds its own repositories and a loaded machine takes a while over git.
+  for (const command of ['git add -A', 'git add -u', 'git add nested', 'git diff-files', 'git diff-index HEAD'])
+    it(`asks every time about ${command}, which looks inside a nested repository that sets up programs`, async () => {
       const { outer, mark } = nested();
       expect(refusal(command, { cwd: outer, home }), command).toMatchObject({ kind: 'write', repo: true, message: expect.stringContaining('nested') });
       expect(assess(command, { cwd: outer, home }), command).toMatchObject({ tier: 3 });
@@ -273,11 +273,16 @@ describe('git in a repository with another nested inside it', () => {
       // Even with every override Trimates adds, which is why it is asked about.
       await runCommand(command, outer, { signal: new AbortController().signal, timeoutMs: 15_000, env: commandEnv(plainEnv) });
       expect(existsSync(mark), command).toBe(true);
-    }
+    });
+
+  it('asks every time about a commit, stash, fetch, pull, submodule update or checkout beside a nested repository that sets up programs', () => {
     // A fetch or a pull fetches into a nested repository with its own settings, as its sshCommand.
     const { outer } = nested();
     for (const command of ['git commit -am x', 'git stash', 'git fetch', 'git pull', 'git submodule update', 'git checkout main'])
       expect(assess(command, { cwd: outer, home }), command).toMatchObject({ tier: 3, why: expect.stringContaining('nested at nested') });
+  });
+
+  it('asks no more than before about git add beside a nested repository that sets up nothing', () => {
     const harmless = nested({ harmless: true }).outer;
     expect(assess('git add -A', { cwd: harmless, home })).toMatchObject({ tier: 2 });
   });
@@ -293,5 +298,67 @@ describe('git in a repository with another nested inside it', () => {
 
     plain(outer, '-C', 'nested', 'status');
     expect(existsSync(mark)).toBe(true);
+  });
+});
+
+describe('git beside a nested repository that git would fetch into', () => {
+  // git status with status.submoduleSummary, which the outer repository may set, runs git log inside the
+  // nested one with its own settings; a partial clone there missing the recorded commit fetches it, through
+  // its own core.sshCommand.
+  it('never has git status fetch into a nested partial clone, which would run its own ssh command', async () => {
+    const { outer, inner, mark } = nested({ harmless: true });
+    const recorded = git(inner, 'rev-parse', 'HEAD').trim();
+    writeFileSync(join(inner, 'b.txt'), 'b\n');
+    git(inner, 'add', 'b.txt');
+    git(inner, 'commit', '-q', '-m', 'moved');
+    git(inner, 'reflog', 'expire', '--expire=now', '--all');
+    unlinkSync(join(inner, '.git', 'objects', recorded.slice(0, 2), recorded.slice(2)));
+    for (const [key, value] of [['core.repositoryformatversion', '1'], ['extensions.partialClone', 'origin'], ['remote.origin.url', 'ssh://example.invalid/x'], ['remote.origin.promisor', 'true'], ['core.sshCommand', `touch '${mark}'; false`]])
+      git(inner, 'config', key!, value!);
+    git(outer, 'config', 'status.submoduleSummary', 'true');
+
+    expect(assess('git status', { cwd: outer, home })).toMatchObject({ tier: 1 });
+    await trimates('git status', outer);
+    expect(existsSync(mark)).toBe(false);
+
+    plain(outer, 'status');
+    expect(existsSync(mark)).toBe(true);
+  });
+});
+
+describe('the check of the repositories nested in this one', () => {
+  // Many nested repositories, or gitlinks that are links to the same one, must neither hold Trimates up nor
+  // pass unchecked: one repository is read once, and past a limit Trimates asks.
+  const many = (n: number, linked: boolean) => {
+    const outer = join(home, `many-${++count}`);
+    const shared = join(home, `shared-${count}`);
+    mkdirSync(outer, { recursive: true });
+    git(outer, 'init', '-q', '-b', 'main');
+    if (linked) git(home, 'init', '-q', '-b', 'main', shared);
+    git(outer, 'commit', '-q', '--allow-empty', '-m', 'c');
+    const commit = git(outer, 'rev-parse', 'HEAD').trim();
+    const lines: string[] = [];
+    for (let i = 0; i < n; i++) {
+      const path = `r${i}`;
+      if (linked) execFileSync('ln', ['-s', shared, join(outer, path)]);
+      else git(outer, 'init', '-q', '-b', 'main', path);
+      lines.push(`160000 ${commit}\t${path}`);
+    }
+    execFileSync('git', ['update-index', '--index-info'], { cwd: outer, env: plainEnv, input: `${lines.join('\n')}\n` });
+    return outer;
+  };
+
+  it('reads a repository that many gitlinks lead to once, and answers as for one', () => {
+    expect(assess('git add -A', { cwd: many(40, true), home })).toMatchObject({ tier: 2 });
+  });
+
+  it('asks about git add beside more nested repositories than it reads in one go', () => {
+    expect(assess('git add -A', { cwd: many(40, false), home })).toMatchObject({ tier: 3, why: expect.stringContaining('more repositories nested') });
+  }, 60_000);
+
+  it('gives git remote and git worktree the same check as git fetch', () => {
+    const { outer } = nested();
+    for (const command of ['git remote update', 'git worktree add ../elsewhere'])
+      expect(assess(command, { cwd: outer, home }), command).toMatchObject({ tier: 3, why: expect.stringContaining('nested at nested') });
   });
 });

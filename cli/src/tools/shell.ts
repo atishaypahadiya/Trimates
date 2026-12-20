@@ -1,5 +1,5 @@
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
-import { existsSync, lstatSync, readdirSync } from 'node:fs';
+import { existsSync, lstatSync, readdirSync, realpathSync } from 'node:fs';
 import { basename, dirname } from 'node:path';
 import { holdsSecrets, isSecret, resolvePath, SECRET_GLOBS, tidy } from './paths.js';
 import type { ToolContext } from './types.js';
@@ -414,22 +414,37 @@ export function gitRisk(args: string[], cwd: string, home: string): string | und
 // Subcommands that, with the overrides and the options above, never look inside a nested repository.
 // git add and diff's plumbing check whether one's work tree changed whatever diff.ignoreSubmodules says, and
 // git add has no option to stop it, so any other subcommand first reads the settings of each one.
-const SEES_NO_NESTED = new Set([...GIT_READ, 'branch', 'tag', 'remote', 'reflog', 'config', 'worktree', 'version', 'help']);
+const SEES_NO_NESTED = new Set([...GIT_READ, 'branch', 'tag', 'reflog', 'config', 'version', 'help']);
+
+// Each repository is read once, however many gitlinks lead to it, and past these Trimates asks rather than
+// hold the screen: every one read costs several runs of git, and links can make one project lead to many.
+const NESTED_LIMIT = 32;
+const NESTED_MS = 3000;
 
 // What a repository committed inside this one, with its own .git, sets up that git would run, and so on
 // for those nested in it. A link in place of one could lead back up, so past a few levels Trimates asks.
-function nestedRepoRisk(sub: string, dir: string, depth = 0): string | undefined {
+function nestedRepoRisk(sub: string, dir: string): string | undefined {
+  const seen = new Set<string>();
+  const start = performance.now();
+  return nestedRepoRiskIn(sub, dir, 0, seen, start);
+}
+
+function nestedRepoRiskIn(sub: string, dir: string, depth: number, seen: Set<string>, start: number): string | undefined {
   const top = git(['rev-parse', '--show-toplevel'], dir);
   if (!top) return undefined;
+  const real = realpathSync(top);
+  if (seen.has(real)) return undefined;
+  seen.add(real);
   if (depth > 4) return `git ${sub} could look inside repositories nested deeper than Trimates follows`;
+  if (seen.size > NESTED_LIMIT || performance.now() - start > NESTED_MS) return `git ${sub} could look inside more repositories nested in this one than Trimates reads in one go`;
   const listed = spawnSync('git', ['ls-files', '--stage', '-z'], { cwd: top, env: { ...process.env, ...GIT_SAFETY }, stdio: ['ignore', 'pipe', 'ignore'], timeout: 3000, maxBuffer: 256 * 1024 ** 2 });
   if (listed.status !== 0) return `git could not list this repository’s files, so Trimates cannot check the repositories nested in it, which git ${sub} could look inside`;
   for (const entry of listed.stdout.toString().split('\0')) {
     if (!entry.startsWith('160000 ')) continue;
     const path = entry.slice(entry.indexOf('\t') + 1);
     const inner = `${top}/${path}`;
-    if (!existsSync(`${inner}/.git`)) continue;
-    const why = repoRisk(inner) ?? nestedRepoRisk(sub, inner, depth + 1);
+    if (!existsSync(`${inner}/.git`) || seen.has(realpathSync(inner))) continue;
+    const why = repoRisk(inner) ?? nestedRepoRiskIn(sub, inner, depth + 1, seen, start);
     if (why) return `git ${sub} looks inside the repository nested at ${path}, where ${why}`;
   }
   return undefined;
@@ -650,6 +665,8 @@ export function rebuild(parsed: Parsed, cwd: string, home: string): string {
 // dirty still shows a nested repository whose committed commit moved, as a short line, without looking in.
 const GIT_OVERRIDES: [string, string][] = [
   ['diff.ignoreSubmodules', 'dirty'],
+  // git status would otherwise run git log inside each nested repository whose commit moved.
+  ['status.submoduleSummary', 'false'],
   ['diff.submodule', 'short'],
   ['submodule.recurse', 'false'],
   ['core.fsmonitor', 'false'],
@@ -668,6 +685,9 @@ export const GIT_SAFETY: Readonly<Record<string, string>> = {
     [`GIT_CONFIG_VALUE_${i}`, v],
   ])),
   GIT_ATTR_SOURCE: '4b825dc642cb6eb9a060e54bf8d69288fbee4904',
+  // A partial clone missing an object fetches it with its own settings, an ssh command among them, on
+  // whatever git command needed it; a nested one's settings are never checked.
+  GIT_NO_LAZY_FETCH: '1',
 };
 
 export const SENSITIVE_VAR = /KEY|TOKEN|SECRET|PASS(WORD)?$|PASSWD|AUTH|CRED|COOKIE|SESSION|PRIVATE/i;
