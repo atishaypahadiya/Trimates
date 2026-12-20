@@ -2,6 +2,9 @@ import { Box, Text, useApp, useInput, useWindowSize } from 'ink';
 import { type ReactNode, useState } from 'react';
 import type { Job } from '../agent/background.js';
 import type { Brain } from '../brain/brain.js';
+import { planFor } from '../run/ids.js';
+import { STATIC_REASON } from '../run/proof.js';
+import type { ProvedFinding } from '../run/types.js';
 import { type Entry, entryLines, stack } from './blocks.js';
 import { ChatInput } from './chat.js';
 import { COMMANDS } from './commands.js';
@@ -62,6 +65,35 @@ const ACTION: Entry = {
   what: 'attacked /api/login',
   result: '3 findings',
   detail: ['SQL injection in the email field', 'No limit on login attempts', 'Session id in the URL'],
+};
+
+const RUN_PLAN: Entry = {
+  kind: 'run-plan',
+  plan: planFor(['kerckhoffs', 'itten', 'erlang'], 'src/checkout and src/cart', 'k3fqa2mz'),
+};
+
+const NO_COPY = { state: 'couldnt-test', reason: STATIC_REASON } as const;
+const RUN_RESULT: Entry = {
+  kind: 'run-result',
+  parts: [
+    {
+      inspector: 'kerckhoffs',
+      findings: [
+        { inspector: 'kerckhoffs', rule: 'session-in-url', severity: 'medium', file: 'src/session.ts', line: 8, message: 'The session id rides in the URL', proof: NO_COPY },
+        { inspector: 'kerckhoffs', rule: 'sql-injection', severity: 'high', file: 'src/auth.ts', line: 14, message: 'SQL injection in the email field', proof: NO_COPY },
+        { inspector: 'kerckhoffs', rule: 'no-rate-limit', severity: 'high', file: 'src/auth.ts', line: 31, message: 'No limit on login attempts', proof: NO_COPY },
+      ] satisfies ProvedFinding[],
+    },
+    { inspector: 'itten', findings: [], couldntTest: 'the dev server at localhost:3000 never answered' },
+    {
+      inspector: 'erlang',
+      findings: [
+        { inspector: 'erlang', rule: 'slow-orders', severity: 'medium', file: 'GET /orders', message: 'p95 410 ms at 400 users', proof: { state: 'proved' } },
+        { inspector: 'erlang', rule: 'pool-exhausted', severity: 'low', file: 'src/db.ts', line: 3, message: 'The pool runs out of connections under load', proof: { state: 'couldnt-test', reason: 'the copy has one database connection' } },
+      ],
+      partial: 'the admin routes, which need a signed-in user',
+    },
+  ],
 };
 
 // Every piece of the shell with sample data, one per page. The snapshot tests draw these same pages.
@@ -158,6 +190,9 @@ export const PAGES: { name: string; render: (columns: number) => ReactNode }[] =
         c,
       ),
   },
+  { name: "A run's plan", render: (c) => lines([RUN_PLAN], c) },
+  { name: "A run's result", render: (c) => lines([RUN_RESULT], c) },
+  { name: "A run's result, opened with Ctrl+O", render: (c) => lines([RUN_RESULT], c, true) },
 ];
 
 export function Page({ index, columns }: { index: number; columns: number }) {

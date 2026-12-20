@@ -3,7 +3,7 @@ import { INSPECTORS, type Inspector } from '../ui/theme.js';
 import type { PartResult, ProvedFinding } from './types.js';
 
 // Wording pending the owner's sign-off.
-export const STATIC_REASON = 'Proving it needs a running copy of the app, which comes in a later version.';
+export const STATIC_REASON = 'proving it needs a running copy of the app, which comes in a later version';
 
 function cutShort(inspector: Inspector, result: InspectorResult): string | undefined {
   if (result.status !== 'error' && !result.ended) return undefined;
