@@ -1,8 +1,8 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, dirname, join } from 'node:path';
+import { basename, delimiter, dirname, join } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { shortId } from './ids.js';
 import type { RunWorktree } from './types.js';
@@ -23,7 +23,7 @@ beforeAll(() => {
   process.env.GIT_CONFIG_NOSYSTEM = '1';
   plainEnv = { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('GIT_') && k !== 'PAGER')), GIT_CONFIG_GLOBAL: globalConfig, GIT_CONFIG_NOSYSTEM: '1' };
 });
-// What a test that failed halfway made goes with it, so no run's folder is left in the temporary folder.
+// What a test that failed halfway made goes with it, so no run's folder is left behind.
 const made: RunWorktree[] = [];
 const ids: string[] = [];
 const newId = () => {
@@ -33,7 +33,7 @@ const newId = () => {
 };
 afterEach(async () => {
   writeFileSync(globalConfig, '');
-  for (const wt of made.splice(0)) if (existsSync(dirname(wt.path))) await removeRunWorktree(wt);
+  for (const wt of made.splice(0)) if (existsSync(dirname(wt.path))) await removeRunWorktree(wt, { home });
   for (const id of ids.splice(0)) for (const folder of leftovers(id)) rmSync(join(runFolders(), folder), { recursive: true, force: true });
 });
 afterAll(() => {
@@ -45,6 +45,23 @@ afterAll(() => {
 const git = (cwd: string, ...args: string[]) =>
   execFileSync('git', ['-c', 'core.hooksPath=/dev/null', '-c', 'commit.gpgsign=false', '-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { cwd, env: plainEnv, stdio: ['ignore', 'pipe', 'pipe'] }).toString().trim();
 const plain = (cwd: string, ...args: string[]) => spawnSync('git', args, { cwd, env: { ...plainEnv, GIT_PAGER: 'cat', GIT_OPTIONAL_LOCKS: '0' }, stdio: ['ignore', 'pipe', 'pipe'] });
+
+// A git first on PATH for the git Trimates runs, which runs body before the real git; the test's own git
+// calls keep plainEnv's PATH.
+let realGit: string;
+async function withWrapper<T>(body: string, run: () => Promise<T>): Promise<T> {
+  realGit ??= execFileSync('/bin/sh', ['-c', 'command -v git'], { env: plainEnv }).toString().trim();
+  const bin = join(home, `bin-${++count}`);
+  mkdirSync(bin);
+  writeFileSync(join(bin, 'git'), `#!/bin/sh\n${body}\nexec '${realGit}' "$@"\n`, { mode: 0o755 });
+  const path = process.env.PATH;
+  process.env.PATH = `${bin}${delimiter}${path}`;
+  try {
+    return await run();
+  } finally {
+    process.env.PATH = path;
+  }
+}
 
 let count = 0;
 function repo(options: { prepare?: (dir: string) => void } = {}) {
@@ -58,8 +75,13 @@ function repo(options: { prepare?: (dir: string) => void } = {}) {
   return { dir, head: git(dir, 'rev-parse', 'HEAD'), mark: join(home, `repo-${count}-MARK`) };
 }
 
-const runFolders = () => realpathSync(tmpdir());
-const leftovers = (id: string) => readdirSync(runFolders()).filter((n) => n.startsWith(`trimates-run-${id}-`));
+const runFolders = () => join(home, 'Library', 'Caches', 'Trimates', 'runs');
+const leftovers = (id: string) => (existsSync(runFolders()) ? readdirSync(runFolders()).filter((n) => n.startsWith(`trimates-run-${id}-`)) : []);
+// A run's folder made by hand, as a run of another process would have made it.
+const runFolder = (id: string) => {
+  mkdirSync(runFolders(), { recursive: true, mode: 0o700 });
+  return realpathSync(mkdtempSync(join(runFolders(), `trimates-run-${id}-`)));
+};
 
 async function add(dir: string, head: string, id = newId()) {
   const wt = await addRunWorktree(dir, head, id, { home });
@@ -69,7 +91,7 @@ async function add(dir: string, head: string, id = newId()) {
 }
 
 async function remove(wt: RunWorktree) {
-  expect(await removeRunWorktree(wt)).toEqual({ removed: true });
+  expect(await removeRunWorktree(wt, { home })).toEqual({ removed: true });
   expect(existsSync(wt.gitDir)).toBe(false);
   expect(leftovers(wt.id)).toEqual([]);
 }
@@ -124,6 +146,82 @@ describe('addRunWorktree', () => {
     expect(git(wt.path, 'rev-parse', 'HEAD')).toBe(head);
     await remove(wt);
   }, 30_000);
+
+  // Every fenced program may write in the temporary folders, so a checkout there could be changed or moved
+  // under a run by another run's inspector or agent.
+  it('makes its checkout under Library/Caches/Trimates/runs in the home folder, in folders only the person can open, and says which process owns it', async () => {
+    const { dir, head } = repo();
+    const wt = await add(dir, head);
+    expect(dirname(dirname(wt.path))).toBe(join(home, 'Library', 'Caches', 'Trimates', 'runs'));
+    expect(basename(wt.path)).toBe(basename(dir));
+    for (const folder of [join(home, 'Library', 'Caches', 'Trimates'), runFolders(), dirname(wt.path)]) expect(statSync(folder).mode & 0o777).toBe(0o700);
+    expect(readFileSync(join(dirname(wt.path), 'owner'), 'utf8')).toBe(`${process.pid}\n`);
+    await remove(wt);
+  }, 30_000);
+
+  describe('refuses a folder for runs that a link leads to, or that is not a folder only the person can change', () => {
+    const caches = () => join(home, 'Library', 'Caches');
+    const elsewhere = () => {
+      const path = join(home, `elsewhere-${++count}`);
+      mkdirSync(path);
+      return path;
+    };
+    const cases: [string, () => { bad: string; target?: string }][] = [
+      ['Library/Caches is a link', () => {
+        const target = elsewhere();
+        mkdirSync(join(home, 'Library'));
+        symlinkSync(target, caches());
+        return { bad: caches(), target };
+      }],
+      ['Trimates is a link', () => {
+        const target = elsewhere();
+        mkdirSync(caches(), { recursive: true });
+        symlinkSync(target, join(caches(), 'Trimates'));
+        return { bad: join(caches(), 'Trimates'), target };
+      }],
+      ['runs is a link', () => {
+        const target = elsewhere();
+        mkdirSync(join(caches(), 'Trimates'), { recursive: true, mode: 0o700 });
+        symlinkSync(target, runFolders());
+        return { bad: runFolders(), target };
+      }],
+      ['runs is a file', () => {
+        mkdirSync(join(caches(), 'Trimates'), { recursive: true, mode: 0o700 });
+        writeFileSync(runFolders(), '');
+        return { bad: runFolders() };
+      }],
+      ['runs can be changed by other users', () => {
+        mkdirSync(runFolders(), { recursive: true, mode: 0o700 });
+        chmodSync(runFolders(), 0o777);
+        return { bad: runFolders() };
+      }],
+    ];
+    afterEach(() => rmSync(join(home, 'Library'), { recursive: true, force: true }));
+    for (const [what, setup] of cases)
+      it(`when ${what}`, async () => {
+        rmSync(join(home, 'Library'), { recursive: true, force: true });
+        const { dir, head } = repo();
+        const { bad, target } = setup();
+        const before = snapshot(join(dir, '.git'));
+        const r = await addRunWorktree(dir, head, newId(), { home });
+        expect(r).toEqual({ error: expect.stringContaining(bad) });
+        expect(snapshot(join(dir, '.git'))).toEqual(before);
+        if (target) expect(readdirSync(target)).toEqual([]);
+      }, 30_000);
+
+    it('and sweeps nothing through a link', async () => {
+      rmSync(join(home, 'Library'), { recursive: true, force: true });
+      const target = elsewhere();
+      const left = join(target, `trimates-run-${newId()}-AAAAAA`);
+      mkdirSync(left);
+      writeFileSync(join(left, 'owner'), '999999999\n');
+      mkdirSync(join(caches(), 'Trimates'), { recursive: true, mode: 0o700 });
+      symlinkSync(target, runFolders());
+      const { dir } = repo();
+      expect(await pruneRunWorktrees(dir, { home })).toEqual([]);
+      expect(existsSync(join(left, 'owner'))).toBe(true);
+    }, 30_000);
+  });
 
   it('leaves the project’s working tree, index and status as they were', async () => {
     const { dir, head } = repo();
@@ -261,6 +359,67 @@ describe('addRunWorktree', () => {
     await remove(wt);
   }, 30_000);
 
+  describe('checks out every file of a project that uses a sparse checkout', () => {
+    const layout = (dir: string) => {
+      mkdirSync(join(dir, 'docs'));
+      writeFileSync(join(dir, 'docs', 'd.txt'), 'd\n');
+      mkdirSync(join(dir, 'src'));
+      writeFileSync(join(dir, 'src', 's.txt'), 's\n');
+    };
+    const patterns = (dir: string) => {
+      writeFileSync(join(dir, '.git', 'info', 'sparse-checkout'), '/docs/\n');
+      git(dir, 'read-tree', '-mu', 'HEAD');
+    };
+    const cases: [string, (dir: string) => void][] = [
+      ['git sparse-checkout set --no-cone', (dir) => git(dir, 'sparse-checkout', 'set', '--no-cone', '/docs/')],
+      ['core.sparseCheckout in the repository’s config', (dir) => {
+        git(dir, 'config', 'core.sparseCheckout', 'true');
+        patterns(dir);
+      }],
+      ['core.sparseCheckout in its config.worktree', (dir) => {
+        git(dir, 'config', 'extensions.worktreeConfig', 'true');
+        git(dir, 'config', '--worktree', 'core.sparseCheckout', 'true');
+        patterns(dir);
+      }],
+    ];
+    for (const [what, sparse] of cases)
+      it(`set up with ${what}`, async () => {
+        const { dir, head } = repo({ prepare: layout });
+        sparse(dir);
+        expect(readdirSync(dir).sort()).toEqual(['.git', 'docs']);
+        const wt = await add(dir, head);
+        expect(readdirSync(wt.path).sort()).toEqual(['.git', 'a.txt', 'docs', 'src']);
+        expect(git(wt.path, 'ls-files', '-t').split('\n').filter((l) => !l.startsWith('H '))).toEqual([]);
+        await remove(wt);
+      }, 30_000);
+
+    it('and takes away a checkout that still leaves files out', async () => {
+      const { dir, head } = repo();
+      const id = newId();
+      // git leaves a file out of the checkout after it is made, as a sparse checkout would.
+      const body = `case " $* " in *" worktree add "*) eval "p=\\\${$(($# - 1))}"; '__GIT__' "$@" || exit $?; exec '__GIT__' -C "$p" update-index --skip-worktree a.txt;; esac`;
+      realGit ??= execFileSync('/bin/sh', ['-c', 'command -v git'], { env: plainEnv }).toString().trim();
+      const r = await withWrapper(body.replaceAll('__GIT__', realGit), () => addRunWorktree(dir, head, id, { home }));
+      expect(r).toEqual({ error: expect.stringMatching(/sparse/) });
+      expect(existsSync(join(dir, '.git', 'worktrees'))).toBe(false);
+      expect(leftovers(id)).toEqual([]);
+    }, 30_000);
+  });
+
+  it('checks out HEAD’s own tree when a replace ref names another commit in its place', async () => {
+    const { dir } = repo();
+    const first = git(dir, 'rev-parse', 'HEAD');
+    writeFileSync(join(dir, 'b.txt'), 'b\n');
+    git(dir, 'add', 'b.txt');
+    git(dir, 'commit', '-q', '-m', 'b');
+    const head = git(dir, 'rev-parse', 'HEAD');
+    git(dir, 'replace', head, first);
+    expect(git(dir, 'ls-tree', '--name-only', 'HEAD')).toBe('a.txt');
+    const wt = await add(dir, head);
+    expect(readdirSync(wt.path).sort()).toEqual(['.git', 'a.txt', 'b.txt']);
+    await remove(wt);
+  }, 30_000);
+
   describe('refuses, and writes nothing', () => {
     const nothingWritten = async (dir: string, head: string, id: string, why: RegExp) => {
       const before = existsSync(join(dir, '.git')) ? snapshot(join(dir, '.git')) : {};
@@ -281,6 +440,12 @@ describe('addRunWorktree', () => {
       mkdirSync(dir);
       git(dir, 'init', '-q', '-b', 'main');
       await nothingWritten(dir, '0'.repeat(40), newId(), /no commits yet/);
+    }, 30_000);
+
+    it('when the repository has grafts, which give a commit other parents than it records', async () => {
+      const { dir, head } = repo();
+      writeFileSync(join(dir, '.git', 'info', 'grafts'), `${head}\n`);
+      await nothingWritten(dir, head, newId(), /grafts/);
     }, 30_000);
 
     it('for an id that is not one shortId makes, or a head that is not a commit id', async () => {
@@ -337,7 +502,56 @@ describe('addRunWorktree', () => {
       expect(leftovers(id)).toEqual([]);
     }, 30_000);
 
-    it('when git takes too long', async () => {
+    it('when git takes too long, while git is making the checkout', async () => {
+      const { dir, head } = big();
+      const id = newId();
+      const pidFile = join(home, `git-pid-${++count}`);
+      const records = join(dir, '.git', 'worktrees');
+      let pid = 0;
+      await withWrapper(`case " $* " in *" worktree add "*) echo $$ > '${pidFile}';; esac`, async () => {
+        const r = addRunWorktree(dir, head, id, { home, timeoutMs: 4000 });
+        try {
+          const started = await new Promise<boolean>((done) => {
+            const poll = setInterval(() => {
+              if (!existsSync(pidFile) || !existsSync(records) || !readdirSync(records).some((n) => existsSync(join(records, n, 'locked')))) return;
+              clearInterval(poll);
+              pid = Number(readFileSync(pidFile, 'utf8'));
+              // Stopped, git cannot finish before the deadline, so the deadline has to end a git that is running.
+              try {
+                process.kill(-pid, 'SIGSTOP');
+                done(true);
+              } catch {
+                done(false);
+              }
+            }, 1);
+            void r.then(() => {
+              clearInterval(poll);
+              done(false);
+            });
+          });
+          expect(started).toBe(true);
+          expect(await r).toEqual({ error: expect.stringMatching(/too long/) });
+          await expect.poll(() => {
+            try {
+              process.kill(-pid, 0);
+              return 'running';
+            } catch (error) {
+              return (error as NodeJS.ErrnoException).code;
+            }
+          }).toBe('ESRCH');
+        } finally {
+          if (pid)
+            try {
+              process.kill(-pid, 'SIGKILL');
+            } catch {}
+          await r;
+        }
+      });
+      expect(existsSync(records)).toBe(false);
+      expect(leftovers(id)).toEqual([]);
+    }, 30_000);
+
+    it('when git takes too long, before git starts', async () => {
       const { dir, head } = big();
       const id = newId();
       expect(await addRunWorktree(dir, head, id, { home, timeoutMs: 1 })).toEqual({ error: expect.stringMatching(/too long/) });
@@ -380,25 +594,59 @@ describe('removeRunWorktree', () => {
   it('leaves alone a checkout that is not one Trimates made', async () => {
     const { dir, head } = repo();
     const id = newId();
-    const parent = realpathSync(mkdtempSync(join(tmpdir(), `trimates-run-${id}-`)));
+    const parent = runFolder(id);
     const path = join(parent, 'mine');
     try {
       git(dir, 'worktree', 'add', '-q', '--detach', path);
       const gitDir = git(path, 'rev-parse', '--absolute-git-dir');
       const wt = { id, path, gitDir, commonDir: join(dir, '.git'), head };
-      expect(await removeRunWorktree(wt)).toEqual({ error: expect.stringMatching(/not one Trimates made/) });
+      expect(await removeRunWorktree(wt, { home })).toEqual({ error: expect.stringMatching(/not one Trimates made/) });
       git(dir, 'worktree', 'lock', '--reason', 'mine', path);
-      expect(await removeRunWorktree(wt)).toEqual({ error: expect.stringMatching(/not one Trimates made/) });
+      expect(await removeRunWorktree(wt, { home })).toEqual({ error: expect.stringMatching(/not one Trimates made/) });
       expect(existsSync(join(path, 'a.txt'))).toBe(true);
       expect(existsSync(gitDir)).toBe(true);
 
       const elsewhere = join(home, `plain-${++count}`);
       git(dir, 'worktree', 'add', '-q', '--detach', '--lock', '--reason', lockReason(id), elsewhere);
-      expect(await removeRunWorktree({ ...wt, path: elsewhere, gitDir: git(elsewhere, 'rev-parse', '--absolute-git-dir') })).toEqual({ error: expect.stringMatching(/not one Trimates made/) });
+      expect(await removeRunWorktree({ ...wt, path: elsewhere, gitDir: git(elsewhere, 'rev-parse', '--absolute-git-dir') }, { home })).toEqual({ error: expect.stringMatching(/not one Trimates made/) });
       expect(existsSync(join(elsewhere, 'a.txt'))).toBe(true);
     } finally {
       rmSync(parent, { recursive: true, force: true });
     }
+  }, 30_000);
+});
+
+describe('removeRunWorktree, on a checkout changed after it was made', () => {
+  it('refuses one whose folder is now a link to the person’s own worktree, and leaves that worktree', async () => {
+    const { dir, head } = repo();
+    const wt = await add(dir, head);
+    const mine = join(home, `plain-${++count}`);
+    git(dir, 'worktree', 'add', '-q', '--detach', mine);
+    const mineRecord = git(mine, 'rev-parse', '--absolute-git-dir');
+    renameSync(wt.path, `${wt.path}-moved`);
+    symlinkSync(mine, wt.path);
+    expect(await removeRunWorktree(wt, { home })).toEqual({ error: expect.stringMatching(/not one Trimates made/) });
+    expect(existsSync(join(mine, 'a.txt'))).toBe(true);
+    expect(existsSync(mineRecord)).toBe(true);
+    expect(existsSync(wt.gitDir)).toBe(true);
+    rmSync(wt.path);
+    renameSync(`${wt.path}-moved`, wt.path);
+    await remove(wt);
+  }, 30_000);
+
+  it('refuses one whose .git now names another worktree’s record', async () => {
+    const { dir, head } = repo();
+    const wt = await add(dir, head);
+    const mine = join(home, `plain-${++count}`);
+    git(dir, 'worktree', 'add', '-q', '--detach', mine);
+    const mineRecord = git(mine, 'rev-parse', '--absolute-git-dir');
+    writeFileSync(join(wt.path, '.git'), `gitdir: ${mineRecord}\n`);
+    expect(await removeRunWorktree(wt, { home })).toEqual({ error: expect.stringMatching(/not one Trimates made/) });
+    expect(existsSync(join(wt.path, 'a.txt'))).toBe(true);
+    expect(existsSync(wt.gitDir)).toBe(true);
+    expect(existsSync(mineRecord)).toBe(true);
+    writeFileSync(join(wt.path, '.git'), `gitdir: ${wt.gitDir}\n`);
+    await remove(wt);
   }, 30_000);
 });
 
@@ -435,11 +683,44 @@ describe('pruneRunWorktrees', () => {
     await remove(running);
   }, 30_000);
 
+  it('sweeps the run folders no record names whose process is gone, or with no owner that are over an hour old, without following links', async () => {
+    const outside = join(home, `outside-${++count}`);
+    mkdirSync(outside);
+    writeFileSync(join(outside, 'keep.txt'), 'keep\n');
+    const folder = (owner?: string, old = false) => {
+      const f = runFolder(newId());
+      if (owner !== undefined) writeFileSync(join(f, 'owner'), owner);
+      mkdirSync(join(f, 'project'));
+      writeFileSync(join(f, 'project', 'x.txt'), 'x\n');
+      symlinkSync(outside, join(f, 'project', 'link'));
+      const hourAgo = (Date.now() - 2 * 3600_000) / 1000;
+      if (old) utimesSync(f, hourAgo, hourAgo);
+      return f;
+    };
+    const gone = [folder(`${deadPid()}\n`), folder(undefined, true), folder('not a pid\n', true)];
+    const kept = [folder(`${process.pid}\n`), folder(), folder(`${process.pid}\n`, true)];
+    const { dir } = repo();
+    expect((await pruneRunWorktrees(dir, { home })).sort()).toEqual([...gone].sort());
+    for (const f of gone) expect(existsSync(f)).toBe(false);
+    for (const f of kept) expect(readFileSync(join(f, 'project', 'x.txt'), 'utf8')).toBe('x\n');
+    expect(readFileSync(join(outside, 'keep.txt'), 'utf8')).toBe('keep\n');
+  }, 30_000);
+
+  it('keeps a run folder a record names, whatever its owner says, from any project’s prune', async () => {
+    const { dir, head } = repo();
+    const wt = await add(dir, head);
+    writeFileSync(join(dirname(wt.path), 'owner'), `${deadPid()}\n`);
+    expect(await pruneRunWorktrees(dir, { home })).toEqual([]);
+    expect(await pruneRunWorktrees(repo().dir, { home })).toEqual([]);
+    expect(existsSync(join(wt.path, 'a.txt'))).toBe(true);
+    await remove(wt);
+  }, 30_000);
+
   it('never touches a checkout that is not a run’s, whatever its lock or folder', async () => {
     const { dir } = repo();
     const dead = deadPid();
     const id = newId();
-    const parent = realpathSync(mkdtempSync(join(tmpdir(), `trimates-run-${id}-`)));
+    const parent = runFolder(id);
     const otherId = newId();
     const kept: string[] = [];
     const worktree = (path: string, ...lock: string[]) => {

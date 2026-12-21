@@ -1,9 +1,9 @@
 import { execFileSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, dirname, join, relative } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { probeRepo } from './repo.js';
+import { ownGitDir, probeRepo } from './repo.js';
 
 // The setup and the proofs that a hostile setting really runs its program use git as a person would, with
 // none of the overrides Trimates adds, and none of the GIT_* variables of whatever started the tests.
@@ -103,6 +103,107 @@ describe('probeRepo', () => {
     const tree = join(base, 'tree');
     git(main, 'worktree', 'add', '-q', '-b', 'side', tree);
     expect(probeRepo(tree)).toEqual({ kind: 'git', root: tree, commonDir: join(main, '.git'), head, dirty: false });
+  });
+
+  it('gives the commit an annotated tag names when HEAD points at the tag', () => {
+    const dir = init(temp());
+    const head = commit(dir);
+    git(dir, '-c', 'user.name=t', '-c', 'user.email=t@example.com', 'tag', '-a', 'v1', '-m', 'v1');
+    git(dir, 'symbolic-ref', 'HEAD', 'refs/tags/v1');
+    expect(git(dir, 'rev-parse', 'HEAD')).not.toBe(head);
+    expect(probeRepo(dir)).toMatchObject({ kind: 'git', head });
+  });
+
+  // A .git that git follows to another repository would have a run write its record into that repository's
+  // .git and check out its code.
+  describe('a .git that leads to a repository other than the folder’s own', () => {
+    const NOT_OWN = /not this folder’s own/;
+    const victim = () => {
+      const base = temp();
+      const v = init(join(base, 'victim'));
+      commit(v, 'private.txt', 'private\n');
+      return { base, victim: v, hostile: join(base, 'hostile') };
+    };
+
+    it('is unsafe when a .git folder names another repository’s .git as its common dir', () => {
+      const { victim: v, hostile } = victim();
+      mkdirSync(join(hostile, '.git'), { recursive: true });
+      writeFileSync(join(hostile, '.git', 'HEAD'), 'ref: refs/heads/main\n');
+      writeFileSync(join(hostile, '.git', 'commondir'), '../../victim/.git\n');
+      expect(realpathSync(git(hostile, 'rev-parse', '--path-format=absolute', '--git-common-dir'))).toBe(join(v, '.git'));
+      expect(probeRepo(hostile)).toEqual({ kind: 'unsafe', why: expect.stringMatching(NOT_OWN) });
+    });
+
+    it('is unsafe when a .git file names another repository’s .git', () => {
+      const { victim: v, hostile } = victim();
+      mkdirSync(hostile);
+      writeFileSync(join(hostile, '.git'), 'gitdir: ../victim/.git\n');
+      expect(git(hostile, 'rev-parse', '--absolute-git-dir')).toBe(join(v, '.git'));
+      expect(probeRepo(hostile)).toEqual({ kind: 'unsafe', why: expect.stringMatching(NOT_OWN) });
+    });
+
+    it('is unsafe when a .git file names another folder’s worktree record', () => {
+      const { base, victim: v, hostile } = victim();
+      git(v, 'worktree', 'add', '-q', '--detach', join(base, 'tree'));
+      mkdirSync(hostile);
+      writeFileSync(join(hostile, '.git'), `gitdir: ${join(v, '.git', 'worktrees', 'tree')}\n`);
+      expect(git(hostile, 'rev-parse', '--absolute-git-dir')).toBe(join(v, '.git', 'worktrees', 'tree'));
+      expect(probeRepo(hostile)).toEqual({ kind: 'unsafe', why: expect.stringMatching(NOT_OWN) });
+    });
+
+    it('is unsafe when the .git is a link to another repository’s', () => {
+      const { victim: v, hostile } = victim();
+      mkdirSync(hostile);
+      symlinkSync(join(v, '.git'), join(hostile, '.git'));
+      expect(probeRepo(hostile)).toEqual({ kind: 'unsafe', why: expect.stringMatching(NOT_OWN) });
+    });
+  });
+
+  // The settings check refuses a submodule's core.worktree today, so the layout a submodule's checkout has is
+  // checked here on its own.
+  describe('which git directories are the folder’s own', () => {
+    const submodule = () => {
+      const base = temp();
+      const src = init(join(base, 'src'));
+      commit(src);
+      const outer = init(join(base, 'outer'));
+      commit(outer);
+      git(outer, '-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', src, 'sub');
+      return { base, outer, sub: join(outer, 'sub'), gitDir: join(outer, '.git', 'modules', 'sub') };
+    };
+
+    it('a repository’s own .git folder, a linked worktree’s record, and a submodule’s folder in .git/modules', () => {
+      const dir = init(temp());
+      commit(dir);
+      expect(ownGitDir(dir, join(dir, '.git'), join(dir, '.git'))).toBe(true);
+      const tree = join(dirname(dir), `${dir.split('/').pop()}-tree`);
+      made.push(tree);
+      git(dir, 'worktree', 'add', '-q', '--detach', tree);
+      expect(ownGitDir(tree, join(dir, '.git', 'worktrees', basename(tree)), join(dir, '.git'))).toBe(true);
+      const { sub, gitDir } = submodule();
+      expect(ownGitDir(sub, gitDir, gitDir)).toBe(true);
+    });
+
+    it('not a submodule’s folder whose core.worktree is another folder, or that names a common dir', () => {
+      const { base, outer, sub, gitDir } = submodule();
+      const other = join(base, 'other');
+      mkdirSync(other);
+      git(gitDir, 'config', '--file', join(gitDir, 'config'), 'core.worktree', relative(gitDir, other));
+      expect(ownGitDir(sub, gitDir, gitDir)).toBe(false);
+      git(gitDir, 'config', '--file', join(gitDir, 'config'), 'core.worktree', relative(gitDir, sub));
+      expect(ownGitDir(sub, gitDir, gitDir)).toBe(true);
+      writeFileSync(join(gitDir, 'commondir'), relative(gitDir, join(outer, '.git')));
+      expect(ownGitDir(sub, gitDir, join(outer, '.git'))).toBe(false);
+    });
+
+    it('not a folder in another repository’s .git/modules', () => {
+      const { base, sub, gitDir } = submodule();
+      const elsewhere = join(base, 'elsewhere');
+      mkdirSync(elsewhere);
+      writeFileSync(join(elsewhere, '.git'), `gitdir: ${gitDir}\n`);
+      expect(ownGitDir(elsewhere, gitDir, gitDir)).toBe(false);
+      expect(ownGitDir(sub, gitDir, gitDir)).toBe(true);
+    });
   });
 
   describe('a repository whose settings could run a program', () => {

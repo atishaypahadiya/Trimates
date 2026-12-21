@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
-import { existsSync, readdirSync, readFileSync, realpathSync, rmdirSync, rmSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmdirSync, rmSync, writeFileSync } from 'node:fs';
 import { mkdtemp } from 'node:fs/promises';
-import { homedir, tmpdir } from 'node:os';
+import { homedir } from 'node:os';
 import { basename, delimiter, dirname, join, resolve } from 'node:path';
 import { gitEnv, KILL_GRACE_MS, killGroup, partialCloneNote } from '../tools/shell.js';
 import { probeRepo } from './repo.js';
@@ -20,6 +20,9 @@ export const LOCK_REASON = /^trimates run ([a-z2-7]{8}) ([1-9][0-9]*)$/;
 export const lockReason = (id: string, pid = process.pid) => `trimates run ${id} ${pid}`;
 // mkdtemp adds six letters or digits to the prefix it is given.
 const RUN_FOLDER = /^trimates-run-([a-z2-7]{8})-[A-Za-z0-9]{6}$/;
+
+// A run folder with no owner file is one a run was making when it stopped; after this long it is not.
+const UNOWNED_MS = 60 * 60_000;
 
 const STOPPED = 'the run was stopped before its checkout was ready';
 const TIMED_OUT = 'git took too long to make the run’s checkout';
@@ -41,14 +44,73 @@ const read = (path: string) => {
   }
 };
 
-const runFolders = () => real(tmpdir());
+// Every fenced program, any run's inspector or agent, may write in the temporary folders, so a checkout there
+// could be changed or moved under a run. The fence never opens the person's Library/Caches for writing.
+const RUNS = ['Library', 'Caches', 'Trimates', 'runs'];
+const runFolders = (home: string) => join(real(home), ...RUNS);
 
-// Only a checkout one level inside a folder mkdtemp made for this run's id, in the temporary folder, is
+// The folder runs are made in, made as needed (make) with only the person able to open it. No part of it may
+// be a link, or a folder another user owns or can change: whoever could would choose where a checkout is made
+// and what a cleanup removes. undefined when it is not there and make is not set.
+function runsFolder(home: string, make: boolean): string | { error: string } | undefined {
+  let path = real(home);
+  for (const name of RUNS) {
+    path = join(path, name);
+    if (make)
+      try {
+        mkdirSync(path, { mode: 0o700 });
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'EEXIST') return { error: `Trimates could not make ${path} for the run’s checkout: ${(error as Error).message}` };
+      }
+    const stat = lstatSync(path, { throwIfNoEntry: false });
+    if (!stat) return make ? { error: `Trimates could not make ${path} for the run’s checkout` } : undefined;
+    const refuse = stat.isSymbolicLink()
+      ? 'is a link'
+      : !stat.isDirectory()
+        ? 'is not a folder'
+        : stat.uid !== process.getuid?.()
+          ? 'belongs to another user'
+          : stat.mode & 0o022
+            ? 'can be changed by other users'
+            : undefined;
+    if (refuse) return { error: `${path} ${refuse}, so Trimates will not make or take away a run’s checkout there` };
+  }
+  return path;
+}
+
+// Only a checkout one level inside a folder mkdtemp made for this run's id, in Trimates' folder for runs, is
 // Trimates' own: a record naming any other place is left as it is, whatever its lock says.
-function ownFolder(path: string, id: string): boolean {
+function ownFolder(path: string, id: string, home: string): boolean {
   if (resolve(path) !== path) return false;
   const parent = dirname(path);
-  return dirname(parent) === runFolders() && RUN_FOLDER.exec(basename(parent))?.[1] === id && basename(path) !== '';
+  return dirname(parent) === runFolders(home) && RUN_FOLDER.exec(basename(parent))?.[1] === id && basename(path) !== '';
+}
+
+const kind = (path: string) => {
+  const stat = lstatSync(path, { throwIfNoEntry: false });
+  return !stat ? 'none' : stat.isSymbolicLink() ? 'link' : stat.isDirectory() ? 'folder' : stat.isFile() ? 'file' : 'other';
+};
+
+// The git directory a checkout's .git file names, as git reads it: relative to the checkout, when
+// worktree.useRelativePaths wrote it so.
+function dotGitTarget(checkout: string): string | undefined {
+  if (kind(join(checkout, '.git')) !== 'file') return undefined;
+  const line = /^gitdir: (.+)$/.exec(read(join(checkout, '.git')) ?? '');
+  return line ? real(resolve(checkout, line[1]!)) : undefined;
+}
+
+// What is on disk at a run's checkout is what it was made as: a folder, not a link that would have git remove
+// whatever it leads to, whose .git names the run's record. A checkout git stopped before writing its .git
+// holds nothing git would follow. Missing parts are fine: there is nothing there to remove.
+function asMade(wt: RunWorktree): boolean {
+  const parent = kind(dirname(wt.path));
+  if (parent === 'none') return true;
+  if (parent !== 'folder') return false;
+  const checkout = kind(wt.path);
+  if (checkout === 'none') return true;
+  if (checkout !== 'folder') return false;
+  if (kind(join(wt.path, '.git')) === 'none') return true;
+  return dotGitTarget(wt.path) === real(wt.gitDir);
 }
 
 // git looks for a repository in every folder above the one it starts in; see probeRepo.
@@ -58,12 +120,13 @@ type Limit = { signal?: AbortSignal; deadline: number };
 type Ran = { code: number | null; stdout: string; stderr: string; stopped?: string };
 
 // git in its own process group, so a timeout or a stop also ends the git it starts for the checkout itself.
+// Replace refs would have it read another commit in place of the one asked for, and check out its tree.
 function git(args: string[], cwd: string, env: Record<string, string>, limit: Limit): Promise<Ran> {
   return new Promise((done) => {
     if (limit.signal?.aborted) return done({ code: null, stdout: '', stderr: '', stopped: STOPPED });
     const left = limit.deadline - Date.now();
     if (left <= 0) return done({ code: null, stdout: '', stderr: '', stopped: TIMED_OUT });
-    const child = spawn('git', ['--no-pager', ...args], { cwd, env: gitEnv(env), detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn('git', ['--no-pager', ...args], { cwd, env: gitEnv({ ...env, GIT_NO_REPLACE_OBJECTS: '1' }), detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
     let stdout = '';
     let stderr = '';
     let stopped: string | undefined;
@@ -122,7 +185,7 @@ function records(commonDir: string): GitRecord[] {
 // while making the checkout and takes its record away.
 async function discard(commonDir: string, path: string, owns: (r: GitRecord) => boolean, made = false) {
   const limit = { deadline: Date.now() + CLEANUP_MS };
-  if (records(commonDir).some(owns)) await git(['--git-dir', commonDir, 'worktree', 'remove', '--force', '--force', path], runFolders(), {}, limit);
+  if (records(commonDir).some(owns)) await git(['--git-dir', commonDir, 'worktree', 'remove', '--force', '--force', path], commonDir, {}, limit);
   let dropped = false;
   for (const record of records(commonDir).filter(owns)) {
     rmSync(record.dir, { recursive: true, force: true });
@@ -150,15 +213,27 @@ export async function addRunWorktree(root: string, head: string, id: string, opt
   if (state.kind === 'unsafe') return { error: state.why };
   if (state.head === null) return { error: 'this repository has no commits yet, so there is nothing to check out' };
   if (state.head !== head) return { error: 'HEAD moved since the run was planned, so the checkout would not be the commit the run was asked about' };
+  // Grafts give a commit other parents than it records, and GIT_NO_REPLACE_OBJECTS does not turn them off.
+  if (kind(join(state.commonDir, 'info', 'grafts')) !== 'none') return { error: 'this repository has grafts, which make git show other history than its commits record, so Trimates cannot be sure what the checkout would hold' };
   if (options.signal?.aborted) return { error: STOPPED };
 
   const limit = { signal: options.signal, deadline: Date.now() + (options.timeoutMs ?? WORKTREE_TIMEOUT_MS) };
   const reason = lockReason(id);
+  const runs = runsFolder(home, true);
+  if (typeof runs !== 'string') return runs ?? { error: 'Trimates could not make a folder for the run’s checkout' };
   let parent: string;
   try {
-    parent = real(await mkdtemp(join(tmpdir(), `trimates-run-${id}-`)));
+    parent = real(await mkdtemp(join(runs, `trimates-run-${id}-`)));
   } catch (error) {
-    return { error: `Trimates could not make a temporary folder for the run’s checkout: ${(error as Error).message}` };
+    return { error: `Trimates could not make a folder for the run’s checkout: ${(error as Error).message}` };
+  }
+  // A folder whose owner is gone is one a sweep may take away, so the owner is written before anything else.
+  try {
+    if (dirname(parent) !== runs) throw new Error(`it was made at ${parent}`);
+    writeFileSync(join(parent, 'owner'), `${process.pid}\n`, { flag: 'wx', mode: 0o600 });
+  } catch (error) {
+    rmSync(parent, { recursive: true, force: true });
+    return { error: `Trimates could not make a folder for the run’s checkout: ${(error as Error).message}` };
   }
   // Named after the project folder, so tools that read the folder's name see the project's.
   const path = join(parent, basename(state.root) || 'checkout');
@@ -174,7 +249,9 @@ export async function addRunWorktree(root: string, head: string, id: string, opt
 async function make(root: string, commonDir: string, path: string, head: string, reason: string, home: string, limit: Limit): Promise<Omit<RunWorktree, 'id'> | { error: string }> {
   // --lock with its reason is written with the record, before the checkout, so no prune can take a record
   // that is half made, and every record of a run carries its owner from the start.
-  const added = await git(['worktree', 'add', '--quiet', '--detach', '--lock', '--reason', reason, path, head], root, ceiling(real(home)), limit);
+  // git copies the project's sparse-checkout settings to the new checkout, which would then hold only part of
+  // the project; settings given with -c outrank every config file, config.worktree included.
+  const added = await git(['-c', 'core.sparseCheckout=false', '-c', 'core.sparseCheckoutCone=false', '-c', 'index.sparse=false', 'worktree', 'add', '--quiet', '--detach', '--lock', '--reason', reason, path, head], root, ceiling(real(home)), limit);
   if (added.stopped) return { error: added.stopped };
   if (added.code !== 0) return { error: partialCloneNote(added.stderr, added.code, root) ?? `git could not make the run’s checkout: ${firstLine(added.stderr)}` };
 
@@ -190,13 +267,25 @@ async function make(root: string, commonDir: string, path: string, head: string,
   const checkedOut = await git(['rev-parse', '--verify', '-q', 'HEAD'], path, inside, limit);
   if (checkedOut.stopped) return { error: checkedOut.stopped };
   if (checkedOut.stdout.trim() !== head) return { error: 'the run’s checkout is not at the commit the run was planned on, so Trimates took it away' };
+
+  // S marks a file git left out of the checkout.
+  const files = await git(['ls-files', '-t', '-z'], path, inside, limit);
+  if (files.stopped) return { error: files.stopped };
+  if (files.code !== 0) return { error: 'git could not list the files in the run’s checkout, so Trimates took it away' };
+  if (files.stdout.split('\0').some((entry) => entry.startsWith('S ')))
+    return { error: 'git left some of the project’s files out of the run’s checkout, as a sparse checkout does, so Trimates took it away' };
   return { path, gitDir, commonDir, head };
 }
 
 // Takes away a run's checkout and git's record of it, and nothing else: a checkout outside Trimates' own
-// folders, or a record without a run's lock, is refused.
-export async function removeRunWorktree(wt: RunWorktree): Promise<{ removed: true } | { error: string }> {
-  if (!RUN_ID.test(wt.id) || !ownFolder(wt.path, wt.id) || dirname(wt.gitDir) !== join(wt.commonDir, 'worktrees')) return { error: NOT_OURS };
+// folders, or a record without a run's lock, is refused. home is an option only so tests can stand in a
+// folder for it.
+export async function removeRunWorktree(wt: RunWorktree, options: Pick<WorktreeOptions, 'home'> = {}): Promise<{ removed: true } | { error: string }> {
+  const home = options.home ?? homedir();
+  if (!RUN_ID.test(wt.id) || !ownFolder(wt.path, wt.id, home) || dirname(wt.gitDir) !== join(wt.commonDir, 'worktrees')) return { error: NOT_OURS };
+  const runs = runsFolder(home, false);
+  if (runs && typeof runs !== 'string') return runs;
+  if (!asMade(wt)) return { error: NOT_OURS };
   const owns = (r: GitRecord) => r.dir === wt.gitDir && r.gitdir === join(wt.path, '.git') && LOCK_REASON.exec(r.locked ?? '')?.[1] === wt.id;
   const record = records(wt.commonDir).find((r) => r.dir === wt.gitDir);
   if (record && !owns(record)) return { error: NOT_OURS };
@@ -234,22 +323,73 @@ function listed(stdout: string): Listed[] {
 }
 
 // What a run that crashed left behind: checkouts whose lock names a run whose process is gone, or whose
-// folder is gone, in Trimates' own folders. Returns the paths it took away.
+// folder is gone, in Trimates' own folders, and run folders no record names whose owner is gone. Returns the
+// paths it took away.
 export async function pruneRunWorktrees(root: string, options: WorktreeOptions = {}): Promise<string[]> {
   const home = options.home ?? homedir();
   const state = probeRepo(root, home);
-  if (state.kind !== 'git') return [];
-  const list = await git(['worktree', 'list', '--porcelain', '-z'], state.root, ceiling(real(home)), { signal: options.signal, deadline: Date.now() + (options.timeoutMs ?? WORKTREE_TIMEOUT_MS) });
+  const removed = state.kind === 'git' ? await pruneRecords(state.root, state.commonDir, home, options) : [];
+  return [...removed, ...sweep(home)];
+}
+
+async function pruneRecords(root: string, commonDir: string, home: string, options: WorktreeOptions): Promise<string[]> {
+  const list = await git(['worktree', 'list', '--porcelain', '-z'], root, ceiling(real(home)), { signal: options.signal, deadline: Date.now() + (options.timeoutMs ?? WORKTREE_TIMEOUT_MS) });
   if (list.code !== 0) return [];
   const removed: string[] = [];
   for (const entry of listed(list.stdout)) {
     const lock = LOCK_REASON.exec(entry.locked ?? '');
-    if (!lock || !ownFolder(entry.path, lock[1]!)) continue;
+    if (!lock || !ownFolder(entry.path, lock[1]!, home)) continue;
     if (alive(Number(lock[2])) && existsSync(entry.path)) continue;
-    const record = records(state.commonDir).find((r) => r.gitdir === join(entry.path, '.git') && r.locked === entry.locked);
+    const record = records(commonDir).find((r) => r.gitdir === join(entry.path, '.git') && r.locked === entry.locked);
     if (!record) continue;
-    const gone = await removeRunWorktree({ id: lock[1]!, path: entry.path, gitDir: record.dir, commonDir: state.commonDir, head: '' });
+    const gone = await removeRunWorktree({ id: lock[1]!, path: entry.path, gitDir: record.dir, commonDir, head: '' }, { home });
     if ('removed' in gone) removed.push(entry.path);
   }
   return removed;
+}
+
+// A run folder some record still names is left to the prune of that record's repository, which knows whether
+// its run is still going: its checkout's .git names a record whose gitdir names the checkout back.
+function named(folder: string): boolean {
+  let names: string[];
+  try {
+    names = readdirSync(folder);
+  } catch {
+    return true;
+  }
+  for (const name of names) {
+    const checkout = join(folder, name);
+    if (kind(checkout) !== 'folder') continue;
+    const record = dotGitTarget(checkout);
+    const back = record && read(join(record, 'gitdir'));
+    if (back && real(resolve(record, back)) === real(join(checkout, '.git'))) return true;
+  }
+  return false;
+}
+
+// Run folders left by a run that crashed before it had a record, or after its record was taken away: those
+// no record names whose owner is gone, or that never got an owner and are over an hour old. rmSync takes
+// links away without following them.
+function sweep(home: string): string[] {
+  const runs = runsFolder(home, false);
+  if (typeof runs !== 'string') return [];
+  const swept: string[] = [];
+  let names: string[];
+  try {
+    names = readdirSync(runs);
+  } catch {
+    return [];
+  }
+  for (const name of names) {
+    const folder = join(runs, name);
+    const stat = lstatSync(folder, { throwIfNoEntry: false });
+    if (!RUN_FOLDER.test(name) || !stat?.isDirectory() || named(folder)) continue;
+    const owner = kind(join(folder, 'owner')) === 'file' ? /^([1-9][0-9]*)$/.exec(read(join(folder, 'owner')) ?? '') : null;
+    if (owner ? alive(Number(owner[1])) : Date.now() - stat.mtimeMs < UNOWNED_MS) continue;
+    try {
+      rmSync(folder, { recursive: true, force: true });
+      swept.push(folder);
+    } catch {}
+  }
+  return swept;
 }
