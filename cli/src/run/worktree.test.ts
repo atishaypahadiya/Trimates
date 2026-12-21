@@ -42,8 +42,10 @@ afterAll(() => {
   rmSync(home, { recursive: true, force: true });
 });
 
+// A commit starts git's maintenance in the background, which holds objects/maintenance.lock for a moment and
+// would show up in a snapshot of .git taken just then.
 const git = (cwd: string, ...args: string[]) =>
-  execFileSync('git', ['-c', 'core.hooksPath=/dev/null', '-c', 'commit.gpgsign=false', '-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { cwd, env: plainEnv, stdio: ['ignore', 'pipe', 'pipe'] }).toString().trim();
+  execFileSync('git', ['-c', 'core.hooksPath=/dev/null', '-c', 'commit.gpgsign=false', '-c', 'maintenance.auto=false', '-c', 'gc.auto=0', '-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { cwd, env: plainEnv, stdio: ['ignore', 'pipe', 'pipe'] }).toString().trim();
 const plain = (cwd: string, ...args: string[]) => spawnSync('git', args, { cwd, env: { ...plainEnv, GIT_PAGER: 'cat', GIT_OPTIONAL_LOCKS: '0' }, stdio: ['ignore', 'pipe', 'pipe'] });
 
 // A git first on PATH for the git Trimates runs, which runs body before the real git; the test's own git
