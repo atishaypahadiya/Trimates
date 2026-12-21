@@ -19,7 +19,8 @@ export type RunPlan = { id: string; scope: string; parts: RunPart[]; phases: rea
 export type PartResult = { inspector: Inspector; findings: ProvedFinding[]; couldntTest?: string; partial?: string };
 
 // The checkout a report-only run reads in place of the project: a worktree of the project's repository,
-// detached at HEAD, in a temporary folder of Trimates' own. git keeps its record of it in gitDir, under the
-// repository's own .git (commonDir); that record is all a run writes to the repository, and it goes when the
-// run does. Inspectors may read gitDir and commonDir, for history, and write to neither.
+// detached at HEAD, in a folder of Trimates' own under ~/Library/Caches/Trimates/runs, which no fenced program
+// may write to. git keeps its record of it in gitDir, under the repository's own .git (commonDir); that record
+// is all a run writes to the repository, and it goes when the run does. Inspectors may read both, for
+// history, and write to neither.
 export type RunWorktree = { id: string; path: string; gitDir: string; commonDir: string; head: string };
