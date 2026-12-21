@@ -267,13 +267,14 @@ describe('the fence profile', () => {
     expect(lines[8]).toContain(`(subpath "${home}/.claude")`);
     expect(lines[8]).not.toContain('Library/Keychains');
     expect(lines[9]).toBe('(deny process-exec (literal "/usr/bin/open"))');
-    expect(lines).toHaveLength(10);
+    expect(lines.slice(10)).toEqual(['(deny file-clone)', '(deny file-mount)', '(deny file-unmount)']);
+    expect(lines).toHaveLength(13);
   });
 
   it('names credentials only under the home folder and the project, so the system\'s certificates stay readable', () => {
     const home = temp('home');
     const project = temp('project');
-    const read = fenceProfile({ protect: [project], home }).split('\n').at(-2)!;
+    const read = fenceProfile({ protect: [project], home }).split('\n').at(-5)!;
     expect(read).toContain(`^${home.replace(/\./g, '\\.')}/(.*/)?\\.[eE][nN][vV]`);
     expect(read).toContain(`^${project.replace(/\./g, '\\.')}/(.*/)?\\.[eE][nN][vV]`);
     expect(read).not.toMatch(/regex #"\^\/etc|regex #"\^\/private\/etc/);

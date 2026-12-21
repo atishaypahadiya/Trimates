@@ -121,5 +121,12 @@ export function fenceProfile(fence: Fence): string {
     // An allow with nothing in it would allow every program, so an empty list allows none.
     ...(fence.exec ? ['(deny process-exec)', ...(execAllowed(fence) ? [`(allow process-exec${execAllowed(fence)})`] : [])] : []),
     ...(fence.noLinks ? ['(deny file-link)', '(deny file-write-create (vnode-type SYMLINK))'] : []),
+    // Seatbelt checks a clone against the one folder named, so a clone of a folder would carry out every file
+    // the read rules keep in it; cp and copyFile fall back to copying, file by file, each checked.
+    '(deny file-clone)',
+    // A disk image mounted over a folder above a guarded one would stand in for it, hooks and all, without a
+    // write to anything the fence guards.
+    '(deny file-mount)',
+    '(deny file-unmount)',
   ].join('\n');
 }

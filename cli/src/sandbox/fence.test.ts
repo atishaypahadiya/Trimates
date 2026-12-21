@@ -155,3 +155,64 @@ describe('a hidden folder in a scratch folder', () => {
     expect(readdirSync(hidden)).toEqual(['conversation.json']);
   });
 });
+
+// A shell command inside the fence: its exit status and what it printed.
+const fencedShell = (fence: Fence, command: string) => {
+  const r = spawnSync('/usr/bin/sandbox-exec', ['-p', fenceProfile(fence), '/bin/sh', '-c', command], { encoding: 'utf8' });
+  return { status: r.status, out: `${r.stdout}${r.stderr}` };
+};
+
+describe('a copy-on-write clone of a folder', () => {
+  // Seatbelt checks a clone against the folder named, not the files inside it, so a clone of a folder that
+  // holds a credential, or a hidden folder, would carry them somewhere readable.
+  it('cannot carry a credential file or a hidden folder out to where the fence would let them be read', () => {
+    const s = temp('clone');
+    const home = join(s, 'home');
+    const project = join(home, 'projects', 'shop');
+    mkdirSync(project, { recursive: true });
+    mkdirSync(join(home, '.trimates'), { recursive: true });
+    writeFileSync(join(project, 'db-secret.txt'), 'DB_PASSWORD=hunter2-clone\n');
+    writeFileSync(join(home, '.trimates', 'conversation.json'), '{"said":"private-clone"}\n');
+    const fence: Fence = { protect: [project, join(home, '.trimates')], home, hide: [join(home, '.trimates')] };
+
+    expect(fencedShell(fence, `cat '${join(project, 'db-secret.txt')}'`).status).not.toBe(0);
+    const project2 = join(s, 'p2');
+    const home2 = join(s, 'h2');
+    // clonefile(2) on the folder itself, as one call: cp -c clones file by file, each of which the fence checks.
+    const clone = (from: string, to: string) => `/usr/bin/python3 -c 'import ctypes,sys; sys.exit(ctypes.CDLL(None).clonefile(sys.argv[1].encode(), sys.argv[2].encode(), 0))' '${from}' '${to}'`;
+    const r = fencedShell(fence, `${clone(project, project2)}; ${clone(home, home2)}; cat '${join(project2, 'db-secret.txt')}' '${join(home2, '.trimates', 'conversation.json')}'`);
+    expect(r.out).not.toContain('hunter2-clone');
+    expect(r.out).not.toContain('private-clone');
+    expect(existsSync(project2)).toBe(false);
+    expect(existsSync(home2)).toBe(false);
+  }, 30_000);
+
+  it('still lets a plain copy be made, which falls back from a clone', () => {
+    const s = temp('copy');
+    writeFileSync(join(s, 'a.txt'), 'plain\n');
+    const r = fencedShell({ protect: [join(s, 'kept')], home: s }, `cp '${join(s, 'a.txt')}' '${join(s, 'b.txt')}' && cat '${join(s, 'b.txt')}'`);
+    expect(r).toMatchObject({ status: 0 });
+    expect(r.out).toContain('plain');
+  }, 30_000);
+});
+
+describe('a disk image mounted inside the fence', () => {
+  // Mounted over a folder above a protected one, an image's own .git/hooks would stand in for the real ones
+  // without a write to anything protected.
+  it('cannot be attached at all', () => {
+    const s = temp('mount');
+    const image = join(s, 'img.dmg');
+    spawnSync('hdiutil', ['create', '-quiet', '-size', '1m', '-fs', 'HFS+', '-volname', 'planted', '-ov', image], { encoding: 'utf8' });
+    expect(existsSync(image)).toBe(true);
+    const over = join(s, 't1');
+    const project = join(over, 'proj');
+    gitFolder(project);
+    try {
+      const r = fencedShell({ protect: [project], home: s, offline: true }, `hdiutil attach -quiet -nobrowse -mountpoint '${over}' '${image}'`);
+      expect(r.status).not.toBe(0);
+      expect(spawnSync('mount', { encoding: 'utf8' }).stdout).not.toContain(over);
+    } finally {
+      if (spawnSync('mount', { encoding: 'utf8' }).stdout.includes(over)) spawnSync('hdiutil', ['detach', '-force', over]);
+    }
+  }, 60_000);
+});
