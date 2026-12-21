@@ -1,7 +1,7 @@
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { existsSync, lstatSync, readdirSync, realpathSync } from 'node:fs';
 import { basename, dirname } from 'node:path';
-import { GIT_LOCATION, withoutGitLocation } from './git-location.js';
+import { GIT_LOCATION, withoutInheritedGit } from './git-location.js';
 import { holdsSecrets, isSecret, resolvePath, SECRET_GLOBS, tidy } from './paths.js';
 import type { ToolContext } from './types.js';
 import { globToRegExp } from './walk.js';
@@ -689,13 +689,16 @@ export const GIT_SAFETY: Readonly<Record<string, string>> = {
   // A partial clone missing an object fetches it with its own settings, an ssh command among them, on
   // whatever git command needed it; a nested one's settings are never checked.
   GIT_NO_LAZY_FETCH: '1',
+  // core.attributesFile and the empty-tree source leave the system's gitattributes, which can name a filter
+  // the global config sets up.
+  GIT_ATTR_NOSYSTEM: '1',
 };
 
 export { GIT_LOCATION };
 
 // What each git Trimates' own checks run gets: Trimates' environment less any variable that would point it at
-// another repository, then the caller's, then the safety settings, which nothing overrides.
-export const gitEnv = (env: Record<string, string> = {}): NodeJS.ProcessEnv => ({ ...withoutGitLocation(process.env), ...env, ...GIT_SAFETY });
+// another repository or outrank the safety settings, then the caller's, then the safety settings.
+export const gitEnv = (env: Record<string, string> = {}): NodeJS.ProcessEnv => ({ ...withoutInheritedGit(process.env), ...env, ...GIT_SAFETY });
 
 // git stops on an object a partial clone has not fetched, since Trimates runs it with that fetch off: say so,
 // where git says only that the object is bad or could not be fetched.
@@ -730,7 +733,7 @@ const without = (env: NodeJS.ProcessEnv, name: string) => {
 // pager, no colour, and git with the repository's own programs turned off.
 // CDPATH goes too: with it, cd .ssh could land in ~/.ssh, which the path checks would not see.
 export const commandEnv = (env: NodeJS.ProcessEnv): NodeJS.ProcessEnv => ({
-  ...withoutGitLocation(without(without(env, 'GIT_EXTERNAL_DIFF'), 'CDPATH')),
+  ...withoutInheritedGit(without(env, 'CDPATH')),
   CI: '1',
   PAGER: 'cat',
   GIT_PAGER: 'cat',
