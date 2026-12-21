@@ -1,5 +1,5 @@
 import { realpathSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { HOME_SECRETS } from '../tools/paths.js';
 
 // The macOS sandbox profile every program Trimates hands work to runs in: coding agents and inspectors.
@@ -41,7 +41,7 @@ export type Fence = {
   state?: string[];
   // Credentials the agent itself must read to sign in, left readable for it alone.
   ownSecrets?: string[];
-  // Folders it may not read either: Trimates' home, with saved conversations.
+  // Folders it may neither read nor write in: Trimates' home, with saved conversations.
   hide?: string[];
   // Folders whose files it may read whatever their names, a scanner's project and its own code among them.
   // The home folder's credential folders and the hidden ones stay refused inside them.
@@ -60,6 +60,13 @@ export type Fence = {
   execUnder?: string[];
   // No link of either kind made anywhere: one could point what Trimates reads afterwards at a credential.
   noLinks?: boolean;
+};
+
+// Every folder above each path, up to the root, less those inside one of the paths themselves.
+const above = (paths: string[]) => {
+  const out = new Set<string>();
+  for (const p of paths) for (let d = dirname(p); !out.has(d); d = dirname(d)) out.add(d);
+  return [...out].filter((d) => !paths.some((p) => d === p || d.startsWith(`${p}/`)));
 };
 
 const execAllowed = (fence: Fence) =>
@@ -82,6 +89,13 @@ export function fenceProfile(fence: Fence): string {
   const names = roots.flatMap((root) => SECRET_PARTS.map((part) => ` (regex #"^${literal(root)}/(.*/)?${part}(/.*)?$")`)).join('');
   // Each file as named, not resolved: resolving would turn a link to .env into a rule that allows .env.
   const examples = (fence.envExamples ?? []).map((p) => ` (literal ${quote(p)})`).join('');
+  // A hidden folder is not written in either: a file moved out of it could be read where it lands.
+  const hidden = real(fence.hide ?? []);
+  const guarded = [...new Set([...protect, ...hidden])];
+  // Seatbelt judges a write by the path it goes to at that moment, so a folder above a guarded one that sits
+  // in a scratch folder could be renamed, written in under its new name and renamed back. Each is refused as
+  // itself alone, which leaves making and removing every other file beside it to go on as before.
+  const fixed = above(guarded).map((p) => ` (literal ${quote(p)})`).join('');
   return [
     '(version 1)',
     '(allow default)',
@@ -89,15 +103,15 @@ export function fenceProfile(fence: Fence): string {
     `(allow file-write*${subpaths([...SCRATCH, ...state])})`,
     // A link made there could lead a later write anywhere; a hard link from elsewhere Seatbelt already refuses.
     ...(state.length ? [`(deny file-write*${state.map((p) => ` (regex #"^${literal(p)}/${CONFIG}$")`).join('')})`, `(deny file-link${subpaths(state)})`, `(deny file-write-create (require-all (require-any${subpaths(state)}) (vnode-type SYMLINK)))`] : []),
-    ...(protect.length ? [`(deny file-write*${subpaths(protect)})`] : []),
+    ...(guarded.length ? [`(deny file-write*${subpaths(guarded)}${fixed})`] : []),
     ...(fence.readable?.length || examples
       ? [
           `(deny file-read*${names})`,
           ...(fence.readable?.length ? [`(allow file-read*${subpaths(real(fence.readable))})`] : []),
           ...(examples ? [`(allow file-read*${examples})`] : []),
-          `(deny file-read*${subpaths([...secrets, ...real(fence.hide ?? [])])})`,
+          `(deny file-read*${subpaths([...secrets, ...hidden])})`,
         ]
-      : [`(deny file-read*${subpaths([...secrets, ...real(fence.hide ?? [])])}${names})`]),
+      : [`(deny file-read*${subpaths([...secrets, ...hidden])}${names})`]),
     // An agent that cannot find its sign-in starts a new one in the browser (seen with agy); it should fail
     // instead, for the person to sign in to it outside Trimates.
     `(deny process-exec (literal "${OPEN}"))`,

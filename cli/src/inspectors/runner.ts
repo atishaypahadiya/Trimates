@@ -1,6 +1,6 @@
-import { closeSync, constants, existsSync, fstatSync, mkdtempSync, openSync, readFileSync, readSync, realpathSync, rmSync, statSync } from 'node:fs';
+import { closeSync, constants, existsSync, fstatSync, lstatSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, realpathSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { onPath, startOf } from '../agents/detect.js';
 import { agentEnv } from '../agents/env.js';
 import type { Fence } from '../sandbox/fence.js';
@@ -174,6 +174,36 @@ export function worktreeGit(target: string, given: Pick<RunWorktree, 'gitDir' | 
   return refused ? { error: refused } : { gitDir, commonDir };
 }
 
+// The folders of the repository's .git whose files can have a credential's name: git's stores of refs and
+// reflogs (rotate-secret). Object names are hex, and HEAD, config, packed-refs and info/ are read as any file
+// is. A checkout can sit inside .git (a bare repository with its worktrees in it), so .git is not opened whole.
+// A link here could lead anywhere, so only a folder of its own counts.
+function historyStores(commonDir: string): string[] {
+  return ['refs', 'logs', 'reftable'].map((d) => join(commonDir, d)).filter((d) => {
+    try {
+      return lstatSync(d).isDirectory();
+    } catch {
+      return false;
+    }
+  });
+}
+
+// The person's own checkouts of the repository: the folder its .git is in, and each worktree git keeps a record
+// of. Only the run's checkout is inspected, but the others can sit in a temporary folder the fence leaves
+// writable.
+function checkouts(commonDir: string): string[] {
+  const found = basename(commonDir) === '.git' ? [dirname(commonDir)] : [];
+  let records: string[] = [];
+  try {
+    records = readdirSync(join(commonDir, 'worktrees'));
+  } catch {}
+  for (const id of records) {
+    const named = gitLine(join(commonDir, 'worktrees', id, 'gitdir'))?.trim();
+    if (named && isAbsolute(named)) found.push(dirname(named));
+  }
+  return found;
+}
+
 const failed = (error: string, ms = 0, raw: string[] = []): InspectorResult => ({ status: 'error', counts: noCounts(), findings: [], error, ms, raw });
 
 // One read-only run of an inspector, inside the fence: it writes nothing but its report, in a folder of
@@ -187,6 +217,8 @@ export function inspect(request: InspectRequest): Inspection {
   const git = request.worktree ? worktreeGit(target, request.worktree, home) : undefined;
   if (git && 'error' in git) return notRun(git.error);
   const history = git ? [git.gitDir, git.commonDir] : [];
+  const stores = git ? [git.gitDir, ...historyStores(git.commonDir)] : [];
+  const theirs = git ? checkouts(git.commonDir) : [];
   const page = adapter.input === 'page' ? pageAddress(request.url) : undefined;
   if (page && 'error' in page) return notRun(page.error);
   // It was found when Trimates started, and its checkout can have moved or gone since: the link on PATH then
@@ -215,11 +247,11 @@ export function inspect(request: InspectRequest): Inspection {
     // Its own checkout too: Itten writes its timings there unless told otherwise. A worktree's .git is a file,
     // so the repository it leads to is not inside the project and is protected on its own: it can sit in a
     // temporary folder the fence leaves writable.
-    protect: [projectRoot(target), request.trimatesHome, code, ...history],
+    protect: [projectRoot(target), request.trimatesHome, code, ...history, ...theirs],
     home,
     hide: [request.trimatesHome],
     // History is read by ref and object, and a ref can have a credential's name (rotate-secret).
-    readable: adapter.readsSecrets ? [target, code, ...history] : [code],
+    readable: adapter.readsSecrets ? [target, code, ...stores] : [code],
     offline: adapter.offline,
     ...(page ? { onlyPort: page.port } : {}),
     noLinks: true,

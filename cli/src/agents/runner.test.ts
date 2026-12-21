@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { type FakeAgentPlan, fakeAgents, gone } from '../test/fake-agents.js';
 import { MAX_ARGV_PROMPT } from './adapters.js';
@@ -258,8 +258,11 @@ describe('the fence profile', () => {
     expect(lines[4]).toMatch(new RegExp(`^\\(deny file-write\\* \\(regex #"\\^${state.replace(/[.]/g, '\\\\\\.')}/\\(\\.\\*/\\)\\?`));
     expect(lines[5]).toBe(`(deny file-link (subpath "${state}"))`);
     expect(lines[6]).toBe(`(deny file-write-create (require-all (require-any (subpath "${state}")) (vnode-type SYMLINK)))`);
-    // The link is followed to the project; a folder that does not exist names nothing.
-    expect(lines[7]).toBe(`(deny file-write* (subpath "${project}"))`);
+    // The link is followed to the project; a folder that does not exist names nothing. Each folder above the
+    // project is refused as itself, up to the root.
+    const above: string[] = [];
+    for (let d = dirname(project); above.at(-1) !== '/'; d = dirname(d)) above.push(d);
+    expect(lines[7]).toBe(`(deny file-write* (subpath "${project}")${above.map((d) => ` (literal "${d}")`).join('')})`);
     expect(lines[8]).toContain(`(subpath "${home}/.ssh")`);
     expect(lines[8]).toContain(`(subpath "${home}/.claude")`);
     expect(lines[8]).not.toContain('Library/Keychains');

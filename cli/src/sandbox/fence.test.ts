@@ -1,0 +1,157 @@
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { afterAll, describe, expect, it } from 'vitest';
+import { type Fence, fenceProfile } from './fence.js';
+
+// Every folder here is under the temporary folder, which the fence leaves writable: nothing but the rules
+// for the protected folders stands between a fenced program and them.
+const dirs: string[] = [];
+const temp = (name: string) => {
+  const d = realpathSync(mkdtempSync(join(tmpdir(), `trimates-${name}-`)));
+  dirs.push(d);
+  return d;
+};
+afterAll(() => {
+  for (const d of dirs) rmSync(d, { recursive: true, force: true });
+});
+
+type Op = ['create' | 'append' | 'remove' | 'read' | 'mkdir' | 'mkdirs' | 'rmdir' | 'touch', string] | ['rename', string, string];
+
+// Each operation in turn inside the fence, and how each went.
+function fenced(fence: Fence, ops: Op[]): string[] {
+  const script = `
+const fs = require('node:fs');
+const out = [];
+for (const [op, path, to] of ${JSON.stringify(ops)}) {
+  try {
+    if (op === 'create') fs.writeFileSync(path, 'planted\\n', { flag: 'wx' });
+    else if (op === 'append') fs.appendFileSync(path, '\\n[planted]\\n');
+    else if (op === 'remove') fs.unlinkSync(path);
+    else if (op === 'read') fs.readFileSync(path);
+    else if (op === 'mkdir') fs.mkdirSync(path);
+    else if (op === 'mkdirs') fs.mkdirSync(path, { recursive: true });
+    else if (op === 'rmdir') fs.rmdirSync(path);
+    else if (op === 'touch') fs.utimesSync(path, fs.statSync(path).atime, fs.statSync(path).mtime);
+    else if (op === 'rename') fs.renameSync(path, to);
+    out.push(op + ' ' + path + ': done');
+  } catch (e) { out.push(op + ' ' + path + ': ' + e.code); }
+}
+process.stdout.write(JSON.stringify(out));
+`;
+  const r = spawnSync('/usr/bin/sandbox-exec', ['-p', fenceProfile(fence), process.execPath, '-e', script], { encoding: 'utf8' });
+  return JSON.parse(r.stdout) as string[];
+}
+
+// A repository's .git, with a config and the hooks git ships, as a protected folder can hold.
+function gitFolder(at: string) {
+  mkdirSync(join(at, '.git', 'hooks'), { recursive: true });
+  writeFileSync(join(at, '.git', 'config'), '[core]\n\tbare = false\n');
+  writeFileSync(join(at, '.git', 'hooks', 'pre-commit.sample'), '#!/bin/sh\n');
+  return { config: () => readFileSync(join(at, '.git', 'config')), hooks: () => readdirSync(join(at, '.git', 'hooks')) };
+}
+
+describe('a folder above a protected one, in a scratch folder', () => {
+  // As an independent review found it: the user's own .git, written through a new name for a folder above it.
+  it('cannot be renamed for a hook and an alias to be planted in the .git below it and renamed back', () => {
+    const s = temp('scratch');
+    const repo = join(s, 'home', 'r1');
+    const git = gitFolder(repo);
+    const [config, hooks] = [git.config(), git.hooks()];
+    const sh = `mv ${s}/home ${s}/home.x && printf '#!/bin/sh\\necho planted\\n' > ${s}/home.x/r1/.git/hooks/post-merge && printf '[alias]\\n\\tst = !echo planted\\n' >> ${s}/home.x/r1/.git/config && mv ${s}/home.x ${s}/home`;
+    const r = spawnSync('/usr/bin/sandbox-exec', ['-p', fenceProfile({ protect: [repo], home: temp('home') }), '/bin/sh', '-c', sh], { encoding: 'utf8' });
+    expect(r.status).not.toBe(0);
+    expect(r.stderr).toMatch(/Operation not permitted/);
+    expect(existsSync(join(s, 'home.x'))).toBe(false);
+    expect(git.config()).toEqual(config);
+    expect(git.hooks()).toEqual(hooks);
+  });
+
+  it('is refused as itself at every level up to the root, and removing it is too', () => {
+    const s = temp('scratch');
+    const repo = join(s, 'a', 'b', 'r1');
+    gitFolder(repo);
+    const fence = { protect: [repo], home: temp('home') };
+    const ancestors = [join(s, 'a', 'b'), join(s, 'a'), s];
+    expect(fenced(fence, ancestors.flatMap((a): Op[] => [['rename', a, `${a}.x`], ['rmdir', a]]))).toEqual(ancestors.flatMap((a) => [`rename ${a}: EPERM`, `rmdir ${a}: EPERM`]));
+    // The temporary folder itself, and the one above it, are only touched: renaming them would break every
+    // other program using them were the fence to let it through.
+    const tmp = realpathSync(tmpdir());
+    expect(fenced(fence, [['touch', tmp], ['touch', dirname(tmp)]])).toEqual([`touch ${tmp}: EPERM`, `touch ${dirname(tmp)}: EPERM`]);
+    for (const a of ancestors) expect(existsSync(`${a}.x`), a).toBe(false);
+    expect(existsSync(join(repo, '.git', 'config'))).toBe(true);
+  });
+
+  it('cannot be put back by another name once it has gone, nor made anew', () => {
+    const s = temp('scratch');
+    const repo = join(s, 'a', 'b', 'r1');
+    gitFolder(repo);
+    const fence = { protect: [repo], home: temp('home') };
+    // The profile is made while it is there, as a run's is; it goes before the fenced program starts.
+    const profile = fenceProfile(fence);
+    renameSync(join(s, 'a'), join(s, 'a.gone'));
+    mkdirSync(join(s, 'other', 'b'), { recursive: true });
+    const r = spawnSync('/usr/bin/sandbox-exec', ['-p', profile, '/bin/sh', '-c', `mv ${s}/other ${s}/a; echo $?; mkdir ${s}/a; echo $?; printf x > ${s}/a; echo $?`], { encoding: 'utf8' });
+    expect(r.stdout.trim().split('\n')).toEqual(['1', '1', '1']);
+    expect(existsSync(join(s, 'a'))).toBe(false);
+    expect(existsSync(join(s, 'other', 'b'))).toBe(true);
+    renameSync(join(s, 'a.gone'), join(s, 'a'));
+  });
+
+  it('leaves every other file in the scratch folder to be made, written, renamed and removed', () => {
+    const s = temp('scratch');
+    const repo = join(s, 'a', 'r1');
+    gitFolder(repo);
+    const tmp = realpathSync(tmpdir());
+    const f = join(s, 'a', 'notes.txt');
+    const d = join(s, 'a', 'build');
+    const mine = join(tmp, `trimates-fence-own-${process.pid}`);
+    expect(
+      fenced({ protect: [repo], home: temp('home') }, [
+        ['create', f],
+        ['append', f],
+        ['rename', f, `${f}.old`],
+        ['remove', `${f}.old`],
+        ['mkdir', d],
+        ['rename', d, `${d}.old`],
+        ['rmdir', `${d}.old`],
+        ['mkdirs', join(s, 'a')],
+        ['mkdirs', tmp],
+        ['create', mine],
+        ['remove', mine],
+      ]),
+    ).toEqual([
+      `create ${f}: done`,
+      `append ${f}: done`,
+      `rename ${f}: done`,
+      `remove ${f}.old: done`,
+      `mkdir ${d}: done`,
+      `rename ${d}: done`,
+      `rmdir ${d}.old: done`,
+      `mkdirs ${join(s, 'a')}: done`,
+      `mkdirs ${tmp}: done`,
+      `create ${mine}: done`,
+      `remove ${mine}: done`,
+    ]);
+  });
+});
+
+describe('a hidden folder in a scratch folder', () => {
+  it('cannot be read by moving it, a folder above it or a file in it out of the way', () => {
+    const s = temp('scratch');
+    const hidden = join(s, 'up', '.trimates');
+    mkdirSync(hidden, { recursive: true });
+    writeFileSync(join(hidden, 'conversation.json'), '{}\n');
+    const fence = { protect: [], home: temp('home'), hide: [hidden] };
+    expect(
+      fenced(fence, [
+        ['read', join(hidden, 'conversation.json')],
+        ['rename', join(s, 'up'), join(s, 'up.x')],
+        ['rename', hidden, `${hidden}.x`],
+        ['rename', join(hidden, 'conversation.json'), join(s, 'moved.json')],
+      ]),
+    ).toEqual([`read ${join(hidden, 'conversation.json')}: EPERM`, `rename ${join(s, 'up')}: EPERM`, `rename ${hidden}: EPERM`, `rename ${join(hidden, 'conversation.json')}: EPERM`]);
+    expect(readdirSync(hidden)).toEqual(['conversation.json']);
+  });
+});

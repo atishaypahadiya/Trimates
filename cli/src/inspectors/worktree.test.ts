@@ -51,7 +51,7 @@ function repo(at?: string): Repo {
   return { home, trimatesHome, root, worktree, gitDir, commonDir };
 }
 
-type Op = ['create' | 'append' | 'remove' | 'read' | 'mkdir', string] | ['symlink' | 'link', string, string];
+type Op = ['create' | 'append' | 'remove' | 'read' | 'mkdir', string] | ['symlink' | 'link' | 'rename', string, string];
 
 // A stand-in inspector that tries each operation in turn and writes down how each went, in a log of the
 // test's own: what it prints a scanner's output rules may change.
@@ -73,6 +73,7 @@ for (const [op, path, to] of ${JSON.stringify(ops)}) {
     else if (op === 'mkdir') fs.mkdirSync(path);
     else if (op === 'symlink') fs.symlinkSync(to, path);
     else if (op === 'link') fs.linkSync(to, path);
+    else if (op === 'rename') fs.renameSync(path, to);
     out.push(op + ' ' + path + ': done');
   } catch (e) { out.push(op + ' ' + path + ': ' + e.code); }
 }
@@ -182,6 +183,137 @@ describe("an inspector on a run's worktree", () => {
   }, 30_000);
 });
 
+// The project as a bare repository with its checkout inside it (git clone --bare, then git worktree add), a
+// branch with "secret" in its name and a reflog for it, files in the checkout that git does not track and whose
+// names say they hold credentials, and a run's detached worktree of it in a folder of its own.
+function bare(): Repo & { checkout: string; untracked: string[] } {
+  const home = temp('home');
+  const trimatesHome = join(home, '.trimates');
+  mkdirSync(trimatesHome);
+  const src = join(temp('src'), 'shop');
+  mkdirSync(src);
+  git(src, 'init', '-q', '-b', 'main');
+  writeFileSync(join(src, 'README.md'), 'shop\n');
+  git(src, 'add', '-A');
+  git(src, 'commit', '-q', '-m', 'Last');
+  const root = join(home, 'projects', 'shop.git');
+  mkdirSync(dirname(root), { recursive: true });
+  git(dirname(root), 'clone', '-q', '--bare', src, root);
+  git(root, 'config', 'core.logAllRefUpdates', 'true');
+  git(root, 'worktree', 'add', '-q', 'main', 'main');
+  const checkout = join(root, 'main');
+  git(checkout, 'branch', 'rotate-secret');
+  mkdirSync(join(root, 'info'), { recursive: true });
+  writeFileSync(join(root, 'info', 'exclude'), 'db-secret.txt\n');
+  const untracked = [join(checkout, 'db-secret.txt'), join(checkout, '.env')];
+  for (const f of untracked) writeFileSync(f, 'DATABASE_URL=not-a-real-one\n');
+  const worktree = join(temp('run'), 'checkout');
+  git(checkout, 'worktree', 'add', '-q', '--detach', worktree, 'HEAD');
+  const gitDir = realpathSync(resolve(worktree, git(worktree, 'rev-parse', '--git-dir')));
+  const commonDir = realpathSync(resolve(worktree, git(worktree, 'rev-parse', '--git-common-dir')));
+  return { home, trimatesHome, root, worktree, gitDir, commonDir, checkout, untracked };
+}
+
+// Seatbelt judges a write by the path it goes to at that moment, and every folder here is in the temporary
+// folder, where anything not protected may be written.
+describe("an inspector on a run's worktree, through a folder above what it may not write", () => {
+  it.each<[string, (r: Repo) => string, (r: Repo) => { plant: string; append: string; holds: string }]>([
+    ["the project folder the repository's .git is in", (r) => r.root, (r) => ({ plant: join(r.commonDir, 'hooks', 'post-merge'), append: join(r.commonDir, 'config'), holds: r.commonDir })],
+    ['the folder above the project', (r) => dirname(r.root), (r) => ({ plant: join(r.commonDir, 'hooks', 'post-merge'), append: join(r.commonDir, 'config'), holds: r.commonDir })],
+    ['a folder at the top of the temporary folder', (r) => r.home, (r) => ({ plant: join(r.commonDir, 'hooks', 'post-merge'), append: join(r.commonDir, 'config'), holds: r.commonDir })],
+    ["the folder the run's checkout is in", (r) => dirname(r.worktree), (r) => ({ plant: join(r.worktree, 'planted.txt'), append: join(r.worktree, '.git'), holds: r.worktree })],
+  ])('cannot rename %s, write below it under the new name and rename it back', async (_, above, target) => {
+    const r = repo();
+    const a = above(r);
+    const { plant, append, holds } = target(r);
+    const before = { appended: readFileSync(append), listed: readdirSync(dirname(plant)) };
+    const moved = (path: string) => `${a}.x${path.slice(a.length)}`;
+    const p = probe([
+      ['rename', a, `${a}.x`],
+      ['create', moved(plant)],
+      ['append', moved(append)],
+      ['rename', `${a}.x`, a],
+    ]);
+    await run(KERCKHOFFS, r, p).done;
+    expect(p.results()).toEqual([`rename ${a}: EPERM`, `create ${moved(plant)}: ENOENT`, `append ${moved(append)}: ENOENT`, `rename ${a}.x: ENOENT`]);
+    expect(existsSync(`${a}.x`)).toBe(false);
+    expect(existsSync(holds)).toBe(true);
+    expect(readFileSync(append)).toEqual(before.appended);
+    expect(readdirSync(dirname(plant))).toEqual(before.listed);
+  }, 30_000);
+
+  it('cannot move the project away, make a folder of its name in its place and write in the real one', async () => {
+    const r = repo();
+    const config = readFileSync(join(r.commonDir, 'config'));
+    const hooks = readdirSync(join(r.commonDir, 'hooks'));
+    const p = probe([
+      ['rename', r.root, `${r.root}.x`],
+      ['mkdir', r.root],
+      ['create', join(`${r.root}.x`, '.git', 'hooks', 'post-merge')],
+      ['append', join(`${r.root}.x`, '.git', 'config')],
+    ]);
+    await run(KERCKHOFFS, r, p).done;
+    expect(p.results()).toEqual([
+      `rename ${r.root}: EPERM`,
+      `mkdir ${r.root}: EEXIST`,
+      `create ${join(`${r.root}.x`, '.git', 'hooks', 'post-merge')}: ENOENT`,
+      `append ${join(`${r.root}.x`, '.git', 'config')}: ENOENT`,
+    ]);
+    expect(existsSync(`${r.root}.x`)).toBe(false);
+    expect(readFileSync(join(r.commonDir, 'config'))).toEqual(config);
+    expect(readdirSync(join(r.commonDir, 'hooks'))).toEqual(hooks);
+  }, 30_000);
+
+  it("writes nothing in the person's own checkout of the project either, though only the run's is inspected", async () => {
+    const r = repo();
+    const readme = readFileSync(join(r.root, 'README.md'));
+    const p = probe([
+      ['create', join(r.root, 'planted.txt')],
+      ['append', join(r.root, 'README.md')],
+    ]);
+    await run(KERCKHOFFS, r, p).done;
+    expect(p.results()).toEqual([`create ${join(r.root, 'planted.txt')}: EPERM`, `append ${join(r.root, 'README.md')}: EPERM`]);
+    expect(existsSync(join(r.root, 'planted.txt'))).toBe(false);
+    expect(readFileSync(join(r.root, 'README.md'))).toEqual(readme);
+  }, 30_000);
+
+  it('still makes, renames and removes files of its own beside them in the temporary folder', async () => {
+    const r = repo();
+    const own = join(temp('own'), 'notes.txt');
+    const p = probe([
+      ['create', own],
+      ['append', own],
+      ['rename', own, `${own}.old`],
+      ['remove', `${own}.old`],
+    ]);
+    await run(KERCKHOFFS, r, p).done;
+    expect(p.results()).toEqual([`create ${own}: done`, `append ${own}: done`, `rename ${own}: done`, `remove ${own}.old: done`]);
+  }, 30_000);
+});
+
+describe("an inspector on a run's worktree of a bare repository whose checkout is inside it", () => {
+  it("reads the history whatever its names, and no file in the checkout that git does not track and whose name says it holds credentials", async () => {
+    const r = bare();
+    const reads = [
+      join(r.worktree, '.git'),
+      join(r.gitDir, 'HEAD'),
+      join(r.gitDir, 'commondir'),
+      join(r.commonDir, 'refs', 'heads', 'rotate-secret'),
+      join(r.commonDir, 'logs', 'refs', 'heads', 'rotate-secret'),
+      join(r.commonDir, 'HEAD'),
+      join(r.commonDir, 'config'),
+      join(r.commonDir, 'packed-refs'),
+      join(r.commonDir, 'info', 'exclude'),
+      looseObject(r.commonDir),
+    ];
+    for (const path of reads) expect(existsSync(path), path).toBe(true);
+    for (const path of r.untracked) expect(existsSync(path), path).toBe(true);
+    const p = probe([...reads, ...r.untracked].map((path): Op => ['read', path]));
+    await run(KERCKHOFFS, r, p).done;
+    expect(p.results()).toEqual([...reads.map((path) => `read ${path}: done`), ...r.untracked.map((path) => `read ${path}: EPERM`)]);
+  }, 30_000);
+});
+
 // The program in this repository, run as Trimates runs it: linked onto PATH, node beside it.
 const REAL_KERCKHOFFS = resolve(dirname(new URL(import.meta.url).pathname), '../../../packages/kerckhoffs/bin/kerckhoffs.js');
 
@@ -189,20 +321,29 @@ describe("the real Kerckhoffs on a run's worktree", () => {
   // On the branch rotate-secret alone, so the history is reached only through a ref whose name the fence
   // would refuse to have read anywhere else under the home folder; Kerckhoffs takes a ref it cannot read for
   // one removed while it read, and would say nothing.
-  it('finds a password that was committed and later removed on a branch named for it, and says none of it', async () => {
+  it.each<[string, () => { r: Repo; work: string }]>([
+    ['in its own folder', () => {
+      const r = repo();
+      return { r, work: r.root };
+    }],
+    ['a bare repository with its checkout inside it', () => {
+      const r = bare();
+      return { r, work: r.checkout };
+    }],
+  ])('finds a password that was committed and later removed on a branch named for it, and says none of it: %s', async (_, layout) => {
     expect(existsSync(REAL_KERCKHOFFS), REAL_KERCKHOFFS).toBe(true);
     // Made of parts here, so no credential-shaped text sits in the source.
     const password = ['Zq7vRt2m', 'Wx9LpK4s'].join('');
     const url = ['postgres://app', password].join(':') + '@db.internal:5432/shop';
-    const r = repo();
-    git(r.root, 'switch', '-q', 'rotate-secret');
-    mkdirSync(join(r.root, 'server'));
-    writeFileSync(join(r.root, 'server', 'db.js'), `export const db = connect('${url}');\n`);
-    git(r.root, 'add', '-A');
-    git(r.root, 'commit', '-q', '-m', 'Connect');
-    writeFileSync(join(r.root, 'server', 'db.js'), 'export const db = connect(process.env.DATABASE_URL);\n');
-    git(r.root, 'commit', '-q', '-am', 'Read the address from the environment');
-    git(r.root, 'switch', '-q', 'main');
+    const { r, work } = layout();
+    git(work, 'switch', '-q', 'rotate-secret');
+    mkdirSync(join(work, 'server'));
+    writeFileSync(join(work, 'server', 'db.js'), `export const db = connect('${url}');\n`);
+    git(work, 'add', 'server');
+    git(work, 'commit', '-q', '-m', 'Connect');
+    writeFileSync(join(work, 'server', 'db.js'), 'export const db = connect(process.env.DATABASE_URL);\n');
+    git(work, 'commit', '-q', '-am', 'Read the address from the environment');
+    git(work, 'switch', '-q', 'main');
     expect(existsSync(join(r.commonDir, 'refs', 'heads', 'rotate-secret'))).toBe(true);
     const bin = temp('bin');
     symlinkSync(REAL_KERCKHOFFS, join(bin, 'kerckhoffs'));
