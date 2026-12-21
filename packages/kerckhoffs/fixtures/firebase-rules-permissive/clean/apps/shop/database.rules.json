@@ -1,0 +1,16 @@
+{
+  "rules": {
+    "users": {
+      "$uid": {
+        ".read": "auth != null && auth.uid === $uid",
+        ".write": "auth != null && auth.uid === $uid"
+      }
+    },
+    "carts": {
+      "$cartId": {
+        ".read": "auth != null && data.child('owner').val() === auth.uid",
+        ".write": "auth != null && (!data.exists() || data.child('owner').val() === auth.uid) && newData.child('owner').val() === auth.uid"
+      }
+    }
+  }
+}

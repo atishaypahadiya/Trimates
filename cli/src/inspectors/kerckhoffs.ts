@@ -1,9 +1,9 @@
 import { FINDING_LINE, findingsFromOutput, readReport } from './report.js';
 import { countOf, type Finding, type InspectorAdapter, type Located, noCounts, type Parsed, type RunOutput } from './types.js';
 
-// Kerckhoffs 0.6.0, read from ~/projects/kerckhoffs (bin/kerckhoffs.js and docs/CONTRACT.md) and run on its
-// fixtures, 2026-12-18. Not on npm (the package is private): the program is bin/kerckhoffs.js, linked onto
-// PATH as kerckhoffs.
+// Kerckhoffs 0.6.0, read at its v0.6.0 commit (2a45809) in packages/kerckhoffs (bin/kerckhoffs.js and
+// docs/CONTRACT.md) and run on its fixtures, 2026-12-18. Not on npm (the package is private): the program is
+// bin/kerckhoffs.js, linked onto PATH as kerckhoffs.
 //   kerckhoffs <dir> --out <file>     one scan; the flags may come in any order.
 //   kerckhoffs --version              "kerckhoffs 0.6.0 <commit>"; runs git on its own checkout.
 // The report (report/1) goes to --out. Without --out it goes into Kerckhoffs' own checkout

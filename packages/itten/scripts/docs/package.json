@@ -1,0 +1,9 @@
+{
+  "name": "itten-docs-tools",
+  "private": true,
+  "description": "The linters the documentation tests use. Kept apart from Itten's own package.json, which holds only Playwright.",
+  "devDependencies": {
+    "markdownlint-cli2": "0.24.0",
+    "mermaid": "12.3.0"
+  }
+}

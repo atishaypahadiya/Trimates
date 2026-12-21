@@ -1,0 +1,4 @@
+# Kerckhoffs fixture. Local only, never deployed, never installed.
+source 'https://rubygems.org'
+
+gem 'sinatra', '4.1.1'

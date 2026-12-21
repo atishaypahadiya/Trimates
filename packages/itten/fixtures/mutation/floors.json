@@ -1,0 +1,32 @@
+{
+  "note": "The lowest recall allowed per check: each check's recall in the full run (seed 100, 200 mutants per check), rounded down to 0.05; the first twelve from the run of 19 November 2026, the seven added in 0.6 from the Mutation workflow's run of 16 December 2026, the eight added in 0.7 from its run of 17 December 2026 (run 50027366753). Raised only when a release catches more.",
+  "floors": {
+    "accent-share": 1.0,
+    "clipping": 1.0,
+    "contrast": 1.0,
+    "focus-visible": 1.0,
+    "grid": 1.0,
+    "group-ratio": 1.0,
+    "heading-order": 1.0,
+    "image-aspect": 1.0,
+    "image-broken": 1.0,
+    "image-scale": 1.0,
+    "line-start": 1.0,
+    "measure": 1.0,
+    "motion-layout": 1.0,
+    "overflow": 1.0,
+    "placeholder-text": 1.0,
+    "radius": 1.0,
+    "reduced-motion": 1.0,
+    "repeated-copy": 1.0,
+    "section-density": 1.0,
+    "spacing-scale": 1.0,
+    "spacing-unit": 1.0,
+    "target-size": 1.0,
+    "text-resize": 1.0,
+    "type-scale": 1.0,
+    "typefaces": 1.0,
+    "undeclared-colour": 1.0,
+    "writing-pattern": 1.0
+  }
+}

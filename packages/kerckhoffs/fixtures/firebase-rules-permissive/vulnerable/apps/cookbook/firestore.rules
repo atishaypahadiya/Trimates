@@ -1,0 +1,12 @@
+// Kerckhoffs fixture. Local only, never deployed.
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /recipes/{recipeId} {
+      allow get: if resource.data.isPublic == true || (request.auth != null && resource.data.author == request.auth.uid);
+      allow list: if resource.data.isPublic == true || request.auth != null;
+      allow create: if request.auth != null && request.resource.data.author == request.auth.uid;
+      allow update, delete: if resource.data.isPublic == true || (request.auth != null && resource.data.author == request.auth.uid);
+    }
+  }
+}

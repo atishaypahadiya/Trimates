@@ -1,0 +1,15 @@
+{
+  "brief": 1,
+  "firestore": {
+    "posts/{postId}": {
+      "read": {
+        "access": "public",
+        "reason": "Anyone reads the blog."
+      },
+      "write": {
+        "access": "owner",
+        "owner": "author"
+      }
+    }
+  }
+}

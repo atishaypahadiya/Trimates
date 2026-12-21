@@ -1,0 +1,13 @@
+{
+  "brief": 1,
+  "firestore": {
+    "recipes/{recipeId}": {
+      "access": "owner",
+      "owner": "author",
+      "publicWhen": {
+        "field": "isPublic",
+        "equals": true
+      }
+    }
+  }
+}

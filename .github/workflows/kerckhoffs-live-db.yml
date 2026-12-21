@@ -1,0 +1,42 @@
+# Scans every twin of the live database fixtures with --live-db against a
+# real local Supabase, the database alone, started by the pinned Supabase
+# CLI on 127.0.0.1 (scripts/live-db-check.sh). Nothing outside the runner
+# is contacted but the image registries. Not part of npm test, which needs
+# no Docker.
+name: Kerckhoffs live-db
+
+on:
+  push:
+    branches: [main, 'build-*']
+    # A release tag runs every time: path filters do not apply to tag pushes,
+    # and a bare v* tag is Trimates' own.
+    tags: ['kerckhoffs-v*']
+    # Every change to Kerckhoffs but prose runs this: no check or probe reads a .md file.
+    paths: ['packages/kerckhoffs/**', '!packages/kerckhoffs/**/*.md', '.github/workflows/kerckhoffs-live-db.yml']
+  pull_request:
+    paths: ['packages/kerckhoffs/**', '!packages/kerckhoffs/**/*.md', '.github/workflows/kerckhoffs-live-db.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: packages/kerckhoffs
+
+jobs:
+  live-db:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      # The version matches SUPABASE_CLI_VERSION in scripts/live-db-check.sh.
+      - uses: supabase/setup-cli@689adcfb80d947100a1eab127289b97d1fb07b13 # v3.2.0
+        with:
+          version: 3.7.0
+      - run: bash scripts/live-db-check.sh --stack supabase

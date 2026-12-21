@@ -1,0 +1,9 @@
+# The tool's name in prose is written in title case: Kerckhoffs. Commands,
+# paths and file names are code and are not checked.
+extends: existence
+message: "Write the name as 'Kerckhoffs' in prose, not '%s'."
+level: error
+ignorecase: false
+tokens:
+  - 'KERCKHOFFS'
+  - 'kerckhoffs'

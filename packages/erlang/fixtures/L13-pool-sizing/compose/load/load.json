@@ -1,0 +1,53 @@
+{
+  "note": "Load form (research/load-harness.md) for L13's compose form: the connections the app role holds open at the database, sampled each second (pg_stat_activity). The pool made once per process stays at its size whatever the rate; a pool made per request adds connections with every request until PostgreSQL refuses more (\"too many clients already\"). A twin reports when it holds at least three times the other's connections, and at least 30. The per-request pool's step runs last, after the decoy, and the next repeat starts a fresh twin and database. L13-c1, pools across processes over max_connections, is a sum over the deployment's configuration and stays with the static check. Each step runs at a fixed arrival rate (k6), each twin judged against the other over 3 repeats, every finding under the timing rule. defects are what the planted twin must report and the clean twin must not; every other judged step is a decoy, in both twins.",
+  "plantedFailures": "Pool sizing: the planted twin opens more connections than the database allows, and the requests over the limit fail.",
+  "fixture": "L13",
+  "form": "compose",
+  "judge": "compare",
+  "check": "pool-sizing",
+  "rule": "CAP-08",
+  "scale": 1,
+  "repeats": 3,
+  "steps": [
+    {
+      "id": "oneOrder",
+      "method": "GET",
+      "path": "/orders/1",
+      "route": "/orders/:id",
+      "symbol": "oneOrder",
+      "rate": 10,
+      "seconds": 15,
+      "timeoutMs": 5000,
+      "probes": [
+        "connections"
+      ],
+      "metric": "connections",
+      "ratio": 3,
+      "floor": 30
+    },
+    {
+      "id": "exportPage",
+      "method": "GET",
+      "path": "/reports/export?after=0",
+      "route": "/reports/export",
+      "symbol": "exportPage",
+      "rate": 10,
+      "seconds": 15,
+      "timeoutMs": 5000,
+      "probes": [
+        "connections"
+      ],
+      "metric": "connections",
+      "ratio": 3,
+      "floor": 30
+    }
+  ],
+  "defects": [
+    {
+      "check": "pool-sizing",
+      "rule": "CAP-08",
+      "step": "exportPage",
+      "linked": true
+    }
+  ]
+}

@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Structure against the system</title>
+<link rel="stylesheet" href="fixture.css">
+<style>
+  /* Shared with structure.html; every value from fixtures/itten.system.json. */
+  h2 { font-size: 1rem; line-height: 1.25rem; font-weight: 600; }
+  h3 { font-size: 1rem; line-height: 1.5rem; font-weight: 400; }
+  .groups { gap: 1rem; }
+  .g { display: flex; flex-direction: column; gap: 0.5rem; }
+  .narrow { max-width: 36em; }
+  .panel { width: 3rem; height: 0.5rem; background: #2B5CB8; }
+  .touch { width: 3rem; height: 3rem; background: var(--tint); border-radius: 0.25rem; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Structure against the system</h1>
+  <section>
+    <p class="narrow">A paragraph long enough to run to several lines, so that the length of its lines can be measured: the characters in each line but the last, averaged. The column it sits in decides that length, and the system says how long a line of running text should be.</p>
+  </section>
+  <section>
+    <h2>A section</h2>
+    <h3 class="big">Its part</h3>
+  </section>
+  <section class="groups">
+    <div class="g"><p>The first group's first line.</p><p>The first group's second line.</p></div>
+    <div class="g"><p>The second group's first line.</p><p>The second group's second line.</p></div>
+  </section>
+  <section>
+    <p class="bleed">A line that starts nearer the screen's edge than the grid's margin.</p>
+    <div class="cols"><div><p>One column.</p></div><div><p>Another beside it.</p></div></div>
+  </section>
+  <section>
+    <p class="off">A line in a colour that is none of the system's roles.</p>
+    <p>Set in <span class="f1">one face</span> and <span class="f2">another face</span>, beside the text face.</p>
+  </section>
+  <section>
+    <div class="panel"></div>
+    <div class="touch"></div>
+  </section>
+</main>
+</body>
+</html>

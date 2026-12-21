@@ -1,0 +1,13 @@
+{
+  "brief": 1,
+  "firestore": {
+    "users/{userId}": {
+      "access": "owner",
+      "owner": "{userId}"
+    },
+    "users/{userId}/{rest=**}": {
+      "access": "signed-in-read",
+      "reason": "Public activity below each user, for signed-in users."
+    }
+  }
+}

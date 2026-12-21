@@ -1,0 +1,252 @@
+{
+  "note": "Load form (research/load-harness.md) for L05: heap kept per request, judged on the heap slope (the owner, 19 November 2026): through each measured step the twin's heap is read after a full collection about every 2 s, with the responses answered so far, and fitted by least squares. Each judged route first gets a warm-up step (pools, compiled code and every bounded store filled past its bound), then the measured step, with keys the warm-up did not use (k6 numbers each step's requests from 1). Judged per pair under the relative timing rule (the owner, 19 November 2026; docs/decisions.md, Q8): a pair clears when the twin's slope is positive, at least 50 bytes a request, and at least three times the other twin's slope in the same pair; every one of five pairs clearing is a finding, none is no finding, and a mix is info (timing unreliable). The spread of the slopes and the load average are recorded only: at 30 s, searchProducts' slopes spread 14.5% over five pairs, each far above three times the clean twin's (CI run 44666936253). The bounded suggestion cache and the order lines are the decoys. createOrder is an expected miss: the audit list keeps one small order per request, about 1.6 times what the clean twin's own heap keeps per request on the same route (CI run 44609939663), under the measure's floor of three times; it stays as the hard case. placeCart, an idempotency store that keeps each cart, is the leak above the floor that must be caught. searchProducts runs 30 s, for more heap points (at 15 s its slopes spread 23.5%, CI run 44663453947). The form runs alone in its own CI job (load-long) under the ci-long caps, 2,400 s of load a run, so it does not run at the cap. Each step runs at a fixed arrival rate (k6), the twins in alternating order over the repeats (pairs). defects are what the planted twin must report and the clean twin must not; every other judged step is a decoy, in both twins.",
+  "fixture": "L05",
+  "form": "express",
+  "judge": "compare",
+  "check": "memory-growth",
+  "rule": "STB-05",
+  "scale": 1,
+  "repeats": 5,
+  "steps": [
+    {
+      "id": "searchWarm",
+      "method": "GET",
+      "path": "/search?q=a&page=$i",
+      "rate": 100,
+      "seconds": 10
+    },
+    {
+      "id": "searchProducts",
+      "method": "GET",
+      "path": "/search?q=b&page=$i",
+      "route": "/search",
+      "measure": [
+        "memory"
+      ],
+      "rate": 100,
+      "seconds": 30,
+      "metric": "heap-slope",
+      "ratio": 3,
+      "floor": 50
+    },
+    {
+      "id": "suggestWarm",
+      "method": "GET",
+      "path": "/suggest?q=w$i",
+      "rate": 100,
+      "seconds": 5
+    },
+    {
+      "id": "suggest",
+      "method": "GET",
+      "path": "/suggest?q=p$i",
+      "route": "/suggest",
+      "measure": [
+        "memory"
+      ],
+      "rate": 100,
+      "seconds": 15,
+      "metric": "heap-slope",
+      "ratio": 3,
+      "floor": 50
+    },
+    {
+      "id": "ordersWarm",
+      "method": "POST",
+      "path": "/orders",
+      "body": {
+        "total": "$i",
+        "currency": "EUR"
+      },
+      "rate": 100,
+      "seconds": 5
+    },
+    {
+      "id": "createOrder",
+      "method": "POST",
+      "path": "/orders",
+      "route": "/orders",
+      "body": {
+        "total": "$i",
+        "currency": "EUR"
+      },
+      "measure": [
+        "memory"
+      ],
+      "rate": 150,
+      "seconds": 20,
+      "metric": "heap-slope",
+      "ratio": 3,
+      "floor": 50
+    },
+    {
+      "id": "orderLines",
+      "method": "GET",
+      "path": "/orders/1/lines?k=$i",
+      "route": "/orders/:id/lines",
+      "measure": [
+        "memory"
+      ],
+      "rate": 50,
+      "seconds": 10,
+      "metric": "heap-slope",
+      "ratio": 3,
+      "floor": 50
+    },
+    {
+      "id": "checkoutWarm",
+      "method": "POST",
+      "path": "/checkout",
+      "body": {
+        "cart": {
+          "id": "w$i",
+          "currency": "EUR",
+          "items": [
+            {
+              "sku": "SKU-0000-$i",
+              "name": "Product 0 in a cart of eight, size M, colour blue",
+              "price": 1000,
+              "quantity": 1
+            },
+            {
+              "sku": "SKU-0001-$i",
+              "name": "Product 1 in a cart of eight, size M, colour blue",
+              "price": 1001,
+              "quantity": 2
+            },
+            {
+              "sku": "SKU-0002-$i",
+              "name": "Product 2 in a cart of eight, size M, colour blue",
+              "price": 1002,
+              "quantity": 3
+            },
+            {
+              "sku": "SKU-0003-$i",
+              "name": "Product 3 in a cart of eight, size M, colour blue",
+              "price": 1003,
+              "quantity": 1
+            },
+            {
+              "sku": "SKU-0004-$i",
+              "name": "Product 4 in a cart of eight, size M, colour blue",
+              "price": 1004,
+              "quantity": 2
+            },
+            {
+              "sku": "SKU-0005-$i",
+              "name": "Product 5 in a cart of eight, size M, colour blue",
+              "price": 1005,
+              "quantity": 3
+            },
+            {
+              "sku": "SKU-0006-$i",
+              "name": "Product 6 in a cart of eight, size M, colour blue",
+              "price": 1006,
+              "quantity": 1
+            },
+            {
+              "sku": "SKU-0007-$i",
+              "name": "Product 7 in a cart of eight, size M, colour blue",
+              "price": 1007,
+              "quantity": 2
+            }
+          ]
+        }
+      },
+      "rate": 100,
+      "seconds": 10
+    },
+    {
+      "id": "placeCart",
+      "method": "POST",
+      "path": "/checkout",
+      "route": "/checkout",
+      "body": {
+        "cart": {
+          "id": "c$i",
+          "currency": "EUR",
+          "items": [
+            {
+              "sku": "SKU-0000-$i",
+              "name": "Product 0 in a cart of eight, size M, colour blue",
+              "price": 1000,
+              "quantity": 1
+            },
+            {
+              "sku": "SKU-0001-$i",
+              "name": "Product 1 in a cart of eight, size M, colour blue",
+              "price": 1001,
+              "quantity": 2
+            },
+            {
+              "sku": "SKU-0002-$i",
+              "name": "Product 2 in a cart of eight, size M, colour blue",
+              "price": 1002,
+              "quantity": 3
+            },
+            {
+              "sku": "SKU-0003-$i",
+              "name": "Product 3 in a cart of eight, size M, colour blue",
+              "price": 1003,
+              "quantity": 1
+            },
+            {
+              "sku": "SKU-0004-$i",
+              "name": "Product 4 in a cart of eight, size M, colour blue",
+              "price": 1004,
+              "quantity": 2
+            },
+            {
+              "sku": "SKU-0005-$i",
+              "name": "Product 5 in a cart of eight, size M, colour blue",
+              "price": 1005,
+              "quantity": 3
+            },
+            {
+              "sku": "SKU-0006-$i",
+              "name": "Product 6 in a cart of eight, size M, colour blue",
+              "price": 1006,
+              "quantity": 1
+            },
+            {
+              "sku": "SKU-0007-$i",
+              "name": "Product 7 in a cart of eight, size M, colour blue",
+              "price": 1007,
+              "quantity": 2
+            }
+          ]
+        }
+      },
+      "measure": [
+        "memory"
+      ],
+      "rate": 100,
+      "seconds": 15,
+      "metric": "heap-slope",
+      "ratio": 3,
+      "floor": 50
+    }
+  ],
+  "defects": [
+    {
+      "check": "memory-growth",
+      "rule": "STB-05",
+      "step": "searchProducts",
+      "linked": true
+    },
+    {
+      "check": "memory-growth",
+      "rule": "STB-05",
+      "step": "placeCart",
+      "linked": true
+    }
+  ],
+  "expectedMisses": [
+    {
+      "check": "memory-growth",
+      "rule": "STB-05",
+      "step": "createOrder",
+      "floor": "a leak under about three times the clean twin's own heap kept per request on the same route is not detected; here about 1.6 times"
+    }
+  ]
+}

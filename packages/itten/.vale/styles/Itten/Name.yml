@@ -1,0 +1,13 @@
+# The three names in title case in prose: Itten, Kerckhoffs and Erlang. File
+# names, flags and commands keep their own case: `ITTEN.md`, `itten fix`,
+# `ITTEN_TIMINGS`. Vale skips code; .vale.ini's TokenIgnores also skips the
+# file name ITTEN.md written bare.
+extends: substitution
+message: "Write the name as '%s', not '%s'."
+level: error
+ignorecase: false
+swap:
+  '\bITTEN\b': Itten
+  '\bitten\b': Itten
+  '\bKERCKHOFFS\b': Kerckhoffs
+  '\bERLANG\b': Erlang

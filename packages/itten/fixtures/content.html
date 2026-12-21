@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The page's text and images</title>
+<link rel="stylesheet" href="fixture.css">
+<style>
+  /* Shared with content-clean.html; every value from fixtures/itten.system.json. */
+  .narrow { max-width: 36em; }
+  .act { min-width: 2.75rem; min-height: 2.75rem; padding: 0 1rem; background: var(--tint); border-radius: 0.25rem; }
+  a { color: inherit; }
+  /* In px, so 200% text does not push them off a 320 px screen. */
+  .pic { display: block; width: 160px; height: 120px; }
+  .pic.short { height: 80px; }
+  .pic.cover { object-fit: cover; }
+  .shout { text-transform: uppercase; }
+  .nofocus:focus { outline: none; }
+  .thin:focus-visible { outline: 1px solid #5C5C5C; outline-offset: 3px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>The page's text and images</h1>
+  <section>
+    <h2>A long section</h2>
+    <p class="narrow">The density of a section is counted in words. This one runs on past the target the system file sets, so that the check has something to report. It keeps going with sentences that each say a little more about how text is counted: every word in a block, every block in a section, every section cut at a landmark or a heading. A reader who meets a wall of text like this one skims it or leaves, which is why a project might set a limit. The limit is the project's own, written in its system file, and Itten only compares the count with it. Here the count is well past the limit, at every width, because the words do not change when the screen does; only the lines do, and those are counted too, paragraph by paragraph. A paragraph this long also runs past the number of lines the system allows, at the narrowest width at least, where each line holds only a few words and the paragraph grows tall enough to fill the screen.</p>
+  </section>
+  <section>
+    <h2>Said once</h2>
+    <p class="narrow">Every sentence on a page should be said in one place, not copied into the next section.</p>
+  </section>
+  <section>
+    <h2>Said again</h2>
+    <p class="narrow">Every sentence on a page should be said in one place, not copied into the next section.</p>
+  </section>
+  <section>
+    <h2>Placeholders</h2>
+    <p class="narrow">Lorem ipsum dolor sit amet, consectetur adipiscing elit.</p>
+    <p class="narrow">Written by [Your name] for the team.</p>
+    <p><button type="button" class="act">Button</button></p>
+  </section>
+  <section>
+    <h2>Patterns</h2>
+    <p class="narrow">In order to see the whole plan, open the second page.</p>
+    <p class="narrow">The new form will facilitate faster sign-up for most readers.</p>
+    <p class="narrow">I hope this helps, and the rest of the page follows.</p>
+    <p class="narrow">The setting is **on** by default.</p>
+    <p class="narrow">The release is seamless for everyone who updates.</p>
+    <p class="narrow shout">A notice set in capitals that runs past the end of its first line, onto a second line at every width.</p>
+    <p class="narrow">The guide is ready: <a href="#guide">click here</a>.</p>
+  </section>
+  <section>
+    <h2>Images</h2>
+    <img class="pic" src="content/not-an-image.png" alt="A broken image">
+    <img class="pic" src="content/photo-40x30.png" alt="A small image drawn large">
+    <img class="pic short" src="content/photo-640x480.png" alt="An image drawn out of proportion">
+  </section>
+  <section>
+    <h2>Focus</h2>
+    <p><button type="button" class="act nofocus">Save draft</button></p>
+    <p><button type="button" class="act thin">Open draft</button></p>
+  </section>
+</main>
+</body>
+</html>

@@ -1,0 +1,45 @@
+{
+  "brief": 1,
+  "firestore": {
+    "users/{userId}": {
+      "access": "owner",
+      "owner": "{userId}"
+    },
+    "orders/{orderId}": {
+      "access": "owner",
+      "owner": "owner"
+    },
+    "products/{productId}": {
+      "access": "public-read",
+      "reason": "The catalogue is public."
+    },
+    "announcements/{id}": {
+      "access": "signed-in-read",
+      "reason": "Shown to every signed-in user."
+    },
+    "notes/{noteId}": {
+      "access": "owner",
+      "owner": "owner"
+    }
+  },
+  "storage": {
+    "avatars/{userId}/{fileName}": {
+      "access": "owner",
+      "owner": "{userId}"
+    },
+    "public/{allPaths=**}": {
+      "access": "public-read",
+      "reason": "Marketing images."
+    }
+  },
+  "database": {
+    "profiles/$uid": {
+      "access": "owner",
+      "owner": "$uid"
+    },
+    "leaderboard": {
+      "access": "public-read",
+      "reason": "Shown on the home page."
+    }
+  }
+}

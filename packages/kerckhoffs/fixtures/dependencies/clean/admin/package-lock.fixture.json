@@ -1,0 +1,19 @@
+{
+  "name": "kerckhoffs-fixture-k48-admin",
+  "version": "0.0.0",
+  "lockfileVersion": 3,
+  "requires": true,
+  "packages": {
+    "": {
+      "name": "kerckhoffs-fixture-k48-admin",
+      "version": "0.0.0",
+      "dependencies": {
+        "express": "^5.1.0"
+      }
+    },
+    "node_modules/express": {
+      "version": "5.1.0",
+      "license": "MIT"
+    }
+  }
+}

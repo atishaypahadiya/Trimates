@@ -1,0 +1,28 @@
+{
+  "note": "Kerckhoffs fixture: the history gitHistory() writes into .git, as a shallow clone. Local only, never pushed.",
+  "commits": [
+    {
+      "message": "First version, not fetched",
+      "time": 1767000000,
+      "missing": true,
+      "files": {
+        "README.md": "# Kerckhoffs fixture\n\nLocal only, never deployed.\n",
+        "package.json": "{\n  \"name\": \"kerckhoffs-fixture-k54\",\n  \"version\": \"0.0.0\",\n  \"private\": true,\n  \"type\": \"module\",\n  \"description\": \"Kerckhoffs fixture. Never installed, never published.\",\n  \"dependencies\": {}\n}\n"
+      }
+    },
+    {
+      "message": "Charge on notify",
+      "time": 1767600000,
+      "files": {
+        "server/notify.js": "// Kerckhoffs fixture. Local only, never deployed, never installed.\nexport const key = 'sk_test_KERCKHOFFS_FIXTURE_NOT_A_KEY_notify';\n"
+      }
+    },
+    {
+      "message": "Read the key from the environment",
+      "time": 1768204800,
+      "files": {
+        "server/notify.js": "// Kerckhoffs fixture. Local only, never deployed, never installed.\nexport const key = process.env.STRIPE_SECRET_KEY;\n"
+      }
+    }
+  ]
+}

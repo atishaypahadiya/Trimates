@@ -1,0 +1,75 @@
+name: Kerckhoffs
+description: Verify the security of an app on Supabase or Firebase in one step, write the report to the job summary and upload it.
+author: Atishay Pahadiya
+
+inputs:
+  path:
+    description: The directory to scan, relative to working-directory; the one that holds the app's package.json.
+    required: false
+    default: '.'
+  fail-on:
+    description: errors, warnings or never. errors fails the step on an error finding; warnings on an error or a warning; never only on a refused scan or an internal failure.
+    required: false
+    default: warnings
+  partial:
+    description: fail or pass. A partial scan could not read everything, so its silence vouches for nothing; fail stops the step, pass lets it continue with the reason in the summary.
+    required: false
+    default: fail
+  name:
+    description: Names the uploaded report. Give each use of the action in one workflow its own name.
+    required: false
+    default: kerckhoffs-report
+  working-directory:
+    description: The directory path is relative to.
+    required: false
+    default: '.'
+
+outputs:
+  status:
+    description: complete, partial or refused.
+    value: ${{ steps.verify.outputs.status }}
+  errors:
+    description: Error findings.
+    value: ${{ steps.verify.outputs.errors }}
+  warnings:
+    description: Warning findings.
+    value: ${{ steps.verify.outputs.warnings }}
+  info:
+    description: Info findings.
+    value: ${{ steps.verify.outputs.info }}
+  exit-code:
+    description: The command's own exit code (0, 1, 2, 3, 64 or 70), before fail-on and partial are applied.
+    value: ${{ steps.verify.outputs.exit-code }}
+  report-path:
+    description: The report.json the scan wrote.
+    value: ${{ steps.verify.outputs.report-path }}
+
+runs:
+  using: composite
+  steps:
+    # Kerckhoffs has no dependencies, so Node is the only setup.
+    - name: Set up Node
+      uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      with:
+        node-version: '24'
+        package-manager-cache: false
+
+    - name: Verify
+      id: verify
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        KERCKHOFFS_PATH: ${{ inputs.path }}
+        KERCKHOFFS_FAIL_ON: ${{ inputs.fail-on }}
+        KERCKHOFFS_PARTIAL: ${{ inputs.partial }}
+        KERCKHOFFS_OUT: ${{ runner.temp }}/kerckhoffs/${{ inputs.name }}
+      run: node "$GITHUB_ACTION_PATH/scripts/action.js"
+
+    - name: Upload the report
+      if: always() && steps.verify.outputs.report-path != ''
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: ${{ inputs.name }}
+        path: ${{ steps.verify.outputs.report-path }}
+        if-no-files-found: warn
+        overwrite: true

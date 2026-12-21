@@ -1,0 +1,9 @@
+{
+  "name": "kerckhoffs-fixture-k05-admin",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Kerckhoffs fixture. Never installed, never published.",
+  "devDependencies": {
+    "vite": "^7.0.0"
+  }
+}

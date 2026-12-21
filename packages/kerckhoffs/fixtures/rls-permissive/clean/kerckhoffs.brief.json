@@ -1,0 +1,23 @@
+{
+  "brief": 1,
+  "tables": {
+    "public.profiles": { "access": "owner", "owner": "id" },
+    "public.orders": { "access": "owner", "owner": "user_id" },
+    "public.order_items": { "access": "owner", "via": { "column": "order_id", "parent": "public.orders" } },
+    "public.invoices": { "access": "owner", "owner": "user_id" },
+    "public.notes": { "access": "owner", "owner": "user_id" },
+    "public.drafts": { "access": "owner", "owner": "user_id" },
+    "public.memberships": { "access": "owner", "owner": "user_id" },
+    "public.org_notes": { "access": "tenant", "tenant": "org_id", "members": { "table": "public.memberships", "tenant": "org_id", "user": "user_id" } },
+    "public.org_files": { "access": "tenant", "tenant": "org_id", "members": { "table": "public.memberships", "tenant": "org_id", "user": "user_id" } },
+    "public.products": { "access": "public-read", "reason": "The catalogue is public." },
+    "public.audit_log": { "access": "server", "reason": "Written by the server only; no client reads it." },
+    "public.wishlists": { "access": "owner", "owner": "user_id" },
+    "public.support_tickets": { "access": "owner", "owner": "user_id" },
+    "public.Post": { "access": "owner", "owner": "authorId" },
+    "public.posts": { "read": { "access": "public", "reason": "Anyone reads the blog." }, "write": { "access": "owner", "owner": "author_id" } },
+    "public.recipes": { "access": "owner", "owner": "user_id", "publicWhen": { "column": "is_public", "equals": true } },
+    "public.photos": { "access": "owner", "owner": "user_id", "publicWhen": { "column": "is_public", "equals": true } },
+    "public.guestbook": { "access": "public", "reason": "A public guestbook: anyone may sign it and read it." }
+  }
+}

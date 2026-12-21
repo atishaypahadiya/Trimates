@@ -1,0 +1,22 @@
+# Kerckhoffs fixture. Local only, never deployed.
+project_id = "kerckhoffs-fixture-k62"
+
+[api]
+enabled = true
+schemas = ["public", "graphql_public"]
+
+[auth]
+enabled = true
+site_url = "http://localhost:3000"
+additional_redirect_urls = ["https://localhost:3000", "https://*.preview.example.test/**"]
+jwt_expiry = 86400
+enable_refresh_token_rotation = false
+refresh_token_reuse_interval = 10
+enable_signup = true
+
+[auth.email]
+enable_signup = true
+double_confirm_changes = false
+enable_confirmations = false
+secure_password_change = false
+otp_expiry = 3600

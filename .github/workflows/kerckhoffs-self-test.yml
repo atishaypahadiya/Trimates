@@ -1,0 +1,62 @@
+# npm test: the unit tests, the Postgres RLS reader, the planted-row
+# controls, every suggested fix, the documented invocations, the Agent
+# Skill (skills/kerckhoffs matches the repository and runs from a copy), the
+# scan of this repository, and the documentation: docs/reference/ matches
+# the code, the numbers and commands in the README and docs/ hold, and they
+# pass markdownlint, Vale, lychee and GitHub's renderer
+# (scripts/docs-check.sh). No database, emulator or server outside the
+# runner; the doc tools are installed at pinned versions, checked against
+# their release digests.
+name: Kerckhoffs self-test
+
+on:
+  push:
+    # Every branch that changes Kerckhoffs, so a branch is tested before main
+    # is moved to it. Prose counts: the skill copies docs/CONTRACT.md, so a
+    # change to prose can break the skill check. A release tag runs every
+    # time (path filters do not apply to tag pushes; a bare v* tag is
+    # Trimates' own).
+    branches: ['**']
+    tags: ['kerckhoffs-v*']
+    paths: ['packages/kerckhoffs/**', '.github/workflows/kerckhoffs-self-test.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: packages/kerckhoffs
+
+jobs:
+  self-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - name: Install the documentation tools
+        run: |
+          set -euo pipefail
+          npm install --global markdownlint-cli2@0.24.2
+          mkdir -p "$RUNNER_TEMP/bin"
+          fetch() { # url sha256 name member-in-archive
+            curl --fail --silent --show-error --location --output "$RUNNER_TEMP/$3.tar.gz" "$1"
+            echo "$2  $RUNNER_TEMP/$3.tar.gz" | sha256sum --check --strict
+            mkdir -p "$RUNNER_TEMP/$3-x"
+            tar -xzf "$RUNNER_TEMP/$3.tar.gz" -C "$RUNNER_TEMP/$3-x" "$4"
+            install -m 0755 "$RUNNER_TEMP/$3-x/$4" "$RUNNER_TEMP/bin/$3"
+          }
+          fetch https://github.com/vale-cli/vale/releases/download/v3.29.0/vale_3.29.0_Linux_64-bit.tar.gz 00356ae1bacd1160aa415664f3ed0d34ce9ef5319c61d31123a97366ea1a2f64 vale vale
+          fetch https://github.com/lycheeverse/lychee/releases/download/lychee-v0.24.2/lychee-x86_64-unknown-linux-gnu.tar.gz 1f4e0ef7f6554a6ed33dd7ac144fb2e1bbed98598e7af973042fc5cd43951c9a lychee lychee-x86_64-unknown-linux-gnu/lychee
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      # The token lets lychee check links into this repository while it is
+      # private, and lets gh call GitHub's markdown renderer.
+      - run: npm test
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}

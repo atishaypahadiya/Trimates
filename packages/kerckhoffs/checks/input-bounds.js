@@ -1,0 +1,188 @@
+// input-bounds (INP-01): a quantity or amount from the request used with
+// no lower and upper bound. -3 items lower the total; 10^9 credits
+// overflow it.
+//
+// Two shapes, in JavaScript and TypeScript route handlers and schemas:
+//   - a body field named like a quantity or amount (quantity, qty, count,
+//     amount, price, tip, discount, seats, units, credits, points, days,
+//     nights, guests, percent, and _cents or Cents forms; lib/body.js),
+//     used in a write, a payment create or arithmetic, in a handler that
+//     does not bound it: two comparisons on it (quantity < 1 ||
+//     quantity > 99), or a clamp (Math.min and Math.max around it);
+//   - a schema (z.object({ ... })) giving such a field a number type
+//     without both a lower bound (min, gte, gt, positive, nonnegative)
+//     and an upper one (max, lte, lt).
+// A single comparison is reported too: which side it checks is not read,
+// and the rule asks for both. A database check constraint is a second
+// line, not the server-side check the rule asks for.
+
+import { notReadFindings } from '../lib/route-frameworks.js';
+import { jsFiles, readJs, routesIn } from '../lib/routes.js';
+import { closing, parts, isName, isPunct, flat } from '../lib/js.js';
+import { bodyIn } from '../lib/body.js';
+import { perFile } from '../lib/isolate.js';
+import { finding, fingerprint } from '../core/finding.js';
+import { checked } from '../lib/extension.js';
+
+export const CHECK = 'input-bounds';
+const BOUNDED = /^(?:quantity|qty|count|amount|price|tip|discount|seats|units|credits|points|days|nights|guests|percent|percentage)(?:_?cents|Cents)?$|^(?:amount|price|tip|total)_?cents$|Cents$/i;
+const WRITES = /^(?:insert|insertOne|insertMany|update|updateOne|updateMany|upsert|create|createMany|save|findByIdAndUpdate|findOneAndUpdate|set|query|execute|exec|run|none|one|any)$/;
+const COMPARE = new Set(['<', '>', '<=', '>=']);
+const ARITH = new Set(['*', '+', '-', '/', '|', '*=', '+=', '-=']);
+const LOWER = /^(?:min|gte|gt|positive|nonnegative|nonpositive)$/;
+const UPPER = /^(?:max|lte|lt|finite|safe)$/;
+
+const extension = (locations, note) => checked({ strength: 'MUST', cwe: ['CWE-20', 'CWE-1284'], asvs: ['v5.0.0-2.2.1', 'v5.0.0-2.2.2'], top10: ['A05:2025'], fix: { kind: 'guided', locations, note } });
+
+// Occurrences of a body value in tokens from..to: indices where the value
+// ends (the local name, or the field of req.body.field).
+function occurrences(tokens, from, to, req, value) {
+  const out = [];
+  for (let i = from; i <= to; i++) {
+    const t = tokens[i];
+    if (t.type !== 'name' || t.value !== value.name) continue;
+    if (value.local) { if (!isPunct(tokens[i - 1], '.') && !isPunct(tokens[i + 1], ':')) out.push(i); continue; }
+    if (isPunct(tokens[i - 1], '.') && isName(tokens[i - 2], 'body') && isName(tokens[i - 4], req)) out.push(i);
+  }
+  return out;
+}
+
+// The start of the expression ending at i (req.body.x starts at req).
+const startOf = (tokens, i, value) => (value.local ? i : i - 4);
+
+function boundedIn(tokens, from, to, occ, value) {
+  let compares = 0;
+  for (const i of occ) {
+    const s = startOf(tokens, i, value);
+    if ((tokens[i + 1]?.type === 'punct' && COMPARE.has(tokens[i + 1].value)) || (tokens[s - 1]?.type === 'punct' && COMPARE.has(tokens[s - 1].value))) compares++;
+  }
+  if (compares >= 2) return true;
+  // A clamp: Math.min(...) and Math.max(...) whose arguments hold it.
+  const inside = (fn) => {
+    for (let k = from; k <= to; k++) {
+      if (!isName(tokens[k], 'Math') || !isName(tokens[k + 2], fn) || !isPunct(tokens[k + 3], '(')) continue;
+      const c = closing(tokens, k + 3);
+      if (occ.some((i) => i > k + 3 && i < c)) return true;
+    }
+    return false;
+  };
+  return inside('min') && inside('max');
+}
+
+function usedIn(tokens, from, to, occ, value) {
+  for (const i of occ) {
+    const s = startOf(tokens, i, value);
+    if ((tokens[i + 1]?.type === 'punct' && ARITH.has(tokens[i + 1].value)) || (tokens[s - 1]?.type === 'punct' && ARITH.has(tokens[s - 1].value) && !isPunct(tokens[s - 2], '('))) return i;
+  }
+  for (let k = from; k <= to; k++) {
+    if (tokens[k].type !== 'name' || !WRITES.test(tokens[k].value) || !isPunct(tokens[k - 1], '.') || !isPunct(tokens[k + 1], '(')) continue;
+    const c = closing(tokens, k + 1);
+    const hit = occ.find((i) => i > k + 1 && i < c);
+    if (hit !== undefined) return hit;
+  }
+  return -1;
+}
+
+// Schema fields: z.object({ name: z.number()... }) -> [{ name, at, lower, upper, schema }].
+function schemaFields(tokens) {
+  const out = [];
+  for (let i = 0; i + 3 < tokens.length; i++) {
+    if (!isName(tokens[i], 'object') || !isPunct(tokens[i - 1], '.') || !isPunct(tokens[i + 1], '(') || !isPunct(tokens[i + 2], '{')) continue;
+    const close = closing(tokens, i + 2);
+    if (close < 0) continue;
+    const schema = isPunct(tokens[i - 4], '=') && tokens[i - 5]?.type === 'name' ? tokens[i - 5].value : `line ${tokens[i].line}`;
+    for (const [a, b] of parts(tokens, i + 2, close)) {
+      const key = tokens[a];
+      if (!(key?.type === 'name' || key?.type === 'str') || !isPunct(tokens[a + 1], ':') || !BOUNDED.test(key.value)) continue;
+      // Only the chain on this value, not a nested object's.
+      const chain = flat(tokens, a + 2, b).filter((t) => t.type === 'name');
+      if (!chain.some((t) => t.value === 'number' || t.value === 'bigint')) continue;
+      out.push({ name: key.value, at: a, schema, lower: chain.some((t) => LOWER.test(t.value)), upper: chain.some((t) => UPPER.test(t.value)) });
+    }
+  }
+  return out;
+}
+
+// The first if before index `before` whose condition reads the value v
+// (its local name, or req.body.<field>): a token, or null.
+function partialCheck(tokens, from, before, v, req) {
+  for (let i = from; i < before; i++) {
+    if (!isName(tokens[i], 'if') || !isPunct(tokens[i + 1], '(')) continue;
+    const ce = closing(tokens, i + 1);
+    if (ce < 0 || ce > before) continue;
+    for (let k = i + 2; k < ce; k++) {
+      if (v.local && isName(tokens[k], v.name) && !isPunct(tokens[k - 1], '.')) return tokens[i];
+      if (isName(tokens[k], req) && isName(tokens[k + 2], 'body') && isName(tokens[k + 4], v.field)) return tokens[i];
+    }
+  }
+  return null;
+}
+
+export function run(root) {
+  const findings = [];
+  const notes = [];
+  const gaps = [];
+  for (const file of jsFiles(root)) perFile(gaps, file, () => {
+    const read = readJs(root, file, notes);
+    if (!read) return;
+    const { text, tokens } = read;
+    for (const f of schemaFields(tokens)) {
+      if (f.lower && f.upper) continue;
+      const t = tokens[f.at];
+      const missing = !f.lower && !f.upper ? 'no lower or upper bound' : !f.lower ? 'no lower bound' : 'no upper bound';
+      const locations = [{ file, line: t.line, column: t.column }];
+      findings.push(finding({
+        specialist: 'kerckhoffs',
+        check: CHECK,
+        severity: 'error',
+        fingerprint: fingerprint(CHECK, file, f.schema, f.name),
+        message: `${file}:${t.line}: the schema ${f.schema} accepts ${f.name} as a number with ${missing}, so ${!f.lower ? 'a negative value lowers a total or a balance' : 'a huge value passes'}. Quantities and amounts need both bounds: .int().min(1).max(99) for a quantity, .min(0) and a ceiling for an amount.`,
+        floor: 'security',
+        detection: ['static'],
+        rules: ['INP-01'],
+        where: { locations },
+        extension: extension(locations, `Bound ${f.name} on both sides in the schema (.min() and .max(), and .int() for counts), and keep a database check constraint as a second line.`),
+      }));
+    }
+    const { routes } = routesIn(file, text, tokens);
+    for (const r of routes) {
+      if (!r.handler?.req) continue;
+      const { from, to, req } = r.handler;
+      const body = bodyIn(tokens, from, to, req);
+      const values = [
+        ...[...body.fields].filter(([, v]) => BOUNDED.test(v.field)).map(([local, v]) => ({ name: local, field: v.field, local: true, line: v.line })),
+        ...[...new Set(body.direct.filter((d) => BOUNDED.test(d.field)).map((d) => d.field))].map((field) => ({ name: field, field, local: false })),
+      ];
+      const loose = [];
+      for (const v of values) {
+        const occ = occurrences(tokens, from, to, req, v);
+        const use = usedIn(tokens, from, to, occ, v);
+        if (use < 0 || boundedIn(tokens, from, to, occ, v)) continue;
+        loose.push({ ...v, use });
+      }
+      if (!loose.length) continue;
+      const u = tokens[loose[0].use];
+      const locations = [{ file, line: u.line }];
+      if (loose[0].line && loose[0].line !== u.line) locations.push({ file, line: loose[0].line });
+      // A check that tests the value but not its range (isNaN, isInteger,
+      // a single comparison): where the bounds belong.
+      const partial = partialCheck(tokens, from, loose[0].use, loose[0], req);
+      if (partial && !locations.some((l) => l.line === partial.line)) locations.push({ file, line: partial.line });
+      const names = [...new Set(loose.map((v) => v.field))];
+      findings.push(finding({
+        specialist: 'kerckhoffs',
+        check: CHECK,
+        severity: 'error',
+        fingerprint: fingerprint(CHECK, file, `${r.method} ${r.path}`),
+        message: `${r.method} ${r.path} uses ${names.join(', ')} from the request (${file}:${u.line}) without checking ${names.length > 1 ? 'their' : 'its'} range on both sides, so -3 or 1000000 is accepted: a negative quantity or amount lowers a total, a huge one inflates it. Check type and range on the server before use (Number.isInteger(quantity) && quantity >= 1 && quantity <= 99), or parse the body with a schema that bounds ${names.length > 1 ? 'them' : 'it'}.`,
+        floor: 'security',
+        detection: ['static'],
+        rules: ['INP-01'],
+        where: { endpoints: [{ method: r.method === 'ALL' ? 'POST' : r.method, route: r.path }], locations },
+        extension: extension(locations, 'Validate on the server, before any use: an integer for counts, a lower and an upper bound for every quantity and amount, and reject (400) anything outside. A schema (zod, valibot, joi) with .int().min().max() does it in one place; a database check constraint is a second line.'),
+      }));
+    }
+  });
+  findings.push(...notReadFindings(root, CHECK, { rule: 'INP-01', strength: 'MUST', cwe: ['CWE-20', 'CWE-1284'], asvs: ['v5.0.0-2.2.1', 'v5.0.0-2.2.2'], top10: ['A05:2025'] }, 'whether its routes bound the numbers and sizes they read'));
+  return { findings, run: { notes }, incomplete: gaps };
+}

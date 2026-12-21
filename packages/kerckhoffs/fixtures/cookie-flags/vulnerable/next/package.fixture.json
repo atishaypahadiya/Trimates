@@ -1,0 +1,10 @@
+{
+  "name": "kerckhoffs-fixture-k27-next",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Kerckhoffs fixture. Never installed, never published.",
+  "devDependencies": {
+    "next": "^16.0.0",
+    "iron-session": "^8.0.0"
+  }
+}

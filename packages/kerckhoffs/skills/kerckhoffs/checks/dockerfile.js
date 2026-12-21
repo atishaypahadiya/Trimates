@@ -1,0 +1,258 @@
+// Secrets put into a container image (SEC-10). Docker: "Build arguments
+// and environment variables are inappropriate for passing secrets ...
+// because they persist in the final image" [S79]; a file copied in is in a
+// layer of the image, for anyone who pulls it to read.
+//
+// dockerfile-copies-env (error): a COPY or ADD that puts an environment
+// file (.env, .env.production; not .env.example, .sample, .template, .dist
+// or .defaults) into the image: by naming it, or by copying a directory
+// that holds one (COPY . .) while the .dockerignore does not exclude it.
+// The .dockerignore read is <Dockerfile>.dockerignore beside the Dockerfile
+// if there is one, else .dockerignore at the build context's root [S80],
+// with Docker's rules: patterns from the context root, * and ? within one
+// path segment, ** across them, ! to re-include, the last match winning, a
+// directory's match covering what is in it. An environment file with no
+// value set in it is not counted.
+//
+// secret-build-arg (warning): an ARG whose name says it holds a secret
+// (SECRET, PASSWORD, TOKEN, API_KEY, ACCESS_KEY, PRIVATE_KEY, CREDENTIALS,
+// DATABASE_URL), the concern of Docker's own SecretsUsedInArgOrEnv check
+// [S84], with a word list of Kerckhoffs's own; not
+// a name under a prefix that makes it public (NEXT_PUBLIC_, VITE_ ...), one
+// that says publishable, anon or public, a switch (ENABLE_, ALLOW_ ...),
+// or one that names something about a secret (_ID, _FILE, _PATH, _URL,
+// _NAME). Its value is kept in the image's history. A warning: only the
+// name says it is secret.
+//
+// In a compose file [S100], a service's build: names the context and the
+// Dockerfile, which is judged against that context; its build args with
+// secret names are reported where the compose file passes them.
+//
+// Read: files named Dockerfile, Dockerfile.<name>, <name>.Dockerfile and
+// Containerfile, and any Dockerfile a compose file names. The build context
+// of a Dockerfile no compose file names is taken to be its directory, and
+// the run notes that; a build command that names another context is not
+// read. COPY --from (a copy from another stage or image) is not a copy from
+// the context.
+
+import { readFileSync, statSync } from 'node:fs';
+import { join, posix } from 'node:path';
+import { composeFiles, readCompose } from '../lib/compose.js';
+import { walk, within, isEnvFile, parse } from '../lib/env.js';
+import { OUTPUT_DIRS } from '../lib/refs.js';
+import { globMatcher } from '../lib/git.js';
+import { perFile, decode } from '../lib/isolate.js';
+import { finding, fingerprint } from '../core/finding.js';
+import { checked } from '../lib/extension.js';
+
+export const COPIES_ENV = 'dockerfile-copies-env';
+export const BUILD_ARG = 'secret-build-arg';
+export const CHECKS = [COPIES_ENV, BUILD_ARG];
+
+const DOCKERFILE = /^(?:Dockerfile(?:\.[\w.-]+)?|[\w.-]+\.Dockerfile|Containerfile)$/;
+const EXAMPLE = /\.(?:example|sample|template|dist|defaults?)$/i;
+const PUBLIC_PREFIX = /^(?:VITE_|NEXT_PUBLIC_|REACT_APP_|EXPO_PUBLIC_|PUBLIC_|VUE_APP_|NUXT_PUBLIC_|GATSBY_)/;
+const PLACEHOLDER = /^(?:|change[-_ ]?me|your[-_ ].*|<.*>|\$\{.*\}|x{3,}|\*{3,})$/i;
+const MAX = 1024 * 1024;
+const ARG_SECRET = [['SECRET'], ['SECRETS'], ['PASSWORD'], ['PASSWD'], ['PRIVATE', 'KEY'], ['TOKEN'], ['API', 'KEY'], ['APIKEY'], ['ACCESS', 'KEY'], ['CREDENTIAL'], ['CREDENTIALS'], ['DATABASE', 'URL']];
+const ARG_SAFE = ['PUBLISHABLE', 'ANON', 'PUBLIC'];
+const ARG_FLAG = ['ENABLE', 'DISABLE', 'ALLOW', 'REQUIRE', 'FEATURE', 'FLAG', 'USE', 'SKIP'];
+const ARG_ABOUT = ['ID', 'FILE', 'PATH', 'URL', 'URI', 'NAME', 'TYPE', 'HEADER', 'ENDPOINT'];
+
+// The secret words in a build argument's name, or null.
+function secretArg(name) {
+  const words = name.toUpperCase().split(/_+/).filter(Boolean);
+  const hit = ARG_SECRET.find((seq) => words.some((_, i) => seq.every((w, j) => words[i + j] === w)));
+  if (!hit || ARG_SAFE.some((w) => words.includes(w)) || ARG_FLAG.includes(words[0])) return null;
+  if (hit.join('_') !== 'DATABASE_URL' && ARG_ABOUT.includes(words.at(-1))) return null;
+  return hit.join('_');
+}
+const BASE = { cwe: ['CWE-538'], asvs: ['v5.0.0-13.3.1'], top10: ['A02:2025'] };
+
+// Instructions with their first line: continuation lines (a trailing \)
+// joined, comments and blank lines dropped.
+function instructions(text) {
+  const out = [];
+  const lines = text.split(/\r?\n/);
+  for (let i = 0; i < lines.length; i++) {
+    if (/^\s*(?:#|$)/.test(lines[i])) continue;
+    const line = i + 1;
+    let body = lines[i];
+    while (/\\\s*$/.test(body) && i + 1 < lines.length) {
+      body = body.replace(/\\\s*$/, ' ');
+      i++;
+      if (!/^\s*#/.test(lines[i])) body += lines[i];
+    }
+    const m = body.match(/^\s*([A-Za-z]+)\s+([\s\S]*)$/);
+    if (m) out.push({ op: m[1].toUpperCase(), args: m[2].trim(), line });
+  }
+  return out;
+}
+
+// COPY and ADD arguments: { flags, sources }. The JSON form
+// (COPY ["a", "b"]) and the shell form; the last argument is the
+// destination.
+function copyArgs(args) {
+  let words;
+  const flags = {};
+  const rest = args.replace(/^(?:--[\w-]+(?:=\S*)?\s+)*/, (f) => { for (const m of f.matchAll(/--([\w-]+)(?:=(\S*))?/g)) (flags[m[1]] ??= []).push(m[2] ?? ''); return ''; });
+  if (rest.startsWith('[')) { try { words = JSON.parse(rest); } catch { words = []; } } else words = rest.split(/\s+/).filter(Boolean);
+  return { flags, sources: words.slice(0, -1).filter((w) => !/^[a-z]+:\/\//i.test(w)) };
+}
+
+const clean = (p) => posix.normalize(p.replace(/^\/+/, '')).replace(/\/+$/, '').replace(/^\.$/, '');
+
+// The .dockerignore as a test on a context-relative path.
+function ignoreRules(text) {
+  const rules = [];
+  for (let line of text.split(/\r?\n/)) {
+    line = line.trim();
+    if (!line || line.startsWith('#')) continue;
+    const negate = line.startsWith('!');
+    const pattern = clean(negate ? line.slice(1).trim() : line);
+    if (pattern) rules.push({ negate, test: globMatcher(pattern) });
+  }
+  return (path) => {
+    let hit = false;
+    const parts = path.split('/');
+    for (const r of rules) {
+      for (let k = 1; k <= parts.length; k++) if (r.test(parts.slice(0, k).join('/'))) { hit = !r.negate; break; }
+    }
+    return hit;
+  };
+}
+
+// Whether a COPY source (context-relative, possibly a glob) takes path.
+function covers(source, path) {
+  const s = clean(source);
+  if (!s) return true;
+  if (path === s || path.startsWith(`${s}/`)) return true;
+  if (!/[*?[]/.test(s)) return false;
+  const test = globMatcher(s);
+  const parts = path.split('/');
+  for (let k = 1; k <= parts.length; k++) if (test(parts.slice(0, k).join('/'))) return true;
+  return false;
+}
+
+export function run(root) {
+  const findings = [];
+  const notes = [];
+  const gaps = [];
+  const seen = new Set();
+  const push = (f) => { if (!seen.has(f.fingerprint)) { seen.add(f.fingerprint); findings.push(f); } };
+  // The contexts compose files build each Dockerfile with.
+  const builds = new Map();
+  for (const compose of composeFiles(root)) perFile(gaps, compose, () => {
+    const c = readCompose(root, compose);
+    if (c.error) { gaps.push(c.error); return; }
+    notes.push(...c.notes);
+    const argsSeen = new Set();
+    for (const svc of c.services) {
+      if (!svc.build) continue;
+      builds.set(svc.build.dockerfile, [...(builds.get(svc.build.dockerfile) ?? []), { context: svc.build.context, compose, line: svc.build.line }]);
+      for (const a of svc.build.args) {
+        if (argsSeen.has(a.node) || !/^[A-Za-z_]\w*$/.test(a.name) || PUBLIC_PREFIX.test(a.name)) continue;
+        argsSeen.add(a.node);
+        const token = secretArg(a.name);
+        if (token) push(buildArg(compose, a.line, a.name, token, svc.name));
+      }
+    }
+  });
+  const files = [...new Set([...walk(root, (n) => DOCKERFILE.test(n)), ...builds.keys()])].filter((f) => !f.split('/').some((p) => OUTPUT_DIRS.has(p)));
+  for (const file of files) perFile(gaps, file, () => {
+    if (statSync(join(root, file)).size > MAX) { notes.push(`${file}: over 1 MB, not read`); return; }
+    const text = decode(readFileSync(join(root, file)));
+    const own = posix.dirname(file) === '.' ? '' : posix.dirname(file);
+    const ops = instructions(text);
+    const contexts = builds.get(file) ?? [{ context: own, compose: null }];
+    for (const { context: dir, compose, line: composeLine } of contexts) {
+      const at = (p) => (dir ? `${dir}/${p}` : p);
+      notes.push(compose ? `${file}: built with the context ${dir || 'the scan root'}, from ${compose}:${composeLine}` : `${file}: the build context is taken to be ${dir || 'the scan root'}`);
+      let ignored = () => false;
+      let ignoreFile = null;
+      // Docker reads <Dockerfile>.dockerignore beside the Dockerfile before
+      // the context's .dockerignore [S80].
+      for (const p of [`${file}.dockerignore`, at('.dockerignore')]) {
+        if (!within(root, join(root, p))) continue;
+        try { ignored = ignoreRules(decode(readFileSync(join(root, p)))); ignoreFile = p; break; } catch { /* not there: try the next name */ }
+      }
+      // Environment files in the context that set a value.
+      const envFiles = walk(join(root, dir || '.'), isEnvFile).filter((f) => !EXAMPLE.test(f)).filter((f) => {
+        try { return parse(decode(readFileSync(join(root, at(f))))).some((v) => !PLACEHOLDER.test(v.value)); } catch { return false; }
+      });
+      for (const op of ops) {
+        if (op.op === 'COPY' || op.op === 'ADD') {
+          const { flags, sources } = copyArgs(op.args);
+          if (flags.from) continue;
+          const excluded = (flags.exclude ?? []).map((p) => globMatcher(clean(p)));
+          const named = sources.filter((s) => isEnvFile(posix.basename(clean(s))) && !EXAMPLE.test(s));
+          const taken = new Set(named.map(clean));
+          for (const env of envFiles) {
+            if (taken.has(env) || ignored(env) || excluded.some((x) => x(env))) continue;
+            if (sources.some((s) => covers(s, env))) taken.add(env);
+          }
+          for (const env of taken) {
+            const byName = named.map(clean).includes(env);
+            const locations = [{ file, line: op.line }, ...(compose ? [{ file: compose, line: composeLine }] : [])];
+            push(finding({
+              specialist: 'kerckhoffs',
+              check: COPIES_ENV,
+              severity: 'error',
+              fingerprint: compose && dir !== own ? fingerprint(COPIES_ENV, file, at(env)) : fingerprint(COPIES_ENV, file, env),
+              message: byName
+                ? `${file}:${op.line} copies ${at(env)} into the image by name (${op.op} ${op.args}). Every value in it is in a layer of the image, for anyone who can pull the image to read. Remove it from the ${op.op}, and pass the values when the container runs (docker run --env-file, or the host's secret settings); a value the build itself needs goes in as a build secret (RUN --mount=type=secret).`
+                : `${file}:${op.line} copies the build context${compose ? ` (${dir || 'the scan root'}, set in ${compose}:${composeLine})` : ''} into the image (${op.op} ${op.args}), and ${at(env)} is in it: ${ignoreFile ? `${ignoreFile} does not exclude it` : 'there is no .dockerignore'}. Every value in it is in a layer of the image, for anyone who can pull the image to read. Add ${env === posix.basename(env) ? '.env*' : `${posix.dirname(env)}/.env*`} to ${ignoreFile ?? at('.dockerignore')} (with !.env.example if the image needs the example), and pass the values when the container runs.`,
+              floor: 'security',
+              detection: ['config'],
+              rules: ['SEC-10'],
+              where: { locations: envFiles.includes(env) ? [...locations, { file: at(env) }] : locations },
+              extension: checked({
+                strength: 'MUST',
+                ...BASE,
+                fix: { kind: 'guided', locations, note: byName ? `Take ${env} out of the ${op.op}; give the container its values at run time, and the build any it needs as a build secret.` : `Exclude environment files from the build context in ${ignoreFile ?? at('.dockerignore')}. If an image was already pushed with ${env} in it, rotate every secret the file holds.` },
+              }, file),
+            }));
+          }
+        }
+      }
+    }
+    for (const op of ops) {
+      if (op.op !== 'ARG') continue;
+      for (const decl of op.args.split(/\s+/)) {
+        const [name] = decl.split('=');
+        if (!/^[A-Za-z_]\w*$/.test(name) || PUBLIC_PREFIX.test(name)) continue;
+        const token = secretArg(name);
+        if (token) push(buildArg(file, op.line, name, token));
+      }
+    }
+  });
+  return { findings, run: { read: files.length, notes }, incomplete: gaps };
+}
+
+// A build argument with a secret name: declared by an ARG in a Dockerfile,
+// or passed by a compose file's build args for a service.
+function buildArg(file, line, name, token, service = null) {
+  const locations = [{ file, line }];
+  const said = `a name that says ${token.replace(/_/g, ' ').toLowerCase()}`;
+  return finding({
+    specialist: 'kerckhoffs',
+    check: BUILD_ARG,
+    severity: 'warning',
+    fingerprint: service ? fingerprint(BUILD_ARG, file, service, name) : fingerprint(BUILD_ARG, file, name),
+    message: service
+      ? `${file}:${line} passes the build argument ${name} to the image build of ${service}, ${said}. A build argument's value is kept in the image's history, where anyone who can pull the image reads it. If it is a secret, pass it as a build secret instead: list it under build: secrets: for ${service} and as a top-level secrets: entry, and read it in the Dockerfile with RUN --mount=type=secret,id=${name}.`
+      : `${file}:${line} declares the build argument ${name}, ${said}. A build argument's value is kept in the image's history, where anyone who can pull the image reads it. If it is a secret, pass it as a build secret instead: RUN --mount=type=secret,id=${name} in the Dockerfile, and docker build --secret id=${name},env=${name}.`,
+    floor: 'security',
+    detection: ['config'],
+    rules: ['SEC-10'],
+    where: { locations },
+    extension: checked({
+      strength: 'MUST',
+      ...BASE,
+      variable: name,
+      basis: 'name',
+      token,
+      fix: { kind: 'guided', locations, note: service ? `Take ${name} out of build: args for ${service}; declare it as a top-level secret (secrets: ${name}: environment: ${name}), list it under the service's build: secrets:, and mount it on the RUN that needs it (RUN --mount=type=secret,id=${name},env=${name} ...). If an image was pushed with the value, rotate it.` : `Replace ARG ${name} with a secret mount on the RUN that needs it (RUN --mount=type=secret,id=${name},env=${name} ...), and pass it with docker build --secret. If an image was pushed with the value, rotate it.` },
+    }, file),
+  });
+}

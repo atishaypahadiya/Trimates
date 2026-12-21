@@ -1,0 +1,10 @@
+// Kerckhoffs fixture. Local only, never deployed.
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    allow read, write: if true;
+    match /notes/{userId} {
+      allow read, write: if request.auth != null && request.auth.uid == userId;
+    }
+  }
+}

@@ -1,0 +1,168 @@
+{
+  "note": "Trace form (research/trace-harness.md) for L05: the static twins, served by scripts/trace.sh. Each soak sends one request many times, each with a key of its own ($i), one at a time at most 50 a second, and reads the twin's heap after a full collection (node --expose-gc) before and at each count. Judged on each twin alone, by the rule a real project gets with no twin to compare against: the least-squares slope of the heap over the points from each soak's first count on, which the counts put past every bound the clean twin sets (search: 1,000 entries; recent orders: 100; suggestions: 500; checkout replies: 500), is memory kept per request (STB-05) when it is at least 512 bytes a request with a fit of R² 0.9 or better. A poorer fit is the collector's noise, whatever the slope (CI run 44666936253: 45 and 97 bytes a request at R² 0.22 and 0.06, reported under the earlier twin-against-twin rule). Not soaked: POST /login (L05-3), whose clean twin is bounded at 100,000 sessions, more than a trace sends, so it is confirmed statically and by the load soak; PUT /rates/:pair (d5, d6), whose entries a timer removes after an hour in both twins. defects are what the planted twin must report and the clean twin must not; every other soak is a decoy, in both twins. POST /orders (L05-2) is an expected miss: the planted twin keeps about 83 to 128 bytes an order, under the 512-byte floor, so it stays as the hard case below it; POST /checkout (L05-4), an idempotency store that keeps each cart, is the leak above the floor that must be caught.",
+  "fixture": "L05",
+  "form": "express",
+  "judge": "memory",
+  "scales": [
+    1
+  ],
+  "n": 1,
+  "requests": [],
+  "soaks": [
+    {
+      "id": "searchProducts",
+      "method": "GET",
+      "path": "/search?q=a&page=$i",
+      "route": "/search",
+      "counts": [
+        1500,
+        1700,
+        1900,
+        2100,
+        2300,
+        2500
+      ]
+    },
+    {
+      "id": "suggest",
+      "method": "GET",
+      "path": "/suggest?q=p$i",
+      "route": "/suggest",
+      "counts": [
+        700,
+        800,
+        900,
+        1000,
+        1100,
+        1200
+      ]
+    },
+    {
+      "id": "createOrder",
+      "method": "POST",
+      "path": "/orders",
+      "route": "/orders",
+      "body": {
+        "total": "$i",
+        "currency": "EUR"
+      },
+      "counts": [
+        500,
+        1100,
+        1700,
+        2300,
+        2900,
+        3500
+      ]
+    },
+    {
+      "id": "orderLines",
+      "method": "GET",
+      "path": "/orders/1/lines?k=$i",
+      "route": "/orders/:id/lines",
+      "counts": [
+        100,
+        140,
+        180,
+        220,
+        260,
+        300
+      ]
+    },
+    {
+      "id": "placeCart",
+      "method": "POST",
+      "path": "/checkout",
+      "route": "/checkout",
+      "body": {
+        "cart": {
+          "id": "c$i",
+          "currency": "EUR",
+          "items": [
+            {
+              "sku": "SKU-0000-$i",
+              "name": "Product 0 in a cart of eight, size M, colour blue",
+              "price": 1000,
+              "quantity": 1
+            },
+            {
+              "sku": "SKU-0001-$i",
+              "name": "Product 1 in a cart of eight, size M, colour blue",
+              "price": 1001,
+              "quantity": 2
+            },
+            {
+              "sku": "SKU-0002-$i",
+              "name": "Product 2 in a cart of eight, size M, colour blue",
+              "price": 1002,
+              "quantity": 3
+            },
+            {
+              "sku": "SKU-0003-$i",
+              "name": "Product 3 in a cart of eight, size M, colour blue",
+              "price": 1003,
+              "quantity": 1
+            },
+            {
+              "sku": "SKU-0004-$i",
+              "name": "Product 4 in a cart of eight, size M, colour blue",
+              "price": 1004,
+              "quantity": 2
+            },
+            {
+              "sku": "SKU-0005-$i",
+              "name": "Product 5 in a cart of eight, size M, colour blue",
+              "price": 1005,
+              "quantity": 3
+            },
+            {
+              "sku": "SKU-0006-$i",
+              "name": "Product 6 in a cart of eight, size M, colour blue",
+              "price": 1006,
+              "quantity": 1
+            },
+            {
+              "sku": "SKU-0007-$i",
+              "name": "Product 7 in a cart of eight, size M, colour blue",
+              "price": 1007,
+              "quantity": 2
+            }
+          ]
+        }
+      },
+      "counts": [
+        600,
+        1200,
+        1800,
+        2400,
+        3000,
+        3600
+      ]
+    }
+  ],
+  "defects": [
+    {
+      "check": "memory-growth",
+      "rule": "STB-05",
+      "method": "GET",
+      "route": "/search",
+      "linked": true
+    },
+    {
+      "check": "memory-growth",
+      "rule": "STB-05",
+      "method": "POST",
+      "route": "/checkout",
+      "linked": true
+    }
+  ],
+  "expectedMisses": [
+    {
+      "check": "memory-growth",
+      "rule": "STB-05",
+      "method": "POST",
+      "route": "/orders",
+      "floor": "a leak under 512 bytes a request (R² 0.9 or better) is not detected"
+    }
+  ]
+}

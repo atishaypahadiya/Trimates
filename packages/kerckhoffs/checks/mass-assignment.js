@@ -1,0 +1,131 @@
+// mass-assignment (INP-02): the request body, whole, bound into a create
+// or update, so the client chooses which fields it sets: status: "paid",
+// role: "admin", owner_id of someone else.
+//
+// Read per route handler, and across client files, with lib/body.js:
+//   - a write call (insert, update, upsert, create, save, findByIdAndUpdate,
+//     a chained .set, new Model(...), Object.assign onto a record) with the
+//     body as an argument, spread into one ({ ...req.body, owner_id }), or
+//     as the value of data: (Prisma);
+//   - the body minus a block-list (const { id, ...changes } = req.body),
+//     which is reported the same way: a block-list misses the field nobody
+//     thought of.
+// In client code, a whole form (Object.fromEntries(new FormData(form)))
+// passed to a database client's insert, update or upsert.
+// A body passed through a schema first is what the schema allows, and not
+// reported (lib/body.js).
+
+import { notReadFindings } from '../lib/route-frameworks.js';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { walk } from '../lib/env.js';
+import { OUTPUT_DIRS } from '../lib/refs.js';
+import { jsFiles, readJs, routesIn } from '../lib/routes.js';
+import { closing, parts, isName, isPunct, tokenize } from '../lib/js.js';
+import { bodyIn, wholeBodyAt } from '../lib/body.js';
+import { perFile, decode } from '../lib/isolate.js';
+import { finding, fingerprint } from '../core/finding.js';
+import { checked } from '../lib/extension.js';
+
+export const CHECK = 'mass-assignment';
+const WRITES = /^(?:insert|insertOne|insertMany|update|updateOne|updateMany|upsert|create|createMany|save|findByIdAndUpdate|findOneAndUpdate|bulkCreate|build|merge)$/;
+const CLIENT = /\.(?:vue|svelte)$/;
+
+// Write calls in from..to whose arguments hold the whole body:
+// [{ at, line, column, name, rest, how }].
+function bodyWrites(tokens, from, to, body, req) {
+  const out = [];
+  for (let i = from; i <= to; i++) {
+    const t = tokens[i];
+    if (t.type !== 'name' || !isPunct(tokens[i + 1], '(')) continue;
+    let call = null;
+    if (WRITES.test(t.value) && isPunct(tokens[i - 1], '.')) call = `.${t.value}()`;
+    else if (t.value === 'set' && isPunct(tokens[i - 1], '.') && isPunct(tokens[i - 2], ')')) call = '.set()';
+    else if (t.value === 'assign' && isName(tokens[i - 2], 'Object')) call = 'Object.assign()';
+    else if (isName(tokens[i - 1], 'new') && /^[A-Z]/.test(t.value) && !/^(?:Error|URL|Date|Map|Set|Promise|Response|Request|Headers|FormData|URLSearchParams|RegExp|Array|Object)$/.test(t.value)) call = `new ${t.value}()`;
+    if (!call) continue;
+    const close = closing(tokens, i + 1);
+    if (close < 0) continue;
+    const args = parts(tokens, i + 1, close);
+    // Object.assign(target, body): the body is a source, not the target.
+    for (const [a, b] of call === 'Object.assign()' ? args.slice(1) : args) {
+      const hit = wholeBodyAt(tokens, a, b, body, req);
+      if (hit) { out.push({ at: i, line: tokens[i].line, column: tokens[i].column, call, ...hit }); break; }
+    }
+  }
+  return out;
+}
+
+export function run(root) {
+  const findings = [];
+  const notes = [];
+  const gaps = [];
+  const push = (file, fp, locations, where, message) => findings.push(finding({
+    specialist: 'kerckhoffs',
+    check: CHECK,
+    severity: 'error',
+    fingerprint: fp,
+    message,
+    floor: 'security',
+    detection: ['static'],
+    rules: ['INP-02'],
+    where: { ...where, locations },
+    extension: checked({
+      strength: 'MUST',
+      cwe: ['CWE-915'],
+      asvs: ['v5.0.0-15.3.3'],
+      top10: ['A08:2025'],
+      fix: { kind: 'guided', locations, note: 'Name the fields this action may set, read only those from the request (const { items } = req.body, or a schema that lists them and drops the rest), and set everything else on the server: the owner from the session, the status and totals from server logic.' },
+    }, file),
+  }));
+  const describe = (w) => (w.rest ? `the body minus a block-list (${w.name})` : w.name ? `the whole body (${w.name})` : 'the whole body');
+  for (const file of jsFiles(root)) perFile(gaps, file, () => {
+    const read = readJs(root, file, notes);
+    if (!read) return;
+    const { text, tokens } = read;
+    const { routes } = routesIn(file, text, tokens);
+    const inRoutes = [];
+    for (const r of routes) {
+      if (!r.handler) continue;
+      const { from, to, req } = r.handler;
+      inRoutes.push([from, to]);
+      const body = bodyIn(tokens, from, to, req);
+      const w = bodyWrites(tokens, from, to, body, req)[0];
+      if (!w) continue;
+      const locations = [{ file, line: w.line, column: w.column }];
+      const bound = w.name ? body.wholes.get(w.name) : null;
+      if (bound && bound.line !== w.line) locations.push({ file, line: bound.line, column: bound.column });
+      push(file, fingerprint(CHECK, file, `${r.method} ${r.path}`), locations, { endpoints: [{ method: r.method === 'ALL' ? 'POST' : r.method, route: r.path }] },
+        `${r.method} ${r.path} passes ${describe(w)} to ${w.call} (${file}:${w.line}), so the client chooses which fields are written: a request can add status, role, a price or another user's id, and the write takes it. List the fields this action may set and read only those; set the rest on the server.`);
+    }
+    // Client code and code outside routes: a whole form into a write.
+    if (!/new\s+FormData/.test(text)) return;
+    const body = bodyIn(tokens, 0, tokens.length - 1, null);
+    let n = 0;
+    for (const w of bodyWrites(tokens, 0, tokens.length - 1, body, null)) {
+      if (inRoutes.some(([a, b]) => w.at >= a && w.at <= b)) continue;
+      const locations = [{ file, line: w.line, column: w.column }];
+      const bound = w.name ? body.wholes.get(w.name) : null;
+      if (bound && bound.line !== w.line) locations.push({ file, line: bound.line, column: bound.column });
+      push(file, fingerprint(CHECK, file, 'form', String(++n)), locations, {},
+        `${file}:${w.line} passes a whole form (${w.name ?? 'Object.fromEntries(new FormData(...))'}) to ${w.call}, so whoever submits it chooses the columns: a field added in the browser's tools is written too. Insert only the fields the form is for, and enforce the rest on the server or in row-level security (WITH CHECK).`);
+    }
+  });
+  // Vue and Svelte components are read as tokens where they can be; a file
+  // that cannot is noted. (.jsx and .tsx are read above, with JSX.)
+  for (const file of walk(root, (n) => CLIENT.test(n)).filter((f) => !f.split('/').some((p) => OUTPUT_DIRS.has(p)))) perFile(gaps, file, () => {
+    const text = decode(readFileSync(join(root, file)));
+    if (!/new\s+FormData/.test(text)) return;
+    let tokens;
+    try { tokens = tokenize(text); } catch (e) { notes.push(`${file}: not read as JavaScript (${e.message})`); return; }
+    const body = bodyIn(tokens, 0, tokens.length - 1, null);
+    let n = 0;
+    for (const w of bodyWrites(tokens, 0, tokens.length - 1, body, null)) {
+      const locations = [{ file, line: w.line, column: w.column }];
+      push(file, fingerprint(CHECK, file, 'form', String(++n)), locations, {},
+        `${file}:${w.line} passes a whole form to ${w.call}, so whoever submits it chooses the columns. Insert only the fields the form is for, and enforce the rest on the server or in row-level security (WITH CHECK).`);
+    }
+  });
+  findings.push(...notReadFindings(root, CHECK, { rule: 'INP-02', strength: 'MUST', cwe: ['CWE-915'], asvs: ['v5.0.0-15.3.3'], top10: ['A08:2025'] }, 'whether its routes write the request body whole'));
+  return { findings, run: { notes }, incomplete: gaps };
+}

@@ -1,0 +1,9 @@
+{
+  "name": "kerckhoffs-fixture-k36-legacy",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Kerckhoffs fixture. Never installed, never published.",
+  "dependencies": {
+    "lodash": "^4.17.15"
+  }
+}

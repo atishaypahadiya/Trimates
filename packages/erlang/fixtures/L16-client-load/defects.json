@@ -1,0 +1,190 @@
+{
+  "note": "The fixture pair for client-load (L16 in fixtures/CATALOGUE.md): a Next.js app whose client components fetch from its own route handlers, with React effects, setInterval, SWR 2, TanStack Query 5 and a WebSocket, scanned with client-load alone. Written by hand: each planted defect is fixed in place in the clean twin, line for line, and the twins differ in nothing else. A finding catches a defect when its check matches and its locations name the defect's file, line, column and symbol, with the defect's severity. Decoys are in both twins; reporting one is a false positive. Paths are relative to each twin. Nothing here is installed or run.",
+  "check": "client-load",
+  "plan": "L16",
+  "planted": "fixtures/L16-client-load/planted",
+  "clean": "fixtures/L16-client-load/clean",
+  "defects": [
+    {
+      "id": "L16-1",
+      "check": "client-load",
+      "title": "An effect that fetches and depends on an object made in the component: a request per render, in a loop",
+      "severity": "warning",
+      "where": {
+        "file": "components/OrdersTable.tsx",
+        "line": 12,
+        "column": 3,
+        "symbol": "OrdersTable"
+      },
+      "fix": "guided",
+      "fixedInClean": "useMemo around the object"
+    },
+    {
+      "id": "L16-2",
+      "check": "client-load",
+      "title": "An effect that fetches with no dependency list",
+      "severity": "warning",
+      "where": {
+        "file": "components/Notifications.tsx",
+        "line": 10,
+        "column": 3,
+        "symbol": "Notifications"
+      },
+      "fix": "guided",
+      "fixedInClean": "[] as the dependency list"
+    },
+    {
+      "id": "L16-3",
+      "check": "client-load",
+      "title": "Polling every 5 s with setInterval, hidden tabs included",
+      "severity": "warning",
+      "where": {
+        "file": "components/LiveStats.tsx",
+        "line": 14,
+        "column": 16,
+        "symbol": "LiveStats"
+      },
+      "fix": "guided",
+      "fixedInClean": "the request skipped while the tab is hidden"
+    },
+    {
+      "id": "L16-4",
+      "check": "client-load",
+      "title": "useSWR on its defaults for an endpoint whose handler reads the database",
+      "severity": "warning",
+      "where": {
+        "file": "components/Dashboard.tsx",
+        "line": 8,
+        "column": 17,
+        "symbol": "Dashboard"
+      },
+      "fix": "guided",
+      "fixedInClean": "dedupingInterval and revalidateOnFocus set"
+    },
+    {
+      "id": "L16-5",
+      "check": "client-load",
+      "title": "useQuery on its defaults for an endpoint whose handler makes two database calls",
+      "severity": "warning",
+      "where": {
+        "file": "components/Dashboard.tsx",
+        "line": 9,
+        "column": 18,
+        "symbol": "Dashboard"
+      },
+      "fix": "guided",
+      "fixedInClean": "staleTime set"
+    },
+    {
+      "id": "L16-6",
+      "check": "client-load",
+      "title": "SWR polling with refreshWhenHidden: true",
+      "severity": "warning",
+      "where": {
+        "file": "components/Dashboard.tsx",
+        "line": 12,
+        "column": 18,
+        "symbol": "Dashboard"
+      },
+      "fix": "guided",
+      "fixedInClean": "refreshWhenHidden removed"
+    },
+    {
+      "id": "L16-7",
+      "check": "client-load",
+      "title": "A WebSocket that reconnects after a fixed second",
+      "severity": "warning",
+      "where": {
+        "file": "components/Feed.tsx",
+        "line": 18,
+        "column": 22,
+        "symbol": "Feed"
+      },
+      "fix": "guided",
+      "fixedInClean": "backoff with a random factor"
+    }
+  ],
+  "decoys": [
+    {
+      "id": "L16-d1",
+      "title": "An effect that fetches and depends on a memoised value",
+      "where": {
+        "file": "components/OrdersTable.tsx",
+        "line": 16,
+        "column": 3
+      }
+    },
+    {
+      "id": "L16-d2",
+      "title": "An effect with no dependency list that calls nothing",
+      "where": {
+        "file": "components/OrdersTable.tsx",
+        "line": 20,
+        "column": 3
+      }
+    },
+    {
+      "id": "L16-d3",
+      "title": "An effect that fetches once, with []",
+      "where": {
+        "file": "components/Notifications.tsx",
+        "line": 14,
+        "column": 3
+      }
+    },
+    {
+      "id": "L16-d4",
+      "title": "Polling that checks document.visibilityState",
+      "where": {
+        "file": "components/LiveStats.tsx",
+        "line": 20,
+        "column": 16
+      }
+    },
+    {
+      "id": "L16-d5",
+      "title": "An interval that only moves a clock",
+      "where": {
+        "file": "components/LiveStats.tsx",
+        "line": 25,
+        "column": 16
+      }
+    },
+    {
+      "id": "L16-d6",
+      "title": "useQuery with a staleTime",
+      "where": {
+        "file": "components/Dashboard.tsx",
+        "line": 10,
+        "column": 18
+      }
+    },
+    {
+      "id": "L16-d7",
+      "title": "useSWR on its defaults for an endpoint that reads nothing",
+      "where": {
+        "file": "components/Dashboard.tsx",
+        "line": 11,
+        "column": 18
+      }
+    },
+    {
+      "id": "L16-d8",
+      "title": "useSWR with its refetching decided",
+      "where": {
+        "file": "components/Dashboard.tsx",
+        "line": 13,
+        "column": 18
+      }
+    },
+    {
+      "id": "L16-d9",
+      "title": "A WebSocket that reconnects with backoff and a random factor",
+      "where": {
+        "file": "components/Feed.tsx",
+        "line": 30,
+        "column": 59
+      }
+    }
+  ]
+}

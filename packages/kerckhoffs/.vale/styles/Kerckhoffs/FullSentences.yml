@@ -1,0 +1,12 @@
+# Prose is written in full sentences: a paragraph or a list item ends with
+# a full stop, a question mark, an exclamation mark or a colon, which may
+# be followed by a closing quotation mark or parenthesis.
+extends: existence
+message: "End this with a full stop: prose is written in full sentences."
+level: error
+scope:
+  - paragraph
+  - list
+nonword: true
+tokens:
+  - '(?:[^.?!:\s"”’)]|[^.?!:]["”’)])\s*$'

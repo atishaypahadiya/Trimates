@@ -1,0 +1,12 @@
+# The work is not attributed to an automated tool or a model, in any words.
+# Tools are named only inside attribution phrases, so the docs can discuss them.
+extends: existence
+message: "'%s' attributes the work to a tool; describe what the project does instead."
+level: error
+ignorecase: true
+tokens:
+  - 'co-authored-by'
+  - '(?:generated|written|built|made|created|authored|drafted|produced) (?:by|with|using) (?:an? |the )?(?:AI|LLM|language model|model|assistant|agent|chatbot|bot|ChatGPT|Chat GPT|OpenAI|Open AI|Copilot|Gemini)'
+  - '(?:AI|LLM|agent|assistant|model)[- ](?:generated|written|authored|assisted|made|built)'
+  - '(?:ChatGPT|Chat GPT|OpenAI|Open AI|Copilot|Gemini)-(?:generated|written|authored|assisted|made|built)'
+  - '(?:ChatGPT|Chat GPT|OpenAI|Open AI|Copilot|Gemini) (?:wrote|made|generated|built|created|authored|drafted|produced) (?:this|it|the|these|all|most|much|parts?)\b'

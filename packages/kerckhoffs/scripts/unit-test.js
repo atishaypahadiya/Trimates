@@ -1,0 +1,2276 @@
+// Unit tests for the parts the fixtures cannot pin down alone: the Base64
+// VLQ decoder against known values, and the source-map lookup against
+// Node's own implementation (node:module SourceMap) on every fixture map, so
+// the decoder is checked by code Kerckhoffs did not write. Also key
+// classification, the hash-free file names fingerprints use, the SQL and
+// Firebase rules readers, the policy and rule evaluators, and the command
+// line's exit codes.
+//
+// Usage: node scripts/unit-test.js      exit 0 only when everything passes
+
+import { readFileSync, readdirSync, mkdirSync, rmSync, writeFileSync, symlinkSync } from 'node:fs';
+import { spawnSync, execFileSync } from 'node:child_process';
+import { join, dirname, relative } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { SourceMap } from 'node:module';
+import { decodeVlq, parse, originalPosition } from '../lib/sourcemap.js';
+import { classify, findKeys, keyPhrase } from '../lib/keys.js';
+import { open as openGit, applyDelta } from '../lib/gitobjects.js';
+import { resolver } from '../lib/issuers.js';
+import { findKeysWindowed } from '../lib/keys.js';
+import { BUDGETS } from '../checks/secret-in-history.js';
+import { secretToken } from '../checks/secret-public-prefix.js';
+import { keyPhrase as phraseOf, classifyNamed } from '../lib/keys.js';
+import { parse as parseYaml, plain as plainYaml, MAX_EXPANDED } from '../lib/yaml.js';
+import { readCompose } from '../lib/compose.js';
+import { parse as parseEnv, written, urlOnly } from '../lib/env.js';
+import { globMatcher } from '../lib/git.js';
+import { queryParams } from '../checks/secret-in-url.js';
+import { unhashed } from '../lib/bundle.js';
+import { fixtureJwt } from '../fixtures/make.js';
+import { validate } from '../core/schema.js';
+import { briefFor } from '../lib/brief.js';
+import { scan } from '../bin/kerckhoffs.js';
+import { lex, pretty } from '../lib/sql.js';
+import { tokenize } from '../lib/js.js';
+import { routesIn, middlewareOf, authenticatedAt, guardAt, readJs } from '../lib/routes.js';
+import { ignoredBy, excludedBy, configValue, tracked } from '../lib/git.js';
+import { bodyIn } from '../lib/body.js';
+import { apply } from '../lib/fix.js';
+import { liveKeysIn } from '../checks/live-key-in-tests.js';
+import { satisfies, osvCovers } from '../lib/semver.js';
+import { quoteIdent, scramFinal, md5Password, frame, framer, parseDatabaseUrl, saslprep } from '../lib/pgwire.js';
+import { lockedPackages } from '../lib/lockfile.js';
+import { covers as advisoryCovers, readTable } from '../checks/dependency-advisory.js';
+import { createServer } from 'node:http';
+import { parseTarget, resolveLoopback, client, limitHeaders, fallen, roundTiming, controlledTiming, delayVerdict, parseSetCookie, MAX_BODY, ROUTE_MOST } from '../lib/live.js';
+import { unsafeScripts, probe, hasStack, metaCsp, textOf, shown, ENV_LINE, DRIVER, RATE_BUDGET } from '../checks/live.js';
+import { csp } from '../lib/headers.js';
+import { isPublicSuffix, section as pslSection, PSL_FILE } from '../lib/psl.js';
+import { wildcardReach } from '../checks/csrf.js';
+import { createHash } from 'node:crypto';
+import { deflateSync } from 'node:zlib';
+import { scanLive } from '../bin/kerckhoffs.js';
+import { routeFileOf, readNext, matcherRegex, readMiddleware, covers } from '../lib/next.js';
+import { unreadFrameworks } from '../lib/route-frameworks.js';
+import { decode, Binary } from '../lib/isolate.js';
+import { rollbackUnsafe } from '../lib/rollback.js';
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
+let failed = 0;
+const ok = (name, cond, detail = '') => { if (!cond) failed++; console.log(`${cond ? 'PASS' : 'FAIL'}  ${name}${detail ? `  (${detail})` : ''}`); };
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+// Base64 VLQ: values from the encoding's definition (5 bits per digit, the
+// 6th bit continues, the lowest bit of the first digit is the sign).
+const VECTORS = { A: [0], C: [1], D: [-1], e: [15], f: [-15], gB: [16], hB: [-16], '2H': [123], AAAA: [0, 0, 0, 0], AACA: [0, 0, 1, 0], 'gBACA': [16, 0, 1, 0] };
+for (const [text, want] of Object.entries(VECTORS)) ok(`vlq ${text}`, same(decodeVlq(text), want), `got ${decodeVlq(text)}`);
+let threw = false; try { decodeVlq('g'); } catch { threw = true; }
+ok('vlq: a number cut off mid-way is an error', threw);
+
+// Source-map lookups against node:module SourceMap, at every column of every
+// fixture bundle's first line.
+const maps = readdirSync(join(ROOT, 'fixtures'), { recursive: true }).filter((f) => f.endsWith('.js.map'));
+ok('fixture maps found', maps.length > 0, `${maps.length}`);
+for (const f of maps) {
+  const json = readFileSync(join(ROOT, 'fixtures', f), 'utf8');
+  const ours = parse(json);
+  const node = new SourceMap(JSON.parse(json));
+  const width = readFileSync(join(ROOT, 'fixtures', f.replace(/\.map$/, '')), 'utf8').split('\n')[0].length;
+  let compared = 0;
+  let differ = 0;
+  let mapped = 0;
+  for (let col = 0; col < width; col++) {
+    const a = originalPosition(ours, 0, col);
+    const e = node.findEntry(0, col);
+    const b = e && e.originalSource !== undefined ? { source: e.originalSource, line: e.originalLine, column: e.originalColumn } : null;
+    // Node resolves source names to URLs; compare by the name's tail.
+    const match = (!a && !b) || (a && b && b.source.endsWith(a.source.replace(/^(\.\.\/)+/, '')) && a.line === b.line && a.column === b.column);
+    compared++;
+    if (a && b) mapped++;
+    if (!match) differ++;
+  }
+  ok(`lookup matches node:module on ${relative(ROOT, join(ROOT, 'fixtures', f))}`, differ === 0 && mapped > compared / 2, `${compared} columns, ${mapped} mapped by both, ${differ} differ`);
+}
+
+// Keys.
+ok('classify: Stripe secret', classify('sk_test_KERCKHOFFS_FIXTURE_NOT_A_KEY')?.kind === 'secret key' && classify('sk_test_KERCKHOFFS_FIXTURE_NOT_A_KEY').public === false);
+ok('classify: Stripe publishable is public', classify('pk_test_KERCKHOFFS_FIXTURE_NOT_A_KEY')?.public === true);
+ok('classify: under 12 characters after the prefix is not a key', classify('sk_live_x') === null && classify('pk_test_abc') === null);
+ok('classify: service_role JWT by role claim', classify(fixtureJwt('service_role'))?.role === 'service_role' && classify(fixtureJwt('service_role')).public === false);
+ok('classify: anon JWT is public', classify(fixtureJwt('anon'))?.public === true);
+ok('classify: a JWT with another role is not a key', classify(fixtureJwt('authenticated')) === null);
+ok('classify: not a JWT payload', classify('eyJhbGciOiJub25lIn0.eyJub3QganNvbg.x') === null);
+ok('findKeys: risk_test_level is not sk_test_', findKeys('var risk_test_level=3').length === 0);
+ok('findKeys: a key after a quote is found', findKeys('a="sk_test_KERCKHOFFS_FIXTURE_NOT_A_KEY"').length === 1);
+ok('findKeys: never returns more than it matched', findKeys(`x=${fixtureJwt('service_role')};`)[0]?.length === fixtureJwt('service_role').length);
+
+// Hash-free names.
+const U = { 'dist/assets/app-3f9a1c2e.js': 'dist/assets/app-*.js', 'dist/assets/app-3f9a1c2e.js.map': 'dist/assets/app-*.js.map', 'build/static/js/main.4d5e6f7a.js': 'build/static/js/main.*.js', '_astro/checkout.B1c2D3e4.js': '_astro/checkout.*.js', 'nodes/2.Ab12Cd34.js': 'nodes/2.*.js', 'dist/assets/checkout-flow.js': 'dist/assets/checkout-flow.js', 'dist/index.html': 'dist/index.html' };
+for (const [a, b] of Object.entries(U)) ok(`unhashed ${a}`, unhashed(a) === b, unhashed(a));
+
+// SQL: the lexer, the splitter, config.toml, the migration reader.
+{
+  const { lex, statements, render } = await import('../lib/sql.js');
+  const { readConfig } = await import('../lib/supabase.js');
+  const kinds = (t) => lex(t).map((x) => `${x.type}:${x.value}`).join(' ');
+  ok('lex: nested block comments are skipped', kinds('a /* x /* y */ z */ b') === 'word:a word:b');
+  ok('lex: line comments are skipped', kinds('a -- b; c\nd') === 'word:a word:d');
+  ok("lex: '' inside a string", kinds("'it''s'") === "string:it's");
+  ok("lex: E'' strings take backslash escapes", kinds("E'a\\'b'") === "string:a'b");
+  ok('lex: a $tag$ body holds ; and quotes', kinds("$f$ a; 'b $$ $f$") === "dollar: a; 'b $$ ");
+  ok('lex: $1 is a parameter, not a body', kinds('$1') === 'param:$1');
+  ok('lex: "quoted" identifiers keep case and "" is a quote', kinds('"Ab""c"') === 'ident:Ab"c');
+  ok('lex: words fold to lower case', kinds('CREATE Table') === 'word:create word:table');
+  ok('statements: ; inside strings, bodies and comments does not split', statements("select ';'; do $$ a; b $$; -- c;\nselect 1").length === 3);
+  ok('statements: lines are the first token\'s', JSON.stringify(statements('\n\n  select 1;\nselect 2').map((x) => x.line)) === '[3,4]');
+  ok('render: spacing is normalised', render(lex('( select  auth.uid( ) ) =  user_id')) === '(select auth.uid())=user_id');
+  let threw = false; try { lex("select 'x"); } catch { threw = true; }
+  ok('lex: an unclosed string is an error', threw);
+  const plain = ({ auth, ...rest }) => JSON.stringify(rest);
+  const c = readConfig('[api]\nenabled = true # on\nschemas = [\n  "public", # main\n  "api"\n]\n[auth]\nenable_signup = false\n');
+  ok('config.toml: a multi-line array with comments, and a boolean', plain(c) === '{"schemas":["public","api"],"signup":false}', plain(c));
+  const cfg = (s) => { try { return plain(readConfig(s)); } catch { return 'throws'; } };
+  const a = readConfig('[auth]\nsite_url = "https://shop.example.test"\nadditional_redirect_urls = [\n  "https://a.example.test",\n]\njwt_expiry = 7200\n[auth.email]\nenable_confirmations = false\n');
+  const av = (k) => JSON.stringify(a.auth.get(k));
+  ok('config.toml: auth settings kept as written, each with the line its key is on', av('auth.site_url') === '{"value":{"s":"https://shop.example.test"},"line":2}' && av('auth.additional_redirect_urls') === '{"value":[{"s":"https://a.example.test"}],"line":3}' && av('auth.jwt_expiry') === '{"value":"7200","line":6}' && av('auth.email.enable_confirmations') === '{"value":"false","line":8}', [...a.auth].map(([k, v]) => `${k}=${JSON.stringify(v)}`).join(' '));
+  ok('config.toml: a dotted key at the top level', cfg('api.schemas = ["x"]') === '{"schemas":["x"],"signup":true}');
+  ok('config.toml: quoted table and key names', cfg('["api"]\n"schemas" = ["y"]') === '{"schemas":["y"],"signup":true}');
+  ok('config.toml: auth.email.enable_signup is another key', cfg('[auth]\nenable_signup = false\n[auth.email]\nenable_signup = true') === '{"schemas":["public","storage","graphql_public"],"signup":false}');
+  ok('config.toml: a header-like line inside another key\'s multi-line string is not a header', cfg('[api]\nnote = """\n[db]\n"""\nschemas = ["q"]') === '{"schemas":["q"],"signup":true}');
+  ok('config.toml: a header-like line inside another key\'s multi-line array is not a header', cfg('[api]\nx = [\n[1],\n]\nschemas = ["s"]') === '{"schemas":["s"],"signup":true}');
+  ok('config.toml: escapes in a quoted key are decoded', cfg('[api]\n"sch\\u0065mas" = ["r"]') === '{"schemas":["r"],"signup":true}');
+  ok('config.toml: a bracket inside a string in another array does not end it early', cfg('[api]\nx = ["]",\n"[db]"]\nschemas = ["t"]') === '{"schemas":["t"],"signup":true}');
+  ok('config.toml: an escaped quote does not close a multi-line string', cfg('[api]\nnote = """a \\""" b\n[db]\n"""\nschemas = ["u"]') === '{"schemas":["u"],"signup":true}');
+  ok('config.toml: an inline table that sets the key is read', cfg('api = { schemas = ["z"] }') === '{"schemas":["z"],"signup":true}');
+  ok('config.toml: a value never closed throws', cfg('[api]\nnote = """\nschemas = ["v"]') === 'throws');
+  ok('config.toml: # after a line-ending backslash in a multi-line string is text, not a comment', cfg('[api]\nnote = """\\\n#"""\nschemas = ["w"]') === '{"schemas":["w"],"signup":true}');
+  ok('config.toml: a key of ours defined twice throws', cfg('[api]\nschemas = ["a"]\nschemas = ["b"]') === 'throws');
+  ok('config.toml: defaults when the keys are absent', plain(readConfig('[db]\nport = 54322\n')) === '{"schemas":["public","storage","graphql_public"],"signup":true}');
+}
+{
+  const { read, reachable } = await import('../lib/migrations.js');
+  const dir = join(ROOT, 'dist', 'unit', 'migrations');
+  rmSync(dir, { recursive: true, force: true });
+  mkdirSync(join(dir, 'supabase', 'migrations'), { recursive: true });
+  const sql = [
+    'create table orders (id int, user_id uuid);',
+    'set search_path to app, public;',
+    'create schema app;',
+    'create table things (id int);',
+    'alter table public.orders rename to purchases;',
+    'alter default privileges in schema app grant select on tables to anon;',
+    'create table app.later (id int);',
+    'create policy "p" on purchases for select to authenticated using (true);',
+    'alter policy "p" on purchases rename to "q";',
+    'alter table purchases enable row level security, add column note text;',
+  ].join('\n');
+  writeFileSync(join(dir, 'supabase', 'migrations', '1_a.sql'), sql);
+  const project = { migrations: ['supabase/migrations/1_a.sql'], exposed: ['public', 'storage', 'app'] };
+  const st = read(dir, project);
+  const t = st.tables;
+  ok('migrations: rename follows the table', t.has('public.purchases') && !t.has('public.orders'));
+  ok('migrations: set search_path decides where an unqualified table goes', t.has('app.things'));
+  ok('migrations: a policy follows its rename', t.get('public.purchases')?.policies.has('q'));
+  ok('migrations: one action of a multi-action alter table is read', t.get('public.purchases')?.rls.on === true && t.get('public.purchases').columns.has('note'));
+  ok('migrations: alter default privileges grants later tables', t.get('app.later')?.grants.get('anon').has('select') && !t.get('app.things').grants.get('anon').has('select'));
+  ok('migrations: a schema without usage is not reachable', !reachable(project, st.schemaUsage, t.get('app.later'), 'anon'));
+  ok('migrations: nothing here is a gap', st.gaps.length === 0, st.gaps.join('; '));
+  const two = (a, b) => {
+    writeFileSync(join(dir, 'supabase', 'migrations', '1_a.sql'), a);
+    writeFileSync(join(dir, 'supabase', 'migrations', '2_b.sql'), b);
+    return read(dir, { migrations: ['supabase/migrations/1_a.sql', 'supabase/migrations/2_b.sql'], exposed: ['public'] });
+  };
+  let s2 = two('create schema app; set local search_path to app; create table x (id int);', 'create table y (id int);');
+  ok('migrations: set local search_path ends with its file', s2.tables.has('app.x') && s2.tables.has('public.y'));
+  s2 = two('create table c (a int, b int); alter table c drop column a, rename column b to d;', 'create table e (like c); create table f (x int) inherits (c);');
+  ok('migrations: columns follow drop and rename', [...s2.tables.get('public.c').columns].join() === 'd' && s2.tables.get('public.c').columnsKnown);
+  ok('migrations: like and inherits leave a table\'s columns not known', !s2.tables.get('public.e').columnsKnown && !s2.tables.get('public.f').columnsKnown);
+  s2 = two('create schema app; set search_path to app;', 'create table y (id int);');
+  ok('migrations: a session set search_path carries into later files, with a note', s2.tables.has('app.y') && s2.notes.some((n) => /set by an earlier migration/.test(n)));
+  s2 = two('alter default privileges for role other_owner in schema public revoke all on tables from anon, authenticated;', 'create table y (id int);');
+  ok('migrations: default privileges for another role do not apply to tables the migrations create', s2.tables.get('public.y').grants.get('anon').size > 0);
+  s2 = two("do 'begin execute ''alter table public.y disable row level security''; end';", 'select 1;');
+  ok('migrations: a do block with a quoted body that talks about row-level security is a gap', s2.gaps.some((g) => /do block/.test(g)));
+  s2 = two('set role other_owner;', 'select 1;');
+  ok('migrations: set role is a gap', s2.gaps.some((g) => /set role/.test(g)));
+  rmSync(join(dir, 'supabase', 'migrations', '2_b.sql'));
+  rmSync(dir, { recursive: true, force: true });
+}
+
+// Policy shapes: the via and tenant subqueries are read at depth 0.
+{
+  const { judge } = await import('../lib/policy.js');
+  const { lex } = await import('../lib/sql.js');
+  const brief = { tables: { 'public.orders': { access: 'owner', owner: 'user_id' }, 'public.order_items': { access: 'owner', via: { column: 'order_id', parent: 'public.orders' } } } };
+  const items = { schema: 'public', name: 'order_items' };
+  const tables = new Map([
+    ['public.orders', { columns: new Set(['id', 'user_id', 'total_cents']), columnsKnown: true }],
+    ['public.memberships', { columns: new Set(['org_id', 'user_id']), columnsKnown: true }],
+    ['public.unknown_cols', { columns: new Set(['id']), columnsKnown: false }],
+  ]);
+  const kind = (sql) => judge(lex(sql), brief.tables['public.order_items'], items, { brief, tables }).kind;
+  const tenantEntry = { access: 'tenant', tenant: 'org_id', members: { table: 'public.memberships', tenant: 'org_id', user: 'user_id' } };
+  const tkind = (sql, tbl = tables) => judge(lex(sql), tenantEntry, { schema: 'public', name: 'org_notes' }, { brief, tables: tbl }).kind;
+  ok('policy: tenant membership with the outer column qualified is ok', tkind('exists (select 1 from public.memberships m where m.org_id = org_notes.org_id and m.user_id = (select auth.uid()))') === 'ok');
+  ok('policy: a bare org_id inside the subquery is the membership table\'s own, so it is open', tkind('exists (select 1 from public.memberships m where m.org_id = org_id and m.user_id = (select auth.uid()))') === 'open');
+  ok('policy: a bare user_id the inner table lacks is the outer row\'s, so it is not membership', tkind('exists (select 1 from public.memberships m where m.org_id = org_notes.org_id and owner_id = (select auth.uid()))') === 'open');
+  ok('policy: bare names with the inner table\'s columns not known are unknown', tkind('exists (select 1 from public.memberships m where m.org_id = org_id and m.user_id = (select auth.uid()))', new Map()) === 'unknown');
+  ok('policy: select 1 union select ... is unknown, not ok', kind('exists (select 1 union select 1 from public.orders o where o.id = order_id and o.user_id = (select auth.uid()))') === 'unknown');
+  ok('policy: a quoted name with a dot is not a schema-qualified table', kind('exists (select 1 from "public.orders" o where o.id = order_id and o.user_id = (select auth.uid()))') === 'unknown');
+  ok('policy: the via shape with the parent\'s owner is ok', kind('exists (select 1 from public.orders o where o.id = order_id and o.user_id = (select auth.uid()))') === 'ok');
+  ok('policy: the via shape without the owner is open', kind('exists (select 1 from public.orders o where o.id = order_id)') === 'open');
+  ok('policy: a nested from in the select list is not taken for the outer one', kind('exists (select (select 1 from public.orders o where o.user_id = (select auth.uid())) from public.shares o where o.id = order_id)') === 'unknown');
+  ok('policy: a where inside a nested group is not taken for the outer one', kind('exists (select 1 from (select * from public.orders where true) o where o.id = order_id)') === 'unknown');
+  ok('policy: a top-level or in the subquery\'s where is unknown', kind('exists (select 1 from public.orders o where o.id = order_id and o.user_id = (select auth.uid()) or true)') === 'unknown');
+  ok('policy: a join is unknown', kind('exists (select 1 from public.orders o join public.shares s on s.id = o.id where o.id = order_id and o.user_id = (select auth.uid()))') === 'unknown');
+}
+
+// Firebase rules: the reader, the path matcher and the evaluator.
+{
+  const { parseRules, parseExpr, parseJson, stripComments, RulesSyntax } = await import('../lib/firebase-rules.js');
+  const { matchPath, keySegments } = await import('../lib/firebase.js');
+  const { decide, testModeDate, OWNER, CALLER, ANY } = await import('../lib/firebase-eval.js');
+  const rules = (body, version = "rules_version = '2';\n") => parseRules(`${version}service cloud.firestore {\n  match /databases/{database}/documents {\n${body}\n  }\n}\n`);
+  const ast = rules('    function isOwner(u) { let me = request.auth.uid; return request.auth != null && me == u; }\n    match /users/{userId} {\n      allow read, write: if isOwner(userId);\n      match /notes/{noteId} { allow get; }\n    }');
+  const users = ast.services[0].body.matches[0].body.matches[0];
+  ok('rules: a service, nested matches, functions with let, and an allow with no condition are read', ast.version === '2' && users.path.map((s) => s.kind).join() === 'lit,var' && users.body.allows[0].methods.join() === 'read,write' && users.body.matches[0].body.allows[0].cond === null);
+  ok('rules: an allow keeps its line, column and span', users.body.allows[0].line === 6 && users.body.allows[0].column === 7);
+  ok('rules: no rules_version is version 1', rules('', '').version === '1');
+  const syntax = (text) => { try { parseRules(text); return null; } catch (e) { return e; } };
+  const e = syntax("service cloud.firestore { match /a/{b} { allow read: if request.auth.uid == 'sk_test_KERCKHOFFS_FIXTURE_NOT_A_KEY' && ; } }");
+  ok('rules: a syntax error names the line and column and quotes nothing', e instanceof RulesSyntax && /^line 1, column [0-9]+: expected an expression$/.test(e.message) && !e.message.includes('sk_test_'), e?.message);
+  ok('rules: an unknown method is an error', syntax('service cloud.firestore { match /a { allow peek: if true; } }') instanceof RulesSyntax);
+  ok('rules: a path literal with $(...) parts is read', parseExpr('get(/databases/$(database)/documents/users/$(request.auth.uid)).data.admin == true').t === 'bin');
+  {
+    const lit = parseExpr('firestore.exists(/databases/(default)/documents/teams/$(teamId))').args[0];
+    ok('rules: a database named in parentheses, /databases/(default)/..., is a literal path segment', lit.t === 'path' && lit.parts[1] === '(default)' && typeof lit.parts[3] === 'string');
+    ok('rules: an unclosed or empty parenthesised segment is still a syntax error', syntax('service firebase.storage { match /b { allow read: if firestore.exists(/databases/(default/documents/a); } }') instanceof RulesSyntax && syntax('service firebase.storage { match /b { allow read: if firestore.exists(/databases/()/documents/a); } }') instanceof RulesSyntax);
+  }
+  {
+    const { failsClosed } = await import('../lib/policy.js');
+    const { lex } = await import('../lib/sql.js');
+    const table = (using) => ({ policies: new Map([['p', { cmd: 'select', roles: ['authenticated'], permissive: true, using: lex(using), check: null }]]) });
+    const closed = (using, grants) => failsClosed(table(using), 'authenticated', 'select', grants).length > 0;
+    ok('auth.users: a subquery from auth.users (or join, or quoted) fails closed', closed('exists (select 1 from auth.users u where u.id = auth.uid())') && closed('exists (select 1 from public.a join "auth"."users" u on true)'));
+    ok('auth.users: a string literal that mentions it does not', !closed("true or note = 'x from auth.users'"));
+    ok('auth.users: a grant of select on it to the role means it does not', !closed('exists (select 1 from auth.users)', new Map([['authenticated', new Set(['select'])], ['public', new Set()]])));
+  }
+  ok('rules: === and /regex/ are read in Realtime Database rules only', parseExpr("auth.uid === $uid && auth.token.email.matches(/.*@example[.]com$/)", { mode: 'database' }).t === 'bin' && syntax('service cloud.firestore { match /a { allow read: if a === b; } }') instanceof RulesSyntax);
+  const json = '{\n  // a comment\n  "rules": { /* another */ ".read": "auth != null" }\n}\n';
+  const stripped = stripComments(json);
+  ok('json: comments are blanked, every position kept', stripped.length === json.length && stripped.split('\n').length === json.split('\n').length && !stripped.includes('comment'));
+  const read = parseJson(stripped).entries[0].value.entries[0];
+  ok('json: keys and values keep their line and column', read.at.line === 3 && read.value.line === 3 && read.value.column === json.split('\n')[2].indexOf('"auth') + 1);
+  ok('json: "//" inside a string is not a comment', stripComments('{"a": "http://x"}') === '{"a": "http://x"}');
+
+  const seg = (k) => keySegments(k);
+  ok('paths: {x=**} matches zero segments under version 2 and not under version 1', !!matchPath(seg('users/{u}/{rest=**}'), ['users', 'a'], true) && !matchPath(seg('users/{u}/{rest=**}'), ['users', 'a'], false));
+  ok('paths: a recursive wildcard in the middle (collection groups) matches', !!matchPath(seg('{path=**}/posts/{p}'), ['a', 'b', 'posts', 'p1'], true));
+  ok('paths: wildcards bind to their segments', matchPath(seg('users/{u}/notes/{n}'), ['users', 'a', 'notes', 'b'], true)?.get('n') === 'b');
+
+  const cond = (text) => parseExpr(text);
+  const probe = (over = {}) => ({ service: 'firestore', path: ['databases', '(default)', 'documents', 'docs', OWNER], vars: new Map([['id', OWNER]]), method: 'get', caller: 'signed-in', now: Date.UTC(2026, 10, 17), existing: new Map(), fixed: new Map(), ...over });
+  const v = (text, over) => decide(cond(text), probe(over)).verdict;
+  ok('eval: the owner wildcard denies a stranger and an anonymous caller', v('request.auth != null && request.auth.uid == id') === 'deny' && v('request.auth.uid == id', { caller: 'anonymous' }) === 'deny');
+  ok('eval: request.auth != null lets a stranger through, not an anonymous caller', v('request.auth != null') === 'allow' && v('request.auth != null', { caller: 'anonymous' }) === 'deny');
+  ok('eval: an error is false at the top, and true || error is true', v('request.auth.uid == id', { caller: 'anonymous' }) === 'deny' && v('true || request.auth.uid == 1', { caller: 'anonymous' }) === 'allow');
+  ok('eval: what the caller writes is the caller\'s choice', v('request.resource.data.owner == request.auth.uid', { method: 'update', existing: new Map([['owner', OWNER]]) }) === 'allow');
+  ok('eval: a fixed field of the new data is not', v('request.resource.data.owner == request.auth.uid', { method: 'create', existing: null, fixed: new Map([['owner', OWNER]]) }) === 'deny');
+  ok('eval: two tests of one written field must agree', v("request.resource.data.owner == request.auth.uid && request.resource.data.owner == 'someone else'", { method: 'update' }) === 'deny');
+  ok('eval: another document is unknown, and says why', decide(cond('get(/databases/$(database)/documents/a/b).data.x == 1'), probe()).why === 'it reads another document (get())');
+  ok('eval: Storage reading Firestore is another document, and says why', decide(cond('firestore.exists(/databases/(default)/documents/teams/$(id))'), probe()).why === 'it reads a Firestore document (firestore.exists())');
+  ok('eval: the stored document\'s other fields are unknown', v('resource.data.visibility == "public"') === 'unknown');
+  ok('eval: ANY stored document: some document lets its owner through', v('request.auth.uid == resource.data.owner', { existing: ANY }) === 'allow');
+  ok('eval: test mode is open before its date and closed after', v('request.time < timestamp.date(2099, 1, 1)', { caller: 'anonymous' }) === 'allow' && v('request.time < timestamp.date(2020, 1, 1)', { caller: 'anonymous' }) === 'deny');
+  ok('eval: the test-mode date is read either way round', testModeDate(cond('timestamp.date(2099, 1, 1) > request.time')) === '2099-01-01' && testModeDate(parseExpr('now < 4070908800000', { mode: 'database' })) === '2099-01-01');
+  ok('eval: an anonymous sign-in has the anonymous provider', v("request.auth.token.firebase.sign_in_provider != 'anonymous'", { caller: 'anonymous-sign-in' }) === 'deny');
+  ok('eval: a stranger\'s token claims are unknown', v('request.auth.token.admin == true') === 'unknown');
+  ok('eval: string methods and regular expressions run whole-string', v("'a@example.com'.matches('.*@example[.]com')") === 'allow' && v("'a@example.com.evil'.matches('.*@example[.]com')") === 'deny');
+  ok('eval: functions nest at most 20 deep', (() => {
+    const deep = parseRules('service cloud.firestore { match /a { function f(n) { return f(n); } allow read: if f(1); } }').services[0].body.matches[0];
+    return decide(deep.body.allows[0].cond, probe(), [new Map(deep.body.functions.map((x) => [x.name, x]))]).verdict === 'unknown';
+  })());
+  const db = (text, over) => decide(parseExpr(text, { mode: 'database' }), probe({ service: 'database', vars: new Map([['$uid', OWNER]]), method: 'write', existing: new Map([['owner', OWNER]]), ...over })).verdict;
+  ok('eval (database): auth.uid === $uid denies a stranger; auth != null lets one through', db('auth != null && auth.uid === $uid') === 'deny' && db('auth != null') === 'allow');
+  ok('eval (database): data is the stored node, newData what the caller writes', db("data.child('owner').val() === auth.uid") === 'deny' && db("newData.child('owner').val() === auth.uid") === 'allow');
+  ok('eval (database): root reads another path, and is unknown', db("root.child('admins').child(auth.uid).exists()") === 'unknown');
+  {
+    const helpers = Array.from({ length: 20 }, (_, i) => `function f${i}(x) { return ${i === 19 ? "x == 'never'" : `f${i + 1}(x) || f${i + 1}(x)`}; }`).join(' ');
+    const wide = parseRules(`service cloud.firestore { match /a { ${helpers} allow read: if f0('x'); } }`).services[0].body.matches[0];
+    const t0 = Date.now();
+    const r = decide(wide.body.allows[0].cond, probe(), [new Map(wide.body.functions.map((x) => [x.name, x]))]);
+    ok('eval: helpers that fan out to 2^20 calls stop at the step budget, as unknown, quickly', r.verdict === 'unknown' && /too many steps/.test(r.why) && Date.now() - t0 < 5000, `${r.verdict} in ${Date.now() - t0} ms`);
+  }
+  {
+    const { riskyRegex } = await import('../lib/firebase-eval.js');
+    ok('eval: a repeated group, a back-reference or many repeats of any kind is not run', riskyRegex('(a+)+$') && riskyRegex('(a|aa)*') && riskyRegex('(x)\\1') && riskyRegex('.*.*.*.*x') && riskyRegex('a{0,200}a{0,200}a{0,200}a{0,200}b') && riskyRegex('a?a?a?a?a') && !riskyRegex('.*@example[.]com') && !riskyRegex('[a-z]+_(draft|final)'));
+    const t1 = Date.now();
+    const doubling = Array.from({ length: 40 }, (_, i) => `let s${i + 1} = s${i} + s${i};`).join(' ');
+    const grow = parseRules(`service cloud.firestore { match /a { function f(s0) { ${doubling} return s40.size() > 0 && [s40].hasAny([s40]); } allow read: if f('ab'); } }`).services[0].body.matches[0];
+    const g = decide(grow.body.allows[0].cond, probe(), [new Map(grow.body.functions.map((x) => [x.name, x]))]);
+    ok('eval: a string doubled by let 40 times stops at the size limit, as unknown, quickly', g.verdict === 'unknown' && /too large/.test(g.why) && Date.now() - t1 < 1000, `${g.verdict}: ${g.why} in ${Date.now() - t1} ms`);
+    const t0 = Date.now();
+    ok('eval: such a pattern on a string built to make it backtrack is unknown, quickly', v(`'${'a'.repeat(40)}!'.matches('(a+)+')`) === 'unknown' && Date.now() - t0 < 1000);
+    ok('eval: any pattern on a string over 256 characters is unknown', v(`'${'a'.repeat(300)}'.matches('a*')`) === 'unknown');
+  }
+  void CALLER;
+}
+
+// Brief column names: as Postgres stores them, quoted camelCase included;
+// anything that is not an identifier is still refused.
+{
+  const schema = JSON.parse(readFileSync(join(ROOT, 'schema', 'brief.schema.json'), 'utf8'));
+  const brief = (owner, table = 'public.Post') => ({ brief: 1, tables: { [table]: { access: 'owner', owner } } });
+  ok('brief: a quoted camelCase owner column (authorId) is accepted', validate(schema, brief('authorId')).length === 0);
+  ok('brief: a lower-case owner column is accepted, as before', validate(schema, brief('user_id', 'public.orders')).length === 0);
+  ok('brief: a column with a space is refused', validate(schema, brief('author id')).length > 0);
+  ok('brief: a column starting with a digit is refused', validate(schema, brief('1author')).length > 0);
+  const prot = (c) => validate(schema, { brief: 1, supabase: { protectedColumns: [c] } }).length === 0;
+  ok('brief: a protected column with a quote, semicolon and COMMIT is accepted', prot('role";commit;--'));
+  ok('brief: an empty protected column or one with a NUL is refused', !prot('') && !prot('a\u0000b'));
+  const dir = join(ROOT, 'dist', 'unit-brief-bytes');
+  rmSync(dir, { recursive: true, force: true });
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, 'kerckhoffs.brief.json'), JSON.stringify({ brief: 1, supabase: { protectedColumns: ['é'.repeat(32)] } }));
+  const long = briefFor(dir, '.');
+  ok('brief: a protected column over 63 bytes in UTF-8 is a gap', long.brief === null && long.gaps.some((g) => g.includes('63 bytes')), JSON.stringify(long.gaps));
+  writeFileSync(join(dir, 'kerckhoffs.brief.json'), JSON.stringify({ brief: 1, supabase: { protectedColumns: ['é'.repeat(31)] } }));
+  ok('brief: a protected column of 62 bytes is read', briefFor(dir, '.').brief !== null);
+  rmSync(dir, { recursive: true, force: true });
+}
+
+// A brief column that differs from the table's only by case is a note.
+{
+  const dir = join(ROOT, 'dist', 'unit-case');
+  rmSync(dir, { recursive: true, force: true });
+  mkdirSync(join(dir, 'supabase', 'migrations'), { recursive: true });
+  writeFileSync(join(dir, 'supabase', 'config.toml'), 'project_id = "unit-case"\n');
+  writeFileSync(join(dir, 'kerckhoffs.brief.json'), JSON.stringify({ brief: 1, tables: { 'public.Post': { access: 'owner', owner: 'authorid' } } }));
+  writeFileSync(join(dir, 'supabase', 'migrations', '20260101000000_post.sql'), 'create table public."Post" ("id" text primary key, "authorId" uuid not null);\nalter table public."Post" enable row level security;\n');
+  const r = await scan(dir);
+  ok('brief: an owner column that differs from the table\'s only by case is noted', JSON.stringify(r.kerckhoffs ?? {}).includes('no column authorid; authorId differs only by case'), JSON.stringify(r.kerckhoffs ?? {}).slice(0, 300));
+  rmSync(dir, { recursive: true, force: true });
+}
+
+// publicWhen: refused in a write half (a reading gap, the run partial);
+// on a Storage path, a note that the entry is not judged.
+{
+  const dir = join(ROOT, 'dist', 'unit-flag');
+  const brief = (b) => { rmSync(dir, { recursive: true, force: true }); mkdirSync(dir, { recursive: true }); writeFileSync(join(dir, 'kerckhoffs.brief.json'), JSON.stringify({ brief: 1, ...b })); };
+  const flag = { field: 'isPublic', equals: true };
+  brief({ firestore: { 'recipes/{id}': { read: { access: 'owner', owner: 'author' }, write: { access: 'owner', owner: 'author', publicWhen: flag } } } });
+  writeFileSync(join(dir, 'firebase.json'), '{ "firestore": { "rules": "firestore.rules" } }\n');
+  writeFileSync(join(dir, 'firestore.rules'), "rules_version = '2';\nservice cloud.firestore {\n  match /databases/{database}/documents {\n    match /recipes/{id} {\n      allow read: if false;\n    }\n  }\n}\n");
+  let r = await scan(dir);
+  ok('brief: publicWhen in a write half is refused, and the run is partial', r.status === 'partial' && /publicWhen makes rows or documents public to read, never to write, so it cannot be in a write half \(recipes\/\{id\}\)/.test(r.reason), r.reason);
+  brief({ storage: { 'photos/{userId}/{file=**}': { access: 'owner', owner: '{userId}', publicWhen: flag } } });
+  writeFileSync(join(dir, 'firebase.json'), '{ "storage": { "rules": "storage.rules" } }\n');
+  writeFileSync(join(dir, 'storage.rules'), "rules_version = '2';\nservice firebase.storage {\n  match /b/{bucket}/o {\n    match /photos/{userId}/{file=**} {\n      allow read: if request.auth != null && request.auth.uid == userId;\n    }\n  }\n}\n");
+  r = await scan(dir);
+  ok('brief: publicWhen on a Storage path is a note that the entry is not judged', r.status === 'complete' && JSON.stringify(r.kerckhoffs ?? {}).includes('publicWhen is judged for Cloud Firestore documents only'), r.status);
+  rmSync(dir, { recursive: true, force: true });
+}
+
+{
+  const why = (body, language, opts) => rollbackUnsafe(body, language, opts);
+  const has = (body, re, language = 'plpgsql', opts) => why(body, language, opts).some((r) => re.test(r));
+  ok('rollback: nextval and setval move a sequence', has("perform nextval('s')", /sequence/) && has("select setval('s', 1)", /sequence/));
+  ok('rollback: dblink and any dblink_* call', has("select * from dblink('c', 'select 1') as t(x int)", /dblink/) && has("perform dblink_connect('c')", /dblink/));
+  ok('rollback: a write to a foreign table, known only from the caller', has('insert into remote.orders values (1)', /foreign/, 'plpgsql', { foreignTables: ['remote.orders'] })
+    && has('with d as (delete from orders returning 1) select 1', /foreign/, 'plpgsql', { foreignTables: ['public.orders'] })
+    && !why('insert into remote.orders values (1)', 'plpgsql').length);
+  ok('rollback: pg_net, the http extension and extensions.http*', has("perform net.http_get('u')", /pg_net/) && has("select http_put('u', 'b', 't')", /HTTP/) && has("select extensions.http_head('u')", /HTTP/));
+  ok('rollback: COPY to a program or a server file', has("copy t to program 'x'", /PROGRAM/) && has("copy t from '/x'", /server file/) && !why('copy t from stdin').length);
+  ok('rollback: lo_import and lo_export', has("select lo_import('/x')", /large object/) && has("select lo_export(1, '/x')", /large object/));
+  ok('rollback: server files', ['pg_file_write', 'pg_file_rename', 'pg_file_unlink'].every((f) => has(`select ${f}('a', 'b')`, /server file/)));
+  ok('rollback: session advisory locks, not the _xact_ ones', has('perform pg_try_advisory_lock_shared(1)', /advisory/) && !why('perform pg_try_advisory_xact_lock(1)').length);
+  ok('rollback: server and backend control', ['pg_terminate_backend(1)', 'pg_cancel_backend(1)', 'pg_reload_conf()', 'pg_rotate_logfile()'].every((c) => why(`perform ${c}`).length === 1));
+  ok('rollback: set_config not local, and SET without LOCAL', has("perform set_config('a.b', '1', false)", /session/) && has("perform set_config('a.b', '1', v_local)", /session/)
+    && has("begin set role postgres; end", /session/) && !why("set local role authenticated; set transaction read only; perform set_config('a.b', '1', 'on')").length);
+  ok('rollback: EXECUTE of anything but one literal is dynamic', has('execute v', /dynamic/) && has("execute 'select ' || v", /dynamic/) && has("execute format('select %s', v) into r", /dynamic/));
+  ok('rollback: a literal given to EXECUTE is read as a body', has("execute $q$select nextval('s')$q$ into r", /sequence/) && !why("execute 'select 1' into r using v").length);
+  ok('rollback: languages other than sql and plpgsql are not read', has('return 1', /not read/, 'plpython3u') && has('x', /not read/, 'C'));
+  ok('rollback: names are matched case-insensitively, quoted or qualified', has("select PG_CATALOG.\"NEXTVAL\"('s')", /sequence/) && has('perform "net"."http_post"(\'u\')', /pg_net/));
+  ok('rollback: names in strings and comments are not calls', !why("select 'nextval(s)' /* dblink( */ -- pg_reload_conf(\n").length);
+  ok('rollback: notify, xact locks, temp tables and ordinary writes are not reasons',
+    !why("perform pg_notify('c', 'p'); notify c; perform pg_advisory_xact_lock(1); create temp table t (x int); insert into public.t values (1); update public.t set x = 2; delete from public.t").length);
+  ok('rollback: grant execute and a trigger that executes a function are not dynamic', !why('grant execute on function f() to anon; create trigger t before insert on x for each row execute function f()', 'sql').length);
+  ok('rollback: a DO block is read in its language', has("begin do $d$ begin perform nextval('s'); end $d$; end", /sequence/)
+    && has('do language plpython3u $$x$$', /not read/) && !why("insert into t values (1) on conflict (a) do update set b = 1").length);
+  ok('rollback: COPY to a dollar-quoted file name', has('copy t to $$/x$$', /server file/));
+  ok('rollback: FOR ... IN EXECUTE of one literal is read', !why("for r in execute 'select 1' loop null; end loop").length);
+  ok('rollback: a U& name cannot be read', has('select U&"\\006Eextval"(1)', /U&/));
+  ok('rollback: an E\'\' body with escapes cannot be read', has("execute E'select 1,\\nnextval(''s'')'", /cannot be read/)
+    && has("execute E'-- a\\nselect nextval(''s'')'", /cannot be read/) && has("do E'begin perform\\tnextval(''s''); end'", /cannot be read/)
+    && has("execute E'select nextval(''s'')'", /sequence/));
+  ok('rollback: a statement after BEGIN ATOMIC', has("begin atomic set app.x = '1'; end", /session/));
+  ok('rollback: every table TRUNCATE names is checked for a foreign one', has('truncate public.a, remote.x', /foreign/, 'plpgsql', { foreignTables: ['remote.x'] })
+    && has('truncate table only public.a *, only remote.x', /foreign/, 'plpgsql', { foreignTables: ['remote.x'] })
+    && !why('truncate public.a, public.b', 'plpgsql', { foreignTables: ['remote.x'] }).length);
+  ok('rollback: a carriage return ends a -- comment', has("-- c\rselect nextval('s')", /sequence/) && has("select 1 -- c\r\nselect nextval('s')", /sequence/));
+  ok('rollback: MERGE\'s do nothing is no DO block', !why('merge into public.t using public.s on t.id = s.id when matched then do nothing when not matched then insert (id) values (s.id)').length
+    && has("begin do $d$ begin perform nextval('s'); end $d$; end", /sequence/));
+  ok('rollback: a name that is an Object key is no reason', JSON.stringify(why('insert into constructor (a) values (1); select tostring(1), constructor(1)')) === '[]');
+}
+
+// The command line's exit codes (research/finding1-requirements.md).
+const UNIT = join(ROOT, 'dist', 'unit');
+rmSync(UNIT, { recursive: true, force: true });
+mkdirSync(join(UNIT, 'empty'), { recursive: true });
+const cli = (...args) => spawnSync(process.execPath, [join(ROOT, 'bin', 'kerckhoffs.js'), ...args], { cwd: ROOT, encoding: 'utf8' }).status;
+ok('exit 64: no directory given', cli() === 64, `got ${cli()}`);
+ok('exit 64: --out without a file', cli(join(UNIT, 'empty'), '--out') === 64);
+ok('exit 2: a directory that does not exist is refused', cli(join(UNIT, 'missing'), '--out', join(UNIT, 'missing.json')) === 2);
+ok('exit 3: an empty directory is partial, since no file was read', cli(join(UNIT, 'empty'), '--out', join(UNIT, 'empty.json')) === 3);
+// pretty: SQL as written, for messages; strings untouched.
+{
+  const cases = [
+    ['user_id in(select owner_id from public.shares)', 'user_id in (select owner_id from public.shares)'],
+    ['private.is_staff()or true', 'private.is_staff() or true'],
+    ["(storage.foldername(name))[1]=(select auth.uid())::text", '(storage.foldername(name))[1] = (select auth.uid())::text'],
+    ["metadata->>'a=b' = 'x,y'", "metadata ->> 'a=b' = 'x,y'"],
+    ['exists(select 1 from m where m.org_id = t.org_id)', 'exists (select 1 from m where m.org_id = t.org_id)'],
+  ];
+  for (const [sql, want] of cases) ok(`pretty: ${sql}`, pretty(lex(sql)) === want, pretty(lex(sql)));
+}
+// lib/js.js: tokens.
+{
+  const v = (src) => tokenize(src).map((t) => `${t.type}:${t.value}`).join(' ');
+  ok('js: a division is not a regular expression', v('a / b / c') === 'name:a punct:/ name:b punct:/ name:c', v('a / b / c'));
+  ok('js: a regular expression after = and return', v('x = /a\\/b[/]/g; return /c/') === 'name:x punct:= regex:/a\\/b[/]/g punct:; name:return regex:/c/', v('x = /a\\/b[/]/g; return /c/'));
+  ok('js: comments are dropped, strings keep their contents', v("// a\n/* b */ 'it\\'s' \"q\"") === "str:it's str:q");
+  const t = tokenize('`select * from t where id = ${req.params.id} and x = ${`${y}`}`')[0];
+  ok('js: a template literal keeps its text and tokenizes its holes, nested ones too', t.type === 'tpl' && t.value === 'select * from t where id = ${} and x = ${}' && t.holes.length === 2 && t.holes[0].map((x) => x.value).join('') === 'req.params.id' && t.holes[1][0].type === 'tpl', JSON.stringify(t.value));
+  let threw = null;
+  try { tokenize("const a = 'never closed\n"); } catch (e) { threw = e; }
+  ok('js: a string never closed is a Plain error naming the line, quoting nothing', threw?.constructor?.name === 'Plain' && /line 1/.test(threw.message) && !threw.message.includes('never closed\n'), threw?.message);
+  const pos = tokenize('a\n  bb');
+  ok('js: tokens carry line and column', pos[1].line === 2 && pos[1].column === 3);
+}
+// lib/routes.js: routes, middleware, guards.
+{
+  const src = [
+    "app.use('/api/admin', requireAdmin);",
+    "app.get('/api/orders/:id', requireUser, async (req, res) => { res.end(); });",
+    "app.post('/api/login', login);",
+    "async function login(req, res) { if (!req.user) return res.end(); db.write(); }",
+    "app.delete('/api/products/:id', async (req, res) => { const session = await getSession(req); if (session) { check(); } db.remove(); });",
+    "app.get('/api/admin/stats', (req, res) => res.end('x'));",
+    "router.put(`/api/x`, wrap(handler));",
+    "const user = await requireUser(req);",
+  ].join('\n');
+  const tokens = tokenize(src);
+  const { routes, uses } = routesIn('server.js', src, tokens);
+  const by = (m, p) => routes.find((r) => r.method === m && r.path === p);
+  ok('routes: methods, paths and lines are read', routes.length === 5 && by('GET', '/api/orders/:id')?.line === 2 && by('DELETE', '/api/products/:id')?.line === 5, routes.map((r) => `${r.method} ${r.path}`).join(', '));
+  ok('routes: middleware between the path and the handler', by('GET', '/api/orders/:id').middleware.map((m) => m.name).join() === 'requireUser');
+  ok('routes: a named handler is found in the same file, with its parameters', by('POST', '/api/login').handler?.name === 'login' && by('POST', '/api/login').handler.req === 'req');
+  ok('routes: a handler passed through a wrapper is not followed', by('PUT', '/api/x').handler === null);
+  ok('routes: app.use with a prefix applies to the routes under it, after it', middlewareOf(by('GET', '/api/admin/stats'), uses).some((m) => m.name === 'requireAdmin') && !middlewareOf(by('GET', '/api/orders/:id'), uses).some((m) => m.name === 'requireAdmin'));
+  const login = by('POST', '/api/login');
+  const write = tokens.findIndex((t) => t.value === 'write');
+  ok('routes: if (!req.user) return guards what follows it', authenticatedAt(login, uses, tokens, write));
+  const del = by('DELETE', '/api/products/:id');
+  const remove = tokens.findIndex((t) => t.value === 'remove');
+  const checkAt = tokens.findIndex((t) => t.value === 'check');
+  ok('routes: a check inside if (session) { } protects that block only', authenticatedAt(del, uses, tokens, checkAt) && !authenticatedAt(del, uses, tokens, remove));
+  {
+    const b = "app.post('/v', async (req, res) => { const session = sessionOf(req); if (session) db.insert(1); db.update(2); });";
+    const bt = tokenize(b);
+    const { routes: br, uses: bu } = routesIn('server.js', b, bt);
+    const at = (n) => bt.findIndex((t) => t.value === n);
+    ok('routes: a braceless if (session) stmt; protects that statement only', authenticatedAt(br[0], bu, bt, at('insert')) && !authenticatedAt(br[0], bu, bt, at('update')));
+  }
+  {
+    const dir = join(UNIT, 'jsx');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'page.js'), "export const Page = () => <p>Don't</p>;\n");
+    writeFileSync(join(dir, 'broken.js'), "export const Page = () => <p>{'unclosed}</p>;\n");
+    writeFileSync(join(dir, 'server.js'), "app.get('/x', requireUser, async (req, res) => { res.end(`unclosed); });\n");
+    const notes = [];
+    let threw = null;
+    try { readJs(dir, 'server.js', notes); } catch (e) { threw = e; }
+    ok('routes: JSX in a .js file is read; a client file the tokenizer cannot read is noted and skipped; a server file stays unread', readJs(dir, 'page.js', notes)?.tokens.some((t) => t.value === 'Page') && readJs(dir, 'broken.js', notes) === null && notes.length === 1 && threw !== null, notes.join('; '));
+  }
+  const last = tokenize('const user = await requireUser(req); db.write();');
+  ok('routes: const user = await requireUser(req) guards what follows', guardAt(last, 0, last.length - 1) >= 0 && guardAt(last, 0, last.length - 1) < last.findIndex((t) => t.value === 'write'));
+  // A guard inside a top-level try counts when it leaves the function
+  // whichever way it goes.
+  const guards = (src) => { const t = tokenize(src); const g = guardAt(t, 0, t.length - 1); return g >= 0 && g < t.findIndex((x) => x.value === 'write'); };
+  for (const [label, src, want] of [
+    ['a throw to a catch that returns', "try { const session = await auth(); if (!session) throw new Error('x'); db.write(); } catch { return null; }", true],
+    ['a throw to a catch that rethrows', "try { const session = await auth(); if (!session) throw new Error('x'); } catch (e) { log(e); throw e; } db.write();", true],
+    ['a throw with no catch (try ... finally)', "try { const session = await auth(); if (!session) throw new Error('x'); } finally { done(); } db.write();", true],
+    ['a return, whatever the catch does', "try { const session = await auth(); if (!session) return null; } catch (e) { log(e); } db.write();", true],
+    ['a refusing call, to a catch that returns', 'try { const u = await requireUser(req); db.write(); } catch { return null; }', true],
+    ['a throw to a catch that only logs', "try { const session = await auth(); if (!session) throw new Error('x'); } catch (e) { log(e); } db.write();", false],
+    ['a refusing call, to a catch that only logs', 'try { const u = await requireUser(req); } catch (e) { log(e); } db.write();', false],
+    ['a throw to a catch that returns only in a branch', "try { const session = await auth(); if (!session) throw new Error('x'); } catch (e) { if (e.fatal) return null; } db.write();", false],
+    ['a guard in an if block inside the try', "try { if (flag) { const session = await auth(); if (!session) return null; } } catch { return null; } db.write();", false],
+  ]) ok(`routes: in a top-level try, ${label} ${want ? 'guards' : 'does not guard'} the write`, guards(src) === want);
+}
+// ---- lib/body.js ----
+{
+  const src = "async (req, res) => { const { total, items: list, ...rest } = req.body; const all = req.body; const ok = schema.parse(req.body); const n = req.body.quantity; const j = await req.json(); const c = Number(req.body.cents); const m = f(req.body.x); }";
+  const t = tokenize(src);
+  const b = bodyIn(t, 0, t.length - 1, 'req');
+  ok('body: fields (with renames, and const x = req.body.f or Number(req.body.f), not f(req.body.x)), a rest binding, wholes, direct reads and await req.json() are read; a schema\'s result is not the body', [...b.fields.keys()].join() === 'total,list,n,c' && b.fields.get('list').field === 'items' && b.fields.get('c').field === 'cents' && [...b.wholes.keys()].join() === 'rest,all,j' && b.wholes.get('rest').rest && b.direct.map((d) => d.field).join() === 'quantity,cents,x', `${[...b.fields.keys()]} | ${[...b.wholes.keys()]} | ${b.direct.map((d) => d.field)}`);
+}
+
+// ---- lib/migrations.js: functions, views, column grants ----
+{
+  const { projects } = await import('../lib/supabase.js');
+  const { read, callable, writableColumns, reachable } = await import('../lib/migrations.js');
+  const dir = join(UNIT, 'migrations-060');
+  mkdirSync(join(dir, 'supabase', 'migrations'), { recursive: true });
+  writeFileSync(join(dir, 'supabase', 'migrations', '20260101000000_a.sql'), [
+    'create table public.t (id int primary key, name text, role text);',
+    'alter table public.t enable row level security;',
+    'revoke update on table public.t from authenticated;',
+    'grant update (name) on table public.t to authenticated;',
+    'revoke update (name) on table public.t from anon;',
+    'create function public.a() returns int language sql as $$ select 1 $$;',
+    'revoke execute on function public.a() from public;',
+    'create function public.b() returns int language sql as $$ select 1 $$;',
+    'revoke execute on function public.b() from public, anon, authenticated;',
+    'grant execute on function public.b() to authenticated;',
+    'alter default privileges in schema public revoke execute on functions from anon, authenticated;',
+    'alter default privileges revoke execute on functions from public;',
+    'create function public.c() returns int language sql security definer as $$ select 1 $$;',
+    'alter function public.c() set search_path = \'\';',
+    "create view public.v with (security_invoker = on) as select t.id from public.t t join auth.users u on u.id = t.id, public.t t2;",
+    'create or replace view public.v as select id from public.t;',
+    '',
+  ].join('\n'));
+  const p = projects(dir)[0];
+  const st = read(dir, p);
+  const fn = (n) => st.functions.get(`public.${n}`);
+  const t = st.tables.get('public.t');
+  ok('migrations: grant and revoke execute on functions are read, not gaps', !st.gaps.length, st.gaps.join('; '));
+  ok('migrations: revoking execute from public leaves Supabase\'s grants to anon and authenticated', callable(p, st.schemaUsage, fn('a'), 'anon') && callable(p, st.schemaUsage, fn('a'), 'authenticated'));
+  ok('migrations: execute revoked from all three, then granted to authenticated', !callable(p, st.schemaUsage, fn('b'), 'anon') && callable(p, st.schemaUsage, fn('b'), 'authenticated'));
+  ok('migrations: default privileges revoked globally from public and in public from the API roles: a later function is callable by none', !callable(p, st.schemaUsage, fn('c'), 'anon') && !callable(p, st.schemaUsage, fn('c'), 'authenticated'));
+  ok('migrations: security definer and a search_path set by alter function', fn('c').definer && fn('c').searchPath);
+  const w = writableColumns(t, 'authenticated', 'update');
+  ok('migrations: a table revoke and a column grant leave update on that column only; a column revoke leaves the table grant', w !== '*' && [...w].join() === 'name' && writableColumns(t, 'anon', 'update') === '*' && reachable(p, st.schemaUsage, t, 'authenticated', ['update']));
+  const v = st.relations.get('public.v');
+  {
+    const od = join(UNIT, 'migrations-overload');
+    mkdirSync(join(od, 'supabase', 'migrations'), { recursive: true });
+    writeFileSync(join(od, 'supabase', 'migrations', '20260101000000_a.sql'), 'create function public.f(a int) returns int language sql as $$ select 1 $$;\ncreate or replace function public.f(b integer default 1) returns int language sql security definer as $$ select 2 $$;\ncreate function public.f(text) returns int language sql as $$ select 3 $$;\n');
+    const os = read(od, projects(od)[0]);
+    ok('migrations: a function replaced under other argument names stays one; an overload is a gap and the name is marked', os.functions.get('public.f').definer === true && os.functions.get('public.f').overloaded && os.gaps.length === 1 && /overloads/.test(os.gaps[0]), os.gaps.join('; '));
+  }
+  ok('migrations: create or replace view takes the new statement\'s options (security_invoker gone) and reads', v && !v.invoker && v.reads.map((r) => `${r.schema}.${r.name}`).join() === 'public.t');
+}
+
+// ---- checks/privilege-columns.js and auth-config.js: review cases ----
+{
+  const { run: runColumns } = await import('../checks/privilege-columns.js');
+  const { run: runAuth } = await import('../checks/auth-config.js');
+  const dir = join(UNIT, 'privilege-review');
+  mkdirSync(join(dir, 'supabase', 'migrations'), { recursive: true });
+  writeFileSync(join(dir, 'supabase', 'config.toml'), "[auth]\nsite_url = \"https://shop.example.test\"\nadditional_redirect_urls = [\"http://localhost:*@evil.example.test/cb\", \"http://localhost:*/cb\", \"http://127.0.0.1:3000/cb\"]\n");
+  writeFileSync(join(dir, 'supabase', 'migrations', '20260101000000_a.sql'), "create table public.a (id uuid primary key, role text);\nalter table public.a enable row level security;\ncreate policy \"a or\" on public.a for update to authenticated using ((select auth.uid()) = id) with check ((select auth.uid()) = id or role = 'member');\ncreate table public.b (id uuid primary key, role text);\nalter table public.b enable row level security;\ncreate policy \"b sub\" on public.b for update to authenticated using ((select auth.uid()) = id) with check ((select auth.uid()) = id and exists (select 1 from public.a where role = 'member'));\ncreate table public.c (id uuid primary key, role text);\nalter table public.c enable row level security;\ncreate policy \"c cmp\" on public.c for update to authenticated using ((select auth.uid()) = id) with check ((select auth.uid()) = id);\ncreate function public.guard() returns trigger language plpgsql as $$ begin if new.role = 'admin' then raise notice 'x'; end if; return new; end $$;\ncreate trigger c_guard before update on public.c for each row execute function public.guard();\ncreate table public.d (id uuid primary key, role text);\nalter table public.d enable row level security;\ncreate policy \"d pin\" on public.d for update to authenticated using ((select auth.uid()) = id) with check ((select auth.uid()) = id and d.role = 'member');\ncreate table public.e (id uuid primary key, role text);\nalter table public.e enable row level security;\ncreate policy \"e upd\" on public.e for update to authenticated using ((select auth.uid()) = id) with check ((select auth.uid()) = id);\ncreate function public.keep() returns trigger language plpgsql as $$ begin new.role := old.role; return new; end $$;\ncreate trigger e_keep before update on public.e for each row execute function public.keep();\n" + ['a', 'b', 'c', 'd', 'e'].map((x) => `create policy "${x} sel" on public.${x} for select to authenticated using ((select auth.uid()) = id);\n`).join(''));
+  const sev = Object.fromEntries(runColumns(dir).findings.map((f) => [f.kerckhoffs.table, f.severity]));
+  ok('privilege columns: a check with or pins nothing', sev['public.a'] === 'error', JSON.stringify(sev));
+  ok('privilege columns: the column in a subquery is another table\'s', sev['public.b'] === 'error', JSON.stringify(sev));
+  ok('privilege columns: a trigger that compares new.role (if new.role = ...) does not lower the finding', sev['public.c'] === 'error', JSON.stringify(sev));
+  ok('privilege columns: the column qualified by its own table and compared with a constant is pinned', !('public.d' in sev), JSON.stringify(sev));
+  ok('privilege columns: a trigger whose function assigns new.role := makes it info', sev['public.e'] === 'info', JSON.stringify(sev));
+  const urls = runAuth(dir).findings.map((f) => f.message);
+  {
+    const vdir = join(UNIT, 'privilege-unseen');
+    mkdirSync(join(vdir, 'supabase', 'migrations'), { recursive: true });
+    writeFileSync(join(vdir, 'supabase', 'migrations', '20260101000000_a.sql'), [
+      'create table public.u (id uuid primary key, role text);',
+      'alter table public.u enable row level security;',
+      'create policy "u upd" on public.u for update to authenticated using ((select auth.uid()) = id);',
+      'create table public.o (id bigint primary key, user_id uuid);',
+      'alter table public.o enable row level security;',
+      'create schema private;',
+      'create view public.inner_inv with (security_invoker = true) as select id, user_id from public.o;',
+      'create view public.over_inv as select id from public.inner_inv;',
+      'create view private.inner_def as select id, user_id from public.o;',
+      'create view public.over_def as select id from private.inner_def;',
+      '',
+    ].join('\n'));
+    const f = runColumns(vdir).findings;
+    ok('privilege columns: an update policy with no select policy is a warning, naming the unfiltered update', f.length === 1 && f[0].severity === 'warning' && /no filter/.test(f[0].message), f.map((x) => x.severity).join());
+    const { run: runViews } = await import('../checks/views.js');
+    const v = runViews(vdir).findings.filter((x) => x.check === 'view-bypasses-rls').map((x) => x.kerckhoffs.table);
+    ok('views: a view over a security_invoker view bypasses nothing; over a view without it, in private, it does', v.join() === 'public.over_def', v.join());
+  }
+  ok('auth config: localhost:*@host is that host, and a wildcard port on localhost is a wildcard too; a literal port is not', urls.length === 2 && urls.some((u) => u.includes('@evil.example.test')) && urls.some((u) => u.includes('localhost:*/cb')) && !urls.some((u) => u.includes('127.0.0.1')), urls.join(' | '));
+}
+
+{
+  const { run: runColumns } = await import('../checks/privilege-columns.js');
+  const dir = join(UNIT, 'privilege-pins');
+  mkdirSync(join(dir, 'supabase', 'migrations'), { recursive: true });
+  const cases = {
+    p1: ["(select auth.uid()) = id and role = 'member'", true],
+    p2: ["(select auth.uid()) = id and role = 'member'::text", true],
+    p3: ["(select auth.uid()) = id and role in ('a', 'b')", true],
+    p4: ["((select auth.uid()) = id and (role = 'member'))", true],
+    p5: ["(select auth.uid()) = id and p5.role = (select role from public.p1 where id = (select auth.uid()))", true],
+    n1: ["(select auth.uid()) = id and (role = 'member') = false", false],
+    n2: ["(select auth.uid()) = id and coalesce(role = 'member', true)", false],
+    n3: ["(select auth.uid()) = id and case when role = 'member' then true else true end", false],
+    n4: ["(select auth.uid()) = id and role = 'member' is not false", false],
+    n5: ["(select auth.uid()) = id and not role = 'admin'", false],
+    n6: ["(select auth.uid()) = id and role <> 'admin'", false],
+    n7: ["(select auth.uid()) = id and other.role = 'member'", false],
+  };
+  
+  let sql = '';
+  for (const [n, [chk]] of Object.entries(cases)) sql += `create table public.${n} (id uuid primary key, role text);\nalter table public.${n} enable row level security;\ncreate policy "${n}" on public.${n} for update to authenticated using ((select auth.uid()) = id) with check (${chk});\n`;
+  writeFileSync(join(dir, 'supabase', 'migrations', '20260101000000_a.sql'), sql);
+  const hit = new Set(runColumns(dir).findings.map((f) => f.kerckhoffs.table.split('.')[1]));
+  for (const [n, [chk, pinned]] of Object.entries(cases)) ok(`privilege columns: ${pinned ? 'pinned' : 'not pinned'} by ${chk}`, pinned ? !hit.has(n) : hit.has(n));
+  const signed = { s1: 'balance = -1', s2: 'balance in (-1, 0, 2.5)', s3: 'balance = (0)::numeric', s4: 'balance::numeric = 0', s5: 'balance::pg_catalog.numeric = 0' };
+  sql = '';
+  for (const [n, chk] of Object.entries(signed)) sql += `create table public.${n} (id uuid primary key, balance numeric);\nalter table public.${n} enable row level security;\ncreate policy "${n}" on public.${n} for update to authenticated using ((select auth.uid()) = id) with check ((select auth.uid()) = id and ${chk});\n`;
+  writeFileSync(join(dir, 'supabase', 'migrations', '20260101000001_b.sql'), sql);
+  const hit2 = new Set(runColumns(dir).findings.map((f) => f.kerckhoffs.table.split('.')[1]));
+  ok('privilege columns: a signed number, or a bracketed one with a cast, pins the column', Object.keys(signed).every((n) => !hit2.has(n)), [...hit2].join());
+  const lossy = { l1: 'balance::integer = 0', l2: 'balance::numeric(3, 0) = 0' };
+  sql = '';
+  for (const [n, chk] of Object.entries(lossy)) sql += `create table public.${n} (id uuid primary key, balance numeric);\nalter table public.${n} enable row level security;\ncreate policy "${n}" on public.${n} for update to authenticated using ((select auth.uid()) = id) with check ((select auth.uid()) = id and ${chk});\n`;
+  writeFileSync(join(dir, 'supabase', 'migrations', '20260101000002_c.sql'), sql);
+  const hit3 = new Set(runColumns(dir).findings.map((f) => f.kerckhoffs.table.split('.')[1]));
+  ok('privilege columns: a cast of the column that rounds pins nothing', Object.keys(lossy).every((n) => hit3.has(n)), [...hit3].join());
+}
+
+// ---- lib/git.js ----
+{
+  const dir = join(UNIT, 'git');
+  mkdirSync(join(dir, 'server', 'logs'), { recursive: true });
+  mkdirSync(join(dir, 'build'), { recursive: true });
+  writeFileSync(join(dir, '.gitignore'), "# comment\n/build\n*.log\nlogs/\n.env*\n!.env.example\ndocs/**/draft.md\nsecret/\n!secret/keep.txt\n");
+  writeFileSync(join(dir, 'server', '.gitignore'), '!.env\n');
+  const ig = ignoredBy(dir);
+  const cases = [['build/app.js', true], ['server/build/app.js', false], ['a/b/c.log', true], ['server/logs/x.txt', true], ['logs', false], ['.env', true], ['.env.local', true], ['.env.example', false], ['server/.env', false], ['docs/a/b/draft.md', true], ['docs/draft.md', true], ['secret/keep.txt', true], ['src/app.js', false]];
+  const wrong = cases.filter(([p, want]) => ig(p) !== want).map(([p, want]) => `${p} should${want ? '' : ' not'} be ignored`);
+  ok('git: .gitignore rules (anchors, globs, **, directories, negation, a deeper file, an ignored directory)', !wrong.length, wrong.join('; '));
+  {
+    const evil = join(UNIT, 'git-evil');
+    mkdirSync(evil, { recursive: true });
+    writeFileSync(join(evil, '.gitignore'), `${'a**'.repeat(40)}b\n${'*a'.repeat(200)}*b\n[a-c]x?.log\n`);
+    const started = Date.now();
+    const igEvil = ignoredBy(evil);
+    const long = `${'a/'.repeat(150)}${'a'.repeat(600)}`;
+    const verdicts = [igEvil(long), igEvil('bx1.log'), igEvil('dx1.log')];
+    const ms = Date.now() - started;
+    ok('git: a .gitignore built to backtrack cannot stall a scan (no regular expressions), and classes still match', ms < 2000 && verdicts.join() === 'false,true,false', `${ms} ms, ${verdicts.join()}`);
+  }
+  ok('git: no .git at the root: no index, said so', tracked(dir).paths === null && /no \.git/.test(tracked(dir).reason));
+  const run = (...a) => execFileSync('git', ['-C', dir, ...a], { stdio: 'ignore' });
+  writeFileSync(join(dir, '.env'), 'X=1\n');
+  writeFileSync(join(dir, 'src.js'), '1\n');
+  writeFileSync(join(dir, 'a-name-long-enough-to-need-more-padding.txt'), '1\n');
+  run('init', '-q');
+  run('add', '-f', '.env', 'src.js', 'a-name-long-enough-to-need-more-padding.txt', 'server/.gitignore');
+  const t = tracked(dir);
+  ok('git: the index lists what was added, an ignored file forced in included, and nothing else', t.paths && [...t.paths].sort().join() === '.env,a-name-long-enough-to-need-more-padding.txt,server/.gitignore,src.js', t.paths ? [...t.paths].join(',') : t.reason);
+  run('update-index', '--index-version', '4');
+  ok('git: an index in version 4 is not read, and says so', tracked(dir).paths === null && /version 4/.test(tracked(dir).reason));
+  const cv = [
+    ['[core]\n\texcludesFile = a/b\n', 'a/b'],
+    ['[Core]\n  ExcludesFile=x ; comment\n', 'x'],
+    ['[core]\nexcludesfile = "~/with space" # comment\n', '~/with space'],
+    ['[core]\nexcludesfile = "a\\"b"\n', 'a"b'],
+    ['[core]\nexcludesfile = first\n[core]\nexcludesfile = second\n', 'second'],
+    ['[core "sub"]\nexcludesfile = no\n', undefined],
+    ['[user]\nexcludesfile = no\n', undefined],
+  ];
+  const cvWrong = cv.filter(([text, want]) => configValue(text, 'core', 'excludesfile') !== want).map(([text, want]) => `${JSON.stringify(text)}: ${configValue(text, 'core', 'excludesfile')} for ${want}`);
+  ok('git: config values (any case, # and ; comments, quotes and escapes, the last one wins, subsections apart)', !cvWrong.length, cvWrong.join('; '));
+  {
+    const home = join(UNIT, 'git-home');
+    mkdirSync(join(home, '.config', 'git'), { recursive: true });
+    writeFileSync(join(home, '.gitconfig'), '[core]\n\texcludesFile = ~/global-ignore\n');
+    writeFileSync(join(home, 'global-ignore'), 'notes.txt\n');
+    writeFileSync(join(home, '.config', 'git', 'ignore'), 'xdg.txt\n');
+    writeFileSync(join(dir, '.git', 'info', 'exclude'), 'local.txt\n!build/kept.js\nscratch/\n');
+    const ex = excludedBy(dir, { HOME: home });
+    const cases = [['.env', '.gitignore'], ['build/kept.js', '.gitignore'], ['local.txt', '.git/info/exclude'], ['scratch/a/b.txt', '.git/info/exclude'], ['notes.txt', 'core.excludesFile'], ['xdg.txt', null], ['src.js', null]];
+    const exWrong = cases.filter(([p, want]) => ex(p) !== want).map(([p, want]) => `${p}: ${ex(p)}, not ${want}`);
+    ok('git: excludedBy names what keeps a path out: .gitignore over .git/info/exclude over core.excludesFile from ~/.gitconfig', !exWrong.length, exWrong.join('; '));
+    const xdg = excludedBy(dir, { HOME: join(UNIT, 'git-nohome'), XDG_CONFIG_HOME: join(home, '.config') });
+    ok('git: with core.excludesFile unset, $XDG_CONFIG_HOME/git/ignore is read', xdg('xdg.txt') === 'core.excludesFile' && xdg('notes.txt') === null);
+    writeFileSync(join(home, 'only.gitconfig'), '[core]\nexcludesFile = only-ignore\n');
+    writeFileSync(join(dir, 'only-ignore'), 'only.txt\n');
+    const only = excludedBy(dir, { HOME: home, GIT_CONFIG_GLOBAL: join(home, 'only.gitconfig') });
+    ok('git: $GIT_CONFIG_GLOBAL replaces ~/.gitconfig, and a relative path is read against the working tree', only('only.txt') === 'core.excludesFile' && only('notes.txt') === null);
+    writeFileSync(join(dir, '.git', 'config'), `${readFileSync(join(dir, '.git', 'config'), 'utf8')}[core]\n\texcludesFile =\n`);
+    ok('git: .git/config overrides the global value (here, empty: no excludes file)', excludedBy(dir, { HOME: home })('notes.txt') === null);
+    const none = join(UNIT, 'git-norepo');
+    mkdirSync(none, { recursive: true });
+    writeFileSync(join(none, '.gitignore'), '.env\n');
+    const nr = excludedBy(none, { HOME: home });
+    ok('git: no .git directory at the root: .gitignore only, no exclude files', nr('.env') === '.gitignore' && nr('notes.txt') === null);
+  }
+}
+
+// ---- Versions, ranges and lockfiles (known-vuln-dependency, k36) ----
+{
+  const cases = [['4.17.20', '<4.17.21', true], ['4.17.21', '<4.17.21', false], ['4.0.0', '>=3.7.0 <4.17.19', true], ['4.17.19', '>=3.7.0 <4.17.19', false], ['2.0.0', '<1.2.6 || >=2.0.0 <2.0.1', true], ['1.5.0', '1.x', true], ['2.0.0', '1.x', false], ['1.4.0', '^1.2.3', true], ['0.3.0', '^0.2.3', false], ['1.3.0', '~1.2.3', false], ['2.9.9', '1.0.0 - 2.x', true], ['1.2.6', '1.0.0 - 1.2.5', false], ['1.0.0-beta.2', '<1.0.0', true], ['1.0.0', 'nonsense', null]];
+  const wrong = cases.filter(([v, r, want]) => satisfies(v, r) !== want);
+  ok('semver: npm ranges as advisory files write them', !wrong.length, wrong.map((c) => c.join(' ')).join('; '));
+  const a = { ranges: [{ type: 'SEMVER', events: [{ introduced: '3.7.0' }, { fixed: '4.17.19' }] }, { type: 'SEMVER', events: [{ introduced: '0' }, { last_affected: '1.0.0' }] }] };
+  ok('semver: OSV ranges (introduced, fixed, last_affected)', osvCovers(a, '4.17.18') && !osvCovers(a, '4.17.19') && !osvCovers(a, '3.6.0') && osvCovers(a, '1.0.0') && !osvCovers(a, '1.0.1') && osvCovers({ versions: ['9.9.9'] }, '9.9.9'));
+  const pnpm9 = "lockfileVersion: '9.0'\n\npackages:\n\n  lodash@4.17.20:\n    resolution: {integrity: sha512-x}\n\n  '@scope/pkg@1.2.3(react@18.0.0)':\n    resolution: {integrity: sha512-y}\n";
+  const pnpm6 = "lockfileVersion: '6.0'\n\npackages:\n\n  /lodash@4.17.20:\n    resolution: {integrity: sha512-x}\n";
+  const berry = '__metadata:\n  version: 6\n\n"lodash@npm:^4.17.15, lodash@npm:^4.17.20":\n  version: 4.17.20\n  resolution: "lodash@npm:4.17.20"\n';
+  const v1 = '# yarn lockfile v1\n\n\n"@scope/a@^1.0.0", "@scope/a@^1.1.0":\n  version "1.1.0"\n';
+  const lockV1 = JSON.stringify({ lockfileVersion: 1, dependencies: { lodash: { version: '4.17.20', dependencies: { minimist: { version: '1.2.5' } } } } }, null, 2);
+  const names = (f, t) => (lockedPackages(f, t) ?? []).map((p) => `${p.name}@${p.version}:${p.line}`).join(' ');
+  ok('lockfile: pnpm 9 and 6 keys, scoped names, peer suffixes', names('pnpm-lock.yaml', pnpm9) === 'lodash@4.17.20:5 @scope/pkg@1.2.3:8' && names('pnpm-lock.yaml', pnpm6) === 'lodash@4.17.20:5', `${names('pnpm-lock.yaml', pnpm9)} | ${names('pnpm-lock.yaml', pnpm6)}`);
+  ok('lockfile: yarn berry and v1, scoped names', names('yarn.lock', berry) === 'lodash@4.17.20:4' && names('yarn.lock', v1) === '@scope/a@1.1.0:4', `${names('yarn.lock', berry)} | ${names('yarn.lock', v1)}`);
+  ok('lockfile: package-lock v1 nested dependencies', names('package-lock.json', lockV1) === 'lodash@4.17.20:4 minimist@1.2.5:7', names('package-lock.json', lockV1));
+}
+
+// ---- The advisory table's ranges (dependency-advisory, k70) ----
+{
+  const table = readTable();
+  // A range the reader can't parse would hide a match, so every range of
+  // every row must read, for every version any row names.
+  const versions = [...new Set(table.rows.flatMap((r) => [...r.fixed, ...[r.affected].flat().flatMap((a) => a.match(/\d[^\s,]*/g)), ...(r.noFix ?? []).map((n) => n.nearest)]))];
+  const unread = table.rows.flatMap((r) => versions.filter((v) => advisoryCovers(r, v) === undefined).map((v) => `${r.ghsa} at ${v}`));
+  ok('dependency-advisory: every range in the table reads, at every version the table names', versions.length > 50 && !unread.length, unread.slice(0, 5).join('; '));
+  const row = { affected: ['>= 12.0.0, < 12.3.5', '>= 14.0.0, < 14.2.25'], fixed: ['14.2.25', '12.3.5'], noFix: [{ range: '>= 11.1.4, < 12.0.0', nearest: '12.3.5', note: 'n' }] };
+  const at = (v) => JSON.stringify(advisoryCovers(row, v) ?? null);
+  ok('dependency-advisory: fixedIn is the lowest fixed version above the pinned one', at('12.1.0') === '{"fixedIn":"12.3.5"}' && at('14.2.24') === '{"fixedIn":"14.2.25"}', `${at('12.1.0')} ${at('14.2.24')}`);
+  ok('dependency-advisory: a no-patch line gives fixedIn null and its nearest; outside every range is null', JSON.parse(at('11.1.4')).fixedIn === null && JSON.parse(at('11.1.4')).noFix?.nearest === '12.3.5' && at('11.1.3') === 'null' && at('12.3.5') === 'null' && at('14.2.25') === 'null', `${at('11.1.4')} ${at('11.1.3')}`);
+  ok('dependency-advisory: a prerelease is ordered by semver precedence, not excluded', advisoryCovers({ affected: '>= 15.1.0-canary.0, < 15.1.9', fixed: ['15.1.9'] }, '15.1.0-canary.3')?.fixedIn === '15.1.9' && advisoryCovers({ affected: '>= 15.1.0-canary.0, < 15.1.9', fixed: ['15.1.9'] }, '15.1.9-canary.0')?.fixedIn === '15.1.9' && advisoryCovers({ affected: '>= 15.1.0, < 15.1.9', fixed: ['15.1.9'] }, '15.1.0-canary.3') === null);
+}
+
+// ---- Live mode's transport (lib/live.js; docs/decisions.md D1) ----
+{
+  const t = (u) => { const r = parseTarget(u); return r.target ? 'ok' : r.refuse ? 'refuse' : 'usage'; };
+  const cases = [['http://127.0.0.1:3000', 'ok'], ['http://[::1]:3000/app', 'ok'], ['https://localhost:8443', 'ok'], ['http://127.0.0.2', 'refuse'], ['http://0.0.0.0:80', 'refuse'], ['http://[::ffff:127.0.0.1]', 'refuse'], ['http://10.0.0.1', 'refuse'], ['http://localhost.example.com', 'refuse'], ['http://2130706433', 'ok'], ['file:///etc/passwd', 'refuse'], ['http://a:b@127.0.0.1', 'refuse'], ['127.0.0.1:3000', 'usage'], ['not a url', 'usage'], ['', 'usage'], ['--out', 'usage']];
+  const wrong = cases.filter(([u, want]) => t(u) !== want);
+  ok('live: a target is http(s) on 127.0.0.1, ::1 or localhost; anything else is refused, and a non-URL is bad usage', !wrong.length, wrong.map(([u, w]) => `${u}: ${t(u)}, not ${w}`).join('; '));
+  // 2130706433 is 127.0.0.1 written as a number: URL parsing normalises it,
+  // and it is loopback. 127.0.0.1:3000 has no scheme: not a URL.
+  const fake = (addrs) => async () => addrs.map((address) => ({ address, family: address.includes(':') ? 6 : 4 }));
+  let threw = null;
+  try { await resolveLoopback('localhost', fake(['127.0.0.1', '10.0.0.5'])); } catch (e) { threw = e.message; }
+  ok('live: localhost resolving to anything but 127.0.0.1 or ::1 is refused', /not only 127\.0\.0\.1/.test(threw ?? ''), threw);
+  ok('live: an IP literal is never resolved', await resolveLoopback('127.0.0.1', async () => { throw new Error('resolved'); }) === '127.0.0.1');
+
+  // A local server: counts requests, redirects /away off loopback.
+  let hits = 0;
+  const paths = [];
+  const server = createServer((req, res) => {
+    hits++;
+    paths.push(req.url);
+    if (req.url === '/away') { res.writeHead(302, { location: 'http://example.invalid/stolen' }); res.end(); return; }
+    if (req.url === '/login') { res.writeHead(200, { 'set-cookie': 'session=s1; Path=/; HttpOnly', 'content-type': 'application/json' }); res.end('{"ok":true}'); return; }
+    res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ cookie: req.headers.cookie ?? null }));
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const port = server.address().port;
+  let lookups = 0;
+  const counting = async () => { lookups++; return [{ address: '127.0.0.1', family: 4 }]; };
+  const c = client(parseTarget(`http://localhost:${port}`).target, { resolver: counting });
+  const away = await c.request({ path: '/away' });
+  await c.request({ path: '/' });
+  await c.request({ path: '/' });
+  ok('live: the host is resolved again before every request', lookups === 3, `${lookups} lookups for 3 requests`);
+  ok('live: a redirect off loopback is never followed: the 302 is the answer', away.status === 302 && hits === 3, `status ${away.status}, ${hits} requests reached the server`);
+  const s = await c.signIn('a', { signIn: { method: 'POST', path: '/login', body: { email: '{username}', password: '{password}' } }, accounts: { a: { username: 'KERCKHOFFS_LIVE_T_USER', password: 'KERCKHOFFS_LIVE_T_PASS' } } }, { KERCKHOFFS_LIVE_T_USER: 'a@example.test', KERCKHOFFS_LIVE_T_PASS: 'fixture{username}' });
+  const me = await c.request({ path: '/', as: 'a' });
+  ok('live: an account signs in with credentials from the variables the brief names, and its cookie goes back', s.ok && me.json?.cookie === 'session=s1');
+  {
+    // Two projects with routes under one directory: which the target
+    // serves is unknown, so no route is probed (a 404 from the other
+    // project's route would read as a finding).
+    const two = join(UNIT, 'live-two');
+    for (const [dir, route] of [['shop-a', "app.delete('/api/orders/:id', async (req, res) => { await db.query('delete from orders where id = $1', [req.params.id]); res.json(200, {}); });"], ['shop-b', "app.delete('/api/carts/:id', async (req, res) => { await db.query('delete from carts where id = $1', [req.params.id]); res.json(200, {}); });"]]) {
+      mkdirSync(join(two, dir), { recursive: true });
+      writeFileSync(join(two, dir, 'package.json'), '{"name":"x","private":true}\n');
+      writeFileSync(join(two, dir, 'server.js'), `${route}\n`);
+    }
+    const before = paths.length;
+    const p = await probe(two, { target: parseTarget(`http://127.0.0.1:${port}`).target, only: ['unauthenticated-write'] });
+    ok('live: with routes in two projects, the route probes are not run and the run says so', p.findings.length === 0 && p.gaps.some((g) => /2 projects \(shop-a, shop-b\)/.test(g)) && !paths.slice(before).some((x) => x.startsWith('/api/')), `${p.gaps.join('; ')}; sent ${paths.slice(before).join(' ')}`);
+  }
+  {
+    // The pinned Public Suffix List: the file is the one vendor/publicsuffix/README.md names.
+    const readme = readFileSync(join(dirname(PSL_FILE), 'README.md'), 'utf8');
+    const hash = createHash('sha256').update(readFileSync(PSL_FILE)).digest('hex');
+    ok('psl: the bundled list has the SHA-256 its README records', readme.includes(hash), hash);
+    const cases = [['com', true, 'icann'], ['co.uk', true, 'icann'], ['vercel.app', true, 'private'], ['github.io', true, 'private'], ['example.com', false, null], ['foo.ck', true, 'icann'], ['www.ck', false, null], ['localhost', true, null], ['VERCEL.APP', true, 'private']];
+    const bad = cases.filter(([d, p, sec]) => isPublicSuffix(d) !== p || pslSection(d) !== sec);
+    ok("psl: exact, wildcard (*.ck) and exception (!www.ck) rules, both sections, the default rule, and case", bad.length === 0, bad.map((x) => x[0]).join(', '));
+    const reach = [['*', 'none'], ['**', 'none'], ['app-*.example.com', 'none'], ['app.**.example.com', 'none'], ['*.vercel.app', 'public'], ['**.co.uk', 'public'], ['*.com', 'public'], ['*.example.com', 'domain'], ['*.my-proxy.com:8443', 'domain'], ['*.localhost', 'domain'], ['*.*', 'public'], ['**.*', 'public'], ['**.ck', 'public'], ['*.*.ck', 'public'], ['*.ck', 'domain']];
+    const wrong = reach.filter(([e, k]) => wildcardReach(e).kind !== k);
+    ok("csrf: allowedOrigins wildcards read as Next.js matches them (bare and malformed match nothing; a public suffix's hosts are anyone's)", wrong.length === 0, wrong.map(([e]) => `${e}: ${wildcardReach(e).kind}`).join(', '));
+  }
+  const missing = await c.signIn('b', { signIn: { method: 'POST', path: '/login', body: {} }, accounts: { b: { username: 'KERCKHOFFS_LIVE_B_USER', password: 'KERCKHOFFS_LIVE_B_PASS' } } }, {});
+  ok('live: an account whose variables are not set is not signed in, and the reason names the variable', !missing.ok && /KERCKHOFFS_LIVE_B_USER is not set/.test(missing.why), missing.why);
+  const before2 = hits;
+  const other = await c.signIn('b', { signIn: { method: 'POST', path: '/login', body: { p: '{password}' } }, accounts: { b: { username: 'KERCKHOFFS_LIVE_B_USER', password: 'AWS_SECRET_ACCESS_KEY' } } }, { KERCKHOFFS_LIVE_B_USER: 'b', AWS_SECRET_ACCESS_KEY: 'x' });
+  ok('live: a brief naming a variable outside KERCKHOFFS_LIVE_ is not read, and nothing is sent', !other.ok && /AWS_SECRET_ACCESS_KEY does not start with KERCKHOFFS_LIVE_/.test(other.why) && hits === before2, other.why);
+  ok('live: the request log holds method, path, caller and status only', c.log.every((x) => Object.keys(x).sort().join() === 'as,method,path,status'));
+  // localhost resolving off loopback: refused before anything is sent.
+  const before = hits;
+  const r = await scanLive(join(ROOT, 'fixtures', 'csrf', 'clean'), `http://localhost:${port}`, { resolver: fake(['192.0.2.10']) });
+  ok('live: a target that resolves off loopback refuses the scan, and nothing is sent', r.status === 'refused' && hits === before, `${r.status}, ${hits - before} requests`);
+  await new Promise((done) => server.close(done));
+
+  // The shared timing rule, for auth-rate-limit (CONTRACT.md, Live).
+  const h = limitHeaders({ 'x-ratelimit-limit': '10', 'x-ratelimit-remaining': '7', 'ratelimit-reset': '60', 'retry-after': '30' });
+  ok('live: rate-limit headers are read in both spellings, with Retry-After as sent', JSON.stringify(h.counters) === '{"":{"remaining":7,"limit":10,"reset":60}}' && h.retryAfter === '30', JSON.stringify(h));
+  const d7 = limitHeaders({ ratelimit: 'limit=100, remaining=42, reset=60', 'ratelimit-policy': '100;w=60' }).counters;
+  const d8 = limitHeaders({ ratelimit: '"otp";r=9;t=60, "day";r=99;t=3600', 'ratelimit-policy': '"otp";q=10;w=60, "day";q=100;w=86400' }).counters;
+  ok('live: the single RateLimit field is read in both forms, with RateLimit-Policy giving the limit', JSON.stringify(d7) === '{"":{"remaining":42,"limit":100,"reset":60}}' && JSON.stringify(d8) === '{"otp":{"remaining":9,"limit":10,"reset":60},"day":{"remaining":99,"limit":100,"reset":3600}}', `${JSON.stringify(d7)} ${JSON.stringify(d8)}`);
+  ok('live: a count falls when any policy\'s remaining drops, and only then', fallen(d8, limitHeaders({ ratelimit: '"otp";r=9;t=60, "day";r=98;t=3600' }).counters)?.policy === 'day' && fallen(d8, d8) === null && fallen(null, d8) === null);
+  const odd = limitHeaders({ ratelimit: '"__proto__";r=1;t=1, "constructor";r=2;t=2, "a b";r=3', 'ratelimit-policy': '"__proto__";q=5' });
+  ok('live: a policy name the target sends never reaches a prototype, and names outside letters, digits, _ - . are not read', Object.keys(odd.counters).sort().join() === '__proto__,constructor' && odd.counters.constructor?.remaining === 2 && odd.counters.__proto__?.limit === 5 && ({}).remaining === undefined && ({}).reset === undefined && Object.getPrototypeOf(odd.counters) === null, JSON.stringify(odd.counters));
+  ok('live: a rate-limit header that is not a whole number is not read', JSON.stringify(limitHeaders({ 'ratelimit-remaining': 'many' }).counters) === '{}' && limitHeaders({}).retryAfter === null);
+  const burst = (last) => [...Array(15).fill(1), ...last];
+  ok('live: a round is not slowed when the median of its last five is within 1.5 times its first plus 50 ms', !roundTiming(100, burst([100, 200, 200, 200, 900])).slowed && roundTiming(100, burst([100, 201, 201, 201, 900])).slowed, `${roundTiming(100, burst([100, 200, 200, 200, 900])).median}`);
+  const capped = [0, 1, 2, 3, 4].map((i) => ({ first: i ? 300 : 2, burst: Array(20).fill(300) }));
+  const ctl = controlledTiming(capped, [5, 5, 5, 5, 5], 5);
+  ok('live: with a control, each round is judged against the probe\'s very first attempt, all less the control: a capped delay slows every round', ctl.baseline === 0 && ctl.rounds.every((x) => x.slowed && x.net === 295), JSON.stringify(ctl));
+  ok('live: a control that slows against its own first time is not used', controlledTiming(capped, [5, 5, 300, 5, 5], 5) === null && controlledTiming(capped, [300, 300, 300, 300, 300], 5) === null);
+  const round = (slowed) => ({ first: 1, median: slowed ? 300 : 1, slowed });
+  ok('live: five rounds, none slowed, is no limit; all slowed is a delay; a mix is unreliable; fewer than five is not judged',
+    delayVerdict([0, 0, 0, 0, 0].map(() => round(false))) === 'none' && delayVerdict([1, 1, 1, 1, 1].map(() => round(true))) === 'delay'
+    && delayVerdict([1, 0, 1, 0, 1].map((x) => round(!!x))) === 'mixed' && delayVerdict([round(false)]) === null);
+
+  // The probe end to end: a server answering by route (respond(url, name,
+  // n for this name, total for this route, request headers) gives status,
+  // headers and a wait), and a project declaring its routes. Requests in
+  // flight are counted: bursts are one at a time.
+  let most = 0;
+  const probeLimits = async (name, posts, gets, respond, only = ['auth-rate-limit'], rateBudget = RATE_BUDGET) => {
+    const seen = new Map();
+    let inFlight = 0;
+    const server = createServer((req, res) => {
+      inFlight++;
+      most = Math.max(most, inFlight);
+      let raw = '';
+      req.on('data', (c) => { raw += c; });
+      req.on('end', async () => {
+        let who = '';
+        try { who = JSON.parse(raw).username ?? ''; } catch { /* not JSON */ }
+        const key = `${req.url} ${who}`;
+        const n = (seen.get(key) ?? 0) + 1;
+        seen.set(key, n);
+        const total = [...seen].filter(([k]) => k.startsWith(`${req.url} `)).reduce((a, [, v]) => a + v, 0);
+        const { status = 401, headers = {}, wait = 0 } = respond(req.url, who, n, total, req.headers) ?? {};
+        await new Promise((done) => setTimeout(done, wait));
+        inFlight--;
+        res.writeHead(status, { 'content-type': 'application/json', ...headers });
+        res.end('{"error":"wrong"}');
+      });
+    });
+    await new Promise((r) => server.listen(0, '127.0.0.1', r));
+    const dir = join(UNIT, name);
+    rmSync(dir, { recursive: true, force: true });
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'package.json'), '{"name":"x","private":true}\n');
+    writeFileSync(join(dir, 'server.js'), [...posts.map((x) => `app.post('${x}', async (req, res) => res.json(401, {}));`), ...gets.map((x) => `app.get('${x}', async (req, res) => res.json(200, { ok: true }));`)].join('\n') + '\n');
+    const p = await probe(dir, { target: parseTarget(`http://127.0.0.1:${server.address().port}`).target, only, rateBudget });
+    await new Promise((done) => server.close(done));
+    const on = (path, check = 'auth-rate-limit') => p.findings.filter((f) => f.check === check && f.where.endpoints?.[0]?.route === path);
+    const one = (path, severity, re, check) => on(path, check).length === 1 && on(path, check)[0].severity === severity && re.test(on(path, check)[0].message);
+    return { p, seen, on, one, msg: (path, check) => on(path, check)[0]?.message ?? p.notes.join(' | ') };
+  };
+  const ramp = (n, step, cap) => Math.min(Math.max(0, n - 3) * step, cap);
+  {
+    // No route to use as a control: each round against its own first.
+    const { p, seen, on, one, msg } = await probeLimits('live-limits', ['/api/login/none', '/api/otp/delay', '/api/verify/mixed', '/api/token/counted', '/api/session/retry'], [], (url, who, n, total) => {
+      if (url === '/api/otp/delay') return { wait: ramp(n, 10, 200) };
+      if (url === '/api/verify/mixed' && /-[135]$/.test(who)) return { wait: ramp(n, 10, 200) };
+      if (url === '/api/token/counted') return { headers: { 'ratelimit-limit': '1000', 'ratelimit-remaining': String(1000 - total) } };
+      if (url === '/api/session/retry' && total > 3) return { headers: { 'retry-after': '30' } };
+      return {};
+    });
+    ok('live: no 429, no header and no round slowed: a finding, with every round as evidence', one('/api/login/none', 'error', /nothing limits guessing/) && on('/api/login/none')[0].kerckhoffs.live.timing.rounds.length === 5 && on('/api/login/none')[0].kerckhoffs.live.timing.control === null, msg('/api/login/none'));
+    ok('live: every round slowed: limited by a delay, info, which says parallel clients are not stopped', one('/api/otp/delay', 'info', /limited by a delay\. A delay slows a single client, but does not stop parallel ones\./), msg('/api/otp/delay'));
+    ok('live: some rounds slowed and some not: "Timing unreliable", info', one('/api/verify/mixed', 'info', /^Timing unreliable: .* 3 of 5 rounds slowed/), msg('/api/verify/mixed'));
+    ok('live: a falling RateLimit-Remaining is a limit, judged by count: no finding, a note, and no timing', !on('/api/token/counted').length && p.notes.some((n) => /\/api\/token\/counted is limited: RateLimit-Remaining fell from 999 to 998/.test(n)) && seen.get('/api/token/counted kerckhoffs-probe-1') === 2, msg('/api/token/counted'));
+    ok('live: a Retry-After on a 4xx answer is a limit, judged by count: no finding', !on('/api/session/retry').length && !seen.has('/api/session/retry kerckhoffs-probe-2'));
+    ok('live: without a route to use as a control, the note says so and each round is compared with its own first', p.notes.some((n) => /\/api\/login\/none: the app has no route to use as a control .* so each round is compared with its own first attempt, as before/.test(n)), p.notes.join(' | '));
+  }
+  {
+    // A control route, GET /api/health, and the header forms.
+    const spoofSeen = new Map();
+    const { p, on, one, msg } = await probeLimits('live-limits-control', ['/api/session/capped', '/api/login/redirect-retry', '/api/token/draft7', '/api/otp/draft8', '/api/register/spoof'], ['/api/health'], (url, who, n, total, headers) => {
+      if (url === '/api/health') return { status: 200 };
+      if (url === '/api/session/capped') return { wait: ramp(total, 10, 100) };
+      if (url === '/api/login/redirect-retry') return { status: 200, headers: { 'retry-after': '30' } };
+      if (url === '/api/token/draft7') return { headers: { ratelimit: `limit=100, remaining=${100 - total}, reset=60`, 'ratelimit-policy': '100;w=60' } };
+      if (url === '/api/otp/draft8') return { headers: { ratelimit: `"otp";r=${100 - total};t=60`, 'ratelimit-policy': '"otp";q=100;w=60' } };
+      if (url === '/api/register/spoof') { const k = headers['x-forwarded-for'] ?? 'socket'; spoofSeen.set(k, (spoofSeen.get(k) ?? 0) + 1); return { headers: { 'ratelimit-limit': '100', 'ratelimit-remaining': String(100 - spoofSeen.get(k)) } }; }
+      return {};
+    }, ['auth-rate-limit', 'limiter-spoofable-key']);
+    const t = on('/api/session/capped')[0]?.kerckhoffs.live.timing;
+    ok('live: a delay per address, capped, against the first attempt less a control: limited by a delay, not a mix', one('/api/session/capped', 'info', /limited by a delay\..*/) && t?.control === '/api/health' && t.rounds.every((x) => x.slowed && x.control !== undefined), msg('/api/session/capped'));
+    ok('live: a Retry-After on a 2xx answer is not a limit, and a note says so', one('/api/login/redirect-retry', 'error', /nothing limits guessing/) && p.notes.some((n) => /\/api\/login\/redirect-retry sent Retry-After on a 200 answer; it is read as a limit only on a 4xx or 5xx answer/.test(n)), msg('/api/login/redirect-retry'));
+    ok('live: the single RateLimit field, limit=, remaining=, reset=, falling: a limit, no finding', !on('/api/token/draft7').length && p.notes.some((n) => /\/api\/token\/draft7 is limited: RateLimit-Remaining fell from 99 to 98, limit 100, reset 60/.test(n)), p.notes.join(' | '));
+    ok('live: the single RateLimit field as named items, with RateLimit-Policy: a limit, no finding', !on('/api/otp/draft8').length && p.notes.some((n) => /\/api\/otp\/draft8 is limited: RateLimit-Remaining \(policy otp\) fell from 99 to 98, limit 100, reset 60/.test(n)), p.notes.join(' | '));
+    ok('live: a limit shown only in headers that gives a spoofed X-Forwarded-For a fresh count: limiter-spoofable-key', one('/api/register/spoof', 'error', /gets a fresh count \(99 remaining\), and one without it goes on falling \(97\)/, 'limiter-spoofable-key'), msg('/api/register/spoof', 'limiter-spoofable-key'));
+    ok('live: a limit shown only in headers, keyed on the socket: no limiter-spoofable-key', !on('/api/token/draft7', 'limiter-spoofable-key').length && !on('/api/otp/draft8', 'limiter-spoofable-key').length);
+  }
+  {
+    // The same capped delay with no control: the old comparison, a mix.
+    const { p, one, msg } = await probeLimits('live-limits-nocontrol', ['/api/session/capped'], [], (url, who, n, total) => ({ wait: ramp(total, 10, 100) }));
+    ok('live: a capped delay per address with no control reads as a mix, and the note says no control was used', one('/api/session/capped', 'info', /^Timing unreliable: .*No control was used: the app has no route to use as a control/) && p.notes.some((n) => /no route to use as a control/.test(n)), msg('/api/session/capped'));
+  }
+  {
+    // A delay that covers the control too: the control is not used.
+    let all = 0;
+    const { p, one, msg } = await probeLimits('live-limits-covered', ['/api/session/capped'], ['/api/health'], () => ({ status: 200, wait: ramp(++all, 10, 100) }));
+    ok('live: a control slowed by the same delay is not used, and the note says so', one('/api/session/capped', 'info', /^Timing unreliable: .*the control GET \/api\/health slowed too/) && p.notes.some((n) => /the control GET \/api\/health slowed too/.test(n)), msg('/api/session/capped'));
+  }
+  {
+    // A request budget, not a route cap: a limited route costs what it
+    // sent, and a route the budget does not reach is named, never dropped.
+    const { p, seen, on, one, msg } = await probeLimits('live-limits-budget', ['/api/token/counted', '/api/login/none', '/api/otp/untested'], [], (url, who, n, total) => (url === '/api/token/counted' ? { headers: { 'ratelimit-limit': '1000', 'ratelimit-remaining': String(1000 - total) } } : {}), ['auth-rate-limit'], 216);
+    const f = on('/api/otp/untested')[0];
+    ok('live: a sign-in route the request budget does not reach is info "Not tested", naming it and the routes before it, with no request sent to it',
+      one('/api/otp/untested', 'info', /^Not tested: POST \/api\/otp\/untested was sent no sign-in attempts\. The rate-limit probe's budget of 216 requests \(at most 113 a route\) had 109 left after the 2 sign-in routes before it \(POST \/api\/token\/counted, POST \/api\/login\/none\)/)
+      && f.kerckhoffs.live.requests.length === 0 && ![...seen.keys()].some((k) => k.startsWith('/api/otp/untested ')) && one('/api/login/none', 'error', /nothing limits guessing/), msg('/api/otp/untested'));
+    ok('live: a "not tested" finding is a valid finding/1 with its extension', validate('finding-kerckhoffs', f).length === 0, JSON.stringify(validate('finding-kerckhoffs', f)).slice(0, 300));
+    ok('live: the default budget is the old five routes at their most', RATE_BUDGET === 5 * ROUTE_MOST && ROUTE_MOST === 1 + 5 * 22 + 2);
+  }
+  ok('live: sign-in bursts are sent one request at a time', most === 1, `${most} in flight at once`);
+
+  // A hostile target: what it sends is data, never keys, patterns that
+  // backtrack, or file paths, and a request it makes unreadable fails alone.
+  {
+    const MB = 1024 * 1024;
+    const server = createServer((req, res) => {
+      if (req.url === '/proto') { res.writeHead(200, { 'content-type': 'application/json', __proto__: 'x', constructor: 'y', 'set-cookie': ['s=1; __proto__=x; constructor; HttpOnly'] }); res.end('{"__proto__":{"polluted":1},"constructor":{"prototype":{"polluted":1}},"token":"t"}'); return; }
+      if (req.url === '/big-header') { res.writeHead(200, { 'x-big': 'a'.repeat(MB) }); res.end('ok'); return; }
+      if (req.url === '/big-body') {
+        res.writeHead(200, { 'content-type': 'application/json' });
+        const chunk = Buffer.alloc(64 * 1024, 'a');
+        let sent = 0;
+        const pump = () => { while (sent < 50 * MB) { sent += chunk.length; if (!res.write(chunk)) { res.once('drain', pump); return; } } res.end(); };
+        res.on('close', () => { sent = 50 * MB; });
+        pump();
+        return;
+      }
+      if (req.url === '/trickle') { res.writeHead(200, { 'content-type': 'text/plain' }); const t = setInterval(() => res.write('a'), 50); res.on('close', () => clearInterval(t)); return; }
+      res.writeHead(404); res.end();
+    });
+    await new Promise((r) => server.listen(0, '127.0.0.1', r));
+    const { target } = parseTarget(`http://127.0.0.1:${server.address().port}`);
+    const http = client(target, { timeoutMs: 1000 });
+    const p = await http.request({ path: '/proto' });
+    ok('live: header names __proto__ and constructor are plain keys on an object with no prototype, and nothing is polluted',
+      Object.getPrototypeOf(p.headers) === null && p.headers.constructor === 'y' && ({}).polluted === undefined && Object.getPrototypeOf(p.cookies[0].attrs) === null && p.cookies[0].attrs.httponly === true && typeof p.cookies[0].attrs.constructor !== 'function' && ({}).polluted === undefined,
+      JSON.stringify(Object.keys(p.headers)));
+    ok('live: JSON keys __proto__ and constructor stay data', Object.hasOwn(p.json, '__proto__') && ({}).polluted === undefined && Object.getPrototypeOf(csp('__proto__ a; constructor b')) === null && csp('__proto__ a').__proto__[0] === 'a');
+    const t0 = Date.now();
+    const big = await http.request({ path: '/big-body' });
+    ok('live: a 50 MB body is read to 1 MB, marked cut and not parsed', big.cut === true && big.text.length === MAX_BODY && big.json === null && Date.now() - t0 < 5000, `${big.text.length} bytes, ${Date.now() - t0} ms`);
+    const err = await http.request({ path: '/big-header' }).then(() => null, (e) => e);
+    ok('live: a 1 MB header value is an error for that request only, saying so without the value', err?.code === 'HPE_HEADER_OVERFLOW' && /headers are over 16 KB/.test(err.message) && !err.message.includes('aaaa'), err?.message);
+    const t1 = Date.now();
+    const slow = await http.request({ path: '/trickle' }).then(() => null, (e) => e);
+    ok('live: a body trickled a byte at a time ends at the deadline', /no complete answer in 1 s/.test(slow?.message ?? '') && Date.now() - t1 < 3000, `${slow?.message}, ${Date.now() - t1} ms`);
+    ok('live: the client still answers after each of these', (await http.request({ path: '/proto' })).status === 200);
+    await new Promise((done) => server.close(done));
+
+    // Every pattern run on what the target sent, on the inputs that make
+    // the patterns before the sweep quadratic (seconds on 64 KB, kept here
+    // to show the inputs bite): each now well under a second on 1 MB.
+    const time = (fn) => { const s = process.hrtime.bigint(); fn(); return Number(process.hrtime.bigint() - s) / 1e6; };
+    const K64 = 64 * 1024;
+    const before = {
+      stack: /\n\s+at [^\n]*(?:\(|\s)(?:\/|[A-Za-z]:\\|node:|file:)[^\n]*:\d+:\d+\)?/,
+      env: /^\s*(?:export\s+)?[A-Z][A-Z0-9_]*\s*=/m,
+      meta: /<meta[^>]+http-equiv=["']?content-security-policy/i,
+    };
+    const blank = '\n'.repeat(MB);
+    const slashes = `\n  at${' /'.repeat(MB / 2)}`;
+    const metas = '<meta '.repeat(MB / 6);
+    const oldMs = time(() => before.stack.test(blank.slice(0, K64))) + time(() => before.env.test(blank.slice(0, K64))) + time(() => before.meta.test(metas.slice(0, K64)));
+    const cases = [
+      ['hasStack, 1 MB of blank lines', () => hasStack(blank)],
+      ['hasStack, "at" and 1 MB of " /"', () => hasStack(slashes)],
+      ['hasStack, one line of 1 MB', () => hasStack(`\n  at ${'a'.repeat(MB)}`)],
+      ['the .env pattern, 1 MB of blank lines', () => ENV_LINE.test(blank)],
+      ['the .env pattern, 1 MB of " \\n"', () => ENV_LINE.test(' \n'.repeat(MB / 2))],
+      ['the .env pattern, long almost-lines', () => ENV_LINE.test(`export ${'A'.repeat(1016)}\n`.repeat(MB / 1024))],
+      ['the driver pattern, 1 MB of \'relation "\'', () => DRIVER.test('relation "'.repeat(MB / 10))],
+      ['metaCsp, 1 MB of "<meta" with no ">"', () => metaCsp(metas)],
+      ['metaCsp, 1 MB of short meta tags', () => metaCsp('<meta a>'.repeat(MB / 8))],
+      ['textOf, a JSON body nested 100 000 deep', () => textOf({ text: '', json: JSON.parse('['.repeat(100000) + ']'.repeat(100000)) })],
+      ['shown, a 1 MB value', () => shown('a'.repeat(MB))],
+    ];
+    for (const [what, fn] of cases) { const ms = time(fn); ok(`live: ${what}: linear (${ms.toFixed(0)} ms)`, ms < 1000); }
+    ok('live: the patterns before the sweep are slow on 64 KB of the same input (the inputs bite)', oldMs > 1000, `${oldMs.toFixed(0)} ms`);
+    ok('live: a stack frame is still found, with or without parentheses, and a line of "at" with no location is not', hasStack('Error: x\n    at handler (/app/server.js:12:5)') && hasStack('Error\n    at /app/a b/x.js:1:2') && hasStack('E\n\tat async Promise.all (index 0)\n    at async run (file:///app/x.mjs:9:3)') && hasStack('E\n    at f (node:internal/x:1:2)') && hasStack('E\n    at f (C:\\app\\x.js:3:4)') && !hasStack('meet us\n    at the station') && !hasStack('at /x.js:1:2') && ENV_LINE.test('# c\nexport API_KEY=x') && ENV_LINE.test('\tDB_URL =x') && !ENV_LINE.test('export\nA=1'.replace('A=1', 'a=1')));
+    ok('live: a meta Content-Security-Policy is still found, and one outside a meta tag is not', metaCsp('<head><META http-equiv="Content-Security-Policy" content="x">') && metaCsp("<meta http-equiv=content-security-policy content=x>") && !metaCsp('<p>http-equiv="content-security-policy"</p><meta charset=utf-8>'));
+    ok('live: a header value reaches a message only as short printable ASCII', shown('Express') === 'Express' && shown('a'.repeat(81)) === '(a value of 81 characters, not shown)' && shown('x\u0000y') === '(a value of 3 characters, not shown)');
+  }
+  ok('live: Set-Cookie attributes are read case-insensitively', parseSetCookie(['session=x; Path=/; HTTPONLY; SameSite=Lax'])[0].attrs.httponly === true);
+  ok('live: script policies: unsafe-inline without a nonce is unsafe; with a nonce or strict-dynamic it is not; unsafe-eval always is', unsafeScripts("script-src 'self' 'unsafe-inline'") && !unsafeScripts("script-src 'self' 'unsafe-inline' 'nonce-abc'") && !unsafeScripts("default-src 'self'") && unsafeScripts("default-src 'self' 'unsafe-eval'"));
+}
+
+// ---- live-key-in-tests (k44): values assembled in memory, never written ----
+{
+  // A live-shaped value exists only here, joined from parts at run time;
+  // no tracked file and no file on disk ever holds it (docs/decisions.md D7).
+  const live = ['sk', 'live', 'KERCKHOFFS', 'FIXTURE', 'NOT', 'A', 'KEY'].join('_');
+  const restricted = ['rk', 'live', 'KERCKHOFFS', 'FIXTURE'].join('_');
+  const test = ['sk', 'test', 'KERCKHOFFS', 'FIXTURE'].join('_');
+  const pub = ['pk', 'live', 'KERCKHOFFS', 'FIXTURE'].join('_');
+  const found = liveKeysIn('tests/pay.test.js', `const a = '${test}';\nconst b = '${live}';\nconst c = '${pub}';\nconst d = "${restricted}";\n`);
+  ok('live-key-in-tests: live secret and restricted keys are reported, a test key and a publishable key are not', found.length === 2 && found[0].where.locations[0].line === 2 && found[1].where.locations[0].line === 4 && found.every((f) => f.severity === 'warning'), found.map((f) => f.fingerprint).join(', '));
+  ok('live-key-in-tests: a finding names issuer, prefix and length, never the value', found.every((f) => !JSON.stringify(f).includes(live) && !JSON.stringify(f).includes(restricted)) && found[0].kerckhoffs.secret.prefix === 'sk_live_' && found[0].kerckhoffs.secret.length === live.length);
+  ok('live-key-in-tests: risk_live_... is not read as a key', liveKeysIn('tests/a.test.js', `x = 'ris${live.slice(1)}'`).length === 0);
+}
+
+// ---- The shared edit unit (lib/fix.js apply) ----
+{
+  const dir = join(UNIT, 'edits');
+  mkdirSync(dir, { recursive: true });
+  const at = (name, text, edits) => { writeFileSync(join(dir, name), text); apply(dir, [{ kind: 'auto', edits }]); return readFileSync(join(dir, name), 'utf8'); };
+  // \u{1F512} is two UTF-16 code units: the column after it is 4, not 3.
+  ok('edits: column and length count UTF-16 code units', at('a.js', 'x\n\u{1F512}=true;\n', [{ file: 'a.js', line: 2, column: 4, length: 4, replace: 'false' }]) === 'x\n\u{1F512}=false;\n');
+  ok('edits: a replacement may remove an astral character by its two code units', at('b.js', '\u{1F512}ab\n', [{ file: 'b.js', line: 1, column: 1, length: 2, replace: '' }]) === 'ab\n');
+  ok('edits: columns count after a byte order mark, which is kept', at('c.js', '\uFEFFconst x = 1;\n', [{ file: 'c.js', line: 1, column: 11, length: 1, replace: '2' }]) === '\uFEFFconst x = 2;\n');
+  ok('edits: lines end at \\n, so a CRLF file keeps its \\r', at('d.js', 'a\r\nb = 1;\r\n', [{ file: 'd.js', line: 2, column: 5, length: 1, replace: '2' }]) === 'a\r\nb = 2;\r\n');
+  apply(dir, [{ kind: 'auto', edits: [{ create: 'sub/new.sql', content: 'select 1;\n' }] }]);
+  ok('edits: create makes a new file, directories included', readFileSync(join(dir, 'sub', 'new.sql'), 'utf8') === 'select 1;\n');
+  let refused = null;
+  try { apply(dir, [{ kind: 'auto', edits: [{ create: 'sub/new.sql', content: 'select 2;\n' }] }]); } catch (e) { refused = e.message; }
+  ok('edits: create refuses a file that exists, and leaves it as it was', /already exists/.test(refused ?? '') && readFileSync(join(dir, 'sub', 'new.sql'), 'utf8') === 'select 1;\n', refused);
+  apply(dir, [{ kind: 'auto', edits: [{ remove: 'sub/new.sql' }] }]);
+  ok('edits: remove deletes the file', !readdirSync(join(dir, 'sub')).includes('new.sql'));
+  for (const bad of ['/etc/x', '../x', 'a/../../x', 'C:/x', 'a\\b', './a']) {
+    let msg = null;
+    try { apply(dir, [{ kind: 'auto', edits: [{ create: bad, content: '' }] }]); } catch (e) { msg = e.message; }
+    ok(`edits: ${JSON.stringify(bad)} is refused, not relative to the project root`, /not a path relative/.test(msg ?? ''), msg);
+  }
+  let outside = null;
+  try { at('e.js', 'ab\n', [{ file: 'e.js', line: 1, column: 5, length: 1, replace: 'x' }]); } catch (e) { outside = e.message; }
+  ok('edits: a column past its line is refused', /outside the file/.test(outside ?? ''), outside);
+}
+
+// Next.js App Router (lib/next.js).
+{
+  const paths = [
+    ['app/api/orders/[id]/route.ts', '/api/orders/:id', ''],
+    ['app/(shop)/api/cart/route.js', '/api/cart', ''],
+    ['app/@modal/(.)photo/[id]/route.ts', '/photo/:id', ''],
+    ['app/docs/[...slug]/route.ts', '/docs/:slug*', ''],
+    ['app/files/[[...path]]/route.mts', '/files/:path*', ''],
+    ['src/app/route.ts', '/', ''],
+    ['web/src/app/api/x/route.ts', '/api/x', 'web'],
+    ['app/_lib/route.ts', null, null],
+    ['app/api/page.tsx', null, null],
+    ['app/api/route.d.ts', null, null],
+  ];
+  const got = paths.map(([f]) => routeFileOf(f));
+  ok('next: route files map to route templates ((group), @slot and (.) leave no segment; [id], [...x], [[...x]]; _private and non-route files are not routes)', paths.every(([, path, project], i) => (path === null ? got[i] === null : got[i]?.path === path && got[i]?.project === project)), JSON.stringify(got));
+
+  const text = [
+    "import { NextResponse } from 'next/server';",
+    'export async function GET(request: NextRequest, { params }: { params: Promise<{ id: string }> }): Promise<Response> {',
+    '  const { id } = await params;',
+    "  const expand = request.nextUrl.searchParams.get('expand');",
+    '  return NextResponse.json({ id, expand });',
+    '}',
+    'export const DELETE = async (req: Request, ctx: { params: Promise<{ id: string }> }) => {',
+    '  const body = await req.json();',
+    '  return Response.json([(await ctx.params).id, body]);',
+    '};',
+    'function helper() {}',
+  ].join('\n');
+  const n = readNext('app/api/orders/[id]/route.ts', tokenize(text));
+  const body = (r) => n.tokens.slice(r.handler.from, r.handler.to + 1).map((t) => t.value).join(' ');
+  ok('next: exported GET and const DELETE are routes, with TypeScript annotations', n.routes.map((r) => `${r.method} ${r.path} ${r.line}`).join(',') === 'GET /api/orders/:id 2,DELETE /api/orders/:id 7', n.routes.map((r) => `${r.method} ${r.path} ${r.line}`).join(','));
+  ok('next: await params, nextUrl.searchParams.get, await req.json() and (await ctx.params) become req.params, req.query.x and req.body', /= request \. params ;/.test(body(n.routes[0])) && /request \. query \. expand/.test(body(n.routes[0])) && /= req \. body ;/.test(body(n.routes[1])) && /req \. params \. id/.test(body(n.routes[1])), `${body(n.routes[0])} | ${body(n.routes[1])}`);
+  const p = n.tokens.find((t, i) => t.value === 'params' && n.tokens[i - 2]?.value === 'request');
+  ok('next: a rewritten token keeps the place of the token it stands for', p?.line === 3 && text.split('\n')[2].slice(p.column - 1).startsWith('params'), JSON.stringify({ line: p?.line, column: p?.column }));
+
+  const actions = [
+    "'use server';",
+    'export async function createOrder(prev: State, formData: FormData) {',
+    "  await db.insert({ qty: formData.get('quantity'), ...Object.fromEntries(formData) });",
+    '}',
+    'export async function rename({ id, name }: { id: string; name: string }) { await db.update(id, name); }',
+    'export function notAnAction() {}',
+  ].join('\n');
+  const a = readNext('app/actions.ts', tokenize(actions));
+  ok('next: a use server file\'s exported async functions are POST server actions; formData.get, Object.fromEntries(formData) and a destructured argument read req.body', a.routes.map((r) => r.path).join(',') === 'server action createOrder (app/actions.ts),server action rename (app/actions.ts)' && a.routes.every((r) => r.method === 'POST') && /req \. body \. quantity .* \.\.\. req \. body/.test(a.tokens.slice(a.routes[0].handler.from, a.routes[0].handler.to + 1).map((t) => t.value).join(' ')) && /^const \{ id , name \} = req \. body ;/.test(a.tokens.slice(a.routes[1].handler.from, a.routes[1].handler.to + 1).map((t) => t.value).join(' ')), a.routes.map((r) => a.tokens.slice(r.handler.from, r.handler.to + 1).map((t) => t.value).join(' ')).join(' | '));
+  const page = "export default function Page() {\n  async function add(formData: FormData) {\n    'use server';\n    await db.insert(formData.get('sku'));\n  }\n  return <form action={add}><input name=\"sku\" /></form>;\n}\n";
+  const ip = readNext('app/cart/page.tsx', tokenize(page, { jsx: true }));
+  ok('next: an inline use server function in a .tsx page is a server action, its body after the directive', ip.routes.length === 1 && ip.routes[0].path === 'server action add (app/cart/page.tsx)' && ip.tokens[ip.routes[0].handler.from].value === 'await', JSON.stringify(ip.routes.map((r) => r.path)));
+  ok('next: a file that is neither a route file nor uses server is not Next.js', readNext('lib/db.ts', tokenize('export async function GET() {}')) === null);
+
+  const m = (pat, path) => matcherRegex(pat).test(path);
+  ok('next: matchers: :path* matches the prefix and below; a negative lookahead excludes; a plain :id is one segment', m('/api/:path*', '/api') && m('/api/:path*', '/api/a/b') && !m('/api/:path*', '/apix') && m('/((?!_next/static|favicon.ico).*)', '/api/x') && !m('/((?!_next/static|favicon.ico).*)', '/_next/static/a.js') && m('/dashboard/:id', '/dashboard/x') && !m('/dashboard/:id', '/dashboard/x/y'));
+  const auth = readMiddleware('middleware.ts', "export function middleware(request) {\n  if (!request.cookies.get('session')) return NextResponse.redirect(new URL('/login', request.url));\n}\nexport const config = { matcher: ['/api/orders/:path*', { source: '/account/:path*' }] };\n");
+  const headersOnly = readMiddleware('middleware.ts', "export function middleware(request) {\n  const res = NextResponse.next();\n  res.headers.set('x-frame-options', 'DENY');\n  return res;\n}\n");
+  const dynamic = readMiddleware('middleware.ts', "export function middleware(request) { if (!request.cookies.get('s')) return NextResponse.redirect('/login'); }\nexport const config = { matcher: PATHS };\n");
+  ok('next: middleware that reads a session and redirects without one authenticates the routes its matcher covers, and only those', auth.auth && covers(auth, '/api/orders/:id') && covers(auth, '/account') && !covers(auth, '/api/products/:id'), JSON.stringify(auth));
+  ok('next: middleware that only sets headers authenticates nothing; no matcher means every path', !headersOnly.auth && headersOnly.matchers === null && covers(headersOnly, '/anything'));
+  ok('next: a matcher that is not a literal is noted and matches no route', !covers(dynamic, '/api/x') && /not a literal/.test(dynamic.note ?? ''), dynamic.note);
+  const mw = (body, config = "export const config = { matcher: ['/api/:path*'] };") => readMiddleware('middleware.ts', `export async function middleware(request) {\n${body}\n}\n${config}\n`);
+  const commented = mw("  if (!request.cookies.get('session')) return NextResponse.redirect(new URL('/login', request.url));", "// matcher: ['/:path*'] was the old setting\nexport const config = { other: { matcher: ['/:path*'] }, matcher: ['/api/orders/:path*'] };");
+  ok('next: the matcher is the exported config\'s own key, read from tokens: a comment or a nested object\'s matcher is not it', covers(commented, '/api/orders/:id') && !covers(commented, '/admin'), commented.note);
+  const conditional = mw("  if (!request.cookies.get('session')) return NextResponse.redirect(new URL('/login', request.url));", "export const config = { matcher: ['/api/orders/:path*', { source: '/api/admin/:path*', missing: [{ type: 'header', key: 'next-router-prefetch' }] }] };");
+  ok('next: a matcher entry with has or missing runs on only some requests: it matches nothing, and a note says so', covers(conditional, '/api/orders/:id') && !covers(conditional, '/api/admin/users') && /has missing|has, missing|missing, so/.test(conditional.note ?? ''), conditional.note);
+  const theme = mw("  if (!request.cookies.get('theme')) return NextResponse.redirect(new URL('/welcome', request.url));");
+  const elsewhere = mw("  const session = request.cookies.get('session');\n  if (!session) console.log('anonymous');\n  if (request.geo?.country === 'XX') return new Response('no', { status: 403 });");
+  const through = mw("  const token = request.cookies.get('session')?.value;\n  if (token && (await verifySession(token))) return NextResponse.next();\n  return NextResponse.redirect(new URL('/login', request.url));");
+  ok('next: a redirect on a cookie that is not a session, or a 403 in a branch that does not test the session, is not authentication; letting a verified session through and refusing the rest is', !theme.auth && !elsewhere.auth && through.auth, JSON.stringify([theme.auth, elsewhere.auth, through.auth]));
+  const clerkAll = readMiddleware('middleware.ts', "import { clerkMiddleware } from '@clerk/nextjs/server';\nexport default clerkMiddleware(async (auth) => { await auth.protect(); });\n");
+  const clerkSome = readMiddleware('middleware.ts', "import { clerkMiddleware, createRouteMatcher } from '@clerk/nextjs/server';\nconst isProtected = createRouteMatcher(['/dashboard(.*)']);\nexport default clerkMiddleware(async (auth, req) => { if (isProtected(req)) await auth.protect(); });\n");
+  ok('next: Clerk protect() counts when it is unconditional; under a condition it is noted and authenticates nothing', clerkAll.auth && !clerkSome.auth && /only under a condition/.test(clerkSome.note ?? ''), clerkSome.note);
+
+  const dir = join(UNIT, 'frameworks-routes');
+  const proj = (name, deps, dirs = []) => { mkdirSync(join(dir, name), { recursive: true }); writeFileSync(join(dir, name, 'package.json'), JSON.stringify({ name, dependencies: deps }, null, 2)); for (const d of dirs) mkdirSync(join(dir, name, d), { recursive: true }); };
+  proj('api', { fastify: '^5.0.0' });
+  proj('pages', { next: '15.0.0' }, ['pages/api']);
+  proj('app', { next: '15.0.0' }, ['app/api']);
+  proj('kit', { '@sveltejs/kit': '^2.0.0' });
+  proj('kit-routes', { '@sveltejs/kit': '^2.0.0' }, ['src/routes']);
+  const u = unreadFrameworks(dir).map((x) => `${x.project}:${x.id}:${x.line}`).sort().join(',');
+  ok('frameworks: Fastify, the Pages Router (with pages/api) and SvelteKit (with src/routes) are named as not read; the App Router and a SvelteKit project with no routes are not', u === 'api:fastify:4,kit-routes:sveltekit:4,pages:next-pages:4', u);
+}
+
+// decode: a file's text whatever its encoding, or Binary.
+{
+  const text = "const a = 'café';\nconst b = 2;\n";
+  const u16 = (t, be) => { const b = Buffer.from(t, 'utf16le'); return be ? b.swap16() : b; };
+  const kind = (buf) => { try { return decode(buf); } catch (e) { return e instanceof Binary ? `Binary: ${e.message}` : `threw ${e.name}`; } };
+  ok('decode: UTF-8 is read as it is', kind(Buffer.from(text)) === text);
+  ok('decode: a UTF-8 byte order mark is dropped', kind(Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(text)])) === text);
+  ok('decode: UTF-16 little-endian with a byte order mark is read exactly', kind(Buffer.concat([Buffer.from([0xff, 0xfe]), u16(text, false)])) === text);
+  ok('decode: UTF-16 big-endian with a byte order mark is read exactly', kind(Buffer.concat([Buffer.from([0xfe, 0xff]), u16(text, true)])) === text);
+  ok('decode: UTF-16 little-endian without a byte order mark is read exactly', kind(u16(text, false)) === text);
+  ok('decode: UTF-16 big-endian without a byte order mark is read exactly', kind(u16(text, true)) === text);
+  ok('decode: UTF-16 that is all ASCII (valid UTF-8 byte for byte) is still read as UTF-16', kind(u16('const b = 2;\n', false)) === 'const b = 2;\n');
+  ok('decode: UTF-16 of an odd length loses only its last byte', kind(Buffer.concat([u16(text, true), Buffer.from([0x00])])).startsWith(text));
+  ok('decode: Latin-1 keeps its ASCII, lines and columns; each other byte is U+FFFD', kind(Buffer.from(text, 'latin1')) === text.replace('é', '�'));
+  ok('decode: stray bytes in UTF-8 text become U+FFFD and the rest is kept', kind(Buffer.concat([Buffer.from('a = 1 // '), Buffer.from([0xff, 0xfe, 0xc3, 0x28]), Buffer.from('\ncafé\n')])) === 'a = 1 // ���(\ncafé\n');
+  const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d]), Buffer.from(Array.from({ length: 600 }, (_, i) => (i * 131 + 7) % 256))]);
+  ok('decode: bytes that are not UTF-8, one in ten of them control characters, are Binary, with the reason', kind(png) === 'Binary: a binary file (not UTF-8, and more than one byte in twenty is a control character)', kind(png).slice(0, 80));
+  ok('decode: UTF-32 with a byte order mark is Binary, not misread as UTF-16', kind(Buffer.from([0xff, 0xfe, 0, 0, 0x61, 0, 0, 0, 0x62, 0, 0, 0])).startsWith('Binary: '));
+  ok('decode: a binary file that begins like a UTF-16 byte order mark is Binary', kind(Buffer.concat([Buffer.from([0xff, 0xfe]), png])).startsWith('Binary: '));
+  ok('decode: UTF-8 text with a NUL in it is read as before', kind(Buffer.from('a\0b café\n')) === 'a\0b café\n');
+  ok('decode: an empty file is empty text', kind(Buffer.alloc(0)) === '');
+  // Text that whatever loads the file would read is never hidden by a guess
+  // at the encoding or by a few bytes placed to look binary.
+  const later = 'MARKER_LINE=1\n';
+  const pad = (n) => u16('// padding line\n'.repeat(n), false);
+  ok('decode: UTF-8 text after UTF-16 padding, all of it valid UTF-8, is read as UTF-8', kind(Buffer.concat([pad(600), Buffer.from(later)])).includes(later));
+  ok('decode: UTF-8 text after a UTF-16 byte order mark is read, not turned into other characters', kind(Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(later)])).includes(later));
+  ok('decode: UTF-8 text after a byte order mark and as much UTF-16 padding is not passed off as UTF-16: it is Binary, which the report names', kind(Buffer.concat([Buffer.from([0xff, 0xfe]), pad(2), Buffer.from(later.repeat(2))])).startsWith('Binary: '));
+  ok('decode: text with a stray NUL and a byte that is not UTF-8 is read, not skipped', kind(Buffer.concat([Buffer.from([0xff, 0x00, 0x0a]), Buffer.from(later.repeat(4))])).includes(later));
+  ok('decode: a NUL far into text that is not UTF-8 changes nothing', kind(Buffer.concat([Buffer.from('café\n'.repeat(3000), 'latin1'), Buffer.from([0x00]), Buffer.from(later)])).includes(later));
+  ok('decode: binary data that begins after 8000 bytes of text is still Binary', kind(Buffer.concat([Buffer.from('a\n'.repeat(4000)), ...Array(40).fill(png)])).startsWith('Binary: '));
+}
+
+// Keys of every issuer lib/keys.js knows, built here from the documented
+// prefix and the fixture mark, so no key-shaped value is committed in full.
+{
+  const M = 'KERCKHOFFS_FIXTURE_NOT_A_KEY';
+  const k = (...parts) => parts.join('');
+  const cases = [
+    [k('whsec', '_', M), 'a Stripe webhook signing secret'],
+    [k('sk-ant-admin01-', M), 'an Anthropic Admin API key'],
+    [k('sk-ant-api03-', M), 'an Anthropic API key'],
+    [k('sk-proj-', M), 'an OpenAI project API key'],
+    [k('sk-svcacct-', M), 'an OpenAI service account key'],
+    [k('sk-admin-', M), 'an OpenAI admin key'],
+    [k('ghp', '_', M, 'abcdef12'), 'a GitHub personal access token (classic)'],
+    [k('github_pat', '_', M, '_', M), 'a GitHub fine-grained personal access token'],
+    [k('ghs', '_', M, 'abcdef12'), 'a GitHub App installation access token'],
+    [k('AKIA', 'KERCKHOFFS0FIXTURE'.slice(0, 16)), 'an AWS access key ID'],
+    [k('ASIA', 'KERCKHOFFS0FIXTURE'.slice(0, 16)), 'an AWS temporary access key ID'],
+    [k('xoxb-', '1234567890-', M.replace(/_/g, '')), 'a Slack bot token'],
+    [k('xapp-', '1-', M.replace(/_/g, '')), 'a Slack app-level token'],
+    [k('SG.', M, '.', M), 'a SendGrid API key'],
+    [k('-----BEGIN OPENSSH PRIVATE KEY-----\n', M, '\n', M, '\n-----END OPENSSH PRIVATE KEY-----'), 'an OpenSSH private key'],
+    [k('-----BEGIN EC PRIVATE KEY-----\\n', M, '\\n', M, '\\n-----END EC PRIVATE KEY-----'), 'an EC private key'],
+    [k('mongodb+srv://app:', M, '@cluster0.fixture.mongodb.net/shop'), 'a MongoDB connection string with a password'],
+    [k('rediss://default:', M, '@cache.fixture.internal:6380'), 'a Redis connection string with a password'],
+  ];
+  for (const [value, phrase] of cases) {
+    const found = findKeys(`const v = "${value}";`);
+    ok(`keys: ${phrase} is recognised by its documented prefix, the secret part included`, found.length === 1 && (found[0].value === value || (value.startsWith(found[0].value) && found[0].value.includes(M))) && keyPhrase(found[0].key) === phrase && !found[0].key.public, found.map((f) => keyPhrase(f.key)).join(', '));
+  }
+  const not = [
+    ['AWS documented example ID', k('AKIA', 'IOSFODNN7EXAMPLE')],
+    ['a PEM block with its body elided', '-----BEGIN PRIVATE KEY-----\nMIIE...\n-----END PRIVATE KEY-----'],
+    ['an encrypted private key, which needs its passphrase', k('-----BEGIN ENCRYPTED PRIVATE KEY-----\n', M, M, '\n-----END ENCRYPTED PRIVATE KEY-----')],
+    ['a public key', k('-----BEGIN PUBLIC KEY-----\n', M, M, '\n-----END PUBLIC KEY-----')],
+    ['a database URL on localhost', 'postgres://app:hunter2hunter2@localhost:5432/app'],
+    ['a database URL on a one-label container host', 'postgres://app:hunter2hunter2@db:5432/app'],
+    ['a database URL with a placeholder password', 'postgres://app:[YOUR-PASSWORD]@db.fixture.supabase.co:5432/postgres'],
+    ['a database URL with the password from the environment', 'postgres://app:${DB_PASSWORD}@db.fixture.internal/app'],
+    ['a database URL on a documentation host', 'postgres://app:hunter2hunter2@db.example.com/app'],
+    ['a database URL with no password', 'postgres://app@db.fixture.internal/app'],
+    ['a GitHub token of one repeated character', k('ghp', '_', 'x'.repeat(36))],
+    ['an sk- key of a kind OpenAI does not document', k('sk-', M)],
+  ];
+  for (const [what, value] of not) ok(`keys: not a key: ${what}`, findKeys(`x = "${value}"`).length === 0);
+  const google = findKeys(`x = "${k('AIza', 'Sy', M, '12345')}"`);
+  ok('keys: a Google API key is recognised, and public until the project says otherwise', google.length === 1 && google[0].key.issuer === 'google' && google[0].key.public === true);
+  ok('keys: a candidate inside a longer identifier is not read (xghp_...)', findKeys(k('xghp', '_', M, 'abcdef12')).length === 0);
+}
+
+// The git object reader, against objects git itself wrote: loose, packed
+// with offset deltas, and packed with reference deltas. Every object read is
+// checked against its id, a SHA-1 of what git stored, so a wrong byte fails.
+{
+  const repo = join(UNIT, 'git-objects');
+  rmSync(repo, { recursive: true, force: true });
+  mkdirSync(repo, { recursive: true });
+  const git = (...args) => execFileSync('git', ['-C', repo, '-c', 'user.name=Kerckhoffs unit', '-c', 'user.email=unit@kerckhoffs.invalid', '-c', 'commit.gpgsign=false', ...args], { encoding: 'utf8' });
+  git('init', '-q', '-b', 'main');
+  let body = '';
+  for (let i = 0; i < 40; i++) {
+    body += `line ${i}: ${'lorem ipsum '.repeat(i % 7 + 1)}\n`;
+    writeFileSync(join(repo, 'notes.txt'), body);
+    writeFileSync(join(repo, `f${i % 5}.js`), `export const n = ${i};\n${body}`);
+    git('add', '-A');
+    git('commit', '-q', '-m', `commit ${i}`);
+  }
+  git('tag', '-a', 'v1', '-m', 'a tag');
+  const verify = (label) => {
+    const ids = git('cat-file', '--batch-all-objects', '--batch-check=%(objectname) %(objecttype)').trim().split('\n').map((l) => l.split(' '));
+    const r = openGit(repo);
+    let wrong = 0;
+    for (const [id, type] of ids) {
+      const o = r.read(id);
+      const h = o && createHash('sha1').update(`${o.type} ${o.data.length}\0`).update(o.data).digest('hex');
+      if (!o || o.type !== type || h !== id) wrong++;
+    }
+    const heads = r.refs();
+    r.close();
+    ok(`git objects: ${label}: every object reads back to its id`, wrong === 0 && ids.length > 120, `${ids.length} objects, ${wrong} wrong`);
+    ok(`git objects: ${label}: the refs name main and the tag`, heads.includes(git('rev-parse', 'main').trim()) && heads.includes(git('rev-parse', 'v1').trim()));
+  };
+  verify('loose');
+  git('-c', 'pack.depth=50', 'repack', '-adfq');
+  git('pack-refs', '--all');
+  verify('packed, offset deltas');
+  git('-c', 'repack.useDeltaBaseOffset=false', 'repack', '-adfq');
+  verify('packed, reference deltas');
+  ok('git objects: a delta that copies past its base is refused', (() => { try { applyDelta(Buffer.from('abc'), Buffer.from([3, 10, 0x90, 10])); return false; } catch { return true; } })());
+  {
+    // A blob that declares 20 MB is not inflated when the caller allows 1 MB;
+    // one whose content runs past the size it declares is refused.
+    const bomb = join(UNIT, 'git-bomb');
+    rmSync(bomb, { recursive: true, force: true });
+    const put = (body, declared = body.length) => {
+      const data = Buffer.concat([Buffer.from(`blob ${declared}\0`), body]);
+      const id = createHash('sha1').update(data).digest('hex');
+      mkdirSync(join(bomb, '.git', 'objects', id.slice(0, 2)), { recursive: true });
+      writeFileSync(join(bomb, '.git', 'objects', id.slice(0, 2), id.slice(2)), deflateSync(data));
+      return id;
+    };
+    const big = put(Buffer.alloc(20 * 1024 * 1024));
+    const lying = put(Buffer.alloc(5 * 1024 * 1024), 10);
+    const r = openGit(bomb);
+    const o = r.read(big, 1024 * 1024);
+    ok('git objects: a blob over the limit is not inflated, and says its size', o?.type === 'blob' && o.data === null && o.size === 20 * 1024 * 1024);
+    ok('git objects: an object larger than its header says is refused', (() => { try { r.read(lying); return false; } catch (e) { return /larger than its header/.test(e.message); } })());
+    r.close();
+  }
+  {
+    // A small file stored as a delta of a large one: the base is over the
+    // file limit, the file is not, and it is read.
+    const repo2 = join(UNIT, 'git-delta-base');
+    rmSync(repo2, { recursive: true, force: true });
+    mkdirSync(repo2, { recursive: true });
+    const g = (...args) => execFileSync('git', ['-C', repo2, '-c', 'user.name=Kerckhoffs unit', '-c', 'user.email=unit@kerckhoffs.invalid', '-c', 'commit.gpgsign=false', ...args], { encoding: 'utf8' });
+    g('init', '-q', '-b', 'main');
+    const line = (i) => `line ${i} ${'abcdefghij'.repeat(i % 9 + 1)}\n`;
+    writeFileSync(join(repo2, 'big.txt'), Array.from({ length: 18000 }, (_, i) => line(i)).join(''));
+    g('add', '-A'); g('commit', '-q', '-m', 'big');
+    writeFileSync(join(repo2, 'big.txt'), Array.from({ length: 15000 }, (_, i) => line(i)).join(''));
+    g('add', '-A'); g('commit', '-q', '-m', 'small');
+    g('-c', 'pack.depth=50', 'repack', '-adfq');
+    const small = g('rev-parse', 'main:big.txt').trim();
+    const pack = readdirSync(join(repo2, '.git', 'objects', 'pack')).find((f) => f.endsWith('.idx'));
+    const stored = g('verify-pack', '-v', join('.git', 'objects', 'pack', pack)).split('\n').find((l) => l.startsWith(small)) ?? '';
+    ok('git objects: git stored the small file as a delta of the 1.1 MB one (the case below needs it)', / 1 [0-9a-f]{40}$/.test(stored.trim()), stored);
+    const r = openGit(repo2);
+    const o = r.read(small, 1024 * 1024);
+    r.close();
+    ok('git objects: a file under the limit whose delta base is over it is read', o?.data?.length < 1024 * 1024 && createHash('sha1').update(`blob ${o.data.length}\0`).update(o.data).digest('hex') === small);
+  }
+  ok('git objects: no .git gives a reason, not an error', openGit(join(UNIT, 'no-such-repo')).reason === 'no .git at the scan root');
+}
+
+// Keys of a shared shape, decided from the project (lib/issuers.js).
+{
+  const M = 'KERCKHOFFS_FIXTURE_NOT_A_KEY';
+  const sk = ['sk', 'test', M].join('_');
+  const gkey = ['AIza', 'Sy', M, '12345'].join('');
+  const project = (name, files) => {
+    const dir = join(UNIT, 'issuers', name);
+    rmSync(dir, { recursive: true, force: true });
+    for (const [f, text] of Object.entries(files)) { mkdirSync(dirname(join(dir, f)), { recursive: true }); writeFileSync(join(dir, f), text); }
+    return dir;
+  };
+  const pkg = (deps) => JSON.stringify({ name: 'x', dependencies: deps });
+  const key = classify(sk);
+  const both = resolver(project('both', { 'package.json': pkg({ stripe: '1', '@clerk/nextjs': '1' }) }));
+  ok('issuers: a CLERK_ name says Clerk', phraseOf(both(key, { file: 'a.js', variable: 'CLERK_SECRET_KEY' })) === 'a Clerk secret key');
+  ok('issuers: a STRIPE_ name says Stripe', phraseOf(both(key, { file: 'a.js', variable: 'STRIPE_SECRET_KEY' })) === 'a Stripe secret key');
+  ok("issuers: an @clerk import says Clerk when the name does not", phraseOf(both(key, { file: 'a.js', variable: 'SECRET', text: "import { clerkClient } from '@clerk/nextjs/server';" })) === 'a Clerk secret key');
+  ok('issuers: both dependencies and no other sign name both issuers', phraseOf(both(key, { file: 'a.js' })) === 'a Stripe or Clerk secret key');
+  const clerkOnly = resolver(project('clerk-only', { 'package.json': pkg({ '@clerk/clerk-react': '1' }) }));
+  ok('issuers: a Clerk dependency alone says Clerk', clerkOnly(key, { file: 'src/a.js' }).by.join() === 'clerk');
+  const none = resolver(project('none', { 'README.md': 'x' }));
+  ok('issuers: no sign at all names both issuers', none(key, { file: 'a.js' }).by.join() === 'stripe,clerk');
+  ok('issuers: a restricted key is Stripe only, never decided', none(classify(['rk', 'test', M].join('_')), {}).by === undefined);
+  const g = classify(gkey);
+  ok('issuers: a Google key is public in a project with no Gemini sign', none(g, {}).public === true);
+  ok('issuers: a dependency on @google/genai makes it secret', resolver(project('genai', { 'package.json': pkg({ '@google/genai': '1' }) }))(g, {}).public === false);
+  ok('issuers: a call to generativelanguage.googleapis.com makes it secret', resolver(project('host', { 'src/a.js': "fetch('https://generativelanguage.googleapis.com/v1beta/models')" }))(g, {}).public === false);
+  ok('issuers: a GEMINI_ name in an environment file makes it secret', /names GEMINI_API_KEY/.test(resolver(project('name', { '.env.local': 'GEMINI_API_KEY=' }))(g, {}).gemini ?? ''));
+  const fb = project('firebase', { 'package.json': pkg({ firebase: '11' }), 'src/a.js': `import { initializeApp } from 'firebase/app';\ninitializeApp({ apiKey: '${gkey}' });\n` });
+  const fbr = scan(fb, { only: ['google-api-key'] });
+  ok('google-api-key: a key passed to initializeApp is a Firebase config: info', fbr.findings.length === 1 && fbr.findings[0].severity === 'info' && !JSON.stringify(fbr).includes(M));
+  writeFileSync(join(fb, 'package.json'), pkg({ firebase: '11', '@google/generative-ai': '1' }));
+  const gem = scan(fb, { only: ['google-api-key', 'secret-in-repo'] });
+  ok('google-api-key: in a project that uses Gemini, the same key is an error from secret-in-repo instead', gem.findings.length === 1 && gem.findings[0].check === 'secret-in-repo' && gem.findings[0].severity === 'error' && /Gemini API \(package\.json depends on @google\/generative-ai\)/.test(gem.findings[0].message), gem.findings.map((f) => `${f.check} ${f.severity}`).join());
+}
+
+// Large file versions: searched in 1 MB windows that overlap by 8 KB, each
+// key counted once by its position.
+{
+  const M = 'KERCKHOFFS_FIXTURE_NOT_A_KEY';
+  const size = 1024 * 1024;
+  const step = size - 8 * 1024;
+  const edge = ['sk', 'test', M, 'edge'].join('_');
+  const inOverlap = ['sk', 'test', M, 'overlap'].join('_');
+  const text = Array.from({ length: 3 * size }, () => ' ');
+  const put = (at, v) => { for (let i = 0; i < v.length; i++) text[at + i] = v[i]; };
+  put(size - 30, edge);
+  put(step + 100, inOverlap);
+  const joined = text.join('');
+  const found = findKeysWindowed(joined);
+  ok('windows: a key across a window\'s edge is found whole, once, at its position', found.filter((k) => k.value === edge).length === 1 && found.find((k) => k.value === edge).index === size - 30, found.map((k) => `${k.index}:${k.length}`).join());
+  ok('windows: a key inside the overlap is counted once', found.filter((k) => k.value === inOverlap).length === 1);
+  ok('windows: no piece of a key is reported as a key of its own', found.length === 2);
+
+  const repo = join(UNIT, 'history-large');
+  rmSync(repo, { recursive: true, force: true });
+  mkdirSync(repo, { recursive: true });
+  const g = (...args) => execFileSync('git', ['-C', repo, '-c', 'user.name=Kerckhoffs unit', '-c', 'user.email=unit@kerckhoffs.invalid', '-c', 'commit.gpgsign=false', ...args], { encoding: 'utf8' });
+  g('init', '-q', '-b', 'main');
+  writeFileSync(join(repo, 'package-lock.json'), joined);
+  g('add', '-A'); g('commit', '-q', '-m', 'a 3 MB version with a key on a window boundary');
+  writeFileSync(join(repo, 'package-lock.json'), '{}');
+  g('add', '-A'); g('commit', '-q', '-m', 'small');
+  const r = scan(repo, { only: ['secret-in-history'] });
+  ok('history: a 3 MB version is read: its key on a window boundary is found, once, and the run is complete', r.status === 'complete' && r.findings.length === 2 && !JSON.stringify(r).includes(M), `${r.status} ${r.reason ?? ''} ${r.findings.length}`);
+  g('gc', '-q');
+  const packed = scan(repo, { only: ['secret-in-history'] });
+  ok('history: the same, read from a pack', packed.status === 'complete' && packed.findings.length === 2);
+
+  writeFileSync(join(repo, 'package-lock.json'), joined);
+  const still = scan(repo, { only: ['secret-in-history'] });
+  ok('history: a key still in a current file over 1 MB, which secret-in-repo does not read, is reported, saying where it is', still.findings.length === 2 && still.findings.every((f) => /still in package-lock\.json, a file over 1 MB that secret-in-repo does not read/.test(f.message)));
+  writeFileSync(join(repo, 'package-lock.json'), '{}');
+
+  writeFileSync(join(repo, 'big.json'), '1,'.repeat(33 * size));
+  g('add', '-A'); g('commit', '-q', '-m', 'over 64 MB');
+  const big = scan(repo, { only: ['secret-in-history'] });
+  ok('history: a version over 64 MB makes the run partial and is named', big.status === 'partial' && /1 file version over 64 MB in history not read: big\.json \([0-9a-f]{12}, 66\.0 MB\)/.test(big.reason), big.reason);
+  rmSync(repo, { recursive: true, force: true });
+}
+
+// secret-in-history's two budgets: lockfiles, and everything else. History
+// is read newest first, so past a budget the oldest versions go unread and
+// the reason names where reading stopped. The budgets are lowered here so
+// no test writes a gigabyte.
+const M5 = 'KERCKHOFFS_FIXTURE_NOT_A_KEY';
+const gitRepo = (name) => {
+  const repo = join(UNIT, name);
+  rmSync(repo, { recursive: true, force: true });
+  mkdirSync(repo, { recursive: true });
+  const g = (...args) => execFileSync('git', ['-C', repo, '-c', 'user.name=Kerckhoffs unit', '-c', 'user.email=unit@kerckhoffs.invalid', '-c', 'commit.gpgsign=false', ...args], { encoding: 'utf8' }).trim();
+  g('init', '-q', '-b', 'main');
+  // Commits are ordered by time, then id: distinct dates keep the order
+  // fixed when a test runs within one second.
+  let when = 1767000000;
+  const commit = (files, message) => {
+    for (const [f, t] of Object.entries(files)) { mkdirSync(dirname(join(repo, f)), { recursive: true }); if (t === null) rmSync(join(repo, f)); else writeFileSync(join(repo, f), t); }
+    g('add', '-A');
+    const date = `${when += 60} +0000`;
+    execFileSync('git', ['-C', repo, '-c', 'user.name=Kerckhoffs unit', '-c', 'user.email=unit@kerckhoffs.invalid', '-c', 'commit.gpgsign=false', 'commit', '-q', '-m', message], { env: { ...process.env, GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date } });
+    return g('rev-parse', 'HEAD');
+  };
+  return { repo, g, commit };
+};
+const key5 = (tag) => ['sk', 'test', M5, tag].join('_');
+const fileOf = (f) => f.where.locations[0].file;
+{
+  const { repo, commit } = gitRepo('history-budgets');
+  const filler = (n, tag) => `${tag}\n${'x'.repeat(60 * 1024)}\n${n}\n`;
+  commit({ 'yarn.lock': `# yarn lockfile v1\nregistry-token "${key5('yarn')}"\n`, 'server.js': `export const k = '${key5('server')}';\n` }, 'old keys');
+  commit({ 'yarn.lock': '# yarn lockfile v1\n', 'server.js': 'export const k = process.env.K;\n' }, 'old keys out');
+  const churn = [];
+  for (let i = 0; i < 3; i++) churn.push(commit({ 'package-lock.json': filler(i, '{"lockfileVersion": 3}'), 'notes.md': filler(i, '# notes') }, `churn ${i}`));
+  commit({ 'bun.lock': `{ "lockfileVersion": 1, "token": "${key5('bun')}" }\n`, 'config.js': `export const k = '${key5('config')}';\n` }, 'new keys');
+  commit({ 'bun.lock': '{ "lockfileVersion": 1 }\n', 'config.js': 'export const k = process.env.K;\n' }, 'new keys out');
+  const saved = { ...BUDGETS };
+  try {
+    BUDGETS.lockfiles = 100 * 1024;
+    const r = scan(repo, { only: ['secret-in-history'] });
+    ok('history budgets: past the lockfile budget, newest first: the new lockfile key is found, the old one is not, and the reason names where reading stopped', r.status === 'partial' && r.reason.includes(`history is read newest first, so 4 lockfile versions from commit ${churn[1].slice(0, 12)}`) && !/other than lockfiles/.test(r.reason) && r.findings.map(fileOf).sort().join() === 'bun.lock,config.js,server.js', `${r.reason} | ${r.findings.map(fileOf)}`);
+    Object.assign(BUDGETS, saved, { other: 100 * 1024 });
+    const o = scan(repo, { only: ['secret-in-history'] });
+    ok('history budgets: past the other budget, the old key is unread, lockfiles are all read, and the reason names the commit', o.status === 'partial' && o.reason.includes(`so 4 file versions from commit ${churn[1].slice(0, 12)}`) && !/the lockfile budget/.test(o.reason) && o.findings.map(fileOf).sort().join() === 'bun.lock,config.js,yarn.lock', `${o.reason} | ${o.findings.map(fileOf)}`);
+    Object.assign(BUDGETS, saved);
+    const full = scan(repo, { only: ['secret-in-history'] });
+    ok('history budgets: under both, the run is complete and every key is found', full.status === 'complete' && full.findings.length === 4);
+    writeFileSync(join(repo, 'yarn.lock'), `# yarn lockfile v1\nregistry-token "${key5('yarn')}"\n`);
+    writeFileSync(join(repo, 'bun.lock'), `{ "lockfileVersion": 1, "token": "${key5('bun')}" }\n`);
+    const now = scan(repo, { only: ['secret-in-history', 'secret-in-repo'] });
+    ok('secret-in-repo reads the current yarn.lock and bun.lock, and history leaves those keys to it', ['yarn.lock', 'bun.lock'].every((f) => now.findings.some((x) => x.check === 'secret-in-repo' && fileOf(x) === f) && !now.findings.some((x) => x.check === 'secret-in-history' && fileOf(x) === f)) && !JSON.stringify(now).includes(M5), now.findings.map((x) => `${x.check} ${fileOf(x)}`).join());
+  } finally {
+    Object.assign(BUDGETS, saved);
+    rmSync(repo, { recursive: true, force: true });
+  }
+}
+
+// Pushed or not: a key only in commits no remote branch reaches is to be
+// taken out before pushing; one a remote branch reaches, or in a clone with
+// no remote branch, is to be rotated.
+{
+  const { repo, g, commit } = gitRepo('history-remotes');
+  commit({ 'a.js': `export const k = '${key5('pushed')}';\n` }, 'pushed key');
+  const pushedAt = commit({ 'a.js': 'export const k = process.env.K;\n' }, 'pushed key out');
+  commit({ 'b.js': `export const k = '${key5('local')}';\n` }, 'local key');
+  commit({ 'b.js': 'export const k = process.env.K;\n' }, 'local key out');
+  const none = scan(repo, { only: ['secret-in-history'] });
+  ok('remotes: with no remote branch, every key is to be rotated', none.findings.length === 2 && none.findings.every((f) => !/has not been pushed/.test(f.message)));
+  g('update-ref', 'refs/remotes/origin/main', pushedAt);
+  const r = scan(repo, { only: ['secret-in-history'] });
+  const by = Object.fromEntries(r.findings.map((f) => [fileOf(f), f]));
+  ok('remotes: a key a remote branch reaches is to be rotated', /Rotate the key/.test(by['a.js']?.message) && !/has not been pushed/.test(by['a.js']?.message));
+  ok('remotes: a key only in local commits is to be taken out before pushing', /has not been pushed, as far as this clone knows/.test(by['b.js']?.message) && /git rebase -i/.test(by['b.js']?.kerckhoffs.fix.note), by['b.js']?.message);
+  const saved = { ...BUDGETS };
+  try {
+    BUDGETS.other = 100;
+    const cut = scan(repo, { only: ['secret-in-history'] });
+    ok('remotes: when a budget leaves versions unread, the local key is still found but not called unpushed', cut.findings.length === 1 && fileOf(cut.findings[0]) === 'b.js' && !/has not been pushed/.test(cut.findings[0].message), cut.findings.map((f) => `${fileOf(f)} ${f.message.slice(0, 60)}`).join());
+  } finally { Object.assign(BUDGETS, saved); }
+  g('pack-refs', '--all');
+  const packed = scan(repo, { only: ['secret-in-history'] });
+  ok('remotes: a packed remote branch counts the same', packed.findings.filter((f) => /has not been pushed/.test(f.message)).map(fileOf).join() === 'b.js');
+  g('update-ref', 'refs/remotes/origin/main', g('rev-parse', 'HEAD'));
+  const all = scan(repo, { only: ['secret-in-history'] });
+  ok('remotes: once a remote branch has every commit, both keys are to be rotated', all.findings.length === 2 && all.findings.every((f) => !/has not been pushed/.test(f.message)));
+  rmSync(repo, { recursive: true, force: true });
+}
+
+// history.since: a commit (full or abbreviated) or a date; versions
+// introduced before it are left out, in a note; a commit that is not there
+// refuses the scan.
+{
+  const { repo, commit } = gitRepo('history-since');
+  commit({ 'a.js': `export const k = '${key5('early')}';\n` }, 'early key');
+  commit({ 'a.js': 'export const k = process.env.K;\n' }, 'early key out');
+  const cutAt = commit({ 'b.js': `export const k = '${key5('late')}';\n` }, 'late key');
+  commit({ 'b.js': 'export const k = process.env.K;\n' }, 'late key out');
+  const withSince = (since) => { writeFileSync(join(repo, 'kerckhoffs.config.json'), JSON.stringify({ history: { since } })); return scan(repo, { only: ['secret-in-history'] }); };
+  for (const [label, value] of [['a full commit id', cutAt], ['an abbreviated commit id', cutAt.slice(0, 9)], ['a date', new Date((1767000000 + 170) * 1000).toISOString().slice(0, 19) + 'Z']]) {
+    const r = withSince(value);
+    ok(`since: ${label} leaves out the earlier versions, in a note, not a gap`, r.status === 'complete' && r.findings.map(fileOf).join() === 'b.js' && JSON.stringify(r.kerckhoffs).includes(`history.since in kerckhoffs.config.json is ${value}: 2 earlier commits not read`), `${r.status} ${r.findings.map(fileOf)} ${r.reason ?? ''}`);
+  }
+  const later = new Date((1767000000 + 150) * 1000).toISOString().slice(0, 19) + 'Z';
+  writeFileSync(join(repo, 'c.js'), `export const k = '${key5('backdated')}';\n`);
+  execFileSync('git', ['-C', repo, 'add', '-A']);
+  execFileSync('git', ['-C', repo, '-c', 'user.name=u', '-c', 'user.email=u@kerckhoffs.invalid', '-c', 'commit.gpgsign=false', 'commit', '-q', '-m', 'backdated'], { env: { ...process.env, GIT_AUTHOR_DATE: '1700000000 +0000', GIT_COMMITTER_DATE: '1700000000 +0000' } });
+  commit({ 'c.js': 'export const k = process.env.K;\n' }, 'backdated key out');
+  const back = withSince(later);
+  ok('since: a commit backdated on top of newer history is still read', back.findings.some((f) => fileOf(f) === 'c.js'), back.findings.map(fileOf).join());
+  const unknown = withSince('0000000deadbeef');
+  ok('since: a commit that is not in .git refuses the scan', unknown.status === 'refused' && /history\.since is 0000000deadbeef, which is no commit in \.git/.test(unknown.reason), unknown.reason);
+  const bad = withSince('2026-02-30');
+  ok('since: a date that does not exist refuses the scan', bad.status === 'refused' && /which is not a date/.test(bad.reason), bad.reason);
+  const tree = execFileSync('git', ['-C', repo, 'rev-parse', `${cutAt}^{tree}`], { encoding: 'utf8' }).trim();
+  const notCommit = withSince(tree);
+  ok('since: an id that is not a commit refuses the scan', notCommit.status === 'refused' && /which is a tree, not a commit/.test(notCommit.reason), notCommit.reason);
+  rmSync(repo, { recursive: true, force: true });
+}
+
+// .git files, commondir and alternates, as git writes them: a worktree and
+// a clone made with --shared. What they name but is not there is a gap.
+{
+  const { repo, g, commit } = gitRepo('history-layout');
+  commit({ 'a.js': `export const k = '${key5('layout')}';\n` }, 'key');
+  commit({ 'a.js': 'export const k = process.env.K;\n' }, 'key out');
+  const wt = join(UNIT, 'history-layout-wt');
+  rmSync(wt, { recursive: true, force: true });
+  g('worktree', 'add', '-q', wt, '-b', 'side');
+  const w = scan(wt, { only: ['secret-in-history'] });
+  ok('layout: a worktree (.git file, commondir) is read through to the shared objects', w.status === 'complete' && w.findings.length === 1, `${w.status} ${w.reason ?? ''}`);
+  const shared = join(UNIT, 'history-layout-shared');
+  rmSync(shared, { recursive: true, force: true });
+  execFileSync('git', ['clone', '-q', '--shared', repo, shared]);
+  const sh = scan(shared, { only: ['secret-in-history'] });
+  ok('layout: a clone made with --shared reads its alternate store', sh.status === 'complete' && sh.findings.length === 1, `${sh.status} ${sh.reason ?? ''}`);
+  writeFileSync(join(shared, '.git', 'objects', 'info', 'alternates'), `${join(UNIT, 'gone', 'objects')}\n`);
+  const gone = scan(shared, { only: ['secret-in-history'] });
+  ok('layout: an alternate store that is not there is named, and the run is partial', gone.status === 'partial' && /objects\/info\/alternates names .*gone\/objects, which is not here, so the objects stored there were not read/.test(gone.reason), gone.reason);
+  writeFileSync(join(wt, '.git'), 'gitdir: ../nowhere/.git/worktrees/x\n');
+  const lost = scan(wt, { only: ['secret-in-history'] });
+  ok('layout: a .git file naming a directory that is not there is a gap, named', lost.status === 'partial' && /\.git names \.\.\/nowhere\/\.git\/worktrees\/x as its git directory, which is not here/.test(lost.reason), lost.reason);
+  for (const d of [wt, shared]) rmSync(d, { recursive: true, force: true });
+  rmSync(repo, { recursive: true, force: true });
+}
+
+// Objects the history names but .git does not hold: in a partial clone, a
+// named reason with how to fetch them; otherwise, damage, named as such.
+{
+  const { repo, g, commit } = gitRepo('history-partial');
+  commit({ 'a.js': `export const k = '${key5('partial')}';\n` }, 'key');
+  commit({ 'a.js': 'export const k = process.env.K;\n' }, 'key out');
+  const blob = g('rev-parse', 'HEAD~1:a.js');
+  rmSync(join(repo, '.git', 'objects', blob.slice(0, 2), blob.slice(2)));
+  const damaged = scan(repo, { only: ['secret-in-history'] });
+  ok('partial clones: a missing object in a full clone is a gap that says to run git fsck', damaged.status === 'partial' && /1 object named by a commit or tree is not in \.git, so what it holds was not read; git fsck says which/.test(damaged.reason), damaged.reason);
+  g('config', 'extensions.partialClone', 'origin');
+  const partial = scan(repo, { only: ['secret-in-history'] });
+  ok('partial clones: extensions.partialClone names the reason and the fix', partial.status === 'partial' && /this is a partial clone \(extensions\.partialClone is set in \.git\/config\), so 1 object it never fetched was not read; fetch them \(remove the remote's partialclonefilter setting, then git fetch --refetch\) or clone in full/.test(partial.reason), partial.reason);
+  rmSync(repo, { recursive: true, force: true });
+}
+
+// The seven issuers of 0.5.1: Vercel by its documented prefixes; Resend,
+// Twilio, Upstash, Pinecone, Mailgun and Postmark by the names their
+// documentation gives (no documented prefix); identifiers and documented
+// test values are not secrets.
+{
+  const tail = 'KERCKHOFFSFIXTURENOTAKEY';
+  for (const [prefix, kind] of [['vcp', 'personal access token'], ['vci', 'integration token'], ['vca', 'app access token'], ['vcr', 'app refresh token'], ['vck', 'AI Gateway API key']]) {
+    const found = findKeysWindowed(`t = "${[prefix, tail].join('_')}"`);
+    ok(`issuers: Vercel's ${prefix}_ is read as its ${kind}`, found.length === 1 && found[0].key.issuer === 'vercel' && found[0].key.kind === kind);
+  }
+  ok('issuers: a word that starts vcp_ but is short is not a key', findKeysWindowed('vcp_abc').length === 0);
+  const names = ['RESEND_API_KEY', 'TWILIO_AUTH_TOKEN', 'TWILIO_API_SECRET', 'UPSTASH_REDIS_REST_TOKEN', 'QSTASH_TOKEN', 'QSTASH_CURRENT_SIGNING_KEY', 'PINECONE_API_KEY', 'MAILGUN_API_KEY', 'POSTMARK_SERVER_TOKEN', 'POSTMARK_ACCOUNT_TOKEN', 'VERCEL_TOKEN', 'AI_GATEWAY_API_KEY', 'BLOB_READ_WRITE_TOKEN'];
+  const missed = names.filter((n) => !secretToken(n, M5));
+  ok('issuers: every documented secret name of the name-only issuers is a secret name', !missed.length, missed.join());
+  ok('issuers: the same names behind a public prefix are caught', secretToken('RESEND_API_KEY', M5) === "Resend's API key");
+  ok('issuers: names the documentation gives identifiers are not secrets', ['TWILIO_ACCOUNT_SID', 'TWILIO_API_KEY', 'PINECONE_API_KEY_ID', 'UPSTASH_REDIS_REST_URL'].every((n) => !secretToken(n, M5)));
+  ok('issuers: a Twilio SID is an identifier, even under a secret name', !secretToken('TWILIO_API_SECRET', `SK${'0123456789abcdef'.repeat(2)}`) && !secretToken('APP_SECRET', `AC${'0123456789abcdef'.repeat(2)}`));
+  ok("issuers: Postmark's documented test token is not a secret", !secretToken('POSTMARK_SERVER_TOKEN', 'POSTMARK_API_TEST'));
+  const fb = join(UNIT, 'firebase-env');
+  rmSync(fb, { recursive: true, force: true });
+  mkdirSync(fb, { recursive: true });
+  const gkey = ['AIza', 'Sy', M5, '12345'].join('');
+  writeFileSync(join(fb, 'package.json'), JSON.stringify({ name: 'x', dependencies: { firebase: '11' } }));
+  writeFileSync(join(fb, '.env.local'), `VITE_FIREBASE_API_KEY=${gkey}\nVITE_MAPS_API_KEY=${gkey.replace('12345', '67890')}\n`);
+  const r = scan(fb, { only: ['google-api-key'] });
+  ok('google-api-key: a Firebase key in an environment file is info, and another Google key beside it is not', r.findings.length === 1 && r.findings[0].severity === 'info' && /VITE_FIREBASE_API_KEY, a Firebase config's apiKey/.test(r.findings[0].message) && !JSON.stringify(r).includes(M5), r.findings.map((f) => f.message.slice(0, 80)).join());
+  writeFileSync(join(fb, 'package.json'), JSON.stringify({ name: 'x', dependencies: { firebase: '11', '@google/genai': '1' } }));
+  ok('google-api-key: in a Gemini project the env key is not info here (it is a secret)', scan(fb, { only: ['google-api-key'] }).findings.length === 0);
+  rmSync(fb, { recursive: true, force: true });
+  const resendWebhook = resolver(UNIT)(classify(`whsec_${tail}12`), { variable: 'RESEND_WEBHOOK_SECRET' });
+  ok('issuers: a whsec_ secret under a RESEND name is named Resend\'s', phraseOf(resendWebhook) === 'a Resend webhook signing secret');
+}
+
+// The YAML subset reader (lib/yaml.js): each construct it takes, against
+// values worked out from YAML 1.2.2; each construct it refuses, with its
+// line; and the bounds on aliases and nesting.
+{
+  const y = (text) => { const r = parseYaml(text); return r.error ? `line ${r.error.line}: ${r.error.message}` : JSON.stringify(plainYaml(r.value)); };
+  const takes = [
+    ['block mappings and sequences, a compact map in a list, a nested list', 'a: 1\nb:\n  c: x # comment\nlist:\n- one\n- two: 2\n  three: 3\n-   - nested\n', { a: '1', b: { c: 'x' }, list: ['one', { two: '2', three: '3' }, ['nested']] }],
+    ['flow mappings and sequences, nested, with an empty value', 'svc: { image: "x:1", ports: [ "80:80", 443 ], env: {A: 1, B: } }\nurl: http://a.b/c?d=e#f\n', { svc: { image: 'x:1', ports: ['80:80', '443'], env: { A: '1', B: null } }, url: 'http://a.b/c?d=e#f' }],
+    ['a literal block scalar keeps lines and extra indentation', 'lit: |\n  a\n   b\n\n  c\n', { lit: 'a\n b\n\nc\n' }],
+    ['a folded block scalar folds lines, keeps blank and more-indented ones, and strips with -', 'fold: >-\n  one\n  two\n\n  three\n    more\n  end\n', { fold: 'one two\nthree\n  more\nend' }],
+    ['keep (+) and an indentation indicator', 'keep: |+\n  x\n\nind: |2-\n    two\n   one\nnext: 1\n', { keep: 'x\n\n', ind: '  two\n one', next: '1' }],
+    ['double-quoted escapes and an escaped line break', 'k: "\\x41\\u00e9 \\"q\\" end\\\n   joined"\n', { k: 'Aé "q" endjoined' }],
+    ['quoted scalars over lines, and a doubled single quote', 'k: "a\n  b\n\n  c"\ns: \'it\'\'s\'\n', { k: 'a b\nc', s: "it's" }],
+    ['a plain scalar over lines', 'k: this is\n  folded text\n\n  para\nj: 2\n', { k: 'this is folded text\npara', j: '2' }],
+    ['no type conversion: on, yes, no and ~ stay strings', 'on:\n  push:\n    branches: [main]\nyes: no\nn: ~\n', { on: { push: { branches: ['main'] } }, yes: 'no', n: '~' }],
+    ['a sequence at its key\'s indentation', 'environment:\n- A=1\n- B\n', { environment: ['A=1', 'B'] }],
+    ['a leading --- and a closing ...', '--- \nx: 1\n...\n', { x: '1' }],
+    ['an anchor on the line before its mapping, and an alias to it', 'x-env: &env\n  A: 1\ns:\n  environment: *env\n', { 'x-env': { A: '1' }, s: { environment: { A: '1' } } }],
+    ['merge keys: the mapping\'s own keys win, then the first map named', 'base: &b\n  A: 1\n  B: 2\nother: &o\n  B: 9\n  C: 3\nsvc:\n  <<: [*b, *o]\n  A: own\n', { base: { A: '1', B: '2' }, other: { B: '9', C: '3' }, svc: { A: 'own', B: '2', C: '3' } }],
+  ];
+  for (const [name, text, want] of takes) ok(`yaml: ${name}`, y(text) === JSON.stringify(want), y(text));
+  const refuses = [
+    ['a tag', 'a: 1\nb: !reset []\n', 2, 'a tag (!)'],
+    ['a directive', '%YAML 1.2\n---\na: 1\n', 1, 'a directive (%YAML or %TAG)'],
+    ['a second document', 'a: 1\n---\nb: 2\n', 2, 'more than one document'],
+    ['a complex key', '? a\n: b\n', 1, 'a complex key (?)'],
+    ['a tab in indentation', 'a:\n\tb: 1\n', 2, 'a tab in indentation'],
+    ['a duplicate key', 'a: 1\nb: 2\na: 3\n', 3, 'a duplicate key'],
+    ['an alias to an anchor not defined before it', 'a: *nope\nb: &nope 1\n', 1, 'an alias to an anchor not defined before it'],
+    ['a mapping on its key\'s line', 'a: b: c\n', 1, 'a block mapping on the same line as its key'],
+    ['a merge key whose value is not a mapping', 'a: &a 1\nb:\n  <<: *a\n', 3, 'a merge key (<<) whose value is not a mapping or a list of them'],
+    ['an unclosed flow collection', 'a: [1, 2\n', 1, 'a flow collection that is not closed'],
+  ];
+  for (const [name, text, line, message] of refuses) {
+    const r = parseYaml(text);
+    ok(`yaml: refuses ${name}, naming line ${line}`, r.error?.line === line && r.error.message === message, JSON.stringify(r.error));
+  }
+  const laughs = ['a: &a [x,x,x,x,x,x,x,x,x,x]', ...'bcde'.split('').map((c, i) => `${c}: &${c} [${Array(10).fill(`*${'abcde'[i]}`).join(',')}]`)].join('\n');
+  const t0 = Date.now();
+  const lol = parseYaml(laughs);
+  ok(`yaml: aliases that expand past ${MAX_EXPANDED} nodes are refused, quickly`, /expand past/.test(lol.error?.message ?? '') && Date.now() - t0 < 1000, JSON.stringify(lol.error));
+  const deep = parseYaml(`${Array.from({ length: 70 }, (_, i) => `${' '.repeat(i)}k:`).join('\n')} v\n`);
+  ok('yaml: nesting past 64 levels is refused', /nesting deeper/.test(deep.error?.message ?? ''));
+  const lines = parseYaml('a:\n  b: 1\n  c:\n    - x\n');
+  ok('yaml: keys and scalars keep their lines', lines.value.entries[0].value.entries[1].line === 3 && lines.value.entries[0].value.entries[1].value.items[0].line === 4);
+  const resetOpts = { tags: ['reset', 'override'] };
+  const t = parseYaml('a: !reset { X: 1 }\nb: !override\n  Y: 2\nc: [1, !reset 2]\n', resetOpts);
+  ok('yaml: with the Compose tags allowed, !reset is an empty value and !override the value itself', !t.error && JSON.stringify(plainYaml(t.value)) === '{"a":null,"b":{"Y":"2"},"c":["1",null]}', JSON.stringify(t.error ?? plainYaml(t.value)));
+  ok('yaml: without them, and for any other tag or a tag on a key, a tag is an error', parseYaml('a: !reset 1\n').error?.message === 'a tag (!)' && parseYaml('a: !reference 1\n', resetOpts).error?.message === 'a tag (!)' && parseYaml('!reset a: 1\n', resetOpts).error?.message === 'a tag on a key');
+  ok('yaml: an error message never quotes the file', !/secretvalue/.test(JSON.stringify(parseYaml('a: !secretvalue x\n').error)) && !/secretname/.test(JSON.stringify(parseYaml('*secretname: 1\n').error)));
+}
+
+// What a variable's value holds as written (lib/env.js, written), in
+// Compose's syntax and dotenv-expand's, and whether that text is only URL
+// punctuation and host names (urlOnly), as 0.5.3 decides.
+{
+  const W = [
+    ['compose', '', '${NAME}', null], ['compose', '', '$NAME', null], ['compose', '', '${NAME:?set it}', null],
+    ['compose', '', '${NAME:-default-text}', 'default-text'], ['compose', '', '${NAME:+alt}', 'alt'], ['compose', '', '${A:-${B:-deep}}', 'deep'],
+    ['compose', '', 'pa$$word', 'pa$word'], ['compose', '', '$${NAME}', '${NAME}'], ['compose', '', 'x${A}y', 'xy'],
+    ['dotenv', '', '${NAME}', null], ['dotenv', '"', 'a\\$b', 'a$b'], ['dotenv', '', '${NAME:-d}', 'd'], ['dotenv', '', 'pa$$WORD', 'pa$'], ['dotenv', '', '$Xk9pQ2vLm', '$Xk9pQ2vLm'], ['dotenv', '', '$abcdef', '$abcdef'], ['compose', '', '$NAMEsuffix', '$NAMEsuffix'], ['dotenv', '', '$2b$12$abc', '$2b$12$abc'],
+    ['dotenv', "'", '${NAME}', '${NAME}'], ['dotenv', '`', '$NAME', '$NAME'], ['compose', "'", '${NAME}', '${NAME}'],
+  ];
+  for (const [dialect, quote, value, want] of W) ok(`written: ${dialect}${quote ? ` ${quote}quoted${quote}` : ''} ${value} is ${JSON.stringify(want)}`, written(value, { dialect, quote }) === want, JSON.stringify(written(value, { dialect, quote })));
+  const U = [
+    [':', true], ['', true], ['postgres://:@db:5432/app', true], ['postgresql://:@db.internal:5432/app_db-1', true], ['mongodb+srv://:@cluster0.example.net/shop', true],
+    ['redis://:@cache:6379', true], ['rediss://:@cache:6380/0', true], ['amqp://:@mq:5672', true], ['postgres://:@[::1]:5432/app', true], ['https:///', true], [':@db', true],
+    ['postgres://admin:@db/app', false], ['postgres://:pw@db/app', false], ['postgres://:@db/app/extra', false], [`postgres://:@db/${'a'.repeat(64)}`, false], ['postgres://:@db/app.db', false],
+    ['postgres://:@db/app?sslmode=require', false], ['https://h/app', false], ['http://:@h/x', false], ['https://hooks.example.test/services//tok', false],
+    ['redis', false], ['hunter2', false], [`postgres://:@${'a'.repeat(64)}.example.net/app`, false], ['postgres://:@-db-/app', false], ['postgres://:@db:123456/app', false], ['postgres://:@db/app#frag', false], ['postgres://:@[0123456789abcdef0123456789abcdef]/app', false],
+  ];
+  for (const [text, want] of U) ok(`urlOnly: ${JSON.stringify(text.length > 50 ? `${text.slice(0, 47)}...` : text)} is ${want ? 'only URL parts' : 'written text'}`, urlOnly(text) === want);
+  ok('env: parse keeps the quote each value was written in', parseEnv('A="x"\nB=\'y\'\nC=`z`\nD=w # c\n').map((v) => v.quote).join('|') === '"|\'|`|');
+}
+
+// Compose files (lib/compose.js): what a service names, relative to the
+// compose file, and what is left out with a note.
+{
+  const dir = join(UNIT, 'compose');
+  rmSync(dir, { recursive: true, force: true });
+  mkdirSync(join(dir, 'deploy', 'api'), { recursive: true });
+  mkdirSync(join(dir, 'docker'), { recursive: true });
+  writeFileSync(join(dir, 'docker', 'Dockerfile-dev'), 'FROM node:22\nCOPY . .\n');
+  writeFileSync(join(dir, 'deploy', 'api', '.env'), `API_SECRET=${M5}\n`);
+  writeFileSync(join(dir, 'deploy', 'compose.yaml'), [
+    'services:',
+    '  api:',
+    '    build: { context: ./api, dockerfile: ../../docker/Dockerfile-dev, args: [ NPM_TOKEN, "NODE_ENV=production" ] }',
+    '    env_file: [ { path: ./api/.env, required: false }, ../../outside.env ]',
+    '    environment: [ "A=1", B ]',
+    '  remote:',
+    '    build: https://github.com/kerckhoffs-fixture/x.git',
+    '  missing:',
+    '    build: ./nowhere',
+    '',
+  ].join('\n'));
+  const c = readCompose(dir, 'deploy/compose.yaml');
+  const api = c.services.find((x) => x.name === 'api');
+  ok('compose: a build\'s context and Dockerfile are read relative to the compose file', api.build?.context === 'deploy/api' && api.build.dockerfile === 'docker/Dockerfile-dev', JSON.stringify(api.build));
+  ok('compose: list-form args and environment', api.build.args.map((a) => `${a.name}=${a.value}`).join() === 'NPM_TOKEN=null,NODE_ENV=production' && api.environment.map((v) => v.name).join() === 'A,B');
+  ok('compose: env_file in its long form, and one outside the root left out with a note', api.envFiles.map((e) => e.path).join() === 'deploy/api/.env' && c.notes.some((n) => /an env_file outside the scan root/.test(n)) && !c.notes.some((n) => /outside\.env/.test(n)));
+  ok('compose: a remote context and a context that is not there are notes', c.notes.some((n) => /remote is remote/.test(n)) && c.notes.some((n) => /build context of missing is not a directory under the scan root/.test(n)), c.notes.join(' | '));
+  mkdirSync(join(UNIT, 'compose-outside'), { recursive: true });
+  writeFileSync(join(UNIT, 'compose-outside', '.env'), `API_SECRET=${M5}\n`);
+  symlinkSync(join(UNIT, 'compose-outside'), join(dir, 'linked'));
+  writeFileSync(join(dir, 'compose.yaml'), 'services:\n  linked:\n    build: { context: ./linked, dockerfile: ../docker/Dockerfile-dev }\n');
+  const linked = readCompose(dir, 'compose.yaml');
+  ok('compose: a build context that is a link out of the root is a note, never walked', !linked.services[0].build && linked.notes.some((n) => /not a directory under the scan root/.test(n)), linked.notes.join(' | '));
+  writeFileSync(join(dir, 'compose.yaml'), 'services:\n  app:\n    environment:\n      DB_PASSWORD: ${DB_PASSWORD}\n      APP_SECRET: ${APP_SECRET:?set it}\n      JWT_SECRET: ${JWT_SECRET:-a-default-written-here}\n      SESSION_SECRET: prefix${SUFFIX}\n      COOKIE_SECRET: pa$$word-literal\n      API_SECRET: ${API_SECRET:-${FALLBACK_SECRET}}\n      SIGNING_SECRET: ${KEY:+written-alternative}\n      LITERAL_SECRET: $${not-a-variable}\n  reset:\n    environment: !reset\n      RESET_SECRET: still-written-here\n      "ODD NAME SECRET": value-here\n');
+  const interp = scan(dir, { only: ['secret-in-repo'] }).findings.filter((f) => fileOf(f) === 'compose.yaml').map((f) => f.kerckhoffs.variable).sort().join();
+  const odd = readCompose(dir, 'compose.yaml');
+  ok('compose: a variable name outside the shell\'s shape is a note that never quotes it', odd.notes.some((n) => /compose\.yaml:\d+: a variable whose name is not a shell name/.test(n)) && !odd.notes.some((n) => /ODD NAME/.test(n)));
+  ok('secret-in-repo: in compose, what is written is judged: defaults, alternatives, text around variables, $$, values under !reset; a variable alone is not', interp === 'COOKIE_SECRET,JWT_SECRET,LITERAL_SECRET,RESET_SECRET,SESSION_SECRET,SIGNING_SECRET', interp);
+  rmSync(join(dir, 'compose.yaml'));
+  const r = scan(dir, { only: ['dockerfile-copies-env', 'secret-build-arg'] });
+  ok('dockerfile: a Dockerfile only a compose file names is judged against that context', r.findings.some((f) => f.check === 'dockerfile-copies-env' && /deploy\/api\/\.env is in it/.test(f.message)), r.findings.map((f) => f.message.slice(0, 80)).join(' | '));
+  ok('secret-build-arg: a secret arg compose passes is reported at the compose file', r.findings.some((f) => f.check === 'secret-build-arg' && fileOf(f) === 'deploy/compose.yaml' && /build: secrets:/.test(f.message)));
+  writeFileSync(join(dir, 'compose.override.yaml'), 'services:\n  api:\n    environment: !reset []\n    build: !override\n      context: .\n');
+  const tagged = scan(dir, { only: ['secret-in-repo', 'dockerfile-copies-env'] });
+  ok("compose: Compose's !reset and !override are read, not a gap", tagged.status !== 'partial', tagged.reason);
+  writeFileSync(join(dir, 'compose.override.yaml'), 'services:\n  api:\n    build: !reset\n');
+  ok('compose: build: !reset builds nothing', readCompose(dir, 'compose.override.yaml').services[0].build === null);
+  writeFileSync(join(dir, 'compose.override.yaml'), 'services:\n  api:\n    environment: !reset []\n    labels: !reference [x]\n');
+  const p = scan(dir, { only: ['secret-in-repo', 'dockerfile-copies-env'] });
+  ok('compose: any other tag makes the run partial, naming the file and line once', p.status === 'partial' && (p.reason.match(/compose\.override\.yaml:4: not read: a tag \(!\)/g) ?? []).length === 1, p.reason);
+  rmSync(dir, { recursive: true, force: true });
+  rmSync(join(UNIT, 'compose-outside'), { recursive: true, force: true });
+}
+
+// Keys known by their issuers' example shapes (0.5.2): Resend re_, Upstash
+// sig_, and Pinecone's documented pckey_ format. Short re_ words are not keys.
+{
+  const resend = ['re', 'KRKHOFFS', 'FIXTURENOTAKEY1234567890'].join('_');
+  const qstash = ['sig', 'KERCKHOFFSFIXTURENOTAKEY1234'].join('_');
+  const pinecone = ['pckey', 'kerckhoffs-fixture', '0123456789abcdef'.repeat(2)].join('_');
+  ok('issuers: a Resend key in the shape of its example', classify(resend)?.issuer === 'resend');
+  ok('issuers: a QStash signing key in the shape of its example', classify(qstash)?.kind === 'QStash signing key');
+  ok('issuers: a Pinecone key in its documented format, with pckey_ as its prefix', classify(pinecone)?.issuer === 'pinecone' && classify(pinecone).prefix === 'pckey_');
+  ok('issuers: re_ words in code are not keys', findKeys('re_compile = re.compile(x); k = "re_abc123"; d = "re_xxxxxxxxx"; r = re_' + 'matchall_of_the_words').length === 0);
+  ok('issuers: pcsk_, whose one example is pcsk_abc123, is not read by value', classify(['pcsk', 'abc123def456ghi789jkl012'].join('_')) === null);
+  ok('issuers: a re_ value of another shape is a key under a Resend name only', classifyNamed('re_abcdefghijklmnop', 'RESEND_API_KEY')?.issuer === 'resend' && classifyNamed('re_abcdefghijklmnop', 'REGEX_NAME') === null && classifyNamed('re_aud_1', 'RESEND_AUDIENCE_ID') === null);
+  const local = ['sig', '7kYjw48mhY7kAjqNGcy6cr29RJ6r'].join('_');
+  ok("issuers: Upstash's published local signing key is not a key, by value or by name", classify(local) === null && !secretToken('QSTASH_CURRENT_SIGNING_KEY', local));
+  const env = join(UNIT, 'issuer-wording');
+  rmSync(env, { recursive: true, force: true });
+  mkdirSync(env, { recursive: true });
+  writeFileSync(join(env, '.env'), `TWILIO_AUTH_TOKEN=${M5}\nAPP_SECRET=${M5}\n`);
+  const w = scan(env, { only: ['secret-in-repo'] }).findings.map((f) => f.message);
+  ok("secret-in-repo: an issuer's name keeps its case in the message, a word token is lower case", w.some((m) => /a name that says Twilio's auth token,/.test(m)) && w.some((m) => /a name that says secret,/.test(m)), w.join(' | ').slice(0, 300));
+  rmSync(env, { recursive: true, force: true });
+}
+
+// secret-in-history: a parent missing from a clone that is not marked
+// shallow is a gap.
+{
+  const repo = join(UNIT, 'history-bounds');
+  rmSync(repo, { recursive: true, force: true });
+  mkdirSync(repo, { recursive: true });
+  const g = (...args) => execFileSync('git', ['-C', repo, '-c', 'user.name=Kerckhoffs unit', '-c', 'user.email=unit@kerckhoffs.invalid', '-c', 'commit.gpgsign=false', ...args], { encoding: 'utf8' });
+  g('init', '-q', '-b', 'main');
+  writeFileSync(join(repo, 'data.json'), '[1]');
+  g('add', '-A'); g('commit', '-q', '-m', 'first');
+  writeFileSync(join(repo, 'data.json'), '[]');
+  g('add', '-A'); g('commit', '-q', '-m', 'second');
+  const first = g('rev-list', '--max-parents=0', 'main').trim();
+  rmSync(join(repo, '.git', 'objects', first.slice(0, 2), first.slice(2)));
+  const r2 = scan(repo, { only: ['secret-in-history'] });
+  ok('history: a missing parent in a clone not marked shallow is a gap', r2.status === 'partial' && /not marked shallow/.test(r2.reason) && !r2.findings.length);
+}
+
+// .dockerignore patterns through the shared glob: a name without ** is
+// matched from the context root, as Docker does.
+{
+  ok('glob: .env matches the root .env only', globMatcher('.env')('.env') && !globMatcher('.env')('api/.env'));
+  ok('glob: **/.env* matches at any depth', globMatcher('**/.env*')('.env') && globMatcher('**/.env*')('a/b/.env.local'));
+  ok('glob: * stops at a slash', globMatcher('*.env')('x.env') && !globMatcher('*.env')('a/x.env'));
+}
+
+// URL parameters, including fragments.
+{
+  const params = (src) => tokenize(src).filter((t) => t.type === 'str' || t.type === 'tpl').flatMap((t) => queryParams(t).map((q) => `${q.param}${q.fragment ? '#' : '?'}`));
+  ok('url: a fragment after a path is a fragment', params('x = `/app#access_token=${t}`').join() === 'access_token#');
+  ok('url: a string that is a fragment is one', params('location.hash = `#access_token=${t}`').join() === 'access_token#');
+  ok('url: a colour is not a fragment', params('c = "#fff"').length === 0);
+  ok('url: a query parameter after a fragment is still the fragment', params('u = "/a?x=1#y=2"').join() === 'x?,y#');
+}
+
+// The Postgres client's parts that need no server.
+{
+  ok('pgwire: a plain name is quoted all the same', quoteIdent('users') === '"users"');
+  ok('pgwire: a double quote inside is doubled', quoteIdent('a"b') === '"a""b"');
+  ok('pgwire: a semicolon and COMMIT stay inside one identifier', quoteIdent('x"; COMMIT; --') === '"x""; COMMIT; --"');
+  ok('pgwire: COMMIT alone is an identifier', quoteIdent('COMMIT') === '"COMMIT"');
+  let nul = false;
+  try { quoteIdent('a\0b'); } catch { nul = true; }
+  ok('pgwire: a NUL byte is refused', nul);
+
+  // RFC 7677, section 3.
+  const { clientFinal, serverSignature } = await scramFinal({
+    password: 'pencil',
+    clientFirstBare: 'n=user,r=rOprNGfwEbeRWgbNEkqO',
+    serverFirst: 'r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096',
+  });
+  ok('pgwire: SCRAM client-final matches RFC 7677', clientFinal === 'c=biws,r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,p=dHzbZapWIk4jUhN+Ute9ytag9zjfMHgsqmmiz7AndVQ=', clientFinal);
+  ok('pgwire: SCRAM server signature matches RFC 7677', serverSignature.toString('base64') === '6rriTRBi23WpRR/wtup+mMhUZUn/dB5nLTJRsjl95G4=');
+  let stolen = false;
+  try { await scramFinal({ password: 'pencil', clientFirstBare: 'n=,r=abc', serverFirst: 'r=xyz123,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096' }); } catch { stolen = true; }
+  ok('pgwire: a server nonce that does not extend the client\'s is refused', stolen);
+
+  ok('pgwire: SASLprep maps U+200B to a space and drops U+200C, as Postgres does', saslprep('a\u200bb\u200cc') === 'a bc');
+  ok('pgwire: MD5 digest', md5Password('user', 'pencil', Buffer.from([1, 2, 3, 4])) === 'md54376eb6913b38f9aaff38dc7cf19ca76');
+
+  ok('pgwire: a typed message is type, length with itself, payload', frame('Q', Buffer.from('SELECT 1\0')).equals(Buffer.from([0x51, 0, 0, 0, 13, ...Buffer.from('SELECT 1\0')])));
+  ok('pgwire: Sync is five bytes', frame('S').equals(Buffer.from([0x53, 0, 0, 0, 4])));
+  ok('pgwire: the startup message has no type byte', frame('', Buffer.from([0, 3, 0, 0, 0])).equals(Buffer.from([0, 0, 0, 9, 0, 3, 0, 0, 0])));
+  const stream = Buffer.concat([frame('Z', Buffer.from('I')), frame('C', Buffer.from('SELECT 1\0'))]);
+  const push = framer();
+  const got = [...push(stream.subarray(0, 3)), ...push(stream.subarray(3, 9)), ...push(stream.subarray(9))];
+  ok('pgwire: messages split across chunks come out whole', got.length === 2 && got[0].type === 'Z' && got[0].body.toString() === 'I' && got[1].type === 'C' && got[1].body.toString() === 'SELECT 1\0');
+  let big = false;
+  try { framer(100)(Buffer.from([0x44, 0, 0, 1, 0])); } catch { big = true; }
+  ok('pgwire: a message declared over the limit is refused before it is buffered', big);
+
+  ok('pgwire: a remote host is refused', !!parseDatabaseUrl('postgres://u@192.0.2.10/db').refuse);
+  ok('pgwire: a host parameter naming another host is refused', !!parseDatabaseUrl('postgres://u@127.0.0.1/db?host=192.0.2.10').refuse);
+  ok('pgwire: another scheme is a usage error', !!parseDatabaseUrl('mysql://u@127.0.0.1/db').usage);
+  const parsed = parseDatabaseUrl('postgresql://us%40er:p%3Aw@localhost:6543/app').target;
+  ok('pgwire: user and password are percent-decoded, and the report URL has no password', parsed.user === 'us@er' && parsed.password === 'p:w' && parsed.port === 6543 && !parsed.url.includes('p%3Aw'), parsed.url);
+  const inQuery = parseDatabaseUrl('postgres://u@127.0.0.1/db?sslmode=disable&password=q%2Bw+x&sslpassword=zz9#frag').target;
+  ok('pgwire: password= in the query signs in, decoded as libpq does', inQuery.password === 'q+w+x', inQuery.password);
+  ok('pgwire: the report URL drops password=, sslpassword= and the fragment', !/q%2Bw|q\+w|zz9|frag/.test(inQuery.url) && inQuery.url.includes('sslmode=disable'), inQuery.url);
+  ok('pgwire: query passwords are secrets in every form', ['q+w+x', 'q%2Bw+x', 'zz9'].every((s) => inQuery.secrets.includes(s)));
+  const early = parseDatabaseUrl('postgres://u:12/rest@127.0.0.1/db');
+  ok('pgwire: an unencoded / in the password is a usage error that echoes none of it', !!early.usage && !/12|rest/.test(early.usage), JSON.stringify(early));
+  // Built from parts so the self-scan does not read a remote URL with a password.
+  const hashed = parseDatabaseUrl(['postgres://u', '12#x9q@192.0.2.10/db'].join(':'));
+  ok('pgwire: an unencoded # in the password echoes none of it', !!hashed.usage && !/12|x9q/.test(hashed.usage), JSON.stringify(hashed));
+}
+
+// A FATAL error closes the connection without ReadyForQuery; its SQLSTATE stands.
+{
+  const { createServer: tcpServer } = await import('node:net');
+  const { connect: pgConnect } = await import('../lib/pgwire.js');
+  const fatal = (code) => Buffer.concat([Buffer.from('SFATAL\0'), Buffer.from(`C${code}\0`), Buffer.from('Mterminating connection\0'), Buffer.from([0])]);
+  const srv = tcpServer((s) => {
+    let started = false;
+    s.on('data', () => {
+      if (!started) { started = true; s.write(Buffer.concat([frame('R', Buffer.from([0, 0, 0, 0])), frame('Z', Buffer.from('I'))])); return; }
+      s.end(frame('E', fatal('57P01')));
+    });
+  });
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  const c = await pgConnect(`postgres://u@127.0.0.1:${srv.address().port}/db`);
+  let code = null;
+  try { await c.query('SELECT 1'); } catch (e) { code = e.code; }
+  ok('pgwire: a FATAL error before the close keeps its SQLSTATE', code === '57P01', code);
+  await c.close();
+  await new Promise((r) => srv.close(r));
+
+  let sentPassword = false;
+  const downgrade = tcpServer((s) => {
+    let step = 0;
+    s.on('data', (d) => {
+      step += 1;
+      if (step === 1) s.write(frame('R', Buffer.concat([Buffer.from([0, 0, 0, 10]), Buffer.from('SCRAM-SHA-256\0\0')])));
+      else if (step === 2) s.write(frame('R', Buffer.from([0, 0, 0, 3])));
+      else if (d[0] === 0x70) sentPassword = true;
+    });
+  });
+  await new Promise((r) => downgrade.listen(0, '127.0.0.1', r));
+  let refusal = null;
+  try { await pgConnect(`postgres://u:${'pw'}9@127.0.0.1:${downgrade.address().port}/db`, { timeoutMs: 2000 }); } catch (e) { refusal = e.code; }
+  ok('pgwire: a cleartext request after SCRAM has started is refused, and no password is sent', refusal === 'SCRAM' && !sentPassword, refusal);
+  await new Promise((r) => downgrade.close(r));
+}
+
+// --live-db G03, on a stand-in for the database: what probe records of a
+// static finding the database gives none of. Only a function out of reach of
+// every role the finding names, in every overload, or missing, is case (a);
+// a body not read, an invoker function or an overload in reach is not.
+{
+  const { probe } = await import('../checks/live-db.js');
+  const dir = join(UNIT, 'live-db-g03');
+  mkdirSync(join(dir, 'supabase', 'migrations'), { recursive: true });
+  writeFileSync(join(dir, 'supabase', 'config.toml'), 'project_id = "unit"\n[api]\nschemas = ["public"]\n');
+  writeFileSync(join(dir, 'supabase', 'migrations', '20260101000000_f.sql'), [
+    'create table public.t (id int primary key);',
+    'alter table public.t enable row level security;',
+    "create function public.by_lang() returns void language plpgsql security definer set search_path = '' as $$ begin delete from public.t; end $$;",
+    "create function public.two() returns void language plpgsql security definer set search_path = '' as $$ begin delete from public.t; end $$;",
+    'create function public.nopath() returns void language plpgsql security definer as $$ begin perform 1; end $$;',
+    "create function public.shut() returns void language plpgsql security definer set search_path = '' as $$ begin delete from public.t; end $$;",
+    "create function public.unused() returns void language plpgsql security definer set search_path = '' as $$ begin delete from public.t; end $$;",
+    "create function public.gone() returns void language plpgsql security definer set search_path = '' as $$ begin delete from public.t; end $$;",
+  ].join('\n'));
+  const row = (name, { definer = 't', path = 't', language = 'plpgsql', ex = 't', us = 't', args = '' } = {}) => ['public', name, definer, path, language, 'begin delete from public.t; end', 'f', ex, ex, us, us, args];
+  const fns = [row('by_lang', { language: 'plv8' }), row('two', { definer: 'f', args: 'a integer' }), row('two', { ex: 'f', args: 'a text' }), row('nopath', { definer: 'f' }), row('shut', { ex: 'f', args: 'a integer' }), row('shut', { ex: 'f', args: 'a text' }), row('unused', { us: 'f' })];
+  const db = { execute: async (sql) => ({ rows: sql.includes('p.prosecdef') ? fns : [] }) };
+  const out = await probe(dir, { db });
+  const entry = (check, fn) => [...out.read].find(([k, e]) => k.startsWith(`${check}|`) && new RegExp(`public\\.${fn}\\b`).test(e.why))?.[1];
+  const lang = entry('function-definer-exposed', 'by_lang');
+  ok('live-db: a body in a language not read is recorded, never out of reach', lang && !lang.unreachable && /not read/.test(lang.why) && out.notes.some((n) => n.startsWith('public.by_lang:')), JSON.stringify(lang));
+  const two = entry('function-definer-exposed', 'two');
+  ok('live-db: the reason names what the database says of each overload, and one in reach is not case (a)', /2 functions named public\.two/.test(two?.why) && /public\.two\(a integer\) is security invoker/.test(two.why) && /public\.two\(a text\) may not be called by/.test(two.why) && !two.unreachable, two?.why);
+  const nopath = entry('function-search-path', 'nopath');
+  ok('live-db: an invoker function in the database is recorded against its static search_path finding, not as case (a)', nopath?.why === 'the database says public.nopath is security invoker' && !nopath.unreachable, JSON.stringify(nopath));
+  ok('live-db: every overload executable by no role the finding names is case (a)', entry('function-definer-exposed', 'shut')?.unreachable === true);
+  ok('live-db: a schema none of its roles may use is case (a)', entry('function-definer-exposed', 'unused')?.unreachable === true);
+  const gone = entry('function-definer-exposed', 'gone');
+  ok('live-db: a function the database lacks is case (a)', gone?.why === 'the database has no function public.gone' && gone.unreachable === true, JSON.stringify(gone));
+  const only = await probe(dir, { db, only: ['function-search-path'] });
+  ok('live-db: --only leaves other checks out of what is recorded', only.read.size === 1 && [...only.read.keys()][0].startsWith('function-search-path|'), JSON.stringify([...only.read.keys()]));
+}
+
+// What a body names, for the attempts to follow: calls, reads, writes, and an
+// insert's column list (none for default values, unknown for a bare values).
+{
+  const { touches } = await import('../lib/rollback.js');
+  const t = touches("insert into public.visits (id, at) values (1, now()); insert into public.log default values; insert into t values (1); update only public.a set x = 1 from public.b; select * from public.f() join c on true; perform auth.uid(); execute 'delete from public.d'");
+  ok('touches: an insert\'s column list, default values and a bare values', JSON.stringify(t.writes.filter((w) => w.kind === 'insert').map((w) => w.columns)) === '[["id","at"],[],null]', JSON.stringify(t.writes));
+  ok('touches: update and an executed literal\'s delete are writes', t.writes.some((w) => w.kind === 'update' && w.table === 'a') && t.writes.some((w) => w.kind === 'delete' && w.table === 'd'));
+  ok('touches: from and join read tables, never a function in from', ['b', 'c'].every((x) => t.reads.some((r) => r.table === x)) && !t.reads.some((r) => r.table === 'f'), JSON.stringify(t.reads));
+  ok('touches: calls are named with their schema, an insert target is no call', t.calls.some((c) => c.schema === 'public' && c.name === 'f') && t.calls.some((c) => c.schema === 'auth' && c.name === 'uid') && !t.calls.some((c) => c.name === 'visits'), JSON.stringify(t.calls));
+  ok('touches: a body in another language names nothing', JSON.stringify(touches('delete from t', 'plv8')) === '{"calls":[],"reads":[],"writes":[],"ops":[],"names":[]}');
+  const tables = (body) => touches(body).reads.map((r) => r.table).sort().join();
+  ok('touches: every item of a comma list is read', tables('select 1 from public.a, public.b x, only c where true') === 'a,b,c', tables('select 1 from public.a, public.b x, only c where true'));
+  ok('touches: a delete\'s and a merge\'s using list is read', tables('delete from public.a using public.b, c where a.id = b.id') === 'a,b,c' && tables('merge into t using s on t.id = s.id when matched then delete') === 's', tables('delete from public.a using public.b, c where a.id = b.id'));
+  ok('touches: a parenthesised join and a subquery in from are read', tables('select 1 from (public.a join public.c on true) left join (select * from d) q on true, e') === 'a,c,d,e', tables('select 1 from (public.a join public.c on true) left join (select * from d) q on true, e'));
+  ok('touches: a join\'s using columns, extract\'s from and a column alias list are no relations', tables('select extract(year from created) from a join b using (id), f(x) as g(h, i)') === 'a,b', tables('select extract(year from created) from a join b using (id), f(x) as g(h, i)'));
+  ok('touches: a from list ends at where, and a subquery in where is read', tables('select 1 from a where x in (select y from b) and c = 1') === 'a,b');
+}
+
+// --live-db G03 attempts, on a stand-in for the database: a function is
+// skipped when anything it reaches can't be rolled back: an identity column
+// it doesn't give, a trigger or its WHEN condition, a check constraint, an
+// index expression or a domain on a table it writes, a domain it casts to,
+// or the policy of any table in a from list. Any other is called as anon and
+// as authenticated, each from BEGIN and both SET LOCAL timeouts to ROLLBACK.
+{
+  const { probe, REACH } = await import('../checks/live-db.js');
+  const dir = join(UNIT, 'live-db-attempts');
+  mkdirSync(join(dir, 'supabase', 'migrations'), { recursive: true });
+  writeFileSync(join(dir, 'supabase', 'config.toml'), 'project_id = "unit"\n[api]\nschemas = ["public"]\n');
+  const fn = (oid, name, body, { args = '', trigger = 'f', language = 'sql', kind = 'f', argCalls = '[]', composite = 'f', types = '' } = {}) => [oid, 'public', name, kind, language, body, 'f', args ? 't' : 'f', 'f', trigger, 'f', args, argCalls, '[]', composite, types];
+  const rel = (oid, name, kind = 'r') => [oid, 'public', name, kind, 'f', '[]', '[]'];
+  const NEXTVAL = '[["pg_catalog","nextval","1574"]]';
+  const rows = {
+    routines: [
+      fn('1', 'visit', 'insert into public.visits default values'),
+      fn('2', 'give', 'insert into public.visits (id) values (1)'),
+      fn('3', 'touch', 'update public.t set n = 1'),
+      fn('4', 'hook', 'begin perform net.http_post(\'https://example.test\'); return new; end', { trigger: 't', language: 'plpgsql' }),
+      fn('5', 'with_args', 'select 1', { args: 'a integer' }),
+      fn('6', 'drawn', 'select n', { argCalls: NEXTVAL }),
+      fn('7', 'upsert', 'insert into public.t (n) values (1) on conflict (n) do update set n = 2'),
+      fn('8', 'op', 'select 1 where 2 <#> 3'),
+      fn('9', 'seq', "select nextval('public.s')"),
+      fn('20', 'parent', 'delete from public.parent'),
+      fn('21', 'temp', 'insert into scratch values (1)'),
+      fn('22', 'locks', 'select 1 from public.visits for update'),
+      fn('30', 'checked', 'insert into public.ledger (id) values (1)'),
+      fn('31', 'guarded', 'update public.t2 set n = 1'),
+      fn('32', 'indexed', 'insert into public.ix (id) values (1)'),
+      fn('33', 'safe_trg', 'begin return new; end', { trigger: 't', language: 'plpgsql' }),
+      fn('34', 'domained', 'insert into public.dom_t (id) values (1)'),
+      fn('35', 'casts', 'select 1::posint'),
+      fn('36', 'listed', 'select 1 from public.a, public.b'),
+      fn('37', 'joined', 'select 1 from (public.a join public.b on true)'),
+      fn('38', 'proc', 'insert into public.a values (1)', { kind: 'p' }),
+      fn('39', 'row', 'select * from public.a', { composite: 't' }),
+      fn('41', 'returns_domain', 'select 1', { types: '40' }),
+    ],
+    relations: [rel('10', 'visits'), rel('11', 't'), rel('12', 'parent', 'p'), rel('13', 'parent_1'), rel('14', 'ledger'), rel('15', 'a'), rel('16', 'b'), rel('17', 'dom_t'), rel('18', 't2'), rel('19', 'ix')],
+    defaults: [['10', 'id', 't', 'f', '[]', '[]']],
+    triggers: [['11', 'notify', '4', 'public', 'hook', 'f', 'f', 't', 'f', '[]', '[]'], ['13', 'gone', '9001', 'public', 'dblink_exec', 'f', 't', 'f', 'f', '[]', '[]'], ['18', 'when', '33', 'public', 'safe_trg', 'f', 'f', 't', 'f', NEXTVAL, '[]']],
+    children: [['12', '13']],
+    operators: [['<#>', '9']],
+    policies: [['16', 'remote', '[["public","dblink_exec","9002"]]', '[]']],
+    constraints: [['14', '0', 'positive', NEXTVAL, '[]']],
+    indexes: [['19', 'ix_expr', '[["public","seq","9"]]', '[]']],
+    types: [['40', 'public', 'posint', '23', '0', '0', NEXTVAL, '[]']],
+    columnTypes: [['17', '40']],
+  };
+  const sent = [];
+  const db = { execute: async (sql) => {
+    sent.push(sql);
+    const key = Object.keys(REACH).find((k) => REACH[k] === sql);
+    return { rows: key ? rows[key] ?? [] : [] };
+  } };
+  const out = await probe(dir, { db, only: ['function-definer-exposed'] });
+  const why = (name) => out.skipped.find((s) => s.target === `public.${name}`)?.why ?? '';
+  ok('live-db attempts: an insert that leaves an identity column to its default is skipped for the sequence', /draws a sequence/.test(why('visit')), why('visit'));
+  ok('live-db attempts: a trigger on a table the function writes is followed', /whose trigger "notify" runs public\.hook, where net\.http_post sends HTTP/.test(why('touch')), why('touch'));
+  ok('live-db attempts: a trigger function and a function with arguments are skipped', /returns trigger/.test(why('hook')) && /takes arguments \(a integer\)/.test(why('with_args')));
+  ok('live-db attempts: an upsert\'s do update is an update, and its table\'s update trigger is followed', /updates public\.t, whose trigger "notify" runs public\.hook/.test(why('upsert')), why('upsert'));
+  ok('live-db attempts: an operator the project defines is followed to its function', /uses the operator <#>, which runs public\.seq, where nextval moves a sequence/.test(why('op')), why('op'));
+  ok('live-db attempts: a write reaches the partitions under a table, and a trigger function outside the catalogue read is judged by name', /reaches public\.parent_1 under it, whose trigger "gone" runs public\.dblink_exec, where dblink_exec works over a dblink connection/.test(why('parent')), why('parent'));
+  ok('live-db attempts: a write to a table the catalogue doesn\'t show is skipped, a row lock is no write', /inserts into scratch, where the catalogue shows no such table/.test(why('temp')) && !why('locks'), `${why('temp')} | ${why('locks')}`);
+  ok('live-db attempts: an argument default a bare call would run is followed', /^its argument defaults, where nextval moves a sequence$/.test(why('drawn')), why('drawn'));
+  ok('live-db attempts: a check constraint on a table the function writes is followed', /inserts into public\.ledger, whose constraint "positive", where nextval moves a sequence/.test(why('checked')), why('checked'));
+  ok('live-db attempts: a trigger\'s WHEN condition is followed, though its function is safe', /updates public\.t2, under the WHEN condition of its trigger "when", where nextval moves a sequence/.test(why('guarded')), why('guarded'));
+  ok('live-db attempts: an index expression is followed', /inserts into public\.ix, whose index "ix_expr", which calls public\.seq, where nextval/.test(why('indexed')), why('indexed'));
+  ok('live-db attempts: a domain\'s check is followed from a column, a cast and a result type', /inserts into public\.dom_t, whose column type public\.posint, whose check or default, where nextval/.test(why('domained')) && /^names the type public\.posint, whose check or default, where nextval/.test(why('casts')) && /^its argument or result type public\.posint/.test(why('returns_domain')), `${why('domained')} | ${why('casts')} | ${why('returns_domain')}`);
+  ok('live-db attempts: the policy of a table later in a from list, or inside a parenthesised join, is followed', /reads public\.b, under its policy "remote", where dblink_exec/.test(why('listed')) && /reads public\.b, under its policy "remote"/.test(why('joined')), `${why('listed')} | ${why('joined')}`);
+  ok('live-db attempts: a procedure is listed as skipped, never called', /procedure/.test(why('proc')) && !out.attempts.some((a) => a.target === 'public.proc'), why('proc'));
+  const calls = out.attempts.filter((a) => a.target === 'public.give');
+  ok('live-db attempts: an insert that gives the identity column is called, as anon and as authenticated', calls.map((a) => a.as).join() === 'anon,authenticated' && out.attempts.every((a) => ['public.give', 'public.locks', 'public.row'].includes(a.target)), JSON.stringify(out.attempts));
+  const callOf = (name) => sent.find((s) => s.includes(`"public"."${name}"()`)) ?? '';
+  ok('live-db attempts: a row result carries something only when one of its columns does', /json_each_text\(pg_catalog\.row_to_json\(kerckhoffs_result\)\)/.test(callOf('row')) && !/row_to_json/.test(callOf('give')), callOf('row'));
+  const tx = sent.slice(sent.indexOf('BEGIN'));
+  ok('live-db attempts: each call opens with both SET LOCAL timeouts and ends with ROLLBACK', tx[1] === "SET LOCAL statement_timeout = '5s'" && tx[2] === "SET LOCAL lock_timeout = '2s'" && tx.filter((s) => s === 'BEGIN').length === out.attempts.length && tx.filter((s) => s === 'ROLLBACK').length === out.attempts.length && tx.at(-1) === 'ROLLBACK' && tx.some((s) => s.includes('"public"."give"()')), tx.join(' | '));
+}
+
+// --live-db G05, on a stand-in for the database: policies as Postgres writes
+// them back (= any of an array, a cast column, a multi-word cast) pin the
+// column as their migration spelling does; a trigger the catalogue shows
+// resetting the column makes the finding info; a table with row-level
+// security off is not judged; a static finding on a table the database
+// lacks is case (a).
+{
+  const { probe } = await import('../checks/live-db.js');
+  const dir = join(UNIT, 'live-db-g05');
+  mkdirSync(join(dir, 'supabase', 'migrations'), { recursive: true });
+  writeFileSync(join(dir, 'supabase', 'config.toml'), 'project_id = "unit"\n[api]\nschemas = ["public"]\n');
+  writeFileSync(join(dir, 'supabase', 'migrations', '20260101000000_t.sql'), [
+    'create table public.gone (id uuid primary key, role text);',
+    'alter table public.gone enable row level security;',
+    'create policy "gone: owner updates" on public.gone for update to authenticated using (auth.uid() = id);',
+    'create table public.kept (id uuid primary key, role text);',
+    'alter table public.kept enable row level security;',
+    'create policy "kept: owner updates" on public.kept for update to authenticated using (auth.uid() = id);',
+    'create function public.keep_role() returns trigger language plpgsql as $$ begin new.role := old.role; return new; end $$;',
+    'create trigger keep_role before update on public.kept for each row execute function public.keep_role();',
+  ].join('\n'));
+  const owner = '(( SELECT auth.uid() AS uid) = id)';
+  const checks = {
+    any_array: `(${owner} AND (role = ANY (ARRAY['member'::text, 'guest'::text])))`,
+    any_literal: `((id = ( SELECT auth.uid() AS uid)) AND (role = ANY ('{member,guest}'::text[])))`,
+    cast_column: `(((role)::text = 'member'::text) AND ${owner})`,
+    varchar: `((role = 'member'::character varying(20)) AND ${owner})`,
+    varchar_in: `(((role)::text = ANY ((ARRAY['a'::character varying, 'b'::character varying])::text[])) AND ${owner})`,
+    numeric: `(${owner} AND (role = (0)::numeric))`,
+    numeric_neg: `((role = ('-1'::integer)::numeric) AND ${owner})`,
+    numeric_any: `((role = ANY (ARRAY[('-1'::integer)::numeric, 2.5])) AND ${owner})`,
+    double: `((role = (1)::double precision) AND ${owner})`,
+    enum_schema: `((role = 'free'::billing.plan_t) AND ${owner})`,
+    enum_quoted: `((role = 'free'::"Odd"."Plan T") AND ${owner})`,
+    enum_any: `((role = ANY (ARRAY['free'::billing.plan_t, 'pro'::billing.plan_t])) AND ${owner})`,
+    not_constant: `((role = (id)::numeric) AND ${owner})`,
+    narrowed: `(((role)::character varying(5) = 'membe'::text) AND ${owner})`,
+    rounded: `(((role)::integer = 0) AND ${owner})`,
+    open: null,
+    reset: null,
+    off: null,
+  };
+  const names = Object.keys(checks);
+  const rows = {
+    tables: names.map((n) => ['public', n, n === 'off' ? 'f' : 't', 't', 't', 't', 't', 't', 't']),
+    columns: names.flatMap((n) => [['public', n, 'id', 't', 't', 't', 't'], ['public', n, 'role', 't', 't', 't', 't']]),
+    policies: names.flatMap((n) => [['public', n, 'reads', 'PERMISSIVE', '["authenticated"]', 'SELECT', owner, null], ['public', n, 'updates', 'PERMISSIVE', '["authenticated"]', 'UPDATE', owner, checks[n]]]),
+    triggers: [['public', 'reset', 'keep_role', 'f', 't', '[]', '9001', 'begin new.role := old.role; return new; end']],
+  };
+  const db = { execute: async (sql) => ({ rows: sql.includes('pg_trigger') ? rows.triggers : sql.includes('pg_policies') ? rows.policies : sql.includes('has_any_column_privilege') ? rows.tables : sql.includes('has_column_privilege') ? rows.columns : [] }) };
+  const out = await probe(dir, { db, only: ['privilege-column-writable'] });
+  const by = Object.fromEntries(out.findings.map((f) => [f.kerckhoffs.table, f]));
+  ok('live-db: a policy written back with = any, a cast column or a multi-word cast pins the column', ['any_array', 'any_literal', 'cast_column', 'varchar', 'varchar_in'].every((n) => !by[`public.${n}`]), Object.keys(by).join());
+  ok('live-db: a bracketed constant with its casts, (0)::numeric or (\'-1\'::integer)::numeric, alone or in an array, pins the column', ['numeric', 'numeric_neg', 'numeric_any', 'double'].every((n) => !by[`public.${n}`]), Object.keys(by).join());
+  ok('live-db: a cast to a schema-qualified type, quoted or not, pins the column', ['enum_schema', 'enum_quoted', 'enum_any'].every((n) => !by[`public.${n}`]), Object.keys(by).join());
+  ok('live-db: a bracketed column with a cast is no constant', by['public.not_constant']?.severity === 'error', Object.keys(by).join());
+  ok('live-db: a cast of the column that can lose something, to varchar(5) or integer, pins nothing', by['public.narrowed']?.severity === 'error' && by['public.rounded']?.severity === 'error', Object.keys(by).join());
+  ok('live-db: an owner-only update policy leaves role open, found live', by['public.open']?.severity === 'error' && JSON.stringify(by['public.open'].detection) === '["live"]' && by['public.open'].kerckhoffs.liveDb.catalogue.update.authenticated === true);
+  ok('live-db: a trigger whose body resets the column makes the finding info', by['public.reset']?.severity === 'info');
+  ok('live-db: a table with row-level security off is not judged', !by['public.off']);
+  const goneT = [...out.read.values()];
+  ok('live-db: a static finding on a table the database lacks is case (a)', goneT.length === 1 && goneT[0].why === 'the database has no table public.gone' && goneT[0].unreachable === true, JSON.stringify(goneT));
+  ok('live-db: nothing is a gap', out.gaps.length === 0, out.gaps.join('; '));
+  const { run: staticColumns } = await import('../checks/privilege-columns.js');
+  const kept = staticColumns(dir).findings.find((f) => f.kerckhoffs.table === 'public.kept');
+  ok('live-db: a static info finding the database doesn\'t bear out is a note, never recorded for settle', kept?.severity === 'info' && ![...out.read.keys()].some((k) => k.endsWith(kept.fingerprint)) && out.notes.some((n) => n.includes(kept.fingerprint) && n.includes('the database has no table public.kept')), JSON.stringify(out.notes));
+}
+
+// --live-db G05 attempts, on a stand-in for the database: a protected column
+// is updated on a row made in the transaction and inserted, as the
+// authenticated test user, each from BEGIN and both SET LOCAL timeouts to
+// ROLLBACK, the key given past its identity and every value a parameter; a
+// column whose row needs a reference to another table is skipped.
+{
+  const { probe, REACH, SHAPES, TYPES } = await import('../checks/live-db.js');
+  const dir = join(UNIT, 'live-db-writes');
+  mkdirSync(join(dir, 'supabase', 'migrations'), { recursive: true });
+  writeFileSync(join(dir, 'supabase', 'config.toml'), 'project_id = "unit"\n[api]\nschemas = ["public"]\n');
+  const owner = '(( SELECT auth.uid() AS uid) = user_id)';
+  const yes = ['t', 't', 't', 't'];
+  const g05 = {
+    tables: ['w', 'fk'].map((n) => ['public', n, 't', 't', 't', ...yes]),
+    columns: ['w', 'fk'].flatMap((n) => ['id', 'user_id', 'role'].map((c) => ['public', n, c, ...yes])),
+    policies: ['w', 'fk'].flatMap((n) => [['public', n, 'reads', 'PERMISSIVE', '["authenticated"]', 'SELECT', owner, null], ['public', n, 'updates', 'PERMISSIVE', '["authenticated"]', 'UPDATE', owner, null]]),
+  };
+  const reach = {
+    relations: [['100', 'auth', 'users', 'r', 'f', '[]', '[]'], ['101', 'public', 'w', 'r', 'f', '[]', '[]'], ['102', 'public', 'fk', 'r', 'f', '[]', '[]']],
+    defaults: [['101', 'id', 't', 'f', '[]', '[]'], ['102', 'id', 't', 'f', '[]', '[]']],
+  };
+  const shape = (n, refs) => [['public', n, 'id', '20', 't', 'f', 't', 'f', 't', '[]'], ['public', n, 'user_id', '2950', 't', 'f', 'f', 'f', 'f', refs], ['public', n, 'role', '25', 't', 't', 'f', 'f', 'f', '[]']];
+  const shapes = [...shape('w', '[["auth","users"]]'), ...shape('fk', '[["public","other"]]')];
+  const types = [['20', 'pg_catalog', 'int8', 'b', '0', '[]'], ['25', 'pg_catalog', 'text', 'b', '0', '[]'], ['2950', 'pg_catalog', 'uuid', 'b', '0', '[]']];
+  const sent = [];
+  let holding = 0;
+  let refuse = null;
+  let updated = 'UPDATE 1';
+  const db = { execute: async (sql, params = []) => {
+    sent.push({ sql, params });
+    if (refuse && /^(UPDATE|INSERT) /.test(sql) && sql.includes('"public"."w"') && !sql.includes('RETURNING')) throw Object.assign(new Error('refused'), { code: refuse });
+    if (updated !== 'UPDATE 1' && sql.startsWith('SELECT pg_catalog.count(*)')) return { rows: [['0']] };
+    if (sql.startsWith('UPDATE') && sql.includes('"public"."w"')) return { rows: [], command: updated };
+    const key = Object.keys(REACH).find((k) => REACH[k] === sql);
+    if (key) return { rows: reach[key] ?? [] };
+    if (sql === SHAPES) return { rows: shapes };
+    if (sql === TYPES) return { rows: types };
+    if (sql.includes('pg_policies')) return { rows: g05.policies };
+    if (sql.includes('has_any_column_privilege')) return { rows: g05.tables };
+    if (sql.includes('has_column_privilege')) return { rows: g05.columns };
+    if (sql.startsWith('SELECT pg_catalog.max(')) return { rows: [['5']] };
+    if (sql.includes('RETURNING')) return { rows: [['6']], command: 'INSERT 0 1' };
+    if (sql.startsWith('SELECT pg_catalog.count(*)')) return { rows: [[String(holding++ % 2)]] };
+    if (sql.startsWith('UPDATE')) return { rows: [], command: 'UPDATE 1' };
+    if (sql.startsWith('INSERT')) return { rows: [], command: 'INSERT 0 1' };
+    return { rows: [] };
+  } };
+  const out = await probe(dir, { db, only: ['privilege-column-writable'] });
+  const writes = out.attempts.filter((a) => a.target === 'public.w.role');
+  ok('live-db writes: a protected column is updated and inserted as authenticated, and allowed when a row then holds the probe value', writes.map((a) => `${a.kind}:${a.as}:${a.outcome}`).join() === 'update:authenticated:allowed,insert:authenticated:allowed', JSON.stringify(out.attempts));
+  ok('live-db writes: a row that must reference another table is skipped, never written', /its column user_id references public\.other/.test(out.skipped.find((s) => s.target === 'public.fk.role')?.why) && !sent.some((s) => s.sql.includes('"public"."fk"')), JSON.stringify(out.skipped));
+  const tx = sent.map((s) => s.sql).filter((s) => !/^select\s/.test(s));
+  const begins = tx.flatMap((s, i) => (s === 'BEGIN' ? [i] : []));
+  ok('live-db writes: each write opens with both SET LOCAL timeouts and ends with ROLLBACK', begins.length === 2 && begins.every((i) => tx[i + 1] === "SET LOCAL statement_timeout = '5s'" && tx[i + 2] === "SET LOCAL lock_timeout = '2s'") && tx.filter((s) => s === 'ROLLBACK').length === 2 && tx.at(-1) === 'ROLLBACK', tx.join(' | '));
+  ok('live-db writes: the update names its row by key, past an identity given explicitly', tx.includes('INSERT INTO "public"."w" ("id", "user_id") OVERRIDING SYSTEM VALUE VALUES ($1, $2) RETURNING "id"::pg_catalog.text') && tx.includes('UPDATE "public"."w" SET "role" = $1 WHERE "id" operator(pg_catalog.=) $2') && tx.includes('INSERT INTO "public"."w" ("id", "user_id", "role") OVERRIDING SYSTEM VALUE VALUES ($1, $2, $3)'), tx.join(' | '));
+  ok('live-db writes: no value is in the SQL text, the probe and the next key travel as parameters', !sent.some((s) => /kerckhoffs-probe|'[0-9a-f]{8}-/.test(s.sql)) && sent.some((s) => s.params[0] === 'kerckhoffs-probe-admin') && sent.some((s) => s.params[0] === '6'), '');
+  const loose = [SHAPES, TYPES].flatMap((sql) => {
+    const bare = sql.replace(/'(?:[^']|'')*'/g, "''").replace(/operator\(pg_catalog\.[^)]+\)/g, ' ');
+    return [...[...bare.matchAll(/::\s*([\w."]+)/g)].map((m) => m[1]).filter((t) => !t.startsWith('pg_catalog.')), ...[...bare.matchAll(/([\w."]+)\s*\(/g)].map((m) => m[1]).filter((f) => !f.startsWith('pg_catalog.') && !['exists', 'coalesce', 'any'].includes(f)), ...[...bare.replace(/::/g, ' ').replace(/\$\d+/g, ' ').matchAll(/[=<>!~&|+\-*/%^#@]+/g)].map((m) => m[0])];
+  });
+  ok('live-db writes: the column and type reads name only pg_catalog\'s operators, functions and types', !loose.length, loose.join(' '));
+  const outcomes = (o) => o.attempts.filter((a) => a.target === 'public.w.role').map((a) => `${a.kind}:${a.outcome}${a.sqlstate ? `:${a.sqlstate}` : ''}`).join();
+  refuse = '23514';
+  const checked = await probe(dir, { db, only: ['privilege-column-writable'] });
+  ok('live-db writes: a check constraint that refuses the probe value leaves both writes undecided, with a note', outcomes(checked) === 'update:undecided:23514,insert:undecided:23514' && checked.notes.some((n) => n.includes('public.w.role') && n.includes('check constraint')), `${outcomes(checked)} ${JSON.stringify(checked.notes)}`);
+  refuse = '42501';
+  ok('live-db writes: a privilege or policy that refuses the write is a denial', outcomes(await probe(dir, { db, only: ['privilege-column-writable'] })) === 'update:denied:42501,insert:denied:42501');
+  refuse = null;
+  updated = 'UPDATE 0';
+  const missed = await probe(dir, { db, only: ['privilege-column-writable'] });
+  ok('live-db writes: an update that reached no row, under a policy that lets authenticated update some, is undecided', outcomes(missed).startsWith('update:undecided,') && missed.notes.some((n) => n.includes('public.w.role') && n.includes('reached no row')), `${outcomes(missed)} ${JSON.stringify(missed.notes)}`);
+  g05.policies = g05.policies.filter((x) => x[5] !== 'UPDATE');
+  ok('live-db writes: an update that reached no row, with no policy that lets authenticated update any, is denied', outcomes(await probe(dir, { db, only: ['privilege-column-writable'] })).startsWith('update:denied,'));
+}
+
+// --live-db's catalogue reads run outside a transaction, so none may resolve
+// an operator, function or type through search_path, where the project's own
+// (public.& (smallint, integer)) could be picked.
+{
+  const { probe } = await import('../checks/live-db.js');
+  const sent = [];
+  await probe(join(UNIT, 'live-db-g05'), { db: { execute: async (sql) => { sent.push(sql); return { rows: [] }; } } });
+  const KEYWORDS = new Set(['exists', 'coalesce', 'array', 'any', 'join', 'in', 'and', 'or', 'not']);
+  const loose = sent.flatMap((sql) => {
+    const bare = sql.replace(/'(?:[^']|'')*'/g, "''");
+    const casts = [...bare.matchAll(/::\s*([\w."]+)/g)].map((m) => m[1]).filter((t) => !t.startsWith('pg_catalog.'));
+    const calls = [...bare.replace(/operator\(pg_catalog\.[^)]+\)/g, ' ').matchAll(/([\w."]+)\s*\(/g)].map((m) => m[1]).filter((f) => !f.startsWith('pg_catalog.') && !KEYWORDS.has(f.toLowerCase()));
+    const ops = [...bare.replace(/operator\(pg_catalog\.[^)]+\)/g, ' ').replace(/::/g, ' ').replace(/\$\d+/g, ' ').matchAll(/[=<>!~&|+\-*/%^#@]+/g)].map((m) => m[0]);
+    return [...casts.map((c) => `::${c}`), ...calls.map((c) => `${c}(`), ...ops];
+  });
+  ok('live-db: catalogue reads name only pg_catalog\'s operators, functions and types', sent.length >= 5 && !loose.length, loose.join(' '));
+}
+
+// --live-db's merge, by the contradiction rule's whitelist: case (a), the
+// catalogue showing the target out of reach, and case (b), every target
+// tried and every attempt a clean deny (42501), each only while no attempt
+// on the targets is anything but a clean deny. Everything else is undecided,
+// and an undecided static error or warning says why and stands.
+{
+  const { mergeLiveDb } = await import('../bin/kerckhoffs.js');
+  const ext = JSON.parse(readFileSync(join(ROOT, 'schema', 'finding-kerckhoffs.schema.json'), 'utf8'));
+  const fnCat = { prosecdef: true, searchPath: true, execute: { anon: true, authenticated: true }, usage: { anon: true, authenticated: true } };
+  const colCat = { update: { anon: false, authenticated: true }, insert: { anon: false, authenticated: false }, policies: [] };
+  const call = (target, as, outcome, sqlstate) => ({ check: 'function-definer-exposed', target, as, kind: 'call', outcome, ...(sqlstate ? { sqlstate } : {}) });
+  const write = (target, outcome, sqlstate, kind = 'update') => ({ check: 'privilege-column-writable', target, as: 'authenticated', kind, outcome, ...(sqlstate ? { sqlstate } : {}) });
+  const fnF = (name, severity, detection, liveDb, check = 'function-definer-exposed') => ({ check, severity, fingerprint: `fp-${name}`, message: `${name} is exposed.`, detection, where: {}, kerckhoffs: { supabase: 'supabase', function: `public.${name}`, roles: ['anon', 'authenticated'], ...(liveDb ? { liveDb } : {}) } });
+  const colF = (table, severity, detection, liveDb, unverified, cols = ['plan']) => ({ check: 'privilege-column-writable', severity, fingerprint: `fp-${table}`, message: `${table} is writable.`, detection, where: {}, kerckhoffs: { supabase: 'supabase', table: `public.${table}`, roles: ['authenticated'], commands: ['update'], columns: cols, ...(unverified ? { unverified } : {}), ...(liveDb ? { liveDb } : {}) } });
+  const key = (f) => `${f.check}|${f.fingerprint}`;
+  const STANDS = /Read live, the database couldn't disprove it: .+; the finding stands\.$/;
+  const undecided = (f, all) => !f.kerckhoffs.liveDb.contradicts && !all.some((x) => x.fingerprint === f.fingerprint) && STANDS.test(f.message) && !/not reproduced|wasn't reproduced|was not reproduced/i.test(f.message);
+
+  // Case (b) and what blocks it, on findings the database also gives.
+  const merged = (name, attempts) => [fnF(name, 'error', ['static']), fnF(name, 'error', ['live'], { catalogue: fnCat, attempts })];
+  const pairs = {
+    denied: merged('denied', [call('public.denied', 'anon', 'denied', '42501'), call('public.denied', 'authenticated', 'denied', '42501')]),
+    raise: merged('raise', [call('public.raise', 'anon', 'denied', '42501'), call('public.raise', 'authenticated', 'denied', 'P0001')]),
+    empty: merged('empty', [call('public.empty', 'anon', 'denied'), call('public.empty', 'authenticated', 'denied')]),
+    open: merged('open', [call('public.open', 'anon', 'denied', '42501'), call('public.open', 'authenticated', 'allowed')]),
+    slow: merged('slow', [call('public.slow', 'anon', 'timed-out', '57014'), call('public.slow', 'authenticated', 'denied', '42501')]),
+    over: merged('over', [call('public.over', 'anon', 'denied', '42501'), call('public.over', 'authenticated', 'denied', '42501')]),
+  };
+  const findings = Object.values(pairs).map(([st]) => st);
+  const all = mergeLiveDb(findings, Object.values(pairs).map(([, lf]) => lf), { skipped: [{ target: 'public.over', why: 'it takes arguments (a integer), and only a function callable without any is called' }] });
+  const [denied, raise, empty, open, slow, over] = findings;
+  ok('live-db merge: case (b), a static error whose every call was refused with 42501, keeps fingerprint and severity, is flagged and listed', denied.severity === 'error' && denied.detection.includes('live') && denied.kerckhoffs.liveDb.contradicts === true && denied.message.startsWith('denied is exposed. ') && /42501/.test(denied.message) && all.some((x) => x.fingerprint === 'fp-denied' && /42501/.test(x.why)), denied.message);
+  ok('live-db merge: a refusal with P0001 is no clean deny, so the finding is undecided and names it', undecided(raise, all) && /P0001, not a permission error/.test(raise.message), raise.message);
+  ok('live-db merge: calls that raised no error and showed no row are undecided, never case (b)', undecided(empty, all) && /no row of a table was changed or returned/.test(empty.message), empty.message);
+  ok('live-db merge: one allowed call confirms, and the message is unchanged', !open.kerckhoffs.liveDb.contradicts && open.message === 'open is exposed.' && !all.some((x) => x.fingerprint === 'fp-open'));
+  ok('live-db merge: a timed-out call is undecided and says it timed out', undecided(slow, all) && /timed out \(57014/.test(slow.message), slow.message);
+  ok('live-db merge: a function with an overload that was never called is undecided, though the call made was refused', undecided(over, all) && /overload that was not called/.test(over.message), over.message);
+  ok('live-db merge: only case (b) was listed', all.length === 1, JSON.stringify(all));
+
+  // Case (a) and what blocks it, on static findings the database gives none of.
+  const statics = {
+    revoked: fnF('revoked', 'error', ['static']),
+    leaky: fnF('leaky', 'error', ['static']),
+    hollow: fnF('hollow', 'error', ['static']),
+    invoker: fnF('invoker', 'warning', ['static'], null, 'function-search-path'),
+    asks: fnF('asks', 'error', ['static']),
+    off: colF('off', 'error', ['static']),
+  };
+  const read = new Map([
+    [key(statics.revoked), { catalogue: { ...fnCat, execute: { anon: false, authenticated: false } }, why: 'the database says public.revoked may not be called by anon or authenticated', unreachable: true }],
+    [key(statics.leaky), { catalogue: { ...fnCat, execute: { anon: false, authenticated: false } }, why: 'the database says public.leaky may not be called by anon or authenticated', unreachable: true }],
+    [key(statics.hollow), { catalogue: { ...fnCat, execute: { anon: false, authenticated: false } }, why: 'the database says public.hollow may not be called by anon or authenticated', unreachable: true }],
+    [key(statics.invoker), { catalogue: { ...fnCat, prosecdef: false }, why: 'the database says public.invoker is security invoker', unreachable: false }],
+    [key(statics.asks), { catalogue: fnCat, why: 'the database says public.asks has a body that asks who is calling or touches no table', unreachable: false }],
+    [key(statics.off), { catalogue: null, why: 'row-level security is off on public.off in the database, so no column of it was judged or tried', unreachable: false }],
+  ]);
+  const attempts = [
+    call('public.revoked', 'anon', 'denied', '42501'), call('public.revoked', 'authenticated', 'denied', '42501'),
+    call('public.leaky', 'anon', 'denied', '42501'), call('public.leaky', 'authenticated', 'allowed'),
+    call('public.hollow', 'anon', 'denied'), call('public.hollow', 'authenticated', 'undecided'),
+    call('public.invoker', 'anon', 'denied', '42501'), call('public.invoker', 'authenticated', 'denied', '42501'),
+    call('public.asks', 'anon', 'denied', '42501'), call('public.asks', 'authenticated', 'allowed'),
+  ];
+  const list = Object.values(statics);
+  const all2 = mergeLiveDb(list, [], { read, attempts });
+  const { revoked, leaky, hollow, invoker, asks, off } = statics;
+  ok('live-db merge: case (a), out of reach with every call refused with 42501, is contradicted, not live, and carries what the database answered', revoked.severity === 'error' && JSON.stringify(revoked.detection) === '["static"]' && revoked.kerckhoffs.liveDb.contradicts === true && revoked.kerckhoffs.liveDb.catalogue.execute.anon === false && revoked.kerckhoffs.liveDb.attempts.length === 2 && revoked.message.includes('may not be called') && all2.some((x) => x.fingerprint === 'fp-revoked'), revoked.message);
+  ok('live-db merge: a catalogue out of reach with an allowed call is undecided', undecided(leaky, all2) && /the call as authenticated was allowed/.test(leaky.message), leaky.message);
+  ok('live-db merge: a catalogue out of reach with an empty or undecided call is undecided, never case (a)', undecided(hollow, all2) && /was undecided/.test(hollow.message), hollow.message);
+  ok('live-db merge: a search_path finding on an invoker function is undecided, whatever the calls of another check did', undecided(invoker, all2) && invoker.message.includes('is security invoker') && invoker.kerckhoffs.liveDb.attempts.length === 0, invoker.message);
+  ok('live-db merge: a body the database reads as asking who calls, with a call allowed, is undecided', undecided(asks, all2) && /asks who is calling.*the call as authenticated was allowed/.test(asks.message), asks.message);
+  ok('live-db merge: row-level security off is undecided, never case (a)', undecided(off, all2) && /row-level security is off/.test(off.message), off.message);
+  ok('live-db merge: only case (a) was listed', all2.length === 1 && all2[0].fingerprint === 'fp-revoked', JSON.stringify(all2));
+
+  // Columns: the union of the static and live columns, and refusals that
+  // settle nothing.
+  const w = (table, col, outcome, sqlstate, kind) => write(`public.${table}.${col}`, outcome, sqlstate, kind);
+  const scan = [w('more', 'role', 'denied', '42501'), w('more', 'credits', 'allowed'), w('fewer', 'role', 'denied', '42501'), w('fewer', 'plan', 'denied', '42501'), w('fewer2', 'role', 'denied', '42501'), w('fewer2', 'plan', 'allowed'), w('missed', 'role', 'denied'), w('chk', 'role', 'undecided', '23514'), w('chk', 'role', 'undecided', '23514', 'insert'), w('untried', 'role', 'denied', '42501')];
+  const more = colF('more', 'error', ['static'], null, null, ['role']);
+  const fewer = colF('fewer', 'error', ['static'], null, null, ['role', 'plan']);
+  const fewer2 = colF('fewer2', 'error', ['static'], null, null, ['role', 'plan']);
+  const missed = colF('missed', 'error', ['static'], null, null, ['role']);
+  const chk = colF('chk', 'error', ['static'], null, null, ['role']);
+  const untried = colF('untried', 'error', ['static'], null, null, ['role', 'plan']);
+  const cols = [more, fewer, fewer2, missed, chk, untried];
+  const lcol = (table, c) => colF(table, 'error', ['live'], { catalogue: colCat, attempts: [] }, null, c);
+  const all3 = mergeLiveDb(cols, [lcol('more', ['role', 'credits']), lcol('fewer', ['role']), lcol('fewer2', ['role']), lcol('missed', ['role']), lcol('chk', ['role']), lcol('untried', ['role'])], { attempts: scan });
+  ok('live-db merge: a column the database adds that was allowed confirms, and its attempt is the finding\'s', !more.kerckhoffs.liveDb.contradicts && more.kerckhoffs.liveDb.attempts.some((a) => a.target === 'public.more.credits' && a.outcome === 'allowed') && more.message === 'more is writable.', more.message);
+  ok('live-db merge: a static column the database no longer flags still counts, so every write refused with 42501 is case (b)', fewer.kerckhoffs.liveDb.contradicts === true && fewer.kerckhoffs.liveDb.attempts.length === 2 && /update of plan as authenticated denied \(42501\)/.test(fewer.message) && all3.some((x) => x.fingerprint === 'fp-fewer'), fewer.message);
+  ok('live-db merge: an allowed write on a static column the database no longer flags confirms', !fewer2.kerckhoffs.liveDb.contradicts && !all3.some((x) => x.fingerprint === 'fp-fewer2'));
+  ok('live-db merge: an update that reached no row is undecided, never case (b)', undecided(missed, all3) && /the update of role reached no row/.test(missed.message), missed.message);
+  ok('live-db merge: a write a check constraint refused (23514) is undecided', undecided(chk, all3) && /23514/.test(chk.message) && chk.severity === 'error', chk.message);
+  ok('live-db merge: a column never tried is undecided, though the one tried was refused', undecided(untried, all3) && /the update of plan was not tried/.test(untried.message), untried.message);
+  ok('live-db merge: only fewer was listed', all3.length === 1, JSON.stringify(all3));
+
+  // Info findings: settled by attempts, never contradicted or undecided.
+  const teams = colF('teams', 'info', ['static'], null, 'a trigger may reset it');
+  const half = colF('half', 'info', ['static'], null, 'a trigger may reset it');
+  const quiet = colF('quiet', 'info', ['static'], null, 'a trigger may reset it');
+  const infos = [teams, half, quiet];
+  const all4 = mergeLiveDb(infos, [
+    colF('teams', 'info', ['live'], { catalogue: colCat, attempts: [write('public.teams.plan', 'allowed'), write('public.teams.other', 'denied')] }),
+    colF('half', 'info', ['live'], { catalogue: colCat, attempts: [write('public.half.plan', 'undecided')] }),
+    colF('quiet', 'info', ['live'], { catalogue: colCat, attempts: [write('public.quiet.plan', 'denied', '42501')] }),
+  ]);
+  ok('live-db merge: an unverified info finding settled by the attempt on its own column loses unverified and says so', teams.severity === 'info' && !('unverified' in teams.kerckhoffs) && /update of plan as authenticated allowed/.test(teams.message) && !teams.message.includes('other') && !teams.kerckhoffs.liveDb.contradicts, teams.message);
+  ok('live-db merge: an undecided attempt settles nothing', half.kerckhoffs.unverified === 'a trigger may reset it' && half.message === 'half is writable.');
+  ok('live-db merge: an info finding is never contradicted', !quiet.kerckhoffs.liveDb.contradicts && !all4.length && !STANDS.test(quiet.message), quiet.message);
+
+  const bad = [denied, revoked, off, teams].flatMap((f) => validate(ext.properties.liveDb, f.kerckhoffs.liveDb, ext, 'liveDb'));
+  ok('live-db merge: liveDb fits the schema, a null catalogue included', !bad.length, bad.join('; '));
+}
+
+rmSync(UNIT, { recursive: true, force: true });
+
+console.log(failed ? `\n${failed} failed` : '\nall passed');
+process.exit(failed ? 1 : 0);

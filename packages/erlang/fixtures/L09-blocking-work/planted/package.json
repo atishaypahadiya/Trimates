@@ -1,0 +1,10 @@
+{
+  "name": "l09-accounts",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "bcryptjs": "3.0.3",
+    "escape-string-regexp": "5.0.0",
+    "express": "5.2.1"
+  }
+}

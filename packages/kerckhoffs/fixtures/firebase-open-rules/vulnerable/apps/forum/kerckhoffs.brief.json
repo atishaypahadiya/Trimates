@@ -1,0 +1,15 @@
+{
+  "brief": 1,
+  "anonymousAuth": true,
+  "firestore": {
+    "comments/{commentId}": {
+      "read": {
+        "access": "signed-in",
+        "reason": "Comments are for members, guests included."
+      },
+      "write": {
+        "access": "server"
+      }
+    }
+  }
+}

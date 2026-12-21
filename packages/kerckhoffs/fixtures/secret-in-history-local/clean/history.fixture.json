@@ -1,0 +1,36 @@
+{
+  "note": "Kerckhoffs fixture: the history gitHistory() writes into .git. Local only, never pushed.",
+  "commits": [
+    {
+      "message": "Billing",
+      "time": 1767000000,
+      "files": {
+        "README.md": "# Kerckhoffs fixture\n\nLocal only, never deployed.\n",
+        "package.json": "{\n  \"name\": \"kerckhoffs-fixture-k56\",\n  \"version\": \"0.0.0\",\n  \"private\": true,\n  \"type\": \"module\",\n  \"description\": \"Kerckhoffs fixture. Never installed, never published.\",\n  \"dependencies\": {}\n}\n",
+        "server/billing.js": "// Kerckhoffs fixture. Local only, never deployed, never installed.\nexport const key = process.env.STRIPE_SECRET_KEY;\n"
+      }
+    },
+    {
+      "message": "Billing reads the environment",
+      "time": 1767100000,
+      "files": {
+        "server/billing.js": "// Kerckhoffs fixture. Local only, never deployed, never installed.\nexport const key = process.env.STRIPE_SECRET_KEY;\n"
+      }
+    },
+    {
+      "message": "Refunds, not pushed yet",
+      "time": 1767200000,
+      "files": {
+        "server/refunds.js": "// Kerckhoffs fixture. Local only, never deployed, never installed.\nexport const key = process.env.STRIPE_REFUND_KEY;\n"
+      }
+    },
+    {
+      "message": "Refunds read the environment, not pushed yet",
+      "time": 1767300000,
+      "files": {
+        "server/refunds.js": "// Kerckhoffs fixture. Local only, never deployed, never installed.\nexport const key = process.env.STRIPE_REFUND_KEY;\n"
+      }
+    }
+  ],
+  "remote": 1
+}

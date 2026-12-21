@@ -1,0 +1,421 @@
+{
+  "note": "The fixture pair for blocking-work (L09 in fixtures/CATALOGUE.md), Express and bcryptjs form, scanned with blocking-work alone. Written by hand: each planted defect is fixed in place in the clean twin, line for line, and the twins differ in nothing else. A finding catches a defect when its check matches and its locations name the defect's file, line, column and symbol (every place, when the defect lists several), with the defect's severity. Decoys are in both twins; reporting one is a false positive. The clean twin holds each auto fix as Erlang writes it, so its lines are long; the guided fix changes the import as well as the call. Paths are relative to each twin. Nothing here is installed or run.",
+  "check": "blocking-work",
+  "checks": [
+    "blocking-work"
+  ],
+  "plan": "L09",
+  "planted": "fixtures/L09-blocking-work/planted",
+  "clean": "fixtures/L09-blocking-work/clean",
+  "defects": [
+    {
+      "id": "L09-1",
+      "check": "blocking-work",
+      "title": "PBKDF2 at 800,000 iterations, synchronous, on every signup",
+      "severity": "warning",
+      "where": {
+        "file": "src/routes/accounts.js",
+        "line": 11,
+        "column": 16,
+        "symbol": "signup"
+      },
+      "fix": "auto",
+      "fixedInClean": "crypto.pbkdf2, awaited"
+    },
+    {
+      "id": "L09-2",
+      "check": "blocking-work",
+      "title": "bcryptjs's synchronous compare at cost 12 on every login",
+      "severity": "warning",
+      "where": {
+        "file": "src/routes/accounts.js",
+        "line": 19,
+        "column": 34,
+        "symbol": "login"
+      },
+      "fix": "guided",
+      "fixedInClean": "crypto.scrypt on the worker pool, checked with timingSafeEqual; bcryptjs is pure JavaScript, so its asynchronous compare would still hash on the request thread"
+    },
+    {
+      "id": "L09-3",
+      "check": "blocking-work",
+      "title": "The whole export gzipped synchronously",
+      "severity": "warning",
+      "where": {
+        "file": "src/routes/exports.js",
+        "line": 12,
+        "column": 16,
+        "symbol": "exportOrders"
+      },
+      "fix": "auto",
+      "fixedInClean": "a worker thread (node:worker_threads) that compresses and returns one buffer; zlib.gzip, awaited, also takes it off the main thread but hands its output back in chunks",
+      "fixedIn": [
+        "src/workers/export.js"
+      ]
+    },
+    {
+      "id": "L09-4",
+      "check": "blocking-work",
+      "title": "A file read synchronously on every avatar request",
+      "severity": "warning",
+      "where": {
+        "file": "src/routes/avatars.js",
+        "line": 13,
+        "column": 11,
+        "symbol": "avatar"
+      },
+      "fix": "guided",
+      "fixedInClean": "readFile from node:fs/promises, awaited"
+    },
+    {
+      "id": "L09-5",
+      "check": "blocking-work",
+      "title": "bcryptjs's asynchronous hash at cost 12 on every password change: pure JavaScript, on the request thread in 100 ms slices",
+      "severity": "warning",
+      "where": {
+        "file": "src/routes/accounts.js",
+        "line": 25,
+        "column": 28,
+        "symbol": "changePassword"
+      },
+      "fix": "guided",
+      "fixedInClean": "crypto.scrypt on the worker pool"
+    },
+    {
+      "id": "L09-6",
+      "check": "blocking-work",
+      "title": "Request input matched against a pattern with a repeat inside a repeat: exponential on a long handle that ends badly",
+      "severity": "warning",
+      "where": {
+        "file": "src/routes/profiles.js",
+        "line": 12,
+        "column": 8,
+        "symbol": "saveHandle"
+      },
+      "fix": "guided",
+      "fixedInClean": "the pattern rewritten so a hyphen must sit between two runs",
+      "pattern": {
+        "source": "^(?:[a-z0-9]+-?)*$",
+        "flags": ""
+      },
+      "growth": "exponential"
+    },
+    {
+      "id": "L09-7",
+      "check": "blocking-work",
+      "title": "A trailing-space trim written as an unanchored repeat before $: quadratic on a long run of spaces",
+      "severity": "warning",
+      "where": {
+        "file": "src/routes/profiles.js",
+        "line": 19,
+        "column": 16,
+        "symbol": "saveName"
+      },
+      "fix": "guided",
+      "fixedInClean": "trimEnd()",
+      "pattern": {
+        "source": "\\s+$",
+        "flags": ""
+      },
+      "growth": "quadratic",
+      "degree": 2
+    },
+    {
+      "id": "L09-8",
+      "check": "blocking-work",
+      "title": "Tags stripped with alternatives that match the same characters under a repeat: exponential",
+      "severity": "warning",
+      "where": {
+        "file": "src/routes/profiles.js",
+        "line": 27,
+        "column": 15,
+        "symbol": "saveBio"
+      },
+      "fix": "guided",
+      "fixedInClean": "[^>]* in place of the alternation",
+      "pattern": {
+        "source": "<(?:.|\\s)*?>",
+        "flags": "g"
+      },
+      "growth": "exponential"
+    },
+    {
+      "id": "L09-9",
+      "check": "blocking-work",
+      "title": "A number checked with two repeats over digits side by side: quadratic on a long run of digits",
+      "severity": "warning",
+      "where": {
+        "file": "src/routes/profiles.js",
+        "line": 35,
+        "column": 8,
+        "symbol": "searchProfiles"
+      },
+      "fix": "guided",
+      "fixedInClean": "the fraction made a group that needs its dot",
+      "pattern": {
+        "source": "^\\d+\\.?\\d*$",
+        "flags": ""
+      },
+      "growth": "quadratic",
+      "degree": 2
+    },
+    {
+      "id": "L09-10",
+      "check": "blocking-work",
+      "title": "Two repeats side by side through a group in a pattern that may start anywhere, .*(?:.*=.*): cubic, the tail of the rule in Cloudflare's outage of 2 July 2019",
+      "severity": "warning",
+      "where": {
+        "file": "src/routes/profiles.js",
+        "line": 61,
+        "column": 8,
+        "symbol": "saveFilter"
+      },
+      "fix": "guided",
+      "fixedInClean": "includes",
+      "pattern": {
+        "source": ".*(?:.*=.*)",
+        "flags": ""
+      },
+      "growth": "cubic",
+      "degree": 3
+    },
+    {
+      "id": "L09-11",
+      "check": "blocking-work",
+      "title": "A repeat inside a repeat behind a quadratic start, the laughter pattern of Wikimedia's ORES outage of 23 June 2017: named as exponential",
+      "severity": "warning",
+      "where": {
+        "file": "src/routes/profiles.js",
+        "line": 70,
+        "column": 20,
+        "symbol": "saveComment"
+      },
+      "fix": "guided",
+      "fixedInClean": "one way to split a run of j",
+      "pattern": {
+        "source": "\\b(?:j+[eaiou]+(j+[aeiou]*)*)\\b",
+        "flags": "i"
+      },
+      "growth": "exponential"
+    },
+    {
+      "id": "L09-12",
+      "check": "blocking-work",
+      "title": "A data: URL parsed with a media type whose two sides both accept the slash between them: quadratic on a run of slashes with no comma. The pattern of axios 1.16.1 to 1.19.0 (GHSA-c29m-xwm3-cm6r)",
+      "severity": "warning",
+      "where": {
+        "file": "src/routes/profiles.js",
+        "line": 86,
+        "column": 17,
+        "symbol": "savePicture"
+      },
+      "fix": "guided",
+      "fixedInClean": "the pattern of axios 1.20.0, whose two sides refuse the slash",
+      "pattern": {
+        "source": "^([^,;]+\\/[^,;]+)?((?:;[^,;=]+=[^,;]+)*)(;base64)?,([\\s\\S]*)$",
+        "flags": ""
+      },
+      "growth": "quadratic",
+      "degree": 2
+    },
+    {
+      "id": "L09-13",
+      "check": "blocking-work",
+      "title": "Trailing dots trimmed from a host with an unanchored repeat before $: quadratic on a run of dots that does not end the host. The pattern of axios 1.15.0 to 1.19.0's shouldBypassProxy (GHSA-mghh-pgcx-3jjj)",
+      "severity": "warning",
+      "where": {
+        "file": "src/routes/profiles.js",
+        "line": 94,
+        "column": 16,
+        "symbol": "saveWebsite"
+      },
+      "fix": "guided",
+      "fixedInClean": "the loop from the end that axios 1.20.0 put in its place",
+      "pattern": {
+        "source": "\\.+$",
+        "flags": ""
+      },
+      "growth": "quadratic",
+      "degree": 2
+    },
+    {
+      "id": "L09-14",
+      "check": "blocking-work",
+      "title": "A cookie read with a pattern built around its name, which comes from the query string unescaped: a name such as (a+)+$ makes the match exponential in the Cookie header. The reader of axios before 1.16.0 (GHSA-hfxv-24rg-xrqf)",
+      "severity": "warning",
+      "where": {
+        "file": "src/routes/preferences.js",
+        "line": 10,
+        "column": 17,
+        "symbol": "readCookie"
+      },
+      "fix": "guided",
+      "fixedInClean": "the name escaped with escape-string-regexp before it goes into the pattern",
+      "growth": "exponential"
+    }
+  ],
+  "decoys": [
+    {
+      "id": "L09-d1",
+      "title": "randomBytes(16), synchronous but 16 bytes",
+      "where": {
+        "file": "src/routes/accounts.js",
+        "line": 10,
+        "column": 16
+      }
+    },
+    {
+      "id": "L09-d2",
+      "title": "randomUUID, which has no asynchronous form and is quick",
+      "where": {
+        "file": "src/routes/accounts.js",
+        "line": 13,
+        "column": 30
+      }
+    },
+    {
+      "id": "L09-d3",
+      "title": "bcryptjs's asynchronous hash at cost 4 (16 rounds), for a one-time code, through a const",
+      "where": {
+        "file": "src/routes/codes.js",
+        "line": 16,
+        "column": 26
+      }
+    },
+    {
+      "id": "L09-d4",
+      "title": "A SHA-256 of the orders' JSON for the export's ETag, made when the orders change: one fast pass, outside any request",
+      "where": {
+        "file": "src/store.js",
+        "line": 18,
+        "column": 18
+      }
+    },
+    {
+      "id": "L09-d5",
+      "title": "A file read once when the module loads",
+      "where": {
+        "file": "src/assets.js",
+        "line": 4,
+        "column": 28
+      }
+    },
+    {
+      "id": "L09-d6",
+      "title": "Templates read synchronously at startup, by a function no request calls",
+      "where": {
+        "file": "src/assets.js",
+        "line": 8,
+        "column": 29
+      }
+    },
+    {
+      "id": "L09-d7",
+      "title": "Synchronous compression in a worker thread",
+      "where": {
+        "file": "src/workers/archive.js",
+        "line": 6,
+        "column": 26
+      }
+    },
+    {
+      "id": "L09-d8",
+      "title": "bcryptjs's synchronous hash in a script no request runs",
+      "where": {
+        "file": "scripts/seed.js",
+        "line": 5,
+        "column": 63
+      }
+    },
+    {
+      "id": "L09-d9",
+      "title": "bcryptjs's compare of a hash stored under a name the project hashes at cost 4, though it hashes passwords at cost 12",
+      "where": {
+        "file": "src/routes/codes.js",
+        "line": 24,
+        "column": 83
+      }
+    },
+    {
+      "id": "L09-d10",
+      "title": "A trim on input cut to 140 characters first: quadratic, but on a short string",
+      "where": {
+        "file": "src/routes/profiles.js",
+        "line": 20,
+        "column": 19
+      }
+    },
+    {
+      "id": "L09-d11",
+      "title": "split on a repeat with nothing after it to refuse",
+      "where": {
+        "file": "src/routes/profiles.js",
+        "line": 28,
+        "column": 17
+      }
+    },
+    {
+      "id": "L09-d12",
+      "title": "A linear pattern on request input",
+      "where": {
+        "file": "src/routes/profiles.js",
+        "line": 41,
+        "column": 8
+      }
+    },
+    {
+      "id": "L09-d13",
+      "title": "A quadratic pattern on input an earlier check keeps to 64 characters",
+      "where": {
+        "file": "src/routes/profiles.js",
+        "line": 49,
+        "column": 18
+      }
+    },
+    {
+      "id": "L09-d14",
+      "title": "An exponential pattern on the code's own list of plan names, not on request input",
+      "where": {
+        "file": "src/routes/profiles.js",
+        "line": 56,
+        "column": 35
+      }
+    },
+    {
+      "id": "L09-d15",
+      "title": "The exponential handle pattern in a script no request handler reaches",
+      "where": {
+        "file": "scripts/check-handles.js",
+        "line": 5,
+        "column": 65
+      }
+    },
+    {
+      "id": "L09-d16",
+      "title": "A linear pattern on a value read from the store, in a request handler",
+      "where": {
+        "file": "src/routes/profiles.js",
+        "line": 78,
+        "column": 28
+      }
+    },
+    {
+      "id": "L09-d17",
+      "title": "A pattern built around request input that escape-string-regexp escaped first",
+      "where": {
+        "file": "src/routes/preferences.js",
+        "line": 22,
+        "column": 75
+      }
+    },
+    {
+      "id": "L09-d18",
+      "title": "A pattern built around request input escaped by hand, with a replace whose replacement is \\$&",
+      "where": {
+        "file": "src/routes/preferences.js",
+        "line": 30,
+        "column": 75
+      }
+    }
+  ]
+}

@@ -1,0 +1,21 @@
+{
+  "brief": 1,
+  "tables": {
+    "public.orders": {
+      "access": "owner",
+      "owner": "user_id"
+    },
+    "public.profiles": {
+      "access": "owner",
+      "owner": "id"
+    },
+    "public.products": {
+      "access": "public-read",
+      "reason": "The catalogue is public."
+    },
+    "public.job_queue": {
+      "access": "server",
+      "reason": "Jobs are queued and run by the server."
+    }
+  }
+}

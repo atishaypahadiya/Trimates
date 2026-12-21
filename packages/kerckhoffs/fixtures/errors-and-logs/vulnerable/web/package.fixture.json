@@ -1,0 +1,12 @@
+{
+  "name": "kerckhoffs-fixture-k40-web",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Kerckhoffs fixture. Never installed, never published.",
+  "scripts": {
+    "dev": "vite",
+    "start": "NODE_ENV=development node server.js",
+    "build": "vite build"
+  },
+  "devDependencies": { "vite": "^7.0.0" }
+}

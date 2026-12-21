@@ -1,0 +1,12 @@
+{
+  "brief": 1,
+  "tables": {
+    "public.payouts": { "access": "server", "reason": "Payout runs are made by the payments job with the secret key." },
+    "public.ledger": { "access": "server", "reason": "Entries are written and reconciled by the server only." },
+    "public.announcements": { "access": "public-read", "reason": "Shown on the public status page." },
+    "public.notes": { "access": "owner", "owner": "user_id" },
+    "public.memos": { "access": "owner", "owner": "user_id" },
+    "public.tickets": { "access": "owner", "owner": "user_id" },
+    "public.profiles": { "access": "owner", "owner": "user_id" }
+  }
+}

@@ -1,0 +1,11 @@
+.itten-private-terms
+
+# system and build
+.DS_Store
+node_modules/
+dist/
+
+# documentation tools (scripts/docs/setup.sh)
+scripts/docs/bin/
+# generated from .itten-private-terms by scripts/docs-lint.js
+.vale/styles/Itten/PrivateTerms.yml

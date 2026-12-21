@@ -1,0 +1,15 @@
+{
+  "brief": 1,
+  "firestore": {
+    "notes/{userId}": {
+      "access": "owner",
+      "owner": "{userId}"
+    }
+  },
+  "storage": {
+    "sketches/{userId}/{fileName}": {
+      "access": "owner",
+      "owner": "{userId}"
+    }
+  }
+}

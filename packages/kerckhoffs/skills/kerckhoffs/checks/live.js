@@ -1,0 +1,594 @@
+// Live probes (--live <url>; docs/decisions.md D1): the local-deployment halves
+// of the route, header, cookie, CORS, error, rate-limit and dotfile rows,
+// observed by sending requests to the owner's app running on loopback
+// (lib/live.js). Every finding carries detection ["live"] and the requests
+// that show it (kerckhoffs.live), never bodies, cookies or tokens.
+//
+// Requests are non-destructive: reads; writes only to ids that do not exist
+// (kerckhoffs-probe-0), or creating records as test account a through the
+// brief's example requests; nothing is ever sent that would change a record
+// the probe did not create. Routes come from the static route table
+// (lib/routes.js), so a route the code does not show is not probed.
+//
+// A live finding on the same check and endpoint as a static one is the same
+// finding (finding/1: detection is not part of the fingerprint); bin/
+// kerckhoffs.js merges them. Others stand alone, fingerprinted by check,
+// "live" and the route template or name, never by anything measured.
+
+import { jsFiles, readJs, routesIn, middlewareOf, authMiddleware, guardAt } from '../lib/routes.js';
+import { csp } from '../lib/headers.js';
+import { projectOf } from '../lib/refs.js';
+import { client, canary, limitHeaders, fallen, roundTiming, controlledTiming, delayVerdict, ROUNDS, BURST, SLOW, ROUTE_MOST } from '../lib/live.js';
+import { perFile } from '../lib/isolate.js';
+import { finding } from '../core/finding.js';
+import { checked } from '../lib/extension.js';
+import { META as HEADER_META } from './security-headers.js';
+import { META as LIMIT_META } from './rate-limits.js';
+import { META as ERROR_META } from './errors-and-logs.js';
+
+const PROBE_ORIGIN = 'http://kerckhoffs-probe.invalid';
+const MISSING_ID = 'kerckhoffs-probe-0';
+const AUTH_PATH = /(?:^|\/)(?:log-?in|sign-?in|sign-?up|register|session|sessions|token|otp|verify|magic-?link|password|reset|forgot)(?:\/|$)/i;
+const SSRF_PATH = /preview|unfurl|fetch|proxy|image|import|webhook|url|link|screenshot|thumbnail/i;
+const URL_FIELDS = ['url', 'src', 'href', 'link', 'target', 'image', 'imageUrl', 'callback', 'webhook'];
+const PRICE_FIELD = /^(?:price|total|amount|subtotal|cost|fee|balance|discount)(?:_?cents)?$|(?:price|total|amount)_?cents$/i;
+const PRIVILEGED = { status: 'kerckhoffs-probe', role: 'kerckhoffs-probe', isAdmin: true, verified: true, paid: true };
+const QUANTITY_FIELD = /^(?:quantity|qty|count|amount|tip|tipCents|units|seats)$/i;
+// Every pattern below runs on what the target sent (a body of up to 1 MB,
+// a header of up to 16 KB) and is linear in it: no quantifier that can
+// cross a newline is followed by one that can match the same characters,
+// and every open-ended run is bounded (scripts/unit-test.js times each on
+// adversarial input).
+// A stack frame: an indented line "at ...", with a file or node: location
+// after a "(" or a space, ending in :line:column. Read a line at a time
+// (the first 2000 characters of each), each pattern once: the single
+// pattern this replaces let \s+ run across lines and two [^\n]* runs meet,
+// and took seconds on 64 KB of blank lines.
+const FRAME_FILE = /[(\s](?:\/|[A-Za-z]:\\|node:|file:)/;
+const FRAME_END = /:\d{1,9}:\d{1,9}\)?$/;
+export function hasStack(text) {
+  const lines = text.split('\n');
+  for (let i = 1; i < lines.length; i++) {
+    const line = lines[i].length > 2000 ? lines[i].slice(0, 2000) : lines[i];
+    const t = line.trimStart();
+    if (t === line || !t.startsWith('at ')) continue;
+    if (FRAME_FILE.test(t) && FRAME_END.test(t)) return true;
+  }
+  return false;
+}
+export const DRIVER = /syntax error at or near|invalid input syntax for type|relation "[^"\n]{1,200}" does not exist|duplicate key value violates|SQLITE_(?:ERROR|CONSTRAINT)|ER_(?:PARSE_ERROR|NO_SUCH_TABLE|DUP_ENTRY)|PrismaClient\w{0,40}Error|MongoServerError|E11000/;
+export const ENV_LINE = /^[ \t]*(?:export[ \t]+)?[A-Z][A-Z0-9_]{0,200}[ \t]*=/m;
+const DOTFILES = [
+  { path: '/.env', looks: (t) => ENV_LINE.test(t) },
+  { path: '/.env.local', looks: (t) => ENV_LINE.test(t) },
+  { path: '/.env.production', looks: (t) => ENV_LINE.test(t) },
+  { path: '/.git/config', looks: (t) => /^\[core\]/m.test(t) },
+  { path: '/.git/HEAD', looks: (t) => /^ref: refs\//.test(t) },
+  { path: '/.npmrc', looks: (t) => /_authToken|^registry[ \t]*=/m.test(t) },
+];
+// A cookie name as RFC 6265 allows it, at most 128 characters: it goes into
+// a fingerprint and a message.
+const COOKIE_NAME = /^[!#$%&'*+.^_`|~0-9A-Za-z-]{1,128}$/;
+// A meta http-equiv Content-Security-Policy in the page, found a tag at a
+// time: each '<meta' is read up to its '>', and the next search starts
+// after that '>', so no character is read twice.
+export function metaCsp(text) {
+  const low = text.toLowerCase();
+  let i = 0;
+  for (;;) {
+    const at = low.indexOf('<meta', i);
+    if (at < 0) return false;
+    const end = low.indexOf('>', at);
+    if (end < 0) return false;
+    if (/http-equiv=["']?content-security-policy/.test(low.slice(at, end))) return true;
+    i = end + 1;
+  }
+}
+// A header value the target chose, for a message: printable ASCII, at most
+// 80 characters, or a placeholder saying it is not shown.
+export const shown = (v) => { const t = String(v ?? ''); return /^[\x20-\x7e]{1,80}$/.test(t) ? t : `(a value of ${t.length} characters, not shown)`; };
+// Why a request could not be read, without anything the target sent: the
+// message of an error lib/live.js made, else Node's error code.
+const why = (e) => String(e?.own ? e.message : e?.code ?? e?.message ?? e).slice(0, 160);
+
+const META = {
+  'served-dotfiles': { rule: 'SEC-06', strength: 'MUST', severity: 'error', cwe: ['CWE-538'], asvs: ['v5.0.0-13.4.1'], top10: ['A01:2025'] },
+  'object-ownership': { rule: 'AUZ-01', strength: 'MUST', severity: 'error', cwe: ['CWE-639', 'CWE-566'], asvs: ['v5.0.0-8.2.2'], top10: ['A01:2025'] },
+  'unauthenticated-write': { rule: 'AUZ-02', strength: 'MUST', severity: 'error', cwe: ['CWE-862', 'CWE-306'], asvs: ['v5.0.0-8.2.1'], top10: ['A01:2025', 'A07:2025'] },
+  'mass-assignment': { rule: 'INP-02', strength: 'MUST', severity: 'error', cwe: ['CWE-915'], asvs: ['v5.0.0-15.3.3'], top10: ['A08:2025'] },
+  'client-derived-value': { rule: 'INP-03', strength: 'MUST', severity: 'error', cwe: ['CWE-602', 'CWE-639'], asvs: ['v5.0.0-2.2.2', 'v5.0.0-8.3.1'], top10: ['A06:2025', 'A01:2025'] },
+  'input-bounds': { rule: 'INP-01', strength: 'MUST', severity: 'error', cwe: ['CWE-20', 'CWE-1284'], asvs: ['v5.0.0-2.2.1', 'v5.0.0-2.2.2'], top10: ['A05:2025'] },
+  ssrf: { rule: 'INJ-06', strength: 'MUST', severity: 'error', cwe: ['CWE-918'], asvs: ['v5.0.0-1.3.6', 'v5.0.0-15.3.2'], top10: ['A01:2025'] },
+  csrf: { rule: 'HDR-13', strength: 'MUST', severity: 'error', cwe: ['CWE-352'], asvs: ['v5.0.0-3.5.1', 'v5.0.0-3.5.3'], top10: ['A01:2025'] },
+  'cors-origin': { rule: 'HDR-08', strength: 'MUST', severity: 'error', cwe: ['CWE-942', 'CWE-346'], asvs: ['v5.0.0-3.4.2'], top10: ['A02:2025', 'A07:2025'] },
+  'cookie-flags': { rule: 'HDR-11', strength: 'MUST', severity: 'error', cwe: ['CWE-1004'], asvs: ['v5.0.0-3.3.4'], top10: ['A02:2025'] },
+  ...Object.fromEntries(Object.entries(HEADER_META).map(([k, v]) => [k, v])),
+  ...Object.fromEntries(Object.entries(LIMIT_META).map(([k, v]) => [k, v])),
+  'error-detail': { ...ERROR_META['error-detail'], strength: 'SHOULD', severity: 'warning' },
+};
+
+// Every check a live run can report: what bin/kerckhoffs.js lists.
+export const LIVE_CHECKS = ['served-dotfiles', 'object-ownership', 'unauthenticated-write', 'mass-assignment', 'client-derived-value', 'input-bounds', 'ssrf', 'csrf', 'csp-missing', 'csp-unsafe', 'frame-ancestors', 'nosniff', 'referrer-policy', 'stack-headers', 'cookie-flags', 'auth-rate-limit', 'limiter-spoofable-key', 'cors-origin', 'error-detail'];
+
+// The route table: [{ method, path, file, line, signedIn, own, project }];
+// own is how many middleware the route names itself.
+export function routeTable(root, gaps = []) {
+  const out = [];
+  for (const file of jsFiles(root)) perFile(gaps, file, () => {
+    const read = readJs(root, file, []);
+    if (!read) return;
+    const { routes, uses } = routesIn(file, read.text, read.tokens);
+    for (const r of routes) {
+      const signedIn = middlewareOf(r, uses).some((m) => authMiddleware(m.name)) || (r.handler ? guardAt(read.tokens, r.handler.from, r.handler.to) >= 0 : false);
+      out.push({ method: r.method, path: r.path, file, line: r.line, signedIn, own: r.middleware.length, project: projectOf(root, file) ?? '.' });
+    }
+  });
+  return out.filter((r) => r.path.startsWith('/') && !r.path.includes('*') && r.method !== 'ALL');
+}
+
+// Whether a policy lets inline script or eval run: 'unsafe-inline' with no
+// nonce, hash or 'strict-dynamic' (which make browsers ignore it), or
+// 'unsafe-eval', in script-src or, without it, default-src.
+export function unsafeScripts(policy) {
+  if (!policy) return false;
+  const c = csp(policy);
+  const v = (c['script-src'] ?? c['default-src'] ?? []).map((x) => x.toLowerCase());
+  if (v.includes("'unsafe-eval'")) return true;
+  return v.includes("'unsafe-inline'") && !v.some((x) => /^'(?:nonce-|sha(?:256|384|512)-)/.test(x) || x === "'strict-dynamic'");
+}
+
+// The first place the code starts a server (createServer, app.listen).
+export function serverAnchor(root, gaps = []) {
+  for (const file of jsFiles(root)) {
+    let found = null;
+    perFile(gaps, file, () => {
+      const read = readJs(root, file, []);
+      if (!read) return;
+      const i = read.text.search(/\b(?:createServer|\w+\.listen)\s*\(/);
+      if (i >= 0) found = { file, line: read.text.slice(0, i).split('\n').length };
+    });
+    if (found) return found;
+  }
+  return null;
+}
+
+// A response's text, with the strings of a JSON body unescaped (a stack
+// trace in a JSON field has its newlines escaped).
+// Walked with a stack, not recursion (a JSON body nested a million deep
+// is legal), and at most 100 000 values and 1 MB of strings.
+export const textOf = (res) => {
+  const strings = [];
+  const stack = [res.json];
+  let seen = 0;
+  let size = 0;
+  while (stack.length && seen < 100000 && size < 1024 * 1024) {
+    const v = stack.pop();
+    seen++;
+    if (typeof v === 'string') { strings.push(v); size += v.length; } else if (v && typeof v === 'object') for (const x of Object.values(v)) stack.push(x);
+  }
+  return [res.text, ...strings].join('\n');
+};
+
+const fill = (path, id = MISSING_ID) => path.replace(/:(\w+)\??/g, () => encodeURIComponent(id));
+const isHtml = (r) => /text\/html/i.test(r.headers['content-type'] ?? '');
+const req = (r, extra = {}) => ({ method: r.method, path: r.path, as: r.as, status: r.status, ...extra });
+
+// The rate-limit probe's request budget: five routes at their most.
+export const RATE_BUDGET = 5 * ROUTE_MOST;
+
+export async function probe(root, { target, live = null, env = process.env, only = null, resolver, rateBudget = RATE_BUDGET } = {}) {
+  const gaps = [];
+  const notes = [];
+  const out = [];
+  const http = client(target, resolver ? { resolver } : {});
+  let routes = routeTable(root, gaps);
+  // One target serves one app. With routes in more than one project, which
+  // one it serves is not known, and probing another's routes would read
+  // its 404s as findings: the route probes are not run.
+  const projects = [...new Set(routes.map((r) => r.project))];
+  if (projects.length > 1) {
+    gaps.push(`live: routes are read from ${projects.length} projects (${projects.slice(0, 4).join(', ')}${projects.length > 4 ? ', ...' : ''}), and which one ${target.href} serves is not known; the route probes were not run. Run --live on the directory of the project it serves.`);
+    routes = [];
+  }
+  // Where the server is made: the place a header, cookie or static-file
+  // fix goes when the finding has no route of its own.
+  const anchor = serverAnchor(root, gaps);
+  const wants = (check) => !only || only.includes(check);
+  const send = async (opts) => {
+    const r = await http.request(opts);
+    return { ...r, method: opts.method ?? 'GET', path: opts.path ?? '/', as: opts.as ?? 'anonymous' };
+  };
+  const tenth = (v) => Math.round(v * 10) / 10;
+  const add = (check, { severity, endpoints = [], locations = [], key, message, note, requests, timing, rules }) => {
+    const m = META[check];
+    out.push(finding({
+      specialist: 'kerckhoffs', check, severity: severity ?? m.severity,
+      fingerprint: `${check}|live|${key}`,
+      message: `${message} (observed live on ${target.href}.)`,
+      floor: 'security', detection: ['live'], rules: rules ?? [m.rule],
+      where: { ...(endpoints.length ? { endpoints } : {}), ...(locations.length ? { locations } : {}) },
+      extension: checked({
+        strength: m.strength, cwe: m.cwe, ...(m.asvs ? { asvs: m.asvs } : {}), top10: m.top10,
+        live: { requests: requests.map(({ method, path, as, status, header }) => ({ method, path, as, status, ...(header ? { header } : {}) })), ...(timing ? { timing: { control: timing.control, ...(timing.baseline !== undefined ? { controlFirst: tenth(timing.controlFirst), baseline: tenth(timing.baseline) } : {}), rounds: timing.rounds.map(({ first, median, control, net, slowed }) => ({ first: tenth(first), median: tenth(median), ...(control !== undefined ? { control: tenth(control), net: tenth(net) } : {}), slowed })) } } : {}) },
+        ...((locations.length || anchor) ? { fix: { kind: 'guided', locations: locations.length ? locations : [anchor], note } } : {}),
+      }),
+    }));
+  };
+  const at = (r) => (r.file ? [{ file: r.file, line: r.line }] : []);
+  const ep = (r) => [{ method: r.method, route: r.path }];
+  const tryRun = async (name, fn) => { try { await fn(); } catch (e) { gaps.push(`live ${name}: stopped by an error (${why(e)}); what it would have found is not reported`); } };
+  // One route's or path's requests: an answer that cannot be read (headers
+  // over 16 KB, no complete answer in 10 s, a reset connection) stops that
+  // one only, says so, and leaves every other verdict as it was.
+  const each = async (label, fn) => { try { await fn(); } catch (e) { gaps.push(`live ${label}: no usable answer (${why(e)}), so it is not judged`); } };
+
+  // Sessions for the two test accounts, when the brief names them.
+  const sessions = {};
+  if (live?.accounts && live?.signIn) {
+    for (const name of ['a', 'b']) {
+      const s = await http.signIn(name, live, env).catch((e) => ({ ok: false, why: why(e) }));
+      sessions[name] = s.ok;
+      if (!s.ok) notes.push(`live: account ${name} could not sign in (${s.why}); probes that need it are not run`);
+    }
+  } else notes.push('live: the brief names no test accounts (live.accounts, live.signIn), so probes that need a signed-in caller are not run: object-ownership, mass-assignment, client-derived-value, input-bounds, csrf');
+  const signed = (name) => sessions[name] === true;
+
+  // ---- served-dotfiles (k14, SEC-06) ----
+  if (wants('served-dotfiles')) await tryRun('served-dotfiles', async () => {
+    for (const d of DOTFILES) await each(`served-dotfiles GET ${d.path}`, async () => {
+      const r = await send({ path: d.path });
+      if (r.status !== 200 || isHtml(r) || !d.looks(r.text)) return;
+      add('served-dotfiles', { key: `GET ${d.path}`, endpoints: [{ method: 'GET', route: d.path }], requests: [r],
+        message: `GET ${d.path} answers 200 with the file itself: the server serves ${d.path.startsWith('/.git') ? 'the git repository' : 'an environment file'} to anyone who asks. Treat every secret in it as leaked and roll it.`,
+        note: `Serve a dedicated directory of public files only (public/, build/), never the app's root; then roll every secret ${d.path} held.` });
+    });
+  });
+
+  // ---- Headers on pages (k20-k22, k24-k26) ----
+  const allPages = [...new Set(['/', ...routes.filter((r) => r.method === 'GET' && !r.path.includes(':') && r.path !== '/').map((r) => r.path)])];
+  const pages = allPages.slice(0, 20);
+  if (allPages.length > pages.length) notes.push(`live headers: ${allPages.length} pages, and the first 20 are read; not read: ${allPages.slice(20).map((x) => `GET ${x}`).join(', ')}`);
+  const pageResponses = [];
+  for (const p of [...new Set(pages)]) await each(`GET ${p}`, async () => { pageResponses.push(await send({ path: p })); });
+  const headerFinding = (check, hits, message, note) => {
+    if (!hits.length || !wants(check)) return;
+    add(check, { key: check === 'stack-headers' ? hits.map((h) => h.name).filter((v, i, a) => a.indexOf(v) === i).join('+') : 'pages', endpoints: hits.map((h) => ({ method: 'GET', route: h.r.path })), requests: hits.map((h) => h.r), message: message(hits), note });
+  };
+  const html = pageResponses.filter((r) => r.status < 400 && isHtml(r));
+  const policyOf = (r) => [r.headers['content-security-policy']].flat().filter(Boolean).join(', ');
+  headerFinding('csp-missing', html.filter((r) => !policyOf(r) && !metaCsp(r.text)).map((r) => ({ r })),
+    (h) => `${h.map((x) => `GET ${x.r.path}`).join(', ')} ${h.length === 1 ? 'serves' : 'serve'} HTML with no Content-Security-Policy.`, 'Send a Content-Security-Policy on every HTML response, starting from default-src \'self\'; script-src \'self\' with nonces; frame-ancestors \'none\'.');
+  headerFinding('csp-unsafe', html.filter((r) => unsafeScripts(policyOf(r))).map((r) => ({ r })),
+    (h) => `${h.map((x) => `GET ${x.r.path}`).join(', ')} ${h.length === 1 ? 'sends' : 'send'} a Content-Security-Policy that lets inline script run ('unsafe-inline' with no nonce or hash), which undoes what the policy is for.`, 'Replace \'unsafe-inline\' in script-src with per-response nonces (and \'strict-dynamic\').');
+  headerFinding('frame-ancestors', html.filter((r) => policyOf(r) && !/frame-ancestors/i.test(policyOf(r))).map((r) => ({ r })),
+    (h) => `${h.map((x) => `GET ${x.r.path}`).join(', ')} ${h.length === 1 ? 'sends' : 'send'} a Content-Security-Policy with no frame-ancestors, so any site can frame the page (clickjacking).`, 'Add frame-ancestors \'none\' (or \'self\') to the Content-Security-Policy header.');
+  headerFinding('nosniff', pageResponses.filter((r) => r.status < 400 && String(r.headers['x-content-type-options'] ?? '').toLowerCase() !== 'nosniff').map((r) => ({ r })),
+    (h) => `${h.map((x) => `GET ${x.r.path}`).join(', ')} ${h.length === 1 ? 'answers' : 'answer'} without X-Content-Type-Options: nosniff.`, 'Send X-Content-Type-Options: nosniff on every response.');
+  headerFinding('referrer-policy', html.filter((r) => { const v = String(r.headers['referrer-policy'] ?? '').toLowerCase(); return !v || /unsafe-url|no-referrer-when-downgrade/.test(v); }).map((r) => ({ r })),
+    (h) => `${h.map((x) => `GET ${x.r.path}`).join(', ')} ${h.length === 1 ? 'serves' : 'serve'} HTML with no Referrer-Policy, or one that sends full URLs to other sites.`, 'Send Referrer-Policy: strict-origin-when-cross-origin.');
+  const stack = [];
+  for (const r of pageResponses) {
+    if (r.headers['x-powered-by']) stack.push({ r, name: 'X-Powered-By' });
+    if (/\d/.test(String(r.headers.server ?? ''))) stack.push({ r, name: 'Server' });
+  }
+  headerFinding('stack-headers', stack, (h) => `${[...new Set(h.map((x) => `${x.name}: ${shown(x.name === 'Server' ? x.r.headers.server : x.r.headers['x-powered-by'])}`))].join(', ')} ${h.length === 1 ? 'is' : 'are'} sent (${[...new Set(h.map((x) => `GET ${x.r.path}`))].join(', ')}), naming the server software and its version to anyone who asks.`, 'Turn off X-Powered-By (app.disable(\'x-powered-by\')) and send no version in Server.');
+
+  // ---- cookie-flags (k27, HDR-10 to HDR-12) ----
+  if (wants('cookie-flags')) await tryRun('cookie-flags', async () => {
+    const seen = new Map();
+    const signInResponses = [];
+    if (live?.signIn) for (const name of ['a', 'b']) { const r = http.log.find((x) => x.as === name && x.path === live.signIn.path); if (r) signInResponses.push(r); }
+    for (const r of pageResponses) for (const c of r.cookies) if (!seen.has(c.name)) seen.set(c.name, { c, r });
+    // Sign-in again only to read its Set-Cookie: the probes above kept the
+    // session, not the headers.
+    if (live?.signIn && signed('a')) await each(`cookie-flags ${live.signIn.method} ${live.signIn.path}`, async () => {
+      const s = await http.signIn('a', live, env);
+      if (s.ok) for (const c of s.response.cookies) if (!seen.has(c.name)) seen.set(c.name, { c, r: { method: live.signIn.method, path: live.signIn.path, as: 'a', status: s.response.status } });
+    });
+    for (const [name, { c, r }] of seen) {
+      // The name goes into the fingerprint and the message: a cookie token
+      // of at most 128 characters, or it is not judged.
+      if (!COOKIE_NAME.test(name)) { notes.push(`live cookie-flags: ${r.method} ${r.path} sets a cookie whose name is not a token of at most 128 characters; it is not judged`); continue; }
+      const credential = /sess|(?:^|[^a-z])sid(?:$|[^a-z])|auth|token|jwt|login|remember|refresh|access|identity/i.test(name);
+      const missing = [];
+      if (credential && !c.attrs.httponly) missing.push('HttpOnly');
+      if (credential && target.protocol === 'https:' && !c.attrs.secure) missing.push('Secure');
+      const ss = String(c.attrs.samesite ?? '').toLowerCase();
+      if (!ss) missing.push('SameSite');
+      else if (ss === 'none' && !c.attrs.secure) missing.push('Secure with SameSite=None');
+      if (!missing.length) continue;
+      const error = missing.some((m) => m === 'HttpOnly' || m === 'Secure');
+      add('cookie-flags', { key: name, severity: error ? 'error' : 'warning', endpoints: [{ method: r.method, route: r.path }], requests: [r],
+        rules: [...new Set(missing.map((m) => (m === 'HttpOnly' ? 'HDR-11' : m === 'Secure' ? 'HDR-10' : 'HDR-12')))],
+        message: `${r.method} ${r.path} sets the cookie ${name} without ${missing.join(', ')}.${credential ? ' It looks like a session or credential cookie: without HttpOnly, any script on the page (an XSS) can read it.' : ''}${target.protocol === 'http:' ? ' Secure is not judged over http.' : ''}`,
+        note: `Set ${name} with ${credential ? 'HttpOnly; Secure; ' : ''}SameSite=Lax (or Strict), and Path=/.` });
+    }
+  });
+
+  // ---- cors-origin (k38, HDR-08) ----
+  if (wants('cors-origin')) await tryRun('cors-origin', async () => {
+    const hits = [];
+    const all = [...new Map(routes.filter((r) => !r.path.includes(':')).map((r) => [r.path, r])).values()];
+    const targets = all.slice(0, 30);
+    if (all.length > targets.length) notes.push(`live cors-origin: ${all.length} paths, and the first 30 are asked; not asked: ${all.slice(30).map((x) => x.path).join(', ')}`);
+    for (const r of targets) await each(`cors-origin ${r.path}`, async () => {
+      const res = await send({ path: r.path, method: 'OPTIONS', headers: { origin: PROBE_ORIGIN, 'access-control-request-method': r.method } });
+      const get = r.method === 'GET' ? await send({ path: r.path, headers: { origin: PROBE_ORIGIN }, as: signed('a') ? 'a' : null }) : null;
+      for (const x of [res, get].filter(Boolean)) {
+        const acao = x.headers['access-control-allow-origin'];
+        const creds = String(x.headers['access-control-allow-credentials'] ?? '').toLowerCase() === 'true';
+        if ((acao === PROBE_ORIGIN || acao === 'null') && creds) { hits.push({ r, x, why: 'reflects it with credentials allowed' }); break; }
+        if (acao === '*' && creds) { hits.push({ r, x, why: 'answers * with credentials allowed' }); break; }
+      }
+    });
+    if (hits.length) add('cors-origin', { key: 'origin', endpoints: hits.map((h) => ({ method: h.r.method, route: h.r.path })), locations: hits.map((h) => at(h.r)).flat(), requests: hits.map((h) => ({ ...h.x, header: `Origin: ${PROBE_ORIGIN}` })),
+      message: `Asked from the origin ${PROBE_ORIGIN}, ${hits.map((h) => `${h.x.method} ${h.r.path} ${h.why}`).join('; ')}: any site can read signed-in responses from a visitor's browser.`,
+      note: 'Allow a fixed list of origins and compare the request\'s Origin exactly against it; never echo it back, and never allow credentials with *.' });
+  });
+
+  // ---- error-detail (k39, ERR-01) ----
+  if (wants('error-detail')) await tryRun('error-detail', async () => {
+    for (const r of routes) await each(`error-detail ${r.method} ${r.path}`, async () => {
+      let res = null;
+      if (['POST', 'PUT', 'PATCH'].includes(r.method)) res = await send({ method: r.method, path: fill(r.path), body: '{"kerckhoffs":', raw: true, as: r.signedIn && signed('a') ? 'a' : null });
+      else if (r.method === 'GET' && r.path.includes(':')) res = await send({ path: fill(r.path), as: r.signedIn && signed('a') ? 'a' : null });
+      if (!res || res.status < 400) return;
+      const text = textOf(res);
+      const shows = hasStack(text) ? 'a stack trace' : DRIVER.test(text) ? 'the database driver\'s error text' : null;
+      if (!shows) return;
+      add('error-detail', { key: `${r.method} ${r.path}`, endpoints: ep(r), locations: at(r), requests: [res],
+        message: `${res.method} ${res.path}${['POST', 'PUT', 'PATCH'].includes(r.method) ? ' with a malformed JSON body' : ' for an id that does not exist'} answers ${res.status} with ${shows} in the body, telling an attacker the code paths, files or queries behind the app.`,
+        note: 'Log the error with a reference id and send the caller a generic message and that id only.' });
+    });
+  });
+
+  // ---- unauthenticated-write (k07, AUZ-02) ----
+  if (wants('unauthenticated-write')) await tryRun('unauthenticated-write', async () => {
+    for (const r of routes.filter((x) => ['PUT', 'PATCH', 'DELETE'].includes(x.method) || (x.method === 'POST' && x.path.includes(':')))) await each(`unauthenticated-write ${r.method} ${r.path}`, async () => {
+      if (!r.path.includes(':')) { notes.push(`live unauthenticated-write: ${r.method} ${r.path} has no id to point at a record that does not exist, so it is not sent`); return; }
+      const res = await send({ method: r.method, path: fill(r.path), body: r.method === 'DELETE' ? undefined : {} });
+      if (res.status === 401 || res.status === 403 || res.status === 405 || res.status === 429) return;
+      if (res.status >= 200 && res.status < 300) {
+        add('unauthenticated-write', { key: `${r.method} ${r.path}`, endpoints: ep(r), locations: at(r), requests: [res],
+          message: `${res.method} ${res.path}, sent with no credentials, answers ${res.status}: the write runs for anyone.`, note: 'Authenticate the caller before the write (middleware on the route, or a check that returns 401 first), and authorise the record against them.' });
+      } else if (res.status === 404) {
+        add('unauthenticated-write', { key: `${r.method} ${r.path}`, endpoints: ep(r), locations: at(r), requests: [res],
+          message: `${res.method} ${res.path}, sent with no credentials for a record that does not exist, answers 404, not 401 or 403: the handler went looking for the record without asking who is calling, so for a record that exists the write would run.`, note: 'Authenticate the caller before looking the record up (middleware on the route, or a check that returns 401 first).' });
+      } else notes.push(`live unauthenticated-write: ${r.method} ${fill(r.path)} with no credentials answered ${res.status}; not conclusive`);
+    });
+  });
+
+  // ---- object-ownership (k06, AUZ-01): reads only ----
+  if (wants('object-ownership') && signed('a') && signed('b')) await tryRun('object-ownership', async () => {
+    for (const r of routes.filter((x) => x.method === 'GET' && x.signedIn && /\/:\w+$/.test(x.path))) await each(`object-ownership ${r.method} ${r.path}`, async () => {
+      const list = r.path.replace(/\/:\w+$/, '');
+      const ofB = await send({ path: list, as: 'b' });
+      const items = Array.isArray(ofB.json) ? ofB.json : Array.isArray(ofB.json?.items) ? ofB.json.items : Array.isArray(ofB.json?.data) ? ofB.json.data : [];
+      // An id goes into a request path, and that path into the report: a
+      // finite number, or a string of at most 64 letters, digits, _ . ~ -.
+      const ids = items.map((x) => (x && typeof x === 'object' && Object.hasOwn(x, 'id') ? x.id : undefined)).filter((x) => (typeof x === 'number' && Number.isFinite(x)) || (typeof x === 'string' && /^[\w.~-]{1,64}$/.test(x))).slice(0, 3);
+      if (!ids.length) { notes.push(`live object-ownership: GET ${list} as b lists no records with an id Kerckhoffs will send (a number, or up to 64 letters, digits, _ . ~ -), so GET ${r.path} is not replayed`); return; }
+      const ofA = await send({ path: list, as: 'a' });
+      const ofAList = Array.isArray(ofA.json) ? ofA.json : Array.isArray(ofA.json?.items) ? ofA.json.items : Array.isArray(ofA.json?.data) ? ofA.json.data : [];
+      const aIds = new Set(ofAList.map((x) => (x && typeof x === 'object' && Object.hasOwn(x, 'id') ? x.id : undefined)));
+      const id = ids.find((x) => !aIds.has(x));
+      if (id === undefined) return;
+      const res = await send({ path: fill(r.path, String(id)), as: 'a' });
+      if (res.status === 200 && res.text.includes(String(id))) {
+        add('object-ownership', { key: `${r.method} ${r.path}`, endpoints: ep(r), locations: at(r), requests: [ofB, res],
+          message: `GET ${r.path}: test account a, asking for a record account b owns (one GET ${list} lists for b), gets it with 200. The route loads by the id in the path without checking the record belongs to the caller.`,
+          note: 'Load the record with the caller in the query (where id = $1 and user_id = $2), or compare its owner with the caller and answer 404.' });
+      }
+    });
+    if (routes.some((x) => x.signedIn && x.method !== 'GET' && x.path.includes(':'))) notes.push('live object-ownership: write routes are not replayed across accounts (they would change account b\'s records); the static half judges them');
+  });
+
+  // ---- mass-assignment, client-derived-value, input-bounds (k15-k17) ----
+  const examples = Object.entries(live?.examples ?? {});
+  if (examples.length && signed('a')) await tryRun('example requests', async () => {
+    for (const [key, ex] of examples) {
+      const [method, path] = key.split(' ');
+      const r = routes.find((x) => x.method === method && x.path === path) ?? { method, path, file: null, line: null };
+      const own = (o, k) => (o && typeof o === 'object' && Object.hasOwn(o, k) ? o[k] : undefined);
+      const echo = (res) => { const j = res.json; if (!j || typeof j !== 'object') return null; const v = own(j, 'order') ?? own(j, 'item') ?? own(j, 'data') ?? j; return v && typeof v === 'object' ? v : null; };
+      if (wants('mass-assignment')) await each(`mass-assignment ${method} ${path}`, async () => {
+        const res = await send({ method, path: fill(path), body: { ...ex.body, ...PRIVILEGED }, as: 'a' });
+        const got = echo(res);
+        const set = got ? Object.keys(PRIVILEGED).filter((k) => own(got, k) === PRIVILEGED[k]) : [];
+        if (res.status < 300 && set.length) add('mass-assignment', { key: `${method} ${path}`, endpoints: ep(r), locations: at(r), requests: [res],
+          message: `${method} ${path} as test account a, with ${set.map((k) => `${k}: ${JSON.stringify(PRIVILEGED[k])}`).join(', ')} added to a valid body, stores ${set.length === 1 ? 'it' : 'them'} (the response carries ${set.length === 1 ? 'it' : 'them'} back): a client can set fields only the server should.`,
+          note: 'Copy only the fields the client may set, by name (an allow-list or a schema that strips unknown keys); set status, role and ownership on the server.' });
+      });
+      if (wants('client-derived-value')) await each(`client-derived-value ${method} ${path}`, async () => {
+        const fields = Object.keys(ex.body).filter((k) => PRICE_FIELD.test(k));
+        const extra = { total: 1, totalCents: 1, amount: 1, priceCents: 1, ...Object.fromEntries(fields.map((k) => [k, 1])) };
+        const res = await send({ method, path: fill(path), body: { ...ex.body, ...extra }, as: 'a' });
+        const got = echo(res);
+        // The keys go into the message: only short word-character names.
+        const taken = got ? Object.keys(got).filter((k) => /^\w{1,64}$/.test(k) && PRICE_FIELD.test(k) && got[k] === 1) : [];
+        if (res.status < 300 && taken.length) add('client-derived-value', { key: `${method} ${path}`, endpoints: ep(r), locations: at(r), requests: [res],
+          message: `${method} ${path} as test account a, sent ${taken.join(', ')} = 1, answers ${res.status} with ${taken.join(', ')} 1: the amount comes from the client.`,
+          note: 'Compute prices and totals on the server from the catalogue; ignore any amount the client sends.' });
+      });
+      if (wants('input-bounds')) await each(`input-bounds ${method} ${path}`, async () => {
+        const q = Object.keys(ex.body).filter((k) => QUANTITY_FIELD.test(k) && typeof ex.body[k] === 'number');
+        for (const k of q) {
+          const res = await send({ method, path: fill(path), body: { ...ex.body, [k]: -5 }, as: 'a' });
+          if (res.status >= 200 && res.status < 300) { add('input-bounds', { key: `${method} ${path}`, endpoints: ep(r), locations: at(r), requests: [res],
+            message: `${method} ${path} as test account a, with ${k}: -5, answers ${res.status}: the value is taken without a lower bound.`,
+            note: `Check ${k} against a range (an integer from 1 to a sensible maximum) and answer 400 outside it.` }); break; }
+        }
+      });
+    }
+  });
+  else if (!examples.length && (wants('mass-assignment') || wants('client-derived-value') || wants('input-bounds'))) notes.push('live: the brief gives no example requests (live.examples), so mass-assignment, client-derived-value and input-bounds are not replayed');
+
+  // ---- ssrf (k18, INJ-06) ----
+  if (wants('ssrf')) await tryRun('ssrf', async () => {
+    const c = await canary();
+    try {
+      let n = 0;
+      for (const r of routes.filter((x) => SSRF_PATH.test(x.path) && ['GET', 'POST'].includes(x.method))) await each(`ssrf ${r.method} ${r.path}`, async () => {
+        const id = `p${n++}`;
+        const url = c.url(`/r/${id}`);
+        const as = r.signedIn && signed('a') ? 'a' : null;
+        const res = r.method === 'GET'
+          ? await send({ path: `${fill(r.path)}?${URL_FIELDS.map((f) => `${f}=${encodeURIComponent(url)}`).join('&')}`, as })
+          : await send({ method: 'POST', path: fill(r.path), body: Object.fromEntries(URL_FIELDS.map((f) => [f, url])), as });
+        if (!c.hit(`/r/${id}`)) return;
+        const followed = c.hit(`/t/${id}`);
+        add('ssrf', { key: `${r.method} ${r.path}`, endpoints: ep(r), locations: at(r), requests: [res],
+          message: `${r.method} ${r.path}, given a URL on a listener Kerckhoffs ran on 127.0.0.1, fetched it from the server${followed ? ', and followed its redirect' : ''}: a caller chooses where the server sends requests, internal addresses and cloud metadata included.`,
+          note: 'Allow only fixed hosts (compare the parsed URL\'s host with an allow-list), resolve and refuse private, loopback and link-local addresses, and do not follow redirects.' });
+      });
+    } finally { await c.close(); }
+  });
+
+  // ---- csrf (k19, HDR-13): cookie sessions, ids that do not exist ----
+  if (wants('csrf') && signed('a') && !live?.signIn?.token) await tryRun('csrf', async () => {
+    for (const r of routes.filter((x) => x.signedIn && ['POST', 'PUT', 'PATCH', 'DELETE'].includes(x.method))) await each(`csrf ${r.method} ${r.path}`, async () => {
+      if (!r.path.includes(':')) { notes.push(`live csrf: ${r.method} ${r.path} has no id to point at a record that does not exist, so a cross-site request is not sent to it`); return; }
+      const res = await send({ method: r.method, path: fill(r.path), body: r.method === 'DELETE' ? undefined : {}, as: 'a', headers: { origin: PROBE_ORIGIN, 'sec-fetch-site': 'cross-site' } });
+      if (res.status === 403 || res.status === 401 || res.status === 405) return;
+      if (res.status < 300 || res.status === 404 || res.status === 400 || res.status === 422) add('csrf', { key: `${r.method} ${r.path}`, endpoints: ep(r), locations: at(r), requests: [{ ...res, header: `Origin: ${PROBE_ORIGIN}` }],
+        message: `${res.method} ${res.path}, sent with test account a's session cookie from the origin ${PROBE_ORIGIN}, reached the handler (${res.status}) instead of being refused (403): another site can make a signed-in visitor's browser send it.`,
+        note: 'Refuse state-changing requests whose Origin (or Sec-Fetch-Site) is not your own, or require a CSRF token; and set the session cookie SameSite=Lax.' });
+    });
+  });
+
+  // ---- auth-rate-limit and limiter-spoofable-key (k28, k30) ----
+  // Each sign-in route gets ROUNDS rounds: a first attempt, then a burst of
+  // BURST, one request at a time (never in parallel), each round under a
+  // name no other round uses, then one request to a control route. Counts
+  // decide first: a 429, a Retry-After on a 4xx or 5xx answer, or a
+  // RateLimit-Remaining that falls is a limit. Only with none of those is
+  // the timing read: every round slowed is a delay (info), none slowed is
+  // no limit (a finding), a mix is "Timing unreliable" (info).
+  if (wants('auth-rate-limit') || wants('limiter-spoofable-key')) await tryRun('rate limits', async () => {
+    const auth = routes.filter((r) => r.method === 'POST' && AUTH_PATH.test(r.path) && !r.path.includes(':'));
+    // The control: a cheap route no limiter on a sign-in route covers, a
+    // GET with no parameter, outside sign-in, needing no session and naming
+    // no middleware of its own; a health check first. Its own time is
+    // checked: if it slows too, it is not used.
+    const control = routes.filter((x) => x.method === 'GET' && !x.path.includes(':') && !AUTH_PATH.test(x.path) && !x.signedIn && !x.own)
+      .sort((x, y) => Number(!/health|ping|status|ready|alive/i.test(x.path)) - Number(!/health|ping|status|ready|alive/i.test(y.path)))[0] ?? null;
+    const ms = (v) => `${v.toFixed(1)} ms`;
+    // A request budget, not a route count: each route is started only while
+    // the budget still covers the most it can cost (ROUTE_MOST), and every
+    // route it does not cover is reported as not tested, by name.
+    const start = http.sent();
+    const tested = [];
+    for (const r of auth) {
+      const left = rateBudget - (http.sent() - start);
+      if (left < ROUTE_MOST) {
+        const message = `Not tested: POST ${r.path} was sent no sign-in attempts. The rate-limit probe's budget of ${rateBudget} requests (at most ${ROUTE_MOST} a route) had ${left} left after the ${tested.length} sign-in route${tested.length === 1 ? '' : 's'} before it (${tested.map((x) => `POST ${x}`).join(', ')}), so whether it is limited is not judged.`;
+        if (wants('auth-rate-limit')) add('auth-rate-limit', { key: `${r.method} ${r.path}`, severity: 'info', endpoints: ep(r), locations: at(r), requests: [], message, note: 'Nothing was judged on this route: check its limit with a scan of fewer sign-in routes, or by hand.' });
+        else notes.push(`live limiter-spoofable-key: ${message}`);
+        continue;
+      }
+      tested.push(r.path);
+      await each(`rate limits POST ${r.path}`, async () => {
+      let limited = null;
+      let fell = null;
+      let body = null;
+      let attempts = 0;
+      let ignored = null;
+      let counters = null;
+      const raw = [];
+      const controls = [];
+      let controlRefused = null;
+      let before = null;
+      if (control) {
+        const c = await send({ path: control.path });
+        before = c.ms;
+        const ch = limitHeaders(c.headers);
+        if (c.status === 429 || (c.status >= 400 && ch.retryAfter !== null)) controlRefused ??= c.status;
+      }
+      for (let i = 1; i <= ROUNDS && !limited && !fell; i++) {
+        body = { email: `kerckhoffs-probe-${i}@example.invalid`, username: `kerckhoffs-probe-${i}`, password: 'kerckhoffs-probe-wrong-password' };
+        const times = [];
+        counters = null;
+        for (let k = 0; k <= BURST && !limited && !fell; k++) {
+          const res = await send({ method: 'POST', path: r.path, body });
+          attempts++;
+          times.push(res.ms);
+          const h = limitHeaders(res.headers);
+          if (res.status === 429 || (res.status >= 400 && h.retryAfter !== null)) limited = { ...res, header: h.retryAfter !== null ? `Retry-After: ${shown(h.retryAfter)}` : undefined };
+          else if ((fell = fallen(counters, h.counters))) fell.res = res;
+          else if (h.retryAfter !== null) ignored ??= res.status;
+          counters = h.counters;
+        }
+        if (limited || fell) break;
+        raw.push({ first: times[0], burst: times.slice(1) });
+        if (control) {
+          const c = await send({ path: control.path });
+          controls.push(c.ms);
+          const ch = limitHeaders(c.headers);
+          if (c.status === 429 || (c.status >= 400 && ch.retryAfter !== null)) controlRefused ??= c.status;
+        }
+      }
+      if (ignored !== null) notes.push(`live auth-rate-limit: POST ${r.path} sent Retry-After on a ${ignored} answer; it is read as a limit only on a 4xx or 5xx answer, so it was not`);
+      const last = { method: 'POST', path: r.path, as: 'anonymous', status: http.log.filter((x) => x.path === r.path).at(-1)?.status ?? 0 };
+      if (fell) {
+        const said = `RateLimit-Remaining${fell.policy ? ` (policy ${fell.policy})` : ''} fell from ${fell.from} to ${fell.to}${fell.limit !== null ? `, limit ${fell.limit}` : ''}${fell.reset !== null ? `, reset ${fell.reset}` : ''}`;
+        notes.push(`live auth-rate-limit: POST ${r.path} is limited: ${said}`);
+        if (!wants('limiter-spoofable-key')) return;
+        // The count with X-Forwarded-For set, then without: a fresh count
+        // for the spoofed request, while the plain one goes on falling,
+        // means the limiter keys on the header.
+        const spoofed = await send({ method: 'POST', path: r.path, body, headers: { 'x-forwarded-for': '203.0.113.77' } });
+        const again = await send({ method: 'POST', path: r.path, body });
+        const was = counters?.[fell.policy]?.remaining;
+        const s1 = limitHeaders(spoofed.headers).counters[fell.policy]?.remaining ?? null;
+        const s2 = limitHeaders(again.headers).counters[fell.policy]?.remaining ?? null;
+        if (was != null && s1 !== null && s2 !== null && s1 > was && s2 < was) add('limiter-spoofable-key', { key: `${r.method} ${r.path}`, endpoints: ep(r), locations: at(r), requests: [fell.res, { ...spoofed, header: 'X-Forwarded-For: 203.0.113.77' }, again],
+          message: `POST ${r.path} counts attempts (${said}), but the next attempt with X-Forwarded-For set to another address gets a fresh count (${s1} remaining), and one without it goes on falling (${s2}): the limiter keys on a header any caller writes.`,
+          note: 'Key the limiter on the socket address (or the address your own proxy sets, with trust proxy configured to it) and on the account, never on a header the client sends.' });
+        return;
+      }
+      if (limited) {
+        if (!wants('limiter-spoofable-key')) return;
+        const spoofed = await send({ method: 'POST', path: r.path, body, headers: { 'x-forwarded-for': '203.0.113.77' } });
+        const again = await send({ method: 'POST', path: r.path, body });
+        if (spoofed.status !== 429 && again.status === 429) add('limiter-spoofable-key', { key: `${r.method} ${r.path}`, endpoints: ep(r), locations: at(r), requests: [limited, { ...spoofed, header: 'X-Forwarded-For: 203.0.113.77' }, again],
+          message: `POST ${r.path} limits after repeated attempts (${limited.status}), but the next attempt with X-Forwarded-For set to another address answers ${spoofed.status}, and one without it is limited again: the limiter keys on a header any caller writes.`,
+          note: 'Key the limiter on the socket address (or the address your own proxy sets, with trust proxy configured to it) and on the account, never on a header the client sends.' });
+        return;
+      }
+      if (!wants('auth-rate-limit')) return;
+      // With a usable control, every round against the probe's very first
+      // attempt; without one, each round against its own first attempt.
+      const noControl = !control ? 'the app has no route to use as a control (a GET with no parameter, outside sign-in, needing no session and naming no middleware of its own)'
+        : controlRefused !== null ? `the control GET ${control.path} was refused (${controlRefused})` : null;
+      const ctl = noControl ? null : controlledTiming(raw, controls, before);
+      const fallback = noControl ?? (ctl ? null : `the control GET ${control.path} slowed too (${ms(before)} first, then ${controls.map(ms).join(', ')}), so a delay covers it or the machine changed`);
+      const rounds = ctl ? ctl.rounds : raw.map((x) => roundTiming(x.first, x.burst));
+      const timing = ctl ? { control: control.path, controlFirst: before, baseline: ctl.baseline, rounds } : { control: null, rounds };
+      if (fallback) notes.push(`live auth-rate-limit: POST ${r.path}: ${fallback}, so each round is compared with its own first attempt, as before; a delay keyed on the address that stops growing then reads as a mix`);
+      const verdict = delayVerdict(rounds);
+      const rule = ctl
+        ? `each round's last five attempts against the probe's first, all less a control GET ${control.path} (sent before the first attempt and after each round's burst); slowed is a median over ${SLOW.factor} times ${ms(ctl.baseline)} plus ${SLOW.plus} ms`
+        : `each round's last five attempts against its own first; slowed is a median over ${SLOW.factor} times the first plus ${SLOW.plus} ms`;
+      const perRound = ctl ? rounds.map((x) => ms(x.net)).join(', ') : rounds.map((x) => `${ms(x.median)} against ${ms(x.first)}`).join('; ');
+      const how = `${attempts} wrong sign-in attempts, one at a time, in ${ROUNDS} rounds of ${BURST + 1} under a new name each, with no 429, no Retry-After on a refusal and no falling RateLimit-Remaining`;
+      const common = { key: `${r.method} ${r.path}`, endpoints: ep(r), locations: at(r), requests: [last], timing };
+      if (verdict === 'delay') {
+        add('auth-rate-limit', { ...common, severity: 'info',
+          message: `POST ${r.path} answered ${how}, and slowed every round (${rule}: ${perRound}): it is limited by a delay. A delay slows a single client, but does not stop parallel ones.`,
+          note: 'Refuse attempts over the limit with 429, per account and per address, instead of only delaying them.' });
+      } else if (verdict === 'mixed') {
+        const n = rounds.filter((x) => x.slowed).length;
+        add('auth-rate-limit', { ...common, severity: 'info',
+          message: `Timing unreliable: POST ${r.path} answered ${how}, and ${n} of ${ROUNDS} rounds slowed (${rule}: ${perRound}), so whether it is limited is not judged.${fallback ? ` No control was used: ${fallback}.` : ''}`,
+          note: 'Run live mode again to judge the limit.' });
+      } else if (verdict === 'none') {
+        add('auth-rate-limit', { ...common,
+          message: `POST ${r.path} answered ${how}, and no round slowed (${rule}: ${perRound}): nothing limits guessing.`,
+          note: 'Limit attempts per account and per address (for example 5 a minute, then a growing delay), answering 429.' });
+      }
+      });
+    }
+  });
+
+  return { findings: out, notes, gaps, requests: http.log.length };
+}

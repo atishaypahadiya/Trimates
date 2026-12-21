@@ -1,0 +1,15 @@
+{
+  "brief": 1,
+  "firestore": {
+    "posts/{postId}": {
+      "access": "public",
+      "reason": "Anyone may read the board and pin a note to it, without an account."
+    }
+  },
+  "database": {
+    "lobby/$messageId": {
+      "access": "public",
+      "reason": "Visitors chat in the lobby before they sign up."
+    }
+  }
+}

@@ -1,0 +1,7 @@
+# Kerckhoffs fixture. Local only, never deployed.
+services:
+  api:
+    build: .
+    environment:
+      - PORT=3000
+      - SUPABASE_SERVICE_KEY=sb_secret_KERCKHOFFS_FIXTURE_NOT_A_KEY

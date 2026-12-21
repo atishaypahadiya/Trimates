@@ -29,9 +29,10 @@
 # A line is matched as written and again with regex metacharacters removed,
 # so a term split by a bracket, an escape or a group is refused like the term.
 #
-# History mode skips the blobs listed in a baseline kept outside the
-# repository (HYGIENE_BASELINE, or ~/.config/specialists/baselines/<name of
-# the repository folder, lowercased>); every other blob is checked.
+# History mode skips the blobs and commit addresses listed in a baseline kept
+# outside the repository (HYGIENE_BASELINE, or
+# ~/.config/specialists/baselines/<name of the main checkout's folder,
+# lowercased>); every other blob and address is checked.
 #
 # Writing about automated tools as a subject is fine; the terms should match
 # claims of authorship (trailers, "generated with ...") and nothing broader.
@@ -60,8 +61,13 @@ mode=${1:-}
 
 # Paths no commit may hold at any depth, whatever the terms file says or
 # whether it exists: any private terms file, its link or backups
-# (private-terms, .trimates-private-terms, private-terms.bak1).
+# (private-terms, .trimates-private-terms, private-terms.bak1, private-terms~).
+# Any suffix is refused, so a copy under a name no one foresaw is too.
 always_private='(^|/)([^/]*-)?private-terms'
+# The one exception: Itten's code that reads its terms file, at its paths in
+# Itten's own history and under packages/itten. It holds no terms, and it is
+# let through only when the terms file is here to scan its content.
+terms_reader='^(packages/itten/)?scripts/lib/private-terms\.js$'
 
 terms=""
 private=""
@@ -80,15 +86,33 @@ else
   private=$(grep -E '^private ' "$terms_file" | sed -e 's/^private //' | tr '[:upper:]' '[:lower:]' || true)
 fi
 
-# Blob ids the history scan skips: old file versions that hold a line the
-# check refuses now and that stay in history. The list lives outside the
-# repository, one id per line, # starting a comment. Only history mode reads
-# it, so the same content staged for a new commit is still refused.
-baseline_file=${HYGIENE_BASELINE:-$HOME/.config/specialists/baselines/$(basename "$root" | tr '[:upper:]' '[:lower:]')}
+# What the history scan skips, kept in history by decision: old file versions
+# that hold a line the check refuses now, one blob id per line, and imported
+# commits whose address is not a noreply one, as "commit <full id> author" or
+# "commit <full id> committer", one field each. # starts a comment. Only
+# history mode reads it, so a new commit or the same content staged again is
+# still refused. A linked worktree's folder has its own name, so the name is
+# the main checkout's, the folder holding the common .git.
+common=$(git rev-parse --path-format=absolute --git-common-dir)
+repo_dir=$root
+[[ $common == */.git ]] && repo_dir=${common%/.git}
+baseline_file=${HYGIENE_BASELINE:-$HOME/.config/specialists/baselines/$(basename "$repo_dir" | tr '[:upper:]' '[:lower:]')}
 baseline=" "
+address_baseline=" "
 if [[ -f $baseline_file ]]; then
-  while read -r id _; do
-    [[ $id =~ ^[0-9a-f]{40}$ ]] && baseline="$baseline$id "
+  n=0
+  while read -r id rest; do
+    n=$((n + 1))
+    if [[ $id =~ ^[0-9a-f]{40}$ ]]; then
+      baseline="$baseline$id "
+    elif [[ $id == commit ]]; then
+      # A malformed line is ignored, which leaves its address checked.
+      if [[ $rest =~ ^([0-9a-f]{40})[[:space:]]+(author|committer)[[:space:]]*(#.*)?$ ]]; then
+        address_baseline="$address_baseline${BASH_REMATCH[1]}:${BASH_REMATCH[2]} "
+      else
+        echo "hygiene: baseline line $n is not 'commit <40-character id> author|committer'; ignored" >&2
+      fi
+    fi
   done < "$baseline_file"
 fi
 
@@ -166,13 +190,17 @@ scan() {
 }
 
 noreply='@users\.noreply\.github\.com$'
+skipped_addresses=0
 check_emails() {
   local hash=$1 who email
   for who in author committer; do
     if [[ $who == author ]]; then email=$(git log -1 --format=%ae "$hash"); else email=$(git log -1 --format=%ce "$hash"); fi
-    if ! grep -q -E "$noreply" <<< "$email"; then
-      fail "commit ${hash:0:7}: the $who address is not a GitHub noreply address"
+    grep -q -E "$noreply" <<< "$email" && continue
+    if [[ $mode == history && $address_baseline == *" $hash:$who "* ]]; then
+      skipped_addresses=$((skipped_addresses + 1))
+      continue
     fi
+    fail "commit ${hash:0:7}: the $who address is not a GitHub noreply address"
   done
 }
 
@@ -180,7 +208,7 @@ check_emails() {
 # $2, if given, labels the report.
 check_path() {
   local path=$1 label=${2:-$1} p lower
-  if printf '%s\n' "$path" | grep -q -i -E "$always_private"; then
+  if printf '%s\n' "$path" | grep -q -i -E "$always_private" && ! { [[ -n $terms ]] && printf '%s\n' "$path" | grep -q -E "$terms_reader"; }; then
     fail "$label is private and must not be committed"
     return 0
   fi
@@ -249,7 +277,7 @@ case $mode in
         scan "$short:$path" < <(git cat-file blob "$blob")
       done < <(git ls-tree -r -z "$hash")
     done <<< "$commits"
-    echo "hygiene: history of $revs checked ($(printf '%s\n' "$commits" | wc -l | tr -d ' ') commits; $skipped baseline blob(s) skipped)" >&2
+    echo "hygiene: history of $revs checked ($(printf '%s\n' "$commits" | wc -l | tr -d ' ') commits; $skipped baseline blob(s) and $skipped_addresses baseline address(es) skipped)" >&2
     ;;
   *)
     echo "usage: hygiene.sh staged | message <file> | all | history [revs]" >&2

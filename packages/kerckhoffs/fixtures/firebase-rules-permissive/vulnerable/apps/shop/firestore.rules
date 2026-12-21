@@ -1,0 +1,39 @@
+// Kerckhoffs fixture. Local only, never deployed.
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+    function isOwner(userId) {
+      let uid = request.auth.uid;
+      return isSignedIn() && uid == userId;
+    }
+    match /profiles/{userId} {
+      allow read, write: if isOwner(userId);
+    }
+    match /orders/{orderId} {
+      allow get: if isSignedIn() && resource.data.owner == request.auth.uid;
+      allow list: if isSignedIn();
+      allow create: if isSignedIn();
+      allow update: if isSignedIn() && request.resource.data.owner == request.auth.uid;
+      allow delete: if isSignedIn() && resource.data.owner == request.auth.uid;
+    }
+    match /drafts/{userId} {
+      allow read, write: if isSignedIn();
+    }
+    match /wishlists/{userId} {
+      allow read, write: if isOwner(userId);
+    }
+    match /products/{productId} {
+      allow read: if true;
+      allow write: if false;
+    }
+    match /announcements/{id} {
+      allow read: if isSignedIn();
+    }
+    match /audit/{entryId} {
+      allow read, write: if false;
+    }
+  }
+}

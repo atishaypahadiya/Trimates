@@ -1,0 +1,40 @@
+# Checks every row-level security planted row and decoy (k01 to k03), and
+# the planted rows of views, functions and column privileges (k64 to k66),
+# against Postgres's own engine, then applies every fixture's migrations
+# (scripts/pg-check.sh): the same
+# digest-pinned postgres image as local runs, with no network, and a stub
+# of Supabase's auth schema and grants. Not part of npm test, which needs
+# no Docker.
+name: Kerckhoffs postgres
+
+on:
+  push:
+    branches: [main, 'build-*']
+    # A release tag runs every time: path filters do not apply to tag pushes,
+    # and a bare v* tag is Trimates' own.
+    tags: ['kerckhoffs-v*']
+    # Every change to Kerckhoffs but prose runs this: no check or probe reads a .md file.
+    paths: ['packages/kerckhoffs/**', '!packages/kerckhoffs/**/*.md', '.github/workflows/kerckhoffs-postgres.yml']
+  pull_request:
+    paths: ['packages/kerckhoffs/**', '!packages/kerckhoffs/**/*.md', '.github/workflows/kerckhoffs-postgres.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: packages/kerckhoffs
+
+jobs:
+  postgres:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - run: bash scripts/pg-check.sh

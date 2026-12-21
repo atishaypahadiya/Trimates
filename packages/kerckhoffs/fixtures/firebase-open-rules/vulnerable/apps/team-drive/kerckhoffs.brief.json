@@ -1,0 +1,13 @@
+{
+  "brief": 1,
+  "storage": {
+    "{allPaths=**}": {
+      "access": "signed-in",
+      "reason": "Every member of the team works on every shared file."
+    },
+    "shared/{fileName}": {
+      "access": "signed-in",
+      "reason": "The team's shared folder."
+    }
+  }
+}

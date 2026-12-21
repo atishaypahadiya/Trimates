@@ -1,0 +1,10 @@
+{
+  "brief": 1,
+  "supabase": {
+    "buckets": {
+
+      "avatars": { "access": "owner", "folder": 1 },
+      "invoices": { "access": "owner", "owner": "owner_id" }
+    }
+  }
+}

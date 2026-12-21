@@ -1,0 +1,82 @@
+{
+  "fixture": "L11",
+  "form": "fallback",
+  "twins": "..",
+  "database": {
+    "synchronous_commit": "off"
+  },
+  "judge": "starts",
+  "entry": "trace-entry.js",
+  "scales": [
+    1
+  ],
+  "n": 1,
+  "requests": [],
+  "starts": [
+    {
+      "id": "region",
+      "method": "GET",
+      "path": "/regions/P123",
+      "route": "/regions/:postcode",
+      "samples": 5,
+      "after": 5
+    },
+    {
+      "id": "countries",
+      "method": "GET",
+      "path": "/checkout/countries",
+      "route": "/checkout/countries",
+      "samples": 5,
+      "after": 5
+    },
+    {
+      "id": "invoicePdf",
+      "method": "GET",
+      "path": "/invoices/1.pdf",
+      "route": "/invoices/:id.pdf",
+      "samples": 5,
+      "after": 5
+    },
+    {
+      "id": "price",
+      "method": "GET",
+      "path": "/prices/1",
+      "route": "/prices/:id",
+      "samples": 5,
+      "after": 5
+    },
+    {
+      "id": "createOrder",
+      "method": "POST",
+      "path": "/orders",
+      "route": "/orders",
+      "body": {},
+      "samples": 5,
+      "after": 5
+    }
+  ],
+  "defects": [
+    {
+      "check": "cold-start",
+      "rule": "STB-10",
+      "method": "GET",
+      "route": "/regions/:postcode",
+      "linked": true
+    },
+    {
+      "check": "cold-start",
+      "rule": "STB-10",
+      "method": "GET",
+      "route": "/checkout/countries",
+      "linked": true
+    },
+    {
+      "check": "cold-start",
+      "rule": "STB-10",
+      "method": "GET",
+      "route": "/invoices/:id.pdf",
+      "linked": true
+    }
+  ],
+  "note": "Trace form (research/trace-harness.md) for L11, run on L11's own twins (\"twins\": \"..\") with no warm-up route: neither trace.json nor the twins' erlang.config.json names one, so before each start's first requests the harness requests a path that does not exist and expects a 404 (the fallback). That warms the framework (the HTTP parser, Express's first dispatch) but not the database driver, and the report says so. Everything else is the L11 trace form's: its seed, schema, lockfile and overlay (the postcode file, the PDF module, the country count), with this form's entry, which leaves out the warm-up route. Each start is a fresh process: the fallback request, then every route's first request and the five after it, in an order rotated by one each start; a route whose first-request extra is at least three times the 404 request's own time in the same process and 20 ms above it, in every start, waits for set-up (STB-10). The 404's time is the baseline here, not the cheapest route's extra: with no route warmed that extra can be 0, and the bar would fall to 20 ms alone (CI run 44669987055: the clean twin's POST /orders cleared once in five starts, 24 ms against 0). A timing, judged under the relative timing rule (docs/decisions.md, Q8): a finding when every start clears the bar, none when no start does, and info (timing unreliable) for a mix; spread and load average are recorded only. defects are what the planted twin must report and the clean twin must not; every other request is a decoy, in both twins. Its fixture database runs with synchronous_commit = off, as the main form's does (trace.json \"database\"): POST /orders' insert does not wait on the disk's flush."
+}

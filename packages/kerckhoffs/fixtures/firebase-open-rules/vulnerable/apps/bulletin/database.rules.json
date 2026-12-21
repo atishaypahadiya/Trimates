@@ -1,0 +1,9 @@
+{
+  "rules": {
+    "lobby": {
+      "$messageId": {
+        ".write": true
+      }
+    }
+  }
+}

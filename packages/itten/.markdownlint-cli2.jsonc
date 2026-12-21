@@ -1,0 +1,12 @@
+// markdownlint for the README and docs/ pages that scripts/docs-lint.js checks.
+// Two rules are off. MD013: paragraphs are written one to a line, so lines
+// are long. MD060: the repository's tables write delimiter rows as |---|---|
+// beside spaced cells, in every document, and this keeps them alike.
+{
+  "config": {
+    "default": true,
+    "MD013": false,
+    "MD060": false
+  },
+  "globs": ["README.md", "docs/tutorial.md", "docs/evidence.md", "docs/explanation/*.md", "docs/reference/*.md"]
+}

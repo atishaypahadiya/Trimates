@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The page's text and images</title>
+<link rel="stylesheet" href="fixture.css">
+<style>
+  /* Shared with content.html; every value from fixtures/itten.system.json. */
+  .narrow { max-width: 36em; }
+  .act { min-width: 2.75rem; min-height: 2.75rem; padding: 0 1rem; background: var(--tint); border-radius: 0.25rem; }
+  a { color: inherit; }
+  /* In px, so 200% text does not push them off a 320 px screen. */
+  .pic { display: block; width: 160px; height: 120px; }
+  .pic.short { height: 80px; }
+  .pic.cover { object-fit: cover; }
+  .shout { text-transform: uppercase; }
+  .ring2:focus-visible { outline: 2px solid #1A1A1A; outline-offset: 2px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>The page's text and images</h1>
+  <section>
+    <h2>A short section</h2>
+    <p class="narrow">A section of a few sentences sits well inside the density the system file sets. It says one thing and stops.</p>
+  </section>
+  <section>
+    <h2>Said once</h2>
+    <p class="narrow">Every sentence on a page should be said in one place, not copied into the next section.</p>
+  </section>
+  <section>
+    <h2>Said differently</h2>
+    <p class="narrow">The next section adds something new instead of repeating what came before it.</p>
+  </section>
+  <section>
+    <h2>Real words</h2>
+    <p class="narrow">The page is written in its own words from the first line.</p>
+    <p class="narrow">Written by Ada Lovelace for the team.</p>
+    <p><button type="button" class="act">Save draft</button></p>
+  </section>
+  <section>
+    <h2>Plain words</h2>
+    <p class="narrow">To see the whole plan, open the second page.</p>
+    <p class="narrow">The new form makes sign-up faster for most readers.</p>
+    <p class="narrow">The rest of the page follows.</p>
+    <p class="narrow">The setting is <strong>on</strong> by default.</p>
+    <p class="narrow">The release works for everyone who updates.</p>
+    <p class="narrow shout">A short notice</p>
+    <p class="narrow">The <a href="#guide">guide to the release</a> is ready.</p>
+  </section>
+  <section>
+    <h2>Images</h2>
+    <img class="pic" src="content/photo-640x480.png" alt="An image with pixels to spare">
+    <img class="pic short cover" src="content/photo-640x480.png" alt="An image cropped to its frame">
+  </section>
+  <section>
+    <h2>Focus</h2>
+    <p><button type="button" class="act">Save draft</button></p>
+    <p><button type="button" class="act ring2">Open draft</button></p>
+  </section>
+</main>
+</body>
+</html>

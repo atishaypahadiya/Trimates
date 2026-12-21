@@ -1,0 +1,1 @@
+const SUPABASE_KEY="sb_publishable_KERCKHOFFS_FIXTURE_NOT_A_KEY";export default SUPABASE_KEY;

@@ -1,0 +1,27 @@
+{
+  "note": "Kerckhoffs fixture: the history gitHistory() writes into .git. Local only, never pushed.",
+  "commits": [
+    {
+      "message": "First version",
+      "time": 1767600000,
+      "files": {
+        "README.md": "# Kerckhoffs fixture\n\nLocal only, never deployed.\n",
+        "package.json": "{\n  \"name\": \"kerckhoffs-fixture-k53\",\n  \"version\": \"0.0.0\",\n  \"private\": true,\n  \"type\": \"module\",\n  \"description\": \"Kerckhoffs fixture. Never installed, never published.\",\n  \"dependencies\": {}\n}\n",
+        "server/db.js": "// Kerckhoffs fixture. Local only, never deployed, never installed.\nimport pg from 'pg';\nexport const pool = new pg.Pool({ connectionString: 'postgresql://shop:KERCKHOFFS_FIXTURE_NOT_A_KEY@db.shop-fixture.internal:5432/shop' });\n",
+        "server/firebase-admin.js": "// Kerckhoffs fixture. Local only, never deployed, never installed.\nimport { cert } from 'firebase-admin/app';\nexport const credential = cert({ projectId: 'kerckhoffs-fixture', privateKey: '-----BEGIN RSA PRIVATE KEY-----\\nKERCKHOFFS_FIXTURE_NOT_A_KEY\\nKERCKHOFFS_FIXTURE_NOT_A_KEY\\n-----END RSA PRIVATE KEY-----\\n' });\n",
+        "server/payments.js": "// Kerckhoffs fixture. Local only, never deployed, never installed.\nexport const key = 'sk_test_KERCKHOFFS_FIXTURE_NOT_A_KEY';\n",
+        "test/payments.test.js": "// Kerckhoffs fixture. Local only, never deployed, never installed.\nexport const key = 'rk_test_KERCKHOFFS_FIXTURE_NOT_A_KEY';\n",
+        "docs/aws.md": "# AWS\n\n    aws configure set aws_access_key_id AKIAIOSFODNN7EXAMPLE\n"
+      }
+    },
+    {
+      "message": "Read secrets from the environment",
+      "time": 1768204800,
+      "files": {
+        "server/db.js": "// Kerckhoffs fixture. Local only, never deployed, never installed.\nimport pg from 'pg';\nexport const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });\n",
+        "server/firebase-admin.js": "// Kerckhoffs fixture. Local only, never deployed, never installed.\nimport { cert } from 'firebase-admin/app';\nexport const credential = cert({ projectId: 'kerckhoffs-fixture', privateKey: process.env.FIREBASE_PRIVATE_KEY });\n",
+        "test/payments.test.js": null
+      }
+    }
+  ]
+}

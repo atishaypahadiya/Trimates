@@ -1,0 +1,15 @@
+{
+  "name": "l13-storefront-serverless",
+  "private": true,
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "migrate": "tsx scripts/migrate.ts"
+  },
+  "dependencies": {
+    "@prisma/client": "6.19.3",
+    "next": "16.5.2",
+    "pg": "8.23.1"
+  }
+}

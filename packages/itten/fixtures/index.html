@@ -1,0 +1,404 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Inspector test print</title>
+<link rel="stylesheet" href="fixture.css">
+<style id="planted">
+/* One planted defect per section. fixtures/defects.json lists them. */
+/* d01 spacing-scale */
+.d01 { padding: 0.8125rem 1rem; }
+/* d02 type-scale */
+.d02 .note { font-size: 0.875em; line-height: 20px; }
+/* d03 near-miss-edge */
+.d03 { text-indent: 2px; }
+/* d04 sibling-gaps */
+.list li:nth-child(3) { margin-top: 0.5rem; }
+/* d05 radius */
+.d05 { border-radius: 6px; }
+/* d06 radius-concentric */
+.inner { border-radius: 12px; }
+/* d07 font-fallback */
+@font-face { font-family: "Fixture Missing"; src: url("missing-font.woff2") format("woff2"); }
+.d07 { font-family: "Fixture Missing", sans-serif; }
+/* d08 contrast */
+.photo p { color: #FFFFFF; }
+/* d09 target-size */
+.tools { gap: 0.25rem; }
+.tools button { width: 18px; height: 18px; }
+.tools svg { width: 10px; height: 10px; }
+/* d10 overflow */
+.banner { min-width: 336px; }
+/* d11 overflow */
+.tag { width: 96px; overflow-wrap: normal; }
+/* d12 clipping */
+.fixed { height: 40px; overflow: hidden; }
+/* d13 overlap */
+.caption { position: absolute; top: 8px; left: 0; }
+/* d15 font-fallback */
+#d15 input { font: revert; }
+/* d14 hairline-subpixel */
+.rule { transform: translateY(0.5px); }
+/* d16 type-scale */
+#d16 .lead { font-size: clamp(1rem, 0.875rem + 0.625vw, 1.125rem); line-height: 24px; }
+/* d17 text-resize */
+#d17 .fine-print { font-size: 14px; }
+/* d18 type-scale */
+#d18 .label { line-height: 1.375rem; }
+/* d23 widow */
+#d23 .note:not(.ref) { max-width: 220px; }
+/* d24 orphan */
+#d24 .cols p { orphans: 1; widows: 1; }
+/* d25 rag */
+#d25 .measure { hyphens: manual; }
+/* d26 text-wrap-balance */
+#d26 h3 { text-wrap: wrap; }
+/* d27 text-wrap-pretty */
+#d27 .measure { text-wrap: wrap; }
+/* d28 hyphenation */
+#d28 .justified { hyphens: manual; }
+/* d29 hanging-punctuation */
+#d29 .quote { text-indent: 0; }
+/* d30 optical-margin */
+#d30 .hero { text-indent: 0; }
+/* d31 motion-timing */
+#d31 .lift { transition-duration: 350ms; }
+/* d32 reduced-motion */
+@media (prefers-reduced-motion: reduce) { #d32 .pulse { animation: pulse 1000ms linear infinite alternate !important; } }
+/* d33 motion-layout */
+#d33 .grow { transition-property: width; }
+#d33 .grow:hover { transform: none; width: 176px; }
+/* d35 flash */
+#d35 .strobe { animation-duration: 100ms; }
+/* d36 type-scale */
+#d36 .tight { line-height: 1.25rem; }
+/* d37 type-scale */
+#d37 .medium { font-weight: 500; }
+/* d38 type-scale */
+#d38 .pull { font-family: "Atkinson Hyperlegible Next", sans-serif; }
+/* d39 spacing-unit */
+#d39 .tint { padding: 12px 16px; }
+/* d40 spacing-scale */
+#d40 .fluid-pad { padding-inline: clamp(1rem, 5vw, 3rem); }
+/* d42 motion-timing */
+#d42 .ring { transition-duration: 400ms; }
+/* d44 broken-word */
+#d44 .data { table-layout: fixed; width: 160px; }
+#d44 .data .name { width: 72px; overflow-wrap: break-word; }
+/* d45 spacing-scale */
+#d45 .data td { padding: 0.3125rem 0.5rem; }
+/* d46 rag */
+#d46 .notes td { hyphens: manual; }
+/* d48 near-miss-edge */
+#d48 tr:nth-child(2) .small { position: relative; top: 1px; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Inspector test print</h1>
+    <p>Each section plants one defect for one inspector check. The clean twin, clean.html, is the same page with every defect fixed.</p>
+    <figure>
+      <svg viewBox="0 0 720 80" width="100%" height="80" role="img" aria-label="Five bars of different heights"><rect x="0" y="0" width="720" height="80" fill="none"/><g fill="currentColor"><rect x="0" y="50" width="137.3" height="30" rx="3"/><rect x="145.7" y="30" width="137.3" height="50" rx="5"/><rect x="291.4" y="10" width="137.3" height="70" rx="2"/></g><text x="440" y="40" font-size="13.7" fill="currentColor">svg text at 13.7</text></svg>
+      <div class="diagram" role="img" aria-label="Three bars drawn with div elements"><span></span><span></span><span></span></div>
+      <figcaption class="small">A figure. Its svg uses a 13.7 px text size and odd radii, and its div diagram uses fractional padding. The inspector measures the outer boxes and skips what is inside.</figcaption>
+    </figure>
+  </header>
+  <section id="d01">
+    <h2>Spacing off the scale</h2>
+    <p class="small">Planted: 13 px padding above and below the text. The scale has 12 and 16.</p>
+    <div class="tint d01">A padded box</div>
+  </section>
+  <section id="d02">
+    <h2>Compounded type size</h2>
+    <p class="small">Planted: 0.875em inside a 0.875rem parent, which renders at 12.25 px.</p>
+    <div class="d02"><p class="note">Small print in a smaller box.</p></div>
+  </section>
+  <section id="d03">
+    <h2>Near-miss edge</h2>
+    <p class="small">Planted: the next line starts 2 px to the right of the text above it.</p>
+    <p class="d03">This line should share the left edge.</p>
+  </section>
+  <section id="d04">
+    <h2>Unequal sibling gaps</h2>
+    <p class="small">Planted: the third item has an extra 8 px top margin, so the gaps run 8, 16, 8.</p>
+    <ul class="list"><li>First item</li><li>Second item</li><li>Third item</li><li>Fourth item</li></ul>
+  </section>
+  <section id="d05">
+    <h2>Radius off the set</h2>
+    <p class="small">Planted: a 6 px radius. The set is 4 and 12.</p>
+    <div class="tint d05">A rounded box</div>
+  </section>
+  <section id="d06">
+    <h2>Non-concentric corners</h2>
+    <p class="small">Planted: the inner box keeps the outer 12 px radius inside a 4 px inset; concentric is 8 px.</p>
+    <div class="outer"><div class="inner">A nested box</div></div>
+  </section>
+  <section id="d07">
+    <h2>Font fallback</h2>
+    <p class="small">Planted: the first family points at a file that does not exist, so the text falls back to a platform font.</p>
+    <p class="d07">This text should be in a web font.</p>
+  </section>
+  <section id="d08">
+    <h2>Contrast against rendered pixels</h2>
+    <p class="small">Planted: white text over a light raster image. Its computed background is transparent, so only the rendered pixels show the problem.</p>
+    <div class="photo"><canvas width="720" height="96" aria-hidden="true"></canvas><p>Text over an image</p></div>
+  </section>
+  <section id="d09">
+    <h2>Target size</h2>
+    <p class="small">Planted: two 18 px icon buttons 4 px apart.</p>
+    <div class="tools"><button type="button" aria-label="Add"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></button><button type="button" aria-label="Remove"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 12h14"/></svg></button></div>
+  </section>
+  <section id="d10">
+    <h2>Page overflow at a narrow width</h2>
+    <p class="small">Planted: a box with a 336 px minimum width. At 320 px the page scrolls sideways; from 360 px it fits.</p>
+    <div class="tint banner">A wide box</div>
+  </section>
+  <section id="d11">
+    <h2>Text spilling out of its box</h2>
+    <p class="small">Planted: a long word that cannot break, in a 96 px box.</p>
+    <div class="tag">Uncompromisingly</div>
+  </section>
+  <section id="d12">
+    <h2>Clipping at 200% text</h2>
+    <p class="small">Planted: a fixed 40 px height with overflow hidden. The text fits at the default text size and is cut off when the browser text size is doubled.</p>
+    <div class="fixed">Fits at 100%</div>
+  </section>
+  <section id="d13">
+    <h2>Overlapping text</h2>
+    <p class="small">Planted: a caption positioned 8 px down, over the line above it.</p>
+    <div class="stack"><p>A line of text</p><p class="caption">A caption</p></div>
+  </section>
+  <section id="d15">
+    <h2>Form control font</h2>
+    <p class="small">Planted: an empty text field left with the browser's own control font.</p>
+    <input type="text" aria-label="An empty field">
+  </section>
+  <section id="d14">
+    <h2>Hairline off the pixel grid</h2>
+    <p class="small">Planted: a 1 px rule moved down half a pixel.</p>
+    <div class="rule"></div>
+  </section>
+  <section id="d16">
+    <h2>Undeclared fluid size</h2>
+    <p class="small">Planted: a lead paragraph set with clamp() from 16 to 18 px, a range the system does not declare. The h1 on both pages is fluid too, but declared, so it must not be reported.</p>
+    <p class="lead">A lead paragraph that grows with the window.</p>
+  </section>
+  <section id="d17">
+    <h2>Text locked in px</h2>
+    <p class="small">Planted: a caption set at 14px, which stays 14 px when the reader doubles the browser text size.</p>
+    <p class="fine-print">Set in pixels, deaf to the reader.</p>
+  </section>
+  <section id="d18">
+    <h2>Two steps at one size</h2>
+    <p class="small">Planted: a label at the body size with a 22 px line height. The system has two 16 px steps, body at 24 px and label at 20 px, so it fits neither.</p>
+    <p class="label">A label at the body size, set tighter</p>
+  </section>
+  <section id="d19">
+    <h2>Failed request</h2>
+    <p class="small">Planted: the figure draws from d19-missing.json, which does not exist. The page catches the 404 and shows a message in its place, so no script error is raised.</p>
+    <div class="d19-figure"></div>
+    <script>
+      fetch('d19-missing.json').then((r) => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+        .then((d) => { document.querySelector('.d19-figure').innerHTML = '<p>' + d.label + '</p>'; })
+        .catch((e) => { document.querySelector('.d19-figure').innerHTML = '<p>This figure could not be drawn: ' + e.message + '</p>'; });
+    </script>
+  </section>
+  <section id="d20">
+    <h2>Drawn after the page went still</h2>
+    <p class="small">Planted: the figure draws 2.5 s after the load event, long after the page has gone still (nothing added for the settle window, 0.5 to 1.5 s).</p>
+    <div class="d20-figure"></div>
+    <script>
+      addEventListener('load', () => setTimeout(() => { document.querySelector('.d20-figure').innerHTML = '<p>Drawn 2.5 s after load</p>'; }, 2500));
+    </script>
+    <svg class="d20-chart" width="96" height="24" aria-hidden="true"></svg>
+    <script>
+      // On both pages: a chart drawn again on every resize, with ids from a counter. Not late.
+      let d20n = 0;
+      const d20draw = () => { document.querySelector('#d20 .d20-chart').innerHTML = '<path id="d20-arc-' + (d20n++) + '" d="M0 20 Q48 0 96 20" fill="none" stroke="currentColor"/>'; };
+      d20draw(); addEventListener('resize', d20draw);
+    </script>
+  </section>
+  <section id="d23" data-itten-ignore="measure" data-itten-ignore-subtree>
+    <h2>Widow</h2>
+    <p class="small">Planted: a narrower measure, 220 px, leaves the last word alone, and text-wrap: pretty cannot move it.</p>
+    <p class="note">Short notes end on one word sometimes.</p>
+    <p class="note ref">Data set, version 1.0.1, Zenodo. doi:10.5281/zenodo.24158992</p>
+    <p class="note ref">A chapter in an edited book on the discovery of the planet, with its preprint: arXiv:2108.06305</p>
+    <p class="note ref">The figures are built from notes in the repository, each named for its step: docs/notes/P1B_challis_detection.json</p>
+    <ul class="list refs"><li><span>Brookes</span>, C. J. 1970.</li><li><span>Bouvard</span>, A. 1821.</li></ul>
+    <p class="narrow">Post to the neighbourhood feed</p>
+  </section>
+  <section id="d24" data-itten-ignore="measure" data-itten-ignore-subtree>
+    <h2>Orphan across columns</h2>
+    <p class="small">Planted: orphans and widows of 1, so the second paragraph leaves one line at the foot of the first column.</p>
+    <div class="cols"><p>The first paragraph runs to four lines in its column here.</p><p>The second runs on longer, and breaks across the two columns of the box below the first.</p></div>
+  </section>
+  <section id="d25" data-itten-ignore="measure" data-itten-ignore-subtree>
+    <h2>Hole in the rag</h2>
+    <p class="small">Planted: hyphenation is off, so a long word leaves a line far short of the measure.</p>
+    <p class="measure">Our correspondents were uncompromisingly incomprehensible about telecommunications infrastructure and its characteristically unpredictable upkeep and its maintenance.</p>
+  </section>
+  <section id="d26">
+    <h2>Unbalanced heading</h2>
+    <p class="small">Planted: text-wrap is plain wrap, so the heading leaves a short second line.</p>
+    <h3 class="measure">A heading that wraps onto a short second line</h3>
+  </section>
+  <section id="d27" data-itten-ignore="measure" data-itten-ignore-subtree>
+    <h2>Plain wrapping</h2>
+    <p class="small">Planted: text-wrap is plain wrap, so the last line holds one word; text-wrap: pretty would bring a second word down.</p>
+    <p class="measure">A paragraph of a few lines, set the plain way, can end on a last line far too short to sit beside the others.</p>
+  </section>
+  <section id="d28" data-itten-ignore="measure" data-itten-ignore-subtree>
+    <h2>Justified without hyphenation</h2>
+    <p class="small">Planted: justified text in a narrow measure with hyphenation off, so the word spaces stretch.</p>
+    <p class="measure justified">Justification spreads the words across the measure, and without hyphenation the narrow column opens wide rivers between them.</p>
+  </section>
+  <section id="d29">
+    <h2>Punctuation that should hang</h2>
+    <p class="small">Planted: the opening quote sits inside the text edge, though the system hangs punctuation.</p>
+    <p class="quote">“Quotation marks hang outside the text edge,” the system says, so the letters align.</p>
+  </section>
+  <section id="d30">
+    <h2>Optical edge of display type</h2>
+    <p class="small">Planted: the large O sits on the box edge, so its ink starts inside the edge of the text below.</p>
+    <p class="hero" data-itten-ignore="near-miss-edge">Orbit</p>
+    <p>Hold the edge of this line against the round letter above.</p>
+  </section>
+  <section id="d31">
+    <h2>Duration off the system</h2>
+    <p class="small">Planted: the hover transition runs 350 ms. The system has 100, 250 and 1000 ms.</p>
+    <div class="tint lift">Hover to lift</div>
+    <div class="tint reveal">Dimmed, then restored</div>
+    <script>
+      // On both pages: a 250 ms transition reversed after 150 ms, which the browser shortens. Not off the system.
+      requestAnimationFrame(() => requestAnimationFrame(() => { const r = document.querySelector('#d31 .reveal'); r.classList.add('dim'); setTimeout(() => r.classList.remove('dim'), 150); }));
+    </script>
+  </section>
+  <section id="d32">
+    <h2>Motion under Reduce Motion</h2>
+    <p class="small">Planted: the pulse keeps looping when the reader asks for reduced motion.</p>
+    <div class="pulse" aria-hidden="true"></div>
+  </section>
+  <section id="d33">
+    <h2>Animated width</h2>
+    <p class="small">Planted: the hover transition animates width, so the page is laid out again on every frame.</p>
+    <div class="tint grow">Hover to widen</div>
+  </section>
+  <section id="d34">
+    <h2>Dropped frames while scrolling</h2>
+    <p class="small">Planted: the box's scroll handler holds the main thread for 80 ms each time it fires.</p>
+    <div class="scroller" tabindex="0" aria-label="A scrolling box"><div class="scroller-content"></div></div>
+    <script>
+      document.querySelector('#d34 .scroller').addEventListener('scroll', () => { const t = performance.now(); while (performance.now() - t < 80) { /* busy */ } });
+    </script>
+  </section>
+  <section id="d35">
+    <h2>Flashing</h2>
+    <p class="small">Planted: the panel alternates dark and light every 100 ms, five flashes a second over its whole area.</p>
+    <div class="strobe" aria-hidden="true"></div>
+  </section>
+  <section id="d36">
+    <h2>Matched on weight</h2>
+    <p class="small">Planted: regular text set at 16/20, the line height of the bold label step. Matched on size alone it passes as a label; at weight 400 it is body text, whose step sets 24.</p>
+    <p class="tight">Regular text with a <strong>bold run</strong>.</p>
+  </section>
+  <section id="d37">
+    <h2>Weight off the steps</h2>
+    <p class="small">Planted: 16 px text at weight 500. The steps at 16 px are body at 400 and label at 600.</p>
+    <p class="medium">A weight no step has.</p>
+  </section>
+  <section id="d38">
+    <h2>Family of another role</h2>
+    <p class="small">Planted: the pull quote is set in the text family. The quote step, 24/32 at weight 400, is set in the display family.</p>
+    <p class="pull">A pull quote</p>
+  </section>
+  <section id="d39">
+    <h2>Spacing in px</h2>
+    <p class="small">Planted: the box's padding is written as 12px 16px. At the default text size it matches the rem padding of every other box; at 200% text it stays put while the text doubles.</p>
+    <div class="tint">Padding in rem</div>
+  </section>
+  <section id="d40">
+    <h2>Fluid spacing off its range</h2>
+    <p class="small">Planted: side padding from clamp(1rem, 5vw, 3rem). The system declares a fluid range from 16 px at 320 px wide to 48 px at 1120 px, which is clamp(1rem, 0.2rem + 4vw, 3rem); 5vw runs ahead of it between those widths.</p>
+    <div class="tint fluid-pad">Fluid side padding</div>
+  </section>
+  <section id="d41">
+    <h2>Long frames on the reference device</h2>
+    <p class="small">Planted: the box's scroll handler does a fixed amount of work, 200 rounds of the two loops the benchmark index times, about 140 ms on the reference device (benchmark index 400) and a fraction of that on a fast machine at full speed. The inspector slows the CPU to the reference device, so the frames run long there on any machine.</p>
+    <div class="scroller" tabindex="0" aria-label="A second scrolling box"><div class="scroller-content"></div></div>
+    <script>
+      // Each round builds a 10,000-character string and copies a 100,000-item array, as the benchmark index does.
+      { const a = Array.from({ length: 100000 }, (_, i) => i), b = new Array(100000).fill(0); let d41 = 0;
+        document.querySelector('#d41 .scroller').addEventListener('scroll', () => {
+          for (let k = 0; k < 200; k++) { let s = ''; for (let j = 0; j < 10000; j++) s += 'a'; d41 += s.length; for (let j = 0; j < 100000; j++) b[j] = a[j]; }
+        }); }
+    </script>
+  </section>
+  <section id="d42">
+    <h2>Motion started by focus</h2>
+    <p class="small">Planted: the focus ring transition runs 400 ms. Only the keyboard starts it: a mouse click does not match :focus-visible, and hovering does nothing.</p>
+    <button type="button" class="ring">Focus ring</button>
+  </section>
+  <section id="d43">
+    <h2>Motion started by a click</h2>
+    <p class="small">Planted: pressing the toggle animates margin-left, so the page is laid out again on every frame.</p>
+    <button type="button" class="toggle" aria-pressed="false">Toggle</button>
+    <script>
+      { const b = document.querySelector('#d43 .toggle'); b.addEventListener('click', () => b.setAttribute('aria-pressed', String(b.getAttribute('aria-pressed') !== 'true'))); }
+    </script>
+    <style>#d43 .toggle { transition-property: margin-left; } #d43 .toggle[aria-pressed="true"] { transform: none; margin-left: 0.5rem; }</style>
+  </section>
+  <section id="d44">
+    <h2>Words broken without a hyphen</h2>
+    <p class="small">Planted: the table is laid out fixed, its first column 72 px wide, with overflow-wrap: break-word, so names longer than the column break mid-word without a hyphen ("Bouvar|d's", "Verrier'|s"). Seen on a real site in WebKit, where an automatic table layout let break-word narrow the column the same way.</p>
+    <table class="data"><tbody><tr><td class="name">Bouvard's tables</td><td>1821</td></tr><tr><td class="name">Le Verrier's orbit</td><td>1846</td></tr></tbody></table>
+    <p class="note ref-mark" data-itten-ignore="widow orphan rag text-wrap-pretty text-wrap-balance hyphenation"><span class="mark">La</span> <span>Lalande's</span></p>
+  </section>
+  <section id="d45">
+    <h2>Spacing in a table in a figure</h2>
+    <p class="small">Planted: the table's cells are padded 5 px above and below. The scale has 4 and 8. A figure's table is text, measured like the rest of the page.</p>
+    <figure><table class="data"><tbody><tr><td>Bouvard</td><td>1821</td></tr><tr><td>Le Verrier</td><td>1846</td></tr></tbody></table><figcaption class="small">Table 1. Two tables of Uranus.</figcaption></figure>
+  </section>
+  <section id="d46">
+    <h2>Hole in the rag in a table cell</h2>
+    <p class="small">Planted: hyphenation is off in the note column of a table in a figure, so a long word leaves a line far short of the column. The column gives the note the same 240 px measure as d25.</p>
+    <figure><table class="data notes"><tbody><tr><td>1846</td></tr><tr><td>Our correspondents were uncompromisingly incomprehensible about the communications infrastructure and its notoriously unpredictable upkeep and maintenance.</td></tr></tbody></table><figcaption class="small">Table 2. A dated note.</figcaption></figure>
+  </section>
+  <section id="d47">
+    <h2>Sized once, at load</h2>
+    <p class="small">Planted: a script sets the box's width in px from its column when the page loads, and never again. Opened at any width the box fits; made narrower after loading, it runs off the page. Only the resize pass sees it.</p>
+    <div class="d47-box"><p>A box as wide as its column was when the page loaded.</p></div>
+    <script>
+      addEventListener('load', () => { const b = document.querySelector('.d47-box'); b.style.width = b.parentElement.clientWidth + 'px'; });
+    </script>
+  </section>
+  <section id="d48">
+    <h2>Baselines across type sizes</h2>
+    <p class="small">Planted: in the second row the note is moved 1 px down, off the baseline it shares with the figure beside it. In the first row a figure at the title step (24 px) and a note at the small step (14 px) share a baseline on both pages, and must not be reported: ITTEN 0.3.2 estimated baselines from canvas font metrics, which WebKit rounds to whole pixels, and put these two 0.6 px apart.</p>
+    <table class="data totals"><tbody><tr><td class="sum">1,250</td><td class="small">a year, before tax</td></tr><tr><td class="sum">980</td><td class="small">a year, after tax</td></tr></tbody></table>
+  </section>
+  <section id="d49" data-itten-ignore="measure" data-itten-ignore-subtree>
+    <h2>A line that begins with a separator</h2>
+    <p class="small">Planted: an ordinary space on each side of each "·", so the byline can break before one; it is set as wide as its first item, so it does, at every width and in every engine, and the second line begins "·". The note below has a space before its semicolon, so its second line begins ";". On both pages a third line begins with the bar of an absolute value, "|O − C|", which opens a word and must not be reported, though the bar and the letter are in elements of their own. A fourth byline is narrower than 4 em (the line checks that need a measure skip it; line-start reads it) and breaks before a plain word: a decoy, never reported.</p>
+    <p class="small byline"><span class="whole">Ada Lovelace</span> · 1843 · notes A to G</p>
+    <p class="small byline"><span class="whole">Bouvard, 1821</span> ; Paris</p>
+    <p class="small byline"><span class="whole">Median of</span> |<i>O</i> − <i>C</i>|</p>
+    <p class="small byline"><span class="whole">Bouvard</span> 1821 Paris</p>
+  </section>
+</main>
+<script>
+  for (const c of document.querySelectorAll('.photo canvas')) {
+    const g = c.getContext('2d'), img = g.createImageData(c.width, c.height);
+    let s = 7;
+    for (let i = 0; i < img.data.length; i += 4) {
+      s = (s * 1103515245 + 12345) % 2147483648;
+      const v = 226 + (s % 24);
+      img.data[i] = v; img.data[i + 1] = v - 2; img.data[i + 2] = v - 6; img.data[i + 3] = 255;
+    }
+    g.putImageData(img, 0, 0);
+  }
+</script>
+</body>
+</html>

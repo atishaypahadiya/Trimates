@@ -1,0 +1,269 @@
+{
+  "schema": "itten-results/1",
+  "version": "0.5.0",
+  "commit": "ca057e4b28f5fec65b3423ef92253c035d7dbfb6",
+  "note": "Measured results the README cites. Each was read from the run's own file, from GitHub or from the changelog by a script kept outside the repository, on the date in written. Dates are UTC unless a field says otherwise. scripts/readme-numbers.js (npm test) holds the README to this file; it does not run anything again.",
+  "written": "2026-12-06",
+  "machines": {
+    "mac": "Apple M4 Pro, 14 cores, 24 GB",
+    "runner": "GitHub's ubuntu-24.04 runner, 4 CPUs, no GPU (SwiftShader)"
+  },
+  "fixtures": {
+    "mac": {
+      "source": "npm run check at ca057e4, its fixture line (dist/fixtures/result.json)",
+      "machine": "mac",
+      "date": "2026-11-21",
+      "macos": "27.2",
+      "defects": 49,
+      "caught": 49,
+      "findings": 57,
+      "truePositives": 57,
+      "twinFindings": 0
+    },
+    "linux": {
+      "source": "self-test run 44867751455 at ca057e4, artifact itten-fixtures-engines, result.json",
+      "machine": "runner",
+      "date": "2026-11-21",
+      "firefox": "159.0",
+      "defects": 49,
+      "caught": 49,
+      "findings": 57,
+      "truePositives": 57,
+      "twinFindings": 0
+    }
+  },
+  "ci": {
+    "tag": {
+      "source": "gh run view 44874132482 (Self-test, branch v0.5.0)",
+      "run": 44874132482,
+      "date": "2026-11-21",
+      "conclusion": "success"
+    }
+  },
+  "parity": {
+    "source": "npm run check at ca057e4, its parity line",
+    "date": "2026-11-21",
+    "macos": "27.2",
+    "oneWorkerSeconds": 582,
+    "sixWorkersSeconds": 276,
+    "identical": true
+  },
+  "format": {
+    "source": "npm run check at ca057e4, its finding-format line",
+    "date": "2026-11-21",
+    "macos": "27.2",
+    "reports": 63,
+    "findings": 250
+  },
+  "check": {
+    "source": "npm run check at ca057e4 in dist/worktrees/check, its last line",
+    "date": "2026-11-21",
+    "macos": "27.2",
+    "seconds": 3818
+  },
+  "testPrint": {
+    "mac": {
+      "source": "the tag's check, dist/fixtures/test-print/report.json",
+      "machine": "mac",
+      "date": "2026-11-21",
+      "macos": "27.2",
+      "error": 12,
+      "warning": 40,
+      "info": 3,
+      "findings": 55,
+      "seconds": 154.5,
+      "workers": 6,
+      "engines": {
+        "chromium": "159.0.8154.6",
+        "webkit": "27.2"
+      },
+      "notRun": {
+        "firefox": "not installed (npx playwright install firefox)"
+      }
+    },
+    "linux": {
+      "source": "self-test run 44867751455, test-print/report.json",
+      "machine": "runner",
+      "date": "2026-11-21",
+      "platform": "linux 7.0.0-1017-azure",
+      "error": 12,
+      "warning": 36,
+      "info": 7,
+      "findings": 55,
+      "seconds": 174.3,
+      "workers": 2,
+      "engines": {
+        "chromium": "159.0.8154.6",
+        "webkit": "27.2",
+        "firefox": "159.0"
+      },
+      "notRun": {}
+    },
+    "hero": {
+      "source": "node inspector/inspect.js http://127.0.0.1:4173/fixtures/index.html --system fixtures/itten.system.json, from the v0.5.0 tag; report.json of that run",
+      "machine": "mac",
+      "date": "2026-12-06",
+      "macos": "27.3",
+      "error": 12,
+      "warning": 40,
+      "info": 3,
+      "findings": 55,
+      "seconds": 150.2,
+      "workers": 12,
+      "engines": {
+        "chromium": "159.0.8154.6",
+        "webkit": "27.2"
+      },
+      "notRun": {
+        "firefox": "the browser failed to start (\"Could not find profile folder.\")"
+      },
+      "startedWhen": "vms 0, locks 0, load 2.77 on 14 CPUs"
+    },
+    "sameFindings": 55,
+    "softwareInfo": 4,
+    "softwareInfoFingerprints": [
+      "page-load|late",
+      "frame-timing|#d34 > div|scroll|full",
+      "frame-timing|#d34 > div|scroll|reference",
+      "frame-timing|#d41 > div|scroll|reference"
+    ]
+  },
+  "fast": {
+    "testPrint": {
+      "source": "the tag's check, dist/fast/test-print/report.json",
+      "date": "2026-11-21",
+      "macos": "27.2",
+      "seconds": 25.7,
+      "error": 6,
+      "warning": 27,
+      "info": 2,
+      "findings": 35
+    },
+    "cleanTwin": {
+      "source": "the tag's check, dist/fast/clean-twin/report.json",
+      "date": "2026-11-21",
+      "macos": "27.2",
+      "seconds": 10,
+      "error": 0,
+      "warning": 0,
+      "info": 0,
+      "findings": 0
+    }
+  },
+  "mutation": {
+    "sample": {
+      "source": "the tag's check, dist/mutation-sample/mutation.json",
+      "date": "2026-12-16",
+      "macos": "27.3",
+      "seed": 1,
+      "mutants": 19,
+      "caught": 19
+    },
+    "full": {
+      "source": "the Mutation workflow (.github/workflows/mutation.yml), run 49741589878: node scripts/mutation-test.js --pages 50 --slots 4 --seed 100",
+      "date": "2026-12-16",
+      "runner": "GitHub, ubuntu-24.04",
+      "seed": 100,
+      "perCheck": 200,
+      "mutants": 3800,
+      "caught": 3800
+    },
+    "fix": {
+      "source": "node scripts/mutation-test.js --fix, before the tag; its log",
+      "date": "2026-11-19",
+      "dateZone": "Pacific time",
+      "macos": "27.2",
+      "seed": 100,
+      "pxToRem": {
+        "mutants": 24,
+        "clean": 24
+      },
+      "nbspSeparator": {
+        "mutants": 12,
+        "clean": 12
+      },
+      "reducedMotion": {
+        "mutants": 12,
+        "clean": 12
+      },
+      "toStep": {
+        "mutants": 11,
+        "clean": 9
+      }
+    }
+  },
+  "upgrade": {
+    "source": "CHANGELOG.md, 0.5.0, \"Upgrading from 0.3.5, measured\"; compare-versions runs 44748576342 and 44748591038",
+    "machine": "runner",
+    "date": "2026-11-20",
+    "testPrint": {
+      "new": 0,
+      "gone": 0,
+      "changed": 4,
+      "findings": 55
+    },
+    "neptune": {
+      "new": 0,
+      "gone": 0,
+      "changed": 0
+    }
+  },
+  "todomvc": {
+    "source": "dist/runs/2026-11-27/todomvc/run.sh: the tag's inspector, without a system file, at nice 15, on the page served by scripts/serve.js from the repository root; root-fast/report.json and root-quick/report.json",
+    "repository": "tastejs/todomvc",
+    "commit": "ff43b02e59dfa604386bb382034b2cd07c2bcd8a",
+    "page": "examples/react/dist/index.html",
+    "machine": "mac",
+    "startedWhen": "vms 3, locks 0, load 5.15 on 14 CPUs",
+    "command": "node inspector/inspect.js http://127.0.0.1:4174/examples/react/dist/index.html [--fast] --fail-on never",
+    "fast": {
+      "date": "2026-11-27",
+      "macos": "27.3",
+      "seconds": 11.4,
+      "error": 5,
+      "warning": 2,
+      "info": 1,
+      "findings": 8,
+      "byCheck": {
+        "overflow": 2,
+        "target-size": 4,
+        "spacing-scale": 1,
+        "hairline-subpixel": 1
+      },
+      "browsers": {
+        "chromium": "159.0.8154.6"
+      },
+      "notRun": {}
+    },
+    "quick": {
+      "date": "2026-11-27",
+      "macos": "27.3",
+      "seconds": 33.1,
+      "error": 6,
+      "warning": 16,
+      "info": 1,
+      "findings": 23,
+      "byCheck": {
+        "overflow": 2,
+        "target-size": 5,
+        "spacing-scale": 1,
+        "text-resize": 1,
+        "spacing-unit": 13,
+        "hairline-subpixel": 1
+      },
+      "browsers": {
+        "chromium": "159.0.8154.6",
+        "webkit": "27.2"
+      },
+      "notRun": {
+        "firefox": "the browser failed to start (\"Could not find profile folder.\")"
+      }
+    }
+  },
+  "set": {
+    "source": "gh release view, the latest release of each repository",
+    "date": "2026-12-06",
+    "kerckhoffs": "0.3.1",
+    "erlang": "0.1.0"
+  }
+}
