@@ -450,6 +450,18 @@ describe('addRunWorktree', () => {
       await nothingWritten(dir, head, newId(), /grafts/);
     }, 30_000);
 
+    // git writes a run's record wherever the link leads, under another repository's .git, before Trimates
+    // can see that it went astray.
+    it('when the folder git keeps worktree records in is a link elsewhere', async () => {
+      const victim = repo();
+      git(victim.dir, 'worktree', 'add', '-q', '--detach', join(home, `victim-wt-${count}`));
+      const { dir, head } = repo();
+      symlinkSync(join(victim.dir, '.git', 'worktrees'), join(dir, '.git', 'worktrees'));
+      const theirs = snapshot(join(victim.dir, '.git'));
+      await nothingWritten(dir, head, newId(), /worktree records/);
+      expect(snapshot(join(victim.dir, '.git'))).toEqual(theirs);
+    }, 30_000);
+
     it('for an id that is not one shortId makes, or a head that is not a commit id', async () => {
       const { dir, head } = repo();
       for (const id of ['ABCDEFGH', 'abc', 'abcdefgh/../x', 'abcdefg1']) await nothingWritten(dir, head, id, /not a run id/);

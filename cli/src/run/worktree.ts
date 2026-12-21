@@ -215,6 +215,8 @@ export async function addRunWorktree(root: string, head: string, id: string, opt
   if (state.head !== head) return { error: 'HEAD moved since the run was planned, so the checkout would not be the commit the run was asked about' };
   // Grafts give a commit other parents than it records, and GIT_NO_REPLACE_OBJECTS does not turn them off.
   if (kind(join(state.commonDir, 'info', 'grafts')) !== 'none') return { error: 'this repository has grafts, which make git show other history than its commits record, so Trimates cannot be sure what the checkout would hold' };
+  // git writes a run's record wherever this leads, so a link could put it under another repository's .git.
+  if (!['none', 'folder'].includes(kind(join(state.commonDir, 'worktrees')))) return { error: 'the folder this repository keeps its worktree records in is not a plain folder, so a run’s record could land in another repository' };
   if (options.signal?.aborted) return { error: STOPPED };
 
   const limit = { signal: options.signal, deadline: Date.now() + (options.timeoutMs ?? WORKTREE_TIMEOUT_MS) };
