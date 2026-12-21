@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -154,5 +154,46 @@ describe('git variables inherited that override the settings Trimates runs git w
 
   it('never reads a system gitattributes file, which could name a filter the global config sets up', () => {
     expect(GIT_SAFETY.GIT_ATTR_NOSYSTEM).toBe('1');
+  });
+
+  // Its numbered entries go, so a count left behind would name entries git cannot find, and every git a
+  // coding agent or an inspector ran would stop at once.
+  it('leave no count of settings behind with the settings it counted', () => {
+    const inherited = { ...plainEnv, GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'core.fsmonitor', GIT_CONFIG_VALUE_0: 'x' };
+    for (const env of [commandEnv(inherited), agentEnv(inherited, {})]) {
+      const r = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: project, env, encoding: 'utf8' });
+      expect(r.stderr).toBe('');
+      expect(r.status).toBe(0);
+    }
+  });
+
+  // GIT_TRACE and its kin name a file git writes every command line and path to, wherever that is.
+  it('never have git Trimates runs, or an agent, write a trace to a file they name', () => {
+    const traces = ['GIT_TRACE', 'GIT_TRACE2', 'GIT_TRACE2_EVENT', 'GIT_TRACE2_PERF', 'GIT_TRACE_PACKET', 'GIT_TRACE_SETUP', 'GIT_TRACE_PERFORMANCE', 'GIT_TRACE_CURL'];
+    const inherited = { ...plainEnv, ...Object.fromEntries(traces.map((n) => [n, join(home, `${n}.log`)])) };
+    for (const env of [commandEnv(inherited), agentEnv(inherited, {})]) for (const name of traces) expect(env[name], name).toBeUndefined();
+    const file = join(home, 'probe-trace.log');
+    process.env.GIT_TRACE = file;
+    try {
+      for (const name of traces) expect(gitEnv()[name], name).toBeUndefined();
+      expect(probeRepo(project, home)).toMatchObject({ kind: 'git' });
+      expect(existsSync(file)).toBe(false);
+    } finally {
+      delete process.env.GIT_TRACE;
+    }
+  });
+});
+
+describe('a linked worktree of a repository with its own attributes', () => {
+  // git reads info/attributes from the repository's own .git, not the worktree's record, so a check of the
+  // record alone would let a filter the attributes name run outside the fence.
+  it('is refused, as the repository itself is', () => {
+    const main = repo('attributes-main', 'a.txt');
+    const linked = join(home, 'attributes-linked');
+    git(main, 'worktree', 'add', '-q', '--detach', linked);
+    mkdirSync(join(main, '.git', 'info'), { recursive: true });
+    writeFileSync(join(main, '.git', 'info', 'attributes'), '* filter=x\n');
+    expect(probeRepo(main, home)).toMatchObject({ kind: 'unsafe', why: expect.stringMatching(/own attributes/) });
+    expect(probeRepo(linked, home)).toMatchObject({ kind: 'unsafe', why: expect.stringMatching(/own attributes/) });
   });
 });

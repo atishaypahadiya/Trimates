@@ -517,10 +517,13 @@ export function repoRisk(dir: string, env: Record<string, string> = {}): string 
   if (!keys) return 'git could not list this repository’s settings, so Trimates cannot check what it would run';
   if (keys.some((k) => /^filter\./i.test(k))) return 'this repository sets up filter programs for git to run';
   if (keys.length) return `this repository’s git config sets ${keys.slice(0, 3).join(', ')}${keys.length > 3 ? ` and ${keys.length - 3} more` : ''}, which Trimates does not run git with unasked`;
-  // The empty-tree attributes stop .gitattributes, not .git/info/attributes.
+  // The empty-tree attributes stop .gitattributes, not .git/info/attributes, which git reads from the
+  // repository's own .git even in a linked worktree, whose record holds none.
   const gitDir = git(['rev-parse', '--absolute-git-dir'], dir, env);
   if (!gitDir) return undefined;
-  if (existsSync(`${gitDir}/info/attributes`)) return 'this repository has its own attributes, which can run programs';
+  const commonDir = git(['rev-parse', '--path-format=absolute', '--git-common-dir'], dir, env);
+  if (!commonDir) return 'git could not say where this repository keeps its history, so Trimates cannot check what it would run';
+  if (existsSync(`${gitDir}/info/attributes`) || existsSync(`${commonDir}/info/attributes`)) return 'this repository has its own attributes, which can run programs';
   return nestedRisk(entries(listing, true), dir, env);
 }
 

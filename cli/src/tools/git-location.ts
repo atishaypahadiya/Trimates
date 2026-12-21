@@ -17,7 +17,8 @@ export function withoutGitLocation<T extends NodeJS.ProcessEnv>(env: T): T {
 export function withoutInheritedGit<T extends NodeJS.ProcessEnv>(env: T): T {
   const out = withoutGitLocation(env);
   for (const name of GIT_OVERRIDING) delete out[name];
-  // Numbered entries past the count Trimates sets are never read, but one inherited count is replaced, not added to.
-  for (const name of Object.keys(out)) if (/^GIT_CONFIG_(KEY|VALUE)_\d+$/.test(name)) delete out[name];
+  // The count goes with its entries: left alone it would name entries git cannot find, and stop every git.
+  // GIT_TRACE and its kin name a file git writes each command line and path to.
+  for (const name of Object.keys(out)) if (/^GIT_CONFIG_(COUNT|(KEY|VALUE)_\d+)$|^GIT_TRACE/.test(name)) delete out[name];
   return out;
 }
