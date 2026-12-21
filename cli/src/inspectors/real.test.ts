@@ -15,12 +15,16 @@ import { inspect } from './runner.js';
 // Each is found on PATH, or at TRIMATES_KERCKHOFFS (its bin/kerckhoffs.js), TRIMATES_ITTEN (its
 // inspector/inspect.js) or TRIMATES_ERLANG (its bin/erlang.js), linked from a folder of the test's own.
 const REAL = process.env.TRIMATES_REAL_INSPECTORS === '1';
-const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'trimates-real-inspect-')));
-afterAll(() => rmSync(scratch, { recursive: true, force: true }));
+// Made on first use: with every test skipped, as without TRIMATES_REAL_INSPECTORS, afterAll never runs.
+let made: string | undefined;
+const scratch = () => (made ??= realpathSync(mkdtempSync(join(tmpdir(), 'trimates-real-inspect-'))));
+afterAll(() => {
+  if (made) rmSync(made, { recursive: true, force: true });
+});
 
 function program(name = 'kerckhoffs', given = process.env.TRIMATES_KERCKHOFFS, script = false): string | undefined {
   if (!given) return onPath(name, process.env, { readable: script });
-  const bin = join(scratch, `bin-${name}`);
+  const bin = join(scratch(), `bin-${name}`);
   mkdirSync(bin, { recursive: true });
   if (!existsSync(join(bin, name))) symlinkSync(given, join(bin, name));
   return join(bin, name);
@@ -51,7 +55,7 @@ describe.skipIf(!REAL)('the real Kerckhoffs', () => {
     const [found] = await detectInspectors(env);
     expect(found).toMatchObject({ id: 'kerckhoffs', status: 'found' });
 
-    const project = join(scratch, 'shop');
+    const project = join(scratch(), 'shop');
     mkdirSync(join(project, 'supabase', 'migrations'), { recursive: true });
     // Made up here, so no key-shaped text sits in the source.
     const key = `sk_test_${randomBytes(18).toString('base64url').replace(/[-_]/g, 'a')}`;
@@ -82,7 +86,7 @@ describe.skipIf(!REAL)('the real Itten', () => {
     const found = (await detectInspectors(env)).find((f) => f.id === 'itten');
     expect(found).toMatchObject({ status: 'found' });
 
-    const project = join(scratch, 'landing');
+    const project = join(scratch(), 'landing');
     const site = join(project, 'dist');
     mkdirSync(site, { recursive: true });
     writeFileSync(join(project, 'package.json'), JSON.stringify({ name: 'landing', private: true }));
@@ -138,7 +142,7 @@ describe.skipIf(!REAL)('the real Erlang', () => {
   it('reads a throwaway service with only a .env.example, finds the call with no deadline in a complete report, and changes no file there or in its own checkout', async () => {
     const { path, env, checkout } = erlang();
     expect((await detectInspectors(env)).find((f) => f.id === 'erlang')).toMatchObject({ status: 'found' });
-    const project = join(scratch, 'service');
+    const project = join(scratch(), 'service');
     mkdirSync(join(project, 'src'), { recursive: true });
     writeFileSync(join(project, 'package.json'), JSON.stringify({ name: 'service', private: true, type: 'module' }));
     writeFileSync(join(project, 'src', 'payments.js'), 'export async function charge(amount) {\n  const res = await fetch("https://payments.example.com/charge", { method: "POST", body: JSON.stringify({ amount }) });\n  return res.json();\n}\n');
@@ -160,7 +164,7 @@ describe.skipIf(!REAL)('the real Erlang', () => {
   it('names the key and the file of a direct database connection in a .env.example holding secrets, and none of their values', async () => {
     const { path, env, checkout } = erlang();
     // Erlang's own fixture for a serverless app with pools, whose findings quote the host of the URL they read.
-    const project = join(scratch, 'serverless');
+    const project = join(scratch(), 'serverless');
     cpSync(join(checkout, 'fixtures', 'L13-pool-sizing', 'serverless', 'planted'), project, { recursive: true });
     // Made up here, so no secret-shaped text sits in the source.
     const ref = Array.from(randomBytes(20), (b) => String.fromCharCode(97 + (b % 26))).join('');

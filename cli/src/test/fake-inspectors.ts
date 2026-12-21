@@ -1,6 +1,7 @@
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { afterAll } from 'vitest';
 
 // What a fake inspector does when it runs. report: what it writes to --out, as an object (JSON) or text as
 // it is; none writes nothing. lines: what it prints. The rest tries what an inspector must never manage:
@@ -81,10 +82,15 @@ if (plan.connect) {
 }
 
 // Where a fake writes down how it was called: a folder of its own, since the fence keeps an inspector from
-// writing in its own code's folder.
+// writing in its own code's folder. Each goes when the test file ends: a worker thread never sees the
+// process exit, so a cleanup waiting for that left one behind per fake on every run.
+const logDirs: string[] = [];
+afterAll(() => {
+  for (const dir of logDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
 function logFile(): string {
   const dir = mkdtempSync(join(tmpdir(), 'trimates-fake-log-'));
-  process.once('exit', () => rmSync(dir, { recursive: true, force: true }));
+  logDirs.push(dir);
   return join(dir, 'calls.jsonl');
 }
 

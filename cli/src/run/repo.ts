@@ -1,12 +1,13 @@
 import { spawnSync } from 'node:child_process';
-import { realpathSync, statSync } from 'node:fs';
+import { lstatSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { delimiter, resolve } from 'node:path';
+import { delimiter, dirname, join, resolve, sep } from 'node:path';
 import { gitEnv, repoRisk } from '../tools/shell.js';
 
 export type RepoState = { kind: 'none' } | { kind: 'unsafe'; why: string } | { kind: 'git'; root: string; commonDir: string; head: string | null; dirty: boolean };
 
 const NO_ANSWER = 'git did not answer in this folder, so Trimates cannot tell what state its repository is in';
+const NOT_OWN = 'the .git in this folder leads to a repository that is not this folder’s own, so Trimates leaves it alone';
 
 const real = (path: string) => {
   try {
@@ -24,6 +25,42 @@ const isFolder = (path: string) => {
   }
 };
 
+const exists = (path: string) => lstatSync(path, { throwIfNoEntry: false }) !== undefined;
+
+const read = (path: string) => {
+  try {
+    return readFileSync(path, 'utf8').replace(/\n$/, '');
+  } catch {
+    return undefined;
+  }
+};
+
+// Whether the git directory git found for the folder at root is that folder's own. A .git folder can name
+// another repository as its common dir, and a .git file can name any git directory, so a folder someone
+// handed over could have a run write its record into another repository's .git and check out its code.
+// Only the layouts git itself makes are taken: a repository's own .git folder; a linked worktree's record,
+// whose gitdir file, git's back-link, names this folder's .git; and a submodule's folder under the .git/modules
+// of a folder above, whose core.worktree is this folder. All paths are real ones.
+export function ownGitDir(root: string, gitDir: string, commonDir: string): boolean {
+  const dotGit = join(root, '.git');
+  const stat = lstatSync(dotGit, { throwIfNoEntry: false });
+  if (stat?.isDirectory()) return gitDir === dotGit && commonDir === gitDir && !exists(join(gitDir, 'commondir'));
+  if (!stat?.isFile()) return false;
+  if (dirname(gitDir) === join(commonDir, 'worktrees')) {
+    const back = read(join(gitDir, 'gitdir'));
+    return back !== undefined && real(resolve(gitDir, back)) === dotGit;
+  }
+  if (commonDir !== gitDir || exists(join(gitDir, 'commondir'))) return false;
+  for (let above = dirname(root); ; above = dirname(above)) {
+    if (gitDir.startsWith(join(above, '.git', 'modules') + sep)) {
+      const config = spawnSync('git', ['config', '--file', join(gitDir, 'config'), '--get', 'core.worktree'], { cwd: gitDir, env: gitEnv(), stdio: ['ignore', 'pipe', 'ignore'], timeout: 3000 });
+      const worktree = config.status === 0 ? config.stdout.toString().replace(/\n$/, '') : '';
+      return worktree !== '' && real(resolve(gitDir, worktree)) === root;
+    }
+    if (dirname(above) === above) return false;
+  }
+}
+
 // What git says about the project folder, read without writing to it or running anything the repository
 // set up. home is a parameter only so tests can stand in a folder for it.
 export function probeRepo(dir: string, home = homedir()): RepoState {
@@ -34,22 +71,24 @@ export function probeRepo(dir: string, home = homedir()): RepoState {
   // project lives below home. A ceiling at the folder itself would lose that, and a check that the top
   // level is the folder would refuse it. The settings are checked with the same ceiling, so they are those
   // of the repository the probe then reads.
-  const ceiling = { GIT_CEILING_DIRECTORIES: [real(home), process.env.GIT_CEILING_DIRECTORIES].filter(Boolean).join(delimiter) };
+  // Replace refs would have git read another commit's tree, or another tag's target, in place of HEAD's.
+  const ceiling = { GIT_CEILING_DIRECTORIES: [real(home), process.env.GIT_CEILING_DIRECTORIES].filter(Boolean).join(delimiter), GIT_NO_REPLACE_OBJECTS: '1' };
   const why = repoRisk(dir, ceiling);
   if (why) return { kind: 'unsafe', why };
 
   const git = (args: string[]) =>
     spawnSync('git', ['--no-pager', '--no-optional-locks', ...args], { cwd: dir, env: gitEnv(ceiling), stdio: ['ignore', 'pipe', 'ignore'], timeout: 3000 });
 
-  const where = git(['rev-parse', '--show-toplevel', '--git-common-dir']);
+  const where = git(['rev-parse', '--path-format=absolute', '--show-toplevel', '--absolute-git-dir', '--git-common-dir']);
   if (where.status === null) return { kind: 'unsafe', why: NO_ANSWER };
   if (where.status !== 0) return { kind: 'none' };
   const paths = where.stdout.toString().replace(/\n$/, '').split('\n');
-  if (paths.length !== 2) return { kind: 'unsafe', why: 'git named a folder with a line break in it, which Trimates cannot read plainly' };
-  // git prints the common dir relative to the folder it ran in, unless it is elsewhere, as a worktree's is.
-  const [root, commonDir] = [real(paths[0]!), real(resolve(dir, paths[1]!))];
+  if (paths.length !== 3) return { kind: 'unsafe', why: 'git named a folder with a line break in it, which Trimates cannot read plainly' };
+  const [root, gitDir, commonDir] = paths.map((p) => real(p)) as [string, string, string];
+  if (!ownGitDir(root, gitDir, commonDir)) return { kind: 'unsafe', why: NOT_OWN };
 
-  const head = git(['rev-parse', '--verify', '-q', 'HEAD']);
+  // HEAD can name an annotated tag, whose own id is not a commit's.
+  const head = git(['rev-parse', '--verify', '-q', 'HEAD^{commit}']);
   if (head.status === null) return { kind: 'unsafe', why: NO_ANSWER };
 
   // A repository nested inside keeps its own settings, which the check above never read, and status would
