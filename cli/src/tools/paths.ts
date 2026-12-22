@@ -37,6 +37,9 @@ export function resolvePath(path: string, { cwd, home = homedir() }: Where): str
 // The root folder already ends in the separator.
 const within = (path: string, dir: string) => path === dir || path.startsWith(dir.endsWith(sep) ? dir : dir + sep);
 
+// Whether one file or folder name is a credential's, as Trimates' tools refuse it.
+export const secretName = (name: string) => SECRET_NAMES.some((re) => re.test(name));
+
 function named(path: string, home: string): boolean {
   if (HOME_SECRETS.some((s) => within(path, join(home, s)))) return true;
   return path.split(sep).some((part) => SECRET_NAMES.some((re) => re.test(part)));

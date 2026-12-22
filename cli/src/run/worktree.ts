@@ -1,8 +1,10 @@
 import { spawn } from 'node:child_process';
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmdirSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmdirSync, rmSync, writeFileSync } from 'node:fs';
 import { mkdtemp } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, delimiter, dirname, join, resolve } from 'node:path';
+import { secretName } from '../tools/paths.js';
 import { gitEnv, KILL_GRACE_MS, killGroup, partialCloneNote } from '../tools/shell.js';
 import { probeRepo } from './repo.js';
 import type { RunWorktree } from './types.js';
@@ -415,4 +417,139 @@ export async function bundleRunWorktree(wt: RunWorktree, file: string, options: 
   if (made.stopped) return { error: made.stopped };
   if (made.code !== 0) return { error: `git could not copy the run’s commit: ${firstLine(made.stderr)}` };
   return { bundled: true };
+}
+
+const inCheckout = (wt: RunWorktree, args: string[], options: WorktreeOptions) =>
+  git(args, wt.path, ceiling(dirname(wt.path)), { signal: options.signal, deadline: Date.now() + (options.timeoutMs ?? WORKTREE_TIMEOUT_MS) });
+const NOT_AS_MADE = { error: 'the run’s checkout is not as Trimates made it, so nothing more is done in it' };
+// Trimates' fence keeps the signing programs from running, so a signing setting of the person's could only
+// make the commit fail.
+const UNSIGNED = ['-c', 'commit.gpgsign=false'];
+
+// What the agent changed in the checkout, committed under the person's own git name with message. A link or a
+// nested repository is never committed: either could point what reads the branch afterwards outside it.
+export async function commitRunWorktree(wt: RunWorktree, base: string, message: string, options: WorktreeOptions = {}): Promise<{ commit: string } | { unchanged: true } | { error: string }> {
+  const stray = await strayInRunWorktree(wt, base, options);
+  if (stray) return { error: stray };
+  const added = await inCheckout(wt, ['add', '--all', '--', '.'], options);
+  if (added.stopped) return { error: added.stopped };
+  if (added.code !== 0) return { error: `git could not take in the change: ${firstLine(added.stderr)}` };
+  const staged = await inCheckout(wt, ['diff', '--cached', '--raw', '-z', '--no-renames'], options);
+  if (staged.stopped) return { error: staged.stopped };
+  if (staged.code !== 0) return { error: `git could not list the change: ${firstLine(staged.stderr)}` };
+  if (!staged.stdout) return { unchanged: true };
+  const modes = staged.stdout.split('\0').filter((f) => f.startsWith(':')).map((f) => f.split(' ')[1]);
+  if (modes.some((m) => m === '120000' || m === '160000')) {
+    await inCheckout(wt, ['reset', '--quiet', '--', '.'], options);
+    return { error: 'the change made a link or a nested repository, which Trimates does not commit' };
+  }
+  const made = await inCheckout(wt, [...UNSIGNED, 'commit', '--quiet', '--no-verify', '--message', message], options);
+  if (made.stopped) return { error: made.stopped };
+  if (made.code !== 0) return { error: `git could not commit the change: ${firstLine(made.stderr)}` };
+  const head = await inCheckout(wt, ['rev-parse', '--verify', 'HEAD'], options);
+  return head.code === 0 ? { commit: head.stdout.trim() } : { error: `git could not say what it committed: ${firstLine(head.stderr)}` };
+}
+
+// Whatever an attempt left in the checkout, committed or not, gone: the checkout as it was at HEAD.
+export async function discardInRunWorktree(wt: RunWorktree, options: WorktreeOptions = {}): Promise<{ discarded: true } | { error: string }> {
+  if (!asMade(wt)) return NOT_AS_MADE;
+  const reset = await inCheckout(wt, ['reset', '--quiet', '--hard', 'HEAD'], options);
+  const clean = reset.code === 0 ? await inCheckout(wt, ['clean', '-ffdxq'], options) : reset;
+  return clean.code === 0 ? { discarded: true } : { error: clean.stopped ?? `git could not put the checkout back: ${firstLine(clean.stderr)}` };
+}
+
+// One commit as a patch, for an attempt that did not hold to be kept outside the branch.
+export async function patchOfCommit(wt: RunWorktree, commit: string, options: WorktreeOptions = {}): Promise<{ patch: string } | { error: string }> {
+  if (!asMade(wt)) return NOT_AS_MADE;
+  const r = await inCheckout(wt, ['format-patch', '-1', '--stdout', '--no-signature', commit], options);
+  return r.code === 0 ? { patch: r.stdout } : { error: r.stopped ?? `git could not write the patch: ${firstLine(r.stderr)}` };
+}
+
+// The checkout back at base with only keep on top, each in order: attempts that did not hold are dropped. A
+// commit that no longer applies without the ones dropped is named, and the checkout left at the last that did.
+export async function rebuildRunWorktree(wt: RunWorktree, base: string, keep: string[], options: WorktreeOptions = {}): Promise<{ head: string; kept: string[]; dropped: string[] } | { error: string }> {
+  if (!asMade(wt)) return NOT_AS_MADE;
+  const reset = await inCheckout(wt, ['reset', '--quiet', '--hard', base], options);
+  if (reset.code !== 0) return { error: reset.stopped ?? `git could not go back to ${base.slice(0, 7)}: ${firstLine(reset.stderr)}` };
+  const clean = await inCheckout(wt, ['clean', '-ffdxq'], options);
+  if (clean.code !== 0) return { error: clean.stopped ?? `git could not clear the checkout: ${firstLine(clean.stderr)}` };
+  const kept: string[] = [];
+  const dropped: string[] = [];
+  for (const commit of keep) {
+    const picked = await inCheckout(wt, [...UNSIGNED, 'cherry-pick', '--allow-empty', commit], options);
+    if (picked.stopped) return { error: picked.stopped };
+    if (picked.code === 0) {
+      const head = await inCheckout(wt, ['rev-parse', '--verify', 'HEAD'], options);
+      kept.push(head.stdout.trim());
+      continue;
+    }
+    await inCheckout(wt, ['cherry-pick', '--abort'], options);
+    dropped.push(commit);
+  }
+  const head = await inCheckout(wt, ['rev-parse', '--verify', 'HEAD'], options);
+  return head.code === 0 ? { head: head.stdout.trim(), kept, dropped } : { error: `git could not say where the checkout is: ${firstLine(head.stderr)}` };
+}
+
+// A branch in the person's repository at commit, for the fixes that held; never one that is there already.
+export async function branchFromRunWorktree(wt: RunWorktree, name: string, commit: string, options: WorktreeOptions = {}): Promise<{ branch: string } | { error: string }> {
+  if (!asMade(wt)) return NOT_AS_MADE;
+  const valid = await inCheckout(wt, ['check-ref-format', '--branch', name], options);
+  if (valid.code !== 0) return { error: `${name} is not a name git takes for a branch` };
+  const made = await inCheckout(wt, ['branch', '--no-track', name, commit], options);
+  if (made.code !== 0) return { error: made.stopped ?? `git could not make the branch ${name}: ${firstLine(made.stderr)}` };
+  return { branch: name };
+}
+
+// The files the run changed since base, as paths in the checkout.
+export async function changedSince(wt: RunWorktree, base: string, options: WorktreeOptions = {}): Promise<{ files: string[] } | { error: string }> {
+  if (!asMade(wt)) return NOT_AS_MADE;
+  const r = await inCheckout(wt, ['diff', '--name-only', '-z', '--no-renames', base, 'HEAD'], options);
+  return r.code === 0 ? { files: r.stdout.split('\0').filter(Boolean) } : { error: r.stopped ?? `git could not list the changed files: ${firstLine(r.stderr)}` };
+}
+
+const MAX_ENTRIES = 200_000;
+
+// What an agent left in the checkout that Trimates will not run git on or commit, or undefined. Its fence
+// refuses each of these as they are made, but a rename is judged by where it lands, so one made in a scratch
+// folder could be moved in: a .git below the top, a link that is new or leads elsewhere than the commit's, a
+// file or folder named as a credential that the commit did not have, or anything that is not a file or folder.
+// Only git's objects are read for the commit's side, never the checkout's own settings.
+export async function strayInRunWorktree(wt: RunWorktree, base: string, options: WorktreeOptions = {}): Promise<string | undefined> {
+  if (!asMade(wt)) return NOT_AS_MADE.error;
+  const format = await inCheckout(wt, ['rev-parse', '--show-object-format'], options);
+  const listed = await inCheckout(wt, ['ls-tree', '-r', '-t', '-z', '--full-tree', base], options);
+  if (format.code !== 0 || listed.code !== 0) return listed.stopped ?? format.stopped ?? `git could not list the commit's files: ${firstLine(listed.stderr || format.stderr)}`;
+  const algorithm = format.stdout.trim() === 'sha256' ? 'sha256' : 'sha1';
+  const tracked = new Map<string, { mode: string; id: string }>();
+  for (const entry of listed.stdout.split('\0')) {
+    const m = /^(\d+) \w+ ([0-9a-f]+)\t(.+)$/s.exec(entry);
+    if (m) tracked.set(m[3]!, { mode: m[1]!, id: m[2]! });
+  }
+  const blobId = (text: string) => createHash(algorithm).update(`blob ${Buffer.byteLength(text)}\0`).update(text).digest('hex');
+  let seen = 0;
+  const walk = (dir: string, rel: string): string | undefined => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      if (++seen > MAX_ENTRIES) return `the checkout holds more than ${MAX_ENTRIES} files and folders, too many to check`;
+      const path = rel ? `${rel}/${entry.name}` : entry.name;
+      if (path === '.git') continue;
+      if (entry.name.toLowerCase() === '.git') return `${path} is a git folder or file inside the checkout`;
+      const was = tracked.get(path);
+      if (entry.isSymbolicLink()) {
+        if (was?.mode !== '120000' || blobId(readlinkSync(join(dir, entry.name))) !== was.id) return `${path} is a link the commit did not have`;
+        continue;
+      }
+      if (!entry.isFile() && !entry.isDirectory()) return `${path} is neither a file nor a folder`;
+      if (secretName(entry.name) && !was) return `${path} is named as a credential, and the commit did not have it`;
+      if (entry.isDirectory()) {
+        const inner = walk(join(dir, entry.name), path);
+        if (inner) return inner;
+      }
+    }
+    return undefined;
+  };
+  try {
+    return walk(wt.path, '');
+  } catch (error) {
+    return `Trimates could not look through the checkout: ${(error as Error).message}`;
+  }
 }

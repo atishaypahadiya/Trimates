@@ -187,6 +187,9 @@ export function fenceProfile(fence: Fence): string {
           `(deny file-write*${writable.map((p) => ` (regex #"^${literal(p)}/(.*/)?${nocase('\\.git')}(/.*)?$")`).join('')}${writable.flatMap((p) => SECRET_PARTS.map((part) => ` (regex #"^${literal(p)}/(.*/)?${part}(/.*)?$")`)).join('')})`,
           `(deny file-link${subpaths(writable)})`,
           `(deny file-write-create (require-all (require-any${subpaths(writable)}) (vnode-type SYMLINK)))`,
+          // The checkout as itself and each folder above it: moved out and back, or swapped for one made in a
+          // scratch folder, it would come back holding whatever was put in it there.
+          `(deny file-write*${[...writable, ...above(writable)].map((p) => ` (literal ${quote(p)})`).join('')})`,
         ]
       : []),
     ...(guarded.length ? [`(deny file-write*${subpaths(guarded)}${fixed})`] : []),

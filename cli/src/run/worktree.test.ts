@@ -6,7 +6,7 @@ import { basename, delimiter, dirname, join } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { shortId } from './ids.js';
 import type { RunWorktree } from './types.js';
-import { addRunWorktree, LOCK_REASON, lockReason, pruneRunWorktrees, removeRunWorktree } from './worktree.js';
+import { addRunWorktree, branchFromRunWorktree, changedSince, commitRunWorktree, discardInRunWorktree, LOCK_REASON, lockReason, patchOfCommit, pruneRunWorktrees, rebuildRunWorktree, removeRunWorktree } from './worktree.js';
 
 // The setup and the proofs that a hostile setting really runs its program use git as a person would, with
 // none of the overrides Trimates adds, none of the GIT_* variables of whatever started the tests, and a global
@@ -786,4 +786,93 @@ describe('pruneRunWorktrees', () => {
       rmSync(parent, { recursive: true, force: true });
     }
   }, 30_000);
+});
+
+describe('fixing in a run’s checkout', () => {
+  const fixRepo = () => {
+    const r = repo({ prepare: (d) => writeFileSync(join(d, 'app.js'), 'one\n') });
+    git(r.dir, 'config', 'user.name', 'Pat Person');
+    git(r.dir, 'config', 'user.email', 'pat@example.com');
+    return r;
+  };
+  const logOf = (wt: RunWorktree) => git(wt.path, 'log', '--format=%an <%ae> %s', '-3');
+
+  it('commits what changed under the person’s own name, with no hook and no signing, and says when nothing did', async () => {
+    const { dir, head, mark } = fixRepo();
+    const hooks = join(dir, 'hooks');
+    mkdirSync(hooks);
+    writeFileSync(join(hooks, 'pre-commit'), `#!/bin/sh\ntouch '${mark}'\n`, { mode: 0o755 });
+    git(dir, 'config', 'core.hooksPath', hooks);
+    git(dir, 'config', 'commit.gpgsign', 'true');
+    const wt = await add(dir, head);
+    expect(await commitRunWorktree(wt, head, 'Nothing')).toEqual({ unchanged: true });
+    writeFileSync(join(wt.path, 'app.js'), 'two\n');
+    const r = await commitRunWorktree(wt, head, 'Fix csp-missing on GET /');
+    expect(r).toEqual({ commit: expect.stringMatching(/^[0-9a-f]{40}$/) });
+    expect(logOf(wt).split('\n')[0]).toBe('Pat Person <pat@example.com> Fix csp-missing on GET /');
+    expect(existsSync(mark)).toBe(false);
+  });
+
+  it('commits nothing when the checkout holds a .git below the top, a new link, or a credential moved in', async () => {
+    const { dir, head } = fixRepo();
+    const wt = await add(dir, head);
+    const cases: [string, () => void, RegExp][] = [
+      ['nested .git', () => mkdirSync(join(wt.path, 'vendor', '.GIT', 'hooks'), { recursive: true }), /vendor\/\.GIT is a git folder/],
+      ['new link', () => symlinkSync('/etc/hosts', join(wt.path, 'hosts')), /hosts is a link the commit did not have/],
+      ['credential', () => writeFileSync(join(wt.path, '.env'), 'KEY=1\n'), /\.env is named as a credential/],
+    ];
+    for (const [, plant, says] of cases) {
+      plant();
+      expect(await commitRunWorktree(wt, head, 'Fix')).toEqual({ error: expect.stringMatching(says) });
+      expect(await discardInRunWorktree(wt)).toEqual({ discarded: true });
+      expect(git(wt.path, 'rev-parse', 'HEAD')).toBe(head);
+    }
+    expect(readdirSync(wt.path).sort()).toEqual(['.git', 'a.txt', 'app.js']);
+  });
+
+  it('keeps a link the commit already had, as long as it leads where it did', async () => {
+    const { dir, head } = repo({ prepare: (d) => symlinkSync('a.txt', join(d, 'alias')) });
+    git(dir, 'config', 'user.name', 'Pat Person');
+    git(dir, 'config', 'user.email', 'pat@example.com');
+    const wt = await add(dir, git(dir, 'rev-parse', 'HEAD'));
+    writeFileSync(join(wt.path, 'a.txt'), 'b\n');
+    expect(await commitRunWorktree(wt, wt.head, 'Fix')).toEqual({ commit: expect.any(String) });
+    unlinkSync(join(wt.path, 'alias'));
+    symlinkSync('/etc/hosts', join(wt.path, 'alias'));
+    expect(await commitRunWorktree(wt, wt.head, 'Fix')).toEqual({ error: 'alias is a link the commit did not have' });
+  });
+
+  it('rebuilds the branch from the fixes that held, dropping one that no longer applies without a dropped one, and saves attempts as patches', async () => {
+    const { dir, head } = fixRepo();
+    const wt = await add(dir, head);
+    const step = async (file: string, text: string, message: string) => {
+      writeFileSync(join(wt.path, file), text);
+      const r = await commitRunWorktree(wt, head, message);
+      if (!('commit' in r)) throw new Error(JSON.stringify(r));
+      return r.commit;
+    };
+    const a = await step('app.js', 'one\nA\n', 'Fix a');
+    const b = await step('b.js', 'B\n', 'Fix b');
+    const c = await step('b.js', 'B\nC\n', 'Fix c');
+    expect(await patchOfCommit(wt, b)).toEqual({ patch: expect.stringContaining('+B') });
+    const rebuilt = await rebuildRunWorktree(wt, head, [a, c]);
+    expect(rebuilt).toEqual({ head: expect.any(String), kept: [expect.any(String)], dropped: [c] });
+    expect(readFileSync(join(wt.path, 'app.js'), 'utf8')).toBe('one\nA\n');
+    expect(existsSync(join(wt.path, 'b.js'))).toBe(false);
+    expect(await changedSince(wt, head)).toEqual({ files: ['app.js'] });
+    expect(logOf(wt).split('\n')[0]).toBe('Pat Person <pat@example.com> Fix a');
+  });
+
+  it('makes the branch in the person’s repository at the commit given, and never over one that is there', async () => {
+    const { dir, head } = fixRepo();
+    const wt = await add(dir, head);
+    writeFileSync(join(wt.path, 'app.js'), 'two\n');
+    const fixed = await commitRunWorktree(wt, head, 'Fix');
+    if (!('commit' in fixed)) throw new Error('no commit');
+    expect(await branchFromRunWorktree(wt, 'trimates/kerckhoffs/abc', fixed.commit)).toEqual({ branch: 'trimates/kerckhoffs/abc' });
+    expect(git(dir, 'rev-parse', 'trimates/kerckhoffs/abc')).toBe(fixed.commit);
+    expect(await branchFromRunWorktree(wt, 'trimates/kerckhoffs/abc', head)).toEqual({ error: expect.stringMatching(/could not make the branch/) });
+    expect(git(dir, 'rev-parse', 'trimates/kerckhoffs/abc')).toBe(fixed.commit);
+    expect(await branchFromRunWorktree(wt, 'bad..name', head)).toEqual({ error: 'bad..name is not a name git takes for a branch' });
+  });
 });

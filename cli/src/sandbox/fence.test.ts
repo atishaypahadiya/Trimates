@@ -379,3 +379,22 @@ describe("a fix run's checkout", () => {
     expect(fenced({ protect: [], home: temp('home'), writable: [checkout()] }, [['mkdir', beside]])).toEqual([`mkdir ${beside}: EPERM`]);
   });
 });
+
+describe("a fix run's checkout, against a move", () => {
+  const checkout = () => {
+    const d = join(homedir(), 'Library', 'Caches', `trimates-fence-move-${process.pid}-${dirs.length}`);
+    mkdirSync(join(d, 'src'), { recursive: true });
+    dirs.push(d);
+    writeFileSync(join(d, '.git'), 'gitdir: /somewhere/.git/worktrees/shop\n');
+    return realpathSync(d);
+  };
+
+  it('cannot itself be moved away, swapped or taken out', () => {
+    const at = checkout();
+    const s = temp('swap');
+    const fence: Fence = { protect: [], home: temp('home'), writable: [at] };
+    expect(fenced(fence, [['rename', at, join(s, 'away')], ['rmdir', at]])).toEqual([`rename ${at}: EPERM`, `rmdir ${at}: EPERM`]);
+    expect(fencedShell(fence, `mv ${dirname(at)} ${s}/caches; echo $?`).out).toMatch(/\n?1\n/);
+    expect(readFileSync(join(at, '.git'), 'utf8')).toBe('gitdir: /somewhere/.git/worktrees/shop\n');
+  });
+});
