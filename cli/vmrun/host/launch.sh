@@ -89,8 +89,10 @@ limactl shell --workdir / "$name" sudo install -d -m 0755 /opt/vmrun
 me=$(limactl shell --workdir / "$name" id -un)
 limactl shell --workdir / "$name" sudo install -d -m 0700 -o "$me" /opt/vmrun/in
 limactl copy "$here/../guest/guest.sh" "$name:/opt/vmrun/in/guest.sh" >>"$log" 2>&1
+limactl copy "$here/../guest/control.mjs" "$name:/opt/vmrun/in/control.mjs" >>"$log" 2>&1
 limactl copy "$recipe" "$name:/opt/vmrun/in/recipe.json" >>"$log" 2>&1
 guest install -m 0755 /opt/vmrun/in/guest.sh /opt/vmrun/guest.sh
+guest install -m 0644 /opt/vmrun/in/control.mjs /opt/vmrun/control.mjs
 guest install -m 0644 /opt/vmrun/in/recipe.json /opt/vmrun/recipe.json
 
 say "provision"
@@ -120,7 +122,7 @@ stage run
 
 # What comes back is data from a machine that ran someone's code: fixed
 # names, a size cap, and it must parse. Nothing from it is executed.
-for f in run.json probe.json egress.json; do
+for f in run.json probe.json egress.json control.json; do
   size=$(guest stat -c %s "/out/$f" 2>/dev/null || echo missing)
   [[ $size =~ ^[0-9]+$ ]] || { say "the guest wrote no $f"; exit 5; }
   (( size <= MAX_JSON_BYTES )) || { say "$f is $size bytes, over the cap"; exit 5; }

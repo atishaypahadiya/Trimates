@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import { accessSync, closeSync, constants, existsSync, fstatSync, openSync, readSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { basename, delimiter, dirname, isAbsolute, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import type { ControlInput } from './control.js';
 import type { AppRecipe } from './recipe.js';
 
 // The runner Trimates ships, beside its own code: dist/run/vm.js and src/run/vm.ts both sit two folders below it.
@@ -12,7 +13,7 @@ const RUN_TIMEOUT_MS = 25 * 60_000;
 const KILL_GRACE_MS = 30_000;
 const MAX_JSON = 5 * 1024 * 1024;
 
-export type VmResult = { appStarted: boolean; probeExit: number | null; report?: string };
+export type VmResult = { appStarted: boolean; probeExit: number | null; report?: string; control?: string };
 export type VmFailure = { error: string; stage?: 'machine' | 'wall' | 'provision' | 'install' | 'tool' | 'run' | 'stopped' };
 
 const printable = (s: string) => s.replace(/[^\x20-\x7e]/g, '').slice(0, 400);
@@ -108,6 +109,8 @@ export type VmRequest = {
   dir: string;
   recipe: AppRecipe;
   tool: { dir: string; script: string };
+  // Trimates' own ordinary requests, sent in the VM before the probe (vmrun/guest/control.mjs).
+  control?: ControlInput;
   out: string;
   env: NodeJS.ProcessEnv;
   home: string;
@@ -136,6 +139,7 @@ export function runInVm(r: VmRequest): Promise<VmResult | VmFailure> {
       egress: r.recipe.egress,
       env: r.recipe.env,
       probe: [r.tool.script, '{dir}', '--out', '{out}', '--live', '{url}'],
+      ...(r.control ? { control: r.control } : {}),
     }),
     { mode: 0o600 },
   );
@@ -198,7 +202,8 @@ export function runInVm(r: VmRequest): Promise<VmResult | VmFailure> {
       if (wall?.holds !== true) return done({ error: 'the VM says its wall did not hold', stage: 'wall' });
       const probeExit = Number.isInteger(parsed.probeExit) ? (parsed.probeExit as number) : null;
       const report = readOut(join(r.out, 'probe.json'));
-      done({ appStarted: parsed.appStarted, probeExit, ...(report && report.trim() !== 'null' ? { report } : {}) });
+      const control = readOut(join(r.out, 'control.json'));
+      done({ appStarted: parsed.appStarted, probeExit, ...(report && report.trim() !== 'null' ? { report } : {}), ...(control && control.trim() !== 'null' ? { control } : {}) });
     };
     child.on('error', () => finish(null));
     child.on('close', finish);

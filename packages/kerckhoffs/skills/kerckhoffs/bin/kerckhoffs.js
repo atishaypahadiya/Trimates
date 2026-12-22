@@ -133,7 +133,7 @@ export function scan(dir, { started = new Date(), only = null, modules = CHECKS,
   if (!read && !live) incomplete.push(`no file in ${subjectOf(given)} was read: the directory is empty, or every file in it is excluded or under node_modules or .git`);
   if (live) {
     mergeLive(findings, only ? live.findings.filter((f) => only.includes(f.check)) : live.findings);
-    run.live = { target: live.target, requests: live.requests, notes: live.notes };
+    run.live = { target: live.target, requests: live.requests, notes: live.notes, probed: live.probed ?? [] };
     incomplete.push(...live.gaps);
   }
   if (liveDb) {

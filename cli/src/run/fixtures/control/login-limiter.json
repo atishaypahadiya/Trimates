@@ -1,0 +1,393 @@
+{
+ "rule": "auth-rate-limit",
+ "before": {
+  "schema": "report/1",
+  "specialist": "kerckhoffs",
+  "status": "complete",
+  "findings": [
+   {
+    "check": "auth-rate-limit",
+    "severity": "error",
+    "message": "POST /api/login is an authentication route with no rate limit: a script can try passwords, codes or sign-ups as fast as the server answers. Limit attempts per account (or email) and per client address, and say what the limits are. Confirmed live: POST /api/login answered 105 wrong sign-in attempts, one at a time, in 5 rounds of 21 under a new name each, with no 429, no Retry-After on a refusal and no falling RateLimit-Remaining, and no round slowed (each round's last five attempts against the probe's first, all less a control GET /api/health (sent before the first attempt and after each round's burst); slowed is a median over 1.5 times 0.0 ms plus 50 ms: 0.0 ms, 0.0 ms, 0.1 ms, 0.0 ms, 0.0 ms): nothing limits guessing. (observed live on http://127.0.0.1:3000.)",
+    "detection": [
+     "static",
+     "live"
+    ],
+    "where": {
+     "endpoints": [
+      {
+       "method": "POST",
+       "route": "/api/login"
+      }
+     ],
+     "locations": [
+      {
+       "file": "server.js",
+       "line": 5
+      }
+     ]
+    }
+   }
+  ],
+  "kerckhoffs": {
+   "live": {
+    "target": "http://127.0.0.1:3000/",
+    "requests": 125,
+    "notes": [
+     "live: the brief names no test accounts (live.accounts, live.signIn), so probes that need a signed-in caller are not run: object-ownership, mass-assignment, client-derived-value, input-bounds, csrf",
+     "live: the brief gives no example requests (live.examples), so mass-assignment, client-derived-value and input-bounds are not replayed"
+    ],
+    "probed": [
+     {
+      "check": "served-dotfiles",
+      "method": "GET",
+      "route": "/.env",
+      "outcome": "not-seen"
+     },
+     {
+      "check": "served-dotfiles",
+      "method": "GET",
+      "route": "/.env.local",
+      "outcome": "not-seen"
+     },
+     {
+      "check": "served-dotfiles",
+      "method": "GET",
+      "route": "/.env.production",
+      "outcome": "not-seen"
+     },
+     {
+      "check": "served-dotfiles",
+      "method": "GET",
+      "route": "/.git/config",
+      "outcome": "not-seen"
+     },
+     {
+      "check": "served-dotfiles",
+      "method": "GET",
+      "route": "/.git/HEAD",
+      "outcome": "not-seen"
+     },
+     {
+      "check": "served-dotfiles",
+      "method": "GET",
+      "route": "/.npmrc",
+      "outcome": "not-seen"
+     },
+     {
+      "check": "csp-missing",
+      "method": "GET",
+      "route": "/",
+      "outcome": "not-seen"
+     },
+     {
+      "check": "csp-unsafe",
+      "method": "GET",
+      "route": "/",
+      "outcome": "not-seen"
+     },
+     {
+      "check": "frame-ancestors",
+      "method": "GET",
+      "route": "/",
+      "outcome": "not-seen"
+     },
+     {
+      "check": "referrer-policy",
+      "method": "GET",
+      "route": "/",
+      "outcome": "not-seen"
+     },
+     {
+      "check": "nosniff",
+      "method": "GET",
+      "route": "/",
+      "outcome": "not-seen"
+     },
+     {
+      "check": "stack-headers",
+      "method": "GET",
+      "route": "/",
+      "outcome": "not-seen"
+     },
+     {
+      "check": "cookie-flags",
+      "method": "GET",
+      "route": "/",
+      "outcome": "not-seen"
+     },
+     {
+      "check": "nosniff",
+      "method": "GET",
+      "route": "/api/health",
+      "outcome": "not-seen"
+     },
+     {
+      "check": "stack-headers",
+      "method": "GET",
+      "route": "/api/health",
+      "outcome": "not-seen"
+     },
+     {
+      "check": "cookie-flags",
+      "method": "GET",
+      "route": "/api/health",
+      "outcome": "not-seen"
+     },
+     {
+      "check": "cors-origin",
+      "method": "GET",
+      "route": "/",
+      "outcome": "not-seen"
+     },
+     {
+      "check": "cors-origin",
+      "method": "GET",
+      "route": "/api/health",
+      "outcome": "not-seen"
+     },
+     {
+      "check": "cors-origin",
+      "method": "POST",
+      "route": "/api/login",
+      "outcome": "not-seen"
+     },
+     {
+      "check": "error-detail",
+      "method": "POST",
+      "route": "/api/login",
+      "outcome": "not-seen"
+     },
+     {
+      "check": "auth-rate-limit",
+      "method": "POST",
+      "route": "/api/login",
+      "outcome": "seen"
+     },
+     {
+      "check": "limiter-spoofable-key",
+      "method": "POST",
+      "route": "/api/login",
+      "outcome": "skipped",
+      "reason": "nothing limits it, so there is no limiter key to spoof"
+     }
+    ]
+   }
+  }
+ },
+ "baseline": {
+  "format": "trimates-control/1",
+  "mode": "baseline",
+  "answers": {
+   "GET /": {
+    "status": 200,
+    "type": "be9aa060bbf650d7",
+    "body": true,
+    "title": "a9c5d47586553bfd",
+    "forms": 1,
+    "scripts": 0,
+    "links": 1,
+    "blocked": []
+   },
+   "POST /api/login": {
+    "status": 401,
+    "type": "6173f7fa6c886a16",
+    "body": true,
+    "keys": "20f3378b4b81d81e"
+   }
+  }
+ },
+ "after": {
+  "schema": "report/1",
+  "specialist": "kerckhoffs",
+  "status": "complete",
+  "findings": [
+   {
+    "check": "auth-rate-limit",
+    "severity": "error",
+    "message": "POST /api/login is an authentication route with no rate limit: a script can try passwords, codes or sign-ups as fast as the server answers. Limit attempts per account (or email) and per client address, and say what the limits are.",
+    "detection": [
+     "static"
+    ],
+    "where": {
+     "endpoints": [
+      {
+       "method": "POST",
+       "route": "/api/login"
+      }
+     ],
+     "locations": [
+      {
+       "file": "server.js",
+       "line": 6
+      }
+     ]
+    }
+   }
+  ],
+  "kerckhoffs": {
+   "live": {
+    "target": "http://127.0.0.1:3000/",
+    "requests": 21,
+    "notes": [
+     "live: the brief names no test accounts (live.accounts, live.signIn), so probes that need a signed-in caller are not run: object-ownership, mass-assignment, client-derived-value, input-bounds, csrf",
+     "live: the brief gives no example requests (live.examples), so mass-assignment, client-derived-value and input-bounds are not replayed"
+    ],
+    "probed": [
+     {
+      "check": "served-dotfiles",
+      "method": "GET",
+      "route": "/.env",
+      "outcome": "not-seen"
+     },
+     {
+      "check": "served-dotfiles",
+      "method": "GET",
+      "route": "/.env.local",
+      "outcome": "not-seen"
+     },
+     {
+      "check": "served-dotfiles",
+      "method": "GET",
+      "route": "/.env.production",
+      "outcome": "not-seen"
+     },
+     {
+      "check": "served-dotfiles",
+      "method": "GET",
+      "route": "/.git/config",
+      "outcome": "not-seen"
+     },
+     {
+      "check": "served-dotfiles",
+      "method": "GET",
+      "route": "/.git/HEAD",
+      "outcome": "not-seen"
+     },
+     {
+      "check": "served-dotfiles",
+      "method": "GET",
+      "route": "/.npmrc",
+      "outcome": "not-seen"
+     },
+     {
+      "check": "csp-missing",
+      "method": "GET",
+      "route": "/",
+      "outcome": "not-seen"
+     },
+     {
+      "check": "csp-unsafe",
+      "method": "GET",
+      "route": "/",
+      "outcome": "not-seen"
+     },
+     {
+      "check": "frame-ancestors",
+      "method": "GET",
+      "route": "/",
+      "outcome": "not-seen"
+     },
+     {
+      "check": "referrer-policy",
+      "method": "GET",
+      "route": "/",
+      "outcome": "not-seen"
+     },
+     {
+      "check": "nosniff",
+      "method": "GET",
+      "route": "/",
+      "outcome": "not-seen"
+     },
+     {
+      "check": "stack-headers",
+      "method": "GET",
+      "route": "/",
+      "outcome": "not-seen"
+     },
+     {
+      "check": "cookie-flags",
+      "method": "GET",
+      "route": "/",
+      "outcome": "not-seen"
+     },
+     {
+      "check": "nosniff",
+      "method": "GET",
+      "route": "/api/health",
+      "outcome": "not-seen"
+     },
+     {
+      "check": "stack-headers",
+      "method": "GET",
+      "route": "/api/health",
+      "outcome": "not-seen"
+     },
+     {
+      "check": "cookie-flags",
+      "method": "GET",
+      "route": "/api/health",
+      "outcome": "not-seen"
+     },
+     {
+      "check": "cors-origin",
+      "method": "GET",
+      "route": "/",
+      "outcome": "not-seen"
+     },
+     {
+      "check": "cors-origin",
+      "method": "GET",
+      "route": "/api/health",
+      "outcome": "not-seen"
+     },
+     {
+      "check": "cors-origin",
+      "method": "POST",
+      "route": "/api/login",
+      "outcome": "not-seen"
+     },
+     {
+      "check": "error-detail",
+      "method": "POST",
+      "route": "/api/login",
+      "outcome": "not-seen"
+     },
+     {
+      "check": "auth-rate-limit",
+      "method": "POST",
+      "route": "/api/login",
+      "outcome": "not-seen"
+     },
+     {
+      "check": "limiter-spoofable-key",
+      "method": "POST",
+      "route": "/api/login",
+      "outcome": "not-seen"
+     }
+    ]
+   }
+  }
+ },
+ "changes": {
+  "format": "trimates-control/1",
+  "mode": "compare",
+  "answers": {
+   "GET /": {
+    "status": [
+     200,
+     200
+    ],
+    "changed": []
+   },
+   "POST /api/login": {
+    "status": [
+     401,
+     401
+    ],
+    "changed": []
+   }
+  }
+ }
+}

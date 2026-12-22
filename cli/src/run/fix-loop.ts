@@ -1,4 +1,5 @@
 import type { Finding } from '../inspectors/types.js';
+import { type Checked, type Plan, readChanges } from './control.js';
 import { type Reproof, reproveLive } from './live-proof.js';
 
 // The fresh VMs one fix run may start, the person's consent promises at most this many. A finding still seen
@@ -6,7 +7,7 @@ import { type Reproof, reproveLive } from './live-proof.js';
 export const MAX_VMS = 3;
 export const STRIKES = 3;
 
-export type FixOutcome = { state: 'fixed' } | { state: 'open'; attempts: number; reason: string; patches: string[] };
+export type FixOutcome = { state: 'fixed'; checked: Checked } | { state: 'open'; attempts: number; reason: string; patches: string[] };
 
 // What the loop does outside itself, each step on the run's checkout.
 export type FixSteps = {
@@ -19,9 +20,10 @@ export type FixSteps = {
   rebuild(keep: string[]): Promise<{ head: string; tree: string; kept: string[]; dropped: string[] } | { error: string }>;
   // One commit kept as a patch outside the branch, where it was saved.
   savePatch(commit: string, name: string): Promise<{ path: string } | { error: string }>;
-  // The checkout's HEAD in a fresh VM: Kerckhoffs' live report on it, the tree it ran on, and how to clean
-  // what it wrote, when that differs from the first proof's.
-  reprove(): Promise<{ report: string; exit: number | null; tree: string; text?: (s: string) => string } | { error: string }>;
+  // The checkout's HEAD in a fresh VM: Kerckhoffs' live report on it, the control's comparison of the
+  // ordinary answers, the tree it ran on, and how to clean what it wrote, when that differs from the first
+  // proof's.
+  reprove(): Promise<{ report: string; exit: number | null; tree: string; control?: string; text?: (s: string) => string } | { error: string }>;
   tell(phase: 'fix' | 'reprove'): void;
 };
 
@@ -46,6 +48,7 @@ export const RETRY = {
   undid: 'it was tried together with a change that undid another fix',
   apart: 'its change no longer applied once another attempt was taken out',
   unproved: 'it could not be reproved',
+  broken: (why: string) => `it broke the app: ${why}. Keep every route answering an ordinary request as it did before`,
   refused: 'Trimates did not commit it: links, nested repositories, files named as credentials and changes to .gitattributes or .gitmodules are never committed',
   failed: 'the agent stopped with an error',
   nothing: 'the agent changed nothing',
@@ -81,11 +84,12 @@ export function fixPrompt(f: Finding, retry?: string): string {
 // open: to be tried; pending: its attempt committed, waiting for a VM; waiting: its attempt changed nothing,
 // so only a VM can say whether another fix covered it; held: its commit fixed it; covered: another's did.
 type State = 'open' | 'pending' | 'waiting' | 'held' | 'covered';
-type Target = { finding: Finding; state: State; strikes: number; commit?: string; last?: string; retry?: string; patches: string[] };
+type Target = { finding: Finding; state: State; strikes: number; commit?: string; last?: string; retry?: string; patches: string[]; checked?: Checked };
 
 // Proved findings, fixed by the agent one at a time and reproved together, one VM a round. before is the
-// live report that proved them; text cleans what the VM wrote, as the proof did.
-export async function fixLoop(findings: Finding[], before: string, text: (s: string) => string, steps: FixSteps, signal?: AbortSignal): Promise<FixResult> {
+// live report that proved them; text cleans what the VM wrote, as the proof did; plans[i] is what checks a
+// fix to findings[i] left the app working.
+export async function fixLoop(findings: Finding[], before: string, text: (s: string) => string, steps: FixSteps, signal?: AbortSignal, plans: Plan[] = []): Promise<FixResult> {
   const targets: Target[] = findings.map((finding) => ({ finding, state: 'open', strikes: 0, patches: [] }));
   const notes: string[] = [];
   // The targets whose commits are on the checkout, in the order they were made.
@@ -100,7 +104,7 @@ export async function fixLoop(findings: Finding[], before: string, text: (s: str
   const fixed = (t: Target) => !broken && (t.state === 'held' || t.state === 'covered');
   const inState = (...states: State[]) => targets.filter((t) => states.includes(t.state));
   const result = (extra: string[] = []): FixResult => {
-    const outcomes = targets.map((t): FixOutcome => (fixed(t) ? { state: 'fixed' } : { state: 'open', attempts: t.strikes, reason: t.last ?? 'it was not tried', patches: t.patches }));
+    const outcomes = targets.map((t): FixOutcome => (fixed(t) && t.checked ? { state: 'fixed', checked: t.checked } : { state: 'open', attempts: t.strikes, reason: t.last ?? 'it was not tried', patches: t.patches }));
     const held = !broken && chain.length > 0 && chain.every((t) => t.state === 'held') && head !== undefined;
     const whole = held && tree !== undefined && proved.has(tree);
     const unsure = held && !whole ? [`Each fix kept was seen to hold, but not reproved together once the attempts that failed were taken out${vms >= MAX_VMS ? `: the run had used its ${MAX_VMS} VMs` : ''}.`] : [];
@@ -144,7 +148,7 @@ export async function fixLoop(findings: Finding[], before: string, text: (s: str
     vms++;
     const again = await steps.reprove();
     if ('error' in again) return again;
-    const proofs = reproveLive(before, again.report, again.exit, findings, again.text ?? text);
+    const proofs = reproveLive(before, again.report, again.exit, findings, again.text ?? text, { plans, changes: readChanges(again.control) });
     return 'error' in proofs ? proofs : { proofs, tree: again.tree };
   };
   const proofOf = (proofs: Reproof[], t: Target) => proofs[targets.indexOf(t)]!;
@@ -152,7 +156,7 @@ export async function fixLoop(findings: Finding[], before: string, text: (s: str
   // this round's attempts, which are blamed for it.
   const judge = async (r: { proofs: Reproof[]; tree: string }, label: string) => {
     const kept = inState('held', 'covered');
-    const undone = kept.filter((t) => proofOf(r.proofs, t).state === 'still');
+    const undone = kept.filter((t) => ['still', 'broken'].includes(proofOf(r.proofs, t).state));
     const trying = inState('pending', 'waiting');
     // Only a new commit can have undone it; with none, the fix itself did not hold.
     if (undone.length && inState('pending').length) {
@@ -160,12 +164,22 @@ export async function fixLoop(findings: Finding[], before: string, text: (s: str
       for (const t of trying) await giveUp(t, `it was tried together with a change that undid the fix for ${rules}`, RETRY.undid, label);
       return;
     }
-    for (const t of undone) await giveUp(t, `it did not hold once the attempts that failed were taken out: ${(proofOf(r.proofs, t) as { reason: string }).reason}`, RETRY.still, label);
+    for (const t of undone) {
+      const p = proofOf(r.proofs, t) as { state: 'still' | 'broken'; reason: string };
+      await giveUp(t, `it did not hold once the attempts that failed were taken out: ${p.reason}`, p.state === 'broken' ? RETRY.broken(p.reason) : RETRY.still, label);
+    }
+    for (const t of kept.filter((x) => !undone.includes(x))) {
+      const p = proofOf(r.proofs, t);
+      if (p.state === 'fixed') t.checked = p.checked;
+    }
     if ([...kept, ...trying].every((t) => proofOf(r.proofs, t).state === 'fixed')) proved.add(r.tree);
     tree = r.tree;
     for (const t of trying) {
       const p = proofOf(r.proofs, t);
-      if (p.state === 'fixed') t.state = t.state === 'pending' ? 'held' : 'covered';
+      if (p.state === 'fixed') {
+        t.state = t.state === 'pending' ? 'held' : 'covered';
+        t.checked = p.checked;
+      } else if (p.state === 'broken') await giveUp(t, p.reason, RETRY.broken(p.reason), label);
       else if (t.state === 'waiting') await giveUp(t, p.state === 'still' ? 'the agent changed nothing' : p.reason, p.state === 'still' ? RETRY.nothing : RETRY.unsure, label);
       else await giveUp(t, p.reason, p.state === 'still' ? RETRY.still : RETRY.unsure, label);
     }

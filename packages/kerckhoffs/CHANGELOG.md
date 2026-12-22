@@ -2,6 +2,26 @@
 
 Each section is the release's notes, as published.
 
+## 0.7.1 (unreleased)
+
+The live report now lists each check it ran and the route it ran it on, so a caller can tell a route judged clean from one never probed. A 5xx answer no longer counts as a rate limit, whatever it sends with it.
+
+### Baseline-affecting
+
+- Fingerprints are unchanged. With `--live`, a sign-in route that answers 5xx with `Retry-After` was read as limited and is now judged by its timing, so it can gain an `auth-rate-limit` finding.
+
+### Added
+
+- **`kerckhoffs.live.probed`**: each live check and route it ran on, with `outcome` (`seen`, `not-seen`, `skipped`, `unclear`) and, when it did not judge the route, `reason` ([contract](docs/CONTRACT.md#live-mode)). A fix that deletes a route also removes it from the route table, so before this a caller saw no finding there and could not tell why.
+
+### Changed
+
+- **`auth-rate-limit`, `limiter-spoofable-key`**: a `Retry-After` is read as a limit on a 4xx answer only. On a 5xx it is an error, and a note says the header was sent. The control route's refusal is read the same way.
+
+### Exit codes on existing projects
+
+- With `--live`, **0 to 1** on an app whose sign-in route answers 5xx with `Retry-After` and doesn't slow: it was read as limited.
+
 ## 0.7.0 (2026-12-20)
 
 `--live-db` asks the owner's local Supabase database whether the database function and protected column findings hold, without changing it. `dependency-advisory` reports as an error each critical or high advisory, from a dated table that ships with Kerckhoffs, that a lockfile's pinned version falls in. Whether the code reaches the vulnerable part is not judged in this release; that is planned for 0.8.0. An `ssrf` miss present since 0.3.0 is fixed.

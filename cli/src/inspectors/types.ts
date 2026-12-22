@@ -19,6 +19,9 @@ export type Finding = {
   line?: number;
   message: string;
   snippet?: string;
+  // The routes it is on, as METHOD /route, when the report gives them beside a file: a fix run checks them
+  // still answer.
+  routes?: string[];
 };
 
 // pass: it judged and found nothing failing. findings: it found something. error: it judged nothing that

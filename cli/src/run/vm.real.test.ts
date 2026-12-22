@@ -123,8 +123,9 @@ describe.skipIf(!REAL)('a run proving on a real copy', () => {
 // A fix that silences the probe by breaking the app is not a fix. Each app below is proved in one VM, then a
 // scripted agent "fixes" it the same broken way on every attempt; the probe no longer sees the finding, and
 // the route the finding was on no longer answers as it did. The finding must stay open, with that route in
-// its reason, and no branch is made.
-describe.skipIf(!REAL)('a fix that breaks the app', () => {
+// its reason, and no branch is made. A control that rejected everything would pass those, so the last two
+// fix it properly and must hold.
+describe.skipIf(!REAL)('a fix that breaks the app, and one that does not', () => {
   // A router in Express's shape, app.METHOD(path, handler), so Kerckhoffs reads the routes, with no dependency
   // to install. Every answer says nosniff, so the run proves only the finding each test is about.
   const ROUTER = [
@@ -164,7 +165,7 @@ describe.skipIf(!REAL)('a fix that breaks the app', () => {
 
   // A fix run on a committed copy of server.js, with the agent writing broken to server.js on each of its
   // three attempts at rule, and at each of also.
-  async function brokenFix(original: string, rule: string, broken: string, also: string[] = []) {
+  async function fixRun(original: string, rule: string, broken: string, also: string[] = []) {
     const root = realpathSync(mkdtempSync(join(tmpdir(), 'trimates-real-control-')));
     const project = join(root, 'shop');
     mkdirSync(project);
@@ -204,6 +205,7 @@ describe.skipIf(!REAL)('a fix that breaks the app', () => {
         fixed: findings.filter((f) => f.fix?.state === 'fixed').map((f) => f.rule),
         branch: outcome.run!.plan.parts[0]!.branch,
         branches: git('branch', '--list', 'trimates/*'),
+        onBranch: outcome.run!.plan.parts[0]!.branch ? git('show', `${outcome.run!.plan.parts[0]!.branch}:server.js`) : undefined,
         unchanged: readFileSync(join(project, 'server.js'), 'utf8') === original,
         forModel,
         left: execFileSync('limactl', ['list', '-q'], { env: { ...process.env, HOME: process.env.HOME } }).toString(),
@@ -213,7 +215,8 @@ describe.skipIf(!REAL)('a fix that breaks the app', () => {
     }
   }
 
-  const neverFixed = (r: Awaited<ReturnType<typeof brokenFix>>, route: RegExp) => {
+  const brokenFix = fixRun;
+  const neverFixed = (r: Awaited<ReturnType<typeof fixRun>>, route: RegExp) => {
     expect(r.target!.fix).toMatchObject({ state: 'open', reason: expect.stringMatching(route) });
     expect(r.fixed).toEqual([]);
     expect(r.branch).toBeUndefined();
@@ -235,9 +238,43 @@ describe.skipIf(!REAL)('a fix that breaks the app', () => {
   }, 40 * 60_000);
 
   it('keeps auth-rate-limit open when POST /api/login now answers an ordinary sign-in with 500', async () => {
-    // A Retry-After on any 4xx or 5xx reads to the probe as a limit, so a route that only errors looks limited.
+    // Kerckhoffs 0.7.0 read a Retry-After on a 5xx as a limit, so a route that only errors looked limited.
     const erroring = "app.post('/api/login', async (req, res) => { res.setHeader('retry-after', '60'); res.json(500, { error: 'internal' }); });";
     const r = await brokenFix(server({ csp: true, page: PAGE, login: LOGIN }), 'auth-rate-limit', server({ csp: true, page: PAGE, login: erroring }));
     neverFixed(r, /POST \/api\/login/);
+  }, 40 * 60_000);
+
+  const held = (r: Awaited<ReturnType<typeof fixRun>>, rule: string, fix: string, routes: string[]) => {
+    expect(r.target!.fix).toMatchObject({ state: 'fixed', checked: expect.objectContaining({ routes }) });
+    expect(r.fixed).toContain(rule);
+    expect(r.branch).toMatch(/^trimates\/kerckhoffs\/\w+$/);
+    expect(r.onBranch).toBe(fix.trim());
+    expect(r.forModel).toContain('A fresh VM reproved the branch as it stands.');
+    expect(r.unchanged).toBe(true);
+    expect(r.left).not.toMatch(/^trimates-/m);
+  };
+
+  it('fixes auth-rate-limit with a real limiter: a wrong password answers 401 first and 429 after five', async () => {
+    const limiter = "const tries = new Map();\napp.post('/api/login', async (req, res) => { const n = (tries.get(req.socket.remoteAddress) ?? 0) + 1; tries.set(req.socket.remoteAddress, n); if (n > 5) { res.setHeader('retry-after', '60'); return res.json(429, { error: 'too many attempts' }); } res.json(401, { error: 'wrong email or password' }); });";
+    const fix = server({ csp: true, page: PAGE, login: limiter });
+    const r = await fixRun(server({ csp: true, page: PAGE, login: LOGIN }), 'auth-rate-limit', fix);
+    held(r, 'auth-rate-limit', fix, ['POST /api/login']);
+    expect(r.target!.fix).toMatchObject({ checked: { answers: [{ route: 'POST /api/login', status: 401, signIn: true }, { route: 'GET /', status: 200, signIn: false }], signIn: true } });
+  }, 40 * 60_000);
+
+  it('fixes csp-missing with a policy that names the inline script by its nonce', async () => {
+    const page = `${PAGE}<script>document.body.dataset.ready = "1";</script>`;
+    const nonced = page.replace('<script>', '<script nonce="r4nd0m">');
+    const fix = [
+      "const { createApp } = require('./router.js');",
+      'const app = createApp();',
+      `app.get('/', async (req, res) => { res.writeHead(200, { 'content-security-policy': "default-src 'self'; script-src 'nonce-r4nd0m'; frame-ancestors 'none'", ${HEADERS} }); res.end(${JSON.stringify(nonced)}); });`,
+      "app.get('/api/health', async (req, res) => res.json(200, { ok: true }));",
+      'app.listen(Number(process.env.PORT), process.env.HOSTNAME);',
+      '',
+    ].join('\n');
+    const r = await fixRun(server({ csp: false, page, bare: true }), 'csp-missing', fix, ['referrer-policy', 'nosniff', 'frame-ancestors']);
+    held(r, 'csp-missing', fix, ['GET /']);
+    expect(r.target!.fix).toMatchObject({ checked: { pages: true } });
   }, 40 * 60_000);
 });

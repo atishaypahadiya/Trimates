@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { Finding } from '../inspectors/types.js';
 import { commitMessage, type FixSteps, fixLoop, fixPrompt, MAX_VMS, RETRY } from './fix-loop.js';
-import { proveLive } from './live-proof.js';
+import { type Baselines, type Plan, planFor } from './control.js';
+import { proveLive, routesProved } from './live-proof.js';
 
 const TEXT = (s: string) => s;
 type Raw = { check: string; detection: string[]; endpoints?: { method: string; route: string }[] };
@@ -11,10 +12,10 @@ const report = (findings: Raw[], status = 'complete') =>
     specialist: 'kerckhoffs',
     status,
     ...(status === 'partial' ? { reason: 'live: the app stopped answering' } : {}),
-    findings: findings.map((f) => ({ check: f.check, severity: 'warning', message: `${f.check} found`, detection: f.detection, where: f.endpoints ? { endpoints: f.endpoints } : { locations: [{ file: 'server.js', line: 2 }] } })),
+    findings: findings.map((f) => ({ check: f.check, severity: 'warning', message: `${f.check} found`, detection: f.detection, where: { ...(f.detection.includes('static') ? { locations: [{ file: 'server.js', line: 2 }] } : {}), ...(f.endpoints ? { endpoints: f.endpoints } : {}) } })),
     kerckhoffs: { live: { target: 'http://127.0.0.1:3000', requests: 7, notes: [] } },
   });
-const CORS: Raw = { check: 'cors-origin', detection: ['static', 'live'] };
+const CORS: Raw = { check: 'cors-origin', detection: ['static', 'live'], endpoints: [{ method: 'GET', route: '/orders' }] };
 const CSP: Raw = { check: 'csp-missing', detection: ['live'], endpoints: [{ method: 'GET', route: '/' }] };
 const NOSNIFF: Raw = { check: 'nosniff', detection: ['live'], endpoints: [{ method: 'GET', route: '/' }] };
 const BEFORE = report([CORS, CSP]);
@@ -26,13 +27,21 @@ const provedIn = (before: string) => {
   return r.findings.filter((f) => f.proof.state === 'proved');
 };
 const proved = provedIn(BEFORE);
+// Each route the findings are on answered an ordinary request with 200 in the proving VM.
+const BASELINES: Baselines = { 'GET /': { status: 200, title: '0123456789abcdef' }, 'GET /orders': { status: 200, keys: 'fedcba9876543210' } };
+const plansFor = (before: string) => {
+  const own = provedIn(before).map(({ proof: _, inspector: __, ...f }) => f);
+  const where = routesProved(before, own, TEXT);
+  return own.map((f, i) => planFor(f.rule, where[i], BASELINES, new Map()) as Plan);
+};
+const FIXED = { state: 'fixed', checked: expect.objectContaining({ answers: expect.arrayContaining([{ route: 'GET /', status: 200, signIn: false }]) }) };
 
 // What one attempt does to the app: fixes its finding, misses it, undoes another's fix, changes nothing, or fails.
 type Move = 'fix' | 'fix-all' | 'miss' | `undo:${string}` | 'none' | 'error';
 type Commit = { id: string; rule: string; move: Move; attempt: number };
 
 // A checkout and a VM, as the loop sees them: the agent's moves are scripted per finding and attempt.
-function world(script: Record<string, Move[]>, over: { reprove?: (n: number) => string | undefined; partial?: (n: number) => boolean; rebuildFails?: boolean; discardFails?: boolean; unsureRule?: (n: number) => string | undefined; checks?: Raw[]; seen?: (vm: number, rule: string) => boolean | undefined; conflicts?: (c: Commit, kept: Commit[]) => boolean; stopAfterAgent?: AbortController } = {}) {
+function world(script: Record<string, Move[]>, over: { breaks?: (vm: number) => string | undefined; reprove?: (n: number) => string | undefined; partial?: (n: number) => boolean; rebuildFails?: boolean; discardFails?: boolean; unsureRule?: (n: number) => string | undefined; checks?: Raw[]; seen?: (vm: number, rule: string) => boolean | undefined; conflicts?: (c: Commit, kept: Commit[]) => boolean; stopAfterAgent?: AbortController } = {}) {
   let chain: Commit[] = [];
   let made: { rule: string; move: Move; attempt: number } | undefined;
   let n = 0;
@@ -44,9 +53,16 @@ function world(script: Record<string, Move[]>, over: { reprove?: (n: number) => 
   const seen = () => {
     const live = (rule: string) => over.seen?.(vms, rule) ?? (!chain.some((c) => (c.rule === rule && c.move === 'fix') || c.move === 'fix-all') || chain.some((c) => c.move === `undo:${rule}`));
     const skipped = over.unsureRule?.(vms);
-    const r = JSON.parse(report((over.checks ?? [CORS, CSP]).filter((f) => live(f.check) && f.check !== skipped), over.partial?.(vms) ? 'partial' : 'complete'));
+    const checks = over.checks ?? [CORS, CSP];
+    const r = JSON.parse(report(checks.filter((f) => live(f.check) && f.check !== skipped), over.partial?.(vms) ? 'partial' : 'complete'));
     if (skipped) r.kerckhoffs.live.notes = [`${skipped}: no route answered`];
+    r.kerckhoffs.live.probed = checks.filter((f) => f.check !== skipped).flatMap((f) => f.endpoints!.map((e) => ({ check: f.check, method: e.method, route: e.route, outcome: live(f.check) ? 'seen' : 'not-seen' })));
     return JSON.stringify(r);
+  };
+  // The control's comparison: every route answers as before, except one the scenario breaks with a 404.
+  const control = () => {
+    const broken = over.breaks?.(vms);
+    return JSON.stringify({ format: 'trimates-control/1', mode: 'compare', answers: Object.fromEntries(Object.keys(BASELINES).map((k) => [k, { status: [200, k === broken ? 404 : 200], changed: k === broken ? ['status'] : [] }])) });
   };
   let vms = 0;
   const steps: FixSteps = {
@@ -100,27 +116,27 @@ function world(script: Record<string, Move[]>, over: { reprove?: (n: number) => 
       vms++;
       log.push(`vm ${treeOf(chain)}`);
       const failed = over.reprove?.(vms);
-      return failed ? { error: failed } : { report: seen(), exit: over.partial?.(vms) ? 3 : 1, tree: treeOf(chain) };
+      return failed ? { error: failed } : { report: seen(), exit: over.partial?.(vms) ? 3 : 1, tree: treeOf(chain), control: control() };
     },
     tell() {},
   };
   return { steps, log, prompts };
 }
 
-const run = (w: ReturnType<typeof world>, signal?: AbortSignal, before = BEFORE) => fixLoop(provedIn(before).map(({ proof: _, inspector: __, ...f }) => f), before, TEXT, w.steps, signal);
+const run = (w: ReturnType<typeof world>, signal?: AbortSignal, before = BEFORE) => fixLoop(provedIn(before).map(({ proof: _, inspector: __, ...f }) => f), before, TEXT, w.steps, signal, plansFor(before));
 
 describe('the fix loop', () => {
   it('fixes every proved finding in one round when each attempt holds, with one commit each and one VM', async () => {
     const w = world({ 'cors-origin': ['fix'], 'csp-missing': ['fix'] });
     const r = await run(w);
-    expect(r).toEqual({ outcomes: [{ state: 'fixed' }, { state: 'fixed' }], head: 'c2', proved: true, vms: 1, notes: [] });
+    expect(r).toEqual({ outcomes: [FIXED, FIXED], head: 'c2', proved: true, vms: 1, notes: [] });
     expect(w.log).toEqual(['agent cors-origin fix', 'commit Fix cors-origin in server.js:2', 'agent csp-missing fix', 'commit Fix csp-missing on GET /', 'vm cors-origin:fix:1|csp-missing:fix:1']);
   });
 
   it('tries a finding again with why the last attempt did not hold, keeps the miss as a patch and off the branch', async () => {
     const w = world({ 'cors-origin': ['fix'], 'csp-missing': ['miss', 'fix'] });
     const r = await run(w);
-    expect(r).toEqual({ outcomes: [{ state: 'fixed' }, { state: 'fixed' }], head: expect.any(String), proved: true, vms: 2, notes: [] });
+    expect(r).toEqual({ outcomes: [FIXED, FIXED], head: expect.any(String), proved: true, vms: 2, notes: [] });
     expect(w.prompts[2]).toContain(`An earlier attempt did not hold: ${RETRY.still}. Try another way.`);
     expect(w.log.slice(4)).toEqual(['vm cors-origin:fix:1|csp-missing:miss:1', 'rebuild cors-origin:fix:1', 'agent csp-missing fix', 'commit Fix csp-missing on GET /', 'vm cors-origin:fix:1|csp-missing:fix:2']);
   });
@@ -129,7 +145,7 @@ describe('the fix loop', () => {
     const w = world({ 'cors-origin': ['fix'], 'csp-missing': ['miss', 'miss', 'miss'] });
     const r = await run(w);
     expect(r.outcomes).toEqual([
-      { state: 'fixed' },
+      FIXED,
       { state: 'open', attempts: 3, reason: 'the live probe still sees it on GET /', patches: ['/runs/r1/patches/csp-missing-1.patch (miss)', '/runs/r1/patches/csp-missing-2.patch (miss)', '/runs/r1/patches/csp-missing-3.patch (miss)'] },
     ]);
     expect(r.vms).toBe(MAX_VMS);
@@ -141,21 +157,21 @@ describe('the fix loop', () => {
   it('reproves the fixes kept once more when the rounds left a VM to spare', async () => {
     const w = world({ 'cors-origin': ['fix'], 'csp-missing': ['miss', 'error', 'none'] });
     const r = await run(w);
-    expect(r).toEqual({ outcomes: [{ state: 'fixed' }, { state: 'open', attempts: 3, reason: 'the agent changed nothing', patches: ['/runs/r1/patches/csp-missing-1.patch (miss)'] }], head: expect.any(String), proved: true, vms: 2, notes: [] });
+    expect(r).toEqual({ outcomes: [FIXED, { state: 'open', attempts: 3, reason: 'the agent changed nothing', patches: ['/runs/r1/patches/csp-missing-1.patch (miss)'] }], head: expect.any(String), proved: true, vms: 2, notes: [] });
     expect(w.log.slice(-5)).toEqual(['agent csp-missing error', 'discard', 'agent csp-missing none', 'discard', 'vm cors-origin:fix:1']);
   });
 
   it('counts a finding another attempt fixed as fixed, with no commit of its own, when its own attempt changed nothing', async () => {
     const w = world({ 'cors-origin': ['fix-all'], 'csp-missing': ['none'] });
     const r = await run(w);
-    expect(r).toEqual({ outcomes: [{ state: 'fixed' }, { state: 'fixed' }], head: 'c1', proved: true, vms: 1, notes: [] });
+    expect(r).toEqual({ outcomes: [FIXED, FIXED], head: 'c1', proved: true, vms: 1, notes: [] });
     expect(w.log).toEqual(['agent cors-origin fix-all', 'commit Fix cors-origin in server.js:2', 'agent csp-missing none', 'discard', 'vm cors-origin:fix-all:1']);
   });
 
   it('judges a covered finding again once the commit that covered it may have gone', async () => {
     const w = world({ 'cors-origin': ['miss', 'fix'], 'csp-missing': ['none', 'fix'] }, { conflicts: () => false });
     const r = await run(w);
-    expect(r.outcomes).toEqual([{ state: 'fixed' }, { state: 'fixed' }]);
+    expect(r.outcomes).toEqual([FIXED, FIXED]);
     // Round one changed nothing for csp-missing and fixed nothing, so it was tried again on its own.
     expect(w.prompts[3]).toContain(`An earlier attempt did not hold: ${RETRY.nothing}.`);
     expect(r.proved).toBe(true);
@@ -167,7 +183,7 @@ describe('the fix loop', () => {
     expect(r.head).toBeUndefined();
     expect(r.vms).toBe(MAX_VMS);
     expect(r.outcomes).toEqual([
-      { state: 'open', attempts: 3, reason: 'the live probe did not run it: cors-origin: no route answered', patches: expect.any(Array) },
+      { state: 'open', attempts: 3, reason: 'the live probe did not run cors-origin on GET /orders', patches: expect.any(Array) },
       { state: 'open', attempts: 1, reason: 'the change that fixed it was taken out, and no VM was left to check it again', patches: [] },
     ]);
     expect(w.log.filter((l) => l.startsWith('agent csp-missing'))).toHaveLength(1);
@@ -177,7 +193,7 @@ describe('the fix loop', () => {
     const w = world({ 'cors-origin': ['fix'], 'csp-missing': ['miss', 'none', 'none'], nosniff: ['none'] }, { checks: [CORS, CSP, NOSNIFF], seen: (vm, rule) => (rule === 'nosniff' ? false : vm === 2 && rule === 'cors-origin' ? true : undefined) });
     const r = await run(w, undefined, BEFORE3);
     expect(r.head).toBeUndefined();
-    expect(r.outcomes[0]).toEqual({ state: 'open', attempts: 1, reason: 'it did not hold once the attempts that failed were taken out: the live probe still sees it', patches: ['/runs/r1/patches/cors-origin-last.patch (fix)'] });
+    expect(r.outcomes[0]).toEqual({ state: 'open', attempts: 1, reason: 'it did not hold once the attempts that failed were taken out: the live probe still sees it on GET /orders', patches: ['/runs/r1/patches/cors-origin-last.patch (fix)'] });
     expect(r.outcomes[2]).toEqual({ state: 'open', attempts: 1, reason: 'the change that fixed it was taken out', patches: [] });
     // Waiting since its cover went, nosniff was not struck for an attempt it never made.
     expect(w.log.filter((l) => l.startsWith('agent nosniff'))).toEqual(['agent nosniff none']);
@@ -187,16 +203,16 @@ describe('the fix loop', () => {
   it('blames the attempts of a round that undid a fix proved before, and keeps that fix', async () => {
     const w = world({ 'cors-origin': ['fix'], 'csp-missing': ['miss', 'undo:cors-origin', 'fix'] });
     const r = await run(w);
-    expect(r.outcomes).toEqual([{ state: 'fixed' }, { state: 'fixed' }]);
+    expect(r.outcomes).toEqual([FIXED, FIXED]);
     expect(r.proved).toBe(true);
     expect(w.prompts[3]).toContain(`An earlier attempt did not hold: ${RETRY.undid}.`);
-    expect(r.outcomes).toEqual([{ state: 'fixed' }, { state: 'fixed' }]);
+    expect(r.outcomes).toEqual([FIXED, FIXED]);
   });
 
   it('never takes a fix for held when the probe that tried it again was partial', async () => {
     const w = world({ 'cors-origin': ['fix', 'fix'], 'csp-missing': ['fix', 'fix'] }, { partial: (n) => n === 1 });
     const r = await run(w);
-    expect(r).toEqual({ outcomes: [{ state: 'fixed' }, { state: 'fixed' }], head: expect.any(String), proved: true, vms: 2, notes: [] });
+    expect(r).toEqual({ outcomes: [FIXED, FIXED], head: expect.any(String), proved: true, vms: 2, notes: [] });
     expect(w.prompts[2]).toContain(`An earlier attempt did not hold: ${RETRY.unsure}.`);
     expect(w.prompts.join('\n')).not.toContain('the app stopped answering');
   });
@@ -222,7 +238,7 @@ describe('the fix loop', () => {
   it('does not count a tree as proved when a fix kept from before could not be told apart on it', async () => {
     const w = world({ 'cors-origin': ['fix'], 'csp-missing': ['miss', 'fix'] }, { unsureRule: (n) => (n === 2 ? 'cors-origin' : undefined) });
     const r = await run(w);
-    expect(r.outcomes).toEqual([{ state: 'fixed' }, { state: 'fixed' }]);
+    expect(r.outcomes).toEqual([FIXED, FIXED]);
     expect(r.vms).toBe(3);
     expect(r.proved).toBe(true);
     expect(w.log.at(-1)).toBe('vm cors-origin:fix:1|csp-missing:fix:2');
@@ -241,7 +257,7 @@ describe('the fix loop', () => {
   it('strikes a fix that no longer applies once a failed attempt under it is taken out', async () => {
     const w = world({ 'cors-origin': ['miss', 'fix'], 'csp-missing': ['fix', 'fix'] }, { conflicts: (c, kept) => c.rule === 'csp-missing' && c.attempt === 1 && kept.length === 0 });
     const r = await run(w);
-    expect(r.outcomes).toEqual([{ state: 'fixed' }, { state: 'fixed' }]);
+    expect(r.outcomes).toEqual([FIXED, FIXED]);
     expect(w.prompts[3]).toContain(RETRY.apart);
   });
 
@@ -253,6 +269,37 @@ describe('the fix loop', () => {
     expect(r.vms).toBe(0);
     expect(r.outcomes[0]).toEqual({ state: 'open', attempts: 1, reason: 'the run was stopped before it could be reproved', patches: ['/runs/r1/patches/cors-origin-stopped.patch (fix)'] });
     expect(w.log).toEqual(['agent cors-origin fix', 'commit Fix cors-origin in server.js:2', 'rebuild base']);
+  });
+
+  it('strikes an attempt that silences the probe by breaking its route, and tells the agent which route and how', async () => {
+    const w = world({ 'cors-origin': ['fix', 'fix'], 'csp-missing': ['fix'] }, { breaks: (vm) => (vm === 1 ? 'GET /orders' : undefined) });
+    const r = await run(w);
+    expect(r.outcomes).toEqual([FIXED, FIXED]);
+    const why = 'GET /orders now answers 404 to an ordinary request; it answered 200 before the change';
+    expect(w.prompts[2]).toContain(`An earlier attempt did not hold: it broke the app: ${why}. Keep every route answering an ordinary request as it did before. Try another way.`);
+    expect(w.log).toContain('rebuild csp-missing:fix:1');
+    expect(r.vms).toBe(2);
+  });
+
+  it('never keeps a fix while the home page is broken, and blames the round that broke it', async () => {
+    const w = world({ 'cors-origin': ['fix', 'fix', 'fix'], 'csp-missing': ['fix', 'fix', 'fix'] }, { breaks: () => 'GET /' });
+    const r = await run(w);
+    expect(r.head).toBeUndefined();
+    expect(r.outcomes.map((o) => o.state)).toEqual(['open', 'open']);
+    expect(r.outcomes[1]).toMatchObject({ attempts: 3, reason: 'GET / now answers 404 to an ordinary request; it answered 200 before the change' });
+  });
+
+  it('never takes a fix for held without a plan of what to check', async () => {
+    const w = world({ 'cors-origin': ['fix', 'fix', 'fix'], 'csp-missing': ['fix', 'fix', 'fix'] });
+    const r = await fixLoop(provedIn(BEFORE).map(({ proof: _, inspector: __, ...f }) => f), BEFORE, TEXT, w.steps);
+    expect(r.outcomes.every((o) => o.state === 'open')).toBe(true);
+    expect(r.outcomes[0]).toMatchObject({ reason: 'nothing recorded how its routes answered before the fix, so Trimates could not tell whether the app still works' });
+  });
+
+  it('keeps what was checked of each fix that held: the probe on its routes, and each ordinary answer', async () => {
+    const r = await run(world({ 'cors-origin': ['fix'], 'csp-missing': ['fix'] }));
+    expect(r.outcomes[0]).toEqual({ state: 'fixed', checked: { routes: ['GET /orders'], answers: [{ route: 'GET /orders', status: 200, signIn: false }, { route: 'GET /', status: 200, signIn: false }], signIn: false, pages: false } });
+    expect(r.outcomes[1]).toEqual({ state: 'fixed', checked: { routes: ['GET /'], answers: [{ route: 'GET /', status: 200, signIn: false }], signIn: false, pages: false } });
   });
 
   it('quotes what Kerckhoffs reported as data the agent is told not to follow, on one line and fenced', () => {

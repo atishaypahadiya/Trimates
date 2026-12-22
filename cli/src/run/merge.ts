@@ -77,8 +77,11 @@ export function githubRepo(url: string): string | undefined {
 }
 
 // What a fix run made, kept in Trimates' own folder, out of every agent's reach: the branch, the commit it
-// was made at, and the repository it is in.
-type Made = { branch: string; commit: string; repo: string };
+// was made at, and the repository it is in; whether a VM checked the branch as a whole, and what was
+// checked of each fix.
+type Checked = { routes: string[]; answers: { route: string; status: number; signIn: boolean }[]; signIn: boolean; pages: boolean };
+export type RecordedFix = { rule: string; where: string; checked: Checked };
+type Made = { branch: string; commit: string; repo: string; proved?: boolean; fixes?: RecordedFix[] };
 const recordOf = (trimatesHome: string, id: string) => join(trimatesHome, 'runs', id, 'branch.json');
 export function recordBranch(trimatesHome: string, made: Made): string | undefined {
   const id = FIX_BRANCH.exec(made.branch)?.[1];
@@ -96,10 +99,42 @@ function recorded(trimatesHome: string, branch: string): Made | undefined {
   if (!id) return undefined;
   try {
     const r = JSON.parse(readFileSync(recordOf(trimatesHome, id), 'utf8')) as Partial<Made>;
-    return typeof r.branch === 'string' && typeof r.commit === 'string' && typeof r.repo === 'string' ? { branch: r.branch, commit: r.commit, repo: r.repo } : undefined;
+    if (typeof r.branch !== 'string' || typeof r.commit !== 'string' || typeof r.repo !== 'string') return undefined;
+    const fixes = Array.isArray(r.fixes) ? r.fixes.flatMap((f) => (fixOf(f) ? [fixOf(f)!] : [])) : undefined;
+    return { branch: r.branch, commit: r.commit, repo: r.repo, ...(typeof r.proved === 'boolean' ? { proved: r.proved } : {}), ...(fixes ? { fixes } : {}) };
   } catch {
     return undefined;
   }
+}
+
+const ROUTE = /^[A-Z]{3,7} \/[\x21-\x7e]{0,200}$/;
+function fixOf(v: unknown): RecordedFix | undefined {
+  const f = (v ?? {}) as Partial<RecordedFix>;
+  const c = (f.checked ?? {}) as Partial<Checked>;
+  if (typeof f.rule !== 'string' || !/^[a-z0-9][a-z0-9-]{0,59}$/.test(f.rule) || typeof f.where !== 'string' || !/^[\x20-\x7e]{1,300}$/.test(f.where)) return undefined;
+  if (!Array.isArray(c.routes) || !c.routes.every((r) => typeof r === 'string' && ROUTE.test(r)) || !Array.isArray(c.answers) || typeof c.signIn !== 'boolean' || typeof c.pages !== 'boolean') return undefined;
+  const answers = c.answers.filter((a) => a && typeof a.route === 'string' && ROUTE.test(a.route) && Number.isInteger(a.status) && typeof a.signIn === 'boolean');
+  return { rule: f.rule, where: f.where, checked: { routes: c.routes, answers, signIn: c.signIn, pages: c.pages } };
+}
+
+// What was checked before the branch was offered, as the question, the pull request and the merge commit say
+// it: each fix, what the probe and the ordinary requests showed, and what was not checked.
+export function checkedText(state: Pick<BranchState, 'proved' | 'checked'>): string {
+  const lines: string[] = [];
+  if (!state.checked) lines.push('Trimates has no record of what was checked of these fixes.');
+  else {
+    lines.push('Each fix was checked in a fresh copy of the app after the change:');
+    for (const f of state.checked) {
+      const answers = f.checked.answers.map((a) => `${a.route} still answers ${a.status} to ${a.signIn ? 'a sign-in with a wrong password' : 'an ordinary request'}, as before`);
+      lines.push(`- ${f.rule} at ${f.where}: Kerckhoffs ran the same check on ${f.checked.routes.join(', ')} and no longer saw it; ${answers.join('; ')}.`);
+    }
+    if (state.checked.some((f) => f.checked.signIn)) lines.push('The sign-in was tried only with a wrong password, so this does not show that a correct password still works.');
+    if (state.checked.some((f) => f.checked.pages)) lines.push("Each page's Content-Security-Policy was checked against the page's own inline scripts and styles, inline event handlers, and script and style origins; scripts that load other scripts were not checked.");
+    lines.push('Only these requests were checked.');
+  }
+  if (state.proved === false) lines.push('Each fix was checked on its own, but the branch as a whole was not checked again after the attempts that failed were taken out.');
+  lines.push("The project's own tests were not run.");
+  return lines.join('\n');
 }
 
 export type Commit = { id: string; subject: string };
@@ -117,6 +152,9 @@ export type BranchState = {
   // Where a push goes, as git would push there; what of the branch it did not have at the last fetch; and how
   // many of those are not fixes but commits from the branch checked out here, which the push would publish too.
   remote?: { name: string; url: string; repo?: string; missing: Commits; others: number };
+  // Whether a VM checked the branch as a whole, and what was checked of each fix, as the fix run recorded it.
+  proved?: boolean;
+  checked?: RecordedFix[];
 };
 
 async function commits(range: string[], root: string, env: NodeJS.ProcessEnv, signal?: AbortSignal): Promise<Commits | { error: string }> {
@@ -166,7 +204,7 @@ export async function branchState(root: string, branch: string, trimatesHome: st
       remote = { name, url: shownUrl(urls[0]!), ...(repo ? { repo } : {}), missing, others: missing.count - (Number(fixesMissing.stdout.trim()) || 0) };
     } else if (urls.length > 1) return { error: `${name} pushes to ${urls.length} addresses, and Trimates pushes to one it can show you` };
   }
-  return { branch, tip, ...(current ? { current } : {}), fixes, dirty: status.stdout.trim() !== '', ...(remote ? { remote } : {}) };
+  return { branch, tip, ...(current ? { current } : {}), fixes, dirty: status.stdout.trim() !== '', ...(remote ? { remote } : {}), ...(made.proved !== undefined ? { proved: made.proved } : {}), ...(made.fixes ? { checked: made.fixes } : {}) };
 }
 
 async function pushUrls(root: string, name: string, env: NodeJS.ProcessEnv, signal?: AbortSignal): Promise<string[] | { error: string }> {
@@ -182,7 +220,7 @@ export async function mergeLocally(root: string, state: BranchState, env: NodeJS
   const at = await git(['rev-parse', '--verify', '--quiet', 'HEAD^{commit}'], root, env, signal);
   if (!state.current || head.stdout.trim() !== state.current.name || at.stdout.trim() !== state.current.commit) return { error: 'the folder moved to another commit or branch after you were asked' };
   // Trimates' git cannot run a signing program, so a merge commit signed by the person's settings would fail.
-  const r = await git(['-c', 'commit.gpgsign=false', 'merge', '--no-ff', '--no-edit', '-m', `Merge branch '${state.branch}'`, state.tip], root, withAttributes(env), signal);
+  const r = await git(['-c', 'commit.gpgsign=false', 'merge', '--no-ff', '--no-edit', '-m', `Merge branch '${state.branch}'`, '-m', checkedText(state), state.tip], root, withAttributes(env), signal);
   if (r.code === 0) {
     const done = await git(['rev-parse', 'HEAD'], root, env, signal);
     return { merged: done.stdout.trim() };

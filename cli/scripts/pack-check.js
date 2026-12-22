@@ -25,7 +25,7 @@ try {
     .sort();
   const fromTarball = (f) => execFileSync('tar', ['-xzOf', tarball, `package/${f}`], { encoding: 'utf8' });
 
-  const required = ['LICENSE', 'README.md', 'package.json', 'dist/cli.js', 'vmrun/host/launch.sh', 'vmrun/host/lima.yaml', 'vmrun/host/shared-machine.sh', 'vmrun/guest/guest.sh'];
+  const required = ['LICENSE', 'README.md', 'package.json', 'dist/cli.js', 'vmrun/host/launch.sh', 'vmrun/host/lima.yaml', 'vmrun/host/shared-machine.sh', 'vmrun/guest/guest.sh', 'vmrun/guest/control.mjs'];
   for (const [name, spec] of Object.entries(INSPECTORS)) {
     required.push(`inspectors/${name}/bundled.json`, `inspectors/${name}/${ENTRIES[name]}`);
     for (const dep of Object.keys(spec.pinned)) required.push(`inspectors/${name}/node_modules/${dep}/package.json`);
@@ -50,7 +50,7 @@ try {
     return INSPECTORS[name].files.some((p) => p !== 'package-lock.json' && (rest === p || rest.startsWith(`${p}/`)));
   };
   for (const f of files) {
-    const allowed = ['LICENSE', 'README.md', 'package.json'].includes(f) || /^dist\/[\w/-]+\.js$/.test(f) || /^vmrun\/(host|guest)\/[\w-]+\.(sh|yaml)$/.test(f) || runtime(f);
+    const allowed = ['LICENSE', 'README.md', 'package.json'].includes(f) || /^dist\/[\w/-]+\.js$/.test(f) || /^vmrun\/(host|guest)\/[\w-]+\.(sh|yaml|mjs)$/.test(f) || runtime(f);
     if (!allowed) problems.push(`not meant to be published: ${f}`);
     // An inspector's dependencies are as their authors publish them; Trimates' own files and the inspectors' code
     // carry no test files or folders, fixtures or history. A check named for tests, as live-key-in-tests is, is code.
