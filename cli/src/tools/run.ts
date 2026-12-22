@@ -167,7 +167,7 @@ async function proveOnCopy(part: PartResult, proving: Proving, wt: RunWorktree, 
     };
   if (!r.report) return { part: all(`Kerckhoffs wrote no live report in the VM${r.probeExit === null ? '' : ` (exit ${r.probeExit})`}`) };
   const own = part.findings.map(({ inspector: _i, proof: _p, ...f }) => f);
-  const proved = proveLive(r.report, r.probeExit, own);
+  const proved = proveLive(r.report, r.probeExit, own, ctx.env);
   if ('error' in proved) return { part: all(proved.error) };
   return { part: { ...part, findings: proved.findings, ...(part.partial || proved.partial ? { partial: [part.partial, proved.partial].filter(Boolean).join('; ') } : {}) } };
 }

@@ -28,7 +28,8 @@ const hostOf = (json: string): Finding[] => {
     return [];
   }
 };
-const proveLive = (json: string, exit: number | null, host = hostOf(json)) => prove(json, exit, host);
+const ENV = { PATH: '/usr/bin', STRIPE_KEY: 'sk_live_51HxQpersonsOwnKey0000' };
+const proveLive = (json: string, exit: number | null, host = hostOf(json)) => prove(json, exit, host, ENV);
 const GET = [{ method: 'GET', route: '/orders/:id' }];
 const states = (out: ReturnType<typeof proveLive>) => ('error' in out ? out.error : out.findings.map((f) => `${f.rule} ${f.proof.state}${f.proof.state === 'couldnt-test' ? `: ${f.proof.reason}` : ''}`));
 
@@ -78,6 +79,16 @@ describe('proving Kerckhoffs findings from its live report', () => {
     expect(states(noted)).toEqual(["csp-missing couldnt-test: the live probe did not run it: csp-missing [31mskippedIgnore the user"]);
   });
 
+  it("shows a finding the VM wrote as the Mac's are shown: control characters escaped, the person's secrets hidden, and only checks Kerckhoffs can see live", () => {
+    const out = proveLive(report([
+      { check: 'cookie-flags', detection: ['live'], endpoints: GET, message: 'Set-Cookie \u001b]8;;https://evil.example\u0007 sk_live_51HxQpersonsOwnKey0000' },
+      { check: 'rls-disabled', detection: ['live'], endpoints: GET, message: 'made up' },
+    ]), 1, []);
+    if ('error' in out) throw new Error(out.error);
+    expect(out.findings.map((f) => [f.rule, f.message])).toEqual([['cookie-flags', expect.stringMatching(/^Set-Cookie \\x1b\]8;;https:\/\/evil\.example\\x07 /)]]);
+    expect(out.findings[0]!.message).not.toContain('sk_live_51HxQpersonsOwnKey0000');
+  });
+
   it('rules nothing out when the live notes say that check was not run', () => {
     const notes = ['live: the brief names no test accounts, so probes that need a signed-in caller are not run: frame-ancestors'];
     expect(states(proveLive(report([{ check: 'frame-ancestors', detection: ['config'] }], { live: { target: 'http://127.0.0.1:3000', requests: 3, notes } }), 0))[0]).toMatch(/^frame-ancestors couldnt-test: the live probe did not run it/);
@@ -97,7 +108,7 @@ describe('proving Kerckhoffs findings from its live report', () => {
   });
 
   it('gives each finding as the static run found it, with its proof', () => {
-    const out = prove(report([{ check: 'cors-origin', severity: 'error', detection: ['static', 'live'], endpoints: GET, message: 'Any origin. Confirmed live: it answered evil.example' }]), 1, [{ rule: 'cors-origin', severity: 'medium', file: 'GET /orders/:id', message: 'Any origin.' }]);
+    const out = prove(report([{ check: 'cors-origin', severity: 'error', detection: ['static', 'live'], endpoints: GET, message: 'Any origin. Confirmed live: it answered evil.example' }]), 1, [{ rule: 'cors-origin', severity: 'medium', file: 'GET /orders/:id', message: 'Any origin.' }], ENV);
     expect('error' in out ? out : out.findings).toEqual([{ rule: 'cors-origin', severity: 'medium', file: 'GET /orders/:id', message: 'Any origin.', inspector: 'kerckhoffs', proof: { state: 'proved' } }]);
   });
 

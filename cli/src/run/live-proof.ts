@@ -1,5 +1,6 @@
 import { shapeSecret } from '../inspectors/kerckhoffs.js';
 import { readFinding } from '../inspectors/report.js';
+import { reportText } from '../inspectors/runner.js';
 import type { Finding } from '../inspectors/types.js';
 import type { ProofState, ProvedFinding } from './types.js';
 
@@ -17,8 +18,11 @@ const clean = (s: string, max = 300) => s.replace(/[^\x20-\x7e]/g, '').slice(0, 
 const strings = (v: unknown): string[] | undefined => (Array.isArray(v) && v.every((x) => typeof x === 'string') ? (v as string[]) : undefined);
 const record = (v: unknown): Record<string, unknown> => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
 
-function entryOf(v: unknown): Entry | undefined {
-  const finding = readFinding(v, shapeSecret);
+// Each text of a finding as the static run's were made on this Mac, so one found in both compares equal.
+function entryOf(v: unknown, env: NodeJS.ProcessEnv): Entry | undefined {
+  const read = readFinding(v, shapeSecret);
+  const text = (s: string) => reportText(s, env);
+  const finding = read && { ...read, rule: text(read.rule), file: text(read.file), message: text(read.message), ...(read.snippet ? { snippet: text(read.snippet) } : {}) };
   const detection = strings(record(v).detection);
   if (!finding || !detection?.length) return undefined;
   const eps = record(record(v).where).endpoints;
@@ -33,7 +37,7 @@ const samePlace = (a: Finding, b: Finding) => a.rule === b.rule && a.file === b.
 // report: a static finding the probe confirmed carries detection "live", and what the probe saw on its own
 // is a finding of its own. The findings are the static run's on this Mac, since the copy lacks the history
 // and the .env files; each is looked up in that report by check and place.
-export function proveLive(reportJson: string, probeExit: number | null, host: Finding[]): { findings: ProvedFinding[]; partial?: string } | { error: string } {
+export function proveLive(reportJson: string, probeExit: number | null, host: Finding[], env: NodeJS.ProcessEnv): { findings: ProvedFinding[]; partial?: string } | { error: string } {
   if (probeExit === null) return { error: 'Kerckhoffs did not run in the VM' };
   if (probeExit !== 0 && probeExit !== 1 && probeExit !== 2 && probeExit !== 3) return { error: `Kerckhoffs failed in the VM (exit ${probeExit})` };
   let r: Record<string, unknown>;
@@ -54,7 +58,7 @@ export function proveLive(reportJson: string, probeExit: number | null, host: Fi
   const entries: Entry[] = [];
   let unread = 0;
   for (const v of r.findings) {
-    const e = entryOf(v);
+    const e = entryOf(v, env);
     if (e) entries.push(e);
     else unread++;
   }
@@ -77,7 +81,7 @@ export function proveLive(reportJson: string, probeExit: number | null, host: Fi
 
   const findings: ProvedFinding[] = [
     ...host.map((h) => ({ ...h, inspector: 'kerckhoffs' as const, proof: proofOf(h) })),
-    ...entries.filter(onlyLive).map((e) => ({ ...e.finding, inspector: 'kerckhoffs' as const, proof: { state: 'proved' as const } })),
+    ...entries.filter((e) => onlyLive(e) && LIVE.has(e.finding.rule)).map((e) => ({ ...e.finding, inspector: 'kerckhoffs' as const, proof: { state: 'proved' as const } })),
   ];
   const said = [...(partial ? [partial] : []), ...(unread ? [`${unread} finding${unread === 1 ? '' : 's'} in the live report could not be read`] : [])];
   return { findings, ...(said.length ? { partial: said.join('; ') } : {}) };

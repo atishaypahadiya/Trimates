@@ -41,6 +41,12 @@ export type Inspection = { pid: number | undefined; done: Promise<InspectorResul
 
 // Why a folder cannot be inspected: a credential folder, or one a whole-tree read from would reach one
 // (the home folder or any folder above it). undefined when it can.
+// A report is the scanned project's words: no secret of the person's, and no control character as itself, reaches
+// the model or a screen from it.
+export const reportText = (s: string, env: NodeJS.ProcessEnv) =>
+  // eslint-disable-next-line no-control-regex
+  redact(s, env).replace(/[\u0000-\u001f\u007f-\u009f]/g, (c) => `\\x${c.charCodeAt(0).toString(16).padStart(2, '0')}`);
+
 export function refusedFolder(dir: string, home: string): string | undefined {
   if (isSecret(dir, home)) return `${tidy(dir, home)} is a credential folder, which Trimates never reads`;
   if (holdsSecrets(dir, home)) return `${tidy(dir, home)} holds the home folder's credentials; inspect a project folder`;
@@ -228,9 +234,7 @@ export function inspect(request: InspectRequest): Inspection {
     ...(examples && 'files' in examples && examples.files.length ? { envExamples: examples.files.map((f) => join(target, f.name)) } : {}),
     ...(!adapter.startsProcesses ? { exec: own } : programs ? { exec: own, execUnder: programs } : {}),
   };
-  // A report is the scanned project's words: no control character of it reaches the model or a screen as itself.
-  // eslint-disable-next-line no-control-regex
-  const cleanWith = (hide: (s: string) => string) => (s: string) => redact(hide(s), request.env).replace(/[\u0000-\u001f\u007f-\u009f]/g, (c) => `\\x${c.charCodeAt(0).toString(16).padStart(2, '0')}`);
+  const cleanWith = (hide: (s: string) => string) => (s: string) => reportText(hide(s), request.env);
   const run = launch({
     argv: [...start, ...adapter.args({ target: '.', out, folder: target, ...(page ? { url: page.url } : {}) })],
     cwd: target,
