@@ -25,7 +25,7 @@ You need Node.js 22 or later. Clone the release, then scan the folder that holds
 
 <!-- run: needs=network -->
 ```bash
-git clone --depth 1 --branch v0.7.0 https://github.com/atishaypahadiya/Kerckhoffs.git ~/kerckhoffs
+git clone --depth 1 --branch v0.7.1 https://github.com/atishaypahadiya/Kerckhoffs.git ~/kerckhoffs
 ```
 
 <!-- run: expect=1 stdout="^complete: [0-9]+ finding" -->
