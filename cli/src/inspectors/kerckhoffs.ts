@@ -84,7 +84,7 @@ function tell(rule: string, severity: Finding['severity'], written: Record<strin
 
 const isSecret = (rule: string, ext: Record<string, unknown>) => SECRET_CHECKS.has(rule) || Object.keys(record(ext.secret)).length > 0 || ext.basis === 'value' || ext.basis === 'name';
 
-function shapeSecret(written: Record<string, unknown>, f: Finding): Finding {
+export function shapeSecret(written: Record<string, unknown>, f: Finding): Finding {
   const ext = record(written.kerckhoffs);
   if (!isSecret(f.rule, ext)) return f;
   const out = { ...f, message: tell(f.rule, f.severity, written, ext) };

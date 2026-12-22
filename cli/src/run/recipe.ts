@@ -1,0 +1,178 @@
+import { closeSync, constants, fstatSync, ftruncateSync, openSync, readSync, writeSync } from 'node:fs';
+import { join } from 'node:path';
+
+// How the copy in the VM is installed, built and started, and what it may reach while installing.
+export type AppRecipe = { install?: string; build?: string; start: string; egress: string[]; env: Record<string, string> };
+
+const MAX_BYTES = 4 * 1024 * 1024;
+const PLACEHOLDER = 'trimates-placeholder';
+const HOST = /^(?=.{1,253}$)(?!\d+(?:\.\d+){3}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/;
+
+// What is read here goes into the VM, so a link, which could lead to any file on this Mac, is never followed.
+function readOwn(path: string): string | undefined {
+  let fd: number;
+  try {
+    fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  } catch {
+    return undefined;
+  }
+  try {
+    const st = fstatSync(fd);
+    if (!st.isFile() || st.size > MAX_BYTES) return undefined;
+    const buf = Buffer.alloc(st.size);
+    let at = 0;
+    while (at < st.size) {
+      const got = readSync(fd, buf, at, st.size - at, at);
+      if (!got) break;
+      at += got;
+    }
+    return buf.subarray(0, at).toString('utf8');
+  } finally {
+    closeSync(fd);
+  }
+}
+
+function scripts(dir: string): Record<string, unknown> | undefined {
+  const text = readOwn(join(dir, 'package.json'));
+  if (text === undefined) return undefined;
+  try {
+    const s = (JSON.parse(text) as { scripts?: unknown }).scripts;
+    return s && typeof s === 'object' && !Array.isArray(s) ? (s as Record<string, unknown>) : {};
+  } catch {
+    return undefined;
+  }
+}
+
+export function guessStart(dir: string): string | undefined {
+  const s = scripts(dir);
+  if (typeof s?.start === 'string') return 'npm start';
+  if (typeof s?.dev === 'string') return 'npm run dev';
+  return undefined;
+}
+
+// The hosts a package is fetched from, and only from the fields an install fetches by: a lockfile's other
+// URLs, funding pages and homepages, are no reason to let the install reach them.
+function hostOf(url: unknown): string | undefined {
+  if (typeof url !== 'string') return undefined;
+  const m = /^https:\/\/([A-Za-z0-9.-]+)(?::\d+)?\//.exec(url);
+  const host = m?.[1]!.toLowerCase();
+  return host && HOST.test(host) ? host : undefined;
+}
+
+function lockHosts(name: string, text: string | undefined): string[] {
+  if (!text) return [];
+  const found: (string | undefined)[] = [];
+  if (name.endsWith('.json')) {
+    let lock: Record<string, unknown>;
+    try {
+      lock = JSON.parse(text) as Record<string, unknown>;
+    } catch {
+      return [];
+    }
+    const walk = (deps: unknown, depth: number) => {
+      if (!deps || typeof deps !== 'object' || depth > 50) return;
+      for (const d of Object.values(deps as Record<string, unknown>)) {
+        if (!d || typeof d !== 'object') continue;
+        found.push(hostOf((d as Record<string, unknown>).resolved));
+        walk((d as Record<string, unknown>).dependencies, depth + 1);
+      }
+    };
+    walk(lock.packages, 0);
+    walk(lock.dependencies, 0);
+  } else if (name === 'yarn.lock') {
+    for (const m of text.matchAll(/^\s+resolved:?\s+"?([^"\s]+)"?\s*$/gm)) found.push(hostOf(m[1]));
+  } else {
+    for (const m of text.matchAll(/\btarball:\s+['"]?([^'"\s}]+)/g)) found.push(hostOf(m[1]));
+  }
+  return [...new Set(found.filter((h): h is string => h !== undefined))].slice(0, 20);
+}
+
+function envExample(dir: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const line of (readOwn(join(dir, '.env.example')) ?? '').split('\n').slice(0, 1000)) {
+    const m = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]{0,127})\s*=\s*(.*?)\s*$/.exec(line);
+    if (!m) continue;
+    const value = m[2]!.replace(/^(['"])(.*)\1$/, '$2').slice(0, 500);
+    out[m[1]!] = value || PLACEHOLDER;
+  }
+  return out;
+}
+
+// The package registries every install may reach; any other host a lockfile names is shown to the person first.
+export const REGISTRIES = ['registry.npmjs.org', 'repo.yarnpkg.com', 'registry.yarnpkg.com'];
+
+export function guessRecipe(dir: string, start: string): AppRecipe {
+  const s = scripts(dir);
+  const has = (name: string) => readOwn(join(dir, name)) !== undefined;
+  const yarn = has('yarn.lock');
+  const install =
+    s === undefined
+      ? undefined
+      : has('package-lock.json') || has('npm-shrinkwrap.json')
+        ? 'npm ci'
+        : has('pnpm-lock.yaml')
+          ? 'corepack pnpm install --frozen-lockfile'
+          : yarn
+            ? `corepack yarn install ${has('.yarnrc.yml') ? '--immutable' : '--frozen-lockfile'}`
+            : 'npm install';
+  // A dev server builds as it serves; npm start usually serves what a build made.
+  const build = start === 'npm start' && typeof s?.build === 'string' ? 'npm run build' : undefined;
+  const egress = new Set(['registry.npmjs.org', ...(yarn ? ['repo.yarnpkg.com', 'registry.yarnpkg.com'] : [])]);
+  for (const lock of ['package-lock.json', 'npm-shrinkwrap.json', 'pnpm-lock.yaml', 'yarn.lock']) for (const h of lockHosts(lock, readOwn(join(dir, lock)))) egress.add(h);
+  return { ...(install ? { install } : {}), ...(build ? { build } : {}), start, egress: [...egress], env: envExample(dir) };
+}
+
+const HEADING = '## Start command';
+
+// The section's first fenced block, its one line. Nothing outside the section is read as a command.
+export function startCommandIn(text: string): string | undefined {
+  const lines = text.split('\n');
+  const at = lines.findIndex((l) => l.trim() === HEADING);
+  if (at < 0) return undefined;
+  for (let i = at + 1; i < lines.length && !/^#{1,2} /.test(lines[i]!); i++) {
+    if (!lines[i]!.startsWith('```')) continue;
+    const command = lines[i + 1]?.trim();
+    return command && !command.startsWith('```') ? command : undefined;
+  }
+  return undefined;
+}
+
+// Replaces that section alone, or adds it at the end; every other line stays as it was.
+export function withStartCommand(text: string | undefined, command: string): string {
+  const section = [HEADING, '', '```sh', command, '```'];
+  if (text === undefined) return ['# Trimates', '', ...section, ''].join('\n');
+  const lines = text.split('\n');
+  const at = lines.findIndex((l) => l.trim() === HEADING);
+  if (at < 0) return `${text.replace(/\n*$/, '')}\n\n${section.join('\n')}\n`;
+  let end = at + 1;
+  while (end < lines.length && !/^#{1,2} /.test(lines[end]!)) end++;
+  const after = lines.slice(end);
+  return [...lines.slice(0, at), ...section, ...(after.length ? ['', ...after] : [''])].join('\n');
+}
+
+export const readStartCommand = (dir: string): string | undefined => {
+  const text = readOwn(join(dir, 'TRIMATES.md'));
+  return text === undefined ? undefined : startCommandIn(text);
+};
+
+// Undefined when saved; otherwise why not, for the person.
+export function saveStartCommand(dir: string, command: string): string | undefined {
+  const path = join(dir, 'TRIMATES.md');
+  const before = readOwn(path);
+  let fd: number;
+  try {
+    fd = openSync(path, constants.O_WRONLY | constants.O_CREAT | constants.O_NOFOLLOW | constants.O_NONBLOCK, 0o644);
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === 'ELOOP' ? 'TRIMATES.md is a link, so Trimates did not write through it' : `TRIMATES.md could not be written: ${(e as Error).message}`;
+  }
+  try {
+    if (!fstatSync(fd).isFile()) return 'TRIMATES.md is not a file, so Trimates did not write it';
+    const body = Buffer.from(withStartCommand(before, command));
+    // Emptied only once it is known to be a file of its own.
+    ftruncateSync(fd, 0);
+    writeSync(fd, body, 0, body.length, 0);
+    return undefined;
+  } finally {
+    closeSync(fd);
+  }
+}

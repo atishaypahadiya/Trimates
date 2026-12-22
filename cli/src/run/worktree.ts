@@ -395,3 +395,13 @@ function sweep(home: string): string[] {
   }
   return swept;
 }
+
+// The run's commit as a git bundle at file, for a copy of the app to be made from it elsewhere.
+export async function bundleRunWorktree(wt: RunWorktree, file: string, options: WorktreeOptions = {}): Promise<{ bundled: true } | { error: string }> {
+  if (!asMade(wt)) return { error: 'the run’s checkout is not as Trimates made it, so it was not copied' };
+  const limit = { signal: options.signal, deadline: Date.now() + (options.timeoutMs ?? WORKTREE_TIMEOUT_MS) };
+  const made = await git(['bundle', 'create', '--quiet', file, 'HEAD'], wt.path, ceiling(dirname(wt.path)), limit);
+  if (made.stopped) return { error: made.stopped };
+  if (made.code !== 0) return { error: `git could not copy the run’s commit: ${firstLine(made.stderr)}` };
+  return { bundled: true };
+}

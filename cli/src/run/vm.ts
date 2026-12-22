@@ -1,0 +1,204 @@
+import { spawn } from 'node:child_process';
+import { accessSync, closeSync, constants, existsSync, fstatSync, openSync, readSync, realpathSync, statSync, writeFileSync } from 'node:fs';
+import { basename, delimiter, dirname, isAbsolute, join, relative } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import type { AppRecipe } from './recipe.js';
+
+// The runner Trimates ships, beside its own code: dist/run/vm.js and src/run/vm.ts both sit two folders below it.
+export const LAUNCHER = fileURLToPath(new URL('../../vmrun/host/launch.sh', import.meta.url));
+// The app listens here inside the VM, told by PORT; nothing outside the VM can reach it.
+export const APP_PORT = 3000;
+const RUN_TIMEOUT_MS = 25 * 60_000;
+const KILL_GRACE_MS = 30_000;
+const MAX_JSON = 5 * 1024 * 1024;
+
+export type VmResult = { appStarted: boolean; probeExit: number | null; report?: string };
+export type VmFailure = { error: string; stage?: 'machine' | 'wall' | 'provision' | 'install' | 'tool' | 'run' | 'stopped' };
+
+const printable = (s: string) => s.replace(/[^\x20-\x7e]/g, '').slice(0, 400);
+
+const within = (path: string, dir: string) => path === dir || path.startsWith(dir.endsWith('/') ? dir : `${dir}/`);
+const realOr = (p: string) => {
+  try {
+    return realpathSync.native(p);
+  } catch {
+    return p;
+  }
+};
+
+// limactl runs on this Mac outside any fence, so one the project could have put on PATH, in a folder of its
+// own, is never it: only a real program outside the folders in avoid.
+export function findLimactl(env: NodeJS.ProcessEnv, avoid: string[] = []): string | undefined {
+  const avoided = avoid.map(realOr);
+  for (const dir of (env.PATH ?? '').split(delimiter)) {
+    if (!isAbsolute(dir) || avoided.some((a) => within(realOr(dir), a))) continue;
+    let real: string;
+    try {
+      real = realpathSync.native(join(dir, 'limactl'));
+      accessSync(real, constants.X_OK);
+      if (!statSync(real).isFile()) continue;
+    } catch {
+      continue;
+    }
+    if (avoided.some((a) => within(real, a))) continue;
+    return real;
+  }
+  return undefined;
+}
+
+// Why a copy cannot be run on this computer, or undefined when it can.
+export function vmUnavailable(env: NodeJS.ProcessEnv, avoid: string[] = [], platform = process.platform, arch = process.arch): string | undefined {
+  if (platform !== 'darwin' || arch !== 'arm64') return 'proving runs the app in a Lima VM, which Trimates supports on Macs with Apple silicon only';
+  if (!findLimactl(env, avoid)) return 'proving runs the app in a Lima VM, and Lima is not installed (brew install lima)';
+  if (!existsSync(LAUNCHER)) return "Trimates' VM runner is missing from its install";
+  return undefined;
+}
+
+// Kerckhoffs as installed: the folder of its package and its script within it, found from the program on PATH.
+export function kerckhoffsTool(binary: string): { dir: string; script: string } | { error: string } {
+  let script: string;
+  try {
+    script = realpathSync.native(binary);
+  } catch {
+    return { error: 'Kerckhoffs could not be found where PATH says it is' };
+  }
+  const dir = dirname(dirname(script));
+  if (basename(dirname(script)) !== 'bin' || !existsSync(join(dir, 'package.json'))) return { error: 'Kerckhoffs is not installed as a package with bin/ and package.json, so it cannot be copied into the VM' };
+  const rel = relative(dir, script);
+  if (rel.startsWith('..') || isAbsolute(rel)) return { error: 'Kerckhoffs is not inside its own package' };
+  return { dir, script: rel };
+}
+
+// The runner's output is data from a machine that ran someone else's code: read whole only when it is a
+// plain file of a sane size, never through a link.
+function readOut(path: string): string | undefined {
+  let fd: number;
+  try {
+    fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  } catch {
+    return undefined;
+  }
+  try {
+    const st = fstatSync(fd);
+    if (!st.isFile() || st.size > MAX_JSON) return undefined;
+    const buf = Buffer.alloc(st.size);
+    let at = 0;
+    while (at < st.size) {
+      const got = readSync(fd, buf, at, st.size - at, at);
+      if (!got) break;
+      at += got;
+    }
+    return buf.subarray(0, at).toString('utf8');
+  } finally {
+    closeSync(fd);
+  }
+}
+
+function killGroup(pid: number, signal: NodeJS.Signals) {
+  try {
+    process.kill(-pid, signal);
+  } catch {}
+}
+
+export type VmRequest = {
+  bundle: string;
+  sha: string;
+  dir: string;
+  recipe: AppRecipe;
+  tool: { dir: string; script: string };
+  out: string;
+  env: NodeJS.ProcessEnv;
+  home: string;
+  // Folders whose programs are never run here: the project's.
+  avoid: string[];
+  signal?: AbortSignal;
+  launcher?: string;
+  timeoutMs?: number;
+};
+
+export const VM_PROVER = { unavailable: (env: NodeJS.ProcessEnv, avoid: string[]) => vmUnavailable(env, avoid), tool: kerckhoffsTool, run: (r: VmRequest) => runInVm(r) };
+
+// One copy of the app in a fresh VM, Kerckhoffs probing it there, and the VM deleted after.
+export function runInVm(r: VmRequest): Promise<VmResult | VmFailure> {
+  const recipeFile = join(r.out, 'recipe.json');
+  writeFileSync(
+    recipeFile,
+    JSON.stringify({
+      sha: r.sha,
+      dir: r.dir,
+      ...(r.recipe.install ? { install: r.recipe.install } : {}),
+      ...(r.recipe.build ? { build: r.recipe.build } : {}),
+      start: r.recipe.start,
+      port: APP_PORT,
+      ready: '/',
+      egress: r.recipe.egress,
+      env: r.recipe.env,
+      probe: [r.tool.script, '{dir}', '--out', '{out}', '--live', '{url}'],
+    }),
+    { mode: 0o600 },
+  );
+  const limactl = findLimactl(r.env, r.avoid);
+  if (!limactl) return Promise.resolve({ error: 'Lima is not installed (brew install lima)' });
+  // Only what the runner needs: the person's keys and settings stay out of it, and out of the VM. The system's
+  // folders come first, so no other program there stands in for one of theirs.
+  const env: Record<string, string> = {
+    PATH: ['/usr/bin', '/bin', '/usr/sbin', '/sbin', dirname(limactl), dirname(process.execPath)].join(delimiter),
+    HOME: r.home,
+    LANG: 'C',
+    // A busy machine is said at once rather than waited out for ten minutes.
+    VMRUN_WAIT_S: '30',
+    ...(r.env.LIMA_HOME ? { LIMA_HOME: r.env.LIMA_HOME } : {}),
+  };
+  const args = [r.launcher ?? LAUNCHER, '--bundle', r.bundle, '--recipe', recipeFile, '--tool', r.tool.dir, '--out', r.out];
+
+  return new Promise((done) => {
+    if (r.signal?.aborted) return done({ error: 'the run was stopped before the VM was made', stage: 'stopped' });
+    // From /, so nothing the runner runs reads the project's repository or its settings by where it started.
+    const child = spawn('/bin/bash', args, { cwd: '/', env, detached: true, stdio: ['ignore', 'ignore', 'pipe'] });
+    let said = '';
+    let stopped: string | undefined;
+    let killer: NodeJS.Timeout | undefined;
+    // TERM first: the runner's trap deletes the VM before it exits.
+    const stop = (why: string) => {
+      stopped ??= why;
+      if (child.pid) killGroup(child.pid, 'SIGTERM');
+      killer ??= setTimeout(() => child.pid && killGroup(child.pid, 'SIGKILL'), KILL_GRACE_MS);
+    };
+    const timer = setTimeout(() => stop('the VM run took longer than 25 minutes'), r.timeoutMs ?? RUN_TIMEOUT_MS);
+    const onAbort = () => stop('the run was stopped while the app was being proved');
+    r.signal?.addEventListener('abort', onAbort, { once: true });
+    child.stderr.on('data', (chunk: Buffer) => {
+      if (said.length < 64 * 1024) said += chunk.toString('utf8');
+    });
+    const finish = (code: number | null) => {
+      clearTimeout(timer);
+      clearTimeout(killer);
+      r.signal?.removeEventListener('abort', onAbort);
+      const lines = said.split('\n').map(printable).filter(Boolean);
+      const last = (prefix: RegExp) => lines.filter((l) => prefix.test(l)).at(-1);
+      const stage = last(/^launch: (provision|install|run)$/)?.slice(8) as VmFailure['stage'] | undefined;
+      if (stopped) return done({ error: stopped, stage: 'stopped' });
+      if (code === 75) return done({ error: `this Mac was not free for a VM: ${last(/not started after|waiting, not running alongside/)?.replace(/^.*?: (not started after \d+ s: |waiting, not running alongside: )/, '') ?? 'something else was running'}`, stage: 'machine' });
+      if (code === 3) return done({ error: 'the VM had a mount of this Mac, a port forwarded to it, or a wall that did not hold, so the app was not started in it', stage: 'wall' });
+      if (code !== 0) {
+        const why = last(/^launch: (?!provision$|install$|run$|creating )/)?.slice(8);
+        return done({ error: `the VM run failed${stage ? ` during ${stage}` : ''} (exit ${code ?? 'none'})${why ? `: ${why}` : ''}`, ...(stage ? { stage } : {}) });
+      }
+      const run = readOut(join(r.out, 'run.json'));
+      let parsed: Record<string, unknown>;
+      try {
+        parsed = JSON.parse(run ?? '') as Record<string, unknown>;
+      } catch {
+        return done({ error: 'the VM wrote no readable run.json' });
+      }
+      const wall = parsed.wall as { holds?: unknown } | undefined;
+      if (parsed.format !== 'trimates-vmrun/1' || typeof parsed.appStarted !== 'boolean') return done({ error: 'the VM wrote a run.json Trimates does not know' });
+      if (wall?.holds !== true) return done({ error: 'the VM says its wall did not hold', stage: 'wall' });
+      const probeExit = Number.isInteger(parsed.probeExit) ? (parsed.probeExit as number) : null;
+      const report = readOut(join(r.out, 'probe.json'));
+      done({ appStarted: parsed.appStarted, probeExit, ...(report && report.trim() !== 'null' ? { report } : {}) });
+    };
+    child.on('error', () => finish(null));
+    child.on('close', finish);
+  });
+}

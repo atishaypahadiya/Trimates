@@ -5,6 +5,7 @@ import type { ToolSpec } from '../brain/brain.js';
 import type { InspectorFound } from '../inspectors/index.js';
 import type { Finding } from '../inspectors/types.js';
 import type { LiveRun, PartResult, RunPlan } from '../run/types.js';
+import type { VmFailure, VmRequest, VmResult } from '../run/vm.js';
 import type { Decision, PermissionRequest, SessionRules } from './permissions.js';
 
 // How a tool gets the person's yes: ask shows the question and waits; declined ends the turn after a No, so
@@ -39,6 +40,14 @@ export type Inspectors = {
   runs: AgentRuns;
   timeoutMs: number;
   trimatesHome: string;
+  // How a run proves findings on a copy of the app; without it, none are.
+  prover?: Prover;
+};
+
+export type Prover = {
+  unavailable: (env: NodeJS.ProcessEnv, avoid: string[]) => string | undefined;
+  tool: (binary: string) => { dir: string; script: string } | { error: string };
+  run: (request: VmRequest) => Promise<VmResult | VmFailure>;
 };
 
 // output goes to the model; verb, target and summary make the two lines on the screen, and detail is what

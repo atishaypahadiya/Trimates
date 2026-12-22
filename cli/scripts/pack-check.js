@@ -15,10 +15,10 @@ try {
   const [packed] = JSON.parse(npm(['pack', '--json', '--pack-destination', scratch]));
   const files = packed.files.map((f) => f.path).sort();
 
-  const required = ['LICENSE', 'README.md', 'package.json', 'dist/cli.js'];
+  const required = ['LICENSE', 'README.md', 'package.json', 'dist/cli.js', 'vmrun/host/launch.sh', 'vmrun/host/lima.yaml', 'vmrun/host/shared-machine.sh', 'vmrun/guest/guest.sh'];
   for (const f of required) if (!files.includes(f)) problems.push(`missing from the tarball: ${f}`);
   for (const f of files) {
-    const allowed = ['LICENSE', 'README.md', 'package.json'].includes(f) || /^dist\/[\w/-]+\.js$/.test(f);
+    const allowed = ['LICENSE', 'README.md', 'package.json'].includes(f) || /^dist\/[\w/-]+\.js$/.test(f) || /^vmrun\/(host|guest)\/[\w-]+\.(sh|yaml)$/.test(f);
     if (!allowed) problems.push(`not meant to be published: ${f}`);
     if (/test|snap/.test(f)) problems.push(`test code in the tarball: ${f}`);
   }

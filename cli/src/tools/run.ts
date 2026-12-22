@@ -1,18 +1,20 @@
-import { lstatSync, realpathSync, statSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { lstatSync, mkdirSync, realpathSync, statSync } from 'node:fs';
+import { dirname, join, relative } from 'node:path';
 import { inspectorOf } from '../inspectors/index.js';
 import { pageAddress, refusedFolder } from '../inspectors/runner.js';
 import { countOf, countsText, type InspectorAdapter, type InspectorResult } from '../inspectors/types.js';
 import { shortId } from '../run/ids.js';
+import { proveLive } from '../run/live-proof.js';
 import { partResult, STATIC_REASON } from '../run/proof.js';
+import { guessRecipe, guessStart, REGISTRIES, readStartCommand, saveStartCommand } from '../run/recipe.js';
 import { committedGaps, probeRepo } from '../run/repo.js';
 import { type LivePart, type Phase, PHASES, type PartResult, type RunPart, type RunPlan, type RunWorktree } from '../run/types.js';
-import { addRunWorktree, pruneRunWorktrees, removeRunWorktree } from '../run/worktree.js';
+import { addRunWorktree, bundleRunWorktree, pruneRunWorktrees, removeRunWorktree } from '../run/worktree.js';
 import { INSPECTORS, type Inspector } from '../ui/theme.js';
 import { failed } from './fs.js';
 import { findingsForModel, PAGE_REACH } from './inspect.js';
 import { holdsSecrets, oneLine, projectRoot, resolvePath, tidy } from './paths.js';
-import type { Tool, ToolContext, ToolOutcome } from './types.js';
+import type { Prover, Tool, ToolContext, ToolOutcome } from './types.js';
 
 const DECLINED = 'The user said no to the run. Stop here and wait for them to say what to do instead.';
 // Where the checkout goes, as the person reads it; its own folder's name is made when the run starts.
@@ -38,6 +40,13 @@ const inside = (dir: string, root: string) => dir === root || dir.startsWith(roo
 const short = (head: string) => head.slice(0, 7);
 const names = (list: string[]) => (list.length < 2 ? (list[0] ?? '') : `${list.slice(0, -1).join(', ')} and ${list.at(-1)}`);
 
+// Kerckhoffs' findings proved on a copy of the app: how it starts, whether that is to be saved to TRIMATES.md
+// once the person says yes, and the Kerckhoffs that goes into the VM.
+// hosts: what the install may reach beyond the registries, as the person was shown it; the copy reaches no other.
+type Proving = { prover: Prover; start: string; save: boolean; tool: { dir: string; script: string }; avoid: string[]; hosts: string[] };
+// One command, as the person reads it in the question and the VM runs it: printable, on one line.
+const COMMAND = /^[\x20-\x7e]{1,300}$/;
+
 // One inspector the run asked for: what it runs and on what, or why it cannot.
 type Part = { inspector: Inspector; adapter: InspectorAdapter; path?: string; page?: { url: string; port: number }; cannot?: string };
 
@@ -57,12 +66,16 @@ async function partsFor(requested: Inspector[], url: string | undefined, ctx: To
 
 // The one question a run asks, every run and in every mode: it writes git's record of the checkout to the
 // repository's .git, and an Itten in it opens a page at an address the model chose.
-async function consent(parts: Part[], scope: string, head: string | undefined, root: string, ctx: ToolContext): Promise<'yes' | ToolOutcome> {
+async function consent(parts: Part[], scope: string, head: string | undefined, root: string, proving: Proving | undefined, ctx: ToolContext): Promise<'yes' | ToolOutcome> {
   const reading = parts.filter((p) => !p.cannot && !p.page).map((p) => p.adapter.name);
   const page = parts.find((p) => !p.cannot && p.page);
   const decision = await ctx.permit!.ask({
     title: `Start a report-only run on ${oneLine(scope)}`,
-    command: [...(head && reading.length ? [`git worktree add --detach --lock ${RUNS}/… ${short(head)}`] : []), `${parts.filter((p) => !p.cannot).map((p) => p.adapter.binary).join(', ')} (read-only)`].join('\n'),
+    command: [
+      ...(head && reading.length ? [`git worktree add --detach --lock ${RUNS}/… ${short(head)}`] : []),
+      `${parts.filter((p) => !p.cannot).map((p) => p.adapter.binary).join(', ')} (read-only)`,
+      ...(proving ? ['limactl start trimates-… (a fresh VM, deleted after)', `${proving.start} (in the VM)`] : []),
+    ].join('\n'),
     cwd: oneLine(tidy(root, ctx.home)),
     tier: 2,
     reason: [
@@ -70,6 +83,9 @@ async function consent(parts: Part[], scope: string, head: string | undefined, r
         ? `The run makes a temporary git worktree of the last commit, ${short(head)}, recorded under .git/worktrees, with git's hooks and filters off, and removes it when the run ends. ${names(reading)} ${reading.length === 1 ? 'reads' : 'read'} it and change${reading.length === 1 ? 's' : ''} nothing.`
         : '',
       page ? `${page.adapter.name} opens ${oneLine(page.page!.url)} in a headless browser, which can reach port ${page.page!.port} on this computer and nothing else.` : '',
+      proving
+        ? `To prove Kerckhoffs' findings, it copies that commit into a fresh Lima VM on this Mac, with no folder of this Mac mounted and no port forwarded to it. In the VM it installs the app's dependencies with their install scripts on, reaching only ${proving.hosts.length ? `the npm and yarn registries and ${proving.hosts.join(', ')}` : 'the npm and yarn registries'}, then runs the app's own code with ${proving.start} and blocks everything outbound while Kerckhoffs probes it. The VM is deleted when the run ends.${proving.save ? ` It saves ${proving.start} to TRIMATES.md as the start command, changing nothing else there.` : ''}`
+        : '',
     ]
       .filter(Boolean)
       .join(' '),
@@ -98,28 +114,76 @@ function inspectIn(part: Part, folder: string, wt: RunWorktree | undefined, show
   return done;
 }
 
-// What the model hears: what the run read and left out, each part as run_inspector would say it, then that
-// nothing was proved, so it does not report a static finding as confirmed.
+const PROOF_WORD = { proved: 'proved', 'not-reproducible': 'not reproducible', 'couldnt-test': "couldn't test" } as const;
+
+// Each part's findings by proof, so the model reports none as confirmed that was not: one line when they
+// share a state and a reason, finding by finding when they do not.
+function proofFor(p: PartResult): string | undefined {
+  if (p.couldntTest || !p.findings.length) return undefined;
+  const name = INSPECTORS[p.inspector].name;
+  const its = name.endsWith('s') ? `${name}'` : `${name}'s`;
+  const say = (f: PartResult['findings'][number]) => (f.proof.state === 'couldnt-test' ? `couldn't test: ${f.proof.reason}` : PROOF_WORD[f.proof.state]);
+  const all = new Set(p.findings.map(say));
+  if (all.size === 1) {
+    const one = [...all][0]!;
+    if (one === `couldn't test: ${STATIC_REASON}`) return `No finding of ${its} was proved or ruled out: ${STATIC_REASON}. Each is "couldn't test"; say so when you report them.`;
+    return `Every finding of ${its} is ${one}.`;
+  }
+  return [`${its} findings, each with its proof; report each as it is here, and none that is not proved as confirmed:`, ...p.findings.slice(0, 50).map((f) => `- ${f.rule} at ${f.file}${f.line ? `:${f.line}` : ''}: ${say(f)}`)].join('\n');
+}
+
+// What the model hears: what the run read and left out, each part as run_inspector would say it, then what
+// was proved of it.
 function forModel(plan: RunPlan, parts: PartResult[], said: Map<Inspector, string>, notes: string[]): string {
   return [
     `Report-only run on ${plan.scope}, read-only.${plan.leftOut ? ` Left out: ${plan.leftOut}.` : ''}`,
     ...parts.map((p) => (p.couldntTest ? `${INSPECTORS[p.inspector].name} couldn't test: ${p.couldntTest}` : said.get(p.inspector)!)),
-    ...(parts.some((p) => !p.couldntTest && p.findings.length) ? [`No finding was proved or ruled out: ${STATIC_REASON}. Each is "couldn't test"; say so when you report them.`] : []),
+    ...parts.flatMap((p) => proofFor(p) ?? []),
     ...notes,
   ].join('\n\n');
+}
+
+// Kerckhoffs' findings as the static run found them, each proved on a copy of the app in a fresh VM, ruled
+// out, or not testable there, with why. Whatever goes wrong leaves each "couldn't test" with the reason.
+async function proveOnCopy(part: PartResult, proving: Proving, wt: RunWorktree, folder: string, head: string, rel: string, ctx: ToolContext): Promise<{ part: PartResult; ask?: string }> {
+  const all = (reason: string): PartResult => ({ ...part, findings: part.findings.map((f) => ({ ...f, proof: { state: 'couldnt-test', reason } })) });
+  const out = join(dirname(wt.path), 'proof');
+  try {
+    mkdirSync(out, { mode: 0o700 });
+  } catch (e) {
+    return { part: all(`Trimates could not make a folder for the copy: ${(e as Error).message}`) };
+  }
+  const bundle = join(out, 'repo.bundle');
+  const bundled = await bundleRunWorktree(wt, bundle, { home: ctx.home, signal: ctx.signal });
+  if ('error' in bundled) return { part: all(bundled.error) };
+  const guessed = guessRecipe(folder, proving.start);
+  const recipe = { ...guessed, egress: guessed.egress.filter((h) => REGISTRIES.includes(h) || proving.hosts.includes(h)) };
+  const r = await proving.prover.run({ bundle, sha: head, dir: rel, recipe, tool: proving.tool, out, env: ctx.env, home: ctx.home, avoid: proving.avoid, signal: ctx.signal });
+  if ('error' in r) return { part: all(`the copy in the VM could not be tried: ${r.error}`) };
+  if (!r.appStarted)
+    return {
+      part: all(`the app did not answer in the VM after ${proving.start}`),
+      ask: `The app did not start in the VM with ${proving.start}. Ask the user how the app starts (one command that serves it on the port in PORT), then start the run again with it as start.`,
+    };
+  if (!r.report) return { part: all(`Kerckhoffs wrote no live report in the VM${r.probeExit === null ? '' : ` (exit ${r.probeExit})`}`) };
+  const own = part.findings.map(({ inspector: _i, proof: _p, ...f }) => f);
+  const proved = proveLive(r.report, r.probeExit, own);
+  if ('error' in proved) return { part: all(proved.error) };
+  return { part: { ...part, findings: proved.findings, ...(part.partial || proved.partial ? { partial: [part.partial, proved.partial].filter(Boolean).join('; ') } : {}) } };
 }
 
 export const startRun: Tool = {
   spec: {
     name: 'start_run',
     description:
-      "Start a report-only run on the project: the inspectors you choose read a clean checkout of its last commit, side by side, and the user gets one report. Nothing in the project changes. It asks the user first, every time, since git records the checkout in the project's .git until the run ends. Use it when the user wants their app or project checked; use run_inspector for one quick scan, or a folder that is not in a git repository. kerckhoffs is security and erlang is load, on the code; itten is design, on a page the user's dev server is already serving on this computer (give url). No finding is proved yet: proving needs a running copy of the app, which comes later.",
+      "Start a report-only run on the project: the inspectors you choose read a clean checkout of its last commit, side by side, and the user gets one report. Nothing in the project changes. It asks the user first, every time, since git records the checkout in the project's .git until the run ends. Use it when the user wants their app or project checked; use run_inspector for one quick scan, or a folder that is not in a git repository. kerckhoffs is security and erlang is load, on the code; itten is design, on a page the user's dev server is already serving on this computer (give url). Kerckhoffs' findings are then tried on a copy of the app in a fresh VM on this Mac, when it can run one: proved, not reproducible, or couldn't test, with why. Erlang's and Itten's stay couldn't test for now.",
     parameters: {
       type: 'object',
       properties: {
         inspectors: { type: 'array', items: { type: 'string', enum: Object.keys(INSPECTORS) }, description: 'Which inspectors the request needs, at least one.' },
         url: { type: 'string', description: 'For itten: the address of the page on this computer, such as http://localhost:5173/. The dev server must already be running.' },
         target: { type: 'string', description: 'The folder to run on, inside the folder Trimates was started in; relative to the working directory. Default: the working directory.' },
+        start: { type: 'string', description: "The one command that starts the app, only as the user gave it, for when a run said it could not tell or the app did not start. Otherwise leave it out: Trimates reads TRIMATES.md, or guesses from package.json and asks." },
       },
       required: ['inspectors'],
     },
@@ -175,14 +239,45 @@ export const startRun: Tool = {
     const leftOut = [...(repo?.dirty ? [`uncommitted changes, since the code is read at ${short(repo.head)}`] : []), ...(repo ? committedGaps(repo.root, repo.head, repo.rel) : [])];
     if (leftOut.length) plan.leftOut = leftOut.join('; ');
 
-    const yes = await consent(parts, scope, repo?.head, repo?.root ?? project, ctx);
+    const given = str(input.start);
+    if (given !== undefined && !COMMAND.test(given)) return fail('start is one command on one line, of printable characters, at most 300.');
+    // Kerckhoffs alone is proved on a copy for now; the reason any finding of its is not stands in its place.
+    let proving: Proving | undefined;
+    let noProof: string | undefined;
+    const kerckhoffs = runnable.find((p) => p.inspector === 'kerckhoffs');
+    if (kerckhoffs && repo) {
+      const prover = ctx.inspectors.prover;
+      // A program in the project, or wherever Trimates was started, is the project's, not the person's.
+      const avoid = [...new Set([project, repo.root, ctx.cwd])];
+      const saved = readStartCommand(project);
+      const start = given ?? (saved && COMMAND.test(saved) ? saved : undefined) ?? guessStart(target);
+      const tool = prover?.tool(kerckhoffs.path!);
+      noProof = !prover
+        ? 'proving on a copy of the app is not available here'
+        : (prover.unavailable(ctx.env, avoid) ??
+          (tool && 'error' in tool
+            ? tool.error
+            : !start
+              ? "Trimates could not tell how to start the app: package.json has no start or dev script, and TRIMATES.md names no start command"
+              : undefined));
+      if (!noProof) proving = { prover: prover!, start: start!, save: start !== saved, tool: tool as { dir: string; script: string }, avoid, hosts: guessRecipe(target, start!).egress.filter((h) => !REGISTRIES.includes(h)) };
+    }
+
+    const yes = await consent(parts, scope, repo?.head, repo?.root ?? project, proving, ctx);
     if (yes !== 'yes') return yes;
+    const asks: string[] = [];
+    const shownLater: string[] = [];
+    if (!proving && noProof?.startsWith('Trimates could not tell how to start the app')) asks.push('To prove Kerckhoffs\' findings, Trimates needs the command that starts the app. Ask the user for it, then start the run again with it as start.');
+    if (proving?.save) {
+      const notSaved = saveStartCommand(project, proving.start);
+      if (notSaved) shownLater.push(`The start command was not saved: ${notSaved}.`);
+    }
     const live = new Map<Inspector, LivePart>(parts.map((p) => [p.inspector, p.cannot ? { inspector: p.inspector, state: 'done', result: { inspector: p.inspector, findings: [], couldntTest: p.cannot } } : { inspector: p.inspector, state: 'waiting' }]));
     const tell = (phase: Phase) => ctx.progress?.({ run: { plan, phase, parts: [...live.values()] } });
     tell('plan');
 
     // What went wrong around the parts, for the person on the screen; the model is told to pass it on.
-    const shown: string[] = [];
+    const shown: string[] = [...shownLater];
     let wt: RunWorktree | undefined;
     if (repo) {
       await pruneRunWorktrees(repo.root, { home: ctx.home, signal: ctx.signal });
@@ -229,6 +324,15 @@ export const startRun: Tool = {
           if (r.status !== 'error') said.set(p.inspector, findingsForModel(p.adapter.name, where, r, [...(p.adapter.scope ? [p.adapter.scope] : []), ...(p.page ? [PAGE_REACH(p.page.port)] : [])]));
         }),
       );
+      const read = results.get('kerckhoffs');
+      if (read && !read.couldntTest && read.findings.length && !ctx.signal.aborted) {
+        if (proving && wt) {
+          tell('prove');
+          const proved = await proveOnCopy(read, proving, wt, inCheckout!, repo!.head, repo!.rel, ctx);
+          results.set('kerckhoffs', proved.part);
+          if (proved.ask) asks.push(proved.ask);
+        } else if (noProof) results.set('kerckhoffs', { ...read, findings: read.findings.map((f) => ({ ...f, proof: { state: 'couldnt-test', reason: noProof! } })) });
+      }
     } finally {
       if (wt) {
         const removed = await removeRunWorktree(wt, { home: ctx.home });
@@ -242,7 +346,7 @@ export const startRun: Tool = {
     const found = done.flatMap((p) => (p.couldntTest ? [] : p.findings));
     const stopped = ctx.signal.aborted;
     return {
-      output: forModel(plan, done, said, shown.map((n) => `${n} Tell the user.`)),
+      output: forModel(plan, done, said, [...shown.map((n) => `${n} Tell the user.`), ...asks]),
       ...(stopped ? { isError: true, failed: true } : {}),
       verb: 'Ran',
       target: 'a report-only run',

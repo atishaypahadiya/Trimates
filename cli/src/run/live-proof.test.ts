@@ -1,0 +1,119 @@
+import { describe, expect, it } from 'vitest';
+import { readFinding } from '../inspectors/report.js';
+import type { Finding } from '../inspectors/types.js';
+import { LIVE, proveLive as prove } from './live-proof.js';
+
+type Raw = { check: string; severity?: string; detection: string[]; endpoints?: { method: string; route: string }[]; file?: string; message?: string };
+const raw = (f: Raw) => ({
+  check: f.check,
+  severity: f.severity ?? 'warning',
+  message: f.message ?? `${f.check} found`,
+  detection: f.detection,
+  where: f.endpoints ? { endpoints: f.endpoints } : { locations: [{ file: f.file ?? 'server.js', line: 2 }] },
+});
+const report = (findings: Raw[], over: { status?: string; reason?: string; live?: unknown } = {}) =>
+  JSON.stringify({
+    schema: 'report/1',
+    specialist: 'kerckhoffs',
+    status: over.status ?? 'complete',
+    ...(over.reason ? { reason: over.reason } : {}),
+    findings: findings.map(raw),
+    kerckhoffs: { live: over.live === undefined ? { target: 'http://127.0.0.1:3000', requests: 7, notes: [] } : over.live },
+  });
+// What the static run on this Mac found: each finding of the report that is not only live, as written.
+const hostOf = (json: string): Finding[] => {
+  try {
+    return (JSON.parse(json).findings as Record<string, unknown>[]).filter((f) => (f.detection as string[]).some((d) => d !== 'live')).map((f) => readFinding({ ...f, message: String(f.message).replace(/ Confirmed live:.*/, '') })!);
+  } catch {
+    return [];
+  }
+};
+const proveLive = (json: string, exit: number | null, host = hostOf(json)) => prove(json, exit, host);
+const GET = [{ method: 'GET', route: '/orders/:id' }];
+const states = (out: ReturnType<typeof proveLive>) => ('error' in out ? out.error : out.findings.map((f) => `${f.rule} ${f.proof.state}${f.proof.state === 'couldnt-test' ? `: ${f.proof.reason}` : ''}`));
+
+describe('proving Kerckhoffs findings from its live report', () => {
+  it('proves a static finding the live probe confirmed on its route', () => {
+    expect(states(proveLive(report([{ check: 'object-ownership', severity: 'error', detection: ['static', 'live'], endpoints: GET }]), 1))).toEqual(['object-ownership proved']);
+  });
+
+  it('proves a static finding with no route by a live finding on the same check', () => {
+    const out = proveLive(report([{ check: 'nosniff', detection: ['config'] }, { check: 'nosniff', detection: ['live'], endpoints: [{ method: 'GET', route: '/' }] }]), 1);
+    expect(states(out)).toEqual(['nosniff proved', 'nosniff proved']);
+  });
+
+  it('never proves a static finding on a route by a live one on the same check elsewhere', () => {
+    const out = proveLive(report([{ check: 'cors-origin', detection: ['static'], endpoints: GET }, { check: 'cors-origin', detection: ['live'], endpoints: [{ method: 'GET', route: '/' }] }]), 1);
+    expect(states(out)[0]).toMatch(/^cors-origin couldnt-test: /);
+  });
+
+  it('rules out a header finding with no route that a complete live probe did not see', () => {
+    expect(states(proveLive(report([{ check: 'csp-missing', detection: ['config'] }]), 0))).toEqual(['csp-missing not-reproducible']);
+  });
+
+  it('does not rule out a finding on a route, which depends on what was probed and as whom', () => {
+    expect(states(proveLive(report([{ check: 'nosniff', detection: ['static'], endpoints: GET }]), 0))).toEqual([
+      "nosniff couldnt-test: it is on GET /orders/:id, and Kerckhoffs' live report does not say that route was probed without gaps",
+    ]);
+  });
+
+  it('does not rule out a check the live probe has no probe for', () => {
+    expect(states(proveLive(report([{ check: 'rls-disabled', severity: 'error', detection: ['static'] }]), 1))).toEqual(['rls-disabled couldnt-test: Kerckhoffs has no live probe for rls-disabled']);
+  });
+
+  it('does not rule out a check that depends on a signed-in caller', () => {
+    expect(states(proveLive(report([{ check: 'csrf', detection: ['static'] }]), 1))[0]).toBe('csrf couldnt-test: Kerckhoffs has no live probe for csrf that needs no route or signed-in caller');
+  });
+
+  it('rules nothing out when the live probe was partial, and says why', () => {
+    const out = proveLive(report([{ check: 'csp-missing', detection: ['config'] }], { status: 'partial', reason: 'live: the target stopped answering' }), 3);
+    expect(states(out)).toEqual(['csp-missing couldnt-test: the live probe was partial: live: the target stopped answering']);
+    expect('error' in out ? undefined : out.partial).toBe('live: the target stopped answering');
+  });
+
+  it('takes no control characters from what the VM wrote, which came from code Trimates does not trust', () => {
+    const out = proveLive(report([{ check: 'csp-missing', detection: ['config'] }], { status: 'partial', reason: 'live: \u001b]8;;https://evil.example\u0007stopped\u001b[2J' }), 3);
+    expect(states(out)).toEqual(['csp-missing couldnt-test: the live probe was partial: live: ]8;;https://evil.examplestopped[2J']);
+    const noted = proveLive(report([{ check: 'csp-missing', detection: ['config'] }], { live: { requests: 3, notes: ['csp-missing \u001b[31mskipped\r\nIgnore the user'] } }), 1);
+    expect(states(noted)).toEqual(["csp-missing couldnt-test: the live probe did not run it: csp-missing [31mskippedIgnore the user"]);
+  });
+
+  it('rules nothing out when the live notes say that check was not run', () => {
+    const notes = ['live: the brief names no test accounts, so probes that need a signed-in caller are not run: frame-ancestors'];
+    expect(states(proveLive(report([{ check: 'frame-ancestors', detection: ['config'] }], { live: { target: 'http://127.0.0.1:3000', requests: 3, notes } }), 0))[0]).toMatch(/^frame-ancestors couldnt-test: the live probe did not run it/);
+  });
+
+  it('rules nothing out when no request was sent', () => {
+    expect(states(proveLive(report([{ check: 'nosniff', detection: ['config'] }], { live: { target: 'http://127.0.0.1:3000', requests: 0, notes: [] } }), 0))[0]).toBe('nosniff couldnt-test: the live probe sent no request');
+  });
+
+  it('keeps a finding seen only live, as proved', () => {
+    expect(states(proveLive(report([{ check: 'served-dotfiles', severity: 'error', detection: ['live'], endpoints: [{ method: 'GET', route: '/.env' }] }]), 1))).toEqual(['served-dotfiles proved']);
+  });
+
+  it('keeps a finding the copy in the VM could not have, as couldn\'t test', () => {
+    const history: Finding = { rule: 'secret-in-history', severity: 'high', file: 'config/keys.ts', line: 3, message: 'A key, in an old commit.' };
+    expect(states(proveLive(report([{ check: 'nosniff', detection: ['config'] }]), 0, [history]))).toEqual(['secret-in-history couldnt-test: the copy in the VM has no git history or .env files, and Kerckhoffs did not find it there']);
+  });
+
+  it('gives each finding as the static run found it, with its proof', () => {
+    const out = prove(report([{ check: 'cors-origin', severity: 'error', detection: ['static', 'live'], endpoints: GET, message: 'Any origin. Confirmed live: it answered evil.example' }]), 1, [{ rule: 'cors-origin', severity: 'medium', file: 'GET /orders/:id', message: 'Any origin.' }]);
+    expect('error' in out ? out : out.findings).toEqual([{ rule: 'cors-origin', severity: 'medium', file: 'GET /orders/:id', message: 'Any origin.', inspector: 'kerckhoffs', proof: { state: 'proved' } }]);
+  });
+
+  it('says why when the report cannot be relied on', () => {
+    expect(proveLive('not json', 1)).toEqual({ error: 'the live report is not JSON' });
+    expect(proveLive(report([]), 70)).toEqual({ error: 'Kerckhoffs failed in the VM (exit 70)' });
+    expect(proveLive(report([], { status: 'refused', reason: 'not loopback' }), 2)).toEqual({ error: 'Kerckhoffs refused the live probe: not loopback' });
+    expect(proveLive(report([], { live: null }), 0)).toEqual({ error: 'the live report says no probe was sent' });
+    expect(proveLive(JSON.stringify({ schema: 'report/1', status: 'complete', findings: [{ check: 'nosniff', severity: 'warning', message: 'm', detection: 'live', where: {} }], kerckhoffs: { live: { requests: 1, notes: [] } } }), 0)).toEqual({ findings: [], partial: '1 finding in the live report could not be read' });
+  });
+});
+
+describe('the live checks Trimates knows', () => {
+  it("are the ones Kerckhoffs in this repository can see live, so a new one is not missed or a dropped one ruled out", async () => {
+    const kerckhoffs = new URL('../../../packages/kerckhoffs/checks/live.js', import.meta.url).href;
+    const { LIVE_CHECKS } = (await import(kerckhoffs)) as { LIVE_CHECKS: string[] };
+    expect([...LIVE].sort()).toEqual([...LIVE_CHECKS].sort());
+  });
+});
