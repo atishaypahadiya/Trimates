@@ -518,6 +518,20 @@ describe('start_run proving on a copy', { timeout: 30_000 }, () => {
     expect(again.forModel).not.toContain(token);
   });
 
+  it('hides a located secret with a character that is not printable, once text from the VM has lost it', async () => {
+    const token = `${randomBytes(8).toString('hex')}\u00e9${randomBytes(8).toString('hex')}`;
+    const bare = token.replace('\u00e9', '');
+    const line = `const token = '${token}';`;
+    const located = { check: 'secret-in-repo', severity: 'error' as const, file: 'server.js', line: 1, column: line.indexOf(token) + 1, message: 'A hard-coded token.', kerckhoffs: { secret: { length: token.length } } };
+    const echo = { ...report1([{ check: 'error-detail', severity: 'warning', endpoint: 'GET /', message: `The error page shows ${token}` }]), kerckhoffs: { live: { requests: 2, notes: [] } } };
+    echo.findings[0]!.detection = ['live'];
+    const { ctx } = withProver({ files: { 'package.json': PKG, 'server.js': `${line}\n` }, kerckhoffs: { report: report1([located]), exit: 1 } }, prover({ appStarted: true, probeExit: 1, report: JSON.stringify(echo) }).p);
+    const { outcome, forModel } = await start(ctx, { inspectors: ['kerckhoffs'] });
+    expect(outcome.run!.parts[0]!.findings.map((f) => f.rule)).toEqual(['secret-in-repo', 'error-detail']);
+    expect(JSON.stringify(outcome)).not.toContain(bare);
+    expect(forModel).not.toContain(bare);
+  });
+
   it('makes no VM when Kerckhoffs found nothing to prove', async () => {
     const quiet = prover({ appStarted: true, probeExit: 0, report: LIVE });
     const { ctx } = withProver({ kerckhoffs: { report: report1([]), exit: 0 } }, quiet.p);

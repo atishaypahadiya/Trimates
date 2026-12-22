@@ -150,7 +150,10 @@ function forModel(plan: RunPlan, parts: PartResult[], said: Map<Inspector, strin
 // read from this Mac's checkout of the same commit, never from what the VM wrote, and only on top of those the static
 // run here located, each under a budget of its own.
 function shownAsOnMac(folder: string, located: Located[], report: string, env: NodeJS.ProcessEnv): (s: string) => string {
-  const hide = hiding([...envFileValues(folder), ...locatedValues(folder, located), ...locatedValues(folder, locatedIn(report))].sort((a, b) => b.length - a.length));
+  const values = [...envFileValues(folder), ...locatedValues(folder, located), ...locatedValues(folder, locatedIn(report))];
+  // Text from the VM loses what is not printable before it is hidden, so each value is looked for in that form too.
+  const printable = values.map((v) => v.replace(/[^\x20-\x7e]/g, '')).filter((v, i) => v !== values[i] && v.length >= 8);
+  const hide = hiding([...values, ...printable].sort((a, b) => b.length - a.length));
   return (s) => reportText(hidingShapes(hide(s)), env);
 }
 

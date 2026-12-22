@@ -10,7 +10,8 @@ const ROUTE_FREE = new Set(['csp-missing', 'csp-unsafe', 'frame-ancestors', 'nos
 // Kerckhoffs 0.7.0's LIVE_CHECKS (checks/live.js): the checks it can see on a running app at all.
 export const LIVE = new Set(['served-dotfiles', 'object-ownership', 'unauthenticated-write', 'mass-assignment', 'client-derived-value', 'input-bounds', 'ssrf', 'csrf', ...ROUTE_FREE, 'cookie-flags', 'auth-rate-limit', 'limiter-spoofable-key', 'cors-origin', 'error-detail']);
 
-type Entry = { finding: Finding; detection: string[]; routes: string[] };
+// place: rule, file and line as the Mac's run writes them, to find the same finding by; finding is what is shown.
+type Entry = { finding: Finding; place: Pick<Finding, 'rule' | 'file' | 'line'>; detection: string[]; routes: string[] };
 
 // The report came out of a VM that ran someone else's code: its free text is cut short before any pattern runs on
 // it, and loses what is not printable before it is hidden, so a secret split by an invisible character is whole
@@ -25,16 +26,16 @@ const record = (v: unknown): Record<string, unknown> => (v && typeof v === 'obje
 // text: how this Mac's run made each text of its findings fit to show, so one found in both compares equal.
 function entryOf(v: unknown, text: (s: string) => string): Entry | undefined {
   const read = readFinding(v, shapeSecret);
-  const finding = read && { ...read, rule: text(read.rule), file: text(read.file), message: clean(read.message, text, MAX_TEXT), ...(read.snippet ? { snippet: clean(read.snippet, text, MAX_TEXT) } : {}) };
+  const finding = read && { ...read, rule: clean(read.rule, text, MAX_TEXT), file: clean(read.file, text, MAX_TEXT), message: clean(read.message, text, MAX_TEXT), ...(read.snippet ? { snippet: clean(read.snippet, text, MAX_TEXT) } : {}) };
   const detection = strings(record(v).detection);
   if (!finding || !detection?.length) return undefined;
   const eps = record(record(v).where).endpoints;
   const routes = Array.isArray(eps) ? eps.slice(0, MAX_LIST).flatMap((e) => (typeof record(e).method === 'string' && typeof record(e).route === 'string' ? [`${clean(record(e).method as string, text, 20)} ${clean(record(e).route as string, text)}`] : [])) : [];
-  return { finding, detection, routes };
+  return { finding, place: { rule: text(read.rule.slice(0, MAX_TEXT)), file: text(read.file.slice(0, MAX_TEXT)), line: read.line }, detection, routes };
 }
 
 const onlyLive = (e: Entry) => e.detection.every((d) => d === 'live');
-const samePlace = (a: Finding, b: Finding) => a.rule === b.rule && a.file === b.file && a.line === b.line;
+const samePlace = (a: Entry['place'], b: Finding) => a.rule === b.rule && a.file === b.file && a.line === b.line;
 
 // Kerckhoffs ran in the VM on the same commit, its static checks and its live probe together, and wrote one
 // report: a static finding the probe confirmed carries detection "live", and what the probe saw on its own
@@ -68,7 +69,7 @@ export function proveLive(reportJson: string, probeExit: number | null, host: Fi
   const partial = r.status === 'partial' || probeExit === 3 ? (reason ?? 'not everything could be probed') : undefined;
 
   const proofOf = (h: Finding): ProofState => {
-    const own = entries.find((e) => !onlyLive(e) && samePlace(e.finding, h));
+    const own = entries.find((e) => !onlyLive(e) && samePlace(e.place, h));
     if (!own) return { state: 'couldnt-test', reason: 'the copy in the VM has no git history or .env files, and Kerckhoffs did not find it there' };
     if (own.detection.includes('live')) return { state: 'proved' };
     if (!own.routes.length && entries.some((e) => onlyLive(e) && e.finding.rule === h.rule)) return { state: 'proved' };

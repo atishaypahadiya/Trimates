@@ -110,13 +110,23 @@ describe('proving Kerckhoffs findings from its live report', () => {
     expect(JSON.stringify(out)).not.toContain(key.slice(10));
   });
 
-  it('reads a bounded part of each text the VM wrote, and of its lists', () => {
+  it('hands the hiding a bounded part of each text the VM wrote, and of its lists', () => {
     const long = 'a.'.repeat(20_000);
-    const started = Date.now();
-    const out = proveLive(report([{ check: 'error-detail', detection: ['live'], endpoints: Array.from({ length: 200 }, () => ({ method: 'GET', route: long })), message: long }], { status: 'partial', reason: long, live: { requests: 1, notes: Array.from({ length: 200 }, () => long) } }), 3, []);
-    expect(Date.now() - started).toBeLessThan(2000);
+    const seen: number[] = [];
+    const counting = (s: string) => (seen.push(s.length), TEXT(s));
+    const out = prove(report([{ check: 'error-detail', detection: ['live'], endpoints: Array.from({ length: 200 }, () => ({ method: 'GET', route: long })), message: long }], { status: 'partial', reason: long, live: { requests: 1, notes: Array.from({ length: 200 }, () => long) } }), 3, [], counting);
     if ('error' in out) throw new Error(out.error);
+    expect(Math.max(...seen)).toBeLessThanOrEqual(4000);
+    expect(seen.length).toBeLessThanOrEqual(200);
     expect(out.findings[0]!.message.length).toBeLessThanOrEqual(4000);
+  });
+
+  it('cleans the place of a finding seen only live as it cleans its words, and still matches one the Mac found', () => {
+    const key = fakeKey();
+    const split = `${key.slice(0, 10)}\u200b${key.slice(10)}`;
+    const out = proveLive(report([{ check: 'served-dotfiles', detection: ['live'], endpoints: [{ method: 'GET', route: `/${split}` }] }, { check: 'csp-missing', detection: ['static', 'live'], file: 'src/caf\u00e9.js' }]), 1, [{ rule: 'csp-missing', severity: 'medium', file: 'src/caf\u00e9.js', line: 2, message: 'm' }]);
+    expect(JSON.stringify(out)).not.toContain(key.slice(10));
+    expect(states(out)).toEqual(['csp-missing proved', 'served-dotfiles proved']);
   });
 
   it('rules nothing out when the live notes say that check was not run', () => {
