@@ -6,7 +6,7 @@ import { basename, delimiter, dirname, join } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { shortId } from './ids.js';
 import type { RunWorktree } from './types.js';
-import { addRunWorktree, branchFromRunWorktree, changedSince, commitRunWorktree, discardInRunWorktree, LOCK_REASON, lockReason, patchOfCommit, pruneRunWorktrees, rebuildRunWorktree, removeRunWorktree } from './worktree.js';
+import { addRunWorktree, branchFromRunWorktree, changedSince, commitRunWorktree, discardInRunWorktree, LOCK_REASON, lockReason, patchOfCommit, pruneRunWorktrees, rebuildRunWorktree, removeRunWorktree, strayInIndex } from './worktree.js';
 
 // The setup and the proofs that a hostile setting really runs its program use git as a person would, with
 // none of the overrides Trimates adds, none of the GIT_* variables of whatever started the tests, and a global
@@ -828,6 +828,37 @@ describe('fixing in a run’s checkout', () => {
       expect(git(wt.path, 'rev-parse', 'HEAD')).toBe(head);
     }
     expect(readdirSync(wt.path).sort()).toEqual(['.git', 'a.txt', 'app.js']);
+  });
+
+  it('commits no change to the files that steer git for whoever checks the branch out', async () => {
+    const { dir, head } = fixRepo();
+    const wt = await add(dir, head);
+    for (const file of ['.gitattributes', 'src/.GitModules']) {
+      mkdirSync(join(wt.path, 'src'), { recursive: true });
+      writeFileSync(join(wt.path, file), '* filter=run\n');
+      expect(await commitRunWorktree(wt, head, 'Fix')).toEqual({ error: `${file} changes how git treats the files, which a fix has no need to do` });
+      expect(await discardInRunWorktree(wt)).toEqual({ discarded: true });
+    }
+    expect(git(wt.path, 'rev-parse', 'HEAD')).toBe(head);
+    expect(git(wt.path, 'status', '--porcelain')).toBe('');
+  });
+
+  // What the walk let through can still change before git takes it in, so what git staged is checked again.
+  it('finds a link, a nested repository or a credential in what is staged, whatever the folder held when it was walked', async () => {
+    const { dir, head } = fixRepo();
+    const wt = await add(dir, head);
+    const staged = async (plant: () => void, addAll = true) => {
+      plant();
+      if (addAll) git(wt.path, 'add', '--all');
+      const said = await strayInIndex(wt, head, {});
+      git(wt.path, 'reset', '--quiet', '--hard', head);
+      git(wt.path, 'clean', '-ffdxq');
+      return said;
+    };
+    expect(await staged(() => symlinkSync('/etc/hosts', join(wt.path, 'hosts')))).toBe('hosts is a link the commit did not have');
+    expect(await staged(() => writeFileSync(join(wt.path, 'prod.pem'), 'x'))).toBe('prod.pem is named as a credential, and the commit did not have it');
+    expect(await staged(() => git(wt.path, 'update-index', '--add', '--cacheinfo', `160000,${head},vendor`), false)).toBe('vendor is a nested repository the commit did not have');
+    expect(await staged(() => writeFileSync(join(wt.path, 'app.js'), 'two\n'))).toBeUndefined();
   });
 
   it('keeps a link the commit already had, as long as it leads where it did', async () => {

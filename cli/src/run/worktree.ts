@@ -434,14 +434,14 @@ export async function commitRunWorktree(wt: RunWorktree, base: string, message: 
   const added = await inCheckout(wt, ['add', '--all', '--', '.'], options);
   if (added.stopped) return { error: added.stopped };
   if (added.code !== 0) return { error: `git could not take in the change: ${firstLine(added.stderr)}` };
-  const staged = await inCheckout(wt, ['diff', '--cached', '--raw', '-z', '--no-renames'], options);
+  const staged = await inCheckout(wt, ['diff', '--cached', '--name-only', '-z', '--no-renames'], options);
   if (staged.stopped) return { error: staged.stopped };
   if (staged.code !== 0) return { error: `git could not list the change: ${firstLine(staged.stderr)}` };
   if (!staged.stdout) return { unchanged: true };
-  const modes = staged.stdout.split('\0').filter((f) => f.startsWith(':')).map((f) => f.split(' ')[1]);
-  if (modes.some((m) => m === '120000' || m === '160000')) {
+  const inIndex = await strayInIndex(wt, base, options);
+  if (inIndex) {
     await inCheckout(wt, ['reset', '--quiet', '--', '.'], options);
-    return { error: 'the change made a link or a nested repository, which Trimates does not commit' };
+    return { error: inIndex };
   }
   const made = await inCheckout(wt, [...UNSIGNED, 'commit', '--quiet', '--no-verify', '--message', message], options);
   if (made.stopped) return { error: made.stopped };
@@ -509,6 +509,40 @@ export async function changedSince(wt: RunWorktree, base: string, options: Workt
 
 const MAX_ENTRIES = 200_000;
 
+// git ls-tree -z, or ls-files -s -z, as each path's mode and object.
+function treeEntries(listing: string): Map<string, { mode: string; id: string }> {
+  const out = new Map<string, { mode: string; id: string }>();
+  for (const entry of listing.split('\0')) {
+    const m = /^(\d+) (?:(?:blob|tree|commit) )?([0-9a-f]+)(?: \d)?\t(.+)$/s.exec(entry);
+    if (m) out.set(m[3]!, { mode: m[1]!, id: m[2]! });
+  }
+  return out;
+}
+
+// Files that change what git does for whoever checks the branch out later, which no fix needs to touch.
+const GIT_FILES = new Set(['.gitmodules', '.gitattributes']);
+
+// What is staged, checked as git will commit it: the index, which nothing the agent left running can change.
+// Each path as the walk checks the folder, and no change to the files that steer git itself.
+export async function strayInIndex(wt: RunWorktree, base: string, options: WorktreeOptions): Promise<string | undefined> {
+  const was = await inCheckout(wt, ['ls-tree', '-r', '-z', '--full-tree', base], options);
+  const now = await inCheckout(wt, ['ls-files', '--stage', '-z'], options);
+  if (was.code !== 0 || now.code !== 0) return now.stopped ?? was.stopped ?? `git could not list what is staged: ${firstLine(now.stderr || was.stderr)}`;
+  const before = treeEntries(was.stdout);
+  for (const [path, entry] of treeEntries(now.stdout)) {
+    const parts = path.split('/');
+    if (parts.some((p) => p.toLowerCase() === '.git')) return `${path} is a git folder or file inside the checkout`;
+    const old = before.get(path);
+    if (old?.mode === entry.mode && old.id === entry.id) continue;
+    if (entry.mode === '120000') return `${path} is a link the commit did not have`;
+    if (entry.mode === '160000') return `${path} is a nested repository the commit did not have`;
+    if (GIT_FILES.has(parts[parts.length - 1]!.toLowerCase())) return `${path} changes how git treats the files, which a fix has no need to do`;
+    if (!old && parts.some(secretName)) return `${path} is named as a credential, and the commit did not have it`;
+  }
+  for (const path of before.keys()) if (GIT_FILES.has(path.split('/').pop()!.toLowerCase()) && !treeEntries(now.stdout).has(path)) return `${path} was taken out, which changes how git treats the files`;
+  return undefined;
+}
+
 // What an agent left in the checkout that Trimates will not run git on or commit, or undefined. Its fence
 // refuses each of these as they are made, but a rename is judged by where it lands, so one made in a scratch
 // folder could be moved in: a .git below the top, a link that is new or leads elsewhere than the commit's, a
@@ -520,11 +554,7 @@ export async function strayInRunWorktree(wt: RunWorktree, base: string, options:
   const listed = await inCheckout(wt, ['ls-tree', '-r', '-t', '-z', '--full-tree', base], options);
   if (format.code !== 0 || listed.code !== 0) return listed.stopped ?? format.stopped ?? `git could not list the commit's files: ${firstLine(listed.stderr || format.stderr)}`;
   const algorithm = format.stdout.trim() === 'sha256' ? 'sha256' : 'sha1';
-  const tracked = new Map<string, { mode: string; id: string }>();
-  for (const entry of listed.stdout.split('\0')) {
-    const m = /^(\d+) \w+ ([0-9a-f]+)\t(.+)$/s.exec(entry);
-    if (m) tracked.set(m[3]!, { mode: m[1]!, id: m[2]! });
-  }
+  const tracked = treeEntries(listed.stdout);
   const blobId = (text: string) => createHash(algorithm).update(`blob ${Buffer.byteLength(text)}\0`).update(text).digest('hex');
   let seen = 0;
   const walk = (dir: string, rel: string): string | undefined => {
