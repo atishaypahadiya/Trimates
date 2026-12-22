@@ -36,6 +36,7 @@ valid_recipe() {
   jq -e '(.port | type == "number" and . == floor and . > 0 and . < 65536)
     and ((.dir // "") | test("^[A-Za-z0-9._@/-]*$") and (split("/") | index("..") == null) and (startswith("/") | not))
     and (.probe | type == "array" and length > 0 and all(type == "string"))
+    and (.control == null or ((.control.mode == "baseline" or .control.mode == "compare") and (.control.requests | type == "array")))
     and (.sha | test("^[0-9a-f]{40}$"))' "$R" >/dev/null || { echo "guest: the recipe is not valid" >&2; exit 2; }
 }
 now_ms() { date +%s%3N; }
@@ -325,14 +326,29 @@ run_stage() {
       '.probe[] | split("{dir}") | join($dir) | split("{url}") | join($url) | split("{out}") | join($out)' "$R")
     # The first is a script inside the inspector's folder, and nothing outside it.
     [[ ${#args[@]} -gt 0 && ${args[0]} != /* && ${args[0]} != *..* ]] || { echo "guest: the probe must start with a script in the inspector's folder" >&2; exit 2; }
+    # Trimates' control, as the probe's user: ordinary requests to the routes a fix may touch, before the
+    # probe sends anything, so a limiter the probe trips does not answer them.
+    local control_mode; control_mode=$(recipe '.control.mode // ""')
+    as_probe() { runuser -u "$PROBE_USER" -- timeout --kill-after=10 "$1" env -i HOME=/srv/probe PATH=/usr/local/bin:/usr/bin:/bin /usr/local/bin/node "${@:2}" >&2; }
+    if [[ -n $control_mode ]]; then
+      local cfrom; cfrom=$(now_ms)
+      as_probe 300 /opt/vmrun/control.mjs "$control_mode" "$R" /srv/probe/control.json || echo "guest: the control stopped" >&2
+      jq -n --arg name control --argjson ms "$(( $(now_ms) - cfrom ))" '{ name: $name, ms: $ms }' >> "$OUT/.phases"
+    fi
     local from; from=$(now_ms)
     probe_exit=0
     runuser -u "$PROBE_USER" -- timeout --kill-after=10 600 env -i HOME=/srv/probe PATH=/usr/local/bin:/usr/bin:/bin /usr/local/bin/node /opt/vmrun/tool/"${args[@]}" >&2 || probe_exit=$?
     jq -n --arg name probe --argjson ms "$(( $(now_ms) - from ))" '{ name: $name, ms: $ms }' >> "$OUT/.phases"
     if [[ -s /srv/probe/report.json ]]; then cp /srv/probe/report.json "$OUT/probe.json"; fi
+    # The pages the probe's findings name, which only its report can say, are plain GETs: read after it.
+    if [[ $control_mode == baseline && -s /srv/probe/control.json ]]; then
+      as_probe 300 /opt/vmrun/control.mjs more "$R" /srv/probe/report.json /srv/probe/control.json || echo "guest: the control's second pass stopped" >&2
+    fi
+    if [[ -s /srv/probe/control.json ]]; then cp /srv/probe/control.json "$OUT/control.json"; fi
   fi
   systemctl stop trimates-app 2>/dev/null || true
   [[ -s $OUT/probe.json ]] || echo 'null' > "$OUT/probe.json"
+  [[ -s $OUT/control.json ]] || echo 'null' > "$OUT/control.json"
 
   jq -n \
     --slurpfile recipe "$R" --slurpfile phases <(jq -s '.' "$OUT/.phases") --slurpfile canary "$OUT/.canary" \

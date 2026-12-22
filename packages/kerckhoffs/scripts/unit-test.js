@@ -898,14 +898,19 @@ ok('exit 3: an empty directory is partial, since no file was read', cli(join(UNI
     ok('live: a falling RateLimit-Remaining is a limit, judged by count: no finding, a note, and no timing', !on('/api/token/counted').length && p.notes.some((n) => /\/api\/token\/counted is limited: RateLimit-Remaining fell from 999 to 998/.test(n)) && seen.get('/api/token/counted kerckhoffs-probe-1') === 2, msg('/api/token/counted'));
     ok('live: a Retry-After on a 4xx answer is a limit, judged by count: no finding', !on('/api/session/retry').length && !seen.has('/api/session/retry kerckhoffs-probe-2'));
     ok('live: without a route to use as a control, the note says so and each round is compared with its own first', p.notes.some((n) => /\/api\/login\/none: the app has no route to use as a control .* so each round is compared with its own first attempt, as before/.test(n)), p.notes.join(' | '));
+    const probedAs = (route, check = 'auth-rate-limit') => p.probed.find((x) => x.check === check && x.method === 'POST' && x.route === route);
+    ok('live: probed lists each sign-in route the check ran on, seen where it found something and not-seen where it was limited', probedAs('/api/login/none')?.outcome === 'seen' && probedAs('/api/otp/delay')?.outcome === 'seen' && probedAs('/api/token/counted')?.outcome === 'not-seen' && probedAs('/api/session/retry')?.outcome === 'not-seen', JSON.stringify(p.probed));
+    ok('live: probed says a route with unreliable timing was not judged, and why', probedAs('/api/verify/mixed')?.outcome === 'unclear' && /timing was unreliable/.test(probedAs('/api/verify/mixed')?.reason ?? ''), JSON.stringify(probedAs('/api/verify/mixed')));
+    ok('live: probed names only routes in the route table: one the code no longer has is not there', !p.probed.some((x) => x.route === '/api/login/gone') && p.probed.every((x) => ['seen', 'not-seen', 'skipped', 'unclear'].includes(x.outcome)), JSON.stringify(p.probed));
   }
   {
     // A control route, GET /api/health, and the header forms.
     const spoofSeen = new Map();
-    const { p, on, one, msg } = await probeLimits('live-limits-control', ['/api/session/capped', '/api/login/redirect-retry', '/api/token/draft7', '/api/otp/draft8', '/api/register/spoof'], ['/api/health'], (url, who, n, total, headers) => {
+    const { p, on, one, msg } = await probeLimits('live-limits-control', ['/api/session/capped', '/api/login/redirect-retry', '/api/token/draft7', '/api/otp/draft8', '/api/register/spoof', '/api/login/error-retry'], ['/api/health'], (url, who, n, total, headers) => {
       if (url === '/api/health') return { status: 200 };
       if (url === '/api/session/capped') return { wait: ramp(total, 10, 100) };
       if (url === '/api/login/redirect-retry') return { status: 200, headers: { 'retry-after': '30' } };
+      if (url === '/api/login/error-retry') return { status: 500, headers: { 'retry-after': '30' } };
       if (url === '/api/token/draft7') return { headers: { ratelimit: `limit=100, remaining=${100 - total}, reset=60`, 'ratelimit-policy': '100;w=60' } };
       if (url === '/api/otp/draft8') return { headers: { ratelimit: `"otp";r=${100 - total};t=60`, 'ratelimit-policy': '"otp";q=100;w=60' } };
       if (url === '/api/register/spoof') { const k = headers['x-forwarded-for'] ?? 'socket'; spoofSeen.set(k, (spoofSeen.get(k) ?? 0) + 1); return { headers: { 'ratelimit-limit': '100', 'ratelimit-remaining': String(100 - spoofSeen.get(k)) } }; }
@@ -913,11 +918,17 @@ ok('exit 3: an empty directory is partial, since no file was read', cli(join(UNI
     }, ['auth-rate-limit', 'limiter-spoofable-key']);
     const t = on('/api/session/capped')[0]?.kerckhoffs.live.timing;
     ok('live: a delay per address, capped, against the first attempt less a control: limited by a delay, not a mix', one('/api/session/capped', 'info', /limited by a delay\..*/) && t?.control === '/api/health' && t.rounds.every((x) => x.slowed && x.control !== undefined), msg('/api/session/capped'));
-    ok('live: a Retry-After on a 2xx answer is not a limit, and a note says so', one('/api/login/redirect-retry', 'error', /nothing limits guessing/) && p.notes.some((n) => /\/api\/login\/redirect-retry sent Retry-After on a 200 answer; it is read as a limit only on a 4xx or 5xx answer/.test(n)), msg('/api/login/redirect-retry'));
+    ok('live: a Retry-After on a 2xx answer is not a limit, and a note says so', one('/api/login/redirect-retry', 'error', /nothing limits guessing/) && p.notes.some((n) => /\/api\/login\/redirect-retry sent Retry-After on a 200 answer; it is read as a limit only on a 4xx answer, never a 5xx/.test(n)), msg('/api/login/redirect-retry'));
+    ok('live: a 5xx with Retry-After is an error, not a limit: judged by timing, a finding, and a note says so', one('/api/login/error-retry', 'error', /nothing limits guessing/) && p.notes.some((n) => /\/api\/login\/error-retry sent Retry-After on a 500 answer; it is read as a limit only on a 4xx answer, never a 5xx/.test(n)) && p.probed.find((x) => x.check === 'auth-rate-limit' && x.route === '/api/login/error-retry')?.outcome === 'seen', msg('/api/login/error-retry'));
     ok('live: the single RateLimit field, limit=, remaining=, reset=, falling: a limit, no finding', !on('/api/token/draft7').length && p.notes.some((n) => /\/api\/token\/draft7 is limited: RateLimit-Remaining fell from 99 to 98, limit 100, reset 60/.test(n)), p.notes.join(' | '));
     ok('live: the single RateLimit field as named items, with RateLimit-Policy: a limit, no finding', !on('/api/otp/draft8').length && p.notes.some((n) => /\/api\/otp\/draft8 is limited: RateLimit-Remaining \(policy otp\) fell from 99 to 98, limit 100, reset 60/.test(n)), p.notes.join(' | '));
     ok('live: a limit shown only in headers that gives a spoofed X-Forwarded-For a fresh count: limiter-spoofable-key', one('/api/register/spoof', 'error', /gets a fresh count \(99 remaining\), and one without it goes on falling \(97\)/, 'limiter-spoofable-key'), msg('/api/register/spoof', 'limiter-spoofable-key'));
     ok('live: a limit shown only in headers, keyed on the socket: no limiter-spoofable-key', !on('/api/token/draft7', 'limiter-spoofable-key').length && !on('/api/otp/draft8', 'limiter-spoofable-key').length);
+  }
+  {
+    // A control that answers 503 with Retry-After is an error, not a refusal: it is still used.
+    const { p, one, on, msg } = await probeLimits('live-limits-control-5xx', ['/api/login/none'], ['/api/health'], (url) => (url === '/api/health' ? { status: 503, headers: { 'retry-after': '30' } } : {}));
+    ok('live: a control route answering 503 with Retry-After is not read as refused', one('/api/login/none', 'error', /nothing limits guessing/) && on('/api/login/none')[0].kerckhoffs.live.timing.control === '/api/health' && !p.notes.some((n) => /was refused/.test(n)), msg('/api/login/none'));
   }
   {
     // The same capped delay with no control: the old comparison, a mix.
@@ -1339,6 +1350,8 @@ ok('exit 3: an empty directory is partial, since no file was read', cli(join(UNI
   ok('issuers: a call to generativelanguage.googleapis.com makes it secret', resolver(project('host', { 'src/a.js': "fetch('https://generativelanguage.googleapis.com/v1beta/models')" }))(g, {}).public === false);
   ok('issuers: a GEMINI_ name in an environment file makes it secret', /names GEMINI_API_KEY/.test(resolver(project('name', { '.env.local': 'GEMINI_API_KEY=' }))(g, {}).gemini ?? ''));
   const fb = project('firebase', { 'package.json': pkg({ firebase: '11' }), 'src/a.js': `import { initializeApp } from 'firebase/app';\ninitializeApp({ apiKey: '${gkey}' });\n` });
+  const routed = scan(project('routes', { 'server.js': "const app = require('express')();\napp.get('/', (req, res) => res.send('home'));\napp.post('/api/login', login);\napp.get('/api/orders/:id', requireUser, (req, res) => res.json({}));\napp.get('/files/*', serveFile);\n", 'other.js': "const app = require('express')();\napp.get('/', (req, res) => res.send('again'));\n" }), { only: ['nosniff'] });
+  ok('routes: the report lists each route the code shows once, with whether it is signed in, and none with a wildcard', JSON.stringify(routed.kerckhoffs.routes) === JSON.stringify([{ method: 'GET', path: '/', signedIn: false }, { method: 'POST', path: '/api/login', signedIn: false }, { method: 'GET', path: '/api/orders/:id', signedIn: true }]), JSON.stringify(routed.kerckhoffs.routes));
   const fbr = scan(fb, { only: ['google-api-key'] });
   ok('google-api-key: a key passed to initializeApp is a Firebase config: info', fbr.findings.length === 1 && fbr.findings[0].severity === 'info' && !JSON.stringify(fbr).includes(M));
   writeFileSync(join(fb, 'package.json'), pkg({ firebase: '11', '@google/generative-ai': '1' }));

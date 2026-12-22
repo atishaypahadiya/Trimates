@@ -3,7 +3,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSy
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { githubRepo, recordBranch, shownUrl } from '../run/merge.js';
+import { checkedText, githubRepo, recordBranch, shownUrl } from '../run/merge.js';
 import { runTool } from './index.js';
 import { type Decision, type PermissionRequest, SessionRules } from './permissions.js';
 import type { ToolContext } from './types.js';
@@ -33,7 +33,7 @@ const plainEnv = () => ({ ...Object.fromEntries(Object.entries(process.env).filt
 const git = (cwd: string, ...args: string[]) => execFileSync('git', ['-c', 'core.hooksPath=/dev/null', '-c', 'commit.gpgsign=false', ...args], { cwd, env: plainEnv(), stdio: ['ignore', 'pipe', 'pipe'] }).toString().trim();
 const BRANCH = 'trimates/kerckhoffs/abc123';
 
-type Setup = { answer?: Decision; mode?: SessionRules['mode']; remote?: boolean; gh?: boolean; record?: boolean; mine?: number; onAsk?: () => void };
+type Setup = { answer?: Decision; mode?: SessionRules['mode']; remote?: boolean; gh?: boolean; record?: boolean | 'bare'; proved?: boolean; mine?: number; onAsk?: () => void };
 const GITHUB = 'https://github.com/pat/shop.git';
 const REAL_GIT = execFileSync('which', ['git']).toString().trim();
 
@@ -74,7 +74,7 @@ function setup(s: Setup = {}) {
     writeFileSync(join(bin, 'git'), `#!${process.execPath}\nconst args = process.argv.slice(2);\nconst a = args.includes('push') ? ['-c', ${JSON.stringify(`url.${origin}.pushInsteadOf=${GITHUB}`)}, ...args] : args;\nprocess.exitCode = require('node:child_process').spawnSync(${JSON.stringify(REAL_GIT)}, a, { stdio: 'inherit' }).status ?? 1;\n`, { mode: 0o755 });
   }
   const trimatesHome = join(home, '.trimates');
-  if (s.record !== false) expect(recordBranch(trimatesHome, { branch: BRANCH, commit: git(project, 'rev-parse', BRANCH), repo: project })).toBeUndefined();
+  if (s.record !== false) expect(recordBranch(trimatesHome, { branch: BRANCH, commit: git(project, 'rev-parse', BRANCH), repo: project, ...(s.record === 'bare' ? {} : { proved: s.proved ?? true, fixes: [CHECKED], compared: COMPARED }) })).toBeUndefined();
   const ghLog = join(temp('gh'), 'calls.jsonl');
   if (s.gh !== false) {
     writeFileSync(join(bin, 'gh'), `#!${process.execPath}\nrequire('node:fs').appendFileSync(${JSON.stringify(ghLog)}, JSON.stringify({ argv: process.argv.slice(2), cwd: process.cwd(), prompt: process.env.GH_PROMPT_DISABLED, repo: process.env.GH_REPO ?? null }) + '\\n');\nconsole.log('https://github.com/pat/shop/pull/7');\n`);
@@ -97,6 +97,18 @@ function setup(s: Setup = {}) {
   return { ctx, project, base, origin, asked, ghCalls, hooksRan, bin };
 }
 const merge = (ctx: ToolContext, input: Record<string, unknown>) => runTool({ id: 't1', name: 'merge_run', input }, ctx);
+// What a fix run records of the fix on the branch, and what the question, the pull request and the merge commit say of it.
+const CHECKED = { rule: 'csp-missing', where: 'server.js:2', checked: { routes: ['GET /'], answers: [{ route: 'GET /', status: 200, signIn: false }] } };
+const COMPARED = { compared: 3, left: [{ left: 'parameter' as const, count: 2 }, { left: 'cap' as const, count: 1 }], signIn: false, pages: true, files: { checked: 4, before: 0, unchecked: 0 } };
+const SAID = [
+  'Each fix was checked in a fresh copy of the app after the change:',
+  '- csp-missing at server.js:2: Kerckhoffs ran the same check on GET / and no longer saw it; GET / still answers 200 to an ordinary request, as before.',
+  "After the fixes, 3 routes were sent an ordinary request and answered as before, and each page's own scripts and stylesheets still loaded. 3 routes were not compared: 2 have a parameter in their path, 1 was past the most a VM compares.",
+  "Each page's Content-Security-Policy was checked against the page's own inline scripts and styles, inline event handlers, and script and style origins; scripts that load other scripts were not checked.",
+  'Images, fonts, frames, forms and requests made by scripts were not checked against the new Content-Security-Policy.',
+  'Only these requests were checked.',
+  "The project's own tests were not run.",
+].join('\n');
 
 const tipOf = (project: string) => execFileSync('git', ['rev-parse', '--short', BRANCH], { cwd: project, env: plainEnv() }).toString().trim();
 
@@ -108,9 +120,9 @@ describe('merge_run', { timeout: 30_000 }, () => {
     expect(asked).toHaveLength(1);
     expect(asked[0]!.title).toBe(`Open a pull request for ${BRANCH}`);
     expect(asked[0]!.command).toBe(`git push origin ${tip}:${BRANCH}\ngh pr create --repo github.com/pat/shop --base main --head ${BRANCH}`);
-    expect(asked[0]!.reason).toBe(`It pushes ${BRANCH} to origin (${GITHUB}), with git's hooks off, and opens a pull request into main on github.com/pat/shop with your own GitHub login, titled "Fix csp-missing in server.js:2", from 1 commit:\n- ${tip} Fix csp-missing in server.js:2\nNothing in your folder changes.`);
+    expect(asked[0]!.reason).toBe(`It pushes ${BRANCH} to origin (${GITHUB}), with git's hooks off, and opens a pull request into main on github.com/pat/shop with your own GitHub login, titled "Fix csp-missing in server.js:2", from 1 commit:\n- ${tip} Fix csp-missing in server.js:2\nIts description says what was checked:\n${SAID}\nNothing in your folder changes.`);
     expect(execFileSync('git', ['rev-parse', `refs/heads/${BRANCH}`], { cwd: origin, env: plainEnv() }).toString().trim()).toBe(git(project, 'rev-parse', BRANCH));
-    expect(ghCalls()).toEqual([{ argv: ['pr', 'create', '--repo', 'github.com/pat/shop', '--head', BRANCH, '--base', 'main', '--title', 'Fix csp-missing in server.js:2', '--body', expect.stringContaining(`- ${tip} Fix csp-missing in server.js:2`)], cwd: project, prompt: '1', repo: null }]);
+    expect(ghCalls()).toEqual([{ argv: ['pr', 'create', '--repo', 'github.com/pat/shop', '--head', BRANCH, '--base', 'main', '--title', 'Fix csp-missing in server.js:2', '--body', `${SAID}\n\n- ${tip} Fix csp-missing in server.js:2`], cwd: project, prompt: '1', repo: null }]);
     expect(forModel).toBe(`Opened a pull request for ${BRANCH} into main: https://github.com/pat/shop/pull/7`);
     expect(outcome.failed).toBeFalsy();
     expect(hooksRan()).toEqual([]);
@@ -187,7 +199,8 @@ describe('merge_run', { timeout: 30_000 }, () => {
     const { forModel } = await merge(ctx, { branch: BRANCH, how: 'merge' });
     expect(asked[0]!.title).toBe(`Merge ${BRANCH} into main`);
     expect(asked[0]!.command).toBe(`git merge --no-ff ${tip}  (${BRANCH})`);
-    expect(asked[0]!.reason).toContain(`It makes a merge commit on main, as Pat Person <pat@example.com>, bringing in 1 commit:\n- ${tip} Fix csp-missing in server.js:2\n`);
+    expect(asked[0]!.reason).toContain(`It makes a merge commit on main, as Pat Person <pat@example.com>, bringing in 1 commit:\n- ${tip} Fix csp-missing in server.js:2\n${SAID}\nThe merge commit's message says the same.`);
+    expect(git(project, 'log', '-1', '--format=%b').trim()).toBe(SAID);
     expect(git(project, 'rev-parse', 'HEAD^1')).toBe(base);
     expect(git(project, 'rev-parse', 'HEAD^2')).toBe(git(project, 'rev-parse', BRANCH));
     expect(git(project, 'log', '-1', '--format=%an <%ae>|%s')).toBe(`Pat Person <pat@example.com>|Merge branch '${BRANCH}'`);
@@ -195,6 +208,43 @@ describe('merge_run', { timeout: 30_000 }, () => {
     expect(forModel).toMatch(new RegExp(`^Merged ${BRANCH} into main with a merge commit, [0-9a-f]{7}\\.`));
     expect(hooksRan()).toEqual([]);
     expect(ghCalls()).toEqual([]);
+  });
+
+  it('says when the branch was not checked as a whole, and when there is no record of what was checked', async () => {
+    const partial = setup({ proved: false });
+    await merge(partial.ctx, { branch: BRANCH });
+    expect(partial.asked[0]!.reason).toContain("Only these requests were checked.\nEach fix was checked on its own, but the branch as a whole was not checked again after the attempts that failed were taken out.\nThe project's own tests were not run.");
+    const old = setup({ record: 'bare' });
+    await merge(old.ctx, { branch: BRANCH });
+    expect(old.asked[0]!.reason).toContain("Its description says what was checked:\nTrimates has no record of what was checked of these fixes.\nThe project's own tests were not run.");
+  });
+
+  it('calls the sign-in it tried a sign-in with a wrong password, and never says a correct one still works', () => {
+    const said = checkedText({ proved: true, checked: [{ rule: 'auth-rate-limit', where: 'server.js:9', checked: { routes: ['POST /api/login'], answers: [{ route: 'POST /api/login', status: 401, signIn: true }] } }], compared: { compared: 1, left: [], signIn: true, pages: false } });
+    expect(said).toBe([
+      'Each fix was checked in a fresh copy of the app after the change:',
+      '- auth-rate-limit at server.js:9: Kerckhoffs ran the same check on POST /api/login and no longer saw it; POST /api/login still answers 401 to a sign-in with a wrong password, as before.',
+      'After the fixes, 1 route was sent an ordinary request and answered as before.',
+      'The sign-in was tried only with a wrong password, so this does not show that a correct password still works.',
+      'Only these requests were checked.',
+      "The project's own tests were not run.",
+    ].join('\n'));
+  });
+
+  it("says how many of the pages' own files were checked, and that each still loaded only when all were", () => {
+    const said = (files?: { checked: number; before: number; unchecked: number }) => checkedText({ proved: true, checked: [CHECKED], compared: { ...COMPARED, left: [{ left: 'unreached', count: 2 }], ...(files ? { files } : { files: undefined }) } });
+    expect(said({ checked: 4, before: 0, unchecked: 0 })).toContain("After the fixes, 3 routes were sent an ordinary request and answered as before, and each page's own scripts and stylesheets still loaded. 2 routes were not compared: 2 were not reached before the control's time ran out.");
+    const some = said({ checked: 30, before: 1, unchecked: 6 });
+    expect(some).not.toContain('each page');
+    expect(some).toContain("Of the pages' own scripts and stylesheets, 30 were checked and still loaded, 1 already failed before any fix, and 6 were not checked.");
+    expect(said()).not.toMatch(/each page's own scripts|were checked and still loaded/);
+  });
+
+  it("says, of a CORS fix, that which other sites should read the route was not checked", () => {
+    const said = checkedText({ proved: true, checked: [{ rule: 'cors-origin', where: 'server.js:5', checked: { routes: ['GET /orders'], answers: [{ route: 'GET /orders', status: 200, signIn: false }] } }], compared: { compared: 2, left: [{ left: 'unsteady', count: 1 }], signIn: false, pages: false } });
+    expect(said).toContain('After the fixes, 2 routes were sent an ordinary request and answered as before. 1 route was not compared: 1 answered the same request two ways before any fix.');
+    expect(said).toContain("Trimates doesn't know which other sites should be able to read GET /orders, so that was not checked.");
+    expect(said).not.toContain('Content-Security-Policy');
   });
 
   it('merges nothing when the folder moved to another commit after the person was asked', async () => {

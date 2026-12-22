@@ -12,7 +12,7 @@
 
 ## Explanation
 
-- [Who it's for, and its limits](explanation/scope.md): who version 0.7.0 serves, what comes next, and what it does not read.
+- [Who it's for, and its limits](explanation/scope.md): who version 0.7.1 serves, what comes next, and what it does not read.
 - [Evidence](explanation/evidence.md): the checks, the fixtures, the measurements on unseen cases, and what fails the build.
 - [How Kerckhoffs compares](explanation/comparison.md): against Semgrep Community Edition and Splinter.
 - [How Kerckhoffs judges](explanation/design.md): why it reads and never runs, what complete and partial mean, why reports hold no secret values, and the set it belongs to.

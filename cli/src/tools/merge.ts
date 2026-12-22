@@ -1,5 +1,5 @@
 import { statSync } from 'node:fs';
-import { branchState, type Commits, FIX_BRANCH, mergeEnv, mergeLocally, openPullRequest, pushBranch } from '../run/merge.js';
+import { branchState, checkedText, type Commits, FIX_BRANCH, mergeEnv, mergeLocally, openPullRequest, pushBranch } from '../run/merge.js';
 import { gitIdentity, probeRepo } from '../run/repo.js';
 import { findProgram } from '../run/vm.js';
 import { failed } from './fs.js';
@@ -69,7 +69,7 @@ export const mergeRun: Tool = {
         `Merge ${branch} into ${state.current.name}`,
         `git merge --no-ff ${state.tip.slice(0, 7)}  (${branch})`,
         repo.root,
-        `It makes a merge commit on ${state.current.name}, as ${who.name} <${who.email}>, bringing in ${many(state.fixes.count)}:\n${listed(state.fixes)}\ngit's hooks stay off and the merge commit is not signed. No tracked file in your folder has uncommitted changes, so none is touched; if the branch conflicts, nothing is merged.`,
+        `It makes a merge commit on ${state.current.name}, as ${who.name} <${who.email}>, bringing in ${many(state.fixes.count)}:\n${listed(state.fixes)}\n${checkedText(state)}\nThe merge commit's message says the same. git's hooks stay off and the merge commit is not signed. No tracked file in your folder has uncommitted changes, so none is touched; if the branch conflicts, nothing is merged.`,
         target,
         ctx,
       );
@@ -85,13 +85,14 @@ export const mergeRun: Tool = {
     if (!gh) return fail('gh, the GitHub command line, is not installed, so no pull request can be opened. The user can install it (brew install gh) and sign in with gh auth login, or merge locally instead.');
     const remote = { ...state.remote, repo: state.remote.repo };
     const title = state.fixes.count === 1 ? subjects[0]! : `Fix ${state.fixes.count} security findings`;
-    const body = ['Each fix below was checked on a running copy of the app: the finding was seen before the change and not after it.', '', listed(state.fixes)].join('\n');
+    const body = [checkedText(state), '', listed(state.fixes)].join('\n');
     const yes = await asked(
       `Open a pull request for ${branch}`,
       `git push ${remote.name} ${state.tip.slice(0, 7)}:${branch}\ngh pr create --repo ${remote.repo} --base ${state.current.name} --head ${branch}`,
       repo.root,
       [
         `It pushes ${branch} to ${remote.name} (${remote.url}), with git's hooks off, and opens a pull request into ${state.current.name} on ${remote.repo} with your own GitHub login, titled "${title}", from ${many(state.fixes.count)}:\n${listed(state.fixes)}`,
+        `Its description says what was checked:\n${checkedText(state)}`,
         ...(remote.others > 0 ? [`The push also publishes ${many(remote.others)} of yours that ${remote.name} did not have when you last fetched from it, which the branch was made on. All the commits it publishes:\n${listed(remote.missing)}`] : []),
         'Nothing in your folder changes.',
       ].join('\n'),
