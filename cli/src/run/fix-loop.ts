@@ -19,8 +19,9 @@ export type FixSteps = {
   rebuild(keep: string[]): Promise<{ head: string; tree: string; kept: string[]; dropped: string[] } | { error: string }>;
   // One commit kept as a patch outside the branch, where it was saved.
   savePatch(commit: string, name: string): Promise<{ path: string } | { error: string }>;
-  // The checkout's HEAD in a fresh VM: Kerckhoffs' live report on it, and the tree it ran on.
-  reprove(): Promise<{ report: string; exit: number | null; tree: string } | { error: string }>;
+  // The checkout's HEAD in a fresh VM: Kerckhoffs' live report on it, the tree it ran on, and how to clean
+  // what it wrote, when that differs from the first proof's.
+  reprove(): Promise<{ report: string; exit: number | null; tree: string; text?: (s: string) => string } | { error: string }>;
   tell(phase: 'fix' | 'reprove'): void;
 };
 
@@ -77,7 +78,10 @@ export function fixPrompt(f: Finding, retry?: string): string {
   ].join('\n');
 }
 
-type Target = { finding: Finding; state: 'open' | 'pending' | 'held'; strikes: number; commit?: string; last?: string; retry?: string; patches: string[] };
+// open: to be tried; pending: its attempt committed, waiting for a VM; waiting: its attempt changed nothing,
+// so only a VM can say whether another fix covered it; held: its commit fixed it; covered: another's did.
+type State = 'open' | 'pending' | 'waiting' | 'held' | 'covered';
+type Target = { finding: Finding; state: State; strikes: number; commit?: string; last?: string; retry?: string; patches: string[] };
 
 // Proved findings, fixed by the agent one at a time and reproved together, one VM a round. before is the
 // live report that proved them; text cleans what the VM wrote, as the proof did.
@@ -88,18 +92,19 @@ export async function fixLoop(findings: Finding[], before: string, text: (s: str
   let chain: Target[] = [];
   let head: string | undefined;
   let tree: string | undefined;
-  // The trees a VM ran on with no kept fix seen live, so a rebuild that lands on one needs no VM again.
+  // The trees a VM ran on and saw every fix on hold, so a rebuild that lands on one needs no VM again.
   const proved = new Set<string>();
   let vms = 0;
   // Set when the checkout could not be put back or rebuilt: what it holds then is not what the loop knows.
   let broken = false;
+  const fixed = (t: Target) => !broken && (t.state === 'held' || t.state === 'covered');
+  const inState = (...states: State[]) => targets.filter((t) => states.includes(t.state));
   const result = (extra: string[] = []): FixResult => {
-    const outcomes = targets.map((t): FixOutcome => (t.state === 'held' && !broken ? { state: 'fixed' } : { state: 'open', attempts: t.strikes, reason: t.last ?? 'it was not tried', patches: t.patches }));
+    const outcomes = targets.map((t): FixOutcome => (fixed(t) ? { state: 'fixed' } : { state: 'open', attempts: t.strikes, reason: t.last ?? 'it was not tried', patches: t.patches }));
     const held = !broken && chain.length > 0 && chain.every((t) => t.state === 'held') && head !== undefined;
     const whole = held && tree !== undefined && proved.has(tree);
     const unsure = held && !whole ? [`Each fix kept was seen to hold, but not reproved together once the attempts that failed were taken out${vms >= MAX_VMS ? `: the run had used its ${MAX_VMS} VMs` : ''}.`] : [];
-    const said = [...notes, ...extra, ...unsure];
-    return { outcomes, ...(held ? { head } : {}), proved: whole, vms, notes: said };
+    return { outcomes, ...(held ? { head } : {}), proved: whole, vms, notes: [...notes, ...extra, ...unsure] };
   };
 
   const giveUp = async (t: Target, reason: string, retry: string, label: string) => {
@@ -113,7 +118,8 @@ export async function fixLoop(findings: Finding[], before: string, text: (s: str
     else notes.push(`An attempt at ${t.finding.rule} could not be kept as a patch: ${saved.error}`);
     t.commit = undefined;
   };
-  // The checkout rebuilt from the fixes that held, when an attempt on it did not.
+  // The checkout rebuilt from the fixes that held, when an attempt on it did not. What another fix covered
+  // may have gone with it, so a VM judges it again.
   const settle = async (label: string): Promise<string | undefined> => {
     if (chain.every((t) => t.state === 'held')) return undefined;
     const keep = chain.filter((t) => t.state === 'held');
@@ -127,6 +133,7 @@ export async function fixLoop(findings: Finding[], before: string, text: (s: str
       if (r.dropped.includes(t.commit!)) await giveUp(t, 'its change no longer applied once an attempt that did not hold was taken out', RETRY.apart, label);
       else t.commit = r.kept[k++];
     }
+    for (const t of inState('covered')) t.state = 'waiting';
     chain = keep.filter((t) => t.state === 'held');
     head = chain.length ? r.head : undefined;
     tree = r.tree;
@@ -137,13 +144,34 @@ export async function fixLoop(findings: Finding[], before: string, text: (s: str
     vms++;
     const again = await steps.reprove();
     if ('error' in again) return again;
-    const proofs = reproveLive(before, again.report, again.exit, findings, text);
+    const proofs = reproveLive(before, again.report, again.exit, findings, again.text ?? text);
     return 'error' in proofs ? proofs : { proofs, tree: again.tree };
   };
   const proofOf = (proofs: Reproof[], t: Target) => proofs[targets.indexOf(t)]!;
+  // What one VM says of each target it can judge. A fix kept from before and seen live again was undone by
+  // this round's attempts, which are blamed for it.
+  const judge = async (r: { proofs: Reproof[]; tree: string }, label: string) => {
+    const kept = inState('held', 'covered');
+    const undone = kept.filter((t) => proofOf(r.proofs, t).state === 'still');
+    const trying = inState('pending', 'waiting');
+    if (undone.length && trying.length) {
+      const rules = undone.map((t) => t.finding.rule).join(', ');
+      for (const t of trying) await giveUp(t, `it was tried together with a change that undid the fix for ${rules}`, RETRY.undid, label);
+      return;
+    }
+    for (const t of undone) await giveUp(t, `it did not hold once the attempts that failed were taken out: ${(proofOf(r.proofs, t) as { reason: string }).reason}`, RETRY.still, label);
+    if ([...kept, ...trying].every((t) => proofOf(r.proofs, t).state === 'fixed')) proved.add(r.tree);
+    tree = r.tree;
+    for (const t of trying) {
+      const p = proofOf(r.proofs, t);
+      if (p.state === 'fixed') t.state = t.state === 'pending' ? 'held' : 'covered';
+      else if (t.state === 'waiting') await giveUp(t, p.state === 'still' ? 'the agent changed nothing' : p.reason, p.state === 'still' ? RETRY.nothing : RETRY.unsure, label);
+      else await giveUp(t, p.reason, p.state === 'still' ? RETRY.still : RETRY.unsure, label);
+    }
+  };
 
   for (let round = 1; vms < MAX_VMS && !signal?.aborted; round++) {
-    const open = targets.filter((t) => t.state === 'open' && t.strikes < STRIKES);
+    const open = inState('open').filter((t) => t.strikes < STRIKES);
     if (!open.length) break;
     steps.tell('fix');
     for (const t of open) {
@@ -158,59 +186,46 @@ export async function fixLoop(findings: Finding[], before: string, text: (s: str
         tree = undefined;
         continue;
       }
-      await giveUp(t, 'error' in made ? made.error : 'the agent changed nothing', 'error' in ran ? RETRY.failed : 'error' in made ? RETRY.refused : RETRY.nothing, `${round}`);
+      // Files git ignores are not committed, but an attempt that wrote only those leaves them behind.
+      if ('unchanged' in made) t.state = 'waiting';
+      else await giveUp(t, made.error, 'error' in ran ? RETRY.failed : RETRY.refused, `${round}`);
       const back = await steps.discard();
       if ('error' in back) {
         broken = true;
         return result([`The checkout could not be put back after an attempt: ${back.error}`]);
       }
     }
-    const pending = chain.filter((t) => t.state === 'pending');
     if (signal?.aborted) break;
-    if (!pending.length) continue;
+    // With no new commit the files are those a VM last judged, or the commit's own: no VM can say more.
+    if (!inState('pending').length) {
+      for (const t of inState('waiting')) await giveUp(t, 'the agent changed nothing', RETRY.nothing, `${round}`);
+      continue;
+    }
     const r = await reprove();
     if ('error' in r) {
       notes.push(`Round ${round} could not be reproved: ${r.error}`);
-      for (const t of pending) await giveUp(t, `it could not be reproved: ${r.error}`, RETRY.unproved, `${round}`);
-    } else {
-      // A fix proved in an earlier round and seen live again was undone by one of this round's attempts.
-      const undone = chain.filter((t) => t.state === 'held' && proofOf(r.proofs, t).state === 'still');
-      if (undone.length) {
-        const rules = undone.map((t) => t.finding.rule).join(', ');
-        for (const t of pending) await giveUp(t, `it was tried together with a change that undid the fix for ${rules}`, RETRY.undid, `${round}`);
-      } else {
-        // The tree counts as proved only if the probe saw every fix on it hold, those kept from before too.
-        if (chain.every((t) => proofOf(r.proofs, t).state === 'fixed')) proved.add(r.tree);
-        tree = r.tree;
-        for (const t of pending) {
-          const p = proofOf(r.proofs, t);
-          if (p.state === 'fixed') t.state = 'held';
-          else await giveUp(t, p.reason, p.state === 'still' ? RETRY.still : RETRY.unsure, `${round}`);
-        }
-      }
-    }
+      for (const t of inState('pending', 'waiting')) await giveUp(t, `it could not be reproved: ${r.error}`, RETRY.unproved, `${round}`);
+    } else await judge(r, `${round}`);
     const failed = await settle(`${round}`);
     if (failed) return result([`The fixes could not be put together: ${failed}`]);
   }
 
   // What was stopped halfway is not kept: only what a VM saw hold.
-  const unproved = chain.filter((t) => t.state === 'pending');
-  if (unproved.length) {
-    for (const t of unproved) await giveUp(t, 'the run was stopped before it could be reproved', RETRY.unproved, 'stopped');
+  if (signal?.aborted && inState('pending', 'waiting').length) {
+    for (const t of inState('pending', 'waiting')) await giveUp(t, 'the run was stopped before it could be reproved', RETRY.unproved, 'stopped');
     const failed = await settle('stopped');
     if (failed) return result([`The fixes could not be put together: ${failed}`]);
   }
   // Taking out an attempt that did not hold leaves files no VM ran on: one more, if the budget allows.
-  if (chain.length && tree !== undefined && !proved.has(tree) && vms < MAX_VMS && !signal?.aborted) {
+  if (chain.length && tree !== undefined && (!proved.has(tree) || inState('waiting').length) && vms < MAX_VMS && !signal?.aborted) {
     const r = await reprove();
     if ('error' in r) notes.push(`The fixes kept could not be reproved together: ${r.error}`);
     else {
-      const undone = chain.filter((t) => proofOf(r.proofs, t).state === 'still');
-      if (chain.every((t) => proofOf(r.proofs, t).state === 'fixed')) proved.add(r.tree);
-      for (const t of undone) await giveUp(t, `it did not hold once the attempts that failed were taken out: ${(proofOf(r.proofs, t) as { reason: string }).reason}`, RETRY.still, 'last');
+      await judge(r, 'last');
       const failed = await settle('last');
       if (failed) return result([`The fixes could not be put together: ${failed}`]);
     }
   }
+  for (const t of inState('waiting')) await giveUp(t, 'the change that fixed it was taken out, and no VM was left to check it again', RETRY.unproved, 'last');
   return result();
 }

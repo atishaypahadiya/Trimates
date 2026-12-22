@@ -25,7 +25,7 @@ const proved = (() => {
 })();
 
 // What one attempt does to the app: fixes its finding, misses it, undoes another's fix, changes nothing, or fails.
-type Move = 'fix' | 'miss' | `undo:${string}` | 'none' | 'error';
+type Move = 'fix' | 'fix-all' | 'miss' | `undo:${string}` | 'none' | 'error';
 type Commit = { id: string; rule: string; move: Move; attempt: number };
 
 // A checkout and a VM, as the loop sees them: the agent's moves are scripted per finding and attempt.
@@ -39,7 +39,7 @@ function world(script: Record<string, Move[]>, over: { reprove?: (n: number) => 
   const all = new Map<string, Commit>();
   const treeOf = (c: Commit[]) => c.map((x) => `${x.rule}:${x.move}:${x.attempt}`).join('|');
   const seen = () => {
-    const live = (rule: string) => !chain.some((c) => c.rule === rule && c.move === 'fix') || chain.some((c) => c.move === `undo:${rule}`);
+    const live = (rule: string) => !chain.some((c) => (c.rule === rule && c.move === 'fix') || c.move === 'fix-all') || chain.some((c) => c.move === `undo:${rule}`);
     const skipped = over.unsureRule?.(vms);
     const r = JSON.parse(report([CORS, CSP].filter((f) => live(f.check) && f.check !== skipped), over.partial?.(vms) ? 'partial' : 'complete'));
     if (skipped) r.kerckhoffs.live.notes = [`${skipped}: no route answered`];
@@ -140,6 +140,34 @@ describe('the fix loop', () => {
     const r = await run(w);
     expect(r).toEqual({ outcomes: [{ state: 'fixed' }, { state: 'open', attempts: 3, reason: 'the agent changed nothing', patches: ['/runs/r1/patches/csp-missing-1.patch (miss)'] }], head: expect.any(String), proved: true, vms: 2, notes: [] });
     expect(w.log.slice(-5)).toEqual(['agent csp-missing error', 'discard', 'agent csp-missing none', 'discard', 'vm cors-origin:fix:1']);
+  });
+
+  it('counts a finding another attempt fixed as fixed, with no commit of its own, when its own attempt changed nothing', async () => {
+    const w = world({ 'cors-origin': ['fix-all'], 'csp-missing': ['none'] });
+    const r = await run(w);
+    expect(r).toEqual({ outcomes: [{ state: 'fixed' }, { state: 'fixed' }], head: 'c1', proved: true, vms: 1, notes: [] });
+    expect(w.log).toEqual(['agent cors-origin fix-all', 'commit Fix cors-origin in server.js:2', 'agent csp-missing none', 'discard', 'vm cors-origin:fix-all:1']);
+  });
+
+  it('judges a covered finding again once the commit that covered it may have gone', async () => {
+    const w = world({ 'cors-origin': ['miss', 'fix'], 'csp-missing': ['none', 'fix'] }, { conflicts: () => false });
+    const r = await run(w);
+    expect(r.outcomes).toEqual([{ state: 'fixed' }, { state: 'fixed' }]);
+    // Round one changed nothing for csp-missing and fixed nothing, so it was tried again on its own.
+    expect(w.prompts[3]).toContain(`An earlier attempt did not hold: ${RETRY.nothing}.`);
+    expect(r.proved).toBe(true);
+  });
+
+  it('gives up a covered finding whose cover was taken out when no VM is left to look again', async () => {
+    const w = world({ 'cors-origin': ['fix-all', 'fix-all', 'fix-all'], 'csp-missing': ['none'] }, { unsureRule: () => 'cors-origin' });
+    const r = await run(w);
+    expect(r.head).toBeUndefined();
+    expect(r.vms).toBe(MAX_VMS);
+    expect(r.outcomes).toEqual([
+      { state: 'open', attempts: 3, reason: 'the live probe did not run it: cors-origin: no route answered', patches: expect.any(Array) },
+      { state: 'open', attempts: 1, reason: 'the change that fixed it was taken out, and no VM was left to check it again', patches: [] },
+    ]);
+    expect(w.log.filter((l) => l.startsWith('agent csp-missing'))).toHaveLength(1);
   });
 
   it('blames the attempts of a round that undid a fix proved before, and keeps that fix', async () => {
