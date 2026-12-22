@@ -32,7 +32,7 @@ Trimates starts your app with the command under `## Start command` in your proje
 
 ## Fixes
 
-Ask in words, such as "fix them", and the agent you chose with `/agent` fixes what the VM proved, in the run's own checkout and never in your folder. Each fix is reproved in a fresh VM, and the ones that hold go on a branch, `trimates/kerckhoffs/<id>`.
+Ask in words, such as "fix them", and the agent you chose with `/agent` fixes what the VM proved, in the run's own checkout and never in your folder. A fix holds only when a fresh VM no longer finds it and the routes Trimates can check still answer as they did before, and the ones that hold go on a branch, `trimates/kerckhoffs/<id>`.
 
 ## Merging
 

@@ -6,7 +6,7 @@
 
 Ask in words, such as "fix them", and a run has the agent you chose with `/agent` fix each finding the VM proved. It works only in the run's own checkout, with no shell, web or MCP, so your folder stays as it is; Trimates commits each attempt, and the branch it makes, `trimates/kerckhoffs/<id>`, holds only the fixes that held: an attempt that did not is taken out of its history and kept as a patch.
 
-Fixes are reproved in rounds, each in a fresh VM, with at most three VMs a run. A finding still seen after three attempts stays open, and the finished branch is reproved as it stands.
+Each fix is checked again in a fresh VM. It holds only when the finding is gone and the routes Trimates can check still answer as they did before. A finding that can't be fixed or checked stays open, with the reason. If the finished branch was not checked as a whole, the run and the pull request say so.
 
 ### Merging
 
