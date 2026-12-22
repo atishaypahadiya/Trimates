@@ -10,9 +10,11 @@ export type ProofState = { state: 'proved' } | { state: 'not-reproducible' } | {
 
 export type ProvedFinding = Finding & { inspector: Inspector; proof: ProofState };
 
-export type RunPart = { inspector: Inspector; branch: string };
+// A report-only run makes no branch: each part says instead what it reads, the folder or the page.
+export type RunPart = { inspector: Inspector; branch?: string; reads?: string };
 
-export type RunPlan = { id: string; scope: string; parts: RunPart[]; phases: readonly Phase[] };
+// leftOut: what the run cannot see, said before it starts, as uncommitted changes are.
+export type RunPlan = { id: string; scope: string; parts: RunPart[]; phases: readonly Phase[]; leftOut?: string };
 
 // couldntTest is set when nothing the inspector said can be relied on, and says why; partial, when it judged
 // only some of the folder, and says what it left out.

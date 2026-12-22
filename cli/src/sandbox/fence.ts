@@ -1,5 +1,5 @@
-import { realpathSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { lstatSync, readlinkSync, realpathSync } from 'node:fs';
+import { basename, dirname, join } from 'node:path';
 import { HOME_SECRETS } from '../tools/paths.js';
 
 // The macOS sandbox profile every program Trimates hands work to runs in: coding agents and inspectors.
@@ -14,7 +14,7 @@ const real = (paths: string[]) => [
   ...new Set(
     paths.flatMap((p) => {
       try {
-        return [realpathSync(p)];
+        return [realpathSync.native(p)];
       } catch {
         return [];
       }
@@ -63,6 +63,61 @@ export type Fence = {
 };
 
 // Every folder above each path, up to the root, less those inside one of the paths themselves.
+// A path as Seatbelt will see it: real where it exists, and otherwise the real folder above it with the rest
+// as named, so a folder not there yet is kept from being made.
+export function settled(path: string): string {
+  try {
+    return realpathSync.native(path);
+  } catch {
+    const up = dirname(path);
+    return up === path ? path : join(settled(up), basename(path));
+  }
+}
+
+// What a protected path guards: where it leads; each link met on the way there as itself, those its targets
+// pass through too, since a link guarded only where it leads could be removed and a folder of the fenced
+// program's own put in its place; and a path not there yet, where it would be made. One inside another says
+// nothing more.
+function guardPaths(paths: string[]): string[] {
+  const out = new Set<string>();
+  for (const p of paths) {
+    if (!p.startsWith('/')) continue;
+    out.add(settled(p));
+    linksOnTheWay(p, out);
+  }
+  return [...out].filter((p) => ![...out].some((q) => q !== p && p.startsWith(`${q === '/' ? '' : q}/`)));
+}
+
+// One part at a time, as the kernel goes: a link's target takes the place of the link, and .. climbs from
+// where the path has really got to, not from its text. Each link met is guarded as itself, and the end too.
+function linksOnTheWay(path: string, out: Set<string>) {
+  const pending = path.split('/').filter(Boolean);
+  let at = '/';
+  // The kernel gives up on a chain this long, so nothing past it is reached.
+  for (let hops = 0; pending.length > 0; ) {
+    const part = pending.shift()!;
+    if (part === '.') continue;
+    if (part === '..') {
+      at = dirname(at);
+      continue;
+    }
+    const here = join(at, part);
+    let target: string | undefined;
+    try {
+      if (lstatSync(here).isSymbolicLink()) target = readlinkSync(here);
+    } catch {}
+    if (target === undefined) {
+      at = here;
+      continue;
+    }
+    out.add(here);
+    if (++hops > 40) return;
+    if (target.startsWith('/')) at = '/';
+    pending.unshift(...target.split('/').filter(Boolean));
+  }
+  out.add(at);
+}
+
 const above = (paths: string[]) => {
   const out = new Set<string>();
   for (const p of paths) for (let d = dirname(p); !out.has(d); d = dirname(d)) out.add(d);
@@ -78,7 +133,7 @@ const execAllowed = (fence: Fence) =>
 // to, so a link cannot get around it.
 export function fenceProfile(fence: Fence): string {
   const home = real([fence.home])[0] ?? fence.home;
-  const protect = real(fence.protect);
+  const protect = guardPaths(fence.protect);
   const state = real((fence.state ?? []).map((s) => join(home, s)));
   const own = new Set(fence.ownSecrets ?? []);
   const secrets = HOME_SECRETS.filter((s) => !own.has(s)).map((s) => join(home, s));

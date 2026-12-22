@@ -192,3 +192,41 @@ describe("a run's result", () => {
     expect(ctrlOGroup(entries, false)).toEqual([2]);
   });
 });
+
+describe("a report-only run's plan", () => {
+  for (const columns of COLUMNS) {
+    const width = contentWidth(columns);
+    it(`names what each part reads under it, and ends with what the run leaves out, at ${columns} columns`, () => {
+      const leftOut = 'uncommitted changes, since the code is read at 1a2b3c4';
+      const lines = entryLines(plan({ scope: '~/shop', parts: [{ inspector: 'kerckhoffs', reads: 'the code at 1a2b3c4' }, { inspector: 'itten', reads: 'the page at http://localhost:5173/' }, { inspector: 'erlang' }], leftOut }), width);
+      const shown = text(lines);
+      expect(shown[0]).toBe(`● Report-only run on ~/shop`);
+      expect(shown.slice(1, 4)).toEqual(['  Kerckhoffs  the code at 1a2b3c4', '  Itten       the page at http://localhost:5173/', '  Erlang']);
+      expect(shown[4]).toBe(`  ${PHASES.join(' → ')}`);
+      expect(unwrapped(lines.slice(5), 2)).toBe(`  Left out: ${leftOut}`);
+      for (const l of lines.slice(5)) expect(l.every((s) => s.dim || s.chrome)).toBe(true);
+      for (const line of lines) expect([...lineText(line)].length).toBeLessThanOrEqual(width);
+    });
+  }
+
+  it('shows a control character in what a part reads escaped, not as itself', () => {
+    const shown = text(entryLines(plan({ parts: [{ inspector: 'itten', reads: 'the page at http://localhost:5173/\x1b[2J' }] }), 120));
+    expect(shown[1]).not.toContain('\x1b');
+  });
+});
+
+describe("what went wrong around a run's parts", () => {
+  it('shows each note under the parts, wrapped to the width, escaped', () => {
+    const note = "Trimates could not remove the run's checkout at ~/Library/Caches/Trimates/runs/trimates-run-k3fqa2mz-AbC123/shop: Permission denied\x1b[2J.";
+    for (const columns of [60, 80, 120]) {
+      const width = contentWidth(columns);
+      const entry: Entry = { kind: 'run-result', parts: [{ inspector: 'kerckhoffs', findings: [], couldntTest: 'stopped' }], notes: [note] };
+      const lines = entryLines(entry, width).map(lineText);
+      for (const l of lines) expect(l.length, l).toBeLessThanOrEqual(width);
+      const text = lines.join(' ').replace(/\s+/g, ' ');
+      expect(text).toContain('✗ Trimates could not remove the run');
+      expect(text).toContain('Permission denied');
+      expect(text).not.toContain('\x1b');
+    }
+  });
+});

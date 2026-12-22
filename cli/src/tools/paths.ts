@@ -47,7 +47,7 @@ export function isSecret(path: string, home = homedir()): boolean {
   const abs = resolve(path);
   if (named(abs, home)) return true;
   try {
-    return named(realpathSync(abs), home);
+    return named(realpathSync.native(abs), home);
   } catch {
     return false;
   }
@@ -59,7 +59,7 @@ export function holdsSecrets(dir: string, home = homedir()): boolean {
   const abs = resolve(dir);
   let real = abs;
   try {
-    real = realpathSync(abs);
+    real = realpathSync.native(abs);
   } catch {}
   return [abs, real].some((d) => HOME_SECRETS.some((s) => within(join(home, s), d)) || within(home, d));
 }

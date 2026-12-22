@@ -11,7 +11,7 @@ const NOT_OWN = 'the .git in this folder leads to a repository that is not this 
 
 const real = (path: string) => {
   try {
-    return realpathSync(path);
+    return realpathSync.native(path);
   } catch {
     return path;
   }
@@ -97,4 +97,19 @@ export function probeRepo(dir: string, home = homedir()): RepoState {
   if (status.status !== 0) return { kind: 'unsafe', why: NO_ANSWER };
 
   return { kind: 'git', root, commonDir, head: head.status === 0 ? head.stdout.toString().trim() : null, dirty: status.stdout.length > 0 };
+}
+
+// What a checkout of the commit holds that the code does not: git worktree add fills in no submodule, and
+// a file kept in Git LFS is its pointer until git lfs fetches it. A run must say so rather than read as whole.
+export function committedGaps(root: string, head: string, rel: string): string[] {
+  const git = (args: string[]) => spawnSync('git', ['--no-pager', '--no-optional-locks', ...args], { cwd: root, env: gitEnv({ GIT_NO_REPLACE_OBJECTS: '1' }), stdio: ['ignore', 'pipe', 'ignore'], timeout: 10_000, maxBuffer: 256 * 1024 * 1024 });
+  const gaps: string[] = [];
+  const tree = git(['ls-tree', '-r', '-z', head, '--', rel || '.']);
+  const subs = (tree.status === 0 ? tree.stdout.toString().split('\0') : []).flatMap((e) => (e.startsWith('160000 ') ? [e.slice(e.indexOf('\t') + 1)] : []));
+  if (subs.length) {
+    const named = subs.length > 3 ? `${subs.slice(0, 3).join(', ')} and ${subs.length - 3} more` : subs.length > 1 ? `${subs.slice(0, -1).join(', ')} and ${subs.at(-1)}` : subs[0];
+    gaps.push(`the submodule${subs.length > 1 ? 's' : ''} ${named}, which the checkout does not hold`);
+  }
+  if (git(['grep', '-q', '-e', 'filter=lfs', head, '--', '.gitattributes', ':(glob)**/.gitattributes']).status === 0) gaps.push('files kept in Git LFS, read as their pointers');
+  return gaps;
 }

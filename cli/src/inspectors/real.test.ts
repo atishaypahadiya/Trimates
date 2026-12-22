@@ -14,6 +14,7 @@ import { inspect } from './runner.js';
 // The real Kerckhoffs, Itten and Erlang, on throwaway projects, only when asked for: TRIMATES_REAL_INSPECTORS=1.
 // Each is found on PATH, or at TRIMATES_KERCKHOFFS (its bin/kerckhoffs.js), TRIMATES_ITTEN (its
 // inspector/inspect.js) or TRIMATES_ERLANG (its bin/erlang.js), linked from a folder of the test's own.
+// npm run test:real sets all of that up from a fresh clone, with the ones in packages/.
 const REAL = process.env.TRIMATES_REAL_INSPECTORS === '1';
 // Made on first use: with every test skipped, as without TRIMATES_REAL_INSPECTORS, afterAll never runs.
 let made: string | undefined;

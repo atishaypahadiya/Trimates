@@ -1,9 +1,10 @@
-import { closeSync, constants, existsSync, fstatSync, lstatSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, realpathSync, rmSync, statSync } from 'node:fs';
+import { closeSync, constants, existsSync, fstatSync, lstatSync, mkdtempSync, openSync, readFileSync, readSync, realpathSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { onPath, startOf } from '../agents/detect.js';
 import { agentEnv } from '../agents/env.js';
 import type { Fence } from '../sandbox/fence.js';
+import { checkouts, gitGuards, gitLine } from '../sandbox/git-programs.js';
 import { launch, redact, shownLines } from '../sandbox/launch.js';
 import type { RunWorktree } from '../run/types.js';
 import { holdsSecrets, isSecret, projectRoot, tidy } from '../tools/paths.js';
@@ -31,9 +32,9 @@ export type InspectRequest = {
   timeoutMs?: number;
   signal?: AbortSignal;
   onLine?: (line: string) => void;
-  // When target is a run's worktree: git's record of it and the repository's own .git, which it may read for
-  // history and write to neither.
-  worktree?: Pick<RunWorktree, 'gitDir' | 'commonDir'>;
+  // When target is a run's worktree, or a folder in one: git's record of it and the repository's own .git,
+  // which it may read for history and write to neither, and the checkout's top, whose .git leads to them.
+  worktree?: Pick<RunWorktree, 'gitDir' | 'commonDir'> & { path?: string };
 };
 
 export type Inspection = { pid: number | undefined; done: Promise<InspectorResult>; stop: () => void };
@@ -72,7 +73,7 @@ export function pageAddress(url: string | undefined): { url: string; port: numbe
 export function ownCode(path: string, binary: string): string {
   let real = path;
   try {
-    real = realpathSync(path);
+    real = realpathSync.native(path);
   } catch {}
   const above = dirname(dirname(real));
   try {
@@ -128,30 +129,9 @@ export function readReportFile(file: string): { report?: string; reportError?: s
   }
 }
 
-// The first line of a small file git wrote, read without following a link; undefined when it is not one.
-function gitLine(file: string): string | undefined {
-  let fd: number;
-  try {
-    fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-  } catch {
-    return undefined;
-  }
-  try {
-    const st = fstatSync(fd);
-    if (!st.isFile() || st.size > 4096) return undefined;
-    const buf = Buffer.alloc(st.size);
-    readSync(fd, buf, 0, st.size, 0);
-    return buf.toString('utf8').split('\n')[0];
-  } catch {
-    return undefined;
-  } finally {
-    closeSync(fd);
-  }
-}
-
 const realDir = (path: string): string | undefined => {
   try {
-    const real = realpathSync(path);
+    const real = realpathSync.native(path);
     return statSync(real).isDirectory() ? real : undefined;
   } catch {
     return undefined;
@@ -161,10 +141,13 @@ const realDir = (path: string): string | undefined => {
 // git's record of a worktree and the repository's own .git, as the worktree's .git file leads to them, when
 // they are the pair the run was given. The fence opens both to reading whatever their files are named, so
 // the folder's own files must not be able to name anything else, and neither may be a credential folder.
-export function worktreeGit(target: string, given: Pick<RunWorktree, 'gitDir' | 'commonDir'>, home: string): { gitDir: string; commonDir: string } | { error: string } {
-  const named = gitLine(join(target, '.git'))?.match(/^gitdir:\s*(.+?)\s*$/)?.[1];
+export function worktreeGit(target: string, given: Pick<RunWorktree, 'gitDir' | 'commonDir'> & { path?: string }, home: string): { gitDir: string; commonDir: string } | { error: string } {
+  const top = given.path ?? target;
+  const [realTarget, realTop] = [realDir(target) ?? target, realDir(top) ?? top];
+  if (realTarget !== realTop && !realTarget.startsWith(`${realTop}/`)) return { error: 'the folder to inspect is not in the run’s checkout' };
+  const named = gitLine(join(top, '.git'))?.match(/^gitdir:\s*(.+?)\s*$/)?.[1];
   if (!named) return { error: "the worktree's .git is not a plain file that names git's record of it" };
-  const gitDir = realDir(resolve(target, named));
+  const gitDir = realDir(resolve(top, named));
   if (!gitDir || gitDir !== realDir(given.gitDir)) return { error: "the worktree's .git names a record other than the run's" };
   const common = gitLine(join(gitDir, 'commondir'))?.trim();
   if (!common) return { error: "git's record of the worktree does not name its repository" };
@@ -186,22 +169,6 @@ function historyStores(commonDir: string): string[] {
       return false;
     }
   });
-}
-
-// The person's own checkouts of the repository: the folder its .git is in, and each worktree git keeps a record
-// of. Only the run's checkout is inspected, but the others can sit in a temporary folder the fence leaves
-// writable.
-function checkouts(commonDir: string): string[] {
-  const found = basename(commonDir) === '.git' ? [dirname(commonDir)] : [];
-  let records: string[] = [];
-  try {
-    records = readdirSync(join(commonDir, 'worktrees'));
-  } catch {}
-  for (const id of records) {
-    const named = gitLine(join(commonDir, 'worktrees', id, 'gitdir'))?.trim();
-    if (named && isAbsolute(named)) found.push(dirname(named));
-  }
-  return found;
 }
 
 const failed = (error: string, ms = 0, raw: string[] = []): InspectorResult => ({ status: 'error', counts: noCounts(), findings: [], error, ms, raw });
@@ -247,7 +214,7 @@ export function inspect(request: InspectRequest): Inspection {
     // Its own checkout too: Itten writes its timings there unless told otherwise. A worktree's .git is a file,
     // so the repository it leads to is not inside the project and is protected on its own: it can sit in a
     // temporary folder the fence leaves writable.
-    protect: [projectRoot(target), request.trimatesHome, code, ...history, ...theirs],
+    protect: [projectRoot(target), request.trimatesHome, code, ...history, ...theirs, ...[target, ...theirs].flatMap((dir) => gitGuards(dir, home, request.env))],
     home,
     hide: [request.trimatesHome],
     // History is read by ref and object, and a ref can have a credential's name (rotate-secret).

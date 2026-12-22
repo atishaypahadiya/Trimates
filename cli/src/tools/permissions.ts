@@ -166,7 +166,7 @@ const INPUT_DEVICE = /^\/(?:dev\/(?:stdin|fd\/\d+)|proc\/[^/]+\/fd\/\d+)$/;
 function isInput(script: string, cwd: string): boolean {
   let path = resolve(cwd, script);
   try {
-    path = realpathSync(path);
+    path = realpathSync.native(path);
   } catch {}
   return INPUT_DEVICE.test(path) || /^\/(?:dev|proc)\//.test(path) || /^\/private\/var\/run\/fd\//.test(path);
 }

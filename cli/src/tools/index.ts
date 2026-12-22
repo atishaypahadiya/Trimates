@@ -1,14 +1,16 @@
 import type { ToolCall, ToolSpec } from '../brain/brain.js';
+import type { Finding } from '../inspectors/types.js';
 import { scrub } from '../term/errors.js';
 import { failed, FS_TOOLS } from './fs.js';
 import { COMMAND_TOOLS } from './commands.js';
 import { WEB_TOOLS } from './web.js';
 import { AGENT_TOOLS } from './agent.js';
 import { INSPECTOR_TOOLS } from './inspect.js';
+import { RUN_TOOLS } from './run.js';
 import { forModel } from './truncate.js';
 import type { Tool, ToolContext, ToolOutcome } from './types.js';
 
-export const TOOLS: Tool[] = [...FS_TOOLS, ...COMMAND_TOOLS, ...WEB_TOOLS, ...AGENT_TOOLS, ...INSPECTOR_TOOLS];
+export const TOOLS: Tool[] = [...FS_TOOLS, ...COMMAND_TOOLS, ...WEB_TOOLS, ...AGENT_TOOLS, ...INSPECTOR_TOOLS, ...RUN_TOOLS];
 export const TOOL_SPECS: ToolSpec[] = TOOLS.map((t) => t.spec);
 // What Ctrl+O can open of one result; the model gets far less (src/tools/truncate.ts).
 const SCREEN_LINES = 2000;
@@ -35,7 +37,13 @@ export async function runTool(call: ToolCall, ctx: ToolContext): Promise<{ outco
   const clean = (t: string) => scrub(t, ctx.env);
   const detail = outcome.detail.slice(0, SCREEN_LINES).map(clean);
   if (outcome.detail.length > SCREEN_LINES) detail.push(`[${outcome.detail.length - SCREEN_LINES} more lines not shown]`);
-  const findings = outcome.findings?.map((f) => ({ ...f, rule: clean(f.rule), file: clean(f.file), message: clean(f.message), ...(f.snippet ? { snippet: clean(f.snippet) } : {}) }));
-  const safe: ToolOutcome = { ...outcome, output: clean(outcome.output), target: clean(outcome.target), summary: clean(outcome.summary), detail, ...(findings ? { findings } : {}) };
+  const cleanFinding = <F extends Finding>(f: F): F => ({ ...f, rule: clean(f.rule), file: clean(f.file), message: clean(f.message), ...(f.snippet ? { snippet: clean(f.snippet) } : {}) });
+  const findings = outcome.findings?.map(cleanFinding);
+  const run = outcome.run && {
+    plan: { ...outcome.run.plan, scope: clean(outcome.run.plan.scope), parts: outcome.run.plan.parts.map((p) => ({ ...p, ...(p.reads ? { reads: clean(p.reads) } : {}) })), ...(outcome.run.plan.leftOut ? { leftOut: clean(outcome.run.plan.leftOut) } : {}) },
+    parts: outcome.run.parts.map((p) => ({ ...p, findings: p.findings.map(cleanFinding), ...(p.couldntTest ? { couldntTest: clean(p.couldntTest) } : {}), ...(p.partial ? { partial: clean(p.partial) } : {}) })),
+    ...(outcome.run.notes ? { notes: outcome.run.notes.map(clean) } : {}),
+  };
+  const safe: ToolOutcome = { ...outcome, output: clean(outcome.output), target: clean(outcome.target), summary: clean(outcome.summary), detail, ...(findings ? { findings } : {}), ...(run ? { run } : {}) };
   return { outcome: safe, forModel: forModel(safe.output) };
 }

@@ -30,6 +30,9 @@ export type Served = { asked: string; model: string };
 // A run this long, or one that ran tools, ends with one dim line saying how long it took and what it wrote.
 export const WORKED_MS = 2_000;
 
+// A run shows as its plan and its result; any other tool as its row.
+const toolEntries = (o: ToolOutcome): Entry[] => (o.run ? [{ kind: 'run-plan', plan: o.run.plan }, { kind: 'run-result', parts: o.run.parts, ...(o.run.notes?.length ? { notes: o.run.notes } : {}) }] : [toolEntry(o)]);
+
 const toolEntry = (o: ToolOutcome): Entry => ({
   kind: 'tool',
   verb: o.verb,
@@ -185,7 +188,7 @@ export function useConversation(_folder: string, initial: { entries?: Entry[]; m
             state.tools = state.tools.filter((t) => t.id !== call.id);
             // In the order they were asked for, each as soon as those before it are done too.
             const done: Entry[] = [];
-            while (pending[0]?.outcome) done.push(toolEntry(pending.shift()!.outcome!));
+            while (pending[0]?.outcome) done.push(...toolEntries(pending.shift()!.outcome!));
             if (done.length) append(...done);
             if (!pending.length) roundStart = Date.now();
             show();

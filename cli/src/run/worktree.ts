@@ -30,7 +30,7 @@ const NOT_OURS = 'this checkout is not one Trimates made for a run, so Trimates 
 
 const real = (path: string) => {
   try {
-    return realpathSync(path);
+    return realpathSync.native(path);
   } catch {
     return path;
   }

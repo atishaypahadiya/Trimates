@@ -216,3 +216,85 @@ describe('a disk image mounted inside the fence', () => {
     }
   }, 60_000);
 });
+
+describe('a protected path that is a link, has one along it, or is not there yet', () => {
+  // Seatbelt judges an access by the real path it reaches, so a link guarded only where it leads could be
+  // removed and a folder of the fenced program's own put in its place.
+  it('cannot have the link removed, renamed or replaced', async () => {
+    const s = temp('guard-link');
+    const { symlinkSync } = await import('node:fs');
+    mkdirSync(join(s, 'real'));
+    symlinkSync(join(s, 'real'), join(s, 'hooks'));
+    const out = fenced({ protect: [join(s, 'hooks')], home: s }, [
+      ['remove', join(s, 'hooks')],
+      ['rename', join(s, 'hooks'), join(s, 'hooks.x')],
+      ['create', join(s, 'real', 'pre-commit')],
+      ['create', join(s, 'beside.txt')],
+    ]);
+    expect(out).toEqual([`remove ${join(s, 'hooks')}: EPERM`, `rename ${join(s, 'hooks')}: EPERM`, `create ${join(s, 'real', 'pre-commit')}: EPERM`, `create ${join(s, 'beside.txt')}: done`]);
+  });
+
+  it('cannot have a link partway along it renamed away', async () => {
+    const s = temp('guard-mid');
+    const { symlinkSync } = await import('node:fs');
+    mkdirSync(join(s, 'a'));
+    mkdirSync(join(s, 'real', 'hooks'), { recursive: true });
+    symlinkSync(join(s, 'real'), join(s, 'a', 'via'));
+    const out = fenced({ protect: [join(s, 'a', 'via', 'hooks')], home: s }, [
+      ['rename', join(s, 'a', 'via'), join(s, 'a', 'via.x')],
+      ['remove', join(s, 'a', 'via')],
+      ['create', join(s, 'a', 'beside.txt')],
+    ]);
+    expect(out).toEqual([`rename ${join(s, 'a', 'via')}: EPERM`, `remove ${join(s, 'a', 'via')}: EPERM`, `create ${join(s, 'a', 'beside.txt')}: done`]);
+  });
+
+  it('cannot be made, as a folder or a file, when it is not there yet', () => {
+    const s = temp('guard-missing');
+    const out = fenced({ protect: [join(s, 'hooks', 'deeper')], home: s }, [
+      ['mkdir', join(s, 'hooks')],
+      ['mkdirs', join(s, 'hooks', 'deeper')],
+      ['create', join(s, 'hooks')],
+      ['create', join(s, 'beside.txt')],
+    ]);
+    expect(out).toEqual([`mkdir ${join(s, 'hooks')}: EPERM`, `mkdirs ${join(s, 'hooks', 'deeper')}: EPERM`, `create ${join(s, 'hooks')}: EPERM`, `create ${join(s, 'beside.txt')}: done`]);
+    expect(existsSync(join(s, 'hooks'))).toBe(false);
+  });
+});
+
+describe('a protected path reached through a chain of links', () => {
+  it('cannot have any link of the chain swapped, nor the place a dangling one names made', async () => {
+    const s = temp('guard-chain');
+    const { symlinkSync } = await import('node:fs');
+    mkdirSync(join(s, 'c'));
+    symlinkSync(join(s, 'b'), join(s, 'hooks'));
+    symlinkSync(join(s, 'c'), join(s, 'b'));
+    symlinkSync(join(s, 'nowhere'), join(s, 'dangling'));
+    const out = fenced({ protect: [join(s, 'hooks'), join(s, 'dangling')], home: s }, [
+      ['rename', join(s, 'b'), join(s, 'b.x')],
+      ['remove', join(s, 'b')],
+      ['create', join(s, 'c', 'pre-commit')],
+      ['mkdir', join(s, 'nowhere')],
+      ['create', join(s, 'beside.txt')],
+    ]);
+    expect(out).toEqual([`rename ${join(s, 'b')}: EPERM`, `remove ${join(s, 'b')}: EPERM`, `create ${join(s, 'c', 'pre-commit')}: EPERM`, `mkdir ${join(s, 'nowhere')}: EPERM`, `create ${join(s, 'beside.txt')}: done`]);
+  });
+});
+
+describe('a protected path whose link climbs out with ..', () => {
+  // The kernel takes .. from where the link before it led, not from the text of the path.
+  it('guards where the kernel goes, and the link it climbs out of', async () => {
+    const s = temp('guard-dotdot');
+    const { symlinkSync } = await import('node:fs');
+    mkdirSync(join(s, 'x', 'deep'), { recursive: true });
+    mkdirSync(join(s, 'x', 'target'));
+    mkdirSync(join(s, 'target'));
+    symlinkSync(join(s, 'x', 'deep'), join(s, 'l2'));
+    symlinkSync('l2/../target', join(s, 'hooks'));
+    const out = fenced({ protect: [join(s, 'hooks')], home: s }, [
+      ['create', join(s, 'x', 'target', 'pre-commit')],
+      ['rename', join(s, 'l2'), join(s, 'l2.x')],
+      ['create', join(s, 'target', 'pre-commit')],
+    ]);
+    expect(out).toEqual([`create ${join(s, 'x', 'target', 'pre-commit')}: EPERM`, `rename ${join(s, 'l2')}: EPERM`, `create ${join(s, 'target', 'pre-commit')}: done`]);
+  });
+});

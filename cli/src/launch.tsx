@@ -44,7 +44,7 @@ export async function launch(version: string, { resume }: { resume: boolean }): 
     clipboard: pbcopy,
     chatgpt: { endpoints: CHATGPT, openBrowser },
   };
-  const folder = realpathSync(process.cwd());
+  const folder = realpathSync.native(process.cwd());
   const input = new TerminalInput(process.stdin);
   let report: ExitReport = { lines: [] };
   let crash: unknown;

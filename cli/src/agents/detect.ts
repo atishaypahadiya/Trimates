@@ -32,7 +32,7 @@ export function startOf(path: string, env: NodeJS.ProcessEnv, script = false): s
   const node = onPath('node', env);
   if (!node) return undefined;
   try {
-    return [node, realpathSync(path)];
+    return [node, realpathSync.native(path)];
   } catch {
     return undefined;
   }

@@ -433,7 +433,7 @@ function nestedRepoRisk(sub: string, dir: string): string | undefined {
 function nestedRepoRiskIn(sub: string, dir: string, depth: number, seen: Set<string>, start: number): string | undefined {
   const top = git(['rev-parse', '--show-toplevel'], dir);
   if (!top) return undefined;
-  const real = realpathSync(top);
+  const real = realpathSync.native(top);
   if (seen.has(real)) return undefined;
   seen.add(real);
   if (depth > 4) return `git ${sub} could look inside repositories nested deeper than Trimates follows`;
@@ -444,7 +444,7 @@ function nestedRepoRiskIn(sub: string, dir: string, depth: number, seen: Set<str
     if (!entry.startsWith('160000 ')) continue;
     const path = entry.slice(entry.indexOf('\t') + 1);
     const inner = `${top}/${path}`;
-    if (!existsSync(`${inner}/.git`) || seen.has(realpathSync(inner))) continue;
+    if (!existsSync(`${inner}/.git`) || seen.has(realpathSync.native(inner))) continue;
     const why = repoRisk(inner) ?? nestedRepoRiskIn(sub, inner, depth + 1, seen, start);
     if (why) return `git ${sub} looks inside the repository nested at ${path}, where ${why}`;
   }

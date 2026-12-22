@@ -39,7 +39,7 @@ export type Entry =
   | { kind: 'shell'; command: string; output: string[]; code?: number | null; ms?: number; stopped?: boolean; note?: string }
   | { kind: 'run-plan'; plan: RunPlan }
   // Each part's counts in a line, with its findings and what it left out a Ctrl+O away.
-  | { kind: 'run-result'; parts: PartResult[] };
+  | { kind: 'run-result'; parts: PartResult[]; notes?: string[] };
 
 // A ! command shows its last lines; Ctrl+O shows the rest.
 export const SHELL_PREVIEW = 10;
@@ -114,7 +114,10 @@ export function entryLines(entry: Entry, columns: number, expanded = false): Lin
     case 'run-plan':
       return runPlanLines(entry.plan, columns);
     case 'run-result':
-      return entry.parts.flatMap((part) => runPartLines(part, columns, expanded));
+      return [
+        ...entry.parts.flatMap((part) => runPartLines(part, columns, expanded)),
+        ...(entry.notes ?? []).flatMap((note) => exactWrap([{ text: '✗ ', color: ERROR }, { text: printable(note) }], prose(columns), [{ text: '  ' }])),
+      ];
     case 'error':
       return [
         ...wrap([{ text: '✗ ', color: ERROR }, { text: entry.text }], prose(columns), [{ text: '  ' }]),
@@ -198,7 +201,8 @@ export function findingLines(all: Finding[], width: number, after?: (index: numb
 
 const cap = (text: string) => `${text[0]!.toUpperCase()}${text.slice(1)}`;
 
-// The run, on what, then each inspector's branch under its name, shown exactly, then the phases in order.
+// The run, on what, then each inspector's branch, or what it reads, under its name, shown exactly, then the
+// phases in order, then what the run cannot see.
 export function runPlanLines(plan: RunPlan, columns: number): Line[] {
   const width = prose(columns);
   const head = exactWrap([{ text: '● ', chrome: true }, { text: `${RUN_HEADING} ${printable(plan.scope)}` }], width, [{ text: '  ' }]);
@@ -206,12 +210,13 @@ export function runPlanLines(plan: RunPlan, columns: number): Line[] {
   const column = 2 + Math.max(0, ...names.map((n) => n.length)) + 2;
   const parts = plan.parts.flatMap((p, i) => {
     const { name, color } = INSPECTORS[p.inspector];
-    return exactWrap([{ text: p.branch }], Math.max(1, width - column)).map((l, j): Line =>
+    return exactWrap([{ text: printable(p.branch ?? p.reads ?? '') }], Math.max(1, width - column)).map((l, j): Line =>
       j === 0 ? [{ text: '  ', chrome: true }, { text: name, bold: true, ...(color ? { color } : {}) }, { text: ' '.repeat(column - 2 - names[i]!.length), chrome: true }, ...l] : [{ text: ' '.repeat(column), chrome: true }, ...l],
     );
   });
   const phases = wrap([{ text: plan.phases.map((p) => PHASE_NAMES[p]).join(PHASE_SEP), dim: true }], width - 2, [{ text: '  ' }]).map((l) => [{ text: '  ', chrome: true }, ...l]);
-  return [...head, ...parts, ...phases];
+  const leftOut = plan.leftOut ? wrap([{ text: `${LEFT_OUT}: ${printable(plan.leftOut)}`, dim: true }], width - 2).map((l): Line => [{ text: '  ', chrome: true }, ...l]) : [];
+  return [...head, ...parts, ...phases, ...leftOut];
 }
 
 const proofWord = (proof: ProofState) => (proof.state === 'proved' ? PROVED : proof.state === 'not-reproducible' ? NOT_REPRODUCIBLE : COULDNT_TEST);
