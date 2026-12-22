@@ -122,12 +122,14 @@ function linksOnTheWay(path: string, out: Set<string>, keepEnd = true): string {
   return at;
 }
 
-// A link guarded as itself, where it is, not where it leads, and each link on the way to it.
+// A link guarded as itself, where it is, not where it leads: each link on the way to it, it, and each link its
+// chain passes through, but never the end, which is what cannot be guarded.
 function asThemselves(links: string[]): string[] {
   const out = new Set<string>();
   for (const l of links) {
     if (!l.startsWith('/') || l === '/') continue;
     out.add(join(linksOnTheWay(dirname(l), out, false), basename(l)));
+    linksOnTheWay(l, out, false);
   }
   return [...out];
 }

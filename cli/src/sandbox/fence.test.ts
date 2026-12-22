@@ -315,3 +315,20 @@ describe('a link guarded as itself', () => {
     expect(out).toEqual([`remove ${join(s, 'hooks')}: EPERM`, `rename ${join(s, 'hooks')}: EPERM`, 'append /dev/null: done', `create ${join(s, 'beside.txt')}: done`]);
   });
 });
+
+describe('a link guarded as itself, through a chain of links', () => {
+  it('keeps every link of the chain from being swapped, not only the first', async () => {
+    const s = temp('guard-as-itself-chain');
+    const { symlinkSync } = await import('node:fs');
+    symlinkSync('/dev/null', join(s, 'mid'));
+    symlinkSync(join(s, 'mid'), join(s, 'hooks'));
+    const out = fenced({ protect: [], links: [join(s, 'hooks')], home: s }, [
+      ['rename', join(s, 'mid'), join(s, 'mid.x')],
+      ['remove', join(s, 'mid')],
+      ['remove', join(s, 'hooks')],
+      ['append', '/dev/null'],
+      ['create', join(s, 'beside.txt')],
+    ]);
+    expect(out).toEqual([`rename ${join(s, 'mid')}: EPERM`, `remove ${join(s, 'mid')}: EPERM`, `remove ${join(s, 'hooks')}: EPERM`, 'append /dev/null: done', `create ${join(s, 'beside.txt')}: done`]);
+  });
+});
