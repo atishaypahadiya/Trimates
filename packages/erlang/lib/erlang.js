@@ -177,10 +177,11 @@ export function summaryOf(r) {
 export function main(args = process.argv.slice(2)) {
   exitOnCrash('erlang');
   if (args.length === 1 && (args[0] === '--version' || args[0] === '-v')) {
-    const sha = commit();
-    const bundled = sha ? null : bundledFrom();
-    const at = sha ?? (bundled ? `${bundled.commit}, bundled from ${bundled.repo}` : 'unknown');
-    console.log(`erlang ${VERSION} (commit ${at}): load and resilience checks (not the Erlang runtime)${sha && uncommitted() ? ' (uncommitted changes)' : ''}`);
+    const git = commit();
+    const bundled = git ? null : bundledFrom();
+    // Kept as sha ?? 'unknown' in the line itself: scripts/reference/collect.js reads the line from this source.
+    const sha = git ?? (bundled ? `${bundled.commit}, bundled from ${bundled.repo}` : null);
+    console.log(`erlang ${VERSION} (commit ${sha ?? 'unknown'}): load and resilience checks (not the Erlang runtime)${git && uncommitted() ? ' (uncommitted changes)' : ''}`);
     process.exit(0);
   }
   const outAt = args.indexOf('--out');
