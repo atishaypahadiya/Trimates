@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.4.0
+
+### Fixes
+
+Ask in words, such as "fix them", and a run has the agent you chose with `/agent` fix each finding the VM proved. It works only in the run's own checkout, with no shell, web or MCP, so your folder stays as it is; Trimates commits each attempt, and the branch it makes, `trimates/kerckhoffs/<id>`, holds only the fixes that held: an attempt that did not is taken out of its history and kept as a patch.
+
+Each fix is checked again in a fresh VM. It holds only when the finding is gone and the routes Trimates can check still answer as they did before. A finding that can't be fixed or checked stays open, with the reason. If the finished branch was not checked as a whole, the run and the pull request say so.
+
+### Merging
+
+`merge_run` brings a fix branch into your work only when you ask. By default it opens a pull request with `gh` under your own login, with no trailer lines; on request it merges locally into a folder with no uncommitted changes.
+
+### Consent
+
+A run asks one question up front, which also covers its fixes and, when Itten is included and Chromium is missing, the Chromium download: about 590 MB from Playwright's servers (`cdn.playwright.dev`) into `~/Library/Caches/ms-playwright`. Read-only mode still refuses a run, and when Itten would need Chromium the refusal gives the exact command to install it yourself.
+
 ## 0.3.1
 
 ### Inspectors
