@@ -508,6 +508,14 @@ describe('start_run proving on a copy', { timeout: 30_000 }, () => {
     expect(outcome.run!.parts[0]!.findings.map((f) => f.rule)).toEqual(['secret-in-repo', 'error-detail']);
     expect(JSON.stringify(outcome)).not.toContain(token);
     expect(forModel).not.toContain(token);
+    // The VM's report need not say where the secret is: the static run on this Mac already did.
+    const echo = { ...report1([{ check: 'error-detail', severity: 'warning', endpoint: 'GET /', message: `The error page shows ${token}` }]), kerckhoffs: { live: { requests: 2, notes: [] } } };
+    echo.findings[0]!.detection = ['live'];
+    const quiet = withProver({ files: { 'package.json': PKG, 'server.js': `${line}\n` }, kerckhoffs: { report: report1([located]), exit: 1 } }, prover({ appStarted: true, probeExit: 1, report: JSON.stringify(echo) }).p);
+    const again = await start(quiet.ctx, { inspectors: ['kerckhoffs'] });
+    expect(again.outcome.run!.parts[0]!.findings.map((f) => f.rule)).toEqual(['secret-in-repo', 'error-detail']);
+    expect(JSON.stringify(again.outcome)).not.toContain(token);
+    expect(again.forModel).not.toContain(token);
   });
 
   it('makes no VM when Kerckhoffs found nothing to prove', async () => {

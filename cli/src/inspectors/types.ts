@@ -38,6 +38,9 @@ export type InspectorResult = {
   ms: number;
   // Everything it printed, cleaned and scrubbed, newest kept when there was too much.
   raw: string[];
+  // Where the secrets it found sit, places only and never a value, so what else is said of the same code can
+  // hide them too.
+  located?: Located[];
 };
 
 // What the runner hands an adapter to read: how the program ended, what it printed, and the report it wrote.

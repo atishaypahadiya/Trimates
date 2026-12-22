@@ -274,6 +274,7 @@ export function inspect(request: InspectRequest): Inspection {
       ...judged,
       findings,
       ...(judged.partial ? { partial: clean(judged.partial) } : {}),
+      ...(located?.length ? { located } : {}),
       ...(judged.error ? { error: clean(judged.error) } : {}),
       ms: r.ms,
       raw: shown(judged.findings, hideAll),

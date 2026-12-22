@@ -4,7 +4,7 @@ import { envFileValues, hiding, hidingShapes, locatedValues } from '../inspector
 import { locatedIn } from '../inspectors/kerckhoffs.js';
 import { inspectorOf } from '../inspectors/index.js';
 import { pageAddress, refusedFolder, reportText } from '../inspectors/runner.js';
-import { countOf, countsText, type InspectorAdapter, type InspectorResult } from '../inspectors/types.js';
+import { countOf, countsText, type InspectorAdapter, type InspectorResult, type Located } from '../inspectors/types.js';
 import { shortId } from '../run/ids.js';
 import { proveLive } from '../run/live-proof.js';
 import { partResult, STATIC_REASON } from '../run/proof.js';
@@ -147,15 +147,16 @@ function forModel(plan: RunPlan, parts: PartResult[], said: Map<Inspector, strin
 
 // The VM ran the app's code, so a key hard-coded in it, or one of the person's own, can come back in what Kerckhoffs
 // saw live: its words are hidden and escaped as the static run's were here. The secrets its report locates are
-// read from this Mac's checkout of the same commit, never from what the VM wrote.
-function shownAsOnMac(folder: string, report: string, env: NodeJS.ProcessEnv): (s: string) => string {
-  const hide = hiding([...envFileValues(folder), ...locatedValues(folder, locatedIn(report))].sort((a, b) => b.length - a.length));
+// read from this Mac's checkout of the same commit, never from what the VM wrote, and only on top of those the static
+// run here located, each under a budget of its own.
+function shownAsOnMac(folder: string, located: Located[], report: string, env: NodeJS.ProcessEnv): (s: string) => string {
+  const hide = hiding([...envFileValues(folder), ...locatedValues(folder, located), ...locatedValues(folder, locatedIn(report))].sort((a, b) => b.length - a.length));
   return (s) => reportText(hidingShapes(hide(s)), env);
 }
 
 // Kerckhoffs' findings as the static run found them, each proved on a copy of the app in a fresh VM, ruled
 // out, or not testable there, with why. Whatever goes wrong leaves each "couldn't test" with the reason.
-async function proveOnCopy(part: PartResult, proving: Proving, wt: RunWorktree, folder: string, head: string, rel: string, ctx: ToolContext): Promise<{ part: PartResult; ask?: string }> {
+async function proveOnCopy(part: PartResult, located: Located[], proving: Proving, wt: RunWorktree, folder: string, head: string, rel: string, ctx: ToolContext): Promise<{ part: PartResult; ask?: string }> {
   const all = (reason: string): PartResult => ({ ...part, findings: part.findings.map((f) => ({ ...f, proof: { state: 'couldnt-test', reason } })) });
   const out = join(dirname(wt.path), 'proof');
   try {
@@ -177,7 +178,7 @@ async function proveOnCopy(part: PartResult, proving: Proving, wt: RunWorktree, 
     };
   if (!r.report) return { part: all(`Kerckhoffs wrote no live report in the VM${r.probeExit === null ? '' : ` (exit ${r.probeExit})`}`) };
   const own = part.findings.map(({ inspector: _i, proof: _p, ...f }) => f);
-  const proved = proveLive(r.report, r.probeExit, own, shownAsOnMac(folder, r.report, ctx.env));
+  const proved = proveLive(r.report, r.probeExit, own, shownAsOnMac(folder, located, r.report, ctx.env));
   if ('error' in proved) return { part: all(proved.error) };
   return { part: { ...part, findings: proved.findings, ...(part.partial || proved.partial ? { partial: [part.partial, proved.partial].filter(Boolean).join('; ') } : {}) } };
 }
@@ -296,6 +297,7 @@ export const startRun: Tool = {
       wt = made;
     }
     const results = new Map<Inspector, PartResult>();
+    let located: Located[] = [];
     const said = new Map<Inspector, string>();
     // The folder is real in the working tree, but the commit can hold a link in its place that leads anywhere.
     const inCheckout = wt && real(join(wt.path, repo!.rel));
@@ -329,6 +331,7 @@ export const startRun: Tool = {
           tell('read');
           const r = await inspectIn(p, folder, wt, where, ctx);
           results.set(p.inspector, partResult(p.inspector, r));
+          if (p.inspector === 'kerckhoffs') located = r.located ?? [];
           live.set(p.inspector, { inspector: p.inspector, state: 'done', result: results.get(p.inspector)! });
           tell('read');
           if (r.status !== 'error') said.set(p.inspector, findingsForModel(p.adapter.name, where, r, [...(p.adapter.scope ? [p.adapter.scope] : []), ...(p.page ? [PAGE_REACH(p.page.port)] : [])]));
@@ -338,7 +341,7 @@ export const startRun: Tool = {
       if (read && !read.couldntTest && read.findings.length && !ctx.signal.aborted) {
         if (proving && wt) {
           tell('prove');
-          const proved = await proveOnCopy(read, proving, wt, inCheckout!, repo!.head, repo!.rel, ctx);
+          const proved = await proveOnCopy(read, located, proving, wt, inCheckout!, repo!.head, repo!.rel, ctx);
           results.set('kerckhoffs', proved.part);
           if (proved.ask) asks.push(proved.ask);
         } else if (noProof) results.set('kerckhoffs', { ...read, findings: read.findings.map((f) => ({ ...f, proof: { state: 'couldnt-test', reason: noProof! } })) });

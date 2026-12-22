@@ -12,19 +12,24 @@ export const LIVE = new Set(['served-dotfiles', 'object-ownership', 'unauthentic
 
 type Entry = { finding: Finding; detection: string[]; routes: string[] };
 
-// The report came out of a VM that ran someone else's code: its free text is cleaned before it is shown or said.
-const clean = (s: string, max = 300) => s.replace(/[^\x20-\x7e]/g, '').slice(0, max);
+// The report came out of a VM that ran someone else's code: its free text is cut short before any pattern runs on
+// it, and loses what is not printable before it is hidden, so a secret split by an invisible character is whole
+// again when the hiding sees it.
+const MAX_TEXT = 4000;
+const MAX_LIST = 50;
+const printable = (s: string) => s.slice(0, MAX_TEXT).replace(/[^\x20-\x7e]/g, '');
+const clean = (s: string, text: (s: string) => string, max = 300) => text(printable(s)).slice(0, max);
 const strings = (v: unknown): string[] | undefined => (Array.isArray(v) && v.every((x) => typeof x === 'string') ? (v as string[]) : undefined);
 const record = (v: unknown): Record<string, unknown> => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
 
 // text: how this Mac's run made each text of its findings fit to show, so one found in both compares equal.
 function entryOf(v: unknown, text: (s: string) => string): Entry | undefined {
   const read = readFinding(v, shapeSecret);
-  const finding = read && { ...read, rule: text(read.rule), file: text(read.file), message: text(read.message), ...(read.snippet ? { snippet: text(read.snippet) } : {}) };
+  const finding = read && { ...read, rule: text(read.rule), file: text(read.file), message: clean(read.message, text, MAX_TEXT), ...(read.snippet ? { snippet: clean(read.snippet, text, MAX_TEXT) } : {}) };
   const detection = strings(record(v).detection);
   if (!finding || !detection?.length) return undefined;
   const eps = record(record(v).where).endpoints;
-  const routes = Array.isArray(eps) ? eps.flatMap((e) => (typeof record(e).method === 'string' && typeof record(e).route === 'string' ? [`${clean(text(record(e).method as string), 20)} ${clean(text(record(e).route as string))}`] : [])) : [];
+  const routes = Array.isArray(eps) ? eps.slice(0, MAX_LIST).flatMap((e) => (typeof record(e).method === 'string' && typeof record(e).route === 'string' ? [`${clean(record(e).method as string, text, 20)} ${clean(record(e).route as string, text)}`] : [])) : [];
   return { finding, detection, routes };
 }
 
@@ -45,13 +50,13 @@ export function proveLive(reportJson: string, probeExit: number | null, host: Fi
     return { error: 'the live report is not JSON' };
   }
   if (r.schema !== 'report/1' || !Array.isArray(r.findings)) return { error: 'the live report is not report/1' };
-  const reason = typeof r.reason === 'string' ? clean(text(r.reason), 1000) : undefined;
+  const reason = typeof r.reason === 'string' ? clean(r.reason, text, 1000) : undefined;
   if (r.status === 'refused' || probeExit === 2) return { error: `Kerckhoffs refused the live probe: ${reason ?? 'no reason given'}` };
   if (r.status !== 'complete' && r.status !== 'partial') return { error: 'the live report has no status' };
   const live = record(record(r.kerckhoffs).live);
   if (!Object.keys(live).length) return { error: 'the live report says no probe was sent' };
   const requests = typeof live.requests === 'number' ? live.requests : 0;
-  const notes = (strings(live.notes) ?? []).map((n) => clean(text(n), 500));
+  const notes = (strings(live.notes) ?? []).slice(0, MAX_LIST).map((n) => clean(n, text, 500));
 
   const entries: Entry[] = [];
   let unread = 0;

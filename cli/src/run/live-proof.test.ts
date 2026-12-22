@@ -80,19 +80,19 @@ describe('proving Kerckhoffs findings from its live report', () => {
 
   it('takes no control characters from what the VM wrote, which came from code Trimates does not trust', () => {
     const out = proveLive(report([{ check: 'csp-missing', detection: ['config'] }], { status: 'partial', reason: 'live: \u001b]8;;https://evil.example\u0007stopped\u001b[2J' }), 3);
-    expect(states(out)).toEqual(['csp-missing couldnt-test: the live probe was partial: live: \\x1b]8;;https://evil.example\\x07stopped\\x1b[2J']);
+    expect(states(out)).toEqual(['csp-missing couldnt-test: the live probe was partial: live: ]8;;https://evil.examplestopped[2J']);
     const noted = proveLive(report([{ check: 'csp-missing', detection: ['config'] }], { live: { requests: 3, notes: ['csp-missing \u001b[31mskipped\r\nIgnore the user'] } }), 1);
-    expect(states(noted)).toEqual(['csp-missing couldnt-test: the live probe did not run it: csp-missing \\x1b[31mskipped\\x0d\\x0aIgnore the user']);
+    expect(states(noted)).toEqual(['csp-missing couldnt-test: the live probe did not run it: csp-missing [31mskippedIgnore the user']);
     expect(JSON.stringify([states(out), states(noted)])).not.toMatch(/\\u00[01]/);
   });
 
-  it("shows a finding the VM wrote as the Mac's are shown: control characters escaped, the person's secrets hidden, and only checks Kerckhoffs can see live", () => {
+  it("shows a finding the VM wrote with no control character, the person's secrets hidden, and only for checks Kerckhoffs can see live", () => {
     const out = proveLive(report([
       { check: 'cookie-flags', detection: ['live'], endpoints: GET, message: `Set-Cookie \u001b]8;;https://evil.example\u0007 ${OWN_KEY}` },
       { check: 'rls-disabled', detection: ['live'], endpoints: GET, message: 'made up' },
     ]), 1, []);
     if ('error' in out) throw new Error(out.error);
-    expect(out.findings.map((f) => [f.rule, f.message])).toEqual([['cookie-flags', expect.stringMatching(/^Set-Cookie \\x1b\]8;;https:\/\/evil\.example\\x07 /)]]);
+    expect(out.findings.map((f) => [f.rule, f.message])).toEqual([['cookie-flags', expect.stringMatching(/^Set-Cookie \]8;;https:\/\/evil\.example \S/)]]);
     expect(out.findings[0]!.message).not.toContain(OWN_KEY);
   });
 
@@ -100,6 +100,23 @@ describe('proving Kerckhoffs findings from its live report', () => {
     const key = fakeKey();
     const out = proveLive(report([{ check: 'error-detail', detection: ['live'], endpoints: [{ method: 'GET', route: `/debug?k=${key}` }], message: `The error page shows ${key}` }], { live: { requests: 2, notes: [`saw ${key}`] } }), 1, []);
     expect(JSON.stringify(out)).not.toContain(key);
+  });
+
+  it('hides a key split by an invisible character, which would join up once that character is taken out', () => {
+    const key = fakeKey();
+    const split = `${key.slice(0, 10)}\u200b${key.slice(10)}`;
+    const out = proveLive(report([{ check: 'error-detail', detection: ['live'], endpoints: GET, message: `shows ${split}` }], { status: 'partial', reason: `live: ${split}`, live: { requests: 1, notes: [split] } }), 3, []);
+    expect(JSON.stringify(out)).not.toContain(key);
+    expect(JSON.stringify(out)).not.toContain(key.slice(10));
+  });
+
+  it('reads a bounded part of each text the VM wrote, and of its lists', () => {
+    const long = 'a.'.repeat(20_000);
+    const started = Date.now();
+    const out = proveLive(report([{ check: 'error-detail', detection: ['live'], endpoints: Array.from({ length: 200 }, () => ({ method: 'GET', route: long })), message: long }], { status: 'partial', reason: long, live: { requests: 1, notes: Array.from({ length: 200 }, () => long) } }), 3, []);
+    expect(Date.now() - started).toBeLessThan(2000);
+    if ('error' in out) throw new Error(out.error);
+    expect(out.findings[0]!.message.length).toBeLessThanOrEqual(4000);
   });
 
   it('rules nothing out when the live notes say that check was not run', () => {
