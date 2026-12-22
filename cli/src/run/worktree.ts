@@ -200,6 +200,17 @@ async function discard(commonDir: string, path: string, owns: (r: GitRecord) => 
   rmSync(dirname(path), { recursive: true, force: true });
 }
 
+// git makes a record's folder and its lock file before it writes the reason into that file, and the gitdir file
+// after, so one stopped in between leaves a record that names no checkout: this run's, when it is under the name
+// git gives this checkout and its lock holds nothing, or the start of this run's reason. git's own prune would
+// drop any record with no gitdir file.
+function halfMade(r: GitRecord, path: string, reason: string): boolean {
+  if (r.gitdir !== undefined || !reason.startsWith(r.locked ?? '')) return false;
+  const name = basename(path);
+  const given = basename(r.dir);
+  return given.startsWith(name) && /^\d*$/.test(given.slice(name.length));
+}
+
 // A checkout of the repository at root, detached at head, for a report-only run to read in place of the
 // project. head is the commit the run was planned on; if HEAD has moved since, nothing is made.
 export async function addRunWorktree(root: string, head: string, id: string, options: WorktreeOptions = {}): Promise<RunWorktree | { error: string }> {
@@ -242,7 +253,7 @@ export async function addRunWorktree(root: string, head: string, id: string, opt
   const hadRecords = existsSync(join(state.commonDir, 'worktrees'));
   const made = await make(state.root, state.commonDir, path, head, reason, home, limit);
   if ('error' in made || options.signal?.aborted) {
-    await discard(state.commonDir, path, (r) => r.locked === reason || r.gitdir === join(path, '.git'), !hadRecords);
+    await discard(state.commonDir, path, (r) => r.locked === reason || r.gitdir === join(path, '.git') || halfMade(r, path, reason), !hadRecords);
     return 'error' in made ? made : { error: STOPPED };
   }
   return { ...made, id };
