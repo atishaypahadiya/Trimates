@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { type PartResult, PHASES, type ProvedFinding, type RunPlan } from '../run/types.js';
-import { collapsible, ctrlOGroup, type Entry, entryLines } from './blocks.js';
+import { collapsible, ctrlOGroup, type Entry, entryLines, runningRunLines } from './blocks.js';
 import { type Line, lineText } from './lines.js';
 import { contentWidth, INSPECTORS, PROSE_WIDTH } from './theme.js';
 
@@ -228,5 +228,24 @@ describe("what went wrong around a run's parts", () => {
       expect(text).toContain('Permission denied');
       expect(text).not.toContain('\x1b');
     }
+  });
+});
+
+describe('a run as it goes', () => {
+  const p = (plan() as Extract<Entry, { kind: 'run-plan' }>).plan;
+  const done: PartResult = { inspector: 'kerckhoffs', findings: [finding({ proof: { state: 'couldnt-test', reason: 'no running copy' } })] };
+  for (const columns of COLUMNS)
+    it(`is the plan under the spinner, with the phase it is in standing out, then each part done as the result shows it, at ${columns} columns`, () => {
+      const [planBlock, parts] = runningRunLines('⠙', { plan: p, phase: 'read', parts: [{ inspector: 'kerckhoffs', state: 'done', result: done }, { inspector: 'itten', state: 'reading' }, { inspector: 'erlang', state: 'waiting' }] }, columns);
+      const finished = entryLines(plan(), columns);
+      expect(text(planBlock!)).toEqual(['⠙' + text(finished)[0]!.slice(1), ...text(finished).slice(1)]);
+      const phases = planBlock!.find((l) => lineText(l).includes('route →'))!;
+      expect(phases.filter((s) => s.bold).map((s) => s.text)).toEqual(['read']);
+      expect(phases.filter((s) => /\w/.test(s.text) && !s.bold).every((s) => s.dim)).toBe(true);
+      expect(text(parts!)).toEqual(text(entryLines({ kind: 'run-result', parts: [done] }, columns)));
+    });
+
+  it('shows no parts until one is done', () => {
+    expect(runningRunLines('⠙', { plan: (plan() as Extract<Entry, { kind: 'run-plan' }>).plan, phase: 'plan', parts: [{ inspector: 'kerckhoffs', state: 'waiting' }] }, 80)).toHaveLength(1);
   });
 });

@@ -298,3 +298,37 @@ describe('a protected path whose link climbs out with ..', () => {
     expect(out).toEqual([`create ${join(s, 'x', 'target', 'pre-commit')}: EPERM`, `rename ${join(s, 'l2')}: EPERM`, `create ${join(s, 'target', 'pre-commit')}: done`]);
   });
 });
+
+describe('a link guarded as itself', () => {
+  // It leads where nothing can be guarded, /dev/null or the home folder, so it is kept from being swapped
+  // for a folder of the fenced program's own, and where it leads stays as it was.
+  it('cannot be removed or renamed, while where it leads and the folder beside it stay writable', async () => {
+    const s = temp('guard-as-itself');
+    const { symlinkSync } = await import('node:fs');
+    symlinkSync('/dev/null', join(s, 'hooks'));
+    const out = fenced({ protect: [], links: [join(s, 'hooks')], home: s }, [
+      ['remove', join(s, 'hooks')],
+      ['rename', join(s, 'hooks'), join(s, 'hooks.x')],
+      ['append', '/dev/null'],
+      ['create', join(s, 'beside.txt')],
+    ]);
+    expect(out).toEqual([`remove ${join(s, 'hooks')}: EPERM`, `rename ${join(s, 'hooks')}: EPERM`, 'append /dev/null: done', `create ${join(s, 'beside.txt')}: done`]);
+  });
+});
+
+describe('a link guarded as itself, through a chain of links', () => {
+  it('keeps every link of the chain from being swapped, not only the first', async () => {
+    const s = temp('guard-as-itself-chain');
+    const { symlinkSync } = await import('node:fs');
+    symlinkSync('/dev/null', join(s, 'mid'));
+    symlinkSync(join(s, 'mid'), join(s, 'hooks'));
+    const out = fenced({ protect: [], links: [join(s, 'hooks')], home: s }, [
+      ['rename', join(s, 'mid'), join(s, 'mid.x')],
+      ['remove', join(s, 'mid')],
+      ['remove', join(s, 'hooks')],
+      ['append', '/dev/null'],
+      ['create', join(s, 'beside.txt')],
+    ]);
+    expect(out).toEqual([`rename ${join(s, 'mid')}: EPERM`, `remove ${join(s, 'mid')}: EPERM`, `remove ${join(s, 'hooks')}: EPERM`, 'append /dev/null: done', `create ${join(s, 'beside.txt')}: done`]);
+  });
+});

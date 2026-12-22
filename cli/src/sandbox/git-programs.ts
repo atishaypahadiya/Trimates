@@ -262,7 +262,7 @@ export function checkouts(commonDir: string): string[] {
 // What git would run in dir, from every config file it could read there, those an include names whatever its
 // condition, and the environment; the files themselves; and the repository's own folders. Where git cannot
 // read a file, the file is still kept, and what it includes: this fails closed, and never throws.
-function look(dir: string, home: string, env: NodeJS.ProcessEnv): { programs: string[]; configs: string[]; repo: string[] } {
+function look(dir: string, home: string, env: NodeJS.ProcessEnv): { programs: string[]; configs: string[]; repo: string[]; links: string[] } {
   const realHome = realOr(home) ?? home;
   const places = Object.fromEntries(CONFIG_PLACES.flatMap((k) => (env[k] === undefined ? [] : [[k, env[k]!]])));
   // The person's git finds a repository the home folder itself is kept in (dotfiles), so that one's config
@@ -402,23 +402,30 @@ function look(dir: string, home: string, env: NodeJS.ProcessEnv): { programs: st
 
   // A folder every program needs, as a hooks folder, is kept by the hooks git would run from it.
   const scratch = scratchRoots(env);
+  // A path that leads where nothing can be refused, by a link of its own, keeps that link from being swapped.
+  const links = new Set<string>();
   const keep = (paths: string[]) =>
     [...new Set(paths)].flatMap((p) => {
       const at = settled(p);
-      if (unprotectable(at, realHome, scratch)) return programs.includes(p) && all.some((e) => e.key === 'core.hookspath' && absolute(e.value) === p) && !at.startsWith('/dev') && at !== '/' ? HOOKS.map((h) => join(at, h)) : [];
+      if (unprotectable(at, realHome, scratch)) {
+        if (resolve(p) !== at && !unprotectable(resolve(p), realHome, scratch)) links.add(resolve(p));
+        return programs.includes(p) && all.some((e) => e.key === 'core.hookspath' && absolute(e.value) === p) && !at.startsWith('/dev') && at !== '/' ? HOOKS.map((h) => join(at, h)) : [];
+      }
       return [p];
     });
   const own = repos.flatMap((r) => [r.gitDir, r.commonDir, ...(r.top ? [r.top] : []), ...checkouts(r.commonDir)]).concat(found.passed);
-  return { programs: keep(programs), configs: keep([...files]), repo: keep(own) };
+  const kept = { programs: keep(programs), configs: keep([...files]), repo: keep(own) };
+  return { ...kept, links: [...links] };
 }
 
 export const gitPrograms = (dir: string, home: string, env: NodeJS.ProcessEnv = process.env): string[] => look(dir, home, env).programs;
 export const gitConfigFiles = (dir: string, home: string, env: NodeJS.ProcessEnv = process.env): string[] => look(dir, home, env).configs;
-// All of it, from one look: what a fence around dir keeps.
-export function gitGuards(dir: string, home: string, env: NodeJS.ProcessEnv = process.env): string[] {
-  const { programs, configs, repo } = look(dir, home, env);
-  return [...new Set([...programs, ...configs, ...repo])];
+// All of it, from one look: what a fence around dir keeps, and the links it keeps as themselves.
+export function gitFence(dir: string, home: string, env: NodeJS.ProcessEnv = process.env): { protect: string[]; links: string[] } {
+  const { programs, configs, repo, links } = look(dir, home, env);
+  return { protect: [...new Set([...programs, ...configs, ...repo])], links };
 }
+export const gitGuards = (dir: string, home: string, env: NodeJS.ProcessEnv = process.env): string[] => gitFence(dir, home, env).protect;
 
 // The folders the fence leaves writable to every program, as named and as they really are, and the
 // temporary folder this process and the environment name.

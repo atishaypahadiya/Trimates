@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { withoutGitLocation } from '../tools/git-location.js';
-import { gitConfigFiles, gitGuards, gitPrograms } from './git-programs.js';
+import { gitConfigFiles, gitFence, gitGuards, gitPrograms } from './git-programs.js';
 
 const dirs: string[] = [];
 const temp = (name: string) => {
@@ -414,5 +414,22 @@ describe('a .git folder that is not a repository, with none above it', () => {
     const guards = gitGuards(plain, r.home, r.env);
     expect(guards).toEqual(expect.arrayContaining([join(plain, '.git'), join(plain, 'tools', 'fsm')]));
     expect(guards).not.toContain(join(plain, '.git', 'tools', 'fsm'));
+  });
+});
+
+describe('a configured path that is a link to where nothing can be guarded', () => {
+  it('is kept as a link, guarded as itself, and where it leads is not guarded', async () => {
+    const r = repo();
+    const { symlinkSync } = await import('node:fs');
+    const base = temp('hooks-link');
+    symlinkSync('/dev/null', join(base, 'to-null'));
+    symlinkSync(r.home, join(base, 'to-home'));
+    for (const link of [join(base, 'to-null'), join(base, 'to-home')]) {
+      set(r.root, 'core.hooksPath', link);
+      const fence = gitFence(r.root, r.home, r.env);
+      expect(fence.links, link).toEqual([link]);
+      expect(fence.protect).not.toContain('/dev/null');
+      expect(fence.protect).not.toContain(r.home);
+    }
   });
 });

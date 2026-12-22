@@ -6,7 +6,7 @@ import { countOf, countsText, type InspectorAdapter, type InspectorResult } from
 import { shortId } from '../run/ids.js';
 import { partResult, STATIC_REASON } from '../run/proof.js';
 import { committedGaps, probeRepo } from '../run/repo.js';
-import { PHASES, type PartResult, type RunPart, type RunPlan, type RunWorktree } from '../run/types.js';
+import { type LivePart, type Phase, PHASES, type PartResult, type RunPart, type RunPlan, type RunWorktree } from '../run/types.js';
 import { addRunWorktree, pruneRunWorktrees, removeRunWorktree } from '../run/worktree.js';
 import { INSPECTORS, type Inspector } from '../ui/theme.js';
 import { failed } from './fs.js';
@@ -119,7 +119,7 @@ export const startRun: Tool = {
       properties: {
         inspectors: { type: 'array', items: { type: 'string', enum: Object.keys(INSPECTORS) }, description: 'Which inspectors the request needs, at least one.' },
         url: { type: 'string', description: 'For itten: the address of the page on this computer, such as http://localhost:5173/. The dev server must already be running.' },
-        target: { type: 'string', description: 'The folder to run on, inside the project; relative to the working directory. Default: the working directory.' },
+        target: { type: 'string', description: 'The folder to run on, inside the folder Trimates was started in; relative to the working directory. Default: the working directory.' },
       },
       required: ['inspectors'],
     },
@@ -140,8 +140,12 @@ export const startRun: Tool = {
     if (!folder) return fail(`No such folder: ${tidy(target, ctx.home)}`);
     const refused = refusedFolder(target, ctx.home);
     if (refused) return fail(`${refused[0]!.toUpperCase()}${refused.slice(1)}.`);
-    const project = real(projectRoot(ctx.inspectors.root));
-    if (holdsSecrets(project, ctx.home) || !inside(target, project)) return fail(`A run reads only the project Trimates was started in${holdsSecrets(project, ctx.home) ? ', and it was started in the home folder' : `, ${tidy(project, ctx.home)}`}. Use run_inspector for another folder; it asks first.`);
+    // The folder Trimates was started in, not the repository around it: a run on more of a monorepo starts
+    // Trimates at its root.
+    const started = real(ctx.inspectors.root);
+    if (holdsSecrets(started, ctx.home)) return fail('A run reads only the folder Trimates was started in, and it was started in the home folder. Start Trimates in a project folder; for another folder, use run_inspector, which asks first.');
+    if (!inside(target, started)) return fail(`A run reads only the folder Trimates was started in, ${tidy(started, ctx.home)}. To run on more of the repository, start Trimates at its root; for another folder, use run_inspector, which asks first.`);
+    const project = real(projectRoot(started));
     if (!ctx.permit) return fail("A run needs the user's yes, and there is no one to ask here.");
     if (ctx.permit.rules.mode === 'read-only') return fail('A run records a temporary checkout in the project\'s .git, which read-only mode does not allow. run_inspector reads the project in place; or the user can leave read-only mode with shift+tab.');
 
@@ -173,6 +177,9 @@ export const startRun: Tool = {
 
     const yes = await consent(parts, scope, repo?.head, repo?.root ?? project, ctx);
     if (yes !== 'yes') return yes;
+    const live = new Map<Inspector, LivePart>(parts.map((p) => [p.inspector, p.cannot ? { inspector: p.inspector, state: 'done', result: { inspector: p.inspector, findings: [], couldntTest: p.cannot } } : { inspector: p.inspector, state: 'waiting' }]));
+    const tell = (phase: Phase) => ctx.progress?.({ run: { plan, phase, parts: [...live.values()] } });
+    tell('plan');
 
     // What went wrong around the parts, for the person on the screen; the model is told to pass it on.
     const shown: string[] = [];
@@ -207,12 +214,18 @@ export const startRun: Tool = {
                   : undefined;
           if (not) {
             results.set(p.inspector, { inspector: p.inspector, findings: [], couldntTest: not });
+            live.set(p.inspector, { inspector: p.inspector, state: 'done', result: results.get(p.inspector)! });
+            tell('read');
             return;
           }
           const folder = p.page || !wt ? target : inCheckout!;
           const where = p.page ? p.page.url : `${scope} at ${short(repo!.head)}`;
+          live.set(p.inspector, { inspector: p.inspector, state: 'reading' });
+          tell('read');
           const r = await inspectIn(p, folder, wt, where, ctx);
           results.set(p.inspector, partResult(p.inspector, r));
+          live.set(p.inspector, { inspector: p.inspector, state: 'done', result: results.get(p.inspector)! });
+          tell('read');
           if (r.status !== 'error') said.set(p.inspector, findingsForModel(p.adapter.name, where, r, [...(p.adapter.scope ? [p.adapter.scope] : []), ...(p.page ? [PAGE_REACH(p.page.port)] : [])]));
         }),
       );
@@ -224,6 +237,8 @@ export const startRun: Tool = {
     }
 
     const done: PartResult[] = parts.map((p) => results.get(p.inspector) ?? { inspector: p.inspector, findings: [], couldntTest: p.cannot ?? `${p.adapter.name} did not run.` });
+    for (const r of done) live.set(r.inspector, { inspector: r.inspector, state: 'done', result: r });
+    tell('prove');
     const found = done.flatMap((p) => (p.couldntTest ? [] : p.findings));
     const stopped = ctx.signal.aborted;
     return {

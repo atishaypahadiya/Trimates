@@ -148,7 +148,7 @@ describe('start_run', { timeout: 30_000 }, () => {
     expect((await start(readOnly.ctx, { inspectors: ['kerckhoffs'] })).outcome.output).toMatch(/read-only mode/);
     const outside = setup();
     mkdirSync(join(outside.home, 'other'));
-    expect((await start(outside.ctx, { inspectors: ['kerckhoffs'], target: '../other' })).outcome.output).toMatch(/^A run reads only the project Trimates was started in, ~\/shop\./);
+    expect((await start(outside.ctx, { inspectors: ['kerckhoffs'], target: '../other' })).outcome.output).toMatch(/^A run reads only the folder Trimates was started in, ~\/shop\./);
     const plain = setup({ repo: 'none' });
     expect((await start(plain.ctx, { inspectors: ['kerckhoffs'] })).outcome.output).toMatch(/is not in a git repository/);
     const filtered = setup();
@@ -158,6 +158,27 @@ describe('start_run', { timeout: 30_000 }, () => {
       expect(s.asked).toEqual([]);
       expect(s.k!.calls()).toEqual([]);
     }
+  });
+
+  it('reads only the folder Trimates was started in, not the rest of the repository around it', async () => {
+    const s = setup();
+    mkdirSync(join(s.project, 'billing'));
+    writeFileSync(join(s.project, 'billing', 'charge.js'), 'x\n');
+    git(s.project, 'add', '-A');
+    git(s.project, 'commit', '-q', '-m', 'billing');
+    const started = join(s.project, 'api');
+    s.ctx.cwd = started;
+    s.ctx.inspectors!.root = started;
+    for (const target of ['../billing', '..']) {
+      expect((await start(s.ctx, { inspectors: ['kerckhoffs'], target })).outcome.output, target).toBe('A run reads only the folder Trimates was started in, ~/shop/api. To run on more of the repository, start Trimates at its root; for another folder, use run_inspector, which asks first.');
+    }
+    // The home folder is refused before that, for its credentials.
+    expect((await start(s.ctx, { inspectors: ['kerckhoffs'], target: '../..' })).outcome.isError).toBe(true);
+    expect(s.asked).toEqual([]);
+    expect(s.k!.calls()).toEqual([]);
+    const { outcome } = await start(s.ctx, { inspectors: ['kerckhoffs'] });
+    expect(outcome.run!.plan.scope).toBe('~/shop/api');
+    expect(outcome.run!.parts[0]!.couldntTest).toBeUndefined();
   });
 
   it('refuses no inspectors, and one it does not know', async () => {
@@ -292,5 +313,45 @@ describe('start_run says what the last commit does not hold', { timeout: 30_000 
     const { ctx } = setup({ itten: {} });
     const { forModel } = await start(ctx, { inspectors: ['itten'], url: 'http://localhost:5173/' });
     expect(forModel).toContain('The browser could reach port 5173 on this computer and nothing else');
+  });
+});
+
+describe('start_run as it goes', { timeout: 30_000 }, () => {
+  type Update = Parameters<NonNullable<ToolContext['progress']>>[0];
+  const watch = (ctx: ToolContext) => {
+    const updates: Update[] = [];
+    ctx.progress = (u) => updates.push(structuredClone(u));
+    return updates;
+  };
+
+  it('tells the screen the plan once the person says yes, each part as it starts and ends, then that it is proving', async () => {
+    const { ctx, head } = setup();
+    const updates = watch(ctx);
+    await start(ctx, { inspectors: ['kerckhoffs', 'erlang'] });
+    const states = updates.map((u) => `${u.run.phase}: ${u.run.parts.map((p) => `${p.inspector} ${p.state}`).join(', ')}`);
+    expect(states[0]).toBe('plan: kerckhoffs waiting, erlang waiting');
+    expect(states.at(-1)).toBe('prove: kerckhoffs done, erlang done');
+    for (const inspector of ['kerckhoffs', 'erlang'])
+      expect(states.map((s) => s.match(new RegExp(`${inspector} (\\w+)`))![1]).filter((s, i, all) => s !== all[i - 1])).toEqual(['waiting', 'reading', 'done']);
+    expect(updates[0]!.run.plan.parts[0]).toEqual({ inspector: 'kerckhoffs', reads: `the code at ${head.slice(0, 7)}` });
+    const last = updates.at(-1)!.run.parts[0]!;
+    expect(last.state === 'done' && last.result.findings).toHaveLength(1);
+  });
+
+  it('tells it nothing when the person says no', async () => {
+    const { ctx } = setup({ answer: 'no' });
+    const updates = watch(ctx);
+    await start(ctx, { inspectors: ['kerckhoffs'] });
+    expect(updates).toEqual([]);
+  });
+
+  it('hides a key an inspector printed from the screen as it goes, as from the result', async () => {
+    const key = 'sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789';
+    const { ctx } = setup({ erlang: { exit: 70, lines: [`erlang: crashed reading ${key}`] } });
+    const updates = watch(ctx);
+    await start(ctx, { inspectors: ['erlang'] });
+    const shown = JSON.stringify(updates);
+    expect(shown).toContain('crashed reading');
+    expect(shown).not.toContain(key);
   });
 });

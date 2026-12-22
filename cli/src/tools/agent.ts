@@ -1,7 +1,7 @@
 import { statSync } from 'node:fs';
 import { ADAPTERS } from '../agents/adapters.js';
 import { AGENT_IDS, AGENTS, type AgentId, isAgentId } from '../agents/agents.js';
-import { gitGuards } from '../sandbox/git-programs.js';
+import { gitFence } from '../sandbox/git-programs.js';
 import { blocked, failed } from './fs.js';
 import { holdsSecrets, isSecret, oneLine, projectRoot, resolvePath, tidy } from './paths.js';
 
@@ -94,7 +94,8 @@ export const askCodingAgent: Tool = {
     if (yes !== true) return yes;
 
     const { trimatesHome } = ctx.agents;
-    const { run, done } = ctx.agents.runs.start({ agent: id, path, prompt, cwd, env: ctx.env, home: ctx.home, protect: [projectRoot(cwd), trimatesHome, ...gitGuards(cwd, ctx.home, ctx.env)], hide: [trimatesHome], timeoutMs: ctx.agents.timeoutMs, signal: ctx.signal });
+    const git = gitFence(cwd, ctx.home, ctx.env);
+    const { run, done } = ctx.agents.runs.start({ agent: id, path, prompt, cwd, env: ctx.env, home: ctx.home, protect: [projectRoot(cwd), trimatesHome, ...git.protect], links: git.links, hide: [trimatesHome], timeoutMs: ctx.agents.timeoutMs, signal: ctx.signal });
     const r = await done;
     const name = AGENTS[id].name;
     const text = r.lines.join('\n').replace(/^\s+|\s+$/g, '');

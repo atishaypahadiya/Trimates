@@ -26,7 +26,7 @@ import { isTrusted, trust } from '../config/trust.js';
 import { modelName, SERVER_NAMES, type ServerKind } from '../local/detect.js';
 import { errorMessage, scrub } from '../term/errors.js';
 import type { Services } from '../services.js';
-import { ctrlOGroup, duration, entryLines, runningToolLine, stack } from './blocks.js';
+import { ctrlOGroup, duration, entryLines, runningRunLines, runningToolLine, stack } from './blocks.js';
 import { ChatInput } from './chat.js';
 import { COMMANDS, SHORTCUTS } from './commands.js';
 import { useConversation } from './conversation.js';
@@ -394,11 +394,14 @@ function Shell({ version, folder, services, resume = false, dev = false, onRepor
       if (e.kind === 'tool' && convo.entries[i - 1]?.kind === 'tool') blocks.at(-1)!.push(...block);
       else blocks.push(block);
     });
-    const running = (convo.live?.tools ?? []).flatMap((t) => runningToolLine(FRAMES[frame % FRAMES.length]!, t.verb, t.target, width));
+    const spin = FRAMES[frame % FRAMES.length]!;
+    const running = (convo.live?.tools ?? []).filter((t) => !t.run).flatMap((t) => runningToolLine(spin, t.verb, t.target, width));
     if (running.length) {
       if (convo.entries.at(-1)?.kind === 'tool') blocks.at(-1)!.push(...running);
       else blocks.push(running);
     }
+    // A run draws as it will end, so nothing moves when it does.
+    for (const t of convo.live?.tools ?? []) if (t.run) blocks.push(...runningRunLines(spin, t.run, width));
     if (convo.live?.text) blocks.push(entryLines({ kind: 'assistant', text: convo.live.text }, width));
     if (bang) blocks.push(entryLines({ kind: 'shell', command: bang.command, output: bang.output }, width));
     return stack(blocks);
