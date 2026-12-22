@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { withoutGitLocation } from '../tools/git-location.js';
-import { gitPrograms } from './git-programs.js';
+import { gitConfigFiles, gitGuards, gitPrograms } from './git-programs.js';
 
 const dirs: string[] = [];
 const temp = (name: string) => {
@@ -33,12 +33,13 @@ function repo() {
 const set = (root: string, key: string, value: string) => git(root, 'config', key, value);
 
 describe('core.hooksPath', () => {
-  it('is the folder named, real, from a subfolder of the project too', () => {
+  // As named, not resolved: the fence resolves it and guards each link along the way as itself.
+  it('is the folder as named, from a subfolder of the project too', () => {
     const r = repo();
     const hooks = join(temp('hooks'), 'hooks');
     mkdirSync(hooks);
     set(r.root, 'core.hooksPath', hooks.replace(/^\/private/, ''));
-    expect(gitPrograms(join(r.root, 'src'), r.home, r.env)).toEqual([hooks]);
+    expect(gitPrograms(join(r.root, 'src'), r.home, r.env)).toEqual([hooks.replace(/^\/private/, '')]);
   });
 
   it('relative, is taken from the top of the working tree, as git runs hooks there', () => {
@@ -122,5 +123,78 @@ describe('when git cannot say', () => {
     writeFileSync(join(r.root, '.git', 'config'), '[core\n\thooksPath = /opt/hooks\n');
     expect(gitPrograms(r.root, r.home, r.env)).toEqual([]);
     expect(gitPrograms(join(r.home, 'gone'), r.home, r.env)).toEqual([]);
+  });
+});
+
+describe('a command git runs from its config', () => {
+  it('is guarded by every path in it, not only its first word, as sh -c or env can run another', () => {
+    const r = repo();
+    const cases: [string, string, string[]][] = [
+      ['core.fsmonitor', 'sh -c /opt/watch/query', ['/bin/sh', '/opt/watch/query']],
+      ['core.fsmonitor', '/usr/bin/env FOO=1 /opt/watch/query --root=/opt/watch/root', ['/usr/bin/env', '/opt/watch/query', '/opt/watch/root']],
+      ['core.sshCommand', 'ssh -i /opt/keys/deploy -F ~/ssh-config', ['/usr/bin/ssh', '/opt/keys/deploy', join(r.home, 'ssh-config')]],
+    ];
+    for (const [key, value, paths] of cases) {
+      set(r.root, key, value);
+      expect(gitPrograms(r.root, r.home, r.env).sort(), value).toEqual([...paths].sort());
+      git(r.root, 'config', '--unset', key);
+    }
+  });
+
+  it('is any of the settings that name a program, and none that do not', () => {
+    const r = repo();
+    const programs: [string, string][] = [
+      ['core.editor', '/opt/bin/editor'],
+      ['core.pager', '/opt/bin/pager'],
+      ['core.askPass', '/opt/bin/askpass'],
+      ['sequence.editor', '/opt/bin/seq-editor'],
+      ['diff.external', '/opt/bin/diff'],
+      ['diff.word.textconv', '/opt/bin/textconv'],
+      ['merge.ours.driver', '/opt/bin/merge %O %A %B'],
+      ['filter.lfs.smudge', '/opt/bin/lfs smudge'],
+      ['filter.lfs.process', '/opt/bin/lfs-process'],
+      ['gpg.program', '/opt/bin/gpg'],
+      ['gpg.ssh.program', '/opt/bin/ssh-keygen'],
+      ['credential.helper', '/opt/bin/helper'],
+      ['credential.https://example.com.helper', '/opt/bin/site-helper'],
+      ['hook.lint.command', '/opt/bin/lint'],
+      ['alias.go', '!/opt/bin/go-alias'],
+      ['pager.log', '/opt/bin/log-pager'],
+      ['uploadpack.packObjectsHook', '/opt/bin/pack-hook'],
+    ];
+    for (const [key, value] of programs) set(r.root, key, value);
+    // Values that are not programs, or name no path: an alias of git's own commands, a boolean pager, places.
+    const places: [string, string][] = [['alias.st', 'status /opt/not-a-program'], ['pager.diff', 'false'], ['safe.directory', '/opt/work'], ['core.excludesFile', '/opt/ignore'], ['remote.origin.url', 'https://example.com/shop.git']];
+    for (const [key, value] of places) set(r.root, key, value);
+    expect(gitPrograms(r.root, r.home, r.env).sort()).toEqual(['/opt/bin/askpass', '/opt/bin/diff', '/opt/bin/editor', '/opt/bin/go-alias', '/opt/bin/gpg', '/opt/bin/helper', '/opt/bin/lfs', '/opt/bin/lfs-process', '/opt/bin/lint', '/opt/bin/log-pager', '/opt/bin/merge', '/opt/bin/pack-hook', '/opt/bin/pager', '/opt/bin/seq-editor', '/opt/bin/site-helper', '/opt/bin/ssh-keygen', '/opt/bin/textconv']);
+  });
+});
+
+describe('the config files git read them from', () => {
+  // A config file in a temporary folder could be rewritten to name a new hooks folder or program.
+  it('are each file git read, the global and every file one includes, and never the command line', () => {
+    const r = repo();
+    const elsewhere = temp('included');
+    const included = join(elsewhere, 'more.gitconfig');
+    writeFileSync(included, '[core]\n\tpager = less\n');
+    set(r.root, 'include.path', included);
+    writeFileSync(r.global, '[user]\n\tname = t\n');
+    expect(gitConfigFiles(join(r.root, 'src'), r.home, r.env).sort()).toEqual([join(r.root, '.git', 'config'), included, r.global].sort());
+    expect(gitConfigFiles(r.root, r.home, { ...r.env, GIT_CONFIG_GLOBAL: '/dev/null' }).sort()).toEqual([join(r.root, '.git', 'config'), included].sort());
+  });
+
+  it('are also the ones that set nothing yet: the global git would read, and a file an include names that is not there', () => {
+    const r = repo();
+    writeFileSync(r.global, '');
+    set(r.root, 'include.path', '../later.gitconfig');
+    expect(gitConfigFiles(r.root, r.home, r.env).sort()).toEqual([join(r.root, '.git', 'config'), join(r.root, '.git', '..', 'later.gitconfig').replace('/.git/..', ''), r.global].sort());
+    const { GIT_CONFIG_GLOBAL: _, ...noGlobal } = r.env;
+    expect(gitConfigFiles(r.root, r.home, noGlobal)).toEqual(expect.arrayContaining([join(r.home, '.gitconfig'), join(r.home, '.config', 'git', 'config')]));
+  });
+
+  it('and the programs come from one look at git, both together', () => {
+    const r = repo();
+    set(r.root, 'core.hooksPath', '/opt/hooks');
+    expect(gitGuards(r.root, r.home, r.env).sort()).toEqual(['/opt/hooks', join(r.root, '.git', 'config'), r.global].sort());
   });
 });

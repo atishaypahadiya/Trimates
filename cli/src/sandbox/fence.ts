@@ -1,5 +1,5 @@
-import { realpathSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { lstatSync, realpathSync } from 'node:fs';
+import { basename, dirname, join } from 'node:path';
 import { HOME_SECRETS } from '../tools/paths.js';
 
 // The macOS sandbox profile every program Trimates hands work to runs in: coding agents and inspectors.
@@ -63,6 +63,37 @@ export type Fence = {
 };
 
 // Every folder above each path, up to the root, less those inside one of the paths themselves.
+// A path as Seatbelt will see it: real where it exists, and otherwise the real folder above it with the rest
+// as named, so a folder not there yet is kept from being made.
+export function settled(path: string): string {
+  try {
+    return realpathSync(path);
+  } catch {
+    const up = dirname(path);
+    return up === path ? path : join(settled(up), basename(path));
+  }
+}
+
+// What a protected path guards: where it leads; each link along the way as itself, since a link guarded only
+// where it leads could be removed and a folder of the fenced program's own put in its place; and a path not
+// there yet, where it would be made. One inside another says nothing more.
+function guardPaths(paths: string[]): string[] {
+  const out = new Set<string>();
+  for (const p of paths) {
+    if (!p.startsWith('/')) continue;
+    out.add(settled(p));
+    let at = '/';
+    for (const part of p.split('/').filter(Boolean)) {
+      const here = join(settled(at), part);
+      try {
+        if (lstatSync(here).isSymbolicLink()) out.add(here);
+      } catch {}
+      at = join(at, part);
+    }
+  }
+  return [...out].filter((p) => ![...out].some((q) => q !== p && p.startsWith(`${q === '/' ? '' : q}/`)));
+}
+
 const above = (paths: string[]) => {
   const out = new Set<string>();
   for (const p of paths) for (let d = dirname(p); !out.has(d); d = dirname(d)) out.add(d);
@@ -78,7 +109,7 @@ const execAllowed = (fence: Fence) =>
 // to, so a link cannot get around it.
 export function fenceProfile(fence: Fence): string {
   const home = real([fence.home])[0] ?? fence.home;
-  const protect = real(fence.protect);
+  const protect = guardPaths(fence.protect);
   const state = real((fence.state ?? []).map((s) => join(home, s)));
   const own = new Set(fence.ownSecrets ?? []);
   const secrets = HOME_SECRETS.filter((s) => !own.has(s)).map((s) => join(home, s));

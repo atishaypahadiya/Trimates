@@ -216,3 +216,45 @@ describe('a disk image mounted inside the fence', () => {
     }
   }, 60_000);
 });
+
+describe('a protected path that is a link, has one along it, or is not there yet', () => {
+  // Seatbelt judges an access by the real path it reaches, so a link guarded only where it leads could be
+  // removed and a folder of the fenced program's own put in its place.
+  it('cannot have the link removed, renamed or replaced', async () => {
+    const s = temp('guard-link');
+    const { symlinkSync } = await import('node:fs');
+    mkdirSync(join(s, 'real'));
+    symlinkSync(join(s, 'real'), join(s, 'hooks'));
+    const out = fenced({ protect: [join(s, 'hooks')], home: s }, [
+      ['remove', join(s, 'hooks')],
+      ['rename', join(s, 'hooks'), join(s, 'hooks.x')],
+      ['create', join(s, 'real', 'pre-commit')],
+    ]);
+    expect(out).toEqual([`remove ${join(s, 'hooks')}: EPERM`, `rename ${join(s, 'hooks')}: EPERM`, `create ${join(s, 'real', 'pre-commit')}: EPERM`]);
+  });
+
+  it('cannot have a link partway along it renamed away', async () => {
+    const s = temp('guard-mid');
+    const { symlinkSync } = await import('node:fs');
+    mkdirSync(join(s, 'a'));
+    mkdirSync(join(s, 'real', 'hooks'), { recursive: true });
+    symlinkSync(join(s, 'real'), join(s, 'a', 'via'));
+    const out = fenced({ protect: [join(s, 'a', 'via', 'hooks')], home: s }, [
+      ['rename', join(s, 'a', 'via'), join(s, 'a', 'via.x')],
+      ['remove', join(s, 'a', 'via')],
+    ]);
+    expect(out).toEqual([`rename ${join(s, 'a', 'via')}: EPERM`, `remove ${join(s, 'a', 'via')}: EPERM`]);
+  });
+
+  it('cannot be made, as a folder or a file, when it is not there yet', () => {
+    const s = temp('guard-missing');
+    const out = fenced({ protect: [join(s, 'hooks', 'deeper')], home: s }, [
+      ['mkdir', join(s, 'hooks')],
+      ['mkdirs', join(s, 'hooks', 'deeper')],
+      ['create', join(s, 'hooks')],
+      ['create', join(s, 'beside.txt')],
+    ]);
+    expect(out).toEqual([`mkdir ${join(s, 'hooks')}: EPERM`, `mkdirs ${join(s, 'hooks', 'deeper')}: EPERM`, `create ${join(s, 'hooks')}: EPERM`, `create ${join(s, 'beside.txt')}: done`]);
+    expect(existsSync(join(s, 'hooks'))).toBe(false);
+  });
+});

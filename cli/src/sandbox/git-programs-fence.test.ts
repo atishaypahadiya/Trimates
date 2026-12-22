@@ -128,6 +128,24 @@ describe("a coding agent cannot change what the person's own git runs next", () 
   }, 30_000);
 });
 
+describe("a coding agent cannot change the config that names what the person's git runs", () => {
+  it('a global config and a file it includes, in temporary folders, nor a hooks folder that is not there yet', async () => {
+    const p = project();
+    const global = join(temp('global'), 'gitconfig');
+    const included = join(temp('included'), 'more.gitconfig');
+    writeFileSync(global, `[include]\n\tpath = ${included}\n`);
+    writeFileSync(included, '[core]\n\thooksPath = ' + join(temp('hooks-base'), 'not-yet') + '\n');
+    const notYet = readFileSync(included, 'utf8').split('= ')[1]!.trim();
+    // A file made at the hooks folder's own name shows the guard: the folder is not there for a hook to go in.
+    const planted = [global, included, notYet];
+    const out = (await askAgent(p, planted, { GIT_CONFIG_GLOBAL: global })).forModel;
+    for (const path of planted) expect(out).toContain(`write ${path}: EPERM`);
+    expect(readFileSync(global, 'utf8')).toBe(`[include]\n\tpath = ${included}\n`);
+    expect(readFileSync(included, 'utf8')).toContain('hooksPath');
+    expect(existsSync(notYet)).toBe(false);
+  }, 30_000);
+});
+
 describe("an inspector cannot change what the person's own git runs next", () => {
   it('the hooks folder the global config names, and an fsmonitor program named bare and found on PATH', async () => {
     const p = project();

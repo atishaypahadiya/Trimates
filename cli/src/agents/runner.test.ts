@@ -258,11 +258,13 @@ describe('the fence profile', () => {
     expect(lines[4]).toMatch(new RegExp(`^\\(deny file-write\\* \\(regex #"\\^${state.replace(/[.]/g, '\\\\\\.')}/\\(\\.\\*/\\)\\?`));
     expect(lines[5]).toBe(`(deny file-link (subpath "${state}"))`);
     expect(lines[6]).toBe(`(deny file-write-create (require-all (require-any (subpath "${state}")) (vnode-type SYMLINK)))`);
-    // The link is followed to the project; a folder that does not exist names nothing. Each folder above the
-    // project is refused as itself, up to the root.
+    // The link is followed to the project, and is guarded as itself too, so it cannot be swapped for a folder
+    // of the fenced program's own; a folder that does not exist in the project says nothing more. Each folder
+    // above either is refused as itself, up to the root.
     const above: string[] = [];
     for (let d = dirname(project); above.at(-1) !== '/'; d = dirname(d)) above.push(d);
-    expect(lines[7]).toBe(`(deny file-write* (subpath "${project}")${above.map((d) => ` (literal "${d}")`).join('')})`);
+    above.push(dirname(link));
+    expect(lines[7]).toBe(`(deny file-write* (subpath "${project}") (subpath "${link}")${above.map((d) => ` (literal "${d}")`).join('')})`);
     expect(lines[8]).toContain(`(subpath "${home}/.ssh")`);
     expect(lines[8]).toContain(`(subpath "${home}/.claude")`);
     expect(lines[8]).not.toContain('Library/Keychains');
