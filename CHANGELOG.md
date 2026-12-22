@@ -30,6 +30,10 @@ If a local model has too little memory for Trimates' instructions, Trimates says
 
 `/model` can switch to another provider, and Esc there keeps the model you have.
 
+### Signing in with ChatGPT
+
+The page your browser lands on says you're signed in only once Trimates has checked the tokens. A reloaded tab shows the same result, and Esc in the terminal stops the sign-in even while it's talking to ChatGPT.
+
 ## 0.4.0
 
 ### Fixes

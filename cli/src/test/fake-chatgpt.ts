@@ -6,7 +6,7 @@ export const ISSUED_CLIENT = 'oaiapp_trimates_test';
 const SCOPES = 'openid profile email offline_access resource.invoke chatgpt.tokens.use.direct';
 
 // What the fake browser does once it is given the sign-in address.
-export type BrowserAnswer = 'allow' | 'deny' | 'wrong-state-then-allow';
+export type BrowserAnswer = 'allow' | 'deny' | 'no-code' | 'wrong-state-then-allow';
 
 // The parts a test can bend to see a sign-in fail.
 export type FakeChatGPTOptions = {
@@ -27,6 +27,8 @@ export type FakeChatGPT = {
   // The sign-in addresses the fake browser was given, parsed.
   opened: URLSearchParams[];
   openBrowser: (url: string) => Promise<void>;
+  // The pages the fake browser ended up on, in order, each once it had loaded.
+  landed: { status: number; headers: Headers; html: string }[];
   // Every token handed out, to check none of them leaks.
   issued: string[];
   current: () => { access: string; refresh: string };
@@ -108,6 +110,7 @@ export async function fakeChatGPT(options: FakeChatGPTOptions = {}): Promise<Fak
   url = server.url;
 
   const opened: URLSearchParams[] = [];
+  const landed: FakeChatGPT['landed'] = [];
   const openBrowser = async (address: string) => {
     const at = new URL(address);
     const q = at.searchParams;
@@ -115,10 +118,11 @@ export async function fakeChatGPT(options: FakeChatGPTOptions = {}): Promise<Fak
     const redirect = q.get('redirect_uri')!;
     const first = q.get('client_id') === 'dynamic_agent_client';
     const client = first ? ISSUED_CLIENT : q.get('client_id')!;
-    const back = (params: Record<string, string>) => fetch(`${redirect}?${new URLSearchParams(params)}`).then((r) => r.text());
+    const back = (params: Record<string, string>) => fetch(`${redirect}?${new URLSearchParams(params)}`).then(async (r) => void landed.push({ status: r.status, headers: r.headers, html: await r.text() }));
     // The browser is the person's: Trimates waits without blocking on it.
     setTimeout(async () => {
       if (options.answer === 'deny') return void (await back({ error: 'access_denied', error_description: 'The user declined.', state: q.get('state')! }));
+      if (options.answer === 'no-code') return void (await back({ state: q.get('state')! }));
       if (options.answer === 'wrong-state-then-allow') await back({ code: 'stray', state: 'not-the-one' });
       const code = `code_${randomBytes(8).toString('hex')}`;
       pending.set(code, { challenge: q.get('code_challenge')!, redirect, nonce: q.get('nonce')!, client });
@@ -131,6 +135,7 @@ export async function fakeChatGPT(options: FakeChatGPTOptions = {}): Promise<Fak
     server,
     opened,
     openBrowser,
+    landed,
     issued,
     current: () => ({ access, refresh }),
     expireAccess: () => {
