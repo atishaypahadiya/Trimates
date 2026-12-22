@@ -12,6 +12,8 @@
 #            inspector against it on loopback as another, which may read the
 #            copy but not write it.
 set -euo pipefail
+# Root runs only root's programs: nothing an unprivileged user can write comes first.
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 
 stage=${1:?stage}
 R=/opt/vmrun/recipe.json
@@ -29,6 +31,13 @@ case $(uname -m) in
 esac
 
 recipe() { jq -r "$1" "$R"; }
+# The recipe is Trimates', but its folder and probe carry names from the project.
+valid_recipe() {
+  jq -e '(.port | type == "number" and . == floor and . > 0 and . < 65536)
+    and ((.dir // "") | test("^[A-Za-z0-9._@/-]*$") and (split("/") | index("..") == null) and (startswith("/") | not))
+    and (.probe | type == "array" and length > 0 and all(type == "string"))
+    and (.sha | test("^[0-9a-f]{40}$"))' "$R" >/dev/null || { echo "guest: the recipe is not valid" >&2; exit 2; }
+}
 now_ms() { date +%s%3N; }
 wan() { ip -o route show default | awk '{ print $5; exit }'; }
 
@@ -83,7 +92,10 @@ provision() {
   apt-get install -y -q --no-install-recommends jq nftables squid curl ca-certificates xz-utils git >/dev/null
 
   fetch "https://nodejs.org/dist/v$NODE_VERSION/node-v$NODE_VERSION-linux-$node_arch.tar.xz" "$NODE_SHA" /opt/vmrun/tools/node.tar.xz
-  tar -xJf /opt/vmrun/tools/node.tar.xz -C /usr/local --strip-components=1
+  # Without --no-same-owner, root keeps the archive's owner, a number the app's user can be given.
+  tar -xJf /opt/vmrun/tools/node.tar.xz -C /usr/local --strip-components=1 --no-same-owner
+  chown -R root:root /usr/local
+  chmod -R go-w /usr/local
 
   useradd --create-home --shell /bin/bash "$APP_USER"
   useradd --create-home --shell /bin/bash "$PROBE_USER"
@@ -99,6 +111,13 @@ provision() {
     echo 'http_access deny by_address'
     echo 'http_access deny CONNECT !tls'
     echo 'http_access deny !allowed'
+    # A name the lockfile allows can still resolve to the Mac or the local
+    # network; this is checked after the allowlist, so other names are never
+    # looked up.
+    echo 'acl to_private dst 0.0.0.0/8 10.0.0.0/8 100.64.0.0/10 127.0.0.0/8 169.254.0.0/16 172.16.0.0/12 192.168.0.0/16 ::1/128 fc00::/7 fe80::/10'
+    echo 'http_access deny to_private'
+    echo 'acl plain port 80'
+    echo 'http_access deny !CONNECT !plain'
     echo 'http_access allow localhost'
     echo 'http_access deny all'
     echo 'cache deny all'
@@ -136,6 +155,8 @@ table inet trimates {
     type filter hook output priority 0; policy accept;
     oifname "lo" accept
     oifname "$w" tcp sport 22 accept
+    oifname "$w" meta skuid "proxy" ip daddr { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16 } th dport != 53 drop
+    oifname "$w" meta skuid "proxy" meta nfproto ipv6 drop
     oifname "$w" meta skuid "proxy" accept
     oifname "$w" drop
   }
@@ -185,6 +206,8 @@ clone() {
   # recipe's dummy values only.
   as_app git -C "$WORK" ls-files -z -- '.env' '.env.*' '**/.env' '**/.env.*' | tr '\0' '\n' | grep -v '\.env\.example$' > "$OUT/.env-removed" || true
   while IFS= read -r f; do [[ -z $f ]] || rm -f "$WORK/$f"; done < "$OUT/.env-removed"
+  # The history holds every .env ever committed; the copy needs only the tree.
+  rm -rf "$WORK/.git" /opt/vmrun/repo.bundle
 }
 
 egress_report() {
@@ -195,17 +218,25 @@ egress_report() {
     jq -Rn '[inputs | capture("^ *(?<n>[0-9]+) (?<what>[a-z]+) (?<host>.*)$")] | { allowed: [.[] | select(.what == "allowed") | { host, requests: (.n | tonumber) }], denied: [.[] | select(.what == "denied") | { host, requests: (.n | tonumber) }] }' > "$OUT/egress.json"
 }
 
+# What root and the probe run must be root's alone before any project code runs.
+root_only() {
+  local loose
+  loose=$(find /usr/local /opt/vmrun \( ! -user root -o -perm -g+w -o -perm -o+w \) ! -type l -print -quit)
+  [[ -z $loose ]] || { echo "guest: $loose is not root's alone; not installing" >&2; return 3; }
+}
+
 install_stage() {
   local dir; dir=$WORK/$(recipe '.dir // ""')
+  phase root-only root_only
   phase clone clone
   phase wall-install wall_install
   resolvectl flush-caches
   phase dns-closed dns_closed
   if [[ $(recipe '.install // ""') != "" ]]; then
-    phase install as_app bash -c "cd '$dir' && $(recipe .install)"
+    phase install as_app timeout --kill-after=10 900 bash -c "cd '$dir' && $(recipe .install)"
   fi
   if [[ $(recipe '.build // ""') != "" ]]; then
-    phase build as_app env $(app_env) bash -c "cd '$dir' && $(recipe .build)"
+    phase build as_app timeout --kill-after=10 900 env $(app_env) bash -c "cd '$dir' && $(recipe .build)"
   fi
   egress_report
 }
@@ -257,12 +288,13 @@ run_stage() {
     # The probe reads the copy and writes only its own folder. Its arguments
     # come from the recipe as a list, never through a shell.
     local args=() a
-    while IFS= read -r a; do args+=("$a"); done < <(jq -r '.probe[]' "$R" | sed -e "s|{dir}|$dir|g" -e "s|{url}|http://127.0.0.1:$port|g" -e "s|{out}|/srv/probe/report.json|g")
+    while IFS= read -r a; do args+=("$a"); done < <(jq -r --arg dir "$dir" --arg url "http://127.0.0.1:$port" --arg out /srv/probe/report.json \
+      '.probe[] | split("{dir}") | join($dir) | split("{url}") | join($url) | split("{out}") | join($out)' "$R")
     # The first is a script inside the inspector's folder, and nothing outside it.
     [[ ${#args[@]} -gt 0 && ${args[0]} != /* && ${args[0]} != *..* ]] || { echo "guest: the probe must start with a script in the inspector's folder" >&2; exit 2; }
     local from; from=$(now_ms)
     probe_exit=0
-    runuser -u "$PROBE_USER" -- env -i HOME=/srv/probe PATH=/usr/local/bin:/usr/bin:/bin node /opt/vmrun/tool/"${args[@]}" >&2 || probe_exit=$?
+    runuser -u "$PROBE_USER" -- timeout --kill-after=10 600 env -i HOME=/srv/probe PATH=/usr/local/bin:/usr/bin:/bin /usr/local/bin/node /opt/vmrun/tool/"${args[@]}" >&2 || probe_exit=$?
     jq -n --arg name probe --argjson ms "$(( $(now_ms) - from ))" '{ name: $name, ms: $ms }' >> "$OUT/.phases"
     if [[ -s /srv/probe/report.json ]]; then cp /srv/probe/report.json "$OUT/probe.json"; fi
   fi
@@ -287,6 +319,7 @@ run_stage() {
   chmod -R a+rX "$OUT"
 }
 
+valid_recipe
 case $stage in
   provision) mkdir -p "$OUT"; : > "$OUT/.phases"; phase provision provision ;;
   tool) tool ;;

@@ -40,6 +40,12 @@ MAX_JSON_BYTES=$(( 5 * 1024 * 1024 ))
 
 say() { echo "launch: $*" | tee -a "$log" >&2; }
 guest() { limactl shell --workdir / "$name" sudo "$@"; }
+# A stage's output is the project's install and build talking: kept to its
+# first 2 MB on this Mac, printable text only, while the rest is still drained
+# so the stage is not stopped by a full pipe.
+LOG_CAP=$(( 2 * 1024 * 1024 ))
+capped() { LC_ALL=C tr -cd '\11\12\40-\176' | { head -c "$LOG_CAP"; cat >/dev/null; } >>"$log"; }
+stage() { guest /opt/vmrun/guest.sh "$1" 2>&1 | capped; return "${PIPESTATUS[0]}"; }
 
 "$here/shared-machine.sh" "$name"
 
@@ -81,23 +87,23 @@ guest install -m 0755 /opt/vmrun/in/guest.sh /opt/vmrun/guest.sh
 guest install -m 0644 /opt/vmrun/in/recipe.json /opt/vmrun/recipe.json
 
 say "provision"
-guest /opt/vmrun/guest.sh provision >>"$log" 2>&1
+stage provision
 
 # The inspector goes in before any project code, without its own git history.
 tar -czf "$out/tool.tgz" -C "$tool" --exclude .git --exclude node_modules/.cache .
 limactl copy "$out/tool.tgz" "$name:/opt/vmrun/in/tool.tgz" >>"$log" 2>&1
 guest install -m 0600 /opt/vmrun/in/tool.tgz /opt/vmrun/tool.tgz
-guest /opt/vmrun/guest.sh tool >>"$log" 2>&1
+stage tool
 
 limactl copy "$bundle" "$name:/opt/vmrun/in/repo.bundle" >>"$log" 2>&1
 guest install -m 0644 /opt/vmrun/in/repo.bundle /opt/vmrun/repo.bundle
 guest rm -rf /opt/vmrun/in
 
 say "install"
-guest /opt/vmrun/guest.sh install >>"$log" 2>&1
+stage install
 
 say "run"
-guest /opt/vmrun/guest.sh run >>"$log" 2>&1
+stage run
 
 # What comes back is data from a machine that ran someone's code: fixed
 # names, a size cap, and it must parse. Nothing from it is executed.

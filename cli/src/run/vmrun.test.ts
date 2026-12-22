@@ -15,6 +15,16 @@ describe("the proving VM's settings", () => {
     expect(lima).toMatch(/^ssh:\n(?: {2}.*\n)*? {2}forwardAgent: false$/m);
     expect(lima).toMatch(/^ssh:\n(?: {2}.*\n)*? {2}loadDotSSHPubKeys: false$/m);
     expect(lima).toMatch(/^containerd:\n {2}system: false\n {2}user: false$/m);
+    expect(lima).toMatch(/^propagateProxyEnv: false$/m);
+    expect(lima).toMatch(/^hostResolver:\n {2}enabled: false$/m);
+  });
+
+  it("lets the proxy reach no private address, by name or by its answer, and fills the probe's arguments without a script", () => {
+    const guest = read('guest/guest.sh');
+    expect(guest).toMatch(/http_access deny !allowed'\n(?:.*\n)*? *echo 'http_access deny to_private'/);
+    expect(guest).toMatch(/meta skuid "proxy" ip daddr \{[^}]*192\.168\.0\.0\/16[^}]*\} th dport != 53 drop\n.*meta skuid "proxy" meta nfproto ipv6 drop\n.*meta skuid "proxy" accept/);
+    expect(guest).not.toMatch(/sed -e "s\|\{dir\}/);
+    expect(guest).toMatch(/^valid_recipe\ncase \$stage in$/m);
   });
 
   it('boots a pinned image, each by its digest', () => {

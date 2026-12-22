@@ -2,7 +2,7 @@
 # Waits until this machine is free for a VM, for at most VMRUN_WAIT_S seconds
 # (600 by default). Exit 0 when free, 75 naming what is in the way.
 #
-# In the way: less than VMRUN_MIN_FREE_GIB (30) free where Lima keeps its
+# In the way: less than VMRUN_MIN_FREE_GIB (15) free where Lima keeps its
 # disks; an active timing lock in the lock directory; any other running Lima
 # instance, Docker container or OrbStack machine (VMRUN_OWN names the caller's own, which does
 # not count). Reads only: it never stops, deletes or writes
@@ -13,7 +13,8 @@ set -euo pipefail
 
 what=${1:-vm}
 limit=${VMRUN_WAIT_S:-600}
-min_free=${VMRUN_MIN_FREE_GIB:-30}
+# Erlang's 30 held Supabase's images; Trimates' VM holds only the app and the inspector.
+min_free=${VMRUN_MIN_FREE_GIB:-15}
 lima_home=${LIMA_HOME:-$HOME/.lima}
 lock_dir=${ITTEN_LOCK_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/itten/locks}
 

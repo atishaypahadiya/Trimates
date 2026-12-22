@@ -16,6 +16,12 @@ mounts: []
 containerd:
   system: false
   user: false
+# The Mac's proxy settings can carry credentials; the VM gets none of them.
+propagateProxyEnv: false
+# Lima's resolver listens on the Mac and answers the guest's queries there; the
+# guest asks its network's own instead.
+hostResolver:
+  enabled: false
 ssh:
   forwardAgent: false
   loadDotSSHPubKeys: false
