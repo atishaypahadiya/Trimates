@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { type Fence, fenceProfile } from './fence.js';
@@ -330,5 +330,52 @@ describe('a link guarded as itself, through a chain of links', () => {
       ['create', join(s, 'beside.txt')],
     ]);
     expect(out).toEqual([`rename ${join(s, 'mid')}: EPERM`, `remove ${join(s, 'mid')}: EPERM`, `remove ${join(s, 'hooks')}: EPERM`, 'append /dev/null: done', `create ${join(s, 'beside.txt')}: done`]);
+  });
+});
+
+describe("a fix run's checkout", () => {
+  // Outside the temporary folders, as a run's checkout is, so only writable lets anything be written there.
+  const checkout = () => {
+    const d = join(homedir(), 'Library', 'Caches', `trimates-fence-checkout-${process.pid}-${++made}`);
+    mkdirSync(join(d, 'src'), { recursive: true });
+    dirs.push(d);
+    writeFileSync(join(d, 'src', 'app.ts'), 'export {};\n');
+    writeFileSync(join(d, '.git'), 'gitdir: /somewhere/.git/worktrees/shop\n');
+    return realpathSync(d);
+  };
+  let made = 0;
+
+  it('can be written, but not a .git at any depth, a file named as a credential, or a link', () => {
+    const at = checkout();
+    const home = temp('home');
+    const fence: Fence = { protect: [temp('project')], home, writable: [at] };
+    expect(fenced(fence, [['append', join(at, 'src', 'app.ts')], ['create', join(at, 'src', 'new.ts')], ['mkdir', join(at, 'lib')], ['remove', join(at, 'src', 'new.ts')]])).toEqual([
+      `append ${join(at, 'src', 'app.ts')}: done`,
+      `create ${join(at, 'src', 'new.ts')}: done`,
+      `mkdir ${join(at, 'lib')}: done`,
+      `remove ${join(at, 'src', 'new.ts')}: done`,
+    ]);
+    expect(fenced(fence, [['append', join(at, '.git')], ['remove', join(at, '.git')], ['mkdirs', join(at, 'vendor', '.git', 'hooks')], ['mkdir', join(at, 'src', '.GIT')], ['create', join(at, '.env')], ['create', join(at, 'src', 'secrets.ts')]])).toEqual([
+      `append ${join(at, '.git')}: EPERM`,
+      `remove ${join(at, '.git')}: EPERM`,
+      `mkdirs ${join(at, 'vendor', '.git', 'hooks')}: EPERM`,
+      `mkdir ${join(at, 'src', '.GIT')}: EPERM`,
+      `create ${join(at, '.env')}: EPERM`,
+      `create ${join(at, 'src', 'secrets.ts')}: EPERM`,
+    ]);
+    const linked = fencedShell(fence, `ln -s /etc/hosts ${at}/src/hosts; echo $?; ln ${at}/src/app.ts ${at}/src/hard.ts; echo $?`).out;
+    expect(linked.startsWith('1\n1\n')).toBe(true);
+    expect(linked.match(/Operation not permitted/g)).toHaveLength(2);
+    expect(existsSync(join(at, 'src', 'hard.ts'))).toBe(false);
+    expect(existsSync(join(at, 'src', 'hosts'))).toBe(false);
+    expect(readFileSync(join(at, '.git'), 'utf8')).toBe('gitdir: /somewhere/.git/worktrees/shop\n');
+  });
+
+  it('leaves the protected folders protected, and nothing else outside the scratch folders writable', () => {
+    const at = checkout();
+    const fence: Fence = { protect: [at], home: temp('home'), writable: [at] };
+    expect(fenced(fence, [['append', join(at, 'src', 'app.ts')]])).toEqual([`append ${join(at, 'src', 'app.ts')}: EPERM`]);
+    const beside = `${checkout()}-beside`;
+    expect(fenced({ protect: [], home: temp('home'), writable: [checkout()] }, [['mkdir', beside]])).toEqual([`mkdir ${beside}: EPERM`]);
   });
 });

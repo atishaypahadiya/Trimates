@@ -46,6 +46,10 @@ export type Fence = {
   ownSecrets?: string[];
   // Folders it may neither read nor write in: Trimates' home, with saved conversations.
   hide?: string[];
+  // Folders it may write in though they are not scratch: a fix run's own checkout. Inside them it still may not
+  // write a .git at any depth, a file named as a credential, or a link of either kind, and the protected folders
+  // still win.
+  writable?: string[];
   // Folders whose files it may read whatever their names, a scanner's project and its own code among them.
   // The home folder's credential folders and the hidden ones stay refused inside them.
   readable?: string[];
@@ -151,6 +155,7 @@ export function fenceProfile(fence: Fence): string {
   const home = real([fence.home])[0] ?? fence.home;
   const protect = guardPaths(fence.protect);
   const state = real((fence.state ?? []).map((s) => join(home, s)));
+  const writable = real(fence.writable ?? []);
   const own = new Set(fence.ownSecrets ?? []);
   const secrets = HOME_SECRETS.filter((s) => !own.has(s)).map((s) => join(home, s));
   const subpaths = (paths: string[]) => paths.map((p) => ` (subpath ${quote(p)})`).join('');
@@ -174,6 +179,16 @@ export function fenceProfile(fence: Fence): string {
     `(allow file-write*${subpaths([...SCRATCH, ...state])})`,
     // A link made there could lead a later write anywhere; a hard link from elsewhere Seatbelt already refuses.
     ...(state.length ? [`(deny file-write*${state.map((p) => ` (regex #"^${literal(p)}/${CONFIG}$")`).join('')})`, `(deny file-link${subpaths(state)})`, `(deny file-write-create (require-all (require-any${subpaths(state)}) (vnode-type SYMLINK)))`] : []),
+    // git reads its hooks and config from a .git, and Trimates commits what is there afterwards: a link could
+    // make that commit, or what Trimates reads next, reach outside the checkout.
+    ...(writable.length
+      ? [
+          `(allow file-write*${subpaths(writable)})`,
+          `(deny file-write*${writable.map((p) => ` (regex #"^${literal(p)}/(.*/)?${nocase('\\.git')}(/.*)?$")`).join('')}${writable.flatMap((p) => SECRET_PARTS.map((part) => ` (regex #"^${literal(p)}/(.*/)?${part}(/.*)?$")`)).join('')})`,
+          `(deny file-link${subpaths(writable)})`,
+          `(deny file-write-create (require-all (require-any${subpaths(writable)}) (vnode-type SYMLINK)))`,
+        ]
+      : []),
     ...(guarded.length ? [`(deny file-write*${subpaths(guarded)}${fixed})`] : []),
     ...(fence.readable?.length || examples
       ? [
