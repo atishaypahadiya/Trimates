@@ -688,7 +688,7 @@ describe('start_run fixing what it proves', { timeout: 60_000 }, () => {
     const { outcome, forModel } = await start(ctx, { inspectors: ['kerckhoffs'], fix: true });
     const branch = outcome.run!.plan.parts[0]!.branch!;
     expect(branch).toMatch(/^trimates\/kerckhoffs\/\w+$/);
-    const checked = { routes: ['GET /'], answers: [{ route: 'GET /', status: 200, signIn: false }], signIn: false, pages: true };
+    const checked = { routes: ['GET /'], answers: [{ route: 'GET /', status: 200, signIn: false }] };
     expect(outcome.run!.parts[0]!.findings.map((f) => [f.rule, f.file, f.fix])).toEqual([
       ['csp-missing', 'server.js', { state: 'fixed', checked }],
       ['csp-missing', 'GET /', { state: 'fixed', checked }],
@@ -707,10 +707,10 @@ describe('start_run fixing what it proves', { timeout: 60_000 }, () => {
     // The home here is under the system's temporary folder, which the fence leaves writable, so the fence itself
     // is proved in write-fence.test.ts; this proves the agent was started to fix, with only its editing tools.
     expect(fakes.calls()[0]!.argv.join(' ')).toMatch(/--tools Read,Grep,Glob,Edit,Write --allowedTools Read,Grep,Glob,Edit,Write --permission-mode dontAsk/);
-    expect(forModel).toContain(`Fixes by Claude Code, on a new branch in the user's repository, ${branch}; nothing in their folder changed. A fresh VM reproved the branch as it stands.\n- csp-missing at server.js:2: fixed: Kerckhoffs ran the check on GET / again and no longer saw it, and GET / still answers 200 as before\n- csp-missing at GET /: fixed: Kerckhoffs ran the check on GET / again and no longer saw it, and GET / still answers 200 as before\nOnly those requests were checked, and the project's own tests were not run; say so.`);
+    expect(forModel).toContain(`Fixes by Claude Code, on a new branch in the user's repository, ${branch}; nothing in their folder changed. A fresh VM reproved the branch as it stands.\n- csp-missing at server.js:2: fixed: Kerckhoffs ran the check on GET / again and no longer saw it, and GET / still answers 200 as before\n- csp-missing at GET /: fixed: Kerckhoffs ran the check on GET / again and no longer saw it, and GET / still answers 200 as before\nAfter the fixes, 1 route was sent an ordinary request and answered as before, and each page's own scripts and stylesheets still loaded.\nOnly those requests were checked, and the project's own tests were not run; say so.`);
     expect(forModel).toContain("Merging the branch, or opening a pull request for it, is the user's choice: do neither unless they ask, and then with merge_run, which opens a pull request unless they ask for a merge.");
     // Trimates' own record of the branch is what lets merge_run take it, and only at the commit the run made.
-    expect(JSON.parse(readFileSync(join(home, '.trimates', 'runs', outcome.run!.plan.id, 'branch.json'), 'utf8'))).toEqual({ branch, commit: git(project, 'rev-parse', branch), repo: project, proved: true, fixes: [{ rule: 'csp-missing', where: 'server.js:2', checked }, { rule: 'csp-missing', where: 'GET /', checked }] });
+    expect(JSON.parse(readFileSync(join(home, '.trimates', 'runs', outcome.run!.plan.id, 'branch.json'), 'utf8'))).toEqual({ branch, commit: git(project, 'rev-parse', branch), repo: project, proved: true, fixes: [{ rule: 'csp-missing', where: 'server.js:2', checked }, { rule: 'csp-missing', where: 'GET /', checked }], compared: { compared: 1, left: [], signIn: false, pages: true } });
     const merged = await runTool({ id: 'm', name: 'merge_run', input: { branch, how: 'merge' } }, ctx);
     expect(merged.forModel).toMatch(new RegExp(`^Merged ${branch} into main with a merge commit`));
     expect(readFileSync(join(project, 'server.js'), 'utf8')).toBe(HEADER_SET);
@@ -735,11 +735,13 @@ describe('start_run fixing what it proves', { timeout: 60_000 }, () => {
 
   it('leaves open a fix that silences the probe by blanking the page, and says the page changed', async () => {
     const blank = { file: 'server.js', text: `// blank\n${HEADER_SET}` };
-    const { ctx, project } = fixSetup({ fixes: { 'csp-missing': [blank, null, blank, null, blank, null] } });
+    // The live finding's one attempt changes nothing, so it waits for a VM that can judge it, and none can.
+    const { ctx, project } = fixSetup({ fixes: { 'csp-missing': [blank, null, blank, blank] } });
     const { outcome, forModel } = await start(ctx, { inspectors: ['kerckhoffs'], fix: true });
     expect(outcome.run!.plan.parts[0]!.branch).toBeUndefined();
     expect(git(project, 'branch', '--list', 'trimates/*')).toBe('');
-    expect(forModel).toContain('- csp-missing at server.js:2: still open after 3 attempts: GET / still answers 200 to an ordinary request, but its page title changed');
+    const changed = 'GET / still answers 200 to an ordinary request, but its page title changed';
+    expect(forModel).toContain(`- csp-missing at server.js:2: still open after 3 attempts: ${changed}\n- csp-missing at GET /: still open after 1 attempt: it could not be judged while the app was broken: ${changed}`);
   });
 
   it('sends a finding with no baseline to no agent and no VM, and says what would make it testable', async () => {

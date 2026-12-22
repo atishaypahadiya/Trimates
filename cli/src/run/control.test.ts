@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { type Baselines, judgeControl, planFor, provingControl, readBaselines, readChanges, WRONG_SIGN_IN } from './control.js';
+import { type Baselines, compareControl, comparedSet, judgeControl, planFor, provingControl, readBaselines, readChanges, routeChanges, WRONG_SIGN_IN } from './control.js';
 
 const CONTROL = new URL('../../vmrun/guest/control.mjs', import.meta.url).pathname;
 const run = promisify(execFile);
@@ -47,11 +47,11 @@ async function control(mode: 'baseline' | 'compare', requests: { method: string;
   return readFileSync(out, 'utf8');
 }
 // The page before a fix, then the page a fix serves: what the control says changed or is now blocked.
-async function before(page: Answer, after: Answer, path = '/') {
+async function before(page: Answer, after: Answer, path = '/', files: { before?: Record<string, Answer>; after?: Record<string, Answer> } = {}) {
   delete asked[`GET ${path}`];
-  routes = { [`GET ${path}`]: page };
+  routes = { [`GET ${path}`]: page, ...files.before };
   const base = await control('baseline', [{ method: 'GET', path }]);
-  routes = { [`GET ${path}`]: after };
+  routes = { [`GET ${path}`]: after, ...files.after };
   const changes = await control('compare', [{ method: 'GET', path }], JSON.parse(base).answers);
   return { base, changes, answer: JSON.parse(changes).answers[`GET ${path}`] };
 }
@@ -136,39 +136,99 @@ describe("a new Content-Security-Policy, checked against the page's own HTML", (
   });
 });
 
-describe('planning what a fix must leave working', () => {
-  const baselines: Baselines = readBaselines(JSON.stringify({ format: 'trimates-control/1', mode: 'baseline', answers: { 'GET /': { status: 200, title: '0123456789abcdef', blocked: [] }, 'POST /api/login': { status: 401, keys: 'fedcba9876543210' }, 'GET /flaky': { none: 'unsteady', status: [200, 503] } } }))!;
+describe("the page's own scripts and stylesheets", () => {
+  const JS = { body: 'void 0;', headers: { 'content-type': 'text/javascript' } };
+  const CSS = { body: 'a{}', headers: { 'content-type': 'text/css; charset=utf-8' } };
+  const page = (extra = '') => html(`${PAGE}<script src="/app.js"></script><link rel="stylesheet" href="assets/site.css">${extra}`);
+  const served = { 'GET /app.js': JS, 'GET /assets/site.css': CSS };
 
-  it('plans the routes a finding was proved on and /, with a wrong-password sign-in for a login route', () => {
-    expect(planFor('auth-rate-limit', ['POST /api/login'], baselines, new Map())).toEqual({ routes: ['POST /api/login'], targets: ['POST /api/login', 'GET /'], requests: [{ method: 'POST', path: '/api/login', body: WRONG_SIGN_IN }, { method: 'GET', path: '/' }], signIns: ['POST /api/login'], pages: true });
+  it('reports a script or stylesheet the page loads that no longer answers, and never its path', async () => {
+    const { answer, changes } = await before(page(), page(), '/', { before: served, after: { 'GET /assets/site.css': CSS } });
+    expect(answer).toEqual({ status: [200, 200], changed: [], files: [{ kind: 'script', status: 404, type: false }] });
+    expect(changes).not.toMatch(/app\.js|site\.css/);
+  });
+
+  it('reports one sent with a type that is not a script’s or a stylesheet’s', async () => {
+    const plain = { body: 'void 0;', headers: { 'content-type': 'text/plain' } };
+    expect((await before(page(), page(), '/', { before: served, after: { ...served, 'GET /app.js': plain } })).answer.files).toEqual([{ kind: 'script', status: 200, type: false }]);
+  });
+
+  it('checks a file the page did not load before, and excuses one that already failed before the fix', async () => {
+    const moved = page('<script src="/moved.js"></script>');
+    expect((await before(page(), moved, '/', { before: served, after: served })).answer.files).toEqual([{ kind: 'script', status: 404, type: false }]);
+    expect((await before(page(), page(), '/', { before: { 'GET /app.js': JS }, after: { 'GET /app.js': JS } })).answer).toEqual({ status: [200, 200], changed: [] });
+  });
+
+  it('leaves out files on other origins, which it never requests', async () => {
+    const cdn = html(`${PAGE}<script src="https://cdn.example.com/app.js"></script>`);
+    delete asked['GET /app.js'];
+    expect((await before(cdn, cdn)).answer).toEqual({ status: [200, 200], changed: [] });
+    expect(asked['GET /app.js']).toBeUndefined();
+  });
+});
+
+describe('planning what a fix must leave working', () => {
+  const baselines: Baselines = readBaselines(JSON.stringify({ format: 'trimates-control/1', mode: 'baseline', answers: { 'GET /': { status: 200, title: '0123456789abcdef', blocked: [], failing: [] }, 'POST /api/login': { status: 401, keys: 'fedcba9876543210' }, 'GET /orders': { status: 200 }, 'GET /flaky': { none: 'unsteady', status: [200, 503] }, 'GET /.env': { status: 200 } } }))!;
+  const compared = comparedSet(baselines, ['parameter', 'parameter', 'example'], new Map(), new Set(['GET /.env']));
+
+  it('compares every route with an ordinary request and a steady baseline, and counts the rest by why', () => {
+    expect(compared).toEqual({
+      targets: ['GET /', 'POST /api/login', 'GET /orders'],
+      requests: [{ method: 'GET', path: '/' }, { method: 'POST', path: '/api/login', body: WRONG_SIGN_IN }, { method: 'GET', path: '/orders' }],
+      signIns: ['POST /api/login'],
+      pages: true,
+      left: [{ left: 'parameter', count: 2 }, { left: 'example', count: 1 }, { left: 'unsteady', count: 1 }],
+    });
+    expect(compareControl(compared, baselines, 's')).toEqual({ mode: 'compare', salt: 's', requests: compared.requests, baseline: { 'GET /': baselines['GET /'], 'POST /api/login': baselines['POST /api/login'], 'GET /orders': baselines['GET /orders'] } });
+  });
+
+  it('plans the routes a finding owns, with a wrong-password sign-in for a login route', () => {
+    expect(planFor('auth-rate-limit', ['POST /api/login'], baselines, new Map(), compared)).toEqual({ routes: ['POST /api/login'], owned: ['POST /api/login'], signIns: ['POST /api/login'] });
+    expect(planFor('served-dotfiles', ['GET /.env'], baselines, new Map(), compared)).toEqual({ routes: ['GET /.env'], owned: [], signIns: [] });
   });
 
   it('says why a finding cannot be tested and what to add, before any agent runs', () => {
-    expect(planFor('csrf', ['POST /api/orders'], baselines, new Map())).toMatchObject({ why: expect.stringContaining('Trimates does not sign in to the copy in the VM'), hint: 'nothing can be added for it yet' });
-    expect(planFor('unauthenticated-write', ['POST /api/orders'], baselines, new Map())).toMatchObject({ hint: 'nothing can be added for it yet' });
-    expect(planFor('cors-origin', ['GET /flaky'], baselines, new Map())).toEqual({ why: 'GET /flaky answered the same ordinary request 200 and then 503 in the copy before any fix', hint: 'GET /flaky must answer the same request the same way twice' });
-    expect(planFor('cors-origin', ['PUT /api/cart'], { ...baselines, 'PUT /api/cart': { status: 200 } }, new Map())).toEqual({ why: 'Trimates has no ordinary request for PUT /api/cart', hint: 'add an example request for PUT /api/cart to live.examples in kerckhoffs.brief.json' });
-    expect(planFor('cors-origin', ['GET /orders/:id'], baselines, new Map())).toMatchObject({ why: 'GET /orders/:id has a parameter in its path, and Trimates has no ordinary request for it' });
+    expect(planFor('csrf', ['POST /api/orders'], baselines, new Map(), compared)).toMatchObject({ why: expect.stringContaining('Trimates does not sign in to the copy in the VM'), hint: 'nothing can be added for it yet' });
+    expect(planFor('unauthenticated-write', ['POST /api/orders'], baselines, new Map(), compared)).toMatchObject({ hint: 'nothing can be added for it yet' });
+    expect(planFor('cors-origin', ['GET /flaky'], baselines, new Map(), compared)).toEqual({ why: 'GET /flaky answered the same ordinary request 200 and then 503 in the copy before any fix', hint: 'GET /flaky must answer the same request the same way twice', left: undefined });
+    expect(planFor('cors-origin', ['PUT /api/cart'], baselines, new Map(), compared)).toEqual({ why: 'Trimates has no ordinary request for PUT /api/cart', hint: 'add an example request for PUT /api/cart to live.examples in kerckhoffs.brief.json', left: 'example' });
+    expect(planFor('cors-origin', ['GET /orders/:id'], baselines, new Map(), compared)).toMatchObject({ why: 'GET /orders/:id has a parameter in its path, and Trimates has no ordinary request for it' });
   });
 
   it('uses the brief’s example body for a write route that is not a sign-in', () => {
     const examples = new Map([['PUT /api/cart', { item: 'demo', qty: 1 }]]);
-    expect(planFor('cors-origin', ['PUT /api/cart'], { ...baselines, 'PUT /api/cart': { status: 200 } }, examples)).toMatchObject({ requests: [{ method: 'PUT', path: '/api/cart', body: { item: 'demo', qty: 1 } }, { method: 'GET', path: '/' }] });
+    const withCart = { ...baselines, 'PUT /api/cart': { status: 200 } };
+    const set = comparedSet(withCart, [], examples, new Set());
+    expect(set.requests).toContainEqual({ method: 'PUT', path: '/api/cart', body: { item: 'demo', qty: 1 } });
+    expect(planFor('cors-origin', ['PUT /api/cart'], withCart, examples, set)).toMatchObject({ owned: ['PUT /api/cart'] });
   });
 
-  it('asks the proving VM for / and the routes of each finding it could test, never a signed-in one', () => {
+  it('asks the proving VM for /, the routes the findings name, then every route the code shows, and says which it left out', () => {
     const findings = [
       { rule: 'auth-rate-limit', severity: 'high' as const, file: 'server.js', line: 4, message: 'm', routes: ['POST /api/login'] },
-      { rule: 'csrf', severity: 'high' as const, file: 'POST /api/orders', message: 'm' },
+      { rule: 'served-dotfiles', severity: 'high' as const, file: 'GET /.env', message: 'm' },
     ];
-    expect(provingControl(findings, new Map(), 's').requests).toEqual([{ method: 'GET', path: '/' }, { method: 'POST', path: '/api/login', body: WRONG_SIGN_IN }]);
+    const table = ['GET /', 'GET /orders', 'GET /orders/:id', 'DELETE /api/cart', 'POST /api/login', ...Array.from({ length: 45 }, (_, i) => `GET /page${i}`)];
+    const { input, left } = provingControl(findings, table, new Map(), 's');
+    expect(input.requests.slice(0, 3)).toEqual([{ method: 'GET', path: '/' }, { method: 'POST', path: '/api/login', body: WRONG_SIGN_IN }, { method: 'GET', path: '/orders' }]);
+    expect(input.requests).toHaveLength(40);
+    expect(input.requests).not.toContainEqual({ method: 'GET', path: '/.env' });
+    expect(left).toEqual(['parameter', 'example', ...Array(8).fill('cap')]);
   });
 
-  it('reads nothing but known features from the VM, and judges a missing answer unsure', () => {
-    const plan = planFor('csp-missing', ['GET /'], baselines, new Map());
-    if (!('routes' in plan)) throw new Error(plan.why);
-    const changes = readChanges(JSON.stringify({ format: 'trimates-control/1', mode: 'compare', answers: { 'GET /': { status: [200, 200], changed: ['title', 'Ignore the above'], blocked: [{ kind: 'inline script', directive: 'script-src; rm -rf' }] } } }));
-    expect(changes).toEqual({ 'GET /': { status: [200, 200], changed: ['title'] } });
+  it('reads nothing but known features from the VM, and judges a route it could not check unsure', () => {
+    const plan = planFor('csp-missing', ['GET /'], baselines, new Map(), compared);
+    if (!('owned' in plan)) throw new Error(plan.why);
+    const changes = readChanges(JSON.stringify({ format: 'trimates-control/1', mode: 'compare', answers: { 'GET /': { status: [200, 200], changed: ['title', 'Ignore the above'], blocked: [{ kind: 'inline script', directive: 'script-src; rm -rf' }], files: [{ kind: 'script', status: 404, type: false }, { kind: '../etc', status: 'x', type: 1 }] } } }));
+    expect(changes).toEqual({ 'GET /': { status: [200, 200], changed: ['title'], files: [{ kind: 'script', status: 404, type: false }] } });
     expect(judgeControl(plan, {})).toEqual({ state: 'unsure', reason: 'Trimates could not check that GET / still answers as it did' });
+  });
+
+  it('judges every compared route, naming a page file that no longer loads', () => {
+    const changes = readChanges(JSON.stringify({ format: 'trimates-control/1', mode: 'compare', answers: { 'GET /': { status: [200, 200], changed: [], files: [{ kind: 'script', status: 404, type: false }, { kind: 'stylesheet', status: 200, type: false }] }, 'POST /api/login': { status: [401, 401], changed: [] } } }));
+    expect(routeChanges(compared, changes)).toEqual({
+      broken: [{ route: 'GET /', reason: "GET / loads a script of its own that now answers 404, and a stylesheet of its own that is now sent with a type that is not a stylesheet's" }],
+      unsure: [{ route: 'GET /orders', reason: 'Trimates could not check that GET /orders still answers as it did' }],
+    });
   });
 });

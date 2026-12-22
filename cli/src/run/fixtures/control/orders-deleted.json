@@ -1,0 +1,413 @@
+{
+ "rules": [
+  "csp-missing"
+ ],
+ "left": [],
+ "before": {
+  "schema": "report/1",
+  "specialist": "kerckhoffs",
+  "status": "complete",
+  "findings": [
+   {
+    "check": "referrer-policy",
+    "severity": "warning",
+    "message": "The project sets no Referrer-Policy (looked in router.js:12 (server) and the rest of the project). Browsers default to strict-origin-when-cross-origin today, but older ones send full URLs, paths and query strings included, to every site a page links to. Send Referrer-Policy: strict-origin-when-cross-origin or stricter.",
+    "detection": [
+     "config"
+    ],
+    "where": {
+     "locations": [
+      {
+       "file": "router.js",
+       "line": 12
+      }
+     ]
+    }
+   },
+   {
+    "check": "csp-missing",
+    "severity": "warning",
+    "message": "GET / serves HTML with no Content-Security-Policy. (observed live on http://127.0.0.1:3000.)",
+    "detection": [
+     "live"
+    ],
+    "where": {
+     "endpoints": [
+      {
+       "method": "GET",
+       "route": "/"
+      }
+     ]
+    }
+   },
+   {
+    "check": "nosniff",
+    "severity": "warning",
+    "message": "GET / answers without X-Content-Type-Options: nosniff. (observed live on http://127.0.0.1:3000.)",
+    "detection": [
+     "live"
+    ],
+    "where": {
+     "endpoints": [
+      {
+       "method": "GET",
+       "route": "/"
+      }
+     ]
+    }
+   },
+   {
+    "check": "referrer-policy",
+    "severity": "warning",
+    "message": "GET / serves HTML with no Referrer-Policy, or one that sends full URLs to other sites. (observed live on http://127.0.0.1:3000.)",
+    "detection": [
+     "live"
+    ],
+    "where": {
+     "endpoints": [
+      {
+       "method": "GET",
+       "route": "/"
+      }
+     ]
+    }
+   }
+  ],
+  "kerckhoffs": {
+   "live": {
+    "target": "http://127.0.0.1:3000",
+    "requests": 15,
+    "notes": [
+     "live: the brief names no test accounts (live.accounts, live.signIn), so probes that need a signed-in caller are not run: object-ownership, mass-assignment, client-derived-value, input-bounds, csrf",
+     "live: the brief gives no example requests (live.examples), so mass-assignment, client-derived-value and input-bounds are not replayed"
+    ],
+    "probed": [
+     {
+      "check": "served-dotfiles",
+      "method": "GET",
+      "route": "/.env",
+      "outcome": "not-seen"
+     },
+     {
+      "check": "served-dotfiles",
+      "method": "GET",
+      "route": "/.env.local",
+      "outcome": "not-seen"
+     },
+     {
+      "check": "served-dotfiles",
+      "method": "GET",
+      "route": "/.env.production",
+      "outcome": "not-seen"
+     },
+     {
+      "check": "served-dotfiles",
+      "method": "GET",
+      "route": "/.git/config",
+      "outcome": "not-seen"
+     },
+     {
+      "check": "served-dotfiles",
+      "method": "GET",
+      "route": "/.git/HEAD",
+      "outcome": "not-seen"
+     },
+     {
+      "check": "served-dotfiles",
+      "method": "GET",
+      "route": "/.npmrc",
+      "outcome": "not-seen"
+     },
+     {
+      "check": "csp-missing",
+      "method": "GET",
+      "route": "/",
+      "outcome": "seen"
+     },
+     {
+      "check": "csp-unsafe",
+      "method": "GET",
+      "route": "/",
+      "outcome": "skipped",
+      "reason": "it sends no Content-Security-Policy header to read"
+     },
+     {
+      "check": "frame-ancestors",
+      "method": "GET",
+      "route": "/",
+      "outcome": "skipped",
+      "reason": "it sends no Content-Security-Policy header to read"
+     },
+     {
+      "check": "referrer-policy",
+      "method": "GET",
+      "route": "/",
+      "outcome": "seen"
+     },
+     {
+      "check": "nosniff",
+      "method": "GET",
+      "route": "/",
+      "outcome": "seen"
+     },
+     {
+      "check": "stack-headers",
+      "method": "GET",
+      "route": "/",
+      "outcome": "not-seen"
+     },
+     {
+      "check": "cookie-flags",
+      "method": "GET",
+      "route": "/",
+      "outcome": "not-seen"
+     },
+     {
+      "check": "nosniff",
+      "method": "GET",
+      "route": "/api/health",
+      "outcome": "not-seen"
+     },
+     {
+      "check": "stack-headers",
+      "method": "GET",
+      "route": "/api/health",
+      "outcome": "not-seen"
+     },
+     {
+      "check": "cookie-flags",
+      "method": "GET",
+      "route": "/api/health",
+      "outcome": "not-seen"
+     },
+     {
+      "check": "nosniff",
+      "method": "GET",
+      "route": "/orders",
+      "outcome": "not-seen"
+     },
+     {
+      "check": "stack-headers",
+      "method": "GET",
+      "route": "/orders",
+      "outcome": "not-seen"
+     },
+     {
+      "check": "cookie-flags",
+      "method": "GET",
+      "route": "/orders",
+      "outcome": "not-seen"
+     },
+     {
+      "check": "cors-origin",
+      "method": "GET",
+      "route": "/",
+      "outcome": "not-seen"
+     },
+     {
+      "check": "cors-origin",
+      "method": "GET",
+      "route": "/api/health",
+      "outcome": "not-seen"
+     },
+     {
+      "check": "cors-origin",
+      "method": "GET",
+      "route": "/orders",
+      "outcome": "not-seen"
+     }
+    ]
+   }
+  }
+ },
+ "baseline": {
+  "format": "trimates-control/1",
+  "mode": "baseline",
+  "answers": {
+   "GET /": {
+    "status": 200,
+    "type": "be9aa060bbf650d7",
+    "body": true,
+    "title": "a9c5d47586553bfd",
+    "forms": 1,
+    "scripts": 0,
+    "links": 1,
+    "blocked": [],
+    "failing": []
+   },
+   "GET /api/health": {
+    "status": 200,
+    "type": "6173f7fa6c886a16",
+    "body": true,
+    "keys": "df021eb15f4326c7"
+   },
+   "GET /orders": {
+    "status": 200,
+    "type": "6173f7fa6c886a16",
+    "body": true,
+    "keys": "222c8a1846000582"
+   }
+  }
+ },
+ "skip": [],
+ "states": {
+  "fix": {
+   "after": {
+    "schema": "report/1",
+    "specialist": "kerckhoffs",
+    "status": "complete",
+    "findings": [],
+    "kerckhoffs": {
+     "live": {
+      "target": "http://127.0.0.1:3000",
+      "requests": 12,
+      "notes": [
+       "live: the brief names no test accounts (live.accounts, live.signIn), so probes that need a signed-in caller are not run: object-ownership, mass-assignment, client-derived-value, input-bounds, csrf",
+       "live: the brief gives no example requests (live.examples), so mass-assignment, client-derived-value and input-bounds are not replayed"
+      ],
+      "probed": [
+       {
+        "check": "served-dotfiles",
+        "method": "GET",
+        "route": "/.env",
+        "outcome": "not-seen"
+       },
+       {
+        "check": "served-dotfiles",
+        "method": "GET",
+        "route": "/.env.local",
+        "outcome": "not-seen"
+       },
+       {
+        "check": "served-dotfiles",
+        "method": "GET",
+        "route": "/.env.production",
+        "outcome": "not-seen"
+       },
+       {
+        "check": "served-dotfiles",
+        "method": "GET",
+        "route": "/.git/config",
+        "outcome": "not-seen"
+       },
+       {
+        "check": "served-dotfiles",
+        "method": "GET",
+        "route": "/.git/HEAD",
+        "outcome": "not-seen"
+       },
+       {
+        "check": "served-dotfiles",
+        "method": "GET",
+        "route": "/.npmrc",
+        "outcome": "not-seen"
+       },
+       {
+        "check": "csp-missing",
+        "method": "GET",
+        "route": "/",
+        "outcome": "not-seen"
+       },
+       {
+        "check": "csp-unsafe",
+        "method": "GET",
+        "route": "/",
+        "outcome": "not-seen"
+       },
+       {
+        "check": "frame-ancestors",
+        "method": "GET",
+        "route": "/",
+        "outcome": "not-seen"
+       },
+       {
+        "check": "referrer-policy",
+        "method": "GET",
+        "route": "/",
+        "outcome": "not-seen"
+       },
+       {
+        "check": "nosniff",
+        "method": "GET",
+        "route": "/",
+        "outcome": "not-seen"
+       },
+       {
+        "check": "stack-headers",
+        "method": "GET",
+        "route": "/",
+        "outcome": "not-seen"
+       },
+       {
+        "check": "cookie-flags",
+        "method": "GET",
+        "route": "/",
+        "outcome": "not-seen"
+       },
+       {
+        "check": "nosniff",
+        "method": "GET",
+        "route": "/api/health",
+        "outcome": "not-seen"
+       },
+       {
+        "check": "stack-headers",
+        "method": "GET",
+        "route": "/api/health",
+        "outcome": "not-seen"
+       },
+       {
+        "check": "cookie-flags",
+        "method": "GET",
+        "route": "/api/health",
+        "outcome": "not-seen"
+       },
+       {
+        "check": "cors-origin",
+        "method": "GET",
+        "route": "/",
+        "outcome": "not-seen"
+       },
+       {
+        "check": "cors-origin",
+        "method": "GET",
+        "route": "/api/health",
+        "outcome": "not-seen"
+       }
+      ]
+     }
+    }
+   },
+   "changes": {
+    "format": "trimates-control/1",
+    "mode": "compare",
+    "answers": {
+     "GET /": {
+      "status": [
+       200,
+       200
+      ],
+      "changed": []
+     },
+     "GET /api/health": {
+      "status": [
+       200,
+       200
+      ],
+      "changed": []
+     },
+     "GET /orders": {
+      "status": [
+       200,
+       404
+      ],
+      "changed": [
+       "status",
+       "keys"
+      ]
+     }
+    }
+   }
+  }
+ }
+}

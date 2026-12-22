@@ -142,10 +142,11 @@ export function routesProved(before: string, targets: Finding[], text: (s: strin
 }
 
 // Each finding proved before a fix, tried again on the fixed copy: still seen live where it was seen before;
-// broken when a route its fix touched no longer answers an ordinary request as it did; fixed only when the
-// probe ran its check on each route it was on and saw nothing there, and the ordinary answers held; unsure
+// broken when a route it owns no longer answers an ordinary request as it did; fixed only when the probe ran
+// its check on each route it was on and saw nothing there, and its own routes' ordinary answers held; unsure
 // otherwise, with why. Where it was seen comes from the report that proved it, so a finding the fix moved to
 // another route is not taken for fixed. plans[i] says what checks targets[i]; with none, it is never fixed.
+// Every other route is judged by the fix loop, for the whole round.
 export function reproveLive(before: string, after: string, afterExit: number | null, targets: Finding[], text: (s: string) => string, control?: { plans: (Plan | undefined)[]; changes: Changes | undefined }): Reproof[] | { error: string } {
   const was = readLive(before, 0, text);
   if ('error' in was) return { error: `the report that proved them could not be read again: ${was.error}` };

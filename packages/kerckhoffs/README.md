@@ -6,7 +6,7 @@ Part of [Trimates](https://atishaypahadiya.github.io/Trimates/#kerckhoffs), thre
 
 Kerckhoffs checks the apps coding agents write. It reads your source, your build and your access rules, and shows you what an attacker could reach.
 
-<!-- run: cwd=kerckhoffs expect=1 stdout="^complete: [0-9]+ finding" -->
+<!-- run: cwd=trimates/packages/kerckhoffs expect=1 stdout="^complete: [0-9]+ finding" -->
 ```sh
 node bin/kerckhoffs.js ./my-app
 ```
@@ -21,16 +21,16 @@ Tested on 64 held-out cases. Given your access rules, it caught 48.
 
 ## Get started
 
-You need Node.js 22 or later. Clone the release, then scan the folder that holds your app's `package.json`.
+You need Node.js 22 or later. Clone the release from the Trimates repository, where Kerckhoffs lives, then scan the folder that holds your app's `package.json`.
 
 <!-- run: needs=network -->
 ```bash
-git clone --depth 1 --branch v0.7.1 https://github.com/atishaypahadiya/Kerckhoffs.git ~/kerckhoffs
+git clone --depth 1 --branch kerckhoffs-v0.7.1 https://github.com/atishaypahadiya/Trimates.git ~/trimates
 ```
 
 <!-- run: expect=1 stdout="^complete: [0-9]+ finding" -->
 ```bash
-node ~/kerckhoffs/bin/kerckhoffs.js ~/code/your-app --out ~/your-app-report.json
+node ~/trimates/packages/kerckhoffs/bin/kerckhoffs.js ~/code/your-app --out ~/your-app-report.json
 ```
 
 ## A real result

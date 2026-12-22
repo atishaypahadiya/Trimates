@@ -44,6 +44,8 @@ export type InspectorResult = {
   // Where the secrets it found sit, places only and never a value, so what else is said of the same code can
   // hide them too.
   located?: Located[];
+  // The routes the code shows, as METHOD /path, when the inspector lists them: what a fix run compares.
+  routes?: string[];
 };
 
 // What the runner hands an adapter to read: how the program ended, what it printed, and the report it wrote.

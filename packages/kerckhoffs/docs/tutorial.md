@@ -9,25 +9,25 @@ Check your Node.js version. It must print v22 or later.
 node --version
 ```
 
-Get version 0.7.1 into your home directory.
+Get version 0.7.1 into your home directory. Kerckhoffs lives in the Trimates repository, under `packages/kerckhoffs`.
 
 <!-- run: needs=network -->
 ```bash
-git clone --depth 1 --branch v0.7.1 https://github.com/atishaypahadiya/Kerckhoffs.git ~/kerckhoffs
+git clone --depth 1 --branch kerckhoffs-v0.7.1 https://github.com/atishaypahadiya/Trimates.git ~/trimates
 ```
 
 Check that it runs. It prints its version and the commit it was cloned at.
 
 <!-- run: stdout="^kerckhoffs 0\.7\.1 " -->
 ```bash
-node ~/kerckhoffs/bin/kerckhoffs.js --version
+node ~/trimates/packages/kerckhoffs/bin/kerckhoffs.js --version
 ```
 
 Scan your project. Replace `~/code/your-app` with the directory that holds your app's `package.json`. Kerckhoffs only reads it: nothing in it is run, built or changed, and the report is written to the file you name with `--out`.
 
 <!-- run: expect=1 stdout="^complete: [0-9]+ finding" -->
 ```bash
-node ~/kerckhoffs/bin/kerckhoffs.js ~/code/your-app --out ~/your-app-report.json
+node ~/trimates/packages/kerckhoffs/bin/kerckhoffs.js ~/code/your-app --out ~/your-app-report.json
 ```
 
 The command prints one line per finding: its severity, the check that found it, the file and line, and what is wrong with how to fix it. The last line says whether the run was complete and where the report is. The exit code says what to do next:
@@ -51,7 +51,7 @@ A run with no errors or warnings is not a statement that your app is safe. Read 
 
 <!-- run: expect=1 -->
 ```bash
-node ~/kerckhoffs/bin/kerckhoffs.js ~/kerckhoffs/fixtures/jwt-unverified/vulnerable
+node ~/trimates/packages/kerckhoffs/bin/kerckhoffs.js ~/trimates/packages/kerckhoffs/fixtures/jwt-unverified/vulnerable
 ```
 
 Without a brief, Kerckhoffs judges only what is open whatever you intended, such as a table with row-level security off. A `kerckhoffs.brief.json` in your project says who may reach each table and path, and then each policy and rule is judged against that. Its keys are in [the configuration reference](reference/configuration.md).

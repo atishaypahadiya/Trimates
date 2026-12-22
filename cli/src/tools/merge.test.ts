@@ -74,7 +74,7 @@ function setup(s: Setup = {}) {
     writeFileSync(join(bin, 'git'), `#!${process.execPath}\nconst args = process.argv.slice(2);\nconst a = args.includes('push') ? ['-c', ${JSON.stringify(`url.${origin}.pushInsteadOf=${GITHUB}`)}, ...args] : args;\nprocess.exitCode = require('node:child_process').spawnSync(${JSON.stringify(REAL_GIT)}, a, { stdio: 'inherit' }).status ?? 1;\n`, { mode: 0o755 });
   }
   const trimatesHome = join(home, '.trimates');
-  if (s.record !== false) expect(recordBranch(trimatesHome, { branch: BRANCH, commit: git(project, 'rev-parse', BRANCH), repo: project, ...(s.record === 'bare' ? {} : { proved: s.proved ?? true, fixes: [CHECKED] }) })).toBeUndefined();
+  if (s.record !== false) expect(recordBranch(trimatesHome, { branch: BRANCH, commit: git(project, 'rev-parse', BRANCH), repo: project, ...(s.record === 'bare' ? {} : { proved: s.proved ?? true, fixes: [CHECKED], compared: COMPARED }) })).toBeUndefined();
   const ghLog = join(temp('gh'), 'calls.jsonl');
   if (s.gh !== false) {
     writeFileSync(join(bin, 'gh'), `#!${process.execPath}\nrequire('node:fs').appendFileSync(${JSON.stringify(ghLog)}, JSON.stringify({ argv: process.argv.slice(2), cwd: process.cwd(), prompt: process.env.GH_PROMPT_DISABLED, repo: process.env.GH_REPO ?? null }) + '\\n');\nconsole.log('https://github.com/pat/shop/pull/7');\n`);
@@ -98,11 +98,14 @@ function setup(s: Setup = {}) {
 }
 const merge = (ctx: ToolContext, input: Record<string, unknown>) => runTool({ id: 't1', name: 'merge_run', input }, ctx);
 // What a fix run records of the fix on the branch, and what the question, the pull request and the merge commit say of it.
-const CHECKED = { rule: 'csp-missing', where: 'server.js:2', checked: { routes: ['GET /'], answers: [{ route: 'GET /', status: 200, signIn: false }], signIn: false, pages: true } };
+const CHECKED = { rule: 'csp-missing', where: 'server.js:2', checked: { routes: ['GET /'], answers: [{ route: 'GET /', status: 200, signIn: false }] } };
+const COMPARED = { compared: 3, left: [{ left: 'parameter' as const, count: 2 }, { left: 'cap' as const, count: 1 }], signIn: false, pages: true };
 const SAID = [
   'Each fix was checked in a fresh copy of the app after the change:',
   '- csp-missing at server.js:2: Kerckhoffs ran the same check on GET / and no longer saw it; GET / still answers 200 to an ordinary request, as before.',
+  "After the fixes, 3 routes were sent an ordinary request and answered as before, and each page's own scripts and stylesheets still loaded. 3 routes were not compared: 2 have a parameter in their path, 1 was past the most a VM compares.",
   "Each page's Content-Security-Policy was checked against the page's own inline scripts and styles, inline event handlers, and script and style origins; scripts that load other scripts were not checked.",
+  'Images, fonts, frames, forms and requests made by scripts were not checked against the new Content-Security-Policy.',
   'Only these requests were checked.',
   "The project's own tests were not run.",
 ].join('\n');
@@ -217,14 +220,22 @@ describe('merge_run', { timeout: 30_000 }, () => {
   });
 
   it('calls the sign-in it tried a sign-in with a wrong password, and never says a correct one still works', () => {
-    const said = checkedText({ proved: true, checked: [{ rule: 'auth-rate-limit', where: 'server.js:9', checked: { routes: ['POST /api/login'], answers: [{ route: 'POST /api/login', status: 401, signIn: true }, { route: 'GET /', status: 200, signIn: false }], signIn: true, pages: false } }] });
+    const said = checkedText({ proved: true, checked: [{ rule: 'auth-rate-limit', where: 'server.js:9', checked: { routes: ['POST /api/login'], answers: [{ route: 'POST /api/login', status: 401, signIn: true }] } }], compared: { compared: 1, left: [], signIn: true, pages: false } });
     expect(said).toBe([
       'Each fix was checked in a fresh copy of the app after the change:',
-      '- auth-rate-limit at server.js:9: Kerckhoffs ran the same check on POST /api/login and no longer saw it; POST /api/login still answers 401 to a sign-in with a wrong password, as before; GET / still answers 200 to an ordinary request, as before.',
+      '- auth-rate-limit at server.js:9: Kerckhoffs ran the same check on POST /api/login and no longer saw it; POST /api/login still answers 401 to a sign-in with a wrong password, as before.',
+      'After the fixes, 1 route was sent an ordinary request and answered as before.',
       'The sign-in was tried only with a wrong password, so this does not show that a correct password still works.',
       'Only these requests were checked.',
       "The project's own tests were not run.",
     ].join('\n'));
+  });
+
+  it("says, of a CORS fix, that which other sites should read the route was not checked", () => {
+    const said = checkedText({ proved: true, checked: [{ rule: 'cors-origin', where: 'server.js:5', checked: { routes: ['GET /orders'], answers: [{ route: 'GET /orders', status: 200, signIn: false }] } }], compared: { compared: 2, left: [{ left: 'unsteady', count: 1 }], signIn: false, pages: false } });
+    expect(said).toContain('After the fixes, 2 routes were sent an ordinary request and answered as before. 1 route was not compared: 1 answered the same request two ways before any fix.');
+    expect(said).toContain("Trimates doesn't know which other sites should be able to read GET /orders, so that was not checked.");
+    expect(said).not.toContain('Content-Security-Policy');
   });
 
   it('merges nothing when the folder moved to another commit after the person was asked', async () => {

@@ -79,9 +79,14 @@ export function githubRepo(url: string): string | undefined {
 // What a fix run made, kept in Trimates' own folder, out of every agent's reach: the branch, the commit it
 // was made at, and the repository it is in; whether a VM checked the branch as a whole, and what was
 // checked of each fix.
-type Checked = { routes: string[]; answers: { route: string; status: number; signIn: boolean }[]; signIn: boolean; pages: boolean };
+type Checked = { routes: string[]; answers: { route: string; status: number; signIn: boolean }[] };
 export type RecordedFix = { rule: string; where: string; checked: Checked };
-type Made = { branch: string; commit: string; repo: string; proved?: boolean; fixes?: RecordedFix[] };
+const LEFT = ['parameter', 'example', 'route', 'cap', 'unsteady', 'status', 'unreachable'] as const;
+type Left = (typeof LEFT)[number];
+// What the run compared after the fixes, the same for each: how many routes, those left out by why, and
+// whether a sign-in or a page was among them.
+export type RecordedCompare = { compared: number; left: { left: Left; count: number }[]; signIn: boolean; pages: boolean };
+type Made = { branch: string; commit: string; repo: string; proved?: boolean; fixes?: RecordedFix[]; compared?: RecordedCompare };
 const recordOf = (trimatesHome: string, id: string) => join(trimatesHome, 'runs', id, 'branch.json');
 export function recordBranch(trimatesHome: string, made: Made): string | undefined {
   const id = FIX_BRANCH.exec(made.branch)?.[1];
@@ -101,7 +106,8 @@ function recorded(trimatesHome: string, branch: string): Made | undefined {
     const r = JSON.parse(readFileSync(recordOf(trimatesHome, id), 'utf8')) as Partial<Made>;
     if (typeof r.branch !== 'string' || typeof r.commit !== 'string' || typeof r.repo !== 'string') return undefined;
     const fixes = Array.isArray(r.fixes) ? r.fixes.flatMap((f) => (fixOf(f) ? [fixOf(f)!] : [])) : undefined;
-    return { branch: r.branch, commit: r.commit, repo: r.repo, ...(typeof r.proved === 'boolean' ? { proved: r.proved } : {}), ...(fixes ? { fixes } : {}) };
+    const compared = compareOf(r.compared);
+    return { branch: r.branch, commit: r.commit, repo: r.repo, ...(typeof r.proved === 'boolean' ? { proved: r.proved } : {}), ...(fixes ? { fixes } : {}), ...(compared ? { compared } : {}) };
   } catch {
     return undefined;
   }
@@ -112,24 +118,53 @@ function fixOf(v: unknown): RecordedFix | undefined {
   const f = (v ?? {}) as Partial<RecordedFix>;
   const c = (f.checked ?? {}) as Partial<Checked>;
   if (typeof f.rule !== 'string' || !/^[a-z0-9][a-z0-9-]{0,59}$/.test(f.rule) || typeof f.where !== 'string' || !/^[\x20-\x7e]{1,300}$/.test(f.where)) return undefined;
-  if (!Array.isArray(c.routes) || !c.routes.every((r) => typeof r === 'string' && ROUTE.test(r)) || !Array.isArray(c.answers) || typeof c.signIn !== 'boolean' || typeof c.pages !== 'boolean') return undefined;
+  if (!Array.isArray(c.routes) || !c.routes.every((r) => typeof r === 'string' && ROUTE.test(r)) || !Array.isArray(c.answers)) return undefined;
   const answers = c.answers.filter((a) => a && typeof a.route === 'string' && ROUTE.test(a.route) && Number.isInteger(a.status) && typeof a.signIn === 'boolean');
-  return { rule: f.rule, where: f.where, checked: { routes: c.routes, answers, signIn: c.signIn, pages: c.pages } };
+  return { rule: f.rule, where: f.where, checked: { routes: c.routes, answers } };
+}
+const count = (v: unknown): v is number => Number.isInteger(v) && (v as number) >= 0 && (v as number) <= 100_000;
+function compareOf(v: unknown): RecordedCompare | undefined {
+  const c = (v ?? {}) as Partial<RecordedCompare>;
+  if (!count(c.compared) || !Array.isArray(c.left) || typeof c.signIn !== 'boolean' || typeof c.pages !== 'boolean') return undefined;
+  const left = c.left.filter((l) => l && LEFT.includes(l.left) && count(l.count) && l.count > 0);
+  return { compared: c.compared, left, signIn: c.signIn, pages: c.pages };
+}
+
+const LEFT_SAID: Record<Left, [string, string]> = {
+  parameter: ['has a parameter in its path', 'have a parameter in their path'],
+  example: ['is a write route with no example request in kerckhoffs.brief.json', 'are write routes with no example request in kerckhoffs.brief.json'],
+  route: ['is not a route Trimates can send a request to', 'are not routes Trimates can send a request to'],
+  cap: ['was past the most a VM compares', 'were past the most a VM compares'],
+  unsteady: ['answered the same request two ways before any fix', 'answered the same request two ways before any fix'],
+  status: ['answered 404, 405, 429 or 5xx before any fix', 'answered 404, 405, 429 or 5xx before any fix'],
+  unreachable: ['did not answer before any fix', 'did not answer before any fix'],
+};
+const routes = (n: number) => `${n} ${n === 1 ? 'route' : 'routes'}`;
+const CSP_FIXES = new Set(['csp-missing', 'csp-unsafe']);
+
+// How many routes were compared after the fixes, and how many were not, by why.
+export function comparedText(c: RecordedCompare): string {
+  const left = c.left.reduce((n, l) => n + l.count, 0);
+  return `After the fixes, ${routes(c.compared)} ${c.compared === 1 ? 'was' : 'were'} sent an ordinary request and answered as before${c.pages ? ", and each page's own scripts and stylesheets still loaded" : ''}.${left ? ` ${routes(left)} ${left === 1 ? 'was' : 'were'} not compared: ${c.left.map((l) => `${l.count} ${LEFT_SAID[l.left][l.count === 1 ? 0 : 1]}`).join(', ')}.` : ''}`;
 }
 
 // What was checked before the branch was offered, as the question, the pull request and the merge commit say
 // it: each fix, what the probe and the ordinary requests showed, and what was not checked.
-export function checkedText(state: Pick<BranchState, 'proved' | 'checked'>): string {
+export function checkedText(state: Pick<BranchState, 'proved' | 'checked' | 'compared'>): string {
   const lines: string[] = [];
-  if (!state.checked) lines.push('Trimates has no record of what was checked of these fixes.');
+  const c = state.compared;
+  if (!state.checked || !c) lines.push('Trimates has no record of what was checked of these fixes.');
   else {
     lines.push('Each fix was checked in a fresh copy of the app after the change:');
     for (const f of state.checked) {
       const answers = f.checked.answers.map((a) => `${a.route} still answers ${a.status} to ${a.signIn ? 'a sign-in with a wrong password' : 'an ordinary request'}, as before`);
-      lines.push(`- ${f.rule} at ${f.where}: Kerckhoffs ran the same check on ${f.checked.routes.join(', ')} and no longer saw it; ${answers.join('; ')}.`);
+      lines.push(`- ${f.rule} at ${f.where}: Kerckhoffs ran the same check on ${f.checked.routes.join(', ')} and no longer saw it${answers.length ? `; ${answers.join('; ')}` : ''}.`);
     }
-    if (state.checked.some((f) => f.checked.signIn)) lines.push('The sign-in was tried only with a wrong password, so this does not show that a correct password still works.');
-    if (state.checked.some((f) => f.checked.pages)) lines.push("Each page's Content-Security-Policy was checked against the page's own inline scripts and styles, inline event handlers, and script and style origins; scripts that load other scripts were not checked.");
+    lines.push(comparedText(c));
+    if (c.signIn) lines.push('The sign-in was tried only with a wrong password, so this does not show that a correct password still works.');
+    if (c.pages) lines.push("Each page's Content-Security-Policy was checked against the page's own inline scripts and styles, inline event handlers, and script and style origins; scripts that load other scripts were not checked.");
+    if (state.checked.some((f) => CSP_FIXES.has(f.rule))) lines.push('Images, fonts, frames, forms and requests made by scripts were not checked against the new Content-Security-Policy.');
+    for (const f of state.checked.filter((x) => x.rule === 'cors-origin')) lines.push(`Trimates doesn't know which other sites should be able to read ${f.checked.routes.join(', ')}, so that was not checked.`);
     lines.push('Only these requests were checked.');
   }
   if (state.proved === false) lines.push('Each fix was checked on its own, but the branch as a whole was not checked again after the attempts that failed were taken out.');
@@ -155,6 +190,7 @@ export type BranchState = {
   // Whether a VM checked the branch as a whole, and what was checked of each fix, as the fix run recorded it.
   proved?: boolean;
   checked?: RecordedFix[];
+  compared?: RecordedCompare;
 };
 
 async function commits(range: string[], root: string, env: NodeJS.ProcessEnv, signal?: AbortSignal): Promise<Commits | { error: string }> {
@@ -204,7 +240,7 @@ export async function branchState(root: string, branch: string, trimatesHome: st
       remote = { name, url: shownUrl(urls[0]!), ...(repo ? { repo } : {}), missing, others: missing.count - (Number(fixesMissing.stdout.trim()) || 0) };
     } else if (urls.length > 1) return { error: `${name} pushes to ${urls.length} addresses, and Trimates pushes to one it can show you` };
   }
-  return { branch, tip, ...(current ? { current } : {}), fixes, dirty: status.stdout.trim() !== '', ...(remote ? { remote } : {}), ...(made.proved !== undefined ? { proved: made.proved } : {}), ...(made.fixes ? { checked: made.fixes } : {}) };
+  return { branch, tip, ...(current ? { current } : {}), fixes, dirty: status.stdout.trim() !== '', ...(remote ? { remote } : {}), ...(made.proved !== undefined ? { proved: made.proved } : {}), ...(made.fixes ? { checked: made.fixes } : {}), ...(made.compared ? { compared: made.compared } : {}) };
 }
 
 async function pushUrls(root: string, name: string, env: NodeJS.ProcessEnv, signal?: AbortSignal): Promise<string[] | { error: string }> {

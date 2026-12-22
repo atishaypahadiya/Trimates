@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Finding } from '../inspectors/types.js';
 import { commitMessage, type FixSteps, fixLoop, fixPrompt, MAX_VMS, RETRY } from './fix-loop.js';
-import { type Baselines, type Plan, planFor } from './control.js';
+import { type Baselines, comparedSet, type Plan, planFor } from './control.js';
 import { proveLive, routesProved } from './live-proof.js';
 
 const TEXT = (s: string) => s;
@@ -29,15 +29,18 @@ const provedIn = (before: string) => {
 const proved = provedIn(BEFORE);
 // Each route the findings are on answered an ordinary request with 200 in the proving VM.
 const BASELINES: Baselines = { 'GET /': { status: 200, title: '0123456789abcdef' }, 'GET /orders': { status: 200, keys: 'fedcba9876543210' } };
+// Every route the VM compares, whatever the findings: here both of them.
+const COMPARED = comparedSet(BASELINES, [], new Map(), new Set());
 const plansFor = (before: string) => {
   const own = provedIn(before).map(({ proof: _, inspector: __, ...f }) => f);
   const where = routesProved(before, own, TEXT);
-  return own.map((f, i) => planFor(f.rule, where[i], BASELINES, new Map()) as Plan);
+  return own.map((f, i) => planFor(f.rule, where[i], BASELINES, new Map(), COMPARED) as Plan);
 };
-const FIXED = { state: 'fixed', checked: expect.objectContaining({ answers: expect.arrayContaining([{ route: 'GET /', status: 200, signIn: false }]) }) };
+const FIXED = { state: 'fixed', checked: expect.objectContaining({ routes: expect.any(Array) }) };
 
 // What one attempt does to the app: fixes its finding, misses it, undoes another's fix, changes nothing, or fails.
-type Move = 'fix' | 'fix-all' | 'miss' | `undo:${string}` | 'none' | 'error';
+// fix-orders: fixes its finding, and makes GET /orders answer 404.
+type Move = 'fix' | 'fix-orders' | 'fix-all' | 'miss' | `undo:${string}` | 'none' | 'error';
 type Commit = { id: string; rule: string; move: Move; attempt: number };
 
 // A checkout and a VM, as the loop sees them: the agent's moves are scripted per finding and attempt.
@@ -51,7 +54,7 @@ function world(script: Record<string, Move[]>, over: { breaks?: (vm: number) => 
   const all = new Map<string, Commit>();
   const treeOf = (c: Commit[]) => c.map((x) => `${x.rule}:${x.move}:${x.attempt}`).join('|');
   const seen = () => {
-    const live = (rule: string) => over.seen?.(vms, rule) ?? (!chain.some((c) => (c.rule === rule && c.move === 'fix') || c.move === 'fix-all') || chain.some((c) => c.move === `undo:${rule}`));
+    const live = (rule: string) => over.seen?.(vms, rule) ?? (!chain.some((c) => (c.rule === rule && (c.move === 'fix' || c.move === 'fix-orders')) || c.move === 'fix-all') || chain.some((c) => c.move === `undo:${rule}`));
     const skipped = over.unsureRule?.(vms);
     const checks = over.checks ?? [CORS, CSP];
     const r = JSON.parse(report(checks.filter((f) => live(f.check) && f.check !== skipped), over.partial?.(vms) ? 'partial' : 'complete'));
@@ -61,7 +64,7 @@ function world(script: Record<string, Move[]>, over: { breaks?: (vm: number) => 
   };
   // The control's comparison: every route answers as before, except one the scenario breaks with a 404.
   const control = () => {
-    const broken = over.breaks?.(vms);
+    const broken = over.breaks?.(vms) ?? (chain.some((c) => c.move === 'fix-orders') ? 'GET /orders' : undefined);
     return JSON.stringify({ format: 'trimates-control/1', mode: 'compare', answers: Object.fromEntries(Object.keys(BASELINES).map((k) => [k, { status: [200, k === broken ? 404 : 200], changed: k === broken ? ['status'] : [] }])) });
   };
   let vms = 0;
@@ -123,7 +126,7 @@ function world(script: Record<string, Move[]>, over: { breaks?: (vm: number) => 
   return { steps, log, prompts };
 }
 
-const run = (w: ReturnType<typeof world>, signal?: AbortSignal, before = BEFORE) => fixLoop(provedIn(before).map(({ proof: _, inspector: __, ...f }) => f), before, TEXT, w.steps, signal, plansFor(before));
+const run = (w: ReturnType<typeof world>, signal?: AbortSignal, before = BEFORE) => fixLoop(provedIn(before).map(({ proof: _, inspector: __, ...f }) => f), before, TEXT, w.steps, signal, plansFor(before), COMPARED);
 
 describe('the fix loop', () => {
   it('fixes every proved finding in one round when each attempt holds, with one commit each and one VM', async () => {
@@ -271,14 +274,48 @@ describe('the fix loop', () => {
     expect(w.log).toEqual(['agent cors-origin fix', 'commit Fix cors-origin in server.js:2', 'rebuild base']);
   });
 
-  it('strikes an attempt that silences the probe by breaking its route, and tells the agent which route and how', async () => {
-    const w = world({ 'cors-origin': ['fix', 'fix'], 'csp-missing': ['fix'] }, { breaks: (vm) => (vm === 1 ? 'GET /orders' : undefined) });
+  it('strikes an attempt that silences the probe by breaking its route, tells the agent which route and how, and tries the rest of its round alone', async () => {
+    const w = world({ 'cors-origin': ['fix', 'fix'], 'csp-missing': ['fix', 'fix'] }, { breaks: (vm) => (vm === 1 ? 'GET /orders' : undefined) });
     const r = await run(w);
     expect(r.outcomes).toEqual([FIXED, FIXED]);
     const why = 'GET /orders now answers 404 to an ordinary request; it answered 200 before the change';
+    expect(w.prompts[2]).toContain(`Check: cors-origin\n`);
     expect(w.prompts[2]).toContain(`An earlier attempt did not hold: it broke the app: ${why}. Keep every route answering an ordinary request as it did before. Try another way.`);
-    expect(w.log).toContain('rebuild csp-missing:fix:1');
-    expect(r.vms).toBe(2);
+    expect(w.prompts[3]).toContain(`Check: csp-missing\n`);
+    expect(w.prompts[3]).toContain(`An earlier attempt did not hold: ${RETRY.together}.`);
+    expect(w.log.filter((l) => l.startsWith('vm '))).toEqual(['vm cors-origin:fix:1|csp-missing:fix:1', 'vm cors-origin:fix:2', 'vm cors-origin:fix:2|csp-missing:fix:2']);
+    expect(r.proved).toBe(true);
+  });
+
+  it('never keeps a fix that breaks a route its finding is not on, though the route is no finding’s', async () => {
+    const one = report([CSP]);
+    const w = world({ 'csp-missing': ['fix-orders', 'fix-orders', 'fix-orders'] }, { checks: [CSP] });
+    const r = await run(w, undefined, one);
+    expect(r.head).toBeUndefined();
+    expect(r.proved).toBe(false);
+    expect(r.outcomes).toEqual([{ state: 'open', attempts: 3, reason: 'GET /orders now answers 404 to an ordinary request; it answered 200 before the change', patches: expect.any(Array) }]);
+  });
+
+  it('blames every attempt of a round that broke a route, retries them apart, and keeps only the one that holds alone', async () => {
+    const w = world({ 'cors-origin': ['fix', 'fix', 'fix'], 'csp-missing': ['fix-orders', 'fix-orders', 'fix-orders'] });
+    const r = await run(w);
+    expect(r.outcomes[0]).toEqual(FIXED);
+    expect(r.outcomes[1]).toMatchObject({ state: 'open', reason: 'GET /orders now answers 404 to an ordinary request; it answered 200 before the change' });
+    // The CSP fix that broke GET /orders is not on the branch, which a VM saw with every route as before.
+    expect(r.head).toBeDefined();
+    expect(r.proved).toBe(true);
+    expect(w.log.filter((l) => l.startsWith('vm '))).toEqual(['vm cors-origin:fix:1|csp-missing:fix-orders:1', 'vm cors-origin:fix:2', 'vm cors-origin:fix:2|csp-missing:fix-orders:2']);
+    expect(w.log.at(-1)).toBe('rebuild cors-origin:fix:2');
+  });
+
+  it('makes no branch when the last comparison of the fixes kept saw a route change that none of them owns', async () => {
+    // The CSP attempts change nothing after the first, so the last VM compares the CORS fix alone, and GET / broke.
+    const w = world({ 'cors-origin': ['fix'], 'csp-missing': ['miss', 'none', 'none'] }, { breaks: (vm) => (vm === 2 ? 'GET /' : undefined) });
+    const r = await run(w);
+    expect(w.log.filter((l) => l.startsWith('vm '))).toEqual(['vm cors-origin:fix:1|csp-missing:miss:1', 'vm cors-origin:fix:1']);
+    expect(r.head).toBeUndefined();
+    expect(r.proved).toBe(false);
+    expect(r.outcomes[0]).toMatchObject({ state: 'open', reason: 'the fixes kept, put together, changed how the app answers: GET / now answers 404 to an ordinary request; it answered 200 before the change' });
   });
 
   it('never keeps a fix while the home page is broken, and blames the round that broke it', async () => {
@@ -286,7 +323,9 @@ describe('the fix loop', () => {
     const r = await run(w);
     expect(r.head).toBeUndefined();
     expect(r.outcomes.map((o) => o.state)).toEqual(['open', 'open']);
-    expect(r.outcomes[1]).toMatchObject({ attempts: 3, reason: 'GET / now answers 404 to an ordinary request; it answered 200 before the change' });
+    // Struck together in the first VM, then each alone in one of the two left.
+    expect(r.outcomes.map((o) => (o.state === 'open' ? o.attempts : 0))).toEqual([2, 2]);
+    expect(r.outcomes[1]).toMatchObject({ reason: 'GET / now answers 404 to an ordinary request; it answered 200 before the change' });
   });
 
   it('never takes a fix for held without a plan of what to check', async () => {
@@ -298,8 +337,8 @@ describe('the fix loop', () => {
 
   it('keeps what was checked of each fix that held: the probe on its routes, and each ordinary answer', async () => {
     const r = await run(world({ 'cors-origin': ['fix'], 'csp-missing': ['fix'] }));
-    expect(r.outcomes[0]).toEqual({ state: 'fixed', checked: { routes: ['GET /orders'], answers: [{ route: 'GET /orders', status: 200, signIn: false }, { route: 'GET /', status: 200, signIn: false }], signIn: false, pages: false } });
-    expect(r.outcomes[1]).toEqual({ state: 'fixed', checked: { routes: ['GET /'], answers: [{ route: 'GET /', status: 200, signIn: false }], signIn: false, pages: false } });
+    expect(r.outcomes[0]).toEqual({ state: 'fixed', checked: { routes: ['GET /orders'], answers: [{ route: 'GET /orders', status: 200, signIn: false }] } });
+    expect(r.outcomes[1]).toEqual({ state: 'fixed', checked: { routes: ['GET /'], answers: [{ route: 'GET /', status: 200, signIn: false }] } });
   });
 
   it('quotes what Kerckhoffs reported as data the agent is told not to follow, on one line and fenced', () => {

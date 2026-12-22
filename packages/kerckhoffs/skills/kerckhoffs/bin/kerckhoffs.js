@@ -37,7 +37,7 @@ import { parseTarget, resolveLoopback } from '../lib/live.js';
 import { USAGE, parseArgs } from '../lib/options.js';
 import { briefFor } from '../lib/brief.js';
 import { connect, parseDatabaseUrl } from '../lib/pgwire.js';
-import { probe as liveProbe } from '../checks/live.js';
+import { probe as liveProbe, routeTable } from '../checks/live.js';
 import { probe as liveDbProbe, settle, contradictionKey } from '../checks/live-db.js';
 import * as secretPublicPrefix from '../checks/secret-public-prefix.js';
 import * as secretInBundle from '../checks/secret-in-bundle.js';
@@ -100,6 +100,8 @@ const subjectOf = (dir) => { const r = relative(process.cwd(), dir); return r ==
 // per file (lib/isolate.js); an error that still escapes a check stops that
 // check only: the report is partial, naming the check, and the others run.
 // `modules` replaces the list of check modules (for the controls).
+const ROUTES_LISTED = 500;
+
 export function scan(dir, { started = new Date(), only = null, modules = CHECKS, live = null, liveDb = null, refuse = null } = {}) {
   const given = resolve(dir);
   const base = { specialist: SPECIALIST, version: VERSION, subject: subjectOf(given), started };
@@ -122,6 +124,11 @@ export function scan(dir, { started = new Date(), only = null, modules = CHECKS,
   try {
     read = walk(root).length;
     runChecks(root, { only, modules, findings, incomplete, run, started });
+    // The routes the code shows, for a caller that checks the running app (Trimates compares each one's
+    // ordinary answer before and after a fix). A file it could not read is a gap a check already said.
+    const routes = new Map();
+    for (const r of routeTable(root, [])) if (!routes.has(`${r.method} ${r.path}`)) routes.set(`${r.method} ${r.path}`, { method: r.method, path: r.path, signedIn: r.signedIn });
+    run.routes = [...routes.values()].slice(0, ROUTES_LISTED);
   } finally { leave(); }
   // Binary files met while sweeping the tree: skipped and said, not a gap.
   // One a targeted reader also met is a gap, said there and not here.

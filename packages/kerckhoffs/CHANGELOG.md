@@ -4,7 +4,7 @@ Each section is the release's notes, as published.
 
 ## 0.7.1 (unreleased)
 
-The live report now lists each check it ran and the route it ran it on, so a caller can tell a route judged clean from one never probed. A 5xx answer no longer counts as a rate limit, whatever it sends with it.
+The live report now lists each check it ran and the route it ran it on, so a caller can tell a route judged clean from one never probed, and every report lists the routes the code shows. A 5xx answer no longer counts as a rate limit, whatever it sends with it.
 
 ### Baseline-affecting
 
@@ -13,6 +13,8 @@ The live report now lists each check it ran and the route it ran it on, so a cal
 ### Added
 
 - **`kerckhoffs.live.probed`**: each live check and route it ran on, with `outcome` (`seen`, `not-seen`, `skipped`, `unclear`) and, when it did not judge the route, `reason` ([contract](docs/CONTRACT.md#live-mode)). A fix that deletes a route also removes it from the route table, so before this a caller saw no finding there and could not tell why.
+
+- **`kerckhoffs.routes`**: each route the code shows, once, with whether it is signed in ([contract](docs/CONTRACT.md#output)). A caller that checks a running copy can send each one an ordinary request without reading the code itself.
 
 ### Changed
 

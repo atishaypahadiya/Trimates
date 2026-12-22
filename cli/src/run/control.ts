@@ -4,7 +4,8 @@ import { join } from 'node:path';
 import type { Finding } from '../inspectors/types.js';
 
 // The positive control (vmrun/guest/control.mjs): a fix holds only when the probe ran its check where the
-// finding was and saw nothing, and the routes it touched still answer an ordinary request as they did before.
+// finding was and saw nothing, and every route Trimates has an ordinary request for still answers it as it
+// did before, each page's own scripts and stylesheets included.
 // This side decides which requests are ordinary, reads what the VM said of them, and judges it. What the VM
 // writes is data from a machine that ran someone else's code: it is read field by field, and only statuses,
 // counts, digests and names from fixed lists are kept, so nothing the app served reaches a prompt or a PR.
@@ -12,7 +13,7 @@ import type { Finding } from '../inspectors/types.js';
 export type ControlRequest = { method: string; path: string; body?: Record<string, unknown> };
 export type ControlInput = { mode: 'baseline'; salt: string; requests: ControlRequest[] } | { mode: 'compare'; salt: string; requests: ControlRequest[]; baseline: Baselines };
 
-type Shape = { status: number; type?: string; location?: string; keys?: string; title?: string; forms?: number; scripts?: number; links?: number; body?: boolean; cookies?: string[]; blocked?: string[] };
+type Shape = { status: number; type?: string; location?: string; keys?: string; title?: string; forms?: number; scripts?: number; links?: number; body?: boolean; cookies?: string[]; blocked?: string[]; failing?: string[] };
 type NoBaseline = { none: 'unreachable' | 'unsteady' | 'status'; status?: number[] };
 export type Baselines = Record<string, Shape | NoBaseline>;
 
@@ -21,7 +22,9 @@ type Feature = (typeof FEATURES)[number];
 const KINDS = ['inline script', 'script', 'event handler', 'inline style', 'stylesheet', 'style attribute'] as const;
 const DIRECTIVES = ['script-src-elem', 'script-src', 'script-src-attr', 'style-src-elem', 'style-src', 'style-src-attr', 'default-src'] as const;
 type Blocked = { kind: (typeof KINDS)[number]; directive: (typeof DIRECTIVES)[number] };
-export type Change = { status: [number, number]; changed: Feature[]; blocked?: Blocked[] } | { unreachable: true };
+// One of the page's own files that no longer loads: its kind, its status, and whether its type was right.
+type FileFailed = { kind: 'script' | 'stylesheet'; status: number; type: boolean };
+export type Change = { status: [number, number]; changed: Feature[]; blocked?: Blocked[]; files?: FileFailed[] } | { unreachable: true };
 export type Changes = Record<string, Change>;
 
 // A route as the control names one: a method and a path with nothing in it to fill.
@@ -37,6 +40,10 @@ const SIGNED_IN = new Set(['object-ownership', 'mass-assignment', 'client-derive
 // A fix to served-dotfiles is meant to change its own route's answer (to 404 or 403): only / is compared.
 const OWN_ANSWER_CHANGES = new Set(['served-dotfiles']);
 const HOME = 'GET /';
+// The routes one VM sends an ordinary request to, as control.mjs caps them (MAX_REQUESTS).
+export const MAX_ROUTES = 60;
+// Of those, the ones the proving VM asks before the probe; the rest of the cap is for the pages the probe names.
+const BEFORE_PROBE = 40;
 
 export const newSalt = () => randomBytes(16).toString('hex');
 
@@ -61,32 +68,55 @@ export function briefExamples(folder: string): Map<string, Record<string, unknow
   return out;
 }
 
-type Why = { why: string; hint: string };
+// Why a route has no ordinary request or no baseline, counted for the pull request.
+export type Left = 'parameter' | 'example' | 'route' | 'cap' | 'unsteady' | 'status' | 'unreachable';
+type Why = { why: string; hint: string; left?: Left };
 const NOTHING_YET = 'nothing can be added for it yet';
 
 // The ordinary request for one route, or why there is none and what would give it one.
 export function ordinary(route: string, examples: Map<string, Record<string, unknown>>): { request: ControlRequest; signIn: boolean } | Why {
-  if (!KEY.test(route)) return { why: `${route.slice(0, 80)} is not a route Trimates can send to`, hint: NOTHING_YET };
+  if (!KEY.test(route)) return { why: `${route.slice(0, 80)} is not a route Trimates can send to`, hint: NOTHING_YET, left: 'route' };
   const [method, path] = [route.slice(0, route.indexOf(' ')), route.slice(route.indexOf(' ') + 1)];
-  if (/[:*?#]/.test(path)) return { why: `${route} has a parameter in its path, and Trimates has no ordinary request for it`, hint: `${NOTHING_YET}: Trimates does not fill path parameters yet` };
+  if (/[:*?#[\]{}]/.test(path)) return { why: `${route} has a parameter in its path, and Trimates has no ordinary request for it`, hint: `${NOTHING_YET}: Trimates does not fill path parameters yet`, left: 'parameter' };
   if (method === 'GET' || method === 'HEAD') return { request: { method, path }, signIn: false };
   if (method === 'POST' && SIGN_IN.test(path)) return { request: { method, path, body: WRONG_SIGN_IN }, signIn: true };
   const body = examples.get(route);
   if (body) return { request: { method, path, body }, signIn: false };
-  return { why: `Trimates has no ordinary request for ${route}`, hint: `add an example request for ${route} to live.examples in kerckhoffs.brief.json` };
+  return { why: `Trimates has no ordinary request for ${route}`, hint: `add an example request for ${route} to live.examples in kerckhoffs.brief.json`, left: 'example' };
 }
 
-// The proving VM's control: / and every route a static finding names, each sent twice before the probe.
-export function provingControl(findings: Finding[], examples: Map<string, Record<string, unknown>>, salt: string): ControlInput {
-  const requests = new Map<string, ControlRequest>([[HOME, { method: 'GET', path: '/' }]]);
-  for (const f of findings) {
-    if (SIGNED_IN.has(f.rule) || OWN_ANSWER_CHANGES.has(f.rule)) continue;
-    for (const r of f.routes ?? (KEY.test(f.file) ? [f.file] : [])) {
-      const o = ordinary(r, examples);
-      if ('request' in o && requests.size < 40) requests.set(r, o.request);
-    }
+// The routes a Kerckhoffs report says the code shows (kerckhoffs.routes), as control keys.
+export function routesOf(report: string | undefined): string[] {
+  if (!report) return [];
+  let r: unknown;
+  try {
+    r = JSON.parse(report);
+  } catch {
+    return [];
   }
-  return { mode: 'baseline', salt, requests: [...requests.values()] };
+  const listed = record(record(r).kerckhoffs).routes;
+  if (!Array.isArray(listed)) return [];
+  return [...new Set(listed.slice(0, 500).map((x) => `${record(x).method} ${record(x).path}`).filter((k) => KEY.test(k)))];
+}
+
+// A served-dotfiles fix is meant to change its own routes' answers (to 404 or 403), so they are never compared.
+export const ownAnswers = (findings: Finding[]) => new Set(findings.filter((f) => OWN_ANSWER_CHANGES.has(f.rule)).flatMap((f) => f.routes ?? (KEY.test(f.file) ? [f.file] : [])));
+
+// The proving VM's control: /, the routes the findings name, then every other route the code shows, each with
+// an ordinary request, sent twice before the probe; and the routes left out, with why.
+export function provingControl(findings: Finding[], routes: string[], examples: Map<string, Record<string, unknown>>, salt: string): { input: ControlInput; left: Left[] } {
+  const skip = ownAnswers(findings);
+  const named = findings.flatMap((f) => f.routes ?? (KEY.test(f.file) ? [f.file] : []));
+  const requests = new Map<string, ControlRequest>();
+  const left: Left[] = [];
+  for (const r of new Set([HOME, ...named, ...routes])) {
+    if (skip.has(r)) continue;
+    const o = ordinary(r, examples);
+    if (!('request' in o)) left.push(o.left ?? 'route');
+    else if (requests.size >= BEFORE_PROBE) left.push('cap');
+    else requests.set(r, o.request);
+  }
+  return { input: { mode: 'baseline', salt, requests: [...requests.values()] }, left };
 }
 
 function readAnswers(json: string | undefined, mode: string): Record<string, unknown> | undefined {
@@ -119,6 +149,7 @@ export function readBaselines(json: string | undefined): Baselines | undefined {
     if (typeof a.body === 'boolean') shape.body = a.body;
     if (Array.isArray(a.cookies) && a.cookies.length <= 50 && a.cookies.every(hex)) shape.cookies = a.cookies as string[];
     if (Array.isArray(a.blocked) && a.blocked.length <= 400 && a.blocked.every(hex)) shape.blocked = a.blocked as string[];
+    if (Array.isArray(a.failing) && a.failing.length <= 400 && a.failing.every(hex)) shape.failing = a.failing as string[];
     out[key] = shape;
   }
   return out;
@@ -140,47 +171,71 @@ export function readChanges(json: string | undefined): Changes | undefined {
       const x = record(b);
       return KINDS.includes(x.kind as Blocked['kind']) && DIRECTIVES.includes(x.directive as Blocked['directive']) ? [{ kind: x.kind, directive: x.directive } as Blocked] : [];
     });
-    out[key] = { status: [a.status[0] as number, a.status[1] as number], changed, ...(blocked.length ? { blocked } : {}) };
+    const files = (Array.isArray(a.files) ? a.files : []).slice(0, 10).flatMap((f) => {
+      const x = record(f);
+      return (x.kind === 'script' || x.kind === 'stylesheet') && (x.status === 0 || status(x.status)) && typeof x.type === 'boolean' ? [{ kind: x.kind, status: x.status as number, type: x.type } as FileFailed] : [];
+    });
+    out[key] = { status: [a.status[0] as number, a.status[1] as number], changed, ...(blocked.length ? { blocked } : {}), ...(files.length ? { files } : {}) };
   }
   return out;
 }
 
-// What a fix to one finding is checked by: the routes the probe must have run its check on, and the routes
-// whose ordinary answers must not change, with whether one of them is the wrong-password sign-in.
-export type Plan = { routes: string[]; targets: string[]; requests: ControlRequest[]; signIns: string[]; pages: boolean };
+// The routes every reprove VM compares, whatever the findings: each one with an ordinary request and a
+// baseline from the proving VM, and how many were left out, by why.
+export type Compared = { targets: string[]; requests: ControlRequest[]; signIns: string[]; pages: boolean; left: { left: Left; count: number }[] };
+
+export function comparedSet(baselines: Baselines | undefined, leftBefore: Left[], examples: Map<string, Record<string, unknown>>, skip: Set<string>): Compared {
+  const targets: string[] = [];
+  const requests: ControlRequest[] = [];
+  const signIns: string[] = [];
+  const left = [...leftBefore];
+  for (const [route, was] of Object.entries(baselines ?? {})) {
+    if (skip.has(route)) continue;
+    const o = ordinary(route, examples);
+    if (!('request' in o)) left.push(o.left ?? 'route');
+    else if ('none' in was) left.push(was.none);
+    else if (targets.length >= MAX_ROUTES) left.push('cap');
+    else {
+      targets.push(route);
+      requests.push(o.request);
+      if (o.signIn) signIns.push(route);
+    }
+  }
+  const counts = new Map<Left, number>();
+  for (const l of left) counts.set(l, (counts.get(l) ?? 0) + 1);
+  const pages = targets.some((t) => Array.isArray((baselines![t] as Shape).blocked));
+  return { targets, requests, signIns, pages, left: [...counts].map(([l, count]) => ({ left: l, count })) };
+}
+
+// What a fix to one finding is checked by: the routes the probe must have run its check on, and the routes it
+// owns, whose change is blamed on it alone. Every other route is in the compared set, checked for all.
+export type Plan = { routes: string[]; owned: string[]; signIns: string[] };
 
 // Decided before the agent runs: a finding with no baseline is not sent to it, and the reason says what
 // would make it testable.
-export function planFor(rule: string, proved: string[] | undefined, baselines: Baselines | undefined, examples: Map<string, Record<string, unknown>>): Plan | Why {
+export function planFor(rule: string, proved: string[] | undefined, baselines: Baselines | undefined, examples: Map<string, Record<string, unknown>>, compared: Compared): Plan | Why {
   if (SIGNED_IN.has(rule)) return { why: `a fix to ${rule} changes what a signed-in caller gets, and Trimates does not sign in to the copy in the VM, so it could not tell whether the app still works after one`, hint: NOTHING_YET };
   if (!baselines) return { why: 'the copy in the VM recorded no ordinary answers before any fix', hint: 'run it again' };
   const routes = (proved ?? []).filter((r) => KEY.test(r));
   if (!routes.length) return { why: "the report that proved it does not say which route it is on, so there is nothing to compare a fix's answer with", hint: NOTHING_YET };
-  const targets = [...new Set([...(OWN_ANSWER_CHANGES.has(rule) ? [] : routes), HOME])];
-  const requests: ControlRequest[] = [];
-  const signIns: string[] = [];
-  for (const t of targets) {
+  const owned = OWN_ANSWER_CHANGES.has(rule) ? [] : routes;
+  for (const t of [...owned, HOME]) {
+    if (compared.targets.includes(t)) continue;
     const o = ordinary(t, examples);
     if (!('request' in o)) return o;
     const was = baselines[t];
-    if (!was) return { why: `the copy in the VM recorded no ordinary answer of ${t} before any fix`, hint: t === HOME ? 'run it again' : NOTHING_YET };
-    if ('none' in was) {
-      const s = was.status ?? [];
-      if (was.none === 'status') return { why: `${t} answered ${s[0]} to ${o.signIn ? 'a sign-in with a wrong password' : 'an ordinary request'} in the copy before any fix, so no fix could be shown to leave it working`, hint: `make ${t} answer ${o.signIn ? 'a wrong password' : 'an ordinary request'} with something other than ${s[0]} in a fresh copy` };
-      if (was.none === 'unsteady') return { why: `${t} answered the same ordinary request ${s[0]} and then ${s[1]} in the copy before any fix`, hint: `${t} must answer the same request the same way twice` };
-      return { why: `${t} gave no answer to an ordinary request in the copy before any fix`, hint: `make ${t} answer within 10 seconds in a fresh copy` };
-    }
-    if (o.signIn) signIns.push(t);
-    requests.push(o.request);
+    if (!was || !('none' in was)) return { why: `the copy in the VM recorded no ordinary answer of ${t} before any fix`, hint: t === HOME ? 'run it again' : NOTHING_YET };
+    const s = was.status ?? [];
+    if (was.none === 'status') return { why: `${t} answered ${s[0]} to ${o.signIn ? 'a sign-in with a wrong password' : 'an ordinary request'} in the copy before any fix, so no fix could be shown to leave it working`, hint: `make ${t} answer ${o.signIn ? 'a wrong password' : 'an ordinary request'} with something other than ${s[0]} in a fresh copy` };
+    if (was.none === 'unsteady') return { why: `${t} answered the same ordinary request ${s[0]} and then ${s[1]} in the copy before any fix`, hint: `${t} must answer the same request the same way twice` };
+    return { why: `${t} gave no answer to an ordinary request in the copy before any fix`, hint: `make ${t} answer within 10 seconds in a fresh copy` };
   }
-  return { routes, targets, requests, signIns, pages: targets.some((t) => Array.isArray((baselines[t] as Shape).blocked)) };
+  return { routes, owned, signIns: owned.filter((t) => compared.signIns.includes(t)) };
 }
 
-// The compare control for one VM: every request the plans name, with only their baselines.
-export function compareControl(plans: Plan[], baselines: Baselines, salt: string): ControlInput {
-  const requests = new Map<string, ControlRequest>();
-  for (const p of plans) p.requests.forEach((r, i) => requests.set(p.targets[i]!, r));
-  return { mode: 'compare', salt, requests: [...requests.values()], baseline: Object.fromEntries([...requests.keys()].map((k) => [k, baselines[k]!])) };
+// The compare control for one VM: every route of the compared set, with its baseline.
+export function compareControl(compared: Compared, baselines: Baselines, salt: string): ControlInput {
+  return { mode: 'compare', salt, requests: compared.requests, baseline: Object.fromEntries(compared.targets.map((k) => [k, baselines[k]!])) };
 }
 
 const SAID: Record<Feature, string> = {
@@ -196,28 +251,57 @@ const SAID: Record<Feature, string> = {
   cookies: 'cookies (one it set before is no longer set)',
 };
 
-// Whether the ordinary answers the plan names stayed the same: broken with why, or unsure when they were not
-// all checked. The words are Trimates' own, from fixed lists, routes and status codes, so they can be the
-// agent's retry prompt.
+const an = (s: string) => `${/^[aeiou]/.test(s) ? 'an' : 'a'} ${s}`;
+// Whether one route still answers as it did: why not, or nothing. The words are Trimates' own, from fixed lists,
+// routes and status codes, so they can be the agent's retry prompt.
+function judgeRoute(t: string, c: Change, signIn: boolean): string | undefined {
+  const asked = signIn ? 'a sign-in with a wrong password' : 'an ordinary request';
+  if ('unreachable' in c) return `${t} no longer answers ${asked}`;
+  if (c.changed.includes('status')) return `${t} now answers ${c.status[1]} to ${asked}; it answered ${c.status[0]} before the change`;
+  if (c.changed.length) return `${t} still answers ${c.status[1]} to ${asked}, but its ${c.changed.map((x) => SAID[x]).join(', ')} changed`;
+  if (c.blocked?.length) return `the Content-Security-Policy on ${t} now blocks ${c.blocked.map((b) => `${an(b.kind)} the page used before (${b.directive})`).join(', and ')}`;
+  if (c.files?.length) return `${t} loads ${c.files.map((f) => `${an(f.kind)} of its own that ${f.status === 0 ? 'no longer answers' : f.status !== 200 ? `now answers ${f.status}` : `is now sent with a type that is not ${f.kind === 'script' ? "a script's" : "a stylesheet's"}`}`).join(', and ')}`;
+  return undefined;
+}
+
+export type RouteChange = { route: string; reason: string };
+// What one VM's comparison says of every compared route: those that changed, and those it could not check.
+export function routeChanges(compared: Compared, changes: Changes | undefined): { broken: RouteChange[]; unsure: RouteChange[] } {
+  if (!changes) return { broken: [], unsure: [{ route: HOME, reason: 'the copy in the VM did not say whether the routes still answer as they did' }] };
+  const broken: RouteChange[] = [];
+  const unsure: RouteChange[] = [];
+  for (const t of compared.targets) {
+    const c = changes[t];
+    if (!c) unsure.push({ route: t, reason: `Trimates could not check that ${t} still answers as it did` });
+    else {
+      const why = judgeRoute(t, c, compared.signIns.includes(t));
+      if (why) broken.push({ route: t, reason: why });
+    }
+  }
+  return { broken, unsure };
+}
+
+// Whether the routes a finding owns still answer as they did: broken with why, or unsure when they were not
+// all checked.
 export function judgeControl(plan: Plan, changes: Changes | undefined): { state: 'broken' | 'unsure'; reason: string } | undefined {
   if (!changes) return { state: 'unsure', reason: 'the copy in the VM did not say whether the routes still answer as they did' };
-  for (const t of plan.targets) {
+  for (const t of plan.owned) {
     const c = changes[t];
-    const asked = plan.signIns.includes(t) ? 'a sign-in with a wrong password' : 'an ordinary request';
     if (!c) return { state: 'unsure', reason: `Trimates could not check that ${t} still answers as it did` };
-    if ('unreachable' in c) return { state: 'broken', reason: `${t} no longer answers ${asked}` };
-    if (c.changed.includes('status')) return { state: 'broken', reason: `${t} now answers ${c.status[1]} to ${asked}; it answered ${c.status[0]} before the change` };
-    if (c.changed.length) return { state: 'broken', reason: `${t} still answers ${c.status[1]} to ${asked}, but its ${c.changed.map((x) => SAID[x]).join(', ')} changed` };
-    if (c.blocked?.length) return { state: 'broken', reason: `the Content-Security-Policy on ${t} now blocks ${c.blocked.map((b) => `${/^[aeiou]/.test(b.kind) ? 'an' : 'a'} ${b.kind} the page used before (${b.directive})`).join(', and ')}` };
+    const why = judgeRoute(t, c, plan.signIns.includes(t));
+    if (why) return { state: 'broken', reason: why };
   }
   return undefined;
 }
 
-// What was checked of a fix that held, for the run's report and the pull request.
-export type Checked = { routes: string[]; answers: { route: string; status: number; signIn: boolean }[]; signIn: boolean; pages: boolean };
+// What was checked of a fix that held, for the run's report and the pull request: the routes the probe ran
+// its check on, and each owned route's answer. What was checked of every route is the run's, in Compared.
+export type Checked = { routes: string[]; answers: { route: string; status: number; signIn: boolean }[] };
 export const checkedOf = (plan: Plan, changes: Changes): Checked => ({
   routes: plan.routes,
-  answers: plan.targets.map((t) => ({ route: t, status: (changes[t] as { status: [number, number] }).status[1], signIn: plan.signIns.includes(t) })),
-  signIn: plan.signIns.length > 0,
-  pages: plan.pages,
+  answers: plan.owned.map((t) => ({ route: t, status: (changes[t] as { status: [number, number] }).status[1], signIn: plan.signIns.includes(t) })),
 });
+
+// What the run compared, as the pull request says it.
+export type ComparedSummary = { compared: number; left: { left: Left; count: number }[]; signIn: boolean; pages: boolean };
+export const summaryOf = (c: Compared): ComparedSummary => ({ compared: c.targets.length, left: c.left, signIn: c.signIns.length > 0, pages: c.pages });

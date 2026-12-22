@@ -6,9 +6,13 @@
 //   node control.mjs more <recipe> <report> <out>      then the plain pages the probe's findings name, twice
 //   node control.mjs compare <recipe> <out>            each request once, against the recipe's baseline
 //
+// A page's own scripts and stylesheets, those it loads from its own origin, are requested too: after a fix
+// each must answer 200 with a script's or a stylesheet's type, unless it already failed before.
+//
 // What the app sends never leaves the VM as text: a baseline keeps statuses, counts and salted digests,
-// and a comparison says only which feature changed, the statuses, and the kind of item a new
-// Content-Security-Policy blocks with the directive that blocks it.
+// and a comparison says only which feature changed, the statuses, the kind of item a new
+// Content-Security-Policy blocks with the directive that blocks it, and the kind, status and whether the
+// type was right of a page's own file that fails.
 
 import { request } from 'node:http';
 import { createHash } from 'node:crypto';
@@ -18,6 +22,8 @@ const MAX_BODY = 1024 * 1024;
 const TIMEOUT_MS = 10_000;
 const MAX_REQUESTS = 60;
 const MAX_ITEMS = 400;
+const MAX_FILES_PER_PAGE = 20;
+let fileBudget = 120;
 
 const [mode, recipeFile, a, b] = process.argv.slice(2);
 const recipe = JSON.parse(readFileSync(recipeFile, 'utf8'));
@@ -197,6 +203,25 @@ function blockedItems(res, page) {
   return out;
 }
 
+const SCRIPT_TYPES = new Set(['text/javascript', 'application/javascript', 'application/x-javascript', 'text/ecmascript', 'application/ecmascript']);
+const fileOk = (kind, res) => !!res && res.status === 200 && (kind === 'script' ? SCRIPT_TYPES.has(mediaType(res.headers)) : mediaType(res.headers) === 'text/css');
+const ORIGINS = () => new Set([`127.0.0.1:${port}`, `localhost:${port}`]);
+
+// The scripts and stylesheets a page loads from its own origin, each once, as the path the browser asks for.
+function ownFiles(res, path) {
+  const out = new Map();
+  const origins = ORIGINS();
+  for (const x of pageItems(res.text, new URL(`http://127.0.0.1:${port}${path}`))) {
+    if ((x.kind !== 'script' && x.kind !== 'stylesheet') || x.url.protocol !== 'http:' || !origins.has(x.url.host)) continue;
+    const p = `${x.url.pathname}${x.url.search}`;
+    if (!/^\/[\x21-\x7e]{0,400}$/.test(p)) continue;
+    out.set(`${x.kind} ${p}`, { kind: x.kind, path: p });
+    if (out.size >= MAX_FILES_PER_PAGE) break;
+  }
+  return [...out.values()];
+}
+const fetchFile = (f) => (fileBudget-- > 0 ? send({ method: 'GET', path: f.path }) : Promise.resolve(undefined));
+
 // One answer reduced to what can be compared without its text.
 function shape(r, res) {
   const f = { status: res.status, type: digest(mediaType(res.headers)), body: res.text.trim().length > 0 };
@@ -240,6 +265,18 @@ async function baseline(requests) {
     const kept = {};
     // Only what was the same both times, so content that changes on its own never fails a fix.
     for (const k of Object.keys(x)) if (k === 'blocked' ? Array.isArray(y.blocked) : same(x[k], y[k])) kept[k] = k === 'blocked' ? [...new Set([...x.blocked, ...y.blocked])].sort() : x[k];
+    // The page's own files, each asked twice; one that failed either time is excused after a fix. A file
+    // the budget left unasked is excused too, since nothing showed it worked.
+    if (isHtml(one.headers) && isHtml(two.headers)) {
+      const failing = [];
+      const files = new Map([...ownFiles(one, r.path), ...ownFiles(two, r.path)].map((f) => [`${f.kind} ${f.path}`, f]));
+      for (const [key, f] of files) {
+        const a1 = await fetchFile(f);
+        const a2 = a1 === undefined ? undefined : await fetchFile(f);
+        if (!fileOk(f.kind, a1) || !fileOk(f.kind, a2)) failing.push(digest(key));
+      }
+      kept.failing = failing.sort();
+    }
     out[keyOf(r)] = kept;
   }
   return out;
@@ -265,18 +302,33 @@ async function compare(requests, base) {
         blocked.push({ kind: x.kind, directive: x.directive });
       }
     }
-    out[keyOf(r)] = { status: [was.status, now.status], changed, ...(blocked.length ? { blocked } : {}) };
+    const files = [];
+    if (Array.isArray(was.failing) && isHtml(res.headers)) {
+      const excused = new Set(was.failing);
+      for (const f of ownFiles(res, r.path)) {
+        if (excused.has(digest(`${f.kind} ${f.path}`))) continue;
+        const a = await fetchFile(f);
+        if (a === undefined) break;
+        if (fileOk(f.kind, a)) continue;
+        const bad = { kind: f.kind, status: a ? a.status : 0, type: !!a && fileOk(f.kind, { ...a, status: 200 }) };
+        if (!files.some((y) => same(y, bad))) files.push(bad);
+        if (files.length >= 10) break;
+      }
+    }
+    out[keyOf(r)] = { status: [was.status, now.status], changed, ...(blocked.length ? { blocked } : {}), ...(files.length ? { files } : {}) };
   }
   return out;
 }
 
-// GET pages with no parameter that the probe's own findings name, for the headers it reads on them.
+// GET pages with no parameter that the probe's own findings name, for the headers it reads on them; not the
+// files a served-dotfiles finding names, which its fix is meant to stop serving.
 function pagesIn(reportFile, have) {
   if (!existsSync(reportFile)) return [];
   let report;
   try { report = JSON.parse(readFileSync(reportFile, 'utf8')); } catch { return []; }
   const out = [];
   for (const f of Array.isArray(report?.findings) ? report.findings : []) {
+    if (f?.check === 'served-dotfiles') continue;
     for (const e of Array.isArray(f?.where?.endpoints) ? f.where.endpoints : []) {
       if (e?.method !== 'GET' || typeof e.route !== 'string' || !/^\/[\x21-\x7e]{0,200}$/.test(e.route) || /[:*?#]/.test(e.route)) continue;
       const r = { method: 'GET', path: e.route };

@@ -152,13 +152,15 @@ describe.skipIf(!REAL)('a fix that breaks the app, and one that does not', () =>
   const CSP = "'content-security-policy': \"default-src 'self'; frame-ancestors 'none'\"";
   const PAGE = '<!doctype html><title>shop</title><h1>shop</h1>';
   const LOGIN = "app.post('/api/login', async (req, res) => res.json(401, { error: 'wrong email or password' }));";
-  const server = (o: { csp: boolean; page: string; login?: string; bare?: boolean }) =>
+  const ORDERS = "app.get('/orders', async (req, res) => res.json(200, { orders: [] }));";
+  const server = (o: { csp: boolean; page: string; login?: string; bare?: boolean; more?: string[] }) =>
     [
       "const { createApp } = require('./router.js');",
       'const app = createApp();',
       `app.get('/', async (req, res) => { res.writeHead(200, { ${o.bare ? "'content-type': 'text/html'" : `${o.csp ? `${CSP}, ` : ''}${HEADERS}`} }); res.end(${JSON.stringify(o.page)}); });`,
       "app.get('/api/health', async (req, res) => res.json(200, { ok: true }));",
       ...(o.login ? [o.login] : []),
+      ...(o.more ?? []),
       'app.listen(Number(process.env.PORT), process.env.HOSTNAME);',
       '',
     ].join('\n');
@@ -244,6 +246,11 @@ describe.skipIf(!REAL)('a fix that breaks the app, and one that does not', () =>
     neverFixed(r, /POST \/api\/login/);
   }, 40 * 60_000);
 
+  it('keeps csp-missing open when its fix also deletes GET /orders, a route no finding is on', async () => {
+    const r = await brokenFix(server({ csp: false, page: PAGE, bare: true, more: [ORDERS] }), 'csp-missing', server({ csp: true, page: PAGE }), ['referrer-policy', 'nosniff', 'frame-ancestors']);
+    neverFixed(r, /GET \/orders now answers 404/);
+  }, 40 * 60_000);
+
   const held = (r: Awaited<ReturnType<typeof fixRun>>, rule: string, fix: string, routes: string[]) => {
     expect(r.target!.fix).toMatchObject({ state: 'fixed', checked: expect.objectContaining({ routes }) });
     expect(r.fixed).toContain(rule);
@@ -259,7 +266,7 @@ describe.skipIf(!REAL)('a fix that breaks the app, and one that does not', () =>
     const fix = server({ csp: true, page: PAGE, login: limiter });
     const r = await fixRun(server({ csp: true, page: PAGE, login: LOGIN }), 'auth-rate-limit', fix);
     held(r, 'auth-rate-limit', fix, ['POST /api/login']);
-    expect(r.target!.fix).toMatchObject({ checked: { answers: [{ route: 'POST /api/login', status: 401, signIn: true }, { route: 'GET /', status: 200, signIn: false }], signIn: true } });
+    expect(r.target!.fix).toMatchObject({ checked: { answers: [{ route: 'POST /api/login', status: 401, signIn: true }] } });
   }, 40 * 60_000);
 
   it('fixes csp-missing with a policy that names the inline script by its nonce', async () => {
@@ -275,6 +282,14 @@ describe.skipIf(!REAL)('a fix that breaks the app, and one that does not', () =>
     ].join('\n');
     const r = await fixRun(server({ csp: false, page, bare: true }), 'csp-missing', fix, ['referrer-policy', 'nosniff', 'frame-ancestors']);
     held(r, 'csp-missing', fix, ['GET /']);
-    expect(r.target!.fix).toMatchObject({ checked: { pages: true } });
+    expect(r.forModel).toContain("each page's own scripts and stylesheets still loaded");
+  }, 40 * 60_000);
+
+  it("fixes csp-missing by moving the inline script to a file the app serves, under default-src 'self'", async () => {
+    const appJs = "app.get('/app.js', async (req, res) => { res.writeHead(200, { 'content-type': 'text/javascript', 'x-content-type-options': 'nosniff' }); res.end('document.body.dataset.ready = \"1\";'); });";
+    const fix = server({ csp: true, page: `${PAGE}<script src="/app.js"></script>`, more: [appJs] });
+    const r = await fixRun(server({ csp: false, page: `${PAGE}<script>document.body.dataset.ready = "1";</script>`, bare: true }), 'csp-missing', fix, ['referrer-policy', 'nosniff', 'frame-ancestors']);
+    held(r, 'csp-missing', fix, ['GET /']);
+    expect(r.forModel).toContain("each page's own scripts and stylesheets still loaded");
   }, 40 * 60_000);
 });

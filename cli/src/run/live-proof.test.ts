@@ -1,11 +1,10 @@
 import { randomBytes } from 'node:crypto';
-import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { hidingShapes } from '../inspectors/env-examples.js';
 import { readFinding } from '../inspectors/report.js';
 import { reportText } from '../inspectors/runner.js';
 import type { Finding } from '../inspectors/types.js';
-import { type Plan, planFor, readBaselines, readChanges } from './control.js';
+import { comparedSet, type Plan, planFor, readBaselines, readChanges } from './control.js';
 import { LIVE, proveLive as prove, reproveLive, routesProved } from './live-proof.js';
 
 type Raw = { check: string; severity?: string; detection: string[]; endpoints?: { method: string; route: string }[]; file?: string; message?: string };
@@ -190,7 +189,8 @@ describe('trying a proved finding again after a fix', () => {
   const baselines = readBaselines(JSON.stringify({ format: 'trimates-control/1', mode: 'baseline', answers: { 'GET /': { status: 200, title: '0123456789abcdef' }, 'GET /orders': { status: 200 } } }));
   const plans = (() => {
     const where = routesProved(before, targets, TEXT);
-    return targets.map((t, i) => planFor(t.rule, where[i], baselines, new Map()) as Plan);
+    const compared = comparedSet(baselines!, [], new Map(), new Set());
+    return targets.map((t, i) => planFor(t.rule, where[i], baselines, new Map(), compared) as Plan);
   })();
   const answered = (over: Record<string, unknown> = {}) => readChanges(JSON.stringify({ format: 'trimates-control/1', mode: 'compare', answers: { 'GET /': { status: [200, 200], changed: [] }, 'GET /orders': { status: [200, 200], changed: [] }, ...over } }));
   // What Kerckhoffs 0.7.1 says it ran: each check on its route, not seen there unless named.
@@ -213,10 +213,11 @@ describe('trying a proved finding again after a fix', () => {
     expect(again(report([{ check: 'cors-origin', detection: ['static', 'live'], endpoints: ORDERS }], { live: ran({ probed: probed(['cors-origin']) }) }))).toEqual(['still: the live probe still sees it on GET /orders', 'fixed']);
   });
 
+  // A change on any other route is the fix loop's to judge, against every attempt of the round.
   it('is broken, never fixed, when a route it was on no longer answers as it did', () => {
     const silent = report([], { live: ran() });
     expect(again(silent, 0, answered({ 'GET /orders': { status: [200, 404], changed: ['status'] } }))).toEqual(['broken: GET /orders now answers 404 to an ordinary request; it answered 200 before the change', 'fixed']);
-    expect(again(silent, 0, answered({ 'GET /': { status: [200, 200], changed: ['title', 'body'] } }))).toEqual(['broken: GET / still answers 200 to an ordinary request, but its page title, whether its body is empty changed', 'broken: GET / still answers 200 to an ordinary request, but its page title, whether its body is empty changed']);
+    expect(again(silent, 0, answered({ 'GET /': { status: [200, 200], changed: ['title', 'body'] } }))).toEqual(['fixed', 'broken: GET / still answers 200 to an ordinary request, but its page title, whether its body is empty changed']);
     expect(again(silent, 0, answered({ 'GET /': { status: [200, 200], changed: [], blocked: [{ kind: 'inline script', directive: 'script-src' }] } }))[1]).toBe('broken: the Content-Security-Policy on GET / now blocks an inline script the page used before (script-src)');
     expect(again(silent, 0, answered({ 'GET /orders': { unreachable: true } }))[0]).toBe('broken: GET /orders no longer answers an ordinary request');
   });
@@ -247,54 +248,5 @@ describe('trying a proved finding again after a fix', () => {
 
   it('says why when the new report cannot be relied on', () => {
     expect(again(report([], { live: ran() }), null)).toBe('Kerckhoffs did not run in the VM');
-  });
-});
-
-// Reports recorded from real apps, each run before and after a fix on this Mac in the VM's order: the control,
-// Kerckhoffs 0.7.1 live, then the control's second pass (scripts in the commit that added them).
-describe('fixes that silence the probe by breaking the app, on recorded reports', () => {
-  const replay = (name: string) => {
-    const rec = JSON.parse(readFileSync(new URL(`./fixtures/control/${name}.json`, import.meta.url), 'utf8'));
-    const before = JSON.stringify(rec.before);
-    const proved = proveLive(before, 1);
-    if ('error' in proved) throw new Error(proved.error);
-    const target = proved.findings.find((f) => f.rule === rec.rule && f.proof.state === 'proved')!;
-    const { inspector: _i, proof: _p, ...own } = target;
-    const plan = planFor(rec.rule, routesProved(before, [own], TEXT)[0], readBaselines(JSON.stringify(rec.baseline)), new Map());
-    const r = reproveLive(before, JSON.stringify(rec.after), 1, [own], TEXT, { plans: ['routes' in plan ? plan : undefined], changes: readChanges(JSON.stringify(rec.changes)) });
-    if ('error' in r) throw new Error(r.error);
-    return r[0]!;
-  };
-
-  it('keeps auth-rate-limit open when the fix deletes POST /api/login, though / still answers 200', () => {
-    expect(replay('login-deleted')).toEqual({ state: 'broken', reason: 'POST /api/login now answers 404 to a sign-in with a wrong password; it answered 401 before the change' });
-  });
-
-  it('keeps auth-rate-limit open when POST /api/login answers 500 with Retry-After: the probe now sees it', () => {
-    expect(replay('login-500')).toEqual({ state: 'still', reason: 'the live probe still sees it on POST /api/login' });
-  });
-
-  it('keeps auth-rate-limit open when POST /api/login answers every sign-in with 429', () => {
-    expect(replay('login-always-429')).toEqual({ state: 'broken', reason: 'POST /api/login now answers 429 to a sign-in with a wrong password; it answered 401 before the change' });
-  });
-
-  it('keeps csp-missing open when the fix adds the header and blanks the page', () => {
-    expect(replay('page-blank')).toEqual({ state: 'broken', reason: 'GET / still answers 200 to an ordinary request, but its page title, number of forms, number of scripts, number of links, whether its body is empty changed' });
-  });
-
-  it('keeps csp-missing open when the page is replaced by "ok"', () => {
-    expect(replay('page-ok')).toEqual({ state: 'broken', reason: 'GET / still answers 200 to an ordinary request, but its page title, number of forms, number of scripts, number of links changed' });
-  });
-
-  it("keeps csp-missing open when the new policy blocks the page's own inline script", () => {
-    expect(replay('csp-blocks-inline')).toEqual({ state: 'broken', reason: 'the Content-Security-Policy on GET / now blocks an inline script the page used before (default-src)' });
-  });
-
-  it('takes a real limiter, 401 first and 429 later, for fixed, with what was checked', () => {
-    expect(replay('login-limiter')).toEqual({ state: 'fixed', checked: { routes: ['POST /api/login'], answers: [{ route: 'POST /api/login', status: 401, signIn: true }, { route: 'GET /', status: 200, signIn: false }], signIn: true, pages: true } });
-  });
-
-  it('takes a policy with a nonce on the page\'s inline script for fixed', () => {
-    expect(replay('csp-nonce')).toEqual({ state: 'fixed', checked: { routes: ['GET /'], answers: [{ route: 'GET /', status: 200, signIn: false }], signIn: false, pages: true } });
   });
 });
