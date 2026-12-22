@@ -148,7 +148,7 @@ describe('start_run', { timeout: 30_000 }, () => {
     expect((await start(readOnly.ctx, { inspectors: ['kerckhoffs'] })).outcome.output).toMatch(/read-only mode/);
     const outside = setup();
     mkdirSync(join(outside.home, 'other'));
-    expect((await start(outside.ctx, { inspectors: ['kerckhoffs'], target: '../other' })).outcome.output).toMatch(/^A run reads only the project Trimates was started in, ~\/shop\./);
+    expect((await start(outside.ctx, { inspectors: ['kerckhoffs'], target: '../other' })).outcome.output).toMatch(/^A run reads only the folder Trimates was started in, ~\/shop\./);
     const plain = setup({ repo: 'none' });
     expect((await start(plain.ctx, { inspectors: ['kerckhoffs'] })).outcome.output).toMatch(/is not in a git repository/);
     const filtered = setup();
@@ -158,6 +158,27 @@ describe('start_run', { timeout: 30_000 }, () => {
       expect(s.asked).toEqual([]);
       expect(s.k!.calls()).toEqual([]);
     }
+  });
+
+  it('reads only the folder Trimates was started in, not the rest of the repository around it', async () => {
+    const s = setup();
+    mkdirSync(join(s.project, 'billing'));
+    writeFileSync(join(s.project, 'billing', 'charge.js'), 'x\n');
+    git(s.project, 'add', '-A');
+    git(s.project, 'commit', '-q', '-m', 'billing');
+    const started = join(s.project, 'api');
+    s.ctx.cwd = started;
+    s.ctx.inspectors!.root = started;
+    for (const target of ['../billing', '..']) {
+      expect((await start(s.ctx, { inspectors: ['kerckhoffs'], target })).outcome.output, target).toBe('A run reads only the folder Trimates was started in, ~/shop/api. To run on more of the repository, start Trimates at its root; for another folder, use run_inspector, which asks first.');
+    }
+    // The home folder is refused before that, for its credentials.
+    expect((await start(s.ctx, { inspectors: ['kerckhoffs'], target: '../..' })).outcome.isError).toBe(true);
+    expect(s.asked).toEqual([]);
+    expect(s.k!.calls()).toEqual([]);
+    const { outcome } = await start(s.ctx, { inspectors: ['kerckhoffs'] });
+    expect(outcome.run!.plan.scope).toBe('~/shop/api');
+    expect(outcome.run!.parts[0]!.couldntTest).toBeUndefined();
   });
 
   it('refuses no inspectors, and one it does not know', async () => {

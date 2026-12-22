@@ -119,7 +119,7 @@ export const startRun: Tool = {
       properties: {
         inspectors: { type: 'array', items: { type: 'string', enum: Object.keys(INSPECTORS) }, description: 'Which inspectors the request needs, at least one.' },
         url: { type: 'string', description: 'For itten: the address of the page on this computer, such as http://localhost:5173/. The dev server must already be running.' },
-        target: { type: 'string', description: 'The folder to run on, inside the project; relative to the working directory. Default: the working directory.' },
+        target: { type: 'string', description: 'The folder to run on, inside the folder Trimates was started in; relative to the working directory. Default: the working directory.' },
       },
       required: ['inspectors'],
     },
@@ -140,8 +140,12 @@ export const startRun: Tool = {
     if (!folder) return fail(`No such folder: ${tidy(target, ctx.home)}`);
     const refused = refusedFolder(target, ctx.home);
     if (refused) return fail(`${refused[0]!.toUpperCase()}${refused.slice(1)}.`);
-    const project = real(projectRoot(ctx.inspectors.root));
-    if (holdsSecrets(project, ctx.home) || !inside(target, project)) return fail(`A run reads only the project Trimates was started in${holdsSecrets(project, ctx.home) ? ', and it was started in the home folder' : `, ${tidy(project, ctx.home)}`}. Use run_inspector for another folder; it asks first.`);
+    // The folder Trimates was started in, not the repository around it: a run on more of a monorepo starts
+    // Trimates at its root.
+    const started = real(ctx.inspectors.root);
+    if (holdsSecrets(started, ctx.home)) return fail('A run reads only the folder Trimates was started in, and it was started in the home folder. Start Trimates in a project folder; for another folder, use run_inspector, which asks first.');
+    if (!inside(target, started)) return fail(`A run reads only the folder Trimates was started in, ${tidy(started, ctx.home)}. To run on more of the repository, start Trimates at its root; for another folder, use run_inspector, which asks first.`);
+    const project = real(projectRoot(started));
     if (!ctx.permit) return fail("A run needs the user's yes, and there is no one to ask here.");
     if (ctx.permit.rules.mode === 'read-only') return fail('A run records a temporary checkout in the project\'s .git, which read-only mode does not allow. run_inspector reads the project in place; or the user can leave read-only mode with shift+tab.');
 
