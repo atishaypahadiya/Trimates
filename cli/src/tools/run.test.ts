@@ -4,7 +4,9 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpath
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { AGENTS, type AgentId } from '../agents/agents.js';
 import { AgentRuns } from '../agents/runs.js';
+import { type FakeAgentPlan, fakeAgents } from '../test/fake-agents.js';
 import { detectInspectors } from '../inspectors/index.js';
 import { STATIC_REASON } from '../run/proof.js';
 import { erlangReport, type FakeInspectorPlan, fakeErlang, fakeInspector, fakeItten, ittenReport, report1, NO_BUNDLE } from '../test/fake-inspectors.js';
@@ -214,25 +216,89 @@ describe('start_run', { timeout: 30_000 }, () => {
     expect(outcome.run!.plan.parts[0]).toEqual({ inspector: 'itten', reads: 'the page at http://localhost:5173/' });
   });
 
-  it('asks to download Chromium only after the run is agreed to; a no leaves Itten couldn\'t test, with the command, and runs the rest', async () => {
-    const { ctx, asked, i, e } = setup({ itten: {} });
-    const installs: string[] = [];
+  // Chromium as Trimates finds it for Itten: missing until installed, or there from the start. Every install
+  // and every question is noted in one log, in order.
+  const chromium = (ctx: ToolContext, state: 'missing' | 'ready', log: string[], fails?: string) => {
+    let installed = state === 'ready';
     const cli = join(ctx.home, 'pw', 'cli.js');
-    ctx.inspectors = { ...ctx.inspectors!, chromium: { check: async () => ({ status: 'missing', cli, folders: [join(ctx.home, 'ms-playwright', 'chromium-1255')] }), install: async (c) => (installs.push(c), { installed: true }) } };
-    ctx.permit = { ...ctx.permit!, ask: async (r) => (asked.push(r), r.title === 'Download Chromium for Itten' ? 'no' : 'once') };
+    ctx.inspectors = {
+      ...ctx.inspectors!,
+      chromium: {
+        check: async () => (installed ? { status: 'ready' } : { status: 'missing', cli, folders: [join(ctx.home, 'Library', 'Caches', 'ms-playwright', 'chromium-1255')] }),
+        install: async (c) => {
+          log.push(`install ${c}`);
+          if (fails) return { error: fails };
+          installed = true;
+          return { installed: true };
+        },
+      },
+    };
+    const ask = ctx.permit!.ask;
+    ctx.permit = { ...ctx.permit!, ask: async (r) => (log.push(`ask ${r.title}`), ask(r)) };
+  };
+  const COMMAND = 'node ~/pw/cli.js install chromium';
+  const DISCLOSURE = "Itten measures pages in Chromium, which is not on this Mac yet. The Playwright bundled with Trimates downloads it from Playwright's servers (cdn.playwright.dev) into ~/Library/Caches/ms-playwright, where Playwright keeps its browsers: about 590 MB on disk. Nothing in your project changes, and later runs use it without asking.";
+
+  it('puts a missing Chromium in the run\'s one question, and downloads it only after the yes, before Itten runs', async () => {
+    const { ctx, asked, i, e } = setup({ itten: {} });
+    const log: string[] = [];
+    chromium(ctx, 'missing', log);
+    const { outcome } = await start(ctx, { inspectors: ['itten', 'erlang'], url: 'http://localhost:5173/' });
+    expect(log).toEqual([expect.stringMatching(/^ask Start a report-only run/), `install ${join(ctx.home, 'pw', 'cli.js')}`]);
+    expect(asked).toHaveLength(1);
+    expect(asked[0]!.command.split('\n')).toContain(`${COMMAND} (once, before the run)`);
+    expect(asked[0]!.reason).toContain(DISCLOSURE);
+    expect(i!.calls()).toHaveLength(1);
+    expect(e!.calls()).toHaveLength(1);
+    expect(outcome.run!.parts.find((p) => p.inspector === 'itten')!.couldntTest).toBeUndefined();
+  });
+
+  it('says nothing of Chromium when it is there', async () => {
+    const { ctx, asked, i } = setup({ itten: {} });
+    const log: string[] = [];
+    chromium(ctx, 'ready', log);
+    await start(ctx, { inspectors: ['itten'], url: 'http://localhost:5173/' });
+    expect(log).toEqual([expect.stringMatching(/^ask Start a report-only run/)]);
+    expect(asked[0]!.command).not.toMatch(/chromium/i);
+    expect(asked[0]!.reason).not.toMatch(/Chromium/);
+    expect(i!.calls()).toHaveLength(1);
+  });
+
+  it('downloads and starts nothing when the person says no, and says how to install Chromium or run without Itten', async () => {
+    const { ctx, i, e, home } = setup({ itten: {}, answer: 'no' });
+    const log: string[] = [];
+    chromium(ctx, 'missing', log);
     const { outcome, forModel } = await start(ctx, { inspectors: ['itten', 'erlang'], url: 'http://localhost:5173/' });
-    expect(asked.map((a) => a.title)).toEqual([expect.stringMatching(/^Start a report-only run/), 'Download Chromium for Itten']);
-    expect(installs).toEqual([]);
+    expect(log).toEqual([expect.stringMatching(/^ask Start a report-only run/)]);
+    expect(i!.calls()).toEqual([]);
+    expect(e!.calls()).toEqual([]);
+    expect(existsSync(runs(home))).toBe(false);
+    expect(outcome).toMatchObject({ verb: 'Declined', failed: true });
+    expect(forModel).toBe(`The user said no to the run. Stop here and wait for them to say what to do instead. Nothing was downloaded or started. Itten needs Chromium, which is not installed: it installs with ${COMMAND}, or the run can start without itten.`);
+  });
+
+  it('in read-only mode asks nothing, downloads and starts nothing, and gives the command that installs Chromium', async () => {
+    const { ctx, i, e, home } = setup({ itten: {}, mode: 'read-only' });
+    const log: string[] = [];
+    chromium(ctx, 'missing', log);
+    const { outcome, forModel } = await start(ctx, { inspectors: ['itten', 'erlang'], url: 'http://localhost:5173/' });
+    expect(log).toEqual([]);
+    expect(i!.calls()).toEqual([]);
+    expect(e!.calls()).toEqual([]);
+    expect(existsSync(runs(home))).toBe(false);
+    expect(outcome.failed).toBe(true);
+    expect(forModel).toBe(`A run records a temporary checkout in the project's .git, which read-only mode does not allow. run_inspector reads the project in place; or the user can leave read-only mode with shift+tab. Itten needs Chromium, which is not installed, and read-only mode downloads nothing. To install it yourself: ${COMMAND}`);
+  });
+
+  it('leaves Itten couldn\'t test, with how to try again, when the agreed download fails, and runs the rest', async () => {
+    const { ctx, i, e } = setup({ itten: {} });
+    const log: string[] = [];
+    chromium(ctx, 'missing', log, 'Download failed: server returned code 503');
+    const { outcome } = await start(ctx, { inspectors: ['itten', 'erlang'], url: 'http://localhost:5173/' });
     expect(i!.calls()).toEqual([]);
     expect(e!.calls()).toHaveLength(1);
-    expect(outcome.run!.parts.find((p) => p.inspector === 'itten')!.couldntTest).toBe('The user said no, so Chromium was not downloaded and Itten was not run. To install it yourself: node ~/pw/cli.js install chromium');
+    expect(outcome.run!.parts.find((p) => p.inspector === 'itten')!.couldntTest).toBe(`Chromium could not be installed: Download failed: server returned code 503. Itten was not run. To try again: ${COMMAND}`);
     expect(outcome.run!.plan.parts.find((p) => p.inspector === 'itten')).toEqual({ inspector: 'itten' });
-    expect(forModel).toContain("Itten couldn't test: The user said no, so Chromium was not downloaded");
-    // A run turned down asks nothing about Chromium.
-    const turned = setup({ itten: {}, answer: 'no' });
-    turned.ctx.inspectors = { ...turned.ctx.inspectors!, chromium: ctx.inspectors.chromium! };
-    await start(turned.ctx, { inspectors: ['itten'], url: 'http://localhost:5173/' });
-    expect(turned.asked.map((a) => a.title)).toEqual([expect.stringMatching(/^Start a report-only run/)]);
   });
 
   it('makes no checkout and needs no repository when Itten is all it runs', async () => {
@@ -558,5 +624,132 @@ describe('start_run proving on a copy', { timeout: 30_000 }, () => {
     const { ctx } = withProver({ kerckhoffs: { report: report1([]), exit: 0 } }, quiet.p);
     await start(ctx, { inspectors: ['kerckhoffs'] });
     expect(quiet.seen).toEqual([]);
+  });
+});
+
+// A fix run end to end: a fenced fake agent edits the run's checkout, Trimates commits each attempt, and a fake VM
+// reads the bundle it is given, seeing csp-missing until server.js sets the header.
+describe('start_run fixing what it proves', { timeout: 60_000 }, () => {
+  const PKG = JSON.stringify({ name: 'shop', scripts: { start: 'node server.js' } });
+  const CSP = { check: 'csp-missing', severity: 'warning' as const, file: 'server.js', line: 2, message: 'No Content-Security-Policy.' };
+  const STATIC = report1([CSP]);
+  const live = (seen: boolean) =>
+    JSON.stringify({ ...report1(seen ? [CSP] : []), kerckhoffs: { live: { target: 'http://127.0.0.1:3000', requests: 4, notes: [] } } }).replace(
+      '"findings":[',
+      seen ? '"findings":[{"schema":"finding/1","specialist":"kerckhoffs","check":"csp-missing","severity":"warning","message":"GET / has no Content-Security-Policy.","detection":["live"],"where":{"endpoints":[{"method":"GET","route":"/"}]}},' : '"findings":[',
+    );
+  const HEADER_SET = "res.setHeader('Content-Security-Policy', \"default-src 'self'\")\n";
+
+  function fixSetup(plan: FakeAgentPlan, s: Setup & { identity?: boolean; agent?: AgentId } = {}) {
+    const made = setup({ files: { 'package.json': PKG, 'package-lock.json': '{}', 'server.js': 'const http = require("http")\n' }, kerckhoffs: { report: STATIC, exit: 1 }, ...s });
+    if (s.identity !== false) {
+      git(made.project, 'config', 'user.name', 'Pat Person');
+      git(made.project, 'config', 'user.email', 'pat@example.com');
+    }
+    const agent = s.agent ?? 'claude';
+    const fakes = fakeAgents(temp('fakes'), { [agent]: plan });
+    const vms: { sha: string; server: string }[] = [];
+    made.ctx.inspectors!.prover = {
+      unavailable: () => undefined,
+      tool: () => ({ dir: '/opt/kerckhoffs', script: 'bin/kerckhoffs.js' }),
+      run: async (request) => {
+        const look = temp('vm');
+        execFileSync('git', ['init', '-q'], { cwd: look, env: plainEnv });
+        execFileSync('git', ['fetch', '-q', request.bundle, 'HEAD'], { cwd: look, env: plainEnv });
+        const server = execFileSync('git', ['show', 'FETCH_HEAD:server.js'], { cwd: look, env: plainEnv }).toString();
+        vms.push({ sha: request.sha, server });
+        return { appStarted: true, probeExit: 1, report: live(!server.includes('Content-Security-Policy')) };
+      },
+    };
+    made.ctx.agents = { chosen: () => agent, path: async (id) => (id === agent ? join(fakes.path.split(':')[0]!, AGENTS[id].binary) : undefined), runs: new AgentRuns(), timeoutMs: 20_000, trimatesHome: join(made.home, '.trimates') };
+    return { ...made, fakes, vms };
+  }
+
+  it('asks once, naming the agent, the branch, the git name and that nothing in the folder changes', async () => {
+    const { ctx, asked } = fixSetup({ fixes: { 'csp-missing': [{ file: 'server.js', text: HEADER_SET }] } });
+    await start(ctx, { inspectors: ['kerckhoffs'], fix: true });
+    expect(asked).toHaveLength(1);
+    const { title, command, reason } = asked[0]!;
+    expect(title).toMatch(/^Start a run on .*shop and fix what it proves$/);
+    expect(command).toContain("claude (edits only the run's checkout)\ngit commit (in the checkout, as Pat Person <pat@example.com>)\ngit branch trimates/kerckhoffs/");
+    expect(reason).toContain("Then Claude Code fixes each finding the VM proves, in the run's checkout: it can edit files there and nowhere else, with no shell, web or MCP, so it changes nothing in your folder.");
+    expect(reason).toContain('Trimates makes each commit itself, as Pat Person <pat@example.com>, and reproves the fixes in fresh VMs, up to 3 more.');
+    expect(reason).toMatch(/A fix that does not hold is tried again, up to 3 times, and its attempts are kept as patches in ~\/\.trimates\/runs\/\w+\/patches\. The fixes that hold go on a new branch, trimates\/kerckhoffs\/\w+, for you to merge or not\. It uses your own Claude Code plan or credits\./);
+  });
+
+  it('fixes what the VM proved on a new branch, one commit under the person’s name, reproved in a fresh VM, and leaves the folder as it was', async () => {
+    const { ctx, project, home, head, vms, fakes } = fixSetup({ fixes: { 'csp-missing': [{ file: 'server.js', text: HEADER_SET }] } });
+    const phases: string[] = [];
+    ctx.progress = (u) => phases.push(u.run.phase);
+    const { outcome, forModel } = await start(ctx, { inspectors: ['kerckhoffs'], fix: true });
+    const branch = outcome.run!.plan.parts[0]!.branch!;
+    expect(branch).toMatch(/^trimates\/kerckhoffs\/\w+$/);
+    expect(outcome.run!.parts[0]!.findings.map((f) => [f.rule, f.file, f.fix])).toEqual([
+      ['csp-missing', 'server.js', { state: 'fixed' }],
+      ['csp-missing', 'GET /', { state: 'fixed' }],
+    ]);
+    expect(git(project, 'log', '--format=%an <%ae>|%s', `${head}..${branch}`)).toBe('Pat Person <pat@example.com>|Fix csp-missing in server.js:2');
+    expect(git(project, 'show', `${branch}:server.js`)).toBe(HEADER_SET.trim());
+    expect(vms.map((v) => v.sha)).toEqual([head, git(project, 'rev-parse', branch)]);
+    // TRIMATES.md is the start command the person was told would be saved; the agent changed nothing here.
+    expect(git(project, 'status', '--porcelain')).toBe('?? TRIMATES.md');
+    expect(readFileSync(join(project, 'server.js'), 'utf8')).toBe('const http = require("http")\n');
+    expect(git(project, 'rev-parse', 'HEAD')).toBe(head);
+    expect(records(project)).toEqual([]);
+    expect(readdirSync(runs(home))).toEqual([]);
+    expect(phases.indexOf('fix')).toBeGreaterThan(phases.indexOf('prove'));
+    expect(fakes.calls().map((c) => c.cwd)).toEqual([expect.stringContaining('/Library/Caches/Trimates/runs/'), expect.stringContaining('/Library/Caches/Trimates/runs/')]);
+    // The home here is under the system's temporary folder, which the fence leaves writable, so the fence itself
+    // is proved in write-fence.test.ts; this proves the agent was started to fix, with only its editing tools.
+    expect(fakes.calls()[0]!.argv.join(' ')).toMatch(/--tools Read,Grep,Glob,Edit,Write --allowedTools Read,Grep,Glob,Edit,Write --permission-mode dontAsk/);
+    expect(forModel).toContain(`Fixes by Claude Code, on a new branch in the user's repository, ${branch}; nothing in their folder changed. A fresh VM reproved the branch as it stands.\n- csp-missing at server.js:2: fixed\n- csp-missing at GET /: fixed`);
+    expect(forModel).toContain("Merging the branch, or opening a pull request for it, is the user's choice: do neither unless they ask, and then with merge_run, which opens a pull request unless they ask for a merge.");
+    // Trimates' own record of the branch is what lets merge_run take it, and only at the commit the run made.
+    expect(JSON.parse(readFileSync(join(home, '.trimates', 'runs', outcome.run!.plan.id, 'branch.json'), 'utf8'))).toEqual({ branch, commit: git(project, 'rev-parse', branch), repo: project });
+    const merged = await runTool({ id: 'm', name: 'merge_run', input: { branch, how: 'merge' } }, ctx);
+    expect(merged.forModel).toMatch(new RegExp(`^Merged ${branch} into main with a merge commit`));
+    expect(readFileSync(join(project, 'server.js'), 'utf8')).toBe(HEADER_SET);
+  });
+
+  it('leaves a finding open after three attempts that did not hold, keeps them as patches, and makes no branch', async () => {
+    const tried = (n: number) => ({ file: 'server.js', text: `// attempt ${n}\n` });
+    const { ctx, project, home, head, vms } = fixSetup({ fixes: { 'csp-missing': [tried(1), null, tried(2), null, tried(3), null] } });
+    const { outcome, forModel } = await start(ctx, { inspectors: ['kerckhoffs'], fix: true });
+    expect(outcome.run!.plan.parts[0]!.branch).toBeUndefined();
+    expect(outcome.run!.parts[0]!.findings.map((f) => f.fix?.state)).toEqual(['open', 'open']);
+    expect(vms).toHaveLength(4);
+    expect(git(project, 'branch', '--list', 'trimates/*')).toBe('');
+    const patches = join(home, '.trimates', 'runs', outcome.run!.plan.id, 'patches');
+    expect(readdirSync(patches).sort()).toEqual(['1-csp-missing-1.patch', '2-csp-missing-2.patch', '3-csp-missing-3.patch']);
+    expect(readFileSync(join(patches, '1-csp-missing-1.patch'), 'utf8')).toContain('+// attempt 1');
+    expect(forModel).toContain("No fix held, so no branch was made; nothing in the user's folder changed.\n- csp-missing at server.js:2: still open after 3 attempts: the live probe still sees it");
+    expect(forModel).toContain(`The attempts that did not hold are kept as patches in ~/.trimates/runs/${outcome.run!.plan.id}/patches.`);
+    expect(git(project, 'rev-parse', 'HEAD')).toBe(head);
+    expect(records(project)).toEqual([]);
+  });
+
+  it('refuses before asking: without kerckhoffs, without a git name, with Codex, and with no agent chosen', async () => {
+    const plan = { fixes: {} };
+    const a = fixSetup(plan);
+    expect((await start(a.ctx, { inspectors: ['erlang'], fix: true })).forModel).toContain('Only what Kerckhoffs proves can be fixed');
+    const b = fixSetup(plan, { identity: false });
+    expect((await start(b.ctx, { inspectors: ['kerckhoffs'], fix: true })).forModel).toContain("git has no user.name and user.email set for this repository");
+    const c = fixSetup(plan, { agent: 'codex' });
+    expect((await start(c.ctx, { inspectors: ['kerckhoffs'], fix: true })).forModel).toContain('Codex cannot fix code in a Trimates run yet');
+    const d = fixSetup(plan);
+    d.ctx.agents!.chosen = () => undefined;
+    expect((await start(d.ctx, { inspectors: ['kerckhoffs'], fix: true })).forModel).toContain('No coding agent is chosen to fix with');
+    for (const x of [a, b, c, d]) {
+      expect(x.asked).toHaveLength(0);
+      expect(records(x.project)).toEqual([]);
+    }
+  });
+
+  it('runs Erlang again on the fixed code and says Itten cannot see the fixes', async () => {
+    const { ctx, e } = fixSetup({ fixes: { 'csp-missing': [{ file: 'server.js', text: HEADER_SET }] } }, { itten: {} });
+    const { forModel } = await start(ctx, { inspectors: ['kerckhoffs', 'erlang', 'itten'], url: 'http://localhost:5173/', fix: true });
+    expect(forModel).toContain('Erlang, run again on the fixed code, found nothing it had not found before.');
+    expect(forModel).toContain("Itten couldn't test the fixes: the page it reads is served from the user's folder, not from the fix branch.");
+    expect(e!.calls()).toHaveLength(2);
   });
 });

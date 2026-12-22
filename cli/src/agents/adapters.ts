@@ -10,6 +10,11 @@ export type AgentAdapter = {
   fence: boolean;
   pty: boolean;
   args: (input: { prompt: string; promptFile?: string; timeoutMs: number }) => string[];
+  // How it is run to fix code: it may edit files and nothing more, with no shell, web or MCP. Trimates' fence
+  // keeps the edits inside the run's checkout. Left out for an agent that cannot be held to that.
+  fix?: (input: { prompt: string; promptFile?: string; timeoutMs: number }) => string[];
+  // Why it cannot fix, when fix is left out.
+  noFix?: string;
   // Variables taken out of its environment on top of what every agent loses.
   dropEnv?: string[];
   // Its own folders under the home folder, where the fence lets it keep sessions and logs.
@@ -25,6 +30,12 @@ const KEYCHAIN = ['Library/Keychains'];
 // The read-only tools, each named the way its own agent names it.
 const CLAUDE_READ = 'Read,Grep,Glob';
 const GROK_READ = 'read_file,grep,list_dir';
+const CLAUDE_FIX = `${CLAUDE_READ},Edit,Write`;
+// Grok Build's user guide (22-permissions-and-safety, 18-sandbox) names search_replace as its edit tool and no
+// other that writes a file.
+const GROK_FIX = `${GROK_READ},search_replace`;
+const AGY_DENY = ['command(*)', 'unsandboxed(*)', 'mcp(*)', 'download_url(*)', 'execute_url(*)'];
+const CLAUDE_SAFE = ['--restricted', '--safe-mode', '--strict-mcp-config', '--disable-slash-commands', '--no-session-persistence', '--output-format', 'text'];
 
 export const ADAPTERS: Record<AgentId, AgentAdapter> = {
   // Verified 2026-12-18 against the installed Claude Code 2.1.352 (`claude --help`):
@@ -40,24 +51,10 @@ export const ADAPTERS: Record<AgentId, AgentAdapter> = {
     via: 'stdin',
     fence: true,
     pty: false,
-    args: () => [
-      '-p',
-      '--tools',
-      CLAUDE_READ,
-      '--allowedTools',
-      CLAUDE_READ,
-      '--permission-mode',
-      'dontAsk',
-      '--permission-prompts',
-      'none',
-      '--restricted',
-      '--safe-mode',
-      '--strict-mcp-config',
-      '--disable-slash-commands',
-      '--no-session-persistence',
-      '--output-format',
-      'text',
-    ],
+    args: () => ['-p', '--tools', CLAUDE_READ, '--allowedTools', CLAUDE_READ, '--permission-mode', 'dontAsk', '--permission-prompts', 'none', ...CLAUDE_SAFE],
+    // To fix: Edit and Write join the read tools, pre-approved, and still nothing runs a command; --restricted
+    // confines the file tools to the working directory, which is the run's checkout.
+    fix: () => ['-p', '--tools', CLAUDE_FIX, '--allowedTools', CLAUDE_FIX, '--permission-mode', 'dontAsk', '--permission-prompts', 'none', ...CLAUDE_SAFE],
     // Set when Trimates itself runs in a Claude Code terminal, where it would stop the agent starting.
     dropEnv: ['CLAUDECODE', 'CLAUDE_CODE_ENTRYPOINT'],
     // Its sign-in is in the Keychain (seen: "Not logged in" without it). ~/.claude stays hidden and unwritable.
@@ -79,6 +76,9 @@ export const ADAPTERS: Record<AgentId, AgentAdapter> = {
     fence: false,
     pty: false,
     args: () => ['exec', '--sandbox', 'read-only', '--ephemeral', '--ignore-user-config', '--ignore-rules', '--skip-git-repo-check', '-'],
+    // Its docs (learn.chatgpt.com/docs/sandboxing, agent-approvals-security, checked 2026-12-22) name no way to
+    // turn its shell off, nor say that .git stays read-only in workspace-write, and Trimates cannot fence it.
+    noFix: "Codex cannot fix code in a Trimates run yet: its shell cannot be turned off, and Trimates' fence cannot hold it, so nothing would keep it to editing the run's checkout",
   },
   // Not installed on the Mac this was written on; verified 2026-12-18 against xAI's own user guide in
   // github.com/xai-org/grok-build (14-headless-mode, 18-sandbox, 22-permissions-and-safety):
@@ -109,6 +109,19 @@ export const ADAPTERS: Record<AgentId, AgentAdapter> = {
       '--permission-mode',
       'dontAsk',
     ],
+    // acceptEdits takes file edits without a prompt; the shell, the web and subagents stay taken away.
+    fix: ({ promptFile }) => [
+      '--prompt-file',
+      promptFile!,
+      '--tools',
+      GROK_FIX,
+      '--disallowed-tools',
+      'run_terminal_cmd,web_fetch,web_search,Agent',
+      '--no-subagents',
+      '--disable-web-search',
+      '--permission-mode',
+      'acceptEdits',
+    ],
   },
   // Verified 2026-12-18 against the installed Antigravity CLI 1.5.25 (`agy --help`, and by running it):
   //   -p/--print runs one prompt headless. -p takes its value: `agy -p --mode plan` makes "--mode" the
@@ -137,10 +150,21 @@ export const ADAPTERS: Record<AgentId, AgentAdapter> = {
       '--print-timeout',
       `${Math.max(1, Math.floor(timeoutMs / 1000) - 2)}s`,
       '--settings',
-      JSON.stringify({ permissions: { deny: ['write_file(*)', 'command(*)', 'unsandboxed(*)', 'mcp(*)', 'download_url(*)', 'execute_url(*)'] } }),
+      JSON.stringify({ permissions: { deny: ['write_file(*)', ...AGY_DENY] } }),
       // Not --disable-slash-commands: with it, agy says "--mode plan has no effect" (seen, 1.5.25), and plan
       // mode is what keeps it out of auto, its headless default. A prompt cannot start a slash command instead.
       `-p=${prompt.startsWith('/') ? `Question: ${prompt}` : prompt}`,
+    ],
+    // To fix: accept-edits takes its file edits without asking; the same deny rules still refuse commands, MCP
+    // and the web in every mode. Never auto, whose headless runs approve commands.
+    fix: ({ prompt, timeoutMs }) => [
+      '--mode',
+      'accept-edits',
+      '--print-timeout',
+      `${Math.max(1, Math.floor(timeoutMs / 1000) - 2)}s`,
+      '--settings',
+      JSON.stringify({ permissions: { deny: AGY_DENY } }),
+      `-p=${prompt.startsWith('/') ? `Task: ${prompt}` : prompt}`,
     ],
   },
 };

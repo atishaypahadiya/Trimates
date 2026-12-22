@@ -113,3 +113,17 @@ export function committedGaps(root: string, head: string, rel: string): string[]
   if (git(['grep', '-q', '-e', 'filter=lfs', head, '--', '.gitattributes', ':(glob)**/.gitattributes']).status === 0) gaps.push('files kept in Git LFS, read as their pointers');
   return gaps;
 }
+
+// The name and email git commits under in this repository, as the person set them, or undefined when either is
+// not set: git would otherwise make one up from the account and host names.
+export function gitIdentity(root: string, home = homedir()): { name: string; email: string } | undefined {
+  const env = gitEnv({ GIT_CEILING_DIRECTORIES: [real(home), process.env.GIT_CEILING_DIRECTORIES].filter(Boolean).join(delimiter) });
+  const get = (key: string) => {
+    const r = spawnSync('git', ['--no-pager', 'config', '--get', key], { cwd: root, env, stdio: ['ignore', 'pipe', 'ignore'], timeout: 3000 });
+    const value = r.status === 0 ? r.stdout.toString().trim() : '';
+    return value && !/[\u0000-\u001f\u007f<>]/.test(value) ? value : undefined;
+  };
+  const name = get('user.name');
+  const email = get('user.email');
+  return name && email ? { name, email } : undefined;
+}

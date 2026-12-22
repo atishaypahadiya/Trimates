@@ -26,15 +26,15 @@ const realOr = (p: string) => {
   }
 };
 
-// limactl runs on this Mac outside any fence, so one the project could have put on PATH, in a folder of its
-// own, is never it: only a real program outside the folders in avoid.
-export function findLimactl(env: NodeJS.ProcessEnv, avoid: string[] = []): string | undefined {
+// A program Trimates runs on this Mac outside any fence, so one the project could have put on PATH, in a
+// folder of its own, is never it: only a real program outside the folders in avoid.
+export function findProgram(name: string, env: NodeJS.ProcessEnv, avoid: string[] = []): string | undefined {
   const avoided = avoid.map(realOr);
   for (const dir of (env.PATH ?? '').split(delimiter)) {
     if (!isAbsolute(dir) || avoided.some((a) => within(realOr(dir), a))) continue;
     let real: string;
     try {
-      real = realpathSync.native(join(dir, 'limactl'));
+      real = realpathSync.native(join(dir, name));
       accessSync(real, constants.X_OK);
       if (!statSync(real).isFile()) continue;
     } catch {
@@ -45,6 +45,8 @@ export function findLimactl(env: NodeJS.ProcessEnv, avoid: string[] = []): strin
   }
   return undefined;
 }
+
+export const findLimactl = (env: NodeJS.ProcessEnv, avoid: string[] = []) => findProgram('limactl', env, avoid);
 
 // Why a copy cannot be run on this computer, or undefined when it can.
 export function vmUnavailable(env: NodeJS.ProcessEnv, avoid: string[] = [], platform = process.platform, arch = process.arch): string | undefined {

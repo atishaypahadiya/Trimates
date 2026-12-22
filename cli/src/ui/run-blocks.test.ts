@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { type PartResult, PHASES, type ProvedFinding, type RunPlan } from '../run/types.js';
+import { FIX_PHASES, type PartResult, PHASES, type ProvedFinding, type RunPlan } from '../run/types.js';
 import { collapsible, ctrlOGroup, type Entry, entryLines, runningRunLines } from './blocks.js';
 import { type Line, lineText } from './lines.js';
 import { contentWidth, INSPECTORS, PROSE_WIDTH } from './theme.js';
@@ -248,4 +248,32 @@ describe('a run as it goes', () => {
   it('shows no parts until one is done', () => {
     expect(runningRunLines('⠙', { plan: (plan() as Extract<Entry, { kind: 'run-plan' }>).plan, phase: 'plan', parts: [{ inspector: 'kerckhoffs', state: 'waiting' }] }, 80)).toHaveLength(1);
   });
+});
+
+describe('a fix run', () => {
+  for (const columns of COLUMNS) {
+    const width = contentWidth(columns);
+
+    it(`heads the plan as a fix run with the fix phase, at ${columns} columns`, () => {
+      const shown = text(entryLines(plan({ fix: true, phases: FIX_PHASES, parts: [{ inspector: 'kerckhoffs', branch: 'trimates/kerckhoffs/k3fqa2mz' }] }), width));
+      expect(shown[0]).toMatch(/^● Fix run on src\/checkout and src\/cart$/);
+      expect(shown.at(-1)).toBe('  route → plan → read → prove → fix → result');
+    });
+
+    it(`counts what was fixed and what is still open, and says under each proved finding which it is and why, at ${columns} columns`, () => {
+      const part: PartResult = {
+        inspector: 'kerckhoffs',
+        findings: [
+          finding({ rule: 'csp-missing', proof: { state: 'proved' }, fix: { state: 'fixed' } }),
+          finding({ rule: 'cors-origin', proof: { state: 'proved' }, fix: { state: 'open', attempts: 3, reason: 'the live probe still sees it on GET /' } }),
+          finding({ rule: 'rls-disabled', proof: { state: 'couldnt-test', reason: 'Kerckhoffs has no live probe for rls-disabled' } }),
+        ],
+      };
+      expect(flat(entryLines(result([part]), width, false))).toContain('2 proved, 1 couldn\'t test · 1 fixed, 1 still open');
+      const open = flat(entryLines(result([part]), width, true));
+      expect(open).toContain('Proved · fixed');
+      expect(open).toContain('Proved · still open after 3 attempts: the live probe still sees it on GET /');
+      expect(open).not.toMatch(/rls-disabled.*fixed/);
+    });
+  }
 });

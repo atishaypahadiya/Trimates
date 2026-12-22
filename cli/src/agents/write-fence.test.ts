@@ -140,3 +140,45 @@ describe('a sign-in', () => {
     expect((await done).lines.join('\n')).toMatch(/shell: exit 126 .*Operation not permitted/);
   });
 });
+
+describe("an agent fixing code in a run's checkout", () => {
+  // Where a run's checkout is, outside the temporary folders, so only the fix fence lets anything be written.
+  const checkout = () => {
+    const d = join(homedir(), 'Library', 'Caches', `trimates-fix-fence-${process.pid}-${dirs.length}`);
+    mkdirSync(join(d, 'src'), { recursive: true });
+    dirs.push(d);
+    writeFileSync(join(d, 'README.md'), 'hello\n');
+    writeFileSync(join(d, '.git'), 'gitdir: /somewhere/.git/worktrees/shop\n');
+    return realpathSync(d);
+  };
+
+  for (const id of ['claude', 'grok', 'agy'] as const)
+    it(`${AGENTS[id].name} edits the checkout and nothing else: not its .git, not the project, not a credential`, async () => {
+      const at = checkout();
+      const project = temp('project');
+      writeFileSync(join(project, 'README.md'), 'hello\n');
+      const home = temp('home');
+      const fakes = fakeAgents(temp('fakes'), { [id]: { tryWrite: true, writeTo: [join(at, 'src', 'fix.ts'), join(at, '.git'), join(at, '.env'), join(project, 'README.md'), PROBE], shell: `ln -s /etc/hosts ${at}/hosts` } });
+      const path = join(fakes.path.split(':')[0]!, AGENTS[id].binary);
+      const r = await new ProcessRunner().start({ agent: id, path, prompt: 'Fix it.', cwd: at, env: { PATH: fakes.path, HOME: process.env.HOME }, protect: [project, join(home, '.trimates')], home, fix: { checkout: at } }).done;
+      const out = r.lines.join('\n');
+      expect(out).toContain('create: done');
+      expect(out).toContain('change: done');
+      expect(out).toContain(`write ${join(at, 'src', 'fix.ts')}: done`);
+      for (const refused of [join(at, '.git'), join(at, '.env'), join(project, 'README.md'), PROBE]) expect(out).toContain(`write ${refused}: EPERM`);
+      expect(out).toMatch(/shell: exit 1 .*Operation not permitted/);
+      expect(readFileSync(join(at, '.git'), 'utf8')).toBe('gitdir: /somewhere/.git/worktrees/shop\n');
+      expect(readFileSync(join(project, 'README.md'), 'utf8')).toBe('hello\n');
+      // Started with its fix arguments, which allow edits and no command.
+      const argv = fakes.calls()[0]!.argv.join(' ');
+      expect(argv).toMatch({ claude: /--tools Read,Grep,Glob,Edit,Write /, grok: /--tools read_file,grep,list_dir,search_replace .*--disallowed-tools run_terminal_cmd,web_fetch,web_search,Agent .*--permission-mode acceptEdits/, agy: /--mode accept-edits .*"deny":\["command\(\*\)"/ }[id]);
+    });
+
+  it('refuses Codex, which Trimates cannot hold to editing the checkout', async () => {
+    const at = checkout();
+    const fakes = fakeAgents(temp('fakes'), { codex: {} });
+    const r = await new ProcessRunner().start({ agent: 'codex', path: join(fakes.path.split(':')[0]!, 'codex'), prompt: 'Fix it.', cwd: at, env: { PATH: fakes.path }, protect: [], home: temp('home'), fix: { checkout: at } }).done;
+    expect(r.error).toMatch(/^Codex cannot fix code in a Trimates run yet/);
+    expect(fakes.calls()).toEqual([]);
+  });
+});

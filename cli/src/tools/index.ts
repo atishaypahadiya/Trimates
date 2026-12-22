@@ -7,11 +7,12 @@ import { COMMAND_TOOLS } from './commands.js';
 import { WEB_TOOLS } from './web.js';
 import { AGENT_TOOLS } from './agent.js';
 import { INSPECTOR_TOOLS } from './inspect.js';
+import { MERGE_TOOLS } from './merge.js';
 import { RUN_TOOLS } from './run.js';
 import { forModel } from './truncate.js';
 import type { Tool, ToolContext, ToolOutcome } from './types.js';
 
-export const TOOLS: Tool[] = [...FS_TOOLS, ...COMMAND_TOOLS, ...WEB_TOOLS, ...AGENT_TOOLS, ...INSPECTOR_TOOLS, ...RUN_TOOLS];
+export const TOOLS: Tool[] = [...FS_TOOLS, ...COMMAND_TOOLS, ...WEB_TOOLS, ...AGENT_TOOLS, ...INSPECTOR_TOOLS, ...RUN_TOOLS, ...MERGE_TOOLS];
 export const TOOL_SPECS: ToolSpec[] = TOOLS.map((t) => t.spec);
 // What Ctrl+O can open of one result; the model gets far less (src/tools/truncate.ts).
 const SCREEN_LINES = 2000;
