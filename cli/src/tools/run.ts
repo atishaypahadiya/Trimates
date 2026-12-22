@@ -1,5 +1,5 @@
 import { realpathSync, statSync } from 'node:fs';
-import { relative } from 'node:path';
+import { join, relative } from 'node:path';
 import { inspectorOf } from '../inspectors/index.js';
 import { pageAddress, refusedFolder } from '../inspectors/runner.js';
 import { countOf, countsText, type InspectorAdapter, type InspectorResult } from '../inspectors/types.js';
@@ -175,10 +175,17 @@ export const startRun: Tool = {
     }
     const results = new Map<Inspector, PartResult>();
     const said = new Map<Inspector, string>();
+    // The folder is real in the working tree, but the commit can hold a link in its place that leads anywhere.
+    const inCheckout = wt && real(join(wt.path, repo!.rel));
+    const astray = inCheckout !== undefined && !inside(inCheckout, real(wt!.path));
     try {
       await Promise.all(
         runnable.map(async (p) => {
-          const folder = p.page || !wt ? target : `${wt.path}${repo!.rel ? `/${repo!.rel}` : ''}`;
+          if (astray && !p.page) {
+            results.set(p.inspector, { inspector: p.inspector, findings: [], couldntTest: 'the folder to inspect leads out of the run’s checkout in the last commit' });
+            return;
+          }
+          const folder = p.page || !wt ? target : inCheckout!;
           const where = p.page ? p.page.url : `${scope} at ${short(repo!.head)}`;
           const r = await inspectIn(p, folder, wt, where, ctx);
           results.set(p.inspector, partResult(p.inspector, r));

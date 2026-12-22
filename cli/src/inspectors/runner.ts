@@ -164,7 +164,8 @@ const realDir = (path: string): string | undefined => {
 // the folder's own files must not be able to name anything else, and neither may be a credential folder.
 export function worktreeGit(target: string, given: Pick<RunWorktree, 'gitDir' | 'commonDir'> & { path?: string }, home: string): { gitDir: string; commonDir: string } | { error: string } {
   const top = given.path ?? target;
-  if (target !== top && !target.startsWith(`${top}/`)) return { error: 'the folder to inspect is not in the run’s checkout' };
+  const [realTarget, realTop] = [realDir(target) ?? target, realDir(top) ?? top];
+  if (realTarget !== realTop && !realTarget.startsWith(`${realTop}/`)) return { error: 'the folder to inspect is not in the run’s checkout' };
   const named = gitLine(join(top, '.git'))?.match(/^gitdir:\s*(.+?)\s*$/)?.[1];
   if (!named) return { error: "the worktree's .git is not a plain file that names git's record of it" };
   const gitDir = realDir(resolve(top, named));

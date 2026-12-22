@@ -217,5 +217,33 @@ describe('worktreeGit', () => {
     const home = temp('wg');
     expect(worktreeGit(join(home, 'elsewhere'), { path: join(home, 'checkout'), gitDir: join(home, 'g'), commonDir: join(home, 'c') }, home)).toEqual({ error: 'the folder to inspect is not in the run’s checkout' });
     expect(worktreeGit(join(home, 'checkout-other'), { path: join(home, 'checkout'), gitDir: join(home, 'g'), commonDir: join(home, 'c') }, home)).toEqual({ error: 'the folder to inspect is not in the run’s checkout' });
+    // A link inside the checkout is judged by where it leads.
+    const { symlinkSync } = await import('node:fs');
+    mkdirSync(join(home, 'checkout'));
+    mkdirSync(join(home, 'away'));
+    symlinkSync(join(home, 'away'), join(home, 'checkout', 'api'));
+    expect(worktreeGit(join(home, 'checkout', 'api'), { path: join(home, 'checkout'), gitDir: join(home, 'g'), commonDir: join(home, 'c') }, home)).toEqual({ error: 'the folder to inspect is not in the run’s checkout' });
+  });
+});
+
+describe('start_run on a folder the last commit holds as a link', () => {
+  // The folder is real in the working tree, so every check before the checkout passes; in the commit it is a
+  // link that leads out of the checkout.
+  it("runs no inspector through it, and says the part couldn't test", async () => {
+    const { ctx, project, home, k } = setup();
+    const outside = join(home, 'private');
+    mkdirSync(outside);
+    writeFileSync(join(outside, 'notes.txt'), 'private\n');
+    rmSync(join(project, 'api'), { recursive: true });
+    const { symlinkSync } = await import('node:fs');
+    symlinkSync(outside, join(project, 'api'));
+    git(project, 'add', '-A');
+    git(project, 'commit', '-q', '-m', 'link');
+    rmSync(join(project, 'api'));
+    mkdirSync(join(project, 'api'));
+    const { outcome } = await start(ctx, { inspectors: ['kerckhoffs'], target: 'api' });
+    expect(k!.calls()).toEqual([]);
+    expect(outcome.run!.parts[0]!.couldntTest).toBe('the folder to inspect leads out of the run’s checkout in the last commit');
+    expect(readdirSync(runs(home))).toEqual([]);
   });
 });
