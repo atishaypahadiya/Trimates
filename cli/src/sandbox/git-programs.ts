@@ -44,14 +44,69 @@ function onPath(name: string, path: string | undefined): string | undefined {
   return undefined;
 }
 
-// The words of a command as the shell splits them: a quoted one whole, a backslash keeping the character after
-// it. Variables are filled in from the environment git would run it with first.
-function words(command: string): string[] {
-  return [...command.matchAll(/'([^']*)'|"((?:[^"\\]|\\.)*)"|((?:[^\s'"\\]|\\.)+)/g)].map((m) => (m[1] ?? (m[2] ?? m[3]!).replace(/\\(.)/g, '$1'))).filter(Boolean);
+// The words of a command as the POSIX shell makes them: pieces next to each other are one word, quoted or not;
+// a variable is filled in outside single quotes from the environment git would run it with; a backslash keeps
+// the character after it. What it cannot read, a substitution, is left to anyPaths.
+function words(command: string, env: NodeJS.ProcessEnv, home: string): string[] {
+  const out: string[] = [];
+  let word: string | undefined;
+  let quote = '';
+  const add = (piece: string) => {
+    word = (word ?? '') + piece;
+  };
+  for (let i = 0; i < command.length; i++) {
+    const c = command[i]!;
+    if (quote === "'") {
+      if (c === "'") quote = '';
+      else add(c);
+      continue;
+    }
+    if (c === '\\') {
+      const next = command[i + 1];
+      if (next === undefined) {
+        add(c);
+        continue;
+      }
+      i++;
+      // In double quotes a backslash escapes only these; before anything else it stays.
+      if (quote === '"' && !'$`"\\\n'.includes(next)) add(c);
+      if (next !== '\n') add(next);
+      continue;
+    }
+    if (c === '$') {
+      const v = /^\$(?:\{(\w+)\}|(\w+))/.exec(command.slice(i));
+      if (v) {
+        const name = v[1] ?? v[2]!;
+        add(name === 'HOME' ? home : (env[name] ?? ''));
+        i += v[0].length - 1;
+        continue;
+      }
+    }
+    if (quote === '"') {
+      if (c === '"') quote = '';
+      else add(c);
+      continue;
+    }
+    if (c === "'" || c === '"') {
+      quote = c;
+      add('');
+      continue;
+    }
+    if (/[\s;|&<>()`]/.test(c)) {
+      if (word) out.push(word);
+      word = undefined;
+      continue;
+    }
+    add(c);
+  }
+  if (word) out.push(word);
+  return out;
 }
-const expand = (command: string, env: NodeJS.ProcessEnv, home: string) => command.replace(/\$\{(\w+)\}|\$(\w+)/g, (_, a: string | undefined, b: string | undefined) => (a ?? b) === 'HOME' ? home : (env[(a ?? b)!] ?? ''));
+// The same text with every variable filled in, quoted or not: read beside the words, a command read
+// wrongly guards more, never less.
+const expand = (command: string, env: NodeJS.ProcessEnv, home: string) => command.replace(/\$\{(\w+)\}|\$(\w+)/g, (_, a: string | undefined, b: string | undefined) => ((a ?? b) === 'HOME' ? home : (env[(a ?? b)!] ?? '')));
 // Every path written anywhere in a command, inside quotes, a substitution or another program's arguments
-// alike: what the splitter cannot read, this still finds, so a command read wrongly guards more, never less.
+// alike.
 const anyPaths = (command: string) => [...command.matchAll(/(?:^|[^\w~.-])((?:~|\/)[^\s'"`;|&<>()$\\]*)/g)].map((m) => m[1]!);
 
 type Entry = { scope: string; origin: string; key: string; value: string };
@@ -123,12 +178,10 @@ function look(dir: string, home: string, env: NodeJS.ProcessEnv): { programs: st
   for (const { key, value: raw } of all) {
     const bang = BANG.test(key);
     if (!(COMMAND.test(key) || (bang && raw.trimStart().startsWith('!')))) continue;
-    const value = expand(bang ? raw.trimStart().slice(1) : raw.trim(), env, realHome);
+    const value = bang ? raw.trimStart().slice(1) : raw.trim();
     if (!bang && BOOLEAN.test(value)) continue;
-    const said = words(value);
-    // A path the splitter read whole, a quoted one with a space in it, is not guarded again by its first part.
-    for (const path of anyPaths(value)) {
-      if (said.some((w) => w.startsWith(`${path} `))) continue;
+    const said = words(value, env, realHome);
+    for (const path of [...anyPaths(value), ...anyPaths(expand(value, env, realHome))]) {
       const found = absolute(path);
       if (found) programs.push(found);
     }
@@ -138,10 +191,16 @@ function look(dir: string, home: string, env: NodeJS.ProcessEnv): { programs: st
       const found = onPath(first, env.PATH);
       if (found) programs.push(found);
     }
-    for (const word of said) {
-      const path = pathIn(word);
-      if (path) programs.push(path);
-    }
+    // A word with spaces in it is a quoted path, or a command a shell inside runs (sh -c): both are guarded,
+    // the command by its own words.
+    const paths = (ws: string[], depth: number): void => {
+      for (const word of ws) {
+        const path = pathIn(word);
+        if (path) programs.push(path);
+        if (/\s/.test(word) && depth < 8) paths(words(word, env, realHome), depth + 1);
+      }
+    };
+    paths(said, 0);
   }
   // A file git read from, as git names it: relative, from the top of the working tree. Then the files it would
   // read that set nothing yet, and every file an include names, there or not: a fenced program could write

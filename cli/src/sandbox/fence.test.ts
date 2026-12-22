@@ -277,3 +277,22 @@ describe('a protected path reached through a chain of links', () => {
     expect(out).toEqual([`rename ${join(s, 'b')}: EPERM`, `remove ${join(s, 'b')}: EPERM`, `create ${join(s, 'c', 'pre-commit')}: EPERM`, `mkdir ${join(s, 'nowhere')}: EPERM`, `create ${join(s, 'beside.txt')}: done`]);
   });
 });
+
+describe('a protected path whose link climbs out with ..', () => {
+  // The kernel takes .. from where the link before it led, not from the text of the path.
+  it('guards where the kernel goes, and the link it climbs out of', async () => {
+    const s = temp('guard-dotdot');
+    const { symlinkSync } = await import('node:fs');
+    mkdirSync(join(s, 'x', 'deep'), { recursive: true });
+    mkdirSync(join(s, 'x', 'target'));
+    mkdirSync(join(s, 'target'));
+    symlinkSync(join(s, 'x', 'deep'), join(s, 'l2'));
+    symlinkSync('l2/../target', join(s, 'hooks'));
+    const out = fenced({ protect: [join(s, 'hooks')], home: s }, [
+      ['create', join(s, 'x', 'target', 'pre-commit')],
+      ['rename', join(s, 'l2'), join(s, 'l2.x')],
+      ['create', join(s, 'target', 'pre-commit')],
+    ]);
+    expect(out).toEqual([`create ${join(s, 'x', 'target', 'pre-commit')}: EPERM`, `rename ${join(s, 'l2')}: EPERM`, `create ${join(s, 'target', 'pre-commit')}: done`]);
+  });
+});

@@ -94,15 +94,16 @@ describe('core.fsmonitor', () => {
 
   it('is the first word of the command, absolute, by ~, quoted, or relative to the top of the working tree', () => {
     const r = repo();
-    const cases: [string, string][] = [
-      ['/opt/watch/query --json', '/opt/watch/query'],
-      ['~/bin/fsmonitor arg', join(r.home, 'bin', 'fsmonitor')],
-      ["'/opt/my tools/query' --json", '/opt/my tools/query'],
-      ['./tools/fsmonitor', join(r.root, 'tools', 'fsmonitor')],
+    const cases: [string, string[]][] = [
+      ['/opt/watch/query --json', ['/opt/watch/query']],
+      ['~/bin/fsmonitor arg', [join(r.home, 'bin', 'fsmonitor')]],
+      // A quoted path is guarded whole, and its first piece too, as guarding more costs nothing.
+      ["'/opt/my tools/query' --json", ['/opt/my tools/query', '/opt/my', join(r.root, 'tools', 'query')]],
+      ['./tools/fsmonitor', [join(r.root, 'tools', 'fsmonitor')]],
     ];
-    for (const [value, program] of cases) {
+    for (const [value, programs] of cases) {
       set(r.root, 'core.fsmonitor', value);
-      expect(gitPrograms(join(r.root, 'src'), r.home, r.env), value).toEqual([program]);
+      expect(gitPrograms(join(r.root, 'src'), r.home, r.env).sort(), value).toEqual([...programs].sort());
     }
   });
 
@@ -209,10 +210,19 @@ describe('a command written with the shell in it', () => {
       ['/opt/my\\ tools/fsm', ['/opt/my tools/fsm']],
       ['`cat /opt/which`', ['/opt/which']],
       ['"$(cat /opt/which2)"', ['/opt/which2']],
+      // Pieces next to each other are one word, quoted or not.
+      ["/opt/'my tools'/fsm", ['/opt/my tools/fsm']],
+      ['/opt/"$TOOLS"x/fsm', ['/opt//opt/toolsx/fsm']],
+      // Nothing is filled in inside single quotes: the program is the path as written.
+      ["'/opt/$TOOLS/fsm'", ['/opt/$TOOLS/fsm']],
+      // A quoted word sh -c runs is a command of its own, whose program is its first word; read as a path
+      // too, it is guarded as one, since guarding more costs nothing.
+      ["sh -c '/opt/run me/fsm --x'", ['/bin/sh', '/opt/run', '/opt/run me/fsm --x', join(r.root, 'me', 'fsm')]],
     ];
     for (const [value, paths] of cases) {
       set(r.root, 'core.fsmonitor', value);
       expect(gitPrograms(r.root, r.home, env), value).toEqual(expect.arrayContaining(paths));
+      if (value.startsWith('sh -c')) expect(gitPrograms(r.root, r.home, env).sort()).toEqual([...paths].sort());
     }
   });
 });

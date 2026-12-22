@@ -1,5 +1,5 @@
 import { lstatSync, readlinkSync, realpathSync } from 'node:fs';
-import { basename, dirname, join, resolve } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { HOME_SECRETS } from '../tools/paths.js';
 
 // The macOS sandbox profile every program Trimates hands work to runs in: coding agents and inspectors.
@@ -88,12 +88,20 @@ function guardPaths(paths: string[]): string[] {
   return [...out].filter((p) => ![...out].some((q) => q !== p && p.startsWith(`${q === '/' ? '' : q}/`)));
 }
 
-// One hop at a time, as the kernel follows them, with the place each leads to, there or not.
-function linksOnTheWay(path: string, out: Set<string>, hops = 0) {
-  const parts = path.split('/').filter(Boolean);
+// One part at a time, as the kernel goes: a link's target takes the place of the link, and .. climbs from
+// where the path has really got to, not from its text. Each link met is guarded as itself, and the end too.
+function linksOnTheWay(path: string, out: Set<string>) {
+  const pending = path.split('/').filter(Boolean);
   let at = '/';
-  for (let i = 0; i < parts.length; i++) {
-    const here = join(at, parts[i]!);
+  // The kernel gives up on a chain this long, so nothing past it is reached.
+  for (let hops = 0; pending.length > 0; ) {
+    const part = pending.shift()!;
+    if (part === '.') continue;
+    if (part === '..') {
+      at = dirname(at);
+      continue;
+    }
+    const here = join(at, part);
     let target: string | undefined;
     try {
       if (lstatSync(here).isSymbolicLink()) target = readlinkSync(here);
@@ -103,13 +111,11 @@ function linksOnTheWay(path: string, out: Set<string>, hops = 0) {
       continue;
     }
     out.add(here);
-    // The kernel gives up on a chain this long, so nothing past it is reached.
-    if (hops >= 40) return;
-    const next = resolve(at, target, ...parts.slice(i + 1));
-    out.add(settled(next));
-    linksOnTheWay(next, out, hops + 1);
-    return;
+    if (++hops > 40) return;
+    if (target.startsWith('/')) at = '/';
+    pending.unshift(...target.split('/').filter(Boolean));
   }
+  out.add(at);
 }
 
 const above = (paths: string[]) => {
