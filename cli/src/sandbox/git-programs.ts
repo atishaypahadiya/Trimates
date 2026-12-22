@@ -1,6 +1,7 @@
 import { spawnSync } from 'node:child_process';
-import { accessSync, constants, realpathSync, statSync } from 'node:fs';
-import { delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
+import { accessSync, constants, existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { basename, delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
 import { gitEnv } from '../tools/shell.js';
 import { settled } from './fence.js';
 
@@ -30,18 +31,25 @@ const realOr = (path: string) => {
 
 const tilde = (path: string, home: string) => (path === '~' ? home : path.startsWith('~/') ? join(home, path.slice(2)) : path);
 
-// The program a bare name starts, as the shell finds it on PATH.
-function onPath(name: string, path: string | undefined): string | undefined {
+// The program a bare name starts, as the shell finds it on PATH, and the same name in each temporary folder on
+// PATH before it, where a fenced program could put one that would be found first.
+function onPath(name: string, path: string | undefined): string[] {
+  const out: string[] = [];
+  const scratch = scratchRoots({});
   for (const dir of (path ?? '').split(delimiter)) {
     if (!isAbsolute(dir)) continue;
     const file = join(dir, name);
     try {
-      if (!statSync(file).isFile()) continue;
-      accessSync(file, constants.X_OK);
-      return file;
+      if (statSync(file).isFile()) {
+        accessSync(file, constants.X_OK);
+        out.push(file);
+        return out;
+      }
     } catch {}
+    const real = settled(dir);
+    if (scratch.some((r) => real === r || real.startsWith(`${r}/`))) out.push(file);
   }
-  return undefined;
+  return out;
 }
 
 // The words of a command as the POSIX shell makes them: pieces next to each other are one word, quoted or not;
@@ -109,23 +117,84 @@ const expand = (command: string, env: NodeJS.ProcessEnv, home: string) => comman
 // alike.
 const anyPaths = (command: string) => [...command.matchAll(/(?:^|[^\w~.-])((?:~|\/)[^\s'"`;|&<>()$\\]*)/g)].map((m) => m[1]!);
 
-type Entry = { scope: string; origin: string; key: string; value: string };
+type Entry = { key: string; value: string };
 
-function entries(listing: string): Entry[] {
+// git config -z: each entry is the key, a newline and the value, and a key alone is git's true. With
+// --show-scope --show-origin, two fields come before each.
+function entries(listing: string, fields: number): (Entry & { scope?: string; origin?: string })[] {
   const parts = listing.split('\0');
-  const out: Entry[] = [];
-  for (let i = 0; i + 2 < parts.length; i += 3) {
-    const entry = parts[i + 2]!;
+  const out: (Entry & { scope?: string; origin?: string })[] = [];
+  for (let i = 0; i + fields < parts.length; i += fields + 1) {
+    const entry = parts[i + fields]!;
     const nl = entry.indexOf('\n');
-    // A key with no = after it is git's true.
-    out.push({ scope: parts[i]!, origin: parts[i + 1]!, key: (nl === -1 ? entry : entry.slice(0, nl)).toLowerCase(), value: nl === -1 ? 'true' : entry.slice(nl + 1) });
+    out.push({ ...(fields ? { scope: parts[i]!, origin: parts[i + 1]! } : {}), key: (nl === -1 ? entry : entry.slice(0, nl)).toLowerCase(), value: nl === -1 ? 'true' : entry.slice(nl + 1) });
   }
   return out;
 }
 
-// What git would run in dir, for every scope it reads, and the files it read that from. Empty where git
-// cannot say; this never throws.
-function look(dir: string, home: string, env: NodeJS.ProcessEnv): { programs: string[]; configs: string[] } {
+// What the person's environment sets for git as config: git reads these as the command scope, after every file.
+function fromEnv(env: NodeJS.ProcessEnv): Entry[] {
+  const out: Entry[] = [];
+  const count = Number(env.GIT_CONFIG_COUNT);
+  for (let i = 0; Number.isInteger(count) && i < Math.min(count, 1000); i++) {
+    const key = env[`GIT_CONFIG_KEY_${i}`];
+    if (key) out.push({ key: key.toLowerCase(), value: env[`GIT_CONFIG_VALUE_${i}`] ?? '' });
+  }
+  for (const m of (env.GIT_CONFIG_PARAMETERS ?? '').matchAll(/'([^']*)'(?:='((?:[^'\\]|\\.)*)')?/g)) out.push({ key: m[1]!.toLowerCase(), value: m[2] ?? 'true' });
+  // Programs git starts from the environment, in place of the settings that name them.
+  for (const name of ['GIT_SSH_COMMAND', 'GIT_SSH', 'GIT_EDITOR', 'GIT_SEQUENCE_EDITOR', 'GIT_PAGER', 'GIT_ASKPASS', 'SSH_ASKPASS', 'GIT_EXTERNAL_DIFF', 'VISUAL', 'EDITOR', 'PAGER']) {
+    if (env[name]) out.push({ key: 'core.editor', value: env[name]! });
+  }
+  return out;
+}
+
+// Every hook git runs, by name, from its hooks folder (githooks(5)).
+const HOOKS = ['applypatch-msg', 'pre-applypatch', 'post-applypatch', 'pre-commit', 'pre-merge-commit', 'prepare-commit-msg', 'commit-msg', 'post-commit', 'pre-rebase', 'post-checkout', 'post-merge', 'pre-push', 'pre-receive', 'update', 'proc-receive', 'post-receive', 'post-update', 'reference-transaction', 'push-to-checkout', 'pre-auto-gc', 'post-rewrite', 'sendemail-validate', 'fsmonitor-watchman', 'p4-changelist', 'p4-prepare-changelist', 'p4-post-changelist', 'p4-pre-submit', 'post-index-change'];
+
+// The repository a folder is in, as git finds it, read from the files: git's own answer needs a config it
+// can read.
+function findRepo(dir: string, home: string): { top?: string; gitDir: string; commonDir: string } | undefined {
+  for (let d = resolve(dir); ; d = dirname(d)) {
+    const dot = join(d, '.git');
+    let gitDir: string | undefined;
+    try {
+      if (statSync(dot).isDirectory()) gitDir = dot;
+      else gitDir = readFileSync(dot, 'utf8').match(/^gitdir:\s*(.+?)\s*$/m)?.[1];
+    } catch {}
+    if (gitDir) {
+      gitDir = resolve(d, gitDir);
+      let common = gitDir;
+      try {
+        common = resolve(gitDir, readFileSync(join(gitDir, 'commondir'), 'utf8').trim());
+      } catch {}
+      return { top: d, gitDir, commonDir: common };
+    }
+    // Above the home folder nothing is theirs.
+    if (d === home || dirname(d) === d) return undefined;
+  }
+}
+
+// The person's own checkouts of the repository: the folder its .git is in, and each worktree git keeps a
+// record of, wherever it sits.
+export function checkouts(commonDir: string): string[] {
+  const found = basename(commonDir) === '.git' ? [dirname(commonDir)] : [];
+  let records: string[] = [];
+  try {
+    records = readdirSync(join(commonDir, 'worktrees'));
+  } catch {}
+  for (const id of records) {
+    try {
+      const named = readFileSync(join(commonDir, 'worktrees', id, 'gitdir'), 'utf8').trim();
+      if (isAbsolute(named)) found.push(dirname(named));
+    } catch {}
+  }
+  return found;
+}
+
+// What git would run in dir, from every config file it could read there, those an include names whatever its
+// condition, and the environment; the files themselves; and the repository's own folders. Where git cannot
+// read a file, the file is still kept, and what it includes: this fails closed, and never throws.
+function look(dir: string, home: string, env: NodeJS.ProcessEnv): { programs: string[]; configs: string[]; repo: string[] } {
   const realHome = realOr(home) ?? home;
   const places = Object.fromEntries(CONFIG_PLACES.flatMap((k) => (env[k] === undefined ? [] : [[k, env[k]!]])));
   // The person's git finds a repository the home folder itself is kept in (dotfiles), so that one's config
@@ -133,49 +202,75 @@ function look(dir: string, home: string, env: NodeJS.ProcessEnv): { programs: st
   const ceiling = [dirname(realHome), env.GIT_CEILING_DIRECTORIES].filter(Boolean).join(delimiter);
   const run = (args: string[]) => {
     try {
-      return spawnSync('git', ['--no-pager', '--no-optional-locks', ...args], { cwd: dir, env: gitEnv({ HOME: realHome, ...places, GIT_CEILING_DIRECTORIES: ceiling }), stdio: ['ignore', 'pipe', 'ignore'], timeout: TIMEOUT_MS });
+      const r = spawnSync('git', ['--no-pager', '--no-optional-locks', ...args], { cwd: dir, env: gitEnv({ HOME: realHome, ...places, GIT_CEILING_DIRECTORIES: ceiling }), stdio: ['ignore', 'pipe', 'ignore'], timeout: TIMEOUT_MS });
+      return r.status === 0 ? r.stdout.toString() : undefined;
     } catch {
       return undefined;
     }
   };
-  const listing = run(['config', '--list', '--show-scope', '--show-origin', '-z']);
-  if (listing?.status !== 0) return { programs: [], configs: [] };
-  // Trimates' own overrides come in the command scope and turn these off for its own git, not the person's.
-  const all = entries(listing.stdout.toString()).filter((e) => e.scope !== 'command');
-  const last = new Map<string, string>();
-  for (const e of all) last.set(e.key, e.value);
-
-  let top: string | undefined | null = null;
+  const repo = existsSync(dir) ? findRepo(dir, realHome) : undefined;
   // git runs hooks and config commands from the top of the working tree, or from .git in a bare repository,
   // so a relative path in either is taken from there.
-  const base = () => {
-    if (top !== null) return top;
-    const where = run(['rev-parse', '--absolute-git-dir', '--show-toplevel']);
-    const lines = where?.stdout.toString().split('\n').filter(Boolean) ?? [];
-    top = lines.length === 2 ? lines[1] : lines.length === 1 ? lines[0] : undefined;
-    return top;
-  };
+  const base = repo?.top ?? repo?.gitDir;
   const absolute = (path: string): string | undefined => {
     const p = tilde(path, realHome);
     if (isAbsolute(p)) return p;
-    const from = base();
-    return from ? resolve(from, p) : undefined;
+    return base ? resolve(base, p) : undefined;
   };
-  // A word is a path when it reads as one: by ~, with a /, or as the value of an option (--root=/x).
-  const pathIn = (word: string) => {
+  // The paths a word reads as: by ~ or with a /, after an option's = (--root=/x), glued to a short option
+  // (-I/x), and each folder of a list (A=/x:/y).
+  const pathsIn = (word: string): string[] => {
     const w = word.includes('=') ? word.slice(word.indexOf('=') + 1) : word;
-    return w === '~' || w.startsWith('~/') || w.includes('/') ? absolute(w) : undefined;
+    const glued = /^-[A-Za-z](?=[/~])/.test(w) ? w.slice(2) : w;
+    const pieces = glued.includes(':') ? [glued, ...glued.split(':')] : [glued];
+    return pieces.flatMap((p) => (p === '~' || p.startsWith('~/') || p.includes('/') ? [absolute(p)] : [])).filter((p): p is string => p !== undefined);
   };
 
-  const programs: string[] = [];
-  const hooksPath = last.get('core.hookspath');
-  if (hooksPath) {
-    const path = absolute(hooksPath);
-    if (path) programs.push(path);
+  // Trimates' own overrides come in the command scope and turn these off for its own git, not the person's.
+  const listing = run(['config', '--list', '--show-scope', '--show-origin', '-z']);
+  const listed = listing ? entries(listing, 2).filter((e) => e.scope !== 'command') : [];
+  const fromWhere = (origin: string) => (isAbsolute(origin) ? origin : resolve(base ?? dir, origin));
+
+  const xdg = env.XDG_CONFIG_HOME || join(realHome, '.config');
+  const files = new Set<string>(listed.flatMap((e) => (e.origin?.startsWith('file:') ? [fromWhere(e.origin.slice(5))] : [])));
+  for (const f of env.GIT_CONFIG_GLOBAL !== undefined ? [env.GIT_CONFIG_GLOBAL] : [join(realHome, '.gitconfig'), join(xdg, 'git', 'config')]) files.add(f);
+  if (env.GIT_CONFIG_SYSTEM && !env.GIT_CONFIG_NOSYSTEM) files.add(env.GIT_CONFIG_SYSTEM);
+  if (repo) for (const f of [join(repo.commonDir, 'config'), join(repo.gitDir, 'config.worktree')]) files.add(f);
+
+  // Each file on its own, its includes not followed but read as files of their own, whatever their condition.
+  const all: Entry[] = [...listed, ...fromEnv(env)];
+  for (const file of files) {
+    if (files.size > 200) break;
+    if (!isAbsolute(file) || !existsSync(file)) continue;
+    const own = run(['config', '--file', file, '--no-includes', '--list', '-z']);
+    let included: string[];
+    if (own !== undefined) {
+      const read = entries(own, 0);
+      all.push(...read);
+      included = read.filter((e) => /^include(if\..+)?\.path$/.test(e.key)).map((e) => e.value);
+    } else {
+      // A file git cannot read: every path = line in it, as it could be once mended.
+      let text = '';
+      try {
+        text = readFileSync(file, 'utf8');
+      } catch {}
+      included = [...text.matchAll(/^\s*path\s*=\s*"?(.+?)"?\s*$/gim)].map((m) => m[1]!);
+    }
+    for (const named of included) {
+      const p = tilde(named, realHome);
+      files.add(isAbsolute(p) ? p : resolve(dirname(file), p));
+    }
   }
+
+  const programs: string[] = [];
   // Every value, not the last alone: git runs each credential helper it is given, and one set earlier and
   // overridden later costs nothing to guard.
   for (const { key, value: raw } of all) {
+    if (key === 'core.hookspath') {
+      const path = raw && absolute(raw);
+      if (path) programs.push(path);
+      continue;
+    }
     const bang = BANG.test(key);
     if (!(COMMAND.test(key) || (bang && raw.trimStart().startsWith('!')))) continue;
     const value = bang ? raw.trimStart().slice(1) : raw.trim();
@@ -185,49 +280,51 @@ function look(dir: string, home: string, env: NodeJS.ProcessEnv): { programs: st
       const found = absolute(path);
       if (found) programs.push(found);
     }
-    // A credential helper named bare is git's own git-credential-<name>, in git's own folder.
-    const first = said[0];
-    if (first && !pathIn(first) && !(key.startsWith('credential.') && key.endsWith('.helper'))) {
-      const found = onPath(first, env.PATH);
-      if (found) programs.push(found);
+    // A bare name is found on PATH; a credential helper's is git's git-credential-<name>.
+    const first = said.find((w) => !/^\w+=/.test(w));
+    if (first && pathsIn(first).length === 0) {
+      const helper = key.startsWith('credential.') && key.endsWith('.helper');
+      programs.push(...onPath(helper ? `git-credential-${first}` : first, env.PATH));
     }
     // A word with spaces in it is a quoted path, or a command a shell inside runs (sh -c): both are guarded,
     // the command by its own words.
     const paths = (ws: string[], depth: number): void => {
       for (const word of ws) {
-        const path = pathIn(word);
-        if (path) programs.push(path);
+        programs.push(...pathsIn(word));
         if (/\s/.test(word) && depth < 8) paths(words(word, env, realHome), depth + 1);
       }
     };
     paths(said, 0);
   }
-  // A file git read from, as git names it: relative, from the top of the working tree. Then the files it would
-  // read that set nothing yet, and every file an include names, there or not: a fenced program could write
-  // a hooks folder into any of them.
-  const fromTop = (path: string) => (isAbsolute(path) ? path : resolve(base() ?? dir, path));
-  const configs = all.flatMap((e) => (e.origin.startsWith('file:') ? [fromTop(e.origin.slice(5))] : []));
-  for (const e of all) {
-    if (!/^include(if\..+)?\.path$/.test(e.key) || !e.origin.startsWith('file:')) continue;
-    const named = tilde(e.value, realHome);
-    configs.push(isAbsolute(named) ? named : resolve(dirname(fromTop(e.origin.slice(5))), named));
-  }
-  const xdg = env.XDG_CONFIG_HOME || join(realHome, '.config');
-  configs.push(...(env.GIT_CONFIG_GLOBAL !== undefined ? [env.GIT_CONFIG_GLOBAL] : [join(realHome, '.gitconfig'), join(xdg, 'git', 'config')]));
-  if (env.GIT_CONFIG_SYSTEM && !env.GIT_CONFIG_NOSYSTEM) configs.push(env.GIT_CONFIG_SYSTEM);
-  const keep = (paths: string[]) => [...new Set(paths)].filter((p) => !unprotectable(settled(p), realHome));
-  return { programs: keep(programs), configs: keep(configs) };
+
+  // A folder every program needs, as a hooks folder, is kept by the hooks git would run from it.
+  const scratch = scratchRoots(env);
+  const keep = (paths: string[]) =>
+    [...new Set(paths)].flatMap((p) => {
+      const at = settled(p);
+      if (unprotectable(at, realHome, scratch)) return programs.includes(p) && all.some((e) => e.key === 'core.hookspath' && absolute(e.value) === p) && !at.startsWith('/dev') && at !== '/' ? HOOKS.map((h) => join(at, h)) : [];
+      return [p];
+    });
+  const own = repo ? [repo.gitDir, repo.commonDir, ...checkouts(repo.commonDir)] : [];
+  return { programs: keep(programs), configs: keep([...files]), repo: keep(own) };
 }
 
 export const gitPrograms = (dir: string, home: string, env: NodeJS.ProcessEnv = process.env): string[] => look(dir, home, env).programs;
 export const gitConfigFiles = (dir: string, home: string, env: NodeJS.ProcessEnv = process.env): string[] => look(dir, home, env).configs;
-// Both, from one look at git: what a fence around dir keeps.
+// All of it, from one look: what a fence around dir keeps.
 export function gitGuards(dir: string, home: string, env: NodeJS.ProcessEnv = process.env): string[] {
-  const { programs, configs } = look(dir, home, env);
-  return [...new Set([...programs, ...configs])];
+  const { programs, configs, repo } = look(dir, home, env);
+  return [...new Set([...programs, ...configs, ...repo])];
 }
 
-// A fence that refused writes to the home folder, or a folder above it, would refuse the agent's own state
-// folders and every scratch folder below it; one that refused /dev would break every program that writes to
-// /dev/null, which is also how people turn hooks off. git runs no hook from either.
-const unprotectable = (path: string, home: string) => path === '/' || path === home || home.startsWith(`${path}/`) || path === '/dev' || path.startsWith('/dev/');
+// The folders the fence leaves writable to every program, as named and as they really are, and the
+// temporary folder this process and the environment name.
+function scratchRoots(env: NodeJS.ProcessEnv): string[] {
+  const named = ['/tmp', '/var/tmp', '/var/folders', '/private/tmp', '/private/var/tmp', '/private/var/folders', tmpdir(), ...(env.TMPDIR ? [env.TMPDIR] : [])];
+  return [...new Set(named.flatMap((p) => [p.replace(/\/+$/, '') || '/', settled(p)]))];
+}
+
+// A fence that refused writes to the home folder, a temporary folder every program writes to, or a folder
+// above either, would refuse the agent's own state folders and every scratch folder; one that refused /dev
+// would break every program that writes to /dev/null, which is also how people turn hooks off.
+const unprotectable = (path: string, home: string, scratch: string[]) => path === '/' || path === '/dev' || path.startsWith('/dev/') || [home, ...scratch].some((r) => r === path || r.startsWith(`${path}/`));

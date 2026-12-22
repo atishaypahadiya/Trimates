@@ -1,10 +1,10 @@
-import { closeSync, constants, existsSync, fstatSync, lstatSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, realpathSync, rmSync, statSync } from 'node:fs';
+import { closeSync, constants, existsSync, fstatSync, lstatSync, mkdtempSync, openSync, readFileSync, readSync, realpathSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { onPath, startOf } from '../agents/detect.js';
 import { agentEnv } from '../agents/env.js';
 import type { Fence } from '../sandbox/fence.js';
-import { gitGuards } from '../sandbox/git-programs.js';
+import { checkouts, gitGuards } from '../sandbox/git-programs.js';
 import { launch, redact, shownLines } from '../sandbox/launch.js';
 import type { RunWorktree } from '../run/types.js';
 import { holdsSecrets, isSecret, projectRoot, tidy } from '../tools/paths.js';
@@ -190,22 +190,6 @@ function historyStores(commonDir: string): string[] {
       return false;
     }
   });
-}
-
-// The person's own checkouts of the repository: the folder its .git is in, and each worktree git keeps a record
-// of. Only the run's checkout is inspected, but the others can sit in a temporary folder the fence leaves
-// writable.
-function checkouts(commonDir: string): string[] {
-  const found = basename(commonDir) === '.git' ? [dirname(commonDir)] : [];
-  let records: string[] = [];
-  try {
-    records = readdirSync(join(commonDir, 'worktrees'));
-  } catch {}
-  for (const id of records) {
-    const named = gitLine(join(commonDir, 'worktrees', id, 'gitdir'))?.trim();
-    if (named && isAbsolute(named)) found.push(dirname(named));
-  }
-  return found;
 }
 
 const failed = (error: string, ms = 0, raw: string[] = []): InspectorResult => ({ status: 'error', counts: noCounts(), findings: [], error, ms, raw });

@@ -54,12 +54,13 @@ describe('core.hooksPath', () => {
     expect(gitPrograms(r.root, r.home, r.env)).toEqual([join(r.home, 'githooks', 'new')]);
   });
 
-  it('is the last one set, the local over the global, outside a repository the global alone', () => {
+  // Every one, not the last alone: one overridden now costs nothing to guard.
+  it('is every one set, the local and the global, outside a repository the global alone', () => {
     const r = repo();
     writeFileSync(r.global, '[core]\n\thooksPath = /opt/global-hooks\n');
     expect(gitPrograms(r.root, r.home, r.env)).toEqual(['/opt/global-hooks']);
     set(r.root, 'core.hooksPath', '/opt/local-hooks');
-    expect(gitPrograms(r.root, r.home, r.env)).toEqual(['/opt/local-hooks']);
+    expect(gitPrograms(r.root, r.home, r.env).sort()).toEqual(['/opt/global-hooks', '/opt/local-hooks']);
     expect(gitPrograms(temp('plain'), r.home, r.env)).toEqual(['/opt/global-hooks']);
   });
 
@@ -72,9 +73,17 @@ describe('core.hooksPath', () => {
     expect(gitPrograms(r.root, r.home, r.env)).toEqual(['/opt/local-hooks', '/opt/fsmonitor']);
   });
 
-  it('is dropped when it is the home folder, a folder above it, / or /dev/null, which a fence cannot refuse', () => {
+  // The home folder, or a folder above it, a fence cannot refuse whole; git runs from it only hooks by name.
+  it('is kept by each hook git would run from it when it is the home folder or a folder above it, and dropped for / or /dev/null', () => {
     const r = repo();
-    for (const value of ['~', r.home, dirname(r.home), '/', '/dev/null']) {
+    for (const value of ['~', r.home, dirname(r.home)]) {
+      set(r.root, 'core.hooksPath', value);
+      const at = value === '~' ? r.home : value;
+      const got = gitPrograms(r.root, r.home, r.env);
+      expect(got, value).toHaveLength(28);
+      expect(got, value).toEqual(expect.arrayContaining([join(at, 'pre-commit'), join(at, 'post-checkout'), join(at, 'post-index-change')]));
+    }
+    for (const value of ['/', '/dev/null']) {
       set(r.root, 'core.hooksPath', value);
       expect(gitPrograms(r.root, r.home, r.env), value).toEqual([]);
     }
@@ -118,12 +127,96 @@ describe('core.fsmonitor', () => {
   });
 });
 
-describe('when git cannot say', () => {
-  it('is empty, and does not throw', () => {
+describe('when git cannot read its config', () => {
+  // git refuses to run while a config file is broken, but a fenced program could mend it and set a hooks
+  // folder in the same write: every file git would read stays guarded, and those the broken one includes.
+  it('still guards every config file, the broken one and what it includes, and never throws', () => {
     const r = repo();
-    writeFileSync(join(r.root, '.git', 'config'), '[core\n\thooksPath = /opt/hooks\n');
-    expect(gitPrograms(r.root, r.home, r.env)).toEqual([]);
-    expect(gitPrograms(join(r.home, 'gone'), r.home, r.env)).toEqual([]);
+    const later = join(temp('later'), 'later.gitconfig');
+    writeFileSync(join(r.root, '.git', 'config'), `[core\n\thooksPath = /opt/hooks\n[include]\n\tpath = ${later}\n`);
+    expect(gitGuards(r.root, r.home, r.env)).toEqual(expect.arrayContaining([join(r.root, '.git', 'config'), later, r.global]));
+    expect(() => gitGuards(join(r.home, 'gone'), r.home, r.env)).not.toThrow();
+  });
+});
+
+describe("the person's other checkouts and the repository's own folder", () => {
+  // A checkout's .git file could be pointed at a repository of the fenced program's own, and the default
+  // hooks folder written, wherever they sit.
+  it('are guarded from a linked worktree, whose repository is elsewhere', () => {
+    const r = repo();
+    writeFileSync(join(r.root, 'README.md'), 'x\n');
+    git(r.root, 'add', '.');
+    git(r.root, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'x');
+    const other = join(temp('other'), 'wt');
+    git(r.root, 'worktree', 'add', '-q', '--detach', other);
+    const guards = gitGuards(other, r.home, r.env);
+    expect(guards).toEqual(expect.arrayContaining([join(r.root, '.git'), r.root, other]));
+  });
+});
+
+describe('includes whatever their condition', () => {
+  it('guards what a conditional include not in force here names, and the files it includes', () => {
+    const r = repo();
+    const work = join(temp('includeif'), 'work.gitconfig');
+    const deeper = join(temp('includeif-deeper'), 'deeper.gitconfig');
+    writeFileSync(work, `[core]\n\thooksPath = /opt/workhooks\n[include]\n\tpath = ${deeper}\n`);
+    writeFileSync(deeper, '[core]\n\tfsmonitor = /opt/deeper/fsm\n');
+    writeFileSync(r.global, `[includeIf "gitdir:/nowhere/work/"]\n\tpath = ${work}\n`);
+    expect(gitGuards(r.root, r.home, r.env)).toEqual(expect.arrayContaining([work, deeper, '/opt/workhooks', '/opt/deeper/fsm']));
+  });
+});
+
+describe('the temporary folders every program needs', () => {
+  // A home outside the temporary folder, so it does not hide them.
+  const outside = () => {
+    const home = realpathSync(mkdtempSync('/var/tmp/trimates-home-'));
+    dirs.push(home);
+    const root = join(home, 'shop');
+    mkdirSync(root);
+    git(root, 'init', '-q');
+    writeFileSync(join(home, 'gitconfig'), '');
+    return { home, root, env: { GIT_CONFIG_GLOBAL: join(home, 'gitconfig'), GIT_CONFIG_NOSYSTEM: '1', PATH: '/usr/bin:/bin' } as NodeJS.ProcessEnv };
+  };
+
+  it('are never guarded whole for an alias that only goes there', () => {
+    const r = outside();
+    const tmp = realpathSync(tmpdir());
+    set(r.root, 'alias.t', `!cd ${tmp} && ls /tmp /var/tmp /private/var/folders`);
+    const guards = gitGuards(r.root, r.home, r.env);
+    for (const g of guards) expect(tmp === g || tmp.startsWith(`${g}/`), g).toBe(false);
+    for (const g of ['/tmp', '/private/tmp', '/var/tmp', '/private/var/tmp', '/private/var/folders', '/var/folders']) expect(guards).not.toContain(g);
+  });
+
+  it('as a hooks folder, guard each hook git would run from it instead', () => {
+    const r = outside();
+    const tmp = realpathSync(tmpdir());
+    set(r.root, 'core.hooksPath', tmp);
+    const guards = gitGuards(r.root, r.home, r.env);
+    expect(guards).toEqual(expect.arrayContaining([join(tmp, 'pre-commit'), join(tmp, 'post-checkout'), join(tmp, 'fsmonitor-watchman')]));
+    expect(guards).not.toContain(tmp);
+  });
+});
+
+describe('what the environment says', () => {
+  it('guards the config and the programs the environment git runs with names', () => {
+    const r = repo();
+    const env = { ...r.env, GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'core.hooksPath', GIT_CONFIG_VALUE_0: '/opt/envhooks', GIT_CONFIG_PARAMETERS: "'core.fsmonitor'='/opt/param/fsm'", GIT_SSH_COMMAND: '/opt/ssh/wrap -v', EDITOR: '/opt/editor/ed' };
+    expect(gitGuards(r.root, r.home, env)).toEqual(expect.arrayContaining(['/opt/envhooks', '/opt/param/fsm', '/opt/ssh/wrap', '/opt/editor/ed']));
+  });
+});
+
+describe('a word that holds a path inside it', () => {
+  it('reads a glued short option, a list of folders, and a bare name an earlier temporary folder on PATH could shadow', () => {
+    const r = repo();
+    const early = temp('path-early');
+    const bin = temp('path-bin');
+    writeFileSync(join(bin, 'helper'), '#!/bin/sh\n');
+    chmodSync(join(bin, 'helper'), 0o755);
+    set(r.root, 'core.fsmonitor', 'perl -I/opt/plib PYTHONPATH=/opt/a:/opt/b helper');
+    set(r.root, 'credential.helper', 'store');
+    const guards = gitPrograms(r.root, r.home, { ...r.env, PATH: `${early}:/usr/bin:${bin}` });
+    expect(guards).toEqual(expect.arrayContaining(['/opt/plib', '/opt/a', '/opt/b', join(early, 'perl'), join(early, 'git-credential-store')]));
+    expect(guards.some((g) => g.includes('-I/'))).toBe(false);
   });
 });
 
@@ -180,23 +273,24 @@ describe('the config files git read them from', () => {
     writeFileSync(included, '[core]\n\tpager = less\n');
     set(r.root, 'include.path', included);
     writeFileSync(r.global, '[user]\n\tname = t\n');
-    expect(gitConfigFiles(join(r.root, 'src'), r.home, r.env).sort()).toEqual([join(r.root, '.git', 'config'), included, r.global].sort());
-    expect(gitConfigFiles(r.root, r.home, { ...r.env, GIT_CONFIG_GLOBAL: '/dev/null' }).sort()).toEqual([join(r.root, '.git', 'config'), included].sort());
+    // config.worktree too, which git reads once a repository turns it on.
+    expect(gitConfigFiles(join(r.root, 'src'), r.home, r.env).sort()).toEqual([join(r.root, '.git', 'config'), join(r.root, '.git', 'config.worktree'), included, r.global].sort());
+    expect(gitConfigFiles(r.root, r.home, { ...r.env, GIT_CONFIG_GLOBAL: '/dev/null' }).sort()).toEqual([join(r.root, '.git', 'config'), join(r.root, '.git', 'config.worktree'), included].sort());
   });
 
   it('are also the ones that set nothing yet: the global git would read, and a file an include names that is not there', () => {
     const r = repo();
     writeFileSync(r.global, '');
     set(r.root, 'include.path', '../later.gitconfig');
-    expect(gitConfigFiles(r.root, r.home, r.env).sort()).toEqual([join(r.root, '.git', 'config'), join(r.root, '.git', '..', 'later.gitconfig').replace('/.git/..', ''), r.global].sort());
+    expect(gitConfigFiles(r.root, r.home, r.env).sort()).toEqual([join(r.root, '.git', 'config'), join(r.root, '.git', 'config.worktree'), join(r.root, 'later.gitconfig'), r.global].sort());
     const { GIT_CONFIG_GLOBAL: _, ...noGlobal } = r.env;
     expect(gitConfigFiles(r.root, r.home, noGlobal)).toEqual(expect.arrayContaining([join(r.home, '.gitconfig'), join(r.home, '.config', 'git', 'config')]));
   });
 
-  it('and the programs come from one look at git, both together', () => {
+  it('and the programs and the repository come from one look, all together', () => {
     const r = repo();
     set(r.root, 'core.hooksPath', '/opt/hooks');
-    expect(gitGuards(r.root, r.home, r.env).sort()).toEqual(['/opt/hooks', join(r.root, '.git', 'config'), r.global].sort());
+    expect(gitGuards(r.root, r.home, r.env).sort()).toEqual(['/opt/hooks', join(r.root, '.git', 'config'), join(r.root, '.git', 'config.worktree'), r.global, join(r.root, '.git'), r.root].sort());
   });
 });
 

@@ -229,8 +229,9 @@ describe('a protected path that is a link, has one along it, or is not there yet
       ['remove', join(s, 'hooks')],
       ['rename', join(s, 'hooks'), join(s, 'hooks.x')],
       ['create', join(s, 'real', 'pre-commit')],
+      ['create', join(s, 'beside.txt')],
     ]);
-    expect(out).toEqual([`remove ${join(s, 'hooks')}: EPERM`, `rename ${join(s, 'hooks')}: EPERM`, `create ${join(s, 'real', 'pre-commit')}: EPERM`]);
+    expect(out).toEqual([`remove ${join(s, 'hooks')}: EPERM`, `rename ${join(s, 'hooks')}: EPERM`, `create ${join(s, 'real', 'pre-commit')}: EPERM`, `create ${join(s, 'beside.txt')}: done`]);
   });
 
   it('cannot have a link partway along it renamed away', async () => {
@@ -242,8 +243,9 @@ describe('a protected path that is a link, has one along it, or is not there yet
     const out = fenced({ protect: [join(s, 'a', 'via', 'hooks')], home: s }, [
       ['rename', join(s, 'a', 'via'), join(s, 'a', 'via.x')],
       ['remove', join(s, 'a', 'via')],
+      ['create', join(s, 'a', 'beside.txt')],
     ]);
-    expect(out).toEqual([`rename ${join(s, 'a', 'via')}: EPERM`, `remove ${join(s, 'a', 'via')}: EPERM`]);
+    expect(out).toEqual([`rename ${join(s, 'a', 'via')}: EPERM`, `remove ${join(s, 'a', 'via')}: EPERM`, `create ${join(s, 'a', 'beside.txt')}: done`]);
   });
 
   it('cannot be made, as a folder or a file, when it is not there yet', () => {

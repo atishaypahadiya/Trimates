@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { AgentRuns } from '../agents/runs.js';
 import { KERCKHOFFS } from '../inspectors/kerckhoffs.js';
@@ -138,11 +138,49 @@ describe("a coding agent cannot change the config that names what the person's g
     const notYet = readFileSync(included, 'utf8').split('= ')[1]!.trim();
     // A file made at the hooks folder's own name shows the guard: the folder is not there for a hook to go in.
     const planted = [global, included, notYet];
-    const out = (await askAgent(p, planted, { GIT_CONFIG_GLOBAL: global })).forModel;
+    const beside = join(dirname(notYet), 'beside.txt');
+    const out = (await askAgent(p, [...planted, beside], { GIT_CONFIG_GLOBAL: global })).forModel;
     for (const path of planted) expect(out).toContain(`write ${path}: EPERM`);
+    expect(out).toContain(`write ${beside}: done`);
     expect(readFileSync(global, 'utf8')).toBe(`[include]\n\tpath = ${included}\n`);
     expect(readFileSync(included, 'utf8')).toContain('hooksPath');
     expect(existsSync(notYet)).toBe(false);
+  }, 30_000);
+});
+
+describe("a coding agent cannot reach the person's git through another checkout", () => {
+  it("in a linked worktree, neither the repository's default hooks folder nor another checkout's .git, while a temporary folder stays writable", async () => {
+    const main = project();
+    git(main.root, 'add', '.');
+    git(main.root, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'x');
+    const elsewhere = temp('worktrees');
+    const p = { ...main, root: join(elsewhere, 'agent-wt') };
+    git(main.root, 'worktree', 'add', '-q', '--detach', p.root);
+    git(main.root, 'worktree', 'add', '-q', '--detach', join(elsewhere, 'other-wt'));
+    const hook = join(main.root, '.git', 'hooks', 'pre-commit');
+    const otherGit = join(elsewhere, 'other-wt', '.git');
+    const before = readFileSync(otherGit, 'utf8');
+    const control = join(temp('control'), 'notes.txt');
+    const out = (await askAgent(p, [hook, otherGit, control])).forModel;
+    expect(out).toContain(`write ${hook}: EPERM`);
+    expect(out).toContain(`write ${otherGit}: EPERM`);
+    expect(out).toContain(`write ${control}: done`);
+    expect(existsSync(hook)).toBe(false);
+    expect(readFileSync(otherGit, 'utf8')).toBe(before);
+  }, 30_000);
+
+  it('with an alias that goes to the temporary folder, can still write there', async () => {
+    // A home outside the temporary folder, which would otherwise hide a guard on it.
+    const home = realpathSync(mkdtempSync('/var/tmp/trimates-home-'));
+    dirs.push(home);
+    mkdirSync(join(home, '.trimates'));
+    const p = { home, trimatesHome: join(home, '.trimates'), root: join(home, 'shop') };
+    mkdirSync(p.root);
+    git(p.root, 'init', '-q', '-b', 'main');
+    git(p.root, 'config', 'alias.t', `!cd ${realpathSync(tmpdir())} && ls`);
+    const control = join(temp('control'), 'notes.txt');
+    const out = (await askAgent(p, [control])).forModel;
+    expect(out).toContain(`write ${control}: done`);
   }, 30_000);
 });
 
