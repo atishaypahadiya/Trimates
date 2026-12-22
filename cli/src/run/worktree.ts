@@ -486,9 +486,10 @@ export async function rebuildRunWorktree(wt: RunWorktree, base: string, keep: st
     await inCheckout(wt, ['cherry-pick', '--abort'], options);
     dropped.push(commit);
   }
-  const at = await inCheckout(wt, ['rev-parse', '--verify', 'HEAD', 'HEAD^{tree}'], options);
+  const at = await inCheckout(wt, ['rev-parse', 'HEAD', 'HEAD^{tree}'], options);
   const [head, tree] = at.stdout.trim().split('\n');
-  return at.code === 0 && head && tree ? { head, tree, kept, dropped } : { error: `git could not say where the checkout is: ${firstLine(at.stderr)}` };
+  const id = (s?: string): s is string => /^[0-9a-f]{40,64}$/.test(s ?? '');
+  return at.code === 0 && id(head) && id(tree) ? { head, tree, kept, dropped } : { error: `git could not say where the checkout is: ${firstLine(at.stderr)}` };
 }
 
 // A branch in the person's repository at commit, for the fixes that held; never one that is there already.

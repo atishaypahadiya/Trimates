@@ -159,6 +159,13 @@ describe('proving Kerckhoffs findings from its live report', () => {
     expect(proveLive(report([], { live: null }), 0)).toEqual({ error: 'the live report says no probe was sent' });
     expect(proveLive(JSON.stringify({ schema: 'report/1', status: 'complete', findings: [{ check: 'nosniff', severity: 'warning', message: 'm', detection: 'live', where: {} }], kerckhoffs: { live: { requests: 1, notes: [] } } }), 0)).toEqual({ findings: [], partial: '1 finding in the live report could not be read' });
   });
+
+  it('never calls a finding not reproducible when part of the report could not be read', () => {
+    const whole = report([{ check: 'nosniff', detection: ['static'] }]);
+    expect(states(proveLive(whole, 0))).toEqual(['nosniff not-reproducible']);
+    const torn = JSON.stringify({ ...JSON.parse(whole), findings: [...JSON.parse(whole).findings, { check: 'nosniff' }] });
+    expect(states(proveLive(torn, 0, hostOf(whole)))).toEqual(['nosniff couldnt-test: 1 finding in the live report could not be read']);
+  });
 });
 
 describe('the live checks Trimates knows', () => {
@@ -186,7 +193,7 @@ describe('trying a proved finding again after a fix', () => {
   });
 
   it('is still there when the probe sees it where it was seen, and not taken for fixed when seen on another route', () => {
-    expect(again(report([{ check: 'csp-missing', detection: ['live'], endpoints: [{ method: 'GET', route: '/' }] }, { check: 'cors-origin', detection: ['live'], endpoints: [{ method: 'GET', route: '/other' }] }]))).toEqual(['fixed', 'still: the live probe still sees it on GET /']);
+    expect(again(report([{ check: 'csp-missing', detection: ['live'], endpoints: [{ method: 'GET', route: '/' }] }, { check: 'cors-origin', detection: ['live'], endpoints: [{ method: 'GET', route: '/other' }] }]))).toEqual(['still: the live probe now sees it on GET /other, where it did not before', 'still: the live probe still sees it on GET /']);
     expect(again(report([{ check: 'cors-origin', detection: ['static', 'live'], endpoints: GET }]))).toEqual(['still: the live probe still sees it on GET /orders/:id', 'fixed']);
   });
 
@@ -194,6 +201,11 @@ describe('trying a proved finding again after a fix', () => {
     expect(again(report([], { status: 'partial', reason: 'live: the app stopped answering' }), 3)).toEqual(['unsure: the live probe was partial: live: the app stopped answering', 'unsure: the live probe was partial: live: the app stopped answering']);
     expect(again(report([], { live: { requests: 0, notes: [] } }), 0)).toEqual(['unsure: the live probe sent no request', 'unsure: the live probe sent no request']);
     expect(again(report([], { live: { requests: 4, notes: ['cors-origin: no route took an Origin header'] } }), 0)).toEqual(['unsure: the live probe did not run it: cors-origin: no route took an Origin header', 'fixed']);
+  });
+
+  it('is never fixed when part of the new report could not be read', () => {
+    const torn = JSON.stringify({ ...JSON.parse(report([])), findings: [{ check: 'cors-origin' }] });
+    expect(again(torn, 1)).toEqual(['unsure: 1 finding in the live report could not be read', 'unsure: 1 finding in the live report could not be read']);
   });
 
   it('says why when the new report cannot be relied on', () => {

@@ -78,6 +78,7 @@ function readLive(reportJson: string, probeExit: number | null, text: (s: string
 // Why the probe cannot vouch that it would have seen rule, or undefined when it can.
 function gapFor(rule: string, live: Live): string | undefined {
   if (live.partial) return `the live probe was partial: ${live.partial}`;
+  if (live.unread) return `${live.unread} finding${live.unread === 1 ? '' : 's'} in the live report could not be read`;
   if (!live.requests) return 'the live probe sent no request';
   const skipped = live.notes.find((n) => n.includes(rule));
   return skipped ? `the live probe did not run it: ${skipped}` : undefined;
@@ -126,6 +127,10 @@ export function reproveLive(before: string, after: string, afterExit: number | n
     if (!where) return { state: 'unsure', reason: 'the report that proved it does not say where the live probe saw it' };
     const still = now.entries.find((e) => seenLive(e) && e.place.rule === t.rule && (!where.length || e.routes.some((r) => where.includes(r))));
     if (still) return { state: 'still', reason: `the live probe still sees it${still.routes.length ? ` on ${still.routes[0]}` : ''}` };
+    // A fix can move what it fixes: the same check seen on a route where the probe never saw it before.
+    const before = new Set(was.entries.filter((e) => seenLive(e) && e.place.rule === t.rule).flatMap((e) => e.routes));
+    const moved = now.entries.find((e) => seenLive(e) && e.place.rule === t.rule && e.routes.some((r) => !before.has(r)));
+    if (moved) return { state: 'still', reason: `the live probe now sees it on ${moved.routes.find((r) => !before.has(r))}, where it did not before` };
     const gap = gapFor(t.rule, now);
     return gap ? { state: 'unsure', reason: gap } : { state: 'fixed' };
   });
