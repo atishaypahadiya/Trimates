@@ -46,6 +46,15 @@ export async function run() {
     // Installed by gh skill install, which records the repository and the ref it installed.
     writeFileSync(join(copy, 'SKILL.md'), '---\nname: itten\ndescription: x\nmetadata:\n    github-path: skills/itten\n    github-ref: v9.9.9\n    github-repo: https://github.com/o/itten\n    version: 9.9.9\n---\n# Itten\n');
     if (versionLine(copy) !== 'itten 9.9.9 v9.9.9 (skill installed from https://github.com/o/itten)') fails.push(`skill installed by gh: "${versionLine(copy)}"`);
+    // The copy Trimates bundles into its npm package: the commit it was exported from, as bundled.json records it.
+    const bundledCopy = join(tmp, 'bundled'); mkdirSync(bundledCopy);
+    writeFileSync(join(bundledCopy, 'package.json'), JSON.stringify({ version: '9.9.9' }));
+    writeFileSync(join(bundledCopy, 'bundled.json'), JSON.stringify({ repo: 'https://github.com/o/Trimates', path: 'packages/itten', commit: '0123456789abcdef0123456789abcdef01234567' }));
+    if (versionLine(bundledCopy) !== 'itten 9.9.9 0123456789abcdef0123456789abcdef01234567 (bundled from https://github.com/o/Trimates)') fails.push(`bundled by Trimates: "${versionLine(bundledCopy)}"`);
+    for (const bad of [{ repo: 'https://github.com/o/Trimates', commit: 'HEAD' }, { repo: 'file:///etc', commit: '0123456789abcdef0123456789abcdef01234567' }]) {
+      writeFileSync(join(bundledCopy, 'bundled.json'), JSON.stringify(bad));
+      if (versionLine(bundledCopy) !== unknown) fails.push(`a bundled.json not in Trimates' shape: "${versionLine(bundledCopy)}"`);
+    }
     const outer = join(tmp, 'outer'), vendored = join(outer, 'itten'); mkdirSync(vendored, { recursive: true });
     writeFileSync(join(vendored, 'package.json'), JSON.stringify({ version: '9.9.9' }));
     git(outer, 'init', '-q'); git(outer, 'add', '.'); git(outer, ...ident, 'commit', '-qm', 'x');

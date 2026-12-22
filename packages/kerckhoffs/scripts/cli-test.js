@@ -222,6 +222,15 @@ const unverifiable = (name, access) => {
   writeFileSync(join(own, 'package.json'), '{ "version": "9.9.10" }\n');
   ok('--version in a monorepo: an edit under packages/kerckhoffs is uncommitted changes', versionLine(own) === `kerckhoffs 9.9.10 ${head} (uncommitted changes)`, versionLine(own));
   ok('--version in a monorepo: a copy in another folder names no commit', versionLine(elsewhere) === 'kerckhoffs 9.9.9 commit unknown', versionLine(elsewhere));
+  // The copy Trimates bundles into its npm package: the commit it was exported from, as bundled.json records it.
+  writeFileSync(join(elsewhere, 'bundled.json'), JSON.stringify({ repo: 'https://github.com/o/Trimates', path: 'packages/kerckhoffs', commit: '0123456789abcdef0123456789abcdef01234567' }));
+  ok('--version of a copy Trimates bundled: the commit it was exported from', versionLine(elsewhere) === 'kerckhoffs 9.9.9 0123456789abcdef0123456789abcdef01234567 (bundled from https://github.com/o/Trimates)', versionLine(elsewhere));
+  for (const bad of [{ repo: 'https://github.com/o/Trimates', commit: 'HEAD' }, { repo: 'https://x y', commit: '0123456789abcdef0123456789abcdef01234567' }, { repo: 'file:///etc', commit: '0123456789abcdef0123456789abcdef01234567' }]) {
+    writeFileSync(join(elsewhere, 'bundled.json'), JSON.stringify(bad));
+    ok(`--version: a bundled.json not in the shape Trimates writes names no commit (${JSON.stringify(bad)})`, versionLine(elsewhere) === 'kerckhoffs 9.9.9 commit unknown', versionLine(elsewhere));
+  }
+  writeFileSync(join(own, 'bundled.json'), JSON.stringify({ repo: 'https://github.com/o/Trimates', commit: '0123456789abcdef0123456789abcdef01234567' }));
+  ok('--version: in its own checkout, git names the commit, not bundled.json', versionLine(own).startsWith(`kerckhoffs 9.9.10 ${head}`), versionLine(own));
   rmSync(mono, { recursive: true, force: true });
 }
 for (const [label, args] of [['no arguments', []], ['--out with no file', [clean, '--out']], ['--out alone', ['--out', join(OUT, 'x.json')]], ['--version with a directory', ['--version', clean, '--out', join(OUT, 'x.json')]]]) {
