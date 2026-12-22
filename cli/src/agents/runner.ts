@@ -24,6 +24,8 @@ export type AgentRequest = {
   env: NodeJS.ProcessEnv;
   // Folders the agent may not write in, whatever it is told: the project and Trimates' own home.
   protect: string[];
+  // Links guarded as themselves: see Fence.links.
+  links?: string[];
   // The home folder, whose credentials it may not read; and folders it may not read at all.
   home: string;
   hide?: string[];
@@ -66,7 +68,7 @@ export class ProcessRunner implements CodingAgentRunner {
 
     const args = adapter.args({ prompt, timeoutMs, ...(promptFile ? { promptFile } : {}) });
     const program = [...(adapter.pty ? [SCRIPT, '-q', '/dev/null'] : []), request.path, ...args];
-    const fence = { protect: request.protect, home: request.home, ...(adapter.state ? { state: adapter.state } : {}), ...(adapter.ownSecrets ? { ownSecrets: adapter.ownSecrets } : {}), ...(request.hide ? { hide: request.hide } : {}) };
+    const fence = { protect: request.protect, ...(request.links?.length ? { links: request.links } : {}), home: request.home, ...(adapter.state ? { state: adapter.state } : {}), ...(adapter.ownSecrets ? { ownSecrets: adapter.ownSecrets } : {}), ...(request.hide ? { hide: request.hide } : {}) };
     const env = agentEnv(request.env);
     for (const name of adapter.dropEnv ?? []) delete env[name];
 

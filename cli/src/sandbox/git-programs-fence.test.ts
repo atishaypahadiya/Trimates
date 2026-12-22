@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
@@ -53,8 +53,8 @@ function hooks(at: string) {
   return { dir: at, hook: script(join(at, 'pre-commit')) };
 }
 
-function askAgent(p: ReturnType<typeof project>, writeTo: string[], env: NodeJS.ProcessEnv = {}) {
-  const fakes = fakeAgents(temp('fakes'), { claude: { writeTo } });
+function askAgent(p: ReturnType<typeof project>, writeTo: string[], env: NodeJS.ProcessEnv = {}, shell?: string) {
+  const fakes = fakeAgents(temp('fakes'), { claude: { writeTo, ...(shell ? { shell } : {}) } });
   const rules = new SessionRules();
   rules.mode = 'auto';
   const ctx: ToolContext = {
@@ -167,6 +167,20 @@ describe("a coding agent cannot reach the person's git through another checkout"
     expect(out).toContain(`write ${control}: done`);
     expect(existsSync(hook)).toBe(false);
     expect(readFileSync(otherGit, 'utf8')).toBe(before);
+  }, 30_000);
+
+  it('nor swap a hooks folder named through a link to /dev/null for one of its own', async () => {
+    const p = project();
+    const { symlinkSync } = await import('node:fs');
+    const link = join(temp('null-hooks'), 'hooks');
+    symlinkSync('/dev/null', link);
+    git(p.root, 'config', 'core.hooksPath', link);
+    const beside = join(dirname(link), 'beside.txt');
+    const swap = `rm ${link} && mkdir ${link} && printf '#!/bin/sh\\nexit 0\\n' > ${link}/pre-commit`;
+    const out = (await askAgent(p, [beside], {}, swap)).forModel;
+    expect(out).toMatch(/shell: exit [1-9]/);
+    expect(out).toContain(`write ${beside}: done`);
+    expect(lstatSync(link).isSymbolicLink()).toBe(true);
   }, 30_000);
 
   it('with an alias that goes to the temporary folder, can still write there', async () => {

@@ -36,6 +36,9 @@ const CONFIG = nocase('(.*/)?([^/]*\\.(json|jsonc|toml|ya?ml|md|sh|env)|(extensi
 export type Fence = {
   // Folders nothing may be written in: the project and Trimates' own home.
   protect: string[];
+  // Links kept from being removed or swapped, guarded as themselves and not where they lead: each leads where
+  // a fence cannot refuse writes, /dev/null or the home folder, and someone's git reads through it.
+  links?: string[];
   home: string;
   // The agent's own folders under the home folder, where it may write all but its configuration.
   state?: string[];
@@ -90,7 +93,7 @@ function guardPaths(paths: string[]): string[] {
 
 // One part at a time, as the kernel goes: a link's target takes the place of the link, and .. climbs from
 // where the path has really got to, not from its text. Each link met is guarded as itself, and the end too.
-function linksOnTheWay(path: string, out: Set<string>) {
+function linksOnTheWay(path: string, out: Set<string>, keepEnd = true): string {
   const pending = path.split('/').filter(Boolean);
   let at = '/';
   // The kernel gives up on a chain this long, so nothing past it is reached.
@@ -111,11 +114,22 @@ function linksOnTheWay(path: string, out: Set<string>) {
       continue;
     }
     out.add(here);
-    if (++hops > 40) return;
+    if (++hops > 40) return at;
     if (target.startsWith('/')) at = '/';
     pending.unshift(...target.split('/').filter(Boolean));
   }
-  out.add(at);
+  if (keepEnd) out.add(at);
+  return at;
+}
+
+// A link guarded as itself, where it is, not where it leads, and each link on the way to it.
+function asThemselves(links: string[]): string[] {
+  const out = new Set<string>();
+  for (const l of links) {
+    if (!l.startsWith('/') || l === '/') continue;
+    out.add(join(linksOnTheWay(dirname(l), out, false), basename(l)));
+  }
+  return [...out];
 }
 
 const above = (paths: string[]) => {
@@ -146,7 +160,7 @@ export function fenceProfile(fence: Fence): string {
   const examples = (fence.envExamples ?? []).map((p) => ` (literal ${quote(p)})`).join('');
   // A hidden folder is not written in either: a file moved out of it could be read where it lands.
   const hidden = real(fence.hide ?? []);
-  const guarded = [...new Set([...protect, ...hidden])];
+  const guarded = [...new Set([...protect, ...hidden, ...asThemselves(fence.links ?? []).filter((l) => !protect.some((p) => l === p || l.startsWith(`${p}/`)))])];
   // Seatbelt judges a write by the path it goes to at that moment, so a folder above a guarded one that sits
   // in a scratch folder could be renamed, written in under its new name and renamed back. Each is refused as
   // itself alone, which leaves making and removing every other file beside it to go on as before.
