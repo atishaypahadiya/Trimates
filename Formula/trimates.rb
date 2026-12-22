@@ -1,8 +1,8 @@
 class Trimates < Formula
   desc "Three verifiers for your web app"
   homepage "https://github.com/atishaypahadiya/Trimates"
-  url "https://registry.npmjs.org/trimates/-/trimates-0.2.1.tgz"
-  sha256 "d8b1be7971444bcbcc43238e8a985048528cd686457884ddfd203b51fa2a4ae5"
+  url "https://registry.npmjs.org/trimates/-/trimates-0.2.2.tgz"
+  sha256 "1353fced05edc15cbcfa77da5a77cea3ad9bf3e5fe15af70b4af48c8bde86d17"
   license "MIT"
 
   depends_on "node"
