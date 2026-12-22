@@ -1,7 +1,9 @@
 import { lstatSync, mkdirSync, realpathSync, statSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
+import { envFileValues, hiding, hidingShapes, locatedValues } from '../inspectors/env-examples.js';
+import { locatedIn } from '../inspectors/kerckhoffs.js';
 import { inspectorOf } from '../inspectors/index.js';
-import { pageAddress, refusedFolder } from '../inspectors/runner.js';
+import { pageAddress, refusedFolder, reportText } from '../inspectors/runner.js';
 import { countOf, countsText, type InspectorAdapter, type InspectorResult } from '../inspectors/types.js';
 import { shortId } from '../run/ids.js';
 import { proveLive } from '../run/live-proof.js';
@@ -143,6 +145,14 @@ function forModel(plan: RunPlan, parts: PartResult[], said: Map<Inspector, strin
   ].join('\n\n');
 }
 
+// The VM ran the app's code, so a key hard-coded in it, or one of the person's own, can come back in what Kerckhoffs
+// saw live: its words are hidden and escaped as the static run's were here. The secrets its report locates are
+// read from this Mac's checkout of the same commit, never from what the VM wrote.
+function shownAsOnMac(folder: string, report: string, env: NodeJS.ProcessEnv): (s: string) => string {
+  const hide = hiding([...envFileValues(folder), ...locatedValues(folder, locatedIn(report))].sort((a, b) => b.length - a.length));
+  return (s) => reportText(hidingShapes(hide(s)), env);
+}
+
 // Kerckhoffs' findings as the static run found them, each proved on a copy of the app in a fresh VM, ruled
 // out, or not testable there, with why. Whatever goes wrong leaves each "couldn't test" with the reason.
 async function proveOnCopy(part: PartResult, proving: Proving, wt: RunWorktree, folder: string, head: string, rel: string, ctx: ToolContext): Promise<{ part: PartResult; ask?: string }> {
@@ -167,7 +177,7 @@ async function proveOnCopy(part: PartResult, proving: Proving, wt: RunWorktree, 
     };
   if (!r.report) return { part: all(`Kerckhoffs wrote no live report in the VM${r.probeExit === null ? '' : ` (exit ${r.probeExit})`}`) };
   const own = part.findings.map(({ inspector: _i, proof: _p, ...f }) => f);
-  const proved = proveLive(r.report, r.probeExit, own, ctx.env);
+  const proved = proveLive(r.report, r.probeExit, own, shownAsOnMac(folder, r.report, ctx.env));
   if ('error' in proved) return { part: all(proved.error) };
   return { part: { ...part, findings: proved.findings, ...(part.partial || proved.partial ? { partial: [part.partial, proved.partial].filter(Boolean).join('; ') } : {}) } };
 }

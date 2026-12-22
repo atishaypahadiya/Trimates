@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -494,6 +495,19 @@ describe('start_run proving on a copy', { timeout: 30_000 }, () => {
     expect(asked[0]!.reason).toContain('reaching only the npm and yarn registries and npm.pkg.github.com, then');
     expect(asked[0]!.reason).not.toContain('evil.example');
     expect(seen.seen[0]!.request.recipe.egress).toEqual(['registry.npmjs.org', 'npm.pkg.github.com']);
+  });
+
+  it('hides a secret the static run located, with no shape to know it by, when the app in the VM echoes it', async () => {
+    const token = randomBytes(15).toString('hex');
+    const line = `const token = '${token}';`;
+    const located = { check: 'secret-in-repo', severity: 'error' as const, file: 'server.js', line: 1, column: line.indexOf(token) + 1, message: 'A hard-coded token.', kerckhoffs: { secret: { length: token.length } } };
+    const vm = report1([located]);
+    vm.findings.push({ ...report1([{ check: 'error-detail', severity: 'warning', endpoint: 'GET /', message: `The error page shows ${token}` }]).findings[0]!, detection: ['live'] });
+    const { ctx } = withProver({ files: { 'package.json': PKG, 'server.js': `${line}\n` }, kerckhoffs: { report: report1([located]), exit: 1 } }, prover({ appStarted: true, probeExit: 1, report: JSON.stringify({ ...vm, kerckhoffs: { live: { requests: 2, notes: [] } } }) }).p);
+    const { outcome, forModel } = await start(ctx, { inspectors: ['kerckhoffs'] });
+    expect(outcome.run!.parts[0]!.findings.map((f) => f.rule)).toEqual(['secret-in-repo', 'error-detail']);
+    expect(JSON.stringify(outcome)).not.toContain(token);
+    expect(forModel).not.toContain(token);
   });
 
   it('makes no VM when Kerckhoffs found nothing to prove', async () => {

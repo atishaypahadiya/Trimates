@@ -1,6 +1,5 @@
 import { shapeSecret } from '../inspectors/kerckhoffs.js';
 import { readFinding } from '../inspectors/report.js';
-import { reportText } from '../inspectors/runner.js';
 import type { Finding } from '../inspectors/types.js';
 import type { ProofState, ProvedFinding } from './types.js';
 
@@ -18,15 +17,14 @@ const clean = (s: string, max = 300) => s.replace(/[^\x20-\x7e]/g, '').slice(0, 
 const strings = (v: unknown): string[] | undefined => (Array.isArray(v) && v.every((x) => typeof x === 'string') ? (v as string[]) : undefined);
 const record = (v: unknown): Record<string, unknown> => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
 
-// Each text of a finding as the static run's were made on this Mac, so one found in both compares equal.
-function entryOf(v: unknown, env: NodeJS.ProcessEnv): Entry | undefined {
+// text: how this Mac's run made each text of its findings fit to show, so one found in both compares equal.
+function entryOf(v: unknown, text: (s: string) => string): Entry | undefined {
   const read = readFinding(v, shapeSecret);
-  const text = (s: string) => reportText(s, env);
   const finding = read && { ...read, rule: text(read.rule), file: text(read.file), message: text(read.message), ...(read.snippet ? { snippet: text(read.snippet) } : {}) };
   const detection = strings(record(v).detection);
   if (!finding || !detection?.length) return undefined;
   const eps = record(record(v).where).endpoints;
-  const routes = Array.isArray(eps) ? eps.flatMap((e) => (typeof record(e).method === 'string' && typeof record(e).route === 'string' ? [`${clean(record(e).method as string, 20)} ${clean(record(e).route as string)}`] : [])) : [];
+  const routes = Array.isArray(eps) ? eps.flatMap((e) => (typeof record(e).method === 'string' && typeof record(e).route === 'string' ? [`${clean(text(record(e).method as string), 20)} ${clean(text(record(e).route as string))}`] : [])) : [];
   return { finding, detection, routes };
 }
 
@@ -37,7 +35,7 @@ const samePlace = (a: Finding, b: Finding) => a.rule === b.rule && a.file === b.
 // report: a static finding the probe confirmed carries detection "live", and what the probe saw on its own
 // is a finding of its own. The findings are the static run's on this Mac, since the copy lacks the history
 // and the .env files; each is looked up in that report by check and place.
-export function proveLive(reportJson: string, probeExit: number | null, host: Finding[], env: NodeJS.ProcessEnv): { findings: ProvedFinding[]; partial?: string } | { error: string } {
+export function proveLive(reportJson: string, probeExit: number | null, host: Finding[], text: (s: string) => string): { findings: ProvedFinding[]; partial?: string } | { error: string } {
   if (probeExit === null) return { error: 'Kerckhoffs did not run in the VM' };
   if (probeExit !== 0 && probeExit !== 1 && probeExit !== 2 && probeExit !== 3) return { error: `Kerckhoffs failed in the VM (exit ${probeExit})` };
   let r: Record<string, unknown>;
@@ -47,18 +45,18 @@ export function proveLive(reportJson: string, probeExit: number | null, host: Fi
     return { error: 'the live report is not JSON' };
   }
   if (r.schema !== 'report/1' || !Array.isArray(r.findings)) return { error: 'the live report is not report/1' };
-  const reason = typeof r.reason === 'string' ? clean(r.reason, 1000) : undefined;
+  const reason = typeof r.reason === 'string' ? clean(text(r.reason), 1000) : undefined;
   if (r.status === 'refused' || probeExit === 2) return { error: `Kerckhoffs refused the live probe: ${reason ?? 'no reason given'}` };
   if (r.status !== 'complete' && r.status !== 'partial') return { error: 'the live report has no status' };
   const live = record(record(r.kerckhoffs).live);
   if (!Object.keys(live).length) return { error: 'the live report says no probe was sent' };
   const requests = typeof live.requests === 'number' ? live.requests : 0;
-  const notes = (strings(live.notes) ?? []).map((n) => clean(n, 500));
+  const notes = (strings(live.notes) ?? []).map((n) => clean(text(n), 500));
 
   const entries: Entry[] = [];
   let unread = 0;
   for (const v of r.findings) {
-    const e = entryOf(v, env);
+    const e = entryOf(v, text);
     if (e) entries.push(e);
     else unread++;
   }

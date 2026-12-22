@@ -93,7 +93,7 @@ export function shapeSecret(written: Record<string, unknown>, f: Finding): Findi
 }
 
 // Where each secret is, for Trimates to read and hide: the place a finding about one gives.
-function locatedIn(report: string): Located[] {
+export function locatedIn(report: string): Located[] {
   let r: unknown;
   try {
     r = JSON.parse(report);
