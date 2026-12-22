@@ -30,7 +30,8 @@ while (( $# )); do
   esac
 done
 [[ -f $bundle && -f $recipe && -d $tool && -n $out && $cpus =~ ^[0-9]+$ && $memory =~ ^[0-9]+$ ]] || { sed -n '7p' "$0" >&2; exit 2; }
-git bundle verify -q "$bundle" 2>/dev/null || { echo "launch: $bundle is not a git bundle" >&2; exit 2; }
+# list-heads, not verify: verify reads whatever repository the runner was started in.
+git bundle list-heads "$bundle" 2>/dev/null | grep -q ' HEAD$' || { echo "launch: $bundle is not a git bundle with a HEAD" >&2; exit 2; }
 
 mkdir -p "$out"
 out=$(cd "$out" && pwd)
@@ -47,7 +48,7 @@ LOG_CAP=$(( 2 * 1024 * 1024 ))
 capped() { LC_ALL=C tr -cd '\11\12\40-\176' | { head -c "$LOG_CAP"; cat >/dev/null; } >>"$log"; }
 stage() { guest /opt/vmrun/guest.sh "$1" 2>&1 | capped; return "${PIPESTATUS[0]}"; }
 
-"$here/shared-machine.sh" "$name"
+bash "$here/shared-machine.sh" "$name"
 
 cleanup() {
   local code=$?
@@ -60,6 +61,10 @@ cleanup() {
   exit "$code"
 }
 trap cleanup EXIT
+# A stop from Trimates still deletes the VM: without these, bash dies of the
+# signal and skips the EXIT trap.
+trap 'exit 143' TERM
+trap 'exit 130' INT
 
 sed -e "s/^cpus: CPUS$/cpus: $cpus/" -e "s/MEMORYGiB/${memory}GiB/" "$here/lima.yaml" > "$out/lima.yaml"
 started=$(date +%s)
@@ -80,7 +85,9 @@ if [[ -n $agent ]]; then
 fi
 
 limactl shell --workdir / "$name" sudo install -d -m 0755 /opt/vmrun
-limactl shell --workdir / "$name" sudo install -d -m 0777 /opt/vmrun/in
+# Staged where only Lima's own user can write; root installs from there.
+me=$(limactl shell --workdir / "$name" id -un)
+limactl shell --workdir / "$name" sudo install -d -m 0700 -o "$me" /opt/vmrun/in
 limactl copy "$here/../guest/guest.sh" "$name:/opt/vmrun/in/guest.sh" >>"$log" 2>&1
 limactl copy "$recipe" "$name:/opt/vmrun/in/recipe.json" >>"$log" 2>&1
 guest install -m 0755 /opt/vmrun/in/guest.sh /opt/vmrun/guest.sh
@@ -89,18 +96,24 @@ guest install -m 0644 /opt/vmrun/in/recipe.json /opt/vmrun/recipe.json
 say "provision"
 stage provision
 
-# The inspector goes in before any project code, without its own git history.
-tar -czf "$out/tool.tgz" -C "$tool" --exclude .git --exclude node_modules/.cache .
-limactl copy "$out/tool.tgz" "$name:/opt/vmrun/in/tool.tgz" >>"$log" 2>&1
-guest install -m 0600 /opt/vmrun/in/tool.tgz /opt/vmrun/tool.tgz
-stage tool
-
 limactl copy "$bundle" "$name:/opt/vmrun/in/repo.bundle" >>"$log" 2>&1
-guest install -m 0644 /opt/vmrun/in/repo.bundle /opt/vmrun/repo.bundle
+guest install -m 0600 /opt/vmrun/in/repo.bundle /opt/vmrun/repo.bundle
+# The staging folder is not root's, so it is gone before any project code runs.
 guest rm -rf /opt/vmrun/in
 
 say "install"
 stage install
+stage seal
+
+# The inspector goes in only after install, which may reach hosts the
+# lockfile names, chosen by the project's author; the seal stage raises the
+# run wall and ends what install started before it comes. Its own history and private notes stay on the Mac.
+guest install -d -m 0700 -o "$me" /opt/vmrun/in
+tar -czf "$out/tool.tgz" -C "$tool" --exclude ./.git --exclude ./private --exclude './.env*' --exclude ./node_modules/.cache .
+limactl copy "$out/tool.tgz" "$name:/opt/vmrun/in/tool.tgz" >>"$log" 2>&1
+guest install -m 0600 /opt/vmrun/in/tool.tgz /opt/vmrun/tool.tgz
+guest rm -rf /opt/vmrun/in
+stage tool
 
 say "run"
 stage run

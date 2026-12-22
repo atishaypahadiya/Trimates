@@ -50,6 +50,34 @@ describe("the proving VM's settings", () => {
     expect(run.indexOf('phase wall-run wall_run')).toBeGreaterThan(-1);
     expect(run.indexOf('phase wall-run wall_run')).toBeLessThan(run.indexOf('phase canary canary'));
     expect(run.indexOf('phase canary canary')).toBeLessThan(run.indexOf('systemd-run'));
-    expect(guest).toMatch(/holds: \(\(\$probes \| all\(\.result == "blocked"\)\)/);
+    expect(guest).toMatch(/holds: \(\(\$probes \| length\) == \$asked and \(\$probes \| all\(\.result == "blocked"\)\)/);
+  });
+
+  it('counts a wall probe that said nothing, or anything but blocked, as one that got through', () => {
+    const guest = read('guest/guest.sh');
+    expect(guest).toContain(`result_of() { [[ $(cat "$1" 2>/dev/null) == blocked ]] && echo blocked || echo reached; }`);
+    const closed = guest.slice(guest.indexOf('dns_closed() {'), guest.indexOf('provision() {'));
+    expect(closed).toMatch(/\bwait\n/);
+    expect(closed).toMatch(/\[\[ \$\(result_of "\$d\/\$i"\) == blocked \]\] \|\| \{ .*return 3; \}/);
+  });
+
+  it('puts the inspector in only after install, behind the run wall, with nothing install started still running', () => {
+    const launch = read('host/launch.sh');
+    expect(launch.indexOf('stage install')).toBeLessThan(launch.indexOf('stage seal'));
+    expect(launch.indexOf('stage seal')).toBeLessThan(launch.indexOf('guest install -d -m 0700 -o "$me" /opt/vmrun/in'));
+    expect(launch.indexOf('guest install -d -m 0700 -o "$me" /opt/vmrun/in')).toBeLessThan(launch.indexOf('tar -czf "$out/tool.tgz"'));
+    expect(launch.indexOf('stage tool')).toBeGreaterThan(launch.indexOf('tar -czf "$out/tool.tgz"'));
+    const seal = read('guest/guest.sh').match(/^seal\(\) \{\n([\s\S]*?)\n\}/m)![1]!;
+    expect(seal.split('\n').map((l) => l.trim())).toEqual(['systemctl stop squid', 'wall_run', 'pkill -KILL -u "$APP_USER" || true']);
+  });
+
+  it("stages the bundle where only root reads it, and takes away the staging folder, which is not root's, before project code runs", () => {
+    const launch = read('host/launch.sh');
+    expect(launch).toContain("guest install -m 0600 /opt/vmrun/in/repo.bundle /opt/vmrun/repo.bundle\n# The staging folder is not root's, so it is gone before any project code runs.\nguest rm -rf /opt/vmrun/in\n");
+    expect(launch).not.toMatch(/0777/);
+    expect(launch.indexOf('guest rm -rf /opt/vmrun/in')).toBeLessThan(launch.indexOf('stage install'));
+    const clone = read('guest/guest.sh').match(/^clone\(\) \{\n([\s\S]*?)\n\}/m)![1]!;
+    expect(clone).not.toMatch(/as_app/);
+    expect(clone.indexOf('rm -rf "$WORK/.git" /opt/vmrun/repo.bundle')).toBeLessThan(clone.indexOf('chown -R -h "$APP_USER:$APP_USER" "$WORK"'));
   });
 });

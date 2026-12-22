@@ -13,7 +13,8 @@ set -euo pipefail
 
 what=${1:-vm}
 limit=${VMRUN_WAIT_S:-600}
-# Erlang's 30 held Supabase's images; Trimates' VM holds only the app and the inspector.
+# A Kerckhoffs proving VM used 2.5 GB. Erlang's 30 held Supabase's images, so
+# Erlang's proving here will need a higher floor of its own.
 min_free=${VMRUN_MIN_FREE_GIB:-15}
 lima_home=${LIMA_HOME:-$HOME/.lima}
 lock_dir=${ITTEN_LOCK_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/itten/locks}

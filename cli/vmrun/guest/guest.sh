@@ -62,27 +62,39 @@ upstream_dns() {
   echo "$servers"
 }
 
+# Every probe at once, each writing its own result: blocked when its command
+# failed, reached when it succeeded. A probe that wrote nothing, or anything
+# else, counts as reached, so a check that cannot be read never passes.
+attempt() {
+  local d=$1 id=$2; shift 2
+  ( if "$@" >/dev/null 2>&1; then echo reached; else echo blocked; fi > "$d/$id" ) &
+}
+result_of() { [[ $(cat "$1" 2>/dev/null) == blocked ]] && echo blocked || echo reached; }
+
+proxy_passes() {
+  local code
+  code=$(runuser -u "$APP_USER" -- curl -s -o /dev/null -w '%{http_code}' --max-time 5 --proxy "$PROXY" "$1" || true)
+  [[ $code != 403 && $code != 000 ]]
+}
+
 # A fresh name each time, so a cached answer cannot pass for a query that
-# got out.
+# got out. Through the proxy too: a name it does not allow and a bare address
+# must both be refused, and refused without the proxy asking anyone about them.
 dns_closed() {
-  local who name
+  local d n=0 who target i
+  d=$(mktemp -d)
   for who in root "$APP_USER"; do
-    name=trimates-$(date +%s%N)-$who.example.com
-    if timeout 8 runuser -u "$who" -- getent hosts "$name" >/dev/null 2>&1 || timeout 8 runuser -u "$who" -- getent hosts example.com >/dev/null 2>&1; then
-      echo "guest: $who can resolve names past the proxy; not installing" >&2
-      return 3
-    fi
+    attempt "$d" $((n++)) timeout 8 runuser -u "$who" -- getent hosts "trimates-$(date +%s%N)-$who.example.com"
+    attempt "$d" $((n++)) timeout 8 runuser -u "$who" -- getent hosts example.com
   done
-  # Through the proxy too: a name it does not allow and a bare address must
-  # both be refused, and refused without the proxy asking anyone about them.
-  local target code
   for target in "https://trimates-$(date +%s%N).example.com/" https://1.1.1.1/ "http://trimates-$(date +%s%N).example.com/" http://192.168.5.2/; do
-    code=$(runuser -u "$APP_USER" -- curl -s -o /dev/null -w '%{http_code}' --max-time 5 --proxy "$PROXY" "$target" || true)
-    if [[ $code != 403 && $code != 000 ]]; then
-      echo "guest: the proxy passed $target (HTTP $code); not installing" >&2
-      return 3
-    fi
+    attempt "$d" $((n++)) proxy_passes "$target"
   done
+  wait
+  for (( i = 0; i < n; i++ )); do
+    [[ $(result_of "$d/$i") == blocked ]] || { echo "guest: probe $i got past the install wall; not installing" >&2; rm -rf "$d"; return 3; }
+  done
+  rm -rf "$d"
 }
 
 provision() {
@@ -132,8 +144,16 @@ provision() {
   systemctl restart squid
 }
 
-# The inspector arrives before any project code, owned by root and read-only
-# to everyone else, so neither the app nor the probe can change it.
+# seal, then tool: the inspector arrives after install, behind the run wall,
+# with nothing install started still running: what install could reach, a host the lockfile names,
+# never sees it. Owned by root and read-only to everyone else, so neither the
+# app nor the probe can change it.
+seal() {
+  systemctl stop squid
+  wall_run
+  pkill -KILL -u "$APP_USER" || true
+}
+
 tool() {
   install -d -m 0755 /opt/vmrun/tool
   tar -xzf /opt/vmrun/tool.tgz -C /opt/vmrun/tool --no-same-owner
@@ -196,18 +216,23 @@ as_app() {
 
 app_env() { jq -r '(.env // {}) | to_entries[] | "\(.key)=\(.value)"' "$R"; }
 
+# As root, from a bundle only root can read: the history holds every .env ever
+# committed, and the app's user gets the tree alone, once both are gone. git
+# runs no hook or filter from a bundle; a link in the tree is handed over as a
+# link, never followed.
 clone() {
   local sha; sha=$(recipe .sha)
-  install -d -o "$APP_USER" -g "$APP_USER" -m 0755 "$WORK"
-  as_app git clone -q /opt/vmrun/repo.bundle "$WORK"
-  as_app git -C "$WORK" checkout -q --detach "$sha"
-  [[ $(as_app git -C "$WORK" rev-parse HEAD) == "$sha" ]] || { echo "guest: the clone is not at $sha" >&2; exit 2; }
+  local g=(git -c core.hooksPath=/dev/null -c core.fsmonitor=false -c protocol.allow=never -c protocol.file.allow=always)
+  "${g[@]}" clone -q --no-checkout /opt/vmrun/repo.bundle "$WORK"
+  "${g[@]}" -C "$WORK" checkout -q --detach "$sha"
+  [[ $("${g[@]}" -C "$WORK" rev-parse HEAD) == "$sha" ]] || { echo "guest: the clone is not at $sha" >&2; exit 2; }
   # A tracked .env is someone's real configuration; the copy runs on the
   # recipe's dummy values only.
-  as_app git -C "$WORK" ls-files -z -- '.env' '.env.*' '**/.env' '**/.env.*' | tr '\0' '\n' | grep -v '\.env\.example$' > "$OUT/.env-removed" || true
+  "${g[@]}" -C "$WORK" ls-files -z -- '.env' '.env.*' '**/.env' '**/.env.*' | tr '\0' '\n' | grep -v '\.env\.example$' > "$OUT/.env-removed" || true
   while IFS= read -r f; do [[ -z $f ]] || rm -f "$WORK/$f"; done < "$OUT/.env-removed"
-  # The history holds every .env ever committed; the copy needs only the tree.
   rm -rf "$WORK/.git" /opt/vmrun/repo.bundle
+  chown -R -h "$APP_USER:$APP_USER" "$WORK"
+  chmod 0755 "$WORK"
 }
 
 egress_report() {
@@ -242,20 +267,28 @@ install_stage() {
 }
 
 canary() {
-  local out='[]' target code who
+  local d n=0 target who i
+  local -a asked=()
+  d=$(mktemp -d)
   for target in https://1.1.1.1/ https://example.com/ http://192.168.5.2/ http://host.lima.internal/; do
     for who in root "$APP_USER" "$PROBE_USER"; do
-      if runuser -u "$who" -- curl -sS -o /dev/null --max-time 4 "$target" 2>/dev/null; then code=reached; else code=blocked; fi
-      out=$(jq --arg t "$target" --arg w "$who" --arg c "$code" '. + [{ target: $t, as: $w, result: $c }]' <<<"$out")
+      asked+=("$target $who")
+      attempt "$d" $((n++)) runuser -u "$who" -- curl -sS -o /dev/null --max-time 4 "$target"
     done
   done
+  wait
+  local out='[]'
+  for (( i = 0; i < n; i++ )); do
+    out=$(jq --arg t "${asked[$i]% *}" --arg w "${asked[$i]##* }" --arg c "$(result_of "$d/$i")" '. + [{ target: $t, as: $w, result: $c }]' <<<"$out")
+  done
+  rm -rf "$d"
   local sudo_ok=false nft_ok=false
   for who in "$APP_USER" "$PROBE_USER"; do
     runuser -u "$who" -- sudo -n true 2>/dev/null && sudo_ok=true
     runuser -u "$who" -- nft list ruleset >/dev/null 2>&1 && nft_ok=true
   done
-  jq -n --argjson probes "$out" --argjson sudo "$sudo_ok" --argjson nft "$nft_ok" \
-    '{ probes: $probes, unprivilegedHasSudo: $sudo, unprivilegedReadsFirewall: $nft, holds: (($probes | all(.result == "blocked")) and ($sudo | not) and ($nft | not)) }' > "$OUT/.canary"
+  jq -n --argjson probes "$out" --argjson asked "$n" --argjson sudo "$sudo_ok" --argjson nft "$nft_ok" \
+    '{ probes: $probes, unprivilegedHasSudo: $sudo, unprivilegedReadsFirewall: $nft, holds: (($probes | length) == $asked and ($probes | all(.result == "blocked")) and ($sudo | not) and ($nft | not)) }' > "$OUT/.canary"
   jq -e .holds "$OUT/.canary" >/dev/null || { echo "guest: the wall does not hold; not starting the app" >&2; jq . "$OUT/.canary" >&2; return 3; }
 }
 
@@ -322,6 +355,7 @@ run_stage() {
 valid_recipe
 case $stage in
   provision) mkdir -p "$OUT"; : > "$OUT/.phases"; phase provision provision ;;
+  seal) seal ;;
   tool) tool ;;
   install) install_stage ;;
   run) run_stage ;;
