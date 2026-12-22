@@ -407,6 +407,11 @@
       ],
       "changed": []
      }
+    },
+    "files": {
+     "checked": 1,
+     "before": 0,
+     "unchecked": 0
     }
    }
   }

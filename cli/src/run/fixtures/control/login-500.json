@@ -11,7 +11,7 @@
    {
     "check": "auth-rate-limit",
     "severity": "error",
-    "message": "POST /api/login is an authentication route with no rate limit: a script can try passwords, codes or sign-ups as fast as the server answers. Limit attempts per account (or email) and per client address, and say what the limits are. Confirmed live: POST /api/login answered 105 wrong sign-in attempts, one at a time, in 5 rounds of 21 under a new name each, with no 429, no Retry-After on a refusal and no falling RateLimit-Remaining, and no round slowed (each round's last five attempts against the probe's first, all less a control GET /api/health (sent before the first attempt and after each round's burst); slowed is a median over 1.5 times 0.2 ms plus 50 ms: 0.0 ms, 0.0 ms, 0.0 ms, 0.0 ms, 0.0 ms): nothing limits guessing. (observed live on http://127.0.0.1:3000.)",
+    "message": "POST /api/login is an authentication route with no rate limit: a script can try passwords, codes or sign-ups as fast as the server answers. Limit attempts per account (or email) and per client address, and say what the limits are. Confirmed live: POST /api/login answered 105 wrong sign-in attempts, one at a time, in 5 rounds of 21 under a new name each, with no 429, no Retry-After on a refusal and no falling RateLimit-Remaining, and no round slowed (each round's last five attempts against the probe's first, all less a control GET /api/health (sent before the first attempt and after each round's burst); slowed is a median over 1.5 times 0.0 ms plus 50 ms: 0.0 ms, 0.0 ms, 0.0 ms, 0.0 ms, 0.1 ms): nothing limits guessing. (observed live on http://127.0.0.1:3000.)",
     "detection": [
      "static",
      "live"
@@ -218,7 +218,7 @@
      {
       "check": "auth-rate-limit",
       "severity": "error",
-      "message": "POST /api/login is an authentication route with no rate limit: a script can try passwords, codes or sign-ups as fast as the server answers. Limit attempts per account (or email) and per client address, and say what the limits are. Confirmed live: POST /api/login answered 105 wrong sign-in attempts, one at a time, in 5 rounds of 21 under a new name each, with no 429, no Retry-After on a refusal and no falling RateLimit-Remaining, and no round slowed (each round's last five attempts against the probe's first, all less a control GET /api/health (sent before the first attempt and after each round's burst); slowed is a median over 1.5 times 0.0 ms plus 50 ms: 0.0 ms, 0.0 ms, 0.0 ms, 0.0 ms, 0.1 ms): nothing limits guessing. (observed live on http://127.0.0.1:3000.)",
+      "message": "POST /api/login is an authentication route with no rate limit: a script can try passwords, codes or sign-ups as fast as the server answers. Limit attempts per account (or email) and per client address, and say what the limits are. Confirmed live: POST /api/login answered 105 wrong sign-in attempts, one at a time, in 5 rounds of 21 under a new name each, with no 429, no Retry-After on a refusal and no falling RateLimit-Remaining, and no round slowed (each round's last five attempts against the probe's first, all less a control GET /api/health (sent before the first attempt and after each round's burst); slowed is a median over 1.5 times 0.0 ms plus 50 ms: 0.1 ms, 0.0 ms, 0.0 ms, 0.1 ms, 0.0 ms): nothing limits guessing. (observed live on http://127.0.0.1:3000.)",
       "detection": [
        "static",
        "live"
@@ -413,6 +413,11 @@
        "status"
       ]
      }
+    },
+    "files": {
+     "checked": 0,
+     "before": 0,
+     "unchecked": 0
     }
    }
   }

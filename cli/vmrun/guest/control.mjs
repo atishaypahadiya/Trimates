@@ -6,8 +6,13 @@
 //   node control.mjs more <recipe> <report> <out>      then the plain pages the probe's findings name, twice
 //   node control.mjs compare <recipe> <out>            each request once, against the recipe's baseline
 //
-// A page's own scripts and stylesheets, those it loads from its own origin, are requested too: after a fix
-// each must answer 200 with a script's or a stylesheet's type, unless it already failed before.
+// A page's own scripts and stylesheets, those it loads from its own origin, are requested too, each once a
+// pass however many pages load it: after a fix each must answer 200 with a script's or a stylesheet's type,
+// unless it already failed before. Files the limit or the time left unasked are counted apart.
+//
+// Every request has a total deadline, and every pass one well inside guest.sh's 300 seconds. Results are
+// written as they come, so a control stopped from outside keeps what it saw: a baseline counts the routes it
+// did not reach, and a comparison leaves them out, which the host reads as not checked.
 //
 // What the app sends never leaves the VM as text: a baseline keeps statuses, counts and salted digests,
 // and a comparison says only which feature changed, the statuses, the kind of item a new
@@ -16,14 +21,22 @@
 
 import { request } from 'node:http';
 import { createHash } from 'node:crypto';
-import { readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { readFileSync, writeFileSync, existsSync, renameSync } from 'node:fs';
 
 const MAX_BODY = 1024 * 1024;
-const TIMEOUT_MS = 10_000;
 const MAX_REQUESTS = 60;
 const MAX_ITEMS = 400;
 const MAX_FILES_PER_PAGE = 20;
 let fileBudget = 120;
+// The tests shorten these; nothing can lengthen them.
+const shorter = (name, max) => {
+  const n = Number(process.env[name]);
+  return Number.isFinite(n) && n > 0 ? Math.min(n, max) : max;
+};
+const REQUEST_MS = shorter('TRIMATES_CONTROL_REQUEST_MS', 10_000);
+const PASS_MS = shorter('TRIMATES_CONTROL_PASS_MS', 200_000);
+const started = Date.now();
+const timeLeft = () => Date.now() - started < PASS_MS;
 
 const [mode, recipeFile, a, b] = process.argv.slice(2);
 const recipe = JSON.parse(readFileSync(recipeFile, 'utf8'));
@@ -33,12 +46,26 @@ const salt = typeof control.salt === 'string' ? control.salt : '';
 const digest = (v) => createHash('sha256').update(`${salt}\u0000${v}`).digest('hex').slice(0, 16);
 const keyOf = (r) => `${r.method} ${r.path}`;
 
+// One answer, or null when none came whole within the deadline. An event stream never ends, so its status
+// and type are all that is read of it.
 function send(r) {
   return new Promise((done) => {
+    let over = false;
+    const finish = (v) => {
+      if (over) return;
+      over = true;
+      clearTimeout(deadline);
+      done(v);
+    };
     const body = r.body === undefined ? null : Buffer.from(JSON.stringify(r.body));
     const headers = { host: `127.0.0.1:${port}`, 'user-agent': 'trimates-control', accept: 'application/json, text/html;q=0.9, */*;q=0.1' };
     if (body) Object.assign(headers, { 'content-type': 'application/json', 'content-length': String(body.length) });
-    const req = request({ host: '127.0.0.1', port, method: r.method, path: r.path, headers, agent: false, timeout: TIMEOUT_MS }, (res) => {
+    const req = request({ host: '127.0.0.1', port, method: r.method, path: r.path, headers, agent: false, timeout: REQUEST_MS }, (res) => {
+      if (mediaType(res.headers) === 'text/event-stream') {
+        finish({ status: res.statusCode, headers: res.headers, text: '', stream: true });
+        req.destroy();
+        return;
+      }
       const chunks = [];
       let size = 0;
       res.on('data', (c) => {
@@ -46,11 +73,15 @@ function send(r) {
         chunks.push(c.subarray(0, MAX_BODY - size));
         size += c.length;
       });
-      res.on('end', () => done({ status: res.statusCode, headers: res.headers, text: Buffer.concat(chunks).toString('utf8') }));
-      res.on('error', () => done(null));
+      res.on('end', () => finish({ status: res.statusCode, headers: res.headers, text: Buffer.concat(chunks).toString('utf8') }));
+      res.on('error', () => finish(null));
     });
+    const deadline = setTimeout(() => {
+      finish(null);
+      req.destroy();
+    }, REQUEST_MS);
     req.on('timeout', () => req.destroy());
-    req.on('error', () => done(null));
+    req.on('error', () => finish(null));
     if (body) req.write(body);
     req.end();
   });
@@ -220,11 +251,24 @@ function ownFiles(res, path) {
   }
   return [...out.values()];
 }
-const fetchFile = (f) => (fileBudget-- > 0 ? send({ method: 'GET', path: f.path }) : Promise.resolve(undefined));
+// Each file's answers, asked once a pass and shared by every page that loads it: undefined when the limit or
+// the time left it unasked. A file that gave no answer the first time is not asked again.
+const fileAnswers = new Map();
+function filesAt(path, times) {
+  if (!fileAnswers.has(path)) {
+    if (fileBudget <= 0 || !timeLeft()) return Promise.resolve(undefined);
+    fileBudget--;
+    fileAnswers.set(path, (async () => {
+      const one = await send({ method: 'GET', path });
+      return times === 2 && one ? [one, await send({ method: 'GET', path })] : [one];
+    })());
+  }
+  return fileAnswers.get(path);
+}
 
 // One answer reduced to what can be compared without its text.
 function shape(r, res) {
-  const f = { status: res.status, type: digest(mediaType(res.headers)), body: res.text.trim().length > 0 };
+  const f = { status: res.status, type: digest(mediaType(res.headers)), ...(res.stream ? {} : { body: res.text.trim().length > 0 }) };
   if (res.status >= 300 && res.status < 400 && res.headers.location) {
     try { f.location = digest(new URL(res.headers.location, `http://127.0.0.1:${port}${r.path}`).pathname); } catch { f.location = digest(''); }
   }
@@ -252,72 +296,96 @@ const same = (x, y) => JSON.stringify(x) === JSON.stringify(y);
 // An ordinary answer that shows nothing works: missing, refused for load, or an error.
 const unusable = (s) => s === 404 || s === 405 || s === 429 || s >= 500;
 
-async function baseline(requests) {
-  const out = {};
-  for (const r of requests.slice(0, MAX_REQUESTS)) {
-    const one = await send(r);
-    const two = await send(r);
-    if (!one || !two) { out[keyOf(r)] = { none: 'unreachable' }; continue; }
-    if (one.status !== two.status) { out[keyOf(r)] = { none: 'unsteady', status: [one.status, two.status] }; continue; }
-    if (unusable(one.status)) { out[keyOf(r)] = { none: 'status', status: [one.status] }; continue; }
-    const x = shape(r, one);
-    const y = shape(r, two);
-    const kept = {};
-    // Only what was the same both times, so content that changes on its own never fails a fix.
-    for (const k of Object.keys(x)) if (k === 'blocked' ? Array.isArray(y.blocked) : same(x[k], y[k])) kept[k] = k === 'blocked' ? [...new Set([...x.blocked, ...y.blocked])].sort() : x[k];
-    // The page's own files, each asked twice; one that failed either time is excused after a fix. A file
-    // the budget left unasked is excused too, since nothing showed it worked.
-    if (isHtml(one.headers) && isHtml(two.headers)) {
-      const failing = [];
-      const files = new Map([...ownFiles(one, r.path), ...ownFiles(two, r.path)].map((f) => [`${f.kind} ${f.path}`, f]));
-      for (const [key, f] of files) {
-        const a1 = await fetchFile(f);
-        const a2 = a1 === undefined ? undefined : await fetchFile(f);
-        if (!fileOk(f.kind, a1) || !fileOk(f.kind, a2)) failing.push(digest(key));
-      }
-      kept.failing = failing.sort();
-    }
-    out[keyOf(r)] = kept;
+// The routes in order, each written as soon as it is known; those the time did not reach stay unreached.
+async function baseline(requests, out) {
+  for (const r of requests) out[keyOf(r)] = { none: 'unreached' };
+  save();
+  for (const r of requests) {
+    if (!timeLeft()) break;
+    out[keyOf(r)] = await baselineOf(r);
+    save();
   }
-  return out;
 }
 
-async function compare(requests, base) {
-  const out = {};
-  for (const r of requests.slice(0, MAX_REQUESTS)) {
+async function baselineOf(r) {
+  const one = await send(r);
+  const two = one ? await send(r) : null;
+  if (!one || !two) return { none: 'unreachable' };
+  if (one.status !== two.status) return { none: 'unsteady', status: [one.status, two.status] };
+  if (unusable(one.status)) return { none: 'status', status: [one.status] };
+  const x = shape(r, one);
+  const y = shape(r, two);
+  const kept = {};
+  // Only what was the same both times, so content that changes on its own never fails a fix.
+  for (const k of Object.keys(x)) if (k === 'blocked' ? Array.isArray(y.blocked) : same(x[k], y[k])) kept[k] = k === 'blocked' ? [...new Set([...x.blocked, ...y.blocked])].sort() : x[k];
+  // The page's own files, each asked twice; one that failed either time is excused after a fix. One the
+  // limit or the time left unasked is listed apart: nothing showed it worked, so it cannot be checked.
+  if (isHtml(one.headers) && isHtml(two.headers)) {
+    const failing = [];
+    const unchecked = [];
+    const files = new Map([...ownFiles(one, r.path), ...ownFiles(two, r.path)].map((f) => [`${f.kind} ${f.path}`, f]));
+    for (const [key, f] of files) {
+      const got = await filesAt(f.path, 2);
+      if (got === undefined) unchecked.push(digest(key));
+      else if (!got.every((x) => fileOk(f.kind, x)) || got.length < 2) failing.push(digest(key));
+    }
+    kept.failing = failing.sort();
+    if (unchecked.length) kept.unchecked = unchecked.sort();
+  }
+  return kept;
+}
+
+// Each of a comparison's files in one count, however many pages load it: checked, failed before the fix,
+// or never checked.
+const fileCount = { checked: new Set(), before: new Set(), unchecked: new Set() };
+
+// Whether the comparison reached every route it had a baseline for.
+async function compare(requests, base, out) {
+  save();
+  for (const r of requests) {
     const was = base?.[keyOf(r)];
     if (!was || typeof was !== 'object' || 'none' in was) continue;
-    const res = await send(r);
-    if (!res) { out[keyOf(r)] = { unreachable: true }; continue; }
-    const now = shape(r, res);
-    const changed = [];
-    if (now.status !== was.status) changed.push('status');
-    for (const k of ['type', 'location', 'keys', 'title', 'forms', 'scripts', 'links', 'body']) if (k in was && !same(was[k], now[k])) changed.push(k);
-    if (was.cookies && !was.cookies.every((c) => (now.cookies ?? []).includes(c))) changed.push('cookies');
-    const blocked = [];
-    if (Array.isArray(was.blocked) && isHtml(res.headers)) {
-      const before = new Set(was.blocked);
-      for (const x of blockedItems(res, new URL(`http://127.0.0.1:${port}${r.path}`))) {
-        if (before.has(x.digest) || blocked.some((y) => y.kind === x.kind && y.directive === x.directive)) continue;
-        blocked.push({ kind: x.kind, directive: x.directive });
-      }
-    }
-    const files = [];
-    if (Array.isArray(was.failing) && isHtml(res.headers)) {
-      const excused = new Set(was.failing);
-      for (const f of ownFiles(res, r.path)) {
-        if (excused.has(digest(`${f.kind} ${f.path}`))) continue;
-        const a = await fetchFile(f);
-        if (a === undefined) break;
-        if (fileOk(f.kind, a)) continue;
-        const bad = { kind: f.kind, status: a ? a.status : 0, type: !!a && fileOk(f.kind, { ...a, status: 200 }) };
-        if (!files.some((y) => same(y, bad))) files.push(bad);
-        if (files.length >= 10) break;
-      }
-    }
-    out[keyOf(r)] = { status: [was.status, now.status], changed, ...(blocked.length ? { blocked } : {}), ...(files.length ? { files } : {}) };
+    if (!timeLeft()) return false;
+    out[keyOf(r)] = await compareOf(r, was);
+    save();
   }
-  return out;
+  return true;
+}
+
+async function compareOf(r, was) {
+  const res = await send(r);
+  if (!res) return { unreachable: true };
+  const now = shape(r, res);
+  const changed = [];
+  if (now.status !== was.status) changed.push('status');
+  for (const k of ['type', 'location', 'keys', 'title', 'forms', 'scripts', 'links', 'body']) if (k in was && !same(was[k], now[k])) changed.push(k);
+  if (was.cookies && !was.cookies.every((c) => (now.cookies ?? []).includes(c))) changed.push('cookies');
+  const blocked = [];
+  if (Array.isArray(was.blocked) && isHtml(res.headers)) {
+    const before = new Set(was.blocked);
+    for (const x of blockedItems(res, new URL(`http://127.0.0.1:${port}${r.path}`))) {
+      if (before.has(x.digest) || blocked.some((y) => y.kind === x.kind && y.directive === x.directive)) continue;
+      blocked.push({ kind: x.kind, directive: x.directive });
+    }
+  }
+  const files = [];
+  if (Array.isArray(was.failing) && isHtml(res.headers)) {
+    const excused = new Set(was.failing);
+    const unknown = new Set(Array.isArray(was.unchecked) ? was.unchecked : []);
+    for (const f of ownFiles(res, r.path)) {
+      const key = `${f.kind} ${f.path}`;
+      if (excused.has(digest(key))) { fileCount.before.add(key); continue; }
+      if (unknown.has(digest(key))) { fileCount.unchecked.add(key); continue; }
+      const got = await filesAt(f.path, 1);
+      if (got === undefined) { fileCount.unchecked.add(key); continue; }
+      fileCount.checked.add(key);
+      const [a] = got;
+      if (fileOk(f.kind, a)) continue;
+      const bad = { kind: f.kind, status: a ? a.status : 0, type: !!a && fileOk(f.kind, { ...a, status: 200 }) };
+      if (files.length < 10 && !files.some((y) => same(y, bad))) files.push(bad);
+    }
+  }
+  return { status: [was.status, now.status], changed, ...(blocked.length ? { blocked } : {}), ...(files.length ? { files } : {}) };
 }
 
 // GET pages with no parameter that the probe's own findings name, for the headers it reads on them; not the
@@ -338,16 +406,31 @@ function pagesIn(reportFile, have) {
   return out;
 }
 
-const requests = Array.isArray(control.requests) ? control.requests : [];
+const requests = (Array.isArray(control.requests) ? control.requests : []).slice(0, MAX_REQUESTS);
+const outFile = mode === 'more' ? b : a;
 let result;
-if (mode === 'baseline') result = { format: 'trimates-control/1', mode, answers: await baseline(requests) };
-else if (mode === 'more') {
-  const had = JSON.parse(readFileSync(b, 'utf8'));
-  const more = await baseline(pagesIn(a, new Set(Object.keys(had.answers))).slice(0, Math.max(0, MAX_REQUESTS - Object.keys(had.answers).length)));
-  result = { ...had, answers: { ...had.answers, ...more } };
-} else if (mode === 'compare') result = { format: 'trimates-control/1', mode, answers: await compare(requests, control.baseline) };
-else {
+// Whole or not at all: a reader never sees half a file, only the last whole one.
+function save() {
+  writeFileSync(`${outFile}.part`, JSON.stringify(result));
+  renameSync(`${outFile}.part`, outFile);
+}
+if (mode === 'baseline') {
+  result = { format: 'trimates-control/1', mode, answers: {} };
+  await baseline(requests, result.answers);
+} else if (mode === 'more') {
+  result = JSON.parse(readFileSync(b, 'utf8'));
+  await baseline(pagesIn(a, new Set(Object.keys(result.answers))).slice(0, Math.max(0, MAX_REQUESTS - Object.keys(result.answers).length)), result.answers);
+} else if (mode === 'compare') {
+  result = { format: 'trimates-control/1', mode, answers: {} };
+  // Counted only once every route was asked, so a comparison cut short claims nothing of the files.
+  if (await compare(requests, control.baseline, result.answers)) {
+    const { checked } = fileCount;
+    const before = [...fileCount.before].filter((k) => !checked.has(k));
+    const unchecked = [...fileCount.unchecked].filter((k) => !checked.has(k) && !fileCount.before.has(k));
+    result.files = { checked: checked.size, before: before.length, unchecked: unchecked.length };
+    save();
+  }
+} else {
   console.error('control: unknown mode');
   process.exit(2);
 }
-writeFileSync(mode === 'more' ? b : a, JSON.stringify(result));

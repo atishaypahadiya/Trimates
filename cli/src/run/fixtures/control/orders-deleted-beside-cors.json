@@ -551,6 +551,11 @@
       ],
       "changed": []
      }
+    },
+    "files": {
+     "checked": 0,
+     "before": 0,
+     "unchecked": 0
     }
    }
   },
@@ -709,6 +714,11 @@
        "keys"
       ]
      }
+    },
+    "files": {
+     "checked": 0,
+     "before": 0,
+     "unchecked": 0
     }
    }
   },
@@ -867,6 +877,11 @@
        "keys"
       ]
      }
+    },
+    "files": {
+     "checked": 0,
+     "before": 0,
+     "unchecked": 0
     }
    }
   }

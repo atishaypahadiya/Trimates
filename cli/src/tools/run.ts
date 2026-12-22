@@ -276,7 +276,7 @@ async function fixOnCopy(part: PartResult, located: Located[], report: string, c
       return { path: file };
     },
     async reprove() {
-      const copy = await tryCopy(proving, wt, folder, rel, `reproof-${++copies}`, ctx, compareControl(compared, baselines!, control.salt));
+      const copy = await tryCopy(proving, wt, folder, rel, `reproof-${++copies}`, ctx, compareControl(compared, baselines!, control.salt, testable.flatMap((x) => x.plan.owned)));
       if ('error' in copy) return copy;
       return { report: copy.report, exit: copy.exit, tree: copy.tree, ...(copy.control ? { control: copy.control } : {}), text: shownAsOnMac(folder, [...located, ...locatedIn(report)], copy.report, ctx.env) };
     },
@@ -302,7 +302,7 @@ async function fixOnCopy(part: PartResult, located: Located[], report: string, c
     if (o.state === 'fixed') fixes.push({ rule: f.rule, where: `${f.file}${f.line ? `:${f.line}` : ''}`, checked: o.checked });
     return { ...f, fix: o.state === 'fixed' ? { state: 'fixed' as const, checked: o.checked } : { state: 'open' as const, attempts: o.attempts, reason: o.reason } };
   });
-  return { part: { ...part, findings }, result, fixes, compared: summaryOf(compared) };
+  return { part: { ...part, findings }, result, fixes, compared: { ...summaryOf(compared), ...(result.files ? { files: result.files } : {}) } };
 }
 
 // A fix that held, as merge_run will describe it: the finding, and what was checked.

@@ -1,5 +1,5 @@
 import type { Finding } from '../inspectors/types.js';
-import { type Checked, type Compared, type Plan, type RouteChange, readChanges, routeChanges } from './control.js';
+import { type Checked, type Compared, type FileCounts, type Plan, type RouteChange, readChanges, readFileCounts, routeChanges } from './control.js';
 import { type Reproof, reproveLive } from './live-proof.js';
 
 // The fresh VMs one fix run may start, the person's consent promises at most this many. A finding still seen
@@ -34,6 +34,8 @@ export type FixResult = {
   proved: boolean;
   vms: number;
   notes: string[];
+  // How many of the pages' own files the last comparison of exactly the head's files checked.
+  files?: FileCounts;
 };
 
 const where = (f: Finding) => (/^[A-Z]+ \//.test(f.file) ? `on ${f.file}` : `in ${f.file}${f.line ? `:${f.line}` : ''}`);
@@ -104,6 +106,7 @@ export async function fixLoop(findings: Finding[], before: string, text: (s: str
   let tree: string | undefined;
   // The trees a VM ran on and saw every fix on hold, so a rebuild that lands on one needs no VM again.
   const proved = new Set<string>();
+  const filesOn = new Map<string, FileCounts>();
   let vms = 0;
   // Set when the checkout could not be put back or rebuilt: what it holds then is not what the loop knows.
   let broken = false;
@@ -113,8 +116,9 @@ export async function fixLoop(findings: Finding[], before: string, text: (s: str
     const outcomes = targets.map((t): FixOutcome => (fixed(t) && t.checked ? { state: 'fixed', checked: t.checked } : { state: 'open', attempts: t.strikes, reason: t.last ?? 'it was not tried', patches: t.patches }));
     const held = !broken && chain.length > 0 && chain.every((t) => t.state === 'held') && head !== undefined;
     const whole = held && tree !== undefined && proved.has(tree);
+    const files = held && tree !== undefined ? filesOn.get(tree) : undefined;
     const unsure = held && !whole ? [`Each fix kept was seen to hold, but not reproved together once the attempts that failed were taken out${vms >= MAX_VMS ? `: the run had used its ${MAX_VMS} VMs` : ''}.`] : [];
-    return { outcomes, ...(held ? { head } : {}), proved: whole, vms, notes: [...notes, ...extra, ...unsure] };
+    return { outcomes, ...(held ? { head } : {}), proved: whole, vms, notes: [...notes, ...extra, ...unsure], ...(files ? { files } : {}) };
   };
 
   const giveUp = async (t: Target, reason: string, retry: string, label: string) => {
@@ -156,6 +160,9 @@ export async function fixLoop(findings: Finding[], before: string, text: (s: str
     const again = await steps.reprove();
     if ('error' in again) return again;
     const changes = readChanges(again.control);
+    const files = readFileCounts(again.control);
+    if (files) filesOn.set(again.tree, files);
+    else filesOn.delete(again.tree);
     const proofs = reproveLive(before, again.report, again.exit, findings, again.text ?? text, { plans, changes });
     const routes = compared ? routeChanges(compared, changes) : { broken: [], unsure: [{ route: 'GET /', reason: 'nothing recorded how the routes answered before the fix, so Trimates could not tell whether the app still works' }] };
     return 'error' in proofs ? proofs : { proofs, tree: again.tree, ...routes };

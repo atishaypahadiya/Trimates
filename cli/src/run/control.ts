@@ -13,8 +13,8 @@ import type { Finding } from '../inspectors/types.js';
 export type ControlRequest = { method: string; path: string; body?: Record<string, unknown> };
 export type ControlInput = { mode: 'baseline'; salt: string; requests: ControlRequest[] } | { mode: 'compare'; salt: string; requests: ControlRequest[]; baseline: Baselines };
 
-type Shape = { status: number; type?: string; location?: string; keys?: string; title?: string; forms?: number; scripts?: number; links?: number; body?: boolean; cookies?: string[]; blocked?: string[]; failing?: string[] };
-type NoBaseline = { none: 'unreachable' | 'unsteady' | 'status'; status?: number[] };
+type Shape = { status: number; type?: string; location?: string; keys?: string; title?: string; forms?: number; scripts?: number; links?: number; body?: boolean; cookies?: string[]; blocked?: string[]; failing?: string[]; unchecked?: string[] };
+type NoBaseline = { none: 'unreachable' | 'unreached' | 'unsteady' | 'status'; status?: number[] };
 export type Baselines = Record<string, Shape | NoBaseline>;
 
 const FEATURES = ['status', 'type', 'location', 'keys', 'title', 'forms', 'scripts', 'links', 'body', 'cookies'] as const;
@@ -69,7 +69,7 @@ export function briefExamples(folder: string): Map<string, Record<string, unknow
 }
 
 // Why a route has no ordinary request or no baseline, counted for the pull request.
-export type Left = 'parameter' | 'example' | 'route' | 'cap' | 'unsteady' | 'status' | 'unreachable';
+export type Left = 'parameter' | 'example' | 'route' | 'cap' | 'unsteady' | 'status' | 'unreachable' | 'unreached';
 type Why = { why: string; hint: string; left?: Left };
 const NOTHING_YET = 'nothing can be added for it yet';
 
@@ -137,7 +137,7 @@ export function readBaselines(json: string | undefined): Baselines | undefined {
   const out: Baselines = {};
   for (const [key, v] of Object.entries(answers)) {
     const a = record(v);
-    if (a.none === 'unreachable' || a.none === 'unsteady' || a.none === 'status') {
+    if (a.none === 'unreachable' || a.none === 'unreached' || a.none === 'unsteady' || a.none === 'status') {
       const s = Array.isArray(a.status) ? (a.status.filter(status) as number[]).slice(0, 2) : [];
       out[key] = { none: a.none, ...(s.length ? { status: s } : {}) };
       continue;
@@ -150,6 +150,7 @@ export function readBaselines(json: string | undefined): Baselines | undefined {
     if (Array.isArray(a.cookies) && a.cookies.length <= 50 && a.cookies.every(hex)) shape.cookies = a.cookies as string[];
     if (Array.isArray(a.blocked) && a.blocked.length <= 400 && a.blocked.every(hex)) shape.blocked = a.blocked as string[];
     if (Array.isArray(a.failing) && a.failing.length <= 400 && a.failing.every(hex)) shape.failing = a.failing as string[];
+    if (Array.isArray(a.unchecked) && a.unchecked.length <= 400 && a.unchecked.every(hex)) shape.unchecked = a.unchecked as string[];
     out[key] = shape;
   }
   return out;
@@ -178,6 +179,22 @@ export function readChanges(json: string | undefined): Changes | undefined {
     out[key] = { status: [a.status[0] as number, a.status[1] as number], changed, ...(blocked.length ? { blocked } : {}), ...(files.length ? { files } : {}) };
   }
   return out;
+}
+
+// How many of the pages' own scripts and stylesheets one comparison checked, how many had already failed before
+// the fix, and how many it never checked. The VM writes it only once it asked every route.
+export type FileCounts = { checked: number; before: number; unchecked: number };
+export function readFileCounts(json: string | undefined): FileCounts | undefined {
+  let r: Record<string, unknown>;
+  try {
+    r = record(JSON.parse(json ?? ''));
+  } catch {
+    return undefined;
+  }
+  if (r.format !== 'trimates-control/1' || r.mode !== 'compare') return undefined;
+  const f = record(r.files);
+  const n = (v: unknown) => Number.isInteger(v) && (v as number) >= 0 && (v as number) <= 10_000;
+  return n(f.checked) && n(f.before) && n(f.unchecked) ? { checked: f.checked as number, before: f.before as number, unchecked: f.unchecked as number } : undefined;
 }
 
 // The routes every reprove VM compares, whatever the findings: each one with an ordinary request and a
@@ -228,14 +245,18 @@ export function planFor(rule: string, proved: string[] | undefined, baselines: B
     const s = was.status ?? [];
     if (was.none === 'status') return { why: `${t} answered ${s[0]} to ${o.signIn ? 'a sign-in with a wrong password' : 'an ordinary request'} in the copy before any fix, so no fix could be shown to leave it working`, hint: `make ${t} answer ${o.signIn ? 'a wrong password' : 'an ordinary request'} with something other than ${s[0]} in a fresh copy` };
     if (was.none === 'unsteady') return { why: `${t} answered the same ordinary request ${s[0]} and then ${s[1]} in the copy before any fix`, hint: `${t} must answer the same request the same way twice` };
+    if (was.none === 'unreached') return { why: `the copy in the VM ran out of time before it asked ${t}, before any fix`, hint: 'run it again' };
     return { why: `${t} gave no answer to an ordinary request in the copy before any fix`, hint: `make ${t} answer within 10 seconds in a fresh copy` };
   }
   return { routes, owned, signIns: owned.filter((t) => compared.signIns.includes(t)) };
 }
 
-// The compare control for one VM: every route of the compared set, with its baseline.
-export function compareControl(compared: Compared, baselines: Baselines, salt: string): ControlInput {
-  return { mode: 'compare', salt, requests: compared.requests, baseline: Object.fromEntries(compared.targets.map((k) => [k, baselines[k]!])) };
+// The compare control for one VM: every route of the compared set, with its baseline, / and the routes the
+// findings own first, so a comparison cut short by its deadline has asked those.
+export function compareControl(compared: Compared, baselines: Baselines, salt: string, first: string[] = []): ControlInput {
+  const rank = (t: string) => (t === HOME ? 0 : first.includes(t) ? 1 : 2);
+  const order = compared.targets.map((t, i) => i).sort((x, y) => rank(compared.targets[x]!) - rank(compared.targets[y]!) || x - y);
+  return { mode: 'compare', salt, requests: order.map((i) => compared.requests[i]!), baseline: Object.fromEntries(compared.targets.map((k) => [k, baselines[k]!])) };
 }
 
 const SAID: Record<Feature, string> = {
@@ -303,5 +324,5 @@ export const checkedOf = (plan: Plan, changes: Changes): Checked => ({
 });
 
 // What the run compared, as the pull request says it.
-export type ComparedSummary = { compared: number; left: { left: Left; count: number }[]; signIn: boolean; pages: boolean };
+export type ComparedSummary = { compared: number; left: { left: Left; count: number }[]; signIn: boolean; pages: boolean; files?: FileCounts };
 export const summaryOf = (c: Compared): ComparedSummary => ({ compared: c.targets.length, left: c.left, signIn: c.signIns.length > 0, pages: c.pages });

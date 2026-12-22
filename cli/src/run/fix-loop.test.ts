@@ -44,7 +44,7 @@ type Move = 'fix' | 'fix-orders' | 'fix-all' | 'miss' | `undo:${string}` | 'none
 type Commit = { id: string; rule: string; move: Move; attempt: number };
 
 // A checkout and a VM, as the loop sees them: the agent's moves are scripted per finding and attempt.
-function world(script: Record<string, Move[]>, over: { breaks?: (vm: number) => string | undefined; reprove?: (n: number) => string | undefined; partial?: (n: number) => boolean; rebuildFails?: boolean; discardFails?: boolean; unsureRule?: (n: number) => string | undefined; checks?: Raw[]; seen?: (vm: number, rule: string) => boolean | undefined; conflicts?: (c: Commit, kept: Commit[]) => boolean; stopAfterAgent?: AbortController } = {}) {
+function world(script: Record<string, Move[]>, over: { files?: (vm: number) => { checked: number; before: number; unchecked: number }; breaks?: (vm: number) => string | undefined; reprove?: (n: number) => string | undefined; partial?: (n: number) => boolean; rebuildFails?: boolean; discardFails?: boolean; unsureRule?: (n: number) => string | undefined; checks?: Raw[]; seen?: (vm: number, rule: string) => boolean | undefined; conflicts?: (c: Commit, kept: Commit[]) => boolean; stopAfterAgent?: AbortController } = {}) {
   let chain: Commit[] = [];
   let made: { rule: string; move: Move; attempt: number } | undefined;
   let n = 0;
@@ -65,7 +65,7 @@ function world(script: Record<string, Move[]>, over: { breaks?: (vm: number) => 
   // The control's comparison: every route answers as before, except one the scenario breaks with a 404.
   const control = () => {
     const broken = over.breaks?.(vms) ?? (chain.some((c) => c.move === 'fix-orders') ? 'GET /orders' : undefined);
-    return JSON.stringify({ format: 'trimates-control/1', mode: 'compare', answers: Object.fromEntries(Object.keys(BASELINES).map((k) => [k, { status: [200, k === broken ? 404 : 200], changed: k === broken ? ['status'] : [] }])) });
+    return JSON.stringify({ format: 'trimates-control/1', mode: 'compare', answers: Object.fromEntries(Object.keys(BASELINES).map((k) => [k, { status: [200, k === broken ? 404 : 200], changed: k === broken ? ['status'] : [] }])), ...(over.files ? { files: over.files(vms) } : {}) });
   };
   let vms = 0;
   const steps: FixSteps = {
@@ -162,6 +162,13 @@ describe('the fix loop', () => {
     const r = await run(w);
     expect(r).toEqual({ outcomes: [FIXED, { state: 'open', attempts: 3, reason: 'the agent changed nothing', patches: ['/runs/r1/patches/csp-missing-1.patch (miss)'] }], head: expect.any(String), proved: true, vms: 2, notes: [] });
     expect(w.log.slice(-5)).toEqual(['agent csp-missing error', 'discard', 'agent csp-missing none', 'discard', 'vm cors-origin:fix:1']);
+  });
+
+  it("keeps how many of the pages' own files the last comparison of the branch's files checked, and none without a branch", async () => {
+    const files = (vm: number) => ({ checked: vm * 10, before: 0, unchecked: vm });
+    const r = await run(world({ 'cors-origin': ['fix'], 'csp-missing': ['miss', 'error', 'none'] }, { files }));
+    expect(r.files).toEqual({ checked: 20, before: 0, unchecked: 2 });
+    expect((await run(world({ 'cors-origin': ['miss', 'miss', 'miss'], 'csp-missing': ['miss', 'miss', 'miss'] }, { files }))).files).toBeUndefined();
   });
 
   it('counts a finding another attempt fixed as fixed, with no commit of its own, when its own attempt changed nothing', async () => {

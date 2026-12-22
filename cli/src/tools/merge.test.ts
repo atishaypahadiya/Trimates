@@ -99,7 +99,7 @@ function setup(s: Setup = {}) {
 const merge = (ctx: ToolContext, input: Record<string, unknown>) => runTool({ id: 't1', name: 'merge_run', input }, ctx);
 // What a fix run records of the fix on the branch, and what the question, the pull request and the merge commit say of it.
 const CHECKED = { rule: 'csp-missing', where: 'server.js:2', checked: { routes: ['GET /'], answers: [{ route: 'GET /', status: 200, signIn: false }] } };
-const COMPARED = { compared: 3, left: [{ left: 'parameter' as const, count: 2 }, { left: 'cap' as const, count: 1 }], signIn: false, pages: true };
+const COMPARED = { compared: 3, left: [{ left: 'parameter' as const, count: 2 }, { left: 'cap' as const, count: 1 }], signIn: false, pages: true, files: { checked: 4, before: 0, unchecked: 0 } };
 const SAID = [
   'Each fix was checked in a fresh copy of the app after the change:',
   '- csp-missing at server.js:2: Kerckhoffs ran the same check on GET / and no longer saw it; GET / still answers 200 to an ordinary request, as before.',
@@ -229,6 +229,15 @@ describe('merge_run', { timeout: 30_000 }, () => {
       'Only these requests were checked.',
       "The project's own tests were not run.",
     ].join('\n'));
+  });
+
+  it("says how many of the pages' own files were checked, and that each still loaded only when all were", () => {
+    const said = (files?: { checked: number; before: number; unchecked: number }) => checkedText({ proved: true, checked: [CHECKED], compared: { ...COMPARED, left: [{ left: 'unreached', count: 2 }], ...(files ? { files } : { files: undefined }) } });
+    expect(said({ checked: 4, before: 0, unchecked: 0 })).toContain("After the fixes, 3 routes were sent an ordinary request and answered as before, and each page's own scripts and stylesheets still loaded. 2 routes were not compared: 2 were not reached before the control's time ran out.");
+    const some = said({ checked: 30, before: 1, unchecked: 6 });
+    expect(some).not.toContain('each page');
+    expect(some).toContain("Of the pages' own scripts and stylesheets, 30 were checked and still loaded, 1 already failed before any fix, and 6 were not checked.");
+    expect(said()).not.toMatch(/each page's own scripts|were checked and still loaded/);
   });
 
   it("says, of a CORS fix, that which other sites should read the route was not checked", () => {

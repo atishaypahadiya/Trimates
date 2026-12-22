@@ -330,6 +330,11 @@
       ],
       "changed": []
      }
+    },
+    "files": {
+     "checked": 2,
+     "before": 0,
+     "unchecked": 0
     }
    }
   }

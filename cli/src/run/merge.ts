@@ -81,11 +81,12 @@ export function githubRepo(url: string): string | undefined {
 // checked of each fix.
 type Checked = { routes: string[]; answers: { route: string; status: number; signIn: boolean }[] };
 export type RecordedFix = { rule: string; where: string; checked: Checked };
-const LEFT = ['parameter', 'example', 'route', 'cap', 'unsteady', 'status', 'unreachable'] as const;
+const LEFT = ['parameter', 'example', 'route', 'cap', 'unsteady', 'status', 'unreachable', 'unreached'] as const;
 type Left = (typeof LEFT)[number];
-// What the run compared after the fixes, the same for each: how many routes, those left out by why, and
-// whether a sign-in or a page was among them.
-export type RecordedCompare = { compared: number; left: { left: Left; count: number }[]; signIn: boolean; pages: boolean };
+// What the run compared after the fixes, the same for each: how many routes, those left out by why, whether a
+// sign-in or a page was among them, and how many of the pages' own files were checked.
+type Files = { checked: number; before: number; unchecked: number };
+export type RecordedCompare = { compared: number; left: { left: Left; count: number }[]; signIn: boolean; pages: boolean; files?: Files };
 type Made = { branch: string; commit: string; repo: string; proved?: boolean; fixes?: RecordedFix[]; compared?: RecordedCompare };
 const recordOf = (trimatesHome: string, id: string) => join(trimatesHome, 'runs', id, 'branch.json');
 export function recordBranch(trimatesHome: string, made: Made): string | undefined {
@@ -127,7 +128,9 @@ function compareOf(v: unknown): RecordedCompare | undefined {
   const c = (v ?? {}) as Partial<RecordedCompare>;
   if (!count(c.compared) || !Array.isArray(c.left) || typeof c.signIn !== 'boolean' || typeof c.pages !== 'boolean') return undefined;
   const left = c.left.filter((l) => l && LEFT.includes(l.left) && count(l.count) && l.count > 0);
-  return { compared: c.compared, left, signIn: c.signIn, pages: c.pages };
+  const f = (c.files ?? {}) as Partial<Files>;
+  const files = count(f.checked) && count(f.before) && count(f.unchecked) ? { checked: f.checked, before: f.before, unchecked: f.unchecked } : undefined;
+  return { compared: c.compared, left, signIn: c.signIn, pages: c.pages, ...(files ? { files } : {}) };
 }
 
 const LEFT_SAID: Record<Left, [string, string]> = {
@@ -138,14 +141,21 @@ const LEFT_SAID: Record<Left, [string, string]> = {
   unsteady: ['answered the same request two ways before any fix', 'answered the same request two ways before any fix'],
   status: ['answered 404, 405, 429 or 5xx before any fix', 'answered 404, 405, 429 or 5xx before any fix'],
   unreachable: ['did not answer before any fix', 'did not answer before any fix'],
+  unreached: ["was not reached before the control's time ran out", "were not reached before the control's time ran out"],
 };
 const routes = (n: number) => `${n} ${n === 1 ? 'route' : 'routes'}`;
 const CSP_FIXES = new Set(['csp-missing', 'csp-unsafe']);
 
-// How many routes were compared after the fixes, and how many were not, by why.
+// How many routes were compared after the fixes, and how many were not, by why; and of the pages' own files,
+// that each still loaded only when every one was checked.
 export function comparedText(c: RecordedCompare): string {
   const left = c.left.reduce((n, l) => n + l.count, 0);
-  return `After the fixes, ${routes(c.compared)} ${c.compared === 1 ? 'was' : 'were'} sent an ordinary request and answered as before${c.pages ? ", and each page's own scripts and stylesheets still loaded" : ''}.${left ? ` ${routes(left)} ${left === 1 ? 'was' : 'were'} not compared: ${c.left.map((l) => `${l.count} ${LEFT_SAID[l.left][l.count === 1 ? 0 : 1]}`).join(', ')}.` : ''}`;
+  const f = c.pages ? c.files : undefined;
+  const all = !!f && f.checked > 0 && f.before === 0 && f.unchecked === 0;
+  const files = f && f.checked + f.before + f.unchecked > 0 && !all
+    ? ` Of the pages' own scripts and stylesheets, ${[`${f.checked} ${f.checked === 1 ? 'was' : 'were'} checked and still loaded`, ...(f.before ? [`${f.before} already failed before any fix`] : []), ...(f.unchecked ? [`${f.unchecked} ${f.unchecked === 1 ? 'was' : 'were'} not checked`] : [])].join(', ').replace(/, ([^,]*)$/, ', and $1')}.`
+    : '';
+  return `After the fixes, ${routes(c.compared)} ${c.compared === 1 ? 'was' : 'were'} sent an ordinary request and answered as before${all ? ", and each page's own scripts and stylesheets still loaded" : ''}.${left ? ` ${routes(left)} ${left === 1 ? 'was' : 'were'} not compared: ${c.left.map((l) => `${l.count} ${LEFT_SAID[l.left][l.count === 1 ? 0 : 1]}`).join(', ')}.` : ''}${files}`;
 }
 
 // What was checked before the branch was offered, as the question, the pull request and the merge commit say

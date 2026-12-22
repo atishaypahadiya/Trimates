@@ -282,7 +282,6 @@ describe.skipIf(!REAL)('a fix that breaks the app, and one that does not', () =>
     ].join('\n');
     const r = await fixRun(server({ csp: false, page, bare: true }), 'csp-missing', fix, ['referrer-policy', 'nosniff', 'frame-ancestors']);
     held(r, 'csp-missing', fix, ['GET /']);
-    expect(r.forModel).toContain("each page's own scripts and stylesheets still loaded");
   }, 40 * 60_000);
 
   it("fixes csp-missing by moving the inline script to a file the app serves, under default-src 'self'", async () => {

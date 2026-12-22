@@ -1,18 +1,20 @@
-import { execFile } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { execFile, spawn } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { type Baselines, compareControl, comparedSet, judgeControl, planFor, provingControl, readBaselines, readChanges, routeChanges, WRONG_SIGN_IN } from './control.js';
+import { type Baselines, compareControl, comparedSet, judgeControl, planFor, provingControl, readBaselines, readChanges, readFileCounts, routeChanges, WRONG_SIGN_IN } from './control.js';
 
 const CONTROL = new URL('../../vmrun/guest/control.mjs', import.meta.url).pathname;
 const run = promisify(execFile);
 
 // An app whose answer to each path the test sets, counting how often each was asked.
-type Answer = { status?: number; headers?: Record<string, string>; body?: string } | ((n: number, req: IncomingMessage) => { status?: number; headers?: Record<string, string>; body?: string });
+// stream sends a message every 500 ms and never ends; hang never answers.
+type Reply = { status?: number; headers?: Record<string, string>; body?: string; stream?: 'text/event-stream' | 'text/plain'; hang?: true };
+type Answer = Reply | ((n: number, req: IncomingMessage) => Reply);
 let server: Server;
 let port = 0;
 let routes: Record<string, Answer> = {};
@@ -29,23 +31,56 @@ beforeAll(async () => {
       const r = routes[key];
       const a = typeof r === 'function' ? r(n, req) : r;
       if (!a) return res.writeHead(404).end();
+      if (a.hang) return;
+      if (a.stream) {
+        res.writeHead(200, { 'content-type': a.stream });
+        const tick = setInterval(() => res.write('data: tick\n\n'), 500);
+        res.on('close', () => clearInterval(tick));
+        return;
+      }
       res.writeHead(a.status ?? 200, { 'content-type': 'text/html', ...a.headers }).end(a.body ?? '');
     });
   });
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
   port = (server.address() as AddressInfo).port;
 });
-afterAll(() => server.close());
+afterAll(() => {
+  server.closeAllConnections();
+  server.close();
+});
 
 const dir = mkdtempSync(join(tmpdir(), 'trimates-control-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
-async function control(mode: 'baseline' | 'compare', requests: { method: string; path: string; body?: unknown }[], baseline?: unknown) {
+// Deadlines shorter than the VM's, so a test of them takes a second, not minutes.
+type Deadlines = { request?: number; pass?: number };
+const deadlineEnv = (d: Deadlines) => ({ ...process.env, ...(d.request ? { TRIMATES_CONTROL_REQUEST_MS: String(d.request) } : {}), ...(d.pass ? { TRIMATES_CONTROL_PASS_MS: String(d.pass) } : {}) });
+function recipeFor(mode: 'baseline' | 'compare', requests: { method: string; path: string; body?: unknown }[], baseline?: unknown) {
   const recipe = join(dir, `${mode}.json`);
   writeFileSync(recipe, JSON.stringify({ port, control: { mode, salt: 'test-salt', requests, ...(baseline ? { baseline } : {}) } }));
-  const out = join(dir, `${mode}-out.json`);
-  await run(process.execPath, [CONTROL, mode, recipe, out]);
+  return { recipe, out: join(dir, `${mode}-out.json`) };
+}
+async function control(mode: 'baseline' | 'compare', requests: { method: string; path: string; body?: unknown }[], baseline?: unknown, deadlines: Deadlines = {}) {
+  const { recipe, out } = recipeFor(mode, requests, baseline);
+  rmSync(out, { force: true });
+  await run(process.execPath, [CONTROL, mode, recipe, out], { env: deadlineEnv(deadlines) });
   return readFileSync(out, 'utf8');
 }
+// A control stopped as guest.sh's limit stops it, once it has answered the first route: what it wrote by then.
+async function stopped(mode: 'baseline' | 'compare', requests: { method: string; path: string }[], baseline?: unknown) {
+  const { recipe, out } = recipeFor(mode, requests, baseline);
+  rmSync(out, { force: true });
+  const child = spawn(process.execPath, [CONTROL, mode, recipe, out], { stdio: 'ignore', env: deadlineEnv({ request: 30_000 }) });
+  const first = keyOfReq(requests[0]!);
+  for (let i = 0; i < 100; i++) {
+    await new Promise((r) => setTimeout(r, 50));
+    if (existsSync(out) && first in (JSON.parse(readFileSync(out, 'utf8')).answers ?? {}) && !('none' in JSON.parse(readFileSync(out, 'utf8')).answers[first])) break;
+  }
+  child.kill('SIGKILL');
+  await new Promise((r) => child.on('exit', r));
+  return readFileSync(out, 'utf8');
+}
+const keyOfReq = (r: { method: string; path: string }) => `${r.method} ${r.path}`;
+const get = (...paths: string[]) => paths.map((path) => ({ method: 'GET', path }));
 // The page before a fix, then the page a fix serves: what the control says changed or is now blocked.
 async function before(page: Answer, after: Answer, path = '/', files: { before?: Record<string, Answer>; after?: Record<string, Answer> } = {}) {
   delete asked[`GET ${path}`];
@@ -167,6 +202,88 @@ describe("the page's own scripts and stylesheets", () => {
   });
 });
 
+describe('a control that always ends, and keeps what it saw', () => {
+  it('records an event stream’s status and type and closes it, rather than wait for an end that never comes', async () => {
+    routes = { 'GET /events': { stream: 'text/event-stream' } };
+    const started = Date.now();
+    const answer = JSON.parse(await control('baseline', get('/events'))).answers['GET /events'];
+    expect(Date.now() - started).toBeLessThan(5_000);
+    expect(answer).toMatchObject({ status: 200, type: expect.stringMatching(/^[0-9a-f]{16}$/) });
+  }, 20_000);
+
+  it('gives each request a total deadline, so an answer that trickles forever ends as no answer', async () => {
+    delete asked['GET /trickle'];
+    routes = { 'GET /trickle': { stream: 'text/plain' } };
+    const answers = JSON.parse(await control('baseline', get('/trickle'), undefined, { request: 1_200 })).answers;
+    expect(answers['GET /trickle']).toEqual({ none: 'unreachable' });
+    expect(asked['GET /trickle']).toBe(1);
+  }, 20_000);
+
+  it('asks a route that gave no answer only once, and stops a pass at its deadline, counting the routes it never reached', async () => {
+    for (const k of ['GET /h1', 'GET /h2', 'GET /h3', 'GET /orders']) delete asked[k];
+    routes = { 'GET /': html(PAGE), 'GET /h1': { hang: true }, 'GET /h2': { hang: true }, 'GET /h3': { hang: true }, 'GET /orders': { body: '{}', headers: { 'content-type': 'application/json' } } };
+    const answers = JSON.parse(await control('baseline', get('/', '/h1', '/h2', '/h3', '/orders'), undefined, { request: 500, pass: 800 })).answers;
+    expect(answers['GET /']).toMatchObject({ status: 200 });
+    expect(answers['GET /h1']).toEqual({ none: 'unreachable' });
+    expect(answers['GET /h3']).toEqual({ none: 'unreached' });
+    expect(answers['GET /orders']).toEqual({ none: 'unreached' });
+    expect(asked['GET /h1']).toBe(1);
+    expect(asked['GET /orders']).toBeUndefined();
+  }, 20_000);
+
+  it('keeps what a stopped baseline saw, with every route it did not reach counted as not reached', async () => {
+    routes = { 'GET /': html(PAGE), 'GET /h1': { hang: true }, 'GET /orders': html(PAGE) };
+    const answers = JSON.parse(await stopped('baseline', get('/', '/h1', '/orders'))).answers;
+    expect(answers['GET /']).toMatchObject({ status: 200 });
+    expect(answers['GET /h1']).toEqual({ none: 'unreached' });
+    expect(answers['GET /orders']).toEqual({ none: 'unreached' });
+    const left = comparedSet(readBaselines(JSON.stringify({ format: 'trimates-control/1', mode: 'baseline', answers }))!, [], new Map(), new Set()).left;
+    expect(left).toEqual([{ left: 'unreached', count: 2 }]);
+  }, 20_000);
+
+  it('reads a stopped comparison as one that could not check the routes it did not reach, never as unchanged', async () => {
+    routes = { 'GET /': html(PAGE), 'GET /h1': html(PAGE), 'GET /orders': html(PAGE) };
+    const base = JSON.parse(await control('baseline', get('/', '/h1', '/orders'))).answers;
+    routes = { 'GET /': html(PAGE), 'GET /h1': { hang: true }, 'GET /orders': html(PAGE) };
+    const changes = readChanges(await stopped('compare', get('/', '/h1', '/orders'), base));
+    const set = comparedSet(readBaselines(JSON.stringify({ format: 'trimates-control/1', mode: 'baseline', answers: base }))!, [], new Map(), new Set());
+    expect(routeChanges(set, changes)).toEqual({ broken: [], unsure: [{ route: 'GET /h1', reason: 'Trimates could not check that GET /h1 still answers as it did' }, { route: 'GET /orders', reason: 'Trimates could not check that GET /orders still answers as it did' }] });
+  }, 20_000);
+});
+
+describe("each page's own files, once a pass", () => {
+  const JS = { body: 'void 0;', headers: { 'content-type': 'text/javascript' } };
+  const scripts = (prefix: string, n: number) => Array.from({ length: n }, (_, i) => `/${prefix}${i}.js`);
+  const pageWith = (files: string[]) => html(`${PAGE}${files.map((f) => `<script src="${f}"></script>`).join('')}`);
+
+  it('asks each file once a pass for every page that loads it, so a page late in the list is still checked', async () => {
+    const shared = scripts('shared', 18);
+    const own = scripts('fifth', 18);
+    const served = Object.fromEntries([...shared, ...own].map((f) => [`GET ${f}`, JS]));
+    for (const f of [...shared, ...own]) delete asked[`GET ${f}`];
+    const pages = ['/p1', '/p2', '/p3', '/p4', '/p5'];
+    routes = { ...Object.fromEntries(pages.slice(0, 4).map((p) => [`GET ${p}`, pageWith(shared)])), 'GET /p5': pageWith(own), ...served };
+    const base = JSON.parse(await control('baseline', get(...pages))).answers;
+    expect(asked[`GET ${shared[0]}`]).toBe(2);
+    routes = { ...routes, ...Object.fromEntries(own.map((f) => [`GET ${f}`, { status: 404 }])) };
+    const out = JSON.parse(await control('compare', get(...pages), base));
+    expect(out.answers['GET /p5'].files).toEqual([{ kind: 'script', status: 404, type: false }]);
+    expect(out.answers['GET /p4']).toEqual({ status: [200, 200], changed: [] });
+    expect(out.files).toEqual({ checked: 36, before: 0, unchecked: 0 });
+    expect(asked[`GET ${shared[0]}`]).toBe(3);
+  }, 30_000);
+
+  it('counts the files it never checked apart from those that failed before the fix', async () => {
+    const pages = Array.from({ length: 7 }, (_, i) => `/q${i}`);
+    const files = pages.map((p) => scripts(`${p.slice(1)}-`, 20));
+    routes = { ...Object.fromEntries(pages.map((p, i) => [`GET ${p}`, pageWith(files[i]!)])), ...Object.fromEntries(files.flat().map((f) => [`GET ${f}`, JS])), 'GET /q0-0.js': { status: 404 } };
+    const base = JSON.parse(await control('baseline', get(...pages))).answers;
+    const out = JSON.parse(await control('compare', get(...pages), base));
+    expect(out.files).toEqual({ checked: 119, before: 1, unchecked: 20 });
+    expect(Object.values(out.answers).every((a) => !(a as { files?: unknown }).files)).toBe(true);
+  }, 30_000);
+});
+
 describe('planning what a fix must leave working', () => {
   const baselines: Baselines = readBaselines(JSON.stringify({ format: 'trimates-control/1', mode: 'baseline', answers: { 'GET /': { status: 200, title: '0123456789abcdef', blocked: [], failing: [] }, 'POST /api/login': { status: 401, keys: 'fedcba9876543210' }, 'GET /orders': { status: 200 }, 'GET /flaky': { none: 'unsteady', status: [200, 503] }, 'GET /.env': { status: 200 } } }))!;
   const compared = comparedSet(baselines, ['parameter', 'parameter', 'example'], new Map(), new Set(['GET /.env']));
@@ -180,6 +297,24 @@ describe('planning what a fix must leave working', () => {
       left: [{ left: 'parameter', count: 2 }, { left: 'example', count: 1 }, { left: 'unsteady', count: 1 }],
     });
     expect(compareControl(compared, baselines, 's')).toEqual({ mode: 'compare', salt: 's', requests: compared.requests, baseline: { 'GET /': baselines['GET /'], 'POST /api/login': baselines['POST /api/login'], 'GET /orders': baselines['GET /orders'] } });
+  });
+
+  it('asks / and the routes the findings own first in every comparison, so a pass cut short has asked them', () => {
+    expect(compareControl(compared, baselines, 's', ['GET /orders']).requests).toEqual([{ method: 'GET', path: '/' }, { method: 'GET', path: '/orders' }, { method: 'POST', path: '/api/login', body: WRONG_SIGN_IN }]);
+  });
+
+  it('says why a route the control did not reach before its time ran out has no baseline', () => {
+    const late = readBaselines(JSON.stringify({ format: 'trimates-control/1', mode: 'baseline', answers: { 'GET /': { status: 200 }, 'GET /orders': { none: 'unreached' } } }))!;
+    const set = comparedSet(late, [], new Map(), new Set());
+    expect(set.left).toEqual([{ left: 'unreached', count: 1 }]);
+    expect(planFor('cors-origin', ['GET /orders'], late, new Map(), set)).toEqual({ why: 'the copy in the VM ran out of time before it asked GET /orders, before any fix', hint: 'run it again', left: undefined });
+  });
+
+  it('reads how many of the pages’ own files a whole comparison checked, and nothing from one cut short', () => {
+    const whole = { format: 'trimates-control/1', mode: 'compare', answers: {}, files: { checked: 36, before: 1, unchecked: 2 } };
+    expect(readFileCounts(JSON.stringify(whole))).toEqual({ checked: 36, before: 1, unchecked: 2 });
+    expect(readFileCounts(JSON.stringify({ ...whole, files: undefined }))).toBeUndefined();
+    expect(readFileCounts(JSON.stringify({ ...whole, files: { checked: -1, before: 0, unchecked: 0 } }))).toBeUndefined();
   });
 
   it('plans the routes a finding owns, with a wrong-password sign-in for a login route', () => {

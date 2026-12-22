@@ -91,6 +91,11 @@ const namesOf = (c) => c.CHECKS ?? [c.CHECK];
 // directory, so a report never carries the owner's home directory.
 const subjectOf = (dir) => { const r = relative(process.cwd(), dir); return r === '' ? '.' : isAbsolute(r) ? basename(dir) : r; };
 
+// The most routes kerckhoffs.routes lists, in the route table's order, so a
+// report stays small on an app with thousands of generated routes; the rest
+// are not listed. A caller asks far fewer of them (Trimates asks at most 60).
+const ROUTES_LISTED = 500;
+
 // `only` limits the run to the named checks (the fixture test scans each
 // check's pair with that check alone); by default every check runs.
 // The root is resolved with realpath once, so a symlink at or above it is
@@ -100,7 +105,6 @@ const subjectOf = (dir) => { const r = relative(process.cwd(), dir); return r ==
 // per file (lib/isolate.js); an error that still escapes a check stops that
 // check only: the report is partial, naming the check, and the others run.
 // `modules` replaces the list of check modules (for the controls).
-const ROUTES_LISTED = 500;
 
 export function scan(dir, { started = new Date(), only = null, modules = CHECKS, live = null, liveDb = null, refuse = null } = {}) {
   const given = resolve(dir);

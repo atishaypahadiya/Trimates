@@ -8,7 +8,7 @@ Named numeric constants in the command and the shared readers (`bin/`, `lib/`, `
 
 | Constant | Value | Comment in the source |
 |---|---|---|
-| `ROUTES_LISTED` | `500` | `only` limits the run to the named checks (the fixture test scans each check's pair with that check alone); by default every check runs. The root is resolved with realpath once, so a symlink at or above it is followed; checks then refuse symlinks only below it. A check returns { findings, run, incomplete? }: any incomplete entry makes the report partial, with the entries as its reason. Checks isolate errors per file (lib/isolate.js); an error that still escapes a check stops that check only: the report is partial, naming the check, and the others run. `modules` replaces the list of check modules (for the controls). |
+| `ROUTES_LISTED` | `500` | The most routes kerckhoffs.routes lists, in the route table's order, so a report stays small on an app with thousands of generated routes; the rest are not listed. A caller asks far fewer of them (Trimates asks at most 60). |
 
 ## lib/compose.js
 
