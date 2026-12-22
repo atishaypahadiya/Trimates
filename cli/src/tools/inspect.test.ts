@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { AgentRuns } from '../agents/runs.js';
 import { detectInspectors } from '../inspectors/index.js';
-import { type FakeInspectorPlan, fakeInspector, fakeItten, ittenReport, report1 } from '../test/fake-inspectors.js';
+import { type FakeInspectorPlan, fakeInspector, fakeItten, ittenReport, report1, NO_BUNDLE } from '../test/fake-inspectors.js';
 import { runTool } from './index.js';
 import { MODEL_FINDINGS } from './inspect.js';
 import { type Decision, type PermissionRequest, SessionRules } from './permissions.js';
@@ -33,13 +33,13 @@ function setup(plan: FakeInspectorPlan | 'none' = {}, mode: SessionRules['mode']
   for (const d of [join(project, '.git'), join(project, 'src'), other, join(home, '.trimates')]) mkdirSync(d, { recursive: true });
   writeFileSync(join(project, 'README.md'), 'hi\n');
   const fake = plan === 'none' ? undefined : fakeInspector(temp('k'), { report: report1([]), ...plan });
-  const env = { PATH: fake?.path ?? '/usr/bin:/bin' };
+  const env = { PATH: fake?.path ?? '/usr/bin:/bin', ...fake?.vars };
   const asked: PermissionRequest[] = [];
   const rules = new SessionRules();
   rules.mode = mode;
   let declined = 0;
   const runs = new AgentRuns();
-  const look = detectInspectors(env);
+  const look = detectInspectors(env, undefined, NO_BUNDLE);
   const ctx: ToolContext = {
     cwd: project,
     home,
@@ -57,8 +57,8 @@ const call = (ctx: ToolContext, input: Record<string, unknown>) => runTool({ id:
 function setupItten(plan: FakeInspectorPlan = {}, mode: SessionRules['mode'] = 'ask', answer: Decision = 'once') {
   const s = setup('none', mode, answer);
   const fake = fakeItten(temp('i'), { report: ittenReport([]), ...plan });
-  const env = { PATH: fake.path };
-  const look = detectInspectors(env);
+  const env = { PATH: fake.path, ...fake.vars };
+  const look = detectInspectors(env, undefined, NO_BUNDLE);
   s.ctx.env = env;
   s.ctx.inspectors = { ...s.ctx.inspectors!, found: async (id) => (await look).find((f) => f.id === id) };
   return { ...s, fake };
@@ -129,22 +129,22 @@ describe('run_inspector', () => {
     const list = await call(ctx, {});
     expect(list.outcome).toMatchObject({ verb: 'Listed', target: 'inspectors', summary: '3 inspectors' });
     expect(list.forModel).toBe(
-      'The inspectors:\n- kerckhoffs: Kerckhoffs, security. Security scanner for apps on Supabase and Firebase: open tables, leaked keys, unchecked routes. installed, 0.6.0.\n' +
-        '- itten: Itten, design. Design linter for rendered pages: content that sticks out, spacing and type off the scale, lines too long, at phone, tablet and desktop widths. not installed (in an Itten checkout, npm ci and npx playwright install chromium, then ln -s <itten checkout>/inspector/inspect.js ~/.local/bin/itten).\n' +
-        '- erlang: Erlang, reliability. Load checker for Node.js services, read from the source: calls with no timeout, unbounded queries, a query per item, pools and limits that break under load. not installed (in an Erlang checkout, npm install --omit=dev, then ln -s <erlang checkout>/bin/erlang.js ~/.local/bin/erlang).',
+      'The inspectors:\n- kerckhoffs: Kerckhoffs, security. Security scanner for apps on Supabase and Firebase: open tables, leaked keys, unchecked routes. ready, 0.6.0 (from TRIMATES_KERCKHOFFS).\n' +
+        '- itten: Itten, design. Design linter for rendered pages: content that sticks out, spacing and type off the scale, lines too long, at phone, tablet and desktop widths. Itten cannot be run: the copy of Itten bundled with Trimates is missing (/nonexistent/trimates-test/inspectors/itten/inspector/inspect.js); reinstalling Trimates puts it back, and in a source checkout npm run bundle makes it.\n' +
+        '- erlang: Erlang, reliability. Load checker for Node.js services, read from the source: calls with no timeout, unbounded queries, a query per item, pools and limits that break under load. Erlang cannot be run: the copy of Erlang bundled with Trimates is missing (/nonexistent/trimates-test/inspectors/erlang/bin/erlang.js); reinstalling Trimates puts it back, and in a source checkout npm run bundle makes it.',
     );
     const unknown = await call(ctx, { inspector: 'k6' });
     expect(unknown.outcome).toMatchObject({ failed: true, summary: 'no inspector called k6' });
     expect(unknown.forModel).toMatch(/^There is no inspector called k6\. The inspectors:\n- kerckhoffs: .*\n- itten: .*\n- erlang: /);
   });
 
-  it('says how to install one that is not there, and that one did not answer', async () => {
+  it('says why one cannot be run when its bundled copy is missing, in the call and in the list', async () => {
     const { ctx } = setup('none');
     const { outcome, forModel } = await call(ctx, { inspector: 'kerckhoffs' });
-    expect(outcome).toMatchObject({ failed: true, summary: 'not installed' });
-    expect(forModel).toMatch(/^Kerckhoffs is not installed: there is no kerckhoffs on PATH\. To install it: ln -s /);
+    expect(outcome).toMatchObject({ failed: true, summary: 'cannot be run' });
+    expect(forModel).toBe('Kerckhoffs cannot be run: the copy of Kerckhoffs bundled with Trimates is missing (/nonexistent/trimates-test/inspectors/kerckhoffs/bin/kerckhoffs.js); reinstalling Trimates puts it back, and in a source checkout npm run bundle makes it.');
     const listed = await call(ctx, {});
-    expect(listed.forModel).toContain('not installed (ln -s ');
+    expect(listed.forModel).toContain('Kerckhoffs cannot be run: the copy of Kerckhoffs bundled with Trimates is missing');
   });
 
   it('refuses the home folder and a credential folder before it runs anything', async () => {
@@ -292,11 +292,11 @@ describe('run_inspector with itten', () => {
     expect(lines.slice(3)).toEqual(['Findings, most severe first:', 'high overflow body > div.hero: Sticks out 193 px past the right edge; the page scrolls sideways (WCAG 1.4.10, LAY-03).', 'medium spacing-scale body > h1: 21.44 px is fractional; used 2 times as margin-top, margin-bottom.']);
   });
 
-  it('says how to install it when it is not there', async () => {
+  it('says why it cannot be run when its bundled copy is missing', async () => {
     const { ctx } = setup('none', 'auto');
     const { outcome, forModel } = await call(ctx, { inspector: 'itten', url: 'http://localhost:5173/' });
-    expect(outcome).toMatchObject({ failed: true, summary: 'not installed' });
-    expect(forModel).toBe('Itten is not installed: there is no itten on PATH. To install it: in an Itten checkout, npm ci and npx playwright install chromium, then ln -s <itten checkout>/inspector/inspect.js ~/.local/bin/itten');
+    expect(outcome).toMatchObject({ failed: true, summary: 'cannot be run' });
+    expect(forModel).toBe('Itten cannot be run: the copy of Itten bundled with Trimates is missing (/nonexistent/trimates-test/inspectors/itten/inspector/inspect.js); reinstalling Trimates puts it back, and in a source checkout npm run bundle makes it.');
   });
 
   it('shows as a row on the page while it runs, then what it found', async () => {

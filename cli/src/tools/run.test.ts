@@ -7,7 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { AgentRuns } from '../agents/runs.js';
 import { detectInspectors } from '../inspectors/index.js';
 import { STATIC_REASON } from '../run/proof.js';
-import { erlangReport, type FakeInspectorPlan, fakeErlang, fakeInspector, fakeItten, ittenReport, report1 } from '../test/fake-inspectors.js';
+import { erlangReport, type FakeInspectorPlan, fakeErlang, fakeInspector, fakeItten, ittenReport, report1, NO_BUNDLE } from '../test/fake-inspectors.js';
 import { runTool } from './index.js';
 import { type Decision, type PermissionRequest, SessionRules } from './permissions.js';
 import type { Prover, ToolContext } from './types.js';
@@ -61,12 +61,12 @@ function setup(s: Setup = {}, onAsk?: () => void) {
   const k = s.kerckhoffs === 'none' ? undefined : fakeInspector(temp('k'), { report: KERCKHOFFS, exit: 1, ...s.kerckhoffs });
   const e = s.erlang === 'none' ? undefined : fakeErlang(temp('e'), { report: ERLANG, exit: 1, ...s.erlang });
   const i = s.itten ? fakeItten(temp('i'), { report: ittenReport([]), ...s.itten }) : undefined;
-  const env = { PATH: [i?.path, k?.path, e?.path, '/usr/bin:/bin'].filter(Boolean).join(':') };
+  const env = { PATH: [i?.path, k?.path, e?.path, '/usr/bin:/bin'].filter(Boolean).join(':'), ...i?.vars, ...k?.vars, ...e?.vars };
   const asked: PermissionRequest[] = [];
   const rules = new SessionRules();
   rules.mode = s.mode ?? 'ask';
   let declined = 0;
-  const look = detectInspectors(env);
+  const look = detectInspectors(env, undefined, NO_BUNDLE);
   const ctx: ToolContext = {
     cwd: project,
     home,
@@ -195,7 +195,7 @@ describe('start_run', { timeout: 30_000 }, () => {
     const { outcome, forModel } = await start(ctx, { inspectors: ['kerckhoffs', 'itten', 'erlang'] });
     const parts = outcome.run!.parts;
     expect(parts.map((p) => p.inspector)).toEqual(['kerckhoffs', 'itten', 'erlang']);
-    expect(parts[0]!.couldntTest).toMatch(/^Kerckhoffs is not installed \(/);
+    expect(parts[0]!.couldntTest).toMatch(/^Kerckhoffs cannot be run: the copy of Kerckhoffs bundled with Trimates is missing /);
     expect(parts[1]!.couldntTest).toBe('Itten checks a page your dev server is serving on this computer, and no address was given');
     expect(parts[2]!.couldntTest).toBeUndefined();
     expect(outcome.run!.plan.parts).toEqual([{ inspector: 'kerckhoffs' }, { inspector: 'itten' }, { inspector: 'erlang', reads: expect.stringMatching(/^the code at /) }]);

@@ -1,5 +1,6 @@
 import { realpathSync, statSync } from 'node:fs';
-import { INSPECTORS, inspectorOf } from '../inspectors/index.js';
+import { INSPECTORS, inspectorOf, notReady } from '../inspectors/index.js';
+import { overrideVar } from '../inspectors/locate.js';
 import { pageAddress, refusedFolder } from '../inspectors/runner.js';
 import { bySeverity, countsText, type Finding, type InspectorAdapter, type InspectorResult } from '../inspectors/types.js';
 import { failed } from './fs.js';
@@ -27,7 +28,7 @@ async function roster(ctx: ToolContext): Promise<string> {
   const found = await Promise.all(INSPECTORS.map((i) => ctx.inspectors?.found(i.id)));
   return INSPECTORS.map((i, n) => {
     const f = found[n];
-    const state = f?.status === 'found' ? `installed${f.version ? `, ${f.version}` : ''}` : f?.status === 'hung' ? 'installed, but it did not answer --version' : `not installed (${i.install})`;
+    const state = f?.status === 'found' ? `ready${f.version ? `, ${f.version}` : ''}${f.source === 'override' ? ` (from ${overrideVar(i)})` : ''}` : notReady(i, f);
     return `- ${i.id}: ${i.name}, ${i.kind}. ${i.description} ${state}.`;
   }).join('\n');
 }
@@ -138,8 +139,7 @@ export const runInspector: Tool = {
     if (!adapter) return { ...failed('Ran', 'an inspector', `There is no inspector called ${String(input.inspector)}. The inspectors:\n${await roster(ctx)}`), summary: `no inspector called ${String(input.inspector)}` };
     const found = await ctx.inspectors.found(adapter.id);
     if (found?.status !== 'found') {
-      const why = found?.status === 'hung' ? `${adapter.binary} is on PATH but did not answer --version.` : `${adapter.name} is not installed: there is no ${adapter.binary} on PATH. To install it: ${adapter.install}`;
-      return { ...failed('Ran', adapter.name, why), summary: found?.status === 'hung' ? 'did not answer' : 'not installed' };
+      return { ...failed('Ran', adapter.name, `${notReady(adapter, found)}.`), summary: found?.status === 'hung' ? 'did not answer' : 'cannot be run' };
     }
     const url = str(input.url);
     const isPage = adapter.input === 'page';

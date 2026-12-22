@@ -30,7 +30,7 @@ export const ERLANG: InspectorAdapter = {
   kind: 'reliability',
   description: 'Load checker for Node.js services, read from the source: calls with no timeout, unbounded queries, a query per item, pools and limits that break under load.',
   binary: 'erlang',
-  install: 'in an Erlang checkout, npm install --omit=dev, then ln -s <erlang checkout>/bin/erlang.js ~/.local/bin/erlang',
+  entry: 'bin/erlang.js',
   offline: true,
   readsSecrets: false,
   readsEnvExamples: true,

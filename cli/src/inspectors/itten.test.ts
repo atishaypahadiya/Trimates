@@ -2,8 +2,8 @@ import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync 
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
-import { probe } from '../agents/detect.js';
-import { fakeItten, ittenReport } from '../test/fake-inspectors.js';
+import { fakeItten, ittenReport, NO_BUNDLE } from '../test/fake-inspectors.js';
+import { detectInspectors } from './index.js';
 import { browsersFolder, ITTEN, parseItten } from './itten.js';
 import { readReport } from './report.js';
 
@@ -17,7 +17,10 @@ afterAll(() => {
   for (const d of dirs) rmSync(d, { recursive: true, force: true });
 });
 
-const look = (env: NodeJS.ProcessEnv, ms?: number) => probe(ITTEN.binary, env, ms, { script: true });
+const look = async (env: NodeJS.ProcessEnv, ms?: number) => {
+  const { id: _, ...found } = (await detectInspectors(env, ms, NO_BUNDLE)).find((f) => f.id === 'itten')!;
+  return found;
+};
 
 const FINDINGS = ittenReport([
   { check: 'spacing-scale', severity: 'warning', sel: 'body > h1', message: '21.44 px is fractional; used 2 times as margin-top, margin-bottom.' },
@@ -27,23 +30,22 @@ const FINDINGS = ittenReport([
 const parsed = (code: number | null, report?: unknown, lines: string[] = []) => parseItten({ code, lines, ...(report === undefined ? { reportError: 'no report was written' } : { report: typeof report === 'string' ? report : JSON.stringify(report) }) });
 
 describe('finding Itten', () => {
-  it('finds it on PATH as a script that is not executable, run with node, and gets its version', async () => {
+  it('runs its script, which is not executable, with the node running Trimates, even with no node on PATH', async () => {
     const here = fakeItten(temp('i'), {});
-    expect(await look({ PATH: here.path })).toEqual({ status: 'found', path: here.program, version: '0.5.3' });
+    expect(await look({ PATH: '/usr/bin:/bin', ...here.vars })).toEqual({ status: 'found', path: here.program, source: 'override', version: '0.5.3' });
     // Only --version is ever run to find it.
     expect(here.calls()).toEqual([]);
   });
 
-  it('is missing when it is not on PATH, or when there is no node to run it with', async () => {
-    expect(await look({ PATH: '/usr/bin:/bin' })).toEqual({ status: 'missing' });
+  it('is missing when its bundled copy is, whatever PATH holds', async () => {
     const here = fakeItten(temp('i'), {});
-    expect(await look({ PATH: `${dirname(here.program)}:/usr/bin:/bin` })).toEqual({ status: 'missing' });
+    expect(await look({ PATH: here.path })).toMatchObject({ status: 'missing' });
   });
 
   it('gives up on one that does not answer --version within the limit, and leaves nothing running', async () => {
     const hung = fakeItten(temp('i'), { version: 'hang' });
     const started = Date.now();
-    expect(await look({ PATH: hung.path }, 400)).toEqual({ status: 'hung', path: hung.program });
+    expect(await look({ PATH: hung.path, ...hung.vars }, 400)).toEqual({ status: 'hung', path: hung.program, source: 'override' });
     expect(Date.now() - started).toBeLessThan(1500);
   });
 
@@ -53,7 +55,7 @@ describe('finding Itten', () => {
     writeFileSync(join(project, 'itten.system.json'), '{}');
     expect(ITTEN.args({ target: '.', out: '/tmp/run/report.json', folder: project, url: 'http://127.0.0.1:4173/' })).toEqual(['http://127.0.0.1:4173/', '--fast', '--out', '/tmp/run', '--system', 'itten.system.json']);
     expect(ITTEN.envFor!('/tmp/run')).toEqual({ ITTEN_TIMINGS: '/tmp/run/timings.json', ITTEN_LOCK_DIR: '/tmp/run/locks' });
-    expect(ITTEN).toMatchObject({ kind: 'design', input: 'page', script: true, offline: false, readsSecrets: false, startsProcesses: true });
+    expect(ITTEN).toMatchObject({ kind: 'design', input: 'page', entry: 'inspector/inspect.js', offline: false, readsSecrets: false, startsProcesses: true });
   });
 
   it("looks for the browsers where Playwright keeps them", () => {
@@ -105,13 +107,13 @@ describe("reading Itten's report", () => {
   });
 });
 
-// A script on PATH that cannot be read is not one that can be run.
+// A script that cannot be read is not one that can be run.
 describe('an unreadable itten', () => {
-  it('is missing', async () => {
+  it('is missing, and says why', async () => {
     const dir = temp('i');
-    mkdirSync(join(dir, 'bin'));
-    writeFileSync(join(dir, 'bin', 'itten'), '// itten');
-    chmodSync(join(dir, 'bin', 'itten'), 0o000);
-    expect(await look({ PATH: `${join(dir, 'bin')}:${dirname(process.execPath)}:/usr/bin:/bin` })).toEqual({ status: 'missing' });
+    const script = join(dir, 'inspect.js');
+    writeFileSync(script, '// itten');
+    chmodSync(script, 0o000);
+    expect(await look({ PATH: '/usr/bin:/bin', TRIMATES_ITTEN: script })).toEqual({ status: 'missing', why: `TRIMATES_ITTEN is set to ${script}, which is not a file Trimates can read; it names the Itten script to run instead of the bundled one` });
   });
 });

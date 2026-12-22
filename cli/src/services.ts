@@ -34,4 +34,6 @@ export type Services = {
   chatgpt: { endpoints: ChatGPTEndpoints; openBrowser: (url: string) => Promise<void> };
   // How long the quiet look at a folder may take; AMBIENT_BUDGET_MS when left out. Tests on busy machines need longer.
   lookBudgetMs?: number;
+  // Where the bundled inspectors are; BUNDLED_INSPECTORS when left out. Tests point it at nothing.
+  bundledInspectors?: string;
 };

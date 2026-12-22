@@ -24,7 +24,7 @@ export const KERCKHOFFS: InspectorAdapter = {
   kind: 'security',
   description: 'Security scanner for apps on Supabase and Firebase: open tables, leaked keys, unchecked routes.',
   binary: 'kerckhoffs',
-  install: 'ln -s <kerckhoffs checkout>/bin/kerckhoffs.js ~/.local/bin/kerckhoffs',
+  entry: 'bin/kerckhoffs.js',
   offline: true,
   readsSecrets: true,
   startsProcesses: false,

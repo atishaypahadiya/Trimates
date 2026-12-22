@@ -171,9 +171,9 @@ function Shell({ version, folder, services, resume = false, dev = false, onRepor
       root: folder,
       // One not found at start is looked for again, so installing it mid-session needs no restart.
       found: async (id) => {
-        const first = (await (inspectorLook.current ??= detectInspectors(services.env))).find((f) => f.id === id);
+        const first = (await (inspectorLook.current ??= detectInspectors(services.env, undefined, services.bundledInspectors))).find((f) => f.id === id);
         if (first?.status === 'found') return first;
-        inspectorLook.current = detectInspectors(services.env);
+        inspectorLook.current = detectInspectors(services.env, undefined, services.bundledInspectors);
         return (await inspectorLook.current).find((f) => f.id === id);
       },
       runs: agentRuns,
@@ -356,7 +356,7 @@ function Shell({ version, folder, services, resume = false, dev = false, onRepor
   useEffect(() => {
     if (!chatting) return;
     void detect();
-    inspectorLook.current = detectInspectors(services.env);
+    inspectorLook.current = detectInspectors(services.env, undefined, services.bundledInspectors);
   }, [chatting, detect, services.env]);
   const chosenFound = agentChoice === 'none' ? undefined : detected?.find((d) => d.id === agentChoice);
   const agentGone = agentChoice !== 'none' && chosenFound !== undefined && chosenFound.status !== 'found';

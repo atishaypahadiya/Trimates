@@ -1,7 +1,8 @@
 import { closeSync, constants, existsSync, fstatSync, lstatSync, mkdtempSync, openSync, readFileSync, readSync, realpathSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { onPath, startOf } from '../agents/detect.js';
+import { onPath } from '../agents/detect.js';
+import { startOf } from './locate.js';
 import { agentEnv } from '../agents/env.js';
 import type { Fence } from '../sandbox/fence.js';
 import { checkouts, gitFence, gitLine } from '../sandbox/git-programs.js';
@@ -194,11 +195,10 @@ export function inspect(request: InspectRequest): Inspection {
   const theirs = git ? checkouts(git.commonDir) : [];
   const page = adapter.input === 'page' ? pageAddress(request.url) : undefined;
   if (page && 'error' in page) return notRun(page.error);
-  // It was found when Trimates started, and its checkout can have moved or gone since: the link on PATH then
-  // leads nowhere, and the fence would only say it could not start it.
-  if (!existsSync(request.path)) return notRun(`${adapter.binary} on PATH leads to nothing now, so its checkout has moved or gone. To install it again: ${adapter.install}`);
-  const start = startOf(request.path, request.env, adapter.script);
-  if (!start) return notRun(`${adapter.binary} is a Node script, and there is no node on PATH to run it with`);
+  // It was found when Trimates started, and its folder can have moved or gone since: the fence would then only
+  // say it could not start it.
+  const start = existsSync(request.path) ? startOf(request.path) : undefined;
+  if (!start) return notRun(`${request.path} is gone now, so it cannot be started`);
 
   // Read before it starts, so no line it prints reaches the screen with a value in it. One that reads
   // credentials has every env file's values hidden, and, once it has ended, the value at each place its
@@ -214,7 +214,7 @@ export function inspect(request: InspectRequest): Inspection {
   const code = ownCode(request.path, adapter.binary);
   const env = { ...agentEnv(request.env), ...adapter.envFor?.(outDir) };
   // A script is read by node, not started: node is the one program that is.
-  const own = adapter.script ? [start[0]!] : ownPrograms(request.path, env);
+  const own = [start[0]!];
   const programs = adapter.programs?.({ env: request.env, home, code });
   const gits = [target, ...theirs].map((dir) => gitFence(dir, home, request.env));
   const fence: Fence = {

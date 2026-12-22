@@ -2,7 +2,7 @@ import { lstatSync, mkdirSync, realpathSync, statSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { envFileValues, hiding, hidingShapes, locatedValues } from '../inspectors/env-examples.js';
 import { locatedIn } from '../inspectors/kerckhoffs.js';
-import { inspectorOf } from '../inspectors/index.js';
+import { inspectorOf, notReady } from '../inspectors/index.js';
 import { pageAddress, refusedFolder, reportText } from '../inspectors/runner.js';
 import { countOf, countsText, type InspectorAdapter, type InspectorResult, type Located } from '../inspectors/types.js';
 import { shortId } from '../run/ids.js';
@@ -57,7 +57,7 @@ async function partsFor(requested: Inspector[], url: string | undefined, ctx: To
     requested.map(async (inspector): Promise<Part> => {
       const adapter = inspectorOf(inspector)!;
       const found = await ctx.inspectors!.found(adapter.id);
-      if (found?.status !== 'found') return { inspector, adapter, cannot: found?.status === 'hung' ? `${adapter.binary} is on PATH but did not answer --version` : `${adapter.name} is not installed (${adapter.install})` };
+      if (found?.status !== 'found') return { inspector, adapter, cannot: notReady(adapter, found) };
       if (adapter.input !== 'page') return { inspector, adapter, path: found.path };
       const page = pageAddress(url);
       if ('error' in page) return { inspector, adapter, cannot: url ? `${adapter.name} cannot load ${oneLine(url).slice(0, 200)}: ${page.error}` : `${adapter.name} checks a page your dev server is serving on this computer, and no address was given` };
