@@ -4,11 +4,17 @@
 
 ### Inspectors
 
-Kerckhoffs, Erlang and Itten now come inside the trimates package, so a fresh install runs all three with nothing else to set up. Trimates no longer runs a copy it finds on your PATH; set `TRIMATES_KERCKHOFFS`, `TRIMATES_ERLANG` or `TRIMATES_ITTEN` to run another copy instead.
+Kerckhoffs, Erlang and Itten now come inside the trimates package, so a fresh install runs all three with nothing else to set up. Each one's `--version` names the commit it was bundled from.
+
+Trimates always runs its bundled copies and no longer looks on your PATH. Set `TRIMATES_KERCKHOFFS`, `TRIMATES_ERLANG` or `TRIMATES_ITTEN` to the path of another copy's script to run that instead.
 
 ### Itten
 
 The first time Itten opens a page, Trimates asks once before downloading Chromium. If you say no, or use read-only mode, it downloads nothing and gives you the command to install it later.
+
+### Repository
+
+The README and the site link to Itten, Kerckhoffs and Erlang in this repository's `packages/` folder, and the MIT license is at its root.
 
 ## 0.3.0
 
