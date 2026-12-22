@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.3.0
+
+### Runs
+
+Trimates can start a report-only run on your project after one question that says what it will do. It reads your last commit in a temporary checkout, shows each inspector's progress as it goes, and stays in the package it was started in inside a monorepo.
+
+### Proving
+
+Kerckhoffs' findings are tried against your app running in a fresh Lima VM, with nothing of your Mac mounted and everything outbound blocked, and each is marked proved, not reproducible or couldn't test, with the reason. Itten's and Erlang's findings stay couldn't test for now.
+
+### Security
+
+No coding agent or inspector can change your git hooks, the programs your git config names, or a link that leads to them.
+
 ## 0.2.2
 
 ### Security

@@ -565,6 +565,33 @@ describe('addRunWorktree', () => {
       expect(leftovers(id)).toEqual([]);
     }, 30_000);
 
+    it('when git is stopped after making the lock file of its record but before writing the reason in it', async () => {
+      const { dir, head } = repo();
+      const id = newId();
+      const records = join(dir, '.git', 'worktrees');
+      // As git does it, the record and its empty lock file come before the reason, the gitdir file and the checkout.
+      await withWrapper(`case " $* " in *" worktree add "*) mkdir -p '${records}/${basename(dir)}' && : > '${records}/${basename(dir)}/locked'; exec sleep 30;; esac`, async () => {
+        expect(await addRunWorktree(dir, head, id, { home, timeoutMs: 1500 })).toEqual({ error: expect.stringMatching(/too long/) });
+      });
+      expect(existsSync(records)).toBe(false);
+      expect(leftovers(id)).toEqual([]);
+    }, 30_000);
+
+    it('keeps a record git would name the same way whose lock holds a reason of someone else', async () => {
+      const { dir, head } = repo();
+      const id = newId();
+      const records = join(dir, '.git', 'worktrees');
+      const theirs = join(records, `${basename(dir)}7`);
+      mkdirSync(theirs, { recursive: true });
+      writeFileSync(join(theirs, 'locked'), 'on the backup drive\n');
+      await withWrapper(`case " $* " in *" worktree add "*) mkdir -p '${records}/${basename(dir)}' && : > '${records}/${basename(dir)}/locked'; exec sleep 30;; esac`, async () => {
+        expect(await addRunWorktree(dir, head, id, { home, timeoutMs: 1500 })).toEqual({ error: expect.stringMatching(/too long/) });
+      });
+      expect(readdirSync(records)).toEqual([`${basename(dir)}7`]);
+      expect(readFileSync(join(theirs, 'locked'), 'utf8')).toBe('on the backup drive\n');
+      expect(leftovers(id)).toEqual([]);
+    }, 30_000);
+
     it('when git takes too long, before git starts', async () => {
       const { dir, head } = big();
       const id = newId();
