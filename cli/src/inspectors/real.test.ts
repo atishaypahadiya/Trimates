@@ -3,6 +3,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, 
 import { createServer } from 'node:http';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
 import { onPath } from '../agents/detect.js';
 import { ERLANG } from './erlang.js';
@@ -156,10 +157,11 @@ describe.skipIf(!REAL)('the real Erlang', () => {
   }, 60_000);
 
   it('names the key and the file of a direct database connection in a .env.example holding secrets, and none of their values', async () => {
-    const { path, env, checkout } = await erlang();
+    const { path, env } = await erlang();
     // Erlang's own fixture for a serverless app with pools, whose findings quote the host of the URL they read.
+    // Fixtures are not bundled, so it comes from the source the bundled copy was made from.
     const project = join(scratch(), 'serverless');
-    cpSync(join(checkout, 'fixtures', 'L13-pool-sizing', 'serverless', 'planted'), project, { recursive: true });
+    cpSync(fileURLToPath(new URL('../../../packages/erlang/fixtures/L13-pool-sizing/serverless/planted', import.meta.url)), project, { recursive: true });
     // Made up here, so no secret-shaped text sits in the source.
     const ref = Array.from(randomBytes(20), (b) => String.fromCharCode(97 + (b % 26))).join('');
     const password = `Pw-${randomBytes(9).toString('base64url')}`;
