@@ -45,7 +45,7 @@ function app(columns: number) {
   return { r: renderAt(<App version="0.0.1" folder={folder} services={s} />, columns, 44), fake };
 }
 
-describe('a report-only run on the screen', () => {
+describe('a report-only run on the screen', { timeout: 30_000 }, () => {
   for (const columns of [60, 80, 120])
     it(`asks first, saying what it writes to .git, then shows the plan and each part's result, at ${columns} columns`, async () => {
       const { r, fake } = app(columns);

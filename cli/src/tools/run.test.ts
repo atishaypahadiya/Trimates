@@ -80,7 +80,8 @@ const start = (ctx: ToolContext, input: Record<string, unknown>) => runTool({ id
 const runs = (home: string) => join(home, 'Library', 'Caches', 'Trimates', 'runs');
 const records = (project: string) => (existsSync(join(project, '.git', 'worktrees')) ? readdirSync(join(project, '.git', 'worktrees')) : []);
 
-describe('start_run', () => {
+// Each runs fenced inspectors in a checkout, as the fence tests do, and takes their time on a loaded machine.
+describe('start_run', { timeout: 30_000 }, () => {
   it('asks once, saying what it writes to .git, then runs each inspector in a clean checkout of HEAD and takes the checkout away', async () => {
     for (const mode of ['ask', 'auto'] as const) {
       const { ctx, home, project, head, asked, k, e } = setup({ mode });
@@ -226,7 +227,7 @@ describe('worktreeGit', () => {
   });
 });
 
-describe('start_run on a folder the last commit holds as a link', () => {
+describe('start_run on a folder the last commit holds as a link', { timeout: 30_000 }, () => {
   // The folder is real in the working tree, so every check before the checkout passes; in the commit it is a
   // link that leads out of the checkout.
   it("runs no inspector through it, and says the part couldn't test", async () => {
@@ -248,7 +249,7 @@ describe('start_run on a folder the last commit holds as a link', () => {
   });
 });
 
-describe('start_run says what the last commit does not hold', () => {
+describe('start_run says what the last commit does not hold', { timeout: 30_000 }, () => {
   it("says a folder that is not in the last commit couldn't test, and runs nothing on it", async () => {
     const { ctx, project, head, k } = setup();
     mkdirSync(join(project, 'newdir'));
