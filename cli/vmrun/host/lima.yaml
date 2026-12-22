@@ -1,0 +1,29 @@
+# One VM per run, from a pinned image. No host directory is mounted, no guest
+# port is forwarded to the host, and no key or agent of the host's goes in.
+# launch.sh fills in CPUS and MEMORY.
+vmType: vz
+images:
+  - location: "https://cloud-images.ubuntu.com/releases/noble/release-20261213/ubuntu-24.04-server-cloudimg-arm64.img"
+    arch: aarch64
+    digest: "sha256:ea34206e23c020547e9545654f3ac9369bfd6e02b5d29e0686b143a14cbe73a7"
+  - location: "https://cloud-images.ubuntu.com/releases/noble/release-20261213/ubuntu-24.04-server-cloudimg-amd64.img"
+    arch: x86_64
+    digest: "sha256:ce8aacfc51dca2628edf87901336f21d0443bb9961d8523e727f33d76c2c77e2"
+cpus: CPUS
+memory: "MEMORYGiB"
+disk: "20GiB"
+mounts: []
+containerd:
+  system: false
+  user: false
+ssh:
+  forwardAgent: false
+  loadDotSSHPubKeys: false
+portForwards:
+  - guestPortRange: [1, 65535]
+    guestIPMustBeZero: false
+    ignore: true
+# The guest's user is not named after the host's, so the host's user name does
+# not reach code that runs in the VM.
+user:
+  name: trimates

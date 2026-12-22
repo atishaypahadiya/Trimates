@@ -1,0 +1,296 @@
+#!/usr/bin/env bash
+# Runs inside the VM, as root, one stage per call: provision, install, run.
+# Reads /opt/vmrun/recipe.json, /opt/vmrun/repo.bundle and the inspector in
+# /opt/vmrun/tool; writes JSON files to /out. Adapted from Erlang's E01 spike
+# (vmrun/, branch e01-spike), without its load generator and database.
+#
+# provision: the runner's own tools, with the network open. No project code
+#            is in the VM yet.
+# install:   clone the bundle, then install and build as an unprivileged user
+#            behind a proxy that lets out only the recipe's hosts.
+# run:       nothing leaves the VM. Start the app as one user, then run the
+#            inspector against it on loopback as another, which may read the
+#            copy but not write it.
+set -euo pipefail
+
+stage=${1:?stage}
+R=/opt/vmrun/recipe.json
+OUT=/out
+WORK=/srv/app
+APP_USER=app
+PROBE_USER=probe
+PROXY=http://127.0.0.1:3128
+
+NODE_VERSION=22.24.0
+case $(uname -m) in
+  aarch64) node_arch=arm64; NODE_SHA=2c80687029b236cb3db838be270e061391b6cee0bf32ac9aa303a3f15c405152 ;;
+  x86_64) node_arch=x64; NODE_SHA=d97f6cf3dcda8aac8401ffc168b0e6b6debb387a10816752e40e4bc88de33fa2 ;;
+  *) echo "guest: unknown architecture $(uname -m)" >&2; exit 2 ;;
+esac
+
+recipe() { jq -r "$1" "$R"; }
+now_ms() { date +%s%3N; }
+wan() { ip -o route show default | awk '{ print $5; exit }'; }
+
+phase() {
+  local name=$1 start; shift
+  start=$(now_ms)
+  echo "guest: $name" >&2
+  "$@"
+  jq -n --arg name "$name" --argjson ms "$(( $(now_ms) - start ))" '{ name: $name, ms: $ms }' >> "$OUT/.phases"
+}
+
+fetch() {
+  local url=$1 sha=$2 to=$3
+  curl -fsSL --retry 3 -o "$to" "$url"
+  echo "$sha  $to" | sha256sum -c - >/dev/null
+}
+
+upstream_dns() {
+  local servers
+  servers=$(awk '$1 == "nameserver" { printf "%s ", $2 }' /run/systemd/resolve/resolv.conf)
+  [[ -n $servers ]] || { echo "guest: no upstream resolver in /run/systemd/resolve/resolv.conf" >&2; return 2; }
+  echo "$servers"
+}
+
+# A fresh name each time, so a cached answer cannot pass for a query that
+# got out.
+dns_closed() {
+  local who name
+  for who in root "$APP_USER"; do
+    name=trimates-$(date +%s%N)-$who.example.com
+    if timeout 8 runuser -u "$who" -- getent hosts "$name" >/dev/null 2>&1 || timeout 8 runuser -u "$who" -- getent hosts example.com >/dev/null 2>&1; then
+      echo "guest: $who can resolve names past the proxy; not installing" >&2
+      return 3
+    fi
+  done
+  # Through the proxy too: a name it does not allow and a bare address must
+  # both be refused, and refused without the proxy asking anyone about them.
+  local target code
+  for target in "https://trimates-$(date +%s%N).example.com/" https://1.1.1.1/ "http://trimates-$(date +%s%N).example.com/" http://192.168.5.2/; do
+    code=$(runuser -u "$APP_USER" -- curl -s -o /dev/null -w '%{http_code}' --max-time 5 --proxy "$PROXY" "$target" || true)
+    if [[ $code != 403 && $code != 000 ]]; then
+      echo "guest: the proxy passed $target (HTTP $code); not installing" >&2
+      return 3
+    fi
+  done
+}
+
+provision() {
+  mkdir -p /opt/vmrun/tools
+  export DEBIAN_FRONTEND=noninteractive
+  apt-get update -q >/dev/null
+  apt-get install -y -q --no-install-recommends jq nftables squid curl ca-certificates xz-utils git >/dev/null
+
+  fetch "https://nodejs.org/dist/v$NODE_VERSION/node-v$NODE_VERSION-linux-$node_arch.tar.xz" "$NODE_SHA" /opt/vmrun/tools/node.tar.xz
+  tar -xJf /opt/vmrun/tools/node.tar.xz -C /usr/local --strip-components=1
+
+  useradd --create-home --shell /bin/bash "$APP_USER"
+  useradd --create-home --shell /bin/bash "$PROBE_USER"
+
+  {
+    echo 'http_port 127.0.0.1:3128'
+    # -n: the host a request names is matched as text. Without it squid
+    # looks an address up before refusing it, and that lookup is a way out.
+    echo 'acl allowed dstdomain -n "/etc/squid/trimates-allow.txt"'
+    echo 'acl by_address dstdom_regex -n ^[0-9.]+$ ^\[ :.*:'
+    echo 'acl CONNECT method CONNECT'
+    echo 'acl tls port 443'
+    echo 'http_access deny by_address'
+    echo 'http_access deny CONNECT !tls'
+    echo 'http_access deny !allowed'
+    echo 'http_access allow localhost'
+    echo 'http_access deny all'
+    echo 'cache deny all'
+    echo 'access_log /var/log/squid/access.log squid'
+    echo 'shutdown_lifetime 1 seconds'
+    # The proxy asks the upstream resolver itself, and only for hosts it
+    # allows: the install wall lets no other process send a DNS query out, so
+    # a name cannot carry data out of the VM.
+    echo "dns_nameservers $(upstream_dns)"
+  } > /etc/squid/squid.conf
+  jq -r '(.egress // [])[]' "$R" > /etc/squid/trimates-allow.txt
+  systemctl restart squid
+}
+
+# The inspector arrives before any project code, owned by root and read-only
+# to everyone else, so neither the app nor the probe can change it.
+tool() {
+  install -d -m 0755 /opt/vmrun/tool
+  tar -xzf /opt/vmrun/tool.tgz -C /opt/vmrun/tool --no-same-owner
+  chown -R root:root /opt/vmrun/tool
+  chmod -R go-w,a+rX /opt/vmrun/tool
+  rm -f /opt/vmrun/tool.tgz
+}
+
+# Install-phase wall: only the proxy reaches the outside, DNS included, and
+# it passes and resolves only the recipe's hosts. ssh replies stay open so the
+# host can still drive the VM.
+wall_install() {
+  local w; w=$(wan)
+  nft -f - <<EOF
+table inet trimates
+delete table inet trimates
+table inet trimates {
+  chain trimates_output {
+    type filter hook output priority 0; policy accept;
+    oifname "lo" accept
+    oifname "$w" tcp sport 22 accept
+    oifname "$w" meta skuid "proxy" accept
+    oifname "$w" drop
+  }
+  chain trimates_forward {
+    type filter hook forward priority 0; policy accept;
+    oifname "$w" drop
+  }
+}
+EOF
+}
+
+wall_run() {
+  local w; w=$(wan)
+  nft -f - <<EOF
+table inet trimates
+delete table inet trimates
+table inet trimates {
+  chain trimates_output {
+    type filter hook output priority 0; policy accept;
+    oifname "lo" accept
+    oifname "$w" tcp sport 22 accept
+    oifname "$w" drop
+  }
+  chain trimates_forward {
+    type filter hook forward priority 0; policy accept;
+    oifname "$w" drop
+  }
+}
+EOF
+}
+
+as_app() {
+  runuser -u "$APP_USER" -- env -i HOME="/home/$APP_USER" PATH=/usr/local/bin:/usr/bin:/bin \
+    HTTP_PROXY="$PROXY" HTTPS_PROXY="$PROXY" http_proxy="$PROXY" https_proxy="$PROXY" NO_PROXY=localhost,127.0.0.1 \
+    npm_config_update_notifier=false NEXT_TELEMETRY_DISABLED=1 CI=1 "$@"
+}
+
+app_env() { jq -r '(.env // {}) | to_entries[] | "\(.key)=\(.value)"' "$R"; }
+
+clone() {
+  local sha; sha=$(recipe .sha)
+  install -d -o "$APP_USER" -g "$APP_USER" -m 0755 "$WORK"
+  as_app git clone -q /opt/vmrun/repo.bundle "$WORK"
+  as_app git -C "$WORK" checkout -q --detach "$sha"
+  [[ $(as_app git -C "$WORK" rev-parse HEAD) == "$sha" ]] || { echo "guest: the clone is not at $sha" >&2; exit 2; }
+  # A tracked .env is someone's real configuration; the copy runs on the
+  # recipe's dummy values only.
+  as_app git -C "$WORK" ls-files -z -- '.env' '.env.*' '**/.env' '**/.env.*' | tr '\0' '\n' | grep -v '\.env\.example$' > "$OUT/.env-removed" || true
+  while IFS= read -r f; do [[ -z $f ]] || rm -f "$WORK/$f"; done < "$OUT/.env-removed"
+}
+
+egress_report() {
+  local log=/var/log/squid/access.log
+  [[ -s $log ]] || { echo '{"allowed":[],"denied":[]}' > "$OUT/egress.json"; return; }
+  awk '{ split($4, c, "/"); h = $7; sub(/^[a-z]+:\/\//, "", h); sub(/[:\/].*$/, "", h); print (c[1] ~ /DENIED/ ? "denied" : "allowed"), h }' "$log" |
+    sort | uniq -c |
+    jq -Rn '[inputs | capture("^ *(?<n>[0-9]+) (?<what>[a-z]+) (?<host>.*)$")] | { allowed: [.[] | select(.what == "allowed") | { host, requests: (.n | tonumber) }], denied: [.[] | select(.what == "denied") | { host, requests: (.n | tonumber) }] }' > "$OUT/egress.json"
+}
+
+install_stage() {
+  local dir; dir=$WORK/$(recipe '.dir // ""')
+  phase clone clone
+  phase wall-install wall_install
+  resolvectl flush-caches
+  phase dns-closed dns_closed
+  if [[ $(recipe '.install // ""') != "" ]]; then
+    phase install as_app bash -c "cd '$dir' && $(recipe .install)"
+  fi
+  if [[ $(recipe '.build // ""') != "" ]]; then
+    phase build as_app env $(app_env) bash -c "cd '$dir' && $(recipe .build)"
+  fi
+  egress_report
+}
+
+canary() {
+  local out='[]' target code who
+  for target in https://1.1.1.1/ https://example.com/ http://192.168.5.2/ http://host.lima.internal/; do
+    for who in root "$APP_USER" "$PROBE_USER"; do
+      if runuser -u "$who" -- curl -sS -o /dev/null --max-time 4 "$target" 2>/dev/null; then code=reached; else code=blocked; fi
+      out=$(jq --arg t "$target" --arg w "$who" --arg c "$code" '. + [{ target: $t, as: $w, result: $c }]' <<<"$out")
+    done
+  done
+  local sudo_ok=false nft_ok=false
+  for who in "$APP_USER" "$PROBE_USER"; do
+    runuser -u "$who" -- sudo -n true 2>/dev/null && sudo_ok=true
+    runuser -u "$who" -- nft list ruleset >/dev/null 2>&1 && nft_ok=true
+  done
+  jq -n --argjson probes "$out" --argjson sudo "$sudo_ok" --argjson nft "$nft_ok" \
+    '{ probes: $probes, unprivilegedHasSudo: $sudo, unprivilegedReadsFirewall: $nft, holds: (($probes | all(.result == "blocked")) and ($sudo | not) and ($nft | not)) }' > "$OUT/.canary"
+  jq -e .holds "$OUT/.canary" >/dev/null || { echo "guest: the wall does not hold; not starting the app" >&2; jq . "$OUT/.canary" >&2; return 3; }
+}
+
+run_stage() {
+  local dir port
+  dir=$WORK/$(recipe '.dir // ""')
+  port=$(recipe .port)
+
+  systemctl stop squid
+  phase wall-run wall_run
+  phase canary canary
+
+  local envs=() e
+  while IFS= read -r e; do [[ -z $e ]] || envs+=(-E "$e"); done < <(app_env)
+  systemd-run --quiet --unit trimates-app -p User="$APP_USER" -p WorkingDirectory="$dir" \
+    -E PATH=/usr/local/bin:/usr/bin:/bin -E PORT="$port" -E HOSTNAME=127.0.0.1 -E NEXT_TELEMETRY_DISABLED=1 "${envs[@]}" \
+    bash -c "$(recipe .start)"
+
+  local ready=false i started; started=$(now_ms)
+  for i in $(seq 1 90); do
+    if curl -fsS -o /dev/null --max-time 2 "http://127.0.0.1:$port$(recipe '.ready // "/"')"; then ready=true; break; fi
+    sleep 1
+  done
+  jq -n --arg name start --argjson ms "$(( $(now_ms) - started ))" '{ name: $name, ms: $ms }' >> "$OUT/.phases"
+  local app_log; app_log=$(journalctl -u trimates-app --no-pager -n 40 -o cat 2>/dev/null | tail -c 8000 || true)
+
+  local probe_exit=null
+  if [[ $ready == true ]]; then
+    install -d -o "$PROBE_USER" -g "$PROBE_USER" -m 0700 /srv/probe
+    # The probe reads the copy and writes only its own folder. Its arguments
+    # come from the recipe as a list, never through a shell.
+    local args=() a
+    while IFS= read -r a; do args+=("$a"); done < <(jq -r '.probe[]' "$R" | sed -e "s|{dir}|$dir|g" -e "s|{url}|http://127.0.0.1:$port|g" -e "s|{out}|/srv/probe/report.json|g")
+    # The first is a script inside the inspector's folder, and nothing outside it.
+    [[ ${#args[@]} -gt 0 && ${args[0]} != /* && ${args[0]} != *..* ]] || { echo "guest: the probe must start with a script in the inspector's folder" >&2; exit 2; }
+    local from; from=$(now_ms)
+    probe_exit=0
+    runuser -u "$PROBE_USER" -- env -i HOME=/srv/probe PATH=/usr/local/bin:/usr/bin:/bin node /opt/vmrun/tool/"${args[@]}" >&2 || probe_exit=$?
+    jq -n --arg name probe --argjson ms "$(( $(now_ms) - from ))" '{ name: $name, ms: $ms }' >> "$OUT/.phases"
+    if [[ -s /srv/probe/report.json ]]; then cp /srv/probe/report.json "$OUT/probe.json"; fi
+  fi
+  systemctl stop trimates-app 2>/dev/null || true
+  [[ -s $OUT/probe.json ]] || echo 'null' > "$OUT/probe.json"
+
+  jq -n \
+    --slurpfile recipe "$R" --slurpfile phases <(jq -s '.' "$OUT/.phases") --slurpfile canary "$OUT/.canary" \
+    --rawfile envRemoved "$OUT/.env-removed" --arg appLog "$app_log" --argjson ready "$ready" --argjson probeExit "$probe_exit" \
+    --arg arch "$(uname -m)" --arg kernel "$(uname -r)" --arg node "$(node --version)" '
+    { format: "trimates-vmrun/1",
+      sha: $recipe[0].sha,
+      vm: { arch: $arch, kernel: $kernel },
+      tools: { node: $node },
+      envFilesRemoved: ($envRemoved | split("\n") | map(select(length > 0))),
+      wall: $canary[0],
+      phases: $phases[0],
+      appStarted: $ready,
+      appLog: (if $ready then null else $appLog end),
+      probeExit: $probeExit }' > "$OUT/run.json"
+  rm -f "$OUT"/.phases "$OUT"/.canary "$OUT"/.env-removed
+  chmod -R a+rX "$OUT"
+}
+
+case $stage in
+  provision) mkdir -p "$OUT"; : > "$OUT/.phases"; phase provision provision ;;
+  tool) tool ;;
+  install) install_stage ;;
+  run) run_stage ;;
+  *) echo "guest: unknown stage $stage" >&2; exit 2 ;;
+esac
