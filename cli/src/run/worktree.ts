@@ -467,7 +467,7 @@ export async function patchOfCommit(wt: RunWorktree, commit: string, options: Wo
 
 // The checkout back at base with only keep on top, each in order: attempts that did not hold are dropped. A
 // commit that no longer applies without the ones dropped is named, and the checkout left at the last that did.
-export async function rebuildRunWorktree(wt: RunWorktree, base: string, keep: string[], options: WorktreeOptions = {}): Promise<{ head: string; kept: string[]; dropped: string[] } | { error: string }> {
+export async function rebuildRunWorktree(wt: RunWorktree, base: string, keep: string[], options: WorktreeOptions = {}): Promise<{ head: string; tree: string; kept: string[]; dropped: string[] } | { error: string }> {
   if (!asMade(wt)) return NOT_AS_MADE;
   const reset = await inCheckout(wt, ['reset', '--quiet', '--hard', base], options);
   if (reset.code !== 0) return { error: reset.stopped ?? `git could not go back to ${base.slice(0, 7)}: ${firstLine(reset.stderr)}` };
@@ -486,8 +486,9 @@ export async function rebuildRunWorktree(wt: RunWorktree, base: string, keep: st
     await inCheckout(wt, ['cherry-pick', '--abort'], options);
     dropped.push(commit);
   }
-  const head = await inCheckout(wt, ['rev-parse', '--verify', 'HEAD'], options);
-  return head.code === 0 ? { head: head.stdout.trim(), kept, dropped } : { error: `git could not say where the checkout is: ${firstLine(head.stderr)}` };
+  const at = await inCheckout(wt, ['rev-parse', '--verify', 'HEAD', 'HEAD^{tree}'], options);
+  const [head, tree] = at.stdout.trim().split('\n');
+  return at.code === 0 && head && tree ? { head, tree, kept, dropped } : { error: `git could not say where the checkout is: ${firstLine(at.stderr)}` };
 }
 
 // A branch in the person's repository at commit, for the fixes that held; never one that is there already.

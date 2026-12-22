@@ -41,7 +41,10 @@ const samePlace = (a: Entry['place'], b: Finding) => a.rule === b.rule && a.file
 // report: a static finding the probe confirmed carries detection "live", and what the probe saw on its own
 // is a finding of its own. The findings are the static run's on this Mac, since the copy lacks the history
 // and the .env files; each is looked up in that report by check and place.
-export function proveLive(reportJson: string, probeExit: number | null, host: Finding[], text: (s: string) => string): { findings: ProvedFinding[]; partial?: string } | { error: string } {
+type Live = { entries: Entry[]; partial?: string; unread: number; requests: number; notes: string[] };
+
+// One live report as Kerckhoffs in the VM wrote it, read as far as it can be relied on.
+function readLive(reportJson: string, probeExit: number | null, text: (s: string) => string): Live | { error: string } {
   if (probeExit === null) return { error: 'Kerckhoffs did not run in the VM' };
   if (probeExit !== 0 && probeExit !== 1 && probeExit !== 2 && probeExit !== 3) return { error: `Kerckhoffs failed in the VM (exit ${probeExit})` };
   let r: Record<string, unknown>;
@@ -56,9 +59,6 @@ export function proveLive(reportJson: string, probeExit: number | null, host: Fi
   if (r.status !== 'complete' && r.status !== 'partial') return { error: 'the live report has no status' };
   const live = record(record(r.kerckhoffs).live);
   if (!Object.keys(live).length) return { error: 'the live report says no probe was sent' };
-  const requests = typeof live.requests === 'number' ? live.requests : 0;
-  const notes = (strings(live.notes) ?? []).slice(0, MAX_LIST).map((n) => clean(n, text, 500));
-
   const entries: Entry[] = [];
   let unread = 0;
   for (const v of r.findings) {
@@ -66,7 +66,27 @@ export function proveLive(reportJson: string, probeExit: number | null, host: Fi
     if (e) entries.push(e);
     else unread++;
   }
-  const partial = r.status === 'partial' || probeExit === 3 ? (reason ?? 'not everything could be probed') : undefined;
+  return {
+    entries,
+    unread,
+    requests: typeof live.requests === 'number' ? live.requests : 0,
+    notes: (strings(live.notes) ?? []).slice(0, MAX_LIST).map((n) => clean(n, text, 500)),
+    ...(r.status === 'partial' || probeExit === 3 ? { partial: reason ?? 'not everything could be probed' } : {}),
+  };
+}
+
+// Why the probe cannot vouch that it would have seen rule, or undefined when it can.
+function gapFor(rule: string, live: Live): string | undefined {
+  if (live.partial) return `the live probe was partial: ${live.partial}`;
+  if (!live.requests) return 'the live probe sent no request';
+  const skipped = live.notes.find((n) => n.includes(rule));
+  return skipped ? `the live probe did not run it: ${skipped}` : undefined;
+}
+
+export function proveLive(reportJson: string, probeExit: number | null, host: Finding[], text: (s: string) => string): { findings: ProvedFinding[]; partial?: string } | { error: string } {
+  const read = readLive(reportJson, probeExit, text);
+  if ('error' in read) return read;
+  const { entries, partial, unread } = read;
 
   const proofOf = (h: Finding): ProofState => {
     const own = entries.find((e) => !onlyLive(e) && samePlace(e.place, h));
@@ -76,11 +96,8 @@ export function proveLive(reportJson: string, probeExit: number | null, host: Fi
     if (own.routes.length) return { state: 'couldnt-test', reason: `it is on ${own.routes[0]}, and Kerckhoffs' live report does not say that route was probed without gaps` };
     if (!LIVE.has(h.rule)) return { state: 'couldnt-test', reason: `Kerckhoffs has no live probe for ${h.rule}` };
     if (!ROUTE_FREE.has(h.rule)) return { state: 'couldnt-test', reason: `Kerckhoffs has no live probe for ${h.rule} that needs no route or signed-in caller` };
-    if (partial) return { state: 'couldnt-test', reason: `the live probe was partial: ${partial}` };
-    if (!requests) return { state: 'couldnt-test', reason: 'the live probe sent no request' };
-    const skipped = notes.find((n) => n.includes(h.rule));
-    if (skipped) return { state: 'couldnt-test', reason: `the live probe did not run it: ${skipped}` };
-    return { state: 'not-reproducible' };
+    const gap = gapFor(h.rule, read);
+    return gap ? { state: 'couldnt-test', reason: gap } : { state: 'not-reproducible' };
   };
 
   const findings: ProvedFinding[] = [
@@ -89,4 +106,27 @@ export function proveLive(reportJson: string, probeExit: number | null, host: Fi
   ];
   const said = [...(partial ? [partial] : []), ...(unread ? [`${unread} finding${unread === 1 ? '' : 's'} in the live report could not be read`] : [])];
   return { findings, ...(said.length ? { partial: said.join('; ') } : {}) };
+}
+
+export type Reproof = { state: 'fixed' } | { state: 'still'; reason: string } | { state: 'unsure'; reason: string };
+
+// Each finding proved before a fix, tried again on the fixed copy: still seen live where it was seen before,
+// not seen by a probe that ran that check without gaps (fixed), or neither, with why. Where it was seen comes
+// from the report that proved it, so a finding the fix moved to another route is not taken for fixed.
+export function reproveLive(before: string, after: string, afterExit: number | null, targets: Finding[], text: (s: string) => string): Reproof[] | { error: string } {
+  const was = readLive(before, 0, text);
+  if ('error' in was) return { error: `the report that proved them could not be read again: ${was.error}` };
+  const now = readLive(after, afterExit, text);
+  if ('error' in now) return now;
+  const seenLive = (e: Entry) => e.detection.includes('live');
+  return targets.map((t): Reproof => {
+    const own = was.entries.find((e) => !onlyLive(e) && samePlace(e.place, t));
+    const alone = was.entries.find((e) => onlyLive(e) && e.place.rule === t.rule && e.place.file === t.file);
+    const where = own && seenLive(own) ? own.routes : own && was.entries.some((e) => onlyLive(e) && e.place.rule === t.rule) ? [] : alone ? alone.routes : undefined;
+    if (!where) return { state: 'unsure', reason: 'the report that proved it does not say where the live probe saw it' };
+    const still = now.entries.find((e) => seenLive(e) && e.place.rule === t.rule && (!where.length || e.routes.some((r) => where.includes(r))));
+    if (still) return { state: 'still', reason: `the live probe still sees it${still.routes.length ? ` on ${still.routes[0]}` : ''}` };
+    const gap = gapFor(t.rule, now);
+    return gap ? { state: 'unsure', reason: gap } : { state: 'fixed' };
+  });
 }

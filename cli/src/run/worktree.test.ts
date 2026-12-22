@@ -887,7 +887,7 @@ describe('fixing in a run’s checkout', () => {
     const c = await step('b.js', 'B\nC\n', 'Fix c');
     expect(await patchOfCommit(wt, b)).toEqual({ patch: expect.stringContaining('+B') });
     const rebuilt = await rebuildRunWorktree(wt, head, [a, c]);
-    expect(rebuilt).toEqual({ head: expect.any(String), kept: [expect.any(String)], dropped: [c] });
+    expect(rebuilt).toEqual({ head: expect.any(String), tree: git(wt.path, 'rev-parse', 'HEAD^{tree}'), kept: [expect.any(String)], dropped: [c] });
     expect(readFileSync(join(wt.path, 'app.js'), 'utf8')).toBe('one\nA\n');
     expect(existsSync(join(wt.path, 'b.js'))).toBe(false);
     expect(await changedSince(wt, head)).toEqual({ files: ['app.js'] });
