@@ -31,12 +31,12 @@ export type Agents = {
   trimatesHome: string;
 };
 
-// The inspectors a tool can run: what the look on PATH found of each, and where scans run.
+// The inspectors a tool can run: the copy of each that the look found, and where scans run.
 export type Inspectors = {
   // The folder Trimates was started in, which the person chose and trusted. Unlike cwd, the model cannot
   // move it, so it alone says which project a scan may read without asking.
   root: string;
-  // Waits for the look on PATH under way, as Agents.path does.
+  // Waits for the look under way, as Agents.path does.
   found: (id: string) => Promise<InspectorFound | undefined>;
   runs: AgentRuns;
   timeoutMs: number;

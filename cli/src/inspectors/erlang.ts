@@ -3,8 +3,8 @@ import { countOf, type InspectorAdapter, type InspectorResult, noCounts, type Ru
 
 // Erlang 0.5.0, read at its v0.5.0 commit (c48948b) in packages/erlang (bin/erlang.js, lib/erlang.js,
 // docs/usage.md) and run on a copy of its fixture L07-no-timeout/planted, 2026-12-18. Not on npm (the package,
-// @atishaypahadiya/erlang, is private): the program is bin/erlang.js, executable, linked onto PATH as erlang. It
-// needs one npm install --omit=dev in the checkout for TypeScript, which it parses the service with.
+// @atishaypahadiya/erlang, is private): the program is bin/erlang.js. Trimates bundles it
+// with the TypeScript its lockfile pins, which it parses the service with.
 //   erlang <dir> --out <file>   one scan; the flags may come in any order.
 //   erlang --version            "erlang 0.5.0 (commit <sha>): load and resilience checks (not the Erlang
 //                               runtime)"; reads its .git as files and runs git diff once.

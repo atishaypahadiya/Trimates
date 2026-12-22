@@ -7,7 +7,7 @@ import { gone } from '../test/fake-agents.js';
 import { type FakeInspectorPlan, fakeInspector, fakeItten, ittenReport, report1 } from '../test/fake-inspectors.js';
 import { ITTEN } from './itten.js';
 import { KERCKHOFFS } from './kerckhoffs.js';
-import { inspect, ownCode, ownPrograms, pageAddress, readReportFile, refusedFolder } from './runner.js';
+import { inspect, ownCode, pageAddress, readReportFile, refusedFolder } from './runner.js';
 import type { InspectorAdapter } from './types.js';
 
 const dirs: string[] = [];
@@ -181,19 +181,6 @@ describe('what an inspector that starts nothing may start', () => {
     const { inspection, fake } = run({ child: true });
     expect((await inspection.done).status).toBe('pass');
     expect(fake.calls()[0]!.childError).toBe('EPERM');
-  });
-
-  it('is read from its #! line, through env when it goes through env', () => {
-    const dir = temp('programs');
-    const direct = join(dir, 'direct');
-    writeFileSync(direct, `#!${process.execPath}\n`);
-    expect(ownPrograms(direct, {})).toEqual([direct, process.execPath]);
-    const viaEnv = join(dir, 'via-env');
-    writeFileSync(viaEnv, '#!/usr/bin/env node\n');
-    mkdirSync(join(dir, 'bin'));
-    symlinkSync(process.execPath, join(dir, 'bin', 'node'));
-    expect(ownPrograms(viaEnv, { PATH: join(dir, 'bin') })).toEqual([viaEnv, '/usr/bin/env', join(dir, 'bin', 'node')]);
-    expect(ownPrograms(join(dir, 'absent'), {})).toEqual([join(dir, 'absent')]);
   });
 });
 
