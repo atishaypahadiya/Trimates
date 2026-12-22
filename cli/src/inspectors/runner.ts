@@ -4,6 +4,7 @@ import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { onPath, startOf } from '../agents/detect.js';
 import { agentEnv } from '../agents/env.js';
 import type { Fence } from '../sandbox/fence.js';
+import { gitPrograms } from '../sandbox/git-programs.js';
 import { launch, redact, shownLines } from '../sandbox/launch.js';
 import type { RunWorktree } from '../run/types.js';
 import { holdsSecrets, isSecret, projectRoot, tidy } from '../tools/paths.js';
@@ -249,7 +250,7 @@ export function inspect(request: InspectRequest): Inspection {
     // Its own checkout too: Itten writes its timings there unless told otherwise. A worktree's .git is a file,
     // so the repository it leads to is not inside the project and is protected on its own: it can sit in a
     // temporary folder the fence leaves writable.
-    protect: [projectRoot(target), request.trimatesHome, code, ...history, ...theirs],
+    protect: [projectRoot(target), request.trimatesHome, code, ...history, ...theirs, ...[target, ...theirs].flatMap((dir) => gitPrograms(dir, home, request.env))],
     home,
     hide: [request.trimatesHome],
     // History is read by ref and object, and a ref can have a credential's name (rotate-secret).
