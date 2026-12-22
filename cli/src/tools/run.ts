@@ -5,7 +5,7 @@ import { AGENT_IDS, AGENTS, type AgentId, isAgentId } from '../agents/agents.js'
 import { envFileValues, hiding, hidingShapes, locatedValues } from '../inspectors/env-examples.js';
 import { locatedIn } from '../inspectors/kerckhoffs.js';
 import { inspectorOf, notReady } from '../inspectors/index.js';
-import { readyChromium } from './chromium.js';
+import { type ChromiumNeed, chromiumNeeded, installNeeded } from './chromium.js';
 import { pageAddress, refusedFolder, reportText } from '../inspectors/runner.js';
 import { countOf, countsText, type InspectorAdapter, type InspectorResult, type Located } from '../inspectors/types.js';
 import { shortId } from '../run/ids.js';
@@ -79,13 +79,14 @@ async function partsFor(requested: Inspector[], url: string | undefined, ctx: To
 
 // The one question a run asks, every run and in every mode: it writes git's record of the checkout to the
 // repository's .git, and an Itten in it opens a page at an address the model chose.
-async function consent(parts: Part[], scope: string, head: string | undefined, root: string, proving: Proving | undefined, fixing: Fixing | undefined, ctx: ToolContext): Promise<'yes' | ToolOutcome> {
+async function consent(parts: Part[], scope: string, head: string | undefined, root: string, proving: Proving | undefined, fixing: Fixing | undefined, chromium: ChromiumNeed | undefined, ctx: ToolContext): Promise<'yes' | ToolOutcome> {
   const reading = parts.filter((p) => !p.cannot && !p.page).map((p) => p.adapter.name);
   const page = parts.find((p) => !p.cannot && p.page);
   const who = fixing && `${fixing.who.name} <${fixing.who.email}>`;
   const decision = await ctx.permit!.ask({
     title: fixing ? `Start a run on ${oneLine(scope)} and fix what it proves` : `Start a report-only run on ${oneLine(scope)}`,
     command: [
+      ...(chromium ? [`${chromium.command} (once, before the run)`] : []),
       ...(head && reading.length ? [`git worktree add --detach --lock ${RUNS}/… ${short(head)}`] : []),
       `${parts.filter((p) => !p.cannot).map((p) => p.adapter.binary).join(', ')} (read-only)`,
       ...(proving ? ['limactl start trimates-… (a fresh VM, deleted after)', `${proving.start} (in the VM)`] : []),
@@ -98,6 +99,7 @@ async function consent(parts: Part[], scope: string, head: string | undefined, r
         ? `The run makes a temporary git worktree of the last commit, ${short(head)}, recorded under .git/worktrees, with git's hooks and filters off, and removes it when the run ends. ${names(reading)} ${reading.length === 1 ? 'reads' : 'read'} it and change${reading.length === 1 ? 's' : ''} nothing.`
         : '',
       page ? `${page.adapter.name} opens ${oneLine(page.page!.url)} in a headless browser, which can reach port ${page.page!.port} on this computer and nothing else.` : '',
+      chromium ? chromium.disclosure : '',
       proving
         ? `To prove Kerckhoffs' findings, it copies that commit into a fresh Lima VM on this Mac, with no folder of this Mac mounted and no port forwarded to it. In the VM it installs the app's dependencies with their install scripts on, reaching only ${proving.hosts.length ? `the npm and yarn registries and ${proving.hosts.join(', ')}` : 'the npm and yarn registries'}, then runs the app's own code with ${proving.start} and blocks everything outbound while Kerckhoffs probes it. The VM is deleted when the run ends.${proving.save ? ` It saves ${proving.start} to TRIMATES.md as the start command, changing nothing else there.` : ''}`
         : '',
@@ -110,7 +112,8 @@ async function consent(parts: Part[], scope: string, head: string | undefined, r
   });
   if (decision !== 'no') return 'yes';
   ctx.permit!.declined();
-  return { output: DECLINED, isError: true, failed: true, verb: 'Declined', target: fixing ? 'a fix run' : 'a report-only run', summary: 'You said no', detail: [] };
+  const output = chromium ? `${DECLINED} Nothing was downloaded or started. Itten needs Chromium, which is not installed: it installs with ${chromium.command}, or the run can start without itten.` : DECLINED;
+  return { output, isError: true, failed: true, verb: 'Declined', target: fixing ? 'a fix run' : 'a report-only run', summary: 'You said no', detail: [] };
 }
 
 // The agent to fix with, its name, and the git name its fixes are committed under, or why the run cannot fix.
@@ -385,10 +388,15 @@ export const startRun: Tool = {
     if (!inside(target, started)) return fail(`A run reads only the folder Trimates was started in, ${tidy(started, ctx.home)}. To run on more of the repository, start Trimates at its root; for another folder, use run_inspector, which asks first.`);
     const project = real(projectRoot(started));
     if (!ctx.permit) return fail("A run needs the user's yes, and there is no one to ask here.");
-    if (ctx.permit.rules.mode === 'read-only') return fail('A run records a temporary checkout in the project\'s .git, which read-only mode does not allow. run_inspector reads the project in place; or the user can leave read-only mode with shift+tab.');
 
     const parts = await partsFor(requested, str(input.url), ctx);
     const runnable = parts.filter((p) => !p.cannot);
+    // Itten's browsers, when missing, are part of the run's one question. Read-only mode runs nothing, and
+    // says the command that would install them.
+    const itten = runnable.find((p) => p.inspector === 'itten');
+    const needed = itten && (await chromiumNeeded(ctx, itten.path!));
+    if (ctx.permit.rules.mode === 'read-only') return fail(`A run records a temporary checkout in the project's .git, which read-only mode does not allow. run_inspector reads the project in place; or the user can leave read-only mode with shift+tab.${needed && 'error' in needed ? ` ${needed.error}` : ''}`);
+    const chromium = needed && !('error' in needed) ? needed : undefined;
     if (!runnable.length) return fail(`No inspector could run. ${parts.map((p) => `${p.cannot}.`).join(' ')}`);
     const checkout = runnable.some((p) => !p.page);
 
@@ -449,12 +457,10 @@ export const startRun: Tool = {
       fixing = fixer;
     }
 
-    const yes = await consent(parts, scope, repo?.head, repo?.root ?? project, proving, fixing, ctx);
+    const yes = await consent(parts, scope, repo?.head, repo?.root ?? project, proving, fixing, chromium, ctx);
     if (yes !== 'yes') return yes;
-    // Itten's browsers, asked for after the run itself: a run the person turns down downloads nothing.
-    const itten = runnable.find((p) => p.inspector === 'itten');
-    if (itten) {
-      const ready = await readyChromium(ctx, itten.path!);
+    if (itten && chromium) {
+      const ready = await installNeeded(ctx, chromium);
       if (ready !== true) {
         itten.cannot = ready.error;
         runnable.splice(runnable.indexOf(itten), 1);
