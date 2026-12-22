@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.1
+
+### Inspectors
+
+Kerckhoffs, Erlang and Itten now come inside the trimates package, so a fresh install runs all three with nothing else to set up. Trimates no longer runs a copy it finds on your PATH; set `TRIMATES_KERCKHOFFS`, `TRIMATES_ERLANG` or `TRIMATES_ITTEN` to run another copy instead.
+
+### Itten
+
+The first time Itten opens a page, Trimates asks once before downloading Chromium. If you say no, or use read-only mode, it downloads nothing and gives you the command to install it later.
+
 ## 0.3.0
 
 ### Runs
