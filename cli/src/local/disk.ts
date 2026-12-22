@@ -126,7 +126,7 @@ export function scanDisk(roots: DiskRoots = diskRoots()): DiskModel[] {
   return found.filter((m) => {
     let real = m.path;
     try {
-      real = realpathSync(m.path);
+      real = realpathSync.native(m.path);
     } catch {}
     if (seen.has(real)) return false;
     seen.add(real);

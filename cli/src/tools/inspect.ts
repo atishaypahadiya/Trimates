@@ -15,7 +15,7 @@ const str = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : unde
 const seconds = (ms: number) => `${(ms / 1000).toFixed(1)}s`;
 const real = (p: string) => {
   try {
-    return realpathSync(p);
+    return realpathSync.native(p);
   } catch {
     return p;
   }

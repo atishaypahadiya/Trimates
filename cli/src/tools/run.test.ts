@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -240,7 +240,7 @@ describe('start_run on a folder the last commit holds as a link', { timeout: 30_
     symlinkSync(outside, join(project, 'api'));
     git(project, 'add', '-A');
     git(project, 'commit', '-q', '-m', 'link');
-    rmSync(join(project, 'api'));
+    unlinkSync(join(project, 'api'));
     mkdirSync(join(project, 'api'));
     const { outcome } = await start(ctx, { inspectors: ['kerckhoffs'], target: 'api' });
     expect(k!.calls()).toEqual([]);
@@ -269,7 +269,7 @@ describe('start_run says what the last commit does not hold', { timeout: 30_000 
     git(project, 'add', '-A');
     git(project, 'commit', '-q', '-m', 'link');
     // A folder in the working tree, as the commit holds a link.
-    rmSync(join(project, 'api'));
+    unlinkSync(join(project, 'api'));
     mkdirSync(join(project, 'api'));
     const { outcome } = await start(ctx, { inspectors: ['kerckhoffs'], target: 'api' });
     expect(k!.calls()).toEqual([]);

@@ -11,7 +11,7 @@ const NOT_OWN = 'the .git in this folder leads to a repository that is not this 
 
 const real = (path: string) => {
   try {
-    return realpathSync(path);
+    return realpathSync.native(path);
   } catch {
     return path;
   }

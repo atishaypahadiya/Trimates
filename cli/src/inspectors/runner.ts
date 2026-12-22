@@ -73,7 +73,7 @@ export function pageAddress(url: string | undefined): { url: string; port: numbe
 export function ownCode(path: string, binary: string): string {
   let real = path;
   try {
-    real = realpathSync(path);
+    real = realpathSync.native(path);
   } catch {}
   const above = dirname(dirname(real));
   try {
@@ -131,7 +131,7 @@ export function readReportFile(file: string): { report?: string; reportError?: s
 
 const realDir = (path: string): string | undefined => {
   try {
-    const real = realpathSync(path);
+    const real = realpathSync.native(path);
     return statSync(real).isDirectory() ? real : undefined;
   } catch {
     return undefined;

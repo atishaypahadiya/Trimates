@@ -29,7 +29,7 @@ const lexists = (p: string) => {
 };
 const real = (p: string) => {
   try {
-    return realpathSync(p);
+    return realpathSync.native(p);
   } catch {
     return p;
   }

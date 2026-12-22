@@ -1,6 +1,6 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, delimiter, dirname, join } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
@@ -643,7 +643,7 @@ describe('removeRunWorktree, on a checkout changed after it was made', () => {
     expect(existsSync(join(mine, 'a.txt'))).toBe(true);
     expect(existsSync(mineRecord)).toBe(true);
     expect(existsSync(wt.gitDir)).toBe(true);
-    rmSync(wt.path);
+    unlinkSync(wt.path);
     renameSync(`${wt.path}-moved`, wt.path);
     await remove(wt);
   }, 30_000);

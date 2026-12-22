@@ -10,7 +10,7 @@ import { delimiter, isAbsolute, join, relative, sep } from 'node:path';
 export function findLlamaServer(env: NodeJS.ProcessEnv = process.env, project = process.cwd()): string | undefined {
   let root = project;
   try {
-    root = realpathSync(project);
+    root = realpathSync.native(project);
   } catch {}
   // A folder named "..tools" inside the project is still inside it.
   const within = (path: string) => {
@@ -21,8 +21,8 @@ export function findLlamaServer(env: NodeJS.ProcessEnv = process.env, project = 
     if (!isAbsolute(dir)) continue;
     try {
       // Neither the PATH entry nor the file a link there leads to may be in the project.
-      if (within(realpathSync(dir))) continue;
-      const path = realpathSync(join(dir, 'llama-server'));
+      if (within(realpathSync.native(dir))) continue;
+      const path = realpathSync.native(join(dir, 'llama-server'));
       accessSync(path, constants.X_OK);
       if (within(path)) continue;
       return path;

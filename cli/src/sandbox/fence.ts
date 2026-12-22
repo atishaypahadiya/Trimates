@@ -14,7 +14,7 @@ const real = (paths: string[]) => [
   ...new Set(
     paths.flatMap((p) => {
       try {
-        return [realpathSync(p)];
+        return [realpathSync.native(p)];
       } catch {
         return [];
       }
@@ -67,7 +67,7 @@ export type Fence = {
 // as named, so a folder not there yet is kept from being made.
 export function settled(path: string): string {
   try {
-    return realpathSync(path);
+    return realpathSync.native(path);
   } catch {
     const up = dirname(path);
     return up === path ? path : join(settled(up), basename(path));

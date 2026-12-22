@@ -183,7 +183,7 @@ export function locatedValues(folder: string, located: Located[]): string[] {
   const values = new Set<string>();
   let root: string;
   try {
-    root = realpathSync(folder);
+    root = realpathSync.native(folder);
   } catch {
     return [];
   }
@@ -191,7 +191,7 @@ export function locatedValues(folder: string, located: Located[]): string[] {
     if (isAbsolute(at.file) || at.file.split(/[\\/]/).includes('..')) continue;
     let real: string;
     try {
-      real = realpathSync(join(root, at.file));
+      real = realpathSync.native(join(root, at.file));
     } catch {
       continue;
     }
