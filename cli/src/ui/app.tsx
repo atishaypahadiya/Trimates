@@ -40,6 +40,7 @@ import { Setup } from './setup/setup.js';
 import { contentWidth } from './theme.js';
 import { FRAMES } from './status.js';
 import { TrustPrompt } from './trust.js';
+import { VM_PROVER } from '../run/vm.js';
 
 export const DOUBLE_PRESS_MS = 2000;
 // A finished background shell stays under the input this long.
@@ -178,6 +179,7 @@ function Shell({ version, folder, services, resume = false, dev = false, onRepor
       runs: agentRuns,
       timeoutMs: INSPECT_TIMEOUT_MS,
       trimatesHome: services.trimatesHome,
+      prover: VM_PROVER,
     },
   };
   // What the next message tells the model first: ! commands the person ran since the last one.

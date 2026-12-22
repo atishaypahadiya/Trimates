@@ -1,0 +1,118 @@
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, describe, expect, it } from 'vitest';
+import { findLimactl, kerckhoffsTool, runInVm, vmUnavailable } from './vm.js';
+
+const root = realpathSync(mkdtempSync(join(tmpdir(), 'trimates-vm-')));
+afterAll(() => rmSync(root, { recursive: true, force: true }));
+let n = 0;
+
+// A stand-in for launch.sh: the script given, with $out set from --out.
+function launcher(body: string) {
+  const path = join(root, `launch-${n++}.sh`);
+  writeFileSync(path, `while (( $# )); do case $1 in --out) out=$2; shift 2 ;; *) shift ;; esac; done\n${body}\n`);
+  return path;
+}
+const limaBin = join(root, 'lima-bin');
+mkdirSync(limaBin);
+writeFileSync(join(limaBin, 'limactl'), '#!/bin/sh\n', { mode: 0o755 });
+const RUN = (over = '') => `{"format":"trimates-vmrun/1","appStarted":true,"probeExit":1,"wall":{"holds":true}${over}}`;
+let lastOut = '';
+const run = (body: string, over: Partial<Parameters<typeof runInVm>[0]> = {}) => {
+  const out = join(root, `out-${n++}`);
+  mkdirSync(out);
+  lastOut = out;
+  return runInVm({ bundle: '/b', sha: 'a'.repeat(40), dir: '', recipe: { start: 'npm start', egress: ['registry.npmjs.org'], env: {} }, tool: { dir: '/k', script: 'bin/kerckhoffs.js' }, out, env: { PATH: `${limaBin}:/usr/bin:/bin` }, home: root, avoid: [], launcher: launcher(body), ...over });
+};
+
+describe('running a copy in the VM', () => {
+  it("hands back whether the app started, the probe's exit and its report", async () => {
+    expect(await run(`echo '${RUN()}' > "$out/run.json"; echo '{"schema":"report/1"}' > "$out/probe.json"`)).toEqual({ appStarted: true, probeExit: 1, report: '{"schema":"report/1"}\n' });
+  });
+
+  it('writes the recipe it was given, with the probe as Kerckhoffs on the copy and its address', async () => {
+    await run(`echo '${RUN()}' > "$out/run.json"; echo null > "$out/probe.json"`);
+    expect(JSON.parse(readFileSync(join(lastOut, 'recipe.json'), 'utf8'))).toEqual({ sha: 'a'.repeat(40), dir: '', start: 'npm start', port: 3000, ready: '/', egress: ['registry.npmjs.org'], env: {}, probe: ['bin/kerckhoffs.js', '{dir}', '--out', '{out}', '--live', '{url}'] });
+  });
+
+  it('gives the runner none of the person’s environment, keys included', async () => {
+    const out = await run(`env > "$out/env.txt"; echo '${RUN()}' > "$out/run.json"; echo null > "$out/probe.json"`, { env: { PATH: `${limaBin}:/usr/bin:/bin`, ANTHROPIC_API_KEY: 'sk-ant-api03-secret', SSH_AUTH_SOCK: '/tmp/agent' } });
+    expect(out).toEqual({ appStarted: true, probeExit: 1 });
+    const seen = readFileSync(join(lastOut, 'env.txt'), 'utf8');
+    expect(seen).not.toContain('sk-ant');
+    expect(seen).not.toContain('SSH_AUTH_SOCK');
+    expect(seen).toMatch(/^VMRUN_WAIT_S=30$/m);
+  });
+
+  it('reads no report that is too big, or a link to some other file', async () => {
+    expect(await run(`echo '${RUN()}' > "$out/run.json"; head -c 6000000 /dev/zero | tr '\\0' 'x' > "$out/probe.json"`)).toEqual({ appStarted: true, probeExit: 1 });
+    writeFileSync(join(root, 'elsewhere.json'), '{"schema":"report/1"}');
+    expect(await run(`echo '${RUN()}' > "$out/run.json"; ln -s "${join(root, 'elsewhere.json')}" "$out/probe.json"`)).toEqual({ appStarted: true, probeExit: 1 });
+  });
+
+  it('trusts no run whose wall did not hold, or whose run.json it does not know', async () => {
+    expect(await run(`echo '{"format":"trimates-vmrun/1","appStarted":true,"probeExit":0,"wall":{"holds":false}}' > "$out/run.json"`)).toEqual({ error: 'the VM says its wall did not hold', stage: 'wall' });
+    expect(await run(`echo '{"appStarted":true}' > "$out/run.json"`)).toEqual({ error: 'the VM wrote a run.json Trimates does not know' });
+    expect(await run(`echo 'not json' > "$out/run.json"`)).toEqual({ error: 'the VM wrote no readable run.json' });
+    expect(await run('exit 3')).toMatchObject({ stage: 'wall' });
+  });
+
+  it('says what was in the way when the machine was not free, and where a failed run stopped', async () => {
+    expect(await run(`echo "trimates-x: not started after 30 s: Lima instance ws-base is running" >&2; exit 75`)).toEqual({ error: 'this Mac was not free for a VM: Lima instance ws-base is running', stage: 'machine' });
+    expect(await run(`echo "launch: provision" >&2; echo "launch: install" >&2; exit 1`)).toEqual({ error: 'the VM run failed during install (exit 1)', stage: 'install' });
+  });
+
+  it('stops the runner when the run is stopped, letting it delete the VM first', async () => {
+    const stop = new AbortController();
+    const cleaned = join(root, 'cleaned');
+    const running = run(`trap 'touch "${cleaned}"; exit 143' TERM; sleep 30 & wait`, { signal: stop.signal });
+    await new Promise((go) => setTimeout(go, 300));
+    stop.abort();
+    expect(await running).toEqual({ error: 'the run was stopped while the app was being proved', stage: 'stopped' });
+    expect(existsSync(cleaned)).toBe(true);
+  });
+});
+
+describe('whether a copy can be run here', () => {
+  it('needs a Mac with Apple silicon and Lima', () => {
+    expect(vmUnavailable({ PATH: '/usr/bin' }, [], 'linux', 'x64')).toMatch(/Apple silicon only/);
+    expect(vmUnavailable({ PATH: '/nowhere' }, [], 'darwin', 'arm64')).toMatch(/Lima is not installed/);
+    const bin = join(root, 'bin');
+    mkdirSync(bin);
+    writeFileSync(join(bin, 'limactl'), '');
+    expect(vmUnavailable({ PATH: bin }, [], 'darwin', 'arm64')).toMatch(/Lima is not installed/);
+    chmodSync(join(bin, 'limactl'), 0o755);
+    expect(vmUnavailable({ PATH: bin }, [], 'darwin', 'arm64')).toBeUndefined();
+  });
+
+  it('never takes a limactl from the project, even through a link from outside it', () => {
+    const project = join(root, 'proj');
+    mkdirSync(join(project, 'node_modules', '.bin'), { recursive: true });
+    const planted = join(project, 'node_modules', '.bin', 'limactl');
+    writeFileSync(planted, '#!/bin/sh\n', { mode: 0o755 });
+    expect(findLimactl({ PATH: join(project, 'node_modules', '.bin') }, [project])).toBeUndefined();
+    const outside = join(root, 'outside');
+    mkdirSync(outside);
+    symlinkSync(planted, join(outside, 'limactl'));
+    expect(findLimactl({ PATH: outside }, [project])).toBeUndefined();
+    expect(findLimactl({ PATH: [join(project, 'node_modules', '.bin'), limaBin].join(':') }, [project])).toBe(realpathSync(join(limaBin, 'limactl')));
+  });
+
+  it('runs no limactl but the one it found, after the system folders', async () => {
+    expect(await run(`echo "$PATH" > "$out/path"; echo '${RUN()}' > "$out/run.json"`)).toMatchObject({ appStarted: true });
+    expect(readFileSync(join(lastOut, 'path'), 'utf8').trim().split(':').slice(0, 5)).toEqual(['/usr/bin', '/bin', '/usr/sbin', '/sbin', realpathSync(limaBin)]);
+    expect(await run('exit 0', { env: { PATH: '/usr/bin:/bin' } })).toEqual({ error: 'Lima is not installed (brew install lima)' });
+  });
+
+  it("finds Kerckhoffs' package from the program on PATH", () => {
+    const pkg = join(root, 'kerckhoffs');
+    mkdirSync(join(pkg, 'bin'), { recursive: true });
+    writeFileSync(join(pkg, 'package.json'), '{}');
+    writeFileSync(join(pkg, 'bin', 'kerckhoffs.js'), '');
+    const link = join(root, 'kerckhoffs-link');
+    symlinkSync(join(pkg, 'bin', 'kerckhoffs.js'), link);
+    expect(kerckhoffsTool(link)).toEqual({ dir: pkg, script: 'bin/kerckhoffs.js' });
+    expect(kerckhoffsTool(join(root, 'none'))).toEqual({ error: 'Kerckhoffs could not be found where PATH says it is' });
+  });
+});

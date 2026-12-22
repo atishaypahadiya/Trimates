@@ -1,0 +1,83 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+
+const VMRUN = join(import.meta.dirname, '..', '..', 'vmrun');
+const read = (path: string) => readFileSync(join(VMRUN, path), 'utf8');
+
+// The VM is where the project's own code runs; these settings are what keep it from the Mac.
+describe("the proving VM's settings", () => {
+  const lima = read('host/lima.yaml');
+
+  it('mounts nothing of the Mac, forwards no port, and passes in no key or agent', () => {
+    expect(lima).toMatch(/^mounts: \[\]$/m);
+    expect(lima).toMatch(/^portForwards:\n {2}- guestPortRange: \[1, 65535\]\n(?: {4}.*\n)*? {4}ignore: true$/m);
+    expect(lima).toMatch(/^ssh:\n(?: {2}.*\n)*? {2}forwardAgent: false$/m);
+    expect(lima).toMatch(/^ssh:\n(?: {2}.*\n)*? {2}loadDotSSHPubKeys: false$/m);
+    expect(lima).toMatch(/^containerd:\n {2}system: false\n {2}user: false$/m);
+    expect(lima).toMatch(/^propagateProxyEnv: false$/m);
+    expect(lima).toMatch(/^hostResolver:\n {2}enabled: false$/m);
+  });
+
+  it("lets the proxy reach no private address, by name or by its answer, and fills the probe's arguments without a script", () => {
+    const guest = read('guest/guest.sh');
+    expect(guest).toMatch(/http_access deny !allowed'\n(?:.*\n)*? *echo 'http_access deny to_private'/);
+    expect(guest).toMatch(/meta skuid "proxy" ip daddr \{[^}]*192\.168\.0\.0\/16[^}]*\} th dport != 53 drop\n.*meta skuid "proxy" meta nfproto ipv6 drop\n.*meta skuid "proxy" accept/);
+    expect(guest).not.toMatch(/sed -e "s\|\{dir\}/);
+    expect(guest).toMatch(/^valid_recipe\ncase \$stage in$/m);
+  });
+
+  it('boots a pinned image, each by its digest', () => {
+    const images = [...lima.matchAll(/- location: "(.+)"\n {4}arch: (\w+)\n {4}digest: "sha256:([0-9a-f]{64})"/g)];
+    expect(images.map((m) => m[2])).toEqual(['aarch64', 'x86_64']);
+    for (const m of images) expect(m[1]).toMatch(/\/releases\/noble\/release-\d{8}\//);
+  });
+
+  it('checks the VM for mounts and listeners before any project code goes in, and deletes it after', () => {
+    const launch = read('host/launch.sh');
+    const at = (s: string) => launch.indexOf(s);
+    expect(at('findmnt')).toBeGreaterThan(-1);
+    expect(at('-sTCP:LISTEN')).toBeGreaterThan(-1);
+    expect(at('findmnt')).toBeLessThan(at('repo.bundle"'));
+    expect(at('-sTCP:LISTEN')).toBeLessThan(at('repo.bundle"'));
+    expect(launch).toMatch(/trap cleanup EXIT/);
+    expect(launch).toMatch(/limactl delete -f "\$name"/);
+  });
+
+  it('starts the app only behind the run wall, once the canary shows it holds', () => {
+    const guest = read('guest/guest.sh');
+    const run = guest.slice(guest.indexOf('run_stage() {'));
+    expect(run.indexOf('phase wall-run wall_run')).toBeGreaterThan(-1);
+    expect(run.indexOf('phase wall-run wall_run')).toBeLessThan(run.indexOf('phase canary canary'));
+    expect(run.indexOf('phase canary canary')).toBeLessThan(run.indexOf('systemd-run'));
+    expect(guest).toMatch(/holds: \(\(\$probes \| length\) == \$asked and \(\$probes \| all\(\.result == "blocked"\)\)/);
+  });
+
+  it('counts a wall probe that said nothing, or anything but blocked, as one that got through', () => {
+    const guest = read('guest/guest.sh');
+    expect(guest).toContain(`result_of() { [[ $(cat "$1" 2>/dev/null) == blocked ]] && echo blocked || echo reached; }`);
+    const closed = guest.slice(guest.indexOf('dns_closed() {'), guest.indexOf('provision() {'));
+    expect(closed).toMatch(/\bwait\n/);
+    expect(closed).toMatch(/\[\[ \$\(result_of "\$d\/\$i"\) == blocked \]\] \|\| \{ .*return 3; \}/);
+  });
+
+  it('puts the inspector in only after install, behind the run wall, with nothing install started still running', () => {
+    const launch = read('host/launch.sh');
+    expect(launch.indexOf('stage install')).toBeLessThan(launch.indexOf('stage seal'));
+    expect(launch.indexOf('stage seal')).toBeLessThan(launch.indexOf('guest install -d -m 0700 -o "$me" /opt/vmrun/in'));
+    expect(launch.indexOf('guest install -d -m 0700 -o "$me" /opt/vmrun/in')).toBeLessThan(launch.indexOf('tar -czf "$out/tool.tgz"'));
+    expect(launch.indexOf('stage tool')).toBeGreaterThan(launch.indexOf('tar -czf "$out/tool.tgz"'));
+    const seal = read('guest/guest.sh').match(/^seal\(\) \{\n([\s\S]*?)\n\}/m)![1]!;
+    expect(seal.split('\n').map((l) => l.trim())).toEqual(['systemctl stop squid', 'wall_run', 'pkill -KILL -u "$APP_USER" || true']);
+  });
+
+  it("stages the bundle where only root reads it, and takes away the staging folder, which is not root's, before project code runs", () => {
+    const launch = read('host/launch.sh');
+    expect(launch).toContain("guest install -m 0600 /opt/vmrun/in/repo.bundle /opt/vmrun/repo.bundle\n# The staging folder is not root's, so it is gone before any project code runs.\nguest rm -rf /opt/vmrun/in\n");
+    expect(launch).not.toMatch(/0777/);
+    expect(launch.indexOf('guest rm -rf /opt/vmrun/in')).toBeLessThan(launch.indexOf('stage install'));
+    const clone = read('guest/guest.sh').match(/^clone\(\) \{\n([\s\S]*?)\n\}/m)![1]!;
+    expect(clone).not.toMatch(/as_app/);
+    expect(clone.indexOf('rm -rf "$WORK/.git" /opt/vmrun/repo.bundle')).toBeLessThan(clone.indexOf('chown -R -h "$APP_USER:$APP_USER" "$WORK"'));
+  });
+});

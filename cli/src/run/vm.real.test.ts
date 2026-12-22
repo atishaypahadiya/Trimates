@@ -1,0 +1,72 @@
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, describe, expect, it } from 'vitest';
+import { AgentRuns } from '../agents/runs.js';
+import { detectInspectors } from '../inspectors/index.js';
+import { runTool } from '../tools/index.js';
+import { SessionRules } from '../tools/permissions.js';
+import type { ToolContext } from '../tools/types.js';
+import { VM_PROVER } from './vm.js';
+
+// A real VM, made and deleted, with the Kerckhoffs in packages/: only when asked for, TRIMATES_REAL_VM=1. It
+// takes minutes and needs a Mac with Apple silicon, Lima, and 15 GiB free.
+const REAL = process.env.TRIMATES_REAL_VM === '1';
+const KERCKHOFFS = new URL('../../../packages/kerckhoffs/bin/kerckhoffs.js', import.meta.url).pathname;
+let home: string | undefined;
+afterAll(() => home && rmSync(home, { recursive: true, force: true }));
+
+describe.skipIf(!REAL)('a run proving on a real copy', () => {
+  it('proves a missing header live, rules out one the app sets, and keeps a finding it cannot probe as couldn\'t test', async () => {
+    home = realpathSync(mkdtempSync(join(tmpdir(), 'trimates-real-vm-')));
+    const project = join(home, 'shop');
+    mkdirSync(project);
+    writeFileSync(
+      join(project, 'server.js'),
+      [
+        "const http = require('node:http');",
+        'http.createServer((req, res) => {',
+        "  res.setHeader('content-type', 'text/html');",
+        // Set under a name the code does not spell out, so only the running app shows it.
+        "  res.setHeader(['x-content', 'type', 'options'].join('-'), 'nosniff');",
+        "  res.end('<!doctype html><title>shop</title><h1>shop</h1>');",
+        '}).listen(Number(process.env.PORT), process.env.HOSTNAME);',
+        '',
+      ].join('\n'),
+    );
+    mkdirSync(join(project, 'supabase', 'migrations'), { recursive: true });
+    writeFileSync(join(project, 'supabase', 'migrations', '0001_payouts.sql'), 'create table public.payouts (id bigint primary key, amount int);\n');
+    writeFileSync(join(project, 'package.json'), JSON.stringify({ name: 'shop', private: true, scripts: { start: 'node server.js' } }));
+    const git = (...args: string[]) => execFileSync('git', ['-c', 'core.hooksPath=/dev/null', '-c', 'commit.gpgsign=false', '-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { cwd: project, stdio: 'ignore' });
+    git('init', '-q', '-b', 'main');
+    git('add', '-A');
+    git('commit', '-q', '-m', 'shop');
+    const bin = join(home, 'bin');
+    mkdirSync(bin);
+    symlinkSync(KERCKHOFFS, join(bin, 'kerckhoffs'));
+    const env = { PATH: [bin, '/opt/homebrew/bin', '/usr/bin', '/bin'].join(':'), HOME: home };
+    const look = detectInspectors(env);
+    const rules = new SessionRules();
+    rules.mode = 'ask';
+    const ctx: ToolContext = {
+      cwd: project,
+      home,
+      setCwd: () => {},
+      signal: new AbortController().signal,
+      env,
+      permit: { rules, ask: async () => 'once', declined: () => {} },
+      // Lima's VMs and its cached image live in the person's real home, not this test's.
+      inspectors: { root: project, found: async (id) => (await look).find((f) => f.id === id), runs: new AgentRuns(), timeoutMs: 120_000, trimatesHome: join(home, '.trimates'), prover: { ...VM_PROVER, run: (r) => VM_PROVER.run({ ...r, home: process.env.HOME! }) } },
+    };
+    const { outcome } = await runTool({ id: 't', name: 'start_run', input: { inspectors: ['kerckhoffs'] } }, ctx);
+    const proofs = Object.fromEntries(outcome.run!.parts[0]!.findings.map((f) => [`${f.rule} ${f.file}`, f.proof.state === 'couldnt-test' ? `couldnt-test: ${f.proof.reason}` : f.proof.state]));
+    expect(proofs).toMatchObject({ 'csp-missing GET /': 'proved', 'nosniff server.js': 'not-reproducible' });
+    expect(Object.entries(proofs).filter(([k]) => k.startsWith('referrer-policy')).map(([, v]) => v)).toContain('proved');
+    expect(proofs['rls-disabled supabase/migrations/0001_payouts.sql']).toBe('couldnt-test: Kerckhoffs has no live probe for rls-disabled');
+    expect(readFileSync(join(project, 'TRIMATES.md'), 'utf8')).toContain('```sh\nnpm start\n```');
+    expect(existsSync(join(home, 'Library', 'Caches', 'Trimates', 'runs')) ? execFileSync('ls', [join(home, 'Library', 'Caches', 'Trimates', 'runs')]).toString() : '').toBe('');
+    const left = execFileSync('limactl', ['list', '-q'], { env: { ...process.env, HOME: process.env.HOME } }).toString();
+    expect(left).not.toMatch(/^trimates-/m);
+  }, 20 * 60_000);
+});

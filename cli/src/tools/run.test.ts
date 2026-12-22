@@ -1,7 +1,8 @@
+import { randomBytes } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { AgentRuns } from '../agents/runs.js';
 import { detectInspectors } from '../inspectors/index.js';
@@ -9,7 +10,7 @@ import { STATIC_REASON } from '../run/proof.js';
 import { erlangReport, type FakeInspectorPlan, fakeErlang, fakeInspector, fakeItten, ittenReport, report1 } from '../test/fake-inspectors.js';
 import { runTool } from './index.js';
 import { type Decision, type PermissionRequest, SessionRules } from './permissions.js';
-import type { ToolContext } from './types.js';
+import type { Prover, ToolContext } from './types.js';
 
 const dirs: string[] = [];
 const temp = (name: string) => {
@@ -38,7 +39,7 @@ const git = (cwd: string, ...args: string[]) =>
 const KERCKHOFFS = report1([{ check: 'rls-disabled', severity: 'error', file: 'api/db.sql', line: 2, message: 'Row-level security is off on public.payouts.' }]);
 const ERLANG = erlangReport([{ check: 'no-timeout', severity: 'warning', file: 'api/pay.js', line: 1, message: 'fetch has no timeout.' }]);
 
-type Setup = { kerckhoffs?: FakeInspectorPlan | 'none'; erlang?: FakeInspectorPlan | 'none'; itten?: FakeInspectorPlan; mode?: SessionRules['mode']; answer?: Decision; repo?: 'git' | 'none' };
+type Setup = { kerckhoffs?: FakeInspectorPlan | 'none'; erlang?: FakeInspectorPlan | 'none'; itten?: FakeInspectorPlan; mode?: SessionRules['mode']; answer?: Decision; repo?: 'git' | 'none'; files?: Record<string, string> };
 
 // A home with a project in it, committed, fake inspectors on PATH, and questions answered by answer. onAsk sees
 // the project as it stands while the question is up.
@@ -49,6 +50,7 @@ function setup(s: Setup = {}, onAsk?: () => void) {
   mkdirSync(join(home, '.trimates'), { recursive: true });
   writeFileSync(join(project, 'api', 'pay.js'), "fetch('https://pay.example')\n");
   writeFileSync(join(project, 'README.md'), 'shop\n');
+  for (const [name, body] of Object.entries(s.files ?? {})) writeFileSync(join(project, name), body);
   let head = '';
   if (s.repo !== 'none') {
     git(project, 'init', '-q', '-b', 'main');
@@ -102,12 +104,13 @@ describe('start_run', { timeout: 30_000 }, () => {
       expect(outcome.run!.plan.leftOut).toBeUndefined();
       const parts = outcome.run!.parts;
       expect(parts.map((p) => [p.inspector, p.findings.map((f) => [f.rule, f.proof])])).toEqual([
-        ['kerckhoffs', [['rls-disabled', { state: 'couldnt-test', reason: STATIC_REASON }]]],
+        ['kerckhoffs', [['rls-disabled', { state: 'couldnt-test', reason: 'proving on a copy of the app is not available here' }]]],
         ['erlang', [['no-timeout', { state: 'couldnt-test', reason: STATIC_REASON }]]],
       ]);
       expect(outcome).toMatchObject({ verb: 'Ran', target: 'a report-only run', summary: '1 high, 1 medium' });
       expect(forModel).toMatch(/^Report-only run on ~\/shop, read-only\./);
-      expect(forModel).toContain(`No finding was proved or ruled out: ${STATIC_REASON}.`);
+      expect(forModel).toContain("Every finding of Kerckhoffs' is couldn't test: proving on a copy of the app is not available here.");
+      expect(forModel).toContain(`No finding of Erlang's was proved or ruled out: ${STATIC_REASON}.`);
     }
   });
 
@@ -353,5 +356,186 @@ describe('start_run as it goes', { timeout: 30_000 }, () => {
     const shown = JSON.stringify(updates);
     expect(shown).toContain('crashed reading');
     expect(shown).not.toContain(key);
+  });
+});
+
+describe('start_run proving on a copy', { timeout: 30_000 }, () => {
+  const PKG = JSON.stringify({ name: 'shop', scripts: { start: 'node server.js', build: 'tsc' } });
+  const HEADER = report1([{ check: 'csp-missing', severity: 'warning', file: 'server.js', line: 2, message: 'No Content-Security-Policy.' }, { check: 'rls-disabled', severity: 'error', file: 'api/db.sql', line: 2, message: 'Row-level security is off on public.payouts.' }]);
+  // What Kerckhoffs in the VM wrote: the same static findings, and what its live probe saw.
+  const LIVE = JSON.stringify({
+    ...report1([
+      { check: 'csp-missing', severity: 'warning', file: 'server.js', line: 2, message: 'No Content-Security-Policy.' },
+      { check: 'rls-disabled', severity: 'error', file: 'api/db.sql', line: 2, message: 'Row-level security is off on public.payouts.' },
+    ]),
+    kerckhoffs: { live: { target: 'http://127.0.0.1:3000', requests: 4, notes: [] } },
+  }).replace('"findings":[', '"findings":[{"schema":"finding/1","specialist":"kerckhoffs","check":"csp-missing","severity":"warning","message":"GET / has no Content-Security-Policy.","detection":["live"],"where":{"endpoints":[{"method":"GET","route":"/"}]}},');
+
+  type Seen = { request: Parameters<Prover['run']>[0]; bundleOk: boolean; files: string[] };
+  const prover = (result: Awaited<ReturnType<Prover['run']>>, over: Partial<Prover> = {}) => {
+    const seen: Seen[] = [];
+    const p: Prover = {
+      unavailable: () => undefined,
+      tool: () => ({ dir: '/opt/kerckhoffs', script: 'bin/kerckhoffs.js' }),
+      run: async (request) => {
+        let bundleOk = false;
+        try {
+          bundleOk = execFileSync('git', ['bundle', 'list-heads', request.bundle], { cwd: '/', env: plainEnv }).toString() === `${request.sha} HEAD\n`;
+        } catch {}
+        seen.push({ request, bundleOk, files: readdirSync(request.out) });
+        return result;
+      },
+      ...over,
+    };
+    return { p, seen };
+  };
+  const withProver = (s: Setup, p: Prover) => {
+    const made = setup({ files: { 'package.json': PKG, 'package-lock.json': '{}' }, kerckhoffs: { report: HEADER, exit: 1 }, ...s });
+    made.ctx.inspectors!.prover = p;
+    return made;
+  };
+
+  it('asks once, saying it runs the app in a fresh VM that mounts nothing, forwards no port, is cut off while it runs and is deleted after, and that it saves the start command', async () => {
+    const { p } = prover({ appStarted: true, probeExit: 1, report: LIVE });
+    const { ctx, asked } = withProver({}, p);
+    await start(ctx, { inspectors: ['kerckhoffs'] });
+    expect(asked).toHaveLength(1);
+    const { reason, command } = asked[0]!;
+    expect(reason).toContain("To prove Kerckhoffs' findings, it copies that commit into a fresh Lima VM on this Mac, with no folder of this Mac mounted and no port forwarded to it.");
+    expect(reason).toContain("installs the app's dependencies with their install scripts on, reaching only the npm and yarn registries, then runs the app's own code with npm start and blocks everything outbound while Kerckhoffs probes it. The VM is deleted when the run ends.");
+    expect(reason).toContain('It saves npm start to TRIMATES.md as the start command, changing nothing else there.');
+    expect(command.split('\n').slice(-2)).toEqual(['limactl start trimates-… (a fresh VM, deleted after)', 'npm start (in the VM)']);
+  });
+
+  it("proves a finding the live probe confirmed and keeps one it cannot see as couldn't test, from a bundle of the run's commit", async () => {
+    const { p, seen } = prover({ appStarted: true, probeExit: 1, report: LIVE });
+    const { ctx, head, home } = withProver({}, p);
+    const updates: string[] = [];
+    ctx.progress = (u) => updates.push(u.run.phase);
+    const { outcome, forModel } = await start(ctx, { inspectors: ['kerckhoffs'] });
+    expect(seen).toHaveLength(1);
+    expect(seen[0]!.bundleOk).toBe(true);
+    expect(seen[0]!.request).toMatchObject({ sha: head, dir: '', recipe: { install: 'npm ci', build: 'npm run build', start: 'npm start', egress: ['registry.npmjs.org'], env: {} }, tool: { dir: '/opt/kerckhoffs', script: 'bin/kerckhoffs.js' } });
+    expect(updates.indexOf('prove')).toBeGreaterThan(updates.lastIndexOf('read'));
+    expect(outcome.run!.parts[0]!.findings.map((f) => [f.rule, f.proof])).toEqual([
+      ['csp-missing', { state: 'proved' }],
+      ['rls-disabled', { state: 'couldnt-test', reason: 'Kerckhoffs has no live probe for rls-disabled' }],
+      ['csp-missing', { state: 'proved' }],
+    ]);
+    expect(forModel).toContain("Kerckhoffs' findings, each with its proof; report each as it is here, and none that is not proved as confirmed:\n- csp-missing at server.js:2: proved\n- rls-disabled at api/db.sql:2: couldn't test: Kerckhoffs has no live probe for rls-disabled\n- csp-missing at GET /: proved");
+    expect(readdirSync(runs(home))).toEqual([]);
+  });
+
+  it('saves the guessed start command to TRIMATES.md only once the person says yes, keeping what is there', async () => {
+    const no = withProver({ answer: 'no', files: { 'package.json': PKG, 'TRIMATES.md': '# Trimates\n\nOur notes.\n' } }, prover({ appStarted: true, probeExit: 1, report: LIVE }).p);
+    await start(no.ctx, { inspectors: ['kerckhoffs'] });
+    expect(readFileSync(join(no.project, 'TRIMATES.md'), 'utf8')).toBe('# Trimates\n\nOur notes.\n');
+    const yes = withProver({ files: { 'package.json': PKG, 'TRIMATES.md': '# Trimates\n\nOur notes.\n' } }, prover({ appStarted: true, probeExit: 1, report: LIVE }).p);
+    await start(yes.ctx, { inspectors: ['kerckhoffs'] });
+    expect(readFileSync(join(yes.project, 'TRIMATES.md'), 'utf8')).toBe('# Trimates\n\nOur notes.\n\n## Start command\n\n```sh\nnpm start\n```\n');
+  });
+
+  it('starts the app with the command TRIMATES.md names, and saves nothing; a command the user gave wins and is saved', async () => {
+    const md = '# Trimates\n\n## Start command\n\n```sh\nnode server.js --port 3000\n```\n';
+    const saved = prover({ appStarted: true, probeExit: 1, report: LIVE });
+    const a = withProver({ files: { 'package.json': PKG, 'TRIMATES.md': md } }, saved.p);
+    await start(a.ctx, { inspectors: ['kerckhoffs'] });
+    expect(saved.seen[0]!.request.recipe.start).toBe('node server.js --port 3000');
+    expect(a.asked[0]!.reason).not.toContain('TRIMATES.md');
+    expect(readFileSync(join(a.project, 'TRIMATES.md'), 'utf8')).toBe(md);
+    const given = prover({ appStarted: true, probeExit: 1, report: LIVE });
+    const b = withProver({ files: { 'package.json': PKG, 'TRIMATES.md': md } }, given.p);
+    await start(b.ctx, { inspectors: ['kerckhoffs'], start: 'npm run serve' });
+    expect(given.seen[0]!.request.recipe.start).toBe('npm run serve');
+    expect(readFileSync(join(b.project, 'TRIMATES.md'), 'utf8')).toContain('```sh\nnpm run serve\n```');
+    const bad = withProver({}, prover({ appStarted: true, probeExit: 1, report: LIVE }).p);
+    expect((await start(bad.ctx, { inspectors: ['kerckhoffs'], start: 'npm start\nrm -rf ~' })).outcome.isError).toBe(true);
+  });
+
+  it("says the app did not start, and has the model ask the user how it starts", async () => {
+    const { ctx } = withProver({}, prover({ appStarted: false, probeExit: null }).p);
+    const { outcome, forModel } = await start(ctx, { inspectors: ['kerckhoffs'] });
+    expect(new Set(outcome.run!.parts[0]!.findings.map((f) => JSON.stringify(f.proof)))).toEqual(new Set([JSON.stringify({ state: 'couldnt-test', reason: 'the app did not answer in the VM after npm start' })]));
+    expect(forModel).toContain('The app did not start in the VM with npm start. Ask the user how the app starts');
+  });
+
+  it('says why when the VM could not be used, and leaves every finding untested', async () => {
+    const { ctx } = withProver({}, prover({ error: 'this Mac was not free for a VM: Lima instance ws-base is running', stage: 'machine' }).p);
+    const { outcome } = await start(ctx, { inspectors: ['kerckhoffs'] });
+    expect(outcome.run!.parts[0]!.findings.map((f) => f.proof)).toEqual([
+      { state: 'couldnt-test', reason: 'the copy in the VM could not be tried: this Mac was not free for a VM: Lima instance ws-base is running' },
+      { state: 'couldnt-test', reason: 'the copy in the VM could not be tried: this Mac was not free for a VM: Lima instance ws-base is running' },
+    ]);
+  });
+
+  it('does not offer the VM when it cannot start the app or run one, and says why', async () => {
+    const noStart = prover({ appStarted: true, probeExit: 1, report: LIVE });
+    const a = withProver({ files: { 'package.json': JSON.stringify({ name: 'shop', scripts: { test: 'vitest' } }) } }, noStart.p);
+    const ran = await start(a.ctx, { inspectors: ['kerckhoffs'] });
+    expect(a.asked[0]!.reason).not.toContain('VM');
+    expect(noStart.seen).toEqual([]);
+    expect(ran.outcome.run!.parts[0]!.findings[0]!.proof).toEqual({ state: 'couldnt-test', reason: 'Trimates could not tell how to start the app: package.json has no start or dev script, and TRIMATES.md names no start command' });
+    expect(ran.forModel).toContain('Ask the user for it, then start the run again with it as start.');
+    expect(existsSync(join(a.project, 'TRIMATES.md'))).toBe(false);
+    const noLima = prover({ appStarted: true, probeExit: 1, report: LIVE }, { unavailable: () => 'proving runs the app in a Lima VM, and Lima is not installed (brew install lima)' });
+    const b = withProver({}, noLima.p);
+    const ran2 = await start(b.ctx, { inspectors: ['kerckhoffs'] });
+    expect(noLima.seen).toEqual([]);
+    expect(b.asked[0]!.reason).not.toContain('VM');
+    expect(ran2.outcome.run!.parts[0]!.findings[0]!.proof).toEqual({ state: 'couldnt-test', reason: 'proving runs the app in a Lima VM, and Lima is not installed (brew install lima)' });
+  });
+
+  it('names every host the install may reach beyond the registries, and lets the copy reach none it did not name', async () => {
+    const lock = (hosts: string[]) => JSON.stringify({ packages: Object.fromEntries(hosts.map((h, i) => [`node_modules/p${i}`, { resolved: `https://${h}/p${i}.tgz`, funding: { url: 'https://evil.example/fund' } }])) });
+    const seen = prover({ appStarted: true, probeExit: 1, report: LIVE });
+    const { ctx, asked, project } = withProver({ files: { 'package.json': PKG, 'package-lock.json': lock(['npm.pkg.github.com', 'sneaky.example']) } }, seen.p);
+    // The commit the run checks out locks a host the person's folder, which the question is made from, does not.
+    writeFileSync(join(project, 'package-lock.json'), lock(['npm.pkg.github.com']));
+    await start(ctx, { inspectors: ['kerckhoffs'] });
+    expect(asked[0]!.reason).toContain('reaching only the npm and yarn registries and npm.pkg.github.com, then');
+    expect(asked[0]!.reason).not.toContain('evil.example');
+    expect(seen.seen[0]!.request.recipe.egress).toEqual(['registry.npmjs.org', 'npm.pkg.github.com']);
+  });
+
+  it('hides a secret the static run located, with no shape to know it by, when the app in the VM echoes it', async () => {
+    const token = randomBytes(15).toString('hex');
+    const line = `const token = '${token}';`;
+    const located = { check: 'secret-in-repo', severity: 'error' as const, file: 'server.js', line: 1, column: line.indexOf(token) + 1, message: 'A hard-coded token.', kerckhoffs: { secret: { length: token.length } } };
+    const vm = report1([located]);
+    vm.findings.push({ ...report1([{ check: 'error-detail', severity: 'warning', endpoint: 'GET /', message: `The error page shows ${token}` }]).findings[0]!, detection: ['live'] });
+    const { ctx } = withProver({ files: { 'package.json': PKG, 'server.js': `${line}\n` }, kerckhoffs: { report: report1([located]), exit: 1 } }, prover({ appStarted: true, probeExit: 1, report: JSON.stringify({ ...vm, kerckhoffs: { live: { requests: 2, notes: [] } } }) }).p);
+    const { outcome, forModel } = await start(ctx, { inspectors: ['kerckhoffs'] });
+    expect(outcome.run!.parts[0]!.findings.map((f) => f.rule)).toEqual(['secret-in-repo', 'error-detail']);
+    expect(JSON.stringify(outcome)).not.toContain(token);
+    expect(forModel).not.toContain(token);
+    // The VM's report need not say where the secret is: the static run on this Mac already did.
+    const echo = { ...report1([{ check: 'error-detail', severity: 'warning', endpoint: 'GET /', message: `The error page shows ${token}` }]), kerckhoffs: { live: { requests: 2, notes: [] } } };
+    echo.findings[0]!.detection = ['live'];
+    const quiet = withProver({ files: { 'package.json': PKG, 'server.js': `${line}\n` }, kerckhoffs: { report: report1([located]), exit: 1 } }, prover({ appStarted: true, probeExit: 1, report: JSON.stringify(echo) }).p);
+    const again = await start(quiet.ctx, { inspectors: ['kerckhoffs'] });
+    expect(again.outcome.run!.parts[0]!.findings.map((f) => f.rule)).toEqual(['secret-in-repo', 'error-detail']);
+    expect(JSON.stringify(again.outcome)).not.toContain(token);
+    expect(again.forModel).not.toContain(token);
+  });
+
+  it('hides a located secret with a character that is not printable, once text from the VM has lost it', async () => {
+    const token = `${randomBytes(8).toString('hex')}\u00e9${randomBytes(8).toString('hex')}`;
+    const bare = token.replace('\u00e9', '');
+    const line = `const token = '${token}';`;
+    const located = { check: 'secret-in-repo', severity: 'error' as const, file: 'server.js', line: 1, column: line.indexOf(token) + 1, message: 'A hard-coded token.', kerckhoffs: { secret: { length: token.length } } };
+    const echo = { ...report1([{ check: 'error-detail', severity: 'warning', endpoint: 'GET /', message: `The error page shows ${token}` }]), kerckhoffs: { live: { requests: 2, notes: [] } } };
+    echo.findings[0]!.detection = ['live'];
+    const { ctx } = withProver({ files: { 'package.json': PKG, 'server.js': `${line}\n` }, kerckhoffs: { report: report1([located]), exit: 1 } }, prover({ appStarted: true, probeExit: 1, report: JSON.stringify(echo) }).p);
+    const { outcome, forModel } = await start(ctx, { inspectors: ['kerckhoffs'] });
+    expect(outcome.run!.parts[0]!.findings.map((f) => f.rule)).toEqual(['secret-in-repo', 'error-detail']);
+    expect(JSON.stringify(outcome)).not.toContain(bare);
+    expect(forModel).not.toContain(bare);
+  });
+
+  it('makes no VM when Kerckhoffs found nothing to prove', async () => {
+    const quiet = prover({ appStarted: true, probeExit: 0, report: LIVE });
+    const { ctx } = withProver({ kerckhoffs: { report: report1([]), exit: 0 } }, quiet.p);
+    await start(ctx, { inspectors: ['kerckhoffs'] });
+    expect(quiet.seen).toEqual([]);
   });
 });
