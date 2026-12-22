@@ -338,3 +338,43 @@ describe('a setting git reads more than once, and the rest that name a program',
     expect(gitPrograms(r.root, r.home, r.env).sort()).toEqual(['/opt/bin/difftool', '/opt/bin/helper-one', '/opt/bin/helper-two', '/opt/bin/mergetool', '/opt/bin/receive-pack', '/opt/bin/sendmail', '/opt/bin/update', '/opt/bin/upload-pack']);
   });
 });
+
+describe('finding the repository as git does', () => {
+  it('guards a bare repository it is run in', () => {
+    const r = repo();
+    const bare = join(temp('bare'), 'b.git');
+    git(dirname(bare), 'init', '-q', '--bare', bare);
+    expect(gitGuards(bare, r.home, r.env)).toEqual(expect.arrayContaining([bare, join(bare, 'config')]));
+  });
+
+  it('passes over a .git folder that is not a repository, as git does, to the one above', () => {
+    const r = repo();
+    mkdirSync(join(r.root, 'src', '.git'));
+    expect(gitGuards(join(r.root, 'src'), r.home, r.env)).toEqual(expect.arrayContaining([join(r.root, '.git'), join(r.root, '.git', 'config')]));
+  });
+
+  it('reads no .git or worktree record that is not a small file, so a FIFO cannot hold it up', () => {
+    const r = repo();
+    const odd = join(temp('fifo'), 'wt');
+    mkdirSync(odd);
+    execFileSync('mkfifo', [join(odd, '.git')]);
+    mkdirSync(join(r.root, '.git', 'worktrees', 'odd'), { recursive: true });
+    execFileSync('mkfifo', [join(r.root, '.git', 'worktrees', 'odd', 'gitdir')]);
+    const began = Date.now();
+    expect(gitGuards(r.root, r.home, r.env)).toEqual(expect.arrayContaining([join(r.root, '.git'), r.root]));
+    expect(() => gitGuards(odd, r.home, r.env)).not.toThrow();
+    expect(Date.now() - began).toBeLessThan(5000);
+  });
+});
+
+describe('a config file that is not a file', () => {
+  it('is guarded, and not read, so a FIFO an include names cannot hold it up', () => {
+    const r = repo();
+    const fifo = join(temp('fifo-config'), 'more.gitconfig');
+    execFileSync('mkfifo', [fifo]);
+    writeFileSync(r.global, `[include]\n\tpath = ${fifo}\n`);
+    const began = Date.now();
+    expect(gitConfigFiles(r.root, r.home, r.env)).toContain(fifo);
+    expect(Date.now() - began).toBeLessThan(5000);
+  });
+});

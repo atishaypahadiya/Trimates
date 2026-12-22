@@ -4,7 +4,7 @@ import { dirname, join, resolve } from 'node:path';
 import { onPath, startOf } from '../agents/detect.js';
 import { agentEnv } from '../agents/env.js';
 import type { Fence } from '../sandbox/fence.js';
-import { checkouts, gitGuards } from '../sandbox/git-programs.js';
+import { checkouts, gitGuards, gitLine } from '../sandbox/git-programs.js';
 import { launch, redact, shownLines } from '../sandbox/launch.js';
 import type { RunWorktree } from '../run/types.js';
 import { holdsSecrets, isSecret, projectRoot, tidy } from '../tools/paths.js';
@@ -124,27 +124,6 @@ export function readReportFile(file: string): { report?: string; reportError?: s
     return { report: buf.toString('utf8') };
   } catch (error) {
     return { reportError: `the report could not be read (${(error as NodeJS.ErrnoException).code ?? 'error'})` };
-  } finally {
-    closeSync(fd);
-  }
-}
-
-// The first line of a small file git wrote, read without following a link; undefined when it is not one.
-function gitLine(file: string): string | undefined {
-  let fd: number;
-  try {
-    fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-  } catch {
-    return undefined;
-  }
-  try {
-    const st = fstatSync(fd);
-    if (!st.isFile() || st.size > 4096) return undefined;
-    const buf = Buffer.alloc(st.size);
-    readSync(fd, buf, 0, st.size, 0);
-    return buf.toString('utf8').split('\n')[0];
-  } catch {
-    return undefined;
   } finally {
     closeSync(fd);
   }

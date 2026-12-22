@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { accessSync, constants, existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { accessSync, closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readdirSync, readSync, realpathSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
 import { gitEnv } from '../tools/shell.js';
@@ -151,24 +151,83 @@ function fromEnv(env: NodeJS.ProcessEnv): Entry[] {
 // Every hook git runs, by name, from its hooks folder (githooks(5)).
 const HOOKS = ['applypatch-msg', 'pre-applypatch', 'post-applypatch', 'pre-commit', 'pre-merge-commit', 'prepare-commit-msg', 'commit-msg', 'post-commit', 'pre-rebase', 'post-checkout', 'post-merge', 'pre-push', 'pre-receive', 'update', 'proc-receive', 'post-receive', 'post-update', 'reference-transaction', 'push-to-checkout', 'pre-auto-gc', 'post-rewrite', 'sendemail-validate', 'fsmonitor-watchman', 'p4-changelist', 'p4-prepare-changelist', 'p4-post-changelist', 'p4-pre-submit', 'post-index-change'];
 
+// The first line of a small file git wrote, read without following a link; undefined when it is not one.
+export function gitLine(file: string): string | undefined {
+  let fd: number;
+  try {
+    fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  } catch {
+    return undefined;
+  }
+  try {
+    const st = fstatSync(fd);
+    if (!st.isFile() || st.size > 4096) return undefined;
+    const buf = Buffer.alloc(st.size);
+    readSync(fd, buf, 0, st.size, 0);
+    return buf.toString('utf8').split('\n')[0];
+  } catch {
+    return undefined;
+  } finally {
+    closeSync(fd);
+  }
+}
+
+const isFile = (path: string) => {
+  try {
+    return statSync(path).isFile();
+  } catch {
+    return false;
+  }
+};
+
+// A config file's text, a link followed as git follows it, when it is a file of at most a megabyte.
+function smallFile(file: string): string | undefined {
+  let fd: number;
+  try {
+    fd = openSync(file, constants.O_RDONLY | constants.O_NONBLOCK);
+  } catch {
+    return undefined;
+  }
+  try {
+    const st = fstatSync(fd);
+    if (!st.isFile() || st.size > 1024 * 1024) return undefined;
+    const buf = Buffer.alloc(st.size);
+    readSync(fd, buf, 0, st.size, 0);
+    return buf.toString('utf8');
+  } catch {
+    return undefined;
+  } finally {
+    closeSync(fd);
+  }
+}
+
 // The repository a folder is in, as git finds it, read from the files: git's own answer needs a config it
 // can read.
 function findRepo(dir: string, home: string): { top?: string; gitDir: string; commonDir: string } | undefined {
+  // A folder git takes for a repository: HEAD, and objects and refs folders.
+  const isRepo = (d: string) => {
+    try {
+      return lstatSync(join(d, 'HEAD')).isFile() && statSync(join(d, 'objects')).isDirectory() && statSync(join(d, 'refs')).isDirectory();
+    } catch {
+      return false;
+    }
+  };
+  const common = (gitDir: string) => {
+    const named = gitLine(join(gitDir, 'commondir'))?.trim();
+    return named ? resolve(gitDir, named) : gitDir;
+  };
   for (let d = resolve(dir); ; d = dirname(d)) {
     const dot = join(d, '.git');
     let gitDir: string | undefined;
     try {
-      if (statSync(dot).isDirectory()) gitDir = dot;
-      else gitDir = readFileSync(dot, 'utf8').match(/^gitdir:\s*(.+?)\s*$/m)?.[1];
+      if (lstatSync(dot).isDirectory()) gitDir = isRepo(dot) || existsSync(join(dot, 'commondir')) ? dot : undefined;
+      else gitDir = gitLine(dot)?.match(/^gitdir:\s*(.+?)\s*$/)?.[1];
     } catch {}
     if (gitDir) {
       gitDir = resolve(d, gitDir);
-      let common = gitDir;
-      try {
-        common = resolve(gitDir, readFileSync(join(gitDir, 'commondir'), 'utf8').trim());
-      } catch {}
-      return { top: d, gitDir, commonDir: common };
+      return { top: d, gitDir, commonDir: common(gitDir) };
     }
+    if (isRepo(d)) return { gitDir: d, commonDir: common(d) };
     // Above the home folder nothing is theirs.
     if (d === home || dirname(d) === d) return undefined;
   }
@@ -183,10 +242,8 @@ export function checkouts(commonDir: string): string[] {
     records = readdirSync(join(commonDir, 'worktrees'));
   } catch {}
   for (const id of records) {
-    try {
-      const named = readFileSync(join(commonDir, 'worktrees', id, 'gitdir'), 'utf8').trim();
-      if (isAbsolute(named)) found.push(dirname(named));
-    } catch {}
+    const named = gitLine(join(commonDir, 'worktrees', id, 'gitdir'))?.trim();
+    if (named && isAbsolute(named)) found.push(dirname(named));
   }
   return found;
 }
@@ -200,15 +257,80 @@ function look(dir: string, home: string, env: NodeJS.ProcessEnv): { programs: st
   // The person's git finds a repository the home folder itself is kept in (dotfiles), so that one's config
   // counts too; above the home folder nothing is theirs.
   const ceiling = [dirname(realHome), env.GIT_CEILING_DIRECTORIES].filter(Boolean).join(delimiter);
-  const run = (args: string[]) => {
+  const run = (args: string[], alone = false) => {
     try {
-      const r = spawnSync('git', ['--no-pager', '--no-optional-locks', ...args], { cwd: dir, env: gitEnv({ HOME: realHome, ...places, GIT_CEILING_DIRECTORIES: ceiling }), stdio: ['ignore', 'pipe', 'ignore'], timeout: TIMEOUT_MS });
+      // A file read alone is read by a git that loads no config of the person's as it starts, from a folder
+      // that is in no repository: git reads the global config, and the includes in it, before any command.
+      const own: Record<string, string> = alone ? { GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' } : { HOME: realHome, ...places, GIT_CEILING_DIRECTORIES: ceiling };
+      const r = spawnSync('git', ['--no-pager', '--no-optional-locks', ...args], { cwd: alone ? '/' : dir, env: gitEnv(own), stdio: ['ignore', 'pipe', 'ignore'], timeout: TIMEOUT_MS });
       return r.status === 0 ? r.stdout.toString() : undefined;
     } catch {
       return undefined;
     }
   };
-  const repo = existsSync(dir) ? findRepo(dir, realHome) : undefined;
+  // Where the files say the repository is, where the environment points git, and where git itself finds it:
+  // all of them, so that no way of reading it leaves one out.
+  const repos: { top?: string; gitDir: string; commonDir: string }[] = [];
+  const found = existsSync(dir) ? findRepo(dir, realHome) : undefined;
+  if (found) repos.push(found);
+  if (env.GIT_DIR) {
+    const gitDir = resolve(dir, env.GIT_DIR);
+    const named = gitLine(join(gitDir, 'commondir'))?.trim();
+    repos.push({ ...(env.GIT_WORK_TREE ? { top: resolve(dir, env.GIT_WORK_TREE) } : {}), gitDir, commonDir: named ? resolve(gitDir, named) : gitDir });
+  }
+
+  const xdg = env.XDG_CONFIG_HOME || join(realHome, '.config');
+  const files = new Set<string>(env.GIT_CONFIG_GLOBAL !== undefined ? [env.GIT_CONFIG_GLOBAL] : [join(realHome, '.gitconfig'), join(xdg, 'git', 'config')]);
+  if (env.GIT_CONFIG_SYSTEM && !env.GIT_CONFIG_NOSYSTEM) files.add(env.GIT_CONFIG_SYSTEM);
+  const repoFiles = () => {
+    for (const r of repos) for (const f of [join(r.commonDir, 'config'), join(r.gitDir, 'config.worktree')]) files.add(f);
+  };
+  repoFiles();
+
+  // Each file on its own, its includes not followed but read as files of their own, whatever their condition.
+  const all: Entry[] = [...fromEnv(env)];
+  const read = new Set<string>();
+  const readFiles = () => {
+    for (const file of files) {
+      if (read.has(file)) continue;
+      read.add(file);
+      if (read.size > 200) return;
+      // Kept whatever it is; read only when it is a file, as a FIFO would hold the read up.
+      if (!isAbsolute(file) || !isFile(file)) continue;
+      const own = run(['config', '--file', file, '--no-includes', '--list', '-z'], true);
+      let included: string[];
+      if (own !== undefined) {
+        const got = entries(own, 0);
+        all.push(...got);
+        included = got.filter((e) => /^include(if\..+)?\.path$/.test(e.key)).map((e) => e.value);
+      } else {
+        // A file git cannot read: every path = line in it, as it could be once mended.
+        included = [...(smallFile(file) ?? '').matchAll(/^\s*path\s*=\s*"?(.+?)"?\s*$/gim)].map((m) => m[1]!);
+      }
+      for (const named of included) {
+        const p = tilde(named, realHome);
+        files.add(isAbsolute(p) ? p : resolve(dirname(file), p));
+      }
+    }
+  };
+  readFiles();
+
+  // git's own reading follows every include in force, and would wait on a config that is not a file until
+  // its time ran out: asked only when each is a file, or not there.
+  if ([...files].every((f) => !existsSync(f) || isFile(f))) {
+    const said = existsSync(dir) ? run(['rev-parse', '--path-format=absolute', '--absolute-git-dir', '--git-common-dir'])?.split('\n').filter(Boolean) : undefined;
+    if (said?.length === 2) repos.unshift({ top: run(['rev-parse', '--show-toplevel'])?.trim() || undefined, gitDir: said[0]!, commonDir: said[1]! });
+    repoFiles();
+    // Trimates' own overrides come in the command scope and turn these off for its own git, not the person's.
+    const listing = run(['config', '--list', '--show-scope', '--show-origin', '-z']);
+    const listed = listing ? entries(listing, 2).filter((e) => e.scope !== 'command') : [];
+    const from = repos[0]?.top ?? repos[0]?.gitDir ?? dir;
+    for (const e of listed) if (e.origin?.startsWith('file:')) files.add(isAbsolute(e.origin.slice(5)) ? e.origin.slice(5) : resolve(from, e.origin.slice(5)));
+    all.push(...listed);
+    readFiles();
+  }
+
+  const repo = repos[0];
   // git runs hooks and config commands from the top of the working tree, or from .git in a bare repository,
   // so a relative path in either is taken from there.
   const base = repo?.top ?? repo?.gitDir;
@@ -225,42 +347,6 @@ function look(dir: string, home: string, env: NodeJS.ProcessEnv): { programs: st
     const pieces = glued.includes(':') ? [glued, ...glued.split(':')] : [glued];
     return pieces.flatMap((p) => (p === '~' || p.startsWith('~/') || p.includes('/') ? [absolute(p)] : [])).filter((p): p is string => p !== undefined);
   };
-
-  // Trimates' own overrides come in the command scope and turn these off for its own git, not the person's.
-  const listing = run(['config', '--list', '--show-scope', '--show-origin', '-z']);
-  const listed = listing ? entries(listing, 2).filter((e) => e.scope !== 'command') : [];
-  const fromWhere = (origin: string) => (isAbsolute(origin) ? origin : resolve(base ?? dir, origin));
-
-  const xdg = env.XDG_CONFIG_HOME || join(realHome, '.config');
-  const files = new Set<string>(listed.flatMap((e) => (e.origin?.startsWith('file:') ? [fromWhere(e.origin.slice(5))] : [])));
-  for (const f of env.GIT_CONFIG_GLOBAL !== undefined ? [env.GIT_CONFIG_GLOBAL] : [join(realHome, '.gitconfig'), join(xdg, 'git', 'config')]) files.add(f);
-  if (env.GIT_CONFIG_SYSTEM && !env.GIT_CONFIG_NOSYSTEM) files.add(env.GIT_CONFIG_SYSTEM);
-  if (repo) for (const f of [join(repo.commonDir, 'config'), join(repo.gitDir, 'config.worktree')]) files.add(f);
-
-  // Each file on its own, its includes not followed but read as files of their own, whatever their condition.
-  const all: Entry[] = [...listed, ...fromEnv(env)];
-  for (const file of files) {
-    if (files.size > 200) break;
-    if (!isAbsolute(file) || !existsSync(file)) continue;
-    const own = run(['config', '--file', file, '--no-includes', '--list', '-z']);
-    let included: string[];
-    if (own !== undefined) {
-      const read = entries(own, 0);
-      all.push(...read);
-      included = read.filter((e) => /^include(if\..+)?\.path$/.test(e.key)).map((e) => e.value);
-    } else {
-      // A file git cannot read: every path = line in it, as it could be once mended.
-      let text = '';
-      try {
-        text = readFileSync(file, 'utf8');
-      } catch {}
-      included = [...text.matchAll(/^\s*path\s*=\s*"?(.+?)"?\s*$/gim)].map((m) => m[1]!);
-    }
-    for (const named of included) {
-      const p = tilde(named, realHome);
-      files.add(isAbsolute(p) ? p : resolve(dirname(file), p));
-    }
-  }
 
   const programs: string[] = [];
   // Every value, not the last alone: git runs each credential helper it is given, and one set earlier and
@@ -305,7 +391,7 @@ function look(dir: string, home: string, env: NodeJS.ProcessEnv): { programs: st
       if (unprotectable(at, realHome, scratch)) return programs.includes(p) && all.some((e) => e.key === 'core.hookspath' && absolute(e.value) === p) && !at.startsWith('/dev') && at !== '/' ? HOOKS.map((h) => join(at, h)) : [];
       return [p];
     });
-  const own = repo ? [repo.gitDir, repo.commonDir, ...checkouts(repo.commonDir)] : [];
+  const own = repos.flatMap((r) => [r.gitDir, r.commonDir, ...(r.top ? [r.top] : []), ...checkouts(r.commonDir)]);
   return { programs: keep(programs), configs: keep([...files]), repo: keep(own) };
 }
 
