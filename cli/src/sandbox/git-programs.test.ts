@@ -350,7 +350,29 @@ describe('finding the repository as git does', () => {
   it('passes over a .git folder that is not a repository, as git does, to the one above', () => {
     const r = repo();
     mkdirSync(join(r.root, 'src', '.git'));
-    expect(gitGuards(join(r.root, 'src'), r.home, r.env)).toEqual(expect.arrayContaining([join(r.root, '.git'), join(r.root, '.git', 'config')]));
+    // The one passed over too: were it made a repository, git would take it.
+    expect(gitGuards(join(r.root, 'src'), r.home, r.env)).toEqual(expect.arrayContaining([join(r.root, '.git'), join(r.root, '.git', 'config'), join(r.root, 'src', '.git')]));
+  });
+
+  it('follows a .git that is a link, as git does', async () => {
+    const r = repo();
+    const { renameSync, symlinkSync } = await import('node:fs');
+    const kept = join(temp('kept'), 'shop.git');
+    renameSync(join(r.root, '.git'), kept);
+    symlinkSync(kept, join(r.root, '.git'));
+    expect(gitGuards(r.root, r.home, r.env)).toEqual(expect.arrayContaining([join(kept, 'config')]));
+    // And from the files alone, when a config that is not a file keeps git's own answer from being asked.
+    const fifo = join(temp('fifo-link'), 'more.gitconfig');
+    execFileSync('mkfifo', [fifo]);
+    writeFileSync(r.global, `[include]\n\tpath = ${fifo}\n`);
+    expect(gitGuards(r.root, r.home, r.env)).toEqual(expect.arrayContaining([join(kept, 'config'), kept]));
+  });
+
+  it("guards the system config git reads, wherever git was built to read it", () => {
+    const r = repo();
+    const { GIT_CONFIG_NOSYSTEM: _, ...env } = r.env;
+    const system = execFileSync('git', ['var', 'GIT_CONFIG_SYSTEM'], { env: { PATH: '/usr/bin:/bin:/opt/homebrew/bin' }, encoding: 'utf8' }).trim();
+    expect(gitConfigFiles(r.root, r.home, { ...env, PATH: '/usr/bin:/bin:/opt/homebrew/bin' })).toContain(system);
   });
 
   it('reads no .git or worktree record that is not a small file, so a FIFO cannot hold it up', () => {

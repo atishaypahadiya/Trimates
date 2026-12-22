@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { accessSync, closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readdirSync, readSync, realpathSync, statSync } from 'node:fs';
+import { accessSync, closeSync, constants, existsSync, fstatSync, openSync, readdirSync, readSync, realpathSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
 import { gitEnv } from '../tools/shell.js';
@@ -181,7 +181,7 @@ const isFile = (path: string) => {
 };
 
 // A config file's text, a link followed as git follows it, when it is a file of at most a megabyte.
-function smallFile(file: string): string | undefined {
+function smallFile(file: string, cap = 1024 * 1024): string | undefined {
   let fd: number;
   try {
     fd = openSync(file, constants.O_RDONLY | constants.O_NONBLOCK);
@@ -190,7 +190,7 @@ function smallFile(file: string): string | undefined {
   }
   try {
     const st = fstatSync(fd);
-    if (!st.isFile() || st.size > 1024 * 1024) return undefined;
+    if (!st.isFile() || st.size > cap) return undefined;
     const buf = Buffer.alloc(st.size);
     readSync(fd, buf, 0, st.size, 0);
     return buf.toString('utf8');
@@ -203,34 +203,45 @@ function smallFile(file: string): string | undefined {
 
 // The repository a folder is in, as git finds it, read from the files: git's own answer needs a config it
 // can read.
-function findRepo(dir: string, home: string): { top?: string; gitDir: string; commonDir: string } | undefined {
-  // A folder git takes for a repository: HEAD, and objects and refs folders.
+function findRepo(dir: string, home: string): { top?: string; gitDir: string; commonDir: string; passed: string[] } | undefined {
+  // A folder git takes for a repository: HEAD, and objects and refs folders, each followed if a link.
   const isRepo = (d: string) => {
     try {
-      return lstatSync(join(d, 'HEAD')).isFile() && statSync(join(d, 'objects')).isDirectory() && statSync(join(d, 'refs')).isDirectory();
+      return statSync(join(d, 'HEAD')).isFile() && statSync(join(d, 'objects')).isDirectory() && statSync(join(d, 'refs')).isDirectory();
     } catch {
       return false;
     }
   };
   const common = (gitDir: string) => {
-    const named = gitLine(join(gitDir, 'commondir'))?.trim();
+    const named = firstLine(join(gitDir, 'commondir'))?.trim();
     return named ? resolve(gitDir, named) : gitDir;
   };
+  // A .git git passed over: guarded too, since one written into it would be taken next time.
+  const passed: string[] = [];
   for (let d = resolve(dir); ; d = dirname(d)) {
     const dot = join(d, '.git');
     let gitDir: string | undefined;
     try {
-      if (lstatSync(dot).isDirectory()) gitDir = isRepo(dot) || existsSync(join(dot, 'commondir')) ? dot : undefined;
-      else gitDir = gitLine(dot)?.match(/^gitdir:\s*(.+?)\s*$/)?.[1];
+      // Followed, as git follows a .git that is a link.
+      if (statSync(dot).isDirectory()) {
+        if (isRepo(dot) || existsSync(join(dot, 'commondir'))) gitDir = realOr(dot) ?? dot;
+        else passed.push(dot);
+      } else gitDir = firstLine(dot)?.match(/^gitdir:\s*(.+?)\s*$/)?.[1] ?? (passed.push(dot), undefined);
     } catch {}
     if (gitDir) {
       gitDir = resolve(d, gitDir);
-      return { top: d, gitDir, commonDir: common(gitDir) };
+      return { top: d, gitDir, commonDir: common(gitDir), passed };
     }
-    if (isRepo(d)) return { gitDir: d, commonDir: common(d) };
+    if (isRepo(d)) return { gitDir: d, commonDir: common(d), passed };
     // Above the home folder nothing is theirs.
-    if (d === home || dirname(d) === d) return undefined;
+    if (d === home || dirname(d) === d) return passed.length ? { gitDir: passed[0]!, commonDir: passed[0]!, passed } : undefined;
   }
+}
+
+// The first line of a small file, a link followed as git follows it; undefined when it is not one. It does
+// not wait on a FIFO.
+function firstLine(file: string): string | undefined {
+  return smallFile(file, 4096)?.split('\n')[0];
 }
 
 // The person's own checkouts of the repository: the folder its .git is in, and each worktree git keeps a
@@ -270,7 +281,7 @@ function look(dir: string, home: string, env: NodeJS.ProcessEnv): { programs: st
   };
   // Where the files say the repository is, where the environment points git, and where git itself finds it:
   // all of them, so that no way of reading it leaves one out.
-  const repos: { top?: string; gitDir: string; commonDir: string }[] = [];
+  const repos: { top?: string; gitDir: string; commonDir: string; passed?: string[] }[] = [];
   const found = existsSync(dir) ? findRepo(dir, realHome) : undefined;
   if (found) repos.push(found);
   if (env.GIT_DIR) {
@@ -281,7 +292,11 @@ function look(dir: string, home: string, env: NodeJS.ProcessEnv): { programs: st
 
   const xdg = env.XDG_CONFIG_HOME || join(realHome, '.config');
   const files = new Set<string>(env.GIT_CONFIG_GLOBAL !== undefined ? [env.GIT_CONFIG_GLOBAL] : [join(realHome, '.gitconfig'), join(xdg, 'git', 'config')]);
-  if (env.GIT_CONFIG_SYSTEM && !env.GIT_CONFIG_NOSYSTEM) files.add(env.GIT_CONFIG_SYSTEM);
+  // The system config, where this git was built to read it, unless the person's git is told to read none.
+  if (!env.GIT_CONFIG_NOSYSTEM) {
+    const system = env.GIT_CONFIG_SYSTEM ?? run(['var', 'GIT_CONFIG_SYSTEM'], true)?.trim();
+    for (const f of system ? [system] : ['/etc/gitconfig']) files.add(f);
+  }
   const repoFiles = () => {
     for (const r of repos) for (const f of [join(r.commonDir, 'config'), join(r.gitDir, 'config.worktree')]) files.add(f);
   };
@@ -391,7 +406,7 @@ function look(dir: string, home: string, env: NodeJS.ProcessEnv): { programs: st
       if (unprotectable(at, realHome, scratch)) return programs.includes(p) && all.some((e) => e.key === 'core.hookspath' && absolute(e.value) === p) && !at.startsWith('/dev') && at !== '/' ? HOOKS.map((h) => join(at, h)) : [];
       return [p];
     });
-  const own = repos.flatMap((r) => [r.gitDir, r.commonDir, ...(r.top ? [r.top] : []), ...checkouts(r.commonDir)]);
+  const own = repos.flatMap((r) => [r.gitDir, r.commonDir, ...(r.top ? [r.top] : []), ...(r.passed ?? []), ...checkouts(r.commonDir)]);
   return { programs: keep(programs), configs: keep([...files]), repo: keep(own) };
 }
 
