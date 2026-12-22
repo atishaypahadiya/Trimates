@@ -16,20 +16,23 @@ const report = (findings: Raw[], status = 'complete') =>
   });
 const CORS: Raw = { check: 'cors-origin', detection: ['static', 'live'] };
 const CSP: Raw = { check: 'csp-missing', detection: ['live'], endpoints: [{ method: 'GET', route: '/' }] };
+const NOSNIFF: Raw = { check: 'nosniff', detection: ['live'], endpoints: [{ method: 'GET', route: '/' }] };
 const BEFORE = report([CORS, CSP]);
+const BEFORE3 = report([CORS, CSP, NOSNIFF]);
 const host: Finding[] = [{ rule: 'cors-origin', severity: 'high', file: 'server.js', line: 2, message: 'any origin may read it' }];
-const proved = (() => {
-  const r = proveLive(BEFORE, 1, host, TEXT);
+const provedIn = (before: string) => {
+  const r = proveLive(before, 1, host, TEXT);
   if ('error' in r) throw new Error(r.error);
   return r.findings.filter((f) => f.proof.state === 'proved');
-})();
+};
+const proved = provedIn(BEFORE);
 
 // What one attempt does to the app: fixes its finding, misses it, undoes another's fix, changes nothing, or fails.
 type Move = 'fix' | 'fix-all' | 'miss' | `undo:${string}` | 'none' | 'error';
 type Commit = { id: string; rule: string; move: Move; attempt: number };
 
 // A checkout and a VM, as the loop sees them: the agent's moves are scripted per finding and attempt.
-function world(script: Record<string, Move[]>, over: { reprove?: (n: number) => string | undefined; partial?: (n: number) => boolean; rebuildFails?: boolean; discardFails?: boolean; unsureRule?: (n: number) => string | undefined; conflicts?: (c: Commit, kept: Commit[]) => boolean; stopAfterAgent?: AbortController } = {}) {
+function world(script: Record<string, Move[]>, over: { reprove?: (n: number) => string | undefined; partial?: (n: number) => boolean; rebuildFails?: boolean; discardFails?: boolean; unsureRule?: (n: number) => string | undefined; checks?: Raw[]; seen?: (vm: number, rule: string) => boolean | undefined; conflicts?: (c: Commit, kept: Commit[]) => boolean; stopAfterAgent?: AbortController } = {}) {
   let chain: Commit[] = [];
   let made: { rule: string; move: Move; attempt: number } | undefined;
   let n = 0;
@@ -39,9 +42,9 @@ function world(script: Record<string, Move[]>, over: { reprove?: (n: number) => 
   const all = new Map<string, Commit>();
   const treeOf = (c: Commit[]) => c.map((x) => `${x.rule}:${x.move}:${x.attempt}`).join('|');
   const seen = () => {
-    const live = (rule: string) => !chain.some((c) => (c.rule === rule && c.move === 'fix') || c.move === 'fix-all') || chain.some((c) => c.move === `undo:${rule}`);
+    const live = (rule: string) => over.seen?.(vms, rule) ?? (!chain.some((c) => (c.rule === rule && c.move === 'fix') || c.move === 'fix-all') || chain.some((c) => c.move === `undo:${rule}`));
     const skipped = over.unsureRule?.(vms);
-    const r = JSON.parse(report([CORS, CSP].filter((f) => live(f.check) && f.check !== skipped), over.partial?.(vms) ? 'partial' : 'complete'));
+    const r = JSON.parse(report((over.checks ?? [CORS, CSP]).filter((f) => live(f.check) && f.check !== skipped), over.partial?.(vms) ? 'partial' : 'complete'));
     if (skipped) r.kerckhoffs.live.notes = [`${skipped}: no route answered`];
     return JSON.stringify(r);
   };
@@ -104,7 +107,7 @@ function world(script: Record<string, Move[]>, over: { reprove?: (n: number) => 
   return { steps, log, prompts };
 }
 
-const run = (w: ReturnType<typeof world>, signal?: AbortSignal) => fixLoop(proved.map(({ proof: _, inspector: __, ...f }) => f), BEFORE, TEXT, w.steps, signal);
+const run = (w: ReturnType<typeof world>, signal?: AbortSignal, before = BEFORE) => fixLoop(provedIn(before).map(({ proof: _, inspector: __, ...f }) => f), before, TEXT, w.steps, signal);
 
 describe('the fix loop', () => {
   it('fixes every proved finding in one round when each attempt holds, with one commit each and one VM', async () => {
@@ -168,6 +171,17 @@ describe('the fix loop', () => {
       { state: 'open', attempts: 1, reason: 'the change that fixed it was taken out, and no VM was left to check it again', patches: [] },
     ]);
     expect(w.log.filter((l) => l.startsWith('agent csp-missing'))).toHaveLength(1);
+  });
+
+  it('takes out a kept fix seen live again in a reprove with no new commit, rather than blame what was only waiting', async () => {
+    const w = world({ 'cors-origin': ['fix'], 'csp-missing': ['miss', 'none', 'none'], nosniff: ['none'] }, { checks: [CORS, CSP, NOSNIFF], seen: (vm, rule) => (rule === 'nosniff' ? false : vm === 2 && rule === 'cors-origin' ? true : undefined) });
+    const r = await run(w, undefined, BEFORE3);
+    expect(r.head).toBeUndefined();
+    expect(r.outcomes[0]).toEqual({ state: 'open', attempts: 1, reason: 'it did not hold once the attempts that failed were taken out: the live probe still sees it', patches: ['/runs/r1/patches/cors-origin-last.patch (fix)'] });
+    expect(r.outcomes[2]).toEqual({ state: 'open', attempts: 1, reason: 'the change that fixed it was taken out', patches: [] });
+    // Waiting since its cover went, nosniff was not struck for an attempt it never made.
+    expect(w.log.filter((l) => l.startsWith('agent nosniff'))).toEqual(['agent nosniff none']);
+    expect(r.vms).toBe(2);
   });
 
   it('blames the attempts of a round that undid a fix proved before, and keeps that fix', async () => {

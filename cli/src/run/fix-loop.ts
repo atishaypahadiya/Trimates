@@ -154,7 +154,8 @@ export async function fixLoop(findings: Finding[], before: string, text: (s: str
     const kept = inState('held', 'covered');
     const undone = kept.filter((t) => proofOf(r.proofs, t).state === 'still');
     const trying = inState('pending', 'waiting');
-    if (undone.length && trying.length) {
+    // Only a new commit can have undone it; with none, the fix itself did not hold.
+    if (undone.length && inState('pending').length) {
       const rules = undone.map((t) => t.finding.rule).join(', ');
       for (const t of trying) await giveUp(t, `it was tried together with a change that undid the fix for ${rules}`, RETRY.undid, label);
       return;
@@ -173,9 +174,11 @@ export async function fixLoop(findings: Finding[], before: string, text: (s: str
   for (let round = 1; vms < MAX_VMS && !signal?.aborted; round++) {
     const open = inState('open').filter((t) => t.strikes < STRIKES);
     if (!open.length) break;
+    const tried = new Set<Target>();
     steps.tell('fix');
     for (const t of open) {
       if (signal?.aborted) break;
+      tried.add(t);
       const ran = await steps.agent(fixPrompt(t.finding, t.retry));
       const made = 'error' in ran ? ran : await steps.commit(commitMessage(t.finding));
       if ('commit' in made) {
@@ -196,9 +199,10 @@ export async function fixLoop(findings: Finding[], before: string, text: (s: str
       }
     }
     if (signal?.aborted) break;
-    // With no new commit the files are those a VM last judged, or the commit's own: no VM can say more.
+    // With no new commit the files are those a VM last judged, or the commit's own: no VM can say more of
+    // an attempt that changed nothing. What waits since its cover was taken out waits for the next VM.
     if (!inState('pending').length) {
-      for (const t of inState('waiting')) await giveUp(t, 'the agent changed nothing', RETRY.nothing, `${round}`);
+      for (const t of inState('waiting').filter((x) => tried.has(x))) await giveUp(t, 'the agent changed nothing', RETRY.nothing, `${round}`);
       continue;
     }
     const r = await reprove();
@@ -216,16 +220,19 @@ export async function fixLoop(findings: Finding[], before: string, text: (s: str
     const failed = await settle('stopped');
     if (failed) return result([`The fixes could not be put together: ${failed}`]);
   }
-  // Taking out an attempt that did not hold leaves files no VM ran on: one more, if the budget allows.
-  if (chain.length && tree !== undefined && (!proved.has(tree) || inState('waiting').length) && vms < MAX_VMS && !signal?.aborted) {
+  // Taking out an attempt that did not hold leaves files no VM ran on: more VMs, while the budget allows.
+  // Each one either proves the files or takes out a fix that did not hold, so this ends.
+  while (chain.length && tree !== undefined && (!proved.has(tree) || inState('waiting').length) && vms < MAX_VMS && !signal?.aborted) {
     const r = await reprove();
-    if ('error' in r) notes.push(`The fixes kept could not be reproved together: ${r.error}`);
-    else {
-      await judge(r, 'last');
-      const failed = await settle('last');
-      if (failed) return result([`The fixes could not be put together: ${failed}`]);
+    if ('error' in r) {
+      notes.push(`The fixes kept could not be reproved together: ${r.error}`);
+      break;
     }
+    await judge(r, 'last');
+    const failed = await settle('last');
+    if (failed) return result([`The fixes could not be put together: ${failed}`]);
+    if (!proved.has(r.tree) && tree === r.tree && !inState('waiting').length) break;
   }
-  for (const t of inState('waiting')) await giveUp(t, 'the change that fixed it was taken out, and no VM was left to check it again', RETRY.unproved, 'last');
+  for (const t of inState('waiting')) await giveUp(t, `the change that fixed it was taken out${vms >= MAX_VMS ? ', and no VM was left to check it again' : ''}`, RETRY.unproved, 'last');
   return result();
 }

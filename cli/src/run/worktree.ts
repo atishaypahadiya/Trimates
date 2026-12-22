@@ -486,10 +486,8 @@ export async function rebuildRunWorktree(wt: RunWorktree, base: string, keep: st
     await inCheckout(wt, ['cherry-pick', '--abort'], options);
     dropped.push(commit);
   }
-  const at = await inCheckout(wt, ['rev-parse', 'HEAD', 'HEAD^{tree}'], options);
-  const [head, tree] = at.stdout.trim().split('\n');
-  const id = (s?: string): s is string => /^[0-9a-f]{40,64}$/.test(s ?? '');
-  return at.code === 0 && id(head) && id(tree) ? { head, tree, kept, dropped } : { error: `git could not say where the checkout is: ${firstLine(at.stderr)}` };
+  const at = await headOfRunWorktree(wt, options);
+  return 'error' in at ? at : { ...at, kept, dropped };
 }
 
 // A branch in the person's repository at commit, for the fixes that held; never one that is there already.
@@ -584,4 +582,13 @@ export async function strayInRunWorktree(wt: RunWorktree, base: string, options:
   } catch (error) {
     return `Trimates could not look through the checkout: ${(error as Error).message}`;
   }
+}
+
+// Where the checkout is now: its commit and that commit's tree.
+export async function headOfRunWorktree(wt: RunWorktree, options: WorktreeOptions = {}): Promise<{ head: string; tree: string } | { error: string }> {
+  if (!asMade(wt)) return NOT_AS_MADE;
+  const at = await inCheckout(wt, ['rev-parse', 'HEAD', 'HEAD^{tree}'], options);
+  const [head, tree] = at.stdout.trim().split('\n');
+  const id = (s?: string): s is string => /^[0-9a-f]{40,64}$/.test(s ?? '');
+  return at.code === 0 && id(head) && id(tree) ? { head, tree } : { error: at.stopped ?? `git could not say where the checkout is: ${firstLine(at.stderr)}` };
 }
