@@ -1,6 +1,7 @@
 import { realpathSync, statSync } from 'node:fs';
 import { INSPECTORS, inspectorOf, notReady } from '../inspectors/index.js';
 import { overrideVar } from '../inspectors/locate.js';
+import { readyChromium } from './chromium.js';
 import { pageAddress, refusedFolder } from '../inspectors/runner.js';
 import { bySeverity, countsText, type Finding, type InspectorAdapter, type InspectorResult } from '../inspectors/types.js';
 import { failed } from './fs.js';
@@ -158,6 +159,10 @@ export const runInspector: Tool = {
 
     const yes = await permitted(adapter, target, ctx.inspectors.root, ctx, page);
     if (yes !== true) return yes;
+    if (adapter.id === 'itten') {
+      const ready = await readyChromium(ctx, found.path);
+      if (ready !== true) return { ...failed('Ran', adapter.name, ready.error), summary: ready.summary };
+    }
 
     const where = page ? page.url : tidy(target, ctx.home);
     const { run, done } = ctx.inspectors.runs.inspect({ adapter, path: found.path, target: real(target), ...(page ? { url: page.url } : {}), env: ctx.env, home: ctx.home, trimatesHome: ctx.inspectors.trimatesHome, timeoutMs: ctx.inspectors.timeoutMs, signal: ctx.signal }, where);

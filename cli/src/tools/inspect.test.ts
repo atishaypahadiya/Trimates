@@ -209,6 +209,27 @@ describe('run_inspector', () => {
   });
 });
 
+// Itten's browsers as Trimates finds them: missing until installed, unless ready from the start. The install
+// notes each call, and fails when told to.
+function chromium(s: { ctx: ToolContext }, state: 'missing' | 'ready', fails?: string) {
+  let installed = state === 'ready';
+  const installs: string[] = [];
+  const cli = join(s.ctx.home, 'lib', 'node_modules', 'trimates', 'inspectors', 'itten', 'node_modules', 'playwright', 'cli.js');
+  s.ctx.inspectors = {
+    ...s.ctx.inspectors!,
+    chromium: {
+      check: async () => (installed ? { status: 'ready' } : { status: 'missing', cli, folders: [join(s.ctx.home, 'Library', 'Caches', 'ms-playwright', 'chromium-1255')] }),
+      install: async (given) => {
+        installs.push(given);
+        if (fails) return { error: fails };
+        installed = true;
+        return { installed: true };
+      },
+    },
+  };
+  return { installs, command: 'node ~/lib/node_modules/trimates/inspectors/itten/node_modules/playwright/cli.js install chromium' };
+}
+
 describe('run_inspector with itten', () => {
   it('asks before opening a page in every mode, auto too, since the model chose the address, and runs it on the answer', async () => {
     for (const mode of ['ask', 'read-only', 'auto'] as const) {
@@ -228,6 +249,60 @@ describe('run_inspector with itten', () => {
       expect(fake.calls()[0]!.cwd).toBe(project);
       expect(outcome).toMatchObject({ verb: 'Ran', target: 'Itten', inspector: 'itten', summary: expect.stringMatching(/^1 high, 1 medium · \d+\.\ds$/) });
     }
+  });
+
+  it('asks once to download Chromium when it is missing, after the question about the page, then runs Itten; and not again', async () => {
+    const s = setupItten({ report: PAGE, exit: 1 });
+    const { installs, command } = chromium(s, 'missing');
+    const first = await call(s.ctx, { inspector: 'itten', url: 'http://localhost:5173' });
+    expect(s.asked.map((a) => a.title)).toEqual(['Run Itten (read-only) on http://localhost:5173/', 'Download Chromium for Itten']);
+    expect(s.asked[1]).toEqual({
+      title: 'Download Chromium for Itten',
+      command,
+      cwd: '~/Library/Caches/ms-playwright',
+      tier: 2,
+      reason: "Itten measures pages in Chromium, which is not on this Mac yet. The Playwright bundled with Trimates downloads it from Playwright's servers (cdn.playwright.dev) into ~/Library/Caches/ms-playwright, where Playwright keeps its browsers: about 590 MB on disk. Nothing in your project changes, and later runs use it without asking.",
+    });
+    expect(installs).toHaveLength(1);
+    expect(s.fake.calls()).toHaveLength(1);
+    expect(first.outcome.failed).toBeFalsy();
+    await call(s.ctx, { inspector: 'itten', url: 'http://localhost:5173' });
+    expect(s.asked.filter((a) => a.title === 'Download Chromium for Itten')).toHaveLength(1);
+    expect(installs).toHaveLength(1);
+  });
+
+  it('downloads nothing and runs nothing when the person says no, or in read-only mode, and gives the command to install it', async () => {
+    for (const mode of ['ask', 'read-only'] as const) {
+      const s = setupItten({ report: PAGE }, mode);
+      const { installs, command } = chromium(s, 'missing');
+      // Yes to the page, no to the download.
+      s.ctx.permit = { ...s.ctx.permit!, ask: async (r) => (s.asked.push(r), r.title === 'Download Chromium for Itten' ? 'no' : 'once') };
+      const { outcome, forModel } = await call(s.ctx, { inspector: 'itten', url: 'http://localhost:5173' });
+      expect(installs).toEqual([]);
+      expect(s.fake.calls()).toEqual([]);
+      expect(outcome).toMatchObject({ failed: true, summary: mode === 'ask' ? 'Chromium not downloaded' : 'no Chromium' });
+      expect(forModel).toBe(
+        mode === 'ask'
+          ? `The user said no, so Chromium was not downloaded and Itten was not run. To install it yourself: ${command}`
+          : `Itten needs Chromium, which is not installed, and read-only mode downloads nothing. To install it yourself: ${command}`,
+      );
+      // Read-only mode never asks about the download at all.
+      expect(s.asked.map((a) => a.title)).toEqual(mode === 'ask' ? ['Run Itten (read-only) on http://localhost:5173/', 'Download Chromium for Itten'] : ['Run Itten (read-only) on http://localhost:5173/']);
+    }
+  });
+
+  it('says why when the download fails, and how to try again; and asks nothing when Chromium is there', async () => {
+    const broken = setupItten({ report: PAGE });
+    const { command } = chromium(broken, 'missing', 'Download failed: server returned code 503');
+    const failedRun = await call(broken.ctx, { inspector: 'itten', url: 'http://localhost:5173' });
+    expect(failedRun.forModel).toBe(`Chromium could not be installed: Download failed: server returned code 503. Itten was not run. To try again: ${command}`);
+    expect(broken.fake.calls()).toEqual([]);
+    const ready = setupItten({ report: PAGE });
+    const { installs } = chromium(ready, 'ready');
+    await call(ready.ctx, { inspector: 'itten', url: 'http://localhost:5173' });
+    expect(ready.asked.map((a) => a.title)).toEqual(['Run Itten (read-only) on http://localhost:5173/']);
+    expect(installs).toEqual([]);
+    expect(ready.fake.calls()).toHaveLength(1);
   });
 
   it('says when the settings would come from a folder outside the project', async () => {

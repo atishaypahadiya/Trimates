@@ -1,3 +1,4 @@
+import type { chromiumFor, installChromium } from '../inspectors/chromium.js';
 import type { BackgroundShells } from '../agent/background.js';
 import type { AgentId } from '../agents/agents.js';
 import type { AgentRuns } from '../agents/runs.js';
@@ -42,6 +43,8 @@ export type Inspectors = {
   trimatesHome: string;
   // How a run proves findings on a copy of the app; without it, none are.
   prover?: Prover;
+  // How Itten's browsers are looked for and installed; Playwright's own when left out.
+  chromium?: { check: typeof chromiumFor; install: typeof installChromium };
 };
 
 export type Prover = {

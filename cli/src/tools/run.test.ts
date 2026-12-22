@@ -214,6 +214,27 @@ describe('start_run', { timeout: 30_000 }, () => {
     expect(outcome.run!.plan.parts[0]).toEqual({ inspector: 'itten', reads: 'the page at http://localhost:5173/' });
   });
 
+  it('asks to download Chromium only after the run is agreed to; a no leaves Itten couldn\'t test, with the command, and runs the rest', async () => {
+    const { ctx, asked, i, e } = setup({ itten: {} });
+    const installs: string[] = [];
+    const cli = join(ctx.home, 'pw', 'cli.js');
+    ctx.inspectors = { ...ctx.inspectors!, chromium: { check: async () => ({ status: 'missing', cli, folders: [join(ctx.home, 'ms-playwright', 'chromium-1255')] }), install: async (c) => (installs.push(c), { installed: true }) } };
+    ctx.permit = { ...ctx.permit!, ask: async (r) => (asked.push(r), r.title === 'Download Chromium for Itten' ? 'no' : 'once') };
+    const { outcome, forModel } = await start(ctx, { inspectors: ['itten', 'erlang'], url: 'http://localhost:5173/' });
+    expect(asked.map((a) => a.title)).toEqual([expect.stringMatching(/^Start a report-only run/), 'Download Chromium for Itten']);
+    expect(installs).toEqual([]);
+    expect(i!.calls()).toEqual([]);
+    expect(e!.calls()).toHaveLength(1);
+    expect(outcome.run!.parts.find((p) => p.inspector === 'itten')!.couldntTest).toBe('The user said no, so Chromium was not downloaded and Itten was not run. To install it yourself: node ~/pw/cli.js install chromium');
+    expect(outcome.run!.plan.parts.find((p) => p.inspector === 'itten')).toEqual({ inspector: 'itten' });
+    expect(forModel).toContain("Itten couldn't test: The user said no, so Chromium was not downloaded");
+    // A run turned down asks nothing about Chromium.
+    const turned = setup({ itten: {}, answer: 'no' });
+    turned.ctx.inspectors = { ...turned.ctx.inspectors!, chromium: ctx.inspectors.chromium! };
+    await start(turned.ctx, { inspectors: ['itten'], url: 'http://localhost:5173/' });
+    expect(turned.asked.map((a) => a.title)).toEqual([expect.stringMatching(/^Start a report-only run/)]);
+  });
+
   it('makes no checkout and needs no repository when Itten is all it runs', async () => {
     const { ctx, asked, home } = setup({ itten: {}, repo: 'none' });
     const { outcome } = await start(ctx, { inspectors: ['itten'], url: 'http://localhost:5173/' });
