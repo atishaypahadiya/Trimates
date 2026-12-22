@@ -11,6 +11,7 @@ import { countOf, countsText, type InspectorAdapter, type InspectorResult, type 
 import { shortId } from '../run/ids.js';
 import { type FixResult, type FixSteps, fixLoop, MAX_VMS, STRIKES } from '../run/fix-loop.js';
 import { proveLive } from '../run/live-proof.js';
+import { recordBranch } from '../run/merge.js';
 import { partResult, STATIC_REASON } from '../run/proof.js';
 import { guessRecipe, guessStart, REGISTRIES, readStartCommand, saveStartCommand } from '../run/recipe.js';
 import { committedGaps, gitIdentity, probeRepo } from '../run/repo.js';
@@ -543,6 +544,8 @@ export const startRun: Tool = {
               const made = await branchFromRunWorktree(wt, fixing.branch, fixed.result.head, { home: ctx.home, signal: ctx.signal });
               if ('error' in made) fixNotes.push(`The fixes that held could not be put on a branch: ${made.error}.`);
               else {
+                const notKept = recordBranch(ctx.agents!.trimatesHome, { branch: made.branch, commit: fixed.result.head, repo: repo!.root });
+                if (notKept) fixNotes.push(`Trimates could not keep a record of ${made.branch}, so merge_run will not take it: ${notKept}.`);
                 branch = made.branch;
                 proven = fixed.result.proved;
                 const k = plan.parts.find((x) => x.inspector === 'kerckhoffs');

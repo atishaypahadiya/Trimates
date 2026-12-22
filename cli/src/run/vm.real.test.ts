@@ -3,7 +3,9 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
+import { AGENTS } from '../agents/agents.js';
 import { AgentRuns } from '../agents/runs.js';
+import { fakeAgents } from '../test/fake-agents.js';
 import { detectInspectors } from '../inspectors/index.js';
 import { runTool } from '../tools/index.js';
 import { SessionRules } from '../tools/permissions.js';
@@ -67,4 +69,54 @@ describe.skipIf(!REAL)('a run proving on a real copy', () => {
     const left = execFileSync('limactl', ['list', '-q'], { env: { ...process.env, HOME: process.env.HOME } }).toString();
     expect(left).not.toMatch(/^trimates-/m);
   }, 20 * 60_000);
+
+  // The agent is a scripted stand-in, so the test spends no one's agent plan; the VMs are real.
+  it('fixes a missing header on a branch, reproved on a second real copy', async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'trimates-real-fix-')));
+    const project = join(root, 'shop');
+    mkdirSync(project);
+    const serve = (headers: string[]) =>
+      ["const http = require('node:http');", 'http.createServer((req, res) => {', "  res.setHeader('content-type', 'text/html');", ...headers, "  res.end('<!doctype html><title>shop</title><h1>shop</h1>');", '}).listen(Number(process.env.PORT), process.env.HOSTNAME);', ''].join('\n');
+    writeFileSync(join(project, 'server.js'), serve([]));
+    writeFileSync(join(project, 'package.json'), JSON.stringify({ name: 'shop', private: true, scripts: { start: 'node server.js' } }));
+    const git = (...args: string[]) => execFileSync('git', ['-c', 'core.hooksPath=/dev/null', '-c', 'commit.gpgsign=false', ...args], { cwd: project, stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim();
+    git('init', '-q', '-b', 'main');
+    git('config', 'user.name', 'Pat Person');
+    git('config', 'user.email', 'pat@example.com');
+    git('add', '-A');
+    git('commit', '-q', '-m', 'shop');
+    const fixed = serve(["  res.setHeader('content-security-policy', \"default-src 'self'; frame-ancestors 'none'\");", "  res.setHeader('referrer-policy', 'no-referrer');"]);
+    const fakes = fakeAgents(join(root, 'fakes'), { claude: { fixes: { 'csp-missing': [{ file: 'server.js', text: fixed }] } } });
+    const bin = join(root, 'bin');
+    mkdirSync(bin);
+    symlinkSync(KERCKHOFFS, join(bin, 'kerckhoffs'));
+    const env = { PATH: [bin, '/opt/homebrew/bin', '/usr/bin', '/bin'].join(':'), HOME: root };
+    const look = detectInspectors(env);
+    const rules = new SessionRules();
+    rules.mode = 'ask';
+    const ctx: ToolContext = {
+      cwd: project,
+      home: root,
+      setCwd: () => {},
+      signal: new AbortController().signal,
+      env,
+      permit: { rules, ask: async () => 'once', declined: () => {} },
+      agents: { chosen: () => 'claude', path: async (id) => (id === 'claude' ? join(fakes.path.split(':')[0]!, AGENTS.claude.binary) : undefined), runs: new AgentRuns(), timeoutMs: 60_000, trimatesHome: join(root, '.trimates') },
+      inspectors: { root: project, found: async (id) => (await look).find((f) => f.id === id), runs: new AgentRuns(), timeoutMs: 120_000, trimatesHome: join(root, '.trimates'), prover: { ...VM_PROVER, run: (r) => VM_PROVER.run({ ...r, home: process.env.HOME! }) } },
+    };
+    try {
+      const { outcome, forModel } = await runTool({ id: 't', name: 'start_run', input: { inspectors: ['kerckhoffs'], fix: true } }, ctx);
+      const fixes = Object.fromEntries(outcome.run!.parts[0]!.findings.filter((f) => f.fix).map((f) => [`${f.rule} ${f.file}`, f.fix!.state]));
+      expect(fixes).toMatchObject({ 'csp-missing GET /': 'fixed' });
+      const branch = outcome.run!.plan.parts[0]!.branch!;
+      expect(git('log', '--format=%an|%s', `main..${branch}`)).toMatch(/^Pat Person\|Fix csp-missing /);
+      expect(git('show', `${branch}:server.js`)).toBe(fixed.trim());
+      expect(readFileSync(join(project, 'server.js'), 'utf8')).toBe(serve([]));
+      expect(forModel).toContain('A fresh VM reproved the branch as it stands.');
+      const left = execFileSync('limactl', ['list', '-q'], { env: { ...process.env, HOME: process.env.HOME } }).toString();
+      expect(left).not.toMatch(/^trimates-/m);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  }, 30 * 60_000);
 });

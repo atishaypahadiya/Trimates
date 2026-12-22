@@ -1,5 +1,5 @@
 import { statSync } from 'node:fs';
-import { branchState, FIX_BRANCH, mergeEnv, mergeLocally, openPullRequest, pushBranch } from '../run/merge.js';
+import { branchState, type Commits, FIX_BRANCH, mergeEnv, mergeLocally, openPullRequest, pushBranch } from '../run/merge.js';
 import { gitIdentity, probeRepo } from '../run/repo.js';
 import { findProgram } from '../run/vm.js';
 import { failed } from './fs.js';
@@ -8,7 +8,9 @@ import type { Tool, ToolContext, ToolOutcome } from './types.js';
 
 const DECLINED = 'The user said no. Stop here and wait for them to say what to do instead.';
 const str = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : undefined);
-const commits = (n: number) => `${n} ${n === 1 ? 'commit' : 'commits'}`;
+const many = (n: number) => `${n} ${n === 1 ? 'commit' : 'commits'}`;
+// Every commit counted, each listed by id and message up to the list's length, and how many are not.
+const listed = (c: Commits) => [...c.listed.map((x) => `- ${x.id} ${x.subject}`), ...(c.count > c.listed.length ? [`- and ${c.count - c.listed.length} more`] : [])].join('\n');
 
 async function asked(title: string, command: string, cwd: string, reason: string, target: string, ctx: ToolContext): Promise<true | ToolOutcome> {
   const decision = await ctx.permit!.ask({ title, command, cwd: oneLine(tidy(cwd, ctx.home)), tier: 2, reason });
@@ -50,50 +52,60 @@ export const mergeRun: Tool = {
     const repo = probeRepo(root, ctx.home);
     if (repo.kind === 'none') return fail(`${tidy(root, ctx.home)} is not in a git repository.`);
     if (repo.kind === 'unsafe') return fail(`Trimates will not run git here: ${repo.why}.`);
+    const trimatesHome = ctx.agents?.trimatesHome ?? ctx.inspectors?.trimatesHome;
+    if (!trimatesHome) return fail("Trimates' own folder is not available here, so it cannot tell which branches it made.");
     const env = mergeEnv(ctx.env, ctx.home);
-    const state = await branchState(repo.root, branch, env, ctx.signal);
-    if ('error' in state) return fail(`${state.error[0]!.toUpperCase()}${state.error.slice(1)}.`);
-    if (!state.subjects.length) return fail(`${branch} has nothing that is not already on the branch checked out here.`);
+    const state = await branchState(repo.root, branch, trimatesHome, env, ctx.signal);
+    if ('error' in state) return fail(`${state.error}.`);
     if (!state.current) return fail('The folder is not on a branch (HEAD is detached), so there is nothing to merge into or open a pull request against. Ask the user to check out the branch the fixes are for.');
-    const list = state.subjects.map((s) => `- ${oneLine(s).slice(0, 200)}`).join('\n');
+    if (!state.fixes.count) return fail(`${branch} has nothing that is not already on ${state.current.name}.`);
+    const subjects = state.fixes.listed.map((c) => c.subject);
 
     if (how === 'merge') {
-      if (state.dirty) return fail(`${state.current} has uncommitted changes in this folder, and a merge goes only into a clean one. Ask the user to commit or stash them first, or open a pull request instead.`);
+      if (state.dirty) return fail(`${state.current.name} has uncommitted changes in this folder, and a merge goes only into a clean one. Ask the user to commit or stash them first, or open a pull request instead.`);
       const who = gitIdentity(repo.root, ctx.home);
       if (!who) return fail('git has no user.name and user.email set for this repository, so the merge commit would have no name of the user’s. Ask the user to set them.');
       const yes = await asked(
-        `Merge ${branch} into ${state.current}`,
-        `git merge --no-ff ${branch}`,
+        `Merge ${branch} into ${state.current.name}`,
+        `git merge --no-ff ${state.tip.slice(0, 7)}  (${branch})`,
         repo.root,
-        `It makes a merge commit on ${state.current}, as ${who.name} <${who.email}>, bringing in ${commits(state.subjects.length)}:\n${list}\ngit's hooks stay off. No tracked file in your folder has uncommitted changes, so none is touched; if the branch conflicts, nothing is merged.`,
+        `It makes a merge commit on ${state.current.name}, as ${who.name} <${who.email}>, bringing in ${many(state.fixes.count)}:\n${listed(state.fixes)}\ngit's hooks stay off and the merge commit is not signed. No tracked file in your folder has uncommitted changes, so none is touched; if the branch conflicts, nothing is merged.`,
         target,
         ctx,
       );
       if (yes !== true) return yes;
-      const r = await mergeLocally(repo.root, branch, env, ctx.signal);
+      const r = await mergeLocally(repo.root, state, env, ctx.signal);
       if ('error' in r) return fail(`Nothing was merged: ${r.error}.`);
-      return { output: `Merged ${branch} into ${state.current} with a merge commit, ${r.merged.slice(0, 7)}. The branch is still there; deleting it is the user's choice.`, verb: 'Merged', target: branch, summary: `into ${state.current}`, detail: state.subjects };
+      return { output: `Merged ${branch} into ${state.current.name} with a merge commit, ${r.merged.slice(0, 7)}. The branch is still there; deleting it is the user's choice.`, verb: 'Merged', target: branch, summary: `into ${state.current.name}`, detail: subjects };
     }
 
     if (!state.remote) return fail('This repository has no remote named origin, and not exactly one other, so Trimates cannot tell where to push. Ask the user which remote to use, or to merge it locally instead.');
+    if (!state.remote.repo) return fail(`${state.remote.name} pushes to ${state.remote.url}, which Trimates cannot read as a GitHub repository, so it cannot open a pull request there. The user can merge locally instead.`);
     const gh = findProgram('gh', ctx.env, [repo.root, root, ctx.cwd]);
     if (!gh) return fail('gh, the GitHub command line, is not installed, so no pull request can be opened. The user can install it (brew install gh) and sign in with gh auth login, or merge locally instead.');
-    const title = state.subjects.length === 1 ? state.subjects[0]!.slice(0, 200) : `Fix ${state.subjects.length} security findings`;
-    const body = ['Each fix below was checked on a running copy of the app: the finding was seen before the change and not after it.', '', list].join('\n');
+    const remote = { ...state.remote, repo: state.remote.repo };
+    const title = state.fixes.count === 1 ? subjects[0]! : `Fix ${state.fixes.count} security findings`;
+    const body = ['Each fix below was checked on a running copy of the app: the finding was seen before the change and not after it.', '', listed(state.fixes)].join('\n');
+    // Pushing the branch publishes every commit on it the remote does not have, the person's own among them.
+    const others = remote.missing.count - state.fixes.count;
     const yes = await asked(
       `Open a pull request for ${branch}`,
-      `git push ${state.remote.name} ${branch}\ngh pr create --base ${state.current} --head ${branch}`,
+      `git push ${remote.name} ${state.tip.slice(0, 7)}:${branch}\ngh pr create --repo ${remote.repo} --base ${state.current.name} --head ${branch}`,
       repo.root,
-      `It pushes ${branch} to ${state.remote.name} (${state.remote.url}), with git's hooks off, and opens a pull request into ${state.current} with your own GitHub login, titled "${title}", from ${commits(state.subjects.length)}:\n${list}\nNothing in your folder changes.`,
+      [
+        `It pushes ${branch} to ${remote.name} (${remote.url}), with git's hooks off, and opens a pull request into ${state.current.name} on ${remote.repo} with your own GitHub login, titled "${title}", from ${many(state.fixes.count)}:\n${listed(state.fixes)}`,
+        ...(others > 0 ? [`The push also publishes ${many(others)} of yours that ${remote.name} does not have yet, which the branch was made on. All the commits it publishes:\n${listed(remote.missing)}`] : []),
+        'Nothing in your folder changes.',
+      ].join('\n'),
       target,
       ctx,
     );
     if (yes !== true) return yes;
-    const pushed = await pushBranch(repo.root, state.remote.name, branch, env, ctx.signal);
+    const pushed = await pushBranch(repo.root, state, env, ctx.signal);
     if ('error' in pushed) return fail(`No pull request was opened: ${pushed.error}.`);
-    const pr = await openPullRequest(gh, repo.root, branch, state.current, title, body, env, ctx.signal);
-    if ('error' in pr) return fail(`${branch} was pushed to ${state.remote.name}, but no pull request was opened: ${pr.error}.`);
-    return { output: `Opened a pull request for ${branch} into ${state.current}: ${pr.url}`, verb: 'Opened', target: 'a pull request', summary: pr.url, detail: state.subjects };
+    const pr = await openPullRequest(gh, repo.root, remote.repo, branch, state.current.name, title, body, env, ctx.signal);
+    if ('error' in pr) return fail(`${branch} was pushed to ${remote.name}, but no pull request was opened: ${pr.error}.`);
+    return { output: `Opened a pull request for ${branch} into ${state.current.name}: ${pr.url}`, verb: 'Opened', target: 'a pull request', summary: pr.url, detail: subjects };
   },
 };
 

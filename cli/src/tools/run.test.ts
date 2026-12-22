@@ -640,6 +640,11 @@ describe('start_run fixing what it proves', { timeout: 60_000 }, () => {
     expect(fakes.calls()[0]!.argv.join(' ')).toMatch(/--tools Read,Grep,Glob,Edit,Write --allowedTools Read,Grep,Glob,Edit,Write --permission-mode dontAsk/);
     expect(forModel).toContain(`Fixes by Claude Code, on a new branch in the user's repository, ${branch}; nothing in their folder changed. A fresh VM reproved the branch as it stands.\n- csp-missing at server.js:2: fixed\n- csp-missing at GET /: fixed`);
     expect(forModel).toContain("Merging the branch, or opening a pull request for it, is the user's choice: do neither unless they ask, and then with merge_run, which opens a pull request unless they ask for a merge.");
+    // Trimates' own record of the branch is what lets merge_run take it, and only at the commit the run made.
+    expect(JSON.parse(readFileSync(join(home, '.trimates', 'runs', outcome.run!.plan.id, 'branch.json'), 'utf8'))).toEqual({ branch, commit: git(project, 'rev-parse', branch), repo: project });
+    const merged = await runTool({ id: 'm', name: 'merge_run', input: { branch, how: 'merge' } }, ctx);
+    expect(merged.forModel).toMatch(new RegExp(`^Merged ${branch} into main with a merge commit`));
+    expect(readFileSync(join(project, 'server.js'), 'utf8')).toBe(HEADER_SET);
   });
 
   it('leaves a finding open after three attempts that did not hold, keeps them as patches, and makes no branch', async () => {

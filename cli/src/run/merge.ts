@@ -1,19 +1,20 @@
 import { spawn } from 'node:child_process';
-import { realpathSync } from 'node:fs';
+import { mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { delimiter } from 'node:path';
+import { delimiter, join } from 'node:path';
 import { withoutInheritedGit } from '../tools/git-location.js';
-import { KILL_GRACE_MS, killGroup } from '../tools/shell.js';
+import { GIT_SAFETY, KILL_GRACE_MS, killGroup } from '../tools/shell.js';
 
 // A branch a fix run made, and only one: merge_run never touches another.
-export const FIX_BRANCH = /^trimates\/kerckhoffs\/[A-Za-z0-9]{1,40}$/;
+export const FIX_BRANCH = /^trimates\/kerckhoffs\/([A-Za-z0-9]{1,40})$/;
 const MERGE_TIMEOUT_MS = 120_000;
+// How many commits a question lists by name; the count is always given in full.
+const LISTED = 20;
 
 type Ran = { code: number | null; stdout: string; stderr: string; stopped?: string };
 
 // git and gh as the person runs them, so a push can use their credentials, but never waiting on a prompt:
-// in a session of its own, with no terminal to ask on, and git's prompt for a password off. git's hooks stay
-// off, as for every git Trimates runs: the repository's own code does not run.
+// in a session of its own, with no terminal to ask on, and git's prompt for a password off.
 function run(program: string, args: string[], cwd: string, env: NodeJS.ProcessEnv, signal?: AbortSignal): Promise<Ran> {
   return new Promise((resolve) => {
     let stdout = '';
@@ -48,63 +49,156 @@ const real = (p: string) => {
 };
 const firstLine = (s: string) => s.trim().split('\n')[0]?.slice(0, 300) || 'git gave no reason';
 
+// The safety settings every git Trimates runs has, hooks, fsmonitor and signing programs off among them, and
+// gh kept to the repository the question names.
 export function mergeEnv(env: NodeJS.ProcessEnv, home = homedir()): NodeJS.ProcessEnv {
-  return { ...withoutInheritedGit(env), GIT_CEILING_DIRECTORIES: [real(home), env.GIT_CEILING_DIRECTORIES].filter(Boolean).join(delimiter), GIT_TERMINAL_PROMPT: '0', GH_PROMPT_DISABLED: '1', GH_NO_UPDATE_NOTIFIER: '1' };
+  const out: NodeJS.ProcessEnv = { ...withoutInheritedGit(env), GIT_CEILING_DIRECTORIES: [real(home), env.GIT_CEILING_DIRECTORIES].filter(Boolean).join(delimiter), GIT_TERMINAL_PROMPT: '0', GH_PROMPT_DISABLED: '1', GH_NO_UPDATE_NOTIFIER: '1', ...GIT_SAFETY };
+  delete out.GH_REPO;
+  delete out.GH_HOST;
+  return out;
 }
-const NO_HOOKS = ['-c', 'core.hooksPath=/dev/null'];
-const git = (args: string[], root: string, env: NodeJS.ProcessEnv, signal?: AbortSignal) => run('git', [...NO_HOOKS, ...args], root, env, signal);
+// The merge alone reads the attributes the person's own commits set, so the files it writes into their folder
+// get the line endings they expect; a fix run never commits a change to .gitattributes.
+const withAttributes = (env: NodeJS.ProcessEnv): NodeJS.ProcessEnv => {
+  const out = { ...env };
+  delete out.GIT_ATTR_SOURCE;
+  delete out.GIT_ATTR_NOSYSTEM;
+  return out;
+};
+const git = (args: string[], root: string, env: NodeJS.ProcessEnv, signal?: AbortSignal) => run('git', ['--no-pager', ...args], root, env, signal);
 
 // A remote's address as it can be shown: a user name or token written into it is left out.
 export const shownUrl = (url: string) => url.replace(/^([a-z][a-z0-9+.-]*:\/\/)[^@/]*@/i, '$1').slice(0, 300);
 
+// The GitHub repository a push address names, as host/owner/name, or undefined.
+export function githubRepo(url: string): string | undefined {
+  const m = /^(?:https:\/\/(?:[^@/]*@)?|ssh:\/\/(?:[^@/]*@)?|[A-Za-z0-9._-]+@)([A-Za-z0-9.-]+)(?::\d+)?[/:]([A-Za-z0-9._-]+)\/([A-Za-z0-9._-]+?)(?:\.git)?\/?$/.exec(url);
+  return m ? `${m[1]}/${m[2]}/${m[3]}` : undefined;
+}
+
+// What a fix run made, kept in Trimates' own folder, out of every agent's reach: the branch, the commit it
+// was made at, and the repository it is in.
+type Made = { branch: string; commit: string; repo: string };
+const recordOf = (trimatesHome: string, id: string) => join(trimatesHome, 'runs', id, 'branch.json');
+export function recordBranch(trimatesHome: string, made: Made): string | undefined {
+  const id = FIX_BRANCH.exec(made.branch)?.[1];
+  if (!id) return `${made.branch} is not a fix run's branch`;
+  try {
+    mkdirSync(join(trimatesHome, 'runs', id), { recursive: true, mode: 0o700 });
+    writeFileSync(recordOf(trimatesHome, id), JSON.stringify({ ...made, repo: real(made.repo) }), { mode: 0o600, flag: 'wx' });
+    return undefined;
+  } catch (e) {
+    return (e as Error).message;
+  }
+}
+function recorded(trimatesHome: string, branch: string): Made | undefined {
+  const id = FIX_BRANCH.exec(branch)?.[1];
+  if (!id) return undefined;
+  try {
+    const r = JSON.parse(readFileSync(recordOf(trimatesHome, id), 'utf8')) as Partial<Made>;
+    return typeof r.branch === 'string' && typeof r.commit === 'string' && typeof r.repo === 'string' ? { branch: r.branch, commit: r.commit, repo: r.repo } : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export type Commit = { id: string; subject: string };
+export type Commits = { count: number; listed: Commit[] };
 export type BranchState = {
   branch: string;
-  // The branch checked out in the folder, or undefined when HEAD is detached.
-  current?: string;
-  subjects: string[];
+  // The commit the fix run made the branch at, which is what is merged or pushed, whatever the name points to later.
+  tip: string;
+  // The branch checked out in the folder and its commit, or undefined when HEAD is detached.
+  current?: { name: string; commit: string };
+  // What a merge into the current branch brings in.
+  fixes: Commits;
   // Tracked files with changes not committed; untracked files are left to git, which refuses to overwrite one.
   dirty: boolean;
-  remote?: { name: string; url: string };
+  // Where a push goes, as git would push there, and what of the branch it does not have yet.
+  remote?: { name: string; url: string; repo?: string; missing: Commits };
 };
 
-// What merging the branch would bring in, and where it could go.
-export async function branchState(root: string, branch: string, env: NodeJS.ProcessEnv, signal?: AbortSignal): Promise<BranchState | { error: string }> {
+async function commits(range: string[], root: string, env: NodeJS.ProcessEnv, signal?: AbortSignal): Promise<Commits | { error: string }> {
+  const count = await git(['rev-list', '--count', ...range], root, env, signal);
+  const list = await git(['log', `--max-count=${LISTED}`, '--format=%h%x00%s', ...range], root, env, signal);
+  if (count.code !== 0 || list.code !== 0) return { error: `git could not list the commits: ${firstLine(count.stderr || list.stderr)}` };
+  const listed = list.stdout.split('\n').filter(Boolean).map((l) => {
+    const [id = '', subject = ''] = l.split('\0');
+    return { id, subject: subject.replace(/[\u0000-\u001f\u007f]/g, ' ').slice(0, 200) || '(no message)' };
+  });
+  return { count: Number(count.stdout.trim()) || 0, listed };
+}
+
+// What merging the branch would bring in, and where it could go, if a fix run made it and it has not moved.
+export async function branchState(root: string, branch: string, trimatesHome: string, env: NodeJS.ProcessEnv, signal?: AbortSignal): Promise<BranchState | { error: string }> {
   if (!FIX_BRANCH.test(branch)) return { error: `${branch.slice(0, 80)} is not a branch a fix run made` };
-  const exists = await git(['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`], root, env, signal);
-  if (exists.code !== 0) return { error: `there is no branch ${branch} in this repository` };
+  const exists = await git(['rev-parse', '--verify', '--quiet', `refs/heads/${branch}^{commit}`], root, env, signal);
+  if (exists.code !== 0) return { error: `There is no branch ${branch} in this repository` };
+  const made = recorded(trimatesHome, branch);
+  if (!made || made.branch !== branch || made.repo !== real(root)) return { error: `Trimates has no record of making ${branch} in this repository, so it will not merge or push it` };
+  const tip = exists.stdout.trim();
+  if (tip !== made.commit) return { error: `${branch} has moved since the fix run made it at ${made.commit.slice(0, 7)}, so Trimates will not merge or push it` };
   const head = await git(['symbolic-ref', '--quiet', '--short', 'HEAD'], root, env, signal);
-  const current = head.code === 0 ? head.stdout.trim() : undefined;
-  const log = await git(['log', '--reverse', '--format=%s', `HEAD..refs/heads/${branch}`], root, env, signal);
-  if (log.code !== 0) return { error: `git could not list the branch's commits: ${firstLine(log.stderr)}` };
-  const status = await git(['status', '--porcelain', '--untracked-files=no'], root, env, signal);
+  const at = await git(['rev-parse', '--verify', '--quiet', 'HEAD^{commit}'], root, env, signal);
+  const current = head.code === 0 && at.code === 0 ? { name: head.stdout.trim(), commit: at.stdout.trim() } : undefined;
+  const fixes = await commits([tip, '--not', 'HEAD'], root, env, signal);
+  if ('error' in fixes) return fixes;
+  const status = await git(['status', '--porcelain', '--untracked-files=no', '--ignore-submodules=dirty'], root, env, signal);
   if (status.code !== 0) return { error: `git could not tell whether the folder has changes: ${firstLine(status.stderr)}` };
   const remotes = await git(['remote'], root, env, signal);
   const names = remotes.stdout.split('\n').filter(Boolean);
   const name = names.includes('origin') ? 'origin' : names.length === 1 ? names[0]! : undefined;
-  const url = name ? (await git(['remote', 'get-url', name], root, env, signal)).stdout.trim() : '';
-  return { branch, ...(current ? { current } : {}), subjects: log.stdout.split('\n').filter(Boolean).slice(0, 50), dirty: status.stdout.trim() !== '', ...(name && url ? { remote: { name, url: shownUrl(url) } } : {}) };
+  let remote: BranchState['remote'];
+  if (name) {
+    const urls = await pushUrls(root, name, env, signal);
+    if ('error' in urls) return urls;
+    if (urls.length === 1) {
+      const missing = await commits([tip, '--not', `--remotes=${name}`], root, env, signal);
+      if ('error' in missing) return missing;
+      const repo = githubRepo(urls[0]!);
+      remote = { name, url: shownUrl(urls[0]!), ...(repo ? { repo } : {}), missing };
+    } else if (urls.length > 1) return { error: `${name} pushes to ${urls.length} addresses, and Trimates pushes to one it can show you` };
+  }
+  return { branch, tip, ...(current ? { current } : {}), fixes, dirty: status.stdout.trim() !== '', ...(remote ? { remote } : {}) };
 }
 
-export async function mergeLocally(root: string, branch: string, env: NodeJS.ProcessEnv, signal?: AbortSignal): Promise<{ merged: string } | { error: string }> {
-  const r = await git(['merge', '--no-ff', '--no-edit', `refs/heads/${branch}`], root, env, signal);
+async function pushUrls(root: string, name: string, env: NodeJS.ProcessEnv, signal?: AbortSignal): Promise<string[] | { error: string }> {
+  const r = await git(['remote', 'get-url', '--push', '--all', name], root, env, signal);
+  if (r.code !== 0) return { error: `git could not say where ${name} pushes to: ${firstLine(r.stderr)}` };
+  return r.stdout.split('\n').map((l) => l.trim()).filter(Boolean);
+}
+
+// The commit the person was asked about, merged into the branch they were on, which must still be checked out
+// at the commit it was on then.
+export async function mergeLocally(root: string, state: BranchState, env: NodeJS.ProcessEnv, signal?: AbortSignal): Promise<{ merged: string } | { error: string }> {
+  const head = await git(['symbolic-ref', '--quiet', '--short', 'HEAD'], root, env, signal);
+  const at = await git(['rev-parse', '--verify', '--quiet', 'HEAD^{commit}'], root, env, signal);
+  if (!state.current || head.stdout.trim() !== state.current.name || at.stdout.trim() !== state.current.commit) return { error: 'the folder moved to another commit or branch after you were asked' };
+  // Trimates' git cannot run a signing program, so a merge commit signed by the person's settings would fail.
+  const r = await git(['-c', 'commit.gpgsign=false', 'merge', '--no-ff', '--no-edit', '-m', `Merge branch '${state.branch}'`, state.tip], root, withAttributes(env), signal);
   if (r.code === 0) {
-    const at = await git(['rev-parse', 'HEAD'], root, env, signal);
-    return { merged: at.stdout.trim() };
+    const done = await git(['rev-parse', 'HEAD'], root, env, signal);
+    return { merged: done.stdout.trim() };
   }
   // A merge stopped halfway leaves the folder in its middle: put it back as it was.
   const conflicted = await git(['diff', '--name-only', '--diff-filter=U'], root, env, signal);
-  await git(['merge', '--abort'], root, env, signal);
+  await git(['merge', '--abort'], root, withAttributes(env), signal);
   const files = conflicted.stdout.split('\n').filter(Boolean);
-  return { error: r.stopped ?? (files.length ? `the branch conflicts with ${files.slice(0, 10).join(', ')}, so nothing was merged` : `git could not merge it: ${firstLine(r.stderr || r.stdout)}`) };
+  return { error: r.stopped ?? (files.length ? `the branch conflicts with ${files.slice(0, 10).join(', ')}` : `git could not merge it: ${firstLine(r.stderr || r.stdout)}`) };
 }
 
-export async function pushBranch(root: string, remote: string, branch: string, env: NodeJS.ProcessEnv, signal?: AbortSignal): Promise<{ pushed: true } | { error: string }> {
-  const r = await git(['push', '--no-verify', remote, `refs/heads/${branch}:refs/heads/${branch}`], root, env, signal);
+// The commit the person was asked about, to the one address they were shown.
+export async function pushBranch(root: string, state: BranchState, env: NodeJS.ProcessEnv, signal?: AbortSignal): Promise<{ pushed: true } | { error: string }> {
+  const remote = state.remote!;
+  const urls = await pushUrls(root, remote.name, env, signal);
+  if ('error' in urls) return urls;
+  if (urls.length !== 1 || shownUrl(urls[0]!) !== remote.url) return { error: `${remote.name} now pushes somewhere other than you were shown` };
+  const r = await git(['push', '--no-verify', '--recurse-submodules=no', urls[0]!, `${state.tip}:refs/heads/${state.branch}`], root, env, signal);
   return r.code === 0 ? { pushed: true } : { error: r.stopped ?? `git could not push it: ${firstLine(r.stderr)}` };
 }
 
-export async function openPullRequest(gh: string, root: string, branch: string, base: string, title: string, body: string, env: NodeJS.ProcessEnv, signal?: AbortSignal): Promise<{ url: string } | { error: string }> {
-  const r = await run(gh, ['pr', 'create', '--head', branch, '--base', base, '--title', title, '--body', body], root, env, signal);
+export async function openPullRequest(gh: string, root: string, repo: string, branch: string, base: string, title: string, body: string, env: NodeJS.ProcessEnv, signal?: AbortSignal): Promise<{ url: string } | { error: string }> {
+  const r = await run(gh, ['pr', 'create', '--repo', repo, '--head', branch, '--base', base, '--title', title, '--body', body], root, env, signal);
   const url = r.stdout.split('\n').map((l) => l.trim()).find((l) => /^https:\/\/[^\s]+\/pull\/\d+$/.test(l));
   if (r.code === 0 && url) return { url };
   return { error: r.stopped ?? `gh could not open the pull request: ${firstLine(r.stderr || r.stdout)}` };
