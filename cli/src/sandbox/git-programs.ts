@@ -23,7 +23,7 @@ const TIMEOUT_MS = 3000;
 
 const realOr = (path: string) => {
   try {
-    return realpathSync(path);
+    return realpathSync.native(path);
   } catch {
     return undefined;
   }
@@ -295,7 +295,9 @@ function look(dir: string, home: string, env: NodeJS.ProcessEnv): { programs: st
   // The system config, where this git was built to read it, unless the person's git is told to read none.
   if (!env.GIT_CONFIG_NOSYSTEM) {
     const system = env.GIT_CONFIG_SYSTEM ?? run(['var', 'GIT_CONFIG_SYSTEM'], true)?.trim();
-    for (const f of system ? [system] : ['/etc/gitconfig']) files.add(f);
+    // A git older than 2.42 cannot say: /etc/gitconfig, and the one under the prefix git was installed in.
+    const prefix = system ? undefined : run(['--exec-path'], true)?.trim().replace(/\/(lib|libexec)\/git-core$/, '');
+    for (const f of system ? [system] : ['/etc/gitconfig', ...(prefix && prefix !== '/usr' ? [join(prefix, 'etc', 'gitconfig')] : [])]) files.add(f);
   }
   const repoFiles = () => {
     for (const r of repos) for (const f of [join(r.commonDir, 'config'), join(r.gitDir, 'config.worktree')]) files.add(f);

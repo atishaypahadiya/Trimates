@@ -371,7 +371,11 @@ describe('finding the repository as git does', () => {
   it("guards the system config git reads, wherever git was built to read it", () => {
     const r = repo();
     const { GIT_CONFIG_NOSYSTEM: _, ...env } = r.env;
-    const system = execFileSync('git', ['var', 'GIT_CONFIG_SYSTEM'], { env: { PATH: '/usr/bin:/bin:/opt/homebrew/bin' }, encoding: 'utf8' }).trim();
+    // git 2.42 and later says where; an older git cannot, and /etc/gitconfig is kept then.
+    let system = '/etc/gitconfig';
+    try {
+      system = execFileSync('git', ['var', 'GIT_CONFIG_SYSTEM'], { env: { PATH: '/usr/bin:/bin:/opt/homebrew/bin' }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+    } catch {}
     expect(gitConfigFiles(r.root, r.home, { ...env, PATH: '/usr/bin:/bin:/opt/homebrew/bin' })).toContain(system);
   });
 
