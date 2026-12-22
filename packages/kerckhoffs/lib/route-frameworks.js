@@ -147,7 +147,7 @@ export function notReadFindings(root, check, meta, says) {
       fingerprint: fingerprint(check, 'not-read', u.project, u.id),
       message: `Routes in ${u.name} are not read: ${u.file}:${u.line} ${u.package ? `depends on ${u.package}` : u.says}, and ${check} did not judge ${says}. Nothing here says they are safe: check them by hand until Kerckhoffs reads ${u.name}.`,
       floor: 'security', detection: ['static'], rules: [meta.rule], where: { locations },
-      extension: checked({ strength: meta.strength, cwe: meta.cwe, ...(meta.asvs ? { asvs: meta.asvs } : {}), top10: meta.top10 }, u.file),
+      extension: checked({ strength: meta.strength, cwe: meta.cwe, ...(meta.asvs ? { asvs: meta.asvs } : {}), top10: meta.top10, notJudged: { what: 'routes', framework: u.name } }, u.file),
     });
   });
 }

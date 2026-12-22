@@ -10,6 +10,10 @@ Each section is the release's notes, as published.
 
 - Fingerprints are unchanged. Findings on `URLSearchParams` sent as a request body are gone from `secret-in-url` and `pii-in-url`; `secret-in-url` findings whose destination the code doesn't show become warnings; `unsafe-url-scheme` findings on `<image>`, `<use>` and `<link>` are gone.
 
+### Added
+
+- **`kerckhoffs.notJudged`**: on the info finding that says a check did not run, what it left unjudged: the routes of a framework that is not read, or the packages with no advisory file to check them against ([contract](docs/CONTRACT.md#output)). A caller can show these apart from findings.
+
 ## 0.7.1 (2026-12-22)
 
 The live report now lists each check it ran and the route it ran it on, so a caller can tell a route judged clean from one never probed, and every report lists the routes the code shows. A 5xx answer no longer counts as a rate limit, whatever it sends with it.

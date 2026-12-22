@@ -404,7 +404,7 @@ function Shell({ version, folder, services, resume = false, dev = false, onRepor
     }
     // A run draws as it will end, so nothing moves when it does.
     for (const t of convo.live?.tools ?? []) if (t.run) blocks.push(...runningRunLines(spin, t.run, width));
-    if (convo.live?.text) blocks.push(entryLines({ kind: 'assistant', text: convo.live.text }, width));
+    if (convo.live?.text) blocks.push(entryLines({ kind: 'assistant', text: convo.live.text, live: true }, width));
     if (bang) blocks.push(entryLines({ kind: 'shell', command: bang.command, output: bang.output }, width));
     return stack(blocks);
   }, [width, rows, version, info, convo.entries, convo.live, expanded, frame, bang]);

@@ -20,8 +20,6 @@ export const DIFF = { addBg: '#1E3A24', removeBg: '#4A1F1F', fg: '#E6E6E6', gutt
 
 // Wrapped prose stops here however wide the terminal is.
 export const PROSE_WIDTH = 76;
-// A reply's text starts after "● " and stops here: at 80 columns, flush with the input's rules.
-export const REPLY_WIDTH = 75;
 
 // Every line keeps two columns free on the left and one on the right.
 export const MARGIN = { left: 2, right: 1 } as const;

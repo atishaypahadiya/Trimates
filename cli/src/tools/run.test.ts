@@ -508,7 +508,9 @@ describe('start_run proving on a copy', { timeout: 30_000 }, () => {
       ['csp-missing', { state: 'proved' }],
       ['rls-disabled', { state: 'couldnt-test', reason: 'Kerckhoffs has no live probe for rls-disabled' }],
     ]);
-    expect(forModel).toContain("Kerckhoffs' findings, each with its proof; report each as it is here, and none that is not proved as confirmed:\n- csp-missing at server.js:2, seen live on GET /: proved\n- rls-disabled at api/db.sql:2: couldn't test: Kerckhoffs has no live probe for rls-disabled");
+    expect(forModel).toContain("Kerckhoffs' findings, each with its proof, for what the user asks next; none that is not proved is confirmed:\n- csp-missing at server.js:2, seen live on GET /: proved\n- rls-disabled at api/db.sql:2: couldn't test: Kerckhoffs has no live probe for rls-disabled");
+    expect(forModel).toContain('The user already sees the report Trimates drew of this run, finding by finding: do not repeat it. Under it, say at most three sentences: what changed for the app, and the one thing to look at next. No counts, no list of findings, no branch name.');
+    expect(forModel).not.toMatch(/report each|Report each/);
     expect(readdirSync(runs(home))).toEqual([]);
   });
 

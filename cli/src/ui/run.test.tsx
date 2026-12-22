@@ -63,7 +63,7 @@ describe('a report-only run on the screen', { timeout: 30_000 }, () => {
       const at0 = lines.findIndex((l) => l.startsWith('● Report-only run on'));
       expect(at0).toBeGreaterThan(-1);
       expect(lines.slice(at0 + 1, at0 + 3)).toEqual([`Kerckhoffs  the code at ${head}`, 'route → plan → read → prove → result']);
-      expect(done).toMatch(/● Kerckhoffs · 1 high · 1 couldn't test/);
+      expect(done).toMatch(/● Kerckhoffs · 1 to review/);
       expect(done).not.toContain('Ran a report-only run');
       expect(fake.calls()).toHaveLength(1);
       expect(existsSync(join(folder, '.git', 'worktrees')) ? readdirSync(join(folder, '.git', 'worktrees')) : []).toEqual([]);
@@ -87,6 +87,6 @@ describe('a report-only run as it goes', { timeout: 30_000 }, () => {
       const done = body(await shows(r, 'not yet proved'));
       expect(done.match(/Report-only run on/g)).toHaveLength(1);
       expect(done).toMatch(/● Report-only run on/);
-      expect(done.match(/● Kerckhoffs · 1 high · 1 couldn't test/g)).toHaveLength(1);
+      expect(done.match(/● Kerckhoffs · 1 to review/g)).toHaveLength(1);
     });
 });

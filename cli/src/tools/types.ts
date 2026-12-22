@@ -5,6 +5,7 @@ import type { AgentRuns } from '../agents/runs.js';
 import type { ToolSpec } from '../brain/brain.js';
 import type { InspectorFound } from '../inspectors/index.js';
 import type { Finding } from '../inspectors/types.js';
+import type { ComparedSummary } from '../run/control.js';
 import type { LiveRun, PartResult, RunPlan } from '../run/types.js';
 import type { VmFailure, VmRequest, VmResult } from '../run/vm.js';
 import type { Decision, PermissionRequest, SessionRules } from './permissions.js';
@@ -57,7 +58,7 @@ export type Prover = {
 // Ctrl+O opens. blocked: a credential was asked for; failed: anything else that did not work. An
 // inspector's outcome names it, and Ctrl+O opens its findings in place of detail. A run's outcome shows as its
 // plan and its result in place of the row.
-export type ToolOutcome = { output: string; isError?: boolean; blocked?: boolean; failed?: boolean; verb: string; target: string; summary: string; detail: string[]; inspector?: string; findings?: Finding[]; run?: { plan: RunPlan; parts: PartResult[]; notes?: string[] } };
+export type ToolOutcome = { output: string; isError?: boolean; blocked?: boolean; failed?: boolean; verb: string; target: string; summary: string; detail: string[]; inspector?: string; findings?: Finding[]; run?: { plan: RunPlan; parts: PartResult[]; notes?: string[]; compared?: ComparedSummary; savedStart?: boolean } };
 
 // label: the line shown while the tool runs, as "verb target".
 export type Tool = {

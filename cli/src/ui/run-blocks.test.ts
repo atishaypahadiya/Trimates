@@ -114,80 +114,72 @@ describe("a run's result", () => {
       }
     });
 
-    it(`says proved once for each proved finding and nowhere else, at ${columns} columns`, () => {
+    it(`lists each proved finding under Proved and nowhere else, at ${columns} columns`, () => {
       const part: PartResult = { ...unproved, findings: [...unproved.findings, finding({ rule: 'weak-hash', severity: 'critical', message: 'Passwords are hashed with MD5', proof: { state: 'proved' } })] };
-      const shown = text(entryLines(result([part]), width, true));
-      expect(shown.filter((l) => /^ +Proved$/.test(l))).toHaveLength(1);
+      const shown = text(entryLines(result([part]), width));
+      expect(shown[0]).toBe('● Kerckhoffs proved 1 problem · 2 to review · 1 ruled out');
       expect(shown.join('\n').match(/proved/gi)).toHaveLength(2);
-      expect(unwrapped(byPart(entryLines(result([part]), width))[0]!, 2)).toMatch(/ · 1 proved, /);
+      expect(shown[shown.indexOf('  Proved') + 1]).toMatch(/^ {4}critical {2}Weak hash/);
+      for (const line of entryLines(result([part]), width, true)) expect([...lineText(line)].length).toBeLessThanOrEqual(width);
     });
 
-    it(`gives each finding that could not be tested its own reason, at ${columns} columns`, () => {
-      const lines = entryLines(result([unproved]), width, true);
+    it(`gives each finding that could not be tested its own reason, and says which were ruled out, at ${columns} columns`, () => {
+      const lines = entryLines(result([unproved]), width);
       const shown = flat(lines);
-      expect(shown).toContain("Couldn't test: the login needs a second factor");
-      expect(shown).toContain("Couldn't test: the copy of the app has no mail server");
-      expect(text(lines).filter((l) => /^ +Not reproducible$/.test(l))).toHaveLength(1);
+      expect(shown).toContain('not tested: the login needs a second factor');
+      expect(shown).toContain('not tested: the copy of the app has no mail server');
+      expect(text(lines)).toContain('  Ruled out');
       for (const line of lines) expect([...lineText(line)].length).toBeLessThanOrEqual(width);
     });
 
-    it(`gives a reason all of a part's findings share once, and still marks each finding, at ${columns} columns`, () => {
+    it(`gives a reason all of a part's findings share once, under the last of them, at ${columns} columns`, () => {
       const reason = 'no copy of the app could start, so nothing was tried against it';
       const findings = Array.from({ length: 40 }, (_, i) => finding({ rule: `rule-${i}`, severity: i % 2 ? 'low' : 'high', proof: { state: 'couldnt-test', reason } }));
-      const lines = entryLines(result([{ inspector: 'kerckhoffs', findings }]), width, true);
-      const shown = text(lines);
+      const lines = entryLines(result([{ inspector: 'kerckhoffs', findings }]), width);
       expect(flat(lines).split(reason)).toHaveLength(2);
-      expect(shown.slice(1, 3).join(' ')).toMatch(/^ {2}Couldn't test: /);
-      expect(shown.filter((l) => /^ +Couldn't test$/.test(l))).toHaveLength(40);
+      expect(flat(lines).trimEnd().endsWith(`${reason}`)).toBe(true);
+      expect(text(lines)[0]).toBe('● Kerckhoffs · 40 to review');
     });
 
     it(`says a part that could not test, with its reason, and lists none of its findings as judged, at ${columns} columns`, () => {
       const part: PartResult = { inspector: 'itten', findings: [finding({ inspector: 'itten', rule: 'contrast', message: 'Grey on grey', proof: { state: 'proved' } })], couldntTest: 'the dev server at localhost:3000 never answered' };
       for (const expanded of [false, true]) {
         const lines = entryLines(result([part]), width, expanded);
-        const shown = unwrapped(lines, 2);
-        expect(shown).toBe("✗ Itten · couldn't test: the dev server at localhost:3000 never answered");
+        expect(unwrapped(lines, 2)).toBe('✗ Itten couldn’t test: the dev server at localhost:3000 never answered');
         expect(lines[0]![0]!.text).toBe('✗ ');
       }
       expect(collapsible(result([part]))).toBe(false);
     });
 
-    it(`says what a partial part left out, at ${columns} columns`, () => {
+    it(`says what a partial part left out, as not checked, at ${columns} columns`, () => {
       const part: PartResult = { inspector: 'erlang', findings: [], partial: 'the admin routes, which need a signed-in user' };
-      expect(text(entryLines(result([part]), width))).toEqual(['● Erlang · no findings · partial']);
-      const opened = entryLines(result([part]), width, true);
-      expect(text(opened)[0]).toBe('● Erlang · no findings · partial');
-      expect(text(opened)[1]).toMatch(/^ {2}Left out: the admin routes/);
-      expect(unwrapped(opened.slice(1), 2)).toBe('  Left out: the admin routes, which need a signed-in user');
+      const shown = text(entryLines(result([part]), width));
+      expect(shown[0]).toBe('● Erlang found no problems');
+      expect(shown).toContain('  Not checked');
+      expect(flat(entryLines(result([part]), width))).toContain('the admin routes, which need a signed-in user');
     });
 
-    it(`shows each part's counts in one line collapsed, and its findings most severe first opened, at ${columns} columns`, () => {
+    it(`shows each part's sections, most severe first, at ${columns} columns`, () => {
       const parts: PartResult[] = [unproved, { inspector: 'erlang', findings: [finding({ inspector: 'erlang', rule: 'slow-orders', severity: 'medium', message: 'p95 410 ms at 400 users', proof: { state: 'proved' } })] }];
-      const collapsed = entryLines(result(parts), width);
-      expect(byPart(collapsed).map((p) => unwrapped(p, 2))).toEqual(["● Kerckhoffs · 1 high, 1 medium, 1 low · 1 not reproducible, 2 couldn't test", '● Erlang · 1 medium · 1 proved']);
-      for (const line of collapsed) expect([...lineText(line)].length).toBeLessThanOrEqual(width);
-      const opened = text(entryLines(result(parts), width, true));
-      const order = ['High · 1', 'sql-injection', 'Medium · 1', 'session-in-url', 'Low · 1', 'no-rate-limit', '● Erlang', 'Medium · 1', 'slow-orders'];
+      const shown = text(entryLines(result(parts), width));
+      for (const line of entryLines(result(parts), width)) expect([...lineText(line)].length).toBeLessThanOrEqual(width);
+      const order = [/^● Kerckhoffs · 2 to review · 1 ruled out$/, /^ {2}To review$/, /high +Sql injection/, /low +No rate limit/, /^ {2}Ruled out$/, /medium +Session in url/, /^● Erlang proved 1 problem$/, /^ {2}Proved$/, /medium +Slow orders/];
       let from = 0;
       for (const mark of order) {
-        const i = opened.findIndex((l, j) => j >= from && l.includes(mark));
-        expect(i, mark).toBeGreaterThanOrEqual(from);
+        const i = shown.findIndex((l, j) => j >= from && mark.test(l));
+        expect(i, String(mark)).toBeGreaterThanOrEqual(from);
         from = i + 1;
       }
     });
   }
 
-  it("lists findings most severe first whatever order they came in, under the part's own line", () => {
-    const part: PartResult = { inspector: 'kerckhoffs', findings: [...unproved.findings].reverse() };
-    const opened = text(entryLines(result([part]), 77, true));
-    expect(opened[0]).toMatch(/^● Kerckhoffs · /);
-    expect(opened.findIndex((l) => l.includes('High · 1'))).toBeLessThan(opened.findIndex((l) => l.includes('Low · 1')));
-  });
-
-  it('is something Ctrl+O opens when a part has findings or left something out, and the latest such result is what it opens', () => {
+  it('opens with Ctrl+O to each finding’s rule and message, and the latest such result is what it opens', () => {
     expect(collapsible(result([unproved]))).toBe(true);
-    expect(collapsible(result([{ inspector: 'erlang', findings: [], partial: 'the admin routes' }]))).toBe(true);
     expect(collapsible(result([{ inspector: 'erlang', findings: [] }]))).toBe(false);
+    const opened = flat(entryLines(result([unproved]), 77, true));
+    expect(opened).toContain('sql-injection');
+    expect(opened).toContain('SQL injection in the email field');
+    expect(flat(entryLines(result([unproved]), 77))).not.toContain('SQL injection in the email field');
     const entries: Entry[] = [{ kind: 'user', text: 'run' }, plan(), result([unproved])];
     expect(ctrlOGroup(entries, false)).toEqual([2]);
   });
@@ -242,7 +234,7 @@ describe('a run as it goes', () => {
       const phases = planBlock!.find((l) => lineText(l).includes('route →'))!;
       expect(phases.filter((s) => s.bold).map((s) => s.text)).toEqual(['read']);
       expect(phases.filter((s) => /\w/.test(s.text) && !s.bold).every((s) => s.dim)).toBe(true);
-      expect(text(parts!)).toEqual(text(entryLines({ kind: 'run-result', parts: [done] }, columns)));
+      expect(text(parts!)).toEqual(['● Kerckhoffs · 1 issue']);
     });
 
   it('shows no parts until one is done', () => {
@@ -260,7 +252,7 @@ describe('a fix run', () => {
       expect(shown.at(-1)).toBe('  route → plan → read → prove → fix → result');
     });
 
-    it(`counts what was fixed and what is still open, and says under each proved finding which it is and why, at ${columns} columns`, () => {
+    it(`says what was fixed and what is still open, with why the attempts failed, at ${columns} columns`, () => {
       const part: PartResult = {
         inspector: 'kerckhoffs',
         findings: [
@@ -269,11 +261,11 @@ describe('a fix run', () => {
           finding({ rule: 'rls-disabled', proof: { state: 'couldnt-test', reason: 'Kerckhoffs has no live probe for rls-disabled' } }),
         ],
       };
-      expect(flat(entryLines(result([part]), width, false))).toContain('2 proved, 1 couldn\'t test · 1 fixed, 1 still open');
-      const open = flat(entryLines(result([part]), width, true));
-      expect(open).toContain('Proved · fixed');
-      expect(open).toContain('Proved · still open after 3 attempts: the live probe still sees it on GET /');
-      expect(open).not.toMatch(/rls-disabled.*fixed/);
+      const shown = text(entryLines(result([part]), width));
+      expect(shown[0]).toBe('● Kerckhoffs fixed 1 problem · 1 still open · 1 to review');
+      expect(shown.indexOf('  Fixed')).toBeLessThan(shown.indexOf('  Still open'));
+      expect(flat(entryLines(result([part]), width))).toContain('3 attempts: the live probe still sees it on GET /');
+      expect(shown[shown.indexOf('  To review') + 1]).toMatch(/Row-level security off/);
     });
   }
 });

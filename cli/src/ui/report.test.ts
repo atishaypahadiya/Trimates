@@ -1,0 +1,181 @@
+import { describe, expect, it } from 'vitest';
+import type { ComparedSummary } from '../run/control.js';
+import type { PartResult, ProvedFinding, RunPlan } from '../run/types.js';
+import { type Line, lineText } from './lines.js';
+import { progressLine, reportLines } from './report.js';
+import { AMBER, ERROR, SUCCESS } from './theme.js';
+
+const text = (lines: Line[]) => lines.map((l) => lineText(l).trimEnd());
+// Every word in order, wherever the lines broke.
+const flat = (lines: Line[]) => text(lines).map((l) => l.trim()).join(' ');
+
+const WEB_ONLY = 'this run started apps/web, not apps/resolver';
+const HONO = ['object-ownership', 'unauthenticated-write', 'deny-by-default', 'mass-assignment', 'client-derived-value', 'input-bounds', 'flow-order', 'ssrf', 'csrf', 'auth-rate-limit', 'limiter-unmounted', 'limiter-spoofable-key', 'costly-unlimited', 'error-detail'];
+const k = (f: Partial<ProvedFinding> & Pick<ProvedFinding, 'rule' | 'file'>): ProvedFinding => ({ inspector: 'kerckhoffs', severity: 'medium', message: `${f.rule} message`, proof: { state: 'couldnt-test', reason: 'x' }, ...f });
+
+// The Grosher run as it should have ended once Part 1 was fixed.
+const GROSHER: PartResult = {
+  inspector: 'kerckhoffs',
+  findings: [
+    ...HONO.map((rule) => k({ rule, severity: 'info', file: 'apps/resolver/package.json', line: 18, notRun: { what: 'routes', framework: 'Hono' } })),
+    k({ rule: 'nosniff', file: 'apps/resolver/scripts/ollama-gate.mjs', line: 58, proof: { state: 'couldnt-test', reason: WEB_ONLY } }),
+    k({ rule: 'referrer-policy', file: 'apps/resolver/scripts/ollama-gate.mjs', line: 58, proof: { state: 'couldnt-test', reason: WEB_ONLY } }),
+    k({
+      rule: 'csp-missing',
+      file: 'apps/web/public/_headers',
+      line: 26,
+      message: 'apps/web serves HTML, and its header configuration sets no Content-Security-Policy.',
+      seen: ['GET /', 'GET /health'],
+      proof: { state: 'proved' },
+      fix: { state: 'fixed', checked: { routes: ['GET /', 'GET /health'], answers: [{ route: 'GET /', status: 200, signIn: false }, { route: 'GET /health', status: 200, signIn: false }] } },
+    }),
+    k({ rule: 'known-vuln-dependency', severity: 'info', file: 'package-lock.json', line: 1, notRun: { what: 'advisories', packages: 607 } }),
+  ],
+};
+const PLAN: RunPlan = { id: 'fqsfd23p', scope: '~/grosher-tryout at 6c71aa3', parts: [{ inspector: 'kerckhoffs', branch: 'trimates/kerckhoffs/fqsfd23p' }], phases: ['route', 'plan', 'read', 'prove', 'fix', 'result'], fix: true };
+const COMPARED: ComparedSummary = { compared: 2, left: [{ left: 'example', count: 4 }], signIn: false, pages: true };
+
+describe("a run's report", () => {
+  it('is drawn from the run, the same way every time: what was fixed, what is left to review, and what was not checked', () => {
+    expect(text(reportLines({ parts: [GROSHER], plan: PLAN, compared: COMPARED }, 102))).toEqual([
+      '● Kerckhoffs fixed 1 problem · 2 to review',
+      '',
+      '  Fixed',
+      '    medium  No Content-Security-Policy         apps/web/public/_headers:26',
+      '            GET / and GET /health still answer as they did before the fix',
+      '',
+      '  To review',
+      '    medium  No X-Content-Type-Options header   apps/resolver/scripts/ollama-gate.mjs:58',
+      '    medium  No Referrer-Policy header          apps/resolver/scripts/ollama-gate.mjs:58',
+      '            not tested: this run started apps/web, not apps/resolver',
+      '',
+      '  Not checked',
+      '    14 route checks in apps/resolver           Kerckhoffs can’t read Hono routes yet',
+      '    Known vulnerabilities in 607 packages      no advisory file',
+      '    4 routes that change data, after the fix   no example request to compare',
+      '',
+      '  Saved on trimates/kerckhoffs/fqsfd23p. Nothing in your folder changed.',
+    ]);
+  });
+
+  it('puts the path under the title when the window is narrow, and cuts nothing off', () => {
+    for (const width of [77, 60, 40]) {
+      const lines = reportLines({ parts: [GROSHER], plan: PLAN, compared: COMPARED }, width);
+      for (const l of lines) expect([...lineText(l)].length, `${width}: ${lineText(l)}`).toBeLessThanOrEqual(width);
+      expect(text(lines).join('\n').replace(/\n\s*/g, '')).toContain('apps/resolver/scripts/ollama-gate.mjs:58');
+      expect(flat(lines)).toContain('No X-Content-Type-Options header');
+      expect(flat(lines)).toContain('Kerckhoffs can’t read Hono routes yet');
+    }
+    const narrow = text(reportLines({ parts: [GROSHER], plan: PLAN, compared: COMPARED }, 77));
+    expect(narrow.slice(narrow.indexOf('  To review'), narrow.indexOf('  To review') + 6)).toEqual([
+      '  To review',
+      '    medium  No X-Content-Type-Options header',
+      '            apps/resolver/scripts/ollama-gate.mjs:58',
+      '    medium  No Referrer-Policy header',
+      '            apps/resolver/scripts/ollama-gate.mjs:58',
+      '            not tested: this run started apps/web, not apps/resolver',
+    ]);
+  });
+
+  it('says each severity in words, in colour only beside the word, and paths in full in blue', () => {
+    const lines = reportLines({ parts: [GROSHER], plan: PLAN, compared: COMPARED }, 102);
+    const seg = (t: string) => lines.flat().find((s) => s.text.trim() === t)!;
+    expect(seg('medium').color).toBe(AMBER);
+    expect(seg('Fixed').color).toBe(SUCCESS);
+    expect(seg('apps/web/public/_headers:26').color).toBe('#79B8FF');
+    const high = reportLines({ parts: [{ inspector: 'kerckhoffs', findings: [k({ rule: 'sql-concat', severity: 'high', file: 'src/db.ts', line: 3 })] }], plan: { ...PLAN, fix: false } }, 102).flat();
+    expect(high.find((s) => s.text.trim() === 'high')!.color).toBe(ERROR);
+  });
+
+  it('gives findings with the same title in the same file one row, most severe first, and a reason neighbours share once', () => {
+    const part: PartResult = {
+      inspector: 'kerckhoffs',
+      findings: [
+        k({ rule: 'unsafe-url-scheme', severity: 'high', file: 'src/components/StoreMap.tsx', line: 454, proof: { state: 'couldnt-test', reason: 'Kerckhoffs has no live probe for it' } }),
+        k({ rule: 'lockfile-missing', severity: 'low', file: 'package.json', line: 1, proof: { state: 'couldnt-test', reason: 'Kerckhoffs has no live probe for it' } }),
+        k({ rule: 'unsafe-url-scheme', severity: 'high', file: 'src/components/StoreMap.tsx', line: 448, proof: { state: 'couldnt-test', reason: 'Kerckhoffs has no live probe for it' } }),
+      ],
+    };
+    expect(text(reportLines({ parts: [part], plan: { ...PLAN, fix: false } }, 102))).toEqual([
+      '● Kerckhoffs · 3 to review',
+      '',
+      '  To review',
+      '    high  Unchecked URL in a link or redirect   src/components/StoreMap.tsx:448, 454',
+      '    low   No lockfile                           package.json:1',
+      '          not tested: Kerckhoffs has no live probe for it',
+      '',
+      '  Nothing in your folder changed.',
+    ]);
+  });
+
+  it('never says proved, fixed or ruled out of what the run did not show, and says why each finding was not tested', () => {
+    const part: PartResult = {
+      inspector: 'kerckhoffs',
+      findings: [
+        k({ rule: 'sql-concat', severity: 'high', file: 'src/a.ts', line: 1, proof: { state: 'couldnt-test', reason: 'the login needs a second factor' } }),
+        k({ rule: 'nosniff', file: 'src/b.ts', line: 2, proof: { state: 'not-reproducible' } }),
+        k({ rule: 'csrf', severity: 'low', file: 'src/c.ts', line: 3, proof: { state: 'couldnt-test', reason: 'the copy of the app has no mail server' } }),
+      ],
+    };
+    const shown = text(reportLines({ parts: [part], plan: { ...PLAN, fix: false } }, 102)).join('\n');
+    expect(shown).not.toMatch(/proved|fixed|✓/i);
+    expect(shown).toContain('not tested: the login needs a second factor');
+    expect(shown).toContain('not tested: the copy of the app has no mail server');
+    expect(shown).toMatch(/Ruled out\n {4}medium {2}No X-Content-Type-Options header/);
+    expect(shown.split('\n')[0]).toBe('● Kerckhoffs · 2 to review · 1 ruled out');
+  });
+
+  it('lists proved findings for a run without fixes, and what is still open with why the attempts failed', () => {
+    const proved = k({ rule: 'cors-origin', severity: 'high', file: 'server.js', line: 2, proof: { state: 'proved' }, seen: ['GET /orders'] });
+    expect(text(reportLines({ parts: [{ inspector: 'kerckhoffs', findings: [proved] }], plan: { ...PLAN, fix: false } }, 102)).slice(0, 4)).toEqual(['● Kerckhoffs proved 1 problem', '', '  Proved', '    high  Any site can read its answers   server.js:2']);
+    const open = { ...proved, fix: { state: 'open' as const, attempts: 3, reason: 'the live probe still sees it' } };
+    expect(text(reportLines({ parts: [{ inspector: 'kerckhoffs', findings: [open] }], plan: { ...PLAN, parts: [{ inspector: 'kerckhoffs' }] } }, 102))).toEqual([
+      '● Kerckhoffs · 1 still open',
+      '',
+      '  Still open',
+      '    high  Any site can read its answers   server.js:2',
+      '          3 attempts: the live probe still sees it',
+      '',
+      '  No fix held, so no branch was made. Nothing in your folder changed.',
+    ]);
+  });
+
+  it('says a part that could not test at all, with its reason, and judges none of its findings', () => {
+    const part: PartResult = { inspector: 'itten', findings: [k({ inspector: 'itten', rule: 'contrast', file: 'body', proof: { state: 'proved' } })], couldntTest: 'the dev server at localhost:3000 never answered' };
+    const lines = reportLines({ parts: [part], plan: { ...PLAN, fix: false } }, 102);
+    expect(text(lines)[0]).toBe('✗ Itten couldn’t test: the dev server at localhost:3000 never answered');
+    expect(text(lines).join('\n')).not.toMatch(/proved|contrast/i);
+  });
+
+  it('says when the copy of the app could not be tried, once, and still lists what is left to review', () => {
+    const part: PartResult = { inspector: 'kerckhoffs', unproved: 'the app didn’t start', findings: [k({ rule: 'sql-concat', severity: 'high', file: 'src/a.ts', line: 1, proof: { state: 'couldnt-test', reason: 'the app did not answer in the VM after npm start' } })] };
+    const shown = text(reportLines({ parts: [part], plan: { ...PLAN, fix: false } }, 102));
+    expect(shown[0]).toBe('● Kerckhoffs couldn’t test: the app didn’t start');
+    expect(shown).toContain('  To review');
+    expect(shown.join('\n')).not.toContain('not tested:');
+  });
+
+  it('opens with Ctrl+O to each finding’s full message, its rule, and what was sent and seen', () => {
+    const opened = flat(reportLines({ parts: [GROSHER], plan: PLAN, compared: COMPARED }, 102, true));
+    expect(opened).toContain('csp-missing');
+    expect(opened).toContain('apps/web serves HTML, and its header configuration sets no Content-Security-Policy.');
+    expect(opened).toContain('Kerckhoffs saw it live on GET / and GET /health; after the fix it ran the check on GET / and GET /health again and no longer saw it.');
+    const closed = text(reportLines({ parts: [GROSHER], plan: PLAN, compared: COMPARED }, 102)).join('\n');
+    expect(closed).not.toContain('csp-missing');
+  });
+
+  it('says when TRIMATES.md was saved, so “nothing changed” is never said of a folder that did change', () => {
+    const lines = reportLines({ parts: [GROSHER], plan: PLAN, compared: COMPARED, savedStart: true }, 102);
+    expect(flat(lines)).toMatch(/Saved on trimates\/kerckhoffs\/fqsfd23p\. In your folder, only TRIMATES\.md changed: it now holds the start command\.$/);
+    expect(flat(lines)).not.toContain('Nothing in your folder changed');
+  });
+});
+
+describe('a part as the run goes', () => {
+  it('counts issues and checks not run, says what the run is doing, and never says couldn’t test of a part that was not stopped', () => {
+    const shown = text(progressLine(GROSHER, 'proving', 102));
+    expect(shown).toEqual(['● Kerckhoffs · 3 issues · 15 checks not run · proving']);
+    expect(text(progressLine({ inspector: 'kerckhoffs', findings: [] }, undefined, 102))).toEqual(['● Kerckhoffs · 0 issues']);
+    expect(text(progressLine({ inspector: 'kerckhoffs', findings: [], couldntTest: 'the app didn’t start' }, 'proving', 102))).toEqual(['✗ Kerckhoffs couldn’t test: the app didn’t start']);
+  });
+});

@@ -224,121 +224,204 @@ exports[`every component > A run's plan at 120 columns 1`] = `
 exports[`every component > A run's result at 60 columns 1`] = `
 "  30 of 31 · A run's result
 
-  ● Kerckhoffs · 2 high, 1 medium · 3 couldn't test
-  ✗ Itten · couldn't test: the dev server at localhost:3000
+  ● Kerckhoffs · 3 to review
+
+    To review
+      high    Sql injection    src/auth.ts:14
+      high    No rate limit    src/auth.ts:31
+      medium  Session in url   src/session.ts:8
+              not tested: proving it needs a running copy
+              of the app, which comes in a later version
+
+  ✗ Itten couldn’t test: the dev server at localhost:3000
     never answered
-  ● Erlang · 1 medium, 1 low · 1 proved, 1 couldn't test ·
-    partial"
+
+  ● Erlang proved 1 problem · 1 to review
+
+    Proved
+      medium  Slow orders
+              GET /orders
+
+    To review
+      low     Pool exhausted
+              src/db.ts:3
+              not tested: the copy has one database
+              connection
+
+    Not checked
+      Part of the folder
+      the admin routes, which need a signed-in user"
 `;
 
 exports[`every component > A run's result at 80 columns 1`] = `
 "  30 of 31 · A run's result
 
-  ● Kerckhoffs · 2 high, 1 medium · 3 couldn't test
-  ✗ Itten · couldn't test: the dev server at localhost:3000 never answered
-  ● Erlang · 1 medium, 1 low · 1 proved, 1 couldn't test · partial"
+  ● Kerckhoffs · 3 to review
+
+    To review
+      high    Sql injection    src/auth.ts:14
+      high    No rate limit    src/auth.ts:31
+      medium  Session in url   src/session.ts:8
+              not tested: proving it needs a running copy of the app, which
+              comes in a later version
+
+  ✗ Itten couldn’t test: the dev server at localhost:3000 never answered
+
+  ● Erlang proved 1 problem · 1 to review
+
+    Proved
+      medium  Slow orders      GET /orders
+
+    To review
+      low     Pool exhausted   src/db.ts:3
+              not tested: the copy has one database connection
+
+    Not checked
+      Part of the folder       the admin routes, which need a signed-in user"
 `;
 
 exports[`every component > A run's result at 120 columns 1`] = `
 "  30 of 31 · A run's result
 
-  ● Kerckhoffs · 2 high, 1 medium · 3 couldn't test
-  ✗ Itten · couldn't test: the dev server at localhost:3000 never answered
-  ● Erlang · 1 medium, 1 low · 1 proved, 1 couldn't test · partial"
+  ● Kerckhoffs · 3 to review
+
+    To review
+      high    Sql injection    src/auth.ts:14
+      high    No rate limit    src/auth.ts:31
+      medium  Session in url   src/session.ts:8
+              not tested: proving it needs a running copy of the app, which comes in a later version
+
+  ✗ Itten couldn’t test: the dev server at localhost:3000 never answered
+
+  ● Erlang proved 1 problem · 1 to review
+
+    Proved
+      medium  Slow orders      GET /orders
+
+    To review
+      low     Pool exhausted   src/db.ts:3
+              not tested: the copy has one database connection
+
+    Not checked
+      Part of the folder       the admin routes, which need a signed-in user"
 `;
 
 exports[`every component > A run's result, opened with Ctrl+O at 60 columns 1`] = `
 "  31 of 31 · A run's result, opened with Ctrl+O
 
-  ● Kerckhoffs · 2 high, 1 medium · 3 couldn't test
-    Couldn't test: proving it needs a running copy of the
-    app, which comes in a later version
-      High · 2
-      sql-injection   SQL injection in the email field
-                      src/auth.ts:14
-                      Couldn't test
-      no-rate-limit   No limit on login attempts
-                      src/auth.ts:31
-                      Couldn't test
-      Medium · 1
-      session-in-url  The session id rides in the URL
-                      src/session.ts:8
-                      Couldn't test
-  ✗ Itten · couldn't test: the dev server at localhost:3000
+  ● Kerckhoffs · 3 to review
+
+    To review
+      high    Sql injection    src/auth.ts:14
+              sql-injection
+              SQL injection in the email field
+      high    No rate limit    src/auth.ts:31
+              no-rate-limit
+              No limit on login attempts
+      medium  Session in url   src/session.ts:8
+              session-in-url
+              The session id rides in the URL
+              not tested: proving it needs a running copy
+              of the app, which comes in a later version
+
+  ✗ Itten couldn’t test: the dev server at localhost:3000
     never answered
-  ● Erlang · 1 medium, 1 low · 1 proved, 1 couldn't test ·
-    partial
-    Left out: the admin routes, which need a signed-in user
-      Medium · 1
-      slow-orders     p95 410 ms at 400 users
-                      GET /orders
-                      Proved
-      Low · 1
-      pool-exhausted  The pool runs out of connections
-                      under load
-                      src/db.ts:3
-                      Couldn't test: the copy has one
-                      database connection"
+
+  ● Erlang proved 1 problem · 1 to review
+
+    Proved
+      medium  Slow orders
+              GET /orders
+              slow-orders
+              p95 410 ms at 400 users
+              Erlang saw it on the running copy of the app.
+
+    To review
+      low     Pool exhausted
+              src/db.ts:3
+              pool-exhausted
+              The pool runs out of connections under load
+              not tested: the copy has one database
+              connection
+
+    Not checked
+      Part of the folder
+      the admin routes, which need a signed-in user"
 `;
 
 exports[`every component > A run's result, opened with Ctrl+O at 80 columns 1`] = `
 "  31 of 31 · A run's result, opened with Ctrl+O
 
-  ● Kerckhoffs · 2 high, 1 medium · 3 couldn't test
-    Couldn't test: proving it needs a running copy of the app, which comes in
-    a later version
-      High · 2
-      sql-injection   SQL injection in the email field
-                      src/auth.ts:14
-                      Couldn't test
-      no-rate-limit   No limit on login attempts
-                      src/auth.ts:31
-                      Couldn't test
-      Medium · 1
-      session-in-url  The session id rides in the URL
-                      src/session.ts:8
-                      Couldn't test
-  ✗ Itten · couldn't test: the dev server at localhost:3000 never answered
-  ● Erlang · 1 medium, 1 low · 1 proved, 1 couldn't test · partial
-    Left out: the admin routes, which need a signed-in user
-      Medium · 1
-      slow-orders     p95 410 ms at 400 users
-                      GET /orders
-                      Proved
-      Low · 1
-      pool-exhausted  The pool runs out of connections under load
-                      src/db.ts:3
-                      Couldn't test: the copy has one database connection"
+  ● Kerckhoffs · 3 to review
+
+    To review
+      high    Sql injection    src/auth.ts:14
+              sql-injection
+              SQL injection in the email field
+      high    No rate limit    src/auth.ts:31
+              no-rate-limit
+              No limit on login attempts
+      medium  Session in url   src/session.ts:8
+              session-in-url
+              The session id rides in the URL
+              not tested: proving it needs a running copy of the app, which
+              comes in a later version
+
+  ✗ Itten couldn’t test: the dev server at localhost:3000 never answered
+
+  ● Erlang proved 1 problem · 1 to review
+
+    Proved
+      medium  Slow orders      GET /orders
+              slow-orders
+              p95 410 ms at 400 users
+              Erlang saw it on the running copy of the app.
+
+    To review
+      low     Pool exhausted   src/db.ts:3
+              pool-exhausted
+              The pool runs out of connections under load
+              not tested: the copy has one database connection
+
+    Not checked
+      Part of the folder       the admin routes, which need a signed-in user"
 `;
 
 exports[`every component > A run's result, opened with Ctrl+O at 120 columns 1`] = `
 "  31 of 31 · A run's result, opened with Ctrl+O
 
-  ● Kerckhoffs · 2 high, 1 medium · 3 couldn't test
-    Couldn't test: proving it needs a running copy of the app, which comes in
-    a later version
-      High · 2
-      sql-injection   SQL injection in the email field
-                      src/auth.ts:14
-                      Couldn't test
-      no-rate-limit   No limit on login attempts
-                      src/auth.ts:31
-                      Couldn't test
-      Medium · 1
-      session-in-url  The session id rides in the URL
-                      src/session.ts:8
-                      Couldn't test
-  ✗ Itten · couldn't test: the dev server at localhost:3000 never answered
-  ● Erlang · 1 medium, 1 low · 1 proved, 1 couldn't test · partial
-    Left out: the admin routes, which need a signed-in user
-      Medium · 1
-      slow-orders     p95 410 ms at 400 users
-                      GET /orders
-                      Proved
-      Low · 1
-      pool-exhausted  The pool runs out of connections under load
-                      src/db.ts:3
-                      Couldn't test: the copy has one database connection"
+  ● Kerckhoffs · 3 to review
+
+    To review
+      high    Sql injection    src/auth.ts:14
+              sql-injection
+              SQL injection in the email field
+      high    No rate limit    src/auth.ts:31
+              no-rate-limit
+              No limit on login attempts
+      medium  Session in url   src/session.ts:8
+              session-in-url
+              The session id rides in the URL
+              not tested: proving it needs a running copy of the app, which comes in a later version
+
+  ✗ Itten couldn’t test: the dev server at localhost:3000 never answered
+
+  ● Erlang proved 1 problem · 1 to review
+
+    Proved
+      medium  Slow orders      GET /orders
+              slow-orders
+              p95 410 ms at 400 users
+              Erlang saw it on the running copy of the app.
+
+    To review
+      low     Pool exhausted   src/db.ts:3
+              pool-exhausted
+              The pool runs out of connections under load
+              not tested: the copy has one database connection
+
+    Not checked
+      Part of the folder       the admin routes, which need a signed-in user"
 `;
 
 exports[`every component > Actions, one per inspector at 60 columns 1`] = `

@@ -8,6 +8,12 @@ A run judges only the findings of the app it started, so a finding in another ap
 
 Paths the repository tracks are no longer hidden as if they were secrets.
 
+### The report
+
+Trimates draws the report at the end of a run itself, the same whatever model you talk to: what was fixed, what is still open, proved, to review and ruled out, each with a short title and where it is, then what was not checked and why. Ctrl+O opens each finding's full message. The model says at most three sentences under it.
+
+Replies can hold tables, and prose runs to 100 columns.
+
 ## 0.4.0
 
 ### Fixes

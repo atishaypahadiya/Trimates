@@ -32,7 +32,13 @@ export type Served = { asked: string; model: string };
 export const WORKED_MS = 2_000;
 
 // A run shows as its plan and its result; any other tool as its row.
-const toolEntries = (o: ToolOutcome): Entry[] => (o.run ? [{ kind: 'run-plan', plan: o.run.plan }, { kind: 'run-result', parts: o.run.parts, ...(o.run.notes?.length ? { notes: o.run.notes } : {}) }] : [toolEntry(o)]);
+const toolEntries = (o: ToolOutcome): Entry[] =>
+  o.run
+    ? [
+        { kind: 'run-plan', plan: o.run.plan },
+        { kind: 'run-result', parts: o.run.parts, plan: o.run.plan, ...(o.run.notes?.length ? { notes: o.run.notes } : {}), ...(o.run.compared ? { compared: o.run.compared } : {}), ...(o.run.savedStart ? { savedStart: true } : {}) },
+      ]
+    : [toolEntry(o)];
 
 const toolEntry = (o: ToolOutcome): Entry => ({
   kind: 'tool',

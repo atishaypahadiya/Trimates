@@ -165,20 +165,23 @@ function proofFor(p: PartResult): string | undefined {
   const all = new Set(p.findings.map(say));
   if (all.size === 1) {
     const one = [...all][0]!;
-    if (one === `couldn't test: ${STATIC_REASON}`) return `No finding of ${its} was proved or ruled out: ${STATIC_REASON}. Each is "couldn't test"; say so when you report them.`;
+    if (one === `couldn't test: ${STATIC_REASON}`) return `No finding of ${its} was proved or ruled out: ${STATIC_REASON}. Each is "couldn't test".`;
     return `Every finding of ${its} is ${one}.`;
   }
-  return [`${its} findings, each with its proof; report each as it is here, and none that is not proved as confirmed:`, ...p.findings.slice(0, 50).map((f) => `- ${f.rule} at ${f.file}${f.line ? `:${f.line}` : ''}${f.seen?.length ? `, seen live on ${f.seen.join(', ')}` : ''}: ${say(f)}`)].join('\n');
+  return [`${its} findings, each with its proof, for what the user asks next; none that is not proved is confirmed:`, ...p.findings.slice(0, 50).map((f) => `- ${f.rule} at ${f.file}${f.line ? `:${f.line}` : ''}${f.seen?.length ? `, seen live on ${f.seen.join(', ')}` : ''}: ${say(f)}`)].join('\n');
 }
 
-// What the model hears: what the run read and left out, each part as run_inspector would say it, then what
-// was proved of it.
+// What the model hears: what the run read and left out, each part as run_inspector would say it, and what was
+// proved of it, for questions after; then that the report is already on the screen, and what to say under it.
+export const UNDER_THE_REPORT =
+  'The user already sees the report Trimates drew of this run, finding by finding: do not repeat it. Under it, say at most three sentences: what changed for the app, and the one thing to look at next. No counts, no list of findings, no branch name. Never call a finding confirmed that the run did not prove, and never call a scan full when checks did not run.';
 function forModel(plan: RunPlan, parts: PartResult[], said: Map<Inspector, string>, notes: string[]): string {
   return [
     `Report-only run on ${plan.scope}, read-only.${plan.leftOut ? ` Left out: ${plan.leftOut}.` : ''}`,
     ...parts.map((p) => (p.couldntTest ? `${INSPECTORS[p.inspector].name} couldn't test: ${p.couldntTest}` : said.get(p.inspector)!)),
     ...parts.flatMap((p) => proofFor(p) ?? []),
     ...notes,
+    UNDER_THE_REPORT,
   ].join('\n\n');
 }
 
@@ -226,7 +229,7 @@ async function tryCopy(proving: Proving, wt: RunWorktree, folder: string, rel: s
 // out, or not testable there, with why. Whatever goes wrong leaves each "couldn't test" with the reason.
 // With control, a fix run's: the ordinary answers recorded in the same VM, before anything is fixed.
 async function proveOnCopy(part: PartResult, located: Located[], proving: Proving, wt: RunWorktree, folder: string, rel: string, ctx: ToolContext, control?: ControlInput): Promise<{ part: PartResult; ask?: string; report?: string; control?: string }> {
-  const all = (reason: string): PartResult => ({ ...part, findings: part.findings.map((f) => ({ ...f, proof: { state: 'couldnt-test', reason } })) });
+  const all = (reason: string): PartResult => ({ ...part, unproved: reason, findings: part.findings.map((f) => ({ ...f, proof: { state: 'couldnt-test', reason } })) });
   const copy = await tryCopy(proving, wt, folder, rel, 'proof', ctx, control);
   if ('error' in copy) return { part: all(copy.error), ...(copy.ask ? { ask: copy.ask } : {}) };
   const own = part.findings.map(({ inspector: _i, proof: _p, ...f }) => f);
@@ -354,7 +357,7 @@ function fixesForModel(fixing: Fixing, done: PartResult[], branch: string | unde
       ...(patched ? [`The attempts that did not hold are kept as patches in ${tidy(fixing.patches, ctx.home)}.`] : []),
       ...notes,
       ...checks,
-      ...(branch ? ["Report each finding as it is here. Merging the branch, or opening a pull request for it, is the user's choice: do neither unless they ask, and then with merge_run, which opens a pull request unless they ask for a merge."] : []),
+      ...(branch ? ["Merging the branch, or opening a pull request for it, is the user's choice: do neither unless they ask, and then with merge_run, which opens a pull request unless they ask for a merge."] : []),
     ].join('\n'),
   ];
 }
@@ -485,9 +488,11 @@ export const startRun: Tool = {
     const asks: string[] = [];
     const shownLater: string[] = [];
     if (!proving && noProof?.startsWith('Trimates could not tell how to start the app')) asks.push('To prove Kerckhoffs\' findings, Trimates needs the command that starts the app. Ask the user for it, then start the run again with it as start.');
+    let savedStart = false;
     if (proving?.save) {
       const notSaved = saveStartCommand(project, proving.start);
       if (notSaved) shownLater.push(`The start command was not saved: ${notSaved}.`);
+      else savedStart = true;
     }
     const live = new Map<Inspector, LivePart>(parts.map((p) => [p.inspector, p.cannot ? { inspector: p.inspector, state: 'done', result: { inspector: p.inspector, findings: [], couldntTest: p.cannot } } : { inspector: p.inspector, state: 'waiting' }]));
     const tell = (phase: Phase) => ctx.progress?.({ run: { plan, phase, parts: [...live.values()] } });
@@ -605,7 +610,7 @@ export const startRun: Tool = {
       target: what,
       summary: stopped ? 'stopped' : countsText(countOf(found)),
       detail: shown,
-      run: { plan, parts: done, ...(shown.length || fixNotes.length ? { notes: [...fixNotes, ...shown] } : {}) },
+      run: { plan, parts: done, ...(shown.length || fixNotes.length ? { notes: [...fixNotes, ...shown] } : {}), ...(compared ? { compared } : {}), ...(savedStart ? { savedStart } : {}) },
     };
   },
 };

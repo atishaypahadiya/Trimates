@@ -22,7 +22,11 @@ export type Finding = {
   // The routes it is on, as METHOD /route, when the report gives them beside a file: a fix run checks them
   // still answer.
   routes?: string[];
+  // Set on a finding that only says a check did not run: what was left unjudged. It is no problem found.
+  notRun?: NotRun;
 };
+
+export type NotRun = { what: 'routes'; framework: string } | { what: 'advisories'; packages: number };
 
 // pass: it judged and found nothing failing. findings: it found something. error: it judged nothing that
 // can be relied on (refused, crashed, timed out, stopped, or its report could not be read).

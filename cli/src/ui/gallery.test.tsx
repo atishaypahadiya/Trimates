@@ -20,7 +20,8 @@ describe('every component', () => {
 
 describe('the gallery', () => {
   it('moves between pages with the arrows, round from the last to the first', async () => {
-    const r = renderAt(<Gallery />, 80, 30);
+    // Tall enough for the longest page: a live frame taller than its window is redrawn over itself.
+    const r = renderAt(<Gallery />, 80, 45);
     // A page's name is matched as written: "Ctrl+O" is no pattern.
     const page = (n: number, name: string) => new RegExp(`^ {2}${n} of ${PAGES.length} · ${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`);
     await at(r, page(1, 'Header'), '\x1b[C');
