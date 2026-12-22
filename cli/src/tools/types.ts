@@ -4,6 +4,7 @@ import type { AgentRuns } from '../agents/runs.js';
 import type { ToolSpec } from '../brain/brain.js';
 import type { InspectorFound } from '../inspectors/index.js';
 import type { Finding } from '../inspectors/types.js';
+import type { PartResult, RunPlan } from '../run/types.js';
 import type { Decision, PermissionRequest, SessionRules } from './permissions.js';
 
 // How a tool gets the person's yes: ask shows the question and waits; declined ends the turn after a No, so
@@ -39,8 +40,9 @@ export type Inspectors = {
 
 // output goes to the model; verb, target and summary make the two lines on the screen, and detail is what
 // Ctrl+O opens. blocked: a credential was asked for; failed: anything else that did not work. An
-// inspector's outcome names it, and Ctrl+O opens its findings in place of detail.
-export type ToolOutcome = { output: string; isError?: boolean; blocked?: boolean; failed?: boolean; verb: string; target: string; summary: string; detail: string[]; inspector?: string; findings?: Finding[] };
+// inspector's outcome names it, and Ctrl+O opens its findings in place of detail. A run's outcome shows as its
+// plan and its result in place of the row.
+export type ToolOutcome = { output: string; isError?: boolean; blocked?: boolean; failed?: boolean; verb: string; target: string; summary: string; detail: string[]; inspector?: string; findings?: Finding[]; run?: { plan: RunPlan; parts: PartResult[] } };
 
 // label: the line shown while the tool runs, as "verb target".
 export type Tool = {

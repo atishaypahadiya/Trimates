@@ -31,9 +31,9 @@ export type InspectRequest = {
   timeoutMs?: number;
   signal?: AbortSignal;
   onLine?: (line: string) => void;
-  // When target is a run's worktree: git's record of it and the repository's own .git, which it may read for
-  // history and write to neither.
-  worktree?: Pick<RunWorktree, 'gitDir' | 'commonDir'>;
+  // When target is a run's worktree, or a folder in one: git's record of it and the repository's own .git,
+  // which it may read for history and write to neither, and the checkout's top, whose .git leads to them.
+  worktree?: Pick<RunWorktree, 'gitDir' | 'commonDir'> & { path?: string };
 };
 
 export type Inspection = { pid: number | undefined; done: Promise<InspectorResult>; stop: () => void };
@@ -161,10 +161,12 @@ const realDir = (path: string): string | undefined => {
 // git's record of a worktree and the repository's own .git, as the worktree's .git file leads to them, when
 // they are the pair the run was given. The fence opens both to reading whatever their files are named, so
 // the folder's own files must not be able to name anything else, and neither may be a credential folder.
-export function worktreeGit(target: string, given: Pick<RunWorktree, 'gitDir' | 'commonDir'>, home: string): { gitDir: string; commonDir: string } | { error: string } {
-  const named = gitLine(join(target, '.git'))?.match(/^gitdir:\s*(.+?)\s*$/)?.[1];
+export function worktreeGit(target: string, given: Pick<RunWorktree, 'gitDir' | 'commonDir'> & { path?: string }, home: string): { gitDir: string; commonDir: string } | { error: string } {
+  const top = given.path ?? target;
+  if (target !== top && !target.startsWith(`${top}/`)) return { error: 'the folder to inspect is not in the run’s checkout' };
+  const named = gitLine(join(top, '.git'))?.match(/^gitdir:\s*(.+?)\s*$/)?.[1];
   if (!named) return { error: "the worktree's .git is not a plain file that names git's record of it" };
-  const gitDir = realDir(resolve(target, named));
+  const gitDir = realDir(resolve(top, named));
   if (!gitDir || gitDir !== realDir(given.gitDir)) return { error: "the worktree's .git names a record other than the run's" };
   const common = gitLine(join(gitDir, 'commondir'))?.trim();
   if (!common) return { error: "git's record of the worktree does not name its repository" };

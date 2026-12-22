@@ -192,3 +192,25 @@ describe("a run's result", () => {
     expect(ctrlOGroup(entries, false)).toEqual([2]);
   });
 });
+
+describe("a report-only run's plan", () => {
+  for (const columns of COLUMNS) {
+    const width = contentWidth(columns);
+    it(`names what each part reads under it, and ends with what the run leaves out, at ${columns} columns`, () => {
+      const leftOut = 'uncommitted changes, since the code is read at 1a2b3c4';
+      const lines = entryLines(plan({ scope: '~/shop', parts: [{ inspector: 'kerckhoffs', reads: 'the code at 1a2b3c4' }, { inspector: 'itten', reads: 'the page at http://localhost:5173/' }, { inspector: 'erlang' }], leftOut }), width);
+      const shown = text(lines);
+      expect(shown[0]).toBe(`● Report-only run on ~/shop`);
+      expect(shown.slice(1, 4)).toEqual(['  Kerckhoffs  the code at 1a2b3c4', '  Itten       the page at http://localhost:5173/', '  Erlang']);
+      expect(shown[4]).toBe(`  ${PHASES.join(' → ')}`);
+      expect(unwrapped(lines.slice(5), 2)).toBe(`  Left out: ${leftOut}`);
+      for (const l of lines.slice(5)) expect(l.every((s) => s.dim || s.chrome)).toBe(true);
+      for (const line of lines) expect([...lineText(line)].length).toBeLessThanOrEqual(width);
+    });
+  }
+
+  it('shows a control character in what a part reads escaped, not as itself', () => {
+    const shown = text(entryLines(plan({ parts: [{ inspector: 'itten', reads: 'the page at http://localhost:5173/\x1b[2J' }] }), 120));
+    expect(shown[1]).not.toContain('\x1b');
+  });
+});

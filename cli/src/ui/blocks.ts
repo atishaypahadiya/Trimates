@@ -198,7 +198,8 @@ export function findingLines(all: Finding[], width: number, after?: (index: numb
 
 const cap = (text: string) => `${text[0]!.toUpperCase()}${text.slice(1)}`;
 
-// The run, on what, then each inspector's branch under its name, shown exactly, then the phases in order.
+// The run, on what, then each inspector's branch, or what it reads, under its name, shown exactly, then the
+// phases in order, then what the run cannot see.
 export function runPlanLines(plan: RunPlan, columns: number): Line[] {
   const width = prose(columns);
   const head = exactWrap([{ text: '● ', chrome: true }, { text: `${RUN_HEADING} ${printable(plan.scope)}` }], width, [{ text: '  ' }]);
@@ -206,12 +207,13 @@ export function runPlanLines(plan: RunPlan, columns: number): Line[] {
   const column = 2 + Math.max(0, ...names.map((n) => n.length)) + 2;
   const parts = plan.parts.flatMap((p, i) => {
     const { name, color } = INSPECTORS[p.inspector];
-    return exactWrap([{ text: p.branch }], Math.max(1, width - column)).map((l, j): Line =>
+    return exactWrap([{ text: printable(p.branch ?? p.reads ?? '') }], Math.max(1, width - column)).map((l, j): Line =>
       j === 0 ? [{ text: '  ', chrome: true }, { text: name, bold: true, ...(color ? { color } : {}) }, { text: ' '.repeat(column - 2 - names[i]!.length), chrome: true }, ...l] : [{ text: ' '.repeat(column), chrome: true }, ...l],
     );
   });
   const phases = wrap([{ text: plan.phases.map((p) => PHASE_NAMES[p]).join(PHASE_SEP), dim: true }], width - 2, [{ text: '  ' }]).map((l) => [{ text: '  ', chrome: true }, ...l]);
-  return [...head, ...parts, ...phases];
+  const leftOut = plan.leftOut ? wrap([{ text: `${LEFT_OUT}: ${printable(plan.leftOut)}`, dim: true }], width - 2).map((l): Line => [{ text: '  ', chrome: true }, ...l]) : [];
+  return [...head, ...parts, ...phases, ...leftOut];
 }
 
 const proofWord = (proof: ProofState) => (proof.state === 'proved' ? PROVED : proof.state === 'not-reproducible' ? NOT_REPRODUCIBLE : COULDNT_TEST);

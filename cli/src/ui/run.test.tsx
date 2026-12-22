@@ -1,0 +1,71 @@
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import type { FakeBrainScript } from '../test/fake-brain.js';
+import { fakeInspector, report1 } from '../test/fake-inspectors.js';
+import { answer, at, body, renderAt, shows, unmountAll } from '../test/render.js';
+import { services } from '../test/services.js';
+import { App } from './app.js';
+import { ANSWER_GUARD_MS } from './permission.js';
+
+let dir: string;
+let folder: string;
+let head: string;
+const saved = { GIT_CONFIG_GLOBAL: process.env.GIT_CONFIG_GLOBAL, GIT_CONFIG_NOSYSTEM: process.env.GIT_CONFIG_NOSYSTEM };
+beforeAll(() => {
+  dir = realpathSync(mkdtempSync(join(tmpdir(), 'trimates-run-ui-')));
+  writeFileSync(join(dir, 'global.gitconfig'), '');
+  process.env.GIT_CONFIG_GLOBAL = join(dir, 'global.gitconfig');
+  process.env.GIT_CONFIG_NOSYSTEM = '1';
+  folder = join(dir, 'shop');
+  mkdirSync(folder);
+  writeFileSync(join(folder, 'README.md'), 'shop\n');
+  const git = (...args: string[]) => execFileSync('git', ['-c', 'core.hooksPath=/dev/null', '-c', 'commit.gpgsign=false', '-c', 'maintenance.auto=false', '-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { cwd: folder, stdio: ['ignore', 'pipe', 'pipe'] }).toString().trim();
+  git('init', '-q', '-b', 'main');
+  git('add', '-A');
+  git('commit', '-q', '-m', 'c');
+  head = git('rev-parse', '--short=7', 'HEAD');
+});
+afterAll(() => {
+  for (const [k, v] of Object.entries(saved)) if (v === undefined) delete process.env[k];
+  else process.env[k] = v;
+  rmSync(dir, { recursive: true, force: true });
+});
+afterEach(unmountAll);
+
+const FINDINGS = report1([{ check: 'rls-disabled', severity: 'error', file: 'supabase/migrations/001.sql', line: 2, message: 'Row-level security is off on public.payouts.' }]);
+const running = (): FakeBrainScript => ({ replies: [[{ tool: 'start_run', input: { inspectors: ['kerckhoffs'] } }], ['Kerckhoffs found one issue, not yet proved.']] });
+
+let n = 0;
+function app(columns: number) {
+  const fake = fakeInspector(mkdtempSync(join(dir, `fake-${n++}-`)), { report: FINDINGS, exit: 1 });
+  const s = services({ trustedFolders: [folder] }, { env: { ANTHROPIC_API_KEY: 'sk-ant-test', PATH: fake.path }, script: running(), home: dir });
+  return { r: renderAt(<App version="0.0.1" folder={folder} services={s} />, columns, 44), fake };
+}
+
+describe('a report-only run on the screen', () => {
+  for (const columns of [60, 80, 120])
+    it(`asks first, saying what it writes to .git, then shows the plan and each part's result, at ${columns} columns`, async () => {
+      const { r, fake } = app(columns);
+      await at(r, 'no agent', 'check my app');
+      await at(r, 'check my app', '\r');
+      const asking = body(await shows(r, 'Start a report-only run on'));
+      expect(fake.calls()).toEqual([]);
+      const flat = asking.replace(/[│\s]+/g, ' ');
+      expect(flat).toContain('recorded under .git/worktrees');
+      expect(flat).toContain("with git's hooks and filters off, and removes it when the run ends");
+      expect(asking).not.toContain("don't ask again");
+      await answer(r, 'Start a report-only run on', ANSWER_GUARD_MS);
+      const done = body(await shows(r, 'not yet proved'));
+      const lines = done.split('\n').map((l) => l.trim());
+      const at0 = lines.findIndex((l) => l.startsWith('● Report-only run on'));
+      expect(at0).toBeGreaterThan(-1);
+      expect(lines.slice(at0 + 1, at0 + 3)).toEqual([`Kerckhoffs  the code at ${head}`, 'route → plan → read → prove → result']);
+      expect(done).toMatch(/● Kerckhoffs · 1 high · 1 couldn't test/);
+      expect(done).not.toContain('Ran a report-only run');
+      expect(fake.calls()).toHaveLength(1);
+      expect(existsSync(join(folder, '.git', 'worktrees')) ? readdirSync(join(folder, '.git', 'worktrees')) : []).toEqual([]);
+    });
+});
