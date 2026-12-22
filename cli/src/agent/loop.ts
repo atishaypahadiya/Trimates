@@ -1,6 +1,6 @@
 import type { Brain, ChatMessage, Native, SearchPart, TextPart, ToolCall, ToolResult, UsagePart } from '../brain/brain.js';
 import { runTool, TOOL_SPECS, toolLabel } from '../tools/index.js';
-import type { ToolContext, ToolOutcome } from '../tools/types.js';
+import type { ToolContext, ToolOutcome, ToolProgress } from '../tools/types.js';
 
 // Rounds of tool calls one message may take before Trimates stops and asks whether to go on.
 export const MAX_ROUNDS = 15;
@@ -17,6 +17,8 @@ export type LoopEvents = {
   round: () => void;
   toolStart: (call: ToolCall, label: { verb: string; target: string }) => void;
   toolEnd: (call: ToolCall, outcome: ToolOutcome) => void;
+  // A call that is still running said how far it has got.
+  toolProgress?: (call: ToolCall, update: ToolProgress) => void;
 };
 
 // The parts of a tool context that outlast one call; the working directory is read afresh each round.
@@ -62,7 +64,7 @@ export async function runTurn(options: { brain: Brain; system: (cwd: string) => 
     const results = await Promise.all(
       calls.map(async (call): Promise<ToolResult> => {
         events.toolStart(call, toolLabel(call, ctx));
-        const { outcome, forModel } = await runTool(call, ctx);
+        const { outcome, forModel } = await runTool(call, events.toolProgress ? { ...ctx, progress: (u) => events.toolProgress!(call, u) } : ctx);
         events.toolEnd(call, outcome);
         return { id: call.id, name: call.name, output: forModel, ...(outcome.isError ? { isError: true } : {}) };
       }),

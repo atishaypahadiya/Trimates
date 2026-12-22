@@ -4,7 +4,7 @@ import type { AgentRuns } from '../agents/runs.js';
 import type { ToolSpec } from '../brain/brain.js';
 import type { InspectorFound } from '../inspectors/index.js';
 import type { Finding } from '../inspectors/types.js';
-import type { PartResult, RunPlan } from '../run/types.js';
+import type { LiveRun, PartResult, RunPlan } from '../run/types.js';
 import type { Decision, PermissionRequest, SessionRules } from './permissions.js';
 
 // How a tool gets the person's yes: ask shows the question and waits; declined ends the turn after a No, so
@@ -13,7 +13,10 @@ export type Permit = { rules: SessionRules; ask: (request: PermissionRequest) =>
 
 // What a tool has to work with. cwd is Trimates' working directory, which set_workdir can move. Without a
 // permit nothing that needs a yes runs; without jobs there are no background shells.
-export type ToolContext = { cwd: string; home: string; setCwd: (dir: string) => void; signal: AbortSignal; env: NodeJS.ProcessEnv; permit?: Permit; jobs?: BackgroundShells; agents?: Agents; inspectors?: Inspectors };
+// What a tool tells the screen while it runs, before its outcome: a run, as it goes.
+export type ToolProgress = { run: LiveRun };
+
+export type ToolContext = { cwd: string; home: string; setCwd: (dir: string) => void; signal: AbortSignal; env: NodeJS.ProcessEnv; permit?: Permit; jobs?: BackgroundShells; agents?: Agents; inspectors?: Inspectors; progress?: (update: ToolProgress) => void };
 
 // The coding agents a tool can ask: the one chosen with /agent, any other found on PATH, and where calls run.
 // trimatesHome is kept from every agent, for reading and writing.

@@ -315,3 +315,43 @@ describe('start_run says what the last commit does not hold', { timeout: 30_000 
     expect(forModel).toContain('The browser could reach port 5173 on this computer and nothing else');
   });
 });
+
+describe('start_run as it goes', { timeout: 30_000 }, () => {
+  type Update = Parameters<NonNullable<ToolContext['progress']>>[0];
+  const watch = (ctx: ToolContext) => {
+    const updates: Update[] = [];
+    ctx.progress = (u) => updates.push(structuredClone(u));
+    return updates;
+  };
+
+  it('tells the screen the plan once the person says yes, each part as it starts and ends, then that it is proving', async () => {
+    const { ctx, head } = setup();
+    const updates = watch(ctx);
+    await start(ctx, { inspectors: ['kerckhoffs', 'erlang'] });
+    const states = updates.map((u) => `${u.run.phase}: ${u.run.parts.map((p) => `${p.inspector} ${p.state}`).join(', ')}`);
+    expect(states[0]).toBe('plan: kerckhoffs waiting, erlang waiting');
+    expect(states.at(-1)).toBe('prove: kerckhoffs done, erlang done');
+    for (const inspector of ['kerckhoffs', 'erlang'])
+      expect(states.map((s) => s.match(new RegExp(`${inspector} (\\w+)`))![1]).filter((s, i, all) => s !== all[i - 1])).toEqual(['waiting', 'reading', 'done']);
+    expect(updates[0]!.run.plan.parts[0]).toEqual({ inspector: 'kerckhoffs', reads: `the code at ${head.slice(0, 7)}` });
+    const last = updates.at(-1)!.run.parts[0]!;
+    expect(last.state === 'done' && last.result.findings).toHaveLength(1);
+  });
+
+  it('tells it nothing when the person says no', async () => {
+    const { ctx } = setup({ answer: 'no' });
+    const updates = watch(ctx);
+    await start(ctx, { inspectors: ['kerckhoffs'] });
+    expect(updates).toEqual([]);
+  });
+
+  it('hides a key an inspector printed from the screen as it goes, as from the result', async () => {
+    const key = 'sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789';
+    const { ctx } = setup({ erlang: { exit: 70, lines: [`erlang: crashed reading ${key}`] } });
+    const updates = watch(ctx);
+    await start(ctx, { inspectors: ['erlang'] });
+    const shown = JSON.stringify(updates);
+    expect(shown).toContain('crashed reading');
+    expect(shown).not.toContain(key);
+  });
+});

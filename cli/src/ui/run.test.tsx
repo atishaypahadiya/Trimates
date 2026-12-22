@@ -39,8 +39,8 @@ const FINDINGS = report1([{ check: 'rls-disabled', severity: 'error', file: 'sup
 const running = (): FakeBrainScript => ({ replies: [[{ tool: 'start_run', input: { inspectors: ['kerckhoffs'] } }], ['Kerckhoffs found one issue, not yet proved.']] });
 
 let n = 0;
-function app(columns: number) {
-  const fake = fakeInspector(mkdtempSync(join(dir, `fake-${n++}-`)), { report: FINDINGS, exit: 1 });
+function app(columns: number, delayMs = 0) {
+  const fake = fakeInspector(mkdtempSync(join(dir, `fake-${n++}-`)), { report: FINDINGS, exit: 1, delayMs });
   const s = services({ trustedFolders: [folder] }, { env: { ANTHROPIC_API_KEY: 'sk-ant-test', PATH: fake.path }, script: running(), home: dir });
   return { r: renderAt(<App version="0.0.1" folder={folder} services={s} />, columns, 44), fake };
 }
@@ -67,5 +67,26 @@ describe('a report-only run on the screen', { timeout: 30_000 }, () => {
       expect(done).not.toContain('Ran a report-only run');
       expect(fake.calls()).toHaveLength(1);
       expect(existsSync(join(folder, '.git', 'worktrees')) ? readdirSync(join(folder, '.git', 'worktrees')) : []).toEqual([]);
+    });
+});
+
+describe('a report-only run as it goes', { timeout: 30_000 }, () => {
+  for (const columns of [60, 80, 120])
+    it(`shows the plan while the inspector reads, then the plan and its result once, at ${columns} columns`, async () => {
+      const { r, fake } = app(columns, 1500);
+      await at(r, 'no agent', 'check my app');
+      await at(r, 'check my app', '\r');
+      await shows(r, 'Start a report-only run on');
+      await answer(r, 'Start a report-only run on', ANSWER_GUARD_MS);
+      const reading = body(await shows(r, (f) => f.includes('Report-only run on') && fake.calls().length === 1));
+      const lines = reading.split('\n').map((l) => l.trim());
+      const top = lines.findIndex((l) => /^[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] Report-only run on/.test(l));
+      expect(top).toBeGreaterThan(-1);
+      expect(lines.slice(top + 1, top + 3)).toEqual([`Kerckhoffs  the code at ${head}`, 'route → plan → read → prove → result']);
+      expect(reading).not.toMatch(/● Kerckhoffs ·/);
+      const done = body(await shows(r, 'not yet proved'));
+      expect(done.match(/Report-only run on/g)).toHaveLength(1);
+      expect(done).toMatch(/● Report-only run on/);
+      expect(done.match(/● Kerckhoffs · 1 high · 1 couldn't test/g)).toHaveLength(1);
     });
 });

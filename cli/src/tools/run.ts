@@ -6,7 +6,7 @@ import { countOf, countsText, type InspectorAdapter, type InspectorResult } from
 import { shortId } from '../run/ids.js';
 import { partResult, STATIC_REASON } from '../run/proof.js';
 import { committedGaps, probeRepo } from '../run/repo.js';
-import { PHASES, type PartResult, type RunPart, type RunPlan, type RunWorktree } from '../run/types.js';
+import { type LivePart, type Phase, PHASES, type PartResult, type RunPart, type RunPlan, type RunWorktree } from '../run/types.js';
 import { addRunWorktree, pruneRunWorktrees, removeRunWorktree } from '../run/worktree.js';
 import { INSPECTORS, type Inspector } from '../ui/theme.js';
 import { failed } from './fs.js';
@@ -177,6 +177,9 @@ export const startRun: Tool = {
 
     const yes = await consent(parts, scope, repo?.head, repo?.root ?? project, ctx);
     if (yes !== 'yes') return yes;
+    const live = new Map<Inspector, LivePart>(parts.map((p) => [p.inspector, p.cannot ? { inspector: p.inspector, state: 'done', result: { inspector: p.inspector, findings: [], couldntTest: p.cannot } } : { inspector: p.inspector, state: 'waiting' }]));
+    const tell = (phase: Phase) => ctx.progress?.({ run: { plan, phase, parts: [...live.values()] } });
+    tell('plan');
 
     // What went wrong around the parts, for the person on the screen; the model is told to pass it on.
     const shown: string[] = [];
@@ -211,12 +214,18 @@ export const startRun: Tool = {
                   : undefined;
           if (not) {
             results.set(p.inspector, { inspector: p.inspector, findings: [], couldntTest: not });
+            live.set(p.inspector, { inspector: p.inspector, state: 'done', result: results.get(p.inspector)! });
+            tell('read');
             return;
           }
           const folder = p.page || !wt ? target : inCheckout!;
           const where = p.page ? p.page.url : `${scope} at ${short(repo!.head)}`;
+          live.set(p.inspector, { inspector: p.inspector, state: 'reading' });
+          tell('read');
           const r = await inspectIn(p, folder, wt, where, ctx);
           results.set(p.inspector, partResult(p.inspector, r));
+          live.set(p.inspector, { inspector: p.inspector, state: 'done', result: results.get(p.inspector)! });
+          tell('read');
           if (r.status !== 'error') said.set(p.inspector, findingsForModel(p.adapter.name, where, r, [...(p.adapter.scope ? [p.adapter.scope] : []), ...(p.page ? [PAGE_REACH(p.page.port)] : [])]));
         }),
       );
@@ -228,6 +237,8 @@ export const startRun: Tool = {
     }
 
     const done: PartResult[] = parts.map((p) => results.get(p.inspector) ?? { inspector: p.inspector, findings: [], couldntTest: p.cannot ?? `${p.adapter.name} did not run.` });
+    for (const r of done) live.set(r.inspector, { inspector: r.inspector, state: 'done', result: r });
+    tell('prove');
     const found = done.flatMap((p) => (p.couldntTest ? [] : p.findings));
     const stopped = ctx.signal.aborted;
     return {

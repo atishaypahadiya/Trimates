@@ -20,6 +20,11 @@ export type RunPlan = { id: string; scope: string; parts: RunPart[]; phases: rea
 // only some of the folder, and says what it left out.
 export type PartResult = { inspector: Inspector; findings: ProvedFinding[]; couldntTest?: string; partial?: string };
 
+// A part of a run while it goes: waiting its turn, reading, or done with what it found.
+export type LivePart = { inspector: Inspector; state: 'waiting' | 'reading' } | { inspector: Inspector; state: 'done'; result: PartResult };
+// A run as the screen shows it while it goes: its plan, the phase it is in, and each part.
+export type LiveRun = { plan: RunPlan; phase: Phase; parts: LivePart[] };
+
 // The checkout a report-only run reads in place of the project: a worktree of the project's repository,
 // detached at HEAD, in a folder of Trimates' own under ~/Library/Caches/Trimates/runs, which no fenced program
 // may write to. git keeps its record of it in gitDir, under the repository's own .git (commonDir); that record

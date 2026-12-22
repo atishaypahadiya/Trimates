@@ -1,6 +1,6 @@
 import stringWidth from 'string-width';
 import { bySeverity, countOf, countsText, type Finding, SEVERITIES } from '../inspectors/types.js';
-import type { PartResult, Phase, ProofState, ProvedFinding, RunPlan } from '../run/types.js';
+import type { LiveRun, PartResult, Phase, ProofState, ProvedFinding, RunPlan } from '../run/types.js';
 import { exactWrap, hardWrap, indentLines, type Line, pad, plain, type Seg, wrap } from './lines.js';
 import { printable } from './printable.js';
 import { markdown } from './markdown.js';
@@ -217,6 +217,17 @@ export function runPlanLines(plan: RunPlan, columns: number): Line[] {
   const phases = wrap([{ text: plan.phases.map((p) => PHASE_NAMES[p]).join(PHASE_SEP), dim: true }], width - 2, [{ text: '  ' }]).map((l) => [{ text: '  ', chrome: true }, ...l]);
   const leftOut = plan.leftOut ? wrap([{ text: `${LEFT_OUT}: ${printable(plan.leftOut)}`, dim: true }], width - 2).map((l): Line => [{ text: '  ', chrome: true }, ...l]) : [];
   return [...head, ...parts, ...phases, ...leftOut];
+}
+
+// A run while it goes: the plan under the spinner, with the phase it is in standing out, then each part that
+// is done, as the result will show it.
+export function runningRunLines(frame: string, run: LiveRun, columns: number): Line[][] {
+  const [head, ...rest] = runPlanLines(run.plan, columns);
+  const phases = run.plan.phases.flatMap((p, i): Seg[] => [...(i ? [{ text: PHASE_SEP, dim: true }] : []), { text: PHASE_NAMES[p], ...(p === run.phase ? { bold: true } : { dim: true }) }]);
+  const at = rest.findIndex((l) => l.some((s) => s.text === run.plan.phases.map((p) => PHASE_NAMES[p]).join(PHASE_SEP)));
+  const plan = [[{ text: `${frame} `, chrome: true }, ...head!.slice(1)], ...rest.map((l, i) => (i === at ? [{ text: '  ', chrome: true }, ...phases] : l))];
+  const done = run.parts.flatMap((p) => (p.state === 'done' ? runPartLines(p.result, columns) : []));
+  return done.length ? [plan, done] : [plan];
 }
 
 const proofWord = (proof: ProofState) => (proof.state === 'proved' ? PROVED : proof.state === 'not-reproducible' ? NOT_REPRODUCIBLE : COULDNT_TEST);

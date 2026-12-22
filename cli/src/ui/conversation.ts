@@ -5,17 +5,18 @@ import { type Brain, BrainError, type ChatMessage, hint, type ToolCall } from '.
 import { systemPrompt } from '../brain/system.js';
 import type { Decision, PermissionRequest, SessionRules } from '../tools/permissions.js';
 import type { Permit, ToolOutcome } from '../tools/types.js';
+import type { LiveRun } from '../run/types.js';
 import { duration, type Entry } from './blocks.js';
 import { type Inspector, INSPECTORS } from './theme.js';
 
-// tools: the calls running now, each as the line it shows.
+// tools: the calls running now, each as the line it shows, and a run as far as it has got.
 // tokens: what the model has written this turn, all rounds; it only ever goes up while shown.
 export type Live = {
   text: string;
   thinking: string;
   startedAt: number;
   firstTextAt?: number;
-  tools: { id: string; verb: string; target: string }[];
+  tools: { id: string; verb: string; target: string; run?: LiveRun }[];
   tokens: number;
   last?: 'thinking' | 'text';
 };
@@ -181,6 +182,12 @@ export function useConversation(_folder: string, initial: { entries?: Entry[]; m
             recount();
             pending.push({ call });
             state.tools.push({ id: call.id, ...label });
+            show();
+          },
+          toolProgress(call, update) {
+            const tool = state.tools.find((t) => t.id === call.id);
+            if (!tool) return;
+            tool.run = update.run;
             show();
           },
           toolEnd(call, outcome) {

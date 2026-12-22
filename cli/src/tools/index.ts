@@ -1,5 +1,6 @@
 import type { ToolCall, ToolSpec } from '../brain/brain.js';
 import type { Finding } from '../inspectors/types.js';
+import type { PartResult, RunPlan } from '../run/types.js';
 import { scrub } from '../term/errors.js';
 import { failed, FS_TOOLS } from './fs.js';
 import { COMMAND_TOOLS } from './commands.js';
@@ -28,20 +29,25 @@ export function toolLabel(call: ToolCall, ctx: ToolContext): { verb: string; tar
 // the logs, and what goes to the model is cut to size.
 export async function runTool(call: ToolCall, ctx: ToolContext): Promise<{ outcome: ToolOutcome; forModel: string }> {
   const tool = TOOLS.find((t) => t.spec.name === call.name);
+  const clean = (t: string) => scrub(t, ctx.env);
+  const cleanFinding = <F extends Finding>(f: F): F => ({ ...f, rule: clean(f.rule), file: clean(f.file), message: clean(f.message), ...(f.snippet ? { snippet: clean(f.snippet) } : {}) });
+  const cleanPlan = (plan: RunPlan): RunPlan => ({ ...plan, scope: clean(plan.scope), parts: plan.parts.map((p) => ({ ...p, ...(p.reads ? { reads: clean(p.reads) } : {}) })), ...(plan.leftOut ? { leftOut: clean(plan.leftOut) } : {}) });
+  const cleanPart = (p: PartResult): PartResult => ({ ...p, findings: p.findings.map(cleanFinding), ...(p.couldntTest ? { couldntTest: clean(p.couldntTest) } : {}), ...(p.partial ? { partial: clean(p.partial) } : {}) });
+  // What it tells the screen as it goes is scrubbed as its outcome is.
+  const told = ctx.progress;
+  const inner: ToolContext = told ? { ...ctx, progress: (u) => told({ run: { ...u.run, plan: cleanPlan(u.run.plan), parts: u.run.parts.map((p) => (p.state === 'done' ? { ...p, result: cleanPart(p.result) } : p)) } }) } : ctx;
   let outcome: ToolOutcome;
   try {
-    outcome = tool ? await tool.run(call.input, ctx) : failed('Called', call.name, `There is no tool named ${call.name}.`);
+    outcome = tool ? await tool.run(call.input, inner) : failed('Called', call.name, `There is no tool named ${call.name}.`);
   } catch (error) {
     outcome = failed(toolLabel(call, ctx).verb, toolLabel(call, ctx).target, `The tool failed: ${(error as Error).message}`);
   }
-  const clean = (t: string) => scrub(t, ctx.env);
   const detail = outcome.detail.slice(0, SCREEN_LINES).map(clean);
   if (outcome.detail.length > SCREEN_LINES) detail.push(`[${outcome.detail.length - SCREEN_LINES} more lines not shown]`);
-  const cleanFinding = <F extends Finding>(f: F): F => ({ ...f, rule: clean(f.rule), file: clean(f.file), message: clean(f.message), ...(f.snippet ? { snippet: clean(f.snippet) } : {}) });
   const findings = outcome.findings?.map(cleanFinding);
   const run = outcome.run && {
-    plan: { ...outcome.run.plan, scope: clean(outcome.run.plan.scope), parts: outcome.run.plan.parts.map((p) => ({ ...p, ...(p.reads ? { reads: clean(p.reads) } : {}) })), ...(outcome.run.plan.leftOut ? { leftOut: clean(outcome.run.plan.leftOut) } : {}) },
-    parts: outcome.run.parts.map((p) => ({ ...p, findings: p.findings.map(cleanFinding), ...(p.couldntTest ? { couldntTest: clean(p.couldntTest) } : {}), ...(p.partial ? { partial: clean(p.partial) } : {}) })),
+    plan: cleanPlan(outcome.run.plan),
+    parts: outcome.run.parts.map(cleanPart),
     ...(outcome.run.notes ? { notes: outcome.run.notes.map(clean) } : {}),
   };
   const safe: ToolOutcome = { ...outcome, output: clean(outcome.output), target: clean(outcome.target), summary: clean(outcome.summary), detail, ...(findings ? { findings } : {}), ...(run ? { run } : {}) };
