@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import type { FakeBrainScript } from '../test/fake-brain.js';
-import { at, renderAt, SCREEN_TEST_MS, screen, shows, unmountAll } from '../test/render.js';
+import { at, renderAt, SCREEN_TEST_MS, screen, shows, unmountAll, READY } from '../test/render.js';
 import { FOLDER, services } from '../test/services.js';
 import { App } from './app.js';
 import { contextWarning } from './chat.js';
@@ -13,7 +13,7 @@ function app(script: FakeBrainScript, columns = 80) {
   return { s, r };
 }
 async function say(r: ReturnType<typeof renderAt>, text: string) {
-  await at(r, 'no agent', text);
+  await at(r, READY, text);
   await at(r, text, '\r');
 }
 // Every count the working line showed, in order.
@@ -68,9 +68,9 @@ describe('how full the context is', () => {
 
   it('shows in the footer once a reply has filled three quarters of the window', async () => {
     const { r } = app({ contextWindow: 2000, replies: [['Done.', { usage: { input: 1500, output: 60 } }]] });
-    expect(await shows(r, /no agent$/m)).not.toContain('% ctx');
+    expect(await shows(r, READY)).not.toContain('% ctx');
     await say(r, 'go');
-    expect(screen(await shows(r, '78% ctx')).below.join('\n')).toMatch(/78% ctx · claude-opus-5-5 · no agent$/m);
+    expect(screen(await shows(r, '78% ctx')).below.join('\n')).toMatch(/78% ctx · claude-opus-5-5$/m);
   }, SCREEN_TEST_MS);
 
   it('stays quiet where the provider does not say how much the model takes', async () => {

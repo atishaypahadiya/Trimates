@@ -8,7 +8,7 @@ import { BUNDLED_INSPECTORS } from '../inspectors/locate.js';
 import { gone } from '../test/fake-agents.js';
 import type { FakeBrainScript } from '../test/fake-brain.js';
 import { erlangReport, type FakeInspectorPlan, fakeErlang, fakeInspector, fakeItten, ittenReport, report1 } from '../test/fake-inspectors.js';
-import { answer, at, body, keepAlive, renderAt, SCREEN_TEST_MS, screen, shows, unmountAll } from '../test/render.js';
+import { answer, at, body, keepAlive, renderAt, SCREEN_TEST_MS, screen, shows, unmountAll, READY } from '../test/render.js';
 import { services } from '../test/services.js';
 import { App } from './app.js';
 import { findingLines } from './blocks.js';
@@ -41,7 +41,7 @@ function app(plan: FakeInspectorPlan, columns = 80) {
   return { r, fake };
 }
 async function say(r: ReturnType<typeof renderAt>, text: string) {
-  await at(r, 'no agent', text);
+  await at(r, READY, text);
   await at(r, text, '\r');
 }
 const steady = (text: string) =>
@@ -125,7 +125,6 @@ describe('an Itten check on the screen', () => {
     it(`asks first, naming the page and the one port the browser may reach, at ${columns} columns`, async () => {
       const { r, fake } = ittenApp({}, columns);
       await say(r, 'how does my landing page look?');
-      // The row above the box spins while it waits, every 100ms.
       const frame = await shows(r, 'Run Itten (read-only)');
       expect(fake.calls()).toEqual([]);
       expect(body(frame)).toContain("don't ask again for Itten on");

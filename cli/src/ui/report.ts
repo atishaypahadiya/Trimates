@@ -2,7 +2,8 @@ import stringWidth from 'string-width';
 import type { Severity } from '../inspectors/types.js';
 import { bySeverity } from '../inspectors/types.js';
 import type { ComparedSummary, Left } from '../run/control.js';
-import type { PartResult, ProvedFinding, RunPlan } from '../run/types.js';
+import type { PartResult, Phase, ProvedFinding, RunPlan } from '../run/types.js';
+import type { VmMade } from '../run/vm.js';
 import { hardWrap, type Line, type Seg, wrap } from './lines.js';
 import { printable } from './printable.js';
 import { AMBER, ERROR, INLINE_CODE, INSPECTORS, SUCCESS } from './theme.js';
@@ -11,7 +12,9 @@ import { titleOf } from './titles.js';
 // The report Trimates draws at the end of a run, from the run's own data, the same for every model: each part's
 // findings in sections, then what was not checked, then what became of the person's folder. No boxes or rules:
 // spacing and alignment do the work. Wording lives here so it can change in one place.
-export type RunReport = { parts: PartResult[]; plan?: RunPlan; compared?: ComparedSummary; savedStart?: boolean; notes?: string[] };
+// stopped: the person stopped the run, in which phase, and each VM it made with whether Lima still lists it.
+export type RunStop = { phase: Phase; vms: VmMade[] };
+export type RunReport = { parts: PartResult[]; plan?: RunPlan; compared?: ComparedSummary; savedStart?: boolean; notes?: string[]; stopped?: RunStop };
 
 const PATH = INLINE_CODE;
 const INDENT = 4;
@@ -105,15 +108,17 @@ function notCheckedRows(findings: ProvedFinding[], part: PartResult, compared: C
   return rows;
 }
 
-function headline(part: PartResult, sections: Map<Section, ProvedFinding[]>): Seg[] {
+function headline(part: PartResult, sections: Map<Section, ProvedFinding[]>, stopped: boolean): Seg[] {
   const { name, color } = INSPECTORS[part.inspector];
-  const tint = color ? { color } : {};
+  // An unfinished run's dot takes no colour: Kerckhoffs' own is green, which reads as done.
+  const tint = color && !stopped ? { color } : {};
+  const dot: Seg = { text: '● ', chrome: true, ...(stopped ? { dim: true } : tint) };
   const n = (sec: Section) => sections.get(sec)?.length ?? 0;
-  if (part.unproved) return [{ text: '● ', chrome: true, ...tint }, { text: name, bold: true, ...tint }, { text: ` couldn’t test: ${printable(part.unproved)}` }];
+  if (part.unproved && !stopped) return [dot, { text: name, bold: true, ...tint }, { text: ` couldn’t test: ${printable(part.unproved)}` }];
   const verb = n('Fixed') ? `fixed ${s(n('Fixed'), 'problem')}` : n('Proved') ? `proved ${s(n('Proved'), 'problem')}` : undefined;
   const rest = [n('Still open') && `${n('Still open')} still open`, n('To review') && `${n('To review')} to review`, n('Ruled out') && `${n('Ruled out')} ruled out`].filter((x): x is string => Boolean(x));
   const said = verb ? [` ${verb}`, ...rest].join(' · ') : rest.length ? ` · ${rest.join(' · ')}` : ' found no problems';
-  return [{ text: '● ', chrome: true, ...tint }, { text: name, bold: true, ...tint }, { text: said }];
+  return [dot, { text: name, bold: true, ...tint }, { text: said }];
 }
 
 // What was seen and sent for one finding, as the run recorded it, for Ctrl+O.
@@ -142,7 +147,7 @@ function partLines(part: PartResult, report: RunReport, width: number, expanded:
     const rows = sec === 'Not checked' ? notCheckedRows(sections.get(sec) ?? [], part, part.inspector === 'kerckhoffs' ? report.compared : undefined) : rowsOf(sections.get(sec) ?? [], sec, Boolean(part.unproved));
     if (rows.length) bySection.set(sec, rows);
   }
-  const head = wrap(headline(part, sections), width, [{ text: '  ', chrome: true }]);
+  const head = wrap(headline(part, sections, Boolean(report.stopped)), width, [{ text: '  ', chrome: true }]);
 
   const sevWidth = Math.max(0, ...[...bySection.values()].flat().map((r) => (r.severity ? r.severity.length : 0)));
   const titleAt = INDENT + (sevWidth ? sevWidth + 2 : 0);
@@ -184,12 +189,26 @@ function partLines(part: PartResult, report: RunReport, width: number, expanded:
   return out;
 }
 
-// What became of the person's folder and where the fixes are, said once for the whole run.
+// What became of the person's folder and where the fixes are, said once for the whole run; for a stopped run,
+// where it stopped and what became of each VM it made, as Lima says.
 function closing(report: RunReport): string | undefined {
   if (!report.plan) return undefined;
+  const branch = report.plan.fix ? report.plan.parts.find((p) => p.branch)?.branch : undefined;
+  if (report.stopped) {
+    const where = report.stopped.phase === 'fix' ? 'Stopped before the fixes were all checked.' : 'Stopped before proving.';
+    const saved = branch ? ` Saved on ${printable(branch)}.` : '';
+    const folder = report.savedStart ? 'in your folder only TRIMATES.md changed' : branch ? 'nothing in your folder changed' : 'nothing changed';
+    const vms = report.stopped.vms;
+    const left = vms.filter((v) => !v.gone).map((v) => printable(v.name));
+    const vm = !vms.length
+      ? `${folder[0]!.toUpperCase()}${folder.slice(1)}.`
+      : left.length
+        ? `The VM ${listed(left)} may still be there: ${left.map((n) => `limactl delete -f ${n}`).join(', ')}. ${folder[0]!.toUpperCase()}${folder.slice(1)}.`
+        : `The VM is gone${report.savedStart ? ',' : ''} and ${folder}.`;
+    return `${where}${saved} ${vm}`;
+  }
   const folder = report.savedStart ? 'In your folder, only TRIMATES.md changed: it now holds the start command.' : 'Nothing in your folder changed.';
   if (!report.plan.fix) return folder;
-  const branch = report.plan.parts.find((p) => p.branch)?.branch;
   return branch ? `Saved on ${printable(branch)}. ${folder}` : `No fix held, so no branch was made. ${folder}`;
 }
 

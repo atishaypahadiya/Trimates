@@ -76,3 +76,9 @@ export function titleOf(rule: string): string {
   const words = rule.replace(/[-_]+/g, ' ').trim();
   return words ? `${words[0]!.toUpperCase()}${words.slice(1)}` : rule;
 }
+
+// What a fix attempt is fixing, after "fixing": a missing header by its name, anything else by its title.
+export function fixingOf(rule: string): string {
+  const title = titleOf(rule);
+  return /^No [A-Z]/.test(title) ? `fixing the missing ${title.slice(3)}` : `fixing “${title}”`;
+}

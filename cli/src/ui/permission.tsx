@@ -41,6 +41,7 @@ export const ANSWER_GUARD_MS = 500;
 export function CommandPermission({ request, onAnswer }: { request: PermissionRequest; onAnswer: (decision: Decision) => void }) {
   const columns = contentWidth(useWindowSize().columns);
   const [ready, setReady] = useState(false);
+  const [details, setDetails] = useState(false);
   const timer = useRef<NodeJS.Timeout | undefined>(undefined);
   const arm = () => {
     clearTimeout(timer.current);
@@ -59,6 +60,12 @@ export function CommandPermission({ request, onAnswer }: { request: PermissionRe
     },
     { isActive: !ready },
   );
+  useInput(
+    (input, key) => {
+      if (key.ctrl && input === 'o') setDetails((open) => !open);
+    },
+    { isActive: Boolean(request.facts && request.reason) },
+  );
   const options: Option<Decision>[] =
     request.tier === 3
       ? [
@@ -70,15 +77,25 @@ export function CommandPermission({ request, onAnswer }: { request: PermissionRe
           ...(request.always ? [{ value: 'always' as const, label: printable(request.always) }] : request.prefix ? [{ value: 'always' as const, label: `Yes, and don't ask again for "${printable(request.prefix)}" in this session` }] : []),
           { value: 'no', label: 'No, and tell Trimates what to do instead' },
         ];
-  const command = request.command.split('\n').map((l) => printable(l));
+  const facts = request.facts?.map(([label, text]) => [printable(label), printable(text)] as const);
+  const command = facts ? [] : request.command.split('\n').map((l) => printable(l));
+  const labelWidth = Math.max(0, ...(facts ?? []).map(([label]) => label.length)) + 2;
   const warning = request.tier === 3 ? `✗ This command ${printable(request.why ?? 'can do lasting damage')}` : '';
-  const widest = Math.max(...command.map((l) => l.length + 2), (request.cwd ? request.cwd.length + 5 : 0), (request.reason?.length ?? 0) + 2, (request.title?.length ?? 0), warning.length, ...options.map((o) => o.label.length + 5), HINT.length);
+  // With facts, the reason is the details behind them, shown only when asked for.
+  const reason = request.reason && (!facts || details) ? printable(request.reason) : undefined;
+  const more = facts && request.reason ? (details ? 'ctrl+o to hide the details' : 'ctrl+o for the details') : '';
+  const widest = Math.max(...command.map((l) => l.length + 2), ...(facts ?? []).map(([, text]) => labelWidth + text.length + 2), (request.cwd && !facts ? request.cwd.length + 5 : 0), (request.reason && !facts ? request.reason.length + 2 : 0), (request.title?.length ?? 0), warning.length, ...options.map((o) => o.label.length + 5), HINT.length);
   const width = Math.min(columns, widest + 4);
   // Wrapped here, inside the border, its padding and the indent: Ink would start a line broken at a space with
   // that space, and give no wrapped line the indent the first one has.
   const room = Math.max(1, width - 4 - 2);
   const indented = (text: string) => wrap([{ text }], room).map((line) => `  ${lineText(line)}`);
   const commandLines = command.flatMap((line) => exactWrap([{ text: line }], room).map((l) => `  ${lineText(l)}`));
+  // Each fact's text wraps under itself, clear of the labels, when there is room for that.
+  const hang = room - labelWidth >= 20 ? labelWidth : 0;
+  const factLines = (facts ?? []).flatMap(([label, text]) =>
+    wrap([{ text }], room - hang).map((line, i) => ({ label: i === 0 ? label.padEnd(hang ? labelWidth : label.length + 1) : ' '.repeat(hang), text: lineText(line) })),
+  );
   return (
     <Box borderStyle="round" borderDimColor paddingX={1} flexDirection="column" width={width}>
       {warning && <Text color={ERROR}>{warning}</Text>}
@@ -88,7 +105,14 @@ export function CommandPermission({ request, onAnswer }: { request: PermissionRe
       {commandLines.map((line, i) => (
         <Text key={i}>{line}</Text>
       ))}
-      {[...(request.cwd ? indented(`in ${printable(request.cwd)}`) : []), ...(request.reason ? indented(printable(request.reason)) : [])].map((line, i) => (
+      {factLines.map((line, i) => (
+        <Text key={`fact${i}`}>
+          {'  '}
+          <Text dimColor>{line.label}</Text>
+          {line.text}
+        </Text>
+      ))}
+      {[...(request.cwd && !facts ? indented(`in ${printable(request.cwd)}`) : []), ...(facts && reason ? [' '] : []), ...(reason ? indented(reason) : []), ...(more ? [' ', `  ${more}`] : [])].map((line, i) => (
         <Text key={`dim${i}`} dimColor>
           {line}
         </Text>

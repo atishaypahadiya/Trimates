@@ -63,7 +63,7 @@ describe('connecting a local model', () => {
     expect(body(await shows(r, '✓ Connected to Ollama'))).toMatchSnapshot();
     expect(s.config.read().brain).toEqual({ kind: 'local', server: 'ollama', url: 'http://127.0.0.1:11434', model: 'llama3.2:3b' });
     r.stdin.write('\r');
-    await shows(r, /llama3\.2:3b · no agent$/m);
+    await shows(r, /llama3\.2:3b$/m);
   }, SCREEN_TEST_MS);
 
   it('starts llama-server for a file on disk, then is ready without stopping it', async () => {
@@ -79,7 +79,7 @@ describe('connecting a local model', () => {
     server.finish();
     expect(body(await at(r, '✓ Connected to llama-server', '\r'))).toMatchSnapshot('ready');
     expect(s.config.read().brain).toEqual({ kind: 'local', server: 'llama-server', url: 'http://127.0.0.1:50123', model: ON_DISK.name, file: ON_DISK.path });
-    await shows(r, /Qwen3-14B-Q4_K_M · no agent$/m);
+    await shows(r, /Qwen3-14B-Q4_K_M$/m);
     expect(server.stop).not.toHaveBeenCalled();
   }, SCREEN_TEST_MS);
 
@@ -136,7 +136,7 @@ describe('connecting a local model', () => {
     expect(server.start).toHaveBeenCalledWith('/opt/homebrew/bin/llama-server', blob.path, 'qwen3:4b');
     server.finish();
     await at(r, '✓ Connected to llama-server', '\r');
-    await shows(r, /qwen3:4b · no agent$/m);
+    await shows(r, /qwen3:4b$/m);
     expect(r.allFrames()).not.toContain('sha256');
     expect(s.config.read().brain).toMatchObject({ model: 'qwen3:4b', file: blob.path });
   }, SCREEN_TEST_MS);

@@ -33,7 +33,7 @@ export async function runTool(call: ToolCall, ctx: ToolContext): Promise<{ outco
   const clean = (t: string) => scrub(t, ctx.env);
   const cleanFinding = <F extends Finding>(f: F): F => ({ ...f, rule: clean(f.rule), file: clean(f.file), message: clean(f.message), ...(f.snippet ? { snippet: clean(f.snippet) } : {}) });
   const cleanPlan = (plan: RunPlan): RunPlan => ({ ...plan, scope: clean(plan.scope), parts: plan.parts.map((p) => ({ ...p, ...(p.reads ? { reads: clean(p.reads) } : {}) })), ...(plan.leftOut ? { leftOut: clean(plan.leftOut) } : {}) });
-  const cleanPart = (p: PartResult): PartResult => ({ ...p, findings: p.findings.map(cleanFinding), ...(p.couldntTest ? { couldntTest: clean(p.couldntTest) } : {}), ...(p.partial ? { partial: clean(p.partial) } : {}) });
+  const cleanPart = (p: PartResult): PartResult => ({ ...p, findings: p.findings.map(cleanFinding), ...(p.couldntTest ? { couldntTest: clean(p.couldntTest) } : {}), ...(p.partial ? { partial: clean(p.partial) } : {}), ...(p.unproved ? { unproved: clean(p.unproved) } : {}) });
   // What it tells the screen as it goes is scrubbed as its outcome is.
   const told = ctx.progress;
   const inner: ToolContext = told ? { ...ctx, progress: (u) => told({ run: { ...u.run, plan: cleanPlan(u.run.plan), parts: u.run.parts.map((p) => (p.state === 'done' ? { ...p, result: cleanPart(p.result) } : p)) } }) } : ctx;
@@ -46,7 +46,9 @@ export async function runTool(call: ToolCall, ctx: ToolContext): Promise<{ outco
   const detail = outcome.detail.slice(0, SCREEN_LINES).map(clean);
   if (outcome.detail.length > SCREEN_LINES) detail.push(`[${outcome.detail.length - SCREEN_LINES} more lines not shown]`);
   const findings = outcome.findings?.map(cleanFinding);
+  // The rest of a run's outcome is Trimates' own counts, flags and VM names, kept as they are.
   const run = outcome.run && {
+    ...outcome.run,
     plan: cleanPlan(outcome.run.plan),
     parts: outcome.run.parts.map(cleanPart),
     ...(outcome.run.notes ? { notes: outcome.run.notes.map(clean) } : {}),

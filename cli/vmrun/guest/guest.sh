@@ -318,6 +318,8 @@ run_stage() {
 
   local probe_exit=null
   if [[ $ready == true ]]; then
+    # The only line the launcher passes on from this stage: the app answers, so Trimates can say it is probing.
+    echo "guest: stage probe" >&2
     install -d -o "$PROBE_USER" -g "$PROBE_USER" -m 0700 /srv/probe
     # The probe reads the copy and writes only its own folder. Its arguments
     # come from the recipe as a list, never through a shell.

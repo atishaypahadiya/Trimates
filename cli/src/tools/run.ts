@@ -5,6 +5,7 @@ import { AGENT_IDS, AGENTS, type AgentId, isAgentId } from '../agents/agents.js'
 import { envFileValues, hiding, hidingShapes, locatedValues } from '../inspectors/env-examples.js';
 import { locatedIn } from '../inspectors/kerckhoffs.js';
 import { inspectorOf, notReady } from '../inspectors/index.js';
+import { CHROMIUM_SIZE } from '../inspectors/chromium.js';
 import { type ChromiumNeed, chromiumNeeded, installNeeded } from './chromium.js';
 import { pageAddress, refusedFolder, reportText } from '../inspectors/runner.js';
 import { countOf, countsText, type InspectorAdapter, type InspectorResult, type Located } from '../inspectors/types.js';
@@ -18,9 +19,11 @@ import { partResult, STATIC_REASON } from '../run/proof.js';
 import { guessRecipe, guessStart, REGISTRIES, readStartCommand, saveStartCommand } from '../run/recipe.js';
 import { committedGaps, gitIdentity, probeRepo } from '../run/repo.js';
 import { FIX_PHASES, type LivePart, type Phase, PHASES, type PartResult, type RunPart, type RunPlan, type RunWorktree } from '../run/types.js';
+import type { VmMade, VmStage } from '../run/vm.js';
 import { addRunWorktree, branchFromRunWorktree, bundleRunWorktree, changedSince, commitRunWorktree, discardInRunWorktree, headOfRunWorktree, patchOfCommit, pruneRunWorktrees, rebuildRunWorktree, removeRunWorktree } from '../run/worktree.js';
 import { gitFence } from '../sandbox/git-programs.js';
 import { INSPECTORS, type Inspector } from '../ui/theme.js';
+import { fixingOf } from '../ui/titles.js';
 import { failed } from './fs.js';
 import { findingsForModel, PAGE_REACH } from './inspect.js';
 import { holdsSecrets, oneLine, projectRoot, resolvePath, tidy } from './paths.js';
@@ -53,7 +56,10 @@ const names = (list: string[]) => (list.length < 2 ? (list[0] ?? '') : `${list.s
 // Kerckhoffs' findings proved on a copy of the app: how it starts, whether that is to be saved to TRIMATES.md
 // once the person says yes, and the Kerckhoffs that goes into the VM.
 // hosts: what the install may reach beyond the registries, as the person was shown it; the copy reaches no other.
-type Proving = { prover: Prover; start: string; save: boolean; tool: { dir: string; script: string }; avoid: string[]; hosts: string[] };
+// step: says on the screen where a copy is, as the VM reaches each stage, and nothing once it is done.
+// made: each VM a copy was tried in, and whether Lima still lists it after.
+type Proving = { prover: Prover; start: string; save: boolean; tool: { dir: string; script: string }; avoid: string[]; hosts: string[]; step?: (said: string | undefined) => void; made?: VmMade[] };
+const STEP_SAID: Record<VmStage, string> = { vm: 'making the VM', install: 'installing', start: 'starting the app', probe: 'probing' };
 // A run that fixes what it proves: the coding agent that edits the checkout, the git name Trimates commits
 // under, the branch the fixes that hold go on, and the folder of Trimates' own the attempts that do not are
 // kept in.
@@ -79,14 +85,32 @@ async function partsFor(requested: Inspector[], url: string | undefined, ctx: To
   );
 }
 
+// launch.sh's own defaults, which Trimates leaves as they are; vmrun.test holds the two together.
+export const VM_SIZE = '2 CPUs and 4 GiB';
+
 // The one question a run asks, every run and in every mode: it writes git's record of the checkout to the
 // repository's .git, and an Itten in it opens a page at an address the model chose.
 async function consent(parts: Part[], scope: string, head: string | undefined, root: string, proving: Proving | undefined, fixing: Fixing | undefined, chromium: ChromiumNeed | undefined, ctx: ToolContext): Promise<'yes' | ToolOutcome> {
   const reading = parts.filter((p) => !p.cannot && !p.page).map((p) => p.adapter.name);
   const page = parts.find((p) => !p.cannot && p.page);
   const who = fixing && `${fixing.who.name} <${fixing.who.email}>`;
+  const checkout = Boolean(head && reading.length);
+  const pageUrl = page && oneLine(page.page!.url);
+  const reads = [checkout && `the last commit, ${short(head!)}, in a checkout of its own`, pageUrl && `the page at ${pageUrl}`].filter(Boolean).join(', and ');
+  const before = [chromium && 'the Chromium download first', reading.length && `${names(reading)}, read-only`, page && 'Itten in a headless browser', proving && `${proving.start} in a fresh VM that can't reach this Mac${proving.hosts.length ? `, and whose install may also reach ${proving.hosts.join(', ')}` : ''}`].filter((s): s is string => Boolean(s));
+  const runs = `${before.join(', then ')}${fixing ? `; then ${fixing.name}, on the run's checkout only` : ''}`;
+  // What changes is said in this one line, so no other line can say nothing changes while this one names a file.
+  const changed = [proving?.save && 'TRIMATES.md gets the start command', fixing && `fixes that hold go on ${fixing.branch}`].filter((s): s is string => Boolean(s));
+  const costs = [proving && 'time', chromium && `a ${CHROMIUM_SIZE.replace(/^about /, '')} download`, proving && `${VM_SIZE} while ${fixing ? 'each' : 'the'} VM runs`, fixing && `your own ${fixing.name} plan or credits`].filter((s): s is string => Boolean(s));
   const decision = await ctx.permit!.ask({
-    title: fixing ? `Start a run on ${oneLine(scope)} and fix what it proves` : `Start a report-only run on ${oneLine(scope)}`,
+    title: fixing ? 'Start a run that fixes what it proves' : 'Start a report-only run',
+    facts: [
+      ['Folder', oneLine(scope)],
+      ['Reads', reads],
+      ['Runs', runs],
+      ['Changes', changed.length ? `${changed.join(', and ')}; nothing else in your folder` : 'nothing in your folder'],
+      ['Costs', costs.length > 1 ? `${costs.slice(0, -1).join(', ')}, and ${costs.at(-1)}` : (costs[0] ?? 'nothing but time')],
+    ],
     command: [
       ...(chromium ? [`${chromium.command} (once, before the run)`] : []),
       ...(head && reading.length ? [`git worktree add --detach --lock ${RUNS}/… ${short(head)}`] : []),
@@ -97,16 +121,16 @@ async function consent(parts: Part[], scope: string, head: string | undefined, r
     cwd: oneLine(tidy(root, ctx.home)),
     tier: 2,
     reason: [
-      head && reading.length
-        ? `The run makes a temporary git worktree of the last commit, ${short(head)}, recorded under .git/worktrees, with git's hooks and filters off, and removes it when the run ends. ${names(reading)} ${reading.length === 1 ? 'reads' : 'read'} it and change${reading.length === 1 ? 's' : ''} nothing.`
+      checkout
+        ? `The run makes a temporary git worktree of the last commit, ${short(head!)}, recorded under .git/worktrees, with git's hooks and filters off, and removes it when the run ends. ${names(reading)} ${reading.length === 1 ? 'reads' : 'read'} it and change${reading.length === 1 ? 's' : ''} nothing.`
         : '',
-      page ? `${page.adapter.name} opens ${oneLine(page.page!.url)} in a headless browser, which can reach port ${page.page!.port} on this computer and nothing else.` : '',
+      page ? `${page.adapter.name} opens ${pageUrl} in a headless browser, which can reach port ${page.page!.port} on this computer and nothing else.` : '',
       chromium ? chromium.disclosure : '',
       proving
-        ? `To prove Kerckhoffs' findings, it copies that commit into a fresh Lima VM on this Mac, with no folder of this Mac mounted and no port forwarded to it. In the VM it installs the app's dependencies with their install scripts on, reaching only ${proving.hosts.length ? `the npm and yarn registries and ${proving.hosts.join(', ')}` : 'the npm and yarn registries'}, then runs the app's own code with ${proving.start} and blocks everything outbound while Kerckhoffs probes it. The VM is deleted when the run ends.${proving.save ? ` It saves ${proving.start} to TRIMATES.md as the start command, changing nothing else there.` : ''}`
+        ? `To prove Kerckhoffs' findings, it copies that commit into a fresh Lima VM on this Mac, with no folder of this Mac mounted and no port forwarded to it. In the VM it installs the app's dependencies with their install scripts on, reaching only ${proving.hosts.length ? `the npm and yarn registries and ${proving.hosts.join(', ')}` : 'the npm and yarn registries'}, then starts the app with its start command and blocks everything outbound while Kerckhoffs probes it. The VM is deleted when the run ends.${proving.save ? ' It saves that start command to TRIMATES.md, changing nothing else there.' : ''}`
         : '',
       fixing
-        ? `Then ${fixing.name} fixes each finding the VM proves, in the run's checkout: it can edit files there and nowhere else, with no shell, web or MCP, so it changes nothing in your folder. Trimates makes each commit itself, as ${who}, and reproves the fixes in fresh VMs, up to ${MAX_VMS} more. A fix that does not hold is tried again, up to ${STRIKES} times, and its attempts are kept as patches in ${tidy(fixing.patches, ctx.home)}. The fixes that hold go on a new branch, ${fixing.branch}, for you to merge or not. It uses your own ${fixing.name} plan or credits.`
+        ? `Then ${fixing.name} fixes each finding the VM proves, in the run's checkout: it can edit files there and nowhere else, with no shell, web or MCP, so it edits nothing in your folder. Trimates makes each commit itself, as ${who}, and reproves the fixes in fresh VMs, up to ${MAX_VMS} more. A fix that does not hold is tried again, up to ${STRIKES} times, and its attempts are kept as patches in ${tidy(fixing.patches, ctx.home)}. The fixes that hold go on a new branch, ${fixing.branch}, for you to merge or not.`
         : '',
     ]
       .filter(Boolean)
@@ -214,7 +238,11 @@ async function tryCopy(proving: Proving, wt: RunWorktree, folder: string, rel: s
   if ('error' in bundled) return bundled;
   const guessed = guessRecipe(folder, proving.start);
   const recipe = { ...guessed, egress: guessed.egress.filter((h) => REGISTRIES.includes(h) || proving.hosts.includes(h)) };
-  const r = await proving.prover.run({ bundle, sha: at.head, dir: rel, recipe, tool: proving.tool, ...(control ? { control } : {}), out, env: ctx.env, home: ctx.home, avoid: proving.avoid, signal: ctx.signal });
+  // A reproof's probe is the check that the fix holds.
+  const onStage = (s: VmStage) => proving.step?.(s === 'probe' && name !== 'proof' ? 'checking the fix' : STEP_SAID[s]);
+  const r = await proving.prover.run({ bundle, sha: at.head, dir: rel, recipe, tool: proving.tool, ...(control ? { control } : {}), out, env: ctx.env, home: ctx.home, avoid: proving.avoid, signal: ctx.signal, onStage });
+  proving.step?.(undefined);
+  if (r.vm) (proving.made ??= []).push(r.vm);
   if ('error' in r) return { error: `the copy in the VM could not be tried: ${r.error}` };
   if (!r.appStarted)
     return {
@@ -253,10 +281,11 @@ async function fixOnCopy(part: PartResult, located: Located[], report: string, c
   let copies = 0;
   let patches = 0;
   const steps: FixSteps = {
-    async agent(prompt) {
+    async agent(prompt, about) {
       const git = gitFence(folder, ctx.home, ctx.env);
       const protect = [project, trimatesHome, ...git.protect.filter((p) => !checkout.includes(p))];
-      const { done } = ctx.agents!.runs.start({ agent: fixing.agent, path: fixing.path, prompt, cwd: folder, env: ctx.env, home: ctx.home, protect, links: git.links, hide: [trimatesHome], timeoutMs, signal: ctx.signal, fix: { checkout: wt.path } });
+      const doing = `${fixingOf(about.rule)} · attempt ${about.attempt} of ${STRIKES}`;
+      const { done } = ctx.agents!.runs.start({ agent: fixing.agent, path: fixing.path, prompt, cwd: folder, env: ctx.env, home: ctx.home, protect, links: git.links, hide: [trimatesHome], timeoutMs, signal: ctx.signal, fix: { checkout: wt.path } }, doing);
       const r = await done;
       if (r.error) return { error: `${fixing.name} could not be run: ${r.error}` };
       if (r.stopped) return { error: `${fixing.name} was stopped` };
@@ -495,7 +524,18 @@ export const startRun: Tool = {
       else savedStart = true;
     }
     const live = new Map<Inspector, LivePart>(parts.map((p) => [p.inspector, p.cannot ? { inspector: p.inspector, state: 'done', result: { inspector: p.inspector, findings: [], couldntTest: p.cannot } } : { inspector: p.inspector, state: 'waiting' }]));
-    const tell = (phase: Phase) => ctx.progress?.({ run: { plan, phase, parts: [...live.values()] } });
+    let now: Phase = 'plan';
+    let step: string | undefined;
+    const tell = (phase: Phase) => {
+      if (phase !== now) step = undefined;
+      now = phase;
+      ctx.progress?.({ run: { plan, phase, parts: [...live.values()], ...(step ? { step } : {}) } });
+    };
+    if (proving)
+      proving.step = (said) => {
+        step = said;
+        tell(now);
+      };
     tell('plan');
 
     // What went wrong around the parts, for the person on the screen; the model is told to pass it on.
@@ -598,6 +638,7 @@ export const startRun: Tool = {
     }
 
     const done: PartResult[] = parts.map((p) => results.get(p.inspector) ?? { inspector: p.inspector, findings: [], couldntTest: p.cannot ?? `${p.adapter.name} did not run.` });
+    const stoppedIn = now;
     for (const r of done) live.set(r.inspector, { inspector: r.inspector, state: 'done', result: r });
     tell('prove');
     const found = done.flatMap((p) => (p.couldntTest ? [] : p.findings));
@@ -610,7 +651,7 @@ export const startRun: Tool = {
       target: what,
       summary: stopped ? 'stopped' : countsText(countOf(found)),
       detail: shown,
-      run: { plan, parts: done, ...(shown.length || fixNotes.length ? { notes: [...fixNotes, ...shown] } : {}), ...(compared ? { compared } : {}), ...(savedStart ? { savedStart } : {}) },
+      run: { plan, parts: done, ...(shown.length || fixNotes.length ? { notes: [...fixNotes, ...shown] } : {}), ...(compared ? { compared } : {}), ...(savedStart ? { savedStart } : {}), ...(stopped ? { stopped: { phase: stoppedIn, vms: proving?.made ?? [] } } : {}) },
     };
   },
 };

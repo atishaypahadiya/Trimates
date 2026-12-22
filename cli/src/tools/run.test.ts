@@ -91,8 +91,15 @@ describe('start_run', { timeout: 30_000 }, () => {
       const { ctx, home, project, head, asked, k, e } = setup({ mode });
       const { outcome, forModel } = await start(ctx, { inspectors: ['kerckhoffs', 'erlang'] });
       expect(asked).toHaveLength(1);
-      expect(asked[0]!.title).toBe('Start a report-only run on ~/shop');
+      expect(asked[0]!.title).toBe('Start a report-only run');
       expect(asked[0]!.always).toBeUndefined();
+      expect(asked[0]!.facts).toEqual([
+        ['Folder', '~/shop'],
+        ['Reads', `the last commit, ${head.slice(0, 7)}, in a checkout of its own`],
+        ['Runs', 'Kerckhoffs and Erlang, read-only'],
+        ['Changes', 'nothing in your folder'],
+        ['Costs', 'nothing but time'],
+      ]);
       expect(asked[0]!.reason).toBe(`The run makes a temporary git worktree of the last commit, ${head.slice(0, 7)}, recorded under .git/worktrees, with git's hooks and filters off, and removes it when the run ends. Kerckhoffs and Erlang read it and change nothing.`);
       for (const fake of [k!, e!]) {
         const [call] = fake.calls();
@@ -210,6 +217,8 @@ describe('start_run', { timeout: 30_000 }, () => {
     const { ctx, asked, i, e, project } = setup({ itten: {} });
     const { outcome } = await start(ctx, { inspectors: ['itten', 'erlang'], url: 'http://localhost:5173/' });
     expect(asked).toHaveLength(1);
+    expect(Object.fromEntries(asked[0]!.facts!).Reads).toMatch(/^the last commit, \w{7}, in a checkout of its own, and the page at http:\/\/localhost:5173\/$/);
+    expect(Object.fromEntries(asked[0]!.facts!).Runs).toBe('Erlang, read-only, then Itten in a headless browser');
     expect(asked[0]!.reason).toMatch(/Erlang reads it and changes nothing\. Itten opens http:\/\/localhost:5173\/ in a headless browser, which can reach port 5173 on this computer and nothing else\.$/);
     expect(i!.calls()[0]!.cwd).toBe(project);
     expect(e!.calls()[0]!.cwd).not.toBe(project);
@@ -237,7 +246,6 @@ describe('start_run', { timeout: 30_000 }, () => {
     ctx.permit = { ...ctx.permit!, ask: async (r) => (log.push(`ask ${r.title}`), ask(r)) };
   };
   const COMMAND = 'node ~/pw/cli.js install chromium';
-  const DISCLOSURE = "Itten measures pages in Chromium, which is not on this Mac yet. The Playwright bundled with Trimates downloads it from Playwright's servers (cdn.playwright.dev) into ~/Library/Caches/ms-playwright, where Playwright keeps its browsers: about 590 MB on disk. Nothing in your project changes, and later runs use it without asking.";
 
   it('puts a missing Chromium in the run\'s one question, and downloads it only after the yes, before Itten runs', async () => {
     const { ctx, asked, i, e } = setup({ itten: {} });
@@ -247,7 +255,11 @@ describe('start_run', { timeout: 30_000 }, () => {
     expect(log).toEqual([expect.stringMatching(/^ask Start a report-only run/), `install ${join(ctx.home, 'pw', 'cli.js')}`]);
     expect(asked).toHaveLength(1);
     expect(asked[0]!.command.split('\n')).toContain(`${COMMAND} (once, before the run)`);
-    expect(asked[0]!.reason).toContain(DISCLOSURE);
+    const facts = Object.fromEntries(asked[0]!.facts!);
+    expect(facts.Runs).toMatch(/^the Chromium download first, then /);
+    expect(facts.Changes).toBe('nothing in your folder');
+    expect(facts.Costs).toBe('a 590 MB download');
+    expect(asked[0]!.reason).toContain("Itten measures pages in Chromium, which is not on this Mac yet. The Playwright bundled with Trimates downloads it from Playwright's servers (cdn.playwright.dev) into ~/Library/Caches/ms-playwright, where Playwright keeps its browsers: about 590 MB on disk. Nothing in your project changes, and later runs use it without asking.");
     expect(i!.calls()).toHaveLength(1);
     expect(e!.calls()).toHaveLength(1);
     expect(outcome.run!.parts.find((p) => p.inspector === 'itten')!.couldntTest).toBeUndefined();
@@ -260,6 +272,7 @@ describe('start_run', { timeout: 30_000 }, () => {
     await start(ctx, { inspectors: ['itten'], url: 'http://localhost:5173/' });
     expect(log).toEqual([expect.stringMatching(/^ask Start a report-only run/)]);
     expect(asked[0]!.command).not.toMatch(/chromium/i);
+    expect(JSON.stringify(asked[0]!.facts)).not.toMatch(/Chromium/);
     expect(asked[0]!.reason).not.toMatch(/Chromium/);
     expect(i!.calls()).toHaveLength(1);
   });
@@ -305,7 +318,13 @@ describe('start_run', { timeout: 30_000 }, () => {
     const { ctx, asked, home } = setup({ itten: {}, repo: 'none' });
     const { outcome } = await start(ctx, { inspectors: ['itten'], url: 'http://localhost:5173/' });
     expect(asked).toHaveLength(1);
-    expect(asked[0]!.reason).not.toMatch(/worktree/);
+    expect(asked[0]!.facts).toEqual([
+      ['Folder', '~/shop'],
+      ['Reads', 'the page at http://localhost:5173/'],
+      ['Runs', 'Itten in a headless browser'],
+      ['Changes', 'nothing in your folder'],
+      ['Costs', 'nothing but time'],
+    ]);
     expect(outcome.run!.parts[0]!.couldntTest).toBeUndefined();
     expect(existsSync(runs(home))).toBe(false);
   });
@@ -482,15 +501,60 @@ describe('start_run proving on a copy', { timeout: 30_000 }, () => {
     return made;
   };
 
+  it('hides a key in why the copy could not be tried, as the report heads its part with it', async () => {
+    const key = 'sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789';
+    const { ctx } = withProver({}, prover({ error: `the runner printed ${key}` }).p);
+    const { outcome } = await start(ctx, { inspectors: ['kerckhoffs'] });
+    expect(outcome.run!.parts[0]!.unproved).toContain('the runner printed');
+    expect(outcome.run!.parts[0]!.unproved).not.toContain(key);
+  });
+
+  it('says, when stopped, where it stopped and each VM it made, gone or not as Lima says', async () => {
+    const stop = new AbortController();
+    const { p } = prover({ appStarted: true, probeExit: 1, report: LIVE }, {
+      run: async () => {
+        stop.abort();
+        return { error: 'the run was stopped while the app was being proved', stage: 'stopped', vm: { name: 'trimates-t', gone: true } };
+      },
+    });
+    const { ctx } = withProver({}, p);
+    ctx.signal = stop.signal;
+    const { outcome } = await start(ctx, { inspectors: ['kerckhoffs'] });
+    expect(outcome.run!.stopped).toEqual({ phase: 'prove', vms: [{ name: 'trimates-t', gone: true }] });
+    const done = await start(withProver({}, prover({ appStarted: true, probeExit: 1, report: LIVE, vm: { name: 'trimates-u', gone: true } }).p).ctx, { inspectors: ['kerckhoffs'] });
+    expect(done.outcome.run!.stopped).toBeUndefined();
+  });
+
+  it('names the stage the prove step is in, and a reproof’s probe as checking the fix', async () => {
+    const { p } = prover({ appStarted: true, probeExit: 1, report: LIVE }, {
+      run: async (request) => {
+        for (const s of ['vm', 'install', 'start', 'probe'] as const) request.onStage?.(s);
+        return { appStarted: true, probeExit: 1, report: LIVE };
+      },
+    });
+    const { ctx } = withProver({}, p);
+    const steps: string[] = [];
+    ctx.progress = (u) => u.run.step && steps.at(-1) !== `${u.run.phase} ${u.run.step}` && steps.push(`${u.run.phase} ${u.run.step}`);
+    await start(ctx, { inspectors: ['kerckhoffs'] });
+    expect(steps).toEqual(['prove making the VM', 'prove installing', 'prove starting the app', 'prove probing']);
+  });
+
   it('asks once, saying it runs the app in a fresh VM that mounts nothing, forwards no port, is cut off while it runs and is deleted after, and that it saves the start command', async () => {
     const { p } = prover({ appStarted: true, probeExit: 1, report: LIVE });
     const { ctx, asked } = withProver({}, p);
     await start(ctx, { inspectors: ['kerckhoffs'] });
     expect(asked).toHaveLength(1);
-    const { reason, command } = asked[0]!;
+    const { facts, command } = asked[0]!;
+    const said = Object.fromEntries(facts!);
+    expect(said.Runs).toBe("Kerckhoffs, read-only, then npm start in a fresh VM that can't reach this Mac");
+    expect(said.Changes).toBe('TRIMATES.md gets the start command; nothing else in your folder');
+    expect(said.Costs).toBe('time, and 2 CPUs and 4 GiB while the VM runs');
+    const { reason } = asked[0]!;
     expect(reason).toContain("To prove Kerckhoffs' findings, it copies that commit into a fresh Lima VM on this Mac, with no folder of this Mac mounted and no port forwarded to it.");
-    expect(reason).toContain("installs the app's dependencies with their install scripts on, reaching only the npm and yarn registries, then runs the app's own code with npm start and blocks everything outbound while Kerckhoffs probes it. The VM is deleted when the run ends.");
-    expect(reason).toContain('It saves npm start to TRIMATES.md as the start command, changing nothing else there.');
+    expect(reason).toContain("installs the app's dependencies with their install scripts on, reaching only the npm and yarn registries, then starts the app with its start command and blocks everything outbound while Kerckhoffs probes it. The VM is deleted when the run ends.");
+    expect(reason).toContain('It saves that start command to TRIMATES.md, changing nothing else there.');
+    // The start command is said once, in what it runs.
+    expect(`${JSON.stringify(facts)} ${reason}`.match(/npm start/g)).toHaveLength(1);
     expect(command.split('\n').slice(-2)).toEqual(['limactl start trimates-… (a fresh VM, deleted after)', 'npm start (in the VM)']);
   });
 
@@ -529,7 +593,8 @@ describe('start_run proving on a copy', { timeout: 30_000 }, () => {
     const a = withProver({ files: { 'package.json': PKG, 'TRIMATES.md': md } }, saved.p);
     await start(a.ctx, { inspectors: ['kerckhoffs'] });
     expect(saved.seen[0]!.request.recipe.start).toBe('node server.js --port 3000');
-    expect(a.asked[0]!.reason).not.toContain('TRIMATES.md');
+    expect(`${JSON.stringify(a.asked[0]!.facts)} ${a.asked[0]!.reason}`).not.toContain('TRIMATES.md');
+    expect(Object.fromEntries(a.asked[0]!.facts!).Changes).toBe('nothing in your folder');
     expect(readFileSync(join(a.project, 'TRIMATES.md'), 'utf8')).toBe(md);
     const given = prover({ appStarted: true, probeExit: 1, report: LIVE });
     const b = withProver({ files: { 'package.json': PKG, 'TRIMATES.md': md } }, given.p);
@@ -560,7 +625,7 @@ describe('start_run proving on a copy', { timeout: 30_000 }, () => {
     const noStart = prover({ appStarted: true, probeExit: 1, report: LIVE });
     const a = withProver({ files: { 'package.json': JSON.stringify({ name: 'shop', scripts: { test: 'vitest' } }) } }, noStart.p);
     const ran = await start(a.ctx, { inspectors: ['kerckhoffs'] });
-    expect(a.asked[0]!.reason).not.toContain('VM');
+    expect(`${JSON.stringify(a.asked[0]!.facts)} ${a.asked[0]!.reason}`).not.toContain('VM');
     expect(noStart.seen).toEqual([]);
     expect(ran.outcome.run!.parts[0]!.findings[0]!.proof).toEqual({ state: 'couldnt-test', reason: 'Trimates could not tell how to start the app: package.json has no start or dev script, and TRIMATES.md names no start command' });
     expect(ran.forModel).toContain('Ask the user for it, then start the run again with it as start.');
@@ -569,7 +634,7 @@ describe('start_run proving on a copy', { timeout: 30_000 }, () => {
     const b = withProver({}, noLima.p);
     const ran2 = await start(b.ctx, { inspectors: ['kerckhoffs'] });
     expect(noLima.seen).toEqual([]);
-    expect(b.asked[0]!.reason).not.toContain('VM');
+    expect(`${JSON.stringify(b.asked[0]!.facts)} ${b.asked[0]!.reason}`).not.toContain('VM');
     expect(ran2.outcome.run!.parts[0]!.findings[0]!.proof).toEqual({ state: 'couldnt-test', reason: 'proving runs the app in a Lima VM, and Lima is not installed (brew install lima)' });
   });
 
@@ -580,8 +645,10 @@ describe('start_run proving on a copy', { timeout: 30_000 }, () => {
     // The commit the run checks out locks a host the person's folder, which the question is made from, does not.
     writeFileSync(join(project, 'package-lock.json'), lock(['npm.pkg.github.com']));
     await start(ctx, { inspectors: ['kerckhoffs'] });
+    // A host beyond the registries widens what the VM may reach, so it is said without opening the details.
+    expect(Object.fromEntries(asked[0]!.facts!).Runs).toBe("Kerckhoffs, read-only, then npm start in a fresh VM that can't reach this Mac, and whose install may also reach npm.pkg.github.com");
     expect(asked[0]!.reason).toContain('reaching only the npm and yarn registries and npm.pkg.github.com, then');
-    expect(asked[0]!.reason).not.toContain('evil.example');
+    expect(`${JSON.stringify(asked[0]!.facts)} ${asked[0]!.reason}`).not.toContain('evil.example');
     expect(seen.seen[0]!.request.recipe.egress).toEqual(['registry.npmjs.org', 'npm.pkg.github.com']);
   });
 
@@ -661,6 +728,7 @@ describe('start_run fixing what it proves', { timeout: 60_000 }, () => {
         execFileSync('git', ['fetch', '-q', request.bundle, 'HEAD'], { cwd: look, env: plainEnv });
         const server = execFileSync('git', ['show', 'FETCH_HEAD:server.js'], { cwd: look, env: plainEnv }).toString();
         vms.push({ sha: request.sha, server, ...(request.control ? { control: `${request.control.mode} ${request.control.requests.map((r) => `${r.method} ${r.path}`).join(',')}` } : {}) });
+        request.onStage?.('probe');
         const now = shapeOf(server);
         const control = request.control?.mode === 'baseline' ? { 'GET /': now } : request.control?.mode === 'compare' ? { 'GET /': { status: [200, 200], changed: now.title === (request.control.baseline['GET /'] as { title?: string }).title ? [] : ['title'] } } : undefined;
         return { appStarted: true, probeExit: 1, report: live(!server.includes('Content-Security-Policy')), ...(control ? { control: JSON.stringify({ format: 'trimates-control/1', mode: request.control!.mode, answers: control, ...(request.control!.mode === 'compare' ? { files: { checked: 0, before: 0, unchecked: 0 } } : {}) }) } : {}) };
@@ -674,19 +742,31 @@ describe('start_run fixing what it proves', { timeout: 60_000 }, () => {
     const { ctx, asked } = fixSetup({ fixes: { 'csp-missing': [{ file: 'server.js', text: HEADER_SET }] } });
     await start(ctx, { inspectors: ['kerckhoffs'], fix: true });
     expect(asked).toHaveLength(1);
-    const { title, command, reason } = asked[0]!;
-    expect(title).toMatch(/^Start a run on .*shop and fix what it proves$/);
+    const { title, command, facts } = asked[0]!;
+    expect(title).toBe('Start a run that fixes what it proves');
     expect(command).toContain("claude (edits only the run's checkout)\ngit commit (in the checkout, as Pat Person <pat@example.com>)\ngit branch trimates/kerckhoffs/");
-    expect(reason).toContain("Then Claude Code fixes each finding the VM proves, in the run's checkout: it can edit files there and nowhere else, with no shell, web or MCP, so it changes nothing in your folder.");
+    const said = Object.fromEntries(facts!);
+    expect(said.Folder).toMatch(/shop$/);
+    expect(said.Runs).toMatch(/; then Claude Code, on the run's checkout only$/);
+    expect(said.Changes).toMatch(/^TRIMATES\.md gets the start command, and fixes that hold go on trimates\/kerckhoffs\/\w+; nothing else in your folder$/);
+    expect(said.Costs).toBe('time, 2 CPUs and 4 GiB while each VM runs, and your own Claude Code plan or credits');
+    const { reason } = asked[0]!;
+    // The details say what the agent may do, and agree with the folder line: it edits nothing there.
+    expect(reason).toContain("Then Claude Code fixes each finding the VM proves, in the run's checkout: it can edit files there and nowhere else, with no shell, web or MCP, so it edits nothing in your folder.");
     expect(reason).toContain('Trimates makes each commit itself, as Pat Person <pat@example.com>, and reproves the fixes in fresh VMs, up to 3 more.');
-    expect(reason).toMatch(/A fix that does not hold is tried again, up to 3 times, and its attempts are kept as patches in ~\/\.trimates\/runs\/\w+\/patches\. The fixes that hold go on a new branch, trimates\/kerckhoffs\/\w+, for you to merge or not\. It uses your own Claude Code plan or credits\./);
+    expect(reason).toMatch(/A fix that does not hold is tried again, up to 3 times, and its attempts are kept as patches in ~\/\.trimates\/runs\/\w+\/patches\. The fixes that hold go on a new branch, trimates\/kerckhoffs\/\w+, for you to merge or not\.$/);
   });
 
   it('fixes what the VM proved on a new branch, one commit under the person’s name, reproved in a fresh VM, and leaves the folder as it was', async () => {
     const { ctx, project, home, head, vms, fakes } = fixSetup({ fixes: { 'csp-missing': [{ file: 'server.js', text: HEADER_SET }] } });
     const phases: string[] = [];
-    ctx.progress = (u) => phases.push(u.run.phase);
+    const steps: string[] = [];
+    ctx.progress = (u) => (phases.push(u.run.phase), u.run.step && steps.push(`${u.run.phase} ${u.run.step}`));
     const { outcome, forModel } = await start(ctx, { inspectors: ['kerckhoffs'], fix: true });
+    expect(steps).toEqual(['prove probing', 'fix checking the fix']);
+    // What the report needs beyond the parts reaches the screen.
+    expect(outcome.run!.compared).toEqual({ compared: 1, left: [], signIn: false, pages: true, files: { checked: 0, before: 0, unchecked: 0 } });
+    expect(outcome.run!.savedStart).toBe(true);
     const branch = outcome.run!.plan.parts[0]!.branch!;
     expect(branch).toMatch(/^trimates\/kerckhoffs\/\w+$/);
     const checked = { routes: ['GET /'], answers: [{ route: 'GET /', status: 200, signIn: false }] };
@@ -704,6 +784,8 @@ describe('start_run fixing what it proves', { timeout: 60_000 }, () => {
     expect(readdirSync(runs(home))).toEqual([]);
     expect(phases.indexOf('fix')).toBeGreaterThan(phases.indexOf('prove'));
     expect(fakes.calls().map((c) => c.cwd)).toEqual([expect.stringContaining('/Library/Caches/Trimates/runs/')]);
+    // Its row under the input said what it was fixing, and which attempt, while it ran.
+    expect(ctx.agents!.runs.list().map((r) => ('doing' in r ? r.doing : undefined))).toEqual(['fixing the missing Content-Security-Policy · attempt 1 of 3']);
     // The home here is under the system's temporary folder, which the fence leaves writable, so the fence itself
     // is proved in write-fence.test.ts; this proves the agent was started to fix, with only its editing tools.
     expect(fakes.calls()[0]!.argv.join(' ')).toMatch(/--tools Read,Grep,Glob,Edit,Write --allowedTools Read,Grep,Glob,Edit,Write --permission-mode dontAsk/);

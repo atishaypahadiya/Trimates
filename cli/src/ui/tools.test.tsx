@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { FakeBrainScript } from '../test/fake-brain.js';
-import { at, body, renderAt, SCREEN_TEST_MS, shows, unmountAll } from '../test/render.js';
+import { at, body, renderAt, SCREEN_TEST_MS, shows, unmountAll, READY } from '../test/render.js';
 import { services } from '../test/services.js';
 import { App } from './app.js';
 
@@ -32,7 +32,7 @@ function app(script: FakeBrainScript, columns = 80, rows = 40) {
   return { s, r };
 }
 async function say(r: ReturnType<typeof renderAt>, text: string) {
-  await at(r, 'no agent', text);
+  await at(r, READY, text);
   await at(r, text, '\r');
 }
 

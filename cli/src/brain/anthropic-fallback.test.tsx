@@ -83,11 +83,11 @@ describe('the model that actually answered', () => {
     ]);
     const svc = { ...services(), apiBrain: (_id: string, model: string, key: string) => new AnthropicBrain(model, key, s.url) };
     const r = renderAt(<App version="0.0.1" folder={FOLDER} services={svc} />, 80);
-    await at(r, /claude-opus-5-5 · no agent$/m, 'hello');
+    await at(r, /claude-opus-5-5$/m, 'hello');
     await at(r, 'hello', '\r');
-    await at(r, (f) => f.includes('then finished elsewhere.') && /claude-opus-4-8 · no agent$/m.test(f), 'again');
+    await at(r, (f) => f.includes('then finished elsewhere.') && /claude-opus-4-8$/m.test(f), 'again');
     await at(r, 'again', '\r');
-    await shows(r, (f) => f.includes('Back on the asked model.') && /claude-opus-5-5 · no agent$/m.test(f));
+    await shows(r, (f) => f.includes('Back on the asked model.') && /claude-opus-5-5$/m.test(f));
   }, SCREEN_TEST_MS);
 });
 
@@ -97,7 +97,7 @@ describe('the hint line', () => {
       const r = renderAt(<ChatInput brain={brain} live={undefined} served={{ asked: 'claude-opus-5-5', model: 'claude-opus-4-8' }} queued={[]} history={[]} commands={COMMANDS} onSubmit={() => {}} onCommand={() => true} onStop={() => {}} />, 80);
       return r.lastFrame().split('\n').at(-1)!;
     };
-    expect(line(new FakeBrain('anthropic', 'claude-opus-5-5'))).toMatch(/claude-opus-4-8 · no agent$/);
-    expect(line(new FakeBrain('anthropic', 'claude-sonnet-5-5'))).toMatch(/claude-sonnet-5-5 · no agent$/);
+    expect(line(new FakeBrain('anthropic', 'claude-opus-5-5'))).toMatch(/claude-opus-4-8$/);
+    expect(line(new FakeBrain('anthropic', 'claude-sonnet-5-5'))).toMatch(/claude-sonnet-5-5$/);
   });
 });

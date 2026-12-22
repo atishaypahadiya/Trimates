@@ -31,7 +31,8 @@ export type PartResult = { inspector: Inspector; findings: ProvedFinding[]; coul
 // A part of a run while it goes: waiting its turn, reading, or done with what it found.
 export type LivePart = { inspector: Inspector; state: 'waiting' | 'reading' } | { inspector: Inspector; state: 'done'; result: PartResult };
 // A run as the screen shows it while it goes: its plan, the phase it is in, and each part.
-export type LiveRun = { plan: RunPlan; phase: Phase; parts: LivePart[] };
+// step: where the phase is, when it says, such as "installing" while a copy of the app is made in a VM.
+export type LiveRun = { plan: RunPlan; phase: Phase; parts: LivePart[]; step?: string };
 
 // The checkout a report-only run reads in place of the project: a worktree of the project's repository,
 // detached at HEAD, in a folder of Trimates' own under ~/Library/Caches/Trimates/runs, which no fenced program

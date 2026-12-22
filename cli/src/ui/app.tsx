@@ -33,6 +33,7 @@ import { useConversation } from './conversation.js';
 import { type HeaderInfo, headerLines } from './header-lines.js';
 import { type AgentChoice, AgentPicker } from './agent-picker.js';
 import { ModelPicker } from './model-picker.js';
+import { lingers } from './jobs.js';
 import { CommandPermission } from './permission.js';
 import type { PromptHandle } from './prompt.js';
 import { Screen, TerminalContext } from './screen.js';
@@ -44,7 +45,6 @@ import { VM_PROVER } from '../run/vm.js';
 
 export const DOUBLE_PRESS_MS = 2000;
 // A finished background shell stays under the input this long.
-const JOB_LINGER_MS = 120_000;
 // What a ! command keeps of its output, for the screen and the model.
 const BANG_LINES = 2000;
 // How long the hint line says what a selection copied.
@@ -311,6 +311,8 @@ function Shell({ version, folder, services, resume = false, dev = false, onRepor
 
   useInput((input, key) => {
     if (key.ctrl && input === 'o') {
+      // A question with details takes Ctrl+O for them.
+      if (convo.asking?.request.facts && convo.asking.request.reason) return;
       const group = ctrlOGroup(convo.entries, !!convo.live?.tools.length);
       if (!group.length) return;
       return setExpanded((now) => {
@@ -375,7 +377,9 @@ function Shell({ version, folder, services, resume = false, dev = false, onRepor
     if (choice === agentChoice && !agentGone) return;
     services.config.write({ ...services.config.read(), agent: choice });
     setAgentChoice(choice);
-    convo.append({ kind: 'note', text: choice === 'none' ? 'No coding agent now.' : `${AGENTS[choice].name} is the coding agent now. Trimates asks it read-only.` });
+    // Picking an agent never changes who the person talks to; it says so, since the footer names only the model.
+    const talking = stage.name === 'chat' ? ` You're still talking to ${modelName(stage.brain.model)}.` : '';
+    convo.append({ kind: 'note', text: choice === 'none' ? 'No coding agent now.' : `${AGENTS[choice].name} will write the fixes.${talking}` });
   };
 
   const width = contentWidth(columns);
@@ -397,7 +401,8 @@ function Shell({ version, folder, services, resume = false, dev = false, onRepor
       else blocks.push(block);
     });
     const spin = FRAMES[frame % FRAMES.length]!;
-    const running = (convo.live?.tools ?? []).filter((t) => !t.run).flatMap((t) => runningToolLine(spin, t.verb, t.target, width));
+    // A tool waiting on its question has not started, so it gets no spinner until the answer.
+    const running = (convo.live?.tools ?? []).filter((t) => !t.run && t.id !== convo.asking?.call).flatMap((t) => runningToolLine(spin, t.verb, t.target, width));
     if (running.length) {
       if (convo.entries.at(-1)?.kind === 'tool') blocks.at(-1)!.push(...running);
       else blocks.push(running);
@@ -407,7 +412,7 @@ function Shell({ version, folder, services, resume = false, dev = false, onRepor
     if (convo.live?.text) blocks.push(entryLines({ kind: 'assistant', text: convo.live.text, live: true }, width));
     if (bang) blocks.push(entryLines({ kind: 'shell', command: bang.command, output: bang.output }, width));
     return stack(blocks);
-  }, [width, rows, version, info, convo.entries, convo.live, expanded, frame, bang]);
+  }, [width, rows, version, info, convo.entries, convo.live, convo.asking, expanded, frame, bang]);
   const tail = `${convo.entries.length}:${convo.live?.text.length ?? -1}:${bang?.output.length ?? -1}`;
 
   const answer = (trusted: boolean) => {
@@ -651,7 +656,7 @@ function Shell({ version, folder, services, resume = false, dev = false, onRepor
     : jobs.list().length
       ? 'Press Ctrl+B to see background shells'
       : TIPS[sentHere.current % TIPS.length]!;
-  const shownJobs = [...jobs.list(), ...agentRuns.list()].filter((j) => j.status === 'running' || Date.now() - (j.endedAt ?? 0) < JOB_LINGER_MS);
+  const shownJobs = [...jobs.list(), ...agentRuns.list()].filter((j) => lingers(j));
   const isAgentRun = (id: string) => agentRuns.has(id);
 
   // Forgets the model in use and what it was reached with, then goes back to choosing one.
@@ -737,7 +742,6 @@ function Shell({ version, folder, services, resume = false, dev = false, onRepor
             {...(convo.served ? { served: convo.served } : {})}
             queued={queued}
             mode={mode}
-            {...(activeAgent ? { agent: AGENTS[activeAgent].binary } : {})}
             onCycleMode={cycleMode}
             folder={info.folder}
             fresh={!convo.entries.some((e) => e.kind === 'user')}

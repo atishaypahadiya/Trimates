@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { accessSync, closeSync, constants, existsSync, fstatSync, openSync, readSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { basename, delimiter, dirname, isAbsolute, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -13,8 +13,10 @@ const RUN_TIMEOUT_MS = 25 * 60_000;
 const KILL_GRACE_MS = 30_000;
 const MAX_JSON = 5 * 1024 * 1024;
 
-export type VmResult = { appStarted: boolean; probeExit: number | null; report?: string; control?: string };
-export type VmFailure = { error: string; stage?: 'machine' | 'wall' | 'provision' | 'install' | 'tool' | 'run' | 'stopped' };
+// vm: the VM the run made, and whether Lima no longer lists it once the runner has ended.
+export type VmMade = { name: string; gone: boolean };
+export type VmResult = { appStarted: boolean; probeExit: number | null; report?: string; control?: string; vm?: VmMade };
+export type VmFailure = { error: string; stage?: 'machine' | 'wall' | 'provision' | 'install' | 'tool' | 'run' | 'stopped'; vm?: VmMade };
 
 const printable = (s: string) => s.replace(/[^\x20-\x7e]/g, '').slice(0, 400);
 
@@ -103,6 +105,10 @@ function killGroup(pid: number, signal: NodeJS.Signals) {
   } catch {}
 }
 
+// Where a VM run is, as the launcher says it: making the VM, installing, starting the app, probing.
+export type VmStage = 'vm' | 'install' | 'start' | 'probe';
+const STAGE_SAID: Record<string, VmStage> = { provision: 'vm', install: 'install', run: 'start', probe: 'probe' };
+
 export type VmRequest = {
   bundle: string;
   sha: string;
@@ -119,6 +125,7 @@ export type VmRequest = {
   signal?: AbortSignal;
   launcher?: string;
   timeoutMs?: number;
+  onStage?: (stage: VmStage) => void;
 };
 
 export const VM_PROVER = { unavailable: (env: NodeJS.ProcessEnv, avoid: string[]) => vmUnavailable(env, avoid), tool: kerckhoffsTool, run: (r: VmRequest) => runInVm(r) };
@@ -157,8 +164,8 @@ export function runInVm(r: VmRequest): Promise<VmResult | VmFailure> {
   };
   const args = [r.launcher ?? LAUNCHER, '--bundle', r.bundle, '--recipe', recipeFile, '--tool', r.tool.dir, '--out', r.out];
 
-  return new Promise((done) => {
-    if (r.signal?.aborted) return done({ error: 'the run was stopped before the VM was made', stage: 'stopped' });
+  return new Promise((settle) => {
+    if (r.signal?.aborted) return settle({ error: 'the run was stopped before the VM was made', stage: 'stopped' });
     // From /, so nothing the runner runs reads the project's repository or its settings by where it started.
     const child = spawn('/bin/bash', args, { cwd: '/', env, detached: true, stdio: ['ignore', 'ignore', 'pipe'] });
     let said = '';
@@ -173,8 +180,19 @@ export function runInVm(r: VmRequest): Promise<VmResult | VmFailure> {
     const timer = setTimeout(() => stop('the VM run took longer than 25 minutes'), r.timeoutMs ?? RUN_TIMEOUT_MS);
     const onAbort = () => stop('the run was stopped while the app was being proved');
     r.signal?.addEventListener('abort', onAbort, { once: true });
+    let partial = '';
+    let at: VmStage | undefined;
     child.stderr.on('data', (chunk: Buffer) => {
-      if (said.length < 64 * 1024) said += chunk.toString('utf8');
+      const text = chunk.toString('utf8');
+      if (said.length < 64 * 1024) said += text;
+      if (!r.onStage) return;
+      const lines = (partial + text).split('\n');
+      partial = lines.pop()!.slice(-256);
+      for (const line of lines) {
+        const m = /^launch: (?:(creating) |(provision|install|run|probe)$)/.exec(line);
+        const stage = m ? (m[1] ? 'vm' : STAGE_SAID[m[2]!]) : undefined;
+        if (stage && stage !== at) r.onStage((at = stage));
+      }
     });
     const finish = (code: number | null) => {
       clearTimeout(timer);
@@ -182,12 +200,17 @@ export function runInVm(r: VmRequest): Promise<VmResult | VmFailure> {
       r.signal?.removeEventListener('abort', onAbort);
       const lines = said.split('\n').map(printable).filter(Boolean);
       const last = (prefix: RegExp) => lines.filter((l) => prefix.test(l)).at(-1);
+      // Gone only when Lima answers and no longer lists it: a list that fails says nothing.
+      const name = last(/^launch: creating trimates-[\w-]+ \(/)?.match(/^launch: creating (trimates-[\w-]+) \(/)?.[1];
+      const listed = name ? spawnSync(limactl, ['list', '-q'], { cwd: '/', env, timeout: 10_000, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }) : undefined;
+      const vm: VmMade | undefined = name ? { name, gone: listed?.status === 0 && !listed.stdout.split('\n').includes(name) } : undefined;
+      const done = (x: VmResult | VmFailure) => settle(vm ? { ...x, vm } : x);
       const stage = last(/^launch: (provision|install|run)$/)?.slice(8) as VmFailure['stage'] | undefined;
       if (stopped) return done({ error: stopped, stage: 'stopped' });
       if (code === 75) return done({ error: `this Mac was not free for a VM: ${last(/not started after|waiting, not running alongside/)?.replace(/^.*?: (not started after \d+ s: |waiting, not running alongside: )/, '') ?? 'something else was running'}`, stage: 'machine' });
       if (code === 3) return done({ error: 'the VM had a mount of this Mac, a port forwarded to it, or a wall that did not hold, so the app was not started in it', stage: 'wall' });
       if (code !== 0) {
-        const why = last(/^launch: (?!provision$|install$|run$|creating )/)?.slice(8);
+        const why = last(/^launch: (?!provision$|install$|run$|probe$|creating )/)?.slice(8);
         return done({ error: `the VM run failed${stage ? ` during ${stage}` : ''} (exit ${code ?? 'none'})${why ? `: ${why}` : ''}`, ...(stage ? { stage } : {}) });
       }
       const run = readOut(join(r.out, 'run.json'));

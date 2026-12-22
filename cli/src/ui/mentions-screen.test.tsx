@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import type { FakeBrainScript } from '../test/fake-brain.js';
-import { at, renderAt, SCREEN_TEST_MS, screen, shows, unmountAll } from '../test/render.js';
+import { at, renderAt, SCREEN_TEST_MS, screen, shows, unmountAll, READY } from '../test/render.js';
 import { services } from '../test/services.js';
 import { App } from './app.js';
 
@@ -28,7 +28,6 @@ function app(columns: number, script: FakeBrainScript = {}) {
 // What is under the input box: the menu, or the hint line.
 const below = (frame: string) => screen(frame).below.join('\n');
 const box = (frame: string) => screen(frame).box[1]!;
-const READY = 'no agent';
 
 describe('@ in the input', () => {
   for (const columns of [80, 120])

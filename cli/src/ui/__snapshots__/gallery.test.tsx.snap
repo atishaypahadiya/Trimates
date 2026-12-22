@@ -54,7 +54,7 @@ exports[`every component > A big paste, collapsed at 60 columns 1`] = `
   ─────────────────────────────────────────────────────────
   > [pasted 40 lines]
   ─────────────────────────────────────────────────────────
-  ▸ ask on writes                claude-opus-5-5 · no agent"
+  ▸ ask on writes · / for commands          claude-opus-5-5"
 `;
 
 exports[`every component > A big paste, collapsed at 80 columns 1`] = `
@@ -63,7 +63,7 @@ exports[`every component > A big paste, collapsed at 80 columns 1`] = `
   ─────────────────────────────────────────────────────────────────────────────
   > [pasted 40 lines]
   ─────────────────────────────────────────────────────────────────────────────
-  ▸ ask on writes (shift+tab) · / for commands       claude-opus-5-5 · no agent"
+  ▸ ask on writes (shift+tab) · / for commands                  claude-opus-5-5"
 `;
 
 exports[`every component > A big paste, collapsed at 120 columns 1`] = `
@@ -72,7 +72,7 @@ exports[`every component > A big paste, collapsed at 120 columns 1`] = `
   ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
   > [pasted 40 lines]
   ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-  ▸ ask on writes (shift+tab to cycle) · / for commands                                      claude-opus-5-5 · no agent"
+  ▸ ask on writes (shift+tab to cycle) · / for commands                                                 claude-opus-5-5"
 `;
 
 exports[`every component > A dangerous command at 60 columns 1`] = `
@@ -162,7 +162,7 @@ exports[`every component > A message queued while a reply runs at 60 columns 1`]
   ─────────────────────────────────────────────────────────
   > Press up to edit queued messages
   ─────────────────────────────────────────────────────────
-  ▸ ask on writes · esc          claude-opus-5-5 · no agent"
+  ▸ ask on writes · esc to interrupt        claude-opus-5-5"
 `;
 
 exports[`every component > A message queued while a reply runs at 80 columns 1`] = `
@@ -175,7 +175,7 @@ exports[`every component > A message queued while a reply runs at 80 columns 1`]
   ─────────────────────────────────────────────────────────────────────────────
   > Press up to edit queued messages
   ─────────────────────────────────────────────────────────────────────────────
-  ▸ ask on writes (shift+tab) · esc to interrupt     claude-opus-5-5 · no agent"
+  ▸ ask on writes (shift+tab) · esc to interrupt                claude-opus-5-5"
 `;
 
 exports[`every component > A message queued while a reply runs at 120 columns 1`] = `
@@ -188,7 +188,7 @@ exports[`every component > A message queued while a reply runs at 120 columns 1`
   ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
   > Press up to edit queued messages
   ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-  ▸ ask on writes (shift+tab to cycle) · esc to interrupt                                    claude-opus-5-5 · no agent"
+  ▸ ask on writes (shift+tab to cycle) · esc to interrupt                                               claude-opus-5-5"
 `;
 
 exports[`every component > A run's plan at 60 columns 1`] = `
@@ -558,7 +558,7 @@ exports[`every component > Background shells at 60 columns 1`] = `
     ⠋ Shell · pytest · running 18s
     ● Shell · npm run build · done (12s)
     ✗ Shell · npm run lint · exit 1 (19s)
-  ▸ ask on writes · ← 1 job      claude-opus-5-5 · no agent"
+  ▸ ask on writes · ← 1 job                 claude-opus-5-5"
 `;
 
 exports[`every component > Background shells at 80 columns 1`] = `
@@ -570,7 +570,7 @@ exports[`every component > Background shells at 80 columns 1`] = `
     ⠋ Shell · pytest · running 18s
     ● Shell · npm run build · done (12s)
     ✗ Shell · npm run lint · exit 1 (19s)
-  ▸ ask on writes · / for commands · ← 1 job         claude-opus-5-5 · no agent"
+  ▸ ask on writes (shift+tab) · / for commands · ← 1 job        claude-opus-5-5"
 `;
 
 exports[`every component > Background shells at 120 columns 1`] = `
@@ -582,7 +582,7 @@ exports[`every component > Background shells at 120 columns 1`] = `
     ⠋ Shell · pytest · running 18s
     ● Shell · npm run build · done (12s)
     ✗ Shell · npm run lint · exit 1 (19s)
-  ▸ ask on writes (shift+tab to cycle) · / for commands · ← 1 job                            claude-opus-5-5 · no agent"
+  ▸ ask on writes (shift+tab to cycle) · / for commands · ← 1 job                                       claude-opus-5-5"
 `;
 
 exports[`every component > Ctrl+C once at 60 columns 1`] = `
@@ -591,7 +591,7 @@ exports[`every component > Ctrl+C once at 60 columns 1`] = `
   ─────────────────────────────────────────────────────────
   >
   ─────────────────────────────────────────────────────────
-  press Ctrl+C again to exit     claude-opus-5-5 · no agent"
+  press Ctrl+C again to exit                claude-opus-5-5"
 `;
 
 exports[`every component > Ctrl+C once at 80 columns 1`] = `
@@ -600,7 +600,7 @@ exports[`every component > Ctrl+C once at 80 columns 1`] = `
   ─────────────────────────────────────────────────────────────────────────────
   >
   ─────────────────────────────────────────────────────────────────────────────
-  press Ctrl+C again to exit                         claude-opus-5-5 · no agent"
+  press Ctrl+C again to exit                                    claude-opus-5-5"
 `;
 
 exports[`every component > Ctrl+C once at 120 columns 1`] = `
@@ -609,7 +609,7 @@ exports[`every component > Ctrl+C once at 120 columns 1`] = `
   ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
   >
   ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-  press Ctrl+C again to exit                                                                 claude-opus-5-5 · no agent"
+  press Ctrl+C again to exit                                                                            claude-opus-5-5"
 `;
 
 exports[`every component > Diff at 60 columns 1`] = `
@@ -720,7 +720,7 @@ exports[`every component > Input box and hint line at 60 columns 1`] = `
   ─────────────────────────────────────────────────────────
   >
   ─────────────────────────────────────────────────────────
-  ▸ ask on writes                claude-opus-5-5 · no agent"
+  ▸ ask on writes · / for commands          claude-opus-5-5"
 `;
 
 exports[`every component > Input box and hint line at 80 columns 1`] = `
@@ -729,7 +729,7 @@ exports[`every component > Input box and hint line at 80 columns 1`] = `
   ─────────────────────────────────────────────────────────────────────────────
   >
   ─────────────────────────────────────────────────────────────────────────────
-  ▸ ask on writes (shift+tab) · / for commands       claude-opus-5-5 · no agent"
+  ▸ ask on writes (shift+tab) · / for commands                  claude-opus-5-5"
 `;
 
 exports[`every component > Input box and hint line at 120 columns 1`] = `
@@ -738,7 +738,7 @@ exports[`every component > Input box and hint line at 120 columns 1`] = `
   ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
   >
   ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-  ▸ ask on writes (shift+tab to cycle) · / for commands                                      claude-opus-5-5 · no agent"
+  ▸ ask on writes (shift+tab to cycle) · / for commands                                                 claude-opus-5-5"
 `;
 
 exports[`every component > Interrupted at 60 columns 1`] = `
@@ -780,7 +780,7 @@ exports[`every component > Parallel work under the input at 60 columns 1`] = `
     ● Kerckhoffs · proving · 3 of 7
     ● Erlang · ramping · 400 users
     ● Itten · cross-check · judging · 2 of 5 pages
-  ▸ ask on writes · ← 3 agents   claude-opus-5-5 · no agent"
+  ▸ ask on writes · esc · ← 3 agents        claude-opus-5-5"
 `;
 
 exports[`every component > Parallel work under the input at 80 columns 1`] = `
@@ -792,7 +792,7 @@ exports[`every component > Parallel work under the input at 80 columns 1`] = `
     ● Kerckhoffs · proving · 3 of 7
     ● Erlang · ramping · 400 users
     ● Itten · cross-check · judging · 2 of 5 pages
-  ▸ ask on writes · esc to interrupt · ← 3 agents    claude-opus-5-5 · no agent"
+  ▸ ask on writes (shift+tab) · esc to interrupt · ← 3 agents   claude-opus-5-5"
 `;
 
 exports[`every component > Parallel work under the input at 120 columns 1`] = `
@@ -804,7 +804,7 @@ exports[`every component > Parallel work under the input at 120 columns 1`] = `
     ● Kerckhoffs · proving · 3 of 7
     ● Erlang · ramping · 400 users
     ● Itten · cross-check · judging · 2 of 5 pages
-  ▸ ask on writes (shift+tab to cycle) · esc to interrupt · ← 3 agents                       claude-opus-5-5 · no agent"
+  ▸ ask on writes (shift+tab to cycle) · esc to interrupt · ← 3 agents                                  claude-opus-5-5"
 `;
 
 exports[`every component > Permission at 60 columns 1`] = `

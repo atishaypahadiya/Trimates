@@ -14,6 +14,12 @@ Trimates draws the report at the end of a run itself, the same whatever model yo
 
 Replies can hold tables, and prose runs to 100 columns.
 
+### The screens
+
+The question before a run is five short lines: the folder, then what it reads, runs, changes and costs. Ctrl+O shows the details. Nothing spins while a question waits.
+
+While a run proves or fixes, it says which step it is on and which fix the agent is trying. A run you stop says where it stopped and whether its VM is gone, as Lima reports it. The footer shows only the model.
+
 ## 0.4.0
 
 ### Fixes

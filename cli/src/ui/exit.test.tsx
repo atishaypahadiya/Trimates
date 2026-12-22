@@ -26,7 +26,7 @@ describe('Ctrl+C', () => {
     await at(r, (f) => typed(f) === '  > half a thought', CTRL_C);
     const { box, below } = screen(await shows(r, (f) => /press Ctrl\+C again to exit/.test(notice(f))));
     expect(box[1]).toMatch(/^ {2}> Ask Trimates anything, or type \/ for commands$/);
-    expect(below[0]).toMatch(/^ {2}press Ctrl\+C again to exit +claude-opus-5-5 · no agent$/);
+    expect(below[0]).toMatch(/^ {2}press Ctrl\+C again to exit +claude-opus-5-5$/);
     r.stdin.write(CTRL_C);
     await expect(r.instance.waitUntilExit()).resolves.toBeUndefined();
   }, SCREEN_TEST_MS);

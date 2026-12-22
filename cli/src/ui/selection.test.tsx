@@ -2,7 +2,7 @@ import { EventEmitter } from 'node:events';
 import stringWidth from 'string-width';
 import { afterEach, describe, expect, it } from 'vitest';
 import { TerminalInput } from '../term/terminal.js';
-import { at, renderAt, SCREEN_TEST_MS, shows, unmountAll } from '../test/render.js';
+import { at, renderAt, SCREEN_TEST_MS, shows, unmountAll, READY } from '../test/render.js';
 import { FOLDER, services } from '../test/services.js';
 import { App } from './app.js';
 import { type Entry, entryLines, stack } from './blocks.js';
@@ -129,7 +129,7 @@ async function app(options: { clipboard?: (text: string) => Promise<void>; rows?
     80,
     options.rows ?? 40,
   );
-  await at(r, 'no agent', 'show me');
+  await at(r, READY, 'show me');
   await at(r, 'show me', '\r');
   await shows(r, 'dry-run');
   // The terminal hands a report to the screen as it reads it, and the screen acts on it then, keeping what a

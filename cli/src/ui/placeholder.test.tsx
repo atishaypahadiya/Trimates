@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { at, renderAt, SCREEN_TEST_MS, screen, shows, unmountAll } from '../test/render.js';
+import { at, renderAt, SCREEN_TEST_MS, screen, shows, unmountAll, READY } from '../test/render.js';
 import { FOLDER, services } from '../test/services.js';
 import { App } from './app.js';
 import { placeholderFor } from './chat.js';
@@ -19,19 +19,19 @@ describe('the empty box', () => {
   it('invites a first question, from the fourth column, with the cursor on its first letter', async () => {
     const r = chat();
     // The cursor block takes the place of the A, so nothing moves right.
-    expect(box(await shows(r, 'no agent'))).toBe(PLACEHOLDER);
+    expect(box(await shows(r, READY))).toBe(PLACEHOLDER);
   }, SCREEN_TEST_MS);
 
   it('goes at the first key and comes back when the box is empty again', async () => {
     const r = chat();
-    await at(r, 'no agent', 'w');
+    await at(r, READY, 'w');
     expect(box(await at(r, (f) => !boxHas('Ask')(f), '\x7f'))).toBe('  > w');
     expect(box(await shows(r, boxHas('Ask')))).toBe(PLACEHOLDER);
   }, SCREEN_TEST_MS);
 
   it('after a lone !, says where the command would run', async () => {
     const r = chat();
-    await at(r, 'no agent', '!');
+    await at(r, READY, '!');
     expect(box(await at(r, boxHas('!'), 'l'))).toBe('  ! run shell command in ~/projects/shop');
     expect(box(await shows(r, boxHas('l')))).toBe('  ! l');
   }, SCREEN_TEST_MS);
@@ -39,7 +39,7 @@ describe('the empty box', () => {
   it('while a reply runs, offers to queue; with a queue, says how to edit it; once going, says nothing', async () => {
     // Parts far enough apart that a slow machine still queues the second message before the first reply ends.
     const r = chat({ delayMs: 400, replies: [['one ', 'two ', 'three'], ['next']] });
-    await at(r, 'no agent', 'first\r');
+    await at(r, READY, 'first\r');
     expect(box(await at(r, 'esc to interrupt', 'second\r'))).toBe('  > Type to queue a follow-up message...');
     expect(box(await shows(r, 'Queued'))).toBe('  > Press up to edit queued messages');
     await shows(r, /^ {2}● next$/m);

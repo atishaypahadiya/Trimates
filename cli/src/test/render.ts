@@ -144,6 +144,9 @@ export async function shows(r: Screen, shown: Shown, ms = SHOWS_MS): Promise<str
 }
 
 // Keys for a screen once shows has it: one typed before, while the last step is still drawing, can be lost.
+// The footer's mode, drawn with the input once the screen takes keys.
+export const READY = /^ {2}▸{1,2} (ask on writes|auto mode on|read-only)/m;
+
 export async function at(r: Screen, shown: Shown, ...keys: string[]): Promise<string> {
   const frame = await shows(r, shown);
   for (const key of keys) {

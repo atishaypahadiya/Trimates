@@ -3,7 +3,7 @@ import { startSignIn } from '../auth/chatgpt.js';
 import type { UserConfig } from '../config/store.js';
 import { MemoryConfigStore } from '../config/store.js';
 import { fakeChatGPT, type FakeChatGPT, ISSUED_CLIENT } from '../test/fake-chatgpt.js';
-import { at, renderAt, SCREEN_TEST_MS, shows, unmountAll } from '../test/render.js';
+import { at, renderAt, SCREEN_TEST_MS, shows, unmountAll, READY } from '../test/render.js';
 import { FOLDER, services } from '../test/services.js';
 import { App } from './app.js';
 
@@ -16,7 +16,7 @@ afterEach(async () => {
 const SETUP = 'How should Trimates connect';
 
 async function logout(r: ReturnType<typeof renderAt>) {
-  await at(r, 'no agent', '/logout');
+  await at(r, READY, '/logout');
   await at(r, '/logout', '\r');
   return shows(r, SETUP);
 }

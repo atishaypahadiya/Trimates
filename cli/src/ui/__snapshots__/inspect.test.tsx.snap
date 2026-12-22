@@ -289,22 +289,22 @@ exports[`a Kerckhoffs scan on the screen > says what it found in one line, and C
 
 exports[`a Kerckhoffs scan on the screen > shows a row while it scans and ← 1 scan in the footer, without asking, at 60 columns 1`] = `
 "    ⠋ Kerckhoffs · scanning · 4s
-  ▸ ask on writes · ← 1 scan     claude-opus-5-5 · no agent"
+  ▸ ask on writes · esc · ← 1 scan          claude-opus-5-5"
 `;
 
 exports[`a Kerckhoffs scan on the screen > shows a row while it scans and ← 1 scan in the footer, without asking, at 80 columns 1`] = `
 "    ⠋ Kerckhoffs · scanning · 4s
-  ▸ ask on writes · esc to interrupt · ← 1 scan      claude-opus-5-5 · no agent"
+  ▸ ask on writes (shift+tab) · esc to interrupt · ← 1 scan     claude-opus-5-5"
 `;
 
 exports[`a Kerckhoffs scan on the screen > shows a row while it scans and ← 1 scan in the footer, without asking, at 105 columns 1`] = `
 "    ⠋ Kerckhoffs · scanning · 4s
-  ▸ ask on writes (shift+tab to cycle) · esc to interrupt · ← 1 scan          claude-opus-5-5 · no agent"
+  ▸ ask on writes (shift+tab to cycle) · esc to interrupt · ← 1 scan                     claude-opus-5-5"
 `;
 
 exports[`a Kerckhoffs scan on the screen > shows a row while it scans and ← 1 scan in the footer, without asking, at 120 columns 1`] = `
 "    ⠋ Kerckhoffs · scanning · 4s
-  ▸ ask on writes (shift+tab to cycle) · esc to interrupt · ← 1 scan                         claude-opus-5-5 · no agent"
+  ▸ ask on writes (shift+tab to cycle) · esc to interrupt · ← 1 scan                                    claude-opus-5-5"
 `;
 
 exports[`an Erlang scan of a service whose .env.example holds secrets > names the key and the file, and no value reaches the screen, the findings, the model or the saved session 1`] = `
@@ -357,7 +357,7 @@ exports[`an Erlang scan of a service whose .env.example holds secrets > names th
 exports[`an Itten check on the screen > asks first, naming the page and the one port the browser may reach, at 60 columns 1`] = `
 "  > how does my landing page look?
 
-  ⠋ Running Itten
+
 
 
 
@@ -397,7 +397,7 @@ exports[`an Itten check on the screen > asks first, naming the page and the one 
 exports[`an Itten check on the screen > asks first, naming the page and the one port the browser may reach, at 80 columns 1`] = `
 "  > how does my landing page look?
 
-  ⠋ Running Itten
+
 
 
 
@@ -437,7 +437,7 @@ exports[`an Itten check on the screen > asks first, naming the page and the one 
 exports[`an Itten check on the screen > asks first, naming the page and the one port the browser may reach, at 105 columns 1`] = `
 "  > how does my landing page look?
 
-  ⠋ Running Itten
+
 
 
 
@@ -474,7 +474,7 @@ exports[`an Itten check on the screen > asks first, naming the page and the one 
 exports[`an Itten check on the screen > asks first, naming the page and the one port the browser may reach, at 120 columns 1`] = `
 "  > how does my landing page look?
 
-  ⠋ Running Itten
+
 
 
 
@@ -716,20 +716,20 @@ exports[`an Itten check on the screen > says what it found in one line, and Ctrl
 
 exports[`an Itten check on the screen > shows a row while it checks and ← 1 scan in the footer, at 60 columns 1`] = `
 "    ⠋ Itten · scanning · 4s
-  ▸ ask on writes · ← 1 scan     claude-opus-5-5 · no agent"
+  ▸ ask on writes · esc · ← 1 scan          claude-opus-5-5"
 `;
 
 exports[`an Itten check on the screen > shows a row while it checks and ← 1 scan in the footer, at 80 columns 1`] = `
 "    ⠋ Itten · scanning · 4s
-  ▸ ask on writes · esc to interrupt · ← 1 scan      claude-opus-5-5 · no agent"
+  ▸ ask on writes (shift+tab) · esc to interrupt · ← 1 scan     claude-opus-5-5"
 `;
 
 exports[`an Itten check on the screen > shows a row while it checks and ← 1 scan in the footer, at 105 columns 1`] = `
 "    ⠋ Itten · scanning · 4s
-  ▸ ask on writes (shift+tab to cycle) · esc to interrupt · ← 1 scan          claude-opus-5-5 · no agent"
+  ▸ ask on writes (shift+tab to cycle) · esc to interrupt · ← 1 scan                     claude-opus-5-5"
 `;
 
 exports[`an Itten check on the screen > shows a row while it checks and ← 1 scan in the footer, at 120 columns 1`] = `
 "    ⠋ Itten · scanning · 4s
-  ▸ ask on writes (shift+tab to cycle) · esc to interrupt · ← 1 scan                         claude-opus-5-5 · no agent"
+  ▸ ask on writes (shift+tab to cycle) · esc to interrupt · ← 1 scan                                    claude-opus-5-5"
 `;

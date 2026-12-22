@@ -51,11 +51,3 @@ exports[`/agent > lists the four agents, each found one with its version and eac
 
   ↑↓ to move · enter to choose · esc to go back"
 `;
-
-exports[`/agent > names the agent at the right of the footer at 60 columns 1`] = `"  ▸ ask on writes                  claude-opus-5-5 · claude"`;
-
-exports[`/agent > names the agent at the right of the footer at 80 columns 1`] = `"  ▸ ask on writes (shift+tab) · / for commands         claude-opus-5-5 · claude"`;
-
-exports[`/agent > names the agent at the right of the footer at 105 columns 1`] = `"  ▸ ask on writes (shift+tab to cycle) · / for commands                         claude-opus-5-5 · claude"`;
-
-exports[`/agent > names the agent at the right of the footer at 120 columns 1`] = `"  ▸ ask on writes (shift+tab to cycle) · / for commands                                        claude-opus-5-5 · claude"`;

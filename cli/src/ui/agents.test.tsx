@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { fakeAgents, gone } from '../test/fake-agents.js';
-import { at, panel, renderAt, SCREEN_TEST_MS, screen, shows, unmountAll } from '../test/render.js';
+import { at, panel, READY, renderAt, SCREEN_TEST_MS, screen, shows, unmountAll } from '../test/render.js';
 import { FOLDER, services } from '../test/services.js';
 import { App } from './app.js';
 
@@ -22,8 +22,6 @@ function chat(config: Record<string, unknown> = {}, columns = 80) {
   const r = renderAt(<App version="0.0.1" folder={FOLDER} services={s} />, columns);
   return { s, r };
 }
-// The footer, there from the first frame whichever agent it names.
-const READY = 'claude-opus-5-5 ·';
 const PICKER = 'Which coding agent?';
 async function command(r: ReturnType<typeof renderAt>, name: string) {
   await at(r, READY, name);
@@ -43,27 +41,25 @@ describe('/agent', () => {
       expect(panel(await shows(r, PICKER))).toMatchSnapshot();
     }, SCREEN_TEST_MS);
 
-  it('moves past the agents that are not installed, saves the choice, and the footer names it at once', async () => {
+  it('moves past the agents that are not installed, saves the choice, and says who writes the fixes and who the person still talks to', async () => {
     const { s, r } = chat();
-    await shows(r, 'no agent');
+    await shows(r, READY);
     await command(r, '/agent');
     // It opens on the choice in use, none; up goes past Codex and Grok Build, which cannot be chosen.
     await at(r, (f) => f.includes(PICKER) && /❯ None \(no agent\) +current/.test(f), UP, UP);
     await at(r, /❯ Claude Code +2\.1\.352/, DOWN);
     await at(r, /❯ Antigravity +1\.5\.25/, '\r');
-    const picked = await shows(r, 'Antigravity is the coding agent now. Trimates asks it read-only.');
-    expect(footer(picked)).toMatch(/claude-opus-5-5 · agy$/);
+    const picked = await shows(r, "Antigravity will write the fixes. You're still talking to claude-opus-5-5.");
+    expect(footer(picked)).toMatch(/ claude-opus-5-5$/);
     expect(s.config.read().agent).toBe('agy');
   }, SCREEN_TEST_MS);
 
   it('opens on the agent in use and marks it, and Esc keeps it', async () => {
     const { s, r } = chat({ agent: 'agy' });
-    await shows(r, /· agy$/m);
     await command(r, '/agent');
     expect(await at(r, PICKER, '\x1b')).toMatch(/❯ Antigravity +1\.5\.25 · current/);
-    const kept = await shows(r, (f) => !f.includes(PICKER));
+    await shows(r, (f) => !f.includes(PICKER));
     expect(s.config.read().agent).toBe('agy');
-    expect(footer(kept)).toMatch(/· agy$/);
   }, SCREEN_TEST_MS);
 
   it('can choose no agent', async () => {
@@ -73,19 +69,21 @@ describe('/agent', () => {
     await at(r, /❯ None \(no agent\)/, '\r');
     const none = await shows(r, 'No coding agent now.');
     expect(s.config.read().agent).toBe('none');
-    expect(footer(none)).toMatch(/· no agent$/);
+    expect(footer(none)).toMatch(/ claude-opus-5-5$/);
   }, SCREEN_TEST_MS);
 
   for (const columns of [60, 80, 105, 120])
-    it(`names the agent at the right of the footer at ${columns} columns`, async () => {
+    it(`shows only the model at the right of the footer, whichever agent is chosen, at ${columns} columns`, async () => {
       const { r } = chat({ agent: 'claude' }, columns);
-      expect(footer(await shows(r, /· claude$/m))).toMatchSnapshot();
+      const shown = footer(await shows(r, READY));
+      expect(shown).toMatch(/ claude-opus-5-5$/);
+      expect(shown).not.toMatch(/claude$|no agent/);
     }, SCREEN_TEST_MS);
 
   it('falls back to no agent, with one note, when the saved one is gone from PATH, and keeps the choice for when it is back', async () => {
     const { s, r } = chat({ agent: 'codex' });
     const note = await shows(r, (f) => flat(f).includes('Codex is no longer on your PATH, so no coding agent is in use. /agent chooses another.'));
-    expect(footer(note)).toMatch(/· no agent$/);
+    expect(footer(note)).toMatch(/ claude-opus-5-5$/);
     expect(s.config.read().agent).toBe('codex');
     // Looking again, as /agent does, says nothing new.
     await command(r, '/agent');
@@ -98,10 +96,10 @@ describe('/agent', () => {
   it('says which agent is in use in /status', async () => {
     const before = fake.versions().length;
     const { r } = chat({ agent: 'claude' });
-    // The footer names the saved agent at once, and nothing on screen marks the look on PATH back, which finds
+    // Nothing on screen marks the look on PATH back, which finds
     // the version: each agent found answers --version, and the look is back once every one has, and exited.
     const probes = () => fake.versions().slice(before);
-    await shows(r, (f) => /· claude$/m.test(f) && probes().length === 2);
+    await shows(r, (f) => READY.test(f) && probes().length === 2);
     for (const probe of probes()) expect(await gone(probe.pid, 5000)).toBe(true);
     await command(r, '/status');
     await shows(r, /Agent +Claude Code 2\.1\.352, read-only/);

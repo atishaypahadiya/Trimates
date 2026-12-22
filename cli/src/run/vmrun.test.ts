@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { VM_SIZE } from '../tools/run.js';
 
 const VMRUN = join(import.meta.dirname, '..', '..', 'vmrun');
 const read = (path: string) => readFileSync(join(VMRUN, path), 'utf8');
@@ -27,6 +28,11 @@ describe("the proving VM's settings", () => {
     expect(guest).toMatch(/^valid_recipe\ncase \$stage in$/m);
   });
 
+  it('makes the VM the size the run question says it costs', () => {
+    expect(read('host/launch.sh')).toMatch(/^bundle='' recipe='' tool='' out='' cpus=2 memory=4 keep=false$/m);
+    expect(VM_SIZE).toBe('2 CPUs and 4 GiB');
+  });
+
   it('boots a pinned image, each by its digest', () => {
     const images = [...lima.matchAll(/- location: "(.+)"\n {4}arch: (\w+)\n {4}digest: "sha256:([0-9a-f]{64})"/g)];
     expect(images.map((m) => m[2])).toEqual(['aarch64', 'x86_64']);
@@ -51,6 +57,17 @@ describe("the proving VM's settings", () => {
     expect(run.indexOf('phase wall-run wall_run')).toBeLessThan(run.indexOf('phase canary canary'));
     expect(run.indexOf('phase canary canary')).toBeLessThan(run.indexOf('systemd-run'));
     expect(guest).toMatch(/holds: \(\(\$probes \| length\) == \$asked and \(\$probes \| all\(\.result == "blocked"\)\)/);
+  });
+
+  it('says when the probe starts, once the app answers, and only the run stage can say it, never the install stage', () => {
+    const guest = read('guest/guest.sh');
+    const run = guest.slice(guest.indexOf('run_stage() {'));
+    expect(run.indexOf('echo "guest: stage probe" >&2')).toBeGreaterThan(run.indexOf('if [[ $ready == true ]]; then'));
+    expect(run.indexOf('echo "guest: stage probe" >&2')).toBeLessThan(run.indexOf('as_probe 300 /opt/vmrun/control.mjs "$control_mode"'));
+    const launch = read('host/launch.sh');
+    expect(launch).toMatch(/^said\(\) \{ guest \/opt\/vmrun\/guest\.sh "\$1" 2>&1 \| tee >\(grep --line-buffered -x 'guest: stage probe' \| sed -u 's\/\^guest: stage \/launch: \/' >&2\) \| capped; return "\$\{PIPESTATUS\[0\]\}"; \}$/m);
+    expect(launch).toMatch(/^said run$/m);
+    expect(launch).toMatch(/^stage install$/m);
   });
 
   it('counts a wall probe that said nothing, or anything but blocked, as one that got through', () => {

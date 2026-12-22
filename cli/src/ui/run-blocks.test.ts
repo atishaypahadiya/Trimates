@@ -1,3 +1,4 @@
+import { extract } from './selection.js';
 import { describe, expect, it } from 'vitest';
 import { FIX_PHASES, type PartResult, PHASES, type ProvedFinding, type RunPlan } from '../run/types.js';
 import { collapsible, ctrlOGroup, type Entry, entryLines, runningRunLines } from './blocks.js';
@@ -55,6 +56,11 @@ describe("a run's plan", () => {
       const name = lines[1]!.find((s) => s.text === 'Kerckhoffs')!;
       expect(name.color).toBe(INSPECTORS.kerckhoffs.color);
       expect(name.bold).toBe(true);
+    });
+
+    it(`copies a part's line with the gap between its name and branch as spaces, at ${columns} columns`, () => {
+      const lines = entryLines(plan(), width);
+      expect(extract(lines, { start: { line: 1, col: 0 }, end: { line: 1, col: Infinity } })).toBe('Kerckhoffs  trimates/kerckhoffs/k3fqa2mz');
     });
 
     it(`shows every branch exactly, wrapping a long one under its own column, at ${columns} columns`, () => {
@@ -236,6 +242,13 @@ describe('a run as it goes', () => {
       expect(phases.filter((s) => /\w/.test(s.text) && !s.bold).every((s) => s.dim)).toBe(true);
       expect(text(parts!)).toEqual(['● Kerckhoffs · 1 issue']);
     });
+
+  it('names the stage of the phase it is in beside it', () => {
+    const [planBlock] = runningRunLines('⠙', { plan: p, phase: 'prove', step: 'installing', parts: [{ inspector: 'kerckhoffs', state: 'waiting' }] }, 80);
+    const phases = planBlock!.find((l) => lineText(l).includes('route →'))!;
+    expect(lineText(phases).trim()).toBe('route → plan → read → prove · installing → result');
+    expect(phases.filter((s) => s.bold).map((s) => s.text)).toEqual(['prove · installing']);
+  });
 
   it('shows no parts until one is done', () => {
     expect(runningRunLines('⠙', { plan: (plan() as Extract<Entry, { kind: 'run-plan' }>).plan, phase: 'plan', parts: [{ inspector: 'kerckhoffs', state: 'waiting' }] }, 80)).toHaveLength(1);

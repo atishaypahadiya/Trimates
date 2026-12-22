@@ -98,10 +98,17 @@ export function inspectorState(job: Job, now = Date.now()): string {
   return `${'timedOut' in job && job.timedOut ? 'timed out' : 'failed'} · ${s}s`;
 }
 
+// How long a row stays under the input once its job has ended, so the person sees how it went.
+export const JOB_LINGER_MS = 120_000;
+
+// A row stays while its job runs, then a while longer; a fix attempt's goes as it ends, since the run's own
+// report says how each attempt went.
+export const lingers = (job: Job, now = Date.now()) => job.status === 'running' || (!('doing' in job && job.doing) && now - (job.endedAt ?? 0) < JOB_LINGER_MS);
+
 // A coding agent's row: what it is doing and for how long, in whole seconds as it counts.
 export function agentState(job: Job, now = Date.now()): string {
   const s = Math.max(0, Math.round(((job.endedAt ?? now) - job.startedAt) / 1000));
-  if (job.status === 'running') return `analyzing · ${s}s`;
+  if (job.status === 'running') return `${('doing' in job && typeof job.doing === 'string' && job.doing) || 'analyzing'} · ${s}s`;
   if (job.status === 'done') return `answered · ${s}s`;
   if (job.status === 'stopped') return `stopped · ${s}s`;
   return `${'timedOut' in job && job.timedOut ? 'timed out' : `exit ${job.exitCode ?? '?'}`} · ${s}s`;

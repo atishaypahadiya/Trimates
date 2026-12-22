@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { BrainError } from '../brain/brain.js';
 import type { FakeBrainScript } from '../test/fake-brain.js';
-import { at, panel, renderAt, SCREEN_TEST_MS, shows, unmountAll } from '../test/render.js';
+import { at, panel, renderAt, SCREEN_TEST_MS, shows, unmountAll, READY } from '../test/render.js';
 import { CONNECTED, FOLDER, services } from '../test/services.js';
 import { App } from './app.js';
 
@@ -19,7 +19,7 @@ function chat(script: FakeBrainScript = { models: ANTHROPIC_MODELS }, config = {
 const DOWN = '\x1b[B';
 const PICKER = 'Which model?';
 async function say(r: ReturnType<typeof renderAt>, text: string) {
-  await at(r, 'no agent', text);
+  await at(r, READY, text);
   await at(r, text, '\r');
 }
 
@@ -38,7 +38,7 @@ describe('/model', () => {
     await at(r, (f) => f.includes(PICKER) && /❯ claude-opus-5-5/.test(f), DOWN);
     await at(r, /❯ claude-fable-5-2/, DOWN);
     await at(r, /❯ claude-sonnet-5-5/, '\r');
-    await shows(r, (f) => f.includes('Now talking to claude-sonnet-5-5.') && /claude-sonnet-5-5 · no agent$/m.test(f));
+    await shows(r, (f) => f.includes('Now talking to claude-sonnet-5-5.') && /claude-sonnet-5-5$/m.test(f));
     expect(s.config.read().brain).toEqual({ ...CONNECTED, model: 'claude-sonnet-5-5' });
     await say(r, 'and now?');
     await shows(r, 'second');
@@ -71,7 +71,7 @@ describe('/model', () => {
     const { s, r } = chat();
     await say(r, '/model');
     await at(r, PICKER, '\x1b');
-    expect(await shows(r, (f) => !f.includes(PICKER))).toMatch(/claude-opus-5-5 · no agent$/m);
+    expect(await shows(r, (f) => !f.includes(PICKER))).toMatch(/claude-opus-5-5$/m);
     expect(s.config.read().brain).toEqual(CONNECTED);
   }, SCREEN_TEST_MS);
 

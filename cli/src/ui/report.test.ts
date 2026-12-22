@@ -171,6 +171,30 @@ describe("a run's report", () => {
   });
 });
 
+describe('a stopped run', () => {
+  const stoppedPart: PartResult = { inspector: 'kerckhoffs', unproved: 'the copy in the VM could not be tried: the run was stopped while the app was being proved', findings: [k({ rule: 'csp-missing', file: 'server.js', line: 2, proof: { state: 'couldnt-test', reason: 'the copy in the VM could not be tried: the run was stopped while the app was being proved' } })] };
+
+  it('says where it stopped, that the VM is gone once Lima says so, and that nothing changed, with no coloured dot', () => {
+    const lines = reportLines({ parts: [stoppedPart], plan: { ...PLAN, fix: false }, stopped: { phase: 'prove', vms: [{ name: 'trimates-x', gone: true }] } }, 102);
+    expect(text(lines)[0]).toBe('● Kerckhoffs · 1 to review');
+    expect(lines[0]![0]).toMatchObject({ text: '● ', dim: true });
+    expect(lines[0]![0]!.color).toBeUndefined();
+    expect(text(lines).at(-1)).toBe('  Stopped before proving. The VM is gone and nothing changed.');
+    expect(text(lines).join('\n')).not.toMatch(/couldn.t test|not tested/);
+  });
+
+  it('never says the VM is gone when Lima still lists it, and says how to delete it', () => {
+    expect(text(reportLines({ parts: [stoppedPart], plan: { ...PLAN, fix: false }, stopped: { phase: 'prove', vms: [{ name: 'trimates-x', gone: false }] } }, 160)).at(-1)).toBe('  Stopped before proving. The VM trimates-x may still be there: limactl delete -f trimates-x. Nothing changed.');
+  });
+
+  it('says nothing of a VM when none was made, and what changed when something did', () => {
+    expect(text(reportLines({ parts: [stoppedPart], plan: { ...PLAN, fix: false }, stopped: { phase: 'read', vms: [] } }, 102)).at(-1)).toBe('  Stopped before proving. Nothing changed.');
+    expect(text(reportLines({ parts: [stoppedPart], plan: PLAN, savedStart: true, stopped: { phase: 'fix', vms: [{ name: 'trimates-x', gone: true }] } }, 160)).at(-1)).toBe(
+      '  Stopped before the fixes were all checked. Saved on trimates/kerckhoffs/fqsfd23p. The VM is gone, and in your folder only TRIMATES.md changed.',
+    );
+  });
+});
+
 describe('a part as the run goes', () => {
   it('counts issues and checks not run, says what the run is doing, and never says couldn’t test of a part that was not stopped', () => {
     const shown = text(progressLine(GROSHER, 'proving', 102));

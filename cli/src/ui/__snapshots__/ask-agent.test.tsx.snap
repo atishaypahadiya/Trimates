@@ -3,7 +3,7 @@
 exports[`asking the coding agent > asks first in a box that names the agent, read-only, the folder and the question, at 60 columns 1`] = `
 "  > where is the cart total?
 
-  ⠋ Asking Claude Code
+
 
 
 
@@ -39,7 +39,7 @@ exports[`asking the coding agent > asks first in a box that names the agent, rea
 exports[`asking the coding agent > asks first in a box that names the agent, read-only, the folder and the question, at 80 columns 1`] = `
 "  > where is the cart total?
 
-  ⠋ Asking Claude Code
+
 
 
 
@@ -75,7 +75,7 @@ exports[`asking the coding agent > asks first in a box that names the agent, rea
 exports[`asking the coding agent > asks first in a box that names the agent, read-only, the folder and the question, at 105 columns 1`] = `
 "  > where is the cart total?
 
-  ⠋ Asking Claude Code
+
 
 
 
@@ -108,7 +108,7 @@ exports[`asking the coding agent > asks first in a box that names the agent, rea
 exports[`asking the coding agent > asks first in a box that names the agent, read-only, the folder and the question, at 120 columns 1`] = `
 "  > where is the cart total?
 
-  ⠋ Asking Claude Code
+
 
 
 
@@ -286,20 +286,20 @@ exports[`asking the coding agent > says what the agent answered in one line, and
 
 exports[`asking the coding agent > shows a row while the agent works and ← 1 agent in the footer, at 60 columns 1`] = `
 "    ⠋ Claude Code · analyzing · 8s
-  ▸ ask on writes · ← 1 agent      claude-opus-5-5 · claude"
+  ▸ ask on writes · esc · ← 1 agent         claude-opus-5-5"
 `;
 
 exports[`asking the coding agent > shows a row while the agent works and ← 1 agent in the footer, at 80 columns 1`] = `
 "    ⠋ Claude Code · analyzing · 8s
-  ▸ ask on writes · esc to interrupt · ← 1 agent       claude-opus-5-5 · claude"
+  ▸ ask on writes (shift+tab) · esc to interrupt · ← 1 agent    claude-opus-5-5"
 `;
 
 exports[`asking the coding agent > shows a row while the agent works and ← 1 agent in the footer, at 105 columns 1`] = `
 "    ⠋ Claude Code · analyzing · 8s
-  ▸ ask on writes (shift+tab to cycle) · esc to interrupt · ← 1 agent           claude-opus-5-5 · claude"
+  ▸ ask on writes (shift+tab to cycle) · esc to interrupt · ← 1 agent                    claude-opus-5-5"
 `;
 
 exports[`asking the coding agent > shows a row while the agent works and ← 1 agent in the footer, at 120 columns 1`] = `
 "    ⠋ Claude Code · analyzing · 8s
-  ▸ ask on writes (shift+tab to cycle) · esc to interrupt · ← 1 agent                          claude-opus-5-5 · claude"
+  ▸ ask on writes (shift+tab to cycle) · esc to interrupt · ← 1 agent                                   claude-opus-5-5"
 `;

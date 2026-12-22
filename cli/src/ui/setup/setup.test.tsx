@@ -43,7 +43,7 @@ describe('connecting with an API key', () => {
     expect(body(await at(r, '✓ Connected to OpenAI', '\r'))).toMatchSnapshot('connected');
     expect(s.keys.get('openai')).toBe(KEY);
     expect(s.config.read().brain).toEqual({ kind: 'api', provider: 'openai', model: 'gpt-6.2-sol' });
-    expect(await shows(r, 'gpt-6.2-sol · no agent')).toMatch(/gpt-6\.2-sol · no agent$/m);
+    await shows(r, /gpt-6\.2-sol$/m);
   }, SCREEN_TEST_MS);
 
   it('uses a key from the environment without asking for one, and never stores it', async () => {

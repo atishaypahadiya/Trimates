@@ -4,7 +4,7 @@ import type { LiveRun, PartResult, Phase, RunPlan } from '../run/types.js';
 import { exactWrap, hardWrap, indentLines, type Line, pad, plain, type Seg, wrap } from './lines.js';
 import { printable } from './printable.js';
 import { markdown } from './markdown.js';
-import { progressLine, reportLines } from './report.js';
+import { progressLine, reportLines, type RunStop } from './report.js';
 import type { ComparedSummary } from '../run/control.js';
 import { AMBER, DIFF, ERROR, type Inspector, INSPECTORS, PROSE_WIDTH, SUCCESS, USER_BAND } from './theme.js';
 
@@ -39,7 +39,7 @@ export type Entry =
   | { kind: 'shell'; command: string; output: string[]; code?: number | null; ms?: number; stopped?: boolean; note?: string }
   | { kind: 'run-plan'; plan: RunPlan }
   // The report Trimates draws from the run (report.ts), with each finding's whole message a Ctrl+O away.
-  | { kind: 'run-result'; parts: PartResult[]; notes?: string[]; plan?: RunPlan; compared?: ComparedSummary; savedStart?: boolean };
+  | { kind: 'run-result'; parts: PartResult[]; notes?: string[]; plan?: RunPlan; compared?: ComparedSummary; savedStart?: boolean; stopped?: RunStop };
 
 // A ! command shows its last lines; Ctrl+O shows the rest.
 export const SHELL_PREVIEW = 10;
@@ -207,7 +207,7 @@ export function runPlanLines(plan: RunPlan, columns: number): Line[] {
   const parts = plan.parts.flatMap((p, i) => {
     const { name, color } = INSPECTORS[p.inspector];
     return exactWrap([{ text: printable(p.branch ?? p.reads ?? '') }], Math.max(1, width - column)).map((l, j): Line =>
-      j === 0 ? [{ text: '  ', chrome: true }, { text: name, bold: true, ...(color ? { color } : {}) }, { text: ' '.repeat(column - 2 - names[i]!.length), chrome: true }, ...l] : [{ text: ' '.repeat(column), chrome: true }, ...l],
+      j === 0 ? [{ text: '  ', chrome: true }, { text: name, bold: true, ...(color ? { color } : {}) }, { text: ' '.repeat(column - 2 - names[i]!.length) }, ...l] : [{ text: ' '.repeat(column), chrome: true }, ...l],
     );
   });
   const phases = wrap([{ text: plan.phases.map((p) => PHASE_NAMES[p]).join(PHASE_SEP), dim: true }], width - 2, [{ text: '  ' }]).map((l) => [{ text: '  ', chrome: true }, ...l]);
@@ -219,7 +219,7 @@ export function runPlanLines(plan: RunPlan, columns: number): Line[] {
 // is done, as the result will show it.
 export function runningRunLines(frame: string, run: LiveRun, columns: number): Line[][] {
   const [head, ...rest] = runPlanLines(run.plan, columns);
-  const phases = run.plan.phases.flatMap((p, i): Seg[] => [...(i ? [{ text: PHASE_SEP, dim: true }] : []), { text: PHASE_NAMES[p], ...(p === run.phase ? { bold: true } : { dim: true }) }]);
+  const phases = run.plan.phases.flatMap((p, i): Seg[] => [...(i ? [{ text: PHASE_SEP, dim: true }] : []), p === run.phase ? { text: `${PHASE_NAMES[p]}${run.step ? ` · ${printable(run.step)}` : ''}`, bold: true } : { text: PHASE_NAMES[p], dim: true }]);
   const at = rest.findIndex((l) => l.some((s) => s.text === run.plan.phases.map((p) => PHASE_NAMES[p]).join(PHASE_SEP)));
   const plan = [[{ text: `${frame} `, chrome: true }, ...head!.slice(1)], ...rest.map((l, i) => (i === at ? [{ text: '  ', chrome: true }, ...phases] : l))];
   const doing = run.phase === 'prove' ? 'proving' : run.phase === 'fix' ? 'fixing' : undefined;

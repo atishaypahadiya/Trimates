@@ -80,7 +80,7 @@ describe('Ollama with qwen3:4b, replayed from a recording', () => {
     expect(r.allFrames()).not.toContain('</think>');
     expect(transcript).toMatch(/^ {2}Thought for \d+s$/m);
     expect(transcript).toContain("Hi! Trimates here. I can't run inspections or read files");
-    expect(frame).toMatch(/qwen3:4b · no agent$/m);
+    expect(frame).toMatch(/qwen3:4b$/m);
     expect(frame).not.toMatch(/sha256|[0-9a-f]{12}/);
   }, SCREEN_TEST_MS);
 

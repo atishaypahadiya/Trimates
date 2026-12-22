@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { textOf } from '../brain/brain.js';
 import type { FakeBrainScript } from '../test/fake-brain.js';
-import { answer, at, body, renderAt, SCREEN_TEST_MS, screen, shows, unmountAll } from '../test/render.js';
+import { answer, at, body, renderAt, SCREEN_TEST_MS, screen, shows, unmountAll, READY } from '../test/render.js';
 import { services } from '../test/services.js';
 import { App, type ExitReport } from './app.js';
 import { ANSWER_GUARD_MS } from './permission.js';
@@ -35,7 +35,7 @@ function app(script: FakeBrainScript, columns = 80, rows = 40) {
   return { s, r, report: () => report, lastSent };
 }
 async function say(r: ReturnType<typeof renderAt>, text: string) {
-  await at(r, 'no agent', text);
+  await at(r, READY, text);
   // A leading ! marks the box rather than being typed into it.
   await at(r, text.replace(/^!/, ''), '\r');
 }
@@ -167,12 +167,13 @@ describe('the permission box', () => {
   it('guards each question anew, even the same command asked twice in a row', async () => {
     const { r } = app({ replies: [[{ tool: 'run_shell', input: { command: 'touch twice.txt' } }], [{ tool: 'run_shell', input: { command: 'touch twice.txt' } }], ['Twice.']] });
     await say(r, 'make it twice');
-    // Both boxes have the same title, and each has a row for its command above it, so the rows tell them apart.
+    // Both boxes have the same title. A command waiting on its box has no row yet, and one that ran has its
+    // row, so the rows tell them apart.
     const asking = (rows: number) => (f: string) => f.includes(BOX) && (f.match(/(?:Running|Ran) touch twice\.txt/g) ?? []).length === rows;
+    await yes(r, '\r', asking(0));
+    await at(r, asking(1), '\r');
+    await shows(r, asking(1));
     await yes(r, '\r', asking(1));
-    await at(r, asking(2), '\r');
-    await shows(r, asking(2));
-    await yes(r, '\r', asking(2));
     const done = await shows(r, 'Twice.');
     expect(done.match(/● Ran touch twice\.txt/g)).toHaveLength(2);
   }, SCREEN_TEST_MS);
@@ -286,7 +287,7 @@ describe('background shells under the input', () => {
 describe('! commands', () => {
   it('mark the box with an amber ! and say it runs in the shell', async () => {
     const { r } = app({ replies: [] });
-    await at(r, 'no agent', '!ls');
+    await at(r, READY, '!ls');
     const { box, below } = screen(await shows(r, 'shell · enter to run'));
     expect(box[1]).toMatch(/^ {2}! ls *$/);
     expect(below[0]).toMatch(/^ {2}shell · enter to run/);
