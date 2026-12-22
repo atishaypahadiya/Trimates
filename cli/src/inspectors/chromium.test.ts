@@ -1,13 +1,19 @@
-import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it } from 'vitest';
 import { chromiumFor, installChromium, playwrightCli } from './chromium.js';
+
+const made: string[] = [];
+afterAll(() => {
+  for (const dir of made) rmSync(dir, { recursive: true, force: true });
+});
 
 // A copy of Itten with a Playwright beside it that answers install --dry-run as Playwright 1.65.1 does, from
 // PLAYWRIGHT_BROWSERS_PATH, and whose install writes each folder and its INSTALLATION_COMPLETE last.
 function itten() {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'trimates-chromium-')));
+  made.push(dir);
   const pw = join(dir, 'itten', 'node_modules', 'playwright');
   mkdirSync(pw, { recursive: true });
   mkdirSync(join(dir, 'itten', 'inspector'));
