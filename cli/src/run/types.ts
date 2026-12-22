@@ -1,3 +1,4 @@
+import type { Checked } from './control.js';
 import type { Finding } from '../inspectors/types.js';
 import type { Inspector } from '../ui/theme.js';
 
@@ -11,7 +12,7 @@ export type Phase = (typeof FIX_PHASES)[number];
 export type ProofState = { state: 'proved' } | { state: 'not-reproducible' } | { state: 'couldnt-test'; reason: string };
 
 // What a fix run did with a proved finding: fixed, as a fresh VM saw, or still open after its attempts.
-export type FixState = { state: 'fixed' } | { state: 'open'; attempts: number; reason: string };
+export type FixState = { state: 'fixed'; checked?: Checked } | { state: 'open'; attempts: number; reason: string };
 
 export type ProvedFinding = Finding & { inspector: Inspector; proof: ProofState; fix?: FixState };
 

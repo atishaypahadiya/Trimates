@@ -37,7 +37,7 @@ import { parseTarget, resolveLoopback } from '../lib/live.js';
 import { USAGE, parseArgs } from '../lib/options.js';
 import { briefFor } from '../lib/brief.js';
 import { connect, parseDatabaseUrl } from '../lib/pgwire.js';
-import { probe as liveProbe } from '../checks/live.js';
+import { probe as liveProbe, routeTable } from '../checks/live.js';
 import { probe as liveDbProbe, settle, contradictionKey } from '../checks/live-db.js';
 import * as secretPublicPrefix from '../checks/secret-public-prefix.js';
 import * as secretInBundle from '../checks/secret-in-bundle.js';
@@ -91,6 +91,11 @@ const namesOf = (c) => c.CHECKS ?? [c.CHECK];
 // directory, so a report never carries the owner's home directory.
 const subjectOf = (dir) => { const r = relative(process.cwd(), dir); return r === '' ? '.' : isAbsolute(r) ? basename(dir) : r; };
 
+// The most routes kerckhoffs.routes lists, in the route table's order, so a
+// report stays small on an app with thousands of generated routes; the rest
+// are not listed. A caller asks far fewer of them (Trimates asks at most 60).
+const ROUTES_LISTED = 500;
+
 // `only` limits the run to the named checks (the fixture test scans each
 // check's pair with that check alone); by default every check runs.
 // The root is resolved with realpath once, so a symlink at or above it is
@@ -100,6 +105,7 @@ const subjectOf = (dir) => { const r = relative(process.cwd(), dir); return r ==
 // per file (lib/isolate.js); an error that still escapes a check stops that
 // check only: the report is partial, naming the check, and the others run.
 // `modules` replaces the list of check modules (for the controls).
+
 export function scan(dir, { started = new Date(), only = null, modules = CHECKS, live = null, liveDb = null, refuse = null } = {}) {
   const given = resolve(dir);
   const base = { specialist: SPECIALIST, version: VERSION, subject: subjectOf(given), started };
@@ -122,6 +128,11 @@ export function scan(dir, { started = new Date(), only = null, modules = CHECKS,
   try {
     read = walk(root).length;
     runChecks(root, { only, modules, findings, incomplete, run, started });
+    // The routes the code shows, for a caller that checks the running app (Trimates compares each one's
+    // ordinary answer before and after a fix). A file it could not read is a gap a check already said.
+    const routes = new Map();
+    for (const r of routeTable(root, [])) if (!routes.has(`${r.method} ${r.path}`)) routes.set(`${r.method} ${r.path}`, { method: r.method, path: r.path, signedIn: r.signedIn });
+    run.routes = [...routes.values()].slice(0, ROUTES_LISTED);
   } finally { leave(); }
   // Binary files met while sweeping the tree: skipped and said, not a gap.
   // One a targeted reader also met is a gap, said there and not here.
@@ -133,7 +144,7 @@ export function scan(dir, { started = new Date(), only = null, modules = CHECKS,
   if (!read && !live) incomplete.push(`no file in ${subjectOf(given)} was read: the directory is empty, or every file in it is excluded or under node_modules or .git`);
   if (live) {
     mergeLive(findings, only ? live.findings.filter((f) => only.includes(f.check)) : live.findings);
-    run.live = { target: live.target, requests: live.requests, notes: live.notes };
+    run.live = { target: live.target, requests: live.requests, notes: live.notes, probed: live.probed ?? [] };
     incomplete.push(...live.gaps);
   }
   if (liveDb) {

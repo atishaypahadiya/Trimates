@@ -4,7 +4,8 @@ import { hidingShapes } from '../inspectors/env-examples.js';
 import { readFinding } from '../inspectors/report.js';
 import { reportText } from '../inspectors/runner.js';
 import type { Finding } from '../inspectors/types.js';
-import { LIVE, proveLive as prove, reproveLive } from './live-proof.js';
+import { comparedSet, type Plan, planFor, readBaselines, readChanges } from './control.js';
+import { LIVE, proveLive as prove, reproveLive, routesProved } from './live-proof.js';
 
 type Raw = { check: string; severity?: string; detection: string[]; endpoints?: { method: string; route: string }[]; file?: string; message?: string };
 const raw = (f: Raw) => ({
@@ -178,37 +179,74 @@ describe('the live checks Trimates knows', () => {
 
 describe('trying a proved finding again after a fix', () => {
   const CSP: Finding = { rule: 'csp-missing', severity: 'medium', file: 'GET /', message: 'm' };
-  const CORS: Finding = { rule: 'cors-origin', severity: 'high', file: 'server.js', line: 2, message: 'm' };
+  const ORDERS = [{ method: 'GET', route: '/orders' }];
   const before = report([
     { check: 'csp-missing', detection: ['live'], endpoints: [{ method: 'GET', route: '/' }] },
-    { check: 'cors-origin', detection: ['static', 'live'], endpoints: GET },
+    { check: 'cors-origin', detection: ['static', 'live'], endpoints: ORDERS },
   ]);
-  const again = (after: string, exit: number | null = 1) => {
-    const r = reproveLive(before, after, exit, [hostOf(before)[0] ?? CORS, CSP].filter((f) => f === CSP || f.rule === 'cors-origin'), TEXT);
+  const targets = [hostOf(before)[0]!, CSP];
+  // Both routes answered an ordinary request with 200 before the fix, and the same after it unless changed.
+  const baselines = readBaselines(JSON.stringify({ format: 'trimates-control/1', mode: 'baseline', answers: { 'GET /': { status: 200, title: '0123456789abcdef' }, 'GET /orders': { status: 200 } } }));
+  const plans = (() => {
+    const where = routesProved(before, targets, TEXT);
+    const compared = comparedSet(baselines!, [], new Map(), new Set());
+    return targets.map((t, i) => planFor(t.rule, where[i], baselines, new Map(), compared) as Plan);
+  })();
+  const answered = (over: Record<string, unknown> = {}) => readChanges(JSON.stringify({ format: 'trimates-control/1', mode: 'compare', answers: { 'GET /': { status: [200, 200], changed: [] }, 'GET /orders': { status: [200, 200], changed: [] }, ...over } }));
+  // What Kerckhoffs 0.7.1 says it ran: each check on its route, not seen there unless named.
+  const probed = (seen: string[] = [], drop: string[] = []) => [
+    { check: 'cors-origin', method: 'GET', route: '/orders', outcome: seen.includes('cors-origin') ? 'seen' : 'not-seen' },
+    { check: 'csp-missing', method: 'GET', route: '/', outcome: seen.includes('csp-missing') ? 'seen' : 'not-seen' },
+  ].filter((p) => !drop.includes(p.check));
+  const ran = (over: { requests?: number; notes?: string[]; probed?: unknown } = {}) => ({ target: 'http://127.0.0.1:3000', requests: over.requests ?? 7, notes: over.notes ?? [], ...('probed' in over ? (over.probed === undefined ? {} : { probed: over.probed }) : { probed: probed() }) });
+  const again = (after: string, exit: number | null = 1, changes: ReturnType<typeof answered> | 'none' = answered(), these: (Plan | undefined)[] = plans) => {
+    const r = reproveLive(before, after, exit, targets, TEXT, { plans: these, changes: changes === 'none' ? undefined : changes });
     return 'error' in r ? r.error : r.map((x) => (x.state === 'fixed' ? 'fixed' : `${x.state}: ${x.reason}`));
   };
 
-  it('is fixed when a probe that ran its check without gaps no longer sees it where it was seen', () => {
-    expect(again(report([]), 0)).toEqual(['fixed', 'fixed']);
+  it('is fixed when a probe that ran its check on each route it was on no longer sees it, and the routes answer as before', () => {
+    expect(again(report([], { live: ran() }), 0)).toEqual(['fixed', 'fixed']);
   });
 
   it('is still there when the probe sees it where it was seen, and not taken for fixed when seen on another route', () => {
-    expect(again(report([{ check: 'csp-missing', detection: ['live'], endpoints: [{ method: 'GET', route: '/' }] }, { check: 'cors-origin', detection: ['live'], endpoints: [{ method: 'GET', route: '/other' }] }]))).toEqual(['still: the live probe now sees it on GET /other, where it did not before', 'still: the live probe still sees it on GET /']);
-    expect(again(report([{ check: 'cors-origin', detection: ['static', 'live'], endpoints: GET }]))).toEqual(['still: the live probe still sees it on GET /orders/:id', 'fixed']);
+    expect(again(report([{ check: 'csp-missing', detection: ['live'], endpoints: [{ method: 'GET', route: '/' }] }, { check: 'cors-origin', detection: ['live'], endpoints: [{ method: 'GET', route: '/other' }] }], { live: ran({ probed: probed(['csp-missing']) }) }))).toEqual(['still: the live probe now sees it on GET /other, where it did not before', 'still: the live probe still sees it on GET /']);
+    expect(again(report([{ check: 'cors-origin', detection: ['static', 'live'], endpoints: ORDERS }], { live: ran({ probed: probed(['cors-origin']) }) }))).toEqual(['still: the live probe still sees it on GET /orders', 'fixed']);
+  });
+
+  // A change on any other route is the fix loop's to judge, against every attempt of the round.
+  it('is broken, never fixed, when a route it was on no longer answers as it did', () => {
+    const silent = report([], { live: ran() });
+    expect(again(silent, 0, answered({ 'GET /orders': { status: [200, 404], changed: ['status'] } }))).toEqual(['broken: GET /orders now answers 404 to an ordinary request; it answered 200 before the change', 'fixed']);
+    expect(again(silent, 0, answered({ 'GET /': { status: [200, 200], changed: ['title', 'body'] } }))).toEqual(['fixed', 'broken: GET / still answers 200 to an ordinary request, but its page title, whether its body is empty changed']);
+    expect(again(silent, 0, answered({ 'GET /': { status: [200, 200], changed: [], blocked: [{ kind: 'inline script', directive: 'script-src' }] } }))[1]).toBe('broken: the Content-Security-Policy on GET / now blocks an inline script the page used before (script-src)');
+    expect(again(silent, 0, answered({ 'GET /orders': { unreachable: true } }))[0]).toBe('broken: GET /orders no longer answers an ordinary request');
+  });
+
+  it('is never fixed when the probe does not say it ran the check on that route', () => {
+    expect(again(report([], { live: ran({ probed: undefined }) }), 0)).toEqual(Array(2).fill('unsure: the Kerckhoffs in the VM does not say which checks it ran on which routes, so not seeing it there proves nothing'));
+    expect(again(report([], { live: ran({ probed: probed([], ['cors-origin']) }) }), 0)).toEqual(['unsure: the live probe did not run cors-origin on GET /orders', 'fixed']);
+    expect(again(report([], { live: ran({ probed: [{ check: 'cors-origin', method: 'GET', route: '/orders', outcome: 'skipped', reason: 'its timing was unreliable' }, probed()[1]] }) }), 0)[0]).toBe('unsure: the live probe did not judge cors-origin on GET /orders: its timing was unreliable');
+  });
+
+  it('is never fixed with no record of how its routes answered, before or after', () => {
+    const silent = report([], { live: ran() });
+    expect(again(silent, 0, answered(), [undefined, plans[1]])[0]).toBe('unsure: nothing recorded how its routes answered before the fix, so Trimates could not tell whether the app still works');
+    expect(again(silent, 0, 'none')).toEqual(Array(2).fill('unsure: the copy in the VM did not say whether the routes still answer as they did'));
+    expect(again(silent, 0, answered({ 'GET /orders': undefined }))[0]).toBe('unsure: Trimates could not check that GET /orders still answers as it did');
   });
 
   it('is never fixed on a partial probe, one that sent nothing, or one that skipped its check', () => {
-    expect(again(report([], { status: 'partial', reason: 'live: the app stopped answering' }), 3)).toEqual(['unsure: the live probe was partial: live: the app stopped answering', 'unsure: the live probe was partial: live: the app stopped answering']);
-    expect(again(report([], { live: { requests: 0, notes: [] } }), 0)).toEqual(['unsure: the live probe sent no request', 'unsure: the live probe sent no request']);
-    expect(again(report([], { live: { requests: 4, notes: ['cors-origin: no route took an Origin header'] } }), 0)).toEqual(['unsure: the live probe did not run it: cors-origin: no route took an Origin header', 'fixed']);
+    expect(again(report([], { status: 'partial', reason: 'live: the app stopped answering', live: ran() }), 3)).toEqual(['unsure: the live probe was partial: live: the app stopped answering', 'unsure: the live probe was partial: live: the app stopped answering']);
+    expect(again(report([], { live: ran({ requests: 0 }) }), 0)).toEqual(['unsure: the live probe sent no request', 'unsure: the live probe sent no request']);
+    expect(again(report([], { live: ran({ requests: 4, notes: ['cors-origin: no route took an Origin header'] }) }), 0)).toEqual(['unsure: the live probe did not run it: cors-origin: no route took an Origin header', 'fixed']);
   });
 
   it('is never fixed when part of the new report could not be read', () => {
-    const torn = JSON.stringify({ ...JSON.parse(report([])), findings: [{ check: 'cors-origin' }] });
+    const torn = JSON.stringify({ ...JSON.parse(report([], { live: ran() })), findings: [{ check: 'cors-origin' }] });
     expect(again(torn, 1)).toEqual(['unsure: 1 finding in the live report could not be read', 'unsure: 1 finding in the live report could not be read']);
   });
 
   it('says why when the new report cannot be relied on', () => {
-    expect(again(report([]), null)).toBe('Kerckhoffs did not run in the VM');
+    expect(again(report([], { live: ran() }), null)).toBe('Kerckhoffs did not run in the VM');
   });
 });

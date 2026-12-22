@@ -32,6 +32,15 @@ function placeOf(where: unknown): { file: string; line?: number } | undefined {
   return undefined;
 }
 
+// A finding's endpoints beside a file, each as METHOD /route; when the endpoint is its place, it is already file.
+const ROUTE = /^[A-Z]{3,7} \/[\x21-\x7e]{0,200}$/;
+function routesOf(where: unknown, file: string): string[] {
+  const eps = where && typeof where === 'object' ? (where as Record<string, unknown>).endpoints : undefined;
+  if (!Array.isArray(eps) || ROUTE.test(file)) return [];
+  const out = eps.slice(0, 20).flatMap((e) => (e && typeof e === 'object' && typeof e.method === 'string' && typeof e.route === 'string' ? [`${e.method} ${e.route}`] : []));
+  return [...new Set(out.filter((r) => ROUTE.test(r)))];
+}
+
 // An adapter's say in how one finding is read, given the finding as written: Kerckhoffs' findings about a
 // secret are told from their fields, never from its words.
 export type Shape = (written: Record<string, unknown>, finding: Finding) => Finding;
@@ -44,7 +53,8 @@ export function readFinding(v: unknown, shape?: Shape): Finding | undefined {
   const message = text(f.message);
   const place = placeOf(f.where);
   if (!rule || !severity || !message || !place) return undefined;
-  const read = { rule, severity, ...place, message };
+  const routes = routesOf(f.where, place.file);
+  const read = { rule, severity, ...place, message, ...(routes.length ? { routes } : {}) };
   return shape ? shape(f, read) : read;
 }
 

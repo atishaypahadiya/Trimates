@@ -18,7 +18,7 @@ Give the link to the README and start the timer.
 ## What to record
 
 - The time at which the reader runs the first command.
-- The time at which the reader has Kerckhoffs installed: `--version` prints `kerckhoffs 0.7.0`.
+- The time at which the reader has Kerckhoffs installed: `--version` prints `kerckhoffs 0.7.1`.
 - The time at which the reader says they have a finding, and which finding it is: its check, severity, file and line.
 - Whether that finding is real: the observer and the reader read the file at that line together after the session, and write down whether the defect is there.
 - The total time, and whether the reader gave up. Stop at 30 minutes and record it as not finished.

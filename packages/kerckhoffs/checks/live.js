@@ -14,6 +14,10 @@
 // finding (finding/1: detection is not part of the fingerprint); bin/
 // kerckhoffs.js merges them. Others stand alone, fingerprinted by check,
 // "live" and the route template or name, never by anything measured.
+//
+// probed lists each check run and the route it ran on, with what it saw
+// there: a caller that sees no finding on a route can tell "not seen" from
+// "not looked at" (docs/CONTRACT.md, Live).
 
 import { jsFiles, readJs, routesIn, middlewareOf, authMiddleware, guardAt } from '../lib/routes.js';
 import { csp } from '../lib/headers.js';
@@ -194,6 +198,13 @@ export async function probe(root, { target, live = null, env = process.env, only
   // fix goes when the finding has no route of its own.
   const anchor = serverAnchor(root, gaps);
   const wants = (check) => !only || only.includes(check);
+  // Each check and the route it ran on. outcome is set here only when the
+  // probe could not judge the route; otherwise it is read from the findings
+  // at the end, so seen means a finding on that route, of any severity.
+  const probed = [];
+  const ran = (check, method, route, outcome = null, reason = null) => {
+    if (wants(check) && !probed.some((p) => p.check === check && p.method === method && p.route === route)) probed.push({ check, method, route, ...(outcome ? { outcome } : {}), ...(reason ? { reason } : {}) });
+  };
   const send = async (opts) => {
     const r = await http.request(opts);
     return { ...r, method: opts.method ?? 'GET', path: opts.path ?? '/', as: opts.as ?? 'anonymous' };
@@ -237,6 +248,7 @@ export async function probe(root, { target, live = null, env = process.env, only
   if (wants('served-dotfiles')) await tryRun('served-dotfiles', async () => {
     for (const d of DOTFILES) await each(`served-dotfiles GET ${d.path}`, async () => {
       const r = await send({ path: d.path });
+      ran('served-dotfiles', 'GET', d.path);
       if (r.status !== 200 || isHtml(r) || !d.looks(r.text)) return;
       add('served-dotfiles', { key: `GET ${d.path}`, endpoints: [{ method: 'GET', route: d.path }], requests: [r],
         message: `GET ${d.path} answers 200 with the file itself: the server serves ${d.path.startsWith('/.git') ? 'the git repository' : 'an environment file'} to anyone who asks. Treat every secret in it as leaked and roll it.`,
@@ -256,6 +268,19 @@ export async function probe(root, { target, live = null, env = process.env, only
   };
   const html = pageResponses.filter((r) => r.status < 400 && isHtml(r));
   const policyOf = (r) => [r.headers['content-security-policy']].flat().filter(Boolean).join(', ');
+  for (const r of html) {
+    ran('csp-missing', 'GET', r.path);
+    for (const check of ['csp-unsafe', 'frame-ancestors']) {
+      if (policyOf(r)) ran(check, 'GET', r.path);
+      else ran(check, 'GET', r.path, 'skipped', 'it sends no Content-Security-Policy header to read');
+    }
+    ran('referrer-policy', 'GET', r.path);
+  }
+  for (const r of pageResponses) {
+    if (r.status < 400) ran('nosniff', 'GET', r.path);
+    ran('stack-headers', 'GET', r.path);
+    ran('cookie-flags', 'GET', r.path);
+  }
   headerFinding('csp-missing', html.filter((r) => !policyOf(r) && !metaCsp(r.text)).map((r) => ({ r })),
     (h) => `${h.map((x) => `GET ${x.r.path}`).join(', ')} ${h.length === 1 ? 'serves' : 'serve'} HTML with no Content-Security-Policy.`, 'Send a Content-Security-Policy on every HTML response, starting from default-src \'self\'; script-src \'self\' with nonces; frame-ancestors \'none\'.');
   headerFinding('csp-unsafe', html.filter((r) => unsafeScripts(policyOf(r))).map((r) => ({ r })),
@@ -283,6 +308,7 @@ export async function probe(root, { target, live = null, env = process.env, only
     // session, not the headers.
     if (live?.signIn && signed('a')) await each(`cookie-flags ${live.signIn.method} ${live.signIn.path}`, async () => {
       const s = await http.signIn('a', live, env);
+      if (s.ok) ran('cookie-flags', live.signIn.method, live.signIn.path);
       if (s.ok) for (const c of s.response.cookies) if (!seen.has(c.name)) seen.set(c.name, { c, r: { method: live.signIn.method, path: live.signIn.path, as: 'a', status: s.response.status } });
     });
     for (const [name, { c, r }] of seen) {
@@ -314,6 +340,7 @@ export async function probe(root, { target, live = null, env = process.env, only
     for (const r of targets) await each(`cors-origin ${r.path}`, async () => {
       const res = await send({ path: r.path, method: 'OPTIONS', headers: { origin: PROBE_ORIGIN, 'access-control-request-method': r.method } });
       const get = r.method === 'GET' ? await send({ path: r.path, headers: { origin: PROBE_ORIGIN }, as: signed('a') ? 'a' : null }) : null;
+      ran('cors-origin', r.method, r.path);
       for (const x of [res, get].filter(Boolean)) {
         const acao = x.headers['access-control-allow-origin'];
         const creds = String(x.headers['access-control-allow-credentials'] ?? '').toLowerCase() === 'true';
@@ -332,6 +359,7 @@ export async function probe(root, { target, live = null, env = process.env, only
       let res = null;
       if (['POST', 'PUT', 'PATCH'].includes(r.method)) res = await send({ method: r.method, path: fill(r.path), body: '{"kerckhoffs":', raw: true, as: r.signedIn && signed('a') ? 'a' : null });
       else if (r.method === 'GET' && r.path.includes(':')) res = await send({ path: fill(r.path), as: r.signedIn && signed('a') ? 'a' : null });
+      if (res) ran('error-detail', r.method, r.path);
       if (!res || res.status < 400) return;
       const text = textOf(res);
       const shows = hasStack(text) ? 'a stack trace' : DRIVER.test(text) ? 'the database driver\'s error text' : null;
@@ -345,8 +373,10 @@ export async function probe(root, { target, live = null, env = process.env, only
   // ---- unauthenticated-write (k07, AUZ-02) ----
   if (wants('unauthenticated-write')) await tryRun('unauthenticated-write', async () => {
     for (const r of routes.filter((x) => ['PUT', 'PATCH', 'DELETE'].includes(x.method) || (x.method === 'POST' && x.path.includes(':')))) await each(`unauthenticated-write ${r.method} ${r.path}`, async () => {
-      if (!r.path.includes(':')) { notes.push(`live unauthenticated-write: ${r.method} ${r.path} has no id to point at a record that does not exist, so it is not sent`); return; }
+      if (!r.path.includes(':')) { notes.push(`live unauthenticated-write: ${r.method} ${r.path} has no id to point at a record that does not exist, so it is not sent`); ran('unauthenticated-write', r.method, r.path, 'skipped', 'it has no id to point at a record that does not exist'); return; }
       const res = await send({ method: r.method, path: fill(r.path), body: r.method === 'DELETE' ? undefined : {} });
+      const judged = [401, 403, 404, 405, 429].includes(res.status) || (res.status >= 200 && res.status < 300);
+      ran('unauthenticated-write', r.method, r.path, judged ? null : 'unclear', judged ? null : `with no credentials it answered ${res.status}`);
       if (res.status === 401 || res.status === 403 || res.status === 405 || res.status === 429) return;
       if (res.status >= 200 && res.status < 300) {
         add('unauthenticated-write', { key: `${r.method} ${r.path}`, endpoints: ep(r), locations: at(r), requests: [res],
@@ -374,6 +404,7 @@ export async function probe(root, { target, live = null, env = process.env, only
       const id = ids.find((x) => !aIds.has(x));
       if (id === undefined) return;
       const res = await send({ path: fill(r.path, String(id)), as: 'a' });
+      ran('object-ownership', r.method, r.path);
       if (res.status === 200 && res.text.includes(String(id))) {
         add('object-ownership', { key: `${r.method} ${r.path}`, endpoints: ep(r), locations: at(r), requests: [ofB, res],
           message: `GET ${r.path}: test account a, asking for a record account b owns (one GET ${list} lists for b), gets it with 200. The route loads by the id in the path without checking the record belongs to the caller.`,
@@ -393,6 +424,7 @@ export async function probe(root, { target, live = null, env = process.env, only
       const echo = (res) => { const j = res.json; if (!j || typeof j !== 'object') return null; const v = own(j, 'order') ?? own(j, 'item') ?? own(j, 'data') ?? j; return v && typeof v === 'object' ? v : null; };
       if (wants('mass-assignment')) await each(`mass-assignment ${method} ${path}`, async () => {
         const res = await send({ method, path: fill(path), body: { ...ex.body, ...PRIVILEGED }, as: 'a' });
+        ran('mass-assignment', method, path);
         const got = echo(res);
         const set = got ? Object.keys(PRIVILEGED).filter((k) => own(got, k) === PRIVILEGED[k]) : [];
         if (res.status < 300 && set.length) add('mass-assignment', { key: `${method} ${path}`, endpoints: ep(r), locations: at(r), requests: [res],
@@ -403,6 +435,7 @@ export async function probe(root, { target, live = null, env = process.env, only
         const fields = Object.keys(ex.body).filter((k) => PRICE_FIELD.test(k));
         const extra = { total: 1, totalCents: 1, amount: 1, priceCents: 1, ...Object.fromEntries(fields.map((k) => [k, 1])) };
         const res = await send({ method, path: fill(path), body: { ...ex.body, ...extra }, as: 'a' });
+        ran('client-derived-value', method, path);
         const got = echo(res);
         // The keys go into the message: only short word-character names.
         const taken = got ? Object.keys(got).filter((k) => /^\w{1,64}$/.test(k) && PRICE_FIELD.test(k) && got[k] === 1) : [];
@@ -412,6 +445,8 @@ export async function probe(root, { target, live = null, env = process.env, only
       });
       if (wants('input-bounds')) await each(`input-bounds ${method} ${path}`, async () => {
         const q = Object.keys(ex.body).filter((k) => QUANTITY_FIELD.test(k) && typeof ex.body[k] === 'number');
+        if (q.length) ran('input-bounds', method, path);
+        else ran('input-bounds', method, path, 'skipped', 'its example body has no number field to send out of range');
         for (const k of q) {
           const res = await send({ method, path: fill(path), body: { ...ex.body, [k]: -5 }, as: 'a' });
           if (res.status >= 200 && res.status < 300) { add('input-bounds', { key: `${method} ${path}`, endpoints: ep(r), locations: at(r), requests: [res],
@@ -435,6 +470,7 @@ export async function probe(root, { target, live = null, env = process.env, only
         const res = r.method === 'GET'
           ? await send({ path: `${fill(r.path)}?${URL_FIELDS.map((f) => `${f}=${encodeURIComponent(url)}`).join('&')}`, as })
           : await send({ method: 'POST', path: fill(r.path), body: Object.fromEntries(URL_FIELDS.map((f) => [f, url])), as });
+        ran('ssrf', r.method, r.path);
         if (!c.hit(`/r/${id}`)) return;
         const followed = c.hit(`/t/${id}`);
         add('ssrf', { key: `${r.method} ${r.path}`, endpoints: ep(r), locations: at(r), requests: [res],
@@ -447,8 +483,9 @@ export async function probe(root, { target, live = null, env = process.env, only
   // ---- csrf (k19, HDR-13): cookie sessions, ids that do not exist ----
   if (wants('csrf') && signed('a') && !live?.signIn?.token) await tryRun('csrf', async () => {
     for (const r of routes.filter((x) => x.signedIn && ['POST', 'PUT', 'PATCH', 'DELETE'].includes(x.method))) await each(`csrf ${r.method} ${r.path}`, async () => {
-      if (!r.path.includes(':')) { notes.push(`live csrf: ${r.method} ${r.path} has no id to point at a record that does not exist, so a cross-site request is not sent to it`); return; }
+      if (!r.path.includes(':')) { notes.push(`live csrf: ${r.method} ${r.path} has no id to point at a record that does not exist, so a cross-site request is not sent to it`); ran('csrf', r.method, r.path, 'skipped', 'it has no id to point at a record that does not exist'); return; }
       const res = await send({ method: r.method, path: fill(r.path), body: r.method === 'DELETE' ? undefined : {}, as: 'a', headers: { origin: PROBE_ORIGIN, 'sec-fetch-site': 'cross-site' } });
+      ran('csrf', r.method, r.path);
       if (res.status === 403 || res.status === 401 || res.status === 405) return;
       if (res.status < 300 || res.status === 404 || res.status === 400 || res.status === 422) add('csrf', { key: `${r.method} ${r.path}`, endpoints: ep(r), locations: at(r), requests: [{ ...res, header: `Origin: ${PROBE_ORIGIN}` }],
         message: `${res.method} ${res.path}, sent with test account a's session cookie from the origin ${PROBE_ORIGIN}, reached the handler (${res.status}) instead of being refused (403): another site can make a signed-in visitor's browser send it.`,
@@ -460,8 +497,9 @@ export async function probe(root, { target, live = null, env = process.env, only
   // Each sign-in route gets ROUNDS rounds: a first attempt, then a burst of
   // BURST, one request at a time (never in parallel), each round under a
   // name no other round uses, then one request to a control route. Counts
-  // decide first: a 429, a Retry-After on a 4xx or 5xx answer, or a
-  // RateLimit-Remaining that falls is a limit. Only with none of those is
+  // decide first: a 429, a Retry-After on another 4xx answer, or a
+  // RateLimit-Remaining that falls is a limit. A 5xx is never one, Retry-After
+  // or not: a route that only errors would otherwise read as limited. Only with none of those is
   // the timing read: every round slowed is a delay (info), none slowed is
   // no limit (a finding), a mix is "Timing unreliable" (info).
   if (wants('auth-rate-limit') || wants('limiter-spoofable-key')) await tryRun('rate limits', async () => {
@@ -482,6 +520,8 @@ export async function probe(root, { target, live = null, env = process.env, only
       const left = rateBudget - (http.sent() - start);
       if (left < ROUTE_MOST) {
         const message = `Not tested: POST ${r.path} was sent no sign-in attempts. The rate-limit probe's budget of ${rateBudget} requests (at most ${ROUTE_MOST} a route) had ${left} left after the ${tested.length} sign-in route${tested.length === 1 ? '' : 's'} before it (${tested.map((x) => `POST ${x}`).join(', ')}), so whether it is limited is not judged.`;
+        ran('auth-rate-limit', r.method, r.path, 'skipped', 'the rate-limit probe\'s request budget ran out before it');
+        ran('limiter-spoofable-key', r.method, r.path, 'skipped', 'the rate-limit probe\'s request budget ran out before it');
         if (wants('auth-rate-limit')) add('auth-rate-limit', { key: `${r.method} ${r.path}`, severity: 'info', endpoints: ep(r), locations: at(r), requests: [], message, note: 'Nothing was judged on this route: check its limit with a scan of fewer sign-in routes, or by hand.' });
         else notes.push(`live limiter-spoofable-key: ${message}`);
         continue;
@@ -502,7 +542,7 @@ export async function probe(root, { target, live = null, env = process.env, only
         const c = await send({ path: control.path });
         before = c.ms;
         const ch = limitHeaders(c.headers);
-        if (c.status === 429 || (c.status >= 400 && ch.retryAfter !== null)) controlRefused ??= c.status;
+        if (refusal(c.status, ch)) controlRefused ??= c.status;
       }
       for (let i = 1; i <= ROUNDS && !limited && !fell; i++) {
         body = { email: `kerckhoffs-probe-${i}@example.invalid`, username: `kerckhoffs-probe-${i}`, password: 'kerckhoffs-probe-wrong-password' };
@@ -513,7 +553,7 @@ export async function probe(root, { target, live = null, env = process.env, only
           attempts++;
           times.push(res.ms);
           const h = limitHeaders(res.headers);
-          if (res.status === 429 || (res.status >= 400 && h.retryAfter !== null)) limited = { ...res, header: h.retryAfter !== null ? `Retry-After: ${shown(h.retryAfter)}` : undefined };
+          if (refusal(res.status, h)) limited = { ...res, header: h.retryAfter !== null ? `Retry-After: ${shown(h.retryAfter)}` : undefined };
           else if ((fell = fallen(counters, h.counters))) fell.res = res;
           else if (h.retryAfter !== null) ignored ??= res.status;
           counters = h.counters;
@@ -524,12 +564,15 @@ export async function probe(root, { target, live = null, env = process.env, only
           const c = await send({ path: control.path });
           controls.push(c.ms);
           const ch = limitHeaders(c.headers);
-          if (c.status === 429 || (c.status >= 400 && ch.retryAfter !== null)) controlRefused ??= c.status;
+          if (refusal(c.status, ch)) controlRefused ??= c.status;
         }
       }
-      if (ignored !== null) notes.push(`live auth-rate-limit: POST ${r.path} sent Retry-After on a ${ignored} answer; it is read as a limit only on a 4xx or 5xx answer, so it was not`);
+      if (ignored !== null) notes.push(`live auth-rate-limit: POST ${r.path} sent Retry-After on a ${ignored} answer; it is read as a limit only on a 4xx answer, never a 5xx, so it was not`);
       const last = { method: 'POST', path: r.path, as: 'anonymous', status: http.log.filter((x) => x.path === r.path).at(-1)?.status ?? 0 };
+      ran('auth-rate-limit', r.method, r.path);
+      if (!limited && !fell) ran('limiter-spoofable-key', r.method, r.path, 'skipped', 'nothing limits it, so there is no limiter key to spoof');
       if (fell) {
+        ran('limiter-spoofable-key', r.method, r.path);
         const said = `RateLimit-Remaining${fell.policy ? ` (policy ${fell.policy})` : ''} fell from ${fell.from} to ${fell.to}${fell.limit !== null ? `, limit ${fell.limit}` : ''}${fell.reset !== null ? `, reset ${fell.reset}` : ''}`;
         notes.push(`live auth-rate-limit: POST ${r.path} is limited: ${said}`);
         if (!wants('limiter-spoofable-key')) return;
@@ -547,6 +590,7 @@ export async function probe(root, { target, live = null, env = process.env, only
         return;
       }
       if (limited) {
+        ran('limiter-spoofable-key', r.method, r.path);
         if (!wants('limiter-spoofable-key')) return;
         const spoofed = await send({ method: 'POST', path: r.path, body, headers: { 'x-forwarded-for': '203.0.113.77' } });
         const again = await send({ method: 'POST', path: r.path, body });
@@ -578,6 +622,8 @@ export async function probe(root, { target, live = null, env = process.env, only
           note: 'Refuse attempts over the limit with 429, per account and per address, instead of only delaying them.' });
       } else if (verdict === 'mixed') {
         const n = rounds.filter((x) => x.slowed).length;
+        const p = probed.find((x) => x.check === 'auth-rate-limit' && x.method === r.method && x.route === r.path);
+        if (p) Object.assign(p, { outcome: 'unclear', reason: 'its timing was unreliable' });
         add('auth-rate-limit', { ...common, severity: 'info',
           message: `Timing unreliable: POST ${r.path} answered ${how}, and ${n} of ${ROUNDS} rounds slowed (${rule}: ${perRound}), so whether it is limited is not judged.${fallback ? ` No control was used: ${fallback}.` : ''}`,
           note: 'Run live mode again to judge the limit.' });
@@ -590,5 +636,13 @@ export async function probe(root, { target, live = null, env = process.env, only
     }
   });
 
-  return { findings: out, notes, gaps, requests: http.log.length };
+  for (const p of probed) {
+    if (p.outcome) continue;
+    p.outcome = out.some((f) => f.check === p.check && f.where.endpoints?.some((e) => e.method === p.method && e.route === p.route)) ? 'seen' : 'not-seen';
+  }
+  return { findings: out, notes, gaps, requests: http.log.length, probed };
 }
+
+// A limiter's refusal: a 429, or Retry-After on another 4xx. A 5xx is an
+// error, not a limit, whatever it sends with it.
+const refusal = (status, h) => status === 429 || (status >= 400 && status < 500 && h.retryAfter !== null);

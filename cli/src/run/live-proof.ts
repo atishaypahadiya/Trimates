@@ -1,13 +1,14 @@
 import { shapeSecret } from '../inspectors/kerckhoffs.js';
 import { readFinding } from '../inspectors/report.js';
 import type { Finding } from '../inspectors/types.js';
+import { type Changes, type Checked, checkedOf, judgeControl, type Plan } from './control.js';
 import type { ProofState, ProvedFinding } from './types.js';
 
 // Checks whose live probe needs no route and no signed-in caller: response headers on the app's own
 // pages. Only these can be ruled out, and only for a finding on no route. Every other live check depends
 // on which routes were probed and as whom, which the report does not say finding by finding.
 const ROUTE_FREE = new Set(['csp-missing', 'csp-unsafe', 'frame-ancestors', 'nosniff', 'referrer-policy', 'stack-headers']);
-// Kerckhoffs 0.7.0's LIVE_CHECKS (checks/live.js): the checks it can see on a running app at all.
+// Kerckhoffs 0.7.1's LIVE_CHECKS (checks/live.js): the checks it can see on a running app at all.
 export const LIVE = new Set(['served-dotfiles', 'object-ownership', 'unauthenticated-write', 'mass-assignment', 'client-derived-value', 'input-bounds', 'ssrf', 'csrf', ...ROUTE_FREE, 'cookie-flags', 'auth-rate-limit', 'limiter-spoofable-key', 'cors-origin', 'error-detail']);
 
 // place: rule, file and line as the Mac's run writes them, to find the same finding by; finding is what is shown.
@@ -41,7 +42,10 @@ const samePlace = (a: Entry['place'], b: Finding) => a.rule === b.rule && a.file
 // report: a static finding the probe confirmed carries detection "live", and what the probe saw on its own
 // is a finding of its own. The findings are the static run's on this Mac, since the copy lacks the history
 // and the .env files; each is looked up in that report by check and place.
-type Live = { entries: Entry[]; partial?: string; unread: number; requests: number; notes: string[] };
+// probed: each check and route the probe ran (Kerckhoffs 0.7.1), absent from an older Kerckhoffs.
+type Probed = { check: string; route: string; outcome: 'seen' | 'not-seen' | 'skipped' | 'unclear'; reason?: string };
+type Live = { entries: Entry[]; partial?: string; unread: number; requests: number; notes: string[]; probed?: Probed[] };
+const OUTCOMES = new Set(['seen', 'not-seen', 'skipped', 'unclear']);
 
 // One live report as Kerckhoffs in the VM wrote it, read as far as it can be relied on.
 function readLive(reportJson: string, probeExit: number | null, text: (s: string) => string): Live | { error: string } {
@@ -66,9 +70,17 @@ function readLive(reportJson: string, probeExit: number | null, text: (s: string
     if (e) entries.push(e);
     else unread++;
   }
+  const probed = Array.isArray(live.probed)
+    ? live.probed.slice(0, 5000).flatMap((v): Probed[] => {
+        const p = record(v);
+        if (typeof p.check !== 'string' || typeof p.method !== 'string' || typeof p.route !== 'string' || !OUTCOMES.has(p.outcome as string)) return [];
+        return [{ check: clean(p.check, text, 60), route: `${clean(p.method, text, 10)} ${clean(p.route, text)}`, outcome: p.outcome as Probed['outcome'], ...(typeof p.reason === 'string' ? { reason: clean(p.reason, text, 200) } : {}) }];
+      })
+    : undefined;
   return {
     entries,
     unread,
+    ...(probed ? { probed } : {}),
     requests: typeof live.requests === 'number' ? live.requests : 0,
     notes: (strings(live.notes) ?? []).slice(0, MAX_LIST).map((n) => clean(n, text, 500)),
     ...(r.status === 'partial' || probeExit === 3 ? { partial: reason ?? 'not everything could be probed' } : {}),
@@ -109,21 +121,40 @@ export function proveLive(reportJson: string, probeExit: number | null, host: Fi
   return { findings, ...(said.length ? { partial: said.join('; ') } : {}) };
 }
 
-export type Reproof = { state: 'fixed' } | { state: 'still'; reason: string } | { state: 'unsure'; reason: string };
+// Broken: the probe no longer sees it, but a route it touched no longer answers as it did; the reason is
+// Trimates' own words. Fixed carries what was checked.
+export type Reproof = { state: 'fixed'; checked: Checked } | { state: 'still'; reason: string } | { state: 'unsure'; reason: string } | { state: 'broken'; reason: string };
 
-// Each finding proved before a fix, tried again on the fixed copy: still seen live where it was seen before,
-// not seen by a probe that ran that check without gaps (fixed), or neither, with why. Where it was seen comes
-// from the report that proved it, so a finding the fix moved to another route is not taken for fixed.
-export function reproveLive(before: string, after: string, afterExit: number | null, targets: Finding[], text: (s: string) => string): Reproof[] | { error: string } {
+// Where the report that proved each finding saw it live: its routes, [] when it was proved by a finding of
+// the same check on no route, or undefined when the report does not say.
+function provedAt(was: Live, t: Finding): string[] | undefined {
+  const seenLive = (e: Entry) => e.detection.includes('live');
+  const own = was.entries.find((e) => !onlyLive(e) && samePlace(e.place, t));
+  const alone = was.entries.find((e) => onlyLive(e) && e.place.rule === t.rule && e.place.file === t.file);
+  // A static finding the probe proved by seeing its check live elsewhere is on the routes it saw it on.
+  const sameCheck = was.entries.filter((e) => onlyLive(e) && e.place.rule === t.rule);
+  return own && seenLive(own) ? own.routes : own && sameCheck.length ? [...new Set(sameCheck.flatMap((e) => e.routes))] : alone ? alone.routes : undefined;
+}
+
+export function routesProved(before: string, targets: Finding[], text: (s: string) => string): (string[] | undefined)[] {
+  const was = readLive(before, 0, text);
+  return 'error' in was ? targets.map(() => undefined) : targets.map((t) => provedAt(was, t));
+}
+
+// Each finding proved before a fix, tried again on the fixed copy: still seen live where it was seen before;
+// broken when a route it owns no longer answers an ordinary request as it did; fixed only when the probe ran
+// its check on each route it was on and saw nothing there, and its own routes' ordinary answers held; unsure
+// otherwise, with why. Where it was seen comes from the report that proved it, so a finding the fix moved to
+// another route is not taken for fixed. plans[i] says what checks targets[i]; with none, it is never fixed.
+// Every other route is judged by the fix loop, for the whole round.
+export function reproveLive(before: string, after: string, afterExit: number | null, targets: Finding[], text: (s: string) => string, control?: { plans: (Plan | undefined)[]; changes: Changes | undefined }): Reproof[] | { error: string } {
   const was = readLive(before, 0, text);
   if ('error' in was) return { error: `the report that proved them could not be read again: ${was.error}` };
   const now = readLive(after, afterExit, text);
   if ('error' in now) return now;
   const seenLive = (e: Entry) => e.detection.includes('live');
-  return targets.map((t): Reproof => {
-    const own = was.entries.find((e) => !onlyLive(e) && samePlace(e.place, t));
-    const alone = was.entries.find((e) => onlyLive(e) && e.place.rule === t.rule && e.place.file === t.file);
-    const where = own && seenLive(own) ? own.routes : own && was.entries.some((e) => onlyLive(e) && e.place.rule === t.rule) ? [] : alone ? alone.routes : undefined;
+  return targets.map((t, i): Reproof => {
+    const where = provedAt(was, t);
     if (!where) return { state: 'unsure', reason: 'the report that proved it does not say where the live probe saw it' };
     const still = now.entries.find((e) => seenLive(e) && e.place.rule === t.rule && (!where.length || e.routes.some((r) => where.includes(r))));
     if (still) return { state: 'still', reason: `the live probe still sees it${still.routes.length ? ` on ${still.routes[0]}` : ''}` };
@@ -131,7 +162,18 @@ export function reproveLive(before: string, after: string, afterExit: number | n
     const before = new Set(was.entries.filter((e) => seenLive(e) && e.place.rule === t.rule).flatMap((e) => e.routes));
     const moved = now.entries.find((e) => seenLive(e) && e.place.rule === t.rule && e.routes.some((r) => !before.has(r)));
     if (moved) return { state: 'still', reason: `the live probe now sees it on ${moved.routes.find((r) => !before.has(r))}, where it did not before` };
+    const plan = control?.plans[i];
+    if (!plan) return { state: 'unsure', reason: 'nothing recorded how its routes answered before the fix, so Trimates could not tell whether the app still works' };
+    const judged = judgeControl(plan, control!.changes);
+    if (judged) return judged;
+    if (!now.probed) return { state: 'unsure', reason: 'the Kerckhoffs in the VM does not say which checks it ran on which routes, so not seeing it there proves nothing' };
+    for (const r of plan.routes) {
+      const p = now.probed.find((x) => x.check === t.rule && x.route === r);
+      if (!p) return { state: 'unsure', reason: `the live probe did not run ${t.rule} on ${r}` };
+      if (p.outcome === 'seen') return { state: 'still', reason: `the live probe still sees it on ${r}` };
+      if (p.outcome !== 'not-seen') return { state: 'unsure', reason: `the live probe did not judge ${t.rule} on ${r}${p.reason ? `: ${p.reason}` : ''}` };
+    }
     const gap = gapFor(t.rule, now);
-    return gap ? { state: 'unsure', reason: gap } : { state: 'fixed' };
+    return gap ? { state: 'unsure', reason: gap } : { state: 'fixed', checked: checkedOf(plan, control!.changes!) };
   });
 }
