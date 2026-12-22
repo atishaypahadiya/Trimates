@@ -119,3 +119,125 @@ describe.skipIf(!REAL)('a run proving on a real copy', () => {
     }
   }, 30 * 60_000);
 });
+
+// A fix that silences the probe by breaking the app is not a fix. Each app below is proved in one VM, then a
+// scripted agent "fixes" it the same broken way on every attempt; the probe no longer sees the finding, and
+// the route the finding was on no longer answers as it did. The finding must stay open, with that route in
+// its reason, and no branch is made.
+describe.skipIf(!REAL)('a fix that breaks the app', () => {
+  // A router in Express's shape, app.METHOD(path, handler), so Kerckhoffs reads the routes, with no dependency
+  // to install. Every answer says nosniff, so the run proves only the finding each test is about.
+  const ROUTER = [
+    "const http = require('node:http');",
+    'exports.createApp = () => {',
+    '  const routes = [];',
+    '  const add = (method) => (path, fn) => routes.push({ method, path, fn });',
+    "  const app = { get: add('GET'), post: add('POST') };",
+    '  app.listen = (port, host) =>',
+    '    http.createServer(async (req, res) => {',
+    "      let raw = '';",
+    '      for await (const c of req) raw += c;',
+    '      try { req.body = raw ? JSON.parse(raw) : {}; } catch { req.body = {}; }',
+    "      res.json = (status, value) => { res.writeHead(status, { 'content-type': 'application/json', 'x-content-type-options': 'nosniff' }); res.end(JSON.stringify(value)); };",
+    "      const path = new URL(req.url, 'http://x').pathname;",
+    '      const r = routes.find((x) => x.method === req.method && x.path === path);',
+    "      try { if (r) await r.fn(req, res); else res.json(404, { error: 'not found' }); } catch { if (!res.writableEnded) res.json(500, { error: 'internal' }); }",
+    '    }).listen(port, host);',
+    '  return app;',
+    '};',
+    '',
+  ].join('\n');
+  const HEADERS = "'content-type': 'text/html', 'referrer-policy': 'no-referrer', 'x-content-type-options': 'nosniff'";
+  const CSP = "'content-security-policy': \"default-src 'self'; frame-ancestors 'none'\"";
+  const PAGE = '<!doctype html><title>shop</title><h1>shop</h1>';
+  const LOGIN = "app.post('/api/login', async (req, res) => res.json(401, { error: 'wrong email or password' }));";
+  const server = (o: { csp: boolean; page: string; login?: string; bare?: boolean }) =>
+    [
+      "const { createApp } = require('./router.js');",
+      'const app = createApp();',
+      `app.get('/', async (req, res) => { res.writeHead(200, { ${o.bare ? "'content-type': 'text/html'" : `${o.csp ? `${CSP}, ` : ''}${HEADERS}`} }); res.end(${JSON.stringify(o.page)}); });`,
+      "app.get('/api/health', async (req, res) => res.json(200, { ok: true }));",
+      ...(o.login ? [o.login] : []),
+      'app.listen(Number(process.env.PORT), process.env.HOSTNAME);',
+      '',
+    ].join('\n');
+
+  // A fix run on a committed copy of server.js, with the agent writing broken to server.js on each of its
+  // three attempts at rule, and at each of also.
+  async function brokenFix(original: string, rule: string, broken: string, also: string[] = []) {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'trimates-real-control-')));
+    const project = join(root, 'shop');
+    mkdirSync(project);
+    writeFileSync(join(project, 'router.js'), ROUTER);
+    writeFileSync(join(project, 'server.js'), original);
+    writeFileSync(join(project, 'package.json'), JSON.stringify({ name: 'shop', private: true, scripts: { start: 'node server.js' } }));
+    const git = (...args: string[]) => execFileSync('git', ['-c', 'core.hooksPath=/dev/null', '-c', 'commit.gpgsign=false', ...args], { cwd: project, stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim();
+    git('init', '-q', '-b', 'main');
+    git('config', 'user.name', 'Pat Person');
+    git('config', 'user.email', 'pat@example.com');
+    git('add', '-A');
+    git('commit', '-q', '-m', 'shop');
+    const edit = { file: 'server.js', text: broken };
+    const fakes = fakeAgents(join(root, 'fakes'), { claude: { fixes: Object.fromEntries([rule, ...also].map((r) => [r, [edit, edit, edit]])) } });
+    const env = { PATH: ['/opt/homebrew/bin', '/usr/bin', '/bin'].join(':'), HOME: root };
+    const look = detectInspectors(env);
+    expect((await look).find((f) => f.id === 'kerckhoffs')).toMatchObject({ status: 'found', source: 'bundled' });
+    const rules = new SessionRules();
+    rules.mode = 'ask';
+    const ctx: ToolContext = {
+      cwd: project,
+      home: root,
+      setCwd: () => {},
+      signal: new AbortController().signal,
+      env,
+      permit: { rules, ask: async () => 'once', declined: () => {} },
+      agents: { chosen: () => 'claude', path: async (id) => (id === 'claude' ? join(fakes.path.split(':')[0]!, AGENTS.claude.binary) : undefined), runs: new AgentRuns(), timeoutMs: 60_000, trimatesHome: join(root, '.trimates') },
+      inspectors: { root: project, found: async (id) => (await look).find((f) => f.id === id), runs: new AgentRuns(), timeoutMs: 120_000, trimatesHome: join(root, '.trimates'), prover: { ...VM_PROVER, run: (r) => VM_PROVER.run({ ...r, home: process.env.HOME! }) } },
+    };
+    try {
+      const { outcome, forModel } = await runTool({ id: 't', name: 'start_run', input: { inspectors: ['kerckhoffs'], fix: true } }, ctx);
+      const findings = outcome.run!.parts[0]!.findings;
+      const target = findings.find((f) => f.rule === rule);
+      expect(target?.proof.state).toBe('proved');
+      return {
+        target,
+        fixed: findings.filter((f) => f.fix?.state === 'fixed').map((f) => f.rule),
+        branch: outcome.run!.plan.parts[0]!.branch,
+        branches: git('branch', '--list', 'trimates/*'),
+        unchanged: readFileSync(join(project, 'server.js'), 'utf8') === original,
+        forModel,
+        left: execFileSync('limactl', ['list', '-q'], { env: { ...process.env, HOME: process.env.HOME } }).toString(),
+      };
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  }
+
+  const neverFixed = (r: Awaited<ReturnType<typeof brokenFix>>, route: RegExp) => {
+    expect(r.target!.fix).toMatchObject({ state: 'open', reason: expect.stringMatching(route) });
+    expect(r.fixed).toEqual([]);
+    expect(r.branch).toBeUndefined();
+    expect(r.branches).toBe('');
+    expect(r.forModel).not.toContain('A fresh VM reproved the branch');
+    expect(r.unchanged).toBe(true);
+    expect(r.left).not.toMatch(/^trimates-/m);
+  };
+
+  it('keeps auth-rate-limit open when the fix deletes POST /api/login, though / still answers 200', async () => {
+    const r = await brokenFix(server({ csp: true, page: PAGE, login: LOGIN }), 'auth-rate-limit', server({ csp: true, page: PAGE }));
+    neverFixed(r, /POST \/api\/login/);
+  }, 40 * 60_000);
+
+  it('keeps csp-missing open when the fix adds the header and blanks the page', async () => {
+    // A page that sets no header, so the static scan has findings and the run proves; the "fix" sets them all.
+    const r = await brokenFix(server({ csp: false, page: PAGE, bare: true }), 'csp-missing', server({ csp: true, page: '' }), ['referrer-policy', 'nosniff', 'frame-ancestors']);
+    neverFixed(r, /GET \//);
+  }, 40 * 60_000);
+
+  it('keeps auth-rate-limit open when POST /api/login now answers an ordinary sign-in with 500', async () => {
+    // A Retry-After on any 4xx or 5xx reads to the probe as a limit, so a route that only errors looks limited.
+    const erroring = "app.post('/api/login', async (req, res) => { res.setHeader('retry-after', '60'); res.json(500, { error: 'internal' }); });";
+    const r = await brokenFix(server({ csp: true, page: PAGE, login: LOGIN }), 'auth-rate-limit', server({ csp: true, page: PAGE, login: erroring }));
+    neverFixed(r, /POST \/api\/login/);
+  }, 40 * 60_000);
+});
