@@ -39,7 +39,7 @@ export type Entry =
   | { kind: 'shell'; command: string; output: string[]; code?: number | null; ms?: number; stopped?: boolean; note?: string }
   | { kind: 'run-plan'; plan: RunPlan }
   // Each part's counts in a line, with its findings and what it left out a Ctrl+O away.
-  | { kind: 'run-result'; parts: PartResult[] };
+  | { kind: 'run-result'; parts: PartResult[]; notes?: string[] };
 
 // A ! command shows its last lines; Ctrl+O shows the rest.
 export const SHELL_PREVIEW = 10;
@@ -114,7 +114,10 @@ export function entryLines(entry: Entry, columns: number, expanded = false): Lin
     case 'run-plan':
       return runPlanLines(entry.plan, columns);
     case 'run-result':
-      return entry.parts.flatMap((part) => runPartLines(part, columns, expanded));
+      return [
+        ...entry.parts.flatMap((part) => runPartLines(part, columns, expanded)),
+        ...(entry.notes ?? []).flatMap((note) => exactWrap([{ text: '✗ ', color: ERROR }, { text: printable(note) }], prose(columns), [{ text: '  ' }])),
+      ];
     case 'error':
       return [
         ...wrap([{ text: '✗ ', color: ERROR }, { text: entry.text }], prose(columns), [{ text: '  ' }]),

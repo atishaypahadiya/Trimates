@@ -42,6 +42,7 @@ export async function runTool(call: ToolCall, ctx: ToolContext): Promise<{ outco
   const run = outcome.run && {
     plan: { ...outcome.run.plan, scope: clean(outcome.run.plan.scope), parts: outcome.run.plan.parts.map((p) => ({ ...p, ...(p.reads ? { reads: clean(p.reads) } : {}) })), ...(outcome.run.plan.leftOut ? { leftOut: clean(outcome.run.plan.leftOut) } : {}) },
     parts: outcome.run.parts.map((p) => ({ ...p, findings: p.findings.map(cleanFinding), ...(p.couldntTest ? { couldntTest: clean(p.couldntTest) } : {}), ...(p.partial ? { partial: clean(p.partial) } : {}) })),
+    ...(outcome.run.notes ? { notes: outcome.run.notes.map(clean) } : {}),
   };
   const safe: ToolOutcome = { ...outcome, output: clean(outcome.output), target: clean(outcome.target), summary: clean(outcome.summary), detail, ...(findings ? { findings } : {}), ...(run ? { run } : {}) };
   return { outcome: safe, forModel: forModel(safe.output) };

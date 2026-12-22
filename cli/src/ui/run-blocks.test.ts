@@ -214,3 +214,19 @@ describe("a report-only run's plan", () => {
     expect(shown[1]).not.toContain('\x1b');
   });
 });
+
+describe("what went wrong around a run's parts", () => {
+  it('shows each note under the parts, wrapped to the width, escaped', () => {
+    const note = "Trimates could not remove the run's checkout at ~/Library/Caches/Trimates/runs/trimates-run-k3fqa2mz-AbC123/shop: Permission denied\x1b[2J.";
+    for (const columns of [60, 80, 120]) {
+      const width = contentWidth(columns);
+      const entry: Entry = { kind: 'run-result', parts: [{ inspector: 'kerckhoffs', findings: [], couldntTest: 'stopped' }], notes: [note] };
+      const lines = entryLines(entry, width).map(lineText);
+      for (const l of lines) expect(l.length, l).toBeLessThanOrEqual(width);
+      const text = lines.join(' ').replace(/\s+/g, ' ');
+      expect(text).toContain('✗ Trimates could not remove the run');
+      expect(text).toContain('Permission denied');
+      expect(text).not.toContain('\x1b');
+    }
+  });
+});

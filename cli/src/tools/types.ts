@@ -42,7 +42,7 @@ export type Inspectors = {
 // Ctrl+O opens. blocked: a credential was asked for; failed: anything else that did not work. An
 // inspector's outcome names it, and Ctrl+O opens its findings in place of detail. A run's outcome shows as its
 // plan and its result in place of the row.
-export type ToolOutcome = { output: string; isError?: boolean; blocked?: boolean; failed?: boolean; verb: string; target: string; summary: string; detail: string[]; inspector?: string; findings?: Finding[]; run?: { plan: RunPlan; parts: PartResult[] } };
+export type ToolOutcome = { output: string; isError?: boolean; blocked?: boolean; failed?: boolean; verb: string; target: string; summary: string; detail: string[]; inspector?: string; findings?: Finding[]; run?: { plan: RunPlan; parts: PartResult[]; notes?: string[] } };
 
 // label: the line shown while the tool runs, as "verb target".
 export type Tool = {

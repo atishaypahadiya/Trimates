@@ -247,3 +247,49 @@ describe('start_run on a folder the last commit holds as a link', () => {
     expect(readdirSync(runs(home))).toEqual([]);
   });
 });
+
+describe('start_run says what the last commit does not hold', () => {
+  it("says a folder that is not in the last commit couldn't test, and runs nothing on it", async () => {
+    const { ctx, project, head, k } = setup();
+    mkdirSync(join(project, 'newdir'));
+    writeFileSync(join(project, 'newdir', 'x.js'), 'x\n');
+    const { outcome } = await start(ctx, { inspectors: ['kerckhoffs'], target: 'newdir' });
+    expect(k!.calls()).toEqual([]);
+    expect(outcome.run!.parts[0]!.couldntTest).toBe(`newdir is not in the last commit, ${head.slice(0, 7)}, so there is nothing of it to read. Commit it, or use run_inspector to read it as it is now`);
+  });
+
+  it("says a folder the last commit holds as a link to another folder in it couldn't test, rather than read that one under its name", async () => {
+    const { ctx, project, k } = setup();
+    mkdirSync(join(project, 'docs'));
+    writeFileSync(join(project, 'docs', 'a.md'), 'a\n');
+    rmSync(join(project, 'api'), { recursive: true });
+    const { symlinkSync } = await import('node:fs');
+    symlinkSync('docs', join(project, 'api'));
+    git(project, 'add', '-A');
+    git(project, 'commit', '-q', '-m', 'link');
+    // A folder in the working tree, as the commit holds a link.
+    rmSync(join(project, 'api'));
+    mkdirSync(join(project, 'api'));
+    const { outcome } = await start(ctx, { inspectors: ['kerckhoffs'], target: 'api' });
+    expect(k!.calls()).toEqual([]);
+    expect(outcome.run!.parts[0]!.couldntTest).toBe('api is a link to docs in the last commit. Start the run on docs');
+  });
+
+  it('says submodules and files kept in Git LFS are left out, before it asks', async () => {
+    const { ctx, project, asked } = setup();
+    writeFileSync(join(project, '.gitattributes'), '*.bin filter=lfs diff=lfs merge=lfs -text\n');
+    git(project, 'add', '-A');
+    git(project, 'update-index', '--add', '--cacheinfo', `160000,${git(project, 'rev-parse', 'HEAD')},vendor/lib`);
+    git(project, 'commit', '-q', '-m', 'sub');
+    const { outcome, forModel } = await start(ctx, { inspectors: ['kerckhoffs'] });
+    expect(asked).toHaveLength(1);
+    expect(outcome.run!.plan.leftOut).toBe('the submodule vendor/lib, which the checkout does not hold; files kept in Git LFS, read as their pointers');
+    expect(forModel).toContain('Left out: the submodule vendor/lib');
+  });
+
+  it('tells the model what the browser could not reach when Itten runs', async () => {
+    const { ctx } = setup({ itten: {} });
+    const { forModel } = await start(ctx, { inspectors: ['itten'], url: 'http://localhost:5173/' });
+    expect(forModel).toContain('The browser could reach port 5173 on this computer and nothing else');
+  });
+});

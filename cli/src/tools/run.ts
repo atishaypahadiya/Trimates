@@ -1,16 +1,16 @@
-import { realpathSync, statSync } from 'node:fs';
+import { lstatSync, realpathSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { inspectorOf } from '../inspectors/index.js';
 import { pageAddress, refusedFolder } from '../inspectors/runner.js';
 import { countOf, countsText, type InspectorAdapter, type InspectorResult } from '../inspectors/types.js';
 import { shortId } from '../run/ids.js';
 import { partResult, STATIC_REASON } from '../run/proof.js';
-import { probeRepo } from '../run/repo.js';
+import { committedGaps, probeRepo } from '../run/repo.js';
 import { PHASES, type PartResult, type RunPart, type RunPlan, type RunWorktree } from '../run/types.js';
 import { addRunWorktree, pruneRunWorktrees, removeRunWorktree } from '../run/worktree.js';
 import { INSPECTORS, type Inspector } from '../ui/theme.js';
 import { failed } from './fs.js';
-import { findingsForModel } from './inspect.js';
+import { findingsForModel, PAGE_REACH } from './inspect.js';
 import { holdsSecrets, oneLine, projectRoot, resolvePath, tidy } from './paths.js';
 import type { Tool, ToolContext, ToolOutcome } from './types.js';
 
@@ -19,6 +19,14 @@ const DECLINED = 'The user said no to the run. Stop here and wait for them to sa
 const RUNS = '~/Library/Caches/Trimates/runs';
 
 const str = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : undefined);
+const lexists = (p: string) => {
+  try {
+    lstatSync(p);
+    return true;
+  } catch {
+    return false;
+  }
+};
 const real = (p: string) => {
   try {
     return realpathSync(p);
@@ -159,13 +167,15 @@ export const startRun: Tool = {
       scope,
       parts: parts.map((p): RunPart => ({ inspector: p.inspector, ...(p.cannot ? {} : { reads: reads(p) }) })),
       phases: PHASES,
-      ...(repo?.dirty ? { leftOut: `uncommitted changes, since the code is read at ${short(repo.head)}` } : {}),
     };
+    const leftOut = [...(repo?.dirty ? [`uncommitted changes, since the code is read at ${short(repo.head)}`] : []), ...(repo ? committedGaps(repo.root, repo.head, repo.rel) : [])];
+    if (leftOut.length) plan.leftOut = leftOut.join('; ');
 
     const yes = await consent(parts, scope, repo?.head, repo?.root ?? project, ctx);
     if (yes !== 'yes') return yes;
 
-    const notes: string[] = [];
+    // What went wrong around the parts, for the person on the screen; the model is told to pass it on.
+    const shown: string[] = [];
     let wt: RunWorktree | undefined;
     if (repo) {
       await pruneRunWorktrees(repo.root, { home: ctx.home, signal: ctx.signal });
@@ -177,25 +187,39 @@ export const startRun: Tool = {
     const said = new Map<Inspector, string>();
     // The folder is real in the working tree, but the commit can hold a link in its place that leads anywhere.
     const inCheckout = wt && real(join(wt.path, repo!.rel));
-    const astray = inCheckout !== undefined && !inside(inCheckout, real(wt!.path));
+    const top = wt && real(wt.path);
+    // Not there at all; a link that leads nowhere is there, and leads out.
+    const missing = wt !== undefined && !lexists(join(wt.path, repo!.rel));
+    const astray = !missing && inCheckout !== undefined && !inside(inCheckout, top!);
+    // A link to another folder of the project would be read under the name asked for.
+    const elsewhere = !missing && !astray && inCheckout !== undefined && inCheckout !== join(top!, repo!.rel) ? relative(top!, inCheckout) : undefined;
     try {
       await Promise.all(
         runnable.map(async (p) => {
-          if (astray && !p.page) {
-            results.set(p.inspector, { inspector: p.inspector, findings: [], couldntTest: 'the folder to inspect leads out of the run’s checkout in the last commit' });
+          const not = p.page
+            ? undefined
+            : missing
+              ? `${repo!.rel} is not in the last commit, ${short(repo!.head)}, so there is nothing of it to read. Commit it, or use run_inspector to read it as it is now`
+              : astray
+                ? 'the folder to inspect leads out of the run’s checkout in the last commit'
+                : elsewhere !== undefined
+                  ? `${repo!.rel} is a link to ${elsewhere || 'the top of the project'} in the last commit. Start the run on ${elsewhere || 'the project'}`
+                  : undefined;
+          if (not) {
+            results.set(p.inspector, { inspector: p.inspector, findings: [], couldntTest: not });
             return;
           }
           const folder = p.page || !wt ? target : inCheckout!;
           const where = p.page ? p.page.url : `${scope} at ${short(repo!.head)}`;
           const r = await inspectIn(p, folder, wt, where, ctx);
           results.set(p.inspector, partResult(p.inspector, r));
-          if (r.status !== 'error') said.set(p.inspector, findingsForModel(p.adapter.name, where, r, p.adapter.scope ? [p.adapter.scope] : []));
+          if (r.status !== 'error') said.set(p.inspector, findingsForModel(p.adapter.name, where, r, [...(p.adapter.scope ? [p.adapter.scope] : []), ...(p.page ? [PAGE_REACH(p.page.port)] : [])]));
         }),
       );
     } finally {
       if (wt) {
         const removed = await removeRunWorktree(wt, { home: ctx.home });
-        if ('error' in removed) notes.push(`Trimates could not remove the run's checkout at ${tidy(wt.path, ctx.home)}: ${removed.error}. Tell the user; it is under ${RUNS}.`);
+        if ('error' in removed) shown.push(`Trimates could not remove the run's checkout at ${tidy(wt.path, ctx.home)}: ${removed.error}. It is under ${RUNS}.`);
       }
     }
 
@@ -203,13 +227,13 @@ export const startRun: Tool = {
     const found = done.flatMap((p) => (p.couldntTest ? [] : p.findings));
     const stopped = ctx.signal.aborted;
     return {
-      output: forModel(plan, done, said, notes),
+      output: forModel(plan, done, said, shown.map((n) => `${n} Tell the user.`)),
       ...(stopped ? { isError: true, failed: true } : {}),
       verb: 'Ran',
       target: 'a report-only run',
       summary: stopped ? 'stopped' : countsText(countOf(found)),
-      detail: notes,
-      run: { plan, parts: done },
+      detail: shown,
+      run: { plan, parts: done, ...(shown.length ? { notes: shown } : {}) },
     };
   },
 };

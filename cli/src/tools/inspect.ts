@@ -37,6 +37,9 @@ const declinedOutcome = (ctx: ToolContext, adapter: InspectorAdapter): ToolOutco
   return { output: DECLINED, isError: true, failed: true, verb: 'Declined', target: `running ${adapter.name}`, summary: 'You said no', detail: [] };
 };
 
+export const PAGE_REACH = (port: number | string) =>
+  `The browser could reach port ${port} on this computer and nothing else, so anything the page loads from another address (web fonts, scripts from a CDN, an API on another port) was blocked; a finding about a missing font or image may come from that.`;
+
 // Whether a page may be inspected. The browser reaches one port on this computer and the fence holds the rest,
 // but which port is the model's choice, and it can come from something it read: any service listening there
 // gets the browser's requests. So every mode asks, auto too, as web_fetch does for an address on this
@@ -170,7 +173,7 @@ export const runInspector: Tool = {
       ...base,
       output: findingsForModel(adapter.name, where, r, [
         ...(adapter.scope ? [adapter.scope] : []),
-        ...(page ? [`The browser could reach port ${page.port} on this computer and nothing else, so anything the page loads from another address (web fonts, scripts from a CDN, an API on another port) was blocked; a finding about a missing font or image may come from that.`] : []),
+        ...(page ? [PAGE_REACH(page.port)] : []),
       ]),
       summary: `${countsText(r.counts)}${r.partial ? ' · partial' : ''} · ${took}`,
       findings: bySeverity(r.findings),
