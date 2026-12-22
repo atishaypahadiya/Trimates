@@ -1,5 +1,7 @@
-import { lstatSync, mkdirSync, realpathSync, statSync } from 'node:fs';
+import { lstatSync, mkdirSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
+import { ADAPTERS } from '../agents/adapters.js';
+import { AGENT_IDS, AGENTS, type AgentId, isAgentId } from '../agents/agents.js';
 import { envFileValues, hiding, hidingShapes, locatedValues } from '../inspectors/env-examples.js';
 import { locatedIn } from '../inspectors/kerckhoffs.js';
 import { inspectorOf, notReady } from '../inspectors/index.js';
@@ -7,12 +9,14 @@ import { readyChromium } from './chromium.js';
 import { pageAddress, refusedFolder, reportText } from '../inspectors/runner.js';
 import { countOf, countsText, type InspectorAdapter, type InspectorResult, type Located } from '../inspectors/types.js';
 import { shortId } from '../run/ids.js';
+import { type FixResult, type FixSteps, fixLoop, MAX_VMS, STRIKES } from '../run/fix-loop.js';
 import { proveLive } from '../run/live-proof.js';
 import { partResult, STATIC_REASON } from '../run/proof.js';
 import { guessRecipe, guessStart, REGISTRIES, readStartCommand, saveStartCommand } from '../run/recipe.js';
-import { committedGaps, probeRepo } from '../run/repo.js';
-import { type LivePart, type Phase, PHASES, type PartResult, type RunPart, type RunPlan, type RunWorktree } from '../run/types.js';
-import { addRunWorktree, bundleRunWorktree, pruneRunWorktrees, removeRunWorktree } from '../run/worktree.js';
+import { committedGaps, gitIdentity, probeRepo } from '../run/repo.js';
+import { FIX_PHASES, type LivePart, type Phase, PHASES, type PartResult, type RunPart, type RunPlan, type RunWorktree } from '../run/types.js';
+import { addRunWorktree, branchFromRunWorktree, bundleRunWorktree, changedSince, commitRunWorktree, discardInRunWorktree, headOfRunWorktree, patchOfCommit, pruneRunWorktrees, rebuildRunWorktree, removeRunWorktree } from '../run/worktree.js';
+import { gitFence } from '../sandbox/git-programs.js';
 import { INSPECTORS, type Inspector } from '../ui/theme.js';
 import { failed } from './fs.js';
 import { findingsForModel, PAGE_REACH } from './inspect.js';
@@ -47,6 +51,11 @@ const names = (list: string[]) => (list.length < 2 ? (list[0] ?? '') : `${list.s
 // once the person says yes, and the Kerckhoffs that goes into the VM.
 // hosts: what the install may reach beyond the registries, as the person was shown it; the copy reaches no other.
 type Proving = { prover: Prover; start: string; save: boolean; tool: { dir: string; script: string }; avoid: string[]; hosts: string[] };
+// A run that fixes what it proves: the coding agent that edits the checkout, the git name Trimates commits
+// under, the branch the fixes that hold go on, and the folder of Trimates' own the attempts that do not are
+// kept in.
+type Fixing = { agent: AgentId; name: string; path: string; who: { name: string; email: string }; branch: string; patches: string };
+
 // One command, as the person reads it in the question and the VM runs it: printable, on one line.
 const COMMAND = /^[\x20-\x7e]{1,300}$/;
 
@@ -69,15 +78,17 @@ async function partsFor(requested: Inspector[], url: string | undefined, ctx: To
 
 // The one question a run asks, every run and in every mode: it writes git's record of the checkout to the
 // repository's .git, and an Itten in it opens a page at an address the model chose.
-async function consent(parts: Part[], scope: string, head: string | undefined, root: string, proving: Proving | undefined, ctx: ToolContext): Promise<'yes' | ToolOutcome> {
+async function consent(parts: Part[], scope: string, head: string | undefined, root: string, proving: Proving | undefined, fixing: Fixing | undefined, ctx: ToolContext): Promise<'yes' | ToolOutcome> {
   const reading = parts.filter((p) => !p.cannot && !p.page).map((p) => p.adapter.name);
   const page = parts.find((p) => !p.cannot && p.page);
+  const who = fixing && `${fixing.who.name} <${fixing.who.email}>`;
   const decision = await ctx.permit!.ask({
-    title: `Start a report-only run on ${oneLine(scope)}`,
+    title: fixing ? `Start a run on ${oneLine(scope)} and fix what it proves` : `Start a report-only run on ${oneLine(scope)}`,
     command: [
       ...(head && reading.length ? [`git worktree add --detach --lock ${RUNS}/… ${short(head)}`] : []),
       `${parts.filter((p) => !p.cannot).map((p) => p.adapter.binary).join(', ')} (read-only)`,
       ...(proving ? ['limactl start trimates-… (a fresh VM, deleted after)', `${proving.start} (in the VM)`] : []),
+      ...(fixing ? [`${AGENTS[fixing.agent].binary} (edits only the run's checkout)`, `git commit (in the checkout, as ${who})`, `git branch ${fixing.branch} (if a fix holds)`] : []),
     ].join('\n'),
     cwd: oneLine(tidy(root, ctx.home)),
     tier: 2,
@@ -89,13 +100,32 @@ async function consent(parts: Part[], scope: string, head: string | undefined, r
       proving
         ? `To prove Kerckhoffs' findings, it copies that commit into a fresh Lima VM on this Mac, with no folder of this Mac mounted and no port forwarded to it. In the VM it installs the app's dependencies with their install scripts on, reaching only ${proving.hosts.length ? `the npm and yarn registries and ${proving.hosts.join(', ')}` : 'the npm and yarn registries'}, then runs the app's own code with ${proving.start} and blocks everything outbound while Kerckhoffs probes it. The VM is deleted when the run ends.${proving.save ? ` It saves ${proving.start} to TRIMATES.md as the start command, changing nothing else there.` : ''}`
         : '',
+      fixing
+        ? `Then ${fixing.name} fixes each finding the VM proves, in the run's checkout: it can edit files there and nowhere else, with no shell, web or MCP, so it changes nothing in your folder. Trimates makes each commit itself, as ${who}, and reproves the fixes in fresh VMs, up to ${MAX_VMS} more. A fix that does not hold is tried again, up to ${STRIKES} times, and its attempts are kept as patches in ${tidy(fixing.patches, ctx.home)}. The fixes that hold go on a new branch, ${fixing.branch}, for you to merge or not. It uses your own ${fixing.name} plan or credits.`
+        : '',
     ]
       .filter(Boolean)
       .join(' '),
   });
   if (decision !== 'no') return 'yes';
   ctx.permit!.declined();
-  return { output: DECLINED, isError: true, failed: true, verb: 'Declined', target: 'a report-only run', summary: 'You said no', detail: [] };
+  return { output: DECLINED, isError: true, failed: true, verb: 'Declined', target: fixing ? 'a fix run' : 'a report-only run', summary: 'You said no', detail: [] };
+}
+
+// The agent to fix with, its name, and the git name its fixes are committed under, or why the run cannot fix.
+async function fixerFor(input: Record<string, unknown>, root: string, id: string, ctx: ToolContext): Promise<Fixing | string> {
+  if (!ctx.agents) return 'Coding agents are not available here, so nothing can be fixed.';
+  if (input.agent !== undefined && !isAgentId(input.agent)) return `There is no coding agent called ${oneLine(String(input.agent)).slice(0, 40)}. The agents are ${AGENT_IDS.join(', ')}.`;
+  const agent = (input.agent as AgentId | undefined) ?? ctx.agents.chosen();
+  if (!agent) return 'No coding agent is chosen to fix with. Tell the user they can choose one with /agent; do not start the run again until they have.';
+  const { name } = AGENTS[agent];
+  const adapter = ADAPTERS[agent];
+  if (!adapter.fix || !adapter.fence) return `${adapter.noFix ?? `${name} cannot fix code in a Trimates run`}. Tell the user, and that they can choose another agent with /agent.`;
+  const path = await ctx.agents.path(agent);
+  if (!path) return `${name} is not installed on this Mac. Tell the user they can choose another agent with /agent.`;
+  const who = gitIdentity(root, ctx.home);
+  if (!who) return "Trimates commits each fix under the user's own git name, and git has no user.name and user.email set for this repository. Ask the user to set them, then start the run again.";
+  return { agent, name, path, who, branch: `trimates/kerckhoffs/${id}`, patches: join(ctx.agents.trimatesHome, 'runs', id, 'patches') };
 }
 
 function inspectIn(part: Part, folder: string, wt: RunWorktree | undefined, shown: string, ctx: ToolContext): Promise<InspectorResult> {
@@ -158,40 +188,163 @@ function shownAsOnMac(folder: string, located: Located[], report: string, env: N
   return (s) => reportText(hidingShapes(hide(s)), env);
 }
 
-// Kerckhoffs' findings as the static run found them, each proved on a copy of the app in a fresh VM, ruled
-// out, or not testable there, with why. Whatever goes wrong leaves each "couldn't test" with the reason.
-async function proveOnCopy(part: PartResult, located: Located[], proving: Proving, wt: RunWorktree, folder: string, head: string, rel: string, ctx: ToolContext): Promise<{ part: PartResult; ask?: string }> {
-  const all = (reason: string): PartResult => ({ ...part, findings: part.findings.map((f) => ({ ...f, proof: { state: 'couldnt-test', reason } })) });
-  const out = join(dirname(wt.path), 'proof');
+// The checkout as it stands, copied into a fresh VM: Kerckhoffs' live report on the app there, the commit
+// and tree it ran on, or why there is none. Each copy has a folder of its own beside the checkout.
+type Copy = { report: string; exit: number | null; head: string; tree: string } | { error: string; ask?: string };
+async function tryCopy(proving: Proving, wt: RunWorktree, folder: string, rel: string, name: string, ctx: ToolContext): Promise<Copy> {
+  const out = join(dirname(wt.path), name);
   try {
     mkdirSync(out, { mode: 0o700 });
   } catch (e) {
-    return { part: all(`Trimates could not make a folder for the copy: ${(e as Error).message}`) };
+    return { error: `Trimates could not make a folder for the copy: ${(e as Error).message}` };
   }
+  const at = await headOfRunWorktree(wt, { home: ctx.home, signal: ctx.signal });
+  if ('error' in at) return at;
   const bundle = join(out, 'repo.bundle');
   const bundled = await bundleRunWorktree(wt, bundle, { home: ctx.home, signal: ctx.signal });
-  if ('error' in bundled) return { part: all(bundled.error) };
+  if ('error' in bundled) return bundled;
   const guessed = guessRecipe(folder, proving.start);
   const recipe = { ...guessed, egress: guessed.egress.filter((h) => REGISTRIES.includes(h) || proving.hosts.includes(h)) };
-  const r = await proving.prover.run({ bundle, sha: head, dir: rel, recipe, tool: proving.tool, out, env: ctx.env, home: ctx.home, avoid: proving.avoid, signal: ctx.signal });
-  if ('error' in r) return { part: all(`the copy in the VM could not be tried: ${r.error}`) };
+  const r = await proving.prover.run({ bundle, sha: at.head, dir: rel, recipe, tool: proving.tool, out, env: ctx.env, home: ctx.home, avoid: proving.avoid, signal: ctx.signal });
+  if ('error' in r) return { error: `the copy in the VM could not be tried: ${r.error}` };
   if (!r.appStarted)
     return {
-      part: all(`the app did not answer in the VM after ${proving.start}`),
+      error: `the app did not answer in the VM after ${proving.start}`,
       ask: `The app did not start in the VM with ${proving.start}. Ask the user how the app starts (one command that serves it on the port in PORT), then start the run again with it as start.`,
     };
-  if (!r.report) return { part: all(`Kerckhoffs wrote no live report in the VM${r.probeExit === null ? '' : ` (exit ${r.probeExit})`}`) };
+  if (!r.report) return { error: `Kerckhoffs wrote no live report in the VM${r.probeExit === null ? '' : ` (exit ${r.probeExit})`}` };
+  return { report: r.report, exit: r.probeExit, head: at.head, tree: at.tree };
+}
+
+// Kerckhoffs' findings as the static run found them, each proved on a copy of the app in a fresh VM, ruled
+// out, or not testable there, with why. Whatever goes wrong leaves each "couldn't test" with the reason.
+async function proveOnCopy(part: PartResult, located: Located[], proving: Proving, wt: RunWorktree, folder: string, rel: string, ctx: ToolContext): Promise<{ part: PartResult; ask?: string; report?: string }> {
+  const all = (reason: string): PartResult => ({ ...part, findings: part.findings.map((f) => ({ ...f, proof: { state: 'couldnt-test', reason } })) });
+  const copy = await tryCopy(proving, wt, folder, rel, 'proof', ctx);
+  if ('error' in copy) return { part: all(copy.error), ...(copy.ask ? { ask: copy.ask } : {}) };
   const own = part.findings.map(({ inspector: _i, proof: _p, ...f }) => f);
-  const proved = proveLive(r.report, r.probeExit, own, shownAsOnMac(folder, located, r.report, ctx.env));
+  const proved = proveLive(copy.report, copy.exit, own, shownAsOnMac(folder, located, copy.report, ctx.env));
   if ('error' in proved) return { part: all(proved.error) };
-  return { part: { ...part, findings: proved.findings, ...(part.partial || proved.partial ? { partial: [part.partial, proved.partial].filter(Boolean).join('; ') } : {}) } };
+  return { part: { ...part, findings: proved.findings, ...(part.partial || proved.partial ? { partial: [part.partial, proved.partial].filter(Boolean).join('; ') } : {}) }, report: copy.report };
+}
+
+const safeName = (s: string) => s.replace(/[^A-Za-z0-9-]+/g, '_').slice(0, 80);
+
+// The agent's fixes for each proved finding, made and reproved in rounds on the run's checkout. The agent is
+// fenced to that checkout: the person's repository, Trimates' own folder and git's settings and programs stay
+// protected, and only the checkout comes off that list, as the one place it may write.
+async function fixOnCopy(part: PartResult, located: Located[], report: string, proving: Proving, fixing: Fixing, wt: RunWorktree, folder: string, rel: string, project: string, onFix: () => void, ctx: ToolContext): Promise<{ part: PartResult; result: FixResult }> {
+  const opts = { home: ctx.home, signal: ctx.signal };
+  const base = wt.head;
+  const { trimatesHome, timeoutMs } = ctx.agents!;
+  const checkout = [wt.path, real(wt.path)];
+  let copies = 0;
+  let patches = 0;
+  const steps: FixSteps = {
+    async agent(prompt) {
+      const git = gitFence(folder, ctx.home, ctx.env);
+      const protect = [project, trimatesHome, ...git.protect.filter((p) => !checkout.includes(p))];
+      const { done } = ctx.agents!.runs.start({ agent: fixing.agent, path: fixing.path, prompt, cwd: folder, env: ctx.env, home: ctx.home, protect, links: git.links, hide: [trimatesHome], timeoutMs, signal: ctx.signal, fix: { checkout: wt.path } });
+      const r = await done;
+      if (r.error) return { error: `${fixing.name} could not be run: ${r.error}` };
+      if (r.stopped) return { error: `${fixing.name} was stopped` };
+      if (r.timedOut) return { error: `${fixing.name} did not finish within ${Math.round(timeoutMs / 1000)}s` };
+      if (r.code !== 0) return { error: `${fixing.name} ended with exit ${r.code ?? '?'}` };
+      return { done: true };
+    },
+    commit: (message) => commitRunWorktree(wt, base, message, opts),
+    discard: () => discardInRunWorktree(wt, opts),
+    rebuild: (keep) => rebuildRunWorktree(wt, base, keep, opts),
+    async savePatch(commit, name) {
+      const made = await patchOfCommit(wt, commit, opts);
+      if ('error' in made) return made;
+      const file = join(fixing.patches, `${++patches}-${safeName(name)}.patch`);
+      try {
+        mkdirSync(fixing.patches, { recursive: true, mode: 0o700 });
+        writeFileSync(file, made.patch, { mode: 0o600, flag: 'wx' });
+      } catch (e) {
+        return { error: (e as Error).message };
+      }
+      return { path: file };
+    },
+    async reprove() {
+      const copy = await tryCopy(proving, wt, folder, rel, `reproof-${++copies}`, ctx);
+      if ('error' in copy) return copy;
+      return { report: copy.report, exit: copy.exit, tree: copy.tree, text: shownAsOnMac(folder, [...located, ...locatedIn(report)], copy.report, ctx.env) };
+    },
+    tell: onFix,
+  };
+  const proved = part.findings.filter((f) => f.proof.state === 'proved');
+  const result = await fixLoop(
+    proved.map(({ inspector: _i, proof: _p, fix: _f, ...f }) => f),
+    report,
+    shownAsOnMac(folder, located, report, ctx.env),
+    steps,
+    ctx.signal,
+  );
+  const findings = part.findings.map((f) => {
+    const i = proved.indexOf(f);
+    if (i < 0) return f;
+    const o = result.outcomes[i]!;
+    return { ...f, fix: o.state === 'fixed' ? { state: 'fixed' as const } : { state: 'open' as const, attempts: o.attempts, reason: o.reason } };
+  });
+  return { part: { ...part, findings }, result };
+}
+
+// The other inspectors, on the fixed checkout: Erlang reads the code again when the fixes changed any, and
+// says what it finds that it did not before; Itten cannot, since the page it reads is served from the
+// person's folder.
+async function crossCheck(runnable: Part[], results: Map<Inspector, PartResult>, wt: RunWorktree, folder: string, base: string, scope: string, ctx: ToolContext): Promise<string[]> {
+  const out: string[] = [];
+  const erlang = runnable.find((p) => p.inspector === 'erlang');
+  const before = results.get('erlang');
+  if (erlang && before && !before.couldntTest && !ctx.signal.aborted) {
+    const changed = await changedSince(wt, base, { home: ctx.home, signal: ctx.signal });
+    if ('error' in changed) out.push(`Erlang was not run again on the fixed code: ${changed.error}.`);
+    else if (changed.files.length) {
+      const after = partResult('erlang', await inspectIn(erlang, folder, wt, `${scope} with the fixes`, ctx));
+      if (after.couldntTest) out.push(`Erlang, run again on the fixed code, couldn't test: ${after.couldntTest}.`);
+      else {
+        // By check and file, since a fix moves the lines below it.
+        const key = (f: { rule: string; file: string }) => `${f.rule}\u0000${f.file}`;
+        const had = new Map<string, number>();
+        for (const f of before.findings) had.set(key(f), (had.get(key(f)) ?? 0) + 1);
+        const added = after.findings.filter((f) => {
+          const n = had.get(key(f)) ?? 0;
+          had.set(key(f), n - 1);
+          return n <= 0;
+        });
+        out.push(added.length ? `Erlang, run again on the fixed code, found ${added.length} it did not find before: ${added.slice(0, 10).map((f) => `${f.rule} at ${f.file}${f.line ? `:${f.line}` : ''}`).join('; ')}.` : 'Erlang, run again on the fixed code, found nothing it had not found before.');
+      }
+    }
+  }
+  if (runnable.some((p) => p.inspector === 'itten')) out.push("Itten couldn't test the fixes: the page it reads is served from the user's folder, not from the fix branch.");
+  return out;
+}
+
+// What the model hears of the fixes: where they are, each proved finding's outcome, and what is the user's to do.
+function fixesForModel(fixing: Fixing, done: PartResult[], branch: string | undefined, proven: boolean, patched: boolean, notes: string[], checks: string[], ctx: ToolContext): string[] {
+  const tried = done.find((p) => p.inspector === 'kerckhoffs')?.findings.filter((f) => f.fix) ?? [];
+  if (!tried.length) return ["Nothing was fixed: the VM proved none of Kerckhoffs' findings, so the coding agent was not asked to fix any. Nothing in the user's folder changed."];
+  return [
+    [
+      branch
+        ? `Fixes by ${fixing.name}, on a new branch in the user's repository, ${branch}; nothing in their folder changed. ${proven ? 'A fresh VM reproved the branch as it stands.' : 'The branch as it stands was not reproved as a whole; say so.'}`
+        : "No fix held, so no branch was made; nothing in the user's folder changed.",
+      ...tried.map((f) => `- ${f.rule} at ${f.file}${f.line ? `:${f.line}` : ''}: ${f.fix!.state === 'fixed' ? 'fixed' : `still open after ${f.fix!.attempts} ${f.fix!.attempts === 1 ? 'attempt' : 'attempts'}: ${f.fix!.reason}`}`),
+      ...(patched ? [`The attempts that did not hold are kept as patches in ${tidy(fixing.patches, ctx.home)}.`] : []),
+      ...notes,
+      ...checks,
+      ...(branch ? ["Report each finding as it is here. Merging the branch, or opening a pull request for it, is the user's choice: do neither unless they ask."] : []),
+    ].join('\n'),
+  ];
 }
 
 export const startRun: Tool = {
   spec: {
     name: 'start_run',
     description:
-      "Start a report-only run on the project: the inspectors you choose read a clean checkout of its last commit, side by side, and the user gets one report. Nothing in the project changes. It asks the user first, every time, since git records the checkout in the project's .git until the run ends. Use it when the user wants their app or project checked; use run_inspector for one quick scan, or a folder that is not in a git repository. kerckhoffs is security and erlang is load, on the code; itten is design, on a page the user's dev server is already serving on this computer (give url). Kerckhoffs' findings are then tried on a copy of the app in a fresh VM on this Mac, when it can run one: proved, not reproducible, or couldn't test, with why. Erlang's and Itten's stay couldn't test for now.",
+      "Start a report-only run on the project: the inspectors you choose read a clean checkout of its last commit, side by side, and the user gets one report. Nothing in the project changes. It asks the user first, every time, since git records the checkout in the project's .git until the run ends. Use it when the user wants their app or project checked; use run_inspector for one quick scan, or a folder that is not in a git repository. kerckhoffs is security and erlang is load, on the code; itten is design, on a page the user's dev server is already serving on this computer (give url). Kerckhoffs' findings are then tried on a copy of the app in a fresh VM on this Mac, when it can run one: proved, not reproducible, or couldn't test, with why. Erlang's and Itten's stay couldn't test for now. With fix, the user's coding agent then fixes each finding the VM proves, in the run's own checkout, and Trimates reproves the fixes in fresh VMs and puts those that hold on a new branch; set fix only when the user has asked for the findings to be fixed.",
     parameters: {
       type: 'object',
       properties: {
@@ -199,17 +352,22 @@ export const startRun: Tool = {
         url: { type: 'string', description: 'For itten: the address of the page on this computer, such as http://localhost:5173/. The dev server must already be running.' },
         target: { type: 'string', description: 'The folder to run on, inside the folder Trimates was started in; relative to the working directory. Default: the working directory.' },
         start: { type: 'string', description: "The one command that starts the app, only as the user gave it, for when a run said it could not tell or the app did not start. Otherwise leave it out: Trimates reads TRIMATES.md, or guesses from package.json and asks." },
+        fix: { type: 'boolean', description: "true only when the user asked, in their own words, for what the run proves to be fixed (such as 'fix them'). Needs kerckhoffs. The user is asked once, for the whole run." },
+        agent: { type: 'string', enum: [...AGENT_IDS], description: 'With fix: fix with this installed agent instead of the one chosen with /agent.' },
       },
       required: ['inspectors'],
     },
   },
-  label: () => ({ verb: 'Ran', target: 'a report-only run' }),
+  label: (input) => ({ verb: 'Ran', target: input.fix === true ? 'a fix run' : 'a report-only run' }),
   async run(input, ctx): Promise<ToolOutcome> {
-    const fail = (message: string) => failed('Ran', 'a report-only run', message);
+    const fix = input.fix === true;
+    const what = fix ? 'a fix run' : 'a report-only run';
+    const fail = (message: string) => failed('Ran', what, message);
     if (!ctx.inspectors) return fail('Inspectors are not available here.');
     const asked = Array.isArray(input.inspectors) ? input.inspectors : [];
     const requested = [...new Set(asked.filter((i): i is Inspector => typeof i === 'string' && Object.hasOwn(INSPECTORS, i)))];
     if (!requested.length || requested.length !== new Set(asked).size) return fail(`Name the inspectors to run, from ${Object.keys(INSPECTORS).join(', ')}.`);
+    if (fix && !requested.includes('kerckhoffs')) return fail('Only what Kerckhoffs proves can be fixed: start the run with kerckhoffs among the inspectors.');
 
     const target = real(resolvePath(str(input.target) ?? '.', ctx));
     let folder = false;
@@ -249,7 +407,8 @@ export const startRun: Tool = {
       id,
       scope,
       parts: parts.map((p): RunPart => ({ inspector: p.inspector, ...(p.cannot ? {} : { reads: reads(p) }) })),
-      phases: PHASES,
+      phases: fix ? FIX_PHASES : PHASES,
+      ...(fix ? { fix: true } : {}),
     };
     const leftOut = [...(repo?.dirty ? [`uncommitted changes, since the code is read at ${short(repo.head)}`] : []), ...(repo ? committedGaps(repo.root, repo.head, repo.rel) : [])];
     if (leftOut.length) plan.leftOut = leftOut.join('; ');
@@ -277,8 +436,19 @@ export const startRun: Tool = {
               : undefined));
       if (!noProof) proving = { prover: prover!, start: start!, save: start !== saved, tool: tool as { dir: string; script: string }, avoid, hosts: guessRecipe(target, start!).egress.filter((h) => !REGISTRIES.includes(h)) };
     }
+    let fixing: Fixing | undefined;
+    if (fix) {
+      if (!kerckhoffs || !repo) return fail(`Only what Kerckhoffs proves can be fixed, and ${kerckhoffs ? 'there is no commit to check out' : `Kerckhoffs cannot run: ${parts.find((p) => p.inspector === 'kerckhoffs')?.cannot ?? 'it is not installed'}`}.`);
+      if (!proving) {
+        const startAsk = noProof?.startsWith('Trimates could not tell how to start the app') ? ' Ask the user for the command that starts the app, then start the run again with it as start.' : '';
+        return fail(`Fixes are made only for findings proved in a fresh VM, and that cannot happen here: ${noProof}.${startAsk}`);
+      }
+      const fixer = await fixerFor(input, repo.root, id, ctx);
+      if (typeof fixer === 'string') return fail(fixer);
+      fixing = fixer;
+    }
 
-    const yes = await consent(parts, scope, repo?.head, repo?.root ?? project, proving, ctx);
+    const yes = await consent(parts, scope, repo?.head, repo?.root ?? project, proving, fixing, ctx);
     if (yes !== 'yes') return yes;
     // Itten's browsers, asked for after the run itself: a run the person turns down downloads nothing.
     const itten = runnable.find((p) => p.inspector === 'itten');
@@ -311,6 +481,11 @@ export const startRun: Tool = {
       wt = made;
     }
     const results = new Map<Inspector, PartResult>();
+    const fixNotes: string[] = [];
+    const crossChecks: string[] = [];
+    let branch: string | undefined;
+    let proven = false;
+    let patched = false;
     let located: Located[] = [];
     const said = new Map<Inspector, string>();
     // The folder is real in the working tree, but the commit can hold a link in its place that leads anywhere.
@@ -355,9 +530,27 @@ export const startRun: Tool = {
       if (read && !read.couldntTest && read.findings.length && !ctx.signal.aborted) {
         if (proving && wt) {
           tell('prove');
-          const proved = await proveOnCopy(read, located, proving, wt, inCheckout!, repo!.head, repo!.rel, ctx);
+          const proved = await proveOnCopy(read, located, proving, wt, inCheckout!, repo!.rel, ctx);
           results.set('kerckhoffs', proved.part);
           if (proved.ask) asks.push(proved.ask);
+          if (fixing && proved.report && proved.part.findings.some((f) => f.proof.state === 'proved') && !ctx.signal.aborted) {
+            tell('fix');
+            const fixed = await fixOnCopy(proved.part, located, proved.report, proving, fixing, wt, inCheckout!, repo!.rel, project, () => tell('fix'), ctx);
+            results.set('kerckhoffs', fixed.part);
+            fixNotes.push(...fixed.result.notes);
+            patched = fixed.result.outcomes.some((o) => o.state === 'open' && o.patches.length > 0);
+            if (fixed.result.head) {
+              const made = await branchFromRunWorktree(wt, fixing.branch, fixed.result.head, { home: ctx.home, signal: ctx.signal });
+              if ('error' in made) fixNotes.push(`The fixes that held could not be put on a branch: ${made.error}.`);
+              else {
+                branch = made.branch;
+                proven = fixed.result.proved;
+                const k = plan.parts.find((x) => x.inspector === 'kerckhoffs');
+                if (k) k.branch = branch;
+                crossChecks.push(...(await crossCheck(runnable, results, wt, inCheckout!, repo!.head, scope, ctx)));
+              }
+            }
+          }
         } else if (noProof) results.set('kerckhoffs', { ...read, findings: read.findings.map((f) => ({ ...f, proof: { state: 'couldnt-test', reason: noProof! } })) });
       }
     } finally {
@@ -372,14 +565,15 @@ export const startRun: Tool = {
     tell('prove');
     const found = done.flatMap((p) => (p.couldntTest ? [] : p.findings));
     const stopped = ctx.signal.aborted;
+    const fixed = fixing ? fixesForModel(fixing, done, branch, proven, patched, fixNotes, crossChecks, ctx) : [];
     return {
-      output: forModel(plan, done, said, [...shown.map((n) => `${n} Tell the user.`), ...asks]),
+      output: forModel(plan, done, said, [...fixed, ...shown.map((n) => `${n} Tell the user.`), ...asks]),
       ...(stopped ? { isError: true, failed: true } : {}),
       verb: 'Ran',
-      target: 'a report-only run',
+      target: what,
       summary: stopped ? 'stopped' : countsText(countOf(found)),
       detail: shown,
-      run: { plan, parts: done, ...(shown.length ? { notes: shown } : {}) },
+      run: { plan, parts: done, ...(shown.length || fixNotes.length ? { notes: [...fixNotes, ...shown] } : {}) },
     };
   },
 };

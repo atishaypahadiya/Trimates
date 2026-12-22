@@ -8,12 +8,15 @@ import { AMBER, DIFF, ERROR, type Inspector, INSPECTORS, PROSE_WIDTH, REPLY_WIDT
 
 // What a run's plan and result say. Product wording, kept here so it can change in one place.
 export const RUN_HEADING = 'Report-only run on';
-export const PHASE_NAMES: Record<Phase, string> = { route: 'route', plan: 'plan', read: 'read', prove: 'prove', result: 'result' };
+export const FIX_HEADING = 'Fix run on';
+export const PHASE_NAMES: Record<Phase, string> = { route: 'route', plan: 'plan', read: 'read', prove: 'prove', fix: 'fix', result: 'result' };
 export const PHASE_SEP = ' → ';
 export const PROVED = 'proved';
 export const NOT_REPRODUCIBLE = 'not reproducible';
 export const COULDNT_TEST = "couldn't test";
 export const PARTIAL = 'partial';
+export const FIXED = 'fixed';
+export const STILL_OPEN = 'still open';
 export const LEFT_OUT = 'Left out';
 
 export type DiffLine = { type: ' ' | '+' | '-'; text: string };
@@ -205,7 +208,7 @@ const cap = (text: string) => `${text[0]!.toUpperCase()}${text.slice(1)}`;
 // phases in order, then what the run cannot see.
 export function runPlanLines(plan: RunPlan, columns: number): Line[] {
   const width = prose(columns);
-  const head = exactWrap([{ text: '● ', chrome: true }, { text: `${RUN_HEADING} ${printable(plan.scope)}` }], width, [{ text: '  ' }]);
+  const head = exactWrap([{ text: '● ', chrome: true }, { text: `${plan.fix ? FIX_HEADING : RUN_HEADING} ${printable(plan.scope)}` }], width, [{ text: '  ' }]);
   const names = plan.parts.map((p) => INSPECTORS[p.inspector].name);
   const column = 2 + Math.max(0, ...names.map((n) => n.length)) + 2;
   const parts = plan.parts.flatMap((p, i) => {
@@ -246,7 +249,11 @@ export function runPartLines(part: PartResult, columns: number, expanded = false
     const n = findings.filter((f) => proofWord(f.proof) === word).length;
     return n ? [`${n} ${word}`] : [];
   });
-  const counts = [countsText(countOf(findings)), ...(tally.length ? [tally.join(', ')] : []), ...(part.partial ? [PARTIAL] : [])].join(' · ');
+  const fixes = [FIXED, STILL_OPEN].flatMap((word) => {
+    const n = findings.filter((f) => f.fix && (f.fix.state === 'fixed') === (word === FIXED)).length;
+    return n ? [`${n} ${word}`] : [];
+  });
+  const counts = [countsText(countOf(findings)), ...(tally.length ? [tally.join(', ')] : []), ...(fixes.length ? [fixes.join(', ')] : []), ...(part.partial ? [PARTIAL] : [])].join(' · ');
   const head = wrap([{ text: '● ', chrome: true, ...tint }, { text: name, bold: true, ...tint }, { text: ` · ${counts}` }], width, indent);
   if (!expanded) return head;
   // Flush under its own start: a hanging indent would line up with the severity headings below it.
@@ -254,9 +261,15 @@ export function runPartLines(part: PartResult, columns: number, expanded = false
   const reasons = new Set(findings.map((f) => (f.proof.state === 'couldnt-test' ? f.proof.reason : undefined)));
   // One reason for many findings is said once, above them, rather than under each.
   const shared = findings.length > 1 && reasons.size === 1 ? [...reasons][0] : undefined;
+  const fixLine = (i: number): Seg[] => {
+    const fix = findings[i]!.fix;
+    if (!fix) return [];
+    if (fix.state === 'fixed') return [{ text: ` · ${FIXED}`, color: SUCCESS }];
+    return [{ text: ` · ${STILL_OPEN} after ${fix.attempts} ${fix.attempts === 1 ? 'attempt' : 'attempts'}: ${printable(fix.reason)}`, dim: true }];
+  };
   const proof = (i: number): Seg[] => {
     const p = findings[i]!.proof;
-    if (p.state === 'proved') return [{ text: cap(PROVED) }];
+    if (p.state === 'proved') return [{ text: cap(PROVED) }, ...fixLine(i)];
     if (p.state === 'not-reproducible' || shared !== undefined) return [{ text: cap(proofWord(p)), dim: true }];
     return [{ text: `${cap(COULDNT_TEST)}: ${printable(p.reason)}`, dim: true }];
   };

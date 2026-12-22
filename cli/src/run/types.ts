@@ -1,20 +1,25 @@
 import type { Finding } from '../inspectors/types.js';
 import type { Inspector } from '../ui/theme.js';
 
-// A report-only run, in the order the spec gives: route, plan header, read, prove, result. Fixing comes later.
+// A report-only run, in the order the spec gives: route, plan header, read, prove, result. A run that fixes
+// what it proves has a fix phase before the result.
 export const PHASES = ['route', 'plan', 'read', 'prove', 'result'] as const;
-export type Phase = (typeof PHASES)[number];
+export const FIX_PHASES = ['route', 'plan', 'read', 'prove', 'fix', 'result'] as const;
+export type Phase = (typeof FIX_PHASES)[number];
 
 // couldnt-test always says why, so a finding left unproved never reads as one that was checked.
 export type ProofState = { state: 'proved' } | { state: 'not-reproducible' } | { state: 'couldnt-test'; reason: string };
 
-export type ProvedFinding = Finding & { inspector: Inspector; proof: ProofState };
+// What a fix run did with a proved finding: fixed, as a fresh VM saw, or still open after its attempts.
+export type FixState = { state: 'fixed' } | { state: 'open'; attempts: number; reason: string };
+
+export type ProvedFinding = Finding & { inspector: Inspector; proof: ProofState; fix?: FixState };
 
 // A report-only run makes no branch: each part says instead what it reads, the folder or the page.
 export type RunPart = { inspector: Inspector; branch?: string; reads?: string };
 
 // leftOut: what the run cannot see, said before it starts, as uncommitted changes are.
-export type RunPlan = { id: string; scope: string; parts: RunPart[]; phases: readonly Phase[]; leftOut?: string };
+export type RunPlan = { id: string; scope: string; parts: RunPart[]; phases: readonly Phase[]; leftOut?: string; fix?: boolean };
 
 // couldntTest is set when nothing the inspector said can be relied on, and says why; partial, when it judged
 // only some of the folder, and says what it left out.

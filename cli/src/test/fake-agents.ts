@@ -13,6 +13,9 @@ export type FakeAgentPlan = {
   writeTo?: string[];
   readFrom?: string[];
   shell?: string;
+  // For a fix run: what to write, under the folder it runs in, for each check its prompt names, attempt by
+  // attempt; null writes nothing.
+  fixes?: Record<string, ({ file: string; text: string } | null)[]>;
   hang?: boolean;
   ignoreTerm?: boolean;
   child?: boolean;
@@ -67,6 +70,17 @@ const go = () => {
   }
   for (const target of plan.readFrom ?? []) {
     try { fs.readFileSync(target); out.push('read ' + target + ': done'); } catch (e) { out.push('read ' + target + ': ' + e.code); }
+  }
+  if (plan.fixes) {
+    const check = /Check: ([a-z0-9-]+)/.exec(args.join(' ') + '\\n' + call.stdin);
+    if (check && plan.fixes[check[1]]) {
+      const before = fs.readFileSync(${JSON.stringify(log)}, 'utf8').trim().split('\\n').filter(Boolean).map((l) => JSON.parse(l));
+      const attempt = before.filter((c) => (c.argv.join(' ') + '\\n' + c.stdin).includes('Check: ' + check[1])).length - 1;
+      const edit = plan.fixes[check[1]][attempt];
+      if (edit) {
+        try { fs.writeFileSync(path.join(process.cwd(), edit.file), edit.text); out.push('fix ' + edit.file + ': done'); } catch (e) { out.push('fix ' + edit.file + ': ' + e.code); }
+      }
+    }
   }
   if (plan.shell) {
     const r = require('node:child_process').spawnSync('/bin/sh', ['-c', plan.shell], { encoding: 'utf8' });
