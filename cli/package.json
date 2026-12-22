@@ -31,7 +31,8 @@
     "typecheck": "tsc --noEmit",
     "test": "npm run build && vitest run",
     "prepare": "npm run build",
-    "pack:check": "node scripts/pack-check.js"
+    "pack:check": "node scripts/pack-check.js",
+    "test:real": "bash scripts/real-inspectors.sh"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.22.0",
