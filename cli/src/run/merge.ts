@@ -114,8 +114,9 @@ export type BranchState = {
   fixes: Commits;
   // Tracked files with changes not committed; untracked files are left to git, which refuses to overwrite one.
   dirty: boolean;
-  // Where a push goes, as git would push there, and what of the branch it does not have yet.
-  remote?: { name: string; url: string; repo?: string; missing: Commits };
+  // Where a push goes, as git would push there; what of the branch it did not have at the last fetch; and how
+  // many of those are not fixes but commits from the branch checked out here, which the push would publish too.
+  remote?: { name: string; url: string; repo?: string; missing: Commits; others: number };
 };
 
 async function commits(range: string[], root: string, env: NodeJS.ProcessEnv, signal?: AbortSignal): Promise<Commits | { error: string }> {
@@ -153,10 +154,16 @@ export async function branchState(root: string, branch: string, trimatesHome: st
     const urls = await pushUrls(root, name, env, signal);
     if ('error' in urls) return urls;
     if (urls.length === 1) {
+      // What the remote has is known only from the last fetch, which reads the fetch address: from another
+      // address, the commits a push would publish cannot be told.
+      const fetched = await git(['remote', 'get-url', name], root, env, signal);
+      if (fetched.code !== 0 || fetched.stdout.trim() !== urls[0]) return { error: `${name} fetches from one address and pushes to another, so Trimates cannot tell which commits a push would publish` };
       const missing = await commits([tip, '--not', `--remotes=${name}`], root, env, signal);
       if ('error' in missing) return missing;
+      const fixesMissing = await git(['rev-list', '--count', tip, '--not', `--remotes=${name}`, 'HEAD'], root, env, signal);
+      if (fixesMissing.code !== 0) return { error: `git could not list the commits: ${firstLine(fixesMissing.stderr)}` };
       const repo = githubRepo(urls[0]!);
-      remote = { name, url: shownUrl(urls[0]!), ...(repo ? { repo } : {}), missing };
+      remote = { name, url: shownUrl(urls[0]!), ...(repo ? { repo } : {}), missing, others: missing.count - (Number(fixesMissing.stdout.trim()) || 0) };
     } else if (urls.length > 1) return { error: `${name} pushes to ${urls.length} addresses, and Trimates pushes to one it can show you` };
   }
   return { branch, tip, ...(current ? { current } : {}), fixes, dirty: status.stdout.trim() !== '', ...(remote ? { remote } : {}) };
@@ -187,13 +194,14 @@ export async function mergeLocally(root: string, state: BranchState, env: NodeJS
   return { error: r.stopped ?? (files.length ? `the branch conflicts with ${files.slice(0, 10).join(', ')}` : `git could not merge it: ${firstLine(r.stderr || r.stdout)}`) };
 }
 
-// The commit the person was asked about, to the one address they were shown.
+// The commit the person was asked about, to the one address they were shown. git is given the remote's name, not
+// its address: an address is looked up as a remote's name first and rewritten again, so it could go elsewhere.
 export async function pushBranch(root: string, state: BranchState, env: NodeJS.ProcessEnv, signal?: AbortSignal): Promise<{ pushed: true } | { error: string }> {
   const remote = state.remote!;
   const urls = await pushUrls(root, remote.name, env, signal);
   if ('error' in urls) return urls;
   if (urls.length !== 1 || shownUrl(urls[0]!) !== remote.url) return { error: `${remote.name} now pushes somewhere other than you were shown` };
-  const r = await git(['push', '--no-verify', '--recurse-submodules=no', urls[0]!, `${state.tip}:refs/heads/${state.branch}`], root, env, signal);
+  const r = await git(['push', '--no-verify', '--recurse-submodules=no', remote.name, `${state.tip}:refs/heads/${state.branch}`], root, env, signal);
   return r.code === 0 ? { pushed: true } : { error: r.stopped ?? `git could not push it: ${firstLine(r.stderr)}` };
 }
 

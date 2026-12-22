@@ -86,15 +86,13 @@ export const mergeRun: Tool = {
     const remote = { ...state.remote, repo: state.remote.repo };
     const title = state.fixes.count === 1 ? subjects[0]! : `Fix ${state.fixes.count} security findings`;
     const body = ['Each fix below was checked on a running copy of the app: the finding was seen before the change and not after it.', '', listed(state.fixes)].join('\n');
-    // Pushing the branch publishes every commit on it the remote does not have, the person's own among them.
-    const others = remote.missing.count - state.fixes.count;
     const yes = await asked(
       `Open a pull request for ${branch}`,
       `git push ${remote.name} ${state.tip.slice(0, 7)}:${branch}\ngh pr create --repo ${remote.repo} --base ${state.current.name} --head ${branch}`,
       repo.root,
       [
         `It pushes ${branch} to ${remote.name} (${remote.url}), with git's hooks off, and opens a pull request into ${state.current.name} on ${remote.repo} with your own GitHub login, titled "${title}", from ${many(state.fixes.count)}:\n${listed(state.fixes)}`,
-        ...(others > 0 ? [`The push also publishes ${many(others)} of yours that ${remote.name} does not have yet, which the branch was made on. All the commits it publishes:\n${listed(remote.missing)}`] : []),
+        ...(remote.others > 0 ? [`The push also publishes ${many(remote.others)} of yours that ${remote.name} did not have when you last fetched from it, which the branch was made on. All the commits it publishes:\n${listed(remote.missing)}`] : []),
         'Nothing in your folder changes.',
       ].join('\n'),
       target,

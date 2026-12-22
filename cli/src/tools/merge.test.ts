@@ -71,7 +71,7 @@ function setup(s: Setup = {}) {
     git(project, 'push', '-q', origin, `${start}:refs/heads/main`);
     git(project, 'update-ref', 'refs/remotes/origin/main', start);
     // Stands in for GitHub: a push to its address lands in the bare repository, everything else is git's own.
-    writeFileSync(join(bin, 'git'), `#!${process.execPath}\nconst a = process.argv.slice(2).map((x) => (x === ${JSON.stringify(GITHUB)} ? ${JSON.stringify(origin)} : x));\nprocess.exitCode = require('node:child_process').spawnSync(${JSON.stringify(REAL_GIT)}, a, { stdio: 'inherit' }).status ?? 1;\n`, { mode: 0o755 });
+    writeFileSync(join(bin, 'git'), `#!${process.execPath}\nconst args = process.argv.slice(2);\nconst a = args.includes('push') ? ['-c', ${JSON.stringify(`url.${origin}.pushInsteadOf=${GITHUB}`)}, ...args] : args;\nprocess.exitCode = require('node:child_process').spawnSync(${JSON.stringify(REAL_GIT)}, a, { stdio: 'inherit' }).status ?? 1;\n`, { mode: 0o755 });
   }
   const trimatesHome = join(home, '.trimates');
   if (s.record !== false) expect(recordBranch(trimatesHome, { branch: BRANCH, commit: git(project, 'rev-parse', BRANCH), repo: project })).toBeUndefined();
@@ -124,9 +124,19 @@ describe('merge_run', { timeout: 30_000 }, () => {
     const reason = asked[0]!.reason!;
     expect(reason).toContain('from 1 commit:\n- ');
     expect(reason).not.toContain(' start\n');
-    expect(reason).toContain('The push also publishes 22 commits of yours that origin does not have yet, which the branch was made on. All the commits it publishes:\n');
+    expect(reason).toContain('The push also publishes 22 commits of yours that origin did not have when you last fetched from it, which the branch was made on. All the commits it publishes:\n');
     expect(reason).toContain('mine 21');
     expect(reason).toContain('- and 3 more');
+  });
+
+  it('pushes to the remote it named even when a remote is configured under that remote’s address', async () => {
+    const s = setup();
+    const decoy = temp('decoy');
+    git(decoy, 'init', '-q', '--bare');
+    git(s.project, 'config', `remote.${GITHUB}.url`, decoy);
+    expect((await merge(s.ctx, { branch: BRANCH })).outcome.failed).toBeFalsy();
+    expect(execFileSync('git', ['rev-parse', `refs/heads/${BRANCH}`], { cwd: s.origin, env: plainEnv() }).toString().trim()).toBe(git(s.project, 'rev-parse', BRANCH));
+    expect(() => execFileSync('git', ['rev-parse', `refs/heads/${BRANCH}`], { cwd: decoy, env: plainEnv(), stdio: 'ignore' })).toThrow();
   });
 
   it('pushes nothing when the remote’s address changes after the person was asked', async () => {
@@ -157,15 +167,18 @@ describe('merge_run', { timeout: 30_000 }, () => {
     }
   });
 
-  it('refuses a remote that pushes to more than one address, or to one that is not on GitHub', async () => {
+  it('refuses a remote that pushes to more than one address, to one it does not fetch from, or to one that is not on GitHub', async () => {
     const a = setup();
     git(a.project, 'remote', 'set-url', '--add', '--push', 'origin', GITHUB);
     git(a.project, 'remote', 'set-url', '--add', '--push', 'origin', 'https://github.com/someone/else.git');
     expect((await merge(a.ctx, { branch: BRANCH })).forModel).toContain('origin pushes to 2 addresses, and Trimates pushes to one it can show you.');
+    const c = setup();
+    git(c.project, 'remote', 'set-url', '--push', 'origin', 'https://github.com/someone/else.git');
+    expect((await merge(c.ctx, { branch: BRANCH })).forModel).toContain('origin fetches from one address and pushes to another, so Trimates cannot tell which commits a push would publish.');
     const b = setup();
     git(b.project, 'remote', 'set-url', 'origin', b.origin);
     expect((await merge(b.ctx, { branch: BRANCH })).forModel).toContain('which Trimates cannot read as a GitHub repository');
-    for (const x of [a, b]) expect(x.asked).toHaveLength(0);
+    for (const x of [a, b, c]) expect(x.asked).toHaveLength(0);
   });
 
   it('merges the recorded commit locally with a merge commit under the person’s name, with hooks and fsmonitor off, when asked to', async () => {
