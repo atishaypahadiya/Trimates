@@ -302,7 +302,7 @@ export function shellLines(entry: Extract<Entry, { kind: 'shell' }>, columns: nu
 }
 
 // A tool's label says what it did, as its finished line does; while it runs, its line says what it is doing.
-const DOING: Record<string, string> = { Asked: 'Asking', Called: 'Calling', Fetched: 'Fetching', Found: 'Finding', Listed: 'Listing', Moved: 'Moving', Ran: 'Running', Read: 'Reading', Searched: 'Searching', Started: 'Starting', Stopped: 'Stopping', Waited: 'Waiting' };
+const DOING: Record<string, string> = { Asked: 'Asking', Called: 'Calling', Fetched: 'Fetching', Found: 'Finding', Listed: 'Listing', Merged: 'Merging', Moved: 'Moving', Opened: 'Opening', Ran: 'Running', Read: 'Reading', Searched: 'Searching', Started: 'Starting', Stopped: 'Stopping', Waited: 'Waiting' };
 export function doing(verb: string): string {
   const [first = '', ...rest] = verb.split(' ');
   return [DOING[first] ?? first, ...rest].join(' ');

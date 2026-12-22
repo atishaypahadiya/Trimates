@@ -335,7 +335,7 @@ function fixesForModel(fixing: Fixing, done: PartResult[], branch: string | unde
       ...(patched ? [`The attempts that did not hold are kept as patches in ${tidy(fixing.patches, ctx.home)}.`] : []),
       ...notes,
       ...checks,
-      ...(branch ? ["Report each finding as it is here. Merging the branch, or opening a pull request for it, is the user's choice: do neither unless they ask."] : []),
+      ...(branch ? ["Report each finding as it is here. Merging the branch, or opening a pull request for it, is the user's choice: do neither unless they ask, and then with merge_run, which opens a pull request unless they ask for a merge."] : []),
     ].join('\n'),
   ];
 }
