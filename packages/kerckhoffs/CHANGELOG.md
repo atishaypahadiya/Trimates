@@ -2,7 +2,7 @@
 
 Each section is the release's notes, as published.
 
-## 0.7.1 (unreleased)
+## 0.7.1 (2026-12-22)
 
 The live report now lists each check it ran and the route it ran it on, so a caller can tell a route judged clean from one never probed, and every report lists the routes the code shows. A 5xx answer no longer counts as a rate limit, whatever it sends with it.
 
