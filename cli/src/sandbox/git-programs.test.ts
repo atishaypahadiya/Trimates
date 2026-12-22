@@ -400,3 +400,15 @@ describe('a config file that is not a file', () => {
     expect(Date.now() - began).toBeLessThan(5000);
   });
 });
+
+describe('a .git folder that is not a repository, with none above it', () => {
+  it('is guarded, and is not where a relative program is taken from', () => {
+    const r = repo();
+    const plain = join(r.home, 'plain');
+    mkdirSync(join(plain, '.git'), { recursive: true });
+    writeFileSync(r.global, '[core]\n\tfsmonitor = ./tools/fsm\n');
+    const guards = gitGuards(plain, r.home, r.env);
+    expect(guards).toEqual(expect.arrayContaining([join(plain, '.git'), join(plain, 'tools', 'fsm')]));
+    expect(guards).not.toContain(join(plain, '.git', 'tools', 'fsm'));
+  });
+});

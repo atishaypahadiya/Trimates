@@ -203,7 +203,7 @@ function smallFile(file: string, cap = 1024 * 1024): string | undefined {
 
 // The repository a folder is in, as git finds it, read from the files: git's own answer needs a config it
 // can read.
-function findRepo(dir: string, home: string): { top?: string; gitDir: string; commonDir: string; passed: string[] } | undefined {
+function findRepo(dir: string, home: string): { repo?: { top?: string; gitDir: string; commonDir: string }; passed: string[] } {
   // A folder git takes for a repository: HEAD, and objects and refs folders, each followed if a link.
   const isRepo = (d: string) => {
     try {
@@ -230,11 +230,11 @@ function findRepo(dir: string, home: string): { top?: string; gitDir: string; co
     } catch {}
     if (gitDir) {
       gitDir = resolve(d, gitDir);
-      return { top: d, gitDir, commonDir: common(gitDir), passed };
+      return { repo: { top: d, gitDir, commonDir: common(gitDir) }, passed };
     }
-    if (isRepo(d)) return { gitDir: d, commonDir: common(d), passed };
+    if (isRepo(d)) return { repo: { gitDir: d, commonDir: common(d) }, passed };
     // Above the home folder nothing is theirs.
-    if (d === home || dirname(d) === d) return passed.length ? { gitDir: passed[0]!, commonDir: passed[0]!, passed } : undefined;
+    if (d === home || dirname(d) === d) return { passed };
   }
 }
 
@@ -281,9 +281,9 @@ function look(dir: string, home: string, env: NodeJS.ProcessEnv): { programs: st
   };
   // Where the files say the repository is, where the environment points git, and where git itself finds it:
   // all of them, so that no way of reading it leaves one out.
-  const repos: { top?: string; gitDir: string; commonDir: string; passed?: string[] }[] = [];
-  const found = existsSync(dir) ? findRepo(dir, realHome) : undefined;
-  if (found) repos.push(found);
+  const repos: { top?: string; gitDir: string; commonDir: string }[] = [];
+  const found = existsSync(dir) ? findRepo(dir, realHome) : { passed: [] };
+  if (found.repo) repos.push(found.repo);
   if (env.GIT_DIR) {
     const gitDir = resolve(dir, env.GIT_DIR);
     const named = gitLine(join(gitDir, 'commondir'))?.trim();
@@ -347,8 +347,8 @@ function look(dir: string, home: string, env: NodeJS.ProcessEnv): { programs: st
 
   const repo = repos[0];
   // git runs hooks and config commands from the top of the working tree, or from .git in a bare repository,
-  // so a relative path in either is taken from there.
-  const base = repo?.top ?? repo?.gitDir;
+  // so a relative path in either is taken from there; outside a repository, from where git runs.
+  const base = repo?.top ?? repo?.gitDir ?? (existsSync(dir) ? resolve(dir) : undefined);
   const absolute = (path: string): string | undefined => {
     const p = tilde(path, realHome);
     if (isAbsolute(p)) return p;
@@ -406,7 +406,7 @@ function look(dir: string, home: string, env: NodeJS.ProcessEnv): { programs: st
       if (unprotectable(at, realHome, scratch)) return programs.includes(p) && all.some((e) => e.key === 'core.hookspath' && absolute(e.value) === p) && !at.startsWith('/dev') && at !== '/' ? HOOKS.map((h) => join(at, h)) : [];
       return [p];
     });
-  const own = repos.flatMap((r) => [r.gitDir, r.commonDir, ...(r.top ? [r.top] : []), ...(r.passed ?? []), ...checkouts(r.commonDir)]);
+  const own = repos.flatMap((r) => [r.gitDir, r.commonDir, ...(r.top ? [r.top] : []), ...checkouts(r.commonDir)]).concat(found.passed);
   return { programs: keep(programs), configs: keep([...files]), repo: keep(own) };
 }
 
