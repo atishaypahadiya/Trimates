@@ -14,7 +14,8 @@ export type ProofState = { state: 'proved' } | { state: 'not-reproducible' } | {
 // What a fix run did with a proved finding: fixed, as a fresh VM saw, or still open after its attempts.
 export type FixState = { state: 'fixed'; checked?: Checked } | { state: 'open'; attempts: number; reason: string };
 
-export type ProvedFinding = Finding & { inspector: Inspector; proof: ProofState; fix?: FixState };
+// seen: the routes the live probe saw a static finding on, when its own live findings proved it.
+export type ProvedFinding = Finding & { inspector: Inspector; proof: ProofState; fix?: FixState; seen?: string[] };
 
 // A report-only run makes no branch: each part says instead what it reads, the folder or the page.
 export type RunPart = { inspector: Inspector; branch?: string; reads?: string };

@@ -670,7 +670,7 @@ The literal is never written to the finding.
 
 - **Check ids:** `secret-in-url`.
 - **Rule ids in the source:** `SEC-07`, `SEC-02`.
-- **Severity values in the source:** `error`.
+- **Severity values in the source:** `error`, `warning`.
 
 | Constant | Value | Comment in the source |
 |---|---|---|
@@ -692,7 +692,11 @@ shapes:
     ?api_key=${...}, &token=${...}, #access_token=${...},
     ?key=<a secret key>;
   - url.searchParams.set('key', ...) or .append, and
-    new URLSearchParams({ api_key: ... });
+    new URLSearchParams({ api_key: ... }) when it reaches a URL: in a
+    template or string after ?, assigned to url.search, passed to new URL,
+    or turned into a string that is. Sent as a body, as Cloudflare
+    documents for Turnstile, it is not reported; where the code does not
+    show where it goes, it is a warning, not an error;
   - axios's params option ({ params: { api_key: ... } }), which axios
     writes into the URL.
 The value must be a secret: a secret key literal, an environment
@@ -1110,8 +1114,9 @@ code (tests, fixtures, examples and build output aside):
                              insertAdjacentHTML, document.write,
                              dangerouslySetInnerHTML, v-html, {@html}
                              given anything but a literal, unsanitised
-  unsafe-url-scheme  INJ-04  an href (JSX, Vue, Svelte, .href =,
-                             window.open, location) built from a value
+  unsafe-url-scheme  INJ-04  an href on a link or form (JSX, Vue,
+                             Svelte), .href =, window.open or location
+                             built from a value
                              named for a URL a user supplies (website,
                              url, link, homepage, redirect, returnTo,
                              next, callback), with no scheme check; and

@@ -22,7 +22,7 @@ const BEFORE = report([CORS, CSP]);
 const BEFORE3 = report([CORS, CSP, NOSNIFF]);
 const host: Finding[] = [{ rule: 'cors-origin', severity: 'high', file: 'server.js', line: 2, message: 'any origin may read it' }];
 const provedIn = (before: string) => {
-  const r = proveLive(before, 1, host, TEXT);
+  const r = proveLive(before, 1, host, TEXT, { started: '', ownerOf: () => '' });
   if ('error' in r) throw new Error(r.error);
   return r.findings.filter((f) => f.proof.state === 'proved');
 };

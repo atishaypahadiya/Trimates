@@ -12,6 +12,7 @@ import { shortId } from '../run/ids.js';
 import { type FixResult, type FixSteps, fixLoop, MAX_VMS, STRIKES } from '../run/fix-loop.js';
 import { briefExamples, type Checked, compareControl, comparedSet, type ComparedSummary, type ControlInput, type Left, newSalt, ownAnswers, type Plan, planFor, provingControl, readBaselines, summaryOf } from '../run/control.js';
 import { proveLive, routesProved } from '../run/live-proof.js';
+import { appScope } from '../run/started-app.js';
 import { comparedText, recordBranch } from '../run/merge.js';
 import { partResult, STATIC_REASON } from '../run/proof.js';
 import { guessRecipe, guessStart, REGISTRIES, readStartCommand, saveStartCommand } from '../run/recipe.js';
@@ -167,7 +168,7 @@ function proofFor(p: PartResult): string | undefined {
     if (one === `couldn't test: ${STATIC_REASON}`) return `No finding of ${its} was proved or ruled out: ${STATIC_REASON}. Each is "couldn't test"; say so when you report them.`;
     return `Every finding of ${its} is ${one}.`;
   }
-  return [`${its} findings, each with its proof; report each as it is here, and none that is not proved as confirmed:`, ...p.findings.slice(0, 50).map((f) => `- ${f.rule} at ${f.file}${f.line ? `:${f.line}` : ''}: ${say(f)}`)].join('\n');
+  return [`${its} findings, each with its proof; report each as it is here, and none that is not proved as confirmed:`, ...p.findings.slice(0, 50).map((f) => `- ${f.rule} at ${f.file}${f.line ? `:${f.line}` : ''}${f.seen?.length ? `, seen live on ${f.seen.join(', ')}` : ''}: ${say(f)}`)].join('\n');
 }
 
 // What the model hears: what the run read and left out, each part as run_inspector would say it, then what
@@ -229,7 +230,7 @@ async function proveOnCopy(part: PartResult, located: Located[], proving: Provin
   const copy = await tryCopy(proving, wt, folder, rel, 'proof', ctx, control);
   if ('error' in copy) return { part: all(copy.error), ...(copy.ask ? { ask: copy.ask } : {}) };
   const own = part.findings.map(({ inspector: _i, proof: _p, ...f }) => f);
-  const proved = proveLive(copy.report, copy.exit, own, shownAsOnMac(folder, located, copy.report, ctx.env));
+  const proved = proveLive(copy.report, copy.exit, own, shownAsOnMac(folder, located, copy.report, ctx.env), appScope(folder, proving.start));
   if ('error' in proved) return { part: all(proved.error) };
   return { part: { ...part, findings: proved.findings, ...(part.partial || proved.partial ? { partial: [part.partial, proved.partial].filter(Boolean).join('; ') } : {}) }, report: copy.report, ...(copy.control ? { control: copy.control } : {}) };
 }

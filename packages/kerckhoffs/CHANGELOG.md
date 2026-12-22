@@ -2,6 +2,14 @@
 
 Each section is the release's notes, as published.
 
+## Unreleased
+
+`secret-in-url` reports a secret in `URLSearchParams` only when it reaches a URL, and as a warning when the code doesn't show where it goes. `unsafe-url-scheme` counts an `href` only on an element that is followed, so an SVG `<image>` or `<use>`, or a `<link>`, no longer counts.
+
+### Baseline-affecting
+
+- Fingerprints are unchanged. Findings on `URLSearchParams` sent as a request body are gone from `secret-in-url` and `pii-in-url`; `secret-in-url` findings whose destination the code doesn't show become warnings; `unsafe-url-scheme` findings on `<image>`, `<use>` and `<link>` are gone.
+
 ## 0.7.1 (2026-12-22)
 
 The live report now lists each check it ran and the route it ran it on, so a caller can tell a route judged clean from one never probed, and every report lists the routes the code shows. A 5xx answer no longer counts as a rate limit, whatever it sends with it.

@@ -56,6 +56,8 @@ export function run(root) {
     try { tokens = tokenize(text, { jsx: /\.[jt]sx$/.test(file) }); } catch (e) { notes.push(`${file}: not read as JavaScript (${e.message})`); return; }
     const counts = {};
     for (const q of paramsIn(tokens)) {
+      // URLSearchParams sent as a request body never reaches a URL.
+      if (q.reach === 'body') continue;
       const kind = kindOf(q.param);
       const expr = kind && expression(q.toks);
       if (!expr) continue;

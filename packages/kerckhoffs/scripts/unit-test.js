@@ -25,7 +25,8 @@ import { parse as parseYaml, plain as plainYaml, MAX_EXPANDED } from '../lib/yam
 import { readCompose } from '../lib/compose.js';
 import { parse as parseEnv, written, urlOnly } from '../lib/env.js';
 import { globMatcher } from '../lib/git.js';
-import { queryParams } from '../checks/secret-in-url.js';
+import { queryParams, paramsIn } from '../checks/secret-in-url.js';
+import { elementAt, followed } from '../checks/injection.js';
 import { unhashed } from '../lib/bundle.js';
 import { fixtureJwt } from '../fixtures/make.js';
 import { validate } from '../core/schema.js';
@@ -1781,6 +1782,46 @@ const fileOf = (f) => f.where.locations[0].file;
   ok('url: a string that is a fragment is one', params('location.hash = `#access_token=${t}`').join() === 'access_token#');
   ok('url: a colour is not a fragment', params('c = "#fff"').length === 0);
   ok('url: a query parameter after a fragment is still the fragment', params('u = "/a?x=1#y=2"').join() === 'x?,y#');
+}
+
+// The element an href is on: only one that is followed runs a javascript: address.
+{
+  const on = (src) => { const tag = elementAt(src, src.indexOf('href')); return `${tag}:${followed(tag) ? 'link' : 'not a link'}`; };
+  const cases = [
+    ['<a href={site.url}>x</a>', 'a:link'],
+    ['<svg><image href={avatarUrl} /></svg>', 'image:not a link'],
+    ['<svg><use href={iconUrl} /></svg>', 'use:not a link'],
+    ['<link rel="preload" href={fontUrl} />', 'link:not a link'],
+    ['<Link className="x" href={profile.website}>x</Link>', 'Link:link'],
+    ['<ui.Anchor href={site.url} />', 'ui.Anchor:link'],
+    ['<a\n  title="a > b"\n  onClick={() => go(a > b)}\n  href={site.url}>x</a>', 'a:link'],
+    ['<area shape="rect" href={mapUrl} />', 'area:link'],
+    ['<template><image :href="avatarUrl" /></template>', 'image:not a link'],
+    ['<template><v-btn :href="profile.website">x</v-btn></template>', 'v-btn:link'],
+    ['<router-link :href="returnTo">x</router-link>', 'router-link:link'],
+  ];
+  for (const [src, want] of cases) ok(`url scheme: ${src.split('\n')[0]}`, on(src) === want, on(src));
+}
+
+// Where URLSearchParams goes: only one that reaches a URL puts a secret in it.
+{
+  const reach = (src) => [...paramsIn(tokenize(src))].filter((q) => q.how === 'in URLSearchParams').map((q) => `${q.param}:${q.reach}`).join();
+  const cases = [
+    ['the body of a POST, as Turnstile documents', 'const form = new URLSearchParams({ secret: env.S, response: token }); fetch(u, { method: "POST", body: form });', 'secret:body,response:body'],
+    ['a template after ?', 'const qs = new URLSearchParams({ api_key: k }); fetch(`https://x.example/s?${qs}`);', 'api_key:url'],
+    ['inline in a template after ?', 'fetch(`https://x.example/s?${new URLSearchParams({ api_key: k })}`);', 'api_key:url'],
+    ['a string after ?, joined with +', 'fetch("https://x.example/s?" + new URLSearchParams({ api_key: k }));', 'api_key:url'],
+    ['assigned to url.search', 'u.search = new URLSearchParams({ token: t }).toString();', 'token:url'],
+    ['passed to new URL', 'const p = new URLSearchParams({ token: t }); const u = new URL(base + p);', 'token:url'],
+    ['turned into a string, then joined to an address', 'const p = new URLSearchParams({ token: t }); const q = p.toString(); fetch(base + "?" + q);', 'token:url'],
+    ['String() of it in a template after ?', 'const p = new URLSearchParams({ token: t }); fetch(`${base}?${String(p)}`);', 'token:url'],
+    ['handed to a function the code does not show', 'const p = new URLSearchParams({ api_key: k }); send(p);', 'api_key:unknown'],
+    ['returned', 'function f() { const p = new URLSearchParams({ api_key: k }); return p; }', 'api_key:unknown'],
+    ['used nowhere', 'const p = new URLSearchParams({ api_key: k });', 'api_key:unknown'],
+    ['in a body and in a URL', 'const p = new URLSearchParams({ token: t }); fetch(u, { body: p }); log(`https://x.example/?${p}`);', 'token:url'],
+    ['a template with no ? before it', 'const p = new URLSearchParams({ token: t }); log(`sent ${p} ok?`);', 'token:unknown'],
+  ];
+  for (const [name, src, want] of cases) { const got = reach(src); ok(`url: URLSearchParams ${name}`, got === want, got); }
 }
 
 // The Postgres client's parts that need no server.

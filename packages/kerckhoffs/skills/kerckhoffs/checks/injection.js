@@ -12,8 +12,9 @@
 //                              insertAdjacentHTML, document.write,
 //                              dangerouslySetInnerHTML, v-html, {@html}
 //                              given anything but a literal, unsanitised
-//   unsafe-url-scheme  INJ-04  an href (JSX, Vue, Svelte, .href =,
-//                              window.open, location) built from a value
+//   unsafe-url-scheme  INJ-04  an href on a link or form (JSX, Vue,
+//                              Svelte), .href =, window.open or location
+//                              built from a value
 //                              named for a URL a user supplies (website,
 //                              url, link, homepage, redirect, returnTo,
 //                              next, callback), with no scheme check; and
@@ -71,6 +72,27 @@ const SQL_CALL = /^(?:query|execute|exec|raw|unsafe|\$queryRawUnsafe|\$executeRa
 const SQL_TEXT = /^\s*(?:select|insert|update|delete|with|merge|create|alter|drop|truncate|call)\b|\b(?:from|where|values|set|order by|limit)\b/i;
 const SANITIZER = /\b(?:DOMPurify\.sanitize|sanitizeHtml|sanitize|purify|escapeHtml|escapeHTML|escape|xss|filterXSS)\s*\(/;
 const URL_CHECKER = /\b(?:safeUrl|sanitizeUrl|isSafeUrl|safeHref|validUrl|isValidUrl|allowedUrl|cleanUrl|sanitizeHref)\s*\(/;
+// The elements whose href, action or formaction is followed, where a javascript: address runs; and any component
+// (Link, ui.Anchor, or a kebab-case one such as router-link or v-btn), which passes it on to one. <image>, <use>
+// and <link> only load or draw it.
+const FOLLOWED = new Set(['a', 'area', 'base', 'form', 'button', 'input']);
+
+// The name of the tag an attribute at index sits in, or undefined when it is not inside one.
+export function elementAt(text, index) {
+  let depth = 0;
+  for (let i = index - 1; i >= 0 && i >= index - 4000; i--) {
+    const ch = text[i];
+    if (ch === '}') depth++;
+    else if (ch === '{') { if (depth) depth--; else return undefined; }
+    else if (depth) continue;
+    else if (ch === '"' || ch === "'") { const open = text.lastIndexOf(ch, i - 1); if (open < 0) return undefined; i = open; }
+    else if (ch === '>') return undefined;
+    else if (ch === '<') return /^<([A-Za-z][\w.:-]*)/.exec(text.slice(i, i + 80))?.[1];
+  }
+  return undefined;
+}
+export const followed = (tag) => tag === undefined || FOLLOWED.has(tag.toLowerCase().replace(/^svg:/, '')) || /^[A-Z]/.test(tag) || /[.-]/.test(tag);
+
 const URL_NAME = /(?:website|homepage|url|link|redirect|returnTo|return_to|next|callback|target)$/i;
 
 // The literal bindings of a file: const NAME = 'x' | 1 | `x`.
@@ -206,15 +228,16 @@ export function run(root) {
     for (const m of text.matchAll(/([A-Za-z_$][\w$.?]*)\s*\)?\s*\.protocol\b|\/\^https\?:?[^/]*\/[a-z]*\.test\(\s*([A-Za-z_$][\w$.?]*)|([A-Za-z_$][\w$.?]*)\s*\.startsWith\(\s*['"`]https?:/g)) checkedNames.add((m[1] ?? m[2] ?? m[3]).replace(/^new URL\(/, ''));
     for (const m of text.matchAll(/new URL\(\s*([A-Za-z_$][\w$.?]*)[^)]*\)\s*\.protocol/g)) checkedNames.add(m[1]);
     const urlSinks = [
-      [/\b(?:href|xlink:href|formAction|action)\s*=\s*\{\s*([^}\n]+?)\s*\}/g, 'href'],
-      [/:href\s*=\s*"([^"]+)"/g, 'href'],
+      [/\b(?:href|xlink:href|formAction|action)\s*=\s*\{\s*([^}\n]+?)\s*\}/g, 'href', 'attribute'],
+      [/:href\s*=\s*"([^"]+)"/g, 'href', 'attribute'],
       [/\.href\s*=(?!=)\s*([^;\n]+)/g, 'href'],
       [/\bwindow\.open\s*\(\s*([^,)\n]+)/g, 'window.open'],
       [/\blocation\.(?:assign|replace)\s*\(\s*([^)\n]+)\)/g, 'location'],
       [/\b(?:window\.|document\.)?location\s*=(?!=)\s*([^;\n]+)/g, 'location'],
     ];
-    for (const [re, what] of urlSinks) for (const m of text.matchAll(re)) {
+    for (const [re, what, attribute] of urlSinks) for (const m of text.matchAll(re)) {
       if (comment(m.index)) continue;
+      if (attribute && !followed(elementAt(text, m.index))) continue;
       const value = m[1].trim();
       const base = value.replace(/\?\?.*$|\|\|.*$/, '').trim();
       if (!/^[A-Za-z_$][\w$.?]*$/.test(base)) continue; // a literal, a template, a call: fixed or checked

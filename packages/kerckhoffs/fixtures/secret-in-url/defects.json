@@ -57,6 +57,36 @@
         "file": "server/oauth.js",
         "line": 6
       }
+    },
+    {
+      "id": "k43f",
+      "check": "secret-in-url",
+      "title": "An API key in URLSearchParams joined to an address after ?",
+      "severity": "error",
+      "where": {
+        "file": "server/verify.js",
+        "line": 8
+      }
+    },
+    {
+      "id": "k43g",
+      "check": "secret-in-url",
+      "title": "A session token in URLSearchParams assigned to url.search",
+      "severity": "error",
+      "where": {
+        "file": "server/verify.js",
+        "line": 13
+      }
+    },
+    {
+      "id": "k43h",
+      "check": "secret-in-url",
+      "title": "An API key in URLSearchParams the code hands on without showing where it goes: not called high",
+      "severity": "warning",
+      "where": {
+        "file": "server/verify.js",
+        "line": 17
+      }
     }
   ],
   "decoys": [
@@ -90,6 +120,14 @@
       "where": {
         "file": "public/map.js",
         "line": 2
+      }
+    },
+    {
+      "id": "x43-06",
+      "title": "A Turnstile secret in URLSearchParams sent as the body of a POST, as Cloudflare documents: it never reaches a URL",
+      "where": {
+        "file": "server/verify.js",
+        "line": 3
       }
     },
     {

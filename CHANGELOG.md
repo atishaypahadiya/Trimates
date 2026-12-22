@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Fixes
+
+A run judges only the findings of the app it started, so a finding in another app of the same repository is not tested, and the report says which app was started. A problem Kerckhoffs sees both in the code and live is one finding, shown in both places and counted once.
+
+Paths the repository tracks are no longer hidden as if they were secrets.
+
 ## 0.4.0
 
 ### Fixes

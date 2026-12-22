@@ -1,3 +1,4 @@
+import { type AppScope, appName } from './started-app.js';
 import { shapeSecret } from '../inspectors/kerckhoffs.js';
 import { readFinding } from '../inspectors/report.js';
 import type { Finding } from '../inspectors/types.js';
@@ -96,16 +97,34 @@ function gapFor(rule: string, live: Live): string | undefined {
   return skipped ? `the live probe did not run it: ${skipped}` : undefined;
 }
 
-export function proveLive(reportJson: string, probeExit: number | null, host: Finding[], text: (s: string) => string): { findings: ProvedFinding[]; partial?: string } | { error: string } {
+// Why a finding cannot be judged by what the started app sent: it is in another app, or which app was started is
+// not known. A live finding is the started app's by being seen there.
+function otherApp(h: Finding, scope: AppScope): string | undefined {
+  const owner = scope.ownerOf(h.file);
+  if (typeof scope.started !== 'string') return `Trimates can’t tell which app this run started (${scope.started.why}), so it can’t say whether ${appName(owner)} was running`;
+  return owner === scope.started ? undefined : `this run started ${appName(scope.started)}, not ${appName(owner)}`;
+}
+
+export function proveLive(reportJson: string, probeExit: number | null, host: Finding[], text: (s: string) => string, scope: AppScope): { findings: ProvedFinding[]; partial?: string } | { error: string } {
   const read = readLive(reportJson, probeExit, text);
   if ('error' in read) return read;
   const { entries, partial, unread } = read;
 
+  // The live findings that confirm a static one are that finding, seen live: they are not counted again.
+  const confirming = new Set<Entry>();
+  const seenOf = new Map<Finding, string[]>();
   const proofOf = (h: Finding): ProofState => {
+    const elsewhere = otherApp(h, scope);
+    if (elsewhere) return { state: 'couldnt-test', reason: elsewhere };
     const own = entries.find((e) => !onlyLive(e) && samePlace(e.place, h));
     if (!own) return { state: 'couldnt-test', reason: 'the copy in the VM has no git history or .env files, and Kerckhoffs did not find it there' };
     if (own.detection.includes('live')) return { state: 'proved' };
-    if (!own.routes.length && entries.some((e) => onlyLive(e) && e.finding.rule === h.rule)) return { state: 'proved' };
+    const live = entries.filter((e) => onlyLive(e) && e.finding.rule === h.rule);
+    if (!own.routes.length && live.length) {
+      for (const e of live) confirming.add(e);
+      seenOf.set(h, [...new Set(live.flatMap((e) => e.routes))]);
+      return { state: 'proved' };
+    }
     if (own.routes.length) return { state: 'couldnt-test', reason: `it is on ${own.routes[0]}, and Kerckhoffs' live report does not say that route was probed without gaps` };
     if (!LIVE.has(h.rule)) return { state: 'couldnt-test', reason: `Kerckhoffs has no live probe for ${h.rule}` };
     if (!ROUTE_FREE.has(h.rule)) return { state: 'couldnt-test', reason: `Kerckhoffs has no live probe for ${h.rule} that needs no route or signed-in caller` };
@@ -113,9 +132,14 @@ export function proveLive(reportJson: string, probeExit: number | null, host: Fi
     return gap ? { state: 'couldnt-test', reason: gap } : { state: 'not-reproducible' };
   };
 
+  const fromHost = host.map((h): ProvedFinding => {
+    const proof = proofOf(h);
+    const seen = seenOf.get(h);
+    return { ...h, inspector: 'kerckhoffs', proof, ...(seen?.length ? { seen } : {}) };
+  });
   const findings: ProvedFinding[] = [
-    ...host.map((h) => ({ ...h, inspector: 'kerckhoffs' as const, proof: proofOf(h) })),
-    ...entries.filter((e) => onlyLive(e) && LIVE.has(e.finding.rule)).map((e) => ({ ...e.finding, inspector: 'kerckhoffs' as const, proof: { state: 'proved' as const } })),
+    ...fromHost,
+    ...entries.filter((e) => onlyLive(e) && LIVE.has(e.finding.rule) && !confirming.has(e)).map((e) => ({ ...e.finding, inspector: 'kerckhoffs' as const, proof: { state: 'proved' as const } })),
   ];
   const said = [...(partial ? [partial] : []), ...(unread ? [`${unread} finding${unread === 1 ? '' : 's'} in the live report could not be read`] : [])];
   return { findings, ...(said.length ? { partial: said.join('; ') } : {}) };
