@@ -94,6 +94,8 @@ describe('tool calls on screen', () => {
   }, SCREEN_TEST_MS);
 
   it('shows a running tool with the spinner, saying what it is doing, then what it did', async () => {
+    // The clock stands still, so the spinner says 0s however slow the machine is.
+    vi.useFakeTimers({ toFake: ['Date'] });
     const tool = heldTool();
     const { r } = app({ replies: [[tool.call], ['Slept.']] });
     try {
