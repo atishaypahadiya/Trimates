@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.2
+
+### Security
+
+A program inside the fence can no longer read your credentials by cloning the folder that holds them. Nor can it reach a protected folder by renaming a folder above it or mounting a disk image over one.
+
+### Git
+
+Git variables inherited from your shell, such as `GIT_CONFIG_PARAMETERS` or `GIT_TRACE`, no longer change the settings Trimates runs git with or make git write a trace file. A git command in a linked worktree whose repository has its own attributes is asked about first, as it is in the repository itself.
+
 ## 0.2.1
 
 ### Security
