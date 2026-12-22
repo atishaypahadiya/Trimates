@@ -198,3 +198,39 @@ describe('the config files git read them from', () => {
     expect(gitGuards(r.root, r.home, r.env).sort()).toEqual(['/opt/hooks', join(r.root, '.git', 'config'), r.global].sort());
   });
 });
+
+describe('a command written with the shell in it', () => {
+  it('is read with its variables and escapes as the shell would, and every path anywhere in it is guarded', () => {
+    const r = repo();
+    const env = { ...r.env, TOOLS: '/opt/tools' };
+    const cases: [string, string[]][] = [
+      ['$HOME/bin/fsm', [join(r.home, 'bin', 'fsm')]],
+      ['${TOOLS}/fsm --x', ['/opt/tools/fsm']],
+      ['/opt/my\\ tools/fsm', ['/opt/my tools/fsm']],
+      ['`cat /opt/which`', ['/opt/which']],
+      ['"$(cat /opt/which2)"', ['/opt/which2']],
+    ];
+    for (const [value, paths] of cases) {
+      set(r.root, 'core.fsmonitor', value);
+      expect(gitPrograms(r.root, r.home, env), value).toEqual(expect.arrayContaining(paths));
+    }
+  });
+});
+
+describe('a setting git reads more than once, and the rest that name a program', () => {
+  it('guards every value of it, and the settings that run tools, transports and submodule updates', () => {
+    const r = repo();
+    git(r.root, 'config', '--add', 'credential.helper', '/opt/bin/helper-one');
+    git(r.root, 'config', '--add', 'credential.helper', '/opt/bin/helper-two');
+    for (const [key, value] of [
+      ['mergetool.mine.cmd', '/opt/bin/mergetool $LOCAL'],
+      ['difftool.mine.path', '/opt/bin/difftool'],
+      ['remote.origin.uploadpack', '/opt/bin/upload-pack'],
+      ['remote.origin.receivepack', '/opt/bin/receive-pack'],
+      ['submodule.lib.update', '!/opt/bin/update'],
+      ['sendemail.smtpServer', '/opt/bin/sendmail'],
+    ] as [string, string][])
+      set(r.root, key, value);
+    expect(gitPrograms(r.root, r.home, r.env).sort()).toEqual(['/opt/bin/difftool', '/opt/bin/helper-one', '/opt/bin/helper-two', '/opt/bin/mergetool', '/opt/bin/receive-pack', '/opt/bin/sendmail', '/opt/bin/update', '/opt/bin/upload-pack']);
+  });
+});

@@ -10,7 +10,10 @@ import { settled } from './fence.js';
 
 // Settings whose value git runs as a command, through the shell, on commands people run every day or that
 // run themselves (fsmonitor on status, a filter on checkout). core.hooksPath is a folder, kept apart.
-const COMMAND = /^(core\.(fsmonitor|sshcommand|editor|pager|askpass|gitproxy|alternaterefscommand)|sequence\.editor|diff\.external|diff\..+\.(textconv|command)|merge\..+\.driver|filter\..+\.(clean|smudge|process)|gpg(\.[^.]+)?\.program|credential(\..+)?\.helper|hook\..+\.command|pager\..+|uploadpack\.packobjectshook|interactive\.difffilter)$/;
+const COMMAND = /^(core\.(fsmonitor|sshcommand|editor|pager|askpass|gitproxy|alternaterefscommand)|sequence\.editor|diff\.external|diff\..+\.(textconv|command)|merge\..+\.driver|filter\..+\.(clean|smudge|process)|gpg(\.[^.]+)?\.program|credential(\..+)?\.helper|hook\..+\.command|pager\..+|uploadpack\.packobjectshook|interactive\.difffilter|(merge|diff)tool\..+\.(cmd|path)|remote\..+\.(uploadpack|receivepack)|sendemail(\..+)?\.smtpserver|(browser|man)\..+\.(cmd|path)|web\.browser)$/;
+// Settings that run a program only when their value starts with !: any other is git's own commands, or a
+// way of updating.
+const BANG = /^(alias\..+|submodule\..+\.update)$/;
 // What git reads as a boolean: for fsmonitor the builtin daemon, for a pager none; no program of the config's.
 const BOOLEAN = /^(true|false|yes|no|on|off|1|0)?$/i;
 // The settings git chooses whether to start a program by: these reach where it looks for config.
@@ -41,11 +44,15 @@ function onPath(name: string, path: string | undefined): string | undefined {
   return undefined;
 }
 
-// The words of a command as the shell splits them, a quoted one whole. Nothing else of the shell is read:
-// every word that could be a path is guarded, so a word read wrongly guards more, never less.
+// The words of a command as the shell splits them: a quoted one whole, a backslash keeping the character after
+// it. Variables are filled in from the environment git would run it with first.
 function words(command: string): string[] {
-  return [...command.matchAll(/'([^']*)'|"([^"]*)"|(\S+)/g)].map((m) => m[1] ?? m[2] ?? m[3]!).filter(Boolean);
+  return [...command.matchAll(/'([^']*)'|"((?:[^"\\]|\\.)*)"|((?:[^\s'"\\]|\\.)+)/g)].map((m) => (m[1] ?? (m[2] ?? m[3]!).replace(/\\(.)/g, '$1'))).filter(Boolean);
 }
+const expand = (command: string, env: NodeJS.ProcessEnv, home: string) => command.replace(/\$\{(\w+)\}|\$(\w+)/g, (_, a: string | undefined, b: string | undefined) => (a ?? b) === 'HOME' ? home : (env[(a ?? b)!] ?? ''));
+// Every path written anywhere in a command, inside quotes, a substitution or another program's arguments
+// alike: what the splitter cannot read, this still finds, so a command read wrongly guards more, never less.
+const anyPaths = (command: string) => [...command.matchAll(/(?:^|[^\w~.-])((?:~|\/)[^\s'"`;|&<>()$\\]*)/g)].map((m) => m[1]!);
 
 type Entry = { scope: string; origin: string; key: string; value: string };
 
@@ -111,13 +118,20 @@ function look(dir: string, home: string, env: NodeJS.ProcessEnv): { programs: st
     const path = absolute(hooksPath);
     if (path) programs.push(path);
   }
-  for (const [key, raw] of last) {
-    const alias = key.startsWith('alias.');
-    // An alias runs a program only when it starts with !; any other is git's own commands.
-    if (!(COMMAND.test(key) || (alias && raw.trimStart().startsWith('!')))) continue;
-    const value = alias ? raw.trimStart().slice(1) : raw.trim();
-    if (!alias && BOOLEAN.test(value)) continue;
+  // Every value, not the last alone: git runs each credential helper it is given, and one set earlier and
+  // overridden later costs nothing to guard.
+  for (const { key, value: raw } of all) {
+    const bang = BANG.test(key);
+    if (!(COMMAND.test(key) || (bang && raw.trimStart().startsWith('!')))) continue;
+    const value = expand(bang ? raw.trimStart().slice(1) : raw.trim(), env, realHome);
+    if (!bang && BOOLEAN.test(value)) continue;
     const said = words(value);
+    // A path the splitter read whole, a quoted one with a space in it, is not guarded again by its first part.
+    for (const path of anyPaths(value)) {
+      if (said.some((w) => w.startsWith(`${path} `))) continue;
+      const found = absolute(path);
+      if (found) programs.push(found);
+    }
     // A credential helper named bare is git's own git-credential-<name>, in git's own folder.
     const first = said[0];
     if (first && !pathIn(first) && !(key.startsWith('credential.') && key.endsWith('.helper'))) {

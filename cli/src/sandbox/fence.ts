@@ -1,5 +1,5 @@
-import { lstatSync, realpathSync } from 'node:fs';
-import { basename, dirname, join } from 'node:path';
+import { lstatSync, readlinkSync, realpathSync } from 'node:fs';
+import { basename, dirname, join, resolve } from 'node:path';
 import { HOME_SECRETS } from '../tools/paths.js';
 
 // The macOS sandbox profile every program Trimates hands work to runs in: coding agents and inspectors.
@@ -74,24 +74,42 @@ export function settled(path: string): string {
   }
 }
 
-// What a protected path guards: where it leads; each link along the way as itself, since a link guarded only
-// where it leads could be removed and a folder of the fenced program's own put in its place; and a path not
-// there yet, where it would be made. One inside another says nothing more.
+// What a protected path guards: where it leads; each link met on the way there as itself, those its targets
+// pass through too, since a link guarded only where it leads could be removed and a folder of the fenced
+// program's own put in its place; and a path not there yet, where it would be made. One inside another says
+// nothing more.
 function guardPaths(paths: string[]): string[] {
   const out = new Set<string>();
   for (const p of paths) {
     if (!p.startsWith('/')) continue;
     out.add(settled(p));
-    let at = '/';
-    for (const part of p.split('/').filter(Boolean)) {
-      const here = join(settled(at), part);
-      try {
-        if (lstatSync(here).isSymbolicLink()) out.add(here);
-      } catch {}
-      at = join(at, part);
-    }
+    linksOnTheWay(p, out);
   }
   return [...out].filter((p) => ![...out].some((q) => q !== p && p.startsWith(`${q === '/' ? '' : q}/`)));
+}
+
+// One hop at a time, as the kernel follows them, with the place each leads to, there or not.
+function linksOnTheWay(path: string, out: Set<string>, hops = 0) {
+  const parts = path.split('/').filter(Boolean);
+  let at = '/';
+  for (let i = 0; i < parts.length; i++) {
+    const here = join(at, parts[i]!);
+    let target: string | undefined;
+    try {
+      if (lstatSync(here).isSymbolicLink()) target = readlinkSync(here);
+    } catch {}
+    if (target === undefined) {
+      at = here;
+      continue;
+    }
+    out.add(here);
+    // The kernel gives up on a chain this long, so nothing past it is reached.
+    if (hops >= 40) return;
+    const next = resolve(at, target, ...parts.slice(i + 1));
+    out.add(settled(next));
+    linksOnTheWay(next, out, hops + 1);
+    return;
+  }
 }
 
 const above = (paths: string[]) => {

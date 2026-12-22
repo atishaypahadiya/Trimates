@@ -258,3 +258,22 @@ describe('a protected path that is a link, has one along it, or is not there yet
     expect(existsSync(join(s, 'hooks'))).toBe(false);
   });
 });
+
+describe('a protected path reached through a chain of links', () => {
+  it('cannot have any link of the chain swapped, nor the place a dangling one names made', async () => {
+    const s = temp('guard-chain');
+    const { symlinkSync } = await import('node:fs');
+    mkdirSync(join(s, 'c'));
+    symlinkSync(join(s, 'b'), join(s, 'hooks'));
+    symlinkSync(join(s, 'c'), join(s, 'b'));
+    symlinkSync(join(s, 'nowhere'), join(s, 'dangling'));
+    const out = fenced({ protect: [join(s, 'hooks'), join(s, 'dangling')], home: s }, [
+      ['rename', join(s, 'b'), join(s, 'b.x')],
+      ['remove', join(s, 'b')],
+      ['create', join(s, 'c', 'pre-commit')],
+      ['mkdir', join(s, 'nowhere')],
+      ['create', join(s, 'beside.txt')],
+    ]);
+    expect(out).toEqual([`rename ${join(s, 'b')}: EPERM`, `remove ${join(s, 'b')}: EPERM`, `create ${join(s, 'c', 'pre-commit')}: EPERM`, `mkdir ${join(s, 'nowhere')}: EPERM`, `create ${join(s, 'beside.txt')}: done`]);
+  });
+});
