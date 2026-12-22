@@ -1,10 +1,10 @@
 import { spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
-import { onPath } from '../agents/detect.js';
+import { BUNDLED_INSPECTORS } from '../inspectors/locate.js';
 import { gone } from '../test/fake-agents.js';
 import type { FakeBrainScript } from '../test/fake-brain.js';
 import { erlangReport, type FakeInspectorPlan, fakeErlang, fakeInspector, fakeItten, ittenReport, report1 } from '../test/fake-inspectors.js';
@@ -36,7 +36,7 @@ const scanning = (): FakeBrainScript => ({ replies: [[{ tool: 'run_inspector', i
 let n = 0;
 function app(plan: FakeInspectorPlan, columns = 80) {
   const fake = fakeInspector(mkdtempSync(join(dir, `fake-${n++}-`)), { report: FINDINGS, exit: 1, ...plan });
-  const s = services({ trustedFolders: [folder] }, { env: { ANTHROPIC_API_KEY: 'sk-ant-test', PATH: fake.path }, script: scanning(), home: dir });
+  const s = services({ trustedFolders: [folder] }, { env: { ANTHROPIC_API_KEY: 'sk-ant-test', PATH: fake.path, ...fake.vars }, script: scanning(), home: dir });
   const r = renderAt(<App version="0.0.1" folder={folder} services={s} />, columns, 44);
   return { r, fake };
 }
@@ -114,7 +114,7 @@ function ittenApp(plan: FakeInspectorPlan, columns = 80) {
   const made = fakeItten(mkdtempSync(join(dir, `fake-${n++}-`)), { report: PAGE, exit: 1, ...plan });
   // One that checks until the test ends is stopped then.
   const fake = plan.hang ? keepAlive(made) : made;
-  const s = services({ trustedFolders: [folder] }, { env: { ANTHROPIC_API_KEY: 'sk-ant-test', PATH: fake.path }, script: checking(), home: dir });
+  const s = services({ trustedFolders: [folder] }, { env: { ANTHROPIC_API_KEY: 'sk-ant-test', PATH: fake.path, ...fake.vars }, script: checking(), home: dir });
   const r = renderAt(<App version="0.0.1" folder={folder} services={s} />, columns, 44);
   return { r, fake };
 }
@@ -284,7 +284,7 @@ describe('an Erlang scan of a service whose .env.example holds secrets', () => {
     const report = erlangReport([{ check: 'pool-sizing', severity: 'warning', file: 'lib/db.ts', line: 3, message: `pool connects straight to the database: DATABASE_URL is Supabase's direct connection (db.${ref}.supabase.co, port 5432), in .env.example. Password ${password}, secret ${session}.` }]);
     const fake = fakeErlang(mkdtempSync(join(dir, `fake-${n++}-`)), { report, exit: 1, lines: [`warning pool-sizing  lib/db.ts:3  DATABASE_URL is ${url}`, `SESSION_SECRET is ${session}`], ...plan });
     const script: FakeBrainScript = { replies: [[{ tool: 'run_inspector', input: { inspector: 'erlang' } }], ['Erlang found one pool that connects directly.']] };
-    const s = services({ trustedFolders: [service] }, { env: { ANTHROPIC_API_KEY: 'sk-ant-test', PATH: fake.path }, script, home: dir });
+    const s = services({ trustedFolders: [service] }, { env: { ANTHROPIC_API_KEY: 'sk-ant-test', PATH: fake.path, ...fake.vars }, script, home: dir });
     const r = renderAt(<App version="0.0.1" folder={service} services={s} />, 100, 44);
     return { r, s, fake, values: [url, password, `db.${ref}.supabase.co`, `postgres.${ref}`, session] };
   }
@@ -341,7 +341,7 @@ describe('a Kerckhoffs scan of a repository with a .env committed', () => {
     ]);
     const fake = fakeInspector(mkdtempSync(join(dir, `fake-${n++}-`)), { report, exit: 1, lines: [`error   secret-in-repo  .env:1  .env:1 holds ${stripe}`, `warning secret-in-repo  .env:2  DATABASE_URL is ${url}`, `connected to ${url} as ${password}`] });
     const script: FakeBrainScript = { replies: [[{ tool: 'run_inspector', input: { inspector: 'kerckhoffs' } }], ['Kerckhoffs found a live Stripe key committed in .env.']] };
-    const s = services({ trustedFolders: [repo] }, { env: { ANTHROPIC_API_KEY: 'sk-ant-test', PATH: fake.path }, script, home: dir });
+    const s = services({ trustedFolders: [repo] }, { env: { ANTHROPIC_API_KEY: 'sk-ant-test', PATH: fake.path, ...fake.vars }, script, home: dir });
     const r = renderAt(<App version="0.0.1" folder={repo} services={s} />, 100, 44);
     return { r, s, values: [stripe, url, password, stripe.slice(0, 16)] };
   }
@@ -363,14 +363,12 @@ describe('a Kerckhoffs scan of a repository with a .env committed', () => {
   }, SCREEN_TEST_MS);
 });
 
-// The real Kerckhoffs through the whole app, only when asked for: TRIMATES_REAL_INSPECTORS=1, with it on PATH or
-// at TRIMATES_KERCKHOFFS (its bin/kerckhoffs.js).
+// The real Kerckhoffs through the whole app, only when asked for: TRIMATES_REAL_INSPECTORS=1, the copy bundled
+// into inspectors/ (npm run bundle), or the one TRIMATES_KERCKHOFFS names.
 describe.skipIf(process.env.TRIMATES_REAL_INSPECTORS !== '1')('the real Kerckhoffs on a repository with a .env committed', () => {
   it('names each key, the file and a masked fingerprint, and no value reaches the screen, the findings, the model or the saved session', async () => {
-    const real = process.env.TRIMATES_KERCKHOFFS ?? onPath('kerckhoffs', process.env);
-    expect(real, 'kerckhoffs is not on PATH; set TRIMATES_KERCKHOFFS to its bin/kerckhoffs.js').toBeTruthy();
-    const bin = mkdtempSync(join(dir, 'real-bin-'));
-    symlinkSync(real!, join(bin, 'kerckhoffs'));
+    const real = process.env.TRIMATES_KERCKHOFFS ?? join(BUNDLED_INSPECTORS, 'kerckhoffs', 'bin', 'kerckhoffs.js');
+    expect(existsSync(real), 'Kerckhoffs is not bundled; run npm run bundle, or set TRIMATES_KERCKHOFFS').toBe(true);
     const repo = join(dir, 'real-repo');
     mkdirSync(repo, { recursive: true });
     const run = (n: number, alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789') => Array.from(randomBytes(n), (b) => alphabet[b % alphabet.length]).join('');
@@ -385,7 +383,7 @@ describe.skipIf(process.env.TRIMATES_REAL_INSPECTORS !== '1')('the real Kerckhof
     git('add', '.env');
     git('commit', '-qm', 'init');
     const script: FakeBrainScript = { replies: [[{ tool: 'run_inspector', input: { inspector: 'kerckhoffs' } }], ['Kerckhoffs found keys committed in .env.']] };
-    const s = services({ trustedFolders: [repo] }, { env: { ANTHROPIC_API_KEY: 'sk-ant-test', PATH: `${bin}:${dirname(process.execPath)}:/usr/bin:/bin:/usr/sbin:/sbin` }, script, home: dir });
+    const s = services({ trustedFolders: [repo] }, { env: { ANTHROPIC_API_KEY: 'sk-ant-test', PATH: '/usr/bin:/bin:/usr/sbin:/sbin', TRIMATES_KERCKHOFFS: real }, script, home: dir });
     const r = renderAt(<App version="0.0.1" folder={repo} services={s} />, 100, 44);
     await say(r, 'is anything secret committed?');
     await at(r, 'keys committed in .env', CTRL_O);

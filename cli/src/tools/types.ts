@@ -1,3 +1,4 @@
+import type { chromiumFor, installChromium } from '../inspectors/chromium.js';
 import type { BackgroundShells } from '../agent/background.js';
 import type { AgentId } from '../agents/agents.js';
 import type { AgentRuns } from '../agents/runs.js';
@@ -30,18 +31,20 @@ export type Agents = {
   trimatesHome: string;
 };
 
-// The inspectors a tool can run: what the look on PATH found of each, and where scans run.
+// The inspectors a tool can run: the copy of each that the look found, and where scans run.
 export type Inspectors = {
   // The folder Trimates was started in, which the person chose and trusted. Unlike cwd, the model cannot
   // move it, so it alone says which project a scan may read without asking.
   root: string;
-  // Waits for the look on PATH under way, as Agents.path does.
+  // Waits for the look under way, as Agents.path does.
   found: (id: string) => Promise<InspectorFound | undefined>;
   runs: AgentRuns;
   timeoutMs: number;
   trimatesHome: string;
   // How a run proves findings on a copy of the app; without it, none are.
   prover?: Prover;
+  // How Itten's browsers are looked for and installed; Playwright's own when left out.
+  chromium?: { check: typeof chromiumFor; install: typeof installChromium };
 };
 
 export type Prover = {

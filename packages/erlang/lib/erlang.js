@@ -94,6 +94,16 @@ export function commit(root = ROOT) {
   } catch { return null; }
 }
 
+// What Trimates wrote into a copy it bundled into its npm package, bundled.json: the repository and the commit
+// the files were exported from with git archive. Read only where git names no commit, and taken only in the
+// shape Trimates writes it. { repo, commit }, or null.
+export function bundledFrom(root = ROOT) {
+  let b;
+  try { b = JSON.parse(readFileSync(join(root, 'bundled.json'), 'utf8')); } catch { return null; }
+  const ok = b && typeof b.commit === 'string' && /^[0-9a-f]{40}$/.test(b.commit) && typeof b.repo === 'string' && /^https:\/\/[\w.-]+(\/[\w.-]+)*$/.test(b.repo) && b.repo.length <= 200;
+  return ok ? { repo: b.repo, commit: b.commit } : null;
+}
+
 // Whether Erlang's tracked files, staged or not, differ from HEAD: git diff
 // --quiet HEAD exits 1 when they do, 0 when not. Untracked files do not
 // count, and nor, in the monorepo, do files beside packages/erlang. null when
@@ -167,8 +177,11 @@ export function summaryOf(r) {
 export function main(args = process.argv.slice(2)) {
   exitOnCrash('erlang');
   if (args.length === 1 && (args[0] === '--version' || args[0] === '-v')) {
-    const sha = commit();
-    console.log(`erlang ${VERSION} (commit ${sha ?? 'unknown'}): load and resilience checks (not the Erlang runtime)${sha && uncommitted() ? ' (uncommitted changes)' : ''}`);
+    const git = commit();
+    const bundled = git ? null : bundledFrom();
+    // Kept as sha ?? 'unknown' in the line itself: scripts/reference/collect.js reads the line from this source.
+    const sha = git ?? (bundled ? `${bundled.commit}, bundled from ${bundled.repo}` : null);
+    console.log(`erlang ${VERSION} (commit ${sha ?? 'unknown'}): load and resilience checks (not the Erlang runtime)${git && uncommitted() ? ' (uncommitted changes)' : ''}`);
     process.exit(0);
   }
   const outAt = args.indexOf('--out');

@@ -2,7 +2,7 @@ import { existsSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
-import { fakeInspector, fakeItten, report1 } from '../test/fake-inspectors.js';
+import { fakeInspector, fakeItten, NO_BUNDLE, report1 } from '../test/fake-inspectors.js';
 import { ERLANG } from './erlang.js';
 import { ITTEN } from './itten.js';
 import { detectInspectors, INSPECTORS, inspectorOf } from './index.js';
@@ -29,35 +29,47 @@ const FINDINGS = report1([
 ]);
 
 describe('finding the inspectors', () => {
-  it('finds each on PATH with its version, and says which are not there', async () => {
-    const here = fakeInspector(temp('k'), {});
-    expect(await detectInspectors({ PATH: here.path })).toEqual([
-      { id: 'kerckhoffs', status: 'found', path: here.program, version: '0.6.0' },
-      { id: 'itten', status: 'missing' },
-      { id: 'erlang', status: 'missing' },
+  it('finds the copies bundled with Trimates, with their versions, and runs nothing it finds on PATH', async () => {
+    const bundle = temp('bundle');
+    const k = fakeInspector(join(bundle, 'kerckhoffs', 'bin'), {}, 'kerckhoffs.js');
+    const e = fakeInspector(join(bundle, 'erlang', 'bin'), { version: 'erlang 0.5.0 (commit 66beba7d5e575bd8826f0ce04d5170928f697617): load and resilience checks (not the Erlang runtime)' }, 'erlang.js');
+    // A program named like an inspector on PATH, as an older install or an unrelated tool would be.
+    const stray = fakeItten(temp('i'), {});
+    expect(await detectInspectors({ PATH: stray.path }, undefined, bundle)).toEqual([
+      { id: 'kerckhoffs', status: 'found', path: k.program, source: 'bundled', version: '0.6.0' },
+      { id: 'itten', status: 'missing', why: `the copy of Itten bundled with Trimates is missing (${join(bundle, 'itten', 'inspector', 'inspect.js')}); reinstalling Trimates puts it back, and in a source checkout npm run bundle makes it` },
+      { id: 'erlang', status: 'found', path: e.program, source: 'bundled', version: '0.5.0' },
     ]);
+    // Only --version is ever run to find them, and never the one on PATH.
+    expect([...k.calls(), ...e.calls(), ...stray.calls()]).toEqual([]);
+  });
+
+  it('runs the copy a TRIMATES_<NAME> variable names instead of the bundled one, and says when the variable is wrong', async () => {
+    const bundle = temp('bundle');
+    fakeInspector(join(bundle, 'kerckhoffs', 'bin'), {}, 'kerckhoffs.js');
+    const mine = fakeInspector(temp('k'), { version: 'kerckhoffs 0.8.0 0123456789abcdef0123456789abcdef01234567' });
     const itten = fakeItten(temp('i'), {});
-    expect(await detectInspectors({ PATH: `${dirname(here.program)}:${itten.path}` })).toEqual([
-      { id: 'kerckhoffs', status: 'found', path: here.program, version: '0.6.0' },
-      { id: 'itten', status: 'found', path: itten.program, version: '0.5.3' },
+    expect(await detectInspectors({ PATH: '/usr/bin:/bin', ...mine.vars, ...itten.vars }, undefined, bundle)).toMatchObject([
+      { id: 'kerckhoffs', status: 'found', path: mine.program, source: 'override', version: '0.8.0' },
+      { id: 'itten', status: 'found', path: itten.program, source: 'override', version: '0.5.3' },
       { id: 'erlang', status: 'missing' },
     ]);
-    expect(await detectInspectors({ PATH: '/usr/bin:/bin' })).toEqual([
-      { id: 'kerckhoffs', status: 'missing' },
-      { id: 'itten', status: 'missing' },
-      { id: 'erlang', status: 'missing' },
+    const [relative, gone] = await Promise.all([
+      detectInspectors({ TRIMATES_KERCKHOFFS: 'bin/kerckhoffs.js' }, undefined, bundle),
+      detectInspectors({ TRIMATES_KERCKHOFFS: join(bundle, 'nowhere.js') }, undefined, bundle),
     ]);
-    // Only --version is ever run to find them.
-    expect([...here.calls(), ...itten.calls()]).toEqual([]);
+    // A wrong variable is said, never passed over for the bundled copy.
+    expect(relative[0]).toEqual({ id: 'kerckhoffs', status: 'missing', why: 'TRIMATES_KERCKHOFFS is set to bin/kerckhoffs.js, which is not an absolute path; it names the Kerckhoffs script to run instead of the bundled one' });
+    expect(gone[0]).toEqual({ id: 'kerckhoffs', status: 'missing', why: `TRIMATES_KERCKHOFFS is set to ${join(bundle, 'nowhere.js')}, which is not a file Trimates can read; it names the Kerckhoffs script to run instead of the bundled one` });
   });
 
   it('looks at all of them at once, and gives up on any that does not answer --version within the limit', async () => {
     const hung = fakeInspector(temp('k'), { version: 'hang' });
     const alsoHung = fakeItten(temp('i'), { version: 'hang' });
     const started = Date.now();
-    expect(await detectInspectors({ PATH: `${dirname(hung.program)}:${alsoHung.path}` }, 400)).toEqual([
-      { id: 'kerckhoffs', status: 'hung', path: hung.program },
-      { id: 'itten', status: 'hung', path: alsoHung.program },
+    expect(await detectInspectors({ PATH: '/usr/bin:/bin', ...hung.vars, ...alsoHung.vars }, 400, NO_BUNDLE)).toMatchObject([
+      { id: 'kerckhoffs', status: 'hung', path: hung.program, source: 'override' },
+      { id: 'itten', status: 'hung', path: alsoHung.program, source: 'override' },
       { id: 'erlang', status: 'missing' },
     ]);
     // Two hung ones take the limit once, not twice.

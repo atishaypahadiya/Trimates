@@ -45,7 +45,7 @@ export function parseVersion(text: string): string | undefined {
   return /\bv?(\d+\.\d+(?:\.\d+)?(?:[-+][0-9A-Za-z.-]+)?)/.exec(first)?.[1] ?? (first.length <= 24 ? first : undefined);
 }
 
-function version(start: string[], env: NodeJS.ProcessEnv, timeoutMs: number): Promise<{ version?: string } | 'hung'> {
+export function version(start: string[], env: NodeJS.ProcessEnv, timeoutMs = DETECT_TIMEOUT_MS): Promise<{ version?: string } | 'hung'> {
   return new Promise((resolve) => {
     let out = '';
     let settled = false;

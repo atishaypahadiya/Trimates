@@ -1,7 +1,7 @@
 import { closeSync, constants, existsSync, fstatSync, lstatSync, mkdtempSync, openSync, readFileSync, readSync, realpathSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { onPath, startOf } from '../agents/detect.js';
+import { startOf } from './locate.js';
 import { agentEnv } from '../agents/env.js';
 import type { Fence } from '../sandbox/fence.js';
 import { checkouts, gitFence, gitLine } from '../sandbox/git-programs.js';
@@ -18,7 +18,7 @@ export const MAX_REPORT_BYTES = 32 * 1024 * 1024;
 
 export type InspectRequest = {
   adapter: InspectorAdapter;
-  // The program as detection found it on PATH.
+  // The script detection found: the bundled copy, or the one TRIMATES_<NAME> names.
   path: string;
   // The folder to inspect, absolute; the inspection runs in it. For an inspector of pages, the project the
   // page is from, which it reads its settings in.
@@ -87,28 +87,6 @@ export function ownCode(path: string, binary: string): string {
     if (typeof name === 'string' && name.replace(/^@[^/]+\//, '') === binary) return above;
   } catch {}
   return dirname(real);
-}
-
-// What it may start: its own program, and the interpreter its #! line names, found on its PATH when the
-// line goes through env. Nothing else, so nothing can carry what it read past the fence.
-export function ownPrograms(path: string, env: NodeJS.ProcessEnv): string[] {
-  const programs = [path];
-  try {
-    const fd = openSync(path, 'r');
-    const head = Buffer.alloc(256);
-    const n = readSync(fd, head, 0, 256, 0);
-    closeSync(fd);
-    const line = head.subarray(0, n).toString('utf8').split('\n')[0]!;
-    if (line.startsWith('#!')) {
-      const [interpreter, arg] = line.slice(2).trim().split(/\s+/);
-      if (interpreter) programs.push(interpreter);
-      if (interpreter && /\/env$/.test(interpreter) && arg) {
-        const found = onPath(arg, env);
-        if (found) programs.push(found);
-      }
-    }
-  } catch {}
-  return programs;
 }
 
 // The report as written: a regular file of this user's with one name, read without following a link. Trimates
@@ -194,11 +172,10 @@ export function inspect(request: InspectRequest): Inspection {
   const theirs = git ? checkouts(git.commonDir) : [];
   const page = adapter.input === 'page' ? pageAddress(request.url) : undefined;
   if (page && 'error' in page) return notRun(page.error);
-  // It was found when Trimates started, and its checkout can have moved or gone since: the link on PATH then
-  // leads nowhere, and the fence would only say it could not start it.
-  if (!existsSync(request.path)) return notRun(`${adapter.binary} on PATH leads to nothing now, so its checkout has moved or gone. To install it again: ${adapter.install}`);
-  const start = startOf(request.path, request.env, adapter.script);
-  if (!start) return notRun(`${adapter.binary} is a Node script, and there is no node on PATH to run it with`);
+  // It was found when Trimates started, and its folder can have moved or gone since: the fence would then only
+  // say it could not start it.
+  const start = existsSync(request.path) ? startOf(request.path) : undefined;
+  if (!start) return notRun(`${request.path} is gone now, so it cannot be started`);
 
   // Read before it starts, so no line it prints reaches the screen with a value in it. One that reads
   // credentials has every env file's values hidden, and, once it has ended, the value at each place its
@@ -214,7 +191,7 @@ export function inspect(request: InspectRequest): Inspection {
   const code = ownCode(request.path, adapter.binary);
   const env = { ...agentEnv(request.env), ...adapter.envFor?.(outDir) };
   // A script is read by node, not started: node is the one program that is.
-  const own = adapter.script ? [start[0]!] : ownPrograms(request.path, env);
+  const own = [start[0]!];
   const programs = adapter.programs?.({ env: request.env, home, code });
   const gits = [target, ...theirs].map((dir) => gitFence(dir, home, request.env));
   const fence: Fence = {

@@ -4,6 +4,7 @@ import { MemoryConfigStore } from '../config/store.js';
 import { MemoryKeyStore } from '../keys/keys.js';
 import type { LocalServices, Services } from '../services.js';
 import { FakeBrain, type FakeBrainScript } from './fake-brain.js';
+import { NO_BUNDLE } from './fake-inspectors.js';
 
 export const FOLDER = '/Users/someone/projects/shop';
 export const CONNECTED: BrainChoice = { kind: 'api', provider: 'anthropic', model: 'claude-opus-5-5' };
@@ -50,6 +51,7 @@ export function services(
     // Nowhere: a test that signs in brings its own fake ChatGPT.
     chatgpt: options.chatgpt ?? { endpoints: { issuer: 'http://127.0.0.1:9', authorize: 'http://127.0.0.1:9/authorize', token: 'http://127.0.0.1:9/token', revoke: 'http://127.0.0.1:9/revoke', jwks: 'http://127.0.0.1:9/jwks', api: 'http://127.0.0.1:9/v1' }, openBrowser: async () => {} },
     lookBudgetMs: 5000,
+    bundledInspectors: NO_BUNDLE,
     brains,
     keysSeen,
     copied,

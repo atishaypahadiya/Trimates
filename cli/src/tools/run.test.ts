@@ -7,7 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { AgentRuns } from '../agents/runs.js';
 import { detectInspectors } from '../inspectors/index.js';
 import { STATIC_REASON } from '../run/proof.js';
-import { erlangReport, type FakeInspectorPlan, fakeErlang, fakeInspector, fakeItten, ittenReport, report1 } from '../test/fake-inspectors.js';
+import { erlangReport, type FakeInspectorPlan, fakeErlang, fakeInspector, fakeItten, ittenReport, report1, NO_BUNDLE } from '../test/fake-inspectors.js';
 import { runTool } from './index.js';
 import { type Decision, type PermissionRequest, SessionRules } from './permissions.js';
 import type { Prover, ToolContext } from './types.js';
@@ -61,12 +61,12 @@ function setup(s: Setup = {}, onAsk?: () => void) {
   const k = s.kerckhoffs === 'none' ? undefined : fakeInspector(temp('k'), { report: KERCKHOFFS, exit: 1, ...s.kerckhoffs });
   const e = s.erlang === 'none' ? undefined : fakeErlang(temp('e'), { report: ERLANG, exit: 1, ...s.erlang });
   const i = s.itten ? fakeItten(temp('i'), { report: ittenReport([]), ...s.itten }) : undefined;
-  const env = { PATH: [i?.path, k?.path, e?.path, '/usr/bin:/bin'].filter(Boolean).join(':') };
+  const env = { PATH: [i?.path, k?.path, e?.path, '/usr/bin:/bin'].filter(Boolean).join(':'), ...i?.vars, ...k?.vars, ...e?.vars };
   const asked: PermissionRequest[] = [];
   const rules = new SessionRules();
   rules.mode = s.mode ?? 'ask';
   let declined = 0;
-  const look = detectInspectors(env);
+  const look = detectInspectors(env, undefined, NO_BUNDLE);
   const ctx: ToolContext = {
     cwd: project,
     home,
@@ -195,7 +195,7 @@ describe('start_run', { timeout: 30_000 }, () => {
     const { outcome, forModel } = await start(ctx, { inspectors: ['kerckhoffs', 'itten', 'erlang'] });
     const parts = outcome.run!.parts;
     expect(parts.map((p) => p.inspector)).toEqual(['kerckhoffs', 'itten', 'erlang']);
-    expect(parts[0]!.couldntTest).toMatch(/^Kerckhoffs is not installed \(/);
+    expect(parts[0]!.couldntTest).toMatch(/^Kerckhoffs cannot be run: the copy of Kerckhoffs bundled with Trimates is missing /);
     expect(parts[1]!.couldntTest).toBe('Itten checks a page your dev server is serving on this computer, and no address was given');
     expect(parts[2]!.couldntTest).toBeUndefined();
     expect(outcome.run!.plan.parts).toEqual([{ inspector: 'kerckhoffs' }, { inspector: 'itten' }, { inspector: 'erlang', reads: expect.stringMatching(/^the code at /) }]);
@@ -212,6 +212,27 @@ describe('start_run', { timeout: 30_000 }, () => {
     expect(i!.calls()[0]!.cwd).toBe(project);
     expect(e!.calls()[0]!.cwd).not.toBe(project);
     expect(outcome.run!.plan.parts[0]).toEqual({ inspector: 'itten', reads: 'the page at http://localhost:5173/' });
+  });
+
+  it('asks to download Chromium only after the run is agreed to; a no leaves Itten couldn\'t test, with the command, and runs the rest', async () => {
+    const { ctx, asked, i, e } = setup({ itten: {} });
+    const installs: string[] = [];
+    const cli = join(ctx.home, 'pw', 'cli.js');
+    ctx.inspectors = { ...ctx.inspectors!, chromium: { check: async () => ({ status: 'missing', cli, folders: [join(ctx.home, 'ms-playwright', 'chromium-1255')] }), install: async (c) => (installs.push(c), { installed: true }) } };
+    ctx.permit = { ...ctx.permit!, ask: async (r) => (asked.push(r), r.title === 'Download Chromium for Itten' ? 'no' : 'once') };
+    const { outcome, forModel } = await start(ctx, { inspectors: ['itten', 'erlang'], url: 'http://localhost:5173/' });
+    expect(asked.map((a) => a.title)).toEqual([expect.stringMatching(/^Start a report-only run/), 'Download Chromium for Itten']);
+    expect(installs).toEqual([]);
+    expect(i!.calls()).toEqual([]);
+    expect(e!.calls()).toHaveLength(1);
+    expect(outcome.run!.parts.find((p) => p.inspector === 'itten')!.couldntTest).toBe('The user said no, so Chromium was not downloaded and Itten was not run. To install it yourself: node ~/pw/cli.js install chromium');
+    expect(outcome.run!.plan.parts.find((p) => p.inspector === 'itten')).toEqual({ inspector: 'itten' });
+    expect(forModel).toContain("Itten couldn't test: The user said no, so Chromium was not downloaded");
+    // A run turned down asks nothing about Chromium.
+    const turned = setup({ itten: {}, answer: 'no' });
+    turned.ctx.inspectors = { ...turned.ctx.inspectors!, chromium: ctx.inspectors.chromium! };
+    await start(turned.ctx, { inspectors: ['itten'], url: 'http://localhost:5173/' });
+    expect(turned.asked.map((a) => a.title)).toEqual([expect.stringMatching(/^Start a report-only run/)]);
   });
 
   it('makes no checkout and needs no repository when Itten is all it runs', async () => {

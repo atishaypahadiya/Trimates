@@ -4,9 +4,8 @@ import { createServer, type Server } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { probe } from '../agents/detect.js';
 import { fenceProfile } from '../sandbox/fence.js';
-import { erlangReport, type FakeInspectorPlan, fakeErlang, fakeInspector, fakeItten, ittenReport } from '../test/fake-inspectors.js';
+import { erlangReport, type FakeInspectorPlan, fakeErlang, fakeInspector, fakeItten, ittenReport, NO_BUNDLE } from '../test/fake-inspectors.js';
 import { ERLANG, parseErlang } from './erlang.js';
 import { ITTEN } from './itten.js';
 import { KERCKHOFFS } from './kerckhoffs.js';
@@ -58,19 +57,17 @@ function scan(plan: FakeInspectorPlan) {
 }
 
 describe('finding Erlang', () => {
-  it('finds it on PATH, linked from its checkout, and gets its version, not the Erlang runtime', async () => {
+  it('runs the copy its variable names, laid out as Erlang is, and gets its version, not the Erlang runtime', async () => {
     const here = fakeErlang(temp('e'), {});
-    expect(await probe(ERLANG.binary, { PATH: here.path })).toEqual({ status: 'found', path: here.program, version: '0.5.0' });
-    expect((await detectInspectors({ PATH: here.path })).find((i) => i.id === 'erlang')).toEqual({ id: 'erlang', status: 'found', path: here.program, version: '0.5.0' });
+    expect((await detectInspectors({ PATH: '/usr/bin:/bin', ...here.vars }, undefined, NO_BUNDLE)).find((i) => i.id === 'erlang')).toEqual({ id: 'erlang', status: 'found', path: here.program, source: 'override', version: '0.5.0' });
     // Only --version is ever run to find it.
     expect(here.calls()).toEqual([]);
   });
 
-  it('is missing when it is not on PATH, and when the checkout its link leads to is gone', async () => {
-    expect(await probe(ERLANG.binary, { PATH: '/usr/bin:/bin' })).toEqual({ status: 'missing' });
+  it('is missing when the checkout its variable leads to is gone', async () => {
     const here = fakeErlang(temp('e'), {});
     rmSync(here.checkout, { recursive: true });
-    expect(await probe(ERLANG.binary, { PATH: here.path })).toEqual({ status: 'missing' });
+    expect((await detectInspectors({ PATH: here.path, ...here.vars }, undefined, NO_BUNDLE)).find((i) => i.id === 'erlang')).toMatchObject({ status: 'missing', why: expect.stringMatching(/^TRIMATES_ERLANG is set to .*, which is not a file Trimates can read;/) });
   });
 
   it('runs one static scan of the folder, its report to the file Trimates names, and nothing live', () => {
@@ -167,7 +164,7 @@ describe("a run that couldn't test", () => {
     rmSync(fake.checkout, { recursive: true });
     const r = await inspect({ adapter: ERLANG, path: fake.program, target: s.project, env: { PATH: fake.path }, home: s.home, trimatesHome: s.trimatesHome }).done;
     expect(r).toMatchObject({ status: 'error', findings: [], counts: noCounts() });
-    expect(r.error).toBe(`Erlang was not run: erlang on PATH leads to nothing now, so its checkout has moved or gone. To install it again: ${ERLANG.install}.`);
+    expect(r.error).toBe(`Erlang was not run: ${fake.program} is gone now, so it cannot be started.`);
   });
 });
 

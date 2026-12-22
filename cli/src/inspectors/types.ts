@@ -59,13 +59,12 @@ export type InspectorAdapter = {
   name: string;
   kind: InspectorKind;
   description: string;
-  // The program on PATH, and how to get it when it is not there.
+  // The command's name, as the person would type it.
   binary: string;
-  install: string;
+  // Its entry script within its bundled folder, inspectors/<id>/.
+  entry: string;
   // What it inspects: a folder (left out), or a page served on this computer at an address.
   input?: 'folder' | 'page';
-  // The program on PATH is a Node script linked there, run with the node on PATH: Itten's is not executable.
-  script?: boolean;
   // Whether a run reaches no network. An offline inspector is fenced off the network as well, and runs
   // without asking inside the project; any other asks first, as a coding agent does.
   offline: boolean;

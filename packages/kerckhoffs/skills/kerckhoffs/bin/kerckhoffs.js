@@ -313,10 +313,21 @@ export function versionLine(root = ROOT) {
     }
   } catch { /* not a git checkout, or no git */ }
   if (!commit) {
-    const skill = installedFrom(root);
-    commit = skill ? `${skill.ref} (skill installed from ${skill.repo})` : 'commit unknown';
+    const bundled = bundledFrom(root);
+    const skill = bundled ? null : installedFrom(root);
+    commit = bundled ? `${bundled.commit} (bundled from ${bundled.repo})` : skill ? `${skill.ref} (skill installed from ${skill.repo})` : 'commit unknown';
   }
   return `${SPECIALIST} ${version} ${commit}`;
+}
+
+// What Trimates wrote into a copy it bundled into its npm package, bundled.json: the repository and the commit
+// the files were exported from with git archive. Read only where git names no commit, and taken only in the
+// shape Trimates writes it. { repo, commit }, or null.
+export function bundledFrom(root = ROOT) {
+  let b;
+  try { b = JSON.parse(readFileSync(join(root, 'bundled.json'), 'utf8')); } catch { return null; }
+  const ok = b && typeof b.commit === 'string' && /^[0-9a-f]{40}$/.test(b.commit) && typeof b.repo === 'string' && /^https:\/\/[\w.-]+(\/[\w.-]+)*$/.test(b.repo) && b.repo.length <= 200;
+  return ok ? { repo: b.repo, commit: b.commit } : null;
 }
 
 // What gh skill install wrote into SKILL.md's frontmatter: { repo, ref }, or null.

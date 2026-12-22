@@ -1,6 +1,6 @@
 {
   "name": "trimates",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Three verifiers for your web app.",
   "license": "MIT",
   "author": "Atishay Pahadiya",
@@ -16,7 +16,8 @@
   },
   "files": [
     "dist",
-    "vmrun"
+    "vmrun",
+    "inspectors"
   ],
   "engines": {
     "node": ">=22"
@@ -32,6 +33,8 @@
     "typecheck": "tsc --noEmit",
     "test": "npm run build && vitest run",
     "prepare": "npm run build",
+    "bundle": "node scripts/bundle-inspectors.js",
+    "prepack": "npm run bundle",
     "pack:check": "node scripts/pack-check.js",
     "test:real": "bash scripts/real-inspectors.sh",
     "test:vm": "TRIMATES_REAL_VM=1 vitest run src/run/vm.real.test.ts"

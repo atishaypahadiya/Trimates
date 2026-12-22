@@ -3,7 +3,7 @@ import { countOf, type Finding, type InspectorAdapter, type Located, noCounts, t
 
 // Kerckhoffs 0.6.0, read at its v0.6.0 commit (2a45809) in packages/kerckhoffs (bin/kerckhoffs.js and
 // docs/CONTRACT.md) and run on its fixtures, 2026-12-18. Not on npm (the package is private): the program is
-// bin/kerckhoffs.js, linked onto PATH as kerckhoffs.
+// bin/kerckhoffs.js, which Trimates bundles.
 //   kerckhoffs <dir> --out <file>     one scan; the flags may come in any order.
 //   kerckhoffs --version              "kerckhoffs 0.6.0 <commit>"; runs git on its own checkout.
 // The report (report/1) goes to --out. Without --out it goes into Kerckhoffs' own checkout
@@ -24,7 +24,7 @@ export const KERCKHOFFS: InspectorAdapter = {
   kind: 'security',
   description: 'Security scanner for apps on Supabase and Firebase: open tables, leaked keys, unchecked routes.',
   binary: 'kerckhoffs',
-  install: 'ln -s <kerckhoffs checkout>/bin/kerckhoffs.js ~/.local/bin/kerckhoffs',
+  entry: 'bin/kerckhoffs.js',
   offline: true,
   readsSecrets: true,
   startsProcesses: false,

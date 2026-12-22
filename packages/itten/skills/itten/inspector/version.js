@@ -25,6 +25,16 @@ export function commitOf(root = ROOT) {
   } catch { return null; }
 }
 
+// What Trimates wrote into a copy it bundled into its npm package, bundled.json: the repository and the commit
+// the files were exported from with git archive. Read only where git names no commit, and taken only in the
+// shape Trimates writes it. { repo, commit }, or null.
+export function bundledFrom(root = ROOT) {
+  let b;
+  try { b = JSON.parse(readFileSync(join(root, 'bundled.json'), 'utf8')); } catch { return null; }
+  const ok = b && typeof b.commit === 'string' && /^[0-9a-f]{40}$/.test(b.commit) && typeof b.repo === 'string' && /^https:\/\/[\w.-]+(\/[\w.-]+)*$/.test(b.repo) && b.repo.length <= 200;
+  return ok ? { repo: b.repo, commit: b.commit } : null;
+}
+
 // What gh skill install wrote into the skill's frontmatter: { repo, ref }, or null.
 export function installedFrom(root = ROOT) {
   const f = join(root, 'SKILL.md');
@@ -38,6 +48,8 @@ export function installedFrom(root = ROOT) {
 export function versionLine(root = ROOT) {
   const version = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).version;
   const c = commitOf(root);
+  const bundled = c ? null : bundledFrom(root);
+  if (bundled) return `itten ${version} ${bundled.commit} (bundled from ${bundled.repo})`;
   const skill = c ? null : installedFrom(root);
   if (skill) return `itten ${version} ${skill.ref} (skill installed from ${skill.repo})`;
   if (!c) return `itten ${version} (commit unknown: not a git checkout of Itten)`;

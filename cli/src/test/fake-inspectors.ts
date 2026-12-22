@@ -81,6 +81,10 @@ if (plan.connect) {
 `;
 }
 
+// Where no bundled inspectors are, so a test finds only the fakes it names, even in a checkout that has run
+// npm run bundle.
+export const NO_BUNDLE = '/nonexistent/trimates-test/inspectors';
+
 // Where a fake writes down how it was called: a folder of its own, since the fence keeps an inspector from
 // writing in its own code's folder. Each goes when the test file ends: a worker thread never sees the
 // process exit, so a cleanup waiting for that left one behind per fake on every run.
@@ -94,8 +98,8 @@ function logFile(): string {
   return join(dir, 'calls.jsonl');
 }
 
-// A fake kerckhoffs in dir, which goes first on the PATH a test gives Trimates.
-export function fakeInspector(dir: string, plan: FakeInspectorPlan, binary = 'kerckhoffs'): { calls: () => FakeInspectorCall[]; path: string; program: string } {
+// A fake kerckhoffs in dir, which the variable in vars has Trimates run instead of its bundled one.
+export function fakeInspector(dir: string, plan: FakeInspectorPlan, binary = 'kerckhoffs'): { calls: () => FakeInspectorCall[]; path: string; program: string; vars: Record<string, string> } {
   mkdirSync(dir, { recursive: true });
   const log = logFile();
   const program = join(dir, binary);
@@ -106,12 +110,13 @@ export function fakeInspector(dir: string, plan: FakeInspectorPlan, binary = 'ke
     // The fake first, then the system's own programs; never the person's PATH, where a real one may be.
     path: `${dir}:/usr/bin:/bin:/usr/sbin:/sbin`,
     program,
+    vars: { [`TRIMATES_${binary.toUpperCase()}`]: program },
   };
 }
 
 // A fake itten in dir: a script linked onto PATH and not executable, as Itten's inspect.js is, so it runs
 // only through the node on PATH, which comes next on it.
-export function fakeItten(dir: string, plan: FakeInspectorPlan): { calls: () => FakeInspectorCall[]; path: string; program: string; script: string } {
+export function fakeItten(dir: string, plan: FakeInspectorPlan): { calls: () => FakeInspectorCall[]; path: string; program: string; script: string; vars: Record<string, string> } {
   mkdirSync(join(dir, 'checkout', 'inspector'), { recursive: true });
   mkdirSync(join(dir, 'bin'), { recursive: true });
   const log = logFile();
@@ -126,12 +131,13 @@ export function fakeItten(dir: string, plan: FakeInspectorPlan): { calls: () => 
     path: `${join(dir, 'bin')}:${dirname(process.execPath)}:/usr/bin:/bin:/usr/sbin:/sbin`,
     program,
     script,
+    vars: { TRIMATES_ITTEN: program },
   };
 }
 
 // A fake erlang in dir, laid out as Erlang is: bin/erlang.js, executable, in a checkout whose package.json
 // names it with a scope, linked onto PATH as erlang.
-export function fakeErlang(dir: string, plan: FakeInspectorPlan): { calls: () => FakeInspectorCall[]; path: string; program: string; checkout: string } {
+export function fakeErlang(dir: string, plan: FakeInspectorPlan): { calls: () => FakeInspectorCall[]; path: string; program: string; checkout: string; vars: Record<string, string> } {
   const checkout = join(dir, 'checkout');
   mkdirSync(join(checkout, 'bin'), { recursive: true });
   mkdirSync(join(dir, 'bin'), { recursive: true });
@@ -147,6 +153,7 @@ export function fakeErlang(dir: string, plan: FakeInspectorPlan): { calls: () =>
     path: `${join(dir, 'bin')}:/usr/bin:/bin:/usr/sbin:/sbin`,
     program,
     checkout,
+    vars: { TRIMATES_ERLANG: program },
   };
 }
 

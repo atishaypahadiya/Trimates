@@ -14,7 +14,7 @@
 // Usage: node scripts/cli-test.js            exit 0 when every case holds
 
 import { spawnSync, execFileSync } from 'node:child_process';
-import { VERSION, commit, uncommitted } from '../lib/erlang.js';
+import { VERSION, commit, uncommitted, bundledFrom } from '../lib/erlang.js';
 import { readFileSync, writeFileSync, rmSync, existsSync, mkdirSync, cpSync, chmodSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -142,6 +142,22 @@ writeFileSync(join(refusedConfig, 'erlang.config.json'), '{ "exclude": ["../outs
   const head = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: ROOT, encoding: 'utf8' }).trim();
   const dirty = spawnSync('git', ['diff', '--quiet', 'HEAD', '--', '.'], { cwd: ROOT }).status === 1;
   ok(`--version: the version, the commit (as git names HEAD)${dirty ? ', and (uncommitted changes), since this checkout has some' : ', no suffix, since this checkout is clean'}; not the Erlang runtime; exit 0`, r.status === 0 && r.stdout.trim() === `erlang ${VERSION} (commit ${head}): load and resilience checks (not the Erlang runtime)${dirty ? ' (uncommitted changes)' : ''}`, r.stdout.trim());
+}
+// The copy Trimates bundles into its npm package has no .git: --version names the
+// commit it was exported from, as bundled.json records it, and only in that shape.
+{
+  const copy = join(OUT, 'bundled');
+  rmSync(copy, { recursive: true, force: true });
+  mkdirSync(copy, { recursive: true });
+  const stamp = (b) => writeFileSync(join(copy, 'bundled.json'), JSON.stringify(b));
+  stamp({ repo: 'https://github.com/o/Trimates', path: 'packages/erlang', commit: '0123456789abcdef0123456789abcdef01234567' });
+  const read = bundledFrom(copy);
+  ok('bundledFrom: the repository and commit Trimates recorded', read?.repo === 'https://github.com/o/Trimates' && read?.commit === '0123456789abcdef0123456789abcdef01234567', JSON.stringify(read));
+  const bad = [{ repo: 'https://github.com/o/Trimates', commit: 'HEAD' }, { repo: 'file:///etc', commit: '0123456789abcdef0123456789abcdef01234567' }, { repo: 'https://x y', commit: '0123456789abcdef0123456789abcdef01234567' }, 'not an object'];
+  ok('bundledFrom: nothing from a bundled.json not in the shape Trimates writes', bad.every((b) => (stamp(b), bundledFrom(copy) === null)), '');
+  rmSync(join(copy, 'bundled.json'));
+  ok('bundledFrom: nothing with no bundled.json', bundledFrom(copy) === null, '');
+  rmSync(copy, { recursive: true, force: true });
 }
 for (const [label, args] of [['no arguments', []], ['--out with no file', [clean, '--out']], ['--out alone', ['--out', join(OUT, 'x.json')]], ['an unknown flag', [clean, '--fast']]]) {
   const r = cli(...args);

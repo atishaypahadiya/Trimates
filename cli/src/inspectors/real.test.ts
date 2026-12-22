@@ -3,6 +3,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, 
 import { createServer } from 'node:http';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
 import { onPath } from '../agents/detect.js';
 import { ERLANG } from './erlang.js';
@@ -12,9 +13,8 @@ import { KERCKHOFFS } from './kerckhoffs.js';
 import { inspect } from './runner.js';
 
 // The real Kerckhoffs, Itten and Erlang, on throwaway projects, only when asked for: TRIMATES_REAL_INSPECTORS=1.
-// Each is found on PATH, or at TRIMATES_KERCKHOFFS (its bin/kerckhoffs.js), TRIMATES_ITTEN (its
-// inspector/inspect.js) or TRIMATES_ERLANG (its bin/erlang.js), linked from a folder of the test's own.
-// npm run test:real sets all of that up from a fresh clone, with the ones in packages/.
+// Each is the copy bundled into inspectors/, as an install runs it, or the one TRIMATES_KERCKHOFFS, TRIMATES_ITTEN
+// or TRIMATES_ERLANG names. npm run test:real bundles them from packages/ first.
 const REAL = process.env.TRIMATES_REAL_INSPECTORS === '1';
 // Made on first use: with every test skipped, as without TRIMATES_REAL_INSPECTORS, afterAll never runs.
 let made: string | undefined;
@@ -23,12 +23,11 @@ afterAll(() => {
   if (made) rmSync(made, { recursive: true, force: true });
 });
 
-function program(name = 'kerckhoffs', given = process.env.TRIMATES_KERCKHOFFS, script = false): string | undefined {
-  if (!given) return onPath(name, process.env, { readable: script });
-  const bin = join(scratch(), `bin-${name}`);
-  mkdirSync(bin, { recursive: true });
-  if (!existsSync(join(bin, name))) symlinkSync(given, join(bin, name));
-  return join(bin, name);
+// The copy of an inspector the run uses, and where it was found: it must be there.
+async function located(id: string): Promise<string> {
+  const found = (await detectInspectors(process.env)).find((f) => f.id === id);
+  expect(found, `${id} is not bundled; run npm run bundle, or set TRIMATES_${id.toUpperCase()}`).toMatchObject({ status: 'found' });
+  return found!.status === 'found' ? found!.path : '';
 }
 
 // Every file under dir with the hash of its bytes, its mode and when it last changed.
@@ -50,11 +49,8 @@ function snapshot(dir: string): Record<string, string> {
 
 describe.skipIf(!REAL)('the real Kerckhoffs', () => {
   it('scans a throwaway project, finds the committed key, and changes no file there or in its own checkout', async () => {
-    const path = program();
-    expect(path, 'kerckhoffs is not on PATH; set TRIMATES_KERCKHOFFS to its bin/kerckhoffs.js').toBeTruthy();
-    const env = { ...process.env, PATH: `${dirname(path!)}:${process.env.PATH}` };
-    const [found] = await detectInspectors(env);
-    expect(found).toMatchObject({ id: 'kerckhoffs', status: 'found' });
+    const path = await located('kerckhoffs');
+    const env = process.env;
 
     const project = join(scratch(), 'shop');
     mkdirSync(join(project, 'supabase', 'migrations'), { recursive: true });
@@ -81,9 +77,8 @@ describe.skipIf(!REAL)('the real Kerckhoffs', () => {
 
 describe.skipIf(!REAL)('the real Itten', () => {
   it('checks a throwaway page on this computer, finds what sticks out, and changes no file: not the project, the page, its own checkout or its lock folder', async () => {
-    const path = program('itten', process.env.TRIMATES_ITTEN, true);
-    expect(path, 'itten is not on PATH; set TRIMATES_ITTEN to its inspector/inspect.js').toBeTruthy();
-    const env = { ...process.env, PATH: `${dirname(path!)}:${process.env.PATH}` };
+    const path = await located('itten');
+    const env = process.env;
     const found = (await detectInspectors(env)).find((f) => f.id === 'itten');
     expect(found).toMatchObject({ status: 'found' });
 
@@ -132,16 +127,15 @@ describe.skipIf(!REAL)('the real Itten', () => {
 });
 
 describe.skipIf(!REAL)('the real Erlang', () => {
-  const erlang = () => {
-    const path = program('erlang', process.env.TRIMATES_ERLANG);
-    expect(path, 'erlang is not on PATH; set TRIMATES_ERLANG to its bin/erlang.js').toBeTruthy();
-    return { path: path!, env: { ...process.env, PATH: `${dirname(path!)}:${process.env.PATH}` }, checkout: dirname(dirname(realpathSync(path!))) };
+  const erlang = async () => {
+    const path = await located('erlang');
+    return { path, env: process.env, checkout: dirname(dirname(realpathSync(path))) };
   };
   // Where it writes a report when not given --out; Trimates always gives it one.
   const reportsIn = (checkout: string) => (existsSync(join(checkout, 'dist', 'reports')) ? readdirSync(join(checkout, 'dist', 'reports')).sort() : []);
 
   it('reads a throwaway service with only a .env.example, finds the call with no deadline in a complete report, and changes no file there or in its own checkout', async () => {
-    const { path, env, checkout } = erlang();
+    const { path, env, checkout } = await erlang();
     expect((await detectInspectors(env)).find((f) => f.id === 'erlang')).toMatchObject({ status: 'found' });
     const project = join(scratch(), 'service');
     mkdirSync(join(project, 'src'), { recursive: true });
@@ -163,10 +157,11 @@ describe.skipIf(!REAL)('the real Erlang', () => {
   }, 60_000);
 
   it('names the key and the file of a direct database connection in a .env.example holding secrets, and none of their values', async () => {
-    const { path, env, checkout } = erlang();
+    const { path, env } = await erlang();
     // Erlang's own fixture for a serverless app with pools, whose findings quote the host of the URL they read.
+    // Fixtures are not bundled, so it comes from the source the bundled copy was made from.
     const project = join(scratch(), 'serverless');
-    cpSync(join(checkout, 'fixtures', 'L13-pool-sizing', 'serverless', 'planted'), project, { recursive: true });
+    cpSync(fileURLToPath(new URL('../../../packages/erlang/fixtures/L13-pool-sizing/serverless/planted', import.meta.url)), project, { recursive: true });
     // Made up here, so no secret-shaped text sits in the source.
     const ref = Array.from(randomBytes(20), (b) => String.fromCharCode(97 + (b % 26))).join('');
     const password = `Pw-${randomBytes(9).toString('base64url')}`;

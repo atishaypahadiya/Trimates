@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
@@ -10,10 +10,9 @@ import { SessionRules } from '../tools/permissions.js';
 import type { ToolContext } from '../tools/types.js';
 import { VM_PROVER } from './vm.js';
 
-// A real VM, made and deleted, with the Kerckhoffs in packages/: only when asked for, TRIMATES_REAL_VM=1. It
-// takes minutes and needs a Mac with Apple silicon, Lima, and 15 GiB free.
+// A real VM, made and deleted, with the Kerckhoffs bundled into inspectors/ (npm run bundle): only when asked for,
+// TRIMATES_REAL_VM=1. It takes minutes and needs a Mac with Apple silicon, Lima, and 15 GiB free.
 const REAL = process.env.TRIMATES_REAL_VM === '1';
-const KERCKHOFFS = new URL('../../../packages/kerckhoffs/bin/kerckhoffs.js', import.meta.url).pathname;
 let home: string | undefined;
 afterAll(() => home && rmSync(home, { recursive: true, force: true }));
 
@@ -42,11 +41,10 @@ describe.skipIf(!REAL)('a run proving on a real copy', () => {
     git('init', '-q', '-b', 'main');
     git('add', '-A');
     git('commit', '-q', '-m', 'shop');
-    const bin = join(home, 'bin');
-    mkdirSync(bin);
-    symlinkSync(KERCKHOFFS, join(bin, 'kerckhoffs'));
-    const env = { PATH: [bin, '/opt/homebrew/bin', '/usr/bin', '/bin'].join(':'), HOME: home };
+    // No kerckhoffs on PATH: the bundled copy is the one run, and the one copied into the VM.
+    const env = { PATH: ['/opt/homebrew/bin', '/usr/bin', '/bin'].join(':'), HOME: home };
     const look = detectInspectors(env);
+    expect((await look).find((f) => f.id === 'kerckhoffs')).toMatchObject({ status: 'found', source: 'bundled' });
     const rules = new SessionRules();
     rules.mode = 'ask';
     const ctx: ToolContext = {

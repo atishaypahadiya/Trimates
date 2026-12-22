@@ -41,7 +41,7 @@ const running = (): FakeBrainScript => ({ replies: [[{ tool: 'start_run', input:
 let n = 0;
 function app(columns: number, delayMs = 0) {
   const fake = fakeInspector(mkdtempSync(join(dir, `fake-${n++}-`)), { report: FINDINGS, exit: 1, delayMs });
-  const s = services({ trustedFolders: [folder] }, { env: { ANTHROPIC_API_KEY: 'sk-ant-test', PATH: fake.path }, script: running(), home: dir });
+  const s = services({ trustedFolders: [folder] }, { env: { ANTHROPIC_API_KEY: 'sk-ant-test', PATH: fake.path, ...fake.vars }, script: running(), home: dir });
   return { r: renderAt(<App version="0.0.1" folder={folder} services={s} />, columns, 44), fake };
 }
 
