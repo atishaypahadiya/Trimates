@@ -87,11 +87,10 @@ describe.skipIf(!REAL)('a run proving on a real copy', () => {
     git('commit', '-q', '-m', 'shop');
     const fixed = serve(["  res.setHeader('content-security-policy', \"default-src 'self'; frame-ancestors 'none'\");", "  res.setHeader('referrer-policy', 'no-referrer');"]);
     const fakes = fakeAgents(join(root, 'fakes'), { claude: { fixes: { 'csp-missing': [{ file: 'server.js', text: fixed }] } } });
-    const bin = join(root, 'bin');
-    mkdirSync(bin);
-    symlinkSync(KERCKHOFFS, join(bin, 'kerckhoffs'));
-    const env = { PATH: [bin, '/opt/homebrew/bin', '/usr/bin', '/bin'].join(':'), HOME: root };
+    // No kerckhoffs on PATH: the bundled copy finds, and proves, as in a published install.
+    const env = { PATH: ['/opt/homebrew/bin', '/usr/bin', '/bin'].join(':'), HOME: root };
     const look = detectInspectors(env);
+    expect((await look).find((f) => f.id === 'kerckhoffs')).toMatchObject({ status: 'found', source: 'bundled' });
     const rules = new SessionRules();
     rules.mode = 'ask';
     const ctx: ToolContext = {
