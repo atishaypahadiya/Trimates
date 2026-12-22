@@ -20,6 +20,7 @@ async function asked(title: string, command: string, cwd: string, reason: string
 }
 
 export const mergeRun: Tool = {
+  asksFirst: true,
   spec: {
     name: 'merge_run',
     description:

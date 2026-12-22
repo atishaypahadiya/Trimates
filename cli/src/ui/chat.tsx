@@ -17,12 +17,13 @@ import { Footer } from './footer.js';
 import { AMBER, contentWidth, ERROR } from './theme.js';
 
 // In a narrow window the hint keeps its first part and the model's name is cut, so it stays one line.
-// How full the model's context is, said only once it starts to matter: from 75% in amber, from 90% in red.
+// How full the model's context is, said only once it starts to matter: from 75% in amber, from 90% in red,
+// and when full, in words, with the command that empties it.
 export function contextWarning(context: { used: number; window: number } | undefined): { text: string; color: string } | undefined {
   if (!context || context.window <= 0) return undefined;
   const pct = Math.min(100, Math.round((context.used / context.window) * 100));
   if (pct < 75) return undefined;
-  return { text: `${pct}% ctx`, color: pct >= 90 ? ERROR : AMBER };
+  return { text: pct === 100 ? 'memory full · /clear' : `${pct}% ctx`, color: pct >= 90 ? ERROR : AMBER };
 }
 
 // What an empty box says, the first that applies; once a conversation is going, nothing.

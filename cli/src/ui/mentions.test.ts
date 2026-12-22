@@ -120,8 +120,8 @@ describe('@ references in a message', () => {
     expect(references('ask @maria about it', shop, home)).toEqual({ refs: [] });
   });
 
-  it('stops a message with a path that leads nowhere, or to a credential', () => {
-    expect(references('read @src/nope.ts', shop, home).error).toBe('Nothing at @src/nope.ts in ~/shop');
+  it('leaves a word that leads nowhere as text, and stops a message with a credential', () => {
+    expect(references('read @src/nope.ts and @grosher/web, and @"no such file"', shop, home)).toEqual({ refs: [] });
     expect(references('read @.env', shop, home).error).toBe('@.env holds credentials, which Trimates does not read');
     expect(references('read @~/.ssh/id_rsa', shop, home).error).toBe('@~/.ssh/id_rsa holds credentials, which Trimates does not read');
   });

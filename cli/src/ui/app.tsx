@@ -28,6 +28,7 @@ import { errorMessage, scrub } from '../term/errors.js';
 import type { Services } from '../services.js';
 import { ctrlOGroup, duration, entryLines, runningRunLines, runningToolLine, stack } from './blocks.js';
 import { ChatInput } from './chat.js';
+import { instructionTokens, windowNote } from './window.js';
 import { COMMANDS, SHORTCUTS } from './commands.js';
 import { useConversation } from './conversation.js';
 import { type HeaderInfo, headerLines } from './header-lines.js';
@@ -58,7 +59,9 @@ const providerName = (choice: Exclude<BrainChoice, { kind: 'local' }>) =>
   choice.kind === 'chatgpt' ? 'ChatGPT plan' : (PROVIDERS.find((p) => p.id === choice.provider)?.name ?? choice.provider);
 
 type LocalChoice = Extract<BrainChoice, { kind: 'local' }>;
-type Stage = { name: 'trust' } | { name: 'declined' } | { name: 'setup'; restart?: LocalChoice } | { name: 'chat'; brain: Brain };
+// back: the brain in use when the person chose another provider from /model, kept until they pick one.
+// was: what it was reached with, to say afterwards what stays signed in.
+type Stage = { name: 'trust' } | { name: 'declined' } | { name: 'setup'; restart?: LocalChoice; back?: Brain; was?: BrainChoice } | { name: 'chat'; brain: Brain };
 
 // What to print once the terminal is back, since the alternate screen is gone by then. dim marks secondary lines.
 export type ExitReport = { lines: { text: string; dim?: boolean }[] };
@@ -695,6 +698,19 @@ function Shell({ version, folder, services, resume = false, dev = false, onRepor
     setStage({ name: 'setup' });
   };
 
+  // A sign-in left saved when the person switched provider from /model: /logout signs out only of the one in
+  // use, so they are told it stays, and how to remove it.
+  const stillSignedIn = (was: BrainChoice | undefined, now: BrainChoice | undefined): string => {
+    const name = was?.kind === 'chatgpt' ? 'ChatGPT' : was?.kind === 'api' ? PROVIDERS.find((p) => p.id === was.provider)?.name : undefined;
+    const key = was?.kind === 'chatgpt' ? 'chatgpt' : was?.kind === 'api' ? (was.provider as ProviderId) : undefined;
+    if (!name || !key || (now?.kind === was!.kind && (now.kind !== 'api' || (was as { provider: string }).provider === now.provider))) return '';
+    let saved: string | undefined;
+    try {
+      saved = services.keys.get(key);
+    } catch {}
+    return saved ? ` ${name} stays signed in on this Mac, for switching back. To sign out of it, switch to it with /model, then /logout.` : '';
+  };
+
   const pickFor = (brain: Brain): { pick?: string } => (PROVIDERS.some((p) => p.id === brain.provider) ? { pick: provider(brain.provider).model } : {});
 
   const switchModel = (brain: Brain, model: string) => {
@@ -707,11 +723,13 @@ function Shell({ version, folder, services, resume = false, dev = false, onRepor
   };
 
   const notice = lastCtrlC ? 'press Ctrl+C again to exit' : toast;
-  // The model's context window, asked again after each reply until the provider says: Ollama knows only once loaded.
+  // The model's context window, asked again after each reply until the provider says: Ollama knows only once
+  // loaded. A question open mid-reply means the model has loaded, so it is asked then too, before the answer.
   const [modelWindow, setWindow] = useState<{ model: string; tokens: number } | undefined>(undefined);
   const chatBrain = stage.name === 'chat' ? stage.brain : undefined;
+  const asking = convo.asking?.id;
   useEffect(() => {
-    if (!chatBrain?.contextWindow || modelWindow?.model === chatBrain.model || convo.live) return;
+    if (!chatBrain?.contextWindow || modelWindow?.model === chatBrain.model || (convo.live && !asking)) return;
     let current = true;
     void chatBrain.contextWindow().then((tokens) => {
       if (current && tokens) setWindow({ model: chatBrain.model, tokens });
@@ -719,7 +737,14 @@ function Shell({ version, folder, services, resume = false, dev = false, onRepor
     return () => {
       current = false;
     };
-  }, [chatBrain, convo.live, modelWindow?.model]);
+  }, [chatBrain, Boolean(convo.live), asking, modelWindow?.model]);
+  const warnedWindow = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (!modelWindow || !chatBrain || modelWindow.model !== chatBrain.model || warnedWindow.current === modelWindow.model) return;
+    warnedWindow.current = modelWindow.model;
+    const note = windowNote(chatBrain.provider, modelName(chatBrain.model), modelWindow.tokens, instructionTokens(folder, services.home));
+    if (note) convo.append({ kind: 'note', text: note });
+  }, [modelWindow, chatBrain]);
   const fullness = convo.context !== undefined && modelWindow?.model === chatBrain?.model && modelWindow ? { used: convo.context, window: modelWindow.tokens } : undefined;
   return (
     <Screen lines={lines} tail={tail} onCopy={copySelection}>
@@ -727,14 +752,28 @@ function Shell({ version, folder, services, resume = false, dev = false, onRepor
       <Text> </Text>
       {stage.name === 'trust' && <TrustPrompt folder={folder} onAnswer={answer} />}
       {stage.name === 'declined' && <Text>Not trusted. Trimates read nothing and stopped.</Text>}
-      {stage.name === 'setup' && <Setup services={services} {...(stage.restart ? { restart: stage.restart } : {})} onDone={(brain) => setStage({ name: 'chat', brain })} />}
+      {stage.name === 'setup' && (
+        <Setup
+          services={services}
+          {...(stage.restart ? { restart: stage.restart } : {})}
+          {...(stage.back ? { keep: { name: modelName(stage.back.model), back: () => setStage({ name: 'chat', brain: stage.back! }) } } : {})}
+          onDone={(brain) => {
+            if (stage.back) convo.append({ kind: 'note', text: `Now talking to ${modelName(brain.model)}.${stillSignedIn(stage.was, services.config.read().brain)}` });
+            setStage({ name: 'chat', brain });
+          }}
+        />
+      )}
       {stage.name === 'chat' &&
         (convo.asking ? (
           <CommandPermission key={convo.asking.id} request={convo.asking.request} onAnswer={convo.asking.answer} />
         ) : pickingAgent ? (
           <AgentPicker detect={detect} current={agentChoice} onPick={pickAgent} onCancel={() => setPickingAgent(false)} />
         ) : picking ? (
-          <ModelPicker brain={stage.brain} {...pickFor(stage.brain)} onPick={(model) => switchModel(stage.brain, model)} onCancel={() => setPicking(false)} />
+          <ModelPicker brain={stage.brain} {...pickFor(stage.brain)} onPick={(model) => switchModel(stage.brain, model)} onAnother={() => {
+              setPicking(false);
+              const was = services.config.read().brain;
+              setStage({ name: 'setup', back: stage.brain, ...(was ? { was } : {}) });
+            }} onCancel={() => setPicking(false)} />
         ) : (
           <ChatInput
             brain={stage.brain}

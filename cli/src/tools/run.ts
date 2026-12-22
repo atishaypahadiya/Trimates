@@ -392,6 +392,7 @@ function fixesForModel(fixing: Fixing, done: PartResult[], branch: string | unde
 }
 
 export const startRun: Tool = {
+  asksFirst: true,
   spec: {
     name: 'start_run',
     description:

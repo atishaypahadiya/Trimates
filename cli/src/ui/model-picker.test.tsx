@@ -63,7 +63,8 @@ describe('/model', () => {
     await say(r, '/model');
     const frame = await shows(r, PICKER);
     expect(frame).not.toMatch(/embedding|tts|whisper|dall-e/);
-    expect(frame).toContain('1–10 of 15');
+    // Fifteen models and the row for another provider.
+    expect(frame).toContain('1–10 of 16');
     expect(frame).toContain('gpt-6.2-sol  current');
   }, SCREEN_TEST_MS);
 
@@ -75,10 +76,46 @@ describe('/model', () => {
     expect(s.config.read().brain).toEqual(CONNECTED);
   }, SCREEN_TEST_MS);
 
-  it('says what went wrong when the provider will not list its models', async () => {
+  it('says what went wrong when the provider will not list its models, and offers another provider', async () => {
     const { r } = chat({ failWith: new BrainError('network', 'Connection error.') });
     await say(r, '/model');
-    expect(await shows(r, '✗ Connection error.')).toContain('Trimates could not reach the provider.');
+    const failed = await shows(r, '✗ Connection error.');
+    expect(failed).toContain('Trimates could not reach the provider.');
+    expect(failed).toMatch(/❯ 1\. Another provider…/);
+    await at(r, /❯ 1\. Another provider…/, '\r');
+    await shows(r, 'How should Trimates connect to a model?');
+  }, SCREEN_TEST_MS);
+
+  it('says the provider it left stays signed in, and how to sign out of it', async () => {
+    const s = services({}, { script: { models: ANTHROPIC_MODELS }, env: {} });
+    s.keys.set('anthropic', 'sk-ant-saved-for-test');
+    const r = renderAt(<App version="0.0.1" folder={FOLDER} services={s} />, 80);
+    await say(r, '/model');
+    await at(r, (f) => f.includes(PICKER) && f.includes('Another provider…'), 'zz');
+    await at(r, /❯ Another provider…/, '\r');
+    await at(r, 'How should Trimates connect to a model?', '2');
+    await at(r, 'Which provider?', '2');
+    await at(r, 'Paste your OpenAI API key', '\x1b[200~sk-test-0123456789abcdefghijklmnop\x1b[201~');
+    await at(r, '34 characters', '\r');
+    await at(r, '✓ Connected to OpenAI', '\r');
+    const switched = await shows(r, 'Now talking to');
+    expect(switched.replace(/\s+/g, ' ')).toContain('Anthropic stays signed in on this Mac, for switching back. To sign out of it, switch to it with /model, then /logout.');
+    expect(s.keys.get('anthropic')).toBe('sk-ant-saved-for-test');
+  }, SCREEN_TEST_MS);
+
+  it('goes to another provider whatever the filter, signs nothing out, and comes back on Esc', async () => {
+    const { s, r } = chat();
+    await say(r, '/model');
+    await at(r, PICKER, 'zz');
+    const none = await shows(r, (f) => f.includes('No model matches') && f.includes('Another provider…'));
+    expect(none).toMatch(/❯ Another provider…/);
+    await at(r, /❯ Another provider…/, '\r');
+    const choosing = await shows(r, 'How should Trimates connect to a model?');
+    expect(choosing).toContain('esc to keep claude-opus-5-5');
+    expect(s.config.read().brain).toEqual(CONNECTED);
+    await at(r, 'How should Trimates connect to a model?', '\x1b');
+    expect(await shows(r, READY)).toMatch(/claude-opus-5-5$/m);
+    expect(s.config.read().brain).toEqual(CONNECTED);
   }, SCREEN_TEST_MS);
 
   it('keeps the server and address of a local brain when switching its model', async () => {

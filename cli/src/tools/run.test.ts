@@ -447,6 +447,12 @@ describe('start_run as it goes', { timeout: 30_000 }, () => {
     expect(last.state === 'done' && last.result.findings).toHaveLength(1);
   });
 
+  it('asks its own one question, and no other, when the model wrote the call as text', async () => {
+    const { ctx, asked } = setup({});
+    await runTool({ id: 't1', name: 'start_run', input: { inspectors: ['kerckhoffs'] } }, { ...ctx, fromText: true });
+    expect(asked.map((a) => a.title)).toEqual(['Start a report-only run']);
+  });
+
   it('tells it nothing when the person says no', async () => {
     const { ctx } = setup({ answer: 'no' });
     const updates = watch(ctx);

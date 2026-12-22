@@ -7,8 +7,8 @@ import { contextWarning } from './chat.js';
 
 afterEach(() => unmountAll());
 
-function app(script: FakeBrainScript, columns = 80) {
-  const s = services({}, { script });
+function app(script: FakeBrainScript, columns = 80, config: Parameters<typeof services>[0] = {}) {
+  const s = services(config, { script });
   const r = renderAt(<App version="0.0.1" folder={FOLDER} services={s} />, columns, 30);
   return { s, r };
 }
@@ -62,7 +62,9 @@ describe('how full the context is', () => {
     expect(amber.text).toBe('78% ctx');
     expect(red.text).toBe('90% ctx');
     expect(red.color).not.toBe(amber.color);
-    expect(contextWarning({ used: 5000, window: 2000 })!.text).toBe('100% ctx');
+    // Full, it says so in words, with what to do.
+    expect(contextWarning({ used: 5000, window: 2000 })!.text).toBe('memory full · /clear');
+    expect(contextWarning({ used: 1995, window: 2000 })!.text).toBe('memory full · /clear');
     expect(contextWarning(undefined)).toBeUndefined();
   });
 
@@ -77,5 +79,26 @@ describe('how full the context is', () => {
     const { r } = app({ replies: [['Done.', { usage: { input: 1_000_000, output: 60 } }]] });
     await say(r, 'go');
     expect(await shows(r, 'Done.')).not.toContain('% ctx');
+  }, SCREEN_TEST_MS);
+});
+
+describe('a local model with too little room', () => {
+  const ollama = { brain: { kind: 'local' as const, server: 'ollama', url: 'http://127.0.0.1:11434', model: 'qwen3:4b' } };
+
+  it('says so once it is loaded, with the fix, before a question is answered, and only once', async () => {
+    const { r } = app({ contextWindow: 4096, replies: [[{ tool: 'run_shell', input: { command: 'touch made.txt' } }], ['Again.']] }, 100, ollama);
+    await say(r, 'make it');
+    const asking = (await shows(r, (f) => f.includes('Run this command?') && f.includes('OLLAMA_CONTEXT_LENGTH'))).replace(/\s+/g, ' ');
+    expect(asking).toMatch(/qwen3:4b has room for 4,096 tokens here, and Trimates’ instructions and tools take about [\d,]+, so it loses the start of what it is told\. To give it 16,384: OLLAMA_CONTEXT_LENGTH=16384 ollama serve, or for the Ollama app, launchctl setenv OLLAMA_CONTEXT_LENGTH 16384 and restart it\./);
+    await at(r, 'Run this command?', '\x1b');
+    await say(r, 'again');
+    const later = await shows(r, 'Again.');
+    expect(later.match(/has room for 4,096 tokens/g)).toHaveLength(1);
+  }, SCREEN_TEST_MS);
+
+  it('says nothing when the model has room', async () => {
+    const { r } = app({ contextWindow: 32_768, replies: [['Hi.']] }, 100, ollama);
+    await say(r, 'hello');
+    expect(await shows(r, 'Hi.')).not.toContain('has room for');
   }, SCREEN_TEST_MS);
 });

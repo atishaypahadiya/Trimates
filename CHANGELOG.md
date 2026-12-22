@@ -20,6 +20,16 @@ The question before a run is five short lines: the folder, then what it reads, r
 
 While a run proves or fixes, it says which step it is on and which fix the agent is trying. A run you stop says where it stopped and whether its VM is gone, as Lima reports it. The footer shows only the model.
 
+### The model you talk to
+
+An @ word that names no file is sent as you typed it.
+
+A small local model that writes a tool call as plain text gets that call run, but only after you say yes.
+
+If a local model has too little memory for Trimates' instructions, Trimates says so and shows the setting that fixes it. A full memory says so in the footer, with `/clear`.
+
+`/model` can switch to another provider, and Esc there keeps the model you have.
+
 ## 0.4.0
 
 ### Fixes

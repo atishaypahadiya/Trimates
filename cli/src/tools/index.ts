@@ -26,6 +26,21 @@ export function toolLabel(call: ToolCall, ctx: ToolContext): { verb: string; tar
   }
 }
 
+// A call the model wrote as text is asked about first, whatever the tool and the mode: the model may not have
+// meant it as a call. Undefined once the person says yes.
+async function askFirst(call: ToolCall, ctx: ToolContext): Promise<ToolOutcome | undefined> {
+  const { verb, target } = toolLabel(call, ctx);
+  if (!ctx.permit) return failed(verb, target, 'The model wrote this call as text, and there is no one here to ask whether to run it.');
+  // Each field as the tool will get it: a label is the model's own words and may not say what runs.
+  const command = Object.entries(call.input)
+    .map(([key, value]) => `${key}: ${typeof value === 'string' ? value : JSON.stringify(value)}`)
+    .join('\n');
+  const decision = await ctx.permit.ask({ title: `The model wrote a call to ${call.name} as text. Run it?`, command: command || '(no input)', cwd: ctx.cwd, tier: 2 });
+  if (decision !== 'no') return undefined;
+  ctx.permit.declined();
+  return { output: 'The user said no to running the call you wrote as text. Stop here and wait for them to say what to do instead.', isError: true, failed: true, verb: 'Declined', target: `${verb} ${target}`, summary: 'You said no', detail: [] };
+}
+
 // Runs one call. Everything it returns, to the model and to the screen, has been through the same scrub as
 // the logs, and what goes to the model is cut to size.
 export async function runTool(call: ToolCall, ctx: ToolContext): Promise<{ outcome: ToolOutcome; forModel: string }> {
@@ -39,7 +54,8 @@ export async function runTool(call: ToolCall, ctx: ToolContext): Promise<{ outco
   const inner: ToolContext = told ? { ...ctx, progress: (u) => told({ run: { ...u.run, plan: cleanPlan(u.run.plan), parts: u.run.parts.map((p) => (p.state === 'done' ? { ...p, result: cleanPart(p.result) } : p)) } }) } : ctx;
   let outcome: ToolOutcome;
   try {
-    outcome = tool ? await tool.run(call.input, inner) : failed('Called', call.name, `There is no tool named ${call.name}.`);
+    const refused = tool && inner.fromText && !tool.asksFirst ? await askFirst(call, inner) : undefined;
+    outcome = refused ?? (tool ? await tool.run(call.input, inner) : failed('Called', call.name, `There is no tool named ${call.name}.`));
   } catch (error) {
     outcome = failed(toolLabel(call, ctx).verb, toolLabel(call, ctx).target, `The tool failed: ${(error as Error).message}`);
   }

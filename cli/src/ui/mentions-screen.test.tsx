@@ -58,13 +58,20 @@ describe('@ in the input', () => {
     expect(below(await shows(r, (f) => !below(f).includes('src/')))).not.toContain('.env');
   }, SCREEN_TEST_MS);
 
-  it('tells the model what each @ points at, and stops a message whose path leads nowhere', async () => {
+  it('sends an @ word that leads nowhere as it is, as text', async () => {
+    const { s, r } = app(80, { replies: [['Which one?']] });
+    await at(r, READY, 'check @grosher/web');
+    await at(r, (f) => box(f).includes('check @grosher/web'), '\x1b');
+    await at(r, (f) => below(f).includes('/ for commands'), '\r');
+    const shown = await shows(r, 'Which one?');
+    expect(shown).not.toContain('Nothing at');
+    const sent = s.brains.flatMap((b) => b.sent)[0]!.messages.at(-1)!;
+    expect(sent.role === 'user' && sent.content).toBe('check @grosher/web');
+  }, SCREEN_TEST_MS);
+
+  it('tells the model what each @ points at', async () => {
     const { s, r } = app(80, { replies: [['Read it.']] });
-    await at(r, READY, 'check @src/nope.ts');
-    await at(r, (f) => box(f).includes('check @src/nope.ts'), '\r');
-    const stopped = await at(r, (f) => below(f).includes('Nothing at'), '\x7f'.repeat('nope.ts'.length));
-    expect(below(stopped)).toContain('✗ Nothing at @src/nope.ts in ~/shop');
-    expect(box(stopped)).toContain('check @src/nope.ts');
+    await at(r, READY, 'check @src/');
     await at(r, (f) => box(f).trimEnd().endsWith('check @src/'), 'app.ts');
     await at(r, (f) => box(f).includes('check @src/app.ts'), '\x1b');
     await at(r, (f) => below(f).includes('/ for commands'), '\r');

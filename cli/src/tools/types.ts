@@ -21,7 +21,7 @@ export type Permit = { rules: SessionRules; ask: (request: PermissionRequest, ca
 // What a tool tells the screen while it runs, before its outcome: a run, as it goes.
 export type ToolProgress = { run: LiveRun };
 
-export type ToolContext = { cwd: string; home: string; setCwd: (dir: string) => void; signal: AbortSignal; env: NodeJS.ProcessEnv; permit?: Permit; jobs?: BackgroundShells; agents?: Agents; inspectors?: Inspectors; progress?: (update: ToolProgress) => void };
+export type ToolContext = { cwd: string; home: string; setCwd: (dir: string) => void; signal: AbortSignal; env: NodeJS.ProcessEnv; permit?: Permit; fromText?: boolean; jobs?: BackgroundShells; agents?: Agents; inspectors?: Inspectors; progress?: (update: ToolProgress) => void };
 
 // The coding agents a tool can ask: the one chosen with /agent, any other found on PATH, and where calls run.
 // trimatesHome is kept from every agent, for reading and writing.
@@ -63,8 +63,10 @@ export type Prover = {
 export type ToolOutcome = { output: string; isError?: boolean; blocked?: boolean; failed?: boolean; verb: string; target: string; summary: string; detail: string[]; inspector?: string; findings?: Finding[]; run?: { plan: RunPlan; parts: PartResult[]; notes?: string[]; compared?: ComparedSummary; savedStart?: boolean; stopped?: RunStop } };
 
 // label: the line shown while the tool runs, as "verb target".
+// asksFirst: the tool asks the person before it does anything, every time, whatever the mode.
 export type Tool = {
   spec: ToolSpec;
+  asksFirst?: true;
   label: (input: Record<string, unknown>, ctx: ToolContext) => { verb: string; target: string };
   run: (input: Record<string, unknown>, ctx: ToolContext) => Promise<ToolOutcome>;
 };

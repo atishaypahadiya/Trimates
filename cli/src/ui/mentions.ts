@@ -155,8 +155,8 @@ export function accept(value: string, at: Mention, s: Suggestion, shell: boolean
 export type Reference = { word: string; path: string; dir: boolean };
 
 // Every @path in a message, read as the person meant it: a path from the working directory, ~ or /.
-// Words that are not paths, such as @someone, are left alone; one that looks like a path but leads
-// nowhere, or to a credential, is an error to fix before sending.
+// A word that leads nowhere, such as @someone or @team/web, is text and goes as it is; one that leads to a
+// credential is an error to fix before sending.
 export function references(text: string, cwd: string, home: string): { refs: Reference[]; error?: string } {
   const refs: Reference[] = [];
   for (const m of text.matchAll(/(?:^|\s)@(?:"([^"]+)"|(\S+))/g)) {
@@ -169,7 +169,6 @@ export function references(text: string, cwd: string, home: string): { refs: Ref
     try {
       dir = statSync(path).isDirectory();
     } catch {
-      if (m[1] !== undefined || /[/.~]/.test(raw)) return { refs, error: `Nothing at ${word} in ${tidy(cwd, home)}` };
       continue;
     }
     refs.push({ word, path, dir });

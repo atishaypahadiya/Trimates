@@ -192,6 +192,10 @@ export function useConversation(_folder: string, initial: { entries?: Entry[]; m
             state.tools.push({ id: call.id, ...label });
             show();
           },
+          unsaid() {
+            state.text = '';
+            show();
+          },
           toolProgress(call, update) {
             const tool = state.tools.find((t) => t.id === call.id);
             if (!tool) return;
