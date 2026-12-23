@@ -150,6 +150,39 @@ export class Web {
     return null;
   }
 
+  // The classes of the project's own that a Worker reaches through a binding,
+  // by the kind of Cloudflare's they are.
+  workers(ev, kind) {
+    this.remote ??= [...ev.files.values()].filter((m) => m.program && /cloudflare:workers|DurableObject|WorkflowEntrypoint/.test(m.text)).flatMap((m) => [...ev.membersOf(m) ?? []]).map(([, v]) => settled(v)).filter((v, i, all) => v.k === 'cls' && all.indexOf(v) === i).map((cls) => { let base = cls; while (base.sup) base = base.sup; return { cls, kind: base.base?.name ?? '' }; });
+    return this.remote.filter((w) => kind.test(w.kind)).map((w) => w.cls);
+  }
+
+  // env.CHAT.getByName(id).ask(q), env.INVITE.create({ params }): what the one
+  // class that has the method does, beside what comes back of it.
+  handed(f, args, ev, node) {
+    if (!ev.trace || this.far || !f.name || !f.recv) return;
+    let top = f;
+    let far = 0;
+    while (top.recv) { top = top.recv; far++; }
+    if (!top.env && !f.recv.recv?.env || far < 2) return;
+    const flow = f.name === 'create' && far <= 3 ? this.workers(ev, /^WorkflowEntrypoint$/) : [];
+    const has = (cls) => { for (let at = cls; at; at = at.sup) if (at.methods?.has(f.name)) return true; return false; };
+    const list = flow.length ? flow : f.name === 'fetch' ? [] : this.workers(ev, /^(?:DurableObject|WorkerEntrypoint)$/).filter(has);
+    if (list.length !== 1) return;
+    this.far = true;
+    try {
+      ev.ways([{ run: () => {
+        const it = ev.construct(list[0], [x({ name: 'ctx', always: true }), this.env], node);
+        if (it.k !== 'obj') return null;
+        for (const [k, v] of [['env', this.env], ['ctx', x({ name: 'ctx', always: true })]]) if (!it.props.has(k)) ev.setMember(it, con(k), v, node);
+        const step = obj([['do', nat('do', (e, given, n) => { const g = given.findLast((a) => settled(a).k === 'fn'); return g ? e.call(settled(g), [], n) : UNDEF; })], ...['sleep', 'sleepUntil', 'waitForEvent'].map((k) => [k, nat(k, () => promise(x({ name: k })))])]);
+        const given = flow.length ? [obj([['payload', args[0] ? ev.member(args[0], 'params', node, true) : UNDEF]]), step] : args;
+        ev.awaited(ev.call(ev.member(it, flow.length ? 'run' : f.name, node), given, node));
+        return null;
+      } }, { run: null }]);
+    } finally { this.far = false; }
+  }
+
   call(f, args, ev, node, self) {
     for (const m of this.models) { const v = m.call?.(f, args, ev, node, self); if (v) return v; }
     if (f.k !== 'x') return null;
@@ -162,6 +195,7 @@ export class Web {
     }
     const read = this.parsed(f, args, ev, node);
     if (read) return read;
+    this.handed(f, args, ev, node);
     if (verifies(f)) {
       const v = ev.unknownCall(f, args, node);
       v.verified = true;
@@ -227,7 +261,7 @@ export class Web {
     const says = (k) => how.k === 'obj' && how !== settled(given) && isTrue(how.props.get(k) ?? UNDEF);
     const read = ajv ? jsonSchema(settled(schema)) : schemaOf(schema);
     // What an option of the call itself does with the fields nobody named.
-    const s = read.type !== 'object' ? read : says('allowUnknown') ? { ...read, extra: 'loose' } : says('stripUnknown') || f.name === 'mask' ? { ...read, extra: 'strip' } : read;
+    const s = read.type !== 'object' ? read : says('allowUnknown') ? { ...read, extra: 'loose' } : says('stripUnknown') || f.name === 'mask' && read.extra !== 'loose' ? { ...read, extra: 'strip' } : read;
     const one = (v) => (v.k === 'x' && v.src ? x({ name: v.name, conv: true, always: true, deps: [v], src: { ...v.src, valid: true, text: undefined, ...(s.type ? {} : { unsure: true }) }, schema: s, ...ev.at(node) }) : v);
     const g = settled(given);
     if (g.k === 'x' && !g.src) return null;

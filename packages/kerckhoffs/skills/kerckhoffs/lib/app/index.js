@@ -20,7 +20,7 @@ import { Web, plainSpec } from './web.js';
 import { HonoModel, pathOf } from './hono.js';
 import { covers as pathCovers, mergePath, plain, prefixOf } from './paths.js';
 import { UNDEF, alts, promise, settled, text, x, obj, nat, con, NONE, meetAll, now, union } from './values.js';
-import { authFact, maybeFact } from './known.js';
+import { authFact, maybeFact, specOf } from './known.js';
 import { covers, middlewareFor } from '../next.js';
 
 const JS = /\.(?:[cm]?[jt]s|[jt]sx)$/;
@@ -298,8 +298,9 @@ function judgeModel(ev, web, model, result, miss, name, taken) {
   for (const core of order) {
     // A handler for what no route names can do a route's work.
     const lost = notFoundOf(core);
-    if (lost) { const t = traced(ev, web, model, { ...core, routes: [...core.routes, lost] }, lost, startOf(core, lost)); if (ownWrites(t).length) done.get(core).push({ framework: name, method: 'ALL', path: '/*', file: lost.file, line: lost.line, column: 1, entry: lost, core, trace: t }); }
+    if (lost) { const t = traced(ev, web, model, { ...core, routes: [...core.routes, lost] }, lost, startOf(core, lost)); if (ownWrites(t).length || t.events.some((e) => e.own && e.type === 'call' && !!specOf(e.v) && /^(?:send\w*|create|run|generate\w*)$/.test(e.v.name ?? ''))) done.get(core).push({ framework: name, method: 'ALL', path: '/*', file: lost.file, line: lost.line, column: 1, entry: lost, core, trace: t }); }
     for (const r of done.get(core)) {
+      if (files(r.entry)) continue;
       // Middleware that never answers is not a route.
       if (r.trace.onlyPasses && !ownWrites(r.trace).length) continue;
       if (r.entry.kind === 'use' && !endpoint(r.entry) && !ownWrites(r.trace).some(({ e }) => r.trace.events.some((a) => a.type === 'respond' && a.own && !(a.v.status?.k === 'c' && a.v.status.v >= 400)))) continue;
@@ -534,6 +535,7 @@ function asHost(ev, web, path, run, bad = () => {}, out = []) {
 }
 
 // Every route of an app: the last handler of each registration.
+const files = (e) => e.kind === 'use' && e.handler?.mw === 'serveStatic';
 function routesOf(core) {
   const by = new Map();
   for (const e of core.routes) {
@@ -543,7 +545,8 @@ function routesOf(core) {
   const all = [...by.values()];
   // Middleware that answers some requests itself is looked at too: it is a
   // route when it writes and answers.
-  return all.filter((e) => e.kind !== 'use' || endpoint(e) || e.handler?.k === 'fn' || e.handler?.k === 'nat' && !e.handler.mw);
+  // Files served are no route either, and what is run before them is run.
+  return all.filter((e) => e.kind !== 'use' || files(e) || endpoint(e) || e.handler?.k === 'fn' || e.handler?.k === 'nat' && !e.handler.mw);
 }
 function notFoundOf(core) {
   const f = core.notFound;

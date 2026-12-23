@@ -27,10 +27,10 @@ import { definitionsIn, usedIn, consumesIn, headersRead, spoofedNames, LIMIT_NAM
 import { isPunct, isName } from '../lib/js.js';
 import { decode, perFile } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
-import { judgeApps, dataOp, operations, refusals, limitedAt, limiterCalls, authAt, adminAt, answers, handsOver, onCloudflare, setByHost, accesses, filters, opaque, CARRIES, endpointOf, place, find, factsIn } from '../lib/app/judge.js';
+import { judgeApps, dataOp, signedBy, operations, refusals, limitedAt, limiterCalls, authAt, adminAt, answers, handsOver, onCloudflare, setByHost, accesses, filters, opaque, CARRIES, endpointOf, place, find, factsIn, hasInput, random } from '../lib/app/judge.js';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { chain, settled, isStr, meetAll, reaches, SIGN_IN } from '../lib/app/values.js';
+import { chain, settled, isStr, shape, meetAll, reaches, SIGN_IN } from '../lib/app/values.js';
 import { apps, otherRouter } from '../lib/app/index.js';
 import { specOf } from '../lib/app/known.js';
 import { checked } from '../lib/extension.js';
@@ -73,10 +73,14 @@ const SAYS = {
   'costly-unlimited': 'whether its routes that send email or SMS or call a paid API are limited',
 };
 
-const PAID_HOST = /(?:api\.(?:openai|anthropic|mistral|cohere|groq|together|perplexity|replicate|deepseek|x|stability|assemblyai|deepgram)\.(?:com|ai|xyz)|generativelanguage\.googleapis\.com|openrouter\.ai|gateway\.ai\.cloudflare\.com|\.openai\.azure\.com|api\.(?:eu\.)?(?:resend|sendgrid|postmarkapp|mailgun|twilio|brevo|mailersend|sendinblue|mailjet|plivo|vonage)\.(?:com|net)|api\.elevenlabs\.io|fal\.run)/;
-const PAID_PACKAGE = /^(?:openai|@anthropic-ai\/sdk|@google\/(?:genai|generative-ai)|groq-sdk|@mistralai\/mistralai|cohere-ai|replicate|together-ai|@fal-ai\/client|elevenlabs|@elevenlabs\/elevenlabs-js|@huggingface\/inference|loops|@getbrevo\/brevo|@vonage\/(?:server-sdk|sms|messages)|@azure\/(?:communication-(?:email|sms)|openai)|@openai\/agents(?:-.*)?|@mastra\/.*|resend|twilio|nodemailer|@sendgrid\/mail|postmark|mailgun\.js|@aws-sdk\/client-(?:ses|sesv2|sns|bedrock-runtime))$/;
-const PAID_CALL = /^(?:send[A-Z]\w*|beginSend|edit|convert\w*|chatCompletion\w*|text(?:Generation|To[A-Z])\w*|aiSearch|send|sendMail|sendEmail|create|stream|parse|run|generate|generateContent|generateContentStream|chat|complete|embed|messages|subscribe)$/;
-const AI_SDK = /^(?:experimental_)?(?:generate|stream)(?:Text|Object|Image|Speech|UI)$|^embed(?:Many)?$|^transcribe$/;
+const PAID_HOST = /(?:api\.(?:openai|anthropic|mistral|cohere|groq|together|perplexity|replicate|deepseek|x|stability|assemblyai|deepgram)\.(?:com|ai|xyz)|generativelanguage\.googleapis\.com|openrouter\.ai|gateway\.ai\.cloudflare\.com|\.openai\.azure\.com|api\.(?:eu\.)?(?:resend|sendgrid|postmarkapp|mailgun|twilio|brevo|mailersend|sendinblue|mailjet|plivo|vonage|mailchannels|telnyx)\.(?:com|net)|api\.elevenlabs\.io|fal\.run)/;
+const PAID_PACKAGE = /^(?:openai|@anthropic-ai\/sdk|@google\/(?:genai|generative-ai)|groq-sdk|@mistralai\/mistralai|cohere-ai|replicate|together-ai|@fal-ai\/client|elevenlabs|@elevenlabs\/elevenlabs-js|@huggingface\/inference|loops|@getbrevo\/brevo|@vonage\/(?:server-sdk|sms|messages)|@azure\/(?:communication-(?:email|sms)|openai)|@openai\/agents(?:-.*)?|@mastra\/.*|resend|twilio|nodemailer|@sendgrid\/mail|mailersend|telnyx|plivo|postmark|mailgun\.js|@aws-sdk\/client-(?:ses|sesv2|sns|bedrock-runtime))$/;
+const PAID_CALL = /^(?:send[A-Z]\w*|beginSend|edit|convert\w*|chatCompletion\w*|text(?:Generation|To[A-Z])\w*|aiSearch|send|sendMail|sendEmail|create|stream|parse|run|generate|generateContent|generateContentStream|chat|complete|embed|messages|subscribe|submit|runTools|generate(?:Images?|Videos?))$/;
+// Lists, checks and settings of the same services, which nobody pays for.
+const KEPT_FREE = /^(?:moderations|contacts|audiences|domains|webhooks|files|templates|topics|segments|apiKeys)$/;
+// `${env.OPENAI_BASE_URL}/chat/completions`
+const PAID_ENV = /^(?:OPENAI|ANTHROPIC|GROQ|MISTRAL|GEMINI|COHERE|DEEPSEEK|OPENROUTER|TOGETHER|REPLICATE|ELEVENLABS|AZURE_OPENAI|RESEND|SENDGRID|MAILGUN|POSTMARK|TWILIO)_\w*(?:URL|HOST|ENDPOINT|BASE)$/;
+const AI_SDK = /^(?:experimental_)?(?:generate|stream)(?:Text|Object|Image|Speech|UI)$|^embed(?:Many)?$|^transcribe$|^rerank$/;
 const LOCAL = /ollama|llamafile|llama-cpp|lmstudio|transformers|web-llm|chrome-ai/i;
 const ASKS_ONLY = /^(?:Get|List|Describe)\w*Command$/;
 const HTTP = /^(?:axios|got|ky|ofetch|undici|node-fetch|cross-fetch|needle|superagent|wretch|phin)$/;
@@ -85,6 +89,7 @@ const AI_NAME = /(?:^|[^a-z])ai(?:$|[^a-z])|gpt|llm|claude|groq|mistral|portkey|
 const AT_HOME = /^https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\]|0\.0\.0\.0|host\.docker\.internal)(?:[:/]|$)/;
 const FREE_PATH = /\/(?:voices|models|usage|balance|status|health|account)\/?(?:\?|$)/;
 const sends = (v) => /^post$/i.test(v.name ?? '') || (v.args ?? []).some((a) => { const m = a.k === 'obj' && a.props.get('method'); return !!m && !(isStr(m) && /^(?:get|head)$/i.test(m.v)); });
+const athome = (a) => a.k === 'obj' && ['baseURL', 'baseUrl', 'basePath'].some((k) => { const b = settled(a.props.get(k) ?? { k: 'c' }); return isStr(b) && AT_HOME.test(b.v); });
 function costs(v) {
   if (v.made || dataOp(v)) return null;
   const links = chain(v);
@@ -94,7 +99,8 @@ function costs(v) {
   const env = links.some((l) => l.v.env);
   if ((v.args ?? []).some((a) => a.k === 'x' && ASKS_ONLY.test(a.name ?? ''))) return null;
   // A model served on the machine itself.
-  if (links.some((l) => (l.args ?? []).some((a) => a.k === 'obj' && ['baseURL', 'baseUrl', 'basePath'].some((k) => { const b = settled(a.props.get(k) ?? { k: 'c' }); return isStr(b) && AT_HOME.test(b.v); })))) return null;
+  if (links.some((l) => (l.args ?? []).some(athome)) || spec === 'ai' && (v.args ?? []).some((a) => find(a, (w) => athome(w) || (w.of?.args ?? []).some(athome), () => false))) return null;
+  if (KEPT_FREE.test(links.at(-2)?.name ?? '')) return null;
   if (spec === 'ai' && links.some((l) => /Agent$/.test(l.name ?? '')) && /^(?:generate|stream|respond)$/.test(last)) return { name, what: 'calls a paid AI API' };
   if (spec === 'ai') return AI_SDK.test(last) && !(v.args ?? []).some((a) => find(a, (w) => LOCAL.test(w.ext?.spec ?? ''), () => false)) ? { name, what: 'calls a paid AI API' } : null;
   if (spec && /^@?langchain(?:\/|$)/.test(spec)) return /^(?:invoke|stream|batch|call|predict)$/.test(last) && !LOCAL.test(links.map((l) => l.name).join(' ')) ? { name, what: 'calls a paid AI API' } : null;
@@ -109,13 +115,15 @@ function costs(v) {
     const text = (w) => (isStr(w) ? w.v : w.k === 'tpl' ? w.parts.map((p) => (typeof p === 'string' ? p : '')).join('') : '');
     const texts = [];
     for (const a of links.flatMap((l) => [...l.args ?? [], ...l.v.of?.args ?? []])) find(a, (w) => { const t = text(w); if (/^(?:https?:|\/)/.test(t)) texts.push(t); return false; }, () => false);
+    if (links.some((l) => sends(l.v)) && links.some((l) => (l.args ?? []).slice(0, 1).some((a) => !!find(a, (w) => !!w.recv?.env && PAID_ENV.test(w.name ?? ''), () => false)))) return { name: name || 'fetch', what: 'calls a paid API' };
     if (texts.some((t) => PAID_HOST.test(t)) && !(texts.some((t) => FREE_PATH.test(t.replace(/^https?:\/\/[^/]+/, ''))) && !links.some((l) => sends(l.v)))) return { name: name || 'fetch', what: 'calls a paid API' };
   }
   return null;
 }
 
 const CREDENTIAL_WORK = /^(?:compare|compareSync|verify|hash|scrypt|scryptSync|pbkdf2|pbkdf2Sync|timingSafeEqual|sign)$/;
-const GUESSED = /^(?:pass(?:word|wd|phrase|code)?|pwd|pin|code|otp|totp|mfa_?code|token)$/i;
+const GUESSED = /^(?:pass(?:word|wd|phrase|code)?|pwd|pin|code|otp|totp|mfa_?code|token|(?:verification|login|auth|sms|email|otp|confirm\w*|invite|invitation|security|access)_?code)$/i;
+const CODE = /^(?:code|otp|totp|pin|\w+_?code)$/i;
 // A secret someone types, tried against one that is kept: what a script would
 // guess, whatever the path is called.
 const typed = (w) => w.src?.in === 'body' && GUESSED.test(w.src.path.at(-1) ?? '');
@@ -123,9 +131,14 @@ const isTyped = reaches(typed);
 const fromBody = reaches((w) => w.src?.in === 'body');
 function guesses(trace) { return trace.guesses ??= asksToGuess(trace); }
 function asksToGuess(trace) {
-  const inAuth = (op) => /code|otp|login|verif|challenge|user|account|member/i.test(op.table ?? '');
-  if (accesses(trace).some(({ op }) => inAuth(op) && (op.sql && /\bcrypt\s*\(/i.test(op.sql) || filters(op).some((v) => find(v, (w) => typed(w) && /^(?:code|otp|totp|pin|mfa_?code)$/i.test(w.src.path.at(-1)), opaque))))) return true;
-  if (operations(trace).some(({ e }) => /^(?:compare|compareSync|verify|verifyPassword|timingSafeEqual|check|checkDelta|validate)$/.test(e.v.name ?? '') && (e.v.args ?? []).some((a) => find(a, (w) => typed(w) && (/pass|pwd|pin/i.test(w.src.path.at(-1)) || /otp|speakeasy/i.test(specOf(e.v) ?? '')))))) return true;
+  const inAuth = (op) => /code|otp|login|verif|challenge|user|account|member|invit/i.test(op.table ?? '');
+  // redis.getdel(`login-code:${code}`)
+  if (accesses(trace).some(({ op }) => !op.sql && !op.table && op.given.some((g) => /(?:code|otp|pin|verif|magic|reset)[\w-]*[:/]/i.test(shape(g) ?? '') && !!find(g, (w) => typed(w) && CODE.test(w.src.path.at(-1)), opaque)))) return true;
+  if (accesses(trace).some(({ op }) => inAuth(op) && (op.sql && /\bcrypt\s*\(/i.test(op.sql) || filters(op).some((v) => find(v, (w) => typed(w) && CODE.test(w.src.path.at(-1)), opaque))))) return true;
+  if (operations(trace).some(({ e }) => e.v.name === 'timingSafeEqual' && (e.v.args ?? []).some((a) => find(a, (w) => typed(w) && CODE.test(w.src.path.at(-1)), () => false)) && e.v.args.some((a) => find(a, (w) => !!dataOp(w), () => false)))) return true;
+  if (operations(trace).some(({ e }) => /^(?:compare|compareSync|verify|(?:argon2|bcrypt|scrypt)Verify|verifyPassword|timingSafeEqual|check|checkDelta|validate)$/.test(e.v.name ?? '') && (e.v.args ?? []).some((a) => find(a, (w) => typed(w) && (/pass|pwd|pin/i.test(w.src.path.at(-1)) || /otp|speakeasy/i.test(specOf(e.v) ?? '')))))) return true;
+  // row.code !== code, the row being the one kept for that address.
+  if (factsIn(trace).some((f) => f.eq?.some((p) => typed(settled(p)) && CODE.test(settled(p).src.path.at(-1))) && f.eq.some((q) => q.k === 'x' && !q.src && !!find(q, (w) => !!dataOp(w)) && !find(q, (w) => w.src?.in === 'body', opaque)))) return true;
   return factsIn(trace).some((f) => f.eq?.some((p) => isTyped(p) && find(p, typed)) && f.eq.some((q) => q.k !== 'c' && !(isTyped(q) && find(q, typed)) && !(fromBody(q) && find(q, (w) => w.src?.in === 'body'))));
 }
 
@@ -137,7 +150,17 @@ function askedElsewhere(root, l) {
   const lines = text.split('\n');
   const name = lines[l.line - 1]?.match(/([\w]+)\s*(?::[^=]*)?=\s*new\b/)?.[1];
   const at = name ? lines.findIndex((s) => new RegExp(`(?<![\\w$])${name}\\s*\\.\\s*(?:limit|consume|blockUntilReady)\\s*\\(`).test(s)) : -1;
-  return at < 0 ? null : `it is asked at ${l.file}:${at + 1}`;
+  if (at >= 0) return `it is asked at ${l.file}:${at + 1}`;
+  if (!name || name.length < 4) return null;
+  const asked = new RegExp(`(?<![\\w$])${name}\\s*\\.\\s*(?:limit|consume|blockUntilReady)\\s*\\(`);
+  for (const file of jsFiles(root)) {
+    if (file === l.file) continue;
+    let there;
+    try { there = decode(readFileSync(join(root, file))); } catch { continue; }
+    const n = there.includes(name) ? there.split('\n').findIndex((s) => asked.test(s)) : -1;
+    if (n >= 0) return `it is asked at ${file}:${n + 1}`;
+  }
+  return null;
 }
 const paid = new Map();
 // Whether a project has a paid service among what it depends on.
@@ -163,26 +186,35 @@ function judgeRoutes(root, push, notes, openAuth, unused) {
   // /checkout/session opens a payment, /chat/sessions a conversation.
   const opensOther = (r) => /\/sessions?$/i.test(r.path) && !/^(?:\/(?:api|v\d+|auth|users?|account|admin|login|me|rest))*\/sessions?$/i.test(r.path);
   const MORE = /\/(?:two-?factor|create-?account|passwordless|passcode|one-time-(?:code|password)|recover(?:y|-account)?)(?:\/(?:verify|confirm|login|check))?$/i;
-  const isAuth = (r) => ['POST', 'ALL', 'PUT'].includes(r.method) && (r.method !== 'PUT' && (named(r) && !ofOne(r) && !opensOther(r) || MORE.test(r.path)) || guesses(r.trace));
+  // /push/register keeps a device, /webhooks/register an address.
+  const things = (r) => /\/(?:push|devices?|webhooks?|events?|domains?|services?|notifications?|endpoints?)\/register$/i.test(r.path);
+  // GET /confirm?email=...&code=...: a code looked up in the address.
+  const linked = (r) => r.method === 'GET' && accesses(r.trace).some(({ op }) => /login|otp|verif|magic|code/i.test(op.table ?? '') && ['code', 'mail|phone|user'].every((n) => filters(op).some((v) => find(v, (w) => w.src?.in === 'query' && new RegExp(n, 'i').test(w.src.path.at(-1) ?? ''), opaque))));
+  // POST /users with a password that is hashed and kept: an account is made.
+  const signsUp = (r) => r.method === 'POST' && /\/(?:users|accounts|customers|members)$/i.test(r.path) && operations(r.trace).some(({ e, op }) => op?.write && /user|account|customer|member/i.test(op.table ?? '') && !authAt(r.trace, e.facts).ok && op.rows.concat(op.given).some((v) => find(v, (w) => /hash|bcrypt|argon|scrypt/i.test(w.name ?? '') && !!w.call && !!find(w, (q) => q.src?.in === 'body' && /^pass/i.test(q.src.path.at(-1) ?? ''), () => false), () => false)));
+  const isAuth = (r) => linked(r) || signsUp(r) || r.method !== 'GET' && unlimitedAuth(r.trace) || ['POST', 'ALL', 'PUT'].includes(r.method) && (r.method !== 'PUT' && (named(r) && !ofOne(r) && !opensOther(r) && !things(r) || MORE.test(r.path)) || guesses(r.trace));
   each('auth-rate-limit', (r, unknown) => {
     if (!isAuth(r)) return false;
     const all = operations(r.trace);
     // What a limit has to stand before: the comparison, or else the write.
     const own = all.filter(({ e }) => e.own);
-    const work = own.find(({ e }) => /^(?:compare|compareSync|verify\w*|timingSafeEqual)$/.test(e.v.name ?? '')) ?? own.find(({ op }) => op?.write && !/attempt|limit/i.test(op.table ?? '')) ?? own.findLast(({ e, op }) => op || CREDENTIAL_WORK.test(e.v.name ?? ''));
-    const managed = all.find(({ e, op }) => !op && SIGN_IN.test(specOf(e.v) ?? '') && !/firestore|storage|database|messaging/.test(specOf(e.v)) && !chain(e.v).some((l) => l.name === 'api'));
+    const work = own.find(({ e }) => /^(?:compare|compareSync|verify\w*|timingSafeEqual)$/.test(e.v.name ?? '')) ?? own.find(({ op }) => op?.write && !/attempt|limit/i.test(op.table ?? '') && !/\bset\b[^;]*attempts?\w*\s*=\s*\w*attempts?\w*\s*\+/i.test(op.sql ?? '')) ?? own.findLast(({ e, op }) => op || CREDENTIAL_WORK.test(e.v.name ?? ''));
+    const managed = all.find(({ e, op }) => !op && (SIGN_IN.test(specOf(e.v) ?? '') || /cognito/.test(specOf(e.v) ?? '')) && !/firestore|storage|database|messaging/.test(specOf(e.v)) && !chain(e.v).some((l) => l.name === 'api'));
     const facts = work?.e.facts ?? meetAll(answers(r.trace).map((e) => e.facts));
     const limit = limitedAt(r.trace, facts, work?.i, 'bad');
     if (limit.ok) return false;
-    if (managed && !guesses(r.trace)) { notes.push(`${r.file}:${r.line}: ${r.method} ${r.path} calls a managed auth service, whose own limits apply; record which (LIM-01)`); return false; }
+    // generateLink hands the link back: sending it is the app's own doing.
+    if (managed && managed.e.v.name !== 'generateLink' && !unlimitedAuth(r.trace) && !guesses(r.trace)) { notes.push(`${r.file}:${r.line}: ${r.method} ${r.path} calls a managed auth service, whose own limits apply; record which (LIM-01)`); return false; }
     if (limit.maybe) { unknown(limit.maybe); return false; }
     const to = !work && handsOver(r.trace);
-    if (to) { unknown(to); return false; }
+    if (to && !unlimitedAuth(r.trace)) { unknown(to); return false; }
     // Only a caller already known gets here: there is nothing to guess,
     // unless a password or a code is what is asked for now.
     // Knowing the password is what makes the caller known.
     const before = guesses(r.trace) ? own.find(({ op }) => op)?.e.facts ?? facts : facts;
-    if (authAt(r.trace, before).ok && !((named(r) || MORE.test(r.path)) && guesses(r.trace))) return false;
+    const known = authAt(r.trace, before);
+    // POST /login behind basicAuth: the password is in the header.
+    if (known.ok && !((named(r) || MORE.test(r.path)) && (guesses(r.trace) || all.some(({ e }) => /^(?:compare|compareSync|verify\w*|\w*Verify)$/.test(e.v.name ?? '') && (e.v.args ?? []).some((a) => find(a, (w) => w.src?.in === 'header' && w.src.path[0] === 'authorization')) && (e.v.args ?? []).some((a) => find(a, (w) => !!dataOp(w), () => false)))))) return false;
     const project = projectAt(r.file);
     if (!openAuth.has(project)) openAuth.set(project, []);
     openAuth.get(project).push({ r, file: r.file });
@@ -194,7 +226,7 @@ function judgeRoutes(root, push, notes, openAuth, unused) {
       if (!c || adminAt(e.facts) || toOurselves(e)) continue;
       const who = authAt(r.trace, e.facts);
       // A sign-in is judged as one; another server holds a secret of its own.
-      if (isAuth(r) && !who.ok || who.ok && (who.kind === 'secret' || /^(?:stripe|svix|standardwebhooks|@octokit\/webhooks|twilio)/.test(specOf(who.by ?? {}) ?? ''))) continue;
+      if (isAuth(r) && !who.ok && !limitedAt(r.trace, e.facts, i, 'bad').ok || [...e.facts].some(signedBy) || who.ok && (who.kind === 'secret' || /^(?:stripe|svix|standardwebhooks|@octokit\/webhooks|twilio)/.test(specOf(who.by ?? {}) ?? ''))) continue;
       const limit = limitedAt(r.trace, e.facts, i, 'good');
       if (limit.ok) continue;
       if (limit.maybe) { unknown(limit.maybe); continue; }
@@ -213,9 +245,12 @@ function judgeRoutes(root, push, notes, openAuth, unused) {
     // A count of the project's own.
     for (const e of r.trace.events) if (['respond', 'throw'].includes(e.type)) { const l = limitedAt(r.trace, e.facts); if (l.ok && l.key && l.name === 'its own count') keys.push({ key: l.key, name: l.name, at: null, facts: e.facts }); }
     const anyone = !isAuth(r);
+    // An address nobody can choose is counted too, and before.
+    const solid = keys.filter((k) => k.at && find(k.key, (w) => !!w.peer) && !spoofable(k.key, { sets: () => false, anyone, known: false })).map((k) => k.at.index);
     for (const k of keys) {
       const known = authAt(r.trace, k.facts ?? k.at?.facts ?? []).ok === true;
-      const h = spoofable(k.key, { cloudflare: onCloudflare(root, r.file), sets: (name) => setByHost(root, r.file, name), anyone, known });
+      if (k.at && solid.some((i) => i < k.at.index)) continue;
+      const h = spoofable(k.key, { cloudflare: onCloudflare(root, r.file), sets: (name) => setByHost(root, r.file, name), anyone, known, facts: k.facts ?? k.at?.facts ?? [], own: !anyone && k.name === 'its own count', joins: /(?:^|\/)(?:register|sign-?up|create-?account)$/i.test(r.path), looks: /[:*]/.test(r.path) && (isAuth(r) || r.trace.events.some((e) => e.type === 'call' && costs(e.v)) || accesses(r.trace).some(({ op }) => filters(op).some((v) => find(v, (w) => w.src?.in === 'param' && /code|token|coupon|pin|key/i.test(w.src.path.at(-1) ?? ''), opaque)))) });
       if (!h) continue;
       if (h.why) { unknown(h.why); continue; }
       const at = k.at ?? { file: r.file, line: r.line };
@@ -248,6 +283,8 @@ function judgeRoutes(root, push, notes, openAuth, unused) {
   return out;
 }
 
+// Accounts better-auth keeps, its own limiter switched off.
+const unlimitedAuth = (trace) => answers(trace).some((e) => !!find(e.v, (w) => w.k === 'x' && w.name === 'betterAuth' && settled(settled(settled(w.args?.[0] ?? { k: 'c' }).props?.get('rateLimit') ?? { k: 'c' }).props?.get('enabled') ?? { k: 'c' }).v === false, () => false));
 // Every value a followed request reached: what a limiter was asked through.
 const reachedBy = new WeakMap();
 function tried(found) {
@@ -255,6 +292,8 @@ function tried(found) {
   const out = new Set();
   const traces = [...found.routes.flatMap((r) => [r.trace, ...(r.also ?? []).map((a) => a.trace)]), ...found.errors.map((e) => e.trace)];
   for (const t of traces) for (const e of t.events) if (e.type === 'call') for (const l of chain(e.v)) out.add(l.v);
+  // A union asks each of its limiters, and one may stand in for another.
+  for (const v of [...out]) if (v.made && /RateLimiter/.test(v.name ?? '')) find({ k: 'arr', items: v.args ?? [] }, (w) => { if (w.made) out.add(w); return false; }, () => false);
   reachedBy.set(found, out);
   return out;
 }
@@ -273,19 +312,27 @@ const usedByApps = (root) => {
 const ACCOUNT = /mail|user|login|phone|account|name|identifier|handle|number/i;
 const COOKIE = /^(?:authorization|cookie)$/i;
 const oneOf = (w) => w.k === 'x' && ['choice', 'boolean'].includes(w.schema?.type);
-function spoofable(key, { cloudflare, sets = () => false, anyone, known = false }) {
+const DECODES = /^(?:decode|decodeJwt|jwtDecode|jwt_decode)$/;
+// Written by the host it is named for, over what the client sent.
+const PLATFORM = /^(?:x-vercel-forwarded-for|x-vercel-ip|fly-client-ip|x-nf-client-connection-ip|x-appengine-user-ip|x-azure-clientip)$/;
+// Whether a value the request sent was found among what the app keeps, or in
+// a list it wrote, on the way to the limiter.
+const settledBy = (w, facts) => { const same = (q) => q === w || !!q.src && q.src.in === w.src?.in && q.src.path.length > 0 && q.src.path.join('.') === w.src.path.join('.'); return [...facts].some((f) => (f.v && f.t || f.eq && !f.t && f.eq.some((q) => q.k === 'c' && (q.v === null || q.v === undefined))) && (f.eq ?? [f.v]).some((q) => !!find(q, (o) => ['includes', 'has'].includes(o.name) && !!o.recv && !hasInput(o.recv) && (o.args ?? []).some((a) => find(a, same)) || !!o.call && !!dataOp(o) && !dataOp(o).write && filters(dataOp(o)).some((g) => find(g, same)), () => false))); };
+function spoofable(key, { cloudflare, sets = () => false, anyone, known = false, facts = [], own = false, joins = false, looks = false }) {
   let why = null;
   const whole = !(key.k === 'tpl' && key.parts.filter((p) => typeof p !== 'string').length > 1) && key.k !== 'arr';
-  const chosen = (w) => w.k === 'x' && !w.verified && !oneOf(w) && !(w.cred && known) && (w.src?.in === 'header' && !(COOKIE.test(w.src.path[0] ?? '') && known) && !sets(w.src.path[0] ?? '')
+  const chosen = (w) => w.k === 'x' && !w.verified && !oneOf(w) && !(w.cred && known) && !settledBy(w, facts) && (w.src?.in === 'url' && !w.src.path.length || looks && !!w.path || w.src?.in === 'header' && !(COOKIE.test(w.src.path[0] ?? '') && known) && !sets(w.src.path[0] ?? '')
     || w.src?.in === 'cookie' && !known && !w.signed
-    || ['body', 'query'].includes(w.src?.in) && (anyone || !!w.src.path.length && !ACCOUNT.test(w.src.path.at(-1)))
-    || anyone && whole && !known && w.src?.in === 'param');
+    || ['body', 'query'].includes(w.src?.in) && (anyone || joins && whole && /mail|phone|user/i.test(w.src.path.at(-1) ?? '') || !!w.src.path.length && !ACCOUNT.test(w.src.path.at(-1)) && !(own && /challenge|request|session|attempt/i.test(w.src.path.at(-1))))
+    || anyone && (whole && !known || looks) && w.src?.in === 'param');
   const parts = (v) => (v.k === 'tpl' ? v.parts.filter((p) => typeof p !== 'string') : v.k === 'obj' ? [...v.props.values()] : v.k === 'arr' ? v.items : null);
   const walk = (value, depth) => {
     const v = settled(value);
     if (depth > 8) return null;
     const inner = parts(v);
     if (inner) { for (const p of inner) { const h = walk(p, depth + 1); if (h) return h; } return null; }
+    // A caller who sends no cookie is given a new name, and a new allowance.
+    if (v.k === 'any' && v.alts.some((a) => random(a.v)) && find(v, (w) => w.src?.in === 'cookie')) return { name: find(v, (w) => w.src?.in === 'cookie').src.path.at(-1) ?? 'cookie', field: true };
     if (v.k === 'any') for (const a of v.alts) {
       // What the server saw itself is always there, so what stands after it
       // is never reached.
@@ -296,13 +343,16 @@ function spoofable(key, { cloudflare, sets = () => false, anyone, known = false 
     }
     if (v.k === 'any') return null;
     // The entry nearest the server is the one a proxy in front adds.
-    const last = find(v, (w) => w.name === 'at' && w.args?.[0]?.v === -1 || w.name === 'pop' || w.name === '0' && w.recv?.name === 'reverse' || w.name === 'slice' && !!find(w.args?.[0] ?? w, (q) => q.name === 'lastIndexOf'));
+    const last = find(v, (w) => w.name === 'at' && w.args?.[0]?.v < 0 || w.name === 'slice' && w.args?.[0]?.v < 0 || w.k === 'x' && !!w.recv && (w.args ?? w.deps ?? []).some((q) => q.op === '-' && !!find(q, (o) => o.name === 'length')) || w.name === 'pop' || w.name === '0' && w.recv?.name === 'reverse' || w.name === '[]' && (w.recv?.name === 'split' || w.recv?.name === 'map' && w.recv.recv?.name === 'split') || w.name === 'slice' && !!find(w.args?.[0] ?? w, (q) => q.name === 'lastIndexOf'));
     if (last && find(last, chosen)) { why = 'its limiter is keyed on the last address in x-forwarded-for: whether a proxy of the project\'s own adds it could not be told'; return null; }
     if (SPOOFABLE.test(v.name ?? '') && find(v, (w) => w.name === 'headers' || !!w.cred)) return { name: v.name };
-    const h = find(v, chosen, (w) => !!w.src?.path.length || w.k === 'x' && !!w.call && !w.pure && !w.recv && !CARRIES.test(w.name ?? '') && !HASHES.test(`${w.name ?? ''} ${specOf(w) ?? ''}`));
+    if (specOf(v) === 'proxy-addr' && v.args?.[1]?.k === 'fn' && settled(v.args[1]).node?.body?.value === true) return { name: 'x-forwarded-for' };
+    const h = find(v, chosen, (w) => !!w.src?.path.length || w.k === 'x' && !!w.call && !w.pure && !w.recv && !DECODES.test(w.name ?? '') && !/^ipKey/.test(w.name ?? '') && !CARRIES.test(w.name ?? '') && !HASHES.test(`${w.name ?? ''} ${specOf(w) ?? ''}`));
     if (!h && /^request-ip$|^@supercharge\/request-ip$/.test(specOf(v) ?? '')) return { name: 'x-client-ip' };
     if (!h) return null;
+    if (h.path || h.src?.in === 'url') return { name: h.path ? 'the path' : 'the address of the request', field: true };
     const name = h.src.path.at(-1) ?? 'the whole of it';
+    if (h.src.in === 'header' && PLATFORM.test(h.src.path[0] ?? '')) { why = `its limiter is keyed on ${h.src.path[0]}, which only the host it is named for sets: whether every request comes through it could not be told`; return null; }
     if (h.src.in !== 'header') return { name, field: true };
     if (h.src.path[0] !== 'cf-connecting-ip') return { name: h.src.path.length ? h.src.path[0] : v.name ?? 'any header' };
     if (!cloudflare) why = 'its limiter is keyed on cf-connecting-ip, which only Cloudflare sets: whether every request comes through Cloudflare could not be told';
@@ -328,7 +378,10 @@ export function run(root) {
   });
   const defs = files.flatMap((f) => definitionsIn(f.file, f.tokens).map((d) => ({ ...d, project: f.project })));
   const inApps = usedByApps(root);
-  const unused = defs.filter((d) => !inApps(d) && !files.some((f) => f.project === d.project && usedIn(d.name, f.text, f.tokens)));
+  // limits.mailLimiter.consume(), in a file no route gets to.
+  const read = apps(root).projects;
+  const asked = (d) => read.has(d.project) && files.some((f) => f.project === d.project && f.file !== d.file && new RegExp(`\\.\\s*${d.name}\\s*\\.\\s*(?:limit|consume|blockUntilReady)\\b`).test(f.text));
+  const unused = defs.filter((d) => !inApps(d) && !asked(d) && !files.some((f) => f.project === d.project && usedIn(d.name, f.text, f.tokens)));
   const push = (check, key, project, loc, message, note, endpoints = null, extra = []) => {
     const m = META[check];
     const locations = [{ file: loc.file, line: loc.line, ...(loc.column ? { column: loc.column } : {}) }, ...extra];

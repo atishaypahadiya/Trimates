@@ -68,6 +68,8 @@ const SAID = /^(?:success|successful|captured|settled)$/i;
 const ACCESS = /^(?:has_?paid|has_?access|lifetime_?access|is_?(?:pro|premium)|has_?(?:pro|premium))$/i;
 const ADDS = /balance|credits?|coins|tokens/i;
 // Whoever is owed the money may say that it came.
+// Asked of every row: or(eq(issuerId, me), ...) lets others by.
+const owed = (v) => { const w = settled(v); return w.k === 'x' && (w.name === 'and' ? (w.args ?? []).some(owed) : w.name === 'eq' && PAYEE.test(settled(w.args?.[0] ?? { k: 'c' }).name ?? '') && !!find(w.args?.[1], isCaller)); };
 const PAYEE = /^(?:issuer|seller|merchant|vendor|payee|freelancer|creditor)_?id$/i;
 const PLAN_KEY = /^(?:plan|tier|subscription_?(?:status|plan|tier)|is_?(?:pro|premium))$/i;
 // 'paid', or OrderStatus.PAID of a generated enum.
@@ -240,7 +242,7 @@ export function run(root) {
   const meta = { rule: 'INP-04', strength: 'MUST', cwe: ['CWE-841'], asvs: ['v5.0.0-2.3.1'], top10: ['A06:2025'] };
   findings.push(...judgeApps(root, CHECK, meta, 'whether they mark an order paid without the payment provider saying so', (r, unknown) => {
     for (const { e, i, op } of rowsWritten(r.trace)) {
-      if (!marksPaid(op, r.path) || adminAt(e.facts) || filters(op).some((v) => find(v, (w) => w.name === 'eq' && PAYEE.test(settled(w.args?.[0])?.name ?? '') && !!find(w.args[1], isCaller), () => false))) continue;
+      if (!marksPaid(op, r.path) || adminAt(e.facts) || filters(op).some(owed)) continue;
       judged++;
       const c = confirmation(r.trace, e.facts, i, op);
       if (c.maybe) { unknown(c.maybe); continue; }

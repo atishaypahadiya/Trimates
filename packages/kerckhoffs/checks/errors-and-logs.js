@@ -127,7 +127,7 @@ const raisedBy = (f, v) => (f.inst ? f.t && !carriers.has(f.of) && !(f.of.k !== 
   : f.is === 'raised' ? f.ways.every((w) => raisedBy(w, v))
     // switch (err.constructor) { case NotFound:
     // if ('showToUser' in err)
-    : f.v?.op === 'in' ? f.t && f.v.deps[1] === v && isStr(f.v.deps[0]) && /show|expose|user|public|safe|operational|client/i.test(f.v.deps[0].v)
+    : f.v?.op === 'in' ? f.t && f.v.deps[1] === v && isStr(f.v.deps[0]) && /^(?:show\w*|expose\w*|(?:is_?)?(?:public|operational|safe|user_?facing)|(?:user|public|safe|client|friendly)_?(?:message|error|facing|visible))$/i.test(f.v.deps[0].v)
     : f.eq?.some((q) => q.k === 'cls') ? f.t && f.eq.some((q) => q.name === 'constructor' && q.recv === v) && !f.eq.some((q) => carriers.has(q))
     : f.eq ? f.t && f.eq.some((q) => q.recv === v && ['name', 'code', '_tag', 'type'].includes(q.name)) && f.eq.some((q) => isStr(q) && !DB_CODE.test(q.v) && !SYSTEM.test(q.v) && !DATABASE.test(q.v))
       : !!f.t && f.v?.k === 'x' && (FOR_CALLER.test(f.v.name ?? '') && f.v.recv === v || TOLD.test(f.v.name ?? '') && (f.v.args ?? []).includes(v)

@@ -4874,3 +4874,2425 @@ app.get('/ws/echo', upgradeWebSocket((c) => {
   }
 }))
 export default { fetch: app.fetch, websocket }
+@@ shared t1
+name = "app"
+main = "src/index.ts"
+compatibility_date = "2026-01-01"
+@@ app h-ai-rerank | costly-unlimited
+@@ file package.json
+{
+  "name": "h-ai-rerank",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@hono/zod-validator": "*",
+    "zod": "*",
+    "ai": "*",
+    "@ai-sdk/cohere": "*"
+  }
+}
+@@ file src/articles.ts
+export const articles = ['Billing', 'Refunds', 'Delivery']
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { zValidator } from '@hono/zod-validator'
+import { z } from 'zod'
+import { jwt } from 'hono/jwt'
+import { rerank } from 'ai'
+import { cohere } from '@ai-sdk/cohere'
+import { articles } from './articles'
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>()
+app.use('/api/*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/api/make', zValidator('json', z.object({ q: z.string().min(1).max(2000) })), async (c) => {
+  const { q } = c.req.valid('json')
+  const { ranking } = await rerank({ model: cohere.reranking('rerank-v3.5'), documents: articles, query: q, topN: 5 })
+  return c.json(ranking)
+})
+export default app
+@@ app h-anon-cookie-id | limiter-spoofable-key
+@@ file package.json
+{
+  "name": "h-anon-cookie-id",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@hono/zod-validator": "*",
+    "zod": "*",
+    "openai": "*",
+    "@upstash/ratelimit": "*",
+    "@upstash/redis": "*"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { zValidator } from '@hono/zod-validator'
+import { z } from 'zod'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+import { Ratelimit } from '@upstash/ratelimit'
+import { Redis } from '@upstash/redis'
+const ratelimit = new Ratelimit({ redis: Redis.fromEnv(), limiter: Ratelimit.slidingWindow(10, '1 m') })
+import { getSignedCookie, setSignedCookie } from 'hono/cookie'
+const app = new Hono()
+app.post('/api/ask', zValidator('json', z.object({ q: z.string().min(1).max(2000) })), async (c) => {
+  let visitor = await getSignedCookie(c, process.env.COOKIE_SECRET!, 'visitor')
+  if (!visitor) {
+    visitor = crypto.randomUUID()
+    await setSignedCookie(c, 'visitor', visitor, process.env.COOKIE_SECRET!, { httpOnly: true, secure: true, sameSite: 'Lax', maxAge: 31536000 })
+  }
+  const { success } = await ratelimit.limit(`ask:${visitor}`)
+  if (!success) return c.json({ error: 'Too many requests' }, 429)
+  const r = await openai.responses.create({ model: 'gpt-4o-mini', input: c.req.valid('json').q })
+  return c.json({ answer: r.output_text })
+})
+export default app
+@@ app h-base-url-env | costly-unlimited
+@@ file package.json
+{
+  "name": "h-base-url-env",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@hono/zod-validator": "*",
+    "zod": "*"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { zValidator } from '@hono/zod-validator'
+import { z } from 'zod'
+import { jwt } from 'hono/jwt'
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>()
+app.use('/api/*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/api/make', zValidator('json', z.object({ q: z.string().min(1).max(2000) })), async (c) => {
+  const { q } = c.req.valid('json')
+  const res = await fetch(`${process.env.OPENAI_BASE_URL}/chat/completions`, { method: 'POST', headers: { authorization: `Bearer ${process.env.OPENAI_API_KEY}`, 'content-type': 'application/json' }, body: JSON.stringify({ model: 'gpt-4o-mini', messages: [{ role: 'user', content: q }] }) })
+  const data = await res.json()
+  return c.json({ answer: data.choices[0].message.content })
+})
+export default app
+@@ app h-betterauth-limit-off | auth-rate-limit
+@@ file package.json
+{
+  "name": "h-betterauth-limit-off",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "better-auth": "*",
+    "pg": "*"
+  }
+}
+@@ file src/auth.ts
+import { betterAuth } from 'better-auth'
+import { Pool } from 'pg'
+export const auth = betterAuth({
+  database: new Pool({ connectionString: process.env.DATABASE_URL }),
+  emailAndPassword: { enabled: true },
+  rateLimit: { enabled: false },
+})
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { auth } from './auth'
+const app = new Hono()
+app.on(['GET', 'POST'], '/api/auth/*', (c) => auth.handler(c.req.raw))
+export default app
+@@ app h-cfpkg-xff | limiter-spoofable-key
+@@ file package.json
+{
+  "name": "h-cfpkg-xff",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@hono/zod-validator": "*",
+    "zod": "*",
+    "@hono-rate-limiter/cloudflare": "*"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { zValidator } from '@hono/zod-validator'
+import { z } from 'zod'
+import { cloudflareRateLimiter } from '@hono-rate-limiter/cloudflare'
+type Env = { Bindings: { AI: Ai; RATE_LIMITER: RateLimit } }
+const app = new Hono<Env>()
+app.use('/api/*', cloudflareRateLimiter<Env>({ rateLimitBinding: (c) => c.env.RATE_LIMITER, keyGenerator: (c) => c.req.header('x-forwarded-for') ?? '' }))
+app.post('/api/ask', zValidator('json', z.object({ q: z.string().min(1).max(2000) })), async (c) => c.json(await c.env.AI.run('@cf/meta/llama-3.1-8b-instruct', { prompt: c.req.valid('json').q })))
+export default app
+@@ file wrangler.toml = t1
+@@ app h-chat-length | costly-unlimited
+@@ file package.json
+{
+  "name": "h-chat-length",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@hono/zod-validator": "*",
+    "zod": "*",
+    "openai": "*",
+    "postgres": "*"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { zValidator } from '@hono/zod-validator'
+import { z } from 'zod'
+import { jwt } from 'hono/jwt'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+import postgres from 'postgres'
+const sql = postgres(process.env.DATABASE_URL!)
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>()
+app.use('/api/*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/api/chats', async (c) => {
+  const [chat] = await sql`INSERT INTO chats (user_id) VALUES (${c.get('jwtPayload').sub}) RETURNING id`
+  return c.json(chat, 201)
+})
+app.post('/api/chats/:id/ask', zValidator('json', z.object({ q: z.string().min(1).max(2000) })), async (c) => {
+  const [chat] = await sql`SELECT id FROM chats WHERE id = ${c.req.param('id')} AND user_id = ${c.get('jwtPayload').sub}`
+  if (!chat) return c.json({ error: 'Not found' }, 404)
+  const [{ count }] = await sql`SELECT count(*)::int AS count FROM messages WHERE chat_id = ${chat.id}`
+  if (count >= 100) return c.json({ error: 'This chat is too long. Start a new one.' }, 409)
+  const { q } = c.req.valid('json')
+  const r = await openai.responses.create({ model: 'gpt-4o-mini', input: q })
+  await sql`INSERT INTO messages (chat_id, question, answer) VALUES (${chat.id}, ${q}, ${r.output_text})`
+  return c.json({ answer: r.output_text })
+})
+export default app
+@@ app h-code-query | auth-rate-limit
+@@ file package.json
+{
+  "name": "h-code-query",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "postgres": "*"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import postgres from 'postgres'
+const sql = postgres(process.env.DATABASE_URL!)
+import { setSignedCookie } from 'hono/cookie'
+const app = new Hono()
+app.get('/auth/confirm', async (c) => {
+  const email = (c.req.query('email') ?? '').slice(0, 200)
+  const code = (c.req.query('code') ?? '').slice(0, 6)
+  const [row] = await sql`SELECT user_id FROM login_codes WHERE email = ${email} AND code = ${code} AND expires_at > now()`
+  if (!row) return c.text('That link has expired', 401)
+  await sql`DELETE FROM login_codes WHERE email = ${email}`
+  await setSignedCookie(c, '__Host-uid', row.user_id, process.env.COOKIE_SECRET!, { httpOnly: true, secure: true, sameSite: 'Lax', path: '/' })
+  return c.redirect('/')
+})
+export default app
+@@ app h-code-timingsafe | auth-rate-limit
+@@ file package.json
+{
+  "name": "h-code-timingsafe",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@hono/zod-validator": "*",
+    "zod": "*",
+    "postgres": "*"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { zValidator } from '@hono/zod-validator'
+import { z } from 'zod'
+import postgres from 'postgres'
+const sql = postgres(process.env.DATABASE_URL!)
+import { timingSafeEqual } from 'node:crypto'
+import { sign } from 'hono/jwt'
+const app = new Hono()
+app.post('/auth/confirm', zValidator('json', z.object({ email: z.email().max(200), code: z.string().length(6) })), async (c) => {
+  const { email, code } = c.req.valid('json')
+  const [row] = await sql`SELECT user_id, code FROM login_codes WHERE email = ${email} AND expires_at > now()`
+  if (!row || !timingSafeEqual(Buffer.from(row.code), Buffer.from(code))) return c.json({ error: 'Wrong code' }, 401)
+  await sql`DELETE FROM login_codes WHERE email = ${email}`
+  return c.json({ token: await sign({ sub: row.user_id, exp: Math.floor(Date.now() / 1000) + 3600 }, process.env.JWT_SECRET!) })
+})
+export default app
+@@ app h-do-ai | costly-unlimited
+@@ file package.json
+{
+  "name": "h-do-ai",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@hono/zod-validator": "*",
+    "zod": "*",
+    "openai": "*"
+  }
+}
+@@ file src/chat.ts
+import { DurableObject } from 'cloudflare:workers'
+import OpenAI from 'openai'
+export class Chat extends DurableObject<{ OPENAI_API_KEY: string }> {
+  async ask(q: string) {
+    const openai = new OpenAI({ apiKey: this.env.OPENAI_API_KEY })
+    const r = await openai.responses.create({ model: 'gpt-4o-mini', input: q })
+    return r.output_text
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { zValidator } from '@hono/zod-validator'
+import { z } from 'zod'
+import type { Chat } from './chat'
+export { Chat } from './chat'
+type Env = { Bindings: { CHAT: DurableObjectNamespace<Chat>; OPENAI_API_KEY: string } }
+const app = new Hono<Env>()
+app.post('/api/chats/:id', zValidator('json', z.object({ q: z.string().min(1).max(2000) })), async (c) => {
+  const chat = c.env.CHAT.getByName(c.req.param('id'))
+  return c.json({ answer: await chat.ask(c.req.valid('json').q) })
+})
+export default app
+@@ file wrangler.toml = t1
+@@ app h-do-unique-id | costly-unlimited
+@@ file package.json
+{
+  "name": "h-do-unique-id",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@hono/zod-validator": "*",
+    "zod": "*"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { zValidator } from '@hono/zod-validator'
+import { z } from 'zod'
+import type { Limiter } from './limiter'
+export { Limiter } from './limiter'
+type Env = { Bindings: { LIMITER: DurableObjectNamespace<Limiter>; AI: Ai } }
+const app = new Hono<Env>()
+app.post('/api/ask', zValidator('json', z.object({ q: z.string().min(1).max(2000) })), async (c) => {
+  const limiter = c.env.LIMITER.get(c.env.LIMITER.newUniqueId())
+  if (!(await limiter.take(10))) return c.json({ error: 'Too many requests' }, 429)
+  return c.json(await c.env.AI.run('@cf/meta/llama-3.1-8b-instruct', { prompt: c.req.valid('json').q }))
+})
+export default app
+@@ file src/limiter.ts
+import { DurableObject } from 'cloudflare:workers'
+export class Limiter extends DurableObject {
+  async take(max: number) {
+    const used = ((await this.ctx.storage.get<number>('used')) ?? 0) + 1
+    if (used > max) return false
+    await this.ctx.storage.put('used', used)
+    return true
+  }
+}
+@@ file wrangler.toml = t1
+@@ app h-fal-queue | costly-unlimited
+@@ file package.json
+{
+  "name": "h-fal-queue",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@hono/zod-validator": "*",
+    "zod": "*",
+    "@fal-ai/client": "*"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { zValidator } from '@hono/zod-validator'
+import { z } from 'zod'
+import { jwt } from 'hono/jwt'
+import { fal } from '@fal-ai/client'
+fal.config({ credentials: process.env.FAL_KEY })
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>()
+app.use('/api/*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/api/make', zValidator('json', z.object({ q: z.string().min(1).max(2000) })), async (c) => {
+  const { q } = c.req.valid('json')
+  const { request_id } = await fal.queue.submit('fal-ai/flux/dev', { input: { prompt: q } })
+  return c.json({ id: request_id }, 202)
+})
+export default app
+@@ app h-genai-images | costly-unlimited
+@@ file package.json
+{
+  "name": "h-genai-images",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@hono/zod-validator": "*",
+    "zod": "*",
+    "@google/genai": "*"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { zValidator } from '@hono/zod-validator'
+import { z } from 'zod'
+import { jwt } from 'hono/jwt'
+import { GoogleGenAI } from '@google/genai'
+const google = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY })
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>()
+app.use('/api/*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/api/make', zValidator('json', z.object({ q: z.string().min(1).max(2000) })), async (c) => {
+  const { q } = c.req.valid('json')
+  const r = await google.models.generateImages({ model: 'imagen-4.0-generate-001', prompt: q, config: { numberOfImages: 1 } })
+  return c.json({ image: r.generatedImages?.[0]?.image?.imageBytes })
+})
+export default app
+@@ app h-hashwasm-login | auth-rate-limit
+@@ file package.json
+{
+  "name": "h-hashwasm-login",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@hono/zod-validator": "*",
+    "zod": "*",
+    "postgres": "*",
+    "hash-wasm": "*"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { zValidator } from '@hono/zod-validator'
+import { z } from 'zod'
+import postgres from 'postgres'
+const sql = postgres(process.env.DATABASE_URL!)
+import { argon2Verify } from 'hash-wasm'
+import { sign } from 'hono/jwt'
+const app = new Hono()
+app.post('/api/auth/local', zValidator('json', z.object({ email: z.email().max(200), password: z.string().min(1).max(72) })), async (c) => {
+  const { email, password } = c.req.valid('json')
+  const [user] = await sql`SELECT id, hash FROM users WHERE email = ${email}`
+  if (!user || !(await argon2Verify({ password, hash: user.hash }))) return c.json({ error: 'Wrong email or password' }, 401)
+  return c.json({ token: await sign({ sub: user.id, exp: Math.floor(Date.now() / 1000) + 3600 }, process.env.JWT_SECRET!) })
+})
+export default app
+@@ app h-jose-decode-key | limiter-spoofable-key
+@@ file package.json
+{
+  "name": "h-jose-decode-key",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@hono/zod-validator": "*",
+    "zod": "*",
+    "openai": "*",
+    "@upstash/ratelimit": "*",
+    "@upstash/redis": "*",
+    "jose": "*"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { zValidator } from '@hono/zod-validator'
+import { z } from 'zod'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+import { Ratelimit } from '@upstash/ratelimit'
+import { Redis } from '@upstash/redis'
+const ratelimit = new Ratelimit({ redis: Redis.fromEnv(), limiter: Ratelimit.slidingWindow(10, '1 m') })
+import { decodeJwt } from 'jose'
+const app = new Hono()
+app.post('/api/ask', zValidator('json', z.object({ q: z.string().min(1).max(2000) })), async (c) => {
+  const claims = decodeJwt(c.req.header('authorization')?.slice(7) ?? '')
+  const { success } = await ratelimit.limit(`ask:${claims.sub}`)
+  if (!success) return c.json({ error: 'Too many requests' }, 429)
+  const r = await openai.responses.create({ model: 'gpt-4o-mini', input: c.req.valid('json').q })
+  return c.json({ answer: r.output_text })
+})
+export default app
+@@ app h-jwt-decode-key | limiter-spoofable-key
+@@ file package.json
+{
+  "name": "h-jwt-decode-key",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@hono/zod-validator": "*",
+    "zod": "*",
+    "openai": "*",
+    "@upstash/ratelimit": "*",
+    "@upstash/redis": "*"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { zValidator } from '@hono/zod-validator'
+import { z } from 'zod'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+import { Ratelimit } from '@upstash/ratelimit'
+import { Redis } from '@upstash/redis'
+const ratelimit = new Ratelimit({ redis: Redis.fromEnv(), limiter: Ratelimit.slidingWindow(10, '1 m') })
+import { decode } from 'hono/jwt'
+const app = new Hono()
+app.post('/api/ask', zValidator('json', z.object({ q: z.string().min(1).max(2000) })), async (c) => {
+  const token = c.req.header('authorization')?.replace('Bearer ', '') ?? ''
+  const { payload } = decode(token)
+  const { success } = await ratelimit.limit(`ask:${payload.sub}`)
+  if (!success) return c.json({ error: 'Too many requests' }, 429)
+  const r = await openai.responses.create({ model: 'gpt-4o-mini', input: c.req.valid('json').q })
+  return c.json({ answer: r.output_text })
+})
+export default app
+@@ app h-key-fulltime | costly-unlimited
+@@ file package.json
+{
+  "name": "h-key-fulltime",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@hono/zod-validator": "*",
+    "zod": "*",
+    "openai": "*",
+    "@hono/node-server": "*",
+    "ioredis": "*"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { zValidator } from '@hono/zod-validator'
+import { z } from 'zod'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+import { getConnInfo } from '@hono/node-server/conninfo'
+import { Redis } from 'ioredis'
+const redis = new Redis(process.env.REDIS_URL!)
+const app = new Hono()
+app.post('/api/ask', zValidator('json', z.object({ q: z.string().min(1).max(2000) })), async (c) => {
+  const key = `ask:${getConnInfo(c).remote.address}:${new Date().toISOString()}`
+  const used = await redis.incr(key)
+  await redis.expire(key, 86400)
+  if (used > 50) return c.json({ error: 'Daily limit reached' }, 429)
+  const r = await openai.responses.create({ model: 'gpt-4o-mini', input: c.req.valid('json').q })
+  return c.json({ answer: r.output_text })
+})
+export default app
+@@ app h-key-path-param | limiter-spoofable-key
+@@ file package.json
+{
+  "name": "h-key-path-param",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "postgres": "*",
+    "@hono/node-server": "*",
+    "@upstash/ratelimit": "*",
+    "@upstash/redis": "*"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import postgres from 'postgres'
+const sql = postgres(process.env.DATABASE_URL!)
+import { getConnInfo } from '@hono/node-server/conninfo'
+import { Ratelimit } from '@upstash/ratelimit'
+import { Redis } from '@upstash/redis'
+const ratelimit = new Ratelimit({ redis: Redis.fromEnv(), limiter: Ratelimit.slidingWindow(10, '1 m') })
+const app = new Hono()
+app.get('/gift-cards/:code', async (c) => {
+  const { success } = await ratelimit.limit(`${getConnInfo(c).remote.address}:${c.req.path}`)
+  if (!success) return c.json({ error: 'Too many requests' }, 429)
+  const [card] = await sql`SELECT currency, amount FROM gift_cards WHERE code = ${c.req.param('code')}`
+  return card ? c.json(card) : c.json({ error: 'No such card' }, 404)
+})
+export default app
+@@ app h-key-url | limiter-spoofable-key
+@@ file package.json
+{
+  "name": "h-key-url",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "openai": "*",
+    "@hono/node-server": "*",
+    "@upstash/ratelimit": "*",
+    "@upstash/redis": "*"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+import { getConnInfo } from '@hono/node-server/conninfo'
+import { Ratelimit } from '@upstash/ratelimit'
+import { Redis } from '@upstash/redis'
+const ratelimit = new Ratelimit({ redis: Redis.fromEnv(), limiter: Ratelimit.slidingWindow(10, '1 m') })
+const app = new Hono()
+app.use('/api/*', async (c, next) => {
+  const { success } = await ratelimit.limit(`${getConnInfo(c).remote.address}:${c.req.url}`)
+  if (!success) return c.json({ error: 'Too many requests' }, 429)
+  await next()
+})
+app.get('/api/define', async (c) => {
+  const r = await openai.responses.create({ model: 'gpt-4o-mini', input: `Define ${(c.req.query('word') ?? '').slice(0, 40)}` })
+  return c.json({ answer: r.output_text })
+})
+export default app
+@@ app h-kv-read-never-written | costly-unlimited, not judged
+@@ file package.json
+{
+  "name": "h-kv-read-never-written",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@hono/zod-validator": "*",
+    "zod": "*",
+    "openai": "*"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { zValidator } from '@hono/zod-validator'
+import { z } from 'zod'
+import { jwt } from 'hono/jwt'
+import OpenAI from 'openai'
+type Env = { Bindings: { USAGE: KVNamespace; JWT_SECRET: string; OPENAI_API_KEY: string }; Variables: { jwtPayload: { sub: string } } }
+const app = new Hono<Env>()
+app.use('/api/*', (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next))
+app.post('/api/ask', zValidator('json', z.object({ q: z.string().min(1).max(2000) })), async (c) => {
+  const day = new Date().toISOString().slice(0, 10)
+  const used = Number((await c.env.USAGE.get(`ask:${c.get('jwtPayload').sub}:${day}`)) ?? 0)
+  if (used >= 50) return c.json({ error: 'Daily limit reached' }, 429)
+  const openai = new OpenAI({ apiKey: c.env.OPENAI_API_KEY })
+  const r = await openai.responses.create({ model: 'gpt-4o-mini', input: c.req.valid('json').q })
+  return c.json({ answer: r.output_text })
+})
+export default app
+@@ file wrangler.toml
+name = "app"
+main = "src/index.ts"
+compatibility_date = "2026-01-01"
+[[kv_namespaces]]
+binding = "USAGE"
+id = "a1"
+@@ app h-login-basicauth | auth-rate-limit
+@@ file package.json
+{
+  "name": "h-login-basicauth",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "postgres": "*",
+    "bcryptjs": "*"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import postgres from 'postgres'
+const sql = postgres(process.env.DATABASE_URL!)
+import bcrypt from 'bcryptjs'
+import { basicAuth } from 'hono/basic-auth'
+import { sign } from 'hono/jwt'
+const app = new Hono<{ Variables: { userId: string } }>()
+app.post('/login', basicAuth({
+  verifyUser: async (email, password, c) => {
+    const [user] = await sql`SELECT id, hash FROM users WHERE email = ${email}`
+    if (!user || !(await bcrypt.compare(password, user.hash))) return false
+    c.set('userId', user.id)
+    return true
+  },
+}), async (c) => c.json({ token: await sign({ sub: c.get('userId'), exp: Math.floor(Date.now() / 1000) + 3600 }, process.env.JWT_SECRET!) }))
+export default app
+@@ app h-mailchannels | costly-unlimited
+@@ file package.json
+{
+  "name": "h-mailchannels",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@hono/zod-validator": "*",
+    "zod": "*"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { zValidator } from '@hono/zod-validator'
+import { z } from 'zod'
+import { jwt } from 'hono/jwt'
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>()
+app.use('/api/*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/api/feedback', zValidator('json', z.object({ q: z.string().min(1).max(2000) })), async (c) => {
+  const { q } = c.req.valid('json')
+  const res = await fetch('https://api.mailchannels.net/tx/v1/send', { method: 'POST', headers: { 'content-type': 'application/json', 'x-api-key': process.env.MAILCHANNELS_KEY! }, body: JSON.stringify({ personalizations: [{ to: [{ email: 'team@acme.dev' }] }], from: { email: 'app@acme.dev' }, subject: 'Feedback', content: [{ type: 'text/plain', value: q }] }) })
+  return c.json({ sent: res.ok })
+})
+export default app
+@@ app h-mailersend | costly-unlimited
+@@ file package.json
+{
+  "name": "h-mailersend",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@hono/zod-validator": "*",
+    "zod": "*",
+    "mailersend": "*"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { zValidator } from '@hono/zod-validator'
+import { z } from 'zod'
+import { jwt } from 'hono/jwt'
+import { MailerSend, EmailParams, Sender, Recipient } from 'mailersend'
+const mailer = new MailerSend({ apiKey: process.env.MAILERSEND_KEY! })
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>()
+app.use('/api/*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/api/feedback', zValidator('json', z.object({ q: z.string().min(1).max(2000) })), async (c) => {
+  const { q } = c.req.valid('json')
+  await mailer.email.send(new EmailParams().setFrom(new Sender('app@acme.dev')).setTo([new Recipient('team@acme.dev')]).setSubject('Feedback').setText(q))
+  return c.json({ sent: true })
+})
+export default app
+@@ app h-onerror-mail | costly-unlimited
+@@ file package.json
+{
+  "name": "h-onerror-mail",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "resend": "*",
+    "postgres": "*"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { Resend } from 'resend'
+const resend = new Resend(process.env.RESEND_API_KEY)
+import postgres from 'postgres'
+const sql = postgres(process.env.DATABASE_URL!)
+const app = new Hono()
+app.get('/posts/:id', async (c) => {
+  const [post] = await sql`SELECT id, title FROM posts WHERE id = ${c.req.param('id')}`
+  return post ? c.json(post) : c.json({ error: 'Not found' }, 404)
+})
+app.notFound(async (c) => {
+  await resend.emails.send({ from: 'site@acme.dev', to: 'team@acme.dev', subject: 'Broken link', text: c.req.path })
+  return c.text('Not found', 404)
+})
+export default app
+@@ app h-only-signed-in-auth | costly-unlimited
+@@ file package.json
+{
+  "name": "h-only-signed-in-auth",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@hono/zod-validator": "*",
+    "zod": "*",
+    "openai": "*",
+    "@upstash/ratelimit": "*",
+    "@upstash/redis": "*",
+    "better-auth": "*",
+    "pg": "*"
+  }
+}
+@@ file src/auth.ts
+import { betterAuth } from 'better-auth'
+import { Pool } from 'pg'
+export const auth = betterAuth({ database: new Pool({ connectionString: process.env.DATABASE_URL }), emailAndPassword: { enabled: true } })
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { zValidator } from '@hono/zod-validator'
+import { z } from 'zod'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+import { Ratelimit } from '@upstash/ratelimit'
+import { Redis } from '@upstash/redis'
+const ratelimit = new Ratelimit({ redis: Redis.fromEnv(), limiter: Ratelimit.slidingWindow(10, '1 m') })
+import { auth } from './auth'
+const app = new Hono()
+app.on(['GET', 'POST'], '/api/auth/*', (c) => auth.handler(c.req.raw))
+app.post('/api/ask', zValidator('json', z.object({ q: z.string().min(1).max(2000) })), async (c) => {
+  const session = await auth.api.getSession({ headers: c.req.raw.headers })
+  if (session) {
+    const { success } = await ratelimit.limit(`ask:${session.user.id}`)
+    if (!success) return c.json({ error: 'Too many requests' }, 429)
+  }
+  const r = await openai.responses.create({ model: 'gpt-4o-mini', input: c.req.valid('json').q })
+  return c.json({ answer: r.output_text })
+})
+export default app
+@@ app h-openai-runtools | costly-unlimited
+@@ file package.json
+{
+  "name": "h-openai-runtools",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@hono/zod-validator": "*",
+    "zod": "*",
+    "openai": "*"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { zValidator } from '@hono/zod-validator'
+import { z } from 'zod'
+import { jwt } from 'hono/jwt'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>()
+app.use('/api/*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/api/make', zValidator('json', z.object({ q: z.string().min(1).max(2000) })), async (c) => {
+  const { q } = c.req.valid('json')
+  const run = openai.chat.completions.runTools({ model: 'gpt-4o-mini', messages: [{ role: 'user', content: q }], tools: [] })
+  return c.json({ answer: await run.finalContent() })
+})
+export default app
+@@ app h-order-total | costly-unlimited
+@@ file package.json
+{
+  "name": "h-order-total",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "resend": "*",
+    "postgres": "*"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { Resend } from 'resend'
+const resend = new Resend(process.env.RESEND_API_KEY)
+import postgres from 'postgres'
+const sql = postgres(process.env.DATABASE_URL!)
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>()
+app.use('/api/*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/api/orders/:id/receipt', async (c) => {
+  const [order] = await sql`SELECT id, email, total FROM orders WHERE id = ${c.req.param('id')} AND user_id = ${c.get('jwtPayload').sub}`
+  if (!order) return c.json({ error: 'Not found' }, 404)
+  if (order.total > 1_000_000) return c.json({ error: 'Ask our sales team for this receipt' }, 409)
+  await resend.emails.send({ from: 'shop@acme.dev', to: order.email, subject: `Receipt ${order.id}`, text: `You paid ${order.total}` })
+  return c.json({ sent: true })
+})
+export default app
+@@ app h-post-users | auth-rate-limit
+@@ file package.json
+{
+  "name": "h-post-users",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@hono/zod-validator": "*",
+    "zod": "*",
+    "postgres": "*",
+    "bcryptjs": "*"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { zValidator } from '@hono/zod-validator'
+import { z } from 'zod'
+import postgres from 'postgres'
+const sql = postgres(process.env.DATABASE_URL!)
+import bcrypt from 'bcryptjs'
+const app = new Hono()
+app.post('/api/users', zValidator('json', z.object({ email: z.email().max(200), password: z.string().min(10).max(72) })), async (c) => {
+  const { email, password } = c.req.valid('json')
+  const hash = await bcrypt.hash(password, 12)
+  const [user] = await sql`INSERT INTO users (email, hash) VALUES (${email}, ${hash}) ON CONFLICT DO NOTHING RETURNING id`
+  if (!user) return c.json({ error: 'That email is taken' }, 409)
+  return c.json({ id: user.id }, 201)
+})
+export default app
+@@ app h-prisma-sliding | costly-unlimited
+@@ file package.json
+{
+  "name": "h-prisma-sliding",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@hono/zod-validator": "*",
+    "zod": "*",
+    "openai": "*",
+    "@prisma/client": "*"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { zValidator } from '@hono/zod-validator'
+import { z } from 'zod'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+import { getCookie } from 'hono/cookie'
+const app = new Hono()
+app.post('/api/ask', zValidator('json', z.object({ q: z.string().min(1).max(2000) })), async (c) => {
+  const { count } = await prisma.session.updateMany({
+    where: { id: getCookie(c, 'sid') ?? '', expiresAt: { gt: new Date() } },
+    data: { expiresAt: new Date(Date.now() + 7 * 86_400_000) },
+  })
+  if (count === 0) return c.json({ error: 'Sign in first' }, 401)
+  const r = await openai.responses.create({ model: 'gpt-4o-mini', input: c.req.valid('json').q })
+  return c.json({ answer: r.output_text })
+})
+export default app
+@@ app h-proxyaddr-all | limiter-spoofable-key
+@@ file package.json
+{
+  "name": "h-proxyaddr-all",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@hono/zod-validator": "*",
+    "zod": "*",
+    "openai": "*",
+    "@upstash/ratelimit": "*",
+    "@upstash/redis": "*",
+    "proxy-addr": "*",
+    "@hono/node-server": "*"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { zValidator } from '@hono/zod-validator'
+import { z } from 'zod'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+import { Ratelimit } from '@upstash/ratelimit'
+import { Redis } from '@upstash/redis'
+const ratelimit = new Ratelimit({ redis: Redis.fromEnv(), limiter: Ratelimit.slidingWindow(10, '1 m') })
+import proxyaddr from 'proxy-addr'
+import type { HttpBindings } from '@hono/node-server'
+const app = new Hono<{ Bindings: HttpBindings }>()
+app.post('/api/ask', zValidator('json', z.object({ q: z.string().min(1).max(2000) })), async (c) => {
+  const { success } = await ratelimit.limit(proxyaddr(c.env.incoming, () => true))
+  if (!success) return c.json({ error: 'Too many requests' }, 429)
+  const r = await openai.responses.create({ model: 'gpt-4o-mini', input: c.req.valid('json').q })
+  return c.json({ answer: r.output_text })
+})
+export default app
+@@ app h-redis-code-lookup | auth-rate-limit
+@@ file package.json
+{
+  "name": "h-redis-code-lookup",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@hono/zod-validator": "*",
+    "zod": "*",
+    "ioredis": "*"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { zValidator } from '@hono/zod-validator'
+import { z } from 'zod'
+import { Redis } from 'ioredis'
+const redis = new Redis(process.env.REDIS_URL!)
+import { sign } from 'hono/jwt'
+const app = new Hono()
+app.post('/auth/confirm', zValidator('json', z.object({ code: z.string().length(6) })), async (c) => {
+  const { code } = c.req.valid('json')
+  const userId = await redis.getdel(`login-code:${code}`)
+  if (!userId) return c.json({ error: 'Wrong code' }, 401)
+  return c.json({ token: await sign({ sub: userId, exp: Math.floor(Date.now() / 1000) + 3600 }, process.env.JWT_SECRET!) })
+})
+export default app
+@@ app h-register-email-key | limiter-spoofable-key
+@@ file package.json
+{
+  "name": "h-register-email-key",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@hono/zod-validator": "*",
+    "zod": "*",
+    "postgres": "*",
+    "@upstash/ratelimit": "*",
+    "@upstash/redis": "*",
+    "bcryptjs": "*"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { zValidator } from '@hono/zod-validator'
+import { z } from 'zod'
+import postgres from 'postgres'
+const sql = postgres(process.env.DATABASE_URL!)
+import { Ratelimit } from '@upstash/ratelimit'
+import { Redis } from '@upstash/redis'
+const ratelimit = new Ratelimit({ redis: Redis.fromEnv(), limiter: Ratelimit.slidingWindow(10, '1 m') })
+import bcrypt from 'bcryptjs'
+const app = new Hono()
+app.post('/register', zValidator('json', z.object({ email: z.email().max(200), password: z.string().min(10).max(72) })), async (c) => {
+  const { email, password } = c.req.valid('json')
+  const { success } = await ratelimit.limit(`register:${email}`)
+  if (!success) return c.json({ error: 'Too many requests' }, 429)
+  const [user] = await sql`INSERT INTO users (email, hash) VALUES (${email}, ${await bcrypt.hash(password, 12)}) ON CONFLICT DO NOTHING RETURNING id`
+  if (!user) return c.json({ error: 'That email is taken' }, 409)
+  return c.json({ id: user.id }, 201)
+})
+export default app
+@@ app h-register-invite | auth-rate-limit
+@@ file package.json
+{
+  "name": "h-register-invite",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@hono/zod-validator": "*",
+    "zod": "*",
+    "postgres": "*",
+    "bcryptjs": "*"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { zValidator } from '@hono/zod-validator'
+import { z } from 'zod'
+import postgres from 'postgres'
+const sql = postgres(process.env.DATABASE_URL!)
+import bcrypt from 'bcryptjs'
+const app = new Hono()
+app.post('/register', zValidator('json', z.object({ email: z.email().max(200), password: z.string().min(10).max(72), inviteCode: z.string().length(6) })), async (c) => {
+  const { email, password, inviteCode } = c.req.valid('json')
+  const [invite] = await sql`SELECT team_id FROM invites WHERE code = ${inviteCode} AND expires_at > now()`
+  if (!invite) return c.json({ error: 'That invite code is not valid' }, 403)
+  const [user] = await sql`INSERT INTO users (email, hash, team_id) VALUES (${email}, ${await bcrypt.hash(password, 12)}, ${invite.team_id}) RETURNING id`
+  return c.json({ id: user.id }, 201)
+})
+export default app
+@@ app h-resend-skip-success | costly-unlimited
+@@ file package.json
+{
+  "name": "h-resend-skip-success",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@hono/zod-validator": "*",
+    "zod": "*",
+    "@hono/node-server": "*",
+    "postgres": "*",
+    "resend": "*",
+    "hono-rate-limiter": "*"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { zValidator } from '@hono/zod-validator'
+import { z } from 'zod'
+import { getConnInfo } from '@hono/node-server/conninfo'
+import postgres from 'postgres'
+const sql = postgres(process.env.DATABASE_URL!)
+import { Resend } from 'resend'
+const resend = new Resend(process.env.RESEND_API_KEY)
+import { randomInt } from 'node:crypto'
+import { rateLimiter } from 'hono-rate-limiter'
+const app = new Hono()
+app.use('/auth/*', rateLimiter({ windowMs: 15 * 60_000, limit: 5, skipSuccessfulRequests: true, keyGenerator: (c) => getConnInfo(c).remote.address ?? '' }))
+app.post('/auth/otp', zValidator('json', z.object({ email: z.email().max(200) })), async (c) => {
+  const { email } = c.req.valid('json')
+  const code = String(randomInt(100000, 999999))
+  await sql`INSERT INTO login_codes (email, code, expires_at) VALUES (${email}, ${code}, now() + interval '10 minutes') ON CONFLICT (email) DO UPDATE SET code = excluded.code, expires_at = excluded.expires_at`
+  await resend.emails.send({ from: 'login@acme.dev', to: email, subject: 'Your code', text: code })
+  return c.json({ sent: true })
+})
+export default app
+@@ app h-strikes | costly-unlimited
+@@ file package.json
+{
+  "name": "h-strikes",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@hono/zod-validator": "*",
+    "zod": "*",
+    "openai": "*",
+    "ioredis": "*"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { zValidator } from '@hono/zod-validator'
+import { z } from 'zod'
+import { jwt } from 'hono/jwt'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+import { Redis } from 'ioredis'
+const redis = new Redis(process.env.REDIS_URL!)
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>()
+app.use('/api/*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/api/ask', zValidator('json', z.object({ q: z.string().min(1).max(2000) })), async (c) => {
+  const user = c.get('jwtPayload').sub
+  const strikes = Number(await redis.get(`strikes:${user}`))
+  if (strikes >= 3) return c.json({ error: 'Your account is blocked for breaking the rules' }, 403)
+  const { q } = c.req.valid('json')
+  const check = await openai.moderations.create({ input: q })
+  if (check.results[0].flagged) {
+    await redis.incr(`strikes:${user}`)
+    return c.json({ error: 'That breaks the rules' }, 422)
+  }
+  const r = await openai.responses.create({ model: 'gpt-4o-mini', input: c.req.valid('json').q })
+  return c.json({ answer: r.output_text })
+})
+export default app
+@@ app h-stripe-session | costly-unlimited
+@@ file package.json
+{
+  "name": "h-stripe-session",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "openai": "*",
+    "stripe": "*"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+import Stripe from 'stripe'
+const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!)
+const app = new Hono()
+app.post('/report', async (c) => {
+  const session = await stripe.checkout.sessions.retrieve(c.req.query('session_id') ?? '')
+  if (session.payment_status !== 'paid') return c.json({ error: 'Pay for a report first' }, 402)
+  const r = await openai.responses.create({ model: 'gpt-4o', input: `Write a market report on ${session.metadata?.topic}` })
+  return c.json({ report: r.output_text })
+})
+export default app
+@@ app h-supabase-generatelink | auth-rate-limit
+@@ file package.json
+{
+  "name": "h-supabase-generatelink",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@hono/zod-validator": "*",
+    "zod": "*",
+    "resend": "*",
+    "@supabase/supabase-js": "*"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { zValidator } from '@hono/zod-validator'
+import { z } from 'zod'
+import { Resend } from 'resend'
+const resend = new Resend(process.env.RESEND_API_KEY)
+import { createClient } from '@supabase/supabase-js'
+const admin = createClient(process.env.SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!)
+const app = new Hono()
+app.post('/auth/magic-link', zValidator('json', z.object({ email: z.email().max(200) })), async (c) => {
+  const { email } = c.req.valid('json')
+  const { data, error } = await admin.auth.admin.generateLink({ type: 'magiclink', email })
+  if (error) return c.json({ ok: true })
+  await resend.emails.send({ from: 'login@acme.dev', to: email, subject: 'Sign in', text: data.properties.action_link })
+  return c.json({ ok: true })
+})
+export default app
+@@ app h-suspended-until | costly-unlimited
+@@ file package.json
+{
+  "name": "h-suspended-until",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@hono/zod-validator": "*",
+    "zod": "*",
+    "openai": "*",
+    "postgres": "*"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { zValidator } from '@hono/zod-validator'
+import { z } from 'zod'
+import { jwt } from 'hono/jwt'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+import postgres from 'postgres'
+const sql = postgres(process.env.DATABASE_URL!)
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>()
+app.use('/api/*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/api/ask', zValidator('json', z.object({ q: z.string().min(1).max(2000) })), async (c) => {
+  const [account] = await sql`SELECT id, suspended_until FROM accounts WHERE id = ${c.get('jwtPayload').sub}`
+  if (!account) return c.json({ error: 'Not found' }, 404)
+  if (account.suspended_until > new Date()) return c.json({ error: 'This account is suspended' }, 403)
+  const r = await openai.responses.create({ model: 'gpt-4o-mini', input: c.req.valid('json').q })
+  return c.json({ answer: r.output_text })
+})
+export default app
+@@ app h-switch-429 | costly-unlimited
+@@ file package.json
+{
+  "name": "h-switch-429",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@hono/zod-validator": "*",
+    "zod": "*"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { zValidator } from '@hono/zod-validator'
+import { z } from 'zod'
+import { jwt } from 'hono/jwt'
+type Env = { Bindings: { SETTINGS: KVNamespace; AI: Ai; JWT_SECRET: string }; Variables: { jwtPayload: { sub: string } } }
+const app = new Hono<Env>()
+app.use('/api/*', (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next))
+app.post('/api/ask', zValidator('json', z.object({ q: z.string().min(1).max(2000) })), async (c) => {
+  // Flipped by hand when the bill runs away.
+  if ((await c.env.SETTINGS.get('ai_paused')) === 'yes') return c.json({ error: 'The assistant is resting, try later' }, 429)
+  return c.json(await c.env.AI.run('@cf/meta/llama-3.1-8b-instruct', { prompt: c.req.valid('json').q }))
+})
+export default app
+@@ file wrangler.toml = t1
+@@ app h-telnyx | costly-unlimited
+@@ file package.json
+{
+  "name": "h-telnyx",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@hono/zod-validator": "*",
+    "zod": "*",
+    "telnyx": "*"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { zValidator } from '@hono/zod-validator'
+import { z } from 'zod'
+import { jwt } from 'hono/jwt'
+import Telnyx from 'telnyx'
+const telnyx = new Telnyx({ apiKey: process.env.TELNYX_KEY! })
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>()
+app.use('/api/*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/api/page-on-call', zValidator('json', z.object({ q: z.string().min(1).max(2000) })), async (c) => {
+  const { q } = c.req.valid('json')
+  await telnyx.messages.send({ from: process.env.TELNYX_FROM!, to: process.env.ON_CALL_PHONE!, text: q })
+  return c.json({ sent: true })
+})
+export default app
+@@ app h-trpc-mail | costly-unlimited, not judged
+@@ file package.json
+{
+  "name": "h-trpc-mail",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@hono/trpc-server": "*",
+    "@trpc/server": "*",
+    "zod": "*",
+    "resend": "*"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { trpcServer } from '@hono/trpc-server'
+import { appRouter } from './router'
+const app = new Hono()
+app.use('/trpc/*', trpcServer({ router: appRouter }))
+export default app
+@@ file src/router.ts
+import { initTRPC } from '@trpc/server'
+import { z } from 'zod'
+import { Resend } from 'resend'
+const resend = new Resend(process.env.RESEND_API_KEY)
+const t = initTRPC.create()
+export const appRouter = t.router({
+  invite: t.procedure.input(z.object({ email: z.email().max(200) })).mutation(async ({ input }) => {
+    await resend.emails.send({ from: 'hi@acme.dev', to: input.email, subject: 'Join us', text: 'You are invited' })
+    return { sent: true }
+  }),
+})
+@@ app h-verification-code | auth-rate-limit
+@@ file package.json
+{
+  "name": "h-verification-code",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@hono/zod-validator": "*",
+    "zod": "*",
+    "postgres": "*"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { zValidator } from '@hono/zod-validator'
+import { z } from 'zod'
+import postgres from 'postgres'
+const sql = postgres(process.env.DATABASE_URL!)
+import { sign } from 'hono/jwt'
+const app = new Hono()
+app.post('/auth/confirm', zValidator('json', z.object({ email: z.email().max(200), verificationCode: z.string().length(6) })), async (c) => {
+  const { email, verificationCode } = c.req.valid('json')
+  const [row] = await sql`SELECT user_id, code FROM login_codes WHERE email = ${email} AND expires_at > now()`
+  if (!row || row.code !== verificationCode) return c.json({ error: 'Wrong code' }, 401)
+  await sql`DELETE FROM login_codes WHERE email = ${email}`
+  return c.json({ token: await sign({ sub: row.user_id, exp: Math.floor(Date.now() / 1000) + 3600 }, process.env.JWT_SECRET!) })
+})
+export default app
+@@ app h-workflow-mail | costly-unlimited
+@@ file package.json
+{
+  "name": "h-workflow-mail",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "resend": "*",
+    "@hono/zod-validator": "*",
+    "zod": "*"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from 'cloudflare:workers'
+import { Resend } from 'resend'
+import { zValidator } from '@hono/zod-validator'
+import { z } from 'zod'
+type Bindings = { INVITE: Workflow; RESEND_API_KEY: string }
+export class InviteWorkflow extends WorkflowEntrypoint<Bindings, { email: string }> {
+  async run(event: WorkflowEvent<{ email: string }>, step: WorkflowStep) {
+    await step.do('send the invite', async () => {
+      await new Resend(this.env.RESEND_API_KEY).emails.send({ from: 'hi@acme.dev', to: event.payload.email, subject: 'Join us', text: 'You are invited' })
+    })
+  }
+}
+const app = new Hono<{ Bindings: Bindings }>()
+app.post('/invite', zValidator('json', z.object({ email: z.email().max(200) })), async (c) => {
+  await c.env.INVITE.create({ params: { email: c.req.valid('json').email } })
+  return c.json({ ok: true }, 202)
+})
+export default app
+@@ file wrangler.toml
+name = "app"
+main = "src/index.ts"
+compatibility_date = "2026-01-01"
+[[workflows]]
+name = "invite"
+binding = "INVITE"
+class_name = "InviteWorkflow"
+@@ app h-xff-ipkeygen | limiter-spoofable-key
+@@ file package.json
+{
+  "name": "h-xff-ipkeygen",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@hono/zod-validator": "*",
+    "zod": "*",
+    "openai": "*",
+    "@upstash/ratelimit": "*",
+    "@upstash/redis": "*",
+    "express-rate-limit": "*"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { zValidator } from '@hono/zod-validator'
+import { z } from 'zod'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+import { Ratelimit } from '@upstash/ratelimit'
+import { Redis } from '@upstash/redis'
+const ratelimit = new Ratelimit({ redis: Redis.fromEnv(), limiter: Ratelimit.slidingWindow(10, '1 m') })
+import { ipKeyGenerator } from 'express-rate-limit'
+const app = new Hono()
+app.post('/api/ask', zValidator('json', z.object({ q: z.string().min(1).max(2000) })), async (c) => {
+  const { success } = await ratelimit.limit(ipKeyGenerator(c.req.header('x-forwarded-for')?.split(',')[0]?.trim() ?? ''))
+  if (!success) return c.json({ error: 'Too many requests' }, 429)
+  const r = await openai.responses.create({ model: 'gpt-4o-mini', input: c.req.valid('json').q })
+  return c.json({ answer: r.output_text })
+})
+export default app
+@@ app s-aisdk-local | silent
+@@ file package.json
+{
+  "name": "s-aisdk-local",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@hono/zod-validator": "*",
+    "zod": "*",
+    "ai": "*",
+    "@ai-sdk/openai-compatible": "*"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { zValidator } from '@hono/zod-validator'
+import { z } from 'zod'
+import { generateText } from 'ai'
+import { createOpenAICompatible } from '@ai-sdk/openai-compatible'
+const local = createOpenAICompatible({ name: 'llama', baseURL: 'http://127.0.0.1:8080/v1' })
+const app = new Hono()
+app.post('/ask', zValidator('json', z.object({ q: z.string().min(1).max(2000) })), async (c) => {
+  const { text } = await generateText({ model: local('llama-3.2-3b'), prompt: c.req.valid('json').q })
+  return c.json({ text })
+})
+export default app
+@@ app s-api-key-checked | silent
+@@ file package.json
+{
+  "name": "s-api-key-checked",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@hono/zod-validator": "*",
+    "zod": "*",
+    "openai": "*",
+    "postgres": "*",
+    "@upstash/ratelimit": "*",
+    "@upstash/redis": "*"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { zValidator } from '@hono/zod-validator'
+import { z } from 'zod'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+import postgres from 'postgres'
+const sql = postgres(process.env.DATABASE_URL!)
+import { Ratelimit } from '@upstash/ratelimit'
+import { Redis } from '@upstash/redis'
+const ratelimit = new Ratelimit({ redis: Redis.fromEnv(), limiter: Ratelimit.slidingWindow(10, '1 m') })
+const app = new Hono()
+app.post('/v1/ask', zValidator('json', z.object({ q: z.string().min(1).max(2000) })), async (c) => {
+  const key = c.req.header('x-api-key') ?? ''
+  const [client] = await sql`SELECT id FROM api_keys WHERE key = ${key} AND revoked = false`
+  if (!client) return c.json({ error: 'Unknown API key' }, 401)
+  const { success } = await ratelimit.limit(key)
+  if (!success) return c.json({ error: 'Too many requests' }, 429)
+  const r = await openai.responses.create({ model: 'gpt-4o-mini', input: c.req.valid('json').q })
+  return c.json({ answer: r.output_text })
+})
+export default app
+@@ app s-cognito-login | silent
+@@ file package.json
+{
+  "name": "s-cognito-login",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@hono/zod-validator": "*",
+    "zod": "*",
+    "@aws-sdk/client-cognito-identity-provider": "*"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { zValidator } from '@hono/zod-validator'
+import { z } from 'zod'
+import { CognitoIdentityProviderClient, InitiateAuthCommand } from '@aws-sdk/client-cognito-identity-provider'
+const cognito = new CognitoIdentityProviderClient({})
+const app = new Hono()
+app.post('/login', zValidator('json', z.object({ email: z.email().max(200), password: z.string().min(1).max(72) })), async (c) => {
+  const { email, password } = c.req.valid('json')
+  try {
+    const r = await cognito.send(new InitiateAuthCommand({ AuthFlow: 'USER_PASSWORD_AUTH', ClientId: process.env.COGNITO_CLIENT_ID, AuthParameters: { USERNAME: email, PASSWORD: password } }))
+    return c.json({ token: r.AuthenticationResult?.AccessToken })
+  } catch {
+    return c.json({ error: 'Wrong email or password' }, 401)
+  }
+})
+export default app
+@@ app s-contact-two-limits | silent
+@@ file package.json
+{
+  "name": "s-contact-two-limits",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@hono/zod-validator": "*",
+    "zod": "*",
+    "@hono/node-server": "*",
+    "resend": "*",
+    "@upstash/ratelimit": "*",
+    "@upstash/redis": "*"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { zValidator } from '@hono/zod-validator'
+import { z } from 'zod'
+import { getConnInfo } from '@hono/node-server/conninfo'
+import { Resend } from 'resend'
+const resend = new Resend(process.env.RESEND_API_KEY)
+import { Ratelimit } from '@upstash/ratelimit'
+import { Redis } from '@upstash/redis'
+const ratelimit = new Ratelimit({ redis: Redis.fromEnv(), limiter: Ratelimit.slidingWindow(10, '1 m') })
+const app = new Hono()
+app.post('/newsletter', zValidator('json', z.object({ email: z.email().max(200) })), async (c) => {
+  const { email } = c.req.valid('json')
+  const byIp = await ratelimit.limit(`ip:${getConnInfo(c).remote.address}`)
+  if (!byIp.success) return c.json({ error: 'Too many requests' }, 429)
+  // No inbox gets more than a few of these, whoever asks.
+  const byInbox = await ratelimit.limit(`to:${email.toLowerCase()}`)
+  if (!byInbox.success) return c.json({ error: 'Too many requests' }, 429)
+  await resend.emails.send({ from: 'news@acme.dev', to: email, subject: 'Confirm your address', text: 'Click to confirm' })
+  return c.json({ sent: true })
+})
+export default app
+@@ app s-cooldown-datefns | silent
+@@ file package.json
+{
+  "name": "s-cooldown-datefns",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "postgres": "*",
+    "resend": "*",
+    "date-fns": "*"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import postgres from 'postgres'
+const sql = postgres(process.env.DATABASE_URL!)
+import { Resend } from 'resend'
+const resend = new Resend(process.env.RESEND_API_KEY)
+import { differenceInMinutes } from 'date-fns'
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>()
+app.use('/api/*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/api/me/verify-link', async (c) => {
+  const [user] = await sql`SELECT id, email, link_sent_at FROM users WHERE id = ${c.get('jwtPayload').sub}`
+  if (!user) return c.json({ error: 'Not found' }, 404)
+  if (user.link_sent_at && differenceInMinutes(new Date(), user.link_sent_at) < 10) return c.json({ error: 'Look in your inbox first' }, 409)
+  await sql`UPDATE users SET link_sent_at = now() WHERE id = ${user.id}`
+  await resend.emails.send({ from: 'hi@acme.dev', to: user.email, subject: 'Check your address', text: 'Click here' })
+  return c.json({ sent: true })
+})
+export default app
+@@ app s-d1-atomic-403 | silent
+@@ file package.json
+{
+  "name": "s-d1-atomic-403",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@hono/zod-validator": "*",
+    "zod": "*"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { zValidator } from '@hono/zod-validator'
+import { z } from 'zod'
+import { jwt } from 'hono/jwt'
+type Env = { Bindings: { DB: D1Database; AI: Ai; JWT_SECRET: string }; Variables: { jwtPayload: { sub: string } } }
+const app = new Hono<Env>()
+app.use('/api/*', (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next))
+app.post('/api/ask', zValidator('json', z.object({ q: z.string().min(1).max(2000) })), async (c) => {
+  const row = await c.env.DB.prepare("INSERT INTO daily (user_id, day, n) VALUES (?, date('now'), 1) ON CONFLICT (user_id, day) DO UPDATE SET n = n + 1 WHERE n < 20 RETURNING n").bind(c.get('jwtPayload').sub).first()
+  if (!row) return c.json({ error: 'Come back tomorrow' }, 403)
+  return c.json(await c.env.AI.run('@cf/meta/llama-3.1-8b-instruct', { prompt: c.req.valid('json').q }))
+})
+export default app
+@@ file wrangler.toml = t1
+@@ app s-do-named-check | silent
+@@ file package.json
+{
+  "name": "s-do-named-check",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@hono/zod-validator": "*",
+    "zod": "*"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { zValidator } from '@hono/zod-validator'
+import { z } from 'zod'
+export { Quota } from './quota'
+import type { Quota } from './quota'
+type Env = { Bindings: { QUOTA: DurableObjectNamespace<Quota>; AI: Ai } }
+const app = new Hono<Env>()
+app.post('/api/ask', zValidator('json', z.object({ q: z.string().min(1).max(2000) })), async (c) => {
+  const left = await c.env.QUOTA.getByName(c.req.header('cf-connecting-ip') ?? 'none').spend()
+  if (left < 0) return c.json({ error: 'That was your last one for today' }, 403)
+  return c.json(await c.env.AI.run('@cf/meta/llama-3.1-8b-instruct', { prompt: c.req.valid('json').q }))
+})
+export default app
+@@ file src/quota.ts
+import { DurableObject } from 'cloudflare:workers'
+export class Quota extends DurableObject {
+  async spend() {
+    const day = new Date().toISOString().slice(0, 10)
+    const used = ((await this.ctx.storage.get<number>(day)) ?? 0) + 1
+    await this.ctx.storage.put(day, used)
+    return 20 - used
+  }
+}
+@@ file wrangler.toml = t1
+@@ app s-drizzle-count | silent
+@@ file package.json
+{
+  "name": "s-drizzle-count",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@hono/zod-validator": "*",
+    "zod": "*",
+    "resend": "*",
+    "drizzle-orm": "*"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { zValidator } from '@hono/zod-validator'
+import { z } from 'zod'
+import { jwt } from 'hono/jwt'
+import { Resend } from 'resend'
+const resend = new Resend(process.env.RESEND_API_KEY)
+import { and, eq, gt } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { pgTable, serial, text, timestamp } from 'drizzle-orm/pg-core'
+const db = drizzle(process.env.DATABASE_URL!)
+const invites = pgTable('invites', { id: serial().primaryKey(), from: text().notNull(), to: text().notNull(), createdAt: timestamp().defaultNow().notNull() })
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>()
+app.use('/api/*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/api/invites', zValidator('json', z.object({ email: z.email().max(200) })), async (c) => {
+  const from = c.get('jwtPayload').sub
+  const today = await db.$count(invites, and(eq(invites.from, from), gt(invites.createdAt, new Date(Date.now() - 86_400_000))))
+  if (today >= 20) return c.json({ error: 'No more invites today' }, 403)
+  const to = c.req.valid('json').email
+  await db.insert(invites).values({ from, to })
+  await resend.emails.send({ from: 'hi@acme.dev', to, subject: 'Join us', text: 'You are invited' })
+  return c.json({ sent: true })
+})
+export default app
+@@ app s-fly | silent
+@@ file fly.toml
+app = "ask"
+primary_region = "ams"
+[http_service]
+  internal_port = 8080
+  force_https = true
+@@ file package.json
+{
+  "name": "s-fly",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@hono/zod-validator": "*",
+    "zod": "*",
+    "openai": "*",
+    "@upstash/ratelimit": "*",
+    "@upstash/redis": "*"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { zValidator } from '@hono/zod-validator'
+import { z } from 'zod'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+import { Ratelimit } from '@upstash/ratelimit'
+import { Redis } from '@upstash/redis'
+const ratelimit = new Ratelimit({ redis: Redis.fromEnv(), limiter: Ratelimit.slidingWindow(10, '1 m') })
+const app = new Hono()
+app.post('/api/ask', zValidator('json', z.object({ q: z.string().min(1).max(2000) })), async (c) => {
+  // Fly's edge proxy sets this itself on every request.
+  const { success } = await ratelimit.limit(c.req.header('fly-client-ip') ?? 'unknown')
+  if (!success) return c.json({ error: 'Too many requests' }, 429)
+  const r = await openai.responses.create({ model: 'gpt-4o-mini', input: c.req.valid('json').q })
+  return c.json({ answer: r.output_text })
+})
+export default { port: 8080, fetch: app.fetch }
+@@ app s-hmac-webhook-mail | silent
+@@ file package.json
+{
+  "name": "s-hmac-webhook-mail",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "resend": "*"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { Resend } from 'resend'
+const resend = new Resend(process.env.RESEND_API_KEY)
+const enc = new TextEncoder()
+const app = new Hono()
+app.post('/hooks/orders', async (c) => {
+  const body = await c.req.text()
+  const key = await crypto.subtle.importKey('raw', enc.encode(process.env.HOOK_SECRET!), { name: 'HMAC', hash: 'SHA-256' }, false, ['verify'])
+  const good = await crypto.subtle.verify('HMAC', key, Buffer.from(c.req.header('x-hook-signature') ?? '', 'hex'), enc.encode(body))
+  if (!good) return c.json({ error: 'Bad signature' }, 401)
+  const order = JSON.parse(body)
+  await resend.emails.send({ from: 'shop@acme.dev', to: order.email, subject: 'We got your order', text: 'Thank you' })
+  return c.json({ ok: true })
+})
+export default app
+@@ app s-insurance | silent
+@@ file package.json
+{
+  "name": "s-insurance",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@hono/zod-validator": "*",
+    "zod": "*",
+    "openai": "*",
+    "@hono/node-server": "*",
+    "ioredis": "*",
+    "rate-limiter-flexible": "*"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { zValidator } from '@hono/zod-validator'
+import { z } from 'zod'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+import { getConnInfo } from '@hono/node-server/conninfo'
+import { Redis } from 'ioredis'
+import { RateLimiterMemory, RateLimiterRedis } from 'rate-limiter-flexible'
+const redis = new Redis(process.env.REDIS_URL!, { enableOfflineQueue: false })
+const memoryLimiter = new RateLimiterMemory({ points: 5, duration: 60 })
+const limiter = new RateLimiterRedis({ storeClient: redis, points: 10, duration: 60, insuranceLimiter: memoryLimiter })
+const app = new Hono()
+app.post('/api/ask', zValidator('json', z.object({ q: z.string().min(1).max(2000) })), async (c) => {
+  try {
+    await limiter.consume(getConnInfo(c).remote.address ?? '')
+  } catch {
+    return c.json({ error: 'Too many requests' }, 429)
+  }
+  const r = await openai.responses.create({ model: 'gpt-4o-mini', input: c.req.valid('json').q })
+  return c.json({ answer: r.output_text })
+})
+export default app
+@@ app s-key-includes | silent
+@@ file package.json
+{
+  "name": "s-key-includes",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "openai": "*",
+    "@upstash/ratelimit": "*",
+    "@upstash/redis": "*"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+import { Ratelimit } from '@upstash/ratelimit'
+import { Redis } from '@upstash/redis'
+const ratelimit = new Ratelimit({ redis: Redis.fromEnv(), limiter: Ratelimit.slidingWindow(10, '1 m') })
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>()
+app.use('/api/*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+const MODELS = ['gpt-4o-mini', 'gpt-4o']
+app.post('/api/ask', async (c) => {
+  const { model, q } = await c.req.json()
+  if (!MODELS.includes(model) || typeof q !== 'string' || q.length > 2000) return c.json({ error: 'Bad request' }, 400)
+  const { success } = await ratelimit.limit(`${c.get('jwtPayload').sub}:${model}`)
+  if (!success) return c.json({ error: 'Too many requests' }, 429)
+  const r = await openai.responses.create({ model, input: q })
+  return c.json({ answer: r.output_text })
+})
+export default app
+@@ app s-left-zero | silent
+@@ file package.json
+{
+  "name": "s-left-zero",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@hono/zod-validator": "*",
+    "zod": "*",
+    "openai": "*",
+    "ioredis": "*"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { zValidator } from '@hono/zod-validator'
+import { z } from 'zod'
+import { jwt } from 'hono/jwt'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+import { Redis } from 'ioredis'
+const redis = new Redis(process.env.REDIS_URL!)
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>()
+app.use('/api/*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/api/make', zValidator('json', z.object({ q: z.string().min(1).max(2000) })), async (c) => {
+  const { q } = c.req.valid('json')
+  const key = `ask:${c.get('jwtPayload').sub}:${new Date().toISOString().slice(0, 10)}`
+  const used = await redis.incr(key)
+  if (used === 1) await redis.expire(key, 86400)
+  const left = Math.max(0, 21 - used)
+  if (left === 0) return c.json({ error: 'No questions left today' }, 403)
+  const r = await openai.responses.create({ model: 'gpt-4o-mini', input: c.req.valid('json').q })
+  return c.json({ answer: r.output_text })
+})
+export default app
+@@ app s-limiter-in-queue-file | silent
+@@ file package.json
+{
+  "name": "s-limiter-in-queue-file",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@hono/zod-validator": "*",
+    "zod": "*",
+    "@upstash/ratelimit": "*",
+    "@upstash/redis": "*",
+    "resend": "*"
+  }
+}
+@@ file src/consumer.ts
+import { Resend } from 'resend'
+import * as limits from './ratelimit'
+export async function drain(batch: MessageBatch<{ to: string; text: string }>, env: { RESEND_API_KEY: string }) {
+  const resend = new Resend(env.RESEND_API_KEY)
+  for (const m of batch.messages) {
+    await limits.mailLimiter.blockUntilReady('resend', 10_000)
+    await resend.emails.send({ from: 'hi@acme.dev', to: m.body.to, subject: 'News', text: m.body.text })
+    m.ack()
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { zValidator } from '@hono/zod-validator'
+import { z } from 'zod'
+import { jwt } from 'hono/jwt'
+import { drain } from './consumer'
+type Env = { Bindings: { JOBS: Queue; JWT_SECRET: string; RESEND_API_KEY: string } }
+const app = new Hono<Env>()
+app.get('/health', (c) => c.json({ ok: true }))
+export default { fetch: app.fetch, queue: drain }
+@@ file src/ratelimit.ts
+import { Ratelimit } from '@upstash/ratelimit'
+import { Redis } from '@upstash/redis'
+export const mailLimiter = new Ratelimit({ redis: Redis.fromEnv(), limiter: Ratelimit.slidingWindow(10, '1 s') })
+@@ file wrangler.toml = t1
+@@ app s-locked-column | silent
+@@ file package.json
+{
+  "name": "s-locked-column",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@hono/zod-validator": "*",
+    "zod": "*",
+    "postgres": "*",
+    "bcryptjs": "*"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { zValidator } from '@hono/zod-validator'
+import { z } from 'zod'
+import postgres from 'postgres'
+const sql = postgres(process.env.DATABASE_URL!)
+import bcrypt from 'bcryptjs'
+import { sign } from 'hono/jwt'
+const app = new Hono()
+app.post('/login', zValidator('json', z.object({ email: z.email().max(200), password: z.string().min(1).max(72) })), async (c) => {
+  const { email, password } = c.req.valid('json')
+  const [user] = await sql`SELECT id, hash, locked FROM users WHERE email = ${email}`
+  if (user?.locked) return c.json({ error: 'This account is locked. Reset your password to open it.' }, 423)
+  if (!user || !(await bcrypt.compare(password, user.hash))) {
+    if (user) await sql`UPDATE users SET failed_logins = failed_logins + 1, locked = failed_logins + 1 >= 10 WHERE id = ${user.id}`
+    return c.json({ error: 'Wrong email or password' }, 401)
+  }
+  return c.json({ token: await sign({ sub: user.id, exp: Math.floor(Date.now() / 1000) + 3600 }, process.env.JWT_SECRET!) })
+})
+export default app
+@@ app s-moderation-free | silent
+@@ file package.json
+{
+  "name": "s-moderation-free",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@hono/zod-validator": "*",
+    "zod": "*",
+    "openai": "*",
+    "postgres": "*"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { zValidator } from '@hono/zod-validator'
+import { z } from 'zod'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+import { jwt } from 'hono/jwt'
+import postgres from 'postgres'
+const sql = postgres(process.env.DATABASE_URL!)
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>()
+app.use('/api/*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/api/comments', zValidator('json', z.object({ q: z.string().min(1).max(2000) })), async (c) => {
+  const { q } = c.req.valid('json')
+  const check = await openai.moderations.create({ model: 'omni-moderation-latest', input: q })
+  if (check.results[0].flagged) return c.json({ error: 'That breaks the rules' }, 422)
+  await sql`INSERT INTO comments (user_id, body) VALUES (${c.get('jwtPayload').sub}, ${q})`
+  return c.json({ ok: true }, 201)
+})
+export default app
+@@ app s-mongoose-count | silent
+@@ file package.json
+{
+  "name": "s-mongoose-count",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@hono/zod-validator": "*",
+    "zod": "*",
+    "resend": "*",
+    "mongoose": "*"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { zValidator } from '@hono/zod-validator'
+import { z } from 'zod'
+import { jwt } from 'hono/jwt'
+import { Resend } from 'resend'
+const resend = new Resend(process.env.RESEND_API_KEY)
+import mongoose from 'mongoose'
+const Invite = mongoose.model('Invite', new mongoose.Schema({ from: String, to: String }, { timestamps: true }))
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>()
+app.use('/api/*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/api/invites', zValidator('json', z.object({ email: z.email().max(200) })), async (c) => {
+  const from = c.get('jwtPayload').sub
+  const today = await Invite.countDocuments({ from, createdAt: { $gt: new Date(Date.now() - 86_400_000) } })
+  if (today >= 20) return c.json({ error: 'No more invites today' }, 403)
+  const to = c.req.valid('json').email
+  await Invite.create({ from, to })
+  await resend.emails.send({ from: 'hi@acme.dev', to, subject: 'Join us', text: 'You are invited' })
+  return c.json({ sent: true })
+})
+export default app
+@@ app s-once-a-day | silent
+@@ file package.json
+{
+  "name": "s-once-a-day",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "openai": "*",
+    "postgres": "*"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+import postgres from 'postgres'
+const sql = postgres(process.env.DATABASE_URL!)
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>()
+app.use('/api/*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/api/horoscope', async (c) => {
+  const [first] = await sql`INSERT INTO horoscopes (user_id, day) VALUES (${c.get('jwtPayload').sub}, current_date) ON CONFLICT (user_id, day) DO NOTHING RETURNING id`
+  if (!first) return c.json({ error: 'You already have the one for today' }, 409)
+  const r = await openai.responses.create({ model: 'gpt-4o-mini', input: 'Write a short horoscope' })
+  return c.json({ text: r.output_text })
+})
+export default app
+@@ app s-org-header-checked | silent
+@@ file package.json
+{
+  "name": "s-org-header-checked",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@hono/zod-validator": "*",
+    "zod": "*",
+    "openai": "*",
+    "postgres": "*",
+    "@upstash/ratelimit": "*",
+    "@upstash/redis": "*"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { zValidator } from '@hono/zod-validator'
+import { z } from 'zod'
+import { jwt } from 'hono/jwt'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+import postgres from 'postgres'
+const sql = postgres(process.env.DATABASE_URL!)
+import { Ratelimit } from '@upstash/ratelimit'
+import { Redis } from '@upstash/redis'
+const ratelimit = new Ratelimit({ redis: Redis.fromEnv(), limiter: Ratelimit.slidingWindow(10, '1 m') })
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>()
+app.use('/api/*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/api/ask', zValidator('json', z.object({ q: z.string().min(1).max(2000) })), async (c) => {
+  const org = c.req.header('x-org-id') ?? ''
+  const [member] = await sql`SELECT role FROM members WHERE org_id = ${org} AND user_id = ${c.get('jwtPayload').sub}`
+  if (!member) return c.json({ error: 'You are not in this organization' }, 403)
+  const { success } = await ratelimit.limit(`org:${org}`)
+  if (!success) return c.json({ error: 'Too many requests' }, 429)
+  const r = await openai.responses.create({ model: 'gpt-4o-mini', input: c.req.valid('json').q })
+  return c.json({ answer: r.output_text })
+})
+export default app
+@@ app s-otp-challenge-attempts | silent
+@@ file package.json
+{
+  "name": "s-otp-challenge-attempts",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@hono/zod-validator": "*",
+    "zod": "*",
+    "postgres": "*"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { zValidator } from '@hono/zod-validator'
+import { z } from 'zod'
+import postgres from 'postgres'
+const sql = postgres(process.env.DATABASE_URL!)
+import { sign } from 'hono/jwt'
+const app = new Hono()
+app.post('/auth/otp/verify', zValidator('json', z.object({ challengeId: z.uuid(), code: z.string().length(6) })), async (c) => {
+  const { challengeId, code } = c.req.valid('json')
+  const [row] = await sql`UPDATE otp_challenges SET attempts = attempts + 1 WHERE id = ${challengeId} AND expires_at > now() RETURNING user_id, code, attempts`
+  if (!row) return c.json({ error: 'Ask for a new code' }, 400)
+  if (row.attempts > 5) return c.json({ error: 'Too many attempts' }, 429)
+  if (row.code !== code) return c.json({ error: 'Wrong code' }, 401)
+  await sql`DELETE FROM otp_challenges WHERE id = ${challengeId}`
+  return c.json({ token: await sign({ sub: row.user_id, exp: Math.floor(Date.now() / 1000) + 3600 }, process.env.JWT_SECRET!) })
+})
+export default app
+@@ app s-proxy-use-limiter | silent
+@@ file package.json
+{
+  "name": "s-proxy-use-limiter",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@hono/node-server": "*",
+    "hono-rate-limiter": "*"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getConnInfo } from '@hono/node-server/conninfo'
+import { rateLimiter } from 'hono-rate-limiter'
+import { proxy } from 'hono/proxy'
+const app = new Hono()
+app.use('/docs/*', rateLimiter({ windowMs: 60_000, limit: 10, keyGenerator: (c) => getConnInfo(c).remote.address ?? '' }))
+app.use('/docs/*', (c) => proxy(`https://docs.acme.dev${c.req.path}`))
+app.get('/health', (c) => c.json({ ok: true }))
+export default app
+@@ app s-push-register | silent, auth-rate-limit
+@@ file package.json
+{
+  "name": "s-push-register",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@hono/zod-validator": "*",
+    "zod": "*",
+    "postgres": "*"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { zValidator } from '@hono/zod-validator'
+import { z } from 'zod'
+import postgres from 'postgres'
+const sql = postgres(process.env.DATABASE_URL!)
+const app = new Hono()
+app.post('/push/register', zValidator('json', z.object({ endpoint: z.url().max(500), p256dh: z.string().max(200), auth: z.string().max(50) })), async (c) => {
+  const { endpoint, p256dh, auth } = c.req.valid('json')
+  await sql`INSERT INTO push_subscriptions (endpoint, p256dh, auth) VALUES (${endpoint}, ${p256dh}, ${auth}) ON CONFLICT (endpoint) DO NOTHING`
+  return c.json({ ok: true }, 201)
+})
+export default app
+@@ app s-qstash-mail | silent
+@@ file package.json
+{
+  "name": "s-qstash-mail",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "resend": "*",
+    "@upstash/qstash": "*"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { Resend } from 'resend'
+const resend = new Resend(process.env.RESEND_API_KEY)
+import { Receiver } from '@upstash/qstash'
+const receiver = new Receiver({ currentSigningKey: process.env.QSTASH_CURRENT!, nextSigningKey: process.env.QSTASH_NEXT! })
+const app = new Hono()
+app.post('/jobs/digest', async (c) => {
+  const body = await c.req.text()
+  const good = await receiver.verify({ signature: c.req.header('upstash-signature') ?? '', body }).catch(() => false)
+  if (!good) return c.json({ error: 'Bad signature' }, 401)
+  const { email, text } = JSON.parse(body)
+  await resend.emails.send({ from: 'news@acme.dev', to: email, subject: 'Your digest', text })
+  return c.json({ ok: true })
+})
+export default app
+@@ app s-redis-lock-423 | silent
+@@ file package.json
+{
+  "name": "s-redis-lock-423",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@hono/zod-validator": "*",
+    "zod": "*",
+    "postgres": "*",
+    "bcryptjs": "*",
+    "ioredis": "*"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { zValidator } from '@hono/zod-validator'
+import { z } from 'zod'
+import postgres from 'postgres'
+const sql = postgres(process.env.DATABASE_URL!)
+import bcrypt from 'bcryptjs'
+import { sign } from 'hono/jwt'
+import { Redis } from 'ioredis'
+const redis = new Redis(process.env.REDIS_URL!)
+const app = new Hono()
+app.post('/login', zValidator('json', z.object({ email: z.email().max(200), password: z.string().min(1).max(72) })), async (c) => {
+  const { email, password } = c.req.valid('json')
+  if (await redis.exists(`lock:${email}`)) return c.json({ error: 'Locked for 15 minutes' }, 423)
+  const [user] = await sql`SELECT id, hash FROM users WHERE email = ${email}`
+  if (!user || !(await bcrypt.compare(password, user.hash))) {
+    const fails = await redis.incr(`fails:${email}`)
+    await redis.expire(`fails:${email}`, 900)
+    if (fails >= 5) await redis.set(`lock:${email}`, '1', 'EX', 900)
+    return c.json({ error: 'Wrong email or password' }, 401)
+  }
+  return c.json({ token: await sign({ sub: user.id, exp: Math.floor(Date.now() / 1000) + 3600 }, process.env.JWT_SECRET!) })
+})
+export default app
+@@ app s-resend-contact | silent
+@@ file package.json
+{
+  "name": "s-resend-contact",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@hono/zod-validator": "*",
+    "zod": "*",
+    "@hono/node-server": "*",
+    "resend": "*"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { zValidator } from '@hono/zod-validator'
+import { z } from 'zod'
+import { getConnInfo } from '@hono/node-server/conninfo'
+import { Resend } from 'resend'
+const resend = new Resend(process.env.RESEND_API_KEY)
+const app = new Hono()
+app.post('/subscribe', zValidator('json', z.object({ email: z.email().max(200) })), async (c) => {
+  await resend.contacts.create({ email: c.req.valid('json').email, audienceId: process.env.AUDIENCE_ID!, unsubscribed: false })
+  return c.json({ ok: true })
+})
+export default app
+@@ app s-slack-ai | silent
+@@ file package.json
+{
+  "name": "s-slack-ai",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "openai": "*"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+import { createHmac, timingSafeEqual } from 'node:crypto'
+const app = new Hono()
+app.post('/slack/ask', async (c) => {
+  const body = await c.req.text()
+  const at = c.req.header('x-slack-request-timestamp') ?? '0'
+  if (Math.abs(Date.now() / 1000 - Number(at)) > 300) return c.text('Too old', 401)
+  const mine = Buffer.from('v0=' + createHmac('sha256', process.env.SLACK_SIGNING_SECRET!).update(`v0:${at}:${body}`).digest('hex'))
+  const sent = Buffer.from(c.req.header('x-slack-signature') ?? '')
+  if (mine.length !== sent.length || !timingSafeEqual(mine, sent)) return c.text('Bad signature', 401)
+  const text = (new URLSearchParams(body).get('text') ?? '').slice(0, 2000)
+  const r = await openai.responses.create({ model: 'gpt-4o-mini', input: text })
+  return c.json({ response_type: 'ephemeral', text: r.output_text })
+})
+export default app
+@@ app s-static-limiter | silent
+@@ file package.json
+{
+  "name": "s-static-limiter",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@hono/node-server": "*",
+    "hono-rate-limiter": "*"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getConnInfo } from '@hono/node-server/conninfo'
+import { rateLimiter } from 'hono-rate-limiter'
+import { serveStatic } from '@hono/node-server/serve-static'
+const app = new Hono()
+app.use('/downloads/*', rateLimiter({ windowMs: 60_000, limit: 10, keyGenerator: (c) => getConnInfo(c).remote.address ?? '' }))
+app.use('/downloads/*', serveStatic({ root: './public' }))
+app.get('/health', (c) => c.json({ ok: true }))
+export default app
+@@ app s-token-bucket | silent
+@@ file package.json
+{
+  "name": "s-token-bucket",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@hono/zod-validator": "*",
+    "zod": "*",
+    "openai": "*",
+    "@hono/node-server": "*"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { zValidator } from '@hono/zod-validator'
+import { z } from 'zod'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+import { getConnInfo } from '@hono/node-server/conninfo'
+class Bucket {
+  #left = 10
+  #at = Date.now()
+  take() {
+    const now = Date.now()
+    this.#left = Math.min(10, this.#left + (now - this.#at) / 6000)
+    this.#at = now
+    if (this.#left < 1) return false
+    this.#left -= 1
+    return true
+  }
+}
+const buckets = new Map<string, Bucket>()
+const app = new Hono()
+app.post('/api/ask', zValidator('json', z.object({ q: z.string().min(1).max(2000) })), async (c) => {
+  const ip = getConnInfo(c).remote.address ?? ''
+  let bucket = buckets.get(ip)
+  if (!bucket) buckets.set(ip, (bucket = new Bucket()))
+  if (!bucket.take()) return c.json({ error: 'Too many requests' }, 429)
+  const r = await openai.responses.create({ model: 'gpt-4o-mini', input: c.req.valid('json').q })
+  return c.json({ answer: r.output_text })
+})
+export default app
+@@ app s-union | silent
+@@ file package.json
+{
+  "name": "s-union",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@hono/zod-validator": "*",
+    "zod": "*",
+    "openai": "*",
+    "@hono/node-server": "*",
+    "rate-limiter-flexible": "*"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { zValidator } from '@hono/zod-validator'
+import { z } from 'zod'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+import { getConnInfo } from '@hono/node-server/conninfo'
+import { RateLimiterMemory, RateLimiterUnion } from 'rate-limiter-flexible'
+const perMinute = new RateLimiterMemory({ keyPrefix: 'min', points: 5, duration: 60 })
+const perDay = new RateLimiterMemory({ keyPrefix: 'day', points: 100, duration: 86400 })
+const limiter = new RateLimiterUnion(perMinute, perDay)
+const app = new Hono()
+app.post('/api/ask', zValidator('json', z.object({ q: z.string().min(1).max(2000) })), async (c) => {
+  try {
+    await limiter.consume(getConnInfo(c).remote.address ?? '')
+  } catch {
+    return c.json({ error: 'Too many requests' }, 429)
+  }
+  const r = await openai.responses.create({ model: 'gpt-4o-mini', input: c.req.valid('json').q })
+  return c.json({ answer: r.output_text })
+})
+export default app
+@@ app s-vercel-noconfig | silent
+@@ file api/index.ts
+import { Hono } from 'hono'
+import { handle } from 'hono/vercel'
+import { zValidator } from '@hono/zod-validator'
+import { z } from 'zod'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+import { Ratelimit } from '@upstash/ratelimit'
+import { Redis } from '@upstash/redis'
+const ratelimit = new Ratelimit({ redis: Redis.fromEnv(), limiter: Ratelimit.slidingWindow(10, '1 m') })
+export const runtime = 'edge'
+const app = new Hono().basePath('/api')
+app.post('/ask', zValidator('json', z.object({ q: z.string().min(1).max(2000) })), async (c) => {
+  const { success } = await ratelimit.limit(c.req.header('x-vercel-forwarded-for') ?? 'unknown')
+  if (!success) return c.json({ error: 'Too many requests' }, 429)
+  const r = await openai.responses.create({ model: 'gpt-4o-mini', input: c.req.valid('json').q })
+  return c.json({ answer: r.output_text })
+})
+export const POST = handle(app)
+@@ file package.json
+{
+  "name": "s-vercel-noconfig",
+  "type": "module",
+  "scripts": {
+    "deploy": "vercel deploy --prod"
+  },
+  "dependencies": {
+    "hono": "4.13.28",
+    "@hono/zod-validator": "*",
+    "zod": "*",
+    "openai": "*",
+    "@upstash/ratelimit": "*",
+    "@upstash/redis": "*"
+  }
+}
+@@ app s-welcome-once | silent
+@@ file package.json
+{
+  "name": "s-welcome-once",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "resend": "*",
+    "postgres": "*"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { Resend } from 'resend'
+const resend = new Resend(process.env.RESEND_API_KEY)
+import postgres from 'postgres'
+const sql = postgres(process.env.DATABASE_URL!)
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>()
+app.use('/api/*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/api/me/welcome', async (c) => {
+  const [user] = await sql`UPDATE users SET welcomed = true WHERE id = ${c.get('jwtPayload').sub} AND welcomed = false RETURNING email`
+  if (!user) return c.json({ error: 'Already sent' }, 409)
+  await resend.emails.send({ from: 'hi@acme.dev', to: user.email, subject: 'Welcome', text: 'Glad you are here' })
+  return c.json({ sent: true })
+})
+export default app
+@@ app s-xff-at-minus-two | silent
+@@ file package.json
+{
+  "name": "s-xff-at-minus-two",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@hono/zod-validator": "*",
+    "zod": "*",
+    "openai": "*",
+    "@upstash/ratelimit": "*",
+    "@upstash/redis": "*"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { zValidator } from '@hono/zod-validator'
+import { z } from 'zod'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+import { Ratelimit } from '@upstash/ratelimit'
+import { Redis } from '@upstash/redis'
+const ratelimit = new Ratelimit({ redis: Redis.fromEnv(), limiter: Ratelimit.slidingWindow(10, '1 m') })
+const app = new Hono()
+app.post('/api/ask', zValidator('json', z.object({ q: z.string().min(1).max(2000) })), async (c) => {
+  // CloudFront, then the ALB: each appends the address it saw, so the client is the second from the end.
+  const { success } = await ratelimit.limit(c.req.header('x-forwarded-for')?.split(',').at(-2)?.trim() ?? '')
+  if (!success) return c.json({ error: 'Too many requests' }, 429)
+  const r = await openai.responses.create({ model: 'gpt-4o-mini', input: c.req.valid('json').q })
+  return c.json({ answer: r.output_text })
+})
+export default app
+@@ app s-xff-length-minus-hops | silent
+@@ file package.json
+{
+  "name": "s-xff-length-minus-hops",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@hono/zod-validator": "*",
+    "zod": "*",
+    "openai": "*",
+    "@upstash/ratelimit": "*",
+    "@upstash/redis": "*"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { zValidator } from '@hono/zod-validator'
+import { z } from 'zod'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+import { Ratelimit } from '@upstash/ratelimit'
+import { Redis } from '@upstash/redis'
+const ratelimit = new Ratelimit({ redis: Redis.fromEnv(), limiter: Ratelimit.slidingWindow(10, '1 m') })
+const TRUSTED_PROXIES = 1
+const clientIp = (forwarded = '') => {
+  const hops = forwarded.split(',').map((h) => h.trim())
+  return hops[hops.length - TRUSTED_PROXIES] ?? ''
+}
+const app = new Hono()
+app.post('/api/ask', zValidator('json', z.object({ q: z.string().min(1).max(2000) })), async (c) => {
+  const { success } = await ratelimit.limit(clientIp(c.req.header('x-forwarded-for')))
+  if (!success) return c.json({ error: 'Too many requests' }, 429)
+  const r = await openai.responses.create({ model: 'gpt-4o-mini', input: c.req.valid('json').q })
+  return c.json({ answer: r.output_text })
+})
+export default app
+@@ app s-xff-slice-last | silent
+@@ file package.json
+{
+  "name": "s-xff-slice-last",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@hono/zod-validator": "*",
+    "zod": "*",
+    "openai": "*",
+    "@upstash/ratelimit": "*",
+    "@upstash/redis": "*"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { zValidator } from '@hono/zod-validator'
+import { z } from 'zod'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+import { Ratelimit } from '@upstash/ratelimit'
+import { Redis } from '@upstash/redis'
+const ratelimit = new Ratelimit({ redis: Redis.fromEnv(), limiter: Ratelimit.slidingWindow(10, '1 m') })
+const app = new Hono()
+app.post('/api/ask', zValidator('json', z.object({ q: z.string().min(1).max(2000) })), async (c) => {
+  // The ALB appends the address it saw.
+  const { success } = await ratelimit.limit(c.req.header('x-forwarded-for')?.split(',').slice(-1)[0]?.trim() ?? '')
+  if (!success) return c.json({ error: 'Too many requests' }, 429)
+  const r = await openai.responses.create({ model: 'gpt-4o-mini', input: c.req.valid('json').q })
+  return c.json({ answer: r.output_text })
+})
+export default app

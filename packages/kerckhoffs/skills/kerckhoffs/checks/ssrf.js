@@ -240,6 +240,10 @@ const ELSEWHERE = /^(?:protocol|port|pathname|search|searchParams|hash|username|
 const classless = (re) => re.replace(/\[(?:\\.|[^\]\\])*\]/g, (m) => (/^\[\^/.test(m) ? '.' : 'x'));
 // A pattern that holds a host to written ones: nothing in the host stands
 // for any character, and the host ends where it says.
+// Put into an address as it was sent, a text can end the host early: nothing
+// in the pattern may stand for a slash, an @ or the like.
+const PLAIN_HOST = /^\^(?:\[(?:[A-Za-z0-9_-]|\\[wd])+\]|\((?:\?:)?|\)|[A-Za-z0-9_-]|\\[wd.-]|[*+?]|\{[\d,]+\})+\$$/;
+const namesPlainly = (re) => PLAIN_HOST.test(re) && namesHosts(re, true);
 function namesHosts(re, onHost) {
   const m = classless(re).match(onHost ? /^\^(.*)\$$/ : /^\^https?\??:(?:\\?\/){2}(.*)$/);
   if (!m) return false;
@@ -275,12 +279,12 @@ const PLAIN_NAME = /^\^(?:\[(?:[a-z0-9A-Z_-]|\\w|\\d)+\][*+]?(?:\{[\d,]+\})?)+\$
 const aboutOf = (v) => (w) => w === v || !!w.src && !!v.src && w.src.in === v.src.in && w.src.path.join('.') === v.src.path.join('.');
 // https://docs.example.com${path}, where path was seen to start with a slash:
 // the host is the app's own.
-const onlyPath = ({ v, after }, facts) => !!after && [...facts].some((f) => f.t && !!f.v && alts(f.v).every(({ v: q }) => (q.k === 'c' ? !!q.v : q.name === 'startsWith' && !!q.recv && !!find(q.recv, aboutOf(v)) && isStr(q.args?.[0]) && /^\//.test(q.args[0].v))));
+const onlyPath = ({ v, after }, facts) => !!after && [...facts].some((f) => f.t && !!f.v && alts(f.v).some(({ v: q }) => q.k !== 'c') && alts(f.v).every(({ v: q }) => (q.k === 'c' ? !!q.v : q.name === 'startsWith' && !!q.recv && given(q.recv, aboutOf(v)) && isStr(q.args?.[0]) && /^\//.test(q.args[0].v))));
 // Whether the host was held to a list, or its address looked at, on the way
 // to the request.
 function checkedHost({ v, slug, path, whole }, facts, trace) {
   // z.string().regex(/^[a-z0-9-]+\.myshopify\.com$/), put after https://.
-  if (whole && v.schema?.pattern && namesHosts(v.schema.pattern, true)) return true;
+  if (whole && v.schema?.pattern && namesPlainly(v.schema.pattern)) return true;
   // The path of an https: address always starts with a slash.
   if (path && [...facts].some((f) => f.eq && f.t && f.eq.some((q) => q.name === 'protocol') && f.eq.some((q) => isStr(q) && /^https?:$/.test(q.v)))) return true;
   const about = aboutOf(v);
@@ -289,7 +293,7 @@ function checkedHost({ v, slug, path, whole }, facts, trace) {
   let refused = '';
   for (const f of facts) {
     if (holdsHost(f, about)) return true;
-    if (whole && f.v?.name === 'test' && f.t && f.v.re && f.v.args?.[0] && given(f.v.args[0], about) && namesHosts(f.v.re.v, true)) return true;
+    if (whole && f.v?.name === 'test' && f.t && f.v.re && f.v.args?.[0] && given(f.v.args[0], about) && namesPlainly(f.v.re.v)) return true;
     if (slug && f.v?.name === 'test' && f.t && near(f.v) && PLAIN_NAME.test(f.v.re?.v ?? '')) return true;
     if (!(f.eq && f.eq.some(isStr))) for (const q of f.eq ?? (f.v ? [f.v] : [])) if (near(q) && find(q, (w) => ADDRESS.test(w.name ?? ''))) return true;
     if (!f.t) refused += ` ${(f.eq ?? [f.v?.re, ...(f.v?.args ?? [])]).map(text).join(' ')}`;

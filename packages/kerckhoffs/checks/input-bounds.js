@@ -152,7 +152,17 @@ function endsOf(v, facts) {
 }
 
 // .transform((n) => Math.min(Math.max(n, 1), 20))
-const clamped = (f) => { if (f.k !== 'fn') return false; const said = JSON.stringify(f.node, (k, v) => (k === 'loc' ? undefined : v)); return said.includes('"name":"min"') && said.includes('"name":"max"'); };
+const clamped = (f) => {
+  const p = f.k === 'fn' && f.node.params[0]?.type === 'Identifier' && f.node.params[0].name;
+  if (!p) return false;
+  const { body } = f.node;
+  const of = (n, name) => n?.type === 'CallExpression' && n.callee.type === 'MemberExpression' && n.callee.object.name === 'Math' && n.callee.property.name === name && n.arguments;
+  const number = (n) => n.type === 'NumericLiteral' || n.type === 'UnaryExpression' && n.argument.type === 'NumericLiteral' || n.type === 'Identifier' && n.name !== p;
+  const rounded = (n) => { for (const k of ['trunc', 'round', 'floor', 'ceil']) { const a = of(n, k); if (a) return rounded(a[0]); } return n; };
+  const inner = (n, name) => { const a = of(rounded(n), name); return !!a && a.some(number) && a.find((q) => !number(q)); };
+  const e = body.type !== 'BlockStatement' ? body : body.body.length === 1 && body.body[0].type === 'ReturnStatement' ? body.body[0].argument : null;
+  return !!e && [['min', 'max'], ['max', 'min']].some(([a, b]) => { const w = inner(e, a); const q = w && inner(w, b); return !!q && rounded(q).name === p; });
+};
 // The fields met on the way, while the followed routes are gone through.
 let looked = null;
 // Values of the request named for a quantity or an amount, in what a write

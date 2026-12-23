@@ -211,7 +211,7 @@ const userOf = (how, more) => x({ name: how, verified: true, ...more });
 // One made while a request is followed is made for that request.
 function made(ev, fw, node, name, options) { if (!ev.trace && node) fw.limiters.push({ name, options, ...ev.at(node) }); return null; }
 const RANDOM = /^(?:randomUUID|random|nanoid|uuid|uuidv?[147]|v4|v7|ulid|createId|cuid)$/;
-const random = (v) => !!v && v.k === 'any' ? v.alts.every((a) => random(a.v)) : !!v && within(v).some((w) => w.k === 'x' && RANDOM.test(w.name ?? ''));
+const random = (v) => !!v && v.k === 'any' ? v.alts.every((a) => random(a.v)) : v?.k === 'tpl' ? v.parts.some((p) => typeof p !== 'string' && random(settled(p))) : !!v && within(v).some((w) => w.k === 'x' && RANDOM.test(w.name ?? ''));
 // Whether a function calls the i-th thing it is given: a limiter's handler
 // that calls next() lets the request go on.
 function callsParam(node, i) {
@@ -320,6 +320,8 @@ export const PACKAGES = {
     honoRateLimiter: ([o], ev, fw, node) => made(ev, fw, node, 'honoRateLimiter', o) ?? limiter('rateLimiter', o, () => null),
     '*': null,
   },
+  '@hono-rate-limiter/cloudflare': { cloudflareRateLimiter: ([o], ev, fw, node) => PACKAGES['hono-rate-limiter'].cloudflareRateLimiter([o], ev, fw, node), '*': null },
+  '@hono-rate-limiter/redis': { '*': null },
   '@hono/clerk-auth': { ...passes('clerkMiddleware'), getAuth: 'getAuth', '*': null },
   '@clerk/hono': { ...passes('clerkMiddleware'), getAuth: 'getAuth', '*': null },
   '@hono/auth-js': { ...passes('initAuthConfig'), verifyAuth: () => guard('verifyAuth', (ev, c, node) => { ev.fw.setVar(ev, c, 'authUser', userOf('authUser')); return [authFact('verifyAuth', { cookie: true, node })]; }), getAuthUser: 'getAuth', authHandler: () => nat('authHandler', () => promise(x({ name: 'response', from: '@hono/auth-js' })), { mw: 'authHandler' }), '*': null },

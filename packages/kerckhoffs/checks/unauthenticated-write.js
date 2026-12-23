@@ -24,6 +24,7 @@ import { perFile } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
 import { judgeApps, ownWrites, authAt, dataOp, place, find, factsIn } from '../lib/app/judge.js';
 import { reaches } from '../lib/app/values.js';
+import { specOf } from '../lib/app/known.js';
 import { checked } from '../lib/extension.js';
 
 export const CHECK = 'unauthenticated-write';
@@ -56,6 +57,8 @@ const ENTRY = /(?:^|\/)(?:log-?in|log-?out|sign-?in|sign-?up|sign-?out|register|
 const OF_ONE = /\/[:{][^/]+\/(?:.*\/)?(?:token|refresh[\w-]*|verify[\w-]*|webhooks?|unlock|register|registration)\/?$/i;
 const SESSION = /sess|token|auth|jwt|user|sid|login/i;
 const CHANGES = /^(?:delete|remove|destroy|update|insert|upsert|save|purge|revoke|create|set)(?:[A-Z_]|$)/;
+// deletePost(id) of @acme/data, a package whose code is not here.
+const OF_PACKAGE = /^(?:delete|remove|destroy|update|insert|upsert|save|purge|revoke)[A-Z]/;
 const ofCaller = (w) => w.session || (w.src?.in === 'cookie' && SESSION.test(w.src.path[0] ?? 'session')) || (w.src?.in === 'header' && /^(?:authorization|cookie|x-(?:api|auth|access)[\w-]*)$/.test(w.src.path[0] ?? 'authorization')) || w.cred;
 const isKnown = reaches(ofCaller);
 // A route's first write with the caller not known: { e, reads, decoded },
@@ -68,7 +71,7 @@ function judge(r, unknown) {
   if (r.method === 'POST' && !reads) return null;
   const done = ownWrites(trace);
   // Named for a change, and its code is not in the project.
-  const hidden = trace.events.map((e, i) => ({ e, i })).filter(({ e }) => e.type === 'call' && e.v.missing && CHANGES.test(e.v.name ?? ''));
+  const hidden = trace.events.map((e, i) => ({ e, i })).filter(({ e }) => e.type === 'call' && (e.v.missing && CHANGES.test(e.v.name ?? '') || OF_PACKAGE.test(e.v.name ?? '') && !!specOf(e.v) && !dataOp(e.v) && (e.v.args ?? []).some((a) => !!find(a, (w) => ['param', 'body', 'query'].includes(w.src?.in)))));
   for (const { e, i } of done) {
     const auth = authAt(trace, e.facts, i);
     if (auth.maybe) { unknown(auth.maybe); continue; }
