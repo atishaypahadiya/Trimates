@@ -146,11 +146,16 @@ const whole = (h, name) => (h.length === 1 && isName(h[0], name))
   || (h.length === 5 && isName(h[0], name) && isPunct(h[1], '.') && isName(h[2], 'toString'))
   || (h.length === 4 && isName(h[0], 'String') && isName(h[2], name));
 
-// URLSearchParams' own methods that read or change it in place: a call to one sends it nowhere.
-const OWN_METHODS = new Set(['set', 'append', 'delete', 'get', 'getAll', 'has', 'sort', 'forEach', 'keys', 'values', 'entries']);
+// URLSearchParams' own methods. A call to one that changes it, or reads only its keys, sends nothing anywhere;
+// one that reads its values sends nothing only when what it returns is thrown away. forEach hands every value
+// to a callback, so it is never one of these.
+const CHANGES = new Set(['set', 'append', 'delete', 'has', 'sort', 'keys']);
+const READS = new Set(['get', 'getAll', 'values', 'entries']);
+// The edge of a statement; the edge of a template's hole is not one.
+const statementEdge = (t, inHole) => (t ? t.type === 'punct' && ';{}'.includes(t.value) : !inHole);
 
 // The uses of a name in a token list, template holes included.
-function* usesOf(toks, name) {
+function* usesOf(toks, name, inHole = false) {
   for (let i = 0; i < toks.length; i++) {
     const t = toks[i];
     if (t.type === 'tpl') {
@@ -159,14 +164,22 @@ function* usesOf(toks, name) {
       for (let k = 0; k < t.holes.length; k++) {
         before += pieces[k];
         if (whole(t.holes[k], name)) yield QUERY_END.test(before) ? 'url' : 'unknown';
-        else yield* usesOf(t.holes[k], name);
+        else yield* usesOf(t.holes[k], name, true);
       }
       continue;
     }
     if (!isName(t, name) || isPunct(toks[i - 1], '.')) continue;
     // Its declaration, or a key of an object, is not a use of it.
     if (isPunct(toks[i + 1], '=') || (isPunct(toks[i + 1], ':') && (isPunct(toks[i - 1], '{') || isPunct(toks[i - 1], ',')))) continue;
-    if (isPunct(toks[i + 1], '.') && toks[i + 2]?.type === 'name' && OWN_METHODS.has(toks[i + 2].value) && isPunct(toks[i + 3], '(')) continue;
+    if (isPunct(toks[i + 1], '.') && toks[i + 2]?.type === 'name' && toks[i + 2].value !== 'toString' && isPunct(toks[i + 3], '(')) {
+      const m = toks[i + 2].value;
+      if (CHANGES.has(m)) continue;
+      const end = closing(toks, i + 3);
+      if (READS.has(m) && end > 0 && statementEdge(toks[i - 1], inHole) && statementEdge(toks[end + 1], inHole)) continue;
+      // What any other method returns is not the form, so where it goes says nothing of where the form goes.
+      yield 'unknown';
+      continue;
+    }
     yield useAt(toks, i, i);
   }
 }

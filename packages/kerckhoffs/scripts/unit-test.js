@@ -1838,7 +1838,11 @@ const fileOf = (f) => f.where.locations[0].file;
     ['a template with no ? before it', 'const p = new URLSearchParams({ token: t }); log(`sent ${p} ok?`);', 'token:unknown'],
     // Grosher's waitlist.ts at 43e13d9: a field set on the form before it is posted sends it nowhere.
     ['changed in place, then the body of a POST', 'const form = new URLSearchParams({ secret: env.S, response: token }); form.set("remoteip", ip); fetch(u, { method: "POST", body: form });', 'secret:body,response:body'],
-    ...['set', 'append', 'delete', 'get', 'getAll', 'has', 'sort', 'forEach', 'keys', 'values', 'entries'].map((m) => [`read or changed with ${m}(), then posted`, `const p = new URLSearchParams({ secret: s }); p.${m}("x"); fetch(u, { body: p });`, 'secret:body']),
+    ...['set', 'append', 'delete', 'get', 'getAll', 'has', 'sort', 'keys', 'values', 'entries'].map((m) => [`read or changed with ${m}(), then posted`, `const p = new URLSearchParams({ secret: s }); p.${m}("x"); fetch(u, { body: p });`, 'secret:body']),
+    // A value read out of it can go anywhere: only a read whose result is thrown away sends nothing.
+    ['a value read out of it and put in a URL', 'const p = new URLSearchParams({ secret: s }); fetch(u, { body: p }); log(`https://x.example/?k=${p.get("secret")}`);', 'secret:unknown'],
+    ['a value read out of it and kept', 'const p = new URLSearchParams({ secret: s }); const v = p.get("secret"); fetch(u, { body: p });', 'secret:unknown'],
+    ['its values handed to a callback', 'const p = new URLSearchParams({ secret: s }); p.forEach((v) => send(v)); fetch(u, { body: p });', 'secret:unknown'],
     ['changed in place, then put in a URL', 'const p = new URLSearchParams({ token: t }); p.append("a", "b"); fetch(`https://x.example/s?${p}`);', 'token:url'],
     ['changed in place and used nowhere else', 'const p = new URLSearchParams({ api_key: k }); p.set("a", "b");', 'api_key:unknown'],
     ['a method that is not one of URLSearchParams\' own', 'const p = new URLSearchParams({ api_key: k }); p.send(); fetch(u, { body: p });', 'api_key:unknown'],
