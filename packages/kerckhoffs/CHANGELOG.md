@@ -2,13 +2,13 @@
 
 Each section is the release's notes, as published.
 
-## Unreleased
+## 0.7.2 (2026-12-23)
 
-`secret-in-url` reports a secret in `URLSearchParams` only when it reaches a URL, and as a warning when the code doesn't show where it goes. `unsafe-url-scheme` counts an `href` only on an element that is followed, so an SVG `<image>` or `<use>`, or a `<link>`, no longer counts.
+`secret-in-url` reports a secret in `URLSearchParams` only when it reaches a URL, and as a warning when the code doesn't show where it goes. Changing one in place, as `form.set("remoteip", ip)` does, sends it nowhere, so Cloudflare Turnstile's documented POST body is no longer reported. `unsafe-url-scheme` counts an `href` only on an element that is followed, so an SVG `<image>` or `<use>`, or a `<link>`, no longer counts.
 
 ### Baseline-affecting
 
-- Fingerprints are unchanged. Findings on `URLSearchParams` sent as a request body are gone from `secret-in-url` and `pii-in-url`; `secret-in-url` findings whose destination the code doesn't show become warnings; `unsafe-url-scheme` findings on `<image>`, `<use>` and `<link>` are gone.
+- Fingerprints are unchanged. Findings on `URLSearchParams` sent as a request body are gone from `secret-in-url` and `pii-in-url`; `secret-in-url` findings whose destination the code doesn't show become warnings; `unsafe-url-scheme` findings on `<image>`, `<use>` and `<link>` are gone. A value read out of a `URLSearchParams` with `get` or `forEach` is followed: inside a URL it is reported, and kept in a name it is a warning.
 
 ### Added
 
