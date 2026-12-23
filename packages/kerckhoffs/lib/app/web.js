@@ -53,7 +53,7 @@ export class Web {
 
   // A part of the request: where is body, query, param, header, cookie or url.
   input(req, where, path = [], more = {}) {
-    const key = more.schema ? null : `${where}:${path.join('\0')}:${more.valid ? 'v' : ''}${more.form ? 'f' : ''}${more.text ? 't' : ''}`;
+    const key = more.schema ? null : `${where}:${path.join('\0')}:${more.valid ? 'v' : ''}${more.form ? 'f' : ''}${more.text ? 't' : ''}${more.parsed ? 'j' : ''}`;
     const memo = this.parts;
     if (key === null || !memo.has(key)) {
       const { schema, always, ...src } = more;

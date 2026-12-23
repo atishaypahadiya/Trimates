@@ -1,0 +1,11 @@
+{
+  "name": "kerckhoffs-fixture-live-hono",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Kerckhoffs fixture. Never installed, never published.",
+  "dependencies": {
+    "@hono/node-server": "^1.19.0",
+    "hono": "^4.7.0"
+  }
+}

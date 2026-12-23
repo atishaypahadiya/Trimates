@@ -143,7 +143,7 @@ export function scan(dir, { started = new Date(), only = null, modules = CHECKS,
   // --live, the probes were still sent, and their observations stand.
   if (!read && !live) incomplete.push(`no file in ${subjectOf(given)} was read: the directory is empty, or every file in it is excluded or under node_modules or .git`);
   if (live) {
-    mergeLive(findings, only ? live.findings.filter((f) => only.includes(f.check)) : live.findings);
+    mergeLive(findings, only ? live.findings.filter((f) => only.includes(f.check)) : live.findings, live.answersAt);
     run.live = { target: live.target, requests: live.requests, notes: live.notes, probed: live.probed ?? [] };
     incomplete.push(...live.gaps);
   }
@@ -161,13 +161,26 @@ export function scan(dir, { started = new Date(), only = null, modules = CHECKS,
 // finding, confirmed (finding/1: detection is not part of the fingerprint):
 // it keeps the static fingerprint and location, gains "live" and the
 // requests, and the more severe of the two severities. Others are added.
+// answersAt, of the routes that were followed, names the lines each one answers
+// from: error text is found in the code at the line that sends it, once for
+// every route whose errors end there.
 const RANK = { info: 0, warning: 1, error: 2 };
-export function mergeLive(findings, live) {
+// A finding known by the line it is at gains the routes it was seen on.
+const name = (f, lf) => { const had = f.where.endpoints ?? []; f.where = { ...f.where, endpoints: [...had, ...lf.where.endpoints.filter((e) => !had.some((h) => h.method === e.method && h.route === e.route))] }; };
+export function mergeLive(findings, live, answersAt = new Map()) {
   for (const lf of live) {
     const eps = (lf.where.endpoints ?? []).map((e) => `${e.method} ${e.route}`);
-    const f = eps.length ? findings.find((x) => x.check === lf.check && (x.where.endpoints ?? []).some((e) => eps.includes(`${e.method} ${e.route}`))) : null;
+    const f = eps.length ? findings.find((x) => x.check === lf.check && (x.where.endpoints ?? []).some((e) => eps.includes(`${e.method} ${e.route}`)))
+      ?? (lf.check === 'error-detail' ? findings.find((x) => x.check === lf.check && x.detection.includes('static') && x.where.locations?.some((l) => eps.some((e) => answersAt.get(e)?.has(`${l.file}:${l.line}`)))) : null) : null;
+    if (f?.kerckhoffs?.live && lf.severity !== 'info' && eps.every((e) => answersAt.has(e))) {
+      f.message = `${f.message} The same on ${eps.join(', ')}.`;
+      name(f, lf);
+      f.kerckhoffs.live = { ...f.kerckhoffs.live, requests: [...f.kerckhoffs.live.requests, ...lf.kerckhoffs.live.requests] };
+      continue;
+    }
     if (!f || lf.severity === 'info') { findings.push(lf); continue; }
     f.detection = [...new Set([...f.detection, 'live'])];
+    if (!f.where.endpoints) name(f, lf);
     if (RANK[lf.severity] > RANK[f.severity]) f.severity = lf.severity;
     f.message = `${f.message} Confirmed live: ${lf.message}`;
     f.kerckhoffs = { ...(f.kerckhoffs ?? {}), live: lf.kerckhoffs.live };

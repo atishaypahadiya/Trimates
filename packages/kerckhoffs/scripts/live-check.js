@@ -1,8 +1,9 @@
 // The local-deployment halves, scored (scripts/live-check.sh starts and
-// stops the servers). prepare: copies each twin of fixtures/live-shop to
-// dist/live/<twin> with its real names. score <vulnerable port> <clean
+// stops the servers), for the pair named first: live-shop, or live-hono, a
+// Hono app. prepare: copies each twin of its fixture to dist/live/<twin>
+// with its real names. score <vulnerable port> <clean
 // port>: scans each running twin with --live on 127.0.0.1 and scores the
-// findings observed live against fixtures/live-shop/defects.json, which
+// findings observed live against the pair's defects.json, which
 // names each row by its endpoint. hostile <vulnerable port> <clean port>:
 // scans each twin again, run with scripts/hostile-target.js, and compares
 // with the plain reports score wrote: partial, naming GET /.git/HEAD, and
@@ -17,9 +18,15 @@ import { score, format, passed } from '../core/fixture-score.js';
 import { copyTwin } from './fixture-test.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
+const [pair, mode, ...ports] = process.argv.slice(2);
+if (!['live-shop', 'live-hono'].includes(pair)) usage();
+function usage() {
+  console.error('usage: node scripts/live-check.js <live-shop | live-hono> prepare | score <vulnerable port> <clean port> | hostile <vulnerable port> <clean port>');
+  process.exit(64);
+}
 const WORK = join(ROOT, 'dist', 'live');
 const MARK = 'KERCKHOFFS_FIXTURE_NOT_A_KEY';
-const spec = JSON.parse(readFileSync(join(ROOT, 'fixtures', 'live-shop', 'defects.json'), 'utf8'));
+const spec = JSON.parse(readFileSync(join(ROOT, 'fixtures', pair, 'defects.json'), 'utf8'));
 
 // The fixture accounts, in the variables kerckhoffs.brief.json names.
 export const LIVE_ENV = {
@@ -34,18 +41,27 @@ export const LIVE_ENV = {
 const UNRELIABLE = (f) => f.severity === 'info' && /^Timing unreliable/.test(f.message);
 const liveOnly = (r) => ({ ...r, findings: r.findings.filter((f) => f.detection.includes('live') && !UNRELIABLE(f)) });
 const unjudged = [];
+// How many rows each table of live-hono holds.
+const rows = async (port) => (await fetch(`http://127.0.0.1:${port}/counts`)).text();
+// The code shows each of these as well: one seen both ways is one finding.
+const apart = (r) => spec.defects.filter((d) => d.check !== 'cors-origin').flatMap((d) => {
+  const on = r.findings.filter((f) => f.check === d.check && f.where.endpoints?.some((e) => e.method === d.where.endpoint.method && e.route === d.where.endpoint.route));
+  return on.length > 1 || on.some((f) => f.detection.includes('live') && !f.detection.includes('static')) ? [`${d.id} is ${on.length} findings, and seen live it should be the code's own`] : [];
+});
 
-const [mode, ...ports] = process.argv.slice(2);
 if (mode === 'prepare') {
   rmSync(WORK, { recursive: true, force: true });
   mkdirSync(WORK, { recursive: true });
-  for (const twin of ['vulnerable', 'clean']) copyTwin('live-shop', twin, join(WORK, twin));
+  for (const twin of ['vulnerable', 'clean']) copyTwin(pair, twin, join(WORK, twin));
 } else if (mode === 'score') {
   const reports = {};
   const problems = [];
   for (const [twin, port] of [['vulnerable', ports[0]], ['clean', ports[1]]]) {
     if (!/^\d+$/.test(port ?? '')) { console.error(`live-check: no port for the ${twin} twin`); process.exit(64); }
+    const held = pair === 'live-hono' ? await rows(port) : null;
     const r = await scanLive(join(WORK, twin), `http://127.0.0.1:${port}`, { only: spec.checks, env: LIVE_ENV });
+    if (held !== null && held !== await rows(port)) problems.push(`${twin}: the probe changed what the app keeps`);
+    if (pair === 'live-hono') problems.push(...apart(r).map((p) => `${twin}: ${p}`));
     write(join(WORK, `${twin}-report.json`), r);
     if (JSON.stringify(r).includes(MARK)) problems.push(`${twin}: the report contains a fixture value (${MARK})`);
     for (const v of Object.values(LIVE_ENV)) if (JSON.stringify(r).includes(v)) problems.push(`${twin}: the report contains a test account's credential`);
@@ -70,7 +86,7 @@ if (mode === 'prepare') {
   // A row missed only because its timing could not be judged.
   const notJudged = s.missed.filter((id) => { const d = spec.defects.find((x) => x.id === id); return unjudged.some(({ twin, f }) => twin === 'vulnerable' && f.check === d.check && (f.where.endpoints ?? []).some((e) => e.method === d.where.endpoint.method && e.route === d.where.endpoint.route)); });
   for (const { twin, f } of unjudged) console.log(`NOT JUDGED (${twin})  ${f.fingerprint}: ${f.message}`);
-  console.log(format({ check: 'live-shop', plan: spec.plan, ...s, problems }).join('\n'));
+  console.log(format({ check: pair, plan: spec.plan, ...s, problems }).join('\n'));
   const ok = s.missed.every((id) => notJudged.includes(id)) && !s.falsePositives.length && !problems.length;
   if (notJudged.length) console.log(`\n${notJudged.join(', ')}: not judged on this machine (timing unreliable); every other row holds`);
   for (const p of problems) console.log(`PROBLEM  ${p}`);
@@ -111,6 +127,5 @@ if (mode === 'prepare') {
   console.log(problems.length ? '\nthe hostile twin does not hold' : '\nthe hostile twin: a partial report naming GET /.git/HEAD, no crash, and every other verdict as in the plain run');
   process.exit(problems.length ? 1 : 0);
 } else {
-  console.error('usage: node scripts/live-check.js prepare | score <vulnerable port> <clean port> | hostile <vulnerable port> <clean port>');
-  process.exit(64);
+  usage();
 }

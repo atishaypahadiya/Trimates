@@ -92,7 +92,7 @@ const AT_HOME = /^https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\]|0\.0\.0\.0|host\.
 const FREE_PATH = /\/(?:voices|models|usage|balance|status|health|account)\/?(?:\?|$)/;
 const sends = (v) => /^post$/i.test(v.name ?? '') || (v.args ?? []).some((a) => { const m = a.k === 'obj' && a.props.get('method'); return !!m && !(isStr(m) && /^(?:get|head)$/i.test(m.v)); });
 const athome = (a) => a.k === 'obj' && ['baseURL', 'baseUrl', 'basePath'].some((k) => { const b = settled(a.props.get(k) ?? { k: 'c' }); return isStr(b) && AT_HOME.test(b.v); });
-function costs(v) {
+export function costs(v) {
   if (v.made || dataOp(v)) return null;
   const links = chain(v);
   const name = links.slice(-2).map((l) => l.name).filter(Boolean).join('.');
@@ -131,7 +131,6 @@ const CODE = /^(?:code|otp|totp|pin|\w+_?code)$/i;
 // guess, whatever the path is called.
 // String(code), code.trim(): what was typed is still all of it.
 const bareOf = (v) => { let o = settled(v); for (let i = 0; i < 5 && o.k === 'x' && !o.src && (o.conv || o.pure || /^(?:String|Number|parseInt|trim|toString|toUpperCase|toLowerCase)$/.test(o.name ?? '')) && !o.op; i++) o = settled(o.recv ?? o.deps?.[0] ?? o.args?.[0] ?? { k: 'c' }); return o; };
-const PIN = /^(?:pin|otp|totp|passcode)$/i;
 const typed = (w) => w.src?.in === 'body' && GUESSED.test(w.src.path.at(-1) ?? '');
 const isTyped = reaches(typed);
 const fromBody = reaches((w) => w.src?.in === 'body');
@@ -140,7 +139,7 @@ const strikes = (op) => !op.sql && op.rows.length > 0 && op.rows.every((q) => { 
 function guesses(trace) { return trace.guesses ??= asksToGuess(trace); }
 function asksToGuess(trace) {
   // WHERE password_hash = sha256(password), WHERE pin = ?
-  if (accesses(trace).some(({ op }) => filters(op).some((v) => !!find(v, (w) => typed(w) && PIN.test(w.src.path.at(-1)), opaque) || !!find(v, (w) => /^(?:digest|createHash|sha\d+|md5|hash\w*)$/i.test(w.name ?? '') && !!find(w, (q) => typed(q) && /pass|pwd|pin/i.test(q.src.path.at(-1)), () => false), () => false) && !op.write))) return true;
+  if (accesses(trace).some(({ op }) => filters(op).some((v) => !!find(v, (w) => typed(w) && /^(?:pin|otp|totp|pass(?:word|wd|phrase|code)|pwd)$/i.test(w.src.path.at(-1)), opaque) || !!find(v, (w) => /^(?:digest|createHash|sha\d+|md5|hash\w*)$/i.test(w.name ?? '') && !!find(w, (q) => typed(q) && /pass|pwd|pin/i.test(q.src.path.at(-1)), () => false), () => false) && !op.write))) return true;
   const inAuth = (op) => /code|otp|login|verif|challenge|user|account|member|invit/i.test(op.table ?? '');
   // redis.getdel(`login-code:${code}`)
   if (accesses(trace).some(({ op }) => !op.sql && !op.table && op.given.some((g) => /(?:code|otp|pin|verif|magic|reset)[\w-]*[:/]/i.test(shape(g) ?? '') && !!find(g, (w) => typed(w) && CODE.test(w.src.path.at(-1)), opaque)))) return true;
