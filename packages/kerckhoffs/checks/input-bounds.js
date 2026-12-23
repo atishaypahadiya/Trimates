@@ -23,13 +23,16 @@ import { bodyIn } from '../lib/body.js';
 import { perFile } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
 import { judgeApps, opaque, operations, place, find } from '../lib/app/judge.js';
-import { schemaUse } from '../lib/app/index.js';
+import { apps, schemaUse } from '../lib/app/index.js';
 import { schemaOf } from '../lib/app/schema.js';
 import { alts, settled } from '../lib/app/values.js';
 import { checked } from '../lib/extension.js';
 
 export const CHECK = 'input-bounds';
 const BOUNDED = /^(?:quantity|qty|count|amount|price|tip|discount|seats|units|credits|points|days|nights|guests|percent|percentage)(?:_?cents|Cents)?$|^(?:amount|price|tip|total)_?cents$|Cents$/i;
+// What a followed route's fields may be named besides: seatCount.
+const COUNTED = /^[a-z]\w*(?:Count|Qty|Quantity|_count|_qty|_quantity)$/;
+const counted = (k) => BOUNDED.test(k) || COUNTED.test(k);
 const WRITES = /^(?:insert|insertOne|insertMany|update|updateOne|updateMany|upsert|create|createMany|save|findByIdAndUpdate|findOneAndUpdate|set|query|execute|exec|run|none|one|any)$/;
 const COMPARE = new Set(['<', '>', '<=', '>=']);
 const ARITH = new Set(['*', '+', '-', '/', '|', '*=', '+=', '-=']);
@@ -132,6 +135,8 @@ function endsOf(v, facts) {
   const read = (f, t) => {
     if (f?.op && f.deps?.length === 2) {
       const [a, b] = f.deps;
+      // quantity > body.maxQuantity: a limit the request set itself.
+      if ([a, b].some((q) => !same(q) && find(q, (w) => ['body', 'query'].includes(w.src?.in) && !w.verified, opaque))) return;
       if (LESS.has(f.op)) { if (same(a)) got[t ? 'upper' : 'lower'] = true; if (same(b)) got[t ? 'lower' : 'upper'] = true; }
       if (MORE.has(f.op)) { if (same(a)) got[t ? 'lower' : 'upper'] = true; if (same(b)) got[t ? 'upper' : 'lower'] = true; }
     }
@@ -146,12 +151,16 @@ function endsOf(v, facts) {
   return got;
 }
 
+// .transform((n) => Math.min(Math.max(n, 1), 20))
+const clamped = (f) => { if (f.k !== 'fn') return false; const said = JSON.stringify(f.node, (k, v) => (k === 'loc' ? undefined : v)); return said.includes('"name":"min"') && said.includes('"name":"max"'); };
+// The fields met on the way, while the followed routes are gone through.
+let looked = null;
 // Values of the request named for a quantity or an amount, in what a write
 // or a payment is given or a sum is made of, with the ends left open.
 function looseIn(value, facts, unknown) {
   const out = [];
   const test = (w, field, s) => {
-    if (s?.type === 'choice' || s?.type === 'boolean' || s?.type === 'string') return;
+    if (s?.type === 'choice' || s?.type === 'boolean' || s?.type === 'string' || s?.changed && clamped(s.changed)) return;
     if (w.src.valid && s && !s.type) { unknown(`the schema that checks ${field} could not be read`); return; }
     const ends = endsOf(w, facts);
     if (!(ends.lower || typeof s?.min === 'number') || !(ends.upper || typeof s?.max === 'number' || !!s?.max?.v)) out.push({ field, v: w });
@@ -160,7 +169,7 @@ function looseIn(value, facts, unknown) {
   const fields = (w, s, depth) => {
     if (depth > 4 || !s) return;
     if (s.type === 'array') fields(w, schemaOf(s.of), depth + 1);
-    if (s.type === 'object') for (const [k, q] of s.fields) { const inner = schemaOf(q); if (BOUNDED.test(k) && inner.type === 'number') test({ ...w, src: { ...w.src, path: [...w.src.path, k] } }, k, inner); else fields({ ...w, src: { ...w.src, path: [...w.src.path, k] } }, inner, depth + 1); }
+    if (s.type === 'object') for (const [k, q] of s.fields) { const inner = schemaOf(q); if (counted(k) && inner.type === 'number') test({ ...w, src: { ...w.src, path: [...w.src.path, k] } }, k, inner); else fields({ ...w, src: { ...w.src, path: [...w.src.path, k] } }, inner, depth + 1); }
   };
   const had = new Set();
   const columns = (v, depth) => {
@@ -169,7 +178,7 @@ function looseIn(value, facts, unknown) {
       had.add(o);
       if (o.k === 'arr') o.items.forEach((i) => columns(i, depth + 1));
       if (o.k !== 'obj') continue;
-      for (const [k, w] of o.props) { const q = settled(w); if (BOUNDED.test(k) && q.k === 'x' && ['body', 'query'].includes(q.src?.in) && q.src.path.length && !BOUNDED.test(q.src.path.at(-1))) test(q, q.src.path.at(-1), q.schema); else if (/^\$|^(?:data|create|update)$/.test(k)) columns(q, depth + 1); }
+      for (const [k, w] of o.props) { const q = settled(w); if (counted(k) && q.k === 'x' && ['body', 'query'].includes(q.src?.in) && q.src.path.length && !counted(q.src.path.at(-1))) test(q, q.src.path.at(-1), q.schema); else if (/^\$|^(?:data|create|update)$/.test(k)) columns(q, depth + 1); }
     }
   };
   columns(value, 0);
@@ -180,8 +189,10 @@ function looseIn(value, facts, unknown) {
     if (w.clamp && clamps.length < 4) { for (const a of w.args) walk(a, [...clamps, w.clamp]); return false; }
     const field = ['body', 'query', 'param'].includes(w.src?.in) && !w.src.dropped && w.src.path.at(-1);
     if (w.src && !w.src.dropped && w.src.in === 'body' && w.src.valid) fields(w, w.schema, 0);
-    if (!field || !BOUNDED.test(field)) return false;
+    if (!field || !counted(field)) return false;
     const s = w.schema;
+    if (s?.changed && clamped(s.changed)) return false;
+    looked?.add(field);
     if (s?.type === 'choice' || s?.type === 'boolean') return false;
     if (w.src.valid && s && !s.type) { unknown(`the schema that checks ${field} could not be read`); return false; }
     const ends = endsOf(w, [...facts, ...each.filter((a) => find(a.v, (q) => q === w)).flatMap((a) => [...a.facts])]);
@@ -204,7 +215,18 @@ function judge(r, unknown, schemas) {
   return null;
 }
 
+// What the followed routes write of the request's numbers, and which of them
+// no check on the way holds at both ends.
+function survey(root) {
+  const loose = new Set();
+  const seen = looked = new Set();
+  for (const r of apps(root).routes) for (const { e, op } of operations(r.trace)) if (op?.write || !op && /^(?:create|update|charge|capture)$/.test(e.v.name ?? '')) for (const v of op ? op.rows : e.v.args ?? []) for (const l of looseIn(v, e.facts, () => loose.add(null))) loose.add(l.field);
+  looked = null;
+  return { loose, seen };
+}
+
 export function run(root) {
+  let written = null;
   const findings = [];
   const notes = [];
   const gaps = [];
@@ -227,7 +249,11 @@ export function run(root) {
     const { text, tokens } = read;
     for (const f of schemaFields(tokens)) {
       if (f.lower && f.upper) continue;
-      if (['tested', 'unused'].includes(schemaUse(root, file, tokens[f.at].line, f.name))) continue;
+      const use = schemaUse(root, file, tokens[f.at].line, f.name);
+      if (['tested', 'unused'].includes(use)) continue;
+      // Held at both ends where it is used, by the handler or by a test of the
+      // whole body.
+      if (use === 'read') { written ??= survey(root); if (written.seen.has(f.name) && !written.loose.has(f.name) && !written.loose.has(null)) continue; }
       schemas.add(f.name);
       const t = tokens[f.at];
       const missing = !f.lower && !f.upper ? 'no lower or upper bound' : !f.lower ? 'no lower bound' : 'no upper bound';

@@ -21,7 +21,7 @@ import { closing, isName, isPunct, flat } from '../lib/js.js';
 import { bodyIn } from '../lib/body.js';
 import { perFile } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
-import { judgeApps, dataOp, signedBy, saysSigned, writes as rowsWritten, operations, adminAt, isCaller, opaque, place, find } from '../lib/app/judge.js';
+import { judgeApps, dataOp, signedBy, signedOver, saysSigned, writes as rowsWritten, operations, adminAt, isCaller, opaque, place, find } from '../lib/app/judge.js';
 import { schemaOf } from '../lib/app/schema.js';
 import { chain, isStr, settled } from '../lib/app/values.js';
 import { specOf } from '../lib/app/known.js';
@@ -32,7 +32,7 @@ const DERIVED = /^(?:total|total_?cents|totalCents|amount|amount_?cents|amountCe
 const WRITES = /^(?:insert|insertOne|insertMany|update|updateOne|updateMany|upsert|create|createMany|save|findByIdAndUpdate|findOneAndUpdate|set)$/;
 const WRITE_SQL = /^\s*(?:with\b[\s\S]*?\b)?(?:insert|update|upsert|merge)\b/i;
 const ADMIN = /admin|staff|role/i;
-const KIND = (f) => (/total|amount|price|subtotal|cost|discount|balance|credits/i.test(f) ? 'a price or amount' : /role|admin/i.test(f) ? 'a role' : /owner|user/i.test(f) ? 'an owner' : /status|paid/i.test(f) ? 'a payment or workflow state' : 'a score or plan');
+const KIND = (f) => (/total|amount|price|subtotal|cost|discount|balance|credits/i.test(f) ? 'a price or amount' : /role|admin/i.test(f) ? 'a role' : /owner|user|author|sender|creator/i.test(f) ? 'an owner' : /status|paid/i.test(f) ? 'a payment or workflow state' : 'a score or plan');
 
 // Write calls in from..to: [{ at, from, to }] with their argument range.
 function writes(tokens, from, to) {
@@ -65,20 +65,27 @@ function uses(tokens, a, b, req, locals) {
   return hits;
 }
 
-const MONEY = /price|amount|total|cost|discount|balance|credits/i;
+const MONEY = /price|amount|total|cost|discount|balance|credits|(?:shipping|delivery|service)_?fee|^tax(?:_?amount)?$/i;
+// Orders nobody pays for: a work order, a limit order, tasks/reorder.
+const UNPAID = /(?<![a-z])(?:work|limit|stop|sort|display|re|b)[-_]?orders?/gi;
+const ORDERING = /order|checkout|purchase|cart|booking/i;
 const PAYING = /booking|reservation|rental|order|payment|checkout|invoice|purchase|charge|billing|cart|subscription|payout|wallet|credit|stripe|refund|ledger/i;
 // Where the amount is the user's to say: what they give, spend or bill.
 const THEIRS = /donat|(?:^|[^a-z])tips?(?:$|[^a-z])|pledge|gift|(?:^|[^a-z])bids?(?:$|[^a-z])|offer|expense|budget|estimate|quote|goal|invoice|top-?up|deposit|withdraw/i;
 const TO_PAY = /\/(?:pay|checkout|charge|purchase)(?:\/|$)/i;
-const PROVIDER = /stripe|paypal|razorpay|paystack|mollie|adyen|square|lemonsqueezy|paddle|mercadopago|coinbase/i;
+const PROVIDER = /stripe|paypal|razorpay|paystack|mollie|adyen|square|lemonsqueezy|paddle|mercadopago|coinbase|cashfree|flutterwave|polar|braintree|xendit|midtrans/i;
 const FLOW = /^(?:status|payment_?status|score|plan|tier|paid|is_?paid)$/i;
 const OWNERS = /^(?:owner_?id|user_?id)$/i;
+// Whoever wrote it, where it is something a person writes: a book has an
+// author too, and it is not the caller.
+const WRITERS = /^(?:author|sender|creator)_?id$/i;
+const WRITTEN = /post|comment|message|article|thread|repl(?:y|ies)|review|note/i;
 const ROLE = /^(?:is_?)?(?:admin|super_?user|super_?admin|staff|moderator)$/i;
 // Other names of the same: totalPrice, isStaff. A longer list than the one
 // the token reader uses, since here the value is known to reach the write.
-const CENTS = /^\w*(?:price|total|amount|discount|balance|credits|cost)_?(?:in)?_?cents$|^\w*discount_?(?:percent(?:age)?|pct|rate|amount|value)$/i;
+const CENTS = /^\w*(?:price|total|amount|discount|balance|credits|cost)_?(?:in)?_?(?:cents|paise|pence|kobo|minor)$|^(?:shipping|delivery|service)_?(?:fee|cost|price)$|^tax(?:_?amount)?$|^\w*discount_?(?:percent(?:age)?|pct|rate|amount|value)$/i;
 const ROLES = /^(?:(?:user|account|member)_?)?roles?$/i;
-const named = (f) => CENTS.test(f) || ROLES.test(f) || DERIVED.test(f) || ROLE.test(f) || /^\w*(?:Price|Total|Amount|Discount|Balance|Credits|Cost)(?:Cents)?$|^\w+_(?:price|total|amount|discount|balance|credits|cost)(?:_cents)?$/.test(f);
+const named = (f) => WRITERS.test(f) || CENTS.test(f) || ROLES.test(f) || DERIVED.test(f) || ROLE.test(f) || /^\w*(?:Price|Total|Amount|Discount|Balance|Credits|Cost)(?:Cents)?$|^\w+_(?:price|total|amount|discount|balance|credits|cost)(?:_cents)?$/.test(f);
 const ordinary = (s) => s?.type === 'choice' && !!s.values?.length && s.values.every((v) => isStr(v) && !/admin|owner|staff|moderator|root|super/i.test(v.v));
 // Something that is paid for, or that a payment makes so.
 const BOUGHT = /^(?:pro|premium|enterprise|business|plus|team|paid|gold|platinum|ultimate|unlimited|completed?|succeeded|fulfilled|refunded)$/i;
@@ -97,16 +104,24 @@ function derivedIn(value, e, paying, about) {
   const bounded = (f, v) => {
     const [small, big] = (f.v.op[0] === '<') === f.t ? f.v.deps : [...f.v.deps].reverse();
     if (near(big, v) && !near(small, v) && kept(small)) return !SPENT.test(about);
-    return near(small, v) && !near(big, v) && kept(big) && (SPENT.test(about) || !!find(big, (w) => ROOM.test(w.name ?? ''), () => false));
+    return near(small, v) && !near(big, v) && kept(big) && (SPENT.test(about) || !!find(big, (w) => (ORDERING.test(about) ? CEILING : ROOM).test(w.name ?? ''), () => false));
   };
   const compared = (v) => [...e.facts].some((f) => /^[<>]=?$/.test(f.v?.op ?? '') && f.v.deps?.length === 2 && MONEY.test(v.src?.path.at(-1) ?? '') && bounded(f, v)) || [...e.facts].some((f) => (f.eq ? f.t && f.eq.some((p) => near(p, v) && !/^(?:typeof|length)$/.test(p.name ?? '') && f.eq.some((q) => q !== p && !(q.k === 'c' && !plainly(p, v)) && (isCaller(q) || !find(q, (w) => w.src, opaque))))
     : f.t && f.v?.k === 'x' && ['has', 'includes'].includes(f.v.name) && !!f.v.recv && allowed(settled(f.v.recv)) && !find(f.v.recv, (w) => w.src) && (f.v.args ?? []).some((a) => near(a, v))));
   const counts = new Set();
   find(value, (w) => { if (w.k === 'obj') { const q = w.props.get('quantity'); if (q && !w.props.has('credits')) counts.add(settled(q)); } return false; }, opaque);
+  const row = settled(value);
+  const has = (k) => row.k === 'obj' && row.props.has(k);
   const mine = settled(value).k === 'obj' ? [...settled(value).props].filter(([, w]) => find(w, isCaller)).map(([k]) => k) : [];
   const take = (v, field, schema) => {
     if (!field || !named(field) || !paying && (MONEY.test(field) || FLOW.test(field)) || compared(v)) return;
-    if (MONEY.test(field) && THEIRS.test(about) && !TO_PAY.test(about.split(' ')[0]) && !(e.v.recv && !dataOp(e.v) && !/top-?up|deposit|donat|tip|pledge/i.test(about)) && !/order|cart|purchase/i.test(about) && (/top-?up|deposit|withdraw/i.test(about) && !dataOp(e.v) || !/checkout|wallet/i.test(about))) return;
+    if (WRITERS.test(field) && (!WRITTEN.test(about) || mine.some((k) => WRITERS.test(k) || OWNERS.test(k)))) return;
+    // What someone asks for a thing of their own, or notes that they pay.
+    if (/^(?:price|amount|cost)$/i.test(field) && (has('title') || has('name')) && mine.length && /rental|subscription/i.test(about) && !ORDERING.test(about) && !has('plan') && !has('planId') && !has('status')) return;
+    // Who says a line of a chat, and what someone does for a living.
+    if (/^role$/i.test(field) && (has('content') || has('parts') || has('text')) && /message|chat|conversation/i.test(about) || ROLES.test(field) && /waitlist|lead|contact|application|survey|experience|testimonial/i.test(about)) return;
+    if ((ROLES.test(field) || OWNERS.test(field)) && ownerAt(e.facts)) return;
+    if (MONEY.test(field) && THEIRS.test(about) && !/accept|approve/i.test(about) && !TO_PAY.test(about.split(' ')[0]) && !(e.v.recv && !dataOp(e.v) && !/top-?up|deposit|donat|tip|pledge/i.test(about)) && !/order|cart|purchase/i.test(about) && (/top-?up|deposit|withdraw/i.test(about) && !dataOp(e.v) || !/checkout|wallet/i.test(about))) return;
     // UPDATE ... WHERE balance >= amount: taken only where there is as much.
     if (MONEY.test(field) && chain(e.v).some((l) => l.args?.some((a) => !!find(a, (w) => ['gte', 'gt', 'lte', 'lt'].includes(w.name) && (w.args ?? []).some((q) => near(settled(q), v)), () => false)))) return;
     // Another person named beside the caller, who is written too.
@@ -133,21 +148,28 @@ function derivedIn(value, e, paying, about) {
   return out;
 }
 const SPENT = /withdraw|refund|transfer|payout|redeem|debit|spend|cash_?out|send|donat|tip/i;
+// There is enough to pay it, which says nothing of what it should cost.
+const CEILING = /limit|max|refundable|captured|paid|due/i;
 const ROOM = /balance|credit|available|remaining|limit|max|refundable|captured|paid|budget|funds|allowance/i;
 const HANDED = /^(?:String|Number|parseInt|parseFloat|round|floor|trunc|toFixed)$/;
 const fieldsOf = (s, depth = 0) => (!s || depth > 4 ? [] : s.type === 'object' ? [...s.fields] : s.type === 'array' ? fieldsOf(schemaOf(s.of), depth + 1) : s.type === 'union' ? (s.read ?? s.of.map((v) => schemaOf(v))).flatMap((q) => fieldsOf(q, depth + 1)) : []);
 
+// if (me.role !== 'owner') return 403: the owner of a team says who is in it.
+const ownerAt = (facts) => [...facts].some((f) => f.eq && f.t && f.eq.some((q) => isStr(q) && /^owner$/i.test(q.v)) && f.eq.some((q) => /role/i.test(q.name ?? '') && !!find(q, isCaller, () => false)));
 function judge(r, report, unknown) {
   for (const { e, op } of operations(r.trace)) {
     const pays = !op && (/^(?:create|update|confirm|capture)$/.test(e.v.name ?? '') && (PAYING.test(chain(e.v).map((l) => l.name).join('.')) || PROVIDER.test(specOf(e.v) ?? ''))
       || /^create(?:Checkout|Payment|Order|Charge|Session)\w*$/.test(e.v.name ?? '') && PROVIDER.test(specOf(e.v) ?? '')
       || (e.v.name === 'fetch' ? [e.v] : chain(e.v).filter((l) => l.name === 'fetch' && l.args).map((l) => l.v ?? l)).flatMap((w) => w.args ?? []).slice(0, 1).some((a) => !!find(a, (w) => PROVIDER.test(isStr(w) ? w.v : w.k === 'tpl' ? w.parts.filter((p) => typeof p === 'string').join(' ') : w.name ?? ''))));
     // Every field of a body its sender signed is the sender's word.
-    if ([...e.facts].some(signedBy)) continue;
+    const signed = [...e.facts].filter(signedBy).map(signedOver);
+    if (signed.some((over) => !over)) continue;
     if (!(op?.write || pays) || adminAt(e.facts)) continue;
-    const about = `${r.path} ${op?.table ?? ''} ${pays ? words(e.v.args ?? []) : ''}`;
-    const paying = pays || PAYING.test(`${r.path} ${op.table ?? ''} ${op.call === 'rpc' ? words(op.given) : ''}`);
-    const found = (pays ? chain(e.v).flatMap((l) => l.args ?? []) : op.rows).flatMap((v) => derivedIn(v, e, paying, about));
+    // A price list is the seller's to write.
+    if (pays && /^(?:prices|products|plans)$/.test(chain(e.v).at(-2)?.name ?? '')) continue;
+    const about = `${r.path} ${op?.table ?? ''} ${pays ? words(e.v.args ?? []) : ''}`.replace(UNPAID, '');
+    const paying = pays || PAYING.test(`${r.path} ${op.table ?? ''} ${op.call === 'rpc' ? words(op.given) : ''}`.replace(UNPAID, ''));
+    const found = (pays ? chain(e.v).flatMap((l) => l.args ?? []) : op.rows).flatMap((v) => derivedIn(v, e, paying, about)).filter((q) => !signed.some((over) => over.has(`${q.v.src?.in}:${[...q.v.src?.path ?? []].join('.')}`)));
     if (!found.length) continue;
     const says = [...e.facts].find(saysSigned);
     if (says) { unknown(`whether ${says.v.name}() checks a signature over the body could not be told`); continue; }

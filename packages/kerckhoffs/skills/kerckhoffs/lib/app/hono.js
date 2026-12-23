@@ -8,7 +8,7 @@
 // defineHandler's schemas are only in 5. What either's routers disagree on
 // (lib/app/paths.js) is never taken as a protection.
 
-import { con, UNDEF, x, nat, obj, arr, promise, settled, any, alts, NONE, isStr, shape, union, born, text, idOf } from './values.js';
+import { con, UNDEF, x, nat, obj, arr, promise, settled, any, alts, NONE, isStr, isTrue, shape, union, born, text, idOf } from './values.js';
 import { mergePath, covers, prefix, plain, prefixOf } from './paths.js';
 import { schemaOf } from './schema.js';
 import { hold, maybeFact, specOf } from './known.js';
@@ -24,7 +24,6 @@ const TAKES_APP = /^(?:serve|serveStatic|showRoutes|inspectRoutes|handle|handleS
 const BUILDERS = new Set(['hono', 'hono/tiny', 'hono/quick', 'hono/hono-base', 'hono/preset']);
 // In a chain of calls, each one's own line is where its name is.
 const at = (node) => node?.callee?.property ?? node;
-const isTrue = (v) => v?.k === 'c' && v.v === true;
 const conDefault = (v) => !v || (v.k === 'c' && v.v === undefined);
 
 // The path a route's requests have, as far as its pattern says it.
@@ -434,6 +433,8 @@ export class HonoModel {
       void c;
       return this.web.response('stream', UNDEF, { node, ev });
     });
+    if (name === 'upgradeWebSocket') return this.socket();
+    if (name === 'createBunWebSocket' || name === 'createNodeWebSocket') return nat(name, () => obj([['upgradeWebSocket', this.socket()], ['injectWebSocket', nat('injectWebSocket', () => UNDEF)], ['websocket', x({ name: 'websocket' })], ['wss', x({ name: 'wss' })]]));
     if (spec === 'hono/mount' && name === 'mount') return nat(name, (ev, [h]) => nat('mount', (e, [c, next], node) => { hold(e, maybeFact('another application is mounted here')); void c; void next; return e.call(h ?? UNDEF, [this.web.raw(this.web.reqOf(c))], node); }, { mw: 'mount', inner: h?.appFetch, unseen: !h?.appFetch }));
     // -1 is the last one that matched: the route itself.
     if (spec === 'hono/route') return nat(name, (ev, [c, i]) => { const p = /^(?:routePath|baseRoutePath)$/.test(name) && (i?.k === 'c' && i.v === -1 ? c?.route : !i && ev.trace?.step?.e.path); return p && name === 'routePath' ? { ...con(p), path: true } : x({ name, args: [c ?? UNDEF], call: true, ...ev.at(null) }); });
@@ -670,6 +671,27 @@ export class HonoModel {
       // A refusal ends this way of the request.
       throw new Refused(q.v);
     }
+  }
+
+  // upgradeWebSocket((c) => ({ onMessage(event, ws) { ... } })): what arrives
+  // on the socket is the client's, as a body is, and what ws.send() is given
+  // goes to them. A request that asks for no socket goes on.
+  socket() {
+    return nat('upgradeWebSocket', (ev, args) => nat('upgradeWebSocket', (e, [c, next], node) => {
+      let out = UNDEF;
+      e.ways([{ run: () => {
+        const on = settled(e.awaited(args[0]?.k === 'fn' ? e.call(args[0], [c], node) : args[0] ?? UNDEF));
+        const ws = x({ name: 'ws', stream: true, socket: true, always: true });
+        const data = this.web.input(this.web.reqOf(c), 'body', [], { text: true });
+        for (const k of ['onOpen', 'onMessage', 'onClose', 'onError']) {
+          const f = e.member(on, k, node, true);
+          if (f?.k === 'fn') e.ways([{ run: () => { e.awaited(e.call(f, [obj([['data', data]]), ws], node)); return null; } }, { run: null }]);
+        }
+        this.answer(e, c, this.web.response('raw', UNDEF, { status: con(101), node, ev: e }), node);
+        return { done: 'return' };
+      } }, { run: () => { out = e.call(next, [], node); return null; } }]);
+      return out;
+    }, { mw: 'upgradeWebSocket' }));
   }
 
   // onError and notFound, as a request that failed reaches them.

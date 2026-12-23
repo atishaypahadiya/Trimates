@@ -9,7 +9,7 @@ import { isStr, settled, chain, shape as textOf } from './values.js';
 
 const unknown = () => ({ type: null });
 const num = (v) => (v?.k === 'c' && typeof v.v === 'number' ? v.v : null);
-const LIBS = /^(?:npm:|jsr:)?(?:zod(?:\/.*)?|@zod\/mini|zod-openapi|@hono\/zod-openapi|astro\/zod|astro:schema|valibot|@valibot\/valibot|@sinclair\/typebox|typebox|elysia|@fastify\/type-provider-typebox|yup|joi|@hapi\/joi|superstruct|fluent-json-schema|fluent-schema|drizzle-zod|drizzle-valibot|drizzle-typebox|drizzle-orm\/(?:zod|valibot))(?:@.*)?$/;
+const LIBS = /^(?:npm:|jsr:)?(?:zod(?:\/.*)?|@zod\/mini|zod-openapi|@hono\/zod-openapi|astro\/zod|astro:schema|valibot|@valibot\/valibot|(?:@sinclair\/)?typebox(?:\/value|\/compiler|\/compile)?|elysia|@fastify\/type-provider-typebox|yup|joi|@hapi\/joi|superstruct|fluent-json-schema|fluent-schema|drizzle-zod|drizzle-valibot|drizzle-typebox|drizzle-orm\/(?:zod|valibot))(?:@.*)?$/;
 export const isSchemaLib = (spec) => LIBS.test(spec);
 
 const FORMAT = { email: 320, uuid: 36, guid: 36, cuid: 64, cuid2: 64, ulid: 26, nanoid: 21, datetime: 64, date: 10, time: 32, ip: 45, ipv4: 15, ipv6: 45, jwt: null, url: null, base64: null, emoji: null, e164: 16, hostname: 253, duration: 64, httpUrl: null, stringbool: 16, uuidv4: 36, uuidv7: 36, uuidv6: 36 };
@@ -55,7 +55,8 @@ function readSchema(v, depth) {
   if (/^drizzle-(?:zod|valibot|typebox)|^drizzle-orm\/(?:zod|valibot)/.test(lib) && !v.recv?.call) return tableSchema(v);
   if (/valibot/.test(lib)) return valibot(v, depth);
   if (/typebox|^elysia/.test(lib)) return typebox(v, depth);
-  if (/superstruct|fluent/.test(lib)) return unknown();
+  if (/superstruct/.test(lib)) return superstruct(v, depth);
+  if (/fluent/.test(lib)) return unknown();
   return zod(v, depth);
 }
 
@@ -75,7 +76,8 @@ function zod(v, depth) {
   if (!base) {
     switch (name) {
       // Yup keeps what it does not name, unless it is told to strip it.
-      case 'object': return objectOf(args[0], /^yup/.test(specOf(v)) ? 'loose' : 'strip');
+      // Joi refuses what it does not name.
+      case 'object': return objectOf(args[0], /^yup/.test(specOf(v)) ? 'loose' : /joi$/.test(specOf(v)) ? 'strict' : 'strip');
       case 'strictObject': return objectOf(args[0], 'strict');
       case 'looseObject': return objectOf(args[0], 'loose');
       case 'interface': return objectOf(args[0], 'strip');
@@ -170,6 +172,26 @@ function valibot(v, depth) {
   }
 }
 
+// object() refuses what it does not name, type() lets it by.
+function superstruct({ name, args = [] }, depth) {
+  const inner = () => schemaOf(args[0], depth + 1);
+  switch (name) {
+    case 'object': return objectOf(args[0], 'strict');
+    case 'type': return objectOf(args[0], 'loose');
+    case 'string': case 'number': case 'integer': case 'bigint': return { type: name === 'string' ? 'string' : 'number', max: null, min: null };
+    case 'boolean': case 'date': return { type: name };
+    case 'enums': case 'literal': return { type: 'choice', values: args[0]?.k === 'arr' ? args[0].items : args.slice(0, 1) };
+    case 'array': return { type: 'array', max: null, of: args[0] };
+    case 'optional': return { ...inner(), optional: true };
+    case 'nullable': case 'nonempty': case 'trimmed': case 'defaulted': return inner();
+    case 'size': return { ...inner(), min: num(args[1]), max: num(args[2] ?? args[1]) };
+    case 'max': return { ...inner(), max: num(args[1]) };
+    case 'min': return { ...inner(), min: num(args[1]) };
+    case 'any': case 'unknown': return { type: 'any' };
+    default: return unknown();
+  }
+}
+
 function typebox(v, depth) {
   const { name, args = [] } = v;
   const o = (a) => (a?.k === 'obj' ? a.props : new Map());
@@ -184,7 +206,7 @@ function typebox(v, depth) {
     case 'Array': return { type: 'array', of: args[0], max: num(o(args[1]).get('maxItems')) };
     case 'Union': return args[0]?.k === 'arr' ? { type: 'union', of: args[0].items } : unknown();
     case 'Intersect': return args[0]?.k === 'arr' ? { type: 'all', of: args[0].items } : unknown();
-    case 'Optional': case 'Readonly': case 'Partial': return schemaOf(args[0], depth + 1);
+    case 'Compile': case 'Optional': case 'Readonly': case 'Partial': return schemaOf(args[0], depth + 1);
     case 'Record': return { type: 'record', of: args[1] };
     case 'Any': case 'Unknown': return { type: 'any' };
     default: return unknown();

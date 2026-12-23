@@ -47,6 +47,7 @@ export const ignored = new WeakMap();
 export const promise = (v) => (v.k === 'p' ? v : { k: 'p', v });
 export const settled = (v) => (v.k === 'p' ? settled(v.v) : v);
 export const isStr = (v) => v?.k === 'c' && typeof v.v === 'string';
+export const isTrue = (v) => v?.k === 'c' && v.v === true;
 
 export const ALTS = 12;
 

@@ -345,7 +345,15 @@ function overwrites(op) {
   return null;
 }
 // Row-level security: the database is told whose token it is asked with.
-const asCaller = (op) => op.links.some((l) => /^\$?withAuth$/.test(l.name ?? '') && l.args?.some((a) => find(a, credential))) || (op.links[0].v.args ?? []).some((a) => settled(a).k === 'obj' && settled(a).props.has('accessToken'));
+const asCaller = (op) => op.links.some((l) => /^\$?withAuth$/.test(l.name ?? '') && l.args?.some((a) => find(a, credential))) || ownToken(op) === true;
+// createClient(url, key, { accessToken: () => auth.getToken() }): whose token
+// it is, or null where that is not known.
+function ownToken(op) {
+  const top = op.links.find((l) => (l.args ?? []).some((a) => settled(a).k === 'obj' && settled(a).props.has('accessToken')))?.v;
+  if (!top) return false;
+  const given = settled(settled(top.args.find((a) => settled(a).props?.has('accessToken'))).props.get('accessToken'));
+  return (given.k === 'fn' ? top.deps ?? [] : [given]).some((v) => find(v, (w) => credential(w))) || null;
+}
 
 // A route's first access to a record by an id the request names that
 // nothing ties to the caller: { found, judged }.
@@ -376,6 +384,7 @@ function judge(r, unknown, columnsOf, owned) {
     const allowed = (w) => isCaller(w) || !!w.src && !partOf(w, id) && ties(e.facts, (q) => sameField(q, w));
     // Scoped in the query, or run as the caller (row-level security).
     if (!over && !(op.sql && EITHER.test(op.sql)) && steps.some((v) => scopes(v, allowed, id)) || asCaller(op) || find(op.links[0].v, (w) => credential(w)) || (op.sql && /auth\.uid\(\)|current_setting\(/.test(op.sql))) continue;
+    if (ownToken(op) === null) { unknown(`whose token the client at ${e.file}:${e.line} is given could not be told`); continue; }
     if (op.links.some((l) => l.name === '$extends' && l.args)) { unknown(`what $extends() adds to the queries on ${op.table ?? 'the table'} could not be followed`); continue; }
     const about = (w) => w === id || w === e.v || w === row || sameField(w, id);
     // A place in it that the caller gave themselves just now is no permission.

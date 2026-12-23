@@ -466,8 +466,10 @@ function tokened(core, path) {
   if (!core.oauth) return NONE;
   const { file, under } = core.oauth;
   if (!core.open && !core.exported && !core.direct) return [authFact('middleware', { file })];
-  const at = under.map((u) => (typeof u.v === 'string' ? u.v.replace(/^https?:\/\/[^/]+/, '') : null));
+  const at = under.map((u) => (typeof u.v === 'string' ? u.v : null));
   const fixed = path.split(/[:*{]/)[0];
+  const far = at.map((u) => u?.match(/^https?:\/\/[^/]+(.*)$/)?.[1]).some((u) => u !== undefined && fixed.startsWith(u));
+  if (far) return [maybeFact(`${file} asks a token for it on one host only`)];
   if (at.some((u) => u !== null && fixed.startsWith(u))) return [authFact('middleware', { file })];
   return at.includes(null) ? [maybeFact(`the paths ${file} asks a token for are built at run time`)] : NONE;
 }

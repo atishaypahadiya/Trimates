@@ -103,6 +103,10 @@ function wholeRow(row, op, trace, facts, depth = 0, seen = new Set()) {
         if (all && !all.schema) return find(v, (w) => w.name === 'filter' || w.k === 'fn') ? { why: 'which of the request\'s fields it writes could not be told' } : { hit: true, path: [] };
         continue;
       }
+      // Only what the class exposes: plainToInstance(Dto, body, { excludeExtraneousValues: true })
+      if (v.call && (v.args ?? []).some((a) => settled(a).props?.get('excludeExtraneousValues')?.v === true)) continue;
+      // produce(user, (draft) => { Object.assign(draft, body); })
+      if (v.call && v.name === 'produce' && trace.events.some((e) => e.type === 'call' && e.v.name === 'assign' && !e.v.args?.[0]?.src && (e.v.args ?? []).slice(1).some((a) => isWhole(settled(a)) && !settled(a).schema))) return { hit: true, path: [] };
       if (v.call && !v.pure && !dataOp(v)) { const all = (v.args ?? []).map((a) => settled(a)).find((a) => a.k === 'x' && isWhole(a) && !a.schema); if (all && KEEPS_ALL.test(v.name ?? '')) return { hit: true, path: [] }; if (all) return { why: `what ${v.name ?? 'a call'}() keeps of the request's fields could not be told` }; }
       continue;
     }
@@ -110,6 +114,7 @@ function wholeRow(row, op, trace, facts, depth = 0, seen = new Set()) {
     if (v.src.path.length && (op.keyed || v.src.key || op.sql)) continue;
     if (trace.events.some((e) => e.type === 'drop' && e.on === v && listedKey(e.key, e.facts, false))) continue;
     if ([...facts].some((f) => f.v?.k === 'x' && f.t && ['includes', 'has'].includes(f.v.name) && !(f.v.recv && find(f.v.recv, (w) => !!w.src)) && (f.v.args ?? []).some((a) => a.name === 'key' && (a.deps ?? []).includes(v)))) continue;
+    if ([...facts].some((f) => f.is === 'kept' && (f.of === v || f.of.src.in === v.src.in && !f.of.src.path.length && !v.src.path.length) && !lets(f.schema))) continue;
     if (keysSeen(v, facts)) return { why: 'which of the request\'s fields it refuses could not be told' };
     if (!v.schema && !v.src.valid) return { hit: true, rest: !!v.src.omit, path: v.src.path };
     const more = lets(v.schema);

@@ -36,7 +36,7 @@ export function credential(v) {
   const name = path.at(-1) ?? '';
   if (NAMES_ONE.test(name)) return false;
   // /sessions/:sessionId names a row, as any id in a path does.
-  return secretish(name) && !(where === 'param' && /^key$/i.test(name));
+  return secretish(name) && !(where === 'param' && (/^key$/i.test(name) || /(?:session|ticket|challenge|auth\w*)_?id$/i.test(name)));
 }
 const opens = (v) => v.k === 'ctx' || v.k === 'hreq' || !!v.cred;
 // The claims of a token read without checking its signature: anyone can
@@ -235,6 +235,8 @@ function authFrom(f) {
   if (f.is === 'came') return proof(f.by) === 'yes' && !unclear(f.by) ? { how: 'a check of the caller', by: f.by, kind: 'user' } : null;
   if (f.is === 'ip') { const h = f.from && find(f.from, (w) => w.src?.in === 'header'); return h && !/^cf-connecting-ip$/.test(h.src.path[0] ?? '') ? null : { how: 'an address allow-list', kind: 'secret', place: true }; }
   if (!f.eq && !f.v) return null;
+  // keys.every(...) over (keys ?? []): the empty list passes.
+  if (f.v?.k === 'any' && f.v.alts.some((a) => a.v.k === 'c')) return null;
   const got = found(f);
   if (got) {
     if (PLACES.test(got.name) && !got.holding ? listed(got) : holdsKey(got.holding ? got : got.recv)) return { how: 'a list of keys', by: got, kind: 'secret' };
@@ -377,7 +379,7 @@ export const adminAt = (facts) => facts.some((f) => (f.eq && f.t && f.eq.some((v
 
 // ---- Data ----
 
-const DB = /^(?:@aws-sdk\/lib-dynamodb|drizzle-orm(?:\/.*)?|@prisma\/.*|\.prisma\/.*|kysely(?:-.*)?|mongoose|mongodb|pg|pg-promise|postgres|slonik|mysql2?(?:\/.*)?|better-sqlite3|sqlite3?|node:sqlite|bun:sqlite|bun|@libsql\/.*|@neondatabase\/.*|@supabase\/.*|@planetscale\/.*|typeorm|sequelize|knex|objection|@mikro-orm\/.*|firebase-admin(?:\/.*)?|@google-cloud\/(?:firestore|datastore)|@aws-sdk\/(?:client|lib)-dynamodb|faunadb|@upstash\/redis|ioredis|redis|convex(?:\/.*)?|dexie|nedb|@vercel\/(?:postgres|kv)|@databases\/.*|surrealdb|edgedb|gel|@electric-sql\/.*|electrodb|dynamoose|@instantdb\/admin|pocketbase|node-appwrite|drizzle-.*)$/;
+const DB = /^(?:@aws-sdk\/lib-dynamodb|drizzle-orm(?:\/.*)?|@prisma\/.*|\.prisma\/.*|kysely(?:-.*)?|mongoose|mongodb|pg|pg-promise|postgres|slonik|mysql2?(?:\/.*)?|better-sqlite3|sqlite3?|node:sqlite|bun:sqlite|bun|@libsql\/.*|@neondatabase\/.*|@supabase\/.*|@planetscale\/.*|typeorm|sequelize|knex|objection|@mikro-orm\/.*|firebase-admin(?:\/.*)?|@google-cloud\/(?:firestore|datastore)|@aws-sdk\/(?:client|lib)-dynamodb|faunadb|@upstash\/redis|ioredis|redis|convex(?:\/.*)?|dexie|nedb|@vercel\/(?:postgres|kv)|@databases\/.*|surrealdb|edgedb|gel|@electric-sql\/.*|electrodb|dynamoose|@instantdb\/admin|pocketbase|node-appwrite|airtable|drizzle-.*)$/;
 const DB_NAME = /^(?:db|database|prisma|drizzle|knex|sql|pool|conn|connection|supabase\w*|orm|em|tx|trx|pg|mongo|sqlite|repo|repository|\w*(?:Repo|Repository|Collection|Db|DB|Dao|DAO|Prisma|Supabase|Pool))$/;
 const WRITE = /^(?:mutation|transact|deleteById|deleteDocument|updateDocument|createDocument|srem|zrem|lrem|hmset|zremrangebyscore|flushall|flushdb|findOrCreate|findCreateFind|nativeDelete|nativeUpdate|nativeInsert|hdel|hincrby|hincrbyfloat|incrby|incrbyfloat|decr|decrby|softRemove|recursiveDelete|removeAndFlush|persistAndFlush|patch|patchAndFetch\w*|insert|insertOne|insertMany|insertInto|insertAndFetch|update|updateOne|updateMany|updateTable|updateManyAndReturn|upsert|delete|deleteOne|deleteMany|deleteFrom|remove|destroy|create|createMany|createManyAndReturn|save|findByIdAndUpdate|findByIdAndDelete|findOneAndUpdate|findOneAndDelete|findOneAndReplace|findByIdAndRemove|replaceOne|bulkWrite|bulkCreate|softDelete|hset|incr|del|unlink|setDoc|addDoc|updateDoc|deleteDoc|rpc)$/;
 const READ = /^(?:ttl|pttl|hget|findOneBy|findOneByOrFail|findOneOrFail|findBy|executeTakeFirst|executeTakeFirstOrThrow|select|selectFrom|selectDistinct|from|find|findOne|findMany|findFirst|findFirstOrThrow|findUnique|findUniqueOrThrow|findById|findByPk|findAll|findAndCountAll|get|getAll|first|all|one|oneOrNone|many|count|aggregate|collection|doc|scan|hgetall)$/;
@@ -422,12 +424,14 @@ function readOp(v) {
   const remote = env && !!v.call && REMOTE.test(v.name ?? '');
   const byId = env && v.name === 'get' && links.length < 5 && !!v.args?.[0]?.src || env && v.name === 'list' && v.args?.[0]?.k === 'obj' && v.args[0].props.has('prefix');
   if (remote || deno || byId) return { write: remote || ['set', 'delete'].includes(v.name), verb: remote ? v.name.match(REMOTE)[1] : v.name, table: byId ? links.at(-2)?.name?.toLowerCase() ?? null : null, columns: null, sql: null, links, spec: null, call: v.name, rows: remote ? [...v.args] : v.name === 'set' ? v.args.slice(1) : [], keyed: v.name === 'set', given: v.args ?? [] };
+  // clerk.users.updateUser(id, row), supabase.auth.admin.updateUserById(id, row)
+  if (/clerk|supabase/.test(spec ?? '') && /^(?:updateUser(?:ById|Metadata)?|createUser|deleteUser)$/.test(v.name ?? '') && ['users', 'admin'].includes(names.at(-2))) return { write: true, verb: v.name.match(/^[a-z]+/)[0], table: 'users', columns: null, sql: null, links, spec, call: v.name, rows: (v.args ?? []).slice(v.name === 'createUser' ? 0 : 1).map((a) => settled(a)), keyed: false, given: v.args ?? [] };
   if (!isDb) return null;
   if (/mikro-orm/.test(spec ?? '') && v.name === 'assign' && v.args?.length > 1) return { write: true, verb: 'assign', table: null, columns: null, sql: null, links, spec, call: 'assign', rows: [settled(v.args[1])], keyed: false, given: [] };
   // auth.admin.createUser and friends are the auth service, not a table.
   if (names.includes('auth') && !sql) return null;
   const verb = sql ? sql.trim().match(/\b(insert|update|delete|upsert|merge|truncate|replace|select)\b/i)[1].toLowerCase() : null;
-  const writer = calls.find((l) => WRITE.test(l.name ?? '') && !(l.name === 'rpc' && isStr(l.args[0]) && READS.test(l.args[0].v))) ?? (calls.some((l) => l.name === 'doc') || /redis|kv/i.test(spec ?? '') ? calls.find((l) => l.name === 'set') : null) ?? (env ? calls.find((l) => ['put', 'delete'].includes(l.name)) : null);
+  const writer = calls.find((l) => WRITE.test(l.name ?? '') && !(l.name === 'rpc' && isStr(l.args[0]) && READS.test(l.args[0].v))) ?? (calls.some((l) => l.name === 'doc') || /redis|kv/i.test(spec ?? '') ? calls.find((l) => l.name === 'set') : null) ?? (calls.some((l) => l.name === 'collection') ? calls.find((l) => l.name === 'add') : null) ?? (env ? calls.find((l) => ['put', 'delete'].includes(l.name)) : null);
   const write = sql ? WRITE_SQL.test(sql) : !!writer;
   if (!write && !sql && !calls.some((l) => READ.test(l.name ?? ''))) return null;
   const { table, columns } = tableOf(links, sql);
@@ -491,7 +495,7 @@ function rowsOf(calls, sql) {
     if (l.name === 'bulkWrite') { for (const a of within(l.args[0] ?? con0)) if (a.k === 'obj') for (const [k, w] of a.props) if (/^(?:document|update|replacement)$/.test(k)) { const o = settled(w); const held = o.k === 'obj' ? inside(o, 'updateOne') : []; if (held.length) held.forEach(([, q]) => row(q)); else row(o); } continue; }
     if (!ROWS.has(l.name)) continue;
     // findByIdAndUpdate(id, row), update(id, row): the first says which.
-    const which = l.args.length > 1 && /^(?:findByIdAnd\w+|update|patchAndFetchById|updateAndFetchById|updateDoc|setDoc)$/.test(l.name) && settled(l.args[0]).k !== 'obj' ? 1 : 0;
+    const which = l.args.length > 1 && /^(?:findByIdAnd\w+|update|patchAndFetchById|updateAndFetchById|updateDoc|setDoc)$/.test(l.name) && settled(l.args[0]).k !== 'obj' && !(settled(l.args[0]).src && !settled(l.args[0]).src.path.length) && !settled(l.args[1]).props?.has('where') ? 1 : 0;
     for (const a of l.args.slice(which)) for (const q of alts(settled(a))) {
       const o = q.v;
       // set((eb) => ({ ... })): what the function gives back.
@@ -550,10 +554,10 @@ function boundInWhere(op) {
 function saved(trace, i, v) {
   const on = settled(v.args?.[0] ?? v.recv);
   const is = (q) => !!q && alts(settled(q)).some((a) => a.v === on);
-  const out = on.made ? [...on.args ?? []] : [];
+  const out = on.made ? [...on.args ?? []] : on.call && on.name === 'preload' ? on.args.slice(0, 1) : [];
   for (const e of trace.events.slice(0, i)) {
     if (e.type === 'field' && e.on === on) out.push({ k: 'obj', props: new Map([[e.key, e.v]]), spread: [] });
-    if (e.type !== 'call' || !/^(?:assign|merge|set|fill)$/.test(e.v.name ?? '')) continue;
+    if (e.type !== 'call' || !/^(?:assign|merge|set|fill|overwrite)$/.test(e.v.name ?? '')) continue;
     // order.set('status', 'paid')
     if (e.v.name === 'set' && isStr(e.v.args?.[0]) && e.v.args.length > 1) { if (is(e.v.recv)) out.push({ k: 'obj', props: new Map([[e.v.args[0].v, e.v.args[1]]]), spread: [] }); continue; }
     if (is(e.v.args?.[0])) out.push(...e.v.args.slice(1)); else if (e.v.recv && is(e.v.recv)) out.push(...e.v.args ?? []);
@@ -592,6 +596,14 @@ export function signedBy(f) {
   const sides = f.eq ?? (f.v ? [f.v] : []);
   if (sides.some((v) => find(v, (w) => !!w.call && /digest|hmac|sign|timingSafeEqual|verify/i.test(w.name ?? '') && !LOGIN_SPEC.test(specOf(w) ?? '')) && find(v, (w) => w.src?.in === 'body') && isEnvIn(sides))) return true;
   return !!f.v?.call && signs(f.v) && proves(f.v);
+}
+// The fields of a body a signature is made over, as 'body:a.b', or null for
+// the whole of it: what else the body holds, whoever sent it wrote.
+export function signedOver(f) {
+  const over = new Set();
+  let whole = false;
+  for (const v of f.eq ?? (f.v ? [f.v] : [])) find(v, (w) => { if (w.name === 'update' && w.call) for (const a of w.args ?? []) find(a, (q) => { if (q.src?.in === 'body') { if (q.src.path.length) over.add(`body:${q.src.path.join('.')}`); else whole = true; } return false; }, (q) => !!q.src); return false; }, () => false);
+  return whole || !over.size ? null : over;
 }
 // A name says what a function is for, and not what it was given: it checks
 // a signature where it is given a secret or belongs to a client made with

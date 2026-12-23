@@ -191,7 +191,7 @@ function judgeRoutes(root, push, notes, openAuth, unused) {
   each('costly-unlimited', (r, unknown) => {
     for (const [i, e] of r.trace.events.entries()) {
       const c = e.type === 'call' && costs(e.v);
-      if (!c || adminAt(e.facts)) continue;
+      if (!c || adminAt(e.facts) || toOurselves(e)) continue;
       const who = authAt(r.trace, e.facts);
       // A sign-in is judged as one; another server holds a secret of its own.
       if (isAuth(r) && !who.ok || who.ok && (who.kind === 'secret' || /^(?:stripe|svix|standardwebhooks|@octokit\/webhooks|twilio)/.test(specOf(who.by ?? {}) ?? ''))) continue;
@@ -312,6 +312,8 @@ function spoofable(key, { cloudflare, sets = () => false, anyone, known = false 
 }
 
 const HASHES = /md5|sha\d|hash|digest|fingerprint|xxh|murmur/i;
+// A failure told to an address written in the code.
+const toOurselves = (e) => { const to = e.caught && settled(settled(e.v.args?.[0] ?? { k: 'c' }).props?.get('to') ?? { k: 'c' }); return !!to && (isStr(to) || !!to.env || to.k === 'arr' && to.items.length > 0 && to.items.every((q) => isStr(q) || !!q.env)); };
 const costlyMessage = (r, what, name, at) => `${r.method} ${r.path} ${what} (${name}, ${at}) with no rate limit. A script can call it in a loop: inboxes and phones are flooded from your domain, which lands it on spam lists, and the provider's bill is yours. Limit it per account and per client address, and cap what one account can send in a day.`;
 const COSTLY_FIX = 'Add a limiter to the route keyed on the signed-in account (and one on the client address), such as express-rate-limit with keyGenerator: (req) => req.user.id, and a daily cap per account.';
 

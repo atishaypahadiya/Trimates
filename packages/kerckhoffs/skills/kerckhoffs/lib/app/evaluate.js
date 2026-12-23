@@ -45,6 +45,7 @@ export class Evaluator {
     this.tries = 0;
     this.files = new Map();
     this.forIts = new Set();
+    this.caught = 0;
     this.supers = [];
     this.tests = 0;
     this.changed = new WeakSet();
@@ -139,8 +140,8 @@ export class Evaluator {
     const on = done.filter((d) => !d.left);
     this.facts = facts;
     // if (limited) throw ...: a refusal on one way only, which nothing else
-    // here will report.
-    if (this.trace && on.length && !this.tries) for (const d of done) if (d.threw) { const v = settled(d.v); this.emit('throw', null, { v, facts: d.facts, ...(v.file ? { file: v.file, line: v.line, column: v.column } : {}) }); }
+    // here will report, whether the others go on or have answered.
+    if (this.trace && !this.tries && !done.every((d) => d.threw)) for (const d of done) if (d.threw) { const v = settled(d.v); this.emit('throw', null, { v, facts: d.facts, ...(v.file ? { file: v.file, line: v.line, column: v.column } : {}) }); }
     if (on.length) this.join(mark, on);
     else if (done.every((d) => d.threw)) throw thrown[0];
     // What follows runs only when the way that left was not taken.
@@ -184,7 +185,7 @@ export class Evaluator {
     const seen = new Map();
     if (type === 'call' && v.args) v.args = v.args.map((a) => this.still(a, seen));
     if (v?.k === 'resp' && v.body) v.body = this.still(v.body, seen);
-    this.trace.events.push({ type, index: this.trace.events.length, ...this.at(node), node, facts: this.facts, own: this.trace.own, mine: this.trace.mine, ...data });
+    this.trace.events.push({ type, index: this.trace.events.length, ...this.at(node), node, facts: this.facts, own: this.trace.own, mine: this.trace.mine, ...(this.caught ? { caught: true } : {}), ...data });
   }
   // Something that could not be followed, where silence would mislead.
   lost(why, node, more) {
@@ -359,7 +360,7 @@ export class Evaluator {
         this.leave('returns', v);
         return { done: 'return' };
       }
-      case 'ThrowStatement': { const v = this.expr(s.argument, env); if (this.trace) { const o = settled(v); (this.trace.raised ??= []).push({ cls: o.cls ?? null, message: o.k === 'obj' ? settled(this.member(o, 'message', s, true)) : null, facts: this.facts }); } throw new Thrown(v); }
+      case 'ThrowStatement': { const v = this.expr(s.argument, env); if (this.trace) for (const { v: o } of alts(settled(v))) { (this.trace.raised ??= []).push({ cls: o.cls ?? null, message: o.k === 'obj' ? settled(this.member(o, 'message', s, true)) : null, held: o.k === 'obj' ? [...o.props] : [], facts: this.facts }); } throw new Thrown(v); }
       case 'BlockStatement': { const e = new Env(env); this.hoist(s.body, e, this.stack.at(-1).mod); return this.block(s.body, e); }
       case 'IfStatement': {
         const t = this.test(s.test, env);
@@ -650,7 +651,8 @@ export class Evaluator {
       const e = new Env(env);
       const err = x({ name: 'error', err: true, ...this.at(s.handler) });
       if (s.handler.param) this.bind(s.handler.param, raised ? any([{ v: raised, facts: NONE }, { v: err, facts: NONE }]) : err, e);
-      return this.exec(s.handler.body, e);
+      this.caught++;
+      try { return this.exec(s.handler.body, e); } finally { this.caught--; }
     } }];
     const from = this.trace?.events.length;
     const done = this.ways(this.trace ? list : list.slice(1));
@@ -721,7 +723,10 @@ export class Evaluator {
       const side = (want) => {
         const can = v.alts.filter((a) => { const t = truth(a.v); return t === null || t === want; });
         if (!can.length) return null;
-        const facts = meetAll(can.map((a) => union(a.facts, truth(a.v) === null ? this.implied(a.v, want) : NONE)));
+        let facts = meetAll(can.map((a) => union(a.facts, truth(a.v) === null ? this.implied(a.v, want) : NONE)));
+        // (path ?? '/').startsWith('/'): the way that is written in the code
+        // holds by itself, and the test is still what was asked of the other.
+        if (can.length === v.alts.length && can.some((a) => a.v.k === 'c')) facts = union(facts, [fact({ v, t: want })]);
         const n = node && bare(node);
         const to = n?.type === 'AssignmentExpression' ? bare(n.left) : n;
         const cell = to?.type === 'Identifier' ? env?.find(to.name) : null;
@@ -1261,7 +1266,7 @@ export class Evaluator {
     const fns = SIGN_IN.test(f.ext?.spec ?? '') && !/firestore|database/.test(f.ext.spec) ? [] : args.flatMap((a) => (a.k === 'obj' ? [...a.props.values()] : [a])).filter((a) => a.k === 'fn');
     const results = [];
     for (const g of fns) {
-      this.ways([{ facts: [fact({ is: 'within', how: `within:${idOf(v)}`, call: v })], run: () => { results.push(settled(this.enter(g, g.node.params.map((p, i) => x({ name: p.name ?? 'argument', param: i, recv: undefined, deps: [f.recv ?? v, ...(i === 0 && /map|each|filter|all|queue|batch|parallel|limit/i.test(`${f.name ?? ''} ${f.ext?.spec ?? ''}`) ? args.filter((a) => a.k === 'arr' || a.k === 'x' && [...within(a)].some((w) => w.src)) : [])], from: f, ...(f.err && i === 0 ? { err: true } : {}) })), node))); return null; } }, { run: null }], 'a callback');
+      this.ways([{ facts: [fact({ is: 'within', how: `within:${idOf(v)}`, call: v })], run: () => { results.push(settled(this.enter(g, g.node.params.map((p, i) => x({ name: p.name ?? 'argument', ...(/^err(?:or)?$/i.test(p.name ?? '') ? { err: true } : {}), param: i, recv: undefined, deps: [f.recv ?? v, ...(i === 0 && /map|each|filter|all|queue|batch|parallel|limit/i.test(`${f.name ?? ''} ${f.ext?.spec ?? ''}`) ? args.filter((a) => a.k === 'arr' || a.k === 'x' && [...within(a)].some((w) => w.src)) : [])], from: f, ...(f.err && i === 0 ? { err: true } : {}) })), node))); return null; } }, { run: null }], 'a callback');
     }
     if (results.length) v.deps = [...(v.deps ?? []), ...results];
     return v;

@@ -3,12 +3,12 @@
 // packages of lib/app/known.js. lib/app/hono.js and lib/app/fastify.js add
 // their own apps to it.
 
-import { any, con, UNDEF, x, nat, obj, promise, settled, isStr, fact, union, within } from './values.js';
+import { alts, any, con, UNDEF, x, nat, obj, promise, settled, isStr, isTrue, idOf, fact, union, within } from './values.js';
 import { PACKAGES, authFact, finds, hold, injected, specOf, throwsEmpty, verifies } from './known.js';
-import { fieldOf, isSchemaLib, schemaOf } from './schema.js';
+import { fieldOf, isSchemaLib, jsonSchema, schemaOf } from './schema.js';
 import { Thrown } from './evaluate.js';
 
-const PARSES = /^(?:parse|safeParse|parseAsync|safeParseAsync|validateSync|cast|assert|Check|Parse|Decode|is|validate)$/;
+const PARSES = /^(?:create|mask|parse|safeParse|parseAsync|safeParseAsync|validateSync|cast|assert|Check|Parse|Decode|is|validate)$/;
 
 // npm:hono@4/cors, jsr:@hono/hono, https://deno.land/x/hono@v4.0.0/mod.ts
 export function plainSpec(spec) {
@@ -216,24 +216,35 @@ export class Web {
   // Schema.parse(value) and its kin: the value as the schema lets it through.
   parsed(f, args, ev, node) {
     const spec = specOf(f);
-    if (!spec || !isSchemaLib(spec) || !PARSES.test(f.name ?? '')) return null;
+    // const valid = ajv.compile(schema); valid(body)
+    const ajv = /^ajv(?:$|\/)/.test(spec ?? '') && (f.call && f.name === 'compile' ? 'made' : f.name === 'validate' && 'given');
+    const struct = spec === 'superstruct';
+    if (!ajv && (!spec || !isSchemaLib(spec) || !PARSES.test(f.name ?? '') || /^(?:create|mask)$/.test(f.name) && !struct)) return null;
     const free = !(f.recv?.k === 'x' && f.recv.call);
-    const [schema, given] = free ? args : [f.recv, args[0]];
+    const [schema, given] = ajv === 'made' ? [f.args?.[0], args[0]] : ajv ? args : free ? (struct ? [args[1], args[0]] : args) : [f.recv, args[0]];
     if (!schema || !given) return null;
-    const s = schemaOf(schema);
+    const how = settled(args.at(-1) ?? UNDEF);
+    const says = (k) => how.k === 'obj' && how !== settled(given) && isTrue(how.props.get(k) ?? UNDEF);
+    const read = ajv ? jsonSchema(settled(schema)) : schemaOf(schema);
+    // What an option of the call itself does with the fields nobody named.
+    const s = read.type !== 'object' ? read : says('allowUnknown') ? { ...read, extra: 'loose' } : says('stripUnknown') || f.name === 'mask' ? { ...read, extra: 'strip' } : read;
     const one = (v) => (v.k === 'x' && v.src ? x({ name: v.name, conv: true, always: true, deps: [v], src: { ...v.src, valid: true, text: undefined, ...(s.type ? {} : { unsure: true }) }, schema: s, ...ev.at(node) }) : v);
     const g = settled(given);
     if (g.k === 'x' && !g.src) return null;
     const fine = g.k === 'any' ? any(g.alts.map((a) => ({ v: one(a.v), facts: a.facts }))) : one(g);
     // One that reads the environment, or a file, checks no request.
     const held = this.passed(ev, s, fine, node, [...within(g)].some((w) => w.src) ? 0 : 1);
+    // A schema that refuses what it does not name says it of the value it was
+    // given too, not only of what it hands back.
+    if (s.type === 'object' && ['strict', 'closed'].includes(s.extra) && !s.open) held.push(...alts(g).filter((a) => a.v.src).map((a) => fact({ is: 'kept', how: `kept:${idOf(a.v)}`, of: a.v, schema: s })));
     const v = this.changed(ev, s, fine, node);
     const call = ev.unknownCall(f, args, node);
-    if (!/^safe|^(?:validate|Check|is)$/.test(f.name) || /^yup/.test(spec)) { hold(ev, ...held); return /Async$|^validate/.test(f.name) ? promise(v) : v; }
+    if (!ajv && !/^safe|^(?:validate|Check|is)$/.test(f.name) || /^yup/.test(spec)) { hold(ev, ...held); return /Async$|^validate/.test(f.name) ? promise(v) : v; }
     const good = x({ name: 'success', recv: call });
     const ok = held.length ? x({ ...good, id: undefined, memo: undefined, when: { T: [fact({ v: good, t: true }), ...held], F: [fact({ v: good, t: false })] } }) : good;
-    if (/^(?:Check|is)$/.test(f.name)) return ok;
-    const error = x({ name: 'error', issues: true, recv: call });
+    if (ajv || /^(?:Check|is)$/.test(f.name)) return ok;
+    const bad = x({ name: 'error', issues: true, recv: call });
+    const error = held.length ? x({ ...bad, id: undefined, memo: undefined, when: { T: [fact({ v: bad, t: true })], F: [fact({ v: bad, t: false }), ...held] } }) : bad;
     const r = obj([['success', ok], ['data', v], ['output', v], ['value', v], ['typed', ok], ['error', error], ['issues', error]]);
     return /Async$/.test(f.name) ? promise(r) : r;
   }
