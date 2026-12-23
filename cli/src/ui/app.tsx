@@ -9,7 +9,8 @@ import { detectInspectors, type InspectorFound, inspectorOf } from '../inspector
 import { INSPECT_TIMEOUT_MS } from '../inspectors/runner.js';
 import { Ambient } from '../agent/ambient.js';
 import { describeReferences, MentionIndex, references } from './mentions.js';
-import { MAX_ROUNDS, type Workspace } from '../agent/loop.js';
+import { MAX_ROUNDS, specsFor, type Workspace } from '../agent/loop.js';
+import { systemPrompt } from '../brain/system.js';
 import { jobState } from '../tools/commands.js';
 import { isSecret, oneLine, resolvePath, tidy } from '../tools/paths.js';
 import { type Mode, MODES, SessionRules } from '../tools/permissions.js';
@@ -361,7 +362,13 @@ function Shell({ version, folder, services, resume = false, dev = false, onRepor
   const chatting = stage.name === 'chat';
   useEffect(() => {
     if (!chatting) return;
-    const later = setTimeout(() => void ambient.look(cwd), 0);
+    const later = setTimeout(() => {
+      // A brain slow to start starts now, with the look at the folder when it is back, so the first message
+      // does not wait for it.
+      const brain = talking.current;
+      if (brain?.prepare) void ambient.look(cwd).then(() => brain.prepare!(systemPrompt(cwd, services.home, ambient.now(cwd)), specsFor(brain)));
+      else void ambient.look(cwd);
+    }, 0);
     return () => clearTimeout(later);
   }, [chatting, cwd, ambient]);
 

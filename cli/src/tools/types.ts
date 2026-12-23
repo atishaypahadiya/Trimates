@@ -21,7 +21,7 @@ export type Permit = { rules: SessionRules; ask: (request: PermissionRequest, ca
 // What a tool tells the screen while it runs, before its outcome: a run, as it goes.
 export type ToolProgress = { run: LiveRun };
 
-export type ToolContext = { cwd: string; home: string; setCwd: (dir: string) => void; signal: AbortSignal; env: NodeJS.ProcessEnv; permit?: Permit; fromText?: boolean; jobs?: BackgroundShells; agents?: Agents; inspectors?: Inspectors; progress?: (update: ToolProgress) => void };
+export type ToolContext = { cwd: string; home: string; setCwd: (dir: string) => void; signal: AbortSignal; env: NodeJS.ProcessEnv; permit?: Permit; fromText?: boolean; readsOnly?: boolean; jobs?: BackgroundShells; agents?: Agents; inspectors?: Inspectors; progress?: (update: ToolProgress) => void };
 
 // The coding agents a tool can ask: the one chosen with /agent, any other found on PATH, and where calls run.
 // trimatesHome is kept from every agent, for reading and writing.

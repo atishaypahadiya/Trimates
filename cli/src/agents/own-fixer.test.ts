@@ -259,6 +259,34 @@ describe('ownFix', () => {
     expect(readFileSync(join(checkout, 'caf\u00e9', 'x.txt'), 'utf8')).toBe('new\n');
   });
 
+  // A credential committed to the repository is as unreadable here as to every file tool of Trimates'.
+  it('never reads, lists the contents of, searches or writes a credential file in the checkout', async () => {
+    const plant = (p: ReturnType<typeof places>) => {
+      writeFileSync(join(p.checkout, '.env'), 'API_TOKEN=SECRET\n');
+      mkdirSync(join(p.checkout, 'config', 'keys'), { recursive: true });
+      writeFileSync(join(p.checkout, 'config', 'keys', 'server.pem'), 'SECRET\n');
+    };
+    for (const call of [
+      ['read_file', { path: '.env' }],
+      ['read_file', { path: 'config/keys/server.pem' }],
+      ['read_file', { path: '.ENV' }],
+      ['write_file', { path: '.env.local', text: 'x' }],
+      ['replace_in_file', { path: '.env', old: 'SECRET', new: 'x' }],
+      ['search', { text: 'x', path: '.env' }],
+    ] as Call[]) {
+      const { answer, checkout } = await refused(call, plant);
+      expect(answer).toMatch(/^Blocked/);
+      expect(readFileSync(join(checkout, '.env'), 'utf8')).toBe('API_TOKEN=SECRET\n');
+      expect(existsSync(join(checkout, '.env.local'))).toBe(false);
+    }
+    const p = places();
+    plant(p);
+    const { brain } = await fix(p.checkout, [[['search', { text: 'SECRET' }], ['list_dir', { path: '.' }]], { text: 'done' }]);
+    const [found, listed] = brain.results(0);
+    expect(found!.output).toBe('No lines found.');
+    expect(listed!.output).toContain('.env (credentials, not opened)');
+  });
+
   it('refuses a replace whose old text occurs no times or twice, and changes nothing', async () => {
     const { checkout } = places();
     writeFileSync(join(checkout, 'src', 'b.js'), 'x = 1;\nx = 1;\n');

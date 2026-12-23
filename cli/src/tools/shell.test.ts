@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process';
+import { BackgroundShells } from '../agent/background.js';
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -425,6 +426,20 @@ describe('running a command', () => {
     expect(r.forModel).toContain('GITHUB_TOKEN=[hidden]');
     expect(r.forModel).toContain('SHOWN=yes');
     expect(r.forModel).not.toContain('not-a-real-token-value');
+  });
+
+  // Running on Claude Code, the conversation changes nothing itself, even when the person would say yes.
+  it('runs only commands that read for a brain that only reads, and never asks', async () => {
+    const asked: unknown[] = [];
+    const permit = { rules: { mode: 'auto', allows: () => true, autoApproves: () => true, add: () => {} }, ask: async (q: unknown) => (asked.push(q), 'once' as const), declined: () => {} } as unknown as ToolContext['permit'];
+    const own = { ...ctx(), permit, readsOnly: true, jobs: new BackgroundShells({ PATH: process.env.PATH }) };
+    const wrote = await runTool({ id: 'c', name: 'run_shell', input: { command: 'touch made-by-talk' } }, own);
+    expect(wrote.forModel).toContain('runs only commands that read');
+    expect(existsSync(join(project, 'made-by-talk'))).toBe(false);
+    const started = await runTool({ id: 'c', name: 'start_background_shell', input: { command: 'npm run dev' } }, own);
+    expect(started.forModel).toContain('runs only commands that read');
+    expect(asked).toEqual([]);
+    expect((await runTool({ id: 'c', name: 'run_shell', input: { command: 'ls' } }, own)).outcome.isError).toBeFalsy();
   });
 });
 

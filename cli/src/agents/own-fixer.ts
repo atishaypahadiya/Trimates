@@ -1,7 +1,8 @@
 import { closeSync, constants, fstatSync, ftruncateSync, lstatSync, mkdirSync, openSync, readdirSync, readSync, realpathSync, type Stats, writeSync } from 'node:fs';
 import { dirname, isAbsolute, join, sep } from 'node:path';
 import { type Brain, BrainError, type ChatMessage, type Native, type ToolCall, type ToolResult, type ToolSpec } from '../brain/brain.js';
-import { oneLine } from '../tools/paths.js';
+import { scrub } from '../term/errors.js';
+import { oneLine, secretName } from '../tools/paths.js';
 
 // A fix written by the model the person talks to, inside Trimates' own process. There is no sandbox around
 // it, so the tools below are the whole fence: they reach only regular files of the checkout, never through
@@ -66,9 +67,13 @@ function place(fence: Fence, raw: unknown, root: boolean): Place {
   const parts = raw.split('/').filter((p) => p !== '' && p !== '.');
   if (parts.includes('..')) throw new Refused('the path may not use ..');
   if (parts.some(isGitName)) throw new Refused('.git is out of bounds');
+  // As for every file tool of Trimates': a credential committed to the repository stays unread.
+  if (parts.some(isSecret)) throw new Refused('Blocked: Trimates never reads or writes credentials such as keys, tokens and .env files');
   if (!parts.length && !root) throw new Refused('name a file, not the checkout');
   return { rel: parts.join('/') || '.', parts, full: join(fence.root, ...parts) };
 }
+
+const isSecret = (name: string) => secretName(name.normalize('NFC')) || secretName(name.normalize('NFD'));
 
 const sameFile = (a: Stats, b: Stats) => a.dev === b.dev && a.ino === b.ino;
 
@@ -164,7 +169,7 @@ function listDir(fence: Fence, at: Place): string {
   insideRoot(fence, at.full);
   const entries = readdirSync(at.full, { withFileTypes: true })
     .filter((e) => !isGitName(e.name))
-    .map((e) => (e.isDirectory() ? `${e.name}/` : e.isSymbolicLink() ? `${e.name} (link, out of bounds)` : e.name))
+    .map((e) => (isSecret(e.name) ? `${e.name} (credentials, not opened)` : e.isDirectory() ? `${e.name}/` : e.isSymbolicLink() ? `${e.name} (link, out of bounds)` : e.name))
     .sort();
   if (!entries.length) return `${at.rel} is empty.`;
   const shown = entries.slice(0, LIST_CAP).join('\n');
@@ -184,7 +189,7 @@ function search(fence: Fence, text: unknown, at: Place, signal: AbortSignal): st
       const full = join(fence.root, ...parts);
       for (const e of readdirSync(full, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
         // Dirents come from the folder itself, as lstat would: a link is neither a file nor a folder here.
-        if (isGitName(e.name) || e.isSymbolicLink()) continue;
+        if (isGitName(e.name) || isSecret(e.name) || e.isSymbolicLink()) continue;
         if (e.isDirectory()) visit([...parts, e.name], true);
         else if (e.isFile()) visit([...parts, e.name], false);
       }
@@ -332,7 +337,7 @@ export async function ownFix(o: {
         const outcome = runTool(fence, call, signal);
         o.onLine?.(outcome.line);
         if (outcome.wrote && !changed.includes(outcome.wrote)) changed.push(outcome.wrote);
-        results.push({ id: call.id, name: call.name, output: outcome.output, ...(outcome.isError ? { isError: true } : {}) });
+        results.push({ id: call.id, name: call.name, output: scrub(outcome.output), ...(outcome.isError ? { isError: true } : {}) });
       }
       history.push({ role: 'tool', results });
     }

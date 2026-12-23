@@ -342,13 +342,33 @@ export class ClaudeCodeSession {
 // Claude Code's own model names; 'default' leaves the choice to Claude Code.
 export const CLAUDE_CODE_MODELS = ['default', 'opus', 'sonnet', 'haiku', 'fable'];
 
+// What a conversation's messages say, as far as Claude Code was told them, to tell whether a new call goes on
+// from the last one.
+const said = (messages: readonly ChatMessage[]) =>
+  JSON.stringify(messages.map((m) => (m.role === 'tool' ? ['t', m.results.map((r) => [r.id, r.output])] : [m.role, m.content])));
+
+// Paragraphs of the new instructions that the old did not have: what changes between turns is the working
+// folder and what is in it, which Claude Code is told in the conversation, since its own instructions are fixed
+// when it starts.
+function changed(before: string, now: string): string {
+  const old = new Set(before.split('\n\n'));
+  return now
+    .split('\n\n')
+    .filter((p) => !old.has(p))
+    .join('\n\n');
+}
+
 export class ClaudeCodeBrain implements Brain {
   readonly provider = 'claude-code';
   readonly nativeSearch = false;
+  readonly readsOnly = true;
   private session?: ClaudeCodeSession;
-  private system?: string;
-  // How many of the conversation's messages Claude Code holds, counting the reply the loop adds after a stream.
-  private seen = 0;
+  private opening?: Promise<ClaudeCodeSession | BrainError>;
+  private tools = '';
+  // The instructions the session holds: those it started with, and any change it was told of since.
+  private system = '';
+  // What the session was sent, as said() has it, and how many messages that was; undefined until it is sent any.
+  private held?: { said: string; length: number };
   private told = false;
 
   constructor(
@@ -368,36 +388,66 @@ export class ClaudeCodeBrain implements Brain {
   }
 
   async close() {
-    await this.session?.close();
+    const s = this.session;
     this.session = undefined;
+    this.opening = undefined;
+    this.held = undefined;
+    await s?.close();
   }
 
-  private async open(system: string, tools: readonly ToolSpec[]): Promise<ClaudeCodeSession> {
-    if (this.session?.running && this.system === system) return this.session;
-    await this.close();
-    const s = new ClaudeCodeSession(this.path, this.env, this.home, system, tools, this.model);
-    const init = await s.init;
-    if ('error' in init) throw new BrainError('other', init.error, init.error);
-    this.session = s;
-    this.system = system;
-    this.seen = 0;
+  // Starts Claude Code before the first message, so its start is not part of the wait for the first word.
+  prepare(system: string, tools: readonly ToolSpec[]) {
+    if (!this.session && !this.opening) void this.open(system, tools);
+  }
+
+  private open(system: string, tools: readonly ToolSpec[]): Promise<ClaudeCodeSession | BrainError> {
+    const names = tools.map((t) => t.name).join(',');
+    if (this.opening && this.tools === names) return this.opening;
+    void this.session?.close();
+    this.session = undefined;
+    this.held = undefined;
     this.told = false;
-    return s;
+    this.tools = names;
+    this.system = system;
+    const s = new ClaudeCodeSession(this.path, this.env, this.home, system, tools, this.model);
+    const opening = s.init.then((init) => {
+      if ('error' in init) {
+        if (this.opening === opening) this.opening = undefined;
+        return new BrainError('other', init.error, init.error);
+      }
+      if (this.opening === opening) this.session = s;
+      return s;
+    });
+    this.opening = opening;
+    return opening;
   }
 
   async *stream(system: string, messages: readonly ChatMessage[], signal: AbortSignal, tools: readonly ToolSpec[] = []): AsyncIterable<StreamPart> {
     const last = messages.at(-1);
     if (!last) return;
-    const follows = this.session?.running && this.system === system && messages.length === this.seen + 1;
-    const s = await this.open(system, tools);
+    const prior = messages.slice(0, -1);
+    // A session that was sent anything is reused only for the call that goes on from it: anything else, as
+    // after /clear, starts a new one, so nothing of an earlier conversation stays in it.
+    const follows = this.session?.running && this.held !== undefined && this.held.length === prior.length - 1 && said(prior.slice(0, this.held.length)) === this.held.said;
+    if (this.held !== undefined && !follows) await this.close();
+    if (this.session && !this.session.running) await this.close();
+    const opened = await this.open(system, tools);
+    if (opened instanceof BrainError) throw opened;
+    const s = opened;
+    const update = changed(this.system, system);
+    const sendText = (text: string) => {
+      s.send(update ? `[From Trimates, not the person: your instructions changed. Now:\n${update}]\n\n${text}` : text);
+      if (update) this.system = system;
+    };
     if (follows && last.role === 'tool') for (const r of last.results) s.answer(r.id, r.output, r.isError);
-    else if (follows && last.role === 'user') s.send(last.content);
+    else if (follows && last.role === 'user') sendText(last.content);
     else {
       // A conversation Claude Code has not seen all of, as after a restart or a resumed session: told in words.
-      const earlier = inWords(messages.slice(0, -1));
+      const earlier = inWords(prior);
       const now = last.role === 'user' ? last.content : inWords([last]).map((m) => m.content).join('\n');
-      s.send(earlier.length ? `Earlier in this conversation, which Trimates kept:\n\n${earlier.map((m) => `${m.role === 'user' ? 'The person' : 'You'}: ${m.content}`).join('\n\n')}\n\nNow:\n${now}` : now);
+      sendText(earlier.length ? `Earlier in this conversation, which Trimates kept:\n\n${earlier.map((m) => `${m.role === 'user' ? 'The person' : 'You'}: ${m.content}`).join('\n\n')}\n\nNow:\n${now}` : now);
     }
+    this.held = { said: said(messages), length: messages.length };
     const stop = () => void s.interrupt();
     signal.addEventListener('abort', stop, { once: true });
     const calls: ToolCall[] = [];
@@ -418,15 +468,18 @@ export class ClaudeCodeBrain implements Brain {
             else if (more.type === 'gone') throw new BrainError('other', `Claude Code stopped: ${more.why}`);
           }
           for (const call of calls) yield { type: 'tool_call', call: { ...call } };
-          this.seen = messages.length + 1;
           return;
         } else if (e.type === 'result') {
           if (e.input !== undefined || e.output !== undefined) yield { type: 'usage', ...(e.input !== undefined ? { input: e.input } : {}), ...(e.output !== undefined ? { output: e.output } : {}) };
           if (e.error) throw resultError(e.error);
-          this.seen = messages.length + 1;
           return;
         } else if (e.type === 'gone') throw new BrainError('other', `Claude Code stopped: ${e.why}`);
       }
+    } catch (error) {
+      // A turn that did not end cleanly leaves the session in a state the next call cannot go on from, and
+      // holding the conversation so far: it ends, and the next call starts afresh.
+      void this.close();
+      throw error;
     } finally {
       signal.removeEventListener('abort', stop);
     }

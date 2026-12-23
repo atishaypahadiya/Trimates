@@ -2,7 +2,7 @@ import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, realpath
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import type { ChatMessage, StreamPart, ToolSpec } from './brain.js';
+import type { ChatMessage, StreamPart, ToolCall, ToolSpec } from './brain.js';
 import { ClaudeCodeBrain, cannotTalk, talkArgs, talkEnv } from './claude-code.js';
 
 // A stand-in for claude -p that speaks the same JSON lines: it answers initialize, says what it started with,
@@ -119,7 +119,7 @@ describe('Claude Code as the model Trimates talks to', () => {
     const second = await turn(brain, messages);
     const call = second.find((p) => p.type === 'tool_call');
     expect(call).toEqual({ type: 'tool_call', call: { id: 'toolu_2_0', name: 'ping', input: { n: 1 } } });
-    messages.push({ role: 'assistant', content: 'Checking.', toolCalls: [(call as { call: never }).call] }, { role: 'tool', results: [{ id: 'toolu_2_0', name: 'ping', output: 'pong' }] });
+    messages.push({ role: 'assistant', content: 'Checking.', toolCalls: [(call as { call: ToolCall }).call] }, { role: 'tool', results: [{ id: 'toolu_2_0', name: 'ping', output: 'pong' }] });
     const third = await turn(brain, messages);
     expect(third.filter((p) => p.type === 'text').map((p) => (p as { text: string }).text).join('')).toBe('It said pong.');
     const said = log();
@@ -175,5 +175,36 @@ describe('Claude Code as the model Trimates talks to', () => {
     expect(cannotTalk({ installed: true, path: '/c', version: '2.1.357', signedIn: false })).toMatch(/Run claude and sign in there/);
     expect(cannotTalk({ installed: true, path: '/c', version: '2.0.9', signedIn: true })).toMatch(/older than 2\.1\.357/);
     expect(cannotTalk({ installed: true, path: '/c', version: '3.0.0', signedIn: true })).toBeUndefined();
+  });
+});
+
+describe('one Claude Code session per conversation', () => {
+  it('starts a new session when the conversation does not go on from the last call, as after /clear', async () => {
+    const { brain, log } = fake({ turns: [{ text: 'one' }, { text: 'two' }] });
+    const first: ChatMessage[] = [{ role: 'user', content: 'remember the word OTTER' }];
+    await turn(brain, first);
+    await turn(brain, [{ role: 'user', content: 'what was the word?' }]);
+    expect(log().filter((l) => l.argv)).toHaveLength(2);
+  });
+
+  it('goes on in the same session when the conversation goes on, and tells it of changed instructions in words', async () => {
+    const { brain, log } = fake({ turns: [{ text: 'one' }, { text: 'two' }] });
+    const messages: ChatMessage[] = [{ role: 'user', content: 'a' }];
+    for await (const _ of brain.stream('Rules.\n\nThe working directory is ~/a.', messages, new AbortController().signal, [PING]));
+    messages.push({ role: 'assistant', content: 'one' }, { role: 'user', content: 'b' });
+    for await (const _ of brain.stream('Rules.\n\nThe working directory is ~/b.', messages, new AbortController().signal, [PING]));
+    expect(log().filter((l) => l.argv)).toHaveLength(1);
+    const argv = log().find((l) => l.argv)!.argv as string[];
+    expect(argv[argv.indexOf('--system-prompt') + 1]).toBe('Rules.\n\nThe working directory is ~/a.');
+  });
+
+  it('starts Claude Code before the first message when asked to, and uses that session for it', async () => {
+    const { brain, log } = fake({ turns: [{ text: 'hello' }] });
+    brain.prepare('sys', [PING]);
+    await new Promise((r) => setTimeout(r, 500));
+    expect(log().filter((l) => l.argv)).toHaveLength(1);
+    expect(log().some((l) => l.heard === 'user')).toBe(false);
+    await turn(brain, [{ role: 'user', content: 'hi' }]);
+    expect(log().filter((l) => l.argv)).toHaveLength(1);
   });
 });
