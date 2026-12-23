@@ -122,7 +122,7 @@ const asks = (w) => {
   return w.name === 'fetch' && !!find(w.args?.[0], (q) => PROVIDER.test(q.k === 'c' ? String(q.v) : q.k === 'tpl' ? q.parts.filter((s) => typeof s === 'string').join(' ') : q.env || q.recv?.env ? q.name ?? '' : ''));
 };
 const asked = (v) => find(v, asks, () => false);
-const STATED = /^(?:verification_status|success|status|payment_?status|paymentStatus|paid|captured|state|type|eventType|event_type|event|amount_received|amountReceived)$/;
+const STATED = /^(?:is_?paid|isPaid|verification_status|success|status|payment_?status|paymentStatus|paid|captured|state|type|eventType|event_type|event|amount_received|amountReceived)$/;
 // Words of a provider's that say the money is there.
 const GOOD = /^(?:paid|succeeded|complete[ds]?|captured|approved|success|successful|active|settled|authorized|processed|no_payment_required|requires_capture|fulfilled|settling|submitted_for_settlement)$|paid|succeeded|completed|captured|approved/i;
 const HELD = /^(?:amount_received|amountReceived|amount_captured|amount_paid)$/;

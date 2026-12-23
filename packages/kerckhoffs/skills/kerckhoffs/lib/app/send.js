@@ -71,13 +71,18 @@ function pinned(op, named) {
 const isRow = (v, named) => find(v, (w) => { const op = !!w.call && dataOp(w); return !!op && !op.write && pinned(op, named); }, () => false);
 // What a call that is none of these does is not known, and it may be done to
 // something real: another package's, eval(), a request that is no GET.
-const ONLY_LOOKS = /^(?:get|list|find|search|count|fetch|match|is|has|can|check|read|head|describe|query|parse|verify|decode|encode|validate|compare|hash|sign|digest|random|create(?:Hash|Hmac)|authenticate|authorize|limit|consume|ratelimit)(?:_|[A-Z]|$)/i;
+const ONLY_LOOKS = /^(?:get|list|find|search|count|fetch|match|is|has|can|check|read|head|describe|query|parse|verify|decode|encode|validate|compare|hash|sign|digest|random|create(?:Hash|Hmac)|authenticate|authorize|limit|consume)(?:_|[A-Z]|$)/;
 const KNOWN_KIND = /^(?:hono|@hono\/.*|node:(?:crypto|buffer|stream|assert)|crypto|jose|jsonwebtoken|bcrypt(?:js)?|argon2|@node-rs\/.*|@noble\/.*|@oslojs\/.*|drizzle-orm(?:\/.*)?|yup|joi|arktype|ajv|express-rate-limit|rate-limiter-flexible|hono-rate-limiter)$/;
 const EVALS = /^(?:eval|Function)$/;
 function unknownEffect(v) {
   if (v.made && !EVALS.test(v.name ?? '')) return null;
   if (v.glob && EVALS.test(v.name ?? '')) return `${v.name}() runs`;
-  if (v.name === 'fetch' && v.args?.[1]) { const how = settled(v.args[1]); const m = how.k === 'obj' ? how.props.get('method') : null; return how.k === 'obj' && !how.spread.length && (!m || isStr(m) && /^(?:GET|HEAD)$/i.test(m.v)) ? null : 'a request that may change something is sent'; }
+  if (v.name === 'fetch' && !dataOp(v)) {
+    const reads = (o) => { const how = o && settled(o); if (!how || how.k === 'c' && how.v === undefined) return true; if (how.k !== 'obj' || how.spread.length) return false; const m = how.props.get('method'); return !m || isStr(m) && /^(?:GET|HEAD)$/i.test(m.v); };
+    // fetch(new Request(url, { method: 'DELETE' })), and one handed on whole.
+    const plain = (a) => alts(settled(a)).every(({ v: t }) => isStr(t) || t.k === 'tpl' || t.k === 'x' && (t.url || !!t.src && t.src.in !== 'request' || !!t.env || !!t.recv?.env || t.conv || t.pure) || !!t.request && !!t.args && plain(t.args[0] ?? t) && reads(t.args[1]));
+    return v.args?.length && plain(v.args[0]) && reads(v.args[1]) ? null : 'a request that may change something is sent';
+  }
   const spec = specOf(v);
   if (!spec || HARMLESS.test(spec) || KNOWN_KIND.test(spec) || ONLY_LOOKS.test(v.name ?? '')) return null;
   return `${v.name ?? 'a function'}() of ${spec} is called, whose effect is not known,`;

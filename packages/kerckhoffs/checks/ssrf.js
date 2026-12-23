@@ -289,7 +289,7 @@ const onlyPath = ({ v, after }, facts) => !!after && [...facts].some((f) => f.t 
 // Whether the host was held to a list, or its address looked at, on the way
 // to the request.
 // Off a platform that routes by host name, the Host header is the sender's.
-function checkedHost({ v, slug, path, whole }, facts, trace, edge) {
+function checkedHost({ v, slug, path, whole }, facts, trace, edge, at) {
   // z.string().regex(/^[a-z0-9-]+\.myshopify\.com$/), put after https://.
   if (whole && v.schema?.pattern && namesPlainly(v.schema.pattern)) return true;
   // The path of an https: address always starts with a slash.
@@ -307,9 +307,18 @@ function checkedHost({ v, slug, path, whole }, facts, trace, edge) {
   }
   // A list of what is refused, when it names every kind of private address.
   if (PRIVATE.test(refused) && /169/.test(refused) && /127|localhost/.test(refused) && /(?:^|\D)(?:10|192|172)\D/.test(refused)) return true;
-  return trace.events.some((e) => e.type === 'call' && ADDRESS.test(e.v.name ?? '') && (e.v.args ?? []).some(near)
-    // Looked up, and the address then looked at.
-    && (!/^(?:lookup|resolve\w*)$/.test(e.v.name) || trace.events.some((o) => o !== e && (o.facts.some((f) => !f.eq?.some(isStr) && !(f.v && !f.v.call && !f.v.op && !f.v.args) && (f.eq ?? [f.v]).some((q) => q && q.name !== 'family' && find(q, (w) => w === e.v))) || o.type === 'call' && (o.v.args ?? []).some((q) => find(q, (w) => w === e.v))))));
+  // Its address looked at before the request is sent, and what was found
+  // decides whether it is.
+  const before = trace.events.filter((e) => e.index < at.index);
+  return before.some((e) => {
+    if (e.type !== 'call' || !ADDRESS.test(e.v.name ?? '') || !(e.v.args ?? []).some(near)) return false;
+    if (/agent|filter/i.test(e.v.name)) return true;
+    const told = new Set([e.v]);
+    const from = (q) => !!q && q.name !== 'family' && !!find(q, (w) => told.has(w), () => false);
+    for (const o of before) if (o.type === 'call' && !told.has(o.v) && (o.v.args ?? []).some(from)) told.add(o.v);
+    const decides = (f) => f.is === 'each' ? f.held.some(decides) : !(f.eq?.some(isStr) && !f.eq.some((q) => q.call && from(q))) && !(f.v && !f.v.call && !f.v.op && !f.v.args) && (f.eq ?? [f.v]).some(from);
+    return [...facts].some(decides) || before.some((o) => ['throw', 'respond'].includes(o.type) && o.facts.some(decides));
+  });
 }
 
 function redirectsOff({ options, stays }) {
@@ -388,7 +397,7 @@ export function run(root) {
       if (chosen?.why) unknown(chosen.why);
       if (!chosen?.v || onlyPath(chosen, e.facts)) continue;
       judged++;
-      const missing = [checkedHost(chosen, e.facts, r.trace, routedByHost(root, r.file)) ? null : 'no check of the host or the address it resolves to', redirectsOff(o) ? null : 'redirects followed'].filter(Boolean);
+      const missing = [checkedHost(chosen, e.facts, r.trace, routedByHost(root, r.file), e) ? null : 'no check of the host or the address it resolves to', redirectsOff(o) ? null : 'redirects followed'].filter(Boolean);
       if (missing.length) { report(r, o.name, e, missing, [place(e)]); return true; }
     }
     return false;

@@ -2,7 +2,7 @@
 // one place to another: what lib/app/evaluate.js needs so that a request's
 // field stays that field through String(), trim(), a map() or a Promise.
 
-import { slot, fact, idOf, inOrder, text, keyOf, ofKey, matching, ofEach, con, UNDEF, NULL, x, nat, obj, arr, promise, settled, any, alts, NONE, meetAll, union, truth, isStr, could, quick, LONGEST } from './values.js';
+import { slot, fact, within, idOf, inOrder, text, keyOf, ofKey, matching, ofEach, con, UNDEF, NULL, x, nat, obj, arr, promise, settled, any, alts, NONE, meetAll, union, truth, isStr, could, quick, LONGEST } from './values.js';
 import { Thrown } from './evaluate.js';
 
 // Methods that turn a value into another form of itself, decide nothing and
@@ -219,6 +219,13 @@ function settledBy(o, k) {
   return null;
 }
 
+// Each key and value of a Map: those written, those put there at run time,
+// and those of the list it was made from.
+function held(e, o) {
+  const from = o.of ? e.element(o.of) : null;
+  const pair = (p) => (p.k === 'arr' && !o.set ? [p.items[0] ?? UNDEF, p.items[1] ?? UNDEF] : [p, p]);
+  return [...[...o.map].map(([a, b]) => [ofKey(a), b]), ...(o.pairs ?? []).map((p) => p.items), ...(from ? [o.set ? [from, from] : pair(from)] : [])];
+}
 const mapOf = (v) => (v?.k === 'map' ? v : null);
 function mapMethod(ev, o, k) {
   const { map } = o;
@@ -230,20 +237,23 @@ function mapMethod(ev, o, k) {
       if (!o.open && (isStr(args[0]) || map.has(key) || key?.k === 'fn' || key?.k === 'cls')) return map.get(key) ?? UNDEF;
       // One of the handlers kept there, or none.
       if (!o.open && map.size && map.size <= 32 && [...map.values()].every((v) => v.k === 'fn')) return any([...[...map.values()].map((v) => ({ v, facts: NONE })), { v: UNDEF, facts: NONE }]);
+      // One made for this request, and filled in from it.
+      if (e.trace && o.fresh) return any([...held(e, o).map(([, v]) => ({ v, facts: NONE })), { v: UNDEF, facts: NONE }]);
       return o.open || e.trace ? x({ name: 'get', recv: x({ name: 'Map', store: o }), args, call: true, store: true }) : e.element(arr([...map.values()]));
     });
     case 'has': return nat(k, (e, args) => (args[0]?.coded && map.has(args[0].v) && e.encoded(null) ? x({ name: 'has', recv: x({ name: 'Map', store: o }), args, call: true, store: true, among: !o.open }) : isStr(args[0]) && !o.open ? con(map.has(args[0].v)) : !o.open && args[0]?.k === 'tpl' && map.size && ![...map.keys()].some((w) => typeof w !== 'string' || could(args[0], w)) ? con(false) : x({ name: 'has', recv: x({ name: 'Map', store: o }), args, call: true, store: true, among: !o.open })));
-    case 'set': case 'add': return nat(k, (e, args) => { if (!e.trace && args[0] && (args[0].k !== 'x' && args[0].k !== 'any' && args[0].k !== 'tpl')) e.put(map, keyOf(args[0]), k === 'add' ? args[0] : args[1] ?? UNDEF); else e.field(o, 'open', true); return o; });
+    case 'set': case 'add': return nat(k, (e, args) => { if (!e.trace && args[0] && (args[0].k !== 'x' && args[0].k !== 'any' && args[0].k !== 'tpl')) e.put(map, keyOf(args[0]), k === 'add' ? args[0] : args[1] ?? UNDEF); else { if (o.fresh && args[0]) e.field(o, 'pairs', [...(o.pairs ?? []), arr([args[0], k === 'add' ? args[0] : args[1] ?? UNDEF])]); e.field(o, 'open', true); } return o; });
     case 'delete': case 'clear': return nat(k, (e, [key], node) => {
-      if (o.of) e.field(o, 'of', undefined);
+      if (o.of) { if (o.fresh && k === 'delete') e.field(o, 'pairs', held(e, o).map(([a, b]) => arr([a, b]))); e.field(o, 'of', undefined); }
+      if (k === 'clear' && o.pairs) e.field(o, 'pairs', undefined);
       if (e.trace || k === 'delete' && !map.has(keyOf(key ?? UNDEF)) && [...map.values()].some(builds) && key?.k !== 'c') { if (!e.trace) e.lost('a table that builds the app is changed where this reader cannot tell', node, { mount: true }); e.field(o, 'open', true); return con(true); }
       for (const at of k === 'clear' ? [...map.keys()] : [keyOf(key ?? UNDEF)]) if (map.has(at)) { e.taken([map.get(at)], node); e.cut(map, at); }
       return con(true);
     });
-    case 'keys': return nat(k, () => arr([...map.keys()].map(ofKey), o.open));
-    case 'values': return nat(k, () => arr([...map.values()], o.open));
-    case 'entries': return nat(k, () => arr([...map].map(([a, b]) => arr([ofKey(a), b])), o.open));
-    case 'forEach': return nat(k, (e, [f], node) => { if (f) for (const [a, b] of map) e.call(f, [b, ofKey(a)], node); return UNDEF; });
+    case 'keys': return nat(k, (e) => arr(held(e, o).map(([a]) => a), o.open));
+    case 'values': return nat(k, (e) => arr(held(e, o).map(([, b]) => b), o.open));
+    case 'entries': return nat(k, (e) => arr(held(e, o).map(([a, b]) => arr([a, b])), o.open));
+    case 'forEach': return nat(k, (e, [f], node) => { if (f) for (const [a, b] of held(e, o)) e.call(f, [b, a], node); return UNDEF; });
     case 'size': return o.open ? x({ name: 'size', ...(o.of && { unique: o.of }) }) : con(map.size);
     default: return null;
   }
@@ -291,6 +301,7 @@ export function methodOf(ev, o, k) {
       // function is an array's.
       if (a) return nat(k, (e, args, node) => (args[0]?.k === 'fn' || args[0]?.k === 'nat' ? a.call(e, args, node) : e.unknownCall(x({ name: k, recv: o }), args, node)));
       if (CONVERT.has(k)) return nat(k, () => same(o, k));
+      if (o.src && ['sort', 'toSorted', 'reverse', 'toReversed'].includes(k)) return nat(k, () => o);
       const input = o.src || o.pure || o.conv;
       if (input && PURE.has(k)) return stringMethod(ev, o, k);
       return null;
@@ -298,6 +309,14 @@ export function methodOf(ev, o, k) {
     default: return null;
   }
 }
+
+// What an object says of itself when it is sent: its own toJSON().
+export function asJson(e, v, node) {
+  const o = settled(v);
+  const own = o.k === 'obj' && (o.props.get('toJSON') ?? (o.cls && e.method(o.cls, 'toJSON', o)));
+  return own && own.k === 'fn' ? settled(e.call(own, [], node, o)) : v;
+}
+const find1 = (v, w) => !!v && [...within(v)].includes(w);
 
 const errorOf = (name) => nat(name, (ev, args, node) => obj([['name', con(name)], ['message', args[0] ? same(args[0], 'String') : con('')], ['stack', x({ name: 'stack', stack: true, deps: args.slice(0, 1) })], ['cause', args[1] ? ev.member(args[1], 'cause', node, true) : UNDEF]], { error: name }));
 
@@ -327,12 +346,18 @@ export function globals(ev) {
       e.emit('call', node, { v });
       return to;
     })],
-    ['fromEntries', nat('fromEntries', (e, [v]) => {
+    ['groupBy', nat('groupBy', (e, [v, f], node) => { if (!v) return obj(); const one = e.element(v); if (f) e.call(f, [one, x({ name: 'index' })], node); return x({ name: 'groupBy', deps: [v], each: arr([one], true) }); })],
+    ['fromEntries', nat('fromEntries', (e, [given]) => {
+      const v = given?.k === 'map' && !e.items(given) ? arr(held(e, given).map(([a, b]) => arr([a, b])), true) : given;
       const all = v && e.items(v);
       if (all && all.every((i) => i.k === 'arr' && i.items[0]?.k === 'c')) return obj(all.map((i) => [String(i.items[0].v), i.items[1] ?? UNDEF]));
       // Keys picked from a written list, whichever of them were sent.
       if (v?.k === 'arr' && v.items.length && v.items.every((i) => i.k === 'arr' && alts(settled(i.items[0] ?? UNDEF)).every((a) => isStr(a.v)))) return obj(v.items.flatMap((i) => alts(settled(i.items[0])).map((a) => [a.v.v, i.items[1] ?? UNDEF])));
       // A form or a query as an object is still the whole of it.
+      // Object.entries(body), put together again: all of the body still.
+      const of = v?.k === 'arr' && v.items.map((i) => i.k === 'arr' && i.items[0]?.name === 'key' && i.items[0].deps?.[0]?.src && find1(i.items[1], i.items[0].deps[0]) ? i.items[0].deps[0] : null);
+      if (of && of.length === 1 && of[0]) return x({ ...of[0], id: undefined, memo: undefined, props: undefined, name: 'fromEntries' });
+      if (e.trace && v?.k === 'arr' && v.items.length && v.items.every((i) => i.k === 'arr' && i.items.length > 1)) return x({ name: 'fromEntries', deps: [v], each: any(v.items.map((i) => ({ v: i.items[1], facts: NONE }))) });
       return v?.src ? x({ ...v, id: undefined, memo: undefined, props: undefined, name: 'fromEntries' }) : v?.k === 'arr' && v.items[0]?.k === 'arr' ? x({ name: 'fromEntries', deps: [v] }) : x({ name: 'fromEntries', conv: true, deps: v ? [v] : [] });
     })],
     ['create', nat('create', (e, [p]) => obj([], p?.k === 'obj' ? { proto: p } : {}))],
@@ -348,10 +373,11 @@ export function globals(ev) {
     ['parse', nat('parse', (e, [v]) => {
       const one = (q) => (isStr(q) ? (() => { try { return e.fromJson(JSON.parse(q.v)); } catch { throw new Thrown(x({ name: 'SyntaxError', err: true })); } })()
         // The body's text, parsed, is the body.
+        : q.conv && q.deps?.length === 1 && q.deps[0].src && !q.encoded ? one(q.deps[0])
         : q.src ? x({ name: 'JSON.parse', src: { ...q.src, parsed: true }, deps: [] }) : q.json ? q.json : x({ name: 'JSON.parse', conv: true, deps: [q] }));
       return v ? any(alts(v).map((a) => ({ v: one(a.v), facts: a.facts }))) : UNDEF;
     })],
-    ['stringify', nat('stringify', (e, [v]) => (v ? x({ name: 'JSON.stringify', conv: true, deps: [v], json: v }) : UNDEF))],
+    ['stringify', nat('stringify', (e, [given], node) => ((v) => (v ? x({ name: 'JSON.stringify', conv: true, deps: [v], json: v }) : UNDEF))(given && asJson(e, given, node)))],
   ]));
   g.set('Math', obj([
     ...['min', 'max'].map((k) => [k, nat(k, (e, args) => (args.every((a) => num(a) !== null) ? con(Math[k](...args.map((a) => a.v))) : x({ name: k, clamp: k, args, call: true, pure: true })))]),
@@ -375,10 +401,10 @@ export function globals(ev) {
     ['reject', nat('reject', (e, [v]) => ({ k: 'p', v: UNDEF, throws: v ?? UNDEF }))],
   ]) });
   const container = (set) => ({ ...nat(set ? 'Set' : 'Map', () => UNDEF), make: (e, [v]) => {
-    const o = { k: 'map', map: new Map(), set, open: false };
+    const o = { k: 'map', map: new Map(), set, open: false, ...(e.trace ? { fresh: true } : {}) };
     const all = v && v.k !== 'c' ? e.items(v) ?? (mapOf(v) ? [...v.map].map(([k, w]) => (set ? w : arr([con(k), w]))) : null) : [];
     if (!all) { o.open = true; o.of = v; return o; }
-    for (const i of all) { const [k, w] = set ? [i, i] : [i.items?.[0], i.items?.[1]]; if (k?.k === 'c') o.map.set(k.v, w ?? UNDEF); else o.open = true; }
+    for (const i of all) { const [k, w] = set ? [i, i] : [i.items?.[0], i.items?.[1]]; if (k?.k === 'c') o.map.set(k.v, w ?? UNDEF); else { o.open = true; if (e.trace && k) (o.pairs ??= []).push(arr([k, w ?? UNDEF])); } }
     return o;
   } });
   g.set('Map', container(false));
@@ -392,6 +418,11 @@ export function globals(ev) {
     if (args.every(isStr)) { try { const u = new URL(...args.map((a) => a.v)); v.memo = new Map(['href', 'origin', 'host', 'hostname', 'protocol', 'pathname', 'search', 'port'].map((k) => [k, con(u[k])])); } catch { throw new Thrown(x({ name: 'TypeError', err: true })); } }
     return v;
   } });
+  g.get('URL').props = new Map([
+    ['parse', nat('parse', (e, args, node) => any([{ v: g.get('URL').make(e, args, node), facts: NONE }, { v: NULL, facts: NONE }]))],
+    ['canParse', nat('canParse', (e, args) => x({ name: 'canParse', args, call: true, pure: true }))],
+  ]);
+  g.set('TextDecoder', { ...nat('TextDecoder', () => UNDEF), make: () => obj([['decode', nat('decode', (e, [v]) => v ?? con(''))]]) });
   g.set('Date', { ...nat('Date', () => x({ name: 'Date' })), make: (e, args) => x({ name: 'Date', deps: args, always: true, conv: args.length === 1 }), props: new Map([['now', nat('now', () => x({ name: 'Date.now', clock: true }))]]) });
   const env = x({ name: 'process.env', env: true, always: true });
   g.set('process', x({ name: 'process', always: true, memo: new Map([['env', env], ['exit', nat('exit', () => { throw new Thrown(x({ name: 'exit' })); })], ['on', nat('on', () => UNDEF)], ['nextTick', nat('nextTick', (e, args, node) => g.get('setImmediate').call(e, args, node))]]) }));

@@ -7,6 +7,7 @@ import { alts, any, con, UNDEF, x, nat, obj, promise, settled, isStr, isTrue, id
 import { readOut, PACKAGES, authFact, finds, hold, injected, specOf, throwsEmpty, verifies } from './known.js';
 import { fieldOf, isSchemaLib, jsonSchema, schemaOf } from './schema.js';
 import { Thrown } from './evaluate.js';
+import { asJson } from './builtins.js';
 
 const PARSES = /^(?:create|mask|parse|safeParse|parseAsync|safeParseAsync|validateSync|cast|assert|Check|Parse|Decode|is|validate)$/;
 
@@ -87,7 +88,7 @@ export class Web {
   }
 
   response(type, body, { status, headers, node, ev, to } = {}) {
-    return { k: 'resp', type, body: body && settled(body), status: status ?? con(200), headers, to, ...(ev.trace ? { seq: ev.trace.events.length, nth: (ev.trace.made = (ev.trace.made ?? 0) + 1) } : {}), ...ev.at(node), node };
+    return { k: 'resp', type, body: body && settled(type === 'json' ? asJson(ev, body, node) : body), status: status ?? con(200), headers, to, ...(ev.trace ? { seq: ev.trace.events.length, nth: (ev.trace.made = (ev.trace.made ?? 0) + 1) } : {}), ...ev.at(node), node };
   }
   // status, or { status, headers }, or a Response to copy from.
   statusOf(ev, s) { return !s || s.k === 'c' && s.v === undefined ? con(200) : s.k === 'obj' ? ev.member(s, 'status', null, true).k === 'c' && ev.member(s, 'status', null, true).v === undefined ? con(200) : ev.member(s, 'status', null, true) : s; }
@@ -136,6 +137,7 @@ export class Web {
       if (k === 'searchParams') return x({ name: 'searchParams', params: true, always: true, deps: [from], src: { in: 'query', path: [] } });
       return k === 'get' || k === 'getAll' ? nat(k, (e, [n]) => this.input(req ?? (this.current ??= {}), 'query', [isStr(n) ? n.v : '*'])) : null;
     }
+    if (o.made && o.glob !== true && /^(?:URLSearchParams|FormData)$/.test(o.name ?? '') && (k === 'append' || k === 'set')) return nat(k, (e, [name, v]) => { if (e.trace && name && v) e.field(o, 'args', [...o.args, obj([[isStr(name) ? name.v : '*', v]])]); return UNDEF; });
     if (o.url && k === 'pathname' && this.pathname && !this.ownPath && o.args?.length === 1 && o.args[0].src?.in === 'url') return { ...this.pathname, id: undefined, coded: !this.decoded };
     // The router was told to read the path its own way.
     if (o.url && k === 'pathname' && this.pathname && this.ownPath && o.args?.[0]?.src?.in === 'url') return x({ name: 'pathname', path: true, always: true });

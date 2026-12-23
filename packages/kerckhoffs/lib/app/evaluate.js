@@ -14,8 +14,8 @@
 import { parseFile } from '../parse.js';
 import { describe } from '../isolate.js';
 import { slot, slots, inOrder, ignored, ofKey, ofEach, con, UNDEF, NULL, x, nat, obj, arr, promise, settled, any, alts, NONE, fact, union, meet, meetAll, truth, text, isStr, idOf, within, now, born, could, nodeId, SIGN_IN, waited, ALTS } from './values.js';
-import { globals, methodOf } from './builtins.js';
-import { specOf } from './known.js';
+import { asJson, globals, methodOf } from './builtins.js';
+import { specOf, WORKS_OUT } from './known.js';
 
 // One route, and a whole scan: a route past either is not judged, and named.
 const STEPS = 150000;
@@ -39,6 +39,17 @@ const OF_RESPONSE = /^(?:status|ok|headers|body|json|text|blob|clone|arrayBuffer
 const hasKey = (v, key) => (v.k === 'obj' ? v.props.has(key) || (v.spread.length || v.foreign || v.cls ? null : false) : v.k === 'resp' ? OF_RESPONSE.test(key) : null);
 // What gives back a session, or null, as a promise already waited for.
 const SESSIONS = /^(?:getSession|auth|getServerSession)$/;
+// What picks an object's fields or puts two together: which are left is not known.
+const REMAKES = /^(?:merge|omit|pick|defaults|assign|extend|set|update|unset|mapKeys|mapValues|invert)/;
+const isZero = (v) => v?.k === 'c' && v.v === 0;
+// problems.length === 0, problems being the items that failed a test: what
+// that says of each item, and of the list.
+const leftOver = (v) => {
+  const list = v?.k === 'x' && v.name === 'length' ? v.recv ?? v.deps?.[0] : null;
+  if (!list?.without) return null;
+  const held = [...list.without];
+  return [...held.filter(ofEach), fact({ is: 'each', how: `each:${idOf(list.list)}:${held.map((f) => f.key).join()}`, list: list.list, held })];
+};
 class Env {
   constructor(parent) { this.vars = born(new Map()); this.parent = parent; }
   find(name) { for (let e = this; e; e = e.parent) { const c = e.vars.get(name); if (c) return c; } return null; }
@@ -178,11 +189,13 @@ export class Evaluator {
   // Each value is copied once however often it is held: lists that hold each
   // other would otherwise multiply.
   still(v, seen, depth = 0) {
-    if (!v || depth > 6 || !['any', 'obj', 'arr'].includes(v.k)) return v;
+    if (!v || depth > 6 || !(['any', 'obj', 'arr'].includes(v.k) || v.k === 'x' && v.made && this.changed.has(v))) return v;
     if (!seen.has(v)) { this.tick(null); seen.set(v, this.copied(v, seen, depth)); }
     return seen.get(v);
   }
   copied(v, seen, depth) {
+    // A form, as it was filled in when it was sent.
+    if (v.k === 'x') return { ...v, args: [...v.args ?? []] };
     if (v.k === 'any') { const alts = v.alts.map((a) => ({ ...a, v: this.still(a.v, seen, depth + 1) })); return alts.some((a, i) => a.v !== v.alts[i].v) ? { ...v, alts } : v; }
     if (v.k === 'obj') {
       const props = new Map([...v.props].map(([k, w]) => [k, this.still(w, seen, depth + 1)]));
@@ -376,7 +389,7 @@ export class Evaluator {
         this.leave('returns', v);
         return { done: 'return' };
       }
-      case 'ThrowStatement': { const v = this.expr(s.argument, env); if (this.trace) for (const { v: o } of alts(settled(v))) { (this.trace.raised ??= []).push({ v: o, cls: o.cls ?? null, message: o.k === 'obj' ? settled(this.member(o, 'message', s, true)) : null, held: o.k === 'obj' ? [...o.props] : [], facts: this.facts }); } throw new Thrown(v); }
+      case 'ThrowStatement': { const v = this.expr(s.argument, env); if (this.trace) for (const { v: o } of alts(settled(v))) { (this.trace.raised ??= []).push({ v: o, cls: o.cls ?? null, message: o.k === 'obj' ? settled(this.member(o, 'message', s, true)) : null, said: ((q) => (q === o ? null : q))(asJson(this, o, s)), held: o.k === 'obj' ? [...o.props] : [], facts: this.facts }); } throw new Thrown(v); }
       case 'BlockStatement': { const e = new Env(env); this.hoist(s.body, e, this.stack.at(-1).mod); return this.block(s.body, e); }
       case 'IfStatement': {
         const t = this.test(s.test, env);
@@ -595,7 +608,8 @@ export class Evaluator {
   // Any one of them.
   element(v) {
     if (v.k === 'arr') { const all = v.items.map((i) => (i.spreadOf ? this.element(i.spreadOf) : i)); return all.length ? any(all.map((i) => ({ v: i, facts: NONE }))) : v.open ? x({ name: '[]', deps: [v] }) : UNDEF; }
-    if (v.k === 'map') { const all = [...[...v.map].map(([k, w]) => (v.set ? ofKey(k) : arr([ofKey(k), w]))), ...(v.of ? [this.element(v.of)] : [])]; return all.length ? any(all.map((i) => ({ v: i, facts: NONE }))) : x({ name: '[]', deps: v.of ? [v.of] : [] }); }
+    if (v.k === 'x' && v.each) return v.each;
+    if (v.k === 'map') { const all = [...(v.pairs ?? []).map((p) => (v.set ? p.items[0] : p)), ...[...v.map].map(([k, w]) => (v.set ? ofKey(k) : arr([ofKey(k), w]))), ...(v.of ? [this.element(v.of)] : [])]; return all.length ? any(all.map((i) => ({ v: i, facts: NONE }))) : x({ name: '[]', deps: v.of ? [v.of] : [] }); }
     if (v.k === 'any') return any(v.alts.map((a) => ({ v: this.element(a.v), facts: a.facts })));
     if (v.list) return any([{ v: this.element(v.list), facts: v.holding ?? NONE }]);
     // body.contacts.slice(0, 500), gone through: a list and not a text.
@@ -852,10 +866,16 @@ export class Evaluator {
   // says what the comparison does.
   implied(v, t) {
     if (v.when) return (t ? v.when.T : v.when.F) ?? NONE;
-    return [fact({ v, t })];
+    const none = t ? null : v.op === '>' && isZero(v.deps[1]) ? leftOver(v.deps[0]) : leftOver(v);
+    return [fact({ v, t }), ...(none ?? [])];
+  }
+  equal(a, b, nodes = null, env = null, strict = false) {
+    const r = this.same(a, b, nodes, env, strict);
+    const none = r.T && (isZero(b) ? leftOver(a) : isZero(a) ? leftOver(b) : null);
+    return none ? { ...r, T: union(r.T, none) } : r;
   }
 
-  equal(a, b, nodes = null, env = null, strict = false) {
+  same(a, b, nodes, env, strict) {
     if (a.k === 'c' && b.k === 'c') { if (a.v === b.v && (a.coded || b.coded)) { this.encoded(); return { T: NONE, F: NONE }; } return a.v === b.v ? { T: NONE, F: null } : { T: null, F: NONE }; }
     if (a.k === 'tpl' && isStr(b) && !could(a, b.v) || b.k === 'tpl' && isStr(a) && !could(b, a.v)) return { T: null, F: NONE };
     if (b.k === 'any' || a.k === 'any') {
@@ -936,7 +956,12 @@ export class Evaluator {
         if (!this.trace) { this.arrived(v); if (this.frames.at(-1).fn) (this.frames.at(-1).late ??= { done: false }); }
         return this.awaited(v);
       }
-      case 'YieldExpression': return n.argument ? this.expr(n.argument, env) : UNDEF;
+      case 'YieldExpression': {
+        const v = n.argument ? this.expr(n.argument, env) : UNDEF;
+        const made = this.frames.findLast((f) => f.fn);
+        if (made?.fn.node.generator) (made.yields ??= []).push(n.delegate ? this.element(settled(v)) : settled(v));
+        return x({ name: 'yield' });
+      }
       case 'SequenceExpression': return n.expressions.map((e) => this.expr(e, env)).at(-1);
       case 'UnaryExpression': return this.unary(n, env);
       case 'UpdateExpression': {
@@ -1225,6 +1250,7 @@ export class Evaluator {
     // session!.user.id: with no session it throws, and nothing after it runs.
     if (this.trace && !optional && o.k === 'x' && o.call && SESSIONS.test(o.name ?? '') && waited.has(o) && /^(?:user|session)$/.test(key.v ?? '') && /^(?:better-auth|next-auth|@auth\/|@hono\/auth-js)/.test(specOf(o) ?? '')) this.facts = union(this.facts, [fact({ v: o, t: true })]);
     const k = key.k === 'c' ? String(key.v) : null;
+    if (o.k === 'x' && o.each) return any([{ v: o.each, facts: NONE }, { v: UNDEF, facts: NONE }]);
     if (o.k === 'any') {
       const out = [];
       for (const a of o.alts) { try { out.push({ v: this.member(a.v, key, node, optional), facts: a.facts }); } catch (e) { if (!(e instanceof Thrown)) throw e; } }
@@ -1359,17 +1385,33 @@ export class Evaluator {
   // A call whose code is not in the project, or was not found. It may run
   // the functions it is given.
   unknownCall(f, args, node) {
-    const v = x({ name: f.name ?? null, recv: f.recv, ext: f.ext, args, call: true, deps: f.deps, glob: f.glob, ...(f.missing ? { why: f.why, missing: true } : {}), ...this.at(node), of: f });
+    // clamp(n, 1, 10) is Math.min(Math.max(n, 1), 10).
+    const works = WORKS_OUT.test(f.ext?.spec ?? '') && !REMAKES.test(f.name?.split(/[/.]/).at(-1) ?? '');
+    if (works && /(?:^|\/|\.)clamp$/.test(f.name ?? '') && args.length === 3) return x({ name: 'min', clamp: 'min', args: [x({ name: 'max', clamp: 'max', args: args.slice(0, 2), call: true, pure: true }), args[2]], call: true, pure: true });
+    if (works && args.length && this.trace) { const w = this.worked(f.name?.split(/[/.]/).at(-1), args, node); if (w) return w; }
+    const v = x({ name: f.name ?? null, recv: f.recv, ext: f.ext, args, call: true, deps: f.deps, glob: f.glob, ...(works ? { pure: true, worked: true } : {}), ...(f.missing ? { why: f.why, missing: true } : {}), ...this.at(node), of: f });
     this.emit('call', node, { v });
     if (f.missing && this.trace) this.lost(f.why, node, { given: args });
     // What a sign-in library is configured with runs when it decides, not here.
     const fns = SIGN_IN.test(f.ext?.spec ?? '') && !/firestore|database/.test(f.ext.spec) ? [] : args.flatMap((a) => (a.k === 'obj' ? [...a.props.values()] : [a])).filter((a) => a.k === 'fn');
     const results = [];
     for (const g of fns) {
-      this.ways([{ facts: [fact({ is: 'within', how: `within:${idOf(v)}`, call: v })], run: () => { results.push(settled(this.enter(g, g.node.params.map((p, i) => x({ name: p.name ?? 'argument', ...(/^err(?:or)?$/i.test(p.name ?? '') ? { err: true } : {}), param: i, recv: undefined, deps: [f.recv ?? v, ...(i === 0 && /map|each|filter|all|queue|batch|parallel|limit/i.test(`${f.name ?? ''} ${f.ext?.spec ?? ''}`) ? args.filter((a) => a.k === 'arr' || a.k === 'x' && [...within(a)].some((w) => w.src)) : [])], from: f, ...(f.err && i === 0 ? { err: true } : {}) })), node))); return null; } }, { run: null }], 'a callback');
+      this.ways([{ facts: [fact({ is: 'within', how: `within:${idOf(v)}`, call: v })], run: () => { results.push(settled(this.enter(g, g.node.params.map((p, i) => works && i === 0 && args[0] !== g ? this.element(args[0]) : x({ name: p.name ?? 'argument', ...(/^err(?:or)?$/i.test(p.name ?? '') ? { err: true } : {}), param: i, recv: undefined, deps: [f.recv ?? v, ...(i === 0 && /map|each|filter|all|queue|batch|parallel|limit/i.test(`${f.name ?? ''} ${f.ext?.spec ?? ''}`) ? args.filter((a) => a.k === 'arr' || a.k === 'x' && [...within(a)].some((w) => w.src)) : [])], from: f, ...(f.err && i === 0 ? { err: true } : {}) })), node))); return null; } }, { run: null }], 'a callback');
     }
     if (results.length) v.deps = [...(v.deps ?? []), ...results];
     return this.fw.readOut?.(v) ?? v;
+  }
+
+  // What a package like lodash gives back that still holds the items of the
+  // list it was given.
+  worked(name, [list, f], node) {
+    if (list.k !== 'arr' && !list.src) return null;
+    if (/^(?:sortBy|orderBy|uniq|uniqBy|shuffle|reverse|cloneDeep|clone|castArray)$/.test(name ?? '')) return list;
+    if (/^(?:first|head|last|maxBy|minBy|sample)$/.test(name ?? '')) return any([{ v: this.element(list), facts: NONE }, { v: UNDEF, facts: NONE }]);
+    if (name === 'chunk') return arr([list], true);
+    if (name === 'keyBy' || name === 'indexBy') return x({ name, deps: [list], each: this.element(list) });
+    if (name === 'groupBy') return x({ name, deps: [list], each: arr([this.element(list)], true) });
+    return null;
   }
 
   // How the running code was reached from the top of a module, as text: two
@@ -1503,6 +1545,11 @@ export class Evaluator {
     // return Promise.reject(e) is a throw, and what a returned promise proved
     // holds for the caller that awaits this one.
     const outs = n.async ? frame.returns.filter((o) => !(o.v?.k === 'p' && o.v.throws)).map((o) => (o.v?.k === 'p' && o.v.facts ? { ...o, facts: union(o.facts, o.v.facts) } : o)) : frame.returns;
+    if (n.generator && this.trace) {
+      if (outs.length) this.join(frame.mark, outs.map((o) => ({ writes: o.writes, facts: o.facts }))); else this.undo(frame.mark);
+      this.facts = facts;
+      return arr([...new Set(frame.yields ?? [])], true);
+    }
     if (!outs.length) {
       thrown ??= frame.returns.length ? new Thrown(frame.returns[0].v.throws) : null;
       this.undo(frame.mark);

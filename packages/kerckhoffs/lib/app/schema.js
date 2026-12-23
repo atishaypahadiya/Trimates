@@ -38,8 +38,15 @@ const read = new WeakMap();
 export function schemaOf(value, depth = 0) {
   const v = value && settled(value);
   if (!v || depth > 40) return unknown();
-  if (!read.has(v)) read.set(v, readSchema(v, depth));
+  if (!read.has(v)) read.set(v, oneOf(readSchema(v, depth), depth));
   return read.get(v);
+}
+
+// z.union([z.literal(7), z.literal(14)]): a choice, written another way.
+function oneOf(s, depth) {
+  if (s.type !== 'union' || !s.of?.length) return s;
+  const each = s.of.map((v) => schemaOf(v, depth + 1));
+  return each.every((e) => e.type === 'choice') ? { type: 'choice', values: each.flatMap((e) => e.values ?? []) } : s;
 }
 
 function readSchema(v, depth) {

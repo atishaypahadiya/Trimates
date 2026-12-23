@@ -32,7 +32,7 @@ import { jsFiles, readJs, routesIn, middlewareOf, authenticatedAt, guardAt } fro
 import { closing, isName, isPunct, flat, dottedFrom } from '../lib/js.js';
 import { perFile, decode } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
-import { placed, judgeApps, accesses, authAt, adminAt, isCaller, credential, dataOp, answers, found, opaque, place, find, filters } from '../lib/app/judge.js';
+import { signedBy, placed, judgeApps, accesses, authAt, adminAt, isCaller, credential, dataOp, answers, found, opaque, place, find, filters } from '../lib/app/judge.js';
 import { chain, isStr, settled, within } from '../lib/app/values.js';
 import { apps } from '../lib/app/index.js';
 import { checked } from '../lib/extension.js';
@@ -458,7 +458,7 @@ function judge(r, unknown, columnsOf, owned) {
     let auth = authAt(r.trace, e.facts, i);
     if (!auth.ok && !auth.maybe && out.length) auth = out.map((a) => authAt(r.trace, a.facts)).find((a) => !a.ok) ?? authAt(r.trace, out[0].facts);
     if (!auth.ok) { if (auth.maybe) unknown(auth.maybe); continue; }
-    if (auth.kind === 'secret' || adminAt(e.facts) && !overOther(e.facts, [...given, ...(first ? filters(first) : [])])) continue;
+    if (auth.kind === 'secret' || [...e.facts].some(signedBy) || adminAt(e.facts) && !overOther(e.facts, [...given, ...(first ? filters(first) : [])])) continue;
     judged++;
     const steps = [...asked(op), ...(first ? asked(first) : [])];
     // Something else of the request the caller was shown to belong to.

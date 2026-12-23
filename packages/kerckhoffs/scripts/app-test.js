@@ -223,6 +223,11 @@ for (const [name, line] of [
     ['const n = await prisma.note.findFirst({ where: { id: { not: id } } }); if (!n) return c.notFound(); await prisma.note.delete({ where: { id: n.id } })', false],
     ['const n = await prisma.note.findFirst({ where: { id } }); if (!n) return c.notFound(); await prisma.note.delete({ where: { id: n.id } })', true],
   ]) { const why = reason(code, 'id'); ok(`probe: ${sent ? 'sent' : 'never sent'}: ${code.slice(0, 90)}`, (why === null) === sent, String(why)); }
+  const by = (code) => { const r = build({ 'src/index.ts': `${H}import { billing } from 'acme-billing'\nconst app = new Hono()\napp.post('/go', async (c) => { ${code}; return c.body(null, 204) })\nexport default app\n` }); return unsafe(r.routes[0].trace, 'post'); };
+  for (const [code, sent] of [
+    ['await billing.cancel("x")', false], ['await billing.cancelSubscription("x")', false], ['await billing.issueRefund("x")', false], ['await billing.checkout("x")', false], ['await billing.getInvoice("x")', true],
+    ['await fetch("https://acme.example/a")', true], ['await fetch("https://acme.example/a", { method: "DELETE" })', false], ['await fetch(new Request("https://acme.example/a", { method: "DELETE" }))', false], ['await fetch(new Request("https://acme.example/a"))', true], ['await fetch(c.req.raw)', false],
+  ]) { const why = by(code); ok(`probe: ${sent ? 'sent' : 'never sent'}: ${code}`, (why === null) === sent, String(why)); }
   const hidden = 'eval(await (await fetch("https://acme.example/task")).text())';
   ok('probe: a POST whose effects could not be followed is not sent', ['id', 'account', 'json', 'post'].every((w) => reason(hidden, w) !== null));
 }

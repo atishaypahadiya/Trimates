@@ -139,6 +139,8 @@ const raisedBy = (f, v) => (f.inst ? f.t && !carriers.has(f.of) && !(f.of.k !== 
 const raised = (facts, v) => { for (let at = v; at; at = at.recv) if (facts.some((f) => raisedBy(f, at))) return true; return false; };
 // An app's class that is given a caught error's text in a field of its own.
 let telling = new Map();
+// One whose own toJSON() sends it.
+let outspoken = new Set();
 const tells = (facts, v) => facts.some((f) => f.inst && f.t && f.inst === v.recv && telling.get(f.of)?.has(v.name));
 // if (e instanceof NotFound || e instanceof Denied)
 keepEither('raised', (f) => (f.inst && f.t || f.is === 'raised' ? f : null));
@@ -167,11 +169,12 @@ function leakOf(body, facts) {
       if (v.name === 'error' && !v.call && v.recv?.call && !!dataOp(v.recv)) return 'error';
       if (SENT.has(v.name) && v.recv?.name === 'error' && !v.recv.err && find(v.recv, (w) => !!dataOp(w), () => false)) return `${v.recv.name}.${v.name}`;
       if (v.recv?.err && !v.args) { if (isWritten(known, v)) continue; if (tells(known, v) || SENT.has(v.name) && !raised(known, v.recv)) return `${v.recv.name ?? 'err'}.${v.name}`; continue; }
-      if (v.err) { if (!raised(known, v)) return v.name && v.name !== 'err' ? v.name : 'the caught error'; continue; }
+      if (v.each) { const l = walk(v.each, known, depth + 1); if (l) return l; continue; }
+      if (v.err) { if (!raised(known, v) || known.some((f) => f.inst === v && f.t && outspoken.has(f.of))) return v.name && v.name !== 'err' ? v.name : 'the caught error'; continue; }
       if (v.when || YES_NO.has(v.name)) continue;
       if (v.call && !v.pure && /serialize|inspect|stringify|format|toJSON|toString|^encode$/i.test(v.name ?? '')) { const e = (v.args ?? []).find((a) => a.err && !a.recv?.err) ?? (v.name === 'encode' ? (v.args ?? []).map((a) => walk(a, known, depth + 1)).find(Boolean) : null); if (typeof e === 'string') return e; if (e && !raised(known, e)) return e.name && e.name !== 'err' ? e.name : 'the caught error'; }
       if (v.tagged || v.jsx) { for (const p of [...v.args ?? [], ...v.deps ?? []]) { const l = walk(p, known, depth + 1); if (l) return l; } continue; }
-      if (v.conv || v.pure) for (const p of [...(v.deps ?? []), ...(v.recv ? [v.recv] : [])]) { const l = walk(p, known, depth + 1); if (l) return l; }
+      if (v.conv || v.pure) for (const p of [...(v.worked ? v.args : []), ...(v.deps ?? []), ...(v.recv ? [v.recv] : [])]) { const l = walk(p, known, depth + 1); if (l) return l; }
     }
     return null;
   };
@@ -187,8 +190,10 @@ function leaksOf(root) {
   carriers = new Set();
   const thrown = found.routes.flatMap((r) => [r.trace, ...(r.also ?? []).map((a) => a.trace)]).flatMap((t) => t.raised ?? []).filter((e) => e.cls && e.message);
   telling = new Map();
+  outspoken = new Set();
   for (const e of thrown) {
     if (leakOf(e.message, e.facts)) carriers.add(e.cls);
+    if (e.said && leakOf(e.said, e.facts)) outspoken.add(e.cls);
     for (const [k, v] of e.held ?? []) if (!['message', 'cause', 'stack', 'name'].includes(k) && leakOf(v, e.facts)) { if (!telling.has(e.cls)) telling.set(e.cls, new Set()); telling.get(e.cls).add(k); }
   }
   for (const t of [...found.routes.flatMap((r) => [r.trace, ...(r.also ?? []).map((a) => a.trace)]), ...found.errors.map((e) => e.trace)]) for (const e of t.events) {
