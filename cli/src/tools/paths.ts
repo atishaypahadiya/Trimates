@@ -21,7 +21,7 @@ export const HOME_SECRETS = [
   '.kube/config',
 ];
 // Names that hold credentials wherever they are, checked against every part of a path.
-const SECRET_NAMES = [/^\.env(\..*)?$/i, /\.pem$/i, /\.key$/i, /\.p12$/i, /\.pfx$/i, /credentials.*\.json$/i, /secret/i, /^id_(rsa|dsa|ecdsa|ed25519)$/];
+const SECRET_NAMES = [/^\.env(\..*)?$/i, /\.pem$/i, /\.key$/i, /\.p12$/i, /\.pfx$/i, /credentials.*\.json$/i, /secret/i, /^id_(rsa|dsa|ecdsa|ed25519)$/i];
 
 export const BLOCKED = 'Blocked: sensitive credential path';
 

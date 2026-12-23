@@ -263,6 +263,8 @@ describe('ownFix', () => {
   it('never reads, lists the contents of, searches or writes a credential file in the checkout', async () => {
     const plant = (p: ReturnType<typeof places>) => {
       writeFileSync(join(p.checkout, '.env'), 'API_TOKEN=SECRET\n');
+      writeFileSync(join(p.checkout, 'id_rsa'), 'SECRET\n');
+      writeFileSync(join(p.checkout, 'id_ed25519'), 'SECRET\n');
       mkdirSync(join(p.checkout, 'config', 'keys'), { recursive: true });
       writeFileSync(join(p.checkout, 'config', 'keys', 'server.pem'), 'SECRET\n');
     };
@@ -273,6 +275,10 @@ describe('ownFix', () => {
       ['write_file', { path: '.env.local', text: 'x' }],
       ['replace_in_file', { path: '.env', old: 'SECRET', new: 'x' }],
       ['search', { text: 'x', path: '.env' }],
+      ['read_file', { path: 'ID_RSA' }],
+      ['read_file', { path: 'Id_Ed25519' }],
+      ['read_file', { path: '.e\u200cnv' }],
+      ['read_file', { path: 'config/keys/SERVER.PEM' }],
     ] as Call[]) {
       const { answer, checkout } = await refused(call, plant);
       expect(answer).toMatch(/^Blocked/);

@@ -30,11 +30,11 @@ export type Workspace = Omit<ToolContext, 'signal' | 'cwd'> & { cwd: () => strin
 
 export type TurnEnd = { history: ChatMessage[]; outcome: 'done' | 'limit' | 'stopped'; text: string; toolsRan: number };
 
-// One message from the person, as many rounds as it takes: the model answers or asks for tools, every call
-// of a round runs at once, the results go back in the order they were asked for, and the model goes on.
 // A provider that searches by itself gets no second web_search of Trimates'.
 export const specsFor = (brain: Brain) => (brain.nativeSearch ? TOOL_SPECS.filter((s) => s.name !== 'web_search') : TOOL_SPECS);
 
+// One message from the person, as many rounds as it takes: the model answers or asks for tools, every call
+// of a round runs at once, the results go back in the order they were asked for, and the model goes on.
 export async function runTurn(options: { brain: Brain; system: (cwd: string) => string; messages: readonly ChatMessage[]; workspace: Workspace; signal: AbortSignal; maxRounds?: number; events: LoopEvents }): Promise<TurnEnd> {
   const { brain, workspace, signal, events } = options;
   const max = options.maxRounds ?? MAX_ROUNDS;

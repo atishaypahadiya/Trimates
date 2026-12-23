@@ -73,7 +73,9 @@ function place(fence: Fence, raw: unknown, root: boolean): Place {
   return { rel: parts.join('/') || '.', parts, full: join(fence.root, ...parts) };
 }
 
-const isSecret = (name: string) => secretName(name.normalize('NFC')) || secretName(name.normalize('NFD'));
+// Folded as isGitName folds, since APFS would open ID_RSA or a name with an invisible character in it as id_rsa.
+const fold = (name: string) => name.replace(/\p{Default_Ignorable_Code_Point}/gu, '').normalize('NFKC').toUpperCase().toLowerCase();
+const isSecret = (name: string) => [name, name.normalize('NFC'), fold(name)].some(secretName);
 
 const sameFile = (a: Stats, b: Stats) => a.dev === b.dev && a.ino === b.ino;
 
