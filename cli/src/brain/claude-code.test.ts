@@ -10,7 +10,7 @@ import { ClaudeCodeBrain, cannotTalk, claudeCodeService, talkArgs, talkEnv } fro
 // given and what it heard, one JSON line each.
 // A call marked denied is one Claude Code settles itself, as it does a tool it will not run: its result comes
 // as a user line before the message ends, and Trimates is never asked.
-type Turn = { error?: string; text?: string; calls?: { name: string; input: Record<string, unknown>; denied?: boolean }[]; after?: string; permission?: boolean; foreign?: boolean; hang?: boolean };
+type Turn = { error?: string; text?: string; calls?: { name: string; input: Record<string, unknown>; denied?: boolean }[]; after?: string; permission?: boolean; foreign?: boolean; hang?: boolean; serial?: boolean };
 type Plan = { mode?: string; commands?: string[]; tools?: string[]; turns: Turn[] };
 
 const FAKE = String.raw`
@@ -40,7 +40,11 @@ async function play(t) {
   out({ type: 'stream_event', event: { type: 'message_stop' } });
   if (t.hang) return;
   const asked = calls.filter((c) => !c.denied);
-  const results = await Promise.all(asked.map((c, i) => mcp('tools/call', { name: c.name, arguments: c.input, _meta: { 'claudecode/toolUseId': c.id } }, 10 + i)));
+  // serial: one call at a time, each sent once the last is answered, as Claude Code runs tools not marked safe to run together.
+  const call = (c, i) => mcp('tools/call', { name: c.name, arguments: c.input, _meta: { 'claudecode/toolUseId': c.id } }, 10 + i);
+  const results = [];
+  if (t.serial) for (const [i, c] of asked.entries()) results.push(await call(c, i));
+  else results.push(...(await Promise.all(asked.map(call))));
   for (const r of results) log({ result: r });
   asked.forEach((c, i) => toolResult(c.id, false, results[i].response.mcp_response.result.content));
   if (calls.length) {
@@ -152,6 +156,22 @@ describe('Claude Code as the model Trimates talks to', () => {
     messages.push({ role: 'assistant', content: '', toolCalls: [{ id: 'toolu_2_1', name: 'ping', input: { n: 2 } }] }, { role: 'tool', results: [{ id: 'toolu_2_1', name: 'ping', output: 'pong' }] });
     const third = await turn(brain, messages);
     expect(third.filter((p) => p.type === 'text').map((p) => (p as { text: string }).text).join('')).toBe('One answered.');
+    expect(log().filter((l) => l.argv)).toHaveLength(1);
+  });
+
+  it('hands over each call as it comes, when Claude Code sends the calls of one message one at a time', async () => {
+    const { brain, log } = fake({ turns: [{ text: 'Looking.', calls: [{ name: 'ping', input: { n: 1 } }, { name: 'ping', input: { n: 2 } }], serial: true, after: 'Both answered.' }] });
+    const messages: ChatMessage[] = [{ role: 'user', content: 'hi' }];
+    const calls = (parts: StreamPart[]) => parts.filter((p) => p.type === 'tool_call').map((p) => (p as { call: ToolCall }).call);
+    const first = calls(await turn(brain, messages));
+    expect(first.map((c) => c.input)).toEqual([{ n: 1 }]);
+    messages.push({ role: 'assistant', content: 'Looking.', toolCalls: first }, { role: 'tool', results: [{ id: first[0]!.id, name: 'ping', output: 'one' }] });
+    const second = calls(await turn(brain, messages));
+    expect(second.map((c) => c.input)).toEqual([{ n: 2 }]);
+    messages.push({ role: 'assistant', content: '', toolCalls: second }, { role: 'tool', results: [{ id: second[0]!.id, name: 'ping', output: 'two' }] });
+    const third = await turn(brain, messages);
+    expect(third.filter((p) => p.type === 'text').map((p) => (p as { text: string }).text).join('')).toBe('Both answered.');
+    expect(log().filter((l) => l.result).map((l) => l.result.response.mcp_response.result.content[0].text)).toEqual(['one', 'two']);
     expect(log().filter((l) => l.argv)).toHaveLength(1);
   });
 

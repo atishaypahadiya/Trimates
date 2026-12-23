@@ -387,6 +387,10 @@ export class ClaudeCodeBrain implements Brain {
   private system = '';
   // What the session was sent, as said() has it, and how many messages that was; undefined until it is sent any.
   private held?: { said: string; length: number };
+  // The tool uses of Claude Code's last message that have not reached Trimates yet. It runs tools not marked
+  // safe to run together one at a time, sending the next call only once the last is answered, so these are
+  // waited for in the rounds that follow.
+  private owed: string[] = [];
   private told = false;
 
   constructor(
@@ -410,6 +414,7 @@ export class ClaudeCodeBrain implements Brain {
     this.session = undefined;
     this.opening = undefined;
     this.held = undefined;
+    this.owed = [];
     await s?.close();
   }
 
@@ -424,6 +429,7 @@ export class ClaudeCodeBrain implements Brain {
     void this.session?.close();
     this.session = undefined;
     this.held = undefined;
+    this.owed = [];
     this.told = false;
     this.tools = names;
     this.system = system;
@@ -470,7 +476,8 @@ export class ClaudeCodeBrain implements Brain {
     signal.addEventListener('abort', stop, { once: true });
     const calls: ToolCall[] = [];
     const settled = new Set<string>();
-    let waiting: string[] = [];
+    let waiting: string[] = this.owed;
+    this.owed = [];
     try {
       for (;;) {
         const e = await s.take(signal);
@@ -487,15 +494,18 @@ export class ClaudeCodeBrain implements Brain {
           if (e.error) throw resultError(e.error);
           return;
         } else if (e.type === 'gone') throw new BrainError('other', `Claude Code stopped: ${e.why}`);
-        // Each use the last message asked for either reaches Trimates as a call or is settled by Claude Code. Once
-        // all are, the calls go to the loop; if Claude Code settled every one, it goes on by itself.
-        if (waiting.length && waiting.every((u) => settled.has(u) || calls.some((c) => c.id === u))) {
+        // Each use the last message asked for either reaches Trimates as a call or is settled by Claude Code. The
+        // calls that have come go to the loop at once, as Claude Code may wait for their answers before sending
+        // the rest; if Claude Code settled every one, it goes on by itself.
+        if (waiting.length) {
           const mine = calls.filter((c) => waiting.includes(c.id));
-          waiting = [];
+          const rest = waiting.filter((u) => !settled.has(u) && !mine.some((c) => c.id === u));
           if (mine.length) {
+            this.owed = rest;
             for (const call of mine) yield { type: 'tool_call', call: { ...call } };
             return;
           }
+          if (!rest.length) waiting = [];
         }
       }
     } catch (error) {
