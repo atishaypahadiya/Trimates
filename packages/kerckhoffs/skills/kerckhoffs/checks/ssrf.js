@@ -144,7 +144,12 @@ const relative = (v) => { const t = shape(v); return typeof t === 'string' && !/
 function requestOf(v) {
   if (v.k !== 'x' || !v.args?.length) return null;
   const at = madeFor(v);
-  if (at) return { name: v.name, to: at, options: [], stays: true };
+  if (at) {
+    // One built on fetch follows a redirect unless it was told not to, or
+    // was given a fetch of the project's own.
+    const options = v.args.map(settled).filter((a) => a.k === 'obj').flatMap((o) => [o, ...['fetchOptions', 'init'].map((k) => o.props.get(k)).filter(Boolean).map(settled).filter((q) => q.k === 'obj')]);
+    return { name: v.name, to: at, options, stays: /^(?:undici|ws|eventsource)$/.test(v.ext?.spec ?? '') || !v.ext || options.some((o) => o.props.has('fetch')) };
+  }
   if (v.made) return null;
   const links = chain(v);
   const top = links[0].v;

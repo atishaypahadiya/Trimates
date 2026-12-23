@@ -52,12 +52,14 @@ for (const file of readdirSync(FROM).filter((f) => f.endsWith('.txt')).sort()) {
       mkdirSync(dirname(to), { recursive: true });
       writeFileSync(to, lines.join('\n'));
     }
-    const { findings } = scan(dir, { only: ONLY });
+    const { findings, reason = '' } = scan(dir, { only: ONLY });
     const real = new Set(findings.filter((f) => !f.kerckhoffs?.notJudged).map((f) => f.check));
     const open = new Set(findings.filter((f) => f.kerckhoffs?.notJudged).map((f) => f.check));
     const [check, more] = want.split(', ');
     const held = check === 'silent' ? !(more ? real.has(more) : real.size) : more ? real.has(check) || open.has(check) : real.has(check);
-    if (!held) missed.push(`${name}: expected ${want}, got ${[...real].join(', ') || 'nothing'}${open.has(check) ? ', not judged' : ''}`);
+    const [stopped] = reason.match(/[\w+-]+: stopped by an error.*/) ?? [];
+    if (stopped) missed.push(`${name}: ${stopped}`);
+    else if (!held) missed.push(`${name}: expected ${want}, got ${[...real].join(', ') || 'nothing'}${open.has(check) ? ', not judged' : ''}`);
     ran++;
   }
   failed += missed.length;

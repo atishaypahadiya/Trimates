@@ -243,10 +243,12 @@ function unreached(root, core) {
 const key = (r) => `${r.method} ${r.path} ${r.file}:${r.line}`;
 
 function judgeModel(ev, web, model, result, miss, name, taken) {
+  apart(ev, web, model);
   for (const c of model.cores) if (c.routes.some((r) => r.late?.some((t) => !t.done))) c.routes = [...c.routes.filter((r) => !r.late?.some((t) => !t.done)), ...c.routes.filter((r) => r.late?.some((t) => !t.done))];
   for (const c of model.cores) unfold(c);
   if (model === web.models[0]) handedTo(ev, web, model);
-  const roots = model.cores.filter((c) => !c.mounted || c.direct);
+  // One whose routes are read off and added to another answers nothing itself.
+  const roots = model.cores.filter((c) => (!c.mounted || c.direct) && !(c.copied && !c.served && !c.exported && !c.direct && !c.calls.length));
   const same = (a, b) => a.way && b.way && a.file === b.file && a.line === b.line && a.way.key === b.way.key && a.way.from !== b.way.from && a.routes.map(key).sort().join('\n') === b.routes.map(key).sort().join('\n');
   for (let i = roots.length - 1; i > 0; i--) if (roots.slice(0, i).some((c) => same(c, roots[i]))) roots.splice(i, 1);
   // An app another one passes requests to is judged after it, with what was
@@ -285,7 +287,7 @@ function judgeModel(ev, web, model, result, miss, name, taken) {
   // What an app mounted by a list of files (import.meta.glob) runs before its
   // routes is not known.
   const loose = web.buildLost.find((l) => l.mount);
-  const start0 = (c) => (loose && !c.exported?.match(/(?:^|\/)(?:index|main|server|worker|app)\.\w+$/) && c.file !== loose.file ? union(NONE, [maybeFact(`it may be what is mounted at ${loose.file}:${loose.line}, which could not be followed`)]) : NONE);
+  const start0 = (c) => (c.oauth ? [authFact('middleware', { file: c.oauth })] : loose && !c.exported?.match(/(?:^|\/)(?:index|main|server|worker|app)\.\w+$/) && c.file !== loose.file ? union(NONE, [maybeFact(`it may be what is mounted at ${loose.file}:${loose.line}, which could not be followed`)]) : NONE);
   while (late.length) {
     // Then one that no other file takes: what calls the others.
     const at = [reached, (c) => c.exported && !taken.has(c.file), (c) => c.exported].map((f) => late.findIndex(f)).find((i) => i >= 0) ?? 0;
@@ -329,6 +331,8 @@ function before(ev, web, file, path) {
   const project = projectOf(root, file);
   const gate = gateOf(root, project, file);
   if (gate) return gate.why ? [maybeFact(gate.why)] : passing(ev, web, gate, path).facts;
+  const edge = edgeOf(root, project, file, path);
+  if (edge) return [maybeFact(`${edge} runs before it and was not followed`)];
   if (!/(?:^|\/)(?:app\/(?:.*\/)?route|pages\/api\/.*|proxy)\.[cm]?[jt]sx?$/.test(file)) return NONE;
   const mw = project === null ? null : middlewareFor(root, project === '.' ? '' : project);
   if (!mw || !covers(mw, path.replace(/^\/\x01[^/]*/, ''))) return NONE;
@@ -336,6 +340,27 @@ function before(ev, web, file, path) {
   if (passing(ev, web, { file: mw.file, names: ['middleware', 'proxy', 'default'], next: true }, path).free) return NONE;
   if (mw.auth) return [authFact('middleware', { file: mw.file })];
   return GUARDS.test(text(mw.file) ?? '') ? [maybeFact(`${mw.file} runs before it and was not followed`)] : NONE;
+}
+
+// Vercel's middleware.ts in a project without Next.js, and the edge functions
+// netlify.toml puts before a path.
+function edgeOf(root, project, file, path) {
+  if (project === null) return null;
+  const dir = project === '.' ? '' : `${project}/`;
+  const read = (f) => { try { return decode(readFileSync(join(root, f))); } catch { return null; } };
+  const guards = (f) => ['ts', 'js', 'mts', 'mjs'].map((e) => `${f}.${e}`).find((g) => GUARDS.test(read(g) ?? ''));
+  if (/^api\//.test(file.slice(dir.length)) && !(depsOf(root, project) ?? []).includes('next')) {
+    const at = guards(`${dir}middleware`);
+    const only = at && read(at).match(/\bmatcher\s*:\s*(\[[^\]]*\]|['"][^'"]*['"])/)?.[1].match(/['"]([^'"]+)['"]/g)?.map((s) => s.slice(1, -1));
+    if (at && (!only || only.some((m) => pathCovers(m.replace(/:\w+\*|\(\.\*\)/g, '*'), path) !== 'no'))) return at;
+  }
+  const toml = read(`${dir}netlify.toml`) ?? read('netlify.toml');
+  for (const [, block] of toml?.matchAll(/\[\[edge_functions\]\]([^[]*)/g) ?? []) {
+    const [on, name] = ['path', 'function'].map((k) => block.match(new RegExp(`^\\s*${k}\\s*=\\s*["']([^"']+)`, 'm'))?.[1]);
+    const at = on && name && pathCovers(on, path) !== 'no' && guards(`${dir}netlify/edge-functions/${name}`);
+    if (at) return at;
+  }
+  return null;
 }
 
 // What a SvelteKit, Astro or Nuxt project runs before one of its own routes.
@@ -435,6 +460,17 @@ function unfold(core, depth = 0) {
   });
 }
 
+// server.ts imports './guard', and worker.ts, which wrangler starts, does
+// not: what a file adds to an app is there only where that file is loaded.
+function apart(ev, web, model) {
+  for (const main of workersOf(ev.root)) {
+    if (!ev.files.has(main)) continue;
+    const loads = new Set([main]);
+    for (const f of loads) for (const m of (ev.files.get(f)?.text ?? '').matchAll(SPEC)) { const { file } = web.modules.resolve(f, m[2]); if (file && ev.files.has(file)) loads.add(file); }
+    for (const c of model.cores) if (loads.has(c.file)) c.routes = c.routes.map((e) => (e.kind !== 'use' || loads.has(e.file) ? e : { ...e, conds: [...e.conds, { text: `${main} does not load ${e.file}`, file: e.file, i: 0, n: 0, test: `${main} ${e.file}` }] }));
+  }
+}
+
 // The files wrangler starts a Worker from: each answers requests of its own,
 // whoever else calls it.
 function workersOf(root) {
@@ -523,6 +559,7 @@ function traced(ev, web, model, core, r, from) {
     else if (!(e instanceof Thrown)) { t.spent = `an error stopped its reading (${describe(e)})`; if (process.env.KERCKHOFFS_DEBUG) throw e; }
   }
   stop(ev);
+  if (!t.opaque && t.blind) t.opaque = `what is called at ${t.blind.file}:${t.blind.line} could not be found`;
   const own = t.events.filter((e) => e.own);
   t.onlyPasses = !t.opaque && !t.spent && t.passes.size > 0 && !own.some((e) => e.type === 'respond' && !(e.v.status?.k === 'c' && e.v.status.v >= 400) && e.v.type !== 'redirect');
   return t;

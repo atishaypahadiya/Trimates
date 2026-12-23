@@ -27,10 +27,15 @@ export class Modules {
     this.root = root;
     this.json = new Map();
     this.packages = new Map();
-    for (const f of walk(root, (n) => n === 'package.json')) {
-      const pkg = this.read(f, JSON.parse);
+    this.named = new Map();
+    for (const f of walk(root, (n) => /^(?:package|deno)\.jsonc?$/.test(n))) {
+      const pkg = this.read(f, f.endsWith('package.json') ? JSON.parse : jsonc);
+      if (!pkg?.name) continue;
+      const dir = norm(posix.dirname(f));
+      if (!this.named.has(pkg.name)) this.named.set(pkg.name, []);
+      if (!this.named.get(pkg.name).includes(dir)) this.named.get(pkg.name).push(dir);
       // An example or a fixture may carry the name of the real one.
-      if (pkg?.name && (!this.packages.has(pkg.name) || ASIDE.test(this.packages.get(pkg.name)) && !ASIDE.test(f))) this.packages.set(pkg.name, norm(posix.dirname(f)));
+      if (!this.packages.has(pkg.name) || ASIDE.test(this.packages.get(pkg.name)) && !ASIDE.test(f)) this.packages.set(pkg.name, dir);
     }
     this.configs = new Map();
   }
@@ -155,18 +160,27 @@ export class Modules {
     if (cfg && cfg.base !== null) { const file = this.file(posix.join(cfg.base, spec)); if (file) return { file }; }
     const name = spec.startsWith('@') ? spec.split('/').slice(0, 2).join('/') : spec.split('/')[0];
     if (this.packages.has(name)) {
-      const file = this.inPackage(this.packages.get(name), spec.slice(name.length + 1));
+      const file = this.inPackage(this.nearest(name, dir), spec.slice(name.length + 1), dir);
       if (file) return { file };
       return { missing: spec };
     }
     return mapped || spec.startsWith('#') || /^[@~]\//.test(spec) ? { missing: spec } : { ext: spec };
   }
 
+  // Two workspaces side by side may each have a package of one name.
+  nearest(name, dir) {
+    const near = (d) => { const [a, b] = [d.split('/'), dir.split('/')]; let n = 0; while (n < a.length && a[n] === b[n]) n++; return n; };
+    const all = this.named.get(name);
+    if (all.length < 2) return this.packages.get(name);
+    const best = Math.max(...all.map(near));
+    return best === 0 || all.filter((d) => near(d) === best).length > 1 ? this.packages.get(name) : all.find((d) => near(d) === best);
+  }
+
   // A workspace package's file: what its manifest exports, read from source
   // when it names build output that is not there.
-  inPackage(dir, sub) {
-    const pkg = this.read(norm(`${dir}/package.json`), JSON.parse) ?? {};
-    const mapped = this.fromMap(pkg.exports, sub ? `./${sub}` : '.', dir);
+  inPackage(dir, sub, from = null) {
+    const pkg = this.read(norm(`${dir}/package.json`), JSON.parse) ?? this.read(norm(`${dir}/deno.json`), jsonc) ?? this.read(norm(`${dir}/deno.jsonc`), jsonc) ?? {};
+    const mapped = this.fromMap(pkg.exports, sub ? `./${sub}` : '.', dir, this.onNode(from));
     if (mapped) return mapped;
     const at = (p) => this.sourceOf(dir, p);
     if (sub) return at(sub) ?? at(`src/${sub}`);
@@ -178,18 +192,26 @@ export class Modules {
     return this.file(posix.join(dir, clean)) ?? this.file(posix.join(dir, clean.replace(/^(?:dist|build|lib|out)\//, 'src/'))) ?? this.file(posix.join(dir, clean.replace(/^(?:dist|build|lib|out)\//, '')));
   }
 
-  fromMap(map, key, dir) {
+  // Whether what imports it is a Node server, and no Worker.
+  onNode(from) {
+    const at = from === null ? null : this.up(from, 'package.json');
+    const pkg = at && this.read(at, JSON.parse);
+    return !!pkg && !!{ ...pkg.dependencies, ...pkg.devDependencies }['@hono/node-server'] && !['wrangler.toml', 'wrangler.json', 'wrangler.jsonc'].some((f) => this.up(from, f));
+  }
+
+  fromMap(map, key, dir, node = false) {
     if (!map) return null;
     const pick = (v, star) => {
       if (typeof v === 'string') return this.sourceOf(dir, v.replaceAll('*', star));
       if (Array.isArray(v)) { for (const x of v) { const f = pick(x, star); if (f) return f; } return null; }
       if (!v || typeof v !== 'object') return null;
-      for (const c of ['source', 'bun', 'workerd', 'import', 'node', 'default', 'require', 'development', 'types']) if (v[c] !== undefined) { const f = pick(v[c], star); if (f) return f; }
+      for (const c of node ? ['source', 'node', 'import', 'default', 'require', 'development', 'types'] : ['source', 'bun', 'workerd', 'import', 'node', 'default', 'require', 'development', 'types']) if (v[c] !== undefined) { const f = pick(v[c], star); if (f) return f; }
       return null;
     };
     if (typeof map === 'string' || Array.isArray(map) || !Object.keys(map).some((k) => /^[.#]/.test(k))) return key === '.' ? pick(map, '') : null;
     if (map[key] !== undefined) return pick(map[key], '');
-    for (const [k, v] of Object.entries(map)) {
+    // The longest that fits, as Node picks it.
+    for (const [k, v] of Object.entries(map).sort(([a], [b]) => b.split('*')[0].length - a.split('*')[0].length)) {
       const [pre, post] = k.split('*');
       if (post !== undefined && key.startsWith(pre) && key.endsWith(post) && key.length > pre.length + post.length - 1) { const f = pick(v, key.slice(pre.length, key.length - post.length)); if (f) return f; }
     }

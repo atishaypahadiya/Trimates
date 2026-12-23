@@ -239,14 +239,23 @@ function authFrom(f) {
   if (bodyOf(v)) return null;
   if (listed(v) || v.name === '0' && holdsKey(v.recv)) return { how: 'a list of keys', by: v, kind: 'secret' };
   const shared = v.k === 'x' && /equal|compare/i.test(v.name ?? '') && [...v.args ?? [], ...v.deps ?? []].some((a) => envSecret(a) && !fromRequest(a));
-  return proof(v) === 'yes' && !always(v) ? { how: 'a check of the caller', by: v, kind: shared ? 'secret' : 'user' } : null;
+  return proof(v) === 'yes' && !always(v) ? { how: 'a check of the caller', by: v, kind: shared || oneForAll(v) ? 'secret' : 'user' } : null;
 }
 
+// The app's one token, kept in a row of its settings: SELECT ... FROM stores
+// WHERE key = 'ADMIN_TOKEN' AND value = ?. Whoever has it is nobody in
+// particular.
+const oneForAll = (v) => !!find(v, (w) => { const op = w.call && dataOp(w); return !!op?.sql && /^(?:stores?|settings?|configs?|configuration|options?|kv|meta(?:data)?|secrets?)$/i.test(op.table ?? '') && /\bwhere\b[\s\S]*=\s*'[^']+'/i.test(op.sql); });
 // (header ?? '') === env.KEY: with no header, only a secret left unset lets
 // anyone by. Beside a real proof that is no way in; alone it proves nothing.
 const unset = (f) => !!f.eq && f.t && f.eq.some((v) => v.k === 'c' && (v.v === '' || v.v === undefined || v.v === null)) && f.eq.some((v) => v.k !== 'c' && isEnv(v) && !hasInput(v));
 keepEither('auth', (f) => { const a = authFrom(f) ?? (unset(f) ? { how: 'a secret that is not set', by: null, kind: 'secret', empty: true } : null); return a && { key: f.key, fact: f, ...a }; });
-keepEither('mode', (f) => (f.mode || f.is === 'limit' && !f.some || authFrom(f) ? { key: f.key, fact: f, empty: !f.mode } : null));
+keepEither('mode', (f) => {
+  // Met a third way, it stays what it was, and so do the others it met.
+  if (f.is === 'mode' && f.ways) { const [m] = f.ways.filter((w) => w.fact.mode); return m ? { key: f.key, fact: m.fact, others: f.ways.flatMap((w) => [...(w.fact.mode ? [] : [w.fact]), ...(w.others ?? [])]) } : null; }
+  return f.mode || f.is === 'limit' && !f.some || authFrom(f) ? { key: f.key, fact: f, empty: !f.mode } : null;
+});
+keepEither('admin', (f) => { const a = f.is === 'admin' || adminAt([f]); return a || authFrom(f)?.kind === 'secret' ? { key: f.key, fact: f, empty: !a } : null; });
 keepEither('limit', (f) => (f.is === 'limit' && !f.some ? f : null));
 // Everything the facts say of the caller, the one that names them first: a
 // key every client holds, or an address, does not say which user asks.
@@ -294,7 +303,7 @@ function decide(trace, facts, before) {
   let decoded = null;
   const known = authsIn(facts).find((a) => !unasked(a, facts));
   if (known) return { ok: true, ...known };
-  for (const f of facts) if (f.is === 'mode' && f.ways.some((w) => w.fact.mode) && f.ways.some((w) => authFrom(w.fact))) return { maybe: f.ways.find((w) => w.fact.mode).fact.why };
+  for (const f of facts) if (f.is === 'mode' && f.ways.some((w) => w.fact.mode) && ((l) => l.length > 0 && l.every(authFrom))(f.ways.flatMap((w) => [...(w.fact.mode ? [] : [w.fact]), ...(w.others ?? [])]))) return { maybe: f.ways.find((w) => w.fact.mode).fact.why };
   for (const f of facts) if (f.is === 'came' && proof(f.by) === 'yes') return { maybe: `whether the service asked at ${f.by.file}:${f.by.line} knows the caller could not be told` };
   for (const f of facts) if (f.v && f.t && bodyOf(f.v) && proof(f.v) === 'yes') return { maybe: `whether ${f.v.file}:${f.v.line} gets an empty answer for a caller nobody knows could not be told: its status is not looked at` };
   for (const f of facts) if (f.v && f.t && proof(f.v) === 'decoded') decoded = f;
@@ -335,6 +344,7 @@ const ADMINISH = /^(?:is_?)?(?:admin|staff|superuser|super_?admin|moderator|root
 export const adminAt = (facts) => facts.some((f) => (f.eq && f.t && f.eq.some((v) => isStr(v) && ADMINISH.test(v.v)) && f.eq.some((v) => proof(v) === 'yes'))
   || (f.v && f.t && find(f.v, (w) => ADMINISH.test(w.name ?? '') || (w.args ?? []).some((a) => isStr(a) && ADMINISH.test(a.v))) && proof(f.v) === 'yes')
   || (f.is === 'auth' && !!f.against)
+  || f.is === 'admin'
   || ranked(f)
   || (f.how === 'either' && f.ways.every((w) => w.fact && adminAt([w.fact]))));
 
@@ -545,8 +555,13 @@ export function signedBy(f) {
   if (!f.t) return false;
   const sides = f.eq ?? (f.v ? [f.v] : []);
   if (sides.some((v) => find(v, (w) => !!w.call && /digest|hmac|sign|timingSafeEqual|verify/i.test(w.name ?? '') && !LOGIN_SPEC.test(specOf(w) ?? '')) && find(v, (w) => w.src?.in === 'body') && isEnvIn(sides))) return true;
-  return !!f.v?.call && signs(f.v);
+  return !!f.v?.call && signs(f.v) && proves(f.v);
 }
+// A name says what a function is for, and not what it was given: it checks
+// a signature where it is given a secret or belongs to a client made with
+// one, or is a payment or webhook package's own.
+const proves = (v) => !v.missing && (/stripe|svix|webhook|paddle|lemon|polar|razorpay|paypal|square|adyen|braintree|mollie|octokit|twilio|x402|coinbase|creem|dodo|standard/i.test(specOf(v) ?? '') || chain(v).some((l) => (l.args ?? []).some((a) => isEnvIn([a]))));
+export const saysSigned = (f) => !!f.t && !!f.v?.call && signs(f.v) && !signedBy(f);
 const isEnvIn = (sides) => sides.some((v) => !!find(v, (w) => !!w.env || /^(?:createHmac|importKey)$/.test(w.name ?? '')));
 
 // ---- Limits ----
@@ -578,7 +593,7 @@ function limiterCall(v) {
   const gate = !!links[0].v.env && last.name === 'fetch' && !!own && !!find(own, (w) => !!w.peer || w.src?.in === 'header' && /ip$|forwarded/.test(w.src.path[0] ?? ''));
   // A binding of Cloudflare's own: env.ANY_NAME.limit({ key }).
   const bound = !!v.recv?.recv?.env && last.name === 'limit';
-  const named = !DB.test(spec ?? '') && links.slice(0, -1).some((l) => LIMIT_WORD.test(l.name ?? '')) && TAKES.test(last.name ?? '');
+  const named = !DB.test(spec ?? '') && links.slice(0, -1).some((l) => LIMIT_WORD.test(l.name ?? '') && !(last.name === 'get' && /(?:kv|store|cache|redis|db)$/i.test(l.name))) && TAKES.test(last.name ?? '');
   const plain = !v.recv && limits(v.name ?? '') && !/^get/i.test(v.name ?? '');
   if (!known && !bound && !named && !plain && !gate) return null;
   const arg = own ?? (shield ? null : last.args?.[0]);
@@ -626,6 +641,9 @@ function counted(f, trace = null) {
     let names = '';
     // A length the request sent, held to a number kept somewhere.
     if (hasInput(f.v.deps[1 - i] ?? v) && !opaque(f.v.deps[1 - i])) continue;
+    // None there yet: that a name is free, or a first run, is no allowance.
+    // Within a time it is one: nothing sent in the last minute.
+    const none = bound(f, i) === 'under' && ((c) => c?.k === 'c' && typeof c.v === 'number' && (c.v < 1 || c.v === 1 && !!f.v.op.includes('=') !== f.t))(settled(f.v.deps[1 - i] ?? v));
     let key = null;
     const at = find(v, (w) => {
       if (w.name) names += ` ${w.name}`;
@@ -635,6 +653,7 @@ function counted(f, trace = null) {
       const op = dataOp(w);
       if (!op && !(chain(w)[0].v.env || /^(?:get|incr|increment|hincrby|incrby|eval|evalsha)$/.test(w.name ?? ''))) return false;
       key = op?.given ?? w.args ?? [];
+      if (none && op && !op.keyed && !timed(op)) return false;
       const kept = op && !op.write && trace && bound(f, i) === 'under' && writes(trace).some((q) => q.op.keyed && q.op.table && q.op.table === op.table);
       return kept || op ? kept || COUNT.test(op.table ?? '') || op.write || (op.columns ?? []).some((c) => names.includes(c) && COUNT.test(c)) || names.split(' ').some((n) => COUNT.test(n)) : true;
     }, ofChange);
@@ -646,6 +665,7 @@ function counted(f, trace = null) {
 }
 // A write that goes through only while there is some of it left, or once in a
 // while: UPDATE ... WHERE credits > 0, SET key NX EX.
+const timed = (op) => /_at\b|At\b|\bnow\b|date|time|since|window|interval|expires|day|hour|minute/i.test(op.sql ?? '') || op.given.some((g) => !!find(g, (w) => w.k === 'obj' ? [...w.props.keys()].some((k) => /_at$|At$|date|time|day|window/i.test(k)) : /_at$|At$|^now$|Date|time/.test(w.name ?? '')));
 const WHILE = /\bwhere\b[\s\S]*(?:(?:credits|balance|quota|tokens|remaining|usage|count|used|requests)\w*["`]?\s*[<>]|_at["`]?\s*<|<\s*now)/i;
 const spans = (o, depth = 0) => o?.k === 'obj' && depth < 4 && [...o.props].some(([k, w]) => { const q = settled(w); return q.k === 'obj' && (COUNT.test(k) || /At$|_at$/.test(k)) && [...q.props.keys()].some((p) => /^\$?(?:gte?|lte?)$/.test(p)) || spans(q, depth + 1); });
 function spent(f) {

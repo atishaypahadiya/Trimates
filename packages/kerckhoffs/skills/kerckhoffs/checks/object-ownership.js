@@ -182,7 +182,9 @@ function modelsOf(root, gaps) {
 // Tables some route scopes to the caller: rows in them belong to someone.
 function ownedTables(root) {
   const out = new Set();
-  for (const r of apps(root).routes) for (const { op } of accesses(r.trace)) if (op.table && [...filters(op), ...op.rows].some(callerIn)) out.add(op.table);
+  out.asked = new Set();
+  // Asked for by the caller, or only marked with who made it.
+  for (const r of apps(root).routes) for (const { op } of accesses(r.trace)) if (op.table) { if (filters(op).some(callerIn)) { out.add(op.table); out.asked.add(op.table); } else if (op.rows.some(callerIn)) out.add(op.table); }
   return out;
 }
 
@@ -302,11 +304,14 @@ function judge(r, unknown, columnsOf, owned) {
     if (session) { unknown(`the caller is given to the database first, and whether a policy on ${op.table ?? 'the table'} uses it could not be told`); continue; }
     const cols = columnsOf(op);
     const people = PEOPLE.test(op.table ?? '');
-    if (cols && !cols.some((c) => OWNER.test(c) || GROUP.test(c) || OWNS.test(c)) && !people && !owned.has(op.table)) {
+    if (cols && !cols.some((c) => OWNER.test(c) || GROUP.test(c) || OWNS.test(c)) && !people && !owned.asked.has(op.table)) {
       const by = cols.through?.();
       if (by) unknown(`whether a row of ${op.table} belongs to one user through its ${by} could not be told`);
       continue;
     }
+    // The same read, for a caller nobody knows: it is public by design, and
+    // whether it should be is not this question.
+    if (!op.write && all.some((o) => !o.op.write && o.e.file === e.file && o.e.line === e.line && ((a) => !a.ok && !a.maybe)(authAt(r.trace, o.e.facts, o.i)))) continue;
     if (!op.write) {
       // Read, then compared before it is answered with.
       const out = answers(r.trace).filter((a) => a.v.body && [...within(a.v.body)].includes(e.v));

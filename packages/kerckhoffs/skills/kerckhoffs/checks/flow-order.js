@@ -21,7 +21,7 @@ import { jsFiles, readJs, routesIn, middlewareOf, guardAt } from '../lib/routes.
 import { closing, isName, isPunct } from '../lib/js.js';
 import { perFile } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
-import { judgeApps, signedBy, writes as rowsWritten, authAt, adminAt, filters, place, find } from '../lib/app/judge.js';
+import { judgeApps, signedBy, saysSigned, writes as rowsWritten, authAt, adminAt, filters, place, find } from '../lib/app/judge.js';
 import { alts, chain, settled, isStr } from '../lib/app/values.js';
 import { specOf, verifies } from '../lib/app/known.js';
 import { checked } from '../lib/extension.js';
@@ -108,7 +108,7 @@ const asked = (v) => find(v, asks, () => false);
 const STATED = /^(?:verification_status|success|status|payment_?status|paymentStatus|paid|captured|state|type|eventType|event_type|event|amount_received|amountReceived)$/;
 // Words of a provider's that say the money is there.
 const GOOD = /^(?:paid|succeeded|complete[ds]?|captured|approved|success|active|settled|authorized|processed|no_payment_required|requires_capture|fulfilled|settling|submitted_for_settlement)$|paid|succeeded|completed|captured|approved/i;
-const HELD = /^(?:amount_received|amountReceived|amount_total|amount_captured|amount_paid)$/;
+const HELD = /^(?:amount_received|amountReceived|amount_captured|amount_paid)$/;
 // Whether a fact about the provider's answer says it was paid, rather than
 // only naming its status.
 function saysPaid(f, sides) {
@@ -116,9 +116,10 @@ function saysPaid(f, sides) {
   if (f.eq) {
     const said = f.eq.find(isStr);
     if (said) return f.t ? sides.some(about) && GOOD.test(said.v) && !/^un/i.test(said.v) : /^unpaid$/i.test(said.v);
+    if (sides.some((q) => q.k === 'c' && !q.v)) return !f.t && sides.some((q) => HELD.test(q.name ?? ''));
     return f.t && sides.some(about);
   }
-  if (/^[<>]=?$/.test(f.v?.op ?? '')) return f.v.deps.some((d) => find(d, (w) => HELD.test(w.name ?? ''), () => false));
+  if (/^[<>]=?$/.test(f.v?.op ?? '')) return !!find(f.v.deps[(f.v.op[0] === '>') === f.t ? 0 : 1], (w) => HELD.test(w.name ?? ''), () => false);
   if (!f.t || !about(f.v)) return false;
   if (['includes', 'has'].includes(f.v.name)) { const list = settled(f.v.recv ?? f.v); return !(list.k === 'arr' && list.items.some((i) => isStr(i) && !GOOD.test(i.v))); }
   return !/status|^state$|type$/i.test(f.v.name ?? '');
@@ -145,7 +146,7 @@ function confirmation(trace, facts, before, op) {
       lacks = 'the payment looked up is not tied to the order that is marked';
       continue;
     }
-    if (f.t && f.v?.missing && SIGNED.test(f.v.name ?? '')) return { maybe: `what ${f.v.name}() checks could not be followed` };
+    if (saysSigned(f) || f.t && f.v?.missing && SIGNED.test(f.v.name ?? '')) return { maybe: `what ${f.v.name}() checks could not be followed` };
   }
   if (unsure) return { maybe: unsure };
   const auth = authAt(trace, facts, before);

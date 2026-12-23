@@ -68,7 +68,7 @@ function one(a, b) {
     if (p.prefix) continue;
     if (!r) return a.slice(i).some((s) => s.prefix) ? 'maybe' : b.at(-1)?.odd ? 'maybe' : b.at(-1)?.any || wide(b.at(-1)) ? 'part' : 'no';
     if (p.odd || r.odd) { if (p.odd && p.odd === r.odd) continue; const head = (p.odd ?? r.odd).split(/[*{]/)[0]; const lit = p.odd ? r.lit : p.lit; if (lit !== undefined && !lit.startsWith(head)) return 'no'; out = 'maybe'; if (last) return out; continue; }
-    if (p.param !== undefined && p.re && last && REST.test(p.re)) { if (r.any && i === b.length - 1 || r.re && p.re === '.+' && r.re !== p.re && !/^[^*?|]*$/.test(r.re)) return 'part'; if (r.lit === '' && i === b.length - 1 && p.re === '.+') return 'no'; return out; }
+    if (p.param !== undefined && p.re && last && REST.test(p.re)) { if (r.any && i === b.length - 1 || r.re && p.re === '.+' && r.re !== p.re && !/^[^*?|]*$/.test(r.re) && !(quick(r.re, 0) && !((q) => { try { return new RegExp(`^(?:${q})$`).test(''); } catch { return true; } })(r.re))) return 'part'; if (r.lit === '' && i === b.length - 1 && p.re === '.+') return 'no'; return out; }
     if (r.any && i === b.length - 1) return 'part';
     if ((wide(p) || wide(r)) && p.re !== r.re) { out = 'maybe'; if (last && !(wide(r) && i === b.length - 1 && p.any)) return out; continue; }
     if (p.any) { if (r.lit === '') return 'no'; continue; }

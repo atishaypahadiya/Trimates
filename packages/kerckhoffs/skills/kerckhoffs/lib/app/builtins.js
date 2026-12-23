@@ -216,6 +216,8 @@ function mapMethod(ev, o, k) {
     case 'get': return nat(k, (e, args) => {
       const key = args[0] && keyOf(args[0]);
       if (!o.open && (isStr(args[0]) || map.has(key) || key?.k === 'fn' || key?.k === 'cls')) return map.get(key) ?? UNDEF;
+      // One of the handlers kept there, or none.
+      if (!o.open && map.size && map.size <= 32 && [...map.values()].every((v) => v.k === 'fn')) return any([...[...map.values()].map((v) => ({ v, facts: NONE })), { v: UNDEF, facts: NONE }]);
       return o.open || e.trace ? x({ name: 'get', recv: x({ name: 'Map', store: o }), args, call: true, store: true }) : e.element(arr([...map.values()]));
     });
     case 'has': return nat(k, (e, args) => (isStr(args[0]) && !o.open ? con(map.has(args[0].v)) : !o.open && args[0]?.k === 'tpl' && map.size && ![...map.keys()].some((w) => typeof w !== 'string' || could(args[0], w)) ? con(false) : x({ name: 'has', recv: x({ name: 'Map', store: o }), args, call: true, store: true, among: !o.open })));
@@ -320,7 +322,7 @@ export function globals(ev) {
     })],
     ['create', nat('create', (e, [p]) => obj([], p?.k === 'obj' ? { proto: p } : {}))],
     ...['freeze', 'seal', 'preventExtensions'].map((k) => [k, nat(k, (e, [v]) => v ?? UNDEF)]),
-    ['defineProperty', nat('defineProperty', (e, [o, k, d], node) => { if (o && k && d) e.setMember(o, k, e.member(d, 'value', node, true), node); return o ?? UNDEF; })],
+    ['defineProperty', nat('defineProperty', (e, [o, k, d], node) => { if (o && k && d) { const get = settled(e.member(d, 'get', node, true)); e.setMember(o, k, get.k === 'fn' ? { ...get, getter: true } : e.member(d, 'value', node, true), node); } return o ?? UNDEF; })],
   ]) }));
   g.set('Array', { ...nat('Array', () => arr([], true)), props: new Map([
     ['isArray', nat('isArray', (e, [v]) => (v?.k === 'arr' ? con(true) : v && ['c', 'tpl', 'obj', 'fn'].includes(v.k) ? con(false) : x({ name: 'isArray', args: v ? [v] : [], call: true, pure: true })))],

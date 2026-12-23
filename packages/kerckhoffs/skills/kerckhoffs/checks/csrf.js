@@ -255,6 +255,12 @@ function refusesOthers(facts, trace) {
 const BOOKKEEPING = /^(?:user_?|auth_?|login_?)?sessions?$|^(?:auth_?|login_?|sso_?|session_?|oauth_?)?(?:handoffs?|nonces?|(?:email_?)?verifications?|verification_?(?:tokens?|codes?))$|(?:oauth|auth|login)_?states?|cache/i;
 // An answer kept for a while under a key: nothing of the user's changes.
 const EXPIRES = /^(?:expirationTtl|expiration|ex|px|EX|PX)$/;
+// UPDATE devices SET last_seen_at = ?: a request noted, and nothing changed
+// that whoever sends it could want.
+const touch = (op) => {
+  const cols = op.sql ? op.sql.match(/^\s*update\b[\s\S]*?\bset\b([\s\S]*?)(?:\bwhere\b|$)/i)?.[1].split(',').map((c) => c.split('=')[0].trim()) : /^update/i.test(op.verb ?? '') ? op.rows.flatMap((v) => (v.k === 'obj' && !v.spread.length ? [...v.props.keys()] : [''])) : null;
+  return !!cols?.length && cols.every((c) => /^["`]?(?:last_?(?:seen|used|active|activity|login|access(?:ed)?|visit(?:ed)?)\w*|updated_?at|seen_?at)["`]?$/i.test(c));
+};
 const cached = (op) => op.keyed && (op.call === 'setex' || op.given.some((a) => isStr(a) && EXPIRES.test(a.v) || a.k === 'obj' && [...a.props.keys()].some((k) => EXPIRES.test(k))));
 // Hono's csrf() lets every GET by, and an ALL route takes one.
 const getsBy = (r, e) => r.method === 'ALL' && !e.facts.some((f) => f.eq?.some((v) => v.name === 'method'));
@@ -378,7 +384,7 @@ export function run(root) {
   findings.push(...judgeApps(root, CHECK, meta, 'whether a request from another site can change data with the visitor\'s cookie', (r, unknown) => {
     const { trace } = r;
     if (r.method === 'GET' && !PROTOCOL.test(r.path)) for (const { e, i, op } of ownWrites(trace)) {
-      if (BOOKKEEPING.test(op.table ?? '') || cached(op)) continue;
+      if (BOOKKEEPING.test(op.table ?? '') || cached(op) || touch(op)) continue;
       const auth = authAt(trace, e.facts, i);
       if (!auth.ok || !rides(e.facts)) continue;
       reads(r, e, [{ file: r.file, line: r.line }, ...(e.line !== r.line || e.file !== r.file ? [placeOf(e)] : [])]);

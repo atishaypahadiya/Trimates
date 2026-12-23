@@ -21,7 +21,7 @@ import { closing, isName, isPunct, flat } from '../lib/js.js';
 import { bodyIn } from '../lib/body.js';
 import { perFile } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
-import { judgeApps, dataOp, signedBy, writes as rowsWritten, operations, adminAt, isCaller, opaque, place, find } from '../lib/app/judge.js';
+import { judgeApps, dataOp, signedBy, saysSigned, writes as rowsWritten, operations, adminAt, isCaller, opaque, place, find } from '../lib/app/judge.js';
 import { schemaOf } from '../lib/app/schema.js';
 import { chain, isStr, settled } from '../lib/app/values.js';
 import { specOf } from '../lib/app/known.js';
@@ -92,7 +92,14 @@ function derivedIn(value, e, paying, about) {
   const plainly = (q, v) => q === v || q.k === 'x' && !q.src && /^(?:String|Number|parseInt|parseFloat|trim|toLowerCase|toUpperCase|toString)$/.test(q.name ?? '') && !q.op && [...q.deps ?? [], ...q.args ?? [], ...(q.recv ? [q.recv] : [])].some((d) => plainly(d, v));
   const allowed = (list) => !(list?.k === 'arr' && list.items.every(isStr)) || !list.items.some((i) => /admin|owner|staff|moderator|root|super/i.test(i.v) || BOUGHT.test(i.v));
   const kept = (q) => !!find(q, (w) => !!w.call && !!dataOp(w), () => false);
-  const compared = (v) => [...e.facts].some((f) => /^[<>]=?$/.test(f.v?.op ?? '') && MONEY.test(v.src?.path.at(-1) ?? '') && f.v.deps.some((p) => near(p, v)) && f.v.deps.some((q) => !near(q, v) && kept(q))) || [...e.facts].some((f) => (f.eq ? f.t && f.eq.some((p) => near(p, v) && !/^(?:typeof|length)$/.test(p.name ?? '') && f.eq.some((q) => q !== p && !(q.k === 'c' && !plainly(p, v)) && (isCaller(q) || !find(q, (w) => w.src, opaque))))
+  // What is taken out may be no more than what is there; what is paid, no
+  // less than what is asked.
+  const bounded = (f, v) => {
+    const [small, big] = (f.v.op[0] === '<') === f.t ? f.v.deps : [...f.v.deps].reverse();
+    if (near(big, v) && !near(small, v) && kept(small)) return !SPENT.test(about);
+    return near(small, v) && !near(big, v) && kept(big) && (SPENT.test(about) || !!find(big, (w) => ROOM.test(w.name ?? ''), () => false));
+  };
+  const compared = (v) => [...e.facts].some((f) => /^[<>]=?$/.test(f.v?.op ?? '') && f.v.deps?.length === 2 && MONEY.test(v.src?.path.at(-1) ?? '') && bounded(f, v)) || [...e.facts].some((f) => (f.eq ? f.t && f.eq.some((p) => near(p, v) && !/^(?:typeof|length)$/.test(p.name ?? '') && f.eq.some((q) => q !== p && !(q.k === 'c' && !plainly(p, v)) && (isCaller(q) || !find(q, (w) => w.src, opaque))))
     : f.t && f.v?.k === 'x' && ['has', 'includes'].includes(f.v.name) && !!f.v.recv && allowed(settled(f.v.recv)) && !find(f.v.recv, (w) => w.src) && (f.v.args ?? []).some((a) => near(a, v))));
   const counts = new Set();
   find(value, (w) => { if (w.k === 'obj') { const q = w.props.get('quantity'); if (q && !w.props.has('credits')) counts.add(settled(q)); } return false; }, opaque);
@@ -125,10 +132,12 @@ function derivedIn(value, e, paying, about) {
   seen(value, 0);
   return out;
 }
+const SPENT = /withdraw|refund|transfer|payout|redeem|debit|spend|cash_?out|send|donat|tip/i;
+const ROOM = /balance|credit|available|remaining|limit|max|refundable|captured|paid|budget|funds|allowance/i;
 const HANDED = /^(?:String|Number|parseInt|parseFloat|round|floor|trunc|toFixed)$/;
 const fieldsOf = (s, depth = 0) => (!s || depth > 4 ? [] : s.type === 'object' ? [...s.fields] : s.type === 'array' ? fieldsOf(schemaOf(s.of), depth + 1) : s.type === 'union' ? (s.read ?? s.of.map((v) => schemaOf(v))).flatMap((q) => fieldsOf(q, depth + 1)) : []);
 
-function judge(r, report) {
+function judge(r, report, unknown) {
   for (const { e, op } of operations(r.trace)) {
     const pays = !op && (/^(?:create|update|confirm|capture)$/.test(e.v.name ?? '') && (PAYING.test(chain(e.v).map((l) => l.name).join('.')) || PROVIDER.test(specOf(e.v) ?? ''))
       || /^create(?:Checkout|Payment|Order|Charge|Session)\w*$/.test(e.v.name ?? '') && PROVIDER.test(specOf(e.v) ?? '')
@@ -140,6 +149,8 @@ function judge(r, report) {
     const paying = pays || PAYING.test(`${r.path} ${op.table ?? ''} ${op.call === 'rpc' ? words(op.given) : ''}`);
     const found = (pays ? chain(e.v).flatMap((l) => l.args ?? []) : op.rows).flatMap((v) => derivedIn(v, e, paying, about));
     if (!found.length) continue;
+    const says = [...e.facts].find(saysSigned);
+    if (says) { unknown(`whether ${says.v.name}() checks a signature over the body could not be told`); continue; }
     const fields = [...new Set(found.map((v) => v.field))];
     const [{ v }] = found;
     report(r, fields, [place(e), ...(v.file && (v.line !== e.line || v.file !== e.file) ? [place(v)] : [])]);
@@ -204,7 +215,7 @@ export function run(root) {
     }
   });
   const meta = { rule: 'INP-03', strength: 'MUST', cwe: ['CWE-602', 'CWE-639'], asvs: ['v5.0.0-2.2.2', 'v5.0.0-8.3.1'], top10: ['A06:2025', 'A01:2025'] };
-  findings.push(...judgeApps(root, CHECK, meta, 'whether a price, total or owner the client sends is trusted', (r) => { const { found, judged: any } = judge(r, report); if (any) judged++; return found; }));
+  findings.push(...judgeApps(root, CHECK, meta, 'whether a price, total or owner the client sends is trusted', (r, unknown) => { const { found, judged: any } = judge(r, report, unknown); if (any) judged++; return found; }));
   findings.push(...notReadFindings(root, CHECK, meta, 'whether its routes trust a price, total or owner the client sends'));
   return { findings, run: { judged, notes }, incomplete: gaps };
 }

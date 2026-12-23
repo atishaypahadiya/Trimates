@@ -116,7 +116,40 @@ function decided(ev, f, args, node, how, next) {
   return out;
 }
 
-const fails = (m) => !(m?.k === 'fn' && !/\bthrow\b|\breturn\s+false\b|\bverif\w*\s*\(|OrThrow\s*\(|\bassert\w*\s*\(|\brequire\w+\s*\(/i.test(m.mod.text.slice(m.node.start, m.node.end))) && !(m?.k === 'nat' && m.mw && !/auth|jwt|jwk|csrf|ip|limit|every|some|except|valid|clerk|session/i.test(m.mw));
+// Whether a middleware some() asks can end in a throw or in false, which are
+// what sends some() on to the next: a comparison handed back is both.
+const REFUSING = /^verif|OrThrow$|^assert|^require[A-Z_]/i;
+function fails(m, depth = 0) {
+  if (m?.k === 'nat') return !m.mw || /auth|jwt|jwk|csrf|ip|limit|every|some|except|valid|clerk|session/i.test(m.mw);
+  if (m?.k !== 'fn' || depth > 3) return true;
+  const goes = (n) => {
+    if (!n) return true;
+    if (n.type === 'AwaitExpression' || n.type === 'ParenthesizedExpression' || /^TS/.test(n.type)) return goes(n.argument ?? n.expression);
+    if (n.type === 'ConditionalExpression') return goes(n.consequent) && goes(n.alternate);
+    if (n.type === 'CallExpression') {
+      const f = n.callee.type === 'Identifier' ? m.env.find(n.callee.name)?.v : null;
+      return n.callee.name === m.node.params[1]?.name || n.callee.type === 'MemberExpression' && n.callee.object.name === m.node.params[0]?.name || f?.k === 'fn' && !fails(f, depth + 1);
+    }
+    return ['ObjectExpression', 'NewExpression', 'TemplateLiteral', 'StringLiteral', 'NullLiteral'].includes(n.type) || n.type === 'BooleanLiteral' && n.value || n.type === 'Identifier' && n.name === 'undefined';
+  };
+  const bad = (n) => {
+    if (!n || typeof n !== 'object') return false;
+    if (Array.isArray(n)) return n.some(bad);
+    if (/Function/.test(n.type ?? '') && n !== m.node) return false;
+    if (n.type === 'ThrowStatement' || n.type === 'ReturnStatement' && !goes(n.argument)) return true;
+    if (n.type === 'CallExpression') {
+      const name = n.callee.name ?? n.callee.property?.name ?? '';
+      const f = n.callee.type === 'Identifier' ? m.env.find(name)?.v : null;
+      if (f?.k === 'fn' ? f !== m && throws(f, depth + 1) : REFUSING.test(name)) return true;
+    }
+    return Object.entries(n).some(([k, w]) => k !== 'loc' && w && typeof w === 'object' && bad(w));
+  };
+  return bad(m.node.body) || m.node.body.type !== 'BlockStatement' && !goes(m.node.body);
+}
+const throws = (f, depth) => {
+  const bad = (n) => !!n && typeof n === 'object' && (Array.isArray(n) ? n.some(bad) : n.type === 'ThrowStatement' || n.type === 'CallExpression' && (REFUSING.test(n.callee.name ?? n.callee.property?.name ?? '') || depth < 4 && n.callee.type === 'Identifier' && ((g) => g?.k === 'fn' && g !== f && throws(g, depth + 1))(f.env.find(n.callee.name)?.v)) || Object.entries(n).some(([k, w]) => k !== 'loc' && w && typeof w === 'object' && bad(w)));
+  return bad(f.node.body);
+};
 export const combine = {
   every: (ev, mws) => nat('every', (e, [c, next], node) => {
     const run = (i) => (i === mws.length ? e.call(next, [], node) : e.awaited(boolean(e, e.call(mws[i], [c, nat('next', () => promise(run(i + 1)))], node), () => run(i + 1), node)));
@@ -282,8 +315,28 @@ export const PACKAGES = {
   '@hono/firebase-auth': { verifyFirebaseAuth: () => guard('verifyFirebaseAuth', (ev, c, node) => [authFact('verifyFirebaseAuth', { node })]), verifySessionCookieFirebaseAuth: () => guard('verifySessionCookieFirebaseAuth', (ev, c, node) => [authFact('verifySessionCookieFirebaseAuth', { cookie: true, node })]), getFirebaseToken: 'getAuth', '*': null },
   '@hono/cloudflare-access': { cloudflareAccess: () => guard('cloudflareAccess', (ev, c, node) => { ev.fw.setVar(ev, c, 'accessPayload', userOf('accessPayload')); return [authFact('cloudflareAccess', { cookie: true, node })]; }), '*': null },
   '@hono/casbin': { casbin: () => guard('casbin', (ev, c, node) => [maybeFact('what @hono/casbin asks of the caller is in its policy', { node })]), '*': null },
+  // It answers a request without a good token itself.
+  '@cloudflare/workers-oauth-provider': Object.fromEntries(['OAuthProvider', 'default'].map((k) => [k, { make: (ev, [o]) => {
+    if (o?.k === 'obj') {
+      const table = settled(o.props.get('apiHandlers') ?? UNDEF);
+      const app = (v) => { const w = settled(v ?? UNDEF); return w.k === 'app' ? w.core : w.k === 'obj' ? app(w.props.get('fetch')) : w.appFetch?.core ?? w.appFetch ?? null; };
+      for (const v of [o.props.get('apiHandler'), ...(table.k === 'obj' ? table.props.values() : [])]) { const core = app(v); if (core) { core.oauth = ev.file; core.served = true; } }
+      const other = app(o.props.get('defaultHandler')); if (other) other.served = true;
+    }
+    return x({ name: k, always: true });
+  } }])),
   '@hono/bun-compress': passes('compress'),
-  'await-to-js': Object.fromEntries(['to', 'default'].map((k) => [k, ([p], ev) => { let v; try { v = ev.awaited(p ?? UNDEF); } catch (e) { if (!(e instanceof Thrown)) throw e; v = UNDEF; } return promise({ k: 'arr', items: [any([{ v: con(null), facts: NONE }, { v: x({ name: 'err', err: true }), facts: NONE }]), v] }); }])),
+  'await-to-js': Object.fromEntries(['to', 'default'].map((k) => [k, ([p], ev) => {
+    const before = ev.facts;
+    let v = null;
+    try { v = ev.awaited(p ?? UNDEF); } catch (e) { if (!(e instanceof Thrown)) throw e; }
+    // What the call proves holds only where there is no error, and nobody
+    // has looked yet.
+    const got = ev.facts;
+    ev.facts = before;
+    const failed = { v: x({ name: 'err', err: true }), facts: NONE };
+    return promise({ k: 'arr', items: v ? [any([{ v: con(null), facts: got }, failed]), any([{ v, facts: got }, { v: UNDEF, facts: NONE }])] : [failed.v, UNDEF] });
+  }])),
   neverthrow: Object.fromEntries([['ok', true], ['okAsync', true], ['err', false], ['errAsync', false]].map(([k, good]) => [k, ([v = UNDEF]) => {
     const r = obj([['value', good ? v : UNDEF], ['error', good ? UNDEF : v], ['isOk', nat('isOk', () => con(good))], ['isErr', nat('isErr', () => con(!good))]]);
     return k.endsWith('Async') ? promise(r) : r;

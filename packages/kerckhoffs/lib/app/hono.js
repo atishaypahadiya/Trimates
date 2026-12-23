@@ -513,7 +513,7 @@ export class HonoModel {
       case 'getOpenAPIDocument': case 'getOpenAPI31Document': return nat(k, () => x({ name: 'document' }));
       case 'openAPIRegistry': return x({ name: k, always: true });
       case 'fetch': case 'request': case 'fire': return this.fetchOf(o);
-      case 'routes': return arr(o.core.routes.map((r) => obj([['method', con(r.method)], ['path', con(r.path)]])));
+      case 'routes': if (!ev.trace) o.core.copied = true; return arr(o.core.routes.map((r) => obj([['method', con(r.method)], ['path', con(r.path)], ['handler', r.handler ?? UNDEF]])));
       case 'errorHandler': return o.core.onError ?? UNDEF;
       default: return x({ name: k, recv: o });
     }
@@ -549,14 +549,16 @@ export class HonoModel {
   // The entries of an app that take requests a route does, in order, up to
   // and including its own; what follows them runs only if they pass on.
   chainOf(core, route) {
+    const sameWay = (c, d) => c.i === d.i && c.test === d.test || !!c.sig && c.sig === d.sig && c.way === d.way || !c.sig && !d.sig && c.text === d.text && c.file === d.file && c.i === d.i && c.way === d.way;
     const out = [];
     for (const [i, e] of core.routes.entries()) {
       if (e.reg === route.reg && e.path === route.path && e.method === route.method) { out.push({ e, i, own: true, cover: 'yes' }); continue; }
       if (e.method !== 'ALL' && route.method !== 'ALL' && e.method !== route.method && e.method !== '?') continue;
       const cover = e.path === null ? 'maybe' : covers(e.path, route.path);
       if (cover === 'no') continue;
-      const sure = cover === 'yes' && (e.method === 'ALL' || e.method === route.method) && e.conds.every((c) => route.conds.some((d) => d.text === c.text && d.file === c.file && d.i === c.i && d.sig === c.sig && d.way === c.way));
-      out.push({ e, i, own: false, cover: sure ? 'yes' : cover === 'maybe' || e.method === '?' ? 'maybe' : 'part', conds: cover === 'yes' });
+      const sure = cover === 'yes' && (e.method === 'ALL' || e.method === route.method) && e.conds.every((c) => route.conds.some((d) => sameWay(c, d)));
+      const left = e.conds.filter((c) => !route.conds.some((d) => sameWay(c, d)));
+      out.push({ e, i, own: false, one: cover === 'yes' && left.length === 1 && left[0].test ? left[0] : null, cover: sure ? 'yes' : cover === 'maybe' || e.method === '?' ? 'maybe' : 'part', conds: cover === 'yes' });
     }
     // What stands before the last handler of a registration is middleware.
     out.filter((q) => q.own).slice(0, -1).forEach((q) => { q.own = false; q.mine = true; });
@@ -579,9 +581,17 @@ export class HonoModel {
     this.web.ownPath = !!core.getPath;
     ev.facts = start;
     const seen = new Map();
+    // if (kv) app.use(a); else app.use(b): one of the two runs, never neither.
+    const taken = new Map();
     const run = (i) => {
       if (i >= chain.length) return UNDEF;
-      const key = `${i}|${ev.facts.map((f) => f.key).sort().join('|')}|${[...c.vars].map(([k, v]) => `${k}=${v.id ?? v.v}`).join(',')}`;
+      const { one } = chain[i];
+      if (one && one.n > 1 && one.n < 9 && !taken.has(one.test)) {
+        ev.ways(Array.from({ length: one.n }, (_, k) => ({ run: () => { taken.set(one.test, k); try { run(i); } finally { taken.delete(one.test); } return null; } })));
+        return UNDEF;
+      }
+      if (one && taken.has(one.test) && taken.get(one.test) !== one.i) return run(i + 1);
+      const key = `${[...taken].join()}|${i}|${ev.facts.map((f) => f.key).sort().join('|')}|${[...c.vars].map(([k, v]) => `${k}=${v.id ?? v.v}`).join(',')}`;
       if (seen.has(key)) return seen.get(key);
       seen.set(key, UNDEF);
       const { e, own, cover, mine } = chain[i];
@@ -604,7 +614,7 @@ export class HonoModel {
         }
         return null;
       };
-      if (cover === 'yes') go();
+      if (cover === 'yes' || one && taken.get(one.test) === one.i) go();
       else ev.ways([{ run: () => { if (cover === 'maybe') hold(ev, maybeFact(`whether ${e.path ?? 'middleware on a path built at run time'} takes its requests could not be told`)); return go(); } }, { run: () => { run(i + 1); return null; } }]);
       return UNDEF;
     };
