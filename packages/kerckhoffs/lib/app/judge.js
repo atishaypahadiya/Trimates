@@ -375,7 +375,10 @@ function ranked(f) {
 const ADMINISH = /^(?:is_?)?(?:admin|staff|superuser|super_?admin|moderator|root(?![a-z])|maintainer)/i;
 // Whether only an administrator gets here: by a role checked on the caller.
 // The path says who a route is meant for, never who gets in.
-const saysAdmin = reaches((w) => ADMINISH.test(w.name ?? '') || !!w.args?.some((a) => isStr(a) && ADMINISH.test(a.v)), (v) => opens(v));
+// A table that has an isAdmin column, or a query that reads it, says nothing
+// of this caller: only what the query asks for does.
+const namesAdmin = reaches((w) => ADMINISH.test(w.name ?? '') || !!w.args?.some((a) => isStr(a) && ADMINISH.test(a.v)), (v) => opens(v) || !!v.call && (/[tT]able$/.test(v.name ?? '') || !!dataOp(v)));
+const saysAdmin = (v) => namesAdmin(v) || !!find(v, (w) => !!w.call && !!dataOp(w) && filters(dataOp(w)).some((q) => namesAdmin(q) || isStr(q) && ADMINISH.test(q.v)), opens);
 export const adminAt = (facts) => facts.some((f) => (f.eq && f.t && f.eq.some((v) => isStr(v) && ADMINISH.test(v.v)) && f.eq.some((v) => proof(v) === 'yes'))
   || (f.v && f.t && saysAdmin(f.v) && proof(f.v) === 'yes')
   || (f.is === 'auth' && !!f.against)

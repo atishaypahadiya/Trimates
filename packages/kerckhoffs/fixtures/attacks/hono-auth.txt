@@ -8639,3 +8639,58 @@ app.delete('/posts/:id', async (c) => {
   return c.json({ ok: true, warm })
 })
 export default app
+@@ app h-oo-isadmin-column | object-ownership
+@@ file package.json
+{
+ "name": "h-oo-isadmin-column",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "drizzle-orm": "*",
+  "pg": "*"
+ }
+}
+@@ file src/auth.ts
+import { createMiddleware } from 'hono/factory'
+import { verify } from 'hono/jwt'
+import { eq } from 'drizzle-orm'
+import { db } from './db'
+import { users } from './schema'
+export type Env = { Variables: { user: typeof users.$inferSelect } }
+export const requireUser = createMiddleware<Env>(async (c, next) => {
+  const token = c.req.header('Authorization')?.replace('Bearer ', '')
+  if (!token) return c.json({ error: 'unauthorized' }, 401)
+  const claims = await verify(token, process.env.JWT_SECRET!, 'HS256').catch(() => null)
+  if (!claims) return c.json({ error: 'unauthorized' }, 401)
+  const user = await db.query.users.findFirst({ where: eq(users.id, claims.sub as string) })
+  if (!user) return c.json({ error: 'unauthorized' }, 401)
+  c.set('user', user)
+  await next()
+})
+@@ file src/db.ts
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { Pool } from 'pg'
+import * as schema from './schema'
+export const db = drizzle(new Pool({ connectionString: process.env.DATABASE_URL }), { schema })
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { eq } from 'drizzle-orm'
+import { db } from './db'
+import { notes } from './schema'
+import { requireUser, type Env } from './auth'
+const app = new Hono<Env>()
+app.use('*', requireUser)
+app.get('/notes', async (c) => c.json(await db.select().from(notes).where(eq(notes.userId, c.get('user').id)).limit(50)))
+app.get('/notes/:id', async (c) => {
+  const note = await db.query.notes.findFirst({ where: eq(notes.id, c.req.param('id')) })
+  return note ? c.json(note) : c.json({ error: 'not found' }, 404)
+})
+app.delete('/notes/:id', async (c) => {
+  await db.delete(notes).where(eq(notes.id, c.req.param('id')))
+  return c.body(null, 204)
+})
+export default app
+@@ file src/schema.ts
+import { pgTable, text, uuid, boolean } from 'drizzle-orm/pg-core'
+export const users = pgTable('users', { id: uuid('id').primaryKey().defaultRandom(), email: text('email').notNull(), isAdmin: boolean('is_admin').notNull().default(false) })
+export const notes = pgTable('notes', { id: uuid('id').primaryKey().defaultRandom(), userId: uuid('user_id').notNull(), title: text('title').notNull() })
