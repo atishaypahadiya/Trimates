@@ -116,6 +116,10 @@ function importers(root, own, modules) {
 // an answer or a job, or null where not every schema and route was followed,
 // or another framework may be the one that uses it.
 const OTHERS = /^(?:express|next|koa|@trpc\/server|@nestjs\/core|@hapi\/hapi|graphql|@orpc\/server)$/;
+const depsOf = (root, dir) => { try { const pkg = JSON.parse(decode(readFileSync(join(root, dir, 'package.json')))); return Object.keys({ ...pkg.dependencies, ...pkg.devDependencies }); } catch { return null; } };
+// A package whose procedures have middleware of their own, in a file's
+// project, or null.
+export const otherRouter = (root, file) => { const dir = projectOf(root, file); return dir === null ? null : (depsOf(root, dir) ?? []).find((d) => /^(?:@trpc\/server|@orpc\/server|graphql)$/.test(d)) ?? null; };
 export function schemaUse(root, file, line, field) {
   const found = apps(root);
   if (!found.ev?.files.get(file)?.program) return null;
@@ -123,9 +127,8 @@ export function schemaUse(root, file, line, field) {
   if (hit !== undefined) return hit ? 'tested' : 'read';
   const dir = projectOf(root, file);
   if (dir === null || found.web.blurred || found.unread.length || found.routes.some((r) => r.trace.opaque || r.trace.spent)) return null;
-  let deps;
-  try { const pkg = JSON.parse(decode(readFileSync(join(root, dir, 'package.json')))); deps = Object.keys({ ...pkg.dependencies, ...pkg.devDependencies }); } catch { return null; }
-  return deps.some((d) => OTHERS.test(d)) ? null : 'unused';
+  const deps = depsOf(root, dir);
+  return !deps || deps.some((d) => OTHERS.test(d)) ? null : 'unused';
 }
 
 export const EMPTY = { used: [], projects: new Set(), routes: [], unread: [], errors: [], notes: [], claimed: new Map() };

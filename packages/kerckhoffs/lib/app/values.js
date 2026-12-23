@@ -41,8 +41,9 @@ export const arr = (items, open = false) => (items.length > MOST ? born({ k: 'ar
 // Calls whose answer was waited for. One that was not is a promise, and a
 // promise is always there.
 export const waited = new WeakSet();
-// Calls whose error is caught by code that then goes on.
-export const ignored = new WeakSet();
+// Calls whose error is caught by code that then goes on, and which events and
+// answers the catching code made: { from, to, first, last }.
+export const ignored = new WeakMap();
 export const promise = (v) => (v.k === 'p' ? v : { k: 'p', v });
 export const settled = (v) => (v.k === 'p' ? settled(v.v) : v);
 export const isStr = (v) => v?.k === 'c' && typeof v.v === 'string';
@@ -205,8 +206,8 @@ export function language(re) {
   const then = (a, b) => {
     const out = [];
     for (const p of a) for (const q of p.open ? [{ s: '' }] : b) {
-      if (p.end && (q.s || q.open)) continue;
-      out.push({ s: p.s + q.s, open: p.open || q.open, end: p.end || q.end });
+      if (p.end && q.s) continue;
+      out.push({ s: p.s + q.s, open: !p.end && (p.open || q.open), end: p.end || q.end });
       if (out.length > 200) return null;
     }
     return out;
@@ -231,7 +232,7 @@ export function language(re) {
       } else if (re[i] === '\\') { part = [/[A-Za-z0-9]/.test(re[i + 1] ?? 'a') ? { s: '', open: true } : { s: re[i + 1] }]; i += 2; }
       else if (re[i] === '$') { part = [{ s: '', end: true }]; i++; }
       else if (re[i] === '.') { part = [{ s: '', open: true }]; i++; }
-      else if (re[i] === '[') { const close = re.slice(i).search(/(?<!\\)\]/); if (close < 2) return null; part = [{ s: '', open: true }]; i += close + 1; }
+      else if (re[i] === '[') { const set = re.slice(i).match(/^\[(?:\\.|[^\]\\])*\]/)?.[0]; if (!set) return null; part = [{ s: '', open: true }]; i += set.length; }
       else if (/[*+?{^]/.test(re[i])) return null;
       else { part = [{ s: re[i] }]; i++; }
       if (re[i] === '?') { part = [{ s: '' }, ...part]; i++; } else if (/[*+{]/.test(re[i] ?? '')) { part = [{ s: '', open: true }]; i += re[i] === '{' ? Math.max(1, re.slice(i).indexOf('}') + 1) : 1; if (re[i] === '?') i++; }

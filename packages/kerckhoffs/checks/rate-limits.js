@@ -29,7 +29,7 @@ import { perFile } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
 import { judgeApps, dataOp, operations, refusals, limitedAt, limiterCalls, authAt, adminAt, answers, handsOver, onCloudflare, endpointOf, place, find, factsIn } from '../lib/app/judge.js';
 import { chain, settled, isStr, meetAll, reaches, SIGN_IN } from '../lib/app/values.js';
-import { apps } from '../lib/app/index.js';
+import { apps, otherRouter } from '../lib/app/index.js';
 import { specOf } from '../lib/app/known.js';
 import { checked } from '../lib/extension.js';
 
@@ -125,7 +125,9 @@ function judgeRoutes(root, push, notes, openAuth, unused) {
   // By the last part of the path that says what it is: /sessions/:id/messages
   // is not a sign-in.
   const named = (r) => { const said = r.path.replace(/(?:\/[:*][^/]*)+$/, '').match(/[^/:]+(?:\/[^/:]+)?$/)?.[0] ?? ''; return (AUTH_PATH.test(`/${said.split('/').at(-1)}`) || AUTH_PATH.test(`/${said}`) && /password|verify|2fa|mfa|otp/i.test(said)) && !/log-?out|sign-?out/i.test(r.path); };
-  const isAuth = (r) => ['POST', 'ALL', 'PUT'].includes(r.method) && (r.method !== 'PUT' && named(r) || guesses(r.trace));
+  // /orders/:id/refresh acts on an order.
+  const ofOne = (r) => /\/[:*][^/]*\/(?:refresh|token|verify|sessions?)$/i.test(r.path);
+  const isAuth = (r) => ['POST', 'ALL', 'PUT'].includes(r.method) && (r.method !== 'PUT' && named(r) && !ofOne(r) || guesses(r.trace));
   each('auth-rate-limit', (r, unknown) => {
     if (!isAuth(r)) return false;
     const all = operations(r.trace);
@@ -185,9 +187,14 @@ function judgeRoutes(root, push, notes, openAuth, unused) {
   });
   each('limiter-unmounted', () => {}, (found) => {
     const used = tried(found);
+    const told = new Set();
     for (const l of found.web.limiters) {
+      if (told.has(`${l.file}:${l.line}`)) continue;
       if (l.made ? used.has(l.made) : l.options?.k !== 'obj' || found.web.limited.has(l.options)) continue;
       if (found.unread.length || unused.some((d) => d.file === l.file && Math.abs(d.line - l.line) < 2)) continue;
+      told.add(`${l.file}:${l.line}`);
+      const other = otherRouter(root, l.file);
+      if (other) { notes.push(`${l.file}:${l.line} makes a rate limiter no Hono route runs; whether one of ${other}'s does was not judged`); continue; }
       push('limiter-unmounted', [l.file, `${l.name}:${l.line}`], projectAt(l.file), place(l),
         `${l.file}:${l.line} makes a rate limiter that no route runs: it is never added, is added after the routes it was written for, or is added on a path none of them has. Hono runs middleware in the order it is added, so one added after a route does not guard it.`,
         'Add the limiter before the routes it protects (app.use(\'/api/*\', limiter) above them), on a path that takes in each one, and check the order.');

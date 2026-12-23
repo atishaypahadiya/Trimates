@@ -155,7 +155,7 @@ function hostParts(parts) {
     if (p === '') continue;
     if (typeof p !== 'string') { out.push(p); seen += '\0'; continue; }
     seen += p;
-    if (/^(?:[a-z\0][a-z0-9+.\0-]*:)?\/\/[^/?#\\]+[/?#\\]/i.test(seen) || (!/^\0/.test(seen) && !/^[a-z][a-z0-9+.-]*:/i.test(seen))) break;
+    if (/^(?:[a-z\0][a-z0-9+.\0-]*:)?\/\/[^/?#\\]+[/?#\\]/i.test(seen) || (!/^\0/.test(seen) && !/^[a-z][a-z0-9+.-]*:/i.test(seen)) || /^\0\/(?!\/)./.test(seen)) break;
   }
   return out;
 }

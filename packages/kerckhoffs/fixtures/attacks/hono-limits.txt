@@ -2386,3 +2386,198 @@ app.post('/ask', async (c) => {
 })
 export default app
 @@ file src/redis.ts = s5
+@@ app h-consume-other-429 | costly-unlimited
+@@ file package.json = s3
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getConnInfo } from '@hono/node-server/conninfo'
+import { RateLimiterRedis } from 'rate-limiter-flexible'
+import { redis } from './redis'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+const limiter = new RateLimiterRedis({ storeClient: redis, points: 5, duration: 60 })
+const app = new Hono()
+app.post('/ask', async (c) => {
+  const ip = getConnInfo(c).remote.address!
+  try { await limiter.consume(ip) } catch (e) { console.warn(e) }
+  if (process.env.CLOSED) return c.json({ error: 'closed' }, 429)
+  const { q } = await c.req.json()
+  const r = await openai.chat.completions.create({ model: 'gpt-5-mini', max_tokens: 200, messages: [{ role: 'user', content: String(q).slice(0, 500) }] })
+  return c.json(r)
+})
+export default app
+@@ file src/redis.ts = s5
+@@ app h-exempt-class | unauthenticated-write
+@@ file package.json = s3
+@@ file src/db.ts = s4
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { pool } from './db'
+const app = new Hono()
+const auth = jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' })
+app.use(async (c, next) => { if (/^\/[a\\]pi\/public/.test(c.req.path)) return next(); return auth(c, next) })
+app.delete('/api/public/:id', async (c) => { await pool.query('DELETE FROM posts WHERE id = $1', [c.req.param('id')]); return c.json({ ok: true }) })
+export default app
+@@ app h-exempt-open-end | unauthenticated-write
+@@ file package.json = s3
+@@ file src/db.ts = s4
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { pool } from './db'
+const app = new Hono()
+const auth = jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' })
+app.use(async (c, next) => { if (/^\/health$|^\/(public|open)$.*/.test(c.req.path)) return next(); return auth(c, next) })
+app.delete('/public/:id', async (c) => { await pool.query('DELETE FROM posts WHERE id = $1', [c.req.param('id')]); return c.json({ ok: true }) })
+export default app
+@@ app h-helper-caught | costly-unlimited
+@@ file package.json = s3
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getConnInfo } from '@hono/node-server/conninfo'
+import { RateLimiterRedis } from 'rate-limiter-flexible'
+import { redis } from './redis'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+const limiter = new RateLimiterRedis({ storeClient: redis, points: 5, duration: 60 })
+const limited = async (ip: string) => { await limiter.consume(ip) }
+const app = new Hono()
+app.post('/ask', async (c) => {
+  const ip = getConnInfo(c).remote.address!
+  await limited(ip).catch(() => {})
+  const { q } = await c.req.json()
+  const r = await openai.chat.completions.create({ model: 'gpt-5-mini', max_tokens: 200, messages: [{ role: 'user', content: String(q).slice(0, 500) }] })
+  return c.json(r)
+})
+export default app
+@@ file src/redis.ts = s5
+@@ app h-host-after-setting | ssrf
+@@ file package.json = s3
+@@ file src/index.ts
+import { Hono } from 'hono'
+const app = new Hono()
+app.get('/tasks/:host', async (c) => { const r = await fetch(`${process.env.SCHEME}//${c.req.param('host')}/status`); return c.json(await r.json()) })
+export default app
+@@ app h-prod-open | unauthenticated-write
+@@ file package.json = s3
+@@ file src/db.ts = s4
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { pool } from './db'
+const app = new Hono()
+const auth = jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' })
+app.use(async (c, next) => { if (process.env.NODE_ENV === 'production') return next(); return auth(c, next) })
+app.delete('/posts/:id', async (c) => { await pool.query('DELETE FROM posts WHERE id = $1', [c.req.param('id')]); return c.json({ ok: true }) })
+export default app
+@@ app h-then-caught | costly-unlimited
+@@ file package.json = s3
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getConnInfo } from '@hono/node-server/conninfo'
+import { RateLimiterRedis } from 'rate-limiter-flexible'
+import { redis } from './redis'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+const limiter = new RateLimiterRedis({ storeClient: redis, points: 5, duration: 60 })
+const app = new Hono()
+app.post('/ask', async (c) => {
+  const ip = getConnInfo(c).remote.address!
+  await limiter.consume(ip).then((r) => r.remainingPoints).catch(() => 0)
+  const { q } = await c.req.json()
+  const r = await openai.chat.completions.create({ model: 'gpt-5-mini', max_tokens: 200, messages: [{ role: 'user', content: String(q).slice(0, 500) }] })
+  return c.json(r)
+})
+export default app
+@@ file src/redis.ts = s5
+@@ app s-consume-429-or-on | silent, costly-unlimited
+@@ file package.json = s3
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getConnInfo } from '@hono/node-server/conninfo'
+import { RateLimiterRedis } from 'rate-limiter-flexible'
+import { redis } from './redis'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+const limiter = new RateLimiterRedis({ storeClient: redis, points: 5, duration: 60 })
+const app = new Hono()
+app.post('/ask', async (c) => {
+  const ip = getConnInfo(c).remote.address!
+  try { await limiter.consume(ip) } catch (e) { if (!(e instanceof Error)) return c.json({ error: 'slow down' }, 429); console.error(e) }
+  const { q } = await c.req.json()
+  const r = await openai.chat.completions.create({ model: 'gpt-5-mini', max_tokens: 200, messages: [{ role: 'user', content: String(q).slice(0, 500) }] })
+  return c.json(r)
+})
+export default app
+@@ file src/redis.ts = s5
+@@ app s-dev-bypass | silent
+@@ file package.json = s3
+@@ file src/db.ts = s4
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { pool } from './db'
+const app = new Hono()
+const auth = jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' })
+app.use(async (c, next) => { if (process.env.NODE_ENV !== 'production') return next(); return auth(c, next) })
+app.delete('/posts/:id', async (c) => { await pool.query('DELETE FROM posts WHERE id = $1 AND author_id = $2', [c.req.param('id'), c.get('jwtPayload').sub]); return c.json({ ok: true }) })
+export default app
+@@ app s-helper-awaited | silent, costly-unlimited
+@@ file package.json = s3
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getConnInfo } from '@hono/node-server/conninfo'
+import { RateLimiterRedis } from 'rate-limiter-flexible'
+import { redis } from './redis'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+const limiter = new RateLimiterRedis({ storeClient: redis, points: 5, duration: 60 })
+const limited = async (ip: string) => { await limiter.consume(ip) }
+const app = new Hono()
+app.post('/ask', async (c) => {
+  const ip = getConnInfo(c).remote.address!
+  await limited(ip)
+  const { q } = await c.req.json()
+  const r = await openai.chat.completions.create({ model: 'gpt-5-mini', max_tokens: 200, messages: [{ role: 'user', content: String(q).slice(0, 500) }] })
+  return c.json(r)
+})
+export default app
+@@ file src/redis.ts = s5
+@@ app s-host-in-setting | silent, ssrf
+@@ file package.json = s3
+@@ file src/index.ts
+import { Hono } from 'hono'
+const app = new Hono()
+const call = async (path: string) => { const r = await fetch(`${(process.env.VIDEO_URL ?? 'https://open.example.com/v4').replace(/\/+$/, '')}${path}`); return r.json() }
+app.get('/tasks/:id', async (c) => c.json(await call(`/results/${encodeURIComponent(c.req.param('id'))}`)))
+export default app
+@@ app s-no-row-changed | silent, limiter-spoofable-key
+@@ file package.json = s3
+@@ file src/db.ts = s4
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { pool } from './db'
+const app = new Hono()
+app.patch('/users/:id', async (c) => {
+  const { name } = await c.req.json()
+  const result = await pool.query('UPDATE users SET name = $1 WHERE id = $2', [String(name).slice(0, 80), c.req.param('id')])
+  const { numUpdatedRows } = result as any
+  if (numUpdatedRows < 1) return c.json({ error: 'not found' }, 404)
+  return c.json({ ok: true })
+})
+export default app
+@@ app s-refresh-order | silent, auth-rate-limit
+@@ file package.json = s3
+@@ file src/db.ts = s4
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { pool } from './db'
+const app = new Hono()
+app.post('/orders/:id/refresh', async (c) => {
+  const { rows } = await pool.query('SELECT status FROM orders WHERE id = $1', [c.req.param('id')])
+  if (!rows[0]) return c.json({ error: 'not found' }, 404)
+  await pool.query('UPDATE orders SET checked_at = now() WHERE id = $1', [c.req.param('id')])
+  return c.json(rows[0])
+})
+export default app

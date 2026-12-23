@@ -19,6 +19,7 @@ import { globals, methodOf } from './builtins.js';
 // One route, and a whole scan: a route past either is not judged, and named.
 const STEPS = 150000;
 const ALL = 5000000;
+const MODE = /^(?:NODE_ENV|APP_ENV|ENV|ENVIRONMENT|VERCEL_ENV|DEPLOY_ENV)$/;
 const DEPTH = 60;
 const LOOP = 2000;
 
@@ -175,7 +176,7 @@ export class Evaluator {
     const seen = new Map();
     if (type === 'call' && v.args) v.args = v.args.map((a) => this.still(a, seen));
     if (v?.k === 'resp' && v.body) v.body = this.still(v.body, seen);
-    this.trace.events.push({ type, ...this.at(node), node, facts: this.facts, own: this.trace.own, mine: this.trace.mine, ...data });
+    this.trace.events.push({ type, index: this.trace.events.length, ...this.at(node), node, facts: this.facts, own: this.trace.own, mine: this.trace.mine, ...data });
   }
   // Something that could not be followed, where silence would mislead.
   lost(why, node, more) {
@@ -606,7 +607,9 @@ export class Evaluator {
     // While an app is being built the block is what happens; a request can
     // meet either way.
     if (!this.trace) { try { return final(guarded()); } catch (e) { if (!(e instanceof Thrown)) throw e; } }
+    let caught = null;
     const list = [{ run: guarded }, { run: () => {
+      caught = this.marks();
       const e = new Env(env);
       const err = x({ name: 'error', err: true, ...this.at(s.handler) });
       if (s.handler.param) this.bind(s.handler.param, raised ? any([{ v: raised, facts: NONE }, { v: err, facts: NONE }]) : err, e);
@@ -616,9 +619,21 @@ export class Evaluator {
     const done = this.ways(this.trace ? list : list.slice(1));
     // A limiter that refuses by throwing refuses nothing when what it throws
     // is caught and the handler goes on.
-    if (this.trace && done.length > 1 && !done[1].left) for (const e of this.trace.events.slice(from)) if (e.type === 'call') ignored.add(e.v);
+    if (this.trace && done.length > 1 && !done[1].left) this.ignore(this.trace.events.slice(from, caught[0]), caught);
     return final(done.some((d) => !d.left) ? null : { done: done.find((d) => d.r?.done)?.r.done ?? 'throw' });
   }
+
+  // The calls among some events, or a promise's own, whose errors go no
+  // further than code that began at a mark and has now ended.
+  ignore(events, [from, first]) {
+    const at = { from, to: this.trace.events.length, first, last: this.trace.made ?? 0 };
+    for (const e of events) if (e.type === 'call') ignored.set(e.v, at);
+  }
+  ignorePromise(p, mark) {
+    if (!this.trace || !p) return;
+    this.ignore([...alts(settled(p)).map((a) => ({ type: 'call', v: a.v })).filter((e) => e.v.k === 'x'), ...(p.calls ?? [])], mark);
+  }
+  marks() { return [this.trace?.events.length ?? 0, this.trace?.made ?? 0]; }
 
   // ---- Conditions: what holds when it is true (T) and when it is not (F),
   // null for a side that cannot be ----
@@ -711,6 +726,12 @@ export class Evaluator {
     }
     const c = a.k === 'c' ? a : b.k === 'c' ? b : null;
     const o = c === a ? b : a;
+    // What a request meets is the app in production: a way open only to a
+    // developer's own machine is no way in.
+    if (c && this.trace && MODE.test(o.name ?? '') && (o.recv?.env || o.recv?.name === 'process.env')) {
+      if (/^prod(?:uction)?$/i.test(c.v)) return { T: [fact({ eq: [o, c], t: true })], F: null };
+      if (/^(?:dev(?:elopment)?|local|test(?:ing)?|ci)$/i.test(c.v)) return { T: null, F: [fact({ eq: [o, c], t: false })] };
+    }
     if (c) {
       if (o.typeOf) {
         const t = o.typeOf;
@@ -1221,6 +1242,7 @@ export class Evaluator {
     }
     const env = new Env(f.env);
     const n = f.node;
+    const began = this.trace?.events.length;
     this.ran.add(n);
     this.trace?.ran.add(n);
     this.stack.push({ mod: f.mod, node: n, args });
@@ -1271,7 +1293,7 @@ export class Evaluator {
     // An async function's checks hold once it is awaited, not before.
     const held = this.facts;
     this.facts = facts;
-    return { k: 'p', v, facts: held, ...(frame.late ? { late: frame.late } : {}) };
+    return { k: 'p', v, facts: held, ...(this.trace ? { calls: this.trace.events.slice(began).filter((e) => e.type === 'call') } : {}), ...(frame.late ? { late: frame.late } : {}) };
   }
 
   // ---- Classes ----

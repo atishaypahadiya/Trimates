@@ -83,7 +83,7 @@ export class Web {
   }
 
   response(type, body, { status, headers, node, ev, to } = {}) {
-    return { k: 'resp', type, body: body && settled(body), status: status ?? con(200), headers, to, ...(ev.trace ? { seq: ev.trace.events.length } : {}), ...ev.at(node), node };
+    return { k: 'resp', type, body: body && settled(body), status: status ?? con(200), headers, to, ...(ev.trace ? { seq: ev.trace.events.length, nth: (ev.trace.made = (ev.trace.made ?? 0) + 1) } : {}), ...ev.at(node), node };
   }
   // status, or { status, headers }, or a Response to copy from.
   statusOf(ev, s) { return !s || s.k === 'c' && s.v === undefined ? con(200) : s.k === 'obj' ? ev.member(s, 'status', null, true).k === 'c' && ev.member(s, 'status', null, true).v === undefined ? con(200) : ev.member(s, 'status', null, true) : s; }

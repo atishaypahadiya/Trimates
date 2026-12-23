@@ -2,7 +2,7 @@
 // one place to another: what lib/app/evaluate.js needs so that a request's
 // field stays that field through String(), trim(), a map() or a Promise.
 
-import { ignored, text, keyOf, ofKey, matching, ofEach, con, UNDEF, NULL, x, nat, obj, arr, promise, settled, any, alts, NONE, meetAll, union, truth, isStr, could, quick, LONGEST } from './values.js';
+import { text, keyOf, ofKey, matching, ofEach, con, UNDEF, NULL, x, nat, obj, arr, promise, settled, any, alts, NONE, meetAll, union, truth, isStr, could, quick, LONGEST } from './values.js';
 import { Thrown } from './evaluate.js';
 
 // Methods that turn a value into another form of itself, decide nothing and
@@ -134,24 +134,26 @@ function promiseMethod(ev, o, k) {
     const facts = e.facts;
     if (o.k === 'p' && o.throws) return bad ? promise(e.call(bad, [o.throws], node)) : o;
     const v = e.awaited(o);
+    const calls = [...(o.calls ?? []), ...alts(settled(o)).map((a) => ({ type: 'call', v: a.v })).filter((q) => q.v.k === 'x')];
     const r = ok && ok.k !== 'c' ? e.call(ok, [v], node) : v;
     const held = e.facts;
     e.facts = facts;
     const after = settled(r);
-    if (bad && bad.k !== 'c') { if (v.k === 'x') ignored.add(v); const other = settled(e.call(bad, [x({ name: 'error', err: true })], node)); e.facts = facts; return { k: 'p', v: any([{ v: after, facts: held }, { v: other, facts }]) }; }
-    return { k: 'p', v: after, facts: held };
+    if (bad && bad.k !== 'c') { const mark = e.marks(); const other = settled(e.call(bad, [x({ name: 'error', err: true })], node)); e.ignorePromise(o, mark); e.facts = facts; return { k: 'p', v: any([{ v: after, facts: held }, { v: other, facts }]), calls }; }
+    return { k: 'p', v: after, facts: held, calls };
   });
   if (k === 'catch') return nat(k, (e, [bad], node) => {
     const facts = e.facts;
     let other = UNDEF;
     let threw = null;
+    const mark = e.marks();
     const err = o.k === 'p' && o.throws ? o.throws : x({ name: 'error', err: true, ...e.at(node) });
     try { if (bad && bad.k !== 'c') other = settled(e.call(bad, [err], node)); } catch (q) { if (!(q instanceof Thrown)) throw q; threw = q.v; }
     e.facts = facts;
     if (o.k === 'p' && o.throws) return threw ? { ...o, throws: threw } : promise(other);
     const v = o.k === 'p' ? settled(o) : o;
     const base = o.k === 'p' && o.facts ? o.facts : facts;
-    if (!threw && v.k === 'x') ignored.add(v);
+    if (!threw) e.ignorePromise(o, mark);
     return threw ? { k: 'p', v, facts: base } : { k: 'p', v: any([...alts(v).map((a) => ({ v: a.v, facts: union(base, a.facts) })), { v: other, facts }]) };
   });
   if (k === 'finally') return nat(k, (e, [f], node) => { if (f) e.call(f, [], node); return o; });

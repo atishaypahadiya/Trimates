@@ -446,7 +446,7 @@ const REFUSES = (e) => (e.type === 'respond' && e.v.status?.k === 'c' ? e.v.stat
 // Every fact that holds at any event of a trace, once: events share most.
 export const factsIn = (trace) => trace.every ??= [...new Set(trace.events.flatMap((e) => [...e.facts]))];
 // i is where the answer was made: a helper's is handed back, and sent, later.
-export const refusals = (trace) => trace.events.map((e, i) => ({ e, i: Math.min(i, e.v?.seq ?? i), status: REFUSES(e) })).filter((r) => r.status >= 400);
+export const refusals = (trace) => trace.events.map((e, i) => ({ e, i: Math.min(i, (e.v?.seq ?? i + 1) - 0.5), status: REFUSES(e) })).filter((r) => r.status >= 400);
 
 // payloadLimit() and planLimits() count no requests.
 const limits = (name) => LIMIT_WORD.test(name) && !/payload|body|size|length|plan|depth|upload/i.test(name);
@@ -491,6 +491,8 @@ function askedOf(f) {
 }
 const COUNT = /count|attempt|tries|(?:^|_)hits?$|^n$|^num|used|usage|quota|remaining|(?:^|_)tokens?_?(?:left|used)?$|requests|credits|balance|rate_?limit|throttle|failed|failures|total/i;
 const ORDER = /^[<>]=?$/;
+// How many rows a write changed counts no requests.
+const ofChange = (w) => /updated|deleted|inserted|affected|changed|modified|matched/i.test(w.name ?? '');
 // A number kept for a caller and compared: if (row.n > DAILY). { key } or null.
 function counted(f) {
   if (!ORDER.test(f.v?.op ?? '')) return null;
@@ -505,7 +507,7 @@ function counted(f) {
       if (!op && !(chain(w)[0].v.env || /^(?:get|incr|increment|hincrby|incrby)$/.test(w.name ?? ''))) return false;
       key = op?.given ?? w.args ?? [];
       return op ? COUNT.test(op.table ?? '') || op.write || (op.columns ?? []).some((c) => names.includes(c) && COUNT.test(c)) || names.split(' ').some((n) => COUNT.test(n)) : true;
-    }, () => false);
+    }, ofChange);
     if (at) return { key: { k: 'arr', items: key } };
   }
   return null;
@@ -519,6 +521,7 @@ function countedBy(facts) {
   }
   return null;
 }
+const madeIn = ({ e }, { from, to, first, last }) => (e.v?.nth !== undefined ? e.v.nth > first && e.v.nth <= last : (e.index ?? -1) >= from && e.index < to);
 // Whether requests are counted and refused before index i of the trace.
 export function limitedAt(trace, facts, before = Infinity) {
   const held = countedBy(facts);
@@ -527,7 +530,7 @@ export function limitedAt(trace, facts, before = Infinity) {
   for (const c of limiterCalls(trace)) {
     if (c.i >= before || c.fresh || !alike(c.e.facts)) continue;
     // Called only when it is configured, or refusing by throwing.
-    if (c.throws && waited.has(c.v) && (!ignored.has(c.v) || refusals(trace).some((r) => r.status === 429 && r.i > c.i)) || c.v.missing || refusals(trace).some((r) => r.i < before && [...r.e.facts].some((f) => (f.v || f.eq) && askedOf(f)?.v === c.v))) return { ok: true, key: c.key, name: c.name };
+    if (c.throws && waited.has(c.v) && (!ignored.has(c.v) || refusals(trace).some((r) => r.status === 429 && r.i < before && madeIn(r, ignored.get(c.v)))) || c.v.missing || refusals(trace).some((r) => r.i < before && [...r.e.facts].some((f) => (f.v || f.eq) && askedOf(f)?.v === c.v))) return { ok: true, key: c.key, name: c.name };
   }
   for (const r of refusals(trace)) {
     if (r.status !== 429 || r.i >= before) continue;
