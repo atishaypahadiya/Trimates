@@ -86,16 +86,27 @@ export const alts = (v) => (v.k === 'any' ? v.alts : [{ v, facts: NONE }]);
 // A list of them only ever grows from another, and two of them mostly share
 // how they began: kept as a chain, joining two costs what differs.
 class Facts {
-  constructor(up, f) { this.up = up; this.f = f; this.length = up ? up.length + 1 : 0; this.keys = null; }
+  constructor(up, f) { this.up = up; this.f = f; this.length = up ? up.length + 1 : 0; this.keys = null; this.next = null; }
   *[Symbol.iterator]() { const all = []; for (let at = this; at.up; at = at.up) all.push(at.f); for (let i = all.length - 1; i >= 0; i--) yield all[i]; }
   has(key) {
     let far = 0;
-    for (let at = this; at.up; at = at.up) {
-      if (at.keys) return at.keys.has(key);
+    for (let at = this; at.up;) {
+      if (at.keys) { if (at.keys.has(key)) return true; at = at.next; far = 0; continue; }
       if (at.f.key === key) return true;
-      if (++far > 40) { at.keys = new Set(); for (let q = at; q.up; q = q.up) { if (q.keys !== at.keys && q.keys) { for (const k of q.keys) at.keys.add(k); break; } at.keys.add(q.f.key); } return at.keys.has(key); }
+      if (++far > 40) { at.gather(); continue; }
+      at = at.up;
     }
     return false;
+  }
+  // The keys from here down to the next place that has its own: a set of all
+  // of them at every place would grow with the square of the facts.
+  gather() {
+    this.keys = new Set();
+    let at = this;
+    for (; at.up && (at === this || !at.keys); at = at.up) this.keys.add(at.f.key);
+    // Pieces of like size are made one, so that few are ever asked.
+    while (at.up && at.keys.size <= this.keys.size) { for (const k of at.keys) this.keys.add(k); at = at.next; }
+    this.next = at;
   }
   plus(list) { let at = this; for (const f of list) if (!at.has(f.key)) at = new Facts(at, f); return at; }
   // The facts after an earlier list this one grew from, oldest first.
@@ -116,7 +127,15 @@ export const fact = (f) => ({ ...f, key: f.is ? `${f.is}:${f.key ?? f.how ?? ''}
 // What a fact shows, by kind, for the joins that lose the fact itself:
 // shows(f) is { key, ... } or null.
 const kinds = new Map();
-export const keepEither = (kind, shows) => { const seen = new WeakMap(); kinds.set(kind, (f) => { if (!seen.has(f)) seen.set(f, shows(f)); return seen.get(f); }); };
+export const keepEither = (kind, shows) => { const seen = new WeakMap(); const kept = new WeakMap(); kinds.set(kind, (f) => {
+  const of = f.eq?.find((v) => v.k !== 'c') ?? f.v ?? f.inst ?? f.eq?.[0];
+  if (f.is || !of) { if (!seen.has(f)) seen.set(f, shows(f)); return seen.get(f); }
+  // The same thing said of the same value, by a fact made anew.
+  if (!kept.has(of)) kept.set(of, new Map());
+  const by = kept.get(of);
+  if (!by.has(f.key)) by.set(f.key, shows(f));
+  return by.get(f.key);
+}); };
 
 // Joining two branches asks for the same pair once for every variable.
 const pairs = (f) => {
@@ -128,12 +147,24 @@ const pairs = (f) => {
     return by.get(b);
   };
 };
-const both = pairs((a, b) => a.plus(b.since(shared(a, b))));
+// Nothing a chain gained is in what it grew from, so only the other's gain is
+// asked whether it has it.
+const both = pairs((a, b) => {
+  const up = shared(a, b);
+  if (up === a) return b;
+  if (up === b) return a;
+  const had = new Set(a.since(up).map((f) => f.key));
+  let at = a;
+  for (const f of b.since(up)) if (!had.has(f.key)) at = new Facts(at, f);
+  return at;
+});
 const common = pairs((a, b) => {
   const up = shared(a, b);
   if (up === a || up === b) return up;
   const [mine, theirs] = [a.since(up), b.since(up)];
-  let both = up.plus(mine.filter((f) => b.has(f.key)));
+  const had = new Set(theirs.map((f) => f.key));
+  let both = up;
+  for (const f of mine) if (had.has(f.key)) both = new Facts(both, f);
   // A token or a signature: known either way, though by neither alone.
   for (const [kind, shows] of kinds) {
     const [p, q] = [mine, theirs].map((l) => l.map((f) => shows(f)).find(Boolean));

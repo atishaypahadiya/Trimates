@@ -240,8 +240,10 @@ const saidMine = (f, record) => {
   if (op.sql) { const m = [...op.sql.matchAll(/(\w+)\s*=\s*(?:\?|\$\d+)\s*\)?\s+as\s+["`]?(\w+)/gi)].find((q) => q[2] === v.name); return !!m && (OWNER.test(m[1]) || OWNS.test(m[1])) && op.given.some(callerIn); }
   return op.links.some((l) => l.name === 'select' && l.args?.some((a) => settled(a).k === 'obj' && settled(a).props.has(v.name) && callerIn(settled(a).props.get(v.name))));
 };
+// Their own, or an administrator of everything: not of one team the request names.
+const overAll = (f) => adminAt([f]) && !overOther([f], []);
 const ties = (facts, about, record = null, many = false) => [...facts].some((f) => {
-  if (f.is === 'caller') return f.ways.some((w) => !w.open) && f.ways.every((w) => (w.open ? !changing && (w.fact.eq ?? [w.fact.v]).some((v) => find(v, about)) : ties([w.fact ?? w], about, record, many)));
+  if (f.is === 'caller') return f.ways.some((w) => !w.open) && f.ways.every((w) => (w.open ? !changing && (w.fact.eq ?? [w.fact.v]).some((v) => find(v, about)) : overAll(w.fact ?? w) || ties([w.fact ?? w], about, record, many)));
   if (record && saidMine(f, record)) return true;
   // One of the ids looked at, or one row found: nothing about the rest.
   if (many && (found(f) && !(f.eq ?? f.v.deps ?? [f.v]).every((v) => v.k !== 'c') || (f.eq ?? [f.v]).some((v) => v && find(v, (w) => /^\d+$/.test(w.src?.path.at(-1) ?? '') || w.name === '0' && !!w.recv?.src)))) return false;
@@ -255,7 +257,7 @@ const ties = (facts, about, record = null, many = false) => [...facts].some((f) 
 function shown(v, record, facts, about, depth = 0) {
   const o = settled(v);
   if (depth > 12 || !find(o, (w) => w === record)) return true;
-  if (ties(facts, about, record)) return true;
+  if (ties(facts, about, record) || facts.some(overAll)) return true;
   if (o.k === 'any') return o.alts.every((a) => shown(a.v, record, [...facts, ...a.facts], about, depth + 1));
   if (o.k === 'obj') return [...o.props.values(), ...o.spread].every((w) => shown(w, record, facts, about, depth + 1));
   if (o.k === 'arr') return o.items.every((w) => shown(w, record, facts, about, depth + 1));
@@ -355,6 +357,12 @@ function ownToken(op) {
   return (given.k === 'fn' ? top.deps ?? [] : [given]).some((v) => find(v, (w) => credential(w))) || null;
 }
 
+// SELECT ... WHERE user_id = ?, given that id: the query itself says that the
+// rows have an owner.
+const byOwner = (op, id, given = filters(op).flatMap((v) => (v.k === 'arr' ? v.items : [v]))) => !!op.sql && [...op.sql.matchAll(/(\w+)["`]?\s*=\s*(?:\?|\$(\d+))/g)].some((m) => {
+  const nth = m[2] ? m[2] - 1 : op.sql.slice(0, m.index + m[0].length).split('?').length - 2;
+  return OWNER.test(m[1]) && m.index > op.sql.search(/\bwhere\b/i) && !!given[nth] && !!find(given[nth], (w) => w === id);
+});
 // A route's first access to a record by an id the request names that
 // nothing ties to the caller: { found, judged }.
 function judge(r, unknown, columnsOf, owned) {
@@ -410,7 +418,7 @@ function judge(r, unknown, columnsOf, owned) {
     // Asked of something that was given both, whose code is not read.
     const put = [...e.facts].flatMap((f) => f.eq ?? [f.v]).find((v) => v && find(v, (w) => opaque(w) && w !== e.v && !accesses(r.trace).some((q) => q.e.v === w) && [...(w.args ?? []), w.recv].some((a) => a && find(a, about))));
     if (put) { unknown(`whether ${put.name ?? 'a call'}() asks if the record is the caller's could not be told`); continue; }
-    if (!cols && !(op.table && owned.has(op.table))) { unknown(`whether ${op.table ? `a row of ${op.table}` : 'the record it reaches'} (${e.file}:${e.line}) belongs to one user could not be told`); continue; }
+    if (!cols && !(op.table && owned.has(op.table)) && !byOwner(op, id)) { unknown(`whether ${op.table ? `a row of ${op.table}` : 'the record it reaches'} (${e.file}:${e.line}) belongs to one user could not be told`); continue; }
     return { found: { e, op, id, cols }, judged };
   }
   return { judged };

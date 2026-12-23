@@ -158,6 +158,7 @@ function listMethod(ev, o, k) {
     case 'values': return nat(k, () => o);
     case 'entries': return nat(k, () => arr(items.map((v, i) => arr([con(i), v])), open));
     case 'indexOf': case 'includes': return nat(k, (e, [v]) => {
+      if (!open && !items.length) return con(k === 'includes' ? false : -1);
       if (v?.k === 'tpl' && !open && k === 'includes' && items.every((i) => isStr(i) && !could(v, i.v))) return con(false);
       const one = (i) => i === v || i.k === 'fn' && i.node === v.node && i.env === v.env;
       if (v?.k === 'fn' && !open && items.every((i) => i.k === 'fn')) return k === 'includes' ? con(items.some(one)) : con(items.findIndex(one));

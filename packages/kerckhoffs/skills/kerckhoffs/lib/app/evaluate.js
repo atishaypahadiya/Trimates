@@ -13,7 +13,7 @@
 
 import { parseFile } from '../parse.js';
 import { describe } from '../isolate.js';
-import { inOrder, ignored, ofKey, ofEach, con, UNDEF, NULL, x, nat, obj, arr, promise, settled, any, alts, NONE, fact, union, meet, meetAll, truth, text, isStr, idOf, within, now, born, could, nodeId, SIGN_IN, waited } from './values.js';
+import { inOrder, ignored, ofKey, ofEach, con, UNDEF, NULL, x, nat, obj, arr, promise, settled, any, alts, NONE, fact, union, meet, meetAll, truth, text, isStr, idOf, within, now, born, could, nodeId, SIGN_IN, waited, ALTS } from './values.js';
 import { globals, methodOf } from './builtins.js';
 
 // One route, and a whole scan: a route past either is not judged, and named.
@@ -22,6 +22,8 @@ const ALL = 5000000;
 const MODE = /^(?:NODE_ENV|APP_ENV|ENV|ENVIRONMENT|VERCEL_ENV|DEPLOY_ENV)$/;
 const DEPTH = 60;
 const LOOP = 2000;
+// What one loop of a request may take before the rest of it is one more pass.
+const ROUNDS = 2000;
 
 // A throw in the code being read, or a path that ends the program.
 export class Thrown { constructor(v) { this.v = v; } }
@@ -31,6 +33,9 @@ export class Spent { constructor(why) { this.why = why; } }
 const wrapped = { TSAsExpression: 1, TSSatisfiesExpression: 1, TSNonNullExpression: 1, TSTypeAssertion: 1, TSInstantiationExpression: 1, TypeCastExpression: 1, ParenthesizedExpression: 1 };
 export const bare = (n) => { while (n && wrapped[n.type]) n = n.expression; return n; };
 
+// 'userId' in session: null when the value may have more than is seen of it.
+const OF_RESPONSE = /^(?:status|ok|headers|body|json|text|blob|clone|arrayBuffer|formData|bytes|url|type|redirected|statusText|bodyUsed)$/;
+const hasKey = (v, key) => (v.k === 'obj' ? v.props.has(key) || (v.spread.length || v.foreign || v.cls ? null : false) : v.k === 'resp' ? OF_RESPONSE.test(key) : null);
 class Env {
   constructor(parent) { this.vars = born(new Map()); this.parent = parent; }
   find(name) { for (let e = this; e; e = e.parent) { const c = e.vars.get(name); if (c) return c; } return null; }
@@ -110,6 +115,8 @@ export class Evaluator {
     if (vals.every((b) => b.v === a.v)) return a.v;
     // Lists only grow: what either way added is kept, once.
     if (vals.some((b) => Array.isArray(b.v))) return [...new Set(vals.flatMap((b) => b.v ?? []))];
+    // A list or a Map that one way added to in a manner not known stays open.
+    if (vals.some((b) => b.v === true)) return true;
     if (vals.some((b) => b.v !== undefined && b.v !== null && !b.v?.k)) return vals.at(-1).v;
     return any(vals.map((b) => ({ v: b.v?.k ? b.v : UNDEF, facts: b.facts })));
   }
@@ -360,7 +367,7 @@ export class Evaluator {
         this.leave('returns', v);
         return { done: 'return' };
       }
-      case 'ThrowStatement': { const v = this.expr(s.argument, env); if (this.trace) for (const { v: o } of alts(settled(v))) { (this.trace.raised ??= []).push({ cls: o.cls ?? null, message: o.k === 'obj' ? settled(this.member(o, 'message', s, true)) : null, held: o.k === 'obj' ? [...o.props] : [], facts: this.facts }); } throw new Thrown(v); }
+      case 'ThrowStatement': { const v = this.expr(s.argument, env); if (this.trace) for (const { v: o } of alts(settled(v))) { (this.trace.raised ??= []).push({ v: o, cls: o.cls ?? null, message: o.k === 'obj' ? settled(this.member(o, 'message', s, true)) : null, held: o.k === 'obj' ? [...o.props] : [], facts: this.facts }); } throw new Thrown(v); }
       case 'BlockStatement': { const e = new Env(env); this.hoist(s.body, e, this.stack.at(-1).mod); return this.block(s.body, e); }
       case 'IfStatement': {
         const t = this.test(s.test, env);
@@ -589,13 +596,15 @@ export class Evaluator {
     if (s.init) { if (s.init.type === 'VariableDeclaration') this.declare(s.init, e); else this.expr(s.init, e); }
     const f = this.loopFrame({ label: s.label });
     const start = this.trail.length;
+    const from = this.steps;
+    const long = (n) => n >= LOOP || this.trace && n > 2 && this.steps - from > ROUNDS;
     const forever = !s.test || /Literal$/.test(s.test.type);
     for (let n = 0; ; n++) {
       const had = this.trail.length;
       this.tick(s);
       const t = s.test && !(s.type === 'DoWhileStatement' && n === 0) ? this.test(s.test, e) : { T: NONE, F: null };
       if (!t.T) return this.endLoop(f, start, null);
-      if (t.F || n >= LOOP || (!s.test && n > 0)) {
+      if (t.F || long(n) || (!s.test && n > 0)) {
         if (n >= LOOP && !this.trace) this.lost('a loop that builds the app goes round too often to follow', s);
         const done = this.perhaps(f, () => { this.facts = union(this.facts, t.T); t.onT?.(); const r = this.pass(f, s.body, e); if (s.update && !r) this.expr(s.update, e); return r?.done === 'return' ? r : null; }, this.label(s.test ?? s));
         if (t.F && !f.breaks?.length) this.facts = union(this.facts, t.F);
@@ -641,6 +650,7 @@ export class Evaluator {
     const final = (r) => (s.finalizer ? this.exec(s.finalizer, env) ?? r : r);
     if (!s.handler) { let r; try { r = this.exec(s.block, env); } catch (e) { if (e instanceof Thrown) final(null); throw e; } return final(r); }
     let raised = null;
+    const before = this.trace?.raised?.length ?? 0;
     const guarded = () => { this.tries++; try { return this.exec(s.block, env); } catch (e) { if (e instanceof Thrown) raised = e.v; throw e; } finally { this.tries--; } };
     // While an app is being built the block is what happens; a request can
     // meet either way.
@@ -650,7 +660,12 @@ export class Evaluator {
       caught = this.marks();
       const e = new Env(env);
       const err = x({ name: 'error', err: true, ...this.at(s.handler) });
-      if (s.handler.param) this.bind(s.handler.param, raised ? any([{ v: raised, facts: NONE }, { v: err, facts: NONE }]) : err, e);
+      // What the block throws itself, each with what was known where it did;
+      // one that a try inside it caught goes no further.
+      const own = (this.trace?.raised ?? []).slice(before).filter((r) => !r.over && r.v.k === 'obj');
+      for (const r of own) r.over = true;
+      const known = own.length && own.length < ALTS ? own.map((r) => ({ v: r.v, facts: r.facts })) : raised ? [{ v: raised, facts: NONE }] : [];
+      if (s.handler.param) this.bind(s.handler.param, known.length ? any([...known, { v: err, facts: NONE }]) : err, e);
       this.caught++;
       try { return this.exec(s.handler.body, e); } finally { this.caught--; }
     } }];
@@ -708,14 +723,66 @@ export class Evaluator {
       if (n.operator === 'instanceof') {
         const v = this.expr(n.left, env);
         const of = this.expr(n.right, env);
-        const known = v.cls && of.k === 'cls' ? this.isA(v.cls, of) : null;
+        const known = this.madeOf(v, of);
+        // An error of the project's own class was thrown by code that was read,
+        // so an error from elsewhere is none of them.
+        const ours = of.k === 'cls' && v.k === 'any' && v.alts.some((a) => a.v.cls && this.isA(a.v.cls, of));
+        if (v.k === 'any') return this.sorted(v, (w) => (ours && w.err && w.k === 'x' ? false : this.madeOf(w, of)), (w, t) => fact({ inst: w, of, t }), n.left, env);
         return { T: known === false ? null : [fact({ inst: v, of, t: true })], F: known ? null : [fact({ inst: v, of, t: false })] };
+      }
+      if (n.operator === 'in') {
+        const key = this.expr(n.left, env);
+        const v = this.expr(n.right, env);
+        return v.k === 'any' && isStr(key) ? this.keyed(key, v, n, env) : this.holds(this.isIn(key, v), n, env);
       }
     }
     return this.holds(this.expr(n, env), n, env);
   }
 
+  keyed(key, v, n, env) { return this.sorted(v, (w) => hasKey(w, key.v), (w, t) => fact({ v: this.isIn(key, w), t }), n.right, env); }
+
+  isIn(a, b) {
+    const known = a.k === 'c' ? hasKey(b, String(a.v)) : null;
+    return known === null ? x({ name: 'in', op: 'in', deps: [a, b] }) : con(known);
+  }
+
+  // Whether a value was made of a class; null when that is not known.
+  madeOf(v, of) {
+    if (v.cls && of.k === 'cls') return this.isA(v.cls, of);
+    if (v.k === 'c') return false;
+    if (of.glob && of.name === 'Response') return v.k === 'resp' ? true : v.k === 'obj' && !v.foreign && !v.cls || v.k === 'arr' ? false : null;
+    return null;
+  }
+
+  // The two sides of asking what kind of value one of several is: each side
+  // has the ways that can be of its kind, and what was known on them.
+  sorted(v, kind, asked, at, env) {
+    const side = (want) => {
+      const can = v.alts.filter((a) => { const t = kind(a.v); return t === null || t === want; });
+      if (!can.length) return null;
+      const facts = meetAll(can.map((a) => union(a.facts, kind(a.v) === null ? [asked(a.v, want)] : NONE)));
+      const n = bare(at);
+      const cell = n.type === 'Identifier' ? env.find(n.name) : null;
+      return { facts: can.length === v.alts.length ? union(facts, [asked(v, want)]) : facts, on: cell && !cell.imp && can.length < v.alts.length ? () => this.field(cell, 'v', any(can)) : null };
+    };
+    const [T, F] = [side(true), side(false)];
+    return { T: T && T.facts, F: F && F.facts, onT: T?.on, onF: F?.on };
+  }
+
   isA(cls, of) { for (let c = cls; c; c = c.sup) if (c === of || c.node === of.node) return true; return false; }
+
+  // Where a tested value is kept, as a way to put there what is left of it:
+  // a variable, a field of an object, or what c.set() left for c.get().
+  keptAt(n, v, env) {
+    if (!n) return null;
+    if (n.type === 'Identifier') { const cell = env.find(n.name); return cell && !cell.imp ? (w) => this.field(cell, 'v', w) : null; }
+    const held = (q) => { const o = bare(q); const cell = o?.type === 'Identifier' ? env.find(o.name) : null; return cell?.v ? settled(cell.v) : null; };
+    const get = n.type === 'CallExpression' ? bare(n.callee) : null;
+    const [from, key] = get?.type === 'MemberExpression' && get.property.name === 'get' && /^String/.test(n.arguments[0]?.type) ? [held(get.object), n.arguments[0].value]
+      : n.type === 'MemberExpression' && !n.computed ? [bare(n.object).property?.name === 'var' ? held(bare(n.object).object) : held(n.object), n.property.name] : [];
+    const at = from?.k === 'ctx' ? from.vars : from?.k === 'obj' ? from.props : null;
+    return at?.get(key) === v ? (w) => this.put(at, key, w) : null;
+  }
 
   // The two sides of a value being truthy.
   holds(v, node = null, env = null) {
@@ -729,8 +796,8 @@ export class Evaluator {
         if (can.length === v.alts.length && can.some((a) => a.v.k === 'c')) facts = union(facts, [fact({ v, t: want })]);
         const n = node && bare(node);
         const to = n?.type === 'AssignmentExpression' ? bare(n.left) : n;
-        const cell = to?.type === 'Identifier' ? env?.find(to.name) : null;
-        return { facts, on: cell && !cell.imp && can.length < v.alts.length ? () => this.field(cell, 'v', any(can)) : null };
+        const less = env && can.length < v.alts.length ? this.keptAt(to, v, env) : null;
+        return { facts, on: less && (() => less(any(can))) };
       };
       const T = side(true);
       const F = side(false);
@@ -1020,7 +1087,7 @@ export class Evaluator {
         default:
       }
     }
-    if (n.operator === 'in' && a.k === 'c' && b.k === 'obj' && !b.spread.length) return con(b.props.has(String(a.v)));
+    if (n.operator === 'in') return b.k === 'any' && isStr(a) ? this.asValue(this.keyed(a, b, n, env)) : this.isIn(a, b);
     return x({ name: n.operator, op: n.operator, deps: [a, b] });
   }
 

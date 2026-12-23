@@ -96,7 +96,7 @@ const PUBLIC_HALF = /^(?:e_?mail|user_?name|login|handle|phone|\w*prefix|(?:\w*_
 function byHalf(op) {
   const on = [];
   if (op.sql) for (const m of op.sql.slice(Math.max(0, op.sql.search(/\bwhere\b/i))).matchAll(/([A-Za-z_]\w*)["`]?\s*=\s*(?:\?|[$:@]\w+|\{\})/g)) on.push(m[1]);
-  for (const v of filters(op)) for (const w of within(v)) {
+  for (const v of filters(op)) if (hasCredential(v)) for (const w of within(v)) {
     if (w.k === 'x' && w.call && /^(?:eq|where)$/.test(w.name ?? '') && w.args?.length > 1 && w.args.slice(1).some(hasCredential)) on.push(isStr(w.args[0]) ? w.args[0].v : w.args[0].name ?? '');
     if (w.k === 'obj') for (const [k, q] of w.props) if (k !== 'where' && k !== 'AND' && !/^\$/.test(k) && settled(q).k !== 'obj' && hasCredential(q)) on.push(k);
   }
@@ -104,7 +104,12 @@ function byHalf(op) {
   return on.length > 0 && on.every((c) => PUBLIC_HALF.test(c));
 }
 const KEEPS_SECRETS = /user|account|member|invit|verif|reset|confirm|device|client|grant|licen|access|share/i;
+const named = new WeakMap();
 function byName(w) {
+  if (!named.has(w)) named.set(w, namesOnly(w));
+  return named.get(w);
+}
+function namesOnly(w) {
   const op = dataOp(w);
   if (op && !op.write && byHalf(op)) return true;
   if (!op?.table || secretish(op.table) || KEEPS_SECRETS.test(op.table)) return false;
@@ -274,7 +279,7 @@ function authFrom(f) {
 // The app's one token, kept in a row of its settings: SELECT ... FROM stores
 // WHERE key = 'ADMIN_TOKEN' AND value = ?. Whoever has it is nobody in
 // particular.
-const oneForAll = (v) => !!find(v, (w) => { const op = w.call && dataOp(w); return !!op?.sql && /^(?:stores?|settings?|configs?|configuration|options?|kv|meta(?:data)?|secrets?)$/i.test(op.table ?? '') && /\bwhere\b[\s\S]*=\s*'[^']+'/i.test(op.sql); });
+const oneForAll = reaches((w) => { const op = w.call && dataOp(w); return !!op?.sql && /^(?:stores?|settings?|configs?|configuration|options?|kv|meta(?:data)?|secrets?)$/i.test(op.table ?? '') && /\bwhere\b[\s\S]*=\s*'[^']+'/i.test(op.sql); }, (v) => opens(v));
 // (header ?? '') === env.KEY: with no header, only a secret left unset lets
 // anyone by. Beside a real proof that is no way in; alone it proves nothing.
 const unset = (f) => !!f.eq && f.t && f.eq.some((v) => v.k === 'c' && (v.v === '' || v.v === undefined || v.v === null)) && f.eq.some((v) => v.k !== 'c' && isEnv(v) && !hasInput(v));
@@ -370,8 +375,9 @@ function ranked(f) {
 const ADMINISH = /^(?:is_?)?(?:admin|staff|superuser|super_?admin|moderator|root(?![a-z])|maintainer)/i;
 // Whether only an administrator gets here: by a role checked on the caller.
 // The path says who a route is meant for, never who gets in.
+const saysAdmin = reaches((w) => ADMINISH.test(w.name ?? '') || !!w.args?.some((a) => isStr(a) && ADMINISH.test(a.v)), (v) => opens(v));
 export const adminAt = (facts) => facts.some((f) => (f.eq && f.t && f.eq.some((v) => isStr(v) && ADMINISH.test(v.v)) && f.eq.some((v) => proof(v) === 'yes'))
-  || (f.v && f.t && find(f.v, (w) => ADMINISH.test(w.name ?? '') || (w.args ?? []).some((a) => isStr(a) && ADMINISH.test(a.v))) && proof(f.v) === 'yes')
+  || (f.v && f.t && saysAdmin(f.v) && proof(f.v) === 'yes')
   || (f.is === 'auth' && !!f.against)
   || f.is === 'admin'
   || ranked(f)
@@ -580,7 +586,9 @@ export const writes = (trace) => accesses(trace).filter((o) => o.op.write);
 // every route (a migration, a visit counter). A trail of what happened is
 // kept whoever asks.
 const TRAIL = /audit|(?:^|_)logs?(?:$|_)|activit|analytic|metric|telemetry|visit|(?:^|_)hits?(?:$|_)|page_?view|rate_?limit|throttle/i;
-const trail = (op) => TRAIL.test(op.table ?? '') && !/^(?:delete|remove|destroy|truncate|findByIdAndDelete|findOneAndDelete)/i.test(op.verb) && (/^(?:insert|create|add|put|save)/i.test(op.verb) || /rate_?limit|throttle|hits?$|page_?view|count/i.test(op.table));
+// Wrong tries at a code or a password, counted and forgotten again.
+const TRIES = /(?:unlock|login|failed|verif\w*|password|otp)_?attempts?$/i;
+const trail = (op) => TRIES.test(op.table ?? '') || TRAIL.test(op.table ?? '') && !/^(?:delete|remove|destroy|truncate|findByIdAndDelete|findOneAndDelete)/i.test(op.verb) && (/^(?:insert|create|add|put|save)/i.test(op.verb) || /rate_?limit|throttle|hits?$|page_?view|count/i.test(op.table));
 export const ownWrites = (trace) => writes(trace).filter(({ e, op }) => (e.own || e.mine) && !trail(op));
 
 // Whether a fact says that what was sent carries a signature made with a
@@ -746,7 +754,7 @@ function counted(f, trace = null) {
       if (none && op && !op.keyed && !timed(op)) return false;
       const kept = op && !op.write && trace && bound(f, i) === 'under' && writes(trace).some((q) => q.op.keyed && q.op.table && q.op.table === op.table);
       return kept || op ? kept || COUNT.test(op.table ?? '') || op.write || (op.columns ?? []).some((c) => names.includes(c) && COUNT.test(c)) || names.split(' ').some((n) => COUNT.test(n)) : true;
-    }, ofChange);
+    }, (w) => ofChange(w) || w.name === 'fetch' && !w.recv);
     // left = await env.QUOTA.getByName(ip).spend(): asking takes one.
     if (at && !dataOp(at) && chain(at)[0].v.env && SPENDS.test(at.name ?? '')) return { key: { k: 'arr', items: key } };
     // At least one of something they have, or of an allowance nothing takes from.
@@ -795,6 +803,9 @@ const lookless = (c, trace) => (c?.looks && !limiterCalls(trace).some((q) => /^(
 // Told by something kept, not by what the request sent alone.
 const kept429 = (w) => !!w.call && !w.pure && !never(w) && (!!dataOp(w) || !!limiterCall(w) && !limiterCall(w).looks || !!chain(w)[0].v.env || !(w.args ?? []).some(hasInput) || /limit|count|allow|quota|throttl|recent|attempt|incr|hit/i.test(w.name ?? ''));
 const madeIn = ({ e }, { from, to, first, last }) => (e.v?.nth !== undefined ? e.v.nth > first && e.v.nth <= last : (e.index ?? -1) >= from && e.index < to);
+const ofLock = reaches((w) => /^(?:is_?)?(?:locked|blocked)(?:_?(?:at|until|out))?$/i.test(w.name ?? '') || /^(?:exists|get|has|p?ttl)$/.test(w.name ?? '') && /lock|block/i.test(shape(w.args?.[0]) ?? ''));
+// Locked by one count or by another: which one, the refusal does not say.
+keepEither('lock', (f) => (f.is === 'lock' || f.t && sidesOf(f).some(ofLock) ? { key: f.key, fact: f } : null));
 // Whether requests are counted and refused before index i of the trace.
 export function limitedAt(trace, facts, before = Infinity, what = null) {
   const held = countedBy(facts, trace, what);
@@ -806,7 +817,7 @@ export function limitedAt(trace, facts, before = Infinity, what = null) {
     if (c.bucket && refusals(trace).some((r) => r.status === 429 && r.i > c.i && r.i < before) || c.throws && waited.has(c.v) && (!ignored.has(c.v) || refusals(trace).some((r) => r.status === 429 && r.i < before && madeIn(r, ignored.get(c.v)))) || c.v.missing || refusals(trace).some((r) => r.i < before && [...r.e.facts].some((f) => (f.v || f.eq) && askedOf(f)?.v === c.v))) return { ok: true, key: c.key, name: c.name };
   }
   // An account, or an address, that is locked after so many wrong tries.
-  if (what === 'bad' && refusals(trace).some((r) => r.i < before && [...r.e.facts].some((f) => !facts.has?.(f.key) && sidesOf(f).some((v) => find(v, (w) => /^(?:is_?)?(?:locked|blocked)(?:_?(?:at|until|out))?$/i.test(w.name ?? '') || /^(?:exists|get|has|p?ttl)$/.test(w.name ?? '') && /lock|block/i.test(shape(w.args?.[0]) ?? ''), () => false)))) && operations(trace).some(({ op }) => op?.write && /fail|attempt|tries|lock/i.test(`${op.sql ?? ''} ${(op.columns ?? []).join(' ')} ${op.sql ? '' : op.given.map((g) => shape(g) ?? '').join(' ')} ${op.rows.flatMap((q) => (q.k === 'obj' ? [...q.props.keys()] : [])).join(' ')}`))) return { ok: true, name: 'its own lock' };
+  if (what === 'bad' && refusals(trace).some((r) => r.i < before && [...r.e.facts].some((f) => !facts.has?.(f.key) && (f.is === 'lock' || sidesOf(f).some(ofLock)))) && operations(trace).some(({ op }) => op?.write && /fail|attempt|tries|lock/i.test(`${op.sql ?? ''} ${(op.columns ?? []).join(' ')} ${op.sql ? '' : op.given.map((g) => shape(g) ?? '').join(' ')} ${op.rows.flatMap((q) => (q.k === 'obj' ? [...q.props.keys()] : [])).join(' ')}`))) return { ok: true, name: 'its own lock' };
   // Sent a while ago, and not again so soon.
   for (const r of refusals(trace)) if (r.i < before) for (const f of r.e.facts) { const k = !facts.has?.(f.key) && f.v && ORDER.test(f.v.op ?? '') && cooled(f, trace); if (k) return { ok: true, key: k.key, name: 'its own count' }; }
   let uncounted = null;
