@@ -14,6 +14,7 @@ import { erlangReport, type FakeInspectorPlan, fakeErlang, fakeInspector, fakeIt
 import { runTool } from './index.js';
 import { type Decision, type PermissionRequest, SessionRules } from './permissions.js';
 import type { Prover, ToolContext } from './types.js';
+import { lingers } from '../ui/jobs.js';
 
 const dirs: string[] = [];
 const temp = (name: string) => {
@@ -122,6 +123,14 @@ describe('start_run', { timeout: 30_000 }, () => {
       expect(forModel).toContain("Every finding of Kerckhoffs' is couldn't test: proving on a copy of the app is not available here.");
       expect(forModel).toContain(`No finding of Erlang's was proved or ruled out: ${STATIC_REASON}.`);
     }
+  });
+
+  it("does not leave its inspectors' reads as rows of their own under the input, where their counts would stand beside the run's", async () => {
+    const { ctx } = setup();
+    await start(ctx, { inspectors: ['kerckhoffs', 'erlang'] });
+    const rows = ctx.inspectors!.runs.list();
+    expect(rows.map((r) => [r.label, r.status, 'doing' in r && r.doing])).toEqual([['Kerckhoffs', 'done', 'reading for the run'], ['Erlang', 'done', 'reading for the run']]);
+    expect(rows.filter((r) => lingers(r))).toEqual([]);
   });
 
   it('writes nothing to .git before the person says yes', async () => {

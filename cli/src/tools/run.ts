@@ -184,6 +184,8 @@ function inspectIn(part: Part, folder: string, wt: RunWorktree | undefined, show
       signal: ctx.signal,
     },
     shown,
+    undefined,
+    'reading for the run',
   );
   return done;
 }

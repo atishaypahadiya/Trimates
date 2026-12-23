@@ -11,8 +11,9 @@ import { type AgentRequest, type AgentResult, type CodingAgentRunner, ProcessRun
 export type AgentRun = Job & { kind: 'agent'; timedOut?: boolean; doing?: string };
 
 // An inspector's scan, as a row of the same list: label is the inspector's name, command the folder it
-// scans, found what it found once it has ended.
-export type InspectorRun = Job & { kind: 'inspector'; inspector: string; timedOut?: boolean; found?: string };
+// scans, found what it found once it has ended. doing: set on a scan that is part of a run, whose own block
+// gives the counts; its row goes when it ends, as a fix attempt's does.
+export type InspectorRun = Job & { kind: 'inspector'; inspector: string; timedOut?: boolean; found?: string; doing?: string };
 
 type Entry = { run: AgentRun | InspectorRun; lines: string[]; stop: () => void; done: Promise<unknown> };
 
@@ -56,7 +57,7 @@ export class AgentRuns extends EventEmitter<{ change: [] }> {
   }
 
   // shown: the folder as the person reads it, for the row's output view.
-  inspect(request: Omit<InspectRequest, 'onLine'>, shown: string, runner: typeof inspect = inspect): { run: InspectorRun; done: Promise<InspectorResult> } {
+  inspect(request: Omit<InspectRequest, 'onLine'>, shown: string, runner: typeof inspect = inspect, doing?: string): { run: InspectorRun; done: Promise<InspectorResult> } {
     const lines: string[] = [];
     const handle = runner({ ...request, onLine: (line) => (lines.push(line), this.emit('change')) });
     const run: InspectorRun = {
@@ -72,6 +73,7 @@ export class AgentRuns extends EventEmitter<{ change: [] }> {
       exitCode: null,
       startedAt: Date.now(),
       reported: true,
+      ...(doing ? { doing } : {}),
     };
     const done = handle.done.then((result) => {
       run.endedAt = Date.now();
