@@ -1848,6 +1848,9 @@ const fileOf = (f) => f.where.locations[0].file;
     ['a method that is not one of URLSearchParams\' own', 'const p = new URLSearchParams({ api_key: k }); p.send(); fetch(u, { body: p });', 'api_key:unknown'],
   ];
   for (const [name, src, want] of cases) { const got = reach(src); ok(`url: URLSearchParams ${name}`, got === want, got); }
+  // A JSX attribute's braces are not a statement's.
+  const jsx = [...paramsIn(tokenize('const p = new URLSearchParams({ token: t }); fetch(u, { body: p }); const a = <a href={p.get("token")}>x</a>;', { jsx: true }))].filter((q) => q.how === 'in URLSearchParams').map((q) => `${q.param}:${q.reach}`).join();
+  ok('url: URLSearchParams a value read out of it into JSX', jsx === 'token:unknown', jsx);
 }
 
 // The Postgres client's parts that need no server.

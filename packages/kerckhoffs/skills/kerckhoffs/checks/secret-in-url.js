@@ -151,8 +151,10 @@ const whole = (h, name) => (h.length === 1 && isName(h[0], name))
 // to a callback, so it is never one of these.
 const CHANGES = new Set(['set', 'append', 'delete', 'has', 'sort', 'keys']);
 const READS = new Set(['get', 'getAll', 'values', 'entries']);
-// The edge of a statement; the edge of a template's hole is not one.
-const statementEdge = (t, inHole) => (t ? t.type === 'punct' && ';{}'.includes(t.value) : !inHole);
+// Where a statement starts, and where one ends: only a ; or the end of the file ends one, since a brace may hold
+// an expression, as JSX's do. The edges of a template's hole are neither.
+const startsStatement = (t, inHole) => (t ? t.type === 'punct' && ';{}'.includes(t.value) : !inHole);
+const endsStatement = (t, inHole) => (t ? isPunct(t, ';') : !inHole);
 
 // The uses of a name in a token list, template holes included.
 function* usesOf(toks, name, inHole = false) {
@@ -175,7 +177,7 @@ function* usesOf(toks, name, inHole = false) {
       const m = toks[i + 2].value;
       if (CHANGES.has(m)) continue;
       const end = closing(toks, i + 3);
-      if (READS.has(m) && end > 0 && statementEdge(toks[i - 1], inHole) && statementEdge(toks[end + 1], inHole)) continue;
+      if (READS.has(m) && end > 0 && startsStatement(toks[i - 1], inHole) && endsStatement(toks[end + 1], inHole)) continue;
       // What any other method returns is not the form, so where it goes says nothing of where the form goes.
       yield 'unknown';
       continue;
