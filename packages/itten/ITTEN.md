@@ -244,7 +244,7 @@ The action runs the same check whenever `itten.overrides.json` exists. `fixtures
 
 To silence an inspector check on an element whose override is logged, add `data-itten-ignore="<check>"` to it, for example `data-itten-ignore="near-miss-edge"`. It skips that check on that element only; add `data-itten-ignore-subtree` as well to skip it on everything inside the element. The report counts ignored elements, so an ignore without a matching override entry is easy to find.
 
-Overrides are also how Itten learns. Once a month, `scripts/telemetry.js` reads `itten.overrides.json` from each public repository of Itten's owner that includes Itten as a submodule, and nothing else from those repositories. A rule overridden in three or more projects gets an issue in Itten with the reasons side by side, since a rule that many projects set aside is a rule to rewrite. The latest run is in `research/telemetry.md`.
+Overrides are also how Itten learns. When its workflow is started by hand, `scripts/telemetry.js` reads `itten.overrides.json` from each public repository of Itten's owner that includes Itten as a submodule, and nothing else from those repositories. A rule overridden in three or more projects gets an issue in Itten with the reasons side by side, since a rule that many projects set aside is a rule to rewrite. The latest run is in `research/telemetry.md`.
 
 ## What else is in Itten
 

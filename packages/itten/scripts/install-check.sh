@@ -1,29 +1,36 @@
 #!/usr/bin/env bash
-# Release step 7 (docs/RELEASING.md): install a tag as the README says, in a new project, then check that it runs.
-# Usage: bash scripts/install-check.sh <tag> <new directory> [--break-font]
+# Release step 7 (docs/RELEASING.md): install a tag of the Trimates repository, where Itten lives, in a new
+# project, then check that it runs. Itten's tags are itten-vX.Y.Z; vX.Y.Z there belongs to Trimates.
+# Usage: bash scripts/install-check.sh itten-vX.Y.Z <new directory> [--break-font]
+#
+# Tags from before Itten moved in, itten-v0.7.0 and earlier, hold Itten at the top of the tree; later ones hold it
+# at packages/itten. Either way the project gets it at itten/, which the commands below use.
 #
 # The inspection is of the fixtures' clean twin, served from Itten's root so its fonts load, against the fixtures'
 # system file: a clean install reports nothing, so any finding fails the check and is printed. --break-font points
 # one of the twin's fonts at a file that does not exist, to show the check fails and names the finding.
 set -uo pipefail
-TAG="${1:?usage: install-check.sh <tag> <new directory> [--break-font]}"
-DIR="${2:?usage: install-check.sh <tag> <new directory> [--break-font]}"
+TAG="${1:?usage: install-check.sh itten-vX.Y.Z <new directory> [--break-font]}"
+DIR="${2:?usage: install-check.sh itten-vX.Y.Z <new directory> [--break-font]}"
 BREAK="${3:-}"
 PORT="${PORT:-4173}"
 fails=0
 fail() { echo "FAIL  $*"; fails=$((fails + 1)); }
 step() { echo "\$ $*"; }
 
+[[ "$TAG" =~ ^itten-v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "install-check.sh: $TAG is not an Itten tag; Itten's are itten-vX.Y.Z, and vX.Y.Z belongs to Trimates"; exit 64; }
+VERSION="${TAG#itten-v}"
 [ -e "$DIR" ] && { echo "install-check.sh: $DIR exists; give a new directory"; exit 64; }
 mkdir -p "$DIR" && cd "$DIR" && git init -q -b main . || exit 1
 SERVER=
 trap '[ -n "$SERVER" ] && kill "$SERVER" 2>/dev/null' EXIT
 
-step "git submodule add https://github.com/atishaypahadiya/Itten itten"
-git submodule add -q https://github.com/atishaypahadiya/Itten itten || { fail "the submodule was not added"; exit 1; }
-step "git -C itten checkout $TAG"
-git -C itten -c advice.detachedHead=false checkout -q "$TAG" || { fail "$TAG cannot be checked out"; exit 1; }
-SHA="$(git -C itten rev-parse HEAD)"
+step "git clone --depth 1 --branch $TAG https://github.com/atishaypahadiya/Trimates.git .trimates"
+git -c advice.detachedHead=false clone -q --depth 1 --branch "$TAG" https://github.com/atishaypahadiya/Trimates.git .trimates || { fail "$TAG cannot be cloned"; exit 1; }
+if [ -d .trimates/packages/itten ]; then FROM=.trimates/packages/itten; else FROM=.trimates; fi
+step "ln -s $FROM itten"
+ln -s "$FROM" itten || { fail "itten/ could not be made"; exit 1; }
+SHA="$(git -C .trimates rev-parse HEAD)"
 echo "itten at $SHA"
 
 step "(cd itten && npm ci && npx playwright install chromium webkit)"
@@ -31,7 +38,7 @@ step "(cd itten && npm ci && npx playwright install chromium webkit)"
 
 step "node itten/inspector/inspect.js --version"
 v="$(node itten/inspector/inspect.js --version)"; echo "$v"
-[ "$v" = "itten ${TAG#v} $SHA" ] || fail "--version printed \"$v\", not \"itten ${TAG#v} $SHA\""
+[ "$v" = "itten $VERSION $SHA" ] || fail "--version printed \"$v\", not \"itten $VERSION $SHA\""
 
 if [ "$BREAK" = "--break-font" ]; then
   sed -i.orig 's#atkinson-hyperlegible-next-latin-wght-normal\.woff2#no-such-font.woff2#' itten/fixtures/fixture.css

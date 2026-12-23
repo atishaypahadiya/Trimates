@@ -1,8 +1,7 @@
-// The monthly telemetry workflow (.github/workflows/itten-telemetry.yml at the monorepo's top), as far as
+// The override telemetry workflow (.github/workflows/itten-telemetry.yml at the monorepo's top), as far as
 // it can be tested inside this repository: nothing here reaches GitHub.
-// - When it runs: one schedule, once a month (a day of the month from 1 to
-//   28, any month, any weekday), and by hand. Controls: a daily and a weekly
-//   cron are caught.
+// - When it runs: only when a person starts it by hand. It writes issues, and in the monorepo a schedule
+//   would run it for Trimates' owner on Itten's behalf, so it has none.
 // - What it may do: read the repository, and write issues; nothing else.
 // - Its first step's command, with a local folder in place of GitHub
 //   (--from), writes the report and the JSON the second step reads.
@@ -10,8 +9,7 @@
 //   the PATH that records its arguments: a rule flagged and no open issue
 //   opens one; an open issue is edited, flagged or not; nothing flagged and
 //   no issue does neither. The job summary gets the report each time.
-// Not tested, and not testable from here: that GitHub starts the schedule,
-// and the issue as GitHub stores it (docs/CONTRACT.md, "Continuous
+// Not tested, and not testable from here: the issue as GitHub stores it (docs/CONTRACT.md, "Continuous
 // integration").
 // Usage: node scripts/telemetry-test.js
 // Exports run() for scripts/check.js; it returns the failures.
@@ -26,17 +24,6 @@ import { triggers } from './ci-test.js';
 import { readArgs } from '../inspector/usage.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
-
-// Why a cron expression does not run exactly once a month; null when it does.
-export function notMonthly(cron) {
-  const f = String(cron).trim().split(/\s+/);
-  if (f.length !== 5) return `"${cron}" does not have five fields`;
-  const [min, hour, dom, month, dow] = f;
-  if (!/^\d+$/.test(min) || !/^\d+$/.test(hour)) return `"${cron}" does not name one minute of one hour`;
-  if (!/^\d+$/.test(dom) || Number(dom) < 1 || Number(dom) > 28) return `"${cron}" does not name one day of the month from 1 to 28`;
-  if (month !== '*' || dow !== '*') return `"${cron}" is limited to some months or weekdays`;
-  return null;
-}
 
 // The `run: |` block of the step with this name, without its indent.
 export function stepScript(text, name) {
@@ -58,12 +45,9 @@ export function run() {
 
   // When it runs.
   const on = triggers(text) ?? [];
-  const crons = on.map((l) => l.match(/cron:\s*'([^']+)'/)?.[1]).filter(Boolean);
-  if (crons.length !== 1) fails.push(`telemetry.yml has ${crons.length} schedules, not 1`);
-  for (const c of crons) { const why = notMonthly(c); if (why) fails.push(`telemetry.yml: ${why}`); }
+  if (on.some((l) => /^  schedule:/.test(l) || /cron:/.test(l))) fails.push('telemetry.yml has a schedule; it runs only when started by hand');
   if (!on.some((l) => /^  workflow_dispatch:/.test(l))) fails.push('telemetry.yml cannot be started by hand (workflow_dispatch)');
-  if (on.some((l) => /^  (push|pull_request|pull_request_target):/.test(l))) fails.push('telemetry.yml runs on a push or a pull request; it writes issues, and belongs on the schedule only');
-  if (notMonthly('17 6 1 * *') || !notMonthly('17 6 * * *') || !notMonthly('17 6 * * 1') || !notMonthly('17 6 31 * *') || !notMonthly('*/5 6 1 * *')) fails.push('notMonthly: a monthly cron is refused, or a daily, weekly, day-31 or every-five-minutes one is accepted');
+  if (on.some((l) => /^  (push|pull_request|pull_request_target):/.test(l))) fails.push('telemetry.yml runs on a push or a pull request; it writes issues, and runs only when started by hand');
 
   // What it may do.
   const perms = [...text.matchAll(/^\s+(contents|issues|pull-requests|actions|packages|id-token|deployments|statuses|checks|security-events|pages|discussions):\s*(\S+)/gm)].map((m) => `${m[1]}: ${m[2]}`);
@@ -133,6 +117,6 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   readArgs(process.argv.slice(2), { name: 'telemetry-test.js', usage: 'node scripts/telemetry-test.js' });
   const fails = run();
   for (const f of fails) console.log(`FAIL  ${f}`);
-  console.log(fails.length ? `${fails.length} failure(s).` : 'The telemetry workflow runs once a month and by hand, may only write issues, and opens or updates one issue as its script says.');
+  console.log(fails.length ? `${fails.length} failure(s).` : 'The telemetry workflow runs only when started by hand, may only write issues, and opens or updates one issue as its script says.');
   process.exit(fails.length ? 1 : 0);
 }

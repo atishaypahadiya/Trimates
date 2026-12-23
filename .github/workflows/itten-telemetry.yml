@@ -1,11 +1,10 @@
-# Once a month, reads the overrides of every public repository of this
+# When started by hand, reads the overrides of every public repository of this
 # repository's owner that includes Itten as a submodule, and opens or updates
-# one issue when a rule is overridden in three or more projects.
+# one issue when a rule is overridden in three or more projects. It has no
+# schedule: in this repository a schedule would open issues for Trimates.
 name: Itten Override telemetry
 
 on:
-  schedule:
-    - cron: '17 6 1 * *'
   workflow_dispatch:
 
 permissions:
