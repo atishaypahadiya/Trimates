@@ -177,7 +177,7 @@ export class Evaluator {
         // One statement that cannot be run does not lose the rest.
         try { this.exec(s, mod.env); } catch (e) {
           if (e instanceof Spent) { this.fw.lost?.({ why: e.why, ...this.at(s), spent: true }, this); break; }
-          if (!(e instanceof Thrown)) throw e;
+          if (!(e instanceof Thrown)) this.fw.lost?.({ why: `an error stopped its reading (${describe(e)})`, ...this.at(s), spent: true }, this);
         }
       }
     } finally {
@@ -797,6 +797,7 @@ export class Evaluator {
       const all = this.items(v);
       if (all) items.push(...all); else { items.push({ ...x({ name: '...', deps: [v], spreadOf: v }) }); open = true; }
     }
+    if (items.length > 10_000) return arr([x({ name: '...', deps: items.slice(0, 100) })], true);
     return arr(items, open);
   }
 

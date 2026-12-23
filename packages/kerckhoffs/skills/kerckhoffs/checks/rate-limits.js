@@ -115,10 +115,10 @@ function judgeRoutes(root, push, notes, openAuth, unused) {
     return true;
   });
   each('costly-unlimited', (r, unknown) => {
-    if (isAuth(r) || adminAt([], r.path)) return false;
+    if (isAuth(r)) return false;
     for (const { e, i } of operations(r.trace)) {
       const c = costs(e.v);
-      if (!c || adminAt(e.facts, r.path)) continue;
+      if (!c || adminAt(e.facts)) continue;
       const limit = limitedAt(r.trace, e.facts, i);
       if (limit.ok) continue;
       if (limit.maybe) { unknown(limit.maybe); continue; }

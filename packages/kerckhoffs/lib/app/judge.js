@@ -180,7 +180,8 @@ function ranked(f) {
 
 const ADMINISH = /^(?:is_?)?(?:admin|staff|superuser|super_?admin|owner|moderator|root|operator|maintainer)/i;
 // Whether only an administrator gets here: by a role checked on the caller.
-export const adminAt = (facts, path = '') => /(?:^|\/)(?:admin|staff|internal|backoffice)(?:\/|$)/i.test(path) || facts.some((f) => (f.eq && f.t && f.eq.some((v) => isStr(v) && ADMINISH.test(v.v)) && f.eq.some((v) => proof(v) === 'yes'))
+// The path says who a route is meant for, never who gets in.
+export const adminAt = (facts) => facts.some((f) => (f.eq && f.t && f.eq.some((v) => isStr(v) && ADMINISH.test(v.v)) && f.eq.some((v) => proof(v) === 'yes'))
   || (f.v && f.t && find(f.v, (w) => ADMINISH.test(w.name ?? '') || (w.args ?? []).some((a) => isStr(a) && ADMINISH.test(a.v))) && proof(f.v) === 'yes')
   || (f.is === 'auth' && !!f.against)
   || ranked(f)

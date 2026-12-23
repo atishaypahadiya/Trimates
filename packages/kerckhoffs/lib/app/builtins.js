@@ -2,7 +2,7 @@
 // one place to another: what lib/app/evaluate.js needs so that a request's
 // field stays that field through String(), trim(), a map() or a Promise.
 
-import { con, UNDEF, NULL, x, nat, obj, arr, promise, settled, any, alts, NONE, union, truth, isStr, could } from './values.js';
+import { con, UNDEF, NULL, x, nat, obj, arr, promise, settled, any, alts, NONE, union, truth, isStr, could, quick, LONGEST } from './values.js';
 import { Thrown } from './evaluate.js';
 
 // Methods that turn a value into another form of itself, decide nothing and
@@ -13,11 +13,8 @@ const CONVERT = new Set(['toString', 'trim', 'trimStart', 'trimEnd', 'toLowerCas
 // v in another form: still the request's field.
 export const same = (v, name) => (v.k === 'c' ? v : x({ name, conv: true, deps: [v] }));
 
-// A pattern that cannot take exponential time: no group is repeated and
-// nothing refers back. Anything else of the project's is never run.
-const plainPattern = (p) => p.length < 300 && !/\)[*+{?]|\\[1-9k]|\(\?</.test(p);
 function matches(re, v) {
-  if (!isStr(v) || v.v.length > 300 || !plainPattern(re.v)) return null;
+  if (!isStr(v) || !quick(re.v, v.v.length)) return null;
   try { return new RegExp(re.v, re.flags.replace(/[gy]/g, '')).test(v.v); } catch { return null; }
 }
 
@@ -30,7 +27,7 @@ function stringMethod(ev, o, k) {
     const a = args.map((q) => (q.k === 'c' ? q.v : undefined));
     if (o.k === 'c' && typeof o.v === 'string') {
       const s = o.v;
-      const all = args.every((q) => q.k === 'c');
+      const all = args.every((q) => q.k === 'c') && s.length * Math.max(1, ...args.map((q) => String(q.v).length)) <= LONGEST && !(k === 'normalize' && args.length);
       if (all && ['startsWith', 'endsWith', 'includes', 'indexOf', 'lastIndexOf', 'slice', 'substring', 'substr', 'trim', 'trimStart', 'trimEnd', 'toLowerCase', 'toUpperCase', 'charAt', 'at', 'concat', 'toString', 'normalize', 'localeCompare', 'replace', 'replaceAll'].includes(k)) return con(s[k](...a));
       if (all && k === 'split') return arr(s.split(...a).map(con));
       if (all && (k === 'padStart' || k === 'padEnd') && a[0] < 1000) return con(s[k](...a));

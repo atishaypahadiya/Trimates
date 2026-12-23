@@ -3,6 +3,8 @@
 // the other receives. Segments as hono/utils/url.js splits them; checked
 // against Hono's own routers, 4 and 5, by scripts/app-test.js.
 
+import { quick } from './values.js';
+
 export function mergePath(base, sub) {
   return `${base[0] === '/' ? '' : '/'}${base}${sub === '/' ? '' : `${base.at(-1) === '/' ? '' : '/'}${sub[0] === '/' ? sub.slice(1) : sub}`}`;
 }
@@ -42,7 +44,6 @@ export function expand(path) {
 
 // A parameter's pattern is run on a literal only when it cannot take
 // exponential time.
-const simple = (re) => re.length < 120 && !/\)[*+{?]|\\[1-9k]|\(\?</.test(re);
 const REST = /^\.[+*]$/;
 // A pattern that can hold a slash takes more than one segment.
 const wide = (s) => !!s?.re && /\/|\.[*+]|\[\^/.test(s.re);
@@ -65,7 +66,7 @@ function one(a, b) {
       if (r.lit === '') return 'no';
       if (!p.re) continue;
       if (r.lit !== undefined) {
-        if (!simple(p.re)) { out = 'maybe'; continue; }
+        if (!(p.re.length < 120 && quick(p.re, r.lit?.length))) { out = 'maybe'; continue; }
         let hit;
         try { hit = new RegExp(`^(?:${p.re})$`).test(r.lit); } catch { out = 'maybe'; continue; }
         if (!hit) return 'no';
@@ -76,7 +77,7 @@ function one(a, b) {
     }
     if (r.lit !== undefined) { if (r.lit !== p.lit) return 'no'; continue; }
     if (p.lit === '') return 'no';
-    if (r.re && simple(r.re)) { try { if (!new RegExp(`^(?:${r.re})$`).test(p.lit)) return 'no'; } catch { out = 'maybe'; continue; } }
+    if (r.re && r.re.length < 120 && quick(r.re, p.lit?.length)) { try { if (!new RegExp(`^(?:${r.re})$`).test(p.lit)) return 'no'; } catch { out = 'maybe'; continue; } }
     out = out === 'maybe' ? out : 'part';
   }
   if (b.length > a.length) {

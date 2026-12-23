@@ -54,7 +54,7 @@ const PUBLIC = /^\/?$|^\/?\*$|(?:^|\/)(?:health\w*|healthz|livez|readyz|ready|li
 
 export function run(root) {
   const findings = [];
-  const notes = [];
+  const notes = [...apps(root).notes];
   const gaps = [];
   const report = (file, key, how, open, locations) => {
     const listed = open.slice(0, 5).map((r) => `${r.method} ${r.path} (line ${r.line})`).join(', ') + (open.length > 5 ? `, and ${open.length - 5} more` : '');

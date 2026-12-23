@@ -33,11 +33,23 @@ export function apps(root) {
   const scan = currentScan();
   const cache = scan ? CACHE.get(scan) ?? CACHE.set(scan, new Map()).get(scan) : loose;
   if (!cache.has(root)) {
-    cache.set(root, read(root));
+    cache.set(root, whole(root));
     // With no scan to outlive, no longer than the check that is running.
     if (!scan) queueMicrotask(() => loose.clear());
   }
   return cache.get(root);
+}
+
+// Files are read as strangers write them: an error of the reader's own is a
+// project it did not judge, said once for each file, never an empty one.
+function whole(root) {
+  try { return read(root); } catch (e) {
+    if (process.env.KERCKHOFFS_DEBUG) throw e;
+    const files = mentions(root).filter((f) => !TEST.test(f.file));
+    const used = FRAMEWORKS.filter((f) => files.some((o) => o.frameworks.includes(f)));
+    const unread = files.map((f) => ({ framework: f.frameworks[0].name, method: null, path: null, file: f.file, line: 1, column: 1, whole: true, why: `an error stopped the reading of the project (${describe(e)})` }));
+    return { ...EMPTY, used: used.map((f) => f.id), projects: new Set(files.map((f) => projectOf(root, f.file) ?? '.')), unread, notes: [], claimed: new Map() };
+  }
 }
 
 // Files that import one of the frameworks: [{ file, text, frameworks }].
@@ -107,7 +119,7 @@ function read(root) {
   const byFile = new Map(own.map((o) => [o.file, o]));
   uncalled(ev, own, web);
 
-  const result = { used: used.map((f) => f.id), projects: new Set(files.map((f) => projectOf(root, f.file) ?? '.')), routes: [], unread, errors: [], notes: [], claimed: new Map(), ev, web, modules };
+  const result = { used: used.map((f) => f.id), projects: new Set(own.map((f) => projectOf(root, f.file) ?? '.')), routes: [], unread, errors: [], notes: [], claimed: new Map(), ev, web, modules };
   const claim = (file, line) => { if (!result.claimed.has(file)) result.claimed.set(file, new Set()); result.claimed.get(file).add(line); };
   if (tests.length) result.notes.push(`${tests.length === 1 ? `${tests[0].file} is a test and builds` : `${tests.length} test files build`} a web app of ${tests.length === 1 ? 'its' : 'their'} own: ${tests.length === 1 ? 'its' : 'their'} routes were not judged`);
 
@@ -171,8 +183,7 @@ function uncalled(ev, own, web) {
           return app;
         });
         try { if (f.k === 'fn') ev.call(f, args, f.node); else ev.construct(f, args, f.node); } catch (e) {
-          if (!(e instanceof Thrown) && !(e instanceof Spent)) throw e;
-          if (e instanceof Spent) web.lost({ why: e.why, file, line: f.node.loc.start.line, column: 1, spent: true });
+          if (!(e instanceof Thrown)) web.lost({ why: e instanceof Spent ? e.why : `an error stopped its reading (${describe(e)})`, file, line: f.node.loc.start.line, column: 1, spent: true });
         }
         ev.trail.length = 0;
         Object.assign(ev, at);

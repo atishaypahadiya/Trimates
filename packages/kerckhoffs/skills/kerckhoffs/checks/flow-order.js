@@ -144,7 +144,7 @@ export function run(root) {
   const meta = { rule: 'INP-04', strength: 'MUST', cwe: ['CWE-841'], asvs: ['v5.0.0-2.3.1'], top10: ['A06:2025'] };
   findings.push(...judgeApps(root, CHECK, meta, 'whether they mark an order paid without the payment provider saying so', (r, unknown) => {
     for (const { e, i, op } of rowsWritten(r.trace)) {
-      if (!marksPaid(op, r.path) || adminAt(e.facts, r.path)) continue;
+      if (!marksPaid(op, r.path) || adminAt(e.facts)) continue;
       judged++;
       const c = confirmation(r.trace, e.facts, i);
       if (c.maybe) { unknown(c.maybe); continue; }

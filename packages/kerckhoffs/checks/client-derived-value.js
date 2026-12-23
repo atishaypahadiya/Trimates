@@ -83,7 +83,7 @@ function derivedIn(value, e, paying) {
 function judge(r, report) {
   for (const { e, op } of operations(r.trace)) {
     const pays = !op && /^(?:create|update|confirm|capture)$/.test(e.v.name ?? '') && PAYING.test(chain(e.v).map((l) => l.name).join('.'));
-    if (!(op?.write || pays) || adminAt(e.facts, r.path)) continue;
+    if (!(op?.write || pays) || adminAt(e.facts)) continue;
     const paying = pays || PAYING.test(`${r.path} ${op.table ?? ''}`);
     const found = (pays ? e.v.args ?? [] : op.rows).flatMap((v) => derivedIn(v, e, paying));
     if (!found.length) continue;

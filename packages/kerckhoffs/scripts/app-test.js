@@ -12,7 +12,8 @@ import { fileURLToPath } from 'node:url';
 import { parseText } from '../lib/parse.js';
 import { covers, mergePath, plain, prefix } from '../lib/app/paths.js';
 import { apps } from '../lib/app/index.js';
-import { authAt, answers, limitedAt } from '../lib/app/judge.js';
+import { adminAt, authAt, answers, limitedAt } from '../lib/app/judge.js';
+import { con, could, quick, text, x } from '../lib/app/values.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 let failed = 0;
@@ -152,6 +153,37 @@ reads('paths only a split tsconfig names', {
   const many = Array.from({ length: 30 }, (_, i) => `if (c.req.query('q') === '${i}') return c.text('${i}', 400);`).join('\n');
   const r = build({ 'src/index.ts': `${H}const app = new Hono()\napp.get('/', (c) => {\n${many}\nreturn c.text('x') })\nexport default app\n` });
   ok('answers: every one of many is kept', r.routes[0].trace.events.filter((e) => e.type === 'respond' && e.v.k === 'resp').length === 31);
+}
+
+// Projects are written by strangers: none may stop a scan, slow it or empty it.
+{
+  const hole = (from) => x({ name: 'h', src: { in: from, path: ['h'] } });
+  const began = Date.now();
+  const long = text(Array.from({ length: 60 }, (_, i) => (i % 2 ? con('a') : hole('query'))));
+  ok('hostile: a text of many holes is compared at once', !could(long, `${'a'.repeat(4000)}b`) && !could(text([con('/x/'), hole('param')]), '/x/a/b') && could(text([con('/x/'), hole('param')]), '/x/a') && !could(text([con('/x/'), hole('param')]), '/x/'));
+  for (const [re, on, want] of [['^[a-z0-9-]+$', 40, true], ['^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$', 60, true], ['a*a*a*a*a*b', 40, false], ['(a+)+$', 40, false], [`${'a?'.repeat(30)}${'a'.repeat(30)}`, 30, false], [`${'(a|a)'.repeat(30)}b`, 30, false], ['^(?:a|b)$', 5, true]]) ok(`hostile: the pattern ${re.slice(0, 24)} is ${want ? 'run' : 'left'}`, quick(re, on) === want);
+  ok('hostile: and takes no time', Date.now() - began < 1000, `${Date.now() - began} ms`);
+}
+for (const [name, line] of [
+  ['a text that doubles', "let s = 'aaaaaaaaaa'; for (const i of [1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28]) s = s + s + 'aaaaaaaaaa'"],
+  ['a list that doubles', "let l = [1,2,3,4]; for (const i of [1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24]) l = [...l, ...l]"],
+  ['a form no text has', "const n = 'a'.normalize('nope')"],
+  ['replacing until it is huge', "const b = 'aaaaaaaaaaaaaaaaaaaa'; let r = b; for (const i of [1,2,3,4,5,6,7,8]) r = r.replaceAll('a', b)"],
+]) {
+  const r = build({ 'src/index.ts': `${H}${line}\nconst app = new Hono()\napp.get('/', (c) => c.text('x'))\nexport default app\n` });
+  ok(`hostile: ${name} does not lose the routes`, same(list(r), ['GET /']) && !unread(r).length, JSON.stringify([list(r), unread(r)]));
+}
+{
+  const nested = build({ 'src/index.ts': `${H}const app = new Hono()\napp.get('/', (c) => c.text('x'))\nconst deep = ${'('.repeat(9000)}1${')'.repeat(9000)}\nexport default app\n` });
+  ok('hostile: a file nested too deep is named, not passed over', list(nested).length + unread(nested).length > 0, JSON.stringify([list(nested), unread(nested)]));
+}
+{
+  const r = build({ 'src/index.ts': `${H}import { jwt } from 'hono/jwt'\nconst app = new Hono()\napp.use(jwt({ secret: process.env.S!, alg: 'HS256' }))\napp.get('/admin/users/:id', (c) => c.text('x'))\nexport default app\n` });
+  ok('proof: /admin in a path is no proof of an administrator', !adminAt(answers(r.routes[0].trace)[0].facts));
+}
+{
+  const r = build({ 'src/index.ts': 'export const x = 1\n', 'test/app.test.ts': `${H}new Hono().get('/', (c) => c.text('x'))\n` });
+  ok('projects: an app only a test builds does not make the project one that was read', !r.projects.size && !r.routes.length && r.notes.length === 1);
 }
 
 rmSync(DIR, { recursive: true, force: true });

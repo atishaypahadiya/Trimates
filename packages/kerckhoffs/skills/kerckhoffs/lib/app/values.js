@@ -166,14 +166,38 @@ export function text(parts) {
     else if (p.k === 'tpl') p.parts.forEach(add);
     else add(p);
   }
+  if (out.reduce((n, p) => n + (typeof p === 'string' ? p.length : 0), 0) > LONGEST) return x({ name: 'a very long text', deps: out.filter((p) => typeof p !== 'string') });
   return out.every((p) => typeof p === 'string') ? con(out.join('')) : { k: 'tpl', parts: out };
 }
 // Whether a text with holes could be this one.
 export function could(v, s) {
   if (v.k !== 'tpl') return true;
-  const re = v.parts.map((p) => (typeof p !== 'string' ? (p.src?.in === 'param' ? '[^/]+' : '[^]*') : p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))).join('');
-  return new RegExp(`^${re}$`).test(s);
+  // Every place each part could end, not a regular expression: a text with
+  // many holes would make one try every way to share it out.
+  let ends = new Set([0]);
+  for (const p of v.parts) {
+    const next = new Set();
+    if (typeof p === 'string') { for (const at of ends) if (s.startsWith(p, at)) next.add(at + p.length); }
+    else if (p.src?.in === 'param') { let open = false; for (let i = 0; i < s.length; i++) { open = (open || ends.has(i)) && s[i] !== '/'; if (open) next.add(i + 1); } }
+    else if (ends.size) for (let i = Math.min(...ends); i <= s.length; i++) next.add(i);
+    ends = next;
+  }
+  return ends.has(s.length);
 }
+// Whether a pattern of the project's can be run on a text of this length
+// without taking long: no group repeated, nothing referring back, and few
+// places where it could try again. One that cannot is never run.
+export function quick(re, length = 0) {
+  if (re.length >= 300 || length > 300 || /\)[*+{?]|\\[1-9k]|\(\?</.test(re)) return false;
+  const bare = re.replace(/\\./g, '_').replace(/\[[^\]]*\]/g, '_');
+  const open = (bare.match(/[*+]|\{\d*,/g) ?? []).length;
+  const perhaps = (bare.match(/\?/g) ?? []).length;
+  const groups = (bare.match(/\(/g) ?? []).length;
+  return open <= (length > 100 ? 2 : 3) && perhaps <= 8 && (groups <= 4 || !bare.includes('|'));
+}
+// A text the project builds is kept whole up to here; one that keeps
+// doubling would fill the memory.
+export const LONGEST = 100_000;
 export const shape = (v) => (isStr(v) ? v.v : v?.k === 'tpl' ? v.parts.map((p) => (typeof p === 'string' ? p : '${}')).join('') : null);
 
 // Every value a value is made of, itself included, each once; stop(v) true

@@ -188,7 +188,6 @@ const requestId = (v) => find(v, (w) => ['param', 'body', 'query'].includes(w.sr
 // nothing ties to the caller: { found, judged }.
 function judge(r, unknown, columnsOf, owned) {
   let judged = 0;
-  if (adminAt([], r.path)) return { judged };
   const all = accesses(r.trace);
   const loads = (v, but) => all.some(({ e }) => e.v !== but && find(v, (w) => w === e.v));
   // A fact that ties the caller to the record, or to its id.
@@ -204,7 +203,7 @@ function judge(r, unknown, columnsOf, owned) {
     if (!id) continue;
     const auth = authAt(r.trace, e.facts, i);
     if (!auth.ok) { if (auth.maybe) unknown(auth.maybe); continue; }
-    if (auth.kind === 'secret' || adminAt(e.facts, r.path)) continue;
+    if (auth.kind === 'secret' || adminAt(e.facts)) continue;
     judged++;
     // Scoped in the query, or run as the caller (row-level security).
     if (op.given.some((v) => find(v, isCaller)) || find(op.links[0].v, (w) => credential(w)) || (op.sql && /auth\.uid\(\)/.test(op.sql))) continue;
