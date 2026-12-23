@@ -80,7 +80,12 @@ const valueOf = (arg: string) => /^--?[\w-]+=(.*)$/.exec(arg)?.[1] ?? arg;
 
 // The app, or why it can't be told.
 type Opinion = { app: string } | { why: string };
-type Ctx = { pkgs: Map<string, Pkg>; ownerOf: (f: string) => string };
+// left: the steps still to be read. The repository writes the scripts, so the reading is bounded in all, not
+// only in depth: one script can start many others.
+type Ctx = { pkgs: Map<string, Pkg>; ownerOf: (f: string) => string; left: number };
+const STEPS = 200;
+const MAX_COMMAND = 4096;
+const TOO_MUCH = 'runs more scripts than Trimates reads';
 
 // Which app the VM's evidence says answered on the port. From the process holding the port up through its
 // parents, the first that points into one app decides: by its working folder, or by a path among its arguments,
@@ -302,6 +307,7 @@ function servers(words: string[], cwd: string): Step[] | { why: string } {
 }
 
 function startedBy(command: string, cwd: string, ctx: Ctx, depth: number): Opinion {
+  if (command.length > MAX_COMMAND) return { why: TOO_MUCH };
   const words = tokens(command);
   if (!words) return { why: 'uses shell syntax Trimates does not follow' };
   const found = servers(words, cwd);
@@ -309,6 +315,7 @@ function startedBy(command: string, cwd: string, ctx: Ctx, depth: number): Opini
   if (!found.length) return { why: 'has no part that reads as a server' };
   const apps = new Set<string>();
   for (const s of found) {
+    if (--ctx.left < 0) return { why: TOO_MUCH };
     const one = stepApp(s, ctx, depth);
     if ('why' in one) return one;
     apps.add(one.app);
@@ -387,13 +394,12 @@ function context(folder: string): Ctx & { dirs: string[] } {
     const f = clean(file);
     return dirs.find((d) => d !== '' && (f === d || f.startsWith(`${d}/`))) ?? '';
   };
-  return { pkgs, ownerOf, dirs };
+  return { pkgs, ownerOf, dirs, left: STEPS };
 }
 
 // What the start command alone says, as `${start} ${why}` when it can't say.
 export function readStart(folder: string, start: string): Opinion {
-  const ctx = context(folder);
-  const read = startedBy(start, '', ctx, 0);
+  const read = startedBy(start, '', context(folder), 0);
   return 'why' in read ? { why: `${start} ${read.why}` } : read;
 }
 

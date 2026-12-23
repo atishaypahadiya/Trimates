@@ -183,6 +183,16 @@ describe('what the start command says, and which app a finding is in', () => {
     expect(readStart(dir, 'cd /srv/app/apps/api && node server.js')).toEqual({ why: "cd /srv/app/apps/api && node server.js changes to a folder Trimates can't follow" });
   });
 
+  it('stops reading scripts that fan out, rather than following each one', () => {
+    const fan = (n: string) => Array.from({ length: 40 }, () => `npm run ${n} &`).join(' ') + ' wait';
+    const dir = repo({ ...TWO, 'package.json': { workspaces: ['apps/*'], scripts: { start: fan('a'), a: fan('b'), b: fan('c'), c: fan('d'), d: 'node apps/api/server.js' } } });
+    const from = Date.now();
+    expect(readStart(dir, 'npm start')).toEqual({ why: 'npm start runs more scripts than Trimates reads' });
+    expect(Date.now() - from).toBeLessThan(2000);
+    const long = repo({ ...TWO, 'package.json': { workspaces: ['apps/*'], scripts: { start: `node apps/api/server.js ${'x'.repeat(5000)}` } } });
+    expect(readStart(long, 'npm start')).toEqual({ why: 'npm start runs more scripts than Trimates reads' });
+  });
+
   it('puts each file in the app whose package.json is nearest above it', () => {
     const scope = appScope(repo(GROSHER), 'npm run dev', undefined);
     expect(scope.ownerOf('apps/resolver/scripts/ollama-gate.mjs')).toBe('apps/resolver');
