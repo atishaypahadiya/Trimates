@@ -183,7 +183,7 @@ function plainly(v) {
 // end, or lets any character stand for a dot, passes an address made for it.
 // Names anyone can take: https://anything.vercel.app.
 const openHost = (h) => !!suffixSection(h.replace(/^\.+/, '').replace(/^https?:\/\//, ''));
-const openTail = (re) => { const m = re.match(/[*+}]\)?((?:\\\.[\w-]+)+)\$$/); return !!m && openHost(m[1].replace(/\\/g, '')); };
+const openTail = (re) => { const m = re.match(/[*+})?\]]((?:\\\.|[\w-])+)\$$/); return !!m && openHost(m[1].replace(/\\/g, '')); };
 const whole = (re) => !openTail(re) && /^\^/.test(re) && /\$$/.test(re) && !/(?<!\\)\.(?![*+]?\)?\$)/.test(re.replace(/\[(?:\\.|[^\]\\])*\]/g, '')) && !/(?<!\\)\.[*+]/.test(re.replace(/\[(?:\\.|[^\]\\])*\]/g, ''));
 const nullListed = (v) => v.k === 'arr' && v.items.some((i) => isStr(i) && i.v === 'null');
 

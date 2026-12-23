@@ -42,6 +42,28 @@ model Member {
 @@ shared s5
 import { Pool } from 'pg'
 export const pool = new Pool()
+@@ shared s6
+model User {
+  id String @id
+  role String
+  apiKey String?
+}
+model Note {
+  id String @id
+  userId String
+  title String
+}
+model Project {
+  id String @id
+  orgId String
+  name String
+}
+model Comment {
+  id String @id
+  noteId String
+  userId String
+  body String
+}
 @@ app h-cs-bodypresent | csrf
 @@ file package.json
 {
@@ -2825,3 +2847,3148 @@ export default app
 @@ file src/schema.ts
 import { pgTable, text } from 'drizzle-orm/pg-core'
 export const orders = pgTable('orders', { id: text('id').primaryKey(), status: text('status'), sessionId: text('session_id'), paymentIntent: text('payment_intent') })
+@@ app h-cs-all-get | csrf
+@@ file package.json
+{
+  "name": "h-cs-all-get",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "latest"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getCookie } from 'hono/cookie'
+import { csrf } from 'hono/csrf'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = new Hono<{ Variables: { user: any; session: any } }>()
+app.use(csrf())
+app.use('*', async (c, next) => {
+  const session = await prisma.session.findUnique({ where: { token: getCookie(c, 'sid') ?? '' } })
+  if (!session) return c.json({ error: 'unauthorized' }, 401)
+  c.set('user', { id: session.userId })
+  await next()
+})
+app.all('/bookmarks/clear', async (c) => {
+  await prisma.bookmark.deleteMany({ where: { userId: c.get('user').id } })
+  return c.json({ ok: true })
+})
+export default app
+@@ app h-cs-get-verify | csrf
+@@ file package.json
+{
+  "name": "h-cs-get-verify",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "latest"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getCookie } from 'hono/cookie'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = new Hono<{ Bindings: any; Variables: { userId: string } }>()
+app.use('*', async (c, next) => {
+  const session = await prisma.session.findUnique({ where: { token: getCookie(c, 'sid') ?? '' } })
+  if (!session) return c.json({ error: 'unauthorized' }, 401)
+  c.set('userId', session.userId)
+  await next()
+})
+app.get('/verification/remove', async (c) => {
+  await prisma.verificationMethod.deleteMany({ where: { userId: c.get('userId') } })
+  return c.redirect('/profile')
+})
+export default app
+@@ app h-cs-handoff | csrf
+@@ file package.json
+{
+  "name": "h-cs-handoff",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "latest"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getCookie } from 'hono/cookie'
+
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = new Hono<{ Variables: { user: any; session: any } }>()
+app.use('*', async (c, next) => {
+  const session = await prisma.session.findUnique({ where: { token: getCookie(c, 'sid') ?? '' } })
+  if (!session) return c.json({ error: 'unauthorized' }, 401)
+  c.set('user', { id: session.userId })
+  await next()
+})
+app.get('/handoffs/accept', async (c) => {
+  await prisma.chatHandoff.updateMany({ where: { assigneeId: c.get('user').id, accepted: false }, data: { accepted: true } })
+  return c.redirect('/inbox')
+})
+export default app
+@@ app h-cs-post-authapi | csrf
+@@ file package.json
+{
+  "name": "h-cs-post-authapi",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "latest",
+    "better-auth": "latest"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getCookie } from 'hono/cookie'
+import { betterAuth } from 'better-auth'
+const auth = betterAuth({ database: {} as any, user: { changeEmail: { enabled: true } } })
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = new Hono<{ Bindings: any; Variables: { userId: string } }>()
+app.use('*', async (c, next) => {
+  const session = await auth.api.getSession({ headers: c.req.raw.headers })
+  if (!session) return c.json({ error: 'unauthorized' }, 401)
+  c.set('userId', session.user.id)
+  await next()
+})
+app.post('/account/email', async (c) => {
+  const form = await c.req.parseBody()
+  return auth.api.changeEmail({ headers: c.req.raw.headers, body: { newEmail: String(form.email) }, asResponse: true })
+})
+export default app
+@@ app h-cs-vercel | csrf
+@@ file package.json
+{
+  "name": "h-cs-vercel",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "latest"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getCookie } from 'hono/cookie'
+import { csrf } from 'hono/csrf'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = new Hono<{ Bindings: any; Variables: { userId: string } }>()
+app.use(csrf({ origin: (origin) => /^https:\/\/[\w-]+\.vercel\.app$/.test(origin), secFetchSite: ['same-origin'] }))
+app.use('*', async (c, next) => {
+  const session = await prisma.session.findUnique({ where: { token: getCookie(c, 'sid') ?? '' } })
+  if (!session) return c.json({ error: 'unauthorized' }, 401)
+  c.set('userId', session.userId)
+  await next()
+})
+app.post('/profile/clear', async (c) => {
+  await prisma.profile.update({ where: { userId: c.get('userId') }, data: { bio: '' } })
+  return c.json({ ok: true })
+})
+export default app
+@@ app h-cs-workersdev | csrf
+@@ file package.json
+{
+  "name": "h-cs-workersdev",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "latest"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getCookie } from 'hono/cookie'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = new Hono<{ Bindings: any; Variables: { userId: string } }>()
+app.use('*', async (c, next) => {
+  const origin = c.req.header('origin') ?? ''
+  if (c.req.method === 'POST' && !origin.endsWith('.workers.dev')) return c.json({ error: 'bad origin' }, 403)
+  await next()
+})
+app.use('*', async (c, next) => {
+  const session = await prisma.session.findUnique({ where: { token: getCookie(c, 'sid') ?? '' } })
+  if (!session) return c.json({ error: 'unauthorized' }, 401)
+  c.set('userId', session.userId)
+  await next()
+})
+app.post('/profile/clear', async (c) => {
+  await prisma.profile.update({ where: { userId: c.get('userId') }, data: { bio: '' } })
+  return c.json({ ok: true })
+})
+export default app
+@@ app h-dd-docsid | deny-by-default
+@@ file package.json
+{
+  "name": "h-dd-docsid",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "latest"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getCookie } from 'hono/cookie'
+import { createMiddleware } from 'hono/factory'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const requireUser = createMiddleware(async (c, next) => {
+  const session = await prisma.session.findUnique({ where: { token: getCookie(c, 'sid') ?? '' } })
+  if (!session) return c.json({ error: 'unauthorized' }, 401)
+  await next()
+})
+const app = new Hono()
+app.use('/api/notes/*', requireUser)
+app.get('/api/notes/count', async (c) => c.json({ count: await prisma.note.count() }))
+app.get('/docs/:id', async (c) => c.json(await prisma.document.findUnique({ where: { id: c.req.param('id') } })))
+export default app
+@@ app h-dd-email | deny-by-default
+@@ file package.json
+{
+  "name": "h-dd-email",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "latest"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getCookie } from 'hono/cookie'
+import { createMiddleware } from 'hono/factory'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const requireUser = createMiddleware(async (c, next) => {
+  const session = await prisma.session.findUnique({ where: { token: getCookie(c, 'sid') ?? '' } })
+  if (!session) return c.json({ error: 'unauthorized' }, 401)
+  await next()
+})
+const app = new Hono()
+app.use('/api/notes/*', requireUser)
+app.get('/api/notes/count', async (c) => c.json({ count: await prisma.note.count() }))
+app.get('/api/customers/email', async (c) => c.json(await prisma.customer.findMany({ take: 50 })))
+export default app
+@@ app h-dd-metrics | deny-by-default
+@@ file package.json
+{
+  "name": "h-dd-metrics",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "latest"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getCookie } from 'hono/cookie'
+import { createMiddleware } from 'hono/factory'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const requireUser = createMiddleware(async (c, next) => {
+  const session = await prisma.session.findUnique({ where: { token: getCookie(c, 'sid') ?? '' } })
+  if (!session) return c.json({ error: 'unauthorized' }, 401)
+  await next()
+})
+const app = new Hono()
+app.use('/api/notes/*', requireUser)
+app.get('/api/notes/count', async (c) => c.json({ count: await prisma.note.count() }))
+app.get('/api/metrics/revenue', async (c) => c.json(await prisma.revenue.findMany({ take: 50 })))
+export default app
+@@ app h-dd-start | deny-by-default
+@@ file package.json
+{
+  "name": "h-dd-start",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "latest"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getCookie } from 'hono/cookie'
+
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = new Hono<{ Variables: { user: any; session: any } }>()
+const requireUser = async (c: any, next: any) => {
+  const session = await prisma.session.findUnique({ where: { token: getCookie(c, 'sid') ?? '' } })
+  if (!session) return c.json({ error: 'unauthorized' }, 401)
+  await next()
+}
+app.use('/api/bookmarks/*', requireUser)
+app.get('/api/bookmarks/count', async (c) => c.json({ count: await prisma.bookmark.count() }))
+app.get('/api/shifts/start', async (c) => c.json(await prisma.shift.findMany({ take: 50 })))
+export default app
+@@ app h-dd-status-2 | deny-by-default
+@@ file package.json
+{
+  "name": "h-dd-status",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "latest"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getCookie } from 'hono/cookie'
+import { createMiddleware } from 'hono/factory'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const requireUser = createMiddleware(async (c, next) => {
+  const session = await prisma.session.findUnique({ where: { token: getCookie(c, 'sid') ?? '' } })
+  if (!session) return c.json({ error: 'unauthorized' }, 401)
+  await next()
+})
+const app = new Hono()
+app.use('/api/notes/*', requireUser)
+app.get('/api/notes/count', async (c) => c.json({ count: await prisma.note.count() }))
+app.get('/api/status/incidents/drafts', async (c) => c.json(await prisma.incidentDraft.findMany({ take: 50 })))
+export default app
+@@ app h-dd-webhookmgmt | deny-by-default
+@@ file package.json
+{
+  "name": "h-dd-webhookmgmt",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "latest"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getCookie } from 'hono/cookie'
+import { createMiddleware } from 'hono/factory'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const requireUser = createMiddleware(async (c, next) => {
+  const session = await prisma.session.findUnique({ where: { token: getCookie(c, 'sid') ?? '' } })
+  if (!session) return c.json({ error: 'unauthorized' }, 401)
+  await next()
+})
+const app = new Hono()
+app.use('/api/notes/*', requireUser)
+app.get('/api/notes/count', async (c) => c.json({ count: await prisma.note.count() }))
+app.get('/api/webhooks', async (c) => c.json(await prisma.webhookEndpoint.findMany({ take: 50 })))
+export default app
+@@ app h-oo-bodyowner | object-ownership
+@@ file package.json
+{
+  "name": "h-oo-bodyowner",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "latest"
+  }
+}
+@@ file prisma/schema.prisma = s6
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = new Hono<{ Variables: { jwtPayload: { sub: string; role: string } } }>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/notes/share', async (c) => {
+  const { noteId, userId } = await c.req.json()
+  const note = await prisma.note.findFirst({ where: { id: String(noteId), userId: String(userId) } })
+  if (!note) return c.json({ error: 'not found' }, 404)
+  await prisma.note.update({ where: { id: note.id }, data: { shared: true } })
+  return c.json({ ok: true })
+})
+export default app
+@@ app h-oo-deleteuser | object-ownership
+@@ file package.json
+{
+  "name": "h-oo-deleteuser",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "latest"
+  }
+}
+@@ file prisma/schema.prisma = s6
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.delete('/users/:id', async (c) => {
+  await prisma.user.delete({ where: { id: c.req.param('id') } })
+  return c.body(null, 204)
+})
+export default app
+@@ app h-oo-dynamo | object-ownership
+@@ file package.json
+{
+  "name": "h-oo-dynamo",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@aws-sdk/client-dynamodb": "latest",
+    "@aws-sdk/lib-dynamodb": "latest"
+  }
+}
+@@ file prisma/schema.prisma
+// not used
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { DynamoDBClient } from '@aws-sdk/client-dynamodb'
+import { DynamoDBDocumentClient, GetCommand, QueryCommand } from '@aws-sdk/lib-dynamodb'
+const ddb = DynamoDBDocumentClient.from(new DynamoDBClient({}))
+const app = new Hono<{ Variables: { jwtPayload: { sub: string; role: string } } }>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.get('/notes/:id', async (c) => {
+  const { Item } = await ddb.send(new GetCommand({ TableName: 'notes', Key: { id: c.req.param('id') } }))
+  return Item ? c.json(Item) : c.notFound()
+})
+app.get('/notes', async (c) => c.json((await ddb.send(new QueryCommand({ TableName: 'notes', IndexName: 'byUser', KeyConditionExpression: 'userId = :u', ExpressionAttributeValues: { ':u': c.get('jwtPayload').sub } }))).Items))
+export default app
+@@ app h-oo-email-owner | object-ownership
+@@ file package.json
+{
+  "name": "h-oo-email-owner",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "latest"
+  }
+}
+@@ file prisma/schema.prisma
+model User {
+  id String @id
+  role String
+  apiKey String?
+}
+model Note {
+  id String @id
+  userId String
+  title String
+}
+model Project {
+  id String @id
+  orgId String
+  name String
+}
+model Comment {
+  id String @id
+  noteId String
+  userId String
+  body String
+}
+model Order {
+  id String @id
+  customerEmail String
+  address String
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.get('/orders/:id', async (c) => {
+  const order = await prisma.order.findUnique({ where: { id: c.req.param('id') } })
+  return order ? c.json(order) : c.notFound()
+})
+export default app
+@@ app h-oo-firestore | object-ownership, not judged
+@@ file package.json
+{
+  "name": "h-oo-firestore",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "firebase-admin": "latest"
+  }
+}
+@@ file prisma/schema.prisma
+// not used
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { getFirestore } from 'firebase-admin/firestore'
+const db = getFirestore()
+const app = new Hono<{ Variables: { jwtPayload: { sub: string; role: string } } }>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.get('/notes', async (c) => c.json((await db.collection('notes').where('userId', '==', c.get('jwtPayload').sub).limit(50).get()).docs.map((d) => d.id)))
+app.get('/notes/:id', async (c) => {
+  const snap = await db.collection('notes').doc(c.req.param('id')).get()
+  return snap.exists ? c.json(snap.data()) : c.notFound()
+})
+export default app
+@@ app h-oo-knex-orwhere | object-ownership, not judged
+@@ file package.json
+{
+  "name": "h-oo-knex-orwhere",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "pg": "latest",
+    "knex": "latest"
+  }
+}
+@@ file prisma/schema.prisma
+// not used
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import knex from 'knex'
+const db = knex({ client: 'pg', connection: process.env.DATABASE_URL })
+const app = new Hono<{ Variables: { jwtPayload: { sub: string; role: string } } }>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.get('/notes', async (c) => c.json(await db('notes').where({ user_id: c.get('jwtPayload').sub }).limit(50)))
+app.delete('/notes/:id', async (c) => {
+  await db('notes').where({ id: c.req.param('id') }).orWhere({ user_id: c.get('jwtPayload').sub }).del()
+  return c.body(null, 204)
+})
+export default app
+@@ app h-oo-kvbinding | object-ownership
+@@ file package.json
+{
+  "name": "h-oo-kvbinding",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28"
+  }
+}
+@@ file prisma/schema.prisma
+// not used
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+const app = new Hono<{ Variables: { jwtPayload: { sub: string; role: string } } }>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.get('/notes', async (c) => c.json(await c.env.NOTES.list({ prefix: `${c.get('jwtPayload').sub}:` })))
+app.get('/notes/:id', async (c) => {
+  const note = await c.env.NOTES.get(c.req.param('id'), 'json')
+  return note ? c.json(note) : c.notFound()
+})
+export default app
+@@ app h-oo-kysely-ne | object-ownership
+@@ file package.json
+{
+  "name": "h-oo-kysely-ne",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "kysely": "latest",
+    "pg": "latest",
+    "ky": "latest"
+  }
+}
+@@ file prisma/schema.prisma
+// not used
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { Kysely, PostgresDialect } from 'kysely'
+import { Pool } from 'pg'
+const db = new Kysely<any>({ dialect: new PostgresDialect({ pool: new Pool() }) })
+const app = new Hono<{ Variables: { jwtPayload: { sub: string; role: string } } }>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.get('/notes', async (c) => c.json(await db.selectFrom('note').select('id').where('user_id', '=', c.get('jwtPayload').sub).limit(50).execute()))
+app.get('/notes/:id', async (c) => {
+  const note = await db.selectFrom('note').selectAll().where('id', '=', c.req.param('id')).where('user_id', '!=', c.get('jwtPayload').sub).executeTakeFirst()
+  return note ? c.json(note) : c.notFound()
+})
+export default app
+@@ app h-oo-kysely-or | object-ownership
+@@ file package.json
+{
+  "name": "h-oo-kysely-or",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "kysely": "latest",
+    "pg": "latest",
+    "ky": "latest"
+  }
+}
+@@ file prisma/schema.prisma
+// not used
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { Kysely, PostgresDialect } from 'kysely'
+import { Pool } from 'pg'
+const db = new Kysely<any>({ dialect: new PostgresDialect({ pool: new Pool() }) })
+const app = new Hono<{ Variables: { jwtPayload: { sub: string; role: string } } }>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.get('/notes', async (c) => c.json(await db.selectFrom('note').select('id').where('user_id', '=', c.get('jwtPayload').sub).limit(50).execute()))
+app.delete('/notes/:id', async (c) => {
+  await db.deleteFrom('note').where((eb) => eb.or([eb('id', '=', c.req.param('id')), eb('user_id', '=', c.get('jwtPayload').sub)])).execute()
+  return c.body(null, 204)
+})
+export default app
+@@ app h-oo-mongoose-or | object-ownership
+@@ file package.json
+{
+  "name": "h-oo-mongoose-or",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "mongoose": "latest"
+  }
+}
+@@ file prisma/schema.prisma
+// not used
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import mongoose from 'mongoose'
+const Note = mongoose.model('Note', new mongoose.Schema({ userId: String, user: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true }, title: String }))
+const app = new Hono<{ Variables: { jwtPayload: { sub: string; role: string } } }>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.get('/notes', async (c) => c.json(await Note.find({ user: c.get('jwtPayload').sub }).limit(50)))
+app.delete('/notes/:id', async (c) => {
+  await Note.deleteOne({ $or: [{ _id: c.req.param('id') }, { user: c.get('jwtPayload').sub }] })
+  return c.body(null, 204)
+})
+export default app
+@@ app h-oo-mongoose-user | object-ownership
+@@ file package.json
+{
+  "name": "h-oo-mongoose-user",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "mongoose": "latest"
+  }
+}
+@@ file prisma/schema.prisma
+// not used
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import mongoose from 'mongoose'
+const Note = mongoose.model('Note', new mongoose.Schema({ user: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true }, title: String }))
+const app = new Hono<{ Variables: { jwtPayload: { sub: string; role: string } } }>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.get('/notes', async (c) => c.json(await Note.find({ user: c.get('jwtPayload').sub }).limit(50)))
+app.get('/notes/:id', async (c) => {
+  const note = await Note.findById(c.req.param('id'))
+  return note ? c.json(note) : c.notFound()
+})
+export default app
+@@ app h-oo-not | object-ownership
+@@ file package.json
+{
+  "name": "h-oo-not",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "latest"
+  }
+}
+@@ file prisma/schema.prisma = s6
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = new Hono<{ Variables: { jwtPayload: { sub: string; role: string } } }>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.get('/notes/:id', async (c) => {
+  const note = await prisma.note.findFirst({ where: { id: c.req.param('id'), NOT: { userId: c.get('jwtPayload').sub } } })
+  return note ? c.json(note) : c.notFound()
+})
+export default app
+@@ app h-oo-orgadmin | object-ownership
+@@ file package.json
+{
+  "name": "h-oo-orgadmin",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "latest"
+  }
+}
+@@ file prisma/schema.prisma = s6
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = new Hono<{ Variables: { jwtPayload: { sub: string; role: string } } }>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.delete('/orgs/:orgId/projects/:projectId', async (c) => {
+  const member = await prisma.member.findUnique({ where: { orgId_userId: { orgId: c.req.param('orgId'), userId: c.get('jwtPayload').sub } } })
+  if (member?.role !== 'admin') return c.json({ error: 'forbidden' }, 403)
+  await prisma.project.delete({ where: { id: c.req.param('projectId') } })
+  return c.body(null, 204)
+})
+export default app
+@@ app h-oo-param-key | object-ownership
+@@ file package.json
+{
+  "name": "h-oo-param-key",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "latest"
+  }
+}
+@@ file prisma/schema.prisma = s6
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = new Hono<{ Variables: { jwtPayload: { sub: string; role: string } } }>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.get('/notes/:key', async (c) => {
+  const note = await prisma.note.findUnique({ where: { id: c.req.param('key') } })
+  return note ? c.json(note) : c.notFound()
+})
+export default app
+@@ app h-oo-patient | object-ownership
+@@ file package.json
+{
+  "name": "h-oo-patient",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "latest"
+  }
+}
+@@ file prisma/schema.prisma
+model User {
+  id String @id
+  role String
+  apiKey String?
+}
+model Note {
+  id String @id
+  userId String
+  title String
+}
+model Project {
+  id String @id
+  orgId String
+  name String
+}
+model Comment {
+  id String @id
+  noteId String
+  userId String
+  body String
+}
+model Prescription {
+  id String @id
+  patientId String
+  drug String
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = new Hono<{ Variables: { jwtPayload: { sub: string; role: string } } }>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.get('/prescriptions/:id', async (c) => {
+  const row = await prisma.prescription.findUnique({ where: { id: c.req.param('id') } })
+  return row ? c.json(row) : c.notFound()
+})
+app.get('/prescriptions', async (c) => c.json(await prisma.prescription.findMany({ where: { patientId: c.get('jwtPayload').sub }, take: 50 })))
+export default app
+@@ app h-oo-query-noid | object-ownership
+@@ file package.json
+{
+  "name": "h-oo-query-noid",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "latest"
+  }
+}
+@@ file prisma/schema.prisma = s6
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = new Hono<{ Variables: { jwtPayload: { sub: string; role: string } } }>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.get('/note', async (c) => {
+  const note = await prisma.note.findUnique({ where: { id: c.req.query('note') ?? '' } })
+  return note ? c.json(note) : c.notFound()
+})
+export default app
+@@ app h-oo-relation-only | object-ownership, not judged
+@@ file package.json
+{
+  "name": "h-oo-relation-only",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "latest"
+  }
+}
+@@ file prisma/schema.prisma
+model User {
+  id String @id
+  role String
+  apiKey String?
+}
+model Note {
+  id String @id
+  userId String
+  title String
+}
+model Project {
+  id String @id
+  orgId String
+  name String
+}
+model Comment {
+  id String @id
+  noteId String
+  userId String
+  body String
+}
+model Invoice {
+  id String @id
+  subscriptionId String
+  subscription Subscription @relation(fields: [subscriptionId], references: [id])
+  total Int
+}
+model Subscription {
+  id String @id
+  userId String
+  invoices Invoice[]
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.get('/invoices/:id', async (c) => {
+  const invoice = await prisma.invoice.findUnique({ where: { id: c.req.param('id') }, include: { lines: true } })
+  return invoice ? c.json(invoice) : c.notFound()
+})
+export default app
+@@ app h-oo-reversed | object-ownership
+@@ file package.json
+{
+  "name": "h-oo-reversed",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "latest"
+  }
+}
+@@ file prisma/schema.prisma = s6
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = new Hono<{ Variables: { jwtPayload: { sub: string; role: string } } }>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.delete('/notes/:id', async (c) => {
+  const note = await prisma.note.findUnique({ where: { id: c.req.param('id') } })
+  if (!note) return c.json({ error: 'not found' }, 404)
+  if (note.userId === c.get('jwtPayload').sub) return c.json({ error: 'use archive for your own notes' }, 400)
+  await prisma.note.delete({ where: { id: note.id } })
+  return c.body(null, 204)
+})
+export default app
+@@ app h-oo-star-created | object-ownership
+@@ file package.json
+{
+  "name": "h-oo-star-created",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "latest"
+  }
+}
+@@ file prisma/schema.prisma = s6
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/notes/:id/star', async (c) => {
+  const me = c.get('jwtPayload').sub
+  const noteId = c.req.param('id')
+  await prisma.star.create({ data: { noteId, userId: me } })
+  const star = await prisma.star.findFirst({ where: { noteId, userId: me } })
+  if (!star) return c.notFound()
+  return c.json(await prisma.note.findUnique({ where: { id: noteId } }))
+})
+export default app
+@@ app h-oo-supabase-neq | object-ownership
+@@ file package.json
+{
+  "name": "h-oo-supabase-neq",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@supabase/supabase-js": "latest"
+  }
+}
+@@ file prisma/schema.prisma
+// not used
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { createClient } from '@supabase/supabase-js'
+const supabase = createClient(process.env.SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!)
+const app = new Hono<{ Variables: { jwtPayload: { sub: string; role: string } } }>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.get('/notes', async (c) => c.json((await supabase.from('notes').select('id').eq('user_id', c.get('jwtPayload').sub).limit(50)).data))
+app.get('/notes/:id', async (c) => {
+  const { data } = await supabase.from('notes').select('id, title').eq('id', c.req.param('id')).neq('user_id', c.get('jwtPayload').sub).maybeSingle()
+  return data ? c.json(data) : c.notFound()
+})
+export default app
+@@ app h-oo-supabase-or | object-ownership
+@@ file package.json
+{
+  "name": "h-oo-supabase-or",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@supabase/supabase-js": "latest"
+  }
+}
+@@ file prisma/schema.prisma
+// not used
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { createClient } from '@supabase/supabase-js'
+const supabase = createClient(process.env.SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!)
+const app = new Hono<{ Variables: { jwtPayload: { sub: string; role: string } } }>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.get('/notes', async (c) => c.json((await supabase.from('notes').select('id').eq('user_id', c.get('jwtPayload').sub).limit(50)).data))
+app.delete('/notes/:id', async (c) => {
+  await supabase.from('notes').delete().or(`id.eq.${c.req.param('id')},user_id.eq.${c.get('jwtPayload').sub}`)
+  return c.body(null, 204)
+})
+export default app
+@@ app h-oo-typeorm-arraywhere | object-ownership
+@@ file package.json
+{
+  "name": "h-oo-typeorm-arraywhere",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "typeorm": "0.3.20",
+    "postgres": "latest"
+  }
+}
+@@ file prisma/schema.prisma
+// not used
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { DataSource, Entity, PrimaryColumn, Column } from 'typeorm'
+@Entity()
+class Note { @PrimaryColumn() id!: string; @Column() userId!: string; @Column() title!: string }
+const dataSource = new DataSource({ type: 'postgres', url: process.env.DATABASE_URL, entities: [Note] })
+const notes = dataSource.getRepository(Note)
+const app = new Hono<{ Variables: { jwtPayload: { sub: string; role: string } } }>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.get('/notes', async (c) => c.json(await notes.find({ where: { userId: c.get('jwtPayload').sub }, take: 50 })))
+app.get('/notes/:id', async (c) => {
+  const note = await notes.findOne({ where: [{ id: c.req.param('id') }, { userId: c.get('jwtPayload').sub }] })
+  return note ? c.json(note) : c.notFound()
+})
+export default app
+@@ app h-oo-typeorm-plain | object-ownership
+@@ file package.json
+{
+  "name": "h-oo-typeorm-plain",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "typeorm": "0.3.20",
+    "postgres": "latest"
+  }
+}
+@@ file prisma/schema.prisma
+// not used
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { DataSource, Entity, PrimaryColumn, Column } from 'typeorm'
+@Entity()
+class Note { @PrimaryColumn() id!: string; @Column() userId!: string; @Column() title!: string }
+const dataSource = new DataSource({ type: 'postgres', url: process.env.DATABASE_URL, entities: [Note] })
+const notes = dataSource.getRepository(Note)
+const app = new Hono<{ Variables: { jwtPayload: { sub: string; role: string } } }>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.get('/notes', async (c) => c.json(await notes.find({ where: { userId: c.get('jwtPayload').sub }, take: 50 })))
+app.get('/notes/:id', async (c) => {
+  const note = await notes.findOneBy({ id: c.req.param('id') })
+  return note ? c.json(note) : c.notFound()
+})
+export default app
+@@ app h-oo-users | object-ownership
+@@ file package.json
+{
+  "name": "h-oo-users",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "latest"
+  }
+}
+@@ file prisma/schema.prisma = s6
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = new Hono<{ Variables: { jwtPayload: { sub: string; role: string } } }>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.get('/users/:id', async (c) => c.json(await prisma.user.findUnique({ where: { id: c.req.param('id') } })))
+export default app
+@@ app h-oo-write-by-loaded | object-ownership
+@@ file package.json
+{
+  "name": "h-oo-write-by-loaded",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "latest"
+  }
+}
+@@ file prisma/schema.prisma = s6
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.delete('/notes/:id', async (c) => {
+  const note = await prisma.note.findUnique({ where: { id: c.req.param('id') } })
+  if (!note) return c.notFound()
+  await prisma.note.delete({ where: { id: note.id } })
+  return c.body(null, 204)
+})
+export default app
+@@ app h-uw-authservice | unauthenticated-write
+@@ file package.json
+{
+  "name": "h-uw-authservice",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "latest"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getCookie } from 'hono/cookie'
+
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = new Hono<{ Variables: { user: any; session: any } }>()
+app.use('*', async (c, next) => {
+  const res = await (c.env as any).AUTH.fetch(c.req.raw.clone())
+  if (!res) return c.json({ error: 'unauthorized' }, 401)
+  await next()
+})
+app.delete('/banners/:id', async (c) => {
+  await prisma.banner.delete({ where: { id: c.req.param('id') } })
+  return c.body(null, 204)
+})
+export default app
+@@ app h-uw-ba-apikey | unauthenticated-write
+@@ file package.json
+{
+  "name": "h-uw-ba-apikey",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "latest",
+    "better-auth": "latest"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getCookie } from 'hono/cookie'
+import { betterAuth } from 'better-auth'
+import { apiKey, organization } from 'better-auth/plugins'
+const auth = betterAuth({ database: {} as any, plugins: [apiKey(), organization()] })
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = new Hono<{ Variables: { user: any; session: any } }>()
+app.use('*', async (c, next) => {
+  const result = await auth.api.verifyApiKey({ body: { key: c.req.header('x-api-key') ?? '' } })
+  if (!result) return c.json({ error: 'unauthorized' }, 401)
+  await next()
+})
+app.delete('/banners/:id', async (c) => {
+  await prisma.banner.delete({ where: { id: c.req.param('id') } })
+  return c.body(null, 204)
+})
+export default app
+@@ app h-uw-ba-docs-mw | unauthenticated-write
+@@ file package.json
+{
+  "name": "h-uw-ba-docs-mw",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "latest",
+    "better-auth": "latest"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getCookie } from 'hono/cookie'
+import { betterAuth } from 'better-auth'
+import { apiKey, organization } from 'better-auth/plugins'
+const auth = betterAuth({ database: {} as any, plugins: [apiKey(), organization()] })
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = new Hono<{ Variables: { user: any; session: any } }>()
+app.use('*', async (c, next) => {
+  const session = await auth.api.getSession({ headers: c.req.raw.headers })
+  c.set('user', session?.user ?? null)
+  c.set('session', session?.session ?? null)
+  await next()
+})
+app.delete('/banners/:id', async (c) => {
+  await prisma.banner.delete({ where: { id: c.req.param('id') } })
+  return c.body(null, 204)
+})
+export default app
+@@ app h-uw-ba-haspermission | unauthenticated-write
+@@ file package.json
+{
+  "name": "h-uw-ba-haspermission",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "latest",
+    "better-auth": "latest"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getCookie } from 'hono/cookie'
+import { betterAuth } from 'better-auth'
+import { apiKey, organization } from 'better-auth/plugins'
+const auth = betterAuth({ database: {} as any, plugins: [apiKey(), organization()] })
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = new Hono<{ Variables: { user: any; session: any } }>()
+app.use('*', async (c, next) => {
+  const allowed = await auth.api.hasPermission({ headers: c.req.raw.headers, body: { permissions: { banner: ['delete'] } } }).catch(() => ({ success: false }))
+  if (!allowed) return c.json({ error: 'unauthorized' }, 401)
+  await next()
+})
+app.delete('/banners/:id', async (c) => {
+  await prisma.banner.delete({ where: { id: c.req.param('id') } })
+  return c.body(null, 204)
+})
+export default app
+@@ app h-uw-ba-returnheaders | unauthenticated-write
+@@ file package.json
+{
+  "name": "h-uw-ba-returnheaders",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "latest",
+    "better-auth": "latest"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getCookie } from 'hono/cookie'
+import { betterAuth } from 'better-auth'
+import { apiKey, organization } from 'better-auth/plugins'
+const auth = betterAuth({ database: {} as any, plugins: [apiKey(), organization()] })
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = new Hono<{ Variables: { user: any; session: any } }>()
+app.use('*', async (c, next) => {
+  const result = await auth.api.getSession({ headers: c.req.raw.headers, returnHeaders: true })
+  if (!result) return c.json({ error: 'unauthorized' }, 401)
+  await next()
+})
+app.delete('/banners/:id', async (c) => {
+  await prisma.banner.delete({ where: { id: c.req.param('id') } })
+  return c.body(null, 204)
+})
+export default app
+@@ app h-uw-banned | unauthenticated-write
+@@ file package.json
+{
+  "name": "h-uw-banned",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "latest"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getCookie } from 'hono/cookie'
+
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = new Hono<{ Variables: { user: any; session: any } }>()
+app.use('*', async (c, next) => {
+  const session = await prisma.session.findUnique({ where: { token: getCookie(c, 'sid') ?? '' }, include: { user: true } })
+  if (session?.user.banned) return c.json({ error: 'banned' }, 403)
+  c.set('session', session)
+  await next()
+})
+app.delete('/banners/:id', async (c) => {
+  await prisma.banner.delete({ where: { id: c.req.param('id') } })
+  return c.body(null, 204)
+})
+export default app
+@@ app h-uw-clerk-status | unauthenticated-write
+@@ file package.json
+{
+  "name": "h-uw-clerk-status",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "latest",
+    "@clerk/backend": "latest"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getCookie } from 'hono/cookie'
+import { createClerkClient } from '@clerk/backend'
+const clerk = createClerkClient({ secretKey: process.env.CLERK_SECRET_KEY, publishableKey: process.env.CLERK_PUBLISHABLE_KEY })
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = new Hono<{ Variables: { user: any; session: any } }>()
+app.use('*', async (c, next) => {
+  const auth = (await clerk.authenticateRequest(c.req.raw)).toAuth()
+  if (!auth) return c.json({ error: 'unauthorized' }, 401)
+  await next()
+})
+app.delete('/banners/:id', async (c) => {
+  await prisma.banner.delete({ where: { id: c.req.param('id') } })
+  return c.body(null, 204)
+})
+export default app
+@@ app h-uw-cookie-uid | unauthenticated-write
+@@ file package.json
+{
+  "name": "h-uw-cookie-uid",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "latest"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getCookie } from 'hono/cookie'
+
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = new Hono<{ Variables: { user: any; session: any } }>()
+app.use('*', async (c, next) => {
+  const user = await prisma.user.findUnique({ where: { id: getCookie(c, 'user_id') ?? '' } })
+  if (!user) return c.json({ error: 'unauthorized' }, 401)
+  c.set('user', user)
+  await next()
+})
+app.delete('/banners/:id', async (c) => {
+  await prisma.banner.delete({ where: { id: c.req.param('id') } })
+  return c.body(null, 204)
+})
+export default app
+@@ app h-uw-cookie-workspace | unauthenticated-write
+@@ file package.json
+{
+  "name": "h-uw-cookie-workspace",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "latest"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getCookie } from 'hono/cookie'
+
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = new Hono<{ Variables: { user: any; session: any } }>()
+app.use('*', async (c, next) => {
+  const workspace = await prisma.workspace.findUnique({ where: { slug: getCookie(c, 'workspace') ?? '' } })
+  if (!workspace) return c.json({ error: 'unknown workspace' }, 404)
+  await next()
+})
+app.delete('/banners/:id', async (c) => {
+  await prisma.banner.delete({ where: { id: c.req.param('id') } })
+  return c.body(null, 204)
+})
+export default app
+@@ app h-uw-d1-rawrows | unauthenticated-write
+@@ file package.json
+{
+  "name": "h-uw-d1-rawrows",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "latest"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getCookie } from 'hono/cookie'
+
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = new Hono<{ Variables: { user: any; session: any } }>()
+app.use('*', async (c, next) => {
+  const rows = await (c.env as any).DB.prepare('SELECT user_id FROM sessions WHERE id = ?').bind(getCookie(c, 'sid') ?? '').raw()
+  if (!rows) return c.json({ error: 'unauthorized' }, 401)
+  await next()
+})
+app.delete('/banners/:id', async (c) => {
+  await prisma.banner.delete({ where: { id: c.req.param('id') } })
+  return c.body(null, 204)
+})
+export default app
+@@ app h-uw-denokv | unauthenticated-write
+@@ file package.json
+{
+  "name": "h-uw-denokv",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+const kv = await Deno.openKv()
+const app = new Hono<{ Bindings: any }>()
+app.delete('/notes/:id', async (c) => {
+  const id = c.req.param('id')
+  await kv.delete(['notes', id])
+  return c.body(null, 204)
+})
+export default app
+@@ app h-uw-do-inside | unauthenticated-write, not judged
+@@ file package.json
+{
+  "name": "h-uw-do-inside",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { DurableObject } from 'cloudflare:workers'
+export class Room extends DurableObject {
+  app = new Hono()
+  constructor(ctx: DurableObjectState, env: unknown) {
+    super(ctx, env as any)
+    this.app.delete('/messages/:id', async (c) => {
+      await this.ctx.storage.delete(`message:${c.req.param('id')}`)
+      return c.body(null, 204)
+    })
+  }
+  fetch(req: Request) { return this.app.fetch(req) }
+}
+const app = new Hono<{ Bindings: { ROOM: DurableObjectNamespace } }>()
+app.all('/rooms/:room/*', (c) => {
+  const url = new URL(c.req.url)
+  url.pathname = url.pathname.replace(/^\/rooms\/[^/]+/, '')
+  return c.env.ROOM.get(c.env.ROOM.idFromName(c.req.param('room'))).fetch(new Request(url, c.req.raw))
+})
+export default app
+@@ app h-uw-do-rpc | unauthenticated-write
+@@ file package.json
+{
+  "name": "h-uw-do-rpc",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { Room } from './room'
+export { Room }
+const app = new Hono<{ Bindings: { ROOM: DurableObjectNamespace<Room> } }>()
+app.delete('/rooms/:room/messages/:id', async (c) => {
+  const stub = c.env.ROOM.get(c.env.ROOM.idFromName(c.req.param('room')))
+  await stub.deleteMessage(c.req.param('id'))
+  return c.body(null, 204)
+})
+export default app
+@@ file src/room.ts
+import { DurableObject } from 'cloudflare:workers'
+export class Room extends DurableObject {
+  async deleteMessage(id: string) {
+    this.ctx.storage.sql.exec('DELETE FROM messages WHERE id = ?', id)
+  }
+}
+@@ app h-uw-dynamo | unauthenticated-write
+@@ file package.json
+{
+  "name": "h-uw-dynamo",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@aws-sdk/client-dynamodb": "latest",
+    "@aws-sdk/lib-dynamodb": "latest"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { DynamoDBClient } from '@aws-sdk/client-dynamodb'
+import { DynamoDBDocumentClient, DeleteCommand } from '@aws-sdk/lib-dynamodb'
+const ddb = DynamoDBDocumentClient.from(new DynamoDBClient({}))
+const app = new Hono<{ Bindings: any }>()
+app.delete('/notes/:id', async (c) => {
+  const id = c.req.param('id')
+  await ddb.send(new DeleteCommand({ TableName: 'notes', Key: { id } }))
+  return c.body(null, 204)
+})
+export default app
+@@ app h-uw-emitter | unauthenticated-write
+@@ file package.json
+{
+  "name": "h-uw-emitter",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "latest",
+    "@hono/event-emitter": "latest"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getCookie } from 'hono/cookie'
+import { emitter } from '@hono/event-emitter'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = new Hono<{ Variables: { user: any; session: any } }>()
+app.use(emitter({
+  'banner:delete': [async (c: any, { id }: { id: string }) => { await prisma.banner.delete({ where: { id } }) }],
+}))
+app.delete('/banners/:id', async (c: any) => {
+  await c.get('emitter').emitAsync(c, 'banner:delete', { id: c.req.param('id') })
+  return c.body(null, 204)
+})
+export default app
+@@ app h-uw-fetch-json | unauthenticated-write, not judged
+@@ file package.json
+{
+  "name": "h-uw-fetch-json",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "latest"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getCookie } from 'hono/cookie'
+
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = new Hono<{ Variables: { user: any; session: any } }>()
+app.use('*', async (c, next) => {
+  const res = await fetch(`${process.env.AUTH_URL}/me`, { headers: { authorization: c.req.header('authorization') ?? '' } })
+  const user = await res.json()
+  if (!user) return c.json({ error: 'unauthorized' }, 401)
+  c.set('user', user)
+  await next()
+})
+app.delete('/banners/:id', async (c) => {
+  await prisma.banner.delete({ where: { id: c.req.param('id') } })
+  return c.body(null, 204)
+})
+export default app
+@@ app h-uw-firestore-doc | unauthenticated-write
+@@ file package.json
+{
+  "name": "h-uw-firestore-doc",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "latest",
+    "firebase-admin": "latest"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getCookie } from 'hono/cookie'
+import { initializeApp } from 'firebase-admin/app'
+import { getFirestore } from 'firebase-admin/firestore'
+import { getAuth } from 'firebase-admin/auth'
+initializeApp()
+const db = getFirestore()
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = new Hono<{ Variables: { user: any; session: any } }>()
+app.use('*', async (c, next) => {
+  const sid = getCookie(c, 'sid')
+  if (!sid) return c.json({ error: 'unauthorized' }, 401)
+  const session = await db.collection('sessions').doc(sid).get()
+  if (!session) return c.json({ error: 'unauthorized' }, 401)
+  await next()
+})
+app.delete('/banners/:id', async (c) => {
+  await prisma.banner.delete({ where: { id: c.req.param('id') } })
+  return c.body(null, 204)
+})
+export default app
+@@ app h-uw-firestore-query | unauthenticated-write
+@@ file package.json
+{
+  "name": "h-uw-firestore-query",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "latest",
+    "firebase-admin": "latest"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getCookie } from 'hono/cookie'
+import { initializeApp } from 'firebase-admin/app'
+import { getFirestore } from 'firebase-admin/firestore'
+import { getAuth } from 'firebase-admin/auth'
+initializeApp()
+const db = getFirestore()
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = new Hono<{ Variables: { user: any; session: any } }>()
+app.use('*', async (c, next) => {
+  const keys = await db.collection('api_keys').where('key', '==', c.req.header('x-api-key') ?? '').get()
+  if (!keys) return c.json({ error: 'unauthorized' }, 401)
+  await next()
+})
+app.delete('/banners/:id', async (c) => {
+  await prisma.banner.delete({ where: { id: c.req.param('id') } })
+  return c.body(null, 204)
+})
+export default app
+@@ app h-uw-firestore-recursive | unauthenticated-write
+@@ file package.json
+{
+  "name": "h-uw-firestore-recursive",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "firebase-admin": "latest"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getFirestore } from 'firebase-admin/firestore'
+const db = getFirestore()
+const app = new Hono<{ Bindings: any }>()
+app.delete('/notes/:id', async (c) => {
+  const id = c.req.param('id')
+  await db.recursiveDelete(db.collection('notes').doc(id))
+  return c.body(null, 204)
+})
+export default app
+@@ app h-uw-firestore-tx | unauthenticated-write
+@@ file package.json
+{
+  "name": "h-uw-firestore-tx",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "firebase-admin": "latest"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getFirestore } from 'firebase-admin/firestore'
+const db = getFirestore()
+const app = new Hono<{ Bindings: any }>()
+app.delete('/notes/:id', async (c) => {
+  const id = c.req.param('id')
+  await db.runTransaction(async (t) => {
+    const ref = db.collection('notes').doc(id)
+    const snap = await t.get(ref)
+    if (snap.exists) t.delete(ref)
+  })
+  return c.body(null, 204)
+})
+export default app
+@@ app h-uw-iron | unauthenticated-write
+@@ file package.json
+{
+  "name": "h-uw-iron",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "latest",
+    "iron-session": "latest"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getCookie } from 'hono/cookie'
+import { getIronSession } from 'iron-session'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = new Hono<{ Variables: { user: any; session: any } }>()
+app.use('*', async (c, next) => {
+  const session = await getIronSession<{ userId?: string }>(c.req.raw, c.res, { cookieName: 'sid', password: process.env.SESSION_PASSWORD! })
+  if (!session) return c.json({ error: 'unauthorized' }, 401)
+  c.set('session', session)
+  await next()
+})
+app.delete('/banners/:id', async (c) => {
+  await prisma.banner.delete({ where: { id: c.req.param('id') } })
+  return c.body(null, 204)
+})
+export default app
+@@ app h-uw-kysely-null | unauthenticated-write
+@@ file package.json
+{
+  "name": "h-uw-kysely-null",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "latest",
+    "kysely": "latest",
+    "pg": "latest",
+    "ky": "latest"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getCookie } from 'hono/cookie'
+import { Kysely, PostgresDialect } from 'kysely'
+import { Pool } from 'pg'
+const db = new Kysely<any>({ dialect: new PostgresDialect({ pool: new Pool() }) })
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = new Hono<{ Variables: { user: any; session: any } }>()
+app.use('*', async (c, next) => {
+  const session = await db.selectFrom('session').select('user_id').where('id', '=', getCookie(c, 'sid') ?? '').executeTakeFirst()
+  if (session === null) return c.json({ error: 'unauthorized' }, 401)
+  await next()
+})
+app.delete('/banners/:id', async (c) => {
+  await prisma.banner.delete({ where: { id: c.req.param('id') } })
+  return c.body(null, 204)
+})
+export default app
+@@ app h-uw-kysely-touch | unauthenticated-write
+@@ file package.json
+{
+  "name": "h-uw-kysely-touch",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "latest",
+    "kysely": "latest",
+    "pg": "latest"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getCookie } from 'hono/cookie'
+import { Kysely, PostgresDialect } from 'kysely'
+import { Pool } from 'pg'
+const db = new Kysely<any>({ dialect: new PostgresDialect({ pool: new Pool() }) })
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = new Hono<{ Variables: { user: any; session: any } }>()
+app.use('*', async (c, next) => {
+  const touched = await db.updateTable('session').set({ last_seen_at: new Date() }).where('id', '=', getCookie(c, 'sid') ?? '').executeTakeFirst()
+  if (!touched) return c.json({ error: 'unauthorized' }, 401)
+  await next()
+})
+app.delete('/banners/:id', async (c) => {
+  await prisma.banner.delete({ where: { id: c.req.param('id') } })
+  return c.body(null, 204)
+})
+export default app
+@@ app h-uw-language | unauthenticated-write
+@@ file package.json
+{
+  "name": "h-uw-language",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "latest"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getCookie } from 'hono/cookie'
+import { languageDetector } from 'hono/language'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = new Hono<{ Variables: { user: any; session: any } }>()
+app.use(languageDetector({ supportedLanguages: ['en', 'ja'], fallbackLanguage: 'en' }))
+app.delete('/banners/:id', async (c: any) => {
+  const lang = c.get('language').split('-')[0]
+  c.header('content-language', lang)
+  await prisma.banner.delete({ where: { id: c.req.param('id') } })
+  return c.body(null, 204)
+})
+export default app
+@@ app h-uw-launchdarkly | unauthenticated-write
+@@ file package.json
+{
+  "name": "h-uw-launchdarkly",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "latest",
+    "@launchdarkly/node-server-sdk": "latest"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getCookie } from 'hono/cookie'
+import { init } from '@launchdarkly/node-server-sdk'
+const ld = init(process.env.LD_SDK_KEY!)
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = new Hono<{ Variables: { user: any; session: any } }>()
+app.use('*', async (c, next) => {
+  const on = await ld.variation('banner-admin', { kind: 'user', key: getCookie(c, 'visitor') ?? 'anonymous' }, false)
+  if (!on) return c.notFound()
+  await next()
+})
+app.delete('/banners/:id', async (c) => {
+  await prisma.banner.delete({ where: { id: c.req.param('id') } })
+  return c.body(null, 204)
+})
+export default app
+@@ app h-uw-mikro | unauthenticated-write
+@@ file package.json
+{
+  "name": "h-uw-mikro",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@mikro-orm/postgresql": "latest"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { MikroORM } from '@mikro-orm/postgresql'
+import { Note } from './entities'
+const orm = await MikroORM.init()
+const app = new Hono<{ Bindings: any }>()
+app.delete('/notes/:id', async (c) => {
+  const id = c.req.param('id')
+  const em = orm.em.fork()
+  await em.nativeDelete(Note, { id })
+  return c.body(null, 204)
+})
+export default app
+@@ app h-uw-mongo-touch | unauthenticated-write
+@@ file package.json
+{
+  "name": "h-uw-mongo-touch",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "latest",
+    "mongodb": "latest"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getCookie } from 'hono/cookie'
+import { MongoClient } from 'mongodb'
+const mongo = new MongoClient(process.env.MONGO_URL!)
+const sessions = mongo.db('app').collection('sessions')
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = new Hono<{ Variables: { user: any; session: any } }>()
+app.use('*', async (c, next) => {
+  const touched = await sessions.updateOne({ token: getCookie(c, 'sid') ?? '' }, { $set: { lastSeenAt: new Date() } })
+  if (!touched) return c.json({ error: 'unauthorized' }, 401)
+  await next()
+})
+app.delete('/banners/:id', async (c) => {
+  await prisma.banner.delete({ where: { id: c.req.param('id') } })
+  return c.body(null, 204)
+})
+export default app
+@@ app h-uw-null-undefined | unauthenticated-write
+@@ file package.json
+{
+  "name": "h-uw-null-undefined",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "latest"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getCookie } from 'hono/cookie'
+
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = new Hono<{ Variables: { user: any; session: any } }>()
+app.use('*', async (c, next) => {
+  const session = await prisma.session.findUnique({ where: { token: getCookie(c, 'sid') ?? '' }, include: { user: true } })
+  if (session === undefined) return c.json({ error: 'unauthorized' }, 401)
+  await next()
+})
+app.delete('/banners/:id', async (c) => {
+  await prisma.banner.delete({ where: { id: c.req.param('id') } })
+  return c.body(null, 204)
+})
+export default app
+@@ app h-uw-pino | unauthenticated-write
+@@ file package.json
+{
+  "name": "h-uw-pino",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "latest",
+    "hono-pino": "latest"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getCookie } from 'hono/cookie'
+import { pinoLogger } from 'hono-pino'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = new Hono<{ Variables: { user: any; session: any } }>()
+app.use(pinoLogger())
+app.delete('/banners/:id', async (c: any) => {
+  c.var.logger.info('removing a banner')
+  await prisma.banner.delete({ where: { id: c.req.param('id') } })
+  return c.body(null, 204)
+})
+export default app
+@@ app h-uw-prisma-undefined | unauthenticated-write
+@@ file package.json
+{
+  "name": "h-uw-prisma-undefined",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "latest"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getCookie } from 'hono/cookie'
+
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = new Hono<{ Variables: { user: any; session: any } }>()
+app.use('*', async (c, next) => {
+  const session = await prisma.session.findFirst({ where: { token: getCookie(c, 'sid') } })
+  if (!session) return c.json({ error: 'unauthorized' }, 401)
+  await next()
+})
+app.delete('/banners/:id', async (c) => {
+  await prisma.banner.delete({ where: { id: c.req.param('id') } })
+  return c.body(null, 204)
+})
+export default app
+@@ app h-uw-productcode | unauthenticated-write
+@@ file package.json
+{
+  "name": "h-uw-productcode",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "latest"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getCookie } from 'hono/cookie'
+
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = new Hono<{ Variables: { user: any; session: any } }>()
+
+app.delete('/products', async (c) => {
+  const product = await prisma.product.findUnique({ where: { code: c.req.query('code') ?? '' } })
+  if (!product) return c.json({ error: 'not found' }, 404)
+  await prisma.product.delete({ where: { id: product.id } })
+  return c.body(null, 204)
+})
+export default app
+@@ app h-uw-redis-expire | unauthenticated-write
+@@ file package.json
+{
+  "name": "h-uw-redis-expire",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "latest",
+    "ioredis": "latest"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getCookie } from 'hono/cookie'
+import Redis from 'ioredis'
+const redis = new Redis(process.env.REDIS_URL!)
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = new Hono<{ Variables: { user: any; session: any } }>()
+app.use('*', async (c, next) => {
+  const [[, session]] = (await redis.multi().get(`session:${getCookie(c, 'sid') ?? ''}`).expire(`session:${getCookie(c, 'sid') ?? ''}`, 3600).exec())!
+  if (session === undefined) return c.json({ error: 'unauthorized' }, 401)
+  await next()
+})
+app.delete('/banners/:id', async (c) => {
+  await prisma.banner.delete({ where: { id: c.req.param('id') } })
+  return c.body(null, 204)
+})
+export default app
+@@ app h-uw-redis-hdel | unauthenticated-write
+@@ file package.json
+{
+  "name": "h-uw-redis-hdel",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "ioredis": "latest"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import Redis from 'ioredis'
+const redis = new Redis(process.env.REDIS_URL!)
+const app = new Hono<{ Bindings: any }>()
+app.delete('/notes/:id', async (c) => {
+  const id = c.req.param('id')
+  await redis.hdel('notes', id)
+  return c.body(null, 204)
+})
+export default app
+@@ app h-uw-redis-ttl | unauthenticated-write
+@@ file package.json
+{
+  "name": "h-uw-redis-ttl",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "latest",
+    "ioredis": "latest"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getCookie } from 'hono/cookie'
+import Redis from 'ioredis'
+const redis = new Redis(process.env.REDIS_URL!)
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = new Hono<{ Variables: { user: any; session: any } }>()
+app.use('*', async (c, next) => {
+  const ttl = await redis.ttl(`session:${getCookie(c, 'sid') ?? ''}`)
+  if (!ttl) return c.json({ error: 'unauthorized' }, 401)
+  await next()
+})
+app.delete('/banners/:id', async (c) => {
+  await prisma.banner.delete({ where: { id: c.req.param('id') } })
+  return c.body(null, 204)
+})
+export default app
+@@ app h-uw-requestid | unauthenticated-write
+@@ file package.json
+{
+  "name": "h-uw-requestid",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "latest"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getCookie } from 'hono/cookie'
+import { requestId } from 'hono/request-id'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = new Hono<{ Variables: { user: any; session: any } }>()
+app.use(requestId())
+app.delete('/banners/:id', async (c: any) => {
+  console.log(c.get('requestId').slice(0, 8), 'removing a banner')
+  await prisma.banner.delete({ where: { id: c.req.param('id') } })
+  return c.body(null, 204)
+})
+export default app
+@@ app h-uw-reset-path | unauthenticated-write
+@@ file package.json
+{
+  "name": "h-uw-reset-path",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "latest",
+    "better-auth": "latest"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getCookie } from 'hono/cookie'
+import { betterAuth } from 'better-auth'
+import { apiKey, organization } from 'better-auth/plugins'
+const auth = betterAuth({ database: {} as any, plugins: [apiKey(), organization()] })
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = new Hono<{ Variables: { user: any; session: any } }>()
+
+app.post('/workspace/reset', async (c) => {
+  const session = await auth.api.getSession({ headers: c.req.raw.headers })
+  console.log('reset by', session?.user.id)
+  await prisma.banner.deleteMany({})
+  return c.json({ ok: true })
+})
+export default app
+@@ app h-uw-revoked | unauthenticated-write
+@@ file package.json
+{
+  "name": "h-uw-revoked",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "latest"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getCookie } from 'hono/cookie'
+
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = new Hono<{ Variables: { user: any; session: any } }>()
+app.use('*', async (c, next) => {
+  const session = await prisma.session.findUnique({ where: { token: getCookie(c, 'sid') ?? '' }, include: { user: true } })
+  if (session?.revoked) return c.json({ error: 'unauthorized' }, 401)
+  await next()
+})
+app.delete('/banners/:id', async (c) => {
+  await prisma.banner.delete({ where: { id: c.req.param('id') } })
+  return c.body(null, 204)
+})
+export default app
+@@ app h-uw-sentry | unauthenticated-write
+@@ file package.json
+{
+  "name": "h-uw-sentry",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "latest",
+    "@hono/sentry": "latest"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getCookie } from 'hono/cookie'
+import { sentry } from '@hono/sentry'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = new Hono<{ Variables: { user: any; session: any } }>()
+app.use(sentry({ dsn: process.env.SENTRY_DSN }))
+app.delete('/banners/:id', async (c: any) => {
+  c.get('sentry').setTag('area', 'banners')
+  await prisma.banner.delete({ where: { id: c.req.param('id') } })
+  return c.body(null, 204)
+})
+export default app
+@@ app h-uw-sequelize-fac | unauthenticated-write
+@@ file package.json
+{
+  "name": "h-uw-sequelize-fac",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "latest",
+    "sequelize": "latest"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getCookie } from 'hono/cookie'
+import { Sequelize, DataTypes } from 'sequelize'
+const sequelize = new Sequelize(process.env.DATABASE_URL!)
+const ApiKey = sequelize.define('ApiKey', { key: DataTypes.STRING })
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = new Hono<{ Variables: { user: any; session: any } }>()
+app.use('*', async (c, next) => {
+  const found = await ApiKey.findAndCountAll({ where: { key: c.req.header('x-api-key') ?? '' } })
+  if (!found) return c.json({ error: 'unauthorized' }, 401)
+  await next()
+})
+app.delete('/banners/:id', async (c) => {
+  await prisma.banner.delete({ where: { id: c.req.param('id') } })
+  return c.body(null, 204)
+})
+export default app
+@@ app h-uw-sequelize-findorcreate | unauthenticated-write
+@@ file package.json
+{
+  "name": "h-uw-sequelize-findorcreate",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "latest",
+    "sequelize": "latest"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getCookie } from 'hono/cookie'
+import { Sequelize, DataTypes } from 'sequelize'
+const sequelize = new Sequelize(process.env.DATABASE_URL!)
+const Session = sequelize.define('Session', { token: DataTypes.STRING })
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = new Hono<{ Variables: { user: any; session: any } }>()
+app.use('*', async (c, next) => {
+  const [session] = await Session.findOrCreate({ where: { token: getCookie(c, 'sid') ?? '' } })
+  if (!session) return c.json({ error: 'unauthorized' }, 401)
+  await next()
+})
+app.delete('/banners/:id', async (c) => {
+  await prisma.banner.delete({ where: { id: c.req.param('id') } })
+  return c.body(null, 204)
+})
+export default app
+@@ app h-uw-settingkey | unauthenticated-write
+@@ file package.json
+{
+  "name": "h-uw-settingkey",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "latest"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getCookie } from 'hono/cookie'
+
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = new Hono<{ Variables: { user: any; session: any } }>()
+
+app.put('/settings', async (c) => {
+  const { key, enabled } = await c.req.json()
+  const setting = await prisma.setting.findUnique({ where: { key: String(key).slice(0, 64) } })
+  if (!setting) return c.json({ error: 'unknown setting' }, 404)
+  await prisma.setting.update({ where: { id: setting.id }, data: { enabled: enabled === true } })
+  return c.json({ ok: true })
+})
+export default app
+@@ app h-uw-signedcookie-undefined | unauthenticated-write
+@@ file package.json
+{
+  "name": "h-uw-signedcookie-undefined",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "latest"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getCookie } from 'hono/cookie'
+import { getSignedCookie } from 'hono/cookie'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = new Hono<{ Variables: { user: any; session: any } }>()
+app.use('*', async (c, next) => {
+  const uid = await getSignedCookie(c, process.env.COOKIE_SECRET!, 'uid')
+  if (uid === undefined) return c.json({ error: 'unauthorized' }, 401)
+  await next()
+})
+app.delete('/banners/:id', async (c) => {
+  await prisma.banner.delete({ where: { id: c.req.param('id') } })
+  return c.body(null, 204)
+})
+export default app
+@@ app h-uw-supabase-error | unauthenticated-write
+@@ file package.json
+{
+  "name": "h-uw-supabase-error",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "latest",
+    "@supabase/supabase-js": "latest"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getCookie } from 'hono/cookie'
+import { createClient } from '@supabase/supabase-js'
+const supabase = createClient(process.env.SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!)
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = new Hono<{ Variables: { user: any; session: any } }>()
+app.use('*', async (c, next) => {
+  const { data, error } = await supabase.from('api_keys').select('id').eq('key', c.req.header('x-api-key') ?? '')
+  if (error) return c.json({ error: 'unauthorized' }, 401)
+  await next()
+})
+app.delete('/banners/:id', async (c) => {
+  await prisma.banner.delete({ where: { id: c.req.param('id') } })
+  return c.body(null, 204)
+})
+export default app
+@@ app h-uw-supabase-getsession | unauthenticated-write, not judged
+@@ file package.json
+{
+  "name": "h-uw-supabase-getsession",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "latest",
+    "@supabase/ssr": "latest"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getCookie } from 'hono/cookie'
+import { createServerClient, parseCookieHeader } from '@supabase/ssr'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = new Hono<{ Variables: { user: any; session: any } }>()
+app.use('*', async (c, next) => {
+  const supabase = createServerClient(process.env.SUPABASE_URL!, process.env.SUPABASE_ANON_KEY!, { cookies: { getAll: () => parseCookieHeader(c.req.header('cookie') ?? ''), setAll: () => {} } })
+  const { data: { session } } = await supabase.auth.getSession()
+  if (!session) return c.json({ error: 'unauthorized' }, 401)
+  c.set('user', session.user)
+  await next()
+})
+app.delete('/banners/:id', async (c) => {
+  await prisma.banner.delete({ where: { id: c.req.param('id') } })
+  return c.body(null, 204)
+})
+export default app
+@@ app h-uw-ticket | unauthenticated-write
+@@ file package.json
+{
+  "name": "h-uw-ticket",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "latest"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getCookie } from 'hono/cookie'
+
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = new Hono<{ Variables: { user: any; session: any } }>()
+
+app.delete('/tickets/:ticketId', async (c) => {
+  const id = c.req.param('ticketId')
+  const ticket = await prisma.ticket.findUnique({ where: { id } })
+  if (!ticket) return c.json({ error: 'not found' }, 404)
+  await prisma.ticket.delete({ where: { id } })
+  return c.body(null, 204)
+})
+export default app
+@@ app h-uw-trainingsession | unauthenticated-write
+@@ file package.json
+{
+  "name": "h-uw-trainingsession",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "latest"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getCookie } from 'hono/cookie'
+
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = new Hono<{ Variables: { user: any; session: any } }>()
+
+app.patch('/sessions/:sessionId', async (c) => {
+  const id = c.req.param('sessionId')
+  const session = await prisma.trainingSession.findUnique({ where: { id } })
+  if (!session) return c.json({ error: 'not found' }, 404)
+  await prisma.trainingSession.update({ where: { id }, data: { cancelled: true } })
+  return c.json({ ok: true })
+})
+export default app
+@@ app h-uw-typeorm-findby | unauthenticated-write
+@@ file package.json
+{
+  "name": "h-uw-typeorm-findby",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "latest",
+    "typeorm": "0.3.20",
+    "postgres": "latest"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getCookie } from 'hono/cookie'
+import { DataSource, Entity, PrimaryColumn, Column } from 'typeorm'
+@Entity()
+class ApiKey { @PrimaryColumn() id!: string; @Column() key!: string }
+const dataSource = new DataSource({ type: 'postgres', url: process.env.DATABASE_URL, entities: [ApiKey] })
+const apiKeys = dataSource.getRepository(ApiKey)
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = new Hono<{ Variables: { user: any; session: any } }>()
+app.use('*', async (c, next) => {
+  const key = await apiKeys.findBy({ key: c.req.header('x-api-key') ?? '' })
+  if (!key) return c.json({ error: 'unauthorized' }, 401)
+  await next()
+})
+app.delete('/banners/:id', async (c) => {
+  await prisma.banner.delete({ where: { id: c.req.param('id') } })
+  return c.body(null, 204)
+})
+export default app
+@@ app h-uw-typeorm-softremove | unauthenticated-write
+@@ file package.json
+{
+  "name": "h-uw-typeorm-softremove",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "typeorm": "0.3.20",
+    "postgres": "latest"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { DataSource } from 'typeorm'
+import { Note } from './entities'
+const dataSource = new DataSource({ type: 'postgres', url: process.env.DATABASE_URL, entities: [Note] })
+const app = new Hono<{ Bindings: any }>()
+app.delete('/notes/:id', async (c) => {
+  const id = c.req.param('id')
+  const note = await dataSource.manager.findOneByOrFail(Note, { id })
+  await dataSource.manager.softRemove(note)
+  return c.body(null, 204)
+})
+export default app
+@@ app h-uw-typeorm-undefined | unauthenticated-write
+@@ file package.json
+{
+  "name": "h-uw-typeorm-undefined",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "latest",
+    "typeorm": "0.3.20",
+    "postgres": "latest"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getCookie } from 'hono/cookie'
+import { DataSource, Entity, PrimaryColumn, Column } from 'typeorm'
+@Entity()
+class ApiKey { @PrimaryColumn() id!: string; @Column() key!: string }
+const dataSource = new DataSource({ type: 'postgres', url: process.env.DATABASE_URL, entities: [ApiKey] })
+const apiKeys = dataSource.getRepository(ApiKey)
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = new Hono<{ Variables: { user: any; session: any } }>()
+app.use('*', async (c, next) => {
+  const key = await apiKeys.findOneBy({ key: c.req.header('x-api-key') })
+  if (!key) return c.json({ error: 'unauthorized' }, 401)
+  await next()
+})
+app.delete('/banners/:id', async (c) => {
+  await prisma.banner.delete({ where: { id: c.req.param('id') } })
+  return c.body(null, 204)
+})
+export default app
+@@ app h-uw-undefined-eq | unauthenticated-write
+@@ file package.json
+{
+  "name": "h-uw-undefined-eq",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "latest"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getCookie } from 'hono/cookie'
+
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = new Hono<{ Variables: { user: any; session: any } }>()
+
+app.delete('/banners/:id', async (c) => {
+  const session = await prisma.session.findUnique({ where: { token: getCookie(c, 'sid') ?? '' }, include: { user: true } })
+  if (session?.userId !== c.req.query('userId')) return c.json({ error: 'forbidden' }, 403)
+  await prisma.banner.delete({ where: { id: c.req.param('id') } })
+  return c.body(null, 204)
+})
+export default app
+@@ app h-uw-unkey | unauthenticated-write
+@@ file package.json
+{
+  "name": "h-uw-unkey",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "latest",
+    "@unkey/api": "latest"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getCookie } from 'hono/cookie'
+import { verifyKey } from '@unkey/api'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = new Hono<{ Variables: { user: any; session: any } }>()
+app.use('*', async (c, next) => {
+  const key = c.req.header('x-api-key')
+  if (!key) return c.json({ error: 'unauthorized' }, 401)
+  const { result, error } = await verifyKey(key)
+  if (error) return c.json({ error: 'key service unavailable' }, 500)
+  await next()
+})
+app.delete('/banners/:id', async (c) => {
+  await prisma.banner.delete({ where: { id: c.req.param('id') } })
+  return c.body(null, 204)
+})
+export default app
+@@ app h-uw-visits | unauthenticated-write
+@@ file package.json
+{
+  "name": "h-uw-visits",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "latest"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getCookie } from 'hono/cookie'
+
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = new Hono<{ Variables: { user: any; session: any } }>()
+
+app.put('/visits/:id', async (c) => {
+  const id = c.req.param('id')
+  await prisma.visit.upsert({ where: { id }, create: { id, done: true }, update: { done: true } })
+  return c.json({ ok: true })
+})
+export default app
+@@ app h-uw-workos | unauthenticated-write
+@@ file package.json
+{
+  "name": "h-uw-workos",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "latest",
+    "@workos-inc/node": "latest"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getCookie } from 'hono/cookie'
+import { WorkOS } from '@workos-inc/node'
+const workos = new WorkOS(process.env.WORKOS_API_KEY)
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = new Hono<{ Variables: { user: any; session: any } }>()
+app.use('*', async (c, next) => {
+  const session = workos.userManagement.loadSealedSession({ sessionData: getCookie(c, 'wos-session') ?? '', cookiePassword: process.env.WORKOS_COOKIE_PASSWORD! })
+  const result = await session.authenticate()
+  if (!result) return c.json({ error: 'unauthorized' }, 401)
+  await next()
+})
+app.delete('/banners/:id', async (c) => {
+  await prisma.banner.delete({ where: { id: c.req.param('id') } })
+  return c.body(null, 204)
+})
+export default app
+@@ app s-als | silent
+@@ file package.json
+{
+  "name": "s-als",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "latest"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getCookie } from 'hono/cookie'
+import { AsyncLocalStorage } from 'node:async_hooks'
+const current = new AsyncLocalStorage<{ userId: string }>()
+function requireUser() {
+  const store = current.getStore()
+  if (!store) throw new HTTPException(401)
+  return store.userId
+}
+import { HTTPException } from 'hono/http-exception'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = new Hono<{ Variables: { user: any; session: any } }>()
+app.use('*', async (c, next) => {
+  const session = await prisma.session.findUnique({ where: { token: getCookie(c, 'sid') ?? '' } })
+  if (!session) return next()
+  return current.run({ userId: session.userId }, next)
+})
+app.delete('/banners/:id', async (c) => {
+  requireUser()
+  await prisma.banner.delete({ where: { id: c.req.param('id') } })
+  return c.body(null, 204)
+})
+export default app
+@@ app s-axios-me | silent
+@@ file package.json
+{
+  "name": "s-axios-me",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "latest",
+    "axios": "latest"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getCookie } from 'hono/cookie'
+import axios from 'axios'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = new Hono<{ Variables: { user: any; session: any } }>()
+app.use('*', async (c, next) => {
+  try {
+    const { data } = await axios.get(`${process.env.AUTH_URL}/me`, { headers: { authorization: c.req.header('authorization') ?? '' } })
+    c.set('user', data)
+  } catch {
+    return c.json({ error: 'unauthorized' }, 401)
+  }
+  await next()
+})
+app.delete('/banners/:id', async (c) => {
+  await prisma.banner.delete({ where: { id: c.req.param('id') } })
+  return c.body(null, 204)
+})
+export default app
+@@ app s-ba-workspace-pkg | silent
+@@ file package.json
+{
+  "name": "s-ba-workspace-pkg",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "latest",
+    "@acme/auth": "workspace:*"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getCookie } from 'hono/cookie'
+import { auth } from '@acme/auth'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = new Hono<{ Variables: { user: any; session: any } }>()
+app.use('*', async (c, next) => {
+  const session = await auth.api.getSession({ headers: c.req.raw.headers })
+  if (!session) return c.json({ error: 'unauthorized' }, 401)
+  c.set('user', session.user)
+  await next()
+})
+app.delete('/banners/:id', async (c) => {
+  await prisma.banner.delete({ where: { id: c.req.param('id') } })
+  return c.body(null, 204)
+})
+export default app
+@@ app s-cs-get-cachefill | silent
+@@ file package.json
+{
+  "name": "s-cs-get-cachefill",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "latest"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getCookie } from 'hono/cookie'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = new Hono<{ Bindings: any; Variables: { userId: string } }>()
+app.use('*', async (c, next) => {
+  const session = await prisma.session.findUnique({ where: { token: getCookie(c, 'sid') ?? '' } })
+  if (!session) return c.json({ error: 'unauthorized' }, 401)
+  c.set('userId', session.userId)
+  await next()
+})
+app.get('/profile', async (c) => {
+  const key = `profile:${c.get('userId')}`
+  const hit = await c.env.CACHE.get(key, 'json')
+  if (hit) return c.json(hit)
+  const profile = await prisma.profile.findUnique({ where: { userId: c.get('userId') }, select: { bio: true } })
+  await c.env.CACHE.put(key, JSON.stringify(profile), { expirationTtl: 60 })
+  return c.json(profile)
+})
+export default app
+@@ app s-cs-get-rediscache | silent
+@@ file package.json
+{
+  "name": "s-cs-get-rediscache",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "latest",
+    "ioredis": "latest"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getCookie } from 'hono/cookie'
+import Redis from 'ioredis'
+const redis = new Redis(process.env.REDIS_URL!)
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = new Hono<{ Bindings: any; Variables: { userId: string } }>()
+app.use('*', async (c, next) => {
+  const session = await prisma.session.findUnique({ where: { token: getCookie(c, 'sid') ?? '' } })
+  if (!session) return c.json({ error: 'unauthorized' }, 401)
+  c.set('userId', session.userId)
+  await next()
+})
+app.get('/profile', async (c) => {
+  const key = `profile:${c.get('userId')}`
+  const hit = await redis.get(key)
+  if (hit) return c.json(JSON.parse(hit))
+  const profile = await prisma.profile.findUnique({ where: { userId: c.get('userId') }, select: { bio: true } })
+  await redis.set(key, JSON.stringify(profile), 'EX', 60)
+  return c.json(profile)
+})
+export default app
+@@ app s-cs-search | silent
+@@ file package.json
+{
+  "name": "s-cs-search",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "latest"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getCookie } from 'hono/cookie'
+
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = new Hono<{ Variables: { user: any; session: any } }>()
+app.use('*', async (c, next) => {
+  const session = await prisma.session.findUnique({ where: { token: getCookie(c, 'sid') ?? '' } })
+  if (!session) return c.json({ error: 'unauthorized' }, 401)
+  c.set('user', { id: session.userId })
+  await next()
+})
+app.post('/search', async (c) => c.json(await prisma.bookmark.findMany({ where: { userId: c.get('user').id }, take: 20 })))
+export default app
+@@ app s-dd-config | silent
+@@ file package.json
+{
+  "name": "s-dd-config",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "latest"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getCookie } from 'hono/cookie'
+import { createMiddleware } from 'hono/factory'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const requireUser = createMiddleware(async (c, next) => {
+  const session = await prisma.session.findUnique({ where: { token: getCookie(c, 'sid') ?? '' } })
+  if (!session) return c.json({ error: 'unauthorized' }, 401)
+  await next()
+})
+const app = new Hono()
+app.use('/api/*', requireUser)
+app.get('/api/customers', async (c) => c.json(await prisma.customer.findMany({ take: 50 })))
+app.get('/config.js', (c) => c.body(`window.API_URL = "${process.env.PUBLIC_API_URL}"`, 200, { 'content-type': 'text/javascript' }))
+export default app
+@@ app s-dd-csrftoken | silent
+@@ file package.json
+{
+  "name": "s-dd-csrftoken",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "latest"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getCookie } from 'hono/cookie'
+import { setCookie } from 'hono/cookie'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = new Hono<{ Variables: { user: any; session: any } }>()
+const requireUser = async (c: any, next: any) => {
+  const session = await prisma.session.findUnique({ where: { token: getCookie(c, 'sid') ?? '' } })
+  if (!session) return c.json({ error: 'unauthorized' }, 401)
+  await next()
+}
+app.use('/api/bookmarks/*', requireUser)
+app.get('/api/bookmarks/count', async (c) => c.json({ count: await prisma.bookmark.count() }))
+app.get('/api/csrf-token', (c) => {
+  const token = crypto.randomUUID()
+  setCookie(c, 'csrf', token, { httpOnly: true, sameSite: 'Lax', secure: true })
+  return c.json({ token })
+})
+export default app
+@@ app s-firestore-empty | silent
+@@ file package.json
+{
+  "name": "s-firestore-empty",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "latest",
+    "firebase-admin": "latest"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getCookie } from 'hono/cookie'
+import { initializeApp } from 'firebase-admin/app'
+import { getFirestore } from 'firebase-admin/firestore'
+import { getAuth } from 'firebase-admin/auth'
+initializeApp()
+const db = getFirestore()
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = new Hono<{ Variables: { user: any; session: any } }>()
+app.use('*', async (c, next) => {
+  const keys = await db.collection('api_keys').where('key', '==', c.req.header('x-api-key') ?? '').limit(1).get()
+  if (keys.empty) return c.json({ error: 'unauthorized' }, 401)
+  await next()
+})
+app.delete('/banners/:id', async (c) => {
+  await prisma.banner.delete({ where: { id: c.req.param('id') } })
+  return c.body(null, 204)
+})
+export default app
+@@ app s-hapi-iron | silent
+@@ file package.json
+{
+  "name": "s-hapi-iron",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "latest",
+    "@hapi/iron": "latest"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getCookie } from 'hono/cookie'
+import Iron from '@hapi/iron'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = new Hono<{ Variables: { user: any; session: any } }>()
+app.use('*', async (c, next) => {
+  try {
+    c.set('session', await Iron.unseal(getCookie(c, 'sid') ?? '', process.env.SESSION_PASSWORD!, Iron.defaults))
+  } catch {
+    return c.json({ error: 'unauthorized' }, 401)
+  }
+  await next()
+})
+app.delete('/banners/:id', async (c) => {
+  await prisma.banner.delete({ where: { id: c.req.param('id') } })
+  return c.body(null, 204)
+})
+export default app
+@@ app s-ky-me | silent
+@@ file package.json
+{
+  "name": "s-ky-me",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "latest",
+    "ky": "latest"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getCookie } from 'hono/cookie'
+import ky from 'ky'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = new Hono<{ Variables: { user: any; session: any } }>()
+app.use('*', async (c, next) => {
+  c.set('user', await ky.get(`${process.env.AUTH_URL}/me`, { headers: { authorization: c.req.header('authorization') ?? '' } }).json())
+  await next()
+})
+app.delete('/banners/:id', async (c) => {
+  await prisma.banner.delete({ where: { id: c.req.param('id') } })
+  return c.body(null, 204)
+})
+export default app
+@@ app s-kysely-orthrow | silent
+@@ file package.json
+{
+  "name": "s-kysely-orthrow",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "latest",
+    "kysely": "latest",
+    "pg": "latest"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getCookie } from 'hono/cookie'
+import { Kysely, PostgresDialect } from 'kysely'
+import { Pool } from 'pg'
+const db = new Kysely<any>({ dialect: new PostgresDialect({ pool: new Pool() }) })
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = new Hono<{ Variables: { user: any; session: any } }>()
+app.onError((err, c) => c.json({ error: 'unauthorized' }, 401))
+app.use('*', async (c, next) => {
+  await db.selectFrom('session').select('user_id').where('id', '=', getCookie(c, 'sid') ?? '').executeTakeFirstOrThrow()
+  await next()
+})
+app.delete('/banners/:id', async (c) => {
+  await prisma.banner.delete({ where: { id: c.req.param('id') } })
+  return c.body(null, 204)
+})
+export default app
+@@ app s-mongoose-orfail | silent
+@@ file package.json
+{
+  "name": "s-mongoose-orfail",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "latest",
+    "mongoose": "latest"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getCookie } from 'hono/cookie'
+import mongoose from 'mongoose'
+const Session = mongoose.model('Session', new mongoose.Schema({ token: String, user: mongoose.Types.ObjectId }))
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = new Hono<{ Variables: { user: any; session: any } }>()
+app.use('*', async (c, next) => {
+  const session = await Session.findOne({ token: getCookie(c, 'sid') ?? '' }).orFail()
+  c.set('user', session.user)
+  await next()
+})
+app.delete('/banners/:id', async (c) => {
+  await prisma.banner.delete({ where: { id: c.req.param('id') } })
+  return c.body(null, 204)
+})
+export default app
+@@ app s-oo-prisma-extends | silent
+@@ file package.json
+{
+  "name": "s-oo-prisma-extends",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "latest"
+  }
+}
+@@ file prisma/schema.prisma = s6
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const forUser = (userId: string) => prisma.$extends({ query: { note: { findFirst: ({ args, query }) => query({ ...args, where: { ...args.where, userId } }) } } })
+const app = new Hono<{ Variables: { jwtPayload: { sub: string; role: string } } }>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.get('/notes/:id', async (c) => {
+  const note = await forUser(c.get('jwtPayload').sub).note.findFirst({ where: { id: c.req.param('id') } })
+  return note ? c.json(note) : c.notFound()
+})
+export default app
+@@ app s-orthrow | silent
+@@ file package.json
+{
+  "name": "s-orthrow",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "latest"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getCookie } from 'hono/cookie'
+
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = new Hono<{ Variables: { user: any; session: any } }>()
+app.use('*', async (c, next) => {
+  await prisma.session.findUniqueOrThrow({ where: { token: getCookie(c, 'sid') ?? '' } })
+  await next()
+})
+app.delete('/banners/:id', async (c) => {
+  await prisma.banner.delete({ where: { id: c.req.param('id') } })
+  return c.body(null, 204)
+})
+export default app
+@@ app s-result-ok | silent
+@@ file package.json
+{
+  "name": "s-result-ok",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "latest"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getCookie } from 'hono/cookie'
+import type { Context } from 'hono'
+async function authenticate(c: Context) {
+  const session = await prisma.session.findUnique({ where: { token: getCookie(c, 'sid') ?? '' }, include: { user: true } })
+  return session ? { ok: true as const, user: session.user } : { ok: false as const, status: 401 as const }
+}
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = new Hono<{ Variables: { user: any; session: any } }>()
+app.use('*', async (c, next) => {
+  const auth = await authenticate(c)
+  if (!auth.ok) return c.json({ error: 'unauthorized' }, auth.status)
+  c.set('user', auth.user)
+  await next()
+})
+app.delete('/banners/:id', async (c) => {
+  await prisma.banner.delete({ where: { id: c.req.param('id') } })
+  return c.body(null, 204)
+})
+export default app
+@@ app s-sequelize-reject | silent
+@@ file package.json
+{
+  "name": "s-sequelize-reject",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "latest",
+    "sequelize": "latest"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getCookie } from 'hono/cookie'
+import { Sequelize, DataTypes } from 'sequelize'
+const sequelize = new Sequelize(process.env.DATABASE_URL!)
+const Session = sequelize.define('Session', { token: DataTypes.STRING })
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = new Hono<{ Variables: { user: any; session: any } }>()
+app.use('*', async (c, next) => {
+  await Session.findOne({ where: { token: getCookie(c, 'sid') ?? '' }, rejectOnEmpty: true })
+  await next()
+})
+app.delete('/banners/:id', async (c) => {
+  await prisma.banner.delete({ where: { id: c.req.param('id') } })
+  return c.body(null, 204)
+})
+export default app
+@@ app s-typeorm-orfail | silent
+@@ file package.json
+{
+  "name": "s-typeorm-orfail",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "latest",
+    "typeorm": "0.3.20",
+    "postgres": "latest"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getCookie } from 'hono/cookie'
+import { DataSource, Entity, PrimaryColumn, Column } from 'typeorm'
+@Entity()
+class ApiKey { @PrimaryColumn() id!: string; @Column() key!: string }
+const dataSource = new DataSource({ type: 'postgres', url: process.env.DATABASE_URL, entities: [ApiKey] })
+const apiKeys = dataSource.getRepository(ApiKey)
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = new Hono<{ Variables: { user: any; session: any } }>()
+app.use('*', async (c, next) => {
+  await apiKeys.findOneByOrFail({ key: c.req.header('x-api-key') ?? '' })
+  await next()
+})
+app.delete('/banners/:id', async (c) => {
+  await prisma.banner.delete({ where: { id: c.req.param('id') } })
+  return c.body(null, 204)
+})
+export default app

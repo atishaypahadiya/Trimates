@@ -128,7 +128,7 @@ const MORE = new Set(['>', '>=']);
 function endsOf(v, facts) {
   const got = { lower: false, upper: false };
   const at = (q) => q.src && `${q.src.in}:${q.src.path.join('.').replaceAll('[]', '*')}`;
-  const same = (q) => q === v || (q.k === 'x' && (!!q.src && !!v.src && at(q) === at(v) || (q.conv || q.pure) && !q.op && [...q.deps ?? [], ...q.args ?? []].some((d) => d.k === 'x' && same(d))));
+  const same = (q) => q === v || q.k === 'any' && q.alts.some((a) => same(a.v)) || (q.k === 'x' && (!!q.src && !!v.src && at(q) === at(v) || (q.conv || q.pure) && !q.op && [...q.deps ?? [], ...q.args ?? []].some((d) => d.k === 'x' && same(d))));
   const read = (f, t) => {
     if (f?.op && f.deps?.length === 2) {
       const [a, b] = f.deps;
@@ -136,6 +136,8 @@ function endsOf(v, facts) {
       if (MORE.has(f.op)) { if (same(a)) got[t ? 'lower' : 'upper'] = true; if (same(b)) got[t ? 'upper' : 'lower'] = true; }
     }
     if (t && ['includes', 'has'].includes(f?.name) && f.args?.some(same)) got.lower = got.upper = true;
+    // A few digits and nothing else: no sign, and no more than they hold.
+    if (t && f?.name === 'test' && f.re && /^\^(?:\[[\d-]+\]|\\d|\{\d+(?:,\d+)?\}|\?)+\$$/.test(f.re.v) && f.args?.some((a) => same(a) || [...a.deps ?? []].some((d) => same(d)))) got.lower = got.upper = true;
   };
   for (const f of facts) {
     if (f.eq && f.t && f.eq.some(same) && f.eq.some((q) => q.k === 'c')) got.lower = got.upper = true;
@@ -171,7 +173,10 @@ function looseIn(value, facts, unknown) {
     }
   };
   columns(value, 0);
+  // let q = n; if (q > 99) q = 99: what holds of each value it may be.
+  const each = [];
   const walk = (v, clamps) => find(v, (w) => {
+    if (w.k === 'any') for (const a of w.alts) if (a.facts.length) each.push(a);
     if (w.clamp && clamps.length < 4) { for (const a of w.args) walk(a, [...clamps, w.clamp]); return false; }
     const field = ['body', 'query', 'param'].includes(w.src?.in) && !w.src.dropped && w.src.path.at(-1);
     if (w.src && !w.src.dropped && w.src.in === 'body' && w.src.valid) fields(w, w.schema, 0);
@@ -179,7 +184,7 @@ function looseIn(value, facts, unknown) {
     const s = w.schema;
     if (s?.type === 'choice' || s?.type === 'boolean') return false;
     if (w.src.valid && s && !s.type) { unknown(`the schema that checks ${field} could not be read`); return false; }
-    const ends = endsOf(w, facts);
+    const ends = endsOf(w, [...facts, ...each.filter((a) => find(a.v, (q) => q === w)).flatMap((a) => [...a.facts])]);
     const lower = ends.lower || clamps.includes('max') || typeof s?.min === 'number';
     const upper = ends.upper || clamps.includes('min') || typeof s?.max === 'number' || !!s?.max?.v;
     if (!lower || !upper) out.push({ field, v: w });

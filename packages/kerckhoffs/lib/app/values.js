@@ -178,6 +178,14 @@ export function text(parts) {
   return out.every((p) => typeof p === 'string') ? con(out.join('')) : { k: 'tpl', parts: out };
 }
 // Whether a text with holes could be this one.
+// The properties of an object in the order JavaScript gives them: names that
+// are whole numbers first, lowest first.
+export function inOrder(props) {
+  const list = [...props];
+  const whole = ([k]) => /^(?:0|[1-9]\d{0,9})$/.test(k);
+  return list.some(whole) ? [...list.filter(whole).sort(([a], [b]) => a - b), ...list.filter((p) => !whole(p))] : list;
+}
+
 export function could(v, s) {
   if (v.k !== 'tpl') return true;
   // Every place each part could end, not a regular expression: a text with
@@ -251,9 +259,12 @@ export function matching(v, { v: re, flags = '' }) {
   if (v.k !== 'tpl' || typeof v.parts[0] !== 'string' || /[^giuyd]/.test(flags)) return null;
   const as = flags.includes('i') ? (s) => s.toLowerCase() : (s) => s;
   const at = { ...v, parts: v.parts.map((p) => (typeof p === 'string' ? as(p) : p)) };
+  const [head] = at.parts;
+  // /^\/api\//: a beginning, and this text has it.
+  const start = re.match(/^\^((?:\\[/.-]|[\w/-])+)(\(\?:\\?\/\|\$\)|\(\\?\/\|\$\))?$/);
+  if (start && head.startsWith(as(start[1].replace(/\\/g, '')) + (start[2] ? '/' : ''))) return true;
   const list = language(re);
   if (!list) return null;
-  const [head] = at.parts;
   return list.some((p) => (p.open ? as(p.s).startsWith(head) || head.startsWith(as(p.s)) : could(at, as(p.s)))) ? null : false;
 }
 
@@ -305,7 +316,7 @@ export const holdsAny = reaches((v) => v.src || v.cred || v.verified || v.sessio
 // Of what a pass over a list shows, the part that may be said of every
 // element: how large it is. "None failed" is true of an empty list too, so
 // a signature or a role looked for this way proves nothing.
-export const ofEach = (f) => !!f.v?.op && /^[<>]=?$/.test(f.v.op);
+export const ofEach = (f) => (!!f.v?.op && /^[<>]=?$/.test(f.v.op)) || (!!f.v?.args && ['includes', 'has'].includes(f.v.name));
 
 export function* within(v, stop = null) {
   if (!v) return;

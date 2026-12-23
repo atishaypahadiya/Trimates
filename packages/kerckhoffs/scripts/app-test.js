@@ -188,6 +188,14 @@ for (const [name, line] of [
   ok('projects: an app only a test builds does not make the project one that was read', !r.projects.size && !r.routes.length && r.notes.length === 1);
 }
 
+{
+  // A helper fills in an object; the second route to call it is given the
+  // same one, not what is left once the first request was undone.
+  const r = build({ 'src/index.ts': `${H}const copy = (o) => { const out = {}; for (const k of Object.keys(o)) out[k] = o[k]; return out }\nconst app = new Hono()\napp.post('/a', async (c) => c.json(copy(await c.req.json())))\napp.post('/b', async (c) => c.json(copy(await c.req.json())))\nexport default app\n` });
+  const held = r.routes.map((q) => answers(q.trace)[0].v.body.spread.length);
+  ok('trace: a helper gives the second route what it gave the first', same(held, [1, 1]), JSON.stringify(held));
+}
+
 rmSync(DIR, { recursive: true, force: true });
 console.log(failed ? `\n${failed} failed` : '\nall passed');
 process.exit(failed ? 1 : 0);

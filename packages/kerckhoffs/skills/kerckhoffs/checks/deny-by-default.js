@@ -73,8 +73,8 @@ const isPublic = (path, method = 'GET') => {
 };
 // A route that gives nothing away: it refuses everyone, sends them on, or
 // answers with what is written in the code.
-const told = (w) => !!w.env && /PUBLIC|PUBLISHABLE/.test(w.name ?? '');
-const written = (v) => !v || !find(v, (w) => (w.k === 'x' || w.k === 'any') && !told(w) && !(w.k === 'x' && (w.recv?.env || w.name === 'process.env')), told);
+const told = (w) => (!!w.env || !!w.recv?.env) && /PUBLIC|PUBLISHABLE/.test(w.name ?? '');
+const written = (v) => !v || !find(v, (w) => (w.k === 'x' || w.k === 'any') && !told(w), told);
 const empty = (trace) => !writes(trace).length && answers(trace).every((e) => (e.v.type === 'redirect' ? !hasInput(e.v.to) : e.v.k === 'resp' && written(e.v.body)));
 
 export function run(root) {
@@ -153,7 +153,7 @@ export function run(root) {
     const [first] = gates.keys();
     const paths = [...new Set([...gates.keys()].map((e) => e.path ?? e.shown))];
     const every = paths.some((p) => /^\/?\*$/.test(p ?? ''));
-    report(first.file, [every ? 'list' : 'mounts', paths.join(',')], every ? `the middleware at ${first.file}:${first.line} asks for a signed-in caller on some paths and lets the rest by` : `auth middleware is mounted on ${paths.slice(0, 6).join(', ')}${paths.length > 6 ? ` and ${paths.length - 6} more` : ''} only`, open, [{ file: first.file, line: first.line }, ...open.map((r) => ({ file: r.file, line: r.line }))]);
+    report(first.file, [every ? 'list' : 'mounts', paths.join(',')], every ? `the middleware at ${first.file}:${first.line} asks for a signed-in caller on some paths and lets the rest by${open.some((r) => r.trace.coded) ? ' (it reads the path as the caller wrote it, and the router decodes it first: compare c.req.path)' : ''}` : `auth middleware is mounted on ${paths.slice(0, 6).join(', ')}${paths.length > 6 ? ` and ${paths.length - 6} more` : ''} only`, open, [{ file: first.file, line: first.line }, ...open.map((r) => ({ file: r.file, line: r.line }))]);
   }
   findings.push(...notReadFindings(root, CHECK, meta, 'whether its routes need a signed-in caller by default'));
   return { findings, run: { notes }, incomplete: gaps };

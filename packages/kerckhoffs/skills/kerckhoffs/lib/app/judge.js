@@ -158,6 +158,10 @@ const FAILS = /^(?:err|error|errors|issues|expired|invalid|revoked|banned|empty)
 // That a caller is not banned is true of nobody at all; and a question that
 // found no row is no error.
 const REFUSED = /^(?:err|error|errors|issues|invalid|empty)$/i;
+// axios.get(url, { headers: { authorization } }) throws on a 401; whether the
+// address asked says who the caller is, only its name tells.
+const IDENTITY = /(?:^|[/_.-])(?:me|session|user(?:info)?|auth\w*|verify|introspect|token|whoami|account|profile|identity|validate)(?:$|[/?_.-])/i;
+const unclear = (v) => /^(?:axios|ky|got|ofetch)$/.test(specOf(v) ?? '') && !IDENTITY.test(`${chain(v).map((l) => l.name ?? '').join('/')}/${chain(v).flatMap((l) => l.args ?? []).map((a) => shape(a) ?? '').join('/')}`);
 const quietly = (v) => /unkey/.test(specOf(v) ?? '') || !!dataOp(v) && !/^(?:single|get)$/.test(v.name ?? '');
 // What a service answered, whatever its status was: an error has a body too.
 const bodyOf = (v) => v?.k === 'x' && !!v.call && v.name === 'json' && v.recv?.k === 'x' && v.recv.name === 'fetch';
@@ -185,7 +189,7 @@ const listed = (v) => v.k === 'x' && v.recv && !fromRequest(v.recv) && (v.args ?
 const looksSecret = (t) => typeof t === 'string' && t.length >= 8 && /\d/.test(t) && !/^(?:https?:|application\/|\d+(?:\.\d+)*$)/.test(t);
 // Whether knowing q, or sending it as p, is knowing a secret.
 const isEnv = reaches((v) => !!v.env);
-const envSecret = reaches((v) => !!v.env && secretish(v.name ?? ''));
+const envSecret = reaches((v) => (!!v.env || !!v.recv?.env) && secretish(v.name ?? ''));
 function secret(p, q) {
   if (constant(q)) return looksSecret(q.v) && showsCredential(p);
   if (fromRequest(q)) return false;
@@ -201,7 +205,7 @@ function authFrom(f) {
   if (f.is === 'auth' && f.ways?.some((w) => w.empty)) return authFrom({ ...f, ways: f.ways.filter((w) => !w.empty) });
   if (f.is === 'auth' && f.ways) return { how: f.ways.map((w) => w.how).join(' or '), by: x({ name: 'either', deps: f.ways.map((w) => w.by).filter(Boolean) }), ways: f.ways, kind: f.ways.every((w) => w.kind === 'secret') ? 'secret' : f.ways.find((w) => w.kind !== 'secret').kind };
   if (f.is === 'auth') return f.against && constant(f.against) && !f.against.v ? null : { how: f.how, by: f.by ?? null, cookie: !!f.cookie, kind: f.against ? 'secret' : f.how === 'verified' ? 'token' : 'middleware' };
-  if (f.is === 'came') return proof(f.by) === 'yes' ? { how: 'a check of the caller', by: f.by, kind: 'user' } : null;
+  if (f.is === 'came') return proof(f.by) === 'yes' && !unclear(f.by) ? { how: 'a check of the caller', by: f.by, kind: 'user' } : null;
   if (f.is === 'ip') { const h = f.from && find(f.from, (w) => w.src?.in === 'header'); return h && !/^cf-connecting-ip$/.test(h.src.path[0] ?? '') ? null : { how: 'an address allow-list', kind: 'secret', place: true }; }
   if (!f.eq && !f.v) return null;
   const got = found(f);
@@ -255,9 +259,10 @@ const PLAIN = /^(?:logger|cors|compress|etag|cache|timing|serveStatic|poweredBy|
 // The calls of a trace that are given a credential and may decide on it.
 function asks(trace) {
   trace.asks ??= trace.events.map((e, i) => ({ e, i })).filter(({ e }) => {
+    if (e.type !== 'call') return false;
     // better-auth's own look at the session: it answers, and refuses nobody.
     if (/^(?:getSession|hasPermission)$/.test(e.v.name ?? '') && /better-auth/.test(specOf(e.v) ?? '')) return false;
-    if (e.type !== 'call' || dataOp(e.v) || wraps(e.v) || asides(e.v) || verifies(e.v) || unchecked(e.v) || HARMLESS.test(specOf(e.v) ?? '')) return false;
+    if (dataOp(e.v) || wraps(e.v) || asides(e.v) || verifies(e.v) || unchecked(e.v) || HARMLESS.test(specOf(e.v) ?? '')) return false;
     const { v } = e;
     return (v.missing || AUTHISH.test(`${v.name ?? ''} ${specOf(v) ?? ''}`)) && (v.args ?? []).some(askedWith);
   });
@@ -267,7 +272,7 @@ function asks(trace) {
 // { maybe } with the reason it could not be told, or { none }.
 // Prisma and TypeORM leave out a condition that is undefined: with no cookie,
 // the first row there is.
-const FIRST = /^(?:findFirst|findOne|findOneBy)$/;
+const FIRST = /^(?:findFirst|findFirstOrThrow|findOne|findOneOrFail|findOneBy|findOneByOrFail)$/;
 function unasked(a, facts) {
   const v = a.by;
   if (v?.k !== 'x' || !v.call || !FIRST.test(v.name ?? '') || !/^(?:@prisma\/|\.prisma\/|typeorm$)/.test(specOf(v) ?? '')) return false;
@@ -290,6 +295,7 @@ function decide(trace, facts, before) {
   const known = authsIn(facts).find((a) => !unasked(a, facts));
   if (known) return { ok: true, ...known };
   for (const f of facts) if (f.is === 'mode' && f.ways.some((w) => w.fact.mode) && f.ways.some((w) => authFrom(w.fact))) return { maybe: f.ways.find((w) => w.fact.mode).fact.why };
+  for (const f of facts) if (f.is === 'came' && proof(f.by) === 'yes') return { maybe: `whether the service asked at ${f.by.file}:${f.by.line} knows the caller could not be told` };
   for (const f of facts) if (f.v && f.t && bodyOf(f.v) && proof(f.v) === 'yes') return { maybe: `whether ${f.v.file}:${f.v.line} gets an empty answer for a caller nobody knows could not be told: its status is not looked at` };
   for (const f of facts) if (f.v && f.t && proof(f.v) === 'decoded') decoded = f;
   for (const f of facts) {
@@ -336,8 +342,8 @@ export const adminAt = (facts) => facts.some((f) => (f.eq && f.t && f.eq.some((v
 
 const DB = /^(?:@aws-sdk\/lib-dynamodb|drizzle-orm(?:\/.*)?|@prisma\/.*|\.prisma\/.*|kysely(?:-.*)?|mongoose|mongodb|pg|pg-promise|postgres|slonik|mysql2?(?:\/.*)?|better-sqlite3|sqlite3?|node:sqlite|bun:sqlite|bun|@libsql\/.*|@neondatabase\/.*|@supabase\/.*|@planetscale\/.*|typeorm|sequelize|knex|objection|@mikro-orm\/.*|firebase-admin(?:\/.*)?|@google-cloud\/(?:firestore|datastore)|@aws-sdk\/(?:client|lib)-dynamodb|faunadb|@upstash\/redis|ioredis|redis|convex(?:\/.*)?|dexie|nedb|@vercel\/(?:postgres|kv)|@databases\/.*|surrealdb|edgedb|gel|@electric-sql\/.*|drizzle-.*)$/;
 const DB_NAME = /^(?:db|database|prisma|drizzle|knex|sql|pool|conn|connection|supabase\w*|orm|em|tx|trx|pg|mongo|sqlite|repo|repository|\w*(?:Repo|Repository|Collection|Db|DB|Dao|DAO|Prisma|Supabase|Pool))$/;
-const WRITE = /^(?:nativeDelete|nativeUpdate|nativeInsert|hdel|hincrby|hincrbyfloat|incrby|incrbyfloat|decr|decrby|softRemove|recursiveDelete|removeAndFlush|persistAndFlush|patch|patchAndFetch\w*|insert|insertOne|insertMany|insertInto|insertAndFetch|update|updateOne|updateMany|updateTable|updateManyAndReturn|upsert|delete|deleteOne|deleteMany|deleteFrom|remove|destroy|create|createMany|createManyAndReturn|save|findByIdAndUpdate|findByIdAndDelete|findOneAndUpdate|findOneAndDelete|findOneAndReplace|findByIdAndRemove|replaceOne|bulkWrite|bulkCreate|softDelete|hset|incr|del|unlink|setDoc|addDoc|updateDoc|deleteDoc|rpc)$/;
-const READ = /^(?:findOrCreate|ttl|pttl|hget|findOneBy|findOneByOrFail|findOneOrFail|findBy|executeTakeFirst|executeTakeFirstOrThrow|select|selectFrom|selectDistinct|from|find|findOne|findMany|findFirst|findFirstOrThrow|findUnique|findUniqueOrThrow|findById|findByPk|findAll|findAndCountAll|get|getAll|first|all|one|oneOrNone|many|count|aggregate|collection|doc|scan|hgetall)$/;
+const WRITE = /^(?:findOrCreate|findCreateFind|nativeDelete|nativeUpdate|nativeInsert|hdel|hincrby|hincrbyfloat|incrby|incrbyfloat|decr|decrby|softRemove|recursiveDelete|removeAndFlush|persistAndFlush|patch|patchAndFetch\w*|insert|insertOne|insertMany|insertInto|insertAndFetch|update|updateOne|updateMany|updateTable|updateManyAndReturn|upsert|delete|deleteOne|deleteMany|deleteFrom|remove|destroy|create|createMany|createManyAndReturn|save|findByIdAndUpdate|findByIdAndDelete|findOneAndUpdate|findOneAndDelete|findOneAndReplace|findByIdAndRemove|replaceOne|bulkWrite|bulkCreate|softDelete|hset|incr|del|unlink|setDoc|addDoc|updateDoc|deleteDoc|rpc)$/;
+const READ = /^(?:ttl|pttl|hget|findOneBy|findOneByOrFail|findOneOrFail|findBy|executeTakeFirst|executeTakeFirstOrThrow|select|selectFrom|selectDistinct|from|find|findOne|findMany|findFirst|findFirstOrThrow|findUnique|findUniqueOrThrow|findById|findByPk|findAll|findAndCountAll|get|getAll|first|all|one|oneOrNone|many|count|aggregate|collection|doc|scan|hgetall)$/;
 const RUNS = /^(?:query|queryObject|queryArray|execute|exec|run|raw|unsafe|prepare|all|get|first|none|one|any|many|manyOrNone|oneOrNone|result|\$queryRaw|\$executeRaw|\$queryRawUnsafe|\$executeRawUnsafe|sql|values|batch)$/;
 export const WRITE_SQL = /^\s*(?:with\b[\s\S]*?\)\s*)?(?:insert|update|delete|upsert|merge|truncate|replace\s+into)\b/i;
 const ANY_SQL = /^\s*(?:select|insert|update|delete|with|merge|replace|truncate)\b[\s\S]*\b(?:from|into|set|values|where|table)\b|^\s*select\b/i;
@@ -380,6 +386,7 @@ function readOp(v) {
   const byId = env && v.name === 'get' && links.length < 5 && !!v.args?.[0]?.src || env && v.name === 'list' && v.args?.[0]?.k === 'obj' && v.args[0].props.has('prefix');
   if (remote || deno || byId) return { write: remote || ['set', 'delete'].includes(v.name), verb: remote ? v.name.match(REMOTE)[1] : v.name, table: byId ? links.at(-2)?.name?.toLowerCase() ?? null : null, columns: null, sql: null, links, spec: null, call: v.name, rows: remote ? [...v.args] : v.name === 'set' ? v.args.slice(1) : [], keyed: v.name === 'set', given: v.args ?? [] };
   if (!isDb) return null;
+  if (/mikro-orm/.test(spec ?? '') && v.name === 'assign' && v.args?.length > 1) return { write: true, verb: 'assign', table: null, columns: null, sql: null, links, spec, call: 'assign', rows: [settled(v.args[1])], keyed: false, given: [] };
   // auth.admin.createUser and friends are the auth service, not a table.
   if (names.includes('auth') && !sql) return null;
   const verb = sql ? sql.trim().match(/\b(insert|update|delete|upsert|merge|truncate|replace|select)\b/i)[1].toLowerCase() : null;
@@ -387,7 +394,7 @@ function readOp(v) {
   const write = sql ? WRITE_SQL.test(sql) : !!writer;
   if (!write && !sql && !calls.some((l) => READ.test(l.name ?? ''))) return null;
   const { table, columns } = tableOf(links, sql);
-  return { write, verb: verb ?? writer?.name ?? 'select', table, columns, sql, links, spec, call: writer?.name ?? calls.at(-1)?.name ?? 'query', rows: write ? rowsOf(calls, sql) : [], keyed: !!writer && /^(?:set|put|hset|setex|lpush|sadd|zadd)$/.test(writer.name) && writer.args.length > 1, given: calls.flatMap((l) => l.args) };
+  return { write, verb: verb ?? writer?.name ?? 'select', table, columns, sql, links, spec, call: writer?.name ?? calls.at(-1)?.name ?? 'query', rows: write ? unpacked(rowsOf(calls, sql), writer, sql) : [], keyed: !!writer && /^(?:set|put|hset|setex|lpush|sadd|zadd)$/.test(writer.name) && writer.args.length > 1, given: calls.flatMap((l) => l.args) };
 }
 
 // A change asked of a Durable Object or another Worker by name.
@@ -432,7 +439,7 @@ function tableOf(links, sql) {
   return { table: n && !DB_NAME.test(n) ? n.toLowerCase() : null, columns: null };
 }
 
-const ROWS = new Set(['values', 'set', 'insert', 'insertOne', 'insertMany', 'create', 'createMany', 'createManyAndReturn', 'save', 'upsert', 'bulkCreate', 'update', 'updateOne', 'updateMany', 'findByIdAndUpdate', 'findOneAndUpdate', 'replaceOne', 'updateAndFetch', 'insertAndFetch', 'add', 'addDoc', 'setDoc', 'updateDoc', 'onConflictDoUpdate', 'merge', 'onDuplicateKeyUpdate', 'findOneAndReplace']);
+const ROWS = new Set(['patch', 'patchAndFetch', 'patchAndFetchById', 'updateAndFetchById', 'nativeInsert', 'nativeUpdate', 'values', 'set', 'insert', 'insertOne', 'insertMany', 'create', 'createMany', 'createManyAndReturn', 'save', 'upsert', 'bulkCreate', 'update', 'updateOne', 'updateMany', 'findByIdAndUpdate', 'findOneAndUpdate', 'replaceOne', 'updateAndFetch', 'insertAndFetch', 'add', 'addDoc', 'setDoc', 'updateDoc', 'onConflictDoUpdate', 'merge', 'onDuplicateKeyUpdate', 'findOneAndReplace']);
 // Where a call keeps its rows among its other options.
 const WRAPS = { data: /^(?:create|update|upsert|createMany\w*|updateMany\w*)$/, create: /^upsert$/, update: /^(?:upsert|findOneAndUpdate)$/, set: /^on/ };
 // The rows a write is given: the value of each row, or of one bound parameter.
@@ -455,6 +462,15 @@ function rowsOf(calls, sql) {
     }
   }
   return out;
+}
+// What a store of keys and texts is given: hset(key, row), and the object
+// inside put(key, JSON.stringify(row)).
+const TEXTS = /^(?:set|put|setex|hset|hmset|lpush|rpush|incrby|incrbyfloat|decrby|hincrby|hincrbyfloat|zadd)$/;
+function unpacked(rows, writer, sql) {
+  if (sql || !writer || !TEXTS.test(writer.name) || writer.args.length < 2) return rows;
+  const [key] = writer.args.map(settled);
+  if (key.k === 'obj' || key.src && !key.src.path.length) return rows;
+  return writer.args.slice(1).map(settled).map((v) => { const o = v.json ? settled(v.json) : v; return o.k === 'obj' ? o : v; });
 }
 const con0 = { k: 'c', v: undefined };
 
@@ -492,6 +508,8 @@ function saved(trace, i, v) {
   for (const e of trace.events.slice(0, i)) {
     if (e.type === 'field' && e.on === on) out.push({ k: 'obj', props: new Map([[e.key, e.v]]), spread: [] });
     if (e.type !== 'call' || !/^(?:assign|merge|set|fill)$/.test(e.v.name ?? '')) continue;
+    // order.set('status', 'paid')
+    if (e.v.name === 'set' && isStr(e.v.args?.[0]) && e.v.args.length > 1) { if (is(e.v.recv)) out.push({ k: 'obj', props: new Map([[e.v.args[0].v, e.v.args[1]]]), spread: [] }); continue; }
     if (is(e.v.args?.[0])) out.push(...e.v.args.slice(1)); else if (e.v.recv && is(e.v.recv)) out.push(...e.v.args ?? []);
   }
   return out.map((q) => settled(q));
@@ -514,6 +532,22 @@ export const writes = (trace) => accesses(trace).filter((o) => o.op.write);
 const TRAIL = /audit|(?:^|_)logs?(?:$|_)|activit|analytic|metric|telemetry|visit|(?:^|_)hits?(?:$|_)|page_?view|rate_?limit|throttle/i;
 const trail = (op) => TRAIL.test(op.table ?? '') && !/^(?:delete|remove|destroy|truncate|findByIdAndDelete|findOneAndDelete)/i.test(op.verb) && (/^(?:insert|create|add|put|save)/i.test(op.verb) || /rate_?limit|throttle|hits?$|page_?view|count/i.test(op.table));
 export const ownWrites = (trace) => writes(trace).filter(({ e, op }) => (e.own || e.mine) && !trail(op));
+
+// Whether a fact says that what was sent carries a signature made with a
+// secret the app shares with whoever sent it. A digest anyone can make is
+// none, and the token of a signed-in caller signs no payment.
+const LOGIN = /session|jwt|token|auth|user|password|otp|captcha|turnstile|email/i;
+const LOGIN_SPEC = /jwt|^jose|paseto|clerk|firebase|better-auth|google-auth|cognito|supabase/;
+const SIGNS = /signature|webhook|verify|^constructEvent(?:Async)?$|^unmarshal$|^validateEvent$|^validatePaymentVerification$/i;
+const signs = (v) => SIGNS.test(v?.name ?? '') && !LOGIN.test(v.name) && !LOGIN_SPEC.test(specOf(v) ?? '');
+export function signedBy(f) {
+  if (f.is === 'auth') return !!f.by && (signs(f.by) || /^(?:webhooks?|signature|svix|wh)$/i.test(chain(f.by).at(-2)?.name ?? ''));
+  if (!f.t) return false;
+  const sides = f.eq ?? (f.v ? [f.v] : []);
+  if (sides.some((v) => find(v, (w) => !!w.call && /digest|hmac|sign|timingSafeEqual|verify/i.test(w.name ?? '') && !LOGIN_SPEC.test(specOf(w) ?? '')) && find(v, (w) => w.src?.in === 'body') && isEnvIn(sides))) return true;
+  return !!f.v?.call && signs(f.v);
+}
+const isEnvIn = (sides) => sides.some((v) => !!find(v, (w) => !!w.env || /^(?:createHmac|importKey)$/.test(w.name ?? '')));
 
 // ---- Limits ----
 

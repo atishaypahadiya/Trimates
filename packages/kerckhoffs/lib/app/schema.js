@@ -9,7 +9,7 @@ import { isStr, settled, chain, shape as textOf } from './values.js';
 
 const unknown = () => ({ type: null });
 const num = (v) => (v?.k === 'c' && typeof v.v === 'number' ? v.v : null);
-const LIBS = /^(?:npm:|jsr:)?(?:zod(?:\/.*)?|@zod\/mini|zod-openapi|@hono\/zod-openapi|astro\/zod|astro:schema|valibot|@valibot\/valibot|@sinclair\/typebox|typebox|elysia|@fastify\/type-provider-typebox|yup|joi|@hapi\/joi|superstruct|fluent-json-schema|fluent-schema)(?:@.*)?$/;
+const LIBS = /^(?:npm:|jsr:)?(?:zod(?:\/.*)?|@zod\/mini|zod-openapi|@hono\/zod-openapi|astro\/zod|astro:schema|valibot|@valibot\/valibot|@sinclair\/typebox|typebox|elysia|@fastify\/type-provider-typebox|yup|joi|@hapi\/joi|superstruct|fluent-json-schema|fluent-schema|drizzle-zod|drizzle-valibot|drizzle-typebox|drizzle-orm\/(?:zod|valibot))(?:@.*)?$/;
 export const isSchemaLib = (spec) => LIBS.test(spec);
 
 const FORMAT = { email: 320, uuid: 36, guid: 36, cuid: 64, cuid2: 64, ulid: 26, nanoid: 21, datetime: 64, date: 10, time: 32, ip: 45, ipv4: 15, ipv6: 45, jwt: null, url: null, base64: null, emoji: null, e164: 16, hostname: 253, duration: 64, httpUrl: null, stringbool: 16, uuidv4: 36, uuidv7: 36, uuidv6: 36 };
@@ -33,6 +33,7 @@ const OPTIONAL = new Set(['optional', 'nullish', 'default', 'prefault', 'catch',
 // Whether something has to be sent for an object to pass.
 export const needs = (s) => s?.type === 'object' && !s.partial && !s.optional && [...s.fields.values()].some((v) => { const f = schemaOf(v); return f.type && f.type !== 'any' && !f.optional; });
 
+const specOf = (v) => chain(v).map((l) => l.v.ext?.spec).find(Boolean) ?? '';
 const read = new WeakMap();
 export function schemaOf(value, depth = 0) {
   const v = value && settled(value);
@@ -51,10 +52,20 @@ function readSchema(v, depth) {
   const own = !lib || !isSchemaLib(lib);
   if (own && !links.some((l) => ['object', 'string', 'number', 'strictObject', 'looseObject'].includes(l.name))) return unknown();
   if (own) return unknown();
+  if (/^drizzle-(?:zod|valibot|typebox)|^drizzle-orm\/(?:zod|valibot)/.test(lib) && !v.recv?.call) return tableSchema(v);
   if (/valibot/.test(lib)) return valibot(v, depth);
   if (/typebox|^elysia/.test(lib)) return typebox(v, depth);
   if (/superstruct|fluent/.test(lib)) return unknown();
   return zod(v, depth);
+}
+
+// createInsertSchema(orders): a field for every column of the table.
+function tableSchema({ name, args = [] }) {
+  if (!/^create(?:Insert|Update|Select)Schema$/.test(name ?? '')) return unknown();
+  const t = settled(args[0] ?? { k: 'c' });
+  const cols = t.k === 'x' && t.call ? settled(t.args?.[1] ?? { k: 'c' }) : null;
+  if (cols?.k !== 'obj') return { type: 'object', fields: new Map(), extra: 'strip', open: true };
+  return { type: 'object', fields: new Map([...cols.props].map(([k]) => [k, { k: 'obj', props: new Map([['type', { k: 'c', v: 'column' }]]), spread: [] }])), extra: 'strip', open: false };
 }
 
 function zod(v, depth) {
@@ -63,7 +74,8 @@ function zod(v, depth) {
   const base = v.recv?.k === 'x' && v.recv.call ? schemaOf(v.recv, depth + 1) : null;
   if (!base) {
     switch (name) {
-      case 'object': return objectOf(args[0], 'strip');
+      // Yup keeps what it does not name, unless it is told to strip it.
+      case 'object': return objectOf(args[0], /^yup/.test(specOf(v)) ? 'loose' : 'strip');
       case 'strictObject': return objectOf(args[0], 'strict');
       case 'looseObject': return objectOf(args[0], 'loose');
       case 'interface': return objectOf(args[0], 'strip');
@@ -82,13 +94,20 @@ function zod(v, depth) {
       case 'optional': case 'nullable': case 'nullish': case 'readonly': return schemaOf(args[0], depth + 1);
       case 'preprocess': return schemaOf(args[1], depth + 1);
       case 'file': case 'instanceof': return { type: 'file', max: null };
-      default: return Object.hasOwn(FORMAT, name) ? formatOf(name) : unknown();
+      default: return Object.hasOwn(FORMAT, name) ? { ...formatOf(name), ...(args[0]?.k === 'obj' && settled(args[0].props.get('hostname') ?? { k: 'c' }).k === 're' ? { hostname: settled(args[0].props.get('hostname')) } : {}) } : unknown();
     }
   }
   if (!base.type) return base;
   const n = num(args[0]);
   switch (name) {
-    case 'refine': case 'check': return args[0]?.k === 'fn' ? { ...base, tests: [...base.tests ?? [], args[0]] } : base;
+    case 'refine': case 'check': {
+      if (args[0]?.k === 'fn') return { ...base, tests: [...base.tests ?? [], args[0]] };
+      // zod/mini: z.number().check(z.gte(1), z.lte(99))
+      return args.reduce((s, a) => { const n = num(a.args?.[0]); return n === null ? s : ['lte', 'lt', 'maximum', 'maxLength', 'length', 'maxSize'].includes(a.name) ? { ...s, max: n } : ['gte', 'gt', 'minimum', 'minLength', 'positive'].includes(a.name) ? { ...s, min: n } : s; }, base);
+    }
+    case 'superRefine': return args[0]?.k === 'fn' ? { ...base, told: [...base.told ?? [], args[0]] } : base;
+    case 'startsWith': return args[0] ? { ...base, starts: args[0] } : base;
+    case 'strip': case 'noUnknown': return { ...base, extra: 'strip' };
     case 'max': case 'lte': case 'lt': case 'length': return n === null ? { ...base, max: args[0] ? { v: args[0] } : null } : { ...base, max: base.max === null || base.max === undefined ? n : Math.min(base.max, n), ...(name === 'length' ? { min: n } : {}) };
     case 'min': case 'gte': case 'gt': return { ...base, min: n };
     case 'positive': case 'nonnegative': return { ...base, min: 0 };
@@ -138,8 +157,8 @@ function valibot(v, depth) {
       for (const a of args.slice(1)) {
         const n = num(a.args?.[0]);
         if (a.k !== 'x') return unknown();
-        if (['maxLength', 'length', 'maxValue', 'maxBytes', 'maxGraphemes'].includes(a.name)) s.max = n ?? (a.args?.[0] ? { v: a.args[0] } : null);
-        else if (['minLength', 'minValue', 'nonEmpty'].includes(a.name)) s.min = n;
+        if (['maxLength', 'length', 'maxValue', 'ltValue', 'toMaxValue', 'maxBytes', 'maxGraphemes'].includes(a.name)) s.max = n ?? (a.args?.[0] ? { v: a.args[0] } : null);
+        else if (['minLength', 'minValue', 'gtValue', 'toMinValue', 'nonEmpty'].includes(a.name)) s.min = n;
         else if (a.name === 'regex' && bounded(a.args?.[0])) s.max = s.max ?? 1000;
         else if (a.name === 'check' && a.args?.[0]?.k === 'fn') s.tests = [...s.tests ?? [], a.args[0]];
         else if (a.name === 'transform' || a.name === 'rawTransform') s.changed = a.args?.[0] ?? true;
@@ -159,7 +178,7 @@ function typebox(v, depth) {
     // additionalProperties is false.
     case 'Object': { const extra = o(args[1]).get('additionalProperties'); return objectOf(args[0], extra?.k === 'c' && extra.v === false ? 'strict' : 'loose'); }
     case 'String': return jsonString(o(args[0]));
-    case 'Number': case 'Integer': return { type: 'number', max: num(o(args[0]).get('maximum')), min: num(o(args[0]).get('minimum')) };
+    case 'Number': case 'Integer': return { type: 'number', max: num(o(args[0]).get('maximum')) ?? num(o(args[0]).get('exclusiveMaximum')), min: num(o(args[0]).get('minimum')) ?? num(o(args[0]).get('exclusiveMinimum')) };
     case 'Boolean': case 'Null': case 'Undefined': return { type: 'boolean' };
     case 'Literal': case 'Enum': return { type: 'choice', values: args.slice(0, 1) };
     case 'Array': return { type: 'array', of: args[0], max: num(o(args[1]).get('maxItems')) };
@@ -196,7 +215,7 @@ export function jsonSchema(v, depth = 0) {
       return { ...o, required: p.get('required')?.items?.filter(isStr).map((i) => i.v) ?? [] };
     }
     case 'string': return jsonString(p);
-    case 'number': case 'integer': return { type: 'number', max: num(p.get('maximum')) ?? num(p.get('exclusiveMaximum')), min: num(p.get('minimum')) };
+    case 'number': case 'integer': return { type: 'number', max: num(p.get('maximum')) ?? num(p.get('exclusiveMaximum')), min: num(p.get('minimum')) ?? num(p.get('exclusiveMinimum')) };
     case 'boolean': case 'null': return { type: 'boolean' };
     case 'array': return { type: 'array', of: p.get('items'), max: num(p.get('maxItems')) };
     default: return v.spread.length || !t ? (p.has('properties') ? { ...objectOf(p.get('properties'), 'loose') } : unknown()) : unknown();

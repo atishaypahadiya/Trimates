@@ -48,7 +48,7 @@ const says = (v, re, not) => (v.args ?? []).some((a) => a.k === 'obj' && [...a.p
 export function throwsEmpty(v) {
   if (!v.call) return false;
   const links = chain(v).filter((l) => l.args);
-  if (links.some((l) => /Or(?:Throw|Fail)$|^orFail$/.test(l.name ?? ''))) return true;
+  if (links.some((l) => /Or(?:Throw|Fail)$|^orFail$|^throwIfNotFound$/.test(l.name ?? ''))) return true;
   if (says(v, /^rejectOnEmpty$/, (w) => !(w.k === 'c' && !w.v))) return true;
   return HTTP_THROWS.test(specOf(v) ?? '') && !links.some((l) => says(l.v, /^(?:validateStatus|throwHttpErrors|ignoreResponseError)$/, (w) => !(w.k === 'c' && w.v === true && false)));
 }
@@ -116,6 +116,7 @@ function decided(ev, f, args, node, how, next) {
   return out;
 }
 
+const fails = (m) => !(m?.k === 'fn' && !/\bthrow\b|\breturn\s+false\b|\bverif\w*\s*\(|OrThrow\s*\(|\bassert\w*\s*\(|\brequire\w+\s*\(/i.test(m.mod.text.slice(m.node.start, m.node.end))) && !(m?.k === 'nat' && m.mw && !/auth|jwt|jwk|csrf|ip|limit|every|some|except|valid|clerk|session/i.test(m.mw));
 export const combine = {
   every: (ev, mws) => nat('every', (e, [c, next], node) => {
     const run = (i) => (i === mws.length ? e.call(next, [], node) : e.awaited(boolean(e, e.call(mws[i], [c, nat('next', () => promise(run(i + 1)))], node), () => run(i + 1), node)));
@@ -124,7 +125,10 @@ export const combine = {
   // The first that does not refuse: only what each of them establishes holds.
   some: (ev, mws) => nat('some', (e, [c, next], node) => {
     let out = UNDEF;
-    const ways = mws.map((m) => ({ run: () => { out = e.awaited(boolean(e, e.call(m, [c, next], node), () => e.call(next, [], node), node)); return null; } }));
+    // The next is asked only where the one before it threw, or said false:
+    // one that answers 401 has answered.
+    const last = mws.findIndex((m) => !fails(m));
+    const ways = (last < 0 ? mws : mws.slice(0, last + 1)).map((m) => ({ run: () => { out = e.awaited(boolean(e, e.call(m, [c, next], node), () => e.call(next, [], node), node)); return null; } }));
     if (ways.length) e.ways(ways, `some() at line ${node?.loc?.start.line}`);
     return out;
   }, { mw: 'some' }),
@@ -138,7 +142,11 @@ export const combine = {
     const fns = conds.filter((q) => !isStr(q));
     const ways = [];
     let open = cover.some((q) => q !== 'no');
-    for (const f of fns) { const t = e.holds(e.awaited(e.call(f, [c], node))); if (t.T) { if (!t.F) return e.call(next, [], node); ways.push({ facts: t.T, run: () => { out = e.call(next, [], node); return null; } }); } }
+    for (const f of fns) {
+      const said = e.call(f, [c], node);
+      // It is not waited for: a promise is always true.
+      if (said.k === 'p') return e.call(next, [], node);
+      const t = e.holds(said); if (t.T) { if (!t.F) return e.call(next, [], node); ways.push({ facts: t.T, run: () => { out = e.call(next, [], node); return null; } }); } }
     if (open) ways.push({ run: () => { out = e.call(next, [], node); return null; } });
     ways.push({ run: () => { out = e.call(all, [c, next], node); return null; } });
     e.ways(ways, ways.length > 1 ? `except() at line ${node?.loc?.start.line}` : null);
@@ -275,6 +283,7 @@ export const PACKAGES = {
   '@hono/cloudflare-access': { cloudflareAccess: () => guard('cloudflareAccess', (ev, c, node) => { ev.fw.setVar(ev, c, 'accessPayload', userOf('accessPayload')); return [authFact('cloudflareAccess', { cookie: true, node })]; }), '*': null },
   '@hono/casbin': { casbin: () => guard('casbin', (ev, c, node) => [maybeFact('what @hono/casbin asks of the caller is in its policy', { node })]), '*': null },
   '@hono/bun-compress': passes('compress'),
+  'await-to-js': Object.fromEntries(['to', 'default'].map((k) => [k, ([p], ev) => { let v; try { v = ev.awaited(p ?? UNDEF); } catch (e) { if (!(e instanceof Thrown)) throw e; v = UNDEF; } return promise({ k: 'arr', items: [any([{ v: con(null), facts: NONE }, { v: x({ name: 'err', err: true }), facts: NONE }]), v] }); }])),
   neverthrow: Object.fromEntries([['ok', true], ['okAsync', true], ['err', false], ['errAsync', false]].map(([k, good]) => [k, ([v = UNDEF]) => {
     const r = obj([['value', good ? v : UNDEF], ['error', good ? UNDEF : v], ['isOk', nat('isOk', () => con(good))], ['isErr', nat('isErr', () => con(!good))]]);
     return k.endsWith('Async') ? promise(r) : r;

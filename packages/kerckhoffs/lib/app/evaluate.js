@@ -13,7 +13,7 @@
 
 import { parseFile } from '../parse.js';
 import { describe } from '../isolate.js';
-import { ignored, ofKey, ofEach, con, UNDEF, NULL, x, nat, obj, arr, promise, settled, any, alts, NONE, fact, union, meet, meetAll, truth, text, isStr, idOf, within, now, born, could, nodeId, SIGN_IN, waited } from './values.js';
+import { inOrder, ignored, ofKey, ofEach, con, UNDEF, NULL, x, nat, obj, arr, promise, settled, any, alts, NONE, fact, union, meet, meetAll, truth, text, isStr, idOf, within, now, born, could, nodeId, SIGN_IN, waited } from './values.js';
 import { globals, methodOf } from './builtins.js';
 
 // One route, and a whole scan: a route past either is not judged, and named.
@@ -46,6 +46,8 @@ export class Evaluator {
     this.files = new Map();
     this.changed = new WeakSet();
     this.globals = globals(this);
+    // A part of Math or JSON that is not modelled is unknown, not missing.
+    for (const [name, v] of this.globals) if (v.k === 'obj') v.foreign ??= { name };
     this.facts = NONE;
     this.trail = [];
     this.conds = [];
@@ -56,6 +58,7 @@ export class Evaluator {
     this.trace = null;
     this.ran = new Set();
     this.unparsed = new Map();
+    this.later = [];
     this.calls = new Map();
     this.builtAt = 0;
     this.dirty = false;
@@ -63,6 +66,7 @@ export class Evaluator {
 
   // ---- State: every write can be undone, so two ways can be compared ----
 
+  cut(map, key) { this.changed.add(map); this.trail.push({ map, key, had: map.has(key), old: map.get(key) }); map.delete(key); }
   put(map, key, v) { this.changed.add(map); if (this.trace && !(map.born > this.trace.at)) this.dirty = true; this.trail.push({ map, key, had: map.has(key), old: map.get(key) }); map.set(key, v); }
   field(o, key, v) { this.changed.add(o); if (this.trace && !(o.born > this.trace.at)) this.dirty = true; this.trail.push({ o, key, old: o[key] }); o[key] = v; }
   undo(mark) {
@@ -109,7 +113,7 @@ export class Evaluator {
   // Runs the ways that are possible: [{ facts, run, label }]. Returns each
   // one's result; a way that leaves (a completion, or a throw) does not count
   // in the state that follows.
-  ways(list, label = null) {
+  ways(list, label = null, sigs = []) {
     const mark = this.trail.length;
     const facts = this.facts;
     const done = [];
@@ -118,7 +122,7 @@ export class Evaluator {
     try {
       for (const [i, w] of list.entries()) {
         this.conds.length = depth;
-        if (label) this.conds.push({ text: label, file: this.file, i, way: this.way()?.key ?? null });
+        if (label) this.conds.push({ text: label, file: this.file, i, sig: sigs[i], way: this.way()?.key ?? null });
         this.facts = w.facts ? union(facts, w.facts) : facts;
         w.enter?.();
         let r;
@@ -136,7 +140,7 @@ export class Evaluator {
     if (on.length) this.join(mark, on);
     else if (done.every((d) => d.threw)) throw thrown[0];
     // What follows runs only when the way that left was not taken.
-    if (label && on.length && done.some((d) => d.r?.done && d.r.done !== 'throw')) { this.conds.push({ text: label, file: this.file, i: done.findIndex((d) => !d.left), way: this.way()?.key ?? null }); this.frames.at(-1).pushed++; }
+    if (label && on.length && done.some((d) => d.r?.done && d.r.done !== 'throw')) { this.conds.push({ text: label, file: this.file, i: done.findIndex((d) => !d.left), sig: sigs[done.findIndex((d) => !d.left)], way: this.way()?.key ?? null }); this.frames.at(-1).pushed++; }
     return done;
   }
 
@@ -275,8 +279,8 @@ export class Evaluator {
       const d = s.type === 'ExportNamedDeclaration' || s.type === 'ExportDefaultDeclaration' ? s.declaration : s;
       if (d?.type === 'FunctionDeclaration' && d.id) env.vars.set(d.id.name, { v: this.fn(d, env, mod) });
       if (s.type === 'ImportDeclaration') this.importDecl(s, env, mod);
-      else if (s.type === 'ExportAllDeclaration' && s.exportKind !== 'type') mod.stars.push(s.source.value);
-      else if (s.type === 'ExportNamedDeclaration' && s.exportKind !== 'type') this.exportNames(s, env, mod);
+      else if (s.type === 'ExportAllDeclaration' && s.exportKind !== 'type') { mod.stars.push(s.source.value); this.inTurn(s, mod); }
+      else if (s.type === 'ExportNamedDeclaration' && s.exportKind !== 'type') { this.exportNames(s, env, mod); if (s.source) this.inTurn(s, mod); }
       else if (s.type === 'ExportDefaultDeclaration' && d?.type === 'FunctionDeclaration') mod.exports.set('default', { cell: d.id ? env.vars.get(d.id.name) : { v: this.fn(d, env, mod) } });
     }
   }
@@ -288,9 +292,14 @@ export class Evaluator {
       const name = i.type === 'ImportDefaultSpecifier' ? 'default' : i.type === 'ImportNamespaceSpecifier' ? '*' : i.imported.name ?? i.imported.value;
       env.vars.set(i.local.name, { imp: { from: mod.file, spec: s.source.value, name, node: s } });
     }
-    // Modules run in the order they are imported, whenever what they give is
-    // used: the order routes and middleware are added in depends on it.
-    if (!s.specifiers.length || this.builds?.has(this.modules.resolve(mod.file, s.source.value).file)) { const r = this.modules.resolve(mod.file, s.source.value); if (r.file && !r.file.endsWith('.json')) this.load(r.file); }
+    this.inTurn(s, mod);
+  }
+
+  // Modules run in the order they are imported, whenever what they give is
+  // used: the order routes and middleware are added in depends on it.
+  inTurn(s, mod) {
+    const r = this.modules.resolve(mod.file, s.source.value);
+    if (r.file && !r.file.endsWith('.json') && (s.type === 'ImportDeclaration' && !s.specifiers.length || this.builds?.has(r.file))) this.load(r.file);
   }
 
   exportNames(s, env, mod) {
@@ -335,7 +344,7 @@ export class Evaluator {
         this.leave('returns', v);
         return { done: 'return' };
       }
-      case 'ThrowStatement': throw new Thrown(this.expr(s.argument, env));
+      case 'ThrowStatement': { const v = this.expr(s.argument, env); if (this.trace) { const o = settled(v); (this.trace.raised ??= []).push({ cls: o.cls ?? null, message: o.k === 'obj' ? settled(this.member(o, 'message', s, true)) : null, facts: this.facts }); } throw new Thrown(v); }
       case 'BlockStatement': { const e = new Env(env); this.hoist(s.body, e, this.stack.at(-1).mod); return this.block(s.body, e); }
       case 'IfStatement': {
         const t = this.test(s.test, env);
@@ -343,7 +352,8 @@ export class Evaluator {
         const list = [];
         if (t.T) list.push({ facts: t.T, enter: t.onT, run: () => this.exec(s.consequent, env) });
         if (t.F) list.push({ facts: t.F, enter: t.onF, run: s.alternate ? () => this.exec(s.alternate, env) : null });
-        const done = this.ways(list, list.length > 1 ? label : null);
+        // feature(app, FLAG_A) and feature(app, FLAG_B) ask on the same line.
+        const done = this.ways(list, list.length > 1 ? label : null, this.trace ? [] : list.map((w) => [...w.facts].map((q) => q.key).join('|')));
         return done.some((d) => !d.left) ? null : { done: done.find((d) => d.r?.done)?.r.done ?? 'throw' };
       }
       case 'ForOfStatement': case 'ForInStatement': return this.forEach(s, env);
@@ -512,7 +522,7 @@ export class Evaluator {
   forEach(s, env) {
     const over = this.expr(s.right, env);
     const v = s.await ? settled(over) : over;
-    const items = s.type === 'ForInStatement' ? (v.k === 'obj' && !v.spread.length ? [...v.props.keys()].map(con) : null) : this.items(v);
+    const items = s.type === 'ForInStatement' ? (v.k === 'obj' && !v.spread.length ? inOrder(v.props).map(([k]) => con(k)) : null) : this.items(v);
     const f = this.loopFrame();
     const start = this.trail.length;
     const one = (item) => {
@@ -700,8 +710,20 @@ export class Evaluator {
     if (t !== null) return t ? { T: NONE, F: null } : { T: null, F: NONE };
     // Asked before, and nothing it was read from can change on the way.
     if (this.trace && v.k === 'x' && v.id) for (const known of [true, false]) if (this.facts.has?.(`v${v.id}:${known}`)) return known ? { T: NONE, F: null } : { T: null, F: NONE };
+    // if (isPrivate(c.req.path)): asked of the path alone, in a way this
+    // reader does not know.
+    if (this.trace && v.k === 'x' && v.call && v.recv?.k === 'x' && v.recv.path) return this.ofPath(v);
+    if (this.trace && v.k === 'x' && v.call && !v.when && !v.pure && !v.src && this.fw.pathname && !this.fw.knows?.(v) && (v.args ?? []).length && v.args.every((a) => settled(a).k === 'c' || settled(a).path || settled(a).k === 'arr' && settled(a).items.every((i) => i.k === 'c') || settled(a).k === 'obj' && [...settled(a).props.values()].some((w) => w.path)) && v.args.some((a) => settled(a).path || settled(a).k === 'obj')) return this.ofPath(v);
     return { T: this.implied(v, true), F: this.implied(v, false) };
   }
+  ofPath(v) {
+    const maybe = [fact({ is: 'maybe', how: `path:${idOf(v)}`, mode: true, why: `whether ${v.name ?? 'a test'}()${v.line ? ` at ${v.file}:${v.line}` : ''} holds for this path could not be told` })];
+    return { T: [fact({ v, t: true }), ...maybe], F: [fact({ v, t: false }), ...maybe] };
+  }
+
+  // new URL(c.req.url).pathname keeps what the caller wrote, and the router
+  // decodes it: /%61dmin reaches /admin, and does not start with it.
+  encoded(node = null) { if (this.trace) this.trace.coded ??= this.at(node ?? this.stack.at(-1)?.node); return true; }
 
   // What a value being truthy or falsy says. A comparison kept as a value
   // says what the comparison does.
@@ -711,7 +733,7 @@ export class Evaluator {
   }
 
   equal(a, b, nodes = null, env = null, strict = false) {
-    if (a.k === 'c' && b.k === 'c') return a.v === b.v ? { T: NONE, F: null } : { T: null, F: NONE };
+    if (a.k === 'c' && b.k === 'c') { if (a.v === b.v && (a.coded || b.coded)) { this.encoded(); return { T: NONE, F: NONE }; } return a.v === b.v ? { T: NONE, F: null } : { T: null, F: NONE }; }
     if (a.k === 'tpl' && isStr(b) && !could(a, b.v) || b.k === 'tpl' && isStr(a) && !could(b, a.v)) return { T: null, F: NONE };
     if (b.k === 'any' || a.k === 'any') {
       const [u, o, un] = a.k === 'any' ? [a, b, nodes?.[0]] : [b, a, nodes?.[1]];
@@ -730,6 +752,7 @@ export class Evaluator {
     }
     const c = a.k === 'c' ? a : b.k === 'c' ? b : null;
     const o = c === a ? b : a;
+    if (c && this.trace && o.k === 'x' && o.path) return this.ofPath(x({ name: 'equal', deps: [o, c], pure: true }));
     // What a request meets is the app in production: a way open only to a
     // developer's own machine is no way in.
     if (c && this.trace && MODE.test(o.name ?? '') && (o.recv?.env || o.recv?.name === 'process.env')) {
@@ -863,7 +886,7 @@ export class Evaluator {
       if (p.type === 'SpreadElement') { this.spreadInto(o, this.expr(p.argument, env)); continue; }
       const key = p.computed ? this.expr(p.key, env) : con(p.key.name ?? String(p.key.value));
       const v = p.type === 'ObjectMethod' ? { ...this.fn(p, env, null, p.key.name), self: o, getter: p.kind === 'get' } : this.expr(p.value, env, p.key.name ?? null);
-      if (key.k === 'c') { o.props.delete(String(key.v)); if (p.kind !== 'set') o.props.set(String(key.v), v); } else o.spread = [...o.spread, x({ name: '[computed key]', deps: [key, v], computed: true, facts: this.facts })];
+      if (key.k === 'c') { if (p.kind !== 'set') o.props.set(String(key.v), v); } else o.spread = [...o.spread, x({ name: '[computed key]', deps: [key, v], computed: true, facts: this.facts })];
     }
     return o;
   }
@@ -871,7 +894,7 @@ export class Evaluator {
   spreadInto(o, v) {
     const s = settled(v);
     if (s !== v) return;
-    if (v.k === 'obj') { for (const [k, w] of v.props) { o.props.delete(k); o.props.set(k, w); } o.spread = [...o.spread, ...v.spread]; } else if (v.k === 'c') return;
+    if (v.k === 'obj') { for (const [k, w] of v.props) o.props.set(k, w); o.spread = [...o.spread, ...v.spread]; } else if (v.k === 'c') return;
     else if (v.k === 'any') {
       const objs = v.alts.filter((a) => a.v.k !== 'c');
       if (objs.length === 1) this.spreadInto(o, objs[0].v); else o.spread = [...o.spread, v];
@@ -895,8 +918,24 @@ export class Evaluator {
 
   // setup() without await goes on after the rest of the module has run: what
   // it adds after its own first await comes last, unless it is waited for.
-  lateness() { return this.trace ? [] : this.frames.filter((f) => f.late && !f.late.done).map((f) => f.late); }
-  arrived(v) { if (v?.k === 'p' && v.late) v.late.done = true; if (v?.k === 'arr') for (const i of v.items) this.arrived(i); }
+  lateness() { return this.trace ? [] : [...this.frames.flatMap((f) => (f.late ? [f.late] : [])), ...this.later].filter((t) => !t.done); }
+  // What was waited for has run by now, after everything added until here.
+  arrived(v) {
+    const came = [];
+    const mark = (t) => { if (t && !t.done) { t.done = true; came.push(t); } for (const q of t?.after ?? []) mark(q); };
+    const each = (w) => { if (w?.k === 'p') mark(w.late); if (w?.k === 'arr') w.items.forEach(each); };
+    each(v);
+    if (came.length) this.fw.arrived?.(came, this);
+  }
+  // A callback that runs once the rest of the module has: app.use() in one
+  // comes after the routes written below it.
+  afterwards(run, after = []) {
+    const late = { done: false, after };
+    if (this.trace) { run(); return undefined; }
+    this.later.push(late);
+    try { run(); } finally { this.later.pop(); }
+    return late;
+  }
   awaited(v) {
     if (v.k === 'any') {
       if (!v.alts.some((a) => a.v.k === 'p')) { return v; }
@@ -919,7 +958,7 @@ export class Evaluator {
     if (n.operator === '!') return this.asValue(this.test(n, env));
     const v = this.expr(n.argument, env);
     if (n.operator === 'void') return UNDEF;
-    if (n.operator === 'delete') { const t = bare(n.argument); if (this.trace && t.type === 'MemberExpression') this.emit('drop', n, { on: settled(this.expr(t.object, env)), key: t.computed ? this.expr(t.property, env) : con(t.property.name) }); return con(true); }
+    if (n.operator === 'delete') { const t = bare(n.argument); if (!this.trace && t.type === 'MemberExpression') this.without(settled(this.expr(t.object, env)), t.computed ? this.expr(t.property, env) : con(t.property.name), n); if (this.trace && t.type === 'MemberExpression') this.emit('drop', n, { on: settled(this.expr(t.object, env)), key: t.computed ? this.expr(t.property, env) : con(t.property.name) }); return con(true); }
     if (v.k === 'c' && typeof v.v !== 'undefined') return con(n.operator === '-' ? -v.v : n.operator === '+' ? +v.v : ~v.v);
     return x({ name: n.operator, conv: true, deps: [v] });
   }
@@ -1017,6 +1056,15 @@ export class Evaluator {
     for (const a of alts(o)) this.setMember(a.v, key, v, t);
   }
 
+  // Something taken out of a list or a table that may hold what builds the
+  // app: known only where it is taken out whatever happens.
+  taken(items, node) { if (!this.trace && this.conds.length && items.some((v) => ['fn', 'app', 'cls'].includes(v?.k))) this.lost('a list that builds the app is shortened only sometimes', node, { mount: true }); }
+  without(o, key, node) {
+    if (o.k !== 'obj' || key.k !== 'c' || !o.props.has(String(key.v))) return;
+    this.taken([o.props.get(String(key.v))], node);
+    this.cut(o.props, String(key.v));
+  }
+
   setMember(o, key, v, node) {
     const k = key.k === 'c' ? String(key.v) : null;
     if (this.fw.set?.(o, k, v, this, node)) return;
@@ -1025,6 +1073,7 @@ export class Evaluator {
       // A table filled in a loop: what is in it matters, not where.
       if (o.items.length > 256) { if (!o.open) this.field(o, 'open', true); return; }
       const items = [...o.items];
+      if (k === 'length' && v.k === 'c' && v.v < items.length && !this.trace) { this.taken(items.slice(v.v), node); this.field(o, 'items', items.slice(0, v.v)); return; }
       if (k !== null && /^\d+$/.test(k) && Number(k) <= 256) { items[Number(k)] = v; this.field(o, 'items', Array.from(items, (i) => i ?? UNDEF)); } else if (k !== 'length') { this.field(o, 'items', [...items, v]); this.field(o, 'open', true); }
       return;
     }
@@ -1063,10 +1112,13 @@ export class Evaluator {
           if (!o.props.size && !o.spread.length) return UNDEF;
           const v = any([...o.props.values(), ...o.spread.map((s) => x({ name: null, deps: [s, key] }))].map((v) => ({ v, facts: NONE })));
           // By what it was picked, for a table of ranks: not a part of the value.
+          // MAY_BECOME[order.status]: one of the lists written there.
+          if (v.k === 'any' && !o.spread.length && v.alts.every((a) => a.v.k === 'arr' && a.v.items.every(isStr))) return any([{ v: { ...arr(v.alts.flatMap((a) => a.v.items), true), picked: key }, facts: NONE }, { v: UNDEF, facts: NONE }]);
           return v.k === 'any' ? { ...v, picked: key } : v;
         }
         const m = methodOf(this, o, k);
         if (m) return m;
+        if (o.proto && k !== null) { const v = settled(o.proto.props?.get(k) ?? UNDEF); if (v !== UNDEF) return v.getter ? this.call(v, [], node, o) : v.k === 'fn' ? { ...v, self: undefined } : v; }
         if (o.foreign && k !== null) { const v = k === 'env' ? x({ name: 'env', env: true, always: true }) : x({ name: k, recv: x({ name: o.foreign.name ?? 'base', always: true }) }); o.props.set(k, v); return v; }
         if (o.spread.length) return any(o.spread.map((s) => ({ v: s.computed ? x({ name: k, deps: s.deps }) : this.member(s, key, node, true), facts: NONE })));
         return UNDEF;
@@ -1084,11 +1136,15 @@ export class Evaluator {
       case 'p': return methodOf(this, o, k) ?? UNDEF;
       case 'cls': {
         for (let c = o; c; c = c.sup) if (c.statics?.has(k)) { const v = c.statics.get(k); return v.k !== 'fn' ? v : v.getter ? this.call({ ...v, getter: false, self: o }, [], node, o) : { ...v, self: o, is: v.is ?? v }; }
+        // class User extends Model: what the base brings is the package's.
+        for (let c = o; c; c = c.sup) if (c.base?.ext && k !== null && k !== 'name') return this.put(o.statics, k, x({ name: k, recv: x({ ...c.base, id: undefined, memo: undefined, name: o.name ?? c.base.name }) })) ?? o.statics.get(k);
         return UNDEF;
       }
       case 'fn': case 'nat': {
         if (k === 'call' || k === 'apply' || k === 'bind') return nat(k, (ev, a, at) => (k === 'bind' ? nat(o.name, (e2, more, at2) => e2.call(o, [...a.slice(1), ...more], at2, a[0])) : ev.call(o, k === 'call' ? a.slice(1) : a[1]?.k === 'arr' ? a[1].items : [], at, a[0])));
         if (k === 'name') return con(o.name ?? '');
+        // Object.getOwnPropertyNames and its like, which are not modelled.
+        if (o.k === 'nat' && this.trace && k !== null) return x({ name: k, recv: x({ name: o.name, always: true }) });
         return UNDEF;
       }
       case 'x': return this.ofUnknown(o, k, key, node);
@@ -1130,6 +1186,7 @@ export class Evaluator {
       const self = this.name('this', env, c);
       const sup = this.name('super', env, c);
       if (sup.k === 'cls') this.init(self, sup, this.args(n.arguments, env), n);
+      else this.inherit(self, sup, this.args(n.arguments, env), n);
       return UNDEF;
     }
     let self = null;
@@ -1173,7 +1230,7 @@ export class Evaluator {
     const fns = SIGN_IN.test(f.ext?.spec ?? '') && !/firestore|database/.test(f.ext.spec) ? [] : args.flatMap((a) => (a.k === 'obj' ? [...a.props.values()] : [a])).filter((a) => a.k === 'fn');
     const results = [];
     for (const g of fns) {
-      this.ways([{ facts: [fact({ is: 'within', how: `within:${idOf(v)}`, call: v })], run: () => { results.push(settled(this.enter(g, g.node.params.map((p, i) => x({ name: p.name ?? 'argument', param: i, recv: undefined, deps: [f.recv ?? v], from: f, ...(f.err && i === 0 ? { err: true } : {}) })), node))); return null; } }, { run: null }], 'a callback');
+      this.ways([{ facts: [fact({ is: 'within', how: `within:${idOf(v)}`, call: v })], run: () => { results.push(settled(this.enter(g, g.node.params.map((p, i) => x({ name: p.name ?? 'argument', param: i, recv: undefined, deps: [f.recv ?? v, ...(i === 0 && /map|each|filter|all|queue|batch|parallel|limit/i.test(`${f.name ?? ''} ${f.ext?.spec ?? ''}`) ? args.filter((a) => a.k === 'arr' || a.k === 'x' && [...within(a)].some((w) => w.src)) : [])], from: f, ...(f.err && i === 0 ? { err: true } : {}) })), node))); return null; } }, { run: null }], 'a callback');
     }
     if (results.length) v.deps = [...(v.deps ?? []), ...results];
     return v;
@@ -1204,6 +1261,22 @@ export class Evaluator {
       }
       case 'any': { const p = v.alts.map((a) => (a.facts.length ? null : this.givenKey(a.v, depth + 1))); return p.includes(null) ? null : `(${p.join('|')})`; }
       default: return null;
+    }
+  }
+
+  // What a helper filled in is undone when the request that called it ends:
+  // the next one is given a copy, and a function or a Map, which cannot be
+  // copied, is made again.
+  settledCopy(v) { const seen = new Map(); return v.k === 'p' ? { ...v, v: this.still(v.v, seen) } : this.still(v, seen); }
+  keeps(v, depth = 0) {
+    if (!v?.k || depth > 6) return depth <= 6;
+    switch (v.k) {
+      case 'fn': case 'map': return false;
+      case 'p': return this.keeps(v.v, depth + 1);
+      case 'any': return v.alts.every((a) => this.keeps(a.v, depth + 1));
+      case 'arr': return v.items.every((i) => this.keeps(i, depth + 1));
+      case 'obj': return [...v.props.values(), ...v.spread].every((w) => this.keeps(w, depth + 1));
+      default: return true;
     }
   }
 
@@ -1242,7 +1315,7 @@ export class Evaluator {
     this.trace.ran = seen;
     for (const n of inner) seen.add(n);
     const own = this.trail.slice(mark).every((t) => (t.o ?? t.map).born > at);
-    if (own && !this.dirty && !this.uncached && events.length - nEvents < 200 && (!v || v.k !== 'p' || !v.throws)) this.calls.set(key, { v, threw: threw?.v ?? null, ran: inner, p: v?.k === 'p' && v.facts ? [...v.facts] : null, more: [...this.facts], events: events.slice(nEvents).map((e) => ({ e, more: [...e.facts] })), lost: lost.slice(nLost).map((e) => ({ e, more: [...e.facts] })) });
+    if (own && !this.dirty && !this.uncached && events.length - nEvents < 200 && (!v || v.k !== 'p' || !v.throws) && (this.trail.length === mark || !v || this.keeps(v))) this.calls.set(key, { v: v && this.settledCopy(v), threw: threw?.v ?? null, ran: inner, p: v?.k === 'p' && v.facts ? [...v.facts] : null, more: [...this.facts], events: events.slice(nEvents).map((e) => ({ e, more: [...e.facts] })), lost: lost.slice(nLost).map((e) => ({ e, more: [...e.facts] })) });
     full();
     if (v?.k === 'p' && v.facts) v = { ...v, facts: facts.plus(v.facts) };
     if (threw) throw threw;
@@ -1372,6 +1445,12 @@ export class Evaluator {
     return self;
   }
 
+  // class NotFound extends Error: the message it was made with.
+  inherit(self, base, args, node) {
+    const made = base.k === 'nat' && self.k === 'obj' ? base.call(this, args, node, null) : null;
+    if (made?.k === 'obj' && made.error) for (const [k, v] of made.props) if (k !== 'name') this.put(self.props, k, v);
+  }
+
   init(self, cls, args, node) {
     const scope = new Env(cls.scope);
     scope.vars.set('this', { v: self });
@@ -1379,7 +1458,7 @@ export class Evaluator {
       this.stack.push({ mod: cls.mod, node: cls.node });
       try { for (const p of cls.fields) this.setMember(self, con(p.key), p.value ? this.expr(p.value, scope) : UNDEF, node); } finally { this.stack.pop(); }
     };
-    if (!cls.ctor) { if (cls.sup) this.init(self, cls.sup, args, node); fields(); return; }
+    if (!cls.ctor) { if (cls.sup) this.init(self, cls.sup, args, node); else if (cls.base) this.inherit(self, cls.base, args, node); fields(); return; }
     fields();
     cls.ctor.node.params.forEach((p, i) => { if (p.type === 'TSParameterProperty') this.setMember(self, con(p.parameter.name ?? p.parameter.left?.name), args[i] ?? (p.parameter.right ? this.expr(p.parameter.right, cls.scope) : UNDEF), node); });
     this.enter({ ...cls.ctor, home: cls.sup ?? cls.base ?? undefined }, args, node, self);

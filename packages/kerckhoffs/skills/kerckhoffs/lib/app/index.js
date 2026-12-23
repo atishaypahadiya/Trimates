@@ -6,7 +6,7 @@
 //            and could not be followed, never left out quietly
 // Express and the Next.js App Router are read by lib/routes.js.
 
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join, posix } from 'node:path';
 import { walk } from '../env.js';
 import { OUTPUT_DIRS, projectOf } from '../refs.js';
@@ -17,9 +17,9 @@ import { parseText } from '../parse.js';
 import { Modules } from './modules.js';
 import { Evaluator, Spent, Thrown, bare } from './evaluate.js';
 import { Web, plainSpec } from './web.js';
-import { HonoModel } from './hono.js';
-import { mergePath, plain, prefixOf } from './paths.js';
-import { x, obj, nat, con, NONE, meetAll, now, union } from './values.js';
+import { HonoModel, pathOf } from './hono.js';
+import { covers as pathCovers, mergePath, plain, prefixOf } from './paths.js';
+import { UNDEF, alts, promise, settled, text, x, obj, nat, con, NONE, meetAll, now, union } from './values.js';
 import { authFact, maybeFact } from './known.js';
 import { covers, middlewareFor } from '../next.js';
 
@@ -245,7 +245,8 @@ const key = (r) => `${r.method} ${r.path} ${r.file}:${r.line}`;
 function judgeModel(ev, web, model, result, miss, name, taken) {
   for (const c of model.cores) if (c.routes.some((r) => r.late?.some((t) => !t.done))) c.routes = [...c.routes.filter((r) => !r.late?.some((t) => !t.done)), ...c.routes.filter((r) => r.late?.some((t) => !t.done))];
   for (const c of model.cores) unfold(c);
-  const roots = model.cores.filter((c) => !c.mounted);
+  if (model === web.models[0]) handedTo(ev, web, model);
+  const roots = model.cores.filter((c) => !c.mounted || c.direct);
   const same = (a, b) => a.way && b.way && a.file === b.file && a.line === b.line && a.way.key === b.way.key && a.way.from !== b.way.from && a.routes.map(key).sort().join('\n') === b.routes.map(key).sort().join('\n');
   for (let i = roots.length - 1; i > 0; i--) if (roots.slice(0, i).some((c) => same(c, roots[i]))) roots.splice(i, 1);
   // An app another one passes requests to is judged after it, with what was
@@ -256,23 +257,31 @@ function judgeModel(ev, web, model, result, miss, name, taken) {
     const list = [];
     web.dead = unreached(ev.root, core);
     for (const r of model.routesOf ? model.routesOf(core) : routesOf(core)) {
+      const from = core.behind ? [maybeFact(core.behind)] : start === null ? startOf(core, r) : start;
       const at = { framework: name, method: r.method, path: plain(r.path) ?? r.shown ?? null, file: r.file, line: r.line, column: r.column };
       if (core.foreign) { miss(name, { ...at, why: core.foreign }); continue; }
       if (core.version.major && !model.info.majors.includes(core.version.major)) { miss(name, { ...at, why: `it is ${name} ${core.version.major}, and ${model.info.majors.join(' and ')} are read` }); continue; }
       if (r.path === null || r.method === '?') { miss(name, { ...at, why: r.method === '?' ? 'its method is chosen at run time' : 'its path is built at run time' }); continue; }
       if (r.unseen) { miss(name, { ...at, why: r.handler?.why ?? 'another application answers there' }); continue; }
-      list.push({ ...at, column: r.column, entry: r, core, trace: traced(ev, web, model, core, r, union(core.inside ? union(start, [maybeFact(`it runs inside the Durable Object ${core.inside}, and what the Worker asks of a caller before it passes a request on to it could not be told`)]) : start, before(ev.root, core.hosted ?? core.exported ?? r.file, r.path))) });
+      list.push({ ...at, column: r.column, entry: r, core, trace: traced(ev, web, model, core, r, union(core.inside ? union(from, [maybeFact(`it runs inside the Durable Object ${core.inside}, and what the Worker asks of a caller before it passes a request on to it could not be told`)]) : from, before(ev, web, core.hosted ?? core.exported ?? r.file, r.path))) });
     }
     return list;
   };
-  for (const h of web.hosts) hosted(ev, web, h);
+  for (const h of web.hosts) for (const { core } of hosted(ev, web, h)) if (!core.hosts.includes(h)) core.hosts.push(h);
   const mains = order.filter((c) => c.exported).length > 1 ? workersOf(ev.root) : null;
   for (const c of order) if (mains?.has(c.exported)) c.direct = true;
   // An app nothing was seen to serve may be called from inside another's
   // handler: known once that one was followed.
   const late = order.filter((c) => !c.direct && (c.served || !c.exported));
   for (const core of order) if (!late.includes(core)) done.set(core, run(core));
-  const reached = (c) => c.calls.length > 0 && c.calls.every((s) => s.length);
+  const reached = (c) => c.calls.length + c.hosts.length > 0 && c.calls.every((s) => s.length);
+  // What was asked of a caller before the app got the request, whoever it
+  // came through.
+  const startOf = (c, r) => {
+    const parts = [...c.calls];
+    for (const h of c.hosts) if (!h.method || r.method === 'ALL' || h.method === r.method) parts.push(...hosted(ev, web, h, r.path).filter((q) => q.core === c).map((q) => q.facts));
+    return parts.length && parts.every((p) => p.length) ? meetAll(parts) : start0(c);
+  };
   // What an app mounted by a list of files (import.meta.glob) runs before its
   // routes is not known.
   const loose = web.buildLost.find((l) => l.mount);
@@ -281,10 +290,13 @@ function judgeModel(ev, web, model, result, miss, name, taken) {
     // Then one that no other file takes: what calls the others.
     const at = [reached, (c) => c.exported && !taken.has(c.file), (c) => c.exported].map((f) => late.findIndex(f)).find((i) => i >= 0) ?? 0;
     const [core] = late.splice(at, 1);
-    done.set(core, run(core, reached(core) ? meetAll(core.calls) : start0(core)));
+    done.set(core, run(core, null));
   }
   const had = new Map(result.routes.map((r) => [key(r), r]));
   for (const core of order) {
+    // A handler for what no route names can do a route's work.
+    const lost = notFoundOf(core);
+    if (lost) { const t = traced(ev, web, model, { ...core, routes: [...core.routes, lost] }, lost, startOf(core, lost)); if (ownWrites(t).length) done.get(core).push({ framework: name, method: 'ALL', path: '/*', file: lost.file, line: lost.line, column: 1, entry: lost, core, trace: t }); }
     for (const r of done.get(core)) {
       // Middleware that never answers is not a route.
       if (r.trace.onlyPasses && !ownWrites(r.trace).length) continue;
@@ -307,28 +319,119 @@ function judgeModel(ev, web, model, result, miss, name, taken) {
 // What the platform runs before an app: a Next.js project's middleware, and
 // Cloudflare Pages' _middleware files.
 const GUARDS = /\b(?:auth\w*|session\w*|token\w*|jwt\w*|clerk\w*|cookies?|withAuth|getUser)\b/i;
-function before(root, file, path) {
+function before(ev, web, file, path) {
+  const { root } = ev;
   const text = (f) => { try { return decode(readFileSync(join(root, f))); } catch { return null; } };
   const dirs = [];
   for (let d = posix.dirname(file); d !== '.'; d = posix.dirname(d)) dirs.push(d);
   const top = dirs.findIndex((d) => posix.basename(d) === 'functions');
   for (const d of top >= 0 ? dirs.slice(0, top + 1) : []) for (const e of ['ts', 'js', 'tsx', 'jsx']) if (text(`${d}/_middleware.${e}`) !== null) return [maybeFact(`${d}/_middleware.${e} runs before it and was not followed`)];
-  if (!/(?:^|\/)(?:route|proxy|api\/.*)\.[cm]?[jt]sx?$/.test(file)) return NONE;
   const project = projectOf(root, file);
+  const gate = gateOf(root, project, file);
+  if (gate) return gate.why ? [maybeFact(gate.why)] : passing(ev, web, gate, path).facts;
+  if (!/(?:^|\/)(?:app\/(?:.*\/)?route|pages\/api\/.*|proxy)\.[cm]?[jt]sx?$/.test(file)) return NONE;
   const mw = project === null ? null : middlewareFor(root, project === '.' ? '' : project);
   if (!mw || !covers(mw, path.replace(/^\/\x01[^/]*/, ''))) return NONE;
+  // It may ask nothing of this path: if (pathname.startsWith('/dashboard')).
+  if (passing(ev, web, { file: mw.file, names: ['middleware', 'proxy', 'default'], next: true }, path).free) return NONE;
   if (mw.auth) return [authFact('middleware', { file: mw.file })];
   return GUARDS.test(text(mw.file) ?? '') ? [maybeFact(`${mw.file} runs before it and was not followed`)] : NONE;
 }
 
+// What a SvelteKit, Astro or Nuxt project runs before one of its own routes.
+const GATES = [
+  { at: /(?:^|\/)\+(?:server|page\.server)\.[jt]s$/, files: ['src/hooks.server'], names: ['handle'], kit: true },
+  { at: /(?:^|\/)src\/pages\/.*\.[jt]s$/, files: ['src/middleware', 'src/middleware/index'], names: ['onRequest'] },
+];
+function gateOf(root, project, file) {
+  if (project === null) return null;
+  const dir = project === '.' ? '' : `${project}/`;
+  const has = (f) => ['ts', 'js', 'mts', 'mjs'].map((e) => `${f}.${e}`).find((f2) => existsSync(join(root, f2)));
+  for (const g of GATES) if (g.at.test(file)) { const at = g.files.map((f) => has(`${dir}${f}`)).find(Boolean); if (at) return { ...g, file: at }; }
+  if (/(?:^|\/)server\/(?:api|routes)\//.test(file) && existsSync(join(root, `${dir}server/middleware`))) return { why: `${dir}server/middleware runs before it and was not followed` };
+  return null;
+}
+// What holds of a request for a path once that was run: { facts, free }, free
+// when it asks nothing.
+function passing(ev, web, gate, path) {
+  const had = (ev.gated ??= new Map());
+  const k = `${gate.file} ${path}`;
+  if (had.has(k)) return had.get(k);
+  const mod = ev.load(gate.file);
+  let fn = gate.names.map((n) => ev.exported(mod, n)).find(Boolean);
+  fn = fn && settled(fn);
+  if (fn?.k === 'x' && fn.name === 'defineMiddleware') fn = settled(fn.args?.[0] ?? UNDEF);
+  const unsure = { facts: GUARDS.test(mod.text ?? '') ? [maybeFact(`${gate.file} runs before it and was not followed`)] : NONE, free: false };
+  had.set(k, unsure);
+  if (fn?.k !== 'fn') return unsure;
+  const passes = [];
+  let whole = true;
+  // Whether these frameworks match a path as it was sent is theirs to know.
+  web.decoded = true;
+  asHost(ev, web, path, (req) => {
+    const given = asGiven(web, req, !gate.next);
+    const next = nat('next', (e) => { passes.push(e.facts); return promise(x({ name: 'response', response: true, always: true })); });
+    const out = ev.awaited(ev.call(fn, gate.kit ? [obj([['event', given], ['resolve', next]])] : [given, gate.next ? x({ name: 'event', always: true }) : next], fn.node));
+    if (gate.next) for (const a of alts(settled(out))) if (a.v.k !== 'resp' && !/^(?:redirect|json|error)$/.test(a.v.name ?? '')) passes.push(union(ev.facts, a.facts));
+  }, () => { whole = false; });
+  web.decoded = false;
+  const out = !whole || !passes.length ? unsure : { facts: meetAll(passes), free: passes.some((p) => !p.length) };
+  had.set(k, out);
+  return out;
+}
+
+// The functions that hand a request to an app from outside of it: an exported
+// handler, one given to another server, a Worker's class.
+const VERBS = /^(?:GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS)$/;
+function handedTo(ev, web, model) {
+  for (const mod of [...ev.files.values()]) {
+    if (!mod.program || TEST.test(mod.file)) continue;
+    const names = [];
+    for (const [name, cell] of mod.env.vars) {
+      if (cell.imp) { const { file } = web.modules.resolve(cell.imp.from, cell.imp.spec); if (!file || !ev.files.has(file)) continue; }
+      const v = settled(ev.read(cell));
+      const safe = name.replace(/\$/g, '\\$');
+      if (v.k === 'app') names.push(`${safe}\\s*\\.\\s*(?:fetch|request)\\b`); else if (v.appFetch) names.push(`${safe}\\b`);
+    }
+    if (!names.length || !new RegExp(`(?<![\\w$.])(?:${names.join('|')})`).test(mod.text)) continue;
+    const seen = new Set();
+    const deep = (value, depth, at) => {
+      const v = settled(value ?? UNDEF);
+      if (seen.has(v) || depth > 5) return;
+      seen.add(v);
+      if (v.appFetch) { if (at.out) v.appFetch.direct = true; return; }
+      if (v.k === 'fn') web.host(v, false, { method: at.method, why: at.why });
+      else if (v.k === 'cls') {
+        let base = v;
+        while (base.sup) base = base.sup;
+        const kind = base.base?.name ?? '';
+        if (v.mod === mod && /^(?:DurableObject|Agent|McpAgent|WorkerEntrypoint)$/.test(kind)) web.host(v, false, kind === 'WorkerEntrypoint' ? {} : { why: `it runs inside the Durable Object ${v.name}, and what the Worker asks of a caller before it passes a request on to it could not be told` });
+      } else if (v.k === 'any') for (const a of v.alts) deep(a.v, depth + 1, at);
+      else if (v.k === 'arr') for (const i of v.items) deep(i, depth + 1, at);
+      else if (v.k === 'obj') {
+        const mw = v.props.get('middleware');
+        const why = mw && !(mw.k === 'arr' && !mw.items.length) ? `the middleware given beside it in ${mod.file} was not followed` : at.why;
+        for (const [k, w] of v.props) if (k !== 'middleware') deep(w, depth + 1, { ...at, why, method: VERBS.test(k) ? k : at.method });
+      } else if (v.k === 'x' && v.args) for (const a of v.args) deep(a, depth + 1, { ...at, out: false });
+    };
+    for (const [name, v] of ev.membersOf(mod) ?? []) deep(v, 0, { out: true, method: VERBS.test(name) ? name : null });
+    for (const g of web.given) if (g.file === mod.file) for (const a of g.args) deep(a, 0, { out: false });
+  }
+  void model;
+}
+
 // app.mount('/old', other.fetch), other being an app that is read too: its
 // routes, under that path.
+// An entry of the inner app sees the path without what it is mounted under,
+// unless it is given the request as it came.
 function unfold(core, depth = 0) {
   if (depth > 8 || !core.routes.some((e) => e.inner)) return;
   core.routes = core.routes.flatMap((e) => {
     if (!e.inner || !e.path?.endsWith('/*')) return [e];
     unfold(e.inner, depth + 1);
-    return e.inner.routes.map((r) => ({ ...r, path: r.path === null ? null : mergePath(e.path.slice(0, -2) || '/', r.path), conds: [...e.conds, ...r.conds] }));
+    const under = e.path.slice(0, -2);
+    if (e.whole) return e.inner.routes.filter((r) => r.path === null || pathCovers(e.path, r.path) !== 'no').map((r) => ({ ...r, conds: [...e.conds, ...r.conds] }));
+    return e.inner.routes.map((r) => ({ ...r, path: r.path === null ? null : mergePath(under || '/', r.path), strip: `${under}${r.strip ?? ''}`, conds: [...e.conds, ...r.conds] }));
   });
 }
 
@@ -346,14 +449,38 @@ function workersOf(root) {
 }
 
 // A request, up to where the project's own server hands it to an app.
-function hosted(ev, web, { fn, node }) {
-  start(ev);
+function hosted(ev, web, h, path = null) {
+  if (h.ran.has(path)) return h.ran.get(path);
+  const { fn, node } = h;
+  const out = [];
+  asHost(ev, web, path, (req) => {
+  const given = node ? obj([['headers', web.input(req, 'header')], ['url', web.input(req, 'url')], ['method', x({ name: 'method' })]], { cred: req, request: true }) : asGiven(web, req);
+  const run = fn.k === 'cls' ? ev.member(ev.construct(fn, [], fn.node), 'fetch', fn.node, true) : fn;
+  ev.awaited(ev.call(run, [given, node ? x({ name: 'res', always: true }) : web.env, x({ name: 'ctx', always: true })], fn.node));
+  }, () => {}, out);
+  const more = [...(h.why ? [maybeFact(h.why)] : []), ...(path === null ? [] : before(ev, web, fn.mod.file, path))];
+  const all = out.map((q) => ({ core: q.core, facts: more.length ? union(q.facts, more) : q.facts }));
+  h.ran.set(path, all);
+  return all;
+}
+// The platform's request, under the names its hosts give it.
+function asGiven(web, req, kit = false) {
+  const raw = web.raw(req);
+  const url = () => x({ name: 'URL', url: true, args: [web.input(req, 'url')], call: true, made: true, always: true });
+  const jar = obj([['get', nat('get', (e, [n]) => web.input(req, 'cookie', [n?.k === 'c' ? String(n.v) : '*']))], ['has', nat('has', (e, [n]) => web.input(req, 'cookie', [n?.k === 'c' ? String(n.v) : '*']))], ['getAll', nat('getAll', () => web.input(req, 'cookie'))]]);
+  const out = obj([...raw.props], { cred: req, request: true });
+  for (const [k, v] of [['request', raw], ['req', raw], ['nextUrl', url()], ...(kit ? [['url', url()]] : []), ['cookies', jar], ['locals', x({ name: 'locals', always: true })], ['respondWith', nat('respondWith', (e, [p]) => (p ? e.awaited(p) : UNDEF))], ['waitUntil', nat('waitUntil', () => UNDEF)]]) out.props.set(k, v);
+  return out;
+}
+function asHost(ev, web, path, run, bad = () => {}, out = []) {
+  const t = start(ev);
   const req = {};
-  web.current = req;
-  ev.stack.push({ mod: fn.mod, node: fn.node });
-  const given = node ? obj([['headers', web.input(req, 'header')], ['url', web.input(req, 'url')], ['method', x({ name: 'method' })]], { cred: req, request: true }) : web.raw(req);
-  try { ev.awaited(ev.call(fn, [given, node ? x({ name: 'res', always: true }) : web.env, x({ name: 'ctx', always: true })], fn.node)); } catch (e) { if (!(e instanceof Thrown) && !(e instanceof Spent)) throw e; }
+  Object.assign(web, { current: req, hosting: true, ownPath: false, pathname: path === null ? null : pathOf(path, (n) => web.input(req, 'param', [n], { always: true })) });
+  ev.stack.push({ mod: { file: null, exports: new Map(), stars: [], text: '' }, node: null });
+  try { run(req); } catch (e) { if (e instanceof Spent) bad(); else if (!(e instanceof Thrown)) throw e; }
+  for (const e of t.events) if (e.type === 'dispatch') out.push({ core: e.core, facts: e.facts });
   stop(ev);
+  web.hosting = false;
 }
 
 // Every route of an app: the last handler of each registration.
@@ -366,7 +493,11 @@ function routesOf(core) {
   const all = [...by.values()];
   // Middleware that answers some requests itself is looked at too: it is a
   // route when it writes and answers.
-  return all.filter((e) => e.kind !== 'use' || endpoint(e) || e.handler?.k === 'fn' && /\breturn\b[^;]*\bc(?:tx|ontext)?\.(?:json|text|body|html|newResponse)\(/.test(e.handler.mod.text.slice(e.handler.node.start, e.handler.node.end)));
+  return all.filter((e) => e.kind !== 'use' || endpoint(e) || e.handler?.k === 'fn' || e.handler?.k === 'nat' && !e.handler.mw);
+}
+function notFoundOf(core) {
+  const f = core.notFound;
+  return f?.k !== 'fn' ? null : { method: 'ALL', path: '/*', shown: null, handler: f, node: f.node, reg: {}, kind: 'notFound', file: f.file, line: f.node.loc.start.line, column: 1, conds: [], late: [], base: '/' };
 }
 // use() with a function that takes no next can only answer.
 function endpoint(e) {

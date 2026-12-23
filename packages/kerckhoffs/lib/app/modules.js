@@ -20,6 +20,8 @@ function jsonc(text) {
   return JSON.parse(bare.replace(/("(?:\\.|[^"\\])*")|,(?=\s*[}\]])/g, (m, s) => s ?? ''));
 }
 
+const ASIDE = /(?:^|\/)(?:examples?|fixtures?|templates?|demos?|samples?|playgrounds?|__tests__|tests?|e2e)\//;
+
 export class Modules {
   constructor(root) {
     this.root = root;
@@ -27,7 +29,8 @@ export class Modules {
     this.packages = new Map();
     for (const f of walk(root, (n) => n === 'package.json')) {
       const pkg = this.read(f, JSON.parse);
-      if (pkg?.name && !this.packages.has(pkg.name)) this.packages.set(pkg.name, norm(posix.dirname(f)));
+      // An example or a fixture may carry the name of the real one.
+      if (pkg?.name && (!this.packages.has(pkg.name) || ASIDE.test(this.packages.get(pkg.name)) && !ASIDE.test(f))) this.packages.set(pkg.name, norm(posix.dirname(f)));
     }
     this.configs = new Map();
   }
@@ -131,6 +134,12 @@ export class Modules {
       const file = this.file(norm(posix.join(posix.dirname(at), to)));
       return file ? { file } : { missing: spec };
     }
+    // SvelteKit's own alias, written in a tsconfig it generates.
+    if (/^\$lib(?:\/|$)/.test(spec)) {
+      const kit = this.up(dir, 'svelte.config.js') ?? this.up(dir, 'svelte.config.ts');
+      const file = kit && this.file(norm(posix.join(posix.dirname(kit), `src/lib${spec.slice(4)}`)));
+      if (file) return { file };
+    }
     const cfg = this.config(dir);
     let mapped = false;
     for (const { paths, from } of cfg ? [cfg, ...cfg.more] : []) if (paths) for (const [pattern, targets] of Object.entries(paths).sort(([a], [b]) => b.replace('*', '').length - a.replace('*', '').length)) {
@@ -175,7 +184,7 @@ export class Modules {
       if (typeof v === 'string') return this.sourceOf(dir, v.replaceAll('*', star));
       if (Array.isArray(v)) { for (const x of v) { const f = pick(x, star); if (f) return f; } return null; }
       if (!v || typeof v !== 'object') return null;
-      for (const c of ['source', 'development', 'bun', 'workerd', 'import', 'node', 'default', 'require', 'types']) if (v[c] !== undefined) { const f = pick(v[c], star); if (f) return f; }
+      for (const c of ['source', 'bun', 'workerd', 'import', 'node', 'default', 'require', 'development', 'types']) if (v[c] !== undefined) { const f = pick(v[c], star); if (f) return f; }
       return null;
     };
     if (typeof map === 'string' || Array.isArray(map) || !Object.keys(map).some((k) => /^[.#]/.test(k))) return key === '.' ? pick(map, '') : null;

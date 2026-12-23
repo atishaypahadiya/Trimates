@@ -112,12 +112,17 @@ const inDevelopment = (facts) => facts.some((f) => f.eq && f.eq.some((v) => find
 // An error of the database's own, whatever class or code it is told by.
 const DATABASE = /prisma|drizzle|database|postgres|sql|mongo|query|typeorm|sequelize|knex|kysely/i;
 const DB_CODE = /^(?:\d{5}|\d{2}[0-9A-Z]{3}|P\d{4}|ER_\w+|SQLITE_\w+|\d{4,5})$/;
+// What the platform and a cloud's own client raise is not the app's either.
+const SYSTEM = /^E[A-Z]{3,}$|^UND_ERR/;
+const BUILT_IN = /^(?:Error|TypeError|RangeError|SyntaxError|ReferenceError|EvalError|URIError|AggregateError|DOMException)$/;
 const FOR_CALLER = /^(?:expose|isOperational|isPublic|public|userFacing)$/;
 const TOLD = /^(?:isHttpError|isAppError|isOperational\w*|isZodError|isValiError|isJoi)$/;
 // An error the project raises for the caller to read.
-const raisedBy = (f, v) => (f.inst ? f.t && !(f.of.glob && f.of.name === 'Error') && !(f.of.k === 'x' && (DATABASE.test(f.of.ext?.spec ?? '') || DATABASE.test(f.of.name ?? ''))) && (f.inst === v || f.inst.k === 'any' && f.inst.alts.some((a) => a.v === v))
+// The project's own error classes that are given a caught error's text.
+let carriers = new Set();
+const raisedBy = (f, v) => (f.inst ? f.t && !carriers.has(f.of) && !(f.of.k !== 'cls' && BUILT_IN.test(f.of.name ?? '')) && !(f.of.k === 'x' && (/^@aws-sdk\//.test(f.of.ext?.spec ?? '') || DATABASE.test(f.of.ext?.spec ?? '') || DATABASE.test(f.of.name ?? ''))) && (f.inst === v || f.inst.k === 'any' && f.inst.alts.some((a) => a.v === v))
   : f.is === 'raised' ? f.ways.every((w) => raisedBy(w, v))
-    : f.eq ? f.t && f.eq.some((q) => q.recv === v && ['name', 'code', '_tag', 'type'].includes(q.name)) && f.eq.some((q) => isStr(q) && !DB_CODE.test(q.v) && !DATABASE.test(q.v))
+    : f.eq ? f.t && f.eq.some((q) => q.recv === v && ['name', 'code', '_tag', 'type'].includes(q.name)) && f.eq.some((q) => isStr(q) && !DB_CODE.test(q.v) && !SYSTEM.test(q.v) && !DATABASE.test(q.v))
       : !!f.t && f.v?.k === 'x' && (FOR_CALLER.test(f.v.name ?? '') && f.v.recv === v || TOLD.test(f.v.name ?? '') && (f.v.args ?? []).includes(v)
         // STATUS.get(err.constructor): one of the classes in a list.
         || ['get', 'has', 'includes'].includes(f.v.name) && (f.v.args ?? []).some((a) => a.name === 'constructor' && a.recv === v)));
@@ -125,7 +130,7 @@ const raised = (facts, v) => facts.some((f) => raisedBy(f, v));
 // if (e instanceof NotFound || e instanceof Denied)
 keepEither('raised', (f) => (f.inst && f.t || f.is === 'raised' ? f : null));
 
-const SENT = new Set([...LEAKY, 'details', 'meta']);
+const SENT = new Set([...LEAKY, 'details', 'meta', 'params', 'parameters', 'table', 'table_name', 'column', 'column_name', 'constraint', 'constraint_name', 'schema_name', 'internalQuery', 'address', 'syscall', 'path']);
 // The caught error an answer's body holds: err.message, err; or null.
 function leakOf(body, facts) {
   if (inDevelopment(facts)) return null;
@@ -144,11 +149,12 @@ function leakOf(body, facts) {
       if (v.k === 'tpl') { for (const p of v.parts) if (typeof p !== 'string') { const l = walk(p, known, depth + 1); if (l) return l; } continue; }
       if (v.k !== 'x') continue;
       // const { error } = await supabase.from(...): the database's answer.
+      if (v.name === 'error' && !v.call && v.recv?.call && !!dataOp(v.recv)) return 'error';
       if (SENT.has(v.name) && v.recv?.name === 'error' && !v.recv.err && find(v.recv, (w) => !!dataOp(w), () => false)) return `${v.recv.name}.${v.name}`;
       if (v.recv?.err && !v.args) { if (SENT.has(v.name) && !raised(known, v.recv)) return `${v.recv.name ?? 'err'}.${v.name}`; continue; }
       if (v.err) { if (!raised(known, v)) return v.name && v.name !== 'err' ? v.name : 'the caught error'; continue; }
       if (v.when || YES_NO.has(v.name)) continue;
-      if (v.call && !v.pure && /serialize|inspect|stringify|format|toJSON|toString/i.test(v.name ?? '')) { const e = (v.args ?? []).find((a) => a.err && !a.recv?.err); if (e && !raised(known, e)) return e.name && e.name !== 'err' ? e.name : 'the caught error'; }
+      if (v.call && !v.pure && /serialize|inspect|stringify|format|toJSON|toString|^encode$/i.test(v.name ?? '')) { const e = (v.args ?? []).find((a) => a.err && !a.recv?.err) ?? (v.name === 'encode' ? (v.args ?? []).map((a) => walk(a, known, depth + 1)).find(Boolean) : null); if (typeof e === 'string') return e; if (e && !raised(known, e)) return e.name && e.name !== 'err' ? e.name : 'the caught error'; }
       if (v.tagged || v.jsx) { for (const p of [...v.args ?? [], ...v.deps ?? []]) { const l = walk(p, known, depth + 1); if (l) return l; } continue; }
       if (v.conv || v.pure) for (const p of [...(v.deps ?? []), ...(v.recv ? [v.recv] : [])]) { const l = walk(p, known, depth + 1); if (l) return l; }
     }
@@ -163,8 +169,11 @@ function leaksOf(root) {
   const followed = new Map();
   const leaks = new Map();
   const found = apps(root);
+  carriers = new Set();
+  const thrown = found.routes.flatMap((r) => [r.trace, ...(r.also ?? []).map((a) => a.trace)]).flatMap((t) => t.raised ?? []).filter((e) => e.cls && e.message);
+  for (const e of thrown) if (leakOf(e.message, e.facts)) carriers.add(e.cls);
   for (const t of [...found.routes.flatMap((r) => [r.trace, ...(r.also ?? []).map((a) => a.trace)]), ...found.errors.map((e) => e.trace)]) for (const e of t.events) {
-    const body = e.type === 'respond' ? e.v.type === 'redirect' ? e.v.to : e.v.body : e.type === 'throw' && e.v.error === 'HTTPException' ? e.v.props?.get('message') : e.type === 'header' ? e.v : e.type === 'call' && e.v.recv?.stream && /^write/.test(e.v.name ?? '') ? e.v.args?.[0] : null;
+    const body = e.type === 'respond' ? e.v.type === 'redirect' ? e.v.to : e.v.body : e.type === 'throw' && e.v.error === 'HTTPException' ? e.v.props?.get('message') : e.type === 'field' && e.key === 'res' && e.v?.k === 'resp' ? e.v.body : e.type === 'header' ? e.v : e.type === 'call' && (e.v.recv?.stream && /^write/.test(e.v.name ?? '') || e.v.name === 'enqueue' && /^controller$|^ctrl$/i.test(e.v.recv?.name ?? '')) ? e.v.args?.[0] : null;
     if (e.type !== 'respond' && !body) continue;
     if (!t.spent) { if (!followed.has(e.file)) followed.set(e.file, new Set()); followed.get(e.file).add(e.line); }
     const leak = body && leakOf(body, e.facts);

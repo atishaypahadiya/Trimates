@@ -146,7 +146,9 @@ export function run(root) {
     if (hit?.judged) judged++;
     if (!hit?.e) return false;
     const route = { file: r.file, line: r.line };
-    const how = hit.decoded ? 'the handler reads a token and never checks its signature, so anyone can write one'
+    const raw = r.trace.coded;
+    const how = raw ? `the check at ${raw.file}:${raw.line} reads the path as the caller wrote it, and the router decodes it first, so a letter written as %61 gets past the check and still reaches this route (compare c.req.path instead)`
+      : hit.decoded ? 'the handler reads a token and never checks its signature, so anyone can write one'
       : hit.reads ? 'the handler reads the caller\'s credentials, and a request without them, or with ones that are not good, still gets to it' : 'nothing on the route authenticates the caller';
     report(r, hit.e, how, false, hit.e.file === r.file && hit.e.line === r.line ? [route] : [route, place(hit.e)]);
     return true;

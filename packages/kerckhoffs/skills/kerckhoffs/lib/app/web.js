@@ -28,6 +28,7 @@ export class Web {
     // Functions that take a request before any app does: a Worker's own
     // fetch, Bun.serve({ fetch }), createServer().
     this.hosts = [];
+    this.given = [];
     this.limited = new Set();
     this.schemas = new WeakSet();
     this.fields = new Map();
@@ -118,6 +119,8 @@ export class Web {
       if (k === 'forEach') return null;
       return nat(k, () => (k === 'has' ? x({ name: 'has', deps: [o] }) : o));
     }
+    // A Lambda event's headers, or Node's: named, not asked for.
+    if (this.hosting && o.headers && k !== null && !o.props.has(k)) return this.input(o.cred, 'header', [k.toLowerCase()]);
     // What a request's own URL holds is what the request sent.
     if (o.url && o.args?.[0] && k === 'searchParams' || o.name === 'URLSearchParams' && o.made && FORM.has(k) || o.params && FORM.has(k)) {
       const from = [...within(o)].find((v) => v.src);
@@ -126,7 +129,9 @@ export class Web {
       if (k === 'searchParams') return x({ name: 'searchParams', params: true, always: true, deps: [from], src: { in: 'query', path: [] } });
       return k === 'get' || k === 'getAll' ? nat(k, (e, [n]) => this.input(req ?? (this.current ??= {}), 'query', [isStr(n) ? n.v : '*'])) : null;
     }
-    if (o.url && k === 'pathname' && this.pathname && o.args?.length === 1 && o.args[0].src?.in === 'url') return this.pathname;
+    if (o.url && k === 'pathname' && this.pathname && !this.ownPath && o.args?.length === 1 && o.args[0].src?.in === 'url') return { ...this.pathname, id: undefined, coded: !this.decoded };
+    // The router was told to read the path its own way.
+    if (o.url && k === 'pathname' && this.pathname && this.ownPath && o.args?.[0]?.src?.in === 'url') return x({ name: 'pathname', path: true, always: true });
     if (o.url && ['pathname', 'href', 'search', 'host', 'hostname', 'origin', 'protocol', 'port'].includes(k) && o.args?.length === 1 && o.args[0].src?.in === 'url') return x({ name: k, src: { in: ['host', 'hostname', 'origin', 'protocol', 'port'].includes(k) ? 'host' : 'url', path: [k] }, always: true });
     return null;
   }
@@ -146,6 +151,7 @@ export class Web {
   call(f, args, ev, node, self) {
     for (const m of this.models) { const v = m.call?.(f, args, ev, node, self); if (v) return v; }
     if (f.k !== 'x') return null;
+    if (!ev.trace) this.given.push({ args, file: ev.file });
     if (/^(?:serve|createServer|createAdaptorServer)$/.test(f.name ?? '') && !ev.trace) for (const a of args) { const o = settled(a); if (o.k === 'fn') this.host(o, f.name === 'createServer'); else if (o.k === 'obj') this.host(o.props.get('fetch')); }
     if (f.recv?.glob && f.recv.name === 'Response') {
       if (f.name === 'json') return this.response('json', args[0], { status: this.statusOf(ev, args[1]), headers: args[1] ? ev.member(args[1], 'headers', node, true) : undefined, node, ev });
@@ -172,7 +178,7 @@ export class Web {
     if (!s || depth > 8 || this.schemas.has(s)) return;
     this.schemas.add(s);
     if (!s.type) this.blurred = true;
-    if (s.type === 'object') for (const [k, v] of s.fields) { const f = schemaOf(v); this.fields.set(`${v.file}:${v.line}:${k}`, !!f.tests || !!this.fields.get(`${v.file}:${v.line}:${k}`)); this.seen(f, depth + 1); }
+    if (s.type === 'object') for (const [k, v] of s.fields) { const f = schemaOf(v); this.fields.set(`${v.file}:${v.line}:${k}`, !!f.tests || typeof f.min === 'number' && (typeof f.max === 'number' || !!f.max?.v) || !!this.fields.get(`${v.file}:${v.line}:${k}`)); this.seen(f, depth + 1); }
     if (s.type === 'array' || s.type === 'record') this.seen(schemaOf(s.of), depth + 1);
     if (s.type === 'union' || s.type === 'all') for (const v of s.read ?? s.of.map((q) => schemaOf(q))) this.seen(v, depth + 1);
   }
@@ -191,9 +197,17 @@ export class Web {
     const out = [];
     const { facts } = ev;
     for (const f of s.tests ?? []) { try { out.push(...ev.holds(settled(ev.awaited(ev.call(f, [v, x({ name: 'ctx' })], node)))).T ?? []); } catch (e) { if (!(e instanceof Thrown)) throw e; } }
+    // superRefine((value, ctx) => ...): it holds where no issue was added.
+    for (const f of s.told ?? []) {
+      const stop = nat('addIssue', () => { throw new Thrown(x({ name: 'issue', err: true })); });
+      try { ev.awaited(ev.call(f, [v, obj([['addIssue', stop], ['issues', obj([['push', stop]])]])], node)); out.push(...ev.facts); } catch (e) { if (!(e instanceof Thrown)) throw e; }
+      ev.facts = facts;
+    }
+    if (s.starts) out.push(fact({ v: x({ name: 'startsWith', recv: v, args: [s.starts], pure: true }), t: true }));
+    if (s.hostname) out.push(fact({ v: x({ name: 'test', args: [ev.member(x({ name: 'URL', url: true, args: [v], call: true, made: true, always: true }), 'hostname', node)], re: s.hostname, pure: true }), t: true }));
     ev.facts = facts;
     if (s.type === 'choice' && s.values?.length === 1 && s.values[0]?.k === 'x') out.push(fact({ eq: [v, s.values[0]], t: true }));
-    if (s.type === 'object' && v.k === 'x' && v.src) for (const [k, w] of s.fields) { const f = schemaOf(w); if (f.tests || f.type === 'object' || f.type === 'choice') out.push(...this.passed(ev, f, ev.member(v, k, node), node, depth + 1)); }
+    if (s.type === 'object' && v.k === 'x' && v.src) for (const [k, w] of s.fields) { const f = schemaOf(w); if (f.tests || f.told || f.starts || f.hostname || f.type === 'object' || f.type === 'choice') out.push(...this.passed(ev, f, ev.member(v, k, node), node, depth + 1)); }
     return out;
   }
 
@@ -209,10 +223,11 @@ export class Web {
     const g = settled(given);
     if (g.k === 'x' && !g.src) return null;
     const fine = g.k === 'any' ? any(g.alts.map((a) => ({ v: one(a.v), facts: a.facts }))) : one(g);
-    const held = this.passed(ev, s, fine, node);
+    // One that reads the environment, or a file, checks no request.
+    const held = this.passed(ev, s, fine, node, [...within(g)].some((w) => w.src) ? 0 : 1);
     const v = this.changed(ev, s, fine, node);
     const call = ev.unknownCall(f, args, node);
-    if (!/^safe|^(?:validate|Check|is)$/.test(f.name)) { hold(ev, ...held); return /Async$|^validate/.test(f.name) ? promise(v) : v; }
+    if (!/^safe|^(?:validate|Check|is)$/.test(f.name) || /^yup/.test(spec)) { hold(ev, ...held); return /Async$|^validate/.test(f.name) ? promise(v) : v; }
     const good = x({ name: 'success', recv: call });
     const ok = held.length ? x({ ...good, id: undefined, memo: undefined, when: { T: [fact({ v: good, t: true }), ...held], F: [fact({ v: good, t: false })] } }) : good;
     if (/^(?:Check|is)$/.test(f.name)) return ok;
@@ -221,12 +236,13 @@ export class Web {
     return /Async$/.test(f.name) ? promise(r) : r;
   }
 
+  arrived(tokens, ev) { for (const m of this.models) m.arrived?.(tokens, ev); }
   throwsEmpty(v) { return throwsEmpty(v); }
   finds(v, nothing) { return finds(v, nothing); }
   exports(v, mod, ev) { if (v.k === 'obj') this.host(v.props.get('fetch')); for (const m of this.models) m.exports?.(v, mod, ev); }
   // A limiter of a package's own that the project makes, to be asked by hand.
   built(v, node, ev) { if (/^(?:Ratelimit|RateLimiter\w*)$/.test(v.name ?? '') && /ratelimit|rate-limit/i.test(v.ext?.spec ?? '') && node) this.limiters.push({ name: v.name, made: v, ...ev.at(node) }); }
-  host(f, node = false) { const fn = f && settled(f); if (fn?.k === 'fn' && !this.hosts.some((h) => h.fn === fn)) this.hosts.push({ fn, node }); }
+  host(f, node = false, more = {}) { const fn = f && settled(f); if (['fn', 'cls'].includes(fn?.k) && !this.hosts.some((h) => h.fn === fn)) this.hosts.push({ fn, node, ran: new Map(), ...more }); }
 
   // hono/validator and the packages built on it, and Fastify's schemas.
   validated(req, where, schema, more) { return this.input(req, where, [], { valid: true, schema, always: true, ...more }); }

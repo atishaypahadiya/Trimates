@@ -122,10 +122,30 @@ const READERS = [
   { spec: /^rss-parser$/, name: /^parseURL$/ }, { spec: /^(?:jsdom|cheerio)$/, name: /^fromURL$/ }, { spec: /^(?:open-graph-scraper|link-preview-js|unfurl\.js|url-metadata|metascraper|node-html-parser|download|image-to-base64|page-metadata-parser)$/, name: /./ },
   { spec: /^@extractus\//, name: /^extract/ }, { spec: /^@mendable\/firecrawl/, name: /^never$/ },
 ];
+// A client that is made with the address it will ask.
+const MADE = [
+  { spec: /^graphql-request$/, name: /^GraphQLClient$/ }, { spec: /^undici$/, name: /^(?:Client|Pool)$/ }, { spec: /^hono\/client$/, name: /^hc$/ }, { spec: /^ws$/, name: /^(?:WebSocket|default)$/ },
+  { spec: /^(?:openai|@anthropic-ai\/sdk|groq-sdk|@aws-sdk\/.*|ollama|@supabase\/supabase-js|@trpc\/client)$/, name: /./, key: /^(?:baseURL|baseUrl|endpoint|host)$/ },
+];
+function madeFor(v) {
+  const [a] = v.args;
+  if (v.made && /^(?:WebSocket|EventSource)$/.test(v.name ?? '') && !v.ext || v.made && /^(?:ws|eventsource)$/.test(v.ext?.spec ?? '')) return settled(a);
+  const spec = v.ext?.spec;
+  const m = spec && (v.made || spec === 'hono/client' || spec === 'graphql-request') && MADE.find((q) => q.spec.test(spec) && q.name.test(v.name ?? ''));
+  if (!m) return null;
+  if (!m.key) return settled(a);
+  const o = settled(a);
+  const at = o.k === 'obj' ? [...o.props].find(([k]) => m.key.test(k))?.[1] : null;
+  return at ? settled(at) : null;
+}
+const relative = (v) => { const t = shape(v); return typeof t === 'string' && !/^[a-z][a-z0-9+.-]*:|^\/\/|^\0|^\$\{\}/i.test(t); };
 // An outbound request: { name, to, options }, options being every object it
 // or the client it is made with was given; or null.
 function requestOf(v) {
-  if (v.k !== 'x' || !v.args?.length || v.made) return null;
+  if (v.k !== 'x' || !v.args?.length) return null;
+  const at = madeFor(v);
+  if (at) return { name: v.name, to: at, options: [], stays: true };
+  if (v.made) return null;
   const links = chain(v);
   const top = links[0].v;
   const spec = top.ext?.spec;
@@ -138,8 +158,11 @@ function requestOf(v) {
   let to = settled(v.args[0]);
   const options = links.flatMap((l) => l.args ?? []).map(settled).filter((a) => a.k === 'obj');
   if (to.k === 'x' && to.name === 'Request' && to.made && to.args?.length) { if (to.args[1]) options.push(settled(to.args[1])); to = settled(to.args[0]); }
+  // axios joins its baseURL to a path, ky its prefixUrl to anything.
+  const base = options.flatMap((o) => ['baseURL', 'baseUrl', 'prefixUrl', 'prefix'].map((k) => o.props.get(k))).find(Boolean);
+  if (to.k === 'obj' && !to.cred && base && (!to.props.has('url') || relative(settled(to.props.get('url')))) || base && to.k !== 'obj' && (relative(to) || /^ky/.test(spec ?? ''))) to = settled(base);
   if (to.k === 'obj' && !to.cred) to = ['url', 'uri', 'baseURL', 'host', 'hostname'].map((k) => to.props.get(k)).find(Boolean);
-  return to ? { name: [...links.slice(-2)].map((l) => l.name).filter(Boolean).join('.'), to, options, stays: spec === 'undici' && /^(?:request|stream|pipeline)$/.test(v.name ?? '') } : null;
+  return to ? { name: [...links.slice(-2)].map((l) => l.name).filter(Boolean).join('.'), to, options, stays: spec === 'undici' && /^(?:request|stream|pipeline)$/.test(v.name ?? '') || /^(?:node:)?https?$/.test(spec ?? '') || links.some((l) => l.name === 'redirects' && l.args?.[0]?.v === 0) } : null;
 }
 
 const SENT = new Set(['body', 'query', 'param', 'header', 'cookie']);
@@ -161,8 +184,11 @@ function hostParts(parts) {
 }
 // The part of a destination the request chose the host with: { v, slug }, or
 // { why } when that could not be told, or null.
-function destination(to) {
+const HOST_FIELD = /^(?:host|hostname|href)$/;
+function destination(to, set = []) {
   for (let { v: at } of alts(settled(to))) {
+    // url.host = host
+    for (const e of set) { const got = e.on === at && find(e.v, sent, opaque); if (got) return { v: got, slug: false }; }
     while (at.k === 'x' && at.recv?.url && /^(?:href|toString|origin|host|hostname)$/.test(at.name ?? '')) at = at.recv;
     // https://${shop}.example.com/: a name with no dot or slash in it stays
     // under the domain that follows.
@@ -171,7 +197,7 @@ function destination(to) {
     else if (at.url && at.args?.length === 1) { const inner = destination(at.args[0]); if (inner) return inner; continue; }
     for (const part of at.k === 'tpl' ? hostParts(at.parts) : [at]) {
       const got = find(part, sent, opaque);
-      if (got && !(got.src.in === 'url' && at.k !== 'tpl')) return { v: got, slug };
+      if (got && !(got.src.in === 'url' && at.k !== 'tpl')) return { v: got, slug, path: part.name === 'pathname' && at.k === 'tpl' && at.parts[0] !== part };
       const next = find(part, forwards);
       if (next && find(next, (w) => w.name === 'fetch' && !!w.args?.length && !!destination(w.args[0]))) return { v: next };
       const lost = find(part, (w) => w.missing);
@@ -207,8 +233,9 @@ function holdsHost(f, about) {
   const { v } = f;
   if (!v || !f.t || v.k !== 'x') return false;
   const [a] = v.args ?? [];
+  if (v.name === 'hasOwn') return !!v.args[1] && !isSent(a) && near(v.args[1]);
   if (['includes', 'has', 'some'].includes(v.name)) return !!v.recv && !isSent(v.recv) && (v.args ?? []).some(near) || !v.recv && near(v);
-  if (!near(v.recv ?? a)) return false;
+  if (!near(v.name === 'test' ? a : v.recv ?? a)) return false;
   const said = a && shape(a);
   if (v.name === 'endsWith') return onHost(v.recv) && !!said && /^\./.test(said) && !isSent(a);
   if (v.name === 'startsWith') return !!said && !isSent(a) && /^(?:https?:\/\/[^/]+|\$\{\})\//.test(said);
@@ -221,7 +248,9 @@ keepEither('host', (f) => (f.is === 'host' || (f.eq ?? [f.v]).some(isSent) && ho
 const PLAIN_NAME = /^\^(?:\[(?:[a-z0-9A-Z_-]|\\w|\\d)+\][*+]?(?:\{[\d,]+\})?)+\$$/;
 // Whether the host was held to a list, or its address looked at, on the way
 // to the request.
-function checkedHost({ v, slug }, facts, trace) {
+function checkedHost({ v, slug, path }, facts, trace) {
+  // The path of an https: address always starts with a slash.
+  if (path && [...facts].some((f) => f.eq && f.t && f.eq.some((q) => q.name === 'protocol') && f.eq.some((q) => isStr(q) && /^https?:$/.test(q.v)))) return true;
   const about = (w) => w === v || !!w.src && !!v.src && w.src.in === v.src.in && w.src.path.join('.') === v.src.path.join('.');
   const near = (q) => !!find(q, about);
   const text = (q) => (q?.k === 're' ? q.v : isStr(q) ? q.v : '');
@@ -229,14 +258,14 @@ function checkedHost({ v, slug }, facts, trace) {
   for (const f of facts) {
     if (holdsHost(f, about)) return true;
     if (slug && f.v?.name === 'test' && f.t && near(f.v) && PLAIN_NAME.test(f.v.re?.v ?? '')) return true;
-    for (const q of f.eq ?? (f.v ? [f.v] : [])) if (near(q) && find(q, (w) => ADDRESS.test(w.name ?? ''))) return true;
+    if (!(f.eq && f.eq.some(isStr))) for (const q of f.eq ?? (f.v ? [f.v] : [])) if (near(q) && find(q, (w) => ADDRESS.test(w.name ?? ''))) return true;
     if (!f.t) refused += ` ${(f.eq ?? [f.v?.re, ...(f.v?.args ?? [])]).map(text).join(' ')}`;
   }
   // A list of what is refused, when it names every kind of private address.
   if (PRIVATE.test(refused) && /169/.test(refused) && /127|localhost/.test(refused) && /(?:^|\D)(?:10|192|172)\D/.test(refused)) return true;
   return trace.events.some((e) => e.type === 'call' && ADDRESS.test(e.v.name ?? '') && (e.v.args ?? []).some(near)
     // Looked up, and the address then looked at.
-    && (!/^(?:lookup|resolve\w*)$/.test(e.v.name) || trace.events.some((o) => o !== e && (o.facts.some((f) => (f.eq ?? [f.v]).some((q) => q && find(q, (w) => w === e.v))) || o.type === 'call' && (o.v.args ?? []).some((q) => find(q, (w) => w === e.v))))));
+    && (!/^(?:lookup|resolve\w*)$/.test(e.v.name) || trace.events.some((o) => o !== e && (o.facts.some((f) => !f.eq?.some(isStr) && !(f.v && !f.v.call && !f.v.op && !f.v.args) && (f.eq ?? [f.v]).some((q) => q && find(q, (w) => w === e.v))) || o.type === 'call' && (o.v.args ?? []).some((q) => find(q, (w) => w === e.v))))));
 }
 
 function redirectsOff({ options, stays }) {
@@ -308,8 +337,10 @@ export function run(root) {
   findings.push(...judgeApps(root, CHECK, meta, 'whether they fetch a URL the request names', (r, unknown) => {
     for (const e of r.trace.events) {
       const o = e.type === 'call' ? requestOf(e.v) : null;
+      // superagent.get(url).redirects(0) is sent only at the end.
+      if (o && r.trace.events.some((q) => q.type === 'call' && q.index > e.index && q.v.name === 'redirects' && q.v.args?.[0]?.v === 0 && chain(q.v).some((l) => (l.v ?? l) === e.v))) o.stays = true;
       if (!o) continue;
-      const chosen = destination(o.to);
+      const chosen = destination(o.to, r.trace.events.filter((q) => q.index < e.index && ['field', 'set'].includes(q.type) && HOST_FIELD.test(q.key ?? '')));
       if (chosen?.why) unknown(chosen.why);
       if (!chosen?.v) continue;
       judged++;
