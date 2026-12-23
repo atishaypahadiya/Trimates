@@ -46,7 +46,8 @@ export function readSeen(x: unknown): Seen | undefined {
     const cwd = unbase64(o.cwd, 4096);
     const argv = unbase64(o.argv, 16384);
     if (cwd === undefined || argv === undefined) return undefined;
-    procs.push({ pid: o.pid, ppid: o.ppid, cwd, argv: argv.split('\0').filter((a) => a !== '').slice(0, MAX_ARGS) });
+    // readlink without -n ends the folder with a newline.
+    procs.push({ pid: o.pid, ppid: o.ppid, cwd: cwd.replace(/\n$/, ''), argv: argv.split('\0').filter((a) => a !== '').slice(0, MAX_ARGS) });
   }
   return { port: r.port, sockets, procs };
 }

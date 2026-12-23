@@ -317,7 +317,7 @@ listeners() {
         taken[$p]=1; n=$((n + 1))
         local ppid cwd argv
         ppid=$(awk '/^PPid:/ { print $2 }' "/proc/$p/status" 2>/dev/null || echo 0)
-        cwd=$(readlink "/proc/$p/cwd" 2>/dev/null | head -c 4096 | base64 -w0 || true)
+        cwd=$(readlink -n "/proc/$p/cwd" 2>/dev/null | head -c 4096 | base64 -w0 || true)
         argv=$(head -c 16384 "/proc/$p/cmdline" 2>/dev/null | base64 -w0 || true)
         procs=$(jq -c --argjson pid "$p" --argjson ppid "${ppid:-0}" --arg cwd "$cwd" --arg argv "$argv" '. + [{ pid: $pid, ppid: $ppid, cwd: $cwd, argv: $argv }]' <<<"$procs")
         p=$ppid
