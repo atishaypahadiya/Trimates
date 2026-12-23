@@ -586,10 +586,12 @@ export const writes = (trace) => accesses(trace).filter((o) => o.op.write);
 // every route (a migration, a visit counter). A trail of what happened is
 // kept whoever asks.
 const TRAIL = /audit|(?:^|_)logs?(?:$|_)|activit|analytic|metric|telemetry|visit|(?:^|_)hits?(?:$|_)|page_?view|rate_?limit|throttle/i;
-// Wrong tries at a code or a password, counted and forgotten again.
+// Wrong tries at a code or a password, counted. Forgetting them is excused
+// only where they are counted too: alone, it lets a locked-out guesser go on.
 const TRIES = /(?:unlock|login|failed|verif\w*|password|otp)_?attempts?$/i;
-const trail = (op) => TRIES.test(op.table ?? '') || TRAIL.test(op.table ?? '') && !/^(?:delete|remove|destroy|truncate|findByIdAndDelete|findOneAndDelete)/i.test(op.verb) && (/^(?:insert|create|add|put|save)/i.test(op.verb) || /rate_?limit|throttle|hits?$|page_?view|count/i.test(op.table));
-export const ownWrites = (trace) => writes(trace).filter(({ e, op }) => (e.own || e.mine) && !trail(op));
+const counts = (op) => /^(?:insert|create|add|put|save|upsert)/i.test(op.verb);
+const trail = (op, all) => TRIES.test(op.table ?? '') && (counts(op) || all.some((q) => q.op.table === op.table && counts(q.op))) || TRAIL.test(op.table ?? '') && !/^(?:delete|remove|destroy|truncate|findByIdAndDelete|findOneAndDelete)/i.test(op.verb) && (/^(?:insert|create|add|put|save)/i.test(op.verb) || /rate_?limit|throttle|hits?$|page_?view|count/i.test(op.table));
+export const ownWrites = (trace) => writes(trace).filter(({ e, op }, _, all) => (e.own || e.mine) && !trail(op, all));
 
 // Whether a fact says that what was sent carries a signature made with a
 // secret the app shares with whoever sent it. A digest anyone can make is

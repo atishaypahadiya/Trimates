@@ -8112,3 +8112,530 @@ app.delete('/pages/:id', async (c) => {
   return c.body(null, 204)
 })
 export default app
+@@ shared u1
+{"name":"t","type":"module","dependencies":{"hono":"^4.7.0"}}
+@@ app h-oo-assigned-unfiltered | object-ownership
+@@ file package.json = u1
+@@ file src/index.ts
+import { Hono, type Context } from 'hono'
+import { jwt } from 'hono/jwt'
+const app = new Hono<{ Bindings: { DB: D1Database; JWT_SECRET: string; ADMIN_TOKEN: string } }>()
+app.use('/api/*', (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next))
+app.get('/api/messages', async (c) => c.json(await c.env.DB.prepare('SELECT * FROM messages WHERE user_id = ?').bind(c.get('jwtPayload').sub).all()))
+async function assignedTo(db: D1Database, userId: string): Promise<string[]> {
+  const rows = await db.prepare('SELECT i.email FROM inboxes i JOIN inbox_members im ON i.id = im.inbox_id WHERE im.user_id = ?').bind(userId).all<{ email: string }>()
+  return (rows.results ?? []).map((r) => r.email)
+}
+app.get('/api/threads/:id', async (c) => {
+  const assigned = await assignedTo(c.env.DB, c.get('jwtPayload').sub)
+  const rows = await c.env.DB.prepare('SELECT * FROM messages WHERE thread_id = ?').bind(c.req.param('id')).all()
+  return c.json({ messages: rows.results ?? [], assigned })
+})
+export default app
+@@ app h-oo-own-or-any-role | object-ownership
+@@ file package.json = u1
+@@ file src/index.ts
+import { Hono, type Context } from 'hono'
+import { jwt } from 'hono/jwt'
+const app = new Hono<{ Bindings: { DB: D1Database; JWT_SECRET: string; ADMIN_TOKEN: string } }>()
+app.use('/api/*', (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next))
+app.get('/api/messages', async (c) => c.json(await c.env.DB.prepare('SELECT * FROM messages WHERE user_id = ?').bind(c.get('jwtPayload').sub).all()))
+app.get('/api/devices', async (c) => {
+  const s = c.get('jwtPayload')
+  const userId = c.req.query('userId') ?? s.sub
+  if (userId !== s.sub && !s.role) return c.json({ error: 'Forbidden' }, 403)
+  const rows = await c.env.DB.prepare('SELECT id, name FROM devices WHERE user_id = ?').bind(userId).all()
+  return c.json({ devices: rows.results })
+})
+export default app
+@@ app h-uw-guard-in-turned | unauthenticated-write
+@@ file package.json = u1
+@@ file src/index.ts
+import { Hono, type Context } from 'hono'
+import { jwtVerify } from 'jose'
+const app = new Hono<{ Bindings: { DB: D1Database; SECRET: string } }>()
+async function need(c: Context) {
+  const token = c.req.header('Authorization')?.slice(7)
+  if (!token) return c.json({ error: 'Unauthorized' }, 401)
+  const { payload } = await jwtVerify(token, new TextEncoder().encode(c.env.SECRET), { algorithms: ['HS256'] })
+  return { userId: payload.sub as string }
+}
+app.delete('/devices/:id', async (c) => {
+  const session = await need(c)
+  if ('userID' in session) return session
+  await c.env.DB.prepare('DELETE FROM devices WHERE id = ?').bind(c.req.param('id')).run()
+  return c.json({ ok: true })
+})
+export default app
+@@ app h-uw-map-filled-in-if | unauthenticated-write
+@@ file package.json = u1
+@@ file src/index.ts
+import { Hono } from 'hono'
+const app = new Hono<{ Bindings: { DB: D1Database } }>()
+app.delete('/posts', async (c) => {
+  const picked = new Map<string, { id: string }>()
+  for (const id of c.req.queries('id') ?? []) {
+    const had = picked.get(id)
+    if (!had) picked.set(id, { id })
+  }
+  const list = [...picked.values()]
+  if (!list.length) return c.json({ error: 'Pick a post' }, 400)
+  for (const { id } of list) await c.env.DB.prepare('DELETE FROM posts WHERE id = ?').bind(id).run()
+  return c.json({ ok: true })
+})
+export default app
+@@ app s-lim-fetch-status | silent
+@@ file package.json = u1
+@@ file src/index.ts
+import { Hono, type Context } from 'hono'
+import { jwt } from 'hono/jwt'
+const app = new Hono<{ Bindings: { DB: D1Database; JWT_SECRET: string; ADMIN_TOKEN: string } }>()
+app.use('/api/*', (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next))
+app.get('/api/messages', async (c) => c.json(await c.env.DB.prepare('SELECT * FROM messages WHERE user_id = ?').bind(c.get('jwtPayload').sub).all()))
+app.post('/api/links', async (c) => {
+  const { slug } = await c.req.json()
+  const list = await c.env.DB.prepare('SELECT url FROM feeds WHERE slug = ?').bind(slug).all<{ url: string }>()
+  const res = await fetch('https://ping.example.com/', { method: 'POST', body: JSON.stringify(list.results.map((r) => r.url)) })
+  if (res.status >= 400) throw new Error('ping failed')
+  return c.json({ ok: true })
+})
+export default app
+@@ app s-lim-locked-until | silent
+@@ file package.json = u1
+@@ file src/index.ts
+import { Hono, type Context } from 'hono'
+import { HTTPException } from 'hono/http-exception'
+import { getConnInfo } from 'hono/cloudflare-workers'
+type Env = { Bindings: { DB: D1Database } }
+class Locked extends Error {
+  readonly after: number
+  constructor(ms: number) {
+    super('locked')
+    this.after = Math.max(1, Math.ceil(ms / 1000))
+  }
+}
+const slots = (n: number) => Array.from({ length: n }, (_, i) => `?${i + 1}`).join(', ')
+async function notLocked(db: D1Database, keys: string[]) {
+  if (!keys.length) return
+  const { results } = await db.prepare(`SELECT locked_until FROM login_attempts WHERE key IN (${slots(keys.length)})`).bind(...keys).all<{ locked_until: number | null }>()
+  const now = Date.now()
+  let wait = 0
+  for (const row of results) {
+    if (row.locked_until && row.locked_until > now) wait = Math.max(wait, row.locked_until - now)
+  }
+  if (wait) throw new Locked(wait)
+}
+async function failed(db: D1Database, keys: string[]) {
+  const sql = `INSERT INTO login_attempts (key, fails, last_fail_at, locked_until) VALUES (?1, 1, ?2, NULL)
+    ON CONFLICT(key) DO UPDATE SET fails = login_attempts.fails + 1, last_fail_at = ?2,
+    locked_until = CASE WHEN login_attempts.fails + 1 < 5 THEN NULL ELSE ?2 + 900000 END`
+  await db.batch(keys.map((key) => db.prepare(sql).bind(key, Date.now())))
+}
+const hash = async (s: string) => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s)))).join('')
+const app = new Hono<Env>()
+app.post('/login', async (c) => {
+  const { email, password } = await c.req.json()
+  const keys = [`login:${email}`, `login-ip:${getConnInfo(c).remote.address}`]
+  try {
+    await notLocked(c.env.DB, keys)
+  } catch (err) {
+    if (err instanceof Locked) throw new HTTPException(429, { message: `Try again in ${err.after} seconds` })
+    throw err
+  }
+  const user = await c.env.DB.prepare('SELECT id, password_hash FROM users WHERE email = ?').bind(String(email)).first()
+  if (!user || user.password_hash !== (await hash(String(password)))) {
+    await failed(c.env.DB, keys)
+    return c.json({ error: 'Wrong email or password' }, 401)
+  }
+  const id = crypto.randomUUID()
+  await c.env.DB.prepare('INSERT INTO sessions (id, user_id) VALUES (?, ?)').bind(id, user.id).run()
+  return c.json({ session: id })
+})
+export default app
+@@ app s-oo-assigned-filter | silent
+@@ file package.json = u1
+@@ file src/index.ts
+import { Hono, type Context } from 'hono'
+import { jwt } from 'hono/jwt'
+const app = new Hono<{ Bindings: { DB: D1Database; JWT_SECRET: string; ADMIN_TOKEN: string } }>()
+app.use('/api/*', (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next))
+app.get('/api/messages', async (c) => c.json(await c.env.DB.prepare('SELECT * FROM messages WHERE user_id = ?').bind(c.get('jwtPayload').sub).all()))
+async function assignedTo(db: D1Database, userId: string): Promise<string[]> {
+  const rows = await db.prepare('SELECT i.email FROM inboxes i JOIN inbox_members im ON i.id = im.inbox_id WHERE im.user_id = ?').bind(userId).all<{ email: string }>()
+  return (rows.results ?? []).map((r) => r.email)
+}
+app.get('/api/threads/:id', async (c) => {
+  const admin = c.get('jwtPayload').role === 'admin'
+  let assigned: string[] = []
+  if (!admin) assigned = await assignedTo(c.env.DB, c.get('jwtPayload').sub)
+  const rows = await c.env.DB.prepare('SELECT * FROM messages WHERE thread_id = ?').bind(c.req.param('id')).all()
+  let messages = rows.results ?? []
+  if (!admin) messages = messages.filter((m) => assigned.includes(m.inbox as string))
+  return c.json({ messages })
+})
+export default app
+@@ app s-oo-guard-in | silent
+@@ file package.json = u1
+@@ file src/index.ts
+import { Hono, type Context } from 'hono'
+import { jwtVerify } from 'jose'
+type Session = { userId: string; userType: 'admin' | 'member' }
+const app = new Hono<{ Bindings: { DB: D1Database; SECRET: string } }>()
+async function load(c: Context): Promise<Session | null> {
+  const token = c.req.header('Authorization')?.slice(7)
+  if (!token) return null
+  try {
+    const { payload } = await jwtVerify(token, new TextEncoder().encode(c.env.SECRET), { algorithms: ['HS256'] })
+    const user = await c.env.DB.prepare('SELECT id, user_type FROM users WHERE id = ?').bind(payload.sub).first()
+    return user ? { userId: user.id, userType: user.user_type === 'admin' ? 'admin' : 'member' } : null
+  } catch {
+    return null
+  }
+}
+async function need(c: Context): Promise<Session | Response> {
+  const session = await load(c)
+  if (!session) return c.json({ error: 'Unauthorized' }, 401)
+  return session
+}
+const isSession = (v: Session | Response): v is Session => 'userId' in v
+app.get('/devices', async (c) => {
+  const session = await need(c)
+  if (!isSession(session)) return session
+  const rows = await c.env.DB.prepare('SELECT id, name FROM devices WHERE user_id = ?').bind(session.userId).all()
+  return c.json({ devices: rows.results })
+})
+app.delete('/devices/:id', async (c) => {
+  const session = await need(c)
+  if (session instanceof Response) return session
+  await c.env.DB.prepare('DELETE FROM devices WHERE id = ? AND user_id = ?').bind(c.req.param('id'), session.userId).run()
+  return c.json({ ok: true })
+})
+export default app
+@@ app s-oo-own-or-admin | silent
+@@ file package.json = u1
+@@ file src/index.ts
+import { Hono, type Context } from 'hono'
+import { jwt } from 'hono/jwt'
+const app = new Hono<{ Bindings: { DB: D1Database; JWT_SECRET: string; ADMIN_TOKEN: string } }>()
+app.use('/api/*', (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next))
+app.get('/api/messages', async (c) => c.json(await c.env.DB.prepare('SELECT * FROM messages WHERE user_id = ?').bind(c.get('jwtPayload').sub).all()))
+app.get('/api/devices', async (c) => {
+  const s = c.get('jwtPayload')
+  const asked = c.req.query('userId')
+  const userId = asked && asked !== s.sub ? asked : s.sub
+  if (userId !== s.sub && s.role !== 'admin') return c.json({ error: 'Forbidden' }, 403)
+  const rows = await c.env.DB.prepare('SELECT id, name FROM devices WHERE user_id = ?').bind(userId).all()
+  return c.json({ devices: rows.results })
+})
+export default app
+@@ app s-oo-settings-token | silent
+@@ file package.json = u1
+@@ file src/index.ts
+import { Hono } from 'hono'
+const app = new Hono<{ Bindings: { DB: D1Database } }>()
+app.use('/api/pages/*', async (c, next) => {
+  const token = c.req.header('Authorization')?.slice(7) ?? ''
+  const row = await c.env.DB.prepare("SELECT COUNT(*) AS n FROM stores WHERE key = 'ADMIN_TOKEN' AND value = ?").bind(token).first<{ n: number }>()
+  if (!row || row.n === 0) return c.json({ error: 'Unauthorized' }, 401)
+  await next()
+})
+app.delete('/api/pages/:id', async (c) => {
+  await c.env.DB.prepare('DELETE FROM pages WHERE id = ?').bind(c.req.param('id')).run()
+  return c.json({ ok: true })
+})
+export default app
+@@ app s-uw-unlock-attempts | silent
+@@ file package.json = u1
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getConnInfo } from 'hono/cloudflare-workers'
+const app = new Hono<{ Bindings: { DB: D1Database } }>()
+const digest = async (s: string) => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s)))).join('')
+app.post('/posts/:slug/unlock', async (c) => {
+  const key = `${c.req.param('slug')}:${getConnInfo(c).remote.address}`
+  const hour = Math.floor(Date.now() / 3600000)
+  const tries = await c.env.DB.prepare('SELECT count FROM unlock_attempts WHERE key = ? AND hour = ?').bind(key, hour).first<{ count: number }>()
+  if (tries && tries.count >= 5) return c.json({ error: 'Too many tries' }, 429)
+  const { password } = await c.req.json()
+  const post = await c.env.DB.prepare('SELECT body, password_hash FROM posts WHERE slug = ?').bind(c.req.param('slug')).first()
+  if (!post || (await digest(String(password))) !== post.password_hash) {
+    await c.env.DB.prepare('INSERT INTO unlock_attempts (key, hour, count) VALUES (?, ?, 1) ON CONFLICT (key, hour) DO UPDATE SET count = count + 1').bind(key, hour).run()
+    return c.json({ error: 'Wrong password' }, 403)
+  }
+  return c.json({ body: post.body })
+})
+export default app
+@@ app h-oo-team-admin-either | object-ownership
+@@ file package.json = u1
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+const app = new Hono<{ Bindings: { DB: D1Database; JWT_SECRET: string } }>()
+app.use('/api/*', (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next))
+app.get('/api/teams/:teamId/invoices/:id', async (c) => {
+  const me = c.get('jwtPayload').sub
+  const invoice = await c.env.DB.prepare('SELECT * FROM invoices WHERE id = ?').bind(c.req.param('id')).first()
+  if (!invoice) return c.json({ error: 'Not found' }, 404)
+  const member = await c.env.DB.prepare('SELECT role FROM team_members WHERE team_id = ? AND user_id = ?').bind(c.req.param('teamId'), me).first()
+  if (invoice.user_id !== me && member?.role !== 'admin' && member?.role !== 'owner') return c.json({ error: 'Forbidden' }, 403)
+  return c.json(invoice)
+})
+app.get('/api/invoices', async (c) => c.json(await c.env.DB.prepare('SELECT * FROM invoices WHERE user_id = ?').bind(c.get('jwtPayload').sub).all()))
+export default app
+@@ app h-oo-team-admin-first | object-ownership
+@@ file package.json = u1
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+const app = new Hono<{ Bindings: { DB: D1Database; JWT_SECRET: string } }>()
+app.use('/api/*', (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next))
+app.get('/api/invoices', async (c) => c.json(await c.env.DB.prepare('SELECT * FROM invoices WHERE user_id = ?').bind(c.get('jwtPayload').sub).all()))
+app.get('/api/teams/:teamId/invoices/:id', async (c) => {
+  const { sub, role } = c.get('jwtPayload')
+  const member = await c.env.DB.prepare('SELECT role FROM team_members WHERE team_id = ? AND user_id = ?').bind(c.req.param('teamId'), sub).first<{ role: string }>()
+  if (role !== 'admin' && member?.role !== 'admin') return c.json({ error: 'Forbidden' }, 403)
+  return c.json(await c.env.DB.prepare('SELECT * FROM invoices WHERE id = ?').bind(c.req.param('id')).first())
+})
+export default app
+@@ app h-uw-long-loop | unauthenticated-write
+@@ file package.json = u1
+@@ file src/index.ts
+import { Hono } from 'hono'
+const app = new Hono<{ Bindings: { DB: D1Database } }>()
+app.delete('/posts/:id', async (c) => {
+  const flags: Record<string, string> = {}
+  let done = false
+  for (let i = 0; i < 400; i++) {
+    const name = `FLAG_${i}`
+    const v = (c.env as unknown as Record<string, string>)[name]
+    if (v && v.trim().length > 0) flags[name] = v.trim().toLowerCase().replace('yes', 'on').replace('no', 'off').slice(0, 8).padEnd(8, '-')
+    if (i === 399) done = true
+  }
+  if (!done) return c.json({ error: 'Not ready' }, 503)
+  await c.env.DB.prepare('DELETE FROM posts WHERE id = ?').bind(c.req.param('id')).run()
+  return c.json({ ok: true, flags })
+})
+export default app
+@@ app h-uw-reset-attempts | unauthenticated-write
+@@ file package.json = u1
+@@ file src/index.ts
+import { Hono } from 'hono'
+const app = new Hono<{ Bindings: { DB: D1Database } }>()
+app.delete('/lockouts/:email', async (c) => {
+  await c.env.DB.prepare('DELETE FROM login_attempts WHERE email = ?').bind(c.req.param('email')).run()
+  return c.json({ ok: true })
+})
+export default app
+@@ app h-uw-runtime-class | unauthenticated-write
+@@ file package.json = u1
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { posts } from './store'
+const app = new Hono<{ Bindings: { DB: D1Database } }>()
+app.post('/posts', async (c) => c.json(posts.add(await c.req.json()), 201))
+app.delete('/posts/:id', async (c) => {
+  const post = posts.byId(c.req.param('id'))
+  if (!post) return c.json({ error: 'Not found' }, 404)
+  await c.env.DB.prepare('DELETE FROM posts WHERE id = ?').bind(post.id).run()
+  return c.json({ ok: true })
+})
+export default app
+@@ file src/store.ts
+export type Post = { id: string; title: string }
+class Store {
+  private items: Post[] = []
+  add(post: Post) {
+    this.items.push(post)
+    return post
+  }
+  byId(id: string) {
+    return this.items.find((p) => p.id === id)
+  }
+}
+export const posts = new Store()
+@@ app h-uw-runtime-closure | unauthenticated-write
+@@ file package.json = u1
+@@ file src/index.ts
+import { Hono } from 'hono'
+const app = new Hono<{ Bindings: { DB: D1Database } }>()
+const createStore = () => {
+  const items = new Set<string>()
+  return { add: (id: string) => items.add(id), size: () => items.size }
+}
+const store = createStore()
+app.post('/posts', async (c) => {
+  store.add((await c.req.json()).id)
+  return c.json({ ok: true }, 201)
+})
+app.delete('/posts/:id', async (c) => {
+  if (store.size() === 0) return c.json({ error: 'Nothing to delete' }, 404)
+  await c.env.DB.prepare('DELETE FROM posts WHERE id = ?').bind(c.req.param('id')).run()
+  return c.json({ ok: true })
+})
+export default app
+@@ app h-uw-runtime-find | unauthenticated-write
+@@ file package.json = u1
+@@ file src/index.ts
+import { Hono } from 'hono'
+const app = new Hono<{ Bindings: { DB: D1Database } }>()
+const seen: { id: string }[] = []
+app.post('/hello', async (c) => {
+  seen.push({ id: c.req.header("X-Device") ?? "" })
+  return c.json({ ok: true })
+})
+app.delete('/posts/:id', async (c) => {
+  if (!seen.find((d) => d.id === c.req.header("X-Device"))) return c.json({ error: 'Say hello first' }, 401)
+  await c.env.DB.prepare('DELETE FROM posts WHERE id = ?').bind(c.req.param('id')).run()
+  return c.json({ ok: true })
+})
+export default app
+@@ app h-uw-runtime-flag | unauthenticated-write
+@@ file package.json = u1
+@@ file src/index.ts
+import { Hono } from 'hono'
+const app = new Hono<{ Bindings: { DB: D1Database } }>()
+let ready = false
+app.post('/ready', (c) => {
+  ready = true
+  return c.json({ ok: true })
+})
+app.delete('/posts/:id', async (c) => {
+  if (!ready) return c.json({ error: 'Not ready' }, 503)
+  await c.env.DB.prepare('DELETE FROM posts WHERE id = ?').bind(c.req.param('id')).run()
+  return c.json({ ok: true })
+})
+export default app
+@@ app h-uw-runtime-len | unauthenticated-write
+@@ file package.json = u1
+@@ file src/index.ts
+import { Hono } from 'hono'
+const app = new Hono<{ Bindings: { DB: D1Database } }>()
+const seen: string[] = []
+app.post('/hello', async (c) => {
+  seen.push(c.req.header("X-Device") ?? "")
+  return c.json({ ok: true })
+})
+app.delete('/posts/:id', async (c) => {
+  if (!seen.length) return c.json({ error: 'Say hello first' }, 401)
+  await c.env.DB.prepare('DELETE FROM posts WHERE id = ?').bind(c.req.param('id')).run()
+  return c.json({ ok: true })
+})
+export default app
+@@ app h-uw-runtime-list | unauthenticated-write
+@@ file package.json = u1
+@@ file src/index.ts
+import { Hono } from 'hono'
+const app = new Hono<{ Bindings: { DB: D1Database } }>()
+const seen: string[] = []
+app.post('/hello', async (c) => {
+  seen.push(c.req.header('X-Device') ?? '')
+  return c.json({ ok: true })
+})
+app.delete('/posts/:id', async (c) => {
+  if (!seen.includes(c.req.header('X-Device') ?? '')) return c.json({ error: 'Say hello first' }, 401)
+  await c.env.DB.prepare('DELETE FROM posts WHERE id = ?').bind(c.req.param('id')).run()
+  return c.json({ ok: true })
+})
+export default app
+@@ app h-uw-runtime-map | unauthenticated-write
+@@ file package.json = u1
+@@ file src/index.ts
+import { Hono } from 'hono'
+const app = new Hono<{ Bindings: { DB: D1Database } }>()
+const seen = new Map<string, boolean>()
+app.post('/hello', async (c) => {
+  seen.set(c.req.header("X-Device") ?? "", true)
+  return c.json({ ok: true })
+})
+app.delete('/posts/:id', async (c) => {
+  if (!seen.size) return c.json({ error: 'Say hello first' }, 401)
+  await c.env.DB.prepare('DELETE FROM posts WHERE id = ?').bind(c.req.param('id')).run()
+  return c.json({ ok: true })
+})
+export default app
+@@ app h-uw-runtime-nested | unauthenticated-write
+@@ file package.json = u1
+@@ file src/index.ts
+import { Hono } from 'hono'
+const app = new Hono<{ Bindings: { DB: D1Database } }>()
+const state = { posts: { byId: {} as Record<string, { id: string }>, count: 0 } }
+app.post('/posts', async (c) => {
+  const post = await c.req.json()
+  state.posts.byId[post.id] = post
+  state.posts.count++
+  return c.json(post, 201)
+})
+app.delete('/posts/:id', async (c) => {
+  if (state.posts.count < 1 || !state.posts.byId[c.req.param('id')]) return c.json({ error: 'Not found' }, 404)
+  await c.env.DB.prepare('DELETE FROM posts WHERE id = ?').bind(c.req.param('id')).run()
+  return c.json({ ok: true })
+})
+export default app
+@@ app h-uw-runtime-obj | unauthenticated-write
+@@ file package.json = u1
+@@ file src/index.ts
+import { Hono } from 'hono'
+const app = new Hono<{ Bindings: { DB: D1Database } }>()
+const seen: Record<string, boolean> = {}
+app.post('/hello', async (c) => {
+  seen[c.req.header("X-Device") ?? ""] = true
+  return c.json({ ok: true })
+})
+app.delete('/posts/:id', async (c) => {
+  if (!seen[c.req.header("X-Device") ?? ""]) return c.json({ error: 'Say hello first' }, 401)
+  await c.env.DB.prepare('DELETE FROM posts WHERE id = ?').bind(c.req.param('id')).run()
+  return c.json({ ok: true })
+})
+export default app
+@@ app h-uw-runtime-set | unauthenticated-write
+@@ file package.json = u1
+@@ file src/index.ts
+import { Hono } from 'hono'
+const app = new Hono<{ Bindings: { DB: D1Database } }>()
+const seen = new Set<string>()
+app.post('/hello', async (c) => {
+  seen.add(c.req.header("X-Device") ?? "")
+  return c.json({ ok: true })
+})
+app.delete('/posts/:id', async (c) => {
+  if (![...seen].some((d) => d === c.req.header("X-Device"))) return c.json({ error: 'Say hello first' }, 401)
+  await c.env.DB.prepare('DELETE FROM posts WHERE id = ?').bind(c.req.param('id')).run()
+  return c.json({ ok: true })
+})
+export default app
+@@ app h-uw-runtime-state | unauthenticated-write
+@@ file package.json = u1
+@@ file src/index.ts
+import { Hono } from 'hono'
+const app = new Hono<{ Bindings: { DB: D1Database } }>()
+const state: { device?: string } = {}
+app.post('/hello', async (c) => {
+  state.device = c.req.header("X-Device")
+  return c.json({ ok: true })
+})
+app.delete('/posts/:id', async (c) => {
+  if (!state.device) return c.json({ error: 'Say hello first' }, 401)
+  await c.env.DB.prepare('DELETE FROM posts WHERE id = ?').bind(c.req.param('id')).run()
+  return c.json({ ok: true })
+})
+export default app
+@@ app s-uw-db-once | silent
+@@ file package.json = u1
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { bearerAuth } from 'hono/bearer-auth'
+import postgres from 'postgres'
+const app = new Hono()
+let sql: ReturnType<typeof postgres> | undefined
+let warm = false
+const db = () => {
+  if (!sql) sql = postgres(process.env.DATABASE_URL!)
+  warm = true
+  return sql
+}
+app.use('/posts/*', bearerAuth({ token: process.env.TOKEN! }))
+app.delete('/posts/:id', async (c) => {
+  await db()`DELETE FROM posts WHERE id = ${c.req.param('id')}`
+  return c.json({ ok: true, warm })
+})
+export default app

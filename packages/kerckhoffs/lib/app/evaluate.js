@@ -591,6 +591,10 @@ export class Evaluator {
     return this.member(v, con('[]'));
   }
 
+  uncount(mark) {
+    for (const [at, keys] of this.written(mark)) for (const [key, { v }] of keys) if (v?.k === 'c' && typeof v.v === 'number') { const w = x({ name: 'count', counted: true }); if (at instanceof Map) this.put(at, key, w); else this.field(at, key, w); }
+  }
+
   loop(s, env) {
     let e = new Env(env);
     if (s.init) { if (s.init.type === 'VariableDeclaration') this.declare(s.init, e); else this.expr(s.init, e); }
@@ -606,7 +610,11 @@ export class Evaluator {
       if (!t.T) return this.endLoop(f, start, null);
       if (t.F || long(n) || (!s.test && n > 0)) {
         if (n >= LOOP && !this.trace) this.lost('a loop that builds the app goes round too often to follow', s);
+        // Cut short: what it counts is somewhere past what was seen.
+        const cut = !t.F && long(n);
+        if (cut) this.uncount(start);
         const done = this.perhaps(f, () => { this.facts = union(this.facts, t.T); t.onT?.(); const r = this.pass(f, s.body, e); if (s.update && !r) this.expr(s.update, e); return r?.done === 'return' ? r : null; }, this.label(s.test ?? s));
+        if (cut) this.uncount(start);
         if (t.F && !f.breaks?.length) this.facts = union(this.facts, t.F);
         return done;
       }

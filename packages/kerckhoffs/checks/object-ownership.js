@@ -327,8 +327,10 @@ const isCallerIn = (list) => list.some(callerIn);
 // An administrator of the one team the request names is none of another's.
 function overOther(facts, given) {
   const f = facts.find((q) => adminAt([q]));
+  // An administrator one way or another: of a team, if any of the ways is.
+  if (f?.ways) return f.ways.some((w) => overOther([w.fact ?? w], given));
   // One of an organisation's own administrators.
-  if (f && !f.ways && (f.eq ?? [f.v]).some((v) => v && find(v, (w) => !!w.call && (/^getActiveMember/.test(w.name ?? '') || /member/i.test(dataOp(w)?.table ?? '') && dataOp(w).links.some((l) => (l.args ?? []).some((a) => find(a, (q) => GROUP.test(q.name ?? '') || GROUP.test(q.src?.path.at(-1) ?? '') || /org(?:ani[sz]ation)?Id$/i.test(q.name ?? '')))))))) return true;
+  if (f && (f.eq ?? [f.v]).some((v) => v && find(v, (w) => !!w.call && (/^getActiveMember/.test(w.name ?? '') || /member/i.test(dataOp(w)?.table ?? '') && dataOp(w).links.some((l) => (l.args ?? []).some((a) => find(a, (q) => GROUP.test(q.name ?? '') || GROUP.test(q.src?.path.at(-1) ?? '') || /org(?:ani[sz]ation)?Id$/i.test(q.name ?? '')))))))) return true;
   const place = f && (f.eq ?? [f.v]).map((v) => v && find(v, (w) => !!w.call && !!dataOp(w))).find(Boolean);
   const over = place && filters(dataOp(place)).map((v) => find(v, (w) => named(w), opaque)).find(Boolean);
   return !!over && !given.some((v) => find(v, (w) => sameField(w, over)));

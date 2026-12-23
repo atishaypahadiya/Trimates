@@ -16,6 +16,7 @@ import { ownWrites } from './judge.js';
 import { parseText } from '../parse.js';
 import { Modules } from './modules.js';
 import { Evaluator, Spent, Thrown, bare } from './evaluate.js';
+import { loosen } from './stores.js';
 import { Web, plainSpec } from './web.js';
 import { HonoModel, pathOf } from './hono.js';
 import { covers as pathCovers, mergePath, plain, prefixOf } from './paths.js';
@@ -561,6 +562,7 @@ function endpoint(e) {
 }
 
 function start(ev) {
+  if (!ev.builtAt) loosen(ev);
   const t = { events: [], lost: [], ran: new Set(), own: false, step: null, through: new Set(), gates: new Map(), passes: new Set(), handled: new Set(), threw: [], opaque: null, spent: null, at: now() };
   Object.assign(ev, { trace: t, dirty: false, builtAt: ev.builtAt || now(), facts: NONE, conds: [], steps: 0, stack: [], frames: [{ returns: [], pushed: 0, mark: 0 }] });
   ev.trail.length = 0;
