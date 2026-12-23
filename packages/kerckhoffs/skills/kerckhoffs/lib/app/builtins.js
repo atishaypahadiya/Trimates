@@ -2,7 +2,7 @@
 // one place to another: what lib/app/evaluate.js needs so that a request's
 // field stays that field through String(), trim(), a map() or a Promise.
 
-import { con, UNDEF, NULL, x, nat, obj, arr, promise, settled, any, alts, NONE, union, truth, isStr, could, quick, LONGEST } from './values.js';
+import { ofEach, con, UNDEF, NULL, x, nat, obj, arr, promise, settled, any, alts, NONE, meetAll, union, truth, isStr, could, quick, LONGEST } from './values.js';
 import { Thrown } from './evaluate.js';
 
 // Methods that turn a value into another form of itself, decide nothing and
@@ -60,17 +60,19 @@ function arrayMethod(ev, o, k) {
     case 'filter': return nat(k, (e, [f], node) => {
       if (!f) return o;
       if (f.k === 'nat' && f.name === 'Boolean' && known) { const t = items.map(truth); return arr(items.filter((_, i) => t[i] !== false), t.includes(null)); }
-      const t = each(e, f, node).map(truth);
-      if (!known) return x({ name: 'filter', deps: [o], conv: true, open: true });
-      return arr(items.filter((_, i) => t[i] !== false), t.includes(null));
+      const { facts } = e;
+      const held = each(e, f, node).map((v) => e.holds(settled(v)));
+      e.facts = facts;
+      if (!known) return x({ name: 'filter', deps: [o], conv: true, open: true, holding: held[0].T });
+      return arr(items.filter((_, i) => held[i].T), held.some((h) => h.T && h.F));
     });
     case 'some': case 'every': case 'find': case 'findIndex': case 'findLast': return nat(k, (e, [f], node) => {
       if (!f) return x({ name: k, deps: [o] });
-      if (!known) { const r = once(e, f, node); return k === 'find' || k === 'findLast' ? any([{ v: e.element(o), facts: NONE }, { v: UNDEF, facts: NONE }]) : someOf(k, o, e.holds(settled(r)), r); }
+      if (!known) { const r = once(e, f, node); const h = e.holds(settled(r)); return k === 'find' || k === 'findLast' ? any([{ v: e.element(o), facts: h.T ?? NONE }, { v: UNDEF, facts: NONE }]) : k === 'findIndex' ? x({ name: k, recv: o, call: true, pure: true, holding: h.T }) : someOf(k, o, e.holds(settled(r)), r); }
       const facts = e.facts;
       const held = each(e, f, node).map((r) => e.holds(settled(r)));
       e.facts = facts;
-      if (k === 'some') return held.some((h) => !h.F) ? con(true) : held.every((h) => !h.T) ? con(false) : e.asValue({ T: held.filter((h) => h.T).length === 1 ? held.find((h) => h.T).T : NONE, F: held.reduce((a, h) => union(a, h.F ?? NONE), NONE) });
+      if (k === 'some') return held.some((h) => !h.F) ? con(true) : held.every((h) => !h.T) ? con(false) : e.asValue({ T: meetAll(held.filter((h) => h.T).map((h) => h.T)), F: held.reduce((a, h) => union(a, h.F ?? NONE), NONE) });
       if (k === 'every') return held.some((h) => !h.T) ? con(false) : held.every((h) => !h.F) ? con(true) : e.asValue({ T: held.reduce((a, h) => union(a, h.T ?? NONE), NONE), F: NONE });
       const could = held.map((h, i) => ({ h, i })).filter(({ h }) => h.T);
       const sure = could.find(({ h }) => !h.F);
@@ -165,7 +167,7 @@ function mapMethod(ev, o, k) {
 // The method k of a value, or null when it has none this reader knows.
 // some() over a list not known in full: true only if the test held for one of
 // them. every() says nothing when true, since the list may be empty.
-const someOf = (k, o, held, r) => x({ name: k, deps: [o, r], call: true, pure: true, args: [r], ...(k === 'some' && held.T && held.F ? { when: { T: held.T, F: NONE } } : {}) });
+const someOf = (k, o, held, r) => x({ name: k, deps: [o, r], call: true, pure: true, args: [r], ...(held.T && held.F ? { when: k === 'some' ? { T: held.T, F: union(NONE, held.F.filter(ofEach)) } : { T: union(NONE, held.T.filter(ofEach)), F: NONE } } : {}) });
 
 export function methodOf(ev, o, k) {
   if (k === null) return null;

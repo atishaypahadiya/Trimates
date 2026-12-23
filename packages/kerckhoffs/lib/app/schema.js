@@ -88,6 +88,7 @@ function zod(v, depth) {
   if (!base.type) return base;
   const n = num(args[0]);
   switch (name) {
+    case 'refine': case 'check': return args[0]?.k === 'fn' ? { ...base, tests: [...base.tests ?? [], args[0]] } : base;
     case 'max': case 'lte': case 'lt': case 'length': return n === null ? { ...base, max: args[0] ? { v: args[0] } : null } : { ...base, max: base.max === null || base.max === undefined ? n : Math.min(base.max, n), ...(name === 'length' ? { min: n } : {}) };
     case 'min': case 'gte': case 'gt': return { ...base, min: n };
     case 'positive': case 'nonnegative': return { ...base, min: 0 };
@@ -140,6 +141,7 @@ function valibot(v, depth) {
         if (['maxLength', 'length', 'maxValue', 'maxBytes', 'maxGraphemes'].includes(a.name)) s.max = n ?? (a.args?.[0] ? { v: a.args[0] } : null);
         else if (['minLength', 'minValue', 'nonEmpty'].includes(a.name)) s.min = n;
         else if (a.name === 'regex' && bounded(a.args?.[0])) s.max = s.max ?? 1000;
+        else if (a.name === 'check' && a.args?.[0]?.k === 'fn') s.tests = [...s.tests ?? [], a.args[0]];
         else if (a.name === 'transform' || a.name === 'rawTransform') s.changed = a.args?.[0] ?? true;
         else if (Object.hasOwn(FORMAT, a.name)) { const f = formatOf(a.name); s.format = a.name; s.max ??= f.max; } else if (a.call && ['string', 'number', 'object', 'picklist', 'pipe'].includes(a.name)) s = { ...schemaOf(a, depth + 1) };
       }

@@ -8,7 +8,7 @@
 //   csrf   a request from another site is refused
 //   maybe  something not known ran, and may have been any of these
 
-import { con, UNDEF, x, nat, obj, promise, settled, fact, union, isStr, within } from './values.js';
+import { con, NONE, UNDEF, x, nat, obj, promise, settled, fact, union, isStr } from './values.js';
 import { Thrown } from './evaluate.js';
 
 export const authFact = (how, more) => fact({ is: 'auth', how, ...more });
@@ -32,6 +32,7 @@ const VERIFY = [
   { spec: /^@octokit\/webhooks(?:\/.*)?$/, name: /^verifyAndReceive$/ },
   { spec: /^stripe$/, name: /^constructEvent(?:Async)?$/ },
   { spec: /^@polar-sh\/.*$/, name: /^validateEvent$/ },
+  { spec: /^@paddle\/.*$/, name: /^unmarshal$/ },
   { spec: /^@whop\/.*$/, name: /^(?:verifyUserToken|unwrap)$/ },
   { spec: /^@tsndr\/cloudflare-worker-jwt$/, name: /^$/ },
 ];
@@ -46,7 +47,7 @@ export function specOf(v) {
 }
 
 // Packages that reach nothing a rule here asks about.
-export const HARMLESS = /^(?:pino(?:-.*)?|winston|consola|debug|chalk|dayjs|date-fns(?:\/.*)?|luxon|moment|lodash(?:[-./].*)?|es-toolkit(?:\/.*)?|radash|remeda|ramda|nanoid(?:\/.*)?|uuid|ulid(?:x)?|@paralleldrive\/cuid2|ms|qs|mime(?:-types)?|escape-html|he|zod(?:\/.*)?|valibot|superjson|clsx|@opentelemetry\/.*|@sentry\/.*|posthog-node|node:(?:path|util|url|os|perf_hooks|async_hooks|events|assert|process|module|timers(?:\/promises)?)|path|util|url|os|events)$/;
+export const HARMLESS = /^(?:pino(?:-.*)?|winston|consola|debug|chalk|dayjs|date-fns(?:\/.*)?|luxon|moment|lodash(?:[-./].*)?|es-toolkit(?:\/.*)?|radash|remeda|ramda|nanoid(?:\/.*)?|uuid|ulid(?:x)?|@paralleldrive\/cuid2|ms|qs|mime(?:-types)?|escape-html|he|validator(?:\/.*)?|is-[\w-]+|zod(?:\/.*)?|valibot|superjson|clsx|@opentelemetry\/.*|@sentry\/.*|posthog-node|node:(?:path|util|url|os|perf_hooks|async_hooks|events|process|module|timers(?:\/promises)?)|path|util|url|os|events)$/;
 
 const pass = (name) => nat(name, (ev, [, next], node) => (next ? ev.call(next, [], node) : UNDEF), { mw: name });
 const passes = (...names) => Object.fromEntries(names.map((n) => [n, () => pass(n)]));
@@ -66,11 +67,11 @@ function decided(ev, f, args, node, how, next) {
   if (!t.T) throw new Thrown(httpError(401, 'Unauthorized'));
   // true, whatever was sent: it checks nothing.
   if (!t.F) { ev.emit('hollow', node, { how }); return ev.call(next, [], node); }
+  // What it asks is judged as if the app had asked it itself.
   let out = UNDEF;
-  refuse(ev, node, 401, 'Unauthorized', [{ facts: t.T, run: () => { if (depends(r, args)) hold(ev, authFact(how, { by: r, node })); else hold(ev, maybeFact(`what ${f.name ?? 'the function given to it'} decides on could not be followed`)); out = ev.call(next, [], node); return null; } }]);
+  refuse(ev, node, 401, 'Unauthorized', [{ facts: t.T, run: () => { out = ev.call(next, [], node); return null; } }]);
   return out;
 }
-const depends = (v, on) => { const s = new Set(on); for (const w of within(v)) { if (s.has(w)) return true; for (const f of [...w.when?.T ?? [], ...w.when?.F ?? []]) for (const y of f.eq ?? [f.v]) if (y) for (const z of within(y)) if (s.has(z)) return true; } return false; };
 
 export const combine = {
   every: (ev, mws) => nat('every', (e, [c, next], node) => {
@@ -123,6 +124,11 @@ const limiter = (name, options, keyOf) => guard(name, (ev, c, node) => {
   return [fact({ is: 'limit', how: `${name}:${node?.start}`, name, key, max, windowMs: opt(ev, o, 'windowMs'), node, made: o })];
 });
 
+// Coming back from one is what it was given holding.
+const assertion = ([v], ev, fw, node) => { const t = v ? ev.holds(settled(v)) : { T: NONE }; if (!t.T) throw new Thrown(x({ name: 'AssertionError', err: true, ...ev.at(node) })); if (t.F) ev.emit('throw', node, { v: x({ name: 'AssertionError', err: true, ...ev.at(node) }) }); hold(ev, ...t.T); return UNDEF; };
+const assertEqual = ([a, b], ev, fw, node) => assertion([ev.asValue(ev.equal(a ?? UNDEF, b ?? UNDEF))], ev, fw, node);
+const ASSERT = { default: assertion, ok: assertion, assert: assertion, equal: assertEqual, strictEqual: assertEqual };
+
 // spec -> { export: (args, ev, fw) => value }. '*' is every other export.
 export const PACKAGES = {
   'hono/bearer-auth': { bearerAuth: ([o]) => nat('bearerAuth', (ev, [c, next], node) => {
@@ -156,14 +162,22 @@ export const PACKAGES = {
   'hono/csrf': { csrf: ([o]) => guard('csrf', (ev, c, node) => {
     const origin = opt(ev, o, 'origin');
     const site = opt(ev, o, 'secFetchSite');
-    const lax = (v, args) => (v.k === 'fn' ? !ev.holds(ev.awaited(ev.call(v, args, node))).F : false);
+    // A function of the app's own is worth what it asks.
+    const asked = (v, args) => (v.k === 'fn' ? ev.holds(ev.awaited(ev.call(v, args, node))) : null);
     const req = ev.fw.reqOf(c);
-    if (lax(origin, [ev.fw.input(req, 'header', ['origin']), c]) || lax(site, [ev.fw.input(req, 'header', ['sec-fetch-site']), c])) return [];
+    const own = [asked(origin, [ev.fw.input(req, 'header', ['origin']), c]), asked(site, [ev.fw.input(req, 'header', ['sec-fetch-site']), c])].filter(Boolean);
+    if (own.some((t) => !t.F)) return [];
     const list = site.k === 'arr' ? site.items : [site];
     if (list.some((v) => isConst(v, 'cross-site'))) return [];
-    return [fact({ is: 'csrf', how: 'csrf()', only: 'forms', node })];
+    return [fact({ is: 'csrf', how: 'csrf()', only: 'forms', node, ...(own.length ? { tests: own.flatMap((t) => [...t.T ?? []]) } : {}) })];
   }) },
-  'hono/cors': { cors: ([o]) => guard('cors', (ev, c, node) => [fact({ is: 'cors', how: `cors:${node?.start}`, options: o ?? UNDEF, node })]) },
+  'hono/cors': { cors: ([o]) => guard('cors', (ev, c, node) => {
+    const origin = opt(ev, o, 'origin');
+    const sent = ev.fw.input(ev.fw.reqOf(c), 'header', ['origin']);
+    // The origin that asks is given back to it, whichever it is.
+    const back = origin.k === 'fn' && !isConst(opt(ev, o, 'credentials'), undefined) ? settled(ev.awaited(ev.call(origin, [sent, c], node))) : null;
+    return [fact({ is: 'cors', how: `cors:${node?.start}`, options: o ?? UNDEF, node, ...(back === sent ? { reflects: true } : {}) })];
+  }) },
   'hono/secure-headers': { secureHeaders: ([o]) => guard('secureHeaders', (ev, c, node) => [fact({ is: 'headers', how: 'secureHeaders', options: o ?? UNDEF, node })]), '*': null },
   'hono/body-limit': { bodyLimit: ([o]) => guard('bodyLimit', (ev, c, node) => [fact({ is: 'bodylimit', how: 'bodyLimit', max: opt(ev, o, 'maxSize'), node })]) },
   'hono/ip-restriction': { ipRestriction: ([getIP, rules]) => guard('ipRestriction', (ev, c, node) => {
@@ -201,5 +215,10 @@ export const PACKAGES = {
   '@hono/cloudflare-access': { cloudflareAccess: () => guard('cloudflareAccess', (ev, c, node) => { ev.fw.setVar(ev, c, 'accessPayload', userOf('accessPayload')); return [authFact('cloudflareAccess', { cookie: true, node })]; }), '*': null },
   '@hono/casbin': { casbin: () => guard('casbin', (ev, c, node) => [maybeFact('what @hono/casbin asks of the caller is in its policy', { node })]), '*': null },
   '@hono/bun-compress': passes('compress'),
+  neverthrow: Object.fromEntries([['ok', true], ['okAsync', true], ['err', false], ['errAsync', false]].map(([k, good]) => [k, ([v = UNDEF]) => {
+    const r = obj([['value', good ? v : UNDEF], ['error', good ? UNDEF : v], ['isOk', nat('isOk', () => con(good))], ['isErr', nat('isErr', () => con(!good))]]);
+    return k.endsWith('Async') ? promise(r) : r;
+  }])),
+  ...Object.fromEntries(['node:assert', 'assert', 'node:assert/strict', 'assert/strict', 'tiny-invariant', 'invariant'].map((k) => [k, ASSERT])),
 };
 

@@ -51,12 +51,14 @@ const readsSession = (tokens, from, to, req) => flat(tokens, from, to).some((t, 
 
 // Where a caller nobody knows yet is meant to come.
 const ENTRY = /(?:^|\/)(?:log-?in|log-?out|sign-?in|sign-?up|sign-?out|register|registration|callback|oauth2?|sso|otp|magic-?link|forgot[\w-]*|reset[\w-]*|verify[\w-]*|verification[\w-]*|refresh[\w-]*|token|webhooks?|unlock|comments?|reactions?|contact|subscribe|waitlist|newsletter)(?:\/|$)/i;
+// A token, a hook or a refresh of one thing that exists already.
+const OF_ONE = /\/[:{][^/]+\/(?:.*\/)?(?:token|refresh[\w-]*|verify[\w-]*|webhooks?|unlock|register|registration)\/?$/i;
 const SESSION = /sess|token|auth|jwt|user|sid|login/i;
 const CHANGES = /^(?:delete|remove|destroy|update|insert|upsert|save|purge|revoke|create|set)(?:[A-Z_]|$)/;
 // A route's first write with the caller not known: { e, reads, decoded },
 // or { judged } when every write is behind a check.
 function judge(r, unknown) {
-  if (!['POST', 'PUT', 'PATCH', 'DELETE', 'ALL'].includes(r.method) || (r.method === 'POST' && ENTRY.test(r.path))) return null;
+  if (!['POST', 'PUT', 'PATCH', 'DELETE', 'ALL'].includes(r.method) || (r.method === 'POST' && ENTRY.test(r.path) && !OF_ONE.test(r.path))) return null;
   const { trace } = r;
   const known = (v) => !!find(v, (w) => w.session || (w.src?.in === 'cookie' && SESSION.test(w.src.path[0] ?? 'session')) || (w.src?.in === 'header' && /^(?:authorization|cookie|x-(?:api|auth|access)[\w-]*)$/.test(w.src.path[0] ?? 'authorization')) || w.cred);
   const reads = trace.events.some((e) => e.type === 'call' && !dataOp(e.v) && (e.v.args ?? []).some(known)) || trace.events.some((e) => e.facts.some((f) => (f.eq ?? [f.v]).some((v) => v && known(v))));

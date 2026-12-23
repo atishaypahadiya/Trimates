@@ -23,7 +23,7 @@ import { jsFiles, readJs, routesIn, middlewareOf, authMiddleware, guardAt } from
 import { closing, parts, isName, isPunct } from '../lib/js.js';
 import { perFile } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
-import { judgeApps, authAt, authIn, answers } from '../lib/app/judge.js';
+import { judgeApps, authAt, authIn, answers, find, hasInput, writes } from '../lib/app/judge.js';
 import { meetAll } from '../lib/app/values.js';
 import { apps } from '../lib/app/index.js';
 import { checked } from '../lib/extension.js';
@@ -49,8 +49,26 @@ function protectedLists(tokens) {
   return out;
 }
 
-// Paths meant for a caller nobody knows yet.
-const PUBLIC = /^\/?$|^\/?\*$|(?:^|\/)(?:health\w*|healthz|livez|readyz|ready|live|status|ping|version|info|robots\.txt|favicon\.ico|sitemap[\w.-]*|manifest[\w.-]*|\.well-known|docs?|doc|reference|scalar|swagger[\w.-]*|openapi[\w.-]*|ui|assets|static|public|images?|css|js|fonts|log-?in|log-?out|sign-?in|sign-?up|sign-?out|register|auth|oauth2?|sso|callback|otp|magic-?link|forgot-?password|reset-?password|verify[\w-]*|refresh|token|webhooks?|hooks?|metrics|contact|waitlist|newsletter|subscribe|error|not-?found)(?:\/|$)/i;
+// Paths meant for a caller nobody knows yet: a word counts where it says
+// what the route is, not wherever it stands. /api/docs is the documentation,
+// /api/docs/:id somebody's document, and /auth/users not a way in.
+const FILES = /^(?:robots\.txt|favicon\.ico|sitemap[\w.-]*|manifest[\w.-]*|\.well-known|docs?|reference|scalar|swagger[\w.-]*|openapi[\w.-]*|ui|assets|static|public|images?|css|js|fonts)$/i;
+const STATE = /^(?:health\w*|healthz|livez|readyz|ready|live|status|ping|version|info|metrics|error|not-?found)$/i;
+const ENTRY = /^(?:log-?in|log-?out|sign-?in|sign-?up|sign-?out|register|auth|oauth2?|sso|saml|oidc|callback|otp|magic-?link|forgot-?password|reset-?password|verify[\w-]*|refresh|token|contact|waitlist|newsletter|subscribe|unsubscribe|google|github|gitlab|discord|apple|microsoft|facebook|twitter|email|password|start|authorize)$/i;
+const isPublic = (path) => {
+  const all = path.split('/').filter(Boolean);
+  const fixed = all.filter((p) => !/^[:{*]/.test(p));
+  const base = fixed.filter((p) => !/^(?:api|v\d+|rest|public-api)$/i.test(p));
+  if (!base.length) return !all.some((p) => /^[:{]/.test(p));
+  if (base.some((p) => /^(?:webhooks?|hooks?|callback|oauth2?|\.well-known)$/i.test(p)) && !/\/[:{][^/]*\/webhooks?/i.test(path)) return true;
+  if (ENTRY.test(base.at(-1)) && !/\/[:{][^/]*\/[^:{]*$/.test(path)) return true;
+  if (FILES.test(all[0]) || FILES.test(base[0]) && fixed.length === all.length && base.length === 1) return true;
+  return STATE.test(base[0]) && fixed.length === all.length;
+};
+// A route that gives nothing away: it refuses everyone, sends them on, or
+// answers with what is written in the code.
+const written = (v) => !v || !find(v, (w) => w.k === 'x' || w.k === 'any');
+const empty = (trace) => !writes(trace).length && answers(trace).every((e) => (e.v.type === 'redirect' ? !hasInput(e.v.to) : e.v.k === 'resp' && written(e.v.body)));
 
 export function run(root) {
   const findings = [];
@@ -118,13 +136,13 @@ export function run(root) {
   }));
   for (const [core, list] of cores) {
     const gates = new Map();
-    for (const { r } of list) for (const [e, facts] of r.trace.gates) if (e.kind === 'use' && authIn(facts)) gates.set(e, facts);
+    for (const { r } of list) for (const [e, facts] of r.trace.gates) if ((e.kind === 'use' || e.path?.includes('*')) && authIn(facts)) gates.set(e, facts);
     if (!gates.size) continue;
-    const open = list.filter(({ r, at }) => at.none && !r.trace.onlyPasses && !PUBLIC.test(r.path)).map(({ r }) => r);
+    const open = list.filter(({ r, at }) => at.none && !r.trace.onlyPasses && !empty(r.trace) && !isPublic(r.path)).map(({ r }) => r);
     if (!open.length) continue;
     // A path nobody wrote: closed, unless the app starts open.
     const methods = [...new Set(open.map((r) => (r.method === 'ALL' ? 'POST' : r.method)))];
-    if (methods.every((m) => { const t = apps(root).unlisted(core, m); const a = authAt(t, meetAll(answers(t).map((e) => e.facts))); return !answers(t).length || a.ok || a.maybe; })) continue;
+    if (methods.every((m) => { const t = apps(root).unlisted(core, m); const a = authAt(t, meetAll(answers(t).map((e) => e.facts))); return answers(t).length > 0 && (a.ok || a.maybe); })) continue;
     const [first] = gates.keys();
     const paths = [...new Set([...gates.keys()].map((e) => e.path ?? e.shown))];
     const every = paths.some((p) => /^\/?\*$/.test(p ?? ''));

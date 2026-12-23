@@ -24,6 +24,7 @@ const TAKES_APP = /^(?:serve|serveStatic|showRoutes|inspectRoutes|handle|handleS
 const BUILDERS = new Set(['hono', 'hono/tiny', 'hono/quick', 'hono/hono-base', 'hono/preset']);
 // In a chain of calls, each one's own line is where its name is.
 const at = (node) => node?.callee?.property ?? node;
+const isTrue = (v) => v?.k === 'c' && v.v === true;
 const conDefault = (v) => !v || (v.k === 'c' && v.v === undefined);
 
 // The path a route's requests have, as far as its pattern says it.
@@ -190,15 +191,16 @@ export class HonoModel {
 
   // ---- Validators ----
 
-  validator(target, schema, hook, how) {
+  validator(target, schema, hook, how, strip = false) {
     return nat(`${how} validator`, (ev, [c, next], node) => {
       const where = TARGETS[target];
-      const s = schemaOf(schema);
+      const read = schemaOf(schema);
+      const s = strip && read.extra === 'loose' ? { ...read, extra: 'strip' } : read;
       const raw = this.target(ev, c, target);
-      const fine = this.web.validated(c.req, where, s);
-      const v = s.changed && s.changed.k === 'fn' ? this.changed(ev, s, fine, node) : fine;
+      const fine = this.web.validated(c.req, where, s, { header: target === 'json' });
+      const v = this.web.changed(ev, s, fine, node);
       let out = UNDEF;
-      const good = () => { this.setValid(ev, c, target, v); out = ev.call(next, [], node); return null; };
+      const good = () => { this.setValid(ev, c, target, v); hold(ev, ...this.web.passed(ev, s, fine, node)); out = ev.call(next, [], node); return null; };
       const h = hook?.lazy ? hook.lazy() : hook;
       const ways = [];
       if (h && h.k === 'fn') {
@@ -210,11 +212,6 @@ export class HonoModel {
       ev.ways(ways);
       return out;
     }, { mw: how, validates: target, schema });
-  }
-
-  // A schema's transform, run on what it is given.
-  changed(ev, s, v, node) {
-    try { const r = settled(ev.call(s.changed, [v, x({ name: 'ctx' })], node)); return r.k === 'c' ? v : r; } catch (e) { if (!(e instanceof Thrown)) throw e; return v; }
   }
 
   setValid(ev, c, target, v) { ev.put(c.valid, target, v); if (target === 'body') { ev.put(c.valid, 'json', v); ev.put(c.valid, 'form', v); } }
@@ -321,7 +318,7 @@ export class HonoModel {
         const l = isStr(t) && TARGETS[t.v] ? this.target(e, c, t.v) : web.input(req, 'body');
         return c.opaque ? x({ ...l, id: undefined, memo: undefined, schema: { type: null }, src: { ...l.src, valid: true, unsure: true } }) : e.lost(`c.req.valid(${isStr(t) ? `'${t.v}'` : '...'}) is read and no validator for it was found before it`, n);
       });
-      case 'raw': return web.raw(req);
+      case 'raw': { const raw = web.raw(req); if (isStr(c.method)) raw.props.set('method', c.method); return raw; }
       case 'url': return web.input(req, 'url');
       case 'path': return web.pathname ?? web.input(req, 'url', ['pathname']);
       case 'method': return isStr(c.method) ? c.method : x({ name: 'method', method: true, always: true });
@@ -365,7 +362,7 @@ export class HonoModel {
       if (name === 'composeHandlers') return nat(name, (ev, hs) => (hs.length === 1 ? hs[0] : this.composed(hs)));
     }
     if (spec === 'hono/validator' && name === 'validator') return nat(name, (ev, args) => this.plainValidator(ev, args));
-    if (VALIDATORS[spec] === name) return nat(name, (ev, [t, s, hook]) => (isStr(t) && Object.hasOwn(TARGETS, t.v) ? this.validator(t.v, s, hook, name) : x({ name, why: 'what its validator reads could not be told' })));
+    if (VALIDATORS[spec] === name) return nat(name, (ev, [t, s, hook, strip]) => (isStr(t) && Object.hasOwn(TARGETS, t.v) ? this.validator(t.v, s, hook, name, isTrue(strip)) : x({ name, why: 'what its validator reads could not be told' })));
     if (spec === 'hono/cookie') return this.cookies(name);
     if (spec === 'hono/http-exception' && name === 'HTTPException') return nat(name, () => UNDEF, { hono: name, make: (ev, [status, o], node) => {
       const res = o ? ev.member(o, 'res', node, true) : UNDEF;

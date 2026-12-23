@@ -22,7 +22,10 @@ import { closing, parts, isName, isPunct, flat } from '../lib/js.js';
 import { bodyIn } from '../lib/body.js';
 import { perFile } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
-import { judgeApps, operations, place, find } from '../lib/app/judge.js';
+import { judgeApps, opaque, operations, place, find } from '../lib/app/judge.js';
+import { schemaUse } from '../lib/app/index.js';
+import { schemaOf } from '../lib/app/schema.js';
+import { alts, settled } from '../lib/app/values.js';
 import { checked } from '../lib/extension.js';
 
 export const CHECK = 'input-bounds';
@@ -124,14 +127,15 @@ const MORE = new Set(['>', '>=']);
 // Which ends of a number's range hold where these facts do.
 function endsOf(v, facts) {
   const got = { lower: false, upper: false };
-  const same = (q) => q === v || (q.k === 'x' && q.conv && q.deps?.includes(v));
+  const at = (q) => q.src && `${q.src.in}:${q.src.path.join('.').replaceAll('[]', '*')}`;
+  const same = (q) => q === v || (q.k === 'x' && (!!q.src && !!v.src && at(q) === at(v) || (q.conv || q.pure) && !q.op && [...q.deps ?? [], ...q.args ?? []].some((d) => d.k === 'x' && same(d))));
   const read = (f, t) => {
     if (f?.op && f.deps?.length === 2) {
       const [a, b] = f.deps;
       if (LESS.has(f.op)) { if (same(a)) got[t ? 'upper' : 'lower'] = true; if (same(b)) got[t ? 'lower' : 'upper'] = true; }
       if (MORE.has(f.op)) { if (same(a)) got[t ? 'lower' : 'upper'] = true; if (same(b)) got[t ? 'upper' : 'lower'] = true; }
     }
-    if (t && f?.name === 'includes' && f.args?.some(same)) got.lower = got.upper = true;
+    if (t && ['includes', 'has'].includes(f?.name) && f.args?.some(same)) got.lower = got.upper = true;
   };
   for (const f of facts) {
     if (f.eq && f.t && f.eq.some(same) && f.eq.some((q) => q.k === 'c')) got.lower = got.upper = true;
@@ -144,9 +148,31 @@ function endsOf(v, facts) {
 // or a payment is given or a sum is made of, with the ends left open.
 function looseIn(value, facts, unknown) {
   const out = [];
+  const test = (w, field, s) => {
+    if (s?.type === 'choice' || s?.type === 'boolean' || s?.type === 'string') return;
+    if (w.src.valid && s && !s.type) { unknown(`the schema that checks ${field} could not be read`); return; }
+    const ends = endsOf(w, facts);
+    if (!(ends.lower || typeof s?.min === 'number') || !(ends.upper || typeof s?.max === 'number' || !!s?.max?.v)) out.push({ field, v: w });
+  };
+  // A whole body its schema was meant to hold, and { quantity: body.tickets }.
+  const fields = (w, s, depth) => {
+    if (depth > 4 || !s) return;
+    if (s.type === 'array') fields(w, schemaOf(s.of), depth + 1);
+    if (s.type === 'object') for (const [k, q] of s.fields) { const inner = schemaOf(q); if (BOUNDED.test(k) && inner.type === 'number') test({ ...w, src: { ...w.src, path: [...w.src.path, k] } }, k, inner); else fields({ ...w, src: { ...w.src, path: [...w.src.path, k] } }, inner, depth + 1); }
+  };
+  const columns = (v, depth) => {
+    for (const { v: o } of alts(settled(v))) {
+      if (depth > 4) return;
+      if (o.k === 'arr') o.items.forEach((i) => columns(i, depth + 1));
+      if (o.k !== 'obj') continue;
+      for (const [k, w] of o.props) { const q = settled(w); if (BOUNDED.test(k) && q.k === 'x' && ['body', 'query'].includes(q.src?.in) && q.src.path.length && !BOUNDED.test(q.src.path.at(-1))) test(q, q.src.path.at(-1), q.schema); else if (/^\$|^(?:data|create|update)$/.test(k)) columns(q, depth + 1); }
+    }
+  };
+  columns(value, 0);
   const walk = (v, clamps) => find(v, (w) => {
     if (w.clamp && clamps.length < 4) { for (const a of w.args) walk(a, [...clamps, w.clamp]); return false; }
     const field = ['body', 'query', 'param'].includes(w.src?.in) && !w.src.dropped && w.src.path.at(-1);
+    if (w.src && !w.src.dropped && w.src.in === 'body' && w.src.valid) fields(w, w.schema, 0);
     if (!field || !BOUNDED.test(field)) return false;
     const s = w.schema;
     if (s?.type === 'choice' || s?.type === 'boolean') return false;
@@ -156,7 +182,7 @@ function looseIn(value, facts, unknown) {
     const upper = ends.upper || clamps.includes('min') || typeof s?.max === 'number' || !!s?.max?.v;
     if (!lower || !upper) out.push({ field, v: w });
     return false;
-  }, (w) => !!w.clamp || (w.k === 'x' && w.call && !w.pure));
+  }, (w) => !!w.clamp || opaque(w));
   walk(value, []);
   return out;
 }
@@ -165,7 +191,7 @@ function judge(r, unknown, schemas) {
   for (const { e, op } of operations(r.trace)) {
     const pays = !op && /^(?:create|update|charge|capture)$/.test(e.v.name ?? '');
     if (!op?.write && !pays) continue;
-    const loose = (op ? op.rows : e.v.args ?? []).flatMap((v) => looseIn(v, e.facts, unknown)).filter((l) => !(l.v.src.valid && schemas.has(l.field)));
+    const loose = (op ? op.rows : e.v.args ?? []).flatMap((v) => looseIn(v, e.facts, unknown)).filter((l) => !(l.v.src.valid && l.v.schema && schemas.has(l.field)));
     if (loose.length) return { e, loose };
   }
   return null;
@@ -194,6 +220,7 @@ export function run(root) {
     const { text, tokens } = read;
     for (const f of schemaFields(tokens)) {
       if (f.lower && f.upper) continue;
+      if (['tested', 'unused'].includes(schemaUse(root, file, tokens[f.at].line, f.name))) continue;
       schemas.add(f.name);
       const t = tokens[f.at];
       const missing = !f.lower && !f.upper ? 'no lower or upper bound' : !f.lower ? 'no lower bound' : 'no upper bound';

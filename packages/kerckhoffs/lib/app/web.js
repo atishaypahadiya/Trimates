@@ -3,9 +3,12 @@
 // packages of lib/app/known.js. lib/app/hono.js and lib/app/fastify.js add
 // their own apps to it.
 
-import { con, x, nat, obj, promise, settled, isStr, union, within } from './values.js';
-import { PACKAGES, authFact, verifies } from './known.js';
-import { fieldOf } from './schema.js';
+import { any, con, x, nat, obj, promise, settled, isStr, fact, union, within } from './values.js';
+import { PACKAGES, authFact, hold, specOf, verifies } from './known.js';
+import { fieldOf, isSchemaLib, schemaOf } from './schema.js';
+import { Thrown } from './evaluate.js';
+
+const PARSES = /^(?:parse|safeParse|parseAsync|safeParseAsync|validateSync|cast|assert|Check|Parse|Decode|is|validate)$/;
 
 // npm:hono@4/cors, jsr:@hono/hono, https://deno.land/x/hono@v4.0.0/mod.ts
 export function plainSpec(spec) {
@@ -22,6 +25,9 @@ export class Web {
     this.modules = modules;
     this.models = [];
     this.buildLost = [];
+    this.schemas = new WeakSet();
+    this.fields = new Map();
+    this.blurred = false;
     this.env = x({ name: 'env', env: true, always: true });
     this.current = null;
     this.pathname = null;
@@ -140,7 +146,8 @@ export class Web {
       if (f.name === 'redirect') return this.response('redirect', null, { status: args[1] ?? con(302), to: args[0], node, ev });
       if (f.name === 'error') return this.response('raw', null, { status: con(500), node, ev });
     }
-    // A list of the request's fields picked out of an object.
+    const read = this.parsed(f, args, ev, node);
+    if (read) return read;
     if (verifies(f)) {
       const v = ev.unknownCall(f, args, node);
       v.verified = true;
@@ -150,9 +157,64 @@ export class Web {
     return null;
   }
 
+  // The fields of every schema a request is held to: 'file:line:field', with
+  // whether a test of the project's own is part of it.
+  seen(s, depth = 0) {
+    if (!s || depth > 8 || this.schemas.has(s)) return;
+    this.schemas.add(s);
+    if (!s.type) this.blurred = true;
+    if (s.type === 'object') for (const [k, v] of s.fields) { const f = schemaOf(v); this.fields.set(`${v.file}:${v.line}:${k}`, !!f.tests || !!this.fields.get(`${v.file}:${v.line}:${k}`)); this.seen(f, depth + 1); }
+    if (s.type === 'array' || s.type === 'record') this.seen(schemaOf(s.of), depth + 1);
+    if (s.type === 'union' || s.type === 'all') for (const v of s.read ?? s.of.map((q) => schemaOf(q))) this.seen(v, depth + 1);
+  }
+
+  // A schema's transform, run on what it is given.
+  changed(ev, s, v, node) {
+    if (s.changed?.k !== 'fn') return v;
+    try { const r = settled(ev.call(s.changed, [v, x({ name: 'ctx' })], node)); return r.k === 'c' ? v : r; } catch (e) { if (!(e instanceof Thrown)) throw e; return v; }
+  }
+
+  // What holds of a value a schema let through: its own tests, and a field
+  // that had to equal something not written in the code.
+  passed(ev, s, v, node, depth = 0) {
+    if (!depth) this.seen(s);
+    if (!s?.type || depth > 6) return [];
+    const out = [];
+    const { facts } = ev;
+    for (const f of s.tests ?? []) { try { out.push(...ev.holds(settled(ev.awaited(ev.call(f, [v, x({ name: 'ctx' })], node)))).T ?? []); } catch (e) { if (!(e instanceof Thrown)) throw e; } }
+    ev.facts = facts;
+    if (s.type === 'choice' && s.values?.length === 1 && s.values[0]?.k === 'x') out.push(fact({ eq: [v, s.values[0]], t: true }));
+    if (s.type === 'object' && v.k === 'x' && v.src) for (const [k, w] of s.fields) { const f = schemaOf(w); if (f.tests || f.type === 'object' || f.type === 'choice') out.push(...this.passed(ev, f, ev.member(v, k, node), node, depth + 1)); }
+    return out;
+  }
+
+  // Schema.parse(value) and its kin: the value as the schema lets it through.
+  parsed(f, args, ev, node) {
+    const spec = specOf(f);
+    if (!spec || !isSchemaLib(spec) || !PARSES.test(f.name ?? '')) return null;
+    const free = !(f.recv?.k === 'x' && f.recv.call);
+    const [schema, given] = free ? args : [f.recv, args[0]];
+    if (!schema || !given) return null;
+    const s = schemaOf(schema);
+    const one = (v) => (v.k === 'x' && v.src ? x({ name: v.name, conv: true, always: true, deps: [v], src: { ...v.src, valid: true, text: undefined, ...(s.type ? {} : { unsure: true }) }, schema: s, ...ev.at(node) }) : v);
+    const g = settled(given);
+    if (g.k === 'x' && !g.src) return null;
+    const fine = g.k === 'any' ? any(g.alts.map((a) => ({ v: one(a.v), facts: a.facts }))) : one(g);
+    const held = this.passed(ev, s, fine, node);
+    const v = this.changed(ev, s, fine, node);
+    const call = ev.unknownCall(f, args, node);
+    if (!/^safe|^(?:validate|Check|is)$/.test(f.name)) { hold(ev, ...held); return /Async$|^validate/.test(f.name) ? promise(v) : v; }
+    const good = x({ name: 'success', recv: call });
+    const ok = held.length ? x({ ...good, id: undefined, memo: undefined, when: { T: [fact({ v: good, t: true }), ...held], F: [fact({ v: good, t: false })] } }) : good;
+    if (/^(?:Check|is)$/.test(f.name)) return ok;
+    const error = x({ name: 'error', issues: true, recv: call });
+    const r = obj([['success', ok], ['data', v], ['output', v], ['value', v], ['typed', ok], ['error', error], ['issues', error]]);
+    return /Async$/.test(f.name) ? promise(r) : r;
+  }
+
   exports(v, mod, ev) { for (const m of this.models) m.exports?.(v, mod, ev); }
 
   // hono/validator and the packages built on it, and Fastify's schemas.
-  validated(req, where, schema) { return this.input(req, where, [], { valid: true, schema, always: true }); }
+  validated(req, where, schema, more) { return this.input(req, where, [], { valid: true, schema, always: true, ...more }); }
 }
 

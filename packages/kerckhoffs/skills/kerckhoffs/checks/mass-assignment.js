@@ -25,7 +25,8 @@ import { closing, parts, isName, isPunct, tokenize } from '../lib/js.js';
 import { bodyIn, wholeBodyAt } from '../lib/body.js';
 import { perFile, decode } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
-import { judgeApps, writes, endpointOf, place, find } from '../lib/app/judge.js';
+import { judgeApps, writes, dataOp, endpointOf, opaque, place, find } from '../lib/app/judge.js';
+import { schemaOf } from '../lib/app/schema.js';
 import { alts, settled } from '../lib/app/values.js';
 import { checked } from '../lib/extension.js';
 
@@ -58,33 +59,66 @@ function bodyWrites(tokens, from, to, body, req) {
   return out;
 }
 
+const isBody = (w) => ['body', 'query'].includes(w.src?.in) && !(w.src.text && !w.src.parsed);
+const isWhole = (w) => isBody(w) && !w.src.path.length;
+// What a schema lets through beside the fields it names.
+function lets(s, depth = 0) {
+  if (!s?.type || depth > 6) return { why: 'the schema that checks its body could not be read' };
+  if (s.type === 'any' || s.type === 'record' || s.extra === 'loose') return { loose: true };
+  if (s.type === 'array') return lets(schemaOf(s.of), depth + 1);
+  if (s.type === 'union' || s.type === 'all') { const each = (s.read ?? s.of.map((v) => schemaOf(v))).map((q) => lets(q, depth + 1)); return each.find((q) => q?.loose) ?? each.find((q) => q?.why) ?? null; }
+  if (s.type !== 'object') return null;
+  return s.open ? { why: 'the schema that checks its body could not be read' } : null;
+}
+// Rows a Prisma write keeps inside a row.
+const NESTED = /^(?:create|createMany|update|upsert|connectOrCreate|updateMany)$/;
 // What a row given to a write holds of the request, whole: { hit } naming
 // how, { why } when that could not be told, or null.
-function wholeRow(row, scalar) {
+function wholeRow(row, op, trace, facts, depth = 0) {
   for (const { v } of alts(settled(row))) {
-    if (v.k === 'obj') { for (const s of v.spread) { const r = wholeRow(s, false); if (r) return r; } continue; }
-    if (v.k !== 'x') continue;
-    if (!v.src) {
-      const from = !v.call && find(v, (w) => w.src?.in === 'body' && !w.src.path.length && !w.schema, (w) => w.call && !w.pure);
-      if (from && v.name === 'fromEntries') return { why: 'which of the request\'s fields it writes could not be told' };
+    if (v.k === 'arr' && depth < 8) { for (const w of v.items) { const r = wholeRow(w, op, trace, facts, depth + 1); if (r) return r; } continue; }
+    if (v.k === 'obj') {
+      for (const s of v.spread) {
+        // for (const key in body) row[key] = body[key]
+        if (s.computed) { const [key, w] = s.deps; const from = find(w, isWhole, opaque) ?? find(key, isWhole, opaque); if (from && !listedKey(key, [...facts, ...s.facts ?? []])) return { hit: true, path: [] }; continue; }
+        const r = wholeRow(s, op, trace, facts, depth + 1);
+        if (r) return r;
+      }
+      if (depth < 8 && !op.sql) for (const w of v.props.values()) { const o = settled(w); if (o.k === 'obj') for (const [k, q] of o.props) if (NESTED.test(k)) { const inner = settled(q); const r = wholeRow(inner.k === 'obj' && inner.props.has('data') ? inner.props.get('data') : q, op, trace, facts, depth + 1); if (r) return r; } }
       continue;
     }
-    if (!['body', 'query'].includes(v.src.in) || v.src.text && !v.src.parsed) continue;
-    if (v.src.path.length && (scalar || v.src.key)) continue;
-    const s = v.schema;
-    if (!s && !v.src.valid) return { hit: true, rest: !!v.src.omit, path: v.src.path };
-    if (v.src.path.length && s && !['object', 'any', 'record'].includes(s.type)) continue;
-    if (!s?.type || s.open) return { why: 'the schema that checks its body could not be read' };
-    if (s.type === 'any' || s.type === 'record' || s.extra === 'loose') return { hit: true, rest: !!v.src.omit, path: v.src.path, loose: true };
+    if (v.k !== 'x') continue;
+    if (!v.src) {
+      if (v.name === 'fromEntries') {
+        const all = find(v, isWhole, opaque) ?? find(v, (w) => w.name === 'URLSearchParams' && !!find(w, (q) => q.src?.in === 'body'));
+        if (all && !all.schema) return find(v, (w) => w.name === 'filter' || w.k === 'fn') ? { why: 'which of the request\'s fields it writes could not be told' } : { hit: true, path: [] };
+        continue;
+      }
+      if (v.call && !v.pure && !dataOp(v)) { const all = (v.args ?? []).slice(0, 1).map((a) => settled(a)).find((a) => a.k === 'x' && isWhole(a) && !a.schema); if (all) return { why: `what ${v.name ?? 'a call'}() keeps of the request's fields could not be told` }; }
+      continue;
+    }
+    if (!isBody(v)) continue;
+    if (v.src.path.length && (op.keyed || v.src.key || op.sql)) continue;
+    if (trace.events.some((e) => e.type === 'drop' && e.on === v && listedKey(e.key, e.facts, false))) continue;
+    if (!v.schema && !v.src.valid) return { hit: true, rest: !!v.src.omit, path: v.src.path };
+    const more = lets(v.schema);
+    if (more?.why) return more;
+    if (more) return { hit: true, rest: !!v.src.omit, path: v.src.path, loose: true };
   }
   return null;
+}
+// Whether a key was looked for in a list the app wrote, and found (or not).
+function listedKey(key, facts, there = true) {
+  const near = (q) => q === key || !!find(q, (w) => w === key);
+  return [...facts].some((f) => f.v?.k === 'x' && f.t === there && ['includes', 'has', 'some', 'hasOwn', 'hasOwnProperty'].includes(f.v.name) && !(f.v.recv && find(f.v.recv, (w) => !!w.src)) && (f.v.args ?? []).some(near));
 }
 
 function judge(r, unknown, push) {
   for (const { e, op } of writes(r.trace)) {
-    if (op.sql) continue;
-    for (const row of op.rows) {
-      const w = wholeRow(row, op.given.length > 1);
+    const rows = op.sql ? op.given.flatMap((v) => (v.k === 'tpl' ? v.parts : v.k === 'x' && v.args ? v.args : [])).filter((q) => q.k === 'x' && q.call && q.args?.length === 1).map((q) => q.args[0]) : op.rows;
+    if (op.sql && op.given.some((v) => v.k === 'tpl' && v.parts.slice(0, Math.max(1, v.parts.findIndex((p) => typeof p === 'string' && /\bwhere\b/i.test(p)))).some((p) => typeof p !== 'string' && find(p, (w) => w.name === 'key' && !!find(w, isWhole))))) unknown('it writes columns named by the request\'s own fields, and which it may name could not be told');
+    for (const row of rows) {
+      const w = wholeRow(row, op, r.trace, e.facts);
       if (!w) continue;
       if (w.why) { unknown(w.why); continue; }
       const locations = [place(e), ...(e.file === r.file && e.line === r.line ? [] : [{ file: r.file, line: r.line }])];

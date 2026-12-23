@@ -61,37 +61,72 @@ const confirmed = (tokens, from, to) => tokens.slice(from, to + 1).some((t, k, a
   return CONFIRM.test(t.value) || (LOOKUP.test(t.value) && PAYMENT_RECEIVER.test(receiver)) || (t.value === 'verify' && VERIFY_RECEIVER.test(receiver));
 });
 
+const KEEPS = /cart|basket|session|product|listing/i;
+const PLAN_KEY = /^(?:plan|tier|subscription_?(?:status|plan|tier)|is_?(?:pro|premium))$/i;
+const PAID_AT = /^(?:paid_?at|purchased_?at)$/i;
+const RETURNS = /success|return|complete|confirm|upgrade|thank|callback/i;
 const PAYING = /order|payment|checkout|invoice|purchase|charge|billing|cart|subscription|stripe|paid|donation|booking/i;
 // Whether a write sets a payment done, by itself: a state the request or a
 // lookup chose is not known to be one.
 function marksPaid(op, path) {
   const near = PAYING.test(`${path} ${op.table ?? ''}`);
   if (op.sql) {
+    if (near && /\b(?:is_)?paid\s*=\s*1\b|\bpaid_?at\s*=\s*(?!null)/i.test(op.sql.replace(/\bwhere\b[\s\S]*/i, ''))) return true;
     const m = op.sql.match(DONE_SQL);
     if (m && (near || /paid/i.test(m[0]))) return true;
     return /\b(?:status|payment_status|state|paid|is_paid)\b/i.test(op.sql) && op.rows.some((v) => isStr(v) && DONE.test(v.v) && (near || v.v.toLowerCase() === 'paid'));
   }
-  return op.rows.some((row) => row.k === 'obj' && [...row.props].some(([k, v]) => alts(settled(v)).some(({ v: q }) => (STATE_KEY.test(k) && isStr(q) && DONE.test(q.v) && (near || /^paid$/i.test(q.v))) || (FLAG_KEY.test(k) && q.k === 'c' && q.v === true))));
+  return op.rows.some((row) => row.k === 'obj' && [...row.props].some(([k, v]) => alts(settled(v)).some(({ v: q }) => (STATE_KEY.test(k) && isStr(q) && DONE.test(q.v) && (near && !(/^active$/i.test(q.v) && KEEPS.test(op.table ?? '')) || /^paid$/i.test(q.v)))
+    || (PAID_AT.test(k) && near && !(q.k === 'c' && !q.v)) || (PLAN_KEY.test(k) && near && RETURNS.test(path) && (isStr(q) && !/free|none|basic|trial|cancel|inactive/i.test(q.v) || q.k === 'c' && q.v === true)) || (FLAG_KEY.test(k) && q.k === 'c' && q.v === true))));
 }
 
-// What the provider was asked, or what it signed, on the way to the write.
-function confirmation(trace, facts, before) {
-  const names = (v) => chain(v).map((l) => l.name ?? '');
-  const asked = (v) => !!find(v, (w) => {
-    if (w.k !== 'x' || !w.call) return false;
-    const n = names(w);
-    return (LOOKUP.test(n.at(-1)) && n.slice(0, -1).some((q) => PAYMENT_RECEIVER.test(q))) || (w.name === 'fetch' && find(w.args?.[0], (q) => q.k === 'c' && /stripe|paypal|razorpay|paystack|mollie|adyen|square|lemonsqueezy|paddle|mercadopago|coinbase/i.test(String(q.v)) || q.k === 'tpl' && q.parts.some((s) => typeof s === 'string' && /stripe|paypal|razorpay|paystack|mollie|adyen|square|lemonsqueezy|paddle|mercadopago|coinbase/i.test(s))));
-  });
+const PROVIDER = /stripe|paypal|razorpay|paystack|mollie|adyen|square|lemonsqueezy|paddle|mercadopago|coinbase/i;
+const names = (v) => chain(v).map((l) => l.name ?? '');
+// A question to the payment provider about a payment.
+const asks = (w) => {
+  if (w.k !== 'x' || !w.call) return false;
+  const n = names(w);
+  if (/^(?:retrieve|capture|get|fetch|confirm)$/.test(n.at(-1)) && n.slice(0, -1).some((q) => PAYMENT_RECEIVER.test(q) || q === 'events')) return true;
+  if (n.at(-1) === 'create' && n.slice(0, -1).some((q) => PAYMENT_RECEIVER.test(q)) && settled(w.args?.[0])?.props?.get('confirm')?.v === true) return true;
+  return w.name === 'fetch' && !!find(w.args?.[0], (q) => PROVIDER.test(q.k === 'c' ? String(q.v) : q.k === 'tpl' ? q.parts.filter((s) => typeof s === 'string').join(' ') : q.env || q.recv?.env ? q.name ?? '' : ''));
+};
+const asked = (v) => find(v, asks, () => false);
+const STATED = /^(?:status|payment_?status|paymentStatus|paid|captured|state|type|eventType|event_type|event|amount_received|amountReceived)$/;
+// What the provider was asked, or what it signed, on the way to the write:
+// { ok }, { maybe }, or { lacks }.
+function confirmation(trace, facts, before, op) {
+  let lacks = null;
   for (const f of facts) {
-    if (f.is === 'auth' && f.by && (SIGNED.test(f.by.name ?? '') || CONFIRM.test(f.by.name ?? '') || VERIFY_RECEIVER.test(names(f.by).at(-2) ?? '') || (verifies(f.by) && !/^(?:jwt|verifyToken|verifyIdToken)/i.test(f.by.name ?? '')) && find(f.by, (w) => w.src?.in === 'body'))) return { ok: true };
+    if (f.is === 'auth' && f.by && (SIGNED.test(f.by.name ?? '') || f.by.name === 'unmarshal' || CONFIRM.test(f.by.name ?? '') || VERIFY_RECEIVER.test(names(f.by).at(-2) ?? '') || (verifies(f.by) && !/^(?:jwt|verifyToken|verifyIdToken)/i.test(f.by.name ?? '')) && find(f.by, (w) => w.src?.in === 'body'))) return { ok: true };
     const sides = f.eq ?? (f.v ? [f.v] : []);
-    if (sides.some(asked)) return { ok: true };
+    // Nothing was due: if (order.total === 0).
+    if (f.eq && f.t && f.eq.some((q) => q.k === 'c' && q.v === 0) && f.eq.some((q) => /total|amount|price|due|cost/i.test(q.name ?? '') && !find(q, (w) => ['body', 'query', 'param', 'header'].includes(w.src?.in), (w) => w.call && !w.pure))) return { ok: true };
+    const told = sides.map(asked).find(Boolean);
+    if (told) {
+      if (!f.t || !(sides.some((q) => find(q, (w) => STATED.test(w.name ?? ''), () => false)) || names(told).at(-1) === 'capture')) { lacks ??= 'the payment is looked up, and whether it was paid is not'; continue; }
+      if (ofThis(told, op, facts)) return { ok: true };
+      lacks = 'the payment looked up is not tied to the order that is marked';
+      continue;
+    }
     // A signature over the body, made here and compared.
-    if (f.t && sides.some((v) => find(v, (w) => /digest|hmac|sign|timingSafeEqual|verify/i.test(w.name ?? '')) && find(v, (w) => w.src?.in === 'body')) ) return { ok: true };
-    if (f.t && f.v && SIGNED.test(f.v.name ?? '')) return f.v.missing ? { maybe: `what ${f.v.name}() checks could not be followed` } : { ok: true };
+    if (f.t && sides.some((v) => find(v, (w) => /digest|hmac|sign|timingSafeEqual|verify/i.test(w.name ?? '') && w.call) && find(v, (w) => w.src?.in === 'body')) ) return { ok: true };
+    if (f.t && f.v?.call && SIGNED.test(f.v.name ?? '')) return f.v.missing ? { maybe: `what ${f.v.name}() checks could not be followed` } : { ok: true };
   }
   const auth = authAt(trace, facts, before);
-  return auth.maybe ? { maybe: auth.maybe } : { ok: auth.ok && auth.kind === 'secret' };
+  return auth.maybe ? { maybe: auth.maybe } : auth.ok && auth.kind === 'secret' ? { ok: true } : { lacks: lacks ?? undefined };
+}
+// Whether the payment asked about is the one of the row that is marked: the
+// row is found by what the provider said, or the provider was asked by what
+// the row, or the caller's own request for that row, holds.
+function ofThis(told, op, facts) {
+  const sent = (v) => { const out = new Set(); find(v, (w) => { if (['body', 'query', 'param'].includes(w.src?.in)) out.add(`${w.src.in}:${w.src.path.join('.')}`); return false; }, () => false); return out; };
+  const where = [...op.where ?? [], ...op.sql ? op.rows : []];
+  const by = where.length ? where : op.given;
+  if (by.some((v) => find(v, (w) => w === told, () => false))) return true;
+  if ([...facts].some((f) => f.eq && f.t && f.eq.some((q) => find(q, (w) => w === told, () => false)) && f.eq.some((q) => q.k !== 'c' && !find(q, (w) => w === told, () => false)))) return true;
+  const about = sent({ k: 'arr', items: told.args ?? [] });
+  const row = sent({ k: 'arr', items: by });
+  return !row.size || !about.size || [...about].some((q) => row.has(q));
 }
 
 export function run(root) {
@@ -99,13 +134,13 @@ export function run(root) {
   const notes = [];
   const gaps = [];
   let judged = 0;
-  const report = (r, write, locations) => {
+  const report = (r, write, locations, lacks = 'no verified webhook event, no lookup of the payment') => {
     findings.push(finding({
       specialist: 'kerckhoffs',
       check: CHECK,
       severity: 'error',
       fingerprint: fingerprint(CHECK, r.file, `${r.method} ${r.path}`),
-      message: `${r.method} ${r.path} marks a payment done (${write.file}:${write.line}) without confirming it with the payment provider: no verified webhook event, no lookup of the payment. Anyone can send this request without paying, and the order is marked paid. Mark orders paid only from the provider's verified webhook, or after retrieving the payment (stripe.checkout.sessions.retrieve) and checking its status is paid, for this order.`,
+      message: `${r.method} ${r.path} marks a payment done (${write.file}:${write.line}) without confirming it with the payment provider: ${lacks}. Anyone can send this request without paying, and the order is marked paid. Mark orders paid only from the provider's verified webhook, or after retrieving the payment (stripe.checkout.sessions.retrieve) and checking its status is paid, for this order.`,
       floor: 'security',
       detection: ['static'],
       rules: ['INP-04'],
@@ -146,11 +181,11 @@ export function run(root) {
     for (const { e, i, op } of rowsWritten(r.trace)) {
       if (!marksPaid(op, r.path) || adminAt(e.facts)) continue;
       judged++;
-      const c = confirmation(r.trace, e.facts, i);
+      const c = confirmation(r.trace, e.facts, i, op);
       if (c.maybe) { unknown(c.maybe); continue; }
       if (c.ok) continue;
       const route = { file: r.file, line: r.line };
-      report(r, e, e.file === r.file && e.line === r.line ? [route] : [route, place(e)]);
+      report(r, e, e.file === r.file && e.line === r.line ? [route] : [route, place(e)], c.lacks);
       return true;
     }
     if (r.trace.opaque) unknown(r.trace.opaque);

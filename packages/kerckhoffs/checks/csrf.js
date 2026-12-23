@@ -49,7 +49,7 @@ import { projectOf } from '../lib/refs.js';
 import { closing, isPunct, isName, tokenize } from '../lib/js.js';
 import { perFile, decode } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
-import { judgeApps, ownWrites, answers, authAt, place, find } from '../lib/app/judge.js';
+import { judgeApps, ownWrites, answers, authAt, authsIn, found, place as placeOf, find } from '../lib/app/judge.js';
 import { specOf } from '../lib/app/known.js';
 import { needs } from '../lib/app/schema.js';
 import { isStr, keepEither, reaches, SIGN_IN } from '../lib/app/values.js';
@@ -154,47 +154,97 @@ function admits(entry, suffix) {
 const SESSION_CALL = /session|getAuth|getUser|currentUser|authenticate|validateRequest|^auth$|^handler$/i;
 // Whether what proves the caller travels by itself: a cookie, or all the
 // request's headers handed to a session library.
-function byCookie(auth, facts) {
-  if (facts.some((f) => f.is === 'auth' && f.cookie)) return true;
+function byCookie(auth) {
+  if (auth.cookie) return true;
   if (!auth.by) return false;
   return !!find(auth.by, (w) => w.src?.in === 'cookie' || (w.src?.in === 'header' && w.src.path[0] === 'cookie') || w.session || (w.k === 'x' && w.call && SESSION_CALL.test(w.name ?? '') && (w.args ?? []).some((a) => find(a, (q) => !!q.cred || q.k === 'ctx' || q.k === 'hreq'))));
 }
+// Whether a request another site makes a browser send is taken for the
+// user's: everything asked of the caller comes along by itself, as a cookie
+// and an address do. A token the page itself has to add does not.
+function rides(facts) {
+  const all = authsIn(facts).filter((a) => !a.place);
+  return all.some(byCookie) && all.every((a) => byCookie(a) || a.by && find(a.by, (w) => w.src?.in === 'cookie'));
+}
 
 const NOTHING = (v) => v.k === 'c' && (v.v === undefined || v.v === null || v.v === '');
-const saysCsrf = reaches((w) => /csrf|xsrf/i.test(w.name ?? ''));
-const hasHeader = reaches((w) => w.src?.in === 'header');
-const headersIn = (v) => { const out = new Set(); find(v, (w) => { if (w.src?.in === 'header' && w.src.path[0]) out.add(w.src.path[0]); return false; }); return [...out]; };
-// Whether a form or a script on another site fails this test. A browser puts
-// Origin on such a request too, so only what it is held against counts; a
-// header of the app's own, and a JSON content type, it cannot send unasked.
-function stops(f) {
-  if (f.is === 'csrf') return true;
-  const sides = f.eq ?? (f.v ? [f.v] : []);
-  if (f.t && sides.some(saysCsrf)) return true;
-  if (!sides.some(hasHeader)) return false;
-  const present = f.eq ? f.t ? !f.eq.some(NOTHING) : f.eq.some(NOTHING) : f.t;
-  for (const v of sides) for (const h of headersIn(v)) {
-    const bare = v.src?.in === 'header';
-    const held = f.t && !(f.eq ? f.eq.some(NOTHING) : bare);
-    if (/^(?:origin|referer)$/.test(h) && held) return true;
-    if (h === 'sec-fetch-site' && (held || f.eq && !f.t && f.eq.some((q) => isStr(q) && q.v === 'cross-site'))) return true;
-    if (h === 'content-type' && held && [f.v, ...sides].some((q) => q && find(q, (w) => isStr(w) && /json/.test(w.v)))) return true;
-    if (h === 'authorization' && held) return true;
-    if (present && (/csrf|xsrf/.test(h) || /^x-(?!forwarded|real-ip|client-ip|request-id|vercel|cloud)/.test(h))) return true;
-  }
-  return false;
+const fromBrowser = (h) => (v) => v.k === 'x' && v.src?.in === 'header' && h.test(v.src.path[0] ?? '');
+const ORIGIN = /^(?:origin|referer)$/;
+const holds = { origin: reaches(fromBrowser(ORIGIN)), site: reaches(fromBrowser(/^sec-fetch-site$/)), type: reaches(fromBrowser(/^content-type$/)), host: reaches((v) => ['url'].includes(v.src?.in) || fromBrowser(/^(?:x-forwarded-)?host$/)(v)) };
+const field = reaches((v) => ['body', 'query', 'header'].includes(v.src?.in) && !!v.src.path.length);
+const unguessed = reaches((v) => v.src?.in === 'cookie' || !!v.session || !!v.verified || v.k === 'x' && !!v.call && !v.pure);
+const ONLY_PARTLY = /^(?:includes|startsWith|endsWith|indexOf|search|length|typeof|test|match)$/;
+// v itself, through trim(), split()[0] and ?? ''.
+function plainly(v) {
+  while (v?.k === 'x' && !v.src) v = v.k === 'x' && (v.pure || v.conv || /^\d+$/.test(v.name ?? '')) ? v.recv ?? v.deps?.[0] : v.deps?.length === 2 && v.deps[1].k === 'c' ? v.deps[0] : null;
+  return v ?? null;
 }
-keepEither('csrf', (f) => (stops(f) ? f : null));
+// A pattern the whole of an address must match: one that is open at either
+// end, or lets any character stand for a dot, passes an address made for it.
+const whole = (re) => /^\^/.test(re) && /\$$/.test(re) && !/(?<!\\)\.(?![*+]?\)?\$)/.test(re.replace(/\[(?:\\.|[^\]\\])*\]/g, '')) && !/(?<!\\)\.[*+]/.test(re.replace(/\[(?:\\.|[^\]\\])*\]/g, ''));
+const nullListed = (v) => v.k === 'arr' && v.items.some((i) => isStr(i) && i.v === 'null');
+
+// What a request from another site would fail here: 'origin' (what the
+// browser itself says of the page), 'header' (one that only a script the
+// app's CORS policy lets in can add), 'token' (one it cannot know), or null.
+// Only what a header is held against counts: another site sends an Origin too.
+export function stops(f) {
+  if (f.is === 'csrf') return f.how === 'either' ? f.ways.filter((w) => !w.empty).map((w) => stops(w.fact ?? w))[0] : f.tests && !f.tests.some(stops) ? null : 'origin';
+  const pairs = f.eq ? [f.eq, [f.eq[1], f.eq[0]]] : [];
+  const place = found(f);
+  if (place?.recv && (place.args ?? []).some(holds.origin) && !holds.origin(place.recv) && !nullListed(place.recv)) return 'origin';
+  if (!f.t) return pairs.some(([p, q]) => holds.site(p) && isStr(q) && q.v === 'cross-site') ? 'origin' : null;
+  for (const [p, q] of pairs) {
+    if (NOTHING(q) || ONLY_PARTLY.test(p.name ?? '')) continue;
+    if (holds.origin(p) && !holds.origin(q) && !(isStr(q) && q.v === 'null') && (q.k === 'c' || !field(q) || holds.host(q))) return 'origin';
+    if (holds.site(p) && isStr(q) && /^(?:same-origin|same-site|none)$/.test(q.v)) return 'origin';
+    if (holds.type(p) && isStr(q) && /json/.test(q.v)) return 'header';
+    if (secretPair(p, q)) return 'token';
+    if (plainly(p)?.src?.in === 'header' && CUSTOM.test(plainly(p).src.path[0] ?? '')) return 'header';
+  }
+  if (!f.v) return null;
+  const { v } = f;
+  if (v.holding && [...v.holding].some(stops) || /^\d+$/.test(v.name ?? '') && v.recv?.holding && [...v.recv.holding].some(stops)) return 'origin';
+  const [a] = v.args ?? [];
+  if (v.k === 'x' && v.recv && (v.pure || /^(?:starts|ends)With$/.test(v.name ?? ''))) {
+    if (['includes', 'has', 'some'].includes(v.name) && a && (holds.origin(a) || holds.site(a)) && !holds.origin(v.recv) && !nullListed(v.recv)) return 'origin';
+    if (['includes', 'has'].includes(v.name) && a && holds.type(a) && !holds.type(v.recv)) return 'header';
+    if (v.name === 'test' && a && v.re) return holds.origin(a) ? (whole(v.re.v) ? 'origin' : null) : holds.type(a) && /^\^application\\?\/(?:[^|]*)json/.test(v.re.v) ? 'header' : null;
+    if (isStr(a) && holds.origin(v.recv)) return v.name === 'endsWith' && /^(?:\.|https?:\/\/)/.test(a.v) || v.name === 'startsWith' && /^https?:\/\/[^/]+(?:\/|:)$/.test(a.v) ? 'origin' : null;
+    if (isStr(a) && holds.type(v.recv)) return v.name === 'startsWith' && /json/.test(a.v) ? 'header' : null;
+  }
+  if (v.k === 'x' && v.call && !v.pure) {
+    const args = [...(v.args ?? []), ...(v.recv && !v.recv.ext ? [v.recv] : [])].flatMap((q) => (q.k === 'arr' ? q.items : q.k === 'obj' ? [...q.props.values()] : [q]));
+    if (args.some((p) => args.some((q) => p !== q && secretPair(p, q)))) return 'token';
+    if (args.some(holds.origin) || args.some((q) => saysCsrf(q) && field(q)) || /csrf|xsrf/i.test(v.name ?? '') && args.some((q) => q.cred || q.k === 'ctx' || q.k === 'hreq')) return 'origin';
+  }
+  const bare = plainly(v);
+  if (bare?.src?.in === 'header' && (v === bare || v.pure || v.conv) && CUSTOM.test(bare.src.path[0] ?? '')) return 'header';
+  return null;
+}
+const CUSTOM = /csrf|xsrf|^authorization$|^x-(?!forwarded|real-ip|client-ip|request-id|vercel|cloud)/;
+const saysCsrf = reaches((w) => /csrf|xsrf/i.test(w.name ?? ''));
+// A field the page sent, equal to something another site cannot read.
+const secretPair = (p, q) => p.k !== 'c' && q.k !== 'c' && ['body', 'query', 'header'].includes(plainly(p)?.src?.in) && !holds.origin(p) && !holds.type(p) && plainly(q) !== plainly(p) && unguessed(q);
+// A browser that sends no such header is an old one: the way of a request
+// without it is no hole beside a check of the header.
+const absent = (f) => {
+  const v = plainly(f.v ?? f.eq?.find((q) => q.k !== 'c'));
+  return !!v && v.src?.in === 'header' && /^(?:origin|referer|sec-fetch-site)$/.test(v.src.path[0] ?? '') && (f.v ? !f.t && f.v === v : f.t && f.eq.some(NOTHING));
+};
+keepEither('csrf', (f) => (stops(f) ? { key: f.key, fact: f } : absent(f) ? { key: f.key, empty: true } : null));
 function refusesOthers(facts, trace) {
-  if (facts.some(stops)) return true;
+  // An app that answers any site's preflight lets it add what header it likes.
+  const open = facts.some((f) => f.is === 'cors' && f.reflects);
+  if (facts.some((f) => { const s = stops(f); return s && !(s === 'header' && open); })) return true;
   // A JSON body that must hold something: hono/validator reads it only from
   // a request sent as JSON, which another site cannot send unasked.
-  return trace.events.some((e) => find(e.v, (w) => w.src?.in === 'body' && w.src.valid && !w.src.form && !w.src.path.length && needs(w.schema)));
+  return !open && trace.events.some((e) => find(e.v, (w) => w.src?.in === 'body' && w.src.valid && !w.src.unsure && w.src.header && !w.src.form && !w.src.path.length && needs(w.schema)));
 }
 // Kept for the sign-in itself, whichever route it happens on; and the GETs
 // that OAuth itself sends the browser to.
-const BOOKKEEPING = /session|handoff|nonce|oauth_?state|cache/i;
-const PROTOCOL = /\/(?:callback|authorize|oauth2?|oidc|saml|sso)(?:\/|$)/i;
+const BOOKKEEPING = /^(?:user_?|auth_?|login_?)?sessions?$|handoff|nonce|(?:oauth|auth|login)_?states?|cache|verification/i;
+const PROTOCOL = /\/(?:[\w-]*callback|authorize)(?:\/|$)|\/(?:oauth2?|oidc|saml|sso)(?:\/[:{][^/]*)?\/?$/i;
 
 export function run(root) {
   const findings = [];
@@ -314,8 +364,8 @@ export function run(root) {
     if (r.method === 'GET' && !PROTOCOL.test(r.path)) for (const { e, i, op } of ownWrites(trace)) {
       if (BOOKKEEPING.test(op.table ?? '')) continue;
       const auth = authAt(trace, e.facts, i);
-      if (!auth.ok || !byCookie(auth, e.facts)) continue;
-      reads(r, e, [{ file: r.file, line: r.line }, ...(e.line !== r.line || e.file !== r.file ? [place(e)] : [])]);
+      if (!auth.ok || !rides(e.facts)) continue;
+      reads(r, e, [{ file: r.file, line: r.line }, ...(e.line !== r.line || e.file !== r.file ? [placeOf(e)] : [])]);
       return true;
     }
     if (!['POST', 'PUT', 'PATCH', 'DELETE', 'ALL'].includes(r.method)) return false;
@@ -324,7 +374,9 @@ export function run(root) {
       if (SIGN_IN.test(specOf(e.v) ?? '')) continue;
       const auth = authAt(trace, e.facts);
       if (auth.maybe) { unknown(auth.maybe); continue; }
-      if (!auth.ok || !byCookie(auth, e.facts) || refusesOthers(e.facts, trace)) continue;
+      if (!auth.ok || !rides(e.facts) || refusesOthers(e.facts, trace)) continue;
+      // A browser asks first before it sends one of these from another site.
+      if (!['POST', 'ALL'].includes(r.method) && !e.facts.some((f) => f.is === 'cors' && f.reflects)) continue;
       if (!byApp.has(r.core)) byApp.set(r.core, []);
       byApp.get(r.core).push(r);
       return true;

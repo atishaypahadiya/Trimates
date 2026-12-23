@@ -32,14 +32,16 @@ import { jsFiles, readJs, routesIn, middlewareOf, authenticatedAt, guardAt } fro
 import { closing, isName, isPunct, flat, dottedFrom } from '../lib/js.js';
 import { perFile, decode } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
-import { judgeApps, accesses, authAt, adminAt, isCaller, credential, answers, place, find } from '../lib/app/judge.js';
-import { within } from '../lib/app/values.js';
+import { judgeApps, accesses, authAt, adminAt, isCaller, credential, answers, opaque, place, find } from '../lib/app/judge.js';
+import { isStr, settled, within } from '../lib/app/values.js';
 import { apps } from '../lib/app/index.js';
 import { checked } from '../lib/extension.js';
 
 export const CHECK = 'object-ownership';
 const ADMIN = /admin|staff|role/i;
 const ACCESS = /^(?:query|execute|exec|run|all|one|oneOrNone|many|from|eq|match|findById|findByPk|findUnique|findFirst|findOne|findMany|get|getOne|update|updateOne|deleteOne|delete|destroy|remove|select|where|doc)$/;
+// A table whose rows belong to a team is reached by whoever belongs to it.
+const GROUP = /^(?:team|org|organi[sz]ation|workspace|tenant|company)_?id$/i;
 const OWNER = /^(?:user_?id|owner_?id|owner|author_?id|author|account_?id|created_?by|customer_?id|member_?id|profile_?id|uid)$/i;
 // Conversions that keep a value what it was: String(req.body.id).
 const CONVERT = ['String', 'Number', 'parseInt', 'BigInt', 'decodeURIComponent'];
@@ -177,44 +179,109 @@ function modelsOf(root, gaps) {
 // Tables some route scopes to the caller: rows in them belong to someone.
 function ownedTables(root) {
   const out = new Set();
-  for (const r of apps(root).routes) for (const { op } of accesses(r.trace)) if (op.table && op.given.some((v) => find(v, isCaller))) out.add(op.table);
+  for (const r of apps(root).routes) for (const { op } of accesses(r.trace)) if (op.table && [...filters(op), ...op.rows].some(callerIn)) out.add(op.table);
   return out;
 }
 
-const ID = (f) => /^id$/i.test(f) || /(?:Id|ID|_id|Uuid|_uuid)$/.test(f) || /^(?:uuid|slug)$/i.test(f);
-const requestId = (v) => find(v, (w) => ['param', 'body', 'query'].includes(w.src?.in) && w.src.path.length > 0 && ID(w.src.path.at(-1)) && !w.verified, (w) => w.k === 'x' && w.call && !w.pure);
+const ID = (f) => /^ids?$/i.test(f) || /(?:Ids?|IDs?|_ids?|Uuid|_uuid)$/.test(f) || /^(?:uuid|slug)$/i.test(f);
+const NOT_ID = /^(?:locale|lang|language|page|limit|offset|cursor|year|month|day|date|type|kind|category|status|state|format|version|sort|order|filter|token|code|key|\*)$/i;
+const named = (w) => ['param', 'body', 'query'].includes(w.src?.in) && w.src.path.length > 0 && !w.verified && (ID(w.src.path.at(-1)) || w.src.in === 'body' && /^\d+$|^\[\]$|^\*$/.test(w.src.path.at(-1)) && ID(w.src.path.at(-2) ?? '') || w.src.in === 'param' && !NOT_ID.test(w.src.path.at(-1)));
+const requestId = (v) => find(v, named, opaque);
+const callerIn = (v) => !!find(v, isCaller);
+const sameField = (a, b) => !!a.src && !!b.src && a.src.in === b.src.in && a.src.path.join('.') === b.src.path.join('.');
+
+// The parts of a data access that choose which rows it reaches, one value
+// for each condition: what a Prisma call selects, includes or writes, and
+// the columns an UPDATE sets, choose none.
+function filters(op) {
+  if (op.sql) return boundInWhere(op);
+  const out = [];
+  for (const v of op.given) {
+    if (op.rows.includes(v)) continue;
+    const o = settled(v);
+    if (o.k !== 'obj') { out.push(v); continue; }
+    const rows = [...o.props].filter(([k]) => ['data', 'create', 'update', 'select', 'include', 'orderBy', 'with', 'columns', 'set', '$set', '$push', 'attributes', 'returning'].includes(k));
+    if (o.props.has('where')) out.push(o.props.get('where')); else if (!rows.length && !op.rows.some((r) => settled(r) === o)) out.push(o);
+  }
+  return out;
+}
+// The parameters of a statement that stand after its WHERE.
+function boundInWhere(op) {
+  const at = op.sql.search(/\bwhere\b/i);
+  const bound = op.given.flatMap((v) => (v.k === 'arr' ? v.items : v.k === 'obj' && (v.props.has('args') || v.props.has('values')) ? settled(v.props.get('args') ?? v.props.get('values')).items ?? [] : isStr(v) || v.k === 'tpl' ? [] : [v]));
+  const holes = op.given.flatMap((v) => (v.k === 'tpl' ? v.parts : v.k === 'x' && v.tagged ? v.args ?? [] : [])).filter((q) => typeof q !== 'string' && !isStr(q));
+  if (at < 0 || holes.length) return [...bound, ...holes];
+  const marks = [...op.sql.matchAll(/\$(\d+)|\?(\d+)?/g)].map((m, n) => ({ in: m.index > at, i: m[1] || m[2] ? Number(m[1] ?? m[2]) - 1 : n }));
+  return marks.length >= bound.length ? bound.filter((_, i) => marks.some((m) => m.in && m.i === i)) : bound;
+}
+// Whether a condition holds the query to rows of the caller's, or of
+// something the caller was shown to belong to. A choice between the id and
+// the caller holds it to neither.
+function scopes(v, mine, id, depth = 0) {
+  const o = settled(v);
+  if (depth > 12) return false;
+  if (o.k === 'any') return o.alts.every((a) => scopes(a.v, mine, id, depth + 1));
+  const or = (list) => list.length > 0 && list.some((q) => find(q, mine)) && !list.some((q) => find(q, (w) => sameField(w, id)) && !find(q, mine));
+  if (o.k === 'obj') return [...o.props].some(([k, w]) => (/^\$?or$/i.test(k) ? or(settled(w).items ?? []) : scopes(w, mine, id, depth + 1))) || o.spread.some((q) => scopes(q, mine, id, depth + 1));
+  if (o.k === 'x' && o.call && o.name === 'or') return or(o.args);
+  if (o.k === 'arr') return o.items.some((w) => scopes(w, mine, id, depth + 1));
+  if (o.k === 'x' && o.call && o.args?.length && !isCaller(o) && o.recv?.k !== 'x' && !mine(o)) return o.args.some((w) => scopes(w, mine, id, depth + 1));
+  return !!find(o, mine);
+}
+const EITHER = /\bid\s*=\s*\S+\s+or\s+\w*(?:user|owner|author|member)|(?:user|owner|author)_?id\s*=\s*\S+\s+or\s+(?:\w+\.)?id\s*=/i;
+
+// A fact that ties the caller to the record, or to something named in the
+// query for it: not one that only says who the caller is, or what else is theirs.
+const ties = (facts, about, record = null) => [...facts].some((f) => {
+  if (f.is === 'caller') return f.ways.every((w) => ties([w], about, record));
+  const sides = f.eq ?? (f.v ? [f.v] : []);
+  // That the record is there says nothing of whose it is.
+  return sides.some((v) => find(v, (w) => w !== record && isCaller(w), (w) => w === record)) && sides.some((v) => find(v, about));
+});
+// Whether every way a record goes into an answer is one where it was tied.
+function shown(v, record, facts, about, depth = 0) {
+  const o = settled(v);
+  if (depth > 12 || !find(o, (w) => w === record)) return true;
+  if (ties(facts, about, record)) return true;
+  if (o.k === 'any') return o.alts.every((a) => shown(a.v, record, [...facts, ...a.facts], about, depth + 1));
+  if (o.k === 'obj') return [...o.props.values(), ...o.spread].every((w) => shown(w, record, facts, about, depth + 1));
+  if (o.k === 'arr') return o.items.every((w) => shown(w, record, facts, about, depth + 1));
+  if (o.holding) return ties([...o.holding], about, record);
+  return false;
+}
 
 // A route's first access to a record by an id the request names that
 // nothing ties to the caller: { found, judged }.
 function judge(r, unknown, columnsOf, owned) {
   let judged = 0;
   const all = accesses(r.trace);
-  const loads = (v, but) => all.some(({ e }) => e.v !== but && find(v, (w) => w === e.v));
-  // A fact that ties the caller to the record, or to its id.
-  const tied = (facts, id, op) => facts.some((f) => {
-    if (f.is === 'caller') return f.ways.every((w) => tied([w], id, op));
-    const sides = f.eq ?? [f.v];
-    if (!sides[0] || !sides.some((v) => find(v, isCaller))) return false;
-    return sides.some((v) => find(v, (w) => w === id || (w.src && w.src.in === id.src.in && w.src.path.join('.') === id.src.path.join('.')))) || sides.some((v) => loads(v, null)) || sides.some((v) => find(v, (w) => w === op));
-  });
+  // Told to the database, for its own rules to use.
+  const session = all.some(({ op }) => op.sql && /set_config|\bset\s+(?:local|session)\b/i.test(op.sql) && op.given.some(callerIn));
   for (const { e, i, op } of all) {
-    const values = op.sql ? op.given : op.given.filter((v) => !op.rows.includes(v));
-    const id = values.map(requestId).find(Boolean);
+    const given = filters(op);
+    const id = given.map(requestId).find(Boolean);
     if (!id) continue;
     const auth = authAt(r.trace, e.facts, i);
     if (!auth.ok) { if (auth.maybe) unknown(auth.maybe); continue; }
     if (auth.kind === 'secret' || adminAt(e.facts)) continue;
     judged++;
+    // Something else of the request the caller was shown to belong to.
+    const allowed = (w) => isCaller(w) || !!w.src && !sameField(w, id) && ties(e.facts, (q) => sameField(q, w));
     // Scoped in the query, or run as the caller (row-level security).
-    if (op.given.some((v) => find(v, isCaller)) || find(op.links[0].v, (w) => credential(w)) || (op.sql && /auth\.uid\(\)/.test(op.sql))) continue;
-    if (tied(e.facts, id, e.v)) continue;
+    if (!(op.sql && EITHER.test(op.sql)) && given.some((v) => scopes(v, allowed, id)) || find(op.links[0].v, (w) => credential(w)) || (op.sql && /auth\.uid\(\)|current_setting\(/.test(op.sql))) continue;
+    const about = (w) => w === id || w === e.v || sameField(w, id);
+    if (ties(e.facts, about, e.v)) continue;
+    if (session) { unknown(`the caller is given to the database first, and whether a policy on ${op.table ?? 'the table'} uses it could not be told`); continue; }
     const cols = columnsOf(op);
-    if (cols && !cols.some((c) => OWNER.test(c))) continue;
+    if (cols && !cols.some((c) => OWNER.test(c) || GROUP.test(c))) continue;
     if (!op.write) {
       // Read, then compared before it is answered with.
       const out = answers(r.trace).filter((a) => a.v.body && [...within(a.v.body)].includes(e.v));
-      if (!out.length || out.every((a) => tied(a.facts, id, e.v))) continue;
+      if (!out.length || out.every((a) => shown(a.v.body, e.v, a.facts, about))) continue;
     }
+    // Asked of something that was given both, whose code is not read.
+    const asked = [...e.facts].flatMap((f) => f.eq ?? [f.v]).find((v) => v && find(v, (w) => w.k === 'x' && !!w.call && !w.pure && w !== e.v && !accesses(r.trace).some((q) => q.e.v === w) && [...(w.args ?? []), w.recv].some((a) => a && find(a, about))));
+    if (asked) { unknown(`whether ${asked.name ?? 'a call'}() asks if the record is the caller's could not be told`); continue; }
     if (!cols && !(op.table && owned.has(op.table))) { unknown(`whether ${op.table ? `a row of ${op.table}` : 'the record it reaches'} (${e.file}:${e.line}) belongs to one user could not be told`); continue; }
     return { found: { e, op, id, cols }, judged };
   }

@@ -38,6 +38,9 @@ export const obj = (entries = [], more) => born({ k: 'obj', props: born(new Map(
 // A list the project builds is kept whole up to here, like a text (LONGEST).
 const MOST = 10_000;
 export const arr = (items, open = false) => (items.length > MOST ? born({ k: 'arr', items: [x({ name: '...', deps: items.slice(0, 100) })], open: true }) : born({ k: 'arr', items, open }));
+// Calls whose answer was waited for. One that was not is a promise, and a
+// promise is always there.
+export const waited = new WeakSet();
 export const promise = (v) => (v.k === 'p' ? v : { k: 'p', v });
 export const settled = (v) => (v.k === 'p' ? settled(v.v) : v);
 export const isStr = (v) => v?.k === 'c' && typeof v.v === 'string';
@@ -230,6 +233,11 @@ export function reaches(f, stop = null) {
 // Whether a value holds anything of the request, a proof or a secret of the
 // caller, or a caught error: most do not, and need no other question.
 export const holdsAny = reaches((v) => v.src || v.cred || v.verified || v.session || v.err || v.k === 'ctx' || v.k === 'hreq');
+
+// Of what a pass over a list shows, the part that may be said of every
+// element: how large it is. "None failed" is true of an empty list too, so
+// a signature or a role looked for this way proves nothing.
+export const ofEach = (f) => !!f.v?.op && /^[<>]=?$/.test(f.v.op);
 
 export function* within(v, stop = null) {
   if (!v) return;

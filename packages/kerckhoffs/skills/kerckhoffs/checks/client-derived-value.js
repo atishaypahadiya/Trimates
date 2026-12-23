@@ -21,8 +21,9 @@ import { closing, isName, isPunct, flat } from '../lib/js.js';
 import { bodyIn } from '../lib/body.js';
 import { perFile } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
-import { judgeApps, writes as rowsWritten, operations, adminAt, isCaller, place, find } from '../lib/app/judge.js';
-import { chain } from '../lib/app/values.js';
+import { judgeApps, writes as rowsWritten, operations, adminAt, isCaller, opaque, place, find } from '../lib/app/judge.js';
+import { schemaOf } from '../lib/app/schema.js';
+import { chain, isStr, settled } from '../lib/app/values.js';
 import { checked } from '../lib/extension.js';
 
 export const CHECK = 'client-derived-value';
@@ -65,34 +66,64 @@ function uses(tokens, a, b, req, locals) {
 
 const MONEY = /price|amount|total|cost|discount|balance|credits/i;
 const PAYING = /order|payment|checkout|invoice|purchase|charge|billing|cart|subscription|payout|wallet|credit|stripe|refund|ledger/i;
+// Where the amount is the user's to say: what they give, spend or bill.
+const THEIRS = /donat|(?:^|[^a-z])tips?(?:$|[^a-z])|pledge|gift|(?:^|[^a-z])bids?(?:$|[^a-z])|offer|expense|budget|estimate|quote|goal|invoice/i;
 const FLOW = /^(?:status|payment_?status|score|plan|tier|paid|is_?paid)$/i;
+const OWNERS = /^(?:owner_?id|user_?id)$/i;
+const ROLE = /^(?:is_?)?(?:admin|super_?user|super_?admin|staff|moderator)$/i;
+// Other names of the same: totalPrice, isStaff. A longer list than the one
+// the token reader uses, since here the value is known to reach the write.
+const named = (f) => DERIVED.test(f) || ROLE.test(f) || /^\w*(?:Price|Total|Amount|Discount|Balance|Credits|Cost)(?:Cents)?$|^\w+_(?:price|total|amount|discount|balance|credits|cost)(?:_cents)?$/.test(f);
+const ordinary = (s) => s?.type === 'choice' && !!s.values?.length && s.values.every((v) => isStr(v) && !/admin|owner|staff|moderator|root|super/i.test(v.v));
 // The fields named for a value only the server may set, among what a write
 // is given: a price where something is paid for, an owner who is not the
 // caller, a role. A status or a plan is a payment's only near a payment.
-function derivedIn(value, e, paying) {
+function derivedIn(value, e, paying, about) {
   const out = [];
-  const compared = (v) => e.facts.some((f) => f.eq && f.t && f.eq.includes(v) && f.eq.some((q) => q !== v && (isCaller(q) || !find(q, (w) => w.src))));
-  find(value, (v) => {
-    const field = v.src?.in === 'body' && v.src.path.at(-1);
-    if (field && DERIVED.test(field) && (paying || !MONEY.test(field) && !FLOW.test(field)) && !compared(v)) out.push(v);
+  const near = (q, v) => q === v || !!find(q, (w) => w === v, (w) => opaque(w) || w.k === 'x' && !w.pure && !w.conv && !HANDED.test(w.name ?? ''));
+  const compared = (v) => [...e.facts].some((f) => (f.eq ? f.t && f.eq.some((p) => near(p, v) && !/^(?:typeof|length)$/.test(p.name ?? '') && f.eq.some((q) => q !== p && (isCaller(q) || !find(q, (w) => w.src, opaque))))
+    : f.t && f.v?.k === 'x' && ['has', 'includes'].includes(f.v.name) && !!f.v.recv && !find(f.v.recv, (w) => w.src) && (f.v.args ?? []).some((a) => near(a, v))));
+  const mine = settled(value).k === 'obj' ? [...settled(value).props].filter(([, w]) => find(w, isCaller)).map(([k]) => k) : [];
+  const take = (v, field, schema) => {
+    if (!field || !named(field) || !paying && (MONEY.test(field) || FLOW.test(field)) || compared(v)) return;
+    if (MONEY.test(field) && THEIRS.test(about) && !/order|checkout|cart|purchase|wallet/i.test(about)) return;
+    // Another person named beside the caller, who is written too.
+    if (OWNERS.test(field) && mine.some((k) => !OWNERS.test(k) || k !== field)) return;
+    if ((/^roles?$/i.test(field) || FLOW.test(field)) && ordinary(schema)) return;
+    out.push({ v, field });
+  };
+  const seen = (v, depth) => find(v, (w) => {
+    if (w.k === 'any' && depth < 4) for (const a of w.alts) if (isStr(a.v) && ROLE.test(a.v.v)) for (const f of a.facts) for (const q of f.eq ?? [f.v]) if (q && f.t) find(q, (p) => { if (p.src?.in === 'body') take(p, p.src.path.at(-1), p.schema); return false; }, opaque);
+    if (!['body', 'query', 'param'].includes(w.src?.in)) return false;
+    const field = w.src.path.at(-1);
+    if (w.src.in !== 'body' && !(field && (/^roles?$/i.test(field) || ROLE.test(field) || MONEY.test(field)))) return false;
+    if (field) take(w, field, w.schema);
+    // A whole body its schema was meant to hold: the fields it lets through.
+    for (const [k, q] of fieldsOf(w.schema)) take(w, k, schemaOf(q));
     return false;
-  }, (v) => v.k === 'x' && v.call && !v.pure);
+  }, opaque);
+  seen(value, 0);
   return out;
 }
+const HANDED = /^(?:String|Number|parseInt|parseFloat|round|floor|trunc|toFixed)$/;
+const fieldsOf = (s, depth = 0) => (!s || depth > 4 ? [] : s.type === 'object' ? [...s.fields] : s.type === 'array' ? fieldsOf(schemaOf(s.of), depth + 1) : s.type === 'union' ? (s.read ?? s.of.map((v) => schemaOf(v))).flatMap((q) => fieldsOf(q, depth + 1)) : []);
 
 function judge(r, report) {
   for (const { e, op } of operations(r.trace)) {
     const pays = !op && /^(?:create|update|confirm|capture)$/.test(e.v.name ?? '') && PAYING.test(chain(e.v).map((l) => l.name).join('.'));
     if (!(op?.write || pays) || adminAt(e.facts)) continue;
-    const paying = pays || PAYING.test(`${r.path} ${op.table ?? ''}`);
-    const found = (pays ? e.v.args ?? [] : op.rows).flatMap((v) => derivedIn(v, e, paying));
+    const about = `${r.path} ${op?.table ?? ''} ${pays ? words(e.v.args ?? []) : ''}`;
+    const paying = pays || PAYING.test(`${r.path} ${op.table ?? ''} ${op.call === 'rpc' ? words(op.given) : ''}`);
+    const found = (pays ? e.v.args ?? [] : op.rows).flatMap((v) => derivedIn(v, e, paying, about));
     if (!found.length) continue;
-    const fields = [...new Set(found.map((v) => v.src.path.at(-1)))];
-    report(r, fields, [place(e), ...(found[0].file && (found[0].line !== e.line || found[0].file !== e.file) ? [place(found[0])] : [])]);
+    const fields = [...new Set(found.map((v) => v.field))];
+    const [{ v }] = found;
+    report(r, fields, [place(e), ...(v.file && (v.line !== e.line || v.file !== e.file) ? [place(v)] : [])]);
     return { found: true, judged: true };
   }
   return { found: false, judged: rowsWritten(r.trace).length > 0 };
 }
+const words = (list) => { const out = []; for (const v of list) find(v, (w) => { if (isStr(w)) out.push(w.v); return false; }); return out.join(' '); };
 
 export function run(root) {
   const findings = [];

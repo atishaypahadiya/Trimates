@@ -99,6 +99,23 @@ function importers(root, own, modules) {
   return [...all.values()];
 }
 
+// Whether a number's schema at a line is one a request is held to:
+// 'tested' when the project tests it too, 'read', 'unused' for the schema of
+// an answer or a job, or null where not every schema and route was followed,
+// or another framework may be the one that uses it.
+const OTHERS = /^(?:express|next|koa|@trpc\/server|@nestjs\/core|@hapi\/hapi|graphql|@orpc\/server)$/;
+export function schemaUse(root, file, line, field) {
+  const found = apps(root);
+  if (!found.ev?.files.get(file)?.program) return null;
+  const hit = found.web.fields.get(`${file}:${line}:${field}`);
+  if (hit !== undefined) return hit ? 'tested' : 'read';
+  const dir = projectOf(root, file);
+  if (dir === null || found.web.blurred || found.unread.length || found.routes.some((r) => r.trace.opaque || r.trace.spent)) return null;
+  let deps;
+  try { const pkg = JSON.parse(decode(readFileSync(join(root, dir, 'package.json')))); deps = Object.keys({ ...pkg.dependencies, ...pkg.devDependencies }); } catch { return null; }
+  return deps.some((d) => OTHERS.test(d)) ? null : 'unused';
+}
+
 export const EMPTY = { used: [], projects: new Set(), routes: [], unread: [], errors: [], notes: [], claimed: new Map() };
 
 function read(root) {
