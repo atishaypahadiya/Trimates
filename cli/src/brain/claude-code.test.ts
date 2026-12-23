@@ -2,13 +2,13 @@ import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, realpath
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import type { ChatMessage, StreamPart, ToolCall, ToolSpec } from './brain.js';
+import type { BrainError, ChatMessage, StreamPart, ToolCall, ToolSpec } from './brain.js';
 import { ClaudeCodeBrain, cannotTalk, talkArgs, talkEnv } from './claude-code.js';
 
 // A stand-in for claude -p that speaks the same JSON lines: it answers initialize, says what it started with,
 // and plays a turn at a time from its plan, calling Trimates' tools as Claude Code does. It logs what it was
 // given and what it heard, one JSON line each.
-type Turn = { text?: string; calls?: { name: string; input: Record<string, unknown> }[]; after?: string; permission?: boolean; foreign?: boolean; hang?: boolean };
+type Turn = { error?: string; text?: string; calls?: { name: string; input: Record<string, unknown> }[]; after?: string; permission?: boolean; foreign?: boolean; hang?: boolean };
 type Plan = { mode?: string; commands?: string[]; tools?: string[]; turns: Turn[] };
 
 const FAKE = String.raw`
@@ -40,7 +40,7 @@ async function play(t) {
     delta(t.after ?? 'done');
     out({ type: 'stream_event', event: { type: 'message_stop' } });
   }
-  out({ type: 'result', subtype: 'success', is_error: false, result: '', usage: { input_tokens: 10, output_tokens: 5 } });
+  out({ type: 'result', subtype: 'success', is_error: Boolean(t.error), result: t.error ?? '', usage: { input_tokens: 10, output_tokens: 5 } });
 }
 let buf = '';
 process.stdin.on('data', (d) => {
@@ -168,6 +168,14 @@ describe('Claude Code as the model Trimates talks to', () => {
     await brain.close();
     expect(() => process.kill(pid, 0)).toThrow();
     expect(existsSync(join(home, 'talk')) ? readdirSync(join(home, 'talk')) : []).toEqual([]);
+  });
+
+  // What claude -p --bare answers with no key (checked with 2.1.357), as bare mode becoming the default would.
+  it('says that Claude Code did not use its sign-in, and that bare mode may be why', async () => {
+    const { brain } = fake({ turns: [{ error: 'Not logged in · Please run /login' }] });
+    const error = await turn(brain, [{ role: 'user', content: 'hi' }]).catch((e: unknown) => e as BrainError);
+    expect(error).toMatchObject({ kind: 'auth' });
+    expect((error as BrainError).advice).toMatch(/did not use its sign-in.*bare mode/);
   });
 
   it('says what is wrong with a Claude Code it cannot run on', () => {

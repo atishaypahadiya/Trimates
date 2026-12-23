@@ -487,7 +487,10 @@ export class ClaudeCodeBrain implements Brain {
 }
 
 function resultError(text: string): BrainError {
-  if (/log ?in|logged in|sign ?in|authenticat|api key|oauth|401/i.test(text)) return new BrainError('auth', `Claude Code: ${text}`, 'Claude Code is not signed in, or its sign-in ran out. Run claude and sign in there (/login), then send the message again.');
+  // Bare mode, which is to become the default for claude -p, never reads a Claude plan's sign-in: a Claude Code
+  // that says it is signed in but answers this way may have made it so. Trimates does not fall back to a key.
+  if (/log ?in|logged in|sign ?in|authenticat|api key|oauth|401/i.test(text))
+    return new BrainError('auth', `Claude Code: ${text}`, `Claude Code did not use its sign-in. If running claude yourself works, this version may run claude -p without it (bare mode), which Trimates, checked with ${TESTED}, does not work around; choose another model with /model until Trimates supports it. Otherwise run claude and sign in there (/login), then send the message again.`);
   if (/rate|limit|usage|429|overloaded/i.test(text)) return new BrainError('rate', `Claude Code: ${text}`, 'Claude Code says the plan or account is at its limit. Wait, or check it in Claude Code.');
   return new BrainError('other', `Claude Code: ${text}`);
 }
