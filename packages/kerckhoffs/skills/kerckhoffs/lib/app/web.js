@@ -3,8 +3,8 @@
 // packages of lib/app/known.js. lib/app/hono.js and lib/app/fastify.js add
 // their own apps to it.
 
-import { any, con, x, nat, obj, promise, settled, isStr, fact, union, within } from './values.js';
-import { PACKAGES, authFact, hold, specOf, verifies } from './known.js';
+import { any, con, UNDEF, x, nat, obj, promise, settled, isStr, fact, union, within } from './values.js';
+import { PACKAGES, authFact, finds, hold, specOf, throwsEmpty, verifies } from './known.js';
 import { fieldOf, isSchemaLib, schemaOf } from './schema.js';
 import { Thrown } from './evaluate.js';
 
@@ -100,6 +100,7 @@ export class Web {
     for (const m of this.models) { const v = m.external?.(plain, path, ev, spec); if (v) return v; }
     if (path.length === 1 && Object.hasOwn(PACKAGES, plain)) {
       const make = PACKAGES[plain][path[0]];
+      if (make?.make) return nat(path[0], () => UNDEF, { make: make.make, from: plain });
       if (typeof make === 'function') {
         const key = `${plain}:${path[0]}`;
         if (!this.tables.has(key)) this.tables.set(key, nat(path[0], (e, args, node) => make(args, e, this, node), { from: plain, factory: true }));
@@ -220,6 +221,8 @@ export class Web {
     return /Async$/.test(f.name) ? promise(r) : r;
   }
 
+  throwsEmpty(v) { return throwsEmpty(v); }
+  finds(v, nothing) { return finds(v, nothing); }
   exports(v, mod, ev) { if (v.k === 'obj') this.host(v.props.get('fetch')); for (const m of this.models) m.exports?.(v, mod, ev); }
   // A limiter of a package's own that the project makes, to be asked by hand.
   built(v, node, ev) { if (/^(?:Ratelimit|RateLimiter\w*)$/.test(v.name ?? '') && /ratelimit|rate-limit/i.test(v.ext?.spec ?? '') && node) this.limiters.push({ name: v.name, made: v, ...ev.at(node) }); }

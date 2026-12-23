@@ -665,7 +665,7 @@ export class Evaluator {
     }
     if (n.type === 'BinaryExpression') {
       if (['===', '!==', '==', '!='].includes(n.operator)) {
-        const t = this.equal(this.expr(n.left, env), this.expr(n.right, env), [n.left, n.right], env);
+        const t = this.equal(this.expr(n.left, env), this.expr(n.right, env), [n.left, n.right], env, n.operator.length === 3);
         return n.operator[0] === '!' ? { T: t.F, F: t.T, onT: t.onF, onF: t.onT } : t;
       }
       if (n.operator === 'instanceof') {
@@ -698,6 +698,8 @@ export class Evaluator {
     }
     const t = truth(v);
     if (t !== null) return t ? { T: NONE, F: null } : { T: null, F: NONE };
+    // Asked before, and nothing it was read from can change on the way.
+    if (this.trace && v.k === 'x' && v.id) for (const known of [true, false]) if (this.facts.has?.(`v${v.id}:${known}`)) return known ? { T: NONE, F: null } : { T: null, F: NONE };
     return { T: this.implied(v, true), F: this.implied(v, false) };
   }
 
@@ -708,7 +710,7 @@ export class Evaluator {
     return [fact({ v, t })];
   }
 
-  equal(a, b, nodes = null, env = null) {
+  equal(a, b, nodes = null, env = null, strict = false) {
     if (a.k === 'c' && b.k === 'c') return a.v === b.v ? { T: NONE, F: null } : { T: null, F: NONE };
     if (a.k === 'tpl' && isStr(b) && !could(a, b.v) || b.k === 'tpl' && isStr(a) && !could(b, a.v)) return { T: null, F: NONE };
     if (b.k === 'any' || a.k === 'any') {
@@ -721,6 +723,8 @@ export class Evaluator {
         return { facts: meetAll(can.map((e) => union(e.q.facts, e.t[k]))), on: cell && !cell.imp && can.length < u.alts.length ? () => this.field(cell, 'v', any(can.map((e) => e.q))) : null };
       };
       const T = side('T');
+      // The whole of it is the other, whichever it was.
+      if (T && this.trace && o.k === 'x') T.facts = union(T.facts, [fact({ eq: [u, o], t: true })]);
       const F = side('F');
       return { T: T && T.facts, F: F && F.facts, onT: T?.on, onF: F?.on };
     }
@@ -729,7 +733,9 @@ export class Evaluator {
     // What a request meets is the app in production: a way open only to a
     // developer's own machine is no way in.
     if (c && this.trace && MODE.test(o.name ?? '') && (o.recv?.env || o.recv?.name === 'process.env')) {
-      if (/^prod(?:uction)?$/i.test(c.v)) return { T: [fact({ eq: [o, c], t: true })], F: null };
+      // Only a mode that nobody set, or staging, is not 'production' and not a
+      // developer's either: what is let by there is said, not passed over.
+      if (/^prod(?:uction)?$/i.test(c.v)) return { T: [fact({ eq: [o, c], t: true })], F: [fact({ is: 'maybe', how: `mode:${idOf(o)}`, mode: true, why: `it is let by unless ${o.name} is ${JSON.stringify(c.v)}, and what ${o.name} is where it runs could not be told` })] };
       if (/^(?:dev(?:elopment)?|local|test(?:ing)?|ci)$/i.test(c.v)) return { T: null, F: [fact({ eq: [o, c], t: false })] };
     }
     if (c) {
@@ -740,6 +746,8 @@ export class Evaluator {
         if (is) return is === c.v ? { T: NONE, F: null } : { T: null, F: NONE };
         return { T: [fact({ v: t, t: true }), fact({ eq: [o, c], t: true })], F: [fact({ eq: [o, c], t: false })] };
       }
+      // `=== null` says nothing of a look-up that finds undefined.
+      if (strict && this.trace && (c.v === null || c.v === undefined) && o.k === 'x' && this.fw.finds?.(o, c.v) === false) return { T: [fact({ eq: [o, c], t: true })], F: [fact({ eq: [o, c], t: false })] };
       if (c.v === null || c.v === undefined || c.v === false) { const t = this.holds(o); return c.v === false && o.k === 'x' && !o.when ? { T: t.F && union(t.F, [fact({ eq: [o, c], t: true })]), F: t.T } : { T: t.F, F: t.T }; }
       if (c.v === true) return this.holds(o);
       const t = truth(o);
@@ -748,10 +756,16 @@ export class Evaluator {
       return { T: [fact({ eq: [o, c], t: true }), ...(c.v ? [fact({ v: o, t: true })] : [])], F: [fact({ eq: [o, c], t: false })] };
     }
     if (idOf(a) === idOf(b)) return { T: NONE, F: null };
+    // session?.userId === c.req.query('userId'): with neither, both are
+    // undefined, and equal.
+    const maybeNone = nodes?.map((n, i) => [bare(n), i ? b : a, i ? a : b]).some(([n, p, q]) => n.type === 'OptionalMemberExpression' && q.src && !q.src.valid && !this.known(p.recv));
+    if (maybeNone) return { T: [{ ...fact({ eq: [a, b], t: true }), key: `e?${[a, b].map(idOf).sort().join('=')}`, loose: true }], F: [fact({ eq: [a, b], t: false })] };
     return { T: [fact({ eq: [a, b], t: true })], F: [fact({ eq: [a, b], t: false })] };
   }
 
-  // ---- Expressions ----
+  // Whether something was found to be there: a value, or what it was read from.
+  known(v) { for (let at = v; at; at = at.recv) if (at.always || this.facts.some((f) => f.v === at && f.t)) return true; return !v; }
+
 
   // As for a value used at once: an alternative's facts are not needed.
   expr(node, env, name = null) {
@@ -890,7 +904,7 @@ export class Evaluator {
       for (const a of v.alts) { const w = settled(a.v); out.push(...alts(w).map((b) => ({ v: b.v, facts: union(a.facts, b.facts) }))); }
       return any(out);
     }
-    if (v.k !== 'p') { if (v.k === 'x') waited.add(v); return v; }
+    if (v.k !== 'p') { if (v.k === 'x') { waited.add(v); if (this.trace && this.fw.throwsEmpty?.(v)) this.facts = union(this.facts, [fact({ is: 'came', how: `came:${idOf(v)}`, by: v })]); } return v; }
     if (v.throws) throw new Thrown(v.throws);
     const w = settled(v);
     for (const a of alts(w)) if (a.v.k === 'x') waited.add(a.v);
@@ -1053,6 +1067,7 @@ export class Evaluator {
         }
         const m = methodOf(this, o, k);
         if (m) return m;
+        if (o.foreign && k !== null) { const v = k === 'env' ? x({ name: 'env', env: true, always: true }) : x({ name: k, recv: x({ name: o.foreign.name ?? 'base', always: true }) }); o.props.set(k, v); return v; }
         if (o.spread.length) return any(o.spread.map((s) => ({ v: s.computed ? x({ name: k, deps: s.deps }) : this.member(s, key, node, true), facts: NONE })));
         return UNDEF;
       }
@@ -1155,7 +1170,7 @@ export class Evaluator {
     this.emit('call', node, { v });
     if (f.missing && this.trace) this.lost(f.why, node, { given: args });
     // What a sign-in library is configured with runs when it decides, not here.
-    const fns = SIGN_IN.test(f.ext?.spec ?? '') ? [] : args.flatMap((a) => (a.k === 'obj' ? [...a.props.values()] : [a])).filter((a) => a.k === 'fn');
+    const fns = SIGN_IN.test(f.ext?.spec ?? '') && !/firestore|database/.test(f.ext.spec) ? [] : args.flatMap((a) => (a.k === 'obj' ? [...a.props.values()] : [a])).filter((a) => a.k === 'fn');
     const results = [];
     for (const g of fns) {
       this.ways([{ facts: [fact({ is: 'within', how: `within:${idOf(v)}`, call: v })], run: () => { results.push(settled(this.enter(g, g.node.params.map((p, i) => x({ name: p.name ?? 'argument', param: i, recv: undefined, deps: [f.recv ?? v], from: f, ...(f.err && i === 0 ? { err: true } : {}) })), node))); return null; } }, { run: null }], 'a callback');
@@ -1348,10 +1363,12 @@ export class Evaluator {
     if (f.k !== 'cls') { const v = this.unknownCall(f, args, node); v.made = true; if (this.trace) v.fresh = true; else this.fw.built?.(v, node, this); return v; }
     let base = f;
     while (base.sup) base = base.sup;
-    const self = (base.base && this.fw.construct?.(base.base, args, this, node)) || obj();
+    const self = (base.base && this.fw.construct?.(base.base, args, this, node)) || Object.assign(obj(), base.base ? { foreign: base.base } : {});
     self.cls = f;
     if (base.base) self.based = base.base;
-    this.init(self, f, args, node);
+    const was = this.inside;
+    if (/^DurableObject$|^Agent$|^McpAgent$/.test(base.base?.name ?? '')) this.inside = f.name ?? base.base.name;
+    try { this.init(self, f, args, node); } finally { this.inside = was; }
     return self;
   }
 

@@ -21,15 +21,19 @@ const SECRETISH = /token|secret|signature|\bsig\b|hmac|\botp\b|passw|passcode|pa
 const NOT_SECRET = /idempot|captcha|turnstile|csrf|xsrf|\bauthor(?!i)|publishable|public|page|cursor|content|^sec-|promo|coupon|country|language|zip|post_?code|error|status/i;
 const secretish = (name) => SECRETISH.test(name) && !NOT_SECRET.test(name);
 
+const PLAIN_COOKIE = /^(?:\w+[-_.])?(?:user|account|workspace|org(?:ani[sz]ation)?|tenant|team|member|customer|profile)[-_]?id$|^(?:uid|visitor\w*|workspace|tenant|theme|locale|lang(?:uage)?|currency|consent|cart(?:[-_]?id)?)$/i;
 const isInput = (v) => v.k === 'x' && !!v.src && !v.verified;
 // Something the caller proves who they are with.
 export function credential(v) {
   if (v.cred || v.k === 'ctx' || v.k === 'hreq' || v.session) return true;
   if (!isInput(v)) return false;
   const { in: where, path } = v.src;
-  if (where === 'cookie') return true;
+  // An id kept in a cookie nobody signed is what the visitor says they are.
+  if (where === 'cookie') return !PLAIN_COOKIE.test(path[0] ?? '');
   if (where === 'header') return !path.length || secretish(path[0]);
-  return secretish(path.at(-1) ?? '') && !(where === 'param' && /^key$/i.test(path.at(-1)));
+  const name = path.at(-1) ?? '';
+  // /sessions/:sessionId names a row, as any id in a path does.
+  return secretish(name) && !(where === 'param' && (/^key$/i.test(name) || /(?:session|ticket|challenge|auth\w*)_?id$/i.test(name)));
 }
 const opens = (v) => v.k === 'ctx' || v.k === 'hreq' || !!v.cred;
 // The claims of a token read without checking its signature: anyone can
@@ -49,7 +53,7 @@ const ownCredential = reaches((v) => credential(v) && v.src?.in !== 'body' && v.
 const askedWith = reaches((v) => credential(v) && v.src?.in !== 'body');
 export const find = (v, f, stop = null) => { for (const w of within(v, (q) => opens(q) || !!stop?.(q))) if (f(w)) return w; return null; };
 // A digest or an encoding of a value still says which value it was.
-const CARRIES = /^(?:digest|update|createHash|createHmac|encode|encodeInto|from|getRandomValues|alloc|concat|copy|Uint8Array|Uint16Array|Uint32Array|DataView|Buffer|TextEncoder|Sha256|sha256|sha512|sha1|md5|hash|toHex|encodeHex|bytesToHex|hex)$/;
+export const CARRIES = /^(?:digest|update|createHash|createHmac|encode|encodeInto|from|getRandomValues|alloc|concat|copy|Uint8Array|Uint16Array|Uint32Array|DataView|Buffer|TextEncoder|Sha256|sha256|sha512|sha1|md5|hash|toHex|encodeHex|bytesToHex|hex)$/;
 const outside = (v) => v.k === 'x' && v.call && !v.pure && !CARRIES.test(v.name ?? '');
 
 // Whether a value could only come back good from a check of what the caller
@@ -70,9 +74,21 @@ function prove(v) {
     if (!outside(w)) continue;
     const given = [...(w.args ?? []), ...(w.recv && !w.recv.ext ? [w.recv] : [])];
     if (!given.some(hasCredential)) continue;
+    if (byName(w)) { decoded = true; continue; }
     if (w.url || HARMLESS.test(specOf(w) ?? '') || ofText(w) || SHAPE.test(w.name ?? '')) decoded = true; else if (!asides(w)) return 'yes';
   }
   return decoded ? 'decoded' : null;
+}
+// A product by its code, a setting by its key: the word is a secret only
+// where what it finds is one.
+const PLAIN_WORD = /^(?:code|key|pin)$/i;
+const plainWord = reaches((v) => isInput(v) && ['body', 'query', 'param'].includes(v.src.in) && PLAIN_WORD.test(v.src.path.at(-1) ?? ''));
+const properly = reaches((v) => credential(v) && !(isInput(v) && ['body', 'query', 'param'].includes(v.src.in) && PLAIN_WORD.test(v.src.path.at(-1) ?? '')), (v) => outside(v));
+const KEEPS_SECRETS = /user|account|member|invit|verif|reset|confirm|device|client|grant|licen|access|share/i;
+function byName(w) {
+  const op = dataOp(w);
+  if (!op?.table || secretish(op.table) || KEEPS_SECRETS.test(op.table)) return false;
+  return op.given.some(plainWord) && !op.given.some(properly);
 }
 const SHAPE = /^(?:split|atob|parse|safeParse|validate|isValid\w*|is[A-Z]\w*)$/;
 // A call that is given the credential for something else: to count it, to
@@ -89,26 +105,33 @@ function asides(w) {
 
 // Results that are there whatever was found: a list, a response, a wrapper
 // around null, a promise nobody waited for. Testing one proves nothing.
-const LISTS = /^(?:select\w*|from|where|and|limit|offset|orderBy|\w*[jJ]oin|groupBy|having|returning|values|findMany|findAll|find|all|many|manyOrNone|query|queryObject|queryArray|execute|run|exec|\$queryRaw\w*|\$executeRaw\w*|sql|toArray|scan|updateMany|deleteMany)$/;
+const names = (v) => chain(v).map((l) => l.name ?? '');
+const LISTS = /^(?:findBy|findAndCount\w*|findOrCreate|raw|select\w*|from|where|and|limit|offset|orderBy|\w*[jJ]oin|groupBy|having|returning|values|findMany|findAll|find|all|many|manyOrNone|query|queryObject|queryArray|execute|run|exec|\$queryRaw\w*|\$executeRaw\w*|sql|toArray|scan|updateMany|deleteMany)$/;
 const SYNC = /^(?:better-sqlite3|node:sqlite|bun:sqlite|bun)$/;
 const WRAPPED = [
   { spec: /^(?:lucia|@lucia-auth\/.*)$/, name: /^validate/ }, { spec: /clerk/, name: /^(?:getAuth|auth|authenticateRequest)$/ },
-  { spec: /^@hono\/(?:clerk-auth|session)$/, name: /./ },
+  { spec: /^@hono\/(?:clerk-auth|session)$/, name: /./ }, { spec: /clerk/, name: /^toAuth$/ }, { spec: /^iron-session/, name: /^getIronSession$/ },
+  { spec: /^@workos-inc\//, name: /^(?:authenticate|loadSealedSession|refresh)$/ }, { spec: /better-auth/, name: /^(?:verifyApiKey|hasPermission)$/ }, { spec: /unkey/, name: /./ },
 ];
-const wraps = (v) => chain(v).some((l) => l.name === 'auth') && /^get(?:User|Session|Claims)$/.test(v.name ?? '') || WRAPPED.some((r) => r.spec.test(specOf(v) ?? '') && r.name.test(v.name ?? ''));
+const inWhole = (v) => (v.args ?? []).some((a) => a.k === 'obj' && ['returnHeaders', 'asResponse', 'returnStatus'].some((k) => a.props.get(k)?.v === true));
+const wraps = (v) => !!v.call && inWhole(v) || chain(v).at(-2)?.name === 'auth' && /^get(?:User|Session|Claims)$/.test(v.name ?? '') || WRAPPED.some((r) => r.spec.test(specOf(v) ?? '') && r.name.test(v.name ?? ''));
 export function always(v) {
   if (v.k !== 'x' || v.when) return v.k !== 'any' && v.k !== 'c' && v.k !== 'tpl' && v.k !== 'x';
   if (v.call) {
-    if (v.name === 'fetch' && !v.recv) return true;
+    if (v.name === 'fetch' && (!v.recv || v.recv.recv?.env || v.recv.env)) return true;
     if (wraps(v)) return true;
     const op = dataOp(v);
     if (!op) return LIMIT_WORD.test(chain(v).slice(0, -1).map((l) => l.name ?? '').join(' ')) && v.name === 'limit';
     if (op.spec && DB.test(op.spec) && !SYNC.test(op.spec) && !waited.has(v)) return true;
+    if (v.name === 'get' && names(v).some((n) => /^(?:collection|collectionGroup|doc)$/.test(n))) return true;
+    if (op.write && /^(?:updateOne|updateMany|deleteOne|deleteMany|replaceOne|findOrCreate|executeTakeFirst|upsert)$/.test(v.name ?? '')) return true;
+    if (/^(?:ttl|pttl)$/.test(v.name ?? '')) return true;
     if (v.name === 'hgetall' && !/upstash/.test(op.spec ?? '')) return true;
     return !!v.tagged || LISTS.test(v.name ?? '') && (!!op.spec || v.name !== 'find');
   }
   const { recv } = v;
   if (!recv?.call) return false;
+  if (v.name === '0' && recv.name === 'findOrCreate') return true;
   if (v.name === 'data') return wraps(recv) || !!dataOp(recv) && /supabase/.test(specOf(recv) ?? '') && !/^(?:single|maybeSingle)$/i.test(recv.name ?? '');
   if (/^(?:rows|results|meta|headers|status)$/.test(v.name ?? '')) return !!dataOp(recv) || recv.name === 'fetch';
   return false;
@@ -131,7 +154,13 @@ export const namesCaller = reaches(isCaller);
 // they were given), made one way or another.
 keepEither('caller', (f) => (f.is === 'caller' || f.t && (f.eq ?? [f.v]).some((v) => v && namesCaller(v)) ? f : null));
 
-const FAILS = /^(?:err|error|errors|issues|expired|invalid|revoked|banned)$/i;
+const FAILS = /^(?:err|error|errors|issues|expired|invalid|revoked|banned|empty)$/i;
+// That a caller is not banned is true of nobody at all; and a question that
+// found no row is no error.
+const REFUSED = /^(?:err|error|errors|issues|invalid|empty)$/i;
+const quietly = (v) => /unkey/.test(specOf(v) ?? '') || !!dataOp(v) && !/^(?:single|get)$/.test(v.name ?? '');
+// What a service answered, whatever its status was: an error has a body too.
+const bodyOf = (v) => v?.k === 'x' && !!v.call && v.name === 'json' && v.recv?.k === 'x' && v.recv.name === 'fetch';
 const fromRequest = showsInput;
 const constant = (v) => v.k === 'c';
 
@@ -172,6 +201,7 @@ function authFrom(f) {
   if (f.is === 'auth' && f.ways?.some((w) => w.empty)) return authFrom({ ...f, ways: f.ways.filter((w) => !w.empty) });
   if (f.is === 'auth' && f.ways) return { how: f.ways.map((w) => w.how).join(' or '), by: x({ name: 'either', deps: f.ways.map((w) => w.by).filter(Boolean) }), ways: f.ways, kind: f.ways.every((w) => w.kind === 'secret') ? 'secret' : f.ways.find((w) => w.kind !== 'secret').kind };
   if (f.is === 'auth') return f.against && constant(f.against) && !f.against.v ? null : { how: f.how, by: f.by ?? null, cookie: !!f.cookie, kind: f.against ? 'secret' : f.how === 'verified' ? 'token' : 'middleware' };
+  if (f.is === 'came') return proof(f.by) === 'yes' ? { how: 'a check of the caller', by: f.by, kind: 'user' } : null;
   if (f.is === 'ip') { const h = f.from && find(f.from, (w) => w.src?.in === 'header'); return h && !/^cf-connecting-ip$/.test(h.src.path[0] ?? '') ? null : { how: 'an address allow-list', kind: 'secret', place: true }; }
   if (!f.eq && !f.v) return null;
   const got = found(f);
@@ -180,7 +210,7 @@ function authFrom(f) {
     return proof(got) === 'yes' && !f.typeOf ? { how: 'a check of the caller', by: got, kind: 'user' } : null;
   }
   if (f.eq) {
-    if (!f.t) return null;
+    if (!f.t || f.loose) return null;
     const [a, b] = f.eq;
     if (f.eq.some(TYPEOF)) return null;
     // The differences of two texts, added up: none.
@@ -188,6 +218,7 @@ function authFrom(f) {
     const pair = sum && find(sum, (w) => w.op === '^')?.deps;
     if (pair) return pair.some(showsBytes) && pair.some((v) => !fromRequest(v)) ? { how: 'a shared secret', by: sum, kind: 'secret' } : null;
     for (const [p, q] of [[a, b], [b, a]]) {
+      if (p.k === 'any' || q.k === 'any') continue;
       if (constant(q) && (q.v === '' || q.v === null || q.v === undefined)) continue;
       if (COUNTS.test(p.name ?? '') || PLACES.test(p.name ?? '')) continue;
       if (p.name === 'certVerified' && isStr(q) && q.v === 'SUCCESS') return { how: 'a client certificate', by: p, kind: 'secret' };
@@ -199,16 +230,19 @@ function authFrom(f) {
   const { v, t } = f;
   // What a check hands to the function it is given: an error, or the claims.
   if (v.k === 'x' && v.from && verifies(v.from) && v.param !== undefined) return (v.param === 0 ? !t : t) ? { how: 'verified', by: v, kind: 'token' } : null;
-  if (!t) return FAILS.test(v.name ?? '') && v.recv && proof(v.recv) === 'yes' ? { how: 'a check of the caller', by: v.recv, kind: 'user' } : null;
+  if (!t) return REFUSED.test(v.name ?? '') && v.recv && !quietly(v.recv) && proof(v.recv) === 'yes' ? { how: 'a check of the caller', by: v.recv, kind: 'user' } : null;
   if (FAILS.test(v.name ?? '') || COMPARES[v.op] && v.deps.some((d) => COUNTS.test(d.name ?? ''))) return null;
+  if (bodyOf(v)) return null;
   if (listed(v) || v.name === '0' && holdsKey(v.recv)) return { how: 'a list of keys', by: v, kind: 'secret' };
-  return proof(v) === 'yes' && !always(v) ? { how: 'a check of the caller', by: v, kind: 'user' } : null;
+  const shared = v.k === 'x' && /equal|compare/i.test(v.name ?? '') && [...v.args ?? [], ...v.deps ?? []].some((a) => envSecret(a) && !fromRequest(a));
+  return proof(v) === 'yes' && !always(v) ? { how: 'a check of the caller', by: v, kind: shared ? 'secret' : 'user' } : null;
 }
 
 // (header ?? '') === env.KEY: with no header, only a secret left unset lets
 // anyone by. Beside a real proof that is no way in; alone it proves nothing.
 const unset = (f) => !!f.eq && f.t && f.eq.some((v) => v.k === 'c' && (v.v === '' || v.v === undefined || v.v === null)) && f.eq.some((v) => v.k !== 'c' && isEnv(v) && !hasInput(v));
 keepEither('auth', (f) => { const a = authFrom(f) ?? (unset(f) ? { how: 'a secret that is not set', by: null, kind: 'secret', empty: true } : null); return a && { key: f.key, fact: f, ...a }; });
+keepEither('mode', (f) => (f.mode || f.is === 'limit' && !f.some || authFrom(f) ? { key: f.key, fact: f, empty: !f.mode } : null));
 keepEither('limit', (f) => (f.is === 'limit' && !f.some ? f : null));
 // Everything the facts say of the caller, the one that names them first: a
 // key every client holds, or an address, does not say which user asks.
@@ -221,6 +255,8 @@ const PLAIN = /^(?:logger|cors|compress|etag|cache|timing|serveStatic|poweredBy|
 // The calls of a trace that are given a credential and may decide on it.
 function asks(trace) {
   trace.asks ??= trace.events.map((e, i) => ({ e, i })).filter(({ e }) => {
+    // better-auth's own look at the session: it answers, and refuses nobody.
+    if (/^(?:getSession|hasPermission)$/.test(e.v.name ?? '') && /better-auth/.test(specOf(e.v) ?? '')) return false;
     if (e.type !== 'call' || dataOp(e.v) || wraps(e.v) || asides(e.v) || verifies(e.v) || unchecked(e.v) || HARMLESS.test(specOf(e.v) ?? '')) return false;
     const { v } = e;
     return (v.missing || AUTHISH.test(`${v.name ?? ''} ${specOf(v) ?? ''}`)) && (v.args ?? []).some(askedWith);
@@ -229,6 +265,18 @@ function asks(trace) {
 }
 // Whether the caller is known where these facts hold: { ok, how, kind },
 // { maybe } with the reason it could not be told, or { none }.
+// Prisma and TypeORM leave out a condition that is undefined: with no cookie,
+// the first row there is.
+const FIRST = /^(?:findFirst|findOne|findOneBy)$/;
+function unasked(a, facts) {
+  const v = a.by;
+  if (v?.k !== 'x' || !v.call || !FIRST.test(v.name ?? '') || !/^(?:@prisma\/|\.prisma\/|typeorm$)/.test(specOf(v) ?? '')) return false;
+  const [o] = v.args ?? [];
+  const where = o?.k === 'obj' ? settled(o.props.get('where') ?? o) : null;
+  if (where?.k !== 'obj' || where.spread.length) return false;
+  const all = [...where.props.values()].map(settled);
+  return all.length > 0 && all.some((w) => w.src && isInput(w) && !w.src.valid) && all.every((w) => w.k === 'c' || w.src && !w.src.valid && ![...facts].some((f) => f.v === w && f.t));
+}
 const decided = new WeakMap();
 export function authAt(trace, facts, before = Infinity) {
   if (!decided.has(trace)) decided.set(trace, new Map());
@@ -239,8 +287,10 @@ export function authAt(trace, facts, before = Infinity) {
 }
 function decide(trace, facts, before) {
   let decoded = null;
-  const known = authIn(facts);
+  const known = authsIn(facts).find((a) => !unasked(a, facts));
   if (known) return { ok: true, ...known };
+  for (const f of facts) if (f.is === 'mode' && f.ways.some((w) => w.fact.mode) && f.ways.some((w) => authFrom(w.fact))) return { maybe: f.ways.find((w) => w.fact.mode).fact.why };
+  for (const f of facts) if (f.v && f.t && bodyOf(f.v) && proof(f.v) === 'yes') return { maybe: `whether ${f.v.file}:${f.v.line} gets an empty answer for a caller nobody knows could not be told: its status is not looked at` };
   for (const f of facts) if (f.v && f.t && proof(f.v) === 'decoded') decoded = f;
   for (const f of facts) {
     if (f.is === 'maybe' && !PLAIN.test(f.name ?? '')) return { maybe: f.why };
@@ -273,7 +323,7 @@ function ranked(f) {
   return passes.includes(false);
 }
 
-const ADMINISH = /^(?:is_?)?(?:admin|staff|superuser|super_?admin|moderator|root|operator|maintainer)/i;
+const ADMINISH = /^(?:is_?)?(?:admin|staff|superuser|super_?admin|moderator|root(?![a-z])|operator|maintainer)/i;
 // Whether only an administrator gets here: by a role checked on the caller.
 // The path says who a route is meant for, never who gets in.
 export const adminAt = (facts) => facts.some((f) => (f.eq && f.t && f.eq.some((v) => isStr(v) && ADMINISH.test(v.v)) && f.eq.some((v) => proof(v) === 'yes'))
@@ -284,10 +334,10 @@ export const adminAt = (facts) => facts.some((f) => (f.eq && f.t && f.eq.some((v
 
 // ---- Data ----
 
-const DB = /^(?:drizzle-orm(?:\/.*)?|@prisma\/.*|\.prisma\/.*|kysely(?:-.*)?|mongoose|mongodb|pg|pg-promise|postgres|slonik|mysql2?(?:\/.*)?|better-sqlite3|sqlite3?|node:sqlite|bun:sqlite|bun|@libsql\/.*|@neondatabase\/.*|@supabase\/.*|@planetscale\/.*|typeorm|sequelize|knex|objection|@mikro-orm\/.*|firebase-admin(?:\/.*)?|@google-cloud\/(?:firestore|datastore)|@aws-sdk\/(?:client|lib)-dynamodb|faunadb|@upstash\/redis|ioredis|redis|convex(?:\/.*)?|dexie|nedb|@vercel\/(?:postgres|kv)|@databases\/.*|surrealdb|edgedb|gel|@electric-sql\/.*|drizzle-.*)$/;
+const DB = /^(?:@aws-sdk\/lib-dynamodb|drizzle-orm(?:\/.*)?|@prisma\/.*|\.prisma\/.*|kysely(?:-.*)?|mongoose|mongodb|pg|pg-promise|postgres|slonik|mysql2?(?:\/.*)?|better-sqlite3|sqlite3?|node:sqlite|bun:sqlite|bun|@libsql\/.*|@neondatabase\/.*|@supabase\/.*|@planetscale\/.*|typeorm|sequelize|knex|objection|@mikro-orm\/.*|firebase-admin(?:\/.*)?|@google-cloud\/(?:firestore|datastore)|@aws-sdk\/(?:client|lib)-dynamodb|faunadb|@upstash\/redis|ioredis|redis|convex(?:\/.*)?|dexie|nedb|@vercel\/(?:postgres|kv)|@databases\/.*|surrealdb|edgedb|gel|@electric-sql\/.*|drizzle-.*)$/;
 const DB_NAME = /^(?:db|database|prisma|drizzle|knex|sql|pool|conn|connection|supabase\w*|orm|em|tx|trx|pg|mongo|sqlite|repo|repository|\w*(?:Repo|Repository|Collection|Db|DB|Dao|DAO|Prisma|Supabase|Pool))$/;
-const WRITE = /^(?:insert|insertOne|insertMany|insertInto|insertAndFetch|update|updateOne|updateMany|updateTable|updateManyAndReturn|upsert|delete|deleteOne|deleteMany|deleteFrom|remove|destroy|create|createMany|createManyAndReturn|save|findByIdAndUpdate|findByIdAndDelete|findOneAndUpdate|findOneAndDelete|findOneAndReplace|findByIdAndRemove|replaceOne|bulkWrite|bulkCreate|softDelete|hset|incr|del|unlink|setDoc|addDoc|updateDoc|deleteDoc|rpc)$/;
-const READ = /^(?:select|selectFrom|selectDistinct|from|find|findOne|findMany|findFirst|findFirstOrThrow|findUnique|findUniqueOrThrow|findById|findByPk|findAll|findAndCountAll|get|getAll|first|all|one|oneOrNone|many|count|aggregate|collection|doc|scan|hgetall)$/;
+const WRITE = /^(?:nativeDelete|nativeUpdate|nativeInsert|hdel|hincrby|hincrbyfloat|incrby|incrbyfloat|decr|decrby|softRemove|recursiveDelete|removeAndFlush|persistAndFlush|patch|patchAndFetch\w*|insert|insertOne|insertMany|insertInto|insertAndFetch|update|updateOne|updateMany|updateTable|updateManyAndReturn|upsert|delete|deleteOne|deleteMany|deleteFrom|remove|destroy|create|createMany|createManyAndReturn|save|findByIdAndUpdate|findByIdAndDelete|findOneAndUpdate|findOneAndDelete|findOneAndReplace|findByIdAndRemove|replaceOne|bulkWrite|bulkCreate|softDelete|hset|incr|del|unlink|setDoc|addDoc|updateDoc|deleteDoc|rpc)$/;
+const READ = /^(?:findOrCreate|ttl|pttl|hget|findOneBy|findOneByOrFail|findOneOrFail|findBy|executeTakeFirst|executeTakeFirstOrThrow|select|selectFrom|selectDistinct|from|find|findOne|findMany|findFirst|findFirstOrThrow|findUnique|findUniqueOrThrow|findById|findByPk|findAll|findAndCountAll|get|getAll|first|all|one|oneOrNone|many|count|aggregate|collection|doc|scan|hgetall)$/;
 const RUNS = /^(?:query|queryObject|queryArray|execute|exec|run|raw|unsafe|prepare|all|get|first|none|one|any|many|manyOrNone|oneOrNone|result|\$queryRaw|\$executeRaw|\$queryRawUnsafe|\$executeRawUnsafe|sql|values|batch)$/;
 export const WRITE_SQL = /^\s*(?:with\b[\s\S]*?\)\s*)?(?:insert|update|delete|upsert|merge|truncate|replace\s+into)\b/i;
 const ANY_SQL = /^\s*(?:select|insert|update|delete|with|merge|replace|truncate)\b[\s\S]*\b(?:from|into|set|values|where|table)\b|^\s*select\b/i;
@@ -315,12 +365,20 @@ function readOp(v) {
   const links = chain(v);
   const names = links.map((l) => l.name ?? '');
   if (names.some((n) => HASHES.test(n))) return null;
-  const spec = links.map((l) => l.v.ext?.spec).find(Boolean) ?? null;
+  const from = links[0].v.from;
+  const spec = links.map((l) => l.v.ext?.spec).find(Boolean) ?? (from ? specOf(from) : null);
+  if (/dynamodb/.test(spec ?? '')) { const c = command(v, links, spec); if (c) return c; }
   const calls = links.filter((l) => l.args);
   const texts = calls.filter((l) => RUNS.test(l.name ?? '') || l.v.tagged).flatMap((l) => l.args.slice(0, 1).flatMap((a) => alts(a.k === 'x' && (a.tagged || a.call) ? a.args?.[0] ?? a : a.k === 'obj' ? a.props.get('sql') ?? a.props.get('text') ?? a : a).map((q) => shape(q.v)))).filter(Boolean);
   const sql = texts.find((t) => ANY_SQL.test(t)) ?? null;
   const env = links[0].v.env || links[0].v.k === 'x' && links[0].v.name === 'env';
   const isDb = sql || (spec ? DB.test(spec) || !HARMLESS.test(spec) && (DB_NAME.test(links.find((l) => l.v.ext)?.v.ext.path.at(-1) ?? '') || BUILT(links)) : names.some((n) => DB_NAME.test(n))) || (env && names.some((n) => /^(?:prepare|batch)$/.test(n))) || (env && calls.some((l) => ['put', 'delete'].includes(l.name) || l.name === 'get' && prefixed(l.args[0])) && !names.some((n) => /limit/i.test(n)));
+  const inside = !spec && names.includes('storage') && names.some((n) => /^(?:ctx|state)$/.test(n)) && /^(?:get|put|delete|deleteAll|list)$/.test(v.name ?? '');
+  if (inside) return { write: /^(?:put|delete)/.test(v.name), verb: v.name, table: prefixed(v.args?.[0]) ? v.args[0].parts[0].match(/^\w+/)[0].toLowerCase() : null, columns: null, sql: null, links, spec: null, call: v.name, rows: v.name === 'put' ? v.args.slice(1) : [], keyed: v.name === 'put', given: v.args ?? [] };
+  const deno = names.includes('openKv') && ['set', 'delete', 'get', 'list'].includes(v.name);
+  const remote = env && !!v.call && REMOTE.test(v.name ?? '');
+  const byId = env && v.name === 'get' && links.length < 5 && !!v.args?.[0]?.src || env && v.name === 'list' && v.args?.[0]?.k === 'obj' && v.args[0].props.has('prefix');
+  if (remote || deno || byId) return { write: remote || ['set', 'delete'].includes(v.name), verb: remote ? v.name.match(REMOTE)[1] : v.name, table: byId ? links.at(-2)?.name?.toLowerCase() ?? null : null, columns: null, sql: null, links, spec: null, call: v.name, rows: remote ? [...v.args] : v.name === 'set' ? v.args.slice(1) : [], keyed: v.name === 'set', given: v.args ?? [] };
   if (!isDb) return null;
   // auth.admin.createUser and friends are the auth service, not a table.
   if (names.includes('auth') && !sql) return null;
@@ -330,6 +388,22 @@ function readOp(v) {
   if (!write && !sql && !calls.some((l) => READ.test(l.name ?? ''))) return null;
   const { table, columns } = tableOf(links, sql);
   return { write, verb: verb ?? writer?.name ?? 'select', table, columns, sql, links, spec, call: writer?.name ?? calls.at(-1)?.name ?? 'query', rows: write ? rowsOf(calls, sql) : [], keyed: !!writer && /^(?:set|put|hset|setex|lpush|sadd|zadd)$/.test(writer.name) && writer.args.length > 1, given: calls.flatMap((l) => l.args) };
+}
+
+// A change asked of a Durable Object or another Worker by name.
+const REMOTE = /^(delete|remove|destroy|update|insert|upsert|save|purge|create|rename|clear)[A-Z]/;
+// DynamoDB's calls are objects handed to send().
+const COMMAND = /^(Put|Update|Delete|BatchWrite|TransactWrite|Get|BatchGet|TransactGet|Query|Scan)(?:Item)?Command$/;
+function command(v, links, spec) {
+  const c = v.name === 'send' ? v.args?.[0] : null;
+  const verb = c?.k === 'x' && c.name?.match(COMMAND)?.[1];
+  if (!verb) return null;
+  const o = settled(c.args?.[0] ?? { k: 'c' });
+  const at = (k) => (o.k === 'obj' ? o.props.get(k) : null);
+  const table = at('TableName');
+  const write = !/Get|Query|Scan/.test(verb);
+  const values = [at('Item'), at('ExpressionAttributeValues')].filter(Boolean);
+  return { write, verb: verb.toLowerCase(), table: isStr(table) ? table.v.toLowerCase() : null, columns: null, sql: null, links, spec, call: c.name, rows: write ? values.map((w) => settled(w)) : [], keyed: false, given: [at('Key'), ...(write ? values : [at('ExpressionAttributeValues')])].filter(Boolean) };
 }
 
 // A key made of a word and something else: 'note:' + id.
@@ -346,7 +420,9 @@ function tableOf(links, sql) {
       return { table: a.args[0].v.toLowerCase(), columns: c.k === 'obj' ? [...c.props].flatMap(([k, w]) => [k, ...(w.k === 'x' ? chain(w).flatMap((q) => (q.args && isStr(q.args[0]) ? [q.args[0].v] : [])) : [])]) : null };
     }
   }
-  const named = links.find((l) => ['from', 'collection', 'table', 'insertInto', 'updateTable', 'deleteFrom', 'selectFrom'].includes(l.name) && isStr(l.args?.[0]));
+  const kind = links.find((l) => l.name === 'getRepository' && l.args)?.args[0];
+  if (kind?.k === 'cls' && kind.name) return { table: kind.name.toLowerCase(), columns: null };
+  const named = links.find((l) => ['model', 'define', 'from', 'collection', 'table', 'insertInto', 'updateTable', 'deleteFrom', 'selectFrom'].includes(l.name) && isStr(l.args?.[0]));
   if (named) return { table: named.args[0].v.toLowerCase(), columns: null };
   const key = links.map((l) => l.args?.[0]).find(prefixed);
   if (key && links[0].v.env) return { table: key.parts[0].match(/^\w+/)[0].toLowerCase(), columns: null };
@@ -436,7 +512,7 @@ export const writes = (trace) => accesses(trace).filter((o) => o.op.write);
 // every route (a migration, a visit counter). A trail of what happened is
 // kept whoever asks.
 const TRAIL = /audit|(?:^|_)logs?(?:$|_)|activit|analytic|metric|telemetry|visit|(?:^|_)hits?(?:$|_)|page_?view|rate_?limit|throttle/i;
-const trail = (op) => TRAIL.test(op.table ?? '') && !/^(?:delete|remove|destroy|truncate|findByIdAndDelete|findOneAndDelete)/i.test(op.verb) && (/^(?:insert|create|add|put|upsert|save)/i.test(op.verb) || /rate_?limit|throttle|hits?$|page_?view|count/i.test(op.table));
+const trail = (op) => TRAIL.test(op.table ?? '') && !/^(?:delete|remove|destroy|truncate|findByIdAndDelete|findOneAndDelete)/i.test(op.verb) && (/^(?:insert|create|add|put|save)/i.test(op.verb) || /rate_?limit|throttle|hits?$|page_?view|count/i.test(op.table));
 export const ownWrites = (trace) => writes(trace).filter(({ e, op }) => (e.own || e.mine) && !trail(op));
 
 // ---- Limits ----
@@ -449,7 +525,10 @@ export const factsIn = (trace) => trace.every ??= [...new Set(trace.events.flatM
 export const refusals = (trace) => trace.events.map((e, i) => ({ e, i: Math.min(i, (e.v?.seq ?? i + 1) - 0.5), status: REFUSES(e) })).filter((r) => r.status >= 400);
 
 // payloadLimit() and planLimits() count no requests.
-const limits = (name) => LIMIT_WORD.test(name) && !/payload|body|size|length|plan|depth|upload/i.test(name);
+const limits = (name) => LIMIT_WORD.test(name) && !/payload|body|size|length|plan|depth|upload|char|word|text|file|age_?limit/i.test(name);
+// A new one for every request is a fresh allowance every time.
+const RANDOM = /^(?:randomUUID|random|nanoid|uuid|uuidv?[147]|v4|v7|ulid|createId|cuid)$/;
+export const random = (v) => !!v && v.k === 'any' ? v.alts.every((a) => random(a.v)) : !!v && !!find(v, (w) => w.k === 'x' && RANDOM.test(w.name ?? '') && !hasInput(w));
 const TAKES = /^(?:limit|consume|check|hit|take|isAllowed|allow|increment|incr|tryAcquire|acquire|attempt|removeTokens|get|penalty|fetch|ratelimit|rateLimit|blockUntilReady)$/i;
 const LIMITS = /ratelimit|rate-limit|rate-limiter/i;
 // The call that counts a request against a limit: { v, name, key }, or null.
@@ -458,16 +537,23 @@ function limiterCall(v) {
   const links = chain(v);
   const last = links.at(-1);
   const spec = specOf(v);
-  const known = LIMITS.test(spec ?? '') && /^(?:limit|consume|blockUntilReady|penalty)$/.test(last.name ?? '');
+  const shield = /arcjet/.test(spec ?? '') && last.name === 'protect' && !!find(v, (w) => /^(?:fixedWindow|slidingWindow|tokenBucket)$/.test(w.name ?? ''));
+  const known = shield || LIMITS.test(spec ?? '') && /^(?:limit|consume|blockUntilReady|penalty)$/.test(last.name ?? '');
+  // A Durable Object kept for one address or one account.
+  const own = v.recv?.k === 'x' ? links.flatMap((l) => (/^(?:getByName|idFromName)$/.test(l.name ?? '') ? l.args ?? [] : l.name === 'get' ? (l.args ?? []).filter((a) => a.name === 'idFromName').flatMap((a) => a.args ?? []) : []))[0] : null;
+  const gate = !!links[0].v.env && last.name === 'fetch' && !!own && !!find(own, (w) => !!w.peer || w.src?.in === 'header' && /ip$|forwarded/.test(w.src.path[0] ?? ''));
   // A binding of Cloudflare's own: env.ANY_NAME.limit({ key }).
   const bound = !!v.recv?.recv?.env && last.name === 'limit';
   const named = !DB.test(spec ?? '') && links.slice(0, -1).some((l) => LIMIT_WORD.test(l.name ?? '')) && TAKES.test(last.name ?? '');
   const plain = !v.recv && limits(v.name ?? '') && !/^get/i.test(v.name ?? '');
-  if (!known && !bound && !named && !plain) return null;
-  const arg = last.args?.[0];
+  if (!known && !bound && !named && !plain && !gate) return null;
+  const arg = own ?? (shield ? null : last.args?.[0]);
+  if (random(arg)) return null;
   return { v, name: links.slice(-2).map((l) => l.name).filter(Boolean).join('.'), key: arg?.k === 'obj' ? arg.props.get('key') ?? arg.props.get('identifier') ?? arg : arg ?? null,
     // Its answer is an object, true whatever it says.
     object: (known || bound) && last.name === 'limit',
+    // Looking at a limiter counts nothing.
+    looks: LIMITS.test(spec ?? '') && last.name === 'get',
     // Made for this one request, it has counted nothing.
     fresh: !!links[0].v.fresh && /Memory/.test(links[0].v.name ?? ''), throws: last.name === 'consume' };
 }
@@ -491,44 +577,81 @@ function askedOf(f) {
 }
 const COUNT = /count|attempt|tries|(?:^|_)hits?$|^n$|^num|used|usage|quota|remaining|(?:^|_)tokens?_?(?:left|used)?$|requests|credits|balance|rate_?limit|throttle|failed|failures|total/i;
 const ORDER = /^[<>]=?$/;
+// What is left of an allowance, as against what was used of it.
+const LEFT = /credits|balance|remaining|left|quota|allowance|tokens/i;
+const SPENDS = /spend|deduct|consume|charge|debit|decr|use|record|track|incr|count|log|bill/i;
+const bound = (f, i) => { const under = (f.v.op[0] === '<') === (i === 0); return under === f.t ? 'under' : 'over'; };
 // How many rows a write changed counts no requests.
 const ofChange = (w) => /updated|deleted|inserted|affected|changed|modified|matched/i.test(w.name ?? '');
 // A number kept for a caller and compared: if (row.n > DAILY). { key } or null.
-function counted(f) {
+function counted(f, trace = null) {
+  const once = spent(f);
+  if (once) return once;
   if (!ORDER.test(f.v?.op ?? '')) return null;
-  for (const v of f.v.deps ?? []) {
+  for (const [i, v] of (f.v.deps ?? []).entries()) {
     let names = '';
+    // A length the request sent, held to a number kept somewhere.
+    if (hasInput(f.v.deps[1 - i] ?? v) && !opaque(f.v.deps[1 - i])) continue;
     let key = null;
     const at = find(v, (w) => {
       if (w.name) names += ` ${w.name}`;
       if (w.k !== 'x' || !w.call) return false;
+      if (limiterCall(w)?.looks && !(trace && limiterCalls(trace).some((c) => /^(?:consume|penalty)$/.test(c.v.name ?? '')))) return false;
       if (/^(?:last)?indexOf$|^(?:findIndex|search|localeCompare)$/i.test(w.name ?? '')) return false;
       const op = dataOp(w);
-      if (!op && !(chain(w)[0].v.env || /^(?:get|incr|increment|hincrby|incrby)$/.test(w.name ?? ''))) return false;
+      if (!op && !(chain(w)[0].v.env || /^(?:get|incr|increment|hincrby|incrby|eval|evalsha)$/.test(w.name ?? ''))) return false;
       key = op?.given ?? w.args ?? [];
-      return op ? COUNT.test(op.table ?? '') || op.write || (op.columns ?? []).some((c) => names.includes(c) && COUNT.test(c)) || names.split(' ').some((n) => COUNT.test(n)) : true;
+      const kept = op && !op.write && trace && bound(f, i) === 'under' && writes(trace).some((q) => q.op.keyed && q.op.table && q.op.table === op.table);
+      return kept || op ? kept || COUNT.test(op.table ?? '') || op.write || (op.columns ?? []).some((c) => names.includes(c) && COUNT.test(c)) || names.split(' ').some((n) => COUNT.test(n)) : true;
     }, ofChange);
+    // At least one of something they have, or of an allowance nothing takes from.
+    if (at && trace && bound(f, i) === 'over' && (!LEFT.test(names) || !operations(trace).some(({ e, op }) => (op ? op.write : SPENDS.test(e.v.name ?? ''))))) continue;
     if (at) return { key: { k: 'arr', items: key } };
   }
   return null;
 }
+// A write that goes through only while there is some of it left, or once in a
+// while: UPDATE ... WHERE credits > 0, SET key NX EX.
+const WHILE = /\bwhere\b[\s\S]*(?:(?:credits|balance|quota|tokens|remaining|usage|count|used|requests)\w*["`]?\s*[<>]|_at["`]?\s*<|<\s*now)/i;
+const spans = (o, depth = 0) => o?.k === 'obj' && depth < 4 && [...o.props].some(([k, w]) => { const q = settled(w); return q.k === 'obj' && (COUNT.test(k) || /At$|_at$/.test(k)) && [...q.props.keys()].some((p) => /^\$?(?:gte?|lte?)$/.test(p)) || spans(q, depth + 1); });
+function spent(f) {
+  const got = found(f);
+  const v = got ?? (f.t ? (f.eq ? f.eq.find((s) => s.k === 'x') : f.v) : null);
+  if (!v) return null;
+  for (let at = v; at; at = at.recv) {
+    const op = at.call && dataOp(at);
+    if (!op) continue;
+    if (op.write && !/insert|create/.test(op.verb) && (op.sql ? WHILE.test(op.sql) : op.given.some((g) => spans(settled(g))))) return { key: { k: 'arr', items: op.given } };
+    const nx = op.call === 'set' && op.given.some((a) => isStr(a) && /^nx$/i.test(a.v) || a.k === 'obj' && settled(a.props.get('nx') ?? a.props.get('NX') ?? { k: 'c' }).v === true);
+    return nx ? { key: op.given[0] } : null;
+  }
+  return null;
+}
 // A pass of the rules a request was counted by, among facts: { key, name }.
-function countedBy(facts) {
+const YES = /^(?:success|allowed|ok|pass(?:ed)?|isAllowed|allow)$/;
+const turnedDown = (f) => !!f.v && !f.t && YES.test(f.v.name ?? '') || f.v?.name === 'isDenied' && f.t;
+// what: 'good' where it is the requests that succeed that have to be counted
+// (a paid call), 'bad' where it is the ones that fail (a guess).
+function countedBy(facts, trace, what) {
   for (const f of facts) {
+    if (f.is === 'limit' && f.skips && f.skips.includes(what)) continue;
     if (f.is === 'limit' && !f.some && !f.fresh) return { key: f.by, name: f.name };
-    const c = (f.v || f.eq) && (askedOf(f) ?? counted(f));
+    const c = (f.v || f.eq) && (turnedDown(f) ? null : lookless(askedOf(f), trace) ?? counted(f, trace));
     if (c) return { key: c.key, name: c.name ?? 'its own count' };
   }
   return null;
 }
+const lookless = (c, trace) => (c?.looks && !limiterCalls(trace).some((q) => /^(?:consume|penalty)$/.test(q.v.name ?? '')) ? null : c);
+// Told by something kept, not by what the request sent alone.
+const kept429 = (w) => !!w.call && !w.pure && (!!dataOp(w) || !!limiterCall(w) && !limiterCall(w).looks || !!chain(w)[0].v.env || !(w.args ?? []).some(hasInput) || /limit|count|allow|quota|throttl|recent|attempt|incr|hit/i.test(w.name ?? ''));
 const madeIn = ({ e }, { from, to, first, last }) => (e.v?.nth !== undefined ? e.v.nth > first && e.v.nth <= last : (e.index ?? -1) >= from && e.index < to);
 // Whether requests are counted and refused before index i of the trace.
-export function limitedAt(trace, facts, before = Infinity) {
-  const held = countedBy(facts);
+export function limitedAt(trace, facts, before = Infinity, what = null) {
+  const held = countedBy(facts, trace, what);
   if (held) return { ok: true, ...held };
   const alike = (list) => [...list].every((q) => CONFIG(q) || facts.has?.(q.key));
   for (const c of limiterCalls(trace)) {
-    if (c.i >= before || c.fresh || !alike(c.e.facts)) continue;
+    if (c.i >= before || c.fresh || !lookless(c, trace) || !alike(c.e.facts)) continue;
     // Called only when it is configured, or refusing by throwing.
     if (c.throws && waited.has(c.v) && (!ignored.has(c.v) || refusals(trace).some((r) => r.status === 429 && r.i < before && madeIn(r, ignored.get(c.v)))) || c.v.missing || refusals(trace).some((r) => r.i < before && [...r.e.facts].some((f) => (f.v || f.eq) && askedOf(f)?.v === c.v))) return { ok: true, key: c.key, name: c.name };
   }
@@ -538,8 +661,12 @@ export function limitedAt(trace, facts, before = Infinity) {
     // never asked properly would give.
     const why = [...r.e.facts].filter((f) => !facts.has?.(f.key) && (f.v || f.eq || f.inst || f.is === 'within'));
     if (!why.length || why.some((f) => f.inst || sidesOf(f).some((v) => find(v, (w) => !!w.err || w.name === 'fetch' && !w.recv || !!limiterCall(w), () => false)))) continue;
-    const n = why.map(counted).find(Boolean) ?? null;
-    if (n || why.some((f) => sidesOf(f).some((v) => find(v, (w) => !!w.call, () => false)))) return { ok: true, key: n?.key, name: 'its own count' };
+    const by = why.map((f) => counted(f));
+    const n = by.find(Boolean) ?? null;
+    const tells = (f, i) => !!by[i] || sidesOf(f).some((v) => find(v, kept429, () => false));
+    // Counted only for some requests: if (model === 'gpt-4o') { ... }.
+    if (why.some((f, i) => !tells(f, i) && !CONFIG(f))) continue;
+    if (n || why.some(tells)) return { ok: true, key: n?.key, name: 'its own count' };
   }
   for (const q of facts) if (q.is === 'maybe' && !PLAIN.test(q.name ?? '')) return limits(q.name ?? '') || LIMITS.test(q.spec ?? '') ? { ok: true, name: q.name } : { maybe: q.why };
   if (trace.opaque) return { maybe: trace.opaque };
@@ -554,21 +681,27 @@ export function onCloudflare(root, file) {
   const key = `${root}\0${projectOf(root, file) ?? '.'}`;
   if (!platform.has(key)) {
     const dir = projectOf(root, file) ?? '.';
-    platform.set(key, ['wrangler.toml', 'wrangler.json', 'wrangler.jsonc'].some((f) => existsSync(join(root, dir, f))));
+    platform.set(key, ['wrangler.toml', 'wrangler.json', 'wrangler.jsonc', 'alchemy.run.ts'].some((f) => existsSync(join(root, dir, f))));
   }
   return platform.get(key);
 }
+
+// Headers a host other than Cloudflare writes over whatever the client sent.
+const HOSTS = [{ files: ['vercel.json'], sets: ['x-forwarded-for', 'x-vercel-forwarded-for', 'x-real-ip', 'x-vercel-ip-country'] }, { files: ['netlify.toml'], sets: ['x-nf-client-connection-ip'] }];
+export const setByHost = (root, file, name) => { const dir = projectOf(root, file) ?? '.'; return HOSTS.some((h) => h.sets.includes(name) && h.files.some((f) => existsSync(join(root, dir, f)))); };
 
 // ---- Reporting ----
 
 export const inputName = (v) => `${v.src.in === 'param' ? 'params' : v.src.in}${v.src.path.length ? `.${v.src.path.join('.')}` : ''}`;
 // The ways a route answers a request it did what was asked for.
-export const answers = (trace) => trace.events.filter((e) => e.type === 'respond' && !(e.v.status?.k === 'c' && e.v.status.v >= 400));
+// c.json(error, auth.status), where the only status there is refuses.
+const refusesWith = (s) => s?.k === 'c' ? s.v >= 400 : s?.k === 'any' && s.alts.some((a) => a.v.k === 'c' && a.v.v >= 400) && s.alts.every((a) => a.v.k === 'c' && (a.v.v === undefined || a.v.v >= 400));
+export const answers = (trace) => trace.events.filter((e) => e.type === 'respond' && !refusesWith(e.v.status));
 // Why a route cannot be judged by its own code: all it does is pass the
 // request on whole to something this reader cannot see into.
 export function handsOver(trace) {
   const all = answers(trace);
-  const to = all.find((e) => e.v.k === 'x' && e.v.call && (e.v.args ?? []).some((a) => a.cred || a.k === 'hreq'));
+  const to = all.find((e) => e.v.k === 'x' && e.v.call && (e.v.args ?? []).some((a) => a.cred || a.k === 'hreq' || a.k === 'ctx'));
   return to && all.every((e) => e.v.k === 'x') ? `it passes the request on to ${chain(to.v).slice(-2).map((l) => l.name).filter(Boolean).join('.')}(), which is not read` : null;
 }
 export const endpointOf = (r, asAll = 'POST') => ({ method: r.method === 'ALL' ? asAll : r.method, route: r.path });

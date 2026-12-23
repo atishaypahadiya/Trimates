@@ -228,6 +228,18 @@ function uncalled(ev, own, web) {
   }
 }
 
+// An app that was made and given routes, and that nothing else in its file
+// names: it is mounted nowhere.
+function unreached(root, core) {
+  if (core.exported || core.served || core.mounted || core.direct || core.calls.length || !core.file) return false;
+  let text;
+  try { text = decode(readFileSync(join(root, core.file))); } catch { return false; }
+  const name = text.split('\n')[core.line - 1]?.match(/(?:const|let|var)\s+([\w$]+)\s*(?::[^=]*)?=\s*new\b/)?.[1];
+  if (!name || /[$]/.test(name)) return false;
+  const uses = [...text.matchAll(new RegExp(`(?<![\\w$.])${name}(?![\\w$])(\\s*\\.\\s*(?:use|get|post|put|delete|patch|options|all|on|onError|notFound)\\b)?`, 'g'))];
+  return uses.filter((m) => !m[1]).length === 1;
+}
+
 const key = (r) => `${r.method} ${r.path} ${r.file}:${r.line}`;
 
 function judgeModel(ev, web, model, result, miss, name, taken) {
@@ -242,13 +254,14 @@ function judgeModel(ev, web, model, result, miss, name, taken) {
   const done = new Map();
   const run = (core, start = NONE) => {
     const list = [];
+    web.dead = unreached(ev.root, core);
     for (const r of model.routesOf ? model.routesOf(core) : routesOf(core)) {
       const at = { framework: name, method: r.method, path: plain(r.path) ?? r.shown ?? null, file: r.file, line: r.line, column: r.column };
       if (core.foreign) { miss(name, { ...at, why: core.foreign }); continue; }
       if (core.version.major && !model.info.majors.includes(core.version.major)) { miss(name, { ...at, why: `it is ${name} ${core.version.major}, and ${model.info.majors.join(' and ')} are read` }); continue; }
       if (r.path === null || r.method === '?') { miss(name, { ...at, why: r.method === '?' ? 'its method is chosen at run time' : 'its path is built at run time' }); continue; }
       if (r.unseen) { miss(name, { ...at, why: r.handler?.why ?? 'another application answers there' }); continue; }
-      list.push({ ...at, column: r.column, entry: r, core, trace: traced(ev, web, model, core, r, union(start, before(ev.root, core.hosted ?? core.exported ?? r.file, r.path))) });
+      list.push({ ...at, column: r.column, entry: r, core, trace: traced(ev, web, model, core, r, union(core.inside ? union(start, [maybeFact(`it runs inside the Durable Object ${core.inside}, and what the Worker asks of a caller before it passes a request on to it could not be told`)]) : start, before(ev.root, core.hosted ?? core.exported ?? r.file, r.path))) });
     }
     return list;
   };

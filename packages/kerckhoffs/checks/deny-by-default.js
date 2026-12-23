@@ -53,21 +53,28 @@ function protectedLists(tokens) {
 // what the route is, not wherever it stands. /api/docs is the documentation,
 // /api/docs/:id somebody's document, and /auth/users not a way in.
 const FILES = /^(?:robots\.txt|favicon\.ico|sitemap[\w.-]*|manifest[\w.-]*|\.well-known|docs?|reference|scalar|swagger[\w.-]*|openapi[\w.-]*|ui|assets|static|public|images?|css|js|fonts)$/i;
-const STATE = /^(?:health\w*|healthz|livez|readyz|ready|live|status|ping|version|info|metrics|error|not-?found)$/i;
+const STATE = /^(?:health\w*|healthz|livez|readyz|ready|live|status|ping|version|info|metrics|error|not-?found|csrf(?:-?token)?)$/i;
+// These say how somebody signs in only beside a word for signing in.
+const METHOD = /^(?:google|github|gitlab|discord|apple|microsoft|facebook|twitter|email|password|start|refresh|token)$/i;
 const ENTRY = /^(?:log-?in|log-?out|sign-?in|sign-?up|sign-?out|register|auth|oauth2?|sso|saml|oidc|callback|otp|magic-?link|forgot-?password|reset-?password|verify[\w-]*|refresh|token|contact|waitlist|newsletter|subscribe|unsubscribe|google|github|gitlab|discord|apple|microsoft|facebook|twitter|email|password|start|authorize)$/i;
-const isPublic = (path) => {
+const isPublic = (path, method = 'GET') => {
   const all = path.split('/').filter(Boolean);
   const fixed = all.filter((p) => !/^[:{*]/.test(p));
   const base = fixed.filter((p) => !/^(?:api|v\d+|rest|public-api)$/i.test(p));
   if (!base.length) return !all.some((p) => /^[:{]/.test(p));
+  const hooks = base.some((p) => /^(?:webhooks?|hooks?)$/i.test(p));
+  if (hooks && method === 'GET' && !base.some((p) => /^callback$/i.test(p))) return false;
   if (base.some((p) => /^(?:webhooks?|hooks?|callback|oauth2?|\.well-known)$/i.test(p)) && !/\/[:{][^/]*\/webhooks?/i.test(path)) return true;
+  if (METHOD.test(base.at(-1)) && base.length > 1 && !base.slice(0, -1).some((p) => ENTRY.test(p) || /^(?:login|session|verification|password)s?$/i.test(p))) return false;
   if (ENTRY.test(base.at(-1)) && !/\/[:{][^/]*\/[^:{]*$/.test(path)) return true;
+  if (/^(?:docs?|reference|ui)$/i.test(all[0]) && fixed.length !== all.length && !all.some((p) => p.includes('*'))) return false;
   if (FILES.test(all[0]) || FILES.test(base[0]) && fixed.length === all.length && base.length === 1) return true;
-  return STATE.test(base[0]) && fixed.length === all.length;
+  return base.every((p) => STATE.test(p) || /^(?:db|database|cache|redis)$/i.test(p)) && fixed.length === all.length;
 };
 // A route that gives nothing away: it refuses everyone, sends them on, or
 // answers with what is written in the code.
-const written = (v) => !v || !find(v, (w) => w.k === 'x' || w.k === 'any');
+const told = (w) => !!w.env && /PUBLIC|PUBLISHABLE/.test(w.name ?? '');
+const written = (v) => !v || !find(v, (w) => (w.k === 'x' || w.k === 'any') && !told(w) && !(w.k === 'x' && (w.recv?.env || w.name === 'process.env')), told);
 const empty = (trace) => !writes(trace).length && answers(trace).every((e) => (e.v.type === 'redirect' ? !hasInput(e.v.to) : e.v.k === 'resp' && written(e.v.body)));
 
 export function run(root) {
@@ -138,7 +145,7 @@ export function run(root) {
     const gates = new Map();
     for (const { r } of list) for (const [e, facts] of r.trace.gates) if ((e.kind === 'use' || e.path?.includes('*')) && authIn(facts)) gates.set(e, facts);
     if (!gates.size) continue;
-    const open = list.filter(({ r, at }) => at.none && !r.trace.onlyPasses && !empty(r.trace) && !isPublic(r.path)).map(({ r }) => r);
+    const open = list.filter(({ r, at }) => at.none && !r.trace.onlyPasses && !empty(r.trace) && !isPublic(r.path, r.method)).map(({ r }) => r);
     if (!open.length) continue;
     // A path nobody wrote: closed, unless the app starts open.
     const methods = [...new Set(open.map((r) => (r.method === 'ALL' ? 'POST' : r.method)))];

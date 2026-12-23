@@ -52,7 +52,7 @@ export class HonoModel {
 
   make(ev, options, node, kind, version) {
     const strict = options ? ev.member(options, 'strict', node, true) : UNDEF;
-    const core = { fw: 'hono', id: this.cores.length, way: ev.way(), routes: [], kind, ...ev.at(node), version, strict: !(strict.k === 'c' && strict.v === false), onError: null, notFound: null, mounted: false, served: false, calls: [], conds: [...ev.conds], openapi: null, hook: options ? ev.member(options, 'defaultHook', node, true) : UNDEF, options };
+    const core = { fw: 'hono', id: this.cores.length, way: ev.way(), inside: ev.inside ?? null, routes: [], kind, ...ev.at(node), version, strict: !(strict.k === 'c' && strict.v === false), onError: null, notFound: null, mounted: false, served: false, calls: [], conds: [...ev.conds], openapi: null, hook: options ? ev.member(options, 'defaultHook', node, true) : UNDEF, options };
     this.cores.push(core);
     return { k: 'app', fw: 'hono', core, base: '/', path: '/' };
   }

@@ -49,10 +49,10 @@ import { projectOf } from '../lib/refs.js';
 import { closing, isPunct, isName, tokenize } from '../lib/js.js';
 import { perFile, decode } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
-import { judgeApps, ownWrites, answers, authAt, authsIn, found, place as placeOf, find } from '../lib/app/judge.js';
+import { accesses, judgeApps, operations, ownWrites, answers, authAt, authsIn, found, place as placeOf, find } from '../lib/app/judge.js';
 import { specOf } from '../lib/app/known.js';
 import { needs } from '../lib/app/schema.js';
-import { isStr, keepEither, reaches, SIGN_IN } from '../lib/app/values.js';
+import { chain, isStr, keepEither, reaches, SIGN_IN } from '../lib/app/values.js';
 import { checked } from '../lib/extension.js';
 import { section as suffixSection, wildcardRuleOver } from '../lib/psl.js';
 
@@ -181,7 +181,10 @@ function plainly(v) {
 }
 // A pattern the whole of an address must match: one that is open at either
 // end, or lets any character stand for a dot, passes an address made for it.
-const whole = (re) => /^\^/.test(re) && /\$$/.test(re) && !/(?<!\\)\.(?![*+]?\)?\$)/.test(re.replace(/\[(?:\\.|[^\]\\])*\]/g, '')) && !/(?<!\\)\.[*+]/.test(re.replace(/\[(?:\\.|[^\]\\])*\]/g, ''));
+// Names anyone can take: https://anything.vercel.app.
+const openHost = (h) => !!suffixSection(h.replace(/^\.+/, '').replace(/^https?:\/\//, ''));
+const openTail = (re) => { const m = re.match(/[*+}]\)?((?:\\\.[\w-]+)+)\$$/); return !!m && openHost(m[1].replace(/\\/g, '')); };
+const whole = (re) => !openTail(re) && /^\^/.test(re) && /\$$/.test(re) && !/(?<!\\)\.(?![*+]?\)?\$)/.test(re.replace(/\[(?:\\.|[^\]\\])*\]/g, '')) && !/(?<!\\)\.[*+]/.test(re.replace(/\[(?:\\.|[^\]\\])*\]/g, ''));
 const nullListed = (v) => v.k === 'arr' && v.items.some((i) => isStr(i) && i.v === 'null');
 
 // What a request from another site would fail here: 'origin' (what the
@@ -216,7 +219,7 @@ export function stops(f) {
     if (['includes', 'has', 'some'].includes(v.name) && a && (holds.origin(a) || holds.site(a)) && !holds.origin(v.recv) && !nullListed(v.recv)) return 'origin';
     if (['includes', 'has'].includes(v.name) && a && holds.type(a) && !holds.type(v.recv)) return 'header';
     if (v.name === 'test' && a && v.re) return holds.origin(a) ? (whole(v.re.v) ? 'origin' : null) : holds.type(a) && /^\^application\\?\/(?:[^|]*)json/.test(v.re.v) ? 'header' : null;
-    if (isStr(a) && holds.origin(v.recv)) return v.name === 'endsWith' && /^(?:\.|https?:\/\/)/.test(a.v) || v.name === 'startsWith' && /^https?:\/\/[^/]+(?:\/|:)$/.test(a.v) ? 'origin' : null;
+    if (isStr(a) && holds.origin(v.recv)) return v.name === 'endsWith' && /^(?:\.|https?:\/\/)/.test(a.v) && !(a.v[0] === '.' && openHost(a.v)) || v.name === 'startsWith' && /^https?:\/\/[^/]+(?:\/|:)$/.test(a.v) ? 'origin' : null;
     if (isStr(a) && holds.type(v.recv)) return v.name === 'startsWith' && /json/.test(a.v) ? 'header' : null;
   }
   if (v.k === 'x' && v.call && !v.pure) {
@@ -249,7 +252,14 @@ function refusesOthers(facts, trace) {
 }
 // Kept for the sign-in itself, whichever route it happens on; and the GETs
 // that OAuth itself sends the browser to.
-const BOOKKEEPING = /^(?:user_?|auth_?|login_?)?sessions?$|handoff|nonce|(?:oauth|auth|login)_?states?|cache|verification/i;
+const BOOKKEEPING = /^(?:user_?|auth_?|login_?)?sessions?$|^(?:auth_?|login_?|sso_?|session_?|oauth_?)?(?:handoffs?|nonces?|(?:email_?)?verifications?|verification_?(?:tokens?|codes?))$|(?:oauth|auth|login)_?states?|cache/i;
+// An answer kept for a while under a key: nothing of the user's changes.
+const EXPIRES = /^(?:expirationTtl|expiration|ex|px|EX|PX)$/;
+const cached = (op) => op.keyed && (op.call === 'setex' || op.given.some((a) => isStr(a) && EXPIRES.test(a.v) || a.k === 'obj' && [...a.props.keys()].some((k) => EXPIRES.test(k))));
+// Hono's csrf() lets every GET by, and an ALL route takes one.
+const getsBy = (r, e) => r.method === 'ALL' && !e.facts.some((f) => f.eq?.some((v) => v.name === 'method'));
+// A route that only reads: a search sent as a POST.
+const looksOnly = (trace) => !trace.opaque && accesses(trace).length > 0 && operations(trace).every(({ e, op }) => (op ? !op.write : !e.own));
 const PROTOCOL = /\/(?:[\w-]*callback|authorize)(?:\/|$)|\/(?:oauth2?|oidc|saml|sso)(?:\/[:{][^/]*)?\/?$/i;
 
 export function run(root) {
@@ -368,7 +378,7 @@ export function run(root) {
   findings.push(...judgeApps(root, CHECK, meta, 'whether a request from another site can change data with the visitor\'s cookie', (r, unknown) => {
     const { trace } = r;
     if (r.method === 'GET' && !PROTOCOL.test(r.path)) for (const { e, i, op } of ownWrites(trace)) {
-      if (BOOKKEEPING.test(op.table ?? '')) continue;
+      if (BOOKKEEPING.test(op.table ?? '') || cached(op)) continue;
       const auth = authAt(trace, e.facts, i);
       if (!auth.ok || !rides(e.facts)) continue;
       reads(r, e, [{ file: r.file, line: r.line }, ...(e.line !== r.line || e.file !== r.file ? [placeOf(e)] : [])]);
@@ -377,10 +387,12 @@ export function run(root) {
     if (!['POST', 'PUT', 'PATCH', 'DELETE', 'ALL'].includes(r.method)) return false;
     for (const e of answers(trace)) {
       // better-auth and Auth.js check the origin, or a token, themselves.
-      if (SIGN_IN.test(specOf(e.v) ?? '')) continue;
+      // Asked from the server, without the request, better-auth checks none.
+      if (SIGN_IN.test(specOf(e.v) ?? '') && !chain(e.v).some((l) => l.name === 'api')) continue;
+      if (looksOnly(trace)) continue;
       const auth = authAt(trace, e.facts);
       if (auth.maybe) { unknown(auth.maybe); continue; }
-      if (!auth.ok || !rides(e.facts) || refusesOthers(e.facts, trace)) continue;
+      if (!auth.ok || !rides(e.facts) || refusesOthers(getsBy(r, e) && ownWrites(trace).length ? e.facts.filter((f) => f.is !== 'csrf') : e.facts, trace)) continue;
       // A browser asks first before it sends one of these from another site.
       if (!['POST', 'ALL'].includes(r.method) && !e.facts.some((f) => f.is === 'cors' && f.reflects)) continue;
       if (!byApp.has(r.core)) byApp.set(r.core, []);

@@ -8,7 +8,7 @@
 //   csrf   a request from another site is refused
 //   maybe  something not known ran, and may have been any of these
 
-import { any, con, NONE, UNDEF, x, nat, obj, promise, settled, fact, union, isStr } from './values.js';
+import { any, con, NONE, UNDEF, x, nat, obj, promise, settled, fact, union, isStr, chain, within } from './values.js';
 import { Thrown } from './evaluate.js';
 
 export const authFact = (how, more) => fact({ is: 'auth', how, ...more });
@@ -34,11 +34,34 @@ const VERIFY = [
   { spec: /^@polar-sh\/.*$/, name: /^validateEvent$/ },
   { spec: /^@paddle\/.*$/, name: /^unmarshal$/ },
   { spec: /^@whop\/.*$/, name: /^(?:verifyUserToken|unwrap)$/ },
+  { spec: /^@hapi\/iron$|^iron-webcrypto$/, name: /^unseal$/ },
   { spec: /^@tsndr\/cloudflare-worker-jwt$/, name: /^$/ },
 ];
 export function verifies(v) {
   const spec = specOf(v);
   return !!spec && VERIFY.some((r) => r.spec.test(spec) && r.name.test(v.name ?? ''));
+}
+const HTTP_THROWS = /^(?:axios|ky|got|ofetch)$/;
+const says = (v, re, not) => (v.args ?? []).some((a) => a.k === 'obj' && [...a.props].some(([k, w]) => re.test(k) && not(w)));
+// A look-up that throws when it finds nothing, and a request that throws when
+// it is refused: coming back from one is the proof, when it is given who asks.
+export function throwsEmpty(v) {
+  if (!v.call) return false;
+  const links = chain(v).filter((l) => l.args);
+  if (links.some((l) => /Or(?:Throw|Fail)$|^orFail$/.test(l.name ?? ''))) return true;
+  if (says(v, /^rejectOnEmpty$/, (w) => !(w.k === 'c' && !w.v))) return true;
+  return HTTP_THROWS.test(specOf(v) ?? '') && !links.some((l) => says(l.v, /^(?:validateStatus|throwHttpErrors|ignoreResponseError)$/, (w) => !(w.k === 'c' && w.v === true && false)));
+}
+const NULLS = /^(?:@prisma\/.*|\.prisma\/.*|mongoose|mongodb|typeorm|sequelize|@supabase\/.*|ioredis|redis|@upstash\/redis|@vercel\/kv)$/;
+const UNDEFINEDS = /^(?:kysely(?:-.*)?|drizzle-orm(?:\/.*)?|better-sqlite3|node:sqlite)$/;
+// Whether a look-up that finds nothing gives this very nothing: true, false,
+// or null when that is not known.
+export function finds(v, nothing) {
+  if (v.signed) return false;
+  if (!v.call) { let at = v; while (at && !at.call) at = at.recv; return at?.name === 'exec' && /redis/.test(specOf(at) ?? '') ? nothing === null : null; }
+  if (/^(?:expire|exists|ttl|pttl|del|sismember|hexists)$/.test(v.name ?? '') && /redis/.test(specOf(v) ?? '')) return false;
+  const spec = specOf(v) ?? '';
+  return NULLS.test(spec) ? nothing === null : UNDEFINEDS.test(spec) ? nothing === undefined : null;
 }
 // The package a value comes from, through its calls and members.
 export function specOf(v) {
@@ -51,6 +74,17 @@ export const HARMLESS = /^(?:pino(?:-.*)?|winston|consola|debug|chalk|dayjs|date
 
 const pass = (name) => nat(name, (ev, [, next], node) => (next ? ev.call(next, [], node) : UNDEF), { mw: name });
 const passes = (...names) => Object.fromEntries(names.map((n) => [n, () => pass(n)]));
+// Middleware that leaves something for the handlers after it.
+const leaves = (name, key, make) => ({ [name]: (args) => nat(name, (ev, [c, next], node) => { ev.fw.setVar(ev, c, key, make(ev, c, args, node)); return next ? ev.call(next, [], node) : UNDEF; }, { mw: name }) });
+const there = (name) => () => x({ name, ext: { spec: 'pino', path: [name] }, always: true });
+const sentId = (ev, c) => x({ name: 'requestId', always: true, conv: true, ...((h) => ({ deps: [h], src: h.src }))(ev.fw.input(ev.fw.reqOf(c), 'header', ['x-request-id'])) });
+const emitting = (ev, c, [handlers]) => obj(['emit', 'emitAsync'].map((k) => [k, nat(k, (e, [ctx, name, payload], node) => {
+  const all = handlers?.k === 'obj' && isStr(name) ? handlers.props.get(name.v) : null;
+  const fns = all?.k === 'arr' ? all.items : all ? [all] : [];
+  if (!fns.length) return e.unknownCall(x({ name: k, ext: { spec: '@hono/event-emitter', path: [k] } }), [name ?? UNDEF, payload ?? UNDEF], node);
+  for (const f of fns) e.awaited(e.call(f, [ctx, payload ?? UNDEF], node));
+  return promise(UNDEF);
+})]));
 const httpAnswer = (ev, node) => ev.fw.response('text', con('Too many requests'), { status: con(429), node, ev });
 const guard = (name, facts, before = null) => nat(name, (ev, [c, next], node) => {
   before?.(ev, c, node);
@@ -123,17 +157,29 @@ function boolean(ev, r, on, node) {
 const userOf = (how, more) => x({ name: how, verified: true, ...more });
 // One made while a request is followed is made for that request.
 function made(ev, fw, node, name, options) { if (!ev.trace && node) fw.limiters.push({ name, options, ...ev.at(node) }); return null; }
+const RANDOM = /^(?:randomUUID|random|nanoid|uuid|uuidv?[147]|v4|v7|ulid|createId|cuid)$/;
+const random = (v) => !!v && v.k === 'any' ? v.alts.every((a) => random(a.v)) : !!v && within(v).some((w) => w.k === 'x' && RANDOM.test(w.name ?? ''));
+// Whether a function calls the i-th thing it is given: a limiter's handler
+// that calls next() lets the request go on.
+function callsParam(node, i) {
+  const name = node.params?.[i]?.name;
+  const seen = (n) => !!n && typeof n === 'object' && (Array.isArray(n) ? n.some(seen) : n.type === 'CallExpression' && n.callee.name === name || Object.entries(n).some(([k, w]) => k !== 'loc' && k !== 'params' && w && typeof w === 'object' && seen(w)));
+  return !!name && seen(node.body);
+}
 // A limiter's store is its memory: one made for each request remembers none,
 // unless what counts is kept elsewhere.
 const limiter = (name, options, keyOf, fresh = false) => guard(name, (ev, c, node) => {
   const o = options ?? UNDEF;
-  ev.fw.limited.add(o);
+  if (!ev.fw.dead) ev.fw.limited.add(o);
   const key = keyOf(ev, o, c, node);
   const max = ['limit', 'max', 'points'].map((k) => opt(ev, o, k)).find((v) => !isConst(v, undefined));
   const skip = opt(ev, o, 'skip');
   if (skip.k === 'fn') { const t = ev.holds(ev.awaited(ev.call(skip, [c], node))); if (!t.F) return []; if (t.T) return [maybeFact('its rate limiter is skipped for some requests', { node }), fact({ is: 'limit', how: `${name}:${node?.start}`, key, max, node, by: key, some: true })]; }
-  if (isConst(max, 0)) return [];
-  return [fact({ is: 'limit', how: `${name}:${node?.start}`, name, by: key, max, windowMs: opt(ev, o, 'windowMs'), node, ...(fresh ? { fresh } : {}) })];
+  if (isConst(max, 0) || random(key)) return [];
+  const handler = opt(ev, o, 'handler');
+  if (handler.k === 'fn' && callsParam(handler.node, 1)) return [];
+  const skips = [['skipSuccessfulRequests', 'good'], ['skipFailedRequests', 'bad']].filter(([k]) => { const v = opt(ev, o, k); return v.k === 'c' && !!v.v; }).map(([, w]) => w);
+  return [fact({ is: 'limit', how: `${name}:${node?.start}`, name, by: key, max, windowMs: opt(ev, o, 'windowMs'), node, ...(skips.length ? { skips } : {}), ...(fresh ? { fresh } : {}) })];
 });
 
 // Coming back from one is what it was given holding.
@@ -203,13 +249,15 @@ export const PACKAGES = {
     'hono/logger': 'logger', 'hono/compress': 'compress', 'hono/etag': 'etag', 'hono/cache': 'cache', 'hono/pretty-json': 'prettyJSON', 'hono/powered-by': 'poweredBy', 'hono/request-id': 'requestId',
     'hono/timing': 'timing', 'hono/timeout': 'timeout', 'hono/context-storage': 'contextStorage', 'hono/jsx-renderer': 'jsxRenderer', 'hono/language': 'languageDetector', 'hono/method-not-allowed': 'methodNotAllowed', 'hono/method-override': 'methodOverride',
   }).map(([k, v]) => [k, { ...passes(v), '*': null }])),
+  'hono/request-id': { ...leaves('requestId', 'requestId', sentId), '*': null },
+  'hono/language': { ...leaves('languageDetector', 'language', () => x({ name: 'language', always: true })), '*': null },
   'hono/trailing-slash': passes('trimTrailingSlash', 'appendTrailingSlash'),
-  'hono-pino': { ...passes('pinoLogger', 'logger'), '*': null },
-  '@hono/sentry': { ...passes('sentry'), '*': null },
+  'hono-pino': { ...leaves('pinoLogger', 'logger', there('logger')), ...leaves('logger', 'logger', there('logger')), '*': null },
+  '@hono/sentry': { ...leaves('sentry', 'sentry', there('sentry')), '*': null },
   '@hono/otel': passes('otel', 'httpInstrumentationMiddleware'),
-  '@hono/structured-logger': passes('structuredLogger'),
+  '@hono/structured-logger': leaves('structuredLogger', 'logger', there('logger')),
   '@hono/session': { session: () => guard('session', (ev, c) => { ev.fw.setVar(ev, c, 'session', x({ name: 'session', session: true, always: true })); return []; }), '*': null },
-  '@hono/event-emitter': { ...passes('emitter'), '*': null },
+  '@hono/event-emitter': { ...leaves('emitter', 'emitter', emitting), '*': null },
   '@sentry/hono': { '*': null }, '@sentry/cloudflare': { '*': null },
   'hono-openapi': { ...passes('describeRoute'), '*': null },
   'hono-openapi/zod': { ...passes('describeRoute'), '*': null },
@@ -231,6 +279,23 @@ export const PACKAGES = {
     const r = obj([['value', good ? v : UNDEF], ['error', good ? UNDEF : v], ['isOk', nat('isOk', () => con(good))], ['isErr', nat('isErr', () => con(!good))]]);
     return k.endsWith('Async') ? promise(r) : r;
   }])),
+  ...Object.fromEntries(['node:async_hooks', 'async_hooks'].map((k) => [k, { AsyncLocalStorage: { make: () => {
+    const held = new Map();
+    const within = (ev, v, run) => { const was = held.get('v'); ev.put(held, 'v', v ?? UNDEF); try { return run(); } finally { if (was) ev.put(held, 'v', was); else ev.put(held, 'v', UNDEF); } };
+    return obj([
+      ['getStore', nat('getStore', (ev) => held.get('v') ?? (ev.trace ? UNDEF : x({ name: 'store' })))],
+      ['run', nat('run', (ev, [v, f, ...more], node) => within(ev, v, () => (f ? ev.call(f, more, node) : UNDEF)))],
+      ['exit', nat('exit', (ev, [f, ...more], node) => within(ev, UNDEF, () => (f ? ev.call(f, more, node) : UNDEF)))],
+      ['enterWith', nat('enterWith', (ev, [v]) => { ev.put(held, 'v', v ?? UNDEF); return UNDEF; })],
+    ]);
+  } }, '*': null }])),
+  ...Object.fromEntries(['node:events', 'events'].map((k) => [k, Object.fromEntries(['EventEmitter', 'default'].map((n) => [n, { make: () => {
+    const held = new Map();
+    const on = nat('on', (ev, [name, f]) => { if (isStr(name) && f) ev.put(held, name.v, [...held.get(name.v) ?? [], f]); return UNDEF; });
+    const emitter = obj([['on', on], ['once', on], ['addListener', on], ['off', nat('off', () => UNDEF)], ['removeListener', nat('off', () => UNDEF)],
+      ['emit', nat('emit', (ev, [name, ...args], node) => { for (const f of isStr(name) ? held.get(name.v) ?? [] : []) ev.call(f, args, node); return con(true); })]]);
+    return emitter;
+  } }]))])),
   ...Object.fromEntries(['node:assert', 'assert', 'node:assert/strict', 'assert/strict', 'tiny-invariant', 'invariant'].map((k) => [k, ASSERT])),
 };
 

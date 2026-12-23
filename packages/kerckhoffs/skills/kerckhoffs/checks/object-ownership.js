@@ -32,7 +32,7 @@ import { jsFiles, readJs, routesIn, middlewareOf, authenticatedAt, guardAt } fro
 import { closing, isName, isPunct, flat, dottedFrom } from '../lib/js.js';
 import { perFile, decode } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
-import { judgeApps, accesses, authAt, adminAt, isCaller, credential, answers, opaque, place, find, filters } from '../lib/app/judge.js';
+import { judgeApps, accesses, authAt, adminAt, isCaller, credential, dataOp, answers, found, opaque, place, find, filters } from '../lib/app/judge.js';
 import { isStr, settled, within } from '../lib/app/values.js';
 import { apps } from '../lib/app/index.js';
 import { checked } from '../lib/extension.js';
@@ -170,9 +170,12 @@ function accessUsing(tokens, from, to, ids) {
 // The tables Prisma's schema declares: name -> columns.
 function modelsOf(root, gaps) {
   const out = new Map();
+  const kinds = new Map();
   for (const file of walk(root, (n) => n.endsWith('.prisma'))) perFile(gaps, file, () => {
-    for (const m of decode(readFileSync(join(root, file))).matchAll(/^\s*model\s+(\w+)\s*\{([\s\S]*?)^\s*\}/gm)) out.set(m[1].toLowerCase(), [...m[2].matchAll(/^\s*([A-Za-z_]\w*)\s+[A-Za-z]/gm)].map((q) => q[1]));
+    for (const m of decode(readFileSync(join(root, file))).matchAll(/^\s*model\s+(\w+)\s*\{([\s\S]*?)^\s*\}/gm)) out.set(m[1].toLowerCase(), [...m[2].matchAll(/^\s*([A-Za-z_]\w*)\s+[A-Za-z]/gm)].map((q) => q[1])), kinds.set(m[1].toLowerCase(), [...m[2].matchAll(/^\s*(\w+)\s+([A-Z]\w*)\??\s+@relation/gm)].map((q) => [q[1], q[2].toLowerCase()]));
   });
+  // An invoice has no owner of its own, its subscription has.
+  for (const [name, cols] of out) cols.through = () => kinds.get(name)?.find(([, to]) => PEOPLE.test(to) || out.get(to)?.some((c) => OWNER.test(c) || OWNS.test(c)))?.[0] ?? null;
   return out;
 }
 
@@ -184,9 +187,15 @@ function ownedTables(root) {
 }
 
 const ID = (f) => /^ids?$/i.test(f) || /(?:Ids?|IDs?|_ids?|Uuid|_uuid)$/.test(f) || /^(?:uuid|slug)$/i.test(f);
-const NOT_ID = /^(?:locale|lang|language|page|limit|offset|cursor|year|month|day|date|type|kind|category|status|state|format|version|sort|order|filter|token|code|key|\*)$/i;
+const NOT_ID = /^(?:locale|lang|language|page|limit|offset|cursor|year|month|day|date|type|kind|category|status|state|format|version|sort|order|filter|token|code|\*)$/i;
+const OWNS = /^(?:(?:user|owner|author|account|customer|member|patient|student|client|contact|recipient|subscriber)_?(?:id|email)|owned_?by|assignee_?id)$/i;
+const PEOPLE = /^(?:users?|accounts?|profiles?|members?|customers?)$/;
 const named = (w) => ['param', 'body', 'query'].includes(w.src?.in) && w.src.path.length > 0 && !w.verified && (ID(w.src.path.at(-1)) || w.src.in === 'body' && /^\d+$|^\[\]$|^\*$/.test(w.src.path.at(-1)) && ID(w.src.path.at(-2) ?? '') || w.src.in === 'param' && !NOT_ID.test(w.src.path.at(-1)));
-const requestId = (v) => find(v, named, opaque);
+// { id: c.req.query('note') }: what a value is compared with says it is an id.
+const asId = (v) => { const o = settled(v); if (o.k !== 'obj') return null; for (const [k, w] of o.props) { const q = settled(w); const s = q.k === 'any' ? q.alts.map((a) => a.v).find((a) => a.src) : q; if (ID(k) && s?.src && !s.verified && ['param', 'body', 'query'].includes(s.src.in) && s.src.path.length) return s; } return null; };
+const requestId = (v) => find(v, named, opaque) ?? asId(v);
+// The row an id was read from, itself found by an id the request names.
+const loaded = (v) => { const w = find(v, (q) => q.k === 'x' && !q.call && ID(q.name ?? '') && q.recv?.k === 'x', opaque); for (let at = w?.recv; at; at = at.recv) { const op = at.call && dataOp(at); if (op) return op.write ? null : at; } return null; };
 const callerIn = (v) => !!find(v, isCaller);
 const sameField = (a, b) => !!a.src && !!b.src && a.src.in === b.src.in && a.src.path.join('.') === b.src.path.join('.');
 
@@ -197,22 +206,28 @@ function scopes(v, mine, id, depth = 0) {
   const o = settled(v);
   if (depth > 12) return false;
   if (o.k === 'any') return o.alts.every((a) => scopes(a.v, mine, id, depth + 1));
+  if (o.k === 'x' && o.call && (/^(?:neq?|not|notEq|isNot|notInArray|whereNot|notIn|nin)$/.test(o.name ?? '') || (o.args ?? []).some((a) => isStr(a) && /^(?:!=|<>|!==|not in|is not)$/i.test(a.v)))) return false;
   const or = (list) => list.length > 0 && list.some((q) => find(q, mine)) && !list.some((q) => find(q, (w) => sameField(w, id)) && !find(q, mine));
-  if (o.k === 'obj') return [...o.props].some(([k, w]) => (/^\$?or$/i.test(k) ? or(settled(w).items ?? []) : scopes(w, mine, id, depth + 1))) || o.spread.some((q) => scopes(q, mine, id, depth + 1));
-  if (o.k === 'x' && o.call && o.name === 'or') return or(o.args);
-  if (o.k === 'arr') return o.items.some((w) => scopes(w, mine, id, depth + 1));
+  if (o.k === 'obj') return [...o.props].some(([k, w]) => (/^\$?(?:not|ne|nin|notIn)$/i.test(k) ? false : k === 'where' && settled(w).k === 'arr' ? settled(w).items.every((q) => scopes(q, mine, id, depth + 1)) : /^\$?or$/i.test(k) ? or(settled(w).items ?? []) : scopes(w, mine, id, depth + 1))) || o.spread.some((q) => scopes(q, mine, id, depth + 1));
+  if (o.k === 'x' && o.call && o.name === 'or') return or(o.args.flatMap((a) => (a.k === 'arr' ? a.items : [a])));
+  // TypeORM's where: [a, b] is either; elsewhere a list is all of it.
+  if (o.k === 'arr') return o.items[depth ? 'some' : 'every']((w) => scopes(w, mine, id, depth + 1));
   if (o.k === 'x' && o.call && o.args?.length && !isCaller(o) && o.recv?.k !== 'x' && !mine(o)) return o.args.some((w) => scopes(w, mine, id, depth + 1));
   return !!find(o, mine);
 }
 const EITHER = /\bid\s*=\s*\S+\s+or\s+\w*(?:user|owner|author|member)|(?:user|owner|author)_?id\s*=\s*\S+\s+or\s+(?:\w+\.)?id\s*=/i;
 
+const COMPARED = /^[<>]=?$/;
+const readFrom = (w, record) => { for (let at = w; at; at = at.recv) if (at === record) return true; return false; };
 // A fact that ties the caller to the record, or to something named in the
 // query for it: not one that only says who the caller is, or what else is theirs.
 const ties = (facts, about, record = null) => [...facts].some((f) => {
   if (f.is === 'caller') return f.ways.every((w) => ties([w], about, record));
+  // Only the owner turned away: everyone else gets by.
+  if (!f.t && !found(f) && !/^(?:err|error|errors)$/.test(f.v?.name ?? '') && !COMPARED.test(f.v?.op ?? '')) return false;
   const sides = f.eq ?? (f.v ? [f.v] : []);
   // That the record is there says nothing of whose it is.
-  return sides.some((v) => find(v, (w) => w !== record && isCaller(w), (w) => w === record)) && sides.some((v) => find(v, about));
+  return sides.some((v) => find(v, (w) => isCaller(w) && !readFrom(w, record), (w) => w === record)) && sides.some((v) => find(v, about));
 });
 // Whether every way a record goes into an answer is one where it was tied.
 function shown(v, record, facts, about, depth = 0) {
@@ -226,6 +241,35 @@ function shown(v, record, facts, about, depth = 0) {
   return false;
 }
 
+const rowsOnly = (list) => list;
+// What a query asks for, step by step, less the steps that turn a condition
+// round or offer another way: neq(), orWhere(), where('user_id', '!=', me).
+const TURNED = /^(?:neq?|not|whereNot|andWhereNot|nin)$/;
+const AGAINST = /^(?:!=|<>|!==|not in|is not)$/i;
+function asked(op) {
+  const given = filters(op);
+  if (op.sql) return given;
+  const drop = new Set();
+  for (const [i, l] of op.links.entries()) {
+    if (!l.args) continue;
+    if (TURNED.test(l.name ?? '') || l.args.some((a) => isStr(a) && AGAINST.test(a.v))) l.args.forEach((a) => drop.add(a));
+    // .or('id.eq.1,user_id.eq.2'), .where(id).orWhere(owner)
+    if (/^or(?:[A-Z]\w*)?$/.test(l.name ?? '')) for (const q of op.links.slice(/^or$/.test(l.name) && !isCallerIn(l.args) ? i : 0, i + 1)) q.args?.forEach((a) => drop.add(a));
+  }
+  return [...given.filter((v) => !drop.has(v) && v.k !== 'fn'), ...built(op)];
+}
+// where((eb) => ...): what the function gives back.
+const built = (op) => (op.sql ? [] : op.links.flatMap((l) => (l.args?.some((a) => a.k === 'fn') ? (l.v.deps ?? []).filter((d) => d !== l.v.of && d.k !== 'fn') : [])));
+const isCallerIn = (list) => list.some(callerIn);
+
+// An administrator of the one team the request names is none of another's.
+function overOther(facts, given) {
+  const f = facts.find((q) => adminAt([q]));
+  const place = f && (f.eq ?? [f.v]).map((v) => v && find(v, (w) => !!w.call && !!dataOp(w))).find(Boolean);
+  const over = place && filters(dataOp(place)).map((v) => find(v, (w) => named(w), opaque)).find(Boolean);
+  return !!over && !given.some((v) => find(v, (w) => sameField(w, over)));
+}
+
 // A route's first access to a record by an id the request names that
 // nothing ties to the caller: { found, judged }.
 function judge(r, unknown, columnsOf, owned) {
@@ -234,30 +278,43 @@ function judge(r, unknown, columnsOf, owned) {
   // Told to the database, for its own rules to use.
   const session = all.some(({ op }) => op.sql && /set_config|\bset\s+(?:local|session)\b/i.test(op.sql) && op.given.some(callerIn));
   for (const { e, i, op } of all) {
-    const given = filters(op);
-    const id = given.map(requestId).find(Boolean);
+    const given = [...filters(op), ...built(op)];
+    let id = given.map(requestId).find(Boolean);
+    const row = id || !op.write ? null : given.map(loaded).find(Boolean);
+    const first = row && dataOp(row);
+    if (row) id = filters(first).map(requestId).find(Boolean);
     if (!id) continue;
     const auth = authAt(r.trace, e.facts, i);
     if (!auth.ok) { if (auth.maybe) unknown(auth.maybe); continue; }
-    if (auth.kind === 'secret' || adminAt(e.facts)) continue;
+    if (auth.kind === 'secret' || adminAt(e.facts) && !overOther(e.facts, [...given, ...(first ? filters(first) : [])])) continue;
     judged++;
+    const steps = [...asked(op), ...(first ? asked(first) : [])];
     // Something else of the request the caller was shown to belong to.
     const allowed = (w) => isCaller(w) || !!w.src && !sameField(w, id) && ties(e.facts, (q) => sameField(q, w));
     // Scoped in the query, or run as the caller (row-level security).
-    if (!(op.sql && EITHER.test(op.sql)) && given.some((v) => scopes(v, allowed, id)) || find(op.links[0].v, (w) => credential(w)) || (op.sql && /auth\.uid\(\)|current_setting\(/.test(op.sql))) continue;
-    const about = (w) => w === id || w === e.v || sameField(w, id);
-    if (ties(e.facts, about, e.v)) continue;
+    if (!(op.sql && EITHER.test(op.sql)) && steps.some((v) => scopes(v, allowed, id)) || find(op.links[0].v, (w) => credential(w)) || (op.sql && /auth\.uid\(\)|current_setting\(/.test(op.sql))) continue;
+    if (op.links.some((l) => l.name === '$extends' && l.args)) { unknown(`what $extends() adds to the queries on ${op.table ?? 'the table'} could not be followed`); continue; }
+    const about = (w) => w === id || w === e.v || w === row || sameField(w, id);
+    // A place in it that the caller gave themselves just now is no permission.
+    const gave = new Set(all.filter((q) => q.i < i && q.op.write && /^(?:insert|create|upsert|save|add|put)/i.test(q.op.verb) && q.op.rows.some(callerIn)).map((q) => q.op.table));
+    const less = (facts) => (gave.size ? [...facts].filter((f) => !(f.eq ?? [f.v]).some((v) => v && find(v, (w) => !!w.call && gave.has(dataOp(w)?.table)))) : facts);
+    if (ties(less(e.facts), about, row ?? e.v)) continue;
     if (session) { unknown(`the caller is given to the database first, and whether a policy on ${op.table ?? 'the table'} uses it could not be told`); continue; }
     const cols = columnsOf(op);
-    if (cols && !cols.some((c) => OWNER.test(c) || GROUP.test(c))) continue;
+    const people = PEOPLE.test(op.table ?? '');
+    if (cols && !cols.some((c) => OWNER.test(c) || GROUP.test(c) || OWNS.test(c)) && !people && !owned.has(op.table)) {
+      const by = cols.through?.();
+      if (by) unknown(`whether a row of ${op.table} belongs to one user through its ${by} could not be told`);
+      continue;
+    }
     if (!op.write) {
       // Read, then compared before it is answered with.
       const out = answers(r.trace).filter((a) => a.v.body && [...within(a.v.body)].includes(e.v));
-      if (!out.length || out.every((a) => shown(a.v.body, e.v, a.facts, about))) continue;
+      if (!out.length || out.every((a) => shown(a.v.body, e.v, less(a.facts), about))) continue;
     }
     // Asked of something that was given both, whose code is not read.
-    const asked = [...e.facts].flatMap((f) => f.eq ?? [f.v]).find((v) => v && find(v, (w) => w.k === 'x' && !!w.call && !w.pure && w !== e.v && !accesses(r.trace).some((q) => q.e.v === w) && [...(w.args ?? []), w.recv].some((a) => a && find(a, about))));
-    if (asked) { unknown(`whether ${asked.name ?? 'a call'}() asks if the record is the caller's could not be told`); continue; }
+    const put = [...e.facts].flatMap((f) => f.eq ?? [f.v]).find((v) => v && find(v, (w) => w.k === 'x' && !!w.call && !w.pure && w !== e.v && !accesses(r.trace).some((q) => q.e.v === w) && [...(w.args ?? []), w.recv].some((a) => a && find(a, about))));
+    if (put) { unknown(`whether ${put.name ?? 'a call'}() asks if the record is the caller's could not be told`); continue; }
     if (!cols && !(op.table && owned.has(op.table))) { unknown(`whether ${op.table ? `a row of ${op.table}` : 'the record it reaches'} (${e.file}:${e.line}) belongs to one user could not be told`); continue; }
     return { found: { e, op, id, cols }, judged };
   }
