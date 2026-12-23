@@ -11,6 +11,18 @@
 import { any, con, NONE, UNDEF, x, nat, obj, promise, settled, fact, union, isStr, chain, within } from './values.js';
 import { Thrown } from './evaluate.js';
 
+// A container builds a class from what its constructor's parameters are typed
+// as, and each of those the same way.
+export function injected(ev, cls, node, depth = 0) {
+  const params = (cls.ctor?.node.params ?? []).map((p) => p.parameter ?? p);
+  const args = params.map((p) => {
+    const type = p.typeAnnotation?.typeAnnotation?.typeName;
+    const held = type?.type === 'Identifier' ? ev.awaited(cls.ctor.env?.find(type.name)?.v ?? UNDEF) : UNDEF;
+    return held.k === 'cls' && depth < 6 ? injected(ev, held, node, depth + 1) : x({ name: type?.name ?? p.name ?? 'given', always: true });
+  });
+  return ev.construct(cls, args, node);
+}
+
 export const authFact = (how, more) => fact({ is: 'auth', how, ...more });
 export const maybeFact = (why, more) => fact({ is: 'maybe', how: why, why, ...more });
 export const hold = (ev, ...facts) => { ev.facts = union(ev.facts, facts); };
@@ -275,7 +287,7 @@ export const PACKAGES = {
     const sent = ev.fw.input(ev.fw.reqOf(c), 'header', ['origin']);
     // The origin that asks is given back to it, whichever it is.
     const back = origin.k === 'fn' && !isConst(opt(ev, o, 'credentials'), undefined) ? settled(ev.awaited(ev.call(origin, [sent, c], node))) : null;
-    return [fact({ is: 'cors', how: `cors:${node?.start}`, options: o ?? UNDEF, node, ...(back === sent ? { reflects: true } : {}) })];
+    return [fact({ is: 'cors', how: `cors:${node?.start}`, options: o ?? UNDEF, node, ...(back === sent || back?.k === 'any' && back.alts.some((a) => a.v === sent && [...a.facts].every((f) => f.v === sent)) ? { reflects: true } : {}) })];
   }) },
   'hono/secure-headers': { secureHeaders: ([o]) => guard('secureHeaders', (ev, c, node) => [fact({ is: 'headers', how: 'secureHeaders', options: o ?? UNDEF, node })]), '*': null },
   'hono/body-limit': { bodyLimit: ([o]) => guard('bodyLimit', (ev, c, node) => [fact({ is: 'bodylimit', how: 'bodyLimit', max: opt(ev, o, 'maxSize'), node })]) },
@@ -320,8 +332,8 @@ export const PACKAGES = {
     if (o?.k === 'obj') {
       const table = settled(o.props.get('apiHandlers') ?? UNDEF);
       const app = (v) => { const w = settled(v ?? UNDEF); return w.k === 'app' ? w.core : w.k === 'obj' ? app(w.props.get('fetch')) : w.appFetch?.core ?? w.appFetch ?? null; };
-      for (const v of [o.props.get('apiHandler'), ...(table.k === 'obj' ? table.props.values() : [])]) { const core = app(v); if (core) { core.oauth = ev.file; core.served = true; } }
-      const other = app(o.props.get('defaultHandler')); if (other) other.served = true;
+      for (const v of [o.props.get('apiHandler'), ...(table.k === 'obj' ? table.props.values() : [])]) { const core = app(v); if (core) { core.oauth = { file: ev.file, under: [o.props.get('apiRoute'), ...(table.k === 'obj' ? [...table.props.keys()].map(con) : [])].flatMap((r) => (r?.k === 'arr' ? r.items : r ? [r] : [])) }; core.served = true; } }
+      const other = app(o.props.get('defaultHandler')); if (other) { other.served = true; other.open = true; }
     }
     return x({ name: k, always: true });
   } }])),

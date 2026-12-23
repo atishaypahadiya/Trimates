@@ -23,8 +23,8 @@ import { jsFiles, readJs, routesIn, middlewareOf, authMiddleware, guardAt } from
 import { closing, parts, isName, isPunct } from '../lib/js.js';
 import { perFile } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
-import { judgeApps, authAt, authIn, answers, find, hasInput, writes } from '../lib/app/judge.js';
-import { meetAll } from '../lib/app/values.js';
+import { judgeApps, authAt, authIn, answers, dataOp, find, hasInput, writes } from '../lib/app/judge.js';
+import { isStr, meetAll } from '../lib/app/values.js';
 import { apps } from '../lib/app/index.js';
 import { checked } from '../lib/extension.js';
 
@@ -52,17 +52,24 @@ function protectedLists(tokens) {
 // Paths meant for a caller nobody knows yet: a word counts where it says
 // what the route is, not wherever it stands. /api/docs is the documentation,
 // /api/docs/:id somebody's document, and /auth/users not a way in.
-const FILES = /^(?:robots\.txt|favicon\.ico|sitemap[\w.-]*|manifest[\w.-]*|\.well-known|docs?|reference|scalar|swagger[\w.-]*|openapi[\w.-]*|ui|assets|static|public|images?|css|js|fonts)$/i;
-const STATE = /^(?:health\w*|healthz|livez|readyz|ready|live|status|ping|version|info|metrics|error|not-?found|csrf(?:-?token)?)$/i;
+const FILES = /^(?:robots\.txt|favicon\.ico|sitemap[\w.-]*|manifest[\w.-]*|\.well-known|docs?|reference|scalar|swagger[\w.-]*|openapi[\w.-]*|ui|assets|static|public|images?|css|js|fonts|llms(?:-full)?\.txt|(?:humans|security|ads|app-ads)\.txt)$/i;
+const STATE = /^_?(?:up|heartbeat|health\w*|healthz|livez|readyz|ready|live|status|ping|version|info|metrics|error|not-?found|csrf(?:-?token)?)$/i;
 // These say how somebody signs in only beside a word for signing in.
 const METHOD = /^(?:google|github|gitlab|discord|apple|microsoft|facebook|twitter|email|password|start|refresh|token)$/i;
 const ENTRY = /^(?:log-?in|log-?out|sign-?in|sign-?up|sign-?out|register|auth|oauth2?|sso|saml|oidc|callback|otp|magic-?link|forgot-?password|reset-?password|verify[\w-]*|refresh|token|contact|waitlist|newsletter|subscribe|unsubscribe|google|github|gitlab|discord|apple|microsoft|facebook|twitter|email|password|start|authorize)$/i;
-const isPublic = (path, method = 'GET') => {
+const isPublic = (path, method = 'GET', data = false) => {
   const all = path.split('/').filter(Boolean);
   const fixed = all.filter((p) => !/^[:{*]/.test(p));
   const base = fixed.filter((p) => !/^(?:api|v\d+|rest|public-api)$/i.test(p));
   if (!base.length) return !all.some((p) => /^[:{]/.test(p));
   const hooks = base.some((p) => /^(?:webhooks?|hooks?)$/i.test(p));
+  // Whoever sends an event posts it; the rest manages the hooks.
+  if (hooks && ['PUT', 'PATCH', 'DELETE'].includes(method)) return false;
+  // GET /customers/contact is a list of people, not the form.
+  if (data && method === 'GET' && /^(?:contact|waitlist|newsletter)$/i.test(base.at(-1))) return false;
+  if (/^authorize$/i.test(base.at(-1)) && base.length > 1 && !base.slice(0, -1).some((p) => ENTRY.test(p) || /auth|oidc|sso|saml|connect/i.test(p))) return false;
+  // /assets/:id read from the database is a record, whatever its name.
+  if (data && fixed.length !== all.length && FILES.test(all[0])) return false;
   if (hooks && method === 'GET' && !base.some((p) => /^callback$/i.test(p))) return false;
   if (base.some((p) => /^(?:webhooks?|hooks?|callback|oauth2?|\.well-known)$/i.test(p)) && !/\/[:{][^/]*\/webhooks?/i.test(path)) return true;
   if (METHOD.test(base.at(-1)) && base.length > 1 && !base.slice(0, -1).some((p) => ENTRY.test(p) || /^(?:login|session|verification|password)s?$/i.test(p))) return false;
@@ -74,8 +81,13 @@ const isPublic = (path, method = 'GET') => {
 // A route that gives nothing away: it refuses everyone, sends them on, or
 // answers with what is written in the code.
 const told = (w) => (!!w.env || !!w.recv?.env) && /PUBLIC|PUBLISHABLE/.test(w.name ?? '');
-const written = (v) => !v || !find(v, (w) => (w.k === 'x' || w.k === 'any') && !told(w), told);
-const empty = (trace) => !writes(trace).length && answers(trace).every((e) => (e.v.type === 'redirect' ? !hasInput(e.v.to) : e.v.k === 'resp' && written(e.v.body)));
+// The app's own files: Cloudflare's assets, or one read by a fixed name.
+const files = (w) => w.k === 'x' && (/^ASSETS?$/i.test(w.name ?? '') && !!(w.env || w.recv?.env) || w.name === 'fetch' && files(w.recv ?? {}) || /^readFile(?:Sync)?$/.test(w.name ?? '') && isStr(w.args?.[0]) || ['process.uptime', 'uptime'].includes(w.name) && !w.args?.length);
+const plain = (w) => told(w) || files(w);
+const written = (v) => !v || !find(v, (w) => (w.k === 'x' || w.k === 'any') && !plain(w), plain);
+// Records of the database, answered as they are.
+const data = (trace) => answers(trace).some((e) => e.v.k === 'resp' && e.v.type === 'json' && !!find(e.v.body, (w) => w.k === 'x' && !!w.call && !!dataOp(w)));
+const empty = (trace) => !writes(trace).length && answers(trace).every((e) => (e.v.type === 'redirect' ? !hasInput(e.v.to) : e.v.k === 'resp' ? written(e.v.body) : files(e.v)));
 
 export function run(root) {
   const findings = [];
@@ -145,7 +157,7 @@ export function run(root) {
     const gates = new Map();
     for (const { r } of list) for (const [e, facts] of r.trace.gates) if ((e.kind === 'use' || e.path?.includes('*')) && authIn(facts)) gates.set(e, facts);
     if (!gates.size) continue;
-    const open = list.filter(({ r, at }) => at.none && !r.trace.onlyPasses && !empty(r.trace) && !isPublic(r.path, r.method)).map(({ r }) => r);
+    const open = list.filter(({ r, at }) => at.none && !r.trace.onlyPasses && !empty(r.trace) && !isPublic(r.path, r.method, data(r.trace))).map(({ r }) => r);
     if (!open.length) continue;
     // A path nobody wrote: closed, unless the app starts open.
     const methods = [...new Set(open.map((r) => (r.method === 'ALL' ? 'POST' : r.method)))];

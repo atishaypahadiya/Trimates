@@ -4,7 +4,7 @@
 // their own apps to it.
 
 import { any, con, UNDEF, x, nat, obj, promise, settled, isStr, fact, union, within } from './values.js';
-import { PACKAGES, authFact, finds, hold, specOf, throwsEmpty, verifies } from './known.js';
+import { PACKAGES, authFact, finds, hold, injected, specOf, throwsEmpty, verifies } from './known.js';
 import { fieldOf, isSchemaLib, schemaOf } from './schema.js';
 import { Thrown } from './evaluate.js';
 
@@ -20,6 +20,7 @@ export const versionIn = (spec) => { const m = spec.match(/(?:@)v?(\d+)[^/]*/g)?
 
 const FORM = new Set(['get', 'getAll', 'has', 'entries', 'keys', 'values', 'forEach']);
 
+const CONTAINERS = { tsyringe: 'container.resolve', typedi: 'Container.get' };
 export class Web {
   constructor(modules) {
     this.modules = modules;
@@ -114,6 +115,7 @@ export class Web {
   member(o, k, ev, node, key, base) {
     for (const m of this.models) { const v = m.member?.(o, k, ev, node, key, base); if (v) return v; }
     if (o.k !== 'x' || k === null) return null;
+    if (o.ext && CONTAINERS[o.ext.spec] === `${o.name}.${k}`) return nat(k, (e, args, at) => (args[0]?.k === 'cls' ? injected(e, args[0], at) : e.unknownCall(x({ name: k, recv: o }), args, at)));
     if (o.src?.form && FORM.has(k)) {
       if (k === 'get' || k === 'getAll') return nat(k, (e, [n]) => { const v = e.member(o, isStr(n) ? n : con('*')); return k === 'get' ? v : x({ ...v, id: undefined, memo: undefined, list: true }); });
       if (k === 'forEach') return null;

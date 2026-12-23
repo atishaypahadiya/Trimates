@@ -51,7 +51,7 @@ const readsSession = (tokens, from, to, req) => flat(tokens, from, to).some((t, 
   || (isName(t, req) && isPunct(all[k + 1], '.') && isName(all[k + 2], ['user', 'session', 'auth'])));
 
 // Where a caller nobody knows yet is meant to come.
-const ENTRY = /(?:^|\/)(?:log-?in|log-?out|sign-?in|sign-?up|sign-?out|register|registration|callback|oauth2?|sso|otp|magic-?link|forgot[\w-]*|reset-[\w-]+|(?:password|pw|auth|account)\/reset|verify[\w-]*|verification[\w-]*|refresh[\w-]*|token|webhooks?|unlock|comments?|reactions?|contact|subscribe|waitlist|newsletter)(?:\/|$)/i;
+const ENTRY = /(?:^|\/)(?:log-?in|log-?out|sign-?in|sign-?up|sign-?out|register|registration|callback|oauth2?|sso|otp|magic-?link|forgot[\w-]*|reset-[\w-]+|(?:password|pw|auth|account)\/reset|verify[\w-]*|verification[\w-]*|refresh[\w-]*|token|webhooks?|unlock|contact|subscribe|waitlist|newsletter)(?:\/|$)|\/(?:comments?|reactions?)\/?$/i;
 // A token, a hook or a refresh of one thing that exists already.
 const OF_ONE = /\/[:{][^/]+\/(?:.*\/)?(?:token|refresh[\w-]*|verify[\w-]*|webhooks?|unlock|register|registration)\/?$/i;
 const SESSION = /sess|token|auth|jwt|user|sid|login/i;

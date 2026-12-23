@@ -265,7 +265,7 @@ function judgeModel(ev, web, model, result, miss, name, taken) {
       if (core.version.major && !model.info.majors.includes(core.version.major)) { miss(name, { ...at, why: `it is ${name} ${core.version.major}, and ${model.info.majors.join(' and ')} are read` }); continue; }
       if (r.path === null || r.method === '?') { miss(name, { ...at, why: r.method === '?' ? 'its method is chosen at run time' : 'its path is built at run time' }); continue; }
       if (r.unseen) { miss(name, { ...at, why: r.handler?.why ?? 'another application answers there' }); continue; }
-      list.push({ ...at, column: r.column, entry: r, core, trace: traced(ev, web, model, core, r, union(core.inside ? union(from, [maybeFact(`it runs inside the Durable Object ${core.inside}, and what the Worker asks of a caller before it passes a request on to it could not be told`)]) : from, before(ev, web, core.hosted ?? core.exported ?? r.file, r.path))) });
+      list.push({ ...at, column: r.column, entry: r, core, trace: traced(ev, web, model, core, r, union(core.inside ? union(from, [maybeFact(`it runs inside the Durable Object ${core.inside}, and what the Worker asks of a caller before it passes a request on to it could not be told`)]) : union(from, tokened(core, r.path)), before(ev, web, core.hosted ?? core.exported ?? r.file, r.path))) });
     }
     return list;
   };
@@ -287,7 +287,7 @@ function judgeModel(ev, web, model, result, miss, name, taken) {
   // What an app mounted by a list of files (import.meta.glob) runs before its
   // routes is not known.
   const loose = web.buildLost.find((l) => l.mount);
-  const start0 = (c) => (c.oauth ? [authFact('middleware', { file: c.oauth })] : loose && !c.exported?.match(/(?:^|\/)(?:index|main|server|worker|app)\.\w+$/) && c.file !== loose.file ? union(NONE, [maybeFact(`it may be what is mounted at ${loose.file}:${loose.line}, which could not be followed`)]) : NONE);
+  const start0 = (c) => (loose && !c.exported?.match(/(?:^|\/)(?:index|main|server|worker|app)\.\w+$/) && c.file !== loose.file ? union(NONE, [maybeFact(`it may be what is mounted at ${loose.file}:${loose.line}, which could not be followed`)]) : NONE);
   while (late.length) {
     // Then one that no other file takes: what calls the others.
     const at = [reached, (c) => c.exported && !taken.has(c.file), (c) => c.exported].map((f) => late.findIndex(f)).find((i) => i >= 0) ?? 0;
@@ -458,6 +458,18 @@ function unfold(core, depth = 0) {
     if (e.whole) return e.inner.routes.filter((r) => r.path === null || pathCovers(e.path, r.path) !== 'no').map((r) => ({ ...r, conds: [...e.conds, ...r.conds] }));
     return e.inner.routes.map((r) => ({ ...r, path: r.path === null ? null : mergePath(under || '/', r.path), strip: `${under}${r.strip ?? ''}`, conds: [...e.conds, ...r.conds] }));
   });
+}
+
+// What an OAuthProvider asks a token of: every request it gives the app, or,
+// where the app has the others too, those under its API's paths.
+function tokened(core, path) {
+  if (!core.oauth) return NONE;
+  const { file, under } = core.oauth;
+  if (!core.open && !core.exported && !core.direct) return [authFact('middleware', { file })];
+  const at = under.map((u) => (typeof u.v === 'string' ? u.v.replace(/^https?:\/\/[^/]+/, '') : null));
+  const fixed = path.split(/[:*{]/)[0];
+  if (at.some((u) => u !== null && fixed.startsWith(u))) return [authFact('middleware', { file })];
+  return at.includes(null) ? [maybeFact(`the paths ${file} asks a token for are built at run time`)] : NONE;
 }
 
 // server.ts imports './guard', and worker.ts, which wrangler starts, does

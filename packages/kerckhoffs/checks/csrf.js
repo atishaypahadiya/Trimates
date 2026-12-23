@@ -52,7 +52,7 @@ import { finding, fingerprint } from '../core/finding.js';
 import { accesses, judgeApps, operations, ownWrites, answers, authAt, authsIn, found, place as placeOf, find } from '../lib/app/judge.js';
 import { specOf } from '../lib/app/known.js';
 import { needs } from '../lib/app/schema.js';
-import { chain, isStr, keepEither, reaches, SIGN_IN } from '../lib/app/values.js';
+import { alts, chain, isStr, keepEither, reaches, settled, SIGN_IN } from '../lib/app/values.js';
 import { checked } from '../lib/extension.js';
 import { section as suffixSection, wildcardRuleOver } from '../lib/psl.js';
 
@@ -215,7 +215,7 @@ export function stops(f) {
   const { v } = f;
   if (v.holding && [...v.holding].some(stops) || /^\d+$/.test(v.name ?? '') && v.recv?.holding && [...v.recv.holding].some(stops)) return 'origin';
   const [a] = v.args ?? [];
-  if (v.k === 'x' && v.recv && (v.pure || /^(?:starts|ends)With$/.test(v.name ?? ''))) {
+  if (v.k === 'x' && v.recv && (v.pure || v.recv.store || /^(?:starts|ends)With$/.test(v.name ?? ''))) {
     if (['includes', 'has', 'some'].includes(v.name) && a && (holds.origin(a) || holds.site(a)) && !holds.origin(v.recv) && !nullListed(v.recv)) return 'origin';
     if (['includes', 'has'].includes(v.name) && a && holds.type(a) && !holds.type(v.recv)) return 'header';
     if (v.name === 'test' && a && v.re) return holds.origin(a) ? (whole(v.re.v) ? 'origin' : null) : holds.type(a) && /^\^application\\?\/(?:[^|]*)json/.test(v.re.v) ? 'header' : null;
@@ -231,7 +231,7 @@ export function stops(f) {
   if (bare?.src?.in === 'header' && (v === bare || v.pure || v.conv) && CUSTOM.test(bare.src.path[0] ?? '')) return 'header';
   return null;
 }
-const CUSTOM = /csrf|xsrf|^authorization$|^x-(?!forwarded|real-ip|client-ip|request-id|vercel|cloud)/;
+const CUSTOM = /csrf|xsrf|^authorization$|^hx-|^turbo-frame$|^x-(?!forwarded|real-ip|client-ip|request-id|vercel|cloud)/;
 const saysCsrf = reaches((w) => /csrf|xsrf/i.test(w.name ?? ''));
 // A field the page sent, equal to something another site cannot read.
 const secretPair = (p, q) => p.k !== 'c' && q.k !== 'c' && ['body', 'query', 'header'].includes(plainly(p)?.src?.in) && !holds.origin(p) && !holds.type(p) && plainly(q) !== plainly(p) && unguessed(q);
@@ -242,9 +242,13 @@ const absent = (f) => {
   return !!v && v.src?.in === 'header' && /^(?:origin|referer|sec-fetch-site)$/.test(v.src.path[0] ?? '') && (f.v ? !f.t && f.v === v : f.t && f.eq.some(NOTHING));
 };
 keepEither('csrf', (f) => (stops(f) ? { key: f.key, fact: f } : absent(f) ? { key: f.key, empty: true } : null));
+// The origin that asks, written back by hand with credentials allowed.
+const said = (trace, name) => trace.events.filter((e) => e.type === 'header' && e.name?.v?.toLowerCase?.() === name);
+const echoes = (trace) => said(trace, 'access-control-allow-credentials').length > 0 && said(trace, 'access-control-allow-origin').some((e) => ![...e.facts].some((f) => (f.eq ?? [f.v]).some((v) => v && holds.origin(v) && v !== plainly(v)) || f.eq?.some(holds.origin)) && alts(settled(e.v)).some((a) => { const v = plainly(a.v); return v?.src?.in === 'header' && v.src.path[0] === 'origin' && [...a.facts].every((f) => f.v === v); }));
+const letsAny = (facts, trace) => facts.some((f) => f.is === 'cors' && f.reflects) || echoes(trace);
 function refusesOthers(facts, trace) {
   // An app that answers any site's preflight lets it add what header it likes.
-  const open = facts.some((f) => f.is === 'cors' && f.reflects);
+  const open = letsAny(facts, trace);
   if (facts.some((f) => { const s = stops(f); return s && !(s === 'header' && open); })) return true;
   // A JSON body that must hold something: hono/validator reads it only from
   // a request sent as JSON, which another site cannot send unasked.
@@ -253,6 +257,8 @@ function refusesOthers(facts, trace) {
 // Kept for the sign-in itself, whichever route it happens on; and the GETs
 // that OAuth itself sends the browser to.
 const BOOKKEEPING = /^(?:user_?|auth_?|login_?)?sessions?$|^(?:auth_?|login_?|sso_?|session_?|oauth_?)?(?:handoffs?|nonces?|(?:email_?)?verifications?|verification_?(?:tokens?|codes?))$|(?:oauth|auth|login)_?states?|cache/i;
+// A table of sessions with nothing of a sign-in in it: a coach's, a class's.
+const lessons = (op) => /sessions?$/i.test(op.table) && !!op.columns && !op.columns.some((c) => /expir|token|hash|user_?agent|\bip\b/i.test(c));
 // An answer kept for a while under a key: nothing of the user's changes.
 const EXPIRES = /^(?:expirationTtl|expiration|ex|px|EX|PX)$/;
 // UPDATE devices SET last_seen_at = ?: a request noted, and nothing changed
@@ -266,7 +272,7 @@ const cached = (op) => op.keyed && (op.call === 'setex' || op.given.some((a) => 
 const getsBy = (r, e) => r.method === 'ALL' && !e.facts.some((f) => f.eq?.some((v) => v.name === 'method'));
 // A route that only reads: a search sent as a POST.
 const looksOnly = (trace) => !trace.opaque && accesses(trace).length > 0 && operations(trace).every(({ e, op }) => (op ? !op.write : !e.own));
-const PROTOCOL = /\/(?:[\w-]*callback|authorize)(?:\/|$)|\/(?:oauth2?|oidc|saml|sso)(?:\/[:{][^/]*)?\/?$/i;
+const PROTOCOL = /\/(?:(?:oauth2?|oidc|sso|saml|auth|login|sign-?in|google|github|gitlab|discord|apple|microsoft|facebook|twitter|x|slack|spotify)[-_])?callback(?:\/|$)|\/(?!device\/)[\w-]*(?:oauth2?|oidc|connect|auth|sso)\/(?:[^/]+\/)?authorize\/?$|^\/authorize\/?$|\/(?:oauth2?|oidc|saml|sso)(?:\/[:{][^/]*)?\/?$/i;
 
 export function run(root) {
   const findings = [];
@@ -384,7 +390,7 @@ export function run(root) {
   findings.push(...judgeApps(root, CHECK, meta, 'whether a request from another site can change data with the visitor\'s cookie', (r, unknown) => {
     const { trace } = r;
     if (r.method === 'GET' && !PROTOCOL.test(r.path)) for (const { e, i, op } of ownWrites(trace)) {
-      if (BOOKKEEPING.test(op.table ?? '') || cached(op) || touch(op)) continue;
+      if (BOOKKEEPING.test(op.table ?? '') && !lessons(op) || cached(op) || touch(op)) continue;
       const auth = authAt(trace, e.facts, i);
       if (!auth.ok || !rides(e.facts)) continue;
       reads(r, e, [{ file: r.file, line: r.line }, ...(e.line !== r.line || e.file !== r.file ? [placeOf(e)] : [])]);
@@ -400,7 +406,7 @@ export function run(root) {
       if (auth.maybe) { unknown(auth.maybe); continue; }
       if (!auth.ok || !rides(e.facts) || refusesOthers(getsBy(r, e) && ownWrites(trace).length ? e.facts.filter((f) => f.is !== 'csrf') : e.facts, trace)) continue;
       // A browser asks first before it sends one of these from another site.
-      if (!['POST', 'ALL'].includes(r.method) && !e.facts.some((f) => f.is === 'cors' && f.reflects)) continue;
+      if (!['POST', 'ALL'].includes(r.method) && !letsAny(e.facts, trace)) continue;
       if (!byApp.has(r.core)) byApp.set(r.core, []);
       byApp.get(r.core).push(r);
       return true;

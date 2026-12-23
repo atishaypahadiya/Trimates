@@ -690,9 +690,7 @@ export class Evaluator {
       (and ? a.onT : a.onF)?.();
       let b;
       try { b = this.test(n.right, env); } catch (e) { if (!(e instanceof Thrown) || !off) throw e; this.undo(mark); this.facts = facts; return and ? { T: null, F: off } : { T: off, F: null }; }
-      const kept = this.facts;
       this.facts = facts;
-      void kept;
       const bon = and ? b.T : b.F;
       const boff = and ? b.F : b.T;
       const both = bon && union(on, bon);
@@ -764,7 +762,8 @@ export class Evaluator {
     if (a.k === 'tpl' && isStr(b) && !could(a, b.v) || b.k === 'tpl' && isStr(a) && !could(b, a.v)) return { T: null, F: NONE };
     if (b.k === 'any' || a.k === 'any') {
       const [u, o, un] = a.k === 'any' ? [a, b, nodes?.[0]] : [b, a, nodes?.[1]];
-      const each = u.alts.map((q) => ({ q, t: this.equal(q.v, o) }));
+      // token && look(token), found to equal 1: not the token that was empty.
+      const each = u.alts.map((q) => { const t = this.equal(q.v, o); return { q, t: t.T && o.k === 'c' && o.v && q.v.falsy ? { T: null, F: t.F ?? NONE } : t }; });
       const side = (k) => {
         const can = each.filter((e) => e.t[k]);
         if (!can.length) return null;
@@ -1216,6 +1215,7 @@ export class Evaluator {
       const after = this.supers.pop();
       if (sup.k === 'cls') this.init(self, sup, this.args(n.arguments, env), n);
       else this.inherit(self, sup, this.args(n.arguments, env), n);
+      after?.();
       return UNDEF;
     }
     let self = null;

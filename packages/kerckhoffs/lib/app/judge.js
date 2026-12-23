@@ -18,10 +18,12 @@ import { specOf, verifies, HARMLESS } from './known.js';
 // parameter (a user id, a tenant, a client version) is what they say of
 // themselves, and finding a row by it proves nothing.
 const SECRETISH = /token|secret|signature|\bsig\b|hmac|\botp\b|passw|passcode|passkey|api_?-?key|access_?-?key|\bkey\b|auth|session|jwt|bearer|cookie|\bcode\b|\bpin\b|nonce|ticket|invite|magic|challenge|credential|assertion/i;
-const NOT_SECRET = /idempot|captcha|turnstile|csrf|xsrf|\bauthor(?!i)|publishable|public|page|cursor|content|^sec-|promo|coupon|country|language|zip|post_?code|error|status/i;
+const NOT_SECRET = /idempot|captcha|turnstile|csrf|xsrf|\bauthor(?!i[sz])|publishable|public|page|cursor|content|^sec-|promo|coupon|country|language|zip|post_?code|error|status/i;
 const secretish = (name) => SECRETISH.test(name) && !NOT_SECRET.test(name);
 
-const PLAIN_COOKIE = /^(?:\w+[-_.])?(?:user|account|workspace|org(?:ani[sz]ation)?|tenant|team|member|customer|profile)[-_]?id$|^(?:uid|visitor\w*|workspace|tenant|theme|locale|lang(?:uage)?|currency|consent|cart(?:[-_]?id)?)$/i;
+const PLAIN_COOKIE = /^(?:\w+[-_.])?(?:user|account|workspace|org(?:ani[sz]ation)?|tenant|team|member|customer|profile)[-_]?id$|^(?:uid|visitor\w*|workspace|tenant|theme|locale|lang(?:uage)?|currency|consent|cart(?:[-_]?id)?|store|shop|region|country|timezone|tz|variant|view|layout|ref(?:errer)?|(?:\w+[-_])?bookmark|(?:selected|current|active|preferred|last|recent)[-_](?!session|token|auth)\w+|utm_\w+|sidebar\w*)$/i;
+// The id of a key, of a token, of an author: public, unlike what it names.
+const NAMES_ONE = /(?:[a-z0-9]I[dD]|[-_]id|[-_]?prefix|[-_]hint)$/;
 const isInput = (v) => v.k === 'x' && !!v.src && !v.verified;
 // Something the caller proves who they are with.
 export function credential(v) {
@@ -30,17 +32,18 @@ export function credential(v) {
   const { in: where, path } = v.src;
   // An id kept in a cookie nobody signed is what the visitor says they are.
   if (where === 'cookie') return !PLAIN_COOKIE.test(path[0] ?? '');
-  if (where === 'header') return !path.length || secretish(path[0]);
+  if (where === 'header') return !path.length || secretish(path[0]) && (!NAMES_ONE.test(path[0]) || /session[-_]?id$/i.test(path[0]));
   const name = path.at(-1) ?? '';
+  if (NAMES_ONE.test(name)) return false;
   // /sessions/:sessionId names a row, as any id in a path does.
-  return secretish(name) && !(where === 'param' && (/^key$/i.test(name) || /(?:session|ticket|challenge|auth\w*)_?id$/i.test(name)));
+  return secretish(name) && !(where === 'param' && /^key$/i.test(name));
 }
 const opens = (v) => v.k === 'ctx' || v.k === 'hreq' || !!v.cred;
 // The claims of a token read without checking its signature: anyone can
 // write them, so what is looked up by them proves nothing.
 const UNCHECKED = /(?:decode|parse|peek|read|inspect).{0,8}(?:jwt|token|claims|payload)|(?:jwt|token).{0,6}(?:decode|parse)|^decode$|^unsafe/i;
 const claimsPart = reaches((w) => w.k === 'x' && w.name === 'split' && isStr(w.args?.[0]) && w.args[0].v === '.');
-const unchecked = (w) => w.k === 'x' && !!w.call && !w.verified && (UNCHECKED.test(w.name ?? '') || /^(?:atob|from|decode\w*|base64\w*)$/i.test(w.name ?? '') && (w.args ?? []).some(claimsPart));
+const unchecked = (w) => w.k === 'x' && !!w.call && !w.verified && (specOf(w) === 'better-auth/cookies' && w.name === 'getSessionCookie' || UNCHECKED.test(w.name ?? '') || /^(?:atob|from|decode\w*|base64\w*)$/i.test(w.name ?? '') && (w.args ?? []).some(claimsPart));
 const hasCredential = reaches(credential, unchecked);
 const showsCredential = reaches(credential, (v) => outside(v));
 // Bytes compared one by one are a signature or a key, however they were
@@ -58,20 +61,23 @@ const outside = (v) => v.k === 'x' && v.call && !v.pure && !CARRIES.test(v.name 
 
 // Whether a value could only come back good from a check of what the caller
 // sent: 'yes', 'decoded' (read, not checked), or null.
-const isVerified = reaches((w) => !!w.verified);
+// What API Gateway's own authorizer found out, before the function was run.
+const isGiven = (w) => !!w.verified || w.name === 'authorizer' && w.recv?.name === 'requestContext';
+const isVerified = reaches(isGiven);
 const proved = new WeakMap();
 export function proof(v) {
   if (!proved.has(v)) proved.set(v, prove(v));
   return proved.get(v);
 }
 function prove(v) {
-  if (!holdsAny(v)) return null;
   if (isVerified(v)) return 'yes';
+  if (!holdsAny(v)) return null;
   let decoded = false;
   for (const w of within(v, opens)) {
     if (w.session) return 'yes';
     if (unchecked(w)) { if ([...(w.args ?? []), w.recv].some((a) => a && showsCredential(a))) decoded = true; continue; }
-    if (!outside(w)) continue;
+    // eq(keys.prefix, prefix) asks nothing yet.
+    if (!outside(w) || /^(?:eq|and|or|inArray|like|ilike)$/.test(w.name ?? '') && builds(w) && !dataOp(w)) continue;
     const given = [...(w.args ?? []), ...(w.recv && !w.recv.ext ? [w.recv] : [])];
     if (!given.some(hasCredential)) continue;
     if (byName(w)) { decoded = true; continue; }
@@ -84,9 +90,23 @@ function prove(v) {
 const PLAIN_WORD = /^(?:code|key|pin)$/i;
 const plainWord = reaches((v) => isInput(v) && ['body', 'query', 'param'].includes(v.src.in) && PLAIN_WORD.test(v.src.path.at(-1) ?? ''));
 const properly = reaches((v) => credential(v) && !(isInput(v) && ['body', 'query', 'param'].includes(v.src.in) && PLAIN_WORD.test(v.src.path.at(-1) ?? '')), (v) => outside(v));
+// The row of an email or of a key's public half: anyone knows those, and what
+// proves the caller is the rest, wherever it is compared.
+const PUBLIC_HALF = /^(?:e_?mail|user_?name|login|handle|phone|\w*prefix|(?:\w*_)?(?:key|client|access)_?id)$/i;
+function byHalf(op) {
+  const on = [];
+  if (op.sql) for (const m of op.sql.slice(Math.max(0, op.sql.search(/\bwhere\b/i))).matchAll(/([A-Za-z_]\w*)["`]?\s*=\s*(?:\?|[$:@]\w+|\{\})/g)) on.push(m[1]);
+  for (const v of filters(op)) for (const w of within(v)) {
+    if (w.k === 'x' && w.call && /^(?:eq|where)$/.test(w.name ?? '') && w.args?.length > 1 && w.args.slice(1).some(hasCredential)) on.push(isStr(w.args[0]) ? w.args[0].v : w.args[0].name ?? '');
+    if (w.k === 'obj') for (const [k, q] of w.props) if (k !== 'where' && k !== 'AND' && !/^\$/.test(k) && settled(q).k !== 'obj' && hasCredential(q)) on.push(k);
+  }
+  for (const l of op.links) if (l.args?.length > 1 && /^(?:eq|where)$/.test(l.name ?? '') && isStr(l.args[0]) && l.args.slice(1).some(hasCredential)) on.push(l.args[0].v);
+  return on.length > 0 && on.every((c) => PUBLIC_HALF.test(c));
+}
 const KEEPS_SECRETS = /user|account|member|invit|verif|reset|confirm|device|client|grant|licen|access|share/i;
 function byName(w) {
   const op = dataOp(w);
+  if (op && !op.write && byHalf(op)) return true;
   if (!op?.table || secretish(op.table) || KEEPS_SECRETS.test(op.table)) return false;
   return op.given.some(plainWord) && !op.given.some(properly);
 }
@@ -112,14 +132,17 @@ const WRAPPED = [
   { spec: /^(?:lucia|@lucia-auth\/.*)$/, name: /^validate/ }, { spec: /clerk/, name: /^(?:getAuth|auth|authenticateRequest)$/ },
   { spec: /^@hono\/(?:clerk-auth|session)$/, name: /./ }, { spec: /clerk/, name: /^toAuth$/ }, { spec: /^iron-session/, name: /^getIronSession$/ },
   { spec: /^@workos-inc\//, name: /^(?:authenticate|loadSealedSession|refresh)$/ }, { spec: /better-auth/, name: /^(?:verifyApiKey|hasPermission)$/ }, { spec: /unkey/, name: /./ },
+  { spec: /^better-auth\/(?:client|react|vue|svelte|solid)/, name: /./ },
 ];
+// Nobody waited for it: a promise, whatever it says.
+const promised = (v) => /^(?:bcrypt|bcryptjs|argon2|jose|@node-rs\/(?:argon2|bcrypt))$/.test(specOf(v) ?? '') && /^(?:compare|verify|jwtVerify)$/.test(v.name ?? '') && !(v.args ?? []).some((a) => a.k === 'fn') && !waited.has(v);
 const inWhole = (v) => (v.args ?? []).some((a) => a.k === 'obj' && ['returnHeaders', 'asResponse', 'returnStatus'].some((k) => a.props.get(k)?.v === true));
 const wraps = (v) => !!v.call && inWhole(v) || chain(v).at(-2)?.name === 'auth' && /^get(?:User|Session|Claims)$/.test(v.name ?? '') || WRAPPED.some((r) => r.spec.test(specOf(v) ?? '') && r.name.test(v.name ?? ''));
 export function always(v) {
   if (v.k !== 'x' || v.when) return v.k !== 'any' && v.k !== 'c' && v.k !== 'tpl' && v.k !== 'x';
   if (v.call) {
     if (v.name === 'fetch' && (!v.recv || v.recv.recv?.env || v.recv.env)) return true;
-    if (wraps(v)) return true;
+    if (wraps(v) || promised(v)) return true;
     const op = dataOp(v);
     if (!op) return LIMIT_WORD.test(chain(v).slice(0, -1).map((l) => l.name ?? '').join(' ')) && v.name === 'limit';
     if (op.spec && DB.test(op.spec) && !SYNC.test(op.spec) && !waited.has(v)) return true;
@@ -132,7 +155,7 @@ export function always(v) {
   const { recv } = v;
   if (!recv?.call) return false;
   if (v.name === '0' && recv.name === 'findOrCreate') return true;
-  if (v.name === 'data') return wraps(recv) || !!dataOp(recv) && /supabase/.test(specOf(recv) ?? '') && !/^(?:single|maybeSingle)$/i.test(recv.name ?? '');
+  if (v.name === 'data') return wraps(recv) && !/better-auth/.test(specOf(recv) ?? '') || !!dataOp(recv) && /supabase/.test(specOf(recv) ?? '') && !/^(?:single|maybeSingle)$/i.test(recv.name ?? '');
   if (/^(?:rows|results|meta|headers|status)$/.test(v.name ?? '')) return !!dataOp(recv) || recv.name === 'fetch';
   return false;
 }
@@ -145,14 +168,15 @@ function ofText(w) {
 }
 const callers = new WeakMap();
 export function isCaller(v) {
-  if (!callers.has(v)) callers.set(v, proof(v) === 'yes' && !!find(v, (w) => w.verified || w.session || outside(w) && [...(w.args ?? []), w.recv].some(ownCredential)));
+  if (!callers.has(v)) callers.set(v, proof(v) === 'yes' && !!find(v, (w) => isGiven(w) || w.session || outside(w) && [...(w.args ?? []), w.recv].some(ownCredential)));
   return callers.get(v);
 }
 
 export const namesCaller = reaches(isCaller);
 // A look-up of the caller with something else (their place in a team, a share
 // they were given), made one way or another.
-keepEither('caller', (f) => (f.is === 'caller' || f.t && (f.eq ?? [f.v]).some((v) => v && namesCaller(v)) ? f : null));
+export const isOpen = (f) => !!f.t && (f.eq ? f.eq.some((v) => isStr(v) && /^(?:public|published|shared|unlisted|everyone)$/i.test(v.v)) && f.eq.some((v) => v.k === 'x') : /^(?:is_?)?(?:public|published|shared)$/i.test(f.v?.name ?? ''));
+keepEither('caller', (f) => (f.is === 'caller' || f.t && (f.eq ?? [f.v]).some((v) => v && namesCaller(v)) ? f : isOpen(f) ? { key: f.key, fact: f, open: true, empty: true } : null));
 
 const FAILS = /^(?:err|error|errors|issues|expired|invalid|revoked|banned|empty)$/i;
 // That a caller is not banned is true of nobody at all; and a question that
@@ -198,10 +222,13 @@ function secret(p, q) {
 const TYPEOF = reaches((v) => !!v.typeOf);
 const PARTLY = /^(?:length|typeof|index|indexOf|search|split)$/;
 
+// An introspection endpoint answers 200 for a token that is no good.
+const introspected = (v) => v?.k === 'x' && /^(?:ok|status)$/.test(v.name ?? '') && v.recv?.name === 'fetch' && /introspect/i.test(shape(v.recv.args?.[0]) ?? '');
 const holdsKey = (v) => !!v?.holding && [...v.holding].some((h) => authFrom(h));
 
 // What one fact says of the caller: { how, by } or null.
 function authFrom(f) {
+  if ((f.eq ?? [f.v]).some(introspected)) return null;
   if (f.is === 'auth' && f.ways?.some((w) => w.empty)) return authFrom({ ...f, ways: f.ways.filter((w) => !w.empty) });
   if (f.is === 'auth' && f.ways) return { how: f.ways.map((w) => w.how).join(' or '), by: x({ name: 'either', deps: f.ways.map((w) => w.by).filter(Boolean) }), ways: f.ways, kind: f.ways.every((w) => w.kind === 'secret') ? 'secret' : f.ways.find((w) => w.kind !== 'secret').kind };
   if (f.is === 'auth') return f.against && constant(f.against) && !f.against.v ? null : { how: f.how, by: f.by ?? null, cookie: !!f.cookie, kind: f.against ? 'secret' : f.how === 'verified' ? 'token' : 'middleware' };
@@ -338,7 +365,7 @@ function ranked(f) {
   return passes.includes(false);
 }
 
-const ADMINISH = /^(?:is_?)?(?:admin|staff|superuser|super_?admin|moderator|root(?![a-z])|operator|maintainer)/i;
+const ADMINISH = /^(?:is_?)?(?:admin|staff|superuser|super_?admin|moderator|root(?![a-z])|maintainer)/i;
 // Whether only an administrator gets here: by a role checked on the caller.
 // The path says who a route is meant for, never who gets in.
 export const adminAt = (facts) => facts.some((f) => (f.eq && f.t && f.eq.some((v) => isStr(v) && ADMINISH.test(v.v)) && f.eq.some((v) => proof(v) === 'yes'))
@@ -350,9 +377,9 @@ export const adminAt = (facts) => facts.some((f) => (f.eq && f.t && f.eq.some((v
 
 // ---- Data ----
 
-const DB = /^(?:@aws-sdk\/lib-dynamodb|drizzle-orm(?:\/.*)?|@prisma\/.*|\.prisma\/.*|kysely(?:-.*)?|mongoose|mongodb|pg|pg-promise|postgres|slonik|mysql2?(?:\/.*)?|better-sqlite3|sqlite3?|node:sqlite|bun:sqlite|bun|@libsql\/.*|@neondatabase\/.*|@supabase\/.*|@planetscale\/.*|typeorm|sequelize|knex|objection|@mikro-orm\/.*|firebase-admin(?:\/.*)?|@google-cloud\/(?:firestore|datastore)|@aws-sdk\/(?:client|lib)-dynamodb|faunadb|@upstash\/redis|ioredis|redis|convex(?:\/.*)?|dexie|nedb|@vercel\/(?:postgres|kv)|@databases\/.*|surrealdb|edgedb|gel|@electric-sql\/.*|drizzle-.*)$/;
+const DB = /^(?:@aws-sdk\/lib-dynamodb|drizzle-orm(?:\/.*)?|@prisma\/.*|\.prisma\/.*|kysely(?:-.*)?|mongoose|mongodb|pg|pg-promise|postgres|slonik|mysql2?(?:\/.*)?|better-sqlite3|sqlite3?|node:sqlite|bun:sqlite|bun|@libsql\/.*|@neondatabase\/.*|@supabase\/.*|@planetscale\/.*|typeorm|sequelize|knex|objection|@mikro-orm\/.*|firebase-admin(?:\/.*)?|@google-cloud\/(?:firestore|datastore)|@aws-sdk\/(?:client|lib)-dynamodb|faunadb|@upstash\/redis|ioredis|redis|convex(?:\/.*)?|dexie|nedb|@vercel\/(?:postgres|kv)|@databases\/.*|surrealdb|edgedb|gel|@electric-sql\/.*|electrodb|dynamoose|@instantdb\/admin|pocketbase|node-appwrite|drizzle-.*)$/;
 const DB_NAME = /^(?:db|database|prisma|drizzle|knex|sql|pool|conn|connection|supabase\w*|orm|em|tx|trx|pg|mongo|sqlite|repo|repository|\w*(?:Repo|Repository|Collection|Db|DB|Dao|DAO|Prisma|Supabase|Pool))$/;
-const WRITE = /^(?:findOrCreate|findCreateFind|nativeDelete|nativeUpdate|nativeInsert|hdel|hincrby|hincrbyfloat|incrby|incrbyfloat|decr|decrby|softRemove|recursiveDelete|removeAndFlush|persistAndFlush|patch|patchAndFetch\w*|insert|insertOne|insertMany|insertInto|insertAndFetch|update|updateOne|updateMany|updateTable|updateManyAndReturn|upsert|delete|deleteOne|deleteMany|deleteFrom|remove|destroy|create|createMany|createManyAndReturn|save|findByIdAndUpdate|findByIdAndDelete|findOneAndUpdate|findOneAndDelete|findOneAndReplace|findByIdAndRemove|replaceOne|bulkWrite|bulkCreate|softDelete|hset|incr|del|unlink|setDoc|addDoc|updateDoc|deleteDoc|rpc)$/;
+const WRITE = /^(?:mutation|transact|deleteById|deleteDocument|updateDocument|createDocument|srem|zrem|lrem|hmset|zremrangebyscore|flushall|flushdb|findOrCreate|findCreateFind|nativeDelete|nativeUpdate|nativeInsert|hdel|hincrby|hincrbyfloat|incrby|incrbyfloat|decr|decrby|softRemove|recursiveDelete|removeAndFlush|persistAndFlush|patch|patchAndFetch\w*|insert|insertOne|insertMany|insertInto|insertAndFetch|update|updateOne|updateMany|updateTable|updateManyAndReturn|upsert|delete|deleteOne|deleteMany|deleteFrom|remove|destroy|create|createMany|createManyAndReturn|save|findByIdAndUpdate|findByIdAndDelete|findOneAndUpdate|findOneAndDelete|findOneAndReplace|findByIdAndRemove|replaceOne|bulkWrite|bulkCreate|softDelete|hset|incr|del|unlink|setDoc|addDoc|updateDoc|deleteDoc|rpc)$/;
 const READ = /^(?:ttl|pttl|hget|findOneBy|findOneByOrFail|findOneOrFail|findBy|executeTakeFirst|executeTakeFirstOrThrow|select|selectFrom|selectDistinct|from|find|findOne|findMany|findFirst|findFirstOrThrow|findUnique|findUniqueOrThrow|findById|findByPk|findAll|findAndCountAll|get|getAll|first|all|one|oneOrNone|many|count|aggregate|collection|doc|scan|hgetall)$/;
 const RUNS = /^(?:query|queryObject|queryArray|execute|exec|run|raw|unsafe|prepare|all|get|first|none|one|any|many|manyOrNone|oneOrNone|result|\$queryRaw|\$executeRaw|\$queryRawUnsafe|\$executeRawUnsafe|sql|values|batch)$/;
 export const WRITE_SQL = /^\s*(?:with\b[\s\S]*?\)\s*)?(?:insert|update|delete|upsert|merge|truncate|replace\s+into)\b/i;
@@ -408,7 +435,7 @@ function readOp(v) {
 }
 
 // A change asked of a Durable Object or another Worker by name.
-const REMOTE = /^(delete|remove|destroy|update|insert|upsert|save|purge|create|rename|clear)[A-Z]/;
+const REMOTE = /^(delete|remove|destroy|update|insert|upsert|save|purge|create|rename|clear|set|add|write|reset|revoke|grant|archive)[A-Z]/;
 // DynamoDB's calls are objects handed to send().
 const COMMAND = /^(Put|Update|Delete|BatchWrite|TransactWrite|Get|BatchGet|TransactGet|Query|Scan)(?:Item)?Command$/;
 function command(v, links, spec) {
@@ -463,7 +490,9 @@ function rowsOf(calls, sql) {
     if (l.name === 'rpc') { if (l.args[1]) row(l.args[1]); continue; }
     if (l.name === 'bulkWrite') { for (const a of within(l.args[0] ?? con0)) if (a.k === 'obj') for (const [k, w] of a.props) if (/^(?:document|update|replacement)$/.test(k)) { const o = settled(w); const held = o.k === 'obj' ? inside(o, 'updateOne') : []; if (held.length) held.forEach(([, q]) => row(q)); else row(o); } continue; }
     if (!ROWS.has(l.name)) continue;
-    for (const a of l.args) for (const q of alts(settled(a))) {
+    // findByIdAndUpdate(id, row), update(id, row): the first says which.
+    const which = l.args.length > 1 && /^(?:findByIdAnd\w+|update|patchAndFetchById|updateAndFetchById|updateDoc|setDoc)$/.test(l.name) && settled(l.args[0]).k !== 'obj' ? 1 : 0;
+    for (const a of l.args.slice(which)) for (const q of alts(settled(a))) {
       const o = q.v;
       // set((eb) => ({ ... })): what the function gives back.
       if (o.k === 'fn') { for (const d of l.v.deps ?? []) if (d !== l.v.of) row(d); continue; }
@@ -499,14 +528,21 @@ export function filters(op) {
   }
   return out;
 }
+// The parameters a statement is run with, in order: not what the connection
+// itself was opened with.
+export function parameters(op) {
+  const from = op.links.findIndex((l) => l.args?.some((a) => (shape(a.k === 'obj' ? a.props.get('sql') ?? a.props.get('text') ?? a : a) ?? '') === op.sql));
+  const given = op.links.slice(Math.max(0, from)).flatMap((l) => l.args ?? []);
+  return given.flatMap((v) => (v.k === 'arr' ? v.items : v.k === 'obj' && (v.props.has('args') || v.props.has('values')) ? settled(v.props.get('args') ?? v.props.get('values')).items ?? [] : isStr(v) || v.k === 'tpl' ? [] : [v]));
+}
 // The parameters of a statement that stand after its WHERE.
 function boundInWhere(op) {
   const at = op.sql.search(/\bwhere\b/i);
-  const bound = op.given.flatMap((v) => (v.k === 'arr' ? v.items : v.k === 'obj' && (v.props.has('args') || v.props.has('values')) ? settled(v.props.get('args') ?? v.props.get('values')).items ?? [] : isStr(v) || v.k === 'tpl' ? [] : [v]));
+  const values = parameters(op);
   const holes = op.given.flatMap((v) => (v.k === 'tpl' ? v.parts : v.k === 'x' && v.tagged ? v.args ?? [] : [])).filter((q) => typeof q !== 'string' && !isStr(q));
-  if (at < 0 || holes.length) return [...bound, ...holes];
+  if (at < 0 || holes.length) return [...values, ...holes];
   const marks = [...op.sql.matchAll(/\$(\d+)|\?(\d+)?/g)].map((m, n) => ({ in: m.index > at, i: m[1] || m[2] ? Number(m[1] ?? m[2]) - 1 : n }));
-  return marks.length >= bound.length ? bound.filter((_, i) => marks.some((m) => m.in && m.i === i)) : bound;
+  return marks.length >= values.length ? values.filter((_, i) => marks.some((m) => m.in && m.i === i)) : values;
 }
 
 // What a record was given before it was saved: new User(body), its fields
