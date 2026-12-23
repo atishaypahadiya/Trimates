@@ -9,10 +9,11 @@ import { AGENT_TOOLS } from './agent.js';
 import { INSPECTOR_TOOLS } from './inspect.js';
 import { MERGE_TOOLS } from './merge.js';
 import { RUN_TOOLS } from './run.js';
+import { RUN_RECORD_TOOLS } from './runs.js';
 import { forModel } from './truncate.js';
 import type { Tool, ToolContext, ToolOutcome } from './types.js';
 
-export const TOOLS: Tool[] = [...FS_TOOLS, ...COMMAND_TOOLS, ...WEB_TOOLS, ...AGENT_TOOLS, ...INSPECTOR_TOOLS, ...RUN_TOOLS, ...MERGE_TOOLS];
+export const TOOLS: Tool[] = [...FS_TOOLS, ...COMMAND_TOOLS, ...WEB_TOOLS, ...AGENT_TOOLS, ...INSPECTOR_TOOLS, ...RUN_TOOLS, ...RUN_RECORD_TOOLS, ...MERGE_TOOLS];
 export const TOOL_SPECS: ToolSpec[] = TOOLS.map((t) => t.spec);
 // What Ctrl+O can open of one result; the model gets far less (src/tools/truncate.ts).
 const SCREEN_LINES = 2000;
@@ -69,6 +70,7 @@ export async function runTool(call: ToolCall, ctx: ToolContext): Promise<{ outco
     parts: outcome.run.parts.map(cleanPart),
     ...(outcome.run.notes ? { notes: outcome.run.notes.map(clean) } : {}),
   };
-  const safe: ToolOutcome = { ...outcome, output: clean(outcome.output), target: clean(outcome.target), summary: clean(outcome.summary), detail, ...(findings ? { findings } : {}), ...(run ? { run } : {}) };
+  const diff = outcome.diff?.map((d) => ({ path: clean(d.path), hunks: d.hunks.map((h) => ({ ...h, lines: h.lines.map((l) => ({ ...l, text: clean(l.text) })) })) }));
+  const safe: ToolOutcome = { ...outcome, output: clean(outcome.output), target: clean(outcome.target), summary: clean(outcome.summary), detail, ...(findings ? { findings } : {}), ...(run ? { run } : {}), ...(diff ? { diff } : {}) };
   return { outcome: safe, forModel: forModel(safe.output) };
 }

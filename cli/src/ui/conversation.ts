@@ -32,14 +32,14 @@ export type Served = { asked: string; model: string };
 // A run this long, or one that ran tools, ends with one dim line saying how long it took and what it wrote.
 export const WORKED_MS = 2_000;
 
-// A run shows as its plan and its result; any other tool as its row.
-const toolEntries = (o: ToolOutcome): Entry[] =>
+// A run shows as its plan and its result; any other tool as its row, with the diff it shows below it.
+export const toolEntries = (o: ToolOutcome): Entry[] =>
   o.run
     ? [
         { kind: 'run-plan', plan: o.run.plan },
         { kind: 'run-result', parts: o.run.parts, plan: o.run.plan, ...(o.run.notes?.length ? { notes: o.run.notes } : {}), ...(o.run.compared ? { compared: o.run.compared } : {}), ...(o.run.savedStart ? { savedStart: true } : {}), ...(o.run.stopped ? { stopped: o.run.stopped } : {}) },
       ]
-    : [toolEntry(o)];
+    : [toolEntry(o), ...(o.diff ?? []).map((d): Entry => ({ kind: 'diff', path: d.path, hunks: d.hunks }))];
 
 const toolEntry = (o: ToolOutcome): Entry => ({
   kind: 'tool',

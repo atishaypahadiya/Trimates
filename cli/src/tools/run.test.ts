@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -903,5 +903,127 @@ describe('start_run fixing what it proves', { timeout: 60_000 }, () => {
     expect(forModel).toContain('Erlang, run again on the fixed code, found nothing it had not found before.');
     expect(forModel).toContain("Itten couldn't test the fixes: the page it reads is served from the user's folder, not from the fix branch.");
     expect(e!.calls()).toHaveLength(2);
+  });
+
+  const recordOf = (home: string, id: string) => JSON.parse(readFileSync(join(home, '.trimates', 'runs', id, 'record.json'), 'utf8'));
+  // A run stopped right after the VM named by when has answered: the proving VM, or the first reproof.
+  function stoppedRun(plan: FakeAgentPlan, when: 'baseline' | 'compare') {
+    const made = fixSetup(plan);
+    const stop = new AbortController();
+    made.ctx.signal = stop.signal;
+    const run = made.ctx.inspectors!.prover!.run;
+    made.ctx.inspectors!.prover!.run = async (r) => {
+      const out = await run(r);
+      if (r.control?.mode === when) stop.abort();
+      return out;
+    };
+    const again = () => {
+      made.ctx.signal = new AbortController().signal;
+      made.ctx.inspectors!.prover!.run = run;
+    };
+    return { ...made, again };
+  }
+
+  it('keeps a record of the run as it goes, readable only by the user: each finding, its proof, where the VM saw it, and each fix', async () => {
+    const { ctx, home, head, project } = fixSetup({ fixes: { 'csp-missing': [{ file: 'server.js', text: HEADER_SET }] } });
+    const during: { phase: string; state: string; pid: number }[] = [];
+    const run = ctx.inspectors!.prover!.run;
+    ctx.inspectors!.prover!.run = async (r) => {
+      const [id] = readdirSync(join(home, '.trimates', 'runs'));
+      during.push(recordOf(home, id!));
+      return run(r);
+    };
+    const { outcome } = await start(ctx, { inspectors: ['kerckhoffs'], fix: true });
+    const id = outcome.run!.plan.id;
+    expect(during.map((d) => [d.phase, d.state, d.pid])).toEqual([['prove', 'running', process.pid], ['fix', 'running', process.pid]]);
+    const dir = join(home, '.trimates', 'runs', id);
+    expect(statSync(dir).mode & 0o777).toBe(0o700);
+    expect(statSync(join(dir, 'record.json')).mode & 0o777).toBe(0o600);
+    const branch = outcome.run!.plan.parts[0]!.branch!;
+    const commit = git(project, 'rev-parse', branch);
+    const checked = { routes: ['GET /'], answers: [{ route: 'GET /', status: 200, signIn: false }] };
+    const rec = recordOf(home, id);
+    expect(rec).toMatchObject({ version: 1, id, folder: project, repo: project, head, start: 'npm start', inspectors: ['kerckhoffs'], fix: true, phase: 'result', state: 'finished', proved: true, branch, fixHead: commit, chain: [commit] });
+    expect(rec.findings).toEqual([
+      { inspector: 'kerckhoffs', rule: 'csp-missing', severity: 'medium', file: 'server.js', line: 2, message: 'No Content-Security-Policy.', proof: { state: 'proved' }, seen: { where: ['GET /'], seen: ['GET /'] }, fix: { state: 'fixed', attempts: 0, checked, commit, patch: `${id}/fixes/1-csp-missing.patch` } },
+    ]);
+    expect(readFileSync(join(dir, 'fixes', '1-csp-missing.patch'), 'utf8')).toContain("+res.setHeader('Content-Security-Policy'");
+    expect(rec.control).toMatchObject({ salt: expect.stringMatching(/^[0-9a-f]{32}$/), left: [], baselines: { 'GET /': { status: 200 } } });
+  });
+
+  it('continues a stopped run: asks again, naming it, proves nothing again and tries only the fixes still open', async () => {
+    const s = stoppedRun({ fixes: { 'csp-missing': [{ file: 'server.js', text: HEADER_SET }] } }, 'baseline');
+    const first = await start(s.ctx, { inspectors: ['kerckhoffs'], fix: true });
+    const id = first.outcome.run!.plan.id;
+    expect(recordOf(s.home, id)).toMatchObject({ state: 'stopped', phase: 'prove', proved: true });
+    expect(s.fakes.calls()).toEqual([]);
+    s.again();
+    const { outcome, forModel } = await start(s.ctx, { continue: 'last' });
+    expect(s.asked).toHaveLength(2);
+    expect(s.asked[1]!.title).toMatch(new RegExp(`^Continue run ${id}: start a run that fixes what it proves$`));
+    expect(s.asked[1]!.reason).toMatch(new RegExp(`^This continues run ${id}, which stopped in its prove phase: what its VM proved is reused if Kerckhoffs finds the same again, and only the fixes still open are tried\\. `));
+    expect(s.vms.map((v) => v.control?.split(' ')[0])).toEqual(['baseline', 'compare']);
+    expect(outcome.run!.parts[0]!.findings.map((f) => [f.file, f.proof.state, f.fix?.state])).toEqual([['server.js', 'proved', 'fixed']]);
+    expect(forModel).toContain(`This run continued run ${id}: Kerckhoffs' findings were not proved again; their proof is the one run ${id}'s VM gave.`);
+    expect(recordOf(s.home, id)).toMatchObject({ state: 'continued', continuedBy: outcome.run!.plan.id });
+    expect(recordOf(s.home, outcome.run!.plan.id)).toMatchObject({ state: 'finished', continues: id, branch: outcome.run!.plan.parts[0]!.branch });
+  });
+
+  it('carries the fixes that held into the continued run, with no agent and no VM, and puts them on a branch', async () => {
+    const s = stoppedRun({ fixes: { 'csp-missing': [{ file: 'server.js', text: HEADER_SET }] } }, 'compare');
+    const first = await start(s.ctx, { inspectors: ['kerckhoffs'], fix: true });
+    const id = first.outcome.run!.plan.id;
+    expect(first.outcome.run!.plan.parts[0]!.branch).toBeUndefined();
+    expect(recordOf(s.home, id)).toMatchObject({ state: 'stopped', phase: 'fix', chain: [expect.any(String)] });
+    const calls = s.fakes.calls().length;
+    s.again();
+    const { outcome, forModel } = await start(s.ctx, { continue: id });
+    expect(s.fakes.calls()).toHaveLength(calls);
+    expect(s.vms).toHaveLength(2);
+    const branch = outcome.run!.plan.parts[0]!.branch!;
+    expect(git(s.project, 'show', `${branch}:server.js`)).toBe(HEADER_SET.trim());
+    expect(forModel).toContain(`The fixes for csp-missing at server.js:2 were made and reproved in run ${id}; this run did not check them again one by one.`);
+  });
+
+  it('tries again the fixes whose commits are gone, and says why', async () => {
+    const s = stoppedRun({ fixes: { 'csp-missing': [{ file: 'server.js', text: HEADER_SET }, null, { file: 'server.js', text: HEADER_SET }] } }, 'compare');
+    const first = await start(s.ctx, { inspectors: ['kerckhoffs'], fix: true });
+    const id = first.outcome.run!.plan.id;
+    const [lost] = recordOf(s.home, id).chain;
+    git(s.project, 'reflog', 'expire', '--expire=now', '--all');
+    git(s.project, 'gc', '-q', '--prune=now');
+    s.again();
+    const { outcome, forModel } = await start(s.ctx, { continue: 'last' });
+    expect(forModel).toContain(`The fixes run ${id} kept, up to ${lost.slice(0, 7)}, could not be put back, so they are tried again:`);
+    expect(outcome.run!.parts[0]!.findings[0]!.fix?.state).toBe('fixed');
+    expect(s.vms.filter((v) => v.control?.startsWith('baseline'))).toHaveLength(1);
+  });
+
+  it('says the commit changed and asks to start fresh, reusing nothing', async () => {
+    const s = stoppedRun({ fixes: { 'csp-missing': [{ file: 'server.js', text: HEADER_SET }] } }, 'baseline');
+    const first = await start(s.ctx, { inspectors: ['kerckhoffs'], fix: true });
+    const id = first.outcome.run!.plan.id;
+    writeFileSync(join(s.project, 'README.md'), 'more\n');
+    git(s.project, 'commit', '-qam', 'more');
+    const now = git(s.project, 'rev-parse', 'HEAD');
+    s.again();
+    await start(s.ctx, { continue: 'last' });
+    expect(s.asked[1]!.title).toBe('Start a run that fixes what it proves');
+    expect(s.asked[1]!.reason).toMatch(new RegExp(`^Run ${id} was on ${s.head.slice(0, 7)}, and the last commit is now ${now.slice(0, 7)}, so nothing of it is reused: this starts a fresh run\\. `));
+    expect(s.vms.filter((v) => v.control?.startsWith('baseline'))).toHaveLength(2);
+    expect(recordOf(s.home, id).state).toBe('stopped');
+  });
+
+  it('does not continue, and asks nothing, when there is no unfinished run, its record cannot be read, or it is still running', async () => {
+    const s = fixSetup({ fixes: {} });
+    const none = await start(s.ctx, { continue: 'last' });
+    expect(none.forModel).toContain('No run on ~/shop was left unfinished.');
+    mkdirSync(join(s.home, '.trimates', 'runs', 'abcdefgh'), { recursive: true });
+    writeFileSync(join(s.home, '.trimates', 'runs', 'abcdefgh', 'record.json'), '{');
+    expect((await start(s.ctx, { continue: 'abcdefgh' })).forModel).toContain('The record of run abcdefgh could not be read.');
+    writeFileSync(join(s.home, '.trimates', 'runs', 'abcdefgh', 'record.json'), JSON.stringify({ version: 1, id: 'abcdefgh', folder: s.project, repo: s.project, head: s.head, inspectors: ['kerckhoffs'], fix: true, phase: 'fix', state: 'running', pid: process.ppid, startedAt: '2026-12-20T10:00:00.000Z', findings: [] }));
+    expect((await start(s.ctx, { continue: 'last' })).forModel).toContain(`Run abcdefgh is still running, in Trimates (pid ${process.ppid}).`);
+    expect((await start(s.ctx, { continue: '../../x' })).forModel).toContain('continue is "last" or a run id');
+    expect(s.asked).toHaveLength(0);
   });
 });

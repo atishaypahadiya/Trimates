@@ -1,0 +1,142 @@
+import { spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, describe, expect, it } from 'vitest';
+import { readRecord, reuseProof, RUNNING, type RunRecord, toContinue, writeRecord } from './record.js';
+import type { PartResult } from './types.js';
+
+const dirs: string[] = [];
+const temp = () => {
+  const d = realpathSync(mkdtempSync(join(tmpdir(), 'trimates-record-')));
+  dirs.push(d);
+  return d;
+};
+afterAll(() => {
+  for (const d of dirs) rmSync(d, { recursive: true, force: true });
+});
+
+const HEAD = 'a'.repeat(40);
+const gone = () => spawnSync('true').pid!;
+const base = (over: Partial<RunRecord> = {}): RunRecord => ({
+  version: 1,
+  id: 'abcdefgh',
+  folder: '/p/shop',
+  repo: '/p/shop',
+  head: HEAD,
+  inspectors: ['kerckhoffs'],
+  fix: true,
+  phase: 'prove',
+  state: 'stopped',
+  pid: gone(),
+  startedAt: '2026-12-20T10:00:00.000Z',
+  updatedAt: '2026-12-20T10:01:00.000Z',
+  proved: true,
+  findings: [
+    { inspector: 'kerckhoffs', rule: 'csp-missing', severity: 'medium', file: 'server.js', line: 2, message: 'No Content-Security-Policy.', proof: { state: 'proved' }, seen: { where: ['GET /'], seen: ['GET /'] } },
+    { inspector: 'kerckhoffs', rule: 'csp-missing', severity: 'medium', file: 'GET /', message: 'GET / has no CSP.', live: true, proof: { state: 'proved' }, seen: { where: ['GET /'], seen: ['GET /'] } },
+    { inspector: 'kerckhoffs', rule: 'rls-disabled', severity: 'high', file: 'api/db.sql', line: 2, message: 'RLS off.', proof: { state: 'couldnt-test', reason: 'Kerckhoffs has no live probe for rls-disabled' } },
+  ],
+  control: { salt: 'f'.repeat(32), left: [], baselines: { 'GET /': { status: 200, title: 'aaaaaaaaaaaaaaaa' } } },
+  ...over,
+});
+
+describe('a run record', () => {
+  it('is written whole, through a temporary file, readable only by the user, and with no key in it', () => {
+    const home = temp();
+    const key = 'plain-looking-value-from-the-environment';
+    const rec = base({ findings: [{ ...base().findings[0]!, message: `leaked ${key} and sk-proj-${'Tr1m4tesFake'.repeat(3)}` }] });
+    expect(writeRecord(home, rec, { OPENAI_API_KEY: key })).toBeUndefined();
+    const dir = join(home, 'runs', 'abcdefgh');
+    expect(readdirSync(dir)).toEqual(['record.json']);
+    expect(statSync(join(dir, 'record.json')).mode & 0o777).toBe(0o600);
+    expect(statSync(dir).mode & 0o777).toBe(0o700);
+    const text = readFileSync(join(dir, 'record.json'), 'utf8');
+    expect(text).not.toContain(key);
+    expect(text).not.toContain('Tr1m4tesFake');
+    const back = readRecord(home, 'abcdefgh');
+    expect('error' in back).toBe(false);
+    expect((back as RunRecord).findings[0]!.message).toBe('leaked [key] and [key]');
+  });
+
+  it('caps what the VM said and drops what is not in the shape when read back', () => {
+    const home = temp();
+    const routes = Array.from({ length: 80 }, (_, i) => `GET /r${i}`);
+    writeRecord(home, base({ findings: [{ ...base().findings[0]!, message: 'x'.repeat(5000), seen: { where: routes, seen: routes } }] }), {});
+    const back = readRecord(home, 'abcdefgh') as RunRecord;
+    expect(back.findings[0]!.message.length).toBeLessThanOrEqual(600);
+    expect(back.findings[0]!.seen!.where!.length).toBeLessThanOrEqual(20);
+    const raw = JSON.parse(readFileSync(join(home, 'runs', 'abcdefgh', 'record.json'), 'utf8'));
+    raw.findings.push({ rule: 3 }, null);
+    raw.findings[0].message = 'a\u001b[31mred\u0007';
+    writeFileSync(join(home, 'runs', 'abcdefgh', 'record.json'), JSON.stringify(raw));
+    const again = readRecord(home, 'abcdefgh') as RunRecord;
+    expect(again.findings).toHaveLength(1);
+    expect(again.findings[0]!.message).toBe('a?[31mred?');
+  });
+
+  it('says why one cannot be read', () => {
+    const home = temp();
+    expect(readRecord(home, 'abcdefgh')).toEqual({ error: 'Trimates has no record of run abcdefgh' });
+    mkdirSync(join(home, 'runs', 'abcdefgh'), { recursive: true });
+    writeFileSync(join(home, 'runs', 'abcdefgh', 'record.json'), '{"id": ');
+    expect(readRecord(home, 'abcdefgh')).toEqual({ error: 'the record of run abcdefgh could not be read' });
+    expect(readRecord(home, '../x')).toEqual({ error: '../x is not a run id' });
+  });
+});
+
+describe('the run to continue', () => {
+  it('is the newest one on this folder that did not finish', () => {
+    const home = temp();
+    writeRecord(home, base({ id: 'aaaaaaaa', startedAt: '2026-12-20T09:00:00.000Z' }), {});
+    writeRecord(home, base({ id: 'bbbbbbbb', startedAt: '2026-12-20T11:00:00.000Z', state: 'finished' }), {});
+    writeRecord(home, base({ id: 'cccccccc', startedAt: '2026-12-20T12:00:00.000Z', folder: '/p/other' }), {});
+    writeRecord(home, base({ id: 'dddddddd', startedAt: '2026-12-20T10:00:00.000Z' }), {});
+    expect(toContinue(home, '/p/shop', 'last')).toMatchObject({ record: { id: 'dddddddd' } });
+    expect(toContinue(home, '/p/shop', 'aaaaaaaa')).toMatchObject({ record: { id: 'aaaaaaaa' } });
+    expect(toContinue(home, '/p/shop', 'bbbbbbbb')).toEqual({ error: 'Run bbbbbbbb finished, so there is nothing of it to continue.' });
+    expect(toContinue(home, '/p/shop', 'cccccccc')).toEqual({ error: 'Run cccccccc was on another folder, /p/other.' });
+    expect(toContinue(home, '/p/none', 'last')).toEqual({ error: 'No run on /p/none was left unfinished.' });
+  });
+
+  it('is not one still running: its Trimates is alive, or it is this one and has not ended', () => {
+    const home = temp();
+    writeRecord(home, base({ state: 'running', pid: process.ppid }), {});
+    expect(toContinue(home, '/p/shop', 'last')).toEqual({ error: `Run abcdefgh is still running, in Trimates (pid ${process.ppid}).` });
+    writeRecord(home, base({ state: 'running', pid: process.pid }), {});
+    RUNNING.add('abcdefgh');
+    expect(toContinue(home, '/p/shop', 'last')).toEqual({ error: `Run abcdefgh is still running, in Trimates (pid ${process.pid}).` });
+    RUNNING.delete('abcdefgh');
+    expect(toContinue(home, '/p/shop', 'last')).toMatchObject({ record: { id: 'abcdefgh' } });
+    writeRecord(home, base({ state: 'running', pid: gone() }), {});
+    expect(toContinue(home, '/p/shop', 'last')).toMatchObject({ record: { id: 'abcdefgh' } });
+  });
+});
+
+describe('reusing what a run proved', () => {
+  const read = (rules: [string, string, number?][]): PartResult => ({
+    inspector: 'kerckhoffs',
+    findings: rules.map(([rule, file, line]) => ({ inspector: 'kerckhoffs', rule, file, ...(line ? { line } : {}), severity: 'medium', message: `${rule} fresh`, proof: { state: 'couldnt-test', reason: 'static' } })),
+  });
+
+  it('takes each proof from the record, the live-only findings with it, and the fixes that held', () => {
+    const rec = base({ findings: [{ ...base().findings[0]!, fix: { state: 'fixed', attempts: 1, commit: 'b'.repeat(40), checked: { routes: ['GET /'], answers: [] } } }, ...base().findings.slice(1)], chain: ['b'.repeat(40)] });
+    const r = reuseProof(read([['csp-missing', 'server.js', 2], ['rls-disabled', 'api/db.sql', 2]]), rec, true);
+    if ('why' in r) throw new Error(r.why);
+    expect(r.part.findings.map((f) => [f.rule, f.file, f.proof.state, f.message, f.fix?.state])).toEqual([
+      ['csp-missing', 'server.js', 'proved', 'csp-missing fresh', 'fixed'],
+      ['rls-disabled', 'api/db.sql', 'couldnt-test', 'rls-disabled fresh', undefined],
+      ['csp-missing', 'GET /', 'proved', 'GET / has no CSP.', undefined],
+    ]);
+    expect(r.chain).toEqual(['b'.repeat(40)]);
+    expect(r.control?.baselines).toEqual({ 'GET /': { status: 200, title: 'aaaaaaaaaaaaaaaa' } });
+  });
+
+  it('says why not when nothing was proved, the findings differ, or a fix run has no baseline', () => {
+    const now = read([['csp-missing', 'server.js', 2], ['rls-disabled', 'api/db.sql', 2]]);
+    expect(reuseProof(now, base({ proved: false }), true)).toEqual({ why: 'run abcdefgh stopped before the VM had proved anything, so its findings are proved again' });
+    expect(reuseProof(read([['csp-missing', 'server.js', 3]]), base(), true)).toEqual({ why: "Kerckhoffs' findings at aaaaaaa are not the ones run abcdefgh recorded (1 new, 2 gone), so they are proved again" });
+    expect(reuseProof(now, base({ control: undefined, fix: false }), true)).toEqual({ why: 'run abcdefgh was report-only, so it kept no record of how the app answered before any fix, and the findings are proved again with one' });
+    expect('part' in reuseProof(now, base({ control: undefined, fix: false }), false)).toBe(true);
+  });
+});

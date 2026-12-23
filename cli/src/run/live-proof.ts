@@ -165,25 +165,41 @@ export function routesProved(before: string, targets: Finding[], text: (s: strin
   return 'error' in was ? targets.map(() => undefined) : targets.map((t) => provedAt(was, t));
 }
 
+// All a reproof needs of the report that proved a finding: where it was proved, and every route its check was
+// seen on. A run keeps this in its record instead of the report, so a continued run reproves without the VM's text.
+export type SeenLive = { where?: string[]; seen: string[] };
+const seenOn = (was: Live, rule: string) => [...new Set(was.entries.filter((e) => e.detection.includes('live') && e.place.rule === rule).flatMap((e) => e.routes))];
+
+export function seenLive(before: string, targets: Finding[], text: (s: string) => string): (SeenLive | undefined)[] {
+  const was = readLive(before, 0, text);
+  if ('error' in was) return targets.map(() => undefined);
+  return targets.map((t) => {
+    const where = provedAt(was, t);
+    return { ...(where ? { where } : {}), seen: seenOn(was, t.rule) };
+  });
+}
+
 // Each finding proved before a fix, tried again on the fixed copy: still seen live where it was seen before;
 // broken when a route it owns no longer answers an ordinary request as it did; fixed only when the probe ran
 // its check on each route it was on and saw nothing there, and its own routes' ordinary answers held; unsure
 // otherwise, with why. Where it was seen comes from the report that proved it, so a finding the fix moved to
 // another route is not taken for fixed. plans[i] says what checks targets[i]; with none, it is never fixed.
 // Every other route is judged by the fix loop, for the whole round.
-export function reproveLive(before: string, after: string, afterExit: number | null, targets: Finding[], text: (s: string) => string, control?: { plans: (Plan | undefined)[]; changes: Changes | undefined }): Reproof[] | { error: string } {
-  const was = readLive(before, 0, text);
-  if ('error' in was) return { error: `the report that proved them could not be read again: ${was.error}` };
+// before: the report that proved targets, or what a run's record kept of it, one for each target.
+export function reproveLive(before: string | (SeenLive | undefined)[], after: string, afterExit: number | null, targets: Finding[], text: (s: string) => string, control?: { plans: (Plan | undefined)[]; changes: Changes | undefined }): Reproof[] | { error: string } {
+  const was = typeof before === 'string' ? readLive(before, 0, text) : undefined;
+  const kept = typeof before === 'string' ? [] : before;
+  if (was && 'error' in was) return { error: `the report that proved them could not be read again: ${was.error}` };
   const now = readLive(after, afterExit, text);
   if ('error' in now) return now;
   const seenLive = (e: Entry) => e.detection.includes('live');
   return targets.map((t, i): Reproof => {
-    const where = provedAt(was, t);
+    const where = was ? provedAt(was, t) : kept[i]?.where;
     if (!where) return { state: 'unsure', reason: 'the report that proved it does not say where the live probe saw it' };
     const still = now.entries.find((e) => seenLive(e) && e.place.rule === t.rule && (!where.length || e.routes.some((r) => where.includes(r))));
     if (still) return { state: 'still', reason: `the live probe still sees it${still.routes.length ? ` on ${still.routes[0]}` : ''}` };
     // A fix can move what it fixes: the same check seen on a route where the probe never saw it before.
-    const before = new Set(was.entries.filter((e) => seenLive(e) && e.place.rule === t.rule).flatMap((e) => e.routes));
+    const before = new Set(was ? seenOn(was, t.rule) : (kept[i]?.seen ?? []));
     const moved = now.entries.find((e) => seenLive(e) && e.place.rule === t.rule && e.routes.some((r) => !before.has(r)));
     if (moved) return { state: 'still', reason: `the live probe now sees it on ${moved.routes.find((r) => !before.has(r))}, where it did not before` };
     const plan = control?.plans[i];

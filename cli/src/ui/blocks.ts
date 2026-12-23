@@ -248,7 +248,7 @@ export function shellLines(entry: Extract<Entry, { kind: 'shell' }>, columns: nu
 }
 
 // A tool's label says what it did, as its finished line does; while it runs, its line says what it is doing.
-const DOING: Record<string, string> = { Asked: 'Asking', Called: 'Calling', Fetched: 'Fetching', Found: 'Finding', Listed: 'Listing', Merged: 'Merging', Moved: 'Moving', Opened: 'Opening', Ran: 'Running', Read: 'Reading', Searched: 'Searching', Started: 'Starting', Stopped: 'Stopping', Waited: 'Waiting' };
+const DOING: Record<string, string> = { Asked: 'Asking', Called: 'Calling', Fetched: 'Fetching', Found: 'Finding', Listed: 'Listing', Merged: 'Merging', Moved: 'Moving', Opened: 'Opening', Ran: 'Running', Read: 'Reading', Searched: 'Searching', Showed: 'Showing', Explained: 'Explaining', Started: 'Starting', Stopped: 'Stopping', Waited: 'Waiting' };
 export function doing(verb: string): string {
   const [first = '', ...rest] = verb.split(' ');
   return [DOING[first] ?? first, ...rest].join(' ');
@@ -279,7 +279,7 @@ export function diffLines(path: string, hunks: Hunk[], columns: number): Line[] 
       const style = bg ? { bg, color: DIFF.fg } : {};
       const sign: Seg = { text: `${l.type} `, ...(bg ? { bg, color: l.type === '+' ? SUCCESS : ERROR } : { dim: true }) };
       const num: Seg = { text: `${String(n).padStart(gutter)} `, dim: true };
-      const text = l.text.replace(/\t/g, '  ');
+      const text = printable(l.text.replace(/\t/g, '  '));
       const room = width - gutter - 3;
       const chunks = text.length ? (text.match(new RegExp(`.{1,${Math.max(1, room)}}`, 'gu')) ?? ['']) : [''];
       return chunks.map((chunk, i) => {
@@ -290,7 +290,7 @@ export function diffLines(path: string, hunks: Hunk[], columns: number): Line[] 
     return hi === 0 ? rows : [[{ text: ' '.repeat(gutter) + ' ⋮', dim: true }], ...rows];
   });
   const counts = [added ? s(added, 'addition', 'additions') : '', removed ? s(removed, 'removal', 'removals') : ''].filter(Boolean).join(', ') || 'No changes';
-  return [[{ text: path, bold: true }], ...body, plain(counts, { dim: true })];
+  return [[{ text: printable(path), bold: true }], ...body, plain(counts, { dim: true })];
 }
 
 // A run's plan: done items struck through and dim, the current one in bold, the rest plain.
