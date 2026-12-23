@@ -70,6 +70,62 @@ describe.skipIf(!REAL)('a run proving on a real copy', () => {
     expect(left).not.toMatch(/^trimates-/m);
   }, 20 * 60_000);
 
+  // Two apps, each missing a header the other sets, started by a command that builds one and serves the other.
+  // Only the served app's findings may be judged, and the VM must say which app that was.
+  it('judges only the app the VM saw answer, in a repository with two', async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'trimates-real-two-')));
+    const project = join(root, 'two');
+    const write = (path: string, text: string) => {
+      mkdirSync(join(project, path, '..'), { recursive: true });
+      writeFileSync(join(project, path), text);
+    };
+    const serve = (headers: string[], name: string) =>
+      ["const http = require('node:http');", 'http.createServer((req, res) => {', "  res.setHeader('content-type', 'text/html');", ...headers, `  res.end('<!doctype html><title>${name}</title><h1>${name}</h1>');`, '}).listen(Number(process.env.PORT), process.env.HOSTNAME);', ''].join('\n');
+    write('package.json', JSON.stringify({ name: 'two', private: true, workspaces: ['apps/*'], scripts: { start: 'npm run build -w apps/web && node apps/api/server.js' } }));
+    write('apps/api/package.json', JSON.stringify({ name: '@two/api', private: true, scripts: { start: 'node server.js' } }));
+    // Referrer-Policy set plainly; nosniff under a name the code does not spell out, so only the running app shows it.
+    write('apps/api/server.js', serve(["  res.setHeader('referrer-policy', 'no-referrer');", "  res.setHeader(['x-content', 'type', 'options'].join('-'), 'nosniff');"], 'api'));
+    write('apps/web/package.json', JSON.stringify({ name: '@two/web', private: true, scripts: { build: 'node build.js', start: 'node server.js' } }));
+    write('apps/web/build.js', "require('node:fs').mkdirSync('dist', { recursive: true });\nrequire('node:fs').writeFileSync('dist/index.html', '<!doctype html><title>web</title>');\n");
+    write('apps/web/server.js', serve(["  res.setHeader('content-security-policy', \"default-src 'self'; frame-ancestors 'none'\");"], 'web'));
+    const git = (...args: string[]) => execFileSync('git', ['-c', 'core.hooksPath=/dev/null', '-c', 'commit.gpgsign=false', '-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { cwd: project, stdio: 'ignore' });
+    git('init', '-q', '-b', 'main');
+    git('add', '-A');
+    git('commit', '-q', '-m', 'two');
+    const env = { PATH: ['/opt/homebrew/bin', '/usr/bin', '/bin'].join(':'), HOME: root };
+    const look = detectInspectors(env);
+    expect((await look).find((f) => f.id === 'kerckhoffs')).toMatchObject({ status: 'found', source: 'bundled' });
+    const rules = new SessionRules();
+    rules.mode = 'ask';
+    const ctx: ToolContext = {
+      cwd: project,
+      home: root,
+      setCwd: () => {},
+      signal: new AbortController().signal,
+      env,
+      permit: { rules, ask: async () => 'once', declined: () => {} },
+      inspectors: { root: project, found: async (id) => (await look).find((f) => f.id === id), runs: new AgentRuns(), timeoutMs: 120_000, trimatesHome: join(root, '.trimates'), prover: { ...VM_PROVER, run: (r) => VM_PROVER.run({ ...r, home: process.env.HOME! }) } },
+    };
+    try {
+      const { outcome } = await runTool({ id: 't', name: 'start_run', input: { inspectors: ['kerckhoffs'] } }, ctx);
+      const findings = outcome.run!.parts[0]!.findings.filter((f) => f.severity !== 'info');
+      const verdicts = Object.fromEntries(findings.map((f) => [`${f.rule} ${f.file}`, f.proof.state === 'couldnt-test' ? `couldnt-test: ${f.proof.reason}` : f.proof.state]));
+      console.log(JSON.stringify(verdicts, null, 2));
+      if (process.env.TRIMATES_SHOW) writeFileSync(process.env.TRIMATES_SHOW, JSON.stringify(outcome.run, null, 2));
+      const other = 'couldnt-test: this run started apps/api, not apps/web';
+      expect(verdicts).toEqual({
+        'csp-missing GET /': 'proved',
+        'nosniff apps/api/server.js': 'not-reproducible',
+        'nosniff apps/web/server.js': other,
+        'referrer-policy apps/web/server.js': other,
+      });
+      const left = execFileSync('limactl', ['list', '-q'], { env: { ...process.env, HOME: process.env.HOME } }).toString();
+      expect(left).not.toMatch(/^trimates-/m);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  }, 20 * 60_000);
+
   // The agent is a scripted stand-in, so the test spends no one's agent plan; the VMs are real.
   it('fixes a missing header on a branch, reproved on a second real copy', async () => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), 'trimates-real-fix-')));

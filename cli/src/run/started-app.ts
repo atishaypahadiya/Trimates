@@ -7,6 +7,50 @@ import { readGit } from '../tools/shell.js';
 // '' being the folder itself; started is why not when Trimates cannot tell.
 export type AppScope = { started: string | { why: string }; ownerOf: (file: string) => string };
 
+// What the VM saw answering on the app's port (vmrun/guest/guest.sh, listeners()), checked: every socket the
+// app's processes listen on, and those processes with their parents, each folder and argument as the guest read
+// it. The app wrote all of it, so none of it is ever shown: it only points at folders Trimates already knows.
+export type SeenProc = { pid: number; ppid: number; cwd: string; argv: string[] };
+export type Seen = { port: number; sockets: { port: number; pids: number[] }[]; procs: SeenProc[] };
+
+// Where the VM puts the repository; the run's folder is inside it at the run's dir.
+export const GUEST_ROOT = '/srv/app';
+
+const MAX_SOCKETS = 64;
+const MAX_PROCS = 64;
+const MAX_ARGS = 256;
+
+const isPid = (x: unknown): x is number => Number.isInteger(x) && (x as number) >= 0 && (x as number) < 2 ** 32;
+const isPort = (x: unknown): x is number => Number.isInteger(x) && (x as number) > 0 && (x as number) < 65536;
+
+function unbase64(x: unknown, max: number): string | undefined {
+  if (typeof x !== 'string' || x.length > Math.ceil(max / 3) * 4 || !/^[A-Za-z0-9+/]*={0,2}$/.test(x)) return undefined;
+  return Buffer.from(x, 'base64').toString('utf8');
+}
+
+// The guest's record in the one shape it writes, or undefined: anything else is no evidence at all.
+export function readSeen(x: unknown): Seen | undefined {
+  if (!x || typeof x !== 'object') return undefined;
+  const r = x as { port?: unknown; sockets?: unknown; procs?: unknown };
+  if (!isPort(r.port) || !Array.isArray(r.sockets) || !Array.isArray(r.procs) || r.sockets.length > MAX_SOCKETS || r.procs.length > MAX_PROCS) return undefined;
+  const sockets: Seen['sockets'] = [];
+  for (const s of r.sockets as unknown[]) {
+    const o = s as { port?: unknown; pids?: unknown } | null;
+    if (!o || !isPort(o.port) || !Array.isArray(o.pids) || o.pids.length > MAX_PROCS || !o.pids.every(isPid)) return undefined;
+    sockets.push({ port: o.port, pids: o.pids as number[] });
+  }
+  const procs: SeenProc[] = [];
+  for (const p of r.procs as unknown[]) {
+    const o = p as { pid?: unknown; ppid?: unknown; cwd?: unknown; argv?: unknown } | null;
+    if (!o || !isPid(o.pid) || !isPid(o.ppid)) return undefined;
+    const cwd = unbase64(o.cwd, 4096);
+    const argv = unbase64(o.argv, 16384);
+    if (cwd === undefined || argv === undefined) return undefined;
+    procs.push({ pid: o.pid, ppid: o.ppid, cwd, argv: argv.split('\0').filter((a) => a !== '').slice(0, MAX_ARGS) });
+  }
+  return { port: r.port, sockets, procs };
+}
+
 type Pkg = { name?: string; scripts: Record<string, string> };
 
 // Only tracked package.json files count: one the build or an install wrote is not an app of the repository's.
@@ -30,66 +74,343 @@ function packages(folder: string): Map<string, Pkg> {
 
 const clean = (p: string) => posix.normalize(p.replace(/^\{|\}$/g, '')).replace(/^\.\/|\/$/g, '').replace(/^\.$/, '');
 
-// Commands and flags that start every package, or several at once.
-const SEVERAL = /(^|\s)(turbo|nx|lerna|concurrently|npm-run-all|run-p|run-s|--workspaces|-ws|-r|--recursive|--parallel)(\s|=|$)/;
-const TARGET = /(?:^|\s)(?:--prefix|-C|--dir|-w|--workspace|--filter|-F)(?:=|\s+)(\S+)/g;
-const SCRIPT = /^(?:npm|pnpm|yarn|bun)\s+(?:(?:run|run-script)\s+)?(\S+)/;
-const BUILTIN = new Set(['install', 'i', 'ci', 'add', 'exec', 'dlx', 'x', 'test', 'build']);
+// An argument that is a path: one word, not a URL, with a folder in it or a source file's extension.
+const PATHLIKE = /^[^\s:]*(\/|\.(?:[cm]?[jt]sx?|py|rb|php)$)/;
+const valueOf = (arg: string) => /^--?[\w-]+=(.*)$/.exec(arg)?.[1] ?? arg;
 
-type Found = string | 'several' | 'missing-app' | 'missing-script' | 'unknown';
-const FILE = /^[\w.@][\w./@-]*(\/[\w.@-]+|\.(?:[cm]?[jt]s|py|rb|php))$/;
+// The app, or why it can't be told.
+type Opinion = { app: string } | { why: string };
+type Ctx = { pkgs: Map<string, Pkg>; ownerOf: (f: string) => string };
 
-// at: the package whose script this is, which the script runs in; undefined for the command the person gave.
-function startedBy(command: string, pkgs: Map<string, Pkg>, ownerOf: (f: string) => string, depth: number, at?: string): Found {
-  const c = command.trim();
+// Which app the VM's evidence says answered on the port. From the process holding the port up through its
+// parents, the first that points into one app decides: by its working folder, or by a path among its arguments,
+// as wrangler names apps/web/dist from the top folder. One that points at two apps, or another server of the
+// app's unit that is another app's, leaves it unknown.
+function fromSeen(seen: Seen, root: string, { ownerOf }: Ctx): Opinion {
+  const procs = new Map(seen.procs.map((p) => [p.pid, p]));
+  // A path inside the run's folder, relative to it; undefined outside it, or inside node_modules, where every
+  // app's tools live and so none is named.
+  const inFolder = (path: string) => {
+    const p = posix.normalize(path);
+    if (p !== root && !p.startsWith(`${root}/`)) return undefined;
+    const rel = p.slice(root.length + 1);
+    return rel.split('/').includes('node_modules') ? undefined : rel;
+  };
+  const pointsAt = (p: SeenProc): Set<string> => {
+    const apps = new Set<string>();
+    const cwd = inFolder(p.cwd);
+    // Being at the top says nothing: tools run from there for every app.
+    if (cwd !== undefined && ownerOf(cwd) !== '') apps.add(ownerOf(cwd));
+    for (const a of p.argv) {
+      const word = valueOf(a);
+      if (!PATHLIKE.test(word)) continue;
+      const at = inFolder(word.startsWith('/') ? word : posix.join(p.cwd, word));
+      if (at !== undefined && at !== '') apps.add(ownerOf(at));
+    }
+    return apps;
+  };
+  const chain = (pid: number): SeenProc[] => {
+    const out: SeenProc[] = [];
+    for (let p = procs.get(pid); p && out.length < MAX_PROCS && !out.includes(p); p = procs.get(p.ppid)) out.push(p);
+    return out;
+  };
+  // The first process up the chain that names an app decides; a chain that names only the top folder is its.
+  const appOf = (pid: number): string | 'several' | undefined => {
+    let top = false;
+    for (const p of chain(pid)) {
+      const apps = pointsAt(p);
+      const named = [...apps].filter((a) => a !== '');
+      if (named.length > 1) return 'several';
+      if (named.length === 1) return named[0]!;
+      if (apps.has('')) top = true;
+    }
+    return top ? '' : undefined;
+  };
+
+  const holders = [...new Set(seen.sockets.filter((s) => s.port === seen.port).flatMap((s) => s.pids))];
+  if (!holders.length) return { why: `no process of the app listened on port ${seen.port} in the VM` };
+  const found = new Set(holders.map(appOf));
+  if (found.has('several')) return { why: `the server on port ${seen.port} in the VM points at more than one app` };
+  if (found.has(undefined) || found.size > 1) return { why: `the processes on port ${seen.port} in the VM do not name one folder of the repository` };
+  const app = [...found][0] as string;
+
+  // Any other server of the app's unit that is another app's: a proxy in front of two apps, two apps side by
+  // side, or one app's server starting another's. A worker of the same app, which names nothing or the same
+  // app, is no other.
+  const family = new Set(holders.flatMap((h) => chain(h).map((p) => p.pid)));
+  for (const s of seen.sockets) {
+    if (s.port === seen.port) continue;
+    for (const pid of s.pids) {
+      if (family.has(pid)) continue;
+      const other = appOf(pid);
+      if (other !== undefined && other !== app) return { why: `another server in the VM, on port ${s.port}, is ${other === 'several' ? 'more than one app' : appName(other)}'s` };
+    }
+  }
+  return { app };
+}
+
+// The start command, read as the shell runs it: a second opinion only. Reasons here follow the command's text.
+
+const SEVERAL = /^(turbo|nx|lerna|concurrently|npm-run-all|run-p|run-s|--workspaces|-ws|-r|--recursive|--parallel)$/;
+const TARGET = new Set(['--prefix', '-C', '--dir', '-w', '--workspace', '--filter', '-F']);
+const BUILTIN = new Set(['install', 'i', 'ci', 'add', 'test', 'build']);
+// Steps that serve nothing: they wait, say something, or set the shell up.
+const IDLE = new Set(['wait', 'sleep', 'true', ':', 'echo', 'printf', 'exit', 'set', 'export', 'unset', 'trap', 'curl', 'wget', 'test', '[']);
+// What a server's output is piped through.
+const FILTERS = new Set(['tee', 'cat', 'grep', 'sed', 'awk', 'head', 'tail', 'logger', 'pino-pretty', 'ts']);
+// Words before a program that leave it the program.
+const PREFIX = new Set(['exec', 'nohup', 'time', 'env', 'command']);
+
+// The words of a command, its operators as words of their own and its redirections left out; undefined when it
+// uses grouping, substitution, a here-document or control flow, which this does not follow.
+function tokens(command: string): string[] | undefined {
+  const c = command.replace(/\$\{(\w+)\}/g, '$$$1');
+  if (/[`(){}]|<</.test(c) || /(^|[\s;&|])(if|then|for|while|until|case|function|do|done)(?=$|[\s;&|])/.test(c)) return undefined;
+  const out: string[] = [];
+  let cur = '';
+  let has = false;
+  const push = () => {
+    if (has) out.push(cur);
+    cur = '';
+    has = false;
+  };
+  for (let i = 0; i < c.length; ) {
+    const ch = c[i]!;
+    if (ch === "'" || ch === '"') {
+      const j = c.indexOf(ch, i + 1);
+      if (j < 0) return undefined;
+      cur += c.slice(i + 1, j);
+      has = true;
+      i = j + 1;
+    } else if (ch === '\\') {
+      cur += c[i + 1] ?? '';
+      has = true;
+      i += 2;
+    } else if (ch === '\n' || ch === ';') {
+      push();
+      out.push(';');
+      i++;
+    } else if (/\s/.test(ch)) {
+      push();
+      i++;
+    } else if ((ch === '&' || ch === '|') && c[i + 1] === ch) {
+      push();
+      out.push(ch + ch);
+      i += 2;
+    } else if (ch === '|') {
+      push();
+      out.push('|');
+      i += c[i + 1] === '&' ? 2 : 1;
+    } else if (ch === '&' && has && /^\d*[<>]+$/.test(cur)) {
+      cur += ch;
+      i++;
+    } else if (ch === '&' && c[i + 1] === '>') {
+      push();
+      cur = '&>';
+      has = true;
+      i += 2;
+    } else if (ch === '&') {
+      push();
+      out.push('&');
+      i++;
+    } else if (ch === '<' || ch === '>') {
+      if (!/^\d*[<>]*$/.test(cur)) push();
+      cur += ch;
+      has = true;
+      i++;
+    } else {
+      cur += ch;
+      has = true;
+      i++;
+    }
+  }
+  push();
+  // A redirection's file goes with it: >log, 2>&1, or > and then its file.
+  const words: string[] = [];
+  for (let i = 0; i < out.length; i++) {
+    const w = out[i]!;
+    if (/^(\d*|&)[<>]/.test(w)) {
+      if (/^(\d*|&)[<>]+$/.test(w)) i++;
+      continue;
+    }
+    words.push(w);
+  }
+  return words;
+}
+
+type Step = { words: string[]; cwd: string | undefined };
+
+// A command's words without the settings and wrappers before its program.
+function bare(words: string[]): string[] {
+  let i = 0;
+  while (i < words.length && (/^\w+=/.test(words[i]!) || PREFIX.has(words[i]!))) i++;
+  if (words[i] === 'timeout') i += 2;
+  return words.slice(i);
+}
+
+// The steps of a command that may still be running once it has started: the last step of each list put in the
+// background, and the last step of the last list run in the foreground. cd is followed, and a background list's
+// stays in it, as in the subshell bash runs it in.
+function servers(words: string[], cwd: string): Step[] | { why: string } {
+  const lists: { bg: boolean; steps: string[][] }[] = [];
+  let steps: string[][] = [];
+  let step: string[] = [];
+  for (const w of words) {
+    if (w === '&&' || w === '||' || w === ';' || w === '&') {
+      steps.push(step);
+      step = [];
+      if (w === ';' || w === '&') {
+        lists.push({ bg: w === '&', steps });
+        steps = [];
+      }
+    } else step.push(w);
+  }
+  steps.push(step);
+  lists.push({ bg: false, steps });
+
+  const out: Step[] = [];
+  let last: Step | undefined;
+  let here: string | undefined = cwd;
+  for (const list of lists) {
+    let at: string | undefined = here;
+    let server: Step | undefined;
+    for (const s of list.steps.filter((x) => x.length)) {
+      const pipeline: string[][] = [[]];
+      for (const w of s) {
+        if (w === '|') pipeline.push([]);
+        else pipeline.at(-1)!.push(w);
+      }
+      if (pipeline.length === 1 && pipeline[0]![0] === 'cd') {
+        const to = pipeline[0]![1];
+        at = to !== undefined && at !== undefined && !/^[/~-]/.test(to) ? clean(posix.join(at, to)) : undefined;
+        if (at?.startsWith('..')) at = undefined;
+        continue;
+      }
+      const real = pipeline.map(bare).filter((p) => p.length && !IDLE.has(p[0]!) && !FILTERS.has(p[0]!));
+      if (real.length > 1) return { why: 'pipes one program into another' };
+      if (real.length) server = { words: real[0]!, cwd: at };
+    }
+    if (list.bg) {
+      if (server) out.push(server);
+    } else {
+      here = at;
+      if (server) last = server;
+    }
+  }
+  if (last) out.push(last);
+  return out;
+}
+
+function startedBy(command: string, cwd: string, ctx: Ctx, depth: number): Opinion {
+  const words = tokens(command);
+  if (!words) return { why: 'uses shell syntax Trimates does not follow' };
+  const found = servers(words, cwd);
+  if ('why' in found) return found;
+  if (!found.length) return { why: 'has no part that reads as a server' };
+  const apps = new Set<string>();
+  for (const s of found) {
+    const one = stepApp(s, ctx, depth);
+    if ('why' in one) return one;
+    apps.add(one.app);
+  }
+  return apps.size > 1 ? { why: 'starts more than one app' } : { app: [...apps][0]! };
+}
+
+function stepApp({ words, cwd }: Step, ctx: Ctx, depth: number): Opinion {
+  if (cwd === undefined) return { why: "changes to a folder Trimates can't follow" };
+  const { pkgs, ownerOf } = ctx;
   const byName = (x: string) => {
-    const d = clean(x);
+    const d = clean(posix.join(cwd, x));
     if (pkgs.has(d)) return d;
     return [...pkgs].find(([, p]) => p.name === x)?.[0];
   };
-  const cd = /^cd\s+(\S+)\s*&&/.exec(c);
-  if (cd) return byName(cd[1]!) ?? 'missing-app';
-  const yarnWs = /^yarn\s+workspace\s+(\S+)/.exec(c);
-  if (yarnWs) return byName(yarnWs[1]!) ?? 'missing-app';
-  if (SEVERAL.test(c)) return 'several';
-  const targets = [...c.matchAll(TARGET)].map((m) => m[1]!);
-  if (targets.length > 1) return 'several';
-  if (targets.length === 1) return byName(targets[0]!) ?? 'missing-app';
-  const s = SCRIPT.exec(c);
-  const here = at ?? '';
-  if (s && !BUILTIN.has(s[1]!) && !s[1]!.startsWith('-')) {
-    const script = pkgs.get(here)?.scripts[s[1]!];
-    // `pnpm vite` runs a binary, not a script; only npm says that a missing script is an error.
-    if (script === undefined) return /^npm\s/.test(c) ? 'missing-script' : here;
-    return depth >= 3 ? here : startedBy(script, pkgs, ownerOf, depth + 1, here);
+  const [program, ...args] = words;
+  if (words.some((w) => SEVERAL.test(w))) return { why: 'starts more than one app' };
+  if (program === 'yarn' && args[0] === 'workspace') {
+    const app = args[1] === undefined ? undefined : byName(args[1]);
+    return app === undefined ? { why: 'names no app Trimates can find' } : { app };
   }
-  // A program given a file of the repository runs the app that file is in.
-  const file = c.split(/\s+/).slice(1).find((w) => FILE.test(w));
-  if (file) return ownerOf(posix.join(here, file));
-  return at ?? 'unknown';
+  if (program !== 'npm' && program !== 'pnpm' && program !== 'yarn' && program !== 'bun') return fromArgs(args, cwd, ctx);
+  const targets: string[] = [];
+  const rest: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i]!;
+    const eq = /^(--?[\w-]+)=(.*)$/.exec(a);
+    if (eq && TARGET.has(eq[1]!)) targets.push(eq[2]!);
+    else if (TARGET.has(a) && args[i + 1] !== undefined) targets.push(args[++i]!);
+    else rest.push(a);
+  }
+  if (targets.length > 1) return { why: 'starts more than one app' };
+  // npm and the others run a script in the nearest package at or above the folder they start in.
+  let pkg = ownerOf(cwd);
+  let at = cwd;
+  if (targets.length === 1) {
+    const t = byName(targets[0]!);
+    if (t === undefined) return { why: 'names no app Trimates can find' };
+    pkg = t;
+    at = t;
+  }
+  const sub = rest[0] === 'run' || rest[0] === 'run-script' ? rest[1] : rest[0];
+  if (sub === undefined || sub.startsWith('-') || BUILTIN.has(sub)) return { app: pkg };
+  if (sub === 'exec' || sub === 'dlx' || sub === 'x') return fromArgs(rest.slice(1), at, ctx);
+  const script = pkgs.get(pkg)?.scripts[sub];
+  if (script === undefined) {
+    // npm's own start, when package.json has none.
+    if (sub === 'start' && program === 'npm') return fromArgs(['server.js'], pkg, ctx);
+    // `pnpm vite` runs a binary, not a script; only npm says that a missing script is an error.
+    return program === 'npm' ? { why: 'runs a script package.json does not have' } : { app: pkg };
+  }
+  return depth >= 3 ? { app: pkg } : startedBy(script, pkg, ctx, depth + 1);
 }
 
-export function appScope(folder: string, start: string): AppScope {
+// A program run in cwd: the app a path among its arguments is in, or else the app its folder is in.
+function fromArgs(args: string[], cwd: string, { ownerOf }: Ctx): Opinion {
+  const apps = new Set<string>();
+  for (const a of args) {
+    const word = valueOf(a);
+    if (!PATHLIKE.test(word) || word.startsWith('/')) continue;
+    const at = clean(posix.join(cwd, word));
+    if (at.startsWith('..') || at === '' || at.split('/').includes('node_modules')) continue;
+    apps.add(ownerOf(at));
+  }
+  const named = [...apps].filter((a) => a !== '');
+  if (named.length > 1) return { why: 'runs files of more than one app' };
+  if (named.length === 1) return { app: named[0]! };
+  if (ownerOf(cwd) !== '' || apps.has('')) return { app: ownerOf(cwd) };
+  return { why: 'names no app of the several in this folder' };
+}
+
+function context(folder: string): Ctx & { dirs: string[] } {
   const pkgs = packages(folder);
   const dirs = [...pkgs.keys()].sort((a, b) => b.length - a.length);
   const ownerOf = (file: string) => {
     const f = clean(file);
     return dirs.find((d) => d !== '' && (f === d || f.startsWith(`${d}/`))) ?? '';
   };
+  return { pkgs, ownerOf, dirs };
+}
+
+// What the start command alone says, as `${start} ${why}` when it can't say.
+export function readStart(folder: string, start: string): Opinion {
+  const ctx = context(folder);
+  const read = startedBy(start, '', ctx, 0);
+  return 'why' in read ? { why: `${start} ${read.why}` } : read;
+}
+
+// seen: what the VM saw answer on the app's port, or undefined when it said nothing Trimates can read. dir: the
+// run's folder within the repository, which the VM puts under GUEST_ROOT.
+export function appScope(folder: string, start: string, seen: Seen | undefined, dir = ''): AppScope {
+  const ctx = context(folder);
+  const { ownerOf } = ctx;
   // A folder with one package, or none, holds one app: whatever starts, starts it.
-  if (dirs.filter((d) => d !== '').length === 0) return { started: '', ownerOf };
-  const found = startedBy(start, pkgs, ownerOf, 0);
-  const why =
-    found === 'several'
-      ? `${start} starts more than one app`
-      : found === 'missing-app'
-        ? `${start} names no app Trimates can find`
-        : found === 'missing-script'
-          ? `${start} runs a script package.json does not have`
-          : found === 'unknown'
-            ? `${start} names no app of the several in this folder`
-            : undefined;
-  return { started: why ? { why } : found, ownerOf };
+  if (ctx.dirs.filter((d) => d !== '').length === 0) return { started: '', ownerOf };
+  if (!seen) return { started: { why: 'the VM did not say which process answered on the app’s port' }, ownerOf };
+  const vm = fromSeen(seen, dir ? posix.join(GUEST_ROOT, dir) : GUEST_ROOT, ctx);
+  if ('why' in vm) return { started: vm, ownerOf };
+  const read = startedBy(start, '', ctx, 0);
+  if ('why' in read) return { started: { why: `the VM saw ${appName(vm.app)} answer, but ${start} ${read.why}` }, ownerOf };
+  if (read.app !== vm.app) return { started: { why: `the VM saw ${appName(vm.app)} answer, but ${start} reads as starting ${appName(read.app)}` }, ownerOf };
+  return { started: vm.app, ownerOf };
 }
 
 export const appName = (dir: string) => (dir === '' ? 'the top-level package' : dir);

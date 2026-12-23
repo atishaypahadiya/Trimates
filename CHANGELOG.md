@@ -4,9 +4,11 @@
 
 ### Fixes
 
-A run judges only the findings of the app it started, so a finding in another app of the same repository is not tested, and the report says which app was started. A problem Kerckhoffs sees both in the code and live is one finding, shown in both places and counted once.
+A run judges only the findings of the app it started, so a finding in another app of the same repository is not tested, and the report says which app was started. Which app that is comes from the VM: the process answering on the app's port, its parents, their folders and their arguments. The start command is only a second opinion, and when the two disagree, the run says it can't tell. A problem Kerckhoffs sees both in the code and live is one finding, shown in both places and counted once.
 
 Paths the repository tracks are no longer hidden as if they were secrets.
+
+Kerckhoffs no longer reports a secret in a URL when a form posted as a request body is changed in place first, as Cloudflare Turnstile's example does.
 
 ### The report
 
