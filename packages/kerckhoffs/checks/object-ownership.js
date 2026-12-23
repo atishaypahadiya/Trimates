@@ -32,7 +32,7 @@ import { jsFiles, readJs, routesIn, middlewareOf, authenticatedAt, guardAt } fro
 import { closing, isName, isPunct, flat, dottedFrom } from '../lib/js.js';
 import { perFile, decode } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
-import { parameters, judgeApps, accesses, authAt, adminAt, isCaller, credential, dataOp, answers, found, opaque, place, find, filters } from '../lib/app/judge.js';
+import { placed, judgeApps, accesses, authAt, adminAt, isCaller, credential, dataOp, answers, found, opaque, place, find, filters } from '../lib/app/judge.js';
 import { chain, isStr, settled, within } from '../lib/app/values.js';
 import { apps } from '../lib/app/index.js';
 import { checked } from '../lib/extension.js';
@@ -268,7 +268,7 @@ function allTheirs(facts, id, table) {
   const query = (v) => { const at = v?.k !== 'x' ? null : v.name === 'length' ? v.recv : v.name === 'count' ? v : null; const op = at && !joined(at) && dataOp(at); return op && !op.write && op.table === table && !op.sql ? op : null; };
   const counted = (v) => v?.k === 'x' && (v.name === 'length' && !!v.recv && sameList(v.recv, id) || !!v.unique && sameList(v.unique, id));
   // Every row the ids name was looked at, and none is another's.
-  const whole = (list) => { const op = list?.k === 'x' && dataOp(list); return !!op && !op.write && op.table === table && !op.sql && !op.links.some((l) => /^(?:limit|take|offset|skip)$/.test(l.name ?? '')) && !op.given.some((v) => settled(v).k === 'obj' && ['take', 'skip', 'limit'].some((k) => settled(v).props.has(k))) && asked(op).some((v) => scopes(v, (w) => sameList(w, id), id)); };
+  const whole = (list) => { const op = list?.k === 'x' && dataOp(list); return !!op && !op.write && op.table === table && !op.sql && !op.links.some((l) => /^(?:limit|take|offset|skip)$/.test(l.name ?? '')) && !op.given.some((v) => settled(v).k === 'obj' && ['take', 'skip', 'limit'].some((k) => settled(v).props.has(k))) && onlyIds(op, (w) => sameList(w, id)); };
   const theirs = (held) => !!held && [...held].some((q) => q.eq && q.t && q.eq.some((v) => isCaller(v)) && q.eq.some((v) => OWNER.test(v.name ?? '') || OWNS.test(v.name ?? '')));
   const none = (f) => { const at = (f.eq ?? f.v?.deps ?? [f.v]).find((v) => v?.name === 'length' && v.recv?.name === 'filter' && v.recv.without); return at && !found(f) && (f.eq ? f.t && f.eq.some((v) => v.k === 'c' && v.v === 0) : f.v === at ? !f.t : f.v?.op === '>' && !f.t && f.v.deps[0] === at && f.v.deps[1].v === 0) ? at.recv : null; };
   return [...facts].some((f) => {
@@ -279,6 +279,18 @@ function allTheirs(facts, id, table) {
     const pairs = f.eq ? [[a, b], [b, a]] : [[a, b]];
     return pairs.some(([rows, ids]) => { const op = query(rows); return !!op && counted(ids) && asked(op).some((v) => scopes(v, (w) => isCaller(w), id)) && asked(op).some((v) => scopes(v, (w) => sameList(w, id), id)); });
   });
+}
+// Asked for by the ids and nothing else: with archived = false beside them,
+// the rows it leaves out were never looked at.
+const PLAIN_STEP = /^(?:select\w*|from|selectFrom|drizzle|knex|createClient|collection|model|getRepository|orderBy|order|sort|toArray|lean|exec|execute|returning)$/;
+function onlyIds(op, ids) {
+  const only = (v) => { const o = settled(v); return ids(o) || (o.k === 'obj' ? o.props.size === 1 && !o.spread.length && [...o.props.values()].every(only) : o.k === 'x' && !!o.call && (o.name === 'and' ? o.args.length === 1 && only(o.args[0]) : /^(?:inArray|In|in)$/.test(o.name ?? '') && ids(settled(o.args.at(-1))))); };
+  const steps = op.links.filter((l) => l.args?.length && !l.v.made && !PLAIN_STEP.test(l.name ?? ''));
+  if (steps.length !== 1) return false;
+  const [{ args }] = steps;
+  const first = settled(args[0]);
+  if (first.k === 'obj' && first.props.has('where')) return only(first.props.get('where'));
+  return args.length === 1 ? only(first) : args.length === 2 && isStr(first) && /^(?:in|whereIn)$/.test(steps[0].name) && ids(settled(args[1]));
 }
 // Whether every way a record goes into an answer is one where it was tied.
 function shown(v, record, facts, about, depth = 0) {
@@ -298,10 +310,8 @@ function shown(v, record, facts, about, depth = 0) {
 const JOINED = /\b(?:inner\s+join|(?<!left\s+|right\s+|full\s+|outer\s+)join)\b/i;
 function heldTo(op, given) {
   const { sql } = op;
-  const values = parameters(op);
-  const holes = [...sql.matchAll(/\$?\{\}/g)];
-  const marks = holes.length && holes.length === given.length ? holes.map((m, n) => ({ at: m.index, v: given[n] })) : [...sql.matchAll(/\$(\d+)|\?(\d+)?/g)].map((m, n) => ({ at: m.index, v: values[m[1] || m[2] ? Number(m[1] ?? m[2]) - 1 : n] }));
-  if (!marks.length || marks.some((m) => !m.v)) return given;
+  const marks = placed(op);
+  if (!marks?.length || /^\s*insert\b/i.test(sql)) return given;
   const level = [];
   let d = 0;
   for (const ch of sql) { if (ch === ')') d--; level.push(d); if (ch === '(') d++; }
@@ -332,7 +342,7 @@ function heldTo(op, given) {
     }
     if (ok && !against(m.at)) out.add(m.v);
   }
-  return (holes.length ? given : values).filter((v) => out.has(v));
+  return [...out];
 }
 // What a query asks for, step by step, less the steps that turn a condition
 // round or offer another way: neq(), orWhere(), where('user_id', '!=', me).

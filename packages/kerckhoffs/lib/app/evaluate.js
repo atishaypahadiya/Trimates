@@ -591,6 +591,9 @@ export class Evaluator {
     if (v.k === 'arr') { const all = v.items.map((i) => (i.spreadOf ? this.element(i.spreadOf) : i)); return all.length ? any(all.map((i) => ({ v: i, facts: NONE }))) : v.open ? x({ name: '[]', deps: [v] }) : UNDEF; }
     if (v.k === 'map') { const all = [...[...v.map].map(([k, w]) => (v.set ? ofKey(k) : arr([ofKey(k), w]))), ...(v.of ? [this.element(v.of)] : [])]; return all.length ? any(all.map((i) => ({ v: i, facts: NONE }))) : x({ name: '[]', deps: v.of ? [v.of] : [] }); }
     if (v.k === 'any') return any(v.alts.map((a) => ({ v: this.element(a.v), facts: a.facts })));
+    if (v.list) return any([{ v: this.element(v.list), facts: v.holding ?? NONE }]);
+    // body.contacts.slice(0, 500), gone through: a list and not a text.
+    if (v.name === 'slice' && v.pure && v.recv?.src) return this.element(v.recv);
     return this.member(v, con('[]'));
   }
 
@@ -855,7 +858,7 @@ export class Evaluator {
       };
       const T = side('T');
       // The whole of it is the other, whichever it was.
-      if (T && this.trace && o.k === 'x') T.facts = union(T.facts, [fact({ eq: [u, o], t: true })]);
+      if (T && this.trace && (o.k === 'x' || u.alts.some((q) => q.v.recv?.err))) T.facts = union(T.facts, [fact({ eq: [u, o], t: true })]);
       const F = side('F');
       return { T: T && T.facts, F: F && F.facts, onT: T?.on, onF: F?.on };
     }
@@ -1203,7 +1206,7 @@ export class Evaluator {
   member(o, key, node = null, optional = false) {
     if (typeof key === 'string') key = con(key);
     // session!.user.id: with no session it throws, and nothing after it runs.
-    if (this.trace && !optional && o.k === 'x' && o.call && SESSIONS.test(o.name ?? '') && /^(?:user|session)$/.test(key.v ?? '') && /^(?:better-auth|next-auth|@auth\/|@hono\/auth-js)/.test(specOf(o) ?? '')) this.facts = union(this.facts, [fact({ v: o, t: true })]);
+    if (this.trace && !optional && o.k === 'x' && o.call && SESSIONS.test(o.name ?? '') && waited.has(o) && /^(?:user|session)$/.test(key.v ?? '') && /^(?:better-auth|next-auth|@auth\/|@hono\/auth-js)/.test(specOf(o) ?? '')) this.facts = union(this.facts, [fact({ v: o, t: true })]);
     const k = key.k === 'c' ? String(key.v) : null;
     if (o.k === 'any') {
       const out = [];
@@ -1349,7 +1352,7 @@ export class Evaluator {
       this.ways([{ facts: [fact({ is: 'within', how: `within:${idOf(v)}`, call: v })], run: () => { results.push(settled(this.enter(g, g.node.params.map((p, i) => x({ name: p.name ?? 'argument', ...(/^err(?:or)?$/i.test(p.name ?? '') ? { err: true } : {}), param: i, recv: undefined, deps: [f.recv ?? v, ...(i === 0 && /map|each|filter|all|queue|batch|parallel|limit/i.test(`${f.name ?? ''} ${f.ext?.spec ?? ''}`) ? args.filter((a) => a.k === 'arr' || a.k === 'x' && [...within(a)].some((w) => w.src)) : [])], from: f, ...(f.err && i === 0 ? { err: true } : {}) })), node))); return null; } }, { run: null }], 'a callback');
     }
     if (results.length) v.deps = [...(v.deps ?? []), ...results];
-    return v;
+    return this.fw.readOut?.(v) ?? v;
   }
 
   // How the running code was reached from the top of a module, as text: two
@@ -1594,7 +1597,7 @@ export class Evaluator {
     for (const m of s.body?.members ?? s.members ?? []) {
       const v = m.initializer ? this.expr(m.initializer, env) : con(n);
       if (v.k === 'c' && typeof v.v === 'number') n = v.v + 1;
-      o.props.set(m.id.name ?? m.id.value, v);
+      o.props.set(m.id.name ?? m.id.value, v.k === 'c' ? { ...v, member: m.id.name ?? m.id.value } : v);
     }
     return o;
   }

@@ -25,7 +25,7 @@ import { jsFiles, readJs, routesIn } from '../lib/routes.js';
 import { closing, parts, isName, isPunct, flat } from '../lib/js.js';
 import { perFile } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
-import { judgeApps, found, opaque, place, find } from '../lib/app/judge.js';
+import { judgeApps, found, opaque, place, find, routedByHost } from '../lib/app/judge.js';
 import { alts, chain, keepEither, reaches, settled, shape, isStr } from '../lib/app/values.js';
 import { checked } from '../lib/extension.js';
 
@@ -116,7 +116,7 @@ function fixedHost(tokens, [a, b]) {
 }
 
 const CLIENTS = /^(?:axios|got|ky|ky-universal|needle|superagent|undici|node-fetch|cross-fetch|ofetch|node:https?|https?|bun|phin|request|make-fetch-happen|wretch|fetch-retry|probe-image-size|@better-fetch\/fetch|@hono\/node-server\/.*)$/;
-const VERBS = /^(?:betterFetch|fetch|get|post|put|patch|delete|head|request|stream|default|ofetch|\$fetch|raw|proxy|navigate|goto)$/;
+const VERBS = /^(?:betterFetch|fetch|get|post|put|patch|delete|head|request|stream|default|ofetch|\$fetch|raw|proxy|postForm|putForm|patchForm|navigate|goto)$/;
 // Packages that fetch an address they are given, under a name of their own.
 const READERS = [
   { spec: /^rss-parser$/, name: /^parseURL$/ }, { spec: /^(?:jsdom|cheerio)$/, name: /^fromURL$/ }, { spec: /^(?:open-graph-scraper|link-preview-js|unfurl\.js|url-metadata|metascraper|node-html-parser|download|image-to-base64|page-metadata-parser)$/, name: /./ },
@@ -173,7 +173,7 @@ function requestOf(v) {
   if (mail) return { name: 'sendMail', to: mail, options: [] };
   if (!plain && !lib && !page && !proxy && !reader || spec === 'fetch-retry' && v.args[0].glob && v.args[0].name === 'fetch') return null;
   // needle('get', url)
-  let to = settled(v.args[spec === 'needle' && links.length === 1 && isStr(v.args[0]) && VERBS.test(v.args[0].v) && v.args[1] ? 1 : 0]);
+  let to = settled(v.args[/^(?:needle|superagent)$/.test(spec ?? '') && links.length === 1 && isStr(v.args[0]) && VERBS.test(v.args[0].v.toLowerCase()) && v.args[1] ? 1 : 0]);
   const options = links.flatMap((l) => l.args ?? []).map(settled).filter((a) => a.k === 'obj');
   if (to.k === 'x' && to.name === 'Request' && to.made && to.args?.length) { if (to.args[1]) options.push(settled(to.args[1])); to = settled(to.args[0]); }
   // axios joins its baseURL to a path, ky its prefixUrl to anything.
@@ -234,7 +234,7 @@ function destination(to, set = [], from = '-') {
 }
 
 const PRIVATE = /169\\?\.254|192\\?\.168|127\\?\.0|\blocalhost\b|metadata/;
-const PARTLY = /^(?:includes|startsWith|endsWith|indexOf|search|length|typeof|test|match)$/;
+const PARTLY = /^(?:family|includes|startsWith|endsWith|indexOf|search|length|typeof|test|match)$/;
 // Parts of an address that say nothing of where it leads.
 const ELSEWHERE = /^(?:protocol|port|pathname|search|searchParams|hash|username|password|length)$/;
 const classless = (re) => re.replace(/\[(?:\\.|[^\]\\])*\]/g, (m) => (/^\[\^/.test(m) ? '.' : 'x'));
@@ -252,19 +252,25 @@ function namesHosts(re, onHost) {
 }
 const hostly = (w) => HOST_PARTS.test(w.name ?? '');
 const isHostly = reaches(hostly);
+// new URLPattern({ hostname: '*.cdn.example.com' })
+function namesPattern(p) {
+  const host = p.k === 'obj' ? p.props.get('hostname') : isStr(p) ? { k: 'c', v: p.v.match(/^https?:\/\/([^/:?#]+)(?=[/:?#]|$)/)?.[1] } : null;
+  return !!host && isStr(host) && /^(?:\*\.)?(?:[\w-]+\.)+[\w-]+$/.test(host.v);
+}
 // Whether a fact holds the host of what about() names to one the app wrote.
-function holdsHost(f, about) {
-  if (f.is === 'host') return f.ways.every((w) => holdsHost(w.fact, about));
+function holdsHost(f, about, edge = true) {
+  if (f.is === 'host') return f.ways.every((w) => holdsHost(w.fact, about, edge));
   const onHost = (q) => isHostly(q) && !!find(q, hostly);
   const near = (q) => !!q && isSent(q) && !!find(q, about) && (onHost(q) || !find(q, (w) => ELSEWHERE.test(w.name ?? '')));
   const place = found(f);
   if (place?.recv) return !isSent(place.recv) && (place.args ?? []).some(near);
-  if (f.eq) return f.t && [f.eq, [f.eq[1], f.eq[0]]].some(([p, q]) => near(p) && !PARTLY.test(p.name ?? '') && !isSent(q) && !(q.k === 'c' && !q.v) && (onHost(p) || p.k === 'x' && (!!p.src || !!p.url)));
+  if (f.eq) return f.t && [f.eq, [f.eq[1], f.eq[0]]].some(([p, q]) => near(p) && !PARTLY.test(p.name ?? '') && !isSent(q) && (edge || !find(q, (w) => ['url', 'host'].includes(w.src?.in))) && !(q.k === 'c' && !q.v) && (onHost(p) || p.k === 'x' && (!!p.src || !!p.url)));
   const { v } = f;
   if (!v || !f.t || v.k !== 'x') return false;
   const [a] = v.args ?? [];
   if (v.name === 'hasOwn') return !!v.args[1] && !isSent(a) && near(v.args[1]);
   if (['includes', 'has', 'some'].includes(v.name)) return !!v.recv && !isSent(v.recv) && (v.args ?? []).some(near) || !v.recv && near(v);
+  if (['test', 'exec'].includes(v.name) && v.recv?.made && v.recv.name === 'URLPattern') return near(a) && namesPattern(settled(v.recv.args?.[0] ?? { k: 'c' }));
   if (!near(v.name === 'test' ? a : v.recv ?? a)) return false;
   const said = a && shape(a);
   if (v.name === 'endsWith') return onHost(v.recv) && !!said && /^\./.test(said) && !isSent(a);
@@ -282,7 +288,8 @@ const aboutOf = (v) => (w) => w === v || !!w.src && !!v.src && w.src.in === v.sr
 const onlyPath = ({ v, after }, facts) => !!after && [...facts].some((f) => f.t && !!f.v && alts(f.v).some(({ v: q }) => q.k !== 'c') && alts(f.v).every(({ v: q }) => (q.k === 'c' ? !!q.v : q.name === 'startsWith' && !!q.recv && given(q.recv, aboutOf(v)) && isStr(q.args?.[0]) && /^\//.test(q.args[0].v))));
 // Whether the host was held to a list, or its address looked at, on the way
 // to the request.
-function checkedHost({ v, slug, path, whole }, facts, trace) {
+// Off a platform that routes by host name, the Host header is the sender's.
+function checkedHost({ v, slug, path, whole }, facts, trace, edge) {
   // z.string().regex(/^[a-z0-9-]+\.myshopify\.com$/), put after https://.
   if (whole && v.schema?.pattern && namesPlainly(v.schema.pattern)) return true;
   // The path of an https: address always starts with a slash.
@@ -292,17 +299,17 @@ function checkedHost({ v, slug, path, whole }, facts, trace) {
   const text = (q) => (q?.k === 're' ? q.v : isStr(q) ? q.v : '');
   let refused = '';
   for (const f of facts) {
-    if (holdsHost(f, about)) return true;
+    if (holdsHost(f, about, edge)) return true;
     if (whole && f.v?.name === 'test' && f.t && f.v.re && f.v.args?.[0] && given(f.v.args[0], about) && namesPlainly(f.v.re.v)) return true;
     if (slug && f.v?.name === 'test' && f.t && near(f.v) && PLAIN_NAME.test(f.v.re?.v ?? '')) return true;
-    if (!(f.eq && f.eq.some(isStr))) for (const q of f.eq ?? (f.v ? [f.v] : [])) if (near(q) && find(q, (w) => ADDRESS.test(w.name ?? ''))) return true;
+    if (!(f.eq && f.eq.some(isStr))) for (const q of f.eq ?? (f.v ? [f.v] : [])) if (q.name !== 'family' && near(q) && find(q, (w) => ADDRESS.test(w.name ?? ''))) return true;
     if (!f.t) refused += ` ${(f.eq ?? [f.v?.re, ...(f.v?.args ?? [])]).map(text).join(' ')}`;
   }
   // A list of what is refused, when it names every kind of private address.
   if (PRIVATE.test(refused) && /169/.test(refused) && /127|localhost/.test(refused) && /(?:^|\D)(?:10|192|172)\D/.test(refused)) return true;
   return trace.events.some((e) => e.type === 'call' && ADDRESS.test(e.v.name ?? '') && (e.v.args ?? []).some(near)
     // Looked up, and the address then looked at.
-    && (!/^(?:lookup|resolve\w*)$/.test(e.v.name) || trace.events.some((o) => o !== e && (o.facts.some((f) => !f.eq?.some(isStr) && !(f.v && !f.v.call && !f.v.op && !f.v.args) && (f.eq ?? [f.v]).some((q) => q && find(q, (w) => w === e.v))) || o.type === 'call' && (o.v.args ?? []).some((q) => find(q, (w) => w === e.v))))));
+    && (!/^(?:lookup|resolve\w*)$/.test(e.v.name) || trace.events.some((o) => o !== e && (o.facts.some((f) => !f.eq?.some(isStr) && !(f.v && !f.v.call && !f.v.op && !f.v.args) && (f.eq ?? [f.v]).some((q) => q && q.name !== 'family' && find(q, (w) => w === e.v))) || o.type === 'call' && (o.v.args ?? []).some((q) => find(q, (w) => w === e.v))))));
 }
 
 function redirectsOff({ options, stays }) {
@@ -381,7 +388,7 @@ export function run(root) {
       if (chosen?.why) unknown(chosen.why);
       if (!chosen?.v || onlyPath(chosen, e.facts)) continue;
       judged++;
-      const missing = [checkedHost(chosen, e.facts, r.trace) ? null : 'no check of the host or the address it resolves to', redirectsOff(o) ? null : 'redirects followed'].filter(Boolean);
+      const missing = [checkedHost(chosen, e.facts, r.trace, routedByHost(root, r.file)) ? null : 'no check of the host or the address it resolves to', redirectsOff(o) ? null : 'redirects followed'].filter(Boolean);
       if (missing.length) { report(r, o.name, e, missing, [place(e)]); return true; }
     }
     return false;

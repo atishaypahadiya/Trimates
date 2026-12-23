@@ -37,7 +37,7 @@ function stringCall(e, o, k, args) {
       const s = o.v;
       const all = args.every((q) => q.k === 'c') && s.length * Math.max(1, ...args.map((q) => String(q.v).length)) <= LONGEST && !(k === 'normalize' && args.length) && !(k.startsWith('replace') && String(args[1]?.v).includes('$'));
       if (all && ['startsWith', 'endsWith', 'includes', 'indexOf', 'lastIndexOf', 'slice', 'substring', 'substr', 'trim', 'trimStart', 'trimEnd', 'toLowerCase', 'toUpperCase', 'charAt', 'at', 'concat', 'toString', 'normalize', 'localeCompare', 'replace', 'replaceAll'].includes(k)) return con(s[k](...a));
-      if (k.startsWith('replace') && args[0]?.k === 're' && isStr(args[1]) && !args[1].v.includes('$') && quick(args[0].v, s.length)) { try { return con(s[k](new RegExp(args[0].v, args[0].flags), args[1].v)); } catch { return null; } }
+      if (k.startsWith('replace') && args[0]?.k === 're' && isStr(args[1]) && !args[1].v.includes('$') && quick(args[0].v, s.length) && (s.length + 1) * (args[1].v.length + 1) <= LONGEST) { try { return con(s[k](new RegExp(args[0].v, args[0].flags), args[1].v)); } catch { return null; } }
       if (all && k === 'split') return arr(s.split(...a).map(con));
       if (all && (k === 'padStart' || k === 'padEnd') && a[0] < 1000) return con(s[k](...a));
       if (k === 'match' && args[0]?.k === 're') { const m = matches(args[0], o); if (m === false) return NULL; }
@@ -99,7 +99,7 @@ function arrayMethod(ev, o, k) {
       const { facts } = e;
       const held = each(e, f, node).map((v) => e.holds(settled(v)));
       e.facts = facts;
-      if (!known) return x({ name: 'filter', deps: [o], conv: true, open: true, holding: held[0].T, without: held[0].F });
+      if (!known) return x({ name: 'filter', deps: [o], conv: true, open: true, list: o, holding: held[0].T, without: held[0].F });
       return arr(items.filter((_, i) => held[i].T), held.some((h) => h.T && h.F));
     });
     case 'some': case 'every': case 'find': case 'findIndex': case 'findLast': return nat(k, (e, [f], node) => {

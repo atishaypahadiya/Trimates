@@ -115,6 +115,7 @@ const DATABASE = /prisma|drizzle|database|postgres|sql|mongo|query|typeorm|seque
 const DB_CODE = /^(?:\d{5}|\d{2}[0-9A-Z]{3}|P\d{4}|ER_\w+|SQLITE_\w+|\d{4,5})$/;
 // What the platform and a cloud's own client raise is not the app's either.
 const SYSTEM = /^E[A-Z]{3,}$|^UND_ERR/;
+const OF_LIBRARY = /^(?:CastError|StrictModeError|VersionError|AxiosError|FetchError|ResponseError)$/;
 const BUILT_IN = /^(?:Error|TypeError|RangeError|SyntaxError|ReferenceError|EvalError|URIError|AggregateError|DOMException)$/;
 const FOR_CALLER = /^(?:expose|isOperational|isPublic|public|userFacing)$/;
 const TOLD = /^(?:isHttpError|isAppError|isOperational\w*|isZodError|isValiError|isJoi)$/;
@@ -122,14 +123,14 @@ const TOLD = /^(?:isHttpError|isAppError|isOperational\w*|isZodError|isValiError
 // The project's own error classes that are given a caught error's text.
 let carriers = new Set();
 // A client's own errors say what it asked, of whom and with what.
-const CLIENTS = /^(?:axios|openai|@anthropic-ai\/|groq-sdk|ai$|@ai-sdk\/|got$|ky$|undici|googleapis|@google|@octokit\/|octokit|twilio|ioredis|redis|@upstash\/|nodemailer|kafkajs|amqplib)/;
+const CLIENTS = /^(?:axios|openai|@anthropic-ai\/|groq-sdk|ai$|@ai-sdk\/|got$|ky$|ofetch$|@elastic\/|@opensearch-project\/|mongoose$|undici|googleapis|@google|@octokit\/|octokit|twilio|ioredis|redis|@upstash\/|nodemailer|kafkajs|amqplib)/;
 const raisedBy = (f, v) => (f.inst ? f.t && !carriers.has(f.of) && !(f.of.k !== 'cls' && BUILT_IN.test(f.of.name ?? '')) && !(f.of.k === 'x' && (/^@aws-sdk\//.test(f.of.ext?.spec ?? '') || CLIENTS.test(f.of.ext?.spec ?? '') || DATABASE.test(f.of.ext?.spec ?? '') || DATABASE.test(f.of.name ?? ''))) && (f.inst === v || f.inst.k === 'any' && f.inst.alts.some((a) => a.v === v))
   : f.is === 'raised' ? f.ways.every((w) => raisedBy(w, v))
     // switch (err.constructor) { case NotFound:
     // if ('showToUser' in err)
     : f.v?.op === 'in' ? f.t && f.v.deps[1] === v && isStr(f.v.deps[0]) && /^(?:show\w*|expose\w*|(?:is_?)?(?:public|operational|safe|user_?facing)|(?:user|public|safe|client|friendly)_?(?:message|error|facing|visible))$/i.test(f.v.deps[0].v)
     : f.eq?.some((q) => q.k === 'cls') ? f.t && f.eq.some((q) => q.name === 'constructor' && q.recv === v) && !f.eq.some((q) => carriers.has(q))
-    : f.eq ? f.t && f.eq.some((q) => q.recv === v && ['name', 'code', '_tag', 'type'].includes(q.name)) && f.eq.some((q) => isStr(q) && !DB_CODE.test(q.v) && !SYSTEM.test(q.v) && !DATABASE.test(q.v))
+    : f.eq ? f.t && f.eq.some((q) => q.recv === v && ['name', 'code', '_tag', 'type', 'kind'].includes(q.name)) && f.eq.some((q) => isStr(q) && !OF_LIBRARY.test(q.v) && !DB_CODE.test(q.v) && !SYSTEM.test(q.v) && !DATABASE.test(q.v))
       : !!f.t && f.v?.k === 'x' && (FOR_CALLER.test(f.v.name ?? '') && f.v.recv === v || TOLD.test(f.v.name ?? '') && (f.v.args ?? []).includes(v)
         // STATUS.get(err.constructor): one of the classes in a list.
         || ['get', 'has', 'includes'].includes(f.v.name) && (f.v.args ?? []).some((a) => a.name === 'constructor' && a.recv === v)));
@@ -141,7 +142,9 @@ const tells = (facts, v) => facts.some((f) => f.inst && f.t && f.inst === v.recv
 // if (e instanceof NotFound || e instanceof Denied)
 keepEither('raised', (f) => (f.inst && f.t || f.is === 'raised' ? f : null));
 
-const SENT = new Set([...LEAKY, 'details', 'meta', 'params', 'parameters', 'table', 'table_name', 'column', 'column_name', 'constraint', 'constraint_name', 'schema_name', 'internalQuery', 'address', 'syscall', 'path']);
+const SENT = new Set([...LEAKY, 'details', 'meta', 'params', 'parameters', 'table', 'table_name', 'column', 'column_name', 'constraint', 'constraint_name', 'schema_name', 'internalQuery', 'address', 'syscall', 'path', 'stderr', 'config', 'cmd', 'request', 'response']);
+// if (err.message === 'Seat is taken'): then it says that and nothing else.
+const isWritten = (facts, v) => v.name === 'message' && facts.some((f) => { const same = (q) => q?.name === 'message' && q.recv === v.recv || q?.k === 'any' && q.alts.some((a) => same(a.v)); if (f.eq) return f.t && f.eq.some(same) && f.eq.some(isStr); const from = f.t && ['has', 'includes'].includes(f.v?.name) && f.v.recv && settled(f.v.recv); const list = from && (from.store ?? from); return !!list && (f.v.args ?? []).some(same) && (list.k === 'arr' ? !list.open && list.items.every(isStr) : list.k === 'map' && !!list.set && !list.open); });
 // The caught error an answer's body holds: err.message, err; or null.
 function leakOf(body, facts) {
   if (inDevelopment(facts)) return null;
@@ -162,7 +165,7 @@ function leakOf(body, facts) {
       // const { error } = await supabase.from(...): the database's answer.
       if (v.name === 'error' && !v.call && v.recv?.call && !!dataOp(v.recv)) return 'error';
       if (SENT.has(v.name) && v.recv?.name === 'error' && !v.recv.err && find(v.recv, (w) => !!dataOp(w), () => false)) return `${v.recv.name}.${v.name}`;
-      if (v.recv?.err && !v.args) { if (tells(known, v) || SENT.has(v.name) && !raised(known, v.recv)) return `${v.recv.name ?? 'err'}.${v.name}`; continue; }
+      if (v.recv?.err && !v.args) { if (isWritten(known, v)) continue; if (tells(known, v) || SENT.has(v.name) && !raised(known, v.recv)) return `${v.recv.name ?? 'err'}.${v.name}`; continue; }
       if (v.err) { if (!raised(known, v)) return v.name && v.name !== 'err' ? v.name : 'the caught error'; continue; }
       if (v.when || YES_NO.has(v.name)) continue;
       if (v.call && !v.pure && /serialize|inspect|stringify|format|toJSON|toString|^encode$/i.test(v.name ?? '')) { const e = (v.args ?? []).find((a) => a.err && !a.recv?.err) ?? (v.name === 'encode' ? (v.args ?? []).map((a) => walk(a, known, depth + 1)).find(Boolean) : null); if (typeof e === 'string') return e; if (e && !raised(known, e)) return e.name && e.name !== 'err' ? e.name : 'the caught error'; }

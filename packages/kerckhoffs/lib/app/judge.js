@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { projectOf } from '../refs.js';
 import { finding, fingerprint } from '../../core/finding.js';
 import { checked } from '../extension.js';
+import { describe } from '../isolate.js';
 import { apps } from './index.js';
 import { alts, chain, within, shape, isStr, settled, x, keepEither, holdsAny, reaches, waited, ignored } from './values.js';
 import { specOf, verifies, HARMLESS } from './known.js';
@@ -101,7 +102,7 @@ const PUBLIC_HALF = /^(?:e_?mail|user_?name|login|handle|phone|\w*prefix|(?:\w*_
 const PEOPLE = /^(?:users?|accounts?|profiles?|members?|customers?|admins?|employees?|staff)$/i;
 function byHalf(op) {
   const on = [];
-  if (op.sql) for (const m of op.sql.slice(Math.max(0, op.sql.search(/\bwhere\b/i))).matchAll(/([A-Za-z_]\w*)["`]?\s*=\s*(?:\?|[$:@]\w+|\{\})/g)) on.push(m[1]);
+  if (op.sql) for (const m of op.sql.slice(Math.max(0, op.sql.search(/\bwhere\b/i))).matchAll(/([A-Za-z_]\w*)["`]?\s*=\s*(?:\?|[$:@]\w+|\$?\{\})/g)) on.push(m[1]);
   for (const v of filters(op)) if (hasCredential(v)) for (const w of within(v)) {
     if (w.k === 'x' && w.call && /^(?:eq|where)$/.test(w.name ?? '') && w.args?.length > 1 && w.args.slice(1).some(hasCredential)) on.push(isStr(w.args[0]) ? w.args[0].v : w.args[0].name ?? '');
     if (w.k === 'obj') for (const [k, q] of w.props) if (k !== 'where' && k !== 'AND' && !/^\$/.test(k) && settled(q).k !== 'obj' && hasCredential(q)) on.push(k);
@@ -113,7 +114,7 @@ function byHalf(op) {
 // DELETE ... WHERE token = ?, with a secret of the caller's: whoever cannot
 // send it changes nothing.
 export function holdsOwnSecret(op) {
-  if (op.sql && (!/\bwhere\b/i.test(op.sql) || /\bor\b/i.test(op.sql)) || byHalf(op)) return false;
+  if (op.sql && (!/\bwhere\b/i.test(op.sql) || /\bor\b/i.test(op.sql) || !placed(op)) || byHalf(op)) return false;
   const own = (w) => credential(w) && !(isInput(w) && ['body', 'query', 'param'].includes(w.src.in) && PLAIN_WORD.test(w.src.path.at(-1) ?? ''));
   return filters(op).some((v) => !!find(v, own, (w) => outside(w) && !builds(w)) && !find(v, (w) => w.k === 'x' && !!w.call && /^(?:or|not|ne|neq)$/.test(w.name ?? '')));
 }
@@ -231,7 +232,7 @@ export function found(f) {
 }
 // env.API_KEYS.includes(key), a text: any part of a key is in it, and so is
 // nothing at all.
-const inText = (v) => v.k === 'x' && !v.call && !!v.recv?.env;
+const inText = (v) => v?.k === 'x' && !v.call && !!v.recv?.env;
 // A list the request had no part in, holding what it sent.
 const listed = (v) => v.k === 'x' && v.recv && !fromRequest(v.recv) && (v.args ?? []).some(showsCredential) && ['includes', 'has', 'some', 'indexOf', 'lastIndexOf'].includes(v.name) && !(v.name === 'includes' && inText(v.recv)) && !(v.among && v.recv.k === 'arr' && v.recv.items.every((i) => constant(i) && !looksSecret(i.v)));
 const looksSecret = (t) => typeof t === 'string' && t.length >= 8 && /\d/.test(t) && !/^(?:https?:|application\/|\d+(?:\.\d+)*$)/.test(t);
@@ -461,7 +462,7 @@ function readOp(v) {
   // auth.admin.createUser and friends are the auth service, not a table.
   if (names.includes('auth') && !sql) return null;
   const verb = sql ? sql.trim().match(/\b(insert|update|delete|upsert|merge|truncate|replace|select)\b/i)[1].toLowerCase() : null;
-  const writer = calls.find((l) => WRITE.test(l.name ?? '') && !(l.name === 'rpc' && isStr(l.args[0]) && READS.test(l.args[0].v))) ?? (calls.some((l) => l.name === 'doc') || /redis|kv/i.test(spec ?? '') ? calls.find((l) => l.name === 'set') : null) ?? (calls.some((l) => l.name === 'collection') ? calls.find((l) => l.name === 'add') : null) ?? (env ? calls.find((l) => ['put', 'delete'].includes(l.name)) : null);
+  const writer = calls.find((l) => WRITE.test(l.name ?? '') && !(l.name === 'rpc' && isStr(l.args[0]) && READS.test(l.args[0].v))) ?? (/surrealdb/.test(spec ?? '') ? calls.find((l) => l.name === 'merge') : null) ?? (calls.some((l) => l.name === 'doc') || /redis|kv/i.test(spec ?? '') ? calls.find((l) => l.name === 'set') : null) ?? (calls.some((l) => l.name === 'collection') ? calls.find((l) => l.name === 'add') : null) ?? (env ? calls.find((l) => ['put', 'delete'].includes(l.name)) : null);
   const write = sql ? WRITE_SQL.test(sql) : !!writer;
   if (!write && !sql && !calls.some((l) => READ.test(l.name ?? ''))) return null;
   const { table, columns } = tableOf(links, sql);
@@ -510,7 +511,7 @@ function tableOf(links, sql) {
   return { table: n && !DB_NAME.test(n) ? n.toLowerCase() : null, columns: null };
 }
 
-const ROWS = new Set(['patch', 'patchAndFetch', 'patchAndFetchById', 'updateAndFetchById', 'nativeInsert', 'nativeUpdate', 'values', 'set', 'insert', 'insertOne', 'insertMany', 'create', 'createMany', 'createManyAndReturn', 'save', 'upsert', 'bulkCreate', 'update', 'updateOne', 'updateMany', 'findByIdAndUpdate', 'findOneAndUpdate', 'replaceOne', 'updateAndFetch', 'insertAndFetch', 'add', 'addDoc', 'setDoc', 'updateDoc', 'onConflictDoUpdate', 'merge', 'onDuplicateKeyUpdate', 'findOneAndReplace']);
+const ROWS = new Set(['patch', 'patchAndFetch', 'patchAndFetchById', 'updateAndFetchById', 'nativeInsert', 'nativeUpdate', 'values', 'set', 'insert', 'insertOne', 'insertMany', 'create', 'createMany', 'createManyAndReturn', 'save', 'upsert', 'bulkCreate', 'update', 'updateOne', 'updateMany', 'findByIdAndUpdate', 'findOneAndUpdate', 'replaceOne', 'updateAndFetch', 'insertAndFetch', 'updateDocument', 'createDocument', 'add', 'addDoc', 'setDoc', 'updateDoc', 'onConflictDoUpdate', 'merge', 'onDuplicateKeyUpdate', 'findOneAndReplace']);
 // Where a call keeps its rows among its other options.
 const WRAPS = { data: /^(?:create|update|upsert|createMany\w*|updateMany\w*)$/, create: /^upsert$/, update: /^(?:upsert|findOneAndUpdate)$/, set: /^on/ };
 // The rows a write is given: the value of each row, or of one bound parameter.
@@ -525,7 +526,8 @@ function rowsOf(calls, sql) {
     if (l.name === 'bulkWrite') { for (const a of within(l.args[0] ?? con0)) if (a.k === 'obj') for (const [k, w] of a.props) if (/^(?:document|update|replacement)$/.test(k)) { const o = settled(w); const held = o.k === 'obj' ? inside(o, 'updateOne') : []; if (held.length) held.forEach(([, q]) => row(q)); else row(o); } continue; }
     if (!ROWS.has(l.name)) continue;
     // findByIdAndUpdate(id, row), update(id, row): the first says which.
-    const which = l.args.length > 1 && /^(?:findByIdAnd\w+|update|patchAndFetchById|updateAndFetchById|updateDoc|setDoc)$/.test(l.name) && settled(l.args[0]).k !== 'obj' && !(settled(l.args[0]).src && !settled(l.args[0]).src.path.length) && !settled(l.args[1]).props?.has('where') ? 1 : 0;
+    // Appwrite: (database, collection, id, row).
+    const which = /^(?:update|create)Document$/.test(l.name) ? 3 : l.args.length > 1 && /^(?:findByIdAnd\w+|update|patchAndFetchById|updateAndFetchById|updateDoc|setDoc)$/.test(l.name) && settled(l.args[0]).k !== 'obj' && !(settled(l.args[0]).src && !settled(l.args[0]).src.path.length) && !settled(l.args[1]).props?.has('where') ? 1 : 0;
     for (const a of l.args.slice(which)) for (const q of alts(settled(a))) {
       const o = q.v;
       // set((eb) => ({ ... })): what the function gives back.
@@ -571,14 +573,42 @@ export function parameters(op) {
   const given = op.links.slice(Math.max(0, from)).flatMap((l) => l.args ?? []);
   return given.flatMap((v) => (v.k === 'arr' ? v.items : v.k === 'obj' && (v.props.has('args') || v.props.has('values')) ? settled(v.props.get('args') ?? v.props.get('values')).items ?? [] : isStr(v) || v.k === 'tpl' ? [] : [v]));
 }
+const holesOf = (op) => op.given.flatMap((v) => (v.k === 'tpl' ? v.parts : v.k === 'x' && v.tagged ? v.args ?? [] : [])).filter((q) => typeof q !== 'string' && !isStr(q));
+// Where in a statement each value it is run with stands: [{ at, v }], or
+// null when the two do not match up.
+export function placed(op) {
+  const values = parameters(op);
+  const holes = holesOf(op);
+  if (holes.length) { const gaps = [...op.sql.matchAll(/\$?\{\}/g)]; return gaps.length === holes.length && !values.length ? gaps.map((m, n) => ({ at: m.index, v: holes[n] })) : null; }
+  const marks = [...op.sql.matchAll(/\$(\d+)|\?(\d+)?/g)].map((m, n) => ({ at: m.index, v: values[m[1] || m[2] ? Number(m[1] ?? m[2]) - 1 : n] }));
+  return marks.length >= values.length && marks.every((m) => m.v) ? marks : null;
+}
+// INSERT ... ON CONFLICT (id) DO UPDATE: the row that is already there is the
+// one with that id. A plain INSERT picks none.
+function conflicting(op, marks) {
+  const m = op.sql.match(/\binsert\s+(?:or\s+\w+\s+)?into\s+[^\s(]+\s*\(([^)]*)\)\s*values\s*\(/i);
+  const upsert = op.sql.match(/\bon\s+conflict\s*(?:\(([^)]*)\))?[\s\S]*?\bdo\s+update\b|\bon\s+duplicate\s+key\b|\binsert\s+or\s+replace\b/i);
+  if (!upsert) return [];
+  if (!m) return marks.map((q) => q.v);
+  const plain = (s) => s.split(',').map((c) => c.replace(/["`[\]\s]/g, '').toLowerCase());
+  const keys = upsert[1] ? plain(upsert[1]) : ['id', '_id'];
+  let at = m.index + m[0].length;
+  const out = [];
+  for (const column of plain(m[1])) {
+    let end = at;
+    for (let d = 0; end < op.sql.length && !(d === 0 && /[,)]/.test(op.sql[end])); end++) d += op.sql[end] === '(' ? 1 : op.sql[end] === ')' ? -1 : 0;
+    if (keys.includes(column)) out.push(...marks.filter((q) => q.at >= at && q.at < end).map((q) => q.v));
+    at = end + 1;
+  }
+  return out;
+}
 // The parameters of a statement that stand after its WHERE.
 function boundInWhere(op) {
   const at = op.sql.search(/\bwhere\b/i);
-  const values = parameters(op);
-  const holes = op.given.flatMap((v) => (v.k === 'tpl' ? v.parts : v.k === 'x' && v.tagged ? v.args ?? [] : [])).filter((q) => typeof q !== 'string' && !isStr(q));
-  if (at < 0 || holes.length) return [...values, ...holes];
-  const marks = [...op.sql.matchAll(/\$(\d+)|\?(\d+)?/g)].map((m, n) => ({ in: m.index > at, i: m[1] || m[2] ? Number(m[1] ?? m[2]) - 1 : n }));
-  return marks.length >= values.length ? values.filter((_, i) => marks.some((m) => m.in && m.i === i)) : values;
+  const marks = placed(op);
+  if (marks && at < 0 && /^\s*insert\b/i.test(op.sql)) return conflicting(op, marks);
+  if (!marks || at < 0) return [...parameters(op), ...holesOf(op)];
+  return [...new Set(marks.filter((m) => m.at > at).map((m) => m.v))];
 }
 
 // What a record was given before it was saved: new User(body), its fields
@@ -891,6 +921,8 @@ export function onCloudflare(root, file) {
 // Headers a host other than Cloudflare writes over whatever the client sent.
 const HOSTS = [{ files: ['vercel.json'], sets: ['x-forwarded-for', 'x-vercel-forwarded-for', 'x-real-ip', 'x-vercel-ip-country'] }, { files: ['netlify.toml'], sets: ['x-nf-client-connection-ip'] }];
 export const setByHost = (root, file, name) => { const dir = projectOf(root, file) ?? '.'; return HOSTS.some((h) => h.sets.includes(name) && h.files.some((f) => existsSync(join(root, dir, f)))); };
+// Where a request gets in only by a host name the project owns.
+export const routedByHost = (root, file) => { const dir = projectOf(root, file) ?? '.'; return onCloudflare(root, file) || HOSTS.some((h) => h.files.some((f) => existsSync(join(root, dir, f)))); };
 
 // ---- Reporting ----
 
@@ -920,7 +952,10 @@ export function judgeApps(root, check, meta, says, judge, more = null) {
   for (const r of found.routes) for (const each of [r, ...(r.also ?? [])]) {
     const whys = new Set();
     if (each.trace.spent) whys.add(each.trace.spent);
-    if (judge(each, (why) => whys.add(why))) { whys.clear(); break; }
+    // One route that stops the judge leaves the others judged.
+    let found;
+    try { found = judge(each, (why) => whys.add(why)); } catch (e) { if (process.env.KERCKHOFFS_DEBUG) console.error(e); whys.add(`an error stopped its judging (${describe(e)})`); }
+    if (found) { whys.clear(); break; }
     if (whys.size && !open.some((o) => o.file === r.file && o.line === r.line && o.method === r.method && o.path === r.path)) open.push({ framework: r.framework, method: r.method, path: r.path, file: r.file, line: r.line, why: [...whys][0] });
   }
   more?.(found, open);

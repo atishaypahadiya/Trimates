@@ -63,7 +63,7 @@ const confirmed = (tokens, from, to) => tokens.slice(from, to + 1).some((t, k, a
 
 const KEEPS = /cart|basket|session|product|listing|alert|newsletter|push|webhook|notification|feed/i;
 // Orders nobody pays for.
-const UNPAID = /(?<![a-z])(?:work|limit|stop|sort|display|re|b)[-_]?orders?/gi;
+const UNPAID = /(?<![a-z])(?:work|limit|stop|sort|display|re|b)[-_]?orders?|recorders?|(?:dis|re)?charg(?:ers?|ing)|(?:dis|re)charges?/gi;
 const SAID = /^(?:success|successful|captured|settled)$/i;
 const ACCESS = /^(?:has_?paid|has_?access|lifetime_?access|is_?(?:pro|premium)|has_?(?:pro|premium))$/i;
 const ADDS = /balance|credits?|coins|tokens/i;
@@ -73,7 +73,10 @@ const owed = (v) => { const w = settled(v); return w.k === 'x' && (w.name === 'a
 const PAYEE = /^(?:issuer|seller|merchant|vendor|payee|freelancer|creditor)_?id$/i;
 const PLAN_KEY = /^(?:plan|tier|subscription_?(?:status|plan|tier)|is_?(?:pro|premium))$/i;
 // 'paid', or OrderStatus.PAID of a generated enum.
-const word = (q) => (isStr(q) ? q.v.toLowerCase() : q.k === 'x' && !q.call && q.recv && DONE.test(q.name ?? '') ? q.name.toLowerCase() : null);
+const word = (q) => (isStr(q) ? q.v.toLowerCase() : q.k === 'c' && q.member && DONE.test(q.member) ? q.member.toLowerCase() : q.k === 'x' && !q.call && q.recv && DONE.test(q.name ?? '') ? q.name.toLowerCase() : null);
+// NOT: { status: 'PAID' } picks the ones that are not.
+const turned = (v) => { const out = new Set(); find(v, (w) => { if (w.k === 'obj') for (const [k, q] of w.props) if (/^(?:NOT|not|\$not|\$nor|\$ne)$/.test(k)) out.add(settled(q)).add(q); return false; }, () => false); return (w) => out.has(w) || w.k === 'x' && /^(?:not|ne|neq)$/.test(w.name ?? ''); };
+const PAID_FOR = /(?:payment|checkout)s?[-_/]?(?:success|complete|return|callback|confirm)/i;
 const isPaid = (v) => v.name === 'eq' && !!v.args?.some((a) => word(settled(a)) === 'paid') && /payment/i.test(v.args?.[0]?.name ?? '');
 const KEY = /^(?:\w+_)?status$|^\w*Status$|^state$/i;
 const PAID_AT = /^(?:paid_?at|purchased_?at)$/i;
@@ -89,9 +92,10 @@ function marksPaid(op, path) {
   if (op.call === 'rpc') { const n = op.given.find(isStr)?.v ?? ''; if (/paid|(?:complete|fulfil|confirm)\w*_(?:order|payment|purchase|checkout)|(?:order|payment|purchase|checkout)_(?:complete|fulfil|confirm)/i.test(n)) return true; }
   if (op.sql) op = { ...op, sql: op.sql.replace(/["`]/g, '') };
   // Fulfilled only where it is paid already.
-  if (op.sql ? /\bwhere\b[\s\S]*(?:payment_?status|paid)\w*\s*=\s*'?(?:paid|true)/i.test(op.sql) : filters(op).some((v) => !v.json && find(v, (w) => w.k === 'obj' && [...w.props].some(([k, q]) => /payment_?status|^status$/i.test(k) && word(settled(q)) === 'paid')) || find(v, (w) => w.k === 'x' && isPaid(w), () => false))) return false;
+  if (op.sql ? /\bwhere\b[\s\S]*(?:payment_?status|paid)\w*\s*=\s*'?(?:paid|true)/i.test(op.sql) : filters(op).some((v) => { const not = turned(v); return !v.json && find(v, (w) => !not(w) && w.k === 'obj' && [...w.props].some(([k, q]) => /payment_?status|^status$/i.test(k) && word(settled(q)) === 'paid'), not) || find(v, (w) => w.k === 'x' && isPaid(w), not); })) return false;
   if (op.sql) {
     if (near && /\b(?:is_)?paid\s*=\s*1\b|\bpaid_?at\s*=\s*(?!null)/i.test(op.sql.replace(/\bwhere\b[\s\S]*/i, ''))) return true;
+    if (PAID_FOR.test(path) && /\bset\b[^;]*?\bstatus\s*=\s*'(?:confirmed|approved)'/i.test(op.sql.replace(/\bwhere\b[\s\S]*/i, ''))) return true;
     const m = op.sql.match(DONE_SQL);
     if (m && (near || /paid/i.test(m[0]))) return true;
     return /\b(?:status|payment_status|state|paid|is_paid)\b/i.test(op.sql) && op.rows.some((v) => isStr(v) && DONE.test(v.v) && (near || v.v.toLowerCase() === 'paid'));
@@ -99,8 +103,8 @@ function marksPaid(op, path) {
   const state = (row, depth) => row.k === 'obj' && [...row.props].some(([k, v]) => alts(settled(v)).some(({ v: q }) => (KEY.test(k) && !!word(q) && DONE.test(word(q)) && (near && !(word(q) === 'active' && KEEPS.test(op.table ?? '')) || word(q) === 'paid'))
     // { payment: { update: { status: 'PAID' } } }
     || (depth < 4 && q.k === 'obj' && (PAYING.test(k) || /^(?:update|create|upsert|data)$/.test(k)) && state(q, depth + 1))
-    || near && KEY.test(k) && isStr(q) && SAID.test(q.v) || near && ACCESS.test(k) && (/paid/i.test(k) || RETURNS.test(path)) && q.k === 'c' && q.v === true
-    || (PAID_AT.test(k) && near && !(q.k === 'c' && !q.v)) || (PLAN_KEY.test(k) && near && RETURNS.test(path) && (isStr(q) && !/free|none|basic|trial|cancel|inactive/i.test(q.v) || q.k === 'c' && q.v === true)) || (FLAG_KEY.test(k) && q.k === 'c' && q.v === true)));
+    || near && KEY.test(k) && isStr(q) && (SAID.test(q.v) || /^(?:approved|confirmed)$/i.test(q.v) && (/payment/i.test(k) || PAID_FOR.test(path))) || near && ACCESS.test(k) && (/paid/i.test(k) || RETURNS.test(path)) && q.k === 'c' && q.v === true
+    || (PAID_AT.test(k) && near && !(q.k === 'c' && !q.v)) || (PLAN_KEY.test(k) && near && RETURNS.test(path) && (isStr(q) && !/free|none|basic|trial|cancel|inactive/i.test(q.v) || q.k === 'c' && q.v === true)) || (FLAG_KEY.test(k) && q.k === 'c' && (q.v === true || q.v === 1))));
   return op.rows.some((row) => state(row, 0));
 }
 
@@ -148,7 +152,7 @@ function confirmation(trace, facts, before, op) {
     if (signedBy(f)) { if (!elsewhere(f, op, facts)) return { ok: true }; lacks = 'what the provider signed does not name the order that is marked'; continue; }
     const sides = f.eq ?? (f.v ? [f.v] : []);
     // Nothing was due: if (order.total === 0).
-    if (f.eq && f.t && f.eq.some((q) => q.k === 'c' && q.v === 0) && f.eq.some((q) => /total|amount|price|due|cost/i.test(q.name ?? '') && !find(q, (w) => ['body', 'query', 'param', 'header'].includes(w.src?.in), (w) => w.call && !w.pure))) return { ok: true };
+    if (f.eq && f.t && f.eq.some((q) => q.k === 'c' && q.v === 0) && f.eq.some((q) => /total|amount|price|due|cost/i.test(q.name ?? '') && !/paid|received|captured|refund/i.test(q.name) && !find(q, (w) => ['body', 'query', 'param', 'header'].includes(w.src?.in), (w) => w.call && !w.pure))) return { ok: true };
     const told = sides.map(asked).find(Boolean);
     if (told) {
       // Only the paid ones were asked for, and there was one.

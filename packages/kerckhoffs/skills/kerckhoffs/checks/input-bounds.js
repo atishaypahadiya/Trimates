@@ -140,6 +140,7 @@ function endsOf(v, facts) {
       if (LESS.has(f.op)) { if (same(a)) got[t ? 'upper' : 'lower'] = true; if (same(b)) got[t ? 'lower' : 'upper'] = true; }
       if (MORE.has(f.op)) { if (same(a)) got[t ? 'lower' : 'upper'] = true; if (same(b)) got[t ? 'upper' : 'lower'] = true; }
     }
+    if (t && (f?.name === 'inRange' || /^lodash[./-](?:es\/)?inRange$/i.test(f?.ext?.spec ?? '')) && f.args?.length === 3 && same(f.args[0])) got.lower = got.upper = true;
     if (t && ['includes', 'has'].includes(f?.name) && f.args?.some(same)) got.lower = got.upper = true;
     // A few digits and nothing else: no sign, and no more than they hold.
     if (t && f?.name === 'test' && f.re && /^\^(?:\[[\d-]+\]|\\d|\{\d+(?:,\d+)?\}|\?)+\$$/.test(f.re.v) && f.args?.some((a) => same(a) || [...a.deps ?? []].some((d) => same(d)))) got.lower = got.upper = true;
@@ -165,6 +166,9 @@ const clamped = (f) => {
 };
 // The fields met on the way, while the followed routes are gone through.
 let looked = null;
+const one = (k) => (typeof k === 'string' ? k.replace(/ies$/, 'y').replace(/(?<!s)s$/, '') : k);
+const DIGITS = /^\^(?:\[[\d-]+\]|\\d|\{\d+(?:,\d+)?\}|\?)+\$$/;
+const counting = (v, w) => !DIGITS.test(w.schema.pattern ?? '') && !!find(v, (q) => q.k === 'x' && /^(?:Number|parseInt|parseFloat)$/.test(q.name ?? '') && !!find(q, (p) => p === w), () => false);
 // Values of the request named for a quantity or an amount, in what a write
 // or a payment is given or a sum is made of, with the ends left open.
 function looseIn(value, facts, unknown) {
@@ -197,7 +201,9 @@ function looseIn(value, facts, unknown) {
   const walk = (v, clamps) => find(v, (w) => {
     if (w.k === 'any') for (const a of w.alts) if (a.facts.length) each.push(a);
     if (w.clamp && clamps.length < 4) { for (const a of w.args) walk(a, [...clamps, w.clamp]); return false; }
-    const field = ['body', 'query', 'param'].includes(w.src?.in) && !w.src.dropped && w.src.path.at(-1);
+    const last = w.src?.path.at(-1);
+    // Object.entries(body.quantities): each of them is a quantity.
+    const field = ['body', 'query', 'param'].includes(w.src?.in) && !w.src.dropped && (['[]', '*'].includes(last) ? one(w.src.path.at(-2) ?? '') : last);
     if (w.src && !w.src.dropped && w.src.in === 'body' && w.src.valid) fields(w, w.schema, 0);
     if (!field || !counted(field)) return false;
     const s = w.schema;
@@ -206,8 +212,10 @@ function looseIn(value, facts, unknown) {
     if (s?.type === 'choice' || s?.type === 'boolean') return false;
     if (w.src.valid && s && !s.type) { unknown(`the schema that checks ${field} could not be read`); return false; }
     const ends = endsOf(w, [...facts, ...each.filter((a) => find(a.v, (q) => q === w)).flatMap((a) => [...a.facts])]);
-    const lower = ends.lower || clamps.includes('max') || typeof s?.min === 'number';
-    const upper = ends.upper || clamps.includes('min') || typeof s?.max === 'number' || !!s?.max?.v;
+    // Of a text, min and max are how long it is.
+    const long = s?.type === 'string' && counting(value, w);
+    const lower = ends.lower || clamps.includes('max') || !long && typeof s?.min === 'number';
+    const upper = ends.upper || clamps.includes('min') || !long && (typeof s?.max === 'number' || !!s?.max?.v);
     if (!lower || !upper) out.push({ field, v: w });
     return false;
   }, (w) => !!w.clamp || opaque(w));
@@ -230,7 +238,9 @@ function judge(r, unknown, schemas) {
 function survey(root) {
   const loose = new Set();
   const seen = looked = new Set();
-  for (const r of apps(root).routes) for (const { e, op } of operations(r.trace)) if (op?.write || !op && /^(?:create|update|charge|capture)$/.test(e.v.name ?? '')) for (const v of op ? op.rows : e.v.args ?? []) for (const l of looseIn(v, e.facts, () => loose.add(null))) loose.add(l.field);
+  // What a request to another service is given counts as used too.
+  const sends = (e) => e.v.name === 'fetch' || /^(?:post|put|patch)$/.test(e.v.name ?? '');
+  for (const r of apps(root).routes) for (const { e, op } of operations(r.trace)) if (op?.write || !op && (/^(?:create|update|charge|capture)$/.test(e.v.name ?? '') || sends(e))) for (const v of op ? op.rows : e.v.args ?? []) for (const l of looseIn(v, e.facts, () => loose.add(null))) loose.add(l.field);
   looked = null;
   return { loose, seen };
 }

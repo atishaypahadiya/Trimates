@@ -97,6 +97,7 @@ function wholeRow(row, op, trace, facts, depth = 0, seen = new Set()) {
       continue;
     }
     if (v.k !== 'x') continue;
+    if (v.name === 'slice' && v.pure && v.recv?.src?.path.length && op.keyed !== true && !op.sql) { const r = wholeRow(v.recv, op, trace, facts, depth + 1, seen); if (r) return r; continue; }
     if (!v.src) {
       if (v.name === 'fromEntries') {
         const all = find(v, (w) => isWhole(w) || isBody(w) && w.src.path.at(-1) === '*', (w) => opaque(w) || !!w.src?.path.length) ?? find(v, (w) => w.name === 'URLSearchParams' && !!find(w, (q) => q.src?.in === 'body'));

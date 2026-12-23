@@ -4,7 +4,7 @@
 // their own apps to it.
 
 import { alts, any, con, UNDEF, x, nat, obj, promise, settled, isStr, isTrue, idOf, fact, union, within } from './values.js';
-import { PACKAGES, authFact, finds, hold, injected, specOf, throwsEmpty, verifies } from './known.js';
+import { readOut, PACKAGES, authFact, finds, hold, injected, specOf, throwsEmpty, verifies } from './known.js';
 import { fieldOf, isSchemaLib, jsonSchema, schemaOf } from './schema.js';
 import { Thrown } from './evaluate.js';
 
@@ -285,6 +285,7 @@ export class Web {
 
   arrived(tokens, ev) { for (const m of this.models) m.arrived?.(tokens, ev); }
   throwsEmpty(v) { return throwsEmpty(v); }
+  readOut(v) { return readOut(v); }
   finds(v, nothing) { return finds(v, nothing); }
   exports(v, mod, ev) { if (v.k === 'obj') this.host(v.props.get('fetch')); for (const m of this.models) m.exports?.(v, mod, ev); }
   // A limiter of a package's own that the project makes, to be asked by hand.

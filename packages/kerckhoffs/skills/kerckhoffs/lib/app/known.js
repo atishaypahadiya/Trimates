@@ -242,6 +242,15 @@ const limiter = (name, options, keyOf, fresh = false) => guard(name, (ev, c, nod
   return [fact({ is: 'limit', how: `${name}:${node?.start}`, name, by: key, max, windowMs: opt(ev, o, 'windowMs'), node, ...(skips.length ? { skips } : {}), ...(fresh ? { fresh } : {}) })];
 });
 
+const PARSERS = /^(?:yaml|js-yaml|qs|(?:node:)?querystring|query-string|superjson|devalue|json5|destr|secure-json-parse|fast-xml-parser|xml2js|papaparse|csv-parse(?:\/.*)?|smol-toml|toml|@iarna\/toml|ini|jsonc-parser|msgpackr|cbor-x|@msgpack\/msgpack|@std\/(?:yaml|csv|toml))$/;
+// What a package reads out of the body's text is still the body.
+export function readOut(v) {
+  const given = settled(v.args?.[0] ?? UNDEF);
+  const from = !given.src && given.call && /^(?:text|arrayBuffer|bytes)$/.test(given.name ?? '') && given.recv?.src ? given.recv : given;
+  if (!from.src || !/^(?:parse|load|safeLoad|decode|unpack|parseStringPromise|deserialize|destr|default)$/.test(v.name ?? '') || !PARSERS.test(specOf(v) ?? '')) return null;
+  const got = x({ name: v.name, src: { ...from.src, parsed: true }, deps: [] });
+  return specOf(v) === 'papaparse' ? obj([['data', got], ['errors', x({ name: 'errors', deps: [v] })], ['meta', x({ name: 'meta', deps: [v] })]]) : got;
+}
 // Coming back from one is what it was given holding.
 const assertion = ([v], ev, fw, node) => { const t = v ? ev.holds(settled(v)) : { T: NONE }; if (!t.T) throw new Thrown(x({ name: 'AssertionError', err: true, ...ev.at(node) })); if (t.F) ev.emit('throw', node, { v: x({ name: 'AssertionError', err: true, ...ev.at(node) }) }); hold(ev, ...t.T); return UNDEF; };
 const assertEqual = ([a, b], ev, fw, node) => assertion([ev.asValue(ev.equal(a ?? UNDEF, b ?? UNDEF))], ev, fw, node);

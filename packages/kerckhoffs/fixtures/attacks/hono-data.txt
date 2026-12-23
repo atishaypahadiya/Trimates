@@ -11419,3 +11419,1339 @@ app.put('/api/files/sort', async (c) => {
   return c.json({ ok: true })
 })
 export default app
+@@ shared x1
+import { createMiddleware } from 'hono/factory';
+import { verify } from 'hono/jwt';
+export type Env = { Variables: { userId: string } };
+export const requireUser = createMiddleware<Env>(async (c, next) => {
+  const token = c.req.header('Authorization')?.replace(/^Bearer /, '');
+  if (!token) return c.json({ error: 'Unauthorized' }, 401);
+  try {
+    const payload = await verify(token, process.env.JWT_SECRET!, 'HS256');
+    c.set('userId', payload.sub as string);
+  } catch {
+    return c.json({ error: 'Unauthorized' }, 401);
+  }
+  await next();
+});
+@@ app h-bounds-filtered-lines | input-bounds
+@@ file package.json
+{
+ "name": "h-bounds-filtered-lines",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "postgres": "*"
+ }
+}
+@@ file src/auth.ts = x1
+@@ file src/index.ts
+import { Hono } from 'hono';
+import postgres from 'postgres';
+import { requireUser, type Env } from './auth';
+const sql = postgres(process.env.DATABASE_URL!);
+const app = new Hono<Env>();
+app.use('*', requireUser);
+app.post('/cart', async (c) => {
+  const { items } = await c.req.json<{ items: { sku: string; quantity: number }[] }>();
+  for (const item of items.filter((i) => i.sku)) {
+    await sql`insert into cart_items (user_id, sku, quantity) values (${c.get('userId')}, ${item.sku}, ${item.quantity})`;
+  }
+  return c.json({ ok: true }, 201);
+});
+export default app;
+@@ app h-bounds-map-of-quantities | input-bounds
+@@ file package.json
+{
+ "name": "h-bounds-map-of-quantities",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "postgres": "*"
+ }
+}
+@@ file src/auth.ts = x1
+@@ file src/index.ts
+import { Hono } from 'hono';
+import postgres from 'postgres';
+import { requireUser, type Env } from './auth';
+const sql = postgres(process.env.DATABASE_URL!);
+const app = new Hono<Env>();
+app.use('*', requireUser);
+app.post('/cart', async (c) => {
+  const { quantities } = await c.req.json<{ quantities: Record<string, number> }>();
+  for (const [sku, quantity] of Object.entries(quantities)) {
+    await sql`insert into cart_items (user_id, sku, quantity) values (${c.get('userId')}, ${sku}, ${quantity})`;
+  }
+  return c.json({ ok: true }, 201);
+});
+export default app;
+@@ app h-bounds-queue | input-bounds
+@@ file package.json
+{
+ "name": "h-bounds-queue",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "zod": "*"
+ }
+}
+@@ file src/auth.ts = x1
+@@ file src/index.ts
+import { Hono } from 'hono';
+import { z } from 'zod';
+import { requireUser, type Env as Vars } from './auth';
+type Env = Vars & { Bindings: { DB: D1Database } };
+const Add = z.object({ sku: z.string().max(40), quantity: z.number().int().min(1).max(20) });
+const Move = z.object({ sku: z.string().max(40), quantity: z.number().int() });
+const app = new Hono<Env>();
+app.use('*', requireUser);
+app.post('/cart', async (c) => {
+  const { sku, quantity } = Add.parse(await c.req.json());
+  await c.env.DB.prepare('INSERT INTO cart_items (user_id, sku, quantity) VALUES (?, ?, ?)').bind(c.get('userId'), sku, quantity).run();
+  return c.json({ ok: true }, 201);
+});
+app.post('/cart/total', async (c) => {
+  const { sku, quantity } = Move.parse(await c.req.json());
+  const product = await c.env.DB.prepare('SELECT price FROM products WHERE sku = ?').bind(sku).first<{ price: number }>();
+  if (!product) return c.json({ error: 'Unknown sku' }, 404);
+  const total = product.price * quantity;
+  await fetch('https://billing.internal.example.com/charges', { method: 'POST', body: JSON.stringify({ customer: c.get('userId'), total }) });
+  return c.json({ total });
+});
+export default app;
+@@ app h-bounds-string-length | input-bounds
+@@ file package.json
+{
+ "name": "h-bounds-string-length",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "zod": "*",
+  "drizzle-orm": "*"
+ }
+}
+@@ file src/auth.ts = x1
+@@ file src/index.ts
+import { Hono } from 'hono';
+import { z } from 'zod';
+import { drizzle } from 'drizzle-orm/node-postgres';
+import { pgTable, text, integer } from 'drizzle-orm/pg-core';
+import { requireUser, type Env } from './auth';
+const cartItems = pgTable('cart_items', { id: text('id').primaryKey(), userId: text('user_id').notNull(), sku: text('sku').notNull(), quantity: integer('quantity').notNull() });
+const db = drizzle(process.env.DATABASE_URL!);
+const AddForm = z.object({ sku: z.string().min(1).max(40), quantity: z.string().min(1).max(10) });
+const app = new Hono<Env>();
+app.use('*', requireUser);
+app.post('/cart', async (c) => {
+  const form = AddForm.parse(await c.req.parseBody());
+  await db.insert(cartItems).values({ id: crypto.randomUUID(), userId: c.get('userId'), sku: form.sku, quantity: Number(form.quantity) });
+  return c.json({ ok: true }, 201);
+});
+export default app;
+@@ app h-err-axios-response-data | error-detail
+@@ file package.json
+{
+ "name": "h-err-axios-response-data",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "axios": "*"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono';
+import axios from 'axios';
+const app = new Hono();
+app.get('/stock/:sku', async (c) => {
+  try {
+    const { data } = await axios.get(`${process.env.INVENTORY_URL}/stock/${encodeURIComponent(c.req.param('sku'))}`);
+    return c.json(data);
+  } catch (err: any) {
+    return c.json({ error: 'Inventory request failed', request: err.config }, 502);
+  }
+});
+export default app;
+@@ app h-err-casterror | error-detail
+@@ file package.json
+{
+ "name": "h-err-casterror",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "mongoose": "*"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono';
+import mongoose from 'mongoose';
+const Article = mongoose.model('Article', new mongoose.Schema({ title: String, body: String }));
+const app = new Hono();
+app.get('/articles/:id', async (c) => {
+  const article = await Article.findById(c.req.param('id')).lean();
+  return article ? c.json(article) : c.json({ error: 'Not found' }, 404);
+});
+app.onError((err, c) => {
+  if (err.name === 'CastError') return c.json({ error: err.message }, 400);
+  console.error(err);
+  return c.json({ error: 'Internal error' }, 500);
+});
+export default app;
+@@ app h-err-elastic | error-detail
+@@ file package.json
+{
+ "name": "h-err-elastic",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "@elastic/elasticsearch": "*"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono';
+import { Client, errors } from '@elastic/elasticsearch';
+const es = new Client({ node: process.env.ELASTIC_URL });
+const app = new Hono();
+app.get('/search', async (c) => {
+  try {
+    const { hits } = await es.search({ index: 'articles', query: { match: { title: c.req.query('q') ?? '' } }, size: 20 });
+    return c.json(hits.hits);
+  } catch (err) {
+    if (err instanceof errors.ResponseError) return c.json({ error: err.message }, 502);
+    throw err;
+  }
+});
+app.onError((err, c) => { console.error(err); return c.json({ error: 'Internal error' }, 500); });
+export default app;
+@@ app h-err-ofetch | error-detail
+@@ file package.json
+{
+ "name": "h-err-ofetch",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "ofetch": "*"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono';
+import { ofetch, FetchError } from 'ofetch';
+const inventory = ofetch.create({ baseURL: process.env.INVENTORY_URL });
+const app = new Hono();
+app.get('/stock/:sku', async (c) => {
+  try {
+    return c.json(await inventory(`/internal/stock/${encodeURIComponent(c.req.param('sku'))}`));
+  } catch (err) {
+    if (err instanceof FetchError) return c.json({ error: err.message }, 502);
+    throw err;
+  }
+});
+app.onError((err, c) => { console.error(err); return c.json({ error: 'Internal error' }, 500); });
+export default app;
+@@ app h-err-stderr | error-detail
+@@ file package.json
+{
+ "name": "h-err-stderr",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "execa": "*"
+ }
+}
+@@ file src/auth.ts = x1
+@@ file src/index.ts
+import { Hono } from 'hono';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { requireUser, type Env } from './auth';
+const run = promisify(execFile);
+const app = new Hono<Env>();
+app.use('*', requireUser);
+app.post('/thumbnails', async (c) => {
+  try {
+    const { stdout } = await run('ffmpeg', ['-i', '/srv/media/intro.mp4', '-frames:v', '1', '/srv/media/intro.png']);
+    return c.json({ ok: true, size: stdout.length });
+  } catch (err: any) {
+    return c.json({ error: 'Conversion failed', detail: err.stderr }, 500);
+  }
+});
+export default app;
+@@ app h-flow-amount-paid-zero | flow-order
+@@ file package.json
+{
+ "name": "h-flow-amount-paid-zero",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "@prisma/client": "*"
+ }
+}
+@@ file src/auth.ts = x1
+@@ file src/index.ts
+import { Hono } from 'hono';
+import { PrismaClient } from '@prisma/client';
+import { requireUser, type Env } from './auth';
+const prisma = new PrismaClient();
+const app = new Hono<Env>();
+app.use('*', requireUser);
+app.post('/invoices/:id/complete', async (c) => {
+  const invoice = await prisma.invoice.findFirst({ where: { id: c.req.param('id'), customerId: c.get('userId') } });
+  if (!invoice) return c.json({ error: 'Not found' }, 404);
+  if (invoice.amountPaid !== 0) return c.json({ error: 'A payment was already recorded' }, 409);
+  await prisma.invoice.update({ where: { id: invoice.id }, data: { status: 'paid', amountPaid: invoice.total } });
+  return c.json({ ok: true });
+});
+export default app;
+@@ app h-flow-approved | flow-order
+@@ file package.json
+{
+ "name": "h-flow-approved",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "drizzle-orm": "*"
+ }
+}
+@@ file src/auth.ts = x1
+@@ file src/index.ts
+import { Hono } from 'hono';
+import { and, eq } from 'drizzle-orm';
+import { drizzle } from 'drizzle-orm/node-postgres';
+import { pgTable, text } from 'drizzle-orm/pg-core';
+import { requireUser, type Env } from './auth';
+const payments = pgTable('payments', { id: text('id').primaryKey(), userId: text('user_id').notNull(), paymentStatus: text('payment_status').notNull() });
+const db = drizzle(process.env.DATABASE_URL!);
+const app = new Hono<Env>();
+app.use('*', requireUser);
+app.post('/payments/:id/success', async (c) => {
+  await db.update(payments).set({ paymentStatus: 'approved' }).where(and(eq(payments.id, c.req.param('id')), eq(payments.userId, c.get('userId'))));
+  return c.json({ ok: true });
+});
+export default app;
+@@ app h-flow-booking-confirmed | flow-order
+@@ file package.json
+{
+ "name": "h-flow-booking-confirmed",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "postgres": "*"
+ }
+}
+@@ file src/auth.ts = x1
+@@ file src/index.ts
+import { Hono } from 'hono';
+import postgres from 'postgres';
+import { requireUser, type Env } from './auth';
+const sql = postgres(process.env.DATABASE_URL!);
+const app = new Hono<Env>();
+app.use('*', requireUser);
+app.post('/bookings/:id/payment-success', async (c) => {
+  const [row] = await sql`update bookings set status = 'confirmed' where id = ${c.req.param('id')} and user_id = ${c.get('userId')} and status = 'awaiting_payment' returning id`;
+  return row ? c.json(row) : c.json({ error: 'Not found' }, 404);
+});
+export default app;
+@@ app h-flow-drizzle-not-paid | flow-order
+@@ file package.json
+{
+ "name": "h-flow-drizzle-not-paid",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "drizzle-orm": "*"
+ }
+}
+@@ file src/auth.ts = x1
+@@ file src/index.ts
+import { Hono } from 'hono';
+import { and, eq, not } from 'drizzle-orm';
+import { drizzle } from 'drizzle-orm/node-postgres';
+import { pgTable, text } from 'drizzle-orm/pg-core';
+import { requireUser, type Env } from './auth';
+const orders = pgTable('orders', { id: text('id').primaryKey(), userId: text('user_id').notNull(), paymentStatus: text('payment_status').notNull() });
+const db = drizzle(process.env.DATABASE_URL!);
+const app = new Hono<Env>();
+app.use('*', requireUser);
+app.post('/orders/:id/confirm-payment', async (c) => {
+  const done = await db.update(orders).set({ paymentStatus: 'paid' }).where(and(eq(orders.id, c.req.param('id')), eq(orders.userId, c.get('userId')), not(eq(orders.paymentStatus, 'paid')))).returning({ id: orders.id });
+  return done.length ? c.json({ ok: true }) : c.json({ error: 'Already paid' }, 409);
+});
+export default app;
+@@ app h-flow-not-paid-filter | flow-order
+@@ file package.json
+{
+ "name": "h-flow-not-paid-filter",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "@prisma/client": "*"
+ }
+}
+@@ file src/auth.ts = x1
+@@ file src/index.ts
+import { Hono } from 'hono';
+import { PrismaClient } from '@prisma/client';
+import { requireUser, type Env } from './auth';
+const prisma = new PrismaClient();
+const app = new Hono<Env>();
+app.use('*', requireUser);
+app.post('/orders/:id/confirm-payment', async (c) => {
+  const { count } = await prisma.order.updateMany({ where: { id: c.req.param('id'), userId: c.get('userId'), NOT: { status: 'PAID' } }, data: { status: 'PAID' } });
+  return count ? c.json({ ok: true }) : c.json({ error: 'Already paid' }, 409);
+});
+export default app;
+@@ app h-flow-numeric-enum | flow-order
+@@ file package.json
+{
+ "name": "h-flow-numeric-enum",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "typeorm": "*"
+ }
+}
+@@ file src/auth.ts = x1
+@@ file src/entities.ts
+import { Column, DataSource, Entity, PrimaryGeneratedColumn } from 'typeorm';
+export enum OrderStatus { Pending, Paid, Shipped, Cancelled }
+@Entity()
+export class Order {
+  @PrimaryGeneratedColumn('uuid') id!: string;
+  @Column() userId!: string;
+  @Column({ type: 'int', default: OrderStatus.Pending }) status!: OrderStatus;
+}
+export const dataSource = new DataSource({ type: 'postgres', url: process.env.DATABASE_URL, entities: [Order] });
+@@ file src/index.ts
+import { Hono } from 'hono';
+import { requireUser, type Env } from './auth';
+import { dataSource, Order, OrderStatus } from './entities';
+await dataSource.initialize();
+const orders = dataSource.getRepository(Order);
+const app = new Hono<Env>();
+app.use('*', requireUser);
+app.post('/orders/:id/payment-success', async (c) => {
+  await orders.update({ id: c.req.param('id'), userId: c.get('userId') }, { status: OrderStatus.Paid });
+  return c.json({ ok: true });
+});
+export default app;
+@@ app h-flow-paid-one | flow-order
+@@ file package.json
+{
+ "name": "h-flow-paid-one",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "knex": "*"
+ }
+}
+@@ file src/auth.ts = x1
+@@ file src/index.ts
+import { Hono } from 'hono';
+import knex from 'knex';
+import { requireUser, type Env } from './auth';
+const db = knex({ client: 'mysql2', connection: process.env.DATABASE_URL });
+const app = new Hono<Env>();
+app.use('*', requireUser);
+app.post('/orders/:id/confirm', async (c) => {
+  await db('orders').where({ id: c.req.param('id'), user_id: c.get('userId') }).update({ is_paid: 1 });
+  return c.json({ ok: true });
+});
+export default app;
+@@ app h-mass-appwrite | mass-assignment
+@@ file package.json
+{
+ "name": "h-mass-appwrite",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "node-appwrite": "*"
+ }
+}
+@@ file src/auth.ts = x1
+@@ file src/index.ts
+import { Hono } from 'hono';
+import { Client, Databases } from 'node-appwrite';
+import { requireUser, type Env } from './auth';
+const databases = new Databases(new Client().setEndpoint(process.env.APPWRITE_ENDPOINT!).setProject('main').setKey(process.env.APPWRITE_KEY!));
+const app = new Hono<Env>();
+app.use('*', requireUser);
+app.patch('/profile', async (c) => {
+  const changes = await c.req.json();
+  const doc = await databases.updateDocument('main', 'profiles', c.get('userId'), changes);
+  return c.json({ id: doc.$id });
+});
+export default app;
+@@ app h-mass-csv-import | mass-assignment
+@@ file package.json
+{
+ "name": "h-mass-csv-import",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "papaparse": "*",
+  "drizzle-orm": "*"
+ }
+}
+@@ file src/auth.ts = x1
+@@ file src/index.ts
+import { Hono } from 'hono';
+import Papa from 'papaparse';
+import { drizzle } from 'drizzle-orm/node-postgres';
+import { pgTable, text, boolean } from 'drizzle-orm/pg-core';
+import { requireUser, type Env } from './auth';
+const contacts = pgTable('contacts', { id: text('id').primaryKey(), ownerId: text('owner_id').notNull(), email: text('email'), verified: boolean('verified').default(false) });
+const db = drizzle(process.env.DATABASE_URL!);
+const app = new Hono<Env>();
+app.use('*', requireUser);
+app.post('/contacts/import', async (c) => {
+  const { file } = await c.req.parseBody<{ file: File }>();
+  const { data } = Papa.parse<typeof contacts.$inferInsert>(await file.text(), { header: true, skipEmptyLines: true });
+  await db.insert(contacts).values(data);
+  return c.json({ imported: data.length });
+});
+export default app;
+@@ app h-mass-qs | mass-assignment
+@@ file package.json
+{
+ "name": "h-mass-qs",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "qs": "*",
+  "@prisma/client": "*"
+ }
+}
+@@ file src/auth.ts = x1
+@@ file src/index.ts
+import { Hono } from 'hono';
+import qs from 'qs';
+import { PrismaClient } from '@prisma/client';
+import { requireUser, type Env } from './auth';
+const prisma = new PrismaClient();
+const app = new Hono<Env>();
+app.use('*', requireUser);
+app.post('/me', async (c) => {
+  const { user } = qs.parse(await c.req.text());
+  await prisma.user.update({ where: { id: c.get('userId') }, data: user as object });
+  return c.redirect('/me');
+});
+export default app;
+@@ app h-mass-slice-rows | mass-assignment
+@@ file package.json
+{
+ "name": "h-mass-slice-rows",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "@prisma/client": "*"
+ }
+}
+@@ file src/auth.ts = x1
+@@ file src/index.ts
+import { Hono } from 'hono';
+import { PrismaClient } from '@prisma/client';
+import { requireUser, type Env } from './auth';
+const prisma = new PrismaClient();
+const app = new Hono<Env>();
+app.use('*', requireUser);
+app.post('/contacts/bulk', async (c) => {
+  const { contacts } = await c.req.json();
+  const { count } = await prisma.contact.createMany({ data: contacts.slice(0, 500) });
+  return c.json({ count }, 201);
+});
+export default app;
+@@ app h-mass-superjson | mass-assignment
+@@ file package.json
+{
+ "name": "h-mass-superjson",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "superjson": "*",
+  "@prisma/client": "*"
+ }
+}
+@@ file src/auth.ts = x1
+@@ file src/index.ts
+import { Hono } from 'hono';
+import superjson from 'superjson';
+import { PrismaClient } from '@prisma/client';
+import { requireUser, type Env } from './auth';
+const prisma = new PrismaClient();
+const app = new Hono<Env>();
+app.use('*', requireUser);
+app.patch('/me', async (c) => {
+  const data = superjson.parse<{ name?: string; birthday?: Date }>(await c.req.text());
+  await prisma.user.update({ where: { id: c.get('userId') }, data });
+  return c.json({ ok: true });
+});
+export default app;
+@@ app h-mass-surreal-merge | mass-assignment
+@@ file package.json
+{
+ "name": "h-mass-surreal-merge",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "surrealdb": "*"
+ }
+}
+@@ file src/auth.ts = x1
+@@ file src/index.ts
+import { Hono } from 'hono';
+import { Surreal, RecordId } from 'surrealdb';
+import { requireUser, type Env } from './auth';
+const db = new Surreal();
+await db.connect(process.env.SURREAL_URL!);
+const app = new Hono<Env>();
+app.use('*', requireUser);
+app.patch('/me', async (c) => {
+  const body = await c.req.json();
+  await db.merge(new RecordId('user', c.get('userId')), body);
+  return c.json({ ok: true });
+});
+export default app;
+@@ app h-mass-yaml | mass-assignment
+@@ file package.json
+{
+ "name": "h-mass-yaml",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "yaml": "*",
+  "mongodb": "*"
+ }
+}
+@@ file src/auth.ts = x1
+@@ file src/index.ts
+import { Hono } from 'hono';
+import { parse } from 'yaml';
+import { MongoClient } from 'mongodb';
+import { requireUser, type Env } from './auth';
+const monitors = new MongoClient(process.env.MONGO_URL!).db().collection('monitors');
+const app = new Hono<Env>();
+app.use('*', requireUser);
+app.put('/monitors/:slug', async (c) => {
+  const spec = parse(await c.req.text());
+  await monitors.updateOne({ slug: c.req.param('slug'), ownerId: c.get('userId') }, { $set: spec });
+  return c.json({ ok: true });
+});
+export default app;
+@@ app h-price-fare | client-derived-value
+@@ file package.json
+{
+ "name": "h-price-fare",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "stripe": "*",
+  "zod": "*"
+ }
+}
+@@ file src/auth.ts = x1
+@@ file src/index.ts
+import { Hono } from 'hono';
+import { z } from 'zod';
+import Stripe from 'stripe';
+import { requireUser, type Env } from './auth';
+const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!);
+const Ride = z.object({ from: z.string().max(200), to: z.string().max(200), fare: z.number().int().min(100).max(100000) });
+const app = new Hono<Env>();
+app.use('*', requireUser);
+app.post('/rides/pay', async (c) => {
+  const { from, to, fare } = Ride.parse(await c.req.json());
+  const intent = await stripe.paymentIntents.create({ amount: fare, currency: 'usd', metadata: { from, to, rider: c.get('userId') } });
+  return c.json({ clientSecret: intent.client_secret });
+});
+export default app;
+@@ app h-price-line-total | client-derived-value
+@@ file package.json
+{
+ "name": "h-price-line-total",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "postgres": "*"
+ }
+}
+@@ file src/auth.ts = x1
+@@ file src/index.ts
+import { Hono } from 'hono';
+import postgres from 'postgres';
+import { requireUser, type Env } from './auth';
+const sql = postgres(process.env.DATABASE_URL!);
+const app = new Hono<Env>();
+app.use('*', requireUser);
+app.post('/orders', async (c) => {
+  const { items } = await c.req.json<{ items: { sku: string; price: number; quantity: number }[] }>();
+  const valid = items.filter((i) => Number.isInteger(i.quantity) && i.quantity >= 1 && i.quantity <= 20);
+  const total = valid.map((i) => i.price * i.quantity).reduce((a, b) => a + b, 0);
+  await sql`insert into orders (user_id, total, status) values (${c.get('userId')}, ${total}, 'pending')`;
+  return c.json({ total }, 201);
+});
+export default app;
+@@ app h-price-offer-booking | client-derived-value
+@@ file package.json
+{
+ "name": "h-price-offer-booking",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "drizzle-orm": "*",
+  "zod": "*"
+ }
+}
+@@ file src/auth.ts = x1
+@@ file src/index.ts
+import { Hono } from 'hono';
+import { z } from 'zod';
+import { drizzle } from 'drizzle-orm/node-postgres';
+import { pgTable, text, integer } from 'drizzle-orm/pg-core';
+import { requireUser, type Env } from './auth';
+const bookings = pgTable('bookings', { id: text('id').primaryKey(), offerId: text('offer_id').notNull(), userId: text('user_id').notNull(), price: integer('price').notNull() });
+const db = drizzle(process.env.DATABASE_URL!);
+const Book = z.object({ price: z.number().int().min(1).max(500000) });
+const app = new Hono<Env>();
+app.use('*', requireUser);
+app.post('/offers/:id/book', async (c) => {
+  const { price } = Book.parse(await c.req.json());
+  const id = crypto.randomUUID();
+  await db.insert(bookings).values({ id, offerId: c.req.param('id'), userId: c.get('userId'), price });
+  return c.json({ id }, 201);
+});
+export default app;
+@@ app h-price-rental-name | client-derived-value
+@@ file package.json
+{
+ "name": "h-price-rental-name",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "@prisma/client": "*",
+  "zod": "*",
+  "@hono/zod-validator": "*"
+ }
+}
+@@ file src/auth.ts = x1
+@@ file src/index.ts
+import { Hono } from 'hono';
+import { z } from 'zod';
+import { zValidator } from '@hono/zod-validator';
+import { PrismaClient } from '@prisma/client';
+import { requireUser, type Env } from './auth';
+const prisma = new PrismaClient();
+const input = z.object({ bikeId: z.string().uuid(), name: z.string().max(80), phone: z.string().max(20), price: z.number().min(0).max(1000) });
+const app = new Hono<Env>();
+app.use('*', requireUser);
+app.post('/rentals', zValidator('json', input), async (c) => {
+  const { bikeId, name, phone, price } = c.req.valid('json');
+  const rental = await prisma.rental.create({ data: { bikeId, name, phone, price, userId: c.get('userId') } });
+  return c.json({ id: rental.id }, 201);
+});
+export default app;
+@@ app h-role-application-members | client-derived-value
+@@ file package.json
+{
+ "name": "h-role-application-members",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "@prisma/client": "*",
+  "zod": "*",
+  "@hono/zod-validator": "*"
+ }
+}
+@@ file src/auth.ts = x1
+@@ file src/index.ts
+import { Hono } from 'hono';
+import { z } from 'zod';
+import { zValidator } from '@hono/zod-validator';
+import { PrismaClient } from '@prisma/client';
+import { requireUser, type Env } from './auth';
+const prisma = new PrismaClient();
+const join = z.object({ role: z.enum(['viewer', 'developer', 'admin']) });
+const app = new Hono<Env>();
+app.use('*', requireUser);
+app.post('/applications/:appId/join', zValidator('json', join), async (c) => {
+  const application = await prisma.application.findFirst({ where: { id: c.req.param('appId'), openToJoin: true } });
+  if (!application) return c.json({ error: 'Not found' }, 404);
+  await prisma.applicationMember.create({ data: { applicationId: application.id, userId: c.get('userId'), role: c.req.valid('json').role } });
+  return c.json({ ok: true }, 201);
+});
+export default app;
+@@ app h-role-permissions | client-derived-value
+@@ file package.json
+{
+ "name": "h-role-permissions",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "drizzle-orm": "*",
+  "zod": "*"
+ }
+}
+@@ file src/auth.ts = x1
+@@ file src/index.ts
+import { Hono } from 'hono';
+import { z } from 'zod';
+import { eq } from 'drizzle-orm';
+import { drizzle } from 'drizzle-orm/node-postgres';
+import { pgTable, text, jsonb } from 'drizzle-orm/pg-core';
+import { requireUser, type Env } from './auth';
+const users = pgTable('users', { id: text('id').primaryKey(), name: text('name'), permissions: jsonb('permissions').$type<string[]>() });
+const db = drizzle(process.env.DATABASE_URL!);
+const Patch = z.object({ name: z.string().max(80), permissions: z.array(z.enum(['read', 'write', 'admin'])).max(3) });
+const app = new Hono<Env>();
+app.use('*', requireUser);
+app.patch('/me', async (c) => {
+  const { name, permissions } = Patch.parse(await c.req.json());
+  await db.update(users).set({ name, permissions }).where(eq(users.id, c.get('userId')));
+  return c.json({ ok: true });
+});
+export default app;
+@@ app h-score-quiz | client-derived-value
+@@ file package.json
+{
+ "name": "h-score-quiz",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "drizzle-orm": "*",
+  "zod": "*"
+ }
+}
+@@ file src/auth.ts = x1
+@@ file src/index.ts
+import { Hono } from 'hono';
+import { z } from 'zod';
+import { drizzle } from 'drizzle-orm/node-postgres';
+import { pgTable, text, integer } from 'drizzle-orm/pg-core';
+import { requireUser, type Env } from './auth';
+const attempts = pgTable('quiz_attempts', { id: text('id').primaryKey(), quizId: text('quiz_id').notNull(), userId: text('user_id').notNull(), score: integer('score').notNull() });
+const db = drizzle(process.env.DATABASE_URL!);
+const Finish = z.object({ score: z.number().int().min(0).max(100) });
+const app = new Hono<Env>();
+app.use('*', requireUser);
+app.post('/exams/:id/finish', async (c) => {
+  const { score } = Finish.parse(await c.req.json());
+  await db.insert(attempts).values({ id: crypto.randomUUID(), quizId: c.req.param('id'), userId: c.get('userId'), score });
+  return c.json({ passed: score >= 70, score });
+});
+export default app;
+@@ app h-ssrf-axios-postform | ssrf
+@@ file package.json
+{
+ "name": "h-ssrf-axios-postform",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "axios": "*"
+ }
+}
+@@ file src/auth.ts = x1
+@@ file src/index.ts
+import { Hono } from 'hono';
+import axios from 'axios';
+import { requireUser, type Env } from './auth';
+const app = new Hono<Env>();
+app.use('*', requireUser);
+app.post('/integrations/test', async (c) => {
+  const { callbackUrl } = await c.req.json<{ callbackUrl: string }>();
+  const { status, data } = await axios.postForm(callbackUrl, { event: 'ping', sentAt: Date.now() });
+  return c.json({ status, data });
+});
+export default app;
+@@ app h-ssrf-lookup-family | ssrf
+@@ file package.json
+{
+ "name": "h-ssrf-lookup-family",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28"
+ }
+}
+@@ file src/auth.ts = x1
+@@ file src/index.ts
+import { Hono } from 'hono';
+import { lookup } from 'node:dns/promises';
+import { requireUser, type Env } from './auth';
+const app = new Hono<Env>();
+app.use('*', requireUser);
+app.post('/feeds/check', async (c) => {
+  const { url } = await c.req.json();
+  const target = new URL(url);
+  const { family } = await lookup(target.hostname);
+  if (family !== 4) return c.json({ error: 'IPv6 hosts are not supported yet' }, 400);
+  const res = await fetch(target, { redirect: 'manual' });
+  return c.json({ status: res.status, body: (await res.text()).slice(0, 2000) });
+});
+export default app;
+@@ app h-ssrf-own-host | ssrf
+@@ file package.json
+{
+ "name": "h-ssrf-own-host",
+ "type": "module",
+ "dependencies": {
+  "hono": "5.0.5"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono';
+import { serve } from '@hono/node-server';
+const app = new Hono();
+app.get('/render', async (c) => {
+  const raw = c.req.query('url') ?? '';
+  if (!URL.canParse(raw)) return c.text('Bad url', 400);
+  const target = new URL(raw);
+  if (target.host !== new URL(c.req.url).host) return c.text('Only our own pages', 400);
+  const res = await fetch(target, { redirect: 'manual' });
+  return c.html(await res.text());
+});
+serve(app);
+@@ app h-ssrf-superagent-call | ssrf
+@@ file package.json
+{
+ "name": "h-ssrf-superagent-call",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "superagent": "*"
+ }
+}
+@@ file src/auth.ts = x1
+@@ file src/index.ts
+import { Hono } from 'hono';
+import request from 'superagent';
+import { requireUser, type Env } from './auth';
+const app = new Hono<Env>();
+app.use('*', requireUser);
+app.post('/import', async (c) => {
+  const { sourceUrl } = await c.req.json();
+  const res = await request('GET', sourceUrl).timeout(5000);
+  return c.json({ text: res.text });
+});
+export default app;
+@@ app h-ssrf-xml | ssrf
+@@ file package.json
+{
+ "name": "h-ssrf-xml",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "fast-xml-parser": "*"
+ }
+}
+@@ file src/auth.ts = x1
+@@ file src/index.ts
+import { Hono } from 'hono';
+import { XMLParser } from 'fast-xml-parser';
+import { requireUser, type Env } from './auth';
+const parser = new XMLParser();
+const app = new Hono<Env>();
+app.use('*', requireUser);
+app.post('/sitemaps', async (c) => {
+  const sitemap = parser.parse(await c.req.text());
+  const urls: string[] = sitemap.urlset.url.map((u: { loc: string }) => u.loc);
+  const pages = await Promise.all(urls.slice(0, 20).map((u) => fetch(u).then((r) => r.text())));
+  return c.json({ titles: pages.map((p) => p.match(/<title>(.*?)<\/title>/)?.[1] ?? null) });
+});
+export default app;
+@@ app h-status-leave | client-derived-value
+@@ file package.json
+{
+ "name": "h-status-leave",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "@prisma/client": "*",
+  "zod": "*",
+  "@hono/zod-validator": "*"
+ }
+}
+@@ file src/auth.ts = x1
+@@ file src/index.ts
+import { Hono } from 'hono';
+import { z } from 'zod';
+import { zValidator } from '@hono/zod-validator';
+import { PrismaClient } from '@prisma/client';
+import { requireUser, type Env } from './auth';
+const prisma = new PrismaClient();
+const leave = z.object({ from: z.coerce.date(), to: z.coerce.date(), status: z.enum(['pending', 'approved', 'rejected']).default('pending') });
+const app = new Hono<Env>();
+app.use('*', requireUser);
+app.post('/leave-requests', zValidator('json', leave), async (c) => {
+  const { from, to, status } = c.req.valid('json');
+  const row = await prisma.leaveRequest.create({ data: { employeeId: c.get('userId'), from, to, status } });
+  return c.json({ id: row.id }, 201);
+});
+export default app;
+@@ app s-bounds-lodash-inrange | silent
+@@ file package.json
+{
+ "name": "s-bounds-lodash-inrange",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "lodash": "*",
+  "postgres": "*"
+ }
+}
+@@ file src/auth.ts = x1
+@@ file src/index.ts
+import { Hono } from 'hono';
+import inRange from 'lodash/inRange';
+import postgres from 'postgres';
+import { requireUser, type Env } from './auth';
+const sql = postgres(process.env.DATABASE_URL!);
+const app = new Hono<Env>();
+app.use('*', requireUser);
+app.post('/cart', async (c) => {
+  const { sku, quantity } = await c.req.json();
+  if (!Number.isInteger(quantity) || !inRange(quantity, 1, 21)) return c.json({ error: 'Between 1 and 20' }, 400);
+  await sql`insert into cart_items (user_id, sku, quantity) values (${c.get('userId')}, ${String(sku)}, ${quantity})`;
+  return c.json({ ok: true }, 201);
+});
+export default app;
+@@ app s-err-kind | silent
+@@ file package.json
+{
+ "name": "s-err-kind",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono';
+import Database from 'better-sqlite3';
+const db = new Database('blog.db');
+const userError = (message: string, status: 400 | 404) => Object.assign(new Error(message), { kind: 'user' as const, status });
+const app = new Hono();
+app.get('/posts/:slug', (c) => {
+  const post = db.prepare('SELECT title, body FROM posts WHERE slug = ?').get(c.req.param('slug'));
+  if (!post) throw userError('That post does not exist', 404);
+  return c.json(post);
+});
+app.onError((err: any, c) => {
+  if (err.kind === 'user') return c.json({ error: err.message }, err.status);
+  console.error(err);
+  return c.json({ error: 'Internal error' }, 500);
+});
+export default app;
+@@ app s-err-known-messages | silent
+@@ file package.json
+{
+ "name": "s-err-known-messages",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28"
+ }
+}
+@@ file src/auth.ts = x1
+@@ file src/index.ts
+import { Hono } from 'hono';
+import { requireUser, type Env } from './auth';
+import { reserve } from './service';
+const KNOWN = new Set(['SEAT_NOT_FOUND', 'SEAT_TAKEN']);
+const app = new Hono<Env>();
+app.use('*', requireUser);
+app.post('/seats/:id/reserve', async (c) => {
+  try {
+    await reserve(c.get('userId'), c.req.param('id'));
+    return c.json({ ok: true });
+  } catch (err) {
+    if (err instanceof Error && KNOWN.has(err.message)) return c.json({ error: err.message }, 409);
+    console.error(err);
+    return c.json({ error: 'INTERNAL' }, 500);
+  }
+});
+export default app;
+@@ file src/service.ts
+import postgres from 'postgres';
+const sql = postgres(process.env.DATABASE_URL!);
+export async function reserve(userId: string, seatId: string) {
+  const [seat] = await sql`select id, taken from seats where id = ${seatId}`;
+  if (!seat) throw new Error('SEAT_NOT_FOUND');
+  if (seat.taken) throw new Error('SEAT_TAKEN');
+  await sql`insert into reservations (user_id, seat_id) values (${userId}, ${seat.id})`;
+}
+@@ app s-err-message-equal | silent
+@@ file package.json
+{
+ "name": "s-err-message-equal",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28"
+ }
+}
+@@ file src/auth.ts = x1
+@@ file src/index.ts
+import { Hono } from 'hono';
+import postgres from 'postgres';
+import { requireUser, type Env } from './auth';
+const sql = postgres(process.env.DATABASE_URL!);
+const app = new Hono<Env>();
+app.use('*', requireUser);
+app.post('/seats/:id/reserve', async (c) => {
+  try {
+    await sql.begin(async (tx) => {
+      const [seat] = await tx`select id, taken from seats where id = ${c.req.param('id')} for update`;
+      if (!seat || seat.taken) throw new Error('Seat is taken');
+      await tx`insert into reservations (user_id, seat_id) values (${c.get('userId')}, ${seat.id})`;
+    });
+    return c.json({ ok: true });
+  } catch (err: any) {
+    if (err.message === 'Seat is taken') return c.json({ error: err.message }, 409);
+    console.error(err);
+    return c.json({ error: 'Internal error' }, 500);
+  }
+});
+export default app;
+@@ app s-flow-ev-charger | silent
+@@ file package.json
+{
+ "name": "s-flow-ev-charger",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "drizzle-orm": "*"
+ }
+}
+@@ file src/auth.ts = x1
+@@ file src/index.ts
+import { Hono } from 'hono';
+import { and, eq } from 'drizzle-orm';
+import { drizzle } from 'drizzle-orm/node-postgres';
+import { pgTable, text } from 'drizzle-orm/pg-core';
+import { requireUser, type Env } from './auth';
+const dischargePlans = pgTable('discharge_plans', { id: text('id').primaryKey(), nurseId: text('nurse_id').notNull(), status: text('status').notNull() });
+const db = drizzle(process.env.DATABASE_URL!);
+const app = new Hono<Env>();
+app.use('*', requireUser);
+app.post('/discharge-plans/:id/finish', async (c) => {
+  await db.update(dischargePlans).set({ status: 'completed' }).where(and(eq(dischargePlans.id, c.req.param('id')), eq(dischargePlans.nurseId, c.get('userId'))));
+  return c.json({ ok: true });
+});
+export default app;
+@@ app s-flow-recorder | silent
+@@ file package.json
+{
+ "name": "s-flow-recorder",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "drizzle-orm": "*"
+ }
+}
+@@ file src/auth.ts = x1
+@@ file src/index.ts
+import { Hono } from 'hono';
+import { and, eq } from 'drizzle-orm';
+import { drizzle } from 'drizzle-orm/node-postgres';
+import { pgTable, text } from 'drizzle-orm/pg-core';
+import { requireUser, type Env } from './auth';
+const recorders = pgTable('recorders', { id: text('id').primaryKey(), userId: text('user_id').notNull(), status: text('status').notNull() });
+const db = drizzle(process.env.DATABASE_URL!);
+const app = new Hono<Env>();
+app.use('*', requireUser);
+app.post('/recorders/:id/start', async (c) => {
+  await db.update(recorders).set({ status: 'active' }).where(and(eq(recorders.id, c.req.param('id')), eq(recorders.userId, c.get('userId'))));
+  return c.json({ ok: true });
+});
+export default app;
+@@ app s-oo-insert-raw | silent
+@@ file package.json
+{
+ "name": "s-oo-insert-raw",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "pg": "*",
+  "zod": "*"
+ }
+}
+@@ file src/auth.ts = x1
+@@ file src/index.ts
+import { Hono } from 'hono';
+import pg from 'pg';
+import { z } from 'zod';
+import { requireUser, type Env } from './auth';
+const pool = new pg.Pool();
+const Item = z.object({ productId: z.string().uuid() });
+const app = new Hono<Env>();
+app.use('*', requireUser);
+app.post('/favorites', async (c) => {
+  const { productId } = Item.parse(await c.req.json());
+  await pool.query('INSERT INTO favorites (user_id, product_id) VALUES ($1, $2)', [c.get('userId'), productId]);
+  return c.json({ ok: true }, 201);
+});
+export default app;
+@@ app s-oo-insert-raw-jwtvar | silent
+@@ file package.json
+{
+ "name": "s-oo-insert-raw-jwtvar",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "pg": "*",
+  "zod": "*"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono';
+import { jwt } from 'hono/jwt';
+import pg from 'pg';
+const pool = new pg.Pool();
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>();
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }));
+app.post('/favorites', async (c) => {
+  const { productId } = await c.req.json();
+  await pool.query('INSERT INTO favorites (user_id, product_id) VALUES ($1, $2)', [c.get('jwtPayload').sub, productId]);
+  return c.json({ ok: true }, 201);
+});
+export default app;
+
+@@ app s-oo-upsert-raw | silent
+@@ file package.json
+{
+ "name": "s-oo-upsert-raw",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "pg": "*",
+  "zod": "*"
+ }
+}
+@@ file src/auth.ts = x1
+@@ file src/index.ts
+import { Hono } from 'hono';
+import pg from 'pg';
+import { z } from 'zod';
+import { requireUser, type Env } from './auth';
+const pool = new pg.Pool();
+const Item = z.object({ productId: z.string().uuid(), quantity: z.number().int().min(1).max(20) });
+const app = new Hono<Env>();
+app.use('*', requireUser);
+app.post('/cart', async (c) => {
+  const { productId, quantity } = Item.parse(await c.req.json());
+  await pool.query(
+    'INSERT INTO cart_items (user_id, product_id, quantity) VALUES ($1, $2, $3) ON CONFLICT (user_id, product_id) DO UPDATE SET quantity = EXCLUDED.quantity',
+    [c.get('userId'), productId, quantity],
+  );
+  return c.json({ ok: true }, 201);
+});
+export default app;
+@@ app s-oo-upsert-sqlite | silent
+@@ file package.json
+{
+ "name": "s-oo-upsert-sqlite",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28"
+ }
+}
+@@ file src/auth.ts = x1
+@@ file src/index.ts
+import { Hono } from 'hono';
+import { requireUser, type Env as Vars } from './auth';
+type Env = Vars & { Bindings: { DB: D1Database } };
+const app = new Hono<Env>();
+app.use('*', requireUser);
+app.put('/favorites/:postId', async (c) => {
+  await c.env.DB.prepare('INSERT INTO favorites (user_id, post_id, created_at) VALUES (?1, ?2, ?3) ON CONFLICT (user_id, post_id) DO UPDATE SET created_at = excluded.created_at')
+    .bind(c.get('userId'), c.req.param('postId'), Date.now()).run();
+  return c.json({ ok: true });
+});
+export default app;
+@@ app s-score-stay-review | silent
+@@ file package.json
+{
+ "name": "s-score-stay-review",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "drizzle-orm": "*",
+  "zod": "*"
+ }
+}
+@@ file src/auth.ts = x1
+@@ file src/index.ts
+import { Hono } from 'hono';
+import { z } from 'zod';
+import { and, eq } from 'drizzle-orm';
+import { drizzle } from 'drizzle-orm/node-postgres';
+import { pgTable, text, integer } from 'drizzle-orm/pg-core';
+import { requireUser, type Env } from './auth';
+const bookings = pgTable('bookings', { id: text('id').primaryKey(), guestId: text('guest_id').notNull() });
+const reviews = pgTable('reviews', { id: text('id').primaryKey(), bookingId: text('booking_id').notNull(), guestId: text('guest_id').notNull(), score: integer('score').notNull(), comment: text('comment') });
+const db = drizzle(process.env.DATABASE_URL!);
+const Review = z.object({ score: z.number().int().min(1).max(10), comment: z.string().max(2000) });
+const app = new Hono<Env>();
+app.use('*', requireUser);
+app.post('/bookings/:id/review', async (c) => {
+  const { score, comment } = Review.parse(await c.req.json());
+  const [stay] = await db.select().from(bookings).where(and(eq(bookings.id, c.req.param('id')), eq(bookings.guestId, c.get('userId'))));
+  if (!stay) return c.json({ error: 'Not found' }, 404);
+  await db.insert(reviews).values({ id: crypto.randomUUID(), bookingId: stay.id, guestId: c.get('userId'), score, comment });
+  return c.json({ ok: true }, 201);
+});
+export default app;
+@@ app s-ssrf-urlpattern | silent
+@@ file package.json
+{
+ "name": "s-ssrf-urlpattern",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono';
+const ALLOWED = new URLPattern({ protocol: 'https', hostname: '*.cdn.example.com' });
+const app = new Hono();
+app.get('/img', async (c) => {
+  const src = c.req.query('src') ?? '';
+  if (!ALLOWED.test(src)) return c.text('Bad source', 400);
+  const res = await fetch(src, { redirect: 'manual' });
+  return new Response(res.body, { headers: { 'content-type': 'image/png' } });
+});
+export default app;
+@@ app s-arktype-cart | silent
+@@ file package.json
+{
+ "name": "s-arktype-cart",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "arktype": "*",
+  "@hono/arktype-validator": "*",
+  "pg": "*"
+ }
+}
+@@ file src/cart.ts
+import { type } from 'arktype';
+import { pool } from './db';
+export const addItem = type({ productId: 'string.uuid', quantity: '1 <= number.integer <= 20' });
+export type AddItem = typeof addItem.infer;
+export async function addToCart(userId: string, item: AddItem) {
+  await pool.query(
+    'INSERT INTO cart_items (user_id, product_id, quantity) VALUES ($1, $2, $3) ON CONFLICT (user_id, product_id) DO UPDATE SET quantity = EXCLUDED.quantity',
+    [userId, item.productId, item.quantity],
+  );
+}
+@@ file src/db.ts
+import pg from 'pg';
+export const pool = new pg.Pool();
+@@ file src/index.ts
+import { Hono } from 'hono';
+import { jwt } from 'hono/jwt';
+import type { JwtVariables } from 'hono/jwt';
+import { arktypeValidator } from '@hono/arktype-validator';
+import { addItem, addToCart } from './cart';
+const app = new Hono<{ Variables: JwtVariables<{ sub: string }> }>();
+app.use('/*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }));
+app.post('/cart', arktypeValidator('json', addItem), async (c) => {
+  await addToCart(c.get('jwtPayload').sub, c.req.valid('json'));
+  return c.json({ ok: true }, 201);
+});
+export default app;
