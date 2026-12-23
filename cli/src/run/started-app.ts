@@ -133,6 +133,9 @@ function fromSeen(seen: Seen, root: string, { ownerOf }: Ctx): Opinion {
     return top ? '' : undefined;
   };
 
+  // The guest stops at MAX_PROCS: a record that reached it, or names a server it does not describe, may have
+  // left out the server that matters.
+  if (seen.procs.length >= MAX_PROCS || seen.sockets.some((s) => s.pids.some((pid) => !procs.has(pid)))) return { why: 'the VM’s record of the servers it saw is not complete' };
   const holders = [...new Set(seen.sockets.filter((s) => s.port === seen.port).flatMap((s) => s.pids))];
   if (!holders.length) return { why: `no process of the app listened on port ${seen.port} in the VM` };
   const found = new Set(holders.map(appOf));

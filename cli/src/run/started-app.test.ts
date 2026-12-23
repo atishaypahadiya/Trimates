@@ -162,6 +162,15 @@ describe('which app a run started, from what the VM saw and what the start comma
     expect(appScope(dir, 'node apps/api/server.js', alone).started).toBe('apps/api');
   });
 
+  it('does not know when the record leaves out a server, or stopped at its limit', () => {
+    const dir = repo(TWO);
+    const start = 'node apps/api/server.js';
+    const api: P = [20, 1, '/srv/app', 'node', 'apps/api/server.js'];
+    expect(appScope(dir, start, seen([[3000, 20], [3001, 21]], [api])).started).toEqual({ why: 'the VM’s record of the servers it saw is not complete' });
+    const many: P[] = [api, ...Array.from({ length: 63 }, (_, i): P => [100 + i, 1, '/srv/app', 'sleep', '1'])];
+    expect(appScope(dir, start, seen([[3000, 20]], many)).started).toEqual({ why: 'the VM’s record of the servers it saw is not complete' });
+  });
+
   it('takes the run folder inside the repository where the VM put it', () => {
     const dir = repo(TWO);
     const scope = appScope(dir, 'node apps/api/server.js', seen([[3000, 20]], [[20, 1, '/srv/app/sub', 'node', 'apps/api/server.js']]), 'sub');
