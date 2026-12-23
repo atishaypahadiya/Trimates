@@ -35,7 +35,9 @@ let clock = 0;
 export const now = () => clock;
 export const born = (o) => { o.born = ++clock; return o; };
 export const obj = (entries = [], more) => born({ k: 'obj', props: born(new Map(entries)), spread: [], ...more });
-export const arr = (items, open = false) => born({ k: 'arr', items, open });
+// A list the project builds is kept whole up to here, like a text (LONGEST).
+const MOST = 10_000;
+export const arr = (items, open = false) => (items.length > MOST ? born({ k: 'arr', items: [x({ name: '...', deps: items.slice(0, 100) })], open: true }) : born({ k: 'arr', items, open }));
 export const promise = (v) => (v.k === 'p' ? v : { k: 'p', v });
 export const settled = (v) => (v.k === 'p' ? settled(v.v) : v);
 export const isStr = (v) => v?.k === 'c' && typeof v.v === 'string';
@@ -185,15 +187,17 @@ export function could(v, s) {
   return ends.has(s.length);
 }
 // Whether a pattern of the project's can be run on a text of this length
-// without taking long: no group repeated, nothing referring back, and few
-// places where it could try again. One that cannot is never run.
+// without taking long: no group repeated and nothing referring back, and the
+// tries it could need within a budget. One that cannot is never run.
 export function quick(re, length = 0) {
   if (re.length >= 300 || length > 300 || /\)[*+{?]|\\[1-9k]|\(\?</.test(re)) return false;
   const bare = re.replace(/\\./g, '_').replace(/\[[^\]]*\]/g, '_');
-  const open = (bare.match(/[*+]|\{\d*,/g) ?? []).length;
-  const perhaps = (bare.match(/\?/g) ?? []).length;
-  const groups = (bare.match(/\(/g) ?? []).length;
-  return open <= (length > 100 ? 2 : 3) && perhaps <= 8 && (groups <= 4 || !bare.includes('|'));
+  const count = (q) => (bare.match(q) ?? []).length;
+  const groups = count(/\(/g);
+  // How often it could try again, at worst: every start, every length of
+  // each open repeat, every optional part, every alternative of each group.
+  const starts = bare[0] === '^' && !groups ? 1 : length + 1;
+  return starts * (length + 1) ** count(/[*+]|\{\d*,/g) * 2 ** count(/\?/g) * (count(/\|/g) + 1) ** Math.max(1, groups) <= 20_000_000;
 }
 // A text the project builds is kept whole up to here; one that keeps
 // doubling would fill the memory.

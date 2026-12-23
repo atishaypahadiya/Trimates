@@ -797,7 +797,6 @@ export class Evaluator {
       const all = this.items(v);
       if (all) items.push(...all); else { items.push({ ...x({ name: '...', deps: [v], spreadOf: v }) }); open = true; }
     }
-    if (items.length > 10_000) return arr([x({ name: '...', deps: items.slice(0, 100) })], true);
     return arr(items, open);
   }
 

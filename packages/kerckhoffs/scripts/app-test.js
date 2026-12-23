@@ -161,13 +161,15 @@ reads('paths only a split tsconfig names', {
   const began = Date.now();
   const long = text(Array.from({ length: 60 }, (_, i) => (i % 2 ? con('a') : hole('query'))));
   ok('hostile: a text of many holes is compared at once', !could(long, `${'a'.repeat(4000)}b`) && !could(text([con('/x/'), hole('param')]), '/x/a/b') && could(text([con('/x/'), hole('param')]), '/x/a') && !could(text([con('/x/'), hole('param')]), '/x/'));
-  for (const [re, on, want] of [['^[a-z0-9-]+$', 40, true], ['^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$', 60, true], ['a*a*a*a*a*b', 40, false], ['(a+)+$', 40, false], [`${'a?'.repeat(30)}${'a'.repeat(30)}`, 30, false], [`${'(a|a)'.repeat(30)}b`, 30, false], ['^(?:a|b)$', 5, true]]) ok(`hostile: the pattern ${re.slice(0, 24)} is ${want ? 'run' : 'left'}`, quick(re, on) === want);
+  for (const [re, on, want] of [['^[a-z0-9-]+$', 40, true], ['^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$', 60, true], ['a*a*a*a*a*b', 40, false], ['(a+)+$', 40, false], [`${'a?'.repeat(30)}${'a'.repeat(30)}`, 30, false], [`${'(a|a)'.repeat(30)}b`, 30, false], ['^(?:a|b)$', 5, true], [`${'(?:a|a|a|a|a|a|a|a|a|a|a|a|a|a)'.repeat(4)}a*b`, 90, false]]) ok(`hostile: the pattern ${re.slice(0, 24)} is ${want ? 'run' : 'left'}`, quick(re, on) === want);
   ok('hostile: and takes no time', Date.now() - began < 1000, `${Date.now() - began} ms`);
 }
 for (const [name, line] of [
   ['a text that doubles', "let s = 'aaaaaaaaaa'; for (const i of [1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28]) s = s + s + 'aaaaaaaaaa'"],
   ['a list that doubles', "let l = [1,2,3,4]; for (const i of [1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24]) l = [...l, ...l]"],
   ['a form no text has', "const n = 'a'.normalize('nope')"],
+  ['a list that doubles by concat', 'let l = [1,2,3,4]; for (const i of [1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24]) l = l.concat(l)'],
+  ['a replacement that names the text again', "const b = 'aaaaaaaaaaaaaaaaaaaa'; let r = b; for (const i of [1,2,3,4,5,6,7]) r = r.replaceAll('a', '$`$&')"],
   ['replacing until it is huge', "const b = 'aaaaaaaaaaaaaaaaaaaa'; let r = b; for (const i of [1,2,3,4,5,6,7,8]) r = r.replaceAll('a', b)"],
 ]) {
   const r = build({ 'src/index.ts': `${H}${line}\nconst app = new Hono()\napp.get('/', (c) => c.text('x'))\nexport default app\n` });

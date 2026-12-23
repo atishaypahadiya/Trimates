@@ -27,7 +27,7 @@ function stringMethod(ev, o, k) {
     const a = args.map((q) => (q.k === 'c' ? q.v : undefined));
     if (o.k === 'c' && typeof o.v === 'string') {
       const s = o.v;
-      const all = args.every((q) => q.k === 'c') && s.length * Math.max(1, ...args.map((q) => String(q.v).length)) <= LONGEST && !(k === 'normalize' && args.length);
+      const all = args.every((q) => q.k === 'c') && s.length * Math.max(1, ...args.map((q) => String(q.v).length)) <= LONGEST && !(k === 'normalize' && args.length) && !(k.startsWith('replace') && String(args[1]?.v).includes('$'));
       if (all && ['startsWith', 'endsWith', 'includes', 'indexOf', 'lastIndexOf', 'slice', 'substring', 'substr', 'trim', 'trimStart', 'trimEnd', 'toLowerCase', 'toUpperCase', 'charAt', 'at', 'concat', 'toString', 'normalize', 'localeCompare', 'replace', 'replaceAll'].includes(k)) return con(s[k](...a));
       if (all && k === 'split') return arr(s.split(...a).map(con));
       if (all && (k === 'padStart' || k === 'padEnd') && a[0] < 1000) return con(s[k](...a));
@@ -101,7 +101,7 @@ function listMethod(ev, o, k) {
     case 'reverse': case 'toReversed': return nat(k, () => arr([...items].reverse(), open));
     case 'sort': case 'toSorted': return nat(k, () => arr(items, open));
     case 'flat': return nat(k, () => arr(items.flatMap((i) => (i.k === 'arr' ? i.items : [i])), open || items.some((i) => i.k === 'arr' && i.open)));
-    case 'join': return nat(k, (e, [s]) => (!open && items.every((i) => i.k === 'c') ? con(items.map((i) => i.v).join(s ? s.v : ',')) : x({ name: 'join', deps: [o] })));
+    case 'join': return nat(k, (e, [s]) => (!open && items.every((i) => i.k === 'c') && items.reduce((t, i) => t + String(i.v).length + (s ? String(s.v).length : 1), 0) <= LONGEST ? con(items.map((i) => i.v).join(s ? s.v : ',')) : x({ name: 'join', deps: [o] })));
     case 'at': return nat(k, (e, [i]) => (!open && num(i) !== null ? items.at(i.v) ?? UNDEF : e.element(o)));
     case 'keys': return nat(k, () => arr(items.map((_, i) => con(i)), open));
     case 'values': return nat(k, () => o);
