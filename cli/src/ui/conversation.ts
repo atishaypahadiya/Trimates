@@ -23,7 +23,8 @@ export type Live = {
 
 // A question waiting for the person's answer, first come first asked.
 // id is new for every question, even one asking about the same command again.
-export type Asking = { id: number; request: PermissionRequest; answer: (decision: Decision) => void };
+// call: the tool call waiting on it, which has not started yet.
+export type Asking = { id: number; request: PermissionRequest; call?: string; answer: (decision: Decision) => void };
 
 // The model that answered last, and the one that was asked: they differ when the provider fell back.
 export type Served = { asked: string; model: string };
@@ -32,7 +33,13 @@ export type Served = { asked: string; model: string };
 export const WORKED_MS = 2_000;
 
 // A run shows as its plan and its result; any other tool as its row.
-const toolEntries = (o: ToolOutcome): Entry[] => (o.run ? [{ kind: 'run-plan', plan: o.run.plan }, { kind: 'run-result', parts: o.run.parts, ...(o.run.notes?.length ? { notes: o.run.notes } : {}) }] : [toolEntry(o)]);
+const toolEntries = (o: ToolOutcome): Entry[] =>
+  o.run
+    ? [
+        { kind: 'run-plan', plan: o.run.plan },
+        { kind: 'run-result', parts: o.run.parts, plan: o.run.plan, ...(o.run.notes?.length ? { notes: o.run.notes } : {}), ...(o.run.compared ? { compared: o.run.compared } : {}), ...(o.run.savedStart ? { savedStart: true } : {}), ...(o.run.stopped ? { stopped: o.run.stopped } : {}) },
+      ]
+    : [toolEntry(o)];
 
 const toolEntry = (o: ToolOutcome): Entry => ({
   kind: 'tool',
@@ -77,11 +84,12 @@ export function useConversation(_folder: string, initial: { entries?: Entry[]; m
     const permit: Permit | undefined = options.rules && {
       rules: options.rules,
       declined: () => abort.abort(),
-      ask: (request) =>
+      ask: (request, call) =>
         new Promise<Decision>((resolve) => {
           const item: Asking = {
             id: ++asked.current,
             request,
+            ...(call ? { call } : {}),
             answer: (decision) => {
               setAsking((q) => q.filter((x) => x !== item));
               resolve(decision);
@@ -182,6 +190,10 @@ export function useConversation(_folder: string, initial: { entries?: Entry[]; m
             recount();
             pending.push({ call });
             state.tools.push({ id: call.id, ...label });
+            show();
+          },
+          unsaid() {
+            state.text = '';
             show();
           },
           toolProgress(call, update) {

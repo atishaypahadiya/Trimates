@@ -21,7 +21,7 @@ async function start(options: FakeChatGPTOptions = {}, config = {}, noBrowser = 
 
 const SETUP = 'How should Trimates connect';
 const SIGNED_IN = 'Signed in with ChatGPT';
-const ON_PLAN = /gpt-6\.2-sol · Using ChatGPT plan · no agent$/m;
+const ON_PLAN = /gpt-6\.2-sol · Using ChatGPT plan$/m;
 const signIn = (r: ReturnType<typeof renderAt>) => at(r, SETUP, '1');
 async function say(r: ReturnType<typeof renderAt>, text: string) {
   await at(r, ON_PLAN, text);

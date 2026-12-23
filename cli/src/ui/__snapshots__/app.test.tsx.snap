@@ -24,7 +24,7 @@ exports[`the blank chat > matches the blank screen at 60 columns 1`] = `
   ─────────────────────────────────────────────────────────
   > Ask Trimates anything, or type / for commands
   ─────────────────────────────────────────────────────────
-  ▸ ask on writes                claude-opus-5-5 · no agent"
+  ▸ ask on writes · / for commands          claude-opus-5-5"
 `;
 
 exports[`the blank chat > matches the blank screen at 80 columns 1`] = `
@@ -51,7 +51,7 @@ exports[`the blank chat > matches the blank screen at 80 columns 1`] = `
   ─────────────────────────────────────────────────────────────────────────────
   > Ask Trimates anything, or type / for commands
   ─────────────────────────────────────────────────────────────────────────────
-  ▸ ask on writes (shift+tab) · / for commands       claude-opus-5-5 · no agent"
+  ▸ ask on writes (shift+tab) · / for commands                  claude-opus-5-5"
 `;
 
 exports[`the blank chat > matches the blank screen at 120 columns 1`] = `
@@ -78,5 +78,5 @@ exports[`the blank chat > matches the blank screen at 120 columns 1`] = `
   ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
   > Ask Trimates anything, or type / for commands
   ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-  ▸ ask on writes (shift+tab to cycle) · / for commands                                      claude-opus-5-5 · no agent"
+  ▸ ask on writes (shift+tab to cycle) · / for commands                                                 claude-opus-5-5"
 `;

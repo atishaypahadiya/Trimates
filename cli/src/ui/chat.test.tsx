@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { BrainError } from '../brain/brain.js';
 import type { FakeBrainScript } from '../test/fake-brain.js';
-import { at, body, renderAt, SCREEN_TEST_MS, shows, unmountAll } from '../test/render.js';
+import { at, body, renderAt, SCREEN_TEST_MS, shows, unmountAll, READY } from '../test/render.js';
 import { FOLDER, services } from '../test/services.js';
 import { App } from './app.js';
 
@@ -14,14 +14,14 @@ function chat(script: FakeBrainScript = {}) {
 }
 
 async function say(r: ReturnType<typeof renderAt>, text: string) {
-  await at(r, 'no agent', text);
+  await at(r, READY, text);
   await at(r, text, '\r');
 }
 
 describe('the chat', () => {
   it('waits for the user to speak first', async () => {
     const { r, brain } = chat();
-    const first = await shows(r, 'no agent');
+    const first = await shows(r, READY);
     expect(brain().sent).toEqual([]);
     expect(body(first)).toBe('');
   }, SCREEN_TEST_MS);
@@ -66,7 +66,7 @@ describe('the chat', () => {
     const { r, brain } = chat({ delayMs: 400, replies: [['Part one. ', 'Part two. ', 'Part three.'], ['next']] });
     await say(r, 'go');
     const working = await shows(r, /^ {2}. Working… \(0s\)$/m);
-    expect(working).toMatch(/^ {2}▸ ask on writes \(shift\+tab\) · esc to interrupt +claude-opus-5-5 · no agent$/m);
+    expect(working).toMatch(/^ {2}▸ ask on writes \(shift\+tab\) · esc to interrupt +claude-opus-5-5$/m);
     expect(working).toMatch(/^ {4}└ Tip: \S/m);
     await at(r, 'Part one.', '\x1b');
     expect(body(await shows(r, 'Interrupted'))).toMatchSnapshot();

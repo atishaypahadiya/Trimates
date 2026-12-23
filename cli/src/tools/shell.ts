@@ -563,6 +563,13 @@ function nestedRisk(config: string[], dir: string, env: Record<string, string>):
   return undefined;
 }
 
+// git's output in a repository it only reads, run as every git of Trimates' is: none of the repository's own
+// programs (fsmonitor, filters, hooks), no pager, no lock taken. undefined when git fails or takes too long.
+export function readGit(args: string[], cwd: string, maxBuffer = 64 * 1024 * 1024): string | undefined {
+  const r = spawnSync('git', ['--no-pager', '--no-optional-locks', ...args], { cwd, env: gitEnv(), stdio: ['ignore', 'pipe', 'ignore'], timeout: 10_000, maxBuffer, encoding: 'utf8' });
+  return r.status === 0 ? r.stdout : undefined;
+}
+
 const git = (args: string[], cwd: string, env: Record<string, string> = {}) => {
   try {
     return execFileSync('git', args, { cwd, env: gitEnv(env), stdio: ['ignore', 'pipe', 'ignore'], timeout: 3000 }).toString().trim();

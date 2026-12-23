@@ -5,20 +5,23 @@ import type { AgentRuns } from '../agents/runs.js';
 import type { ToolSpec } from '../brain/brain.js';
 import type { InspectorFound } from '../inspectors/index.js';
 import type { Finding } from '../inspectors/types.js';
+import type { ComparedSummary } from '../run/control.js';
+import type { RunStop } from '../ui/report.js';
 import type { LiveRun, PartResult, RunPlan } from '../run/types.js';
 import type { VmFailure, VmRequest, VmResult } from '../run/vm.js';
 import type { Decision, PermissionRequest, SessionRules } from './permissions.js';
 
 // How a tool gets the person's yes: ask shows the question and waits; declined ends the turn after a No, so
 // they can say what to do instead.
-export type Permit = { rules: SessionRules; ask: (request: PermissionRequest) => Promise<Decision>; declined: () => void };
+// call: the id of the tool call that asks, so the screen can tell that call has not started.
+export type Permit = { rules: SessionRules; ask: (request: PermissionRequest, call?: string) => Promise<Decision>; declined: () => void };
 
 // What a tool has to work with. cwd is Trimates' working directory, which set_workdir can move. Without a
 // permit nothing that needs a yes runs; without jobs there are no background shells.
 // What a tool tells the screen while it runs, before its outcome: a run, as it goes.
 export type ToolProgress = { run: LiveRun };
 
-export type ToolContext = { cwd: string; home: string; setCwd: (dir: string) => void; signal: AbortSignal; env: NodeJS.ProcessEnv; permit?: Permit; jobs?: BackgroundShells; agents?: Agents; inspectors?: Inspectors; progress?: (update: ToolProgress) => void };
+export type ToolContext = { cwd: string; home: string; setCwd: (dir: string) => void; signal: AbortSignal; env: NodeJS.ProcessEnv; permit?: Permit; fromText?: boolean; jobs?: BackgroundShells; agents?: Agents; inspectors?: Inspectors; progress?: (update: ToolProgress) => void };
 
 // The coding agents a tool can ask: the one chosen with /agent, any other found on PATH, and where calls run.
 // trimatesHome is kept from every agent, for reading and writing.
@@ -57,11 +60,13 @@ export type Prover = {
 // Ctrl+O opens. blocked: a credential was asked for; failed: anything else that did not work. An
 // inspector's outcome names it, and Ctrl+O opens its findings in place of detail. A run's outcome shows as its
 // plan and its result in place of the row.
-export type ToolOutcome = { output: string; isError?: boolean; blocked?: boolean; failed?: boolean; verb: string; target: string; summary: string; detail: string[]; inspector?: string; findings?: Finding[]; run?: { plan: RunPlan; parts: PartResult[]; notes?: string[] } };
+export type ToolOutcome = { output: string; isError?: boolean; blocked?: boolean; failed?: boolean; verb: string; target: string; summary: string; detail: string[]; inspector?: string; findings?: Finding[]; run?: { plan: RunPlan; parts: PartResult[]; notes?: string[]; compared?: ComparedSummary; savedStart?: boolean; stopped?: RunStop } };
 
 // label: the line shown while the tool runs, as "verb target".
+// asksFirst: the tool asks the person before it does anything, every time, whatever the mode.
 export type Tool = {
   spec: ToolSpec;
+  asksFirst?: true;
   label: (input: Record<string, unknown>, ctx: ToolContext) => { verb: string; target: string };
   run: (input: Record<string, unknown>, ctx: ToolContext) => Promise<ToolOutcome>;
 };

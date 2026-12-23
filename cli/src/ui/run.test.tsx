@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import type { FakeBrainScript } from '../test/fake-brain.js';
 import { fakeInspector, report1 } from '../test/fake-inspectors.js';
-import { answer, at, body, renderAt, shows, unmountAll } from '../test/render.js';
+import { answer, at, body, renderAt, shows, unmountAll, READY } from '../test/render.js';
 import { services } from '../test/services.js';
 import { App } from './app.js';
 import { ANSWER_GUARD_MS } from './permission.js';
@@ -47,23 +47,33 @@ function app(columns: number, delayMs = 0) {
 
 describe('a report-only run on the screen', { timeout: 30_000 }, () => {
   for (const columns of [60, 80, 120])
-    it(`asks first, saying what it writes to .git, then shows the plan and each part's result, at ${columns} columns`, async () => {
+    it(`asks first, in a line each for the folder, what it reads, runs, changes and costs, then shows the plan and each part's result, at ${columns} columns`, async () => {
       const { r, fake } = app(columns);
-      await at(r, 'no agent', 'check my app');
+      await at(r, READY, 'check my app');
       await at(r, 'check my app', '\r');
-      const asking = body(await shows(r, 'Start a report-only run on'));
+      const asking = body(await shows(r, 'Start a report-only run'));
       expect(fake.calls()).toEqual([]);
-      const flat = asking.replace(/[│\s]+/g, ' ');
-      expect(flat).toContain('recorded under .git/worktrees');
-      expect(flat).toContain("with git's hooks and filters off, and removes it when the run ends");
+      const rows = asking.split('\n').map((l) => l.replace(/^[\s│]+|[\s│]+$/g, ''));
+      const folderAt = rows.findIndex((l) => /^Folder +~\/.*shop$/.test(l));
+      expect(folderAt).toBeGreaterThan(-1);
+      const labels = rows.slice(folderAt).map((l) => l.match(/^(Reads|Runs|Changes|Costs) /)?.[1]).filter(Boolean);
+      expect(labels).toEqual(['Reads', 'Runs', 'Changes', 'Costs']);
+      expect(asking).not.toContain('.git/worktrees');
       expect(asking).not.toContain("don't ask again");
-      await answer(r, 'Start a report-only run on', ANSWER_GUARD_MS);
+      // The details, which say what it writes to .git, are a key away.
+      await at(r, 'ctrl+o for the details', '\x0f');
+      const details = body(await shows(r, '.git/worktrees')).replace(/[│\s]+/g, ' ');
+      expect(details).toContain("recorded under .git/worktrees, with git's hooks and filters off, and removes it when the run ends");
+      expect(details).toContain('Folder');
+      // Nothing has started while it waits for the answer.
+      expect(asking).not.toMatch(/[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] Running/);
+      await answer(r, 'Start a report-only run', ANSWER_GUARD_MS);
       const done = body(await shows(r, 'not yet proved'));
       const lines = done.split('\n').map((l) => l.trim());
       const at0 = lines.findIndex((l) => l.startsWith('● Report-only run on'));
       expect(at0).toBeGreaterThan(-1);
       expect(lines.slice(at0 + 1, at0 + 3)).toEqual([`Kerckhoffs  the code at ${head}`, 'route → plan → read → prove → result']);
-      expect(done).toMatch(/● Kerckhoffs · 1 high · 1 couldn't test/);
+      expect(done).toMatch(/● Kerckhoffs · 1 to review/);
       expect(done).not.toContain('Ran a report-only run');
       expect(fake.calls()).toHaveLength(1);
       expect(existsSync(join(folder, '.git', 'worktrees')) ? readdirSync(join(folder, '.git', 'worktrees')) : []).toEqual([]);
@@ -74,10 +84,10 @@ describe('a report-only run as it goes', { timeout: 30_000 }, () => {
   for (const columns of [60, 80, 120])
     it(`shows the plan while the inspector reads, then the plan and its result once, at ${columns} columns`, async () => {
       const { r, fake } = app(columns, 1500);
-      await at(r, 'no agent', 'check my app');
+      await at(r, READY, 'check my app');
       await at(r, 'check my app', '\r');
-      await shows(r, 'Start a report-only run on');
-      await answer(r, 'Start a report-only run on', ANSWER_GUARD_MS);
+      await shows(r, 'Start a report-only run');
+      await answer(r, 'Start a report-only run', ANSWER_GUARD_MS);
       const reading = body(await shows(r, (f) => f.includes('Report-only run on') && fake.calls().length === 1));
       const lines = reading.split('\n').map((l) => l.trim());
       const top = lines.findIndex((l) => /^[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] Report-only run on/.test(l));
@@ -87,6 +97,6 @@ describe('a report-only run as it goes', { timeout: 30_000 }, () => {
       const done = body(await shows(r, 'not yet proved'));
       expect(done.match(/Report-only run on/g)).toHaveLength(1);
       expect(done).toMatch(/● Report-only run on/);
-      expect(done.match(/● Kerckhoffs · 1 high · 1 couldn't test/g)).toHaveLength(1);
+      expect(done.match(/● Kerckhoffs · 1 to review/g)).toHaveLength(1);
     });
 });

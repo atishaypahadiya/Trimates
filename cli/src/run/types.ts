@@ -14,7 +14,8 @@ export type ProofState = { state: 'proved' } | { state: 'not-reproducible' } | {
 // What a fix run did with a proved finding: fixed, as a fresh VM saw, or still open after its attempts.
 export type FixState = { state: 'fixed'; checked?: Checked } | { state: 'open'; attempts: number; reason: string };
 
-export type ProvedFinding = Finding & { inspector: Inspector; proof: ProofState; fix?: FixState };
+// seen: the routes the live probe saw a static finding on, when its own live findings proved it.
+export type ProvedFinding = Finding & { inspector: Inspector; proof: ProofState; fix?: FixState; seen?: string[] };
 
 // A report-only run makes no branch: each part says instead what it reads, the folder or the page.
 export type RunPart = { inspector: Inspector; branch?: string; reads?: string };
@@ -23,13 +24,15 @@ export type RunPart = { inspector: Inspector; branch?: string; reads?: string };
 export type RunPlan = { id: string; scope: string; parts: RunPart[]; phases: readonly Phase[]; leftOut?: string; fix?: boolean };
 
 // couldntTest is set when nothing the inspector said can be relied on, and says why; partial, when it judged
-// only some of the folder, and says what it left out.
-export type PartResult = { inspector: Inspector; findings: ProvedFinding[]; couldntTest?: string; partial?: string };
+// only some of the folder, and says what it left out; unproved, when its findings stand but the copy of the app
+// they were to be tried on could not be, and why.
+export type PartResult = { inspector: Inspector; findings: ProvedFinding[]; couldntTest?: string; partial?: string; unproved?: string };
 
 // A part of a run while it goes: waiting its turn, reading, or done with what it found.
 export type LivePart = { inspector: Inspector; state: 'waiting' | 'reading' } | { inspector: Inspector; state: 'done'; result: PartResult };
 // A run as the screen shows it while it goes: its plan, the phase it is in, and each part.
-export type LiveRun = { plan: RunPlan; phase: Phase; parts: LivePart[] };
+// step: where the phase is, when it says, such as "installing" while a copy of the app is made in a VM.
+export type LiveRun = { plan: RunPlan; phase: Phase; parts: LivePart[]; step?: string };
 
 // The checkout a report-only run reads in place of the project: a worktree of the project's repository,
 // detached at HEAD, in a folder of Trimates' own under ~/Library/Caches/Trimates/runs, which no fenced program

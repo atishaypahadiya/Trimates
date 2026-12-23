@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { at, renderAt, SCREEN_TEST_MS, screen, shows, unmountAll } from '../test/render.js';
+import { at, READY, renderAt, SCREEN_TEST_MS, screen, shows, unmountAll } from '../test/render.js';
 import { services } from '../test/services.js';
 import { App } from './app.js';
 import { entryLines } from './blocks.js';
@@ -24,13 +24,13 @@ const COMPOSER = [
   '  ' + '─'.repeat(77),
   '  >',
   '  ' + '─'.repeat(77),
-  '  ▸ ask on writes (shift+tab) · / for commands              qwen3:4b · no agent',
+  '  ▸ ask on writes (shift+tab) · / for commands                         qwen3:4b',
 ];
 
 async function wassup(columns: number, rows = 24) {
   const s = services({ trustedFolders: [FOLDER], brain: { kind: 'local', server: 'ollama', url: 'http://127.0.0.1:11434', model: 'qwen3:4b' } }, { script: { replies: [[{ thinking: 'a greeting' }, REPLY]] } });
   const r = renderAt(<App version="0.0.1" folder={FOLDER} services={s} />, columns, rows);
-  await at(r, 'no agent', 'wassup');
+  await at(r, READY, 'wassup');
   await at(r, /^ {2}> wassup *$/m, '\r');
   // The reply comes in one part, so its last word on screen means all of it is.
   const frame = await shows(r, (f) => /Thought for \d+s/.test(f) && /space\. *$/m.test(f) && /^ {2}> *$/m.test(f));
@@ -131,7 +131,7 @@ describe('an interrupted reply', () => {
     // Parts far enough apart that a slow machine still presses Esc between the first and the second.
     // Twelve rows leave eight for the conversation: the header, your message, the first part and the interruption fill them.
     const r = renderAt(<App version="0.0.1" folder={FOLDER} services={s} />, 80, 12);
-    await at(r, 'no agent', 'first');
+    await at(r, READY, 'first');
     await at(r, /^ {2}> first *$/m, '\r');
     await at(r, /^ {2}● one/m, '\x1b');
     const { lines } = screen(await shows(r, 'Interrupted'));
@@ -144,5 +144,5 @@ describe('an interrupted reply', () => {
 async function opened(columns: number, rows: number) {
   const s = services({ trustedFolders: [FOLDER], brain: { kind: 'local', server: 'ollama', url: 'http://127.0.0.1:11434', model: 'qwen3:4b' } });
   const r = renderAt(<App version="0.0.1" folder={FOLDER} services={s} />, columns, rows);
-  return (await shows(r, 'no agent')).split('\n');
+  return (await shows(r, READY)).split('\n');
 }

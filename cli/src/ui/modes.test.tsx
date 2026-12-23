@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import type { FakeBrainScript } from '../test/fake-brain.js';
-import { at, renderAt, SCREEN_TEST_MS, screen, shows, unmountAll } from '../test/render.js';
+import { at, renderAt, SCREEN_TEST_MS, screen, shows, unmountAll, READY } from '../test/render.js';
 import { services } from '../test/services.js';
 import { App } from './app.js';
 
@@ -28,7 +28,6 @@ function app(script: FakeBrainScript = {}, columns = 100) {
 }
 const footer = (frame: string) => screen(frame).below.at(-1) ?? '';
 const input = (frame: string) => screen(frame).box[1] ?? '';
-const READY = 'no agent';
 async function say(r: ReturnType<typeof renderAt>, text: string) {
   await at(r, READY, text);
   await at(r, text, '\r');
@@ -41,7 +40,7 @@ describe('shift+tab', () => {
   ] as const)
     it(`cycles ask, auto and read-only, ${name}`, async () => {
       const { r } = app();
-      expect(footer(await at(r, READY, key))).toMatch(/^ {2}▸ ask on writes \(shift\+tab to cycle\) · \/ for commands +claude-opus-5-5 · no agent$/);
+      expect(footer(await at(r, READY, key))).toMatch(/^ {2}▸ ask on writes \(shift\+tab to cycle\) · \/ for commands +claude-opus-5-5$/);
       await at(r, (f) => /^ {2}▸▸ auto mode on \(shift\+tab to cycle\)/.test(footer(f)), key);
       await at(r, (f) => /^ {2}▸ read-only \(shift\+tab to cycle\)/.test(footer(f)), key);
       expect(input(await shows(r, (f) => /^ {2}▸ ask on writes/.test(footer(f))))).toMatch(/^ {2}> Ask Trimates/);

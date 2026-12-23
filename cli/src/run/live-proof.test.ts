@@ -6,6 +6,7 @@ import { reportText } from '../inspectors/runner.js';
 import type { Finding } from '../inspectors/types.js';
 import { comparedSet, type Plan, planFor, readBaselines, readChanges } from './control.js';
 import { LIVE, proveLive as prove, reproveLive, routesProved } from './live-proof.js';
+import type { AppScope } from './started-app.js';
 
 type Raw = { check: string; severity?: string; detection: string[]; endpoints?: { method: string; route: string }[]; file?: string; message?: string };
 const raw = (f: Raw) => ({
@@ -36,18 +37,59 @@ const fakeKey = () => `sk_live_${randomBytes(18).toString('base64url').replace(/
 const OWN_KEY = fakeKey();
 const ENV = { PATH: '/usr/bin', STRIPE_KEY: OWN_KEY };
 const TEXT = (s: string) => reportText(hidingShapes(s), ENV);
-const proveLive = (json: string, exit: number | null, host = hostOf(json)) => prove(json, exit, host, TEXT);
+// A folder with one app, which the run started: every finding is that app's.
+const ONE_APP: AppScope = { started: '', ownerOf: () => '' };
+const proveLive = (json: string, exit: number | null, host = hostOf(json), scope = ONE_APP) => prove(json, exit, host, TEXT, scope);
 const GET = [{ method: 'GET', route: '/orders/:id' }];
 const states = (out: ReturnType<typeof proveLive>) => ('error' in out ? out.error : out.findings.map((f) => `${f.rule} ${f.proof.state}${f.proof.state === 'couldnt-test' ? `: ${f.proof.reason}` : ''}`));
+
+describe('findings of an app the run did not start', () => {
+  // Three apps in one folder; the run started apps/web, which sends nosniff and a Referrer-Policy and no CSP.
+  const ownerOf = (file: string) => /^apps\/([^/]+)\//.exec(file)?.[0].slice(0, -1) ?? '';
+  const WEB: AppScope = { started: 'apps/web', ownerOf };
+  const json = report([
+    { check: 'csp-missing', detection: ['config'], file: 'apps/admin/public/_headers' },
+    { check: 'csp-missing', detection: ['config'], file: 'apps/web/public/_headers' },
+    { check: 'csp-missing', detection: ['live'], endpoints: [{ method: 'GET', route: '/' }] },
+    { check: 'nosniff', detection: ['static'], file: 'apps/resolver/scripts/ollama-gate.mjs' },
+    { check: 'referrer-policy', detection: ['static'], file: 'apps/resolver/scripts/ollama-gate.mjs' },
+  ]);
+
+  it('never proves or rules out a finding of another app, and says which app the run started', () => {
+    expect(states(proveLive(json, 1, hostOf(json), WEB))).toEqual([
+      'csp-missing couldnt-test: this run started apps/web, not apps/admin',
+      'csp-missing proved',
+      'nosniff couldnt-test: this run started apps/web, not apps/resolver',
+      'referrer-policy couldnt-test: this run started apps/web, not apps/resolver',
+    ]);
+  });
+
+  it('says so, rather than guess, when it cannot tell which app the run started', () => {
+    const unknown: AppScope = { started: { why: 'npm run dev starts more than one app' }, ownerOf };
+    expect(states(proveLive(json, 1, hostOf(json), unknown)).slice(0, 4)).toEqual([
+      'csp-missing couldnt-test: Trimates can’t tell which app this run started (npm run dev starts more than one app), so it can’t say whether apps/admin was running',
+      'csp-missing couldnt-test: Trimates can’t tell which app this run started (npm run dev starts more than one app), so it can’t say whether apps/web was running',
+      'nosniff couldnt-test: Trimates can’t tell which app this run started (npm run dev starts more than one app), so it can’t say whether apps/resolver was running',
+      'referrer-policy couldnt-test: Trimates can’t tell which app this run started (npm run dev starts more than one app), so it can’t say whether apps/resolver was running',
+    ]);
+  });
+});
 
 describe('proving Kerckhoffs findings from its live report', () => {
   it('proves a static finding the live probe confirmed on its route', () => {
     expect(states(proveLive(report([{ check: 'object-ownership', severity: 'error', detection: ['static', 'live'], endpoints: GET }]), 1))).toEqual(['object-ownership proved']);
   });
 
-  it('proves a static finding with no route by a live finding on the same check', () => {
-    const out = proveLive(report([{ check: 'nosniff', detection: ['config'] }, { check: 'nosniff', detection: ['live'], endpoints: [{ method: 'GET', route: '/' }] }]), 1);
-    expect(states(out)).toEqual(['nosniff proved', 'nosniff proved']);
+  it('proves a static finding with no route by a live finding on the same check, and gives them as one finding in both places', () => {
+    const out = proveLive(report([{ check: 'nosniff', detection: ['config'] }, { check: 'nosniff', detection: ['live'], endpoints: [{ method: 'GET', route: '/' }, { method: 'GET', route: '/health' }] }]), 1);
+    expect(states(out)).toEqual(['nosniff proved']);
+    if ('error' in out) throw new Error(out.error);
+    expect(out.findings[0]).toMatchObject({ file: 'server.js', seen: ['GET /', 'GET /health'] });
+  });
+
+  it('keeps a live finding apart when no static finding of the started app is on the same check', () => {
+    const out = proveLive(report([{ check: 'frame-ancestors', detection: ['live'], endpoints: [{ method: 'GET', route: '/' }] }]), 1);
+    expect(states(out)).toEqual(['frame-ancestors proved']);
   });
 
   it('never proves a static finding on a route by a live one on the same check elsewhere', () => {
@@ -115,7 +157,7 @@ describe('proving Kerckhoffs findings from its live report', () => {
     const long = 'a.'.repeat(20_000);
     const seen: number[] = [];
     const counting = (s: string) => (seen.push(s.length), TEXT(s));
-    const out = prove(report([{ check: 'error-detail', detection: ['live'], endpoints: Array.from({ length: 200 }, () => ({ method: 'GET', route: long })), message: long }], { status: 'partial', reason: long, live: { requests: 1, notes: Array.from({ length: 200 }, () => long) } }), 3, [], counting);
+    const out = prove(report([{ check: 'error-detail', detection: ['live'], endpoints: Array.from({ length: 200 }, () => ({ method: 'GET', route: long })), message: long }], { status: 'partial', reason: long, live: { requests: 1, notes: Array.from({ length: 200 }, () => long) } }), 3, [], counting, ONE_APP);
     if ('error' in out) throw new Error(out.error);
     expect(Math.max(...seen)).toBeLessThanOrEqual(4000);
     expect(seen.length).toBeLessThanOrEqual(200);
@@ -149,7 +191,7 @@ describe('proving Kerckhoffs findings from its live report', () => {
   });
 
   it('gives each finding as the static run found it, with its proof', () => {
-    const out = prove(report([{ check: 'cors-origin', severity: 'error', detection: ['static', 'live'], endpoints: GET, message: 'Any origin. Confirmed live: it answered evil.example' }]), 1, [{ rule: 'cors-origin', severity: 'medium', file: 'GET /orders/:id', message: 'Any origin.' }], TEXT);
+    const out = prove(report([{ check: 'cors-origin', severity: 'error', detection: ['static', 'live'], endpoints: GET, message: 'Any origin. Confirmed live: it answered evil.example' }]), 1, [{ rule: 'cors-origin', severity: 'medium', file: 'GET /orders/:id', message: 'Any origin.' }], TEXT, ONE_APP);
     expect('error' in out ? out : out.findings).toEqual([{ rule: 'cors-origin', severity: 'medium', file: 'GET /orders/:id', message: 'Any origin.', inspector: 'kerckhoffs', proof: { state: 'proved' } }]);
   });
 

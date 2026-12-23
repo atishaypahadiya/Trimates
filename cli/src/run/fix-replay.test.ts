@@ -19,7 +19,7 @@ const hostOf = (json: string): Finding[] =>
 async function replay(name: string, fixes: Record<string, string>) {
   const rec = JSON.parse(readFileSync(new URL(`./fixtures/control/${name}.json`, import.meta.url), 'utf8')) as Recorded;
   const before = JSON.stringify(rec.before);
-  const proved = proveLive(before, 1, hostOf(before), TEXT);
+  const proved = proveLive(before, 1, hostOf(before), TEXT, { started: '', ownerOf: () => '' });
   if ('error' in proved) throw new Error(proved.error);
   const own = proved.findings.filter((f) => f.proof.state === 'proved' && rec.rules.includes(f.rule)).map(({ inspector: _i, proof: _p, ...f }) => f);
   const baselines = readBaselines(JSON.stringify(rec.baseline));
@@ -109,12 +109,12 @@ describe('fixes replayed on recorded apps: those that break the app stay open', 
 
   it('blames the CSP fix that deletes GET /orders, not the CORS fix on that route: each is tried alone, and only the CORS fix is kept', async () => {
     const r = await replay('orders-deleted-beside-cors', { 'cors-origin': 'cors', 'csp-missing': 'csp' });
-    // Kerckhoffs reports the CORS finding twice, from the code and from the probe, and both are proved.
-    expect(r.rules).toEqual(['cors-origin', 'csp-missing', 'cors-origin']);
+    // Kerckhoffs reports the CORS finding from the code and from the probe: one finding, proved, in both places.
+    expect(r.rules).toEqual(['cors-origin', 'csp-missing']);
     expect(r.vms).toEqual(['cors+csp', 'cors', 'cors+csp']);
     expect(r.outcomes[0]).toMatchObject({ state: 'fixed', checked: { routes: ['GET /orders'], answers: [{ route: 'GET /orders', status: 200, signIn: false }] } });
     expect(r.outcomes[1]).toMatchObject({ state: 'open', reason: 'GET /orders now answers 404 to an ordinary request; it answered 200 before the change' });
-    expect(r.outcomes[2]).toMatchObject({ state: 'fixed' });
+    expect(r.outcomes).toHaveLength(2);
     expect(r.kept).toEqual(['cors']);
     expect(r.proved).toBe(true);
   });

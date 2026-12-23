@@ -1,5 +1,41 @@
 # Changelog
 
+## 0.4.1
+
+### Fixes
+
+A run judges only the findings of the app it started, so a finding in another app of the same repository is not tested, and the report says which app was started. Which app that is comes from the VM: the process answering on the app's port, its parents, their folders and their arguments. The start command is only a second opinion, and when the two disagree, the run says it can't tell. A problem Kerckhoffs sees both in the code and live is one finding, shown in both places and counted once.
+
+Paths the repository tracks are no longer hidden as if they were secrets.
+
+Trimates now runs Kerckhoffs 0.7.2, which no longer reports a secret in a URL when a form posted as a request body is changed in place first, as Cloudflare Turnstile's example does.
+
+### The report
+
+Trimates draws the report at the end of a run itself, the same whatever model you talk to: what was fixed, what is still open, proved, to review and ruled out, each with a short title and where it is, then what was not checked and why. Ctrl+O opens each finding's full message. The model says at most three sentences under it.
+
+Replies can hold tables, and prose runs to 100 columns.
+
+### The screens
+
+The question before a run is five short lines: the folder, then what it reads, runs, changes and costs. Ctrl+O shows the details. Nothing spins while a question waits.
+
+While a run proves or fixes, it says which step it is on and which fix the agent is trying. A run you stop says where it stopped and whether its VM is gone, as Lima reports it. The footer shows only the model.
+
+### The model you talk to
+
+An @ word that names no file is sent as you typed it.
+
+A small local model that writes a tool call as plain text gets that call run, but only after you say yes.
+
+If a local model has too little memory for Trimates' instructions, Trimates says so and shows the setting that fixes it. A full memory says so in the footer, with `/clear`.
+
+`/model` can switch to another provider, and Esc there keeps the model you have.
+
+### Signing in with ChatGPT
+
+The page your browser lands on says you're signed in only once Trimates has checked the tokens. A reloaded tab shows the same result, and Esc in the terminal stops the sign-in even while it's talking to ChatGPT.
+
 ## 0.4.0
 
 ### Fixes

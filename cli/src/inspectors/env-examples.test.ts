@@ -1,5 +1,6 @@
+import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
@@ -156,6 +157,65 @@ describe('the values Trimates hides', () => {
     rmSync(join(dir, '.env.sample'));
     rmSync(join(dir, '.env.example'));
     expect(unchanged(dir, r.files)).toBe(false);
+  });
+});
+
+describe('a path of the repository, written in an env file', () => {
+  // apps/web/.env.example names apps/resolver in a comment, as Grosher's does.
+  function grosher() {
+    const dir = temp();
+    for (const f of ['apps/resolver/package.json', 'apps/resolver/bin/start.mjs', 'apps/web/package.json']) {
+      mkdirSync(join(dir, f, '..'), { recursive: true });
+      writeFileSync(join(dir, f), '{}\n');
+    }
+    writeFileSync(join(dir, '.env.example'), ['# The resolver lives in apps/resolver; the site reads apps/web/package.json', 'RESOLVER_BIN=apps/resolver/bin', 'apps/resolver', 'TOKEN=apps/resolvers-but-not-a-folder'].join('\n'));
+    execFileSync('git', ['init', '-q'], { cwd: dir });
+    execFileSync('git', ['add', 'apps'], { cwd: dir });
+    return dir;
+  }
+
+  it('is not hidden when it is a file or folder the repository tracks, in a file at the top or below', () => {
+    const dir = grosher();
+    const r = exampleValues(dir);
+    if (!('values' in r)) throw new Error('unsafe');
+    for (const hide of [hiding(r.values), hiding(envFileValues(dir))]) {
+      expect(hide('apps/resolver/package.json:18')).toBe('apps/resolver/package.json:18');
+      expect(hide('apps/web/package.json:3')).toBe('apps/web/package.json:3');
+    }
+  });
+
+  it('is hidden when a key is given it, and any other text stays hidden, though it looks like a path', () => {
+    const dir = grosher();
+    const r = exampleValues(dir);
+    if (!('values' in r)) throw new Error('unsafe');
+    for (const hide of [hiding(r.values), hiding(envFileValues(dir))]) {
+      expect(hide('RESOLVER_BIN is apps/resolver/bin')).toBe('RESOLVER_BIN is [hidden]');
+      expect(hide('apps/resolver/bin/start.mjs')).toBe('[hidden]/start.mjs');
+      expect(hide('apps/resolvers-but-not-a-folder')).toBe('[hidden]');
+      expect(hide('apps/resol')).toBe('apps/resol');
+      expect(hide('see apps/web/missing.ts')).toBe('see apps/web/missing.ts');
+    }
+  });
+
+  it("is read without running a program the repository's own git config names", () => {
+    const dir = grosher();
+    const mark = join(dir, 'MARK');
+    writeFileSync(join(dir, '.git', 'hook.sh'), `#!/bin/sh\ntouch '${mark}'\n`);
+    chmodSync(join(dir, '.git', 'hook.sh'), 0o755);
+    execFileSync('git', ['config', 'core.fsmonitor', join(dir, '.git', 'hook.sh')], { cwd: dir });
+    const r = exampleValues(dir);
+    if (!('values' in r)) throw new Error('unsafe');
+    expect(hiding(r.values)('apps/resolver/package.json')).toBe('apps/resolver/package.json');
+    envFileValues(dir);
+    expect(existsSync(mark)).toBe(false);
+  });
+
+  it('is hidden in a folder that is no repository, as any other text is', () => {
+    const dir = temp();
+    writeFileSync(join(dir, '.env.example'), '# The resolver lives in apps/resolver\n');
+    const r = exampleValues(dir);
+    if (!('values' in r)) throw new Error('unsafe');
+    expect(hiding(r.values)('apps/resolver/package.json')).toBe('[hidden]/package.json');
   });
 });
 

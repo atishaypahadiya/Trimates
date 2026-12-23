@@ -7,7 +7,8 @@ import { type AgentRequest, type AgentResult, type CodingAgentRunner, ProcessRun
 
 // A call to a coding agent, as a row under the input: the same shape as a background shell's, so the rows,
 // their output view and x to stop serve both. label is the agent's name; command is what it was asked.
-export type AgentRun = Job & { kind: 'agent'; timedOut?: boolean };
+// doing: what a fix attempt is doing, said in its row while it runs; a row with it goes when the attempt ends.
+export type AgentRun = Job & { kind: 'agent'; timedOut?: boolean; doing?: string };
 
 // An inspector's scan, as a row of the same list: label is the inspector's name, command the folder it
 // scans, found what it found once it has ended.
@@ -24,7 +25,7 @@ export class AgentRuns extends EventEmitter<{ change: [] }> {
     super();
   }
 
-  start(request: Omit<AgentRequest, 'onLine'>): { run: AgentRun; done: Promise<AgentResult> } {
+  start(request: Omit<AgentRequest, 'onLine'>, doing?: string): { run: AgentRun; done: Promise<AgentResult> } {
     const lines: string[] = [];
     const handle = this.runner.start({ ...request, onLine: (line) => (lines.push(line), this.emit('change')) });
     const run: AgentRun = {
@@ -39,6 +40,7 @@ export class AgentRuns extends EventEmitter<{ change: [] }> {
       exitCode: null,
       startedAt: Date.now(),
       reported: true,
+      ...(doing ? { doing } : {}),
     };
     const done = handle.done.then((result) => {
       run.endedAt = Date.now();

@@ -31,6 +31,31 @@ describe('running a copy in the VM', () => {
     expect(await run(`echo '${RUN()}' > "$out/run.json"; echo '{"schema":"report/1"}' > "$out/probe.json"`)).toEqual({ appStarted: true, probeExit: 1, report: '{"schema":"report/1"}\n' });
   });
 
+  it('says each stage as the VM run reaches it: making the VM, installing, starting the app, probing', async () => {
+    const stages: string[] = [];
+    const said = ['creating trimates-x (4 CPUs, 4 GiB)', 'provision', 'install', 'run', 'probe'].map((s) => `echo 'launch: ${s}' >&2; sleep 0.05`).join('; ');
+    expect(await run(`${said}; echo '${RUN()}' > "$out/run.json"; echo null > "$out/probe.json"`, { onStage: (s) => stages.push(s) })).toEqual({ appStarted: true, probeExit: 1, vm: { name: 'trimates-x', gone: true } });
+    expect(stages).toEqual(['vm', 'install', 'start', 'probe']);
+  });
+
+  it('never takes the probe stage for why a run failed', async () => {
+    expect(await run(`echo 'launch: run' >&2; echo 'launch: probe' >&2; exit 4`)).toEqual({ error: 'the VM run failed during run (exit 4)', stage: 'run' });
+  });
+
+  it('names the VM it made, and calls it gone only once Lima no longer lists it', async () => {
+    const made = `echo 'launch: creating trimates-20261222t101010z-42 (4 CPUs, 4 GiB)' >&2; exit 143`;
+    expect(await run(made)).toMatchObject({ vm: { name: 'trimates-20261222t101010z-42', gone: true } });
+    const stillThere = join(root, 'lima-still');
+    mkdirSync(stillThere);
+    writeFileSync(join(stillThere, 'limactl'), '#!/bin/sh\n[ "$1" = list ] && echo trimates-20261222t101010z-42\n', { mode: 0o755 });
+    expect(await run(made, { env: { PATH: `${stillThere}:/usr/bin:/bin` } })).toMatchObject({ vm: { name: 'trimates-20261222t101010z-42', gone: false } });
+    const broken = join(root, 'lima-broken');
+    mkdirSync(broken);
+    writeFileSync(join(broken, 'limactl'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+    expect(await run(made, { env: { PATH: `${broken}:/usr/bin:/bin` } })).toMatchObject({ vm: { name: 'trimates-20261222t101010z-42', gone: false } });
+    expect(await run('exit 4')).not.toHaveProperty('vm');
+  });
+
   it('writes the recipe it was given, with the probe as Kerckhoffs on the copy and its address', async () => {
     await run(`echo '${RUN()}' > "$out/run.json"; echo null > "$out/probe.json"`);
     expect(JSON.parse(readFileSync(join(lastOut, 'recipe.json'), 'utf8'))).toEqual({ sha: 'a'.repeat(40), dir: '', start: 'npm start', port: 3000, ready: '/', egress: ['registry.npmjs.org'], env: {}, probe: ['bin/kerckhoffs.js', '{dir}', '--out', '{out}', '--live', '{url}'] });

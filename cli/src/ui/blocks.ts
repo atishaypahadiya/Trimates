@@ -1,22 +1,18 @@
 import stringWidth from 'string-width';
-import { bySeverity, countOf, countsText, type Finding, SEVERITIES } from '../inspectors/types.js';
-import type { LiveRun, PartResult, Phase, ProofState, ProvedFinding, RunPlan } from '../run/types.js';
+import { type Finding, SEVERITIES } from '../inspectors/types.js';
+import type { LiveRun, PartResult, Phase, RunPlan } from '../run/types.js';
 import { exactWrap, hardWrap, indentLines, type Line, pad, plain, type Seg, wrap } from './lines.js';
 import { printable } from './printable.js';
 import { markdown } from './markdown.js';
-import { AMBER, DIFF, ERROR, type Inspector, INSPECTORS, PROSE_WIDTH, REPLY_WIDTH, SUCCESS, USER_BAND } from './theme.js';
+import { progressLine, reportLines, type RunStop } from './report.js';
+import type { ComparedSummary } from '../run/control.js';
+import { AMBER, DIFF, ERROR, type Inspector, INSPECTORS, PROSE_WIDTH, SUCCESS, USER_BAND } from './theme.js';
 
 // What a run's plan and result say. Product wording, kept here so it can change in one place.
 export const RUN_HEADING = 'Report-only run on';
 export const FIX_HEADING = 'Fix run on';
 export const PHASE_NAMES: Record<Phase, string> = { route: 'route', plan: 'plan', read: 'read', prove: 'prove', fix: 'fix', result: 'result' };
 export const PHASE_SEP = ' → ';
-export const PROVED = 'proved';
-export const NOT_REPRODUCIBLE = 'not reproducible';
-export const COULDNT_TEST = "couldn't test";
-export const PARTIAL = 'partial';
-export const FIXED = 'fixed';
-export const STILL_OPEN = 'still open';
 export const LEFT_OUT = 'Left out';
 
 export type DiffLine = { type: ' ' | '+' | '-'; text: string };
@@ -25,7 +21,8 @@ export type PlanItem = { text: string; state: 'done' | 'current' | 'todo' };
 
 export type Entry =
   | { kind: 'user'; text: string }
-  | { kind: 'assistant'; text: string; thinking?: string; thoughtMs?: number; tokens?: number }
+  // live: still streaming, so what is not finished is held back.
+  | { kind: 'assistant'; text: string; thinking?: string; thoughtMs?: number; tokens?: number; live?: boolean }
   | { kind: 'interrupted' }
   | { kind: 'note'; text: string }
   | { kind: 'info'; rows: [string, string][] }
@@ -41,15 +38,15 @@ export type Entry =
   // A command the person ran with !: until code is set it is still running. note says what !cd did.
   | { kind: 'shell'; command: string; output: string[]; code?: number | null; ms?: number; stopped?: boolean; note?: string }
   | { kind: 'run-plan'; plan: RunPlan }
-  // Each part's counts in a line, with its findings and what it left out a Ctrl+O away.
-  | { kind: 'run-result'; parts: PartResult[]; notes?: string[] };
+  // The report Trimates draws from the run (report.ts), with each finding's whole message a Ctrl+O away.
+  | { kind: 'run-result'; parts: PartResult[]; notes?: string[]; plan?: RunPlan; compared?: ComparedSummary; savedStart?: boolean; stopped?: RunStop };
 
 // A ! command shows its last lines; Ctrl+O shows the rest.
 export const SHELL_PREVIEW = 10;
 
 // Entries Ctrl+O opens and closes.
 export const collapsible = (e: Entry) =>
-  ((e.kind === 'action' || e.kind === 'tool') && e.detail.length > 0) || (e.kind === 'tool' && !!e.findings?.length) || (e.kind === 'assistant' && !!e.thinking) || (e.kind === 'shell' && e.output.length > SHELL_PREVIEW) || (e.kind === 'run-result' && e.parts.some((p) => !p.couldntTest && (p.findings.length > 0 || !!p.partial)));
+  ((e.kind === 'action' || e.kind === 'tool') && e.detail.length > 0) || (e.kind === 'tool' && !!e.findings?.length) || (e.kind === 'assistant' && !!e.thinking) || (e.kind === 'shell' && e.output.length > SHELL_PREVIEW) || (e.kind === 'run-result' && e.parts.some((p) => !p.couldntTest && p.findings.length > 0));
 
 // What Ctrl+O opens or closes: the latest result, with the tools that ran beside it. In a turn that ran tools that
 // is their output, which the screen offers, never the thought that came after them; with no tools, the thought.
@@ -89,7 +86,7 @@ export function entryLines(entry: Entry, columns: number, expanded = false): Lin
       const thought: Line[] = entry.thoughtMs === undefined ? [] : [plain(`Thought for ${duration(entry.thoughtMs)}${entry.tokens ? ` · ↓ ${formatTokens(entry.tokens)}` : ''}`, { dim: true })];
       if (expanded && entry.thinking) thought.push(...indentLines(wrap([{ text: entry.thinking.trim(), dim: true }], prose(columns) - 2), [{ text: '  ' }]), []);
       // The reply hangs under its bullet: every line after the first starts where the text does.
-      const reply = markdown(entry.text, Math.min(columns - 2, REPLY_WIDTH)).map((line, i): Line => (line.length ? [{ text: i === 0 ? '● ' : '  ', chrome: true, ...(i === 0 ? { color: AMBER } : {}) }, ...line] : line));
+      const reply = markdown(entry.text, Math.max(1, columns - 2), { live: !!entry.live }).map((line, i): Line => (line.length ? [{ text: i === 0 ? '● ' : '  ', chrome: true, ...(i === 0 ? { color: AMBER } : {}) }, ...line] : line));
       return [...thought, ...reply];
     }
     case 'interrupted':
@@ -117,10 +114,7 @@ export function entryLines(entry: Entry, columns: number, expanded = false): Lin
     case 'run-plan':
       return runPlanLines(entry.plan, columns);
     case 'run-result':
-      return [
-        ...entry.parts.flatMap((part) => runPartLines(part, columns, expanded)),
-        ...(entry.notes ?? []).flatMap((note) => exactWrap([{ text: '✗ ', color: ERROR }, { text: printable(note) }], prose(columns), [{ text: '  ' }])),
-      ];
+      return reportLines(entry, columns, expanded);
     case 'error':
       return [
         ...wrap([{ text: '✗ ', color: ERROR }, { text: entry.text }], prose(columns), [{ text: '  ' }]),
@@ -202,7 +196,6 @@ export function findingLines(all: Finding[], width: number, after?: (index: numb
   return out;
 }
 
-const cap = (text: string) => `${text[0]!.toUpperCase()}${text.slice(1)}`;
 
 // The run, on what, then each inspector's branch, or what it reads, under its name, shown exactly, then the
 // phases in order, then what the run cannot see.
@@ -214,7 +207,7 @@ export function runPlanLines(plan: RunPlan, columns: number): Line[] {
   const parts = plan.parts.flatMap((p, i) => {
     const { name, color } = INSPECTORS[p.inspector];
     return exactWrap([{ text: printable(p.branch ?? p.reads ?? '') }], Math.max(1, width - column)).map((l, j): Line =>
-      j === 0 ? [{ text: '  ', chrome: true }, { text: name, bold: true, ...(color ? { color } : {}) }, { text: ' '.repeat(column - 2 - names[i]!.length), chrome: true }, ...l] : [{ text: ' '.repeat(column), chrome: true }, ...l],
+      j === 0 ? [{ text: '  ', chrome: true }, { text: name, bold: true, ...(color ? { color } : {}) }, { text: ' '.repeat(column - 2 - names[i]!.length) }, ...l] : [{ text: ' '.repeat(column), chrome: true }, ...l],
     );
   });
   const phases = wrap([{ text: plan.phases.map((p) => PHASE_NAMES[p]).join(PHASE_SEP), dim: true }], width - 2, [{ text: '  ' }]).map((l) => [{ text: '  ', chrome: true }, ...l]);
@@ -226,59 +219,12 @@ export function runPlanLines(plan: RunPlan, columns: number): Line[] {
 // is done, as the result will show it.
 export function runningRunLines(frame: string, run: LiveRun, columns: number): Line[][] {
   const [head, ...rest] = runPlanLines(run.plan, columns);
-  const phases = run.plan.phases.flatMap((p, i): Seg[] => [...(i ? [{ text: PHASE_SEP, dim: true }] : []), { text: PHASE_NAMES[p], ...(p === run.phase ? { bold: true } : { dim: true }) }]);
+  const phases = run.plan.phases.flatMap((p, i): Seg[] => [...(i ? [{ text: PHASE_SEP, dim: true }] : []), p === run.phase ? { text: `${PHASE_NAMES[p]}${run.step ? ` · ${printable(run.step)}` : ''}`, bold: true } : { text: PHASE_NAMES[p], dim: true }]);
   const at = rest.findIndex((l) => l.some((s) => s.text === run.plan.phases.map((p) => PHASE_NAMES[p]).join(PHASE_SEP)));
   const plan = [[{ text: `${frame} `, chrome: true }, ...head!.slice(1)], ...rest.map((l, i) => (i === at ? [{ text: '  ', chrome: true }, ...phases] : l))];
-  const done = run.parts.flatMap((p) => (p.state === 'done' ? runPartLines(p.result, columns) : []));
+  const doing = run.phase === 'prove' ? 'proving' : run.phase === 'fix' ? 'fixing' : undefined;
+  const done = run.parts.flatMap((p) => (p.state === 'done' ? progressLine(p.result, p.result.inspector === 'kerckhoffs' ? doing : undefined, prose(columns)) : []));
   return done.length ? [plan, done] : [plan];
-}
-
-const proofWord = (proof: ProofState) => (proof.state === 'proved' ? PROVED : proof.state === 'not-reproducible' ? NOT_REPRODUCIBLE : COULDNT_TEST);
-
-// An inspector's part of a run: its counts, and how many of its findings each proof state holds, in one line.
-// Opened, what it left out, the reason none of it could be tested when that is one reason, then its findings by
-// severity, each with its proof state. A part that could not test at all lists nothing as judged.
-export function runPartLines(part: PartResult, columns: number, expanded = false): Line[] {
-  const width = prose(columns);
-  const { name, color } = INSPECTORS[part.inspector];
-  const tint = color ? { color } : {};
-  const indent: Line = [{ text: '  ' }];
-  if (part.couldntTest) return wrap([{ text: '✗ ', color: ERROR, chrome: true }, { text: name, bold: true, ...tint }, { text: ` · ${COULDNT_TEST}: ${printable(part.couldntTest)}` }], width, indent);
-  const findings = bySeverity(part.findings) as ProvedFinding[];
-  const tally = [PROVED, NOT_REPRODUCIBLE, COULDNT_TEST].flatMap((word) => {
-    const n = findings.filter((f) => proofWord(f.proof) === word).length;
-    return n ? [`${n} ${word}`] : [];
-  });
-  const fixes = [FIXED, STILL_OPEN].flatMap((word) => {
-    const n = findings.filter((f) => f.fix && (f.fix.state === 'fixed') === (word === FIXED)).length;
-    return n ? [`${n} ${word}`] : [];
-  });
-  const counts = [countsText(countOf(findings)), ...(tally.length ? [tally.join(', ')] : []), ...(fixes.length ? [fixes.join(', ')] : []), ...(part.partial ? [PARTIAL] : [])].join(' · ');
-  const head = wrap([{ text: '● ', chrome: true, ...tint }, { text: name, bold: true, ...tint }, { text: ` · ${counts}` }], width, indent);
-  if (!expanded) return head;
-  // Flush under its own start: a hanging indent would line up with the severity headings below it.
-  const note = (text: string) => wrap([{ text, dim: true }], width - 2).map((l): Line => [{ text: '  ', chrome: true }, ...l]);
-  const reasons = new Set(findings.map((f) => (f.proof.state === 'couldnt-test' ? f.proof.reason : undefined)));
-  // One reason for many findings is said once, above them, rather than under each.
-  const shared = findings.length > 1 && reasons.size === 1 ? [...reasons][0] : undefined;
-  const fixLine = (i: number): Seg[] => {
-    const fix = findings[i]!.fix;
-    if (!fix) return [];
-    if (fix.state === 'fixed') return [{ text: ` · ${FIXED}`, color: SUCCESS }];
-    return [{ text: ` · ${STILL_OPEN} after ${fix.attempts} ${fix.attempts === 1 ? 'attempt' : 'attempts'}: ${printable(fix.reason)}`, dim: true }];
-  };
-  const proof = (i: number): Seg[] => {
-    const p = findings[i]!.proof;
-    if (p.state === 'proved') return [{ text: cap(PROVED) }, ...fixLine(i)];
-    if (p.state === 'not-reproducible' || shared !== undefined) return [{ text: cap(proofWord(p)), dim: true }];
-    return [{ text: `${cap(COULDNT_TEST)}: ${printable(p.reason)}`, dim: true }];
-  };
-  return [
-    ...head,
-    ...(part.partial ? note(`${LEFT_OUT}: ${printable(part.partial)}`) : []),
-    ...(shared !== undefined ? note(`${cap(COULDNT_TEST)}: ${printable(shared)}`) : []),
-    ...findingLines(findings, width, proof),
-  ];
 }
 
 // The command in the band the person's messages have, marked !, then its output as the shell gave it.

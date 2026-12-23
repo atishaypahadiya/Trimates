@@ -1,6 +1,6 @@
 import { routesOf } from '../run/control.js';
 import { FINDING_LINE, findingsFromOutput, readReport } from './report.js';
-import { countOf, type Finding, type InspectorAdapter, type Located, noCounts, type Parsed, type RunOutput } from './types.js';
+import { countOf, type Finding, type InspectorAdapter, type Located, noCounts, type NotRun, type Parsed, type RunOutput } from './types.js';
 
 // Kerckhoffs 0.6.0, read at its v0.6.0 commit (2a45809) in packages/kerckhoffs (bin/kerckhoffs.js and
 // docs/CONTRACT.md) and run on its fixtures, 2026-12-18. Not on npm (the package is private): the program is
@@ -85,8 +85,18 @@ function tell(rule: string, severity: Finding['severity'], written: Record<strin
 
 const isSecret = (rule: string, ext: Record<string, unknown>) => SECRET_CHECKS.has(rule) || Object.keys(record(ext.secret)).length > 0 || ext.basis === 'value' || ext.basis === 'name';
 
-export function shapeSecret(written: Record<string, unknown>, f: Finding): Finding {
+// What a finding Kerckhoffs marks as a check that did not run left unjudged, when the mark is one Trimates knows.
+function notRunOf(ext: Record<string, unknown>): NotRun | undefined {
+  const n = record(ext.notJudged);
+  if (n.what === 'routes' && typeof n.framework === 'string' && /^[\w.+ -]{1,40}$/.test(n.framework)) return { what: 'routes', framework: n.framework };
+  if (n.what === 'advisories' && Number.isSafeInteger(n.packages) && (n.packages as number) >= 0) return { what: 'advisories', packages: n.packages as number };
+  return undefined;
+}
+
+export function shapeSecret(written: Record<string, unknown>, read: Finding): Finding {
   const ext = record(written.kerckhoffs);
+  const notRun = read.severity === 'info' ? notRunOf(ext) : undefined;
+  const f = notRun ? { ...read, notRun } : read;
   if (!isSecret(f.rule, ext)) return f;
   const out = { ...f, message: tell(f.rule, f.severity, written, ext) };
   told.add(out);

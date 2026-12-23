@@ -52,7 +52,7 @@ function lockfilesFor(entry, file, locks) {
   return locks.filter((l) => dirOf(l.file) === dirOf(file));
 }
 
-const ext = (locations, note) => checked({ strength: 'MUST', cwe: ['CWE-1395'], asvs: ['v5.0.0-15.1.1', 'v5.0.0-15.2.1'], top10: ['A03:2025'], fix: { kind: 'guided', locations, note } });
+const ext = (locations, note, more = {}) => checked({ strength: 'MUST', cwe: ['CWE-1395'], asvs: ['v5.0.0-15.1.1', 'v5.0.0-15.2.1'], top10: ['A03:2025'], fix: { kind: 'guided', locations, note }, ...more });
 
 function named(advisories) {
   const list = advisories.slice(0, 5).map((a) => `${a.id}${a.aliases.length ? ` (${a.aliases.slice(0, 2).join(', ')})` : ''}${a.title ? `: ${a.title}` : ''}`);
@@ -90,12 +90,13 @@ export function run(root) {
   if (!readable.length) return { findings, run: { lockfiles: locks.length, advisoryFiles: files, notes }, incomplete: gaps };
   if (!files.length) {
     const locations = readable.slice(0, 20).map((l) => ({ file: l.file, line: 1 }));
+    const pinned = readable.reduce((n, l) => n + l.packages.length, 0);
     findings.push(finding({
       specialist: 'kerckhoffs', check: CHECK, severity: 'info',
       fingerprint: fingerprint(CHECK, 'not-checked'),
-      message: `Dependencies were not checked against advisories: ${readable.length === 1 ? `${readable[0].file} pins` : `${readable.length} lockfiles pin`} ${readable.reduce((n, l) => n + l.packages.length, 0)} packages, and no advisory file is configured. Kerckhoffs never fetches advisories; run npm audit --json > audit.json (or osv-scanner --format json) and name the file in kerckhoffs.config.json under "advisories".`,
+      message: `Dependencies were not checked against advisories: ${readable.length === 1 ? `${readable[0].file} pins` : `${readable.length} lockfiles pin`} ${pinned} packages, and no advisory file is configured. Kerckhoffs never fetches advisories; run npm audit --json > audit.json (or osv-scanner --format json) and name the file in kerckhoffs.config.json under "advisories".`,
       floor: 'security', detection: ['config'], rules: ['DEP-01'], where: { locations },
-      extension: ext(locations, 'Write an advisory file with your own tooling (npm audit --json > audit.json, or osv-scanner --format json --output osv.json) and add it to kerckhoffs.config.json: { "advisories": ["audit.json"] }.'),
+      extension: ext(locations, 'Write an advisory file with your own tooling (npm audit --json > audit.json, or osv-scanner --format json --output osv.json) and add it to kerckhoffs.config.json: { "advisories": ["audit.json"] }.', { notJudged: { what: 'advisories', packages: pinned } }),
     }));
     return { findings, run: { lockfiles: locks.length, advisoryFiles: [], notes }, incomplete: gaps };
   }

@@ -1,6 +1,8 @@
 import type { Brain, ChatMessage, Native, SearchPart, TextPart, ToolCall, ToolResult, UsagePart } from '../brain/brain.js';
 import { runTool, TOOL_SPECS, toolLabel } from '../tools/index.js';
 import type { ToolContext, ToolOutcome, ToolProgress } from '../tools/types.js';
+import type { PermissionRequest } from '../tools/permissions.js';
+import { callInText } from './text-call.js';
 
 // Rounds of tool calls one message may take before Trimates stops and asks whether to go on.
 export const MAX_ROUNDS = 15;
@@ -19,6 +21,8 @@ export type LoopEvents = {
   toolEnd: (call: ToolCall, outcome: ToolOutcome) => void;
   // A call that is still running said how far it has got.
   toolProgress?: (call: ToolCall, update: ToolProgress) => void;
+  // What the model wrote this round was a call, as text: it is not to be shown as words.
+  unsaid?: () => void;
 };
 
 // The parts of a tool context that outlast one call; the working directory is read afresh each round.
@@ -37,9 +41,9 @@ export async function runTurn(options: { brain: Brain; system: (cwd: string) => 
     let text = '';
     const calls: ToolCall[] = [];
     let native: Native | undefined;
+    // A provider that searches by itself gets no second web_search of Trimates'.
+    const specs = brain.nativeSearch ? TOOL_SPECS.filter((s) => s.name !== 'web_search') : TOOL_SPECS;
     try {
-      // A provider that searches by itself gets no second web_search of Trimates'.
-      const specs = brain.nativeSearch ? TOOL_SPECS.filter((s) => s.name !== 'web_search') : TOOL_SPECS;
       for await (const part of brain.stream(options.system(workspace.cwd()), history, signal, specs)) {
         if (signal.aborted) break;
         if (part.type === 'text' || part.type === 'thinking') {
@@ -57,6 +61,14 @@ export async function runTurn(options: { brain: Brain; system: (cwd: string) => 
       if (!signal.aborted) throw error;
     }
     if (signal.aborted) return { history, outcome: 'stopped', text, toolsRan };
+    // A model that cannot call tools natively may write one call as the whole reply. It is taken for that call
+    // only where someone can be asked first.
+    const written = !calls.length && workspace.permit ? callInText(text, specs) : undefined;
+    if (written) {
+      calls.push({ id: `text-call-${round}`, ...written });
+      text = '';
+      events.unsaid?.();
+    }
     history.push({ role: 'assistant', content: text, ...(calls.length ? { toolCalls: calls } : {}), ...(native ? { native } : {}) });
     if (!calls.length) return { history, outcome: 'done', text, toolsRan };
     events.round();
@@ -64,7 +76,9 @@ export async function runTurn(options: { brain: Brain; system: (cwd: string) => 
     const results = await Promise.all(
       calls.map(async (call): Promise<ToolResult> => {
         events.toolStart(call, toolLabel(call, ctx));
-        const { outcome, forModel } = await runTool(call, events.toolProgress ? { ...ctx, progress: (u) => events.toolProgress!(call, u) } : ctx);
+        const permit = ctx.permit && { ...ctx.permit, ask: (request: PermissionRequest) => ctx.permit!.ask(request, call.id) };
+        const own: ToolContext = { ...ctx, ...(permit ? { permit } : {}), ...(written && call.id === calls[0]!.id ? { fromText: true } : {}), ...(events.toolProgress ? { progress: (u) => events.toolProgress!(call, u) } : {}) };
+        const { outcome, forModel } = await runTool(call, own);
         events.toolEnd(call, outcome);
         return { id: call.id, name: call.name, output: forModel, ...(outcome.isError ? { isError: true } : {}) };
       }),

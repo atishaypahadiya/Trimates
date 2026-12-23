@@ -53,6 +53,16 @@
       }
     },
     {
+      "id": "k34b",
+      "check": "unsafe-url-scheme",
+      "title": "A profile's website in a Link component, which renders a link, with no scheme check",
+      "severity": "error",
+      "where": {
+        "file": "src/Card.jsx",
+        "line": 12
+      }
+    },
+    {
       "id": "k35a",
       "check": "dynamic-eval",
       "title": "A discount rule from the request is evaluated with new Function",
@@ -142,6 +152,30 @@
       "where": {
         "file": "src/Profile.jsx",
         "line": 12
+      }
+    },
+    {
+      "id": "x34-04",
+      "title": "A preload <link>: it fetches, and a browser never runs a javascript: address there",
+      "where": {
+        "file": "src/Card.jsx",
+        "line": 7
+      }
+    },
+    {
+      "id": "x34-05",
+      "title": "An SVG <image>: it loads a picture and is never followed",
+      "where": {
+        "file": "src/Card.jsx",
+        "line": 9
+      }
+    },
+    {
+      "id": "x34-06",
+      "title": "An SVG <use>: it draws a shape and is never followed",
+      "where": {
+        "file": "src/Card.jsx",
+        "line": 10
       }
     }
   ]

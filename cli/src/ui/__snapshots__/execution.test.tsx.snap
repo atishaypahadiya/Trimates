@@ -3,7 +3,7 @@
 exports[`the permission box > shows the command, the folder and why, with three answers, at 80 columns 1`] = `
 "  > make a.txt
 
-  ⠋ Running touch a.txt · ~/shop
+
 
 
 
@@ -39,7 +39,7 @@ exports[`the permission box > shows the command, the folder and why, with three 
 exports[`the permission box > shows the command, the folder and why, with three answers, at 120 columns 1`] = `
 "  > make a.txt
 
-  ⠋ Running touch a.txt · ~/shop
+
 
 
 

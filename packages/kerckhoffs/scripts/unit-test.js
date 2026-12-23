@@ -25,7 +25,8 @@ import { parse as parseYaml, plain as plainYaml, MAX_EXPANDED } from '../lib/yam
 import { readCompose } from '../lib/compose.js';
 import { parse as parseEnv, written, urlOnly } from '../lib/env.js';
 import { globMatcher } from '../lib/git.js';
-import { queryParams } from '../checks/secret-in-url.js';
+import { queryParams, paramsIn } from '../checks/secret-in-url.js';
+import { elementAt, followed } from '../checks/injection.js';
 import { unhashed } from '../lib/bundle.js';
 import { fixtureJwt } from '../fixtures/make.js';
 import { validate } from '../core/schema.js';
@@ -337,6 +338,22 @@ for (const [a, b] of Object.entries(U)) ok(`unhashed ${a}`, unhashed(a) === b, u
   ok('brief: a protected column over 63 bytes in UTF-8 is a gap', long.brief === null && long.gaps.some((g) => g.includes('63 bytes')), JSON.stringify(long.gaps));
   writeFileSync(join(dir, 'kerckhoffs.brief.json'), JSON.stringify({ brief: 1, supabase: { protectedColumns: ['é'.repeat(31)] } }));
   ok('brief: a protected column of 62 bytes is read', briefFor(dir, '.').brief !== null);
+  rmSync(dir, { recursive: true, force: true });
+}
+
+// A check that did not run says so in a form a caller can read, not only in its words.
+{
+  const dir = join(ROOT, 'dist', 'unit-not-judged');
+  rmSync(dir, { recursive: true, force: true });
+  mkdirSync(join(dir, 'src'), { recursive: true });
+  writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: 'unit-not-judged', dependencies: { hono: '4.6.0' } }, null, 2));
+  writeFileSync(join(dir, 'package-lock.json'), JSON.stringify({ name: 'unit-not-judged', lockfileVersion: 3, packages: { '': { name: 'unit-not-judged' }, 'node_modules/hono': { version: '4.6.0' }, 'node_modules/a': { version: '1.0.0' } } }, null, 2));
+  writeFileSync(join(dir, 'src', 'index.js'), "import { Hono } from 'hono';\nconst app = new Hono();\napp.get('/', (c) => c.text('ok'));\nexport default app;\n");
+  const r = await scan(dir);
+  const of = (check) => r.findings.filter((f) => f.check === check).map((f) => f.kerckhoffs?.notJudged);
+  ok('not judged: a route check on a framework it does not read', same(of('object-ownership'), [{ what: 'routes', framework: 'Hono' }]), JSON.stringify(of('object-ownership')));
+  ok('not judged: dependencies with no advisory file', same(of('known-vuln-dependency'), [{ what: 'advisories', packages: 2 }]), JSON.stringify(of('known-vuln-dependency')));
+  ok('not judged: a finding that judged something has no such mark', r.findings.filter((f) => f.severity !== 'info').every((f) => !f.kerckhoffs?.notJudged));
   rmSync(dir, { recursive: true, force: true });
 }
 
@@ -1781,6 +1798,59 @@ const fileOf = (f) => f.where.locations[0].file;
   ok('url: a string that is a fragment is one', params('location.hash = `#access_token=${t}`').join() === 'access_token#');
   ok('url: a colour is not a fragment', params('c = "#fff"').length === 0);
   ok('url: a query parameter after a fragment is still the fragment', params('u = "/a?x=1#y=2"').join() === 'x?,y#');
+}
+
+// The element an href is on: only one that is followed runs a javascript: address.
+{
+  const on = (src) => { const tag = elementAt(src, src.indexOf('href')); return `${tag}:${followed(tag) ? 'link' : 'not a link'}`; };
+  const cases = [
+    ['<a href={site.url}>x</a>', 'a:link'],
+    ['<svg><image href={avatarUrl} /></svg>', 'image:not a link'],
+    ['<svg><use href={iconUrl} /></svg>', 'use:not a link'],
+    ['<link rel="preload" href={fontUrl} />', 'link:not a link'],
+    ['<Link className="x" href={profile.website}>x</Link>', 'Link:link'],
+    ['<ui.Anchor href={site.url} />', 'ui.Anchor:link'],
+    ['<a\n  title="a > b"\n  onClick={() => go(a > b)}\n  href={site.url}>x</a>', 'a:link'],
+    ['<area shape="rect" href={mapUrl} />', 'area:link'],
+    ['<template><image :href="avatarUrl" /></template>', 'image:not a link'],
+    ['<template><v-btn :href="profile.website">x</v-btn></template>', 'v-btn:link'],
+    ['<router-link :href="returnTo">x</router-link>', 'router-link:link'],
+  ];
+  for (const [src, want] of cases) ok(`url scheme: ${src.split('\n')[0]}`, on(src) === want, on(src));
+}
+
+// Where URLSearchParams goes: only one that reaches a URL puts a secret in it.
+{
+  const reach = (src) => [...paramsIn(tokenize(src))].filter((q) => q.how === 'in URLSearchParams').map((q) => `${q.param}:${q.reach}`).join();
+  const cases = [
+    ['the body of a POST, as Turnstile documents', 'const form = new URLSearchParams({ secret: env.S, response: token }); fetch(u, { method: "POST", body: form });', 'secret:body,response:body'],
+    ['a template after ?', 'const qs = new URLSearchParams({ api_key: k }); fetch(`https://x.example/s?${qs}`);', 'api_key:url'],
+    ['inline in a template after ?', 'fetch(`https://x.example/s?${new URLSearchParams({ api_key: k })}`);', 'api_key:url'],
+    ['a string after ?, joined with +', 'fetch("https://x.example/s?" + new URLSearchParams({ api_key: k }));', 'api_key:url'],
+    ['assigned to url.search', 'u.search = new URLSearchParams({ token: t }).toString();', 'token:url'],
+    ['passed to new URL', 'const p = new URLSearchParams({ token: t }); const u = new URL(base + p);', 'token:url'],
+    ['turned into a string, then joined to an address', 'const p = new URLSearchParams({ token: t }); const q = p.toString(); fetch(base + "?" + q);', 'token:url'],
+    ['String() of it in a template after ?', 'const p = new URLSearchParams({ token: t }); fetch(`${base}?${String(p)}`);', 'token:url'],
+    ['handed to a function the code does not show', 'const p = new URLSearchParams({ api_key: k }); send(p);', 'api_key:unknown'],
+    ['returned', 'function f() { const p = new URLSearchParams({ api_key: k }); return p; }', 'api_key:unknown'],
+    ['used nowhere', 'const p = new URLSearchParams({ api_key: k });', 'api_key:unknown'],
+    ['in a body and in a URL', 'const p = new URLSearchParams({ token: t }); fetch(u, { body: p }); log(`https://x.example/?${p}`);', 'token:url'],
+    ['a template with no ? before it', 'const p = new URLSearchParams({ token: t }); log(`sent ${p} ok?`);', 'token:unknown'],
+    // Grosher's waitlist.ts at 43e13d9: a field set on the form before it is posted sends it nowhere.
+    ['changed in place, then the body of a POST', 'const form = new URLSearchParams({ secret: env.S, response: token }); form.set("remoteip", ip); fetch(u, { method: "POST", body: form });', 'secret:body,response:body'],
+    ...['set', 'append', 'delete', 'get', 'getAll', 'has', 'sort', 'keys', 'values', 'entries'].map((m) => [`read or changed with ${m}(), then posted`, `const p = new URLSearchParams({ secret: s }); p.${m}("x"); fetch(u, { body: p });`, 'secret:body']),
+    // A value read out of it can go anywhere: only a read whose result is thrown away sends nothing.
+    ['a value read out of it and put in a URL', 'const p = new URLSearchParams({ secret: s }); fetch(u, { body: p }); log(`https://x.example/?k=${p.get("secret")}`);', 'secret:unknown'],
+    ['a value read out of it and kept', 'const p = new URLSearchParams({ secret: s }); const v = p.get("secret"); fetch(u, { body: p });', 'secret:unknown'],
+    ['its values handed to a callback', 'const p = new URLSearchParams({ secret: s }); p.forEach((v) => send(v)); fetch(u, { body: p });', 'secret:unknown'],
+    ['changed in place, then put in a URL', 'const p = new URLSearchParams({ token: t }); p.append("a", "b"); fetch(`https://x.example/s?${p}`);', 'token:url'],
+    ['changed in place and used nowhere else', 'const p = new URLSearchParams({ api_key: k }); p.set("a", "b");', 'api_key:unknown'],
+    ['a method that is not one of URLSearchParams\' own', 'const p = new URLSearchParams({ api_key: k }); p.send(); fetch(u, { body: p });', 'api_key:unknown'],
+  ];
+  for (const [name, src, want] of cases) { const got = reach(src); ok(`url: URLSearchParams ${name}`, got === want, got); }
+  // A JSX attribute's braces are not a statement's.
+  const jsx = [...paramsIn(tokenize('const p = new URLSearchParams({ token: t }); fetch(u, { body: p }); const a = <a href={p.get("token")}>x</a>;', { jsx: true }))].filter((q) => q.how === 'in URLSearchParams').map((q) => `${q.param}:${q.reach}`).join();
+  ok('url: URLSearchParams a value read out of it into JSX', jsx === 'token:unknown', jsx);
 }
 
 // The Postgres client's parts that need no server.

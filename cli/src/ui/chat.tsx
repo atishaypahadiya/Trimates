@@ -17,12 +17,13 @@ import { Footer } from './footer.js';
 import { AMBER, contentWidth, ERROR } from './theme.js';
 
 // In a narrow window the hint keeps its first part and the model's name is cut, so it stays one line.
-// How full the model's context is, said only once it starts to matter: from 75% in amber, from 90% in red.
+// How full the model's context is, said only once it starts to matter: from 75% in amber, from 90% in red,
+// and when full, in words, with the command that empties it.
 export function contextWarning(context: { used: number; window: number } | undefined): { text: string; color: string } | undefined {
   if (!context || context.window <= 0) return undefined;
   const pct = Math.min(100, Math.round((context.used / context.window) * 100));
   if (pct < 75) return undefined;
-  return { text: `${pct}% ctx`, color: pct >= 90 ? ERROR : AMBER };
+  return { text: pct === 100 ? 'memory full · /clear' : `${pct}% ctx`, color: pct >= 90 ? ERROR : AMBER };
 }
 
 // What an empty box says, the first that applies; once a conversation is going, nothing.
@@ -93,8 +94,6 @@ type ChatInputProps = {
   fresh?: boolean;
   // The permission mode, and shift+tab's next one.
   mode?: Mode;
-  // The coding agent in use, as its program is called.
-  agent?: string;
   onCycleMode?: () => void;
   // ctrl+x ctrl+s: the oldest queued message, now.
   onSendNow?: () => void;
@@ -112,7 +111,7 @@ export function phaseOf(live: Live): string | undefined {
   return live.last === 'text' ? 'writing' : live.last;
 }
 
-export function ChatInput({ brain, live, served, queued, runs = [], jobs, busy, tip, history, commands, load, notice, context, folder, fresh, mode = 'ask', agent, onCycleMode, onSubmit, onCommand, onStop, onSendNow, onPullQueued, mentions, prompt }: ChatInputProps) {
+export function ChatInput({ brain, live, served, queued, runs = [], jobs, busy, tip, history, commands, load, notice, context, folder, fresh, mode = 'ask', onCycleMode, onSubmit, onCommand, onStop, onSendNow, onPullQueued, mentions, prompt }: ChatInputProps) {
   const running = live !== undefined || runs.length > 0 || busy !== undefined;
   const [focus, setFocus] = useState<'input' | 'runs' | 'jobs'>('input');
   const jobList = jobs?.list ?? [];
@@ -133,8 +132,8 @@ export function ChatInput({ brain, live, served, queued, runs = [], jobs, busy, 
     agents: runs.length + busyAgents,
     scans: busyScans,
     model: printable(modelName(model)),
-    // The program asks apps to say when a request uses the person's ChatGPT plan.
-    tail: `${brain.provider === 'chatgpt' ? ' · Using ChatGPT plan' : ''} · ${agent ? printable(agent) : 'no agent'}`,
+    // The program asks apps to say when a request uses the person's ChatGPT plan. The coding agent is in /status.
+    tail: brain.provider === 'chatgpt' ? ' · Using ChatGPT plan' : '',
     ...(warning ? { warning: warning.text } : {}),
     ...(notice ? { notice } : {}),
   };

@@ -54,7 +54,7 @@ exports[`every component > A big paste, collapsed at 60 columns 1`] = `
   ─────────────────────────────────────────────────────────
   > [pasted 40 lines]
   ─────────────────────────────────────────────────────────
-  ▸ ask on writes                claude-opus-5-5 · no agent"
+  ▸ ask on writes · / for commands          claude-opus-5-5"
 `;
 
 exports[`every component > A big paste, collapsed at 80 columns 1`] = `
@@ -63,7 +63,7 @@ exports[`every component > A big paste, collapsed at 80 columns 1`] = `
   ─────────────────────────────────────────────────────────────────────────────
   > [pasted 40 lines]
   ─────────────────────────────────────────────────────────────────────────────
-  ▸ ask on writes (shift+tab) · / for commands       claude-opus-5-5 · no agent"
+  ▸ ask on writes (shift+tab) · / for commands                  claude-opus-5-5"
 `;
 
 exports[`every component > A big paste, collapsed at 120 columns 1`] = `
@@ -72,7 +72,7 @@ exports[`every component > A big paste, collapsed at 120 columns 1`] = `
   ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
   > [pasted 40 lines]
   ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-  ▸ ask on writes (shift+tab to cycle) · / for commands                                      claude-opus-5-5 · no agent"
+  ▸ ask on writes (shift+tab to cycle) · / for commands                                                 claude-opus-5-5"
 `;
 
 exports[`every component > A dangerous command at 60 columns 1`] = `
@@ -162,7 +162,7 @@ exports[`every component > A message queued while a reply runs at 60 columns 1`]
   ─────────────────────────────────────────────────────────
   > Press up to edit queued messages
   ─────────────────────────────────────────────────────────
-  ▸ ask on writes · esc          claude-opus-5-5 · no agent"
+  ▸ ask on writes · esc to interrupt        claude-opus-5-5"
 `;
 
 exports[`every component > A message queued while a reply runs at 80 columns 1`] = `
@@ -175,7 +175,7 @@ exports[`every component > A message queued while a reply runs at 80 columns 1`]
   ─────────────────────────────────────────────────────────────────────────────
   > Press up to edit queued messages
   ─────────────────────────────────────────────────────────────────────────────
-  ▸ ask on writes (shift+tab) · esc to interrupt     claude-opus-5-5 · no agent"
+  ▸ ask on writes (shift+tab) · esc to interrupt                claude-opus-5-5"
 `;
 
 exports[`every component > A message queued while a reply runs at 120 columns 1`] = `
@@ -188,7 +188,7 @@ exports[`every component > A message queued while a reply runs at 120 columns 1`
   ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
   > Press up to edit queued messages
   ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-  ▸ ask on writes (shift+tab to cycle) · esc to interrupt                                    claude-opus-5-5 · no agent"
+  ▸ ask on writes (shift+tab to cycle) · esc to interrupt                                               claude-opus-5-5"
 `;
 
 exports[`every component > A run's plan at 60 columns 1`] = `
@@ -224,121 +224,204 @@ exports[`every component > A run's plan at 120 columns 1`] = `
 exports[`every component > A run's result at 60 columns 1`] = `
 "  30 of 31 · A run's result
 
-  ● Kerckhoffs · 2 high, 1 medium · 3 couldn't test
-  ✗ Itten · couldn't test: the dev server at localhost:3000
+  ● Kerckhoffs · 3 to review
+
+    To review
+      high    Sql injection    src/auth.ts:14
+      high    No rate limit    src/auth.ts:31
+      medium  Session in url   src/session.ts:8
+              not tested: proving it needs a running copy
+              of the app, which comes in a later version
+
+  ✗ Itten couldn’t test: the dev server at localhost:3000
     never answered
-  ● Erlang · 1 medium, 1 low · 1 proved, 1 couldn't test ·
-    partial"
+
+  ● Erlang proved 1 problem · 1 to review
+
+    Proved
+      medium  Slow orders
+              GET /orders
+
+    To review
+      low     Pool exhausted
+              src/db.ts:3
+              not tested: the copy has one database
+              connection
+
+    Not checked
+      Part of the folder
+      the admin routes, which need a signed-in user"
 `;
 
 exports[`every component > A run's result at 80 columns 1`] = `
 "  30 of 31 · A run's result
 
-  ● Kerckhoffs · 2 high, 1 medium · 3 couldn't test
-  ✗ Itten · couldn't test: the dev server at localhost:3000 never answered
-  ● Erlang · 1 medium, 1 low · 1 proved, 1 couldn't test · partial"
+  ● Kerckhoffs · 3 to review
+
+    To review
+      high    Sql injection    src/auth.ts:14
+      high    No rate limit    src/auth.ts:31
+      medium  Session in url   src/session.ts:8
+              not tested: proving it needs a running copy of the app, which
+              comes in a later version
+
+  ✗ Itten couldn’t test: the dev server at localhost:3000 never answered
+
+  ● Erlang proved 1 problem · 1 to review
+
+    Proved
+      medium  Slow orders      GET /orders
+
+    To review
+      low     Pool exhausted   src/db.ts:3
+              not tested: the copy has one database connection
+
+    Not checked
+      Part of the folder       the admin routes, which need a signed-in user"
 `;
 
 exports[`every component > A run's result at 120 columns 1`] = `
 "  30 of 31 · A run's result
 
-  ● Kerckhoffs · 2 high, 1 medium · 3 couldn't test
-  ✗ Itten · couldn't test: the dev server at localhost:3000 never answered
-  ● Erlang · 1 medium, 1 low · 1 proved, 1 couldn't test · partial"
+  ● Kerckhoffs · 3 to review
+
+    To review
+      high    Sql injection    src/auth.ts:14
+      high    No rate limit    src/auth.ts:31
+      medium  Session in url   src/session.ts:8
+              not tested: proving it needs a running copy of the app, which comes in a later version
+
+  ✗ Itten couldn’t test: the dev server at localhost:3000 never answered
+
+  ● Erlang proved 1 problem · 1 to review
+
+    Proved
+      medium  Slow orders      GET /orders
+
+    To review
+      low     Pool exhausted   src/db.ts:3
+              not tested: the copy has one database connection
+
+    Not checked
+      Part of the folder       the admin routes, which need a signed-in user"
 `;
 
 exports[`every component > A run's result, opened with Ctrl+O at 60 columns 1`] = `
 "  31 of 31 · A run's result, opened with Ctrl+O
 
-  ● Kerckhoffs · 2 high, 1 medium · 3 couldn't test
-    Couldn't test: proving it needs a running copy of the
-    app, which comes in a later version
-      High · 2
-      sql-injection   SQL injection in the email field
-                      src/auth.ts:14
-                      Couldn't test
-      no-rate-limit   No limit on login attempts
-                      src/auth.ts:31
-                      Couldn't test
-      Medium · 1
-      session-in-url  The session id rides in the URL
-                      src/session.ts:8
-                      Couldn't test
-  ✗ Itten · couldn't test: the dev server at localhost:3000
+  ● Kerckhoffs · 3 to review
+
+    To review
+      high    Sql injection    src/auth.ts:14
+              sql-injection
+              SQL injection in the email field
+      high    No rate limit    src/auth.ts:31
+              no-rate-limit
+              No limit on login attempts
+      medium  Session in url   src/session.ts:8
+              session-in-url
+              The session id rides in the URL
+              not tested: proving it needs a running copy
+              of the app, which comes in a later version
+
+  ✗ Itten couldn’t test: the dev server at localhost:3000
     never answered
-  ● Erlang · 1 medium, 1 low · 1 proved, 1 couldn't test ·
-    partial
-    Left out: the admin routes, which need a signed-in user
-      Medium · 1
-      slow-orders     p95 410 ms at 400 users
-                      GET /orders
-                      Proved
-      Low · 1
-      pool-exhausted  The pool runs out of connections
-                      under load
-                      src/db.ts:3
-                      Couldn't test: the copy has one
-                      database connection"
+
+  ● Erlang proved 1 problem · 1 to review
+
+    Proved
+      medium  Slow orders
+              GET /orders
+              slow-orders
+              p95 410 ms at 400 users
+              Erlang saw it on the running copy of the app.
+
+    To review
+      low     Pool exhausted
+              src/db.ts:3
+              pool-exhausted
+              The pool runs out of connections under load
+              not tested: the copy has one database
+              connection
+
+    Not checked
+      Part of the folder
+      the admin routes, which need a signed-in user"
 `;
 
 exports[`every component > A run's result, opened with Ctrl+O at 80 columns 1`] = `
 "  31 of 31 · A run's result, opened with Ctrl+O
 
-  ● Kerckhoffs · 2 high, 1 medium · 3 couldn't test
-    Couldn't test: proving it needs a running copy of the app, which comes in
-    a later version
-      High · 2
-      sql-injection   SQL injection in the email field
-                      src/auth.ts:14
-                      Couldn't test
-      no-rate-limit   No limit on login attempts
-                      src/auth.ts:31
-                      Couldn't test
-      Medium · 1
-      session-in-url  The session id rides in the URL
-                      src/session.ts:8
-                      Couldn't test
-  ✗ Itten · couldn't test: the dev server at localhost:3000 never answered
-  ● Erlang · 1 medium, 1 low · 1 proved, 1 couldn't test · partial
-    Left out: the admin routes, which need a signed-in user
-      Medium · 1
-      slow-orders     p95 410 ms at 400 users
-                      GET /orders
-                      Proved
-      Low · 1
-      pool-exhausted  The pool runs out of connections under load
-                      src/db.ts:3
-                      Couldn't test: the copy has one database connection"
+  ● Kerckhoffs · 3 to review
+
+    To review
+      high    Sql injection    src/auth.ts:14
+              sql-injection
+              SQL injection in the email field
+      high    No rate limit    src/auth.ts:31
+              no-rate-limit
+              No limit on login attempts
+      medium  Session in url   src/session.ts:8
+              session-in-url
+              The session id rides in the URL
+              not tested: proving it needs a running copy of the app, which
+              comes in a later version
+
+  ✗ Itten couldn’t test: the dev server at localhost:3000 never answered
+
+  ● Erlang proved 1 problem · 1 to review
+
+    Proved
+      medium  Slow orders      GET /orders
+              slow-orders
+              p95 410 ms at 400 users
+              Erlang saw it on the running copy of the app.
+
+    To review
+      low     Pool exhausted   src/db.ts:3
+              pool-exhausted
+              The pool runs out of connections under load
+              not tested: the copy has one database connection
+
+    Not checked
+      Part of the folder       the admin routes, which need a signed-in user"
 `;
 
 exports[`every component > A run's result, opened with Ctrl+O at 120 columns 1`] = `
 "  31 of 31 · A run's result, opened with Ctrl+O
 
-  ● Kerckhoffs · 2 high, 1 medium · 3 couldn't test
-    Couldn't test: proving it needs a running copy of the app, which comes in
-    a later version
-      High · 2
-      sql-injection   SQL injection in the email field
-                      src/auth.ts:14
-                      Couldn't test
-      no-rate-limit   No limit on login attempts
-                      src/auth.ts:31
-                      Couldn't test
-      Medium · 1
-      session-in-url  The session id rides in the URL
-                      src/session.ts:8
-                      Couldn't test
-  ✗ Itten · couldn't test: the dev server at localhost:3000 never answered
-  ● Erlang · 1 medium, 1 low · 1 proved, 1 couldn't test · partial
-    Left out: the admin routes, which need a signed-in user
-      Medium · 1
-      slow-orders     p95 410 ms at 400 users
-                      GET /orders
-                      Proved
-      Low · 1
-      pool-exhausted  The pool runs out of connections under load
-                      src/db.ts:3
-                      Couldn't test: the copy has one database connection"
+  ● Kerckhoffs · 3 to review
+
+    To review
+      high    Sql injection    src/auth.ts:14
+              sql-injection
+              SQL injection in the email field
+      high    No rate limit    src/auth.ts:31
+              no-rate-limit
+              No limit on login attempts
+      medium  Session in url   src/session.ts:8
+              session-in-url
+              The session id rides in the URL
+              not tested: proving it needs a running copy of the app, which comes in a later version
+
+  ✗ Itten couldn’t test: the dev server at localhost:3000 never answered
+
+  ● Erlang proved 1 problem · 1 to review
+
+    Proved
+      medium  Slow orders      GET /orders
+              slow-orders
+              p95 410 ms at 400 users
+              Erlang saw it on the running copy of the app.
+
+    To review
+      low     Pool exhausted   src/db.ts:3
+              pool-exhausted
+              The pool runs out of connections under load
+              not tested: the copy has one database connection
+
+    Not checked
+      Part of the folder       the admin routes, which need a signed-in user"
 `;
 
 exports[`every component > Actions, one per inspector at 60 columns 1`] = `
@@ -475,7 +558,7 @@ exports[`every component > Background shells at 60 columns 1`] = `
     ⠋ Shell · pytest · running 18s
     ● Shell · npm run build · done (12s)
     ✗ Shell · npm run lint · exit 1 (19s)
-  ▸ ask on writes · ← 1 job      claude-opus-5-5 · no agent"
+  ▸ ask on writes · ← 1 job                 claude-opus-5-5"
 `;
 
 exports[`every component > Background shells at 80 columns 1`] = `
@@ -487,7 +570,7 @@ exports[`every component > Background shells at 80 columns 1`] = `
     ⠋ Shell · pytest · running 18s
     ● Shell · npm run build · done (12s)
     ✗ Shell · npm run lint · exit 1 (19s)
-  ▸ ask on writes · / for commands · ← 1 job         claude-opus-5-5 · no agent"
+  ▸ ask on writes (shift+tab) · / for commands · ← 1 job        claude-opus-5-5"
 `;
 
 exports[`every component > Background shells at 120 columns 1`] = `
@@ -499,7 +582,7 @@ exports[`every component > Background shells at 120 columns 1`] = `
     ⠋ Shell · pytest · running 18s
     ● Shell · npm run build · done (12s)
     ✗ Shell · npm run lint · exit 1 (19s)
-  ▸ ask on writes (shift+tab to cycle) · / for commands · ← 1 job                            claude-opus-5-5 · no agent"
+  ▸ ask on writes (shift+tab to cycle) · / for commands · ← 1 job                                       claude-opus-5-5"
 `;
 
 exports[`every component > Ctrl+C once at 60 columns 1`] = `
@@ -508,7 +591,7 @@ exports[`every component > Ctrl+C once at 60 columns 1`] = `
   ─────────────────────────────────────────────────────────
   >
   ─────────────────────────────────────────────────────────
-  press Ctrl+C again to exit     claude-opus-5-5 · no agent"
+  press Ctrl+C again to exit                claude-opus-5-5"
 `;
 
 exports[`every component > Ctrl+C once at 80 columns 1`] = `
@@ -517,7 +600,7 @@ exports[`every component > Ctrl+C once at 80 columns 1`] = `
   ─────────────────────────────────────────────────────────────────────────────
   >
   ─────────────────────────────────────────────────────────────────────────────
-  press Ctrl+C again to exit                         claude-opus-5-5 · no agent"
+  press Ctrl+C again to exit                                    claude-opus-5-5"
 `;
 
 exports[`every component > Ctrl+C once at 120 columns 1`] = `
@@ -526,7 +609,7 @@ exports[`every component > Ctrl+C once at 120 columns 1`] = `
   ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
   >
   ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-  press Ctrl+C again to exit                                                                 claude-opus-5-5 · no agent"
+  press Ctrl+C again to exit                                                                            claude-opus-5-5"
 `;
 
 exports[`every component > Diff at 60 columns 1`] = `
@@ -637,7 +720,7 @@ exports[`every component > Input box and hint line at 60 columns 1`] = `
   ─────────────────────────────────────────────────────────
   >
   ─────────────────────────────────────────────────────────
-  ▸ ask on writes                claude-opus-5-5 · no agent"
+  ▸ ask on writes · / for commands          claude-opus-5-5"
 `;
 
 exports[`every component > Input box and hint line at 80 columns 1`] = `
@@ -646,7 +729,7 @@ exports[`every component > Input box and hint line at 80 columns 1`] = `
   ─────────────────────────────────────────────────────────────────────────────
   >
   ─────────────────────────────────────────────────────────────────────────────
-  ▸ ask on writes (shift+tab) · / for commands       claude-opus-5-5 · no agent"
+  ▸ ask on writes (shift+tab) · / for commands                  claude-opus-5-5"
 `;
 
 exports[`every component > Input box and hint line at 120 columns 1`] = `
@@ -655,7 +738,7 @@ exports[`every component > Input box and hint line at 120 columns 1`] = `
   ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
   >
   ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-  ▸ ask on writes (shift+tab to cycle) · / for commands                                      claude-opus-5-5 · no agent"
+  ▸ ask on writes (shift+tab to cycle) · / for commands                                                 claude-opus-5-5"
 `;
 
 exports[`every component > Interrupted at 60 columns 1`] = `
@@ -697,7 +780,7 @@ exports[`every component > Parallel work under the input at 60 columns 1`] = `
     ● Kerckhoffs · proving · 3 of 7
     ● Erlang · ramping · 400 users
     ● Itten · cross-check · judging · 2 of 5 pages
-  ▸ ask on writes · ← 3 agents   claude-opus-5-5 · no agent"
+  ▸ ask on writes · esc · ← 3 agents        claude-opus-5-5"
 `;
 
 exports[`every component > Parallel work under the input at 80 columns 1`] = `
@@ -709,7 +792,7 @@ exports[`every component > Parallel work under the input at 80 columns 1`] = `
     ● Kerckhoffs · proving · 3 of 7
     ● Erlang · ramping · 400 users
     ● Itten · cross-check · judging · 2 of 5 pages
-  ▸ ask on writes · esc to interrupt · ← 3 agents    claude-opus-5-5 · no agent"
+  ▸ ask on writes (shift+tab) · esc to interrupt · ← 3 agents   claude-opus-5-5"
 `;
 
 exports[`every component > Parallel work under the input at 120 columns 1`] = `
@@ -721,7 +804,7 @@ exports[`every component > Parallel work under the input at 120 columns 1`] = `
     ● Kerckhoffs · proving · 3 of 7
     ● Erlang · ramping · 400 users
     ● Itten · cross-check · judging · 2 of 5 pages
-  ▸ ask on writes (shift+tab to cycle) · esc to interrupt · ← 3 agents                       claude-opus-5-5 · no agent"
+  ▸ ask on writes (shift+tab to cycle) · esc to interrupt · ← 3 agents                                  claude-opus-5-5"
 `;
 
 exports[`every component > Permission at 60 columns 1`] = `

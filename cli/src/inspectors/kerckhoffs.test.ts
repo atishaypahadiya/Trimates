@@ -181,3 +181,17 @@ describe('a Kerckhoffs scan of a project with secrets committed, through Trimate
     for (const line of body) expect(all).not.toContain(line);
   });
 });
+
+describe('a Kerckhoffs check that did not run', () => {
+  const parse = (kerckhoffs: Record<string, unknown>) =>
+    parseKerckhoffs({ code: 0, lines: [], report: JSON.stringify(report1([{ check: 'object-ownership', severity: 'info', file: 'apps/resolver/package.json', line: 18, message: 'Routes in Hono are not read.', kerckhoffs }])) }).findings[0]!;
+
+  it('is marked with what it left unjudged, as Kerckhoffs wrote it', () => {
+    expect(parse({ notJudged: { what: 'routes', framework: 'Hono' } }).notRun).toEqual({ what: 'routes', framework: 'Hono' });
+    expect(parse({ notJudged: { what: 'advisories', packages: 607 } }).notRun).toEqual({ what: 'advisories', packages: 607 });
+  });
+
+  it('is an ordinary finding when the mark is missing or not one Trimates knows', () => {
+    for (const bad of [{}, { notJudged: { what: 'routes' } }, { notJudged: { what: 'routes', framework: 'x'.repeat(41) } }, { notJudged: { what: 'advisories', packages: -1 } }, { notJudged: { what: 'pages' } }]) expect(parse(bad).notRun, JSON.stringify(bad)).toBeUndefined();
+  });
+});

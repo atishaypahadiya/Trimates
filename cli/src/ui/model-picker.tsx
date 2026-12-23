@@ -12,9 +12,13 @@ const NOT_CHAT = /embed|tts|whisper|dall-e|davinci|babbage|moderation|image|audi
 
 const PICKER_HINT = 'type to filter · ↑↓ to move · enter to switch · esc to keep the current model';
 
+// The row that leaves this provider's list for the choice of provider. No model's name holds a NUL.
+const ANOTHER = '\u0000another';
+const anotherRow = { value: ANOTHER, label: 'Another provider…' };
+
 type State = { name: 'loading' } | { name: 'list'; models: string[] } | { name: 'failed'; error: BrainError };
 
-export function ModelPicker({ brain, pick, onPick, onCancel }: { brain: Brain; pick?: string; onPick: (model: string) => void; onCancel: () => void }) {
+export function ModelPicker({ brain, pick, onPick, onAnother, onCancel }: { brain: Brain; pick?: string; onPick: (model: string) => void; onAnother: () => void; onCancel: () => void }) {
   const [state, setState] = useState<State>({ name: 'loading' });
   const [filter, setFilter] = useState('');
 
@@ -45,7 +49,7 @@ export function ModelPicker({ brain, pick, onPick, onCancel }: { brain: Brain; p
           {printable(state.error.message)}
         </Text>
         <Text dimColor>{hint(state.error)}</Text>
-        <Select options={[{ value: 'back', label: 'Back' }]} onSelect={onCancel} onCancel={onCancel} />
+        <Select options={[anotherRow, { value: 'back', label: 'Back' }]} onSelect={(v) => (v === ANOTHER ? onAnother() : onCancel())} onCancel={onCancel} />
       </Box>
     );
   return (
@@ -62,12 +66,15 @@ export function ModelPicker({ brain, pick, onPick, onCancel }: { brain: Brain; p
           key={filter}
           limit={10}
           numbers={false}
-          options={shown.map((m) => ({
-            value: m,
-            label: printable(modelName(m)),
-            ...(m === brain.model ? { detail: 'current' } : m === pick ? { detail: "Trimates' pick" } : {}),
-          }))}
-          onSelect={onPick}
+          options={[
+            ...shown.map((m) => ({
+              value: m,
+              label: printable(modelName(m)),
+              ...(m === brain.model ? { detail: 'current' } : m === pick ? { detail: "Trimates' pick" } : {}),
+            })),
+            anotherRow,
+          ]}
+          onSelect={(v) => (v === ANOTHER ? onAnother() : onPick(v))}
           onCancel={onCancel}
           hint={PICKER_HINT}
         />
@@ -75,7 +82,7 @@ export function ModelPicker({ brain, pick, onPick, onCancel }: { brain: Brain; p
         <>
           <Text dimColor>No model matches.</Text>
           <Text> </Text>
-          <Text dimColor>{PICKER_HINT}</Text>
+          <Select key={filter} numbers={false} options={[anotherRow]} onSelect={onAnother} onCancel={onCancel} hint={PICKER_HINT} />
         </>
       )}
     </Box>

@@ -11,6 +11,7 @@ import { ResponsesBrain } from '../brain/responses.js';
 import type { ConfigStore } from '../config/store.js';
 import type { KeyStore } from '../keys/keys.js';
 import { keepSecret } from '../term/errors.js';
+import { SIGN_IN_HEADERS, signInPage, type SignInPage } from './sign-in-page.js';
 
 export type ChatGPTEndpoints = { issuer: string; authorize: string; token: string; revoke: string; jwks: string; api: string };
 
@@ -95,33 +96,52 @@ export async function startSignIn(options: {
   const state = base64url(randomBytes(16));
   const nonce = base64url(randomBytes(16));
 
-  let finish!: (result: { ok: true; code: string; clientId: string } | { ok: false; error: SignInError }) => void;
-  const callback = new Promise<{ ok: true; code: string; clientId: string } | { ok: false; error: SignInError }>((resolve) => (finish = resolve));
+  // Says in the browser how the sign-in ended, and resolves once that page has been sent.
+  type Reply = (kind: SignInPage) => Promise<void>;
+  type Answer = { ok: true; code: string; clientId: string; reply: Reply } | { ok: false; error: SignInError; sent?: Promise<void> };
+  let finish!: (result: Answer) => void;
+  const callback = new Promise<Answer>((resolve) => (finish = resolve));
+  // How the sign-in ended in the browser, once known: a tab reloaded while it was being decided is shown
+  // the same page, and every page sent is waited for before the port closes.
+  let answered = false;
+  let ended!: (page: [number, SignInPage]) => void;
+  const final = new Promise<[number, SignInPage]>((resolve) => (ended = resolve));
+  const sends: Promise<void>[] = [];
 
   const server: Server = createServer((req, res) => {
     const url = new URL(req.url ?? '/', 'http://127.0.0.1');
-    const page = (status: number, text: string) => {
-      res.writeHead(status, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
-      res.end(`<!doctype html><meta charset="utf-8"><title>Trimates</title><p style="font:16px system-ui;margin:3em">${text}</p>`);
+    // Also resolves if the browser has gone, so a closed tab never holds up the sign-in.
+    const page = (status: number, kind: SignInPage) => {
+      const sent = new Promise<void>((resolve) => {
+        if (res.destroyed) return resolve();
+        res.once('close', resolve);
+        res.writeHead(status, { ...SIGN_IN_HEADERS, connection: 'close' });
+        res.end(signInPage(kind));
+      });
+      sends.push(sent);
+      return sent;
     };
-    if (url.pathname !== CALLBACK) return page(404, 'Nothing here.');
+    const decided = (status: number, kind: SignInPage) => (ended([status, kind]), page(status, kind));
+    if (url.pathname !== CALLBACK) return void page(404, 'missing');
     // Anything else on this machine could call the port: only the answer to this sign-in counts.
-    if (url.searchParams.get('state') !== state) return page(400, 'This is not the sign-in Trimates is waiting for.');
+    if (url.searchParams.get('state') !== state) return void page(400, 'mismatch');
+    if (answered) return void final.then(([status, kind]) => page(status, kind));
+    answered = true;
     const error = url.searchParams.get('error');
     if (error) {
-      page(200, 'Sign-in stopped. You can close this tab and go back to Trimates.');
-      return finish({ ok: false, error: new SignInError(error === 'access_denied' ? 'denied' : 'refused', url.searchParams.get('error_description') ?? error) });
+      const sent = decided(200, 'stopped');
+      return finish({ ok: false, error: new SignInError(error === 'access_denied' ? 'denied' : 'refused', url.searchParams.get('error_description') ?? error), sent });
     }
     const code = url.searchParams.get('code');
     const issued = url.searchParams.get('client_id');
     // A sign-in for a saved client must come back for that client, never another.
     const clientId = reg.clientId ?? issued;
     if (!code || !clientId || clientId === FIRST_SIGN_IN || (reg.clientId && issued && issued !== reg.clientId)) {
-      page(400, 'ChatGPT sent back an answer Trimates cannot use. Go back to Trimates and try again.');
-      return finish({ ok: false, error: new SignInError('refused', 'ChatGPT sent back an answer without a usable code or client.') });
+      const sent = decided(400, 'unusable');
+      return finish({ ok: false, error: new SignInError('refused', 'ChatGPT sent back an answer without a usable code or client.'), sent });
     }
-    page(200, 'Signed in. You can close this tab and go back to Trimates.');
-    finish({ ok: true, code, clientId });
+    // The browser waits: only the exchange below decides whether anyone is signed in.
+    finish({ ok: true, code, clientId, reply: (kind) => decided(kind === 'done' ? 200 : kind === 'stopped' ? 200 : 502, kind) });
   });
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject);
@@ -146,19 +166,35 @@ export async function startSignIn(options: {
 
   const done = (async () => {
     const timer = setTimeout(() => finish({ ok: false, error: new SignInError('timeout', 'The sign-in was not finished in ten minutes.') }), timeoutMs);
-    const stop = () => finish({ ok: false, error: new SignInError('cancelled', 'The sign-in was cancelled.') });
+    const cancelled = () => new SignInError('cancelled', 'The sign-in was cancelled.');
+    const stop = () => finish({ ok: false, error: cancelled() });
     signal.addEventListener('abort', stop);
+    // Esc after the browser came back ends the exchange too, so no one is signed in after saying stop.
+    const unlessStopped = <T>(work: Promise<T>) =>
+      Promise.race([work, new Promise<never>((_, reject) => (signal.aborted ? reject(cancelled()) : signal.addEventListener('abort', () => reject(cancelled()), { once: true })))]);
     try {
       const answer = await callback;
-      if (!answer.ok) throw answer.error;
+      if (!answer.ok) {
+        await answer.sent;
+        throw answer.error;
+      }
       // Saved before the exchange: the code can fail after the registration has succeeded.
       if (!reg.clientId) config.write({ ...config.read(), chatgpt: { ...reg, clientId: answer.clientId } });
-      const tokens = await tokenRequest(endpoints, { grant_type: 'authorization_code', client_id: answer.clientId, code: answer.code, code_verifier: verifier, redirect_uri: redirectUri, resource: RESOURCE });
-      return await credentialFrom(tokens, answer.clientId, { endpoints, nonce, now });
+      try {
+        const tokens = await unlessStopped(tokenRequest(endpoints, { grant_type: 'authorization_code', client_id: answer.clientId, code: answer.code, code_verifier: verifier, redirect_uri: redirectUri, resource: RESOURCE }, signal));
+        const credential = await unlessStopped(credentialFrom(tokens, answer.clientId, { endpoints, nonce, now }));
+        await answer.reply('done');
+        return credential;
+      } catch (error) {
+        await answer.reply(signal.aborted ? 'stopped' : 'failed');
+        throw signal.aborted ? cancelled() : error;
+      }
     } finally {
       clearTimeout(timer);
       signal.removeEventListener('abort', stop);
       server.close();
+      // A page still on its way gets a moment to arrive; then nothing holds the port.
+      await Promise.race([Promise.all(sends), new Promise((resolve) => setTimeout(resolve, 2000).unref())]);
       server.closeAllConnections();
     }
   })();
@@ -167,10 +203,10 @@ export async function startSignIn(options: {
 
 type TokenAnswer = { access_token?: unknown; refresh_token?: unknown; id_token?: unknown; expires_in?: unknown; scope?: unknown };
 
-async function tokenRequest(endpoints: ChatGPTEndpoints, form: Record<string, string>): Promise<TokenAnswer> {
+async function tokenRequest(endpoints: ChatGPTEndpoints, form: Record<string, string>, stop?: AbortSignal): Promise<TokenAnswer> {
   let res: Response;
   try {
-    res = await fetch(endpoints.token, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', accept: 'application/json' }, body: new URLSearchParams(form), signal: AbortSignal.timeout(30_000) });
+    res = await fetch(endpoints.token, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', accept: 'application/json' }, body: new URLSearchParams(form), signal: stop ? AbortSignal.any([stop, AbortSignal.timeout(30_000)]) : AbortSignal.timeout(30_000) });
   } catch (error) {
     throw new SignInError('network', `Trimates could not reach ChatGPT: ${(error as Error).message}`);
   }

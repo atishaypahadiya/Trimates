@@ -11,7 +11,11 @@
 //     ?api_key=${...}, &token=${...}, #access_token=${...},
 //     ?key=<a secret key>;
 //   - url.searchParams.set('key', ...) or .append, and
-//     new URLSearchParams({ api_key: ... });
+//     new URLSearchParams({ api_key: ... }) when it reaches a URL: in a
+//     template or string after ?, assigned to url.search, passed to new URL,
+//     or turned into a string that is. Sent as a body, as Cloudflare
+//     documents for Turnstile, it is not reported; where the code does not
+//     show where it goes, it is a warning, not an error;
 //   - axios's params option ({ params: { api_key: ... } }), which axios
 //     writes into the URL.
 // The value must be a secret: a secret key literal, an environment
@@ -107,13 +111,119 @@ export function queryParams(t) {
   return out;
 }
 
+// Text that ends inside the query of an address: a ? and no space after it.
+const QUERY_END = /\?[^\s#]*$/;
+
+// How the URLSearchParams expression at toks[a..b] is used: 'url', 'body',
+// 'unknown', or { name } when it is given to a name, whose uses decide.
+function useAt(toks, a, b) {
+  let s = a;
+  let e = b;
+  if (isPunct(toks[e + 1], '.') && isName(toks[e + 2], 'toString') && isPunct(toks[e + 3], '(') && isPunct(toks[e + 4], ')')) e += 4;
+  if (isPunct(toks[s - 1], '(') && isName(toks[s - 2], 'String') && isPunct(toks[e + 1], ')')) { s -= 2; e += 1; }
+  const one = toks[s - 1];
+  const two = toks[s - 2];
+  if (isPunct(one, '+') && (two?.type === 'str' || two?.type === 'tpl') && QUERY_END.test(two.value)) return 'url';
+  if (isPunct(one, '=') && isName(two, 'search') && isPunct(toks[s - 3], '.')) return 'url';
+  if (isPunct(one, ':') && isName(two, 'body') && (isPunct(toks[s - 3], '{') || isPunct(toks[s - 3], ','))) return 'body';
+  if (isPunct(one, '=') && two?.type === 'name' && !isPunct(toks[s - 3], '.')) return { name: two.value };
+  // An argument of new URL(...): the nearest unclosed bracket before it.
+  let depth = 0;
+  for (let k = s - 1; k >= 0; k--) {
+    const t = toks[k];
+    if (t.type !== 'punct') continue;
+    if (')]}'.includes(t.value)) depth++;
+    else if ('([{'.includes(t.value)) {
+      if (depth) { depth--; continue; }
+      return t.value === '(' && isName(toks[k - 1], 'URL') && isName(toks[k - 2], 'new') ? 'url' : 'unknown';
+    } else if (!depth && t.value === ';') break;
+  }
+  return 'unknown';
+}
+
+// Whether a hole of a template is the expression alone, or its toString() or String().
+const whole = (h, name) => (h.length === 1 && isName(h[0], name))
+  || (h.length === 5 && isName(h[0], name) && isPunct(h[1], '.') && isName(h[2], 'toString'))
+  || (h.length === 4 && isName(h[0], 'String') && isName(h[2], name));
+
+// URLSearchParams' own methods. A call to one that changes it, or reads only its keys, sends nothing anywhere;
+// one that reads its values sends nothing only when what it returns is thrown away. forEach hands every value
+// to a callback, so it is never one of these.
+const CHANGES = new Set(['set', 'append', 'delete', 'has', 'sort', 'keys']);
+const READS = new Set(['get', 'getAll', 'values', 'entries']);
+// Where a statement starts, and where one ends: only a ; or the end of the file ends one, since a brace may hold
+// an expression, as JSX's do. The edges of a template's hole are neither.
+const startsStatement = (t, inHole) => (t ? t.type === 'punct' && ';{}'.includes(t.value) : !inHole);
+const endsStatement = (t, inHole) => (t ? isPunct(t, ';') : !inHole);
+
+// The uses of a name in a token list, template holes included.
+function* usesOf(toks, name, inHole = false) {
+  for (let i = 0; i < toks.length; i++) {
+    const t = toks[i];
+    if (t.type === 'tpl') {
+      const pieces = t.value.split('${}');
+      let before = '';
+      for (let k = 0; k < t.holes.length; k++) {
+        before += pieces[k];
+        if (whole(t.holes[k], name)) yield QUERY_END.test(before) ? 'url' : 'unknown';
+        else yield* usesOf(t.holes[k], name, true);
+      }
+      continue;
+    }
+    if (!isName(t, name) || isPunct(toks[i - 1], '.')) continue;
+    // Its declaration, or a key of an object, is not a use of it.
+    if (isPunct(toks[i + 1], '=') || (isPunct(toks[i + 1], ':') && (isPunct(toks[i - 1], '{') || isPunct(toks[i - 1], ',')))) continue;
+    if (isPunct(toks[i + 1], '.') && toks[i + 2]?.type === 'name' && toks[i + 2].value !== 'toString' && isPunct(toks[i + 3], '(')) {
+      const m = toks[i + 2].value;
+      if (CHANGES.has(m)) continue;
+      const end = closing(toks, i + 3);
+      if (READS.has(m) && end > 0 && startsStatement(toks[i - 1], inHole) && endsStatement(toks[end + 1], inHole)) continue;
+      // What any other method returns is not the form, so where it goes says nothing of where the form goes.
+      yield 'unknown';
+      continue;
+    }
+    yield useAt(toks, i, i);
+  }
+}
+
+// Where new URLSearchParams(...) at toks[i] goes: 'url' when any use puts
+// it in a URL, 'body' when every use the file shows is a request body, and
+// 'unknown' otherwise. root is the whole file, for the names it is given to.
+function reachOf(toks, i, root, afterQuery) {
+  const a = isName(toks[i - 1], 'new') ? i - 1 : i;
+  const close = closing(toks, i + 1);
+  if (close < 0) return 'unknown';
+  // The whole of a template's hole, after a ?: ${new URLSearchParams({ ... })}, or its toString().
+  const end = isPunct(toks[close + 1], '.') && isName(toks[close + 2], 'toString') ? close + 4 : close;
+  if (afterQuery && a === 0 && end === toks.length - 1) return 'url';
+  const followed = new Set();
+  const follow = (use) => {
+    if (typeof use === 'string') return [use];
+    if (followed.has(use.name)) return [];
+    followed.add(use.name);
+    return [...usesOf(root, use.name)].flatMap(follow);
+  };
+  const uses = follow(useAt(toks, a, close));
+  if (uses.includes('url')) return 'url';
+  return uses.length && uses.every((u) => u === 'body') ? 'body' : 'unknown';
+}
+
 // Every parameter a URL is given in a token list, in the shapes the header
-// names: [{ at, param, toks, how, fragment, text }]. at is the token the
-// finding points to; text is the string the parameter is written in, when
-// it is one.
-export function* paramsIn(tokens) {
+// names: [{ at, param, toks, how, fragment, text, reach }]. at is the token
+// the finding points to; text is the string the parameter is written in,
+// when it is one; reach, for URLSearchParams, is where it goes (reachOf).
+// root and afterQuery are for the holes of a template, read in turn.
+export function* paramsIn(tokens, root = tokens, afterQuery = false) {
   for (let i = 0; i < tokens.length; i++) {
     const t = tokens[i];
+    if (t.type === 'tpl') {
+      const pieces = t.value.split('${}');
+      let before = '';
+      for (let k = 0; k < t.holes.length; k++) {
+        before += pieces[k];
+        yield* paramsIn(t.holes[k], root, QUERY_END.test(before));
+      }
+    }
     if (t.type === 'str' || t.type === 'tpl') {
       for (const q of queryParams(t)) yield { at: t, param: q.param, toks: q.toks, how: q.fragment ? 'in its fragment' : 'in its query string', fragment: q.fragment, text: t.value };
       // '...?name=' + value: the operand after the +, up to the next + or
@@ -149,7 +259,7 @@ export function* paramsIn(tokens) {
         const k = tokens[a];
         const name = k?.type === 'name' || k?.type === 'str' ? k.value : null;
         if (!name) continue;
-        yield { at: t, param: name, toks: isPunct(tokens[a + 1], ':') ? tokens.slice(a + 2, b + 1) : [k], how: isName(t, 'params') ? 'in the params axios writes into the URL' : 'in URLSearchParams', fragment: false };
+        yield { at: t, param: name, toks: isPunct(tokens[a + 1], ':') ? tokens.slice(a + 2, b + 1) : [k], how: isName(t, 'params') ? 'in the params axios writes into the URL' : 'in URLSearchParams', fragment: false, ...(isName(t, 'URLSearchParams') ? { reach: reachOf(tokens, i, root, afterQuery) } : {}) };
       }
     }
   }
@@ -167,15 +277,17 @@ export function run(root) {
     let tokens;
     try { tokens = tokenize(text, { jsx: /\.[jt]sx$/.test(file) }); } catch (e) { notes.push(`${file}: not read as JavaScript (${e.message})`); return; }
     const counts = {};
-    const report = (at, param, v, how, fragment = false) => {
+    const report = (at, param, v, how, fragment = false, unsure = false) => {
       counts[param] = (counts[param] ?? 0) + 1;
       const locations = [{ file, line: at.line, column: at.column }];
       findings.push(finding({
         specialist: 'kerckhoffs',
         check: CHECK,
-        severity: 'error',
+        ...(unsure ? { severity: 'warning' } : { severity: 'error' }),
         fingerprint: fingerprint(CHECK, file, param, String(counts[param])),
-        message: fragment
+        message: unsure
+          ? `${file}:${at.line} puts ${v.what} in URLSearchParams, as the ${param} parameter, and the code here does not show where it goes. Sent as the body of a POST it stays out of URLs; joined to an address, it is written to server and proxy logs and browser history, and sent to other sites in the Referer header. Check where it goes, and keep the secret in a header or the request body.`
+          : fragment
           ? `${file}:${at.line} puts ${v.what} into a URL, as the ${param} parameter ${how}. A fragment is not sent to the server, but it stays in browser history and every script on the page can read it, so the secret leaks to any of them. Return it in the body of a POST, or set it as a cookie (HttpOnly, Secure, SameSite); for OAuth, use the authorization code flow with PKCE instead of a token in the fragment.`
           : `${file}:${at.line} puts ${v.what} into a URL, as the ${param} parameter ${how}. URLs are written to server and proxy logs and browser history, and are sent to other sites in the Referer header, so the secret leaks to anyone who reads them. Send it in a header instead (Authorization, or the header the API documents, such as x-api-key), or in the request body.`,
         floor: 'security',
@@ -193,9 +305,9 @@ export function run(root) {
       }, { forbidden: v.value ? [v.value] : [] }));
     };
     for (const q of paramsIn(tokens)) {
-      if (!PARAM.test(q.param)) continue;
+      if (!PARAM.test(q.param) || q.reach === 'body') continue;
       const v = secretValue(q.toks, resolve, { file, text });
-      if (v) report(q.at, q.param, v, q.how, q.fragment);
+      if (v) report(q.at, q.param, v, q.how, q.fragment, q.reach === 'unknown');
     }
   });
   return { findings, run: { notes }, incomplete: gaps };

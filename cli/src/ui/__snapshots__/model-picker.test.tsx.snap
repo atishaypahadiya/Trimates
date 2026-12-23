@@ -10,6 +10,7 @@ exports[`/model > lists the provider's models, the current one first 1`] = `
     claude-sonnet-5-5
     claude-haiku-5-5
     claude-opus-5
+    Another provider…
 
   type to filter · ↑↓ to move · enter to switch · esc to keep the current model"
 `;

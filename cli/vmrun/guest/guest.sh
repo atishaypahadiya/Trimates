@@ -293,6 +293,40 @@ canary() {
   jq -e .holds "$OUT/.canary" >/dev/null || { echo "guest: the wall does not hold; not starting the app" >&2; jq . "$OUT/.canary" >&2; return 3; }
 }
 
+# Which processes answer on the app's port: every TCP socket listening in the VM, and for each one held by a
+# process of the app's unit, that process and its parents up to the unit's top, with their working folders and
+# arguments. Trimates decides which app started from this, not from the start command alone. The app owns
+# these processes and can write anything into them, so each folder and argument list goes out base64-encoded,
+# whole, and Trimates reads it as untrusted text.
+listeners() {
+  local port=$1 line lport pid p n=0
+  local -A taken=()
+  local socks='[]' procs='[]'
+  while IFS= read -r line; do
+    lport=$(awk '{ n = split($4, a, ":"); print a[n] }' <<<"$line")
+    [[ $lport =~ ^[0-9]+$ ]] || continue
+    local pids=() 
+    while IFS= read -r pid; do
+      grep -qs 'trimates-app\.service' "/proc/$pid/cgroup" && pids+=("$pid")
+    done < <(grep -o 'pid=[0-9]*' <<<"$line" | cut -d= -f2 | sort -un)
+    [[ ${#pids[@]} -gt 0 ]] || continue
+    socks=$(jq -c --argjson port "$lport" --argjson pids "$(printf '%s\n' "${pids[@]}" | jq -s .)" '. + [{ port: $port, pids: $pids }]' <<<"$socks")
+    for pid in "${pids[@]}"; do
+      p=$pid
+      while [[ -n $p && $p != 0 && -z ${taken[$p]:-} ]] && (( n < 64 )) && grep -qs 'trimates-app\.service' "/proc/$p/cgroup"; do
+        taken[$p]=1; n=$((n + 1))
+        local ppid cwd argv
+        ppid=$(awk '/^PPid:/ { print $2 }' "/proc/$p/status" 2>/dev/null || echo 0)
+        cwd=$(readlink -n "/proc/$p/cwd" 2>/dev/null | head -c 4096 | base64 -w0 || true)
+        argv=$(head -c 16384 "/proc/$p/cmdline" 2>/dev/null | base64 -w0 || true)
+        procs=$(jq -c --argjson pid "$p" --argjson ppid "${ppid:-0}" --arg cwd "$cwd" --arg argv "$argv" '. + [{ pid: $pid, ppid: $ppid, cwd: $cwd, argv: $argv }]' <<<"$procs")
+        p=$ppid
+      done
+    done
+  done < <(ss -Hltnp 2>/dev/null)
+  jq -n --argjson port "$port" --argjson sockets "$socks" --argjson procs "$procs" '{ port: $port, sockets: $sockets, procs: $procs }'
+}
+
 run_stage() {
   local dir port
   dir=$WORK/$(recipe '.dir // ""')
@@ -315,9 +349,17 @@ run_stage() {
   done
   jq -n --arg name start --argjson ms "$(( $(now_ms) - started ))" '{ name: $name, ms: $ms }' >> "$OUT/.phases"
   local app_log; app_log=$(journalctl -u trimates-app --no-pager -n 40 -o cat 2>/dev/null | tail -c 8000 || true)
+  # Before the probe, which might make the app start or stop servers of its own.
+  local listener=null
+  # A record that does not parse is none: run.json must still be written.
+  if [[ $ready == true ]]; then
+    listener=$(listeners "$port" 2>/dev/null) && jq -e 'type == "object"' >/dev/null 2>&1 <<<"$listener" || listener=null
+  fi
 
   local probe_exit=null
   if [[ $ready == true ]]; then
+    # The only line the launcher passes on from this stage: the app answers, so Trimates can say it is probing.
+    echo "guest: stage probe" >&2
     install -d -o "$PROBE_USER" -g "$PROBE_USER" -m 0700 /srv/probe
     # The probe reads the copy and writes only its own folder. Its arguments
     # come from the recipe as a list, never through a shell.
@@ -352,7 +394,7 @@ run_stage() {
 
   jq -n \
     --slurpfile recipe "$R" --slurpfile phases <(jq -s '.' "$OUT/.phases") --slurpfile canary "$OUT/.canary" \
-    --rawfile envRemoved "$OUT/.env-removed" --arg appLog "$app_log" --argjson ready "$ready" --argjson probeExit "$probe_exit" \
+    --rawfile envRemoved "$OUT/.env-removed" --arg appLog "$app_log" --argjson ready "$ready" --argjson probeExit "$probe_exit" --argjson listener "$listener" \
     --arg arch "$(uname -m)" --arg kernel "$(uname -r)" --arg node "$(node --version)" '
     { format: "trimates-vmrun/1",
       sha: $recipe[0].sha,
@@ -362,6 +404,7 @@ run_stage() {
       wall: $canary[0],
       phases: $phases[0],
       appStarted: $ready,
+      listener: $listener,
       appLog: (if $ready then null else $appLog end),
       probeExit: $probeExit }' > "$OUT/run.json"
   rm -f "$OUT"/.phases "$OUT"/.canary "$OUT"/.env-removed

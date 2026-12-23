@@ -22,7 +22,7 @@ const BEFORE = report([CORS, CSP]);
 const BEFORE3 = report([CORS, CSP, NOSNIFF]);
 const host: Finding[] = [{ rule: 'cors-origin', severity: 'high', file: 'server.js', line: 2, message: 'any origin may read it' }];
 const provedIn = (before: string) => {
-  const r = proveLive(before, 1, host, TEXT);
+  const r = proveLive(before, 1, host, TEXT, { started: '', ownerOf: () => '' });
   if ('error' in r) throw new Error(r.error);
   return r.findings.filter((f) => f.proof.state === 'proved');
 };
@@ -51,6 +51,7 @@ function world(script: Record<string, Move[]>, over: { files?: (vm: number) => {
   const tries: Record<string, number> = {};
   const log: string[] = [];
   const prompts: string[] = [];
+  const abouts: { rule: string; attempt: number }[] = [];
   const all = new Map<string, Commit>();
   const treeOf = (c: Commit[]) => c.map((x) => `${x.rule}:${x.move}:${x.attempt}`).join('|');
   const seen = () => {
@@ -69,8 +70,9 @@ function world(script: Record<string, Move[]>, over: { files?: (vm: number) => {
   };
   let vms = 0;
   const steps: FixSteps = {
-    async agent(prompt) {
+    async agent(prompt, about) {
       prompts.push(prompt);
+      abouts.push(about);
       const rule = /^Check: (.+)$/m.exec(prompt)![1]!;
       const attempt = (tries[rule] = (tries[rule] ?? 0) + 1);
       const move = script[rule]![attempt - 1] ?? 'miss';
@@ -123,12 +125,19 @@ function world(script: Record<string, Move[]>, over: { files?: (vm: number) => {
     },
     tell() {},
   };
-  return { steps, log, prompts };
+  return { steps, log, prompts, abouts };
 }
 
 const run = (w: ReturnType<typeof world>, signal?: AbortSignal, before = BEFORE) => fixLoop(provedIn(before).map(({ proof: _, inspector: __, ...f }) => f), before, TEXT, w.steps, signal, plansFor(before), COMPARED);
 
 describe('the fix loop', () => {
+  it('tells each call to the agent which finding it fixes and which attempt it is, so the screen can say so', async () => {
+    const w = world({ 'cors-origin': ['fix'], 'csp-missing': ['none', 'none', 'none'] });
+    await run(w);
+    expect(w.abouts.filter((a) => a.rule === 'cors-origin').map((a) => a.attempt)).toEqual([1]);
+    expect(w.abouts.filter((a) => a.rule === 'csp-missing').map((a) => a.attempt)).toEqual([1, 2, 3]);
+  });
+
   it('fixes every proved finding in one round when each attempt holds, with one commit each and one VM', async () => {
     const w = world({ 'cors-origin': ['fix'], 'csp-missing': ['fix'] });
     const r = await run(w);

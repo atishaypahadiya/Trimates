@@ -71,11 +71,11 @@ describe('a key never leaves the Keychain except to its provider', () => {
     await at(r, 'Paste your Anthropic API key.', paste(KEY));
     await at(r, `${KEY.length} characters`, '\r');
     await at(r, 'enter to start', '\r');
-    await at(r, /claude-opus-5-5 · no agent$/m, 'hello');
+    await at(r, /claude-opus-5-5$/m, 'hello');
     await shows(r, 'hello');
 
     expect(keychain.get('trimates/anthropic')).toBe(KEY);
-    await expect.poll(() => r.lastFrame()).toMatch(/claude-opus-5-5 · no agent$/m);
+    await expect.poll(() => r.lastFrame()).toMatch(/claude-opus-5-5$/m);
     expect(leaks(r.allFrames(), KEY), 'drawn on screen').toBe(false);
     expect(leaks(logged.join('\n'), KEY), 'logged').toBe(false);
     expect(leaks(readFileSync(join(home, 'config.json'), 'utf8'), KEY), 'in config.json').toBe(false);

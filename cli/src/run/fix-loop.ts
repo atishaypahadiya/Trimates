@@ -11,8 +11,8 @@ export type FixOutcome = { state: 'fixed'; checked: Checked } | { state: 'open';
 
 // What the loop does outside itself, each step on the run's checkout.
 export type FixSteps = {
-  // The coding agent, told to fix one finding in the checkout.
-  agent(prompt: string): Promise<{ done: true } | { error: string }>;
+  // The coding agent, told to fix one finding in the checkout: about says which, and which attempt this is.
+  agent(prompt: string, about: { rule: string; attempt: number }): Promise<{ done: true } | { error: string }>;
   commit(message: string): Promise<{ commit: string } | { unchanged: true } | { error: string }>;
   // Whatever the last attempt left in the checkout, gone.
   discard(): Promise<{ discarded: true } | { error: string }>;
@@ -248,7 +248,7 @@ export async function fixLoop(findings: Finding[], before: string, text: (s: str
       if (signal?.aborted) break;
       t.apart = false;
       tried.add(t);
-      const ran = await steps.agent(fixPrompt(t.finding, t.retry));
+      const ran = await steps.agent(fixPrompt(t.finding, t.retry), { rule: t.finding.rule, attempt: t.strikes + 1 });
       const made = 'error' in ran ? ran : await steps.commit(commitMessage(t.finding));
       if ('commit' in made) {
         t.state = 'pending';

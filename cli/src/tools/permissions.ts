@@ -14,7 +14,9 @@ export type Assessment =
 export type Decision = 'once' | 'always' | 'no';
 // title: the question, when it is not about running a command; cwd is left out when empty.
 // always: the words of the "don't ask again" answer, where the prefix alone would not say what it covers.
-export type PermissionRequest = { command: string; cwd: string; reason?: string; tier: 2 | 3; why?: string; prefix?: string; title?: string; always?: string };
+// facts: a short line each, label then text, drawn in place of the command and the reason, for a question
+// whose commands say less than what it reads, runs, changes and costs.
+export type PermissionRequest = { command: string; cwd: string; reason?: string; tier: 2 | 3; why?: string; prefix?: string; title?: string; always?: string; facts?: [string, string][] };
 
 const SHELLS = new Set(['sh', 'bash', 'zsh', 'fish', 'dash', 'ksh', 'csh', 'tcsh']);
 const INTERPRETERS = new Set(['python', 'python3', 'node', 'ruby', 'perl', 'php', 'bun', 'deno', ...SHELLS]);

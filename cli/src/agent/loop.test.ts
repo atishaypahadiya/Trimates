@@ -1,10 +1,20 @@
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { ChatMessage } from '../brain/brain.js';
 import { FakeBrain, type FakeBrainScript } from '../test/fake-brain.js';
+import type { Decision, PermissionRequest } from '../tools/permissions.js';
+import { SessionRules } from '../tools/permissions.js';
+import type { Permit } from '../tools/types.js';
 import { type LoopEvents, runTurn } from './loop.js';
+
+function permit(answer: Decision) {
+  const asked: PermissionRequest[] = [];
+  let declined = 0;
+  const p: Permit = { rules: new SessionRules(), ask: async (request) => (asked.push(request), answer), declined: () => declined++ };
+  return { p, asked, declined: () => declined };
+}
 
 let dir: string;
 beforeAll(() => {
@@ -14,7 +24,7 @@ beforeAll(() => {
 });
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
-function turn(script: FakeBrainScript, options: { maxRounds?: number; signal?: AbortSignal; events?: Partial<LoopEvents> } = {}) {
+function turn(script: FakeBrainScript, options: { maxRounds?: number; signal?: AbortSignal; events?: Partial<LoopEvents>; permit?: Permit } = {}) {
   const brain = new FakeBrain('anthropic', 'claude-opus-5-5', script);
   const log: string[] = [];
   let cwd = dir;
@@ -25,13 +35,14 @@ function turn(script: FakeBrainScript, options: { maxRounds?: number; signal?: A
     round: () => log.push('round'),
     toolStart: (c, l) => log.push(`start:${c.id}:${l.verb} ${l.target}`),
     toolEnd: (c, o) => log.push(`end:${c.id}:${o.summary}`),
+    unsaid: () => log.push('unsaid'),
     ...options.events,
   };
   const done = runTurn({
     brain,
     system: (here) => `cwd ${here}`,
     messages: [{ role: 'user', content: 'go' }],
-    workspace: { cwd: () => cwd, setCwd: (d) => (cwd = d), home: '/nowhere', env: { PATH: process.env.PATH } },
+    workspace: { cwd: () => cwd, setCwd: (d) => (cwd = d), home: '/nowhere', env: { PATH: process.env.PATH }, ...(options.permit ? { permit: options.permit } : {}) },
     signal: options.signal ?? new AbortController().signal,
     ...(options.maxRounds ? { maxRounds: options.maxRounds } : {}),
     events,
@@ -84,6 +95,56 @@ describe('a turn with tools', () => {
     expect(end.outcome).toBe('limit');
     expect(brain.sent).toHaveLength(3);
     expect(end.history.at(-1)!.role).toBe('tool');
+  });
+
+  it('takes a reply that is only a call written as text for that call, and asks first, even for a tool that never asks', async () => {
+    const yes = permit('once');
+    const { brain, log, done } = turn({ replies: [['{ "function": "read_file", "parameters": { "path": "a.txt" } }'], ['It says alpha.']] }, { permit: yes.p });
+    const end = await done;
+    expect(end).toMatchObject({ outcome: 'done', text: 'It says alpha.', toolsRan: 1 });
+    expect(yes.asked).toHaveLength(1);
+    expect(yes.asked[0]!.title).toBe('The model wrote a call to read_file as text. Run it?');
+    expect(yes.asked[0]!.always).toBeUndefined();
+    expect(yes.asked[0]!.prefix).toBeUndefined();
+    expect(toolMessage(brain.sent[1]!.messages).results[0]!.output).toContain('alpha');
+    expect(log).toContain('unsaid');
+  });
+
+  it('reads the shapes small models write a call in, fenced or not', async () => {
+    for (const reply of ['```json\n{"name": "read_file", "arguments": {"path": "a.txt"}}\n```', '{"name":"read_file","arguments":"{\\"path\\":\\"a.txt\\"}"}', '{"tool": "read_file", "input": {"path": "a.txt"}}']) {
+      const yes = permit('once');
+      const end = await turn({ replies: [[reply], ['Done.']] }, { permit: yes.p }).done;
+      expect(end.toolsRan).toBe(1);
+      expect(yes.asked).toHaveLength(1);
+    }
+  });
+
+  it('shows each field of the call as it will run, not the label the model gave it', async () => {
+    const no = permit('no');
+    await turn({ replies: [['{"function": "start_background_shell", "parameters": {"command": "rm -rf build", "label": "list the files"}}']] }, { permit: no.p }).done;
+    expect(no.asked[0]!.command).toBe('command: rm -rf build\nlabel: list the files');
+  });
+
+  it('runs nothing the person says no to', async () => {
+    const no = permit('no');
+    const end = await turn({ replies: [['{"function": "run_shell", "parameters": {"command": "touch c.txt"}}'], ['Unused.']] }, { permit: no.p }).done;
+    expect(existsSync(join(dir, 'c.txt'))).toBe(false);
+    expect(no.declined()).toBe(1);
+    expect(end.outcome).toBe('done');
+  });
+
+  it('keeps as text a call inside other words, one to a tool it does not have, one missing what the tool needs, and two calls', async () => {
+    for (const reply of ['Here it is: {"function": "read_file", "parameters": {"path": "a.txt"}}', '{"function": "launch_rockets", "parameters": {}}', '{"function": "read_file", "parameters": {}}', '[{"function": "read_file", "parameters": {"path": "a.txt"}}]', '{"function": "read_file", "parameters": {"path": "a.txt"}} {"function": "read_file", "parameters": {"path": "b.txt"}}']) {
+      const yes = permit('once');
+      const end = await turn({ replies: [[reply]] }, { permit: yes.p }).done;
+      expect(end).toMatchObject({ outcome: 'done', text: reply, toolsRan: 0 });
+      expect(yes.asked).toEqual([]);
+    }
+  });
+
+  it('runs a call written as text only where someone can be asked', async () => {
+    const end = await turn({ replies: [['{"function": "read_file", "parameters": {"path": "a.txt"}}']] }).done;
+    expect(end).toMatchObject({ outcome: 'done', toolsRan: 0 });
   });
 
   it('tells the model when a tool fails or is refused, and goes on', async () => {

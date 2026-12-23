@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { closeSync, constants, type Dirent, fstatSync, lstatSync, openSync, readdirSync, readFileSync, readSync, realpathSync } from 'node:fs';
 import { isAbsolute, join, sep } from 'node:path';
+import { readGit } from '../tools/shell.js';
 import type { Located } from './types.js';
 
 // What an inspector may say about a value it read is the key and the file, never the value (cli/CONTRACT.md).
@@ -52,19 +53,37 @@ function closed(raw: string): boolean {
   return slashes % 2 === 0;
 }
 
+// The files and folders the repository around folder tracks, as written from its top and from folder: what a
+// finding names, and no secret. Nothing outside a repository.
+type IsPath = (s: string) => boolean;
+const NO_PATHS: IsPath = () => false;
+function trackedPaths(folder: string): IsPath {
+  const paths = new Set<string>();
+  for (const args of [['ls-files', '-z', '--full-name', '--', ':/'], ['ls-files', '-z']]) {
+    const listed = readGit(['-c', 'core.quotePath=false', ...args], folder);
+    if (listed === undefined) return NO_PATHS;
+    for (const file of listed.split('\0').filter(Boolean)) {
+      const parts = file.split('/');
+      for (let n = 1; n <= parts.length; n++) paths.add(parts.slice(0, n).join('/'));
+    }
+  }
+  return (s) => paths.has(s.replace(/\/$/, ''));
+}
+
 // Everything in one file that is to be hidden. Each line whole, as an inspector that says a line back says
 // it. Assignments as Erlang reads them, and as other grammars do (KEY: value, a key with a dot or a dash, an
 // inline comment, a commented-out line). And every other run of 8 or more characters on any line, except what
-// a finding may name: an env file's name, and a key the file assigns on a line of its own, not commented
-// out. From the first quoted value that does not plainly end on its line, no later line names a key: where a
-// value ends is then a guess, and a wrong guess must hide more, never less.
-function secretsIn(text: string): string[] {
+// a finding may name: an env file's name, a key the file assigns on a line of its own, not commented out, and
+// a file or folder the repository tracks. A value given to a key is hidden whatever it looks like. From the
+// first quoted value that does not plainly end on its line, no later line names a key: where a value ends is
+// then a guess, and a wrong guess must hide more, never less.
+function secretsIn(text: string, isPath: IsPath = NO_PATHS): string[] {
   const secrets: string[] = [];
   const keys = new Set<string>();
   let unsure = false;
   const lines = text.split(/\r?\n/);
   for (const line of lines) {
-    if (line.trim().length >= 8) secrets.push(line.trim());
+    if (line.trim().length >= 8 && !isPath(line.trim())) secrets.push(line.trim());
     const m = /^\s*(#?)\s*(?:export\s+)?([A-Za-z_][\w.-]*)\s*[=:]\s*(.*)$/.exec(line);
     if (!m) continue;
     if (!m[1] && !unsure) keys.add(m[2]!);
@@ -75,7 +94,7 @@ function secretsIn(text: string): string[] {
   for (const line of lines)
     for (const token of line.split(/[\s=:"'`#,;()[\]{}<>]+/)) {
       const t = token.replace(/[.,;!?]+$/, '');
-      if (!ordinary(t) && !keys.has(t) && !/^\.env\b/i.test(t)) secrets.push(t);
+      if (!ordinary(t) && !keys.has(t) && !/^\.env\b/i.test(t) && !isPath(t)) secrets.push(t);
     }
   return secrets;
 }
@@ -92,6 +111,7 @@ export function exampleValues(folder: string): Examples {
   }
   const values = new Set<string>();
   const files: ExampleFile[] = [];
+  const isPath = names.some(isEnvExample) ? trackedPaths(folder) : NO_PATHS;
   for (const name of names.filter(isEnvExample).sort()) {
     let bytes: Buffer;
     try {
@@ -104,7 +124,7 @@ export function exampleValues(folder: string): Examples {
       return { unsafe: `${name} could not be read (${(error as NodeJS.ErrnoException).code ?? 'error'})` };
     }
     files.push({ name, sha256: createHash('sha256').update(bytes).digest('hex') });
-    for (const part of secretsIn(bytes.toString('utf8'))) values.add(part);
+    for (const part of secretsIn(bytes.toString('utf8'), isPath)) values.add(part);
   }
   return { values: [...values].sort((a, b) => b.length - a.length), files };
 }
@@ -151,6 +171,7 @@ const longestFirst = (values: Set<string>) => [...values].sort((a, b) => b.lengt
 // runs, to be hidden in all it says.
 export function envFileValues(folder: string): string[] {
   const values = new Set<string>();
+  let isPath: IsPath | undefined;
   const queue = [folder];
   let dirs = 0;
   let files = 0;
@@ -169,7 +190,8 @@ export function envFileValues(folder: string): string[] {
       else if (e.isFile() && ENV_FILE.test(e.name) && files < MAX_FILES) {
         files++;
         const text = head(join(dir, e.name), MAX_ENV_BYTES);
-        if (text !== undefined) for (const part of secretsIn(text)) values.add(part);
+        isPath ??= trackedPaths(folder);
+        if (text !== undefined) for (const part of secretsIn(text, isPath)) values.add(part);
       }
     }
   }
@@ -181,6 +203,7 @@ export function envFileValues(folder: string): string[] {
 // Only a plain file inside the folder, never through a link.
 export function locatedValues(folder: string, located: Located[]): string[] {
   const values = new Set<string>();
+  let isPath: IsPath | undefined;
   let root: string;
   try {
     root = realpathSync.native(folder);
@@ -200,7 +223,7 @@ export function locatedValues(folder: string, located: Located[]): string[] {
     if (line === undefined) continue;
     const span = at.column && at.length ? line.slice(at.column - 1, at.column - 1 + at.length) : undefined;
     if (span && span.length === at.length && (!at.prefix || span.startsWith(at.prefix))) for (const part of partsOf(span)) values.add(part);
-    else for (const part of secretsIn(line.slice(0, MAX_LINE_READ))) values.add(part);
+    else for (const part of secretsIn(line.slice(0, MAX_LINE_READ), (isPath ??= trackedPaths(folder)))) values.add(part);
   }
   return longestFirst(values);
 }

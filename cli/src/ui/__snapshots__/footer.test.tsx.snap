@@ -1,37 +1,37 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
 exports[`the footer > fits one row at 60 columns in every state, right side flush 1`] = `
-"idle                            |▸ ask on writes                claude-opus-5-5 · no agent|
-running                         |▸ ask on writes · esc          claude-opus-5-5 · no agent|
-auto, running, jobs             |▸▸ auto mode on · ← 3 jobs     claude-opus-5-5 · no agent|
-read-only, agents, full context |▸ read-only · ← 2 agents  91% ctx · claude-op… · no agent|
-everything, on a ChatGPT plan   |▸▸ auto mode on  78% ctx · gpt-5.5… · Using ChatGPT plan…|
-notice                          |press Ctrl+C again to exit     claude-opus-5-5 · no agent|"
+"idle                            |▸ ask on writes · / for commands          claude-opus-5-5|
+running                         |▸ ask on writes · esc to interrupt        claude-opus-5-5|
+auto, running, jobs             |▸▸ auto mode on · esc · ← 3 jobs          claude-opus-5-5|
+read-only, agents, full context |▸ read-only · ← 2 agents        91% ctx · claude-opus-5-5|
+everything, on a ChatGPT plan   |▸▸ auto mode on   78% ctx · gpt-5.5… · Using ChatGPT plan|
+notice                          |press Ctrl+C again to exit                claude-opus-5-5|"
 `;
 
 exports[`the footer > fits one row at 80 columns in every state, right side flush 1`] = `
-"idle                            |▸ ask on writes (shift+tab) · / for commands       claude-opus-5-5 · no agent|
-running                         |▸ ask on writes (shift+tab) · esc to interrupt     claude-opus-5-5 · no agent|
-auto, running, jobs             |▸▸ auto mode on · esc to interrupt · ← 3 jobs      claude-opus-5-5 · no agent|
-read-only, agents, full context |▸ read-only · ← 2 agents                 91% ctx · claude-opus-5-5 · no agent|
-everything, on a ChatGPT plan   |▸▸ auto mode on            78% ctx · gpt-5.5… · Using ChatGPT plan · no agent|
-notice                          |press Ctrl+C again to exit                         claude-opus-5-5 · no agent|"
+"idle                            |▸ ask on writes (shift+tab) · / for commands                  claude-opus-5-5|
+running                         |▸ ask on writes (shift+tab) · esc to interrupt                claude-opus-5-5|
+auto, running, jobs             |▸▸ auto mode on (shift+tab) · esc to interrupt · ← 3 jobs     claude-opus-5-5|
+read-only, agents, full context |▸ read-only · / for commands · ← 2 agents           91% ctx · claude-opus-5-5|
+everything, on a ChatGPT plan   |▸▸ auto mode on · ← 1 job, 2 agents  78% ctx · gpt-5.5-… · Using ChatGPT plan|
+notice                          |press Ctrl+C again to exit                                    claude-opus-5-5|"
 `;
 
 exports[`the footer > fits one row at 105 columns in every state, right side flush 1`] = `
-"idle                            |▸ ask on writes (shift+tab to cycle) · / for commands                       claude-opus-5-5 · no agent|
-running                         |▸ ask on writes (shift+tab to cycle) · esc to interrupt                     claude-opus-5-5 · no agent|
-auto, running, jobs             |▸▸ auto mode on (shift+tab to cycle) · esc to interrupt · ← 3 jobs          claude-opus-5-5 · no agent|
-read-only, agents, full context |▸ read-only (shift+tab to cycle) · / for commands · ← 2 agents    91% ctx · claude-opus-5-5 · no agent|
-everything, on a ChatGPT plan   |▸▸ auto mode on · ← 1 job, 2 agents  78% ctx · gpt-5.5-codex-max-long… · Using ChatGPT plan · no agent|
-notice                          |press Ctrl+C again to exit                                                  claude-opus-5-5 · no agent|"
+"idle                            |▸ ask on writes (shift+tab to cycle) · / for commands                                  claude-opus-5-5|
+running                         |▸ ask on writes (shift+tab to cycle) · esc to interrupt                                claude-opus-5-5|
+auto, running, jobs             |▸▸ auto mode on (shift+tab to cycle) · esc to interrupt · ← 3 jobs                     claude-opus-5-5|
+read-only, agents, full context |▸ read-only (shift+tab to cycle) · / for commands · ← 2 agents               91% ctx · claude-opus-5-5|
+everything, on a ChatGPT plan   |▸▸ auto mode on · ← 1 job, 2 agents  78% ctx · gpt-5.5-codex-max-long-context-pr… · Using ChatGPT plan|
+notice                          |press Ctrl+C again to exit                                                             claude-opus-5-5|"
 `;
 
 exports[`the footer > fits one row at 120 columns in every state, right side flush 1`] = `
-"idle                            |▸ ask on writes (shift+tab to cycle) · / for commands                                      claude-opus-5-5 · no agent|
-running                         |▸ ask on writes (shift+tab to cycle) · esc to interrupt                                    claude-opus-5-5 · no agent|
-auto, running, jobs             |▸▸ auto mode on (shift+tab to cycle) · esc to interrupt · ← 3 jobs                         claude-opus-5-5 · no agent|
-read-only, agents, full context |▸ read-only (shift+tab to cycle) · / for commands · ← 2 agents                   91% ctx · claude-opus-5-5 · no agent|
-everything, on a ChatGPT plan   |▸▸ auto mode on · ← 1 job, 2 agents  78% ctx · gpt-5.5-codex-max-long-context-preview · Using ChatGPT plan · no agent|
-notice                          |press Ctrl+C again to exit                                                                 claude-opus-5-5 · no agent|"
+"idle                            |▸ ask on writes (shift+tab to cycle) · / for commands                                                 claude-opus-5-5|
+running                         |▸ ask on writes (shift+tab to cycle) · esc to interrupt                                               claude-opus-5-5|
+auto, running, jobs             |▸▸ auto mode on (shift+tab to cycle) · esc to interrupt · ← 3 jobs                                    claude-opus-5-5|
+read-only, agents, full context |▸ read-only (shift+tab to cycle) · / for commands · ← 2 agents                              91% ctx · claude-opus-5-5|
+everything, on a ChatGPT plan   |▸▸ auto mode on · esc · ← 1 job, 2 agents       78% ctx · gpt-5.5-codex-max-long-context-preview · Using ChatGPT plan|
+notice                          |press Ctrl+C again to exit                                                                            claude-opus-5-5|"
 `;

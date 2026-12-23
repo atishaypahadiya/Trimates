@@ -4,13 +4,15 @@ import type { Brain } from '../../brain/brain.js';
 import type { BrainChoice } from '../../config/store.js';
 import type { Services } from '../../services.js';
 import { Select } from '../select.js';
+import { printable } from '../printable.js';
 import { ApiKeySetup } from './api-key.js';
 import { ChatGPTSetup } from './chatgpt.js';
 import { LocalSetup } from './local.js';
 
 type Way = 'choose' | 'chatgpt' | 'api' | 'local';
 
-export function Setup({ services, restart, onDone }: { services: Services; restart?: Extract<BrainChoice, { kind: 'local' }>; onDone: (brain: Brain) => void }) {
+// keep: the model in use when the person came here from /model, which Esc goes back to.
+export function Setup({ services, restart, onDone, keep }: { services: Services; restart?: Extract<BrainChoice, { kind: 'local' }>; onDone: (brain: Brain) => void; keep?: { name: string; back: () => void } }) {
   const [way, setWay] = useState<Way>(restart ? 'local' : 'choose');
   if (way === 'chatgpt') return <ChatGPTSetup services={services} onDone={onDone} onBack={() => setWay('choose')} />;
   if (way === 'api') return <ApiKeySetup services={services} onDone={onDone} onBack={() => setWay('choose')} />;
@@ -27,6 +29,7 @@ export function Setup({ services, restart, onDone }: { services: Services; resta
           { value: 'local' as const, label: 'Local model', detail: 'llama-server, LM Studio, Ollama' },
         ]}
         onSelect={setWay}
+        {...(keep ? { onCancel: keep.back, hint: `↑↓ or a number to choose · enter to confirm · esc to keep ${printable(keep.name)}` } : {})}
       />
     </Box>
   );
