@@ -224,6 +224,7 @@ function mapMethod(ev, o, k) {
     case 'has': return nat(k, (e, args) => (isStr(args[0]) && !o.open ? con(map.has(args[0].v)) : !o.open && args[0]?.k === 'tpl' && map.size && ![...map.keys()].some((w) => typeof w !== 'string' || could(args[0], w)) ? con(false) : x({ name: 'has', recv: x({ name: 'Map', store: o }), args, call: true, store: true, among: !o.open })));
     case 'set': case 'add': return nat(k, (e, args) => { if (!e.trace && args[0] && (args[0].k !== 'x' && args[0].k !== 'any' && args[0].k !== 'tpl')) e.put(map, keyOf(args[0]), k === 'add' ? args[0] : args[1] ?? UNDEF); else e.field(o, 'open', true); return o; });
     case 'delete': case 'clear': return nat(k, (e, [key], node) => {
+      if (o.of) e.field(o, 'of', undefined);
       if (e.trace || k === 'delete' && !map.has(keyOf(key ?? UNDEF)) && [...map.values()].some(builds) && key?.k !== 'c') { if (!e.trace) e.lost('a table that builds the app is changed where this reader cannot tell', node, { mount: true }); e.field(o, 'open', true); return con(true); }
       for (const at of k === 'clear' ? [...map.keys()] : [keyOf(key ?? UNDEF)]) if (map.has(at)) { e.taken([map.get(at)], node); e.cut(map, at); }
       return con(true);
@@ -232,7 +233,7 @@ function mapMethod(ev, o, k) {
     case 'values': return nat(k, () => arr([...map.values()], o.open));
     case 'entries': return nat(k, () => arr([...map].map(([a, b]) => arr([ofKey(a), b])), o.open));
     case 'forEach': return nat(k, (e, [f], node) => { if (f) for (const [a, b] of map) e.call(f, [b, ofKey(a)], node); return UNDEF; });
-    case 'size': return o.open ? x({ name: 'size' }) : con(map.size);
+    case 'size': return o.open ? x({ name: 'size', ...(o.of && { unique: o.of }) }) : con(map.size);
     default: return null;
   }
 }

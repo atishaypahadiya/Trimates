@@ -33,7 +33,7 @@ import { closing, isName, isPunct, flat, dottedFrom } from '../lib/js.js';
 import { perFile, decode } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
 import { parameters, judgeApps, accesses, authAt, adminAt, isCaller, credential, dataOp, answers, found, opaque, place, find, filters } from '../lib/app/judge.js';
-import { isStr, settled, within } from '../lib/app/values.js';
+import { chain, isStr, settled, within } from '../lib/app/values.js';
 import { apps } from '../lib/app/index.js';
 import { checked } from '../lib/extension.js';
 
@@ -253,6 +253,20 @@ const ties = (facts, about, record = null, many = false) => [...facts].some((f) 
   // That the record is there says nothing of whose it is.
   return sides.some((v) => find(v, (w) => isCaller(w) && !readFrom(w, record), (w) => w === record)) && sides.some((v) => find(v, about));
 });
+// if (rows.length !== ids.length) return 404, where rows are those of the ids
+// that are the caller's: as many as were asked for, so every one of them is.
+const sameList = (w, id) => !!w.src && partOf(id, w);
+function allTheirs(facts, id, table) {
+  // A join may give one row twice, and so the count of one that is not theirs.
+  const joined = (v) => chain(v).some((l) => /join/i.test(l.name ?? ''));
+  const query = (v) => { const at = v?.k !== 'x' ? null : v.name === 'length' ? v.recv : v.name === 'count' ? v : null; const op = at && !joined(at) && dataOp(at); return op && !op.write && op.table === table && !op.sql ? op : null; };
+  const counted = (v) => v?.k === 'x' && (v.name === 'length' && !!v.recv && sameList(v.recv, id) || !!v.unique && sameList(v.unique, id));
+  return [...facts].some((f) => {
+    const [a, b] = f.eq && f.t ? f.eq : !f.t && f.v?.op === '<' ? f.v.deps : !f.t && f.v?.op === '>' ? [...f.v.deps].reverse() : [];
+    const pairs = f.eq ? [[a, b], [b, a]] : [[a, b]];
+    return pairs.some(([rows, ids]) => { const op = query(rows); return !!op && counted(ids) && asked(op).some((v) => scopes(v, (w) => isCaller(w), id)) && asked(op).some((v) => scopes(v, (w) => sameList(w, id), id)); });
+  });
+}
 // Whether every way a record goes into an answer is one where it was tied.
 function shown(v, record, facts, about, depth = 0) {
   const o = settled(v);
@@ -401,7 +415,7 @@ function judge(r, unknown, columnsOf, owned) {
     const gave = new Set(all.filter((q) => q.i < i && q.op.write && /^(?:insert|create|upsert|save|add|put)/i.test(q.op.verb) && q.op.rows.some(callerIn)).map((q) => q.op.table));
     const less = (facts) => (gave.size ? [...facts].filter((f) => !(f.eq ?? [f.v]).some((v) => v && find(v, (w) => !!w.call && gave.has(dataOp(w)?.table)))) : facts);
     const many = /ids$/i.test(id.src?.path.findLast((p) => !/^(?:\d+|\*|\[\])$/.test(p)) ?? '');
-    if (ties(less(e.facts), about, row ?? e.v, many)) continue;
+    if (ties(less(e.facts), about, row ?? e.v, many) || id.src && allTheirs(e.facts, id, op.table)) continue;
     if (session) { unknown(`the caller is given to the database first, and whether a policy on ${op.table ?? 'the table'} uses it could not be told`); continue; }
     const cols = columnsOf(op);
     const people = PEOPLE.test(op.table ?? '');

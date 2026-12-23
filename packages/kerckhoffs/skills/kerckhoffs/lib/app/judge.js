@@ -580,6 +580,9 @@ export function operations(trace) {
     .map(({ e, i }) => { const op = dataOp(e.v); return { e, i, op: op?.call === 'save' ? { ...op, rows: [...op.rows, ...saved(trace, i, e.v)] } : op }; });
   return trace.operations;
 }
+// What a browser signs up to be sent, which nobody pays for.
+const PUSHED = /(?:^|_|[a-z])(?:push|sw|service_?worker|web_?push)_?subscriptions?$/i;
+export const unpushed = (text, op) => (PUSHED.test(op?.table ?? '') ? text.replace(/subscriptions?/gi, '') : text);
 export const accesses = (trace) => operations(trace).filter((o) => o.op);
 export const writes = (trace) => accesses(trace).filter((o) => o.op.write);
 // What a route's handler writes itself: middleware before it writes for

@@ -11082,3 +11082,340 @@ app.get('/api/shop', async (c) => {
   return c.json(await res.json())
 })
 export default app
+@@ shared v1
+{"name":"t","type":"module","dependencies":{"hono":"^4.7.0"}}
+@@ shared v2
+export const hashPassword = async (p: string) => { const salt = crypto.getRandomValues(new Uint8Array(16)); const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(p), 'PBKDF2', false, ['deriveBits']); return btoa(String.fromCharCode(...salt, ...new Uint8Array(await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations: 600000 }, key, 256)))) }
+@@ app h-cd-plan-status | client-derived-value
+@@ file package.json = v1
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { drizzle } from 'drizzle-orm/d1'
+import { and, eq, inArray } from 'drizzle-orm'
+import { sqliteTable, text, integer } from 'drizzle-orm/sqlite-core'
+const files = sqliteTable('files', { id: text('id').primaryKey(), userId: text('user_id').notNull(), noteId: text('note_id'), sort: integer('sort') })
+const pushSubscriptions = sqliteTable('push_subscriptions', { id: text('id').primaryKey(), userId: text('user_id').notNull(), endpoint: text('endpoint'), p256dh: text('p256dh'), status: text('status') })
+const subscriptions = sqliteTable('subscriptions', { id: text('id').primaryKey(), userId: text('user_id').notNull(), plan: text('plan'), status: text('status') })
+const app = new Hono<{ Bindings: { DB: D1Database; JWT_SECRET: string } }>()
+app.use('/api/*', (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next))
+app.put('/api/plans/:id', async (c) => {
+  const me = c.get('jwtPayload').sub as string
+  const { status } = await c.req.json<{ status: string }>()
+  if (status !== 'active' && status !== 'inactive') return c.json({ error: 'Bad status' }, 400)
+  await drizzle(c.env.DB).update(subscriptions).set({ status }).where(and(eq(subscriptions.id, c.req.param('id')), eq(subscriptions.userId, me)))
+  return c.json({ ok: true })
+})
+export default app
+@@ app h-cd-setup-role | client-derived-value
+@@ file package.json = v1
+@@ file src/hash.ts = v2
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { z } from 'zod'
+import { hashPassword } from './hash'
+const app = new Hono<{ Bindings: { DB: D1Database; SETUP_TOKEN: string } }>()
+const Setup = z.object({ admin: z.object({ name: z.string().max(80), password: z.string().min(12).max(200) }), role: z.string().max(20).optional() })
+app.post('/setup', async (c) => {
+  if (c.req.header('Authorization') !== `Bearer ${c.env.SETUP_TOKEN}`) return c.json({ error: 'Unauthorized' }, 401)
+  const { admin, role } = Setup.parse(await c.req.json())
+  await c.env.DB.prepare('INSERT INTO users (name, hash, role) VALUES (?, ?, ?)').bind(admin.name, await hashPassword(admin.password), role).run()
+  return c.json({ ok: true })
+})
+export default app
+@@ app h-oo-count-anyones | object-ownership
+@@ file package.json = v1
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { drizzle } from 'drizzle-orm/d1'
+import { and, eq, inArray } from 'drizzle-orm'
+import { sqliteTable, text, integer } from 'drizzle-orm/sqlite-core'
+const files = sqliteTable('files', { id: text('id').primaryKey(), userId: text('user_id').notNull(), noteId: text('note_id'), sort: integer('sort') })
+const pushSubscriptions = sqliteTable('push_subscriptions', { id: text('id').primaryKey(), userId: text('user_id').notNull(), endpoint: text('endpoint'), p256dh: text('p256dh'), status: text('status') })
+const subscriptions = sqliteTable('subscriptions', { id: text('id').primaryKey(), userId: text('user_id').notNull(), plan: text('plan'), status: text('status') })
+const app = new Hono<{ Bindings: { DB: D1Database; JWT_SECRET: string } }>()
+app.use('/api/*', (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next))
+app.put('/api/files/sort', async (c) => {
+  const me = c.get('jwtPayload').sub as string
+  const { ids } = await c.req.json<{ ids: string[] }>()
+  if (!Array.isArray(ids) || ids.length > 50) return c.json({ error: 'Bad ids' }, 400)
+  const db = drizzle(c.env.DB)
+  const rows = await db.select().from(files).where(inArray(files.id, ids))
+  if (rows.length !== ids.length) return c.json({ error: 'Not found' }, 404)
+  await Promise.all(ids.map((id, sort) => db.update(files).set({ sort }).where(eq(files.id, id))))
+  return c.json({ ok: true })
+})
+export default app
+@@ app h-oo-count-some | object-ownership
+@@ file package.json = v1
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { drizzle } from 'drizzle-orm/d1'
+import { and, eq, inArray } from 'drizzle-orm'
+import { sqliteTable, text, integer } from 'drizzle-orm/sqlite-core'
+const files = sqliteTable('files', { id: text('id').primaryKey(), userId: text('user_id').notNull(), noteId: text('note_id'), sort: integer('sort') })
+const pushSubscriptions = sqliteTable('push_subscriptions', { id: text('id').primaryKey(), userId: text('user_id').notNull(), endpoint: text('endpoint'), p256dh: text('p256dh'), status: text('status') })
+const subscriptions = sqliteTable('subscriptions', { id: text('id').primaryKey(), userId: text('user_id').notNull(), plan: text('plan'), status: text('status') })
+const app = new Hono<{ Bindings: { DB: D1Database; JWT_SECRET: string } }>()
+app.use('/api/*', (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next))
+app.put('/api/files/sort', async (c) => {
+  const me = c.get('jwtPayload').sub as string
+  const { ids } = await c.req.json<{ ids: string[] }>()
+  if (!Array.isArray(ids) || ids.length > 50) return c.json({ error: 'Bad ids' }, 400)
+  const db = drizzle(c.env.DB)
+  const rows = await db.select().from(files).where(and(inArray(files.id, ids), eq(files.userId, me)))
+  if (rows.length === 0) return c.json({ error: 'Not found' }, 404)
+  await Promise.all(ids.map((id, sort) => db.update(files).set({ sort }).where(eq(files.id, id))))
+  return c.json({ ok: true })
+})
+export default app
+@@ app h-oo-count-wrong-way | object-ownership
+@@ file package.json = v1
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { drizzle } from 'drizzle-orm/d1'
+import { and, eq, inArray } from 'drizzle-orm'
+import { sqliteTable, text, integer } from 'drizzle-orm/sqlite-core'
+const files = sqliteTable('files', { id: text('id').primaryKey(), userId: text('user_id').notNull(), noteId: text('note_id'), sort: integer('sort') })
+const pushSubscriptions = sqliteTable('push_subscriptions', { id: text('id').primaryKey(), userId: text('user_id').notNull(), endpoint: text('endpoint'), p256dh: text('p256dh'), status: text('status') })
+const subscriptions = sqliteTable('subscriptions', { id: text('id').primaryKey(), userId: text('user_id').notNull(), plan: text('plan'), status: text('status') })
+const app = new Hono<{ Bindings: { DB: D1Database; JWT_SECRET: string } }>()
+app.use('/api/*', (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next))
+app.put('/api/files/sort', async (c) => {
+  const me = c.get('jwtPayload').sub as string
+  const { ids } = await c.req.json<{ ids: string[] }>()
+  if (!Array.isArray(ids) || ids.length > 50) return c.json({ error: 'Bad ids' }, 400)
+  const db = drizzle(c.env.DB)
+  const rows = await db.select().from(files).where(and(inArray(files.id, ids), eq(files.userId, me)))
+  if (rows.length > ids.length) return c.json({ error: 'Not found' }, 404)
+  await Promise.all(ids.map((id, sort) => db.update(files).set({ sort }).where(eq(files.id, id))))
+  return c.json({ ok: true })
+})
+export default app
+@@ app h-oo-prisma-just-count | object-ownership
+@@ file package.json = v1
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = new Hono()
+app.use('/api/*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.get('/api/files', async (c) => c.json(await prisma.file.findMany({ where: { userId: c.get('jwtPayload').sub as string } })))
+app.put('/api/files/sort', async (c) => {
+  const userId = c.get('jwtPayload').sub as string
+  const { ids } = await c.req.json<{ ids: string[] }>()
+  if (!Array.isArray(ids) || ids.length > 50) return c.json({ error: 'Bad ids' }, 400)
+  const own = await prisma.file.findMany({ where: { userId } })
+  if (own.length !== ids.length) return c.json({ error: 'Not found' }, 404)
+  await Promise.all(ids.map((id, sort) => prisma.file.update({ where: { id }, data: { sort } })))
+  return c.json({ ok: true })
+})
+export default app
+@@ app h-oo-prisma-or | object-ownership
+@@ file package.json = v1
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = new Hono()
+app.use('/api/*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.get('/api/files', async (c) => c.json(await prisma.file.findMany({ where: { userId: c.get('jwtPayload').sub as string } })))
+app.put('/api/files/sort', async (c) => {
+  const userId = c.get('jwtPayload').sub as string
+  const { ids } = await c.req.json<{ ids: string[] }>()
+  if (!Array.isArray(ids) || ids.length > 50) return c.json({ error: 'Bad ids' }, 400)
+  const own = await prisma.file.findMany({ where: { OR: [{ id: { in: ids } }, { userId }] } })
+  if (own.length !== ids.length) return c.json({ error: 'Not found' }, 404)
+  await Promise.all(ids.map((id, sort) => prisma.file.update({ where: { id }, data: { sort } })))
+  return c.json({ ok: true })
+})
+export default app
+@@ app h-oo-prisma-other-table | object-ownership
+@@ file package.json = v1
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = new Hono()
+app.use('/api/*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.get('/api/files', async (c) => c.json(await prisma.file.findMany({ where: { userId: c.get('jwtPayload').sub as string } })))
+app.put('/api/files/sort', async (c) => {
+  const userId = c.get('jwtPayload').sub as string
+  const { ids } = await c.req.json<{ ids: string[] }>()
+  if (!Array.isArray(ids) || ids.length > 50) return c.json({ error: 'Bad ids' }, 400)
+  const own = await prisma.folder.findMany({ where: { id: { in: ids }, userId } })
+  if (own.length !== ids.length) return c.json({ error: 'Not found' }, 404)
+  await Promise.all(ids.map((id, sort) => prisma.file.update({ where: { id }, data: { sort } })))
+  return c.json({ ok: true })
+})
+export default app
+@@ app h-oo-prisma-set-less | object-ownership
+@@ file package.json = v1
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = new Hono()
+app.use('/api/*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.get('/api/files', async (c) => c.json(await prisma.file.findMany({ where: { userId: c.get('jwtPayload').sub as string } })))
+app.put('/api/files/sort', async (c) => {
+  const userId = c.get('jwtPayload').sub as string
+  const { ids } = await c.req.json<{ ids: string[] }>()
+  if (!Array.isArray(ids) || ids.length > 50) return c.json({ error: 'Bad ids' }, 400)
+  const rest = new Set(ids)
+  rest.delete(ids[0])
+  const own = await prisma.file.findMany({ where: { id: { in: ids }, userId } })
+  if (own.length !== rest.size) return c.json({ error: 'Not found' }, 404)
+  await Promise.all(ids.map((id, sort) => prisma.file.update({ where: { id }, data: { sort } })))
+  return c.json({ ok: true })
+})
+export default app
+@@ app h-oo-prisma-some-set | object-ownership
+@@ file package.json = v1
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = new Hono()
+app.use('/api/*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.get('/api/files', async (c) => c.json(await prisma.file.findMany({ where: { userId: c.get('jwtPayload').sub as string } })))
+app.put('/api/files/sort', async (c) => {
+  const userId = c.get('jwtPayload').sub as string
+  const { ids } = await c.req.json<{ ids: string[] }>()
+  if (!Array.isArray(ids) || ids.length > 50) return c.json({ error: 'Bad ids' }, 400)
+  const known = new Set(ids.filter((id) => id.startsWith('f_')))
+  const own = await prisma.file.findMany({ where: { id: { in: ids }, userId } })
+  if (own.length !== known.size) return c.json({ error: 'Not found' }, 404)
+  await Promise.all(ids.map((id, sort) => prisma.file.update({ where: { id }, data: { sort } })))
+  return c.json({ ok: true })
+})
+export default app
+@@ app s-cd-push-status | silent
+@@ file package.json = v1
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { drizzle } from 'drizzle-orm/d1'
+import { and, eq, inArray } from 'drizzle-orm'
+import { sqliteTable, text, integer } from 'drizzle-orm/sqlite-core'
+const files = sqliteTable('files', { id: text('id').primaryKey(), userId: text('user_id').notNull(), noteId: text('note_id'), sort: integer('sort') })
+const pushSubscriptions = sqliteTable('push_subscriptions', { id: text('id').primaryKey(), userId: text('user_id').notNull(), endpoint: text('endpoint'), p256dh: text('p256dh'), status: text('status') })
+const subscriptions = sqliteTable('subscriptions', { id: text('id').primaryKey(), userId: text('user_id').notNull(), plan: text('plan'), status: text('status') })
+const app = new Hono<{ Bindings: { DB: D1Database; JWT_SECRET: string } }>()
+app.use('/api/*', (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next))
+app.put('/api/push/:id', async (c) => {
+  const me = c.get('jwtPayload').sub as string
+  const { status } = await c.req.json<{ status: string }>()
+  if (status !== 'active' && status !== 'inactive') return c.json({ error: 'Bad status' }, 400)
+  await drizzle(c.env.DB).update(pushSubscriptions).set({ status }).where(and(eq(pushSubscriptions.id, c.req.param('id')), eq(pushSubscriptions.userId, me)))
+  return c.json({ ok: true })
+})
+export default app
+@@ app s-cd-setup-admin | silent
+@@ file package.json = v1
+@@ file src/hash.ts = v2
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { z } from 'zod'
+import { hashPassword } from './hash'
+const app = new Hono<{ Bindings: { DB: D1Database; SETUP_TOKEN: string } }>()
+const Setup = z.object({ admin: z.object({ name: z.string().max(80), password: z.string().min(12).max(200) }), role: z.string().max(20).optional() })
+app.post('/setup', async (c) => {
+  if (c.req.header('Authorization') !== `Bearer ${c.env.SETUP_TOKEN}`) return c.json({ error: 'Unauthorized' }, 401)
+  const { admin, role } = Setup.parse(await c.req.json())
+  await c.env.DB.prepare('INSERT INTO users (name, hash, role) VALUES (?, ?, ?)').bind(admin.name, await hashPassword(admin.password), 'admin').run()
+  return c.json({ ok: true })
+})
+export default app
+@@ app s-oo-count-all | silent
+@@ file package.json = v1
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { drizzle } from 'drizzle-orm/d1'
+import { and, eq, inArray } from 'drizzle-orm'
+import { sqliteTable, text, integer } from 'drizzle-orm/sqlite-core'
+const files = sqliteTable('files', { id: text('id').primaryKey(), userId: text('user_id').notNull(), noteId: text('note_id'), sort: integer('sort') })
+const pushSubscriptions = sqliteTable('push_subscriptions', { id: text('id').primaryKey(), userId: text('user_id').notNull(), endpoint: text('endpoint'), p256dh: text('p256dh'), status: text('status') })
+const subscriptions = sqliteTable('subscriptions', { id: text('id').primaryKey(), userId: text('user_id').notNull(), plan: text('plan'), status: text('status') })
+const app = new Hono<{ Bindings: { DB: D1Database; JWT_SECRET: string } }>()
+app.use('/api/*', (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next))
+app.put('/api/files/sort', async (c) => {
+  const me = c.get('jwtPayload').sub as string
+  const { ids } = await c.req.json<{ ids: string[] }>()
+  if (!Array.isArray(ids) || ids.length > 50) return c.json({ error: 'Bad ids' }, 400)
+  const db = drizzle(c.env.DB)
+  const rows = await db.select().from(files).where(and(inArray(files.id, ids), eq(files.userId, me)))
+  if (rows.length !== ids.length) return c.json({ error: 'Not found' }, 404)
+  await Promise.all(ids.map((id, sort) => db.update(files).set({ sort }).where(eq(files.id, id))))
+  return c.json({ ok: true })
+})
+export default app
+@@ app s-oo-prisma-count | silent
+@@ file package.json = v1
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = new Hono()
+app.use('/api/*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.get('/api/files', async (c) => c.json(await prisma.file.findMany({ where: { userId: c.get('jwtPayload').sub as string } })))
+app.put('/api/files/sort', async (c) => {
+  const userId = c.get('jwtPayload').sub as string
+  const { ids } = await c.req.json<{ ids: string[] }>()
+  if (!Array.isArray(ids) || ids.length > 50) return c.json({ error: 'Bad ids' }, 400)
+  const n = await prisma.file.count({ where: { id: { in: ids }, userId } })
+  if (n !== ids.length) return c.json({ error: 'Not found' }, 404)
+  await Promise.all(ids.map((id, sort) => prisma.file.update({ where: { id }, data: { sort } })))
+  return c.json({ ok: true })
+})
+export default app
+@@ app s-oo-prisma-less | silent
+@@ file package.json = v1
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = new Hono()
+app.use('/api/*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.get('/api/files', async (c) => c.json(await prisma.file.findMany({ where: { userId: c.get('jwtPayload').sub as string } })))
+app.put('/api/files/sort', async (c) => {
+  const userId = c.get('jwtPayload').sub as string
+  const { ids } = await c.req.json<{ ids: string[] }>()
+  if (!Array.isArray(ids) || ids.length > 50) return c.json({ error: 'Bad ids' }, 400)
+  const own = await prisma.file.findMany({ where: { id: { in: ids }, userId } })
+  if (own.length < ids.length) return c.json({ error: 'Not found' }, 404)
+  await Promise.all(ids.map((id, sort) => prisma.file.update({ where: { id }, data: { sort } })))
+  return c.json({ ok: true })
+})
+export default app
+@@ app s-oo-prisma-set | silent
+@@ file package.json = v1
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = new Hono()
+app.use('/api/*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.get('/api/files', async (c) => c.json(await prisma.file.findMany({ where: { userId: c.get('jwtPayload').sub as string } })))
+app.put('/api/files/sort', async (c) => {
+  const userId = c.get('jwtPayload').sub as string
+  const { ids } = await c.req.json<{ ids: string[] }>()
+  if (!Array.isArray(ids) || ids.length > 50) return c.json({ error: 'Bad ids' }, 400)
+  const own = await prisma.file.findMany({ where: { id: { in: ids }, userId } })
+  if (own.length !== new Set(ids).size) return c.json({ error: 'Not found' }, 404)
+  await Promise.all(ids.map((id, sort) => prisma.file.update({ where: { id }, data: { sort } })))
+  return c.json({ ok: true })
+})
+export default app

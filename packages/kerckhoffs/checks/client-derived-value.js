@@ -21,7 +21,7 @@ import { closing, isName, isPunct, flat } from '../lib/js.js';
 import { bodyIn } from '../lib/body.js';
 import { perFile } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
-import { judgeApps, dataOp, signedBy, signedOver, saysSigned, writes as rowsWritten, operations, adminAt, isCaller, opaque, place, find } from '../lib/app/judge.js';
+import { judgeApps, dataOp, unpushed, signedBy, signedOver, saysSigned, writes as rowsWritten, operations, adminAt, isCaller, opaque, place, find } from '../lib/app/judge.js';
 import { schemaOf } from '../lib/app/schema.js';
 import { chain, isStr, settled } from '../lib/app/values.js';
 import { specOf } from '../lib/app/known.js';
@@ -143,7 +143,7 @@ function derivedIn(value, e, paying, about) {
     // A whole body its schema was meant to hold: the fields it lets through.
     if (!field || w.schema?.type === 'object' || w.schema?.type === 'array') for (const [k, q] of fieldsOf(w.schema)) take(w, k, schemaOf(q));
     return false;
-  }, (w) => opaque(w) || !!w.src?.path.length && w.src.valid);
+  }, (w) => opaque(w) || !!w.src?.path.length);
   seen(value, 0);
   return out;
 }
@@ -167,8 +167,8 @@ function judge(r, report, unknown) {
     if (!(op?.write || pays) || adminAt(e.facts)) continue;
     // A price list is the seller's to write.
     if (pays && /^(?:prices|products|plans)$/.test(chain(e.v).at(-2)?.name ?? '')) continue;
-    const about = `${r.path} ${op?.table ?? ''} ${pays ? words(e.v.args ?? []) : ''}`.replace(UNPAID, '');
-    const paying = pays || PAYING.test(`${r.path} ${op.table ?? ''} ${op.call === 'rpc' ? words(op.given) : ''}`.replace(UNPAID, ''));
+    const about = unpushed(`${r.path} ${op?.table ?? ''} ${pays ? words(e.v.args ?? []) : ''}`, op).replace(UNPAID, '');
+    const paying = pays || PAYING.test(unpushed(`${r.path} ${op.table ?? ''} ${op.call === 'rpc' ? words(op.given) : ''}`, op).replace(UNPAID, ''));
     const found = (pays ? chain(e.v).flatMap((l) => l.args ?? []) : op.rows).flatMap((v) => derivedIn(v, e, paying, about)).filter((q) => !signed.some((over) => over.has(`${q.v.src?.in}:${[...q.v.src?.path ?? []].join('.')}`)));
     if (!found.length) continue;
     const says = [...e.facts].find(saysSigned);
