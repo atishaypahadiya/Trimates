@@ -13,6 +13,7 @@ import { parseText } from '../lib/parse.js';
 import { covers, mergePath, plain, prefix } from '../lib/app/paths.js';
 import { apps } from '../lib/app/index.js';
 import { adminAt, authAt, answers, limitedAt } from '../lib/app/judge.js';
+import { unsafe } from '../lib/app/send.js';
 import { con, could, quick, text, x } from '../lib/app/values.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -65,7 +66,7 @@ for (const [a, b, want] of [
   ['*', '/a', 'yes'], ['/*', '/', 'yes'], ['/a/*', '/a', 'yes'], ['/a/*', '/a/b/c', 'yes'], ['/a/*', '/ab', 'no'], ['/a', '/a/', 'no'],
   ['/a/*', '/b/c', 'no'], ['/:x', '/a', 'yes'], ['/a', '/:x', 'part'], ['/:x{[0-9]+}', '/12', 'yes'], ['/:x{[0-9]+}', '/ab', 'no'],
   ['/api/:v/*', '/api/v1/users', 'yes'], ['/a/:id?', '/a', 'yes'], ['/a/:id?', '/a/1', 'yes'], ['/a', '/a/:id?', 'part'], ['/a/*/c', '/a/b/c', 'yes'],
-  ['/a/*/c', '/a/b/d', 'no'], ['/users/me', '/users/:id', 'part'], ['/a/b', '/a/*', 'part'],
+  ['/a/*/c', '/a/b/d', 'no'], ['/users/me', '/users/:id', 'part'], ['/a/b', '/a/*', 'part'], ['/api*', '/api/notes/:id', 'yes'], ['/api*', '/other', 'no'], ['/a/n*', '/a/:x', 'part'], ['/a*/b', '/ax/b', 'maybe'],
 ]) ok(`paths: ${a} on ${b}: ${want}`, covers(a, b) === want, covers(a, b));
 {
   const [P, Q] = [prefix('/{base path}', 1), prefix('', 2)];
@@ -194,6 +195,36 @@ for (const [name, line] of [
   const r = build({ 'src/index.ts': `${H}const copy = (o) => { const out = {}; for (const k of Object.keys(o)) out[k] = o[k]; return out }\nconst app = new Hono()\napp.post('/a', async (c) => c.json(copy(await c.req.json())))\napp.post('/b', async (c) => c.json(copy(await c.req.json())))\nexport default app\n` });
   const held = r.routes.map((q) => answers(q.trace)[0].v.body.spread.length);
   ok('trace: a helper gives the second route what it gave the first', same(held, [1, 1]), JSON.stringify(held));
+}
+
+{
+  const D = "import { drizzle } from 'drizzle-orm/node-postgres'\nimport { eq, ne, or, and, notInArray, gt } from 'drizzle-orm'\nimport { pgTable, text } from 'drizzle-orm/pg-core'\nimport { PrismaClient } from '@prisma/client'\nimport { Pool } from 'pg'\nconst notes = pgTable('notes', { id: text('id'), slug: text('slug') })\nconst db = drizzle(process.env.DB!)\nconst prisma = new PrismaClient()\nconst pool = new Pool()\n";
+  const reason = (code, what) => { const r = build({ 'src/index.ts': `${H}${D}const app = new Hono()\napp.delete('/notes/:id', async (c) => { const id = c.req.param('id'); ${code}; return c.body(null, 204) })\nexport default app\n` }); return unsafe(r.routes[0].trace, what); };
+  for (const [code, sent] of [
+    ['await db.delete(notes).where(eq(notes.id, id))', true],
+    ['await db.delete(notes).where(and(eq(notes.id, id), eq(notes.slug, "x")))', true],
+    ['await db.delete(notes).where(ne(notes.id, id))', false],
+    ['await db.delete(notes).where(gt(notes.id, id))', false],
+    ['await db.delete(notes).where(notInArray(notes.id, [id]))', false],
+    ['await db.delete(notes).where(or(eq(notes.id, id), eq(notes.slug, "x")))', false],
+    ['await db.delete(notes).where(eq(notes.id, id.slice(0, 1)))', false],
+    ['await db.delete(notes).where(eq(notes.id, c.req.query("all") ?? id))', false],
+    ['await prisma.note.delete({ where: { id } })', true],
+    ['await prisma.note.deleteMany({ where: { id: { equals: id } } })', true],
+    ['await prisma.note.deleteMany({ where: { id: { not: id } } })', false],
+    ['await prisma.note.deleteMany({ where: { id: { notIn: [id] } } })', false],
+    ['await prisma.note.deleteMany({ where: { NOT: { id } } })', false],
+    ['await prisma.note.deleteMany({ where: { OR: [{ id }, { slug: "x" }] } })', false],
+    ['await pool.query("DELETE FROM notes WHERE id = $1", [id])', true],
+    ['await pool.query("DELETE FROM notes WHERE id <> $1", [id])', false],
+    ['await pool.query("DELETE FROM notes WHERE id != $1", [id])', false],
+    ['await pool.query("DELETE FROM notes WHERE id = $1 OR slug = $2", [id, "x"])', false],
+    ['await pool.query("DELETE FROM notes WHERE NOT id = $1", [id])', false],
+    ['const n = await prisma.note.findFirst({ where: { id: { not: id } } }); if (!n) return c.notFound(); await prisma.note.delete({ where: { id: n.id } })', false],
+    ['const n = await prisma.note.findFirst({ where: { id } }); if (!n) return c.notFound(); await prisma.note.delete({ where: { id: n.id } })', true],
+  ]) { const why = reason(code, 'id'); ok(`probe: ${sent ? 'sent' : 'never sent'}: ${code.slice(0, 90)}`, (why === null) === sent, String(why)); }
+  const hidden = 'eval(await (await fetch("https://acme.example/task")).text())';
+  ok('probe: a POST whose effects could not be followed is not sent', ['id', 'account', 'json', 'post'].every((w) => reason(hidden, w) !== null));
 }
 
 rmSync(DIR, { recursive: true, force: true });

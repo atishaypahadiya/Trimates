@@ -74,6 +74,10 @@ export function any(alts) {
   }
   return { k: 'any', alts: out };
 }
+// What stands in a list, or under a key, only where one way was taken: a value
+// or nothing, and how many there are is not known.
+export const slot = (v, facts = NONE, without = NONE, other = UNDEF) => (v?.slot ? v : ((w) => (w.k === 'any' ? { ...w, slot: true } : w))(any([{ v, facts }, { v: other, facts: without }])));
+export const slots = (o) => o.items.some((i) => i.slot);
 export const alts = (v) => (v.k === 'any' ? v.alts : [{ v, facts: NONE }]);
 
 // ---- Facts ----

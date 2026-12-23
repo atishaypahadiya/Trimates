@@ -198,7 +198,9 @@ export const namesCaller = reaches(isCaller);
 // A look-up of the caller with something else (their place in a team, a share
 // they were given), made one way or another.
 export const isOpen = (f) => !!f.t && (f.eq ? f.eq.some((v) => isStr(v) && /^(?:public|published|shared|unlisted|everyone)$/i.test(v.v)) && f.eq.some((v) => v.k === 'x') : /^(?:is_?)?(?:public|published|shared)$/i.test(f.v?.name ?? ''));
-keepEither('caller', (f) => (f.is === 'caller' || f.t && (f.eq ?? [f.v]).some((v) => v && namesCaller(v)) ? f : isOpen(f) ? { key: f.key, fact: f, open: true, empty: true } : null));
+// if (note && note.userId !== me) return 403: theirs, or no such row at all.
+const isGone = (f) => !f.t && f.v?.k === 'x' && (!!f.v.call && !!dataOp(f.v) || /^(?:0|rows)$/.test(f.v.name ?? '') && !!f.v.recv && !!dataOp(f.v.recv)) && !dataOp(f.v.call ? f.v : f.v.recv).write;
+keepEither('caller', (f) => (f.is === 'caller' || f.t && (f.eq ?? [f.v]).some((v) => v && namesCaller(v)) ? f : isGone(f) ? { key: f.key, fact: f, open: true, gone: true, empty: true } : isOpen(f) ? { key: f.key, fact: f, open: true, empty: true } : null));
 
 const FAILS = /^(?:err|error|errors|issues|expired|invalid|revoked|banned|empty)$/i;
 // That a caller is not banned is true of nobody at all; and a question that
@@ -215,7 +217,7 @@ const fromRequest = showsInput;
 const constant = (v) => v.k === 'c';
 
 const COMPARES = { '<': (a, b) => a < b, '>': (a, b) => a > b, '<=': (a, b) => a <= b, '>=': (a, b) => a >= b };
-const COUNTS = /^(?:length|size|rowCount|count|changes|affectedRows|affected|rowsAffected|matchedCount|modifiedCount|deletedCount|numDeletedRows|numUpdatedRows|_count)$/;
+const COUNTS = /^(?:length|size|rowCount|count|changes|affectedRows|affected|rowsAffected|matchedCount|modifiedCount|deletedCount|numDeletedRows|numUpdatedRows|_count|\$count)$/;
 const PLACES = /^(?:indexOf|lastIndexOf|findIndex|findLastIndex)$/;
 // What a fact says was found, when it says that a count is not nought or a
 // place in a list is not -1: the value counted or looked for, or null.
@@ -413,7 +415,7 @@ export const adminAt = (facts) => facts.some((f) => (f.eq && f.t && f.eq.some((v
 const DB = /^(?:@aws-sdk\/lib-dynamodb|drizzle-orm(?:\/.*)?|@prisma\/.*|\.prisma\/.*|kysely(?:-.*)?|mongoose|mongodb|pg|pg-promise|postgres|slonik|mysql2?(?:\/.*)?|better-sqlite3|sqlite3?|node:sqlite|bun:sqlite|bun|@libsql\/.*|@neondatabase\/.*|@supabase\/.*|@planetscale\/.*|typeorm|sequelize|knex|objection|@mikro-orm\/.*|firebase-admin(?:\/.*)?|@google-cloud\/(?:firestore|datastore)|@aws-sdk\/(?:client|lib)-dynamodb|faunadb|@upstash\/redis|ioredis|redis|convex(?:\/.*)?|dexie|nedb|@vercel\/(?:postgres|kv)|@databases\/.*|surrealdb|edgedb|gel|@electric-sql\/.*|electrodb|dynamoose|@elastic\/elasticsearch|@opensearch-project\/opensearch|@sanity\/client|@instantdb\/admin|pocketbase|node-appwrite|airtable|drizzle-.*)$/;
 const DB_NAME = /^(?:db|database|prisma|drizzle|knex|sql|pool|conn|connection|supabase\w*|orm|em|tx|trx|pg|mongo|sqlite|repo|repository|\w*(?:Repo|Repository|Collection|Db|DB|Dao|DAO|Prisma|Supabase|Pool))$/;
 const WRITE = /^(?:mutation|transact|deleteById|deleteDocument|updateDocument|createDocument|srem|zrem|lrem|hmset|zremrangebyscore|flushall|flushdb|findOrCreate|findCreateFind|nativeDelete|nativeUpdate|nativeInsert|hdel|hincrby|hincrbyfloat|incrby|incrbyfloat|decr|decrby|softRemove|recursiveDelete|removeAndFlush|persistAndFlush|patch|patchAndFetch\w*|insert|insertOne|insertMany|insertInto|insertAndFetch|update|updateOne|updateMany|updateTable|updateManyAndReturn|upsert|delete|deleteOne|deleteMany|deleteFrom|remove|destroy|create|createMany|createManyAndReturn|save|findByIdAndUpdate|findByIdAndDelete|findOneAndUpdate|findOneAndDelete|findOneAndReplace|findByIdAndRemove|replaceOne|bulkWrite|bulkCreate|softDelete|hset|incr|del|unlink|setDoc|addDoc|updateDoc|deleteDoc|rpc)$/;
-const READ = /^(?:countBy|findAndCountBy|getdel|\$count|count|countDocuments|ttl|pttl|hget|findOneBy|findOneByOrFail|findOneOrFail|findBy|executeTakeFirst|executeTakeFirstOrThrow|select|selectFrom|selectDistinct|from|find|findOne|findMany|findFirst|findFirstOrThrow|findUnique|findUniqueOrThrow|findById|findByPk|findAll|findAndCountAll|get|getAll|first|all|one|oneOrNone|many|count|aggregate|collection|doc|scan|hgetall)$/;
+const READ = /^(?:getOne|getOneOrFail|getMany|getManyAndCount|getRawOne|getRawMany|countBy|findAndCountBy|getdel|\$count|count|countDocuments|ttl|pttl|hget|findOneBy|findOneByOrFail|findOneOrFail|findBy|executeTakeFirst|executeTakeFirstOrThrow|select|selectFrom|selectDistinct|from|find|findOne|findMany|findFirst|findFirstOrThrow|findUnique|findUniqueOrThrow|findById|findByPk|findAll|findAndCountAll|get|getAll|first|all|one|oneOrNone|many|count|aggregate|collection|doc|scan|hgetall)$/;
 const RUNS = /^(?:query|queryObject|queryArray|execute|exec|run|raw|unsafe|prepare|all|get|first|none|one|any|many|manyOrNone|oneOrNone|result|\$queryRaw|\$executeRaw|\$queryRawUnsafe|\$executeRawUnsafe|sql|values|batch)$/;
 export const WRITE_SQL = /^\s*(?:with\b[\s\S]*?\)\s*)?(?:insert|update|delete|upsert|merge|truncate|replace\s+into)\b/i;
 const ANY_SQL = /^\s*(?:select|insert|update|delete|with|merge|replace|truncate)\b[\s\S]*\b(?:from|into|set|values|where|table)\b|^\s*select\b/i;
@@ -508,6 +510,9 @@ function tableOf(links, sql) {
   // prisma.user.update, db.query.users.findFirst
   const i = links.findIndex((l, j) => l.args && j > 1 && !links[j - 1].args);
   const n = links[i - 1]?.name;
+  // db.query.users, of the schema drizzle() was given.
+  const schema = links[i - 2]?.name === 'query' && links.flatMap((l) => l.args ?? []).map((a) => settled(a)).map((a) => (a.k === 'obj' ? settled(a.props.get('schema') ?? a) : a)).find((a) => a.k === 'obj' && a.props.get(n)?.call);
+  if (schema) return tableOf([{ args: [schema.props.get(n)] }]);
   return { table: n && !DB_NAME.test(n) ? n.toLowerCase() : null, columns: null };
 }
 

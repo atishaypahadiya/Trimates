@@ -464,6 +464,8 @@ export async function probe(root, { target, live = null, env = process.env, only
     for (const r of routes.filter((x) => x.method === 'GET' && x.signedIn && LAST_ID.test(x.path))) await each(`object-ownership ${r.method} ${r.path}`, async () => {
       if (!may('object-ownership', r, 'read', 'a')) return;
       const list = r.path.replace(LAST_ID, '');
+      const lists = r.app && routes.find((x) => x.app && x.method === 'GET' && x.path === list);
+      if (r.app && (!lists || lists.may('read', true))) { const why = lists ? `the list it would take an id from is not read: ${lists.may('read', true)}` : `no route lists its records at GET ${list}`; ran('object-ownership', r.method, r.path, 'skipped', why); notes.push(`live object-ownership: GET ${r.path} is not replayed: ${why}`); return; }
       const ofB = await send({ path: list, as: 'b' });
       const items = Array.isArray(ofB.json) ? ofB.json : Array.isArray(ofB.json?.items) ? ofB.json.items : Array.isArray(ofB.json?.data) ? ofB.json.data : [];
       // An id goes into a request path, and that path into the report: a
@@ -539,7 +541,7 @@ export async function probe(root, { target, live = null, env = process.env, only
         const id = `p${n++}`;
         const url = c.url(`/r/${id}`);
         const as = r.signedIn && signed('a') ? 'a' : null;
-        if (!may('ssrf', r, 'read', as)) return;
+        if (!may('ssrf', r, r.method === 'GET' ? 'read' : 'post', as)) return;
         const res = r.method === 'GET'
           ? await send({ path: `${askedAt(r)}?${URL_FIELDS.map((f) => `${f}=${encodeURIComponent(url)}`).join('&')}`, as })
           : await send({ method: 'POST', path: askedAt(r), body: Object.fromEntries(URL_FIELDS.map((f) => [f, url])), as });
@@ -592,7 +594,7 @@ export async function probe(root, { target, live = null, env = process.env, only
     // GET with no parameter, outside sign-in, needing no session and naming
     // no middleware of its own; a health check first. Its own time is
     // checked: if it slows too, it is not used.
-    const control = routes.filter((x) => x.method === 'GET' && !x.path.includes(':') && !AUTH_PATH.test(x.path) && !x.signedIn && !x.own)
+    const control = routes.filter((x) => x.method === 'GET' && !x.path.includes(':') && !AUTH_PATH.test(x.path) && !x.signedIn && !x.own && !(x.app && x.may('read', false)))
       .sort((x, y) => Number(!/health|ping|status|ready|alive/i.test(x.path)) - Number(!/health|ping|status|ready|alive/i.test(y.path)))[0] ?? null;
     const ms = (v) => `${v.toFixed(1)} ms`;
     // A request budget, not a route count: each route is started only while

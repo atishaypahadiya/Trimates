@@ -18,19 +18,21 @@ export const plain = (path) => (path?.includes('\x01') ? path.replace(/\/\x01([^
 export const prefixOf = (path) => path?.match(/^\/\x01[^/]*/)?.[0] ?? '';
 
 // /a/:id{[0-9]+}/b as [{ lit }, { param, re }, { any }], or null for a
-// segment whose meaning differs between Hono's routers (v*, a**).
+// segment whose meaning differs between Hono's routers (a**, v*/b). A last
+// segment of v* is, in every one of them, all that starts with v.
 export function segments(path) {
   const groups = [];
   const bare = path.replace(/\{(?:\{[\d,]+\}|[^}])+\}/g, (m) => { groups.push(m); return `\0${groups.length - 1}\0`; });
   const parts = bare.split('/');
   if (parts[0] === '') parts.shift();
-  return parts.map((p) => {
+  return parts.map((p, i) => {
     const s = p.replace(/\0(\d+)\0/g, (_, i) => groups[i]);
     if (s === '*') return { any: true };
     if (s.includes('\x01')) return { prefix: s };
     const m = s.match(/^:([^{}]+?)(?:\{(.+)\})?$/s);
     // Two ways to write the same class of characters.
     if (m) return { param: m[1], re: m[2]?.replaceAll('[0-9]', '\\d').replaceAll('[A-Za-z0-9_]', '\\w').replaceAll('[a-zA-Z0-9_]', '\\w') ?? null };
+    if (i === parts.length - 1 && /^[^*{}:?]+\*$/.test(s)) return { odd: s, starts: s.slice(0, -1) };
     return s.includes('*') || s.includes('{') ? { odd: s } : { lit: s };
   });
 }
@@ -74,6 +76,11 @@ function one(a, b) {
     if (p.prefix ? p.prefix !== r?.prefix : r?.prefix) return 'maybe';
     if (p.prefix) continue;
     if (!r) return a.slice(i).some((s) => s.prefix) ? 'maybe' : b.at(-1)?.odd ? 'maybe' : b.at(-1)?.any || wide(b.at(-1)) ? 'part' : 'no';
+    if (p.starts) {
+      const begins = r.lit ?? r.starts;
+      if (begins !== undefined) return begins.startsWith(p.starts) ? out : r.starts && p.starts.startsWith(begins) ? 'part' : 'no';
+      if (!r.odd) return 'part';
+    }
     if (p.odd || r.odd) { if (p.odd && p.odd === r.odd) continue; const head = (p.odd ?? r.odd).split(/[*{]/)[0]; const lit = p.odd ? r.lit : p.lit; if (lit !== undefined && !lit.startsWith(head)) return 'no'; out = 'maybe'; if (last) return out; continue; }
     if (p.param !== undefined && p.re && last && REST.test(p.re)) { if (r.any && i === b.length - 1 || r.re && p.re === '.+' && r.re !== p.re && !/^[^*?|]*$/.test(r.re) && !(quick(r.re, 0) && !((q) => { try { return new RegExp(`^(?:${q})$`).test(''); } catch { return true; } })(r.re))) return 'part'; if (r.lit === '' && i === b.length - 1 && p.re === '.+') return 'no'; return out; }
     if (r.any && i === b.length - 1) return 'part';

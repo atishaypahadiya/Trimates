@@ -13,7 +13,7 @@
 
 import { parseFile } from '../parse.js';
 import { describe } from '../isolate.js';
-import { inOrder, ignored, ofKey, ofEach, con, UNDEF, NULL, x, nat, obj, arr, promise, settled, any, alts, NONE, fact, union, meet, meetAll, truth, text, isStr, idOf, within, now, born, could, nodeId, SIGN_IN, waited, ALTS } from './values.js';
+import { slot, slots, inOrder, ignored, ofKey, ofEach, con, UNDEF, NULL, x, nat, obj, arr, promise, settled, any, alts, NONE, fact, union, meet, meetAll, truth, text, isStr, idOf, within, now, born, could, nodeId, SIGN_IN, waited, ALTS } from './values.js';
 import { globals, methodOf } from './builtins.js';
 import { specOf } from './known.js';
 
@@ -109,9 +109,14 @@ export class Evaluator {
     for (const w of ways) for (const [at, m] of w.writes) { if (!all.has(at)) all.set(at, new Set()); for (const k of m.keys()) all.get(at).add(k); }
     for (const [at, keys] of all) for (const key of keys) {
       const vals = ways.map((w) => { const hit = w.writes.get(at)?.get(key); return { v: hit ? hit.v : this.now(at, key), facts: w.facts }; });
-      const v = this.either(vals);
+      const v = this.trace && key === 'items' && at.k === 'arr' ? this.grown(vals) : this.either(vals);
       if (at instanceof Map) this.put(at, key, v); else this.field(at, key, v);
     }
+  }
+  // if (bad) errors.push('...'): there on one way, and not on the other.
+  grown(vals) {
+    const all = [...new Set(vals.flatMap((b) => b.v))];
+    return all.map((i) => { const on = vals.filter((b) => b.v.includes(i)); return on.length === vals.length ? i : slot(i, meetAll(on.map((b) => b.facts)), meetAll(vals.filter((b) => !on.includes(b)).map((b) => b.facts))); });
   }
   either(vals) {
     const [a] = vals;
@@ -121,7 +126,8 @@ export class Evaluator {
     // A list or a Map that one way added to in a manner not known stays open.
     if (vals.some((b) => b.v === true)) return true;
     if (vals.some((b) => b.v !== undefined && b.v !== null && !b.v?.k)) return vals.at(-1).v;
-    return any(vals.map((b) => ({ v: b.v?.k ? b.v : UNDEF, facts: b.facts })));
+    const v = any(vals.map((b) => ({ v: b.v?.k ? b.v : UNDEF, facts: b.facts })));
+    return this.trace && v.k === 'any' && vals.some((b) => !b.v?.k) ? { ...v, slot: true } : v;
   }
 
   // Runs the ways that are possible: [{ facts, run, label }]. Returns each
@@ -575,7 +581,7 @@ export class Evaluator {
     const each = s.type === 'ForInStatement' ? x({ name: 'key', deps: [v] }) : this.element(v);
     let kept = null;
     const r = this.perhaps(f, () => { const q = one(each); if (!q && !f.breaks?.length) kept = this.facts; return q?.done === 'return' ? q : null; }, `${this.label(s.right)}, a loop`);
-    if (kept && !f.breaks?.length && each.k === 'x') this.facts = union(this.facts, [...kept].filter((q) => !before.has(q.key) && ofEach(q)));
+    if (kept && !f.breaks?.length && each.k === 'x') { const held = [...kept].filter((q) => !before.has(q.key)); this.facts = union(this.facts, [...held.filter(ofEach), ...(held.length && this.trace ? [fact({ is: 'each', how: `each:${idOf(v)}:${held.map((q) => q.key).join()}`, list: v, held })] : [])]); }
     return r;
   }
 
@@ -662,6 +668,12 @@ export class Evaluator {
 
   tryIt(s, env) {
     const final = (r) => (s.finalizer ? this.exec(s.finalizer, env) ?? r : r);
+    // finally { await next(); } goes on whatever the block threw.
+    if (!s.handler && this.trace && s.finalizer && /\bnext\s*\(/.test(this.stack.at(-1).mod.text?.slice(s.finalizer.start, s.finalizer.end) ?? '')) {
+      let r = null;
+      this.ways([{ run: () => { r = this.exec(s.block, env); return this.exec(s.finalizer, env) ?? r; } }, { run: () => { this.exec(s.finalizer, env); throw new Thrown(x({ name: 'error', err: true })); } }]);
+      return null;
+    }
     if (!s.handler) { let r; try { r = this.exec(s.block, env); } catch (e) { if (e instanceof Thrown) final(null); throw e; } return final(r); }
     let raised = null;
     const before = this.trace?.raised?.length ?? 0;
@@ -998,6 +1010,8 @@ export class Evaluator {
       if (p.type === 'SpreadElement') { this.spreadInto(o, this.expr(p.argument, env)); continue; }
       const key = p.computed ? this.expr(p.key, env) : con(p.key.name ?? String(p.key.value));
       const v = p.type === 'ObjectMethod' ? { ...this.fn(p, env, null, p.key.name), self: o, method: true, getter: p.kind === 'get' } : this.expr(p.value, env, p.key.name ?? null);
+      // Sequelize: { [Op.or]: [...] }
+      if (key.k === 'x' && specOf(key) === 'sequelize' && key.recv?.name === 'Op') { o.props.set(`$${key.name}`, v); continue; }
       if (key.k === 'c') { if (p.kind !== 'set') o.props.set(String(key.v), v); } else o.spread = [...o.spread, x({ name: '[computed key]', deps: [key, v], computed: true, facts: this.facts })];
     }
     return o;
@@ -1009,7 +1023,9 @@ export class Evaluator {
     if (v.k === 'obj') { for (const [k, w] of v.props) o.props.set(k, w); o.spread = [...o.spread, ...v.spread]; } else if (v.k === 'c') return;
     else if (v.k === 'any') {
       const objs = v.alts.filter((a) => a.v.k !== 'c');
-      if (objs.length === 1) this.spreadInto(o, objs[0].v); else o.spread = [...o.spread, v];
+      const nothing = v.alts.filter((a) => a.v.k === 'c');
+      if (objs.length === 1 && this.trace && nothing.length && objs[0].v.k === 'obj' && !objs[0].v.spread.length) for (const [k, w] of objs[0].v.props) o.props.set(k, slot(w, objs[0].facts, meetAll(nothing.map((a) => a.facts)), o.props.get(k)));
+      else if (objs.length === 1) this.spreadInto(o, objs[0].v); else o.spread = [...o.spread, v];
     } else o.spread = [...o.spread, v];
   }
 
@@ -1021,7 +1037,7 @@ export class Evaluator {
       if (e.type !== 'SpreadElement') { items.push(this.expr(e, env)); continue; }
       const v = this.expr(e.argument, env);
       const all = this.items(v);
-      if (all) items.push(...all); else { items.push({ ...x({ name: '...', deps: [v], spreadOf: v }) }); open = true; }
+      if (all) items.push(...all); else if (this.trace && v.k === 'any' && v.alts.every((a) => this.items(a.v))) items.push(...this.grown(v.alts.map((a) => ({ v: this.items(a.v), facts: a.facts })))); else { items.push({ ...x({ name: '...', deps: [v], spreadOf: v }) }); open = true; }
     }
     return arr(items, open);
   }
@@ -1052,7 +1068,8 @@ export class Evaluator {
     if (v.k === 'any') {
       if (!v.alts.some((a) => a.v.k === 'p')) { return v; }
       const out = [];
-      for (const a of v.alts) { const w = settled(a.v); out.push(...alts(w).map((b) => ({ v: b.v, facts: union(a.facts, b.facts) }))); }
+      for (const a of v.alts) { if (a.v.throws) continue; const w = settled(a.v); out.push(...alts(w).map((b) => ({ v: b.v, facts: union(union(a.facts, a.v.k === 'p' && a.v.facts || NONE), b.facts) }))); }
+      if (!out.length) throw new Thrown(v.alts.find((a) => a.v.throws).v.throws);
       return any(out);
     }
     if (v.k !== 'p') { if (v.k === 'x') { waited.add(v); if (this.trace && this.fw.throwsEmpty?.(v)) this.facts = union(this.facts, [fact({ is: 'came', how: `came:${idOf(v)}`, by: v })]); } return v; }
@@ -1116,7 +1133,7 @@ export class Evaluator {
       if (a.always) return a;
       const missing = a.k === 'any' ? a.alts.filter((q) => nullish(q.v)).map((q) => q.facts) : [];
       const F = missing.length && kept.every((q) => q.v.k !== 'x') ? meetAll(missing) : a.k === 'x' ? this.implied(a, false) : NONE;
-      return this.choice({ T: a.k === 'x' ? this.implied(a, true) : NONE, F }, () => any(kept.map((q) => ({ v: q.v, facts: q.facts }))), () => this.expr(n.right, env), n.left);
+      return this.choice({ T: a.k === 'x' ? this.implied(a, true) : meetAll(kept.map((q) => q.facts)), F }, () => any(kept.map((q) => ({ v: q.v, facts: q.facts }))), () => this.expr(n.right, env), n.left);
     }
     const and = n.operator === '&&';
     let left;
@@ -1239,7 +1256,7 @@ export class Evaluator {
         return UNDEF;
       }
       case 'arr': {
-        if (k === 'length') return o.open ? x({ name: 'length', deps: [o] }) : con(o.items.length);
+        if (k === 'length') return o.open || slots(o) && !o.items.some((i) => !i.slot) ? x({ name: 'length', deps: [o] }) : slots(o) ? x({ name: 'length', deps: [o], always: true }) : con(o.items.length);
         if (k !== null && /^\d+$/.test(k)) return o.items[Number(k)] ?? (o.open ? this.element(o) : UNDEF);
         if (k === null || k === '[]') return this.element(o);
         return methodOf(this, o, k) ?? (k in Array.prototype ? x({ name: k, recv: o }) : UNDEF);
@@ -1495,7 +1512,9 @@ export class Evaluator {
       throw thrown ?? new Thrown(UNDEF);
     }
     this.join(frame.mark, outs.map((o) => ({ writes: o.writes, facts: o.facts })));
-    const settledOuts = n.async ? outs.flatMap((o) => alts(settled(o.v)).map((a) => ({ v: a.v, facts: union(o.facts, a.facts) }))) : outs.map((o) => ({ v: o.v, facts: o.facts }));
+    // return token ? verify(token) : null: a promise on one way only.
+    const opened = (a) => (a.v.k === 'p' && !a.v.throws ? alts(settled(a.v)).map((b) => ({ v: b.v, facts: union(union(a.facts, a.v.facts ?? NONE), b.facts) })) : [a]);
+    const settledOuts = n.async ? outs.flatMap((o) => alts(settled(o.v)).flatMap(opened).map((a) => ({ v: a.v, facts: union(o.facts, a.facts) }))) : outs.map((o) => ({ v: o.v, facts: o.facts }));
     const v = any(settledOuts);
     if (n.generator) return arr([v], true);
     if (!n.async) return v;

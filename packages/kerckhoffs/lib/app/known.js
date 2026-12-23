@@ -112,9 +112,11 @@ const guard = (name, facts, before = null) => nat(name, (ev, [c, next], node) =>
   const r = next ? ev.call(next, [], node) : UNDEF;
   // Given a next of the caller's own that goes nowhere, a limiter answers and
   // the request goes on all the same, unless that answer is looked at.
-  if (next?.k !== 'fn' || !/[lL]imiter/.test(name)) return r;
+  // The same of any guard: it says what it says once it is waited for.
   const held = ev.facts;
+  if (next?.k !== 'fn') return r;
   ev.facts = was;
+  if (!/[lL]imiter/.test(name)) return { k: 'p', v: settled(r), facts: held };
   return any([{ v: httpAnswer(ev, node), facts: NONE }, { v: r, facts: held }]);
 }, { mw: name });
 const opt = (ev, o, k) => (o ? ev.member(o, k, null, true) : UNDEF);

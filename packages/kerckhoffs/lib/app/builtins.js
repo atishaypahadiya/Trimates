@@ -2,7 +2,7 @@
 // one place to another: what lib/app/evaluate.js needs so that a request's
 // field stays that field through String(), trim(), a map() or a Promise.
 
-import { fact, idOf, inOrder, text, keyOf, ofKey, matching, ofEach, con, UNDEF, NULL, x, nat, obj, arr, promise, settled, any, alts, NONE, meetAll, union, truth, isStr, could, quick, LONGEST } from './values.js';
+import { slot, fact, idOf, inOrder, text, keyOf, ofKey, matching, ofEach, con, UNDEF, NULL, x, nat, obj, arr, promise, settled, any, alts, NONE, meetAll, union, truth, isStr, could, quick, LONGEST } from './values.js';
 import { Thrown } from './evaluate.js';
 
 // Methods that turn a value into another form of itself, decide nothing and
@@ -83,6 +83,9 @@ function openText(o, k, args, a) {
 function arrayMethod(ev, o, k) {
   const known = o.k === 'arr' && !o.open;
   const items = o.k === 'arr' ? o.items : null;
+  // keys.some(async (key) => ...): a promise, which is always true.
+  const told = (r) => (r?.k === 'p' ? con(true) : settled(r));
+  const loose = (e, i, h) => (items[i]?.slot ? { T: h.T, F: h.F ?? NONE } : h);
   const each = (e, f, node, more = []) => (known ? items.map((v, i) => e.call(f, [v, con(i), o, ...more], node)) : [once(e, f, node)]);
   const once = (e, f, node) => { let r = UNDEF; e.ways([{ run: () => { r = e.call(f, [e.element(o), x({ name: 'index' }), o], node); return null; } }, { run: null }], 'a loop'); return r; };
   switch (k) {
@@ -97,16 +100,16 @@ function arrayMethod(ev, o, k) {
       if (!f) return o;
       if (f.k === 'nat' && f.name === 'Boolean' && known) { const t = items.map(truth); return arr(items.filter((_, i) => t[i] !== false), t.includes(null)); }
       const { facts } = e;
-      const held = each(e, f, node).map((v) => e.holds(settled(v)));
+      const held = each(e, f, node).map((v, i) => (known ? loose(e, i, e.holds(told(v))) : e.holds(told(v))));
       e.facts = facts;
       if (!known) return x({ name: 'filter', deps: [o], conv: true, open: true, list: o, holding: held[0].T, without: held[0].F });
       return arr(items.filter((_, i) => held[i].T), held.some((h) => h.T && h.F));
     });
     case 'some': case 'every': case 'find': case 'findIndex': case 'findLast': return nat(k, (e, [f], node) => {
       if (!f) return x({ name: k, deps: [o] });
-      if (!known) { const r = once(e, f, node); const h = e.holds(settled(r)); return k === 'find' || k === 'findLast' ? any([{ v: e.element(o), facts: h.T ?? NONE }, { v: UNDEF, facts: NONE }]) : k === 'findIndex' ? x({ name: k, recv: o, call: true, pure: true, holding: h.T }) : someOf(k, o, e.holds(settled(r)), r); }
+      if (!known) { const r = once(e, f, node); const h = e.holds(told(r)); if (r?.k === 'p' && (k === 'some' || k === 'every')) return x({ name: k, deps: [o] }); return k === 'find' || k === 'findLast' ? any([{ v: e.element(o), facts: h.T ?? NONE }, { v: UNDEF, facts: NONE }]) : k === 'findIndex' ? x({ name: k, recv: o, call: true, pure: true, holding: h.T }) : someOf(k, o, h, r); }
       const facts = e.facts;
-      const held = each(e, f, node).map((r) => e.holds(settled(r)));
+      const held = each(e, f, node).map((r, i) => (items[i].slot && k === 'every' ? { ...e.holds(told(r)), T: NONE } : loose(e, i, e.holds(told(r)))));
       e.facts = facts;
       if (k === 'some') return held.some((h) => !h.F) ? con(true) : held.every((h) => !h.T) ? con(false) : e.asValue({ T: meetAll(held.filter((h) => h.T).map((h) => h.T)), F: held.reduce((a, h) => union(a, h.F ?? NONE), NONE) });
       if (k === 'every') return held.some((h) => !h.T) ? con(false) : held.every((h) => !h.F) ? con(true) : e.asValue({ T: held.reduce((a, h) => union(a, h.T ?? NONE), NONE), F: meetAll(held.filter((h) => h.F).map((h) => h.F)) });
@@ -314,9 +317,9 @@ export function globals(ev) {
   // import * as routers: its names, in the order a module gives them.
   const keysOf = (v) => (v?.k === 'obj' && !v.spread.length ? inOrder(v.props) : v?.k === 'x' && v.mod && v.name === '*' ? ev.membersOf(v.mod) : null);
   g.set('Object', nat('Object', (e, [v]) => v ?? obj(), { props: new Map([
-    ['keys', nat('keys', (e, [v]) => { const p = keysOf(v); return p ? arr(p.map(([k]) => con(k))) : arr([x({ name: 'key', deps: v ? [v] : [], src: v?.src ? { ...v.src, key: true } : undefined })], true); })],
+    ['keys', nat('keys', (e, [v]) => { const p = keysOf(v); return p ? arr(p.map(([k, w]) => (w.slot ? slot(con(k)) : con(k)))) : arr([x({ name: 'key', deps: v ? [v] : [], src: v?.src ? { ...v.src, key: true } : undefined })], true); })],
     ['values', nat('values', (e, [v]) => { const p = keysOf(v); return p ? arr(p.map(([, w]) => w)) : arr(v ? [e.element(v)] : [], true); })],
-    ['entries', nat('entries', (e, [v]) => { const p = keysOf(v); return p ? arr(p.map(([k, w]) => arr([con(k), w]))) : arr(v ? [arr([x({ name: 'key', deps: [v] }), e.element(v)])] : [], true); })],
+    ['entries', nat('entries', (e, [v]) => { const p = keysOf(v); return p ? arr(p.map(([k, w]) => (w.slot ? slot(arr([con(k), w])) : arr([con(k), w])))) : arr(v ? [arr([x({ name: 'key', deps: [v] }), e.element(v)])] : [], true); })],
     ['assign', nat('assign', (e, [to, ...from], node) => {
       if (!to) return obj();
       if (to.k === 'obj') { const n = obj([...to.props], { spread: to.spread }); for (const f of from) e.spreadInto(n, f); e.field(to, 'props', n.props); e.field(to, 'spread', n.spread); return to; }
