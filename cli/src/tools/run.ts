@@ -2,6 +2,8 @@ import { lstatSync, mkdirSync, realpathSync, statSync, writeFileSync } from 'nod
 import { dirname, join, relative } from 'node:path';
 import { ADAPTERS } from '../agents/adapters.js';
 import { AGENT_IDS, AGENTS, type AgentId, isAgentId } from '../agents/agents.js';
+import { ownFix } from '../agents/own-fixer.js';
+import type { Brain } from '../brain/brain.js';
 import { envFileValues, hiding, hidingShapes, locatedValues } from '../inspectors/env-examples.js';
 import { locatedIn } from '../inspectors/kerckhoffs.js';
 import { inspectorOf, notReady } from '../inspectors/index.js';
@@ -63,7 +65,7 @@ const STEP_SAID: Record<VmStage, string> = { vm: 'making the VM', install: 'inst
 // A run that fixes what it proves: the coding agent that edits the checkout, the git name Trimates commits
 // under, the branch the fixes that hold go on, and the folder of Trimates' own the attempts that do not are
 // kept in.
-type Fixing = { agent: AgentId; name: string; path: string; who: { name: string; email: string }; branch: string; patches: string };
+type Fixing = { name: string; who: { name: string; email: string }; branch: string; patches: string } & ({ agent: AgentId; path: string } | { agent: 'own'; brain: Brain });
 
 // One command, as the person reads it in the question and the VM runs it: printable, on one line.
 const COMMAND = /^[\x20-\x7e]{1,300}$/;
@@ -116,7 +118,7 @@ async function consent(parts: Part[], scope: string, head: string | undefined, r
       ...(head && reading.length ? [`git worktree add --detach --lock ${RUNS}/… ${short(head)}`] : []),
       `${parts.filter((p) => !p.cannot).map((p) => p.adapter.binary).join(', ')} (read-only)`,
       ...(proving ? ['limactl start trimates-… (a fresh VM, deleted after)', `${proving.start} (in the VM)`] : []),
-      ...(fixing ? [`${AGENTS[fixing.agent].binary} (edits only the run's checkout)`, `git commit (in the checkout, as ${who})`, `git branch ${fixing.branch} (if a fix holds)`] : []),
+      ...(fixing ? [`${fixing.agent === 'own' ? `${fixing.name}, through Trimates' own file tools` : AGENTS[fixing.agent].binary} (edits only the run's checkout)`, `git commit (in the checkout, as ${who})`, `git branch ${fixing.branch} (if a fix holds)`] : []),
     ].join('\n'),
     cwd: oneLine(tidy(root, ctx.home)),
     tier: 2,
@@ -130,7 +132,7 @@ async function consent(parts: Part[], scope: string, head: string | undefined, r
         ? `To prove Kerckhoffs' findings, it copies that commit into a fresh Lima VM on this Mac, with no folder of this Mac mounted and no port forwarded to it. In the VM it installs the app's dependencies with their install scripts on, reaching only ${proving.hosts.length ? `the npm and yarn registries and ${proving.hosts.join(', ')}` : 'the npm and yarn registries'}, then starts the app with its start command and blocks everything outbound while Kerckhoffs probes it. The VM is deleted when the run ends.${proving.save ? ' It saves that start command to TRIMATES.md, changing nothing else there.' : ''}`
         : '',
       fixing
-        ? `Then ${fixing.name} fixes each finding the VM proves, in the run's checkout: it can edit files there and nowhere else, with no shell, web or MCP, so it edits nothing in your folder. Trimates makes each commit itself, as ${who}, and reproves the fixes in fresh VMs, up to ${MAX_VMS} more. A fix that does not hold is tried again, up to ${STRIKES} times, and its attempts are kept as patches in ${tidy(fixing.patches, ctx.home)}. The fixes that hold go on a new branch, ${fixing.branch}, for you to merge or not.`
+        ? `Then ${fixing.name} fixes each finding the VM proves, in the run's checkout: it can edit files there and nowhere else, ${fixing.agent === 'own' ? "through Trimates' own tools for reading and writing files" : 'with no shell, web or MCP'}, so it edits nothing in your folder. Trimates makes each commit itself, as ${who}, and reproves the fixes in fresh VMs, up to ${MAX_VMS} more. A fix that does not hold is tried again, up to ${STRIKES} times, and its attempts are kept as patches in ${tidy(fixing.patches, ctx.home)}. The fixes that hold go on a new branch, ${fixing.branch}, for you to merge or not.`
         : '',
     ]
       .filter(Boolean)
@@ -146,7 +148,15 @@ async function consent(parts: Part[], scope: string, head: string | undefined, r
 async function fixerFor(input: Record<string, unknown>, root: string, id: string, ctx: ToolContext): Promise<Fixing | string> {
   if (!ctx.agents) return 'Coding agents are not available here, so nothing can be fixed.';
   if (input.agent !== undefined && !isAgentId(input.agent)) return `There is no coding agent called ${oneLine(String(input.agent)).slice(0, 40)}. The agents are ${AGENT_IDS.join(', ')}.`;
-  const agent = (input.agent as AgentId | undefined) ?? ctx.agents.chosen();
+  let agent = (input.agent as AgentId | undefined) ?? ctx.agents.chosen();
+  const same = agent ? undefined : ctx.agents.same?.();
+  if (same?.kind === 'talks-only') return `${same.name} is a local model: it talks, but Trimates does not let it write fixes. Tell the user that fixing needs something stronger: Claude Code, a ChatGPT plan or an API key with /model, or a coding agent with /agent. A report-only run needs none of these.`;
+  if (same?.kind === 'agent') agent = same.agent;
+  if (same?.kind === 'brain') {
+    const who = gitIdentity(root, ctx.home);
+    if (!who) return "Trimates commits each fix under the user's own git name, and git has no user.name and user.email set for this repository. Ask the user to set them, then start the run again.";
+    return { agent: 'own', brain: same.brain, name: same.name, who, branch: `trimates/kerckhoffs/${id}`, patches: join(ctx.agents.trimatesHome, 'runs', id, 'patches') };
+  }
   if (!agent) return 'No coding agent is chosen to fix with. Tell the user they can choose one with /agent; do not start the run again until they have.';
   const { name } = AGENTS[agent];
   const adapter = ADAPTERS[agent];
@@ -282,6 +292,13 @@ async function fixOnCopy(part: PartResult, located: Located[], report: string, c
   let patches = 0;
   const steps: FixSteps = {
     async agent(prompt, about) {
+      if (fixing.agent === 'own') {
+        const signal = AbortSignal.any([ctx.signal, AbortSignal.timeout(timeoutMs)]);
+        const r = await ownFix({ brain: fixing.brain, prompt, checkout: wt.path, signal });
+        if ('done' in r) return { done: true };
+        if (ctx.signal.aborted) return { error: `${fixing.name} was stopped` };
+        return { error: signal.aborted ? `${fixing.name} did not finish within ${Math.round(timeoutMs / 1000)}s` : `${fixing.name} stopped with an error: ${oneLine(r.error).slice(0, 200)}` };
+      }
       const git = gitFence(folder, ctx.home, ctx.env);
       const protect = [project, trimatesHome, ...git.protect.filter((p) => !checkout.includes(p))];
       const doing = `${fixingOf(about.rule)} · attempt ${about.attempt} of ${STRIKES}`;

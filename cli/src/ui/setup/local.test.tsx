@@ -35,7 +35,7 @@ function startable() {
   return { start, stop, finish: () => finish(), fail: (e: StartError) => fail(e) };
 }
 
-const SETUP = 'How should Trimates connect';
+const SETUP = 'What should Trimates run on';
 const ADDRESS = 'Address of a server that speaks the OpenAI API';
 const STARTING = 'Starting llama-server';
 

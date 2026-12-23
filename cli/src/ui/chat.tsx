@@ -133,7 +133,7 @@ export function ChatInput({ brain, live, served, queued, runs = [], jobs, busy, 
     scans: busyScans,
     model: printable(modelName(model)),
     // The program asks apps to say when a request uses the person's ChatGPT plan. The coding agent is in /status.
-    tail: brain.provider === 'chatgpt' ? ' · Using ChatGPT plan' : '',
+    tail: brain.provider === 'chatgpt' ? ' · Using ChatGPT plan' : brain.provider === 'claude-code' ? ' · Claude Code' : '',
     ...(warning ? { warning: warning.text } : {}),
     ...(notice ? { notice } : {}),
   };

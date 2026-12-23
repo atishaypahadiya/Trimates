@@ -2,7 +2,7 @@ import type { chromiumFor, installChromium } from '../inspectors/chromium.js';
 import type { BackgroundShells } from '../agent/background.js';
 import type { AgentId } from '../agents/agents.js';
 import type { AgentRuns } from '../agents/runs.js';
-import type { ToolSpec } from '../brain/brain.js';
+import type { Brain, ToolSpec } from '../brain/brain.js';
 import type { InspectorFound } from '../inspectors/index.js';
 import type { Finding } from '../inspectors/types.js';
 import type { ComparedSummary } from '../run/control.js';
@@ -27,12 +27,18 @@ export type ToolContext = { cwd: string; home: string; setCwd: (dir: string) => 
 // trimatesHome is kept from every agent, for reading and writing.
 export type Agents = {
   chosen: () => AgentId | undefined;
+  // Who fixes when no coding agent was ever chosen with /agent: the login the person talks with.
+  same?: () => SameLogin | undefined;
   // Waits for the look on PATH under way, so a call right after start finds what is there.
   path: (id: AgentId) => Promise<string | undefined>;
   runs: AgentRuns;
   timeoutMs: number;
   trimatesHome: string;
 };
+
+// A brain fixes through Trimates' own file tools (src/agents/own-fixer.ts), Claude Code through its own fenced
+// fix mode, and a local model only talks.
+export type SameLogin = { kind: 'brain'; name: string; brain: Brain } | { kind: 'agent'; agent: AgentId } | { kind: 'talks-only'; name: string };
 
 // The inspectors a tool can run: the copy of each that the look found, and where scans run.
 export type Inspectors = {

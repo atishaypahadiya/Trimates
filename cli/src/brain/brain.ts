@@ -45,6 +45,8 @@ export interface Brain {
   stream(system: string, messages: readonly ChatMessage[], signal: AbortSignal, tools?: readonly ToolSpec[]): AsyncIterable<StreamPart>;
   listModels(signal?: AbortSignal): Promise<string[]>;
   withModel(model: string): Brain;
+  // Ends what the brain keeps running between turns, such as a Claude Code process.
+  close?(): Promise<void>;
 }
 
 export type BrainErrorKind = 'auth' | 'rate' | 'network' | 'refused' | 'not-found' | 'other';

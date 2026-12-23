@@ -6,6 +6,7 @@ import { dirname, join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { AGENTS, type AgentId } from '../agents/agents.js';
 import { AgentRuns } from '../agents/runs.js';
+import { FakeBrain } from '../test/fake-brain.js';
 import { type FakeAgentPlan, fakeAgents } from '../test/fake-agents.js';
 import { detectInspectors } from '../inspectors/index.js';
 import { STATIC_REASON } from '../run/proof.js';
@@ -860,6 +861,40 @@ describe('start_run fixing what it proves', { timeout: 60_000 }, () => {
       expect(x.asked).toHaveLength(0);
       expect(records(x.project)).toEqual([]);
     }
+  });
+
+  // One login does both jobs: with no agent ever chosen, the model the person talks with fixes, through
+  // Trimates' own file tools, and is named as what fixes in the one question.
+  it('fixes with the model the person talks with when no agent was ever chosen', async () => {
+    const { ctx, project, head, asked, fakes } = fixSetup({});
+    const brain = new FakeBrain('anthropic', 'claude-opus-5-5', { replies: [[{ tool: 'replace_in_file', input: { path: 'server.js', old: 'const http = require("http")\n', new: HEADER_SET } }], ['Set the header.']] });
+    ctx.agents!.chosen = () => undefined;
+    ctx.agents!.same = () => ({ kind: 'brain', name: 'Claude Opus 5.5', brain });
+    const { outcome } = await start(ctx, { inspectors: ['kerckhoffs'], fix: true });
+    expect(asked[0]!.command).toContain("Claude Opus 5.5, through Trimates' own file tools (edits only the run's checkout)");
+    expect(Object.fromEntries(asked[0]!.facts!).Runs).toMatch(/; then Claude Opus 5\.5, on the run's checkout only$/);
+    const branch = outcome.run!.plan.parts[0]!.branch!;
+    expect(outcome.run!.parts[0]!.findings.map((f) => f.fix?.state)).toEqual(['fixed']);
+    expect(git(project, 'show', `${branch}:server.js`)).toBe(HEADER_SET.trim());
+    expect(git(project, 'rev-parse', 'HEAD')).toBe(head);
+    expect(readFileSync(join(project, 'server.js'), 'utf8')).toBe('const http = require("http")\n');
+    expect(fakes.calls()).toEqual([]);
+    expect(brain.sent[0]!.tools!.map((t) => t.name)).toEqual(['list_dir', 'read_file', 'search', 'write_file', 'replace_in_file']);
+  });
+
+  it('runs Claude Code as the fixer when the person talks through it, and asks a local model for something stronger', async () => {
+    const plan = { fixes: { 'csp-missing': [{ file: 'server.js', text: HEADER_SET }] } };
+    const a = fixSetup(plan);
+    a.ctx.agents!.chosen = () => undefined;
+    a.ctx.agents!.same = () => ({ kind: 'agent', agent: 'claude' });
+    expect((await start(a.ctx, { inspectors: ['kerckhoffs'], fix: true })).outcome.run!.parts[0]!.findings.map((f) => f.fix?.state)).toEqual(['fixed']);
+    expect(a.fakes.calls()).toHaveLength(1);
+    const b = fixSetup(plan);
+    b.ctx.agents!.chosen = () => undefined;
+    b.ctx.agents!.same = () => ({ kind: 'talks-only', name: 'qwen3' });
+    expect((await start(b.ctx, { inspectors: ['kerckhoffs'], fix: true })).forModel).toContain('qwen3 is a local model: it talks, but Trimates does not let it write fixes');
+    expect(b.asked).toHaveLength(0);
+    expect(b.fakes.calls()).toEqual([]);
   });
 
   it('runs Erlang again on the fixed code and says Itten cannot see the fixes', async () => {

@@ -1,5 +1,6 @@
 import type { ChatGPTEndpoints } from './auth/chatgpt.js';
 import type { Brain } from './brain/brain.js';
+import type { ClaudeCodeStatus } from './brain/claude-code.js';
 import type { ProviderId } from './brain/providers.js';
 import type { SessionStore } from './config/sessions.js';
 import type { ConfigStore } from './config/store.js';
@@ -30,6 +31,8 @@ export type Services = {
   apiBrain: (id: ProviderId, model: string, key: string) => Brain;
   localBrain: (kind: ServerKind, url: string, model: string, apiKey?: string) => Brain;
   local: LocalServices;
+  // The person's own Claude Code; left out when running on it is turned off.
+  claudeCode?: { status: () => Promise<ClaudeCodeStatus>; brain: (model: string) => Brain };
   clipboard: (text: string) => Promise<void>;
   chatgpt: { endpoints: ChatGPTEndpoints; openBrowser: (url: string) => Promise<void> };
   // How long the quiet look at a folder may take; AMBIENT_BUDGET_MS when left out. Tests on busy machines need longer.

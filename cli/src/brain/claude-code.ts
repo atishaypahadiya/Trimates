@@ -1,0 +1,440 @@
+import { type ChildProcess, execFile, spawn } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
+import { createInterface } from 'node:readline';
+import { agentEnv } from '../agents/env.js';
+import { type Brain, BrainError, type ChatMessage, inWords, type StreamPart, type ToolCall, type ToolSpec } from './brain.js';
+
+// The person's own Claude Code, unmodified, as the model Trimates talks to: `claude -p` with JSON lines both
+// ways, and Trimates' tools passed to it as an MCP server that lives on those same pipes (the "sdk" server type
+// the Agent SDK uses). Nothing listens anywhere, so only the process Trimates started can call Trimates' tools.
+//
+// The talking session reads nothing of the project and can do nothing but call Trimates' tools, each of which
+// asks the person on Trimates' own screen as it always has:
+// - it runs in an empty folder of Trimates' own, so the project's CLAUDE.md, .mcp.json, .claude/ and skills are
+//   not there to find;
+// - no setting sources, safe mode, no slash commands and only Trimates' MCP server, so the person's own hooks,
+//   skills and servers stay out too;
+// - no built-in tools at all, and nothing that would ask for permission: Claude Code denies it.
+// What it reports when it starts is checked against all of that, so a version that changes what these flags do
+// is stopped, not trusted. It is never run in bare mode, which ignores a Claude plan's login.
+
+export const SERVER = 'trimates';
+const PREFIX = `mcp__${SERVER}__`;
+// The version the protocol and the flags below were checked on.
+export const TESTED = '2.1.357';
+const MIN = [2, 1, 357];
+
+const later = (v: string) => {
+  const n = v.split('.').map(Number);
+  for (let i = 0; i < 3; i++) if ((n[i] ?? 0) !== MIN[i]) return (n[i] ?? 0) > MIN[i]!;
+  return true;
+};
+
+export function talkArgs(system: string, tools: readonly ToolSpec[], model?: string): string[] {
+  return [
+    '-p',
+    '--input-format', 'stream-json',
+    '--output-format', 'stream-json',
+    '--verbose',
+    '--include-partial-messages',
+    '--tools', '',
+    '--strict-mcp-config',
+    '--mcp-config', JSON.stringify({ mcpServers: { [SERVER]: { type: 'sdk', name: SERVER } } }),
+    '--allowedTools', tools.map((t) => PREFIX + t.name).join(','),
+    '--permission-prompts', 'none',
+    '--setting-sources', '',
+    '--safe-mode',
+    '--disable-slash-commands',
+    '--no-session-persistence',
+    '--system-prompt', system,
+    ...(model && model !== 'default' ? ['--model', model] : []),
+  ];
+}
+
+// Its environment: the person's own, so Claude Code finds its own sign-in, without the keys Trimates holds. A
+// tool call waits as long as the person takes to answer a question, so none is ever moved to the background,
+// where print mode loses its result; and a Claude Code that Trimates itself runs inside is not inherited.
+export function talkEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const out = agentEnv(env);
+  delete out.CLAUDECODE;
+  delete out.CLAUDE_CODE_ENTRYPOINT;
+  delete out.CLAUDE_CODE_SIMPLE;
+  out.CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS = '0';
+  out.CLAUDE_CODE_DISABLE_BACKGROUND_TASKS = '1';
+  out.CLAUDE_AUTO_BACKGROUND_TASKS = '0';
+  return out;
+}
+
+export type ClaudeCodeStatus = { installed: false } | { installed: true; path: string; version?: string; signedIn: boolean; method?: string };
+
+// What Claude Code says of itself: its version, and whether it is signed in. Only loggedIn and authMethod are
+// read from its answer: Trimates never reads, keeps or passes on the login itself.
+export async function claudeCodeStatus(path: string | undefined, env: NodeJS.ProcessEnv): Promise<ClaudeCodeStatus> {
+  if (!path) return { installed: false };
+  const run = (args: string[]) =>
+    new Promise<string>((done) => execFile(path, args, { env: talkEnv(env), encoding: 'utf8', timeout: 10_000, maxBuffer: 1 << 16 }, (_e, out) => done(typeof out === 'string' ? out : '')));
+  const [said, auth] = await Promise.all([run(['--version']), run(['auth', 'status', '--json'])]);
+  const version = /(\d+\.\d+\.\d+)/.exec(said)?.[1];
+  let signedIn = false;
+  let method: string | undefined;
+  try {
+    const s = JSON.parse(auth) as { loggedIn?: unknown; authMethod?: unknown };
+    signedIn = s.loggedIn === true;
+    if (typeof s.authMethod === 'string' && /^[\w.-]{1,40}$/.test(s.authMethod)) method = s.authMethod;
+  } catch {}
+  return { installed: true, path, ...(version ? { version } : {}), signedIn, ...(method ? { method } : {}) };
+}
+
+// Running on Claude Code, unless the person turned it off.
+export function claudeCodeService(env: NodeJS.ProcessEnv, trimatesHome: string, off: boolean, find: (env: NodeJS.ProcessEnv) => string | undefined) {
+  if (off || /^(off|0|false|no)$/i.test(env.TRIMATES_CLAUDE_CODE ?? '')) return undefined;
+  return {
+    status: () => claudeCodeStatus(find(env), env),
+    brain: (model: string): Brain => {
+      const path = find(env);
+      if (!path) throw new BrainError('not-found', 'Claude Code is not installed.', 'Install Claude Code, or choose another model with /model.');
+      return new ClaudeCodeBrain(model, path, env, trimatesHome);
+    },
+  };
+}
+
+// Why a Claude Code cannot be talked through, or undefined when it can.
+export function cannotTalk(s: ClaudeCodeStatus): string | undefined {
+  if (!s.installed) return 'Claude Code is not installed.';
+  if (!s.version) return 'Claude Code did not say its version.';
+  if (!later(s.version)) return `Claude Code ${s.version} is older than ${TESTED}, the version Trimates was checked with. Update it with claude update.`;
+  if (!s.signedIn) return 'Claude Code is not signed in. Run claude and sign in there, then come back.';
+  return undefined;
+}
+
+type Init = { version: string };
+type Event =
+  | { type: 'text' | 'thinking'; text: string }
+  | { type: 'call'; call: ToolCall }
+  | { type: 'message-end'; uses: string[] }
+  | { type: 'result'; error?: string; input?: number; output?: number }
+  | { type: 'gone'; why: string };
+type Pending = { control: string; id: unknown };
+
+// Any session still running when Trimates exits is ended with it.
+const LIVE = new Set<ChildProcess>();
+process.once('exit', () => {
+  for (const c of LIVE) c.kill('SIGTERM');
+});
+
+// One talking session: one claude process, kept for the whole conversation.
+export class ClaudeCodeSession {
+  private readonly child: ChildProcess;
+  private readonly folder: string;
+  private queue: Event[] = [];
+  private wake?: () => void;
+  private readonly pending = new Map<string, Pending>();
+  private next = 0;
+  private replies = new Map<string, (r: { subtype: string; error?: string; response?: unknown }) => void>();
+  private stderr = '';
+  readonly init: Promise<Init | { error: string }>;
+  private exited = false;
+
+  constructor(
+    path: string,
+    env: NodeJS.ProcessEnv,
+    home: string,
+    system: string,
+    private readonly tools: readonly ToolSpec[],
+    model?: string,
+  ) {
+    // A folder of its own, empty and new, so Claude Code finds no project around it.
+    mkdirSync(join(home, 'talk'), { recursive: true, mode: 0o700 });
+    this.folder = mkdtempSync(join(home, 'talk', 'session-'));
+    this.child = spawn(path, talkArgs(system, tools, model), { cwd: this.folder, env: talkEnv(env), stdio: ['pipe', 'pipe', 'pipe'] });
+    LIVE.add(this.child);
+    this.child.stderr!.on('data', (d: Buffer) => {
+      if (this.stderr.length < 8192) this.stderr += d.toString('utf8');
+    });
+    let started: (r: Init | { error: string }) => void = () => {};
+    this.init = new Promise((r) => (started = r));
+    const lines = createInterface({ input: this.child.stdout! });
+    let uses: string[] = [];
+    lines.on('line', (line) => {
+      let m: Record<string, any>;
+      try {
+        m = JSON.parse(line) as Record<string, any>;
+      } catch {
+        return;
+      }
+      if (m.type === 'control_request') return void this.onRequest(m.request_id, m.request);
+      if (m.type === 'control_response') return this.replies.get(m.response?.request_id)?.(m.response);
+      if (m.type === 'system' && m.subtype === 'init') {
+        if (typeof m.model === 'string') this.model = m.model.slice(0, 80);
+        const why = this.checkTurn(m);
+        if (why) this.fail(why);
+        return;
+      }
+      if (m.type === 'stream_event') {
+        const e = m.event;
+        if (e?.type === 'message_start') uses = [];
+        if (e?.type === 'content_block_start' && e.content_block?.type === 'tool_use') uses.push(e.content_block.id);
+        if (e?.type === 'content_block_delta' && e.delta?.type === 'text_delta') this.push({ type: 'text', text: e.delta.text });
+        if (e?.type === 'content_block_delta' && e.delta?.type === 'thinking_delta') this.push({ type: 'thinking', text: e.delta.thinking });
+        if (e?.type === 'message_stop') this.push({ type: 'message-end', uses });
+        return;
+      }
+      if (m.type === 'result') {
+        const u = m.usage ?? {};
+        const input = [u.input_tokens, u.cache_read_input_tokens, u.cache_creation_input_tokens].reduce((a: number, n: unknown) => a + (typeof n === 'number' ? n : 0), 0);
+        this.push({ type: 'result', ...(m.is_error ? { error: String(m.result ?? m.subtype ?? 'error').slice(0, 400) } : {}), ...(input ? { input } : {}), ...(typeof u.output_tokens === 'number' ? { output: u.output_tokens } : {}) });
+      }
+    });
+    this.child.on('close', (code) => {
+      this.exited = true;
+      LIVE.delete(this.child);
+      rmSync(this.folder, { recursive: true, force: true });
+      const why = this.stderr.trim().split('\n').at(-1)?.slice(0, 300) || `exit ${code ?? 'by signal'}`;
+      started({ error: `Claude Code stopped before it started: ${why}` });
+      if (!this.exitedOnPurpose) this.push({ type: 'gone', why });
+    });
+    this.child.on('error', (e) => started({ error: `Claude Code could not be started: ${e.message}` }));
+    void this.control({ subtype: 'initialize', sdkMcpServers: [SERVER] }).then((r) => {
+      if (r.subtype !== 'success') return started({ error: `Claude Code refused to start: ${String(r.error ?? 'no reason given').slice(0, 300)}` });
+      const why = this.checkStart((r.response ?? {}) as Record<string, any>);
+      if (why) {
+        void this.close();
+        return started({ error: this.refusal(why) });
+      }
+      started({ version: this.version });
+    });
+  }
+
+  private version = '?';
+  private refusal(why: string) {
+    return `Claude Code ${this.version} did not start the way Trimates asks: ${why}. Trimates stopped it. This version may have changed what Trimates' flags do; until Trimates is checked with it, use another model with /model.`;
+  }
+
+  // What Claude Code says before anything is sent to it. Only these fields are read: its answer also names
+  // the account, which is not Trimates' to read.
+  private checkStart(r: Record<string, any>): string | undefined {
+    this.version = typeof r.claude_code_version === 'string' && /^\d+\.\d+\.\d+/.test(r.claude_code_version) ? r.claude_code_version.slice(0, 20) : '?';
+    if (r.current_permission_mode !== 'default') return `it started in permission mode ${String(r.current_permission_mode).slice(0, 40)}`;
+    if (!Array.isArray(r.commands) || r.commands.length) return 'it loaded slash commands';
+    return undefined;
+  }
+
+  // Stops a turn that started with more than Trimates asked for: nothing more is sent, and the process ends.
+  private fail(why: string) {
+    this.push({ type: 'gone', why: this.refusal(why) });
+    this.exitedOnPurpose = true;
+    void this.close();
+  }
+  private exitedOnPurpose = false;
+
+  // What Claude Code says each turn starts with, held against what Trimates asked for.
+  private checkTurn(m: Record<string, any>): string | undefined {
+    const tools: string[] = Array.isArray(m.tools) ? m.tools : [];
+    const wanted = new Set(this.tools.map((t) => PREFIX + t.name));
+    const extra = tools.filter((t) => !wanted.has(t));
+    const servers: { name?: string; status?: string }[] = Array.isArray(m.mcp_servers) ? m.mcp_servers : [];
+    return extra.length
+      ? `it gave the talking session tools Trimates did not ask for (${extra.slice(0, 5).join(', ')})`
+      : servers.length !== 1 || servers[0]?.name !== SERVER || servers[0]?.status !== 'connected'
+        ? `its MCP servers were not Trimates' alone (${servers.map((s) => `${s.name}: ${s.status}`).join(', ') || 'none'})`
+        : m.permissionMode !== 'default'
+          ? `it started in permission mode ${m.permissionMode}`
+          : Array.isArray(m.skills) && m.skills.length
+            ? 'it loaded skills'
+            : undefined;
+  }
+
+  // The model Claude Code answers with, as it says at the start of each turn.
+  model = '';
+
+  private write(o: unknown) {
+    if (!this.exited) this.child.stdin!.write(`${JSON.stringify(o)}\n`);
+  }
+
+  private control(request: Record<string, unknown>): Promise<{ subtype: string; error?: string; response?: unknown }> {
+    const id = `t${++this.next}`;
+    const done = new Promise<{ subtype: string; error?: string; response?: unknown }>((r) => this.replies.set(id, r));
+    this.write({ type: 'control_request', request_id: id, request });
+    return done;
+  }
+
+  private reply(id: string, response: unknown) {
+    this.write({ type: 'control_response', response: { subtype: 'success', request_id: id, response } });
+  }
+
+  private onRequest(id: string, request: Record<string, any>) {
+    if (request?.subtype === 'mcp_message' && request.server_name === SERVER) {
+      const msg = request.message ?? {};
+      const answer = (result: unknown) => this.reply(id, { mcp_response: { jsonrpc: '2.0', id: msg.id, result } });
+      if (msg.id === undefined) return this.reply(id, { mcp_response: { jsonrpc: '2.0', result: {}, id: 0 } });
+      if (msg.method === 'initialize') return answer({ protocolVersion: msg.params?.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: SERVER, version: '1' } });
+      if (msg.method === 'tools/list') return answer({ tools: this.tools.map((t) => ({ name: t.name, description: t.description, inputSchema: t.parameters })) });
+      if (msg.method === 'tools/call') {
+        const name = String(msg.params?.name ?? '');
+        const callId = String(msg.params?._meta?.['claudecode/toolUseId'] ?? `call-${id}`);
+        const input = msg.params?.arguments && typeof msg.params.arguments === 'object' ? msg.params.arguments : {};
+        this.pending.set(callId, { control: id, id: msg.id });
+        return this.push({ type: 'call', call: { id: callId, name, input } });
+      }
+      return this.write({ type: 'control_response', response: { subtype: 'success', request_id: id, response: { mcp_response: { jsonrpc: '2.0', id: msg.id, error: { code: -32601, message: 'not found' } } } } });
+    }
+    // Nothing else is Trimates' to answer: a permission prompt here would be one Claude Code meant to deny.
+    this.write({ type: 'control_response', response: { subtype: 'error', request_id: id, error: 'Trimates answers only its own tools.' } });
+  }
+
+  private push(e: Event) {
+    this.queue.push(e);
+    this.wake?.();
+  }
+
+  async take(signal: AbortSignal): Promise<Event> {
+    while (!this.queue.length) {
+      if (signal.aborted) throw signal.reason ?? new Error('stopped');
+      await new Promise<void>((r) => {
+        this.wake = r;
+        signal.addEventListener('abort', () => r(), { once: true });
+      });
+      this.wake = undefined;
+    }
+    return this.queue.shift()!;
+  }
+
+  send(text: string) {
+    this.write({ type: 'user', message: { role: 'user', content: text }, parent_tool_use_id: null, session_id: '' });
+  }
+
+  answer(callId: string, output: string, isError?: boolean) {
+    const p = this.pending.get(callId);
+    if (!p) return;
+    this.pending.delete(callId);
+    this.reply(p.control, { mcp_response: { jsonrpc: '2.0', id: p.id, result: { content: [{ type: 'text', text: output }], ...(isError ? { isError: true } : {}) } } });
+  }
+
+  // Stops the turn: each call still waiting is told it was stopped, and Claude Code is asked to stop.
+  async interrupt() {
+    for (const id of [...this.pending.keys()]) this.answer(id, 'Stopped: the person pressed Esc.', true);
+    this.queue = [];
+    if (!this.exited) await Promise.race([this.control({ subtype: 'interrupt' }), new Promise((r) => setTimeout(r, 3000))]);
+    this.queue = [];
+  }
+
+  get running() {
+    return !this.exited;
+  }
+
+  // Ends the process: its input first, then TERM, then KILL. Resolves once it has exited.
+  close(): Promise<void> {
+    if (this.exited) return Promise.resolve();
+    return new Promise((done) => {
+      this.child.once('close', () => done());
+      this.child.stdin!.end();
+      const term = setTimeout(() => this.child.kill('SIGTERM'), 2000);
+      const kill = setTimeout(() => this.child.kill('SIGKILL'), 5000);
+      this.child.once('close', () => {
+        clearTimeout(term);
+        clearTimeout(kill);
+      });
+    });
+  }
+}
+
+// Claude Code's own model names; 'default' leaves the choice to Claude Code.
+export const CLAUDE_CODE_MODELS = ['default', 'opus', 'sonnet', 'haiku', 'fable'];
+
+export class ClaudeCodeBrain implements Brain {
+  readonly provider = 'claude-code';
+  readonly nativeSearch = false;
+  private session?: ClaudeCodeSession;
+  private system?: string;
+  // How many of the conversation's messages Claude Code holds, counting the reply the loop adds after a stream.
+  private seen = 0;
+  private told = false;
+
+  constructor(
+    readonly model: string,
+    private readonly path: string,
+    private readonly env: NodeJS.ProcessEnv,
+    private readonly home: string,
+  ) {}
+
+  withModel(model: string): Brain {
+    void this.close();
+    return new ClaudeCodeBrain(model, this.path, this.env, this.home);
+  }
+
+  async listModels(): Promise<string[]> {
+    return CLAUDE_CODE_MODELS;
+  }
+
+  async close() {
+    await this.session?.close();
+    this.session = undefined;
+  }
+
+  private async open(system: string, tools: readonly ToolSpec[]): Promise<ClaudeCodeSession> {
+    if (this.session?.running && this.system === system) return this.session;
+    await this.close();
+    const s = new ClaudeCodeSession(this.path, this.env, this.home, system, tools, this.model);
+    const init = await s.init;
+    if ('error' in init) throw new BrainError('other', init.error, init.error);
+    this.session = s;
+    this.system = system;
+    this.seen = 0;
+    this.told = false;
+    return s;
+  }
+
+  async *stream(system: string, messages: readonly ChatMessage[], signal: AbortSignal, tools: readonly ToolSpec[] = []): AsyncIterable<StreamPart> {
+    const last = messages.at(-1);
+    if (!last) return;
+    const follows = this.session?.running && this.system === system && messages.length === this.seen + 1;
+    const s = await this.open(system, tools);
+    if (follows && last.role === 'tool') for (const r of last.results) s.answer(r.id, r.output, r.isError);
+    else if (follows && last.role === 'user') s.send(last.content);
+    else {
+      // A conversation Claude Code has not seen all of, as after a restart or a resumed session: told in words.
+      const earlier = inWords(messages.slice(0, -1));
+      const now = last.role === 'user' ? last.content : inWords([last]).map((m) => m.content).join('\n');
+      s.send(earlier.length ? `Earlier in this conversation, which Trimates kept:\n\n${earlier.map((m) => `${m.role === 'user' ? 'The person' : 'You'}: ${m.content}`).join('\n\n')}\n\nNow:\n${now}` : now);
+    }
+    const stop = () => void s.interrupt();
+    signal.addEventListener('abort', stop, { once: true });
+    const calls: ToolCall[] = [];
+    try {
+      for (;;) {
+        const e = await s.take(signal);
+        if (!this.told && s.model) {
+          this.told = true;
+          yield { type: 'served', model: s.model };
+        }
+        if (e.type === 'text' || e.type === 'thinking') yield { type: e.type, text: e.text };
+        else if (e.type === 'call') calls.push(e.call);
+        else if (e.type === 'message-end' && e.uses.length) {
+          // Every call this message asked for reaches Trimates as its own request; wait for the rest.
+          while (!e.uses.every((u) => calls.some((c) => c.id === u))) {
+            const more = await s.take(signal);
+            if (more.type === 'call') calls.push(more.call);
+            else if (more.type === 'gone') throw new BrainError('other', `Claude Code stopped: ${more.why}`);
+          }
+          for (const call of calls) yield { type: 'tool_call', call: { ...call } };
+          this.seen = messages.length + 1;
+          return;
+        } else if (e.type === 'result') {
+          if (e.input !== undefined || e.output !== undefined) yield { type: 'usage', ...(e.input !== undefined ? { input: e.input } : {}), ...(e.output !== undefined ? { output: e.output } : {}) };
+          if (e.error) throw resultError(e.error);
+          this.seen = messages.length + 1;
+          return;
+        } else if (e.type === 'gone') throw new BrainError('other', `Claude Code stopped: ${e.why}`);
+      }
+    } finally {
+      signal.removeEventListener('abort', stop);
+    }
+  }
+}
+
+function resultError(text: string): BrainError {
+  if (/log ?in|logged in|sign ?in|authenticat|api key|oauth|401/i.test(text)) return new BrainError('auth', `Claude Code: ${text}`, 'Claude Code is not signed in, or its sign-in ran out. Run claude and sign in there (/login), then send the message again.');
+  if (/rate|limit|usage|429|overloaded/i.test(text)) return new BrainError('rate', `Claude Code: ${text}`, 'Claude Code says the plan or account is at its limit. Wait, or check it in Claude Code.');
+  return new BrainError('other', `Claude Code: ${text}`);
+}

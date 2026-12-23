@@ -13,7 +13,7 @@ afterEach(async () => {
   for (const f of fakes.splice(0)) await f.close();
 });
 
-const SETUP = 'How should Trimates connect';
+const SETUP = 'What should Trimates run on';
 
 async function logout(r: ReturnType<typeof renderAt>) {
   await at(r, READY, '/logout');

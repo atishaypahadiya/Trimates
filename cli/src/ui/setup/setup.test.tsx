@@ -10,7 +10,7 @@ const KEY = 'sk-test-0123456789abcdefghijklmnop';
 const paste = (text: string) => `\x1b[200~${text}\x1b[201~`;
 // The screen below the header.
 const body = panel;
-const HOW = 'How should Trimates connect to a model?';
+const HOW = 'What should Trimates run on?';
 const WHICH = 'Which provider?';
 
 function start(options: Parameters<typeof services>[1] = {}) {

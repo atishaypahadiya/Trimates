@@ -19,7 +19,7 @@ async function start(options: FakeChatGPTOptions = {}, config = {}, noBrowser = 
   return { s, r, chatgpt };
 }
 
-const SETUP = 'How should Trimates connect';
+const SETUP = 'What should Trimates run on';
 const SIGNED_IN = 'Signed in with ChatGPT';
 const ON_PLAN = /gpt-6\.2-sol · Using ChatGPT plan$/m;
 const signIn = (r: ReturnType<typeof renderAt>) => at(r, SETUP, '1');

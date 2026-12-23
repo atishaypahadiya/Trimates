@@ -45,8 +45,9 @@ describe('/agent', () => {
     const { s, r } = chat();
     await shows(r, READY);
     await command(r, '/agent');
-    // It opens on the choice in use, none; up goes past Codex and Grok Build, which cannot be chosen.
-    await at(r, (f) => f.includes(PICKER) && /❯ None \(no agent\) +current/.test(f), UP, UP);
+    // It opens on the choice in use, the default, which is what the person talks to; down goes past Codex and
+    // Grok Build, which cannot be chosen.
+    await at(r, (f) => f.includes(PICKER) && /❯ Same as \/model +default · current/.test(f), DOWN);
     await at(r, /❯ Claude Code +2\.1\.352/, DOWN);
     await at(r, /❯ Antigravity +1\.5\.25/, '\r');
     const picked = await shows(r, "Antigravity will write the fixes. You're still talking to claude-opus-5-5.");
@@ -67,7 +68,7 @@ describe('/agent', () => {
     await command(r, '/agent');
     await at(r, (f) => f.includes(PICKER) && /❯ Claude Code .*current/.test(f), DOWN, DOWN);
     await at(r, /❯ None \(no agent\)/, '\r');
-    const none = await shows(r, 'No coding agent now.');
+    const none = await shows(r, 'No coding agent now: runs only report.');
     expect(s.config.read().agent).toBe('none');
     expect(footer(none)).toMatch(/ claude-opus-5-5$/);
   }, SCREEN_TEST_MS);

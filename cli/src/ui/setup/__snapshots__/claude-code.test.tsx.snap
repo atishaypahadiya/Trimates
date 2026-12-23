@@ -1,0 +1,20 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`running on Claude Code > offers a signed-in Claude Code first, and Enter runs on it 1`] = `
+"  What should Trimates run on?
+  It talks with you and writes the fixes, and a fresh VM proves each one.
+
+  ❯ 1. Claude Code  signed in on this Mac
+    2. Sign in with ChatGPT  uses your ChatGPT plan
+    3. API key  Anthropic, OpenAI, xAI, Google
+    4. Local model  talks; fixes need one of the above
+
+  ↑↓ or a number to choose · enter to confirm"
+`;
+
+exports[`running on Claude Code > says what to run when Claude Code is not signed in, and looks again on Enter 1`] = `
+"  Claude Code is not signed in. Run claude and sign in there, then come back.
+  Sign-in happens in Claude Code's own window; Trimates never sees it.
+
+  enter to look again · esc to go back"
+`;

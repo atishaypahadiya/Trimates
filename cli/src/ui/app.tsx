@@ -56,7 +56,7 @@ const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 // Shown under the working line when nothing on the screen calls for a tip of its own; one a turn.
 const TIPS = ['Start a message with ! to run a shell command yourself', 'Keep typing: a message sent now waits its turn', '/permissions lists what runs without asking this session'];
 const providerName = (choice: Exclude<BrainChoice, { kind: 'local' }>) =>
-  choice.kind === 'chatgpt' ? 'ChatGPT plan' : (PROVIDERS.find((p) => p.id === choice.provider)?.name ?? choice.provider);
+  choice.kind === 'chatgpt' ? 'ChatGPT plan' : choice.kind === 'claude-code' ? 'Claude Code' : (PROVIDERS.find((p) => p.id === choice.provider)?.name ?? choice.provider);
 
 type LocalChoice = Extract<BrainChoice, { kind: 'local' }>;
 // back: the brain in use when the person chose another provider from /model, kept until they pick one.
@@ -120,6 +120,16 @@ function Shell({ version, folder, services, resume = false, dev = false, onRepor
     return brain ? { name: 'chat', brain } : { name: 'setup' };
   };
   const [stage, setStage] = useState<Stage>(() => (isTrusted(services.config, folder) ? afterTrust() : { name: 'trust' }));
+  const talking = useRef<Brain | undefined>(undefined);
+  talking.current = stage.name === 'chat' ? stage.brain : undefined;
+  // A brain no longer in use, nor kept to go back to, ends what it keeps running.
+  const lastBrain = useRef<Brain | undefined>(undefined);
+  useEffect(() => {
+    const now = stage.name === 'chat' ? stage.brain : stage.name === 'setup' ? stage.back : undefined;
+    if (lastBrain.current && lastBrain.current !== now) void lastBrain.current.close?.();
+    lastBrain.current = now;
+  }, [stage]);
+  useEffect(() => () => void lastBrain.current?.close?.(), []);
   const [picking, setPicking] = useState(false);
   const [pickingAgent, setPickingAgent] = useState(false);
   const [crashing, setCrashing] = useState(false);
@@ -162,6 +172,15 @@ function Shell({ version, folder, services, resume = false, dev = false, onRepor
     jobs,
     agents: {
       chosen: () => agentNow.current,
+      // Only while no agent was ever chosen: a choice made with /agent, none included, stands.
+      same: () => {
+        const config = services.config.read();
+        const brain = talking.current;
+        if (config.agent !== undefined || !brain || !config.brain) return undefined;
+        if (config.brain.kind === 'claude-code') return { kind: 'agent', agent: 'claude' };
+        if (config.brain.kind === 'local') return { kind: 'talks-only', name: modelName(brain.model) };
+        return { kind: 'brain', name: modelName(brain.model), brain };
+      },
       path: async (id) => {
         const look = (await lastLook.current)?.find((d) => d.id === id);
         return look?.status === 'found' ? look.path : undefined;
@@ -350,7 +369,7 @@ function Shell({ version, folder, services, resume = false, dev = false, onRepor
   // choice stands; after it, an agent no longer there is not used.
   const [agentChoice, setAgentChoice] = useState<AgentChoice>(() => {
     const saved = services.config.read().agent;
-    return isAgentId(saved) ? saved : 'none';
+    return isAgentId(saved) ? saved : saved === undefined ? 'same' : 'none';
   });
   const [detected, setDetected] = useState<Detected[] | undefined>(undefined);
   const detect = useCallback(() => {
@@ -363,9 +382,9 @@ function Shell({ version, folder, services, resume = false, dev = false, onRepor
     void detect();
     inspectorLook.current = detectInspectors(services.env, undefined, services.bundledInspectors);
   }, [chatting, detect, services.env]);
-  const chosenFound = agentChoice === 'none' ? undefined : detected?.find((d) => d.id === agentChoice);
-  const agentGone = agentChoice !== 'none' && chosenFound !== undefined && chosenFound.status !== 'found';
-  const activeAgent = agentChoice === 'none' || agentGone ? undefined : agentChoice;
+  const chosenFound = agentChoice === 'none' || agentChoice === 'same' ? undefined : detected?.find((d) => d.id === agentChoice);
+  const agentGone = agentChoice !== 'none' && agentChoice !== 'same' && chosenFound !== undefined && chosenFound.status !== 'found';
+  const activeAgent = agentChoice === 'none' || agentChoice === 'same' || agentGone ? undefined : agentChoice;
   agentNow.current = activeAgent;
   const goneNoted = useRef(false);
   useEffect(() => {
@@ -378,11 +397,12 @@ function Shell({ version, folder, services, resume = false, dev = false, onRepor
     setPickingAgent(false);
     goneNoted.current = false;
     if (choice === agentChoice && !agentGone) return;
-    services.config.write({ ...services.config.read(), agent: choice });
+    const { agent: _, ...rest } = services.config.read();
+    services.config.write(choice === 'same' ? rest : { ...rest, agent: choice });
     setAgentChoice(choice);
     // Picking an agent never changes who the person talks to; it says so, since the footer names only the model.
     const talking = stage.name === 'chat' ? ` You're still talking to ${modelName(stage.brain.model)}.` : '';
-    convo.append({ kind: 'note', text: choice === 'none' ? 'No coding agent now.' : `${AGENTS[choice].name} will write the fixes.${talking}` });
+    convo.append({ kind: 'note', text: choice === 'none' ? 'No coding agent now: runs only report.' : choice === 'same' ? 'What you talk to writes the fixes too.' : `${AGENTS[choice].name} will write the fixes.${talking}` });
   };
 
   const width = contentWidth(columns);
@@ -513,6 +533,7 @@ function Shell({ version, folder, services, resume = false, dev = false, onRepor
 
   const agentStatus = (): string => {
     if (agentChoice === 'none') return 'none';
+    if (agentChoice === 'same') return services.config.read().brain?.kind === 'local' ? 'none: a local model only talks (/agent or /model for fixes)' : 'the same as /model, for fixes';
     const name = AGENTS[agentChoice].name;
     if (agentGone) return `none (${name} is not on your PATH)`;
     const version = chosenFound?.status === 'found' ? chosenFound.version : undefined;
@@ -693,6 +714,8 @@ function Shell({ version, folder, services, resume = false, dev = false, onRepor
       if (p && services.env[p.envVar]?.trim()) notes.push(`The key comes from ${p.envVar}; Trimates cannot remove it.`);
     } else if (choice?.kind === 'local') {
       notes.push(`Disconnected from ${SERVER_NAMES[choice.server as ServerKind] ?? choice.server}`);
+    } else if (choice?.kind === 'claude-code') {
+      notes.push('Trimates no longer runs on Claude Code. Claude Code itself stays signed in: to sign it out, run claude and /logout there.');
     } else notes.push('Nothing was signed in');
     for (const text of notes) convo.append({ kind: 'note', text });
     setStage({ name: 'setup' });
