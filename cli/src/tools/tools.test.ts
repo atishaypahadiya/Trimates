@@ -115,6 +115,29 @@ describe('glob_files and grep_text', () => {
         expect(ts.outcome.detail).toHaveLength(2);
       });
 
+      // A glob of the model's own must not let a credential back in, and on APFS SERVER.PEM is a .pem file.
+      it('never searches or lists a credential file, whatever glob is asked for and however its name is cased', async () => {
+        prepare();
+        mkdirSync(join(project, 'certs'), { recursive: true });
+        writeFileSync(join(project, 'certs', 'server.pem'), 'needle PRIVATE KEY\n');
+        writeFileSync(join(project, 'certs', 'SERVER2.PEM'), 'needle PRIVATE KEY\n');
+        writeFileSync(join(project, 'ID_RSA'), 'needle PRIVATE KEY\n');
+        try {
+          for (const glob of ['*.pem', '*.PEM', '**/*', 'ID_RSA', '.env']) {
+            const { outcome } = await run('grep_text', { query: 'needle', glob });
+            expect(outcome.output, glob).not.toContain('PRIVATE KEY');
+            expect(outcome.output, glob).not.toContain('needle=1');
+          }
+          for (const pattern of ['*.pem', '*.PEM', '**/*', 'ID_RSA']) {
+            const { outcome } = await run('glob_files', { pattern });
+            expect(outcome.detail.join('\n'), pattern).not.toMatch(/\.pem$|\.PEM$|ID_RSA/m);
+          }
+        } finally {
+          rmSync(join(project, 'certs'), { recursive: true, force: true });
+          rmSync(join(project, 'ID_RSA'), { force: true });
+        }
+      });
+
       it('searches from the home folder without ever entering a credential folder', async () => {
         prepare();
         const { outcome } = await run('grep_text', { query: 'PRIVATE', path: '~' });

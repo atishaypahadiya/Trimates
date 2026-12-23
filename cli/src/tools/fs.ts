@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { accessSync, constants } from 'node:fs';
 import { open, readdir, readFile, stat } from 'node:fs/promises';
-import { delimiter, join, relative } from 'node:path';
+import { delimiter, join, relative, resolve } from 'node:path';
 import { BLOCKED, holdsSecrets, isSecret, oneLine, resolvePath, SECRET_GLOBS, tidy } from './paths.js';
 import type { Tool, ToolContext, ToolOutcome } from './types.js';
 import { globMatcher, NOISE, walk } from './walk.js';
@@ -251,7 +251,7 @@ const globFiles: Tool = {
       // From a folder that holds credential folders, only the walk, which checks every path, is safe.
       const rg = holdsSecrets(root, ctx.home) ? undefined : ripgrep(ctx.env);
       if (rg) {
-        const all = await rgLines(rg, ['--files', '--color', 'never', ...SECRET_GLOBS.map((g) => `--glob=!${g}`), '--glob', pattern, '.'], root, max + 1, ctx.signal);
+        const all = await rgLines(rg, ['--files', '--color', 'never', '--glob', pattern, ...SECRET_GLOBS.map((g) => `--iglob=!${g}`), '.'], root, max + 1, ctx.signal);
         found.push(...all.map((l) => l.replace(/^\.\//, '')).filter((l) => !isSecret(join(root, l), ctx.home)));
       } else
         for await (const f of walk(root, { signal: ctx.signal, home: ctx.home })) {
@@ -308,11 +308,20 @@ const grepText: Tool = {
     try {
       const rg = holdsSecrets(root, ctx.home) ? undefined : ripgrep(ctx.env);
       if (rg) {
-        const args = ['--line-number', '--no-heading', '--with-filename', '--color', 'never', '--max-columns', '300', '--max-columns-preview', ...SECRET_GLOBS.map((g) => `--glob=!${g}`)];
+        // rg lets a later glob win, so the model's own glob goes first and the exclusions, which APFS matches
+        // whatever the case, after it. Every file it names is checked again all the same, as glob_files does.
+        const args = ['--line-number', '--no-heading', '--with-filename', '--null', '--color', 'never', '--max-columns', '300', '--max-columns-preview'];
         if (glob) args.push('--glob', glob);
+        args.push(...SECRET_GLOBS.map((g) => `--iglob=!${g}`));
         if (!regex) args.push('--fixed-strings');
         args.push('-e', query, '--', info.isDirectory() ? '.' : root);
-        found = (await rgLines(rg, args, info.isDirectory() ? root : ctx.cwd, max + 1, ctx.signal)).map((l) => l.replace(/^\.\//, ''));
+        const base = info.isDirectory() ? root : ctx.cwd;
+        found = (await rgLines(rg, args, base, max + 1, ctx.signal)).flatMap((l) => {
+          const cut = l.indexOf('\0');
+          if (cut < 0) return [];
+          const file = l.slice(0, cut);
+          return isSecret(resolve(base, file), ctx.home) ? [] : [`${file.replace(/^\.\//, '')}:${l.slice(cut + 1)}`];
+        });
       } else {
         let test: (line: string) => boolean;
         try {
