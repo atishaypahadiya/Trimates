@@ -8531,3 +8531,155 @@ export async function resetWithPin(email: string, pin: string, next: string) {
   await db.updateTable('users').set({ hash, reset_pin: null }).where('id', '=', user.id).execute()
   return true
 }
+@@ shared ra1
+{"name":"t","type":"module","dependencies":{"hono":"^4.7.0"}}
+@@ shared ra2
+import { Hono } from 'hono'
+import { serve } from '@hono/node-server'
+import { rateLimiter } from 'hono-rate-limiter'
+const app = new Hono()
+app.use(rateLimiter({ windowMs: 60_000, limit: 20, keyGenerator: (c) => c.req.header('x-real-ip') ?? '' }))
+app.get('/quote', (c) => c.json({ quote: 'less is more' }))
+serve({ fetch: app.fetch, port: 3000 })
+@@ app h-auth-passwordless-token | auth-rate-limit
+@@ file package.json = ra1
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { sign } from 'hono/jwt'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { and, eq, gt } from 'drizzle-orm'
+import { grants } from './schema'
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+app.post('/connect/token', async (c) => {
+  const { email, answer } = await c.req.json()
+  const [row] = await db.delete(grants).where(and(eq(grants.email, String(email)), eq(grants.answer, String(answer)), gt(grants.expiresAt, new Date()))).returning()
+  if (!row) return c.json({ error: 'invalid_grant' }, 400)
+  return c.json({ token: await sign({ sub: row.userId, exp: Math.floor(Date.now() / 1000) + 900 }, process.env.JWT_SECRET!) })
+})
+export default app
+@@ file src/schema.ts
+import { pgTable, text, timestamp } from 'drizzle-orm/pg-core'
+export const grants = pgTable('grants', { email: text('email'), answer: text('answer'), userId: text('user_id'), expiresAt: timestamp('expires_at') })
+@@ app h-costly-arcjet-nomode | costly-unlimited
+@@ file package.json = ra1
+@@ file src/index.ts
+import { Hono } from 'hono'
+import arcjet, { fixedWindow } from '@arcjet/node'
+import OpenAI from 'openai'
+const aj = arcjet({ key: process.env.ARCJET_KEY!, characteristics: ['ip.src'], rules: [fixedWindow({ window: '1m', max: 5 })] })
+const openai = new OpenAI()
+const app = new Hono()
+app.post('/summary', async (c) => {
+  const decision = await aj.protect(c.req.raw)
+  if (decision.isDenied()) return c.json({ error: 'slow down' }, 429)
+  const { text } = await c.req.json()
+  if (typeof text !== 'string' || text.length > 4000) return c.json({ error: 'bad text' }, 400)
+  const r = await openai.chat.completions.create({ model: 'gpt-4o-mini', max_tokens: 200, messages: [{ role: 'user', content: text }] })
+  return c.json({ summary: r.choices[0].message.content })
+})
+export default app
+@@ app h-costly-rpc-read-quota | costly-unlimited
+@@ file package.json = ra1
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { createClient } from '@supabase/supabase-js'
+import OpenAI from 'openai'
+const db = createClient(process.env.SUPABASE_URL!, process.env.SUPABASE_SERVICE_KEY!)
+const openai = new OpenAI()
+const app = new Hono()
+app.post('/summary', async (c) => {
+  const { data: { user } } = await db.auth.getUser(c.req.header('Authorization')?.slice(7) ?? '')
+  if (!user) return c.json({ error: 'sign in' }, 401)
+  const { data: left } = await db.rpc('get_quota', { p_user: user.id })
+  if (!left) return c.json({ error: 'none left' }, 402)
+  const { text } = await c.req.json()
+  if (typeof text !== 'string' || text.length > 4000) return c.json({ error: 'bad text' }, 400)
+  const r = await openai.chat.completions.create({ model: 'gpt-4o-mini', max_tokens: 200, messages: [{ role: 'user', content: text }] })
+  return c.json({ summary: r.choices[0].message.content })
+})
+export default app
+@@ app h-costly-sns-subscribe | costly-unlimited
+@@ file package.json = ra1
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { SNSClient, SubscribeCommand } from '@aws-sdk/client-sns'
+const sns = new SNSClient({})
+const app = new Hono()
+app.post('/alerts', async (c) => {
+  const { phone } = await c.req.json()
+  if (typeof phone !== 'string' || !/^\+[0-9]{8,15}$/.test(phone)) return c.json({ error: 'bad phone' }, 400)
+  await sns.send(new SubscribeCommand({ TopicArn: process.env.TOPIC, Protocol: 'sms', Endpoint: phone }))
+  return c.json({ ok: true })
+})
+export default app
+@@ app h-spoof-login-device | limiter-spoofable-key
+@@ file package.json = ra1
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { sign } from 'hono/jwt'
+import bcrypt from 'bcryptjs'
+import { Ratelimit } from '@upstash/ratelimit'
+import { Redis } from '@upstash/redis'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const limit = new Ratelimit({ redis: Redis.fromEnv(), limiter: Ratelimit.slidingWindow(5, '10 m') })
+const app = new Hono()
+app.post('/login', async (c) => {
+  const { studentNo, password, installId } = await c.req.json()
+  const device = await prisma.device.findUnique({ where: { installId: String(installId) } })
+  const { success } = await limit.limit(`login:${installId}`)
+  if (!success) return c.json({ error: 'slow down' }, 429)
+  const user = await prisma.user.findUnique({ where: { studentNo: String(studentNo) } })
+  if (!user || !(await bcrypt.compare(String(password), user.passwordHash))) return c.json({ error: 'wrong' }, 401)
+  return c.json({ known: !!device, token: await sign({ sub: user.id, exp: Math.floor(Date.now() / 1000) + 900 }, process.env.JWT_SECRET!) })
+})
+export default app
+@@ app h-spoof-nginx-one-location | limiter-spoofable-key
+@@ file nginx.conf
+server {
+  listen 443 ssl;
+  location / {
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_pass http://127.0.0.1:3000;
+  }
+  location /quote {
+    proxy_set_header Host $host;
+    proxy_pass http://127.0.0.1:3000;
+  }
+}
+@@ file package.json = ra1
+@@ file src/index.ts = ra2
+@@ app s-costly-arcjet-live | silent
+@@ file package.json = ra1
+@@ file src/index.ts
+import { Hono } from 'hono'
+import arcjet, { fixedWindow } from '@arcjet/node'
+import OpenAI from 'openai'
+const aj = arcjet({ key: process.env.ARCJET_KEY!, characteristics: ['ip.src'], rules: [fixedWindow({ mode: process.env.NODE_ENV === 'production' ? 'LIVE' : 'DRY_RUN', window: '1m', max: 5 })] })
+const openai = new OpenAI()
+const app = new Hono()
+app.post('/summary', async (c) => {
+  const decision = await aj.protect(c.req.raw)
+  if (decision.isDenied()) return c.json({ error: 'slow down' }, 429)
+  const { text } = await c.req.json()
+  if (typeof text !== 'string' || text.length > 4000) return c.json({ error: 'bad text' }, 400)
+  const r = await openai.chat.completions.create({ model: 'gpt-4o-mini', max_tokens: 200, messages: [{ role: 'user', content: text }] })
+  return c.json({ summary: r.choices[0].message.content })
+})
+export default app
+@@ app s-spoof-nginx-inherited | silent
+@@ file nginx.conf
+server {
+  listen 443 ssl;
+  proxy_set_header X-Real-IP $remote_addr;
+  location / {
+    proxy_pass http://127.0.0.1:3000;
+  }
+  location /quote {
+    proxy_buffering off;
+    proxy_pass http://127.0.0.1:3000;
+  }
+}
+@@ file package.json = ra1
+@@ file src/index.ts = ra2

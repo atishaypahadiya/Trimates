@@ -82,7 +82,7 @@ const KEPT_FREE = /^(?:moderations|contacts|audiences|domains|webhooks|files|tem
 const PAID_ENV = /^(?:OPENAI|ANTHROPIC|GROQ|MISTRAL|GEMINI|COHERE|DEEPSEEK|OPENROUTER|TOGETHER|REPLICATE|ELEVENLABS|AZURE_OPENAI|RESEND|SENDGRID|MAILGUN|POSTMARK|TWILIO)_\w*(?:URL|HOST|ENDPOINT|BASE)$/;
 const AI_SDK = /^(?:experimental_)?(?:generate|stream)(?:Text|Object|Image|Speech|UI)$|^embed(?:Many)?$|^transcribe$|^rerank$/;
 const LOCAL = /ollama|llamafile|llama-cpp|lmstudio|transformers|web-llm|chrome-ai/i;
-const ASKS_ONLY = /^(?:Get|List|Describe|Delete|Update|Put|Tag|Subscribe|Unsubscribe|Create(?:Contact|Email|Configuration|Template|Topic|Platform))\w*Command$/;
+const ASKS_ONLY = /^(?:(?:Get|List|Describe|Delete|Update|Put|Tag|Unsubscribe|Create(?:Contact|Configuration|Template|Topic|Platform))\w*|CreateEmailTemplate)Command$/;
 // Whoever's host it is, a model is asked at one of these.
 const AI_PATH = /^https:\/\/[^/]+\/(?:[\w.-]+\/)*(?:chat\/completions|images\/generations|audio\/(?:speech|transcriptions)|v1\/(?:messages|responses|completions|embeddings))$/;
 const HTTP = /^(?:axios|got|ky|ofetch|undici|node-fetch|cross-fetch|needle|superagent|wretch|phin)$/;
@@ -194,7 +194,7 @@ function judgeRoutes(root, push, notes, openAuth, unused) {
   // /orders/:id/refresh acts on an order.
   const GENERAL = /^(?:api|v\d+|\w*auth\w*|users?|accounts?|sessions?|identity|jwt|tokens?|me|admin|log-?in|sign-?in|sso|app|mobile|web|public|rest|otp|\w*verif\w*|password|security|2fa|mfa|:\w+|\*)$/i;
   // /feed/refresh, /notifications/token: named for what stands before it.
-  const ofThing = (r) => { const p = r.path.split('/').filter(Boolean); return /^(?:refresh|token)$/i.test(p.at(-1) ?? '') && p.length > 1 && !GENERAL.test(p.at(-2)); };
+  const ofThing = (r) => { const p = r.path.split('/').filter(Boolean); return /^(?:refresh|token)$/i.test(p.at(-1) ?? '') && p.length > 1 && !GENERAL.test(p.at(-2)) && !p.slice(0, -1).some((s) => /auth|oidc|connect|passw|passkey|magic|reset|recover|log-?in|sign-?(?:in|up)|verif|invit|otp|mfa|2fa/i.test(s)); };
   const ofOne = (r) => { if (ofThing(r)) return true; const m = r.path.match(/^(.*)\/[:*]([^/]*)\/(?:refresh|token|verify|sessions?)$/i); return !!m && !/auth|otp|2fa|mfa|log-?in|sign-?(?:in|up)|password|challenge|verif|magic/i.test(m[1]) && !/tenant|provider|version|locale|realm|lang|org|workspace/i.test(m[2]); };
   // /checkout/session opens a payment, /chat/sessions a conversation.
   const opensOther = (r) => /\/sessions?$/i.test(r.path) && !/^(?:\/(?:api|v\d+|auth|users?|account|admin|login|me|rest))*\/sessions?$/i.test(r.path);
@@ -339,7 +339,10 @@ const sentAs = (w) => (['body', 'query'].includes(w.src?.in) && w.src.path.lengt
 // another account, and its own allowance. The guess itself is no such thing.
 function askedFor(trace) {
   const out = new Set();
-  for (const { op } of accesses(trace)) if (!op.write || /^(?:delete|update)/i.test(op.verb)) for (const v of filters(op)) find(v, (w) => { const k = sentAs(w); if (k && !GUESSED.test(w.src.path.at(-1))) out.add(k); return false; }, () => false);
+  const guess = (v) => !!find(v, typed, () => false);
+  const tried = [...factsIn(trace).filter((f) => f.eq).map((f) => f.eq), ...operations(trace).filter(({ e }) => CREDENTIAL_WORK.test(e.v.name ?? '') || /verify|check|validate/i.test(e.v.name ?? '')).map(({ e }) => e.v.args ?? [])].filter((sides) => sides.some(guess));
+  const against = (e, op) => filters(op).some(guess) || tried.some((sides) => sides.some((v) => find(v, (w) => w === e.v, () => false)));
+  for (const { e, op } of accesses(trace)) if ((!op.write || /^(?:delete|update)/i.test(op.verb)) && against(e, op)) for (const v of filters(op)) find(v, (w) => { const k = sentAs(w); if (k && !GUESSED.test(w.src.path.at(-1))) out.add(k); return false; }, () => false);
   return out;
 }
 const COOKIE = /^(?:authorization|cookie)$/i;

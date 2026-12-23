@@ -712,13 +712,15 @@ function characteristic(v) {
   find(v, (w) => { if (w.k === 'obj') for (const i of settled(w.props.get('characteristics') ?? con0).items ?? []) name ??= isStr(i) ? i.v.match(/headers\["([^"]+)"\]/)?.[1] ?? null : null; return false; });
   return name && x({ name, src: { in: 'header', path: [name.toLowerCase()] } });
 }
+// Arcjet only watches unless a rule says LIVE.
+const live = (mode) => { const m = settled(mode ?? con0); return m.k === 'any' ? m.alts.some((a) => live(a.v)) : m.k !== 'c' || m.v === 'LIVE'; };
 // The call that counts a request against a limit: { v, name, key }, or null.
 function limiterCall(v) {
   if (v.k !== 'x' || !v.call || v.made || dataOp(v) && !v.recv?.env) return null;
   const links = chain(v);
   const last = links.at(-1);
   const spec = specOf(v);
-  const shield = /arcjet/.test(spec ?? '') && last.name === 'protect' && !!find(v, (w) => /^(?:fixedWindow|slidingWindow|tokenBucket)$/.test(w.name ?? '') && !(w.args ?? []).some((a) => settled(settled(a).props?.get('mode') ?? con0).v === 'DRY_RUN'));
+  const shield = /arcjet/.test(spec ?? '') && last.name === 'protect' && !!find(v, (w) => /^(?:fixedWindow|slidingWindow|tokenBucket)$/.test(w.name ?? '') && (w.args ?? []).some((a) => live(settled(a).props?.get('mode'))));
   const known = shield || LIMITS.test(spec ?? '') && /^(?:limit|consume|blockUntilReady|penalty)$/.test(last.name ?? '');
   // A Durable Object kept for one address or one account.
   const own = v.recv?.k === 'x' ? links.flatMap((l) => (/^(?:getByName|idFromName)$/.test(l.name ?? '') ? l.args ?? [] : l.name === 'get' ? (l.args ?? []).filter((a) => a.name === 'idFromName').flatMap((a) => a.args ?? []) : []))[0] : null;
@@ -870,7 +872,8 @@ function spent(f, trace = null) {
     // ... (user_id, day) DO NOTHING, UPDATE ... SET welcomed = true WHERE
     // welcomed = false: once, or so many times, and no more.
     // rpc('use_daily_question', { p_user }) says whether there was one left.
-    if (at.name === 'rpc' && isStr(at.args?.[0]) && /(?:^|_)(?:use|consume|take|spend|charge|deduct|claim)_|quota|limit|allowance|credits?/i.test(at.args[0].v) && !!at.args[1]) return { key: at.args[1] };
+    // get_quota('...') only looks.
+    if (at.name === 'rpc' && isStr(at.args?.[0]) && !/^(?:get|list|read|fetch|show|view|has|is|count|select|find|load)_/i.test(at.args[0].v) && /(?:^|_)(?:use|consume|take|spend|charge|deduct|claim)_|quota|limit|allowance|credits?/i.test(at.args[0].v) && !!at.args[1]) return { key: at.args[1] };
     if (op.write && op.sql && (/\bon\s+conflict\b[\s\S]*\bdo\s+update\b[\s\S]*\bwhere\b[\s\S]*[\w"]\s*<=?\s*[\d?$]/i.test(op.sql) || /\bon\s+conflict\s*\([^)]*\b(?:day|date|hour|week|month|minute|window)\w*[^)]*\)\s*do\s+nothing\b/i.test(op.sql) || /\bset\b[\s\S]*?\b(\w+)\s*=\s*(?:true|1|now\(\))[\s\S]*\bwhere\b[\s\S]*\b\1\s*(?:=\s*(?:false|0)|is\s+(?:null|not\s+true))/i.test(op.sql))) return { key: { k: 'arr', items: op.given } };
     if (op.write && !/insert|create/.test(op.verb) && (op.sql ? WHILE.test(op.sql) : op.given.some((g) => spans(settled(g))))) return { key: { k: 'arr', items: op.given } };
     const nx = op.call === 'set' && op.given.some((a) => isStr(a) && /^nx$/i.test(a.v) || a.k === 'obj' && settled(a.props.get('nx') ?? a.props.get('NX') ?? { k: 'c' }).v === true);
@@ -960,8 +963,27 @@ const PROXY_FILES = ['nginx.conf', 'nginx/nginx.conf', 'nginx/default.conf', 'de
 const proxied = new Map();
 function setByProxy(root, dir, name) {
   const key = `${root}\0${dir}`;
-  if (!proxied.has(key)) proxied.set(key, [...new Set([dir, '.'])].flatMap((d) => PROXY_FILES.map((f) => join(root, d, f))).filter((f) => existsSync(f)).flatMap((f) => { try { return [...readFileSync(f, 'utf8').matchAll(/^[^#\n]*?\bproxy_set_header\s+([\w-]+)\s+"?\$remote_addr"?\s*;/gim)].map((m) => m[1].toLowerCase()); } catch { return []; } }));
-  return proxied.get(key).includes(name);
+  if (!proxied.has(key)) proxied.set(key, [...new Set([dir, '.'])].flatMap((d) => PROXY_FILES.map((f) => join(root, d, f))).filter((f) => existsSync(f)).flatMap((f) => { try { return passes(readFileSync(f, 'utf8')); } catch { return []; } }));
+  const ways = proxied.get(key);
+  return ways.length > 0 && ways.every((headers) => headers.get(name) === '$remote_addr');
+}
+// The headers each proxy_pass of an nginx config sends on. A block that sets
+// one takes none from the block around it.
+function passes(text) {
+  const out = [];
+  const open = [{ own: null, pass: false }];
+  const close = () => { const b = open.pop(); if (b.pass) out.push(b.own ?? open.findLast((o) => o.own)?.own ?? new Map()); };
+  for (const [, quoted, mark, word] of text.replace(/(^|\s)#.*$/gm, '$1').matchAll(/("[^"]*"|'[^']*')|([;{}])|([^\s;{}"']+)/g)) {
+    const at = open.at(-1);
+    if (mark === '{') { open.push({ own: null, pass: false }); at.words = []; } else if (mark === '}') { if (open.length > 1) close(); } else if (mark) {
+      const [name, header, value] = at.words ?? [];
+      if (name === 'proxy_set_header' && header) (at.own ??= new Map()).set(header.toLowerCase(), value);
+      if (name === 'proxy_pass') at.pass = true;
+      at.words = [];
+    } else (at.words ??= []).push(quoted ? quoted.slice(1, -1) : word);
+  }
+  while (open.length) close();
+  return out;
 }
 export const setByHost = (root, file, name) => { const dir = projectOf(root, file) ?? '.'; return setByProxy(root, dir, name) || HOSTS.some((h) => h.sets.includes(name) && h.files.some((f) => existsSync(join(root, dir, f)))); };
 // Where a request gets in only by a host name the project owns.
