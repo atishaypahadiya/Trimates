@@ -3,14 +3,14 @@
 // answer is yes, no, or that it could not be told and why; a check reports
 // the last by route (notJudged), and never as safe.
 
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { projectOf } from '../refs.js';
 import { finding, fingerprint } from '../../core/finding.js';
 import { checked } from '../extension.js';
 import { describe } from '../isolate.js';
 import { apps } from './index.js';
-import { alts, chain, within, shape, isStr, settled, x, keepEither, holdsAny, reaches, waited, ignored } from './values.js';
+import { alts, chain, idOf, within, shape, isStr, settled, x, keepEither, holdsAny, reaches, waited, ignored } from './values.js';
 import { specOf, verifies, HARMLESS } from './known.js';
 
 // ---- Where values come from ----
@@ -413,7 +413,7 @@ export const adminAt = (facts) => facts.some((f) => (f.eq && f.t && f.eq.some((v
 const DB = /^(?:@aws-sdk\/lib-dynamodb|drizzle-orm(?:\/.*)?|@prisma\/.*|\.prisma\/.*|kysely(?:-.*)?|mongoose|mongodb|pg|pg-promise|postgres|slonik|mysql2?(?:\/.*)?|better-sqlite3|sqlite3?|node:sqlite|bun:sqlite|bun|@libsql\/.*|@neondatabase\/.*|@supabase\/.*|@planetscale\/.*|typeorm|sequelize|knex|objection|@mikro-orm\/.*|firebase-admin(?:\/.*)?|@google-cloud\/(?:firestore|datastore)|@aws-sdk\/(?:client|lib)-dynamodb|faunadb|@upstash\/redis|ioredis|redis|convex(?:\/.*)?|dexie|nedb|@vercel\/(?:postgres|kv)|@databases\/.*|surrealdb|edgedb|gel|@electric-sql\/.*|electrodb|dynamoose|@elastic\/elasticsearch|@opensearch-project\/opensearch|@sanity\/client|@instantdb\/admin|pocketbase|node-appwrite|airtable|drizzle-.*)$/;
 const DB_NAME = /^(?:db|database|prisma|drizzle|knex|sql|pool|conn|connection|supabase\w*|orm|em|tx|trx|pg|mongo|sqlite|repo|repository|\w*(?:Repo|Repository|Collection|Db|DB|Dao|DAO|Prisma|Supabase|Pool))$/;
 const WRITE = /^(?:mutation|transact|deleteById|deleteDocument|updateDocument|createDocument|srem|zrem|lrem|hmset|zremrangebyscore|flushall|flushdb|findOrCreate|findCreateFind|nativeDelete|nativeUpdate|nativeInsert|hdel|hincrby|hincrbyfloat|incrby|incrbyfloat|decr|decrby|softRemove|recursiveDelete|removeAndFlush|persistAndFlush|patch|patchAndFetch\w*|insert|insertOne|insertMany|insertInto|insertAndFetch|update|updateOne|updateMany|updateTable|updateManyAndReturn|upsert|delete|deleteOne|deleteMany|deleteFrom|remove|destroy|create|createMany|createManyAndReturn|save|findByIdAndUpdate|findByIdAndDelete|findOneAndUpdate|findOneAndDelete|findOneAndReplace|findByIdAndRemove|replaceOne|bulkWrite|bulkCreate|softDelete|hset|incr|del|unlink|setDoc|addDoc|updateDoc|deleteDoc|rpc)$/;
-const READ = /^(?:getdel|\$count|count|countDocuments|ttl|pttl|hget|findOneBy|findOneByOrFail|findOneOrFail|findBy|executeTakeFirst|executeTakeFirstOrThrow|select|selectFrom|selectDistinct|from|find|findOne|findMany|findFirst|findFirstOrThrow|findUnique|findUniqueOrThrow|findById|findByPk|findAll|findAndCountAll|get|getAll|first|all|one|oneOrNone|many|count|aggregate|collection|doc|scan|hgetall)$/;
+const READ = /^(?:countBy|findAndCountBy|getdel|\$count|count|countDocuments|ttl|pttl|hget|findOneBy|findOneByOrFail|findOneOrFail|findBy|executeTakeFirst|executeTakeFirstOrThrow|select|selectFrom|selectDistinct|from|find|findOne|findMany|findFirst|findFirstOrThrow|findUnique|findUniqueOrThrow|findById|findByPk|findAll|findAndCountAll|get|getAll|first|all|one|oneOrNone|many|count|aggregate|collection|doc|scan|hgetall)$/;
 const RUNS = /^(?:query|queryObject|queryArray|execute|exec|run|raw|unsafe|prepare|all|get|first|none|one|any|many|manyOrNone|oneOrNone|result|\$queryRaw|\$executeRaw|\$queryRawUnsafe|\$executeRawUnsafe|sql|values|batch)$/;
 export const WRITE_SQL = /^\s*(?:with\b[\s\S]*?\)\s*)?(?:insert|update|delete|upsert|merge|truncate|replace\s+into)\b/i;
 const ANY_SQL = /^\s*(?:select|insert|update|delete|with|merge|replace|truncate)\b[\s\S]*\b(?:from|into|set|values|where|table)\b|^\s*select\b/i;
@@ -690,25 +690,35 @@ export const factsIn = (trace) => trace.every ??= [...new Set(trace.events.flatM
 // i is where the answer was made: a helper's is handed back, and sent, later.
 export const refusals = (trace) => trace.events.map((e, i) => ({ e, i: Math.min(i, (e.v?.seq ?? i + 1) - 0.5), status: REFUSES(e) })).filter((r) => r.status >= 400);
 
+// A form's own way of turning someone away: back to the page, with a word.
+const sentAway = (trace) => trace.events.map((e, i) => ({ e, i: Math.min(i, (e.v?.seq ?? i + 1) - 0.5) })).filter(({ e }) => e.type === 'respond' && e.v.type === 'redirect');
+// Tries written down as a list lock nobody out by themselves.
+const LOCKS = /fail|attempts?|tries|lock/i;
 // payloadLimit() and planLimits() count no requests.
 const limits = (name) => LIMIT_WORD.test(name) && !/payload|body|size|length|plan|depth|upload|char|word|text|file|age_?limit/i.test(name);
 // A new one for every request is a fresh allowance every time.
 const RANDOM = /^(?:newUniqueId|randomUUID|random|nanoid|uuid|uuidv?[147]|v4|v7|ulid|createId|cuid)$/;
 export const random = (v) => !!v && v.k === 'any' ? v.alts.every((a) => random(a.v)) : v?.k === 'tpl' ? v.parts.some((p) => typeof p !== 'string' && random(settled(p))) : !!v && !!find(v, (w) => w.k === 'x' && RANDOM.test(w.name ?? '') && !hasInput(w));
-const TAKES = /^(?:limit|consume|check|hit|take|isAllowed|allow|increment|incr|tryAcquire|acquire|attempt|removeTokens|get|penalty|fetch|ratelimit|rateLimit|blockUntilReady)$/i;
-const LIMITS = /ratelimit|rate-limit|rate-limiter/i;
+const TAKES = /^(?:limit|consume|check|hit|take|isAllowed|allow|increment|incr|tryAcquire|acquire|attempt|removeTokens|tryRemoveTokens|get|penalty|fetch|ratelimit|rateLimit|blockUntilReady)$/i;
+const LIMITS = /ratelimit|rate-limit|rate-limiter|^limiter$/i;
 // `ask:${ip}:${new Date().toISOString()}`: another key at every request.
 const everNew = (v) => { const q = settled(v); return q.k === 'tpl' ? q.parts.some((p) => typeof p !== 'string' && everNew(p)) : q.k === 'x' && (/^(?:toISOString|getTime|toJSON|valueOf)$/.test(q.name ?? '') && !!find(q, (w) => w.name === 'Date' && !w.args?.length) || q.name === 'now' && !!q.call && !q.args?.length); };
 const anew = (v) => random(v) || !!v && everNew(v);
 // One of its own for each request, somewhere among what it is called on.
 const never = (w) => chain(w).some((l) => (l.args ?? []).some((a) => a.k !== 'fn' && a.k !== 'obj' && anew(a)));
+// characteristics: ['http.request.headers["x-device-id"]']
+function characteristic(v) {
+  let name = null;
+  find(v, (w) => { if (w.k === 'obj') for (const i of settled(w.props.get('characteristics') ?? con0).items ?? []) name ??= isStr(i) ? i.v.match(/headers\["([^"]+)"\]/)?.[1] ?? null : null; return false; });
+  return name && x({ name, src: { in: 'header', path: [name.toLowerCase()] } });
+}
 // The call that counts a request against a limit: { v, name, key }, or null.
 function limiterCall(v) {
   if (v.k !== 'x' || !v.call || v.made || dataOp(v) && !v.recv?.env) return null;
   const links = chain(v);
   const last = links.at(-1);
   const spec = specOf(v);
-  const shield = /arcjet/.test(spec ?? '') && last.name === 'protect' && !!find(v, (w) => /^(?:fixedWindow|slidingWindow|tokenBucket)$/.test(w.name ?? ''));
+  const shield = /arcjet/.test(spec ?? '') && last.name === 'protect' && !!find(v, (w) => /^(?:fixedWindow|slidingWindow|tokenBucket)$/.test(w.name ?? '') && !(w.args ?? []).some((a) => settled(settled(a).props?.get('mode') ?? con0).v === 'DRY_RUN'));
   const known = shield || LIMITS.test(spec ?? '') && /^(?:limit|consume|blockUntilReady|penalty)$/.test(last.name ?? '');
   // A Durable Object kept for one address or one account.
   const own = v.recv?.k === 'x' ? links.flatMap((l) => (/^(?:getByName|idFromName)$/.test(l.name ?? '') ? l.args ?? [] : l.name === 'get' ? (l.args ?? []).filter((a) => a.name === 'idFromName').flatMap((a) => a.args ?? []) : []))[0] : null;
@@ -720,7 +730,7 @@ function limiterCall(v) {
   const bucket = !spec && TAKES.test(last.name ?? '') && last.name !== 'get' && links.find((l) => l.name === 'get' && l.v.recv?.name === 'Map');
   const plain = !v.recv && limits(v.name ?? '') && !/^get/i.test(v.name ?? '');
   if (!known && !bound && !named && !plain && !gate && !bucket) return null;
-  const arg = own ?? (bucket ? bucket.args?.[0] : null) ?? (shield ? null : last.args?.[0]);
+  const arg = own ?? (bucket ? bucket.args?.[0] : null) ?? (shield ? characteristic(v) : last.args?.[0]);
   if (anew(arg) || links.some((l) => (l.args ?? []).some((a) => a.k === 'x' && a.name === 'newUniqueId'))) return null;
   return { v, name: links.slice(-2).map((l) => l.name).filter(Boolean).join('.'), key: arg?.k === 'obj' ? arg.props.get('key') ?? arg.props.get('identifier') ?? arg : arg ?? null,
     // Its answer is an object, true whatever it says.
@@ -758,7 +768,8 @@ const LEFT = /credits|balance|remaining|left|quota|allowance|tokens/i;
 const SPENDS = /spend|take|deduct|consume|charge|debit|decr|use|record|track|incr|count|log|bill/i;
 const bound = (f, i) => { const under = (f.v.op[0] === '<') === (i === 0); return under === f.t ? 'under' : 'over'; };
 // How many rows a write changed counts no requests.
-const ofChange = (w) => /updated|deleted|inserted|affected|changed|modified|matched/i.test(w.name ?? '');
+// Nor does how long a text is, or how many seats were sold.
+const ofChange = (w) => /^(?:word|char(?:acter)?|page|line|view|like|comment|follower|member|seat|guest)s?_?(?:counts?|used|taken|sold)$/i.test(w.name ?? '') || /updated|deleted|inserted|affected|changed|modified|matched/i.test(w.name ?? '');
 // How many of a thing's own rows there are, with no time and no caller in the
 // question: a full chat, and the next one is empty.
 const caps = (op) => !op.write && !op.keyed && /count/i.test(`${op.sql ?? ''} ${op.call ?? ''} ${op.verb ?? ''}`) && !timed(op) && filters(op).some((v) => find(v, (w) => w.src?.in === 'param', () => false)) && !/user|account|owner|member|customer|_ip\b|\bip\b|mail|created_?by|sender/i.test(op.sql ? op.sql.replace(/^[\s\S]*?\bwhere\b/i, '') : (op.columns ?? []).join(' '));
@@ -777,16 +788,31 @@ function starved(w, trace) {
 }
 // if (minutesSince(user.link_sent_at) < 10) return 409, and the time is kept.
 const SENT_AT = /(?:sent|asked|requested|mailed|emailed|called|used|tried|last\w*)_?at$|^last_?(?:sent|request|used|email|call|attempt)/i;
-function cooled(f, trace) {
+// How a time moves what it stands in: 1 up with it, -1 down, 0 not there.
+function moved(v, at, depth = 0) {
+  if (v === at) return 1;
+  if (!v || depth > 12) return 0;
+  const o = settled(v);
+  if (o === at) return 1;
+  const inner = [...(o.recv ? [o.recv] : []), ...o.args ?? [], ...o.deps ?? [], ...o.items ?? [], ...(o.k === 'any' ? o.alts.map((a) => a.v) : [])];
+  for (const [i, w] of inner.entries()) { const got = moved(w, at, depth + 1); if (got) return o.op === '-' && i === inner.length - 1 && inner.length > 1 || /since|ago|elapsed|differenceIn|^diff$|passed/i.test(o.name ?? '') ? -got : got; }
+  return 0;
+}
+// refused: whether the fact is one of an answer that turns the request away.
+function cooled(f, trace, refused = false) {
   const at = find(f.v, (w) => SENT_AT.test(w.name ?? '') && !!w.recv && !!find(w.recv, (o) => !!dataOp(o), () => false), () => false);
   if (!at || !trace) return null;
+  // now - session.used_at > IDLE turns away the one that waited.
+  const [a, b] = f.v.deps;
+  const up = moved(a, at) || -moved(b, at);
+  if (up && ((f.v.op[0] === '>') === f.t === (up > 0)) !== refused) return null;
   const from = dataOp(find(at.recv, (o) => !!dataOp(o), () => false));
   const kept = operations(trace).find(({ op }) => op?.write && op.table === from.table && (op.sql ?? '').concat(' ', (op.columns ?? []).join(' '), ' ', op.rows.flatMap((r) => (r.k === 'obj' ? [...r.props.keys()] : [])).join(' ')).includes(at.name));
   return kept ? { key: { k: 'arr', items: from.given } } : null;
 }
 // A number kept for a caller and compared: if (row.n > DAILY). { key } or null.
 function counted(f, trace = null) {
-  const once = spent(f);
+  const once = spent(f, trace);
   if (once) return once;
   // Math.max(0, 21 - used) === 0
   if (f.eq && f.eq.some((q) => q.k === 'c' && q.v === 0)) { const w = f.eq.find((q) => q.k === 'x' && find(q, (o) => /^(?:incr|incrby|hincrby|increment)$/i.test(o.name ?? '') && !!o.call && !(o.args ?? []).some(anew), () => false)); if (w && !f.t) return { key: find(w, (o) => /^(?:incr|incrby|hincrby|increment)$/i.test(o.name ?? '')).args[0] ?? null }; }
@@ -804,7 +830,7 @@ function counted(f, trace = null) {
     let dead = false;
     const at = find(v, (w) => {
       if (dead) return false;
-      if (w.name) names += ` ${w.name}`;
+      if (w.name && !/_at$|At$/.test(w.name)) names += ` ${w.name}`;
       if (w.k !== 'x' || !w.call) return false;
       if (limiterCall(w)?.looks && !(trace && limiterCalls(trace).some((c) => /^(?:consume|penalty)$/.test(c.v.name ?? '')))) return false;
       if (/^(?:last)?indexOf$|^(?:findIndex|search|localeCompare)$/i.test(w.name ?? '')) return false;
@@ -828,21 +854,29 @@ function counted(f, trace = null) {
 // while: UPDATE ... WHERE credits > 0, SET key NX EX.
 const timed = (op) => /_at\b|At\b|\bnow\b|date|time|since|window|interval|expires|day|hour|minute/i.test(op.sql ?? '') || op.given.some((g) => !!find(g, (w) => w.k === 'obj' ? [...w.props.keys()].some((k) => /_at$|At$|date|time|day|window/i.test(k)) : /_at$|At$|^now$|Date|time/.test(w.name ?? '')));
 const WHILE = /\bwhere\b[\s\S]*(?:(?:credits|balance|quota|tokens|remaining|usage|count|used|requests)\w*["`]?\s*[<>]|_at["`]?\s*<|<\s*now)/i;
-const spans = (o, depth = 0) => o?.k === 'obj' && depth < 4 && [...o.props].some(([k, w]) => { const q = settled(w); return q.k === 'obj' && (COUNT.test(k) || /At$|_at$/.test(k) && !/^(?:expires|valid|trial|subscri|period|deleted|revoked|renews|ends|starts)/i.test(k)) && [...q.props.keys()].some((p) => /^\$?(?:gte?|lte?)$/.test(p)) || spans(q, depth + 1); });
-function spent(f) {
+// { updatedAt: { lte: body.readAt } }: the row as it was seen, not a wait.
+const spans = (o, depth = 0) => o?.k === 'obj' && depth < 4 && [...o.props].some(([k, w]) => { const q = settled(w); return q.k === 'obj' && (COUNT.test(k) || /At$|_at$/.test(k) && !/^(?:expires|valid|trial|subscri|period|deleted|revoked|renews|ends|starts)/i.test(k)) && [...q.props].some(([p, z]) => /^\$?(?:gte?|lte?)$/.test(p) && !hasInput(z)) || spans(q, depth + 1); });
+function spent(f, trace = null) {
   const got = found(f);
   const v = got ?? (f.t ? (f.eq ? f.eq.find((s) => s.k === 'x') : f.v) : null);
   if (!v) return null;
+  // runTransaction(async (tx) => { if (n >= 20) return false; ... return true })
+  const told = v.call && /transaction/i.test(v.name ?? '') && (v.deps ?? []).map(settled).find((d) => d.k === 'any' && d.alts.some((a) => a.v.k === 'c' && !a.v.v));
+  if (told) { const by = told.alts.filter((a) => !(a.v.k === 'c' && !a.v.v)).map((a) => [...a.facts].map((q) => (q.v && q !== f ? counted(q) : null)).find(Boolean)); if (by.length && by.every(Boolean)) return by[0]; }
   for (let at = v; at; at = at.recv) {
     const op = at.call && dataOp(at);
     if (!op) continue;
     // INSERT ... ON CONFLICT (user_id, day) DO UPDATE SET n = n + 1 WHERE n < 20,
     // ... (user_id, day) DO NOTHING, UPDATE ... SET welcomed = true WHERE
     // welcomed = false: once, or so many times, and no more.
+    // rpc('use_daily_question', { p_user }) says whether there was one left.
+    if (at.name === 'rpc' && isStr(at.args?.[0]) && /(?:^|_)(?:use|consume|take|spend|charge|deduct|claim)_|quota|limit|allowance|credits?/i.test(at.args[0].v) && !!at.args[1]) return { key: at.args[1] };
     if (op.write && op.sql && (/\bon\s+conflict\b[\s\S]*\bdo\s+update\b[\s\S]*\bwhere\b[\s\S]*[\w"]\s*<=?\s*[\d?$]/i.test(op.sql) || /\bon\s+conflict\s*\([^)]*\b(?:day|date|hour|week|month|minute|window)\w*[^)]*\)\s*do\s+nothing\b/i.test(op.sql) || /\bset\b[\s\S]*?\b(\w+)\s*=\s*(?:true|1|now\(\))[\s\S]*\bwhere\b[\s\S]*\b\1\s*(?:=\s*(?:false|0)|is\s+(?:null|not\s+true))/i.test(op.sql))) return { key: { k: 'arr', items: op.given } };
     if (op.write && !/insert|create/.test(op.verb) && (op.sql ? WHILE.test(op.sql) : op.given.some((g) => spans(settled(g))))) return { key: { k: 'arr', items: op.given } };
     const nx = op.call === 'set' && op.given.some((a) => isStr(a) && /^nx$/i.test(a.v) || a.k === 'obj' && settled(a.props.get('nx') ?? a.props.get('NX') ?? { k: 'c' }).v === true);
-    return nx ? { key: op.given[0] } : null;
+    // A lock that is let go when the work is done holds nobody back.
+    if (nx && trace?.events.some((e) => e.type === 'call' && /^(?:del|unlink|delete)$/.test(e.v.name ?? '') && idOf(settled(e.v.args?.[0] ?? con0)) === idOf(settled(at.args?.[0] ?? con0)))) return null;
+    return nx ? { key: at.args?.[0] ?? op.given[0] } : null;
   }
   return null;
 }
@@ -878,14 +912,15 @@ export function limitedAt(trace, facts, before = Infinity, what = null) {
     if (c.bucket && refusals(trace).some((r) => r.status === 429 && r.i > c.i && r.i < before) || c.throws && waited.has(c.v) && (!ignored.has(c.v) || refusals(trace).some((r) => r.status === 429 && r.i < before && madeIn(r, ignored.get(c.v)))) || c.v.missing || refusals(trace).some((r) => r.i < before && [...r.e.facts].some((f) => (f.v || f.eq) && askedOf(f)?.v === c.v))) return { ok: true, key: c.key, name: c.name };
   }
   // An account, or an address, that is locked after so many wrong tries.
-  if (what === 'bad' && refusals(trace).some((r) => r.i < before && [...r.e.facts].some((f) => !facts.has?.(f.key) && (f.is === 'lock' || sidesOf(f).some(ofLock)))) && operations(trace).some(({ op }) => op?.write && /fail|attempt|tries|lock/i.test(`${op.sql ?? ''} ${(op.columns ?? []).join(' ')} ${op.sql ? '' : op.given.map((g) => shape(g) ?? '').join(' ')} ${op.rows.flatMap((q) => (q.k === 'obj' ? [...q.props.keys()] : [])).join(' ')}`))) return { ok: true, name: 'its own lock' };
+  if (what === 'bad' && [...refusals(trace), ...sentAway(trace)].some((r) => r.i < before && [...r.e.facts].some((f) => !facts.has?.(f.key) && (f.is === 'lock' || sidesOf(f).some(ofLock)))) && (trace.events.some((e) => e.type === 'call' && !!e.v.recv && /(?:inc|add|record|register|count|bump)\w*(?:fail|attempt|tries)/i.test(e.v.name ?? '')) || operations(trace).some(({ op }) => op?.write && LOCKS.test(`${op.sql ?? ''} ${(op.columns ?? []).join(' ')} ${op.sql ? '' : op.given.map((g) => shape(g) ?? '').join(' ')} ${op.rows.flatMap((q) => (q.k === 'obj' ? [...q.props.keys()] : [])).join(' ')}`.replace(/\binsert\s+into\s+\S+/i, ''))))) return { ok: true, name: 'its own lock' };
   // Sent a while ago, and not again so soon.
-  for (const r of refusals(trace)) if (r.i < before) for (const f of r.e.facts) { const k = !facts.has?.(f.key) && f.v && ORDER.test(f.v.op ?? '') && cooled(f, trace); if (k) return { ok: true, key: k.key, name: 'its own count' }; }
+  for (const r of refusals(trace)) if (r.i < before) for (const f of r.e.facts) { const k = !facts.has?.(f.key) && f.v && ORDER.test(f.v.op ?? '') && cooled(f, trace, true); if (k) return { ok: true, key: k.key, name: 'its own count' }; }
   let uncounted = null;
   for (const r of refusals(trace)) {
     if (r.status !== 429 || r.i >= before) continue;
     // The provider's own 429 handed on, or one that a limiter which was
     // never asked properly would give.
+    if ([...r.e.facts].some((f) => (f.v || f.eq) && sidesOf(f).some((v) => find(v, (w) => /arcjet/.test(w.ext?.spec ?? '') && !limiterCall(w) && w.name === 'protect', () => false)))) continue;
     const why = [...r.e.facts].filter((f) => !facts.has?.(f.key) && (f.v || f.eq || f.inst || f.is === 'within'));
     if (!why.length || why.some((f) => f.inst || sidesOf(f).some((v) => find(v, (w) => !!w.err || w.name === 'fetch' && !w.recv || !!limiterCall(w), () => false)))) continue;
     // Read by a key that is the same for everyone and held to a word: a
@@ -920,7 +955,15 @@ export function onCloudflare(root, file) {
 
 // Headers a host other than Cloudflare writes over whatever the client sent.
 const HOSTS = [{ files: ['vercel.json'], sets: ['x-forwarded-for', 'x-vercel-forwarded-for', 'x-real-ip', 'x-vercel-ip-country'] }, { files: ['netlify.toml'], sets: ['x-nf-client-connection-ip'] }];
-export const setByHost = (root, file, name) => { const dir = projectOf(root, file) ?? '.'; return HOSTS.some((h) => h.sets.includes(name) && h.files.some((f) => existsSync(join(root, dir, f)))); };
+// proxy_set_header X-Real-IP $remote_addr, in a config kept beside the app.
+const PROXY_FILES = ['nginx.conf', 'nginx/nginx.conf', 'nginx/default.conf', 'deploy/nginx.conf', 'docker/nginx.conf'];
+const proxied = new Map();
+function setByProxy(root, dir, name) {
+  const key = `${root}\0${dir}`;
+  if (!proxied.has(key)) proxied.set(key, [...new Set([dir, '.'])].flatMap((d) => PROXY_FILES.map((f) => join(root, d, f))).filter((f) => existsSync(f)).flatMap((f) => { try { return [...readFileSync(f, 'utf8').matchAll(/^[^#\n]*?\bproxy_set_header\s+([\w-]+)\s+"?\$remote_addr"?\s*;/gim)].map((m) => m[1].toLowerCase()); } catch { return []; } }));
+  return proxied.get(key).includes(name);
+}
+export const setByHost = (root, file, name) => { const dir = projectOf(root, file) ?? '.'; return setByProxy(root, dir, name) || HOSTS.some((h) => h.sets.includes(name) && h.files.some((f) => existsSync(join(root, dir, f)))); };
 // Where a request gets in only by a host name the project owns.
 export const routedByHost = (root, file) => { const dir = projectOf(root, file) ?? '.'; return onCloudflare(root, file) || HOSTS.some((h) => h.files.some((f) => existsSync(join(root, dir, f)))); };
 

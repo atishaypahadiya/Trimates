@@ -9919,3 +9919,115 @@ app.delete('/reports', async (c) => {
   return c.json({ ok: true })
 })
 export default app
+@@ shared y1
+{"name":"t","type":"module","dependencies":{"hono":"^4.7.0"}}
+@@ app s-oo-every-all-rows | silent
+@@ file package.json = y1
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { bearerAuth } from 'hono/bearer-auth'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { and, eq, inArray } from 'drizzle-orm'
+import { pgTable, text, boolean } from 'drizzle-orm/pg-core'
+import { verify } from 'hono/jwt'
+const notes = pgTable('notes', { id: text('id').primaryKey(), userId: text('user_id').notNull(), archived: boolean('archived') })
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono<{ Variables: { userId: string } }>()
+app.use('*', async (c, next) => { const t = c.req.header('authorization')?.slice(7) ?? ''; const p = await verify(t, process.env.JWT_SECRET!, 'HS256'); c.set('userId', String(p.sub)); await next() })
+app.post('/notes/delete', async (c) => {
+  const { ids } = await c.req.json<{ ids: string[] }>()
+  const rows = await db.select().from(notes).where(inArray(notes.id, ids))
+  if (rows.filter((r) => r.userId !== c.get('userId')).length > 0) return c.json({ error: 'no' }, 403)
+  await db.delete(notes).where(inArray(notes.id, ids))
+  return c.json({ ok: true })
+})
+export default app
+@@ app h-uw-set-token-knex | unauthenticated-write
+@@ file package.json = y1
+@@ file src/index.ts
+import { Hono } from 'hono'
+import knex from 'knex'
+const db = knex({ client: 'pg', connection: process.env.DATABASE_URL })
+const app = new Hono()
+app.put('/accounts/:id', async (c) => {
+  const { password } = await c.req.json()
+  await db('accounts').where({ id: c.req.param('id') }).update({ password })
+  return c.json({ ok: true })
+})
+export default app
+@@ app h-uw-own-includes | unauthenticated-write
+@@ file package.json = y1
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { includes } from './util'
+const app = new Hono<{ Bindings: { DB: D1Database } }>()
+app.use('*', async (c, next) => { if (!includes(['a'], c.req.header('x-api-key'))) c.header('x-seen', 'no'); await next() })
+app.delete('/posts/:id', async (c) => {
+  await c.env.DB.prepare('DELETE FROM posts WHERE id = ?').bind(c.req.param('id')).run()
+  return c.json({ ok: true })
+})
+export default app
+@@ file src/util.ts
+export const includes = (list: string[], v?: string) => list.includes(v ?? '')
+@@ app h-uw-set-secret-tagged | unauthenticated-write
+@@ file package.json = y1
+@@ file src/index.ts
+import { Hono } from 'hono'
+import postgres from 'postgres'
+const sql = postgres(process.env.DATABASE_URL!)
+const app = new Hono()
+app.put('/accounts/:id', async (c) => {
+  const { password } = await c.req.json()
+  await sql`UPDATE accounts SET password = ${password} WHERE id = ${c.req.param('id')}`
+  return c.json({ ok: true })
+})
+export default app
+@@ app h-uw-includes-package | unauthenticated-write
+@@ file package.json = y1
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { includes } from 'lodash-es'
+const app = new Hono<{ Bindings: { DB: D1Database; LEVELS: string } }>()
+app.use('*', async (c, next) => { if (!includes(c.env.LEVELS, c.req.header('x-api-key') ?? '')) return c.text('no', 401); await next() })
+app.delete('/posts/:id', async (c) => {
+  await c.env.DB.prepare('DELETE FROM posts WHERE id = ?').bind(c.req.param('id')).run()
+  return c.json({ ok: true })
+})
+export default app
+@@ app h-uw-session-not-awaited | unauthenticated-write
+@@ file package.json = y1
+@@ file src/auth.ts
+import { betterAuth } from 'better-auth'
+export const auth = betterAuth({ emailAndPassword: { enabled: true } })
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { auth } from './auth'
+const app = new Hono<{ Bindings: { DB: D1Database } }>()
+app.delete('/posts/:id', async (c) => {
+  const { user } = auth.api.getSession({ headers: c.req.raw.headers }) as any
+  c.header('x-user', String(user))
+  await c.env.DB.prepare('DELETE FROM posts WHERE id = ?').bind(c.req.param('id')).run()
+  return c.json({ ok: true })
+})
+export default app
+@@ app h-oo-every-some-rows | object-ownership
+@@ file package.json = y1
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { bearerAuth } from 'hono/bearer-auth'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { and, eq, inArray } from 'drizzle-orm'
+import { pgTable, text, boolean } from 'drizzle-orm/pg-core'
+import { verify } from 'hono/jwt'
+const notes = pgTable('notes', { id: text('id').primaryKey(), userId: text('user_id').notNull(), archived: boolean('archived') })
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono<{ Variables: { userId: string } }>()
+app.use('*', async (c, next) => { const t = c.req.header('authorization')?.slice(7) ?? ''; const p = await verify(t, process.env.JWT_SECRET!, 'HS256'); c.set('userId', String(p.sub)); await next() })
+app.post('/notes/delete', async (c) => {
+  const { ids } = await c.req.json<{ ids: string[] }>()
+  const rows = await db.select().from(notes).where(and(inArray(notes.id, ids), eq(notes.archived, false)))
+  if (!rows.every((r) => r.userId === c.get('userId'))) return c.json({ error: 'no' }, 403)
+  await db.delete(notes).where(inArray(notes.id, ids))
+  return c.json({ ok: true })
+})
+export default app

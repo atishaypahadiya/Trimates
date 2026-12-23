@@ -140,7 +140,7 @@ function endsOf(v, facts) {
       if (LESS.has(f.op)) { if (same(a)) got[t ? 'upper' : 'lower'] = true; if (same(b)) got[t ? 'lower' : 'upper'] = true; }
       if (MORE.has(f.op)) { if (same(a)) got[t ? 'lower' : 'upper'] = true; if (same(b)) got[t ? 'upper' : 'lower'] = true; }
     }
-    if (t && (f?.name === 'inRange' || /^lodash[./-](?:es\/)?inRange$/i.test(f?.ext?.spec ?? '')) && f.args?.length === 3 && same(f.args[0])) got.lower = got.upper = true;
+    if (t && (f?.name === 'inRange' || /^lodash[./-](?:es\/)?inRange$/i.test(f?.ext?.spec ?? '')) && f.args?.length === 3 && same(f.args[0]) && !f.args.slice(1).some((q) => find(q, (w) => ['body', 'query'].includes(w.src?.in) && !w.verified, opaque))) got.lower = got.upper = true;
     if (t && ['includes', 'has'].includes(f?.name) && f.args?.some(same)) got.lower = got.upper = true;
     // A few digits and nothing else: no sign, and no more than they hold.
     if (t && f?.name === 'test' && f.re && /^\^(?:\[[\d-]+\]|\\d|\{\d+(?:,\d+)?\}|\?)+\$$/.test(f.re.v) && f.args?.some((a) => same(a) || [...a.deps ?? []].some((d) => same(d)))) got.lower = got.upper = true;

@@ -74,15 +74,17 @@ const SAYS = {
 };
 
 const PAID_HOST = /(?:api\.(?:openai|anthropic|mistral|cohere|groq|together|perplexity|replicate|deepseek|x|stability|assemblyai|deepgram)\.(?:com|ai|xyz)|generativelanguage\.googleapis\.com|openrouter\.ai|gateway\.ai\.cloudflare\.com|\.openai\.azure\.com|api\.(?:eu\.)?(?:resend|sendgrid|postmarkapp|mailgun|twilio|brevo|mailersend|sendinblue|mailjet|plivo|vonage|mailchannels|telnyx)\.(?:com|net)|api\.elevenlabs\.io|fal\.run)/;
-const PAID_PACKAGE = /^(?:openai|@anthropic-ai\/sdk|@google\/(?:genai|generative-ai)|groq-sdk|@mistralai\/mistralai|cohere-ai|replicate|together-ai|@fal-ai\/client|elevenlabs|@elevenlabs\/elevenlabs-js|@huggingface\/inference|loops|@getbrevo\/brevo|@vonage\/(?:server-sdk|sms|messages)|@azure\/(?:communication-(?:email|sms)|openai)|@openai\/agents(?:-.*)?|@mastra\/.*|resend|twilio|nodemailer|@sendgrid\/mail|mailersend|telnyx|plivo|postmark|mailgun\.js|@aws-sdk\/client-(?:ses|sesv2|sns|bedrock-runtime))$/;
-const PAID_CALL = /^(?:send[A-Z]\w*|beginSend|edit|convert\w*|chatCompletion\w*|text(?:Generation|To[A-Z])\w*|aiSearch|send|sendMail|sendEmail|create|stream|parse|run|generate|generateContent|generateContentStream|chat|complete|embed|messages|subscribe|submit|runTools|generate(?:Images?|Videos?))$/;
+const PAID_PACKAGE = /^(?:openai|@anthropic-ai\/sdk|@google\/(?:genai|generative-ai)|groq-sdk|@mistralai\/mistralai|cohere-ai|replicate|together-ai|@fal-ai\/client|elevenlabs|@elevenlabs\/elevenlabs-js|@huggingface\/inference|loops|@getbrevo\/brevo|@vonage\/(?:server-sdk|sms|messages)|@azure\/(?:communication-(?:email|sms)|openai)|@openai\/agents(?:-.*)?|@mastra\/.*|resend|twilio|nodemailer|@sendgrid\/mail|mailersend|telnyx|plivo|postmark|mailgun\.js|@aws-sdk\/client-(?:ses|sesv2|sns|bedrock-runtime)|@cloudflare\/ai|@deepgram\/sdk|assemblyai|fireworks-ai|@cartesia\/cartesia-js|node-mailjet|worker-mailer)$/;
+const PAID_CALL = /^(?:send[A-Z]\w*|transcribe\w*|request|beginSend|edit|convert\w*|chatCompletion\w*|text(?:Generation|To[A-Z])\w*|aiSearch|send|sendMail|sendEmail|create|stream|parse|run|generate|generateContent|generateContentStream|chat|complete|embed|messages|subscribe|submit|runTools|generate(?:Images?|Videos?))$/;
 // Lists, checks and settings of the same services, which nobody pays for.
-const KEPT_FREE = /^(?:moderations|contacts|audiences|domains|webhooks|files|templates|topics|segments|apiKeys)$/;
+const KEPT_FREE = /^(?:moderations|contacts|audiences|domains|webhooks|files|templates|topics|segments|apiKeys|verificationChecks|lookups)$/;
 // `${env.OPENAI_BASE_URL}/chat/completions`
 const PAID_ENV = /^(?:OPENAI|ANTHROPIC|GROQ|MISTRAL|GEMINI|COHERE|DEEPSEEK|OPENROUTER|TOGETHER|REPLICATE|ELEVENLABS|AZURE_OPENAI|RESEND|SENDGRID|MAILGUN|POSTMARK|TWILIO)_\w*(?:URL|HOST|ENDPOINT|BASE)$/;
 const AI_SDK = /^(?:experimental_)?(?:generate|stream)(?:Text|Object|Image|Speech|UI)$|^embed(?:Many)?$|^transcribe$|^rerank$/;
 const LOCAL = /ollama|llamafile|llama-cpp|lmstudio|transformers|web-llm|chrome-ai/i;
-const ASKS_ONLY = /^(?:Get|List|Describe)\w*Command$/;
+const ASKS_ONLY = /^(?:Get|List|Describe|Delete|Update|Put|Tag|Subscribe|Unsubscribe|Create(?:Contact|Email|Configuration|Template|Topic|Platform))\w*Command$/;
+// Whoever's host it is, a model is asked at one of these.
+const AI_PATH = /^https:\/\/[^/]+\/(?:[\w.-]+\/)*(?:chat\/completions|images\/generations|audio\/(?:speech|transcriptions)|v1\/(?:messages|responses|completions|embeddings))$/;
 const HTTP = /^(?:axios|got|ky|ofetch|undici|node-fetch|cross-fetch|needle|superagent|wretch|phin)$/;
 // Reading what an account has or a service offers costs nothing.
 const AI_NAME = /(?:^|[^a-z])ai(?:$|[^a-z])|gpt|llm|claude|groq|mistral|portkey|helicone|langfuse|langsmith|openrouter/i;
@@ -109,13 +111,14 @@ function costs(v) {
   const binding = links.at(-2)?.name ?? '';
   if (env && last === 'run' && (/(?:^|_)AI(?:_|$)/.test(binding) || isStr(v.args?.[0]) && /^@(?:cf|hf)\//.test(v.args[0].v))) return { name, what: 'runs a paid AI model' };
   if (env && links.some((l) => /(?:^|_)AI(?:_|$)/.test(l.name ?? '')) && /^(?:run|aiSearch|aiSearchStream|search)$/.test(last)) return { name, what: 'runs a paid AI model' };
-  if (env && last === 'send' && (/mail/i.test(binding) && (v.args ?? []).some((a) => a.k !== 'obj' || a.props.has('to')) || (v.args ?? []).some((a) => a.name === 'EmailMessage'))) return { name, what: 'sends email' };
+  if (env && last === 'send' && ((v.args ?? []).some((a) => a.k === 'obj' && ['to', 'from', 'subject'].every((k) => a.props.has(k))) || /mail/i.test(binding) && (v.args ?? []).some((a) => a.k !== 'obj' || a.props.has('to')) || (v.args ?? []).some((a) => a.name === 'EmailMessage'))) return { name, what: 'sends email' };
   if (spec && PAID_PACKAGE.test(spec) && PAID_CALL.test(last)) return { name, what: /mail|resend|twilio|postmark|ses|sns/.test(spec) ? 'sends a message' : 'calls a paid AI API' };
   if (last === 'fetch' && !(v.recv && !v.recv.glob) || HTTP.test(spec ?? '')) {
     const text = (w) => (isStr(w) ? w.v : w.k === 'tpl' ? w.parts.map((p) => (typeof p === 'string' ? p : '')).join('') : '');
     const texts = [];
     for (const a of links.flatMap((l) => [...l.args ?? [], ...l.v.of?.args ?? []])) find(a, (w) => { const t = text(w); if (/^(?:https?:|\/)/.test(t)) texts.push(t); return false; }, () => false);
     if (links.some((l) => sends(l.v)) && links.some((l) => (l.args ?? []).slice(0, 1).some((a) => !!find(a, (w) => !!w.recv?.env && PAID_ENV.test(w.name ?? ''), () => false)))) return { name: name || 'fetch', what: 'calls a paid API' };
+    if (texts.some((t) => AI_PATH.test(t)) && !texts.some((t) => AT_HOME.test(t))) return { name: name || 'fetch', what: 'calls a paid AI API' };
     if (texts.some((t) => PAID_HOST.test(t)) && !(texts.some((t) => FREE_PATH.test(t.replace(/^https?:\/\/[^/]+/, ''))) && !links.some((l) => sends(l.v)))) return { name: name || 'fetch', what: 'calls a paid API' };
   }
   return null;
@@ -126,11 +129,18 @@ const GUESSED = /^(?:pass(?:word|wd|phrase|code)?|pwd|pin|code|otp|totp|mfa_?cod
 const CODE = /^(?:code|otp|totp|pin|\w+_?code)$/i;
 // A secret someone types, tried against one that is kept: what a script would
 // guess, whatever the path is called.
+// String(code), code.trim(): what was typed is still all of it.
+const bareOf = (v) => { let o = settled(v); for (let i = 0; i < 5 && o.k === 'x' && !o.src && (o.conv || o.pure || /^(?:String|Number|parseInt|trim|toString|toUpperCase|toLowerCase)$/.test(o.name ?? '')) && !o.op; i++) o = settled(o.recv ?? o.deps?.[0] ?? o.args?.[0] ?? { k: 'c' }); return o; };
+const PIN = /^(?:pin|otp|totp|passcode)$/i;
 const typed = (w) => w.src?.in === 'body' && GUESSED.test(w.src.path.at(-1) ?? '');
 const isTyped = reaches(typed);
 const fromBody = reaches((w) => w.src?.in === 'body');
+// A try written down before the code is looked at: { tries: tries + 1 }.
+const strikes = (op) => !op.sql && op.rows.length > 0 && op.rows.every((q) => { const o = settled(q); return o.k === 'obj' && o.props.size > 0 && [...o.props.keys()].every((k) => /attempts?$|tries$|^failed/i.test(k)); });
 function guesses(trace) { return trace.guesses ??= asksToGuess(trace); }
 function asksToGuess(trace) {
+  // WHERE password_hash = sha256(password), WHERE pin = ?
+  if (accesses(trace).some(({ op }) => filters(op).some((v) => !!find(v, (w) => typed(w) && PIN.test(w.src.path.at(-1)), opaque) || !!find(v, (w) => /^(?:digest|createHash|sha\d+|md5|hash\w*)$/i.test(w.name ?? '') && !!find(w, (q) => typed(q) && /pass|pwd|pin/i.test(q.src.path.at(-1)), () => false), () => false) && !op.write))) return true;
   const inAuth = (op) => /code|otp|login|verif|challenge|user|account|member|invit/i.test(op.table ?? '');
   // redis.getdel(`login-code:${code}`)
   if (accesses(trace).some(({ op }) => !op.sql && !op.table && op.given.some((g) => /(?:code|otp|pin|verif|magic|reset)[\w-]*[:/]/i.test(shape(g) ?? '') && !!find(g, (w) => typed(w) && CODE.test(w.src.path.at(-1)), opaque)))) return true;
@@ -138,7 +148,7 @@ function asksToGuess(trace) {
   if (operations(trace).some(({ e }) => e.v.name === 'timingSafeEqual' && (e.v.args ?? []).some((a) => find(a, (w) => typed(w) && CODE.test(w.src.path.at(-1)), () => false)) && e.v.args.some((a) => find(a, (w) => !!dataOp(w), () => false)))) return true;
   if (operations(trace).some(({ e }) => /^(?:compare|compareSync|verify|(?:argon2|bcrypt|scrypt)Verify|verifyPassword|timingSafeEqual|check|checkDelta|validate)$/.test(e.v.name ?? '') && (e.v.args ?? []).some((a) => find(a, (w) => typed(w) && (/pass|pwd|pin/i.test(w.src.path.at(-1)) || /otp|speakeasy/i.test(specOf(e.v) ?? '')))))) return true;
   // row.code !== code, the row being the one kept for that address.
-  if (factsIn(trace).some((f) => f.eq?.some((p) => typed(settled(p)) && CODE.test(settled(p).src.path.at(-1))) && f.eq.some((q) => q.k === 'x' && !q.src && !!find(q, (w) => !!dataOp(w)) && !find(q, (w) => w.src?.in === 'body', opaque)))) return true;
+  if (factsIn(trace).some((f) => f.eq?.some((p) => typed(bareOf(p)) && CODE.test(bareOf(p).src.path.at(-1))) && f.eq.some((q) => q.k === 'x' && !q.src && !!find(q, (w) => !!dataOp(w)) && !find(q, (w) => w.src?.in === 'body', opaque)))) return true;
   return factsIn(trace).some((f) => f.eq?.some((p) => isTyped(p) && find(p, typed)) && f.eq.some((q) => q.k !== 'c' && !(isTyped(q) && find(q, typed)) && !(fromBody(q) && find(q, (w) => w.src?.in === 'body'))));
 }
 
@@ -180,14 +190,17 @@ function judgeRoutes(root, push, notes, openAuth, unused) {
   const projectAt = (file) => projectOf(root, file) ?? '.';
   // By the last part of the path that says what it is: /sessions/:id/messages
   // is not a sign-in.
-  const named = (r) => { const said = r.path.replace(/(?:\/[:*][^/]*)+$/, '').match(/[^/:]+(?:\/[^/:]+)?$/)?.[0] ?? ''; return (AUTH_PATH.test(`/${said.split('/').at(-1)}`) || AUTH_PATH.test(`/${said}`) && /password|verify|2fa|mfa|otp/i.test(said)) && !/log-?out|sign-?out/i.test(r.path); };
+  const named = (r) => { const said = r.path.replace(/(?:\/[:*][^/]*)+$/, '').match(/[^/:]+(?:\/[^/:]+)?$/)?.[0] ?? ''; return (AUTH_PATH.test(`/${said.split('/').at(-1)}`) || AUTH_PATH.test(`/${said}`) && /password|verify|2fa|mfa|otp|(?:sign-?(?:up|in)|log-?in|register)\/(?:e-?mail|phone|local|credentials|username)$/i.test(said)) && !/log-?out|sign-?out/i.test(r.path); };
   // /orders/:id/refresh acts on an order.
-  const ofOne = (r) => { const m = r.path.match(/^(.*)\/[:*]([^/]*)\/(?:refresh|token|verify|sessions?)$/i); return !!m && !/auth|otp|2fa|mfa|log-?in|sign-?(?:in|up)|password|challenge|verif|magic/i.test(m[1]) && !/tenant|provider|version|locale|realm|lang|org|workspace/i.test(m[2]); };
+  const GENERAL = /^(?:api|v\d+|\w*auth\w*|users?|accounts?|sessions?|identity|jwt|tokens?|me|admin|log-?in|sign-?in|sso|app|mobile|web|public|rest|otp|\w*verif\w*|password|security|2fa|mfa|:\w+|\*)$/i;
+  // /feed/refresh, /notifications/token: named for what stands before it.
+  const ofThing = (r) => { const p = r.path.split('/').filter(Boolean); return /^(?:refresh|token)$/i.test(p.at(-1) ?? '') && p.length > 1 && !GENERAL.test(p.at(-2)); };
+  const ofOne = (r) => { if (ofThing(r)) return true; const m = r.path.match(/^(.*)\/[:*]([^/]*)\/(?:refresh|token|verify|sessions?)$/i); return !!m && !/auth|otp|2fa|mfa|log-?in|sign-?(?:in|up)|password|challenge|verif|magic/i.test(m[1]) && !/tenant|provider|version|locale|realm|lang|org|workspace/i.test(m[2]); };
   // /checkout/session opens a payment, /chat/sessions a conversation.
   const opensOther = (r) => /\/sessions?$/i.test(r.path) && !/^(?:\/(?:api|v\d+|auth|users?|account|admin|login|me|rest))*\/sessions?$/i.test(r.path);
   const MORE = /\/(?:two-?factor|create-?account|passwordless|passcode|one-time-(?:code|password)|recover(?:y|-account)?)(?:\/(?:verify|confirm|login|check))?$/i;
   // /push/register keeps a device, /webhooks/register an address.
-  const things = (r) => /\/(?:push|devices?|webhooks?|events?|domains?|services?|notifications?|endpoints?)\/register$/i.test(r.path);
+  const things = (r) => /\/(?:push|devices?|webhooks?|events?|domains?|services?|notifications?|endpoints?|classes|courses|webinars?|meetups?|tournaments?)(?:\/[:*][^/]*)?\/register$/i.test(r.path);
   // GET /confirm?email=...&code=...: a code looked up in the address.
   const linked = (r) => r.method === 'GET' && accesses(r.trace).some(({ op }) => /login|otp|verif|magic|code/i.test(op.table ?? '') && ['code', 'mail|phone|user'].every((n) => filters(op).some((v) => find(v, (w) => w.src?.in === 'query' && new RegExp(n, 'i').test(w.src.path.at(-1) ?? ''), opaque))));
   // POST /users with a password that is hashed and kept: an account is made.
@@ -198,7 +211,7 @@ function judgeRoutes(root, push, notes, openAuth, unused) {
     const all = operations(r.trace);
     // What a limit has to stand before: the comparison, or else the write.
     const own = all.filter(({ e }) => e.own);
-    const work = own.find(({ e }) => /^(?:compare|compareSync|verify\w*|timingSafeEqual)$/.test(e.v.name ?? '')) ?? own.find(({ op }) => op?.write && !/attempt|limit/i.test(op.table ?? '') && !/\bset\b[^;]*attempts?\w*\s*=\s*\w*attempts?\w*\s*\+/i.test(op.sql ?? '')) ?? own.findLast(({ e, op }) => op || CREDENTIAL_WORK.test(e.v.name ?? ''));
+    const work = own.find(({ e }) => /^(?:compare|compareSync|verify\w*|timingSafeEqual)$/.test(e.v.name ?? '')) ?? own.find(({ op }) => op?.write && !/attempt|limit/i.test(op.table ?? '') && !strikes(op) && !/\bset\b[^;]*attempts?\w*\s*=\s*\w*attempts?\w*\s*\+/i.test(op.sql ?? '')) ?? own.findLast(({ e, op }) => op || CREDENTIAL_WORK.test(e.v.name ?? ''));
     const managed = all.find(({ e, op }) => !op && (SIGN_IN.test(specOf(e.v) ?? '') || /cognito/.test(specOf(e.v) ?? '')) && !/firestore|storage|database|messaging/.test(specOf(e.v)) && !chain(e.v).some((l) => l.name === 'api'));
     const facts = work?.e.facts ?? meetAll(answers(r.trace).map((e) => e.facts));
     const limit = limitedAt(r.trace, facts, work?.i, 'bad');
@@ -233,7 +246,7 @@ function judgeRoutes(root, push, notes, openAuth, unused) {
       push('costly-unlimited', [r.file, `${r.method} ${r.path}`], projectAt(r.file), e, costlyMessage(r, c.what, c.name, `${e.file}:${e.line}`), COSTLY_FIX, [endpointOf(r)]);
       return true;
     }
-    const why = r.trace.opaque ?? handsOver(r.trace);
+    const why = r.trace.opaque ?? handsOver(r.trace) ?? unheard(r.trace);
     if (why && !limitedAt(r.trace, meetAll(answers(r.trace).map((e) => e.facts))).ok && paysFor(root, projectAt(r.file))) unknown(why);
   });
   const told = new Set();
@@ -250,7 +263,7 @@ function judgeRoutes(root, push, notes, openAuth, unused) {
     for (const k of keys) {
       const known = authAt(r.trace, k.facts ?? k.at?.facts ?? []).ok === true;
       if (k.at && solid.some((i) => i < k.at.index)) continue;
-      const h = spoofable(k.key, { cloudflare: onCloudflare(root, r.file), sets: (name) => setByHost(root, r.file, name), anyone, known, facts: k.facts ?? k.at?.facts ?? [], own: !anyone && k.name === 'its own count', joins: /(?:^|\/)(?:register|sign-?up|create-?account)$/i.test(r.path), looks: /[:*]/.test(r.path) && (isAuth(r) || r.trace.events.some((e) => e.type === 'call' && costs(e.v)) || accesses(r.trace).some(({ op }) => filters(op).some((v) => find(v, (w) => w.src?.in === 'param' && /code|token|coupon|pin|key/i.test(w.src.path.at(-1) ?? ''), opaque)))) });
+      const h = spoofable(k.key, { cloudflare: onCloudflare(root, r.file), sets: (name) => setByHost(root, r.file, name), anyone, known, facts: k.facts ?? k.at?.facts ?? [], own: !anyone && k.name === 'its own count', asks: anyone ? null : askedFor(r.trace), joins: /(?:^|\/)(?:register|sign-?up|create-?account)$/i.test(r.path), looks: /[:*]/.test(r.path) && (isAuth(r) || r.trace.events.some((e) => e.type === 'call' && costs(e.v)) || accesses(r.trace).some(({ op }) => filters(op).some((v) => find(v, (w) => w.src?.in === 'param' && /code|token|coupon|pin|key/i.test(w.src.path.at(-1) ?? ''), opaque)))) });
       if (!h) continue;
       if (h.why) { unknown(h.why); continue; }
       const at = k.at ?? { file: r.file, line: r.line };
@@ -268,7 +281,7 @@ function judgeRoutes(root, push, notes, openAuth, unused) {
     const told = new Set();
     for (const l of found.web.limiters) {
       if (told.has(`${l.file}:${l.line}`)) continue;
-      if (l.made ? used.has(l.made) : l.options?.k !== 'obj' || found.web.limited.has(l.options)) continue;
+      if (l.at ? found.web.used.has(l.at) : l.made ? used.has(l.made) : l.options?.k !== 'obj' || found.web.limited.has(l.options)) continue;
       if (found.unread.length || unused.some((d) => d.file === l.file && Math.abs(d.line - l.line) < 2)) continue;
       told.add(`${l.file}:${l.line}`);
       const by = l.made && askedElsewhere(root, l);
@@ -283,6 +296,17 @@ function judgeRoutes(root, push, notes, openAuth, unused) {
   return out;
 }
 
+// What an emitter tells its listeners, and what a container makes, is done
+// where this reader does not see it.
+function unheard(trace) {
+  for (const e of trace.events) {
+    if (e.type !== 'call') continue;
+    const spec = specOf(e.v) ?? '';
+    if (/^(?:mitt|eventemitter3|emittery|eventemitter2|tiny-emitter|nanoevents)$/.test(spec) && /^emit\w*$/.test(e.v.name ?? '')) return `what listens for ${isStr(e.v.args?.[0]) ? `'${e.v.args[0].v}'` : 'the event'} emitted at ${e.file}:${e.line} is not followed`;
+    if (/^(?:awilix|inversify|typedi|tsyringe|brandi|injection-js)$/.test(spec) && chain(e.v).length > 2) return `what ${e.v.name}() at ${e.file}:${e.line} does is not followed: a container makes the object it is called on`;
+  }
+  return null;
+}
 // Accounts better-auth keeps, its own limiter switched off.
 const unlimitedAuth = (trace) => answers(trace).some((e) => !!find(e.v, (w) => w.k === 'x' && w.name === 'betterAuth' && settled(settled(settled(w.args?.[0] ?? { k: 'c' }).props?.get('rateLimit') ?? { k: 'c' }).props?.get('enabled') ?? { k: 'c' }).v === false, () => false));
 // Every value a followed request reached: what a limiter was asked through.
@@ -310,6 +334,14 @@ const usedByApps = (root) => {
 // new value of it is a fresh allowance. A sign-in is counted by the account
 // it is for, which its body names; anything else counted that way is not.
 const ACCOUNT = /mail|user|login|phone|account|name|identifier|handle|number/i;
+const sentAs = (w) => (['body', 'query'].includes(w.src?.in) && w.src.path.length ? `${w.src.in}:${w.src.path.join('.')}` : null);
+// What the row a guess is tried against is found by: another studentId is
+// another account, and its own allowance. The guess itself is no such thing.
+function askedFor(trace) {
+  const out = new Set();
+  for (const { op } of accesses(trace)) if (!op.write || /^(?:delete|update)/i.test(op.verb)) for (const v of filters(op)) find(v, (w) => { const k = sentAs(w); if (k && !GUESSED.test(w.src.path.at(-1))) out.add(k); return false; }, () => false);
+  return out;
+}
 const COOKIE = /^(?:authorization|cookie)$/i;
 const oneOf = (w) => w.k === 'x' && ['choice', 'boolean'].includes(w.schema?.type);
 const DECODES = /^(?:decode|decodeJwt|jwtDecode|jwt_decode)$/;
@@ -318,10 +350,10 @@ const PLATFORM = /^(?:x-vercel-forwarded-for|x-vercel-ip|fly-client-ip|x-nf-clie
 // Whether a value the request sent was found among what the app keeps, or in
 // a list it wrote, on the way to the limiter.
 const settledBy = (w, facts) => { const same = (q) => q === w || !!q.src && q.src.in === w.src?.in && q.src.path.length > 0 && q.src.path.join('.') === w.src.path.join('.'); return [...facts].some((f) => (f.v && f.t || f.eq && !f.t && f.eq.some((q) => q.k === 'c' && (q.v === null || q.v === undefined))) && (f.eq ?? [f.v]).some((q) => !!find(q, (o) => ['includes', 'has'].includes(o.name) && !!o.recv && !hasInput(o.recv) && (o.args ?? []).some((a) => find(a, same)) || !!o.call && !!dataOp(o) && !dataOp(o).write && filters(dataOp(o)).some((g) => find(g, same)), () => false))); };
-function spoofable(key, { cloudflare, sets = () => false, anyone, known = false, facts = [], own = false, joins = false, looks = false }) {
+function spoofable(key, { cloudflare, sets = () => false, anyone, known = false, facts = [], own = false, joins = false, looks = false, asks = null }) {
   let why = null;
   const whole = !(key.k === 'tpl' && key.parts.filter((p) => typeof p !== 'string').length > 1) && key.k !== 'arr';
-  const chosen = (w) => w.k === 'x' && !w.verified && !oneOf(w) && !(w.cred && known) && !settledBy(w, facts) && (w.src?.in === 'url' && !w.src.path.length || looks && !!w.path || w.src?.in === 'header' && !(COOKIE.test(w.src.path[0] ?? '') && known) && !sets(w.src.path[0] ?? '')
+  const chosen = (w) => w.k === 'x' && !w.verified && !oneOf(w) && !(w.cred && known) && !settledBy(w, facts) && !asks?.has(sentAs(w)) && (w.src?.in === 'url' && !w.src.path.length || looks && !!w.path || w.src?.in === 'header' && !(COOKIE.test(w.src.path[0] ?? '') && known) && !sets(w.src.path[0] ?? '')
     || w.src?.in === 'cookie' && !known && !w.signed
     || ['body', 'query'].includes(w.src?.in) && (anyone || joins && whole && /mail|phone|user/i.test(w.src.path.at(-1) ?? '') || !!w.src.path.length && !ACCOUNT.test(w.src.path.at(-1)) && !(own && /challenge|request|session|attempt/i.test(w.src.path.at(-1))))
     || anyone && (whole && !known || looks) && w.src?.in === 'param');
@@ -348,6 +380,7 @@ function spoofable(key, { cloudflare, sets = () => false, anyone, known = false,
     if (SPOOFABLE.test(v.name ?? '') && find(v, (w) => w.name === 'headers' || !!w.cred)) return { name: v.name };
     if (specOf(v) === 'proxy-addr' && v.args?.[1]?.k === 'fn' && settled(v.args[1]).node?.body?.value === true) return { name: 'x-forwarded-for' };
     const h = find(v, chosen, (w) => !!w.src?.path.length || w.k === 'x' && !!w.call && !w.pure && !w.recv && !DECODES.test(w.name ?? '') && !/^ipKey/.test(w.name ?? '') && !CARRIES.test(w.name ?? '') && !HASHES.test(`${w.name ?? ''} ${specOf(w) ?? ''}`));
+    if (!h && find(v, (w) => /nax-ipware$/.test(w.ext?.spec ?? ''), () => false)) return { name: 'x-forwarded-for' };
     if (!h && /^request-ip$|^@supercharge\/request-ip$/.test(specOf(v) ?? '')) return { name: 'x-client-ip' };
     if (!h) return null;
     if (h.path || h.src?.in === 'url') return { name: h.path ? 'the path' : 'the address of the request', field: true };

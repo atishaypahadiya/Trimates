@@ -12755,3 +12755,50 @@ app.post('/cart', arktypeValidator('json', addItem), async (c) => {
   return c.json({ ok: true }, 201);
 });
 export default app;
+@@ shared z1
+{"name":"t","type":"module","dependencies":{"hono":"^4.7.0"}}
+@@ app h-bounds-inrange-sent | input-bounds
+@@ file package.json = z1
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { inRange } from 'lodash-es'
+import { bearerAuth } from 'hono/bearer-auth'
+const app = new Hono<{ Bindings: { DB: D1Database; TOKEN: string } }>()
+app.use('*', (c, next) => bearerAuth({ token: c.env.TOKEN })(c, next))
+app.post('/cart', async (c) => {
+  const { sku, quantity, min, max } = await c.req.json()
+  if (!inRange(quantity, min, max)) return c.json({ error: 'no' }, 400)
+  await c.env.DB.prepare('INSERT INTO cart_items (sku, quantity) VALUES (?, ?)').bind(String(sku), quantity).run()
+  return c.json({ ok: true })
+})
+export default app
+@@ app h-err-mongoose-kind | error-detail
+@@ file package.json = z1
+@@ file src/index.ts
+import { Hono } from 'hono'
+import mongoose from 'mongoose'
+const Article = mongoose.model('Article', new mongoose.Schema({ title: String }))
+const app = new Hono()
+app.get('/articles/:id', async (c) => {
+  const a = await Article.findById(c.req.param('id')).lean()
+  return a ? c.json(a) : c.json({ error: 'Not found' }, 404)
+})
+app.onError((err: any, c) => {
+  if (err.kind === 'ObjectId') return c.json({ error: err.message }, 400)
+  return c.json({ error: 'Internal error' }, 500)
+})
+export default app
+@@ app h-costly-lock-released | costly-unlimited
+@@ file package.json = z1
+@@ file src/index.ts
+import { Hono } from 'hono'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+const app = new Hono<{ Bindings: { DB: D1Database } }>()
+app.post('/ask/:id', async (c) => {
+  const row = await c.env.DB.prepare('SELECT last_seen_at FROM people WHERE id = ?').bind(c.req.param('id')).first<{ last_seen_at: number }>()
+  if (!row || row.last_seen_at < Date.now() - 86_400_000) return c.json({ error: 'Come back sooner' }, 429)
+  const r = await openai.responses.create({ model: 'gpt-4o-mini', input: 'hi' })
+  return c.json({ t: r.output_text })
+})
+export default app

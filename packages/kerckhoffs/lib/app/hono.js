@@ -37,6 +37,7 @@ export function pathOf(path, param) {
   return text(path.split(/(:[^/{}?]+(?:\{(?:[^{}]|\{[^}]*\})*\})?)/).filter(Boolean).map((p) => (p[0] === ':' ? param(p.slice(1).replace(/\{.*$/, '')) : p)));
 }
 
+const OWN_LIMIT = /^(?:\w*rate_?limit\w*|limiter|throttle)$/i;
 const SET = new Set(['on', 'use', 'notFound', 'onError', 'fetch', 'request', 'fire']);
 
 // Where c.status() is kept: beside the variables, under a name none can have.
@@ -156,6 +157,8 @@ export class HonoModel {
     } else if (first?.k === 'any' && args.length > 1 && this.prefixed(first)?.after) { handlers = args.slice(1); path = this.pathOf(first).path; ev.field(app, 'path', path);
     } else if (kind === 'use') { path = '*'; ev.field(app, 'path', '*'); }
     if (!handlers.length && isPath) { this.claimed.add(node); return app; }
+    // app.use('/search', rateLimit): one of the project's own, told by its name.
+    if (kind === 'use') for (const [i, h] of args.entries()) { const n = node?.arguments?.[i]; const name = n?.type === 'Identifier' ? n.name : n?.type === 'CallExpression' && n.callee.type === 'Identifier' ? n.callee.name : ''; if (h.k === 'fn' && OWN_LIMIT.test(name)) this.web.limiters.push({ name, at: node, ...ev.at(node) }); }
     for (const h of handlers) {
       if (h.spreadOf) { this.add(ev, app, method, path, x({ name: null, why: 'a list of handlers that could not be read' }), node, kind); continue; }
       this.add(ev, app, method, path, h, node, kind);
@@ -586,6 +589,8 @@ export class HonoModel {
     }
     // What stands before the last handler of a registration is middleware.
     out.filter((q) => q.own).slice(0, -1).forEach((q) => { q.own = false; q.mine = true; });
+    const last = out.findLastIndex((q) => q.own);
+    for (const q of out.slice(0, last)) if (q.e.kind === 'use') this.web.used.add(q.e.node);
     return out;
   }
 

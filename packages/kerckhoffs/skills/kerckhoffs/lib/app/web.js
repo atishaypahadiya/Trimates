@@ -39,6 +39,8 @@ export class Web {
     this.pathname = null;
     // Rate limiters the project makes: [{ name, options, file, line }].
     this.limiters = [];
+    // The registrations of middleware that some route runs.
+    this.used = new Set();
     this.tables = new Map();
     // One request is followed at a time, so its parts are the same values
     // for every route: what a helper made of them can be kept.
@@ -114,6 +116,7 @@ export class Web {
 
   member(o, k, ev, node, key, base) {
     for (const m of this.models) { const v = m.member?.(o, k, ev, node, key, base); if (v) return v; }
+    if (o.named && k !== null && !o.props.has(k)) return this.input(o.cred, 'header', [k.toLowerCase()]);
     if (o.k !== 'x' || k === null) return null;
     if (o.ext && CONTAINERS[o.ext.spec] === `${o.name}.${k}`) return nat(k, (e, args, at) => (args[0]?.k === 'cls' ? injected(e, args[0], at) : e.unknownCall(x({ name: k, recv: o }), args, at)));
     if (o.src?.form && FORM.has(k)) {
@@ -121,6 +124,8 @@ export class Web {
       if (k === 'forEach') return null;
       return nat(k, () => (k === 'has' ? x({ name: 'has', deps: [o] }) : o));
     }
+    // @hono/node-server hands on Node's own request.
+    if (o === this.env && k === 'incoming' && this.current) return this.current.incoming ??= x({ name: 'incoming', recv: o, always: true, props: new Map([['headers', { ...this.headers(this.current), named: true }], ['socket', obj([['remoteAddress', x({ name: 'remoteAddress', peer: true })]])]]) });
     // A Lambda event's headers, or Node's: named, not asked for.
     if (this.hosting && o.headers && k !== null && !o.props.has(k)) return this.input(o.cred, 'header', [k.toLowerCase()]);
     // What a request's own URL holds is what the request sent.

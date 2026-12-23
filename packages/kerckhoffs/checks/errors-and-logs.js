@@ -115,7 +115,8 @@ const DATABASE = /prisma|drizzle|database|postgres|sql|mongo|query|typeorm|seque
 const DB_CODE = /^(?:\d{5}|\d{2}[0-9A-Z]{3}|P\d{4}|ER_\w+|SQLITE_\w+|\d{4,5})$/;
 // What the platform and a cloud's own client raise is not the app's either.
 const SYSTEM = /^E[A-Z]{3,}$|^UND_ERR/;
-const OF_LIBRARY = /^(?:CastError|StrictModeError|VersionError|AxiosError|FetchError|ResponseError)$/;
+// Mongoose names the type or the rule that failed in an error's kind.
+const OF_LIBRARY = /^(?:ObjectI[dD]|Number|Date|Boolean|String|Buffer|Decimal128|Map|Embedded|\[?\w+\]|required|unique|min|max|minlength|maxlength|enum|regexp|user defined|CastError|StrictModeError|VersionError|AxiosError|FetchError|ResponseError)$/;
 const BUILT_IN = /^(?:Error|TypeError|RangeError|SyntaxError|ReferenceError|EvalError|URIError|AggregateError|DOMException)$/;
 const FOR_CALLER = /^(?:expose|isOperational|isPublic|public|userFacing)$/;
 const TOLD = /^(?:isHttpError|isAppError|isOperational\w*|isZodError|isValiError|isJoi)$/;
