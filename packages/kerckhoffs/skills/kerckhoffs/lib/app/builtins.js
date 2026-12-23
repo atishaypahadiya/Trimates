@@ -2,7 +2,7 @@
 // one place to another: what lib/app/evaluate.js needs so that a request's
 // field stays that field through String(), trim(), a map() or a Promise.
 
-import { text, keyOf, ofKey, matching, ofEach, con, UNDEF, NULL, x, nat, obj, arr, promise, settled, any, alts, NONE, meetAll, union, truth, isStr, could, quick, LONGEST } from './values.js';
+import { ignored, text, keyOf, ofKey, matching, ofEach, con, UNDEF, NULL, x, nat, obj, arr, promise, settled, any, alts, NONE, meetAll, union, truth, isStr, could, quick, LONGEST } from './values.js';
 import { Thrown } from './evaluate.js';
 
 // Methods that turn a value into another form of itself, decide nothing and
@@ -138,7 +138,7 @@ function promiseMethod(ev, o, k) {
     const held = e.facts;
     e.facts = facts;
     const after = settled(r);
-    if (bad && bad.k !== 'c') { const other = settled(e.call(bad, [x({ name: 'error', err: true })], node)); e.facts = facts; return { k: 'p', v: any([{ v: after, facts: held }, { v: other, facts }]) }; }
+    if (bad && bad.k !== 'c') { if (v.k === 'x') ignored.add(v); const other = settled(e.call(bad, [x({ name: 'error', err: true })], node)); e.facts = facts; return { k: 'p', v: any([{ v: after, facts: held }, { v: other, facts }]) }; }
     return { k: 'p', v: after, facts: held };
   });
   if (k === 'catch') return nat(k, (e, [bad], node) => {
@@ -151,6 +151,7 @@ function promiseMethod(ev, o, k) {
     if (o.k === 'p' && o.throws) return threw ? { ...o, throws: threw } : promise(other);
     const v = o.k === 'p' ? settled(o) : o;
     const base = o.k === 'p' && o.facts ? o.facts : facts;
+    if (!threw && v.k === 'x') ignored.add(v);
     return threw ? { k: 'p', v, facts: base } : { k: 'p', v: any([...alts(v).map((a) => ({ v: a.v, facts: union(base, a.facts) })), { v: other, facts }]) };
   });
   if (k === 'finally') return nat(k, (e, [f], node) => { if (f) e.call(f, [], node); return o; });
@@ -210,7 +211,7 @@ export function methodOf(ev, o, k) {
     case 'p': return promiseMethod(ev, o, k);
     case 'map': return mapMethod(ev, o, k);
     case 'c': case 'tpl': return stringMethod(ev, o, k);
-    case 're': return k === 'test' || k === 'exec' ? nat(k, (e, [v]) => { const m = k === 'test' && v ? matches(o, v) ?? matching(v, o.v) : null; return m === null ? x({ name: k, re: o, recv: o, args: v ? [v] : [], call: true, pure: true }) : con(m); }) : null;
+    case 're': return k === 'test' || k === 'exec' ? nat(k, (e, [v]) => { const m = k === 'test' && v ? matches(o, v) ?? matching(v, o) : null; return m === null ? x({ name: k, re: o, recv: o, args: v ? [v] : [], call: true, pure: true }) : con(m); }) : null;
     case 'obj': return k === 'hasOwnProperty' ? nat(k, (e, [a]) => (a?.k === 'c' && !o.spread.length ? con(o.props.has(String(a.v))) : x({ name: k, deps: [o] }))) : k === 'toString' ? nat(k, () => same(o, k)) : null;
     case 'x': {
       const p = promiseMethod(ev, o, k);

@@ -13,7 +13,7 @@
 
 import { parseFile } from '../parse.js';
 import { describe } from '../isolate.js';
-import { ofKey, ofEach, con, UNDEF, NULL, x, nat, obj, arr, promise, settled, any, alts, NONE, fact, union, meet, meetAll, truth, text, isStr, idOf, within, now, born, could, nodeId, SIGN_IN, waited } from './values.js';
+import { ignored, ofKey, ofEach, con, UNDEF, NULL, x, nat, obj, arr, promise, settled, any, alts, NONE, fact, union, meet, meetAll, truth, text, isStr, idOf, within, now, born, could, nodeId, SIGN_IN, waited } from './values.js';
 import { globals, methodOf } from './builtins.js';
 
 // One route, and a whole scan: a route past either is not judged, and named.
@@ -612,7 +612,11 @@ export class Evaluator {
       if (s.handler.param) this.bind(s.handler.param, raised ? any([{ v: raised, facts: NONE }, { v: err, facts: NONE }]) : err, e);
       return this.exec(s.handler.body, e);
     } }];
+    const from = this.trace?.events.length;
     const done = this.ways(this.trace ? list : list.slice(1));
+    // A limiter that refuses by throwing refuses nothing when what it throws
+    // is caught and the handler goes on.
+    if (this.trace && done.length > 1 && !done[1].left) for (const e of this.trace.events.slice(from)) if (e.type === 'call') ignored.add(e.v);
     return final(done.some((d) => !d.left) ? null : { done: done.find((d) => d.r?.done)?.r.done ?? 'throw' });
   }
 

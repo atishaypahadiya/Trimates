@@ -1,0 +1,3257 @@
+@@ shared s1
+import { drizzle } from 'drizzle-orm/postgres-js';
+import postgres from 'postgres';
+import * as schema from './schema';
+export const db = drizzle(postgres(process.env.DATABASE_URL!), { schema });
+@@ shared s2
+import { pgTable, text, integer, uuid, timestamp, jsonb } from 'drizzle-orm/pg-core';
+export const users = pgTable('users', { id: uuid('id').primaryKey().defaultRandom(), email: text('email').notNull(), name: text('name'), role: text('role').notNull().default('member'), plan: text('plan').notNull().default('free'), balance: integer('balance').notNull().default(0) });
+export const products = pgTable('products', { id: uuid('id').primaryKey(), name: text('name').notNull(), price: integer('price').notNull(), stock: integer('stock').notNull() });
+export const orders = pgTable('orders', { id: uuid('id').primaryKey().defaultRandom(), userId: uuid('user_id').notNull(), productId: uuid('product_id'), quantity: integer('quantity'), total: integer('total').notNull(), status: text('status').notNull().default('pending'), paidAt: timestamp('paid_at') });
+export const orderItems = pgTable('order_items', { id: uuid('id').primaryKey().defaultRandom(), orderId: uuid('order_id'), productId: uuid('product_id'), quantity: integer('quantity'), unitPrice: integer('unit_price') });
+export const carts = pgTable('carts', { id: uuid('id').primaryKey().defaultRandom(), userId: uuid('user_id').notNull(), status: text('status').notNull() });
+export const events = pgTable('events', { id: uuid('id').primaryKey().defaultRandom(), userId: uuid('user_id').notNull(), type: text('type').notNull(), data: jsonb('data') });
+@@ app h-balance-mongo-inc-set | client-derived-value
+@@ file package.json
+{
+ "name": "h-balance-mongo-inc-set",
+ "dependencies": {
+  "hono": "4.13.28",
+  "mongodb": "*"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono';
+import { jwt } from 'hono/jwt';
+import { MongoClient } from 'mongodb';
+const wallets = new MongoClient(process.env.MONGO_URL!).db('app').collection('wallets');
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>();
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }));
+app.post('/wallet/credits', async (c) => {
+  const { sub } = c.get('jwtPayload');
+  const { credits } = await c.req.json();
+  await wallets.updateOne({ userId: sub }, { $inc: { credits }, $set: { updatedAt: new Date() } });
+  return c.json({ ok: true });
+});
+export default app;
+@@ app h-balance-sql-fragment | client-derived-value
+@@ file package.json
+{
+ "name": "h-balance-sql-fragment",
+ "dependencies": {
+  "hono": "4.13.28",
+  "drizzle-orm": "*",
+  "postgres": "*",
+  "zod": "*",
+  "@hono/zod-validator": "*"
+ }
+}
+@@ file src/db.ts = s1
+@@ file src/index.ts
+import { Hono } from 'hono';
+import { jwt } from 'hono/jwt';
+import { eq, sql } from 'drizzle-orm';
+import { z } from 'zod';
+import { zValidator } from '@hono/zod-validator';
+import { db } from './db';
+import { users, products, orders, orderItems, carts, events } from './schema';
+
+const app = new Hono<{ Bindings: { JWT_SECRET: string; PAYPAL_BASE: string }; Variables: { jwtPayload: { sub: string } } }>();
+app.use('/api/*', (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next));
+
+app.post('/api/wallet/topup', async (c) => {
+  const { sub } = c.get('jwtPayload');
+  const { amount } = await c.req.json();
+  await db.update(users).set({ balance: sql`${users.balance} + ${amount}` }).where(eq(users.id, sub));
+  return c.json({ ok: true });
+});
+export default app;
+@@ file src/schema.ts = s2
+@@ app h-bounds-extend | input-bounds
+@@ file package.json
+{
+ "name": "h-bounds-extend",
+ "dependencies": {
+  "hono": "4.13.28",
+  "drizzle-orm": "*",
+  "postgres": "*",
+  "zod": "*",
+  "@hono/zod-validator": "*"
+ }
+}
+@@ file src/db.ts = s1
+@@ file src/index.ts
+import { Hono } from 'hono';
+import { jwt } from 'hono/jwt';
+import { eq, sql } from 'drizzle-orm';
+import { z } from 'zod';
+import { zValidator } from '@hono/zod-validator';
+import { db } from './db';
+import { users, products, orders, orderItems, carts, events } from './schema';
+
+const app = new Hono<{ Bindings: { JWT_SECRET: string; PAYPAL_BASE: string }; Variables: { jwtPayload: { sub: string } } }>();
+app.use('/api/*', (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next));
+
+const Base = z.object({ productId: z.string().uuid() });
+const NewItem = Base.extend({ quantity: z.number().int() });
+app.post('/api/order-items', zValidator('json', NewItem), async (c) => {
+  await db.insert(orderItems).values({ ...c.req.valid('json') });
+  return c.json({ ok: true }, 201);
+});
+export default app;
+@@ file src/schema.ts = s2
+@@ app h-bounds-finite | input-bounds
+@@ file package.json
+{
+ "name": "h-bounds-finite",
+ "dependencies": {
+  "hono": "4.13.28",
+  "drizzle-orm": "*",
+  "postgres": "*",
+  "zod": "*",
+  "@hono/zod-validator": "*"
+ }
+}
+@@ file src/db.ts = s1
+@@ file src/index.ts
+import { Hono } from 'hono';
+import { jwt } from 'hono/jwt';
+import { eq, sql } from 'drizzle-orm';
+import { z } from 'zod';
+import { zValidator } from '@hono/zod-validator';
+import { db } from './db';
+import { users, products, orders, orderItems, carts, events } from './schema';
+
+const app = new Hono<{ Bindings: { JWT_SECRET: string; PAYPAL_BASE: string }; Variables: { jwtPayload: { sub: string } } }>();
+app.use('/api/*', (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next));
+
+const NewItem = z.object({ productId: z.string().uuid(), quantity: z.number().positive().finite() });
+app.post('/api/order-items', zValidator('json', NewItem), async (c) => {
+  await db.insert(orderItems).values(c.req.valid('json'));
+  return c.json({ ok: true }, 201);
+});
+export default app;
+@@ file src/schema.ts = s2
+@@ app h-bounds-name-tickets | input-bounds
+@@ file package.json
+{
+ "name": "h-bounds-name-tickets",
+ "dependencies": {
+  "hono": "4.13.28",
+  "drizzle-orm": "*",
+  "postgres": "*",
+  "zod": "*",
+  "@hono/zod-validator": "*"
+ }
+}
+@@ file src/db.ts = s1
+@@ file src/index.ts
+import { Hono } from 'hono';
+import { jwt } from 'hono/jwt';
+import { eq, sql } from 'drizzle-orm';
+import { z } from 'zod';
+import { zValidator } from '@hono/zod-validator';
+import { db } from './db';
+import { users, products, orders, orderItems, carts, events } from './schema';
+
+const app = new Hono<{ Bindings: { JWT_SECRET: string; PAYPAL_BASE: string }; Variables: { jwtPayload: { sub: string } } }>();
+app.use('/api/*', (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next));
+
+app.post('/api/order-items', async (c) => {
+  const { eventId, tickets } = await c.req.json();
+  await db.insert(orderItems).values({ productId: eventId, quantity: tickets });
+  return c.json({ ok: true }, 201);
+});
+export default app;
+@@ file src/schema.ts = s2
+@@ app h-bounds-sql-fragment | input-bounds
+@@ file package.json
+{
+ "name": "h-bounds-sql-fragment",
+ "dependencies": {
+  "hono": "4.13.28",
+  "drizzle-orm": "*",
+  "postgres": "*",
+  "zod": "*",
+  "@hono/zod-validator": "*"
+ }
+}
+@@ file src/db.ts = s1
+@@ file src/index.ts
+import { Hono } from 'hono';
+import { jwt } from 'hono/jwt';
+import { eq, sql } from 'drizzle-orm';
+import { z } from 'zod';
+import { zValidator } from '@hono/zod-validator';
+import { db } from './db';
+import { users, products, orders, orderItems, carts, events } from './schema';
+
+const app = new Hono<{ Bindings: { JWT_SECRET: string; PAYPAL_BASE: string }; Variables: { jwtPayload: { sub: string } } }>();
+app.use('/api/*', (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next));
+
+app.post('/api/products/:id/reserve', async (c) => {
+  const { quantity } = await c.req.json();
+  await db.update(products).set({ stock: sql`${products.stock} - ${quantity}` }).where(eq(products.id, c.req.param('id')));
+  return c.json({ ok: true });
+});
+export default app;
+@@ file src/schema.ts = s2
+@@ app h-bounds-strictobject-whole | input-bounds
+@@ file package.json
+{
+ "name": "h-bounds-strictobject-whole",
+ "dependencies": {
+  "hono": "4.13.28",
+  "drizzle-orm": "*",
+  "postgres": "*",
+  "zod": "*",
+  "@hono/zod-validator": "*"
+ }
+}
+@@ file src/db.ts = s1
+@@ file src/index.ts
+import { Hono } from 'hono';
+import { jwt } from 'hono/jwt';
+import { eq, sql } from 'drizzle-orm';
+import { z } from 'zod';
+import { zValidator } from '@hono/zod-validator';
+import { db } from './db';
+import { users, products, orders, orderItems, carts, events } from './schema';
+
+const app = new Hono<{ Bindings: { JWT_SECRET: string; PAYPAL_BASE: string }; Variables: { jwtPayload: { sub: string } } }>();
+app.use('/api/*', (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next));
+
+const NewItem = z.strictObject({ productId: z.string().uuid(), quantity: z.number().int() });
+app.post('/api/order-items', zValidator('json', NewItem), async (c) => {
+  await db.insert(orderItems).values(c.req.valid('json'));
+  return c.json({ ok: true }, 201);
+});
+export default app;
+@@ file src/schema.ts = s2
+@@ app h-bounds-typebox-whole | input-bounds
+@@ file package.json
+{
+ "name": "h-bounds-typebox-whole",
+ "dependencies": {
+  "hono": "4.13.28",
+  "drizzle-orm": "*",
+  "postgres": "*",
+  "@hono/typebox-validator": "*",
+  "@sinclair/typebox": "*",
+  "zod": "*",
+  "@hono/zod-validator": "*"
+ }
+}
+@@ file src/db.ts = s1
+@@ file src/index.ts
+import { tbValidator } from '@hono/typebox-validator';
+import { Type } from '@sinclair/typebox';
+import { Hono } from 'hono';
+import { jwt } from 'hono/jwt';
+import { eq, sql } from 'drizzle-orm';
+import { z } from 'zod';
+import { zValidator } from '@hono/zod-validator';
+import { db } from './db';
+import { users, products, orders, orderItems, carts, events } from './schema';
+
+const app = new Hono<{ Bindings: { JWT_SECRET: string; PAYPAL_BASE: string }; Variables: { jwtPayload: { sub: string } } }>();
+app.use('/api/*', (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next));
+
+const NewItem = Type.Object({ productId: Type.String({ maxLength: 36 }), quantity: Type.Integer() }, { additionalProperties: false });
+app.post('/api/order-items', tbValidator('json', NewItem), async (c) => {
+  await db.insert(orderItems).values(c.req.valid('json'));
+  return c.json({ ok: true }, 201);
+});
+export default app;
+@@ file src/schema.ts = s2
+@@ app h-err-header | error-detail
+@@ file package.json
+{
+ "name": "h-err-header",
+ "dependencies": {
+  "hono": "4.13.28",
+  "drizzle-orm": "*",
+  "postgres": "*",
+  "zod": "*",
+  "@hono/zod-validator": "*"
+ }
+}
+@@ file src/db.ts = s1
+@@ file src/index.ts
+import { Hono } from 'hono';
+import { jwt } from 'hono/jwt';
+import { eq, sql } from 'drizzle-orm';
+import { z } from 'zod';
+import { zValidator } from '@hono/zod-validator';
+import { db } from './db';
+import { users, products, orders, orderItems, carts, events } from './schema';
+
+const app = new Hono<{ Bindings: { JWT_SECRET: string; PAYPAL_BASE: string }; Variables: { jwtPayload: { sub: string } } }>();
+app.use('/api/*', (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next));
+
+app.onError((err, c) => {
+  console.error(err);
+  c.header('X-Error', err.message);
+  return c.json({ error: 'Something went wrong' }, 500);
+});
+app.get('/api/products', async (c) => c.json(await db.select().from(products).limit(50)));
+export default app;
+@@ file src/schema.ts = s2
+@@ app h-err-html | error-detail
+@@ file package.json
+{
+ "name": "h-err-html",
+ "dependencies": {
+  "hono": "4.13.28",
+  "drizzle-orm": "*",
+  "postgres": "*",
+  "zod": "*",
+  "@hono/zod-validator": "*"
+ }
+}
+@@ file src/db.ts = s1
+@@ file src/index.ts
+import { html } from 'hono/html';
+import { Hono } from 'hono';
+import { jwt } from 'hono/jwt';
+import { eq, sql } from 'drizzle-orm';
+import { z } from 'zod';
+import { zValidator } from '@hono/zod-validator';
+import { db } from './db';
+import { users, products, orders, orderItems, carts, events } from './schema';
+
+const app = new Hono<{ Bindings: { JWT_SECRET: string; PAYPAL_BASE: string }; Variables: { jwtPayload: { sub: string } } }>();
+app.use('/api/*', (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next));
+
+app.onError((err, c) => c.html(html`<h1>Something went wrong</h1><pre>${err.stack}</pre>`, 500));
+app.get('/api/products', async (c) => c.json(await db.select().from(products).limit(50)));
+export default app;
+@@ file src/schema.ts = s2
+@@ app h-err-jsx | error-detail
+@@ file package.json
+{
+ "name": "h-err-jsx",
+ "dependencies": {
+  "hono": "4.13.28",
+  "drizzle-orm": "*",
+  "postgres": "*"
+ }
+}
+@@ file src/db.ts = s1
+@@ file src/index.tsx
+import { Hono } from 'hono';
+import { db } from './db';
+import { products } from './schema';
+const ErrorPage = ({ message }: { message: string }) => <html><body><h1>Something went wrong</h1><p>{message}</p></body></html>;
+const app = new Hono();
+app.get('/products', async (c) => c.json(await db.select().from(products).limit(50)));
+app.onError((err, c) => c.html(<ErrorPage message={err.message} />, 500));
+export default app;
+@@ file src/schema.ts = s2
+@@ app h-err-meta | error-detail
+@@ file package.json
+{
+ "name": "h-err-meta",
+ "dependencies": {
+  "hono": "4.13.28",
+  "@prisma/client": "*"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono';
+import { PrismaClient } from '@prisma/client';
+const prisma = new PrismaClient();
+const app = new Hono();
+app.get('/users/:id', async (c) => {
+  try {
+    return c.json(await prisma.user.findUniqueOrThrow({ where: { id: c.req.param('id') }, select: { name: true } }));
+  } catch (err: any) {
+    return c.json({ error: 'Query failed', meta: err.meta, version: err.clientVersion }, 500);
+  }
+});
+export default app;
+@@ app h-err-neverthrow | error-detail
+@@ file package.json
+{
+ "name": "h-err-neverthrow",
+ "dependencies": {
+  "hono": "4.13.28",
+  "drizzle-orm": "*",
+  "postgres": "*",
+  "neverthrow": "*",
+  "zod": "*",
+  "@hono/zod-validator": "*"
+ }
+}
+@@ file src/db.ts = s1
+@@ file src/index.ts
+import { ResultAsync } from 'neverthrow';
+import { Hono } from 'hono';
+import { jwt } from 'hono/jwt';
+import { eq, sql } from 'drizzle-orm';
+import { z } from 'zod';
+import { zValidator } from '@hono/zod-validator';
+import { db } from './db';
+import { users, products, orders, orderItems, carts, events } from './schema';
+
+const app = new Hono<{ Bindings: { JWT_SECRET: string; PAYPAL_BASE: string }; Variables: { jwtPayload: { sub: string } } }>();
+app.use('/api/*', (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next));
+
+app.get('/api/products', async (c) => {
+  const result = await ResultAsync.fromPromise(db.select().from(products).limit(50), (e) => e as Error);
+  if (result.isErr()) return c.json({ error: result.error.message }, 500);
+  return c.json(result.value);
+});
+export default app;
+@@ file src/schema.ts = s2
+@@ app h-err-pg-code-detail | error-detail
+@@ file package.json
+{
+ "name": "h-err-pg-code-detail",
+ "dependencies": {
+  "hono": "4.13.28",
+  "pg": "*"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono';
+import { Pool } from 'pg';
+const pool = new Pool();
+const app = new Hono();
+app.post('/signup', async (c) => {
+  const { email } = await c.req.json();
+  try {
+    await pool.query('INSERT INTO users (email) VALUES ($1)', [email]);
+  } catch (err: any) {
+    if (err.code === '23505') return c.json({ error: err.message, detail: err.detail }, 409);
+    throw err;
+  }
+  return c.json({ ok: true }, 201);
+});
+export default app;
+@@ app h-err-prisma-known | error-detail
+@@ file package.json
+{
+ "name": "h-err-prisma-known",
+ "dependencies": {
+  "hono": "4.13.28",
+  "@prisma/client": "*"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono';
+import { Prisma, PrismaClient } from '@prisma/client';
+const prisma = new PrismaClient();
+const app = new Hono();
+app.get('/users/:id', async (c) => c.json(await prisma.user.findUniqueOrThrow({ where: { id: c.req.param('id') }, select: { name: true } })));
+app.onError((err, c) => {
+  if (err instanceof Prisma.PrismaClientKnownRequestError) return c.json({ error: err.message }, 400);
+  return c.json({ error: 'Internal error' }, 500);
+});
+export default app;
+@@ app h-err-redirect | error-detail
+@@ file package.json
+{
+ "name": "h-err-redirect",
+ "dependencies": {
+  "hono": "4.13.28",
+  "drizzle-orm": "*",
+  "postgres": "*",
+  "zod": "*",
+  "@hono/zod-validator": "*"
+ }
+}
+@@ file src/db.ts = s1
+@@ file src/index.ts
+import { Hono } from 'hono';
+import { jwt } from 'hono/jwt';
+import { eq, sql } from 'drizzle-orm';
+import { z } from 'zod';
+import { zValidator } from '@hono/zod-validator';
+import { db } from './db';
+import { users, products, orders, orderItems, carts, events } from './schema';
+
+const app = new Hono<{ Bindings: { JWT_SECRET: string; PAYPAL_BASE: string }; Variables: { jwtPayload: { sub: string } } }>();
+app.use('/api/*', (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next));
+
+app.post('/api/cart', async (c) => {
+  const { sub } = c.get('jwtPayload');
+  try {
+    await db.insert(carts).values({ userId: sub, status: 'open' });
+  } catch (err) {
+    return c.redirect(`/cart?error=${encodeURIComponent((err as Error).message)}`);
+  }
+  return c.redirect('/cart');
+});
+export default app;
+@@ file src/schema.ts = s2
+@@ app h-err-serialize-error | error-detail
+@@ file package.json
+{
+ "name": "h-err-serialize-error",
+ "dependencies": {
+  "hono": "4.13.28",
+  "drizzle-orm": "*",
+  "postgres": "*",
+  "serialize-error": "*",
+  "zod": "*",
+  "@hono/zod-validator": "*"
+ }
+}
+@@ file src/db.ts = s1
+@@ file src/index.ts
+import { serializeError } from 'serialize-error';
+import { Hono } from 'hono';
+import { jwt } from 'hono/jwt';
+import { eq, sql } from 'drizzle-orm';
+import { z } from 'zod';
+import { zValidator } from '@hono/zod-validator';
+import { db } from './db';
+import { users, products, orders, orderItems, carts, events } from './schema';
+
+const app = new Hono<{ Bindings: { JWT_SECRET: string; PAYPAL_BASE: string }; Variables: { jwtPayload: { sub: string } } }>();
+app.use('/api/*', (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next));
+
+app.onError((err, c) => c.json({ error: serializeError(err) }, 500));
+app.get('/api/products', async (c) => c.json(await db.select().from(products).limit(50)));
+export default app;
+@@ file src/schema.ts = s2
+@@ app h-err-sse | error-detail
+@@ file package.json
+{
+ "name": "h-err-sse",
+ "dependencies": {
+  "hono": "4.13.28",
+  "drizzle-orm": "*",
+  "postgres": "*",
+  "zod": "*",
+  "@hono/zod-validator": "*"
+ }
+}
+@@ file src/db.ts = s1
+@@ file src/index.ts
+import { streamSSE } from 'hono/streaming';
+import { Hono } from 'hono';
+import { jwt } from 'hono/jwt';
+import { eq, sql } from 'drizzle-orm';
+import { z } from 'zod';
+import { zValidator } from '@hono/zod-validator';
+import { db } from './db';
+import { users, products, orders, orderItems, carts, events } from './schema';
+
+const app = new Hono<{ Bindings: { JWT_SECRET: string; PAYPAL_BASE: string }; Variables: { jwtPayload: { sub: string } } }>();
+app.use('/api/*', (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next));
+
+app.get('/api/export', (c) => streamSSE(c, async (stream) => {
+  try {
+    for (const row of await db.select().from(products).limit(500)) await stream.writeSSE({ event: 'row', data: JSON.stringify(row) });
+  } catch (err) {
+    await stream.writeSSE({ event: 'error', data: (err as Error).message });
+  }
+}));
+export default app;
+@@ file src/schema.ts = s2
+@@ app h-err-supabase-result | error-detail
+@@ file package.json
+{
+ "name": "h-err-supabase-result",
+ "dependencies": {
+  "hono": "4.13.28",
+  "@supabase/supabase-js": "*"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono';
+import { createClient } from '@supabase/supabase-js';
+const supabase = createClient(process.env.SUPABASE_URL!, process.env.SUPABASE_SERVICE_KEY!);
+const app = new Hono();
+app.get('/products', async (c) => {
+  const { data, error } = await supabase.from('products').select('id, name').limit(50);
+  if (error) return c.json({ error: error.message, details: error.details, hint: error.hint }, 500);
+  return c.json(data);
+});
+export default app;
+@@ app h-flow-other-order | flow-order
+@@ file package.json
+{
+ "name": "h-flow-other-order",
+ "dependencies": {
+  "hono": "4.13.28",
+  "drizzle-orm": "*",
+  "postgres": "*",
+  "stripe": "*",
+  "zod": "*",
+  "@hono/zod-validator": "*"
+ }
+}
+@@ file src/db.ts = s1
+@@ file src/index.ts
+import Stripe from 'stripe';
+import { Hono } from 'hono';
+import { jwt } from 'hono/jwt';
+import { eq, sql } from 'drizzle-orm';
+import { z } from 'zod';
+import { zValidator } from '@hono/zod-validator';
+import { db } from './db';
+import { users, products, orders, orderItems, carts, events } from './schema';
+
+const app = new Hono<{ Bindings: { JWT_SECRET: string; PAYPAL_BASE: string }; Variables: { jwtPayload: { sub: string } } }>();
+app.use('/api/*', (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next));
+
+const stripe = new Stripe(process.env.STRIPE_KEY!);
+app.post('/api/orders/:id/confirm', async (c) => {
+  const { sessionId } = await c.req.json();
+  const session = await stripe.checkout.sessions.retrieve(sessionId);
+  if (session.payment_status !== 'paid') return c.json({ error: 'Not paid' }, 402);
+  await db.update(orders).set({ status: 'paid' }).where(eq(orders.id, c.req.param('id')));
+  return c.json({ ok: true });
+});
+export default app;
+@@ file src/schema.ts = s2
+@@ app h-flow-paidat | flow-order
+@@ file package.json
+{
+ "name": "h-flow-paidat",
+ "dependencies": {
+  "hono": "4.13.28",
+  "drizzle-orm": "*",
+  "postgres": "*",
+  "zod": "*",
+  "@hono/zod-validator": "*"
+ }
+}
+@@ file src/db.ts = s1
+@@ file src/index.ts
+import { Hono } from 'hono';
+import { jwt } from 'hono/jwt';
+import { eq, sql } from 'drizzle-orm';
+import { z } from 'zod';
+import { zValidator } from '@hono/zod-validator';
+import { db } from './db';
+import { users, products, orders, orderItems, carts, events } from './schema';
+
+const app = new Hono<{ Bindings: { JWT_SECRET: string; PAYPAL_BASE: string }; Variables: { jwtPayload: { sub: string } } }>();
+app.use('/api/*', (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next));
+
+app.post('/api/orders/:id/confirm', async (c) => {
+  await db.update(orders).set({ paidAt: new Date() }).where(eq(orders.id, c.req.param('id')));
+  return c.json({ ok: true });
+});
+export default app;
+@@ file src/schema.ts = s2
+@@ app h-flow-plan-on-success | flow-order
+@@ file package.json
+{
+ "name": "h-flow-plan-on-success",
+ "dependencies": {
+  "hono": "4.13.28",
+  "drizzle-orm": "*",
+  "postgres": "*",
+  "zod": "*",
+  "@hono/zod-validator": "*"
+ }
+}
+@@ file src/db.ts = s1
+@@ file src/index.ts
+import { Hono } from 'hono';
+import { jwt } from 'hono/jwt';
+import { eq, sql } from 'drizzle-orm';
+import { z } from 'zod';
+import { zValidator } from '@hono/zod-validator';
+import { db } from './db';
+import { users, products, orders, orderItems, carts, events } from './schema';
+
+const app = new Hono<{ Bindings: { JWT_SECRET: string; PAYPAL_BASE: string }; Variables: { jwtPayload: { sub: string } } }>();
+app.use('/api/*', (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next));
+
+app.get('/api/billing/success', async (c) => {
+  const { sub } = c.get('jwtPayload');
+  await db.update(users).set({ plan: 'pro' }).where(eq(users.id, sub));
+  return c.redirect('/dashboard');
+});
+export default app;
+@@ file src/schema.ts = s2
+@@ app h-flow-retrieved-not-checked | flow-order
+@@ file package.json
+{
+ "name": "h-flow-retrieved-not-checked",
+ "dependencies": {
+  "hono": "4.13.28",
+  "drizzle-orm": "*",
+  "postgres": "*",
+  "stripe": "*",
+  "zod": "*",
+  "@hono/zod-validator": "*"
+ }
+}
+@@ file src/db.ts = s1
+@@ file src/index.ts
+import Stripe from 'stripe';
+import { Hono } from 'hono';
+import { jwt } from 'hono/jwt';
+import { eq, sql } from 'drizzle-orm';
+import { z } from 'zod';
+import { zValidator } from '@hono/zod-validator';
+import { db } from './db';
+import { users, products, orders, orderItems, carts, events } from './schema';
+
+const app = new Hono<{ Bindings: { JWT_SECRET: string; PAYPAL_BASE: string }; Variables: { jwtPayload: { sub: string } } }>();
+app.use('/api/*', (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next));
+
+const stripe = new Stripe(process.env.STRIPE_KEY!);
+app.get('/api/checkout/success', async (c) => {
+  const session = await stripe.checkout.sessions.retrieve(c.req.query('session_id')!);
+  if (!session) return c.json({ error: 'Not found' }, 404);
+  await db.update(orders).set({ status: 'paid' }).where(eq(orders.id, session.metadata!.orderId));
+  return c.redirect('/thanks');
+});
+export default app;
+@@ file src/schema.ts = s2
+@@ app h-flow-signature-present-only | flow-order
+@@ file package.json
+{
+ "name": "h-flow-signature-present-only",
+ "dependencies": {
+  "hono": "4.13.28",
+  "drizzle-orm": "*",
+  "postgres": "*",
+  "zod": "*",
+  "@hono/zod-validator": "*"
+ }
+}
+@@ file src/db.ts = s1
+@@ file src/index.ts
+import { Hono } from 'hono';
+import { jwt } from 'hono/jwt';
+import { eq, sql } from 'drizzle-orm';
+import { z } from 'zod';
+import { zValidator } from '@hono/zod-validator';
+import { db } from './db';
+import { users, products, orders, orderItems, carts, events } from './schema';
+
+const app = new Hono<{ Bindings: { JWT_SECRET: string; PAYPAL_BASE: string }; Variables: { jwtPayload: { sub: string } } }>();
+app.use('/api/*', (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next));
+
+app.post('/webhooks/stripe', async (c) => {
+  const signature = c.req.header('stripe-signature');
+  if (!signature) return c.json({ error: 'Missing signature' }, 400);
+  const event = await c.req.json();
+  if (event.type === 'checkout.session.completed') {
+    await db.update(orders).set({ status: 'paid' }).where(eq(orders.id, event.data.object.metadata.orderId));
+  }
+  return c.json({ received: true });
+});
+export default app;
+@@ file src/schema.ts = s2
+@@ app h-flow-sqlite-paid-1 | flow-order
+@@ file package.json
+{
+ "name": "h-flow-sqlite-paid-1",
+ "dependencies": {
+  "hono": "4.13.28"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono';
+const app = new Hono<{ Bindings: { DB: D1Database } }>();
+app.get('/orders/:id/success', async (c) => {
+  await c.env.DB.prepare('UPDATE orders SET paid = 1 WHERE id = ?').bind(c.req.param('id')).run();
+  return c.redirect('/thanks');
+});
+export default app;
+@@ app h-mass-array-schema-loose | mass-assignment
+@@ file package.json
+{
+ "name": "h-mass-array-schema-loose",
+ "dependencies": {
+  "hono": "4.13.28",
+  "drizzle-orm": "*",
+  "postgres": "*",
+  "zod": "*",
+  "@hono/zod-validator": "*"
+ }
+}
+@@ file src/db.ts = s1
+@@ file src/index.ts
+import { Hono } from 'hono';
+import { jwt } from 'hono/jwt';
+import { eq, sql } from 'drizzle-orm';
+import { z } from 'zod';
+import { zValidator } from '@hono/zod-validator';
+import { db } from './db';
+import { users, products, orders, orderItems, carts, events } from './schema';
+
+const app = new Hono<{ Bindings: { JWT_SECRET: string; PAYPAL_BASE: string }; Variables: { jwtPayload: { sub: string } } }>();
+app.use('/api/*', (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next));
+
+const NewItem = z.object({ productId: z.string().uuid(), quantity: z.number().int().min(1).max(99) }).passthrough();
+app.post('/api/order-items', zValidator('json', z.array(NewItem).max(50)), async (c) => {
+  await db.insert(orderItems).values(c.req.valid('json'));
+  return c.json({ ok: true }, 201);
+});
+export default app;
+@@ file src/schema.ts = s2
+@@ app h-mass-d1-dynamic-columns | mass-assignment, not judged
+@@ file package.json
+{
+ "name": "h-mass-d1-dynamic-columns",
+ "dependencies": {
+  "hono": "4.13.28"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono';
+import { jwt } from 'hono/jwt';
+const app = new Hono<{ Bindings: { DB: D1Database; JWT_SECRET: string }; Variables: { jwtPayload: { sub: string } } }>();
+app.use('*', (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next));
+app.patch('/me', async (c) => {
+  const { sub } = c.get('jwtPayload');
+  const body = await c.req.json<Record<string, string>>();
+  const fields = Object.keys(body).filter((k) => /^[a-z_]+$/.test(k));
+  const assignments = fields.map((k) => `${k} = ?`).join(', ');
+  await c.env.DB.prepare(`UPDATE users SET ${assignments} WHERE id = ?`).bind(...fields.map((k) => body[k]), sub).run();
+  return c.json({ ok: true });
+});
+export default app;
+@@ app h-mass-entries-loop | mass-assignment
+@@ file package.json
+{
+ "name": "h-mass-entries-loop",
+ "dependencies": {
+  "hono": "4.13.28",
+  "drizzle-orm": "*",
+  "postgres": "*",
+  "zod": "*",
+  "@hono/zod-validator": "*"
+ }
+}
+@@ file src/db.ts = s1
+@@ file src/index.ts
+import { Hono } from 'hono';
+import { jwt } from 'hono/jwt';
+import { eq, sql } from 'drizzle-orm';
+import { z } from 'zod';
+import { zValidator } from '@hono/zod-validator';
+import { db } from './db';
+import { users, products, orders, orderItems, carts, events } from './schema';
+
+const app = new Hono<{ Bindings: { JWT_SECRET: string; PAYPAL_BASE: string }; Variables: { jwtPayload: { sub: string } } }>();
+app.use('/api/*', (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next));
+
+app.patch('/api/me', async (c) => {
+  const { sub } = c.get('jwtPayload');
+  const body = await c.req.json();
+  const updates: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(body)) {
+    if (value !== undefined) updates[key] = value;
+  }
+  const [user] = await db.update(users).set(updates).where(eq(users.id, sub)).returning();
+  return c.json(user);
+});
+export default app;
+@@ file src/schema.ts = s2
+@@ app h-mass-library-keys | mass-assignment, not judged
+@@ file package.json
+{
+ "name": "h-mass-library-keys",
+ "dependencies": {
+  "hono": "4.13.28",
+  "drizzle-orm": "*",
+  "postgres": "*",
+  "snakecase-keys": "*",
+  "zod": "*",
+  "@hono/zod-validator": "*"
+ }
+}
+@@ file src/db.ts = s1
+@@ file src/index.ts
+import snakecaseKeys from 'snakecase-keys';
+import { Hono } from 'hono';
+import { jwt } from 'hono/jwt';
+import { eq, sql } from 'drizzle-orm';
+import { z } from 'zod';
+import { zValidator } from '@hono/zod-validator';
+import { db } from './db';
+import { users, products, orders, orderItems, carts, events } from './schema';
+
+const app = new Hono<{ Bindings: { JWT_SECRET: string; PAYPAL_BASE: string }; Variables: { jwtPayload: { sub: string } } }>();
+app.use('/api/*', (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next));
+
+app.patch('/api/me', async (c) => {
+  const { sub } = c.get('jwtPayload');
+  const body = await c.req.json();
+  await db.update(users).set(snakecaseKeys(body)).where(eq(users.id, sub));
+  return c.json({ ok: true });
+});
+export default app;
+@@ file src/schema.ts = s2
+@@ app h-mass-mongo-bulkwrite | mass-assignment
+@@ file package.json
+{
+ "name": "h-mass-mongo-bulkwrite",
+ "dependencies": {
+  "hono": "4.13.28",
+  "mongodb": "*"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono';
+import { jwt } from 'hono/jwt';
+import { MongoClient } from 'mongodb';
+const members = new MongoClient(process.env.MONGO_URL!).db('app').collection('members');
+const app = new Hono<{ Variables: { jwtPayload: { org: string } } }>();
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }));
+app.put('/members', async (c) => {
+  const { org } = c.get('jwtPayload');
+  const rows = await c.req.json<{ email: string }[]>();
+  await members.bulkWrite(rows.map((row) => ({ updateOne: { filter: { org, email: row.email }, update: { $set: row }, upsert: true } })));
+  return c.json({ ok: true });
+});
+export default app;
+@@ app h-mass-mongoose-assign-save | mass-assignment
+@@ file package.json
+{
+ "name": "h-mass-mongoose-assign-save",
+ "dependencies": {
+  "hono": "4.13.28",
+  "mongoose": "*"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono';
+import { jwt } from 'hono/jwt';
+import mongoose from 'mongoose';
+const User = mongoose.model('User', new mongoose.Schema({ name: String, role: { type: String, default: 'member' } }));
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>();
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }));
+app.patch('/me', async (c) => {
+  const { sub } = c.get('jwtPayload');
+  const user = await User.findById(sub);
+  if (!user) return c.json({ error: 'Not found' }, 404);
+  Object.assign(user, await c.req.json());
+  await user.save();
+  return c.json(user);
+});
+export default app;
+@@ app h-mass-mongoose-new-save | mass-assignment
+@@ file package.json
+{
+ "name": "h-mass-mongoose-new-save",
+ "dependencies": {
+  "hono": "4.13.28",
+  "mongoose": "*"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono';
+import mongoose from 'mongoose';
+const User = mongoose.model('User', new mongoose.Schema({ email: String, name: String, role: { type: String, default: 'member' } }));
+const app = new Hono();
+app.post('/signup', async (c) => {
+  const user = new User(await c.req.json());
+  await user.save();
+  return c.json({ id: user._id }, 201);
+});
+export default app;
+@@ app h-mass-nested-array | mass-assignment
+@@ file package.json
+{
+ "name": "h-mass-nested-array",
+ "dependencies": {
+  "hono": "4.13.28",
+  "drizzle-orm": "*",
+  "postgres": "*",
+  "zod": "*",
+  "@hono/zod-validator": "*"
+ }
+}
+@@ file src/db.ts = s1
+@@ file src/index.ts
+import { Hono } from 'hono';
+import { jwt } from 'hono/jwt';
+import { eq, sql } from 'drizzle-orm';
+import { z } from 'zod';
+import { zValidator } from '@hono/zod-validator';
+import { db } from './db';
+import { users, products, orders, orderItems, carts, events } from './schema';
+
+const app = new Hono<{ Bindings: { JWT_SECRET: string; PAYPAL_BASE: string }; Variables: { jwtPayload: { sub: string } } }>();
+app.use('/api/*', (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next));
+
+app.post('/api/orders/:id/items', async (c) => {
+  const body = await c.req.json();
+  await db.insert(orderItems).values(body.items);
+  return c.json({ ok: true }, 201);
+});
+export default app;
+@@ file src/schema.ts = s2
+@@ app h-mass-nested-object-set | mass-assignment
+@@ file package.json
+{
+ "name": "h-mass-nested-object-set",
+ "dependencies": {
+  "hono": "4.13.28",
+  "drizzle-orm": "*",
+  "postgres": "*",
+  "zod": "*",
+  "@hono/zod-validator": "*"
+ }
+}
+@@ file src/db.ts = s1
+@@ file src/index.ts
+import { Hono } from 'hono';
+import { jwt } from 'hono/jwt';
+import { eq, sql } from 'drizzle-orm';
+import { z } from 'zod';
+import { zValidator } from '@hono/zod-validator';
+import { db } from './db';
+import { users, products, orders, orderItems, carts, events } from './schema';
+
+const app = new Hono<{ Bindings: { JWT_SECRET: string; PAYPAL_BASE: string }; Variables: { jwtPayload: { sub: string } } }>();
+app.use('/api/*', (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next));
+
+app.patch('/api/me', async (c) => {
+  const { sub } = c.get('jwtPayload');
+  const { user } = await c.req.json();
+  await db.update(users).set(user).where(eq(users.id, sub));
+  return c.json({ ok: true });
+});
+export default app;
+@@ file src/schema.ts = s2
+@@ app h-mass-parse-passthrough | mass-assignment
+@@ file package.json
+{
+ "name": "h-mass-parse-passthrough",
+ "dependencies": {
+  "hono": "4.13.28",
+  "drizzle-orm": "*",
+  "postgres": "*",
+  "zod": "*",
+  "@hono/zod-validator": "*"
+ }
+}
+@@ file src/db.ts = s1
+@@ file src/index.ts
+import { Hono } from 'hono';
+import { jwt } from 'hono/jwt';
+import { eq, sql } from 'drizzle-orm';
+import { z } from 'zod';
+import { zValidator } from '@hono/zod-validator';
+import { db } from './db';
+import { users, products, orders, orderItems, carts, events } from './schema';
+
+const app = new Hono<{ Bindings: { JWT_SECRET: string; PAYPAL_BASE: string }; Variables: { jwtPayload: { sub: string } } }>();
+app.use('/api/*', (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next));
+
+const UpdateUser = z.object({ name: z.string().max(80) }).passthrough();
+app.patch('/api/me', async (c) => {
+  const { sub } = c.get('jwtPayload');
+  const data = UpdateUser.parse(await c.req.json());
+  const [user] = await db.update(users).set(data).where(eq(users.id, sub)).returning();
+  return c.json(user);
+});
+export default app;
+@@ file src/schema.ts = s2
+@@ app h-mass-postgresjs-helper | mass-assignment
+@@ file package.json
+{
+ "name": "h-mass-postgresjs-helper",
+ "dependencies": {
+  "hono": "4.13.28",
+  "postgres": "*"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono';
+import { jwt } from 'hono/jwt';
+import postgres from 'postgres';
+const sql = postgres(process.env.DATABASE_URL!);
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>();
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }));
+app.patch('/me', async (c) => {
+  const { sub } = c.get('jwtPayload');
+  const body = await c.req.json();
+  const [user] = await sql`update users set ${sql(body)} where id = ${sub} returning *`;
+  return c.json(user);
+});
+export default app;
+@@ app h-mass-prisma-nested-create | mass-assignment
+@@ file package.json
+{
+ "name": "h-mass-prisma-nested-create",
+ "dependencies": {
+  "hono": "4.13.28",
+  "@prisma/client": "*"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono';
+import { PrismaClient } from '@prisma/client';
+const prisma = new PrismaClient();
+const app = new Hono();
+app.post('/signup', async (c) => {
+  const body = await c.req.json();
+  const user = await prisma.user.create({
+    data: { email: body.email, account: { create: body.account } },
+    select: { id: true },
+  });
+  return c.json(user, 201);
+});
+export default app;
+@@ app h-mass-private-db-package | mass-assignment
+@@ file package.json
+{
+ "name": "h-mass-private-db-package",
+ "dependencies": {
+  "hono": "4.13.28",
+  "drizzle-orm": "*",
+  "@acme/db": "*"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono';
+import { jwt } from 'hono/jwt';
+import { eq } from 'drizzle-orm';
+import { db, users } from '@acme/db';
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>();
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }));
+app.patch('/me', async (c) => {
+  const { sub } = c.get('jwtPayload');
+  await db.update(users).set(await c.req.json()).where(eq(users.id, sub));
+  return c.json({ ok: true });
+});
+export default app;
+@@ app h-mass-typeorm-merge | mass-assignment
+@@ file package.json
+{
+ "name": "h-mass-typeorm-merge",
+ "dependencies": {
+  "hono": "4.13.28",
+  "typeorm": "*"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono';
+import { jwt } from 'hono/jwt';
+import { DataSource } from 'typeorm';
+import { User } from './user.entity';
+const source = new DataSource({ type: 'postgres', url: process.env.DATABASE_URL, entities: [User] });
+const repo = source.getRepository(User);
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>();
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }));
+app.patch('/me', async (c) => {
+  const { sub } = c.get('jwtPayload');
+  const user = await repo.findOneByOrFail({ id: sub });
+  repo.merge(user, await c.req.json());
+  await repo.save(user);
+  return c.json({ ok: true });
+});
+export default app;
+@@ file src/user.entity.ts
+import { Column, Entity, PrimaryGeneratedColumn } from 'typeorm';
+@Entity()
+export class User {
+  @PrimaryGeneratedColumn('uuid') id!: string;
+  @Column() name!: string;
+  @Column({ default: 'member' }) role!: string;
+}
+@@ app h-mass-union-loose | mass-assignment
+@@ file package.json
+{
+ "name": "h-mass-union-loose",
+ "dependencies": {
+  "hono": "4.13.28",
+  "drizzle-orm": "*",
+  "postgres": "*",
+  "zod": "*",
+  "@hono/zod-validator": "*"
+ }
+}
+@@ file src/db.ts = s1
+@@ file src/index.ts
+import { Hono } from 'hono';
+import { jwt } from 'hono/jwt';
+import { eq, sql } from 'drizzle-orm';
+import { z } from 'zod';
+import { zValidator } from '@hono/zod-validator';
+import { db } from './db';
+import { users, products, orders, orderItems, carts, events } from './schema';
+
+const app = new Hono<{ Bindings: { JWT_SECRET: string; PAYPAL_BASE: string }; Variables: { jwtPayload: { sub: string } } }>();
+app.use('/api/*', (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next));
+
+const ByName = z.object({ kind: z.literal('name'), name: z.string().max(80) }).passthrough();
+const ByEmail = z.object({ kind: z.literal('email'), email: z.string().email().max(200) }).passthrough();
+app.patch('/api/me', zValidator('json', z.union([ByName, ByEmail])), async (c) => {
+  const { sub } = c.get('jwtPayload');
+  await db.update(users).set(c.req.valid('json')).where(eq(users.id, sub));
+  return c.json({ ok: true });
+});
+export default app;
+@@ file src/schema.ts = s2
+@@ app h-mass-urlsearchparams | mass-assignment
+@@ file package.json
+{
+ "name": "h-mass-urlsearchparams",
+ "dependencies": {
+  "hono": "4.13.28",
+  "drizzle-orm": "*",
+  "postgres": "*",
+  "zod": "*",
+  "@hono/zod-validator": "*"
+ }
+}
+@@ file src/db.ts = s1
+@@ file src/index.ts
+import { Hono } from 'hono';
+import { jwt } from 'hono/jwt';
+import { eq, sql } from 'drizzle-orm';
+import { z } from 'zod';
+import { zValidator } from '@hono/zod-validator';
+import { db } from './db';
+import { users, products, orders, orderItems, carts, events } from './schema';
+
+const app = new Hono<{ Bindings: { JWT_SECRET: string; PAYPAL_BASE: string }; Variables: { jwtPayload: { sub: string } } }>();
+app.use('/api/*', (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next));
+
+app.post('/api/me', async (c) => {
+  const { sub } = c.get('jwtPayload');
+  const form = Object.fromEntries(new URLSearchParams(await c.req.text()));
+  await db.update(users).set(form).where(eq(users.id, sub));
+  return c.redirect('/settings');
+});
+export default app;
+@@ file src/schema.ts = s2
+@@ app h-price-kysely-callback | client-derived-value
+@@ file package.json
+{
+ "name": "h-price-kysely-callback",
+ "dependencies": {
+  "hono": "4.13.28",
+  "kysely": "*",
+  "pg": "*"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono';
+import { jwt } from 'hono/jwt';
+import { Kysely, PostgresDialect } from 'kysely';
+import { Pool } from 'pg';
+const db = new Kysely<any>({ dialect: new PostgresDialect({ pool: new Pool() }) });
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>();
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }));
+app.post('/wallet/credits', async (c) => {
+  const { sub } = c.get('jwtPayload');
+  const { credits } = await c.req.json();
+  await db.updateTable('wallets').set((eb) => ({ balance: eb('balance', '+', credits) })).where('user_id', '=', sub).execute();
+  return c.json({ ok: true });
+});
+export default app;
+@@ app h-price-query | client-derived-value
+@@ file package.json
+{
+ "name": "h-price-query",
+ "dependencies": {
+  "hono": "4.13.28",
+  "drizzle-orm": "*",
+  "postgres": "*",
+  "stripe": "*",
+  "zod": "*",
+  "@hono/zod-validator": "*"
+ }
+}
+@@ file src/db.ts = s1
+@@ file src/index.ts
+import Stripe from 'stripe';
+import { Hono } from 'hono';
+import { jwt } from 'hono/jwt';
+import { eq, sql } from 'drizzle-orm';
+import { z } from 'zod';
+import { zValidator } from '@hono/zod-validator';
+import { db } from './db';
+import { users, products, orders, orderItems, carts, events } from './schema';
+
+const app = new Hono<{ Bindings: { JWT_SECRET: string; PAYPAL_BASE: string }; Variables: { jwtPayload: { sub: string } } }>();
+app.use('/api/*', (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next));
+
+const stripe = new Stripe(process.env.STRIPE_KEY!);
+app.get('/api/checkout', async (c) => {
+  const amount = Number(c.req.query('amount'));
+  const session = await stripe.checkout.sessions.create({ mode: 'payment', success_url: 'https://shop.example/ok', line_items: [{ quantity: 1, price_data: { currency: 'usd', unit_amount: amount, product_data: { name: 'Order' } } }] });
+  return c.redirect(session.url!);
+});
+export default app;
+@@ file src/schema.ts = s2
+@@ app h-price-schema-parse | client-derived-value
+@@ file package.json
+{
+ "name": "h-price-schema-parse",
+ "dependencies": {
+  "hono": "4.13.28",
+  "drizzle-orm": "*",
+  "postgres": "*",
+  "zod": "*",
+  "@hono/zod-validator": "*"
+ }
+}
+@@ file src/db.ts = s1
+@@ file src/index.ts
+import { Hono } from 'hono';
+import { jwt } from 'hono/jwt';
+import { eq, sql } from 'drizzle-orm';
+import { z } from 'zod';
+import { zValidator } from '@hono/zod-validator';
+import { db } from './db';
+import { users, products, orders, orderItems, carts, events } from './schema';
+
+const app = new Hono<{ Bindings: { JWT_SECRET: string; PAYPAL_BASE: string }; Variables: { jwtPayload: { sub: string } } }>();
+app.use('/api/*', (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next));
+
+const NewOrder = z.object({ productId: z.string().uuid(), quantity: z.number().int().min(1).max(99), total: z.number().int().min(0).max(1_000_000) });
+app.post('/api/orders', async (c) => {
+  const { sub } = c.get('jwtPayload');
+  const { productId, quantity, total } = NewOrder.parse(await c.req.json());
+  const [order] = await db.insert(orders).values({ userId: sub, productId, quantity, total }).returning();
+  return c.json(order, 201);
+});
+export default app;
+@@ file src/schema.ts = s2
+@@ app h-price-supabase-rpc | client-derived-value
+@@ file package.json
+{
+ "name": "h-price-supabase-rpc",
+ "dependencies": {
+  "hono": "4.13.28",
+  "@supabase/supabase-js": "*"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono';
+import { jwt } from 'hono/jwt';
+import { createClient } from '@supabase/supabase-js';
+const supabase = createClient(process.env.SUPABASE_URL!, process.env.SUPABASE_SERVICE_KEY!);
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>();
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }));
+app.post('/wallet/credits', async (c) => {
+  const { sub } = c.get('jwtPayload');
+  const { credits } = await c.req.json();
+  const { error } = await supabase.rpc('add_credits', { user_id: sub, credits });
+  if (error) return c.json({ error: 'Could not add credits' }, 500);
+  return c.json({ ok: true });
+});
+export default app;
+@@ app h-price-totalprice-name | client-derived-value
+@@ file package.json
+{
+ "name": "h-price-totalprice-name",
+ "dependencies": {
+  "hono": "4.13.28",
+  "drizzle-orm": "*",
+  "postgres": "*",
+  "zod": "*",
+  "@hono/zod-validator": "*"
+ }
+}
+@@ file src/db.ts = s1
+@@ file src/index.ts
+import { Hono } from 'hono';
+import { jwt } from 'hono/jwt';
+import { eq, sql } from 'drizzle-orm';
+import { z } from 'zod';
+import { zValidator } from '@hono/zod-validator';
+import { db } from './db';
+import { users, products, orders, orderItems, carts, events } from './schema';
+
+const app = new Hono<{ Bindings: { JWT_SECRET: string; PAYPAL_BASE: string }; Variables: { jwtPayload: { sub: string } } }>();
+app.use('/api/*', (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next));
+
+app.post('/api/orders', async (c) => {
+  const { sub } = c.get('jwtPayload');
+  const { productId, totalPrice } = await c.req.json();
+  const [order] = await db.insert(orders).values({ userId: sub, productId, quantity: 1, total: totalPrice }).returning();
+  return c.json(order, 201);
+});
+export default app;
+@@ file src/schema.ts = s2
+@@ app h-price-whole-validated | client-derived-value
+@@ file package.json
+{
+ "name": "h-price-whole-validated",
+ "dependencies": {
+  "hono": "4.13.28",
+  "drizzle-orm": "*",
+  "postgres": "*",
+  "zod": "*",
+  "@hono/zod-validator": "*"
+ }
+}
+@@ file src/db.ts = s1
+@@ file src/index.ts
+import { Hono } from 'hono';
+import { jwt } from 'hono/jwt';
+import { eq, sql } from 'drizzle-orm';
+import { z } from 'zod';
+import { zValidator } from '@hono/zod-validator';
+import { db } from './db';
+import { users, products, orders, orderItems, carts, events } from './schema';
+
+const app = new Hono<{ Bindings: { JWT_SECRET: string; PAYPAL_BASE: string }; Variables: { jwtPayload: { sub: string } } }>();
+app.use('/api/*', (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next));
+
+const NewOrder = z.object({ productId: z.string().uuid(), quantity: z.number().int().min(1).max(99), total: z.number().int().min(0).max(1_000_000) });
+app.post('/api/orders', zValidator('json', NewOrder), async (c) => {
+  const { sub } = c.get('jwtPayload');
+  const body = c.req.valid('json');
+  const [order] = await db.insert(orders).values({ ...body, userId: sub }).returning();
+  return c.json(order, 201);
+});
+export default app;
+@@ file src/schema.ts = s2
+@@ app h-role-is-staff | client-derived-value
+@@ file package.json
+{
+ "name": "h-role-is-staff",
+ "dependencies": {
+  "hono": "4.13.28",
+  "drizzle-orm": "*",
+  "postgres": "*",
+  "zod": "*",
+  "@hono/zod-validator": "*"
+ }
+}
+@@ file src/db.ts = s1
+@@ file src/index.ts
+import { Hono } from 'hono';
+import { jwt } from 'hono/jwt';
+import { eq, sql } from 'drizzle-orm';
+import { z } from 'zod';
+import { zValidator } from '@hono/zod-validator';
+import { db } from './db';
+import { users, products, orders, orderItems, carts, events } from './schema';
+
+const app = new Hono<{ Bindings: { JWT_SECRET: string; PAYPAL_BASE: string }; Variables: { jwtPayload: { sub: string } } }>();
+app.use('/api/*', (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next));
+
+app.post('/signup', async (c) => {
+  const { email, isSuperuser } = await c.req.json();
+  const [user] = await db.insert(users).values({ email, role: isSuperuser ? 'admin' : 'member' }).returning({ id: users.id });
+  return c.json(user, 201);
+});
+export default app;
+@@ file src/schema.ts = s2
+@@ app h-role-mongoose-field-save | client-derived-value
+@@ file package.json
+{
+ "name": "h-role-mongoose-field-save",
+ "dependencies": {
+  "hono": "4.13.28",
+  "mongoose": "*"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono';
+import { jwt } from 'hono/jwt';
+import mongoose from 'mongoose';
+const User = mongoose.model('User', new mongoose.Schema({ name: String, role: { type: String, default: 'member' } }));
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>();
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }));
+app.patch('/me', async (c) => {
+  const { sub } = c.get('jwtPayload');
+  const { name, role } = await c.req.json();
+  const user = await User.findById(sub);
+  if (!user) return c.json({ error: 'Not found' }, 404);
+  if (name) user.name = name;
+  if (role) user.role = role;
+  await user.save();
+  return c.json({ ok: true });
+});
+export default app;
+@@ app h-role-param | client-derived-value
+@@ file package.json
+{
+ "name": "h-role-param",
+ "dependencies": {
+  "hono": "4.13.28",
+  "drizzle-orm": "*",
+  "postgres": "*",
+  "zod": "*",
+  "@hono/zod-validator": "*"
+ }
+}
+@@ file src/db.ts = s1
+@@ file src/index.ts
+import { Hono } from 'hono';
+import { jwt } from 'hono/jwt';
+import { eq, sql } from 'drizzle-orm';
+import { z } from 'zod';
+import { zValidator } from '@hono/zod-validator';
+import { db } from './db';
+import { users, products, orders, orderItems, carts, events } from './schema';
+
+const app = new Hono<{ Bindings: { JWT_SECRET: string; PAYPAL_BASE: string }; Variables: { jwtPayload: { sub: string } } }>();
+app.use('/api/*', (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next));
+
+app.put('/api/me/role/:role', async (c) => {
+  const { sub } = c.get('jwtPayload');
+  await db.update(users).set({ role: c.req.param('role') }).where(eq(users.id, sub));
+  return c.json({ ok: true });
+});
+export default app;
+@@ file src/schema.ts = s2
+@@ app h-role-ternary | client-derived-value
+@@ file package.json
+{
+ "name": "h-role-ternary",
+ "dependencies": {
+  "hono": "4.13.28",
+  "drizzle-orm": "*",
+  "postgres": "*",
+  "zod": "*",
+  "@hono/zod-validator": "*"
+ }
+}
+@@ file src/db.ts = s1
+@@ file src/index.ts
+import { Hono } from 'hono';
+import { jwt } from 'hono/jwt';
+import { eq, sql } from 'drizzle-orm';
+import { z } from 'zod';
+import { zValidator } from '@hono/zod-validator';
+import { db } from './db';
+import { users, products, orders, orderItems, carts, events } from './schema';
+
+const app = new Hono<{ Bindings: { JWT_SECRET: string; PAYPAL_BASE: string }; Variables: { jwtPayload: { sub: string } } }>();
+app.use('/api/*', (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next));
+
+app.post('/signup', async (c) => {
+  const { email, isAdmin } = await c.req.json();
+  await db.insert(users).values({ email, role: isAdmin ? 'admin' : 'member' });
+  return c.json({ ok: true }, 201);
+});
+export default app;
+@@ file src/schema.ts = s2
+@@ app h-role-whole-validated | client-derived-value
+@@ file package.json
+{
+ "name": "h-role-whole-validated",
+ "dependencies": {
+  "hono": "4.13.28",
+  "drizzle-orm": "*",
+  "postgres": "*",
+  "zod": "*",
+  "@hono/zod-validator": "*"
+ }
+}
+@@ file src/db.ts = s1
+@@ file src/index.ts
+import { Hono } from 'hono';
+import { jwt } from 'hono/jwt';
+import { eq, sql } from 'drizzle-orm';
+import { z } from 'zod';
+import { zValidator } from '@hono/zod-validator';
+import { db } from './db';
+import { users, products, orders, orderItems, carts, events } from './schema';
+
+const app = new Hono<{ Bindings: { JWT_SECRET: string; PAYPAL_BASE: string }; Variables: { jwtPayload: { sub: string } } }>();
+app.use('/api/*', (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next));
+
+const Signup = z.object({ email: z.string().email().max(200), name: z.string().max(80), role: z.enum(['member', 'admin']).default('member') });
+app.post('/signup', zValidator('json', Signup), async (c) => {
+  const [user] = await db.insert(users).values(c.req.valid('json')).returning({ id: users.id });
+  return c.json(user, 201);
+});
+export default app;
+@@ file src/schema.ts = s2
+@@ app h-ssrf-blocklist-localhost | ssrf
+@@ file package.json
+{
+ "name": "h-ssrf-blocklist-localhost",
+ "dependencies": {
+  "hono": "4.13.28",
+  "drizzle-orm": "*",
+  "postgres": "*",
+  "zod": "*",
+  "@hono/zod-validator": "*"
+ }
+}
+@@ file src/db.ts = s1
+@@ file src/index.ts
+import { Hono } from 'hono';
+import { jwt } from 'hono/jwt';
+import { eq, sql } from 'drizzle-orm';
+import { z } from 'zod';
+import { zValidator } from '@hono/zod-validator';
+import { db } from './db';
+import { users, products, orders, orderItems, carts, events } from './schema';
+
+const app = new Hono<{ Bindings: { JWT_SECRET: string; PAYPAL_BASE: string }; Variables: { jwtPayload: { sub: string } } }>();
+app.use('/api/*', (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next));
+
+app.post('/api/webhooks/test', async (c) => {
+  const { url } = await c.req.json();
+  const target = new URL(url);
+  if (target.hostname === 'localhost' || target.hostname === '127.0.0.1') return c.json({ error: 'Not allowed' }, 400);
+  const res = await fetch(target, { method: 'POST', redirect: 'manual' });
+  return c.json({ status: res.status });
+});
+export default app;
+@@ file src/schema.ts = s2
+@@ app h-ssrf-endswith-no-dot | ssrf
+@@ file package.json
+{
+ "name": "h-ssrf-endswith-no-dot",
+ "dependencies": {
+  "hono": "4.13.28",
+  "drizzle-orm": "*",
+  "postgres": "*",
+  "zod": "*",
+  "@hono/zod-validator": "*"
+ }
+}
+@@ file src/db.ts = s1
+@@ file src/index.ts
+import { Hono } from 'hono';
+import { jwt } from 'hono/jwt';
+import { eq, sql } from 'drizzle-orm';
+import { z } from 'zod';
+import { zValidator } from '@hono/zod-validator';
+import { db } from './db';
+import { users, products, orders, orderItems, carts, events } from './schema';
+
+const app = new Hono<{ Bindings: { JWT_SECRET: string; PAYPAL_BASE: string }; Variables: { jwtPayload: { sub: string } } }>();
+app.use('/api/*', (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next));
+
+app.post('/api/avatar', async (c) => {
+  const { url } = await c.req.json();
+  const target = new URL(url);
+  if (!target.hostname.endsWith('example.com')) return c.json({ error: 'Host not allowed' }, 400);
+  const res = await fetch(target, { redirect: 'manual' });
+  return c.body(res.body);
+});
+export default app;
+@@ file src/schema.ts = s2
+@@ app h-ssrf-follows-location | ssrf
+@@ file package.json
+{
+ "name": "h-ssrf-follows-location",
+ "dependencies": {
+  "hono": "4.13.28",
+  "drizzle-orm": "*",
+  "postgres": "*",
+  "zod": "*",
+  "@hono/zod-validator": "*"
+ }
+}
+@@ file src/db.ts = s1
+@@ file src/index.ts
+import { Hono } from 'hono';
+import { jwt } from 'hono/jwt';
+import { eq, sql } from 'drizzle-orm';
+import { z } from 'zod';
+import { zValidator } from '@hono/zod-validator';
+import { db } from './db';
+import { users, products, orders, orderItems, carts, events } from './schema';
+
+const app = new Hono<{ Bindings: { JWT_SECRET: string; PAYPAL_BASE: string }; Variables: { jwtPayload: { sub: string } } }>();
+app.use('/api/*', (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next));
+
+const HOSTS = new Set(['t.example.com', 'go.example.com']);
+app.post('/api/expand', async (c) => {
+  const { url } = await c.req.json();
+  const target = new URL(url);
+  if (!HOSTS.has(target.hostname)) return c.json({ error: 'Host not allowed' }, 400);
+  let res = await fetch(target, { redirect: 'manual' });
+  const location = res.headers.get('location');
+  if (location) res = await fetch(location);
+  return c.body(res.body);
+});
+export default app;
+@@ file src/schema.ts = s2
+@@ app h-ssrf-globalthis-fetch | ssrf
+@@ file package.json
+{
+ "name": "h-ssrf-globalthis-fetch",
+ "dependencies": {
+  "hono": "4.13.28",
+  "drizzle-orm": "*",
+  "postgres": "*",
+  "zod": "*",
+  "@hono/zod-validator": "*"
+ }
+}
+@@ file src/db.ts = s1
+@@ file src/index.ts
+import { Hono } from 'hono';
+import { jwt } from 'hono/jwt';
+import { eq, sql } from 'drizzle-orm';
+import { z } from 'zod';
+import { zValidator } from '@hono/zod-validator';
+import { db } from './db';
+import { users, products, orders, orderItems, carts, events } from './schema';
+
+const app = new Hono<{ Bindings: { JWT_SECRET: string; PAYPAL_BASE: string }; Variables: { jwtPayload: { sub: string } } }>();
+app.use('/api/*', (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next));
+
+app.post('/api/preview', async (c) => {
+  const { url } = await c.req.json();
+  const res = await globalThis.fetch(url);
+  return c.body(res.body);
+});
+export default app;
+@@ file src/schema.ts = s2
+@@ app h-ssrf-host-equals-body | ssrf
+@@ file package.json
+{
+ "name": "h-ssrf-host-equals-body",
+ "dependencies": {
+  "hono": "4.13.28",
+  "drizzle-orm": "*",
+  "postgres": "*",
+  "zod": "*",
+  "@hono/zod-validator": "*"
+ }
+}
+@@ file src/db.ts = s1
+@@ file src/index.ts
+import { Hono } from 'hono';
+import { jwt } from 'hono/jwt';
+import { eq, sql } from 'drizzle-orm';
+import { z } from 'zod';
+import { zValidator } from '@hono/zod-validator';
+import { db } from './db';
+import { users, products, orders, orderItems, carts, events } from './schema';
+
+const app = new Hono<{ Bindings: { JWT_SECRET: string; PAYPAL_BASE: string }; Variables: { jwtPayload: { sub: string } } }>();
+app.use('/api/*', (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next));
+
+app.post('/api/domains/verify', async (c) => {
+  const { domain, url } = await c.req.json();
+  if (new URL(url).hostname !== domain) return c.json({ error: 'The file must be on your domain' }, 400);
+  const res = await fetch(url, { redirect: 'manual' });
+  return c.json({ verified: res.status === 200 });
+});
+export default app;
+@@ file src/schema.ts = s2
+@@ app h-ssrf-hostname-includes | ssrf
+@@ file package.json
+{
+ "name": "h-ssrf-hostname-includes",
+ "dependencies": {
+  "hono": "4.13.28",
+  "drizzle-orm": "*",
+  "postgres": "*",
+  "zod": "*",
+  "@hono/zod-validator": "*"
+ }
+}
+@@ file src/db.ts = s1
+@@ file src/index.ts
+import { Hono } from 'hono';
+import { jwt } from 'hono/jwt';
+import { eq, sql } from 'drizzle-orm';
+import { z } from 'zod';
+import { zValidator } from '@hono/zod-validator';
+import { db } from './db';
+import { users, products, orders, orderItems, carts, events } from './schema';
+
+const app = new Hono<{ Bindings: { JWT_SECRET: string; PAYPAL_BASE: string }; Variables: { jwtPayload: { sub: string } } }>();
+app.use('/api/*', (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next));
+
+app.post('/api/avatar', async (c) => {
+  const { url } = await c.req.json();
+  const target = new URL(url);
+  if (!target.hostname.includes('amazonaws.com')) return c.json({ error: 'Host not allowed' }, 400);
+  const res = await fetch(target, { redirect: 'manual' });
+  return c.body(res.body);
+});
+export default app;
+@@ file src/schema.ts = s2
+@@ app h-ssrf-lookup-exists-only | ssrf
+@@ file package.json
+{
+ "name": "h-ssrf-lookup-exists-only",
+ "dependencies": {
+  "hono": "4.13.28",
+  "drizzle-orm": "*",
+  "postgres": "*",
+  "zod": "*",
+  "@hono/zod-validator": "*"
+ }
+}
+@@ file src/db.ts = s1
+@@ file src/index.ts
+import { lookup } from 'node:dns/promises';
+import { Hono } from 'hono';
+import { jwt } from 'hono/jwt';
+import { eq, sql } from 'drizzle-orm';
+import { z } from 'zod';
+import { zValidator } from '@hono/zod-validator';
+import { db } from './db';
+import { users, products, orders, orderItems, carts, events } from './schema';
+
+const app = new Hono<{ Bindings: { JWT_SECRET: string; PAYPAL_BASE: string }; Variables: { jwtPayload: { sub: string } } }>();
+app.use('/api/*', (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next));
+
+app.post('/api/preview', async (c) => {
+  const { url } = await c.req.json();
+  const { hostname } = new URL(url);
+  try {
+    await lookup(hostname);
+  } catch {
+    return c.json({ error: 'That domain does not exist' }, 400);
+  }
+  const res = await fetch(url, { redirect: 'manual' });
+  return c.body(res.body);
+});
+export default app;
+@@ file src/schema.ts = s2
+@@ app h-ssrf-regex-open-end | ssrf
+@@ file package.json
+{
+ "name": "h-ssrf-regex-open-end",
+ "dependencies": {
+  "hono": "4.13.28",
+  "drizzle-orm": "*",
+  "postgres": "*",
+  "zod": "*",
+  "@hono/zod-validator": "*"
+ }
+}
+@@ file src/db.ts = s1
+@@ file src/index.ts
+import { Hono } from 'hono';
+import { jwt } from 'hono/jwt';
+import { eq, sql } from 'drizzle-orm';
+import { z } from 'zod';
+import { zValidator } from '@hono/zod-validator';
+import { db } from './db';
+import { users, products, orders, orderItems, carts, events } from './schema';
+
+const app = new Hono<{ Bindings: { JWT_SECRET: string; PAYPAL_BASE: string }; Variables: { jwtPayload: { sub: string } } }>();
+app.use('/api/*', (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next));
+
+app.post('/api/avatar', async (c) => {
+  const { url } = await c.req.json();
+  if (!/^https:\/\/(www\.)?example\.com.*$/.test(url)) return c.json({ error: 'Host not allowed' }, 400);
+  const res = await fetch(url, { redirect: 'manual' });
+  return c.body(res.body);
+});
+export default app;
+@@ file src/schema.ts = s2
+@@ app h-ssrf-response-read | ssrf
+@@ file package.json
+{
+ "name": "h-ssrf-response-read",
+ "dependencies": {
+  "hono": "4.13.28",
+  "drizzle-orm": "*",
+  "postgres": "*",
+  "zod": "*",
+  "@hono/zod-validator": "*"
+ }
+}
+@@ file src/db.ts = s1
+@@ file src/index.ts
+import { Hono } from 'hono';
+import { jwt } from 'hono/jwt';
+import { eq, sql } from 'drizzle-orm';
+import { z } from 'zod';
+import { zValidator } from '@hono/zod-validator';
+import { db } from './db';
+import { users, products, orders, orderItems, carts, events } from './schema';
+
+const app = new Hono<{ Bindings: { JWT_SECRET: string; PAYPAL_BASE: string }; Variables: { jwtPayload: { sub: string } } }>();
+app.use('/api/*', (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next));
+
+app.post('/api/preview', async (c) => {
+  const { url } = await c.req.json();
+  const res = await fetch(url);
+  return c.text(await res.text());
+});
+export default app;
+@@ file src/schema.ts = s2
+@@ app h-ssrf-rss-parser | ssrf
+@@ file package.json
+{
+ "name": "h-ssrf-rss-parser",
+ "dependencies": {
+  "hono": "4.13.28",
+  "drizzle-orm": "*",
+  "postgres": "*",
+  "rss-parser": "*",
+  "zod": "*",
+  "@hono/zod-validator": "*"
+ }
+}
+@@ file src/db.ts = s1
+@@ file src/index.ts
+import Parser from 'rss-parser';
+import { Hono } from 'hono';
+import { jwt } from 'hono/jwt';
+import { eq, sql } from 'drizzle-orm';
+import { z } from 'zod';
+import { zValidator } from '@hono/zod-validator';
+import { db } from './db';
+import { users, products, orders, orderItems, carts, events } from './schema';
+
+const app = new Hono<{ Bindings: { JWT_SECRET: string; PAYPAL_BASE: string }; Variables: { jwtPayload: { sub: string } } }>();
+app.use('/api/*', (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next));
+
+const parser = new Parser();
+app.post('/api/feeds', async (c) => {
+  const { url } = await c.req.json();
+  const feed = await parser.parseURL(url);
+  return c.json({ title: feed.title, items: feed.items.slice(0, 20) });
+});
+export default app;
+@@ file src/schema.ts = s2
+@@ app h-ssrf-schema-parse | ssrf
+@@ file package.json
+{
+ "name": "h-ssrf-schema-parse",
+ "dependencies": {
+  "hono": "4.13.28",
+  "drizzle-orm": "*",
+  "postgres": "*",
+  "zod": "*",
+  "@hono/zod-validator": "*"
+ }
+}
+@@ file src/db.ts = s1
+@@ file src/index.ts
+import { Hono } from 'hono';
+import { jwt } from 'hono/jwt';
+import { eq, sql } from 'drizzle-orm';
+import { z } from 'zod';
+import { zValidator } from '@hono/zod-validator';
+import { db } from './db';
+import { users, products, orders, orderItems, carts, events } from './schema';
+
+const app = new Hono<{ Bindings: { JWT_SECRET: string; PAYPAL_BASE: string }; Variables: { jwtPayload: { sub: string } } }>();
+app.use('/api/*', (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next));
+
+const Body = z.object({ url: z.string().url() });
+app.post('/api/preview', async (c) => {
+  const { url } = Body.parse(await c.req.json());
+  const res = await fetch(url);
+  return c.body(res.body);
+});
+export default app;
+@@ file src/schema.ts = s2
+@@ app h-ssrf-scheme-hole | ssrf
+@@ file package.json
+{
+ "name": "h-ssrf-scheme-hole",
+ "dependencies": {
+  "hono": "4.13.28",
+  "drizzle-orm": "*",
+  "postgres": "*",
+  "zod": "*",
+  "@hono/zod-validator": "*"
+ }
+}
+@@ file src/db.ts = s1
+@@ file src/index.ts
+import { Hono } from 'hono';
+import { jwt } from 'hono/jwt';
+import { eq, sql } from 'drizzle-orm';
+import { z } from 'zod';
+import { zValidator } from '@hono/zod-validator';
+import { db } from './db';
+import { users, products, orders, orderItems, carts, events } from './schema';
+
+const app = new Hono<{ Bindings: { JWT_SECRET: string; PAYPAL_BASE: string }; Variables: { jwtPayload: { sub: string } } }>();
+app.use('/api/*', (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next));
+
+app.post('/api/monitors/test', async (c) => {
+  const { host, tls } = await c.req.json();
+  const res = await fetch(`${tls ? 'https' : 'http'}://${host}/health`);
+  return c.json({ status: res.status });
+});
+export default app;
+@@ file src/schema.ts = s2
+@@ app h-ssrf-url-href | ssrf
+@@ file package.json
+{
+ "name": "h-ssrf-url-href",
+ "dependencies": {
+  "hono": "4.13.28",
+  "drizzle-orm": "*",
+  "postgres": "*",
+  "zod": "*",
+  "@hono/zod-validator": "*"
+ }
+}
+@@ file src/db.ts = s1
+@@ file src/index.ts
+import { Hono } from 'hono';
+import { jwt } from 'hono/jwt';
+import { eq, sql } from 'drizzle-orm';
+import { z } from 'zod';
+import { zValidator } from '@hono/zod-validator';
+import { db } from './db';
+import { users, products, orders, orderItems, carts, events } from './schema';
+
+const app = new Hono<{ Bindings: { JWT_SECRET: string; PAYPAL_BASE: string }; Variables: { jwtPayload: { sub: string } } }>();
+app.use('/api/*', (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next));
+
+app.post('/api/preview', async (c) => {
+  const { url } = await c.req.json();
+  const target = new URL(url);
+  if (target.protocol !== 'https:') return c.json({ error: 'https only' }, 400);
+  const res = await fetch(target.href);
+  return c.body(res.body);
+});
+export default app;
+@@ file src/schema.ts = s2
+@@ app h-ssrf-wildcard-path | ssrf
+@@ file package.json
+{
+ "name": "h-ssrf-wildcard-path",
+ "dependencies": {
+  "hono": "4.13.28",
+  "drizzle-orm": "*",
+  "postgres": "*",
+  "zod": "*",
+  "@hono/zod-validator": "*"
+ }
+}
+@@ file src/db.ts = s1
+@@ file src/index.ts
+import { Hono } from 'hono';
+import { jwt } from 'hono/jwt';
+import { eq, sql } from 'drizzle-orm';
+import { z } from 'zod';
+import { zValidator } from '@hono/zod-validator';
+import { db } from './db';
+import { users, products, orders, orderItems, carts, events } from './schema';
+
+const app = new Hono<{ Bindings: { JWT_SECRET: string; PAYPAL_BASE: string }; Variables: { jwtPayload: { sub: string } } }>();
+app.use('/api/*', (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next));
+
+app.get('/proxy/*', async (c) => {
+  const target = c.req.path.slice('/proxy/'.length);
+  const res = await fetch(`https://${target}`);
+  return new Response(res.body, res);
+});
+export default app;
+@@ file src/schema.ts = s2
+@@ app s-bounds-checked-in-loop | silent
+@@ file package.json
+{
+ "name": "s-bounds-checked-in-loop",
+ "dependencies": {
+  "hono": "4.13.28",
+  "drizzle-orm": "*",
+  "postgres": "*",
+  "zod": "*",
+  "@hono/zod-validator": "*"
+ }
+}
+@@ file src/db.ts = s1
+@@ file src/index.ts
+import { Hono } from 'hono';
+import { jwt } from 'hono/jwt';
+import { eq, sql } from 'drizzle-orm';
+import { z } from 'zod';
+import { zValidator } from '@hono/zod-validator';
+import { db } from './db';
+import { users, products, orders, orderItems, carts, events } from './schema';
+
+const app = new Hono<{ Bindings: { JWT_SECRET: string; PAYPAL_BASE: string }; Variables: { jwtPayload: { sub: string } } }>();
+app.use('/api/*', (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next));
+
+app.post('/api/order-items', async (c) => {
+  const { items } = await c.req.json<{ items: { productId: string; quantity: number }[] }>();
+  for (const item of items) {
+    if (!Number.isInteger(item.quantity) || item.quantity < 1 || item.quantity > 99) return c.json({ error: 'Invalid quantity' }, 400);
+  }
+  await db.insert(orderItems).values(items.map((item) => ({ productId: item.productId, quantity: item.quantity })));
+  return c.json({ ok: true }, 201);
+});
+export default app;
+@@ file src/schema.ts = s2
+@@ app s-bounds-checked-with-some | silent
+@@ file package.json
+{
+ "name": "s-bounds-checked-with-some",
+ "dependencies": {
+  "hono": "4.13.28",
+  "drizzle-orm": "*",
+  "postgres": "*",
+  "zod": "*",
+  "@hono/zod-validator": "*"
+ }
+}
+@@ file src/db.ts = s1
+@@ file src/index.ts
+import { Hono } from 'hono';
+import { jwt } from 'hono/jwt';
+import { eq, sql } from 'drizzle-orm';
+import { z } from 'zod';
+import { zValidator } from '@hono/zod-validator';
+import { db } from './db';
+import { users, products, orders, orderItems, carts, events } from './schema';
+
+const app = new Hono<{ Bindings: { JWT_SECRET: string; PAYPAL_BASE: string }; Variables: { jwtPayload: { sub: string } } }>();
+app.use('/api/*', (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next));
+
+app.post('/api/order-items', async (c) => {
+  const { items } = await c.req.json<{ items: { productId: string; quantity: number }[] }>();
+  if (items.some((i) => !Number.isInteger(i.quantity) || i.quantity < 1 || i.quantity > 99)) return c.json({ error: 'Invalid quantity' }, 400);
+  await db.insert(orderItems).values(items.map((i) => ({ productId: i.productId, quantity: i.quantity })));
+  return c.json({ ok: true }, 201);
+});
+export default app;
+@@ file src/schema.ts = s2
+@@ app s-bounds-nested-conversion | silent
+@@ file package.json
+{
+ "name": "s-bounds-nested-conversion",
+ "dependencies": {
+  "hono": "4.13.28",
+  "drizzle-orm": "*",
+  "postgres": "*",
+  "zod": "*",
+  "@hono/zod-validator": "*"
+ }
+}
+@@ file src/db.ts = s1
+@@ file src/index.ts
+import { Hono } from 'hono';
+import { jwt } from 'hono/jwt';
+import { eq, sql } from 'drizzle-orm';
+import { z } from 'zod';
+import { zValidator } from '@hono/zod-validator';
+import { db } from './db';
+import { users, products, orders, orderItems, carts, events } from './schema';
+
+const app = new Hono<{ Bindings: { JWT_SECRET: string; PAYPAL_BASE: string }; Variables: { jwtPayload: { sub: string } } }>();
+app.use('/api/*', (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next));
+
+app.post('/api/order-items', async (c) => {
+  const body = await c.req.json();
+  const quantity = Math.trunc(Number(body.quantity));
+  if (!(quantity >= 1 && quantity <= 99)) return c.json({ error: 'Invalid quantity' }, 400);
+  await db.insert(orderItems).values({ productId: String(body.productId), quantity });
+  return c.json({ ok: true }, 201);
+});
+export default app;
+@@ file src/schema.ts = s2
+@@ app s-bounds-refine | silent
+@@ file package.json
+{
+ "name": "s-bounds-refine",
+ "dependencies": {
+  "hono": "4.13.28",
+  "drizzle-orm": "*",
+  "postgres": "*",
+  "zod": "*",
+  "@hono/zod-validator": "*"
+ }
+}
+@@ file src/db.ts = s1
+@@ file src/index.ts
+import { Hono } from 'hono';
+import { jwt } from 'hono/jwt';
+import { eq, sql } from 'drizzle-orm';
+import { z } from 'zod';
+import { zValidator } from '@hono/zod-validator';
+import { db } from './db';
+import { users, products, orders, orderItems, carts, events } from './schema';
+
+const app = new Hono<{ Bindings: { JWT_SECRET: string; PAYPAL_BASE: string }; Variables: { jwtPayload: { sub: string } } }>();
+app.use('/api/*', (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next));
+
+const NewItem = z.object({ productId: z.string().uuid(), quantity: z.number().int().refine((n) => n >= 1 && n <= 99, 'Between 1 and 99') });
+app.post('/api/order-items', zValidator('json', NewItem), async (c) => {
+  await db.insert(orderItems).values(c.req.valid('json'));
+  return c.json({ ok: true }, 201);
+});
+export default app;
+@@ file src/schema.ts = s2
+@@ app s-bounds-response-schema | silent
+@@ file package.json
+{
+ "name": "s-bounds-response-schema",
+ "dependencies": {
+  "hono": "4.13.28",
+  "drizzle-orm": "*",
+  "postgres": "*",
+  "@hono/zod-openapi": "*"
+ }
+}
+@@ file src/db.ts = s1
+@@ file src/index.ts
+import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
+import { db } from './db';
+import { products } from './schema';
+const Product = z.object({ id: z.string(), name: z.string(), price: z.number() }).openapi('Product');
+const list = createRoute({ method: 'get', path: '/products', responses: { 200: { description: 'Products', content: { 'application/json': { schema: z.array(Product) } } } } });
+const app = new OpenAPIHono();
+app.openapi(list, async (c) => c.json(await db.select({ id: products.id, name: products.name, price: products.price }).from(products).limit(50), 200));
+export default app;
+@@ file src/schema.ts = s2
+@@ app s-bounds-set-of-packs | silent
+@@ file package.json
+{
+ "name": "s-bounds-set-of-packs",
+ "dependencies": {
+  "hono": "4.13.28",
+  "drizzle-orm": "*",
+  "postgres": "*",
+  "zod": "*",
+  "@hono/zod-validator": "*"
+ }
+}
+@@ file src/db.ts = s1
+@@ file src/index.ts
+import { Hono } from 'hono';
+import { jwt } from 'hono/jwt';
+import { eq, sql } from 'drizzle-orm';
+import { z } from 'zod';
+import { zValidator } from '@hono/zod-validator';
+import { db } from './db';
+import { users, products, orders, orderItems, carts, events } from './schema';
+
+const app = new Hono<{ Bindings: { JWT_SECRET: string; PAYPAL_BASE: string }; Variables: { jwtPayload: { sub: string } } }>();
+app.use('/api/*', (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next));
+
+const PACKS = new Set([100, 500, 1000]);
+app.post('/api/packs', async (c) => {
+  const { credits } = await c.req.json();
+  if (!PACKS.has(credits)) return c.json({ error: 'Unknown pack' }, 400);
+  await db.insert(orderItems).values({ productId: 'credits', quantity: credits });
+  return c.json({ ok: true }, 201);
+});
+export default app;
+@@ file src/schema.ts = s2
+@@ app s-donation-amount | silent
+@@ file package.json
+{
+ "name": "s-donation-amount",
+ "dependencies": {
+  "hono": "4.13.28",
+  "drizzle-orm": "*",
+  "postgres": "*",
+  "stripe": "*",
+  "zod": "*",
+  "@hono/zod-validator": "*"
+ }
+}
+@@ file src/db.ts = s1
+@@ file src/index.ts
+import Stripe from 'stripe';
+import { Hono } from 'hono';
+import { jwt } from 'hono/jwt';
+import { eq, sql } from 'drizzle-orm';
+import { z } from 'zod';
+import { zValidator } from '@hono/zod-validator';
+import { db } from './db';
+import { users, products, orders, orderItems, carts, events } from './schema';
+
+const app = new Hono<{ Bindings: { JWT_SECRET: string; PAYPAL_BASE: string }; Variables: { jwtPayload: { sub: string } } }>();
+app.use('/api/*', (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next));
+
+const stripe = new Stripe(process.env.STRIPE_KEY!);
+const Donation = z.object({ amount: z.number().int().min(100).max(1_000_000) });
+app.post('/donations', zValidator('json', Donation), async (c) => {
+  const { amount } = c.req.valid('json');
+  const intent = await stripe.paymentIntents.create({ amount, currency: 'usd', metadata: { kind: 'donation' } });
+  return c.json({ clientSecret: intent.client_secret });
+});
+export default app;
+@@ file src/schema.ts = s2
+@@ app s-err-operational | silent
+@@ file package.json
+{
+ "name": "s-err-operational",
+ "dependencies": {
+  "hono": "4.13.28",
+  "drizzle-orm": "*",
+  "postgres": "*",
+  "zod": "*",
+  "@hono/zod-validator": "*"
+ }
+}
+@@ file src/db.ts = s1
+@@ file src/index.ts
+import { Hono } from 'hono';
+import { jwt } from 'hono/jwt';
+import { eq, sql } from 'drizzle-orm';
+import { z } from 'zod';
+import { zValidator } from '@hono/zod-validator';
+import { db } from './db';
+import { users, products, orders, orderItems, carts, events } from './schema';
+
+const app = new Hono<{ Bindings: { JWT_SECRET: string; PAYPAL_BASE: string }; Variables: { jwtPayload: { sub: string } } }>();
+app.use('/api/*', (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next));
+
+class AppError extends Error { readonly expose = true; constructor(message: string, readonly status: 400 | 404) { super(message); } }
+app.onError((err, c) => {
+  if ('expose' in err && err.expose) return c.json({ error: err.message }, (err as AppError).status);
+  return c.json({ error: 'Something went wrong' }, 500);
+});
+app.get('/api/products/:id', async (c) => {
+  const [row] = await db.select().from(products).where(eq(products.id, c.req.param('id')));
+  if (!row) throw new AppError('No such product', 404);
+  return c.json(row);
+});
+export default app;
+@@ file src/schema.ts = s2
+@@ app s-err-some-instanceof | silent
+@@ file package.json
+{
+ "name": "s-err-some-instanceof",
+ "dependencies": {
+  "hono": "4.13.28",
+  "drizzle-orm": "*",
+  "postgres": "*",
+  "zod": "*",
+  "@hono/zod-validator": "*"
+ }
+}
+@@ file src/db.ts = s1
+@@ file src/index.ts
+import { Hono } from 'hono';
+import { jwt } from 'hono/jwt';
+import { eq, sql } from 'drizzle-orm';
+import { z } from 'zod';
+import { zValidator } from '@hono/zod-validator';
+import { db } from './db';
+import { users, products, orders, orderItems, carts, events } from './schema';
+
+const app = new Hono<{ Bindings: { JWT_SECRET: string; PAYPAL_BASE: string }; Variables: { jwtPayload: { sub: string } } }>();
+app.use('/api/*', (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next));
+
+class NotFoundError extends Error {}
+class ConflictError extends Error {}
+const STATUS = new Map<Function, 404 | 409>([[NotFoundError, 404], [ConflictError, 409]]);
+app.onError((err, c) => {
+  const status = STATUS.get(err.constructor);
+  if (status) return c.json({ error: err.message }, status);
+  return c.json({ error: 'Something went wrong' }, 500);
+});
+app.get('/api/products/:id', async (c) => {
+  const [row] = await db.select().from(products).where(eq(products.id, c.req.param('id')));
+  if (!row) throw new NotFoundError('No such product');
+  return c.json(row);
+});
+export default app;
+@@ file src/schema.ts = s2
+@@ app s-err-status-below-500 | silent
+@@ file package.json
+{
+ "name": "s-err-status-below-500",
+ "dependencies": {
+  "hono": "4.13.28",
+  "drizzle-orm": "*",
+  "postgres": "*",
+  "http-errors": "*",
+  "zod": "*",
+  "@hono/zod-validator": "*"
+ }
+}
+@@ file src/db.ts = s1
+@@ file src/index.ts
+import createError from 'http-errors';
+import { Hono } from 'hono';
+import { jwt } from 'hono/jwt';
+import { eq, sql } from 'drizzle-orm';
+import { z } from 'zod';
+import { zValidator } from '@hono/zod-validator';
+import { db } from './db';
+import { users, products, orders, orderItems, carts, events } from './schema';
+
+const app = new Hono<{ Bindings: { JWT_SECRET: string; PAYPAL_BASE: string }; Variables: { jwtPayload: { sub: string } } }>();
+app.use('/api/*', (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next));
+
+app.onError((err: any, c) => {
+  const status = err.status ?? 500;
+  return c.json({ error: createError.isHttpError(err) && err.expose ? err.message : 'Something went wrong' }, status);
+});
+app.get('/api/products/:id', async (c) => {
+  const [row] = await db.select().from(products).where(eq(products.id, c.req.param('id')));
+  if (!row) throw createError(404, 'No such product');
+  return c.json(row);
+});
+export default app;
+@@ file src/schema.ts = s2
+@@ app s-err-vite-dev | silent
+@@ file package.json
+{
+ "name": "s-err-vite-dev",
+ "dependencies": {
+  "hono": "4.13.28",
+  "drizzle-orm": "*",
+  "postgres": "*",
+  "zod": "*",
+  "@hono/zod-validator": "*"
+ }
+}
+@@ file src/db.ts = s1
+@@ file src/index.ts
+import { Hono } from 'hono';
+import { jwt } from 'hono/jwt';
+import { eq, sql } from 'drizzle-orm';
+import { z } from 'zod';
+import { zValidator } from '@hono/zod-validator';
+import { db } from './db';
+import { users, products, orders, orderItems, carts, events } from './schema';
+
+const app = new Hono<{ Bindings: { JWT_SECRET: string; PAYPAL_BASE: string }; Variables: { jwtPayload: { sub: string } } }>();
+app.use('/api/*', (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next));
+
+app.onError((err, c) => c.json({ error: import.meta.env.DEV ? err.message : 'Something went wrong' }, 500));
+app.get('/api/products', async (c) => c.json(await db.select().from(products).limit(50)));
+export default app;
+@@ file src/schema.ts = s2
+@@ app s-flow-cart-active | silent
+@@ file package.json
+{
+ "name": "s-flow-cart-active",
+ "dependencies": {
+  "hono": "4.13.28",
+  "drizzle-orm": "*",
+  "postgres": "*",
+  "zod": "*",
+  "@hono/zod-validator": "*"
+ }
+}
+@@ file src/db.ts = s1
+@@ file src/index.ts
+import { Hono } from 'hono';
+import { jwt } from 'hono/jwt';
+import { eq, sql } from 'drizzle-orm';
+import { z } from 'zod';
+import { zValidator } from '@hono/zod-validator';
+import { db } from './db';
+import { users, products, orders, orderItems, carts, events } from './schema';
+
+const app = new Hono<{ Bindings: { JWT_SECRET: string; PAYPAL_BASE: string }; Variables: { jwtPayload: { sub: string } } }>();
+app.use('/api/*', (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next));
+
+app.post('/api/cart', async (c) => {
+  const { sub } = c.get('jwtPayload');
+  const [cart] = await db.insert(carts).values({ userId: sub, status: 'active' }).returning();
+  return c.json(cart, 201);
+});
+export default app;
+@@ file src/schema.ts = s2
+@@ app s-flow-created-and-confirmed | silent
+@@ file package.json
+{
+ "name": "s-flow-created-and-confirmed",
+ "dependencies": {
+  "hono": "4.13.28",
+  "drizzle-orm": "*",
+  "postgres": "*",
+  "stripe": "*",
+  "zod": "*",
+  "@hono/zod-validator": "*"
+ }
+}
+@@ file src/db.ts = s1
+@@ file src/index.ts
+import Stripe from 'stripe';
+import { Hono } from 'hono';
+import { jwt } from 'hono/jwt';
+import { eq, sql } from 'drizzle-orm';
+import { z } from 'zod';
+import { zValidator } from '@hono/zod-validator';
+import { db } from './db';
+import { users, products, orders, orderItems, carts, events } from './schema';
+
+const app = new Hono<{ Bindings: { JWT_SECRET: string; PAYPAL_BASE: string }; Variables: { jwtPayload: { sub: string } } }>();
+app.use('/api/*', (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next));
+
+const stripe = new Stripe(process.env.STRIPE_KEY!);
+app.post('/api/orders/:id/pay', async (c) => {
+  const { sub } = c.get('jwtPayload');
+  const [order] = await db.select().from(orders).where(eq(orders.id, c.req.param('id')));
+  if (!order || order.userId !== sub) return c.json({ error: 'Not found' }, 404);
+  const { paymentMethodId } = await c.req.json();
+  const intent = await stripe.paymentIntents.create({ amount: order.total, currency: 'usd', payment_method: paymentMethodId, confirm: true, automatic_payment_methods: { enabled: true, allow_redirects: 'never' } });
+  if (intent.status !== 'succeeded') return c.json({ error: 'Payment failed' }, 402);
+  await db.update(orders).set({ status: 'paid' }).where(eq(orders.id, order.id));
+  return c.json({ ok: true });
+});
+export default app;
+@@ file src/schema.ts = s2
+@@ app s-flow-free-order | silent
+@@ file package.json
+{
+ "name": "s-flow-free-order",
+ "dependencies": {
+  "hono": "4.13.28",
+  "drizzle-orm": "*",
+  "postgres": "*",
+  "zod": "*",
+  "@hono/zod-validator": "*"
+ }
+}
+@@ file src/db.ts = s1
+@@ file src/index.ts
+import { Hono } from 'hono';
+import { jwt } from 'hono/jwt';
+import { eq, sql } from 'drizzle-orm';
+import { z } from 'zod';
+import { zValidator } from '@hono/zod-validator';
+import { db } from './db';
+import { users, products, orders, orderItems, carts, events } from './schema';
+
+const app = new Hono<{ Bindings: { JWT_SECRET: string; PAYPAL_BASE: string }; Variables: { jwtPayload: { sub: string } } }>();
+app.use('/api/*', (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next));
+
+app.post('/api/orders/:id/checkout', async (c) => {
+  const { sub } = c.get('jwtPayload');
+  const [order] = await db.select().from(orders).where(eq(orders.id, c.req.param('id')));
+  if (!order || order.userId !== sub) return c.json({ error: 'Not found' }, 404);
+  if (order.total !== 0) return c.json({ next: '/pay/' + order.id });
+  await db.update(orders).set({ status: 'paid' }).where(eq(orders.id, order.id));
+  return c.json({ next: '/thanks' });
+});
+export default app;
+@@ file src/schema.ts = s2
+@@ app s-flow-paypal-env-base | silent
+@@ file package.json
+{
+ "name": "s-flow-paypal-env-base",
+ "dependencies": {
+  "hono": "4.13.28",
+  "drizzle-orm": "*",
+  "postgres": "*",
+  "zod": "*",
+  "@hono/zod-validator": "*"
+ }
+}
+@@ file src/db.ts = s1
+@@ file src/index.ts
+import { Hono } from 'hono';
+import { jwt } from 'hono/jwt';
+import { eq, sql } from 'drizzle-orm';
+import { z } from 'zod';
+import { zValidator } from '@hono/zod-validator';
+import { db } from './db';
+import { users, products, orders, orderItems, carts, events } from './schema';
+
+const app = new Hono<{ Bindings: { JWT_SECRET: string; PAYPAL_BASE: string }; Variables: { jwtPayload: { sub: string } } }>();
+app.use('/api/*', (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next));
+
+app.post('/api/orders/:id/capture', async (c) => {
+  const [order] = await db.select().from(orders).where(eq(orders.id, c.req.param('id')));
+  if (!order) return c.json({ error: 'Not found' }, 404);
+  const res = await fetch(`${c.env.PAYPAL_BASE}/v2/checkout/orders/${order.productId}/capture`, { method: 'POST', headers: { authorization: 'Bearer ' + process.env.PP_TOKEN } });
+  const capture = await res.json() as { status: string };
+  if (capture.status !== 'COMPLETED') return c.json({ error: 'Not paid' }, 402);
+  await db.update(orders).set({ status: 'paid' }).where(eq(orders.id, order.id));
+  return c.json({ ok: true });
+});
+export default app;
+@@ file src/schema.ts = s2
+@@ app s-flow-razorpay-fetch | silent
+@@ file package.json
+{
+ "name": "s-flow-razorpay-fetch",
+ "dependencies": {
+  "hono": "4.13.28",
+  "drizzle-orm": "*",
+  "postgres": "*",
+  "razorpay": "*",
+  "zod": "*",
+  "@hono/zod-validator": "*"
+ }
+}
+@@ file src/db.ts = s1
+@@ file src/index.ts
+import Razorpay from 'razorpay';
+import { Hono } from 'hono';
+import { jwt } from 'hono/jwt';
+import { eq, sql } from 'drizzle-orm';
+import { z } from 'zod';
+import { zValidator } from '@hono/zod-validator';
+import { db } from './db';
+import { users, products, orders, orderItems, carts, events } from './schema';
+
+const app = new Hono<{ Bindings: { JWT_SECRET: string; PAYPAL_BASE: string }; Variables: { jwtPayload: { sub: string } } }>();
+app.use('/api/*', (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next));
+
+const razorpay = new Razorpay({ key_id: process.env.RZP_ID!, key_secret: process.env.RZP_SECRET! });
+app.post('/api/orders/confirm', async (c) => {
+  const { paymentId } = await c.req.json();
+  const payment = await razorpay.payments.fetch(paymentId);
+  if (payment.status !== 'captured') return c.json({ error: 'Not paid' }, 402);
+  await db.update(orders).set({ status: 'paid' }).where(eq(orders.id, payment.notes.orderId));
+  return c.json({ ok: true });
+});
+export default app;
+@@ file src/schema.ts = s2
+@@ app s-flow-stripe-event-refetched | silent
+@@ file package.json
+{
+ "name": "s-flow-stripe-event-refetched",
+ "dependencies": {
+  "hono": "4.13.28",
+  "drizzle-orm": "*",
+  "postgres": "*",
+  "stripe": "*",
+  "zod": "*",
+  "@hono/zod-validator": "*"
+ }
+}
+@@ file src/db.ts = s1
+@@ file src/index.ts
+import Stripe from 'stripe';
+import { Hono } from 'hono';
+import { jwt } from 'hono/jwt';
+import { eq, sql } from 'drizzle-orm';
+import { z } from 'zod';
+import { zValidator } from '@hono/zod-validator';
+import { db } from './db';
+import { users, products, orders, orderItems, carts, events } from './schema';
+
+const app = new Hono<{ Bindings: { JWT_SECRET: string; PAYPAL_BASE: string }; Variables: { jwtPayload: { sub: string } } }>();
+app.use('/api/*', (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next));
+
+const stripe = new Stripe(process.env.STRIPE_KEY!);
+app.post('/webhooks/stripe', async (c) => {
+  const { id } = await c.req.json();
+  const event = await stripe.events.retrieve(id);
+  if (event.type === 'payment_intent.succeeded') {
+    await db.update(orders).set({ status: 'paid' }).where(eq(orders.id, event.data.object.metadata.orderId));
+  }
+  return c.json({ received: true });
+});
+export default app;
+@@ file src/schema.ts = s2
+@@ app s-mass-json-column-data | silent
+@@ file package.json
+{
+ "name": "s-mass-json-column-data",
+ "dependencies": {
+  "hono": "4.13.28",
+  "drizzle-orm": "*",
+  "postgres": "*",
+  "zod": "*",
+  "@hono/zod-validator": "*"
+ }
+}
+@@ file src/db.ts = s1
+@@ file src/index.ts
+import { Hono } from 'hono';
+import { jwt } from 'hono/jwt';
+import { eq, sql } from 'drizzle-orm';
+import { z } from 'zod';
+import { zValidator } from '@hono/zod-validator';
+import { db } from './db';
+import { users, products, orders, orderItems, carts, events } from './schema';
+
+const app = new Hono<{ Bindings: { JWT_SECRET: string; PAYPAL_BASE: string }; Variables: { jwtPayload: { sub: string } } }>();
+app.use('/api/*', (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next));
+
+app.post('/api/events', async (c) => {
+  const { sub } = c.get('jwtPayload');
+  const body = await c.req.json();
+  await db.insert(events).values({ userId: sub, type: 'custom', data: body });
+  return c.json({ ok: true }, 201);
+});
+export default app;
+@@ file src/schema.ts = s2
+@@ app s-mass-reassign-delete | silent
+@@ file package.json
+{
+ "name": "s-mass-reassign-delete",
+ "dependencies": {
+  "hono": "4.13.28",
+  "drizzle-orm": "*",
+  "postgres": "*",
+  "zod": "*",
+  "@hono/zod-validator": "*"
+ }
+}
+@@ file src/db.ts = s1
+@@ file src/index.ts
+import { Hono } from 'hono';
+import { jwt } from 'hono/jwt';
+import { eq, sql } from 'drizzle-orm';
+import { z } from 'zod';
+import { zValidator } from '@hono/zod-validator';
+import { db } from './db';
+import { users, products, orders, orderItems, carts, events } from './schema';
+
+const app = new Hono<{ Bindings: { JWT_SECRET: string; PAYPAL_BASE: string }; Variables: { jwtPayload: { sub: string } } }>();
+app.use('/api/*', (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next));
+
+app.patch('/api/me', async (c) => {
+  const { sub } = c.get('jwtPayload');
+  const body = await c.req.json();
+  for (const key of Object.keys(body)) if (!['name', 'email'].includes(key)) delete body[key];
+  await db.update(users).set(body).where(eq(users.id, sub));
+  return c.json({ ok: true });
+});
+export default app;
+@@ file src/schema.ts = s2
+@@ app s-mass-typebox-strip | silent
+@@ file package.json
+{
+ "name": "s-mass-typebox-strip",
+ "dependencies": {
+  "hono": "4.13.28",
+  "drizzle-orm": "*",
+  "postgres": "*",
+  "@hono/typebox-validator": "*",
+  "@sinclair/typebox": "*",
+  "zod": "*",
+  "@hono/zod-validator": "*"
+ }
+}
+@@ file src/db.ts = s1
+@@ file src/index.ts
+import { tbValidator } from '@hono/typebox-validator';
+import { Type } from '@sinclair/typebox';
+import { Hono } from 'hono';
+import { jwt } from 'hono/jwt';
+import { eq, sql } from 'drizzle-orm';
+import { z } from 'zod';
+import { zValidator } from '@hono/zod-validator';
+import { db } from './db';
+import { users, products, orders, orderItems, carts, events } from './schema';
+
+const app = new Hono<{ Bindings: { JWT_SECRET: string; PAYPAL_BASE: string }; Variables: { jwtPayload: { sub: string } } }>();
+app.use('/api/*', (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next));
+
+const Profile = Type.Object({ name: Type.String({ maxLength: 80 }) });
+app.patch('/api/me', tbValidator('json', Profile, undefined, true), async (c) => {
+  const { sub } = c.get('jwtPayload');
+  await db.update(users).set(c.req.valid('json')).where(eq(users.id, sub));
+  return c.json({ ok: true });
+});
+export default app;
+@@ file src/schema.ts = s2
+@@ app s-price-compared-recomputed | silent
+@@ file package.json
+{
+ "name": "s-price-compared-recomputed",
+ "dependencies": {
+  "hono": "4.13.28",
+  "drizzle-orm": "*",
+  "postgres": "*",
+  "zod": "*",
+  "@hono/zod-validator": "*"
+ }
+}
+@@ file src/db.ts = s1
+@@ file src/index.ts
+import { Hono } from 'hono';
+import { jwt } from 'hono/jwt';
+import { eq, sql } from 'drizzle-orm';
+import { z } from 'zod';
+import { zValidator } from '@hono/zod-validator';
+import { db } from './db';
+import { users, products, orders, orderItems, carts, events } from './schema';
+
+const app = new Hono<{ Bindings: { JWT_SECRET: string; PAYPAL_BASE: string }; Variables: { jwtPayload: { sub: string } } }>();
+app.use('/api/*', (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next));
+
+app.post('/api/orders', async (c) => {
+  const { sub } = c.get('jwtPayload');
+  const { productId, total } = await c.req.json();
+  const [product] = await db.select().from(products).where(eq(products.id, productId));
+  if (!product) return c.json({ error: 'Unknown product' }, 404);
+  if (total !== product.price) return c.json({ error: 'The price has changed' }, 409);
+  await db.insert(orders).values({ userId: sub, productId, quantity: 1, total });
+  return c.json({ ok: true }, 201);
+});
+export default app;
+@@ file src/schema.ts = s2
+@@ app s-price-own-invoice | silent
+@@ file package.json
+{
+ "name": "s-price-own-invoice",
+ "dependencies": {
+  "hono": "4.13.28",
+  "drizzle-orm": "*",
+  "postgres": "*",
+  "zod": "*",
+  "@hono/zod-validator": "*"
+ }
+}
+@@ file src/db.ts = s1
+@@ file src/index.ts
+import { Hono } from 'hono';
+import { jwt } from 'hono/jwt';
+import { eq, sql } from 'drizzle-orm';
+import { z } from 'zod';
+import { zValidator } from '@hono/zod-validator';
+import { db } from './db';
+import { users, products, orders, orderItems, carts, events } from './schema';
+
+const app = new Hono<{ Bindings: { JWT_SECRET: string; PAYPAL_BASE: string }; Variables: { jwtPayload: { sub: string } } }>();
+app.use('/api/*', (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next));
+
+import { pgTable, uuid, integer, text } from 'drizzle-orm/pg-core';
+const invoices = pgTable('invoices', { ownerId: uuid('owner_id').notNull(), customer: text('customer').notNull(), amount: integer('amount').notNull() });
+const NewInvoice = z.object({ customer: z.string().max(200), amount: z.number().int().min(1).max(10_000_000) });
+app.post('/api/invoices', zValidator('json', NewInvoice), async (c) => {
+  const { sub } = c.get('jwtPayload');
+  const { customer, amount } = c.req.valid('json');
+  await db.insert(invoices).values({ ownerId: sub, customer, amount });
+  return c.json({ ok: true }, 201);
+});
+export default app;
+@@ file src/schema.ts = s2
+@@ app s-price-plan-from-table | silent
+@@ file package.json
+{
+ "name": "s-price-plan-from-table",
+ "dependencies": {
+  "hono": "4.13.28",
+  "drizzle-orm": "*",
+  "postgres": "*",
+  "stripe": "*",
+  "zod": "*",
+  "@hono/zod-validator": "*"
+ }
+}
+@@ file src/db.ts = s1
+@@ file src/index.ts
+import Stripe from 'stripe';
+import { Hono } from 'hono';
+import { jwt } from 'hono/jwt';
+import { eq, sql } from 'drizzle-orm';
+import { z } from 'zod';
+import { zValidator } from '@hono/zod-validator';
+import { db } from './db';
+import { users, products, orders, orderItems, carts, events } from './schema';
+
+const app = new Hono<{ Bindings: { JWT_SECRET: string; PAYPAL_BASE: string }; Variables: { jwtPayload: { sub: string } } }>();
+app.use('/api/*', (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next));
+
+const stripe = new Stripe(process.env.STRIPE_KEY!);
+const PRICES = { pro: 'price_pro', team: 'price_team' } as const;
+const Checkout = z.object({ plan: z.enum(['pro', 'team']) });
+app.post('/api/checkout', zValidator('json', Checkout), async (c) => {
+  const { sub } = c.get('jwtPayload');
+  const { plan } = c.req.valid('json');
+  const session = await stripe.checkout.sessions.create({ mode: 'subscription', client_reference_id: sub, success_url: 'https://app.example/ok', line_items: [{ price: PRICES[plan], quantity: 1 }], metadata: { plan } });
+  return c.json({ url: session.url });
+});
+export default app;
+@@ file src/schema.ts = s2
+@@ app s-role-allowlist-unprivileged | silent, client-derived-value
+@@ file package.json
+{
+ "name": "s-role-allowlist-unprivileged",
+ "dependencies": {
+  "hono": "4.13.28",
+  "drizzle-orm": "*",
+  "postgres": "*",
+  "zod": "*",
+  "@hono/zod-validator": "*"
+ }
+}
+@@ file src/db.ts = s1
+@@ file src/index.ts
+import { Hono } from 'hono';
+import { jwt } from 'hono/jwt';
+import { eq, sql } from 'drizzle-orm';
+import { z } from 'zod';
+import { zValidator } from '@hono/zod-validator';
+import { db } from './db';
+import { users, products, orders, orderItems, carts, events } from './schema';
+
+const app = new Hono<{ Bindings: { JWT_SECRET: string; PAYPAL_BASE: string }; Variables: { jwtPayload: { sub: string } } }>();
+app.use('/api/*', (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next));
+
+const Signup = z.object({ email: z.string().email().max(200), role: z.enum(['buyer', 'seller']) });
+app.post('/signup', zValidator('json', Signup), async (c) => {
+  const { email, role } = c.req.valid('json');
+  await db.insert(users).values({ email, role });
+  return c.json({ ok: true }, 201);
+});
+export default app;
+@@ file src/schema.ts = s2
+@@ app s-ssrf-axios-instance | silent
+@@ file package.json
+{
+ "name": "s-ssrf-axios-instance",
+ "dependencies": {
+  "hono": "4.13.28",
+  "drizzle-orm": "*",
+  "postgres": "*",
+  "axios": "*",
+  "zod": "*",
+  "@hono/zod-validator": "*"
+ }
+}
+@@ file src/db.ts = s1
+@@ file src/index.ts
+import axios from 'axios';
+import { Hono } from 'hono';
+import { jwt } from 'hono/jwt';
+import { eq, sql } from 'drizzle-orm';
+import { z } from 'zod';
+import { zValidator } from '@hono/zod-validator';
+import { db } from './db';
+import { users, products, orders, orderItems, carts, events } from './schema';
+
+const app = new Hono<{ Bindings: { JWT_SECRET: string; PAYPAL_BASE: string }; Variables: { jwtPayload: { sub: string } } }>();
+app.use('/api/*', (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next));
+
+const http = axios.create({ maxRedirects: 0, timeout: 5000 });
+const HOSTS = new Set(['hooks.example.com']);
+app.post('/api/hooks/test', async (c) => {
+  const { url } = await c.req.json();
+  if (!HOSTS.has(new URL(url).hostname)) return c.json({ error: 'Host not allowed' }, 400);
+  const res = await http.get(url);
+  return c.json({ status: res.status });
+});
+export default app;
+@@ file src/schema.ts = s2
+@@ app s-ssrf-axios-third-argument | silent
+@@ file package.json
+{
+ "name": "s-ssrf-axios-third-argument",
+ "dependencies": {
+  "hono": "4.13.28",
+  "drizzle-orm": "*",
+  "postgres": "*",
+  "axios": "*",
+  "zod": "*",
+  "@hono/zod-validator": "*"
+ }
+}
+@@ file src/db.ts = s1
+@@ file src/index.ts
+import axios from 'axios';
+import { Hono } from 'hono';
+import { jwt } from 'hono/jwt';
+import { eq, sql } from 'drizzle-orm';
+import { z } from 'zod';
+import { zValidator } from '@hono/zod-validator';
+import { db } from './db';
+import { users, products, orders, orderItems, carts, events } from './schema';
+
+const app = new Hono<{ Bindings: { JWT_SECRET: string; PAYPAL_BASE: string }; Variables: { jwtPayload: { sub: string } } }>();
+app.use('/api/*', (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next));
+
+const HOSTS = new Set(['hooks.example.com']);
+app.post('/api/hooks/test', async (c) => {
+  const { url } = await c.req.json();
+  const target = new URL(url);
+  if (target.protocol !== 'https:' || !HOSTS.has(target.hostname)) return c.json({ error: 'Host not allowed' }, 400);
+  const res = await axios.post(url, { event: 'test' }, { maxRedirects: 0 });
+  return c.json({ status: res.status });
+});
+export default app;
+@@ file src/schema.ts = s2
+@@ app s-ssrf-env-prefix | silent
+@@ file package.json
+{
+ "name": "s-ssrf-env-prefix",
+ "dependencies": {
+  "hono": "4.13.28",
+  "drizzle-orm": "*",
+  "postgres": "*",
+  "zod": "*",
+  "@hono/zod-validator": "*"
+ }
+}
+@@ file src/db.ts = s1
+@@ file src/index.ts
+import { Hono } from 'hono';
+import { jwt } from 'hono/jwt';
+import { eq, sql } from 'drizzle-orm';
+import { z } from 'zod';
+import { zValidator } from '@hono/zod-validator';
+import { db } from './db';
+import { users, products, orders, orderItems, carts, events } from './schema';
+
+const app = new Hono<{ Bindings: { JWT_SECRET: string; PAYPAL_BASE: string }; Variables: { jwtPayload: { sub: string } } }>();
+app.use('/api/*', (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next));
+
+app.post('/api/avatar', async (c) => {
+  const { url } = await c.req.json();
+  if (typeof url !== 'string' || !url.startsWith(`${process.env.CDN_ORIGIN}/`)) return c.json({ error: 'Host not allowed' }, 400);
+  const res = await fetch(url, { redirect: 'manual' });
+  return c.body(res.body);
+});
+export default app;
+@@ file src/schema.ts = s2
+@@ app s-ssrf-indexof | silent
+@@ file package.json
+{
+ "name": "s-ssrf-indexof",
+ "dependencies": {
+  "hono": "4.13.28",
+  "drizzle-orm": "*",
+  "postgres": "*",
+  "zod": "*",
+  "@hono/zod-validator": "*"
+ }
+}
+@@ file src/db.ts = s1
+@@ file src/index.ts
+import { Hono } from 'hono';
+import { jwt } from 'hono/jwt';
+import { eq, sql } from 'drizzle-orm';
+import { z } from 'zod';
+import { zValidator } from '@hono/zod-validator';
+import { db } from './db';
+import { users, products, orders, orderItems, carts, events } from './schema';
+
+const app = new Hono<{ Bindings: { JWT_SECRET: string; PAYPAL_BASE: string }; Variables: { jwtPayload: { sub: string } } }>();
+app.use('/api/*', (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next));
+
+const HOSTS = ['images.example.com', 'cdn.example.com'];
+app.post('/api/avatar', async (c) => {
+  const { url } = await c.req.json();
+  const target = new URL(url);
+  if (HOSTS.indexOf(target.hostname) === -1) return c.json({ error: 'Host not allowed' }, 400);
+  const res = await fetch(target, { redirect: 'manual' });
+  return c.body(res.body);
+});
+export default app;
+@@ file src/schema.ts = s2
+@@ app s-ssrf-schema-refine | silent
+@@ file package.json
+{
+ "name": "s-ssrf-schema-refine",
+ "dependencies": {
+  "hono": "4.13.28",
+  "drizzle-orm": "*",
+  "postgres": "*",
+  "zod": "*",
+  "@hono/zod-validator": "*"
+ }
+}
+@@ file src/db.ts = s1
+@@ file src/index.ts
+import { Hono } from 'hono';
+import { jwt } from 'hono/jwt';
+import { eq, sql } from 'drizzle-orm';
+import { z } from 'zod';
+import { zValidator } from '@hono/zod-validator';
+import { db } from './db';
+import { users, products, orders, orderItems, carts, events } from './schema';
+
+const app = new Hono<{ Bindings: { JWT_SECRET: string; PAYPAL_BASE: string }; Variables: { jwtPayload: { sub: string } } }>();
+app.use('/api/*', (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next));
+
+const HOSTS = new Set(['images.example.com', 'cdn.example.com']);
+const Body = z.object({ url: z.string().url().refine((u) => HOSTS.has(new URL(u).hostname), 'Host not allowed') });
+app.post('/api/avatar', zValidator('json', Body), async (c) => {
+  const res = await fetch(c.req.valid('json').url, { redirect: 'manual' });
+  return c.body(res.body);
+});
+export default app;
+@@ file src/schema.ts = s2
+@@ app s-ssrf-some-equal-or-subdomain | silent
+@@ file package.json
+{
+ "name": "s-ssrf-some-equal-or-subdomain",
+ "dependencies": {
+  "hono": "4.13.28",
+  "drizzle-orm": "*",
+  "postgres": "*",
+  "zod": "*",
+  "@hono/zod-validator": "*"
+ }
+}
+@@ file src/db.ts = s1
+@@ file src/index.ts
+import { Hono } from 'hono';
+import { jwt } from 'hono/jwt';
+import { eq, sql } from 'drizzle-orm';
+import { z } from 'zod';
+import { zValidator } from '@hono/zod-validator';
+import { db } from './db';
+import { users, products, orders, orderItems, carts, events } from './schema';
+
+const app = new Hono<{ Bindings: { JWT_SECRET: string; PAYPAL_BASE: string }; Variables: { jwtPayload: { sub: string } } }>();
+app.use('/api/*', (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next));
+
+const HOSTS = ['example.com', 'example.org'];
+const allowed = (host: string) => HOSTS.some((h) => host === h || host.endsWith(`.${h}`));
+app.post('/api/avatar', async (c) => {
+  const { url } = await c.req.json();
+  const target = new URL(url);
+  if (!allowed(target.hostname)) return c.json({ error: 'Host not allowed' }, 400);
+  const res = await fetch(target, { redirect: 'manual' });
+  return c.body(res.body);
+});
+export default app;
+@@ file src/schema.ts = s2
+@@ app s-ssrf-subdomain-slug | silent
+@@ file package.json
+{
+ "name": "s-ssrf-subdomain-slug",
+ "dependencies": {
+  "hono": "4.13.28",
+  "drizzle-orm": "*",
+  "postgres": "*",
+  "zod": "*",
+  "@hono/zod-validator": "*"
+ }
+}
+@@ file src/db.ts = s1
+@@ file src/index.ts
+import { Hono } from 'hono';
+import { jwt } from 'hono/jwt';
+import { eq, sql } from 'drizzle-orm';
+import { z } from 'zod';
+import { zValidator } from '@hono/zod-validator';
+import { db } from './db';
+import { users, products, orders, orderItems, carts, events } from './schema';
+
+const app = new Hono<{ Bindings: { JWT_SECRET: string; PAYPAL_BASE: string }; Variables: { jwtPayload: { sub: string } } }>();
+app.use('/api/*', (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next));
+
+app.get('/api/shops/:shop/products', async (c) => {
+  const shop = c.req.param('shop');
+  if (!/^[a-z0-9-]+$/.test(shop)) return c.json({ error: 'Invalid shop' }, 400);
+  const res = await fetch(`https://${shop}.myshopify.com/products.json`, { redirect: 'manual' });
+  return c.body(res.body);
+});
+export default app;
+@@ file src/schema.ts = s2
+@@ app s-ssrf-two-hosts-compared | silent
+@@ file package.json
+{
+ "name": "s-ssrf-two-hosts-compared",
+ "dependencies": {
+  "hono": "4.13.28",
+  "drizzle-orm": "*",
+  "postgres": "*",
+  "zod": "*",
+  "@hono/zod-validator": "*"
+ }
+}
+@@ file src/db.ts = s1
+@@ file src/index.ts
+import { Hono } from 'hono';
+import { jwt } from 'hono/jwt';
+import { eq, sql } from 'drizzle-orm';
+import { z } from 'zod';
+import { zValidator } from '@hono/zod-validator';
+import { db } from './db';
+import { users, products, orders, orderItems, carts, events } from './schema';
+
+const app = new Hono<{ Bindings: { JWT_SECRET: string; PAYPAL_BASE: string }; Variables: { jwtPayload: { sub: string } } }>();
+app.use('/api/*', (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next));
+
+app.post('/api/avatar', async (c) => {
+  const { url } = await c.req.json();
+  const target = new URL(url);
+  if (target.hostname !== 'images.example.com' && target.hostname !== 'cdn.example.com') return c.json({ error: 'Host not allowed' }, 400);
+  const res = await fetch(target, { redirect: 'manual' });
+  return c.body(res.body);
+});
+export default app;
+@@ file src/schema.ts = s2
+@@ app s-ssrf-undici-request | silent
+@@ file package.json
+{
+ "name": "s-ssrf-undici-request",
+ "dependencies": {
+  "hono": "4.13.28",
+  "drizzle-orm": "*",
+  "postgres": "*",
+  "undici": "*",
+  "zod": "*",
+  "@hono/zod-validator": "*"
+ }
+}
+@@ file src/db.ts = s1
+@@ file src/index.ts
+import { request } from 'undici';
+import { Hono } from 'hono';
+import { jwt } from 'hono/jwt';
+import { eq, sql } from 'drizzle-orm';
+import { z } from 'zod';
+import { zValidator } from '@hono/zod-validator';
+import { db } from './db';
+import { users, products, orders, orderItems, carts, events } from './schema';
+
+const app = new Hono<{ Bindings: { JWT_SECRET: string; PAYPAL_BASE: string }; Variables: { jwtPayload: { sub: string } } }>();
+app.use('/api/*', (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next));
+
+const HOSTS = new Set(['images.example.com']);
+app.post('/api/avatar', async (c) => {
+  const { url } = await c.req.json();
+  const target = new URL(url);
+  if (!HOSTS.has(target.hostname)) return c.json({ error: 'Host not allowed' }, 400);
+  const { body } = await request(target);
+  return c.body(body as any);
+});
+export default app;
+@@ file src/schema.ts = s2
+@@ app s-user-compared-string | silent
+@@ file package.json
+{
+ "name": "s-user-compared-string",
+ "dependencies": {
+  "hono": "4.13.28",
+  "drizzle-orm": "*",
+  "postgres": "*",
+  "zod": "*",
+  "@hono/zod-validator": "*"
+ }
+}
+@@ file src/db.ts = s1
+@@ file src/index.ts
+import { Hono } from 'hono';
+import { jwt } from 'hono/jwt';
+import { eq, sql } from 'drizzle-orm';
+import { z } from 'zod';
+import { zValidator } from '@hono/zod-validator';
+import { db } from './db';
+import { users, products, orders, orderItems, carts, events } from './schema';
+
+const app = new Hono<{ Bindings: { JWT_SECRET: string; PAYPAL_BASE: string }; Variables: { jwtPayload: { sub: string } } }>();
+app.use('/api/*', (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next));
+
+app.post('/api/carts', async (c) => {
+  const { sub } = c.get('jwtPayload');
+  const body = await c.req.json();
+  if (String(body.userId) !== sub) return c.json({ error: 'Forbidden' }, 403);
+  await db.insert(carts).values({ userId: String(body.userId), status: 'open' });
+  return c.json({ ok: true }, 201);
+});
+export default app;
+@@ file src/schema.ts = s2
+@@ app s-user-follow-target | silent
+@@ file package.json
+{
+ "name": "s-user-follow-target",
+ "dependencies": {
+  "hono": "4.13.28",
+  "drizzle-orm": "*",
+  "postgres": "*",
+  "zod": "*",
+  "@hono/zod-validator": "*"
+ }
+}
+@@ file src/db.ts = s1
+@@ file src/index.ts
+import { Hono } from 'hono';
+import { jwt } from 'hono/jwt';
+import { eq, sql } from 'drizzle-orm';
+import { z } from 'zod';
+import { zValidator } from '@hono/zod-validator';
+import { db } from './db';
+import { users, products, orders, orderItems, carts, events } from './schema';
+
+const app = new Hono<{ Bindings: { JWT_SECRET: string; PAYPAL_BASE: string }; Variables: { jwtPayload: { sub: string } } }>();
+app.use('/api/*', (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next));
+
+import { pgTable, uuid } from 'drizzle-orm/pg-core';
+const follows = pgTable('follows', { followerId: uuid('follower_id').notNull(), userId: uuid('user_id').notNull() });
+app.post('/api/follows', async (c) => {
+  const { sub } = c.get('jwtPayload');
+  const { userId } = await c.req.json();
+  await db.insert(follows).values({ followerId: sub, userId });
+  return c.json({ ok: true }, 201);
+});
+export default app;
+@@ file src/schema.ts = s2

@@ -79,7 +79,8 @@ const LOCAL = /ollama|llamafile|llama-cpp|lmstudio|transformers|web-llm|chrome-a
 const ASKS_ONLY = /^(?:Get|List|Describe)\w*Command$/;
 const HTTP = /^(?:axios|got|ky|ofetch|undici|node-fetch|cross-fetch|needle|superagent|wretch|phin)$/;
 // Reading what an account has or a service offers costs nothing.
-const FREE_PATH = /\/(?:models|usage|balance|status|health|account)(?:[/?]|$)/;
+const FREE_PATH = /\/(?:models|usage|balance|status|health|account)\/?(?:\?|$)/;
+const sends = (v) => /^post$/i.test(v.name ?? '') || (v.args ?? []).some((a) => { const m = a.k === 'obj' && a.props.get('method'); return !!m && !(isStr(m) && /^(?:get|head)$/i.test(m.v)); });
 function costs(v) {
   if (v.made || dataOp(v)) return null;
   const links = chain(v);
@@ -99,7 +100,7 @@ function costs(v) {
     const text = (w) => (isStr(w) ? w.v : w.k === 'tpl' ? w.parts.map((p) => (typeof p === 'string' ? p : '')).join('') : '');
     const texts = [];
     for (const a of links.flatMap((l) => [...l.args ?? [], ...l.v.of?.args ?? []])) find(a, (w) => { const t = text(w); if (/^(?:https?:|\/)/.test(t)) texts.push(t); return false; }, () => false);
-    if (texts.some((t) => PAID_HOST.test(t)) && !texts.some((t) => FREE_PATH.test(t.replace(/^https?:\/\/[^/]+/, '')))) return { name: name || 'fetch', what: 'calls a paid API' };
+    if (texts.some((t) => PAID_HOST.test(t)) && !(texts.some((t) => FREE_PATH.test(t.replace(/^https?:\/\/[^/]+/, ''))) && !links.some((l) => sends(l.v)))) return { name: name || 'fetch', what: 'calls a paid API' };
   }
   return null;
 }

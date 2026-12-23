@@ -9,7 +9,7 @@ import { projectOf } from '../refs.js';
 import { finding, fingerprint } from '../../core/finding.js';
 import { checked } from '../extension.js';
 import { apps } from './index.js';
-import { alts, chain, within, shape, isStr, settled, x, keepEither, holdsAny, reaches, waited } from './values.js';
+import { alts, chain, within, shape, isStr, settled, x, keepEither, holdsAny, reaches, waited, ignored } from './values.js';
 import { specOf, verifies, HARMLESS } from './known.js';
 
 // ---- Where values come from ----
@@ -527,7 +527,7 @@ export function limitedAt(trace, facts, before = Infinity) {
   for (const c of limiterCalls(trace)) {
     if (c.i >= before || c.fresh || !alike(c.e.facts)) continue;
     // Called only when it is configured, or refusing by throwing.
-    if (c.throws || c.v.missing || refusals(trace).some((r) => r.i < before && [...r.e.facts].some((f) => (f.v || f.eq) && askedOf(f)?.v === c.v))) return { ok: true, key: c.key, name: c.name };
+    if (c.throws && waited.has(c.v) && (!ignored.has(c.v) || refusals(trace).some((r) => r.status === 429 && r.i > c.i)) || c.v.missing || refusals(trace).some((r) => r.i < before && [...r.e.facts].some((f) => (f.v || f.eq) && askedOf(f)?.v === c.v))) return { ok: true, key: c.key, name: c.name };
   }
   for (const r of refusals(trace)) {
     if (r.status !== 429 || r.i >= before) continue;

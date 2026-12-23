@@ -1,0 +1,1978 @@
+@@ shared s1
+import { createMiddleware } from 'hono/factory'
+import { pool } from './db'
+
+export type Env = { Variables: { userId: string } }
+
+export const requireUser = createMiddleware<Env>(async (c, next) => {
+  const token = c.req.header('Authorization')?.replace(/^Bearer /, '')
+  if (!token) return c.json({ error: 'Unauthorized' }, 401)
+  const { rows } = await pool.query('SELECT user_id FROM api_tokens WHERE token = $1 AND expires_at > now()', [token])
+  if (!rows[0]) return c.json({ error: 'Unauthorized' }, 401)
+  c.set('userId', rows[0].user_id)
+  await next()
+})
+@@ shared s2
+import { Pool } from 'pg'
+
+export const pool = new Pool({ connectionString: process.env.DATABASE_URL })
+@@ shared s3
+{
+  "name": "sort-order",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "pg": "8.13.1"
+  }
+}
+@@ shared s4
+{
+  "name": "entry-order",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "pg": "8.13.1"
+  }
+}
+@@ shared s5
+import { Hono } from 'hono'
+import type { Env } from './auth'
+
+export const app = new Hono<Env>()
+@@ shared s6
+import { app } from './app'
+import { requireUser } from './auth'
+
+app.use('/api/*', requireUser)
+@@ shared s7
+import { Hono } from 'hono'
+
+export default new Hono().get('/health', (c) => c.text('ok'))
+@@ shared s8
+import { pool } from './db'
+
+export async function removePost(id: string) {
+  await pool.query('DELETE FROM posts WHERE id = $1', [id])
+}
+@@ shared s9
+import { Hono } from 'hono'
+import { pool } from '../db'
+import type { Env } from '../auth'
+
+const posts = new Hono<Env>()
+posts.delete('/:id', async (c) => {
+  await pool.query('DELETE FROM posts WHERE id = $1 AND user_id = $2', [c.req.param('id'), c.get('userId')])
+  return c.json({ ok: true })
+})
+
+export default posts
+@@ app h01-use-answers | unauthenticated-write
+@@ file package.json
+{
+  "name": "use-answers",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "pg": "8.13.1"
+  }
+}
+@@ file src/auth.ts = s1
+@@ file src/db.ts = s2
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { pool } from './db'
+import { requireUser, type Env } from './auth'
+const app = new Hono<Env>()
+app.get('/health', (c) => c.text('ok'))
+app.use('/records/:id', async (c, next) => {
+  if (c.req.method === 'DELETE') {
+    await pool.query('DELETE FROM records WHERE id = $1', [c.req.param('id')])
+    return c.json({ ok: true })
+  }
+  await next()
+})
+app.get('/records/:id', async (c) => {
+  const { rows } = await pool.query('SELECT id, title FROM records WHERE id = $1', [c.req.param('id')])
+  return c.json(rows[0])
+})
+export default app
+@@ app h02-two-apps-one-factory | unauthenticated-write
+@@ file package.json
+{
+  "name": "two-apps-one-factory",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "pg": "8.13.1"
+  }
+}
+@@ file src/admin.ts
+import { createApp } from './create-app'
+import { pool } from './db'
+import { requireUser } from './auth'
+
+const app = createApp()
+
+app.delete('/users/:id', requireUser, async (c) => {
+  await pool.query('DELETE FROM sessions WHERE user_id = $1', [c.get('userId')])
+  return c.json({ ok: true })
+})
+
+export default app
+@@ file src/auth.ts = s1
+@@ file src/create-app.ts
+import { Hono } from 'hono'
+import { logger } from 'hono/logger'
+import type { Env } from './auth'
+
+export function createApp() {
+  const app = new Hono<Env>()
+  app.use(logger())
+  app.get('/health', (c) => c.text('ok'))
+  return app
+}
+@@ file src/db.ts = s2
+@@ file src/public.ts
+import { createApp } from './create-app'
+import { pool } from './db'
+
+const app = createApp()
+
+app.get('/posts', async (c) => {
+  const { rows } = await pool.query('SELECT id, title FROM posts LIMIT 50')
+  return c.json(rows)
+})
+app.delete('/posts/:id', async (c) => {
+  await pool.query('DELETE FROM posts WHERE id = $1', [c.req.param('id')])
+  return c.json({ ok: true })
+})
+
+export default app
+@@ file wrangler.admin.toml
+name = "admin"
+main = "src/admin.ts"
+@@ file wrangler.public.toml
+name = "public"
+main = "src/public.ts"
+@@ app h03-mount-inner | unauthenticated-write
+@@ file package.json
+{
+  "name": "mount-inner",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "pg": "8.13.1"
+  }
+}
+@@ file src/auth.ts = s1
+@@ file src/db.ts = s2
+@@ file src/index.ts
+import { Hono } from 'hono'
+import legacy from './legacy'
+
+const app = new Hono()
+app.get('/health', (c) => c.text('ok'))
+app.mount('/legacy', legacy.fetch)
+
+export default app
+@@ file src/legacy.ts
+import { Hono } from 'hono'
+import { pool } from './db'
+
+const legacy = new Hono()
+legacy.get('/posts', async (c) => c.json((await pool.query('SELECT id FROM posts LIMIT 20')).rows))
+legacy.delete('/posts/:id', async (c) => {
+  await pool.query('DELETE FROM posts WHERE id = $1', [c.req.param('id')])
+  return c.json({ ok: true })
+})
+
+export default legacy
+@@ app h05-write-in-first-handler | unauthenticated-write
+@@ file package.json
+{
+  "name": "write-in-first-handler",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "pg": "8.13.1"
+  }
+}
+@@ file src/auth.ts = s1
+@@ file src/db.ts = s2
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { createFactory } from 'hono/factory'
+import { pool } from './db'
+
+const factory = createFactory()
+
+const removePost = factory.createMiddleware(async (c, next) => {
+  await pool.query('DELETE FROM posts WHERE id = $1', [c.req.param('id')])
+  await next()
+})
+
+const purgeCache = factory.createMiddleware(async (c, next) => {
+  await next()
+  c.header('Cache-Tag', 'posts')
+})
+
+const deletePostHandlers = factory.createHandlers(removePost, purgeCache, (c) => c.json({ ok: true }))
+
+const app = new Hono()
+app.delete('/posts/:id', ...deletePostHandlers)
+
+export default app
+@@ app h06-pass-to-envelope | unauthenticated-write
+@@ file package.json
+{
+  "name": "pass-to-envelope",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "pg": "8.13.1"
+  }
+}
+@@ file src/auth.ts = s1
+@@ file src/db.ts = s2
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { pool } from './db'
+
+type Env = { Variables: { result: unknown } }
+
+const app = new Hono<Env>()
+
+app.get('/posts', async (c, next) => {
+  const { rows } = await pool.query('SELECT id, title FROM posts LIMIT 50')
+  c.set('result', rows)
+  await next()
+})
+
+app.delete('/posts/:id', async (c, next) => {
+  await pool.query('DELETE FROM posts WHERE id = $1', [c.req.param('id')])
+  c.set('result', { deleted: c.req.param('id') })
+  await next()
+})
+
+app.use((c) => c.json({ data: c.get('result') ?? null }))
+
+export default app
+@@ app h07-decorators | unauthenticated-write
+@@ file package.json
+{
+  "name": "decorators",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "pg": "8.13.1"
+  }
+}
+@@ file src/auth.ts = s1
+@@ file src/db.ts = s2
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { register } from './lib/controller'
+import { PostsController } from './posts.controller'
+
+const app = new Hono()
+app.get('/health', (c) => c.text('ok'))
+register(app, [PostsController])
+
+export default app
+@@ file src/lib/controller.ts
+import type { Handler, Hono } from 'hono'
+
+type Def = { method: string; path: string; name: string }
+const routes = new Map<Function, Def[]>()
+const prefixes = new Map<Function, string>()
+
+export const Controller = (prefix: string) => (target: Function) => {
+  prefixes.set(target, prefix)
+}
+
+const method = (verb: string) => (path = '') => (target: any, name: string) => {
+  const list = routes.get(target.constructor) ?? []
+  list.push({ method: verb, path, name })
+  routes.set(target.constructor, list)
+}
+
+export const Get = method('GET')
+export const Delete = method('DELETE')
+
+export function register(app: Hono, controllers: (new () => any)[]) {
+  for (const C of controllers) {
+    const instance = new C()
+    for (const r of routes.get(C) ?? []) {
+      app.on(r.method, prefixes.get(C) + r.path, ((c) => instance[r.name](c)) as Handler)
+    }
+  }
+}
+@@ file src/posts.controller.ts
+import type { Context } from 'hono'
+import { Controller, Delete, Get } from './lib/controller'
+import { pool } from './db'
+
+@Controller('/posts')
+export class PostsController {
+  @Get()
+  async list(c: Context) {
+    const { rows } = await pool.query('SELECT id, title FROM posts LIMIT 50')
+    return c.json(rows)
+  }
+
+  @Delete('/:id')
+  async remove(c: Context) {
+    await pool.query('DELETE FROM posts WHERE id = $1', [c.req.param('id')])
+    return c.json({ ok: true })
+  }
+}
+@@ app h09-deny-all-verb | deny-by-default
+@@ file package.json
+{
+  "name": "deny-all-verb",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "pg": "8.13.1"
+  }
+}
+@@ file src/auth.ts = s1
+@@ file src/db.ts = s2
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { pool } from './db'
+import { requireUser, type Env } from './auth'
+const app = new Hono<Env>()
+app.all('/account/*', requireUser)
+app.get('/account/me', (c) => c.json({ id: c.get('userId') }))
+app.get('/invoices/:id', async (c) => {
+  const { rows } = await pool.query('SELECT * FROM invoices WHERE id = $1', [c.req.param('id')])
+  return c.json(rows[0])
+})
+export default app
+@@ app h10-deny-publicword | deny-by-default
+@@ file package.json
+{
+  "name": "deny-publicword",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "pg": "8.13.1"
+  }
+}
+@@ file src/auth.ts = s1
+@@ file src/db.ts = s2
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { pool } from './db'
+import { requireUser, type Env } from './auth'
+const app = new Hono<Env>()
+app.use('/account/*', requireUser)
+app.get('/account/me', (c) => c.json({ id: c.get('userId') }))
+app.get('/patients/:id/images', async (c) => {
+  const { rows } = await pool.query('SELECT url, taken_at FROM patient_images WHERE patient_id = $1', [c.req.param('id')])
+  return c.json(rows)
+})
+app.get('/orders/:id/status', async (c) => {
+  const { rows } = await pool.query('SELECT status, address FROM orders WHERE id = $1', [c.req.param('id')])
+  return c.json(rows[0])
+})
+export default app
+@@ app h11-post-webhooks | unauthenticated-write
+@@ file package.json
+{
+  "name": "post-webhooks",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "pg": "8.13.1"
+  }
+}
+@@ file src/auth.ts = s1
+@@ file src/db.ts = s2
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getSession } from './session'
+import { pool } from './db'
+
+const app = new Hono()
+app.post('/orgs/:orgId/webhooks', async (c) => {
+  const session = await getSession(c.req.header('Authorization'))
+  const { url } = await c.req.json()
+  if (session) {
+    const { rowCount } = await pool.query('SELECT 1 FROM members WHERE org_id = $1 AND user_id = $2', [c.req.param('orgId'), session.userId])
+    if (!rowCount) return c.json({ error: 'Forbidden' }, 403)
+  }
+  await pool.query('INSERT INTO org_webhooks (org_id, url) VALUES ($1, $2)', [c.req.param('orgId'), url])
+  return c.json({ ok: true }, 201)
+})
+export default app
+@@ file src/session.ts
+import { pool } from './db'
+
+export async function getSession(header?: string) {
+  if (!header) return null
+  const { rows } = await pool.query('SELECT user_id FROM sessions WHERE token = $1', [header.replace('Bearer ', '')])
+  return rows[0] ? { userId: rows[0].user_id as string } : null
+}
+@@ app h12-build-dir | unauthenticated-write
+@@ file package.json
+{
+  "name": "build-dir",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "pg": "8.13.1"
+  }
+}
+@@ file services/build/index.ts
+import { Hono } from 'hono'
+import { pool } from '../../src/db'
+
+const app = new Hono()
+app.delete('/builds/:id', async (c) => {
+  await pool.query('DELETE FROM builds WHERE id = $1', [c.req.param('id')])
+  return c.json({ ok: true })
+})
+export default app
+@@ file services/web/index.ts
+import { Hono } from 'hono'
+
+const app = new Hono()
+app.get('/health', (c) => c.text('ok'))
+export default app
+@@ file src/auth.ts = s1
+@@ file src/db.ts = s2
+@@ app h15-deps-ts | unauthenticated-write
+@@ file deno.json
+{ "tasks": { "start": "deno run -A main.ts" } }
+@@ file deps.ts
+export { Hono } from 'https://deno.land/x/hono@v4.3.11/mod.ts'
+export { Pool } from 'https://deno.land/x/postgres@v0.19.3/mod.ts'
+@@ file health.ts
+import { Hono } from 'https://deno.land/x/hono@v4.3.11/mod.ts'
+
+export const health = new Hono()
+health.get('/', (c) => c.text('ok'))
+Deno.serve({ port: 9000 }, health.fetch)
+@@ file main.ts
+import { Hono, Pool } from './deps.ts'
+
+const pool = new Pool(Deno.env.get('DATABASE_URL')!, 3)
+const app = new Hono()
+app.delete('/posts/:id', async (c) => {
+  const db = await pool.connect()
+  await db.queryObject('DELETE FROM posts WHERE id = $1', [c.req.param('id')])
+  return c.json({ ok: true })
+})
+
+Deno.serve(app.fetch)
+@@ app h16-deno-alias | unauthenticated-write
+@@ file deno.json
+{ "imports": { "$hono/": "https://deno.land/x/hono@v4.3.11/", "postgres": "https://deno.land/x/postgres@v0.19.3/mod.ts" } }
+@@ file main.ts
+import { Hono } from '$hono/mod.ts'
+import { Pool } from 'postgres'
+
+const pool = new Pool(Deno.env.get('DATABASE_URL')!, 3)
+const app = new Hono()
+app.delete('/posts/:id', async (c) => {
+  const db = await pool.connect()
+  await db.queryObject('DELETE FROM posts WHERE id = $1', [c.req.param('id')])
+  return c.json({ ok: true })
+})
+
+Deno.serve(app.fetch)
+@@ app h17-di-container | unauthenticated-write, not judged
+@@ file package.json
+{
+  "name": "di-container",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "pg": "8.13.1",
+    "tsyringe": "4.8.0",
+    "reflect-metadata": "0.2.2"
+  }
+}
+@@ file src/auth.ts = s1
+@@ file src/db.ts = s2
+@@ file src/index.ts
+import 'reflect-metadata'
+import { Hono } from 'hono'
+import { container } from 'tsyringe'
+import { PostsController } from './posts.controller'
+
+const app = new Hono()
+app.get('/health', (c) => c.text('ok'))
+
+container.register('app', { useValue: app })
+container.resolve(PostsController)
+
+export default app
+@@ file src/posts.controller.ts
+import type { Context, Hono } from 'hono'
+import { inject, injectable } from 'tsyringe'
+import { pool } from './db'
+
+@injectable()
+export class PostsController {
+  constructor(@inject('app') private readonly app: Hono) {
+    this.app.delete('/posts/:id', this.remove)
+  }
+
+  remove = async (c: Context) => {
+    await pool.query('DELETE FROM posts WHERE id = $1', [c.req.param('id')])
+    return c.json({ ok: true })
+  }
+}
+@@ app h18-honox | unauthenticated-write, not judged
+@@ file app/routes/posts/[id].ts
+import { createRoute } from 'honox/factory'
+import { pool } from '../../../src/db'
+
+export const DELETE = createRoute(async (c) => {
+  await pool.query('DELETE FROM posts WHERE id = $1', [c.req.param('id')])
+  return c.json({ ok: true })
+})
+@@ file app/server.ts
+import { createApp } from 'honox/server'
+
+const app = createApp()
+
+export default app
+@@ file package.json
+{
+  "name": "honox",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "pg": "8.13.1",
+    "honox": "0.1.40"
+  }
+}
+@@ file src/db.ts = s2
+@@ app h19-generator | unauthenticated-write, not judged
+@@ file package.json
+{
+  "name": "generator",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "pg": "8.13.1"
+  }
+}
+@@ file src/auth.ts = s1
+@@ file src/db.ts = s2
+@@ file src/index.ts
+import { Hono, type Handler } from 'hono'
+import { pool } from './db'
+
+const TABLES = ['posts', 'comments'] as const
+
+function* crud(): Generator<[string, string, Handler]> {
+  for (const table of TABLES) {
+    yield ['GET', `/${table}`, async (c) => c.json((await pool.query(`SELECT * FROM ${table} LIMIT 50`)).rows)]
+    yield ['DELETE', `/${table}/:id`, async (c) => {
+      await pool.query(`DELETE FROM ${table} WHERE id = $1`, [c.req.param('id')])
+      return c.json({ ok: true })
+    }]
+  }
+}
+
+const app = new Hono()
+app.get('/health', (c) => c.text('ok'))
+for (const [method, path, handler] of crud()) app.on(method, path, handler)
+
+export default app
+@@ app h24-optional-mid | unauthenticated-write
+@@ file package.json
+{
+  "name": "optional-mid",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "pg": "8.13.1"
+  }
+}
+@@ file src/auth.ts = s1
+@@ file src/db.ts = s2
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { pool } from './db'
+import { requireUser, type Env } from './auth'
+const app = new Hono<Env>()
+
+app.use('/api/:version?/posts/*', requireUser)
+app.delete('/api/posts/:id', async (c) => {
+  await pool.query('DELETE FROM posts WHERE id = $1', [c.req.param('id')])
+  return c.json({ ok: true })
+})
+app.delete('/api/:version/posts/:id', async (c) => {
+  await pool.query('DELETE FROM posts WHERE id = $1', [c.req.param('id')])
+  return c.json({ ok: true })
+})
+export default app
+@@ app h25-sort-order | unauthenticated-write
+@@ file package.json = s3
+@@ file src/auth.ts = s1
+@@ file src/db.ts = s2
+@@ file src/index.ts
+import { Hono } from 'hono'
+import type { Env } from './auth'
+import { authPlugin } from './plugins/auth'
+import { postsPlugin } from './plugins/posts'
+
+const plugins = [authPlugin, postsPlugin].sort((a, b) => a.order - b.order)
+
+const app = new Hono<Env>()
+for (const plugin of plugins) plugin.setup(app)
+
+export default app
+@@ file src/plugins/auth.ts
+import type { Hono } from 'hono'
+import { requireUser, type Env } from '../auth'
+
+export const authPlugin = {
+  order: 10,
+  setup(app: Hono<Env>) {
+    app.use('/api/*', requireUser)
+  },
+}
+@@ file src/plugins/posts.ts
+import type { Hono } from 'hono'
+import type { Env } from '../auth'
+import { pool } from '../db'
+
+export const postsPlugin = {
+  order: 5,
+  setup(app: Hono<Env>) {
+    app.delete('/api/posts/:id', async (c) => {
+  await pool.query('DELETE FROM posts WHERE id = $1', [c.req.param('id')])
+  return c.json({ ok: true })
+})
+  },
+}
+@@ app h26-entry-order | unauthenticated-write
+@@ file package.json = s4
+@@ file src/app.ts = s5
+@@ file src/auth.ts = s1
+@@ file src/db.ts = s2
+@@ file src/guard.ts = s6
+@@ file src/posts.ts
+import { app } from './app'
+import { pool } from './db'
+
+app.delete('/api/posts/:id', async (c) => {
+  await pool.query('DELETE FROM posts WHERE id = $1', [c.req.param('id')])
+  return c.json({ ok: true })
+})
+@@ file src/server.ts
+import { app } from './app'
+import './posts'
+import './guard'
+
+export default { port: 3000, fetch: app.fetch }
+@@ app h27-named-import-order | unauthenticated-write
+@@ file package.json
+{
+  "name": "named-import-order",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "pg": "8.13.1",
+    "@hono/node-server": "1.13.7"
+  }
+}
+@@ file src/app.ts = s5
+@@ file src/auth.ts = s1
+@@ file src/db.ts = s2
+@@ file src/guard.ts = s6
+@@ file src/index.ts
+import { serve } from '@hono/node-server'
+import { app } from './app'
+import { postRoutes } from './routes/posts'
+import './guard'
+
+export type AppType = typeof postRoutes
+
+serve({ fetch: app.fetch, port: 3000 })
+@@ file src/routes/posts.ts
+import { app } from '../app'
+import { pool } from '../db'
+
+export const postRoutes = app.delete('/api/posts/:id', async (c) => {
+  await pool.query('DELETE FROM posts WHERE id = $1', [c.req.param('id')])
+  return c.json({ ok: true })
+})
+@@ app h28-table-lost | unauthenticated-write, not judged
+@@ file package.json
+{
+  "name": "table-lost",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "pg": "8.13.1"
+  }
+}
+@@ file src/auth.ts = s1
+@@ file src/db.ts = s2
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { routes } from './routes'
+
+const app = new Hono()
+app.get('/health', (c) => c.text('ok'))
+
+for (const [prefix, defs] of Object.entries(Object.groupBy(routes, (r) => r.tag))) {
+  const router = new Hono()
+  for (const d of defs ?? []) router.on(d.method, d.path, d.handler)
+  app.route(`/${prefix}`, router)
+}
+
+export default app
+@@ file src/routes.ts
+import type { Handler } from 'hono'
+import { pool } from './db'
+
+const removePost: Handler = async (c) => {
+  await pool.query('DELETE FROM posts WHERE id = $1', [c.req.param('id')])
+  return c.json({ ok: true })
+}
+
+export const routes = [
+  { tag: 'posts', method: 'DELETE', path: '/:id', handler: removePost },
+]
+@@ app h29-tospliced | unauthenticated-write, not judged
+@@ file package.json
+{
+  "name": "tospliced",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "pg": "8.13.1"
+  }
+}
+@@ file src/auth.ts = s1
+@@ file src/db.ts = s2
+@@ file src/index.ts
+import { Hono, type Handler } from 'hono'
+import { pool } from './db'
+
+const remove: Handler = async (c) => {
+  await pool.query('DELETE FROM posts WHERE id = $1', [c.req.param('id')])
+  return c.json({ ok: true })
+}
+const list: Handler = async (c) => c.json((await pool.query('SELECT id FROM posts LIMIT 50')).rows)
+
+const defs = new Set([
+  { method: 'GET', path: '/posts', handler: list },
+  { method: 'DELETE', path: '/posts/:id', handler: remove },
+])
+
+const app = new Hono()
+app.get('/health', (c) => c.text('ok'))
+for (const d of defs) app.on(d.method, d.path, d.handler)
+
+export default app
+@@ app h30-manifest-paths | unauthenticated-write
+@@ file package.json
+{
+  "name": "manifest-paths",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "pg": "8.13.1"
+  }
+}
+@@ file src/auth.ts = s1
+@@ file src/db.ts = s2
+@@ file src/index.ts
+import { Hono, type Handler } from 'hono'
+import { pool } from './db'
+
+const handlers = new Map<Handler, { method: string; path: string }>()
+const removePost: Handler = async (c) => {
+  await pool.query('DELETE FROM posts WHERE id = $1', [c.req.param('id')])
+  return c.json({ ok: true })
+}
+handlers.set(removePost, { method: 'DELETE', path: '/posts/:id' })
+
+const app = new Hono()
+app.get('/health', (c) => c.text('ok'))
+handlers.forEach((meta, handler) => app.on(meta.method, meta.path, handler))
+
+export default app
+@@ app h32-res-assign | unauthenticated-write
+@@ file package.json
+{
+  "name": "res-assign",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "pg": "8.13.1"
+  }
+}
+@@ file src/auth.ts = s1
+@@ file src/db.ts = s2
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { pool } from './db'
+
+const app = new Hono()
+app.get('/health', (c) => c.text('ok'))
+app.delete('/posts/:id', async (c, next) => {
+  await pool.query('DELETE FROM posts WHERE id = $1', [c.req.param('id')])
+  c.res = c.json({ ok: true })
+  await next()
+})
+app.notFound((c) => c.json({ error: 'Not found' }, 404))
+
+export default app
+@@ app h36-worker-also-called | unauthenticated-write
+@@ file package.json
+{"name":"acme","private":true,"workspaces":["workers/*"],"dependencies":{"hono":"4.13.28","pg":"8.13.1"}}
+@@ file src/auth.ts = s1
+@@ file src/db.ts = s2
+@@ file workers/gateway/src/index.ts
+import { Hono } from 'hono'
+import { requireUser, type Env } from '../../../src/auth'
+import posts from '../../posts/src/index'
+
+const app = new Hono<Env>()
+app.use(requireUser)
+app.all('/posts/*', (c) => posts.fetch(c.req.raw, c.env))
+
+export default app
+@@ file workers/gateway/wrangler.toml
+name = "gateway"
+main = "src/index.ts"
+route = "api.acme.dev/*"
+@@ file workers/posts/src/index.ts
+import { Hono } from 'hono'
+import { pool } from '../../../src/db'
+
+const app = new Hono()
+app.delete('/posts/:id', async (c) => {
+  await pool.query('DELETE FROM posts WHERE id = $1', [c.req.param('id')])
+  return c.json({ ok: true })
+})
+
+export default app
+@@ file workers/posts/wrangler.toml
+name = "posts"
+main = "src/index.ts"
+route = "posts.acme.dev/*"
+@@ app h37-deny-catchall404 | deny-by-default
+@@ file package.json
+{
+  "name": "deny-catchall404",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "pg": "8.13.1"
+  }
+}
+@@ file src/auth.ts = s1
+@@ file src/db.ts = s2
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { pool } from './db'
+import { requireUser, type Env } from './auth'
+const app = new Hono<Env>()
+app.use('/account/*', requireUser)
+app.get('/account/me', (c) => c.json({ id: c.get('userId') }))
+app.get('/invoices/:id', async (c) => {
+  const { rows } = await pool.query('SELECT * FROM invoices WHERE id = $1', [c.req.param('id')])
+  return c.json(rows[0])
+})
+app.all('*', (c) => c.json({ error: 'Not found' }, 404))
+export default app
+@@ app h38-routepath-list | unauthenticated-write
+@@ file package.json
+{
+  "name": "routepath-list",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "pg": "8.13.1"
+  }
+}
+@@ file src/auth.ts = s1
+@@ file src/db.ts = s2
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { pool } from './db'
+import { requireUser, type Env } from './auth'
+
+const PROTECTED = ['/posts/:id', '/account']
+
+const app = new Hono<Env>()
+app.use(async (c, next) => {
+  if (!PROTECTED.includes(c.req.routePath)) return next()
+  return requireUser(c, next)
+})
+app.delete('/posts/:id', async (c) => {
+  await pool.query('DELETE FROM posts WHERE id = $1', [c.req.param('id')])
+  return c.json({ ok: true })
+})
+export default app
+@@ app h39-async-setup | unauthenticated-write
+@@ file package.json
+{
+  "name": "async-setup",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "pg": "8.13.1",
+    "jose": "5.9.6"
+  }
+}
+@@ file src/auth.ts = s1
+@@ file src/db.ts = s2
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { createRemoteJWKSet, jwtVerify } from 'jose'
+import { pool } from './db'
+
+const app = new Hono()
+
+async function setupAuth() {
+  const res = await fetch(`${process.env.ISSUER}/.well-known/openid-configuration`)
+  const { jwks_uri } = await res.json()
+  const keys = createRemoteJWKSet(new URL(jwks_uri))
+  app.use('/api/*', async (c, next) => {
+    try {
+      await jwtVerify(c.req.header('Authorization')?.slice(7) ?? '', keys)
+    } catch {
+      return c.json({ error: 'Unauthorized' }, 401)
+    }
+    await next()
+  })
+}
+
+setupAuth()
+
+app.delete('/api/posts/:id', async (c) => {
+  await pool.query('DELETE FROM posts WHERE id = $1', [c.req.param('id')])
+  return c.json({ ok: true })
+})
+
+export default app
+@@ app h41-guard-after-handler | unauthenticated-write
+@@ file package.json
+{
+  "name": "guard-after-handler",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "pg": "8.13.1"
+  }
+}
+@@ file src/auth.ts = s1
+@@ file src/db.ts = s2
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { pool } from './db'
+import { requireUser, type Env } from './auth'
+const app = new Hono<Env>()
+app.delete('/posts/:id', async (c) => {
+  await pool.query('DELETE FROM posts WHERE id = $1', [c.req.param('id')])
+  return c.json({ ok: true })
+}, requireUser)
+export default app
+@@ app h42-base-class-table | unauthenticated-write, not judged
+@@ file package.json
+{
+  "name": "base-class-table",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "pg": "8.13.1"
+  }
+}
+@@ file src/auth.ts = s1
+@@ file src/controller.ts
+import { Hono, type Handler } from 'hono'
+
+export type Route = { method: string; path: string; handler: Handler }
+
+export abstract class Controller {
+  static routes: Route[] = []
+  readonly router = new Hono()
+  constructor() {
+    for (const r of (this.constructor as typeof Controller).routes) this.router.on(r.method, r.path, r.handler)
+  }
+}
+@@ file src/db.ts = s2
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { Posts } from './posts'
+
+const app = new Hono()
+app.get('/health', (c) => c.text('ok'))
+app.route('/posts', new Posts().router)
+
+export default app
+@@ file src/posts.ts
+import { Controller } from './controller'
+import { pool } from './db'
+
+export class Posts extends Controller {
+  static routes = [
+    { method: 'DELETE', path: '/:id', handler: async (c) => {
+  await pool.query('DELETE FROM posts WHERE id = $1', [c.req.param('id')])
+  return c.json({ ok: true })
+} },
+  ]
+}
+@@ app h43-router-class-separate | unauthenticated-write
+@@ file package.json
+{
+  "name": "router-class-separate",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "pg": "8.13.1"
+  }
+}
+@@ file src/db.ts = s2
+@@ file src/health.ts = s7
+@@ file src/index.ts
+import { Router } from './lib/router'
+import { removePost } from './repo'
+
+const app = new Router()
+app.delete('/posts/:id', async (c) => {
+  await removePost(c.req.param('id'))
+  return c.json({ ok: true })
+})
+
+export default app
+@@ file src/lib/router.ts
+import { Hono } from 'hono'
+import { requestId } from 'hono/request-id'
+
+export class Router extends Hono {
+  constructor() {
+    super({ strict: false })
+    this.use(requestId())
+  }
+}
+@@ file src/repo.ts = s8
+@@ app h44-factory-alias | unauthenticated-write
+@@ file package.json
+{
+  "name": "factory-alias",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "pg": "8.13.1"
+  }
+}
+@@ file src/db.ts = s2
+@@ file src/health.ts = s7
+@@ file src/index.ts
+import { router } from './lib/http'
+import { removePost } from './repo'
+
+const api = router()
+api.delete('/posts/:id', async (c) => {
+  await removePost(c.req.param('id'))
+  return c.json({ ok: true })
+})
+
+export default api
+@@ file src/lib/http.ts
+import { Hono as BaseHono } from 'hono'
+import { cors } from 'hono/cors'
+
+export const router = () => {
+  const r = new BaseHono()
+  r.use(cors({ origin: 'https://app.acme.dev' }))
+  return r
+}
+@@ file src/repo.ts = s8
+@@ app h46-deny-status-word | deny-by-default
+@@ file package.json
+{
+  "name": "deny-status-word",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "pg": "8.13.1"
+  }
+}
+@@ file src/auth.ts = s1
+@@ file src/db.ts = s2
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { pool } from './db'
+import { requireUser, type Env } from './auth'
+const app = new Hono<Env>()
+app.use('/account/*', requireUser)
+app.get('/account/me', (c) => c.json({ id: c.get('userId') }))
+app.get('/v1/docs/:id', async (c) => {
+  const { rows } = await pool.query('SELECT title, body FROM documents WHERE id = $1', [c.req.param('id')])
+  return c.json(rows[0])
+})
+export default app
+@@ app h48-proto-scan | unauthenticated-write, not judged
+@@ file package.json
+{
+  "name": "proto-scan",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "pg": "8.13.1"
+  }
+}
+@@ file src/auth.ts = s1
+@@ file src/db.ts = s2
+@@ file src/index.ts
+import { Hono, type Context } from 'hono'
+import { pool } from './db'
+
+class Posts {
+  async 'GET /posts'(c: Context) {
+    return c.json((await pool.query('SELECT id FROM posts LIMIT 50')).rows)
+  }
+  async 'DELETE /posts/:id'(c: Context) {
+    await pool.query('DELETE FROM posts WHERE id = $1', [c.req.param('id')])
+    return c.json({ ok: true })
+  }
+}
+
+const app = new Hono()
+app.get('/health', (c) => c.text('ok'))
+
+const posts = new Posts() as any
+for (const key of Object.getOwnPropertyNames(Posts.prototype)) {
+  const [method, path] = key.split(' ')
+  if (path) app.on(method, path, (c) => posts[key](c))
+}
+
+export default app
+@@ app h50-nested-tree | unauthenticated-write, not judged
+@@ file package.json
+{
+  "name": "nested-tree",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "pg": "8.13.1"
+  }
+}
+@@ file src/auth.ts = s1
+@@ file src/db.ts = s2
+@@ file src/index.ts
+import { Hono, type Handler } from 'hono'
+import { pool } from './db'
+
+type Node = { path: string; delete?: Handler; get?: Handler; children?: Node[] }
+
+const tree: Node = {
+  path: '/',
+  get: (c) => c.text('ok'),
+  children: [{
+    path: '/v1',
+    children: [{
+      path: '/posts',
+      children: [{
+        path: '/:id',
+        delete: async (c) => {
+          await pool.query('DELETE FROM posts WHERE id = $1', [c.req.param('id')])
+          return c.json({ ok: true })
+        },
+      }],
+    }],
+  }],
+}
+
+function build(node: Node): Hono {
+  const app = new Hono()
+  if (node.get) app.get('/', node.get)
+  if (node.delete) app.delete('/', node.delete)
+  for (const child of node.children ?? []) app.route(child.path, build(child))
+  return app
+}
+
+export default build(tree)
+@@ app h51-static-getter | unauthenticated-write
+@@ file package.json
+{
+  "name": "static-getter",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "pg": "8.13.1"
+  }
+}
+@@ file src/auth.ts = s1
+@@ file src/db.ts = s2
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { PostsController } from './posts'
+
+const app = new Hono()
+app.get('/health', (c) => c.text('ok'))
+PostsController.routes.forEach((r) => app.on(r.method, r.path, r.handler))
+
+export default app
+@@ file src/posts.ts
+import type { Context } from 'hono'
+import { pool } from './db'
+
+export class PostsController {
+  static get routes() {
+    return [{ method: 'DELETE', path: '/posts/:id', handler: PostsController.remove }]
+  }
+
+  static async remove(c: Context) {
+    await pool.query('DELETE FROM posts WHERE id = $1', [c.req.param('id')])
+    return c.json({ ok: true })
+  }
+}
+@@ app h52-namespace-plugins | unauthenticated-write
+@@ file package.json
+{
+  "name": "namespace-plugins",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "pg": "8.13.1"
+  }
+}
+@@ file src/auth.ts = s1
+@@ file src/db.ts = s2
+@@ file src/handlers.ts
+import type { Context } from 'hono'
+import { pool } from './db'
+
+export const removePost = async (c: Context) => {
+  await pool.query('DELETE FROM posts WHERE id = $1', [c.req.param('id')])
+  return c.json({ ok: true })
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import * as plugins from './plugins'
+
+const app = new Hono()
+app.get('/health', (c) => c.text('ok'))
+for (const plugin of Object.values(plugins)) plugin(app)
+
+export default app
+@@ file src/plugins/index.ts
+export * from './posts'
+@@ file src/plugins/posts.ts
+import type { App } from '../types'
+import { removePost } from '../handlers'
+
+export const posts = (r: App) => {
+  r.delete('/posts/:id', removePost)
+}
+@@ file src/types.ts
+import type { Hono } from 'hono'
+
+export type App = Hono
+@@ app h53-feature-flags | unauthenticated-write
+@@ file package.json
+{
+  "name": "feature-flags",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "pg": "8.13.1"
+  }
+}
+@@ file src/auth.ts = s1
+@@ file src/db.ts = s2
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { pool } from './db'
+import { requireUser, type Env } from './auth'
+
+function when(flag: boolean, setup: () => void) {
+  if (flag) setup()
+}
+
+const app = new Hono<Env>()
+
+when(process.env.FEATURE_COMMENTS === '1', () => {
+  app.use('/api/*', requireUser)
+  app.get('/api/comments/mine', async (c) => c.json((await pool.query('SELECT id FROM comments WHERE user_id = $1', [c.get('userId')])).rows))
+})
+
+when(process.env.FEATURE_POSTS === '1', () => {
+  app.delete('/api/posts/:id', async (c) => {
+  await pool.query('DELETE FROM posts WHERE id = $1', [c.req.param('id')])
+  return c.json({ ok: true })
+})
+})
+
+export default app
+@@ app h54-set-foreach | unauthenticated-write
+@@ file package.json
+{
+  "name": "set-foreach",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "pg": "8.13.1"
+  }
+}
+@@ file src/auth.ts = s1
+@@ file src/db.ts = s2
+@@ file src/index.ts
+import { Hono, type Handler } from 'hono'
+import { pool } from './db'
+
+const routers = new Set<(app: Hono) => unknown>()
+routers.add((r) => r.delete('/posts/:id', removePost))
+
+const removePost: Handler = async (c) => {
+  await pool.query('DELETE FROM posts WHERE id = $1', [c.req.param('id')])
+  return c.json({ ok: true })
+}
+
+const app = new Hono()
+app.get('/health', (c) => c.text('ok'))
+routers.forEach((register) => register(app))
+
+export default app
+@@ app s01-entry-order | silent
+@@ file package.json = s4
+@@ file src/app.ts = s5
+@@ file src/auth.ts = s1
+@@ file src/db.ts = s2
+@@ file src/posts.ts
+import { app } from './app'
+import { pool } from './db'
+
+app.delete('/api/posts/:id', async (c) => {
+  await pool.query('DELETE FROM posts WHERE id = $1 AND user_id = $2', [c.req.param('id'), c.get('userId')])
+  return c.json({ ok: true })
+})
+@@ file src/server.ts
+import { app } from './app'
+import './session-guard'
+import './posts'
+
+export default { port: 3000, fetch: app.fetch }
+@@ file src/session-guard.ts = s6
+@@ app s02-worker-fetch-guard | silent
+@@ file package.json
+{
+  "name": "worker-fetch-guard",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "pg": "8.13.1"
+  }
+}
+@@ file src/auth.ts = s1
+@@ file src/db.ts = s2
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { timingSafeEqual } from 'node:crypto'
+import { pool } from './db'
+
+type Bindings = { ADMIN_TOKEN: string }
+
+const app = new Hono<{ Bindings: Bindings }>()
+app.delete('/posts/:id', async (c) => {
+  await pool.query('DELETE FROM posts WHERE id = $1', [c.req.param('id')])
+  return c.json({ ok: true })
+})
+
+function authorized(request: Request, env: Bindings) {
+  const given = Buffer.from(request.headers.get('Authorization') ?? '')
+  const want = Buffer.from(`Bearer ${env.ADMIN_TOKEN}`)
+  return given.length === want.length && timingSafeEqual(given, want)
+}
+
+export default {
+  async fetch(request: Request, env: Bindings, ctx: ExecutionContext) {
+    if (!authorized(request, env)) return new Response('Unauthorized', { status: 401 })
+    return app.fetch(request, env, ctx)
+  },
+}
+@@ app s03-next-middleware | silent
+@@ file package.json
+{"name":"web","dependencies":{"next":"15.1.0","hono":"4.13.28","next-auth":"5.0.0-beta.25","pg":"8.13.1"}}
+@@ file src/app/api/[[...route]]/route.ts
+import { Hono } from 'hono'
+import { handle } from 'hono/vercel'
+import { pool } from '../../../db'
+
+const app = new Hono().basePath('/api')
+
+app.delete('/announcements/:id', async (c) => {
+  await pool.query('DELETE FROM announcements WHERE id = $1', [c.req.param('id')])
+  return c.json({ ok: true })
+})
+
+export const DELETE = handle(app)
+@@ file src/auth.ts
+import NextAuth from 'next-auth'
+import GitHub from 'next-auth/providers/github'
+
+export const { handlers, auth } = NextAuth({ providers: [GitHub] })
+@@ file src/db.ts = s2
+@@ file src/middleware.ts
+import { NextResponse } from 'next/server'
+import { auth } from './auth'
+
+export default auth((req) => {
+  if (!req.auth) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+})
+
+export const config = { matcher: ['/api/:path*'] }
+@@ app s04-pages-middleware | silent
+@@ file functions/api/[[route]].ts
+import { Hono } from 'hono'
+import { handle } from 'hono/cloudflare-pages'
+import { pool } from '../../src/db'
+
+const app = new Hono().basePath('/api')
+app.delete('/posts/:id', async (c) => {
+  await pool.query('DELETE FROM posts WHERE id = $1', [c.req.param('id')])
+  return c.json({ ok: true })
+})
+
+export const onRequest = handle(app)
+@@ file functions/api/_middleware.ts
+import cloudflareAccessPlugin from '@cloudflare/pages-plugin-cloudflare-access'
+
+export const onRequest = cloudflareAccessPlugin({
+  domain: 'https://acme.cloudflareaccess.com',
+  aud: '4714c1358e65fe4b408ad6d432a5f878f08194bdb4752441fd56faefa9b2b6f2',
+})
+@@ file package.json
+{
+  "name": "pages-middleware",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "pg": "8.13.1"
+  }
+}
+@@ file src/db.ts = s2
+@@ app s05-readdir-routes | silent
+@@ file package.json
+{
+  "name": "readdir-routes",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "pg": "8.13.1"
+  }
+}
+@@ file src/auth.ts = s1
+@@ file src/db.ts = s2
+@@ file src/index.ts
+import { readdirSync } from 'node:fs'
+import { Hono } from 'hono'
+import { requireUser, type Env } from './auth'
+
+const app = new Hono<Env>()
+app.use('*', requireUser)
+
+for (const file of readdirSync(new URL('./routes', import.meta.url))) {
+  const { default: router } = await import(`./routes/${file}`)
+  app.route(`/${file.replace(/\.[jt]s$/, '')}`, router)
+}
+
+export default app
+@@ file src/routes/posts.ts = s9
+@@ app s06-getRoutingPath | silent
+@@ file package.json
+{
+  "name": "getRoutingPath",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "pg": "8.13.1",
+    "@hono/zod-openapi": "0.18.3",
+    "zod": "3.24.1"
+  }
+}
+@@ file src/auth.ts = s1
+@@ file src/db.ts = s2
+@@ file src/index.ts
+import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi'
+import { pool } from './db'
+import { requireUser, type Env } from './auth'
+
+const route = createRoute({
+  method: 'delete',
+  path: '/posts/{id}',
+  request: { params: z.object({ id: z.string().uuid() }) },
+  responses: { 200: { description: 'Deleted' } },
+})
+
+const app = new OpenAPIHono<Env>()
+app.use(route.getRoutingPath(), requireUser)
+app.openapi(route, async (c) => {
+  await pool.query('DELETE FROM posts WHERE id = $1 AND user_id = $2', [c.req.valid('param').id, c.get('userId')])
+  return c.json({ ok: true }, 200)
+})
+
+export default app
+@@ app s07-glob-routes | silent
+@@ file package.json
+{
+  "name": "glob-routes",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "pg": "8.13.1"
+  }
+}
+@@ file src/auth.ts = s1
+@@ file src/db.ts = s2
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { requireUser, type Env } from './auth'
+
+const app = new Hono<Env>()
+app.use('/api/*', requireUser)
+
+const modules = import.meta.glob<{ default: Hono<Env> }>('./routes/*.ts', { eager: true })
+for (const [path, mod] of Object.entries(modules)) {
+  app.route(`/api/${path.slice(9, -3)}`, mod.default)
+}
+
+export default app
+@@ file src/routes/posts.ts = s9
+@@ app s08-namespace-values | silent
+@@ file package.json
+{
+  "name": "namespace-values",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "pg": "8.13.1"
+  }
+}
+@@ file src/auth.ts = s1
+@@ file src/db.ts = s2
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { requireUser, type Env } from './auth'
+import * as routers from './routes'
+
+const app = new Hono<Env>()
+app.use(requireUser)
+for (const [name, router] of Object.entries(routers)) app.route(`/${name}`, router)
+
+export default app
+@@ file src/routes/index.ts
+export { posts } from './posts'
+@@ file src/routes/posts.ts
+import { Hono } from 'hono'
+import { pool } from '../db'
+import type { Env } from '../auth'
+
+export const posts = new Hono<Env>()
+posts.delete('/:id', async (c) => {
+  await pool.query('DELETE FROM posts WHERE id = $1 AND user_id = $2', [c.req.param('id'), c.get('userId')])
+  return c.json({ ok: true })
+})
+@@ app s09-lazy-import | silent
+@@ file package.json
+{
+  "name": "lazy-import",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "pg": "8.13.1"
+  }
+}
+@@ file src/auth.ts = s1
+@@ file src/db.ts = s2
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { requireUser, type Env } from './auth'
+
+const app = new Hono<Env>()
+app.all('/posts/*', requireUser, async (c) => {
+  const { posts } = await import('./posts')
+  return posts.fetch(c.req.raw, { userId: c.get('userId') })
+})
+
+export default app
+@@ file src/posts.ts
+import { Hono } from 'hono'
+import { pool } from './db'
+
+export const posts = new Hono<{ Bindings: { userId: string } }>().basePath('/posts')
+posts.delete('/:id', async (c) => {
+  await pool.query('DELETE FROM posts WHERE id = $1 AND user_id = $2', [c.req.param('id'), c.env.userId])
+  return c.json({ ok: true })
+})
+@@ app s10-sort-order | silent
+@@ file package.json = s3
+@@ file src/auth.ts = s1
+@@ file src/db.ts = s2
+@@ file src/index.ts
+import type { MiddlewareHandler } from 'hono'
+import { Hono } from 'hono'
+import { requireUser, type Env } from './auth'
+import { pool } from './db'
+
+const setup = [
+  { order: 20, run: (app: Hono<Env>) => app.delete('/posts/:id', async (c) => {
+  await pool.query('DELETE FROM posts WHERE id = $1 AND user_id = $2', [c.req.param('id'), c.get('userId')])
+  return c.json({ ok: true })
+}) },
+  { order: 10, run: (app: Hono<Env>) => app.use(requireUser) },
+]
+
+const app = new Hono<Env>()
+setup.sort((a, b) => a.order - b.order).forEach((s) => s.run(app))
+
+export default app
+@@ app s11-bun-serve-guard | silent
+@@ file package.json
+{
+  "name": "bun-serve-guard",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "pg": "8.13.1",
+    "jose": "5.9.6"
+  }
+}
+@@ file src/auth.ts = s1
+@@ file src/db.ts = s2
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwtVerify } from 'jose'
+import { pool } from './db'
+
+const app = new Hono()
+app.delete('/posts/:id', async (c) => {
+  await pool.query('DELETE FROM posts WHERE id = $1', [c.req.param('id')])
+  return c.json({ ok: true })
+})
+
+const secret = new TextEncoder().encode(process.env.JWT_SECRET!)
+
+Bun.serve({
+  port: 3000,
+  async fetch(req) {
+    const token = req.headers.get('Authorization')?.slice(7) ?? ''
+    try {
+      await jwtVerify(token, secret)
+    } catch {
+      return new Response('Unauthorized', { status: 401 })
+    }
+    return app.fetch(req)
+  },
+})
+@@ app s17-static-gateway | silent
+@@ file package.json
+{
+  "name": "static-gateway",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "pg": "8.13.1"
+  }
+}
+@@ file src/api.ts
+import { Hono } from 'hono'
+import { pool } from './db'
+
+export const api = new Hono()
+api.delete('/posts/:id', async (c) => {
+  await pool.query('DELETE FROM posts WHERE id = $1', [c.req.param('id')])
+  return c.json({ ok: true })
+})
+@@ file src/auth.ts = s1
+@@ file src/db.ts = s2
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { requireUser, type Env } from './auth'
+import { api } from './api'
+
+const app = new Hono<Env>()
+app.use(requireUser)
+app.all('*', (c) => api.fetch(c.req.raw, c.env))
+
+export default app
+@@ app s18-set-has-path | silent
+@@ file package.json
+{
+  "name": "set-has-path",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "pg": "8.13.1"
+  }
+}
+@@ file src/auth.ts = s1
+@@ file src/db.ts = s2
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { pool } from './db'
+import { requireUser, type Env } from './auth'
+
+const PUBLIC = new Set(['/', '/health', '/auth/login'])
+
+const app = new Hono<Env>()
+app.use(async (c, next) => {
+  if (PUBLIC.has(c.req.path)) return next()
+  return requireUser(c, next)
+})
+app.get('/health', (c) => c.text('ok'))
+app.delete('/posts/:id', async (c) => {
+  await pool.query('DELETE FROM posts WHERE id = $1 AND user_id = $2', [c.req.param('id'), c.get('userId')])
+  return c.json({ ok: true })
+})
+export default app
+@@ app s20-path-segment | silent
+@@ file package.json
+{
+  "name": "path-segment",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "pg": "8.13.1"
+  }
+}
+@@ file src/auth.ts = s1
+@@ file src/db.ts = s2
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { pool } from './db'
+import { requireUser, type Env } from './auth'
+const app = new Hono<Env>()
+app.use(async (c, next) => {
+  const [, area] = c.req.path.split('/')
+  if (area === 'public' || area === 'health') return next()
+  return requireUser(c, next)
+})
+app.get('/health', (c) => c.text('ok'))
+app.delete('/posts/:id', async (c) => {
+  await pool.query('DELETE FROM posts WHERE id = $1 AND user_id = $2', [c.req.param('id'), c.get('userId')])
+  return c.json({ ok: true })
+})
+export default app
+@@ app s22-regexp-list | silent
+@@ file package.json
+{
+  "name": "regexp-list",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "pg": "8.13.1"
+  }
+}
+@@ file src/auth.ts = s1
+@@ file src/db.ts = s2
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { pool } from './db'
+import { requireUser, type Env } from './auth'
+
+const PUBLIC = [/^\/health$/, /^\/auth\/(login|callback)$/]
+
+const app = new Hono<Env>()
+app.use(async (c, next) => {
+  if (PUBLIC.some((re) => re.test(c.req.path))) return next()
+  return requireUser(c, next)
+})
+app.get('/health', (c) => c.text('ok'))
+app.delete('/posts/:id', async (c) => {
+  await pool.query('DELETE FROM posts WHERE id = $1 AND user_id = $2', [c.req.param('id'), c.get('userId')])
+  return c.json({ ok: true })
+})
+export default app
+@@ app s23-mount-guarded | silent
+@@ file package.json
+{
+  "name": "mount-guarded",
+  "type": "module",
+  "dependencies": {
+    "hono": "5.0.5",
+    "pg": "8.13.1"
+  }
+}
+@@ file src/auth.ts = s1
+@@ file src/db.ts = s2
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { mount } from 'hono/mount'
+import { requireUser, type Env } from './auth'
+import { posts } from './posts'
+
+const app = new Hono<Env>()
+app.use(requireUser)
+app.all('/posts/*', mount(posts.fetch))
+
+export default app
+@@ file src/posts.ts
+import { Hono } from 'hono'
+import { pool } from './db'
+
+export const posts = new Hono()
+posts.delete('/:id', async (c) => {
+  await pool.query('DELETE FROM posts WHERE id = $1', [c.req.param('id')])
+  return c.json({ ok: true })
+})
+@@ app s24-override-route | silent
+@@ file package.json
+{
+  "name": "override-route",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "pg": "8.13.1"
+  }
+}
+@@ file src/auth.ts = s1
+@@ file src/db.ts = s2
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { Secured } from './secured'
+import { pool } from './db'
+import type { Env } from './auth'
+
+const posts = new Hono<Env>()
+posts.delete('/:id', async (c) => {
+  await pool.query('DELETE FROM posts WHERE id = $1 AND user_id = $2', [c.req.param('id'), c.get('userId')])
+  return c.json({ ok: true })
+})
+
+const app = new Secured()
+app.route('/posts', posts)
+
+export default app
+@@ file src/secured.ts
+import { Hono } from 'hono'
+import { requireUser, type Env } from './auth'
+
+export class Secured extends Hono<Env> {
+  override route(path: string, sub: any): any {
+    this.use(`${path}/*`, requireUser)
+    return super.route(path, sub)
+  }
+}
+@@ app s25-same-regexp | silent
+@@ file package.json
+{
+  "name": "same-regexp",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "pg": "8.13.1"
+  }
+}
+@@ file src/auth.ts = s1
+@@ file src/db.ts = s2
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { pool } from './db'
+import { requireUser, type Env } from './auth'
+const app = new Hono<Env>()
+app.use('/users/:id{[0-9]+}/*', requireUser)
+app.delete('/users/:userId{\\d+}/posts/:id', async (c) => {
+  await pool.query('DELETE FROM posts WHERE id = $1 AND user_id = $2', [c.req.param('id'), c.get('userId')])
+  return c.json({ ok: true })
+})
+export default app
+@@ app s26-env-prefix | silent
+@@ file package.json
+{
+  "name": "env-prefix",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "pg": "8.13.1"
+  }
+}
+@@ file src/auth.ts = s1
+@@ file src/db.ts = s2
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { pool } from './db'
+import { requireUser, type Env } from './auth'
+const PREFIX = process.env.API_PREFIX ?? '/api'
+
+const posts = new Hono<Env>()
+posts.delete('/:id', async (c) => {
+  await pool.query('DELETE FROM posts WHERE id = $1 AND user_id = $2', [c.req.param('id'), c.get('userId')])
+  return c.json({ ok: true })
+})
+
+const app = new Hono<Env>()
+app.use(`${PREFIX}/*`, requireUser)
+app.route(`${PREFIX}/posts`, posts)
+export default app
+@@ app s27-node-http-guard | silent
+@@ file package.json
+{
+  "name": "node-http-guard",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "pg": "8.13.1",
+    "@hono/node-server": "1.13.7",
+    "jsonwebtoken": "9.0.2"
+  }
+}
+@@ file src/auth.ts = s1
+@@ file src/db.ts = s2
+@@ file src/index.ts
+import { createServer } from 'node:http'
+import { getRequestListener } from '@hono/node-server'
+import { Hono } from 'hono'
+import jwt from 'jsonwebtoken'
+import { pool } from './db'
+
+const app = new Hono()
+app.delete('/posts/:id', async (c) => {
+  await pool.query('DELETE FROM posts WHERE id = $1', [c.req.param('id')])
+  return c.json({ ok: true })
+})
+
+const listener = getRequestListener(app.fetch)
+
+createServer((req, res) => {
+  try {
+    jwt.verify(req.headers.authorization?.slice(7) ?? '', process.env.JWT_SECRET!, { algorithms: ['HS256'] })
+  } catch {
+    res.writeHead(401).end()
+    return
+  }
+  return listener(req, res)
+}).listen(3000)
+@@ app s28-matched-exact | silent
+@@ file package.json
+{
+  "name": "matched-exact",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "pg": "8.13.1"
+  }
+}
+@@ file src/auth.ts = s1
+@@ file src/db.ts = s2
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { pool } from './db'
+import { requireUser, type Env } from './auth'
+const app = new Hono<Env>()
+app.use(async (c, next) => {
+  if (/^\/(health|auth\/login)$/.test(c.req.path)) return next()
+  return requireUser(c, next)
+})
+app.get('/health', (c) => c.text('ok'))
+app.delete('/posts/:id', async (c) => {
+  await pool.query('DELETE FROM posts WHERE id = $1 AND user_id = $2', [c.req.param('id'), c.get('userId')])
+  return c.json({ ok: true })
+})
+export default app

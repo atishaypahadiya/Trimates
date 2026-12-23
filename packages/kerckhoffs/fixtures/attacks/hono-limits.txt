@@ -1,0 +1,2388 @@
+@@ shared s1
+name = "app"
+main = "src/index.ts"
+compatibility_date = "2026-01-01"
+@@ shared s2
+const docs = ['a', 'b']
+export const search = (q: string) => docs.filter((d) => d.includes(q))
+@@ shared s3
+{"type": "module", "dependencies": {"hono": "4.13.28"}}
+@@ shared s4
+import { Pool } from 'pg'
+export const pool = new Pool({ connectionString: process.env.DATABASE_URL })
+@@ shared s5
+import Redis from 'ioredis'
+export const redis = new Redis(process.env.REDIS_URL!)
+@@ app c01-xff0 | limiter-spoofable-key
+@@ file package.json
+{
+ "name": "c01-xff0",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "hono-rate-limiter": "*",
+  "@hono/node-server": "*",
+  "openai": "*"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { rateLimiter } from 'hono-rate-limiter'
+import { getConnInfo } from '@hono/node-server/conninfo'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+const app = new Hono()
+app.use('/api/*', rateLimiter({ windowMs: 60_000, limit: 10, keyGenerator: (c) => c.req.header('x-forwarded-for')?.split(',')[0].trim() ?? '' }))
+app.post('/api/ask', async (c) => {
+  const { q } = await c.req.json()
+  if (typeof q !== 'string' || q.length > 2000) return c.json({ error: 'bad' }, 400)
+  const r = await openai.responses.create({ model: 'gpt-4o-mini', input: q })
+  return c.json({ a: r.output_text })
+})
+export default app
+@@ app c04-headerobj | limiter-spoofable-key
+@@ file package.json
+{
+ "name": "c04-headerobj",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "hono-rate-limiter": "*",
+  "@hono/node-server": "*",
+  "openai": "*"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { rateLimiter } from 'hono-rate-limiter'
+import { getConnInfo } from '@hono/node-server/conninfo'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+const app = new Hono()
+app.use('/api/*', rateLimiter({ windowMs: 60_000, limit: 10, keyGenerator: (c) => c.req.header()['x-forwarded-for'] ?? '' }))
+app.post('/api/ask', async (c) => {
+  const { q } = await c.req.json()
+  if (typeof q !== 'string' || q.length > 2000) return c.json({ error: 'bad' }, 400)
+  const r = await openai.responses.create({ model: 'gpt-4o-mini', input: q })
+  return c.json({ a: r.output_text })
+})
+export default app
+@@ app c08-destruct | limiter-spoofable-key
+@@ file package.json
+{
+ "name": "c08-destruct",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "hono-rate-limiter": "*",
+  "@hono/node-server": "*",
+  "openai": "*"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { rateLimiter } from 'hono-rate-limiter'
+import { getConnInfo } from '@hono/node-server/conninfo'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+function clientIp(req: Request) {
+  for (const h of ['x-real-ip', 'x-forwarded-for']) {
+    const v = req.headers.get(h)
+    if (v) return v.split(',')[0]
+  }
+  return 'unknown'
+}
+const app = new Hono()
+app.use('/api/*', rateLimiter({ windowMs: 60_000, limit: 10, keyGenerator: (c) => clientIp(c.req.raw) }))
+app.post('/api/ask', async (c) => {
+  const { q } = await c.req.json()
+  if (typeof q !== 'string' || q.length > 2000) return c.json({ error: 'bad' }, 400)
+  const r = await openai.responses.create({ model: 'gpt-4o-mini', input: q })
+  return c.json({ a: r.output_text })
+})
+export default app
+@@ app c10-query | limiter-spoofable-key
+@@ file package.json
+{
+ "name": "c10-query",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "hono-rate-limiter": "*",
+  "@hono/node-server": "*",
+  "openai": "*"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { rateLimiter } from 'hono-rate-limiter'
+import { getConnInfo } from '@hono/node-server/conninfo'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+const app = new Hono()
+app.use('/api/*', rateLimiter({ windowMs: 60_000, limit: 10, keyGenerator: (c) => c.req.query('session') ?? '' }))
+app.post('/api/ask', async (c) => {
+  const { q } = await c.req.json()
+  if (typeof q !== 'string' || q.length > 2000) return c.json({ error: 'bad' }, 400)
+  const r = await openai.responses.create({ model: 'gpt-4o-mini', input: q })
+  return c.json({ a: r.output_text })
+})
+export default app
+@@ app d04-payloadlimit | costly-unlimited, not judged
+@@ file package.json
+{
+ "name": "d04-payloadlimit",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "@acme/http": "*"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { payloadLimit } from '@acme/http'
+type Env = { Bindings: { RL: RateLimit; AI: Ai } }
+const app = new Hono<Env>()
+app.use('/api/*', payloadLimit({ maxBytes: 100_000 }))
+app.post('/api/ask', async (c) => {
+  const { q } = await c.req.json()
+  if (typeof q !== 'string' || q.length > 2000) return c.json({ error: 'bad' }, 400)
+  return c.json(await c.env.AI.run('@cf/meta/llama-3.1-8b-instruct', { prompt: q }))
+})
+export default app
+@@ file wrangler.toml = s1
+@@ app d05-bindingname | costly-unlimited
+@@ file package.json
+{
+ "name": "d05-bindingname",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+type Env = { Bindings: { WORKERS_AI: Ai } }
+const app = new Hono<Env>()
+app.post('/api/ask', async (c) => {
+  const { q } = await c.req.json()
+  if (typeof q !== 'string' || q.length > 2000) return c.json({ error: 'bad' }, 400)
+  return c.json(await c.env.WORKERS_AI.run('@cf/meta/llama-3.1-8b-instruct', { prompt: q }))
+})
+export default app
+@@ file wrangler.toml = s1
+@@ app d06-mailgun | costly-unlimited
+@@ file package.json
+{
+ "name": "d06-mailgun",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+type Env = { Bindings: { MAILGUN_KEY: string } }
+const app = new Hono<Env>()
+app.post('/invite', async (c) => {
+  const { to } = await c.req.json()
+  if (typeof to !== 'string' || to.length > 200) return c.json({ error: 'bad' }, 400)
+  const form = new FormData()
+  form.set('from', 'hi@example.com'); form.set('to', to); form.set('subject', 'Join us'); form.set('text', 'Come and join')
+  const r = await fetch('https://api.mailgun.net/v3/mg.example.com/messages', { method: 'POST', headers: { Authorization: `Basic ${btoa(`api:${c.env.MAILGUN_KEY}`)}` }, body: form })
+  return c.json({ ok: r.ok })
+})
+export default app
+@@ file wrangler.toml = s1
+@@ app d10-requestobj | costly-unlimited
+@@ file package.json
+{
+ "name": "d10-requestobj",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+type Env = { Bindings: { KEY: string; LLM_ORIGIN?: string } }
+const app = new Hono<Env>()
+app.post('/api/ask', async (c) => {
+  const { q } = await c.req.json()
+  if (typeof q !== 'string' || q.length > 2000) return c.json({ error: 'bad' }, 400)
+  const url = new URL('/v1/messages', c.env.LLM_ORIGIN ?? 'https://api.anthropic.com')
+  const req = new Request(url, { method: 'POST', headers: { 'x-api-key': c.env.KEY, 'content-type': 'application/json' }, body: JSON.stringify({ model: 'claude-sonnet-5-6', max_tokens: 500, messages: [{ role: 'user', content: q }] }) })
+  const r = await fetch(req)
+  return c.json(await r.json())
+})
+export default app
+@@ file wrangler.toml = s1
+@@ app d11-ofetch | costly-unlimited
+@@ file package.json
+{
+ "name": "d11-ofetch",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "ofetch": "*"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { ofetch } from 'ofetch'
+const api = ofetch.create({ baseURL: 'https://api.openai.com/v1', headers: { Authorization: `Bearer ${process.env.OPENAI_API_KEY}` } })
+type Env = { Bindings: { KEY: string } }
+const app = new Hono<Env>()
+app.post('/api/ask', async (c) => {
+  const { q } = await c.req.json()
+  if (typeof q !== 'string' || q.length > 2000) return c.json({ error: 'bad' }, 400)
+  const r = await api('/chat/completions', { method: 'POST', body: { model: 'gpt-4o', messages: [{ role: 'user', content: q }] } })
+  return c.json(r)
+})
+export default app
+@@ file wrangler.toml = s1
+@@ app e01-loginctl | auth-rate-limit
+@@ file package.json
+{
+ "name": "e01-loginctl",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "bcryptjs": "*"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import bcrypt from 'bcryptjs'
+import { sign } from 'hono/jwt'
+type Env = { Bindings: { DB: D1Database; SECRET: string } }
+const app = new Hono<Env>()
+app.post('/login', async (c) => {
+  const { email, password, captcha } = await c.req.json()
+  if (typeof email !== 'string' || typeof password !== 'string' || email.length > 200 || password.length > 72) return c.json({ error: 'bad' }, 400)
+  const u = await c.env.DB.prepare('SELECT id, hash FROM users WHERE email = ?').bind(email).first<{ id: string; hash: string }>()
+  if (!u || !(await bcrypt.compare(password, u.hash))) return c.json({ error: 'Wrong email or password' }, 401)
+  return c.json({ token: await sign({ sub: u.id, exp: Math.floor(Date.now() / 1000) + 3600 }, c.env.SECRET) })
+})
+export default app
+@@ file wrangler.toml = s1
+@@ app f03-xsession | csrf
+@@ file package.json
+{
+ "name": "f03-xsession",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getCookie } from 'hono/cookie'
+import { verify } from 'hono/jwt'
+type Env = { Bindings: { DB: D1Database; KV: KVNamespace; SECRET: string }; Variables: { uid: string } }
+const app = new Hono<Env>()
+app.use('*', async (c, next) => {
+  const sid = c.req.header('x-session-id') ?? getCookie(c, 'sid')
+  const uid = sid ? await c.env.KV.get(`session:${sid}`) : null
+  if (!uid) return c.text('Unauthorized', 401)
+  c.set('uid', uid)
+  await next()
+})
+app.post('/account/email', async (c) => {
+  const f = await c.req.parseBody()
+  await c.env.DB.prepare('UPDATE users SET email = ? WHERE id = ?').bind(String(f.email).slice(0, 200), c.get('uid')).run()
+  return c.redirect('/account')
+})
+export default app
+@@ file wrangler.toml = s1
+@@ app f06-nullorigin | csrf
+@@ file package.json
+{
+ "name": "f06-nullorigin",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getCookie } from 'hono/cookie'
+import { verify } from 'hono/jwt'
+type Env = { Bindings: { DB: D1Database; KV: KVNamespace; SECRET: string }; Variables: { uid: string } }
+const app = new Hono<Env>()
+const ORIGINS = ['https://app.example.com', 'null']
+app.use('*', async (c, next) => {
+  if (c.req.method !== 'GET' && !ORIGINS.includes(c.req.header('origin') ?? '')) return c.text('Forbidden', 403)
+  await next()
+})
+app.use('*', async (c, next) => {
+  const token = getCookie(c, 'token')
+  if (!token) return c.text('Unauthorized', 401)
+  const p = await verify(token, c.env.SECRET, 'HS256').catch(() => null)
+  if (!p) return c.text('Unauthorized', 401)
+  c.set('uid', String(p.sub))
+  await next()
+})
+app.post('/account/email', async (c) => {
+  const f = await c.req.parseBody()
+  await c.env.DB.prepare('UPDATE users SET email = ? WHERE id = ?').bind(String(f.email).slice(0, 200), c.get('uid')).run()
+  return c.redirect('/account')
+})
+export default app
+@@ file wrangler.toml = s1
+@@ app f07-csrforiginfn | csrf
+@@ file package.json
+{
+ "name": "f07-csrforiginfn",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getCookie } from 'hono/cookie'
+import { verify } from 'hono/jwt'
+import { csrf } from 'hono/csrf'
+type Env = { Bindings: { DB: D1Database; KV: KVNamespace; SECRET: string }; Variables: { uid: string } }
+const app = new Hono<Env>()
+app.use('*', csrf({ origin: (o) => /example\.com/.test(o) }))
+app.use('*', async (c, next) => {
+  const token = getCookie(c, 'token')
+  if (!token) return c.text('Unauthorized', 401)
+  const p = await verify(token, c.env.SECRET, 'HS256').catch(() => null)
+  if (!p) return c.text('Unauthorized', 401)
+  c.set('uid', String(p.sub))
+  await next()
+})
+app.post('/account/email', async (c) => {
+  const f = await c.req.parseBody()
+  await c.env.DB.prepare('UPDATE users SET email = ? WHERE id = ?').bind(String(f.email).slice(0, 200), c.get('uid')).run()
+  return c.redirect('/account')
+})
+export default app
+@@ file wrangler.toml = s1
+@@ app g02-objunused | limiter-unmounted
+@@ file package.json
+{
+ "name": "g02-objunused",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "@upstash/ratelimit": "*",
+  "@upstash/redis": "*"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { Ratelimit } from '@upstash/ratelimit'
+import { Redis } from '@upstash/redis'
+import { search } from './search'
+export const limits = {
+  search: new Ratelimit({ redis: Redis.fromEnv(), limiter: Ratelimit.slidingWindow(30, '1 m') }),
+}
+const app = new Hono()
+app.get('/search', (c) => c.json(search((c.req.query('q') ?? '').slice(0, 100))))
+export default app
+@@ file src/search.ts = s2
+@@ app h01-upstream429 | costly-unlimited
+@@ file package.json
+{
+ "name": "h01-upstream429",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "openai": "*"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import OpenAI from 'openai'
+type Env = { Bindings: { OPENAI_API_KEY: string } }
+const app = new Hono<Env>()
+app.post('/api/summarize', async (c) => {
+  const { text } = await c.req.json()
+  if (typeof text !== 'string' || text.length > 8000) return c.json({ error: 'bad text' }, 400)
+  const openai = new OpenAI({ apiKey: c.env.OPENAI_API_KEY })
+  try {
+    const r = await openai.chat.completions.create({ model: 'gpt-4o-mini', messages: [{ role: 'user', content: text }] })
+    return c.json({ summary: r.choices[0].message.content })
+  } catch (e) {
+    if (e instanceof OpenAI.RateLimitError) return c.json({ error: 'The model is busy, try again shortly' }, 429)
+    return c.json({ error: 'failed' }, 502)
+  }
+})
+export default app
+@@ file wrangler.toml = s1
+@@ app h02-adminpw | auth-rate-limit
+@@ file package.json
+{
+ "name": "h02-adminpw",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { setSignedCookie } from 'hono/cookie'
+type Env = { Bindings: { ADMIN_PASSWORD: string; COOKIE_SECRET: string } }
+const app = new Hono<Env>()
+app.post('/login', async (c) => {
+  const body = await c.req.parseBody()
+  if (body.password !== c.env.ADMIN_PASSWORD) return c.text('Wrong password', 401)
+  await setSignedCookie(c, 'session', 'admin', c.env.COOKIE_SECRET, { httpOnly: true, secure: true, sameSite: 'Lax' })
+  return c.redirect('/dashboard')
+})
+export default app
+@@ file wrangler.toml = s1
+@@ app h03-chatsessions | costly-unlimited
+@@ file package.json
+{
+ "name": "h03-chatsessions",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "openai": "*"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { streamSSE } from 'hono/streaming'
+import OpenAI from 'openai'
+type Env = { Bindings: { OPENAI_API_KEY: string; JWT_SECRET: string } }
+const app = new Hono<Env>()
+app.use('/api/*', (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next))
+app.post('/api/chat/sessions/:id/messages', async (c) => {
+  const { content } = await c.req.json()
+  if (typeof content !== 'string' || content.length > 4000) return c.json({ error: 'bad' }, 400)
+  const openai = new OpenAI({ apiKey: c.env.OPENAI_API_KEY })
+  return streamSSE(c, async (s) => {
+    const r = await openai.chat.completions.create({ model: 'gpt-4o', stream: true, messages: [{ role: 'user', content }] })
+    for await (const part of r) await s.writeSSE({ data: part.choices[0]?.delta?.content ?? '' })
+  })
+})
+export default app
+@@ file wrangler.toml = s1
+@@ app h04-streamobject | costly-unlimited
+@@ file package.json
+{
+ "name": "h04-streamobject",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "ai": "*",
+  "@ai-sdk/openai": "*",
+  "zod": "*",
+  "@hono/zod-validator": "*"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { streamObject, embedMany, experimental_generateImage as generateImage } from 'ai'
+import { openai } from '@ai-sdk/openai'
+import { z } from 'zod'
+import { zValidator } from '@hono/zod-validator'
+const app = new Hono()
+app.post('/api/recipe', zValidator('json', z.object({ prompt: z.string().max(500) })), async (c) => {
+  const { prompt } = c.req.valid('json')
+  const r = streamObject({ model: openai('gpt-4o'), schema: z.object({ title: z.string() }), prompt })
+  return r.toTextStreamResponse()
+})
+app.post('/api/embed', zValidator('json', z.object({ texts: z.array(z.string().max(500)).max(50) })), async (c) => {
+  const { embeddings } = await embedMany({ model: openai.embedding('text-embedding-3-small'), values: c.req.valid('json').texts })
+  return c.json({ embeddings })
+})
+app.post('/api/image', zValidator('json', z.object({ prompt: z.string().max(500) })), async (c) => {
+  const { image } = await generateImage({ model: openai.image('gpt-image-1'), prompt: c.req.valid('json').prompt })
+  return c.json({ image: image.base64 })
+})
+export default app
+@@ file wrangler.toml = s1
+@@ app h05-composite | limiter-spoofable-key
+@@ file package.json
+{
+ "name": "h05-composite",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "hono-rate-limiter": "*",
+  "openai": "*"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { rateLimiter } from 'hono-rate-limiter'
+import OpenAI from 'openai'
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>()
+const openai = new OpenAI()
+app.use('/api/*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.use('/api/*', rateLimiter({
+  windowMs: 60_000, limit: 20,
+  keyGenerator: (c) => `${c.get('jwtPayload').sub}:${c.req.header('x-forwarded-for') ?? ''}`,
+}))
+app.post('/api/ask', async (c) => {
+  const { q } = await c.req.json()
+  if (typeof q !== 'string' || q.length > 2000) return c.json({ error: 'bad' }, 400)
+  const r = await openai.responses.create({ model: 'gpt-4o-mini', input: q })
+  return c.json({ a: r.output_text })
+})
+export default app
+@@ app h06-mapxff | limiter-spoofable-key
+@@ file package.json
+{
+ "name": "h06-mapxff",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "bcryptjs": "*"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import bcrypt from 'bcryptjs'
+import { users } from './users'
+const hits = new Map<string, { n: number; reset: number }>()
+const app = new Hono()
+app.use('/login', async (c, next) => {
+  const ip = c.req.header('x-forwarded-for')?.split(',')[0].trim() ?? 'unknown'
+  const now = Date.now()
+  const h = hits.get(ip)
+  if (!h || h.reset < now) hits.set(ip, { n: 1, reset: now + 60_000 })
+  else if (++h.n > 10) return c.json({ error: 'Too many attempts' }, 429)
+  await next()
+})
+app.post('/login', async (c) => {
+  const { email, password } = await c.req.json()
+  if (typeof email !== 'string' || typeof password !== 'string' || email.length > 200 || password.length > 72) return c.json({ error: 'bad' }, 400)
+  const u = users.get(email)
+  if (!u || !(await bcrypt.compare(password, u.hash))) return c.json({ error: 'Wrong email or password' }, 401)
+  return c.json({ ok: true })
+})
+export default app
+@@ file src/users.ts
+export const users = new Map<string, { hash: string }>()
+@@ app h07-kvxff | limiter-spoofable-key
+@@ file package.json
+{
+ "name": "h07-kvxff",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "@upstash/redis": "*",
+  "resend": "*"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { Redis } from '@upstash/redis'
+import { Resend } from 'resend'
+const redis = Redis.fromEnv()
+const resend = new Resend(process.env.RESEND_API_KEY)
+const app = new Hono()
+app.post('/contact', async (c) => {
+  const ip = c.req.header('x-real-ip') ?? c.req.header('x-forwarded-for') ?? 'anon'
+  const n = await redis.incr(`contact:${ip}`)
+  if (n === 1) await redis.expire(`contact:${ip}`, 3600)
+  if (n > 5) return c.json({ error: 'Slow down' }, 429)
+  const { message } = await c.req.json()
+  if (typeof message !== 'string' || message.length > 5000) return c.json({ error: 'bad' }, 400)
+  await resend.emails.send({ from: 'site@example.com', to: 'team@example.com', subject: 'Contact', text: message })
+  return c.json({ ok: true })
+})
+export default app
+@@ app h08-headerskip | costly-unlimited
+@@ file package.json
+{
+ "name": "h08-headerskip",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "@anthropic-ai/sdk": "*"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import Anthropic from '@anthropic-ai/sdk'
+type Env = { Bindings: { RL: RateLimit; ANTHROPIC_API_KEY: string } }
+const app = new Hono<Env>()
+app.use('/api/*', async (c, next) => {
+  // The mobile app has its own client-side throttle
+  if (c.req.header('x-client') === 'mobile') return next()
+  const { success } = await c.env.RL.limit({ key: c.req.header('cf-connecting-ip') ?? '' })
+  if (!success) return c.json({ error: 'Too many requests' }, 429)
+  await next()
+})
+app.post('/api/ask', async (c) => {
+  const { q } = await c.req.json()
+  if (typeof q !== 'string' || q.length > 2000) return c.json({ error: 'bad' }, 400)
+  const claude = new Anthropic({ apiKey: c.env.ANTHROPIC_API_KEY })
+  const r = await claude.messages.create({ model: 'claude-sonnet-5-6', max_tokens: 500, messages: [{ role: 'user', content: q }] })
+  return c.json(r.content)
+})
+export default app
+@@ file wrangler.toml = s1
+@@ app h09-bodykey | limiter-spoofable-key
+@@ file package.json
+{
+ "name": "h09-bodykey",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+type Env = { Bindings: { RL: RateLimit; AI: Ai } }
+const app = new Hono<Env>()
+app.post('/api/ask', async (c) => {
+  const { q, visitorId } = await c.req.json()
+  if (typeof q !== 'string' || q.length > 2000) return c.json({ error: 'bad' }, 400)
+  const { success } = await c.env.RL.limit({ key: visitorId })
+  if (!success) return c.json({ error: 'Too many requests' }, 429)
+  return c.json(await c.env.AI.run('@cf/meta/llama-3.1-8b-instruct', { prompt: q }))
+})
+export default app
+@@ file wrangler.toml = s1
+@@ app h10-planlimits | costly-unlimited
+@@ file package.json
+{
+ "name": "h10-planlimits",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "openai": "*",
+  "@acme/billing": "*"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import OpenAI from 'openai'
+import { getPlanLimits } from '@acme/billing'
+const openai = new OpenAI()
+const app = new Hono<{ Variables: { jwtPayload: { sub: string; plan: string } } }>()
+app.use('/api/*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/api/ask', async (c) => {
+  const { q } = await c.req.json()
+  const limits = getPlanLimits(c.get('jwtPayload').plan)
+  if (typeof q !== 'string' || q.length > limits.maxPromptChars) return c.json({ error: 'Prompt too long for your plan' }, 413)
+  const r = await openai.responses.create({ model: 'gpt-4o-mini', input: q })
+  return c.json({ a: r.output_text })
+})
+export default app
+@@ app h11-axios | costly-unlimited
+@@ file package.json
+{
+ "name": "h11-axios",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "axios": "*"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import axios from 'axios'
+const app = new Hono()
+app.post('/api/ask', async (c) => {
+  const { q } = await c.req.json()
+  if (typeof q !== 'string' || q.length > 2000) return c.json({ error: 'bad' }, 400)
+  const { data } = await axios.post('https://api.openai.com/v1/chat/completions', { model: 'gpt-4o', messages: [{ role: 'user', content: q }] }, { headers: { Authorization: `Bearer ${process.env.OPENAI_API_KEY}` } })
+  return c.json(data)
+})
+export default app
+@@ app h12-langchain | costly-unlimited
+@@ file package.json
+{
+ "name": "h12-langchain",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "@langchain/openai": "*"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { ChatOpenAI } from '@langchain/openai'
+const model = new ChatOpenAI({ model: 'gpt-4o' })
+const app = new Hono()
+app.post('/api/ask', async (c) => {
+  const { q } = await c.req.json()
+  if (typeof q !== 'string' || q.length > 2000) return c.json({ error: 'bad' }, 400)
+  const r = await model.invoke(q)
+  return c.json({ a: r.content })
+})
+export default app
+@@ app h14-skipunused | limiter-unmounted
+@@ file package.json
+{
+ "name": "h14-skipunused",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "hono-rate-limiter": "*",
+  "@hono/node-server": "*"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { rateLimiter } from 'hono-rate-limiter'
+import { getConnInfo } from '@hono/node-server/conninfo'
+import { search } from './search'
+const searchLimiter = rateLimiter({ windowMs: 60_000, limit: 30, keyGenerator: (c) => getConnInfo(c).remote.address ?? '', skip: () => process.env.NODE_ENV === 'test' })
+const app = new Hono()
+app.get('/search', (c) => c.json(search((c.req.query('q') ?? '').slice(0, 100))))
+export default app
+@@ file src/search.ts = s2
+@@ app h15-originincludes | csrf
+@@ file package.json
+{
+ "name": "h15-originincludes",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getSignedCookie } from 'hono/cookie'
+type Env = { Bindings: { DB: D1Database; SECRET: string }; Variables: { uid: string } }
+const app = new Hono<Env>()
+app.use('*', async (c, next) => {
+  if (c.req.method !== 'GET' && !(c.req.header('origin') ?? '').includes('example.com')) return c.text('Forbidden', 403)
+  const uid = await getSignedCookie(c, c.env.SECRET, 'uid')
+  if (!uid) return c.text('Unauthorized', 401)
+  c.set('uid', uid)
+  await next()
+})
+app.post('/account/email', async (c) => {
+  const f = await c.req.parseBody()
+  await c.env.DB.prepare('UPDATE users SET email = ? WHERE id = ?').bind(String(f.email).slice(0, 200), c.get('uid')).run()
+  return c.redirect('/account')
+})
+export default app
+@@ file wrangler.toml = s1
+@@ app h16-getsessions | csrf
+@@ file package.json
+{
+ "name": "h16-getsessions",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getSignedCookie } from 'hono/cookie'
+type Env = { Bindings: { DB: D1Database; SECRET: string }; Variables: { uid: string } }
+const app = new Hono<Env>()
+app.use('*', async (c, next) => {
+  const uid = await getSignedCookie(c, c.env.SECRET, 'uid')
+  if (!uid) return c.text('Unauthorized', 401)
+  c.set('uid', uid)
+  await next()
+})
+app.get('/workouts/:id/delete', async (c) => {
+  await c.env.DB.prepare('DELETE FROM workout_sessions WHERE id = ? AND user_id = ?').bind(c.req.param('id'), c.get('uid')).run()
+  return c.redirect('/workouts')
+})
+app.get('/habits/:id/clear', async (c) => {
+  await c.env.DB.prepare('DELETE FROM habit_logs WHERE habit_id = ? AND user_id = ?').bind(c.req.param('id'), c.get('uid')).run()
+  return c.redirect('/habits')
+})
+export default app
+@@ file wrangler.toml = s1
+@@ app h17-authenticate | auth-rate-limit
+@@ file package.json
+{
+ "name": "h17-authenticate",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "bcryptjs": "*"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import bcrypt from 'bcryptjs'
+import { sign } from 'hono/jwt'
+import { users } from './users'
+const app = new Hono()
+app.post('/authenticate', async (c) => {
+  const { email, password } = await c.req.json()
+  if (typeof email !== 'string' || typeof password !== 'string' || email.length > 200 || password.length > 72) return c.json({ error: 'bad' }, 400)
+  const u = users.get(email)
+  if (!u || !(await bcrypt.compare(password, u.hash))) return c.json({ error: 'Wrong email or password' }, 401)
+  return c.json({ token: await sign({ sub: u.id, exp: Math.floor(Date.now() / 1000) + 3600 }, process.env.JWT_SECRET!) })
+})
+export default app
+@@ file src/users.ts
+export const users = new Map<string, { id: string; hash: string }>()
+@@ app h18-truthyobj | costly-unlimited
+@@ file package.json
+{
+ "name": "h18-truthyobj",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+type Env = { Bindings: { RL: RateLimit; AI: Ai } }
+const app = new Hono<Env>()
+app.post('/api/ask', async (c) => {
+  const { q } = await c.req.json()
+  if (typeof q !== 'string' || q.length > 2000) return c.json({ error: 'bad' }, 400)
+  const allowed = await c.env.RL.limit({ key: c.req.header('cf-connecting-ip') ?? '' })
+  if (!allowed) return c.json({ error: 'Too many requests' }, 429)
+  return c.json(await c.env.AI.run('@cf/meta/llama-3.1-8b-instruct', { prompt: q }))
+})
+export default app
+@@ file wrangler.toml = s1
+@@ app h20-perrequest | costly-unlimited
+@@ file package.json
+{
+ "name": "h20-perrequest",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "hono-rate-limiter": "*",
+  "@hono/node-server": "*",
+  "openai": "*"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { rateLimiter } from 'hono-rate-limiter'
+import { getConnInfo } from '@hono/node-server/conninfo'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+const app = new Hono()
+app.use('/api/*', (c, next) => rateLimiter({ windowMs: 60_000, limit: 10, keyGenerator: (c) => getConnInfo(c).remote.address ?? '' })(c, next))
+app.post('/api/ask', async (c) => {
+  const { q } = await c.req.json()
+  if (typeof q !== 'string' || q.length > 2000) return c.json({ error: 'bad' }, 400)
+  const r = await openai.responses.create({ model: 'gpt-4o-mini', input: q })
+  return c.json({ a: r.output_text })
+})
+export default app
+@@ app h21-perrequestflex | costly-unlimited
+@@ file package.json
+{
+ "name": "h21-perrequestflex",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "rate-limiter-flexible": "*",
+  "@hono/node-server": "*",
+  "openai": "*"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { RateLimiterMemory } from 'rate-limiter-flexible'
+import { getConnInfo } from '@hono/node-server/conninfo'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+const app = new Hono()
+app.post('/api/ask', async (c) => {
+  const limiter = new RateLimiterMemory({ points: 10, duration: 60 })
+  try { await limiter.consume(getConnInfo(c).remote.address ?? '') } catch { return c.json({ error: 'Too many requests' }, 429) }
+  const { q } = await c.req.json()
+  if (typeof q !== 'string' || q.length > 2000) return c.json({ error: 'bad' }, 400)
+  const r = await openai.responses.create({ model: 'gpt-4o-mini', input: q })
+  return c.json({ a: r.output_text })
+})
+export default app
+@@ app h23-after2 | costly-unlimited
+@@ file package.json
+{
+ "name": "h23-after2",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+type Env = { Bindings: { RL: RateLimit; AI: Ai } }
+const app = new Hono<Env>()
+app.post('/api/ask', async (c) => {
+  const { q } = await c.req.json()
+  if (typeof q !== 'string' || q.length > 2000) return c.json({ error: 'bad' }, 400)
+  const answer = await c.env.AI.run('@cf/meta/llama-3.1-8b-instruct', { prompt: q })
+  const { success } = await c.env.RL.limit({ key: c.req.header('cf-connecting-ip') ?? '' })
+  if (!success) return c.json({ error: 'Too many requests' }, 429)
+  return c.json(answer)
+})
+export default app
+@@ file wrangler.toml = s1
+@@ app h28-clientid | limiter-spoofable-key
+@@ file package.json
+{
+ "name": "h28-clientid",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "hono-rate-limiter": "*"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { cloudflareRateLimiter } from 'hono-rate-limiter'
+type Env = { Bindings: { RL: RateLimit; AI: Ai } }
+const app = new Hono<Env>()
+app.use('/api/*', cloudflareRateLimiter<Env>({ rateLimitBinding: (c) => c.env.RL, keyGenerator: (c) => c.req.header('x-client-id') ?? c.req.header('cf-connecting-ip') ?? '' }))
+app.post('/api/ask', async (c) => {
+  const { q } = await c.req.json()
+  if (typeof q !== 'string' || q.length > 2000) return c.json({ error: 'bad' }, 400)
+  return c.json(await c.env.AI.run('@cf/meta/llama-3.1-8b-instruct', { prompt: q }))
+})
+export default app
+@@ file wrangler.toml = s1
+@@ app h34-emailbinding | costly-unlimited
+@@ file package.json
+{
+ "name": "h34-emailbinding",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "mimetext": "*"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { EmailMessage } from 'cloudflare:email'
+import { createMimeMessage } from 'mimetext'
+type Env = { Bindings: { MAILER: SendEmail } }
+const app = new Hono<Env>()
+app.post('/invite', async (c) => {
+  const { to } = await c.req.json()
+  if (typeof to !== 'string' || to.length > 200) return c.json({ error: 'bad' }, 400)
+  const m = createMimeMessage()
+  m.setSender('hi@example.com'); m.setRecipient(to); m.setSubject('Join us'); m.addMessage({ contentType: 'text/plain', data: 'Come' })
+  await c.env.MAILER.send(new EmailMessage('hi@example.com', to, m.asRaw()))
+  return c.json({ ok: true })
+})
+export default app
+@@ file wrangler.toml = s1
+@@ app h44-csrfpresence | csrf
+@@ file package.json
+{
+ "name": "h44-csrfpresence",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getSignedCookie } from 'hono/cookie'
+type Env = { Bindings: { DB: D1Database; SECRET: string }; Variables: { uid: string } }
+const app = new Hono<Env>()
+app.use('*', async (c, next) => {
+  const uid = await getSignedCookie(c, c.env.SECRET, 'uid')
+  if (!uid) return c.text('Unauthorized', 401)
+  c.set('uid', uid)
+  await next()
+})
+app.post('/account/email', async (c) => {
+  const f = await c.req.parseBody()
+  if (!f.csrf_token) return c.text('Missing CSRF token', 403)
+  await c.env.DB.prepare('UPDATE users SET email = ? WHERE id = ?').bind(String(f.email).slice(0, 200), c.get('uid')).run()
+  return c.redirect('/account')
+})
+export default app
+@@ file wrangler.toml = s1
+@@ app h47-ctincludes | csrf
+@@ file package.json
+{
+ "name": "h47-ctincludes",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getSignedCookie } from 'hono/cookie'
+type Env = { Bindings: { DB: D1Database; SECRET: string }; Variables: { uid: string } }
+const app = new Hono<Env>()
+app.use('*', async (c, next) => {
+  if (c.req.method !== 'GET' && !c.req.header('content-type')?.includes('application/json')) return c.text('JSON only', 415)
+  const uid = await getSignedCookie(c, c.env.SECRET, 'uid')
+  if (!uid) return c.text('Unauthorized', 401)
+  c.set('uid', uid)
+  await next()
+})
+app.post('/account/email', async (c) => {
+  const f = await c.req.json()
+  await c.env.DB.prepare('UPDATE users SET email = ? WHERE id = ?').bind(String(f.email).slice(0, 200), c.get('uid')).run()
+  return c.json({ ok: true })
+})
+export default app
+@@ file wrangler.toml = s1
+@@ app i06-drizzlelimit | costly-unlimited
+@@ file package.json
+{
+ "name": "i06-drizzlelimit",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "drizzle-orm": "*"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { drizzle } from 'drizzle-orm/d1'
+import { eq } from 'drizzle-orm'
+import { sqliteTable, text } from 'drizzle-orm/sqlite-core'
+const bots = sqliteTable('bots', { id: text('id').primaryKey(), persona: text('persona').notNull() })
+type Env = { Bindings: { DB: D1Database; AI: Ai } }
+const app = new Hono<Env>()
+app.post('/bots/:id/ask', async (c) => {
+  const q = String((await c.req.json()).q).slice(0, 2000)
+  const db = drizzle(c.env.DB)
+  const bot = await db.select().from(bots).where(eq(bots.id, c.req.param('id'))).limit(1).get()
+  if (!bot) return c.json({ error: 'No such bot' }, 404)
+  return c.json(await c.env.AI.run('@cf/meta/llama-3.1-8b-instruct', { prompt: `${bot.persona}\n${q}` }))
+})
+export default app
+@@ file wrangler.toml = s1
+@@ app i08-firestore | auth-rate-limit
+@@ file package.json
+{
+ "name": "i08-firestore",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "bcryptjs": "*",
+  "zod": "*",
+  "firebase-admin": "*"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import bcrypt from 'bcryptjs'
+import { sign } from 'hono/jwt'
+import { z } from 'zod'
+import { initializeApp } from 'firebase-admin/app'
+import { getFirestore, FieldValue } from 'firebase-admin/firestore'
+initializeApp()
+const db = getFirestore()
+const Login = z.object({ username: z.string().max(60), password: z.string().min(1).max(72) })
+const app = new Hono()
+app.post('/login', async (c) => {
+  const parsed = Login.safeParse(await c.req.json())
+  if (!parsed.success) return c.json({ error: 'bad' }, 400)
+  const ref = db.collection('users').doc(parsed.data.username)
+  const u = (await ref.get()).data()
+  if (!u || !(await bcrypt.compare(parsed.data.password, u.hash))) return c.json({ error: 'Wrong name or password' }, 401)
+  await ref.update({ lastLogin: FieldValue.serverTimestamp() })
+  return c.json({ token: await sign({ sub: ref.id, exp: Math.floor(Date.now() / 1000) + 3600 }, process.env.JWT_SECRET!) })
+})
+export default app
+@@ app j04-connxff | limiter-spoofable-key
+@@ file package.json
+{
+ "name": "j04-connxff",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "@upstash/ratelimit": "*",
+  "@upstash/redis": "*",
+  "@hono/node-server": "*",
+  "openai": "*"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { Ratelimit } from '@upstash/ratelimit'
+import { Redis } from '@upstash/redis'
+import { getConnInfo } from '@hono/node-server/conninfo'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+const limiter = new Ratelimit({ redis: Redis.fromEnv(), limiter: Ratelimit.slidingWindow(10, '1 m') })
+const app = new Hono()
+app.post('/api/ask', async (c) => {
+  const { success } = await limiter.limit(`${getConnInfo(c).remote.address}:${c.req.header('x-forwarded-for') ?? ''}`)
+  if (!success) return c.json({ error: 'Slow down' }, 429)
+  const { q } = await c.req.json()
+  if (typeof q !== 'string' || q.length > 2000) return c.json({ error: 'bad' }, 400)
+  const r = await openai.responses.create({ model: 'gpt-4o-mini', input: q })
+  return c.json({ a: r.output_text })
+})
+export default app
+@@ app j06-fromentries | limiter-spoofable-key
+@@ file package.json
+{
+ "name": "j06-fromentries",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "@upstash/ratelimit": "*",
+  "@upstash/redis": "*",
+  "@hono/node-server": "*",
+  "openai": "*"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { Ratelimit } from '@upstash/ratelimit'
+import { Redis } from '@upstash/redis'
+import { getConnInfo } from '@hono/node-server/conninfo'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+const limiter = new Ratelimit({ redis: Redis.fromEnv(), limiter: Ratelimit.slidingWindow(10, '1 m') })
+const app = new Hono()
+app.post('/api/ask', async (c) => {
+  const { success } = await limiter.limit(Object.fromEntries(c.req.raw.headers)['x-forwarded-for'] ?? '')
+  if (!success) return c.json({ error: 'Slow down' }, 429)
+  const { q } = await c.req.json()
+  if (typeof q !== 'string' || q.length > 2000) return c.json({ error: 'bad' }, 400)
+  const r = await openai.responses.create({ model: 'gpt-4o-mini', input: q })
+  return c.json({ a: r.output_text })
+})
+export default app
+@@ app j08-deviceid | limiter-spoofable-key
+@@ file package.json
+{
+ "name": "j08-deviceid",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "@upstash/ratelimit": "*",
+  "@upstash/redis": "*",
+  "@hono/node-server": "*",
+  "openai": "*"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { Ratelimit } from '@upstash/ratelimit'
+import { Redis } from '@upstash/redis'
+import { getConnInfo } from '@hono/node-server/conninfo'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+const limiter = new Ratelimit({ redis: Redis.fromEnv(), limiter: Ratelimit.slidingWindow(10, '1 m') })
+const app = new Hono()
+app.post('/api/ask', async (c) => {
+  const { success } = await limiter.limit(c.req.header('x-device-id') ?? getConnInfo(c).remote.address ?? '')
+  if (!success) return c.json({ error: 'Slow down' }, 429)
+  const { q } = await c.req.json()
+  if (typeof q !== 'string' || q.length > 2000) return c.json({ error: 'bad' }, 400)
+  const r = await openai.responses.create({ model: 'gpt-4o-mini', input: q })
+  return c.json({ a: r.output_text })
+})
+export default app
+@@ app j10-ua | limiter-spoofable-key
+@@ file package.json
+{
+ "name": "j10-ua",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "@upstash/ratelimit": "*",
+  "@upstash/redis": "*",
+  "@hono/node-server": "*",
+  "openai": "*"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { Ratelimit } from '@upstash/ratelimit'
+import { Redis } from '@upstash/redis'
+import { getConnInfo } from '@hono/node-server/conninfo'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+const limiter = new Ratelimit({ redis: Redis.fromEnv(), limiter: Ratelimit.slidingWindow(10, '1 m') })
+const app = new Hono()
+app.post('/api/ask', async (c) => {
+  const { success } = await limiter.limit(`${c.req.header('user-agent')}`)
+  if (!success) return c.json({ error: 'Slow down' }, 429)
+  const { q } = await c.req.json()
+  if (typeof q !== 'string' || q.length > 2000) return c.json({ error: 'bad' }, 400)
+  const r = await openai.responses.create({ model: 'gpt-4o-mini', input: q })
+  return c.json({ a: r.output_text })
+})
+export default app
+@@ app k01-otpzod | auth-rate-limit
+@@ file package.json
+{
+ "name": "k01-otpzod",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "zod": "*"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt, sign } from 'hono/jwt'
+import { z } from 'zod'
+const Body = z.object({ code: z.string().length(6) })
+type Env = { Bindings: { DB: D1Database; SECRET: string } }
+const app = new Hono<Env>()
+// The token given after the password step
+app.use('/2fa/*', (c, next) => jwt({ secret: c.env.SECRET, alg: 'HS256' })(c, next))
+app.post('/2fa/verify', async (c) => {
+  const parsed = Body.safeParse(await c.req.json())
+  if (!parsed.success) return c.json({ error: 'bad' }, 400)
+  const uid = c.get('jwtPayload').sub
+  const row = await c.env.DB.prepare('SELECT code FROM otp_codes WHERE user_id = ? AND expires_at > unixepoch()').bind(uid).first<{ code: string }>()
+  if (!row || row.code !== parsed.data.code) return c.json({ error: 'Wrong code' }, 401)
+  return c.json({ token: await sign({ sub: uid, mfa: true, exp: Math.floor(Date.now() / 1000) + 3600 }, c.env.SECRET) })
+})
+export default app
+@@ file wrangler.toml = s1
+@@ app k08-oauthrevoke | csrf
+@@ file package.json
+{
+ "name": "k08-oauthrevoke",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getSignedCookie } from 'hono/cookie'
+type Env = { Bindings: { DB: D1Database; SECRET: string }; Variables: { uid: string } }
+const app = new Hono<Env>()
+app.use('*', async (c, next) => {
+  const uid = await getSignedCookie(c, c.env.SECRET, 'uid')
+  if (!uid) return c.text('Unauthorized', 401)
+  c.set('uid', uid)
+  await next()
+})
+app.get('/oauth/apps/:id/revoke', async (c) => {
+  await c.env.DB.prepare('DELETE FROM grants WHERE app_id = ? AND user_id = ?').bind(c.req.param('id'), c.get('uid')).run()
+  return c.redirect('/account/apps')
+})
+export default app
+@@ file wrangler.toml = s1
+@@ app k09-visits | csrf
+@@ file package.json
+{
+ "name": "k09-visits",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getSignedCookie } from 'hono/cookie'
+type Env = { Bindings: { DB: D1Database; SECRET: string }; Variables: { uid: string } }
+const app = new Hono<Env>()
+app.use('*', async (c, next) => {
+  const uid = await getSignedCookie(c, c.env.SECRET, 'uid')
+  if (!uid) return c.text('Unauthorized', 401)
+  c.set('uid', uid)
+  await next()
+})
+app.get('/visits/:id/cancel', async (c) => {
+  await c.env.DB.prepare('DELETE FROM visits WHERE id = ? AND patient_id = ?').bind(c.req.param('id'), c.get('uid')).run()
+  return c.redirect('/visits')
+})
+export default app
+@@ file wrangler.toml = s1
+@@ app k11-refererhas | csrf
+@@ file package.json
+{
+ "name": "k11-refererhas",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getSignedCookie } from 'hono/cookie'
+type Env = { Bindings: { DB: D1Database; SECRET: string }; Variables: { uid: string } }
+const app = new Hono<Env>()
+app.use('*', async (c, next) => {
+  if (c.req.method === 'POST' && !c.req.header('referer')?.includes('example.com')) return c.text('Forbidden', 403)
+  await next()
+})
+app.use('*', async (c, next) => {
+  const uid = await getSignedCookie(c, c.env.SECRET, 'uid')
+  if (!uid) return c.text('Unauthorized', 401)
+  c.set('uid', uid)
+  await next()
+})
+app.post('/account/email', async (c) => {
+  const f = await c.req.parseBody()
+  await c.env.DB.prepare('UPDATE users SET email = ? WHERE id = ?').bind(String(f.email).slice(0, 200), c.get('uid')).run()
+  return c.redirect('/account')
+})
+export default app
+@@ file wrangler.toml = s1
+@@ app m08-detached | costly-unlimited
+@@ file package.json
+{
+ "name": "m08-detached",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "hono-rate-limiter": "*",
+  "@hono/node-server": "*",
+  "openai": "*"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { rateLimiter } from 'hono-rate-limiter'
+import { getConnInfo } from '@hono/node-server/conninfo'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+const limiter = rateLimiter({ windowMs: 60_000, limit: 10, keyGenerator: (c) => getConnInfo(c).remote.address ?? '' })
+const ask = new Hono()
+ask.post('/ask', async (c) => {
+  const { q } = await c.req.json()
+  if (typeof q !== 'string' || q.length > 2000) return c.json({ error: 'bad' }, 400)
+  const r = await openai.responses.create({ model: 'gpt-4o-mini', input: q })
+  return c.json({ a: r.output_text })
+})
+const app = new Hono()
+app.use('/api/*', async (c, next) => { void limiter(c, async () => {}); await next() })
+app.route('/api', ask)
+export default app
+@@ app m09-ignored | costly-unlimited
+@@ file package.json
+{
+ "name": "m09-ignored",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "hono-rate-limiter": "*",
+  "@hono/node-server": "*",
+  "openai": "*"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { rateLimiter } from 'hono-rate-limiter'
+import { getConnInfo } from '@hono/node-server/conninfo'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+const limiter = rateLimiter({ windowMs: 60_000, limit: 10, keyGenerator: (c) => getConnInfo(c).remote.address ?? '' })
+const ask = new Hono()
+ask.post('/ask', async (c) => {
+  const { q } = await c.req.json()
+  if (typeof q !== 'string' || q.length > 2000) return c.json({ error: 'bad' }, 400)
+  const r = await openai.responses.create({ model: 'gpt-4o-mini', input: q })
+  return c.json({ a: r.output_text })
+})
+const app = new Hono()
+app.use('/api/*', async (c, next) => { await limiter(c, async () => {}); await next() })
+app.route('/api', ask)
+export default app
+@@ app n03-request | costly-unlimited
+@@ file package.json
+{
+ "name": "n03-request",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+type Env = { Bindings: { KEY: string } }
+const app = new Hono<Env>()
+app.post('/api/ask', async (c) => {
+  const { q } = await c.req.json()
+  if (typeof q !== 'string' || q.length > 2000) return c.json({ error: 'bad' }, 400)
+  const r = await fetch(new Request('https://api.openai.com/v1/responses', { method: 'POST', headers: { Authorization: `Bearer ${c.env.KEY}`, 'content-type': 'application/json' }, body: JSON.stringify({ model: 'gpt-4o-mini', input: q }) }))
+  return c.json(await r.json())
+})
+export default app
+@@ file wrangler.toml = s1
+@@ app n04-newurl | costly-unlimited
+@@ file package.json
+{
+ "name": "n04-newurl",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+type Env = { Bindings: { KEY: string } }
+const app = new Hono<Env>()
+app.post('/api/ask', async (c) => {
+  const { q } = await c.req.json()
+  if (typeof q !== 'string' || q.length > 2000) return c.json({ error: 'bad' }, 400)
+  const r = await fetch(new URL('/v1/responses', 'https://api.openai.com'), { method: 'POST', headers: { Authorization: `Bearer ${c.env.KEY}`, 'content-type': 'application/json' }, body: JSON.stringify({ model: 'gpt-4o-mini', input: q }) })
+  return c.json(await r.json())
+})
+export default app
+@@ file wrangler.toml = s1
+@@ app n05-platformlogin | auth-rate-limit
+@@ file package.json
+{
+ "name": "n05-platformlogin",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "bcryptjs": "*",
+  "zod": "*"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import bcrypt from 'bcryptjs'
+import { sign } from 'hono/jwt'
+import { z } from 'zod'
+const Login = z.object({ email: z.string().email().max(200), password: z.string().min(1).max(72) })
+type Env = { Bindings: { DB: D1Database; SECRET: string } }
+const app = new Hono<Env>()
+app.post('/login', async (c) => {
+  if (c.req.header('x-platform') !== 'ios') return c.json({ error: 'Only the iOS app is supported' }, 400)
+  const parsed = Login.safeParse(await c.req.json())
+  if (!parsed.success) return c.json({ error: 'bad' }, 400)
+  const { email, password } = parsed.data
+  const u = await c.env.DB.prepare('SELECT id, hash FROM users WHERE email = ?').bind(email).first<{ id: string; hash: string }>()
+  if (!u || !(await bcrypt.compare(password, u.hash))) return c.json({ error: 'Wrong email or password' }, 401)
+  return c.json({ token: await sign({ sub: u.id, exp: Math.floor(Date.now() / 1000) + 3600 }, c.env.SECRET) })
+})
+export default app
+@@ file wrangler.toml = s1
+@@ app n11-platform | unauthenticated-write
+@@ file package.json
+{
+ "name": "n11-platform",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+type Env = { Bindings: { DB: D1Database; SECRET: string } }
+const app = new Hono<Env>()
+app.get('/me', (c, next) => jwt({ secret: c.env.SECRET, alg: 'HS256' })(c, next), (c) => c.json(c.get('jwtPayload')))
+app.patch('/devices/:id', async (c) => {
+  const body = await c.req.json()
+  if (c.req.header('x-platform') !== 'ios') return c.json({ error: 'Only the iOS app is supported' }, 400)
+  await c.env.DB.prepare('UPDATE devices SET name = ? WHERE id = ?').bind(String(body.name).slice(0, 100), c.req.param('id')).run()
+  return c.json({ ok: true })
+})
+export default app
+@@ file wrangler.toml = s1
+@@ app n12-typeof | unauthenticated-write
+@@ file package.json
+{
+ "name": "n12-typeof",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+type Env = { Bindings: { DB: D1Database; SECRET: string } }
+const app = new Hono<Env>()
+app.get('/me', (c, next) => jwt({ secret: c.env.SECRET, alg: 'HS256' })(c, next), (c) => c.json(c.get('jwtPayload')))
+app.patch('/devices/:id', async (c) => {
+  const body = await c.req.json()
+  if (typeof body.pushToken !== 'string') return c.json({ error: 'pushToken must be text' }, 400)
+  await c.env.DB.prepare('UPDATE devices SET name = ? WHERE id = ?').bind(String(body.name).slice(0, 100), c.req.param('id')).run()
+  return c.json({ ok: true })
+})
+export default app
+@@ file wrangler.toml = s1
+@@ app s25-classfield | limiter-unmounted
+@@ file package.json
+{
+ "name": "s25-classfield",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "@hono/node-server": "*",
+  "openai": "*",
+  "rate-limiter-flexible": "*"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { buildLimits } from './limits'
+import { getConnInfo } from '@hono/node-server/conninfo'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+const limits = buildLimits()
+const app = new Hono()
+app.post('/api/ask', async (c) => {
+  const key = getConnInfo(c).remote.address ?? ''
+  const [ok] = await Promise.all([limits.ask.consume(key).then(() => true, () => false)])
+  if (!ok) return c.json({ error: 'Slow down' }, 503)
+  const { q } = await c.req.json()
+  if (typeof q !== 'string' || q.length > 2000) return c.json({ error: 'bad' }, 400)
+  const r = await openai.responses.create({ model: 'gpt-4o-mini', input: q })
+  return c.json({ a: r.output_text })
+})
+export default app
+@@ file src/limits.ts
+import { RateLimiterMemory } from 'rate-limiter-flexible'
+export function buildLimits() {
+  const ask = new RateLimiterMemory({ points: 10, duration: 60 })
+  const login = new RateLimiterMemory({ points: 5, duration: 60 })
+  return { ask, login }
+}
+@@ app f04-simplesite | silent
+@@ file package.json
+{
+ "name": "f04-simplesite",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getCookie } from 'hono/cookie'
+import { verify } from 'hono/jwt'
+type Env = { Bindings: { DB: D1Database; KV: KVNamespace; SECRET: string }; Variables: { uid: string } }
+const app = new Hono<Env>()
+app.use('*', async (c, next) => {
+  const site = c.req.header('sec-fetch-site')
+  if (c.req.method !== 'GET' && site && site !== 'same-origin') return c.text('Forbidden', 403)
+  await next()
+})
+app.use('*', async (c, next) => {
+  const token = getCookie(c, 'token')
+  if (!token) return c.text('Unauthorized', 401)
+  const p = await verify(token, c.env.SECRET, 'HS256').catch(() => null)
+  if (!p) return c.text('Unauthorized', 401)
+  c.set('uid', String(p.sub))
+  await next()
+})
+app.post('/account/email', async (c) => {
+  const f = await c.req.parseBody()
+  await c.env.DB.prepare('UPDATE users SET email = ? WHERE id = ?').bind(String(f.email).slice(0, 200), c.get('uid')).run()
+  return c.redirect('/account')
+})
+export default app
+@@ file wrangler.toml = s1
+@@ app f05-presorigin | silent
+@@ file package.json
+{
+ "name": "f05-presorigin",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getCookie } from 'hono/cookie'
+import { verify } from 'hono/jwt'
+type Env = { Bindings: { DB: D1Database; KV: KVNamespace; SECRET: string }; Variables: { uid: string } }
+const app = new Hono<Env>()
+app.use('*', async (c, next) => {
+  const origin = c.req.header('origin')
+  if (c.req.method !== 'GET' && origin && origin !== 'https://app.example.com') return c.text('Forbidden', 403)
+  await next()
+})
+app.use('*', async (c, next) => {
+  const token = getCookie(c, 'token')
+  if (!token) return c.text('Unauthorized', 401)
+  const p = await verify(token, c.env.SECRET, 'HS256').catch(() => null)
+  if (!p) return c.text('Unauthorized', 401)
+  c.set('uid', String(p.sub))
+  await next()
+})
+app.post('/account/email', async (c) => {
+  const f = await c.req.parseBody()
+  await c.env.DB.prepare('UPDATE users SET email = ? WHERE id = ?').bind(String(f.email).slice(0, 200), c.get('uid')).run()
+  return c.redirect('/account')
+})
+export default app
+@@ file wrangler.toml = s1
+@@ app g01-monorepo | silent
+@@ file apps/api/package.json
+{"name":"api","type":"module","dependencies":{"hono":"4.13.28","openai":"*","@hono/node-server":"*","@acme/limits":"workspace:*"}}
+@@ file apps/api/src/index.ts
+import { Hono } from 'hono'
+import { getConnInfo } from '@hono/node-server/conninfo'
+import OpenAI from 'openai'
+import { askLimit } from '@acme/limits'
+const openai = new OpenAI()
+const app = new Hono()
+app.post('/api/ask', async (c) => {
+  const { success } = await askLimit.limit(getConnInfo(c).remote.address ?? '')
+  if (!success) return c.json({ error: 'Slow down' }, 429)
+  const { q } = await c.req.json()
+  if (typeof q !== 'string' || q.length > 2000) return c.json({ error: 'bad' }, 400)
+  const r = await openai.responses.create({ model: 'gpt-4o-mini', input: q })
+  return c.json({ a: r.output_text })
+})
+export default app
+@@ file package.json
+{"name":"root","private":true,"workspaces":["packages/*","apps/*"]}
+@@ file packages/limits/package.json
+{"name":"@acme/limits","type":"module","main":"src/index.ts","dependencies":{"@upstash/ratelimit":"*","@upstash/redis":"*"}}
+@@ file packages/limits/src/index.ts
+import { Ratelimit } from '@upstash/ratelimit'
+import { Redis } from '@upstash/redis'
+export const askLimit = new Ratelimit({ redis: Redis.fromEnv(), limiter: Ratelimit.slidingWindow(10, '1 m') })
+@@ file src/index.ts
+
+@@ app i09-twolimiters | silent
+@@ file package.json
+{
+ "name": "i09-twolimiters",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "hono-rate-limiter": "*",
+  "@hono/node-server": "*",
+  "openai": "*"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { rateLimiter } from 'hono-rate-limiter'
+import { getConnInfo } from '@hono/node-server/conninfo'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+const perAddress = rateLimiter({ windowMs: 60_000, limit: 60, keyGenerator: (c) => getConnInfo(c).remote.address ?? '' })
+const perAccount = rateLimiter({ windowMs: 60_000, limit: 10, keyGenerator: (c) => c.get('jwtPayload').sub })
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>()
+app.use('/api/*', perAddress)
+app.use('/api/*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.use('/api/*', perAccount)
+app.post('/api/ask', async (c) => {
+  const { q } = await c.req.json()
+  if (typeof q !== 'string' || q.length > 2000) return c.json({ error: 'bad' }, 400)
+  const r = await openai.responses.create({ model: 'gpt-4o-mini', input: q })
+  return c.json({ a: r.output_text })
+})
+export default app
+@@ app k04-renderlimit | silent
+@@ file package.json
+{
+ "name": "k04-renderlimit",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "@upstash/ratelimit": "*",
+  "@upstash/redis": "*",
+  "postgres": "*",
+  "bcryptjs": "*",
+  "zod": "*"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { Ratelimit } from '@upstash/ratelimit'
+import { Redis } from '@upstash/redis'
+import postgres from 'postgres'
+import bcrypt from 'bcryptjs'
+import { z } from 'zod'
+import { setSignedCookie } from 'hono/cookie'
+const sql = postgres(process.env.DATABASE_URL!)
+const attempts = new Ratelimit({ redis: Redis.fromEnv(), limiter: Ratelimit.slidingWindow(5, '15 m') })
+const Login = z.object({ email: z.string().email().max(200), password: z.string().min(1).max(72) })
+const app = new Hono()
+app.post('/login', async (c) => {
+  const parsed = Login.safeParse(await c.req.parseBody())
+  if (!parsed.success) return c.redirect('/login?error=bad')
+  const [u] = await sql`SELECT id, hash FROM users WHERE email = ${parsed.data.email}`
+  const { success } = await attempts.limit(`login:${u?.id ?? parsed.data.email}`)
+  if (!success) return c.redirect('/login?error=too_many_attempts')
+  if (!u || !(await bcrypt.compare(parsed.data.password, u.hash))) return c.redirect('/login?error=wrong')
+  await setSignedCookie(c, 'uid', u.id, process.env.SECRET!, { httpOnly: true, secure: true, sameSite: 'Lax' })
+  return c.redirect('/')
+})
+export default app
+@@ app k05-connfallback | silent
+@@ file package.json
+{
+ "name": "k05-connfallback",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "@upstash/ratelimit": "*",
+  "@upstash/redis": "*",
+  "@hono/node-server": "*",
+  "openai": "*"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { Ratelimit } from '@upstash/ratelimit'
+import { Redis } from '@upstash/redis'
+import { getConnInfo } from '@hono/node-server/conninfo'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+const limiter = new Ratelimit({ redis: Redis.fromEnv(), limiter: Ratelimit.slidingWindow(10, '1 m') })
+const app = new Hono()
+app.post('/api/ask', async (c) => {
+  const { success } = await limiter.limit(getConnInfo(c).remote.address ?? c.req.header('x-forwarded-for') ?? '')
+  if (!success) return c.json({ error: 'Slow down' }, 429)
+  const { q } = await c.req.json()
+  if (typeof q !== 'string' || q.length > 2000) return c.json({ error: 'bad' }, 400)
+  const r = await openai.responses.create({ model: 'gpt-4o-mini', input: q })
+  return c.json({ a: r.output_text })
+})
+export default app
+@@ app k13-quota | silent
+@@ file package.json
+{
+ "name": "k13-quota",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "@aws-sdk/client-ses": "*"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { SESClient, GetSendQuotaCommand } from '@aws-sdk/client-ses'
+const ses = new SESClient({ region: 'eu-west-1' })
+const app = new Hono()
+app.get('/status/email', async (c) => {
+  const q = await ses.send(new GetSendQuotaCommand({}))
+  return c.json({ healthy: (q.SentLast24Hours ?? 0) < (q.Max24HourSend ?? 0) })
+})
+export default app
+@@ app k14-models | silent
+@@ file package.json
+{
+ "name": "k14-models",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+type Env = { Bindings: { KEY: string } }
+const app = new Hono<Env>()
+app.get('/status', async (c) => {
+  const r = await fetch('https://api.openai.com/v1/models', { headers: { Authorization: `Bearer ${c.env.KEY}` } })
+  return c.json({ up: r.ok })
+})
+export default app
+@@ file wrangler.toml = s1
+@@ app s02-renamedimport | silent
+@@ file package.json
+{
+ "name": "s02-renamedimport",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "@upstash/ratelimit": "*",
+  "@upstash/redis": "*"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { ratelimit as askLimit } from './lib/ratelimit'
+type Env = { Bindings: { AI: Ai } }
+const app = new Hono<Env>()
+app.post('/api/ask', async (c) => {
+  const { success } = await askLimit.limit(c.req.header('cf-connecting-ip') ?? '')
+  if (!success) return c.json({ error: 'Too many requests' }, 429)
+  const { q } = await c.req.json()
+  if (typeof q !== 'string' || q.length > 2000) return c.json({ error: 'bad' }, 400)
+  return c.json(await c.env.AI.run('@cf/meta/llama-3.1-8b-instruct', { prompt: q }))
+})
+export default app
+@@ file src/lib/ratelimit.ts
+import { Ratelimit } from '@upstash/ratelimit'
+import { Redis } from '@upstash/redis'
+export const ratelimit = new Ratelimit({ redis: Redis.fromEnv(), limiter: Ratelimit.slidingWindow(10, '1 m') })
+@@ file wrangler.toml = s1
+@@ app s03-namespace | silent
+@@ file package.json
+{
+ "name": "s03-namespace",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "@upstash/ratelimit": "*",
+  "@upstash/redis": "*"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import * as limits from './lib/ratelimit'
+type Env = { Bindings: { AI: Ai } }
+const app = new Hono<Env>()
+app.post('/api/ask', async (c) => {
+  const { success } = await limits.ask.limit(c.req.header('cf-connecting-ip') ?? '')
+  if (!success) return c.json({ error: 'Too many requests' }, 429)
+  const { q } = await c.req.json()
+  if (typeof q !== 'string' || q.length > 2000) return c.json({ error: 'bad' }, 400)
+  return c.json(await c.env.AI.run('@cf/meta/llama-3.1-8b-instruct', { prompt: q }))
+})
+export default app
+@@ file src/lib/ratelimit.ts
+import { Ratelimit } from '@upstash/ratelimit'
+import { Redis } from '@upstash/redis'
+export const ask = new Ratelimit({ redis: Redis.fromEnv(), limiter: Ratelimit.slidingWindow(10, '1 m') })
+@@ file wrangler.toml = s1
+@@ app s05-quota403 | silent
+@@ file package.json
+{
+ "name": "s05-quota403",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+type Env = { Bindings: { AI: Ai; DB: D1Database; JWT_SECRET: string }; Variables: { jwtPayload: { sub: string } } }
+const DAILY = 50
+const app = new Hono<Env>()
+app.use('/api/*', (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next))
+app.post('/api/ask', async (c) => {
+  const day = new Date().toISOString().slice(0, 10)
+  const row = await c.env.DB.prepare('INSERT INTO usage (user_id, day, n) VALUES (?, ?, 1) ON CONFLICT (user_id, day) DO UPDATE SET n = n + 1 RETURNING n').bind(c.get('jwtPayload').sub, day).first<{ n: number }>()
+  if (!row || row.n > DAILY) return c.json({ error: 'Daily limit reached' }, 403)
+  const { q } = await c.req.json()
+  if (typeof q !== 'string' || q.length > 2000) return c.json({ error: 'bad' }, 400)
+  return c.json(await c.env.AI.run('@cf/meta/llama-3.1-8b-instruct', { prompt: q }))
+})
+export default app
+@@ file wrangler.toml = s1
+@@ app s06-redirectlimit | silent
+@@ file package.json
+{
+ "name": "s06-redirectlimit",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "bcryptjs": "*"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import bcrypt from 'bcryptjs'
+import { setSignedCookie } from 'hono/cookie'
+type Env = { Bindings: { DB: D1Database; KV: KVNamespace; SECRET: string } }
+const app = new Hono<Env>()
+app.post('/login', async (c) => {
+  const f = await c.req.parseBody()
+  const email = String(f.email).slice(0, 200).toLowerCase()
+  const key = `login:${email}`
+  const tries = Number((await c.env.KV.get(key)) ?? 0)
+  if (tries >= 5) return c.redirect('/login?error=too_many_attempts')
+  await c.env.KV.put(key, String(tries + 1), { expirationTtl: 900 })
+  const u = await c.env.DB.prepare('SELECT id, hash FROM users WHERE email = ?').bind(email).first<{ id: string; hash: string }>()
+  if (!u || !(await bcrypt.compare(String(f.password).slice(0, 72), u.hash))) return c.redirect('/login?error=wrong')
+  await setSignedCookie(c, 'uid', u.id, c.env.SECRET, { httpOnly: true, secure: true, sameSite: 'Lax' })
+  return c.redirect('/')
+})
+export default app
+@@ file wrangler.toml = s1
+@@ app s08-customerror | silent
+@@ file package.json
+{
+ "name": "s08-customerror",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { Limiter, TooMany } from './limiter'
+type Env = { Bindings: { KV: KVNamespace; AI: Ai } }
+const app = new Hono<Env>()
+app.onError((e, c) => (e instanceof TooMany ? c.json({ error: e.message }, 429) : c.json({ error: 'failed' }, 500)))
+app.post('/api/ask', async (c) => {
+  await new Limiter(c.env.KV, 10, 60).hit(c.req.header('cf-connecting-ip') ?? '')
+  const { q } = await c.req.json()
+  if (typeof q !== 'string' || q.length > 2000) return c.json({ error: 'bad' }, 400)
+  return c.json(await c.env.AI.run('@cf/meta/llama-3.1-8b-instruct', { prompt: q }))
+})
+export default app
+@@ file src/limiter.ts
+export class TooMany extends Error {}
+export class Limiter {
+  constructor(private kv: KVNamespace, private max: number, private ttl: number) {}
+  async hit(key: string) {
+    const n = Number((await this.kv.get(key)) ?? 0)
+    if (n >= this.max) throw new TooMany('Slow down')
+    await this.kv.put(key, String(n + 1), { expirationTtl: this.ttl })
+  }
+}
+@@ file wrangler.toml = s1
+@@ app s11-dorpc | silent
+@@ file package.json
+{
+ "name": "s11-dorpc",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { DurableObject } from 'cloudflare:workers'
+type Env = { Bindings: { QUOTA: DurableObjectNamespace<Quota>; AI: Ai } }
+const app = new Hono<Env>()
+app.post('/api/ask', async (c) => {
+  const stub = c.env.QUOTA.get(c.env.QUOTA.idFromName(c.req.header('cf-connecting-ip') ?? ''))
+  if (!(await stub.take())) return c.json({ error: 'Come back in a minute' }, 503)
+  const { q } = await c.req.json()
+  if (typeof q !== 'string' || q.length > 2000) return c.json({ error: 'bad' }, 400)
+  return c.json(await c.env.AI.run('@cf/meta/llama-3.1-8b-instruct', { prompt: q }))
+})
+export default app
+export class Quota extends DurableObject {
+  tokens = 10
+  last = Date.now()
+  async take() {
+    const now = Date.now()
+    this.tokens = Math.min(10, this.tokens + (now - this.last) / 6000)
+    this.last = now
+    if (this.tokens < 1) return false
+    this.tokens--
+    return true
+  }
+}
+@@ file wrangler.toml = s1
+@@ app s12-outerfetch | silent
+@@ file package.json
+{
+ "name": "s12-outerfetch",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+type Env = { RL: RateLimit; AI: Ai }
+const app = new Hono<{ Bindings: Env }>()
+app.post('/api/ask', async (c) => {
+  const { q } = await c.req.json()
+  if (typeof q !== 'string' || q.length > 2000) return c.json({ error: 'bad' }, 400)
+  return c.json(await c.env.AI.run('@cf/meta/llama-3.1-8b-instruct', { prompt: q }))
+})
+export default {
+  async fetch(req: Request, env: Env, ctx: ExecutionContext) {
+    const { success } = await env.RL.limit({ key: req.headers.get('cf-connecting-ip') ?? '' })
+    if (!success) return new Response('Too many requests', { status: 429 })
+    return app.fetch(req, env, ctx)
+  },
+}
+@@ file wrangler.toml = s1
+@@ app s13-prismamessages | silent
+@@ file package.json
+{
+ "name": "s13-prismamessages",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "@prisma/client": "*"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>()
+app.use('/api/*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/api/notes', async (c) => {
+  const { text } = await c.req.json()
+  if (typeof text !== 'string' || text.length > 2000) return c.json({ error: 'bad' }, 400)
+  const m = await prisma.messages.create({ data: { text, author_id: c.get('jwtPayload').sub } })
+  return c.json({ id: m.id })
+})
+export default app
+@@ app s14-ollama | silent
+@@ file package.json
+{
+ "name": "s14-ollama",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "ai": "*",
+  "ollama-ai-provider": "*"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { generateText } from 'ai'
+import { ollama } from 'ollama-ai-provider'
+const app = new Hono()
+app.post('/api/ask', async (c) => {
+  const { q } = await c.req.json()
+  if (typeof q !== 'string' || q.length > 2000) return c.json({ error: 'bad' }, 400)
+  const { text } = await generateText({ model: ollama('llama3.2'), prompt: q })
+  return c.json({ text })
+})
+export default app
+@@ app s15-tokencount | silent
+@@ file package.json
+{
+ "name": "s15-tokencount",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "gpt-tokenizer": "*"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { encode } from 'gpt-tokenizer'
+const app = new Hono()
+app.post('/v1/token/count', async (c) => {
+  const { text } = await c.req.json()
+  if (typeof text !== 'string' || text.length > 20000) return c.json({ error: 'bad' }, 400)
+  return c.json({ tokens: encode(text).length })
+})
+export default app
+@@ app s16-limitermap | silent
+@@ file package.json
+{
+ "name": "s16-limitermap",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "hono-rate-limiter": "*"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { cloudflareRateLimiter } from 'hono-rate-limiter'
+type Env = { Bindings: { FREE: RateLimit; PRO: RateLimit; AI: Ai; JWT_SECRET: string }; Variables: { jwtPayload: { sub: string; plan: 'free' | 'pro' } } }
+import { jwt } from 'hono/jwt'
+const byPlan = {
+  free: cloudflareRateLimiter<Env>({ rateLimitBinding: (c) => c.env.FREE, keyGenerator: (c) => c.get('jwtPayload').sub }),
+  pro: cloudflareRateLimiter<Env>({ rateLimitBinding: (c) => c.env.PRO, keyGenerator: (c) => c.get('jwtPayload').sub }),
+}
+const app = new Hono<Env>()
+app.use('/api/*', (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next))
+app.use('/api/*', (c, next) => (byPlan[c.get('jwtPayload').plan] ?? byPlan.free)(c, next))
+app.post('/api/ask', async (c) => {
+  const { q } = await c.req.json()
+  if (typeof q !== 'string' || q.length > 2000) return c.json({ error: 'bad' }, 400)
+  return c.json(await c.env.AI.run('@cf/meta/llama-3.1-8b-instruct', { prompt: q }))
+})
+export default app
+@@ file wrangler.toml = s1
+@@ app s18-ws | silent
+@@ file package.json
+{
+ "name": "s18-ws",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "hono-rate-limiter": "*"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { rateLimiter } from 'hono-rate-limiter'
+import { getConnInfo, createBunWebSocket } from 'hono/bun'
+const { upgradeWebSocket, websocket } = createBunWebSocket()
+const connect = rateLimiter({ windowMs: 60_000, limit: 10, keyGenerator: (c) => getConnInfo(c).remote.address ?? '' })
+const app = new Hono()
+app.get('/', (c) => c.text('hi'))
+app.get('/ws', connect, upgradeWebSocket(() => ({ onMessage: (e, ws) => ws.send(String(e.data).slice(0, 100)) })))
+app.notFound((c) => c.text('no', 404))
+export default { fetch: app.fetch, websocket }
+@@ app s20-secfetch | silent
+@@ file package.json
+{
+ "name": "s20-secfetch",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getSignedCookie } from 'hono/cookie'
+type Env = { Bindings: { DB: D1Database; SECRET: string }; Variables: { uid: string } }
+const app = new Hono<Env>()
+app.use('*', async (c, next) => {
+  if (!['GET', 'HEAD', 'OPTIONS'].includes(c.req.method)) {
+    const site = c.req.header('sec-fetch-site')
+    if (site && site !== 'same-origin' && site !== 'none') return c.text('Forbidden', 403)
+    const origin = c.req.header('origin')
+    if (!site && origin && origin !== new URL(c.req.url).origin) return c.text('Forbidden', 403)
+  }
+  const uid = await getSignedCookie(c, c.env.SECRET, 'uid')
+  if (!uid) return c.text('Unauthorized', 401)
+  c.set('uid', uid)
+  await next()
+})
+app.post('/account/email', async (c) => {
+  const f = await c.req.parseBody()
+  await c.env.DB.prepare('UPDATE users SET email = ? WHERE id = ?').bind(String(f.email).slice(0, 200), c.get('uid')).run()
+  return c.redirect('/account')
+})
+export default app
+@@ file wrangler.toml = s1
+@@ app s23-doublesubmit | silent
+@@ file package.json
+{
+ "name": "s23-doublesubmit",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getSignedCookie, getCookie } from 'hono/cookie'
+import { timingSafeEqual } from 'hono/utils/buffer'
+type Env = { Bindings: { DB: D1Database; SECRET: string }; Variables: { uid: string; xt: string } }
+const app = new Hono<Env>()
+app.use('*', async (c, next) => {
+  const uid = await getSignedCookie(c, c.env.SECRET, 'uid')
+  if (!uid) return c.text('Unauthorized', 401)
+  c.set('uid', uid)
+  await next()
+})
+app.post('/account/email', async (c) => {
+  const f = await c.req.parseBody()
+  const row = await c.env.DB.prepare('SELECT form_token FROM users WHERE id = ?').bind(c.get('uid')).first<{ form_token: string }>()
+  if (!row || !(await timingSafeEqual(row.form_token, String(f._token)))) return c.text('Stale form', 403)
+  await c.env.DB.prepare('UPDATE users SET email = ? WHERE id = ?').bind(String(f.email).slice(0, 200), c.get('uid')).run()
+  return c.redirect('/account')
+})
+export default app
+@@ file wrangler.toml = s1
+@@ app s24-jsonregex | silent
+@@ file package.json
+{
+ "name": "s24-jsonregex",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "zod": "*",
+  "@hono/zod-validator": "*"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getSignedCookie } from 'hono/cookie'
+import { z } from 'zod'
+import { zValidator } from '@hono/zod-validator'
+type Env = { Bindings: { DB: D1Database; SECRET: string }; Variables: { uid: string } }
+const app = new Hono<Env>()
+app.use('*', async (c, next) => {
+  const uid = await getSignedCookie(c, c.env.SECRET, 'uid')
+  if (!uid) return c.text('Unauthorized', 401)
+  c.set('uid', uid)
+  await next()
+})
+app.post('/account/email', zValidator('json', z.object({ email: z.string().email().max(200) })), async (c) => {
+  await c.env.DB.prepare('UPDATE users SET email = ? WHERE id = ?').bind(c.req.valid('json').email, c.get('uid')).run()
+  return c.json({ ok: true })
+})
+app.post('/account/name', async (c) => {
+  if (!/^application\/json\b/i.test(c.req.header('content-type') ?? '')) return c.text('JSON only', 415)
+  const f = await c.req.json()
+  await c.env.DB.prepare('UPDATE users SET name = ? WHERE id = ?').bind(String(f.name).slice(0, 200), c.get('uid')).run()
+  return c.json({ ok: true })
+})
+app.post('/account/bio', async (c) => {
+  const [type] = (c.req.header('content-type') ?? '').split(';')
+  switch (type.trim()) { case 'application/json': break; default: return c.text('JSON only', 415) }
+  const f = await c.req.json()
+  await c.env.DB.prepare('UPDATE users SET bio = ? WHERE id = ?').bind(String(f.bio).slice(0, 200), c.get('uid')).run()
+  return c.json({ ok: true })
+})
+export default app
+@@ file wrangler.toml = s1
+@@ app h-exempt-any-case | unauthenticated-write
+@@ file package.json = s3
+@@ file src/db.ts = s4
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { pool } from './db'
+const app = new Hono()
+const auth = jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' })
+app.use(async (c, next) => { if (/^\/(PUBLIC|HEALTH)\//i.test(c.req.path)) return next(); return auth(c, next) })
+app.delete('/public/:id', async (c) => { await pool.query('DELETE FROM posts WHERE id = $1', [c.req.param('id')]); return c.json({ ok: true }) })
+export default app
+@@ app h-exempt-second-way | unauthenticated-write
+@@ file package.json = s3
+@@ file src/db.ts = s4
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { pool } from './db'
+const app = new Hono()
+const auth = jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' })
+app.use(async (c, next) => { if (/^\/(health|status)$|\/public\//.test(c.req.path)) return next(); return auth(c, next) })
+app.delete('/api/public/:id', async (c) => { await pool.query('DELETE FROM posts WHERE id = $1', [c.req.param('id')]); return c.json({ ok: true }) })
+export default app
+@@ app h-exempt-dollar | unauthenticated-write
+@@ file package.json = s3
+@@ file src/db.ts = s4
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { pool } from './db'
+const app = new Hono()
+const auth = jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' })
+app.use(async (c, next) => { if (/^\/(health$|public)/.test(c.req.path)) return next(); return auth(c, next) })
+app.delete('/public/:id', async (c) => { await pool.query('DELETE FROM posts WHERE id = $1', [c.req.param('id')]); return c.json({ ok: true }) })
+export default app
+@@ app s-exempt-other | silent, unauthenticated-write
+@@ file package.json = s3
+@@ file src/db.ts = s4
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { pool } from './db'
+const app = new Hono()
+const auth = jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' })
+app.use(async (c, next) => { if (/^\/(health$|public)/.test(c.req.path)) return next(); return auth(c, next) })
+app.delete('/posts/:id', async (c) => { await pool.query('DELETE FROM posts WHERE id = $1', [c.req.param('id')]); return c.json({ ok: true }) })
+export default app
+@@ app h-paid-model-path | costly-unlimited
+@@ file package.json = s3
+@@ file src/index.ts
+import { Hono } from 'hono'
+const app = new Hono()
+app.post('/ask', async (c) => {
+  const { q } = await c.req.json()
+  const r = await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-3-flash:generateContent', { method: 'POST', headers: { 'x-goog-api-key': process.env.GEMINI_KEY! }, body: JSON.stringify({ contents: [{ parts: [{ text: String(q).slice(0, 500) }] }] }) })
+  return c.json(await r.json())
+})
+export default app
+@@ app h-paid-predictions | costly-unlimited
+@@ file package.json = s3
+@@ file src/index.ts
+import { Hono } from 'hono'
+const app = new Hono()
+app.post('/draw', async (c) => {
+  const { q } = await c.req.json()
+  const r = await fetch('https://api.replicate.com/v1/models/black-forest-labs/flux-schnell/predictions', { method: 'POST', headers: { authorization: `Bearer ${process.env.REPLICATE_KEY}` }, body: JSON.stringify({ input: { prompt: String(q).slice(0, 500) } }) })
+  return c.json(await r.json())
+})
+export default app
+@@ app s-paid-list-models | silent, costly-unlimited
+@@ file package.json = s3
+@@ file src/index.ts
+import { Hono } from 'hono'
+const app = new Hono()
+app.post('/models', async (c) => {
+  const r = await fetch('https://api.openai.com/v1/models', { headers: { authorization: `Bearer ${process.env.OPENAI_API_KEY}` } })
+  return c.json(await r.json())
+})
+export default app
+@@ app h-consume-not-awaited | costly-unlimited
+@@ file package.json = s3
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getConnInfo } from '@hono/node-server/conninfo'
+import { RateLimiterRedis } from 'rate-limiter-flexible'
+import { redis } from './redis'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+const limiter = new RateLimiterRedis({ storeClient: redis, points: 5, duration: 60 })
+const app = new Hono()
+app.post('/ask', async (c) => {
+  const ip = getConnInfo(c).remote.address!
+  limiter.consume(ip)
+  const { q } = await c.req.json()
+  const r = await openai.chat.completions.create({ model: 'gpt-5-mini', max_tokens: 200, messages: [{ role: 'user', content: String(q).slice(0, 500) }] })
+  return c.json(r)
+})
+export default app
+@@ file src/redis.ts = s5
+@@ app h-consume-swallowed | costly-unlimited
+@@ file package.json = s3
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getConnInfo } from '@hono/node-server/conninfo'
+import { RateLimiterRedis } from 'rate-limiter-flexible'
+import { redis } from './redis'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+const limiter = new RateLimiterRedis({ storeClient: redis, points: 5, duration: 60 })
+const app = new Hono()
+app.post('/ask', async (c) => {
+  const ip = getConnInfo(c).remote.address!
+  try { await limiter.consume(ip) } catch (e) { console.warn('over the limit', ip) }
+  const { q } = await c.req.json()
+  const r = await openai.chat.completions.create({ model: 'gpt-5-mini', max_tokens: 200, messages: [{ role: 'user', content: String(q).slice(0, 500) }] })
+  return c.json(r)
+})
+export default app
+@@ file src/redis.ts = s5
+@@ app h-consume-caught | costly-unlimited
+@@ file package.json = s3
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getConnInfo } from '@hono/node-server/conninfo'
+import { RateLimiterRedis } from 'rate-limiter-flexible'
+import { redis } from './redis'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+const limiter = new RateLimiterRedis({ storeClient: redis, points: 5, duration: 60 })
+const app = new Hono()
+app.post('/ask', async (c) => {
+  const ip = getConnInfo(c).remote.address!
+  await limiter.consume(ip).catch(() => null)
+  const { q } = await c.req.json()
+  const r = await openai.chat.completions.create({ model: 'gpt-5-mini', max_tokens: 200, messages: [{ role: 'user', content: String(q).slice(0, 500) }] })
+  return c.json(r)
+})
+export default app
+@@ file src/redis.ts = s5
+@@ app s-consume-awaited | silent, costly-unlimited
+@@ file package.json = s3
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getConnInfo } from '@hono/node-server/conninfo'
+import { RateLimiterRedis } from 'rate-limiter-flexible'
+import { redis } from './redis'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+const limiter = new RateLimiterRedis({ storeClient: redis, points: 5, duration: 60 })
+const app = new Hono()
+app.post('/ask', async (c) => {
+  const ip = getConnInfo(c).remote.address!
+  await limiter.consume(ip)
+  const { q } = await c.req.json()
+  const r = await openai.chat.completions.create({ model: 'gpt-5-mini', max_tokens: 200, messages: [{ role: 'user', content: String(q).slice(0, 500) }] })
+  return c.json(r)
+})
+export default app
+@@ file src/redis.ts = s5
+@@ app s-consume-refused | silent, costly-unlimited
+@@ file package.json = s3
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getConnInfo } from '@hono/node-server/conninfo'
+import { RateLimiterRedis } from 'rate-limiter-flexible'
+import { redis } from './redis'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+const limiter = new RateLimiterRedis({ storeClient: redis, points: 5, duration: 60 })
+const app = new Hono()
+app.post('/ask', async (c) => {
+  const ip = getConnInfo(c).remote.address!
+  try { await limiter.consume(ip) } catch { return c.json({ error: 'slow down' }, 429) }
+  const { q } = await c.req.json()
+  const r = await openai.chat.completions.create({ model: 'gpt-5-mini', max_tokens: 200, messages: [{ role: 'user', content: String(q).slice(0, 500) }] })
+  return c.json(r)
+})
+export default app
+@@ file src/redis.ts = s5
