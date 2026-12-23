@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { BrainError, ChatMessage, StreamPart, ToolCall, ToolSpec } from './brain.js';
-import { ClaudeCodeBrain, cannotTalk, talkArgs, talkEnv } from './claude-code.js';
+import { ClaudeCodeBrain, cannotTalk, claudeCodeService, talkArgs, talkEnv } from './claude-code.js';
 
 // A stand-in for claude -p that speaks the same JSON lines: it answers initialize, says what it started with,
 // and plays a turn at a time from its plan, calling Trimates' tools as Claude Code does. It logs what it was
@@ -199,6 +199,16 @@ describe('Claude Code as the model Trimates talks to', () => {
     const error = await turn(brain, [{ role: 'user', content: 'hi' }]).catch((e: unknown) => e as BrainError);
     expect(error).toMatchObject({ kind: 'auth' });
     expect((error as BrainError).advice).toMatch(/did not use its sign-in.*bare mode/);
+  });
+
+  it('is off unless turned on, by the environment first, then the config', () => {
+    const find = () => '/bin/claude';
+    expect(claudeCodeService({}, '/t', undefined, find)).toBeUndefined();
+    expect(claudeCodeService({}, '/t', false, find)).toBeUndefined();
+    expect(claudeCodeService({}, '/t', true, find)).toBeDefined();
+    for (const on of ['on', '1', 'true', 'YES']) expect(claudeCodeService({ TRIMATES_CLAUDE_CODE: on }, '/t', undefined, find)).toBeDefined();
+    expect(claudeCodeService({ TRIMATES_CLAUDE_CODE: 'off' }, '/t', true, find)).toBeUndefined();
+    expect(claudeCodeService({ TRIMATES_CLAUDE_CODE: 'maybe' }, '/t', undefined, find)).toBeUndefined();
   });
 
   it('says what is wrong with a Claude Code it cannot run on', () => {

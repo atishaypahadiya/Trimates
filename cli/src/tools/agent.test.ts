@@ -66,6 +66,16 @@ describe('ask_coding_agent', () => {
     expect(asked).toEqual([]);
   });
 
+  it('never runs Claude Code while it is off in Trimates, and asks nothing', async () => {
+    const { ctx, asked, fakes } = setup({ chosen: 'claude', plans: { claude: {} } });
+    ctx.agents!.off = (id) => (id === 'claude' ? 'Claude Code is turned off in this version of Trimates.' : undefined);
+    const { outcome, forModel } = await ask(ctx, { prompt: 'Explain the cart.' });
+    expect(outcome.isError).toBe(true);
+    expect(forModel).toBe('Claude Code is turned off in this version of Trimates. Tell the user they can choose another agent with /agent; their choice of Claude Code is kept.');
+    expect(asked).toEqual([]);
+    expect(fakes.calls()).toEqual([]);
+  });
+
   it('names the agents that are installed when the one asked for is not', async () => {
     const { ctx } = setup({ chosen: 'claude', plans: { agy: {} } });
     const { forModel } = await ask(ctx, { prompt: 'Explain the cart.', agent: 'codex' });

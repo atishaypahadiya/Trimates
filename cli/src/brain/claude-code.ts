@@ -87,8 +87,13 @@ export async function claudeCodeStatus(path: string | undefined, env: NodeJS.Pro
 }
 
 // Running on Claude Code, unless the person turned it off.
-export function claudeCodeService(env: NodeJS.ProcessEnv, trimatesHome: string, off: boolean, find: (env: NodeJS.ProcessEnv) => string | undefined) {
-  if (off || /^(off|0|false|no)$/i.test(env.TRIMATES_CLAUDE_CODE ?? '')) return undefined;
+// Whether Anthropic's terms allow Trimates to run a person's Claude Code is not settled, so it is off unless
+// turned on: TRIMATES_CLAUDE_CODE first, then the config's claudeCode. Off, Trimates never runs Claude Code,
+// to talk or to fix.
+export function claudeCodeService(env: NodeJS.ProcessEnv, trimatesHome: string, configured: boolean | undefined, find: (env: NodeJS.ProcessEnv) => string | undefined) {
+  const said = env.TRIMATES_CLAUDE_CODE ?? '';
+  const on = /^(on|1|true|yes)$/i.test(said) || (!/^(off|0|false|no)$/i.test(said) && configured === true);
+  if (!on) return undefined;
   return {
     status: () => claudeCodeStatus(find(env), env),
     brain: (model: string): Brain => {
@@ -98,6 +103,8 @@ export function claudeCodeService(env: NodeJS.ProcessEnv, trimatesHome: string, 
     },
   };
 }
+
+export const CLAUDE_CODE_OFF = 'Claude Code is turned off in this version of Trimates.';
 
 // Why a Claude Code cannot be talked through, or undefined when it can.
 export function cannotTalk(s: ClaudeCodeStatus): string | undefined {

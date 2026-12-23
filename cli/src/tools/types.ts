@@ -29,7 +29,10 @@ export type ToolContext = { cwd: string; home: string; setCwd: (dir: string) => 
 export type Agents = {
   chosen: () => AgentId | undefined;
   // Who fixes when no coding agent was ever chosen with /agent: the login the person talks with.
-  same?: () => SameLogin | undefined;
+  // always: what the person talks with, even when an agent was chosen, to offer when that agent is off.
+  same?: (always?: boolean) => SameLogin | undefined;
+  // Why an agent may not run at all in this Trimates, as Claude Code while it is off.
+  off?: (id: AgentId) => string | undefined;
   // Waits for the look on PATH under way, so a call right after start finds what is there.
   path: (id: AgentId) => Promise<string | undefined>;
   runs: AgentRuns;

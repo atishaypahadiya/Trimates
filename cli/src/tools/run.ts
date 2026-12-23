@@ -66,7 +66,8 @@ const STEP_SAID: Record<VmStage, string> = { vm: 'making the VM', install: 'inst
 // A run that fixes what it proves: the coding agent that edits the checkout, the git name Trimates commits
 // under, the branch the fixes that hold go on, and the folder of Trimates' own the attempts that do not are
 // kept in.
-type Fixing = { name: string; who: { name: string; email: string }; branch: string; patches: string } & ({ agent: AgentId; path: string } | { agent: 'own'; brain: Brain });
+// instead: the agent chosen with /agent that is off, when the model the person talks with fixes in its place.
+type Fixing = { name: string; who: { name: string; email: string }; branch: string; patches: string; instead?: string } & ({ agent: AgentId; path: string } | { agent: 'own'; brain: Brain });
 
 // One command, as the person reads it in the question and the VM runs it: printable, on one line.
 const COMMAND = /^[\x20-\x7e]{1,300}$/;
@@ -113,6 +114,7 @@ async function consent(parts: Part[], scope: string, head: string | undefined, r
       ['Runs', runs],
       ['Changes', changed.length ? `${changed.join(', and ')}; nothing else in your folder` : 'nothing in your folder'],
       ['Costs', costs.length > 1 ? `${costs.slice(0, -1).join(', ')}, and ${costs.at(-1)}` : (costs[0] ?? 'nothing but time')],
+      ...(fixing?.instead ? [['Instead', `${fixing.instead}, your /agent choice, is turned off in this version of Trimates, so ${fixing.name} writes the fixes; your choice is kept`] as [string, string]] : []),
     ],
     command: [
       ...(chromium ? [`${chromium.command} (once, before the run)`] : []),
@@ -150,6 +152,16 @@ async function fixerFor(input: Record<string, unknown>, root: string, id: string
   if (!ctx.agents) return 'Coding agents are not available here, so nothing can be fixed.';
   if (input.agent !== undefined && !isAgentId(input.agent)) return `There is no coding agent called ${oneLine(String(input.agent)).slice(0, 40)}. The agents are ${AGENT_IDS.join(', ')}.`;
   let agent = (input.agent as AgentId | undefined) ?? ctx.agents.chosen();
+  const off = agent && ctx.agents.off?.(agent);
+  if (agent && off) {
+    // Never swapped unseen: the question names the model offered in its place, and the choice is not changed.
+    const talker = ctx.agents.same?.(true);
+    const { name } = AGENTS[agent];
+    if (talker?.kind !== 'brain') return `${off} ${name} is the agent chosen to fix with, and ${talker?.kind === 'talks-only' ? `${talker.name}, a local model, does not write fixes` : 'what the user talks with cannot write them'}. Tell the user they can choose another agent with /agent, or a model that fixes with /model; their choice of ${name} is kept. A report-only run needs neither.`;
+    const who = gitIdentity(root, ctx.home);
+    if (!who) return "Trimates commits each fix under the user's own git name, and git has no user.name and user.email set for this repository. Ask the user to set them, then start the run again.";
+    return { agent: 'own', brain: talker.brain, name: talker.name, who, branch: `trimates/kerckhoffs/${id}`, patches: join(ctx.agents.trimatesHome, 'runs', id, 'patches'), instead: name };
+  }
   const same = agent ? undefined : ctx.agents.same?.();
   if (same?.kind === 'talks-only') return `${same.name} is a local model: it talks, but Trimates does not let it write fixes. Tell the user that fixing needs something stronger: Claude Code, a ChatGPT plan or an API key with /model, or a coding agent with /agent. A report-only run needs none of these.`;
   if (same?.kind === 'agent') agent = same.agent;

@@ -906,6 +906,29 @@ describe('start_run fixing what it proves', { timeout: 60_000 }, () => {
     expect(b.fakes.calls()).toEqual([]);
   });
 
+  // One switch turns Claude Code off: the saved choice stays, the question says so before anything runs, and the
+  // model the person talks with is offered in its place when it can fix.
+  it('with Claude Code off, offers the model the person talks with in the question, and never runs Claude Code', async () => {
+    const OFF = 'Claude Code is turned off in this version of Trimates.';
+    const a = fixSetup({ fixes: { 'csp-missing': [{ file: 'server.js', text: HEADER_SET }] } }, { agent: 'claude' });
+    const brain = new FakeBrain('openai', 'gpt-6.3-astra', { replies: [[{ tool: 'replace_in_file', input: { path: 'server.js', old: 'const http = require("http")\n', new: HEADER_SET } }], ['Set the header.']] });
+    a.ctx.agents!.off = (id) => (id === 'claude' ? OFF : undefined);
+    a.ctx.agents!.same = (always) => (always ? { kind: 'brain', name: 'GPT-6.3 Astra', brain } : undefined);
+    const { outcome } = await start(a.ctx, { inspectors: ['kerckhoffs'], fix: true });
+    const facts = Object.fromEntries(a.asked[0]!.facts!);
+    expect(facts.Instead).toBe('Claude Code, your /agent choice, is turned off in this version of Trimates, so GPT-6.3 Astra writes the fixes; your choice is kept');
+    expect(facts.Runs).toMatch(/; then GPT-6\.3 Astra, on the run's checkout only$/);
+    expect(outcome.run!.parts[0]!.findings.map((f) => f.fix?.state)).toEqual(['fixed']);
+    expect(a.fakes.calls()).toEqual([]);
+    const b = fixSetup({ fixes: {} }, { agent: 'claude' });
+    b.ctx.agents!.off = (id) => (id === 'claude' ? OFF : undefined);
+    b.ctx.agents!.same = (always) => (always ? { kind: 'talks-only', name: 'qwen3' } : undefined);
+    const refused = await start(b.ctx, { inspectors: ['kerckhoffs'], fix: true });
+    expect(refused.forModel).toContain(`${OFF} Claude Code is the agent chosen to fix with, and qwen3, a local model, does not write fixes.`);
+    expect(b.asked).toHaveLength(0);
+    expect(b.fakes.calls()).toEqual([]);
+  });
+
   it('runs Erlang again on the fixed code and says Itten cannot see the fixes', async () => {
     const { ctx, e } = fixSetup({ fixes: { 'csp-missing': [{ file: 'server.js', text: HEADER_SET }] } }, { itten: {} });
     const { forModel } = await start(ctx, { inspectors: ['kerckhoffs', 'erlang', 'itten'], url: 'http://localhost:5173/', fix: true });

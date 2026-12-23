@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { CLAUDE_CODE_OFF } from '../brain/claude-code.js';
 import { statSync } from 'node:fs';
 import { BackgroundShells, type Job } from '../agent/background.js';
 import { AgentRuns } from '../agents/runs.js';
@@ -174,15 +175,18 @@ function Shell({ version, folder, services, resume = false, dev = false, onRepor
     agents: {
       chosen: () => agentNow.current,
       // Only while no agent was ever chosen: a choice made with /agent, none included, stands.
-      same: () => {
+      same: (always) => {
         const config = services.config.read();
         const brain = talking.current;
-        if (config.agent !== undefined || !brain || !config.brain) return undefined;
+        if ((config.agent !== undefined && !always) || !brain || !config.brain) return undefined;
         if (config.brain.kind === 'claude-code') return { kind: 'agent', agent: 'claude' };
         if (config.brain.kind === 'local') return { kind: 'talks-only', name: modelName(brain.model) };
         return { kind: 'brain', name: modelName(brain.model), brain };
       },
+      off: (id) => (id === 'claude' && !services.claudeCode ? CLAUDE_CODE_OFF : undefined),
+      // Nothing can start an agent that is off: it has no path.
       path: async (id) => {
+        if (id === 'claude' && !services.claudeCode) return undefined;
         const look = (await lastLook.current)?.find((d) => d.id === id);
         return look?.status === 'found' ? look.path : undefined;
       },
@@ -409,7 +413,8 @@ function Shell({ version, folder, services, resume = false, dev = false, onRepor
     setAgentChoice(choice);
     // Picking an agent never changes who the person talks to; it says so, since the footer names only the model.
     const talking = stage.name === 'chat' ? ` You're still talking to ${modelName(stage.brain.model)}.` : '';
-    convo.append({ kind: 'note', text: choice === 'none' ? 'No coding agent now: runs only report.' : choice === 'same' ? 'What you talk to writes the fixes too.' : `${AGENTS[choice].name} will write the fixes.${talking}` });
+    const off = choice === 'claude' && !services.claudeCode;
+    convo.append({ kind: 'note', text: choice === 'none' ? 'No coding agent now: runs only report.' : choice === 'same' ? 'What you talk to writes the fixes too.' : off ? `${CLAUDE_CODE_OFF} Your choice is saved; a run that fixes will ask whether the model you talk to can write the fixes instead.` : `${AGENTS[choice].name} will write the fixes.${talking}` });
   };
 
   const width = contentWidth(columns);
@@ -542,6 +547,7 @@ function Shell({ version, folder, services, resume = false, dev = false, onRepor
     if (agentChoice === 'none') return 'none';
     if (agentChoice === 'same') return services.config.read().brain?.kind === 'local' ? 'none: a local model only talks (/agent or /model for fixes)' : 'the same as /model, for fixes';
     const name = AGENTS[agentChoice].name;
+    if (agentChoice === 'claude' && !services.claudeCode) return `${name}, turned off in this version of Trimates`;
     if (agentGone) return `none (${name} is not on your PATH)`;
     const version = chosenFound?.status === 'found' ? chosenFound.version : undefined;
     return `${name}${version ? ` ${version}` : ''}, read-only`;

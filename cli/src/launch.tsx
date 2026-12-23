@@ -27,7 +27,7 @@ const SIGTERM_EXIT = 128 + 15;
 export async function launch(version: string, { resume }: { resume: boolean }): Promise<number> {
   const home = trimatesHome();
   const config = new FileConfigStore(home);
-  const claudeCode = claudeCodeService(process.env, home, config.read().claudeCode === false, (env) => onPath('claude', env));
+  const claudeCode = claudeCodeService(process.env, home, config.read().claudeCode, (env) => onPath('claude', env));
   const services: Services = {
     config,
     sessions: new FileSessionStore(home),

@@ -73,6 +73,8 @@ export const askCodingAgent: Tool = {
     if (!ctx.agents) return failed('Asked', target, 'Coding agents are not available here.');
     if (wanted === 'unknown') return failed('Asked', target, `There is no coding agent called ${String(input.agent)}. The agents are ${AGENT_IDS.join(', ')}.`);
     if (!id) return { ...failed('Asked', target, NO_AGENT), summary: 'no coding agent chosen' };
+    const off = ctx.agents.off?.(id);
+    if (off) return failed('Asked', target, `${off} Tell the user they can choose another agent with /agent; their choice of ${AGENTS[id].name} is kept.`);
     const path = await ctx.agents.path(id);
     if (!path) {
       const found = await Promise.all(AGENT_IDS.map((a) => ctx.agents!.path(a)));

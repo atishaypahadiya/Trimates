@@ -17,8 +17,10 @@ beforeAll(() => {
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 afterEach(unmountAll);
 
-function chat(config: Record<string, unknown> = {}, columns = 80) {
-  const s = services(config, { env: { ANTHROPIC_API_KEY: 'sk-ant-test', PATH: fake.path } });
+const SIGNED_IN = () => ({ installed: true as const, path: '/bin/claude', version: '2.1.357', signedIn: true });
+
+function chat(config: Record<string, unknown> = {}, columns = 80, claudeCode: boolean = true) {
+  const s = services(config, { env: { ANTHROPIC_API_KEY: 'sk-ant-test', PATH: fake.path }, ...(claudeCode ? { claudeCode: SIGNED_IN } : {}) });
   const r = renderAt(<App version="0.0.1" folder={FOLDER} services={s} />, columns);
   return { s, r };
 }
@@ -104,5 +106,23 @@ describe('/agent', () => {
     for (const probe of probes()) expect(await gone(probe.pid, 5000)).toBe(true);
     await command(r, '/status');
     await shows(r, /Agent +Claude Code 2\.1\.352, read-only/);
+  }, SCREEN_TEST_MS);
+
+  // Claude Code is off unless turned on: a choice of it is kept, and said to be off, never swapped unseen.
+  it('says in /status and when chosen that Claude Code is off, and keeps the choice', async () => {
+    const { s, r } = chat({ agent: 'claude' }, 80, false);
+    await shows(r, READY);
+    await command(r, '/status');
+    await shows(r, /Agent +Claude Code, turned off in this version of Trimates/);
+    await command(r, '/agent');
+    await at(r, (f) => f.includes(PICKER) && /❯ Claude Code/.test(f), '\x1b');
+    expect(s.config.read().agent).toBe('claude');
+    const b = chat({}, 80, false);
+    await shows(b.r, READY);
+    await command(b.r, '/agent');
+    await at(b.r, (f) => f.includes(PICKER) && /❯ Same as \/model/.test(f), DOWN);
+    await at(b.r, /❯ Claude Code/, '\r');
+    expect(flat(await shows(b.r, 'turned off in this version'))).toContain('Claude Code is turned off in this version of Trimates. Your choice is saved; a run that fixes will ask whether the model you talk to can write the fixes instead.');
+    expect(b.s.config.read().agent).toBe('claude');
   }, SCREEN_TEST_MS);
 });
