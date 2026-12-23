@@ -304,7 +304,7 @@ export function matching(v, { v: re, flags = '' }) {
 // without taking long: no group repeated and nothing referring back, and the
 // tries it could need within a budget. One that cannot is never run.
 export function quick(re, length = 0) {
-  if (re.length >= 300 || length > 300 || /\)[*+{?]|\\[1-9k]|\(\?</.test(re)) return false;
+  if (re.length >= 300 || length > 300 || /\)[*+{]|\\[1-9k]|\(\?</.test(re)) return false;
   const bare = re.replace(/\\./g, '_').replace(/\[[^\]]*\]/g, '_');
   const count = (q) => (bare.match(q) ?? []).length;
   const groups = count(/\(/g);

@@ -9,7 +9,7 @@
 // (lib/app/paths.js) is never taken as a protection.
 
 import { con, UNDEF, x, nat, obj, arr, promise, settled, any, alts, NONE, isStr, isTrue, shape, union, born, text, idOf } from './values.js';
-import { mergePath, covers, prefix, plain, prefixOf } from './paths.js';
+import { mergePath, covers, alias, prefix, plain, prefixOf } from './paths.js';
 import { schemaOf } from './schema.js';
 import { hold, maybeFact, specOf } from './known.js';
 import { versionIn } from './web.js';
@@ -25,6 +25,9 @@ const BUILDERS = new Set(['hono', 'hono/tiny', 'hono/quick', 'hono/hono-base', '
 // In a chain of calls, each one's own line is where its name is.
 const at = (node) => node?.callee?.property ?? node;
 const conDefault = (v) => !v || (v.k === 'c' && v.v === undefined);
+
+// replaceRequest: false, or (req) => req: the inner app is given the path whole.
+const wholly = (cut) => cut?.k === 'c' && cut.v === false || cut?.k === 'fn' && cut.node.body?.type === 'Identifier' && cut.node.params[0]?.name === cut.node.body.name;
 
 // The path a route's requests have, as far as its pattern says it.
 export function pathOf(path, param) {
@@ -54,6 +57,7 @@ export class HonoModel {
   constructor(web) {
     this.web = web;
     this.cores = [];
+    this.aliased = new Map();
     this.claimed = new Set();
     this.memo = new Map();
   }
@@ -84,7 +88,7 @@ export class HonoModel {
   add(ev, app, method, path, handler, node, kind, base) {
     if (handler?.parts) { for (const p of handler.parts) this.add(ev, app, method, path, p, node, kind, base); return; }
     const full = path === null || app.base === null ? null : mergePath(app.base, path);
-    const inner = handler?.mw === 'mount' && handler.inner ? { inner: handler.inner } : {};
+    const inner = handler?.mw === 'mount' && handler.inner ? { inner: handler.inner, whole: handler.whole } : {};
     if (inner.inner) inner.inner.mounted = true;
     const entry = { ...inner, method: method.toUpperCase(), path: full, handler: handler ?? UNDEF, node, kind, ...ev.at(at(node)), conds: [...ev.conds], late: ev.lateness(), reg: node, base: app.base, shown: app.base === null && path !== null ? mergePath(app.baseShown, path) : null };
     ev.field(app.core, 'routes', [...app.core.routes, entry]);
@@ -114,7 +118,9 @@ export class HonoModel {
     const parts = d.k === 'tpl' ? d.parts.filter((p) => p !== '') : [];
     const after = parts.length === 2 && typeof parts[0] !== 'string' && typeof parts[1] === 'string' && parts[1][0] === '/' ? parts[1] : d.k === 'x' && !d.ext ? '' : null;
     if (after === null || all.some((a) => isStr(a) && !a.v.endsWith(after))) return null;
-    const head = after ? this.prefixed(parts[0]) : { id: idOf(d), name: /^\w+$/.test(d.name ?? '') ? d.name : 'base path', after: '' };
+    let named = d;
+    while (/^(?:replace(?:All)?|trim\w*|toLowerCase|toString)$/.test(named.name ?? '') && alts(settled(named.recv ?? UNDEF)).some((a) => a.v.k === 'x')) named = alts(settled(named.recv)).find((a) => a.v.k === 'x').v;
+    const head = after ? this.prefixed(parts[0]) : { id: idOf(d), name: /^\w+$/.test(named.name ?? '') ? named.name : 'base path', after: '' };
     if (!head || head.after) return null;
     const usual = all.find(isStr)?.v.slice(0, -after.length || undefined) ?? head.usual;
     return { id: head.id, name: head.name, usual, after };
@@ -207,7 +213,7 @@ export class HonoModel {
     const full = p.path === null ? null : /(?:^|\/)\*$/.test(p.path) ? p.path : mergePath(p.path, '*');
     this.add(ev, app, 'ALL', full, handler ?? UNDEF, node, 'use');
     const e = app.core.routes.at(-1);
-    if (handler?.appFetch) { e.inner = handler.appFetch; handler.appFetch.mounted = true; const cut = options?.k === 'obj' ? settled(options.props.get('replaceRequest') ?? UNDEF) : UNDEF; e.whole = cut.k === 'c' && cut.v === false; } else e.unseen = true;
+    if (handler?.appFetch) { e.inner = handler.appFetch; handler.appFetch.mounted = true; const cut = options?.k === 'obj' ? settled(options.props.get('replaceRequest') ?? UNDEF) : UNDEF; e.whole = wholly(cut); if (cut.k === 'fn' && !e.whole) ev.lost(`what replaceRequest leaves of the path under ${p.path} could not be told`, node, { app: handler.appFetch }); } else e.unseen = true;
     e.mount = true;
     return app;
   }
@@ -301,6 +307,15 @@ export class HonoModel {
   context(req, vars = new Map()) { return born({ k: 'ctx', fw: 'hono', req, vars: born(vars), valid: born(new Map()), memo: new Map(), cred: req }); }
 
   param(ev, c, name) {
+    // Hono gives each function the parameters of the path it was added on.
+    const at = c.params && ev.trace?.step?.e;
+    if (at && !at.path?.includes('\x01') && at.path && at.path !== c.route && !this.web.hosting) {
+      const own = this.aliases(at.path, c.route);
+      if (!own.has(name) && !at.path.endsWith('?')) return UNDEF;
+      const to = own.get(name);
+      if (to?.lit !== undefined) return con(to.lit);
+      if (to) name = to.param; else if (own.has(name) && c.params.has(name)) return this.web.input(c.req, 'param', [`${name} of ${at.path}`], { always: true });
+    }
     const pattern = c.params?.get(name);
     return this.web.input(c.req, 'param', [name], pattern ? { schema: pattern, always: true } : { always: c.params?.has(name) ? true : undefined });
   }
@@ -380,8 +395,13 @@ export class HonoModel {
       default: return x({ name: k, recv: c, ...ev.at(node) });
     }
   }
+  aliases(path, route) {
+    const key = `${path}\0${route}`;
+    if (!this.aliased.has(key)) this.aliased.set(key, alias(path, route));
+    return this.aliased.get(key);
+  }
   // Every parameter of the path, as one object.
-  params(ev, c) { return obj([...c.params.keys()].map((n) => [n, this.param(ev, c, n)]), { always: true }); }
+  params(ev, c) { const at = ev.trace?.step?.e; return obj([...(at?.path && at.path !== c.route && !at.path.includes('\x01') ? this.aliases(at.path, c.route) : c.params).keys()].map((n) => [n, this.param(ev, c, n)]), { always: true }); }
 
   // ---- Hooks ----
 
@@ -435,12 +455,13 @@ export class HonoModel {
     });
     if (name === 'upgradeWebSocket') return this.socket();
     if (name === 'createBunWebSocket' || name === 'createNodeWebSocket') return nat(name, () => obj([['upgradeWebSocket', this.socket()], ['injectWebSocket', nat('injectWebSocket', () => UNDEF)], ['websocket', x({ name: 'websocket' })], ['wss', x({ name: 'wss' })]]));
-    if (spec === 'hono/mount' && name === 'mount') return nat(name, (ev, [h]) => nat('mount', (e, [c, next], node) => { hold(e, maybeFact('another application is mounted here')); void c; void next; return e.call(h ?? UNDEF, [this.web.raw(this.web.reqOf(c))], node); }, { mw: 'mount', inner: h?.appFetch, unseen: !h?.appFetch }));
+    if (spec === 'hono/mount' && name === 'mount') return nat(name, (ev, [h, o]) => nat('mount', (e, [c, next], node) => { hold(e, maybeFact('another application is mounted here')); void c; void next; return e.call(h ?? UNDEF, [this.web.raw(this.web.reqOf(c))], node); }, { mw: 'mount', inner: h?.appFetch, whole: wholly(settled(o?.k === 'obj' ? o.props.get('replaceRequest') ?? UNDEF : UNDEF)), unseen: !h?.appFetch }));
     // -1 is the last one that matched: the route itself.
+    if (spec === 'hono/route' && name === 'matchedRoutes') return nat(name, (ev, _, node) => this.matched(ev, node));
     if (spec === 'hono/route') return nat(name, (ev, [c, i]) => { const p = /^(?:routePath|baseRoutePath)$/.test(name) && (i?.k === 'c' && i.v === -1 ? c?.route : !i && ev.trace?.step?.e.path); return p && name === 'routePath' ? { ...con(p), path: true } : x({ name, args: [c ?? UNDEF], call: true, ...ev.at(null) }); });
     if (name === 'getRequestListener') return nat(name, (ev, [f]) => { if (!f?.appFetch) this.web.host(f); return f?.appFetch ? f : x({ name, args: [f ?? UNDEF] }); });
     if (name === 'handle' || name === 'streamHandle' || name === 'handleSSE') return nat(name, (ev, [app]) => { if (app?.k === 'app') { app.core.served = true; app.core.hosted ??= ev.file; return this.fetchOf(app); } return x({ name, args: [app ?? UNDEF] }); });
-    if (name === 'serveStatic') return nat(name, () => nat('serveStatic', (ev, [c, next], node) => { let out = UNDEF; ev.ways([{ run: () => { this.answer(ev, c, this.web.response('raw', x({ name: 'file' }), { node, ev }), node); return { done: 'return' }; } }, { run: () => { out = ev.call(next, [], node); return null; } }]); return out; }, { mw: 'serveStatic' }));
+    if (name === 'serveStatic') return nat(name, () => nat('serveStatic', (ev, [c, next], node) => { let out = UNDEF; ev.ways([{ run: () => { this.answer(ev, c, this.web.response('raw', x({ name: 'file', file: true }), { node, ev }), node); return { done: 'return' }; } }, { run: () => { out = ev.call(next, [], node); return null; } }]); return out; }, { mw: 'serveStatic' }));
     if (spec === 'hono/html' || spec === 'hono/css') return nat(name, (ev, args, node) => x({ name, jsx: name === 'html', rawHtml: name === 'raw', deps: args, ...ev.at(node) }));
     if (['@scalar/hono-api-reference', '@hono/swagger-ui', '@hono/swagger-editor'].includes(spec)) return nat(name, () => nat(name, (ev, _, node) => this.web.response('html', con(name), { node, ev }), { mw: name }));
     return null;
@@ -481,7 +502,9 @@ export class HonoModel {
     return null;
   }
 
-  fetchOf(app) { return nat('fetch', (ev, args, node) => { app.core.served = true; if (ev.trace) { if (!this.web.hosting) app.core.calls.push(ev.facts); ev.emit('dispatch', node, { core: app.core }); } return promise(x({ name: 'response', response: true, inner: app.core, always: true })); }, { appFetch: app.core }); }
+  matched() { return this.chain ? arr(this.chain.map(({ e }) => obj([['method', con(e.method)], ['path', e.path === null ? x({ name: 'path' }) : con(plain(e.path))], ['basePath', con(e.base ?? '/')], ['handler', e.handler ?? UNDEF]])), this.chain.some((q) => q.cover !== 'yes')) : x({ name: 'matchedRoutes', always: true }); }
+
+  fetchOf(app) { return nat('fetch', (ev, args, node) => { app.core.served = true; if (ev.trace) { if (!this.web.hosting) { app.core.calls.push(ev.facts); (app.core.callsAt ??= []).push(settled(args[0] ?? UNDEF) === this.web.current?.raw ? this.now?.route ?? null : null); } ev.emit('dispatch', node, { core: app.core }); } return promise(x({ name: 'response', response: true, inner: app.core, always: true })); }, { appFetch: app.core }); }
 
   member(o, k, ev, node, key, base) {
     if (o.k === 'ctx' && o.fw === 'hono') {
@@ -568,7 +591,7 @@ export class HonoModel {
 
   // Follows a request through a route. Events are left in ev.trace.
   follow(ev, core, route, start = NONE) {
-    const chain = this.chainOf(core, route);
+    const chain = this.chain = this.chainOf(core, route);
     const req = {};
     const c = this.context(req);
     c.route = route.path;

@@ -235,11 +235,12 @@ const CUSTOM = /csrf|xsrf|^authorization$|^hx-|^turbo-frame$|^x-(?!forwarded|rea
 const saysCsrf = reaches((w) => /csrf|xsrf/i.test(w.name ?? ''));
 // A field the page sent, equal to something another site cannot read.
 const secretPair = (p, q) => p.k !== 'c' && q.k !== 'c' && ['body', 'query', 'header'].includes(plainly(p)?.src?.in) && !holds.origin(p) && !holds.type(p) && plainly(q) !== plainly(p) && unguessed(q);
-// A browser that sends no such header is an old one: the way of a request
+// A browser that sends no Origin is an old one, but a page can ask that no
+// Referer be sent: the way of a request
 // without it is no hole beside a check of the header.
 const absent = (f) => {
   const v = plainly(f.v ?? f.eq?.find((q) => q.k !== 'c'));
-  return !!v && v.src?.in === 'header' && /^(?:origin|referer|sec-fetch-site)$/.test(v.src.path[0] ?? '') && (f.v ? !f.t && f.v === v : f.t && f.eq.some(NOTHING));
+  return !!v && v.src?.in === 'header' && /^(?:origin|sec-fetch-site)$/.test(v.src.path[0] ?? '') && (f.v ? !f.t && f.v === v : f.t && f.eq.some(NOTHING));
 };
 keepEither('csrf', (f) => (stops(f) ? { key: f.key, fact: f } : absent(f) ? { key: f.key, empty: true } : null));
 // The origin that asks, written back by hand with credentials allowed.
@@ -406,7 +407,7 @@ export function run(root) {
       if (auth.maybe) { unknown(auth.maybe); continue; }
       if (!auth.ok || !rides(e.facts) || refusesOthers(getsBy(r, e) && ownWrites(trace).length ? e.facts.filter((f) => f.is !== 'csrf') : e.facts, trace)) continue;
       // A browser asks first before it sends one of these from another site.
-      if (!['POST', 'ALL'].includes(r.method) && !letsAny(e.facts, trace)) continue;
+      if (!['POST', 'ALL'].includes(r.method) && !letsAny(e.facts, trace) && !e.facts.some((f) => f.is === 'override')) continue;
       if (!byApp.has(r.core)) byApp.set(r.core, []);
       byApp.get(r.core).push(r);
       return true;

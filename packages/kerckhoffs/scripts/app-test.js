@@ -109,7 +109,7 @@ reads('a list of routers added in a loop, by a file that never names Hono', {
   'src/routes/b.ts': "import { createRouter } from '../lib/create-app'\nexport default createRouter().post('/b', (c) => c.text('b'))\n",
   'src/app.ts': "import createApp from './lib/create-app'\nimport a from './routes/a'\nimport b from './routes/b'\nconst app = createApp()\nconst routes = [a, b] as const\nroutes.forEach((r) => { app.route('/x', r) })\nexport default app\n",
 }, ['GET /x/a', 'POST /x/b']);
-reads('a base path set by the environment', "const base = (process.env.BASE_PATH ?? '').replace(/\\/$/, '')\nconst app = new Hono().basePath(base || '/')\napp.get('/a', (c) => c.text('a'))\nexport default app", ['GET /a']);
+reads('a base path set by the environment', "const base = (process.env.BASE_PATH ?? '').replace(/\\/$/, '')\nconst app = new Hono().basePath(base || '/')\napp.get('/a', (c) => c.text('a'))\nexport default app", ['GET /{BASE_PATH}/a']);
 reads('a route whose own path is built at run time is named, not guessed', "const app = new Hono()\napp.get(process.env.HOOK_PATH!, (c) => c.text('a'))\napp.get('/ok', (c) => c.text('a'))\nexport default app", ['GET /ok'], ['GET its path is built at run time']);
 reads('a file that cannot be read is named', { 'src/index.ts': `${H}const app = new Hono(\n` }, [], [`the file could not be read: ${(() => { try { parseText('a.ts', `${H}const app = new Hono(\n`); return ''; } catch (e) { return e.message; } })()}`]);
 reads('paths only a split tsconfig names', {

@@ -15,6 +15,7 @@ import { parseFile } from '../parse.js';
 import { describe } from '../isolate.js';
 import { inOrder, ignored, ofKey, ofEach, con, UNDEF, NULL, x, nat, obj, arr, promise, settled, any, alts, NONE, fact, union, meet, meetAll, truth, text, isStr, idOf, within, now, born, could, nodeId, SIGN_IN, waited, ALTS } from './values.js';
 import { globals, methodOf } from './builtins.js';
+import { specOf } from './known.js';
 
 // One route, and a whole scan: a route past either is not judged, and named.
 const STEPS = 150000;
@@ -36,6 +37,8 @@ export const bare = (n) => { while (n && wrapped[n.type]) n = n.expression; retu
 // 'userId' in session: null when the value may have more than is seen of it.
 const OF_RESPONSE = /^(?:status|ok|headers|body|json|text|blob|clone|arrayBuffer|formData|bytes|url|type|redirected|statusText|bodyUsed)$/;
 const hasKey = (v, key) => (v.k === 'obj' ? v.props.has(key) || (v.spread.length || v.foreign || v.cls ? null : false) : v.k === 'resp' ? OF_RESPONSE.test(key) : null);
+// What gives back a session, or null, as a promise already waited for.
+const SESSIONS = /^(?:getSession|auth|getServerSession)$/;
 class Env {
   constructor(parent) { this.vars = born(new Map()); this.parent = parent; }
   find(name) { for (let e = this; e; e = e.parent) { const c = e.vars.get(name); if (c) return c; } return null; }
@@ -1199,6 +1202,8 @@ export class Evaluator {
 
   member(o, key, node = null, optional = false) {
     if (typeof key === 'string') key = con(key);
+    // session!.user.id: with no session it throws, and nothing after it runs.
+    if (this.trace && !optional && o.k === 'x' && o.call && SESSIONS.test(o.name ?? '') && /^(?:user|session)$/.test(key.v ?? '') && /^(?:better-auth|next-auth|@auth\/|@hono\/auth-js)/.test(specOf(o) ?? '')) this.facts = union(this.facts, [fact({ v: o, t: true })]);
     const k = key.k === 'c' ? String(key.v) : null;
     if (o.k === 'any') {
       const out = [];

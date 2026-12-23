@@ -2,7 +2,7 @@
 // one place to another: what lib/app/evaluate.js needs so that a request's
 // field stays that field through String(), trim(), a map() or a Promise.
 
-import { inOrder, text, keyOf, ofKey, matching, ofEach, con, UNDEF, NULL, x, nat, obj, arr, promise, settled, any, alts, NONE, meetAll, union, truth, isStr, could, quick, LONGEST } from './values.js';
+import { fact, idOf, inOrder, text, keyOf, ofKey, matching, ofEach, con, UNDEF, NULL, x, nat, obj, arr, promise, settled, any, alts, NONE, meetAll, union, truth, isStr, could, quick, LONGEST } from './values.js';
 import { Thrown } from './evaluate.js';
 
 // Methods that turn a value into another form of itself, decide nothing and
@@ -37,11 +37,18 @@ function stringCall(e, o, k, args) {
       const s = o.v;
       const all = args.every((q) => q.k === 'c') && s.length * Math.max(1, ...args.map((q) => String(q.v).length)) <= LONGEST && !(k === 'normalize' && args.length) && !(k.startsWith('replace') && String(args[1]?.v).includes('$'));
       if (all && ['startsWith', 'endsWith', 'includes', 'indexOf', 'lastIndexOf', 'slice', 'substring', 'substr', 'trim', 'trimStart', 'trimEnd', 'toLowerCase', 'toUpperCase', 'charAt', 'at', 'concat', 'toString', 'normalize', 'localeCompare', 'replace', 'replaceAll'].includes(k)) return con(s[k](...a));
+      if (k.startsWith('replace') && args[0]?.k === 're' && isStr(args[1]) && !args[1].v.includes('$') && quick(args[0].v, s.length)) { try { return con(s[k](new RegExp(args[0].v, args[0].flags), args[1].v)); } catch { return null; } }
       if (all && k === 'split') return arr(s.split(...a).map(con));
       if (all && (k === 'padStart' || k === 'padEnd') && a[0] < 1000) return con(s[k](...a));
       if (k === 'match' && args[0]?.k === 're') { const m = matches(args[0], o); if (m === false) return NULL; }
     }
     // A path parameter holds no slash, so where a path is cut is known.
+    if (o.k === 'tpl' && k === 'replace' && typeof o.parts[0] === 'string' && args[0]?.k === 're' && isStr(args[1]) && !args[1].v.includes('$')) {
+      const [first, ...rest] = o.parts;
+      const re = args[0];
+      // Only one tied to the start, that is through before the first hole.
+      if (/^\^[^|($]*$/.test(re.v) && quick(re.v, first.length)) { try { const m = first.match(new RegExp(re.v, re.flags.replace(/[gy]/g, ''))); if (m && m[0].length < first.length) return text([args[1].v + first.slice(m[0].length), ...rest]); } catch { return null; } }
+    }
     if (o.k === 'tpl' && k === 'split' && args.length >= 1 && args.every((q) => q.k === 'c') && args[0].v === '/' && o.parts.every((p) => typeof p === 'string' || p.src?.in === 'param' && !p.pattern && !p.src.valid)) {
       const out = [[]];
       for (const p of o.parts) if (typeof p === 'string') p.split('/').forEach((q, i) => { if (i) out.push([]); if (q) out.at(-1).push(q); }); else out.at(-1).push(p);
@@ -92,7 +99,7 @@ function arrayMethod(ev, o, k) {
       const { facts } = e;
       const held = each(e, f, node).map((v) => e.holds(settled(v)));
       e.facts = facts;
-      if (!known) return x({ name: 'filter', deps: [o], conv: true, open: true, holding: held[0].T });
+      if (!known) return x({ name: 'filter', deps: [o], conv: true, open: true, holding: held[0].T, without: held[0].F });
       return arr(items.filter((_, i) => held[i].T), held.some((h) => h.T && h.F));
     });
     case 'some': case 'every': case 'find': case 'findIndex': case 'findLast': return nat(k, (e, [f], node) => {
@@ -162,6 +169,7 @@ function listMethod(ev, o, k) {
       if (v?.k === 'tpl' && !open && k === 'includes' && items.every((i) => isStr(i) && !could(v, i.v))) return con(false);
       const one = (i) => i === v || i.k === 'fn' && i.node === v.node && i.env === v.env;
       if (v?.k === 'fn' && !open && items.every((i) => i.k === 'fn')) return k === 'includes' ? con(items.some(one)) : con(items.findIndex(one));
+      if (v?.coded && items.some((i) => i.k === 'c' && i.v === v.v) && e.encoded(null)) return x({ name: k, recv: o, args: [v], call: true, pure: true });
       if (v && v.k === 'c' && !open && items.every((i) => i.k === 'c')) return k === 'includes' ? con(items.some((i) => i.v === v.v)) : con(items.findIndex((i) => i.v === v.v));
       return x({ name: k, recv: o, args: v ? [v] : [], call: true, pure: true, among: !open && items.every((i) => i.k === 'c' || i.k === 'x' && !i.src) });
     });
@@ -221,7 +229,7 @@ function mapMethod(ev, o, k) {
       if (!o.open && map.size && map.size <= 32 && [...map.values()].every((v) => v.k === 'fn')) return any([...[...map.values()].map((v) => ({ v, facts: NONE })), { v: UNDEF, facts: NONE }]);
       return o.open || e.trace ? x({ name: 'get', recv: x({ name: 'Map', store: o }), args, call: true, store: true }) : e.element(arr([...map.values()]));
     });
-    case 'has': return nat(k, (e, args) => (isStr(args[0]) && !o.open ? con(map.has(args[0].v)) : !o.open && args[0]?.k === 'tpl' && map.size && ![...map.keys()].some((w) => typeof w !== 'string' || could(args[0], w)) ? con(false) : x({ name: 'has', recv: x({ name: 'Map', store: o }), args, call: true, store: true, among: !o.open })));
+    case 'has': return nat(k, (e, args) => (args[0]?.coded && map.has(args[0].v) && e.encoded(null) ? x({ name: 'has', recv: x({ name: 'Map', store: o }), args, call: true, store: true, among: !o.open }) : isStr(args[0]) && !o.open ? con(map.has(args[0].v)) : !o.open && args[0]?.k === 'tpl' && map.size && ![...map.keys()].some((w) => typeof w !== 'string' || could(args[0], w)) ? con(false) : x({ name: 'has', recv: x({ name: 'Map', store: o }), args, call: true, store: true, among: !o.open })));
     case 'set': case 'add': return nat(k, (e, args) => { if (!e.trace && args[0] && (args[0].k !== 'x' && args[0].k !== 'any' && args[0].k !== 'tpl')) e.put(map, keyOf(args[0]), k === 'add' ? args[0] : args[1] ?? UNDEF); else e.field(o, 'open', true); return o; });
     case 'delete': case 'clear': return nat(k, (e, [key], node) => {
       if (o.of) e.field(o, 'of', undefined);
@@ -259,7 +267,9 @@ function order(e, items, f, node) {
   }
   return out;
 }
-const someOf = (k, o, held, r) => x({ name: k, deps: [o, r], call: true, pure: true, args: [r], ...(held.T && held.F ? { when: k === 'some' ? { T: union(NONE, held.T.filter((f) => !(o.src || o.items?.some((i) => i.src)) || ofEach(f) === false)), F: union(NONE, held.F.filter(ofEach)) } : { T: union(NONE, held.T.filter(ofEach)), F: NONE } } : {}) });
+// What every() and some() say of each element, with the list it is said of.
+const ofAll = (o, held) => (held ? [fact({ is: 'each', how: `each:${idOf(o)}:${held.map((f) => f.key).join()}`, list: o, held: [...held] })] : []);
+const someOf = (k, o, held, r) => x({ name: k, deps: [o, r], call: true, pure: true, args: [r], ...(held.T && held.F ? { when: k === 'some' ? { T: union(NONE, held.T.filter((f) => !(o.src || o.items?.some((i) => i.src)) || ofEach(f) === false)), F: union(NONE, [...held.F.filter(ofEach), ...ofAll(o, held.F)]) } : { T: union(NONE, [...held.T.filter(ofEach), ...ofAll(o, held.T)]), F: NONE } } : {}) });
 
 export function methodOf(ev, o, k) {
   if (k === null) return null;

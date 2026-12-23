@@ -49,7 +49,7 @@ export function apps(root) {
 function whole(root) {
   try { return read(root); } catch (e) {
     if (process.env.KERCKHOFFS_DEBUG) throw e;
-    const files = mentions(root).filter((f) => !TEST.test(f.file));
+    const files = mentions(root).filter((f) => !isTest(root, f.file));
     const used = FRAMEWORKS.filter((f) => files.some((o) => o.frameworks.includes(f)));
     const unread = files.map((f) => ({ framework: f.frameworks[0].name, method: null, path: null, file: f.file, line: 1, column: 1, whole: true, why: `an error stopped the reading of the project (${describe(e)})` }));
     return { ...EMPTY, used: used.map((f) => f.id), projects: new Set(files.map((f) => projectOf(root, f.file) ?? '.')), unread, notes: [], claimed: new Map(files.map((f) => [f.file, { has: () => true, add() {} }])) };
@@ -58,14 +58,26 @@ function whole(root) {
 
 // A build is JavaScript: TypeScript under services/build/ was written there.
 const NAMED = new Set(['build', 'out', 'coverage']);
-const output = (file) => { const hit = file.split('/').slice(0, -1).filter((p) => OUTPUT_DIRS.has(p)); return hit.length > 0 && !(/\.[cm]?tsx?$/.test(file) && hit.every((p) => NAMED.has(p))); };
+// A Worker with a wrangler file of its own is what it is, though its folder is
+// named coverage or tests; one at the top named test is what tests run.
+const asDeployed = (root, file) => {
+  const kept = deployed.get(root) ?? [...configsOf(root)].map((f) => posix.dirname(f)).filter((d) => d.includes('/')).sort((a, b) => b.length - a.length);
+  deployed.set(root, kept);
+  const dir = kept.find((d) => file.startsWith(`${d}/`) && !TEST.test(`${posix.dirname(d)}/`));
+  return dir ? file.slice(dir.length + 1) : file;
+};
+const deployed = new Map();
+const built = (file) => { const hit = file.split('/').slice(0, -1).filter((p) => OUTPUT_DIRS.has(p)); return hit.length > 0 && !(/\.[cm]?tsx?$/.test(file) && hit.every((p) => NAMED.has(p))); };
+const output = (root, file) => built(file) && built(asDeployed(root, file));
+const isTest = (root, file) => TEST.test(file) && TEST.test(asDeployed(root, file));
 
 // Files that import one of the frameworks: [{ file, text, frameworks }].
 // A file is read whole only when its bytes hold a framework's name.
 function mentions(root, modules = new Modules(root)) {
   const out = [];
+  deployed.delete(root);
   for (const file of walk(root, (n) => JS.test(n) && !/\.d\.[cm]?ts$/.test(n))) {
-    if (output(file)) continue;
+    if (output(root, file)) continue;
     let buf;
     try { buf = readFileSync(join(root, file)); } catch { continue; }
     const near = FRAMEWORKS.filter((f) => buf.includes(f.word));
@@ -86,7 +98,7 @@ const TYPES = /\bimport\s+type\s[^'"]*?\bfrom\s*(['"])([^'"\n]+)\1/g;
 function importers(root, own, modules) {
   const by = new Map();
   for (const file of walk(root, (n) => JS.test(n) && !/\.d\.[cm]?ts$/.test(n))) {
-    if (TEST.test(file) || output(file)) continue;
+    if (isTest(root, file) || output(root, file)) continue;
     let text;
     try { text = decode(readFileSync(join(root, file))); } catch { continue; }
     const types = [...text.matchAll(TYPES)].map((m) => m[2]);
@@ -137,9 +149,9 @@ export const EMPTY = { used: [], projects: new Set(), routes: [], unread: [], er
 function read(root) {
   const files = mentions(root);
   if (!files.length) return EMPTY;
-  const tests = files.filter((f) => TEST.test(f.file));
+  const tests = files.filter((f) => isTest(root, f.file));
   const modules = new Modules(root);
-  const own = importers(root, files.filter((f) => !TEST.test(f.file)), modules);
+  const own = importers(root, files.filter((f) => !isTest(root, f.file)), modules);
   const web = new Web(modules);
   const used = FRAMEWORKS.filter((f) => own.some((o) => o.frameworks.includes(f)));
   for (const f of used) { const m = f.model(web); m.info = f; web.models.push(m); }
@@ -281,8 +293,11 @@ function judgeModel(ev, web, model, result, miss, name, taken) {
   // What was asked of a caller before the app got the request, whoever it
   // came through.
   const startOf = (c, r) => {
-    const parts = [...c.calls];
-    for (const h of c.hosts) if (!h.method || r.method === 'ALL' || h.method === r.method) parts.push(...hosted(ev, web, h, r.path).filter((q) => q.core === c).map((q) => q.facts));
+    // A handler that passes on the request as it came is asked only for what
+    // its own path takes.
+    const at = c.calls.filter((_, i) => !c.callsAt?.[i] || pathCovers(c.callsAt[i], r.path) !== 'no');
+    const parts = [...at.length ? at : c.calls];
+    for (const h of c.hosts) if ((!h.method || r.method === 'ALL' || h.method === r.method) && (!h.path || !r.path || pathCovers(h.path, r.path) !== 'no')) parts.push(...hosted(ev, web, h, r.path).filter((q) => q.core === c).map((q) => q.facts));
     return parts.length && parts.every((p) => p.length) ? meetAll(parts) : start0(c);
   };
   // What an app mounted by a list of files (import.meta.glob) runs before its
@@ -409,10 +424,18 @@ function passing(ev, web, gate, path) {
 
 // The functions that hand a request to an app from outside of it: an exported
 // handler, one given to another server, a Worker's class.
+// app/api/admin/[...route]/route.ts takes /api/admin/*.
+const nextPath = (file) => {
+  const m = file.match(/(?:^|\/)app\/(.*)\/route\.[cm]?[jt]sx?$/);
+  if (!m) return null;
+  const parts = m[1].split('/').filter((p) => !/^\(.*\)$|^@/.test(p));
+  const rest = parts.findIndex((p) => /^\[{1,2}\.\.\./.test(p));
+  return `/${(rest < 0 ? parts : [...parts.slice(0, rest), '*']).map((p) => p.replace(/^\[(\w+)\]$/, ':$1')).join('/')}`;
+};
 const VERBS = /^(?:GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS)$/;
 function handedTo(ev, web, model) {
   for (const mod of [...ev.files.values()]) {
-    if (!mod.program || TEST.test(mod.file)) continue;
+    if (!mod.program || isTest(ev.root, mod.file)) continue;
     const names = [];
     for (const [name, cell] of mod.env.vars) {
       if (cell.imp) { const { file } = web.modules.resolve(cell.imp.from, cell.imp.spec); if (!file || !ev.files.has(file)) continue; }
@@ -426,8 +449,8 @@ function handedTo(ev, web, model) {
       const v = settled(value ?? UNDEF);
       if (seen.has(v) || depth > 5) return;
       seen.add(v);
-      if (v.appFetch) { if (at.out) v.appFetch.direct = true; return; }
-      if (v.k === 'fn') web.host(v, false, { method: at.method, why: at.why });
+      if (v.appFetch) { if (at.out && (at.method || at.path)) web.host(v, false, { method: at.method, path: at.path, file: mod.file }); else if (at.out) v.appFetch.direct = true; return; }
+      if (v.k === 'fn') web.host(v, false, { method: at.method, why: at.why, path: at.path });
       else if (v.k === 'cls') {
         let base = v;
         while (base.sup) base = base.sup;
@@ -438,11 +461,11 @@ function handedTo(ev, web, model) {
       else if (v.k === 'obj') {
         const mw = v.props.get('middleware');
         const why = mw && !(mw.k === 'arr' && !mw.items.length) ? `the middleware given beside it in ${mod.file} was not followed` : at.why;
-        for (const [k, w] of v.props) if (k !== 'middleware') deep(w, depth + 1, { ...at, why, method: VERBS.test(k) ? k : at.method });
+        for (const [k, w] of v.props) if (k !== 'middleware') deep(w, depth + 1, { ...at, why, method: VERBS.test(k) ? k : at.method, path: /^\//.test(k) ? k : at.path });
       } else if (v.k === 'x' && v.args) for (const a of v.args) deep(a, depth + 1, { ...at, out: false });
     };
-    for (const [name, v] of ev.membersOf(mod) ?? []) deep(v, 0, { out: true, method: VERBS.test(name) ? name : null });
-    for (const g of web.given) if (g.file === mod.file) for (const a of g.args) deep(a, 0, { out: false });
+    for (const [name, v] of ev.membersOf(mod) ?? []) deep(v, 0, { out: true, method: VERBS.test(name) ? name : null, path: nextPath(mod.file) });
+    for (const g of web.given) if (g.file === mod.file) for (const a of g.args) deep(a, 0, { out: g.serves === true });
   }
   void model;
 }
@@ -489,9 +512,10 @@ function apart(ev, web, model) {
 
 // The files wrangler starts a Worker from: each answers requests of its own,
 // whoever else calls it.
+const configsOf = (root) => walk(root, (n) => /^wrangler\.(?:toml|jsonc?)$/.test(n));
 function workersOf(root) {
   const out = new Set();
-  for (const file of walk(root, (n) => /^wrangler\.(?:toml|jsonc?)$/.test(n))) {
+  for (const file of configsOf(root)) {
     let text;
     try { text = decode(readFileSync(join(root, file))); } catch { continue; }
     const m = text.match(/^\s*"?main"?\s*[=:]\s*["']([^"'\n]+)["']/m);
@@ -510,7 +534,7 @@ function hosted(ev, web, h, path = null) {
   const run = fn.k === 'cls' ? ev.member(ev.construct(fn, [], fn.node), 'fetch', fn.node, true) : fn;
   ev.awaited(ev.call(run, [given, node ? x({ name: 'res', always: true }) : web.env, x({ name: 'ctx', always: true })], fn.node));
   }, () => {}, out);
-  const more = [...(h.why ? [maybeFact(h.why)] : []), ...(path === null ? [] : before(ev, web, fn.mod.file, path))];
+  const more = [...(h.why ? [maybeFact(h.why)] : []), ...(path === null ? [] : before(ev, web, fn.mod?.file ?? h.file, path))];
   const all = out.map((q) => ({ core: q.core, facts: more.length ? union(q.facts, more) : q.facts }));
   h.ran.set(path, all);
   return all;

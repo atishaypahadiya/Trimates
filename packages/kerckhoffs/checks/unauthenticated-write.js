@@ -22,8 +22,8 @@ import { jsFiles, readJs, routesIn, authenticatedAt, middlewareOf, authMiddlewar
 import { closing, isName, isPunct, flat } from '../lib/js.js';
 import { perFile } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
-import { judgeApps, ownWrites, authAt, dataOp, place, find, factsIn } from '../lib/app/judge.js';
-import { reaches } from '../lib/app/values.js';
+import { judgeApps, ownWrites, holdsOwnSecret, authAt, dataOp, place, find, factsIn } from '../lib/app/judge.js';
+import { isStr, reaches } from '../lib/app/values.js';
 import { specOf } from '../lib/app/known.js';
 import { checked } from '../lib/extension.js';
 
@@ -52,7 +52,7 @@ const readsSession = (tokens, from, to, req) => flat(tokens, from, to).some((t, 
   || (isName(t, req) && isPunct(all[k + 1], '.') && isName(all[k + 2], ['user', 'session', 'auth'])));
 
 // Where a caller nobody knows yet is meant to come.
-const ENTRY = /(?:^|\/)(?:log-?in|log-?out|sign-?in|sign-?up|sign-?out|register|registration|callback|oauth2?|sso|otp|magic-?link|forgot[\w-]*|reset-[\w-]+|(?:password|pw|auth|account)\/reset|verify[\w-]*|verification[\w-]*|refresh[\w-]*|token|webhooks?|unlock|contact|subscribe|waitlist|newsletter)(?:\/|$)|\/(?:comments?|reactions?)\/?$/i;
+const ENTRY = /(?:^|\/)(?:log-?in|log-?out|sign-?in|sign-?up|sign-?out|register|registration|callback|oauth2?|sso|otp|magic-?link|forgot[\w-]*|reset-[\w-]+|(?:password|pw|auth|account)\/reset|verify[\w-]*|verification[\w-]*|refresh[\w-]*|token|webhooks?|unlock|subscribe)(?:\/|$)|(?:^|\/)(?:contact|waitlist|newsletter)(?:\/(?:subscribe|unsubscribe|confirm|join|sign-?up))?\/?$|(?:^|\/)contact\/(?:send|submit|message)\/?$|\/(?:comments?|reactions?)\/?$/i;
 // A token, a hook or a refresh of one thing that exists already.
 const OF_ONE = /\/[:{][^/]+\/(?:.*\/)?(?:token|refresh[\w-]*|verify[\w-]*|webhooks?|unlock|register|registration)\/?$/i;
 const SESSION = /sess|token|auth|jwt|user|sid|login/i;
@@ -60,6 +60,16 @@ const CHANGES = /^(?:delete|remove|destroy|update|insert|upsert|save|purge|revok
 // deletePost(id) of @acme/data, a package whose code is not here.
 const OF_PACKAGE = /^(?:delete|remove|destroy|update|insert|upsert|save|purge|revoke)[A-Z]/;
 const ofCaller = (w) => w.session || (w.src?.in === 'cookie' && SESSION.test(w.src.path[0] ?? 'session')) || (w.src?.in === 'header' && /^(?:authorization|cookie|x-(?:api|auth|access)[\w-]*)$/.test(w.src.path[0] ?? 'authorization')) || w.cred;
+// What is changed outside of a database: a file, an object in a bucket, a graph.
+const OF_FILE = /^(?:unlink|rm|rmdir|writeFile|appendFile|rename|truncate|copyFile)(?:Sync)?$/;
+const elsewhere = (v) => {
+  const spec = specOf(v) ?? '';
+  const sent = (list) => (list ?? []).some((a) => !!find(a, (w) => ['param', 'body', 'query'].includes(w.src?.in)));
+  if (/^(?:node:)?fs(?:\/promises)?$|^fs-extra$/.test(spec)) return OF_FILE.test(v.name ?? '') && sent(v.args);
+  const command = v.name === 'send' && v.args?.[0];
+  if (command?.k === 'x' && /^@aws-sdk\/client-s3$/.test(specOf(command) ?? '')) return /^(?:Delete|Put|Copy)Object/.test(command.name ?? '') && sent(command.args);
+  return spec === 'neo4j-driver' && /^(?:run|executeQuery)$/.test(v.name ?? '') && isStr(v.args?.[0]) && /\b(?:DELETE|CREATE|MERGE|SET|REMOVE)\b/i.test(v.args[0].v) && sent(v.args);
+};
 const isKnown = reaches(ofCaller);
 // A route's first write with the caller not known: { e, reads, decoded },
 // or { judged } when every write is behind a check.
@@ -69,10 +79,11 @@ function judge(r, unknown) {
   const known = (v) => isKnown(v) && !!find(v, ofCaller);
   const reads = trace.events.some((e) => e.type === 'call' && !dataOp(e.v) && (e.v.args ?? []).some(known)) || factsIn(trace).some((f) => (f.eq ?? [f.v]).some((v) => v && known(v)));
   if (r.method === 'POST' && !reads) return null;
-  const done = ownWrites(trace);
+  const done = [...ownWrites(trace), ...trace.events.map((e, i) => ({ e, i, op: null })).filter(({ e }) => (e.own || e.mine) && e.type === 'call' && elsewhere(e.v))].sort((a, b) => a.i - b.i);
   // Named for a change, and its code is not in the project.
   const hidden = trace.events.map((e, i) => ({ e, i })).filter(({ e }) => e.type === 'call' && (e.v.missing && CHANGES.test(e.v.name ?? '') || OF_PACKAGE.test(e.v.name ?? '') && !!specOf(e.v) && !dataOp(e.v) && (e.v.args ?? []).some((a) => !!find(a, (w) => ['param', 'body', 'query'].includes(w.src?.in)))));
-  for (const { e, i } of done) {
+  for (const { e, i, op } of done) {
+    if (op && /^(?:delete|update|remove|destroy|findOneAnd)/i.test(op.verb) && holdsOwnSecret(op)) continue;
     const auth = authAt(trace, e.facts, i);
     if (auth.maybe) { unknown(auth.maybe); continue; }
     if (!auth.ok) return { e, reads, decoded: auth.decoded, judged: true };

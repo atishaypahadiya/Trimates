@@ -191,6 +191,8 @@ function ownedTables(root) {
 const ID = (f) => /^ids?$/i.test(f) || /(?:Ids?|IDs?|_ids?|Uuid|_uuid)$/.test(f) || /^(?:uuid|slug)$/i.test(f);
 const NOT_ID = /^(?:locale|lang|language|page|limit|offset|cursor|year|month|day|date|type|kind|category|status|state|format|version|sort|order|filter|token|code|\*)$/i;
 const OWNS = /^(?:(?:user|owner|author|account|customer|member|patient|student|client|contact|recipient|subscriber)_?(?:id|email)|owned_?by|assignee_?id)$/i;
+// Whoever put it up may take it down; anyone may look at it.
+const SELLS = /^(?:seller|vendor|merchant|host|organi[sz]er|instructor|publisher|poster|uploader|sender|buyer)_?id$/i;
 const PEOPLE = /^(?:users?|accounts?|profiles?|members?|customers?)$/;
 const named = (w) => ['param', 'body', 'query'].includes(w.src?.in) && w.src.path.length > 0 && !w.verified && (ID(w.src.path.at(-1)) || w.src.in === 'body' && /^\d+$|^\[\]$|^\*$/.test(w.src.path.at(-1)) && ID(w.src.path.at(-2) ?? '') || w.src.in === 'param' && !NOT_ID.test(w.src.path.at(-1)));
 // { id: c.req.query('note') }: what a value is compared with says it is an id.
@@ -218,7 +220,7 @@ function scopes(v, mine, id, depth = 0) {
   if (o.k === 'any') return o.alts.every((a) => scopes(a.v, mine, id, depth + 1));
   if (o.k === 'x' && o.call && (/^(?:neq?|not|notEq|isNot|notInArray|whereNot|notIn|nin)$/.test(o.name ?? '') || (o.args ?? []).some((a) => isStr(a) && /^(?:!=|<>|!==|not in|is not)$/i.test(a.v)))) return false;
   const or = (list) => list.length > 0 && list.some((q) => find(q, mine)) && list.every((q) => find(q, mine) || !changing && !find(q, (w) => sameField(w, id)) && saysOpen(q));
-  if (o.k === 'obj') return [...o.props].some(([k, w]) => (/^\$?(?:not|ne|nin|notIn)$/i.test(k) ? false : k === 'where' && settled(w).k === 'arr' ? settled(w).items.every((q) => scopes(q, mine, id, depth + 1)) : /^\$?or$/i.test(k) ? or(settled(w).items ?? []) : scopes(w, mine, id, depth + 1))) || o.spread.some((q) => scopes(q, mine, id, depth + 1));
+  if (o.k === 'obj') return [...o.props].some(([k, w]) => (/^\$?(?:not|none|ne|nin|notIn)$/i.test(k) ? false : k === 'where' && settled(w).k === 'arr' ? settled(w).items.every((q) => scopes(q, mine, id, depth + 1)) : /^\$?or$/i.test(k) ? or(settled(w).items ?? []) : scopes(w, mine, id, depth + 1))) || o.spread.some((q) => scopes(q, mine, id, depth + 1));
   if (o.k === 'x' && o.call && o.name === 'or') return or(o.args.flatMap((a) => (a.k === 'arr' ? a.items : [a])));
   if (o.k === 'x' && o.call && o.name === 'and') return o.args.some((a) => scopes(a, mine, id, depth + 1));
   // TypeORM's where: [a, b] is either; elsewhere a list is all of it.
@@ -228,6 +230,7 @@ function scopes(v, mine, id, depth = 0) {
 }
 const EITHER = /\bid\s*=\s*\S+\s+or\s+\w*(?:user|owner|author|member)|(?:user|owner|author)_?id\s*=\s*\S+\s+or\s+(?:\w+\.)?id\s*=/i;
 
+const SHARED = /^(?:region|country|city|locale|lang(?:uage)?|time_?zone|currency|plan|tier|status|version|quota\w*|level|theme|type|kind|active|enabled)$/i;
 const COMPARED = /^[<>]=?$/;
 const readFrom = (w, record) => { for (let at = w; at; at = at.recv) if (at === record) return true; return false; };
 // A fact that ties the caller to the record, or to something named in the
@@ -250,6 +253,9 @@ const ties = (facts, about, record = null, many = false) => [...facts].some((f) 
   // Only the owner turned away: everyone else gets by.
   if (!f.t && !found(f) && !/^(?:err|error|errors)$/.test(f.v?.name ?? '') && !COMPARED.test(f.v?.op ?? '')) return false;
   const sides = f.eq ?? (f.v ? [f.v] : []);
+  // file.size > user.quota, file.region === user.region: many share those.
+  if (COMPARED.test(f.v?.op ?? '') && !found(f)) return false;
+  if (f.eq && !found(f) && f.eq.some((v) => SHARED.test(v.name ?? '') && find(v, isCaller))) return false;
   // That the record is there says nothing of whose it is.
   return sides.some((v) => find(v, (w) => isCaller(w) && !readFrom(w, record), (w) => w === record)) && sides.some((v) => find(v, about));
 });
@@ -261,7 +267,14 @@ function allTheirs(facts, id, table) {
   const joined = (v) => chain(v).some((l) => /join/i.test(l.name ?? ''));
   const query = (v) => { const at = v?.k !== 'x' ? null : v.name === 'length' ? v.recv : v.name === 'count' ? v : null; const op = at && !joined(at) && dataOp(at); return op && !op.write && op.table === table && !op.sql ? op : null; };
   const counted = (v) => v?.k === 'x' && (v.name === 'length' && !!v.recv && sameList(v.recv, id) || !!v.unique && sameList(v.unique, id));
+  // Every row the ids name was looked at, and none is another's.
+  const whole = (list) => { const op = list?.k === 'x' && dataOp(list); return !!op && !op.write && op.table === table && !op.sql && !op.links.some((l) => /^(?:limit|take|offset|skip)$/.test(l.name ?? '')) && !op.given.some((v) => settled(v).k === 'obj' && ['take', 'skip', 'limit'].some((k) => settled(v).props.has(k))) && asked(op).some((v) => scopes(v, (w) => sameList(w, id), id)); };
+  const theirs = (held) => !!held && [...held].some((q) => q.eq && q.t && q.eq.some((v) => isCaller(v)) && q.eq.some((v) => OWNER.test(v.name ?? '') || OWNS.test(v.name ?? '')));
+  const none = (f) => { const at = (f.eq ?? f.v?.deps ?? [f.v]).find((v) => v?.name === 'length' && v.recv?.name === 'filter' && v.recv.without); return at && !found(f) && (f.eq ? f.t && f.eq.some((v) => v.k === 'c' && v.v === 0) : f.v === at ? !f.t : f.v?.op === '>' && !f.t && f.v.deps[0] === at && f.v.deps[1].v === 0) ? at.recv : null; };
   return [...facts].some((f) => {
+    if (f.is === 'each') return whole(f.list) && theirs(f.held);
+    const left = none(f);
+    if (left) return whole(settled(left.deps[0])) && theirs(left.without);
     const [a, b] = f.eq && f.t ? f.eq : !f.t && f.v?.op === '<' ? f.v.deps : !f.t && f.v?.op === '>' ? [...f.v.deps].reverse() : [];
     const pairs = f.eq ? [[a, b], [b, a]] : [[a, b]];
     return pairs.some(([rows, ids]) => { const op = query(rows); return !!op && counted(ids) && asked(op).some((v) => scopes(v, (w) => isCaller(w), id)) && asked(op).some((v) => scopes(v, (w) => sameList(w, id), id)); });
@@ -286,7 +299,8 @@ const JOINED = /\b(?:inner\s+join|(?<!left\s+|right\s+|full\s+|outer\s+)join)\b/
 function heldTo(op, given) {
   const { sql } = op;
   const values = parameters(op);
-  const marks = [...sql.matchAll(/\$(\d+)|\?(\d+)?/g)].map((m, n) => ({ at: m.index, v: values[m[1] || m[2] ? Number(m[1] ?? m[2]) - 1 : n] }));
+  const holes = [...sql.matchAll(/\$?\{\}/g)];
+  const marks = holes.length && holes.length === given.length ? holes.map((m, n) => ({ at: m.index, v: given[n] })) : [...sql.matchAll(/\$(\d+)|\?(\d+)?/g)].map((m, n) => ({ at: m.index, v: values[m[1] || m[2] ? Number(m[1] ?? m[2]) - 1 : n] }));
   if (!marks.length || marks.some((m) => !m.v)) return given;
   const level = [];
   let d = 0;
@@ -294,7 +308,13 @@ function heldTo(op, given) {
   const first = (re, from = 0) => { for (const m of sql.matchAll(new RegExp(re.source, 'gi'))) if (m.index >= from && level[m.index] === 0) return m.index; return -1; };
   const where = first(/\bwhere\b/);
   const join = first(JOINED);
-  const mine = marks.filter((m) => callerIn(m.v));
+  // hidden_for <> ?, or in a NOT EXISTS: whose rows it leaves out.
+  const against = (at) => {
+    if (/(?:<>|!=|\bnot\s+(?:i?like|in\s*\()|\bis\s+distinct\s+from|\bis\s+not)\s*\(?$/i.test(sql.slice(0, at).trimEnd())) return true;
+    for (let q = at, depth = level[at]; q >= 0 && depth > 0; q--) if (sql[q] === '(' && level[q] < depth) { if (/\bnot\s+(?:exists|in)\s*$/i.test(sql.slice(0, q))) return true; depth = level[q]; }
+    return false;
+  };
+  const mine = marks.filter((m) => callerIn(m.v) && !against(m.at));
   const out = new Set();
   for (const m of marks) {
     const from = where >= 0 && m.at > where ? where : join >= 0 && m.at > join ? join : -1;
@@ -310,9 +330,9 @@ function heldTo(op, given) {
       const parts = [a, ...cuts].map((q, i) => [q, cuts[i] ?? b + 1]);
       if (cuts.length) ok = parts.every(([p, q]) => mine.some((w) => w.at >= p && w.at < q) || !op.write && /public|publish|visib|shared|listed/i.test(sql.slice(p, q)));
     }
-    if (ok) out.add(m.v);
+    if (ok && !against(m.at)) out.add(m.v);
   }
-  return values.filter((v) => out.has(v));
+  return (holes.length ? given : values).filter((v) => out.has(v));
 }
 // What a query asks for, step by step, less the steps that turn a condition
 // round or offer another way: neq(), orWhere(), where('user_id', '!=', me).
@@ -362,6 +382,16 @@ function overwrites(op) {
   for (const v of op.rows) { const o = settled(v); if (o.k !== 'obj') continue; for (const [k, q] of o.props) { const w = settled(q); if (/^_?id$|^uuid$/i.test(k) && ['param', 'body', 'query'].includes(w.src?.in) && !w.verified) return w; } }
   return null;
 }
+// data: { notes: { connect: { id } } }: another's note becomes the caller's.
+function joins(op, owned) {
+  for (const row of op.rows) { const o = settled(row); if (o.k === 'obj') for (const [k, v] of o.props) {
+    const by = settled(v).k === 'obj' && (settled(v).props.get('connect') ?? settled(v).props.get('set'));
+    const id = by && requestId(by);
+    const table = id && [...owned.asked].find((t) => t.replace(/s$/, '') === k.toLowerCase().replace(/s$/, ''));
+    if (table && !scopes(by, isCaller, id)) return { id, table };
+  } }
+  return null;
+}
 // Row-level security: the database is told whose token it is asked with.
 const asCaller = (op) => op.links.some((l) => /^\$?withAuth$/.test(l.name ?? '') && l.args?.some((a) => find(a, credential))) || ownToken(op) === true;
 // createClient(url, key, { accessToken: () => auth.getToken() }): whose token
@@ -391,6 +421,8 @@ function judge(r, unknown, columnsOf, owned) {
     let id = given.map(requestId).find(Boolean);
     const over = !id && overwrites(op);
     if (over) id = over;
+    const taken = !over && op.write && joins(op, owned);
+    if (taken && !ties(e.facts, (w) => w === taken.id || sameField(w, taken.id)) && authAt(r.trace, e.facts, i).ok && !adminAt(e.facts)) return { found: { e, op: { ...op, table: taken.table }, id: taken.id, cols: null }, judged: judged + 1 };
     const row = id || !op.write ? null : given.map(loaded).find(Boolean);
     const first = row && dataOp(row);
     if (row) id = filters(first).map(requestId).find(Boolean);
@@ -419,8 +451,8 @@ function judge(r, unknown, columnsOf, owned) {
     if (session) { unknown(`the caller is given to the database first, and whether a policy on ${op.table ?? 'the table'} uses it could not be told`); continue; }
     const cols = columnsOf(op);
     const people = PEOPLE.test(op.table ?? '');
-    if (cols && !cols.some((c) => OWNER.test(c) || GROUP.test(c) || OWNS.test(c)) && !people && !owned.asked.has(op.table)) {
-      const by = cols.through?.();
+    if (cols && !cols.some((c) => OWNER.test(c) || GROUP.test(c) || OWNS.test(c)) && !people && !owned.asked.has(op.table) && !(op.write && cols.some((c) => SELLS.test(c)))) {
+      const by = cols.through?.() ?? cols.find((c) => { const m = c.match(/^(\w+?)_?[iI]d$/); return !!m && [...owned.asked].some((t) => t === m[1].toLowerCase() || t === `${m[1].toLowerCase()}s`); });
       if (by) unknown(`whether a row of ${op.table} belongs to one user through its ${by} could not be told`);
       continue;
     }
@@ -429,7 +461,7 @@ function judge(r, unknown, columnsOf, owned) {
     if (!op.write && all.some((o) => !o.op.write && o.e.file === e.file && o.e.line === e.line && answers(r.trace).some((a) => !['error'].includes(a.v.type) && a.v.body && [...within(a.v.body)].includes(o.e.v) && ((q) => !q.ok && !q.maybe)(authAt(r.trace, a.facts))))) continue;
     if (!op.write) {
       // Read, then compared before it is answered with.
-      if (!out.length || out.every((a) => shown(a.v.body, e.v, less(a.facts), about))) continue;
+      if (!out.length || out.every((a) => shown(a.v.body, e.v, less(a.facts), about) || id.src && allTheirs(a.facts, id, op.table))) continue;
     }
     // Asked of something that was given both, whose code is not read.
     const put = [...e.facts].flatMap((f) => f.eq ?? [f.v]).find((v) => v && find(v, (w) => opaque(w) && w !== e.v && !accesses(r.trace).some((q) => q.e.v === w) && [...(w.args ?? []), w.recv].some((a) => a && find(a, about))));

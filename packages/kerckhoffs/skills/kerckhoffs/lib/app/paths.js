@@ -56,7 +56,14 @@ export function expand(path) {
 // exponential time.
 const REST = /^\.[+*]$/;
 // A pattern that can hold a slash takes more than one segment.
-const wide = (s) => !!s?.re && /\/|\.[*+]|\[\^/.test(s.re);
+const HOLDS = new Map();
+function holdsSlash(re) {
+  if (/\\[SWD]|\.[*+]/.test(re)) return true;
+  const classes = re.match(/\[(?:\\.|[^\]\\])*\]/g) ?? [];
+  if (re.replace(/\[(?:\\.|[^\]\\])*\]/g, '').includes('/')) return true;
+  try { return classes.some((c) => new RegExp(c).test('/')); } catch { return true; }
+}
+const wide = (s) => { if (!s?.re) return false; if (!HOLDS.has(s.re)) HOLDS.set(s.re, holdsSlash(s.re)); return HOLDS.get(s.re); };
 
 function one(a, b) {
   let out = 'yes';
@@ -93,6 +100,20 @@ function one(a, b) {
   if (b.length > a.length) {
     if (wide(a.at(-1)) || a.at(-1)?.odd || b.slice(a.length).some((s) => s.prefix)) return 'maybe';
     return b.length === a.length + 1 && b.at(-1).any ? 'part' : 'no';
+  }
+  return out;
+}
+
+// What each parameter of a middleware's own path is in the path of the route
+// it runs for: { param } of the route, { lit } or null when that is not told.
+export function alias(a, b) {
+  const out = new Map();
+  const [p, r] = [segments(a), segments(b)];
+  const sure = !a.endsWith('?') && !b.endsWith('?') && !p.some((s) => s.prefix || s.odd) && !r.some((s) => s.prefix || s.odd);
+  for (const [i, s] of p.entries()) if (s.param !== undefined) {
+    const at = r[i];
+    const told = sure && !wide(s) && !r.slice(0, i + 1).some(wide);
+    out.set(s.param, told && at?.param !== undefined ? { param: at.param } : told && at?.lit !== undefined ? { lit: at.lit } : null);
   }
   return out;
 }

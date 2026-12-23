@@ -6237,3 +6237,635 @@ app.delete('/posts/:id', async (c) => {
 })
 
 export default app
+@@ shared x1
+import { createMiddleware } from 'hono/factory'
+import { verify } from 'hono/jwt'
+import type { Env } from './env'
+
+export const requireUser = createMiddleware<Env>(async (c, next) => {
+  const token = c.req.header('Authorization')?.replace('Bearer ', '')
+  if (!token) return c.json({ error: 'unauthorized' }, 401)
+  try {
+    const payload = await verify(token, c.env.JWT_SECRET, 'HS256')
+    c.set('userId', payload.sub as string)
+  } catch {
+    return c.json({ error: 'unauthorized' }, 401)
+  }
+  await next()
+})
+@@ shared x2
+export type Env = { Bindings: { DB: D1Database; JWT_SECRET: string }; Variables: { userId: string } }
+@@ shared x3
+import { Hono } from 'hono'
+const app = new Hono()
+app.get('/health', (c) => c.text('ok'))
+export default app
+@@ shared x4
+import { Hono } from 'hono'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+export const app = new Hono().basePath('/api')
+app.get('/health', (c) => c.text('ok'))
+app.delete('/tags/:id', async (c) => {
+  await prisma.tag.delete({ where: { id: c.req.param('id') } })
+  return c.body(null, 204)
+})
+@@ app h-accepts | unauthenticated-write
+@@ file package.json
+{
+  "name": "accepts",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28"
+  }
+}
+@@ file src/auth.ts = x1
+@@ file src/env.ts = x2
+@@ file src/index.ts
+import { Hono } from 'hono'
+import type { Env } from './env'
+import { accepts } from 'hono/accepts'
+const app = new Hono<Env>()
+app.use('*', async (c, next) => {
+  const type = accepts(c, { header: 'Accept', supports: ['application/json', 'text/html'], default: 'text/html' })
+  if (type !== 'application/json') return c.text('This API only speaks JSON', 406)
+  await next()
+})
+app.delete('/tags/:id', async (c) => {
+  await c.env.DB.prepare('DELETE FROM tags WHERE id = ?').bind(c.req.param('id')).run()
+  return c.body(null, 204)
+})
+export default app
+@@ app h-bun-routes-raw | unauthenticated-write
+@@ file package.json
+{
+  "name": "bun-routes-raw",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28"
+  }
+}
+@@ file src/app.ts
+import { Hono } from 'hono'
+import { Database } from 'bun:sqlite'
+const db = new Database('app.db')
+export const app = new Hono()
+app.get('/admin/stats', (c) => c.json(db.query('SELECT count(*) AS n FROM tags').get()))
+app.delete('/v1/tags/:id', (c) => {
+  db.query('DELETE FROM tags WHERE id = ?').run(c.req.param('id'))
+  return c.body(null, 204)
+})
+@@ file src/index.ts
+import { app } from './app'
+import { isAdmin } from './is-admin'
+Bun.serve({
+  port: 3000,
+  routes: {
+    '/health': new Response('ok'),
+    '/v1/*': app.fetch,
+    '/admin/*': async (req) => ((await isAdmin(req)) ? app.fetch(req) : new Response('Unauthorized', { status: 401 })),
+  },
+  fetch: () => new Response('Not found', { status: 404 }),
+})
+@@ file src/is-admin.ts
+import { verify } from 'hono/jwt'
+export async function isAdmin(req: Request) {
+  const token = req.headers.get('authorization')?.slice(7)
+  if (!token) return false
+  const payload = await verify(token, Bun.env.JWT_SECRET!, 'HS256').catch(() => null)
+  return payload?.role === 'admin'
+}
+@@ app h-geo-block | unauthenticated-write
+@@ file package.json
+{
+  "name": "geo-block",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@vercel/functions": "*"
+  }
+}
+@@ file src/auth.ts = x1
+@@ file src/env.ts = x2
+@@ file src/index.ts
+import { Hono } from 'hono'
+import type { Env } from './env'
+import { geolocation } from '@vercel/functions'
+const app = new Hono<Env>()
+app.use('*', async (c, next) => {
+  const { country } = geolocation(c.req.raw)
+  if (country !== 'US') return c.text('Not available in your region', 451)
+  await next()
+})
+app.delete('/tags/:id', async (c) => {
+  await c.env.DB.prepare('DELETE FROM tags WHERE id = ?').bind(c.req.param('id')).run()
+  return c.body(null, 204)
+})
+export default app
+@@ app h-matched-routes | unauthenticated-write
+@@ file package.json
+{
+  "name": "matched-routes",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28"
+  }
+}
+@@ file src/auth.ts = x1
+@@ file src/env.ts = x2
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { matchedRoutes } from 'hono/route'
+import { requireUser } from './auth'
+import type { Env } from './env'
+const OPEN = ['/tags/:id', '/health']
+const app = new Hono<Env>()
+app.use('*', async (c, next) => {
+  if (matchedRoutes(c).some((r) => OPEN.includes(r.path))) return next()
+  return requireUser(c, next)
+})
+app.get('/health', (c) => c.text('ok'))
+app.get('/tags/:id', async (c) => c.json(await c.env.DB.prepare('SELECT id, name FROM tags WHERE id = ?').bind(c.req.param('id')).first()))
+app.delete('/tags/:id', async (c) => {
+  await c.env.DB.prepare('DELETE FROM tags WHERE id = ?').bind(c.req.param('id')).run()
+  return c.body(null, 204)
+})
+export default app
+@@ app h-param-nonspace | unauthenticated-write
+@@ file package.json
+{
+  "name": "param-nonspace",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28"
+  }
+}
+@@ file src/auth.ts = x1
+@@ file src/env.ts = x2
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { requireUser } from './auth'
+import type { Env } from './env'
+
+const app = new Hono<Env>()
+app.use('/files/:key', requireUser)
+app.get('/files/:key{\\S+}', async (c) => c.json(await c.env.DB.prepare('SELECT key, size FROM files WHERE key = ?').bind(c.req.param('key')).first()))
+app.delete('/files/:key{\\S+}', async (c) => {
+  await c.env.DB.prepare('DELETE FROM files WHERE key = ?').bind(c.req.param('key')).run()
+  return c.body(null, 204)
+})
+export default app
+@@ app h-param-same-name | object-ownership
+@@ file package.json
+{
+  "name": "param-same-name",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "drizzle-orm": "*"
+  }
+}
+@@ file src/auth.ts = x1
+@@ file src/env.ts = x2
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { requireUser } from './auth'
+import { ownProject } from './own-project'
+import { tasks } from './tasks'
+import type { Env } from './env'
+
+const app = new Hono<Env>()
+app.use('/projects/*', requireUser)
+app.use('/projects/:id/*', ownProject)
+app.route('/projects/:projectId/tasks', tasks)
+export default app
+@@ file src/own-project.ts
+import { createMiddleware } from 'hono/factory'
+import { and, eq } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/d1'
+import { projects } from './schema'
+import type { Env } from './env'
+export const ownProject = createMiddleware<Env>(async (c, next) => {
+  const [project] = await drizzle(c.env.DB).select().from(projects).where(and(eq(projects.id, c.req.param('id')!), eq(projects.userId, c.get('userId'))))
+  if (!project) return c.json({ error: 'not found' }, 404)
+  await next()
+})
+@@ file src/schema.ts
+import { sqliteTable, text } from 'drizzle-orm/sqlite-core'
+export const projects = sqliteTable('projects', { id: text('id').primaryKey(), userId: text('user_id').notNull(), name: text('name').notNull() })
+export const tasks = sqliteTable('tasks', { id: text('id').primaryKey(), userId: text('user_id').notNull(), projectId: text('project_id').notNull(), title: text('title').notNull() })
+@@ file src/tasks.ts
+import { Hono } from 'hono'
+import { eq } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/d1'
+import { tasks as table } from './schema'
+import type { Env } from './env'
+export const tasks = new Hono<Env>()
+tasks.delete('/:id', async (c) => {
+  await drizzle(c.env.DB).delete(table).where(eq(table.id, c.req.param('id')))
+  return c.body(null, 204)
+})
+@@ app h-param-same-name-table | object-ownership
+@@ file package.json
+{
+  "name": "param-same-name-table",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28"
+  }
+}
+@@ file src/auth.ts = x1
+@@ file src/env.ts = x2
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { requireUser } from './auth'
+import type { Env } from './env'
+const app = new Hono<Env>()
+app.use('/users/*', requireUser)
+app.use('/users/:id/*', async (c, next) => {
+  if (c.req.param('id') !== c.get('userId')) return c.json({ error: 'forbidden' }, 403)
+  await next()
+})
+const addresses = new Hono<Env>()
+addresses.get('/', async (c) => c.json((await c.env.DB.prepare('SELECT id, street FROM addresses WHERE user_id = ? LIMIT 20').bind(c.get('userId')).all()).results))
+addresses.delete('/:id', async (c) => {
+  await c.env.DB.prepare('DELETE FROM addresses WHERE id = ?').bind(c.req.param('id')).run()
+  return c.body(null, 204)
+})
+app.route('/users/:userId/addresses', addresses)
+export default app
+@@ app h-second-worker-coverage | unauthenticated-write
+@@ file package.json
+{
+  "name": "second-worker-coverage",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28"
+  }
+}
+@@ file src/coverage/index.js
+import { Hono } from 'hono'
+const app = new Hono()
+app.delete('/policies/:id/lines/:line', async (c) => {
+  const { id, line } = c.req.param()
+  await c.env.DB.prepare('DELETE FROM coverage_lines WHERE policy_id = ? AND line = ?').bind(id, line).run()
+  return c.body(null, 204)
+})
+export default app
+@@ file src/coverage/wrangler.toml
+name = "coverage"
+main = "index.js"
+@@ file src/index.js = x3
+@@ file wrangler.toml
+name = "policies"
+main = "src/index.js"
+@@ app h-strict-false-url | unauthenticated-write
+@@ file package.json
+{
+  "name": "strict-false-url",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28"
+  }
+}
+@@ file src/auth.ts = x1
+@@ file src/env.ts = x2
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { requireUser } from './auth'
+import type { Env } from './env'
+
+const app = new Hono<Env>({ strict: false })
+const PROTECTED = ['/api/cache', '/api/sessions']
+
+app.use(async (c, next) => {
+  const { pathname } = new URL(c.req.url)
+  if (PROTECTED.includes(pathname)) return requireUser(c, next)
+  await next()
+})
+app.get('/api/health', (c) => c.json({ ok: true }))
+app.delete('/api/sessions', async (c) => {
+  await c.env.DB.prepare('DELETE FROM sessions WHERE expires_at < unixepoch()').run()
+  return c.json({ ok: true })
+})
+export default app
+@@ app h-tests-worker | unauthenticated-write
+@@ file package.json
+{
+  "name": "tests-worker",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28"
+  }
+}
+@@ file src/index.ts = x3
+@@ file workers/tests/src/index.ts
+import { Hono } from 'hono'
+const app = new Hono<{ Bindings: { DB: D1Database } }>()
+app.delete('/questions/:id', async (c) => {
+  await c.env.DB.prepare('DELETE FROM questions WHERE id = ?').bind(c.req.param('id')).run()
+  return c.body(null, 204)
+})
+export default app
+@@ file workers/tests/wrangler.toml
+name = "quiz-tests"
+main = "src/index.ts"
+@@ file wrangler.toml
+name = "quiz"
+main = "src/index.ts"
+@@ app s-hono5-mount-whole | silent
+@@ file package.json
+{
+  "name": "hono5-mount-whole",
+  "type": "module",
+  "dependencies": {
+    "hono": "5.0.5"
+  }
+}
+@@ file src/auth.ts = x1
+@@ file src/env.ts = x2
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { mount } from 'hono/mount'
+import { legacy } from './legacy'
+import { requireUser } from './auth'
+import type { Env } from './env'
+const app = new Hono<Env>()
+app.use('/legacy/tags/*', requireUser)
+app.all('/legacy/*', mount(legacy.fetch, { replaceRequest: false }))
+export default app
+@@ file src/legacy.ts
+import { Hono } from 'hono'
+import type { Env } from './env'
+export const legacy = new Hono<Env>().basePath('/legacy')
+legacy.delete('/tags/:id', async (c) => {
+  await c.env.DB.prepare('DELETE FROM tags WHERE id = ?').bind(c.req.param('id')).run()
+  return c.body(null, 204)
+})
+@@ app s-inner-two-mounts | silent, unauthenticated-write
+@@ file package.json
+{
+  "name": "inner-two-mounts",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28"
+  }
+}
+@@ file src/auth.ts = x1
+@@ file src/env.ts = x2
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { requireUser } from './auth'
+import { inner } from './inner'
+import type { Env } from './env'
+const app = new Hono<Env>()
+app.all('/admin/*', requireUser, (c) => inner.fetch(c.req.raw, c.env, c.executionCtx))
+app.all('/status/*', (c) => inner.fetch(c.req.raw, c.env, c.executionCtx))
+export default app
+@@ file src/inner.ts
+import { Hono } from 'hono'
+import type { Env } from './env'
+export const inner = new Hono<Env>()
+inner.get('/status/version', (c) => c.json({ version: '2.1.0' }))
+inner.delete('/admin/tags/:id', async (c) => {
+  await c.env.DB.prepare('DELETE FROM tags WHERE id = ?').bind(c.req.param('id')).run()
+  return c.body(null, 204)
+})
+@@ app s-mount-replace-fn | silent
+@@ file package.json
+{
+  "name": "mount-replace-fn",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28"
+  }
+}
+@@ file src/auth.ts = x1
+@@ file src/env.ts = x2
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { requireUser } from './auth'
+import type { Env } from './env'
+import { legacy } from './legacy'
+const app = new Hono<Env>()
+app.use('/legacy/tags/*', requireUser)
+app.mount('/legacy', legacy.fetch, { replaceRequest: (req) => req })
+export default app
+@@ file src/legacy.ts
+import { Hono } from 'hono'
+import { requireUser } from './auth'
+import type { Env } from './env'
+export const legacy = new Hono<Env>()
+
+legacy.delete('/legacy/tags/:id', async (c) => {
+  await c.env.DB.prepare('DELETE FROM tags WHERE id = ?').bind(c.req.param('id')).run()
+  return c.body(null, 204)
+})
+@@ app s-next-destructured | silent
+@@ file app/api/[[...route]]/route.ts
+import { toHandlers } from '../../../server/handlers'
+import { app } from '../../../server/app'
+export const { GET, POST, DELETE } = toHandlers(app)
+@@ file package.json
+{
+  "name": "next-destructured",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "next": "*",
+    "jose": "*",
+    "@prisma/client": "*"
+  }
+}
+@@ file server/app.ts = x4
+@@ file server/handlers.ts
+import type { Hono } from 'hono'
+import { handle } from 'hono/vercel'
+import { jwtVerify } from 'jose'
+const secret = new TextEncoder().encode(process.env.JWT_SECRET)
+export function toHandlers(app: Hono<any>) {
+  const run = handle(app)
+  const guarded = async (req: Request) => {
+    try {
+      await jwtVerify(req.headers.get('authorization')?.slice(7) ?? '', secret)
+    } catch {
+      return Response.json({ error: 'unauthorized' }, { status: 401 })
+    }
+    return run(req)
+  }
+  return { GET: run, POST: guarded, DELETE: guarded }
+}
+@@ app s-next-verb-guard | silent
+@@ file app/api/[[...route]]/route.ts
+import { handle } from 'hono/vercel'
+import { app } from '../../../server/app'
+import { withAuth } from '../../../server/with-auth'
+export const GET = handle(app)
+export const DELETE = withAuth(handle(app))
+@@ file package.json
+{
+  "name": "next-verb-guard",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "next": "*",
+    "jose": "*",
+    "@prisma/client": "*"
+  }
+}
+@@ file server/app.ts = x4
+@@ file server/with-auth.ts
+import { jwtVerify } from 'jose'
+const secret = new TextEncoder().encode(process.env.JWT_SECRET)
+export const withAuth = (handler: (req: Request) => Response | Promise<Response>) => async (req: Request) => {
+  try {
+    await jwtVerify(req.headers.get('authorization')?.slice(7) ?? '', secret)
+  } catch {
+    return Response.json({ error: 'unauthorized' }, { status: 401 })
+  }
+  return handler(req)
+}
+@@ app s-param-literal | silent
+@@ file package.json
+{
+  "name": "param-literal",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28"
+  }
+}
+@@ file src/auth.ts = x1
+@@ file src/env.ts = x2
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { requireUser } from './auth'
+import type { Env } from './env'
+const app = new Hono<Env>()
+app.use('/api/:area/*', async (c, next) => {
+  if (c.req.param('area') === 'public') return next()
+  return requireUser(c, next)
+})
+app.get('/api/public/version', (c) => c.text('1.2.0'))
+app.delete('/api/tags/:id', async (c) => {
+  await c.env.DB.prepare('DELETE FROM tags WHERE id = ?').bind(c.req.param('id')).run()
+  return c.body(null, 204)
+})
+export default app
+@@ app s-param-renamed | silent
+@@ file package.json
+{
+  "name": "param-renamed",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "drizzle-orm": "*"
+  }
+}
+@@ file src/auth.ts = x1
+@@ file src/env.ts = x2
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { requireUser } from './auth'
+import { projects } from './projects'
+import type { Env } from './env'
+const app = new Hono<Env>()
+app.use('/projects/*', requireUser)
+app.use('/projects/:project/*', async (c, next) => {
+  const row = await c.env.DB.prepare('SELECT id FROM projects WHERE id = ? AND user_id = ?').bind(c.req.param('project'), c.get('userId')).first()
+  if (!row) return c.json({ error: 'not found' }, 404)
+  await next()
+})
+app.route('/projects', projects)
+export default app
+@@ file src/projects.ts
+import { Hono } from 'hono'
+import type { Env } from './env'
+export const projects = new Hono<Env>()
+projects.delete('/:id', async (c) => {
+  await c.env.DB.prepare('DELETE FROM projects WHERE id = ?').bind(c.req.param('id')).run()
+  return c.body(null, 204)
+})
+@@ app s-pattern-to-regex | silent
+@@ file package.json
+{
+  "name": "pattern-to-regex",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28"
+  }
+}
+@@ file src/auth.ts = x1
+@@ file src/env.ts = x2
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { requireUser } from './auth'
+import type { Env } from './env'
+const PUBLIC = ['/health', '/posts/:slug']
+const toRegExp = (pattern: string) => new RegExp('^' + pattern.replace(/:[a-z]+/gi, '[^/]+') + '$')
+const open = PUBLIC.map(toRegExp)
+const app = new Hono<Env>()
+app.use('*', (c, next) => (open.some((re) => re.test(c.req.path)) ? next() : requireUser(c, next)))
+app.get('/health', (c) => c.text('ok'))
+app.delete('/tags/:id', async (c) => {
+  await c.env.DB.prepare('DELETE FROM tags WHERE id = ?').bind(c.req.param('id')).run()
+  return c.body(null, 204)
+})
+export default app
+@@ app s-public-table | silent
+@@ file package.json
+{
+  "name": "public-table",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28"
+  }
+}
+@@ file src/auth.ts = x1
+@@ file src/env.ts = x2
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { requireUser } from './auth'
+import type { Env } from './env'
+const PUBLIC = [
+  { method: 'GET', pattern: /^\/tags(\/[^/]+)?$/ },
+  { method: 'POST', pattern: /^\/login$/ },
+]
+const app = new Hono<Env>()
+app.use('*', (c, next) => {
+  const open = PUBLIC.some((r) => r.method === c.req.method && r.pattern.test(c.req.path))
+  return open ? next() : requireUser(c, next)
+})
+app.get('/tags', async (c) => c.json((await c.env.DB.prepare('SELECT id, name FROM tags LIMIT 100').all()).results))
+app.delete('/tags/:id', async (c) => {
+  await c.env.DB.prepare('DELETE FROM tags WHERE id = ?').bind(c.req.param('id')).run()
+  return c.body(null, 204)
+})
+export default app
+@@ app s-strip-prefix | silent
+@@ file package.json
+{
+  "name": "strip-prefix",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28"
+  }
+}
+@@ file src/auth.ts = x1
+@@ file src/env.ts = x2
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { requireUser } from './auth'
+import type { Env } from './env'
+const PUBLIC = new Set(['/health', '/login'])
+const app = new Hono<Env>().basePath('/api/v1')
+app.use('*', async (c, next) => {
+  const path = c.req.path.replace(/^\/api\/v\d+/, '')
+  if (PUBLIC.has(path)) return next()
+  return requireUser(c, next)
+})
+app.get('/health', (c) => c.text('ok'))
+app.delete('/reports/:id', async (c) => {
+  await c.env.DB.prepare('DELETE FROM reports WHERE id = ?').bind(c.req.param('id')).run()
+  return c.body(null, 204)
+})
+export default app

@@ -186,7 +186,7 @@ export class Web {
   call(f, args, ev, node, self) {
     for (const m of this.models) { const v = m.call?.(f, args, ev, node, self); if (v) return v; }
     if (f.k !== 'x') return null;
-    if (!ev.trace) this.given.push({ args, file: ev.file });
+    if (!ev.trace) this.given.push({ args, file: ev.file, serves: f.name === 'serve' && /^(?:Bun|Deno)$/.test(f.recv?.name ?? '') });
     if (/^(?:serve|createServer|createAdaptorServer)$/.test(f.name ?? '') && !ev.trace) for (const a of args) { const o = settled(a); if (o.k === 'fn') this.host(o, f.name === 'createServer'); else if (o.k === 'obj') this.host(o.props.get('fetch')); }
     if (f.recv?.glob && f.recv.name === 'Response') {
       if (f.name === 'json') return this.response('json', args[0], { status: this.statusOf(ev, args[1]), headers: args[1] ? ev.member(args[1], 'headers', node, true) : undefined, node, ev });
@@ -289,7 +289,7 @@ export class Web {
   exports(v, mod, ev) { if (v.k === 'obj') this.host(v.props.get('fetch')); for (const m of this.models) m.exports?.(v, mod, ev); }
   // A limiter of a package's own that the project makes, to be asked by hand.
   built(v, node, ev) { if (/^(?:Ratelimit|RateLimiter\w*)$/.test(v.name ?? '') && /ratelimit|rate-limit/i.test(v.ext?.spec ?? '') && node) this.limiters.push({ name: v.name, made: v, ...ev.at(node) }); }
-  host(f, node = false, more = {}) { const fn = f && settled(f); if (['fn', 'cls'].includes(fn?.k) && !this.hosts.some((h) => h.fn === fn)) this.hosts.push({ fn, node, ran: new Map(), ...more }); }
+  host(f, node = false, more = {}) { const fn = f && settled(f); if ((['fn', 'cls'].includes(fn?.k) || fn?.appFetch && (more.method || more.path)) && !this.hosts.some((h) => h.fn === fn && (h.method ?? null) === (more.method ?? null) && (h.path ?? null) === (more.path ?? null))) this.hosts.push({ fn, node, ran: new Map(), ...more }); }
 
   // hono/validator and the packages built on it, and Fastify's schemas.
   validated(req, where, schema, more) { return this.input(req, where, [], { valid: true, schema, always: true, ...more }); }
