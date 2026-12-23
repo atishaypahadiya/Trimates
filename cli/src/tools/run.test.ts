@@ -983,6 +983,8 @@ describe('start_run fixing what it proves', { timeout: 60_000 }, () => {
     const branch = outcome.run!.plan.parts[0]!.branch!;
     expect(git(s.project, 'show', `${branch}:server.js`)).toBe(HEADER_SET.trim());
     expect(forModel).toContain(`The fixes for csp-missing at server.js:2 were made and reproved in run ${id}; this run did not check them again one by one.`);
+    expect(forModel).toContain('The branch as it stands was not reproved as a whole; say so.');
+    expect(JSON.parse(readFileSync(join(s.home, '.trimates', 'runs', outcome.run!.plan.id, 'branch.json'), 'utf8')).proved).toBe(false);
   });
 
   it('tries again the fixes whose commits are gone, and says why', async () => {

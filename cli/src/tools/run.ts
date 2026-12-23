@@ -769,15 +769,18 @@ export const startRun: Tool = {
               patched = fixed.result.outcomes.some((o) => o.state === 'open' && o.patches.length > 0);
             }
             fixHead = fixed?.result.head ?? (carried.length ? fixWt?.head : undefined);
+            // This run's reproofs judge only the fixes it made, so a fix carried from the run it continues could
+            // be undone by one made on top of it unseen: such a branch is never called proved as a whole.
+            const provedTip = !carried.length && !!fixed?.result.head && !!fixed?.result.proved;
             if (fixed && fixHead) {
               const made = await branchFromRunWorktree(wt, fixing.branch, fixHead, { home: ctx.home, signal: ctx.signal });
               if ('error' in made) fixNotes.push(`The fixes that held could not be put on a branch: ${made.error}.`);
               else {
                 const earlier = carried.flatMap((f) => (f.fix?.state === 'fixed' && f.fix.checked ? [{ rule: f.rule, where: `${f.file}${f.line ? `:${f.line}` : ''}`, checked: f.fix.checked }] : []));
-                const notKept = recordBranch(ctx.agents!.trimatesHome, { branch: made.branch, commit: fixHead, repo: repo!.root, proved: !!fixed.result.head && fixed.result.proved, fixes: [...earlier, ...fixed.fixes], compared: fixed.compared });
+                const notKept = recordBranch(ctx.agents!.trimatesHome, { branch: made.branch, commit: fixHead, repo: repo!.root, proved: provedTip, fixes: [...earlier, ...fixed.fixes], compared: fixed.compared });
                 if (notKept) fixNotes.push(`Trimates could not keep a record of ${made.branch}, so merge_run will not take it: ${notKept}.`);
                 branch = made.branch;
-                proven = !!fixed.result.head && fixed.result.proved;
+                proven = provedTip;
                 const k = plan.parts.find((x) => x.inspector === 'kerckhoffs');
                 if (k) k.branch = branch;
                 crossChecks.push(...(await crossCheck(runnable, results, wt, inCheckout!, repo!.head, scope, ctx)));
