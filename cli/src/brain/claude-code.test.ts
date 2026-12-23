@@ -8,7 +8,9 @@ import { ClaudeCodeBrain, cannotTalk, talkArgs, talkEnv } from './claude-code.js
 // A stand-in for claude -p that speaks the same JSON lines: it answers initialize, says what it started with,
 // and plays a turn at a time from its plan, calling Trimates' tools as Claude Code does. It logs what it was
 // given and what it heard, one JSON line each.
-type Turn = { error?: string; text?: string; calls?: { name: string; input: Record<string, unknown> }[]; after?: string; permission?: boolean; foreign?: boolean; hang?: boolean };
+// A call marked denied is one Claude Code settles itself, as it does a tool it will not run: its result comes
+// as a user line before the message ends, and Trimates is never asked.
+type Turn = { error?: string; text?: string; calls?: { name: string; input: Record<string, unknown>; denied?: boolean }[]; after?: string; permission?: boolean; foreign?: boolean; hang?: boolean };
 type Plan = { mode?: string; commands?: string[]; tools?: string[]; turns: Turn[] };
 
 const FAKE = String.raw`
@@ -30,11 +32,17 @@ async function play(t) {
   out({ type: 'stream_event', event: { type: 'message_start' } });
   if (t.text) delta(t.text);
   const calls = (t.calls ?? []).map((c, i) => ({ ...c, id: 'toolu_' + turn + '_' + i }));
-  for (const c of calls) out({ type: 'stream_event', event: { type: 'content_block_start', content_block: { type: 'tool_use', id: c.id, name: 'mcp__trimates__' + c.name } } });
+  const toolResult = (id, is_error, content) => out({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, is_error, content }] } });
+  for (const c of calls) {
+    out({ type: 'stream_event', event: { type: 'content_block_start', content_block: { type: 'tool_use', id: c.id, name: 'mcp__trimates__' + c.name } } });
+    if (c.denied) toolResult(c.id, true, 'Permission for this tool use was denied.');
+  }
   out({ type: 'stream_event', event: { type: 'message_stop' } });
   if (t.hang) return;
-  const results = await Promise.all(calls.map((c, i) => mcp('tools/call', { name: c.name, arguments: c.input, _meta: { 'claudecode/toolUseId': c.id } }, 10 + i)));
+  const asked = calls.filter((c) => !c.denied);
+  const results = await Promise.all(asked.map((c, i) => mcp('tools/call', { name: c.name, arguments: c.input, _meta: { 'claudecode/toolUseId': c.id } }, 10 + i)));
   for (const r of results) log({ result: r });
+  asked.forEach((c, i) => toolResult(c.id, false, results[i].response.mcp_response.result.content));
   if (calls.length) {
     out({ type: 'stream_event', event: { type: 'message_start' } });
     delta(t.after ?? 'done');
@@ -130,6 +138,21 @@ describe('Claude Code as the model Trimates talks to', () => {
     expect(start.cwd.startsWith(join(realpathSync(home), 'talk', 'session-'))).toBe(true);
     // The person's own environment goes through, so Claude Code finds its own sign-in; Trimates' key does not.
     expect(start.env).toEqual({ bg: '0', key: null, cc: null });
+  });
+
+  it('goes on when Claude Code settles a call itself, as one it refused, and asks Trimates only for the rest', async () => {
+    const { brain, log } = fake({ turns: [{ text: 'Looking.', calls: [{ name: 'ping', input: {}, denied: true }], after: 'It was refused.' }, { calls: [{ name: 'ping', input: { n: 1 }, denied: true }, { name: 'ping', input: { n: 2 } }], after: 'One answered.' }] });
+    const messages: ChatMessage[] = [{ role: 'user', content: 'hi' }];
+    const first = await turn(brain, messages);
+    expect(first.filter((p) => p.type === 'text').map((p) => (p as { text: string }).text).join('')).toBe('Looking.It was refused.');
+    expect(first.some((p) => p.type === 'tool_call')).toBe(false);
+    messages.push({ role: 'assistant', content: 'Looking.It was refused.' }, { role: 'user', content: 'again' });
+    const second = await turn(brain, messages);
+    expect(second.filter((p) => p.type === 'tool_call')).toEqual([{ type: 'tool_call', call: { id: 'toolu_2_1', name: 'ping', input: { n: 2 } } }]);
+    messages.push({ role: 'assistant', content: '', toolCalls: [{ id: 'toolu_2_1', name: 'ping', input: { n: 2 } }] }, { role: 'tool', results: [{ id: 'toolu_2_1', name: 'ping', output: 'pong' }] });
+    const third = await turn(brain, messages);
+    expect(third.filter((p) => p.type === 'text').map((p) => (p as { text: string }).text).join('')).toBe('One answered.');
+    expect(log().filter((l) => l.argv)).toHaveLength(1);
   });
 
   it('refuses every permission prompt and every MCP server but its own, so the model can never answer one', async () => {

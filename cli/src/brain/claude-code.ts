@@ -113,6 +113,7 @@ type Event =
   | { type: 'text' | 'thinking'; text: string }
   | { type: 'call'; call: ToolCall }
   | { type: 'message-end'; uses: string[] }
+  | { type: 'settled'; id: string }
   | { type: 'result'; error?: string; input?: number; output?: number }
   | { type: 'gone'; why: string };
 type Pending = { control: string; id: unknown };
@@ -178,6 +179,13 @@ export class ClaudeCodeSession {
         if (e?.type === 'content_block_delta' && e.delta?.type === 'text_delta') this.push({ type: 'text', text: e.delta.text });
         if (e?.type === 'content_block_delta' && e.delta?.type === 'thinking_delta') this.push({ type: 'thinking', text: e.delta.thinking });
         if (e?.type === 'message_stop') this.push({ type: 'message-end', uses });
+        return;
+      }
+      // A tool use Claude Code answers itself, as one it will not run, reaches Trimates only as its result. The
+      // results of the calls Trimates answered come back the same way, and are not news.
+      if (m.type === 'user') {
+        for (const b of Array.isArray(m.message?.content) ? m.message.content : [])
+          if (b?.type === 'tool_result' && typeof b.tool_use_id === 'string' && !this.called.has(b.tool_use_id)) this.push({ type: 'settled', id: b.tool_use_id });
         return;
       }
       if (m.type === 'result') {
@@ -275,6 +283,7 @@ export class ClaudeCodeSession {
         const callId = String(msg.params?._meta?.['claudecode/toolUseId'] ?? `call-${id}`);
         const input = msg.params?.arguments && typeof msg.params.arguments === 'object' ? msg.params.arguments : {};
         this.pending.set(callId, { control: id, id: msg.id });
+        this.called.add(callId);
         return this.push({ type: 'call', call: { id: callId, name, input } });
       }
       return this.write({ type: 'control_response', response: { subtype: 'success', request_id: id, response: { mcp_response: { jsonrpc: '2.0', id: msg.id, error: { code: -32601, message: 'not found' } } } } });
@@ -282,6 +291,8 @@ export class ClaudeCodeSession {
     // Nothing else is Trimates' to answer: a permission prompt here would be one Claude Code meant to deny.
     this.write({ type: 'control_response', response: { subtype: 'error', request_id: id, error: 'Trimates answers only its own tools.' } });
   }
+
+  private readonly called = new Set<string>();
 
   private push(e: Event) {
     this.queue.push(e);
@@ -451,6 +462,8 @@ export class ClaudeCodeBrain implements Brain {
     const stop = () => void s.interrupt();
     signal.addEventListener('abort', stop, { once: true });
     const calls: ToolCall[] = [];
+    const settled = new Set<string>();
+    let waiting: string[] = [];
     try {
       for (;;) {
         const e = await s.take(signal);
@@ -460,20 +473,23 @@ export class ClaudeCodeBrain implements Brain {
         }
         if (e.type === 'text' || e.type === 'thinking') yield { type: e.type, text: e.text };
         else if (e.type === 'call') calls.push(e.call);
-        else if (e.type === 'message-end' && e.uses.length) {
-          // Every call this message asked for reaches Trimates as its own request; wait for the rest.
-          while (!e.uses.every((u) => calls.some((c) => c.id === u))) {
-            const more = await s.take(signal);
-            if (more.type === 'call') calls.push(more.call);
-            else if (more.type === 'gone') throw new BrainError('other', `Claude Code stopped: ${more.why}`);
-          }
-          for (const call of calls) yield { type: 'tool_call', call: { ...call } };
-          return;
-        } else if (e.type === 'result') {
+        else if (e.type === 'settled') settled.add(e.id);
+        else if (e.type === 'message-end' && e.uses.length) waiting = e.uses;
+        else if (e.type === 'result') {
           if (e.input !== undefined || e.output !== undefined) yield { type: 'usage', ...(e.input !== undefined ? { input: e.input } : {}), ...(e.output !== undefined ? { output: e.output } : {}) };
           if (e.error) throw resultError(e.error);
           return;
         } else if (e.type === 'gone') throw new BrainError('other', `Claude Code stopped: ${e.why}`);
+        // Each use the last message asked for either reaches Trimates as a call or is settled by Claude Code. Once
+        // all are, the calls go to the loop; if Claude Code settled every one, it goes on by itself.
+        if (waiting.length && waiting.every((u) => settled.has(u) || calls.some((c) => c.id === u))) {
+          const mine = calls.filter((c) => waiting.includes(c.id));
+          waiting = [];
+          if (mine.length) {
+            for (const call of mine) yield { type: 'tool_call', call: { ...call } };
+            return;
+          }
+        }
       }
     } catch (error) {
       // A turn that did not end cleanly leaves the session in a state the next call cannot go on from, and
