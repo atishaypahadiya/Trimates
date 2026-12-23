@@ -7,22 +7,25 @@
 // Express and the Next.js App Router are read by lib/routes.js.
 
 import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, posix } from 'node:path';
 import { walk } from '../env.js';
 import { OUTPUT_DIRS, projectOf } from '../refs.js';
 import { decode, describe } from '../isolate.js';
 import { currentScan } from '../scope.js';
+import { ownWrites } from './judge.js';
 import { parseText } from '../parse.js';
 import { Modules } from './modules.js';
 import { Evaluator, Spent, Thrown, bare } from './evaluate.js';
 import { Web, plainSpec } from './web.js';
 import { HonoModel } from './hono.js';
-import { plain, prefixOf } from './paths.js';
-import { x, nat, con, NONE, meetAll, now } from './values.js';
+import { mergePath, plain, prefixOf } from './paths.js';
+import { x, obj, nat, con, NONE, meetAll, now, union } from './values.js';
+import { authFact, maybeFact } from './known.js';
+import { covers, middlewareFor } from '../next.js';
 
 const JS = /\.(?:[cm]?[jt]s|[jt]sx)$/;
 export const FRAMEWORKS = [
-  { id: 'hono', name: 'Hono', majors: [4, 5], word: 'hono', imports: /^(?:hono|@hono\/[^/]+|hono-openapi)(?:\/.*)?$/, model: (web) => new HonoModel(web), makes: /\bnew\s+(?:OpenAPI)?Hono\b|\bcreateApp\s*\(|\bcreateFactory\b/, type: /\b(?:OpenAPI)?Hono(?:Base)?\b/ },
+  { id: 'hono', name: 'Hono', majors: [4, 5], word: 'hono', imports: /^(?:hono|honox|@hono\/[^/]+|hono-openapi)(?:\/.*)?$/, model: (web) => new HonoModel(web), makes: /\bnew\s+(?:OpenAPI)?Hono\b|\bcreateApp\s*\(|\bcreateFactory\b/, type: /\b(?:OpenAPI)?Hono(?:Base)?\b/ },
 ];
 export const TEST = /(?:^|\/)(?:__tests__|__mocks__|tests?|e2e|spec|specs|bench(?:marks?)?)\/|[.-](?:test|spec|e2e|bench|stories|mock)\.[cm]?[jt]sx?$/;
 const SPEC = /(?:\bfrom\s*|\bimport\s*\(?\s*|\brequire\s*\(\s*)(['"])([^'"\n]+)\1/g;
@@ -48,23 +51,28 @@ function whole(root) {
     const files = mentions(root).filter((f) => !TEST.test(f.file));
     const used = FRAMEWORKS.filter((f) => files.some((o) => o.frameworks.includes(f)));
     const unread = files.map((f) => ({ framework: f.frameworks[0].name, method: null, path: null, file: f.file, line: 1, column: 1, whole: true, why: `an error stopped the reading of the project (${describe(e)})` }));
-    return { ...EMPTY, used: used.map((f) => f.id), projects: new Set(files.map((f) => projectOf(root, f.file) ?? '.')), unread, notes: [], claimed: new Map() };
+    return { ...EMPTY, used: used.map((f) => f.id), projects: new Set(files.map((f) => projectOf(root, f.file) ?? '.')), unread, notes: [], claimed: new Map(files.map((f) => [f.file, { has: () => true, add() {} }])) };
   }
 }
 
+// A build is JavaScript: TypeScript under services/build/ was written there.
+const NAMED = new Set(['build', 'out', 'coverage']);
+const output = (file) => { const hit = file.split('/').slice(0, -1).filter((p) => OUTPUT_DIRS.has(p)); return hit.length > 0 && !(/\.[cm]?tsx?$/.test(file) && hit.every((p) => NAMED.has(p))); };
+
 // Files that import one of the frameworks: [{ file, text, frameworks }].
 // A file is read whole only when its bytes hold a framework's name.
-function mentions(root) {
+function mentions(root, modules = new Modules(root)) {
   const out = [];
   for (const file of walk(root, (n) => JS.test(n) && !/\.d\.[cm]?ts$/.test(n))) {
-    if (file.split('/').some((p) => OUTPUT_DIRS.has(p))) continue;
+    if (output(file)) continue;
     let buf;
     try { buf = readFileSync(join(root, file)); } catch { continue; }
     const near = FRAMEWORKS.filter((f) => buf.includes(f.word));
     if (!near.length) continue;
     let text;
     try { text = decode(buf); } catch { continue; }
-    const specs = [...text.matchAll(SPEC)].map((m) => plainSpec(m[2]));
+    // An alias of the project's own for the framework: "$hono/" in deno.json.
+    const specs = [...text.matchAll(SPEC)].map((m) => { const s = plainSpec(m[2]); return near.some((f) => f.imports.test(s) || !s.includes(f.word)) || s.startsWith('.') ? s : plainSpec(modules.resolve(file, m[2]).ext ?? s); });
     const found = near.filter((f) => specs.some((s) => f.imports.test(s)));
     if (found.length) out.push({ file, text, frameworks: found });
   }
@@ -77,7 +85,7 @@ const TYPES = /\bimport\s+type\s[^'"]*?\bfrom\s*(['"])([^'"\n]+)\1/g;
 function importers(root, own, modules) {
   const by = new Map();
   for (const file of walk(root, (n) => JS.test(n) && !/\.d\.[cm]?ts$/.test(n))) {
-    if (TEST.test(file) || file.split('/').some((p) => OUTPUT_DIRS.has(p))) continue;
+    if (TEST.test(file) || output(file)) continue;
     let text;
     try { text = decode(readFileSync(join(root, file))); } catch { continue; }
     const types = [...text.matchAll(TYPES)].map((m) => m[2]);
@@ -89,7 +97,11 @@ function importers(root, own, modules) {
     }
   }
   const all = new Map(own.map((o) => [o.file, o]));
-  const open = own.filter((o) => o.frameworks.some((f) => f.makes.test(o.text)));
+  // Files that may hand an app on: one is made there, by whatever name the
+  // framework's class has, or the framework itself is exported again.
+  const hands = (o) => o.frameworks.some((f) => f.makes.test(o.text) || [...o.text.matchAll(SPEC)].some((m) => f.imports.test(plainSpec(m[2])) && (/\bexport\s*(?:\*|\{[^}]*\})[^;]*$/.test(o.text.slice(Math.max(0, m.index - 200), m.index))
+    || new RegExp(`\\b(?:new|extends)\\s+(?:${[...(o.text.slice(Math.max(0, m.index - 300), m.index).match(/import\s*\{([^}]*)\}\s*$/)?.[1] ?? '').matchAll(/(?:\bas\s+)?(\w+)\s*(?:,|$)/g)].map((q) => q[1]).join('|') || '(?!)'})\\b`).test(o.text))));
+  const open = own.filter(hands);
   for (const o of open) for (const { file, text } of by.get(o.file) ?? []) {
     if (all.has(file)) { if (!open.includes(all.get(file))) open.push(all.get(file)); continue; }
     const more = { file, text, frameworks: o.frameworks };
@@ -132,7 +144,10 @@ function read(root) {
   const seen = new Set();
   const miss = (framework, u) => { const key = `${u.file}:${u.line}:${u.method ?? ''}:${u.path ?? ''}`; if (!seen.has(key)) { seen.add(key); unread.push({ framework, method: null, path: null, column: 1, ...u }); } };
 
-  for (const { file } of own) ev.load(file);
+  // Where the project starts comes first: what it imports runs in its order.
+  ev.builds = new Set(own.map((o) => o.file));
+  const taken = new Set(own.flatMap((o) => [...o.text.matchAll(SPEC)].map((m) => modules.resolve(o.file, m[2]).file).filter((f) => f && f !== o.file)));
+  for (const { file } of [...own].sort((a, b) => taken.has(a.file) - taken.has(b.file))) ev.load(file);
   const byFile = new Map(own.map((o) => [o.file, o]));
   uncalled(ev, own, web);
 
@@ -144,7 +159,7 @@ function read(root) {
     const name = model.info.name;
     for (const core of model.cores) for (const r of core.routes) claim(r.file, r.line);
     for (const node of model.claimed) if (node?.loc) claim(node.file ?? fileOf(model, node), node.loc.start.line);
-    judgeModel(ev, web, model, result, miss, name);
+    judgeModel(ev, web, model, result, miss, name, taken);
   }
   // What the build could not follow.
   for (const l of web.buildLost) {
@@ -187,8 +202,9 @@ function uncalled(ev, own, web) {
       for (const f of list) {
         const text = mod.text.slice(f.node.start, f.node.end);
         const fw = frameworks.find((w) => w.makes.test(text));
-        const given = f.k === 'fn' && f.node.params.findIndex((p) => frameworks.some((w) => p.typeAnnotation && w.type.test(mod.text.slice(p.typeAnnotation.start, p.typeAnnotation.end))));
-        const takes = f.k === 'fn' && given >= 0;
+        // constructor(private readonly app: Hono)
+        const given = ((f.k === 'fn' ? f : f.ctor)?.node.params ?? []).map((p) => p.parameter ?? p).findIndex((p) => frameworks.some((w) => p.typeAnnotation && w.type.test(mod.text.slice(p.typeAnnotation.start, p.typeAnnotation.end))));
+        const takes = given >= 0 && !(f.k === 'cls' && f.made);
         if (f.k === 'fn' && ev.ran.has(f.node) || (!fw && !takes) || f.mod.file !== file) continue;
         const at = { stack: ev.stack, frames: ev.frames };
         Object.assign(ev, { stack: [{ mod, node: mod.program }], frames: [{ returns: [], pushed: 0, mark: ev.trail.length }], steps: 0, facts: NONE, conds: [] });
@@ -211,9 +227,11 @@ function uncalled(ev, own, web) {
 
 const key = (r) => `${r.method} ${r.path} ${r.file}:${r.line}`;
 
-function judgeModel(ev, web, model, result, miss, name) {
+function judgeModel(ev, web, model, result, miss, name, taken) {
+  for (const c of model.cores) if (c.routes.some((r) => r.late?.some((t) => !t.done))) c.routes = [...c.routes.filter((r) => !r.late?.some((t) => !t.done)), ...c.routes.filter((r) => r.late?.some((t) => !t.done))];
+  for (const c of model.cores) unfold(c);
   const roots = model.cores.filter((c) => !c.mounted);
-  const same = (a, b) => a.way && b.way && a.file === b.file && a.line === b.line && a.way.key === b.way.key && a.way.from !== b.way.from && a.routes.length === b.routes.length;
+  const same = (a, b) => a.way && b.way && a.file === b.file && a.line === b.line && a.way.key === b.way.key && a.way.from !== b.way.from && a.routes.map(key).sort().join('\n') === b.routes.map(key).sort().join('\n');
   for (let i = roots.length - 1; i > 0; i--) if (roots.slice(0, i).some((c) => same(c, roots[i]))) roots.splice(i, 1);
   // An app another one passes requests to is judged after it, with what was
   // established by then.
@@ -227,22 +245,34 @@ function judgeModel(ev, web, model, result, miss, name) {
       if (core.version.major && !model.info.majors.includes(core.version.major)) { miss(name, { ...at, why: `it is ${name} ${core.version.major}, and ${model.info.majors.join(' and ')} are read` }); continue; }
       if (r.path === null || r.method === '?') { miss(name, { ...at, why: r.method === '?' ? 'its method is chosen at run time' : 'its path is built at run time' }); continue; }
       if (r.unseen) { miss(name, { ...at, why: r.handler?.why ?? 'another application answers there' }); continue; }
-      list.push({ ...at, column: r.column, entry: r, core, trace: traced(ev, web, model, core, r, start) });
+      list.push({ ...at, column: r.column, entry: r, core, trace: traced(ev, web, model, core, r, union(start, before(ev.root, core.hosted ?? core.exported ?? r.file, r.path))) });
     }
     return list;
   };
-  const late = order.filter((c) => c.served && !c.direct);
+  for (const h of web.hosts) hosted(ev, web, h);
+  const mains = order.filter((c) => c.exported).length > 1 ? workersOf(ev.root) : null;
+  for (const c of order) if (mains?.has(c.exported)) c.direct = true;
+  // An app nothing was seen to serve may be called from inside another's
+  // handler: known once that one was followed.
+  const late = order.filter((c) => !c.direct && (c.served || !c.exported));
   for (const core of order) if (!late.includes(core)) done.set(core, run(core));
   const reached = (c) => c.calls.length > 0 && c.calls.every((s) => s.length);
+  // What an app mounted by a list of files (import.meta.glob) runs before its
+  // routes is not known.
+  const loose = web.buildLost.find((l) => l.mount);
+  const start0 = (c) => (loose && !c.exported?.match(/(?:^|\/)(?:index|main|server|worker|app)\.\w+$/) && c.file !== loose.file ? union(NONE, [maybeFact(`it may be what is mounted at ${loose.file}:${loose.line}, which could not be followed`)]) : NONE);
   while (late.length) {
-    const [core] = late.splice(Math.max(0, late.findIndex(reached)), 1);
-    done.set(core, run(core, reached(core) ? meetAll(core.calls) : NONE));
+    // Then one that no other file takes: what calls the others.
+    const at = [reached, (c) => c.exported && !taken.has(c.file), (c) => c.exported].map((f) => late.findIndex(f)).find((i) => i >= 0) ?? 0;
+    const [core] = late.splice(at, 1);
+    done.set(core, run(core, reached(core) ? meetAll(core.calls) : start0(core)));
   }
   const had = new Map(result.routes.map((r) => [key(r), r]));
   for (const core of order) {
     for (const r of done.get(core)) {
       // Middleware that never answers is not a route.
-      if (r.trace.onlyPasses) continue;
+      if (r.trace.onlyPasses && !ownWrites(r.trace).length) continue;
+      if (r.entry.kind === 'use' && !endpoint(r.entry) && !ownWrites(r.trace).some(({ e }) => r.trace.events.some((a) => a.type === 'respond' && a.own && !(a.v.status?.k === 'c' && a.v.status.v >= 400)))) continue;
       const twin = had.get(key(r));
       if (twin) { twin.also = [...(twin.also ?? []), r]; continue; }
       had.set(key(r), r);
@@ -258,6 +288,58 @@ function judgeModel(ev, web, model, result, miss, name) {
   }
 }
 
+// What the platform runs before an app: a Next.js project's middleware, and
+// Cloudflare Pages' _middleware files.
+const GUARDS = /\b(?:auth\w*|session\w*|token\w*|jwt\w*|clerk\w*|cookies?|withAuth|getUser)\b/i;
+function before(root, file, path) {
+  const text = (f) => { try { return decode(readFileSync(join(root, f))); } catch { return null; } };
+  const dirs = [];
+  for (let d = posix.dirname(file); d !== '.'; d = posix.dirname(d)) dirs.push(d);
+  const top = dirs.findIndex((d) => posix.basename(d) === 'functions');
+  for (const d of top >= 0 ? dirs.slice(0, top + 1) : []) for (const e of ['ts', 'js', 'tsx', 'jsx']) if (text(`${d}/_middleware.${e}`) !== null) return [maybeFact(`${d}/_middleware.${e} runs before it and was not followed`)];
+  if (!/(?:^|\/)(?:route|proxy|api\/.*)\.[cm]?[jt]sx?$/.test(file)) return NONE;
+  const project = projectOf(root, file);
+  const mw = project === null ? null : middlewareFor(root, project === '.' ? '' : project);
+  if (!mw || !covers(mw, path.replace(/^\/\x01[^/]*/, ''))) return NONE;
+  if (mw.auth) return [authFact('middleware', { file: mw.file })];
+  return GUARDS.test(text(mw.file) ?? '') ? [maybeFact(`${mw.file} runs before it and was not followed`)] : NONE;
+}
+
+// app.mount('/old', other.fetch), other being an app that is read too: its
+// routes, under that path.
+function unfold(core, depth = 0) {
+  if (depth > 8 || !core.routes.some((e) => e.inner)) return;
+  core.routes = core.routes.flatMap((e) => {
+    if (!e.inner || !e.path?.endsWith('/*')) return [e];
+    unfold(e.inner, depth + 1);
+    return e.inner.routes.map((r) => ({ ...r, path: r.path === null ? null : mergePath(e.path.slice(0, -2) || '/', r.path), conds: [...e.conds, ...r.conds] }));
+  });
+}
+
+// The files wrangler starts a Worker from: each answers requests of its own,
+// whoever else calls it.
+function workersOf(root) {
+  const out = new Set();
+  for (const file of walk(root, (n) => /^wrangler\.(?:toml|jsonc?)$/.test(n))) {
+    let text;
+    try { text = decode(readFileSync(join(root, file))); } catch { continue; }
+    const m = text.match(/^\s*"?main"?\s*[=:]\s*["']([^"'\n]+)["']/m);
+    if (m) out.add(posix.normalize(posix.join(posix.dirname(file), m[1])));
+  }
+  return out;
+}
+
+// A request, up to where the project's own server hands it to an app.
+function hosted(ev, web, { fn, node }) {
+  start(ev);
+  const req = {};
+  web.current = req;
+  ev.stack.push({ mod: fn.mod, node: fn.node });
+  const given = node ? obj([['headers', web.input(req, 'header')], ['url', web.input(req, 'url')], ['method', x({ name: 'method' })]], { cred: req, request: true }) : web.raw(req);
+  try { ev.awaited(ev.call(fn, [given, node ? x({ name: 'res', always: true }) : web.env, x({ name: 'ctx', always: true })], fn.node)); } catch (e) { if (!(e instanceof Thrown) && !(e instanceof Spent)) throw e; }
+  stop(ev);
+}
+
 // Every route of an app: the last handler of each registration.
 function routesOf(core) {
   const by = new Map();
@@ -266,7 +348,9 @@ function routesOf(core) {
     by.set(k, e);
   }
   const all = [...by.values()];
-  return all.filter((e) => e.kind !== 'use' || endpoint(e));
+  // Middleware that answers some requests itself is looked at too: it is a
+  // route when it writes and answers.
+  return all.filter((e) => e.kind !== 'use' || endpoint(e) || e.handler?.k === 'fn' && /\breturn\b[^;]*\bc(?:tx|ontext)?\.(?:json|text|body|html|newResponse)\(/.test(e.handler.mod.text.slice(e.handler.node.start, e.handler.node.end)));
 }
 // use() with a function that takes no next can only answer.
 function endpoint(e) {

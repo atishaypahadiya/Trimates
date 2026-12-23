@@ -13,7 +13,7 @@
 
 import { parseFile } from '../parse.js';
 import { describe } from '../isolate.js';
-import { ofEach, con, UNDEF, NULL, x, nat, obj, arr, promise, settled, any, alts, NONE, fact, union, meet, meetAll, truth, text, isStr, idOf, within, now, born, could, nodeId, SIGN_IN, waited } from './values.js';
+import { ofKey, ofEach, con, UNDEF, NULL, x, nat, obj, arr, promise, settled, any, alts, NONE, fact, union, meet, meetAll, truth, text, isStr, idOf, within, now, born, could, nodeId, SIGN_IN, waited } from './values.js';
 import { globals, methodOf } from './builtins.js';
 
 // One route, and a whole scan: a route past either is not judged, and named.
@@ -117,7 +117,7 @@ export class Evaluator {
     try {
       for (const [i, w] of list.entries()) {
         this.conds.length = depth;
-        if (label) this.conds.push({ text: label, file: this.file, i });
+        if (label) this.conds.push({ text: label, file: this.file, i, way: this.way()?.key ?? null });
         this.facts = w.facts ? union(facts, w.facts) : facts;
         w.enter?.();
         let r;
@@ -135,7 +135,7 @@ export class Evaluator {
     if (on.length) this.join(mark, on);
     else if (done.every((d) => d.threw)) throw thrown[0];
     // What follows runs only when the way that left was not taken.
-    if (label && on.length && done.some((d) => d.r?.done && d.r.done !== 'throw')) { this.conds.push({ text: label, file: this.file, i: done.findIndex((d) => !d.left) }); this.frames.at(-1).pushed++; }
+    if (label && on.length && done.some((d) => d.r?.done && d.r.done !== 'throw')) { this.conds.push({ text: label, file: this.file, i: done.findIndex((d) => !d.left), way: this.way()?.key ?? null }); this.frames.at(-1).pushed++; }
     return done;
   }
 
@@ -149,16 +149,22 @@ export class Evaluator {
   at(node) { return { file: node?.file ?? this.file, line: node?.loc?.start.line ?? 1, column: (node?.loc?.start.column ?? 0) + 1 }; }
   // What v holds now. An event outlives the trace, and every write is undone
   // when that ends, so an object filled in step by step would read as empty.
-  still(v, depth = 0) {
-    if (!v || depth > 6) return v;
-    if (v.k === 'any') { const alts = v.alts.map((a) => ({ ...a, v: this.still(a.v, depth + 1) })); return alts.some((a, i) => a.v !== v.alts[i].v) ? { ...v, alts } : v; }
+  // Each value is copied once however often it is held: lists that hold each
+  // other would otherwise multiply.
+  still(v, seen, depth = 0) {
+    if (!v || depth > 6 || !['any', 'obj', 'arr'].includes(v.k)) return v;
+    if (!seen.has(v)) { this.tick(null); seen.set(v, this.copied(v, seen, depth)); }
+    return seen.get(v);
+  }
+  copied(v, seen, depth) {
+    if (v.k === 'any') { const alts = v.alts.map((a) => ({ ...a, v: this.still(a.v, seen, depth + 1) })); return alts.some((a, i) => a.v !== v.alts[i].v) ? { ...v, alts } : v; }
     if (v.k === 'obj') {
-      const props = new Map([...v.props].map(([k, w]) => [k, this.still(w, depth + 1)]));
-      const spread = v.spread.map((w) => this.still(w, depth + 1));
+      const props = new Map([...v.props].map(([k, w]) => [k, this.still(w, seen, depth + 1)]));
+      const spread = v.spread.map((w) => this.still(w, seen, depth + 1));
       return this.changed.has(v) || this.changed.has(v.props) || [...props].some(([k, w]) => w !== v.props.get(k)) || spread.some((w, i) => w !== v.spread[i]) ? { ...v, props, spread } : v;
     }
     if (v.k === 'arr' && v.items.length <= 256) {
-      const items = v.items.map((w) => this.still(w, depth + 1));
+      const items = v.items.map((w) => this.still(w, seen, depth + 1));
       return this.changed.has(v) || items.some((w, i) => w !== v.items[i]) ? { ...v, items } : v;
     }
     return v;
@@ -166,9 +172,10 @@ export class Evaluator {
   emit(type, node, data) {
     if (!this.trace) return;
     const { v } = data;
-    if (type === 'call' && v.args) v.args = v.args.map((a) => this.still(a));
-    if (v?.k === 'resp' && v.body) v.body = this.still(v.body);
-    this.trace.events.push({ type, ...this.at(node), node, facts: this.facts, own: this.trace.own, ...data });
+    const seen = new Map();
+    if (type === 'call' && v.args) v.args = v.args.map((a) => this.still(a, seen));
+    if (v?.k === 'resp' && v.body) v.body = this.still(v.body, seen);
+    this.trace.events.push({ type, ...this.at(node), node, facts: this.facts, own: this.trace.own, mine: this.trace.mine, ...data });
   }
   // Something that could not be followed, where silence would mislead.
   lost(why, node, more) {
@@ -239,6 +246,16 @@ export class Evaluator {
     return null;
   }
 
+  // The names a module exports, and their values: [[name, value]].
+  membersOf(mod, seen = new Set()) {
+    if (seen.has(mod)) return [];
+    seen.add(mod);
+    const out = new Map();
+    for (const s of mod.stars) { const r = this.modules.resolve(mod.file, s); if (!r.file) return null; const more = this.membersOf(this.load(r.file), seen); if (!more) return null; for (const [k, v] of more) if (k !== 'default') out.set(k, v); }
+    for (const k of mod.exports.keys()) out.set(k, this.exported(mod, k) ?? UNDEF);
+    return [...out].sort(([a], [b]) => (a < b ? -1 : 1));
+  }
+
   // What importing name from spec, in file, gives.
   imported(file, spec, name, node) {
     const r = this.modules.resolve(file, spec);
@@ -270,8 +287,9 @@ export class Evaluator {
       const name = i.type === 'ImportDefaultSpecifier' ? 'default' : i.type === 'ImportNamespaceSpecifier' ? '*' : i.imported.name ?? i.imported.value;
       env.vars.set(i.local.name, { imp: { from: mod.file, spec: s.source.value, name, node: s } });
     }
-    // An import for its effect runs the module.
-    if (!s.specifiers.length) { const r = this.modules.resolve(mod.file, s.source.value); if (r.file && !r.file.endsWith('.json')) this.load(r.file); }
+    // Modules run in the order they are imported, whenever what they give is
+    // used: the order routes and middleware are added in depends on it.
+    if (!s.specifiers.length || this.builds?.has(this.modules.resolve(mod.file, s.source.value).file)) { const r = this.modules.resolve(mod.file, s.source.value); if (r.file && !r.file.endsWith('.json')) this.load(r.file); }
   }
 
   exportNames(s, env, mod) {
@@ -521,13 +539,13 @@ export class Evaluator {
   items(v) {
     if (v.k === 'arr' && !v.open) return v.items;
     if (v.k === 'c' && typeof v.v === 'string') return [...v.v].map(con);
-    if (v.k === 'map' && !v.open) return [...v.map].map(([k, w]) => (v.set ? con(k) : arr([con(k), w])));
+    if (v.k === 'map' && !v.open) return [...v.map].map(([k, w]) => (v.set ? ofKey(k) : arr([ofKey(k), w])));
     return null;
   }
   // Any one of them.
   element(v) {
     if (v.k === 'arr') { const all = v.items.map((i) => (i.spreadOf ? this.element(i.spreadOf) : i)); return all.length ? any(all.map((i) => ({ v: i, facts: NONE }))) : v.open ? x({ name: '[]', deps: [v] }) : UNDEF; }
-    if (v.k === 'map') { const all = [...[...v.map].map(([k, w]) => (v.set ? con(k) : arr([con(k), w]))), ...(v.of ? [this.element(v.of)] : [])]; return all.length ? any(all.map((i) => ({ v: i, facts: NONE }))) : x({ name: '[]', deps: v.of ? [v.of] : [] }); }
+    if (v.k === 'map') { const all = [...[...v.map].map(([k, w]) => (v.set ? ofKey(k) : arr([ofKey(k), w]))), ...(v.of ? [this.element(v.of)] : [])]; return all.length ? any(all.map((i) => ({ v: i, facts: NONE }))) : x({ name: '[]', deps: v.of ? [v.of] : [] }); }
     if (v.k === 'any') return any(v.alts.map((a) => ({ v: this.element(a.v), facts: a.facts })));
     return this.member(v, con('[]'));
   }
@@ -727,7 +745,11 @@ export class Evaluator {
       case 'ClassExpression': return this.klass(n, env);
       case 'ObjectExpression': return this.object(n, env);
       case 'ArrayExpression': return this.list(n.elements, env);
-      case 'AwaitExpression': return this.awaited(this.expr(n.argument, env));
+      case 'AwaitExpression': {
+        const v = this.expr(n.argument, env);
+        if (!this.trace) { this.arrived(v); if (this.frames.at(-1).fn) (this.frames.at(-1).late ??= { done: false }); }
+        return this.awaited(v);
+      }
       case 'YieldExpression': return n.argument ? this.expr(n.argument, env) : UNDEF;
       case 'SequenceExpression': return n.expressions.map((e) => this.expr(e, env)).at(-1);
       case 'UnaryExpression': return this.unary(n, env);
@@ -832,6 +854,10 @@ export class Evaluator {
 
   args(nodes, env) { const a = this.list(nodes, env); const out = a.items; if (a.open) out.open = true; return out; }
 
+  // setup() without await goes on after the rest of the module has run: what
+  // it adds after its own first await comes last, unless it is waited for.
+  lateness() { return this.trace ? [] : this.frames.filter((f) => f.late && !f.late.done).map((f) => f.late); }
+  arrived(v) { if (v?.k === 'p' && v.late) v.late.done = true; if (v?.k === 'arr') for (const i of v.items) this.arrived(i); }
   awaited(v) {
     if (v.k === 'any') {
       if (!v.alts.some((a) => a.v.k === 'p')) { return v; }
@@ -1017,7 +1043,7 @@ export class Evaluator {
         return methodOf(this, o, k) ?? x({ name: k, recv: o });
       case 'p': return methodOf(this, o, k) ?? UNDEF;
       case 'cls': {
-        for (let c = o; c; c = c.sup) if (c.statics?.has(k)) { const v = c.statics.get(k); return v.k === 'fn' ? { ...v, self: o } : v; }
+        for (let c = o; c; c = c.sup) if (c.statics?.has(k)) { const v = c.statics.get(k); return v.k !== 'fn' ? v : v.getter ? this.call({ ...v, getter: false, self: o }, [], node, o) : { ...v, self: o, is: v.is ?? v }; }
         return UNDEF;
       }
       case 'fn': case 'nat': {
@@ -1069,7 +1095,7 @@ export class Evaluator {
     let self = null;
     let f;
     if (c.type === 'MemberExpression' || c.type === 'OptionalMemberExpression') {
-      if (bare(c.object).type === 'Super') { const sup = this.name('super', env, c); self = this.name('this', env, c); f = (sup.k === 'cls' && this.method(sup, c.property.name, self)) || this.member(self, c.property.name, c); } else { const r = this.reach(c, env); f = r.v; self = r.o; }
+      if (bare(c.object).type === 'Super') { const sup = this.name('super', env, c); self = this.name('this', env, c); f = (sup.k === 'cls' ? this.method(sup, c.property.name, self) : null) || this.fw.member?.(self, c.property.name, this, c, null, true) || this.member(self, c.property.name, c); } else { const r = this.reach(c, env); f = r.v; self = r.o; }
     } else f = this.expr(c, env);
     if (f.k === 'c' && (n.optional || n.type === 'OptionalCallExpression')) return UNDEF;
     return this.call(f, this.args(n.arguments, env), n, self);
@@ -1241,7 +1267,7 @@ export class Evaluator {
     // An async function's checks hold once it is awaited, not before.
     const held = this.facts;
     this.facts = facts;
-    return { k: 'p', v, facts: held };
+    return { k: 'p', v, facts: held, ...(frame.late ? { late: frame.late } : {}) };
   }
 
   // ---- Classes ----
@@ -1262,7 +1288,29 @@ export class Evaluator {
         if (m.static) { cls.statics.set(String(key), m.value ? this.expr(m.value, scope) : UNDEF); } else cls.fields.push({ key: String(key), value: m.value });
       } else if (m.type === 'StaticBlock') { scope.vars.set('this', { v: cls }); this.block(m.body, scope); }
     }
+    this.decorate(cls, n, scope);
     return cls;
+  }
+
+  // What the project's own decorators do with a class and its methods. A
+  // decorator is given (class, name) as TypeScript's older kind is, or
+  // (method, context) as the standard says; its own parameters tell which.
+  decorate(cls, n, env) {
+    const run = (list, target, name) => {
+      for (const d of [...list ?? []].reverse()) {
+        const f = settled(this.expr(d.expression, env));
+        if (f.k !== 'fn') continue;
+        const second = f.node.params[1];
+        const standard = second && (second.type === 'ObjectPattern' || /^(?:c|ctx|context)$/i.test(second.name ?? '') || /DecoratorContext/.test(f.mod?.text?.slice(second.start, second.end) ?? ''));
+        const init = nat('addInitializer', (e, [g]) => { if (g) (cls.inits ??= []).push(g); return UNDEF; });
+        const value = name === null ? cls : cls.methods.get(name) ?? cls.statics.get(name) ?? UNDEF;
+        const r = this.call(f, standard ? [value, obj([['name', con(name ?? cls.name)], ['kind', con(name === null ? 'class' : 'method')], ['addInitializer', init]])] : name === null ? [cls] : [target, con(name), obj([['value', value]])], d);
+        void r;
+      }
+    };
+    const proto = obj([['constructor', cls]]);
+    for (const m of n.body.body) if (m.decorators?.length && m.key && !m.computed) run(m.decorators, m.static ? cls : proto, String(m.key.name ?? m.key.value));
+    run(n.decorators, cls, null);
   }
 
   construct(f, args, node) {
@@ -1271,7 +1319,7 @@ export class Evaluator {
     if (own) return own;
     if (f.k === 'nat') return f.make ? f.make(this, args, node) : f.call(this, args, node, null) ?? UNDEF;
     if (f.k === 'fn') { const self = obj(); const r = this.enter(f, args, node, self); return r.k === 'c' ? self : r; }
-    if (f.k !== 'cls') { const v = this.unknownCall(f, args, node); v.made = true; return v; }
+    if (f.k !== 'cls') { const v = this.unknownCall(f, args, node); v.made = true; if (this.trace) v.fresh = true; else this.fw.built?.(v, node, this); return v; }
     let base = f;
     while (base.sup) base = base.sup;
     const self = (base.base && this.fw.construct?.(base.base, args, this, node)) || obj();

@@ -183,6 +183,8 @@ function destination(to) {
 
 const PRIVATE = /169\\?\.254|192\\?\.168|127\\?\.0|\blocalhost\b|metadata/;
 const PARTLY = /^(?:includes|startsWith|endsWith|indexOf|search|length|typeof|test|match)$/;
+// Parts of an address that say nothing of where it leads.
+const ELSEWHERE = /^(?:protocol|port|pathname|search|searchParams|hash|username|password|length)$/;
 const classless = (re) => re.replace(/\[(?:\\.|[^\]\\])*\]/g, (m) => (/^\[\^/.test(m) ? '.' : 'x'));
 // A pattern that holds a host to written ones: nothing in the host stands
 // for any character, and the host ends where it says.
@@ -192,11 +194,13 @@ function namesHosts(re, onHost) {
   const host = onHost ? m[1] : m[1].match(/^(.*?)(?:\\?\/|\(\?:\\?\/\|\$\)|\$$)/)?.[1];
   return !!host && !/(?<!\\)\./.test(host) && /\\\.\w+\)*$/.test(host);
 }
+const hostly = (w) => HOST_PARTS.test(w.name ?? '');
+const isHostly = reaches(hostly);
 // Whether a fact holds the host of what about() names to one the app wrote.
 function holdsHost(f, about) {
   if (f.is === 'host') return f.ways.every((w) => holdsHost(w.fact, about));
-  const onHost = (q) => !!find(q, (w) => HOST_PARTS.test(w.name ?? ''));
-  const near = (q) => !!q && !!find(q, about);
+  const onHost = (q) => isHostly(q) && !!find(q, hostly);
+  const near = (q) => !!q && isSent(q) && !!find(q, about) && (onHost(q) || !find(q, (w) => ELSEWHERE.test(w.name ?? '')));
   const place = found(f);
   if (place?.recv) return !isSent(place.recv) && (place.args ?? []).some(near);
   if (f.eq) return f.t && [f.eq, [f.eq[1], f.eq[0]]].some(([p, q]) => near(p) && !PARTLY.test(p.name ?? '') && !isSent(q) && !(q.k === 'c' && !q.v) && (onHost(p) || p.k === 'x' && (!!p.src || !!p.url)));
@@ -211,7 +215,9 @@ function holdsHost(f, about) {
   if (v.name === 'test' && v.re) return near(a) && namesHosts(v.re.v, onHost(a));
   return false;
 }
-keepEither('host', (f) => (holdsHost(f, sent) ? { key: f.key, fact: f } : null));
+// Asked of every fact that two ways do not share, so the walk that is
+// remembered goes first.
+keepEither('host', (f) => (f.is === 'host' || (f.eq ?? [f.v]).some(isSent) && holdsHost(f, sent) ? { key: f.key, fact: f } : null));
 const PLAIN_NAME = /^\^(?:\[(?:[a-z0-9A-Z_-]|\\w|\\d)+\][*+]?(?:\{[\d,]+\})?)+\$$/;
 // Whether the host was held to a list, or its address looked at, on the way
 // to the request.

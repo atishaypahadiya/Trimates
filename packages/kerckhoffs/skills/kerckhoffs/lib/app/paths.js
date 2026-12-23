@@ -29,17 +29,27 @@ export function segments(path) {
     if (s === '*') return { any: true };
     if (s.includes('\x01')) return { prefix: s };
     const m = s.match(/^:([^{}]+?)(?:\{(.+)\})?$/s);
-    if (m) return { param: m[1], re: m[2] ?? null };
+    // Two ways to write the same class of characters.
+    if (m) return { param: m[1], re: m[2]?.replaceAll('[0-9]', '\\d').replaceAll('[A-Za-z0-9_]', '\\w').replaceAll('[a-zA-Z0-9_]', '\\w') ?? null };
     return s.includes('*') || s.includes('{') ? { odd: s } : { lit: s };
   });
 }
 
-// An optional last parameter is two patterns: with it and without.
+// A path that ends in ? is a pattern with and without each optional
+// parameter, as Hono's checkOptionalParameter makes them. In a path that ends
+// otherwise the ? is part of the parameter's name.
 export function expand(path) {
-  if (!/:[^/{}]+(?:\{[^/]*\})?\?(?:\/|$)/.test(path)) return [path];
-  const m = path.match(/^(.*?)\/(:[^/{}?]+(?:\{(?:[^{}]|\{[^}]*\})*\})?)\?(.*)$/);
-  if (!m) return [path];
-  return [...new Set([`${m[1]}${m[3]}` || '/', ...expand(`${m[1]}/${m[2]}${m[3]}`)])];
+  if (!path.endsWith('?') || !path.includes(':')) return [path];
+  const out = [];
+  let base = '';
+  for (const s of path.split('/')) {
+    if (s === '') continue;
+    if (!s.includes(':') || !s.endsWith('?')) { base += `/${s}`; continue; }
+    out.push(base || '/');
+    base += `/${s.slice(0, -1)}`;
+    out.push(base);
+  }
+  return out.length ? [...new Set(out)] : [path];
 }
 
 // A parameter's pattern is run on a literal only when it cannot take

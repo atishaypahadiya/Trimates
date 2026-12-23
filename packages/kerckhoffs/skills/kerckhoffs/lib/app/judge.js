@@ -89,7 +89,7 @@ function asides(w) {
 
 // Results that are there whatever was found: a list, a response, a wrapper
 // around null, a promise nobody waited for. Testing one proves nothing.
-const LISTS = /^(?:select\w*|from|where|and|limit|offset|orderBy|\w*[jJ]oin|groupBy|having|returning|values|findMany|findAll|find|all|many|manyOrNone|query|execute|run|exec|\$queryRaw\w*|\$executeRaw\w*|sql|toArray|scan|updateMany|deleteMany)$/;
+const LISTS = /^(?:select\w*|from|where|and|limit|offset|orderBy|\w*[jJ]oin|groupBy|having|returning|values|findMany|findAll|find|all|many|manyOrNone|query|queryObject|queryArray|execute|run|exec|\$queryRaw\w*|\$executeRaw\w*|sql|toArray|scan|updateMany|deleteMany)$/;
 const SYNC = /^(?:better-sqlite3|node:sqlite|bun:sqlite|bun)$/;
 const WRAPPED = [
   { spec: /^(?:lucia|@lucia-auth\/.*)$/, name: /^validate/ }, { spec: /clerk/, name: /^(?:getAuth|auth|authenticateRequest)$/ },
@@ -288,7 +288,7 @@ const DB = /^(?:drizzle-orm(?:\/.*)?|@prisma\/.*|\.prisma\/.*|kysely(?:-.*)?|mon
 const DB_NAME = /^(?:db|database|prisma|drizzle|knex|sql|pool|conn|connection|supabase\w*|orm|em|tx|trx|pg|mongo|sqlite|repo|repository|\w*(?:Repo|Repository|Collection|Db|DB|Dao|DAO|Prisma|Supabase|Pool))$/;
 const WRITE = /^(?:insert|insertOne|insertMany|insertInto|insertAndFetch|update|updateOne|updateMany|updateTable|updateManyAndReturn|upsert|delete|deleteOne|deleteMany|deleteFrom|remove|destroy|create|createMany|createManyAndReturn|save|findByIdAndUpdate|findByIdAndDelete|findOneAndUpdate|findOneAndDelete|findOneAndReplace|findByIdAndRemove|replaceOne|bulkWrite|bulkCreate|softDelete|hset|incr|del|unlink|setDoc|addDoc|updateDoc|deleteDoc|rpc)$/;
 const READ = /^(?:select|selectFrom|selectDistinct|from|find|findOne|findMany|findFirst|findFirstOrThrow|findUnique|findUniqueOrThrow|findById|findByPk|findAll|findAndCountAll|get|getAll|first|all|one|oneOrNone|many|count|aggregate|collection|doc|scan|hgetall)$/;
-const RUNS = /^(?:query|execute|exec|run|raw|unsafe|prepare|all|get|first|none|one|any|many|manyOrNone|oneOrNone|result|\$queryRaw|\$executeRaw|\$queryRawUnsafe|\$executeRawUnsafe|sql|values|batch)$/;
+const RUNS = /^(?:query|queryObject|queryArray|execute|exec|run|raw|unsafe|prepare|all|get|first|none|one|any|many|manyOrNone|oneOrNone|result|\$queryRaw|\$executeRaw|\$queryRawUnsafe|\$executeRawUnsafe|sql|values|batch)$/;
 export const WRITE_SQL = /^\s*(?:with\b[\s\S]*?\)\s*)?(?:insert|update|delete|upsert|merge|truncate|replace\s+into)\b/i;
 const ANY_SQL = /^\s*(?:select|insert|update|delete|with|merge|replace|truncate)\b[\s\S]*\b(?:from|into|set|values|where|table)\b|^\s*select\b/i;
 const HASHES = /^(?:createHash|createHmac|createSign|createVerify|createCipheriv|createDecipheriv|digest)$/;
@@ -298,7 +298,7 @@ const HASHES = /^(?:createHash|createHmac|createSign|createVerify|createCipheriv
 // a call goes through them, and stops at any other.
 const HANDS_ON = /^(?:URL|URLSearchParams|Request|String|Number|BigInt|Date|structuredClone|toString|raw|val|ref|lit|increment|decrement|Decimal|ObjectId|fromEntries|entries|assign)$/;
 // eb('balance', '+', n), eb being what the database's own call gives its callback.
-const builds = (v) => DB.test(specOf(v) ?? '') || !!v.tagged || DB.test(specOf(chain(v)[0].v.from) ?? '');
+const builds = (v) => DB.test(specOf(v) ?? '') || !!v.tagged || DB.test(specOf(((top) => (top.of ?? top).from)(chain(v)[0].v)) ?? '');
 export const opaque = (v) => v.k === 'x' && !!v.call && !v.pure && !HANDS_ON.test(v.name ?? '') && !(builds(v) && !dataOp(v));
 
 const READS = /^(?:get|list|find|search|count|fetch|match|is|has|can|check)(?:_|[A-Z]|$)/;
@@ -362,7 +362,8 @@ const WRAPS = { data: /^(?:create|update|upsert|createMany\w*|updateMany\w*)$/, 
 // The rows a write is given: the value of each row, or of one bound parameter.
 function rowsOf(calls, sql) {
   const out = [];
-  const row = (v) => { for (const a of alts(settled(v))) { if (a.v.k === 'arr') a.v.items.forEach(row); else out.push(a.v); } };
+  const had = new Set();
+  const row = (v) => { for (const a of alts(settled(v))) { if (had.has(a.v)) continue; had.add(a.v); if (a.v.k === 'arr') a.v.items.forEach(row); else out.push(a.v); } };
   const inside = (o, name) => [...o.props].filter(([k]) => /^\$(?!or|and)/.test(k) || Object.hasOwn(WRAPS, k) && WRAPS[k].test(name) && (k !== 'data' || o.props.size > 1 || !o.props.has('id')));
   for (const l of calls) {
     if (sql) { for (const a of l.args) if (a.k !== 'tpl' && !isStr(a)) row(a); for (const a of l.args) if (a.k === 'tpl') for (const p of a.parts) if (typeof p !== 'string') out.push(p); continue; }
@@ -380,6 +381,31 @@ function rowsOf(calls, sql) {
   return out;
 }
 const con0 = { k: 'c', v: undefined };
+
+// The parts of a data access that choose which rows it reaches, one value
+// for each condition: what a Prisma call selects, includes or writes, and
+// the columns an UPDATE sets, choose none.
+export function filters(op) {
+  if (op.sql) return boundInWhere(op);
+  const out = [];
+  for (const v of op.given) {
+    if (op.rows.includes(v)) continue;
+    const o = settled(v);
+    if (o.k !== 'obj') { out.push(v); continue; }
+    const rows = [...o.props].filter(([k]) => ['data', 'create', 'update', 'select', 'include', 'orderBy', 'with', 'columns', 'set', '$set', '$push', 'attributes', 'returning'].includes(k));
+    if (o.props.has('where')) out.push(o.props.get('where')); else if (!rows.length && !op.rows.some((r) => settled(r) === o)) out.push(o);
+  }
+  return out;
+}
+// The parameters of a statement that stand after its WHERE.
+function boundInWhere(op) {
+  const at = op.sql.search(/\bwhere\b/i);
+  const bound = op.given.flatMap((v) => (v.k === 'arr' ? v.items : v.k === 'obj' && (v.props.has('args') || v.props.has('values')) ? settled(v.props.get('args') ?? v.props.get('values')).items ?? [] : isStr(v) || v.k === 'tpl' ? [] : [v]));
+  const holes = op.given.flatMap((v) => (v.k === 'tpl' ? v.parts : v.k === 'x' && v.tagged ? v.args ?? [] : [])).filter((q) => typeof q !== 'string' && !isStr(q));
+  if (at < 0 || holes.length) return [...bound, ...holes];
+  const marks = [...op.sql.matchAll(/\$(\d+)|\?(\d+)?/g)].map((m, n) => ({ in: m.index > at, i: m[1] || m[2] ? Number(m[1] ?? m[2]) - 1 : n }));
+  return marks.length >= bound.length ? bound.filter((_, i) => marks.some((m) => m.in && m.i === i)) : bound;
+}
 
 // What a record was given before it was saved: new User(body), its fields
 // set one by one, Object.assign(user, body), repository.merge(user, body).
@@ -411,43 +437,108 @@ export const writes = (trace) => accesses(trace).filter((o) => o.op.write);
 // kept whoever asks.
 const TRAIL = /audit|(?:^|_)logs?(?:$|_)|activit|analytic|metric|telemetry|visit|(?:^|_)hits?(?:$|_)|page_?view|rate_?limit|throttle/i;
 const trail = (op) => TRAIL.test(op.table ?? '') && !/^(?:delete|remove|destroy|truncate|findByIdAndDelete|findOneAndDelete)/i.test(op.verb) && (/^(?:insert|create|add|put|upsert|save)/i.test(op.verb) || /rate_?limit|throttle|hits?$|page_?view|count/i.test(op.table));
-export const ownWrites = (trace) => writes(trace).filter(({ e, op }) => e.own && !trail(op));
+export const ownWrites = (trace) => writes(trace).filter(({ e, op }) => (e.own || e.mine) && !trail(op));
 
 // ---- Limits ----
 
-const LIMIT_WORD = /limit|throttle|slowdown|slow_down/i;
+const LIMIT_WORD = /(?:rate|request|usage|login|attempts?|api|ip)_?limit|limiter|limit_?(?:er|s|check|by|requests|rate|exceeded|reached)?$|throttle|slow_?down|quota/i;
 const REFUSES = (e) => (e.type === 'respond' && e.v.status?.k === 'c' ? e.v.status.v : e.type === 'throw' ? e.v.status ?? (e.v.props?.get?.('status')?.k === 'c' ? e.v.props.get('status').v : 500) : null);
-export const refusals = (trace) => trace.events.map((e) => ({ e, status: REFUSES(e) })).filter((r) => r.status >= 400);
+// Every fact that holds at any event of a trace, once: events share most.
+export const factsIn = (trace) => trace.every ??= [...new Set(trace.events.flatMap((e) => [...e.facts]))];
+// i is where the answer was made: a helper's is handed back, and sent, later.
+export const refusals = (trace) => trace.events.map((e, i) => ({ e, i: Math.min(i, e.v?.seq ?? i), status: REFUSES(e) })).filter((r) => r.status >= 400);
 
+// payloadLimit() and planLimits() count no requests.
+const limits = (name) => LIMIT_WORD.test(name) && !/payload|body|size|length|plan|depth|upload/i.test(name);
+const TAKES = /^(?:limit|consume|check|hit|take|isAllowed|allow|increment|incr|tryAcquire|acquire|attempt|removeTokens|get|penalty|fetch|ratelimit|rateLimit|blockUntilReady)$/i;
+const LIMITS = /ratelimit|rate-limit|rate-limiter/i;
+// The call that counts a request against a limit: { v, name, key }, or null.
+function limiterCall(v) {
+  if (v.k !== 'x' || !v.call || v.made || dataOp(v) && !v.recv?.env) return null;
+  const links = chain(v);
+  const last = links.at(-1);
+  const spec = specOf(v);
+  const known = LIMITS.test(spec ?? '') && /^(?:limit|consume|blockUntilReady|penalty)$/.test(last.name ?? '');
+  // A binding of Cloudflare's own: env.ANY_NAME.limit({ key }).
+  const bound = !!v.recv?.recv?.env && last.name === 'limit';
+  const named = !DB.test(spec ?? '') && links.slice(0, -1).some((l) => LIMIT_WORD.test(l.name ?? '')) && TAKES.test(last.name ?? '');
+  const plain = !v.recv && limits(v.name ?? '') && !/^get/i.test(v.name ?? '');
+  if (!known && !bound && !named && !plain) return null;
+  const arg = last.args?.[0];
+  return { v, name: links.slice(-2).map((l) => l.name).filter(Boolean).join('.'), key: arg?.k === 'obj' ? arg.props.get('key') ?? arg.props.get('identifier') ?? arg : arg ?? null,
+    // Its answer is an object, true whatever it says.
+    object: (known || bound) && last.name === 'limit',
+    // Made for this one request, it has counted nothing.
+    fresh: !!links[0].v.fresh && /Memory/.test(links[0].v.name ?? ''), throws: last.name === 'consume' };
+}
 // The limiter calls of a trace: [{ e, key, name }].
 export function limiterCalls(trace) {
-  return trace.events.filter((e) => e.type === 'call').flatMap((e) => {
-    const links = chain(e.v);
-    const last = links.at(-1);
-    const from = specOf(e.v);
-    const known = /ratelimit|rate-limit|rate-limiter/i.test(from ?? '');
-    const named = links.slice(0, -1).some((l) => LIMIT_WORD.test(l.name ?? '')) && /^(?:limit|consume|check|hit|take|isAllowed|allow|increment|incr|tryAcquire|acquire|attempt|removeTokens|get|penalty|fetch|ratelimit|rateLimit)$/i.test(last.name ?? '');
-    const plain = !e.v.recv && LIMIT_WORD.test(e.v.name ?? '') && !e.v.made;
-    if (!(known && /^(?:limit|consume|blockUntilReady|penalty)$/.test(last.name ?? '')) && !named && !plain) return [];
-    const arg = last.args?.[0];
-    return [{ e, name: links.slice(-2).map((l) => l.name).filter(Boolean).join('.'), key: arg?.k === 'obj' ? arg.props.get('key') ?? arg.props.get('identifier') ?? arg : arg ?? null }];
-  });
+  trace.limits ??= trace.events.flatMap((e, i) => { const c = e.type === 'call' && limiterCall(e.v); return c ? [{ e, i, ...c }] : []; });
+  return trace.limits;
 }
 
-const CONFIG = (f) => f.is === 'cors' || f.is === 'headers' || f.is === 'bodylimit' || (f.v ? !hasInput(f.v) : f.eq ? !f.eq.some(hasInput) : true);
+const sidesOf = (f) => (f.eq ?? [f.v]).filter(Boolean).map(settled);
+const CONFIG = (f) => f.is === 'cors' || f.is === 'headers' || f.is === 'bodylimit' || (f.v || f.eq ? !sidesOf(f).some((v) => find(v, isInput, opaque)) : true);
+// What a fact says of a limiter's answer: the limiter, or null.
+function askedOf(f) {
+  for (const v of sidesOf(f)) {
+    const w = find(v, (q) => !!limiterCall(q), (q) => opaque(q) && !!limiterCall(q));
+    if (!w) continue;
+    const c = limiterCall(w);
+    if (!c.fresh && !(c.object && (v === w || v.k === 'x' && v.not && v.deps?.[0] === w))) return c;
+  }
+  return null;
+}
+const COUNT = /count|attempt|tries|(?:^|_)hits?$|^n$|^num|used|usage|quota|remaining|(?:^|_)tokens?_?(?:left|used)?$|requests|credits|balance|rate_?limit|throttle|failed|failures|total/i;
+const ORDER = /^[<>]=?$/;
+// A number kept for a caller and compared: if (row.n > DAILY). { key } or null.
+function counted(f) {
+  if (!ORDER.test(f.v?.op ?? '')) return null;
+  for (const v of f.v.deps ?? []) {
+    let names = '';
+    let key = null;
+    const at = find(v, (w) => {
+      if (w.name) names += ` ${w.name}`;
+      if (w.k !== 'x' || !w.call) return false;
+      if (/^(?:last)?indexOf$|^(?:findIndex|search|localeCompare)$/i.test(w.name ?? '')) return false;
+      const op = dataOp(w);
+      if (!op && !(chain(w)[0].v.env || /^(?:get|incr|increment|hincrby|incrby)$/.test(w.name ?? ''))) return false;
+      key = op?.given ?? w.args ?? [];
+      return op ? COUNT.test(op.table ?? '') || op.write || (op.columns ?? []).some((c) => names.includes(c) && COUNT.test(c)) || names.split(' ').some((n) => COUNT.test(n)) : true;
+    }, () => false);
+    if (at) return { key: { k: 'arr', items: key } };
+  }
+  return null;
+}
+// A pass of the rules a request was counted by, among facts: { key, name }.
+function countedBy(facts) {
+  for (const f of facts) {
+    if (f.is === 'limit' && !f.some && !f.fresh) return { key: f.by, name: f.name };
+    const c = (f.v || f.eq) && (askedOf(f) ?? counted(f));
+    if (c) return { key: c.key, name: c.name ?? 'its own count' };
+  }
+  return null;
+}
 // Whether requests are counted and refused before index i of the trace.
 export function limitedAt(trace, facts, before = Infinity) {
-  const f = [...facts].find((q) => q.is === 'limit' && !q.some);
-  if (f) return { ok: true, key: f.key, name: f.name };
+  const held = countedBy(facts);
+  if (held) return { ok: true, ...held };
+  const alike = (list) => [...list].every((q) => CONFIG(q) || facts.has?.(q.key));
   for (const c of limiterCalls(trace)) {
-    if (trace.events.indexOf(c.e) >= before) continue;
-    // Called and its answer not looked at: it stops nothing.
-    const used = trace.events.some((e) => (e.type === 'respond' || e.type === 'throw') && e.facts.some((q) => [q.v, ...(q.eq ?? [])].some((v) => v && find(v, (w) => w === c.e.v)))) || c.e.v.missing;
-    // It may be called only when it is configured; not only when the request asks.
-    if (used && [...c.e.facts].every((q) => CONFIG(q) || facts.has?.(q.key))) return { ok: true, key: c.key, name: c.name };
+    if (c.i >= before || c.fresh || !alike(c.e.facts)) continue;
+    // Called only when it is configured, or refusing by throwing.
+    if (c.throws || c.v.missing || refusals(trace).some((r) => r.i < before && [...r.e.facts].some((f) => (f.v || f.eq) && askedOf(f)?.v === c.v))) return { ok: true, key: c.key, name: c.name };
   }
-  if (refusals(trace).some((r) => r.status === 429)) return { ok: true, name: 'its own count' };
-  for (const q of facts) if (q.is === 'maybe' && !PLAIN.test(q.name ?? '')) return LIMIT_WORD.test(`${q.name ?? ''} ${q.spec ?? ''}`) ? { ok: true, name: q.name } : { maybe: q.why };
+  for (const r of refusals(trace)) {
+    if (r.status !== 429 || r.i >= before) continue;
+    // The provider's own 429 handed on, or one that a limiter which was
+    // never asked properly would give.
+    const why = [...r.e.facts].filter((f) => !facts.has?.(f.key) && (f.v || f.eq || f.inst || f.is === 'within'));
+    if (!why.length || why.some((f) => f.inst || sidesOf(f).some((v) => find(v, (w) => !!w.err || w.name === 'fetch' && !w.recv || !!limiterCall(w), () => false)))) continue;
+    const n = why.map(counted).find(Boolean) ?? null;
+    if (n || why.some((f) => sidesOf(f).some((v) => find(v, (w) => !!w.call, () => false)))) return { ok: true, key: n?.key, name: 'its own count' };
+  }
+  for (const q of facts) if (q.is === 'maybe' && !PLAIN.test(q.name ?? '')) return limits(q.name ?? '') || LIMITS.test(q.spec ?? '') ? { ok: true, name: q.name } : { maybe: q.why };
   if (trace.opaque) return { maybe: trace.opaque };
   return { none: true };
 }

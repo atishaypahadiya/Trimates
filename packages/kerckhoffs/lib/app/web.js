@@ -25,6 +25,10 @@ export class Web {
     this.modules = modules;
     this.models = [];
     this.buildLost = [];
+    // Functions that take a request before any app does: a Worker's own
+    // fetch, Bun.serve({ fetch }), createServer().
+    this.hosts = [];
+    this.limited = new Set();
     this.schemas = new WeakSet();
     this.fields = new Map();
     this.blurred = false;
@@ -79,7 +83,7 @@ export class Web {
   }
 
   response(type, body, { status, headers, node, ev, to } = {}) {
-    return { k: 'resp', type, body: body && settled(body), status: status ?? con(200), headers, to, ...ev.at(node), node };
+    return { k: 'resp', type, body: body && settled(body), status: status ?? con(200), headers, to, ...(ev.trace ? { seq: ev.trace.events.length } : {}), ...ev.at(node), node };
   }
   // status, or { status, headers }, or a Response to copy from.
   statusOf(ev, s) { return !s || s.k === 'c' && s.v === undefined ? con(200) : s.k === 'obj' ? ev.member(s, 'status', null, true).k === 'c' && ev.member(s, 'status', null, true).v === undefined ? con(200) : ev.member(s, 'status', null, true) : s; }
@@ -105,8 +109,8 @@ export class Web {
     return plain === spec ? null : x({ ext: { spec: plain, path }, name: path.at(-1) ?? plain });
   }
 
-  member(o, k, ev, node, key) {
-    for (const m of this.models) { const v = m.member?.(o, k, ev, node, key); if (v) return v; }
+  member(o, k, ev, node, key, base) {
+    for (const m of this.models) { const v = m.member?.(o, k, ev, node, key, base); if (v) return v; }
     if (o.k !== 'x' || k === null) return null;
     if (o.src?.form && FORM.has(k)) {
       if (k === 'get' || k === 'getAll') return nat(k, (e, [n]) => { const v = e.member(o, isStr(n) ? n : con('*')); return k === 'get' ? v : x({ ...v, id: undefined, memo: undefined, list: true }); });
@@ -141,6 +145,7 @@ export class Web {
   call(f, args, ev, node, self) {
     for (const m of this.models) { const v = m.call?.(f, args, ev, node, self); if (v) return v; }
     if (f.k !== 'x') return null;
+    if (/^(?:serve|createServer|createAdaptorServer)$/.test(f.name ?? '') && !ev.trace) for (const a of args) { const o = settled(a); if (o.k === 'fn') this.host(o, f.name === 'createServer'); else if (o.k === 'obj') this.host(o.props.get('fetch')); }
     if (f.recv?.glob && f.recv.name === 'Response') {
       if (f.name === 'json') return this.response('json', args[0], { status: this.statusOf(ev, args[1]), headers: args[1] ? ev.member(args[1], 'headers', node, true) : undefined, node, ev });
       if (f.name === 'redirect') return this.response('redirect', null, { status: args[1] ?? con(302), to: args[0], node, ev });
@@ -152,7 +157,10 @@ export class Web {
       const v = ev.unknownCall(f, args, node);
       v.verified = true;
       v.always = true;
-      return { k: 'p', v, facts: union(ev.facts, [authFact('verified', { by: v, node })]) };
+      const proof = authFact('verified', { by: v, node });
+      // These throw at once: there is nothing to wait for.
+      if (/^(?:jsonwebtoken|stripe|svix|standardwebhooks)$/.test(specOf(f) ?? '') && !/Async$/.test(f.name) && !args.some((a) => settled(a).k === 'fn')) { hold(ev, proof); return v; }
+      return { k: 'p', v, facts: union(ev.facts, [proof]) };
     }
     return null;
   }
@@ -212,7 +220,10 @@ export class Web {
     return /Async$/.test(f.name) ? promise(r) : r;
   }
 
-  exports(v, mod, ev) { for (const m of this.models) m.exports?.(v, mod, ev); }
+  exports(v, mod, ev) { if (v.k === 'obj') this.host(v.props.get('fetch')); for (const m of this.models) m.exports?.(v, mod, ev); }
+  // A limiter of a package's own that the project makes, to be asked by hand.
+  built(v, node, ev) { if (/^(?:Ratelimit|RateLimiter\w*)$/.test(v.name ?? '') && /ratelimit|rate-limit/i.test(v.ext?.spec ?? '') && node) this.limiters.push({ name: v.name, made: v, ...ev.at(node) }); }
+  host(f, node = false) { const fn = f && settled(f); if (fn?.k === 'fn' && !this.hosts.some((h) => h.fn === fn)) this.hosts.push({ fn, node }); }
 
   // hono/validator and the packages built on it, and Fastify's schemas.
   validated(req, where, schema, more) { return this.input(req, where, [], { valid: true, schema, always: true, ...more }); }

@@ -129,10 +129,15 @@ const SENT = new Set([...LEAKY, 'details', 'meta']);
 // The caught error an answer's body holds: err.message, err; or null.
 function leakOf(body, facts) {
   if (inDevelopment(facts)) return null;
+  // What was gone through already with nothing more known: once is enough.
+  const clean = new Map();
   const walk = (value, held, depth) => {
     if (depth > 12) return null;
+    if (!clean.has(held)) clean.set(held, new Set());
+    if (clean.get(held).has(value)) return null;
+    clean.get(held).add(value);
     for (const { v, facts: more } of alts(settled(value))) {
-      const known = [...held, ...more];
+      const known = more.length ? [...held, ...more] : held;
       if (inDevelopment(known)) continue;
       if (v.k === 'obj') { for (const p of [...v.props.values(), ...v.spread]) { const l = walk(p, known, depth + 1); if (l) return l; } continue; }
       if (v.k === 'arr') { for (const p of v.items) { const l = walk(p, known, depth + 1); if (l) return l; } continue; }

@@ -35,6 +35,8 @@ function pathOf(path, param) {
   return text(path.split(/(:[^/{}?]+(?:\{(?:[^{}]|\{[^}]*\})*\})?)/).filter(Boolean).map((p) => (p[0] === ':' ? param(p.slice(1).replace(/\{.*$/, '')) : p)));
 }
 
+const SET = new Set(['on', 'use', 'notFound', 'onError', 'fetch', 'request', 'fire']);
+
 // Where c.status() is kept: beside the variables, under a name none can have.
 const STATUS = '\0status';
 
@@ -64,7 +66,9 @@ export class HonoModel {
   add(ev, app, method, path, handler, node, kind, base) {
     if (handler?.parts) { for (const p of handler.parts) this.add(ev, app, method, path, p, node, kind, base); return; }
     const full = path === null || app.base === null ? null : mergePath(app.base, path);
-    const entry = { method: method.toUpperCase(), path: full, handler: handler ?? UNDEF, node, kind, ...ev.at(at(node)), conds: [...ev.conds], reg: node, base: app.base, shown: app.base === null && path !== null ? mergePath(app.baseShown, path) : null };
+    const inner = handler?.mw === 'mount' && handler.inner ? { inner: handler.inner } : {};
+    if (inner.inner) inner.inner.mounted = true;
+    const entry = { ...inner, method: method.toUpperCase(), path: full, handler: handler ?? UNDEF, node, kind, ...ev.at(at(node)), conds: [...ev.conds], late: ev.lateness(), reg: node, base: app.base, shown: app.base === null && path !== null ? mergePath(app.baseShown, path) : null };
     ev.field(app.core, 'routes', [...app.core.routes, entry]);
     this.claimed.add(node);
   }
@@ -73,7 +77,29 @@ export class HonoModel {
   // it is only known at run time.
   pathOf(v) {
     if (isStr(v)) return { path: v.v };
+    // `${PREFIX}/users`: what PREFIX is does not matter, only that it is one
+    // value wherever it stands.
+    const p = this.prefixed(v);
+    if (p?.after) return { path: this.joined(p) };
     return { path: null, shown: shape(v) };
+  }
+
+  joined(p) { return `${prefix(p.usual?.replace(/\/$/, '') || `/{${p.name}}`, p.id)}${p.after}`; }
+
+  // process.env.PREFIX ?? '/api', alone or before a text: what it is does not
+  // matter, only that it is one value wherever it stands. Null for others.
+  prefixed(v) {
+    const all = v ? alts(v).map((a) => a.v) : [];
+    const free = all.filter((a) => !isStr(a));
+    if (free.length !== 1) return null;
+    const [d] = free;
+    const parts = d.k === 'tpl' ? d.parts.filter((p) => p !== '') : [];
+    const after = parts.length === 2 && typeof parts[0] !== 'string' && typeof parts[1] === 'string' && parts[1][0] === '/' ? parts[1] : d.k === 'x' && !d.ext ? '' : null;
+    if (after === null || all.some((a) => isStr(a) && !a.v.endsWith(after))) return null;
+    const head = after ? this.prefixed(parts[0]) : { id: idOf(d), name: /^\w+$/.test(d.name ?? '') ? d.name : 'base path', after: '' };
+    if (!head || head.after) return null;
+    const usual = all.find(isStr)?.v.slice(0, -after.length || undefined) ?? head.usual;
+    return { id: head.id, name: head.name, usual, after };
   }
 
   // The same for what is put before every route of an app, where a value
@@ -81,6 +107,8 @@ export class HonoModel {
   baseOf(v) {
     const at = this.pathOf(v);
     if (at.path !== null || !v || v.k === 'c') return at;
+    const p = this.prefixed(v);
+    if (p) return { path: this.joined(p) };
     const usual = alts(v).map((a) => a.v).find(isStr);
     const name = v.k === 'x' && /^\w+$/.test(v.name ?? '') ? v.name : 'base path';
     return { path: prefix(usual ? usual.v.replace(/\/$/, '') : at.shown?.replace(/\$\{\}/g, `{${name}}`).replace(/^(?!\/)/, '/') ?? `/{${name}}`, idOf(v)) };
@@ -101,6 +129,7 @@ export class HonoModel {
     } else if (first?.k === 'any' && first.alts.every((a) => isStr(a.v))) {
       for (const a of first.alts) { ev.conds.push({ text: `the path ${a.v.v}`, file: ev.file, i: a.v.v }); try { this.register(ev, app, method, [a.v, ...args.slice(1)], node, kind); } finally { ev.conds.pop(); } }
       return app;
+    } else if (first?.k === 'any' && args.length > 1 && this.prefixed(first)?.after) { handlers = args.slice(1); path = this.pathOf(first).path; ev.field(app, 'path', path);
     } else if (kind === 'use') { path = '*'; ev.field(app, 'path', '*'); }
     if (!handlers.length && isPath) { this.claimed.add(node); return app; }
     for (const h of handlers) {
@@ -142,7 +171,9 @@ export class HonoModel {
       }
       ev.field(sub.core, 'mounted', true);
       const base = p.path === null || app.base === null ? null : mergePath(app.base, p.path);
-      const copies = sub.core.routes.map((r) => ({ ...r, path: base === null || r.path === null ? null : mergePath(base, r.path), shown: r.path === null ? r.shown && base && mergePath(base, r.shown) : base === null ? r.path : null, conds: [...r.conds, ...ev.conds], errors: r.errors ?? sub.core.onError }));
+      // What is not added yet is not copied.
+      const now = ev.lateness();
+      const copies = sub.core.routes.filter((r) => r.late.every((t) => t.done || now.includes(t))).map((r) => ({ ...r, path: base === null || r.path === null ? null : mergePath(base, r.path), shown: r.path === null ? r.shown && base && mergePath(base, r.shown) : base === null ? r.path : null, conds: [...r.conds, ...ev.conds], errors: r.errors ?? sub.core.onError }));
       ev.field(app.core, 'routes', [...app.core.routes, ...copies]);
       if (sub.core.openapi) ev.field(app.core, 'openapi', [...(app.core.openapi ?? []), ...sub.core.openapi]);
       if (!sub.core.parent) sub.core.parent = app.core;
@@ -322,7 +353,8 @@ export class HonoModel {
       case 'url': return web.input(req, 'url');
       case 'path': return web.pathname ?? web.input(req, 'url', ['pathname']);
       case 'method': return isStr(c.method) ? c.method : x({ name: 'method', method: true, always: true });
-      case 'routePath': return c.route ? con(c.route) : x({ name: k });
+      // Of what is running now: in middleware, the middleware's own.
+      case 'routePath': { const p = ev.trace?.step?.e.path ?? c.route; return p ? con(p) : x({ name: k }); }
       case 'headers': return web.headers(req);
       case 'bodyCache': return x({ name: k });
       default: return x({ name: k, recv: c, ...ev.at(node) });
@@ -349,7 +381,7 @@ export class HonoModel {
     if (BUILDERS.has(spec) && (name === 'Hono' || name === 'default' || name === 'HonoBase')) return cls('Hono');
     if (spec === '@hono/zod-openapi') {
       if (name === 'OpenAPIHono') return cls('OpenAPIHono');
-      if (name === 'createRoute' || name === 'defineOpenAPIRoute') return nat(name, (ev, [r]) => r ?? UNDEF);
+      if (name === 'createRoute' || name === 'defineOpenAPIRoute') return nat(name, (ev, [r]) => { if (r?.k === 'obj') { const p = ev.member(r, 'path', null, true); r.props.set('getRoutingPath', nat('getRoutingPath', () => (isStr(p) ? con(p.v.replaceAll(/\/{(.+?)}/g, '/:$1')) : p))); } return r ?? UNDEF; });
     }
     if (spec === 'hono/factory') {
       if (name === 'createFactory' || name === 'Factory') { const f = (ev, [init]) => this.factory(ev, init, full); return nat(name, f, { make: f }); }
@@ -383,7 +415,8 @@ export class HonoModel {
     });
     if (spec === 'hono/mount' && name === 'mount') return nat(name, (ev, [h]) => nat('mount', (e, [c, next], node) => { hold(e, maybeFact('another application is mounted here')); void c; void next; return e.call(h ?? UNDEF, [this.web.raw(this.web.reqOf(c))], node); }, { mw: 'mount', inner: h?.appFetch, unseen: !h?.appFetch }));
     if (spec === 'hono/route') return nat(name, () => x({ name }));
-    if (name === 'handle' || name === 'streamHandle' || name === 'handleSSE') return nat(name, (ev, [app]) => { if (app?.k === 'app') { app.core.served = true; return this.fetchOf(app); } return x({ name, args: [app ?? UNDEF] }); });
+    if (name === 'getRequestListener') return nat(name, (ev, [f]) => { if (!f?.appFetch) this.web.host(f); return f?.appFetch ? f : x({ name, args: [f ?? UNDEF] }); });
+    if (name === 'handle' || name === 'streamHandle' || name === 'handleSSE') return nat(name, (ev, [app]) => { if (app?.k === 'app') { app.core.served = true; app.core.hosted ??= ev.file; return this.fetchOf(app); } return x({ name, args: [app ?? UNDEF] }); });
     if (name === 'serveStatic') return nat(name, () => nat('serveStatic', (ev, [c, next], node) => { let out = UNDEF; ev.ways([{ run: () => { this.answer(ev, c, this.web.response('raw', x({ name: 'file' }), { node, ev }), node); return { done: 'return' }; } }, { run: () => { out = ev.call(next, [], node); return null; } }]); return out; }, { mw: 'serveStatic' }));
     if (spec === 'hono/html' || spec === 'hono/css') return nat(name, (ev, args, node) => x({ name, jsx: name === 'html', rawHtml: name === 'raw', deps: args, ...ev.at(node) }));
     if (['@scalar/hono-api-reference', '@hono/swagger-ui', '@hono/swagger-editor'].includes(spec)) return nat(name, () => nat(name, (ev, _, node) => this.web.response('html', con(name), { node, ev }), { mw: name }));
@@ -427,7 +460,7 @@ export class HonoModel {
 
   fetchOf(app) { return nat('fetch', (ev, args, node) => { app.core.served = true; if (ev.trace) { app.core.calls.push(ev.facts); ev.emit('dispatch', node, { core: app.core }); } return promise(x({ name: 'response', response: true, inner: app.core, always: true })); }, { appFetch: app.core }); }
 
-  member(o, k, ev, node) {
+  member(o, k, ev, node, key, base) {
     if (o.k === 'ctx' && o.fw === 'hono') {
       if (k === null) return x({ name: null, recv: o });
       if (o.memo.has(k)) return o.memo.get(k);
@@ -439,7 +472,9 @@ export class HonoModel {
     if (o.k === 'vars') return this.getVar(ev, o.c, k === null ? UNDEF : con(k));
     if (o.k !== 'app' || o.fw !== 'hono') return null;
     if (o.props?.has(k)) return o.props.get(k);
-    if (o.cls) { const m = ev.method(o.cls, k, o); if (m) return m.getter ? ev.call(m, [], node, o) : m; }
+    // Hono's constructor sets the others on the app itself, over a subclass's
+    // methods of the same name.
+    if (o.cls && !base && !METHODS.includes(k) && !SET.has(k)) { const m = ev.method(o.cls, k, o); if (m) return m.getter ? ev.call(m, [], node, o) : m; }
     const fn = (f) => nat(k, (e, args, n) => f(e, args, n) ?? o, { ofApp: o });
     if (METHODS.includes(k)) return fn((e, args, n) => this.register(e, o, k === 'all' ? 'ALL' : k, args, n, 'route'));
     switch (k) {
@@ -472,13 +507,14 @@ export class HonoModel {
     if (f.k !== 'x') return null;
     if (f.recv?.k === 'app' && f.recv.fw === 'hono') return ev.lost(`${f.name}() is called on an app, and is not a method of Hono this reader knows`, node, { app: f.recv.core });
     const apps = args.flatMap((a) => (a.k === 'app' ? [a] : a.k === 'obj' ? [...a.props.values()].filter((p) => p.k === 'app') : [])).filter((a) => a.fw === 'hono');
+    if (/^(?:serve|createServer|createAdaptorServer)$/.test(f.name ?? '')) for (const a of args) for (const p of a.k === 'obj' ? a.props.values() : [a]) if (p.appFetch ?? p.core) (p.appFetch?.core ?? p.core ?? {}).direct = true;
     if (!apps.length) return null;
     for (const a of apps) ev.field(a.core, 'served', a.core.served || TAKES_APP.test(f.name ?? ''));
     if (!TAKES_APP.test(f.name ?? '') && args.some((a) => a.k === 'app')) for (const a of apps) ev.lost(`an app is handed to ${f.name ?? 'a function'}${specOf(f) ? ` of ${specOf(f)}` : ''}, which ${f.why ? `could not be read: ${f.why}` : 'is not in the project'}; a route added there is not known`, node, { app: a.core });
     return null;
   }
 
-  exports(v) { for (const a of [v, ...(v.k === 'obj' ? v.props.values() : [])]) if (a.k === 'app') a.core.served = true; }
+  exports(v, mod) { for (const a of [v, ...(v.k === 'obj' ? v.props.values() : [])]) if (a.k === 'app') { a.core.served = true; a.core.exported ??= mod?.file; } }
 
   // ---- A request ----
 
@@ -491,11 +527,11 @@ export class HonoModel {
       if (e.method !== 'ALL' && route.method !== 'ALL' && e.method !== route.method && e.method !== '?') continue;
       const cover = e.path === null ? 'maybe' : covers(e.path, route.path);
       if (cover === 'no') continue;
-      const sure = cover === 'yes' && (e.method === 'ALL' || e.method === route.method) && e.conds.every((c) => route.conds.some((d) => d.text === c.text && d.file === c.file && d.i === c.i));
+      const sure = cover === 'yes' && (e.method === 'ALL' || e.method === route.method) && e.conds.every((c) => route.conds.some((d) => d.text === c.text && d.file === c.file && d.i === c.i && d.way === c.way));
       out.push({ e, i, own: false, cover: sure ? 'yes' : cover === 'maybe' || e.method === '?' ? 'maybe' : 'part', conds: cover === 'yes' });
     }
     // What stands before the last handler of a registration is middleware.
-    out.filter((q) => q.own).slice(0, -1).forEach((q) => { q.own = false; });
+    out.filter((q) => q.own).slice(0, -1).forEach((q) => { q.own = false; q.mine = true; });
     return out;
   }
 
@@ -519,20 +555,23 @@ export class HonoModel {
       const key = `${i}|${ev.facts.map((f) => f.key).sort().join('|')}|${[...c.vars].map(([k, v]) => `${k}=${v.id ?? v.v}`).join(',')}`;
       if (seen.has(key)) return seen.get(key);
       seen.set(key, UNDEF);
-      const { e, own, cover } = chain[i];
+      const { e, own, cover, mine } = chain[i];
       const go = () => {
-        const was = ev.trace.own;
+        const [was, had] = [ev.trace.own, ev.trace.mine];
         ev.trace.own = own;
+        // Of this route, though middleware by its place.
+        ev.trace.mine = own || !!mine;
         const step = { own, e, i };
         const outer = ev.trace.step;
         const mark = ev.trace.events.length;
         ev.trace.step = step;
-        try { this.invoke(ev, c, e, own, () => { const [w, s] = [ev.trace.own, ev.trace.step]; try { return run(i + 1); } finally { ev.trace.own = w; ev.trace.step = s; } }, core); } finally {
+        try { this.invoke(ev, c, e, own, () => { const [w, s, q] = [ev.trace.own, ev.trace.step, ev.trace.mine]; try { return run(i + 1); } finally { ev.trace.own = w; ev.trace.step = s; ev.trace.mine = q; } }, core); } finally {
           ev.trace.own = was;
+          ev.trace.mine = had;
           ev.trace.step = outer;
           // Another route that answers some of the same requests: they are
           // its own to be judged by.
-          if (!own && e.kind === 'route' && !ev.trace.through.has(e)) ev.trace.events.length = mark;
+          if (!own && !mine && e.kind === 'route' && !ev.trace.through.has(e)) ev.trace.events.length = mark;
         }
         return null;
       };

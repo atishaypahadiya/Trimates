@@ -21,7 +21,7 @@ import { jsFiles, readJs, routesIn, middlewareOf, guardAt } from '../lib/routes.
 import { closing, isName, isPunct } from '../lib/js.js';
 import { perFile } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
-import { judgeApps, writes as rowsWritten, authAt, adminAt, place, find } from '../lib/app/judge.js';
+import { judgeApps, writes as rowsWritten, authAt, adminAt, filters, place, find } from '../lib/app/judge.js';
 import { alts, chain, settled, isStr } from '../lib/app/values.js';
 import { verifies } from '../lib/app/known.js';
 import { checked } from '../lib/extension.js';
@@ -96,6 +96,7 @@ const STATED = /^(?:status|payment_?status|paymentStatus|paid|captured|state|typ
 // { ok }, { maybe }, or { lacks }.
 function confirmation(trace, facts, before, op) {
   let lacks = null;
+  let unsure = null;
   for (const f of facts) {
     if (f.is === 'auth' && f.by && (SIGNED.test(f.by.name ?? '') || f.by.name === 'unmarshal' || CONFIRM.test(f.by.name ?? '') || VERIFY_RECEIVER.test(names(f.by).at(-2) ?? '') || (verifies(f.by) && !/^(?:jwt|verifyToken|verifyIdToken)/i.test(f.by.name ?? '')) && find(f.by, (w) => w.src?.in === 'body'))) return { ok: true };
     const sides = f.eq ?? (f.v ? [f.v] : []);
@@ -104,7 +105,9 @@ function confirmation(trace, facts, before, op) {
     const told = sides.map(asked).find(Boolean);
     if (told) {
       if (!f.t || !(sides.some((q) => find(q, (w) => STATED.test(w.name ?? ''), () => false)) || names(told).at(-1) === 'capture')) { lacks ??= 'the payment is looked up, and whether it was paid is not'; continue; }
-      if (ofThis(told, op, facts)) return { ok: true };
+      const same = ofThis(told, op, facts);
+      if (same) return { ok: true };
+      if (same === null) { unsure ??= 'whether the payment it looks up is the one for the row it marks paid could not be told'; continue; }
       lacks = 'the payment looked up is not tied to the order that is marked';
       continue;
     }
@@ -112,21 +115,23 @@ function confirmation(trace, facts, before, op) {
     if (f.t && sides.some((v) => find(v, (w) => /digest|hmac|sign|timingSafeEqual|verify/i.test(w.name ?? '') && w.call) && find(v, (w) => w.src?.in === 'body')) ) return { ok: true };
     if (f.t && f.v?.call && SIGNED.test(f.v.name ?? '')) return f.v.missing ? { maybe: `what ${f.v.name}() checks could not be followed` } : { ok: true };
   }
+  if (unsure) return { maybe: unsure };
   const auth = authAt(trace, facts, before);
   return auth.maybe ? { maybe: auth.maybe } : auth.ok && auth.kind === 'secret' ? { ok: true } : { lacks: lacks ?? undefined };
 }
 // Whether the payment asked about is the one of the row that is marked: the
 // row is found by what the provider said, or the provider was asked by what
-// the row, or the caller's own request for that row, holds.
+// the row, or the caller's own request for that row, holds. Null when the
+// code does not say which row it is.
 function ofThis(told, op, facts) {
   const sent = (v) => { const out = new Set(); find(v, (w) => { if (['body', 'query', 'param'].includes(w.src?.in)) out.add(`${w.src.in}:${w.src.path.join('.')}`); return false; }, () => false); return out; };
-  const where = [...op.where ?? [], ...op.sql ? op.rows : []];
-  const by = where.length ? where : op.given;
+  const by = filters(op);
+  if (!by.length) return null;
   if (by.some((v) => find(v, (w) => w === told, () => false))) return true;
   if ([...facts].some((f) => f.eq && f.t && f.eq.some((q) => find(q, (w) => w === told, () => false)) && f.eq.some((q) => q.k !== 'c' && !find(q, (w) => w === told, () => false)))) return true;
   const about = sent({ k: 'arr', items: told.args ?? [] });
   const row = sent({ k: 'arr', items: by });
-  return !row.size || !about.size || [...about].some((q) => row.has(q));
+  return !about.size || [...about].some((q) => row.has(q)) || (row.size ? false : null);
 }
 
 export function run(root) {

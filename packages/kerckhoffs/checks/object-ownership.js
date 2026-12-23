@@ -32,7 +32,7 @@ import { jsFiles, readJs, routesIn, middlewareOf, authenticatedAt, guardAt } fro
 import { closing, isName, isPunct, flat, dottedFrom } from '../lib/js.js';
 import { perFile, decode } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
-import { judgeApps, accesses, authAt, adminAt, isCaller, credential, answers, opaque, place, find } from '../lib/app/judge.js';
+import { judgeApps, accesses, authAt, adminAt, isCaller, credential, answers, opaque, place, find, filters } from '../lib/app/judge.js';
 import { isStr, settled, within } from '../lib/app/values.js';
 import { apps } from '../lib/app/index.js';
 import { checked } from '../lib/extension.js';
@@ -190,30 +190,6 @@ const requestId = (v) => find(v, named, opaque);
 const callerIn = (v) => !!find(v, isCaller);
 const sameField = (a, b) => !!a.src && !!b.src && a.src.in === b.src.in && a.src.path.join('.') === b.src.path.join('.');
 
-// The parts of a data access that choose which rows it reaches, one value
-// for each condition: what a Prisma call selects, includes or writes, and
-// the columns an UPDATE sets, choose none.
-function filters(op) {
-  if (op.sql) return boundInWhere(op);
-  const out = [];
-  for (const v of op.given) {
-    if (op.rows.includes(v)) continue;
-    const o = settled(v);
-    if (o.k !== 'obj') { out.push(v); continue; }
-    const rows = [...o.props].filter(([k]) => ['data', 'create', 'update', 'select', 'include', 'orderBy', 'with', 'columns', 'set', '$set', '$push', 'attributes', 'returning'].includes(k));
-    if (o.props.has('where')) out.push(o.props.get('where')); else if (!rows.length && !op.rows.some((r) => settled(r) === o)) out.push(o);
-  }
-  return out;
-}
-// The parameters of a statement that stand after its WHERE.
-function boundInWhere(op) {
-  const at = op.sql.search(/\bwhere\b/i);
-  const bound = op.given.flatMap((v) => (v.k === 'arr' ? v.items : v.k === 'obj' && (v.props.has('args') || v.props.has('values')) ? settled(v.props.get('args') ?? v.props.get('values')).items ?? [] : isStr(v) || v.k === 'tpl' ? [] : [v]));
-  const holes = op.given.flatMap((v) => (v.k === 'tpl' ? v.parts : v.k === 'x' && v.tagged ? v.args ?? [] : [])).filter((q) => typeof q !== 'string' && !isStr(q));
-  if (at < 0 || holes.length) return [...bound, ...holes];
-  const marks = [...op.sql.matchAll(/\$(\d+)|\?(\d+)?/g)].map((m, n) => ({ in: m.index > at, i: m[1] || m[2] ? Number(m[1] ?? m[2]) - 1 : n }));
-  return marks.length >= bound.length ? bound.filter((_, i) => marks.some((m) => m.in && m.i === i)) : bound;
-}
 // Whether a condition holds the query to rows of the caller's, or of
 // something the caller was shown to belong to. A choice between the id and
 // the caller holds it to neither.

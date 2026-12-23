@@ -74,17 +74,19 @@ function lets(s, depth = 0) {
 const NESTED = /^(?:create|createMany|update|upsert|connectOrCreate|updateMany)$/;
 // What a row given to a write holds of the request, whole: { hit } naming
 // how, { why } when that could not be told, or null.
-function wholeRow(row, op, trace, facts, depth = 0) {
+function wholeRow(row, op, trace, facts, depth = 0, seen = new Set()) {
   for (const { v } of alts(settled(row))) {
-    if (v.k === 'arr' && depth < 8) { for (const w of v.items) { const r = wholeRow(w, op, trace, facts, depth + 1); if (r) return r; } continue; }
+    if (seen.has(v)) continue;
+    seen.add(v);
+    if (v.k === 'arr' && depth < 8) { for (const w of v.items) { const r = wholeRow(w, op, trace, facts, depth + 1, seen); if (r) return r; } continue; }
     if (v.k === 'obj') {
       for (const s of v.spread) {
         // for (const key in body) row[key] = body[key]
         if (s.computed) { const [key, w] = s.deps; const from = find(w, isWhole, opaque) ?? find(key, isWhole, opaque); if (from && !listedKey(key, [...facts, ...s.facts ?? []])) return { hit: true, path: [] }; continue; }
-        const r = wholeRow(s, op, trace, facts, depth + 1);
+        const r = wholeRow(s, op, trace, facts, depth + 1, seen);
         if (r) return r;
       }
-      if (depth < 8 && !op.sql) for (const w of v.props.values()) { const o = settled(w); if (o.k === 'obj') for (const [k, q] of o.props) if (NESTED.test(k)) { const inner = settled(q); const r = wholeRow(inner.k === 'obj' && inner.props.has('data') ? inner.props.get('data') : q, op, trace, facts, depth + 1); if (r) return r; } }
+      if (depth < 8 && !op.sql) for (const w of v.props.values()) { const o = settled(w); if (o.k === 'obj') for (const [k, q] of o.props) if (NESTED.test(k)) { const inner = settled(q); const r = wholeRow(inner.k === 'obj' && inner.props.has('data') ? inner.props.get('data') : q, op, trace, facts, depth + 1, seen); if (r) return r; } }
       continue;
     }
     if (v.k !== 'x') continue;

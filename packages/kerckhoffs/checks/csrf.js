@@ -189,7 +189,13 @@ const nullListed = (v) => v.k === 'arr' && v.items.some((i) => isStr(i) && i.v =
 // app's CORS policy lets in can add), 'token' (one it cannot know), or null.
 // Only what a header is held against counts: another site sends an Origin too.
 export function stops(f) {
-  if (f.is === 'csrf') return f.how === 'either' ? f.ways.filter((w) => !w.empty).map((w) => stops(w.fact ?? w))[0] : f.tests && !f.tests.some(stops) ? null : 'origin';
+  // One way or the other was taken, and which is not known: no better than
+  // the weaker. csrf() lets a request in when either of its tests does.
+  if (f.is === 'csrf') {
+    if (f.how !== 'either') return f.tests && !f.tests.every((t) => t.some(stops)) ? null : 'origin';
+    const each = f.ways.filter((w) => !w.empty).map((w) => stops(w.fact ?? w));
+    return !each.length || each.includes(null) ? null : each.find((s) => s === 'header') ?? each[0];
+  }
   const pairs = f.eq ? [f.eq, [f.eq[1], f.eq[0]]] : [];
   const place = found(f);
   if (place?.recv && (place.args ?? []).some(holds.origin) && !holds.origin(place.recv) && !nullListed(place.recv)) return 'origin';

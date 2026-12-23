@@ -2,7 +2,7 @@
 // one place to another: what lib/app/evaluate.js needs so that a request's
 // field stays that field through String(), trim(), a map() or a Promise.
 
-import { ofEach, con, UNDEF, NULL, x, nat, obj, arr, promise, settled, any, alts, NONE, meetAll, union, truth, isStr, could, quick, LONGEST } from './values.js';
+import { text, keyOf, ofKey, matching, ofEach, con, UNDEF, NULL, x, nat, obj, arr, promise, settled, any, alts, NONE, meetAll, union, truth, isStr, could, quick, LONGEST } from './values.js';
 import { Thrown } from './evaluate.js';
 
 // Methods that turn a value into another form of itself, decide nothing and
@@ -32,6 +32,12 @@ function stringMethod(ev, o, k) {
       if (all && k === 'split') return arr(s.split(...a).map(con));
       if (all && (k === 'padStart' || k === 'padEnd') && a[0] < 1000) return con(s[k](...a));
       if (k === 'match' && args[0]?.k === 're') { const m = matches(args[0], o); if (m === false) return NULL; }
+    }
+    // A path parameter holds no slash, so where a path is cut is known.
+    if (o.k === 'tpl' && k === 'split' && args.length === 1 && args[0].k === 'c' && args[0].v === '/' && o.parts.every((p) => typeof p === 'string' || p.src?.in === 'param' && !p.pattern && !p.src.valid)) {
+      const out = [[]];
+      for (const p of o.parts) if (typeof p === 'string') p.split('/').forEach((q, i) => { if (i) out.push([]); if (q) out.at(-1).push(q); }); else out.at(-1).push(p);
+      return arr(out.map((p) => (p.length ? text(p) : con(''))));
     }
     // The beginning of a text whose end is open can still be known.
     if (o.k === 'tpl' && k === 'startsWith' && isStr(args[0]) && typeof o.parts[0] === 'string') {
@@ -101,7 +107,13 @@ function listMethod(ev, o, k) {
     case 'concat': return nat(k, (e, args) => arr([...items, ...args.flatMap((a) => (a.k === 'arr' ? a.items : [a]))], open || args.some((a) => a.k === 'arr' && a.open)));
     case 'slice': return nat(k, (e, [a, b]) => (!open && (!a || num(a) !== null) && (!b || num(b) !== null) ? arr(items.slice(a?.v, b?.v)) : arr(items, true)));
     case 'reverse': case 'toReversed': return nat(k, () => arr([...items].reverse(), open));
-    case 'sort': case 'toSorted': return nat(k, () => arr(items, open));
+    case 'sort': case 'toSorted': return nat(k, (e, [f], node) => {
+      const sorted = open ? null : order(e, items, f, node);
+      if (!sorted) { if (!e.trace && items.some(builds)) e.lost('a list that builds the app is put in an order chosen at run time', node, { mount: true }); return k === 'sort' ? o : arr(items, open); }
+      if (k === 'toSorted') return arr(sorted);
+      e.field(o, 'items', sorted);
+      return o;
+    });
     case 'flat': return nat(k, () => arr(items.flatMap((i) => (i.k === 'arr' ? i.items : [i])), open || items.some((i) => i.k === 'arr' && i.open)));
     case 'join': return nat(k, (e, [s]) => (!open && items.every((i) => i.k === 'c') && items.reduce((t, i) => t + String(i.v).length + (s ? String(s.v).length : 1), 0) <= LONGEST ? con(items.map((i) => i.v).join(s ? s.v : ',')) : x({ name: 'join', deps: [o] })));
     case 'at': return nat(k, (e, [i]) => (!open && num(i) !== null ? items.at(i.v) ?? UNDEF : e.element(o)));
@@ -151,14 +163,18 @@ function mapMethod(ev, o, k) {
   switch (k) {
     // What a store built at start holds later is not known, except for what
     // it was given and nothing changes.
-    case 'get': return nat(k, (e, args) => (isStr(args[0]) && !o.open ? map.get(args[0].v) ?? UNDEF : o.open || e.trace ? x({ name: 'get', recv: x({ name: 'Map', store: o }), args, call: true, store: true }) : e.element(arr([...map.values()]))));
-    case 'has': return nat(k, (e, args) => (isStr(args[0]) && !o.open ? con(map.has(args[0].v)) : x({ name: 'has', recv: x({ name: 'Map', store: o }), args, call: true, store: true, among: !o.open })));
-    case 'set': case 'add': return nat(k, (e, args) => { if (!e.trace && args[0]?.k === 'c') e.put(map, args[0].v, k === 'add' ? args[0] : args[1] ?? UNDEF); else e.field(o, 'open', true); return o; });
+    case 'get': return nat(k, (e, args) => {
+      const key = args[0] && keyOf(args[0]);
+      if (!o.open && (isStr(args[0]) || map.has(key) || key?.k === 'fn' || key?.k === 'cls')) return map.get(key) ?? UNDEF;
+      return o.open || e.trace ? x({ name: 'get', recv: x({ name: 'Map', store: o }), args, call: true, store: true }) : e.element(arr([...map.values()]));
+    });
+    case 'has': return nat(k, (e, args) => (isStr(args[0]) && !o.open ? con(map.has(args[0].v)) : !o.open && args[0]?.k === 'tpl' && map.size && ![...map.keys()].some((w) => typeof w !== 'string' || could(args[0], w)) ? con(false) : x({ name: 'has', recv: x({ name: 'Map', store: o }), args, call: true, store: true, among: !o.open })));
+    case 'set': case 'add': return nat(k, (e, args) => { if (!e.trace && args[0] && (args[0].k !== 'x' && args[0].k !== 'any' && args[0].k !== 'tpl')) e.put(map, keyOf(args[0]), k === 'add' ? args[0] : args[1] ?? UNDEF); else e.field(o, 'open', true); return o; });
     case 'delete': case 'clear': return nat(k, (e) => { e.field(o, 'open', true); return con(true); });
-    case 'keys': return nat(k, () => arr([...map.keys()].map(con), o.open));
+    case 'keys': return nat(k, () => arr([...map.keys()].map(ofKey), o.open));
     case 'values': return nat(k, () => arr([...map.values()], o.open));
-    case 'entries': return nat(k, () => arr([...map].map(([a, b]) => arr([con(a), b])), o.open));
-    case 'forEach': return nat(k, (e, [f], node) => { if (f) for (const [a, b] of map) e.call(f, [b, con(a)], node); return UNDEF; });
+    case 'entries': return nat(k, () => arr([...map].map(([a, b]) => arr([ofKey(a), b])), o.open));
+    case 'forEach': return nat(k, (e, [f], node) => { if (f) for (const [a, b] of map) e.call(f, [b, ofKey(a)], node); return UNDEF; });
     case 'size': return o.open ? x({ name: 'size' }) : con(map.size);
     default: return null;
   }
@@ -167,6 +183,24 @@ function mapMethod(ev, o, k) {
 // The method k of a value, or null when it has none this reader knows.
 // some() over a list not known in full: true only if the test held for one of
 // them. every() says nothing when true, since the list may be empty.
+const builds = (v) => ['fn', 'app', 'cls'].includes(v.k) || v.k === 'obj' && [...v.props.values()].some((w) => ['fn', 'app', 'cls'].includes(w.k));
+// A list in the order its own comparison gives, or null when that is not known.
+function order(e, items, f, node) {
+  if (items.length > 200) return null;
+  if (!f) return items.every(isStr) ? [...items].sort((a, b) => (a.v < b.v ? -1 : a.v > b.v ? 1 : 0)) : null;
+  const out = [];
+  for (const v of items) {
+    let at = out.length;
+    while (at > 0) {
+      const c = settled(e.call(f, [out[at - 1], v], node));
+      if (c.k !== 'c' || typeof c.v !== 'number') return null;
+      if (!(c.v > 0)) break;
+      at--;
+    }
+    out.splice(at, 0, v);
+  }
+  return out;
+}
 const someOf = (k, o, held, r) => x({ name: k, deps: [o, r], call: true, pure: true, args: [r], ...(held.T && held.F ? { when: k === 'some' ? { T: held.T, F: union(NONE, held.F.filter(ofEach)) } : { T: union(NONE, held.T.filter(ofEach)), F: NONE } } : {}) });
 
 export function methodOf(ev, o, k) {
@@ -176,7 +210,7 @@ export function methodOf(ev, o, k) {
     case 'p': return promiseMethod(ev, o, k);
     case 'map': return mapMethod(ev, o, k);
     case 'c': case 'tpl': return stringMethod(ev, o, k);
-    case 're': return k === 'test' || k === 'exec' ? nat(k, (e, [v]) => { const m = k === 'test' && v ? matches(o, v) : null; return m === null ? x({ name: k, re: o, recv: o, args: v ? [v] : [], call: true, pure: true }) : con(m); }) : null;
+    case 're': return k === 'test' || k === 'exec' ? nat(k, (e, [v]) => { const m = k === 'test' && v ? matches(o, v) ?? matching(v, o.v) : null; return m === null ? x({ name: k, re: o, recv: o, args: v ? [v] : [], call: true, pure: true }) : con(m); }) : null;
     case 'obj': return k === 'hasOwnProperty' ? nat(k, (e, [a]) => (a?.k === 'c' && !o.spread.length ? con(o.props.has(String(a.v))) : x({ name: k, deps: [o] }))) : k === 'toString' ? nat(k, () => same(o, k)) : null;
     case 'x': {
       const p = promiseMethod(ev, o, k);
@@ -209,7 +243,8 @@ export function globals(ev) {
   g.set('NaN', con(NaN));
   g.set('Infinity', con(Infinity));
 
-  const keysOf = (v) => (v?.k === 'obj' && !v.spread.length ? [...v.props] : null);
+  // import * as routers: its names, in the order a module gives them.
+  const keysOf = (v) => (v?.k === 'obj' && !v.spread.length ? [...v.props] : v?.k === 'x' && v.mod && v.name === '*' ? ev.membersOf(v.mod) : null);
   g.set('Object', nat('Object', (e, [v]) => v ?? obj(), { props: new Map([
     ['keys', nat('keys', (e, [v]) => { const p = keysOf(v); return p ? arr(p.map(([k]) => con(k))) : arr([x({ name: 'key', deps: v ? [v] : [], src: v?.src ? { ...v.src, key: true } : undefined })], true); })],
     ['values', nat('values', (e, [v]) => { const p = keysOf(v); return p ? arr(p.map(([, w]) => w)) : arr(v ? [e.element(v)] : [], true); })],
@@ -256,6 +291,7 @@ export function globals(ev) {
     return promise(out.length ? any(out.map((v) => ({ v: settled(v), facts: NONE }))) : x({ name: 'Promise' }));
   }, props: new Map([
     ...['all', 'allSettled', 'race', 'any'].map((k) => [k, nat(k, (e, [v]) => {
+      if (!e.trace) e.arrived(v);
       const facts = e.facts;
       const got = v?.k === 'arr' ? arr(v.items.map((i) => { const w = e.awaited(i); return k === 'allSettled' ? obj([['status', x({ name: 'status', deps: [w] })], ['value', w], ['reason', x({ name: 'reason', err: true })]]) : w; }), v.open) : v ?? UNDEF;
       const held = e.facts;

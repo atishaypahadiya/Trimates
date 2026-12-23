@@ -120,6 +120,17 @@ export class Modules {
       const file = manifest && this.fromMap(this.read(manifest, JSON.parse)?.imports, spec, posix.dirname(manifest));
       if (file) return { file };
     }
+    for (const name of ['deno.json', 'deno.jsonc', 'import_map.json']) {
+      const at = this.up(dir, name);
+      const map = at && this.read(at, jsonc)?.imports;
+      if (!map) continue;
+      const k = map[spec] !== undefined ? spec : Object.keys(map).filter((p) => p.endsWith('/') && spec.startsWith(p)).sort((a, b) => b.length - a.length)[0];
+      if (typeof map[k] !== 'string') continue;
+      const to = map[k] + spec.slice(k.length);
+      if (!/^\.{0,2}\//.test(to)) return { ext: to };
+      const file = this.file(norm(posix.join(posix.dirname(at), to)));
+      return file ? { file } : { missing: spec };
+    }
     const cfg = this.config(dir);
     let mapped = false;
     for (const { paths, from } of cfg ? [cfg, ...cfg.more] : []) if (paths) for (const [pattern, targets] of Object.entries(paths).sort(([a], [b]) => b.replace('*', '').length - a.replace('*', '').length)) {

@@ -160,9 +160,11 @@ function looseIn(value, facts, unknown) {
     if (s.type === 'array') fields(w, schemaOf(s.of), depth + 1);
     if (s.type === 'object') for (const [k, q] of s.fields) { const inner = schemaOf(q); if (BOUNDED.test(k) && inner.type === 'number') test({ ...w, src: { ...w.src, path: [...w.src.path, k] } }, k, inner); else fields({ ...w, src: { ...w.src, path: [...w.src.path, k] } }, inner, depth + 1); }
   };
+  const had = new Set();
   const columns = (v, depth) => {
     for (const { v: o } of alts(settled(v))) {
-      if (depth > 4) return;
+      if (depth > 4 || had.has(o)) continue;
+      had.add(o);
       if (o.k === 'arr') o.items.forEach((i) => columns(i, depth + 1));
       if (o.k !== 'obj') continue;
       for (const [k, w] of o.props) { const q = settled(w); if (BOUNDED.test(k) && q.k === 'x' && ['body', 'query'].includes(q.src?.in) && q.src.path.length && !BOUNDED.test(q.src.path.at(-1))) test(q, q.src.path.at(-1), q.schema); else if (/^\$|^(?:data|create|update)$/.test(k)) columns(q, depth + 1); }

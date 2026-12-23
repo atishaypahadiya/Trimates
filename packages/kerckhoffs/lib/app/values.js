@@ -189,6 +189,63 @@ export function could(v, s) {
   }
   return ends.has(s.length);
 }
+// The key a Map or a Set keeps a value under, and back: a function or a class
+// is its own.
+export const keyOf = (v) => (v.k === 'c' ? v.v : v.is ?? v);
+export const ofKey = (k) => (k !== null && typeof k === 'object' ? k : con(k));
+
+// The texts a pattern can match, when it names them all: ^/(health|login)$ is
+// two. { s, open } for each, open where anything may follow. Null when it
+// holds something else, or they are too many.
+export function language(re) {
+  let i = 0;
+  const most = 200;
+  const cross = (a, b) => { const out = []; for (const p of a) if (p.open) out.push(p); else for (const q of b) { out.push({ s: p.s + q.s, open: q.open }); if (out.length > most) return null; } return out; };
+  const either = () => {
+    let all = [];
+    for (;;) {
+      const one = row();
+      if (!one || all.length + one.length > most) return null;
+      all = [...all, ...one];
+      if (re[i] !== '|') return all;
+      i++;
+    }
+  };
+  const row = () => {
+    let out = [{ s: '', open: false }];
+    while (i < re.length && re[i] !== '|' && re[i] !== ')') {
+      let part;
+      if (re[i] === '(') {
+        if (re[i + 1] === '?' && re[i + 2] !== ':') return null;
+        i += re[i + 1] === '?' ? 3 : 1;
+        part = either();
+        if (!part || re[i] !== ')') return null;
+        i++;
+      } else if (re[i] === '\\') { if (/[A-Za-z0-9]/.test(re[i + 1] ?? 'a')) part = [{ s: '', open: true }]; else part = [{ s: re[i + 1], open: false }]; i += 2; }
+      else if (re[i] === '$') { if (i === re.length - 1 || re[i + 1] === ')') { i++; out = out.map((p) => ({ ...p, end: true })); continue; } return null; }
+      else if (/[.[]/.test(re[i])) return out.map((p) => ({ s: p.s, open: true }));
+      else if (/[*+?{^]/.test(re[i])) return null;
+      else { part = [{ s: re[i], open: false }]; i++; }
+      if (re[i] === '?') { part = [{ s: '', open: false }, ...part]; i++; } else if (/[*+{]/.test(re[i] ?? '')) return cross(out, [{ s: '', open: true }]);
+      out = cross(out, part);
+      if (!out) return null;
+    }
+    return out;
+  };
+  if (re[0] !== '^') return null;
+  i = 1;
+  const whole = /^\((?:\?:)?/.test(re.slice(1)) || !/\|/.test(re) || /\(.*\|.*\)/.test(re) ? either() : null;
+  return whole && (i === re.length || re[i] === undefined) ? whole.map((p) => ({ s: p.s, open: p.open || !p.end && !re.endsWith('$') })) : null;
+}
+// Whether a text can be one a pattern matches, where that can be told: false
+// or null.
+export function matching(v, re) {
+  const list = v.k === 'tpl' && typeof v.parts[0] === 'string' ? language(re) : null;
+  if (!list) return null;
+  const head = v.parts[0];
+  return list.some((p) => (p.open ? p.s.startsWith(head) || head.startsWith(p.s) : could(v, p.s))) ? null : false;
+}
+
 // Whether a pattern of the project's can be run on a text of this length
 // without taking long: no group repeated and nothing referring back, and the
 // tries it could need within a budget. One that cannot is never run.

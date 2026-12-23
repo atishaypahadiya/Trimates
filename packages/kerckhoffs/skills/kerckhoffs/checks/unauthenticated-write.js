@@ -22,7 +22,8 @@ import { jsFiles, readJs, routesIn, authenticatedAt, middlewareOf, authMiddlewar
 import { closing, isName, isPunct, flat } from '../lib/js.js';
 import { perFile } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
-import { judgeApps, ownWrites, authAt, dataOp, place, find } from '../lib/app/judge.js';
+import { judgeApps, ownWrites, authAt, dataOp, place, find, factsIn } from '../lib/app/judge.js';
+import { reaches } from '../lib/app/values.js';
 import { checked } from '../lib/extension.js';
 
 export const CHECK = 'unauthenticated-write';
@@ -55,13 +56,15 @@ const ENTRY = /(?:^|\/)(?:log-?in|log-?out|sign-?in|sign-?up|sign-?out|register|
 const OF_ONE = /\/[:{][^/]+\/(?:.*\/)?(?:token|refresh[\w-]*|verify[\w-]*|webhooks?|unlock|register|registration)\/?$/i;
 const SESSION = /sess|token|auth|jwt|user|sid|login/i;
 const CHANGES = /^(?:delete|remove|destroy|update|insert|upsert|save|purge|revoke|create|set)(?:[A-Z_]|$)/;
+const ofCaller = (w) => w.session || (w.src?.in === 'cookie' && SESSION.test(w.src.path[0] ?? 'session')) || (w.src?.in === 'header' && /^(?:authorization|cookie|x-(?:api|auth|access)[\w-]*)$/.test(w.src.path[0] ?? 'authorization')) || w.cred;
+const isKnown = reaches(ofCaller);
 // A route's first write with the caller not known: { e, reads, decoded },
 // or { judged } when every write is behind a check.
 function judge(r, unknown) {
   if (!['POST', 'PUT', 'PATCH', 'DELETE', 'ALL'].includes(r.method) || (r.method === 'POST' && ENTRY.test(r.path) && !OF_ONE.test(r.path))) return null;
   const { trace } = r;
-  const known = (v) => !!find(v, (w) => w.session || (w.src?.in === 'cookie' && SESSION.test(w.src.path[0] ?? 'session')) || (w.src?.in === 'header' && /^(?:authorization|cookie|x-(?:api|auth|access)[\w-]*)$/.test(w.src.path[0] ?? 'authorization')) || w.cred);
-  const reads = trace.events.some((e) => e.type === 'call' && !dataOp(e.v) && (e.v.args ?? []).some(known)) || trace.events.some((e) => e.facts.some((f) => (f.eq ?? [f.v]).some((v) => v && known(v))));
+  const known = (v) => isKnown(v) && !!find(v, ofCaller);
+  const reads = trace.events.some((e) => e.type === 'call' && !dataOp(e.v) && (e.v.args ?? []).some(known)) || factsIn(trace).some((f) => (f.eq ?? [f.v]).some((v) => v && known(v)));
   if (r.method === 'POST' && !reads) return null;
   const done = ownWrites(trace);
   // Named for a change, and its code is not in the project.
