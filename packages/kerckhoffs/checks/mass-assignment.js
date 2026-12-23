@@ -25,6 +25,8 @@ import { closing, parts, isName, isPunct, tokenize } from '../lib/js.js';
 import { bodyIn, wholeBodyAt } from '../lib/body.js';
 import { perFile, decode } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
+import { judgeApps, writes, endpointOf, place, find } from '../lib/app/judge.js';
+import { alts, settled } from '../lib/app/values.js';
 import { checked } from '../lib/extension.js';
 
 export const CHECK = 'mass-assignment';
@@ -55,6 +57,45 @@ function bodyWrites(tokens, from, to, body, req) {
   }
   return out;
 }
+
+// What a row given to a write holds of the request, whole: { hit } naming
+// how, { why } when that could not be told, or null.
+function wholeRow(row, scalar) {
+  for (const { v } of alts(settled(row))) {
+    if (v.k === 'obj') { for (const s of v.spread) { const r = wholeRow(s, false); if (r) return r; } continue; }
+    if (v.k !== 'x') continue;
+    if (!v.src) {
+      const from = !v.call && find(v, (w) => w.src?.in === 'body' && !w.src.path.length && !w.schema, (w) => w.call && !w.pure);
+      if (from && v.name === 'fromEntries') return { why: 'which of the request\'s fields it writes could not be told' };
+      continue;
+    }
+    if (!['body', 'query'].includes(v.src.in) || v.src.text && !v.src.parsed) continue;
+    if (v.src.path.length && (scalar || v.src.key)) continue;
+    const s = v.schema;
+    if (!s && !v.src.valid) return { hit: true, rest: !!v.src.omit, path: v.src.path };
+    if (v.src.path.length && s && !['object', 'any', 'record'].includes(s.type)) continue;
+    if (!s?.type || s.open) return { why: 'the schema that checks its body could not be read' };
+    if (s.type === 'any' || s.type === 'record' || s.extra === 'loose') return { hit: true, rest: !!v.src.omit, path: v.src.path, loose: true };
+  }
+  return null;
+}
+
+function judge(r, unknown, push) {
+  for (const { e, op } of writes(r.trace)) {
+    if (op.sql) continue;
+    for (const row of op.rows) {
+      const w = wholeRow(row, op.given.length > 1);
+      if (!w) continue;
+      if (w.why) { unknown(w.why); continue; }
+      const locations = [place(e), ...(e.file === r.file && e.line === r.line ? [] : [{ file: r.file, line: r.line }])];
+      const what = `${w.rest ? 'the body minus a block-list' : w.path.length ? `the whole of body.${w.path.join('.')}` : 'the whole body'}${w.loose ? ', through a schema that keeps fields it does not name,' : ''}`;
+      push(r.file, fingerprint(CHECK, r.file, `${r.method} ${r.path}`), locations, { endpoints: [endpointOf(r)] }, routeMessage(r, what, `.${op.call}()`, `${e.file}:${e.line}`));
+      return true;
+    }
+  }
+}
+
+const routeMessage = (r, what, call, at) => `${r.method} ${r.path} passes ${what} to ${call} (${at}), so the client chooses which fields are written: a request can add status, role, a price or another user's id, and the write takes it. List the fields this action may set and read only those; set the rest on the server.`;
 
 export function run(root) {
   const findings = [];
@@ -96,7 +137,7 @@ export function run(root) {
       const bound = w.name ? body.wholes.get(w.name) : null;
       if (bound && bound.line !== w.line) locations.push({ file, line: bound.line, column: bound.column });
       push(file, fingerprint(CHECK, file, `${r.method} ${r.path}`), locations, { endpoints: [{ method: r.method === 'ALL' ? 'POST' : r.method, route: r.path }] },
-        `${r.method} ${r.path} passes ${describe(w)} to ${w.call} (${file}:${w.line}), so the client chooses which fields are written: a request can add status, role, a price or another user's id, and the write takes it. List the fields this action may set and read only those; set the rest on the server.`);
+        routeMessage(r, describe(w), w.call, `${file}:${w.line}`));
     }
     // Client code and code outside routes: a whole form into a write.
     if (!/new\s+FormData/.test(text)) return;
@@ -126,6 +167,8 @@ export function run(root) {
         `${file}:${w.line} passes a whole form to ${w.call}, so whoever submits it chooses the columns. Insert only the fields the form is for, and enforce the rest on the server or in row-level security (WITH CHECK).`);
     }
   });
-  findings.push(...notReadFindings(root, CHECK, { rule: 'INP-02', strength: 'MUST', cwe: ['CWE-915'], asvs: ['v5.0.0-15.3.3'], top10: ['A08:2025'] }, 'whether its routes write the request body whole'));
+  const meta = { rule: 'INP-02', strength: 'MUST', cwe: ['CWE-915'], asvs: ['v5.0.0-15.3.3'], top10: ['A08:2025'] };
+  findings.push(...judgeApps(root, CHECK, meta, 'whether the request body is written whole', (r, unknown) => judge(r, unknown, push)));
+  findings.push(...notReadFindings(root, CHECK, meta, 'whether its routes write the request body whole'));
   return { findings, run: { notes }, incomplete: gaps };
 }

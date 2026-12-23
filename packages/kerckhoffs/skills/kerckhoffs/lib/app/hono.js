@@ -1,0 +1,604 @@
+// Hono, 4 and 5, for lib/app/evaluate.js: an app as Hono keeps it, a flat
+// list of (method, path, handler) in the order they were added, where
+// app.route() copies what the other app holds at that moment and use() is a
+// route for every method. The middleware of a route is whatever of that
+// list matches it and stands before it.
+//
+// Where 4 and 5 differ and it matters here: app.mount() is only in 4,
+// defineHandler's schemas are only in 5. What either's routers disagree on
+// (lib/app/paths.js) is never taken as a protection.
+
+import { con, UNDEF, x, nat, obj, arr, promise, settled, any, alts, NONE, isStr, shape, union, born, text, idOf } from './values.js';
+import { mergePath, covers, prefix, plain, prefixOf } from './paths.js';
+import { schemaOf } from './schema.js';
+import { hold, maybeFact, specOf } from './known.js';
+import { versionIn } from './web.js';
+import { Thrown } from './evaluate.js';
+
+const METHODS = ['get', 'post', 'put', 'delete', 'options', 'patch', 'query', 'all'];
+const TARGETS = { json: 'body', form: 'body', query: 'query', param: 'param', header: 'header', cookie: 'cookie', body: 'body' };
+const VALIDATORS = { '@hono/zod-validator': 'zValidator', '@hono/standard-validator': 'sValidator', '@hono/valibot-validator': 'vValidator', '@hono/typebox-validator': 'tbValidator', '@hono/arktype-validator': 'arktypeValidator', '@hono/typia-validator': 'typiaValidator', '@hono/effect-validator': 'effectValidator', '@hono/ajv-validator': 'ajvValidator', '@hono/conform-validator': 'conformValidator', '@hono/class-validator': 'classValidator', '@hono/typanion-validator': 'tValidator', '@hono/superstruct-validator': 'superstructValidator', 'hono-openapi': 'validator', 'hono-openapi/zod': 'validator', 'hono-openapi/valibot': 'validator', 'hono-openapi/typebox': 'validator', 'hono-openapi/arktype': 'validator', 'hono-openapi/effect': 'validator' };
+// Functions an app may be handed to that add no route a request can reach
+// with the project's own code behind it.
+const TAKES_APP = /^(?:serve|serveStatic|showRoutes|inspectRoutes|handle|handleSSE|testClient|hc|createNodeWebSocket|createBunWebSocket|injectWebSocket|toSSG|generateSpecs|openAPISpecs|openAPIRouteHandler|createServer|createAdaptorServer|getRequestListener|toFetchHandler|streamHandle|withSentry|sentry|instrument|createHonoServer|listen|toNodeHandler)$/;
+const BUILDERS = new Set(['hono', 'hono/tiny', 'hono/quick', 'hono/hono-base', 'hono/preset']);
+// In a chain of calls, each one's own line is where its name is.
+const at = (node) => node?.callee?.property ?? node;
+const conDefault = (v) => !v || (v.k === 'c' && v.v === undefined);
+
+// The path a route's requests have, as far as its pattern says it.
+function pathOf(path, param) {
+  if (!path || /[*?]/.test(path)) return null;
+  const before = prefixOf(path);
+  if (before) return text([x({ name: 'base path' }), pathOf(path.slice(before.length) || '/', param)]);
+  return text(path.split(/(:[^/{}?]+(?:\{(?:[^{}]|\{[^}]*\})*\})?)/).filter(Boolean).map((p) => (p[0] === ':' ? param(p.slice(1).replace(/\{.*$/, '')) : p)));
+}
+
+// Where c.status() is kept: beside the variables, under a name none can have.
+const STATUS = '\0status';
+
+export class HonoModel {
+  constructor(web) {
+    this.web = web;
+    this.cores = [];
+    this.claimed = new Set();
+    this.memo = new Map();
+  }
+
+  // ---- Apps ----
+
+  make(ev, options, node, kind, version) {
+    const strict = options ? ev.member(options, 'strict', node, true) : UNDEF;
+    const core = { fw: 'hono', id: this.cores.length, way: ev.way(), routes: [], kind, ...ev.at(node), version, strict: !(strict.k === 'c' && strict.v === false), onError: null, notFound: null, mounted: false, served: false, calls: [], conds: [...ev.conds], openapi: null, hook: options ? ev.member(options, 'defaultHook', node, true) : UNDEF, options };
+    this.cores.push(core);
+    return { k: 'app', fw: 'hono', core, base: '/', path: '/' };
+  }
+
+  versionOf(ev, spec) {
+    const inline = versionIn(spec ?? '');
+    if (inline) return { major: inline, version: String(inline), from: ev.file };
+    return this.web.modules.version(ev.file ?? '', 'hono');
+  }
+
+  add(ev, app, method, path, handler, node, kind, base) {
+    if (handler?.parts) { for (const p of handler.parts) this.add(ev, app, method, path, p, node, kind, base); return; }
+    const full = path === null || app.base === null ? null : mergePath(app.base, path);
+    const entry = { method: method.toUpperCase(), path: full, handler: handler ?? UNDEF, node, kind, ...ev.at(at(node)), conds: [...ev.conds], reg: node, base: app.base, shown: app.base === null && path !== null ? mergePath(app.baseShown, path) : null };
+    ev.field(app.core, 'routes', [...app.core.routes, entry]);
+    this.claimed.add(node);
+  }
+
+  // The path given to a registration: its text, or null with a reason when
+  // it is only known at run time.
+  pathOf(v) {
+    if (isStr(v)) return { path: v.v };
+    return { path: null, shown: shape(v) };
+  }
+
+  // The same for what is put before every route of an app, where a value
+  // known only at run time stops nothing.
+  baseOf(v) {
+    const at = this.pathOf(v);
+    if (at.path !== null || !v || v.k === 'c') return at;
+    const usual = alts(v).map((a) => a.v).find(isStr);
+    const name = v.k === 'x' && /^\w+$/.test(v.name ?? '') ? v.name : 'base path';
+    return { path: prefix(usual ? usual.v.replace(/\/$/, '') : at.shown?.replace(/\$\{\}/g, `{${name}}`).replace(/^(?!\/)/, '/') ?? `/{${name}}`, idOf(v)) };
+  }
+
+  register(ev, app, method, args, node, kind) {
+    let handlers = args;
+    let path = app.path;
+    let shown = null;
+    const first = args[0];
+    const isPath = first && (isStr(first) || first.k === 'tpl' || (first.k === 'x' && !first.ext && args.length > 1 && !first.factory));
+    if (isPath) {
+      handlers = args.slice(1);
+      const p = this.pathOf(first);
+      path = p.path;
+      shown = p.shown;
+      ev.field(app, 'path', path ?? app.path);
+    } else if (first?.k === 'any' && first.alts.every((a) => isStr(a.v))) {
+      for (const a of first.alts) { ev.conds.push({ text: `the path ${a.v.v}`, file: ev.file, i: a.v.v }); try { this.register(ev, app, method, [a.v, ...args.slice(1)], node, kind); } finally { ev.conds.pop(); } }
+      return app;
+    } else if (kind === 'use') { path = '*'; ev.field(app, 'path', '*'); }
+    if (!handlers.length && isPath) { this.claimed.add(node); return app; }
+    for (const h of handlers) {
+      if (h.spreadOf) { this.add(ev, app, method, path, x({ name: null, why: 'a list of handlers that could not be read' }), node, kind); continue; }
+      this.add(ev, app, method, path, h, node, kind);
+    }
+    if (path === null) for (const e of app.core.routes) if (e.node === node) e.shown = shown ? mergePath(app.base ?? app.baseShown, shown) : null;
+    return app;
+  }
+
+  on(ev, app, args, node) {
+    const list = (v) => (v?.k === 'arr' ? (v.open ? null : v.items) : v ? [v] : null);
+    const methods = list(args[0]);
+    const paths = list(args[1]);
+    const texts = methods?.map((m) => (isStr(m) ? m.v : null)) ?? [null];
+    for (const p of paths ?? [UNDEF]) for (const m of texts) {
+      const at = this.pathOf(p);
+      ev.field(app, 'path', at.path ?? app.path);
+      for (const h of args.slice(2)) this.add(ev, app, m ?? '?', at.path, h, node, 'on');
+      if (at.path === null) for (const e of app.core.routes) if (e.node === node) e.shown = at.shown;
+    }
+    this.claimed.add(node);
+    return app;
+  }
+
+  // app.route(path, other): what other holds now, under path.
+  route(ev, app, [path, other], node) {
+    this.claimed.add(node);
+    if (!other) return app;
+    const p = this.baseOf(path);
+    for (const o of alts(settled(other))) {
+      const sub = o.v;
+      if (sub.k !== 'app' || sub.fw !== 'hono') {
+        if (sub.k === 'c') continue;
+        ev.lost(`the app mounted at ${plain(p.path) ?? shape(path) ?? 'a path built at run time'} could not be followed${sub.why ? `: ${sub.why}` : ''}`, node, { mount: true, path: p.path === null || app.base === null ? null : plain(mergePath(app.base, p.path)) });
+        this.add(ev, app, 'ALL', p.path === null ? null : mergePath(p.path, '*'), x({ name: null, why: 'an app that could not be followed is mounted here' }), node, 'use');
+        app.core.routes.at(-1).unseen = true;
+        continue;
+      }
+      ev.field(sub.core, 'mounted', true);
+      const base = p.path === null || app.base === null ? null : mergePath(app.base, p.path);
+      const copies = sub.core.routes.map((r) => ({ ...r, path: base === null || r.path === null ? null : mergePath(base, r.path), shown: r.path === null ? r.shown && base && mergePath(base, r.shown) : base === null ? r.path : null, conds: [...r.conds, ...ev.conds], errors: r.errors ?? sub.core.onError }));
+      ev.field(app.core, 'routes', [...app.core.routes, ...copies]);
+      if (sub.core.openapi) ev.field(app.core, 'openapi', [...(app.core.openapi ?? []), ...sub.core.openapi]);
+      if (!sub.core.parent) sub.core.parent = app.core;
+    }
+    return app;
+  }
+
+  // app.mount(path, handler): another application, given the raw request.
+  mount(ev, app, [path, handler], node) {
+    this.claimed.add(node);
+    const p = this.baseOf(path);
+    const full = p.path === null ? null : /(?:^|\/)\*$/.test(p.path) ? p.path : mergePath(p.path, '*');
+    this.add(ev, app, 'ALL', full, handler ?? UNDEF, node, 'use');
+    const e = app.core.routes.at(-1);
+    if (handler?.appFetch) { e.inner = handler.appFetch; handler.appFetch.mounted = true; } else e.unseen = true;
+    e.mount = true;
+    return app;
+  }
+
+  openapi(ev, app, [route, handler, hook], node) {
+    this.claimed.add(node);
+    const method = ev.member(route ?? UNDEF, 'method', node, true);
+    const p = this.pathOf(ev.member(route ?? UNDEF, 'path', node, true));
+    const path = p.path === null ? null : p.path.replaceAll(/\/{(.+?)}/g, '/:$1');
+    const own = ev.member(route ?? UNDEF, 'middleware', node, true);
+    const before = conDefault(own) ? [] : own.k === 'arr' ? own.items : [own];
+    const request = ev.member(route ?? UNDEF, 'request', node, true);
+    const checks = [];
+    const use = conDefault(hook) ? x({ name: 'hook', lazy: () => app.core.hook, always: true }) : hook;
+    const part = (k, target) => { const s = ev.member(request, k, node, true); if (!conDefault(s) && request.k !== 'c') checks.push(this.validator(target, s, use, 'openapi')); };
+    if (!conDefault(request)) {
+      part('query', 'query'); part('params', 'param'); part('headers', 'header'); part('cookies', 'cookie');
+      const body = ev.member(request, 'body', node, true);
+      const content = conDefault(body) ? UNDEF : ev.member(body, 'content', node, true);
+      const must = conDefault(body) ? UNDEF : ev.member(body, 'required', node, true);
+      if (content.k === 'obj') for (const [type, media] of content.props) {
+        const target = /json/i.test(type) ? 'json' : /form/i.test(type) ? 'form' : null;
+        // A body that is not required is let through empty, not unchecked.
+        if (target) checks.push(this.validator(target, ev.member(media, 'schema', node, true), use, 'openapi', !(must.k === 'c' && must.v === true)));
+      }
+    }
+    for (const h of [...before, ...checks, handler ?? UNDEF]) this.add(ev, app, isStr(method) ? method.v : '?', path, h, node, 'route');
+    ev.field(app.core, 'openapi', [...(app.core.openapi ?? []), route]);
+    return app;
+  }
+
+  // ---- Validators ----
+
+  validator(target, schema, hook, how) {
+    return nat(`${how} validator`, (ev, [c, next], node) => {
+      const where = TARGETS[target];
+      const s = schemaOf(schema);
+      const raw = this.target(ev, c, target);
+      const fine = this.web.validated(c.req, where, s);
+      const v = s.changed && s.changed.k === 'fn' ? this.changed(ev, s, fine, node) : fine;
+      let out = UNDEF;
+      const good = () => { this.setValid(ev, c, target, v); out = ev.call(next, [], node); return null; };
+      const h = hook?.lazy ? hook.lazy() : hook;
+      const ways = [];
+      if (h && h.k === 'fn') {
+        const answer = (success) => settled(ev.awaited(ev.call(h, [obj([['success', con(success)], ['data', success ? v : raw], ['target', con(target)], ['error', success ? UNDEF : x({ name: 'error', issues: true, always: true })], ['issues', success ? UNDEF : x({ name: 'issues', issues: true, always: true })]]), c], node)));
+        ways.push({ run: () => { const r = answer(false); if (r.k === 'resp') this.answer(ev, c, r, node); else this.answer(ev, c, this.web.response('json', x({ name: 'issues', issues: true }), { status: con(400), node, ev }), node); return { done: 'return' }; } });
+        ways.push({ run: () => { const r = answer(true); if (r.k === 'resp') { this.answer(ev, c, r, node); return { done: 'return' }; } return good(); } });
+      } else ways.push({ run: () => { this.answer(ev, c, this.web.response('json', x({ name: 'issues', issues: true }), { status: con(400), node, ev }), node); return { done: 'return' }; } }, { run: good });
+      if (h && h.k !== 'fn' && !conDefault(h)) hold(ev, maybeFact('the hook of its validator could not be found'));
+      ev.ways(ways);
+      return out;
+    }, { mw: how, validates: target, schema });
+  }
+
+  // A schema's transform, run on what it is given.
+  changed(ev, s, v, node) {
+    try { const r = settled(ev.call(s.changed, [v, x({ name: 'ctx' })], node)); return r.k === 'c' ? v : r; } catch (e) { if (!(e instanceof Thrown)) throw e; return v; }
+  }
+
+  setValid(ev, c, target, v) { ev.put(c.valid, target, v); if (target === 'body') { ev.put(c.valid, 'json', v); ev.put(c.valid, 'form', v); } }
+
+  // What a target of the validator reads.
+  target(ev, c, target) {
+    const { web } = this;
+    switch (target) {
+      case 'json': return web.input(c.req, 'body', [], { parsed: true });
+      case 'form': return web.input(c.req, 'body', [], { form: true });
+      case 'query': return web.input(c.req, 'query');
+      case 'param': return web.input(c.req, 'param');
+      case 'header': return web.input(c.req, 'header');
+      case 'cookie': return web.input(c.req, 'cookie');
+      default: return web.input(c.req, 'body');
+    }
+  }
+
+  // validator('json', (value, c) => ...) of hono/validator.
+  plainValidator(ev, [target, f]) {
+    const t = isStr(target) ? target.v : null;
+    return nat('validator', (e, [c, next], node) => {
+      if (!t || !f) { hold(e, maybeFact('what its validator reads could not be told')); return e.call(next, [], node); }
+      const r = settled(e.awaited(e.call(f, [this.target(e, c, t), c], node)));
+      let out = UNDEF;
+      const list = alts(r);
+      const good = list.filter((a) => a.v.k !== 'resp');
+      const ways = list.filter((a) => a.v.k === 'resp').map((a) => ({ facts: a.facts, run: () => { this.answer(e, c, a.v, node); return { done: 'return' }; } }));
+      if (good.length) ways.push({ facts: good.length === 1 ? good[0].facts : undefined, run: () => { this.setValid(e, c, t, any(good)); out = e.call(next, [], node); return null; } });
+      e.ways(ways);
+      return out;
+    }, { mw: 'validator', validates: t });
+  }
+
+  // ---- The context a handler is given ----
+
+  context(req, vars = new Map()) { return born({ k: 'ctx', fw: 'hono', req, vars: born(vars), valid: born(new Map()), memo: new Map(), cred: req }); }
+
+  param(ev, c, name) {
+    const pattern = c.params?.get(name);
+    return this.web.input(c.req, 'param', [name], pattern ? { schema: pattern, always: true } : { always: c.params?.has(name) ? true : undefined });
+  }
+
+  answer(ev, c, v, node) {
+    for (const a of alts(settled(v))) {
+      const r = a.v;
+      if (r.k === 'c') continue;
+      // Sent from a middleware, written in the handler: the place is the handler's.
+      ev.emit('respond', r.node ?? node, { v: r, facts: union(ev.facts, a.facts), ...(r.file ? { file: r.file, line: r.line, column: r.column } : {}) });
+    }
+  }
+
+  ctxMember(ev, c, k, node) {
+    const { web } = this;
+    const fn = (f) => nat(k, f);
+    const reply = (type) => fn((e, [body, status, headers], n) => web.response(type, body, { status: c.vars.has(STATUS) && (!status || status.k === 'c' && status.v === undefined) ? c.vars.get(STATUS) : web.statusOf(e, status), headers: headers ?? (status?.k === 'obj' ? e.member(status, 'headers', n, true) : undefined), node: n, ev: e }));
+    switch (k) {
+      case 'req': return { k: 'hreq', c, cred: c.req };
+      case 'env': return web.env;
+      case 'var': return { k: 'vars', c };
+      case 'json': case 'text': case 'html': return reply(k);
+      case 'body': case 'newResponse': return reply('raw');
+      case 'render': return fn((e, args, n) => { const r = c.renderer && c.renderer.k === 'fn' ? settled(e.awaited(e.call(c.renderer, args, n))) : null; return r?.k === 'resp' ? r : web.response('html', args[0], { node: n, ev: e }); });
+      case 'setRenderer': return fn((e, [f]) => { e.field(c, 'renderer', f); return UNDEF; });
+      case 'redirect': return fn((e, [to, status], n) => { const r = web.response('redirect', null, { status: status ?? con(302), to, node: n, ev: e }); return r; });
+      case 'notFound': return fn((e, _, n) => web.response('text', con('404 Not Found'), { status: con(404), node: n, ev: e }));
+      case 'get': return fn((e, [key]) => this.getVar(e, c, key));
+      case 'set': return fn((e, [key, v], n) => { if (isStr(key)) e.put(c.vars, key.v, settled(v ?? UNDEF)); e.emit('var', n, { key: key?.v, v }); return UNDEF; });
+      case 'header': return fn((e, [name, v], n) => { e.emit('header', n, { name, v }); return UNDEF; });
+      case 'status': return fn((e, [v]) => { e.put(c.vars, STATUS, settled(v ?? UNDEF)); return UNDEF; });
+      case 'res': return x({ name: 'res', response: true, always: true, memo: new Map([['headers', x({ name: 'headers', response: true, always: true, memo: new Map(['set', 'append', 'delete'].map((m) => [m, nat(m, (e, [name, v], n) => { e.emit('header', n, { name, v }); return UNDEF; })])) })]]) });
+      case 'error': return c.error ?? UNDEF;
+      case 'finalized': return x({ name: 'finalized' });
+      case 'executionCtx': case 'event': return x({ name: k, always: true, memo: new Map([['waitUntil', nat('waitUntil', (e, [p]) => { if (p) e.awaited(p); return UNDEF; })], ['passThroughOnException', nat(k, () => UNDEF)]]) });
+      default: return x({ name: k, recv: c, ...ev.at(node) });
+    }
+  }
+
+  getVar(ev, c, key) {
+    if (!isStr(key)) return x({ name: 'var', deps: [c] });
+    if (c.vars.has(key.v)) return c.vars.get(key.v);
+    const own = `var:${key.v}`;
+    // Nothing that was followed set it: something that was not may have.
+    if (!c.memo.has(own)) c.memo.set(own, c.opaque ? x({ name: key.v, unset: true, why: `${key.v} is set by something that could not be followed` }) : UNDEF);
+    return c.memo.get(own);
+  }
+
+  reqMember(ev, c, k, node) {
+    const { web } = this;
+    const { req } = c;
+    const fn = (f) => nat(k, f);
+    const pick = (where) => fn((e, [name]) => (conDefault(name) ? (where === 'param' && c.params ? this.params(e, c) : web.input(req, where)) : where === 'param' && isStr(name) ? this.param(e, c, name.v) : web.input(req, where, [isStr(name) ? (where === 'header' ? name.v.toLowerCase() : name.v) : '*'])));
+    switch (k) {
+      case 'json': return fn(() => promise(web.input(req, 'body', [], { parsed: true })));
+      case 'text': case 'arrayBuffer': case 'blob': case 'bytes': return fn(() => promise(web.input(req, 'body', [], { text: true })));
+      case 'formData': return fn(() => promise(web.input(req, 'body', [], { form: true })));
+      case 'parseBody': return fn(() => promise(web.input(req, 'body', [])));
+      case 'query': case 'param': case 'header': return pick(k);
+      case 'queries': return pick('query');
+      case 'cookie': return pick('cookie');
+      case 'valid': return fn((e, [t], n) => {
+        const v = isStr(t) ? c.valid.get(t.v) : null;
+        if (v) return v;
+        const l = isStr(t) && TARGETS[t.v] ? this.target(e, c, t.v) : web.input(req, 'body');
+        return c.opaque ? x({ ...l, id: undefined, memo: undefined, schema: { type: null }, src: { ...l.src, valid: true, unsure: true } }) : e.lost(`c.req.valid(${isStr(t) ? `'${t.v}'` : '...'}) is read and no validator for it was found before it`, n);
+      });
+      case 'raw': return web.raw(req);
+      case 'url': return web.input(req, 'url');
+      case 'path': return web.pathname ?? web.input(req, 'url', ['pathname']);
+      case 'method': return isStr(c.method) ? c.method : x({ name: 'method', method: true, always: true });
+      case 'routePath': return c.route ? con(c.route) : x({ name: k });
+      case 'headers': return web.headers(req);
+      case 'bodyCache': return x({ name: k });
+      default: return x({ name: k, recv: c, ...ev.at(node) });
+    }
+  }
+  // Every parameter of the path, as one object.
+  params(ev, c) { return obj([...c.params.keys()].map((n) => [n, this.param(ev, c, n)]), { always: true }); }
+
+  // ---- Hooks ----
+
+  external(spec, path, ev, full) {
+    const [name] = path;
+    if (spec === '@hono/zod-openapi' && name === 'z') return x({ ext: { spec: 'zod', path: ['z', ...path.slice(1)] }, name: path.at(-1) });
+    if (path.length !== 1) return null;
+    const key = `${full}:${name}`;
+    if (this.memo.has(key)) return this.memo.get(key);
+    const v = this.value(spec, name, full);
+    if (v) this.memo.set(key, v);
+    return v;
+  }
+
+  value(spec, name, full) {
+    const cls = (kind) => nat(name, () => UNDEF, { hono: kind, make: (ev, args, node) => this.make(ev, args[0], node, kind, this.versionOf(ev, full)) });
+    if (BUILDERS.has(spec) && (name === 'Hono' || name === 'default' || name === 'HonoBase')) return cls('Hono');
+    if (spec === '@hono/zod-openapi') {
+      if (name === 'OpenAPIHono') return cls('OpenAPIHono');
+      if (name === 'createRoute' || name === 'defineOpenAPIRoute') return nat(name, (ev, [r]) => r ?? UNDEF);
+    }
+    if (spec === 'hono/factory') {
+      if (name === 'createFactory' || name === 'Factory') { const f = (ev, [init]) => this.factory(ev, init, full); return nat(name, f, { make: f }); }
+      if (name === 'createMiddleware' || name === 'defineMiddleware') return nat(name, (ev, [f]) => f ?? UNDEF);
+      if (name === 'defineHandler') return this.defineHandler();
+    }
+    if (spec === 'hono/handler') {
+      if (name === 'defineMiddleware') return nat(name, (ev, [f]) => f ?? UNDEF);
+      if (name === 'defineHandler') return this.defineHandler();
+      if (name === 'composeHandlers') return nat(name, (ev, hs) => (hs.length === 1 ? hs[0] : this.composed(hs)));
+    }
+    if (spec === 'hono/validator' && name === 'validator') return nat(name, (ev, args) => this.plainValidator(ev, args));
+    if (VALIDATORS[spec] === name) return nat(name, (ev, [t, s, hook]) => (isStr(t) && Object.hasOwn(TARGETS, t.v) ? this.validator(t.v, s, hook, name) : x({ name, why: 'what its validator reads could not be told' })));
+    if (spec === 'hono/cookie') return this.cookies(name);
+    if (spec === 'hono/http-exception' && name === 'HTTPException') return nat(name, () => UNDEF, { hono: name, make: (ev, [status, o], node) => {
+      const res = o ? ev.member(o, 'res', node, true) : UNDEF;
+      const message = o ? ev.member(o, 'message', node, true) : UNDEF;
+      return obj([['status', status ?? con(500)], ['message', message], ['cause', o ? ev.member(o, 'cause', node, true) : UNDEF], ['res', res], ['getResponse', nat('getResponse', (e, _, n) => (conDefault(res) ? this.web.response('text', message, { status: status ?? con(500), node: n, ev: e }) : res))]], { error: 'HTTPException', status: status?.v });
+    } });
+    if (spec === 'hono/adapter' && name === 'env') return nat(name, () => this.web.env);
+    if (spec === 'hono/adapter' && name === 'getRuntimeKey') return nat(name, () => x({ name: 'runtime' }));
+    if (name === 'getConnInfo') return nat(name, () => obj([['remote', obj([['address', x({ name: 'address', peer: true })], ['port', x({ name: 'port' })], ['addressType', x({ name: 'addressType' })]])]]));
+    if (name === 'getContext' && spec === 'hono/context-storage') return nat(name, (ev) => this.now ?? x({ name: 'getContext()' }));
+    if (spec === 'hono/streaming') return nat(name, (ev, args, node) => {
+      const [c, f, bad] = args;
+      const s = x({ name: 'stream', stream: true, always: true });
+      if (f?.k === 'fn') ev.ways([{ run: () => { ev.awaited(ev.call(f, [s], node)); return null; } }, { run: null }]);
+      if (bad?.k === 'fn') ev.ways([{ run: () => { ev.awaited(ev.call(bad, [x({ name: 'error', err: true }), s], node)); return null; } }, { run: null }]);
+      void c;
+      return this.web.response('stream', UNDEF, { node, ev });
+    });
+    if (spec === 'hono/mount' && name === 'mount') return nat(name, (ev, [h]) => nat('mount', (e, [c, next], node) => { hold(e, maybeFact('another application is mounted here')); void c; void next; return e.call(h ?? UNDEF, [this.web.raw(this.web.reqOf(c))], node); }, { mw: 'mount', inner: h?.appFetch, unseen: !h?.appFetch }));
+    if (spec === 'hono/route') return nat(name, () => x({ name }));
+    if (name === 'handle' || name === 'streamHandle' || name === 'handleSSE') return nat(name, (ev, [app]) => { if (app?.k === 'app') { app.core.served = true; return this.fetchOf(app); } return x({ name, args: [app ?? UNDEF] }); });
+    if (name === 'serveStatic') return nat(name, () => nat('serveStatic', (ev, [c, next], node) => { let out = UNDEF; ev.ways([{ run: () => { this.answer(ev, c, this.web.response('raw', x({ name: 'file' }), { node, ev }), node); return { done: 'return' }; } }, { run: () => { out = ev.call(next, [], node); return null; } }]); return out; }, { mw: 'serveStatic' }));
+    if (spec === 'hono/html' || spec === 'hono/css') return nat(name, (ev, args, node) => x({ name, jsx: name === 'html', rawHtml: name === 'raw', deps: args, ...ev.at(node) }));
+    if (['@scalar/hono-api-reference', '@hono/swagger-ui', '@hono/swagger-editor'].includes(spec)) return nat(name, () => nat(name, (ev, _, node) => this.web.response('html', con(name), { node, ev }), { mw: name }));
+    return null;
+  }
+
+  factory(ev, init, full) {
+    const initApp = init ? ev.member(init, 'initApp', null, true) : UNDEF;
+    const opts = init ? ev.member(init, 'defaultAppOptions', null, true) : UNDEF;
+    return obj([
+      ['createApp', nat('createApp', (e, [o], node) => { const app = this.make(e, conDefault(o) ? opts : o, node, 'Hono', this.versionOf(e, full)); if (!conDefault(initApp)) e.call(initApp, [app], node); return app; })],
+      ['createMiddleware', nat('createMiddleware', (e, [f]) => f ?? UNDEF)],
+      ['defineMiddleware', nat('defineMiddleware', (e, [f]) => f ?? UNDEF)],
+      ['defineHandler', this.defineHandler()],
+      ['createHandlers', nat('createHandlers', (e, hs) => arr(hs.filter((h) => !conDefault(h)), !!hs.open))],
+    ]);
+  }
+
+  composed(hs) { return nat('composeHandlers', (ev, [c, next], node) => { const run = (i) => (i === hs.length ? (next ? ev.call(next, [], node) : UNDEF) : ev.call(hs[i], [c, nat('next', () => run(i + 1))], node)); return run(0); }, { parts: hs }); }
+
+  // Hono 5: defineHandler(...middleware, handler), or with schemas of its
+  // own: defineHandler({ json: schema })(...middleware, handler).
+  defineHandler() {
+    const wrap = (h, more = []) => nat('handler', (e, [c], node) => { const r = settled(e.awaited(e.call(h, [c, ...more.map((f) => f(e, c))], node))); return any(alts(r).map((a) => ({ facts: a.facts, v: a.v.k === 'resp' ? a.v : this.web.response('json', a.v, { node, ev: e }) }))); }, { own: h });
+    return nat('defineHandler', (ev, args) => {
+      if (args[0]?.k !== 'obj') { const h = args.at(-1); return h ? this.composed([...args.slice(0, -1), wrap(h)]) : UNDEF; }
+      const targets = ['param', 'query', 'header', 'cookie', 'form', 'json', 'body'].filter((t) => args[0].props.has(t));
+      const checks = targets.map((t) => { const s = args[0].props.get(t); return s.k === 'fn' ? this.plainValidator(ev, [con(t), s]) : this.validator(t, s, null, 'defineHandler'); });
+      return nat('defineHandler', (e, hs) => (hs.length ? this.composed([...hs.slice(0, -1), ...checks, wrap(hs.at(-1), [(q, c) => obj(targets.map((t) => [t, c.valid.get(t) ?? UNDEF]))])]) : UNDEF));
+    });
+  }
+
+  cookies(name) {
+    const { web } = this;
+    if (name === 'getCookie') return nat(name, (ev, [c, k]) => (conDefault(k) ? web.input(web.reqOf(c), 'cookie') : web.input(web.reqOf(c), 'cookie', [isStr(k) ? k.v : '*'])));
+    // A signed cookie holds what the server put there.
+    if (name === 'getSignedCookie') return nat(name, (ev, [c, secret, k], node) => { const v = x({ name: k?.v ?? 'cookie', recv: web.input(web.reqOf(c), 'cookie', [isStr(k) ? k.v : '*']), args: [secret ?? UNDEF], call: true, verified: true, signed: true, ...ev.at(node) }); return promise(v); });
+    if (['setCookie', 'setSignedCookie', 'deleteCookie', 'generateCookie'].includes(name)) return nat(name, (ev, args, node) => { ev.emit('cookie', node, { name: args[1], v: args[2], signed: name === 'setSignedCookie', args, gone: name === 'deleteCookie' }); return name === 'deleteCookie' ? x({ name }) : promise(UNDEF); });
+    return null;
+  }
+
+  fetchOf(app) { return nat('fetch', (ev, args, node) => { app.core.served = true; if (ev.trace) { app.core.calls.push(ev.facts); ev.emit('dispatch', node, { core: app.core }); } return promise(x({ name: 'response', response: true, inner: app.core, always: true })); }, { appFetch: app.core }); }
+
+  member(o, k, ev, node) {
+    if (o.k === 'ctx' && o.fw === 'hono') {
+      if (k === null) return x({ name: null, recv: o });
+      if (o.memo.has(k)) return o.memo.get(k);
+      const v = this.ctxMember(ev, o, k, node);
+      if (['req', 'var', 'res', 'executionCtx'].includes(k)) o.memo.set(k, v);
+      return v;
+    }
+    if (o.k === 'hreq') return k === null ? x({ name: null, recv: o.c }) : this.reqMember(ev, o.c, k, node);
+    if (o.k === 'vars') return this.getVar(ev, o.c, k === null ? UNDEF : con(k));
+    if (o.k !== 'app' || o.fw !== 'hono') return null;
+    if (o.props?.has(k)) return o.props.get(k);
+    if (o.cls) { const m = ev.method(o.cls, k, o); if (m) return m.getter ? ev.call(m, [], node, o) : m; }
+    const fn = (f) => nat(k, (e, args, n) => f(e, args, n) ?? o, { ofApp: o });
+    if (METHODS.includes(k)) return fn((e, args, n) => this.register(e, o, k === 'all' ? 'ALL' : k, args, n, 'route'));
+    switch (k) {
+      case 'use': return fn((e, args, n) => this.register(e, o, 'ALL', args, n, 'use'));
+      case 'on': return fn((e, args, n) => this.on(e, o, args, n));
+      case 'route': return fn((e, args, n) => this.route(e, o, args, n));
+      case 'basePath': return fn((e, [p]) => { const to = this.baseOf(p); return { ...o, id: undefined, base: to.path === null || o.base === null ? null : mergePath(o.base, to.path), baseShown: mergePath(o.base ?? o.baseShown ?? '/', to.path ?? to.shown ?? '${}'), path: '/' }; });
+      case 'mount': return fn((e, args, n) => this.mount(e, o, args, n));
+      case 'onError': return fn((e, [f]) => { e.field(o.core, 'onError', f); return o; });
+      case 'notFound': return fn((e, [f]) => { e.field(o.core, 'notFound', f); return o; });
+      case 'openapi': return fn((e, args, n) => this.openapi(e, o, args, n));
+      case 'openapiRoutes': return fn((e, [list], n) => { const all = list?.k === 'arr' && !list.open ? list.items : null; if (!all) e.lost('openapiRoutes() is given a list that could not be read', n); for (const r of all ?? []) this.openapi(e, o, ['route', 'handler', 'hook'].map((q) => e.member(r, q, n, true)), n); return o; });
+      case 'doc': case 'doc31': return fn((e, [p], n) => this.register(e, o, 'GET', [p ?? con('/doc'), nat('doc', (q, _, m) => this.web.response('json', x({ name: 'document' }), { node: m, ev: q }), { mw: 'doc' })], n, 'route'));
+      case 'getOpenAPIDocument': case 'getOpenAPI31Document': return nat(k, () => x({ name: 'document' }));
+      case 'openAPIRegistry': return x({ name: k, always: true });
+      case 'fetch': case 'request': case 'fire': return this.fetchOf(o);
+      case 'routes': return arr(o.core.routes.map((r) => obj([['method', con(r.method)], ['path', con(r.path)]])));
+      case 'errorHandler': return o.core.onError ?? UNDEF;
+      default: return x({ name: k, recv: o });
+    }
+  }
+
+  construct(f, args, ev, node) {
+    if (f.hono && f.make) return f.make(ev, args, node);
+    return null;
+  }
+
+  // An app handed to something that could not be read may get routes there.
+  call(f, args, ev, node) {
+    if (f.k !== 'x') return null;
+    if (f.recv?.k === 'app' && f.recv.fw === 'hono') return ev.lost(`${f.name}() is called on an app, and is not a method of Hono this reader knows`, node, { app: f.recv.core });
+    const apps = args.flatMap((a) => (a.k === 'app' ? [a] : a.k === 'obj' ? [...a.props.values()].filter((p) => p.k === 'app') : [])).filter((a) => a.fw === 'hono');
+    if (!apps.length) return null;
+    for (const a of apps) ev.field(a.core, 'served', a.core.served || TAKES_APP.test(f.name ?? ''));
+    if (!TAKES_APP.test(f.name ?? '') && args.some((a) => a.k === 'app')) for (const a of apps) ev.lost(`an app is handed to ${f.name ?? 'a function'}${specOf(f) ? ` of ${specOf(f)}` : ''}, which ${f.why ? `could not be read: ${f.why}` : 'is not in the project'}; a route added there is not known`, node, { app: a.core });
+    return null;
+  }
+
+  exports(v) { for (const a of [v, ...(v.k === 'obj' ? v.props.values() : [])]) if (a.k === 'app') a.core.served = true; }
+
+  // ---- A request ----
+
+  // The entries of an app that take requests a route does, in order, up to
+  // and including its own; what follows them runs only if they pass on.
+  chainOf(core, route) {
+    const out = [];
+    for (const [i, e] of core.routes.entries()) {
+      if (e.reg === route.reg && e.path === route.path && e.method === route.method) { out.push({ e, i, own: true, cover: 'yes' }); continue; }
+      if (e.method !== 'ALL' && route.method !== 'ALL' && e.method !== route.method && e.method !== '?') continue;
+      const cover = e.path === null ? 'maybe' : covers(e.path, route.path);
+      if (cover === 'no') continue;
+      const sure = cover === 'yes' && (e.method === 'ALL' || e.method === route.method) && e.conds.every((c) => route.conds.some((d) => d.text === c.text && d.file === c.file && d.i === c.i));
+      out.push({ e, i, own: false, cover: sure ? 'yes' : cover === 'maybe' || e.method === '?' ? 'maybe' : 'part', conds: cover === 'yes' });
+    }
+    // What stands before the last handler of a registration is middleware.
+    out.filter((q) => q.own).slice(0, -1).forEach((q) => { q.own = false; });
+    return out;
+  }
+
+  // Follows a request through a route. Events are left in ev.trace.
+  follow(ev, core, route, start = NONE) {
+    const chain = this.chainOf(core, route);
+    const req = {};
+    const c = this.context(req);
+    c.route = route.path;
+    c.method = route.method === 'ALL' || route.method === '?' ? null : con(route.method);
+    c.params = new Map();
+    for (const m of (route.path ?? '').matchAll(/:([^/{}?]+)(?:\{((?:[^{}]|\{[^}]*\})*)\})?/g)) c.params.set(m[1], m[2] ? { type: 'string', max: /^(?:\\d|\[[^\]]+\]|\\w)(?:\{\d+(?:,\d+)?\})$/.test(m[2]) ? 100 : null, pattern: m[2] } : null);
+    this.web.current = req;
+    this.now = c;
+    this.web.coversRoute = (p) => covers(p, route.path);
+    this.web.pathname = pathOf(route.path, (n) => this.param(ev, c, n));
+    ev.facts = start;
+    const seen = new Map();
+    const run = (i) => {
+      if (i >= chain.length) return UNDEF;
+      const key = `${i}|${ev.facts.map((f) => f.key).sort().join('|')}|${[...c.vars].map(([k, v]) => `${k}=${v.id ?? v.v}`).join(',')}`;
+      if (seen.has(key)) return seen.get(key);
+      seen.set(key, UNDEF);
+      const { e, own, cover } = chain[i];
+      const go = () => {
+        const was = ev.trace.own;
+        ev.trace.own = own;
+        const step = { own, e, i };
+        const outer = ev.trace.step;
+        const mark = ev.trace.events.length;
+        ev.trace.step = step;
+        try { this.invoke(ev, c, e, own, () => { const [w, s] = [ev.trace.own, ev.trace.step]; try { return run(i + 1); } finally { ev.trace.own = w; ev.trace.step = s; } }, core); } finally {
+          ev.trace.own = was;
+          ev.trace.step = outer;
+          // Another route that answers some of the same requests: they are
+          // its own to be judged by.
+          if (!own && e.kind === 'route' && !ev.trace.through.has(e)) ev.trace.events.length = mark;
+        }
+        return null;
+      };
+      if (cover === 'yes') go();
+      else ev.ways([{ run: () => { if (cover === 'maybe') hold(ev, maybeFact(`whether ${e.path ?? 'middleware on a path built at run time'} takes its requests could not be told`)); return go(); } }, { run: () => { run(i + 1); return null; } }]);
+      return UNDEF;
+    };
+    run(0);
+    return { chain, c };
+  }
+
+  invoke(ev, c, e, own, next, core) {
+    const { trace } = ev;
+    const h = e.handler;
+    const before = ev.facts;
+    const passOn = nat('next', () => {
+      (own ? trace.passes : trace.through).add(e);
+      if (!own) { const got = ev.facts.filter((f) => !before.has?.(f.key)); trace.gates.set(e, trace.gates.has(e) ? trace.gates.get(e).filter((f) => got.some((g) => g.key === f.key)) : got); }
+      next();
+      return promise(UNDEF);
+    });
+    if (e.unseen || (h.k === 'x' && !h.call) || h.k === 'x') {
+      const why = h.why ?? `${h.name ?? 'its handler'}${specOf(h) ? ` of ${specOf(h)}` : ''} is not in the project`;
+      const l = { why, ...ev.at(e.node), file: e.file, handler: own, name: h.name ?? null, spec: specOf(h), facts: ev.facts, own };
+      trace.lost.push(l);
+      if (own) trace.opaque = why;
+      c.opaque = true;
+      hold(ev, maybeFact(own ? why : `${h.name ?? 'middleware'}${specOf(h) ? ` of ${specOf(h)}` : ''} (line ${e.line}) runs before it and is not known`, { spec: specOf(h), name: h.name }));
+      next();
+      return;
+    }
+    try {
+      const r = ev.awaited(ev.call(h, [c, passOn], e.node));
+      if (own || settled(r).k !== 'c') this.answer(ev, c, r, e.node);
+    } catch (q) {
+      if (!(q instanceof Thrown)) throw q;
+      const v = settled(q.v);
+      // By what was thrown, or where the handler was registered: never the
+      // middleware this passes through.
+      const home = v.file ? { file: v.file, line: v.line, column: v.column } : { ...ev.at(e.node), file: e.file };
+      ev.emit('throw', e.node, { v, ...home });
+      const f = e.errors ?? core.onError;
+      if (f?.k === 'fn' && !trace.handled.has(f)) trace.handled.add(f);
+      const res = v.error === 'HTTPException' && !f ? v.props?.get('res') : null;
+      if (res?.k === 'resp') this.answer(ev, c, res, e.node);
+      else if (v.error === 'HTTPException' && !f && v.props?.get('message')) this.answer(ev, c, { ...this.web.response('text', v.props.get('message'), { status: v.props.get('status'), node: e.node, ev }), ...home }, e.node);
+      trace.threw.push({ v, own, facts: ev.facts });
+      // A refusal ends this way of the request.
+      throw new Refused(q.v);
+    }
+  }
+
+  // onError and notFound, as a request that failed reaches them.
+  followError(ev, core, f) {
+    const c = this.context({});
+    this.web.current = c.req;
+    this.now = c;
+    const err = x({ name: 'err', err: true, always: true });
+    c.error = err;
+    ev.facts = NONE;
+    this.answer(ev, c, ev.awaited(ev.call(f, [err, c], f.node)), f.node);
+  }
+}
+
+// How a refused request leaves every middleware it is inside of.
+export class Refused extends Thrown { constructor(v) { super(v); this.refused = true; } }

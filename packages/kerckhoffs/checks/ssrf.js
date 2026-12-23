@@ -25,6 +25,8 @@ import { jsFiles, readJs, routesIn } from '../lib/routes.js';
 import { closing, parts, isName, isPunct, flat } from '../lib/js.js';
 import { perFile } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
+import { judgeApps, operations, place, find } from '../lib/app/judge.js';
+import { alts, chain, settled, isStr } from '../lib/app/values.js';
 import { checked } from '../lib/extension.js';
 
 export const CHECK = 'ssrf';
@@ -113,11 +115,106 @@ function fixedHost(tokens, [a, b]) {
   return false;
 }
 
+const CLIENTS = /^(?:axios|got|ky|ky-universal|needle|superagent|undici|node-fetch|cross-fetch|ofetch|node:https?|https?|bun|phin|request|make-fetch-happen|wretch|@hono\/node-server\/.*)$/;
+const VERBS = /^(?:fetch|get|post|put|patch|delete|head|request|stream|default|ofetch|\$fetch|raw|proxy|navigate|goto)$/;
+// An outbound request: { name, to, options }, or null.
+function requestOf(v) {
+  if (v.k !== 'x' || !v.args?.length) return null;
+  const links = chain(v);
+  const top = links[0].v;
+  const spec = top.ext?.spec;
+  const plain = !v.recv && v.name === 'fetch' && !spec;
+  const lib = spec && CLIENTS.test(spec) && (links.length === 1 || VERBS.test(v.name ?? ''));
+  const page = v.name === 'goto' && links.length > 1;
+  const proxy = v.name === 'proxy' && spec === 'hono/proxy';
+  if (!plain && !lib && !page && !proxy) return null;
+  let to = settled(v.args[0]);
+  let options = v.args.slice(1).map(settled).find((a) => a.k === 'obj') ?? null;
+  if (to.k === 'x' && to.name === 'Request' && to.made && to.args?.length) { options ??= to.args[1] ?? null; to = settled(to.args[0]); }
+  if (to.k === 'obj' && !to.cred) { options = to; to = ['url', 'uri', 'baseURL', 'host', 'hostname'].map((k) => to.props.get(k)).find(Boolean); }
+  return to ? { name: [...links.slice(-2)].map((l) => l.name).filter(Boolean).join('.'), to, options } : null;
+}
+
+const SENT = new Set(['body', 'query', 'param', 'header', 'cookie']);
+// The part of a destination the request chose the host with: { v }, or
+// { why } when that could not be told, or null.
+function destination(to) {
+  for (const { v } of alts(settled(to))) {
+    let at = v;
+    // Only the first piece of a text can hold the host, unless it ends
+    // before the host does.
+    if (at.k === 'tpl') {
+      const head = typeof at.parts[0] === 'string' ? at.parts[0] : '';
+      if (/^(?:[a-z][a-z0-9+.-]*:)?\/\/[^/?#]+[/?#]/i.test(head) || (head && !/^[a-z][a-z0-9+.-]*:/i.test(head))) continue;
+      at = at.parts.find((p) => typeof p !== 'string');
+      // https://api.example + the rest: what follows can still change the host.
+      if (!at) continue;
+    }
+    if (at.url && at.args?.length === 2) at = alts(at.args[0]).some(({ v: a }) => a.k === 'tpl' && typeof a.parts[0] === 'string' && /^\/[^/\\]/.test(a.parts[0]) || isStr(a)) ? at.args[1] : at.args[0];
+    else if (at.url && at.args?.length === 1) { const inner = destination(at.args[0]); if (inner) return inner; continue; }
+    const got = find(at, (w) => w.k === 'x' && SENT.has(w.src?.in) && !w.verified && w.schema?.type !== 'choice' && w.schema?.type !== 'number', (w) => w.k === 'x' && w.call && !w.pure);
+    if (got) return { v: got };
+    const lost = find(at, (w) => w.missing);
+    if (lost && find(lost, (w) => SENT.has(w.src?.in))) return { why: `the address ${lost.name ?? 'a function'}() makes could not be followed` };
+  }
+  return null;
+}
+
+const PRIVATE = /169\\?\.254|192\\?\.168|127\\?\.0|\blocalhost\b|metadata/;
+// Whether the host was held to a list, or its address looked at, on the way
+// to the request.
+function checkedHost(v, facts, trace) {
+  const about = (q) => !!find(q, (w) => w === v || (w.src && v.src && w.src.in === v.src.in && w.src.path.join('.') === v.src.path.join('.')));
+  const host = (q) => !!find(q, (w) => HOST_PARTS.test(w.name ?? '')) && about(q);
+  const text = (q) => (q?.k === 're' ? q.v : isStr(q) ? q.v : '');
+  let refused = 0;
+  for (const f of facts) {
+    if (f.eq && f.eq.some(host)) { if (f.t && !f.eq.every(about)) return true; if (f.eq.some((q) => PRIVATE.test(text(q)))) refused++; }
+    if (!f.v || !about(f.v)) continue;
+    const called = f.v;
+    if (find(called, (w) => ADDRESS.test(w.name ?? ''))) return true;
+    if (f.t && ['includes', 'has', 'some', 'endsWith'].includes(called.name) && find(called, (w) => HOST_PARTS.test(w.name ?? ''))) return true;
+    // The whole address, or its start, held to a fixed one.
+    if (f.t && called.name === 'startsWith' && isStr(called.args?.[0]) && /^https?:\/\/[^/]+\//.test(called.args[0].v)) return true;
+    if (f.t && called.name === 'includes' && called.args?.some((a) => a === v)) return true;
+    if (f.t && called.re && (/^\^https\??:\\?\/\\?\/(?:[\w-]|\\\.|\(\?:|\(|\|)+.*?(?:\\?\/|\$)/.test(called.re.v) || (host(called) && /\$$/.test(called.re.v)))) return true;
+    if (!f.t && PRIVATE.test(`${text(called.re)} ${(called.args ?? []).map(text).join(' ')}`)) refused++;
+  }
+  return refused >= 2 || trace.events.some((e) => e.type === 'call' && ADDRESS.test(e.v.name ?? '') && (e.v.args ?? []).some(about));
+}
+
+function redirectsOff(options) {
+  if (options?.k !== 'obj') return false;
+  const get = (k) => options.props.get(k);
+  return (isStr(get('redirect')) && /^(?:manual|error)$/.test(get('redirect').v)) || ['maxRedirects', 'follow', 'maxRedirections'].some((k) => get(k)?.v === 0) || ['followRedirects', 'followRedirect'].some((k) => get(k)?.v === false)
+    || ['agent', 'dispatcher'].some((k) => get(k) && find(get(k), (w) => AGENT.test(w.name ?? '')));
+}
+
 export function run(root) {
   const findings = [];
   const notes = [];
   const gaps = [];
   let judged = 0;
+  const report = (r, name, at, missing, locations) => {
+  findings.push(finding({
+    specialist: 'kerckhoffs',
+    check: CHECK,
+    severity: 'error',
+    fingerprint: fingerprint(CHECK, r.file, `${r.method} ${r.path}`),
+    message: `${r.method} ${r.path} fetches a URL the request chose (${name}, ${at.file}:${at.line}) with ${missing.join(' and ')}. Anyone can make the server request http://169.254.169.254/ (the cloud metadata service), localhost ports, or hosts on the private network, and read the answer. Allow https: only, check the host against an allow-list, resolve it and refuse private, loopback and link-local addresses, and turn redirects off.`,
+    floor: 'security',
+    detection: ['static'],
+    rules: ['INJ-06'],
+    where: { endpoints: [{ method: r.method === 'ALL' ? 'POST' : r.method, route: r.path }], locations },
+    extension: checked({
+      strength: 'MUST',
+      cwe: ['CWE-918'],
+      asvs: ['v5.0.0-1.3.6', 'v5.0.0-15.3.2'],
+      top10: ['A01:2025'],
+      fix: { kind: 'guided', locations, note: "Parse the URL (new URL), refuse anything but https:, check the hostname against an allow-list, resolve it (dns.promises.lookup) and refuse private, loopback, link-local and metadata addresses, and fetch with redirect: 'manual' (axios: maxRedirects: 0). Fetching by the resolved address, or an agent that filters addresses (request-filtering-agent), closes the gap between the check and the request." },
+    }, r.file),
+  }));
+  };
   for (const file of jsFiles(root)) perFile(gaps, file, () => {
     const read = readJs(root, file, notes);
     if (!read) return;
@@ -146,26 +243,23 @@ export function run(root) {
       const missing = [!hostCheck && !addressCheck ? 'no check of the host or the address it resolves to' : null, !redirectsOff ? 'redirects followed' : null].filter(Boolean);
       const c = calls[0];
       const locations = [{ file, line: tokens[c.at].line, column: tokens[c.at].column }];
-      findings.push(finding({
-        specialist: 'kerckhoffs',
-        check: CHECK,
-        severity: 'error',
-        fingerprint: fingerprint(CHECK, file, `${r.method} ${r.path}`),
-        message: `${r.method} ${r.path} fetches a URL the request chose (${c.name}, ${file}:${tokens[c.at].line}) with ${missing.join(' and ')}. Anyone can make the server request http://169.254.169.254/ (the cloud metadata service), localhost ports, or hosts on the private network, and read the answer. Allow https: only, check the host against an allow-list, resolve it and refuse private, loopback and link-local addresses, and turn redirects off.`,
-        floor: 'security',
-        detection: ['static'],
-        rules: ['INJ-06'],
-        where: { endpoints: [{ method: r.method === 'ALL' ? 'POST' : r.method, route: r.path }], locations },
-        extension: checked({
-          strength: 'MUST',
-          cwe: ['CWE-918'],
-          asvs: ['v5.0.0-1.3.6', 'v5.0.0-15.3.2'],
-          top10: ['A01:2025'],
-          fix: { kind: 'guided', locations, note: "Parse the URL (new URL), refuse anything but https:, check the hostname against an allow-list, resolve it (dns.promises.lookup) and refuse private, loopback, link-local and metadata addresses, and fetch with redirect: 'manual' (axios: maxRedirects: 0). Fetching by the resolved address, or an agent that filters addresses (request-filtering-agent), closes the gap between the check and the request." },
-        }, file),
-      }));
+      report({ method: r.method, path: r.path, file }, c.name, { file, line: tokens[c.at].line }, missing, locations);
     }
   });
-  findings.push(...notReadFindings(root, CHECK, { rule: 'INJ-06', strength: 'MUST', cwe: ['CWE-918'], asvs: ['v5.0.0-1.3.6', 'v5.0.0-15.3.2'], top10: ['A01:2025'] }, 'whether its routes fetch a URL the request names'));
+  const meta = { rule: 'INJ-06', strength: 'MUST', cwe: ['CWE-918'], asvs: ['v5.0.0-1.3.6', 'v5.0.0-15.3.2'], top10: ['A01:2025'] };
+  findings.push(...judgeApps(root, CHECK, meta, 'whether they fetch a URL the request names', (r, unknown) => {
+    for (const { e } of operations(r.trace)) {
+      const o = requestOf(e.v);
+      if (!o) continue;
+      const chosen = destination(o.to);
+      if (chosen?.why) unknown(chosen.why);
+      if (!chosen?.v) continue;
+      judged++;
+      const missing = [checkedHost(chosen.v, e.facts, r.trace) ? null : 'no check of the host or the address it resolves to', redirectsOff(o.options) ? null : 'redirects followed'].filter(Boolean);
+      if (missing.length) { report(r, o.name, e, missing, [place(e)]); return true; }
+    }
+    return false;
+  }));
+  findings.push(...notReadFindings(root, CHECK, meta, 'whether its routes fetch a URL the request names'));
   return { findings, run: { judged, notes }, incomplete: gaps };
 }

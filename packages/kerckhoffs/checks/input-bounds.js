@@ -22,6 +22,7 @@ import { closing, parts, isName, isPunct, flat } from '../lib/js.js';
 import { bodyIn } from '../lib/body.js';
 import { perFile } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
+import { judgeApps, operations, place, find } from '../lib/app/judge.js';
 import { checked } from '../lib/extension.js';
 
 export const CHECK = 'input-bounds';
@@ -118,16 +119,82 @@ function partialCheck(tokens, from, before, v, req) {
   return null;
 }
 
+const LESS = new Set(['<', '<=']);
+const MORE = new Set(['>', '>=']);
+// Which ends of a number's range hold where these facts do.
+function endsOf(v, facts) {
+  const got = { lower: false, upper: false };
+  const same = (q) => q === v || (q.k === 'x' && q.conv && q.deps?.includes(v));
+  const read = (f, t) => {
+    if (f?.op && f.deps?.length === 2) {
+      const [a, b] = f.deps;
+      if (LESS.has(f.op)) { if (same(a)) got[t ? 'upper' : 'lower'] = true; if (same(b)) got[t ? 'lower' : 'upper'] = true; }
+      if (MORE.has(f.op)) { if (same(a)) got[t ? 'lower' : 'upper'] = true; if (same(b)) got[t ? 'upper' : 'lower'] = true; }
+    }
+    if (t && f?.name === 'includes' && f.args?.some(same)) got.lower = got.upper = true;
+  };
+  for (const f of facts) {
+    if (f.eq && f.t && f.eq.some(same) && f.eq.some((q) => q.k === 'c')) got.lower = got.upper = true;
+    if (f.v) read(f.v, f.t);
+  }
+  return got;
+}
+
+// Values of the request named for a quantity or an amount, in what a write
+// or a payment is given or a sum is made of, with the ends left open.
+function looseIn(value, facts, unknown) {
+  const out = [];
+  const walk = (v, clamps) => find(v, (w) => {
+    if (w.clamp && clamps.length < 4) { for (const a of w.args) walk(a, [...clamps, w.clamp]); return false; }
+    const field = ['body', 'query', 'param'].includes(w.src?.in) && !w.src.dropped && w.src.path.at(-1);
+    if (!field || !BOUNDED.test(field)) return false;
+    const s = w.schema;
+    if (s?.type === 'choice' || s?.type === 'boolean') return false;
+    if (w.src.valid && s && !s.type) { unknown(`the schema that checks ${field} could not be read`); return false; }
+    const ends = endsOf(w, facts);
+    const lower = ends.lower || clamps.includes('max') || typeof s?.min === 'number';
+    const upper = ends.upper || clamps.includes('min') || typeof s?.max === 'number' || !!s?.max?.v;
+    if (!lower || !upper) out.push({ field, v: w });
+    return false;
+  }, (w) => !!w.clamp || (w.k === 'x' && w.call && !w.pure));
+  walk(value, []);
+  return out;
+}
+
+function judge(r, unknown, schemas) {
+  for (const { e, op } of operations(r.trace)) {
+    const pays = !op && /^(?:create|update|charge|capture)$/.test(e.v.name ?? '');
+    if (!op?.write && !pays) continue;
+    const loose = (op ? op.rows : e.v.args ?? []).flatMap((v) => looseIn(v, e.facts, unknown)).filter((l) => !(l.v.src.valid && schemas.has(l.field)));
+    if (loose.length) return { e, loose };
+  }
+  return null;
+}
+
 export function run(root) {
   const findings = [];
   const notes = [];
   const gaps = [];
+  const report = (r, names, use, locations) => findings.push(finding({
+    specialist: 'kerckhoffs',
+    check: CHECK,
+    severity: 'error',
+    fingerprint: fingerprint(CHECK, r.file, `${r.method} ${r.path}`),
+    message: `${r.method} ${r.path} uses ${names.join(', ')} from the request (${use.file}:${use.line}) without checking ${names.length > 1 ? 'their' : 'its'} range on both sides, so -3 or 1000000 is accepted: a negative quantity or amount lowers a total, a huge one inflates it. Check type and range on the server before use (Number.isInteger(quantity) && quantity >= 1 && quantity <= 99), or parse the body with a schema that bounds ${names.length > 1 ? 'them' : 'it'}.`,
+    floor: 'security',
+    detection: ['static'],
+    rules: ['INP-01'],
+    where: { endpoints: [{ method: r.method === 'ALL' ? 'POST' : r.method, route: r.path }], locations },
+    extension: extension(locations, 'Validate on the server, before any use: an integer for counts, a lower and an upper bound for every quantity and amount, and reject (400) anything outside. A schema (zod, valibot, joi) with .int().min().max() does it in one place; a database check constraint is a second line.'),
+  }));
+  const schemas = new Set();
   for (const file of jsFiles(root)) perFile(gaps, file, () => {
     const read = readJs(root, file, notes);
     if (!read) return;
     const { text, tokens } = read;
     for (const f of schemaFields(tokens)) {
       if (f.lower && f.upper) continue;
+      schemas.add(f.name);
       const t = tokens[f.at];
       const missing = !f.lower && !f.upper ? 'no lower or upper bound' : !f.lower ? 'no lower bound' : 'no upper bound';
       const locations = [{ file, line: t.line, column: t.column }];
@@ -169,20 +236,15 @@ export function run(root) {
       const partial = partialCheck(tokens, from, loose[0].use, loose[0], req);
       if (partial && !locations.some((l) => l.line === partial.line)) locations.push({ file, line: partial.line });
       const names = [...new Set(loose.map((v) => v.field))];
-      findings.push(finding({
-        specialist: 'kerckhoffs',
-        check: CHECK,
-        severity: 'error',
-        fingerprint: fingerprint(CHECK, file, `${r.method} ${r.path}`),
-        message: `${r.method} ${r.path} uses ${names.join(', ')} from the request (${file}:${u.line}) without checking ${names.length > 1 ? 'their' : 'its'} range on both sides, so -3 or 1000000 is accepted: a negative quantity or amount lowers a total, a huge one inflates it. Check type and range on the server before use (Number.isInteger(quantity) && quantity >= 1 && quantity <= 99), or parse the body with a schema that bounds ${names.length > 1 ? 'them' : 'it'}.`,
-        floor: 'security',
-        detection: ['static'],
-        rules: ['INP-01'],
-        where: { endpoints: [{ method: r.method === 'ALL' ? 'POST' : r.method, route: r.path }], locations },
-        extension: extension(locations, 'Validate on the server, before any use: an integer for counts, a lower and an upper bound for every quantity and amount, and reject (400) anything outside. A schema (zod, valibot, joi) with .int().min().max() does it in one place; a database check constraint is a second line.'),
-      }));
+      report({ method: r.method, path: r.path, file }, names, { file, line: u.line }, locations);
     }
   });
-  findings.push(...notReadFindings(root, CHECK, { rule: 'INP-01', strength: 'MUST', cwe: ['CWE-20', 'CWE-1284'], asvs: ['v5.0.0-2.2.1', 'v5.0.0-2.2.2'], top10: ['A05:2025'] }, 'whether its routes bound the numbers and sizes they read'));
+  const meta = { rule: 'INP-01', strength: 'MUST', cwe: ['CWE-20', 'CWE-1284'], asvs: ['v5.0.0-2.2.1', 'v5.0.0-2.2.2'], top10: ['A05:2025'] };
+  findings.push(...judgeApps(root, CHECK, meta, 'whether the numbers read from the request are bounded', (r, unknown) => {
+    const hit = judge(r, unknown, schemas);
+    if (hit) report(r, [...new Set(hit.loose.map((l) => l.field))], place(hit.e), [place(hit.e)]);
+    return !!hit;
+  }));
+  findings.push(...notReadFindings(root, CHECK, meta, 'whether its routes bound the numbers and sizes they read'));
   return { findings, run: { notes }, incomplete: gaps };
 }

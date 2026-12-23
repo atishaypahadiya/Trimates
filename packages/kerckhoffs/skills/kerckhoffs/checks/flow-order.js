@@ -21,6 +21,9 @@ import { jsFiles, readJs, routesIn, middlewareOf, guardAt } from '../lib/routes.
 import { closing, isName, isPunct } from '../lib/js.js';
 import { perFile } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
+import { judgeApps, writes as rowsWritten, authAt, adminAt, place, find } from '../lib/app/judge.js';
+import { alts, chain, settled, isStr } from '../lib/app/values.js';
+import { verifies } from '../lib/app/known.js';
 import { checked } from '../lib/extension.js';
 
 export const CHECK = 'flow-order';
@@ -58,11 +61,64 @@ const confirmed = (tokens, from, to) => tokens.slice(from, to + 1).some((t, k, a
   return CONFIRM.test(t.value) || (LOOKUP.test(t.value) && PAYMENT_RECEIVER.test(receiver)) || (t.value === 'verify' && VERIFY_RECEIVER.test(receiver));
 });
 
+const PAYING = /order|payment|checkout|invoice|purchase|charge|billing|cart|subscription|stripe|paid|donation|booking/i;
+// Whether a write sets a payment done, by itself: a state the request or a
+// lookup chose is not known to be one.
+function marksPaid(op, path) {
+  const near = PAYING.test(`${path} ${op.table ?? ''}`);
+  if (op.sql) {
+    const m = op.sql.match(DONE_SQL);
+    if (m && (near || /paid/i.test(m[0]))) return true;
+    return /\b(?:status|payment_status|state|paid|is_paid)\b/i.test(op.sql) && op.rows.some((v) => isStr(v) && DONE.test(v.v) && (near || v.v.toLowerCase() === 'paid'));
+  }
+  return op.rows.some((row) => row.k === 'obj' && [...row.props].some(([k, v]) => alts(settled(v)).some(({ v: q }) => (STATE_KEY.test(k) && isStr(q) && DONE.test(q.v) && (near || /^paid$/i.test(q.v))) || (FLAG_KEY.test(k) && q.k === 'c' && q.v === true))));
+}
+
+// What the provider was asked, or what it signed, on the way to the write.
+function confirmation(trace, facts, before) {
+  const names = (v) => chain(v).map((l) => l.name ?? '');
+  const asked = (v) => !!find(v, (w) => {
+    if (w.k !== 'x' || !w.call) return false;
+    const n = names(w);
+    return (LOOKUP.test(n.at(-1)) && n.slice(0, -1).some((q) => PAYMENT_RECEIVER.test(q))) || (w.name === 'fetch' && find(w.args?.[0], (q) => q.k === 'c' && /stripe|paypal|razorpay|paystack|mollie|adyen|square|lemonsqueezy|paddle|mercadopago|coinbase/i.test(String(q.v)) || q.k === 'tpl' && q.parts.some((s) => typeof s === 'string' && /stripe|paypal|razorpay|paystack|mollie|adyen|square|lemonsqueezy|paddle|mercadopago|coinbase/i.test(s))));
+  });
+  for (const f of facts) {
+    if (f.is === 'auth' && f.by && (SIGNED.test(f.by.name ?? '') || CONFIRM.test(f.by.name ?? '') || VERIFY_RECEIVER.test(names(f.by).at(-2) ?? '') || (verifies(f.by) && !/^(?:jwt|verifyToken|verifyIdToken)/i.test(f.by.name ?? '')) && find(f.by, (w) => w.src?.in === 'body'))) return { ok: true };
+    const sides = f.eq ?? (f.v ? [f.v] : []);
+    if (sides.some(asked)) return { ok: true };
+    // A signature over the body, made here and compared.
+    if (f.t && sides.some((v) => find(v, (w) => /digest|hmac|sign|timingSafeEqual|verify/i.test(w.name ?? '')) && find(v, (w) => w.src?.in === 'body')) ) return { ok: true };
+    if (f.t && f.v && SIGNED.test(f.v.name ?? '')) return f.v.missing ? { maybe: `what ${f.v.name}() checks could not be followed` } : { ok: true };
+  }
+  const auth = authAt(trace, facts, before);
+  return auth.maybe ? { maybe: auth.maybe } : { ok: auth.ok && auth.kind === 'secret' };
+}
+
 export function run(root) {
   const findings = [];
   const notes = [];
   const gaps = [];
   let judged = 0;
+  const report = (r, write, locations) => {
+    findings.push(finding({
+      specialist: 'kerckhoffs',
+      check: CHECK,
+      severity: 'error',
+      fingerprint: fingerprint(CHECK, r.file, `${r.method} ${r.path}`),
+      message: `${r.method} ${r.path} marks a payment done (${write.file}:${write.line}) without confirming it with the payment provider: no verified webhook event, no lookup of the payment. Anyone can send this request without paying, and the order is marked paid. Mark orders paid only from the provider's verified webhook, or after retrieving the payment (stripe.checkout.sessions.retrieve) and checking its status is paid, for this order.`,
+      floor: 'security',
+      detection: ['static'],
+      rules: ['INP-04'],
+      where: { endpoints: [{ method: r.method === 'ALL' ? 'POST' : r.method, route: r.path }], locations },
+      extension: checked({
+        strength: 'MUST',
+        cwe: ['CWE-841'],
+        asvs: ['v5.0.0-2.3.1'],
+        top10: ['A06:2025'],
+        fix: { kind: 'guided', locations, note: 'Move the state change to the payment provider\'s webhook, verified with its signing secret (stripe.webhooks.constructEvent), and have the success page only show the order\'s state. If the page must update it, retrieve the payment by the id the provider gave, check it is paid and belongs to this order, and only then write.' },
+      }, r.file),
+    }));
+  };
   for (const file of jsFiles(root)) perFile(gaps, file, () => {
     const read = readJs(root, file, notes);
     if (!read) return;
@@ -82,26 +138,24 @@ export function run(root) {
       const route = { file, line: r.line };
       const write = { file, line: tokens[w].line };
       const locations = write.line === route.line ? [route] : [route, write];
-      findings.push(finding({
-        specialist: 'kerckhoffs',
-        check: CHECK,
-        severity: 'error',
-        fingerprint: fingerprint(CHECK, file, `${r.method} ${r.path}`),
-        message: `${r.method} ${r.path} marks a payment done (${file}:${write.line}) without confirming it with the payment provider: no verified webhook event, no lookup of the payment. Anyone can send this request without paying, and the order is marked paid. Mark orders paid only from the provider's verified webhook, or after retrieving the payment (stripe.checkout.sessions.retrieve) and checking its status is paid, for this order.`,
-        floor: 'security',
-        detection: ['static'],
-        rules: ['INP-04'],
-        where: { endpoints: [{ method: r.method === 'ALL' ? 'POST' : r.method, route: r.path }], locations },
-        extension: checked({
-          strength: 'MUST',
-          cwe: ['CWE-841'],
-          asvs: ['v5.0.0-2.3.1'],
-          top10: ['A06:2025'],
-          fix: { kind: 'guided', locations, note: 'Move the state change to the payment provider\'s webhook, verified with its signing secret (stripe.webhooks.constructEvent), and have the success page only show the order\'s state. If the page must update it, retrieve the payment by the id the provider gave, check it is paid and belongs to this order, and only then write.' },
-        }, file),
-      }));
+      report({ method: r.method, path: r.path, file }, write, locations);
     }
   });
-  findings.push(...notReadFindings(root, CHECK, { rule: 'INP-04', strength: 'MUST', cwe: ['CWE-841'], asvs: ['v5.0.0-2.3.1'], top10: ['A06:2025'] }, 'whether its routes mark an order paid without the payment provider saying so'));
+  const meta = { rule: 'INP-04', strength: 'MUST', cwe: ['CWE-841'], asvs: ['v5.0.0-2.3.1'], top10: ['A06:2025'] };
+  findings.push(...judgeApps(root, CHECK, meta, 'whether they mark an order paid without the payment provider saying so', (r, unknown) => {
+    for (const { e, i, op } of rowsWritten(r.trace)) {
+      if (!marksPaid(op, r.path) || adminAt(e.facts, r.path)) continue;
+      judged++;
+      const c = confirmation(r.trace, e.facts, i);
+      if (c.maybe) { unknown(c.maybe); continue; }
+      if (c.ok) continue;
+      const route = { file: r.file, line: r.line };
+      report(r, e, e.file === r.file && e.line === r.line ? [route] : [route, place(e)]);
+      return true;
+    }
+    if (r.trace.opaque) unknown(r.trace.opaque);
+    return false;
+  }));
+  findings.push(...notReadFindings(root, CHECK, meta, 'whether its routes mark an order paid without the payment provider saying so'));
   return { findings, run: { judged, notes }, incomplete: gaps };
 }

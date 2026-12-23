@@ -22,6 +22,7 @@ import { jsFiles, readJs, routesIn, authenticatedAt, middlewareOf, authMiddlewar
 import { closing, isName, isPunct, flat } from '../lib/js.js';
 import { perFile } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
+import { judgeApps, ownWrites, authAt, dataOp, place, find } from '../lib/app/judge.js';
 import { checked } from '../lib/extension.js';
 
 export const CHECK = 'unauthenticated-write';
@@ -48,11 +49,60 @@ const readsSession = (tokens, from, to, req) => flat(tokens, from, to).some((t, 
   (t.type === 'name' && READS_SESSION.test(t.value) && isPunct(all[k + 1], '('))
   || (isName(t, req) && isPunct(all[k + 1], '.') && isName(all[k + 2], ['user', 'session', 'auth'])));
 
+// Where a caller nobody knows yet is meant to come.
+const ENTRY = /(?:^|\/)(?:log-?in|log-?out|sign-?in|sign-?up|sign-?out|register|registration|callback|oauth2?|sso|otp|magic-?link|forgot[\w-]*|reset[\w-]*|verify[\w-]*|verification[\w-]*|refresh[\w-]*|token|webhooks?|unlock|comments?|reactions?|contact|subscribe|waitlist|newsletter)(?:\/|$)/i;
+const SESSION = /sess|token|auth|jwt|user|sid|login/i;
+const CHANGES = /^(?:delete|remove|destroy|update|insert|upsert|save|purge|revoke|create|set)(?:[A-Z_]|$)/;
+// A route's first write with the caller not known: { e, reads, decoded },
+// or { judged } when every write is behind a check.
+function judge(r, unknown) {
+  if (!['POST', 'PUT', 'PATCH', 'DELETE', 'ALL'].includes(r.method) || (r.method === 'POST' && ENTRY.test(r.path))) return null;
+  const { trace } = r;
+  const known = (v) => !!find(v, (w) => w.session || (w.src?.in === 'cookie' && SESSION.test(w.src.path[0] ?? 'session')) || (w.src?.in === 'header' && /^(?:authorization|cookie|x-(?:api|auth|access)[\w-]*)$/.test(w.src.path[0] ?? 'authorization')) || w.cred);
+  const reads = trace.events.some((e) => e.type === 'call' && !dataOp(e.v) && (e.v.args ?? []).some(known)) || trace.events.some((e) => e.facts.some((f) => (f.eq ?? [f.v]).some((v) => v && known(v))));
+  if (r.method === 'POST' && !reads) return null;
+  const done = ownWrites(trace);
+  // Named for a change, and its code is not in the project.
+  const hidden = trace.events.map((e, i) => ({ e, i })).filter(({ e }) => e.type === 'call' && e.v.missing && CHANGES.test(e.v.name ?? ''));
+  for (const { e, i } of done) {
+    const auth = authAt(trace, e.facts, i);
+    if (auth.maybe) { unknown(auth.maybe); continue; }
+    if (!auth.ok) return { e, reads, decoded: auth.decoded, judged: true };
+  }
+  for (const { e, i } of hidden) if (!authAt(trace, e.facts, i).ok) unknown(`what ${e.v.name}() does (${e.file}:${e.line}) could not be followed`);
+  if (trace.opaque) unknown(trace.opaque);
+  return { judged: done.length > 0 };
+}
+
 export function run(root) {
   const findings = [];
   const notes = [];
   const gaps = [];
   let judged = 0;
+  const report = (r, write, how, named, locations) => {
+    findings.push(finding({
+      specialist: 'kerckhoffs',
+      check: CHECK,
+      severity: 'error',
+      fingerprint: fingerprint(CHECK, r.file, `${r.method} ${r.path}`),
+      message: `${r.method} ${r.path} reaches its write (${write.file}:${write.line}) with no authentication: ${how}. Anyone, signed in or not, can make this change. Refuse unauthenticated requests before the handler runs (auth middleware on the route${named ? '' : ', such as requireUser'}) or at its top (if (!session) return 401), and then check the caller may make the change.`,
+      floor: 'security',
+      detection: ['static'],
+      rules: ['AUZ-02'],
+      where: { endpoints: [{ method: r.method === 'ALL' ? 'POST' : r.method, route: r.path }], locations },
+      extension: checked({
+        strength: 'MUST',
+        cwe: ['CWE-862', 'CWE-306'],
+        asvs: ['v5.0.0-8.2.1'],
+        top10: ['A01:2025', 'A07:2025'],
+        fix: {
+          kind: 'guided',
+          locations,
+          note: 'Authenticate first, on every path: put the auth middleware on the route, or refuse at the top of the handler when there is no session, before any branch. Then check the caller owns what they change.',
+        },
+      }, r.file),
+    }));
+  };
   for (const file of jsFiles(root)) perFile(gaps, file, () => {
     const read = readJs(root, file, notes);
     if (!read) return;
@@ -82,30 +132,20 @@ export function run(root) {
             : 'nothing on the route authenticates the caller',
         r.uncovered ? `; ${r.uncovered.file} authenticates the paths its matcher lists, and the matcher (line ${r.uncovered.line}) leaves ${r.path} out` : '',
       ].join('');
-      findings.push(finding({
-        specialist: 'kerckhoffs',
-        check: CHECK,
-        severity: 'error',
-        fingerprint: fingerprint(CHECK, file, `${r.method} ${r.path}`),
-        message: `${r.method} ${r.path} reaches its write (${file}:${write.line}) with no authentication: ${how}. Anyone, signed in or not, can make this change. Refuse unauthenticated requests before the handler runs (auth middleware on the route${middlewareOf(r, uses).some((m) => authMiddleware(m.name)) ? '' : ', such as requireUser'}) or at its top (if (!session) return 401), and then check the caller may make the change.`,
-        floor: 'security',
-        detection: ['static'],
-        rules: ['AUZ-02'],
-        where: { endpoints: [{ method: r.method === 'ALL' ? 'POST' : r.method, route: r.path }], locations },
-        extension: checked({
-          strength: 'MUST',
-          cwe: ['CWE-862', 'CWE-306'],
-          asvs: ['v5.0.0-8.2.1'],
-          top10: ['A01:2025', 'A07:2025'],
-          fix: {
-            kind: 'guided',
-            locations,
-            note: 'Authenticate first, on every path: put the auth middleware on the route, or refuse at the top of the handler when there is no session, before any branch. Then check the caller owns what they change.',
-          },
-        }, file),
-      }));
+      report({ method: r.method, path: r.path, file }, write, how, middlewareOf(r, uses).some((m) => authMiddleware(m.name)), locations);
     }
   });
-  findings.push(...notReadFindings(root, CHECK, { rule: 'AUZ-02', strength: 'MUST', cwe: ['CWE-862', 'CWE-306'], asvs: ['v5.0.0-8.2.1'], top10: ['A01:2025', 'A07:2025'] }, 'which of its routes change data with no sign-in'));
+  const meta = { rule: 'AUZ-02', strength: 'MUST', cwe: ['CWE-862', 'CWE-306'], asvs: ['v5.0.0-8.2.1'], top10: ['A01:2025', 'A07:2025'] };
+  findings.push(...judgeApps(root, CHECK, meta, 'whether they change data with no sign-in', (r, unknown) => {
+    const hit = judge(r, unknown);
+    if (hit?.judged) judged++;
+    if (!hit?.e) return false;
+    const route = { file: r.file, line: r.line };
+    const how = hit.decoded ? 'the handler reads a token and never checks its signature, so anyone can write one'
+      : hit.reads ? 'the handler reads the caller\'s credentials, and a request without them, or with ones that are not good, still gets to it' : 'nothing on the route authenticates the caller';
+    report(r, hit.e, how, false, hit.e.file === r.file && hit.e.line === r.line ? [route] : [route, place(hit.e)]);
+    return true;
+  }));
+  findings.push(...notReadFindings(root, CHECK, meta, 'which of its routes change data with no sign-in'));
   return { findings, run: { judged, notes }, incomplete: gaps };
 }

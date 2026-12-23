@@ -49,6 +49,10 @@ import { projectOf } from '../lib/refs.js';
 import { closing, isPunct, isName, tokenize } from '../lib/js.js';
 import { perFile, decode } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
+import { judgeApps, ownWrites, answers, authAt, place, find } from '../lib/app/judge.js';
+import { specOf } from '../lib/app/known.js';
+import { needs } from '../lib/app/schema.js';
+import { isStr, keepEither, reaches, SIGN_IN } from '../lib/app/values.js';
 import { checked } from '../lib/extension.js';
 import { section as suffixSection, wildcardRuleOver } from '../lib/psl.js';
 
@@ -147,10 +151,77 @@ function admits(entry, suffix) {
   return lead[0] === '**' && lead.filter((l) => l === '*' || l === '**').length === 1 ? `any host under ${suffix}` : `hosts ${lead.slice(0, lead.length - suffix.split('.').length).length === 1 ? 'one label' : 'some labels'} under ${suffix}`;
 }
 
+const SESSION_CALL = /session|getAuth|getUser|currentUser|authenticate|validateRequest|^auth$|^handler$/i;
+// Whether what proves the caller travels by itself: a cookie, or all the
+// request's headers handed to a session library.
+function byCookie(auth, facts) {
+  if (facts.some((f) => f.is === 'auth' && f.cookie)) return true;
+  if (!auth.by) return false;
+  return !!find(auth.by, (w) => w.src?.in === 'cookie' || (w.src?.in === 'header' && w.src.path[0] === 'cookie') || w.session || (w.k === 'x' && w.call && SESSION_CALL.test(w.name ?? '') && (w.args ?? []).some((a) => find(a, (q) => !!q.cred || q.k === 'ctx' || q.k === 'hreq'))));
+}
+
+const NOTHING = (v) => v.k === 'c' && (v.v === undefined || v.v === null || v.v === '');
+const saysCsrf = reaches((w) => /csrf|xsrf/i.test(w.name ?? ''));
+const hasHeader = reaches((w) => w.src?.in === 'header');
+const headersIn = (v) => { const out = new Set(); find(v, (w) => { if (w.src?.in === 'header' && w.src.path[0]) out.add(w.src.path[0]); return false; }); return [...out]; };
+// Whether a form or a script on another site fails this test. A browser puts
+// Origin on such a request too, so only what it is held against counts; a
+// header of the app's own, and a JSON content type, it cannot send unasked.
+function stops(f) {
+  if (f.is === 'csrf') return true;
+  const sides = f.eq ?? (f.v ? [f.v] : []);
+  if (f.t && sides.some(saysCsrf)) return true;
+  if (!sides.some(hasHeader)) return false;
+  const present = f.eq ? f.t ? !f.eq.some(NOTHING) : f.eq.some(NOTHING) : f.t;
+  for (const v of sides) for (const h of headersIn(v)) {
+    const bare = v.src?.in === 'header';
+    const held = f.t && !(f.eq ? f.eq.some(NOTHING) : bare);
+    if (/^(?:origin|referer)$/.test(h) && held) return true;
+    if (h === 'sec-fetch-site' && (held || f.eq && !f.t && f.eq.some((q) => isStr(q) && q.v === 'cross-site'))) return true;
+    if (h === 'content-type' && held && [f.v, ...sides].some((q) => q && find(q, (w) => isStr(w) && /json/.test(w.v)))) return true;
+    if (h === 'authorization' && held) return true;
+    if (present && (/csrf|xsrf/.test(h) || /^x-(?!forwarded|real-ip|client-ip|request-id|vercel|cloud)/.test(h))) return true;
+  }
+  return false;
+}
+keepEither('csrf', (f) => (stops(f) ? f : null));
+function refusesOthers(facts, trace) {
+  if (facts.some(stops)) return true;
+  // A JSON body that must hold something: hono/validator reads it only from
+  // a request sent as JSON, which another site cannot send unasked.
+  return trace.events.some((e) => find(e.v, (w) => w.src?.in === 'body' && w.src.valid && !w.src.form && !w.src.path.length && needs(w.schema)));
+}
+// Kept for the sign-in itself, whichever route it happens on; and the GETs
+// that OAuth itself sends the browser to.
+const BOOKKEEPING = /session|handoff|nonce|oauth_?state|cache/i;
+const PROTOCOL = /\/(?:callback|authorize|oauth2?|oidc|saml|sso)(?:\/|$)/i;
+
 export function run(root) {
   const findings = [];
   const notes = [];
   const gaps = [];
+  const reads = (r, at, locations) => {
+    findings.push(finding({
+      specialist: 'kerckhoffs', check: CHECK, severity: 'error',
+      fingerprint: fingerprint(CHECK, r.file, `GET ${r.path}`),
+      message: `GET ${r.path} changes state (${at.file}:${at.line}) for the signed-in user, who is known by a cookie. Any page can trigger it with a link or an image tag, and the browser sends the cookie along; no forgery check can protect a GET. Make it a POST (or PUT, PATCH, DELETE) behind the app's forgery check, and keep GET for reads.`,
+      floor: 'security', detection: ['static'], rules: ['HDR-13'],
+      where: { endpoints: [{ method: 'GET', route: r.path }], locations },
+      extension: extension(locations, 'Change the route to POST (a form or fetch from the app), put it behind the forgery check, and make the GET show a page that asks for confirmation.'),
+    }));
+  };
+  const unguarded = (file, open) => {
+    const locations = open.map((r) => ({ file: r.file ?? file, line: r.line }));
+    const listed = open.slice(0, 6).map((r) => `${r.method} ${r.path}`).join(', ') + (open.length > 6 ? `, and ${open.length - 6} more` : '');
+    findings.push(finding({
+      specialist: 'kerckhoffs', check: CHECK, severity: 'error',
+      fingerprint: fingerprint(CHECK, file, 'unguarded'),
+      message: `${file}: the app knows the user by a cookie, and ${open.length === 1 ? 'this state-changing route accepts' : `these ${open.length} state-changing routes accept`} a request from any site: ${listed}. A page elsewhere can submit a form to ${open.length === 1 ? 'it' : 'them'}, and the browser sends the cookie along. Check every state-changing request before the routes: refuse when Sec-Fetch-Site is present and not same-origin (or the Origin is not yours), or require a custom header (forcing a CORS preflight) or an anti-forgery token. SameSite cookies are a second layer, not the check.`,
+      floor: 'security', detection: ['static'], rules: ['HDR-13'],
+      where: { endpoints: open.map((r) => ({ method: r.method === 'ALL' ? 'POST' : r.method, route: r.path })), locations },
+      extension: extension(locations, "Add one middleware before the routes that refuses POST, PUT, PATCH and DELETE requests whose Sec-Fetch-Site is present and not 'same-origin' (falling back to an Origin check), or that lack a custom header such as X-Requested-With, or an anti-forgery token. Keep SameSite=Lax on the session cookie as a second layer."),
+    }));
+  };
   const files = jsFiles(root);
   // Which projects authenticate by cookie.
   const cookieProjects = new Set();
@@ -184,14 +255,7 @@ export function run(root) {
         const w = writesIn(tokens, from, to);
         if (w < 0 || !authenticatedAt(r, uses, tokens, w)) continue;
         const locations = [{ file, line: r.line }, ...(tokens[w].line !== r.line ? [{ file, line: tokens[w].line }] : [])];
-        findings.push(finding({
-          specialist: 'kerckhoffs', check: CHECK, severity: 'error',
-          fingerprint: fingerprint(CHECK, file, `GET ${r.path}`),
-          message: `GET ${r.path} changes state (${file}:${tokens[w].line}) for the signed-in user, who is known by a cookie. Any page can trigger it with a link or an image tag, and the browser sends the cookie along; no forgery check can protect a GET. Make it a POST (or PUT, PATCH, DELETE) behind the app's forgery check, and keep GET for reads.`,
-          floor: 'security', detection: ['static'], rules: ['HDR-13'],
-          where: { endpoints: [{ method: 'GET', route: r.path }], locations },
-          extension: extension(locations, 'Change the route to POST (a form or fetch from the app), put it behind the forgery check, and make the GET show a page that asks for confirmation.'),
-        }));
+        reads({ path: r.path, file }, { file, line: tokens[w].line }, locations);
         continue;
       }
       if (!['POST', 'PUT', 'PATCH', 'DELETE', 'ALL'].includes(r.method) || guarded) continue;
@@ -199,16 +263,7 @@ export function run(root) {
       open.push(r);
     }
     if (!open.length) return;
-    const locations = open.map((r) => ({ file, line: r.line }));
-    const listed = open.slice(0, 6).map((r) => `${r.method} ${r.path}`).join(', ') + (open.length > 6 ? `, and ${open.length - 6} more` : '');
-    findings.push(finding({
-      specialist: 'kerckhoffs', check: CHECK, severity: 'error',
-      fingerprint: fingerprint(CHECK, file, 'unguarded'),
-      message: `${file}: the app knows the user by a cookie, and ${open.length === 1 ? 'this state-changing route accepts' : `these ${open.length} state-changing routes accept`} a request from any site: ${listed}. A page elsewhere can submit a form to ${open.length === 1 ? 'it' : 'them'}, and the browser sends the cookie along. Check every state-changing request before the routes: refuse when Sec-Fetch-Site is present and not same-origin (or the Origin is not yours), or require a custom header (forcing a CORS preflight) or an anti-forgery token. SameSite cookies are a second layer, not the check.`,
-      floor: 'security', detection: ['static'], rules: ['HDR-13'],
-      where: { endpoints: open.map((r) => ({ method: r.method === 'ALL' ? 'POST' : r.method, route: r.path })), locations },
-      extension: extension(locations, "Add one middleware before the routes that refuses POST, PUT, PATCH and DELETE requests whose Sec-Fetch-Site is present and not 'same-origin' (falling back to an Origin check), or that lack a custom header such as X-Requested-With, or an anti-forgery token. Keep SameSite=Lax on the session cookie as a second layer."),
-    }));
+    unguarded(file, open);
   });
   // A wildcard in serverActions.allowedOrigins hands Next.js's Origin check
   // to every host it matches: one finding per wildcard entry.
@@ -252,6 +307,32 @@ export function run(root) {
     }
   });
 
-  findings.push(...notReadFindings(root, CHECK, { rule: 'HDR-13', strength: 'MUST', cwe: ['CWE-352'], asvs: ['v5.0.0-3.5.1', 'v5.0.0-3.5.3'], top10: ['A01:2025'] }, 'whether its cookie-authenticated routes that change data refuse cross-site requests'));
+  const meta = { rule: 'HDR-13', strength: 'MUST', cwe: ['CWE-352'], asvs: ['v5.0.0-3.5.1', 'v5.0.0-3.5.3'], top10: ['A01:2025'] };
+  const byApp = new Map();
+  findings.push(...judgeApps(root, CHECK, meta, 'whether a request from another site can change data with the visitor\'s cookie', (r, unknown) => {
+    const { trace } = r;
+    if (r.method === 'GET' && !PROTOCOL.test(r.path)) for (const { e, i, op } of ownWrites(trace)) {
+      if (BOOKKEEPING.test(op.table ?? '')) continue;
+      const auth = authAt(trace, e.facts, i);
+      if (!auth.ok || !byCookie(auth, e.facts)) continue;
+      reads(r, e, [{ file: r.file, line: r.line }, ...(e.line !== r.line || e.file !== r.file ? [place(e)] : [])]);
+      return true;
+    }
+    if (!['POST', 'PUT', 'PATCH', 'DELETE', 'ALL'].includes(r.method)) return false;
+    for (const e of answers(trace)) {
+      // better-auth and Auth.js check the origin, or a token, themselves.
+      if (SIGN_IN.test(specOf(e.v) ?? '')) continue;
+      const auth = authAt(trace, e.facts);
+      if (auth.maybe) { unknown(auth.maybe); continue; }
+      if (!auth.ok || !byCookie(auth, e.facts) || refusesOthers(e.facts, trace)) continue;
+      if (!byApp.has(r.core)) byApp.set(r.core, []);
+      byApp.get(r.core).push(r);
+      return true;
+    }
+    return false;
+  }));
+  // One middleware on the app guards them all, wherever they are written.
+  for (const [core, open] of byApp) unguarded(core.file ?? open[0].file, open);
+  findings.push(...notReadFindings(root, CHECK, meta, 'whether its cookie-authenticated routes that change data refuse cross-site requests'));
   return { findings, run: { cookieProjects: cookieProjects.size, notes }, incomplete: gaps };
 }

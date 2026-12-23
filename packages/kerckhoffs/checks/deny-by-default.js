@@ -23,6 +23,9 @@ import { jsFiles, readJs, routesIn, middlewareOf, authMiddleware, guardAt } from
 import { closing, parts, isName, isPunct } from '../lib/js.js';
 import { perFile } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
+import { judgeApps, authAt, authIn, answers } from '../lib/app/judge.js';
+import { meetAll } from '../lib/app/values.js';
+import { apps } from '../lib/app/index.js';
 import { checked } from '../lib/extension.js';
 
 export const CHECK = 'deny-by-default';
@@ -46,10 +49,38 @@ function protectedLists(tokens) {
   return out;
 }
 
+// Paths meant for a caller nobody knows yet.
+const PUBLIC = /^\/?$|^\/?\*$|(?:^|\/)(?:health\w*|healthz|livez|readyz|ready|live|status|ping|version|info|robots\.txt|favicon\.ico|sitemap[\w.-]*|manifest[\w.-]*|\.well-known|docs?|doc|reference|scalar|swagger[\w.-]*|openapi[\w.-]*|ui|assets|static|public|images?|css|js|fonts|log-?in|log-?out|sign-?in|sign-?up|sign-?out|register|auth|oauth2?|sso|callback|otp|magic-?link|forgot-?password|reset-?password|verify[\w-]*|refresh|token|webhooks?|hooks?|metrics|contact|waitlist|newsletter|subscribe|error|not-?found)(?:\/|$)/i;
+
 export function run(root) {
   const findings = [];
   const notes = [];
   const gaps = [];
+  const report = (file, key, how, open, locations) => {
+    const listed = open.slice(0, 5).map((r) => `${r.method} ${r.path} (line ${r.line})`).join(', ') + (open.length > 5 ? `, and ${open.length - 5} more` : '');
+  findings.push(finding({
+    specialist: 'kerckhoffs',
+    check: CHECK,
+    severity: 'error',
+    fingerprint: fingerprint(CHECK, file, ...key),
+    message: `${file}: ${how}, so every other route starts open, including the next one anyone adds. Open now, with no auth of their own: ${listed}. Turn it round: authenticate every request, and list the few public paths (sign-in, sign-up, the public catalogue, webhooks with their own signature check) as the exceptions.`,
+    floor: 'security',
+    detection: ['config'],
+    rules: ['AUZ-04'],
+    where: { endpoints: open.map((r) => ({ method: r.method === 'ALL' ? 'GET' : r.method, route: r.path })), locations },
+    extension: checked({
+      strength: 'MUST',
+      cwe: ['CWE-862'],
+      asvs: ['v5.0.0-8.2.1'],
+      top10: ['A01:2025'],
+      fix: {
+        kind: 'guided',
+        locations,
+        note: 'Mount the auth middleware on every path (app.use(requireUser) before the routes, or a check that skips only a short list of public paths), so a route is closed unless it is listed as public. Then confirm each route named here is meant to be public, and add it to that list if it is.',
+      },
+    }, file),
+  }));
+  };
   for (const file of jsFiles(root)) perFile(gaps, file, () => {
     const read = readJs(root, file, notes);
     if (!read) return;
@@ -72,33 +103,33 @@ export function run(root) {
       && guardAt(tokens, r.handler.from, r.handler.to) < 0);
     if (!open.length) return;
     const locations = [shape.at, ...open.map((r) => ({ file, line: r.line }))];
-    const listed = open.slice(0, 5).map((r) => `${r.method} ${r.path} (line ${r.line})`).join(', ') + (open.length > 5 ? `, and ${open.length - 5} more` : '');
     const how = shape.kind === 'list'
       ? `the middleware asks for a session only on the paths in ${shape.name} (${shape.prefixes.join(', ')})`
       : `auth middleware is mounted on ${shape.prefixes.join(', ')} only`;
-    findings.push(finding({
-      specialist: 'kerckhoffs',
-      check: CHECK,
-      severity: 'error',
-      fingerprint: fingerprint(CHECK, file, shape.kind, shape.name ?? shape.prefixes.join(',')),
-      message: `${file}: ${how}, so every other route starts open, including the next one anyone adds. Open now, with no auth of their own: ${listed}. Turn it round: authenticate every request, and list the few public paths (sign-in, sign-up, the public catalogue, webhooks with their own signature check) as the exceptions.`,
-      floor: 'security',
-      detection: ['config'],
-      rules: ['AUZ-04'],
-      where: { endpoints: open.map((r) => ({ method: r.method === 'ALL' ? 'GET' : r.method, route: r.path })), locations },
-      extension: checked({
-        strength: 'MUST',
-        cwe: ['CWE-862'],
-        asvs: ['v5.0.0-8.2.1'],
-        top10: ['A01:2025'],
-        fix: {
-          kind: 'guided',
-          locations,
-          note: 'Mount the auth middleware on every path (app.use(requireUser) before the routes, or a check that skips only a short list of public paths), so a route is closed unless it is listed as public. Then confirm each route named here is meant to be public, and add it to that list if it is.',
-        },
-      }, file),
-    }));
+    report(file, [shape.kind, shape.name ?? shape.prefixes.join(',')], how, open, locations);
   });
-  findings.push(...notReadFindings(root, CHECK, { rule: 'AUZ-04', strength: 'MUST', cwe: ['CWE-862'], asvs: ['v5.0.0-8.2.1'], top10: ['A01:2025'] }, 'whether its routes need a signed-in caller by default'));
+  const meta = { rule: 'AUZ-04', strength: 'MUST', cwe: ['CWE-862'], asvs: ['v5.0.0-8.2.1'], top10: ['A01:2025'] };
+  const cores = new Map();
+  findings.push(...judgeApps(root, CHECK, meta, 'whether they need a signed-in caller by default', (r, unknown) => {
+    if (!cores.has(r.core)) cores.set(r.core, []);
+    const at = authAt(r.trace, meetAll(answers(r.trace).map((e) => e.facts)));
+    cores.get(r.core).push({ r, at });
+    if (at.maybe) unknown(at.maybe);
+  }));
+  for (const [core, list] of cores) {
+    const gates = new Map();
+    for (const { r } of list) for (const [e, facts] of r.trace.gates) if (e.kind === 'use' && authIn(facts)) gates.set(e, facts);
+    if (!gates.size) continue;
+    const open = list.filter(({ r, at }) => at.none && !r.trace.onlyPasses && !PUBLIC.test(r.path)).map(({ r }) => r);
+    if (!open.length) continue;
+    // A path nobody wrote: closed, unless the app starts open.
+    const methods = [...new Set(open.map((r) => (r.method === 'ALL' ? 'POST' : r.method)))];
+    if (methods.every((m) => { const t = apps(root).unlisted(core, m); const a = authAt(t, meetAll(answers(t).map((e) => e.facts))); return !answers(t).length || a.ok || a.maybe; })) continue;
+    const [first] = gates.keys();
+    const paths = [...new Set([...gates.keys()].map((e) => e.path ?? e.shown))];
+    const every = paths.some((p) => /^\/?\*$/.test(p ?? ''));
+    report(first.file, [every ? 'list' : 'mounts', paths.join(',')], every ? `the middleware at ${first.file}:${first.line} asks for a signed-in caller on some paths and lets the rest by` : `auth middleware is mounted on ${paths.slice(0, 6).join(', ')}${paths.length > 6 ? ` and ${paths.length - 6} more` : ''} only`, open, [{ file: first.file, line: first.line }, ...open.map((r) => ({ file: r.file, line: r.line }))]);
+  }
+  findings.push(...notReadFindings(root, CHECK, meta, 'whether its routes need a signed-in caller by default'));
   return { findings, run: { notes }, incomplete: gaps };
 }

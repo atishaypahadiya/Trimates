@@ -1,0 +1,249 @@
+// The values lib/app/evaluate.js computes with. Each is a plain object with
+// k, its kind:
+//   c     a constant: v is a string, number, boolean, null or undefined
+//   tpl   text with holes: parts, each a string or a value
+//   arr   items, and open when it may hold more than them
+//   obj   props (Map), spread (values spread in that are not known), cls
+//   fn    a function of the project: node, env, mod, self
+//   nat   a function this reader knows: call(ev, args, node, self)
+//   cls   a class of the project
+//   p     a promise of v: truthy, and it tells nothing until it is awaited
+//   any   one of alts, [{ v, facts }], facts being what holds when it is v
+//   x     anything else, described by where it came from: src (the request's
+//         input), ext (a package's export), recv and name and args (a call
+//         or a member), deps (what it was computed from), err (a caught
+//         error), why (what could not be followed)
+// A framework's reader adds kinds of its own (app, ctx).
+
+// Packages that serve sign-in themselves.
+export const SIGN_IN = /^(?:better-auth|next-auth|@supabase\/.*|@clerk\/.*|@hono\/auth-js|@auth\/.*|firebase.*|@workos-inc\/.*|@auth0\/.*|auth0|@kinde-oss\/.*|@stytch\/.*|stytch|@openauthjs\/.*)(?:\/.*)?$/;
+
+let next = 1;
+// A syntax node's own number: its id field is the name it declares.
+const nodes = new WeakMap();
+export const nodeId = (n) => { if (!nodes.has(n)) nodes.set(n, next++); return nodes.get(n); };
+export const idOf = (v) => (v.k === 'c' ? `c${typeof v.v}:${v.v}` : (v.id ??= next++));
+
+export const con = (v) => ({ k: 'c', v });
+export const UNDEF = con(undefined);
+export const NULL = con(null);
+export const x = (props) => ({ k: 'x', ...props });
+export const nat = (name, call, props) => ({ k: 'nat', name, call, ...props });
+// When a thing that can be written to was made, so that a function's own
+// things can be told from what it was given.
+let clock = 0;
+export const now = () => clock;
+export const born = (o) => { o.born = ++clock; return o; };
+export const obj = (entries = [], more) => born({ k: 'obj', props: born(new Map(entries)), spread: [], ...more });
+export const arr = (items, open = false) => born({ k: 'arr', items, open });
+export const promise = (v) => (v.k === 'p' ? v : { k: 'p', v });
+export const settled = (v) => (v.k === 'p' ? settled(v.v) : v);
+export const isStr = (v) => v?.k === 'c' && typeof v.v === 'string';
+
+export const ALTS = 12;
+
+// One of several values. Facts are kept per alternative, so a later test of
+// the value brings back what was known when it was chosen.
+export function any(alts) {
+  const out = [];
+  const seen = new Map();
+  for (const a of alts.flatMap((a) => (a.v.k === 'any' ? a.v.alts.map((b) => ({ v: b.v, facts: union(a.facts, b.facts) })) : [a]))) {
+    const id = idOf(a.v);
+    const had = seen.get(id);
+    if (had) had.facts = meet(had.facts, a.facts);
+    else { const c = { v: a.v, facts: a.facts }; seen.set(id, c); out.push(c); }
+  }
+  // let diff = 0; for (...) diff |= a[i] ^ b[i]: the comparison, whose loop
+  // is taken to run.
+  if (out.length === 2) { const sum = out.find((a) => a.v.k === 'x' && a.v.op === '|')?.v; if (sum && out.some((a) => a.v.k === 'c' && a.v.v === 0 && (sum.deps[0] === a.v || sum.deps[0].v === 0))) return sum; }
+  if (out.length === 1) return out[0].v;
+  // Answers are never multiplied by one another, so all of them are kept.
+  const rest = out.filter((a) => a.v.k !== 'resp');
+  if (rest.length > ALTS) {
+    const many = x({ name: 'one of many values', deps: rest.map((a) => a.v), why: null });
+    return rest.length === out.length ? many : { k: 'any', alts: [...out.filter((a) => a.v.k === 'resp'), { v: many, facts: meetAll(rest.map((a) => a.facts)) }] };
+  }
+  return { k: 'any', alts: out };
+}
+export const alts = (v) => (v.k === 'any' ? v.alts : [{ v, facts: NONE }]);
+
+// ---- Facts ----
+// What is known on the path being run: [{ key, ... }], each one of
+//   { v, t }        v is truthy (t) or falsy
+//   { eq, t }       the two values of eq are equal, or are not
+//   { inst, of, t } a value is an instance of a class
+//   { is, ... }     something a middleware established (is: 'auth', ...)
+
+// A list of them only ever grows from another, and two of them mostly share
+// how they began: kept as a chain, joining two costs what differs.
+class Facts {
+  constructor(up, f) { this.up = up; this.f = f; this.length = up ? up.length + 1 : 0; this.keys = null; }
+  *[Symbol.iterator]() { const all = []; for (let at = this; at.up; at = at.up) all.push(at.f); for (let i = all.length - 1; i >= 0; i--) yield all[i]; }
+  has(key) {
+    let far = 0;
+    for (let at = this; at.up; at = at.up) {
+      if (at.keys) return at.keys.has(key);
+      if (at.f.key === key) return true;
+      if (++far > 40) { at.keys = new Set(); for (let q = at; q.up; q = q.up) { if (q.keys !== at.keys && q.keys) { for (const k of q.keys) at.keys.add(k); break; } at.keys.add(q.f.key); } return at.keys.has(key); }
+    }
+    return false;
+  }
+  plus(list) { let at = this; for (const f of list) if (!at.has(f.key)) at = new Facts(at, f); return at; }
+  // The facts after an earlier list this one grew from, oldest first.
+  since(up) { const out = []; for (let at = this; at !== up; at = at.up) out.push(at.f); return out.reverse(); }
+  map(f) { return [...this].map(f); }
+  filter(f) { return [...this].filter(f); }
+  some(f) { for (let at = this; at.up; at = at.up) if (f(at.f)) return true; return false; }
+  every(f) { return !this.some((q) => !f(q)); }
+  find(f) { for (const q of this) if (f(q)) return q; return undefined; }
+  flatMap(f) { return [...this].flatMap(f); }
+}
+function shared(a, b) {
+  while (a !== b) { if (a.length >= b.length && a.up) a = a.up; else if (b.up) b = b.up; else return NONE; }
+  return a;
+}
+export const NONE = new Facts(null, null);
+export const fact = (f) => ({ ...f, key: f.is ? `${f.is}:${f.key ?? f.how ?? ''}` : f.eq ? `e${f.eq.map(idOf).sort().join('=')}:${f.t}` : f.inst ? `i${idOf(f.inst)}:${idOf(f.of)}:${f.t}` : `v${idOf(f.v)}:${f.t}` });
+// What a fact shows, by kind, for the joins that lose the fact itself:
+// shows(f) is { key, ... } or null.
+const kinds = new Map();
+export const keepEither = (kind, shows) => { const seen = new WeakMap(); kinds.set(kind, (f) => { if (!seen.has(f)) seen.set(f, shows(f)); return seen.get(f); }); };
+
+// Joining two branches asks for the same pair once for every variable.
+const pairs = (f) => {
+  const kept = new WeakMap();
+  return (a, b) => {
+    if (!kept.has(a)) kept.set(a, new WeakMap());
+    const by = kept.get(a);
+    if (!by.has(b)) by.set(b, f(a, b));
+    return by.get(b);
+  };
+};
+const both = pairs((a, b) => a.plus(b.since(shared(a, b))));
+const common = pairs((a, b) => {
+  const up = shared(a, b);
+  if (up === a || up === b) return up;
+  const [mine, theirs] = [a.since(up), b.since(up)];
+  let both = up.plus(mine.filter((f) => b.has(f.key)));
+  // A token or a signature: known either way, though by neither alone.
+  for (const [kind, shows] of kinds) {
+    const [p, q] = [mine, theirs].map((l) => l.map((f) => shows(f)).find(Boolean));
+    if (p && q && !(p.empty && q.empty) && !both.some((f) => { const s = shows(f); return s && !s.empty; })) both = both.plus([fact({ is: kind, how: 'either', key: [p, q].map((w) => w.key).join('/'), ways: [p, q] })]);
+  }
+  return both;
+});
+const listed = (a) => (a instanceof Facts ? a : NONE.plus(a));
+export function union(a, b) {
+  if (a === b || !b.length) return a;
+  if (!(b instanceof Facts)) return listed(a).plus(b);
+  return a.length ? both(listed(a), b) : b;
+}
+export function meet(a, b) {
+  if (a === b || !a.length) return a;
+  if (!b.length) return b;
+  return common(listed(a), listed(b));
+}
+export const meetAll = (lists) => (lists.length ? lists.reduce(meet) : NONE);
+
+// true, false, or null when it could be either.
+export function truth(v) {
+  switch (v.k) {
+    case 'c': return !!v.v;
+    case 'tpl': return v.parts.some((p) => typeof p === 'string' && p) ? true : null;
+    case 'any': { const all = v.alts.map((a) => truth(a.v)); return all.every((t) => t === true) ? true : all.every((t) => t === false) ? false : null; }
+    case 'x': return v.always ?? null;
+    default: return true;
+  }
+}
+
+// Text: constants joined, holes kept.
+export function text(parts) {
+  const out = [];
+  const add = (p) => { if (typeof p === 'string') { if (typeof out.at(-1) === 'string') out[out.length - 1] += p; else out.push(p); } else out.push(p); };
+  for (const p of parts) {
+    if (typeof p === 'string') add(p);
+    else if (p.k === 'c') add(String(p.v));
+    else if (p.k === 'tpl') p.parts.forEach(add);
+    else add(p);
+  }
+  return out.every((p) => typeof p === 'string') ? con(out.join('')) : { k: 'tpl', parts: out };
+}
+// Whether a text with holes could be this one.
+export function could(v, s) {
+  if (v.k !== 'tpl') return true;
+  const re = v.parts.map((p) => (typeof p !== 'string' ? (p.src?.in === 'param' ? '[^/]+' : '[^]*') : p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))).join('');
+  return new RegExp(`^${re}$`).test(s);
+}
+export const shape = (v) => (isStr(v) ? v.v : v?.k === 'tpl' ? v.parts.map((p) => (typeof p === 'string' ? p : '${}')).join('') : null);
+
+// Every value a value is made of, itself included, each once; stop(v) true
+// keeps the walk from going inside v.
+// reaches(f)(v): whether something v is made of is f, at any depth, not
+// looking inside what stop names. A walk that finds nothing answers for
+// every value it passed, so values that share their parts share the work.
+export function reaches(f, stop = null) {
+  const clean = new WeakSet();
+  const holding = new WeakSet();
+  return (v) => {
+    if (!v || clean.has(v)) return false;
+    const seen = new Set();
+    const open = [v];
+    while (open.length) {
+      const at = open.pop();
+      if (!at || seen.has(at) || clean.has(at)) continue;
+      if (holding.has(at) || f(at)) { holding.add(v); return true; }
+      seen.add(at);
+      if (!stop?.(at)) inside(at, open);
+    }
+    for (const w of seen) clean.add(w);
+    return false;
+  };
+}
+// Whether a value holds anything of the request, a proof or a secret of the
+// caller, or a caught error: most do not, and need no other question.
+export const holdsAny = reaches((v) => v.src || v.cred || v.verified || v.session || v.err || v.k === 'ctx' || v.k === 'hreq');
+
+export function* within(v, stop = null) {
+  if (!v) return;
+  const seen = new Set();
+  const open = [v];
+  while (open.length && seen.size <= 4000) {
+    const at = open.pop();
+    if (!at || seen.has(at)) continue;
+    seen.add(at);
+    yield at;
+    if (stop?.(at)) continue;
+    const from = open.length;
+    inside(at, open);
+    for (let i = from, j = open.length - 1; i < j; i++, j--) { const t = open[i]; open[i] = open[j]; open[j] = t; }
+  }
+}
+function inside(v, out) {
+  switch (v.k) {
+    case 'tpl': for (const p of v.parts) if (typeof p !== 'string') out.push(p); break;
+    case 'arr': out.push(...v.items); break;
+    case 'obj': out.push(...v.props.values(), ...v.spread); break;
+    case 'p': out.push(v.v); break;
+    case 'any': for (const a of v.alts) out.push(a.v); break;
+    case 'resp': if (v.body) out.push(v.body); break;
+    case 'x':
+      if (v.recv) out.push(v.recv);
+      if (v.args) out.push(...v.args);
+      if (v.deps) out.push(...v.deps);
+      if (v.props) out.push(...v.props.values());
+      break;
+    default:
+  }
+}
+
+// The names a call or member is reached by, root first: db.insert(t).values(b)
+// is [{ name: 'db' }, { name: 'insert', args }, { name: 'values', args }].
+export function chain(v) {
+  const out = [];
+  for (let at = v; at; at = at.recv) {
+    if (at.k !== 'x') { out.push({ name: at.name ?? null, v: at }); break; }
+    out.push({ name: at.name ?? null, args: at.args ?? null, v: at });
+  }
+  return out.reverse();
+}
+export const root = (v) => { let at = v; while (at?.k === 'x' && at.recv) at = at.recv; return at; };

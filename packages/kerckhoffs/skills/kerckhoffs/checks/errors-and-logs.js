@@ -40,6 +40,9 @@ import { OUTPUT_DIRS } from '../lib/refs.js';
 import { tokenize, isName, isPunct, closing, parts, flat } from '../lib/js.js';
 import { perFile, decode } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
+import { judgeApps, place, find } from '../lib/app/judge.js';
+import { alts, settled, isStr, keepEither } from '../lib/app/values.js';
+import { apps } from '../lib/app/index.js';
 import { checked } from '../lib/extension.js';
 
 export const CHECKS = ['error-detail', 'debug-mode', 'secret-in-log'];
@@ -52,6 +55,7 @@ const CODE = /\.(?:[cm]?[jt]s|[jt]sx)$/;
 const TESTY = /(?:^|\/)(?:tests?|__tests__|spec|specs|fixtures?|examples?|samples?|e2e|cypress|mocks?|__mocks__|stories)\/|[._-](?:test|tests|spec|stories)\.[a-z]+$|\.d\.ts$/i;
 const outside = (f) => !f.split('/').some((p) => OUTPUT_DIRS.has(p));
 const LEAKY = new Set(['stack', 'message', 'detail', 'sql', 'query', 'hint', 'where', 'sqlMessage', 'cause']);
+const YES_NO = new Set(['some', 'every', 'includes', 'startsWith', 'endsWith', 'test', 'has', '!']);
 const CLIENT_SAFE = new Set(['issues', 'flatten', 'format', 'errors', 'status', 'statusCode', 'code', 'name', 'expose']);
 const SECRET_NAME = /^(?:password|passwd|pwd|pass|token|accessToken|access_token|refreshToken|refresh_token|idToken|secret|clientSecret|apiKey|api_key|apikey|authorization|cookie|cookies|session|sessionId|session_id|sid|jwt|otp|privateKey|private_key)$/i;
 const MASK = /mask|redact|hash|scrub|truncate|censor|obfuscate|present/i;
@@ -64,6 +68,7 @@ export function run(root) {
   const notes = [];
   const gaps = [];
   const counts = {};
+  const { followed, leaks } = leaksOf(root);
   const push = (check, file, loc, message, note, detection = 'static') => {
     const m = META[check];
     const key = `${check}|${file}`;
@@ -83,7 +88,7 @@ export function run(root) {
     try { tokens = tokenize(text, { jsx: /x$/.test(file) }); } catch (e) {
       try { tokens = tokenize(text, { jsx: true }); } catch { notes.push(`${file}: not read as JavaScript (${e.message})`); return; }
     }
-    errorDetail(file, tokens, push);
+    errorDetail(file, tokens, push, followed.get(file));
     secretInLog(file, tokens, push);
     for (let i = 0; i < tokens.length; i++) {
       if (isName(tokens[i], 'errorhandler') && isPunct(tokens[i + 1], '(') && isPunct(tokens[i - 1], '(') && isName(tokens[i - 2], 'use')) {
@@ -94,8 +99,65 @@ export function run(root) {
     }
   });
   debugConfig(root, push, gaps);
-  findings.push(...notReadFindings(root, 'error-detail', { ...META['error-detail'], strength: 'SHOULD' }, 'errors its routes send back other than through json(), send(), end() or new Response()'));
+  for (const l of leaks) sayLeak(push, l.at, l.verb, l.leak);
+  const meta = { ...META['error-detail'], strength: 'SHOULD' };
+  findings.push(...judgeApps(root, 'error-detail', meta, 'whether they send a caught error back', (r, unknown) => { if (r.trace.opaque) unknown(r.trace.opaque); }));
+  findings.push(...notReadFindings(root, 'error-detail', meta, 'errors its routes send back other than through json(), send(), end() or new Response()'));
   return { findings, run: { notes }, incomplete: gaps };
+}
+
+const DEV = /^(?:dev|development|test|local|debug|staging|preview)$/i;
+const inDevelopment = (facts) => facts.some((f) => f.eq && f.eq.some((v) => find(v, (w) => w.env)) && f.eq.some((v) => isStr(v) && (f.t ? DEV.test(v.v) : /^prod/i.test(v.v))))
+  || facts.some((f) => f.v && f.t && f.v.k === 'x' && f.v.recv?.env && /debug|dev/i.test(f.v.name ?? ''));
+// An error the project raises for the caller to read.
+const raisedBy = (f, v) => (f.inst ? f.t && !(f.of.glob && f.of.name === 'Error') && (f.inst === v || f.inst.k === 'any' && f.inst.alts.some((a) => a.v === v))
+  : f.is === 'raised' ? f.ways.every((w) => raisedBy(w, v))
+    : !!f.eq && f.t && f.eq.some((q) => q.recv === v && ['name', 'code', '_tag', 'type'].includes(q.name)) && f.eq.some(isStr));
+const raised = (facts, v) => facts.some((f) => raisedBy(f, v));
+// if (e instanceof NotFound || e instanceof Denied)
+keepEither('raised', (f) => (f.inst && f.t || f.is === 'raised' ? f : null));
+
+// The caught error an answer's body holds: err.message, err; or null.
+function leakOf(body, facts) {
+  if (inDevelopment(facts)) return null;
+  const walk = (value, held, depth) => {
+    if (depth > 12) return null;
+    for (const { v, facts: more } of alts(settled(value))) {
+      const known = [...held, ...more];
+      if (inDevelopment(known)) continue;
+      if (v.k === 'obj') { for (const p of [...v.props.values(), ...v.spread]) { const l = walk(p, known, depth + 1); if (l) return l; } continue; }
+      if (v.k === 'arr') { for (const p of v.items) { const l = walk(p, known, depth + 1); if (l) return l; } continue; }
+      if (v.k === 'tpl') { for (const p of v.parts) if (typeof p !== 'string') { const l = walk(p, known, depth + 1); if (l) return l; } continue; }
+      if (v.k !== 'x') continue;
+      if (v.recv?.err && !v.args) { if (LEAKY.has(v.name) && !raised(known, v.recv)) return `${v.recv.name ?? 'err'}.${v.name}`; continue; }
+      if (v.err) { if (!raised(known, v)) return v.name && v.name !== 'err' ? v.name : 'the caught error'; continue; }
+      if (v.when || YES_NO.has(v.name)) continue;
+      if (v.conv || v.pure) for (const p of [...(v.deps ?? []), ...(v.recv ? [v.recv] : [])]) { const l = walk(p, known, depth + 1); if (l) return l; }
+    }
+    return null;
+  };
+  return walk(body, [...facts], 0);
+}
+
+// What the followed routes and error handlers send back of an error, and
+// the lines they answer at.
+function leaksOf(root) {
+  const followed = new Map();
+  const leaks = new Map();
+  const found = apps(root);
+  for (const t of [...found.routes.flatMap((r) => [r.trace, ...(r.also ?? []).map((a) => a.trace)]), ...found.errors.map((e) => e.trace)]) for (const e of t.events) {
+    const body = e.type === 'respond' ? e.v.body : e.type === 'throw' && e.v.error === 'HTTPException' ? e.v.props?.get('message') : null;
+    if (e.type !== 'respond' && !body) continue;
+    if (!t.spent) { if (!followed.has(e.file)) followed.set(e.file, new Set()); followed.get(e.file).add(e.line); }
+    const leak = body && leakOf(body, e.facts);
+    if (leak && !leaks.has(`${e.file}:${e.line}`)) leaks.set(`${e.file}:${e.line}`, { at: e, verb: 'sends', leak });
+  }
+  return { followed, leaks: [...leaks.values()] };
+}
+
+function sayLeak(push, at, verb, leak) {
+  push('error-detail', at.file, place(at), `${at.file}:${at.line} ${verb} ${leak} to the client. Error text names the query, the table, the file and the framework, and a stack trace maps the server's code: it tells an attacker where to aim. Log the error on the server with a reference id, and answer with a generic message and that id.`,
+    "Replace the body with a generic message and a reference: const ref = crypto.randomUUID(); console.error(ref, err); res.status(500).json({ error: 'Something went wrong', ref }). Send details only for errors you raise for the client on purpose (validation), never for caught ones.");
 }
 
 function errorNames(tokens) {
@@ -133,7 +195,7 @@ function leakIn(args, names) {
 // to the browser.
 const hasActions = (tokens) => tokens.some((t, i) => t.type === 'str' && t.value === 'use server' && (i === 0 || isPunct(tokens[i - 1], '{')));
 
-function errorDetail(file, tokens, push) {
+function errorDetail(file, tokens, push, followed = null) {
   const names = errorNames(tokens);
   if (!names.size) return;
   const found = [];
@@ -173,8 +235,9 @@ function errorDetail(file, tokens, push) {
     }
   }
   for (const { t, leak, verb } of found) {
-    push('error-detail', file, { line: t.line, column: t.column }, `${file}:${t.line} ${verb} ${leak} to the client. Error text names the query, the table, the file and the framework, and a stack trace maps the server's code: it tells an attacker where to aim. Log the error on the server with a reference id, and answer with a generic message and that id.`,
-      "Replace the body with a generic message and a reference: const ref = crypto.randomUUID(); console.error(ref, err); res.status(500).json({ error: 'Something went wrong', ref }). Send details only for errors you raise for the client on purpose (validation), never for caught ones.");
+    // Followed as an answer of a route, which says more than its words do.
+    if (followed?.has(t.line)) continue;
+    sayLeak(push, { file, line: t.line, column: t.column }, verb, leak);
   }
 }
 

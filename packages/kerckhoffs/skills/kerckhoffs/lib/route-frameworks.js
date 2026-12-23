@@ -17,6 +17,7 @@ import { decode } from './isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
 import { checked } from './extension.js';
 import { currentScan } from './scope.js';
+import { apps } from './app/index.js';
 
 export const READ = [
   { id: 'express', name: 'Express', packages: ['express'] },
@@ -28,11 +29,15 @@ export const READ = [
 // src/routes serves no routes); the others register routes in code, so
 // depending on them is enough.
 const has = (...dirs) => (dir) => dirs.some((d) => existsSync(join(dir, d)));
+// A framework lib/app/ reads is left here for a project that depends on it
+// and has no file that uses it: its server may be written somewhere this
+// scan does not look.
+const read = (root, project) => apps(root).projects.has(project);
 export const NOT_READ = [
   { id: 'next-pages', name: 'the Next.js Pages Router (pages/api)', packages: ['next'], when: has('pages/api', 'src/pages/api') },
   { id: 'fastify', name: 'Fastify', packages: ['fastify'] },
   { id: 'koa', name: 'Koa', packages: ['koa', '@koa/router', 'koa-router'] },
-  { id: 'hono', name: 'Hono', packages: ['hono'] },
+  { id: 'hono', name: 'Hono', packages: ['hono'], unless: read },
   { id: 'nestjs', name: 'NestJS', packages: ['@nestjs/core'] },
   { id: 'hapi', name: 'hapi', packages: ['@hapi/hapi'] },
   { id: 'elysia', name: 'Elysia', packages: ['elysia'] },
@@ -123,9 +128,9 @@ export function unreadFrameworks(root) {
     const dir = posix.dirname(file) === '.' ? '' : posix.dirname(file);
     for (const f of NOT_READ) {
       const pkgName = f.packages.find((p) => deps.has(p));
-      if (!pkgName || (f.when && !f.when(join(root, dir)))) continue;
+      if (!pkgName || (f.when && !f.when(join(root, dir))) || f.unless?.(root, dir || '.')) continue;
       const at = text.indexOf(`"${pkgName}"`);
-      out.push({ project: dir || '.', file, line: at < 0 ? 1 : text.slice(0, at).split('\n').length, id: f.id, name: f.name, package: pkgName });
+      out.push({ project: dir || '.', file, line: at < 0 ? 1 : text.slice(0, at).split('\n').length, id: f.id, name: f.name, package: pkgName, ...(f.unless ? { unseen: true } : {}) });
     }
   }
   out.push(...unreadLanguages(root));
@@ -145,7 +150,9 @@ export function notReadFindings(root, check, meta, says) {
     return finding({
       specialist: 'kerckhoffs', check, severity: 'info',
       fingerprint: fingerprint(check, 'not-read', u.project, u.id),
-      message: `Routes in ${u.name} are not read: ${u.file}:${u.line} ${u.package ? `depends on ${u.package}` : u.says}, and ${check} did not judge ${says}. Nothing here says they are safe: check them by hand until Kerckhoffs reads ${u.name}.`,
+      message: u.unseen
+        ? `No ${u.name} route was found in ${u.project === '.' ? 'this project' : u.project}, and ${u.file}:${u.line} depends on ${u.package}: ${check} did not judge ${says}. If it serves requests, its code is somewhere this scan does not read.`
+        : `Routes in ${u.name} are not read: ${u.file}:${u.line} ${u.package ? `depends on ${u.package}` : u.says}, and ${check} did not judge ${says}. Nothing here says they are safe: check them by hand until Kerckhoffs reads ${u.name}.`,
       floor: 'security', detection: ['static'], rules: [meta.rule], where: { locations },
       extension: checked({ strength: meta.strength, cwe: meta.cwe, ...(meta.asvs ? { asvs: meta.asvs } : {}), top10: meta.top10, notJudged: { what: 'routes', framework: u.name } }, u.file),
     });

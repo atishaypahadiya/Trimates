@@ -27,6 +27,10 @@ import { definitionsIn, usedIn, consumesIn, headersRead, spoofedNames, LIMIT_NAM
 import { isPunct, isName } from '../lib/js.js';
 import { perFile } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
+import { judgeApps, operations, limitedAt, limiterCalls, authAt, adminAt, answers, handsOver, onCloudflare, endpointOf, place, find } from '../lib/app/judge.js';
+import { chain, settled, isStr, meetAll, SIGN_IN } from '../lib/app/values.js';
+import { apps } from '../lib/app/index.js';
+import { specOf } from '../lib/app/known.js';
 import { checked } from '../lib/extension.js';
 
 export const CHECKS = ['auth-rate-limit', 'limiter-unmounted', 'limiter-spoofable-key', 'costly-unlimited'];
@@ -59,6 +63,127 @@ function costlyIn(tokens, from, to) {
   }
   return null;
 }
+
+const SAYS = {
+  'auth-rate-limit': 'whether its sign-in, sign-up and reset routes are rate-limited',
+  'limiter-unmounted': 'whether its limiters are applied to routes',
+  'limiter-spoofable-key': 'whether its routes key a limit on a header the client sets',
+  'costly-unlimited': 'whether its routes that send email or SMS or call a paid API are limited',
+};
+
+const PAID_HOST = /api\.(?:openai|anthropic|mistral|cohere|groq|together|perplexity|replicate|deepseek|x)\.(?:com|ai|xyz)|generativelanguage\.googleapis|openrouter\.ai|api\.(?:resend|sendgrid|postmarkapp|mailgun|twilio|brevo)\.com|api\.elevenlabs\.io|fal\.run/;
+const PAID_PACKAGE = /^(?:openai|@anthropic-ai\/sdk|@google\/(?:genai|generative-ai)|groq-sdk|@mistralai\/mistralai|cohere-ai|replicate|resend|twilio|nodemailer|@sendgrid\/mail|postmark|mailgun\.js|@aws-sdk\/client-(?:ses|sesv2|sns|bedrock-runtime))$/;
+const PAID_CALL = /^(?:send|sendMail|sendEmail|create|stream|parse|run|generate|generateContent|generateContentStream|chat|complete|embed|messages)$/;
+function costs(v) {
+  const links = chain(v);
+  const name = links.slice(-2).map((l) => l.name).filter(Boolean).join('.');
+  for (const [re, what] of COSTLY) if (re.test(name) || re.test(v.name ?? '')) return { name, what };
+  if (links.some((l) => l.v.env) && links.at(-2)?.name === 'AI' && v.name === 'run') return { name, what: 'runs a paid AI model' };
+  const spec = specOf(v);
+  if (spec && PAID_PACKAGE.test(spec) && !v.made && PAID_CALL.test(v.name ?? '')) return { name, what: /mail|resend|twilio|postmark|ses|sns/.test(spec) ? 'sends a message' : 'calls a paid AI API' };
+  if (v.name === 'fetch' && !v.recv) {
+    const to = find(v.args?.[0], (w) => (isStr(w) && PAID_HOST.test(w.v)) || (w.k === 'tpl' && w.parts.some((p) => typeof p === 'string' && PAID_HOST.test(p))));
+    if (to) return { name: 'fetch', what: 'calls a paid API' };
+  }
+  return null;
+}
+
+const CREDENTIAL_WORK = /^(?:compare|compareSync|verify|hash|scrypt|scryptSync|pbkdf2|pbkdf2Sync|timingSafeEqual|sign)$/;
+
+function judgeRoutes(root, push, notes, openAuth, unused) {
+  const out = [];
+  const each = (check, f, more) => out.push(...judgeApps(root, check, META[check], SAYS[check].replace(/^whether its/, 'whether their'), f, more));
+  const projectAt = (file) => projectOf(root, file) ?? '.';
+  const isAuth = (r) => ['POST', 'ALL'].includes(r.method) && AUTH_PATH.test(r.path) && !/log-?out|sign-?out/i.test(r.path);
+  each('auth-rate-limit', (r, unknown) => {
+    if (!isAuth(r)) return false;
+    const all = operations(r.trace);
+    const work = all.find(({ e, op }) => e.own && (op || CREDENTIAL_WORK.test(e.v.name ?? '')));
+    const managed = all.find(({ e, op }) => !op && SIGN_IN.test(specOf(e.v) ?? ''));
+    const facts = work?.e.facts ?? meetAll(answers(r.trace).map((e) => e.facts));
+    const limit = limitedAt(r.trace, facts, work?.i);
+    if (limit.ok) return false;
+    if (managed) { notes.push(`${r.file}:${r.line}: ${r.method} ${r.path} calls a managed auth service, whose own limits apply; record which (LIM-01)`); return false; }
+    if (limit.maybe) { unknown(limit.maybe); return false; }
+    const to = !work && handsOver(r.trace);
+    if (to) { unknown(to); return false; }
+    // Only a caller already known gets here: there is nothing to guess.
+    if (authAt(r.trace, facts).ok) return false;
+    const project = projectAt(r.file);
+    if (!openAuth.has(project)) openAuth.set(project, []);
+    openAuth.get(project).push({ r, file: r.file });
+    return true;
+  });
+  each('costly-unlimited', (r, unknown) => {
+    if (isAuth(r) || adminAt([], r.path)) return false;
+    for (const { e, i } of operations(r.trace)) {
+      const c = costs(e.v);
+      if (!c || adminAt(e.facts, r.path)) continue;
+      const limit = limitedAt(r.trace, e.facts, i);
+      if (limit.ok) continue;
+      if (limit.maybe) { unknown(limit.maybe); continue; }
+      push('costly-unlimited', [r.file, `${r.method} ${r.path}`], projectAt(r.file), e, costlyMessage(r, c.what, c.name, `${e.file}:${e.line}`), COSTLY_FIX, [endpointOf(r)]);
+      return true;
+    }
+  });
+  const told = new Set();
+  each('limiter-spoofable-key', (r, unknown) => {
+    const keys = [];
+    const seen = new Set();
+    for (const e of r.trace.events) for (const f of e.facts) if (f.is === 'limit' && f.key?.k && !seen.has(f.node)) { seen.add(f.node); keys.push({ key: f.key, name: f.name ?? 'its limiter', at: null }); }
+    for (const c of limiterCalls(r.trace)) if (c.key) keys.push({ key: c.key, name: c.name, at: c.e });
+    for (const k of keys) {
+      const h = spoofable(k.key, onCloudflare(root, r.file));
+      if (!h) continue;
+      if (h.why) { unknown(h.why); continue; }
+      const at = k.at ?? { file: r.file, line: r.line };
+      const once = `${at.file}:${at.line}:${h.name}`;
+      if (told.has(once)) return false;
+      told.add(once);
+      push('limiter-spoofable-key', [r.file, `${r.method} ${r.path}`, k.name], projectAt(r.file), place(at),
+        `${r.method} ${r.path} limits by ${h.name} (${k.name}, ${at.file}:${at.line}), a header the client sets: each request can carry a new value and so a fresh allowance. Key the limit on the connection's address and on the account.`,
+        'On Cloudflare, key on cf-connecting-ip, which Cloudflare sets itself. On Node, Bun or Deno, take the address from getConnInfo(c) when nothing stands in front, or from the entry your own proxy adds. Add the account or normalized email as a second key.', [endpointOf(r)]);
+      return true;
+    }
+  });
+  each('limiter-unmounted', () => {}, (found) => {
+    const used = new Set();
+    for (const r of found.routes) for (const t of [r.trace, ...(r.also ?? []).map((a) => a.trace)]) for (const e of t.events) for (const f of e.facts) if (f.is === 'limit' && f.made) used.add(f.made);
+    for (const l of found.web.limiters) {
+      if (l.options?.k !== 'obj' || used.has(l.options) || unused.some((d) => d.file === l.file && Math.abs(d.line - l.line) < 2)) continue;
+      const skip = l.options.props.get('skip');
+      if (skip || found.unread.length) continue;
+      push('limiter-unmounted', [l.file, `${l.name}:${l.line}`], projectAt(l.file), place(l),
+        `${l.file}:${l.line} makes a rate limiter that no route runs: it is never added, is added after the routes it was written for, or is added on a path none of them has. Hono runs middleware in the order it is added, so one added after a route does not guard it.`,
+        'Add the limiter before the routes it protects (app.use(\'/api/*\', limiter) above them), on a path that takes in each one, and check the order.');
+    }
+  });
+  return out;
+}
+
+// The header in a limiter's key that a client can set: { name }, or { why }
+// when that depends on what stands in front, or null.
+function spoofable(key, cloudflare) {
+  const named = (v) => find(v, (w) => w.src?.in === 'header' && SPOOFABLE.test(w.src.path[0] ?? ''));
+  const flat = (v) => (v.k === 'any' ? v.alts.flatMap((a) => flat(settled(a.v))) : [v]);
+  let why = null;
+  const parts = key.k === 'tpl' ? key.parts.filter((p) => typeof p !== 'string') : key.k === 'obj' ? [...key.props.values()] : [key];
+  // An address the server saw, or an account, in the key as well holds.
+  if (parts.length > 1 && parts.some((p) => find(p, (w) => w.peer || w.verified))) return null;
+  for (const part of parts) for (const v of flat(settled(part))) {
+    const h = named(v);
+    if (!h) continue;
+    const name = h.src.path[0];
+    if (name !== 'cf-connecting-ip') return { name };
+    // Cloudflare always sets it, so what comes after it is never reached.
+    if (cloudflare) return null;
+    why = 'its limiter is keyed on cf-connecting-ip, which only Cloudflare sets: whether every request comes through Cloudflare could not be told';
+  }
+  return why ? { why } : null;
+}
+
+const costlyMessage = (r, what, name, at) => `${r.method} ${r.path} ${what} (${name}, ${at}) with no rate limit. A script can call it in a loop: inboxes and phones are flooded from your domain, which lands it on spam lists, and the provider's bill is yours. Limit it per account and per client address, and cap what one account can send in a day.`;
+const COSTLY_FIX = 'Add a limiter to the route keyed on the signed-in account (and one on the client address), such as express-rate-limit with keyGenerator: (req) => req.user.id, and a daily cap per account.';
 
 export function run(root) {
   const findings = [];
@@ -105,8 +230,8 @@ export function run(root) {
       const c = costlyIn(tokens, from, to);
       if (!c) continue;
       push('costly-unlimited', [file, `${r.method} ${r.path}`], project, { file, line: tokens[c.at].line, column: tokens[c.at].column },
-        `${r.method} ${r.path} ${c.what} (${c.name}, ${file}:${tokens[c.at].line}) with no rate limit. A script can call it in a loop: inboxes and phones are flooded from your domain, which lands it on spam lists, and the provider's bill is yours. Limit it per account and per client address, and cap what one account can send in a day.`,
-        'Add a limiter to the route keyed on the signed-in account (and one on the client address), such as express-rate-limit with keyGenerator: (req) => req.user.id, and a daily cap per account.', endpoints);
+        costlyMessage(r, c.what, c.name, `${file}:${tokens[c.at].line}`),
+        COSTLY_FIX, endpoints);
     }
     // Spoofable keys: keyGenerator of a middleware limiter, or a consume
     // call's argument, reading (directly or through one bound name) a
@@ -134,6 +259,7 @@ export function run(root) {
       }
     }
   }
+  const unread = judgeRoutes(root, push, notes, openAuth, unused);
   // Unused limiters, naming the project's open authentication routes.
   for (const d of unused) {
     const open = openAuth.get(d.project) ?? [];
@@ -149,12 +275,7 @@ export function run(root) {
       `${r.method} ${r.path} is an authentication route with no rate limit: a script can try passwords, codes or sign-ups as fast as the server answers. Limit attempts per account (or email) and per client address, and say what the limits are.`,
       "Add a limiter before the handler, keyed on the client address (express-rate-limit's default, req.ip with trust proxy set right) and a second keyed on the normalized email or account, such as 5 attempts per 15 minutes.", [{ method: 'POST', route: r.path }]);
   }
-  const SAYS = {
-    'auth-rate-limit': 'whether its sign-in, sign-up and reset routes are rate-limited',
-    'limiter-unmounted': 'whether its limiters are applied to routes',
-    'limiter-spoofable-key': 'whether its routes key a limit on a header the client sets',
-    'costly-unlimited': 'whether its routes that send email or SMS or call a paid API are limited',
-  };
+  findings.push(...unread);
   for (const c of CHECKS) findings.push(...notReadFindings(root, c, META[c], SAYS[c]));
   return { findings, run: { limiters: defs.length, notes }, incomplete: gaps };
 }

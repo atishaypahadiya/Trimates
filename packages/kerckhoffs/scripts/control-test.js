@@ -443,9 +443,9 @@ for (const signup of [true, false]) {
   mkdirSync(again, { recursive: true });
   writeFileSync(join(again, 'package.json'), '{"name":"x","private":true,"dependencies":{"express":"5.1.0"}}\n');
   const first = scan(again, { only: [NR] }).findings.length;
-  writeFileSync(join(again, 'package.json'), '{"name":"x","private":true,"dependencies":{"express":"5.1.0","hono":"4.9.0"}}\n');
+  writeFileSync(join(again, 'package.json'), '{"name":"x","private":true,"dependencies":{"express":"5.1.0","koa":"3.0.1"}}\n');
   const second = fps(scan(again, { only: [NR] }));
-  ok('route frameworks: a second scan of the same directory sees a framework added since the first', first === 0 && second.join() === `${NR}|not-read|.|hono`, `${first} then ${second.join(', ')}`);
+  ok('route frameworks: a second scan of the same directory sees a framework added since the first', first === 0 && second.join() === `${NR}|not-read|.|koa`, `${first} then ${second.join(', ')}`);
   const front = fps(scan(two, { only: [CO] }));
   ok('client-only auth: a front end with no routes of its own is paired with the API beside it', front.join() === `${CO}|shop-a/server.js|GET /api/admin/stats`, front.join(', '));
 }

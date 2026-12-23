@@ -32,6 +32,9 @@ import { jsFiles, readJs, routesIn, middlewareOf, authenticatedAt, guardAt } fro
 import { closing, isName, isPunct, flat, dottedFrom } from '../lib/js.js';
 import { perFile, decode } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
+import { judgeApps, accesses, authAt, adminAt, isCaller, credential, answers, place, find } from '../lib/app/judge.js';
+import { within } from '../lib/app/values.js';
+import { apps } from '../lib/app/index.js';
 import { checked } from '../lib/extension.js';
 
 export const CHECK = 'object-ownership';
@@ -162,6 +165,63 @@ function accessUsing(tokens, from, to, ids) {
   return null;
 }
 
+// The tables Prisma's schema declares: name -> columns.
+function modelsOf(root, gaps) {
+  const out = new Map();
+  for (const file of walk(root, (n) => n.endsWith('.prisma'))) perFile(gaps, file, () => {
+    for (const m of decode(readFileSync(join(root, file))).matchAll(/^\s*model\s+(\w+)\s*\{([\s\S]*?)^\s*\}/gm)) out.set(m[1].toLowerCase(), [...m[2].matchAll(/^\s*([A-Za-z_]\w*)\s+[A-Za-z]/gm)].map((q) => q[1]));
+  });
+  return out;
+}
+
+// Tables some route scopes to the caller: rows in them belong to someone.
+function ownedTables(root) {
+  const out = new Set();
+  for (const r of apps(root).routes) for (const { op } of accesses(r.trace)) if (op.table && op.given.some((v) => find(v, isCaller))) out.add(op.table);
+  return out;
+}
+
+const ID = (f) => /^id$/i.test(f) || /(?:Id|ID|_id|Uuid|_uuid)$/.test(f) || /^(?:uuid|slug)$/i.test(f);
+const requestId = (v) => find(v, (w) => ['param', 'body', 'query'].includes(w.src?.in) && w.src.path.length > 0 && ID(w.src.path.at(-1)) && !w.verified, (w) => w.k === 'x' && w.call && !w.pure);
+
+// A route's first access to a record by an id the request names that
+// nothing ties to the caller: { found, judged }.
+function judge(r, unknown, columnsOf, owned) {
+  let judged = 0;
+  if (adminAt([], r.path)) return { judged };
+  const all = accesses(r.trace);
+  const loads = (v, but) => all.some(({ e }) => e.v !== but && find(v, (w) => w === e.v));
+  // A fact that ties the caller to the record, or to its id.
+  const tied = (facts, id, op) => facts.some((f) => {
+    if (f.is === 'caller') return f.ways.every((w) => tied([w], id, op));
+    const sides = f.eq ?? [f.v];
+    if (!sides[0] || !sides.some((v) => find(v, isCaller))) return false;
+    return sides.some((v) => find(v, (w) => w === id || (w.src && w.src.in === id.src.in && w.src.path.join('.') === id.src.path.join('.')))) || sides.some((v) => loads(v, null)) || sides.some((v) => find(v, (w) => w === op));
+  });
+  for (const { e, i, op } of all) {
+    const values = op.sql ? op.given : op.given.filter((v) => !op.rows.includes(v));
+    const id = values.map(requestId).find(Boolean);
+    if (!id) continue;
+    const auth = authAt(r.trace, e.facts, i);
+    if (!auth.ok) { if (auth.maybe) unknown(auth.maybe); continue; }
+    if (auth.kind === 'secret' || adminAt(e.facts, r.path)) continue;
+    judged++;
+    // Scoped in the query, or run as the caller (row-level security).
+    if (op.given.some((v) => find(v, isCaller)) || find(op.links[0].v, (w) => credential(w)) || (op.sql && /auth\.uid\(\)/.test(op.sql))) continue;
+    if (tied(e.facts, id, e.v)) continue;
+    const cols = columnsOf(op);
+    if (cols && !cols.some((c) => OWNER.test(c))) continue;
+    if (!op.write) {
+      // Read, then compared before it is answered with.
+      const out = answers(r.trace).filter((a) => a.v.body && [...within(a.v.body)].includes(e.v));
+      if (!out.length || out.every((a) => tied(a.facts, id, e.v))) continue;
+    }
+    if (!cols && !(op.table && owned.has(op.table))) { unknown(`whether ${op.table ? `a row of ${op.table}` : 'the record it reaches'} (${e.file}:${e.line}) belongs to one user could not be told`); continue; }
+    return { found: { e, op, id, cols }, judged };
+  }
+  return { judged };
+}
+
 export function run(root) {
   const findings = [];
   const notes = [];
@@ -169,6 +229,30 @@ export function run(root) {
   let judged = 0;
   const sql = sqlFilesOf(root, gaps);
   const seen = new Map();
+  const report = (r, { read, verb, table, column }, access, locations) => {
+    findings.push(finding({
+      specialist: 'kerckhoffs',
+      check: CHECK,
+      severity: 'error',
+      fingerprint: fingerprint(CHECK, r.file, `${r.method} ${r.path}`),
+      message: `${r.method} ${r.path} ${verb} ${table ? `the ${table} row` : 'the record'} whose id the request names (${read.field}, ${read.file}:${read.line}) and never compares it with the signed-in caller (${access.file}:${access.line}): any user who changes the id reaches another user's ${table ?? 'record'}. Scope the query to the caller (where id = $1 and ${column ?? 'owner_id'} = $2, with the caller's id from the session) and answer 404 when nothing matches.`,
+      floor: 'security',
+      detection: ['static'],
+      rules: ['AUZ-01'],
+      where: { endpoints: [{ method: r.method === 'ALL' ? 'GET' : r.method, route: r.path }], locations },
+      extension: checked({
+        strength: 'MUST',
+        cwe: ['CWE-639', 'CWE-566'],
+        asvs: ['v5.0.0-8.2.2'],
+        top10: ['A01:2025'],
+        fix: {
+          kind: 'guided',
+          locations,
+          note: `Add the owner to the query, compared with the caller's id from the session (never from the request), and return 404 when no row matches; or load the row and compare its owner with the caller before answering. Row-level security${table ? ` on ${table}` : ''} does the same in the database if the query runs as the caller.`,
+        },
+      }, r.file),
+    }));
+  };
   for (const file of jsFiles(root)) perFile(gaps, file, () => {
     const read = readJs(root, file, notes);
     if (!read) return;
@@ -193,32 +277,24 @@ export function run(root) {
       const read = ids.get(access.id);
       const locations = [{ file, line: access.line }];
       if (read.line !== access.line) locations.push({ file, line: read.line, ...(read.column ? { column: read.column } : {}) });
-      const what = table ? `the ${table} row` : 'the record';
       const verb = { GET: 'reads', DELETE: 'deletes' }[r.method] ?? 'changes';
-      findings.push(finding({
-        specialist: 'kerckhoffs',
-        check: CHECK,
-        severity: 'error',
-        fingerprint: fingerprint(CHECK, file, `${r.method} ${r.path}`),
-        message: `${r.method} ${r.path} ${verb} ${what} whose id the request names (${read.field}, ${file}:${read.line}) and never compares it with the signed-in caller (${file}:${access.line}): any user who changes the id reaches another user's ${table ?? 'record'}. Scope the query to the caller (where id = $1 and ${cols?.find((c) => OWNER.test(c)) ?? 'owner_id'} = $2, with the caller's id from the session) and answer 404 when nothing matches.`,
-        floor: 'security',
-        detection: ['static'],
-        rules: ['AUZ-01'],
-        where: { endpoints: [{ method: r.method === 'ALL' ? 'GET' : r.method, route: r.path }], locations },
-        extension: checked({
-          strength: 'MUST',
-          cwe: ['CWE-639', 'CWE-566'],
-          asvs: ['v5.0.0-8.2.2'],
-          top10: ['A01:2025'],
-          fix: {
-            kind: 'guided',
-            locations,
-            note: `Add the owner to the query, compared with the caller's id from the session (never from the request), and return 404 when no row matches; or load the row and compare its owner with the caller before answering. Row-level security${table ? ` on ${table}` : ''} does the same in the database if the query runs as the caller.`,
-          },
-        }, file),
-      }));
+      report({ method: r.method, path: r.path, file }, { read: { field: read.field, file, line: read.line }, verb, table, column: cols?.find((c) => OWNER.test(c)) }, { file, line: access.line }, locations);
     }
   });
-  findings.push(...notReadFindings(root, CHECK, { rule: 'AUZ-01', strength: 'MUST', cwe: ['CWE-639', 'CWE-566'], asvs: ['v5.0.0-8.2.2'], top10: ['A01:2025'] }, 'whether its routes reach records by an id from the request without checking the owner'));
+  const meta = { rule: 'AUZ-01', strength: 'MUST', cwe: ['CWE-639', 'CWE-566'], asvs: ['v5.0.0-8.2.2'], top10: ['A01:2025'] };
+  const models = modelsOf(root, gaps);
+  const owned = ownedTables(root);
+  findings.push(...judgeApps(root, CHECK, meta, 'whether they reach a record by an id from the request without checking its owner', (r, unknown) => {
+    const tables = tablesFor(root, sql, projectOf(root, r.file), seen);
+    const hit = judge(r, unknown, (op) => op.columns ?? tables.get(op.table) ?? models.get(op.table?.replace(/_/g, '')) ?? null, owned);
+    judged += hit.judged;
+    if (!hit.found) return false;
+    const { e, op, id, cols } = hit.found;
+    const at = id.file ? { file: id.file, line: id.line } : { file: e.file, line: e.line };
+    const verb = !op.write ? 'reads' : /delete|remove|destroy/i.test(op.verb) ? 'deletes' : 'changes';
+    report(r, { read: { field: id.src.path.at(-1), ...at }, verb, table: op.table, column: cols?.find((c) => OWNER.test(c)) }, e, [place(e), ...(at.line === e.line && at.file === e.file ? [] : [at])]);
+    return true;
+  }));
+  findings.push(...notReadFindings(root, CHECK, meta, 'whether its routes reach records by an id from the request without checking the owner'));
   return { findings, run: { judged, notes }, incomplete: gaps };
 }

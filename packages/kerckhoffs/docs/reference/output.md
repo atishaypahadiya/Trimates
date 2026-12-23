@@ -175,4 +175,10 @@ The kerckhoffs object of a finding/1 written by Kerckhoffs. Never holds a secret
 | `notJudged` | `object` | no | On an info finding that says a check did not run: what it left unjudged, for a caller to show apart from findings. routes: a framework whose routes are not read; advisories: dependencies with no advisory file to check them against. |
 | `notJudged.what` | `"routes"`, `"advisories"` | yes |  |
 | `notJudged.framework` | `string` | no | For routes: the framework, as its name is written (Hono). |
+| `notJudged.routes` | array of `object` | no | For routes of a framework that is read: each route that could not be judged, and why. Without it, none of the framework's routes were. |
+| `notJudged.routes[].method` | `string` | no |  |
+| `notJudged.routes[].path` | `string` | no |  |
+| `notJudged.routes[].file` | `string` | yes |  |
+| `notJudged.routes[].line` | `integer` | yes |  |
+| `notJudged.routes[].why` | `string` | yes |  |
 | `notJudged.packages` | `integer` | no | For advisories: how many packages the lockfiles pin. |

@@ -346,12 +346,12 @@ for (const [a, b] of Object.entries(U)) ok(`unhashed ${a}`, unhashed(a) === b, u
   const dir = join(ROOT, 'dist', 'unit-not-judged');
   rmSync(dir, { recursive: true, force: true });
   mkdirSync(join(dir, 'src'), { recursive: true });
-  writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: 'unit-not-judged', dependencies: { hono: '4.6.0' } }, null, 2));
-  writeFileSync(join(dir, 'package-lock.json'), JSON.stringify({ name: 'unit-not-judged', lockfileVersion: 3, packages: { '': { name: 'unit-not-judged' }, 'node_modules/hono': { version: '4.6.0' }, 'node_modules/a': { version: '1.0.0' } } }, null, 2));
-  writeFileSync(join(dir, 'src', 'index.js'), "import { Hono } from 'hono';\nconst app = new Hono();\napp.get('/', (c) => c.text('ok'));\nexport default app;\n");
+  writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: 'unit-not-judged', dependencies: { koa: '3.0.1' } }, null, 2));
+  writeFileSync(join(dir, 'package-lock.json'), JSON.stringify({ name: 'unit-not-judged', lockfileVersion: 3, packages: { '': { name: 'unit-not-judged' }, 'node_modules/koa': { version: '3.0.1' }, 'node_modules/a': { version: '1.0.0' } } }, null, 2));
+  writeFileSync(join(dir, 'src', 'index.js'), "import Koa from 'koa';\nconst app = new Koa();\napp.use((ctx) => { ctx.body = 'ok'; });\nexport default app;\n");
   const r = await scan(dir);
   const of = (check) => r.findings.filter((f) => f.check === check).map((f) => f.kerckhoffs?.notJudged);
-  ok('not judged: a route check on a framework it does not read', same(of('object-ownership'), [{ what: 'routes', framework: 'Hono' }]), JSON.stringify(of('object-ownership')));
+  ok('not judged: a route check on a framework it does not read', same(of('object-ownership'), [{ what: 'routes', framework: 'Koa' }]), JSON.stringify(of('object-ownership')));
   ok('not judged: dependencies with no advisory file', same(of('known-vuln-dependency'), [{ what: 'advisories', packages: 2 }]), JSON.stringify(of('known-vuln-dependency')));
   ok('not judged: a finding that judged something has no such mark', r.findings.filter((f) => f.severity !== 'info').every((f) => !f.kerckhoffs?.notJudged));
   rmSync(dir, { recursive: true, force: true });

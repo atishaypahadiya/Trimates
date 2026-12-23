@@ -21,6 +21,8 @@ import { closing, isName, isPunct, flat } from '../lib/js.js';
 import { bodyIn } from '../lib/body.js';
 import { perFile } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
+import { judgeApps, writes as rowsWritten, operations, adminAt, isCaller, place, find } from '../lib/app/judge.js';
+import { chain } from '../lib/app/values.js';
 import { checked } from '../lib/extension.js';
 
 export const CHECK = 'client-derived-value';
@@ -61,11 +63,63 @@ function uses(tokens, a, b, req, locals) {
   return hits;
 }
 
+const MONEY = /price|amount|total|cost|discount|balance|credits/i;
+const PAYING = /order|payment|checkout|invoice|purchase|charge|billing|cart|subscription|payout|wallet|credit|stripe|refund|ledger/i;
+const FLOW = /^(?:status|payment_?status|score|plan|tier|paid|is_?paid)$/i;
+// The fields named for a value only the server may set, among what a write
+// is given: a price where something is paid for, an owner who is not the
+// caller, a role. A status or a plan is a payment's only near a payment.
+function derivedIn(value, e, paying) {
+  const out = [];
+  const compared = (v) => e.facts.some((f) => f.eq && f.t && f.eq.includes(v) && f.eq.some((q) => q !== v && (isCaller(q) || !find(q, (w) => w.src))));
+  find(value, (v) => {
+    const field = v.src?.in === 'body' && v.src.path.at(-1);
+    if (field && DERIVED.test(field) && (paying || !MONEY.test(field) && !FLOW.test(field)) && !compared(v)) out.push(v);
+    return false;
+  }, (v) => v.k === 'x' && v.call && !v.pure);
+  return out;
+}
+
+function judge(r, report) {
+  for (const { e, op } of operations(r.trace)) {
+    const pays = !op && /^(?:create|update|confirm|capture)$/.test(e.v.name ?? '') && PAYING.test(chain(e.v).map((l) => l.name).join('.'));
+    if (!(op?.write || pays) || adminAt(e.facts, r.path)) continue;
+    const paying = pays || PAYING.test(`${r.path} ${op.table ?? ''}`);
+    const found = (pays ? e.v.args ?? [] : op.rows).flatMap((v) => derivedIn(v, e, paying));
+    if (!found.length) continue;
+    const fields = [...new Set(found.map((v) => v.src.path.at(-1)))];
+    report(r, fields, [place(e), ...(found[0].file && (found[0].line !== e.line || found[0].file !== e.file) ? [place(found[0])] : [])]);
+    return { found: true, judged: true };
+  }
+  return { found: false, judged: rowsWritten(r.trace).length > 0 };
+}
+
 export function run(root) {
   const findings = [];
   const notes = [];
   const gaps = [];
   let judged = 0;
+  const report = (r, fields, locations) => {
+    const kinds = [...new Set(fields.map(KIND))];
+    findings.push(finding({
+      specialist: 'kerckhoffs',
+      check: CHECK,
+      severity: 'error',
+      fingerprint: fingerprint(CHECK, r.file, `${r.method} ${r.path}`),
+      message: `${r.method} ${r.path} takes ${fields.join(', ')} from the request and writes ${fields.length > 1 ? 'them' : 'it'} (${locations[0].file}:${locations[0].line}): ${kinds.join(' and ')} the client chooses. A request can set its own ${fields.join(' or ')}. Derive ${fields.length > 1 ? 'these' : 'it'} on the server: prices and totals from the product records, the owner from the session, roles from your own records, payment state from the payment provider.`,
+      floor: 'security',
+      detection: ['static'],
+      rules: ['INP-03'],
+      where: { endpoints: [{ method: r.method === 'ALL' ? 'POST' : r.method, route: r.path }], locations },
+      extension: checked({
+        strength: 'MUST',
+        cwe: ['CWE-602', 'CWE-639'],
+        asvs: ['v5.0.0-2.2.2', 'v5.0.0-8.3.1'],
+        top10: ['A06:2025', 'A01:2025'],
+        fix: { kind: 'guided', locations, note: 'Stop reading the value from the request. Compute it on the server: look prices up by product id and add them up, take the owner from the session, keep roles in your own table, and mark orders paid only from the payment provider\'s verified webhook. A value the client sends for these may be compared and rejected, never used.' },
+      }, r.file),
+    }));
+  };
   for (const file of jsFiles(root)) perFile(gaps, file, () => {
     const read = readJs(root, file, notes);
     if (!read) return;
@@ -91,27 +145,11 @@ export function run(root) {
         const b = locals.get(first.local);
         if (b.line !== locations[0].line) locations.push({ file, line: b.line, ...(b.column ? { column: b.column } : {}) });
       }
-      const kinds = [...new Set(fields.map(KIND))];
-      findings.push(finding({
-        specialist: 'kerckhoffs',
-        check: CHECK,
-        severity: 'error',
-        fingerprint: fingerprint(CHECK, file, `${r.method} ${r.path}`),
-        message: `${r.method} ${r.path} takes ${fields.join(', ')} from the request and writes ${fields.length > 1 ? 'them' : 'it'} (${file}:${locations[0].line}): ${kinds.join(' and ')} the client chooses. A request can set its own ${fields.join(' or ')}. Derive ${fields.length > 1 ? 'these' : 'it'} on the server: prices and totals from the product records, the owner from the session, roles from your own records, payment state from the payment provider.`,
-        floor: 'security',
-        detection: ['static'],
-        rules: ['INP-03'],
-        where: { endpoints: [{ method: r.method === 'ALL' ? 'POST' : r.method, route: r.path }], locations },
-        extension: checked({
-          strength: 'MUST',
-          cwe: ['CWE-602', 'CWE-639'],
-          asvs: ['v5.0.0-2.2.2', 'v5.0.0-8.3.1'],
-          top10: ['A06:2025', 'A01:2025'],
-          fix: { kind: 'guided', locations, note: 'Stop reading the value from the request. Compute it on the server: look prices up by product id and add them up, take the owner from the session, keep roles in your own table, and mark orders paid only from the payment provider\'s verified webhook. A value the client sends for these may be compared and rejected, never used.' },
-        }, file),
-      }));
+      report({ ...r, file }, fields, locations);
     }
   });
-  findings.push(...notReadFindings(root, CHECK, { rule: 'INP-03', strength: 'MUST', cwe: ['CWE-602', 'CWE-639'], asvs: ['v5.0.0-2.2.2', 'v5.0.0-8.3.1'], top10: ['A06:2025', 'A01:2025'] }, 'whether its routes trust a price, total or owner the client sends'));
+  const meta = { rule: 'INP-03', strength: 'MUST', cwe: ['CWE-602', 'CWE-639'], asvs: ['v5.0.0-2.2.2', 'v5.0.0-8.3.1'], top10: ['A06:2025', 'A01:2025'] };
+  findings.push(...judgeApps(root, CHECK, meta, 'whether a price, total or owner the client sends is trusted', (r) => { const { found, judged: any } = judge(r, report); if (any) judged++; return found; }));
+  findings.push(...notReadFindings(root, CHECK, meta, 'whether its routes trust a price, total or owner the client sends'));
   return { findings, run: { judged, notes }, incomplete: gaps };
 }

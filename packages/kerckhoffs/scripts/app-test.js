@@ -1,0 +1,159 @@
+// Tests of the reader that runs a project's modules to find its routes
+// (lib/app/): the vendored parser, path matching, and small apps whose routes,
+// order and answers are known. The route lists here were taken from Hono's own
+// app.routes, 4.13.28 and 5.0.5, for the same source.
+//
+// Usage: node scripts/app-test.js      exit 0 only when everything passes
+
+import { createHash } from 'node:crypto';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { parseText } from '../lib/parse.js';
+import { covers, mergePath, plain, prefix } from '../lib/app/paths.js';
+import { apps } from '../lib/app/index.js';
+import { authAt, answers, limitedAt } from '../lib/app/judge.js';
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
+let failed = 0;
+const ok = (name, pass, detail = '') => { if (!pass) failed++; console.log(`${pass ? 'PASS' : 'FAIL'}  ${name}${pass || !detail ? '' : `  (${detail})`}`); };
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+// ---- The vendored parser ----
+{
+  const file = readFileSync(join(ROOT, 'vendor/babel-parser/index.cjs'));
+  const hash = createHash('sha256').update(file).digest('hex');
+  ok('parser: the copy is the one its README names', readFileSync(join(ROOT, 'vendor/babel-parser/README.md'), 'utf8').includes(hash), hash);
+  const program = parseText('index.cjs', file.toString());
+  const used = new Set();
+  const declared = new Set();
+  const names = (p) => { if (!p) return; if (p.type === 'Identifier') declared.add(p.name); else for (const q of [p.left, p.argument, p.value, ...(p.elements ?? []), ...(p.properties ?? [])]) names(q); };
+  (function walk(n, parent, key) {
+    if (!n || typeof n.type !== 'string') return;
+    if (/Function|Method/.test(n.type)) n.params.forEach(names);
+    if (n.type === 'VariableDeclarator') names(n.id);
+    if (n.type === 'CatchClause') names(n.param);
+    if (/^(?:Function|Class)/.test(n.type) && n.id) declared.add(n.id.name);
+    if (n.type === 'Identifier' && !(key === 'property' && !parent.computed) && !(key === 'key' && !parent.computed) && !(key === 'label')) used.add(n.name);
+    for (const k in n) if (k !== 'loc') { const v = n[k]; if (Array.isArray(v)) v.forEach((c) => walk(c, n, k)); else if (v && typeof v === 'object') walk(v, n, k); }
+  })(program, null, null);
+  const free = [...used].filter((n) => !declared.has(n)).sort();
+  ok('parser: it uses nothing but plain built-ins', same(free, ['Array', 'BigInt', 'Error', 'Infinity', 'JSON', 'Map', 'Number', 'Object', 'RegExp', 'Set', 'String', 'SyntaxError', 'exports', 'hasOwnProperty', 'parseFloat', 'parseInt', 'undefined']), free.join(' '));
+  ok('parser: it never names a way out of the module', !['require', 'process', 'globalThis', 'global', 'eval', 'Function', 'fetch', 'module'].some((n) => used.has(n)));
+}
+{
+  const reads = (name, file, text, line) => {
+    let at = null;
+    try { const program = parseText(file, text); const s = program.body.at(-1); at = s.loc.start.line; } catch (e) { at = e.message; }
+    ok(`parser: ${name}`, at === line, String(at));
+  };
+  reads('generic calls, and the line after them', 'a.ts', 'const a = new Hono<{\n  Bindings: Env\n}>()\nconst b = f<string>("x")\nlast', 5);
+  reads('enums, const enums and namespaces', 'a.ts', 'enum A { X = 1, Y }\nconst enum B { Z }\nnamespace N { export const q = 1 }\nlast', 4);
+  reads('decorators, parameter properties and overloads', 'a.ts', '@d()\nclass C {\n  constructor(private readonly x: number) {}\n  m(): void\n  m(a?: string) {}\n}\nlast', 7);
+  reads('TSX beside a generic arrow', 'a.tsx', 'const f = <T,>(x: T) => x\nconst g = <p a={1}>{f<number>(1)}</p>\nlast', 3);
+  reads('satisfies, as const, non-null and an old-style cast', 'a.ts', 'const a = { b: 1 } satisfies X\nconst c = [1] as const\nconst d = <any>a!.b\nlast', 4);
+  reads('a regular expression that looks like a comment, and a template in a template', 'a.js', 'const r = /[/*]/g\nconst t = `a${`b${1}`}`\nlast', 3);
+  reads('Flow types in a .js file', 'a.js', '// @flow\ntype A = { a: ?string };\nlast', 3);
+  let refused = false;
+  try { parseText('a.ts', 'const = 1'); } catch { refused = true; }
+  ok('parser: a file that is not TypeScript is refused, not guessed at', refused);
+}
+
+// ---- Paths ----
+for (const [a, b, want] of [
+  ['*', '/a', 'yes'], ['/*', '/', 'yes'], ['/a/*', '/a', 'yes'], ['/a/*', '/a/b/c', 'yes'], ['/a/*', '/ab', 'no'], ['/a', '/a/', 'no'],
+  ['/a/*', '/b/c', 'no'], ['/:x', '/a', 'yes'], ['/a', '/:x', 'part'], ['/:x{[0-9]+}', '/12', 'yes'], ['/:x{[0-9]+}', '/ab', 'no'],
+  ['/api/:v/*', '/api/v1/users', 'yes'], ['/a/:id?', '/a', 'yes'], ['/a/:id?', '/a/1', 'yes'], ['/a', '/a/:id?', 'part'], ['/a/*/c', '/a/b/c', 'yes'],
+  ['/a/*/c', '/a/b/d', 'no'], ['/users/me', '/users/:id', 'part'], ['/a/b', '/a/*', 'part'],
+]) ok(`paths: ${a} on ${b}: ${want}`, covers(a, b) === want, covers(a, b));
+{
+  const [P, Q] = [prefix('/{base path}', 1), prefix('', 2)];
+  for (const [name, a, b, want] of [
+    ['a guard on everything covers it', '*', mergePath(P, '/a'), 'yes'],
+    ['a guard outside it may or may not cover it', '/api/*', mergePath(P, '/a'), 'maybe'],
+    ['a guard under the same prefix is compared as usual', mergePath(P, '/api/*'), mergePath(P, '/api/x'), 'yes'],
+    ['and can miss', mergePath(P, '/api/*'), mergePath(P, '/b'), 'no'],
+    ['two prefixes are not taken for one', mergePath(P, '/a'), mergePath(Q, '/a'), 'maybe'],
+    ['it may stand for nothing', mergePath('/a', P), '/a', 'maybe'],
+  ]) ok(`paths: a prefix known at run time: ${name}`, covers(a, b) === want, covers(a, b));
+  ok('paths: it is shown by its usual value, or by name', plain(mergePath(Q, '/a')) === '/a' && plain(mergePath(P, '/a')) === '/{base path}/a');
+}
+
+// ---- Small apps ----
+const DIR = join(ROOT, 'dist', 'app-test');
+rmSync(DIR, { recursive: true, force: true });
+let n = 0;
+function build(files, version = '4.13.28') {
+  const dir = join(DIR, String(++n));
+  const all = { 'package.json': JSON.stringify({ name: 'app', dependencies: { hono: `^${version}` } }), 'package-lock.json': JSON.stringify({ lockfileVersion: 3, packages: { '': {}, 'node_modules/hono': { version } } }), ...files };
+  for (const [f, text] of Object.entries(all)) { mkdirSync(dirname(join(dir, f)), { recursive: true }); writeFileSync(join(dir, f), text); }
+  return apps(dir);
+}
+const list = (r) => r.routes.map((q) => `${q.method} ${q.path}`);
+const unread = (r) => r.unread.map((u) => [u.method, u.path, u.why].filter(Boolean).join(' '));
+const H = "import { Hono } from 'hono'\n";
+const reads = (name, files, want, more = []) => {
+  const src = typeof files === 'string' ? { 'src/index.ts': H + files } : files;
+  for (const v of ['4.13.28', '5.0.5']) { const r = build(src, v); ok(`routes, Hono ${v[0]}: ${name}`, same(list(r), want) && same(unread(r), more), JSON.stringify([list(r), unread(r)])); }
+};
+const authed = (r, path) => { const q = r.routes.find((w) => w.path === path); const a = q && answers(q.trace).filter((e) => e.own); return !!a?.length && a.every((e) => authAt(q.trace, e.facts).ok); };
+
+reads('chained, on, all, several handlers', "const app = new Hono<{ Bindings: Env }>()\n  .get('/a', (c) => c.text('a'))\n  .post('/a', (c) => c.text('a'))\napp.on(['PUT', 'DELETE'], ['/b', '/c'], (c) => c.text('b'))\napp.all('/d', async (c, next) => next(), (c) => c.text('d'))\nexport default app", ['GET /a', 'POST /a', 'PUT /b', 'DELETE /b', 'PUT /c', 'DELETE /c', 'ALL /d']);
+reads('sub-apps, nesting and basePath', "const inner = new Hono().get('/:id', (c) => c.text('x'))\nconst mid = new Hono().basePath('/v1').route('/items', inner)\nconst app = new Hono().route('/api', mid)\nexport default app", ['GET /api/v1/items/:id']);
+reads('a path held in a constant, an enum and a template', "const BASE = '/api'\nenum P { Users = '/users' }\nconst app = new Hono()\napp.get(`${BASE}/x`, (c) => c.text('x'))\napp.get(BASE + P.Users, (c) => c.text('x'))\nexport default app", ['GET /api/x', 'GET /api/users']);
+reads('an app built by a function that is given to another', { 'src/make.ts': `${H}export function makeApp(prefix: string) { const app = new Hono(); app.get(prefix + '/ping', (c) => c.text('x')); return app }\n`, 'src/index.ts': "import { makeApp } from './make'\nexport default makeApp('/v2')\n" }, ['GET /v2/ping']);
+reads('a list of routers added in a loop, by a file that never names Hono', {
+  'src/lib/create-app.ts': `${H}export function createRouter() { return new Hono({ strict: false }) }\nexport default function createApp() { return createRouter() }\n`,
+  'src/routes/a.ts': "import { createRouter } from '../lib/create-app'\nconst r = createRouter()\nr.get('/a', (c) => c.text('a'))\nexport default r\n",
+  'src/routes/b.ts': "import { createRouter } from '../lib/create-app'\nexport default createRouter().post('/b', (c) => c.text('b'))\n",
+  'src/app.ts': "import createApp from './lib/create-app'\nimport a from './routes/a'\nimport b from './routes/b'\nconst app = createApp()\nconst routes = [a, b] as const\nroutes.forEach((r) => { app.route('/x', r) })\nexport default app\n",
+}, ['GET /x/a', 'POST /x/b']);
+reads('a base path set by the environment', "const base = (process.env.BASE_PATH ?? '').replace(/\\/$/, '')\nconst app = new Hono().basePath(base || '/')\napp.get('/a', (c) => c.text('a'))\nexport default app", ['GET /a']);
+reads('a route whose own path is built at run time is named, not guessed', "const app = new Hono()\napp.get(process.env.HOOK_PATH!, (c) => c.text('a'))\napp.get('/ok', (c) => c.text('a'))\nexport default app", ['GET /ok'], ['GET its path is built at run time']);
+reads('a file that cannot be read is named', { 'src/index.ts': `${H}const app = new Hono(\n` }, [], [`the file could not be read: ${(() => { try { parseText('a.ts', `${H}const app = new Hono(\n`); return ''; } catch (e) { return e.message; } })()}`]);
+reads('paths only a split tsconfig names', {
+  'tsconfig.json': '{ "files": [] }', 'tsconfig.worker.json': '{ "compilerOptions": { "paths": { "srv/*": ["src/server/*"] } } } // comment',
+  'src/server/users.ts': `${H}export const users = new Hono().get('/', (c) => c.text('u'))\n`, 'src/index.ts': `${H}import { users } from 'srv/users'\nexport default new Hono().route('/users', users)\n`,
+}, ['GET /users']);
+
+{
+  const r = build({ 'src/index.ts': `${H}import { jwt } from 'hono/jwt'\nconst app = new Hono()\napp.get('/before', (c) => c.text('x'))\napp.use('/in/*', jwt({ secret: process.env.S!, alg: 'HS256' }))\napp.get('/in/a', (c) => c.text('x'))\napp.get('/out', (c) => c.text('x'))\nexport default app\n` });
+  ok('order: middleware guards what is added after it, under its path', same(['/before', '/in/a', '/out'].map((p) => authed(r, p)), [false, true, false]));
+}
+{
+  // Two named functions with nothing in common but their arguments.
+  const r = build({ 'src/index.ts': `${H}function open() { return null }\nfunction key() { return process.env.KEY! }\nconst app = new Hono()\napp.get('/a', (c) => { open(); return c.text('x') })\napp.get('/b', (c) => { if (c.req.header('authorization') !== key()) return c.text('no', 401); return c.text('x') })\nexport default app\n` });
+  ok('calls: one function is not answered with what another gave', !authed(r, '/a') && r.routes[1].trace.events.some((e) => e.facts.some((f) => f.eq?.some((v) => v.name === 'KEY'))));
+}
+{
+  const files = { 'src/index.ts': `${H}const check = async (t?: string) => (t ? verify(t) : null)\nimport { verify } from 'some-tokens'\nconst load = (n: number) => { if (process.env.X) return n; return 0 }\nconst app = new Hono()\napp.get('/in', async (c) => { const u = await check(c.req.header('authorization')); if (!u) return c.text('no', 401); load(1); return c.text('x') })\napp.get('/open', (c) => { load(1); return c.json({ n: load(1) }) })\nexport default app\n` };
+  const r = build(files);
+  ok('calls: what one route proved is not known on the next', authed(r, '/in') && !authed(r, '/open'));
+  const open = r.routes.find((q) => q.path === '/open').trace.events;
+  ok('calls: nothing of the first route is among the facts of the second', !open.some((e) => e.facts.some((f) => /authorization/.test(JSON.stringify(f.v?.src ?? f.v?.args?.map((a) => a.src) ?? '')))));
+}
+{
+  const guard = (test) => build({ 'src/index.ts': `${H}const app = new Hono()\napp.use(async (c, next) => { const s = c.req.header('x-signature') ?? ''; ${test} await next() })\napp.post('/', (c) => c.text('x'))\nexport default app\n` });
+  ok('proof: the shape of a header is no proof', !authed(guard("if (!s.startsWith('v1,')) return c.text('no', 401);"), '/'));
+  ok('proof: nor is its length', !authed(guard('if (s.length !== process.env.SIG!.length) return c.text(\'no\', 401);'), '/'));
+  ok('proof: equal to a secret is', authed(guard('if (s !== process.env.SIG) return c.text(\'no\', 401);'), '/'));
+  ok('proof: a status set before an empty body refuses', authed(guard('if (s !== process.env.SIG) { c.status(401); return c.body(null) }'), '/'));
+}
+{
+  const r = build({ 'src/index.ts': `${H}import { HTTPException } from 'hono/http-exception'\nimport { limits } from './limits'\nconst app = new Hono()\napp.post('/login', async (c) => { if (await limits.over(c.req.header('x'))) throw new HTTPException(429); return c.text('x') })\napp.post('/caught', async (c) => { try { if (await limits.over('x')) throw new HTTPException(429) } catch {} return c.text('x') })\nexport default app\n`, 'src/limits.ts': "import { db } from 'some-db'\nexport const limits = { over: async (k?: string) => (await db.count(k)) > 5 }\n" });
+  const limited = (p) => { const { trace } = r.routes.find((q) => q.path === p); return !!limitedAt(trace, answers(trace).at(-1).facts).ok; };
+  ok('throws: a 429 thrown on one way is a refusal, and one that is caught is not', limited('/login') && !limited('/caught'));
+}
+{
+  const r = build({ 'src/index.ts': `${H}import { mw } from './mw'\nconst app = new Hono()\napp.use(mw)\n\n\n\n\n\n\napp.get('/', (c) => c.text('x'))\nexport default app\n`, 'src/mw.ts': 'export const mw = async (c, next) => { return next() }\n' });
+  ok('places: an answer a middleware passes on is placed where it was written', answers(r.routes[0].trace).every((e) => e.file === 'src/index.ts' && e.line === 11), JSON.stringify(answers(r.routes[0].trace).map((e) => [e.file, e.line])));
+}
+{
+  const many = Array.from({ length: 30 }, (_, i) => `if (c.req.query('q') === '${i}') return c.text('${i}', 400);`).join('\n');
+  const r = build({ 'src/index.ts': `${H}const app = new Hono()\napp.get('/', (c) => {\n${many}\nreturn c.text('x') })\nexport default app\n` });
+  ok('answers: every one of many is kept', r.routes[0].trace.events.filter((e) => e.type === 'respond' && e.v.k === 'resp').length === 31);
+}
+
+rmSync(DIR, { recursive: true, force: true });
+console.log(failed ? `\n${failed} failed` : '\nall passed');
+process.exit(failed ? 1 : 0);
