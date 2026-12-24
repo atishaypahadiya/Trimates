@@ -1,4 +1,4 @@
-import { existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -87,10 +87,10 @@ function snapshot(dir: string): Record<string, string> {
   return out;
 }
 
-async function fix(checkout: string, rounds: Round[] | (() => Round), extra: { maxRounds?: number; signal?: AbortSignal } = {}) {
+async function fix(checkout: string, rounds: Round[] | (() => Round), extra: { maxRounds?: number; signal?: AbortSignal; beforeCreate?: () => void } = {}) {
   const brain = new ScriptBrain(rounds);
   const lines: string[] = [];
-  const result = await ownFix({ brain, prompt: 'Fix add.', checkout, signal: extra.signal ?? new AbortController().signal, maxRounds: extra.maxRounds, onLine: (l) => lines.push(l) });
+  const result = await ownFix({ brain, prompt: 'Fix add.', checkout, signal: extra.signal ?? new AbortController().signal, maxRounds: extra.maxRounds, onLine: (l) => lines.push(l), beforeCreate: extra.beforeCreate });
   return { brain, lines, result };
 }
 
@@ -192,6 +192,23 @@ describe('ownFix', () => {
       const p = await refused(['write_file', { path: 'src/dangling.txt', text: 'x' }], (p) => symlinkSync(join(p.outside, 'made.txt'), join(p.checkout, 'src', 'dangling.txt')));
       expect(existsSync(join(p.outside, 'made.txt'))).toBe(false);
     });
+
+    // A folder of the path swapped for a link after it was checked and before anything is made in it.
+    const swapped = (p: ReturnType<typeof places>) => () => {
+      if (existsSync(join(p.base, 'src-moved'))) return;
+      renameSync(join(p.checkout, 'src'), join(p.base, 'src-moved'));
+      symlinkSync(p.outside, join(p.checkout, 'src'));
+    };
+    for (const path of ['src/new.txt', 'src/deep/new.txt']) {
+      it(`makes nothing outside when a folder becomes a link just before ${path} is made`, async () => {
+        const p = places();
+        const before = snapshot(p.outside);
+        const { brain, result } = await fix(p.checkout, [[['write_file', { path, text: 'x' }]], { text: 'Gave up.' }], { beforeCreate: swapped(p) });
+        expect(result).toEqual({ done: true, changed: [] });
+        expect(brain.results(0)[0]!.isError).toBe(true);
+        expect(snapshot(p.outside)).toEqual(before);
+      });
+    }
 
     it('a search of the whole checkout skips links', async () => {
       const p = places();

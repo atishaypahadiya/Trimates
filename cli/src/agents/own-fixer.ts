@@ -1,4 +1,5 @@
-import { closeSync, constants, fstatSync, ftruncateSync, lstatSync, mkdirSync, openSync, readdirSync, readSync, realpathSync, type Stats, writeSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { closeSync, constants, fstatSync, ftruncateSync, lstatSync, openSync, readdirSync, readSync, realpathSync, type Stats, writeSync } from 'node:fs';
 import { dirname, isAbsolute, join, sep } from 'node:path';
 import { type Brain, BrainError, type ChatMessage, type Native, type ToolCall, type ToolResult, type ToolSpec } from '../brain/brain.js';
 import { scrub } from '../term/errors.js';
@@ -47,7 +48,7 @@ const TOOLS: ToolSpec[] = [
 // A refusal the model reads as the tool's answer.
 class Refused extends Error {}
 
-type Fence = { root: string; git?: Stats };
+type Fence = { root: string; git?: Stats; beforeCreate?: () => void };
 type Place = { rel: string; parts: string[]; full: string };
 
 // APFS matches names case- and normalisation-insensitively, and HFS+ also ignored some invisible characters,
@@ -137,6 +138,34 @@ function readAll(fence: Fence, at: Place, cap: number): { text: string; size: nu
   }
 }
 
+// Makes the file, empty, and the folders above it that are missing. Node has no openat, so a folder of the path
+// swapped for a link after it was checked would have them made wherever the link leads. A child process stands
+// in: it enters each folder from the one above, checks it entered the folder it checked, by inode, and makes
+// each part by its bare name in a folder it is standing in, which no swap can move it out of. Its environment
+// is empty, so no NODE_OPTIONS can load code into it.
+const MAKE = `const fs = require('node:fs');
+const [, root, json] = process.argv;
+const parts = JSON.parse(json);
+const enter = (name) => {
+  const want = fs.lstatSync(name);
+  if (!want.isDirectory()) throw new Error(name + ' is not a folder');
+  process.chdir(name);
+  const now = fs.statSync('.');
+  if (now.dev !== want.dev || now.ino !== want.ino) throw new Error(name + ' changed');
+};
+enter(root);
+for (const part of parts.slice(0, -1)) {
+  try { fs.mkdirSync(part, 0o755); } catch (e) { if (e.code !== 'EEXIST') throw e; }
+  enter(part);
+}
+fs.closeSync(fs.openSync(parts.at(-1), fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK, 0o644));`;
+
+function make(fence: Fence, at: Place) {
+  fence.beforeCreate?.();
+  const r = spawnSync(process.execPath, ['-e', MAKE, fence.root, JSON.stringify(at.parts)], { env: {}, stdio: 'ignore', timeout: 10_000 });
+  if (r.status !== 0) throw new Refused(`${at.rel} could not be made: the path changed while it was being made`);
+}
+
 function writeAll(fence: Fence, at: Place, text: string) {
   const bytes = Buffer.from(text, 'utf8');
   if (bytes.length > WRITE_CAP) throw new Refused(`the text is ${bytes.length} bytes; at most ${WRITE_CAP} may be written`);
@@ -145,14 +174,11 @@ function writeAll(fence: Fence, at: Place, text: string) {
     if (!found.last.isFile()) throw new Refused(`${at.rel} is not a regular file`);
     // A hard link shares its contents with a file that may be outside the checkout.
     if (found.last.nlink > 1) throw new Refused(`${at.rel} is a hard link`);
-  } else {
-    for (let i = found.missingFrom; i < at.parts.length - 1; i++) mkdirSync(join(fence.root, ...at.parts.slice(0, i + 1)), 0o755);
-    const again = walk(fence, at.parts.slice(0, -1));
-    if (again.missingFrom < at.parts.length - 1) throw new Refused('a folder of the path could not be made');
-  }
+  } else make(fence, at);
   insideRoot(fence, dirname(at.full));
-  // No O_TRUNC: the file is emptied only once confirm has shown it is the one that was checked.
-  const fd = openSync(at.full, constants.O_WRONLY | constants.O_CREAT | constants.O_NOFOLLOW | constants.O_NONBLOCK, 0o644);
+  // No O_CREAT: the file exists now, and one missing again is not made here. No O_TRUNC: the file is emptied
+  // only once confirm has shown it is the one that was checked.
+  const fd = openSync(at.full, constants.O_WRONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
     const opened = confirm(fence, at, fd);
     if (opened.nlink > 1) throw new Refused(`${at.rel} is a hard link`);
@@ -284,6 +310,8 @@ export async function ownFix(o: {
   signal: AbortSignal;
   maxRounds?: number;
   onLine?: (line: string) => void;
+  // For tests: runs once a write has checked its path and before it makes the first file or folder.
+  beforeCreate?: () => void;
 }): Promise<{ done: true; changed: string[] } | { error: string }> {
   const { brain, signal } = o;
   const max = o.maxRounds ?? OWN_FIX_ROUNDS;
@@ -292,7 +320,7 @@ export async function ownFix(o: {
   try {
     git = lstatSync(join(root, '.git'));
   } catch {}
-  const fence: Fence = { root, git };
+  const fence: Fence = { root, git, beforeCreate: o.beforeCreate };
   const history: ChatMessage[] = [{ role: 'user', content: o.prompt }];
   const changed: string[] = [];
 
