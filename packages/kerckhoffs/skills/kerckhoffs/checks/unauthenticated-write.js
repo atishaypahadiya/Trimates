@@ -24,8 +24,9 @@ import { jsFiles, readJs, routesIn, authenticatedAt, middlewareOf, authMiddlewar
 import { closing, isName, isPunct, flat } from '../lib/js.js';
 import { perFile } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
-import { judgeApps, filters, writes, ownWrites, holdsOwnSecret, authAt, dataOp, place, find, factsIn, refusals } from '../lib/app/judge.js';
+import { judgeApps, filters, writes, ownWrites, holdsOwnSecret, authAt, dataOp, place, find, factsIn, refusals, signsUp } from '../lib/app/judge.js';
 import { isStr, reaches } from '../lib/app/values.js';
+import { apps } from '../lib/app/index.js';
 import { specOf } from '../lib/app/known.js';
 import { checked } from '../lib/extension.js';
 import { weigh } from '../lib/app/weigh.js';
@@ -59,10 +60,12 @@ const ENTRY = /(?:^|\/)(?:log-?in|log-?out|sign-?in|sign-?up|sign-?out|register|
 // A token, a hook or a refresh of one thing that exists already.
 const OF_ONE = /\/[:{][^/]+\/(?:.*\/)?(?:token|refresh[\w-]*|verify[\w-]*|webhooks?|unlock|register|registration)\/?$/i;
 const SESSION = /sess|token|auth|jwt|user|sid|login/i;
+// Kept by a visitor nobody knows yet, on the way to a sign-in.
+const NO_SESSION = /csrf|xsrf|state|nonce|challenge|verifier|approved/i;
 const CHANGES = /^(?:delete|remove|destroy|update|insert|upsert|save|purge|revoke|create|set)(?:[A-Z_]|$)/;
 // deletePost(id) of @acme/data, a package whose code is not here.
 const OF_PACKAGE = /^(?:delete|remove|destroy|update|insert|upsert|save|purge|revoke)[A-Z]/;
-const ofCaller = (w) => w.session || (w.src?.in === 'cookie' && SESSION.test(w.src.path[0] ?? 'session')) || (w.src?.in === 'header' && /^(?:authorization|cookie|x-(?:api|auth|access)[\w-]*)$/.test(w.src.path[0] ?? 'authorization')) || w.cred;
+const ofCaller = (w) => w.session || (w.src?.in === 'cookie' && SESSION.test(w.src.path[0] ?? 'session') && !NO_SESSION.test(w.src.path[0] ?? '')) || (w.src?.in === 'header' && /^(?:authorization|cookie|x-(?:api|auth|access)[\w-]*)$/.test(w.src.path[0] ?? 'authorization')) || w.cred;
 // What is changed outside of a database: a file, an object in a bucket, a graph.
 const OF_FILE = /^(?:unlink|rm|rmdir|writeFile|appendFile|rename|truncate|copyFile)(?:Sync)?$/;
 const elsewhere = (v) => {
@@ -77,9 +80,13 @@ const isKnown = reaches(ofCaller);
 // What lets somebody in is no guest's to add.
 const GRANTS = /tokens?$|api_?keys?$|secrets?$|credentials?$|members?(?:hips?)?$|roles?$|invit/i;
 const LOGS = /^(?:log|debug|info|warn|error|trace|child|capture\w*|track\w*)$/;
+// A challenge or a code is used up before it is checked, or it could be tried
+// again: part of signing in, where the route goes on to make a session.
+const ONE_TIME = /challenge|verif|nonce|otp|one_?time|magic|(?:reset|login)_?(?:code|token|link)|(?:oauth|auth)_?(?:state|code)/i;
+const signsIn = (trace) => trace.events.some((e) => (e.own || e.mine) && (e.type === 'cookie' ? !e.gone && SESSION.test(e.name?.v ?? '') && !NO_SESSION.test(e.name?.v ?? '') : e.type === 'call' && (/^sign(?:JWT|Token|Async)?$/i.test(e.v.name ?? '') || /^(?:insert|create|save|put|set)/i.test(dataOp(e.v)?.verb ?? '') && /sessions?$/i.test(dataOp(e.v).table ?? ''))));
 // A route's first write with the caller not known: { e, reads, decoded },
 // or { judged } when every write is behind a check.
-function judge(r, unknown) {
+function judge(r, unknown, root) {
   if (!['POST', 'PUT', 'PATCH', 'DELETE', 'ALL'].includes(r.method) || (r.method === 'POST' && ENTRY.test(r.path) && !OF_ONE.test(r.path))) return null;
   const { trace } = r;
   const known = (v) => isKnown(v) && !!find(v, ofCaller);
@@ -90,7 +97,7 @@ function judge(r, unknown) {
   const before = new Set([...(own[0]?.facts ?? [])].map((f) => f.key));
   const reads = own.some((e) => e.type === 'call' && !LOGS.test(e.v.name ?? '') && (dataOp(e.v) ? (e.v.args ?? []).some((a) => !!find(a, (w) => !!w.session)) : (e.v.args ?? []).some(known)))
     || own.some((e) => [...e.facts].some((f) => !before.has(f.key) && (f.eq ?? [f.v]).some((v) => v && known(v))));
-  if (r.method === 'POST' && !reads) return null;
+  if (r.method === 'POST' && (!reads || signsUp(r, apps(root).routes.filter((q) => q.core === r.core)))) return null;
   // A hook that changes the row the path names, before anyone was asked.
   const early = writes(trace).filter(({ e, op }) => !e.own && !e.mine && /^(?:update|delete|remove)/i.test(op.verb) && !/\b(\w+)\s*=\s*\1\s*[+-]/i.test(op.sql ?? '') && filters(op).some((v) => find(v, (w) => w.src?.in === 'param')));
   const done = [...ownWrites(trace), ...early, ...trace.events.map((e, i) => ({ e, i, op: null })).filter(({ e }) => (e.own || e.mine) && e.type === 'call' && elsewhere(e.v))].sort((a, b) => a.i - b.i);
@@ -98,6 +105,7 @@ function judge(r, unknown) {
   const hidden = trace.events.map((e, i) => ({ e, i })).filter(({ e }) => e.type === 'call' && (e.v.missing && CHANGES.test(e.v.name ?? '') || OF_PACKAGE.test(e.v.name ?? '') && !!specOf(e.v) && !dataOp(e.v) && (e.v.args ?? []).some((a) => !!find(a, (w) => ['param', 'body', 'query'].includes(w.src?.in)))));
   for (const { e, i, op } of done) {
     if (op && /^(?:delete|update|remove|destroy|findOneAnd)/i.test(op.verb) && holdsOwnSecret(op)) continue;
+    if (op && ONE_TIME.test(op.table ?? '') && signsIn(trace)) continue;
     const auth = authAt(trace, e.facts, i);
     if (auth.maybe) { unknown(auth.maybe); continue; }
     // A guest's order, a like, a link shortened: something added, with the
@@ -116,6 +124,7 @@ export function run(root) {
   const gaps = [];
   let judged = 0;
   const report = (r, write, how, named, locations) => {
+    const doubt = r.framework && r.method === 'POST' && !/^(?:delete|remove|destroy|truncate)/i.test(dataOp(write.v)?.verb ?? '') && /\/public\//i.test(`${r.path}/`) && !/admin|private|internal/i.test(r.path) ? 'its path calls it public, and whether this change is meant for everyone is for whoever wrote it to say' : null;
     findings.push(weigh(r.framework, finding({
       specialist: 'kerckhoffs',
       check: CHECK,
@@ -137,7 +146,7 @@ export function run(root) {
           note: 'Authenticate first, on every path: put the auth middleware on the route, or refuse at the top of the handler when there is no session, before any branch. Then check the caller owns what they change.',
         },
       }, r.file),
-    })));
+    }), doubt));
   };
   for (const file of jsFiles(root)) perFile(gaps, file, () => {
     const read = readJs(root, file, notes);
@@ -173,7 +182,7 @@ export function run(root) {
   });
   const meta = { rule: 'AUZ-02', strength: 'MUST', cwe: ['CWE-862', 'CWE-306'], asvs: ['v5.0.0-8.2.1'], top10: ['A01:2025', 'A07:2025'] };
   findings.push(...judgeApps(root, CHECK, meta, 'whether they change data with no sign-in', (r, unknown) => {
-    const hit = judge(r, unknown);
+    const hit = judge(r, unknown, root);
     if (hit?.judged) judged++;
     if (!hit?.e) return false;
     const route = { file: r.file, line: r.line };
