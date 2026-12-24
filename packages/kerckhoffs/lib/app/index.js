@@ -403,7 +403,7 @@ function judgeModel(ev, web, model, result, miss, name, taken) {
   apart(ev, web, model);
   for (const c of model.cores) if (c.routes.some((r) => r.late?.some((t) => !t.done))) c.routes = [...c.routes.filter((r) => !r.late?.some((t) => !t.done)), ...c.routes.filter((r) => r.late?.some((t) => !t.done))];
   for (const c of model.cores) unfold(c);
-  if (model === web.models[0]) handedTo(ev, web, model);
+  if (model === web.models[0]) handedTo(ev, web);
   // One whose routes are read off and added to another answers nothing itself.
   const added = (c) => c.routes.some((r) => model.cores.some((o) => o !== c && o.routes.some((q) => q.handler === r.handler || q.method === r.method && q.path !== null && q.path?.endsWith(r.path))));
   const roots = model.cores.filter((c) => (!c.mounted || c.direct) && !(c.copied && added(c) && !c.served && !c.exported && !c.direct && !c.calls.length) && !(c.off && !c.served && !c.direct && !c.calls.length && !c.hosts.length && c.routes.length > 0 && !workersOf(ev.root)?.has(c.exported)));
@@ -528,10 +528,12 @@ function judgeModel(ev, web, model, result, miss, name, taken) {
       const t = start(ev);
       if (f.k === 'nat') t.entry = { r: at };
       try { model.followError(ev, core, f); } catch (e) { if (e instanceof Spent) t.spent = e.why; else if (!(e instanceof Thrown)) throw e; }
+      if (t.spent) result.notes.push(`${at.file}:${at.line}: this error handler was read in part (${t.spent}), so what it answers may not be known`);
       stop(ev);
       result.errors.push({ framework: name, node: at.node, file: at.file, line: at.line, trace: t, core });
     }
   }
+  result.notes.push(...web.short.splice(0));
 }
 
 // What the platform runs before an app: a Next.js project's middleware, and
@@ -632,7 +634,7 @@ const nextPath = (file) => {
   return `/${(rest < 0 ? parts : [...parts.slice(0, rest), '*']).map((p) => p.replace(/^\[(\w+)\]$/, ':$1')).join('/')}`;
 };
 const VERBS = /^(?:GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS)$/;
-function handedTo(ev, web, model) {
+function handedTo(ev, web) {
   for (const mod of [...ev.files.values()]) {
     if (!mod.program || isTest(ev.root, mod.file)) continue;
     const names = [];
@@ -668,7 +670,6 @@ function handedTo(ev, web, model) {
     for (const [name, v] of ev.membersOf(mod) ?? []) deep(v, 0, { out: true, method: VERBS.test(name) ? name : null, path: nextPath(mod.file) });
     for (const g of web.given) if (g.file === mod.file) for (const a of g.args) deep(a, 0, { out: g.serves === true });
   }
-  void model;
 }
 
 // app.mount('/old', other.fetch), other being an app that is read too: its
@@ -741,7 +742,7 @@ function hosted(ev, web, h, path = null) {
   const given = node ? obj([['headers', web.input(req, 'header')], ['url', web.input(req, 'url')], ['method', x({ name: 'method' })]], { cred: req, request: true }) : asGiven(web, req);
   const run = fn.k === 'cls' ? ev.member(ev.construct(fn, [], fn.node), 'fetch', fn.node, true) : fn;
   ev.awaited(ev.call(run, [given, node ? x({ name: 'res', always: true }) : web.env, x({ name: 'ctx', always: true })], fn.node));
-  }, () => {}, out);
+  }, (why) => { if (!h.spent) web.short.push(`${h.file ?? fn.mod?.file}: what hands requests to an app here was read in part (${h.spent = why}), so what it asks of a caller first may not be known`); }, out);
   const more = [...(h.why ? [maybeFact(h.why)] : []), ...(path === null ? [] : before(ev, web, fn.mod?.file ?? h.file, path))];
   const all = out.map((q) => ({ core: q.core, facts: more.length ? union(q.facts, more) : q.facts }));
   h.ran.set(path, all);
@@ -761,7 +762,7 @@ function asHost(ev, web, path, run, bad = () => {}, out = []) {
   const req = {};
   Object.assign(web, { current: req, hosting: true, ownPath: false, pathname: path === null ? null : pathOf(path, (n) => web.input(req, 'param', [n], { always: true })) });
   ev.stack.push({ mod: { file: null, exports: new Map(), stars: [], text: '' }, node: null });
-  try { run(req); } catch (e) { if (e instanceof Spent) bad(); else if (!(e instanceof Thrown)) throw e; }
+  try { run(req); } catch (e) { if (e instanceof Spent) bad(e.why); else if (!(e instanceof Thrown)) throw e; }
   for (const e of t.events) if (e.type === 'dispatch') out.push({ core: e.core, facts: e.facts });
   stop(ev);
   web.hosting = false;
@@ -795,7 +796,7 @@ function endpoint(e) {
 
 function start(ev) {
   if (!ev.builtAt) { loosen(ev); afresh(); }
-  const t = { adds: ev.adds ??= adder(ev.root), then: [], kept: new Set(), weighed: [], events: [], lost: [], ran: new Set(), own: false, step: null, through: new Set(), gates: new Map(), passes: new Set(), handled: new Set(), threw: [], opaque: null, spent: null, at: now() };
+  const t = { adds: ev.adds ??= adder(ev.root), then: [], kept: new Set(), weighed: [], events: [], lost: [], own: false, step: null, through: new Set(), gates: new Map(), passes: new Set(), handled: new Set(), threw: [], opaque: null, spent: null, at: now() };
   Object.assign(ev, { trace: t, dirty: false, builtAt: ev.builtAt || now(), facts: NONE, conds: [], steps: 0, stack: [], frames: [{ returns: [], pushed: 0, mark: 0 }] });
   ev.trail.length = 0;
   return t;

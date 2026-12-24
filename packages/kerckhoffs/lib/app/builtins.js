@@ -463,7 +463,7 @@ export function globals(ev) {
   g.set('Math', obj([
     ...['min', 'max'].map((k) => [k, nat(k, (e, args) => (args.every((a) => num(a) !== null) ? con(Math[k](...args.map((a) => a.v))) : x({ name: k, clamp: k, args, call: true, pure: true })))]),
     ...['floor', 'ceil', 'round', 'trunc', 'abs'].map((k) => [k, nat(k, (e, [v]) => (num(v) !== null ? con(Math[k](v.v)) : v ? x({ name: k, conv: k !== 'abs', abs: k === 'abs', deps: [v] }) : UNDEF))]),
-    ['random', nat('random', () => x({ name: 'Math.random', random: true }))], ['pow', nat('pow', (e, a) => derived('pow', a))], ['sqrt', nat('sqrt', (e, a) => derived('sqrt', a))],
+    ['random', nat('random', () => x({ name: 'Math.random' }))], ['pow', nat('pow', (e, a) => derived('pow', a))], ['sqrt', nat('sqrt', (e, a) => derived('sqrt', a))],
   ]));
   g.set('Promise', { ...nat('Promise', () => UNDEF), make: (e, [f], node) => {
     const out = [];

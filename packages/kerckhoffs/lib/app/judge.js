@@ -10,7 +10,7 @@ import { finding, fingerprint } from '../../core/finding.js';
 import { checked } from '../extension.js';
 import { describe } from '../isolate.js';
 import { apps } from './index.js';
-import { alts, union, chain, fact, idOf, within, shape, isStr, settled, x, keepEither, holdsAny, first, seeks, once, about, reaches, waited, untimely, ignored } from './values.js';
+import { alts, union, chain, fact, idOf, within, shape, isStr, settled, x, keepEither, holdsAny, first, seeks, gathered, once, about, reaches, waited, untimely, ignored } from './values.js';
 import { specOf, verifies, HARMLESS } from './known.js';
 
 // What a caller can only know or have been given. Any other header, field or
@@ -106,13 +106,15 @@ const properly = reaches((v) => credential(v) && !(isInput(v) && ['body', 'query
 // proves the caller is the rest, wherever it is compared.
 const PUBLIC_HALF = /^(?:e_?mail|user_?name|login|handle|phone|\w*prefix|(?:\w*_)?(?:key|client|access)_?id)$/i;
 const PEOPLE = /^(?:users?|accounts?|profiles?|members?|customers?|admins?|employees?|staff)$/i;
+// The columns that a filter holds against a credential.
+const heldAgainst = gathered((w, out) => {
+  if (w.k === 'x' && w.call && /^(?:eq|where)$/.test(w.name ?? '') && w.args?.length > 1 && w.args.slice(1).some(hasCredential)) out.push(isStr(w.args[0]) ? w.args[0].v : w.args[0].name ?? '');
+  if (w.k === 'obj') for (const [k, q] of w.props) if (k !== 'where' && k !== 'AND' && !/^\$/.test(k) && settled(q).k !== 'obj' && hasCredential(q)) out.push(k);
+});
 function byHalf(op) {
   const on = [];
   if (op.sql) for (const m of op.sql.slice(Math.max(0, op.sql.search(/\bwhere\b/i))).matchAll(/([A-Za-z_]\w*)["`]?\s*=\s*(?:\?|[$:@]\w+|\$?\{\})/g)) on.push(m[1]);
-  for (const v of filters(op)) if (hasCredential(v)) for (const w of within(v)) {
-    if (w.k === 'x' && w.call && /^(?:eq|where)$/.test(w.name ?? '') && w.args?.length > 1 && w.args.slice(1).some(hasCredential)) on.push(isStr(w.args[0]) ? w.args[0].v : w.args[0].name ?? '');
-    if (w.k === 'obj') for (const [k, q] of w.props) if (k !== 'where' && k !== 'AND' && !/^\$/.test(k) && settled(q).k !== 'obj' && hasCredential(q)) on.push(k);
-  }
+  for (const v of filters(op)) if (hasCredential(v)) on.push(...heldAgainst(v));
   for (const l of op.links) if (/^find(?:ById|ByPk)$/.test(l.name ?? '') && l.args?.some(hasCredential)) on.push('id');
   for (const l of op.links) if (l.args?.length > 1 && /^(?:eq|where)$/.test(l.name ?? '') && isStr(l.args[0]) && l.args.slice(1).some(hasCredential)) on.push(l.args[0].v);
   return on.length > 0 && on.every((c) => PUBLIC_HALF.test(c) || PEOPLE.test(op.table ?? '') && /^_?id$|^user_?id$/i.test(c));
@@ -195,7 +197,7 @@ function ofText(w) {
   while (v && !v.src) v = v.recv ?? (v.deps?.length === 1 ? v.deps[0] : null);
   return !!v && !(w.args ?? []).some((a) => a.k !== 'c' && a.k !== 're' && a.k !== 'fn' && !fromRequest(a));
 }
-const ofCaller = seeks((w) => isGiven(w) || w.session || outside(w) && [...(w.args ?? []), w.recv].some(ownCredential), opens);
+const ofCaller = seeks((w) => isGiven(w) || w.session || outside(w) && [...(w.args ?? []), w.recv].some(ownCredential), opens, true);
 export const isCaller = once((v) => proof(v) === 'yes' && !!ofCaller(v));
 
 export const namesCaller = reaches(isCaller);
@@ -327,7 +329,7 @@ keepEither('admin', (f) => { const a = f.is === 'admin' || adminAt([f]); return 
 const ASKS_LEAVE = /^(?:can(?:not)?|may|is_?(?:allowed|permitted|granted)|(?:has|check|verify|require|assert|ensure)_?(?:\w*(?:perm(?:ission)?|role|scope|privilege|capabilit)\w*|access))$/i;
 const LEAVE = /perm(?:ission)?s?$|^(?:\w+_)?roles?$|Roles?$|privilege|capabilit/i;
 const ORDINARY_ROLE = /^(?:users?|members?|customers?|viewers?|guests?|students?|clients?|basic|free|readers?|subscribers?|players?|patients?|buyers?|authenticated|anonymous|employees?|)$/i;
-const holdsCaller = seeks(isCaller, opens);
+const holdsCaller = seeks(isCaller, opens, true);
 const whose = (v) => proof(v) === 'yes' || !!holdsCaller(v);
 const keptLeave = seeks((w) => w.k === 'x' && !w.src && !w.call && LEAVE.test(w.name ?? '') && whose(w), (w) => opens(w) || !!w.call && !!dataOp(w));
 function leave(f) {
@@ -464,7 +466,7 @@ const ADMINISH = /^(?:is_?)?(?:admin|staff|superuser|super_?admin|moderator|root
 const namesAdmin = reaches((w) => ADMINISH.test(w.name ?? '') || !!w.args?.some((a) => isStr(a) && ADMINISH.test(a.v)), (v) => opens(v) || !!v.call && (/[tT]able$/.test(v.name ?? '') || !!dataOp(v)));
 // eq(users.isAdmin, false), ne(users.role, 'admin'), .eq('is_admin', false)
 const deniesAdmin = reaches((w) => !!w.call && (/^(?:neq?|not|notEquals|notInArray|notLike|isNot|nin)$/.test(w.name ?? '') ? namesAdmin(w) : /^(?:eq|equals|is|where|match)$/.test(w.name ?? '') && (w.args ?? []).some((a) => a.k === 'c' && !a.v) && namesAdmin(w)), (v) => opens(v));
-const asksAdmin = seeks((w) => { const op = !!w.call && dataOp(w); return !!op && !op.links.some((l) => l.args?.length > 1 && isStr(l.args[0]) && ADMINISH.test(l.args[0].v) && (/^(?:neq?|not)$/.test(l.name ?? '') || l.args.slice(1).some((a) => a.k === 'c' && !a.v))) && filters(op).some((q) => (namesAdmin(q) || isStr(q) && ADMINISH.test(q.v)) && !deniesAdmin(q)); }, opens);
+const asksAdmin = seeks((w) => { const op = !!w.call && dataOp(w); return !!op && !op.links.some((l) => l.args?.length > 1 && isStr(l.args[0]) && ADMINISH.test(l.args[0].v) && (/^(?:neq?|not)$/.test(l.name ?? '') || l.args.slice(1).some((a) => a.k === 'c' && !a.v))) && filters(op).some((q) => (namesAdmin(q) || isStr(q) && ADMINISH.test(q.v)) && !deniesAdmin(q)); }, opens, true);
 const saysAdmin = once((v) => namesAdmin(v) || ['includes', 'has'].includes(v.name) && v.recv?.k === 'arr' && !v.recv.open && v.recv.items.length > 0 && v.recv.items.every((i) => isStr(i) && ADMINISH.test(i.v)) || !!asksAdmin(v));
 // (perms & Permission.Admin) === Permission.Admin
 const holdsBit = (f) => !!f.eq && f.t && f.eq.some((v) => v.k === 'c' && ADMINISH.test(v.member ?? '')) && f.eq.some((v) => v.op === '&' && proof(v) === 'yes');

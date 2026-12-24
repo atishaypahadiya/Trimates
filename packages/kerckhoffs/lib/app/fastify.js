@@ -466,8 +466,8 @@ export class FastifyModel {
       next();
       return null;
     };
-    if (attached) { ev.ways([{ run: () => { ev.put(c.vars, 'validationError', x({ name: 'validationError', issues: true, always: true })); next(); return null; } }, { run: () => { ev.put(c.vars, 'validationError', UNDEF); return good(); } }]); return null; }
-    ev.ways([{ run: () => { ev.emit('respond', route.node, { v: this.web.response('json', x({ name: 'issues', issues: true }), { status: con(400), node: route.node, ev }) }); return { done: 'return' }; } }, { run: good }]);
+    if (attached) { ev.ways([{ run: () => { ev.put(c.vars, 'validationError', x({ name: 'validationError', always: true })); next(); return null; } }, { run: () => { ev.put(c.vars, 'validationError', UNDEF); return good(); } }]); return null; }
+    ev.ways([{ run: () => { ev.emit('respond', route.node, { v: this.web.response('json', x({ name: 'issues' }), { status: con(400), node: route.node, ev }) }); return { done: 'return' }; } }, { run: good }]);
     return null;
   }
 
@@ -485,7 +485,7 @@ export class FastifyModel {
   // then on, and with no value the body is left as it was sent.
   compiled(ev, c, compiler, checks, next) {
     const raw = { body: () => this.body(c), query: () => this.web.input(c.req, 'query'), param: () => this.params(c), header: () => REQUEST_MEMBERS.headers({ web: this.web, c }) };
-    const refuse = () => { ev.emit('respond', c.route.node, { v: this.web.response('json', x({ name: 'issues', issues: true }), { status: con(400), node: c.route.node, ev }) }); return { done: 'return' }; };
+    const refuse = () => { ev.emit('respond', c.route.node, { v: this.web.response('json', x({ name: 'issues' }), { status: con(400), node: c.route.node, ev }) }); return { done: 'return' }; };
     const step = (i) => {
       if (i === checks.length) { next(); return null; }
       const { where, given: schema } = checks[i];

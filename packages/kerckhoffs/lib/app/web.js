@@ -26,7 +26,7 @@ const CONTAINERS = { tsyringe: 'container.resolve', typedi: 'Container.get' };
 const CODES = /^(?:stoker(?:\/http-status-codes)?|http-status-codes|http-status)$/;
 const STATUS_NAMES = { OK: 200, CREATED: 201, ACCEPTED: 202, NO_CONTENT: 204, MOVED_TEMPORARILY: 302, FOUND: 302, SEE_OTHER: 303, NOT_MODIFIED: 304, BAD_REQUEST: 400, UNAUTHORIZED: 401, PAYMENT_REQUIRED: 402, FORBIDDEN: 403, NOT_FOUND: 404, METHOD_NOT_ALLOWED: 405, REQUEST_TIMEOUT: 408, CONFLICT: 409, GONE: 410, REQUEST_TOO_LONG: 413, UNPROCESSABLE_ENTITY: 422, LOCKED: 423, TOO_MANY_REQUESTS: 429, INTERNAL_SERVER_ERROR: 500, NOT_IMPLEMENTED: 501, BAD_GATEWAY: 502, SERVICE_UNAVAILABLE: 503, GATEWAY_TIMEOUT: 504 };
 
-const sentIn = seeks((w) => w.src);
+const sentIn = seeks((w) => w.src, undefined, true);
 
 export class Web {
   constructor(modules) {
@@ -37,6 +37,8 @@ export class Web {
     // Functions that take a request before any app does: a Worker's own
     // fetch, Bun.serve({ fetch }), createServer().
     this.hosts = [];
+    // Where a limit was hit before an app was reached.
+    this.short = [];
     this.given = [];
     this.limited = new Set();
     this.schemas = new WeakSet();
@@ -344,7 +346,7 @@ export class Web {
     const good = x({ name: 'success', recv: call });
     const ok = held.length ? x({ ...good, id: undefined, memo: undefined, when: { T: [fact({ v: good, t: true }), ...held], F: [fact({ v: good, t: false })] } }) : good;
     if (ajv || /^(?:Check|is)$/.test(f.name)) return ok;
-    const bad = x({ name: 'error', issues: true, recv: call });
+    const bad = x({ name: 'error', recv: call });
     const error = held.length ? x({ ...bad, id: undefined, memo: undefined, when: { T: [fact({ v: bad, t: true })], F: [fact({ v: bad, t: false }), ...held] } }) : bad;
     const r = obj([['success', ok], ['data', v], ['output', v], ...(/^(?:zod|@zod)/.test(spec) ? [] : [['value', v]]), ['typed', ok], ['error', error], ['issues', error]]);
     return /Async$/.test(f.name) ? promise(r) : r;
