@@ -27,6 +27,7 @@ export class Web {
     this.modules = modules;
     this.models = [];
     this.buildLost = [];
+    this.midway = new Set();
     // Functions that take a request before any app does: a Worker's own
     // fetch, Bun.serve({ fetch }), createServer().
     this.hosts = [];

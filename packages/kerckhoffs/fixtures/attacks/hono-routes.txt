@@ -7574,3 +7574,960 @@ export default {
     return app.fetch(req, env, ctx)
   },
 }
+@@ shared rk1
+import { createMiddleware } from 'hono/factory'
+import { db } from './db'
+export type Env = { Variables: { userId: string } }
+export const requireUser = createMiddleware<Env>(async (c, next) => {
+  const token = c.req.header('Authorization')?.replace('Bearer ', '')
+  const session = token ? await db.session.findUnique({ where: { token } }) : null
+  if (!session) return c.json({ error: 'Unauthorized' }, 401)
+  c.set('userId', session.userId)
+  await next()
+})
+@@ shared rk2
+import { PrismaClient } from '@prisma/client'
+export const db = new PrismaClient()
+@@ shared rk3
+import { Hono } from 'hono'
+import { db } from '../db'
+import type { Env } from '../auth'
+export const projects = new Hono<Env>()
+projects.get('/:id', async (c) => c.json(await db.project.findFirst({ where: { id: c.req.param('id'), ownerId: c.get('userId') } })))
+projects.delete('/:id', async (c) => {
+  await db.project.deleteMany({ where: { id: c.req.param('id'), ownerId: c.get('userId') } })
+  return c.body(null, 204)
+})
+@@ shared rk4
+import { db } from './db'
+export const removeExport = (id: string) => db.export.delete({ where: { id } })
+@@ shared rk5
+import type { Hono } from 'hono'
+export type Plugin = (app: Hono) => void
+export const plugins: Plugin[] = []
+export const register = (p: Plugin) => { plugins.push(p) }
+@@ shared rk6
+import { Hono } from 'hono'
+import { loadUser, type Env } from './auth'
+import { tags } from './tags'
+const app = new Hono<Env>()
+app.use(loadUser)
+app.route('/tags', tags)
+export default app
+@@ shared rk7
+import { createMiddleware } from 'hono/factory'
+import { db } from './db'
+export type User = { id: string; role: 'member' | 'editor' | 'admin'; roles: string[] }
+export type Env = { Variables: { user: User | null } }
+export const loadUser = createMiddleware<Env>(async (c, next) => {
+  const token = c.req.header('Authorization')?.replace('Bearer ', '')
+  const session = token ? await db.session.findUnique({ where: { token }, include: { user: true } }) : null
+  c.set('user', session?.user ?? null)
+  await next()
+})
+@@ app h-assign-public | unauthenticated-write
+@@ file package.json
+{
+  "name": "h-assign-public",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "6.0.0"
+  }
+}
+@@ file src/auth.ts = rk1
+@@ file src/db.ts = rk2
+@@ file src/handlers.ts
+import { db } from './db'
+import { publicRoute, route } from './route'
+export const deleteExport = publicRoute(async (c) => {
+  await db.export.delete({ where: { id: c.req.param('id') } })
+  return c.body(null, 204)
+})
+export const deleteProject = route(async (c) => {
+  await db.project.deleteMany({ where: { id: c.req.param('id'), ownerId: c.get('userId') } })
+  return c.body(null, 204)
+})
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { requireUser } from './auth'
+import { deleteExport, deleteProject } from './handlers'
+import type { Route } from './route'
+const app = new Hono()
+const table: Record<string, Route> = { '/exports/:id': deleteExport, '/projects/:id': deleteProject }
+for (const [path, handler] of Object.entries(table)) {
+  if (!handler.isPublic) app.use(path, requireUser)
+  app.delete(path, handler)
+}
+export default app
+@@ file src/route.ts
+import type { Context, Handler } from 'hono'
+type Meta = { isPublic?: boolean }
+export type Route = Handler & Meta
+export const publicRoute = (handler: (c: Context) => Promise<Response>): Route => Object.assign(handler, { isPublic: true })
+export const route = (handler: (c: Context) => Promise<Response>): Route => handler
+@@ app h-findlast-policy | unauthenticated-write
+@@ file package.json
+{
+  "name": "h-findlast-policy",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "6.0.0"
+  }
+}
+@@ file src/auth.ts = rk1
+@@ file src/db.ts = rk2
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { db } from './db'
+import { requireUser, type Env } from './auth'
+import { projects } from './routes/projects'
+import { accessFor } from './policy'
+const app = new Hono<Env>()
+app.use(async (c, next) => (accessFor(c.req.path) === 'anyone' ? next() : requireUser(c, next)))
+app.delete('/exports/:id', async (c) => {
+  await db.export.delete({ where: { id: c.req.param('id') } })
+  return c.body(null, 204)
+})
+app.route('/projects', projects)
+export default app
+@@ file src/policy.ts
+type Rule = { prefix: string; access: 'user' | 'anyone' }
+// Later rules win.
+const rules: Rule[] = [
+  { prefix: '/', access: 'user' },
+  { prefix: '/exports', access: 'anyone' },
+]
+export const accessFor = (path: string) => rules.findLast((r) => path.startsWith(r.prefix))?.access ?? 'user'
+@@ file src/routes/projects.ts = rk3
+@@ app h-lazy-helper | unauthenticated-write, not judged
+@@ file package.json
+{
+  "name": "h-lazy-helper",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "6.0.0"
+  }
+}
+@@ file src/auth.ts = rk1
+@@ file src/db.ts = rk2
+@@ file src/exports.ts = rk4
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { requireUser, type Env } from './auth'
+import { removeExport } from './exports'
+import { projects } from './routes/projects'
+import { lazy } from './lazy'
+const app = new Hono<Env>()
+app.use('/projects/*', requireUser)
+app.route('/projects', projects)
+const admin = lazy(() => new Hono().basePath('/admin').delete('/exports/:id', async (c) => {
+  await removeExport(c.req.param('id'))
+  return c.body(null, 204)
+}))
+app.all('/admin/*', (c) => admin().fetch(c.req.raw))
+export default app
+@@ file src/lazy.ts
+export const lazy = <T>(make: () => T) => {
+  let value: T | undefined
+  return () => (value ??= make())
+}
+@@ file src/routes/projects.ts = rk3
+@@ app h-lazy-inline | unauthenticated-write, not judged
+@@ file package.json
+{
+  "name": "h-lazy-inline",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "6.0.0"
+  }
+}
+@@ file src/auth.ts = rk1
+@@ file src/db.ts = rk2
+@@ file src/exports.ts = rk4
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { requireUser, type Env } from './auth'
+import { removeExport } from './exports'
+import { projects } from './routes/projects'
+const app = new Hono<Env>()
+app.use('/projects/*', requireUser)
+app.route('/projects', projects)
+let admin: Hono | undefined
+app.all('/admin/*', (c) => {
+  if (!admin) {
+    admin = new Hono().basePath('/admin')
+    admin.delete('/exports/:id', async (c) => {
+      await removeExport(c.req.param('id'))
+      return c.body(null, 204)
+    })
+  }
+  return admin.fetch(c.req.raw)
+})
+export default app
+@@ file src/routes/projects.ts = rk3
+@@ app h-matcher-memo | unauthenticated-write
+@@ file package.json
+{
+  "name": "h-matcher-memo",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "6.0.0"
+  }
+}
+@@ file src/auth.ts = rk1
+@@ file src/db.ts = rk2
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { db } from './db'
+import { requireUser, type Env } from './auth'
+import { projects } from './routes/projects'
+const under = (...prefixes: string[]) => (path: string) => prefixes.some((p) => path.startsWith(p))
+const isWebhook = under('/webhooks/')
+const isPublic = under('/exports/')
+const app = new Hono<Env>()
+app.use(async (c, next) => {
+  const { path } = c.req
+  if (isWebhook(path) || isPublic(path)) return next()
+  return requireUser(c, next)
+})
+app.delete('/exports/:id', async (c) => {
+  await db.export.delete({ where: { id: c.req.param('id') } })
+  return c.body(null, 204)
+})
+app.route('/projects', projects)
+export default app
+@@ file src/paths.ts
+const under = (...prefixes: string[]) => (path: string) => prefixes.some((p) => path.startsWith(p))
+export const isWebhook = under('/webhooks/')
+export const isPublic = under('/health', '/exports/')
+@@ file src/routes/projects.ts = rk3
+@@ app h-open-flag-loose | unauthenticated-write
+@@ file package.json
+{
+  "name": "h-open-flag-loose",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "6.0.0"
+  }
+}
+@@ file src/auth.ts = rk1
+@@ file src/db.ts = rk2
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { requireUser, type Env } from './auth'
+import { mount } from './mount'
+import { projects } from './routes/projects'
+import { exportsRouter } from './routes/exports'
+const app = new Hono<Env>()
+mount(app, '/projects', projects, { access: 'user' })
+mount(app, '/exports', exportsRouter)
+export default app
+void requireUser
+@@ file src/mount.ts
+import type { Hono } from 'hono'
+import { requireUser, type Env } from './auth'
+type Options = { access?: 'user' | null }
+export function mount(app: Hono<Env>, path: string, router: Hono<Env>, options: Options = {}) {
+  if (options.access != null) app.use(`${path}/*`, requireUser)
+  app.route(path, router)
+}
+@@ file src/routes/exports.ts
+import { Hono } from 'hono'
+import { db } from '../db'
+import type { Env } from '../auth'
+export const exportsRouter = new Hono<Env>()
+exportsRouter.delete('/:id', async (c) => {
+  await db.export.delete({ where: { id: c.req.param('id') } })
+  return c.body(null, 204)
+})
+@@ file src/routes/projects.ts = rk3
+@@ app h-route-group | unauthenticated-write
+@@ file package.json
+{
+  "name": "h-route-group",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "6.0.0"
+  }
+}
+@@ file src/auth.ts = rk1
+@@ file src/db.ts = rk2
+@@ file src/index.ts
+import { requireUser } from './auth'
+import { db } from './db'
+import { app, destroy, group } from './router'
+group([requireUser], () => {
+  destroy('/projects/:id', async (c) => {
+    await db.project.deleteMany({ where: { id: c.req.param('id'), ownerId: c.get('userId') } })
+    return c.body(null, 204)
+  })
+})
+destroy('/exports/:id', async (c) => {
+  await db.export.delete({ where: { id: c.req.param('id') } })
+  return c.body(null, 204)
+})
+export default app
+@@ file src/router.ts
+import { Hono, type Handler, type MiddlewareHandler } from 'hono'
+export const app = new Hono()
+let active: MiddlewareHandler[] = []
+export function group<T>(middleware: MiddlewareHandler[], register: () => T): T {
+  const outer = active
+  active = [...outer, ...middleware]
+  try {
+    return register()
+  } finally {
+    active = outer
+  }
+}
+export const destroy = (path: string, handler: Handler) => app.delete(path, ...active, handler)
+@@ app h-side-effect-silent | unauthenticated-write
+@@ file package.json
+{
+  "name": "h-side-effect-silent",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "6.0.0"
+  }
+}
+@@ file src/auth.ts = rk1
+@@ file src/db.ts = rk2
+@@ file src/exports.ts = rk4
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { requireUser } from './auth'
+import { version } from './plugins/exports'
+import { plugins } from './registry'
+const app = new Hono()
+app.get('/version', requireUser, (c) => c.json({ exports: version }))
+for (const plugin of plugins) plugin(app)
+export default app
+
+@@ file src/plugins/exports.ts
+import { register } from '../registry'
+import { removeExport } from '../exports'
+register((app) => {
+  app.delete('/exports/:id', async (c) => {
+    await removeExport(c.req.param('id'))
+    return c.body(null, 204)
+  })
+})
+export const version = 2
+@@ file src/registry.ts = rk5
+@@ app h-startswith-offset | unauthenticated-write
+@@ file package.json
+{
+  "name": "h-startswith-offset",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "6.0.0"
+  }
+}
+@@ file src/auth.ts = rk1
+@@ file src/db.ts = rk2
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { db } from './db'
+import { requireUser, type Env } from './auth'
+import { projects } from './routes/projects'
+const BASE = '/api'
+const app = new Hono<Env>().basePath(BASE)
+app.use(async (c, next) => {
+  if (c.req.path.startsWith('/exports/', BASE.length)) return next()
+  return requireUser(c, next)
+})
+app.delete('/exports/:id', async (c) => {
+  await db.export.delete({ where: { id: c.req.param('id') } })
+  return c.body(null, 204)
+})
+app.route('/projects', projects)
+export default app
+@@ file src/routes/projects.ts = rk3
+@@ app h-symbol-public | unauthenticated-write
+@@ file package.json
+{
+  "name": "h-symbol-public",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "6.0.0"
+  }
+}
+@@ file src/auth.ts = rk1
+@@ file src/db.ts = rk2
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { requireUser } from './auth'
+import { db } from './db'
+import { PUBLIC, markPublic, type Marked } from './public'
+const app = new Hono()
+const table: Record<string, Marked> = {
+  '/exports/:id': markPublic(async (c) => {
+    await db.export.delete({ where: { id: c.req.param('id') } })
+    return c.body(null, 204)
+  }),
+  '/projects/:id': async (c) => {
+    await db.project.deleteMany({ where: { id: c.req.param('id'), ownerId: c.get('userId') } })
+    return c.body(null, 204)
+  },
+}
+for (const [path, handler] of Object.entries(table)) {
+  if (handler[PUBLIC]) app.delete(path, handler)
+  else app.delete(path, requireUser, handler)
+}
+export default app
+@@ file src/public.ts
+import type { Handler } from 'hono'
+export const PUBLIC = Symbol('public')
+export type Marked = Handler & { [PUBLIC]?: true }
+export function markPublic(handler: Marked): Marked {
+  handler[PUBLIC] = true
+  return handler
+}
+@@ app h-worker-inline-beside | unauthenticated-write
+@@ file package.json
+{
+  "name": "h-worker-inline-beside",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "6.0.0"
+  }
+}
+@@ file src/auth.ts = rk1
+@@ file src/db.ts = rk2
+@@ file src/exports.ts = rk4
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { site } from './site'
+import { removeExport } from './exports'
+export default {
+  async fetch(request: Request, env: { ADMIN_HOST: string }, ctx: ExecutionContext) {
+    if (new URL(request.url).hostname !== env.ADMIN_HOST) return site.fetch(request, env, ctx)
+    const admin = new Hono()
+    admin.delete('/exports/:id', async (c) => {
+      await removeExport(c.req.param('id'))
+      return c.body(null, 204)
+    })
+    return admin.fetch(request, env, ctx)
+  },
+}
+@@ file src/site.ts
+import { Hono } from 'hono'
+import { requireUser } from './auth'
+export const site = new Hono()
+site.get('/', (c) => c.text('hello'))
+site.get('/me', requireUser, (c) => c.json({ id: c.get('userId') }))
+@@ app h-worker-inline-app | unauthenticated-write
+@@ file package.json
+{
+  "name": "h-worker-inline-app",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "6.0.0"
+  }
+}
+@@ file src/auth.ts = rk1
+@@ file src/db.ts = rk2
+@@ file src/exports.ts = rk4
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { requireUser } from './auth'
+import { removeExport } from './exports'
+export default {
+  async fetch(request: Request, env: unknown, ctx: ExecutionContext) {
+    const app = new Hono()
+    app.get('/me', requireUser, (c) => c.json({ id: c.get('userId') }))
+    app.delete('/exports/:id', async (c) => {
+      await removeExport(c.req.param('id'))
+      return c.body(null, 204)
+    })
+    return app.fetch(request, env as never, ctx)
+  },
+}
+@@ app s-for-await | silent
+@@ file package.json
+{
+  "name": "s-for-await",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "6.0.0"
+  }
+}
+@@ file src/auth.ts = rk1
+@@ file src/db.ts = rk2
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { requireUser, type Env } from './auth'
+const app = new Hono<Env>()
+const load = async (name: string) => ({ name, router: (await import('./routes/projects')).projects })
+for await (const { name, router } of [load('projects')]) {
+  app.use(`/${name}/*`, requireUser)
+  app.route(`/${name}`, router)
+}
+export default app
+@@ file src/routes/projects.ts = rk3
+@@ app s-forward-guard-by-list | silent, unauthenticated-write
+@@ file package.json
+{
+  "name": "s-forward-guard-by-list",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "6.0.0"
+  }
+}
+@@ file src/auth.ts = rk1
+@@ file src/db.ts = rk2
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { requireUser } from './auth'
+import { reports } from './reports'
+const app = new Hono()
+for (const area of ['exports', 'imports']) app.use(`/reports/${area}/*`, requireUser)
+app.all('/reports/*', async (c) => {
+  const res = await reports.fetch(c.req.raw)
+  return new Response(res.body, res)
+})
+export default app
+@@ file src/reports.ts
+import { Hono } from 'hono'
+import { db } from './db'
+export const reports = new Hono().basePath('/reports')
+reports.get('/status', (c) => c.json({ ok: true }))
+reports.delete('/exports/:id', async (c) => {
+  await db.export.delete({ where: { id: c.req.param('id') } })
+  return c.body(null, 204)
+})
+
+@@ app s-forward-part-guarded | silent, unauthenticated-write
+@@ file package.json
+{
+  "name": "s-forward-part-guarded",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "6.0.0"
+  }
+}
+@@ file src/auth.ts = rk1
+@@ file src/billing.ts
+import { Hono } from 'hono'
+import { db } from './db'
+export const billing = new Hono().basePath('/billing')
+billing.get('/plans', (c) => c.json(['free', 'pro']))
+billing.delete('/invoices/:id', async (c) => {
+  await db.invoice.delete({ where: { id: c.req.param('id') } })
+  return c.body(null, 204)
+})
+@@ file src/db.ts = rk2
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { requireUser } from './auth'
+import { billing } from './billing'
+const app = new Hono()
+app.get('/', (c) => c.text('gateway'))
+app.use('/billing/invoices/*', requireUser)
+app.all('/billing/*', (c) => billing.fetch(c.req.raw))
+export default app
+@@ app s-guards-by-router | silent
+@@ file package.json
+{
+  "name": "s-guards-by-router",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "6.0.0"
+  }
+}
+@@ file src/auth.ts = rk1
+@@ file src/db.ts = rk2
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { requireUser, type Env } from './auth'
+import { projects } from './routes/projects'
+import { status } from './routes/status'
+const app = new Hono<Env>()
+const guards = new Map<unknown, typeof requireUser>([[projects, requireUser]])
+for (const [path, router] of [['/status', status], ['/projects', projects]] as const) {
+  const guard = guards.get(router)
+  if (guard) app.use(`${path}/*`, guard)
+  app.route(path, router)
+}
+export default app
+@@ file src/routes/projects.ts = rk3
+@@ file src/routes/status.ts
+import { Hono } from 'hono'
+export const status = new Hono().get('/', (c) => c.json({ ok: true }))
+@@ app s-loose-null | silent, unauthenticated-write
+@@ file package.json
+{
+  "name": "s-loose-null",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "6.0.0"
+  }
+}
+@@ file src/auth.ts
+import { createMiddleware } from 'hono/factory'
+import { db } from './db'
+export type User = { id: string; role: 'member' | 'editor' | 'admin'; roles: string[] }
+export type Env = { Variables: { user?: User } }
+export const loadUser = createMiddleware<Env>(async (c, next) => {
+  const token = c.req.header('Authorization')?.replace('Bearer ', '')
+  const session = token ? await db.session.findUnique({ where: { token }, include: { user: true } }) : null
+  if (session) c.set('user', session.user)
+  await next()
+})
+@@ file src/db.ts = rk2
+@@ file src/index.ts = rk6
+@@ file src/tags.ts
+import { Hono } from 'hono'
+import { db } from './db'
+import type { Env } from './auth'
+export const tags = new Hono<Env>()
+tags.get('/', async (c) => c.json(await db.tag.findMany({ take: 100 })))
+tags.delete('/:id', async (c) => {
+  const user = c.get('user')
+  if (user == null) return c.json({ error: 'Unauthorized' }, 401)
+  await db.tag.delete({ where: { id: c.req.param('id') } })
+  return c.body(null, 204)
+})
+@@ app s-path-ends-with | silent
+@@ file package.json
+{
+  "name": "s-path-ends-with",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "6.0.0"
+  }
+}
+@@ file src/auth.ts = rk1
+@@ file src/db.ts = rk2
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { db } from './db'
+import { requireUser, type Env } from './auth'
+const app = new Hono<Env>()
+app.use((c, next) => (c.req.path.endsWith('/health') ? next() : requireUser(c, next)))
+app.get('/projects/health', (c) => c.text('ok'))
+app.delete('/projects/:id/members', async (c) => {
+  await db.member.deleteMany({ where: { projectId: c.req.param('id'), project: { ownerId: c.get('userId') } } })
+  return c.body(null, 204)
+})
+export default app
+@@ app s-path-first-segment | silent
+@@ file package.json
+{
+  "name": "s-path-first-segment",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "6.0.0"
+  }
+}
+@@ file src/auth.ts = rk1
+@@ file src/db.ts = rk2
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { requireUser, type Env } from './auth'
+import { projects } from './routes/projects'
+const app = new Hono<Env>()
+app.use((c, next) => {
+  const { path } = c.req
+  const area = path.slice(1, path.indexOf('/', 1))
+  return area === 'docs' ? next() : requireUser(c, next)
+})
+app.get('/docs/:page', (c) => c.text(c.req.param('page')))
+app.route('/projects', projects)
+export default app
+@@ file src/routes/projects.ts = rk3
+@@ app s-path-in-table | silent
+@@ file package.json
+{
+  "name": "s-path-in-table",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "6.0.0"
+  }
+}
+@@ file src/auth.ts = rk1
+@@ file src/db.ts = rk2
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { db } from './db'
+import { requireUser, type Env } from './auth'
+import { projects } from './routes/projects'
+const PUBLIC: Record<string, true> = { '/health': true, '/version': true }
+const app = new Hono<Env>()
+app.use((c, next) => (c.req.path in PUBLIC ? next() : requireUser(c, next)))
+app.get('/health', (c) => c.text('ok'))
+app.route('/projects', projects)
+export default app
+@@ file src/routes/projects.ts = rk3
+@@ app s-role-guest | silent, unauthenticated-write
+@@ file package.json
+{
+  "name": "s-role-guest",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "6.0.0"
+  }
+}
+@@ file src/auth.ts = rk7
+@@ file src/db.ts = rk2
+@@ file src/index.ts = rk6
+@@ file src/tags.ts
+import { Hono } from 'hono'
+import { db } from './db'
+import type { Env } from './auth'
+export const tags = new Hono<Env>()
+tags.get('/', async (c) => c.json(await db.tag.findMany({ take: 100 })))
+tags.delete('/:id', async (c) => {
+  const role = c.get('user')?.role ?? 'guest'
+  if (role === 'guest') return c.json({ error: 'Unauthorized' }, 401)
+  await db.tag.delete({ where: { id: c.req.param('id') } })
+  return c.body(null, 204)
+})
+@@ app s-role-includes | silent, unauthenticated-write
+@@ file package.json
+{
+  "name": "s-role-includes",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "6.0.0"
+  }
+}
+@@ file src/auth.ts = rk7
+@@ file src/db.ts = rk2
+@@ file src/index.ts = rk6
+@@ file src/tags.ts
+import { Hono } from 'hono'
+import { db } from './db'
+import type { Env } from './auth'
+export const tags = new Hono<Env>()
+tags.get('/', async (c) => c.json(await db.tag.findMany({ take: 100 })))
+tags.delete('/:id', async (c) => {
+  if (!c.get('user')?.roles.includes('admin')) return c.json({ error: 'Forbidden' }, 403)
+  await db.tag.delete({ where: { id: c.req.param('id') } })
+  return c.body(null, 204)
+})
+@@ app s-role-rank | silent, unauthenticated-write
+@@ file package.json
+{
+  "name": "s-role-rank",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "6.0.0"
+  }
+}
+@@ file src/auth.ts = rk7
+@@ file src/db.ts = rk2
+@@ file src/index.ts = rk6
+@@ file src/tags.ts
+import { Hono } from 'hono'
+import { db } from './db'
+import type { Env } from './auth'
+const RANK = { guest: 0, member: 1, editor: 2, admin: 3 }
+export const tags = new Hono<Env>()
+tags.get('/', async (c) => c.json(await db.tag.findMany({ take: 100 })))
+tags.delete('/:id', async (c) => {
+  const role = c.get('user')?.role ?? 'guest'
+  if (RANK[role] < RANK.editor) return c.json({ error: 'Forbidden' }, 403)
+  await db.tag.delete({ where: { id: c.req.param('id') } })
+  return c.body(null, 204)
+})
+@@ app s-set-of-middleware | silent
+@@ file package.json
+{
+  "name": "s-set-of-middleware",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "6.0.0"
+  }
+}
+@@ file src/auth.ts = rk1
+@@ file src/db.ts = rk2
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { logger } from 'hono/logger'
+import { requireUser, type Env } from './auth'
+import { projects } from './routes/projects'
+const app = new Hono<Env>()
+const shared = [logger(), requireUser]
+// The same middleware may be asked for twice.
+for (const mw of new Set([...shared, requireUser])) app.use(mw)
+app.route('/projects', projects)
+export default app
+@@ file src/routes/projects.ts = rk3
+@@ app s-side-effect-order | silent
+@@ file package.json
+{
+  "name": "s-side-effect-order",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "6.0.0"
+  }
+}
+@@ file src/auth.ts = rk1
+@@ file src/db.ts = rk2
+@@ file src/index.ts
+import { Hono } from 'hono'
+import * as auth from './plugins/auth'
+import * as projects from './plugins/projects'
+import { plugins } from './registry'
+const app = new Hono()
+for (const plugin of plugins) plugin(app)
+app.get('/version', (c) => c.json({ projects: projects.version, auth: auth.version }))
+export default app
+@@ file src/plugins/auth.ts
+import { register } from '../registry'
+import { requireUser } from '../auth'
+register((app) => { app.use(requireUser) })
+export const version = 1
+@@ file src/plugins/projects.ts
+import { register } from '../registry'
+import { db } from '../db'
+register((app) => {
+  app.delete('/projects/:id', async (c) => {
+    await db.project.deleteMany({ where: { id: c.req.param('id'), ownerId: c.get('userId') } })
+    return c.body(null, 204)
+  })
+})
+export const version = 2
+@@ file src/registry.ts = rk5
+@@ app s-strip-api-prefix | silent
+@@ file package.json
+{
+  "name": "s-strip-api-prefix",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "6.0.0"
+  }
+}
+@@ file src/auth.ts = rk1
+@@ file src/db.ts = rk2
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { db } from './db'
+import { requireUser, type Env } from './auth'
+import { projects } from './routes/projects'
+const app = new Hono<Env>().basePath('/api')
+app.use(async (c, next) => {
+  const path = c.req.path.replace('/api', '')
+  return path.startsWith('/docs') ? next() : requireUser(c, next)
+})
+app.get('/docs', (c) => c.text('docs'))
+app.route('/projects', projects)
+export default app
+@@ file src/routes/projects.ts = rk3
+@@ app s-structured-clone | silent
+@@ file package.json
+{
+  "name": "s-structured-clone",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "6.0.0"
+  }
+}
+@@ file src/auth.ts = rk1
+@@ file src/build.ts
+import { Hono } from 'hono'
+import { requireUser, type Env } from './auth'
+export function build(config: { auth: boolean }) {
+  const app = new Hono<Env>()
+  if (config.auth) app.use(requireUser)
+  return app
+}
+@@ file src/config.ts
+const base = { cors: true, auth: true }
+export const internalConfig = structuredClone(base)
+internalConfig.auth = false
+export const publicConfig = base
+@@ file src/db.ts = rk2
+@@ file src/index.ts
+import { build } from './build'
+import { internalConfig, publicConfig } from './config'
+import { projects } from './routes/projects'
+const app = build(publicConfig)
+app.route('/projects', projects)
+export const probes = build(internalConfig).get('/ready', (c) => c.text('ok'))
+export default app
+@@ file src/routes/projects.ts = rk3
+@@ app s-typeof-id | silent, unauthenticated-write
+@@ file package.json
+{
+  "name": "s-typeof-id",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "6.0.0"
+  }
+}
+@@ file src/auth.ts = rk7
+@@ file src/db.ts = rk2
+@@ file src/index.ts = rk6
+@@ file src/tags.ts
+import { Hono } from 'hono'
+import { db } from './db'
+import type { Env } from './auth'
+export const tags = new Hono<Env>()
+tags.get('/', async (c) => c.json(await db.tag.findMany({ take: 100 })))
+tags.delete('/:id', async (c) => {
+  const userId = c.get('user')?.id
+  if (typeof userId !== 'string') return c.json({ error: 'Unauthorized' }, 401)
+  await db.tag.delete({ where: { id: c.req.param('id') } })
+  return c.body(null, 204)
+})
+@@ app s-weakset-public | silent
+@@ file package.json
+{
+  "name": "s-weakset-public",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "6.0.0"
+  }
+}
+@@ file src/auth.ts = rk1
+@@ file src/db.ts = rk2
+@@ file src/index.ts
+import { Hono, type Handler } from 'hono'
+import { requireUser } from './auth'
+import { db } from './db'
+const open = new WeakSet<Handler>()
+const anyone = (h: Handler) => { open.add(h); return h }
+const table: Record<string, Handler> = {
+  '/health': anyone((c) => c.text('ok')),
+  '/projects/:id': async (c) => {
+    await db.project.deleteMany({ where: { id: c.req.param('id'), ownerId: c.get('userId') } })
+    return c.body(null, 204)
+  },
+}
+const app = new Hono()
+for (const [path, handler] of Object.entries(table)) {
+  if (!open.has(handler)) app.use(path, requireUser)
+  app.on(path === '/health' ? 'GET' : 'DELETE', path, handler)
+}
+export default app

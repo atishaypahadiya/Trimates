@@ -5,7 +5,8 @@
 
 import { readdirSync } from 'node:fs';
 import { join, posix } from 'node:path';
-import { con, UNDEF, x, nat, obj, promise, settled, alts, any, NONE, isStr, isTrue, union, fact } from './values.js';
+import { within } from '../env.js';
+import { con, UNDEF, x, nat, obj, promise, quick, settled, alts, any, NONE, isStr, isTrue, union, fact } from './values.js';
 import { authFact, hold, httpError, maybeFact, specOf } from './known.js';
 import { Thrown } from './evaluate.js';
 
@@ -298,14 +299,14 @@ export function folderOf(v, file, depth = 0) {
 const autoload = plugin(({ ev, model, core, inst, options, node }) => {
   const at = folderOf(opt(ev, options, 'dir'), ev.file ?? '');
   const dir = at === null ? null : posix.normalize(at).replace(/^\.\//, '').replace(/\/$/, '');
-  const list = (d) => { try { return readdirSync(join(ev.root, d), { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1)); } catch { return null; } };
+  const list = (d) => { if (posix.normalize(d) !== '.' && !within(ev.root, join(ev.root, d), 'dir')) return null; try { return readdirSync(join(ev.root, d), { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1)); } catch { return null; } };
   const lost = (why) => ev.lost(why, node, { mount: true, app: core, path: inst.prefix || null });
   if (dir === null || dir.startsWith('..') || !list(dir)) { lost(`the folder autoload reads ${dir === null ? 'could not be told' : `(${dir}) is not in the project`}`); return; }
   const says = (k) => opt(ev, options, k);
   for (const k of ['matchFilter', 'ignoreFilter']) if (!none(says(k))) { lost(`autoload picks its files with ${k}, which was not followed`); return; }
   const skips = says('ignorePattern');
   let skip = null;
-  if (!none(skips)) { const re = skips.re ?? (skips.k === 're' ? skips.v : isStr(skips) ? skips.v : null); const text = typeof re === 'string' ? re : re?.v; if (typeof text !== 'string' || text.length > 200) { lost('autoload leaves out files by a pattern that could not be told'); return; } try { skip = new RegExp(text); } catch { lost('autoload leaves out files by a pattern that could not be read'); return; } }
+  if (!none(skips)) { const re = skips.re ?? (skips.k === 're' ? skips.v : isStr(skips) ? skips.v : null); const text = typeof re === 'string' ? re : re?.v; if (typeof text !== 'string' || text.length > 200) { lost('autoload leaves out files by a pattern that could not be told'); return; } if (!quick(text, 300)) { lost('autoload leaves out files by a pattern too slow to try here'); return; } try { skip = new RegExp(text); } catch { lost('autoload leaves out files by a pattern that could not be read'); return; } }
   const plainNames = !(says('dirNameRoutePrefix').k === 'c' && says('dirNameRoutePrefix').v === false);
   if (['fn', 'x'].includes(says('dirNameRoutePrefix').k)) { lost('autoload names its prefixes with a function, which was not followed'); return; }
   const shared = opt(ev, options, 'options');
@@ -315,6 +316,7 @@ const autoload = plugin(({ ev, model, core, inst, options, node }) => {
   const param = (p) => (!isTrue(says('routeParams')) ? p : /__/.test(p) ? p.replace(/__/g, ':') : p.replace(/\/_/g, '/:'));
   const load = (file) => { const mod = ev.load(file); const ex = mod.cjs?.props.get('exports'); const main = ev.exported(mod, 'default') ?? ex; return { mod, main: main && settled(main), say: (k) => { const v = ev.exported(mod, k) ?? (main?.k === 'fn' ? main.props?.get(k) : null); return v ? settled(v) : UNDEF; } }; };
   const register = (to, file, prefix) => {
+    if (!within(ev.root, join(ev.root, file))) { lost(`autoload reads ${file}, which is a link out of the project`); return; }
     const { mod, main, say } = load(file);
     if (mod.unparsed) return;
     const off = say('autoload');
@@ -342,7 +344,7 @@ const autoload = plugin(({ ev, model, core, inst, options, node }) => {
     const index = all.find((q) => q.isFile() && INDEX.test(q.name));
     if (index) register(to, `${d}/${index.name}`, prefix);
     for (const q of all) {
-      const file = `${d}/${q.name}`;
+      const file = posix.join(d, q.name);
       if (skip?.test(posix.relative(dir, file))) continue;
       if (q.isDirectory()) { if (!(deepest.k === 'c' && deepest.v <= depth)) visit(file, `${prefix ?? ''}${plainNames ? `/${q.name}` : ''}` || null, depth + 1, isTrue(says('cascadeHooks')) ? mine : []); } else if (!index && q.isFile() && SCRIPT.test(q.name) && !HOOKS.test(q.name)) register(to, file, prefix);
     }
@@ -390,6 +392,7 @@ const KNOWN = {
   '@fastify/helmet': headers, 'fastify-helmet': headers,
   '@fastify/formbody': forms(), 'fastify-formbody': forms(),
   '@fastify/multipart': forms(Object.fromEntries(['file', 'files', 'parts', 'saveRequestFiles', 'formData'].map((k) => [k, ({ web, c }) => nat(k, () => promise(upload(web, c, k)))]))),
+  'fastify-multer': forms(),
   '@fastify/cookie': cookies, 'fastify-cookie': cookies,
   '@fastify/session': sessions('session'), 'fastify-session': sessions('session'), '@fastify/secure-session': sessions('session'), 'fastify-secure-session': sessions('session'),
   '@fastify/sensible': sensible, 'fastify-sensible': sensible,
@@ -410,11 +413,12 @@ const KNOWN = {
   'fastify-raw-body': decorates({}),
 };
 // They add nothing that decides who gets in.
-const QUIET = /^(?:@fastify\/(?:swagger|swagger-ui|compress|etag|caching|under-pressure|accepts|accepts-serializer|circuit-breaker|url-data|routes|routes-stats|response-validation|early-hints|hotwire|one-line-logger|kafka|leveldb|elasticsearch|flash|zipkin|bankai|vite|react|vue|nextjs|diagnostics-channel|otel|error|middie|express|funky|throttle|aws-lambda|type-provider-[\w-]+)|fastify-(?:swagger|compress|metrics|healthcheck|graceful-shutdown|print-routes|favicon|qs|no-icon|tsconfig|blipp|disablecache|custom-healthcheck|now|prisma-client|supabase|zod-openapi|zod-to-openapi|type-provider-[\w-]+|static|websocket|socket\.io|multer|sse(?:-v2)?|better-sqlite3|mongoose|sentry|request-timing|server-timing|language-parser|i18n)|middie|@scalar\/fastify-api-reference|@sentry\/(?:node|fastify)|@bull-board\/fastify|@opentelemetry\/.*|@immobiliarelabs\/fastify-sentry|close-with-grace|@autotelic\/fastify-opentelemetry|under-pressure|fastify-plugin)$/;
+const QUIET = /^(?:@fastify\/(?:swagger|swagger-ui|compress|etag|caching|under-pressure|accepts|accepts-serializer|circuit-breaker|url-data|routes|routes-stats|response-validation|early-hints|hotwire|one-line-logger|kafka|leveldb|elasticsearch|flash|zipkin|bankai|vite|react|vue|nextjs|diagnostics-channel|otel|error|middie|express|funky|throttle|aws-lambda|type-provider-[\w-]+)|fastify-(?:swagger|compress|metrics|healthcheck|graceful-shutdown|print-routes|favicon|qs|no-icon|tsconfig|blipp|disablecache|custom-healthcheck|now|prisma-client|supabase|zod-openapi|zod-to-openapi|type-provider-[\w-]+|static|websocket|socket\.io|sse(?:-v2)?|better-sqlite3|mongoose|sentry|request-timing|server-timing|language-parser|i18n)|middie|@scalar\/fastify-api-reference|@sentry\/(?:node|fastify)|@bull-board\/fastify|@opentelemetry\/.*|@immobiliarelabs\/fastify-sentry|close-with-grace|@autotelic\/fastify-opentelemetry|under-pressure|fastify-plugin)$/;
 const TYPES = /^(?:validatorCompiler|serializerCompiler|createJsonSchemaTransform\w*|jsonSchemaTransform\w*|createSerializerCompiler|TypeBoxValidatorCompiler|TypeBoxTypeProvider|hasZodFastifySchemaValidationErrors|isResponseSerializationError)$/;
 
 export function pluginOf(spec, path) {
   const [name = 'default'] = path;
+  if (spec === 'fastify-multer' && path.at(-1) === 'contentParser') return forms();
   if (path.length > 1) return null;
   if (spec === '@fastify/passport') { const make = passport()[name === '*' ? 'default' : name]; return make ? make() : null; }
   if (spec === '@fastify/error' && ['default', 'createError', 'fastifyError'].includes(name)) return nat('createError', (ev, args, node) => {
@@ -425,7 +429,7 @@ export function pluginOf(spec, path) {
   if (spec === '@fastify/request-context' && name === 'requestContext') return obj([['get', nat('get', (ev, [k]) => { const c = ev.fw.models.find((m) => m.now?.fw === 'fastify')?.now; return isStr(k) && c?.vars.get(`context ${k.v}`) || UNDEF; })], ['set', nat('set', (ev, [k, v]) => { const c = ev.fw.models.find((m) => m.now?.fw === 'fastify')?.now; if (isStr(k) && c) ev.put(c.vars, `context ${k.v}`, settled(v ?? UNDEF)); return UNDEF; })]]);
   if (spec === '@clerk/fastify' && name !== 'clerkPlugin') return null;
   if (TYPES.test(name)) return null;
-  if (Object.hasOwn(KNOWN, spec)) return /^(?:default|fastify\w*|\w*[pP]lugin|rateLimit|ajvFilePlugin)$/.test(name) && name !== 'ajvFilePlugin' ? KNOWN[spec] : null;
+  if (Object.hasOwn(KNOWN, spec)) return /^(?:default|fastify\w*|\w*[pP]lugin|rateLimit|contentParser|ajvFilePlugin)$/.test(name) && name !== 'ajvFilePlugin' ? KNOWN[spec] : null;
   if (QUIET.test(spec) && /^(?:default|fastify\w*|\w*[pP]lugin|sentry\w*)$/.test(name)) return plugin(() => {});
   return null;
 }

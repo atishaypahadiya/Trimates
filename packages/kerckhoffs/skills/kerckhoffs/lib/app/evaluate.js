@@ -54,8 +54,11 @@ const leftOver = (v) => {
 const SERVES = /^(?:@modelcontextprotocol\/|@hono\/mcp|mcp-handler|fastmcp|graphql-yoga|@apollo\/server|@hono\/graphql-server|graphql(?:\/|$)|@graphql-tools\/|@as-integrations\/)/;
 const functionsIn = (v, depth = 0) => { const s = settled(v); return s?.k === 'fn' ? [s] : depth > 5 ? [] : s?.k === 'obj' ? [...s.props.values()].flatMap((w) => functionsIn(w, depth + 1)) : s?.k === 'arr' ? s.items.flatMap((w) => functionsIn(w, depth + 1)) : []; };
 const fromCaller = reaches((v) => !!v.src);
+// A field's name; a symbol is one by itself.
+const nameOf = (key) => (key.k === 'c' ? String(key.v) : key.symbol ?? null);
+let scopes = 0;
 class Env {
-  constructor(parent) { this.vars = born(new Map()); this.parent = parent; }
+  constructor(parent) { this.n = ++scopes; this.vars = born(new Map()); this.parent = parent; }
   find(name) { for (let e = this; e; e = e.parent) { const c = e.vars.get(name); if (c) return c; } return null; }
 }
 
@@ -574,6 +577,7 @@ export class Evaluator {
     const f = this.loopFrame({ label: s.label });
     const start = this.trail.length;
     const one = (item) => {
+      if (s.await) item = this.awaited(item);
       const e = new Env(env);
       if (s.left.type === 'VariableDeclaration') this.bind(s.left.declarations[0].id, item, e); else this.bind(s.left, item, e, true);
       return this.pass(f, s.body, e);
@@ -677,7 +681,16 @@ export class Evaluator {
   }
 
   tryIt(s, env) {
-    const final = (r) => (s.finalizer ? this.exec(s.finalizer, env) ?? r : r);
+    const left = s.finalizer ? this.frames.flatMap((f) => ['returns', 'breaks', 'continues'].map((k) => [f, k, f[k]?.length ?? 0])) : [];
+    // What finally changes, it changes after the block's return.
+    const final = (r) => {
+      if (!s.finalizer) return r;
+      const mark = this.trail.length;
+      const out = this.exec(s.finalizer, env);
+      const after = this.written(mark);
+      for (const [f, k, n] of left) for (const q of (f[k] ?? []).slice(n)) for (const [at, keys] of after) { if (!q.writes.has(at)) q.writes.set(at, new Map()); for (const [key, w] of keys) q.writes.get(at).set(key, w); }
+      return out ?? r;
+    };
     // finally { await next(); } goes on whatever the block threw.
     if (!s.handler && this.trace && s.finalizer && /\bnext\s*\(/.test(this.stack.at(-1).mod.text?.slice(s.finalizer.start, s.finalizer.end) ?? '')) {
       let r = null;
@@ -786,7 +799,7 @@ export class Evaluator {
   keyed(key, v, n, env) { return this.sorted(v, (w) => hasKey(w, key.v), (w, t) => fact({ v: this.isIn(key, w), t }), n.right, env); }
 
   isIn(a, b) {
-    const known = a.k === 'c' ? hasKey(b, String(a.v)) : null;
+    const known = a.k === 'c' ? hasKey(b, String(a.v)) : a.k === 'tpl' && b.k === 'obj' && !b.spread.length && ![...b.props.keys()].some((k) => could(a, k)) ? false : null;
     return known === null ? x({ name: 'in', op: 'in', deps: [a, b] }) : con(known);
   }
 
@@ -883,7 +896,7 @@ export class Evaluator {
   }
 
   same(a, b, nodes, env, strict) {
-    if (a.k === 'c' && b.k === 'c') { if (a.v === b.v && (a.coded || b.coded)) { this.encoded(); return { T: NONE, F: NONE }; } return a.v === b.v ? { T: NONE, F: null } : { T: null, F: NONE }; }
+    if (a.k === 'c' && b.k === 'c') { if (a.v === b.v && (a.coded || b.coded)) { this.encoded(); return { T: NONE, F: NONE }; } return (strict ? a.v === b.v : a.v == b.v) ? { T: NONE, F: null } : { T: null, F: NONE }; }
     if (a.k === 'tpl' && isStr(b) && !could(a, b.v) || b.k === 'tpl' && isStr(a) && !could(b, a.v)) return { T: null, F: NONE };
     if (b.k === 'any' || a.k === 'any') {
       const [u, o, un] = a.k === 'any' ? [a, b, nodes?.[0]] : [b, a, nodes?.[1]];
@@ -1116,7 +1129,7 @@ export class Evaluator {
   }
 
   unary(n, env) {
-    if (n.operator === 'typeof') { const v = this.expr(n.argument, env); return v.k === 'c' ? con(v.v === null ? 'object' : typeof v.v) : x({ name: 'typeof', typeOf: v, deps: [v] }); }
+    if (n.operator === 'typeof') { const v = this.expr(n.argument, env); const kind = (w) => (w.k === 'c' ? con(w.v === null ? 'object' : typeof w.v) : x({ name: 'typeof', typeOf: w, deps: [w] })); return v.k === 'any' ? any(v.alts.map((a) => ({ v: kind(a.v), facts: a.facts }))) : kind(v); }
     if (n.operator === '!') return this.asValue(this.test(n, env));
     const v = this.expr(n.argument, env);
     if (n.operator === 'void') return UNDEF;
@@ -1137,6 +1150,8 @@ export class Evaluator {
     }
     const a = this.expr(n.left, env);
     const b = this.expr(n.right, env);
+    // RANK[role] < 2: each rank keeps what was known of whoever has it.
+    if (['<', '>', '<=', '>='].includes(n.operator) && b.k === 'c' && a.k === 'any' && a.alts.every((w) => w.v.k === 'c')) return any(a.alts.map((w) => ({ v: con({ '<': w.v.v < b.v, '>': w.v.v > b.v, '<=': w.v.v <= b.v, '>=': w.v.v >= b.v }[n.operator]), facts: w.facts })));
     if (n.operator === '+') {
       if (a.k === 'c' && b.k === 'c' && typeof a.v !== 'string' && typeof b.v !== 'string') return con(a.v + b.v);
       if ([a, b].some((v) => isStr(v) || v.k === 'tpl')) return text([a, b]);
@@ -1164,9 +1179,10 @@ export class Evaluator {
       const kept = alts(a).filter((q) => !nullish(q.v));
       if (a.k === 'any' && kept.length === a.alts.length && kept.every((q) => q.v.k !== 'x')) return a;
       if (a.always) return a;
+      const there = (q) => (q.v.k === 'x' && !q.v.always ? union(q.facts, this.implied(q.v, true)) : q.facts);
       const missing = a.k === 'any' ? a.alts.filter((q) => nullish(q.v)).map((q) => q.facts) : [];
       const F = missing.length && kept.every((q) => q.v.k !== 'x') ? meetAll(missing) : a.k === 'x' ? this.implied(a, false) : NONE;
-      return this.choice({ T: a.k === 'x' ? this.implied(a, true) : meetAll(kept.map((q) => q.facts)), F }, () => any(kept.map((q) => ({ v: q.v, facts: q.facts }))), () => this.expr(n.right, env), n.left);
+      return this.choice({ T: a.k === 'x' ? this.implied(a, true) : meetAll(kept.map(there)), F }, () => any(kept.map((q) => ({ v: q.v, facts: a.k === 'any' ? there(q) : q.facts }))), () => this.expr(n.right, env), n.left);
     }
     const and = n.operator === '&&';
     let left;
@@ -1228,7 +1244,7 @@ export class Evaluator {
   }
 
   setMember(o, key, v, node) {
-    const k = key.k === 'c' ? String(key.v) : null;
+    const k = nameOf(key);
     if (this.fw.set?.(o, k, v, this, node)) return;
     if (o.k === 'obj' && o.cls && k !== null) for (let c = o.cls; c; c = c.sup) { const set = c.setters?.get(k); if (set) { this.call({ ...set, self: o }, [v], node, o); return; } }
     if (o.k === 'obj') { if (k !== null) this.put(o.props, k, v); else o.filled = true, this.field(o, 'spread', [...o.spread, x({ name: '[computed key]', deps: [key, v], computed: true, facts: this.facts })]); return; }
@@ -1255,7 +1271,8 @@ export class Evaluator {
     if (typeof key === 'string') key = con(key);
     // session!.user.id: with no session it throws, and nothing after it runs.
     if (this.trace && !optional && o.k === 'x' && o.call && SESSIONS.test(o.name ?? '') && waited.has(o) && /^(?:user|session)$/.test(key.v ?? '') && /^(?:better-auth|next-auth|@auth\/|@hono\/auth-js)/.test(specOf(o) ?? '')) this.facts = union(this.facts, [fact({ v: o, t: true })]);
-    const k = key.k === 'c' ? String(key.v) : null;
+    const k = nameOf(key);
+    if (k === null && key.k === 'any' && o.k === 'obj' && !o.spread.length && key.alts.length <= 16 && key.alts.some((a) => a.v.k === 'c')) return { ...any(key.alts.map((a) => ({ v: this.member(o, a.v, node, optional), facts: a.facts }))), picked: key };
     if (o.k === 'x' && o.each) return any([{ v: o.each, facts: NONE }, { v: UNDEF, facts: NONE }]);
     if (o.k === 'any') {
       const out = [];
@@ -1464,7 +1481,7 @@ export class Evaluator {
       case 'c': return `${typeof v.v}:${v.v}`;
       case 'x': return v.props ? null : `x${idOf(v)}`;
       case 'nat': case 'cls': return `f${idOf(v)}`;
-      case 'fn': return v.env.parent && v.env.vars.born > this.builtAt ? null : `f${nodeId(v.node)}`;
+      case 'fn': return v.env.parent && v.env.vars.born > this.builtAt ? null : `f${nodeId(v.node)}@${v.env.n}`;
       case 'tpl': { const p = v.parts.map((q) => (typeof q === 'string' ? JSON.stringify(q) : this.givenKey(q, depth + 1))); return p.includes(null) ? null : `t(${p.join('+')})`; }
       case 'arr': { if (depth > 3 || v.items.length > 20) return null; const p = v.items.map((q) => this.givenKey(q, depth + 1)); return p.includes(null) ? null : `[${p.join(',')}${v.open ? ',...' : ''}]`; }
       case 'obj': {
@@ -1500,7 +1517,7 @@ export class Evaluator {
     if (!this.trace || !top || this.dirty) return this.run(f, args, node, self);
     const given = args.map((a) => this.givenKey(a));
     if (given.includes(null)) return this.run(f, args, node, self);
-    const key = `${nodeId(f.node)}(${given.join(';')}${args.open ? ';...' : ''})${this.stack.length > DEPTH - 20 ? this.stack.length : ''}`;
+    const key = `${nodeId(f.node)}@${f.env.n}(${given.join(';')}${args.open ? ';...' : ''})${this.stack.length > DEPTH - 20 ? this.stack.length : ''}`;
     const had = this.calls.get(key);
     const facts = this.facts;
     const { events, lost } = this.trace;

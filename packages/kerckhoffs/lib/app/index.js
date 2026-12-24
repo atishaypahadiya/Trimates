@@ -100,10 +100,14 @@ const TYPES = /\bimport\s+type\s[^'"]*?\bfrom\s*(['"])([^'"\n]+)\1/g;
 // from a helper (createApp()) and adds the routes, and whoever imports that.
 function importers(root, own, modules) {
   const by = new Map();
+  // register((app) => ...), at the top of a file that names no framework: it
+  // runs when the file is first imported, for whatever is taken from it.
+  const acts = [];
   for (const file of walk(root, (n) => JS.test(n) && !/\.d\.[cm]?ts$/.test(n))) {
     if (isTest(root, file) || output(root, file)) continue;
     let text;
     try { text = decode(readFileSync(join(root, file))); } catch { continue; }
+    if (/^import\b/m.test(text)) { const [, called] = text.match(/^([A-Za-z_$][\w$]*)\((?!function\b)/m) ?? []; if (called && new RegExp(`import\\s*(?:\\w+\\s*,\\s*)?\\{?[^}'"]*\\b${called.replace(/\$/g, '\\$')}\\b[^}'"]*\\}?\\s*from\\s*['"][.@~#]`).test(text)) acts.push(file); }
     const types = [...text.matchAll(TYPES)].map((m) => m[2]);
     for (const [, , spec] of text.matchAll(SPEC)) {
       const n = types.indexOf(spec);
@@ -124,7 +128,7 @@ function importers(root, own, modules) {
     all.set(file, more);
     open.push(more);
   }
-  return [...all.values()];
+  return { own: [...all.values()], acts };
 }
 
 // Whether a number's schema at a line is one a request is held to:
@@ -154,7 +158,7 @@ function read(root) {
   if (!files.length) return EMPTY;
   const tests = files.filter((f) => isTest(root, f.file));
   const modules = new Modules(root);
-  const own = importers(root, files.filter((f) => !isTest(root, f.file)), modules);
+  const { own, acts } = importers(root, files.filter((f) => !isTest(root, f.file)), modules);
   const web = new Web(modules);
   const used = FRAMEWORKS.filter((f) => own.some((o) => o.frameworks.includes(f)));
   for (const f of used) { const m = f.model(web); m.info = f; web.models.push(m); }
@@ -164,7 +168,7 @@ function read(root) {
   const miss = (framework, u) => { const key = `${u.file}:${u.line}:${u.method ?? ''}:${u.path ?? ''}`; if (!seen.has(key)) { seen.add(key); unread.push({ framework, method: null, path: null, column: 1, ...u }); } };
 
   // Where the project starts comes first: what it imports runs in its order.
-  ev.builds = new Set(own.map((o) => o.file));
+  ev.builds = new Set([...own.map((o) => o.file), ...acts]);
   const taken = new Set(own.flatMap((o) => [...o.text.matchAll(SPEC)].map((m) => modules.resolve(o.file, m[2]).file).filter((f) => f && f !== o.file)));
   for (const { file } of [...own].sort((a, b) => taken.has(a.file) - taken.has(b.file))) ev.load(file);
   const byFile = new Map(own.map((o) => [o.file, o]));
@@ -230,7 +234,8 @@ function uncalled(ev, own, web) {
   for (const h of [...web.hosts]) if (h.fn.k === 'fn' && !ev.ran.has(h.fn.node)) {
     const calls = new Set([...(h.fn.mod.text ?? '').slice(h.fn.node.start, h.fn.node.end).matchAll(/\b(\w+)\s*\(/g)].map((m) => m[1]));
     const made = [...calls].some((n) => { const c = h.fn.mod.env?.vars.get(n); const f = c && ev.read(c); return f?.k === 'fn' && own.some((o) => o.file === f.mod.file && o.frameworks.some((w) => w.makes.test(o.text.slice(f.node.start, f.node.end)))); });
-    if (made) outside(ev, web, h.fn.mod, h.fn.node, h.file ?? h.fn.mod.file, () => ev.call(h.fn, [x({ name: 'request', always: true }), web.env, x({ name: 'ctx', always: true })], h.fn.node));
+    const here = own.find((o) => o.file === h.fn.mod.file)?.frameworks.some((w) => w.makes.test((h.fn.mod.text ?? '').slice(h.fn.node.start, h.fn.node.end)));
+    if (made || here) outside(ev, web, h.fn.mod, h.fn.node, h.file ?? h.fn.mod.file, () => ev.call(h.fn, [x({ name: 'request', always: true }), web.env, x({ name: 'ctx', always: true })], h.fn.node));
   }
   for (const { file, frameworks } of own) {
     const mod = ev.files.get(file);
@@ -331,11 +336,28 @@ function judgeModel(ev, web, model, result, miss, name, taken) {
   const reached = (c) => c.calls.length + c.hosts.length > 0 && c.calls.every((s) => s.length);
   // What was asked of a caller before the app got the request, whoever it
   // came through.
+  // app.all('/billing/*', (c) => billing.fetch(c.req.raw)): what runs before
+  // it for /billing/invoices/:id may be more than for every /billing/ path.
+  const again = new Map();
+  const askedAt = (c, i, r) => {
+    const by = c.callsFrom?.[i];
+    if (!by || !r.path || !/\*/.test(by.r.path ?? '') || by.r.path === r.path || pathCovers(by.r.path, r.path) !== 'yes') return [c.calls[i]];
+    const at = `${c.id}:${by.core.id}:${by.core.routes.indexOf(by.r)}:${r.path}`;
+    if (!again.has(at)) {
+      const was = [c.calls, c.callsAt, c.callsFrom];
+      [c.calls, c.callsAt, c.callsFrom] = [[], [], []];
+      const one = { ...by.r, path: r.path };
+      trace(ev, web, by.model, { ...by.core, routes: by.core.routes.map((q) => (q === by.r ? one : q)) }, one, by.from);
+      again.set(at, c.calls);
+      [c.calls, c.callsAt, c.callsFrom] = was;
+    }
+    return again.get(at).length ? again.get(at) : [c.calls[i]];
+  };
   const startOf = (c, r) => {
     // A handler that passes on the request as it came is asked only for what
     // its own path takes.
-    const at = c.calls.filter((_, i) => !c.callsAt?.[i] || pathCovers(c.callsAt[i], r.path) !== 'no');
-    const parts = [...at.length ? at : c.calls];
+    const at = c.calls.map((_, i) => i).filter((i) => !c.callsAt?.[i] || pathCovers(c.callsAt[i], r.path) !== 'no');
+    const parts = at.length ? at.flatMap((i) => askedAt(c, i, r)) : [...c.calls];
     for (const h of c.hosts) if ((!h.method || r.method === 'ALL' || h.method === r.method) && (!h.path || !r.path || pathCovers(h.path, r.path) !== 'no')) parts.push(...hosted(ev, web, h, r.path).filter((q) => alike(q.core, c)).map((q) => q.facts));
     return parts.length && parts.every((p) => p.length) ? meetAll(parts) : start0(c);
   };
@@ -641,6 +663,7 @@ function traced(ev, web, model, core, r, from) {
 }
 function trace(ev, web, model, core, r, from) {
   const t = start(ev);
+  t.entry = { model, core, r, from };
   ev.stack.push({ mod: { file: r.file, exports: new Map(), stars: [], text: '' }, node: r.node });
   try { const f = model.follow(ev, core, r, from); t.chain = f.chain; } catch (e) {
     if (e instanceof Spent) t.spent = e.why;
@@ -675,7 +698,7 @@ function sweep(ev, own, result, miss) {
       if (!/Function/.test(last.type) && !takes && !(a.type === 'StringLiteral' && c.property.name !== 'on' && rootIsApp(c.object, text, frameworks))) return;
       if (lines.has(n.loc.start.line) || [...lines].some((l) => l === c.property.loc.start.line)) return;
       if (model(result, n)) return;
-      if (fn && ev.ran.has(fn) && !takes && !rootIsApp(c.object, text, frameworks)) return;
+      if (fn && ev.ran.has(fn) && !result.web.midway.has(n) && !takes && !rootIsApp(c.object, text, frameworks)) return;
       const verb = c.property.name;
       miss(frameworks[0].name, { method: ['route', 'mount', 'on', 'openapi'].includes(verb) ? null : verb.toUpperCase(), path, file, line: c.property.loc.start.line, column: n.loc.start.column + 1, why: 'the code that adds it was not reached', ...(takes ? { also: true } : {}) });
     });

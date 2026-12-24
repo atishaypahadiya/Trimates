@@ -56,7 +56,7 @@ function stringCall(e, o, k, args) {
     }
     if (o.k === 'tpl') { const known = openText(o, k, args, a); if (known) return known; }
     // The beginning of a text whose end is open can still be known.
-    if (o.k === 'tpl' && k === 'startsWith' && isStr(args[0]) && typeof o.parts[0] === 'string') {
+    if (o.k === 'tpl' && k === 'startsWith' && args.length === 1 && isStr(args[0]) && typeof o.parts[0] === 'string') {
       const [head, want] = [o.parts[0], args[0].v];
       if (head.startsWith(want)) return con(true);
       if (!want.startsWith(head)) return con(false);
@@ -72,6 +72,16 @@ function openText(o, k, args, a) {
     if (a.length === 2 && a[1] <= head.length) return con(head[k](...a));
     if (a.length === 1 && a[0] <= head.length) return text([head.slice(a[0]), ...o.parts.slice(1)].filter((p) => p !== ''));
   }
+  if (k === 'startsWith' && args.length === 2 && isStr(args[0]) && num(args[1]) !== null && a[1] >= 0 && a[1] <= head.length) return stringCall(null, text([head.slice(a[1]), ...o.parts.slice(1)].filter((p) => p !== '')), k, [args[0]]);
+  if (k === 'indexOf' && args.length === 2 && isStr(args[0]) && args[0].v && num(args[1]) !== null && head.includes(args[0].v, a[1])) return con(head.indexOf(...a));
+  if (k === 'endsWith' && args.length === 1 && isStr(args[0])) {
+    const last = o.parts.at(-1);
+    if (typeof last === 'string') { if (last.endsWith(args[0].v)) return con(true); if (!args[0].v.endsWith(last)) return con(false); }
+    // A path parameter holds no slash: /exports/:id does not end in /health
+    // unless that is the whole of its last part.
+    if (o.parts.every((p) => typeof p === 'string' || p.src?.in === 'param')) { const cut = args[0].v.lastIndexOf('/'); const before = o.parts.slice(0, -1); if (cut >= 0 && typeof last !== 'string' && typeof before.at(-1) === 'string' && before.at(-1).endsWith('/') && !before.at(-1).endsWith(args[0].v.slice(0, cut + 1)) && (before.length === 1 || !args[0].v.slice(0, cut + 1).endsWith(before.at(-1)))) return con(false); }
+  }
+  if (k === 'replace' && args.length === 2 && isStr(args[0]) && args[0].v && isStr(args[1]) && !args[1].v.includes('$') && head.includes(args[0].v)) return text([head.replace(...a), ...o.parts.slice(1)].filter((p) => p !== ''));
   if (['indexOf', 'includes'].includes(k) && args.length === 1 && isStr(args[0]) && args[0].v) {
     if (head.includes(args[0].v)) return con(head[k](args[0].v));
     if (k === 'includes' && o.parts.some((p) => typeof p === 'string' && p.includes(args[0].v))) return con(true);
@@ -114,6 +124,7 @@ function arrayMethod(ev, o, k) {
       if (k === 'some') return held.some((h) => !h.F) ? con(true) : held.every((h) => !h.T) ? con(false) : e.asValue({ T: meetAll(held.filter((h) => h.T).map((h) => h.T)), F: held.reduce((a, h) => union(a, h.F ?? NONE), NONE) });
       if (k === 'every') return held.some((h) => !h.T) ? con(false) : held.every((h) => !h.F) ? con(true) : e.asValue({ T: held.reduce((a, h) => union(a, h.T ?? NONE), NONE), F: meetAll(held.filter((h) => h.F).map((h) => h.F)) });
       const could = held.map((h, i) => ({ h, i })).filter(({ h }) => h.T);
+      if (k === 'findLast') could.reverse();
       const sure = could.find(({ h }) => !h.F);
       const list = sure ? could.slice(0, could.indexOf(sure) + 1) : could;
       const val = (i) => (k === 'findIndex' ? con(i) : items[i]);
@@ -237,14 +248,14 @@ function mapMethod(ev, o, k) {
     // it was given and nothing changes.
     case 'get': return nat(k, (e, args) => {
       const key = args[0] && keyOf(args[0]);
-      if (!o.open && (isStr(args[0]) || map.has(key) || key?.k === 'fn' || key?.k === 'cls')) return map.get(key) ?? UNDEF;
+      if (!o.open && (isStr(args[0]) || map.has(key) || SELF.has(key?.k))) return map.get(key) ?? UNDEF;
       // One of the handlers kept there, or none.
       if (!o.open && map.size && map.size <= 32 && [...map.values()].every((v) => v.k === 'fn')) return any([...[...map.values()].map((v) => ({ v, facts: NONE })), { v: UNDEF, facts: NONE }]);
       // One made for this request, and filled in from it.
       if (e.trace && o.fresh) return any([...held(e, o).map(([, v]) => ({ v, facts: NONE })), { v: UNDEF, facts: NONE }]);
       return o.open || e.trace ? x({ name: 'get', recv: x({ name: 'Map', store: o }), args, call: true, store: true }) : e.element(arr([...map.values()]));
     });
-    case 'has': return nat(k, (e, args) => (args[0]?.coded && map.has(args[0].v) && e.encoded(null) ? x({ name: 'has', recv: x({ name: 'Map', store: o }), args, call: true, store: true, among: !o.open }) : isStr(args[0]) && !o.open ? con(map.has(args[0].v)) : !o.open && args[0]?.k === 'tpl' && map.size && ![...map.keys()].some((w) => typeof w !== 'string' || could(args[0], w)) ? con(false) : x({ name: 'has', recv: x({ name: 'Map', store: o }), args, call: true, store: true, among: !o.open })));
+    case 'has': return nat(k, (e, args) => (args[0]?.coded && map.has(args[0].v) && e.encoded(null) ? x({ name: 'has', recv: x({ name: 'Map', store: o }), args, call: true, store: true, among: !o.open }) : args[0] && !o.open && (isStr(args[0]) || SELF.has(args[0].k)) ? con(map.has(keyOf(args[0]))) : !o.open && args[0]?.k === 'tpl' && map.size && ![...map.keys()].some((w) => typeof w !== 'string' || could(args[0], w)) ? con(false) : x({ name: 'has', recv: x({ name: 'Map', store: o }), args, call: true, store: true, among: !o.open })));
     case 'set': case 'add': return nat(k, (e, args) => { o.filled = true; if (!e.trace && args[0] && (args[0].k !== 'x' && args[0].k !== 'any' && args[0].k !== 'tpl')) e.put(map, keyOf(args[0]), k === 'add' ? args[0] : args[1] ?? UNDEF); else { if (o.fresh && args[0]) e.field(o, 'pairs', [...(o.pairs ?? []), arr([args[0], k === 'add' ? args[0] : args[1] ?? UNDEF])]); e.field(o, 'open', true); } return o; });
     case 'delete': case 'clear': return nat(k, (e, [key], node) => {
       if (o.of) { if (o.fresh && k === 'delete') e.field(o, 'pairs', held(e, o).map(([a, b]) => arr([a, b]))); e.field(o, 'of', undefined); }
@@ -265,6 +276,9 @@ function mapMethod(ev, o, k) {
 // The method k of a value, or null when it has none this reader knows.
 // some() over a list not known in full: true only if the test held for one of
 // them. every() says nothing when true, since the list may be empty.
+// Things that are a key by being themselves.
+const SELF = new Set(['fn', 'nat', 'cls', 'app', 'obj', 'map']);
+const cloned = (v) => (v.k === 'obj' ? obj([...v.props].map(([k, w]) => [k, cloned(settled(w))]), { spread: [...v.spread] }) : v.k === 'arr' ? arr(v.items.map((w) => cloned(settled(w))), v.open) : v);
 const builds = (v) => ['fn', 'app', 'cls'].includes(v.k) || v.k === 'obj' && [...v.props.values()].some((w) => ['fn', 'app', 'cls'].includes(w.k));
 // A list in the order its own comparison gives, or null when that is not known.
 function order(e, items, f, node) {
@@ -333,8 +347,8 @@ export function globals(ev) {
   g.set('Boolean', nat('Boolean', (e, [v]) => (v ? e.asValue(e.holds(v)) : con(false))));
   for (const k of ['parseInt', 'parseFloat', 'BigInt']) g.set(k, conv(k, Number));
   g.set('isNaN', nat('isNaN', (e, [v]) => (v?.k === 'c' ? con(Number.isNaN(Number(v.v))) : x({ name: 'isNaN', args: v ? [v] : [], call: true, pure: true }))));
-  for (const k of ['encodeURIComponent', 'encodeURI', 'decodeURIComponent', 'decodeURI', 'atob', 'btoa', 'structuredClone', 'escape', 'unescape']) g.set(k, nat(k, (e, [v]) => (v ? (k === 'structuredClone' ? v : x({ name: k, conv: true, encoded: /^encode/.test(k), deps: [v] })) : UNDEF)));
-  g.set('Symbol', { ...nat('Symbol', (e, [v]) => x({ name: `Symbol(${v?.v ?? ''})` })), props: new Map() });
+  for (const k of ['encodeURIComponent', 'encodeURI', 'decodeURIComponent', 'decodeURI', 'atob', 'btoa', 'structuredClone', 'escape', 'unescape']) g.set(k, nat(k, (e, [v]) => (v ? (k === 'structuredClone' ? cloned(v) : x({ name: k, conv: true, encoded: /^encode/.test(k), deps: [v] })) : UNDEF)));
+  g.set('Symbol', { ...nat('Symbol', (e, [v]) => { const s = x({ name: `Symbol(${v?.v ?? ''})`, always: true }); s.symbol = `@@${idOf(s)}`; return s; }), props: new Map([['for', nat('for', (e, [v]) => x({ name: `Symbol(${v?.v ?? ''})`, always: true, symbol: `@@for ${v?.v}` }))]]) });
   g.set('NaN', con(NaN));
   g.set('Infinity', con(Infinity));
 
@@ -347,10 +361,12 @@ export function globals(ev) {
     ['assign', nat('assign', (e, [to, ...from], node) => {
       if (!to) return obj();
       if (to.k === 'obj') { const n = obj([...to.props], { spread: to.spread }); for (const f of from) e.spreadInto(n, f); e.field(to, 'props', n.props); e.field(to, 'spread', n.spread); return to; }
+      if (['fn', 'nat', 'cls'].includes(to.k)) { for (const f of from.map(settled)) if (f.k === 'obj') for (const [k, w] of f.props) e.setMember(to, con(k), w, node); return to; }
       const v = x({ name: 'assign', recv: x({ name: 'Object', glob: true }), args: [to, ...from], call: true, ...e.at(node) });
       e.emit('call', node, { v });
       return to;
     })],
+    ['hasOwn', nat('hasOwn', (e, [o, k]) => (o && k ? e.isIn(k, settled(o)) : UNDEF))],
     ['groupBy', nat('groupBy', (e, [v, f], node) => { if (!v) return obj(); const one = e.element(v); if (f) e.call(f, [one, x({ name: 'index' })], node); return x({ name: 'groupBy', deps: [v], each: arr([one], true) }); })],
     ['fromEntries', nat('fromEntries', (e, [given]) => {
       const v = given?.k === 'map' && !e.items(given) ? arr(held(e, given).map(([a, b]) => arr([a, b])), true) : given;
@@ -409,7 +425,7 @@ export function globals(ev) {
     const o = born({ k: 'map', map: new Map(), set, open: false, ...(e.trace ? { fresh: true } : {}) });
     const all = v && v.k !== 'c' ? e.items(v) ?? (mapOf(v) ? [...v.map].map(([k, w]) => (set ? w : arr([con(k), w]))) : null) : [];
     if (!all) { o.open = true; o.of = v; return o; }
-    for (const i of all) { const [k, w] = set ? [i, i] : [i.items?.[0], i.items?.[1]]; if (k?.k === 'c') o.map.set(k.v, w ?? UNDEF); else { o.open = true; if (e.trace && k) (o.pairs ??= []).push(arr([k, w ?? UNDEF])); } }
+    for (const i of all) { const [k, w] = set ? [i, i] : [i.items?.[0], i.items?.[1]]; if (k && (k.k === 'c' || !e.trace && SELF.has(k.k))) o.map.set(keyOf(k), w ?? UNDEF); else { o.open = true; if (e.trace && k) (o.pairs ??= []).push(arr([k, w ?? UNDEF])); } }
     return o;
   } });
   g.set('Map', container(false));

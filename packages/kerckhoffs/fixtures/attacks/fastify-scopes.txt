@@ -667,3 +667,48 @@ const app = Fastify()
 app.register(guard)
 app.delete('/notes/:id', async (request) => { await db.query('DELETE FROM notes WHERE id = $1', [request.params.id]); return { ok: true } })
 await app.listen({ port: 3000 })
+@@ app fs-csrf-field-only-logged | csrf
+@@ file package.json = pkg
+@@ file src/db.js = db
+@@ file src/server.js
+import Fastify from 'fastify'
+import cookie from '@fastify/cookie'
+import { db } from './db.js'
+const app = Fastify()
+await app.register(cookie)
+app.decorateRequest('userId', null)
+app.addHook('preHandler', async (request, reply) => {
+  const { rows } = await db.query('SELECT user_id FROM sessions WHERE token = $1', [request.cookies.session])
+  if (!rows[0]) return reply.code(401).send({ error: 'Sign in first' })
+  request.userId = rows[0].user_id
+})
+app.post('/account/close', async (request) => {
+  request.log.info(request.body?.reason)
+  await db.query('UPDATE users SET closed_at = now() WHERE id = $1', [request.userId])
+  return { ok: true }
+})
+app.post('/session', async (request, reply) => reply.setCookie('session', 'x', { sameSite: 'none', secure: true, httpOnly: true }).send({ ok: true }))
+await app.listen({ port: 3000 })
+@@ app fs-csrf-multer | csrf
+@@ file package.json = pkg
+@@ file src/db.js = db
+@@ file src/server.js
+import Fastify from 'fastify'
+import cookie from '@fastify/cookie'
+import multer from 'fastify-multer'
+import { db } from './db.js'
+const app = Fastify()
+await app.register(cookie)
+await app.register(multer.contentParser)
+app.decorateRequest('userId', null)
+app.addHook('preHandler', async (request, reply) => {
+  const { rows } = await db.query('SELECT user_id FROM sessions WHERE token = $1', [request.cookies.session])
+  if (!rows[0]) return reply.code(401).send({ error: 'Sign in first' })
+  request.userId = rows[0].user_id
+})
+app.post('/email', async (request) => {
+  await db.query('UPDATE users SET email = $1 WHERE id = $2', [String(request.body.email).slice(0, 200), request.userId])
+  return { ok: true }
+})
+app.post('/session', async (request, reply) => reply.setCookie('session', 'x', { sameSite: 'none', secure: true, httpOnly: true }).send({ ok: true }))
+await app.listen({ port: 3000 })

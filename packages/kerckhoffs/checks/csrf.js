@@ -257,7 +257,8 @@ function refusesOthers(facts, trace) {
   // Fastify reads JSON and plain text unless it is given another parser, and
   // plain text has no fields: what another site sends leaves each one unset.
   const field = (v) => !!find(v, (w) => w.src?.in === 'body' && w.src.json && w.src.path.length);
-  return !open && (facts.some((f) => f.t && f.v && field(f.v)) || trace.events.some((e) => e.type === 'call' && field(e.v)));
+  const writes = ownWrites(trace);
+  return !open && (facts.some((f) => f.t && f.v && field(f.v)) || writes.length > 0 && writes.every(({ e }) => field(e.v)));
 }
 // Kept for the sign-in itself, whichever route it happens on; and the GETs
 // that OAuth itself sends the browser to.

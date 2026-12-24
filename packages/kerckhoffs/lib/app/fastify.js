@@ -67,6 +67,7 @@ export class FastifyModel {
     return { core, parent, prefix, hooks: [], onRoute: [...parent?.onRoute ?? []], held: new Map(), onRequest: new Map(), onReply: new Map(), schemas: new Map(), onError: null, notFound: null, forms: false, compiler: null };
   }
   appOf(inst) { return inst.app ??= { k: 'app', fw: 'fastify', core: inst.core, inst }; }
+  claim(ev, node) { if (!ev.trace) this.claimed.add(node); else this.web.midway.add(node); }
   versionOf(ev) { return this.web.modules.version(ev.file ?? '', 'fastify'); }
 
   // The scopes an instance is inside of, the outermost first.
@@ -125,7 +126,7 @@ export class FastifyModel {
   }
 
   register(ev, app, [plugin, options], node) {
-    this.claimed.add(node);
+    this.claim(ev, node);
     const { core, inst } = app;
     this.enqueue(ev, core, { node, run: () => this.load(ev, core, inst, plugin ?? UNDEF, options ?? UNDEF, node) });
     return app;
@@ -164,7 +165,7 @@ export class FastifyModel {
   hook(ev, inst, name, fn, node) { ev.field(inst, 'hooks', [...inst.hooks, { name, fn, node, ...ev.at(node), conds: [...ev.conds] }]); }
 
   addHook(ev, app, [name, fn], node) {
-    this.claimed.add(node);
+    this.claim(ev, node);
     const { inst, core } = app;
     if (!isStr(name)) return void ev.lost('a hook is added by a name known only at run time', node, { app: core });
     if (name.v === 'onRoute') { if (fn) ev.field(inst, 'onRoute', [...inst.onRoute, fn]); return; }
@@ -174,7 +175,7 @@ export class FastifyModel {
   option(ev, opts, name) { return !opts || opts.k === 'c' ? UNDEF : ev.member(opts, name, null, true); }
 
   route(ev, app, options, node, methods = null, url = null, handler = null) {
-    this.claimed.add(node);
+    this.claim(ev, node);
     const { inst, core } = app;
     const from = options && settled(options);
     const opts = obj(from?.k === 'obj' ? [...from.props] : []);

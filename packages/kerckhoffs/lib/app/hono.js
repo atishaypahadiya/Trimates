@@ -79,6 +79,8 @@ export class HonoModel {
     }
   }
 
+  // What a request adds is gone when its trace ends, and so is to be named.
+  claim(ev, node) { if (!ev.trace) this.claimed.add(node); else this.web.midway.add(node); }
   versionOf(ev, spec) {
     const inline = versionIn(spec ?? '');
     if (inline) return { major: inline, version: String(inline), from: ev.file };
@@ -92,7 +94,7 @@ export class HonoModel {
     if (inner.inner) inner.inner.mounted = true;
     const entry = { ...inner, method: method.toUpperCase(), path: full, handler: handler ?? UNDEF, node, kind, ...ev.at(at(node)), conds: [...ev.conds], late: ev.lateness(), reg: node, base: app.base, shown: app.base === null && path !== null ? mergePath(app.baseShown, path) : null };
     ev.field(app.core, 'routes', [...app.core.routes, entry]);
-    this.claimed.add(node);
+    this.claim(ev, node);
   }
 
   register(ev, app, method, args, node, kind) {
@@ -112,7 +114,7 @@ export class HonoModel {
       return app;
     } else if (first?.k === 'any' && args.length > 1 && prefixed(first)?.after) { handlers = args.slice(1); path = textOf(first).path; ev.field(app, 'path', path);
     } else if (kind === 'use') { path = '*'; ev.field(app, 'path', '*'); }
-    if (!handlers.length && isPath) { this.claimed.add(node); return app; }
+    if (!handlers.length && isPath) { this.claim(ev, node); return app; }
     // app.use('/search', rateLimit): one of the project's own, told by its name.
     if (kind === 'use') for (const [i, h] of args.entries()) { const n = node?.arguments?.[i]; const name = n?.type === 'Identifier' ? n.name : n?.type === 'CallExpression' && n.callee.type === 'Identifier' ? n.callee.name : ''; if (h.k === 'fn' && OWN_LIMIT.test(name)) this.web.limiters.push({ name, at: node, ...ev.at(node) }); }
     for (const h of handlers) {
@@ -134,13 +136,13 @@ export class HonoModel {
       for (const h of args.slice(2)) this.add(ev, app, m ?? '?', at.path, h, node, 'on');
       if (at.path === null) for (const e of app.core.routes) if (e.node === node) e.shown = at.shown;
     }
-    this.claimed.add(node);
+    this.claim(ev, node);
     return app;
   }
 
   // app.route(path, other): what other holds now, under path.
   route(ev, app, [path, other], node) {
-    this.claimed.add(node);
+    this.claim(ev, node);
     if (!other) return app;
     const p = baseOf(path);
     for (const o of alts(settled(other))) {
@@ -167,7 +169,7 @@ export class HonoModel {
   // app.mount(path, handler): another application, given the raw request.
   mount(ev, app, [path, given, options], node) {
     const handler = passedOn(ev, given, node);
-    this.claimed.add(node);
+    this.claim(ev, node);
     const p = baseOf(path);
     const full = p.path === null ? null : /(?:^|\/)\*$/.test(p.path) ? p.path : mergePath(p.path, '*');
     this.add(ev, app, 'ALL', full, handler ?? UNDEF, node, 'use');
@@ -178,7 +180,7 @@ export class HonoModel {
   }
 
   openapi(ev, app, [route, handler, hook], node) {
-    this.claimed.add(node);
+    this.claim(ev, node);
     const method = ev.member(route ?? UNDEF, 'method', node, true);
     const p = textOf(ev.member(route ?? UNDEF, 'path', node, true));
     const path = p.path === null ? null : p.path.replaceAll(/\/{(.+?)}/g, '/:$1');
@@ -460,7 +462,7 @@ export class HonoModel {
   lastPath() { const q = this.chain?.at(-1); return q && q.cover !== 'maybe' ? q.e.path : null; }
   matched() { return this.chain ? arr(this.chain.map(({ e }) => obj([['method', con(e.method)], ['path', e.path === null ? x({ name: 'path' }) : con(plain(e.path))], ['basePath', con(e.base ?? '/')], ['handler', e.handler ?? UNDEF]])), this.chain.some((q) => q.cover !== 'yes')) : x({ name: 'matchedRoutes', always: true }); }
 
-  fetchOf(app) { return nat('fetch', (ev, args, node) => { app.core.served = true; if (ev.trace) { if (!this.web.hosting) { app.core.calls.push(ev.facts); (app.core.callsAt ??= []).push(settled(args[0] ?? UNDEF) === this.web.current?.raw ? this.now?.route ?? null : null); } ev.emit('dispatch', node, { core: app.core }); } return promise(x({ name: 'response', response: true, inner: app.core, always: true })); }, { appFetch: app.core }); }
+  fetchOf(app) { return nat('fetch', (ev, args, node) => { app.core.served = true; if (ev.trace) { if (!this.web.hosting) { app.core.calls.push(ev.facts); const same = settled(args[0] ?? UNDEF) === this.web.current?.raw; (app.core.callsAt ??= []).push(same ? this.now?.route ?? null : null); (app.core.callsFrom ??= []).push(same ? ev.trace.entry : null); } ev.emit('dispatch', node, { core: app.core }); } return promise(x({ name: 'response', response: true, inner: app.core, always: true })); }, { appFetch: app.core }); }
 
   member(o, k, ev, node, key, base) {
     if (o.k === 'ctx' && o.fw === 'hono') {
