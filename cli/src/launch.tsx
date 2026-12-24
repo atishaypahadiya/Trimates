@@ -3,6 +3,8 @@ import { realpathSync } from 'node:fs';
 import { totalmem } from 'node:os';
 import { render } from 'ink';
 import { CHATGPT } from './auth/chatgpt.js';
+import { onPath } from './agents/detect.js';
+import { claudeCodeService } from './brain/claude-code.js';
 import { apiBrain, localBrain } from './brain/providers.js';
 import { FileSessionStore } from './config/sessions.js';
 import { FileConfigStore, trimatesHome } from './config/store.js';
@@ -24,8 +26,10 @@ const SIGTERM_EXIT = 128 + 15;
 // Resolves with the exit code once the terminal is back as it was.
 export async function launch(version: string, { resume }: { resume: boolean }): Promise<number> {
   const home = trimatesHome();
+  const config = new FileConfigStore(home);
+  const claudeCode = claudeCodeService(process.env, home, config.read().claudeCode, (env) => onPath('claude', env));
   const services: Services = {
-    config: new FileConfigStore(home),
+    config,
     sessions: new FileSessionStore(home),
     keys: new KeychainStore(),
     env: process.env,
@@ -43,6 +47,7 @@ export async function launch(version: string, { resume }: { resume: boolean }): 
     },
     clipboard: pbcopy,
     chatgpt: { endpoints: CHATGPT, openBrowser },
+    ...(claudeCode ? { claudeCode } : {}),
   };
   const folder = realpathSync.native(process.cwd());
   const input = new TerminalInput(process.stdin);

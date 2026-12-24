@@ -1,6 +1,6 @@
 import type { Finding } from '../inspectors/types.js';
 import { type Checked, type Compared, type FileCounts, type Plan, type RouteChange, readChanges, readFileCounts, routeChanges } from './control.js';
-import { type Reproof, reproveLive } from './live-proof.js';
+import { type Reproof, reproveLive, type SeenLive } from './live-proof.js';
 
 // The fresh VMs one fix run may start, the person's consent promises at most this many. A finding still seen
 // after an attempt gets a strike, and after STRIKES it stays open.
@@ -25,6 +25,10 @@ export type FixSteps = {
   // proof's.
   reprove(): Promise<{ report: string; exit: number | null; tree: string; control?: string; text?: (s: string) => string } | { error: string }>;
   tell(phase: 'fix' | 'reprove'): void;
+  // An attempt that did not hold, and why, in Trimates' words: a run's record keeps each one.
+  gaveUp?(finding: Finding, reason: string): void;
+  // Where the fixes stand once a round is settled, so a run that ends without finishing keeps what held.
+  settled?(so: FixResult): void;
 };
 
 export type FixResult = {
@@ -91,13 +95,13 @@ type State = 'open' | 'pending' | 'waiting' | 'held' | 'covered';
 type Target = { finding: Finding; state: State; strikes: number; commit?: string; last?: string; retry?: string; patches: string[]; checked?: Checked; apart?: boolean; on?: string; blocked?: string };
 
 // Proved findings, fixed by the agent one at a time and reproved together, one VM a round. before is the
-// live report that proved them; text cleans what the VM wrote, as the proof did; plans[i] is what a fix to
+// live report that proved them, or what a run's record kept of it; text cleans what the VM wrote, as the proof did; plans[i] is what a fix to
 // findings[i] is checked by; compared is every route each VM compares, whatever the findings.
 //
 // A route that changed breaks the finding that owns it, and every other attempt of its round: the change is
 // not told apart from theirs, so with several they are taken out and tried again one at a time. No tree a
 // comparison saw change, or could not check, counts as proved.
-export async function fixLoop(findings: Finding[], before: string, text: (s: string) => string, steps: FixSteps, signal?: AbortSignal, plans: Plan[] = [], compared?: Compared): Promise<FixResult> {
+export async function fixLoop(findings: Finding[], before: string | (SeenLive | undefined)[], text: (s: string) => string, steps: FixSteps, signal?: AbortSignal, plans: Plan[] = [], compared?: Compared): Promise<FixResult> {
   const targets: Target[] = findings.map((finding) => ({ finding, state: 'open', strikes: 0, patches: [] }));
   const notes: string[] = [];
   // The targets whose commits are on the checkout, in the order they were made.
@@ -124,6 +128,7 @@ export async function fixLoop(findings: Finding[], before: string, text: (s: str
   const giveUp = async (t: Target, reason: string, retry: string, label: string) => {
     t.strikes++;
     t.last = reason;
+    steps.gaveUp?.(t.finding, reason);
     t.retry = retry;
     t.state = 'open';
     if (!t.commit) return;
@@ -281,6 +286,7 @@ export async function fixLoop(findings: Finding[], before: string, text: (s: str
     } else await judge(r, `${round}`);
     const failed = await settle(`${round}`);
     if (failed) return result([`The fixes could not be put together: ${failed}`]);
+    steps.settled?.(result());
   }
 
   // What was stopped halfway is not kept: only what a VM saw hold.
@@ -300,6 +306,7 @@ export async function fixLoop(findings: Finding[], before: string, text: (s: str
     await judge(r, 'last');
     const failed = await settle('last');
     if (failed) return result([`The fixes could not be put together: ${failed}`]);
+    steps.settled?.(result());
     if (!proved.has(r.tree) && tree === r.tree && !inState('waiting').length) break;
   }
   for (const t of inState('waiting')) await giveUp(t, t.on || !t.blocked ? `the change that fixed it was taken out${vms >= MAX_VMS ? ', and no VM was left to check it again' : ''}` : `it could not be judged while the app was broken: ${t.blocked}`, RETRY.unproved, 'last');

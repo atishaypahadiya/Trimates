@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
-import { setRipgrep } from './fs.js';
+import { ripgrep, setRipgrep } from './fs.js';
 import { runTool } from './index.js';
 import { BLOCKED, isSecret } from './paths.js';
 import { forModel } from './truncate.js';
@@ -92,8 +92,10 @@ describe('read_file', () => {
 });
 
 describe('glob_files and grep_text', () => {
+  // Without rg on PATH, "with rg" would test the walk twice and pass whatever rg does, so it is skipped and
+  // says so. CI installs rg.
   for (const rg of [true, false])
-    describe(rg ? 'with rg' : 'without rg', () => {
+    describe.skipIf(rg && !ripgrep())(rg ? 'with rg' : 'without rg', () => {
       const prepare = () => setRipgrep(rg ? undefined : null);
 
       it('finds files by glob, following .gitignore and skipping noise and credentials', async () => {
@@ -113,6 +115,29 @@ describe('glob_files and grep_text', () => {
         expect(outcome.detail).toHaveLength(3);
         const ts = await run('grep_text', { query: 'need(le)', regex: true, glob: '*.ts' });
         expect(ts.outcome.detail).toHaveLength(2);
+      });
+
+      // A glob of the model's own must not let a credential back in, and on APFS SERVER.PEM is a .pem file.
+      it('never searches or lists a credential file, whatever glob is asked for and however its name is cased', async () => {
+        prepare();
+        mkdirSync(join(project, 'certs'), { recursive: true });
+        writeFileSync(join(project, 'certs', 'server.pem'), 'needle PRIVATE KEY\n');
+        writeFileSync(join(project, 'certs', 'SERVER2.PEM'), 'needle PRIVATE KEY\n');
+        writeFileSync(join(project, 'ID_RSA'), 'needle PRIVATE KEY\n');
+        try {
+          for (const glob of ['*.pem', '*.PEM', '**/*', 'ID_RSA', '.env']) {
+            const { outcome } = await run('grep_text', { query: 'needle', glob });
+            expect(outcome.output, glob).not.toContain('PRIVATE KEY');
+            expect(outcome.output, glob).not.toContain('needle=1');
+          }
+          for (const pattern of ['*.pem', '*.PEM', '**/*', 'ID_RSA']) {
+            const { outcome } = await run('glob_files', { pattern });
+            expect(outcome.detail.join('\n'), pattern).not.toMatch(/\.pem$|\.PEM$|ID_RSA/m);
+          }
+        } finally {
+          rmSync(join(project, 'certs'), { recursive: true, force: true });
+          rmSync(join(project, 'ID_RSA'), { force: true });
+        }
       });
 
       it('searches from the home folder without ever entering a credential folder', async () => {

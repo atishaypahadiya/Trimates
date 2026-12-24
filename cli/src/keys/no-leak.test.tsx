@@ -58,7 +58,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-const START = 'How should Trimates connect to a model?';
+const START = 'What should Trimates run on?';
 const PROVIDERS = 'Which provider?';
 
 describe('a key never leaves the Keychain except to its provider', () => {

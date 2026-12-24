@@ -15,6 +15,13 @@ export function resumeBrain(services: Services): Brain | undefined {
     const { endpoints } = services.chatgpt;
     return credential ? chatgptBrain(choice.model, new ChatGPTSession(credential, { endpoints, keys: services.keys }), endpoints) : undefined;
   }
+  if (choice?.kind === 'claude-code') {
+    try {
+      return services.claudeCode?.brain(choice.model);
+    } catch {
+      return undefined;
+    }
+  }
   if (choice?.kind !== 'api') return undefined;
   const id = choice.provider as Parameters<typeof findKey>[0];
   const found = findKey(id, services.keys, services.env);

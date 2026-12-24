@@ -1,0 +1,330 @@
+import { chmodSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { SEVERITIES, type Severity } from '../inspectors/types.js';
+import { scrub } from '../term/errors.js';
+import { oneLine } from '../tools/paths.js';
+import { INSPECTORS, type Inspector } from '../ui/theme.js';
+import { type Baselines, type Checked, KEY, type Left, readBaselines } from './control.js';
+import type { SeenLive } from './live-proof.js';
+import { FIX_PHASES, type PartResult, type Phase, type ProofState, type ProvedFinding } from './types.js';
+
+// What Trimates keeps of a run in ~/.trimates/runs/<id>/record.json, so a stopped or crashed run can be
+// continued and its fixes shown and explained later. It holds what the person was already shown, cut short:
+// never a key, the environment, or what the app or the agent wrote beyond that.
+
+export type RunState = 'running' | 'finished' | 'stopped' | 'continued';
+// patch and patches name files under ~/.trimates/runs, as <run id>/fixes/… or <run id>/patches/….
+export type RecordFix = { state: 'fixed' | 'open'; attempts: number; reason?: string; reasons?: string[]; commit?: string; patch?: string; patches?: string[]; checked?: Checked };
+// live: seen only by the probe in the VM, so a read on this Mac does not find it again.
+export type RecordFinding = { inspector: Inspector; rule: string; severity: Severity; file: string; line?: number; message: string; routes?: string[]; live?: boolean; proof: ProofState; seen?: SeenLive; fix?: RecordFix };
+// proved: the VM's proof finished, so its findings' proof can be reused. control: what a fix run's reproofs
+// compare against, recorded by the proving VM. chain: the commits of the fixes that held, in order, and
+// fixHead the last of them, whether or not a branch was made.
+export type RunRecord = {
+  version: 1;
+  id: string;
+  folder: string;
+  repo: string;
+  head: string;
+  start?: string;
+  inspectors: Inspector[];
+  fix: boolean;
+  phase: Phase;
+  state: RunState;
+  pid: number;
+  startedAt: string;
+  updatedAt: string;
+  proved?: boolean;
+  partial?: string;
+  findings: RecordFinding[];
+  control?: { salt: string; left: Left[]; baselines: Baselines };
+  chain?: string[];
+  fixHead?: string;
+  branch?: string;
+  continues?: string;
+  continuedBy?: string;
+};
+
+// The runs this Trimates has under way. A record that says running, with this process's pid, is of a run that
+// ended without saying so when its id is not here.
+export const RUNNING = new Set<string>();
+
+export const RUN_ID = /^[a-z2-7]{8}$/;
+const COMMIT = /^([0-9a-f]{40}|[0-9a-f]{64})$/;
+const PATCH = /^[a-z2-7]{8}\/(fixes|patches)\/[A-Za-z0-9_.-]{1,120}\.patch$/;
+const SALT = /^[0-9a-f]{32}$/;
+const LEFT: readonly Left[] = ['parameter', 'example', 'route', 'cap', 'unsteady', 'status', 'unreachable', 'unreached'];
+const STATES: readonly RunState[] = ['running', 'finished', 'stopped', 'continued'];
+const MAX_FINDINGS = 500;
+const MAX_ROUTES = 20;
+const MAX_REASONS = 10;
+const MAX_MESSAGE = 600;
+const MAX_REASON = 500;
+
+export const recordFile = (home: string, id: string) => join(home, 'runs', id, 'record.json');
+export const findingKey = (f: { rule: string; file: string; line?: number }) => `${f.rule}\u0000${f.file}\u0000${f.line ?? ''}`;
+
+const cap = (s: string, max: number) => s.slice(0, max);
+const routes = (list: string[] | undefined) => list?.filter((r) => KEY.test(r)).slice(0, MAX_ROUTES);
+
+// Every string is cut to size and scrubbed as the logs are; folder and repo are paths, compared when read.
+export function writeRecord(home: string, record: RunRecord, env: NodeJS.ProcessEnv): string | undefined {
+  if (!RUN_ID.test(record.id)) return `${record.id} is not a run id`;
+  const capped: RunRecord = { ...record, findings: record.findings.slice(0, MAX_FINDINGS).map(cappedFinding) };
+  const dir = join(home, 'runs', record.id);
+  const file = recordFile(home, record.id);
+  const temp = `${file}.${process.pid}.${Math.random().toString(36).slice(2, 10)}`;
+  try {
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    chmodSync(dir, 0o700);
+    const json = JSON.stringify(capped, function (this: unknown, key, value: unknown) {
+      return typeof value === 'string' && !(this === capped && (key === 'folder' || key === 'repo')) ? scrub(value, env) : value;
+    });
+    writeFileSync(temp, json, { mode: 0o600, flag: 'wx' });
+    chmodSync(temp, 0o600);
+    renameSync(temp, file);
+    return undefined;
+  } catch (e) {
+    return (e as Error).message;
+  }
+}
+
+function cappedFinding(f: RecordFinding): RecordFinding {
+  const seen = f.seen && { ...(f.seen.where ? { where: routes(f.seen.where)! } : {}), seen: routes(f.seen.seen)! };
+  const fix = f.fix && {
+    ...f.fix,
+    ...(f.fix.reason ? { reason: cap(f.fix.reason, MAX_REASON) } : {}),
+    ...(f.fix.reasons ? { reasons: f.fix.reasons.slice(-MAX_REASONS).map((r) => cap(r, MAX_REASON)) } : {}),
+  };
+  const proof: ProofState = f.proof.state === 'couldnt-test' ? { state: 'couldnt-test', reason: cap(f.proof.reason, MAX_REASON) } : f.proof;
+  return { ...f, rule: cap(f.rule, 200), file: cap(f.file, 500), message: cap(f.message, MAX_MESSAGE), proof, ...(f.routes ? { routes: routes(f.routes)! } : {}), ...(seen ? { seen } : {}), ...(fix ? { fix } : {}) };
+}
+
+// Read back as data from disk: each field checked, text made printable on one line and cut to size.
+const said = (v: unknown, max: number) => (typeof v === 'string' ? cap(oneLine(v), max) : undefined);
+const obj = (v: unknown): Record<string, unknown> => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
+const routeList = (v: unknown) => (Array.isArray(v) ? v.filter((r): r is string => typeof r === 'string' && KEY.test(r)).slice(0, MAX_ROUTES) : undefined);
+const count = (v: unknown): v is number => Number.isInteger(v) && (v as number) >= 0 && (v as number) <= 1_000_000;
+
+function proofOf(v: unknown): ProofState | undefined {
+  const p = obj(v);
+  if (p.state === 'proved' || p.state === 'not-reproducible') return { state: p.state };
+  if (p.state === 'couldnt-test') return { state: 'couldnt-test', reason: said(p.reason, MAX_REASON) ?? 'no reason was recorded' };
+  return undefined;
+}
+
+function checkedOf(v: unknown): Checked | undefined {
+  const c = obj(v);
+  const list = routeList(c.routes);
+  if (!list || !Array.isArray(c.answers)) return undefined;
+  const answers = c.answers.slice(0, MAX_ROUTES).flatMap((a) => {
+    const x = obj(a);
+    return typeof x.route === 'string' && KEY.test(x.route) && Number.isInteger(x.status) && typeof x.signIn === 'boolean' ? [{ route: x.route, status: x.status as number, signIn: x.signIn }] : [];
+  });
+  return { routes: list, answers };
+}
+
+function fixOf(v: unknown): RecordFix | undefined {
+  const f = obj(v);
+  if ((f.state !== 'fixed' && f.state !== 'open') || !count(f.attempts)) return undefined;
+  const patches = Array.isArray(f.patches) ? f.patches.filter((p): p is string => typeof p === 'string' && PATCH.test(p)).slice(0, 20) : undefined;
+  const reasons = Array.isArray(f.reasons) ? f.reasons.flatMap((r) => said(r, MAX_REASON) ?? []).slice(-MAX_REASONS) : undefined;
+  const checked = checkedOf(f.checked);
+  return {
+    state: f.state,
+    attempts: f.attempts,
+    ...(said(f.reason, MAX_REASON) ? { reason: said(f.reason, MAX_REASON)! } : {}),
+    ...(reasons?.length ? { reasons } : {}),
+    ...(typeof f.commit === 'string' && COMMIT.test(f.commit) ? { commit: f.commit } : {}),
+    ...(typeof f.patch === 'string' && PATCH.test(f.patch) ? { patch: f.patch } : {}),
+    ...(patches?.length ? { patches } : {}),
+    ...(checked ? { checked } : {}),
+  };
+}
+
+function findingOf(v: unknown): RecordFinding | undefined {
+  const f = obj(v);
+  const proof = proofOf(f.proof);
+  const rule = said(f.rule, 200);
+  const file = said(f.file, 500);
+  if (!proof || !rule || !file || typeof f.inspector !== 'string' || !Object.hasOwn(INSPECTORS, f.inspector) || !SEVERITIES.includes(f.severity as Severity)) return undefined;
+  const seen = obj(f.seen);
+  const seenList = routeList(seen.seen);
+  const where = routeList(seen.where);
+  const fix = fixOf(f.fix);
+  const list = routeList(f.routes);
+  return {
+    inspector: f.inspector as Inspector,
+    rule,
+    severity: f.severity as Severity,
+    file,
+    ...(Number.isInteger(f.line) && (f.line as number) > 0 ? { line: f.line as number } : {}),
+    message: said(f.message, MAX_MESSAGE) ?? '',
+    ...(list ? { routes: list } : {}),
+    ...(f.live === true ? { live: true } : {}),
+    proof,
+    ...(seenList ? { seen: { ...(where ? { where } : {}), seen: seenList } } : {}),
+    ...(fix ? { fix } : {}),
+  };
+}
+
+export function readRecord(home: string, id: string): RunRecord | { error: string } {
+  if (!RUN_ID.test(id)) return { error: `${oneLine(id).slice(0, 40)} is not a run id` };
+  let text: string;
+  try {
+    text = readFileSync(recordFile(home, id), 'utf8');
+  } catch {
+    return { error: `Trimates has no record of run ${id}` };
+  }
+  let r: Record<string, unknown>;
+  try {
+    r = obj(JSON.parse(text));
+  } catch {
+    return { error: `the record of run ${id} could not be read` };
+  }
+  const inspectors = Array.isArray(r.inspectors) ? r.inspectors.filter((i): i is Inspector => typeof i === 'string' && Object.hasOwn(INSPECTORS, i)) : [];
+  if (r.version !== 1 || r.id !== id || typeof r.folder !== 'string' || typeof r.repo !== 'string' || typeof r.head !== 'string' || !COMMIT.test(r.head) || !FIX_PHASES.includes(r.phase as Phase) || !STATES.includes(r.state as RunState) || !Number.isInteger(r.pid) || (r.pid as number) <= 0 || typeof r.startedAt !== 'string' || !Array.isArray(r.findings)) {
+    return { error: `the record of run ${id} could not be read` };
+  }
+  const c = obj(r.control);
+  const baselines = readBaselines(JSON.stringify({ format: 'trimates-control/1', mode: 'baseline', answers: c.baselines }));
+  const left = Array.isArray(c.left) ? c.left.filter((l): l is Left => LEFT.includes(l as Left)) : undefined;
+  const control = typeof c.salt === 'string' && SALT.test(c.salt) && baselines && left ? { salt: c.salt, left, baselines } : undefined;
+  const chain = Array.isArray(r.chain) && r.chain.every((x) => typeof x === 'string' && COMMIT.test(x)) ? (r.chain as string[]).slice(0, 100) : undefined;
+  return {
+    version: 1,
+    id,
+    folder: r.folder,
+    repo: r.repo,
+    head: r.head,
+    ...(said(r.start, 300) ? { start: said(r.start, 300)! } : {}),
+    inspectors,
+    fix: r.fix === true,
+    phase: r.phase as Phase,
+    state: r.state as RunState,
+    pid: r.pid as number,
+    startedAt: r.startedAt,
+    updatedAt: typeof r.updatedAt === 'string' ? r.updatedAt : r.startedAt,
+    ...(r.proved === true ? { proved: true } : {}),
+    ...(said(r.partial, MAX_REASON) ? { partial: said(r.partial, MAX_REASON)! } : {}),
+    findings: r.findings.slice(0, MAX_FINDINGS).flatMap((f) => findingOf(f) ?? []),
+    ...(control ? { control } : {}),
+    ...(chain?.length ? { chain } : {}),
+    ...(typeof r.fixHead === 'string' && COMMIT.test(r.fixHead) ? { fixHead: r.fixHead } : {}),
+    ...(typeof r.branch === 'string' && /^trimates\/kerckhoffs\/[a-z2-7]{8}$/.test(r.branch) ? { branch: r.branch } : {}),
+    ...(typeof r.continues === 'string' && RUN_ID.test(r.continues) ? { continues: r.continues } : {}),
+    ...(typeof r.continuedBy === 'string' && RUN_ID.test(r.continuedBy) ? { continuedBy: r.continuedBy } : {}),
+  };
+}
+
+const alive = (pid: number) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    // EPERM: the process is there, run by someone else.
+    return (error as NodeJS.ErrnoException).code !== 'ESRCH';
+  }
+};
+
+// A record can say running after its Trimates crashed: it is live only while that Trimates is.
+export const isLive = (r: RunRecord) => r.state === 'running' && (r.pid === process.pid ? RUNNING.has(r.id) : alive(r.pid));
+
+// Every record Trimates can read, newest first, and how many it could not.
+export function allRecords(home: string): { records: RunRecord[]; unreadable: number } {
+  let ids: string[] = [];
+  try {
+    ids = readdirSync(join(home, 'runs')).filter((d) => RUN_ID.test(d));
+  } catch {}
+  const records: RunRecord[] = [];
+  let unreadable = 0;
+  for (const id of ids) {
+    const r = readRecord(home, id);
+    if ('error' in r) {
+      if (!r.error.startsWith('Trimates has no record')) unreadable++;
+    } else records.push(r);
+  }
+  return { records: records.sort((a, b) => b.startedAt.localeCompare(a.startedAt)), unreadable };
+}
+
+const unreadText = (n: number) => (n ? ` ${n} run ${n === 1 ? 'record' : 'records'} could not be read.` : '');
+
+// The run to continue on folder: the one named, or the newest that did not finish. shown is how a path is said.
+export function toContinue(home: string, folder: string, which: string, shown: (p: string) => string = (p) => p): { record: RunRecord } | { error: string } {
+  let record: RunRecord;
+  if (which === 'last') {
+    const { records, unreadable } = allRecords(home);
+    const found = records.find((r) => r.folder === folder && r.state !== 'finished' && r.state !== 'continued');
+    if (!found) return { error: `No run on ${shown(folder)} was left unfinished.${unreadText(unreadable)}` };
+    record = found;
+  } else {
+    const r = readRecord(home, which);
+    if ('error' in r) return { error: `${r.error[0]!.toUpperCase()}${r.error.slice(1)}.` };
+    if (r.folder !== folder) return { error: `Run ${r.id} was on another folder, ${shown(r.folder)}.` };
+    if (r.state === 'finished') return { error: `Run ${r.id} finished, so there is nothing of it to continue.` };
+    if (r.state === 'continued') return { error: `Run ${r.id} was continued already${r.continuedBy ? `, by run ${r.continuedBy}` : ''}.` };
+    record = r;
+  }
+  if (isLive(record)) return { error: `Run ${record.id} is still running, in Trimates (pid ${record.pid}).` };
+  return { record };
+}
+
+// What a continued run takes from the one it continues, in place of a VM: Kerckhoffs' part with each proof
+// and each fix that held, where the VM saw each finding, and what a fix run's reproofs compare against.
+export type Reuse = { part: PartResult; seen: (SeenLive | undefined)[]; control?: RunRecord['control']; chain: string[] };
+
+// read is what Kerckhoffs found again on this Mac, at the same commit: reuse holds only when it is what the
+// record says the run found, so the proof is of these very findings.
+export function reuseProof(read: PartResult, rec: RunRecord, fixing: boolean): Reuse | { why: string } {
+  if (!rec.proved) return { why: `run ${rec.id} stopped before the VM had proved anything, so its findings are proved again` };
+  if (fixing && !rec.control) return { why: rec.fix ? `run ${rec.id} kept no record of how the app answered before any fix, so the findings are proved again with one` : `run ${rec.id} was report-only, so it kept no record of how the app answered before any fix, and the findings are proved again with one` };
+  const mine = rec.findings.filter((f) => f.inspector === 'kerckhoffs');
+  const pool = new Map<string, RecordFinding[]>();
+  for (const f of mine.filter((x) => !x.live)) pool.set(findingKey(f), [...(pool.get(findingKey(f)) ?? []), f]);
+  const matched: RecordFinding[] = [];
+  let fresh = 0;
+  for (const f of read.findings) {
+    const r = pool.get(findingKey(f))?.shift();
+    if (r) matched.push(r);
+    else fresh++;
+  }
+  const gone = [...pool.values()].reduce((n, l) => n + l.length, 0);
+  if (fresh || gone) return { why: `Kerckhoffs' findings at ${rec.head.slice(0, 7)} are not the ones run ${rec.id} recorded (${fresh} new, ${gone} gone), so they are proved again` };
+  const live = mine.filter((f) => f.live);
+  const all = [...matched, ...live];
+  const missing = fixing && all.find((f) => f.proof.state === 'proved' && f.fix?.state !== 'fixed' && !f.seen);
+  if (missing) return { why: `run ${rec.id} did not keep where the VM saw ${missing.rule}, so the findings are proved again` };
+  // Fixes that held come along only with the commits they are in; without them each is tried again.
+  const chain = rec.chain ?? [];
+  const carried = chain.length > 0 && all.every((f) => f.fix?.state !== 'fixed' || !f.fix.commit || chain.includes(f.fix.commit));
+  const withFix = (r: RecordFinding) => (carried && r.fix?.state === 'fixed' ? { fix: { state: 'fixed' as const, ...(r.fix.checked ? { checked: r.fix.checked } : {}) } } : {});
+  const findings: ProvedFinding[] = [
+    ...read.findings.map((f, i) => ({ ...f, proof: matched[i]!.proof, ...withFix(matched[i]!) })),
+    ...live.map((r): ProvedFinding => ({ inspector: 'kerckhoffs', rule: r.rule, severity: r.severity, file: r.file, ...(r.line ? { line: r.line } : {}), message: r.message, ...(r.routes ? { routes: r.routes } : {}), proof: r.proof, ...withFix(r) })),
+  ];
+  const partial = [read.partial, rec.partial].filter(Boolean).join('; ');
+  return { part: { ...read, findings, ...(partial ? { partial } : {}) }, seen: all.map((f) => f.seen), ...(rec.control ? { control: rec.control } : {}), chain: carried ? chain : [] };
+}
+
+// What a run knows of a finding beyond its result, for the record.
+export type FindingTrail = { seen?: SeenLive; live?: boolean; commit?: string; patch?: string; patches?: string[]; reasons?: string[] };
+
+export function recordedFindings(parts: PartResult[], trail: (f: ProvedFinding) => FindingTrail | undefined): RecordFinding[] {
+  return parts.flatMap((p) =>
+    p.couldntTest
+      ? []
+      : p.findings.map((f): RecordFinding => {
+          const t = trail(f) ?? {};
+          const fix: RecordFix | undefined = f.fix && {
+            state: f.fix.state,
+            attempts: f.fix.state === 'open' ? f.fix.attempts : 0,
+            ...(f.fix.state === 'open' ? { reason: f.fix.reason } : f.fix.checked ? { checked: f.fix.checked } : {}),
+            ...(t.reasons?.length ? { reasons: t.reasons } : {}),
+            ...(t.commit ? { commit: t.commit } : {}),
+            ...(t.patch ? { patch: t.patch } : {}),
+            ...(t.patches?.length ? { patches: t.patches } : {}),
+          };
+          return { inspector: f.inspector, rule: f.rule, severity: f.severity, file: f.file, ...(f.line ? { line: f.line } : {}), message: f.message, ...(f.routes ? { routes: f.routes } : {}), ...(t.live ? { live: true } : {}), proof: f.proof, ...(t.seen ? { seen: t.seen } : {}), ...(fix ? { fix } : {}) };
+        }),
+  );
+}

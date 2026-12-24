@@ -1,4 +1,5 @@
 import type { BrainChoice, UserConfig } from '../config/store.js';
+import type { ClaudeCodeStatus } from '../brain/claude-code.js';
 import { MemorySessionStore } from '../config/sessions.js';
 import { MemoryConfigStore } from '../config/store.js';
 import { MemoryKeyStore } from '../keys/keys.js';
@@ -24,7 +25,8 @@ export const NO_LOCAL: LocalServices = {
 // so a test lands in the chat unless it says otherwise.
 export function services(
   config: Partial<UserConfig> = {},
-  options: { env?: NodeJS.ProcessEnv; script?: FakeBrainScript; local?: Partial<LocalServices>; clipboard?: (text: string) => Promise<void>; chatgpt?: Services['chatgpt']; home?: string } = {},
+  // claudeCode: what the fake Claude Code says of itself, each time it is asked; left out, running on it is off.
+  options: { env?: NodeJS.ProcessEnv; script?: FakeBrainScript; local?: Partial<LocalServices>; clipboard?: (text: string) => Promise<void>; chatgpt?: Services['chatgpt']; home?: string; claudeCode?: () => ClaudeCodeStatus } = {},
 ): TestServices {
   const brains: FakeBrain[] = [];
   const keysSeen: string[] = [];
@@ -48,6 +50,7 @@ export function services(
     localBrain: (kind, _url, model) => brain(kind, model),
     local: { ...NO_LOCAL, ...options.local },
     clipboard: options.clipboard ?? (async (text) => void copied.push(text)),
+    ...(options.claudeCode ? { claudeCode: { status: async () => options.claudeCode!(), brain: (model: string) => brain('claude-code', model) } } : {}),
     // Nowhere: a test that signs in brings its own fake ChatGPT.
     chatgpt: options.chatgpt ?? { endpoints: { issuer: 'http://127.0.0.1:9', authorize: 'http://127.0.0.1:9/authorize', token: 'http://127.0.0.1:9/token', revoke: 'http://127.0.0.1:9/revoke', jwks: 'http://127.0.0.1:9/jwks', api: 'http://127.0.0.1:9/v1' }, openBrowser: async () => {} },
     lookBudgetMs: 5000,

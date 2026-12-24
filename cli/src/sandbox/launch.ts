@@ -13,7 +13,8 @@ const SANDBOX_EXEC = '/usr/bin/sandbox-exec';
 const PS = '/bin/ps';
 
 const KEY_BEGIN = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/;
-const KEY_END = /-----END [A-Z0-9 ]*PRIVATE KEY-----/;
+const KEY_MARKER = /-----(BEGIN|END) [A-Z0-9 ]*PRIVATE KEY-----/g;
+const KEY_BEGINS = new RegExp(KEY_BEGIN.source, 'g');
 const ANSI = /\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-Z\\-_]/g;
 
 // A line as a terminal would show it: escapes gone, a carriage return's redraw kept as its last state, each
@@ -75,17 +76,26 @@ export function redact(text: string, env: NodeJS.ProcessEnv): string {
 // a private key alone is taken out: what a held line is until the rest is known.
 export function scrubber(env: NodeJS.ProcessEnv | undefined, hide?: (text: string) => string): (line: string) => string | undefined {
   let inKey = false;
+  const scrub = (text: string) => (env ? redact(hide ? hide(text) : text, env) : text);
+  // A key's lines are found on what was printed: hiding or redacting first could mask a marker, and let the rest
+  // through. One line can end a key and begin another, so the last marker on it says whether a key goes on.
   return (clean) => {
-    let line = env ? redact(hide ? hide(clean) : clean, env) : clean;
+    const last = [...clean.matchAll(KEY_MARKER)].at(-1)?.[1];
     if (inKey) {
-      if (KEY_END.test(line)) inKey = false;
+      if (last) inKey = last === 'BEGIN';
       return undefined;
     }
-    if (KEY_BEGIN.test(line)) {
-      inKey = !KEY_END.test(line);
-      line = line.replace(/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*$/, '[private key hidden]');
-    }
-    return line;
+    if (!KEY_BEGIN.test(clean)) return scrub(clean);
+    inKey = last === 'BEGIN';
+    // A held line is hidden only later, when a value that ran on into the key would no longer be whole: nothing
+    // before the key is kept.
+    if (!env) return '[private key hidden]';
+    // Hidden whole before it is cut, so a value that runs on into the key is not cut in two. Where hiding masked a
+    // key's first line, the cut would fall at a later key, or where the value began is not known: nothing is kept.
+    const whole = scrub(clean);
+    const begins = (s: string) => [...s.matchAll(KEY_BEGINS)].length;
+    const kept = begins(whole) === begins(clean) ? KEY_BEGIN.exec(whole) : null;
+    return `${kept ? whole.slice(0, kept.index) : ''}[private key hidden]`;
   };
 }
 

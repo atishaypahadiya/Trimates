@@ -30,6 +30,9 @@ export type Workspace = Omit<ToolContext, 'signal' | 'cwd'> & { cwd: () => strin
 
 export type TurnEnd = { history: ChatMessage[]; outcome: 'done' | 'limit' | 'stopped'; text: string; toolsRan: number };
 
+// A provider that searches by itself gets no second web_search of Trimates'.
+export const specsFor = (brain: Brain) => (brain.nativeSearch ? TOOL_SPECS.filter((s) => s.name !== 'web_search') : TOOL_SPECS);
+
 // One message from the person, as many rounds as it takes: the model answers or asks for tools, every call
 // of a round runs at once, the results go back in the order they were asked for, and the model goes on.
 export async function runTurn(options: { brain: Brain; system: (cwd: string) => string; messages: readonly ChatMessage[]; workspace: Workspace; signal: AbortSignal; maxRounds?: number; events: LoopEvents }): Promise<TurnEnd> {
@@ -41,8 +44,7 @@ export async function runTurn(options: { brain: Brain; system: (cwd: string) => 
     let text = '';
     const calls: ToolCall[] = [];
     let native: Native | undefined;
-    // A provider that searches by itself gets no second web_search of Trimates'.
-    const specs = brain.nativeSearch ? TOOL_SPECS.filter((s) => s.name !== 'web_search') : TOOL_SPECS;
+    const specs = specsFor(brain);
     try {
       for await (const part of brain.stream(options.system(workspace.cwd()), history, signal, specs)) {
         if (signal.aborted) break;
@@ -77,7 +79,7 @@ export async function runTurn(options: { brain: Brain; system: (cwd: string) => 
       calls.map(async (call): Promise<ToolResult> => {
         events.toolStart(call, toolLabel(call, ctx));
         const permit = ctx.permit && { ...ctx.permit, ask: (request: PermissionRequest) => ctx.permit!.ask(request, call.id) };
-        const own: ToolContext = { ...ctx, ...(permit ? { permit } : {}), ...(written && call.id === calls[0]!.id ? { fromText: true } : {}), ...(events.toolProgress ? { progress: (u) => events.toolProgress!(call, u) } : {}) };
+        const own: ToolContext = { ...ctx, ...(permit ? { permit } : {}), ...(brain.readsOnly ? { readsOnly: true } : {}), ...(written && call.id === calls[0]!.id ? { fromText: true } : {}), ...(events.toolProgress ? { progress: (u) => events.toolProgress!(call, u) } : {}) };
         const { outcome, forModel } = await runTool(call, own);
         events.toolEnd(call, outcome);
         return { id: call.id, name: call.name, output: forModel, ...(outcome.isError ? { isError: true } : {}) };

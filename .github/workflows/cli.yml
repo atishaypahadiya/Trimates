@@ -27,6 +27,11 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
           cache: npm
+      # The search tools use rg when it is on PATH, and their tests of it are skipped without it.
+      - run: brew install ripgrep && rg --version
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: 1
+          HOMEBREW_NO_INSTALL_CLEANUP: 1
       - run: npm ci
       - run: npm run typecheck -w cli
       - run: npm test -w cli

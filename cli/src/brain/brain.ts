@@ -39,12 +39,19 @@ export interface Brain {
   readonly effort?: string;
   // Whether the provider searches the web itself; if not, Trimates offers its own web_search tool.
   readonly nativeSearch?: boolean;
+  // Whether this brain's tools may only read: the talking session of a login that also fixes changes nothing
+  // itself, and starts runs, which ask first.
+  readonly readsOnly?: boolean;
   // How many tokens the model can be sent, where the provider says; undefined where it does not.
   contextWindow?(signal?: AbortSignal): Promise<number | undefined>;
   // Yields the reply as it arrives. Throws a BrainError. With tools, the reply may end in tool calls.
   stream(system: string, messages: readonly ChatMessage[], signal: AbortSignal, tools?: readonly ToolSpec[]): AsyncIterable<StreamPart>;
   listModels(signal?: AbortSignal): Promise<string[]>;
   withModel(model: string): Brain;
+  // Ends what the brain keeps running between turns, such as a Claude Code process.
+  close?(): Promise<void>;
+  // Gets ready for a first message with these instructions and tools, where starting takes a while.
+  prepare?(system: string, tools: readonly ToolSpec[]): void;
 }
 
 export type BrainErrorKind = 'auth' | 'rate' | 'network' | 'refused' | 'not-found' | 'other';

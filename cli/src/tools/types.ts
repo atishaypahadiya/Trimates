@@ -2,13 +2,14 @@ import type { chromiumFor, installChromium } from '../inspectors/chromium.js';
 import type { BackgroundShells } from '../agent/background.js';
 import type { AgentId } from '../agents/agents.js';
 import type { AgentRuns } from '../agents/runs.js';
-import type { ToolSpec } from '../brain/brain.js';
+import type { Brain, ToolSpec } from '../brain/brain.js';
 import type { InspectorFound } from '../inspectors/index.js';
 import type { Finding } from '../inspectors/types.js';
 import type { ComparedSummary } from '../run/control.js';
 import type { RunStop } from '../ui/report.js';
 import type { LiveRun, PartResult, RunPlan } from '../run/types.js';
 import type { VmFailure, VmRequest, VmResult } from '../run/vm.js';
+import type { Hunk } from '../ui/blocks.js';
 import type { Decision, PermissionRequest, SessionRules } from './permissions.js';
 
 // How a tool gets the person's yes: ask shows the question and waits; declined ends the turn after a No, so
@@ -21,18 +22,27 @@ export type Permit = { rules: SessionRules; ask: (request: PermissionRequest, ca
 // What a tool tells the screen while it runs, before its outcome: a run, as it goes.
 export type ToolProgress = { run: LiveRun };
 
-export type ToolContext = { cwd: string; home: string; setCwd: (dir: string) => void; signal: AbortSignal; env: NodeJS.ProcessEnv; permit?: Permit; fromText?: boolean; jobs?: BackgroundShells; agents?: Agents; inspectors?: Inspectors; progress?: (update: ToolProgress) => void };
+export type ToolContext = { cwd: string; home: string; setCwd: (dir: string) => void; signal: AbortSignal; env: NodeJS.ProcessEnv; permit?: Permit; fromText?: boolean; readsOnly?: boolean; jobs?: BackgroundShells; agents?: Agents; inspectors?: Inspectors; progress?: (update: ToolProgress) => void };
 
 // The coding agents a tool can ask: the one chosen with /agent, any other found on PATH, and where calls run.
 // trimatesHome is kept from every agent, for reading and writing.
 export type Agents = {
   chosen: () => AgentId | undefined;
+  // Who fixes when no coding agent was ever chosen with /agent: the login the person talks with.
+  // always: what the person talks with, even when an agent was chosen, to offer when that agent is off.
+  same?: (always?: boolean) => SameLogin | undefined;
+  // Why an agent may not run at all in this Trimates, as Claude Code while it is off.
+  off?: (id: AgentId) => string | undefined;
   // Waits for the look on PATH under way, so a call right after start finds what is there.
   path: (id: AgentId) => Promise<string | undefined>;
   runs: AgentRuns;
   timeoutMs: number;
   trimatesHome: string;
 };
+
+// A brain fixes through Trimates' own file tools (src/agents/own-fixer.ts), Claude Code through its own fenced
+// fix mode, and a local model only talks.
+export type SameLogin = { kind: 'brain'; name: string; brain: Brain } | { kind: 'agent'; agent: AgentId } | { kind: 'talks-only'; name: string };
 
 // The inspectors a tool can run: the copy of each that the look found, and where scans run.
 export type Inspectors = {
@@ -59,8 +69,8 @@ export type Prover = {
 // output goes to the model; verb, target and summary make the two lines on the screen, and detail is what
 // Ctrl+O opens. blocked: a credential was asked for; failed: anything else that did not work. An
 // inspector's outcome names it, and Ctrl+O opens its findings in place of detail. A run's outcome shows as its
-// plan and its result in place of the row.
-export type ToolOutcome = { output: string; isError?: boolean; blocked?: boolean; failed?: boolean; verb: string; target: string; summary: string; detail: string[]; inspector?: string; findings?: Finding[]; run?: { plan: RunPlan; parts: PartResult[]; notes?: string[]; compared?: ComparedSummary; savedStart?: boolean; stopped?: RunStop } };
+// plan and its result in place of the row. diff is shown below the row, file by file, and never sent to the model.
+export type ToolOutcome = { output: string; isError?: boolean; blocked?: boolean; failed?: boolean; verb: string; target: string; summary: string; detail: string[]; inspector?: string; findings?: Finding[]; run?: { plan: RunPlan; parts: PartResult[]; notes?: string[]; compared?: ComparedSummary; savedStart?: boolean; stopped?: RunStop }; diff?: { path: string; hunks: Hunk[] }[] };
 
 // label: the line shown while the tool runs, as "verb target".
 // asksFirst: the tool asks the person before it does anything, every time, whatever the mode.

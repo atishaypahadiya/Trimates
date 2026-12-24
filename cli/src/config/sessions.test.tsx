@@ -50,6 +50,16 @@ describe('saved conversations', () => {
     expect(parseSession({ ...SESSION, messages: [] }, SESSION.folder)).toBeUndefined();
   });
 
+  it('keeps a fix\'s diff, and drops one not in the shape or with a control character in it', () => {
+    const h = home();
+    const store = new FileSessionStore(h);
+    const diff = { kind: 'diff' as const, path: 'server.js', hunks: [{ oldStart: 1, newStart: 1, lines: [{ type: ' ' as const, text: 'a' }, { type: '+' as const, text: 'b' }] }] };
+    store.save({ ...SESSION, entries: [...SESSION.entries, diff] });
+    expect(store.load(SESSION.folder)!.entries).toEqual([...SESSION.entries, diff]);
+    const bad = [{ ...diff, hunks: 'x' }, { ...diff, path: 3 }, { ...diff, hunks: [{ oldStart: 1, newStart: 1, lines: [{ type: '*', text: 'b' }] }] }, { ...diff, hunks: [{ oldStart: 1, newStart: 1, lines: [{ type: '+', text: '\u001b[2J' }] }] }];
+    expect(parseSession({ ...SESSION, entries: [...SESSION.entries, ...bad] }, SESSION.folder)!.entries).toEqual(SESSION.entries);
+  });
+
   it('drops entries and messages that are not in the shape', () => {
     const raw = JSON.parse(JSON.stringify({ ...SESSION, entries: [...SESSION.entries, { kind: 'script', text: 'x' }, null], messages: [...SESSION.messages, { role: 'system', content: 'x' }, { role: 'user', content: 3 }] }));
     expect(parseSession(raw, SESSION.folder)).toEqual(SESSION);

@@ -29,7 +29,8 @@ function app(plan: FakeAgentPlan, columns = 80) {
   const made = fakeAgents(mkdtempSync(join(dir, `fakes-${n++}-`)), { claude: { version: '2.1.352 (Claude Code)', ...plan } });
   // One that works until the test ends is stopped then.
   const fakes = plan.hang ? keepAlive(made) : made;
-  const s = services({ trustedFolders: [folder], agent: 'claude' }, { env: { ANTHROPIC_API_KEY: 'sk-ant-test', PATH: fakes.path }, script: asking(), home: dir });
+  // Claude Code runs only when it is turned on in Trimates.
+  const s = services({ trustedFolders: [folder], agent: 'claude' }, { env: { ANTHROPIC_API_KEY: 'sk-ant-test', PATH: fakes.path }, script: asking(), home: dir, claudeCode: () => ({ installed: true, path: '/bin/claude', version: '2.1.357', signedIn: true }) });
   const r = renderAt(<App version="0.0.1" folder={folder} services={s} />, columns, 40);
   return { s, r, fakes };
 }

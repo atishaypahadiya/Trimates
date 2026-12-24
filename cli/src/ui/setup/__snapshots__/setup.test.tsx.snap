@@ -1,13 +1,12 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
 exports[`connecting with an API key > asks how to connect when no brain is set up 1`] = `
-"  How should Trimates connect to a model?
-  This model talks with you and decides which inspector to send. Your own
-  coding agent makes the fixes.
+"  What should Trimates run on?
+  It talks with you and writes the fixes, and a fresh VM proves each one.
 
   ❯ 1. Sign in with ChatGPT  uses your ChatGPT plan
     2. API key  Anthropic, OpenAI, xAI, Google
-    3. Local model  llama-server, LM Studio, Ollama
+    3. Local model  talks; fixes need one of the above
 
   ↑↓ or a number to choose · enter to confirm"
 `;

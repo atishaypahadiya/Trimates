@@ -7,7 +7,9 @@ export type BrainChoice =
   // file: the model file Trimates started llama-server with, so the next launch can start it again.
   | { kind: 'local'; server: string; url: string; model: string; file?: string }
   // Signed in with ChatGPT: the tokens are in the Keychain.
-  | { kind: 'chatgpt'; model: string };
+  | { kind: 'chatgpt'; model: string }
+  // The person's own Claude Code, signed in with its own login, which Trimates never holds.
+  | { kind: 'claude-code'; model: string };
 
 export type UserConfig = {
   trustedFolders: string[];
@@ -21,6 +23,8 @@ export type UserConfig = {
   agent?: string;
   // How long one call to a coding agent may run before it is stopped (src/agents/runner.ts).
   agentTimeoutMs?: number;
+  // false turns off running on Claude Code, as TRIMATES_CLAUDE_CODE=off does; the other ways in stay.
+  claudeCode?: boolean;
 };
 
 export interface ConfigStore {

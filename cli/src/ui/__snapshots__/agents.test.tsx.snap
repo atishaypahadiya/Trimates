@@ -2,52 +2,56 @@
 
 exports[`/agent > lists the four agents, each found one with its version and each missing one with how to get it, at 60 columns 1`] = `
 "  Which coding agent?
-  Trimates asks it about your code, read-only.
+  Who writes the fixes. By default, what you talk to does.
 
+  ❯ Same as /model     default · current
     Claude Code        2.1.352
     Codex              not installed
     Grok Build         not installed
     Antigravity        1.5.25
-  ❯ None (no agent)    current
+    None (no agent)
 
   ↑↓ to move · enter to choose · esc to go back"
 `;
 
 exports[`/agent > lists the four agents, each found one with its version and each missing one with how to get it, at 80 columns 1`] = `
 "  Which coding agent?
-  Trimates asks it about your code, read-only.
+  Who writes the fixes. By default, what you talk to does.
 
+  ❯ Same as /model     default · current
     Claude Code        2.1.352
     Codex              not installed · npm i -g @openai/codex
     Grok Build         not installed
     Antigravity        1.5.25
-  ❯ None (no agent)    current
+    None (no agent)
 
   ↑↓ to move · enter to choose · esc to go back"
 `;
 
 exports[`/agent > lists the four agents, each found one with its version and each missing one with how to get it, at 105 columns 1`] = `
 "  Which coding agent?
-  Trimates asks it about your code, read-only.
+  Who writes the fixes. By default, what you talk to does.
 
+  ❯ Same as /model     default · current
     Claude Code        2.1.352
     Codex              not installed · npm i -g @openai/codex
     Grok Build         not installed · curl -fsSL https://x.ai/cli/install.sh | bash
     Antigravity        1.5.25
-  ❯ None (no agent)    current
+    None (no agent)
 
   ↑↓ to move · enter to choose · esc to go back"
 `;
 
 exports[`/agent > lists the four agents, each found one with its version and each missing one with how to get it, at 120 columns 1`] = `
 "  Which coding agent?
-  Trimates asks it about your code, read-only.
+  Who writes the fixes. By default, what you talk to does.
 
+  ❯ Same as /model     default · current
     Claude Code        2.1.352
     Codex              not installed · npm i -g @openai/codex
     Grok Build         not installed · curl -fsSL https://x.ai/cli/install.sh | bash
     Antigravity        1.5.25
-  ❯ None (no agent)    current
+    None (no agent)
 
   ↑↓ to move · enter to choose · esc to go back"
 `;

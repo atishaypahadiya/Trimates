@@ -83,7 +83,7 @@ describe('/model', () => {
     expect(failed).toContain('Trimates could not reach the provider.');
     expect(failed).toMatch(/❯ 1\. Another provider…/);
     await at(r, /❯ 1\. Another provider…/, '\r');
-    await shows(r, 'How should Trimates connect to a model?');
+    await shows(r, 'What should Trimates run on?');
   }, SCREEN_TEST_MS);
 
   it('says the provider it left stays signed in, and how to sign out of it', async () => {
@@ -93,7 +93,7 @@ describe('/model', () => {
     await say(r, '/model');
     await at(r, (f) => f.includes(PICKER) && f.includes('Another provider…'), 'zz');
     await at(r, /❯ Another provider…/, '\r');
-    await at(r, 'How should Trimates connect to a model?', '2');
+    await at(r, 'What should Trimates run on?', '2');
     await at(r, 'Which provider?', '2');
     await at(r, 'Paste your OpenAI API key', '\x1b[200~sk-test-0123456789abcdefghijklmnop\x1b[201~');
     await at(r, '34 characters', '\r');
@@ -110,10 +110,10 @@ describe('/model', () => {
     const none = await shows(r, (f) => f.includes('No model matches') && f.includes('Another provider…'));
     expect(none).toMatch(/❯ Another provider…/);
     await at(r, /❯ Another provider…/, '\r');
-    const choosing = await shows(r, 'How should Trimates connect to a model?');
+    const choosing = await shows(r, 'What should Trimates run on?');
     expect(choosing).toContain('esc to keep claude-opus-5-5');
     expect(s.config.read().brain).toEqual(CONNECTED);
-    await at(r, 'How should Trimates connect to a model?', '\x1b');
+    await at(r, 'What should Trimates run on?', '\x1b');
     expect(await shows(r, READY)).toMatch(/claude-opus-5-5$/m);
     expect(s.config.read().brain).toEqual(CONNECTED);
   }, SCREEN_TEST_MS);

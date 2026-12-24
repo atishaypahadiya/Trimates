@@ -14,7 +14,17 @@ export interface SessionStore {
   save(session: Session): void;
 }
 
-const ENTRY_KINDS = new Set(['user', 'assistant', 'interrupted', 'note', 'info', 'error', 'tool', 'worked']);
+const ENTRY_KINDS = new Set(['user', 'assistant', 'interrupted', 'note', 'info', 'error', 'tool', 'worked', 'diff']);
+
+// A diff is drawn line by line as it was stored, so one read back is kept only in its exact shape, with no
+// control character in it, and no larger than show_fix makes one.
+const CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
+const lineOk = (l: unknown) => !!l && typeof l === 'object' && [' ', '+', '-'].includes((l as { type?: unknown }).type as string) && typeof (l as { text?: unknown }).text === 'string' && (l as { text: string }).text.length <= 10_000 && !CONTROL.test((l as { text: string }).text);
+const hunkOk = (h: unknown) => {
+  const x = (h ?? {}) as { oldStart?: unknown; newStart?: unknown; lines?: unknown };
+  return Number.isInteger(x.oldStart) && (x.oldStart as number) >= 0 && Number.isInteger(x.newStart) && (x.newStart as number) >= 0 && Array.isArray(x.lines) && x.lines.length <= 2000 && x.lines.every(lineOk);
+};
+const entryOk = (e: Entry) => e.kind !== 'diff' || (typeof e.path === 'string' && e.path.length <= 500 && !CONTROL.test(e.path) && Array.isArray(e.hunks) && e.hunks.length <= 500 && e.hunks.every(hunkOk));
 
 const isCall = (c: unknown) => !!c && typeof c === 'object' && typeof (c as { id?: unknown }).id === 'string' && typeof (c as { name?: unknown }).name === 'string' && typeof (c as { input?: unknown }).input === 'object';
 const isResult = (r: unknown) => !!r && typeof r === 'object' && typeof (r as { id?: unknown }).id === 'string' && typeof (r as { output?: unknown }).output === 'string';
@@ -33,7 +43,7 @@ export function parseSession(raw: unknown, folder: string): Session | undefined 
   const s = raw as Partial<Session>;
   if (s.folder !== folder || !Array.isArray(s.entries) || !Array.isArray(s.messages)) return undefined;
   const messages = s.messages.filter(isMessage);
-  const entries = s.entries.filter((e): e is Entry => !!e && typeof e === 'object' && ENTRY_KINDS.has((e as Entry).kind));
+  const entries = s.entries.filter((e): e is Entry => !!e && typeof e === 'object' && ENTRY_KINDS.has((e as Entry).kind) && entryOk(e as Entry));
   if (!messages.length) return undefined;
   return { folder, savedAt: typeof s.savedAt === 'string' ? s.savedAt : '', entries, messages, ...(typeof s.cwd === 'string' ? { cwd: s.cwd } : {}) };
 }

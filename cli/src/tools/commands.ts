@@ -14,6 +14,7 @@ export const START_WAIT_MS = 1000;
 export const MAX_WAIT_MS = 30_000;
 
 const str = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : undefined);
+const TALKS_ONLY = 'Not run: running on Claude Code, the conversation runs only commands that read, and changes go through start_run, which asks the user first. Say what you would run and why, so the user can run it.';
 const READ_ONLY = 'Not run: Trimates is in read-only mode, which runs only commands that read. Say what you would run and why; the user can change the mode with shift+tab.';
 const DECLINED = 'The user said no to running this command. Stop here and wait for them to say what to do instead.';
 
@@ -30,6 +31,7 @@ async function gate(command: string, cwd: string, reason: string | undefined, ct
     const parsed = lex(command, ctx.home) as Parsed;
     return { run: rebuild(parsed, cwd, ctx.home), tier: 1, parsed };
   }
+  if (ctx.readsOnly) return { outcome: { output: TALKS_ONLY, isError: true, failed: true, verb: 'Not run', target, summary: 'only reads', detail: [] } };
   if (!ctx.permit) return { outcome: { output: NEEDS_WRITE, isError: true, failed: true, verb: 'Not run', target, summary: 'needs permission', detail: [] } };
   // Not a No: the turn goes on, so the model can say what it would have run.
   if (ctx.permit.rules.mode === 'read-only') return { outcome: { output: READ_ONLY, isError: true, failed: true, verb: 'Not run', target, summary: 'read-only mode', detail: [] } };

@@ -6,6 +6,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { AGENTS } from '../agents/agents.js';
 import { AgentRuns } from '../agents/runs.js';
 import { fakeAgents } from '../test/fake-agents.js';
+import { twoApps } from '../test/two-apps.js';
 import { detectInspectors } from '../inspectors/index.js';
 import { runTool } from '../tools/index.js';
 import { SessionRules } from '../tools/permissions.js';
@@ -73,25 +74,7 @@ describe.skipIf(!REAL)('a run proving on a real copy', () => {
   // Two apps, each missing a header the other sets, started by a command that builds one and serves the other.
   // Only the served app's findings may be judged, and the VM must say which app that was.
   it('judges only the app the VM saw answer, in a repository with two', async () => {
-    const root = realpathSync(mkdtempSync(join(tmpdir(), 'trimates-real-two-')));
-    const project = join(root, 'two');
-    const write = (path: string, text: string) => {
-      mkdirSync(join(project, path, '..'), { recursive: true });
-      writeFileSync(join(project, path), text);
-    };
-    const serve = (headers: string[], name: string) =>
-      ["const http = require('node:http');", 'http.createServer((req, res) => {', "  res.setHeader('content-type', 'text/html');", ...headers, `  res.end('<!doctype html><title>${name}</title><h1>${name}</h1>');`, '}).listen(Number(process.env.PORT), process.env.HOSTNAME);', ''].join('\n');
-    write('package.json', JSON.stringify({ name: 'two', private: true, workspaces: ['apps/*'], scripts: { start: 'npm run build -w apps/web && node apps/api/server.js' } }));
-    write('apps/api/package.json', JSON.stringify({ name: '@two/api', private: true, scripts: { start: 'node server.js' } }));
-    // Referrer-Policy set plainly; nosniff under a name the code does not spell out, so only the running app shows it.
-    write('apps/api/server.js', serve(["  res.setHeader('referrer-policy', 'no-referrer');", "  res.setHeader(['x-content', 'type', 'options'].join('-'), 'nosniff');"], 'api'));
-    write('apps/web/package.json', JSON.stringify({ name: '@two/web', private: true, scripts: { build: 'node build.js', start: 'node server.js' } }));
-    write('apps/web/build.js', "require('node:fs').mkdirSync('dist', { recursive: true });\nrequire('node:fs').writeFileSync('dist/index.html', '<!doctype html><title>web</title>');\n");
-    write('apps/web/server.js', serve(["  res.setHeader('content-security-policy', \"default-src 'self'; frame-ancestors 'none'\");"], 'web'));
-    const git = (...args: string[]) => execFileSync('git', ['-c', 'core.hooksPath=/dev/null', '-c', 'commit.gpgsign=false', '-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { cwd: project, stdio: 'ignore' });
-    git('init', '-q', '-b', 'main');
-    git('add', '-A');
-    git('commit', '-q', '-m', 'two');
+    const { root, project } = twoApps();
     const env = { PATH: ['/opt/homebrew/bin', '/usr/bin', '/bin'].join(':'), HOME: root };
     const look = detectInspectors(env);
     expect((await look).find((f) => f.id === 'kerckhoffs')).toMatchObject({ status: 'found', source: 'bundled' });

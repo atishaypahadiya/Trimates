@@ -92,7 +92,7 @@ const inspectorFound = (job: Job) => ('found' in job && typeof job.found === 'st
 // A scan's row: scanning as it counts, then what it found, and for how long.
 export function inspectorState(job: Job, now = Date.now()): string {
   const s = Math.max(0, Math.round(((job.endedAt ?? now) - job.startedAt) / 1000));
-  if (job.status === 'running') return `scanning · ${s}s`;
+  if (job.status === 'running') return `${('doing' in job && typeof job.doing === 'string' && job.doing) || 'scanning'} · ${s}s`;
   if (job.status === 'done') return `${inspectorFound(job) ?? 'done'} · ${s}s`;
   if (job.status === 'stopped') return `stopped · ${s}s`;
   return `${'timedOut' in job && job.timedOut ? 'timed out' : 'failed'} · ${s}s`;
