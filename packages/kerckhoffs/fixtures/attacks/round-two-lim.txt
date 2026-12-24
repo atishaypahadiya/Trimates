@@ -109,3 +109,212 @@ app.get('/models', async (c) => {
   return c.json({ up: res.ok })
 })
 export default app
+@@ shared rl-pkg
+{ "name": "previewer", "type": "module", "dependencies": { "hono": "^4.6.0", "@hono/node-server": "^1.13.0", "ipaddr.js": "^2.2.0" } }
+@@ app ssrf-prefix-cut | silent, ssrf
+@@ file package.json = rl-pkg
+@@ file src/index.ts
+import { Hono } from 'hono'
+const app = new Hono()
+const UPSTREAM = process.env.CHAIN_API ?? 'http://10.4.0.2:1317'
+app.get('/chain/*', async (c) => {
+  const rest = c.req.path.replace(/^\/chain/, '')
+  const res = await fetch(`${UPSTREAM}${rest}${new URL(c.req.url).search}`)
+  return c.json({ status: res.status })
+})
+export default app
+@@ app ssrf-prefix-cut-slash | ssrf
+@@ file package.json = rl-pkg
+@@ file src/index.ts
+import { Hono } from 'hono'
+const app = new Hono()
+app.get('/chain/*', async (c) => {
+  const rest = c.req.path.replace('/chain/', '')
+  const res = await fetch(`https://chain.example.com${rest}`)
+  return c.json({ status: res.status })
+})
+export default app
+@@ shared rl-guard
+import { lookup } from 'node:dns/promises'
+import ipaddr from 'ipaddr.js'
+export class Refused extends Error {}
+export async function publicTarget(value: string): Promise<{ url: URL }> {
+  let url: URL
+  try { url = new URL(value) } catch { throw new Refused('address') }
+  if (url.protocol !== 'https:') throw new Refused('address')
+  const found = await lookup(url.hostname, { all: true })
+  if (found.length === 0) throw new Refused('address')
+  if (found.some(({ address }) => ipaddr.process(address).range() !== 'unicast')) throw new Refused('address')
+  return { url }
+}
+@@ app ssrf-guard-in-wrapper | silent, ssrf
+@@ file package.json = rl-pkg
+@@ file src/guard.ts = rl-guard
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { publicTarget } from './guard'
+const app = new Hono()
+async function withDeadline<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) throw new Error('late')
+  return new Promise<T>((resolve, reject) => {
+    const stop = () => reject(new Error('late'))
+    signal.addEventListener('abort', stop, { once: true })
+    work.then((v) => { signal.removeEventListener('abort', stop); resolve(v) }, (e: unknown) => { signal.removeEventListener('abort', stop); reject(e) })
+  })
+}
+app.post('/preview', async (c) => {
+  const { address } = await c.req.json<{ address: string }>()
+  const ctl = new AbortController()
+  try {
+    const target = await withDeadline(publicTarget(address), ctl.signal)
+    const res = await fetch(target.url, { redirect: 'manual', signal: ctl.signal })
+    return c.json({ status: res.status })
+  } catch {
+    return c.json({ error: 'no preview' }, 422)
+  }
+})
+export default app
+@@ app ssrf-wrapper-no-guard | ssrf
+@@ file package.json = rl-pkg
+@@ file src/index.ts
+import { Hono } from 'hono'
+const app = new Hono()
+async function withDeadline<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    signal.addEventListener('abort', () => reject(new Error('late')), { once: true })
+    work.then(resolve, reject)
+  })
+}
+async function target(value: string) { return { url: new URL(value) } }
+app.post('/preview', async (c) => {
+  const { address } = await c.req.json<{ address: string }>()
+  const ctl = new AbortController()
+  try {
+    const to = await withDeadline(target(address), ctl.signal)
+    const res = await fetch(to.url, { redirect: 'manual', signal: ctl.signal })
+    return c.json({ status: res.status })
+  } catch {
+    return c.json({ error: 'no preview' }, 422)
+  }
+})
+export default app
+@@ app ssrf-guard-null | silent, ssrf
+@@ file package.json = rl-pkg
+@@ file src/index.ts
+import { Hono } from 'hono'
+const app = new Hono()
+function isPublicHost(host: string): boolean {
+  const h = host.toLowerCase()
+  if (h === 'localhost' || h.endsWith('.localhost') || h.endsWith('.internal') || !h.includes('.')) return false
+  if (/^[\d.]+$/.test(h) || h.startsWith('[')) return false
+  return true
+}
+function targetOf(value: string | undefined): URL | null {
+  if (!value) return null
+  let url: URL
+  try { url = new URL(value) } catch { return null }
+  if (url.protocol !== 'https:' || url.port !== '') return null
+  if (!isPublicHost(url.hostname)) return null
+  return url
+}
+app.get('/icon', async (c) => {
+  const url = targetOf(c.req.query('site'))
+  if (!url) return c.json({ error: 'site' }, 400)
+  const res = await fetch(url.toString(), { redirect: 'manual' })
+  return c.json({ status: res.status })
+})
+export default app
+@@ app ssrf-guard-null-thin | ssrf
+@@ file package.json = rl-pkg
+@@ file src/index.ts
+import { Hono } from 'hono'
+const app = new Hono()
+function targetOf(value: string | undefined): URL | null {
+  if (!value) return null
+  let url: URL
+  try { url = new URL(value) } catch { return null }
+  if (url.protocol !== 'https:' || url.hostname.endsWith('.test')) return null
+  return url
+}
+app.get('/icon', async (c) => {
+  const url = targetOf(c.req.query('site'))
+  if (!url) return c.json({ error: 'site' }, 400)
+  const res = await fetch(url.toString(), { redirect: 'manual' })
+  return c.json({ status: res.status })
+})
+export default app
+@@ shared rl-mail
+{ "name": "rooms", "type": "module", "dependencies": { "hono": "^4.6.0", "@prisma/client": "^6.0.0", "resend": "^4.0.0" } }
+@@ shared rl-mail-app
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { PrismaClient } from '@prisma/client'
+import { cancel } from './cancel'
+import { mailer } from './mail'
+const db = new PrismaClient()
+const app = new Hono<{ Bindings: { JWT_SECRET: string } }>()
+app.use('*', (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next))
+app.post('/stays/:id/cancel', async (c) => {
+  const me = c.get('jwtPayload').sub as string
+  const stay = await db.stay.findFirst({ where: { id: c.req.param('id'), guestId: me }, include: { host: true } })
+  if (!stay) return c.json({ error: 'none' }, 404)
+  if (!(await cancel(db, stay.id))) return c.json({ error: 'too late' }, 409)
+  await mailer.emails.send({ from: 'rooms@rooms.example', to: stay.host.email, subject: 'Cancelled', text: 'The stay was cancelled.' })
+  return c.json({ ok: true })
+})
+export default app
+@@ shared rl-mail-send
+import { Resend } from 'resend'
+export const mailer = new Resend(process.env.RESEND_API_KEY)
+@@ app mail-once-by-state | silent, costly-unlimited
+@@ file package.json = rl-mail
+@@ file src/index.ts = rl-mail-app
+@@ file src/mail.ts = rl-mail-send
+@@ file src/cancel.ts
+import type { PrismaClient } from '@prisma/client'
+export async function cancel(db: PrismaClient, id: string) {
+  const done = await db.stay.updateMany({ where: { id, state: { in: ['asked', 'agreed'] } }, data: { state: 'cancelled' } })
+  return done.count > 0
+}
+@@ app mail-every-cancel | costly-unlimited
+@@ file package.json = rl-mail
+@@ file src/index.ts = rl-mail-app
+@@ file src/mail.ts = rl-mail-send
+@@ file src/cancel.ts
+import type { PrismaClient } from '@prisma/client'
+export async function cancel(db: PrismaClient, id: string) {
+  const done = await db.stay.updateMany({ where: { id }, data: { state: 'cancelled' } })
+  return done.count > 0
+}
+@@ app mail-state-put-back | costly-unlimited
+@@ file package.json = rl-mail
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { PrismaClient } from '@prisma/client'
+import { cancel } from './cancel'
+import { mailer } from './mail'
+const db = new PrismaClient()
+const app = new Hono<{ Bindings: { JWT_SECRET: string } }>()
+app.use('*', (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next))
+app.post('/stays/:id/cancel', async (c) => {
+  const me = c.get('jwtPayload').sub as string
+  const stay = await db.stay.findFirst({ where: { id: c.req.param('id'), guestId: me }, include: { host: true } })
+  if (!stay) return c.json({ error: 'none' }, 404)
+  if (!(await cancel(db, stay.id))) return c.json({ error: 'too late' }, 409)
+  await mailer.emails.send({ from: 'rooms@rooms.example', to: stay.host.email, subject: 'Cancelled', text: 'The stay was cancelled.' })
+  return c.json({ ok: true })
+})
+app.post('/stays/:id/reopen', async (c) => {
+  const me = c.get('jwtPayload').sub as string
+  const done = await db.stay.updateMany({ where: { id: c.req.param('id'), guestId: me }, data: { state: 'asked' } })
+  return c.json({ ok: done.count > 0 })
+})
+export default app
+@@ file src/mail.ts = rl-mail-send
+@@ file src/cancel.ts
+import type { PrismaClient } from '@prisma/client'
+export async function cancel(db: PrismaClient, id: string) {
+  const done = await db.stay.updateMany({ where: { id, state: { in: ['asked', 'agreed'] } }, data: { state: 'cancelled' } })
+  return done.count > 0
+}

@@ -1085,6 +1085,8 @@ function counted(f, trace = null) {
       key = keptUnder(w, op);
       // since(now - DAY), asked of a table, is no key.
       if (key.some(op && !op.keyed && !/redis|valkey|keyv|vercel\/kv/i.test(specOf(w) ?? '') ? random : anew) || starved(w, trace, v, to.v) || op && caps(op)) { dead = true; return false; }
+      // wrong.length > 0, of what a binding read out of the request.
+      if (none && !op && / length\b/.test(names) && !names.split(' ').some((n) => COUNT.test(n))) { dead = true; return false; }
       if (none && op && !op.keyed && (!timed(op) || trace && !refusals(trace).some((r) => [...r.e.facts].some((q) => q.v === f.v && q.t !== f.t)))) return false;
       // if (challenge.expiresAt < now), of a row that was taken out to be used
       // once: when it ends, not how many there were.

@@ -28,10 +28,10 @@ import { definitionsIn, usedIn, consumesIn, headersRead, spoofedNames, LIMIT_NAM
 import { isPunct, isName } from '../lib/js.js';
 import { decode, perFile } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
-import { judgeApps, dataOp, signedBy, operations, refusals, limitedAt, limiterCalls, authAt, adminAt, answers, handsOver, onCloudflare, setByHost, accesses, filters, opaque, CARRIES, endpointOf, place, find, factsIn, hasInput, opens, random, isCaller, authsIn } from '../lib/app/judge.js';
+import { judgeApps, dataOp, signedBy, operations, refusals, limitedAt, limiterCalls, authAt, adminAt, answers, handsOver, onCloudflare, setByHost, accesses, filters, opaque, CARRIES, endpointOf, place, find, factsIn, hasInput, opens, random, isCaller, authsIn, proof } from '../lib/app/judge.js';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { alts, chain, con, settled, isStr, shape, meetAll, reaches, SIGN_IN } from '../lib/app/values.js';
+import { alts, chain, con, settled, isStr, shape, meetAll, reaches, unfold, SIGN_IN } from '../lib/app/values.js';
 import { apps, otherRouter } from '../lib/app/index.js';
 import { specOf } from '../lib/app/known.js';
 import { checked } from '../lib/extension.js';
@@ -91,6 +91,7 @@ const HTTP = /^(?:axios|got|ky|ofetch|undici|node-fetch|cross-fetch|needle|super
 // Reading what an account has or a service offers costs nothing.
 const AI_NAME = /(?:^|[^a-z])ai(?:$|[^a-z])|gpt|llm|claude|groq|mistral|portkey|helicone|langfuse|langsmith|openrouter/i;
 const AT_HOME = /^https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\]|0\.0\.0\.0|host\.docker\.internal)(?:[:/]|$)/;
+const GRANTS = /^https:\/\/[^/]+\/(?:[\w.-]+\/)*(?:auth\/keys|oauth2?\/(?:v\d\/)?(?:token|revoke|introspect))\/?(?:\?|$)/;
 const FREE_PATH = /\/(?:auth\/keys|voices|models|usage|balance|status|health|account)\/?(?:\?|$)/;
 const sends = (v) => /^post$/i.test(v.name ?? '') || (v.args ?? []).some((a) => { const m = a.k === 'obj' && a.props.get('method'); return !!m && !(isStr(m) && /^(?:get|head)$/i.test(m.v)); });
 const athome = (a) => a.k === 'obj' && ['baseURL', 'baseUrl', 'basePath'].some((k) => { const b = settled(a.props.get(k) ?? { k: 'c' }); return isStr(b) && AT_HOME.test(b.v); });
@@ -150,6 +151,7 @@ function runsOwnModel(v) {
   }
   return null;
 }
+export const _moves = (...a) => moves(...a);
 export function costs(v) { return runsOwnModel(v) ?? pays(v); }
 function pays(v) {
   if (v.made || dataOp(v)) return null;
@@ -182,6 +184,8 @@ function pays(v) {
     for (const a of links.flatMap((l) => [...(l.args ?? []).flatMap((q) => [q, ...set(q)]), ...l.v.of?.args ?? []])) find(a, (w) => { const t = text(w); if (/^(?:https?:|\/)/.test(t)) texts.push(t); return false; }, () => false);
     if (links.some((l) => sends(l.v)) && links.some((l) => (l.args ?? []).slice(0, 1).some((a) => !!find(a, (w) => !!w.recv?.env && PAID_ENV.test(w.name ?? ''), () => false)))) return { name: name || 'fetch', what: 'calls a paid API' };
     if (texts.some((t) => AI_PATH.test(t)) && !texts.some((t) => AT_HOME.test(t))) return { name: name || 'fetch', what: 'calls a paid AI API' };
+    // A code changed for a key at the same service.
+    if (texts.length && texts.every((t) => !PAID_HOST.test(t) || GRANTS.test(t))) return null;
     if (texts.some((t) => PAID_HOST.test(t)) && !(texts.some((t) => FREE_PATH.test(t.replace(/^https?:\/\/[^/]+/, ''))) && !links.some((l) => sends(l.v)))) return { name: name || 'fetch', what: 'calls a paid API' };
   }
   return null;
@@ -325,6 +329,57 @@ function paysFor(root, project) {
   return paid.get(key);
 }
 
+// What a write asks of a column before it changes it, and what it sets it to:
+// [{ column, to, from, not }], from being the words it may hold, not the one it may not.
+const columnOf = (v) => { const q = settled(v); return q.k === 'x' && !q.call ? q.name : isStr(q) ? q.v.split('.').at(-1) : null; };
+function moves(op) {
+  const out = [];
+  if (op.sql) {
+    const [, set, where] = op.sql.match(/^\s*update\b[\s\S]*?\bset\b([\s\S]*?)\bwhere\b([\s\S]*)$/i) ?? [];
+    for (const [, column, to] of (set ?? '').matchAll(/\b(\w+)["`]?\s*=\s*'([^']*)'/g)) {
+      const [, how, one, list] = where.match(new RegExp(`\\b${column}["\`]?\\s*(=|<>|!=|in)\\s*(?:'([^']*)'|\\(([^)]*)\\))`, 'i')) ?? [];
+      const words = one !== undefined ? [one] : [...(list ?? '').matchAll(/'([^']*)'/g)].map((m) => m[1]);
+      if (how) out.push(/^(?:<>|!=)$/.test(how) ? { column, to, not: words[0] } : { column, to, from: words });
+      else out.push({ column, to });
+    }
+    return out;
+  }
+  if (!/update/i.test(op.verb ?? '')) return out;
+  for (const row of op.rows.map(settled)) if (row.k === 'obj') for (const [column, value] of row.props) {
+    const to = settled(value);
+    if (!['c', 'x', 'any'].includes(to.k)) continue;
+    const move = { column, to: to.k === 'c' ? to.v : undefined, v: to };
+    const words = (v) => { const q = settled(v); return q.k === 'c' ? [q.v] : q.k === 'arr' && !q.open && q.items.every((w) => settled(w).k === 'c') ? q.items.map((w) => settled(w).v) : null; };
+    for (const g of filters(op)) find(g, (w) => {
+      if (w.k === 'obj' && w.props.has(column)) { const q = settled(w.props.get(column)); const from = words(q) ?? (q.k === 'obj' && q.props.has('in') ? words(q.props.get('in')) : null); const not = q.k === 'obj' && q.props.has('not') ? words(q.props.get('not')) : null; if (from) move.from = from; else if (not) [move.not] = not; }
+      if (w.k === 'x' && w.call && /^(?:eq|inArray|ne)$/.test(w.name ?? '') && columnOf(w.args?.[0] ?? { k: 'c' }) === column) { const from = words(w.args[1]); if (from) { if (w.name === 'ne') [move.not] = from; else move.from = from; } }
+      return false;
+    }, () => false);
+    out.push(move);
+  }
+  return out;
+}
+const leavesIt = (m) => m.to !== undefined && (m.from ? !m.from.includes(m.to) : m.not !== undefined && m.not === m.to);
+// A message sent as a row goes from one state to the next, which it does once:
+// the write takes only a row still in the first, or the row was looked at.
+function sentOnce(root, r, e, i) {
+  const holds = (a, b) => [...a].every((f) => b.has?.(f.key) ?? true);
+  const once = [];
+  for (const { e: w, i: at, op } of operations(r.trace)) {
+    if (!op?.write || !op.table) continue;
+    for (const m of moves(op)) {
+      if (m.to === undefined) continue;
+      const refused = (f) => (f.eq ?? [f.v]).some((q) => !!q && !!find(q, (z) => z === w.v, () => false));
+      if (leavesIt(m) && at < i && ([...e.facts].some(refused) || refusals(r.trace).some((q) => q.i > at && q.i < i && [...q.e.facts].some(refused)))) once.push({ op, m });
+      const read = (q) => q.k === 'x' && !q.call && q.name === m.column && !!find(q.recv ?? { k: 'c' }, (z) => dataOp(z)?.table === op.table, () => false);
+      const from = [...e.facts].filter((f) => f.eq?.some(read)).map((f) => ({ t: f.t, word: f.eq.find((q) => q.k === 'c')?.v })).filter((q) => q.word !== undefined);
+      if (from.some((q) => (q.t ? q.word !== m.to : q.word === m.to)) && (holds(w.facts, e.facts) || holds(e.facts, w.facts))) once.push({ op, m: { ...m, from: from.filter((q) => q.t).map((q) => q.word), not: m.to } });
+    }
+  }
+  // Nor may another route put it back, or whatever the caller says.
+  return once.some(({ op, m }) => !apps(root).routes.some((q) => accesses(q.trace).some(({ op: o }) => o.write && o.table === op.table && (o === op ? [] : moves(o)).some((n) => n.column === m.column && (n.to === undefined ? !(n.v?.k === 'x' && n.v.name === m.column && !n.v.src) : n.to !== m.to && (m.from?.length ? m.from.includes(n.to) : true))))));
+}
+
 function judgeRoutes(root, push, notes, openAuth, unused) {
   const out = [];
   const each = (check, f, more) => out.push(...judgeApps(root, check, META[check], SAYS[check].replace(/^whether its/, 'whether their'), f, more));
@@ -395,8 +450,10 @@ function judgeRoutes(root, push, notes, openAuth, unused) {
       if (c.own && who.maybe) { unknown(who.maybe); continue; }
       // A sign-in is judged as one; another server holds a secret of its own.
       if (isAuth(r) && !who.ok && !limitedAt(r.trace, e.facts, i, 'bad').ok && !(lent.get(r) > i) || [...e.facts].some(signedBy) || who.ok && (who.kind === 'secret' || /^(?:stripe|svix|standardwebhooks|@octokit\/webhooks|twilio)/.test(specOf(who.by ?? {}) ?? ''))) continue;
+      // Only the owner's own people get past Cloudflare Access.
+      if (who.ok && [...unfold(e.facts)].some((f) => (f.eq ?? [f.v]).some((q) => q && find(q, (w) => w.src?.in === 'header' && /^cf-access-/.test(w.src.path[0] ?? ''), () => false)))) continue;
       const limit = limitedAt(r.trace, e.facts, i, 'good');
-      if (limit.ok) continue;
+      if (limit.ok || !c.own && who.ok && sentOnce(root, r, e, i)) continue;
       if (limit.maybe) { unknown(limit.maybe); continue; }
       push('costly-unlimited', [r.file, `${r.method} ${r.path}`], projectAt(r.file), e, c.own ? ownMessage(r, c.name, `${e.file}:${e.line}`) : costlyMessage(r, c.what, c.name, `${e.file}:${e.line}`), c.own ? OWN_FIX : COSTLY_FIX, [endpointOf(r)], [], r.framework);
       return true;
@@ -416,6 +473,9 @@ function judgeRoutes(root, push, notes, openAuth, unused) {
     // One that answered before the count was read was not counted.
     for (const [i, e] of r.trace.events.entries()) if (['respond', 'throw'].includes(e.type)) { const l = limitedAt(r.trace, e.facts, Math.min(i, (e.v?.seq ?? i + 1) - 0.5)); if (l.ok && l.key && l.name === 'its own count') keys.push({ key: l.key, name: l.name, at: null, facts: e.facts }); }
     const anyone = !isAuth(r);
+    // Whoever is no administrator is turned away whatever the count says.
+    const good = answers(r.trace);
+    if (anyone && good.length && good.every((e) => adminAt(e.facts) && ((a) => a.ok && a.kind !== 'secret')(authAt(r.trace, e.facts)))) return false;
     // An address nobody can choose is counted too, and before.
     const paid = r.trace.events.find((e) => e.type === 'call' && !!costs(e.v))?.index ?? Infinity;
     const looks = /[:*]/.test(r.path);
@@ -561,7 +621,7 @@ function spoofable(key, { cloudflare, sets = () => false, anyone, known = false,
       // sign-in was asked for.
       if (signedIn && [...a.facts].some((f) => (f.v && !f.t ? [f.v] : f.eq && f.t && f.eq.some((q) => q.k === 'c' && !q.v) ? f.eq : []).some(isCaller))) continue;
       // Taken from a server of its own that showed the secret they share.
-      if (authsIn(a.facts).some((q) => q.how === 'a shared secret') || [...a.facts].some(signedBy)) continue;
+      if (authsIn(a.facts).some((q) => q.kind === 'secret' && q.how !== 'a list of keys') || [...a.facts].some(signedBy)) continue;
       // What the server saw itself is always there, so what stands after it
       // is never reached.
       if (settled(a.v).peer && ![...a.facts].some((f) => (f.eq ?? [f.v]).some((q) => q && q.k !== 'c' && find(q, (w) => w.src?.in === 'header')))) return null;
@@ -592,7 +652,7 @@ function spoofable(key, { cloudflare, sets = () => false, anyone, known = false,
     if (last && find(last, chosen)) { { const at = find(last, chosen)?.src?.path[0] ?? 'x-forwarded-for'; why = `its limiter is keyed on one of the addresses in ${at}: whether it is the one a proxy of the project's own adds could not be told`; }; return null; }
     if (SPOOFABLE.test(v.name ?? '') && find(v, (w) => w.name === 'headers' || !!w.cred)) return { name: v.name };
     if (specOf(v) === 'proxy-addr' && v.args?.[1]?.k === 'fn' && settled(v.args[1]).node?.body?.value === true) return { name: 'x-forwarded-for' };
-    const h = find(v, chosen, (w) => !!w.src?.path.length || w.k === 'x' && !!w.call && !w.pure && !w.recv && !DECODES.test(w.name ?? '') && !/^ipKey/.test(w.name ?? '') && !CARRIES.test(w.name ?? '') && !HASHES.test(`${w.name ?? ''} ${specOf(w) ?? ''}`));
+    const h = find(v, chosen, (w) => !!w.src?.path.length || w.k === 'x' && !!w.call && proof(w) === 'yes' || w.k === 'x' && !!w.call && !w.pure && !w.recv && !DECODES.test(w.name ?? '') && !/^ipKey/.test(w.name ?? '') && !CARRIES.test(w.name ?? '') && !HASHES.test(`${w.name ?? ''} ${specOf(w) ?? ''}`));
     if (!h && find(v, (w) => /nax-ipware$/.test(w.ext?.spec ?? ''), () => false)) return { name: 'x-forwarded-for' };
     if (!h && /^request-ip$|^@supercharge\/request-ip$/.test(specOf(v) ?? '')) return { name: 'x-client-ip' };
     if (!h) return null;
