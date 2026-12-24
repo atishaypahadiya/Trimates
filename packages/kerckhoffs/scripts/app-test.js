@@ -286,6 +286,16 @@ for (const [name, line] of [
   build({ 'src/limit.ts': "import { rateLimiter } from 'hono-rate-limiter'\nexport const loginLimiter = rateLimiter({ windowMs: 60000, limit: 5, keyGenerator: (c) => 'all' })\n", 'src/index.ts': `${H}${D}const app = new Hono()\napp.post('/login', async (c) => { const { email, password } = await c.req.json(); const u = await prisma.user.findUnique({ where: { email } }); if (!u || !(await bcrypt.compare(password, u.hash))) return c.json({ error: 'no' }, 401); return c.json({ ok: true }) })\nexport default app\n` });
   const login = scan(join(DIR, String(n)), { only: ['auth-rate-limit', 'limiter-unmounted'] }).findings;
   ok('levels: a limiter nobody uses, said by hand, does not stand in for the open sign-in route', login.some((f) => f.check === 'auth-rate-limit' && f.severity !== 'info'), JSON.stringify(login.map((f) => [f.check, f.severity, f.message.slice(0, 160)])));
+  const stray = (deps) => {
+    n++;
+    mkdirSync(join(DIR, String(n), 'src'), { recursive: true });
+    writeFileSync(join(DIR, String(n), 'package.json'), JSON.stringify({ dependencies: { fastify: '5.0.0', '@prisma/client': '6.0.0', ...deps } }));
+    writeFileSync(join(DIR, String(n), 'src/index.js'), "import Fastify from 'fastify'\nconst app = Fastify()\napp.get('/', async () => ({ ok: true }))\napp.listen({ port: 3000 })\n");
+    writeFileSync(join(DIR, String(n), 'src/old.js'), "import { PrismaClient } from '@prisma/client'\nconst prisma = new PrismaClient()\nexport function old(app) { app.delete('/api/notes/:id', async (req, res) => { await prisma.note.delete({ where: { id: req.params.id } }); return { ok: true } }) }\n");
+    return again(['unauthenticated-write']).filter((f) => !f.kerckhoffs.notJudged);
+  };
+  const [lone, beside] = [stray({}), stray({ express: '4.21.0' })];
+  ok('levels: a route no Fastify app adds is to be checked by hand, and is a problem where the package has Express too', lone.length === 1 && lone[0].kerckhoffs.byHand?.framework === 'Fastify' && beside.length === 1 && beside[0].severity === 'error', JSON.stringify([lone, beside].map((l) => l.map((f) => [f.severity, f.kerckhoffs.byHand]))));
   const many = (() => { said("import { odd } from 'odd-guard'\napp.use('*', odd())\napp.post('/a', async (c) => { await prisma.note.create({ data: { text: 'a' } }); return c.json({ ok: true }) })", UW); return again().filter((f) => f.kerckhoffs?.notJudged?.framework === 'Hono'); })();
   ok('notes: one for the package, with its checks and routes', many.length === 1 && many[0].check === 'routes-not-judged' && many[0].kerckhoffs.notJudged.checks.length > 1 && many[0].kerckhoffs.notJudged.routes[0].path === '/a', JSON.stringify(many.map((f) => f.kerckhoffs.notJudged)));
 

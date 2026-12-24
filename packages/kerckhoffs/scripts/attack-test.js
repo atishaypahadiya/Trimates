@@ -19,12 +19,14 @@
 import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { isMainThread, parentPort, Worker, workerData } from 'node:worker_threads';
 import { scan } from '../bin/kerckhoffs.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const FROM = join(ROOT, 'fixtures', 'attacks');
 const OUT = join(ROOT, 'dist', 'attacks');
 const ONLY = ['auth-rate-limit', 'client-derived-value', 'costly-unlimited', 'csrf', 'deny-by-default', 'error-detail', 'flow-order', 'input-bounds', 'limiter-spoofable-key', 'limiter-unmounted', 'mass-assignment', 'object-ownership', 'ssrf', 'unauthenticated-write'];
+const THREADS = 4;
 const MISSES = 'known-misses.txt';
 const asked = process.argv[2];
 
@@ -44,41 +46,55 @@ function read(file) {
   return apps;
 }
 
-let failed = 0;
-let ran = 0;
-let known = 0;
-rmSync(OUT, { recursive: true, force: true });
-for (const file of readdirSync(FROM).filter((f) => f.endsWith('.txt')).sort()) {
-  const missed = [];
-  const held = [];
-  const apps = read(file).filter((a) => !asked || a.name === asked);
-  for (const { name, want, files } of apps) {
-    const dir = join(OUT, file.slice(0, -4), name);
-    for (const [path, lines] of files) {
-      const to = normalize(join(dir, path));
-      if (!to.startsWith(dir)) throw new Error(`${file}: ${name} writes outside its folder`);
-      mkdirSync(dirname(to), { recursive: true });
-      writeFileSync(to, lines.join('\n'));
-    }
-    const { findings, reason = '' } = scan(dir, { only: ONLY });
-    const real = new Set(findings.filter((f) => !f.kerckhoffs?.notJudged).map((f) => f.check));
-    const open = new Set(findings.filter((f) => f.kerckhoffs?.notJudged).map((f) => f.check));
-    const [check, more] = want.split(', ');
-    const holds = check === 'silent' ? more === 'read' ? !real.size && !open.size : !(more ? real.has(more) : real.size) : more ? real.has(check) || open.has(check) : real.has(check);
-    const [stopped] = reason.match(/[\w+-]+: stopped by an error.*/) ?? [];
-    if (stopped) missed.push(`${name}: ${stopped}`);
-    else if (!holds) missed.push(`${name}: expected ${want}, got ${[...real].join(', ') || 'nothing'}${open.has(check) ? ', not judged' : ''}`);
-    else held.push(name);
-    if (file !== MISSES) ran++;
+function run({ name, want, files }, dir) {
+  for (const [path, text] of files) {
+    const to = normalize(join(dir, path));
+    if (!to.startsWith(dir)) throw new Error(`${name} writes outside its folder`);
+    mkdirSync(dirname(to), { recursive: true });
+    writeFileSync(to, text);
   }
-  if (file === MISSES) {
-    if (apps.length) console.log(`KNOWN attacks: ${missed.length} of ${apps.length} known misses still beat it${missed.map((m) => `\n      ${m}`).join('')}${held.length ? `\n      now held, so move to a file that must hold: ${held.join(', ')}` : ''}`);
-    known += apps.length;
-    continue;
-  }
-  failed += missed.length;
-  if (apps.length) console.log(`${missed.length ? 'FAIL' : 'PASS'}  attacks: ${file}, ${apps.length} apps${missed.map((m) => `\n      ${m}`).join('')}`);
+  const { findings, reason = '' } = scan(dir, { only: ONLY });
+  const real = new Set(findings.filter((f) => !f.kerckhoffs?.notJudged).map((f) => f.check));
+  const open = new Set(findings.filter((f) => f.kerckhoffs?.notJudged).map((f) => f.check));
+  const [check, more] = want.split(', ');
+  const holds = check === 'silent' ? more === 'read' ? !real.size && !open.size : !(more ? real.has(more) : real.size) : more ? real.has(check) || open.has(check) : real.has(check);
+  const [stopped] = reason.match(/[\w+-]+: stopped by an error.*/) ?? [];
+  if (stopped) return `${name}: ${stopped}`;
+  return holds ? null : `${name}: expected ${want}, got ${[...real].join(', ') || 'nothing'}${open.has(check) ? ', not judged' : ''}`;
 }
-rmSync(OUT, { recursive: true, force: true });
-console.log(failed ? `\n${failed} of ${ran} failed` : `\nall ${ran} held`);
-process.exit(failed || !(ran || asked && known) ? 1 : 0);
+
+const all = readdirSync(FROM).filter((f) => f.endsWith('.txt')).sort()
+  .flatMap((file) => read(file).filter((a) => !asked || a.name === asked).map((a) => ({ ...a, file, files: a.files.map(([path, lines]) => [path, lines.join('\n')]) })));
+
+if (!isMainThread) {
+  const { shard } = workerData;
+  for (const [i, a] of all.entries()) if (i % THREADS === shard) parentPort.postMessage([i, run(a, join(OUT, a.file.slice(0, -4), a.name))]);
+} else {
+  rmSync(OUT, { recursive: true, force: true });
+  const said = new Map();
+  await Promise.all(Array.from({ length: Math.min(THREADS, all.length) }, (_, shard) => new Promise((done, fail) => {
+    const w = new Worker(fileURLToPath(import.meta.url), { argv: process.argv.slice(2), workerData: { shard } });
+    w.on('message', ([i, missed]) => said.set(i, missed));
+    w.on('error', fail);
+    w.on('exit', done);
+  })));
+  rmSync(OUT, { recursive: true, force: true });
+  let failed = all.length - said.size;
+  if (failed) console.log(`FAIL  attacks: ${failed} apps gave no answer`);
+  let ran = 0;
+  for (const file of new Set(all.map((a) => a.file))) {
+    const mine = [...all.entries()].filter(([, a]) => a.file === file);
+    const missed = mine.flatMap(([i]) => said.get(i) ?? []);
+    const list = missed.map((m) => `\n      ${m}`).join('');
+    if (file === MISSES) {
+      const held = mine.filter(([i]) => said.get(i) === null).map(([, a]) => a.name);
+      console.log(`KNOWN attacks: ${missed.length} of ${mine.length} known misses still beat it${list}${held.length ? `\n      now held, so move to a file that must hold: ${held.join(', ')}` : ''}`);
+      continue;
+    }
+    ran += mine.length;
+    failed += missed.length;
+    console.log(`${missed.length ? 'FAIL' : 'PASS'}  attacks: ${file}, ${mine.length} apps${list}`);
+  }
+  console.log(failed ? `\n${failed} of ${ran} failed` : `\nall ${ran} held`);
+  process.exit(failed || !all.length ? 1 : 0);
+}
