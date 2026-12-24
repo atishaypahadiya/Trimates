@@ -2,7 +2,24 @@ import { closeSync, constants, fstatSync, ftruncateSync, openSync, readSync, wri
 import { join } from 'node:path';
 
 // How the copy in the VM is installed, built and started, and what it may reach while installing.
-export type AppRecipe = { install?: string; build?: string; start: string; egress: string[]; env: Record<string, string> };
+// appDir: where the app builds and starts, and installDir: where its lockfile is, both from the top of the
+// repository; without them, both are the run's folder. port is where it is looked for first; ready are GET
+// paths that answer it, beside /.
+export type AppRecipe = {
+  install?: string;
+  build?: string;
+  start: string;
+  egress: string[];
+  env: Record<string, string>;
+  appDir?: string;
+  installDir?: string;
+  services?: ('postgres' | 'redis')[];
+  migrate?: string[];
+  seed?: string[];
+  devVars?: boolean;
+  port?: number;
+  ready?: string[];
+};
 
 const MAX_BYTES = 4 * 1024 * 1024;
 const PLACEHOLDER = 'trimates-placeholder';

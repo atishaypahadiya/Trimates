@@ -55,7 +55,11 @@ describe("the proving VM's settings", () => {
     const run = guest.slice(guest.indexOf('run_stage() {'));
     expect(run.indexOf('phase wall-run wall_run')).toBeGreaterThan(-1);
     expect(run.indexOf('phase wall-run wall_run')).toBeLessThan(run.indexOf('phase canary canary'));
-    expect(run.indexOf('phase canary canary')).toBeLessThan(run.indexOf('systemd-run'));
+    // The app is started by start.mjs, the one place that runs systemd-run, called only here.
+    expect(run.indexOf('phase canary canary')).toBeLessThan(run.indexOf('/opt/vmrun/start.mjs'));
+    expect(guest.indexOf('/opt/vmrun/start.mjs')).toBe(guest.lastIndexOf('/opt/vmrun/start.mjs'));
+    expect(guest).not.toContain('systemd-run');
+    expect(read('guest/start.mjs')).toContain("sh('systemd-run'");
     expect(guest).toMatch(/holds: \(\(\$probes \| length\) == \$asked and \(\$probes \| all\(\.result == "blocked"\)\)/);
   });
 

@@ -41,7 +41,10 @@ const timeLeft = () => Date.now() - started < PASS_MS;
 const [mode, recipeFile, a, b] = process.argv.slice(2);
 const recipe = JSON.parse(readFileSync(recipeFile, 'utf8'));
 const control = recipe.control ?? {};
-const port = recipe.port;
+// Where the app answered, which start.mjs found; the recipe's port when an older guest wrote no url.
+const at = typeof recipe.url === 'string' && recipe.url ? new URL(recipe.url) : undefined;
+const port = at ? Number(at.port) : recipe.port;
+const host = at ? at.hostname.replace(/^\[|\]$/g, '') : '127.0.0.1';
 const salt = typeof control.salt === 'string' ? control.salt : '';
 const digest = (v) => createHash('sha256').update(`${salt}\u0000${v}`).digest('hex').slice(0, 16);
 const keyOf = (r) => `${r.method} ${r.path}`;
@@ -58,9 +61,9 @@ function send(r) {
       done(v);
     };
     const body = r.body === undefined ? null : Buffer.from(JSON.stringify(r.body));
-    const headers = { host: `127.0.0.1:${port}`, 'user-agent': 'trimates-control', accept: 'application/json, text/html;q=0.9, */*;q=0.1' };
+    const headers = { host: `${host === '::1' ? 'localhost' : host}:${port}`, 'user-agent': 'trimates-control', accept: 'application/json, text/html;q=0.9, */*;q=0.1' };
     if (body) Object.assign(headers, { 'content-type': 'application/json', 'content-length': String(body.length) });
-    const req = request({ host: '127.0.0.1', port, method: r.method, path: r.path, headers, agent: false, timeout: REQUEST_MS }, (res) => {
+    const req = request({ host, port, method: r.method, path: r.path, headers, agent: false, timeout: REQUEST_MS }, (res) => {
       if (mediaType(res.headers) === 'text/event-stream') {
         finish({ status: res.statusCode, headers: res.headers, text: '', stream: true });
         req.destroy();

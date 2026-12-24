@@ -1,0 +1,240 @@
+// Starts the app in the VM and says whether it answers, as root, after the run wall is up:
+//   node start.mjs <recipe> <result>
+// The databases the recipe names, then its migrations and seeds as the app's user, then the app itself, up to
+// three times: each time it does not answer, the names of settings its log says are missing get made-up values.
+// An app is up when it listens on any port and answers an ordinary GET with anything but a server error, a 404
+// included: an API with no route at / is still up.
+import { execFileSync, spawnSync } from 'node:child_process';
+import { chownSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { request } from 'node:http';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+const APP_USER = 'app';
+const UNIT = 'trimates-app';
+const ATTEMPTS = 3;
+const WAIT_MS = 120_000;
+const REQUEST_MS = 30_000;
+const STEP_MS = 300_000;
+// Node's inspector, which a dev server can open beside the app: never the app.
+const NOT_APP = new Set([9229, 9230]);
+const NAME = /^[A-Z][A-Z0-9_]{1,63}$/;
+const MAX_ADDED = 20;
+export const PG_URL = 'postgresql://app:app@127.0.0.1:5432/app';
+export const REDIS_URL = 'redis://127.0.0.1:6379';
+
+const printable = (s) => String(s).replace(/[^\x20-\x7e]/g, ' ').replace(/\s+/g, ' ').trim();
+const cut = (s, n = 200) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
+
+// A made-up value for a setting the app's log says it lacks, from its name alone.
+export function placeholder(name, services) {
+  if (/^(DATABASE|POSTGRES|PG|DB)_?(URL|URI)$|_DATABASE_URL$|^DIRECT_URL$/.test(name)) return services.includes('postgres') ? PG_URL : undefined;
+  if (/^REDIS_(URL|URI)$|^KV_URL$/.test(name)) return services.includes('redis') ? REDIS_URL : undefined;
+  if (name === 'PORT' || name === 'HOST' || name === 'HOSTNAME' || name === 'NODE_ENV') return undefined;
+  if (/(_URL|_URI|_ENDPOINT|_ORIGIN)$/.test(name)) return 'http://127.0.0.1:9';
+  if (/_PORT$/.test(name)) return '9';
+  if (/^(ENABLE|DISABLE|USE)_|_(ENABLED|DISABLED)$/.test(name)) return 'false';
+  return `trimates-made-up-${name.toLowerCase().replace(/_/g, '-')}`;
+}
+
+// The names of settings an app's log says are missing, in the shapes common checks print them.
+export function missingNames(log) {
+  const found = new Set();
+  const take = (n) => NAME.test(n) && found.size < MAX_ADDED && found.add(n);
+  const lines = log.split('\n').filter((l) => l.length <= 2000);
+  for (const line of lines) {
+    for (const m of line.matchAll(/missing (?:required )?(?:environment |env )?(?:variables?|vars?|keys?|secrets?)\b[:\s]{0,4}((?:["'`]?[A-Z][A-Z0-9_]{1,63}["'`]?[,\s]{0,3}){1,20})/gi)) for (const n of m[1].match(/[A-Z][A-Z0-9_]{1,63}/g) ?? []) take(n);
+    for (const m of line.matchAll(/["'`]?\b([A-Z][A-Z0-9_]{1,63})\b["'`]? (?:env(?:ironment)? var(?:iable)? )?(?:is|must be) (?:not set|required|missing|undefined|not defined|empty)/g)) take(m[1]);
+    for (const m of line.matchAll(/\b([A-Z][A-Z0-9_]{1,63}):\s*\[\s*['"](?:Required|Invalid)/g)) take(m[1]);
+    for (const m of line.matchAll(/(?:env(?:ironment)? variable|process\.env\.)\s*["'`]?([A-Z][A-Z0-9_]{1,63})["'`]?\s*(?:is )?(?:not set|missing|undefined|required)/gi)) take(m[1]);
+  }
+  return [...found];
+}
+
+// What the app needed, in one line a person can act on, from its log; undefined when the log says nothing plain.
+export function needFrom(log, services) {
+  const lines = log.split('\n').map(printable).filter((l) => l && l.length <= 2000);
+  const has = (re) => lines.find((l) => re.test(l));
+  if (has(/ECONNREFUSED[^ ]* (?:127\.0\.0\.1|::1|localhost):5432|connect to (?:server|database).{0,40}5432/i)) return services.includes('postgres') ? 'Postgres refused the connection in the VM: its migrations or setup may have failed' : 'it needs Postgres, and nothing in the repository said so: name it in TRIMATES.md under ## Services';
+  if (has(/ECONNREFUSED[^ ]* (?:127\.0\.0\.1|::1|localhost):6379/i)) return services.includes('redis') ? 'Redis refused the connection in the VM' : 'it needs Redis, and nothing in the repository said so: name it in TRIMATES.md under ## Services';
+  if (has(/ECONNREFUSED[^ ]* (?:127\.0\.0\.1|::1|localhost):27017|MongoServerSelectionError|mongodb:\/\//i)) return 'it needs MongoDB, which Trimates does not run in the VM';
+  const taken = has(/EADDRINUSE/);
+  if (taken) return `a port it wanted was taken: ${cut(taken.replace(/^.*?(EADDRINUSE)/, '$1'), 120)}`;
+  const mod = has(/Cannot find (?:module|package) ['"][^'"]{1,120}['"]/);
+  if (mod) return `a module could not be found (${cut(mod.match(/['"]([^'"]{1,120})['"]/)[1], 80)}): the install or build may not have made it`;
+  const network = has(/\b(?:ENOTFOUND|EAI_AGAIN|getaddrinfo)\b/);
+  if (network) return 'it reached for the internet while starting, and the VM is cut off from it once the app runs';
+  const err = [...lines].reverse().find((l) => /\b(?:error|fatal|exception|failed)\b/i.test(l));
+  return err ? cut(err) : undefined;
+}
+
+// The address a listening socket can be asked at, from ss's local address column.
+export function askAt(local) {
+  const m = /^(.*):(\d+)$/.exec(local);
+  if (!m) return undefined;
+  const port = Number(m[2]);
+  const host = m[1] === '[::1]' ? '::1' : m[1] === '[::]' || m[1] === '*' || m[1] === '0.0.0.0' || m[1] === '127.0.0.1' ? '127.0.0.1' : undefined;
+  return host && port > 0 && port < 65536 && !NOT_APP.has(port) ? { host, port } : undefined;
+}
+
+// Up on the first answer that is not a server error; still failing when every answer was one.
+export function verdict(statuses) {
+  if (statuses.some((s) => s > 0 && s < 500)) return 'up';
+  if (statuses.some((s) => s >= 500)) return 'failing';
+  return 'silent';
+}
+
+const sh = (cmd, args, opts = {}) => spawnSync(cmd, args, { encoding: 'utf8', timeout: STEP_MS, maxBuffer: 1 << 22, ...opts });
+
+function appEnv(recipe, added) {
+  return { ...(recipe.env ?? {}), ...added };
+}
+
+function asApp(dir, env, command) {
+  const pairs = Object.entries(env).map(([k, v]) => `${k}=${v}`);
+  return sh('runuser', ['-u', APP_USER, '--', 'env', '-i', `HOME=/home/${APP_USER}`, 'PATH=/usr/local/bin:/usr/bin:/bin', 'CI=1', 'NEXT_TELEMETRY_DISABLED=1', 'WRANGLER_SEND_METRICS=false', ...pairs, 'timeout', '--kill-after=10', String(STEP_MS / 1000 - 10), 'bash', '-c', `cd "$1" && ${command}`, 'start', dir]);
+}
+
+function services(recipe, needs) {
+  const want = recipe.services ?? [];
+  if (want.includes('postgres')) {
+    const up = sh('systemctl', ['start', 'postgresql']);
+    const psql = (sql) => sh('runuser', ['-u', 'postgres', '--', 'psql', '-v', 'ON_ERROR_STOP=1', '-qc', sql]);
+    if (up.status !== 0 || psql("CREATE ROLE app LOGIN PASSWORD 'app' CREATEDB").status !== 0 || psql('CREATE DATABASE app OWNER app').status !== 0) needs.push('Postgres could not be set up in the VM');
+  }
+  if (want.includes('redis') && sh('systemctl', ['start', 'redis-server']).status !== 0) needs.push('Redis could not be started in the VM');
+}
+
+function devVars(dir, env) {
+  const file = join(dir, '.dev.vars');
+  writeFileSync(file, Object.entries(env).map(([k, v]) => `${k}=${JSON.stringify(String(v))}\n`).join(''), { mode: 0o600 });
+  const uid = Number(execFileSync('id', ['-u', APP_USER], { encoding: 'utf8' }).trim());
+  chownSync(file, uid, uid);
+}
+
+function steps(recipe, dir, env, needs, kind) {
+  for (const command of recipe[kind] ?? []) {
+    const r = asApp(dir, env, command);
+    if (r.status !== 0) {
+      const said = (r.stderr || r.stdout || '').split('\n').map(printable).filter(Boolean).at(-1) ?? `exit ${r.status}`;
+      needs.push(`${kind === 'migrate' ? 'a migration' : 'the seed'} (${cut(command, 60)}) failed: ${cut(said, 140)}`);
+    }
+  }
+}
+
+function start(recipe, dir, env) {
+  sh('systemctl', ['stop', UNIT]);
+  sh('systemctl', ['reset-failed', UNIT]);
+  const e = Object.entries(env).flatMap(([k, v]) => ['-E', `${k}=${v}`]);
+  return sh('systemd-run', ['--quiet', '--unit', UNIT, '-p', `User=${APP_USER}`, '-p', `WorkingDirectory=${dir}`, '-E', 'PATH=/usr/local/bin:/usr/bin:/bin', '-E', `PORT=${recipe.port}`, '-E', 'HOSTNAME=127.0.0.1', '-E', 'NEXT_TELEMETRY_DISABLED=1', '-E', 'WRANGLER_SEND_METRICS=false', '-E', 'BROWSER=none', ...e, 'bash', '-c', recipe.start]);
+}
+
+// Every TCP socket a process of the app's unit listens on, as addresses to ask.
+function listening() {
+  const out = sh('ss', ['-Hltnp']).stdout ?? '';
+  const found = [];
+  for (const line of out.split('\n')) {
+    const cols = line.trim().split(/\s+/);
+    const at = askAt(cols[3] ?? '');
+    if (!at) continue;
+    const pids = [...line.matchAll(/pid=(\d+)/g)].map((m) => m[1]);
+    if (pids.some((p) => { try { return readFileSync(`/proc/${p}/cgroup`, 'utf8').includes(`${UNIT}.service`); } catch { return false; } })) if (!found.some((f) => f.port === at.port)) found.push(at);
+  }
+  return found;
+}
+
+function get(at, path) {
+  return new Promise((done) => {
+    const host = at.host.includes(':') ? `[${at.host}]` : at.host;
+    const req = request({ host: at.host, port: at.port, path, method: 'GET', headers: { host: `${host === '[::1]' ? 'localhost' : host}:${at.port}`, 'user-agent': 'trimates', accept: 'text/html,application/json;q=0.9,*/*;q=0.8' }, agent: false, timeout: REQUEST_MS }, (res) => {
+      res.resume();
+      done(res.statusCode ?? 0);
+    });
+    req.on('timeout', () => req.destroy());
+    req.on('error', () => done(0));
+    req.end();
+  });
+}
+
+const active = () => ['active', 'activating', 'reloading'].includes((sh('systemctl', ['is-active', UNIT]).stdout ?? '').trim());
+const journal = () => sh('journalctl', ['-u', UNIT, '--no-pager', '-n', '80', '-o', 'cat']).stdout ?? '';
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// Waits for the app to listen and answer; the order of ports: the one the recipe expects first.
+async function answer(recipe) {
+  const paths = ['/', ...(recipe.ready ?? []).filter((p) => typeof p === 'string' && p.startsWith('/') && p !== '/')].slice(0, 5);
+  const deadline = Date.now() + WAIT_MS;
+  let last = { state: 'silent' };
+  while (Date.now() < deadline) {
+    const ats = listening().sort((a, b) => (b.port === recipe.port) - (a.port === recipe.port));
+    for (const at of ats) {
+      const statuses = [];
+      for (const p of paths) {
+        const s = await get(at, p);
+        statuses.push(s);
+        if (s > 0 && s < 500) return { state: 'up', at, status: s, path: p };
+      }
+      if (verdict(statuses) === 'failing') last = { state: 'failing', at, status: Math.max(...statuses) };
+    }
+    if (!active()) return last.state === 'failing' ? last : { state: 'exited' };
+    await sleep(1000);
+  }
+  if (last.state === 'failing') return last;
+  const still = listening();
+  return still.length ? { state: 'silent', at: still[0] } : { state: 'not-listening' };
+}
+
+export async function main(recipePath, resultPath) {
+  const recipe = JSON.parse(readFileSync(recipePath, 'utf8'));
+  const dir = join('/srv/app', recipe.appDir ?? recipe.dir ?? '');
+  const needs = [];
+  services(recipe, needs);
+  const added = {};
+  let env = appEnv(recipe, added);
+  if (recipe.devVars && existsSync(dir)) devVars(dir, env);
+  steps(recipe, dir, env, needs, 'migrate');
+  steps(recipe, dir, env, needs, 'seed');
+  const startedAt = Date.now();
+  let attempt = 0;
+  let result;
+  let log = '';
+  for (; attempt < ATTEMPTS; attempt++) {
+    start(recipe, dir, env);
+    result = await answer(recipe);
+    if (result.state === 'up') break;
+    log = journal();
+    const fresh = missingNames(log).filter((n) => !(n in env) && placeholder(n, recipe.services ?? []) !== undefined);
+    if (!fresh.length) break;
+    for (const n of fresh) added[n] = placeholder(n, recipe.services ?? []);
+    env = appEnv(recipe, added);
+    if (recipe.devVars && existsSync(dir)) devVars(dir, env);
+  }
+  if (result.state !== 'up') {
+    log ||= journal();
+    const said = needFrom(log, recipe.services ?? []);
+    const with_ = (s) => (said ? `${s}: ${said}` : s);
+    const need =
+      result.state === 'failing' ? with_(`it started on port ${result.at.port} but answered every request with ${result.status}`)
+      : result.state === 'silent' ? with_(`it listened on port ${result.at.port} but answered no request within ${REQUEST_MS / 1000} s`)
+      : result.state === 'not-listening' ? with_(`it ran for ${WAIT_MS / 1000} s without listening on any port`)
+      : (said ?? 'it stopped before it listened on any port, and its log says nothing plain about why');
+    needs.unshift(need);
+  }
+  const up = result.state === 'up';
+  writeFileSync(resultPath, JSON.stringify({
+    ready: up,
+    ...(up ? { url: `http://${result.at.host.includes(':') ? `[${result.at.host}]` : result.at.host}:${result.at.port}`, port: result.at.port, status: result.status, path: result.path } : {}),
+    attempts: Math.min(attempt + 1, ATTEMPTS),
+    added: Object.keys(added),
+    needs: needs.map((n) => cut(printable(n), 240)),
+    ms: Date.now() - startedAt,
+    log: up ? null : log.slice(-8000),
+  }));
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  main(process.argv[2], process.argv[3]).catch((e) => {
+    writeFileSync(process.argv[3], JSON.stringify({ ready: false, attempts: 0, added: [], needs: [cut(printable(`starting failed in Trimates' own step: ${e?.message ?? e}`))], ms: 0, log: null }));
+    process.exit(0);
+  });
+}

@@ -60,7 +60,15 @@ describe('running a copy in the VM', () => {
 
   it('writes the recipe it was given, with the probe as Kerckhoffs on the copy and its address', async () => {
     await run(`echo '${RUN()}' > "$out/run.json"; echo null > "$out/probe.json"`);
-    expect(JSON.parse(readFileSync(join(lastOut, 'recipe.json'), 'utf8'))).toEqual({ sha: 'a'.repeat(40), dir: '', start: 'npm start', port: 3000, ready: '/', egress: ['registry.npmjs.org'], env: {}, probe: ['bin/kerckhoffs.js', '{dir}', '--out', '{out}', '--live', '{url}'] });
+    expect(JSON.parse(readFileSync(join(lastOut, 'recipe.json'), 'utf8'))).toEqual({ sha: 'a'.repeat(40), dir: '', start: 'npm start', port: 3000, ready: ['/'], egress: ['registry.npmjs.org'], env: {}, probe: ['bin/kerckhoffs.js', '{dir}', '--out', '{out}', '--live', '{url}'] });
+  });
+
+  it("writes an app's own folders, databases, migrations and port, and reads back how starting went as plain text", async () => {
+    const recipe = { start: 'npm run dev', egress: [], env: { A: '1' }, appDir: 'apps/api', installDir: '', services: ['postgres' as const], migrate: ['npx prisma migrate deploy'], seed: [], devVars: true, port: 8787, ready: ['/health'] };
+    const started = ',"start":{"port":8787,"url":"http://127.0.0.1:8787","attempts":2,"added":["SESSION_SECRET","bad name"],"needs":["a\\u001b[31mred\\u0007 line"]}';
+    const r = await run(`echo '${RUN(started)}' > "$out/run.json"; echo null > "$out/probe.json"`, { recipe, dir: 'apps' });
+    expect(JSON.parse(readFileSync(join(lastOut, 'recipe.json'), 'utf8'))).toMatchObject({ dir: 'apps', appDir: 'apps/api', installDir: '', services: ['postgres'], migrate: ['npx prisma migrate deploy'], devVars: true, port: 8787, ready: ['/', '/health'] });
+    expect(r).toMatchObject({ appStarted: true, start: { port: 8787, attempts: 2, added: ['SESSION_SECRET'], needs: ['a[31mred line'] } });
   });
 
   it('gives the runner none of the person’s environment, keys included', async () => {

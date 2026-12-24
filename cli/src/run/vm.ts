@@ -17,7 +17,22 @@ const MAX_JSON = 5 * 1024 * 1024;
 // vm: the VM the run made, and whether Lima no longer lists it once the runner has ended.
 export type VmMade = { name: string; gone: boolean };
 // seen: what the VM saw answering on the app's port, when it wrote a record Trimates can read.
-export type VmResult = { appStarted: boolean; probeExit: number | null; report?: string; control?: string; seen?: Seen; vm?: VmMade };
+// start: how starting went, as the VM's start.mjs said it: where the app answered, how many tries it took, the
+// settings it was given made-up values for, and what it still needed.
+export type VmStart = { port?: number; attempts?: number; added?: string[]; needs?: string[] };
+export type VmResult = { appStarted: boolean; probeExit: number | null; report?: string; control?: string; seen?: Seen; start?: VmStart; vm?: VmMade };
+
+// What the VM says of starting comes in part from the app's own log: plain short text only.
+function readStart(x: unknown): VmStart | undefined {
+  if (!x || typeof x !== 'object') return undefined;
+  const s = x as Record<string, unknown>;
+  const port = Number.isInteger(s.port) && (s.port as number) > 0 && (s.port as number) < 65536 ? (s.port as number) : undefined;
+  const attempts = Number.isInteger(s.attempts) && (s.attempts as number) >= 0 && (s.attempts as number) <= 10 ? (s.attempts as number) : undefined;
+  const added = Array.isArray(s.added) ? s.added.filter((n): n is string => typeof n === 'string' && /^[A-Z][A-Z0-9_]{1,63}$/.test(n)).slice(0, 20) : undefined;
+  const needs = Array.isArray(s.needs) ? s.needs.filter((n): n is string => typeof n === 'string').map((n) => printable(n).replace(/\s+/g, ' ').trim().slice(0, 240)).filter(Boolean).slice(0, 5) : undefined;
+  const out: VmStart = { ...(port ? { port } : {}), ...(attempts !== undefined ? { attempts } : {}), ...(added?.length ? { added } : {}), ...(needs?.length ? { needs } : {}) };
+  return Object.keys(out).length ? out : undefined;
+}
 export type VmFailure = { error: string; stage?: 'machine' | 'wall' | 'provision' | 'install' | 'tool' | 'run' | 'stopped'; vm?: VmMade };
 
 const printable = (s: string) => s.replace(/[^\x20-\x7e]/g, '').slice(0, 400);
@@ -149,10 +164,16 @@ export function runInVm(r: VmRequest): Promise<VmResult | VmFailure> {
       ...(r.recipe.install ? { install: r.recipe.install } : {}),
       ...(r.recipe.build ? { build: r.recipe.build } : {}),
       start: r.recipe.start,
-      port: APP_PORT,
-      ready: '/',
+      port: r.recipe.port ?? APP_PORT,
+      ready: ['/', ...(r.recipe.ready ?? []).filter((p) => p !== '/')].slice(0, 5),
       egress: r.recipe.egress,
       env: r.recipe.env,
+      ...(r.recipe.appDir !== undefined ? { appDir: r.recipe.appDir } : {}),
+      ...(r.recipe.installDir !== undefined ? { installDir: r.recipe.installDir } : {}),
+      ...(r.recipe.services?.length ? { services: r.recipe.services } : {}),
+      ...(r.recipe.migrate?.length ? { migrate: r.recipe.migrate } : {}),
+      ...(r.recipe.seed?.length ? { seed: r.recipe.seed } : {}),
+      ...(r.recipe.devVars ? { devVars: true } : {}),
       probe: [r.tool.script, '{dir}', '--out', '{out}', '--live', '{url}'],
       ...(r.control ? { control: r.control } : {}),
     }),
@@ -235,7 +256,8 @@ export function runInVm(r: VmRequest): Promise<VmResult | VmFailure> {
       const report = readOut(join(r.out, 'probe.json'));
       const control = readOut(join(r.out, 'control.json'));
       const seen = readSeen(parsed.listener);
-      done({ appStarted: parsed.appStarted, probeExit, ...(report && report.trim() !== 'null' ? { report } : {}), ...(control && control.trim() !== 'null' ? { control } : {}), ...(seen ? { seen } : {}) });
+      const start = readStart(parsed.start);
+      done({ appStarted: parsed.appStarted, probeExit, ...(start ? { start } : {}), ...(report && report.trim() !== 'null' ? { report } : {}), ...(control && control.trim() !== 'null' ? { control } : {}), ...(seen ? { seen } : {}) });
     };
     child.on('error', () => finish(null));
     child.on('close', finish);

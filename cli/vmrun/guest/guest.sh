@@ -33,8 +33,12 @@ esac
 recipe() { jq -r "$1" "$R"; }
 # The recipe is Trimates', but its folder and probe carry names from the project.
 valid_recipe() {
-  jq -e '(.port | type == "number" and . == floor and . > 0 and . < 65536)
-    and ((.dir // "") | test("^[A-Za-z0-9._@/-]*$") and (split("/") | index("..") == null) and (startswith("/") | not))
+  jq -e 'def folder: (. // "") | type == "string" and test("^[A-Za-z0-9._@/-]*$") and (split("/") | index("..") == null) and (startswith("/") | not);
+    def commands: (. // []) | type == "array" and length <= 10 and all(type == "string" and test("^[ -~]{1,300}$"));
+    (.port | type == "number" and . == floor and . > 0 and . < 65536)
+    and (.dir | folder) and (.appDir | folder) and (.installDir | folder)
+    and ((.services // []) | type == "array" and all(. == "postgres" or . == "redis"))
+    and (.migrate | commands) and (.seed | commands)
     and (.probe | type == "array" and length > 0 and all(type == "string"))
     and (.control == null or ((.control.mode == "baseline" or .control.mode == "compare") and (.control.requests | type == "array")))
     and (.sha | test("^[0-9a-f]{40}$"))' "$R" >/dev/null || { echo "guest: the recipe is not valid" >&2; exit 2; }
@@ -103,6 +107,16 @@ provision() {
   export DEBIAN_FRONTEND=noninteractive
   apt-get update -q >/dev/null
   apt-get install -y -q --no-install-recommends jq nftables squid curl ca-certificates xz-utils git >/dev/null
+  # A database the app plainly needs, from Debian's own packages, before any project code runs. Started only
+  # once the run wall is up (start.mjs), so the app reaches it on loopback and nothing else.
+  local svc pkgs=()
+  for svc in $(jq -r '(.services // [])[]' "$R"); do
+    case $svc in postgres) pkgs+=(postgresql) ;; redis) pkgs+=(redis-server) ;; esac
+  done
+  if (( ${#pkgs[@]} )); then
+    apt-get install -y -q --no-install-recommends "${pkgs[@]}" >/dev/null
+    for svc in postgresql redis-server; do systemctl disable --now "$svc" 2>/dev/null || true; done
+  fi
 
   fetch "https://nodejs.org/dist/v$NODE_VERSION/node-v$NODE_VERSION-linux-$node_arch.tar.xz" "$NODE_SHA" /opt/vmrun/tools/node.tar.xz
   # Without --no-same-owner, root keeps the archive's owner, a number the app's user can be given.
@@ -252,7 +266,7 @@ root_only() {
 }
 
 install_stage() {
-  local dir; dir=$WORK/$(recipe '.dir // ""')
+  local dir app; dir=$WORK/$(recipe '.installDir // .dir // ""'); app=$WORK/$(recipe '.appDir // .dir // ""')
   phase root-only root_only
   phase clone clone
   phase wall-install wall_install
@@ -262,7 +276,7 @@ install_stage() {
     phase install as_app timeout --kill-after=10 900 bash -c "cd '$dir' && $(recipe .install)"
   fi
   if [[ $(recipe '.build // ""') != "" ]]; then
-    phase build as_app timeout --kill-after=10 900 env $(app_env) bash -c "cd '$dir' && $(recipe .build)"
+    phase build as_app timeout --kill-after=10 900 env $(app_env) bash -c "cd '$app' && $(recipe .build)"
   fi
   egress_report
 }
@@ -328,7 +342,7 @@ listeners() {
 }
 
 run_stage() {
-  local dir port
+  local dir port url
   dir=$WORK/$(recipe '.dir // ""')
   port=$(recipe .port)
 
@@ -336,19 +350,23 @@ run_stage() {
   phase wall-run wall_run
   phase canary canary
 
-  local envs=() e
-  while IFS= read -r e; do [[ -z $e ]] || envs+=(-E "$e"); done < <(app_env)
-  systemd-run --quiet --unit trimates-app -p User="$APP_USER" -p WorkingDirectory="$dir" \
-    -E PATH=/usr/local/bin:/usr/bin:/bin -E PORT="$port" -E HOSTNAME=127.0.0.1 -E NEXT_TELEMETRY_DISABLED=1 "${envs[@]}" \
-    bash -c "$(recipe .start)"
-
-  local ready=false i started; started=$(now_ms)
-  for i in $(seq 1 90); do
-    if curl -fsS -o /dev/null --max-time 2 "http://127.0.0.1:$port$(recipe '.ready // "/"')"; then ready=true; break; fi
-    sleep 1
-  done
+  # Its databases, migrations and seeds, then the app, until it answers on whatever port it listens on: the
+  # port the recipe names is only where it is looked for first (start.mjs).
+  local started; started=$(now_ms)
+  /usr/local/bin/node /opt/vmrun/start.mjs "$R" "$OUT/.start" || true
+  jq -e 'type == "object"' "$OUT/.start" >/dev/null 2>&1 || echo '{"ready":false,"needs":["Trimates could not tell whether the app started"]}' > "$OUT/.start"
   jq -n --arg name start --argjson ms "$(( $(now_ms) - started ))" '{ name: $name, ms: $ms }' >> "$OUT/.phases"
-  local app_log; app_log=$(journalctl -u trimates-app --no-pager -n 40 -o cat 2>/dev/null | tail -c 8000 || true)
+  local ready; ready=$(jq -r '.ready == true' "$OUT/.start")
+  if [[ $ready == true ]]; then
+    port=$(jq -r '.port' "$OUT/.start")
+    url=$(jq -r '.url' "$OUT/.start")
+    [[ $port =~ ^[0-9]+$ && $url =~ ^http://(127\.0\.0\.1|\[::1\]):[0-9]+$ ]] || ready=false
+  fi
+  # What the control reads: the recipe and where the app answered, root's alone like the recipe.
+  local live=/opt/vmrun/recipe.live.json
+  jq --arg url "${url:-}" --argjson port "$port" '. + { url: $url, port: $port }' "$R" > "$live"
+  chmod 0644 "$live"
+  local app_log; app_log=$(jq -r '.log // ""' "$OUT/.start" | tail -c 8000)
   # Before the probe, which might make the app start or stop servers of its own.
   local listener=null
   # A record that does not parse is none: run.json must still be written.
@@ -364,7 +382,7 @@ run_stage() {
     # The probe reads the copy and writes only its own folder. Its arguments
     # come from the recipe as a list, never through a shell.
     local args=() a
-    while IFS= read -r a; do args+=("$a"); done < <(jq -r --arg dir "$dir" --arg url "http://127.0.0.1:$port" --arg out /srv/probe/report.json \
+    while IFS= read -r a; do args+=("$a"); done < <(jq -r --arg dir "$dir" --arg url "$url" --arg out /srv/probe/report.json \
       '.probe[] | split("{dir}") | join($dir) | split("{url}") | join($url) | split("{out}") | join($out)' "$R")
     # The first is a script inside the inspector's folder, and nothing outside it.
     [[ ${#args[@]} -gt 0 && ${args[0]} != /* && ${args[0]} != *..* ]] || { echo "guest: the probe must start with a script in the inspector's folder" >&2; exit 2; }
@@ -374,7 +392,7 @@ run_stage() {
     as_probe() { runuser -u "$PROBE_USER" -- timeout --kill-after=10 "$1" env -i HOME=/srv/probe PATH=/usr/local/bin:/usr/bin:/bin /usr/local/bin/node "${@:2}" >&2; }
     if [[ -n $control_mode ]]; then
       local cfrom; cfrom=$(now_ms)
-      as_probe 300 /opt/vmrun/control.mjs "$control_mode" "$R" /srv/probe/control.json || echo "guest: the control stopped" >&2
+      as_probe 300 /opt/vmrun/control.mjs "$control_mode" "$live" /srv/probe/control.json || echo "guest: the control stopped" >&2
       jq -n --arg name control --argjson ms "$(( $(now_ms) - cfrom ))" '{ name: $name, ms: $ms }' >> "$OUT/.phases"
     fi
     local from; from=$(now_ms)
@@ -384,7 +402,7 @@ run_stage() {
     if [[ -s /srv/probe/report.json ]]; then cp /srv/probe/report.json "$OUT/probe.json"; fi
     # The pages the probe's findings name, which only its report can say, are plain GETs: read after it.
     if [[ $control_mode == baseline && -s /srv/probe/control.json ]]; then
-      as_probe 300 /opt/vmrun/control.mjs more "$R" /srv/probe/report.json /srv/probe/control.json || echo "guest: the control's second pass stopped" >&2
+      as_probe 300 /opt/vmrun/control.mjs more "$live" /srv/probe/report.json /srv/probe/control.json || echo "guest: the control's second pass stopped" >&2
     fi
     if [[ -s /srv/probe/control.json ]]; then cp /srv/probe/control.json "$OUT/control.json"; fi
   fi
@@ -393,7 +411,7 @@ run_stage() {
   [[ -s $OUT/control.json ]] || echo 'null' > "$OUT/control.json"
 
   jq -n \
-    --slurpfile recipe "$R" --slurpfile phases <(jq -s '.' "$OUT/.phases") --slurpfile canary "$OUT/.canary" \
+    --slurpfile recipe "$R" --slurpfile start "$OUT/.start" --slurpfile phases <(jq -s '.' "$OUT/.phases") --slurpfile canary "$OUT/.canary" \
     --rawfile envRemoved "$OUT/.env-removed" --arg appLog "$app_log" --argjson ready "$ready" --argjson probeExit "$probe_exit" --argjson listener "$listener" \
     --arg arch "$(uname -m)" --arg kernel "$(uname -r)" --arg node "$(node --version)" '
     { format: "trimates-vmrun/1",
@@ -404,10 +422,11 @@ run_stage() {
       wall: $canary[0],
       phases: $phases[0],
       appStarted: $ready,
+      start: ($start[0] | { url, port, status, path, attempts, added, needs } | with_entries(select(.value != null))),
       listener: $listener,
       appLog: (if $ready then null else $appLog end),
       probeExit: $probeExit }' > "$OUT/run.json"
-  rm -f "$OUT"/.phases "$OUT"/.canary "$OUT"/.env-removed
+  rm -f "$OUT"/.phases "$OUT"/.canary "$OUT"/.env-removed "$OUT"/.start
   chmod -R a+rX "$OUT"
 }
 

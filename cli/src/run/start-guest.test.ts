@@ -1,0 +1,57 @@
+import { describe, expect, it } from 'vitest';
+// @ts-expect-error: the guest's own script, plain JavaScript run by node in the VM
+import { askAt, missingNames, needFrom, placeholder, verdict } from '../../vmrun/guest/start.mjs';
+
+describe('when the app in the VM counts as up', () => {
+  it('is up on any answer under 500, a 404 included, failing when every answer is a server error, and silent with none', () => {
+    expect(verdict([404])).toBe('up');
+    expect(verdict([0, 302])).toBe('up');
+    expect(verdict([500, 503])).toBe('failing');
+    expect(verdict([0, 0])).toBe('silent');
+  });
+
+  it('asks a socket at the address it listens on, and never at Node’s inspector', () => {
+    expect(askAt('127.0.0.1:8787')).toEqual({ host: '127.0.0.1', port: 8787 });
+    expect(askAt('*:3000')).toEqual({ host: '127.0.0.1', port: 3000 });
+    expect(askAt('0.0.0.0:5173')).toEqual({ host: '127.0.0.1', port: 5173 });
+    expect(askAt('[::1]:5173')).toEqual({ host: '::1', port: 5173 });
+    expect(askAt('[::]:4000')).toEqual({ host: '127.0.0.1', port: 4000 });
+    expect(askAt('127.0.0.1:9229')).toBeUndefined();
+    expect(askAt('10.0.2.15:3000')).toBeUndefined();
+  });
+});
+
+describe('what the app needed, from its log', () => {
+  it('reads the names of missing settings in the shapes common checks print, and nothing that is not a name', () => {
+    const log = [
+      'Error: Missing required environment variables: STRIPE_SECRET_KEY, "RESEND_API_KEY"',
+      'SESSION_SECRET is not set',
+      '❌ Invalid environment variables: { NEXTAUTH_SECRET: [ \'Required\' ] }',
+      'environment variable DATABASE_URL is missing',
+      'missing key: rm -rf /; echo',
+      'Error: something $(curl evil) is required',
+    ].join('\n');
+    expect(missingNames(log).sort()).toEqual(['DATABASE_URL', 'NEXTAUTH_SECRET', 'RESEND_API_KEY', 'SESSION_SECRET', 'STRIPE_SECRET_KEY']);
+  });
+
+  it('makes up values from a name alone, and none for a database it is not running or a setting Trimates sets itself', () => {
+    expect(placeholder('DATABASE_URL', ['postgres'])).toBe('postgresql://app:app@127.0.0.1:5432/app');
+    expect(placeholder('DATABASE_URL', [])).toBeUndefined();
+    expect(placeholder('PORT', [])).toBeUndefined();
+    expect(placeholder('API_BASE_URL', [])).toBe('http://127.0.0.1:9');
+    expect(placeholder('STRIPE_SECRET_KEY', [])).toBe('trimates-made-up-stripe-secret-key');
+  });
+
+  it('says in one line what a person can act on', () => {
+    expect(needFrom('Error: connect ECONNREFUSED 127.0.0.1:5432', [])).toMatch(/^it needs Postgres, and nothing in the repository said so/);
+    expect(needFrom('Error: connect ECONNREFUSED 127.0.0.1:5432', ['postgres'])).toMatch(/^Postgres refused the connection/);
+    expect(needFrom('MongoServerSelectionError: connect ECONNREFUSED 127.0.0.1:27017', [])).toBe('it needs MongoDB, which Trimates does not run in the VM');
+    expect(needFrom("Error: Cannot find module 'dist/server.js'", [])).toBe('a module could not be found (dist/server.js): the install or build may not have made it');
+    expect(needFrom('getaddrinfo ENOTFOUND api.example.com', [])).toMatch(/^it reached for the internet while starting/);
+    expect(needFrom('starting\nready', [])).toBeUndefined();
+  });
+
+  it('keeps nothing unprintable from the app’s log in what it says', () => {
+    expect(needFrom('fatal: \u001b[31mboom\u001b[0m\u0007 failed', [])).not.toMatch(/[\u0000-\u001f]/);
+  });
+});
