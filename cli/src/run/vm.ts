@@ -109,14 +109,41 @@ const INSTALL_FAILURES: [RegExp, string][] = [
   [/Your lockfile needs to be updated, but yarn was run with `--frozen-lockfile`|YN0028: The lockfile would have been modified/, stale('yarn', 'yarn.lock')],
   [/^npm error command git (?:--no-replace-objects )?ls-remote /, 'a dependency is installed from a git repository, which the install in the VM does not reach; depend on a published version'],
   [/^Failed to fetch .{1,80} from Google Fonts\.$/, 'the build fetches fonts from Google Fonts, which the install in the VM does not reach; self-host them with next/font/local'],
+  [/^npm error code EUNSUPPORTEDPROTOCOL$/, "npm cannot install its workspace: dependencies: set packageManager in the workspace's package.json to the manager it uses"],
+  [/^npm error code ERESOLVE$/, "npm found peer dependencies that conflict; if the project installs with --legacy-peer-deps, say so in its CI or README, or set legacy-peer-deps=true in its .npmrc"],
+  [/Permission denied \(publickey\)|Please make sure you have the correct access rights|Host key verification failed/, 'a dependency is installed from a git repository over ssh, which needs a key the VM does not have; depend on a published version or an https address'],
 ];
+
+// What only part of a line can say, in Trimates' words around the part that is a plain name.
+const PLAIN = /^[\w@+./-]{1,160}$/;
+function installSaid(install: string[]): string | undefined {
+  const known = INSTALL_FAILURES.find(([re]) => install.some((l) => re.test(l)))?.[1];
+  if (known) return known;
+  for (const l of install) {
+    const ts = /^(\S{1,160}\.[cm]?tsx?)\((\d{1,7}),\d{1,5}\): error (TS\d{1,5}):/.exec(l);
+    if (ts && PLAIN.test(ts[1]!) && !ts[1]!.includes('..')) return `the project's own build does not type-check (${ts[1]}:${ts[2]}, ${ts[3]}); fix that error and run again`;
+    const missing = /^(?:sh: \d+: |bash: (?:line \d+: )?)?([\w.-]{1,40}): (?:command )?not found$/.exec(l)?.[1];
+    if (missing) return `a script of the install runs ${missing}, which is not installed in the VM`;
+  }
+  return undefined;
+}
 
 function installFailure(lines: string[]): string | undefined {
   const from = lines.findLastIndex((l) => l === 'launch: install');
   const after = lines.slice(from + 1);
   const end = after.findIndex((l) => /^launch: (run|probe)$/.test(l));
   const install = end < 0 ? after : after.slice(0, end);
-  return INSTALL_FAILURES.find(([re]) => install.some((l) => re.test(l)))?.[1];
+  return installSaid(install);
+}
+
+// No install failure is said as an exit code alone: past the ones Trimates knows, its last error line, quoted.
+function installLast(lines: string[], code: number | null): string {
+  const from = lines.findLastIndex((l) => l === 'launch: install');
+  const install = lines.slice(from + 1).filter((l) => l.trim() && !/^(?:guest|launch): |^time="|\[UNDICI-EHPA\]|--trace-warnings/.test(l));
+  const err = install.findLast((l) => /\b(?:error|ERR!|ERR_[A-Z_]+|failed)\b|YN0\d{3}: .*(?:error|fail)/i.test(l));
+  const quote = (l: string) => `"${l.replace(/[\u0000-\u001f\u007f]+/g, ' ').replaceAll('"', "'").trim().slice(0, 160)}"`;
+  if (code === 124) return `the install did not finish in 15 minutes${install.length ? `; its last line, quoted as data: ${quote(install.at(-1)!)}` : ''}`;
+  return err ? `its last error line, quoted as data: ${quote(err)}` : 'it printed no error line';
 }
 
 function readOut(path: string): string | undefined {
@@ -265,7 +292,7 @@ export function runInVm(r: VmRequest): Promise<VmResult | VmFailure> {
       if (code === 75) return done({ error: `this Mac was not free for a VM: ${last(/not started after|waiting, not running alongside/)?.replace(/^.*?: (not started after \d+ s: |waiting, not running alongside: )/, '') ?? 'something else was running'}`, stage: 'machine' });
       if (code === 3) return done({ error: 'the VM had a mount of this Mac, a port forwarded to it, or a wall that did not hold, so the app was not started in it', stage: 'wall' });
       if (code !== 0) {
-        const why = last(/^launch: (?!provision$|install$|run$|probe$|creating )/)?.slice(8) ?? (stage === 'install' ? installFailure(lines) : undefined);
+        const why = last(/^launch: (?!provision$|install$|run$|probe$|creating )/)?.slice(8) ?? (stage === 'install' ? (installFailure(lines) ?? installLast(lines, code)) : undefined);
         return done({ error: `the VM run failed${stage ? ` during ${stage}` : ''} (exit ${code ?? 'none'})${why ? `: ${why}` : ''}`, ...(stage ? { stage } : {}) });
       }
       const run = readOut(join(r.out, 'run.json'));

@@ -43,6 +43,15 @@ describe("the proving VM's settings", () => {
   it("has Node's own fetch go through the proxy too, as corepack's download of pnpm does", () => {
     const asApp = read('guest/guest.sh').match(/^as_app\(\) \{\n(?:.*\n)*?\}$/m)![0];
     expect(asApp).toContain('NODE_USE_ENV_PROXY=1');
+    // Yarn 4 reads only its own proxy settings; without them it waits at the wall until the install times out.
+    expect(asApp).toContain('YARN_HTTP_PROXY="$PROXY" YARN_HTTPS_PROXY="$PROXY"');
+  });
+
+  it("puts pnpm and yarn on every script's path at provision, before any project code and as root's", () => {
+    const provision = read('guest/guest.sh').match(/^provision\(\) \{\n(?:.*\n)*?\}$/m)![0];
+    const at = provision.indexOf('corepack enable --install-directory /usr/local/bin pnpm yarn');
+    expect(at).toBeGreaterThan(provision.indexOf('tar -xJf /opt/vmrun/tools/node.tar.xz'));
+    expect(at).toBeLessThan(provision.indexOf('chown -R root:root /usr/local'));
   });
 
   it('makes the VM the size the run question says it costs', () => {

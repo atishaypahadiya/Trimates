@@ -122,6 +122,9 @@ provision() {
   fetch "https://nodejs.org/dist/v$NODE_VERSION/node-v$NODE_VERSION-linux-$node_arch.tar.xz" "$NODE_SHA" /opt/vmrun/tools/node.tar.xz
   # Without --no-same-owner, root keeps the archive's owner, a number the app's user can be given.
   tar -xJf /opt/vmrun/tools/node.tar.xz -C /usr/local --strip-components=1 --no-same-owner
+  # pnpm and yarn as corepack's shims beside node, so a project's own scripts that call them, at install and
+  # at start, find them; each fetches its version through the proxy at install, and the run uses that copy.
+  /usr/local/bin/corepack enable --install-directory /usr/local/bin pnpm yarn
   chown -R root:root /usr/local
   chmod -R go-w /usr/local
 
@@ -227,6 +230,7 @@ EOF
 as_app() {
   runuser -u "$APP_USER" -- env -i HOME="/home/$APP_USER" PATH=/usr/local/bin:/usr/bin:/bin \
     HTTP_PROXY="$PROXY" HTTPS_PROXY="$PROXY" http_proxy="$PROXY" https_proxy="$PROXY" NO_PROXY=localhost,127.0.0.1 NODE_USE_ENV_PROXY=1 \
+    YARN_HTTP_PROXY="$PROXY" YARN_HTTPS_PROXY="$PROXY" \
     npm_config_update_notifier=false NEXT_TELEMETRY_DISABLED=1 CI=1 "$@"
 }
 

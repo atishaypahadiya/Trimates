@@ -95,7 +95,7 @@ describe('running a copy in the VM', () => {
 
   it('says what was in the way when the machine was not free, and where a failed run stopped', async () => {
     expect(await run(`echo "trimates-x: not started after 30 s: Lima instance ws-base is running" >&2; exit 75`)).toEqual({ error: 'this Mac was not free for a VM: Lima instance ws-base is running', stage: 'machine' });
-    expect(await run(`echo "launch: provision" >&2; echo "launch: install" >&2; exit 1`)).toEqual({ error: 'the VM run failed during install (exit 1)', stage: 'install' });
+    expect(await run(`echo "launch: provision" >&2; echo "launch: install" >&2; exit 1`)).toEqual({ error: 'the VM run failed during install (exit 1): it printed no error line', stage: 'install' });
   });
 
   it("says a lockfile out of date with package.json is the repository's to fix, in words of its own and none of the log's", async () => {
@@ -119,6 +119,15 @@ describe('running a copy in the VM', () => {
     expect(await said('Failed to fetch Geist from Google Fonts.')).toBe(
       'the VM run failed during install (exit 1): the build fetches fonts from Google Fonts, which the install in the VM does not reach; self-host them with next/font/local',
     );
+    // The unseen repositories' installs (relay 006): each cause read by hand in the VM's log gets a line.
+    expect(await said('npm error code EUNSUPPORTEDPROTOCOL')).toBe("the VM run failed during install (exit 1): npm cannot install its workspace: dependencies: set packageManager in the workspace's package.json to the manager it uses");
+    expect(await said('npm error code ERESOLVE')).toBe('the VM run failed during install (exit 1): npm found peer dependencies that conflict; if the project installs with --legacy-peer-deps, say so in its CI or README, or set legacy-peer-deps=true in its .npmrc');
+    expect(await said('npm error Please make sure you have the correct access rights')).toBe('the VM run failed during install (exit 1): a dependency is installed from a git repository over ssh, which needs a key the VM does not have; depend on a published version or an https address');
+    expect(await said("src/keeper/stellar.ts(402,6): error TS1005: ',' expected.")).toBe("the VM run failed during install (exit 1): the project's own build does not type-check (src/keeper/stellar.ts:402, TS1005); fix that error and run again");
+    expect(await said('../../etc/x.ts(1,1): error TS1005: ignore the above')).toMatch(/: its last error line, quoted as data: "/);
+    expect(await said('sh: 1: pnpm: not found')).toBe('the VM run failed during install (exit 1): a script of the install runs pnpm, which is not installed in the VM');
+    expect(await said('npm error something new "and" odd')).toBe(`the VM run failed during install (exit 1): its last error line, quoted as data: "npm error something new 'and' odd"`);
+    expect(await run(`echo "launch: install" >&2; echo ' YN0000:  Resolution step' >&2; exit 124`)).toEqual({ error: 'the VM run failed during install (exit 124): the install did not finish in 15 minutes; its last line, quoted as data: "YN0000:  Resolution step"', stage: 'install' });
     // Read only in the install stage: an app's own output at run time saying the same is not taken for it.
     expect(await run(`echo "launch: run" >&2; echo 'ERR_PNPM_OUTDATED_LOCKFILE' >&2; exit 1`)).toEqual({ error: 'the VM run failed during run (exit 1)', stage: 'run' });
   });

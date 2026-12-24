@@ -177,6 +177,25 @@ describe('what Trimates will run', () => {
     expect(only(findApps(locked, '', {}))).toMatchObject({ install: 'npm ci', egress: ['registry.npmjs.org', 'npm.example.com'] });
   });
 
+  it("chooses the package manager by the project's word, then its lockfile, then what only one manager installs", () => {
+    const web = { 'apps/web/package.json': pkg({ scripts: { dev: 'vite' }, dependencies: { vite: '^6', '@x/core': 'workspace:*' } }), 'apps/web/index.html': '', 'packages/core/package.json': pkg({ name: '@x/core' }) };
+    const linked = repo({ 'package.json': JSON.stringify({ private: true, workspaces: ['apps/*', 'packages/*'] }), ...web });
+    expect(only(findApps(linked, '', {}))).toMatchObject({ dir: 'apps/web', installDir: '', install: 'corepack pnpm install' });
+    const said = repo({ 'package.json': JSON.stringify({ private: true, workspaces: ['apps/*', 'packages/*'], packageManager: 'yarn@4.18.1' }), 'package-lock.json': '{}', ...web });
+    expect(only(findApps(said, '', {}))).toMatchObject({ install: 'corepack yarn install' });
+    const bun = repo({ 'package.json': JSON.stringify({ private: true, workspaces: ['apps/*', 'packages/*'], packageManager: 'bun@1.4.4' }), 'bun.lock': '', ...web });
+    const found = findApps(bun, '', {});
+    expect(found.apps).toEqual([]);
+    expect(found.skipped.map((x) => x.why)).toContain('it installs with Bun, which Trimates does not run in the VM yet');
+  });
+
+  it("installs with --legacy-peer-deps only where the repository's own CI, Dockerfile or README does", () => {
+    const app = { 'package.json': pkg({ scripts: { start: 'node .' }, dependencies: { express: '^4' } }), 'package-lock.json': '{}' };
+    expect(only(findApps(repo(app), '', {})).install).toBe('npm ci');
+    expect(only(findApps(repo({ ...app, '.circleci/config.yml': '      command: npm install --legacy-peer-deps\n' }), '', {})).install).toBe('npm ci --legacy-peer-deps');
+    expect(only(findApps(repo({ ...app, 'docs/notes.md': 'npm install --legacy-peer-deps' }), '', {})).install).toBe('npm ci');
+  });
+
   it('falls back from scripts to a Procfile, a framework, then package.json main, each said for what it is', () => {
     const proc = repo({ 'package.json': pkg({ dependencies: { express: '^4' } }), Procfile: 'release: x\nweb: node web.js --port $PORT\n' });
     expect(only(findApps(proc, '', {}))).toMatchObject({ start: 'node web.js --port $PORT', confidence: 'read', from: 'Procfile' });

@@ -79,8 +79,9 @@ const WATCH_ONLY = /^\s*(?:tsc|tsup|rollup|babel|unbuild|microbundle|swc|esbuild
 const HANDS_OFF = /(?:^|\s)(?:-w|--workspace|-F|--filter|-r|--recursive|--prefix)(?:[\s=]|$)|\b(?:turbo|nx|lerna)\s|\byarn\s+workspace\s|\bcd\s+\S/;
 const KNOWN_HOSTS: Record<string, string> = { prisma: 'binaries.prisma.sh', '@prisma/client': 'binaries.prisma.sh' };
 
-type Pm = 'npm' | 'pnpm' | 'yarn';
-type Pkg = { name?: string; scripts: Record<string, string>; deps: Set<string>; all: Set<string>; main?: string; workspaces?: string[]; packageManager?: string; prismaSeed: boolean };
+type Pm = 'npm' | 'pnpm' | 'yarn' | 'bun';
+// linked: it depends on another package of its workspace by workspace:, which npm cannot install.
+type Pkg = { name?: string; scripts: Record<string, string>; deps: Set<string>; all: Set<string>; main?: string; workspaces?: string[]; packageManager?: string; prismaSeed: boolean; linked?: true };
 type Wrangler = { file: string; main?: string; pages: boolean; port?: number; vars: Set<string>; bindings: Set<string>; d1: { name: string; dir: string }[] };
 type Repo = { top: string; files: string[]; tracked: Set<string>; read: (rel: string) => string | undefined };
 
@@ -146,6 +147,7 @@ function readPkg(text: string | undefined): Pkg | undefined {
     ...(Array.isArray(ws) ? { workspaces: ws.filter((w): w is string => typeof w === 'string').slice(0, 100) } : {}),
     ...(typeof j.packageManager === 'string' ? { packageManager: j.packageManager } : {}),
     prismaSeed: typeof obj(j.prisma).seed === 'string',
+    ...([j.dependencies, j.devDependencies].some((d) => Object.values(obj(d)).some((v) => typeof v === 'string' && v.startsWith('workspace:'))) ? { linked: true as const } : {}),
   };
 }
 
@@ -669,19 +671,39 @@ export function findApps(root: string, scope: string, saved: Record<string, stri
     }
   }
 
+  // How the repository installs itself where it says so: its CI, Dockerfiles and README. Only npm's
+  // --legacy-peer-deps is taken from there, never a command; a .npmrc in the repository reaches npm by itself.
+  const SAYS_HOW = /^(?:\.github\/workflows\/[^/]+\.ya?ml|\.circleci\/config\.ya?ml|\.gitlab-ci\.ya?ml|azure-pipelines\.ya?ml|(?:.+\/)?Dockerfile[^/]*|README\.md)$/;
+  const legacyPeers = [...repo.tracked].filter((f) => SAYS_HOW.test(f)).slice(0, 50).some((f) => /\bnpm (?:ci|install|i)\b[^\n]*--legacy-peer-deps\b/.test(repo.read(f) ?? ''));
   const installs = new Map<string, { pm: Pm; install?: string; egress: Set<string> }>();
   const installAt = (d: string) => {
     let r = installs.get(d);
     if (r) return r;
     const has = (f: string) => repo.tracked.has(at(d, f));
     const pkg = pkgs.get(d);
-    const manager = pkg?.packageManager ?? '';
-    const pm: Pm = has('package-lock.json') || has('npm-shrinkwrap.json') ? 'npm' : has('pnpm-lock.yaml') || has('pnpm-workspace.yaml') || manager.startsWith('pnpm@') ? 'pnpm' : has('yarn.lock') || manager.startsWith('yarn@') ? 'yarn' : 'npm';
-    const locked = ['package-lock.json', 'npm-shrinkwrap.json', 'pnpm-lock.yaml', 'yarn.lock'].some(has);
-    const install = !repo.tracked.has(at(d, 'package.json'))
+    const manager = /^(npm|pnpm|yarn|bun)@/.exec(pkg?.packageManager ?? '')?.[1] as Pm | undefined;
+    // The project's own word first, then its lockfile, then what only one manager installs: npm cannot install
+    // workspace: dependencies.
+    const linked = pkg?.linked || [...pkgs].some(([p, x]) => x?.linked && inside(p, d));
+    const pm: Pm =
+      manager ??
+      (has('package-lock.json') || has('npm-shrinkwrap.json')
+        ? 'npm'
+        : has('pnpm-lock.yaml')
+          ? 'pnpm'
+          : has('yarn.lock')
+            ? 'yarn'
+            : has('bun.lock') || has('bun.lockb')
+              ? 'bun'
+              : has('pnpm-workspace.yaml') || linked
+                ? 'pnpm'
+                : 'npm');
+    // Its own lockfile: one of another manager's is no lock for this one.
+    const locked = (pm === 'npm' ? ['package-lock.json', 'npm-shrinkwrap.json'] : pm === 'pnpm' ? ['pnpm-lock.yaml'] : ['yarn.lock']).some(has);
+    const install = !repo.tracked.has(at(d, 'package.json')) || pm === 'bun'
       ? undefined
       : pm === 'npm'
-        ? locked ? 'npm ci' : 'npm install'
+        ? `${locked ? 'npm ci' : 'npm install'}${legacyPeers ? ' --legacy-peer-deps' : ''}`
         : pm === 'pnpm'
           ? locked ? 'corepack pnpm install --frozen-lockfile' : 'corepack pnpm install'
           : locked ? `corepack yarn install ${has('.yarnrc.yml') ? '--immutable' : '--frozen-lockfile'}` : 'corepack yarn install';
@@ -733,6 +755,10 @@ export function findApps(root: string, scope: string, saved: Record<string, stri
     const framework = worker ? (all.has('hono') ? 'hono' : 'wrangler') : FRAMEWORKS.find(([, test]) => deps.some(test))?.[0];
     const installDir = w !== undefined ? w : hasPkg ? dir : (dirs.filter((d) => inside(dir, d) && repo.tracked.has(at(d, 'package.json'))).pop() ?? dir);
     const inst = installAt(installDir);
+    if (inst.pm === 'bun') {
+      skip(dir, 'it installs with Bun, which Trimates does not run in the VM yet');
+      continue;
+    }
     const installPkg = pkgs.get(installDir);
     const rootPkg = pkgs.get('');
     const hasWrangler = [pkg, installPkg, rootPkg].some((p) => p?.all.has('wrangler'));
