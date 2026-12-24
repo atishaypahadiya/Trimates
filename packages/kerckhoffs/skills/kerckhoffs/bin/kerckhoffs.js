@@ -142,6 +142,8 @@ export function scan(dir, { started = new Date(), only = null, modules = CHECKS,
     known.push(...apps(root).routes.map((r) => ({ method: r.method, path: r.path, file: r.file, line: r.line, admins: r.trace.admins })));
     for (const r of table) if (!routes.has(`${r.method} ${r.path}`)) routes.set(`${r.method} ${r.path}`, { method: r.method, path: r.path, signedIn: r.signedIn });
     followed = apps(root).used.length > 0;
+    // deny-by-default says what of the apps was read in part. Without it, it is still to be said.
+    if (apps(root).judged) run.scope.notes = [...run.scope.notes, ...(run.checks['deny-by-default'] ? [] : apps(root).notes), ...apps(root).late()];
     run.routes = [...routes.values()].slice(0, ROUTES_LISTED);
   } finally { leave(); }
   // Binary files met while sweeping the tree: skipped and said, not a gap.

@@ -3643,7 +3643,7 @@ app.post('/api/ask', zValidator('json', z.object({ q: z.string().min(1).max(2000
   return c.json({ text })
 })
 export default app
-@@ app h-mcp-tool | costly-unlimited, not judged
+@@ app h-mcp-tool | costly-unlimited, problem
 @@ file package.json
 {
   "name": "h-mcp-tool",
@@ -4018,7 +4018,7 @@ app.post('/api/text-me-the-app', zValidator('json', z.object({ phone: z.e164() }
   return c.json({ sent: true })
 })
 export default app
-@@ app h-ws-ai | costly-unlimited, not judged
+@@ app h-ws-ai | costly-unlimited, problem
 @@ file package.json
 {
   "name": "h-ws-ai",
@@ -4042,7 +4042,7 @@ app.get('/ws/chat', upgradeWebSocket((c) => ({
   },
 })))
 export default { fetch: app.fetch, websocket }
-@@ app h-yoga | costly-unlimited, not judged
+@@ app h-yoga | costly-unlimited, problem
 @@ file package.json
 {
   "name": "h-yoga",
@@ -13339,7 +13339,7 @@ app.post('/images', ...requireUser, async (c) => {
   return c.json({ output })
 })
 serve(app)
-@@ app h-openapi-starter | auth-rate-limit, not judged
+@@ app h-openapi-starter | auth-rate-limit, problem
 @@ file package.json
 {
   "name": "h-openapi-starter",

@@ -1,0 +1,128 @@
+// Whether a new account is an ordinary one. What an admin looks like has no
+// end (role, isAdmin: 1, scopes: ['*']), so it is asked the other way round:
+// each column that could carry authority must hold a value known to carry none.
+
+import { schemaOf } from './schema.js';
+import { alts, con, isStr, settled, x } from './values.js';
+
+const words = (s) => String(s).replace(/([a-z\d])([A-Z])/g, '$1_$2').toLowerCase().split(/[^a-z\d]+/).filter(Boolean);
+const CARRIES = /^(?:roles?|admins?|administrators?|superusers?|superadmins?|super|staff|root|moderators?|permissions?|perms?|privileges?|scopes?|capabilit(?:y|ies)|grants?|authorit(?:y|ies)|sudo)$/;
+// ownerId names a person, accessToken a secret and jlptLevel a skill.
+const ALONE = /^(?:(?:is|has|user|account|member)_)?(?:owner|access|auth_level|access_level|security_level|clearance|rank)$|^(?:user|account|member)_(?:type|kind|group|level)$/;
+const ASIDE = /^(?:at|on|by|email|mail|phone|token|url|note|notes|message|comment|count|description|code|hash|password)$/;
+export const carries = (column) => { const w = words(column); return w.length > 0 && !ASIDE.test(w.at(-1)) && (w.some((p) => CARRIES.test(p)) || ALONE.test(w.join('_'))); };
+// Yes or no, where 1 is yes.
+const FLAG = /^(?:is|has|can)_|(?:^|_)(?:admin|administrator|superuser|superadmin|super|staff|root|owner|moderator|sudo)$/;
+
+const MORE = /admin|staff|super|owner|\broot\b|moderator|manager|maintainer|operator|god\b|\*|\b(?:write|manage|delete|create|update|edit|full|all|any|sudo)\b/i;
+const PLAIN = /^(?:role[_:-])?(?:users?|members?|customers?|viewers?|guests?|participants?|students?|clients?|basic|free|readers?|subscribers?|players?|patients?|buyers?|authenticated|anonymous|default|normal|regular|standard|ordinary|individual|personal|pending|none|nobody|public|read(?:[_-]?only)?|profile|email|openid|)$/i;
+// read:plants, plants.read
+const READS = /^(?:[\w-]+[:.])*(?:read|view|list)(?:[:.][\w-]+)*$/i;
+
+const worst = (list) => (list.includes('more') ? 'more' : list.includes('unknown') ? 'unknown' : 'plain');
+const ofText = (s, flag) => (flag && /^(?:true|yes|y|1|on)$/i.test(s) ? 'more' : flag && /^(?:false|no|n|0|off)$/i.test(s) || PLAIN.test(s) ? 'plain' : MORE.test(s.replace(/_/g, ' ')) ? 'more' : READS.test(s) ? 'plain' : 'unknown');
+// 'plain', 'more' or 'unknown', whatever way the value was made.
+function weighed(v, flag, ask, depth = 0) {
+  const all = alts(settled(v));
+  if (all.length !== 1 || all[0].v !== v) return depth > 8 ? 'unknown' : worst(all.map((a) => weighed(a.v, flag, ask, depth + 1)));
+  const on = (q) => weighed(q, flag, ask, depth + 1);
+  if (depth > 8) return 'unknown';
+  if (isStr(v)) return /^(?:\[\]|\{\})$/.test(v.v) ? 'plain' : ofText(v.v, flag);
+  if (v.k === 'c') return v.v === undefined || v.v === null || v.v === false || v.v === 0 ? 'plain' : v.v === true || flag ? 'more' : 'unknown';
+  if (v.k === 'arr') return worst([...v.items.map(on), ...(v.open ? ['unknown'] : [])]);
+  if (v.k === 'obj') return worst([...[...v.props.values()].map(on), ...(v.spread.length ? ['unknown'] : [])]);
+  if (v.json) return on(v.json);
+  // Role.USER, of an enum whose code is not here.
+  if (v.k === 'x' && !v.call && !v.src && !ask.input(v) && /^[A-Z][A-Z_\d]*$/.test(v.name ?? '')) return ofText(v.name, false);
+  if (ask.invited(v)) return 'plain';
+  if (v.schema?.type === 'choice') return allowed(v.schema, flag);
+  if (ask.input(v)) return 'more';
+  // The id of the role that was looked up by its name.
+  const named = ask.lookedUp(v);
+  return named?.length ? worst(named.map((s) => ofText(s, false))) : 'unknown';
+}
+
+// Who starts a company is its owner, and has no right over anybody else's. So
+// says a role in the row that is tied to one this same request made.
+const TEAM = /^(?:orgs?|organi[sz]ations?|teams?|workspaces?|tenants?|compan(?:y|ies)|business(?:es)?|households?|projects?|stores?|shops?|restaurants?|schools?|clinics?|agenc(?:y|ies)|firms?|studios?|clubs?|communit(?:y|ies)|groups?)$/;
+export const isTeam = (table) => TEAM.test(words(table ?? '').at(-1) ?? '');
+const teamOf = (k) => { const w = words(k); return TEAM.test((w.at(-1) === 'id' ? w.at(-2) : w.at(-1)) ?? ''); };
+const LOCAL = /^(?:(?:org(?:ani[sz]ation)?|team|workspace|tenant|company|business)[_:. -]?)?(?:owner|admin|administrator|manager|founder)$/i;
+const isLocal = (v) => { const q = settled(v); return q.k === 'arr' ? !q.open && q.items.every(isLocal) : LOCAL.test(isStr(q) ? q.v : q.k === 'x' && !q.call && !q.src ? q.name ?? '' : ''); };
+const sameWay = (a, b) => { const keys = (f) => [...f ?? []].map((q) => q.key).sort().join(); return keys(a) === keys(b); };
+// { organization: { create } }, { connect: { id } }, organizationId
+const madeHere = (v, ask) => { const q = settled(v); if (q.k !== 'obj') return ask.made(q); const of = q.props.get('connect'); return q.props.has('create') && !q.props.has('connectOrCreate') && !of || !!of && settled(of).k === 'obj' && settled(of).props.has('id') && madeHere(settled(of).props.get('id'), ask); };
+function inTeam(k, v, columns, ask, tied) {
+  const said = weighed(v, named(k), ask);
+  if (said !== 'more') return said;
+  const ties = columns.filter(([c, w]) => teamOf(c) && !(settled(w).k === 'c' && !settled(w).v)).map(([, w]) => alts(settled(w)));
+  return worst(alts(settled(v)).map((a) => {
+    const one = weighed(a.v, named(k), ask);
+    if (one !== 'more') return one;
+    if (!isLocal(a.v)) return 'more';
+    if (tied) return 'plain';
+    return ties.length && ties.every((all) => { const with_ = all.filter((b) => sameWay(a.facts, b.facts)); return (with_.length ? with_ : all).every((b) => madeHere(b.v, ask)); }) ? 'plain' : 'more';
+  }));
+}
+
+// INSERT INTO users (email, role) VALUES (?, 'admin'), as columns and values.
+function ofSql(op, marks) {
+  const m = op.sql.match(/\binsert\s+(?:or\s+\w+\s+)?into\s+[^\s(]+\s*\(([^)]*)\)\s*values\s*\(/i);
+  if (!m) return null;
+  let at = m.index + m[0].length;
+  return m[1].split(',').map((c) => {
+    let end = at;
+    let quoted = false;
+    for (let d = 0; end < op.sql.length && (quoted || !(d === 0 && /[,)]/.test(op.sql[end]))); end++) { if (op.sql[end] === "'") quoted = !quoted; else if (!quoted) d += op.sql[end] === '(' ? 1 : op.sql[end] === ')' ? -1 : 0; }
+    const text = op.sql.slice(at, end).trim();
+    const mark = marks?.find((q) => q.at >= at && q.at < end);
+    at = end + 1;
+    const said = text.match(/^'(.*)'(?:::[\w[\]]+)?$/s);
+    const v = mark ? mark.v : said ? con(said[1].replace(/^\{(.*)\}$/s, '$1')) : /^(?:true|false)$/i.test(text) ? con(/^t/i.test(text)) : /^-?\d+$/.test(text) ? con(Number(text)) : /^(?:null|default)$/i.test(text) ? con(null) : x({ name: 'sql' });
+    return [c.replace(/["`[\]\s]/g, ''), v];
+  });
+}
+
+// What the caller may write there, by the schema that checks it.
+function allowed(s, flag, depth = 0) {
+  if (!s?.type || depth > 6) return 'unknown';
+  if (s.type === 'choice') return s.values?.length ? worst(s.values.map((v) => (isStr(v) ? ofText(v.v, flag) : v?.k === 'c' && (v.v === false || v.v === null) ? 'plain' : 'more'))) : 'unknown';
+  if (s.type === 'array') return allowed(schemaOf(s.of), flag, depth + 1);
+  return ['null', 'undefined', 'void', 'never'].includes(s.type) ? 'plain' : 'more';
+}
+// Where the caller's own object is a part of the account.
+const NESTS = /^(?:data|create|(?:custom_?)?claims|(?:app|public|private)_?metadata)$/i;
+const named = (k) => FLAG.test(words(k).join('_'));
+
+// The rights in a row and in what is nested in it (data: { role }). Nothing
+// the values were worked out from: a table's own definition names a role too.
+// set: what the row names itself, which a spread before it does not change. A
+// spread that is one thing or another is not told from one after it.
+function ofRow(v, ask, set = new Set(), depth = 0, tied = false) {
+  if (depth > 6) return ['unknown'];
+  return alts(settled(v)).flatMap((a) => {
+    const q = settled(a.v);
+    if (q.k === 'c') return [];
+    if (q.k === 'arr') return [...q.items.flatMap((i) => ofRow(i, ask, set, depth + 1, tied)), ...(q.open && !q.items.length ? ['unknown'] : [])];
+    if (q.k === 'obj') {
+      const own = new Set([...set, ...q.props.keys()]);
+      return [...[...q.props].flatMap(([k, w]) => (carries(k) ? [inTeam(k, w, [...q.props], ask, tied)] : alts(settled(w)).some((o) => ['obj', 'arr'].includes(settled(o.v).k)) || NESTS.test(k) && ask.input(w) ? ofRow(w, ask, new Set(), depth + 1, tied || teamOf(k) && madeHere(w, ask)) : [])), ...q.spread.flatMap((s) => { const all = ofRow(s, ask, own, depth + 1, tied); return settled(s).k === 'any' && ofRow(s, ask, set, depth + 1, tied).some((said) => said !== 'plain') ? [...all, 'unknown'] : all; })];
+    }
+    const s = q.schema;
+    if (s?.type === 'object' && !s.open && s.extra !== 'loose') return [...s.fields].filter(([k]) => carries(k) && !set.has(k)).map(([k, w]) => allowed(schemaOf(w), named(k)));
+    return ['unknown'];
+  });
+}
+
+// What a row an insert writes says of the account's rights: 'plain', 'more' or
+// 'unknown'. ask: { input, lookedUp, invited, made, placed }, of lib/app/judge.js.
+export function rights(op, ask) {
+  const told = op.sql ? ofSql(op, ask.placed(op)) : null;
+  if (told) return worst(told.filter(([k]) => carries(k)).map(([k, v]) => inTeam(k, v, told, ask, isTeam(op.table))));
+  // insert(users) is among them, and is no row.
+  const rows = op.rows.map(settled).filter((q) => q.k === 'obj' || q.k === 'arr' || q.k === 'any' || q.schema || q.src || ask.input(q));
+  return rows.length ? worst(rows.flatMap((row) => ofRow(row, ask, new Set(), 0, isTeam(op.table)))) : 'unknown';
+}
+
+// The ids of the teams an insert makes.
+export const idsMade = (op, ask) => (!isTeam(op.table) ? [] : (op.sql ? ofSql(op, ask.placed(op)) ?? [] : op.rows.map(settled).filter((q) => q.k === 'obj').flatMap((q) => [...q.props, ...(settled(q.props.get('data') ?? con(null)).props ?? [])])).filter(([k]) => /^_?id$/i.test(k)).map(([, v]) => settled(v)));

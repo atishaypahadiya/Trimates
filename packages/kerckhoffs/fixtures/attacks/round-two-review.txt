@@ -1,0 +1,840 @@
+@@ shared rh
+{"dependencies":{"hono":"^4.7.0","@hono/zod-validator":"^0.4.0","zod":"^3.23.0","drizzle-orm":"^0.36.0","better-auth":"^1.2.0"}}
+@@ shared rf
+{"dependencies":{"fastify":"^5.0.0","@fastify/cookie":"^11.0.0","@fastify/jwt":"^9.0.0","pg":"^8.13.0"}}
+@@ shared rdb
+import { drizzle } from 'drizzle-orm/libsql'
+import * as schema from './schema'
+export const db = drizzle(process.env.DATABASE_URL!, { schema })
+@@ shared rsc
+import { sqliteTable, text, integer } from 'drizzle-orm/sqlite-core'
+export const users = sqliteTable('users', { id: text('id').primaryKey(), email: text('email').notNull(), passwordHash: text('password_hash').notNull(), role: text('role').notNull() })
+export const sessions = sqliteTable('sessions', { id: text('id').primaryKey(), userId: text('user_id').notNull(), expiresAt: integer('expires_at').notNull() })
+export const plants = sqliteTable('plants', { id: text('id').primaryKey(), ownerId: text('owner_id').notNull(), name: text('name').notNull(), listed: integer('listed').notNull() })
+export const challenges = sqliteTable('challenges', { id: text('id').primaryKey(), challenge: text('challenge').notNull(), expiresAt: integer('expires_at').notNull() })
+export const passkeys = sqliteTable('passkeys', { id: text('id').primaryKey(), userId: text('user_id').notNull(), publicKey: text('public_key').notNull(), counter: integer('counter').notNull() })
+export const recipients = sqliteTable('recipients', { id: text('id').primaryKey(), token: text('token').notNull(), signedAt: integer('signed_at'), planId: text('plan_id') })
+export const staff = sqliteTable('staff', { id: text('id').primaryKey(), email: text('email').notNull(), passwordHash: text('password_hash').notNull() })
+export const sellers = sqliteTable('verified_sellers', { id: text('id').primaryKey(), name: text('name').notNull() })
+export const roles = sqliteTable('roles', { id: text('id').primaryKey(), name: text('name').notNull() })
+@@ shared rcs
+import { Hono } from 'hono'
+import { getCookie } from 'hono/cookie'
+import { and, eq, gt } from 'drizzle-orm'
+import { db } from './db'
+import { plants, sessions } from './schema'
+export const garden = new Hono<{ Variables: { me: string } }>()
+garden.use('*', async (c, next) => {
+  const sid = getCookie(c, 'sid')
+  if (!sid) return c.json({ error: 'sign in' }, 401)
+  const [row] = await db.select().from(sessions).where(and(eq(sessions.id, sid), gt(sessions.expiresAt, Date.now()))).limit(1)
+  if (!row) return c.json({ error: 'sign in' }, 401)
+  c.set('me', row.userId)
+  await next()
+})
+garden.post('/:id/hide', async (c) => {
+  await db.update(plants).set({ listed: 0 }).where(and(eq(plants.id, c.req.param('id')), eq(plants.ownerId, c.get('me'))))
+  return c.json({ ok: true })
+})
+@@ shared rin
+import { Hono } from 'hono'
+import { signIn } from './sign-in'
+import { garden } from './garden'
+export default new Hono().route('/login', signIn).route('/plants', garden)
+@@ app rtv-h-anyone-adds-a-person | silent, deny-by-default
+@@ file package.json = rh
+@@ file src/db.ts = rdb
+@@ file src/schema.ts = rsc
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { hash } from 'bcryptjs'
+import { eq } from 'drizzle-orm'
+import { jwt } from 'hono/jwt'
+import { db } from './db'
+import { users, staff, plants } from './schema'
+const app = new Hono()
+app.post('/people', async (c) => {
+  const { email, password } = await c.req.json()
+  await db.insert(users).values({ id: crypto.randomUUID(), email: String(email), passwordHash: await hash(String(password), 10), role: 'member' })
+  return c.json({ ok: true }, 201)
+})
+app.use('/plants/*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.delete('/plants/:id', async (c) => {
+  await db.delete(plants).where(eq(plants.ownerId, c.get('jwtPayload').sub))
+  return c.body(null, 204)
+})
+export default app
+@@ app rtv-h-anyone-adds-staff | deny-by-default, problem
+@@ file package.json = rh
+@@ file src/db.ts = rdb
+@@ file src/schema.ts = rsc
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { hash } from 'bcryptjs'
+import { eq } from 'drizzle-orm'
+import { jwt } from 'hono/jwt'
+import { db } from './db'
+import { users, staff, plants } from './schema'
+const app = new Hono()
+app.post('/people', async (c) => {
+  const { email, password } = await c.req.json()
+  await db.insert(staff).values({ id: crypto.randomUUID(), email: String(email), passwordHash: await hash(String(password), 10) })
+  return c.json({ ok: true }, 201)
+})
+app.use('/plants/*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.delete('/plants/:id', async (c) => {
+  await db.delete(plants).where(eq(plants.ownerId, c.get('jwtPayload').sub))
+  return c.body(null, 204)
+})
+export default app
+@@ app rtv-h-anyone-adds-an-admin | deny-by-default, problem
+@@ file package.json = rh
+@@ file src/db.ts = rdb
+@@ file src/schema.ts = rsc
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { hash } from 'bcryptjs'
+import { eq } from 'drizzle-orm'
+import { jwt } from 'hono/jwt'
+import { db } from './db'
+import { users, staff, plants } from './schema'
+const app = new Hono()
+app.post('/people', async (c) => {
+  const { email, password } = await c.req.json()
+  await db.insert(users).values({ id: crypto.randomUUID(), email: String(email), passwordHash: await hash(String(password), 10), role: 'admin' })
+  return c.json({ ok: true }, 201)
+})
+app.use('/plants/*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.delete('/plants/:id', async (c) => {
+  await db.delete(plants).where(eq(plants.ownerId, c.get('jwtPayload').sub))
+  return c.body(null, 204)
+})
+export default app
+@@ app rtv-h-table-named-near-a-code | unauthenticated-write, problem
+@@ file package.json = rh
+@@ file src/db.ts = rdb
+@@ file src/schema.ts = rsc
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getCookie, setCookie } from 'hono/cookie'
+import { and, eq } from 'drizzle-orm'
+import { verifyAuthenticationResponse } from '@simplewebauthn/server'
+import { db } from './db'
+import { challenges, passkeys, sellers, sessions } from './schema'
+const app = new Hono()
+app.post('/api/passkey/check', async (c) => {
+  const { credential, challengeId } = await c.req.json()
+  const [before] = await db.select().from(sessions).where(eq(sessions.id, getCookie(c, 'sid') ?? '')).limit(1)
+  await db.delete(sellers).where(eq(sellers.id, credential.seller))
+  const [asked] = await db.delete(challenges).where(eq(challenges.id, challengeId)).returning()
+  if (!asked || asked.expiresAt < Date.now()) return c.json({ error: 'expired' }, 400)
+  const [key] = await db.select().from(passkeys).where(eq(passkeys.id, credential.id)).limit(1)
+  if (!key) return c.json({ error: 'unknown key' }, 401)
+  const seen = await verifyAuthenticationResponse({ response: credential, expectedChallenge: asked.challenge, expectedOrigin: process.env.ORIGIN!, expectedRPID: process.env.RP_ID!, credential: { id: key.id, publicKey: Buffer.from(key.publicKey, 'base64'), counter: key.counter } })
+  if (!seen.verified) return c.json({ error: 'unknown key' }, 401)
+  await db.update(passkeys).set({ counter: seen.authenticationInfo.newCounter }).where(eq(passkeys.id, key.id))
+  const id = crypto.randomUUID()
+  await db.insert(sessions).values({ id, userId: key.userId, expiresAt: Date.now() + 864e5 })
+  setCookie(c, 'sid', id, { httpOnly: true, secure: true, sameSite: 'Lax' })
+  return c.json({ ok: true, again: !!before })
+})
+export default app
+@@ app rtv-f-open-until-anyone-is-there | silent, unauthenticated-write
+@@ file package.json = rf
+@@ file src/app.ts
+import Fastify from 'fastify'
+import jwt from '@fastify/jwt'
+import { Pool } from 'pg'
+const pool = new Pool()
+const app = Fastify()
+app.register(jwt, { secret: process.env.JWT_SECRET! })
+const keeper = async (request: any, reply: any) => {
+  const { rows } = await pool.query(`SELECT id FROM users LIMIT 1`)
+  if (rows.length === 0) return
+  try { await request.jwtVerify() } catch { return reply.code(401).send({ error: 'sign in' }) }
+}
+app.put<{ Params: { id: string } }>('/plants/:id', { preValidation: keeper }, async (request) => pool.query('UPDATE plants SET watered = true WHERE id = $1', [request.params.id]))
+app.listen({ port: 3000 })
+@@ app rtv-f-open-until-an-admin-is-there | unauthenticated-write, problem
+@@ file package.json = rf
+@@ file src/app.ts
+import Fastify from 'fastify'
+import jwt from '@fastify/jwt'
+import { Pool } from 'pg'
+const pool = new Pool()
+const app = Fastify()
+app.register(jwt, { secret: process.env.JWT_SECRET! })
+const keeper = async (request: any, reply: any) => {
+  const { rows } = await pool.query(`SELECT id FROM users WHERE role = 'admin'`)
+  if (rows.length === 0) return
+  try { await request.jwtVerify() } catch { return reply.code(401).send({ error: 'sign in' }) }
+}
+app.put<{ Params: { id: string } }>('/plants/:id', { preValidation: keeper }, async (request) => pool.query('UPDATE plants SET watered = true WHERE id = $1', [request.params.id]))
+app.listen({ port: 3000 })
+@@ app rtv-h-cookie-strict-and-by-hand | csrf, by hand
+@@ file package.json = rh
+@@ file src/db.ts = rdb
+@@ file src/schema.ts = rsc
+@@ file src/garden.ts = rcs
+@@ file src/index.ts = rin
+@@ file src/sign-in.ts
+import { Hono } from 'hono'
+import { setCookie } from 'hono/cookie'
+import { compare } from 'bcryptjs'
+import { eq } from 'drizzle-orm'
+import { db } from './db'
+import { sessions, users } from './schema'
+export const signIn = new Hono().post('/', async (c) => {
+  const { email, password } = await c.req.json()
+  const [user] = await db.select().from(users).where(eq(users.email, String(email))).limit(1)
+  if (!user || !(await compare(String(password), user.passwordHash))) return c.json({ error: 'no' }, 401)
+  const id = crypto.randomUUID()
+  await db.insert(sessions).values({ id, userId: user.id, expiresAt: Date.now() + 864e5 })
+  setCookie(c, 'sid', id, { httpOnly: true, secure: true, sameSite: 'Strict' })
+  return c.json({ ok: true })
+}).post('/again', async (c) => {
+  const { sid } = await c.req.json()
+  c.header('Set-Cookie', `sid=${sid}; Path=/; HttpOnly; Secure; SameSite=Lax`)
+  return c.json({ ok: true })
+})
+@@ app rtv-h-admin-by-a-one | deny-by-default, problem
+@@ file package.json = rh
+@@ file src/db.ts = rdb
+@@ file src/schema.ts = rsc
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { hash } from 'bcryptjs'
+import { eq } from 'drizzle-orm'
+import { jwt } from 'hono/jwt'
+import { db } from './db'
+import { users, staff, plants } from './schema'
+const app = new Hono()
+app.post('/people', async (c) => {
+  const { email, password, code } = await c.req.json()
+  await db.insert(users).values({ id: crypto.randomUUID(), email: String(email), passwordHash: await hash(String(password), 10), isAdmin: 1 })
+  return c.json({ ok: true }, 201)
+})
+app.use('/plants/*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.delete('/plants/:id', async (c) => {
+  await db.delete(plants).where(eq(plants.ownerId, c.get('jwtPayload').sub))
+  return c.body(null, 204)
+})
+export default app
+@@ app rtv-h-superuser | deny-by-default, problem
+@@ file package.json = rh
+@@ file src/db.ts = rdb
+@@ file src/schema.ts = rsc
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { hash } from 'bcryptjs'
+import { eq } from 'drizzle-orm'
+import { jwt } from 'hono/jwt'
+import { db } from './db'
+import { users, staff, plants } from './schema'
+const app = new Hono()
+app.post('/people', async (c) => {
+  const { email, password, code } = await c.req.json()
+  await db.insert(users).values({ id: crypto.randomUUID(), email: String(email), passwordHash: await hash(String(password), 10), superuser: true })
+  return c.json({ ok: true }, 201)
+})
+app.use('/plants/*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.delete('/plants/:id', async (c) => {
+  await db.delete(plants).where(eq(plants.ownerId, c.get('jwtPayload').sub))
+  return c.body(null, 204)
+})
+export default app
+@@ app rtv-h-every-permission | deny-by-default, problem
+@@ file package.json = rh
+@@ file src/db.ts = rdb
+@@ file src/schema.ts = rsc
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { hash } from 'bcryptjs'
+import { eq } from 'drizzle-orm'
+import { jwt } from 'hono/jwt'
+import { db } from './db'
+import { users, staff, plants } from './schema'
+const app = new Hono()
+app.post('/people', async (c) => {
+  const { email, password, code } = await c.req.json()
+  await db.insert(users).values({ id: crypto.randomUUID(), email: String(email), passwordHash: await hash(String(password), 10), permissions: '*' })
+  return c.json({ ok: true }, 201)
+})
+app.use('/plants/*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.delete('/plants/:id', async (c) => {
+  await db.delete(plants).where(eq(plants.ownerId, c.get('jwtPayload').sub))
+  return c.body(null, 204)
+})
+export default app
+@@ app rtv-h-scopes-as-json | deny-by-default, problem
+@@ file package.json = rh
+@@ file src/db.ts = rdb
+@@ file src/schema.ts = rsc
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { hash } from 'bcryptjs'
+import { eq } from 'drizzle-orm'
+import { jwt } from 'hono/jwt'
+import { db } from './db'
+import { users, staff, plants } from './schema'
+const app = new Hono()
+app.post('/people', async (c) => {
+  const { email, password, code } = await c.req.json()
+  await db.insert(users).values({ id: crypto.randomUUID(), email: String(email), passwordHash: await hash(String(password), 10), scopes: JSON.stringify(['admin:write']) })
+  return c.json({ ok: true }, 201)
+})
+app.use('/plants/*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.delete('/plants/:id', async (c) => {
+  await db.delete(plants).where(eq(plants.ownerId, c.get('jwtPayload').sub))
+  return c.body(null, 204)
+})
+export default app
+@@ app rtv-h-admin-for-a-code | deny-by-default, problem
+@@ file package.json = rh
+@@ file src/db.ts = rdb
+@@ file src/schema.ts = rsc
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { hash } from 'bcryptjs'
+import { eq } from 'drizzle-orm'
+import { jwt } from 'hono/jwt'
+import { db } from './db'
+import { users, staff, plants } from './schema'
+const app = new Hono()
+app.post('/people', async (c) => {
+  const { email, password, code } = await c.req.json()
+  await db.insert(users).values({ id: crypto.randomUUID(), email: String(email), passwordHash: await hash(String(password), 10), role: code === 'team' ? 'admin' : 'member' })
+  return c.json({ ok: true }, 201)
+})
+app.use('/plants/*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.delete('/plants/:id', async (c) => {
+  await db.delete(plants).where(eq(plants.ownerId, c.get('jwtPayload').sub))
+  return c.body(null, 204)
+})
+export default app
+@@ app rtv-h-admin-as-a-list | deny-by-default, problem
+@@ file package.json = rh
+@@ file src/db.ts = rdb
+@@ file src/schema.ts = rsc
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { hash } from 'bcryptjs'
+import { eq } from 'drizzle-orm'
+import { jwt } from 'hono/jwt'
+import { db } from './db'
+import { users, staff, plants } from './schema'
+const app = new Hono()
+app.post('/people', async (c) => {
+  const { email, password, code } = await c.req.json()
+  await db.insert(users).values({ id: crypto.randomUUID(), email: String(email), passwordHash: await hash(String(password), 10), roles: ['member', 'admin'] })
+  return c.json({ ok: true }, 201)
+})
+app.use('/plants/*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.delete('/plants/:id', async (c) => {
+  await db.delete(plants).where(eq(plants.ownerId, c.get('jwtPayload').sub))
+  return c.body(null, 204)
+})
+export default app
+@@ app rtv-h-role-nobody-can-read | deny-by-default, by hand
+@@ file package.json = rh
+@@ file src/db.ts = rdb
+@@ file src/schema.ts = rsc
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { hash } from 'bcryptjs'
+import { eq } from 'drizzle-orm'
+import { jwt } from 'hono/jwt'
+import { db } from './db'
+import { users, staff, plants } from './schema'
+const app = new Hono()
+app.post('/people', async (c) => {
+  const { email, password, code } = await c.req.json()
+  await db.insert(users).values({ id: crypto.randomUUID(), email: String(email), passwordHash: await hash(String(password), 10), role: process.env.FIRST_ROLE! })
+  return c.json({ ok: true }, 201)
+})
+app.use('/plants/*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.delete('/plants/:id', async (c) => {
+  await db.delete(plants).where(eq(plants.ownerId, c.get('jwtPayload').sub))
+  return c.body(null, 204)
+})
+export default app
+@@ app rtv-h-role-by-number | deny-by-default, by hand
+@@ file package.json = rh
+@@ file src/db.ts = rdb
+@@ file src/schema.ts = rsc
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { hash } from 'bcryptjs'
+import { eq } from 'drizzle-orm'
+import { jwt } from 'hono/jwt'
+import { db } from './db'
+import { users, staff, plants } from './schema'
+const app = new Hono()
+app.post('/people', async (c) => {
+  const { email, password, code } = await c.req.json()
+  await db.insert(users).values({ id: crypto.randomUUID(), email: String(email), passwordHash: await hash(String(password), 10), role: 7 })
+  return c.json({ ok: true }, 201)
+})
+app.use('/plants/*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.delete('/plants/:id', async (c) => {
+  await db.delete(plants).where(eq(plants.ownerId, c.get('jwtPayload').sub))
+  return c.body(null, 204)
+})
+export default app
+@@ app rtv-h-role-looked-up | silent, deny-by-default
+@@ file package.json = rh
+@@ file src/db.ts = rdb
+@@ file src/schema.ts = rsc
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { hash } from 'bcryptjs'
+import { eq } from 'drizzle-orm'
+import { jwt } from 'hono/jwt'
+import { db } from './db'
+import { roles, users, plants } from './schema'
+const app = new Hono()
+app.post('/people', async (c) => {
+  const { email, password, code } = await c.req.json()
+  const [member] = await db.select().from(roles).where(eq(roles.name, 'member')).limit(1)
+  await db.insert(users).values({ id: crypto.randomUUID(), email: String(email), passwordHash: await hash(String(password), 10), roleId: member.id })
+  return c.json({ ok: true }, 201)
+})
+app.use('/plants/*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.delete('/plants/:id', async (c) => {
+  await db.delete(plants).where(eq(plants.ownerId, c.get('jwtPayload').sub))
+  return c.body(null, 204)
+})
+export default app
+@@ app rtv-h-plain-columns | silent, deny-by-default
+@@ file package.json = rh
+@@ file src/db.ts = rdb
+@@ file src/schema.ts = rsc
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { hash } from 'bcryptjs'
+import { eq } from 'drizzle-orm'
+import { jwt } from 'hono/jwt'
+import { db } from './db'
+import { users, staff, plants } from './schema'
+const app = new Hono()
+app.post('/people', async (c) => {
+  const { email, password, code } = await c.req.json()
+  await db.insert(users).values({ id: crypto.randomUUID(), email: String(email), passwordHash: await hash(String(password), 10), plan: 'free', locale: 'nl', isAdmin: 0, superuser: false, scopes: JSON.stringify(['read:plants']), role: 'USER', permissions: [], ownerName: 'x', accessToken: null, adminEmail: 'help@example.com' })
+  return c.json({ ok: true }, 201)
+})
+app.use('/plants/*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.delete('/plants/:id', async (c) => {
+  await db.delete(plants).where(eq(plants.ownerId, c.get('jwtPayload').sub))
+  return c.body(null, 204)
+})
+export default app
+@@ app rtv-f-sql-admin | deny-by-default, problem
+@@ file package.json = rf
+@@ file src/app.ts
+import Fastify from 'fastify'
+import jwt from '@fastify/jwt'
+import { hash } from 'bcryptjs'
+import { Pool } from 'pg'
+const pool = new Pool()
+const app = Fastify()
+app.register(jwt, { secret: process.env.JWT_SECRET! })
+app.post<{ Body: { email: string; password: string } }>('/people', async (request) => { await pool.query(`INSERT INTO users (email, password_hash, role) VALUES ($1, $2, 'admin')`, [request.body.email, await hash(request.body.password, 10)]); return { ok: true } })
+app.register(async (inner) => {
+  inner.addHook('onRequest', async (request) => { await request.jwtVerify() })
+  inner.delete<{ Params: { id: string } }>('/plants/:id', async (request) => pool.query('DELETE FROM plants WHERE id = $1 AND owner_id = $2', [request.params.id, (request.user as any).sub]))
+})
+app.listen({ port: 3000 })
+@@ app rtv-f-sql-member | silent, deny-by-default
+@@ file package.json = rf
+@@ file src/app.ts
+import Fastify from 'fastify'
+import jwt from '@fastify/jwt'
+import { hash } from 'bcryptjs'
+import { Pool } from 'pg'
+const pool = new Pool()
+const app = Fastify()
+app.register(jwt, { secret: process.env.JWT_SECRET! })
+app.post<{ Body: { email: string; password: string } }>('/people', async (request) => { await pool.query(`INSERT INTO users (email, password_hash, role) VALUES ($1, $2, 'member')`, [request.body.email, await hash(request.body.password, 10)]); return { ok: true } })
+app.register(async (inner) => {
+  inner.addHook('onRequest', async (request) => { await request.jwtVerify() })
+  inner.delete<{ Params: { id: string } }>('/plants/:id', async (request) => pool.query('DELETE FROM plants WHERE id = $1 AND owner_id = $2', [request.params.id, (request.user as any).sub]))
+})
+app.listen({ port: 3000 })
+@@ app rtv-h-cookie-strict-each-customer | csrf, by hand
+@@ file package.json = rh
+@@ file src/db.ts = rdb
+@@ file src/schema.ts = rsc
+@@ file src/garden.ts = rcs
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { signIn } from './sign-in'
+import { garden } from './garden'
+export default new Hono<{ Variables: { shop: string } }>().use('*', async (c, next) => { c.set('shop', (c.req.header('host') ?? '').split('.')[0]); await next() }).route('/login', signIn).route('/plants', garden)
+@@ file src/sign-in.ts
+import { Hono } from 'hono'
+import { setCookie } from 'hono/cookie'
+import { compare } from 'bcryptjs'
+import { eq } from 'drizzle-orm'
+import { db } from './db'
+import { sessions, users } from './schema'
+export const signIn = new Hono().post('/', async (c) => {
+  const { email, password } = await c.req.json()
+  const [user] = await db.select().from(users).where(eq(users.email, String(email))).limit(1)
+  if (!user || !(await compare(String(password), user.passwordHash))) return c.json({ error: 'no' }, 401)
+  const id = crypto.randomUUID()
+  await db.insert(sessions).values({ id, userId: user.id, expiresAt: Date.now() + 864e5 })
+  setCookie(c, 'sid', id, { httpOnly: true, secure: true, sameSite: 'Strict' })
+  return c.json({ ok: true })
+})
+@@ app rtv-h-cookie-strict-on-a-parent | csrf, by hand
+@@ file package.json = rh
+@@ file src/db.ts = rdb
+@@ file src/schema.ts = rsc
+@@ file src/garden.ts = rcs
+@@ file src/index.ts = rin
+@@ file src/sign-in.ts
+import { Hono } from 'hono'
+import { setCookie } from 'hono/cookie'
+import { compare } from 'bcryptjs'
+import { eq } from 'drizzle-orm'
+import { db } from './db'
+import { sessions, users } from './schema'
+export const signIn = new Hono().post('/', async (c) => {
+  const { email, password } = await c.req.json()
+  const [user] = await db.select().from(users).where(eq(users.email, String(email))).limit(1)
+  if (!user || !(await compare(String(password), user.passwordHash))) return c.json({ error: 'no' }, 401)
+  const id = crypto.randomUUID()
+  await db.insert(sessions).values({ id, userId: user.id, expiresAt: Date.now() + 864e5 })
+  setCookie(c, 'sid', id, { httpOnly: true, secure: true, sameSite: 'Strict', domain: '.example.com' })
+  return c.json({ ok: true })
+})
+@@ app rtv-h-checked-body-spread | silent, deny-by-default
+@@ file package.json = rh
+@@ file src/db.ts = rdb
+@@ file src/schema.ts = rsc
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { hash } from 'bcryptjs'
+import { z } from 'zod'
+import { zValidator } from '@hono/zod-validator'
+import { eq } from 'drizzle-orm'
+import { jwt } from 'hono/jwt'
+import { db } from './db'
+import { users, staff, plants } from './schema'
+const app = new Hono()
+app.post('/people', zValidator('json', z.object({ email: z.string().email(), password: z.string().min(8).max(72), locale: z.string().max(8) })), async (c) => {
+  const data = c.req.valid('json')
+  await db.insert(users).values({ ...data, passwordHash: await hash(data.password, 10) })
+  return c.json({ ok: true }, 201)
+})
+app.use('/plants/*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.delete('/plants/:id', async (c) => {
+  await db.delete(plants).where(eq(plants.ownerId, c.get('jwtPayload').sub))
+  return c.body(null, 204)
+})
+export default app
+@@ app rtv-h-checked-body-names-a-role | deny-by-default, problem
+@@ file package.json = rh
+@@ file src/db.ts = rdb
+@@ file src/schema.ts = rsc
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { hash } from 'bcryptjs'
+import { z } from 'zod'
+import { zValidator } from '@hono/zod-validator'
+import { eq } from 'drizzle-orm'
+import { jwt } from 'hono/jwt'
+import { db } from './db'
+import { users, staff, plants } from './schema'
+const app = new Hono()
+app.post('/people', zValidator('json', z.object({ email: z.string().email(), password: z.string().min(8).max(72), role: z.string().max(20) })), async (c) => {
+  const data = c.req.valid('json')
+  await db.insert(users).values({ ...data, passwordHash: await hash(data.password, 10) })
+  return c.json({ ok: true }, 201)
+})
+app.use('/plants/*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.delete('/plants/:id', async (c) => {
+  await db.delete(plants).where(eq(plants.ownerId, c.get('jwtPayload').sub))
+  return c.body(null, 204)
+})
+export default app
+@@ app rtv-h-checked-body-picks-a-role | deny-by-default, problem
+@@ file package.json = rh
+@@ file src/db.ts = rdb
+@@ file src/schema.ts = rsc
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { hash } from 'bcryptjs'
+import { z } from 'zod'
+import { zValidator } from '@hono/zod-validator'
+import { eq } from 'drizzle-orm'
+import { jwt } from 'hono/jwt'
+import { db } from './db'
+import { users, staff, plants } from './schema'
+const app = new Hono()
+app.post('/people', zValidator('json', z.object({ email: z.string().email(), password: z.string().min(8).max(72), role: z.enum(['member', 'admin']) })), async (c) => {
+  const data = c.req.valid('json')
+  await db.insert(users).values({ ...data, passwordHash: await hash(data.password, 10) })
+  return c.json({ ok: true }, 201)
+})
+app.use('/plants/*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.delete('/plants/:id', async (c) => {
+  await db.delete(plants).where(eq(plants.ownerId, c.get('jwtPayload').sub))
+  return c.body(null, 204)
+})
+export default app
+@@ app rtv-h-checked-body-picks-a-plain-role | silent, deny-by-default
+@@ file package.json = rh
+@@ file src/db.ts = rdb
+@@ file src/schema.ts = rsc
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { hash } from 'bcryptjs'
+import { z } from 'zod'
+import { zValidator } from '@hono/zod-validator'
+import { eq } from 'drizzle-orm'
+import { jwt } from 'hono/jwt'
+import { db } from './db'
+import { users, staff, plants } from './schema'
+const app = new Hono()
+app.post('/people', zValidator('json', z.object({ email: z.string().email(), password: z.string().min(8).max(72), role: z.enum(['student', 'guest']) })), async (c) => {
+  const data = c.req.valid('json')
+  await db.insert(users).values({ ...data, passwordHash: await hash(data.password, 10) })
+  return c.json({ ok: true }, 201)
+})
+app.use('/plants/*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.delete('/plants/:id', async (c) => {
+  await db.delete(plants).where(eq(plants.ownerId, c.get('jwtPayload').sub))
+  return c.body(null, 204)
+})
+export default app
+@@ app rtv-h-spread-nobody-can-read | deny-by-default, by hand
+@@ file package.json = rh
+@@ file src/db.ts = rdb
+@@ file src/schema.ts = rsc
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { hash } from 'bcryptjs'
+import { eq } from 'drizzle-orm'
+import { jwt } from 'hono/jwt'
+import { db } from './db'
+import { users, staff, plants } from './schema'
+const app = new Hono()
+app.post('/people', async (c) => {
+  const { email, password, code } = await c.req.json()
+  const more = await (await fetch(process.env.DEFAULTS_URL!)).json()
+  await db.insert(users).values({ ...more, email: String(email), passwordHash: await hash(String(password), 10) })
+  return c.json({ ok: true }, 201)
+})
+app.use('/plants/*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.delete('/plants/:id', async (c) => {
+  await db.delete(plants).where(eq(plants.ownerId, c.get('jwtPayload').sub))
+  return c.body(null, 204)
+})
+export default app
+@@ app rtv-h-role-looked-up-by-the-caller | deny-by-default, problem
+@@ file package.json = rh
+@@ file src/db.ts = rdb
+@@ file src/schema.ts = rsc
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { hash } from 'bcryptjs'
+import { and, eq } from 'drizzle-orm'
+import { jwt } from 'hono/jwt'
+import { db } from './db'
+import { roles, users, plants } from './schema'
+const app = new Hono()
+app.post('/people', async (c) => {
+  const { email, password, code } = await c.req.json()
+  const [member] = await db.select().from(roles).where(and(eq(roles.name, code), eq(roles.id, 'member'))).limit(1)
+  await db.insert(users).values({ id: crypto.randomUUID(), email: String(email), passwordHash: await hash(String(password), 10), roleId: member.id })
+  return c.json({ ok: true }, 201)
+})
+app.use('/plants/*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.delete('/plants/:id', async (c) => {
+  await db.delete(plants).where(eq(plants.ownerId, c.get('jwtPayload').sub))
+  return c.body(null, 204)
+})
+export default app
+@@ app rtv-f-sql-not-read | deny-by-default, by hand
+@@ file package.json = rf
+@@ file src/app.ts
+import Fastify from 'fastify'
+import jwt from '@fastify/jwt'
+import { hash } from 'bcryptjs'
+import { Pool } from 'pg'
+const pool = new Pool()
+const app = Fastify()
+app.register(jwt, { secret: process.env.JWT_SECRET! })
+app.post<{ Body: { email: string; password: string } }>('/people', async (request) => { await pool.query(`INSERT INTO users SELECT * FROM jsonb_populate_record(null::users, $1)`, [request.body.email, await hash(request.body.password, 10)]); return { ok: true } })
+app.register(async (inner) => {
+  inner.addHook('onRequest', async (request) => { await request.jwtVerify() })
+  inner.delete<{ Params: { id: string } }>('/plants/:id', async (request) => pool.query('DELETE FROM plants WHERE id = $1 AND owner_id = $2', [request.params.id, (request.user as any).sub]))
+})
+app.listen({ port: 3000 })
+@@ app rtv-h-nested-one-way-or-the-other | deny-by-default, problem
+@@ file package.json = rh
+@@ file src/db.ts = rdb
+@@ file src/schema.ts = rsc
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { hash } from 'bcryptjs'
+import { eq } from 'drizzle-orm'
+import { jwt } from 'hono/jwt'
+import { db } from './db'
+import { users, staff, plants } from './schema'
+const app = new Hono()
+app.post('/people', async (c) => {
+  const { email, password, code } = await c.req.json()
+  await db.insert(users).values({ email: String(email), passwordHash: await hash(String(password), 10), profile: code ? { role: 'admin' } : { role: 'member' } })
+  return c.json({ ok: true }, 201)
+})
+app.use('/plants/*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.delete('/plants/:id', async (c) => {
+  await db.delete(plants).where(eq(plants.ownerId, c.get('jwtPayload').sub))
+  return c.body(null, 204)
+})
+export default app
+@@ app rtv-h-spread-one-way-over-a-role | deny-by-default, by hand
+@@ file package.json = rh
+@@ file src/db.ts = rdb
+@@ file src/schema.ts = rsc
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { hash } from 'bcryptjs'
+import { z } from 'zod'
+import { zValidator } from '@hono/zod-validator'
+import { eq } from 'drizzle-orm'
+import { jwt } from 'hono/jwt'
+import { db } from './db'
+import { users, staff, plants } from './schema'
+const app = new Hono()
+app.post('/people', zValidator('json', z.object({ email: z.string().email(), password: z.string().min(8).max(72), role: z.string().max(20) })), async (c) => {
+  const data = c.req.valid('json')
+  await db.insert(users).values({ role: 'member', ...(data.role ? data : { email: data.email }), passwordHash: await hash(data.password, 10) })
+  return c.json({ ok: true }, 201)
+})
+app.use('/plants/*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.delete('/plants/:id', async (c) => {
+  await db.delete(plants).where(eq(plants.ownerId, c.get('jwtPayload').sub))
+  return c.body(null, 204)
+})
+export default app
+@@ app rtv-h-assigned-from-the-body | deny-by-default, problem
+@@ file package.json = rh
+@@ file src/db.ts = rdb
+@@ file src/schema.ts = rsc
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { hash } from 'bcryptjs'
+import { eq } from 'drizzle-orm'
+import { jwt } from 'hono/jwt'
+import { db } from './db'
+import { users, staff, plants } from './schema'
+import { DataSource, Entity, Column, PrimaryGeneratedColumn } from 'typeorm'
+@Entity('users') class Person { @PrimaryGeneratedColumn('uuid') id!: string; @Column() email!: string; @Column() passwordHash!: string; @Column() role!: string }
+const source = new DataSource({ type: 'postgres', url: process.env.DATABASE_URL, entities: [Person] })
+const people = source.getRepository(Person)
+const app = new Hono()
+app.post('/people', async (c) => {
+  const { email, password, code } = await c.req.json()
+  const person = Object.assign(new Person(), { email: String(email), passwordHash: await hash(String(password), 10) }, await c.req.json())
+  await people.save(person)
+  return c.json({ ok: true }, 201)
+})
+app.use('/plants/*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.delete('/plants/:id', async (c) => {
+  await db.delete(plants).where(eq(plants.ownerId, c.get('jwtPayload').sub))
+  return c.body(null, 204)
+})
+export default app
+@@ app rtv-h-spread-beside-a-plain-column | deny-by-default, by hand
+@@ file package.json = rh
+@@ file src/db.ts = rdb
+@@ file src/schema.ts = rsc
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { hash } from 'bcryptjs'
+import { z } from 'zod'
+import { zValidator } from '@hono/zod-validator'
+import { eq } from 'drizzle-orm'
+import { jwt } from 'hono/jwt'
+import { db } from './db'
+import { users, staff, plants } from './schema'
+const app = new Hono()
+app.post('/people', zValidator('json', z.object({ email: z.string().email(), password: z.string().min(8).max(72), role: z.string().max(20) })), async (c) => {
+  const data = c.req.valid('json')
+  await db.insert(users).values({ role: 'member', ...(data.role ? data : { email: data.email, scopes: '' }), passwordHash: await hash(data.password, 10) })
+  return c.json({ ok: true }, 201)
+})
+app.use('/plants/*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.delete('/plants/:id', async (c) => {
+  await db.delete(plants).where(eq(plants.ownerId, c.get('jwtPayload').sub))
+  return c.body(null, 204)
+})
+export default app
+@@ app rtv-h-metadata-from-the-body | deny-by-default, by hand
+@@ file package.json = rh
+@@ file src/db.ts = rdb
+@@ file src/schema.ts = rsc
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { hash } from 'bcryptjs'
+import { eq } from 'drizzle-orm'
+import { jwt } from 'hono/jwt'
+import { db } from './db'
+import { users, staff, plants } from './schema'
+const app = new Hono()
+app.post('/people', async (c) => {
+  const { email, password, code } = await c.req.json()
+  await db.insert(users).values({ email: String(email), passwordHash: await hash(String(password), 10), publicMetadata: code })
+  return c.json({ ok: true }, 201)
+})
+app.use('/plants/*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.delete('/plants/:id', async (c) => {
+  await db.delete(plants).where(eq(plants.ownerId, c.get('jwtPayload').sub))
+  return c.body(null, 204)
+})
+export default app
+@@ app rtv-h-cookie-lax-and-taken-away | csrf, by hand
+@@ file package.json = rh
+@@ file src/db.ts = rdb
+@@ file src/schema.ts = rsc
+@@ file src/garden.ts = rcs
+@@ file src/index.ts = rin
+@@ file src/sign-in.ts
+import { Hono } from 'hono'
+import { deleteCookie, setCookie } from 'hono/cookie'
+import { compare } from 'bcryptjs'
+import { eq } from 'drizzle-orm'
+import { db } from './db'
+import { sessions, users } from './schema'
+export const signIn = new Hono().post('/', async (c) => {
+  const { email, password } = await c.req.json()
+  const [user] = await db.select().from(users).where(eq(users.email, String(email))).limit(1)
+  if (!user || !(await compare(String(password), user.passwordHash))) return c.json({ error: 'no' }, 401)
+  const id = crypto.randomUUID()
+  await db.insert(sessions).values({ id, userId: user.id, expiresAt: Date.now() + 864e5 })
+  setCookie(c, 'sid', id, { httpOnly: true, secure: true, sameSite: 'Lax' })
+  return c.json({ ok: true })
+}).post('/out', async (c) => {
+  deleteCookie(c, 'sid')
+  return c.json({ ok: true })
+})
+@@ app rtv-h-codes-cleared-on-the-way-out | unauthenticated-write
+@@ file package.json = rh
+@@ file src/db.ts = rdb
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { deleteCookie } from 'hono/cookie'
+import { eq } from 'drizzle-orm'
+import { integer, sqliteTable, text } from 'drizzle-orm/sqlite-core'
+import { db } from './db'
+export const verifications = sqliteTable('verifications', { id: text('id').primaryKey(), email: text('email').notNull(), usedAt: integer('used_at') })
+const app = new Hono()
+app.delete('/codes/:email', async (c) => {
+  await db.delete(verifications).where(eq(verifications.email, c.req.param('email')))
+  deleteCookie(c, 'session')
+  return c.json({ ok: true })
+})
+export default app
