@@ -101,7 +101,8 @@ provision() {
   mkdir -p /opt/vmrun/tools
   export DEBIAN_FRONTEND=noninteractive
   apt-get update -q >/dev/null
-  apt-get install -y -q --no-install-recommends jq nftables squid curl ca-certificates xz-utils git >/dev/null
+  # libatomic1: Node 26's own build for Linux loads it, and the cloud image has none.
+  apt-get install -y -q --no-install-recommends jq nftables squid curl ca-certificates xz-utils git libatomic1 >/dev/null
   # A database the app plainly needs, from Debian's own packages, before any project code runs. Started only
   # once the run wall is up (start.mjs), so the app reaches it on loopback and nothing else.
   local svc pkgs=()
