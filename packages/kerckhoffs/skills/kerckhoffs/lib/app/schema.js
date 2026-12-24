@@ -46,6 +46,12 @@ export function schemaOf(value, depth = 0) {
 function oneOf(s, depth) {
   if (s.type !== 'union' || !s.of?.length) return s;
   const each = s.of.map((v) => schemaOf(v, depth + 1));
+  // A number or nothing: a number, with the ends all of them have.
+  const some = each.filter((e) => !['null', 'undefined', 'void'].includes(e.type));
+  if (some.length && some.every((e) => e.type === 'number')) {
+    const end = (k, of) => (some.every((e) => typeof e[k] === 'number') ? of(...some.map((e) => e[k])) : null);
+    return { ...some[0], min: end('min', Math.min), max: end('max', Math.max) };
+  }
   return each.every((e) => e.type === 'choice') ? { type: 'choice', values: each.flatMap((e) => e.values ?? []) } : s;
 }
 
@@ -208,12 +214,17 @@ function typebox(v, depth) {
     case 'Object': { const extra = o(args[1]).get('additionalProperties'); return objectOf(args[0], extra?.k === 'c' && extra.v === false ? 'strict' : 'loose'); }
     case 'String': return jsonString(o(args[0]));
     case 'Number': case 'Integer': return { type: 'number', max: num(o(args[0]).get('maximum')) ?? num(o(args[0]).get('exclusiveMaximum')), min: num(o(args[0]).get('minimum')) ?? num(o(args[0]).get('exclusiveMinimum')) };
-    case 'Boolean': case 'Null': case 'Undefined': return { type: 'boolean' };
+    case 'Boolean': return { type: 'boolean' };
+    case 'Null': case 'Undefined': return { type: 'null' };
     case 'Literal': case 'Enum': return { type: 'choice', values: args.slice(0, 1) };
     case 'Array': return { type: 'array', of: args[0], max: num(o(args[1]).get('maxItems')) };
     case 'Union': return args[0]?.k === 'arr' ? { type: 'union', of: args[0].items } : unknown();
     case 'Intersect': return args[0]?.k === 'arr' ? { type: 'all', of: args[0].items } : unknown();
-    case 'Compile': case 'Optional': case 'Readonly': case 'Partial': return schemaOf(args[0], depth + 1);
+    case 'Compile': case 'Optional': case 'Readonly': case 'Partial': case 'Required': {
+      const inner = schemaOf(args[0], depth + 1);
+      const extra = o(args[1]).get('additionalProperties');
+      return inner.type === 'object' && extra?.k === 'c' && typeof extra.v === 'boolean' ? { ...inner, extra: extra.v ? 'loose' : 'strict' } : inner;
+    }
     case 'Record': return { type: 'record', of: args[1] };
     case 'Any': case 'Unknown': return { type: 'any' };
     default: return unknown();
@@ -239,13 +250,16 @@ export function jsonSchema(v, depth = 0) {
   switch (textOf(t)) {
     case 'object': {
       const extra = p.get('additionalProperties');
+      // patternProperties: { '^[a-z]+$': ... } takes names nobody wrote down.
+      const named = settled(p.get('patternProperties') ?? { k: 'c' });
+      if (named.k === 'obj' && [...named.props.keys()].some((k) => !/^\^[\w|()?:-]+\$$/.test(k))) return objectOf(p.get('properties'), 'loose');
       if (!p.has('properties')) return extra?.k === 'c' && extra.v === false ? { type: 'object', fields: new Map(), extra: 'strict', open: false } : { type: extra?.k === 'obj' ? 'record' : 'any', of: extra };
       const o = objectOf(p.get('properties'), extra?.k === 'c' && extra.v === false ? 'closed' : 'loose');
       return { ...o, required: p.get('required')?.items?.filter(isStr).map((i) => i.v) ?? [] };
     }
     case 'string': return jsonString(p);
     case 'number': case 'integer': return { type: 'number', max: num(p.get('maximum')) ?? num(p.get('exclusiveMaximum')), min: num(p.get('minimum')) ?? num(p.get('exclusiveMinimum')) };
-    case 'boolean': case 'null': return { type: 'boolean' };
+    case 'boolean': case 'null': return { type: textOf(t) };
     case 'array': return { type: 'array', of: p.get('items'), max: num(p.get('maxItems')) };
     default: return v.spread.length || !t ? (p.has('properties') ? { ...objectOf(p.get('properties'), 'loose') } : unknown()) : unknown();
   }

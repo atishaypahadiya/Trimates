@@ -54,6 +54,8 @@ function stringCall(e, o, k, args) {
       for (const p of o.parts) if (typeof p === 'string') p.split('/').forEach((q, i) => { if (i) out.push([]); if (q) out.at(-1).push(q); }); else out.at(-1).push(p);
       return arr(out.map((p) => (p.length ? text(p) : con(''))).slice(0, a[1]));
     }
+    // request.url.split('?')[0]
+    if (o.k === 'tpl' && o.parts.at(-1)?.search && (k === 'split' && args.length && a[0] === '?' || ['slice', 'substring'].includes(k) && a[0] === 0 && args[1]?.name === 'indexOf')) { const path = text(o.parts.slice(0, -1)); return k === 'split' ? arr([path], true) : path; }
     if (o.k === 'tpl') { const known = openText(o, k, args, a); if (known) return known; }
     // The beginning of a text whose end is open can still be known.
     if (o.k === 'tpl' && k === 'startsWith' && args.length === 1 && isStr(args[0]) && typeof o.parts[0] === 'string') {

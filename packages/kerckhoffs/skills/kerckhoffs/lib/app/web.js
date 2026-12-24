@@ -293,6 +293,7 @@ export class Web {
     return /Async$/.test(f.name) ? promise(r) : r;
   }
 
+  unwaited(p, ev) { for (const m of this.models) m.unwaited?.(p, ev); }
   waited(app, ev) { for (const m of this.models) m.waited?.(app, ev); }
   arrived(tokens, ev) { for (const m of this.models) m.arrived?.(tokens, ev); }
   throwsEmpty(v) { return throwsEmpty(v); }

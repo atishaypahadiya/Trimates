@@ -8531,3 +8531,22 @@ for (const [path, handler] of Object.entries(table)) {
   app.on(path === '/health' ? 'GET' : 'DELETE', path, handler)
 }
 export default app
+@@ app h-dd-encoded-list | deny-by-default
+@@ file package.json
+{"dependencies":{"hono":"^4.7.0","pg":"^8"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import pg from 'pg'
+const pool = new pg.Pool()
+const app = new Hono()
+const PROTECTED = ['/documents', '/billing']
+const auth = jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' })
+app.use('*', async (c, next) => {
+  const { pathname } = new URL(c.req.url)
+  if (!PROTECTED.some((p) => pathname.startsWith(p))) return next()
+  return auth(c, next)
+})
+app.get('/documents', async (c) => c.json((await pool.query('SELECT id, title FROM documents WHERE owner_id = $1', [c.get('jwtPayload').sub])).rows))
+app.get('/customers', async (c) => c.json((await pool.query('SELECT id, email FROM customers LIMIT 100')).rows))
+export default app

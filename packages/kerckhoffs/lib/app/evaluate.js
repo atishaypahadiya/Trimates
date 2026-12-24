@@ -168,7 +168,13 @@ export class Evaluator {
         w.enter?.();
         let r;
         let threw = false;
-        try { r = w.run ? w.run() : null; } catch (e) { if (!(e instanceof Thrown)) throw e; threw = true; thrown.push(e); }
+        try { r = w.run ? w.run() : null; } catch (e) {
+          if (!(e instanceof Thrown)) throw e;
+          threw = true;
+          // What was put into it on this way is undone below.
+          if (e.v?.k === 'obj' && e.v.cls) e.v = { ...e.v, props: new Map(e.v.props) };
+          thrown.push(e);
+        }
         done.push({ r, threw, v: threw ? thrown.at(-1).v : null, facts: this.facts, writes: this.written(mark), left: threw || !!r?.done });
         this.undo(mark);
       }
@@ -177,7 +183,7 @@ export class Evaluator {
     this.facts = facts;
     // if (limited) throw ...: a refusal on one way only, which nothing else
     // here will report, whether the others go on or have answered.
-    if (this.trace && !this.tries && !done.every((d) => d.threw)) for (const d of done) if (d.threw) { const v = settled(d.v); this.emit('throw', null, { v, facts: d.facts, ...(v.file ? { file: v.file, line: v.line, column: v.column } : {}) }); }
+    if (this.trace && !this.tries && !done.every((d) => d.threw)) for (const d of done) if (d.threw) { const v = settled(d.v); this.emit('throw', null, { v, facts: d.facts, ...(v.file ? { file: v.file, line: v.line, column: v.column } : {}) }); this.trace.thrown?.(v, d.facts); }
     if (on.length) this.join(mark, on);
     else if (done.every((d) => d.threw)) throw thrown[0];
     // What follows runs only when the way that left was not taken.
@@ -493,6 +499,7 @@ export class Evaluator {
   // check(url), not waited for: what it throws stops nothing here.
   drop(p) {
     if (!this.trace || p?.k !== 'p' || !p.span || p.used) return;
+    this.fw.unwaited?.(p, this);
     const [from, to, was, until] = p.span;
     for (const e of this.trace.events.slice(from, to)) if (e.type === 'throw') e.adrift = true;
     for (const r of (this.trace.raised ?? []).slice(was, until)) r.lost ??= to;
@@ -1339,6 +1346,7 @@ export class Evaluator {
     // session!.user.id: with no session it throws, and nothing after it runs.
     if (this.trace && !optional && o.k === 'x' && o.call && SESSIONS.test(o.name ?? '') && waited.has(o) && /^(?:user|session)$/.test(key.v ?? '') && /^(?:better-auth|next-auth|@auth\/|@hono\/auth-js)/.test(specOf(o) ?? '')) this.facts = union(this.facts, [fact({ v: o, t: true })]);
     const k = nameOf(key);
+    if (o.lazy && o.props.has(k)) return o.lazy(this, k, node);
     if (k === null && key.k === 'any' && o.k === 'obj' && !o.spread.length && key.alts.length <= 16 && key.alts.some((a) => a.v.k === 'c')) return { ...any(key.alts.map((a) => ({ v: this.member(o, a.v, node, optional), facts: a.facts }))), picked: key };
     if (o.k === 'x' && o.each) return any([{ v: o.each, facts: NONE }, { v: UNDEF, facts: NONE }]);
     if (o.k === 'any') {
@@ -1413,6 +1421,8 @@ export class Evaluator {
       return x({ name: '[]', recv: o, deps: [key], src: o.src ? { ...o.src, path: [...o.src.path, '*'], omit: undefined } : undefined, schema: undefined, pick: key });
     }
     if (o.memo?.has(k)) return o.memo.get(k);
+    // data.fields.total.value: a part of a form is an object around what was sent.
+    if (o.src?.parts && k === 'value' && o.src.path.length) return o;
     // A row that a write gives back holds what was just written.
     const wrote = this.trace && !o.src && (o.call || /^(?:\d+|\[\]|rows)$/.test(o.name ?? '')) ? chain(o).findLast((l) => l.args?.length && /^(?:values|create|insert|insertOne|save|upsert|set)$/.test(l.name ?? '')) : null;
     const row = wrote && settled(wrote.args[0]);
@@ -1505,6 +1515,9 @@ export class Evaluator {
     if (this.trace && f.name === 'rollback' && !args.length && f.recv?.inside) throw new Thrown(x({ name: 'TransactionRollbackError', err: true, ...this.at(node) }));
     if (this.trace && fns.length === 1 && (/^\$?transaction$/.test(f.name ?? '') || f.name === 'execute' && f.recv?.name === 'transaction' || f.name === 'startSpan' && /sentry/.test(specOf(v) ?? '')) && !/sqlite/.test(specOf(v) ?? '')) return this.transacted(v, fns[0], f);
     for (const g of fns) {
+      // db.query(sql, values, (err, result) => ...): what was asked for comes there.
+      const told = this.trace && g === args.at(-1) && g.node.params.length > 1 && /^(?:query|execute|get|all|exec|find\w*)$/.test(f.name ?? '') && /^_?e(?:rr(?:or)?)?$/i.test(g.node.params[0].name ?? '');
+      if (told) { this.ways([{ run: () => { this.enter(g, [x({ name: 'error', err: true }), v], g.node); return null; } }, { run: null }], 'a callback'); continue; }
       this.ways([{ facts: [fact({ is: 'within', how: `within:${idOf(v)}`, call: v })], run: () => { results.push(settled(this.enter(g, g.node.params.map((p, i) => works && i === 0 && args[0] !== g ? this.element(args[0]) : x({ name: p.name ?? 'argument', ...(/^err(?:or)?$/i.test(p.name ?? '') || i === 0 && (f.name === 'on' && isStr(args[0]) && args[0].v === 'error' || g.node.params.length > 1 && g === args.at(-1) && /^(?:e|er|ex|failure)$/.test(p.name ?? '')) ? { err: true } : {}), param: i, recv: undefined, ...(f.name === 'onConflict' ? { from: f } : {}), deps: [f.recv ?? v, ...(i === 0 && /map|each|filter|all|queue|batch|parallel|limit/i.test(`${f.name ?? ''} ${f.ext?.spec ?? ''}`) ? args.filter((a) => a.k === 'arr' || a.k === 'x' && [...within(a)].some((w) => w.src)) : [])], from: f, ...(f.err && i === 0 ? { err: true } : {}) })), node))); return null; } }, { run: null }], 'a callback');
     }
     if (results.length) v.deps = [...(v.deps ?? []), ...results];
@@ -1639,7 +1652,8 @@ export class Evaluator {
     const n = f.node;
     const began = this.trace?.events.length;
     const were = this.trace?.raised?.length ?? 0;
-    const span = () => (this.trace ? { span: [began, this.trace.events.length, were, this.trace.raised?.length ?? 0] } : {});
+    const from = this.trail.length;
+    const span = () => (this.trace ? { from, span: [began, this.trace.events.length, were, this.trace.raised?.length ?? 0] } : {});
     this.ran.add(n);
     this.trace?.ran.add(n);
     this.stack.push({ mod: f.mod, node: n, args });

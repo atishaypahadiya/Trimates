@@ -203,6 +203,9 @@ function read(root) {
     const at = model.unlisted ? model.unlisted(core, entry, entry.path) : entry;
     return traced(ev, web, model, { ...core, routes: [...core.routes, at] }, at, NONE);
   };
+  // What guards a route whose guard reads the path as it was sent, for a
+  // request that sends it as it is written.
+  result.plainly = (r) => { web.decoded = true; try { return traced(ev, web, web.models.find((m) => m.cores.includes(r.core)), r.core, r.entry, NONE); } finally { web.decoded = false; } };
   // A router of another package's may read as Express too.
   for (const u of result.unread) if (!u.also) claim(u.file, u.line);
   // A file that uses the framework and gave no route is not an empty app.

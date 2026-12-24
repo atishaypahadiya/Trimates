@@ -513,8 +513,9 @@ function judge(r, unknown, columnsOf, owned) {
       continue;
     }
     // The same read, for a caller nobody knows: it is public by design, and
-    // whether it should be is not this question.
-    if (!op.write && all.some((o) => !o.op.write && o.e.file === e.file && o.e.line === e.line && answers(r.trace).some((a) => !['error'].includes(a.v.type) && a.v.body && [...within(a.v.body)].includes(o.e.v) && ((q) => !q.ok && !q.maybe)(authAt(r.trace, a.facts))))) continue;
+    // whether it should be is not this question. One they get only where it
+    // has no owner is not.
+    if (!op.write && all.some((o) => !o.op.write && o.e.file === e.file && o.e.line === e.line && answers(r.trace).some((a) => !['error'].includes(a.v.type) && a.v.body && [...within(a.v.body)].includes(o.e.v) && ((q) => !q.ok && !q.maybe)(authAt(r.trace, a.facts)) && ![...a.facts].some((f) => (f.eq ?? [f.v]).some((v) => v && find(v, (w) => !!w.recv && OWNER.test(w.name ?? ''))))))) continue;
     if (!op.write) {
       // Read, then compared before it is answered with.
       if (!out.length || out.every((a) => shown(a.v.body, e.v, less(a.facts), about) || id.src && allTheirs(a.facts, id, op.table))) continue;

@@ -118,7 +118,8 @@ const SYSTEM = /^E[A-Z]{3,}$|^UND_ERR/;
 // Mongoose names the type or the rule that failed in an error's kind.
 const OF_LIBRARY = /^(?:ObjectI[dD]|Number|Date|Boolean|String|Buffer|Decimal128|Map|Embedded|\[?\w+\]|required|unique|min|max|minlength|maxlength|enum|regexp|user defined|CastError|StrictModeError|VersionError|AxiosError|FetchError|ResponseError)$/;
 const BUILT_IN = /^(?:Error|TypeError|RangeError|SyntaxError|ReferenceError|EvalError|URIError|AggregateError|DOMException)$/;
-const FOR_CALLER = /^(?:expose|isOperational|isPublic|public|userFacing)$/;
+// Fastify's error.validation: the message says which field of the request is wrong.
+const FOR_CALLER = /^(?:expose|validation|validationContext|isOperational|isPublic|public|userFacing)$/;
 const TOLD = /^(?:isHttpError|isAppError|isOperational\w*|isZodError|isValiError|isJoi)$/;
 // An error the project raises for the caller to read.
 // The project's own error classes that are given a caught error's text.

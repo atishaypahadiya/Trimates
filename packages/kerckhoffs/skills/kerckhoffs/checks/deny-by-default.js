@@ -167,7 +167,7 @@ export function run(root) {
   }));
   for (const [core, list] of cores) {
     const gates = new Map();
-    for (const { r } of list) for (const [e, facts] of r.trace.gates) if ((e.kind === 'use' || e.path?.includes('*')) && authIn(facts)) gates.set(e, facts);
+    for (const { r } of list) for (const [e, facts] of (r.trace.coded ? apps(root).plainly(r) : r.trace).gates) if ((e.kind === 'use' || e.path?.includes('*')) && authIn(facts)) gates.set(e, facts);
     if (!gates.size) continue;
     const open = list.filter(({ r, at }) => at.none && !r.trace.onlyPasses && !empty(r.trace) && !isPublic(r.path, r.method, data(r.trace), writes(r.trace).length > 0)).map(({ r }) => r);
     if (!open.length) continue;

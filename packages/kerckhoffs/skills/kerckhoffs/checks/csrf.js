@@ -408,7 +408,8 @@ export function run(root) {
     for (const e of answers(trace)) {
       // better-auth and Auth.js check the origin, or a token, themselves.
       // Asked from the server, without the request, better-auth checks none.
-      if (SIGN_IN.test(specOf(e.v) ?? '') && !chain(e.v).some((l) => l.name === 'api')) continue;
+      // Its answer read as text and sent on is its answer still.
+      if ([e.v, ...e.v.body ? alts(e.v.body).map((a) => a.v) : []].some((v) => SIGN_IN.test(specOf(v) ?? '') && !chain(v).some((l) => l.name === 'api'))) continue;
       if (looksOnly(trace)) continue;
       const auth = authAt(trace, e.facts);
       if (auth.maybe) { unknown(auth.maybe); continue; }

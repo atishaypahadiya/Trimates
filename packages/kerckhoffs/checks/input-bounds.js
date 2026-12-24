@@ -217,7 +217,7 @@ function looseIn(value, given, unknown) {
     const s = w.schema;
     if (s?.changed && clamped(s.changed)) return false;
     looked?.add(field);
-    if (s?.type === 'choice' || s?.type === 'boolean') return false;
+    if (s?.type === 'choice' || s?.type === 'boolean' || s?.type === 'string' && DIGITS.test(s.pattern ?? '')) return false;
     if (w.src.valid && s && !s.type) { unknown(`the schema that checks ${field} could not be read`); return false; }
     const ends = endsOf(w, [...facts, ...each.filter((a) => find(a.v, (q) => q === w)).flatMap((a) => [...a.facts])]);
     // Of a text, min and max are how long it is.

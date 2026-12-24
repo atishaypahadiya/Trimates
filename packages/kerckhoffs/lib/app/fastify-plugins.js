@@ -16,17 +16,23 @@ const goOn = (ev, args, node) => { const done = settled(args.at(-1) ?? UNDEF); r
 const contextOf = (args) => args[0]?.c ?? null;
 // A hook that refuses or goes on, and what holds of a request that got past.
 const hooked = (name, facts) => nat(name, (ev, args, node) => { hold(ev, ...facts(ev, contextOf(args), node, args)); return goOn(ev, args, node); }, { mw: name });
-const http = (status, message) => ({ ...httpError(status, message), error: 'FastifyError', statusCode: status });
+const http = (status, message, said = null) => { const e = { ...httpError(status, message), error: 'FastifyError', statusCode: status }; if (said && !none(said)) e.props.set('message', said); return e; };
 
 // The caller's address. trustProxy: true takes the first X-Forwarded-For
 // there is, which whoever sends the request writes.
 const address = ({ ev, web, c }) => {
   const trust = opt(ev, c.core.options, 'trustProxy');
-  if (isTrue(trust)) return c.memo.get('ip') ?? c.memo.set('ip', ev.member(x({ name: 'split', recv: web.input(c.req, 'header', ['x-forwarded-for']), args: [con(',')], pure: true, call: true, always: true }), '0', null)).get('ip');
+  // trustProxy: () => true trusts whoever sent it as well.
+  if (isTrue(trust) || trust.k === 'fn' && isTrue(settled(ev.awaited(ev.call(trust, [x({ name: 'address', always: true }), x({ name: 'hop', always: true })], trust.node))))) return c.memo.get('ip') ?? c.memo.set('ip', ev.member(x({ name: 'split', recv: web.input(c.req, 'header', ['x-forwarded-for']), args: [con(',')], pure: true, call: true, always: true }), '0', null)).get('ip');
   return c.memo.get('ip') ?? c.memo.set('ip', x({ name: 'ip', peer: true, always: true })).get('ip');
 };
 const named = (web, c) => ({ ...web.headers(c.req), named: true });
-const url = (web, c) => web.input(c.req, 'url');
+// request.url: the route's own path as it was sent, and what follows it.
+const whole = ({ web, c }) => {
+  const path = web.pathname;
+  if (!path || c.route?.kind !== 'route') return web.input(c.req, 'url');
+  return c.memo.get('url') ?? c.memo.set('url', { k: 'tpl', parts: [...path.k === 'tpl' ? path.parts : path.k === 'c' ? [path.v] : [path], x({ name: 'search', src: { in: 'url', path: ['search'] }, search: true, always: true })], coded: !web.decoded, src: { in: 'url', path: [] } }).get('url');
+};
 const user = (name, more) => x({ name, verified: true, always: true, ...more });
 const session = () => x({ name: 'session', session: true, always: true });
 
@@ -38,8 +44,8 @@ export const REQUEST_MEMBERS = {
   cookies: ({ web, c }) => web.input(c.req, 'cookie'),
   ip: address,
   ips: ({ web, c }) => web.input(c.req, 'header', ['x-forwarded-for']),
-  url: ({ web, c }) => url(web, c),
-  originalUrl: ({ web, c }) => url(web, c),
+  url: whole,
+  originalUrl: whole,
   host: ({ web, c }) => web.input(c.req, 'host', ['host']),
   hostname: ({ web, c }) => web.input(c.req, 'host', ['hostname']),
   protocol: () => x({ name: 'protocol', always: true }),
@@ -48,13 +54,14 @@ export const REQUEST_MEMBERS = {
   is404: ({ c }) => con(c.route?.kind === 'notFound'),
   log: () => x({ name: 'log', ext: { spec: 'pino', path: ['log'] }, always: true }),
   server: ({ model, c }) => model.appOf(c.inst),
-  raw: ({ web, c }) => c.memo.get('raw request') ?? c.memo.set('raw request', x({ name: 'incoming', always: true, cred: c.req, props: new Map([['headers', named(web, c)], ['url', url(web, c)], ['method', c.route && c.route.method !== 'ALL' ? con(c.route.method) : x({ name: 'method', method: true, always: true })], ['socket', obj([['remoteAddress', x({ name: 'remoteAddress', peer: true, always: true })]])]]) })).get('raw request'),
+  raw: ({ web, c }) => c.memo.get('raw request') ?? c.memo.set('raw request', x({ name: 'incoming', always: true, cred: c.req, props: new Map([['headers', named(web, c)], ['url', whole({ web, c })], ['method', c.route && c.route.method !== 'ALL' ? con(c.route.method) : x({ name: 'method', method: true, always: true })], ['socket', obj([['remoteAddress', x({ name: 'remoteAddress', peer: true, always: true })]])]]) })).get('raw request'),
   socket: () => obj([['remoteAddress', x({ name: 'remoteAddress', peer: true, always: true })]]),
   routeOptions: ({ ev, model, c }) => obj([['url', con(c.route?.path ?? undefined)], ['method', con(c.route?.method)], ['config', configOf(ev, model, c)], ['schema', model.option(ev, c.route?.opts, 'schema')]]),
   routeConfig: ({ ev, model, c }) => configOf(ev, model, c),
   routerPath: ({ c }) => con(c.route?.path ?? undefined),
   routerMethod: ({ c }) => con(c.route?.method),
   context: ({ ev, model, c }) => obj([['config', configOf(ev, model, c)]]),
+  compileValidationSchema: () => nat('compileValidationSchema', (e, [schema]) => nat('validate', (f, [data], node) => f.fw.parsed(x({ name: 'compile', call: true, ext: { spec: 'ajv', path: ['compile'] }, args: [schema ?? UNDEF] }), [data ?? UNDEF], f, node) ?? x({ name: 'valid' }))),
   validateInput: () => nat('validateInput', () => x({ name: 'valid' })),
 };
 const configOf = (ev, model, c) => { const v = settled(model.option(ev, c.route?.opts, 'config')); return v.k === 'c' ? obj([['url', con(c.route?.path ?? undefined)], ['method', con(c.route?.method)]]) : v; };
@@ -108,7 +115,9 @@ const rateLimit = plugin(({ ev, model, web, inst, options, node }) => {
   ev.field(inst, 'onRoute', [...inst.onRoute, { entry }]);
   const make = (name, f) => { if (!model.lookup(inst, 'held', name)) ev.put(inst.held, name, nat(name, (e, [o], at) => f(merged(web, made, ...none(o) ? [] : [settled(o)], options), at))); };
   make('rateLimit', (params, at) => limitOn(model, web, params, at));
-  make('createRateLimit', (params, at) => nat('limiter', (e, [request], n) => { const c = request?.c; if (!web.dead) web.limited.add(made); return promise(x({ name: 'limit', ext: { spec: '@fastify/rate-limit', path: ['limit'] }, call: true, args: [c ? params.key(e, c, at) : UNDEF], ...e.at(n) })); }));
+  // Nobody is on its list when it has none.
+  const listed = (params, e) => (none(params.get(e, 'allowList')) ? { memo: new Map([['isAllowed', con(false)]]) } : {});
+  make('createRateLimit', (params, at) => nat('limiter', (e, [request], n) => { const c = request?.c; if (!web.dead) web.limited.add(made); return promise(x({ name: 'limit', ext: { spec: '@fastify/rate-limit', path: ['limit'] }, call: true, args: [c ? params.key(e, c, at) : UNDEF], ...listed(params, e), ...e.at(n) })); }));
 });
 
 const jwt = plugin(({ ev, model, inst, options }) => {
@@ -129,7 +138,7 @@ const jwt = plugin(({ ev, model, inst, options }) => {
     if (told) { e.ways([{ run: () => { e.call(told, [x({ name: 'err', err: true, status: 401, always: true })], node); return null; } }, { run: () => { hold(e, proof); e.call(told, [con(null), got], node); return null; } }]); return UNDEF; }
     return { k: 'p', v: got, facts: union(mine, [proof]) };
   });
-  const decode = ({ c }) => nat('jwtDecode', () => promise(x({ name: 'jwtDecode', deps: [model.web.input(c.req, 'header', ['authorization'])], src: { in: 'header', path: ['authorization', 'payload'] }, always: true })));
+  const decode = ({ c }) => nat('jwtDecode', () => promise(x({ name: 'decode', call: true, ext: { spec: '@fastify/jwt', path: ['decode'] }, args: [cookie ? model.web.input(c.req, 'cookie') : model.web.input(c.req, 'header', ['authorization'])] })));
   ev.put(inst.onRequest, say('jwtVerify', 'jwtVerify'), { make: verify });
   ev.put(inst.onRequest, say('jwtDecode', 'jwtDecode'), { make: decode });
   if (!inst.onRequest.has(name)) ev.put(inst.onRequest, name, con(null));
@@ -236,7 +245,7 @@ const forms = (more = {}) => plugin(({ ev, inst }) => {
   ev.field(inst, 'forms', true);
   for (const [k, v] of Object.entries(more)) ev.put(inst.onRequest, k, { make: v });
 });
-const upload = (web, c, k) => x({ name: k, src: { in: 'body', path: [], form: true, parsed: true }, always: true, memo: undefined, fields: web.input(c.req, 'body') });
+const upload = (web, c, k) => x({ name: k, src: { in: 'body', path: [], form: true, parsed: true }, always: true, memo: new Map([['fields', web.input(c.req, 'body', [], { parts: true })]]) });
 
 const sessions = (name) => plugin(({ ev, inst, options }) => {
   const own = opt(ev, options, 'sessionName');
@@ -247,8 +256,8 @@ const sessions = (name) => plugin(({ ev, inst, options }) => {
 });
 
 const sensible = plugin(({ ev, inst }) => {
-  const make = nat('createError', (e, args) => { const [s, m] = args.map(settled); return http(s?.k === 'c' ? s.v : 500, isStr(m) ? m.v : ''); });
-  const errors = obj([...Object.entries(ERRORS).map(([k, status]) => [k, nat(k, (e, [m], node) => ({ ...http(status, isStr(m) ? m.v : k), ...e.at(node), ...(m && !isStr(m) ? { said: m } : {}) }))]), ['createError', make], ['getHttpError', make]]);
+  const make = nat('createError', (e, args) => { const [s, m] = args.map(settled); return http(s?.k === 'c' ? s.v : 500, isStr(m) ? m.v : '', m); });
+  const errors = obj([...Object.entries(ERRORS).map(([k, status]) => [k, nat(k, (e, [m], node) => ({ ...http(status, isStr(m) ? m.v : k, m), ...e.at(node), ...(m && !isStr(m) ? { said: m } : {}) }))]), ['createError', make], ['getHttpError', make]]);
   ev.put(inst.held, 'httpErrors', errors);
   ev.put(inst.held, 'assert', nat('assert', (e, args, node) => {
     const t = e.holds(settled(args[0] ?? UNDEF));
@@ -304,9 +313,21 @@ const autoload = plugin(({ ev, model, core, inst, options, node }) => {
   if (dir === null || dir.startsWith('..') || !list(dir)) { lost(`the folder autoload reads ${dir === null ? 'could not be told' : `(${dir}) is not in the project`}`); return; }
   const says = (k) => opt(ev, options, k);
   for (const k of ['matchFilter', 'ignoreFilter']) if (!none(says(k))) { lost(`autoload picks its files with ${k}, which was not followed`); return; }
-  const skips = says('ignorePattern');
-  let skip = null;
-  if (!none(skips)) { const re = skips.re ?? (skips.k === 're' ? skips.v : isStr(skips) ? skips.v : null); const text = typeof re === 'string' ? re : re?.v; if (typeof text !== 'string' || text.length > 200) { lost('autoload leaves out files by a pattern that could not be told'); return; } if (!quick(text, 300)) { lost('autoload leaves out files by a pattern too slow to try here'); return; } try { skip = new RegExp(text); } catch { lost('autoload leaves out files by a pattern that could not be read'); return; } }
+  // A pattern it is told, its own, or false where it could not be read.
+  const pattern = (k, or, does) => {
+    const v = says(k);
+    if (none(v)) return or;
+    const re = v.k === 're' ? v.v : isStr(v) ? v.v : null;
+    const why = re === null || re.length > 200 ? 'could not be told' : !quick(re, 300) ? 'is too slow to try here' : null;
+    if (!why) { try { return new RegExp(re, (v.flags ?? '').replace(/[gy]/g, '')); } catch { /* said below */ } }
+    lost(`autoload ${does} by a pattern that ${why ?? 'could not be read'}`);
+    return false;
+  };
+  const skip = pattern('ignorePattern', null, 'leaves out files');
+  const SCRIPTS = pattern('scriptPattern', SCRIPT, 'picks its files');
+  const INDEXES = pattern('indexPattern', INDEX, 'picks the file that stands for a folder');
+  const HOOKED = pattern('autoHooksPattern', HOOKS, 'picks the files of hooks');
+  if ([skip, SCRIPTS, INDEXES, HOOKED].includes(false)) return;
   const plainNames = !(says('dirNameRoutePrefix').k === 'c' && says('dirNameRoutePrefix').v === false);
   if (['fn', 'x'].includes(says('dirNameRoutePrefix').k)) { lost('autoload names its prefixes with a function, which was not followed'); return; }
   const shared = opt(ev, options, 'options');
@@ -334,19 +355,19 @@ const autoload = plugin(({ ev, model, core, inst, options, node }) => {
   };
   const visit = (d, prefix, depth, hooks) => {
     const all = list(d) ?? [];
-    const found = isTrue(says('autoHooks')) ? all.find((q) => HOOKS.test(q.name)) : null;
+    const found = isTrue(says('autoHooks')) ? all.find((q) => HOOKED.test(q.name)) : null;
     const mine = found ? [...(isTrue(says('overwriteHooks')) ? [] : hooks), `${d}/${found.name}`] : hooks;
     let to = inst;
     if (mine.length) {
       to = model.instance(core, inst, inst.prefix);
       for (const h of mine) { const { main } = load(h); if (main) model.enqueue(ev, core, { node, run: () => model.load(ev, core, to, model.open(main), shared, node) }); }
     }
-    const index = all.find((q) => q.isFile() && INDEX.test(q.name));
+    const index = all.find((q) => q.isFile() && INDEXES.test(q.name));
     if (index) register(to, `${d}/${index.name}`, prefix);
     for (const q of all) {
       const file = posix.join(d, q.name);
       if (skip?.test(posix.relative(dir, file))) continue;
-      if (q.isDirectory()) { if (!(deepest.k === 'c' && deepest.v <= depth)) visit(file, `${prefix ?? ''}${plainNames ? `/${q.name}` : ''}` || null, depth + 1, isTrue(says('cascadeHooks')) ? mine : []); } else if (!index && q.isFile() && SCRIPT.test(q.name) && !HOOKS.test(q.name)) register(to, file, prefix);
+      if (q.isDirectory()) { if (!(deepest.k === 'c' && deepest.v <= depth)) visit(file, `${prefix ?? ''}${plainNames ? `/${q.name}` : ''}` || null, depth + 1, isTrue(says('cascadeHooks')) ? mine : []); } else if (!index && q.isFile() && SCRIPTS.test(q.name) && !HOOKED.test(q.name)) register(to, file, prefix);
     }
   };
   visit(dir, null, 0, []);
@@ -381,6 +402,14 @@ const client = (name, spec) => plugin(({ ev, inst, options }) => {
   if (isStr(space)) ev.put(inst.held, space.v, v);
 });
 
+// { pg: { transact: true } } on a route: request.pg is a client inside a
+// transaction of its own.
+const postgres = plugin((given) => {
+  const { ev, model, inst } = given;
+  client('pg', 'pg').plugin(given);
+  ev.put(inst.onRequest, 'pg', { make: ({ ev: e, c }) => (none(opt(e, model.option(e, c.route?.opts, 'pg'), 'transact')) ? UNDEF : adds('pg', 'pg')) });
+});
+
 const KNOWN = {
   '@fastify/rate-limit': rateLimit, 'fastify-rate-limit': rateLimit,
   '@fastify/jwt': jwt, 'fastify-jwt': jwt,
@@ -396,34 +425,72 @@ const KNOWN = {
   '@fastify/session': sessions('session'), 'fastify-session': sessions('session'), '@fastify/secure-session': sessions('session'), 'fastify-secure-session': sessions('session'),
   '@fastify/sensible': sensible, 'fastify-sensible': sensible,
   '@fastify/autoload': autoload, 'fastify-autoload': autoload,
-  '@fastify/postgres': client('pg', 'pg'), 'fastify-postgres': client('pg', 'pg'),
+  '@fastify/postgres': postgres, 'fastify-postgres': postgres,
   '@fastify/mysql': client('mysql', 'mysql2'), '@fastify/redis': client('redis', 'ioredis'), 'fastify-redis': client('redis', 'ioredis'),
   '@fastify/mongodb': client('mongo', 'mongodb'), 'fastify-mongodb': client('mongo', 'mongodb'),
   '@fastify/env': plugin(({ ev, web, inst, options }) => { const at = opt(ev, options, 'confKey'); ev.put(inst.held, isStr(at) ? at.v : 'config', web.env); ev.put(inst.held, 'getEnvs', nat('getEnvs', () => web.env)); }),
   '@fastify/oauth2': plugin(({ ev, inst, options }) => { const at = opt(ev, options, 'name'); if (isStr(at)) ev.put(inst.held, at.v, adds('@fastify/oauth2', at.v)); }),
   '@fastify/http-proxy': plugin(({ ev, inst, core, node }) => { ev.lost('requests are passed on to another server here, and what that asks of a caller is not in this project', node, { mount: true, app: core, path: inst.prefix || null }); }, { opens: false }),
-  '@fastify/reply-from': plugin(({ ev, inst }) => { ev.put(inst.onReply, 'from', { make: ({ c }) => nat('from', (e, args, node) => { e.unknownCall(x({ name: 'from', ext: { spec: '@fastify/reply-from', path: ['from'] } }), args, node); e.put(c.out, 'sent', con(true)); return c.reply; }) }); }),
+  '@fastify/reply-from': plugin(({ ev, inst, options }) => { const fixed = !none(opt(ev, options, 'base')); ev.put(inst.onReply, 'from', { make: ({ c }) => nat('from', (e, args, node) => { e.unknownCall(x({ name: 'from', ext: { spec: '@fastify/reply-from', path: ['from'] } }), fixed ? [] : args, node); e.put(c.out, 'sent', con(true)); return c.reply; }) }); }),
   '@fastify/static': plugin(({ ev, inst }) => { for (const k of ['sendFile', 'download']) ev.put(inst.onReply, k, { make: ({ c }) => nat(k, (e, args, node) => { e.unknownCall(x({ name: k, ext: { spec: '@fastify/static', path: [k] } }), args, node); e.emit('respond', node, { v: e.fw.response('raw', x({ name: 'file', file: true, deps: args }), { node, ev: e }) }); e.put(c.out, 'sent', con(true)); return c.reply; }) }); }),
   '@fastify/view': plugin(({ ev, inst }) => { for (const k of ['view', 'render', 'viewAsync']) ev.put(inst.onReply, k, { make: ({ c }) => nat(k, (e, args, node) => { e.emit('respond', node, { v: e.fw.response('html', x({ name: k, deps: args, call: true, args }), { node, ev: e }) }); e.put(c.out, 'sent', con(true)); return c.reply; }) }); }),
   '@fastify/websocket': plugin(() => {}),
-  '@fastify/awilix': plugin(({ ev, inst }) => { ev.put(inst.held, 'diContainer', x({ name: 'diContainer', always: true })); ev.put(inst.onRequest, 'diScope', { make: () => x({ name: 'diScope', always: true }) }); }),
+  '@fastify/awilix': plugin(({ ev, model, inst }) => { ev.put(inst.held, 'diContainer', container(model)); ev.put(inst.onRequest, 'diScope', { make: () => container(model) }); }),
   '@fastify/schedule': later('scheduler', 'toad-scheduler'), '@fastify/request-context': plugin(({ ev, inst }) => { ev.put(inst.onRequest, 'requestContext', { make: ({ c }) => obj([['get', nat('get', (e, [k]) => (isStr(k) && c.vars.get(`context ${k.v}`)) || UNDEF)], ['set', nat('set', (e, [k, v]) => { if (isStr(k)) e.put(c.vars, `context ${k.v}`, settled(v ?? UNDEF)); return UNDEF; })]]) }); }),
   '@clerk/fastify': plugin(() => {}),
   'fastify-raw-body': decorates({}),
 };
+// awilix: what is registered under a name is made when it is asked for, and
+// given everything else that is.
+const container = (model) => model.keep('awilix', () => {
+  const held = new Map();
+  const making = new Set();
+  const make = (ev, name, node) => {
+    const how = held.get(name);
+    if (!how || making.has(name)) return x({ name, why: `nothing that was followed registers ${name}` });
+    making.add(name);
+    const classic = isStr(opt(ev, how.props.get('options'), 'injectionMode'));
+    try {
+      const v = settled(how.props.get('made'));
+      if (how.props.get('as').v === 'value') return v;
+      const needs = v.node?.params ?? v.ctor?.node.params ?? [];
+      const given = classic ? needs.map((p) => { const q = p.parameter ?? p; return make(ev, (q.left ?? q).name ?? '', node); }) : needs.length ? [cradle(ev, node)] : [];
+      return settled(v.k === 'cls' ? ev.construct(v, given, node) : ev.call(v, given, node));
+    } finally { making.delete(name); }
+  };
+  const cradle = (ev, node) => obj([...held.keys()].filter((n) => !making.has(n)).map((n) => [n, make(ev, n, node)]));
+  const register = nat('register', (ev, [first, second]) => {
+    const all = settled(first ?? UNDEF);
+    for (const [name, v] of isStr(all) ? [[all.v, second]] : all.k === 'obj' ? all.props : []) { const how = settled(v ?? UNDEF); if (how.k === 'obj' && how.props.has('made')) ev.put(held, name, how); }
+    return own;
+  });
+  const own = obj([['register', register], ['resolve', nat('resolve', (ev, [name], node) => (isStr(name) ? make(ev, name.v, node) : x({ name: 'resolve', call: true })))], ['hasRegistration', nat('hasRegistration', (ev, [name]) => con(isStr(name) && held.has(name.v)))], ['createScope', nat('createScope', () => own)], ['dispose', nat('dispose', () => promise(UNDEF))]]);
+  own.props.set('cradle', { k: 'obj', props: held, spread: [], lazy: make });
+  return own;
+});
+const registered = (as) => nat(as, (ev, [made, options]) => {
+  const how = obj([['as', con(as.slice(2).toLowerCase())], ['made', made ?? UNDEF], ['options', options ?? UNDEF]]);
+  for (const k of ['singleton', 'scoped', 'transient', 'proxy', 'classic', 'disposer', 'setLifetime', 'setInjectionMode', 'inject']) how.props.set(k, nat(k, () => how));
+  return how;
+});
 // They add nothing that decides who gets in.
 const QUIET = /^(?:@fastify\/(?:swagger|swagger-ui|compress|etag|caching|under-pressure|accepts|accepts-serializer|circuit-breaker|url-data|routes|routes-stats|response-validation|early-hints|hotwire|one-line-logger|kafka|leveldb|elasticsearch|flash|zipkin|bankai|vite|react|vue|nextjs|diagnostics-channel|otel|error|middie|express|funky|throttle|aws-lambda|type-provider-[\w-]+)|fastify-(?:swagger|compress|metrics|healthcheck|graceful-shutdown|print-routes|favicon|qs|no-icon|tsconfig|blipp|disablecache|custom-healthcheck|now|prisma-client|supabase|zod-openapi|zod-to-openapi|type-provider-[\w-]+|static|websocket|socket\.io|sse(?:-v2)?|better-sqlite3|mongoose|sentry|request-timing|server-timing|language-parser|i18n)|middie|@scalar\/fastify-api-reference|@sentry\/(?:node|fastify)|@bull-board\/fastify|@opentelemetry\/.*|@immobiliarelabs\/fastify-sentry|close-with-grace|@autotelic\/fastify-opentelemetry|under-pressure|fastify-plugin)$/;
 const TYPES = /^(?:validatorCompiler|serializerCompiler|createJsonSchemaTransform\w*|jsonSchemaTransform\w*|createSerializerCompiler|TypeBoxValidatorCompiler|TypeBoxTypeProvider|hasZodFastifySchemaValidationErrors|isResponseSerializationError)$/;
 
-export function pluginOf(spec, path) {
+export function pluginOf(spec, path, model) {
   const [name = 'default'] = path;
   if (spec === 'fastify-multer') return path.at(-1) === 'contentParser' ? forms() : null;
   if (path.length > 1) return null;
+  if (/^as(?:Class|Function|Value)$/.test(name) && ['awilix', '@fastify/awilix'].includes(spec)) return registered(name);
+  if (spec === '@fastify/awilix' && /^diContainer/.test(name)) return container(model);
+  if (spec === '@fastify/awilix' && name === 'fastifyAwilixPlugin') return KNOWN[spec];
   if (spec === '@fastify/passport') { const make = passport()[name === '*' ? 'default' : name]; return make ? make() : null; }
   if (spec === '@fastify/error' && ['default', 'createError', 'fastifyError'].includes(name)) return nat('createError', (ev, args, node) => {
     const [code, message, status] = args.map(settled);
     void node;
-    return nat(code?.v ?? 'FastifyError', (e, more, at) => ({ ...http(status?.k === 'c' && status.v ? status.v : 500, message?.v ?? ''), ...e.at(at) }), { make: (e, more, at) => ({ ...http(status?.k === 'c' && status.v ? status.v : 500, message?.v ?? ''), ...e.at(at) }) });
+    // createError('CODE', 'Could not load %s', 422): each %s is an argument.
+    const make = (e, more, at) => { const text = (message?.v ?? '').split(/%[sdifjoO]/); const said = text.length > 1 && more.length ? { k: 'tpl', parts: text.flatMap((t, i) => (i ? [more[i - 1] ?? con(''), t] : [t])) } : null; return { ...http(status?.k === 'c' && status.v ? status.v : 500, message?.v ?? '', said), ...e.at(at) }; };
+    return nat(code?.v ?? 'FastifyError', make, { make });
   });
   if (spec === '@fastify/request-context' && name === 'requestContext') return obj([['get', nat('get', (ev, [k]) => { const c = ev.fw.models.find((m) => m.now?.fw === 'fastify')?.now; return isStr(k) && c?.vars.get(`context ${k.v}`) || UNDEF; })], ['set', nat('set', (ev, [k, v]) => { const c = ev.fw.models.find((m) => m.now?.fw === 'fastify')?.now; if (isStr(k) && c) ev.put(c.vars, `context ${k.v}`, settled(v ?? UNDEF)); return UNDEF; })]]);
   if (spec === '@clerk/fastify' && name !== 'clerkPlugin') return null;

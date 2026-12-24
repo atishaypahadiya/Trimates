@@ -115,8 +115,8 @@ function fixedHost(tokens, [a, b]) {
   return false;
 }
 
-const CLIENTS = /^(?:axios|got|ky|ky-universal|needle|superagent|undici|node-fetch|cross-fetch|ofetch|node:https?|https?|bun|phin|request|make-fetch-happen|wretch|fetch-retry|probe-image-size|@better-fetch\/fetch|@hono\/node-server\/.*)$/;
-const VERBS = /^(?:betterFetch|fetch|get|post|put|patch|delete|head|request|stream|default|ofetch|\$fetch|raw|proxy|postForm|putForm|patchForm|navigate|goto)$/;
+const CLIENTS = /^(?:axios|got|ky|ky-universal|needle|superagent|undici|node-fetch|cross-fetch|ofetch|node:https?|https?|bun|phin|request|make-fetch-happen|wretch|fetch-retry|probe-image-size|@better-fetch\/fetch|@hono\/node-server\/.*|@fastify\/reply-from)$/;
+const VERBS = /^(?:from|betterFetch|fetch|get|post|put|patch|delete|head|request|stream|default|ofetch|\$fetch|raw|proxy|postForm|putForm|patchForm|navigate|goto)$/;
 // Packages that fetch an address they are given, under a name of their own.
 const READERS = [
   { spec: /^rss-parser$/, name: /^parseURL$/ }, { spec: /^(?:jsdom|cheerio)$/, name: /^fromURL$/ }, { spec: /^(?:open-graph-scraper|link-preview-js|unfurl\.js|url-metadata|metascraper|node-html-parser|download|image-to-base64|page-metadata-parser)$/, name: /./ },
@@ -186,6 +186,8 @@ function requestOf(v) {
 const SENT = new Set(['body', 'query', 'param', 'header', 'cookie']);
 const sent = (w) => w.k === 'x' && !w.verified && (SENT.has(w.src?.in) || w.src?.in === 'url' && w.src.path[0] === 'pathname') && w.schema?.type !== 'choice' && w.schema?.type !== 'number';
 const isSent = reaches(sent);
+// One of a list, or a number: nothing behind it is asked where it came from.
+const settledOn = (w) => opaque(w) || !!w.src && ['choice', 'number'].includes(w.schema?.type);
 const forwards = (w) => w.k === 'x' && w.name === 'get' && isStr(w.args?.[0]) && w.args[0].v.toLowerCase() === 'location';
 // The pieces of a text that can say which host it names: up to the first
 // slash after ://, or the whole of one that starts with a hole.
@@ -227,8 +229,8 @@ function leads(to, set, from) {
     if (joined) at = alts(at.args[0]).some(({ v: a }) => a.k === 'tpl' && typeof a.parts[0] === 'string' && /^\/[^/\\]/.test(a.parts[0]) || isStr(a)) ? at.args[1] : at.args[0];
     else if (at.url && at.args?.length === 1) { const inner = destination(at.args[0]); if (inner) return inner; continue; }
     for (const part of at.k === 'tpl' ? hostParts(at.parts, joined) : [at]) {
-      const got = find(part, sent, opaque);
-      if (got && !(got.src.in === 'url' && at.k !== 'tpl')) return { v: got, slug, whole: at.k === 'tpl' && typeof before(at, part) === 'string' && /:\/\/$/.test(before(at, part)), after: at.k === 'tpl' && typeof before(at, part) === 'string' && /^[a-z][a-z0-9+.-]*:\/\/[^/]+$/i.test(before(at, part)), path: part.name === 'pathname' && at.k === 'tpl' && at.parts[0] !== part };
+      const got = find(part, sent, settledOn);
+      if (got && !(got.src.in === 'url' && at.k !== 'tpl')) return { v: got, slug, url: part === at && got === at, whole: at.k === 'tpl' && typeof before(at, part) === 'string' && /:\/\/$/.test(before(at, part)), after: at.k === 'tpl' && typeof before(at, part) === 'string' && /^[a-z][a-z0-9+.-]*:\/\/[^/]+$/i.test(before(at, part)), path: part.name === 'pathname' && at.k === 'tpl' && at.parts[0] !== part };
       const next = find(part, forwards);
       if (next && find(next, (w) => w.name === 'fetch' && !!w.args?.length && !!destination(w.args[0]))) return { v: next };
       const lost = find(part, (w) => w.missing);
@@ -295,9 +297,12 @@ const onlyPath = ({ v, after }, facts) => !!after && [...facts].some((f) => f.t 
 // Whether the host was held to a list, or its address looked at, on the way
 // to the request.
 // Off a platform that routes by host name, the Host header is the sender's.
-function checkedHost({ v, slug, path, whole }, facts, trace, edge, at) {
+function checkedHost({ v, slug, path, whole, url }, facts, trace, edge, at) {
   // z.string().regex(/^[a-z0-9-]+\.myshopify\.com$/), put after https://.
   if (whole && v.schema?.pattern && namesPlainly(v.schema.pattern)) return true;
+  if (slug && PLAIN_NAME.test(v.schema?.pattern ?? '')) return true;
+  // pattern: '^https://images\\.example\\.com/', of the whole address.
+  if (url && v.schema?.pattern && namesHosts(v.schema.pattern, false)) return true;
   // The path of an https: address always starts with a slash.
   if (path && [...facts].some((f) => f.eq && f.t && f.eq.some((q) => q.name === 'protocol') && f.eq.some((q) => isStr(q) && /^https?:$/.test(q.v)))) return true;
   const about = aboutOf(v);

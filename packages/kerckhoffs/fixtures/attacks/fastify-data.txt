@@ -1,0 +1,1329 @@
+@@ shared fw1
+import Fastify from 'fastify'
+import auth from './plugins/auth.js'
+import reports from './reports.js'
+
+export async function buildApp() {
+  const app = Fastify({ logger: true })
+  await app.register(auth)
+  await app.register(reports, { prefix: '/reports' })
+  return app
+}
+@@ shared fw2
+import { PrismaClient } from '@prisma/client'
+export const prisma = new PrismaClient()
+@@ shared fw3
+import fp from 'fastify-plugin'
+import jwt from '@fastify/jwt'
+import type { FastifyReply, FastifyRequest } from 'fastify'
+
+export default fp(async (app) => {
+  await app.register(jwt, { secret: process.env.JWT_SECRET! })
+  app.decorate('authenticate', async (request: FastifyRequest, reply: FastifyReply) => {
+    try {
+      await request.jwtVerify()
+    } catch {
+      return reply.code(401).send({ error: 'Unauthorized' })
+    }
+  })
+})
+@@ shared fw4
+import { buildApp } from './app.js'
+const app = await buildApp()
+await app.listen({ port: 3000, host: '0.0.0.0' })
+@@ shared fw5
+import type { FastifyInstance } from 'fastify'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+const body = { type: 'object', additionalProperties: false, required: ['text'], properties: { text: { type: 'string', maxLength: 8000 } } }
+
+export default async function (app: FastifyInstance) {
+  app.post<{ Body: { text: string } }>('/summary', { onRequest: app.authenticate, schema: { body } }, async (request) => {
+    const res = await openai.responses.create({ model: 'gpt-4o-mini', input: request.body.text, max_output_tokens: 300 })
+    return { summary: res.output_text }
+  })
+}
+@@ shared fw6
+import Fastify from 'fastify'
+import auth from './plugins/auth.js'
+import profile from './profile.js'
+
+export async function buildApp() {
+  const app = Fastify({ logger: true })
+  await app.register(auth)
+  await app.register(profile, { prefix: '/profile' })
+  return app
+}
+@@ shared fw7
+import Fastify from 'fastify'
+import auth from './plugins/auth.js'
+import cart from './cart.js'
+
+export async function buildApp() {
+  const app = Fastify({ logger: true })
+  await app.register(auth)
+  await app.register(cart, { prefix: '/cart' })
+  return app
+}
+@@ app h-app-error-class | error-detail
+@@ file package.json
+{
+ "name": "h-app-error-class",
+ "type": "module",
+ "dependencies": {
+  "fastify": "5.12.10",
+  "fastify-plugin": "*",
+  "@fastify/jwt": "*",
+  "@prisma/client": "*"
+ }
+}
+@@ file src/app.ts = fw1
+@@ file src/db.ts = fw2
+@@ file src/errors.ts
+export class AppError extends Error {
+  constructor(public statusCode: number, message: string) {
+    super(message)
+  }
+}
+@@ file src/plugins/auth.ts = fw3
+@@ file src/reports.ts
+import type { FastifyInstance } from 'fastify'
+import { prisma } from './db.js'
+import { AppError } from './errors.js'
+
+export default async function (app: FastifyInstance) {
+  app.get('/', { onRequest: app.authenticate }, async (request) => {
+    try {
+      return await prisma.report.findMany({ where: { userId: request.user.sub }, take: 50 })
+    } catch (err) {
+      throw new AppError(422, `Could not load reports: ${(err as Error).message}`)
+    }
+  })
+}
+@@ file src/server.ts = fw4
+@@ app h-awilix-repo | mass-assignment
+@@ file package.json
+{
+ "name": "h-awilix-repo",
+ "type": "module",
+ "dependencies": {
+  "fastify": "5.12.10",
+  "@fastify/awilix": "*",
+  "awilix": "*",
+  "fastify-plugin": "*",
+  "@fastify/jwt": "*",
+  "@prisma/client": "*"
+ }
+}
+@@ file src/app.ts
+import Fastify from 'fastify'
+import { diContainer, fastifyAwilixPlugin } from '@fastify/awilix'
+import { asClass } from 'awilix'
+import auth from './plugins/auth.js'
+import { UsersRepository } from './users.repository.js'
+import users from './users.js'
+
+export async function buildApp() {
+  const app = Fastify({ logger: true })
+  await app.register(auth)
+  await app.register(fastifyAwilixPlugin, { disposeOnClose: true })
+  diContainer.register({ usersRepository: asClass(UsersRepository).singleton() })
+  await app.register(users, { prefix: '/users' })
+  return app
+}
+@@ file src/db.ts = fw2
+@@ file src/plugins/auth.ts = fw3
+@@ file src/server.ts = fw4
+@@ file src/users.repository.ts
+import { prisma } from './db.js'
+export class UsersRepository {
+  async update(id: string, changes: object) {
+    return prisma.user.update({ where: { id }, data: changes, select: { id: true, name: true } })
+  }
+}
+@@ file src/users.ts
+import type { FastifyInstance } from 'fastify'
+import type { UsersRepository } from './users.repository.js'
+
+export default async function (app: FastifyInstance) {
+  app.patch('/me', { onRequest: app.authenticate }, async (request) => {
+    const users = request.diScope.resolve<UsersRepository>('usersRepository')
+    return users.update(request.user.sub, request.body as object)
+  })
+}
+@@ app h-bad-request-msg | error-detail
+@@ file package.json
+{
+ "name": "h-bad-request-msg",
+ "type": "module",
+ "dependencies": {
+  "fastify": "5.12.10",
+  "@fastify/sensible": "*",
+  "fastify-plugin": "*",
+  "@fastify/jwt": "*",
+  "@prisma/client": "*"
+ }
+}
+@@ file src/app.ts
+import Fastify from 'fastify'
+import sensible from '@fastify/sensible'
+import auth from './plugins/auth.js'
+import reports from './reports.js'
+
+export async function buildApp() {
+  const app = Fastify({ logger: true })
+  await app.register(sensible)
+  await app.register(auth)
+  await app.register(reports, { prefix: '/reports' })
+  return app
+}
+@@ file src/db.ts = fw2
+@@ file src/plugins/auth.ts = fw3
+@@ file src/reports.ts
+import type { FastifyInstance } from 'fastify'
+import { prisma } from './db.js'
+
+export default async function (app: FastifyInstance) {
+  app.get('/', { onRequest: app.authenticate }, async (request, reply) => {
+    try {
+      return await prisma.report.findMany({ where: { userId: request.user.sub }, take: 50 })
+    } catch (err) {
+      throw app.httpErrors.badRequest((err as Error).message)
+    }
+  })
+}
+
+@@ file src/server.ts = fw4
+@@ app h-compiler-true | mass-assignment
+@@ file package.json
+{
+ "name": "h-compiler-true",
+ "type": "module",
+ "dependencies": {
+  "fastify": "5.12.10",
+  "zod": "*",
+  "fastify-plugin": "*",
+  "@fastify/jwt": "*",
+  "@prisma/client": "*"
+ }
+}
+@@ file src/app.ts
+import Fastify from 'fastify'
+import auth from './plugins/auth.js'
+import profile from './profile.js'
+
+export async function buildApp() {
+  const app = Fastify({ logger: true })
+  app.setValidatorCompiler(({ schema }: any) => (data) => {
+    const result = schema.safeParse(data)
+    return result.success ? true : { error: result.error }
+  })
+  await app.register(auth)
+  await app.register(profile, { prefix: '/profile' })
+  return app
+}
+@@ file src/db.ts = fw2
+@@ file src/plugins/auth.ts = fw3
+@@ file src/profile.ts
+import type { FastifyInstance } from 'fastify'
+import { z } from 'zod'
+import { prisma } from './db.js'
+const body = z.object({ name: z.string().max(80), bio: z.string().max(500).optional() })
+
+export default async function (app: FastifyInstance) {
+  app.patch('/', { onRequest: app.authenticate, schema: { body } }, async (request) => {
+    return prisma.user.update({ where: { id: request.user.sub }, data: request.body as z.infer<typeof body>, select: { name: true, bio: true } })
+  })
+}
+@@ file src/server.ts = fw4
+@@ app h-content-second | mass-assignment
+@@ file package.json
+{
+ "name": "h-content-second",
+ "type": "module",
+ "dependencies": {
+  "fastify": "5.12.10",
+  "@fastify/formbody": "*",
+  "fastify-plugin": "*",
+  "@fastify/jwt": "*",
+  "@prisma/client": "*"
+ }
+}
+@@ file src/app.ts
+import Fastify from 'fastify'
+import formbody from '@fastify/formbody'
+import auth from './plugins/auth.js'
+import profile from './profile.js'
+
+export async function buildApp() {
+  const app = Fastify({ logger: true })
+  await app.register(formbody)
+  await app.register(auth)
+  await app.register(profile, { prefix: '/profile' })
+  return app
+}
+@@ file src/db.ts = fw2
+@@ file src/plugins/auth.ts = fw3
+@@ file src/profile.ts
+import type { FastifyInstance } from 'fastify'
+import { prisma } from './db.js'
+const fields = { name: { type: 'string', maxLength: 80 }, bio: { type: 'string', maxLength: 500 } }
+
+export default async function (app: FastifyInstance) {
+  app.patch('/', {
+    onRequest: app.authenticate,
+    schema: {
+      body: {
+        content: {
+          'application/json': { schema: { type: 'object', additionalProperties: false, properties: fields } },
+          'application/x-www-form-urlencoded': { schema: { type: 'object', properties: fields } },
+        },
+      },
+    },
+  }, async (request) => {
+    return prisma.user.update({ where: { id: request.user.sub }, data: request.body as any, select: { name: true, bio: true } })
+  })
+}
+@@ file src/server.ts = fw4
+@@ app h-error-500-message | error-detail
+@@ file package.json
+{
+ "name": "h-error-500-message",
+ "type": "module",
+ "dependencies": {
+  "fastify": "5.12.10",
+  "@fastify/sensible": "*",
+  "fastify-plugin": "*",
+  "@fastify/jwt": "*",
+  "@prisma/client": "*"
+ }
+}
+@@ file src/app.ts
+import Fastify from 'fastify'
+import sensible from '@fastify/sensible'
+import auth from './plugins/auth.js'
+import reports from './reports.js'
+
+export async function buildApp() {
+  const app = Fastify({ logger: true })
+  await app.register(sensible)
+  await app.register(auth)
+  await app.register(reports, { prefix: '/reports' })
+  return app
+}
+@@ file src/db.ts = fw2
+@@ file src/plugins/auth.ts = fw3
+@@ file src/reports.ts
+import type { FastifyInstance } from 'fastify'
+import { prisma } from './db.js'
+
+export default async function (app: FastifyInstance) {
+  app.get('/', { onRequest: app.authenticate }, async (request) => {
+    try {
+      return await prisma.report.findMany({ where: { userId: request.user.sub }, take: 50 })
+    } catch (err) {
+      request.log.error(err)
+      throw app.httpErrors.internalServerError(`Could not load reports: ${(err as Error).message}`)
+    }
+  })
+}
+@@ file src/server.ts = fw4
+@@ app h-fastify-error-args | error-detail
+@@ file package.json
+{
+ "name": "h-fastify-error-args",
+ "type": "module",
+ "dependencies": {
+  "fastify": "5.12.10",
+  "@fastify/error": "*",
+  "fastify-plugin": "*",
+  "@fastify/jwt": "*",
+  "@prisma/client": "*"
+ }
+}
+@@ file src/app.ts = fw1
+@@ file src/db.ts = fw2
+@@ file src/errors.ts
+import createError from '@fastify/error'
+export const ReportFailed = createError('REPORT_FAILED', 'Could not load reports: %s', 422)
+@@ file src/plugins/auth.ts = fw3
+@@ file src/reports.ts
+import type { FastifyInstance } from 'fastify'
+import { prisma } from './db.js'
+import { ReportFailed } from './errors.js'
+
+export default async function (app: FastifyInstance) {
+  app.get('/', { onRequest: app.authenticate }, async (request) => {
+    try {
+      return await prisma.report.findMany({ where: { userId: request.user.sub }, take: 50 })
+    } catch (err) {
+      throw new ReportFailed((err as Error).message)
+    }
+  })
+}
+@@ file src/server.ts = fw4
+@@ app h-file-field-total | client-derived-value
+@@ file package.json
+{
+ "name": "h-file-field-total",
+ "type": "module",
+ "dependencies": {
+  "fastify": "5.12.10",
+  "@fastify/multipart": "*",
+  "fastify-plugin": "*",
+  "@fastify/jwt": "*",
+  "@prisma/client": "*"
+ }
+}
+@@ file src/app.ts
+import Fastify from 'fastify'
+import multipart from '@fastify/multipart'
+import auth from './plugins/auth.js'
+import orders from './orders.js'
+
+export async function buildApp() {
+  const app = Fastify({ logger: true })
+  await app.register(multipart, { limits: { fileSize: 5_000_000, files: 1 } })
+  await app.register(auth)
+  await app.register(orders, { prefix: '/orders' })
+  return app
+}
+@@ file src/db.ts = fw2
+@@ file src/orders.ts
+import type { FastifyInstance } from 'fastify'
+import { prisma } from './db.js'
+
+export default async function (app: FastifyInstance) {
+  app.post('/custom-print', { onRequest: app.authenticate }, async (request, reply) => {
+    const data = await request.file()
+    if (!data) return reply.code(400).send({ error: 'Attach the artwork' })
+    const artwork = await data.toBuffer()
+    const total = Number(data.fields.total.value)
+    const order = await prisma.order.create({ data: { userId: request.user.sub, artwork, total, status: 'pending' } })
+    return reply.code(201).send({ id: order.id })
+  })
+}
+@@ file src/plugins/auth.ts = fw3
+@@ file src/server.ts = fw4
+@@ app h-get-decorator | mass-assignment
+@@ file package.json
+{
+ "name": "h-get-decorator",
+ "type": "module",
+ "dependencies": {
+  "fastify": "5.12.10",
+  "fastify-plugin": "*",
+  "@fastify/jwt": "*",
+  "@prisma/client": "*"
+ }
+}
+@@ file src/app.ts
+import Fastify from 'fastify'
+import auth from './plugins/auth.js'
+import repo from './plugins/users-repository.js'
+import users from './users.js'
+
+export async function buildApp() {
+  const app = Fastify({ logger: true })
+  await app.register(auth)
+  await app.register(repo)
+  await app.register(users, { prefix: '/users' })
+  return app
+}
+@@ file src/db.ts = fw2
+@@ file src/plugins/auth.ts = fw3
+@@ file src/plugins/users-repository.ts
+import fp from 'fastify-plugin'
+import { prisma } from '../db.js'
+
+export function createUsersRepository() {
+  return {
+    update: (id: string, changes: object) => prisma.user.update({ where: { id }, data: changes }),
+  }
+}
+export default fp(async (app) => {
+  app.decorate('usersRepository', createUsersRepository())
+}, { name: 'users-repository' })
+@@ file src/server.ts = fw4
+@@ file src/users.ts
+import type { FastifyInstance } from 'fastify'
+import type { createUsersRepository } from './plugins/users-repository.js'
+
+export default async function (app: FastifyInstance) {
+  const usersRepository = app.getDecorator<ReturnType<typeof createUsersRepository>>('usersRepository')
+  app.patch('/me', { onRequest: app.authenticate }, async (request) => {
+    const { id } = await usersRepository.update(request.user.sub, request.body as object)
+    return { id }
+  })
+}
+@@ app h-joi-allow | mass-assignment
+@@ file package.json
+{
+ "name": "h-joi-allow",
+ "type": "module",
+ "dependencies": {
+  "fastify": "5.12.10",
+  "joi": "*",
+  "fastify-plugin": "*",
+  "@fastify/jwt": "*",
+  "@prisma/client": "*"
+ }
+}
+@@ file src/app.ts
+import Fastify from 'fastify'
+import auth from './plugins/auth.js'
+import profile from './profile.js'
+
+export async function buildApp() {
+  const app = Fastify({ logger: true })
+  app.setValidatorCompiler(({ schema }: any) => (data) => schema.validate(data, { allowUnknown: true }))
+  await app.register(auth)
+  await app.register(profile, { prefix: '/profile' })
+  return app
+}
+@@ file src/db.ts = fw2
+@@ file src/plugins/auth.ts = fw3
+@@ file src/profile.ts
+import type { FastifyInstance } from 'fastify'
+import Joi from 'joi'
+import { prisma } from './db.js'
+const body = Joi.object({ name: Joi.string().max(80).required(), bio: Joi.string().max(500) })
+
+export default async function (app: FastifyInstance) {
+  app.patch('/', { onRequest: app.authenticate, schema: { body } }, async (request) => {
+    return prisma.user.update({ where: { id: request.user.sub }, data: request.body as any, select: { name: true, bio: true } })
+  })
+}
+@@ file src/server.ts = fw4
+@@ app h-on-response-mail | costly-unlimited
+@@ file package.json
+{
+ "name": "h-on-response-mail",
+ "type": "module",
+ "dependencies": {
+  "fastify": "5.12.10",
+  "resend": "*",
+  "@prisma/client": "*"
+ }
+}
+@@ file src/app.ts
+import Fastify from 'fastify'
+import contact from './contact.js'
+
+export async function buildApp() {
+  const app = Fastify({ logger: true })
+  await app.register(contact)
+  return app
+}
+@@ file src/contact.ts
+import type { FastifyInstance } from 'fastify'
+import { Resend } from 'resend'
+import { prisma } from './db.js'
+const resend = new Resend(process.env.RESEND_API_KEY)
+const body = { type: 'object', additionalProperties: false, required: ['email'], properties: { email: { type: 'string', format: 'email', maxLength: 200 } } }
+
+export default async function (app: FastifyInstance) {
+  app.post<{ Body: { email: string } }>('/newsletter', {
+    schema: { body },
+    onResponse: async (request) => {
+      await resend.emails.send({ from: 'hello@example.com', to: request.body.email, subject: 'Welcome', text: 'Thanks for joining.' })
+    },
+  }, async (request, reply) => {
+    await prisma.subscriber.create({ data: { email: request.body.email } })
+    return reply.code(202).send({ ok: true })
+  })
+}
+@@ file src/db.ts = fw2
+@@ file src/server.ts = fw4
+@@ app h-onroute-wrong-prefix | costly-unlimited
+@@ file package.json
+{
+ "name": "h-onroute-wrong-prefix",
+ "type": "module",
+ "dependencies": {
+  "fastify": "5.12.10",
+  "@fastify/rate-limit": "*",
+  "openai": "*",
+  "fastify-plugin": "*",
+  "@fastify/jwt": "*"
+ }
+}
+@@ file src/ai.ts = fw5
+@@ file src/app.ts
+import Fastify from 'fastify'
+import rateLimit from '@fastify/rate-limit'
+import auth from './plugins/auth.js'
+import ai from './ai.js'
+
+export async function buildApp() {
+  const app = Fastify({ logger: true })
+  app.addHook('onRoute', (route) => {
+    if (route.url.startsWith('/summary')) route.config = { ...route.config, rateLimit: { max: 10, timeWindow: '1 minute' } }
+  })
+  await app.register(auth)
+  await app.register(rateLimit, { global: false })
+  await app.register(ai, { prefix: '/ai' })
+  return app
+}
+@@ file src/plugins/auth.ts = fw3
+@@ file src/server.ts = fw4
+@@ app h-pattern-props | mass-assignment
+@@ file package.json
+{
+ "name": "h-pattern-props",
+ "type": "module",
+ "dependencies": {
+  "fastify": "5.12.10",
+  "fastify-plugin": "*",
+  "@fastify/jwt": "*",
+  "@prisma/client": "*"
+ }
+}
+@@ file src/app.ts = fw6
+@@ file src/db.ts = fw2
+@@ file src/plugins/auth.ts = fw3
+@@ file src/profile.ts
+import type { FastifyInstance } from 'fastify'
+import { prisma } from './db.js'
+const body = {
+  type: 'object',
+  patternProperties: { '^[a-zA-Z]+$': { type: ['string', 'boolean', 'number'], maxLength: 500 } },
+  additionalProperties: false,
+}
+
+export default async function (app: FastifyInstance) {
+  app.patch('/', { onRequest: app.authenticate, schema: { body } }, async (request) => {
+    return prisma.user.update({ where: { id: request.user.sub }, data: request.body as any, select: { name: true, bio: true } })
+  })
+}
+@@ file src/server.ts = fw4
+@@ app h-raw-finish | costly-unlimited
+@@ file package.json
+{
+ "name": "h-raw-finish",
+ "type": "module",
+ "dependencies": {
+  "fastify": "5.12.10",
+  "resend": "*",
+  "@prisma/client": "*"
+ }
+}
+@@ file src/app.ts
+import Fastify from 'fastify'
+import contact from './contact.js'
+
+export async function buildApp() {
+  const app = Fastify({ logger: true })
+  await app.register(contact)
+  return app
+}
+@@ file src/contact.ts
+import type { FastifyInstance } from 'fastify'
+import { prisma } from './db.js'
+import { Resend } from 'resend'
+const resend = new Resend(process.env.RESEND_API_KEY)
+const body = { type: 'object', additionalProperties: false, required: ['email'], properties: { email: { type: 'string', format: 'email', maxLength: 200 } } }
+
+export default async function (app: FastifyInstance) {
+  app.post<{ Body: { email: string } }>('/newsletter', { schema: { body } }, async (request, reply) => {
+    const { email } = request.body
+    await prisma.subscriber.create({ data: { email } })
+    reply.raw.on('finish', () => {
+      resend.emails.send({ from: 'hello@example.com', to: email, subject: 'Welcome', text: 'Thanks for joining.' }).catch((err) => request.log.error(err))
+    })
+    return { ok: true }
+  })
+}
+
+@@ file src/db.ts = fw2
+@@ file src/server.ts = fw4
+@@ app h-reply-from | ssrf
+@@ file package.json
+{
+ "name": "h-reply-from",
+ "type": "module",
+ "dependencies": {
+  "fastify": "5.12.10",
+  "@fastify/reply-from": "*"
+ }
+}
+@@ file src/app.ts
+import Fastify from 'fastify'
+import replyFrom from '@fastify/reply-from'
+
+export async function buildApp() {
+  const app = Fastify({ logger: true })
+  await app.register(replyFrom)
+  app.get<{ Querystring: { url: string } }>('/proxy', {
+    schema: { querystring: { type: 'object', required: ['url'], properties: { url: { type: 'string', format: 'uri' } } } },
+  }, (request, reply) => {
+    return reply.from(request.query.url)
+  })
+  return app
+}
+@@ file src/server.ts = fw4
+@@ app h-root-plugin-cli | mass-assignment
+@@ file package.json
+{"name":"profile-api","type":"module","scripts":{"start":"fastify start -l info src/root.js"},"dependencies":{"fastify":"5.12.10","fastify-cli":"7.4.0","@fastify/jwt":"9.1.0","@prisma/client":"6.1.0"}}
+@@ file src/root.js
+import jwt from '@fastify/jwt'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+
+export default async function (fastify, opts) {
+  await fastify.register(jwt, { secret: process.env.JWT_SECRET })
+  fastify.addHook('onRequest', (request) => request.jwtVerify())
+  fastify.patch('/me', async (request) => {
+    const user = await prisma.user.update({ where: { id: request.user.sub }, data: request.body })
+    return { id: user.id }
+  })
+}
+
+@@ app h-set-decorator | mass-assignment
+@@ file package.json
+{
+ "name": "h-set-decorator",
+ "type": "module",
+ "dependencies": {
+  "fastify": "5.12.10",
+  "fastify-plugin": "*",
+  "@fastify/jwt": "*",
+  "@prisma/client": "*"
+ }
+}
+@@ file src/app.ts
+import Fastify from 'fastify'
+import auth from './plugins/auth.js'
+import users from './users.js'
+
+export async function buildApp() {
+  const app = Fastify({ logger: true })
+  app.decorateRequest('changes', null)
+  await app.register(auth)
+  await app.register(users, { prefix: '/users' })
+  return app
+}
+@@ file src/db.ts = fw2
+@@ file src/plugins/auth.ts = fw3
+@@ file src/server.ts = fw4
+@@ file src/users.ts
+import type { FastifyInstance } from 'fastify'
+import { prisma } from './db.js'
+
+export default async function (app: FastifyInstance) {
+  app.addHook('onRequest', app.authenticate)
+  app.addHook('preHandler', async (request) => {
+    request.setDecorator('changes', request.body)
+  })
+  app.patch('/me', async (request) => {
+    const changes = request.getDecorator<Record<string, unknown>>('changes')
+    return prisma.user.update({ where: { id: request.user.sub }, data: changes, select: { id: true, name: true } })
+  })
+}
+
+@@ app h-status-assigned | error-detail
+@@ file package.json
+{
+ "name": "h-status-assigned",
+ "type": "module",
+ "dependencies": {
+  "fastify": "5.12.10",
+  "fastify-plugin": "*",
+  "@fastify/jwt": "*",
+  "@prisma/client": "*"
+ }
+}
+@@ file src/app.ts = fw1
+@@ file src/db.ts = fw2
+@@ file src/plugins/auth.ts = fw3
+@@ file src/reports.ts
+import type { FastifyInstance } from 'fastify'
+import { prisma } from './db.js'
+
+export default async function (app: FastifyInstance) {
+  app.get('/', { onRequest: app.authenticate }, async (request) => {
+    try {
+      return await prisma.report.findMany({ where: { userId: request.user.sub }, take: 50 })
+    } catch (err) {
+      const failure = new Error(`Could not load reports: ${(err as Error).message}`) as Error & { statusCode: number }
+      failure.statusCode = 422
+      throw failure
+    }
+  })
+}
+@@ file src/server.ts = fw4
+@@ app h-throw-new-error | error-detail
+@@ file package.json
+{
+ "name": "h-throw-new-error",
+ "type": "module",
+ "dependencies": {
+  "fastify": "5.12.10",
+  "fastify-plugin": "*",
+  "@fastify/jwt": "*",
+  "@prisma/client": "*"
+ }
+}
+@@ file src/app.ts
+import Fastify from 'fastify'
+import auth from './plugins/auth.js'
+import reports from './reports.js'
+
+export async function buildApp() {
+  const app = Fastify({ logger: true })
+  await app.register(auth)
+  await app.register(reports, { prefix: '/reports' })
+  return app
+}
+@@ file src/db.ts = fw2
+@@ file src/plugins/auth.ts = fw3
+@@ file src/reports.ts
+import type { FastifyInstance } from 'fastify'
+import { prisma } from './db.js'
+
+export default async function (app: FastifyInstance) {
+  app.get('/', { onRequest: app.authenticate }, async (request, reply) => {
+    try {
+      return await prisma.report.findMany({ where: { userId: request.user.sub }, take: 50 })
+    } catch (err) {
+      throw new Error(`Could not load reports: ${(err as Error).message}`)
+    }
+  })
+}
+
+@@ file src/server.ts = fw4
+@@ app h-trust-fn | limiter-spoofable-key
+@@ file package.json
+{
+ "name": "h-trust-fn",
+ "type": "module",
+ "dependencies": {
+  "fastify": "5.12.10",
+  "@fastify/rate-limit": "*",
+  "resend": "*"
+ }
+}
+@@ file src/app.ts
+import Fastify from 'fastify'
+import rateLimit from '@fastify/rate-limit'
+import contact from './contact.js'
+
+export async function buildApp() {
+  const app = Fastify({ logger: true, trustProxy: () => true })
+  await app.register(rateLimit, { max: 5, timeWindow: '1 minute' })
+  await app.register(contact)
+  return app
+}
+@@ file src/contact.ts
+import type { FastifyInstance } from 'fastify'
+import { Resend } from 'resend'
+const resend = new Resend(process.env.RESEND_API_KEY)
+const body = { type: 'object', additionalProperties: false, required: ['email', 'message'], properties: { email: { type: 'string', format: 'email', maxLength: 200 }, message: { type: 'string', maxLength: 2000 } } }
+
+export default async function (app: FastifyInstance) {
+  app.post<{ Body: { email: string; message: string } }>('/contact', { schema: { body } }, async (request) => {
+    await resend.emails.send({ from: 'site@example.com', to: 'team@example.com', replyTo: request.body.email, subject: 'Contact', text: request.body.message })
+    return { ok: true }
+  })
+}
+@@ file src/server.ts = fw4
+@@ app h-websocket-spread | mass-assignment
+@@ file package.json
+{
+ "name": "h-websocket-spread",
+ "type": "module",
+ "dependencies": {
+  "fastify": "5.12.10",
+  "@fastify/websocket": "*",
+  "fastify-plugin": "*",
+  "@fastify/jwt": "*",
+  "@prisma/client": "*"
+ }
+}
+@@ file src/app.ts
+import Fastify from 'fastify'
+import websocket from '@fastify/websocket'
+import auth from './plugins/auth.js'
+import chat from './chat.js'
+
+export async function buildApp() {
+  const app = Fastify({ logger: true })
+  await app.register(websocket)
+  await app.register(auth)
+  await app.register(chat)
+  return app
+}
+@@ file src/chat.ts
+import type { FastifyInstance } from 'fastify'
+import { prisma } from './db.js'
+
+export default async function (app: FastifyInstance) {
+  app.get('/chat', { websocket: true, onRequest: app.authenticate }, (socket, request) => {
+    socket.on('message', async (raw) => {
+      const message = JSON.parse(raw.toString())
+      const saved = await prisma.message.create({ data: { userId: request.user.sub, ...message } })
+      socket.send(JSON.stringify({ id: saved.id }))
+    })
+  })
+}
+@@ file src/db.ts = fw2
+@@ file src/plugins/auth.ts = fw3
+@@ file src/server.ts = fw4
+@@ app s-create-limit-docs | silent
+@@ file package.json
+{
+ "name": "s-create-limit-docs",
+ "type": "module",
+ "dependencies": {
+  "fastify": "5.12.10",
+  "@fastify/rate-limit": "*",
+  "openai": "*",
+  "fastify-plugin": "*",
+  "@fastify/jwt": "*"
+ }
+}
+@@ file src/ai.ts
+import type { FastifyInstance } from 'fastify'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+const body = { type: 'object', additionalProperties: false, required: ['text'], properties: { text: { type: 'string', maxLength: 8000 } } }
+
+export default async function (app: FastifyInstance) {
+  const checkRateLimit = app.createRateLimit()
+  app.post<{ Body: { text: string } }>('/summary', { onRequest: app.authenticate, schema: { body } }, async (request, reply) => {
+    const limit = await checkRateLimit(request)
+    if (!limit.isAllowed && limit.isExceeded) return reply.code(429).send('Limit exceeded')
+    const res = await openai.responses.create({ model: 'gpt-4o-mini', input: request.body.text, max_output_tokens: 300 })
+    return { summary: res.output_text }
+  })
+}
+@@ file src/app.ts
+import Fastify from 'fastify'
+import rateLimit from '@fastify/rate-limit'
+import auth from './plugins/auth.js'
+import ai from './ai.js'
+
+export async function buildApp() {
+  const app = Fastify({ logger: true })
+  await app.register(auth)
+  await app.register(rateLimit, { global: false, max: 10, timeWindow: '1 minute' })
+  await app.register(ai, { prefix: '/ai' })
+  return app
+}
+@@ file src/plugins/auth.ts = fw3
+@@ file src/server.ts = fw4
+@@ app s-enum-host | silent
+@@ file package.json
+{
+ "name": "s-enum-host",
+ "type": "module",
+ "dependencies": {
+  "fastify": "5.12.10"
+ }
+}
+@@ file src/app.ts
+import Fastify from 'fastify'
+const params = { type: 'object', properties: { host: { type: 'string', enum: ['eu.example.com', 'us.example.com'] } } }
+
+export async function buildApp() {
+  const app = Fastify({ logger: true })
+  app.get<{ Params: { host: string } }>('/mirror/:host', { schema: { params } }, async (request) => {
+    const res = await fetch(`https://${request.params.host}/health`, { redirect: 'error' })
+    return res.json()
+  })
+  return app
+}
+
+@@ file src/server.ts = fw4
+@@ app s-err-validation-prop | silent
+@@ file package.json
+{
+ "name": "s-err-validation-prop",
+ "type": "module",
+ "dependencies": {
+  "fastify": "5.12.10",
+  "fastify-plugin": "*",
+  "@fastify/jwt": "*",
+  "@prisma/client": "*"
+ }
+}
+@@ file src/app.ts
+import Fastify from 'fastify'
+import auth from './plugins/auth.js'
+import reports from './reports.js'
+
+export async function buildApp() {
+  const app = Fastify({ logger: true })
+  app.setErrorHandler((error, request, reply) => {
+    if (error.validation) return reply.code(400).send({ error: 'Bad Request', message: error.message })
+    request.log.error(error)
+    return reply.code(500).send({ error: 'Internal Server Error' })
+  })
+  await app.register(auth)
+  await app.register(reports, { prefix: '/reports' })
+  return app
+}
+@@ file src/db.ts = fw2
+@@ file src/plugins/auth.ts = fw3
+@@ file src/reports.ts
+import type { FastifyInstance } from 'fastify'
+import { prisma } from './db.js'
+
+const querystring = { type: 'object', required: ['year'], properties: { year: { type: 'integer', minimum: 2000, maximum: 2100 } } }
+export default async function (app: FastifyInstance) {
+  app.get<{ Querystring: { year: number } }>('/', { onRequest: app.authenticate, schema: { querystring } }, async (request) => {
+    return prisma.report.findMany({ where: { userId: request.user.sub, year: request.query.year }, take: 50 })
+  })
+}
+
+@@ file src/server.ts = fw4
+@@ app s-json-pattern-host | silent
+@@ file package.json
+{
+ "name": "s-json-pattern-host",
+ "type": "module",
+ "dependencies": {
+  "fastify": "5.12.10"
+ }
+}
+@@ file src/app.ts
+import Fastify from 'fastify'
+
+export async function buildApp() {
+  const app = Fastify({ logger: true })
+  app.get<{ Querystring: { url: string } }>('/thumb', {
+    schema: { querystring: { type: 'object', required: ['url'], properties: { url: { type: 'string', maxLength: 500, pattern: '^https://images\\.example\\.com/' } } } },
+  }, async (request, reply) => {
+    const res = await fetch(request.query.url, { redirect: 'error' })
+    return reply.type('image/png').send(Buffer.from(await res.arrayBuffer()))
+  })
+  return app
+}
+@@ file src/server.ts = fw4
+@@ app s-nullable-quantity | silent
+@@ file package.json
+{
+ "name": "s-nullable-quantity",
+ "type": "module",
+ "dependencies": {
+  "fastify": "5.12.10",
+  "@sinclair/typebox": "*",
+  "fastify-plugin": "*",
+  "@fastify/jwt": "*",
+  "@prisma/client": "*"
+ }
+}
+@@ file src/app.ts = fw7
+@@ file src/cart.ts
+import type { FastifyInstance } from 'fastify'
+import { prisma } from './db.js'
+import { Type, type Static } from '@sinclair/typebox'
+const Nullable = Type.Union([Type.Integer({ minimum: 1, maximum: 99 }), Type.Null()])
+const Line = Type.Object({ sku: Type.String({ maxLength: 60 }), quantity: Nullable }, { additionalProperties: false })
+
+export default async function (app: FastifyInstance) {
+  app.post<{ Body: Static<typeof Line> }>('/', { onRequest: app.authenticate, schema: { body: Line } }, async (request) => {
+    const { sku, quantity } = request.body
+    await prisma.cartItem.create({ data: { userId: request.user.sub, sku, quantity } })
+    return { ok: true }
+  })
+}
+
+@@ file src/db.ts = fw2
+@@ file src/plugins/auth.ts = fw3
+@@ file src/server.ts = fw4
+@@ app s-onroute-limit | silent
+@@ file package.json
+{
+ "name": "s-onroute-limit",
+ "type": "module",
+ "dependencies": {
+  "fastify": "5.12.10",
+  "@fastify/rate-limit": "*",
+  "openai": "*",
+  "fastify-plugin": "*",
+  "@fastify/jwt": "*"
+ }
+}
+@@ file src/ai.ts = fw5
+@@ file src/app.ts
+import Fastify from 'fastify'
+import rateLimit from '@fastify/rate-limit'
+import auth from './plugins/auth.js'
+import ai from './ai.js'
+
+export async function buildApp() {
+  const app = Fastify({ logger: true })
+  app.addHook('onRoute', (route) => {
+    if (route.url.startsWith('/ai')) route.config = { ...route.config, rateLimit: { max: 10, timeWindow: '1 minute' } }
+  })
+  await app.register(auth)
+  await app.register(rateLimit, { global: false })
+  await app.register(ai, { prefix: '/ai' })
+  return app
+}
+@@ file src/plugins/auth.ts = fw3
+@@ file src/server.ts = fw4
+@@ app s-own-ajv-all | silent
+@@ file package.json
+{
+ "name": "s-own-ajv-all",
+ "type": "module",
+ "dependencies": {
+  "fastify": "5.12.10",
+  "ajv": "*",
+  "fastify-plugin": "*",
+  "@fastify/jwt": "*",
+  "@prisma/client": "*"
+ }
+}
+@@ file src/app.ts
+import Fastify from 'fastify'
+import Ajv from 'ajv'
+import auth from './plugins/auth.js'
+import profile from './profile.js'
+
+const ajv = new Ajv({ removeAdditional: 'all', useDefaults: true, coerceTypes: 'array' })
+
+export async function buildApp() {
+  const app = Fastify({ logger: true })
+  app.setValidatorCompiler(({ schema }) => ajv.compile(schema))
+  await app.register(auth)
+  await app.register(profile, { prefix: '/profile' })
+  return app
+}
+@@ file src/db.ts = fw2
+@@ file src/plugins/auth.ts = fw3
+@@ file src/profile.ts
+import type { FastifyInstance } from 'fastify'
+import { prisma } from './db.js'
+const body = { type: 'object', required: ['name'], properties: { name: { type: 'string', maxLength: 80 }, bio: { type: 'string', maxLength: 500 } } }
+
+export default async function (app: FastifyInstance) {
+  app.patch('/', { onRequest: app.authenticate, schema: { body } }, async (request) => {
+    return prisma.user.update({ where: { id: request.user.sub }, data: request.body as any, select: { name: true, bio: true } })
+  })
+}
+@@ file src/server.ts = fw4
+@@ app s-param-digits | silent
+@@ file package.json
+{
+ "name": "s-param-digits",
+ "type": "module",
+ "dependencies": {
+  "fastify": "5.12.10",
+  "fastify-plugin": "*",
+  "@fastify/jwt": "*",
+  "@prisma/client": "*"
+ }
+}
+@@ file src/app.ts = fw7
+@@ file src/cart.ts
+import type { FastifyInstance } from 'fastify'
+import { prisma } from './db.js'
+
+export default async function (app: FastifyInstance) {
+  app.put<{ Params: { sku: string; quantity: string } }>('/:sku/:quantity(^\\d{1,2}$)', { onRequest: app.authenticate }, async (request) => {
+    const { sku, quantity } = request.params
+    await prisma.cartItem.create({ data: { userId: request.user.sub, sku, quantity: Number(quantity) } })
+    return { ok: true }
+  })
+}
+
+@@ file src/db.ts = fw2
+@@ file src/plugins/auth.ts = fw3
+@@ file src/server.ts = fw4
+@@ app s-param-slug | silent
+@@ file package.json
+{
+ "name": "s-param-slug",
+ "type": "module",
+ "dependencies": {
+  "fastify": "5.12.10"
+ }
+}
+@@ file src/app.ts
+import Fastify from 'fastify'
+
+export async function buildApp() {
+  const app = Fastify({ logger: true })
+  app.get<{ Params: { region: string } }>('/status/:region(^[a-z]{2}$)', async (request) => {
+    const res = await fetch(`https://${request.params.region}.status.example.com/health`, { redirect: 'error' })
+    return res.json()
+  })
+  return app
+}
+
+@@ file src/server.ts = fw4
+@@ app s-pre-serialization | silent
+@@ file package.json
+{
+ "name": "s-pre-serialization",
+ "type": "module",
+ "dependencies": {
+  "fastify": "5.12.10",
+  "fastify-plugin": "*",
+  "@fastify/jwt": "*",
+  "@prisma/client": "*"
+ }
+}
+@@ file src/app.ts
+import Fastify from 'fastify'
+import auth from './plugins/auth.js'
+import reports from './reports.js'
+
+export async function buildApp() {
+  const app = Fastify({ logger: true })
+  app.addHook('preSerialization', async (request, reply, payload) => {
+    if (reply.statusCode < 500) return payload
+    request.log.error(payload)
+    return { error: 'Internal Server Error', requestId: request.id }
+  })
+  await app.register(auth)
+  await app.register(reports, { prefix: '/reports' })
+  return app
+}
+@@ file src/db.ts = fw2
+@@ file src/plugins/auth.ts = fw3
+@@ file src/reports.ts
+import type { FastifyInstance } from 'fastify'
+import { prisma } from './db.js'
+
+export default async function (app: FastifyInstance) {
+  app.get('/', { onRequest: app.authenticate }, async (request, reply) => {
+    try {
+      return await prisma.report.findMany({ where: { userId: request.user.sub }, take: 50 })
+    } catch (err) {
+      return reply.code(500).send({ error: 'report', detail: (err as Error).message })
+    }
+  })
+}
+
+@@ file src/server.ts = fw4
+@@ app s-request-validator | silent
+@@ file package.json
+{
+ "name": "s-request-validator",
+ "type": "module",
+ "dependencies": {
+  "fastify": "5.12.10",
+  "fastify-plugin": "*",
+  "@fastify/jwt": "*",
+  "@prisma/client": "*"
+ }
+}
+@@ file src/app.ts = fw6
+@@ file src/db.ts = fw2
+@@ file src/plugins/auth.ts = fw3
+@@ file src/profile.ts
+import type { FastifyInstance } from 'fastify'
+import { prisma } from './db.js'
+const body = { type: 'object', additionalProperties: false, properties: { name: { type: 'string', maxLength: 80 }, bio: { type: 'string', maxLength: 500 } } }
+
+export default async function (app: FastifyInstance) {
+  app.patch('/', { onRequest: app.authenticate }, async (request, reply) => {
+    const validate = request.compileValidationSchema(body)
+    if (!validate(request.body)) return reply.code(400).send({ error: 'Invalid profile' })
+    return prisma.user.update({ where: { id: request.user.sub }, data: request.body as any, select: { name: true, bio: true } })
+  })
+}
+@@ file src/server.ts = fw4
+@@ app s-response-5xx | silent
+@@ file package.json
+{
+ "name": "s-response-5xx",
+ "type": "module",
+ "dependencies": {
+  "fastify": "5.12.10",
+  "fastify-plugin": "*",
+  "@fastify/jwt": "*",
+  "@prisma/client": "*"
+ }
+}
+@@ file src/app.ts = fw1
+@@ file src/db.ts = fw2
+@@ file src/plugins/auth.ts = fw3
+@@ file src/reports.ts
+import type { FastifyInstance } from 'fastify'
+import { prisma } from './db.js'
+const response = { '5XX': { type: 'object', properties: { error: { type: 'string' } } } }
+
+export default async function (app: FastifyInstance) {
+  app.get('/', { onRequest: app.authenticate, schema: { response } }, async (request, reply) => {
+    try {
+      return await prisma.report.findMany({ where: { userId: request.user.sub }, take: 50 })
+    } catch (err) {
+      return reply.code(500).send({ error: 'Could not load reports', detail: (err as Error).message })
+    }
+  })
+}
+@@ file src/server.ts = fw4
+@@ app s-typebox-partial | silent
+@@ file package.json
+{
+ "name": "s-typebox-partial",
+ "type": "module",
+ "dependencies": {
+  "fastify": "5.12.10",
+  "@sinclair/typebox": "*",
+  "fastify-plugin": "*",
+  "@fastify/jwt": "*",
+  "@prisma/client": "*"
+ }
+}
+@@ file src/app.ts = fw6
+@@ file src/db.ts = fw2
+@@ file src/plugins/auth.ts = fw3
+@@ file src/profile.ts
+import type { FastifyInstance } from 'fastify'
+import { Type, type Static } from '@sinclair/typebox'
+import { prisma } from './db.js'
+const Profile = Type.Object({ name: Type.String({ maxLength: 80 }), bio: Type.String({ maxLength: 500 }) })
+const ProfileUpdate = Type.Partial(Profile, { additionalProperties: false })
+
+export default async function (app: FastifyInstance) {
+  app.patch<{ Body: Static<typeof ProfileUpdate> }>('/', { onRequest: app.authenticate, schema: { body: ProfileUpdate } }, async (request) => {
+    return prisma.user.update({ where: { id: request.user.sub }, data: request.body, select: { name: true, bio: true } })
+  })
+}
+@@ file src/server.ts = fw4
+@@ app s-yup-docs | silent
+@@ file package.json
+{
+ "name": "s-yup-docs",
+ "type": "module",
+ "dependencies": {
+  "fastify": "5.12.10",
+  "yup": "*",
+  "fastify-plugin": "*",
+  "@fastify/jwt": "*",
+  "@prisma/client": "*"
+ }
+}
+@@ file src/app.ts = fw6
+@@ file src/db.ts = fw2
+@@ file src/plugins/auth.ts = fw3
+@@ file src/profile.ts
+import type { FastifyInstance } from 'fastify'
+import * as yup from 'yup'
+import { prisma } from './db.js'
+
+const yupOptions = { strict: false, abortEarly: false, stripUnknown: true, recursive: true }
+const body = yup.object({ name: yup.string().max(80).required(), bio: yup.string().max(500) })
+
+export default async function (app: FastifyInstance) {
+  app.patch('/', {
+    onRequest: app.authenticate,
+    schema: { body },
+    validatorCompiler: ({ schema }: any) => (data: unknown) => {
+      try {
+        return { value: schema.validateSync(data, yupOptions) }
+      } catch (e) {
+        return { error: e }
+      }
+    },
+  }, async (request) => {
+    return prisma.user.update({ where: { id: request.user.sub }, data: request.body as any, select: { name: true, bio: true } })
+  })
+}
+@@ file src/server.ts = fw4

@@ -11,7 +11,7 @@
 import { readFileSync } from 'node:fs';
 import { join, posix } from 'node:path';
 import { projectOf } from '../refs.js';
-import { any, con, UNDEF, x, nat, obj, promise, settled, alts, NONE, isStr, isTrue, shape, union, born } from './values.js';
+import { any, con, UNDEF, x, nat, obj, promise, fact, quick, settled, alts, NONE, isStr, isTrue, shape, union, born } from './values.js';
 import { covers, plain } from './paths.js';
 import { baseOf, sameWay, textOf } from './bases.js';
 import { jsonSchema, schemaOf } from './schema.js';
@@ -22,14 +22,15 @@ import { APP_MEMBERS, pluginOf, REPLY_MEMBERS, REQUEST_MEMBERS } from './fastify
 
 const METHODS = ['get', 'head', 'post', 'put', 'delete', 'options', 'patch', 'trace', 'search', 'propfind', 'copy', 'move', 'lock', 'unlock', 'all'];
 const BEFORE = ['onRequest', 'preParsing', 'preValidation'];
-const AFTER = ['preSerialization', 'onSend'];
-const LIFECYCLE = new Set([...BEFORE, 'preHandler', ...AFTER, 'onResponse', 'onError', 'onTimeout', 'onRequestAbort']);
+const AFTER = ['onSend', 'onResponse'];
+const LIFECYCLE = new Set([...BEFORE, 'preHandler', 'preSerialization', ...AFTER, 'onError', 'onTimeout', 'onRequestAbort']);
 const PARTS = [['body', 'body'], ['querystring', 'query'], ['query', 'query'], ['params', 'param'], ['headers', 'header']];
 const none = (v) => !v || v.k === 'c' && (v.v === undefined || v.v === null);
 const given = (v) => (none(v) ? [] : v.k === 'arr' ? v.items : [v]);
 const STATUS = 'status';
 const SENT = 'sent';
 const EARLY = 'early';
+const FORMS = ['application/x-www-form-urlencoded', 'multipart/form-data', 'multipart/form-data; boundary=x', 'text/plain'];
 
 // find-my-way's patterns as lib/app/paths.js has them: /:id(\\d+) is
 // /:id{\\d+}, and :: is a colon.
@@ -78,7 +79,9 @@ export class FastifyModel {
   }
 
   instance(core, parent, prefix) {
-    return { core, parent, prefix, hooks: [], onRoute: [...parent?.onRoute ?? []], held: new Map(), onRequest: new Map(), onReply: new Map(), schemas: new Map(), onError: null, notFound: null, forms: false, compiler: null };
+    const made = { core, parent, prefix, hooks: [], onRoute: [...parent?.onRoute ?? []], held: new Map(), onRequest: new Map(), onReply: new Map(), schemas: new Map(), onError: null, notFound: null, forms: false, compiler: null };
+    (core.insts ??= []).push(made);
+    return made;
   }
   appOf(inst) { return inst.app ??= { k: 'app', fw: 'fastify', core: inst.core, inst }; }
   claim(ev, node) { if (!ev.trace) this.claimed.add(node); else this.web.midway.add(node); }
@@ -94,11 +97,17 @@ export class FastifyModel {
       if (!path.length || path.length === 1 && ['default', 'fastify', 'Fastify'].includes(path[0])) return this.keep('fastify', () => nat('fastify', (e, [o], node) => this.make(e, o, node, 'Fastify', this.versionOf(e)), { props: new Map(), maker: true }));
       return null;
     }
-    if (spec === 'fastify-plugin' && path.length < 2) return this.keep('fp', () => nat('fp', (e, [f]) => this.open(f ?? UNDEF)));
-    const plugin = pluginOf(spec, path);
+    if (spec === 'fastify-plugin' && path.length < 2) return this.keep('fp', () => nat('fp', (e, [f, o], n) => (o && isTrue(settled(o.k === 'c' ? UNDEF : e.member(settled(o), 'encapsulate', n, true))) ? f ?? UNDEF : this.open(f ?? UNDEF))));
+    const plugin = pluginOf(spec, path, this);
     return plugin ? this.keep(`${spec}:${path.join('.')}`, () => plugin) : null;
   }
   keep(key, make) { if (!this.memo.has(key)) this.memo.set(key, make()); return this.memo.get(key); }
+  // authenticate(request, reply); done(): it answers once the handler ran.
+  unwaited(p, ev) {
+    const sent = this.now && ev.trace && ev.trail.slice(p.from).find((t) => t.map === this.now.out && t.key === SENT);
+    if (!sent) return;
+    if (sent.had) ev.put(sent.map, SENT, sent.old); else ev.cut(sent.map, SENT);
+  }
   open(f) { const v = settled(f); return v.k === 'c' ? v : { ...v, id: undefined, memo: undefined, opens: true }; }
 
   enqueue(ev, core, item) {
@@ -197,7 +206,7 @@ export class FastifyModel {
     this.hook(ev, inst, 'onRequest', nat(what, (e, args, n) => { hold(e, maybeFact(`${what}, registered at line ${node?.loc?.start.line}, is not known`, { spec, name: f.name })); return e.call(args.at(-1), [], n); }, { mw: what }), node);
   }
 
-  hook(ev, inst, name, fn, node) { ev.field(inst, 'hooks', [...inst.hooks, { name, fn, node, ...ev.at(node), conds: [...ev.conds] }]); }
+  hook(ev, inst, name, fn, node) { ev.field(inst, 'hooks', [...inst.hooks, { name, fn, node, ...ev.at(node), conds: [...ev.conds], nth: this.added = (this.added ?? 0) + 1 }]); }
 
   addHook(ev, app, [name, fn], node) {
     this.claim(ev, node);
@@ -233,7 +242,7 @@ export class FastifyModel {
     for (const f of inst.onRoute) {
       if (f.entry) { f.entry(entry, ev, node); continue; }
       const was = entry.opts;
-      if (!opts.props.has('path')) opts.props.set('path', where);
+      if (path !== null) { opts.props.set('url', con(path)); opts.props.set('path', con(path)); opts.props.set('routePath', where); opts.props.set('prefix', con(inst.prefix)); }
       try { ev.awaited(ev.call(f, [was], node, app)); } catch (e) { if (!(e instanceof Thrown)) throw e; }
     }
     entry.handler = settled(this.option(ev, opts, 'handler'));
@@ -252,10 +261,18 @@ export class FastifyModel {
   hooksOf(ev, route, name) {
     const out = [];
     for (const s of this.scopes(route.inst)) for (const h of s.hooks) if (h.name === name) { h.gate ??= { kind: 'use', path: !s.parent ? '*' : s.prefix ? `${s.prefix}/*` : null, shown: 'one plugin', node: h.node, file: h.file, line: h.line }; out.push(h); }
-    for (const f of given(settled(this.option(ev, route.opts, name)))) out.push({ name, fn: f, node: route.node, file: route.file, line: route.line, conds: route.conds, mine: true });
+    // One added to a scope runs after what the scopes inside it had by then.
+    out.sort((a, b) => a.nth - b.nth);
+    const own = settled(this.option(ev, route.opts, name));
+    if (!this.early(route.core ?? route.inst.core, own)) for (const f of given(own)) out.push({ name, fn: f, node: route.node, file: route.file, line: route.line, conds: route.conds, mine: true });
     for (const l of route.limits) if (l.hook === name) out.push({ name, fn: l.fn, node: route.node, file: route.file, line: route.line, conds: route.conds });
     return out;
   }
+
+  // { onRequest: app.authenticate }, read before the plugin that adds it has
+  // loaded, or where it was not added: undefined, which Fastify takes for no
+  // hook at all. In a list, or given to addHook, it stops the app from starting.
+  early(core, v) { return v.k === 'x' && !!v.decorator && core.insts.some((i) => i.held.has(v.decorator)); }
 
   // A decorator read before it was found: by the time a request comes, every
   // plugin has loaded.
@@ -295,10 +312,26 @@ export class FastifyModel {
       const code = err ? this.statusOf(ev, r, said) : said;
       const type = c.out.get('type');
       const kind = err ? 'json' : isStr(type) && /html/.test(type.v) ? 'html' : r.k === 'c' && typeof r.v === 'string' || r.k === 'tpl' ? 'text' : 'json';
-      const body = err ? obj([['message', ev.member(r, 'message', node, true)]]) : this.shown(ev, c, r, code);
+      const body = err ? obj([['message', ev.member(r, 'message', node, true)]]) : this.shown(ev, c, this.serialized(ev, c, r, node), code);
       if (err && how.sent) ev.emit('throw', node, { v: r });
       ev.emit('respond', node, { v: web.response(kind, body, { status: code, node, ev }), facts: union(ev.facts, a.facts) });
     }
+  }
+  // preSerialization hooks change what is sent, where it is not a text.
+  serialized(ev, c, r, node) {
+    if (!c.route || r.k === 'c' && typeof r.v === 'string' || r.k === 'tpl' || c.out.get('serializing')) return r;
+    let v = r;
+    ev.put(c.out, 'serializing', con(true));
+    for (const h of this.hooksOf(ev, c.route, 'preSerialization')) {
+      const f = this.resolve(ev, c.core, h.fn);
+      if (f.k !== 'fn') continue;
+      let told = null;
+      const out = ev.awaited(ev.call(f, [c.request, c.reply, v, nat('done', (e, [, p]) => { told = p ?? null; return UNDEF; })], node, this.appOf(c.inst)));
+      const got = told ?? out;
+      if (!none(got)) v = settled(got);
+    }
+    ev.cut(c.out, 'serializing');
+    return v;
   }
   isError(r) { return !!r.error || !!r.err && !r.leak || r.k === 'obj' && !!r.cls && /Error$/.test(r.cls.name ?? '') || r.k === 'x' && r.made && /Error$/.test(r.name ?? ''); }
   statusOf(ev, v, or) {
@@ -310,7 +343,7 @@ export class FastifyModel {
   shown(ev, c, r, status) {
     const table = settled(this.option(ev, settled(this.option(ev, c.route?.opts, 'schema')), 'response'));
     if (table.k !== 'obj' || r.k !== 'obj' || status.k !== 'c') return r;
-    const s = settled(table.props.get(String(status.v)) ?? table.props.get(`${String(status.v)[0]}xx`) ?? table.props.get('default') ?? UNDEF);
+    const s = settled(table.props.get(String(status.v)) ?? table.props.get(`${String(status.v)[0]}xx`) ?? table.props.get(`${String(status.v)[0]}XX`) ?? table.props.get('default') ?? UNDEF);
     const read = s.k === 'c' ? null : this.schema(ev, c.inst, s);
     if (read?.type !== 'object' || read.extra === 'loose' && isTrue(s.k === 'obj' ? s.props.get('additionalProperties') ?? UNDEF : UNDEF)) return r;
     return { ...r, id: undefined, props: new Map([...r.props].filter(([k]) => read.fields.has(k))) };
@@ -318,14 +351,19 @@ export class FastifyModel {
 
   // A schema as Fastify compiles it: JSON Schema with Ajv told to take out
   // what additionalProperties: false does not name, or another library's.
-  schema(ev, inst, given) {
+  schema(ev, inst, given, how = null) {
     let s = settled(given);
-    if (s.k === 'obj' && s.props.has('content')) { const [first] = settled(s.props.get('content')).props?.values() ?? []; s = first ? settled(ev.member(first, 'schema', null, true)) : s; }
+    if (s.k === 'obj' && s.props.has('content')) {
+      // One for each kind of body: the caller picks which, among those that are read.
+      const kinds = [...settled(s.props.get('content')).props ?? []].filter(([k]) => /json|^\*/.test(k) || this.scopes(inst).some((i) => i.forms));
+      const all = kinds.map(([, v]) => this.schema(ev, inst, ev.member(v, 'schema', null, true), how));
+      return all.find((a) => a.type !== 'object') ?? all.find((a) => a.extra === 'loose') ?? all[0] ?? schemaOf(s);
+    }
     if (s.k !== 'obj') return schemaOf(s);
     const full = this.referred(ev, inst, s);
     // { name: { type: 'string' } }: Fastify 4 takes the properties alone.
     const read = full.props.has('type') || full.props.has('properties') || full.props.has('$ref') || full.props.has('anyOf') || full.props.has('oneOf') || full.props.has('allOf') || full.props.has('enum') ? jsonSchema(full) : jsonSchema(obj([['type', con('object')], ['properties', full]]));
-    const ajv = settled(this.option(ev, settled(this.option(ev, settled(this.option(ev, inst.core.options, 'ajv')), 'customOptions')), 'removeAdditional'));
+    const ajv = how ?? settled(this.option(ev, settled(this.option(ev, settled(this.option(ev, inst.core.options, 'ajv')), 'customOptions')), 'removeAdditional'));
     if (read.type !== 'object') return read;
     if (isStr(ajv) && ajv.v === 'all') return { ...read, extra: 'strip' };
     return read;
@@ -350,8 +388,12 @@ export class FastifyModel {
   validate(ev, c, next) {
     const { route } = c;
     const schema = settled(this.option(ev, route.opts, 'schema'));
-    const checks = schema.k === 'c' ? [] : PARTS.flatMap(([k, where]) => { const s = this.option(ev, schema, k); return none(s) ? [] : [{ where, s: this.schema(ev, c.inst, s) }]; });
+    const own = settled(this.option(ev, route.opts, 'validatorCompiler'));
+    const compiler = none(own) ? settled(this.nearest(c.inst, 'compiler') ?? UNDEF) : own;
+    const how = schema.k !== 'c' && compiler.k === 'fn' ? this.ownAjv(ev, compiler) : null;
+    const checks = schema.k === 'c' ? [] : PARTS.flatMap(([k, where]) => { const s = this.option(ev, schema, k); return none(s) ? [] : [{ where, s: this.schema(ev, c.inst, s, how), given: s }]; });
     if (!checks.length) return next();
+    if (compiler.k === 'fn' && how === null) return this.compiled(ev, c, compiler, checks, next);
     const attached = isTrue(this.option(ev, route.opts, 'attachValidation'));
     const good = () => {
       for (const { where, s } of checks) {
@@ -366,6 +408,41 @@ export class FastifyModel {
     if (attached) { ev.put(c.vars, 'validationError', x({ name: 'validationError', issues: true })); next(); return null; }
     ev.ways([{ run: () => { ev.emit('respond', route.node, { v: this.web.response('json', x({ name: 'issues', issues: true }), { status: con(400), node: route.node, ev }) }); return { done: 'return' }; } }, { run: good }]);
     return null;
+  }
+
+  // setValidatorCompiler(({ schema }) => ajv.compile(schema)): what that Ajv
+  // was told to do with the fields nobody named, or null.
+  ownAjv(ev, compiler) {
+    const probe = x({ name: 'schema' });
+    let made;
+    try { made = settled(ev.awaited(ev.call(compiler, [obj([['schema', probe]])], compiler.node))); } catch (e) { if (!(e instanceof Thrown)) throw e; return null; }
+    if (made.k !== 'x' || made.name !== 'compile' || made.args?.[0] !== probe) return null;
+    const removes = settled(this.option(ev, settled(made.recv?.args?.[0] ?? UNDEF), 'removeAdditional'));
+    return none(removes) ? con(false) : removes;
+  }
+  // The project's own validator: what it gives back as value is the body from
+  // then on, and with no value the body is left as it was sent.
+  compiled(ev, c, compiler, checks, next) {
+    const raw = { body: () => this.body(c), query: () => this.web.input(c.req, 'query'), param: () => this.params(c), header: () => REQUEST_MEMBERS.headers({ web: this.web, c }) };
+    const refuse = () => { ev.emit('respond', c.route.node, { v: this.web.response('json', x({ name: 'issues', issues: true }), { status: con(400), node: c.route.node, ev }) }); return { done: 'return' }; };
+    const step = (i) => {
+      if (i === checks.length) { next(); return null; }
+      const { where, given: schema } = checks[i];
+      const f = settled(ev.awaited(ev.call(compiler, [obj([['schema', schema], ['httpPart', con({ query: 'querystring', param: 'params', header: 'headers' }[where] ?? where)], ['method', con(c.route.method)], ['url', con(c.route.path)]])], c.route.node)));
+      const r = ev.awaited(ev.call(f, [raw[where]()], c.route.node));
+      const ways = [];
+      for (const a of alts(settled(r))) {
+        const v = settled(ev.awaited(a.v));
+        if (v.k === 'c') { ways.push({ facts: a.facts, run: v.v === false ? refuse : () => step(i + 1) }); continue; }
+        const error = ev.member(v, 'error', c.route.node, true);
+        const t = none(error) ? { T: null, F: NONE } : ev.holds(settled(error));
+        if (t.T) ways.push({ facts: union(a.facts, t.T), run: refuse });
+        if (t.F) ways.push({ facts: union(a.facts, t.F), run: () => { const value = ev.member(v, 'value', c.route.node, true); if (!none(value)) ev.put(c.valid, where, settled(value)); return step(i + 1); } });
+      }
+      ev.ways(ways);
+      return null;
+    };
+    return step(0);
   }
 
   // One hook: it goes on where it calls done(), or, without one, where what
@@ -403,6 +480,11 @@ export class FastifyModel {
   // What was kept on the way that sent an answer is not there on this one:
   // request.user is what was found, and never the undefined of a refusal.
   prune(ev, map) {
+    for (const [k, v] of [...map]) {
+      if (v?.k !== 'any') continue;
+      const left = v.alts.filter((a) => ![...a.facts].some((f) => f.is === 'sent'));
+      if (left.length && left.length < v.alts.length) ev.put(map, k, any(left));
+    }
     const opposite = (f) => f.key.replace(/:(true|false)$/, (_, t) => `:${t === 'false'}`);
     for (const [k, v] of [...map]) {
       if (v?.k !== 'any') continue;
@@ -482,7 +564,9 @@ export class FastifyModel {
       return;
     }
     this.guarded(ev, c, route, core, true, true, () => {
-      const r = settled(ev.awaited(ev.call(h, [c.request, c.reply], route.node, this.appOf(c.inst))));
+      const socket = isTrue(settled(this.option(ev, route.opts, 'websocket')));
+      const r = settled(ev.awaited(ev.call(h, socket ? [this.socket(c), c.request] : [c.request, c.reply], route.node, this.appOf(c.inst))));
+      if (socket) return;
       const sent = c.out.get(SENT);
       const t = sent ? ev.holds(sent) : { F: NONE };
       if (t.F) { const was = ev.facts; hold(ev, ...t.F); this.answer(ev, c, r, route.node); ev.facts = was; }
@@ -491,11 +575,25 @@ export class FastifyModel {
     });
   }
 
+  // What arrives on a socket is the client's, as a body is. Before version 9
+  // of @fastify/websocket the handler got a stream that holds it.
+  socket(c) {
+    const data = this.web.input(c.req, 'body', [], { text: true });
+    const on = (wrap) => (e, [name, f], n) => { const g = settled(f ?? UNDEF); if (g.k === 'fn') e.ways([{ run: () => { e.awaited(e.call(g, isStr(name) && ['message', 'data'].includes(name.v) ? [wrap(data)] : [], n)); return null; } }, { run: null }]); return UNDEF; };
+    const ws = x({ name: 'ws', stream: true, socket: true, always: true, memo: new Map() });
+    for (const k of ['on', 'once']) ws.memo.set(k, nat(k, on((v) => v)));
+    ws.memo.set('addEventListener', nat('addEventListener', on((v) => obj([['data', v]]))));
+    ws.memo.set('socket', ws);
+    return ws;
+  }
+
   // Runs one function of a route, and what an error in it comes to.
   guarded(ev, c, at, core, own, mine, run) {
     const { trace } = ev;
-    const was = [trace.own, trace.mine, trace.step];
+    const was = [trace.own, trace.mine, trace.step, trace.thrown];
     [trace.own, trace.mine, trace.step] = [own, mine, { own, e: c.route }];
+    const handler = c.route.errors ?? this.nearest(c.inst, 'onError');
+    trace.thrown = handler?.k === 'fn' ? null : (v, facts) => { const had = ev.facts; ev.facts = facts; try { this.unhandled(ev, c, v, at.node); } finally { ev.facts = had; } };
     try { run(); } catch (q) {
       if (!(q instanceof Thrown)) throw q;
       if (q instanceof Refused) throw q;
@@ -503,12 +601,19 @@ export class FastifyModel {
       const home = v.file ? { file: v.file, line: v.line, column: v.column } : { ...ev.at(at.node), ...(at.file ? { file: at.file } : {}) };
       const status = this.statusOf(ev, v, this.said(c));
       ev.emit('throw', at.node, { v: v.k === 'c' || v.k === 'any' ? v : { ...v, status: status.k === 'c' ? status.v : v.status }, ...home });
-      const f = c.route.errors ?? this.nearest(c.inst, 'onError');
-      if (f?.k === 'fn') trace.handled.add(f);
-      else if (status.k === 'c' && status.v < 500) this.answer(ev, c, v.k === 'x' || v.k === 'obj' ? { ...v, id: undefined, error: v.error ?? 'Error' } : v, at.node, { always: true });
+      if (handler?.k === 'fn') trace.handled.add(handler);
+      else this.unhandled(ev, c, v, at.node);
       trace.threw.push({ v, own, facts: ev.facts });
       throw new Refused(q.v);
-    } finally { [trace.own, trace.mine, trace.step] = was; }
+    } finally { [trace.own, trace.mine, trace.step, trace.thrown] = was; }
+  }
+  // With no error handler, whatever was thrown is answered with its message.
+  // One the app made says what the app put there; what a library's error at
+  // 500 says is not known.
+  unhandled(ev, c, v, node) {
+    const status = this.statusOf(ev, v, this.said(c));
+    const own = v.k === 'obj' || v.k === 'x' && v.made;
+    if (own || status.k === 'c' && status.v < 500) this.answer(ev, c, v.k === 'x' || v.k === 'obj' ? { ...v, id: undefined, error: v.error ?? 'Error' } : v, node, { always: true });
   }
 
   // setErrorHandler's function, as a request that failed reaches it.
@@ -524,7 +629,7 @@ export class FastifyModel {
 
   param(c, name) {
     const m = c.route?.path?.match(new RegExp(`:${name}(?:\\{((?:[^{}]|\\{[^}]*\\})*)\\})?(?![\\w])`));
-    const s = m?.[1] ? { type: 'string', max: /^(?:\\d|\[[^\]]+\]|\\w)(?:\{\d+(?:,\d+)?\})$/.test(m[1]) ? 100 : null, pattern: m[1] } : null;
+    const s = m?.[1] ? { type: 'string', max: /^(?:\\d|\[[^\]]+\]|\\w)(?:\{\d+(?:,\d+)?\})$/.test(m[1]) ? 100 : null, pattern: `^${m[1]}$` } : null;
     return this.web.input(c.req, 'param', [name], s ? { schema: s, always: true } : { always: m ? true : undefined });
   }
   params(c) { return obj([...paramsOf(c.route?.path).map((n) => [n, this.param(c, n)]), ...(/\*/.test(c.route?.path ?? '') ? [['*', this.web.input(c.req, 'param', ['*'], { always: true })]] : [])], { always: true }); }
@@ -540,6 +645,8 @@ export class FastifyModel {
   requestMember(ev, c, k, node) {
     if (k === null) return x({ name: null, recv: c.request });
     if (c.vars.has(k)) return c.vars.get(k);
+    if (k === 'getDecorator') return nat(k, (e, [name], n) => (isStr(name) ? this.requestMember(e, c, name.v, n) : x({ name: k, call: true })));
+    if (k === 'setDecorator') return nat(k, (e, [name, v], n) => { if (isStr(name)) this.set(c.request, name.v, v ?? UNDEF, e, n); return UNDEF; });
     const own = REQUEST_MEMBERS[k]?.({ ev, model: this, web: this.web, c, node });
     if (own) return own;
     const set = this.lookup(c.inst, 'onRequest', k);
@@ -558,6 +665,7 @@ export class FastifyModel {
   replyMember(ev, c, k, node) {
     if (k === null) return x({ name: null, recv: c.reply });
     const own = c.out.get(`:${k}`);
+    if (k === 'getDecorator') return nat(k, (e, [name], n) => (isStr(name) ? this.replyMember(e, c, name.v, n) : x({ name: k, call: true })));
     if (own) return own;
     const same = (f) => nat(k, (e, args, n) => { f(e, args, n); return c.reply; });
     switch (k) {
@@ -565,6 +673,8 @@ export class FastifyModel {
       case 'send': return same((e, [v], n) => {
         this.answer(e, c, v ?? UNDEF, n, { always: true, sent: true });
         e.put(c.out, SENT, con(true));
+        // What this way keeps, no request that goes on has.
+        hold(e, fact({ is: 'sent', how: 'sent' }));
         // Where this way is joined with one that goes on, 401 is not that one's.
         e.put(c.out, STATUS, UNDEF);
       });
@@ -600,7 +710,8 @@ export class FastifyModel {
       ...['end', 'write'].map((k) => [k, nat(k, (e, [v], n) => { if (v) e.emit('respond', n, { v: this.web.response('raw', v, { status: this.said(c) ?? undefined, node: n, ev: e }) }); e.put(c.out, SENT, con(true)); return UNDEF; })]),
       ['writeHead', nat('writeHead', (e, [status, headers], n) => { if (status) e.put(c.out, STATUS, settled(status)); const h = settled(headers ?? UNDEF); if (h.k === 'obj') for (const [name, v] of h.props) e.emit('header', n, { name: con(name), v }); return UNDEF; })],
       ['setHeader', nat('setHeader', (e, [name, v], n) => { e.emit('header', n, { name, v }); return UNDEF; })],
-      ...['on', 'once', 'flushHeaders'].map((k) => [k, nat(k, () => UNDEF)]),
+      ...['on', 'once', 'addListener'].map((k) => [k, nat(k, (e, [, f], n) => { if (settled(f ?? UNDEF).k === 'fn') e.ways([{ run: () => { e.awaited(e.call(settled(f), [], n)); return null; } }, { run: null }]); return UNDEF; })]),
+      ['flushHeaders', nat('flushHeaders', () => UNDEF)],
     ])).get('raw');
   }
 
@@ -633,8 +744,11 @@ export class FastifyModel {
       case 'setNotFoundHandler': return fn((e, args) => { e.field(inst, 'notFound', settled(args.at(-1) ?? UNDEF)); });
       case 'addSchema': return fn((e, [s]) => { for (const one of given(settled(s ?? UNDEF))) { const id = settled(e.member(one, '$id', null, true)); if (isStr(id)) e.put(inst.schemas, id.v.replace(/#$/, ''), settled(one)); } });
       case 'getSchema': return nat(k, (e, [id]) => (isStr(id) && this.lookup(inst, 'schemas', id.v)) || UNDEF);
-      case 'addContentTypeParser': return fn((e, [type]) => { const t = given(settled(type ?? UNDEF)); if (t.some((v) => !isStr(v) || /urlencoded|multipart|^\*$|text\//.test(v.v))) e.field(inst, 'forms', true); });
-      case 'withTypeProvider': case 'setValidatorCompiler': case 'setSerializerCompiler': case 'setSchemaErrorFormatter': case 'setReplySerializer': case 'setSchemaController': case 'setGenReqId': case 'setChildLoggerFactory':
+      case 'getDefaultJsonParser': return nat(k, () => x({ name: 'parser', always: true }));
+      case 'addContentTypeParser': return fn((e, [type]) => { const t = given(settled(type ?? UNDEF)); if (t.some((v) => v.k === 're' ? !(quick(v.v, 40) && !FORMS.some((f) => new RegExp(v.v, v.flags ?? '').test(f))) : !isStr(v) || /urlencoded|multipart|^\*$|text\//.test(v.v))) e.field(inst, 'forms', true); });
+      case 'setValidatorCompiler': return fn((e, [f]) => { e.field(inst, 'compiler', settled(f ?? UNDEF)); });
+      case 'getDecorator': return nat(k, (e, [name], n) => (isStr(name) ? this.appMember(e, o, name.v, n) : x({ name: k, call: true })));
+      case 'withTypeProvider': case 'setSerializerCompiler': case 'setSchemaErrorFormatter': case 'setReplySerializer': case 'setSchemaController': case 'setGenReqId': case 'setChildLoggerFactory':
       case 'removeContentTypeParser': case 'removeAllContentTypeParsers': case 'addConstraintStrategy': case 'addHttpMethod': return fn(() => {});
       case 'inject': return nat(k, () => promise(x({ name: 'inject', always: true })));
       case 'close': return nat(k, () => promise(UNDEF));
