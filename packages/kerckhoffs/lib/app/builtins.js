@@ -251,6 +251,9 @@ function mapMethod(ev, o, k) {
       if (!o.open && (isStr(args[0]) || map.has(key) || SELF.has(key?.k))) return map.get(key) ?? UNDEF;
       // One of the handlers kept there, or none.
       if (!o.open && map.size && map.size <= 32 && [...map.values()].every((v) => v.k === 'fn')) return any([...[...map.values()].map((v) => ({ v, facts: NONE })), { v: UNDEF, facts: NONE }]);
+      // new Map(rows.map((r) => [r.id, r])).get(id): one with that id, or none.
+      const pair = e.trace && o.of?.k === 'arr' && o.of.items.length === 1 ? settled(o.of.items[0]) : null;
+      if (pair?.k === 'arr' && pair.items.length === 2 && !map.size && !o.filled && args[0]) return any([{ v: pair.items[1], facts: [fact({ eq: [pair.items[0], args[0]], t: true })] }, { v: UNDEF, facts: NONE }]);
       // One made for this request, and filled in from it.
       if (e.trace && o.fresh) return any([...held(e, o).map(([, v]) => ({ v, facts: NONE })), { v: UNDEF, facts: NONE }]);
       return o.open || e.trace ? x({ name: 'get', recv: x({ name: 'Map', store: o }), args, call: true, store: true }) : e.element(arr([...map.values()]));
@@ -278,7 +281,15 @@ function mapMethod(ev, o, k) {
 // them. every() says nothing when true, since the list may be empty.
 // Things that are a key by being themselves.
 const SELF = new Set(['fn', 'nat', 'cls', 'app', 'obj', 'map']);
-const cloned = (v) => (v.k === 'obj' ? obj([...v.props].map(([k, w]) => [k, cloned(settled(w))]), { spread: [...v.spread] }) : v.k === 'arr' ? arr(v.items.map((w) => cloned(settled(w))), v.open) : v);
+function cloned(ev, v, seen = new Map()) {
+  if (v.k !== 'obj' && v.k !== 'arr') return v;
+  if (seen.has(v)) return seen.get(v);
+  ev.tick(null);
+  const to = v.k === 'obj' ? obj([], { spread: [...v.spread] }) : arr([], v.open);
+  seen.set(v, to);
+  if (v.k === 'obj') for (const [k, w] of v.props) to.props.set(k, cloned(ev, settled(w), seen)); else to.items = v.items.map((w) => cloned(ev, settled(w), seen));
+  return to;
+}
 const builds = (v) => ['fn', 'app', 'cls'].includes(v.k) || v.k === 'obj' && [...v.props.values()].some((w) => ['fn', 'app', 'cls'].includes(w.k));
 // A list in the order its own comparison gives, or null when that is not known.
 function order(e, items, f, node) {
@@ -347,7 +358,7 @@ export function globals(ev) {
   g.set('Boolean', nat('Boolean', (e, [v]) => (v ? e.asValue(e.holds(v)) : con(false))));
   for (const k of ['parseInt', 'parseFloat', 'BigInt']) g.set(k, conv(k, Number));
   g.set('isNaN', nat('isNaN', (e, [v]) => (v?.k === 'c' ? con(Number.isNaN(Number(v.v))) : x({ name: 'isNaN', args: v ? [v] : [], call: true, pure: true }))));
-  for (const k of ['encodeURIComponent', 'encodeURI', 'decodeURIComponent', 'decodeURI', 'atob', 'btoa', 'structuredClone', 'escape', 'unescape']) g.set(k, nat(k, (e, [v]) => (v ? (k === 'structuredClone' ? cloned(v) : x({ name: k, conv: true, encoded: /^encode/.test(k), deps: [v] })) : UNDEF)));
+  for (const k of ['encodeURIComponent', 'encodeURI', 'decodeURIComponent', 'decodeURI', 'atob', 'btoa', 'structuredClone', 'escape', 'unescape']) g.set(k, nat(k, (e, [v]) => (v ? (k === 'structuredClone' ? cloned(e, settled(v)) : x({ name: k, conv: true, encoded: /^encode/.test(k), deps: [v] })) : UNDEF)));
   g.set('Symbol', { ...nat('Symbol', (e, [v]) => { const s = x({ name: `Symbol(${v?.v ?? ''})`, always: true }); s.symbol = `@@${idOf(s)}`; return s; }), props: new Map([['for', nat('for', (e, [v]) => x({ name: `Symbol(${v?.v ?? ''})`, always: true, symbol: `@@for ${v?.v}` }))]]) });
   g.set('NaN', con(NaN));
   g.set('Infinity', con(Infinity));
@@ -421,6 +432,13 @@ export function globals(ev) {
     ['resolve', nat('resolve', (e, [v]) => promise(v ?? UNDEF))],
     ['reject', nat('reject', (e, [v]) => ({ k: 'p', v: UNDEF, throws: v ?? UNDEF }))],
   ]) });
+  // new Proxy({}, { get: (_, key) => getDb()[key] }): what it reads from.
+  g.set('Proxy', { ...nat('Proxy', () => UNDEF), make: (e, [to, handler], node) => {
+    const get = handler && settled(e.member(handler, 'get', node, true));
+    if (get?.k !== 'fn' || settled(to ?? UNDEF).k === 'obj' && settled(to).props.size) return to ?? UNDEF;
+    const key = x({ name: 'property' });
+    return x({ name: 'Proxy', always: true, through: () => { const all = alts(settled(e.call(get, [to, key, to], node))).map((a) => a.v); for (const v of all) for (let at = v; at?.k === 'x' || at?.k === 'nat'; at = at.recv) { if (at.pick === key || at.args?.includes(key)) return at.pick === key ? at.recv : settled(at.args[0]); } return null; } });
+  } });
   const container = (set) => ({ ...nat(set ? 'Set' : 'Map', () => UNDEF), make: (e, [v]) => {
     const o = born({ k: 'map', map: new Map(), set, open: false, ...(e.trace ? { fresh: true } : {}) });
     const all = v && v.k !== 'c' ? e.items(v) ?? (mapOf(v) ? [...v.map].map(([k, w]) => (set ? w : arr([con(k), w]))) : null) : [];

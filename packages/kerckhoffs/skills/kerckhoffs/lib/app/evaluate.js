@@ -710,7 +710,7 @@ export class Evaluator {
       caught = this.marks();
       raisedBy = this.trace?.raised?.length ?? 0;
       const e = new Env(env);
-      const err = x({ name: 'error', err: true, ...this.at(s.handler) });
+      const err = x({ name: 'error', err: true, always: true, ...this.at(s.handler) });
       // What the block throws itself, each with what was known where it did;
       // one that a try inside it caught goes no further.
       const own = (this.trace?.raised ?? []).slice(before).filter((r) => !r.over && r.v.k === 'obj');
@@ -1133,7 +1133,7 @@ export class Evaluator {
     if (n.operator === '!') return this.asValue(this.test(n, env));
     const v = this.expr(n.argument, env);
     if (n.operator === 'void') return UNDEF;
-    if (n.operator === 'delete') { const t = bare(n.argument); if (!this.trace && t.type === 'MemberExpression') this.without(settled(this.expr(t.object, env)), t.computed ? this.expr(t.property, env) : con(t.property.name), n); if (this.trace && t.type === 'MemberExpression') this.emit('drop', n, { on: settled(this.expr(t.object, env)), key: t.computed ? this.expr(t.property, env) : con(t.property.name) }); return con(true); }
+    if (n.operator === 'delete') { const t = bare(n.argument); if (t.type === 'MemberExpression') this.without(settled(this.expr(t.object, env)), t.computed ? this.expr(t.property, env) : con(t.property.name), n); if (this.trace && t.type === 'MemberExpression') this.emit('drop', n, { on: settled(this.expr(t.object, env)), key: t.computed ? this.expr(t.property, env) : con(t.property.name) }); return con(true); }
     if (v.k === 'c' && typeof v.v !== 'undefined') return con(n.operator === '-' ? -v.v : n.operator === '+' ? +v.v : ~v.v);
     return x({ name: n.operator, conv: true, deps: [v] });
   }
@@ -1240,7 +1240,8 @@ export class Evaluator {
   without(o, key, node) {
     if (o.k !== 'obj' || key.k !== 'c' || !o.props.has(String(key.v))) return;
     this.taken([o.props.get(String(key.v))], node);
-    this.cut(o.props, String(key.v));
+    // Taken out on one way of several: the others still have it.
+    if (this.trace) this.put(o.props, String(key.v), UNDEF); else this.cut(o.props, String(key.v));
   }
 
   setMember(o, key, v, node) {
@@ -1281,6 +1282,7 @@ export class Evaluator {
       return any(out);
     }
     if (o.k === 'c' && (o.v === null || o.v === undefined)) { if (optional || !this.trace) return UNDEF; throw new Thrown(x({ name: 'TypeError', err: true, ...this.at(node) })); }
+    if (o.through) { const to = o.through(); if (to) return this.member(to, key, node, optional); }
     const own = this.fw.member?.(o, k, this, node, key);
     if (own) return own;
     const set = k !== null && o.k !== 'obj' ? o.props?.get(k) : null;
@@ -1414,7 +1416,8 @@ export class Evaluator {
     // clamp(n, 1, 10) is Math.min(Math.max(n, 1), 10).
     const works = WORKS_OUT.test(f.ext?.spec ?? '') && !REMAKES.test(f.name?.split(/[/.]/).at(-1) ?? '');
     if (works && /(?:^|\/|\.)clamp$/.test(f.name ?? '') && args.length === 3) return x({ name: 'min', clamp: 'min', args: [x({ name: 'max', clamp: 'max', args: args.slice(0, 2), call: true, pure: true }), args[2]], call: true, pure: true });
-    if (works && args.length && this.trace) { const w = this.worked(f.name?.split(/[/.]/).at(-1), args, node); if (w) return w; }
+    if (args.length === 2 && args[1].k === 'fn' && /^@epic-web\/remember$/.test(f.ext?.spec ?? '')) return this.call(args[1], [], node);
+    if (works && args.length && (this.trace || args[0].k === 'fn')) { const w = this.worked(f.name?.split(/[/.]/).at(-1), args, node); if (w) return w; }
     const v = x({ name: f.name ?? null, recv: f.recv, ext: f.ext, args, call: true, deps: f.deps, glob: f.glob, ...(works ? { pure: true, worked: true } : {}), ...(f.missing ? { why: f.why, missing: true } : {}), ...this.at(node), of: f });
     this.emit('call', node, { v });
     if (f.missing && this.trace) this.lost(f.why, node, { given: args });
@@ -1429,7 +1432,7 @@ export class Evaluator {
     const results = [];
     // tx.rollback() throws, for transaction() to undo what was done.
     if (this.trace && f.name === 'rollback' && !args.length && f.recv?.inside) throw new Thrown(x({ name: 'TransactionRollbackError', err: true, ...this.at(node) }));
-    if (this.trace && fns.length === 1 && /^\$?transaction$/.test(f.name ?? '') && !/sqlite/.test(specOf(v) ?? '')) return this.transacted(v, fns[0], f);
+    if (this.trace && fns.length === 1 && (/^\$?transaction$/.test(f.name ?? '') || f.name === 'execute' && f.recv?.name === 'transaction' || f.name === 'startSpan' && /sentry/.test(specOf(v) ?? '')) && !/sqlite/.test(specOf(v) ?? '')) return this.transacted(v, fns[0], f);
     for (const g of fns) {
       this.ways([{ facts: [fact({ is: 'within', how: `within:${idOf(v)}`, call: v })], run: () => { results.push(settled(this.enter(g, g.node.params.map((p, i) => works && i === 0 && args[0] !== g ? this.element(args[0]) : x({ name: p.name ?? 'argument', ...(/^err(?:or)?$/i.test(p.name ?? '') ? { err: true } : {}), param: i, recv: undefined, deps: [f.recv ?? v, ...(i === 0 && /map|each|filter|all|queue|batch|parallel|limit/i.test(`${f.name ?? ''} ${f.ext?.spec ?? ''}`) ? args.filter((a) => a.k === 'arr' || a.k === 'x' && [...within(a)].some((w) => w.src)) : [])], from: f, ...(f.err && i === 0 ? { err: true } : {}) })), node))); return null; } }, { run: null }], 'a callback');
     }
@@ -1457,6 +1460,7 @@ export class Evaluator {
   // What a package like lodash gives back that still holds the items of the
   // list it was given.
   worked(name, [list, f], node) {
+    if (/^(?:once|memoize)$/.test(name ?? '') && list.k === 'fn') return list;
     if (list.k !== 'arr' && !list.src) return null;
     if (/^(?:sortBy|orderBy|uniq|uniqBy|shuffle|reverse|cloneDeep|clone|castArray)$/.test(name ?? '')) return list;
     if (/^(?:first|head|last|maxBy|minBy|sample)$/.test(name ?? '')) return any([{ v: this.element(list), facts: NONE }, { v: UNDEF, facts: NONE }]);

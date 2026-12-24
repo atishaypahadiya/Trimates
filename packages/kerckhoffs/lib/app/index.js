@@ -107,7 +107,8 @@ function importers(root, own, modules) {
     if (isTest(root, file) || output(root, file)) continue;
     let text;
     try { text = decode(readFileSync(join(root, file))); } catch { continue; }
-    if (/^import\b/m.test(text)) { const [, called] = text.match(/^([A-Za-z_$][\w$]*)\((?!function\b)/m) ?? []; if (called && new RegExp(`import\\s*(?:\\w+\\s*,\\s*)?\\{?[^}'"]*\\b${called.replace(/\$/g, '\\$')}\\b[^}'"]*\\}?\\s*from\\s*['"][.@~#]`).test(text)) acts.push(file); }
+    const [, called] = text.match(/^([A-Za-z_$][\w$]*)\((?!function\b)/m) ?? [];
+    if (called && [...text.matchAll(/^import\b([^'";]{1,2000})\bfrom\s*['"][.@~#]/gm)].some((m) => m[1].match(/[\w$]+/g)?.includes(called))) acts.push(file);
     const types = [...text.matchAll(TYPES)].map((m) => m[2]);
     for (const [, , spec] of text.matchAll(SPEC)) {
       const n = types.indexOf(spec);

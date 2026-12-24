@@ -70,6 +70,9 @@ const UNDEFINEDS = /^(?:kysely(?:-.*)?|drizzle-orm(?:\/.*)?|better-sqlite3|node:
 // or null when that is not known.
 export function finds(v, nothing) {
   if (v.signed) return false;
+  // The first of no rows is undefined; a binding of Cloudflare's gives null.
+  if (!v.call && /^\d+$/.test(v.name ?? '') && v.recv && !chain(v).some((l) => l.name === 'exec')) return nothing === undefined;
+  if (v.call && /^(?:first|get|getWithMetadata)$/.test(v.name ?? '') && chain(v).some((l) => l.v.recv?.env) && !/durable|stub|namespace/i.test(chain(v).map((l) => l.name ?? '').join(' '))) return nothing === null;
   if (!v.call) { let at = v; while (at && !at.call) at = at.recv; return at?.name === 'exec' && /redis/.test(specOf(at) ?? '') ? nothing === null : null; }
   if (/^(?:expire|exists|ttl|pttl|del|sismember|hexists)$/.test(v.name ?? '') && /redis/.test(specOf(v) ?? '')) return false;
   const spec = specOf(v) ?? '';
@@ -344,7 +347,7 @@ export const PACKAGES = {
   },
   '@hono-rate-limiter/cloudflare': { cloudflareRateLimiter: ([o], ev, fw, node) => PACKAGES['hono-rate-limiter'].cloudflareRateLimiter([o], ev, fw, node), '*': null },
   '@hono-rate-limiter/redis': { '*': null },
-  '@hono/clerk-auth': { ...passes('clerkMiddleware'), getAuth: 'getAuth', '*': null },
+  '@hono/clerk-auth': { ...leaves('clerkMiddleware', 'clerk', () => x({ name: 'clerk', ext: { spec: '@clerk/backend', path: ['clerkClient'] }, always: true })), getAuth: 'getAuth', '*': null },
   '@clerk/hono': { ...passes('clerkMiddleware'), getAuth: 'getAuth', '*': null },
   '@hono/auth-js': { ...passes('initAuthConfig'), verifyAuth: () => guard('verifyAuth', (ev, c, node) => { ev.fw.setVar(ev, c, 'authUser', userOf('authUser')); return [authFact('verifyAuth', { cookie: true, node })]; }), getAuthUser: 'getAuth', authHandler: () => nat('authHandler', () => promise(x({ name: 'response', from: '@hono/auth-js' })), { mw: 'authHandler' }), '*': null },
   '@hono/oidc-auth': { oidcAuthMiddleware: () => guard('oidcAuthMiddleware', (ev, c, node) => [authFact('oidcAuthMiddleware', { cookie: true, node })]), ...passes('initOidcAuthMiddleware'), getAuth: 'getAuth', '*': null },
@@ -370,13 +373,26 @@ export const PACKAGES = {
     // has looked yet.
     const got = ev.facts;
     ev.facts = before;
-    const failed = { v: x({ name: 'err', err: true }), facts: NONE };
+    const failed = { v: x({ name: 'err', err: true, always: true }), facts: NONE };
     return promise({ k: 'arr', items: v ? [any([{ v: con(null), facts: got }, failed]), any([{ v, facts: got }, { v: UNDEF, facts: NONE }])] : [failed.v, UNDEF] });
   }])),
-  neverthrow: Object.fromEntries([['ok', true], ['okAsync', true], ['err', false], ['errAsync', false]].map(([k, good]) => [k, ([v = UNDEF]) => {
+  neverthrow: Object.assign(Object.fromEntries([['ok', true], ['okAsync', true], ['err', false], ['errAsync', false]].map(([k, good]) => [k, ([v = UNDEF]) => {
     const r = obj([['value', good ? v : UNDEF], ['error', good ? UNDEF : v], ['isOk', nat('isOk', () => con(good))], ['isErr', nat('isErr', () => con(!good))]]);
     return k.endsWith('Async') ? promise(r) : r;
-  }])),
+  }])), (() => {
+    const from = ([p, told], ev) => {
+      const before = ev.facts;
+      let v = null;
+      try { v = ev.awaited(p ?? UNDEF); } catch (e) { if (!(e instanceof Thrown)) throw e; }
+      const got = ev.facts;
+      ev.facts = before;
+      const ok = x({ name: 'isOk', deps: v ? [v] : [], when: { T: got, F: NONE } });
+      const not = x({ name: 'isErr', deps: v ? [v] : [], when: { T: NONE, F: got } });
+      return promise(obj([['value', v ? any([{ v, facts: got }, { v: UNDEF, facts: NONE }]) : UNDEF], ['error', told?.k === 'fn' ? ev.call(told, [x({ name: 'error', err: true, always: true })], told.node) : x({ name: 'error', err: true, always: true })], ['isOk', nat('isOk', () => ok)], ['isErr', nat('isErr', () => not)]]));
+    };
+    const wait = nat('fromPromise', (ev, args) => from(args, ev));
+    return { fromPromise: from, ResultAsync: obj([['fromPromise', wait], ['fromSafePromise', wait]]) };
+  })()),
   ...Object.fromEntries(['node:async_hooks', 'async_hooks'].map((k) => [k, { AsyncLocalStorage: { make: () => {
     const held = new Map();
     const within = (ev, v, run) => { const was = held.get('v'); ev.put(held, 'v', v ?? UNDEF); try { return run(); } finally { if (was) ev.put(held, 'v', was); else ev.put(held, 'v', UNDEF); } };

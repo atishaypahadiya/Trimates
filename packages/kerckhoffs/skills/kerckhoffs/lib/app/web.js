@@ -103,6 +103,7 @@ export class Web {
     if (path.length === 1 && Object.hasOwn(PACKAGES, plain)) {
       const make = PACKAGES[plain][path[0]];
       if (make?.make) return nat(path[0], () => UNDEF, { make: make.make, from: plain });
+      if (make?.k) return make;
       if (typeof make === 'function') {
         const key = `${plain}:${path[0]}`;
         if (!this.tables.has(key)) this.tables.set(key, nat(path[0], (e, args, node) => make(args, e, this, node), { from: plain, factory: true }));

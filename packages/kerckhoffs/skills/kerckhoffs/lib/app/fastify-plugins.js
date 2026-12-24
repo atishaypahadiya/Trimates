@@ -392,7 +392,6 @@ const KNOWN = {
   '@fastify/helmet': headers, 'fastify-helmet': headers,
   '@fastify/formbody': forms(), 'fastify-formbody': forms(),
   '@fastify/multipart': forms(Object.fromEntries(['file', 'files', 'parts', 'saveRequestFiles', 'formData'].map((k) => [k, ({ web, c }) => nat(k, () => promise(upload(web, c, k)))]))),
-  'fastify-multer': forms(),
   '@fastify/cookie': cookies, 'fastify-cookie': cookies,
   '@fastify/session': sessions('session'), 'fastify-session': sessions('session'), '@fastify/secure-session': sessions('session'), 'fastify-secure-session': sessions('session'),
   '@fastify/sensible': sensible, 'fastify-sensible': sensible,
@@ -418,7 +417,7 @@ const TYPES = /^(?:validatorCompiler|serializerCompiler|createJsonSchemaTransfor
 
 export function pluginOf(spec, path) {
   const [name = 'default'] = path;
-  if (spec === 'fastify-multer' && path.at(-1) === 'contentParser') return forms();
+  if (spec === 'fastify-multer') return path.at(-1) === 'contentParser' ? forms() : null;
   if (path.length > 1) return null;
   if (spec === '@fastify/passport') { const make = passport()[name === '*' ? 'default' : name]; return make ? make() : null; }
   if (spec === '@fastify/error' && ['default', 'createError', 'fastifyError'].includes(name)) return nat('createError', (ev, args, node) => {
@@ -429,7 +428,7 @@ export function pluginOf(spec, path) {
   if (spec === '@fastify/request-context' && name === 'requestContext') return obj([['get', nat('get', (ev, [k]) => { const c = ev.fw.models.find((m) => m.now?.fw === 'fastify')?.now; return isStr(k) && c?.vars.get(`context ${k.v}`) || UNDEF; })], ['set', nat('set', (ev, [k, v]) => { const c = ev.fw.models.find((m) => m.now?.fw === 'fastify')?.now; if (isStr(k) && c) ev.put(c.vars, `context ${k.v}`, settled(v ?? UNDEF)); return UNDEF; })]]);
   if (spec === '@clerk/fastify' && name !== 'clerkPlugin') return null;
   if (TYPES.test(name)) return null;
-  if (Object.hasOwn(KNOWN, spec)) return /^(?:default|fastify\w*|\w*[pP]lugin|rateLimit|contentParser|ajvFilePlugin)$/.test(name) && name !== 'ajvFilePlugin' ? KNOWN[spec] : null;
+  if (Object.hasOwn(KNOWN, spec)) return /^(?:default|fastify\w*|\w*[pP]lugin|rateLimit|ajvFilePlugin)$/.test(name) && name !== 'ajvFilePlugin' ? KNOWN[spec] : null;
   if (QUIET.test(spec) && /^(?:default|fastify\w*|\w*[pP]lugin|sentry\w*)$/.test(name)) return plugin(() => {});
   return null;
 }

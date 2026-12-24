@@ -40,7 +40,7 @@ export function credential(v) {
 const opens = (v) => v.k === 'ctx' || v.k === 'hreq' || !!v.cred;
 // The claims of a token read without checking its signature: anyone can
 // write them, so what is looked up by them proves nothing.
-const UNCHECKED = /(?:decode|parse|peek|read|inspect).{0,8}(?:jwt|token|claims|payload)|(?:jwt|token).{0,6}(?:decode|parse)|^decode$|^unsafe/i;
+const UNCHECKED = /^decodeProtectedHeader$|(?:decode|parse|peek|read|inspect).{0,8}(?:jwt|token|claims|payload)|(?:jwt|token).{0,6}(?:decode|parse)|^decode$|^unsafe/i;
 const claimsPart = reaches((w) => w.k === 'x' && w.name === 'split' && isStr(w.args?.[0]) && w.args[0].v === '.');
 const unchecked = (w) => w.k === 'x' && !!w.call && !w.verified && (specOf(w) === 'better-auth/cookies' && w.name === 'getSessionCookie' || UNCHECKED.test(w.name ?? '') || /^(?:atob|from|decode\w*|base64\w*)$/i.test(w.name ?? '') && (w.args ?? []).some(claimsPart));
 // JSON.parse(atob(cookie)).userId: who the visitor says they are, unpacked.
@@ -67,12 +67,15 @@ const outside = (v) => v.k === 'x' && v.call && !v.pure && !CARRIES.test(v.name 
 // What API Gateway's own authorizer found out, before the function was run.
 const isGiven = (w) => !!w.verified || w.name === 'authorizer' && w.recv?.name === 'requestContext';
 const isVerified = reaches(isGiven);
+// What a visitor nobody knows has in a session as well.
+const keptAside = (v) => v.k === 'x' && !v.call && /csrf|xsrf|captcha|flash|^cart|theme|locale|^lang/i.test(v.name ?? '') && !!v.recv && chain(v.recv).some((l) => l.v.session);
 const proved = new WeakMap();
 export function proof(v) {
   if (!proved.has(v)) proved.set(v, prove(v));
   return proved.get(v);
 }
 function prove(v) {
+  if (keptAside(v)) return null;
   if (isVerified(v)) return 'yes';
   if (!holdsAny(v)) return null;
   let decoded = false;
@@ -113,8 +116,9 @@ function byHalf(op) {
 // send it changes nothing.
 export function holdsOwnSecret(op) {
   if (op.sql && (!/\bwhere\b/i.test(op.sql) || /\bor\b/i.test(op.sql) || !placed(op)) || byHalf(op)) return false;
+  const byId = (v) => !!find(v, (w) => !!w.call && /^(?:eq|where)$/.test(w.name ?? '') && w.args?.length > 1 && /^_?id$/i.test(isStr(w.args[0]) ? w.args[0].v : w.args[0].name ?? '') && w.args.slice(1).some((a) => find(a, (q) => q.src?.in === 'param')));
   const own = (w) => credential(w) && !(isInput(w) && ['body', 'query', 'param'].includes(w.src.in) && PLAIN_WORD.test(w.src.path.at(-1) ?? ''));
-  return filters(op).some((v) => !!find(v, own, (w) => outside(w) && !builds(w)) && !find(v, (w) => w.k === 'x' && !!w.call && /^(?:or|not|ne|neq)$/.test(w.name ?? '')));
+  return filters(op).some((v) => !byId(v) && !!find(v, own, (w) => outside(w) && !builds(w)) && !find(v, (w) => w.k === 'x' && !!w.call && /^(?:or|not|ne|neq)$/.test(w.name ?? '')));
 }
 const KEEPS_SECRETS = /user|account|member|invit|verif|reset|confirm|device|client|grant|licen|access|share/i;
 const named = new WeakMap();
@@ -136,11 +140,13 @@ const SHAPE = /^(?:accepts|geolocation|ipAddress|matchedRoutes|routePath|baseRou
 const ASIDE = /captcha|turnstile|siteverify|limit|throttl/i;
 const NOTES = /^(?:log|info|warn|error|debug|track|audit|record|emit|publish|send\w*|notify|enqueue|capture\w*|set|setex|put|insert\w*|add|push|incr\w*|expire|increment)$/i;
 const urlOf = reaches((v) => isStr(v) && ASIDE.test(v.v), (v) => !!v.src);
+// findOneAndUpdate({ token }, ..., { upsert: true }): there whoever asks.
+const making = (w) => /^find\w*Update$/.test(w.name ?? '') && (w.args ?? []).some((a) => settled(a).k === 'obj' && settled(a).props.get('upsert')?.v === true);
 function asides(w) {
   if (chain(w).some((l) => ASIDE.test(l.name ?? '')) || NOTES.test(w.name ?? '')) return true;
   if (w.name === 'fetch' && (w.args ?? []).slice(0, 1).some(urlOf)) return true;
   const op = dataOp(w);
-  return !!op?.write && /^(?:insert|create|upsert|save|put|set|add)/i.test(op.verb);
+  return !!op?.write && /^(?:insert|create|upsert|save|put|set|add)/i.test(op.verb) || making(w);
 }
 
 // Results that are there whatever was found: a list, a response, a wrapper
@@ -162,7 +168,7 @@ export function always(v) {
   if (v.k !== 'x' || v.when) return v.k !== 'any' && v.k !== 'c' && v.k !== 'tpl' && v.k !== 'x';
   if (v.call) {
     if (v.name === 'fetch' && (!v.recv || v.recv.recv?.env || v.recv.env)) return true;
-    if (wraps(v) || promised(v)) return true;
+    if (wraps(v) || promised(v) || making(v)) return true;
     const op = dataOp(v);
     if (!op) return LIMIT_WORD.test(chain(v).slice(0, -1).map((l) => l.name ?? '').join(' ')) && v.name === 'limit';
     if (op.spec && DB.test(op.spec) && !SYNC.test(op.spec) && !waited.has(v)) return true;
@@ -394,7 +400,7 @@ function ranked(f) {
   return passes.includes(false);
 }
 
-const ADMINISH = /^(?:is_?)?(?:admin|staff|superuser|super_?admin|moderator|root(?![a-z])|maintainer)/i;
+const ADMINISH = /^(?:is_?)?(?:admin|staff|superuser|super_?admin|moderator|root(?![a-z])|maintainer)(?!_?(?:approv|verif|confirm|review|notif|contact|email|note|message|comment|url))/i;
 // Whether only an administrator gets here: by a role checked on the caller.
 // The path says who a route is meant for, never who gets in.
 // A table that has an isAdmin column, or a query that reads it, says nothing
@@ -564,7 +570,7 @@ export function filters(op) {
     if (op.rows.includes(v) || shown.has(v)) continue;
     const o = settled(v);
     if (o.k !== 'obj') { out.push(v); continue; }
-    const rows = [...o.props].filter(([k]) => ['data', 'create', 'update', 'select', 'include', 'orderBy', 'with', 'columns', 'set', '$set', '$push', 'attributes', 'returning'].includes(k));
+    const rows = [...o.props].filter(([k]) => /^\$(?!or$|and$|nor$|text$|expr$|where$)/.test(k) || ['data', 'create', 'update', 'select', 'include', 'orderBy', 'with', 'columns', 'set', '$set', '$push', 'attributes', 'returning'].includes(k));
     if (o.props.has('where')) out.push(o.props.get('where')); else if (!rows.length && !op.rows.some((r) => settled(r) === o)) out.push(o);
   }
   return out;

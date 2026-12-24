@@ -33,7 +33,8 @@ import { closing, isName, isPunct, flat, dottedFrom } from '../lib/js.js';
 import { perFile, decode } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
 import { signedBy, signedOver, placed, judgeApps, accesses, authAt, adminAt, isCaller, credential, dataOp, answers, found, opaque, place, find, filters } from '../lib/app/judge.js';
-import { chain, isStr, settled, within } from '../lib/app/values.js';
+import { specOf } from '../lib/app/known.js';
+import { UNDEF, chain, isStr, settled, within } from '../lib/app/values.js';
 import { apps } from '../lib/app/index.js';
 import { checked } from '../lib/extension.js';
 
@@ -199,7 +200,11 @@ const named = (w) => ['param', 'body', 'query'].includes(w.src?.in) && w.src.pat
 const asId = (v) => { const o = settled(v); if (o.k !== 'obj') return null; for (const [k, w] of o.props) { const q = settled(w); const s = q.k === 'any' ? q.alts.map((a) => a.v).find((a) => a.src) : q; if (ID(k) && s?.src && !s.verified && ['param', 'body', 'query'].includes(s.src.in) && s.src.path.length) return s; } return null; };
 // eq(notes.id, note), .eq('id', note): the column says it is an id.
 const byColumn = (v) => { const w = find(v, (q) => q.k === 'x' && !!q.call && /^(?:eq|inArray|where|in)$/.test(q.name ?? '') && q.args?.length > 1 && /^_?id$/i.test(isStr(q.args[0]) ? q.args[0].v.split('.').at(-1) : q.args[0].name ?? '')); return w && find(w.args.at(-1), (q) => ['param', 'body', 'query'].includes(q.src?.in) && q.src.path.length > 0 && !q.verified, opaque); };
-const requestId = (v) => find(v, named, opaque) ?? asId(v) ?? byColumn(v);
+// An id written shorter, or an X-Org-Id, is the request's to choose too.
+const UNPACKS = /^(?:decode|decodeId|fromPublicId|unhash|decodeHex)$/;
+const tenant = (w) => w.src?.in === 'header' && !w.verified && /^x-(?:\w+-)?(?:org(?:ani[sz]ation)?|tenant|team|workspace|account|user|project)(?:-?id)?$/i.test(w.src.path[0] ?? '');
+const past = (w) => opaque(w) && !(UNPACKS.test(w.name ?? '') && /sqids|hashids|^$/.test(specOf(w) ?? '') );
+const requestId = (v) => find(v, (w) => named(w) || tenant(w), past) ?? asId(v) ?? byColumn(v);
 // The row an id was read from, itself found by an id the request names.
 const loaded = (v) => { const w = find(v, (q) => q.k === 'x' && !q.call && ID(q.name ?? '') && q.recv?.k === 'x', opaque); for (let at = w?.recv; at; at = at.recv) { const op = at.call && dataOp(at); if (op) return op.write ? null : at; } return null; };
 const callerIn = (v) => !!find(v, isCaller);
@@ -221,7 +226,7 @@ function scopes(v, mine, id, depth = 0) {
   if (o.k === 'any') return o.alts.every((a) => scopes(a.v, mine, id, depth + 1) || [...a.facts].some(overAll));
   // ids.filter((id) => mine.includes(id)), mine being those of the caller's rows.
   if (o.holding && [...o.holding].some((f) => f.t && /^(?:has|includes)$/.test(f.v?.name ?? '') && ownIds(f.v.recv, mine, id))) return true;
-  if (o.k === 'x' && o.call && (/^(?:neq?|not|notEq|isNot|notInArray|whereNot|notIn|nin)$/.test(o.name ?? '') || (o.args ?? []).some((a) => isStr(a) && /^(?:!=|<>|!==|not in|is not)$/i.test(a.v)))) return false;
+  if (o.k === 'x' && o.call && (/^(?:neq?|not|notEq|isNot|notInArray|whereNot|notIn|nin|notExists|notLike)$/.test(o.name ?? '') || (o.args ?? []).some((a) => isStr(a) && /^(?:!=|<>|!==|not in|is not)$/i.test(a.v)))) return false;
   const or = (list) => list.length > 0 && list.some((q) => find(q, mine)) && list.every((q) => find(q, mine) || !changing && !find(q, (w) => sameField(w, id)) && saysOpen(q));
   if (o.k === 'obj') return [...o.props].some(([k, w]) => (/^\$?(?:not|none|ne|nin|notIn)$/i.test(k) ? false : k === 'where' && settled(w).k === 'arr' ? settled(w).items.every((q) => scopes(q, mine, id, depth + 1)) : /^\$?or$/i.test(k) ? or(settled(w).items ?? []) : scopes(w, mine, id, depth + 1))) || o.spread.some((q) => scopes(q, mine, id, depth + 1));
   if (o.k === 'x' && o.call && o.name === 'or') return or(o.args.flatMap((a) => (a.k === 'arr' ? a.items : [a])));
@@ -235,10 +240,13 @@ function ownIds(v, mine, id) {
   const from = v?.recv?.store?.of ?? v?.store?.of ?? v?.recv?.store ?? v;
   return !!from && !!find(from, (w) => { const op = !!w.call && dataOp(w); return !!op && !op.write && asked(op).some((q) => scopes(q, mine, id)); }, () => false);
 }
+// The one with that id, among the rows that are the caller's.
+const oneOfTheirs = (facts, id, table) => [...facts].some((f) => f.t && f.eq?.some((v) => sameField(v, id)) && f.eq.some((v) => ID(v.name ?? '') && ownIds(v, isCaller, id) && !!find(v, (w) => !!w.call && dataOp(w)?.table === table, () => false)));
 const EITHER = /\bid\s*=\s*\S+\s+or\s+\w*(?:user|owner|author|member)|(?:user|owner|author)_?id\s*=\s*\S+\s+or\s+(?:\w+\.)?id\s*=/i;
 
 const SHARED = /^(?:region|country|city|locale|lang(?:uage)?|time_?zone|currency|plan|tier|status|version|quota\w*|level|theme|type|kind|active|enabled)$/i;
 const COMPARED = /^[<>]=?$/;
+const LIMITS = /rate_?limit|limiter|throttl/i;
 const readFrom = (w, record) => { for (let at = w; at; at = at.recv) if (at === record) return true; return false; };
 // A fact that ties the caller to the record, or to something named in the
 // query for it: not one that only says who the caller is, or what else is theirs.
@@ -259,6 +267,8 @@ const ties = (facts, about, record = null, many = false) => [...facts].some((f) 
   if (record && saidMine(f, record)) return true;
   // One of the ids looked at, or one row found: nothing about the rest.
   if (many && (found(f) && !(f.eq ?? f.v.deps ?? [f.v]).every((v) => v.k !== 'c') || (f.eq ?? [f.v]).some((v) => v && find(v, (w) => /^\d+$/.test(w.src?.path.at(-1) ?? '') || w.name === '0' && !!w.recv?.src || /^(?:0|\[\])$/.test(w.name ?? '') && !!w.recv && !!dataOp(w.recv) && !eachOf(dataOp(w.recv)) || /^(?:find|some|findLast|at)$/.test(w.name ?? '') && !!w.call)))) return false;
+  // The key a limiter counts by says nothing of whose the record is.
+  if ((f.eq ?? [f.v]).some((v) => v && chain(v).some((l) => l.v.call && LIMITS.test(chain(l.v).map((q) => q.name ?? '').join(' '))))) return false;
   // Only the owner turned away: everyone else gets by.
   if (!f.t && !found(f) && !/^(?:err|error|errors)$/.test(f.v?.name ?? '') && !COMPARED.test(f.v?.op ?? '')) return false;
   const sides = f.eq ?? (f.v ? [f.v] : []);
@@ -337,11 +347,12 @@ function heldTo(op, given) {
     for (let q = at, depth = level[at]; q >= 0 && depth > 0; q--) if (sql[q] === '(' && level[q] < depth) { if (/\bnot\s+(?:exists|in)\s*$/i.test(sql.slice(0, q))) return true; depth = level[q]; }
     return false;
   };
+  const end = first(/\b(?:returning|(?:order|group)\s+by|limit|offset|for\s+update)\b/, Math.max(where, 0));
   const mine = marks.filter((m) => callerIn(m.v) && !against(m.at));
   const out = new Set();
   for (const m of marks) {
     const from = where >= 0 && m.at > where ? where : join >= 0 && m.at > join ? join : -1;
-    if (from < 0) continue;
+    if (from < 0 || end >= 0 && m.at > end) continue;
     // Each pair of brackets it stands in, outwards: every way through an OR
     // is the caller's.
     let ok = true;
@@ -439,6 +450,22 @@ const byOwner = (op, id, given = filters(op).flatMap((v) => (v.k === 'arr' ? v.i
 const covers = (over, id) => id.src?.in === 'body' && (!over || over.has(`body:${id.src.path.join('.')}`));
 // A route's first access to a record by an id the request names that
 // nothing ties to the caller: { found, judged }.
+// Other ways a record reaches whoever asked: a stream, the address they are
+// sent to, a mail to where they say, a copy of it that is theirs.
+const leaving = (trace, record, from) => trace.events.slice(from + 1).flatMap((e) => {
+  const holds = (v) => !!v && !!find(v, (w) => w === record, () => false);
+  if (e.type === 'respond' && e.v.type === 'redirect' && find(e.v.to ?? UNDEF, (w) => w.call && w !== record && holds(w), () => false)) return [{ ...e, v: { body: e.v.to } }];
+  if (e.type !== 'call') return [];
+  const args = (e.v.args ?? []).filter(holds);
+  if (!args.length) return [];
+  if (/^write(?:ln|SSE)?$/.test(e.v.name ?? '') && chain(e.v).some((l) => l.v.stream)) return [{ ...e, v: { body: args[0] } }];
+  const mail = args.map(settled).find((a) => a.k === 'obj' && a.props.has('to'));
+  if (mail && find(mail.props.get('to'), (w) => ['body', 'query'].includes(w.src?.in))) return [{ ...e, v: { body: mail } }];
+  const op = dataOp(e.v);
+  const text = (v) => !!find(v, (w) => w.k === 'x' && !w.call && readFrom(w, record) && /^(?:body|content|text|html|data|notes?|description|payload|message|markdown)$/i.test(w.name ?? ''), () => false);
+  if (op?.write && op.table === dataOp(record)?.table && op.rows.some(callerIn) && op.rows.some(text)) return [{ ...e, v: { body: args[0] } }];
+  return [];
+});
 function judge(r, unknown, columnsOf, owned) {
   let judged = 0;
   const all = accesses(r.trace);
@@ -457,7 +484,7 @@ function judge(r, unknown, columnsOf, owned) {
     if (!id) continue;
     changing = op.write;
     // Read first, and the caller asked for afterwards: the answers say who sees it.
-    const out = op.write ? [] : answers(r.trace).filter((a) => a.v.body && [...within(a.v.body)].includes(e.v));
+    const out = op.write ? [] : [...answers(r.trace).filter((a) => a.v.body && [...within(a.v.body)].includes(e.v)), ...leaving(r.trace, e.v, i)];
     let auth = authAt(r.trace, e.facts, i);
     if (!auth.ok && !auth.maybe && out.length) auth = out.map((a) => authAt(r.trace, a.facts)).find((a) => !a.ok) ?? authAt(r.trace, out[0].facts);
     if (!auth.ok) { if (auth.maybe) unknown(auth.maybe); continue; }
@@ -475,7 +502,7 @@ function judge(r, unknown, columnsOf, owned) {
     const gave = new Set(all.filter((q) => q.i < i && q.op.write && /^(?:insert|create|upsert|save|add|put)/i.test(q.op.verb) && q.op.rows.some(callerIn)).map((q) => q.op.table));
     const less = (facts) => (gave.size ? [...facts].filter((f) => ![f, ...(f.ways ?? []).map((w) => w.fact ?? w)].some((g) => (g.eq ?? [g.v]).some((v) => v && find(v, (w) => !!w.call && gave.has(dataOp(w)?.table))))) : facts);
     const many = /ids$/i.test(id.src?.path.findLast((p) => !/^(?:\d+|\*|\[\])$/.test(p)) ?? '');
-    if (ties(less(e.facts), about, row ?? e.v, many) || id.src && allTheirs(e.facts, id, op.table)) continue;
+    if (oneOfTheirs(e.facts, id, op.table) || ties(less(e.facts), about, row ?? e.v, many) || id.src && allTheirs(e.facts, id, op.table)) continue;
     if (op.write && r.trace.events.some((q, n) => n > i && q.type === 'call' && q.v.name === 'rollback' && q.v.recv && (q.v.recv === op.links[0].v || q.v.recv === op.links[0].v.recv))) { unknown(`whether the write at ${e.file}:${e.line} is rolled back for a record that is not the caller's could not be told`); continue; }
     if (session) { unknown(`the caller is given to the database first, and whether a policy on ${op.table ?? 'the table'} uses it could not be told`); continue; }
     const cols = columnsOf(op);
@@ -493,7 +520,7 @@ function judge(r, unknown, columnsOf, owned) {
       if (!out.length || out.every((a) => shown(a.v.body, e.v, less(a.facts), about) || id.src && allTheirs(a.facts, id, op.table))) continue;
     }
     // Asked of something that was given both, whose code is not read.
-    const put = [...e.facts].flatMap((f) => f.eq ?? [f.v]).find((v) => v && find(v, (w) => opaque(w) && w !== e.v && !accesses(r.trace).some((q) => q.e.v === w) && [...(w.args ?? []), w.recv].some((a) => a && find(a, about))));
+    const put = [...e.facts].flatMap((f) => f.eq ?? [f.v]).find((v) => v && find(v, (w) => past(w) && !LIMITS.test(chain(w).map((l) => l.name ?? '').join(' ')) && w !== e.v && !accesses(r.trace).some((q) => q.e.v === w) && [...(w.args ?? []), w.recv].some((a) => a && find(a, about))));
     if (put) { unknown(`whether ${put.name ?? 'a call'}() asks if the record is the caller's could not be told`); continue; }
     if (!cols && !(op.table && owned.has(op.table)) && !byOwner(op, id)) { unknown(`whether ${op.table ? `a row of ${op.table}` : 'the record it reaches'} (${e.file}:${e.line}) belongs to one user could not be told`); continue; }
     return { found: { e, op, id, cols }, judged };

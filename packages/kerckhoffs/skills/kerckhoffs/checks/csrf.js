@@ -163,7 +163,7 @@ function byCookie(auth) {
 // user's: everything asked of the caller comes along by itself, as a cookie
 // and an address do. A token the page itself has to add does not.
 function rides(facts) {
-  const all = authsIn(facts).filter((a) => !a.place);
+  const all = authsIn(facts).filter((a) => !a.place && !(a.how === 'a shared secret' && SEEN.test(a.by?.name ?? '')));
   return all.some(byCookie) && all.every((a) => byCookie(a) || a.by && find(a.by, (w) => w.src?.in === 'cookie'));
 }
 
@@ -233,8 +233,10 @@ export function stops(f) {
 }
 const CUSTOM = /csrf|xsrf|^authorization$|^hx-|^turbo-frame$|^x-(?!forwarded|real-ip|client-ip|request-id|vercel|cloud)/;
 const saysCsrf = reaches((w) => /csrf|xsrf/i.test(w.name ?? ''));
+// Type your username to confirm: anyone can read it.
+const SEEN = /^(?:user_?name|name|slug|title|email|handle|id|domain)$/i;
 // A field the page sent, equal to something another site cannot read.
-const secretPair = (p, q) => p.k !== 'c' && q.k !== 'c' && ['body', 'query', 'header'].includes(plainly(p)?.src?.in) && !holds.origin(p) && !holds.type(p) && plainly(q) !== plainly(p) && unguessed(q);
+const secretPair = (p, q) => p.k !== 'c' && q.k !== 'c' && ['body', 'query', 'header'].includes(plainly(p)?.src?.in) && !holds.origin(p) && !holds.type(p) && plainly(q) !== plainly(p) && unguessed(q) && !SEEN.test(q.name ?? '');
 // A browser that sends no Origin is an old one, but a page can ask that no
 // Referer be sent: the way of a request
 // without it is no hole beside a check of the header.

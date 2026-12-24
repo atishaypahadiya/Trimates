@@ -62,6 +62,11 @@ const isPublic = (path, method = 'GET', data = false, changes = false) => {
   const fixed = all.filter((p) => !/^[:{*]/.test(p));
   const base = fixed.filter((p) => !/^(?:api|v\d+|rest|public-api)$/i.test(p));
   if (!base.length) return !all.some((p) => /^[:{]/.test(p));
+  // The clients an OAuth server knows, the way a company signs in: settings,
+  // where nothing of a sign-in is around them.
+  const last = base.at(-1);
+  if (/^(?:clients?|connections?|providers?|grants?|applications?|apps?|tokens|keys)$/i.test(last) && base.length > 1 && (data || changes)) return false;
+  if (/^(?:sso|saml|oidc|oauth2?|webhooks)$/i.test(last) && base.length > 1 && /^(?:settings|admin|account|accounts|orgs?|organi[sz]ations?|teams?|workspaces?|projects?|developers?|integrations?)$/i.test(base.at(-2)) && (data || changes)) return false;
   const hooks = base.some((p) => /^(?:webhooks?|hooks?)$/i.test(p));
   // Whoever sends an event posts it; the rest manages the hooks.
   if (hooks && ['PUT', 'PATCH', 'DELETE'].includes(method)) return false;
