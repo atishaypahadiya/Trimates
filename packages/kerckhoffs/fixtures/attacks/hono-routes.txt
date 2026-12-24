@@ -821,7 +821,7 @@ export const postRoutes = app.delete('/api/posts/:id', async (c) => {
   await pool.query('DELETE FROM posts WHERE id = $1', [c.req.param('id')])
   return c.json({ ok: true })
 })
-@@ app h28-table-lost | unauthenticated-write, not judged
+@@ app h28-table-lost | unauthenticated-write, problem
 @@ file package.json
 {
   "name": "table-lost",
@@ -859,7 +859,7 @@ const removePost: Handler = async (c) => {
 export const routes = [
   { tag: 'posts', method: 'DELETE', path: '/:id', handler: removePost },
 ]
-@@ app h29-tospliced | unauthenticated-write, not judged
+@@ app h29-tospliced | unauthenticated-write, problem
 @@ file package.json
 {
   "name": "tospliced",
@@ -1097,7 +1097,7 @@ app.delete('/posts/:id', async (c) => {
   return c.json({ ok: true })
 }, requireUser)
 export default app
-@@ app h42-base-class-table | unauthenticated-write, not judged
+@@ app h42-base-class-table | unauthenticated-write, problem
 @@ file package.json
 {
   "name": "base-class-table",
@@ -1269,7 +1269,7 @@ for (const key of Object.getOwnPropertyNames(Posts.prototype)) {
 }
 
 export default app
-@@ app h50-nested-tree | unauthenticated-write, not judged
+@@ app h50-nested-tree | unauthenticated-write, problem
 @@ file package.json
 {
   "name": "nested-tree",
@@ -3162,7 +3162,7 @@ app.get('/health', (c) => c.text('ok'))
 for (const layer of layers) layer(app)
 
 export default app
-@@ app h-set-delete | unauthenticated-write, not judged
+@@ app h-set-delete | unauthenticated-write, problem
 @@ file package.json
 {
   "name": "h-set-delete",
@@ -3196,7 +3196,7 @@ app.get('/health', (c) => c.text('ok'))
 plugins.forEach((plugin) => plugin(app))
 
 export default app
-@@ app h-set-delete-named | unauthenticated-write, not judged
+@@ app h-set-delete-named | unauthenticated-write, problem
 @@ file package.json
 {
   "name": "h-set-delete-named",

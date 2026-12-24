@@ -2,7 +2,7 @@
 // one place to another: what lib/app/evaluate.js needs so that a request's
 // field stays that field through String(), trim(), a map() or a Promise.
 
-import { born, waited, slot, fact, within, idOf, inOrder, text, keyOf, ofKey, matching, ofEach, con, UNDEF, NULL, x, nat, obj, arr, promise, settled, any, alts, NONE, meetAll, union, truth, isStr, could, quick, LONGEST } from './values.js';
+import { born, waited, slot, fact, first, idOf, inOrder, text, keyOf, ofKey, matching, ofEach, con, UNDEF, NULL, x, nat, obj, arr, promise, settled, any, alts, NONE, meetAll, union, truth, isStr, could, quick, LONGEST } from './values.js';
 import { Thrown } from './evaluate.js';
 
 // Methods that turn a value into another form of itself, decide nothing and
@@ -379,7 +379,7 @@ export function asJson(e, v, node) {
   const own = o.k === 'obj' && (o.props.get('toJSON') ?? (o.cls && e.method(o.cls, 'toJSON', o)));
   return own && own.k === 'fn' ? settled(e.call(own, [], node, o)) : v;
 }
-const find1 = (v, w) => !!v && [...within(v)].includes(w);
+const find1 = (v, w) => !!first(v, (q) => q === w);
 
 const ofBytes = (q) => q.k === 'x' && q.name === 'from' && q.recv?.name === 'Buffer' && q.args?.length > 0 && (!q.args[1] || isStr(q.args[1]) && /^utf-?8$/i.test(q.args[1].v));
 const errorOf = (name) => nat(name, (ev, args, node) => obj([['name', con(name)], ['message', args[0] ? same(args[0], 'String') : con('')], ['stack', x({ name: 'stack', stack: true, deps: args.slice(0, 1) })], ['cause', args[1] ? ev.member(args[1], 'cause', node, true) : UNDEF]], { error: name }));
@@ -463,7 +463,7 @@ export function globals(ev) {
   g.set('Math', obj([
     ...['min', 'max'].map((k) => [k, nat(k, (e, args) => (args.every((a) => num(a) !== null) ? con(Math[k](...args.map((a) => a.v))) : x({ name: k, clamp: k, args, call: true, pure: true })))]),
     ...['floor', 'ceil', 'round', 'trunc', 'abs'].map((k) => [k, nat(k, (e, [v]) => (num(v) !== null ? con(Math[k](v.v)) : v ? x({ name: k, conv: k !== 'abs', abs: k === 'abs', deps: [v] }) : UNDEF))]),
-    ['random', nat('random', () => x({ name: 'Math.random', random: true }))], ['pow', nat('pow', (e, a) => derived('pow', a))], ['sqrt', nat('sqrt', (e, a) => derived('sqrt', a))],
+    ['random', nat('random', () => x({ name: 'Math.random' }))], ['pow', nat('pow', (e, a) => derived('pow', a))], ['sqrt', nat('sqrt', (e, a) => derived('sqrt', a))],
   ]));
   g.set('Promise', { ...nat('Promise', () => UNDEF), make: (e, [f], node) => {
     const out = [];

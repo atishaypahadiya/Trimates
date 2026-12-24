@@ -22,10 +22,11 @@ export const NAMES = { hono: 'Hono', fastify: 'Fastify' };
 // The framework of the project a file is in, for a finding that names no route.
 export const frameworkAt = (root, file) => { const a = apps(root); return a.projects.has(projectOf(root, file) ?? '.') ? NAMES[a.used[0]] ?? null : null; };
 
-// A route in a Hono or Fastify package that no app read there adds. Nothing in
-// such a package is Express or Next.js, so neither's reader can be sure of it.
+// A route in a Hono or Fastify package that no app read there adds. With no
+// Express, Next.js or the like in the package, their reader cannot be sure of it.
 const UNREACHED = 'no app that was read adds this route, so what runs before it is not known';
-const OTHERS = /^(?:express|next|@types\/express)$/;
+// Or a server that takes routes as Express does.
+const OTHERS = /^(?:next|connect|router|polka|restify|hyper-express|ultimate-express|find-my-way|koa|@?koa[-/]router|@nestjs\/.+|(?:@types\/)?express(?:-.+)?)$/;
 const others = new WeakMap();
 function hasOthers(scan, project) {
   if (!others.has(scan)) others.set(scan, new Map());
@@ -35,7 +36,7 @@ function hasOthers(scan, project) {
     let found = false;
     for (let dir = project; !found; dir = posix.dirname(dir)) {
       const at = join(scan.root, dir, 'package.json');
-      if (existsSync(at)) try { const m = JSON.parse(readFileSync(at, 'utf8')); found = Object.keys({ ...m.dependencies, ...m.devDependencies, ...m.peerDependencies }).some((d) => OTHERS.test(d)); } catch { found = true; }
+      if (existsSync(at)) try { const m = JSON.parse(readFileSync(at, 'utf8')); found = Object.entries({ ...m.dependencies, ...m.devDependencies, ...m.peerDependencies, ...m.optionalDependencies }).some(([d, v]) => OTHERS.test(d) || OTHERS.test(/^npm:(@?[^@]+)/.exec(v)?.[1] ?? '')); } catch { found = true; }
       if (dir === '.' || dir === '/') break;
     }
     known.set(project, found);
@@ -51,11 +52,12 @@ function unreached(f) {
 }
 
 // framework: null for a finding on a framework that is not read here.
-// doubt: what this one finding is unsure of, in a check that is sure enough.
+// doubt: what this one finding is unsure of, in a check that is sure enough;
+// false where the code settles it in a check that otherwise is not.
 export function weigh(framework, f, doubt = null) {
   const stray = framework ? null : unreached(f);
   if (!framework && !stray) return f;
-  const why = stray ? UNREACHED : doubt ?? UNSURE[f.check];
+  const why = stray ? UNREACHED : doubt === false ? null : doubt ?? UNSURE[f.check];
   if (!why) return f;
   f.severity = 'info';
   f.message = `Check by hand: ${f.message} This is not counted as a problem: ${why}.`;
