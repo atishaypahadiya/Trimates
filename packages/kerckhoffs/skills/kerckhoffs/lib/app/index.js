@@ -148,6 +148,7 @@ export function schemaUse(root, file, line, field) {
   if (!found.ev?.files.get(file)?.program) return null;
   const hit = found.web.fields.get(`${file}:${line}:${field}`);
   if (hit !== undefined) return hit ? 'tested' : 'read';
+  if (found.web.sent.has(`${file}:${line}:${field}`)) return 'unused';
   const dir = projectOf(root, file);
   if (dir === null || found.web.blurred || found.unread.length || found.routes.some((r) => r.trace.opaque || r.trace.spent)) return null;
   const deps = depsOf(root, dir);

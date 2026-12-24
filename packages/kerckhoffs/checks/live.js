@@ -226,6 +226,9 @@ export async function probe(root, { target, live = null, env = process.env, only
     gaps.push(`live: routes are read from ${projects.length} projects (${projects.slice(0, 4).join(', ')}${projects.length > 4 ? ', ...' : ''}), and which one ${target.href} serves is not known; the route probes were not run. Run --live on the directory of the project it serves.`);
     routes = [];
   }
+  const { unread } = apps(root);
+  if (projects.length < 2) for (const u of unread.slice(0, 20)) notes.push(`live: ${u.method ?? ''} ${u.path ?? 'a route'} (${u.file}:${u.line}) is not sent anything: ${u.why}`.replace('live:  ', 'live: '));
+  if (projects.length < 2 && unread.length > 20) notes.push(`live: ${unread.length - 20} more routes could not be read and are not sent anything`);
   // Where the server is made: the place a header, cookie or static-file
   // fix goes when the finding has no route of its own.
   const anchor = serverAnchor(root, gaps);

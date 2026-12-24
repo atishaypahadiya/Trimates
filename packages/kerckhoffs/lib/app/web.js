@@ -35,6 +35,8 @@ export class Web {
     this.limited = new Set();
     this.schemas = new WeakSet();
     this.fields = new Map();
+    // The fields of schemas an answer is held to, by the same name.
+    this.sent = new Set();
     this.blurred = false;
     this.env = x({ name: 'env', env: true, always: true });
     this.current = null;
@@ -220,6 +222,13 @@ export class Web {
       return { k: 'p', v, facts: union(ev.facts, [proof]) };
     }
     return null;
+  }
+
+  answers(s, depth = 0) {
+    if (!s || depth > 8) return;
+    if (s.type === 'object') for (const [k, v] of s.fields) { this.sent.add(`${v.file}:${v.line}:${k}`); this.answers(schemaOf(v), depth + 1); }
+    if (s.type === 'array' || s.type === 'record') this.answers(schemaOf(s.of), depth + 1);
+    if (s.type === 'union' || s.type === 'all') for (const v of s.read ?? s.of.map((q) => schemaOf(q))) this.answers(v, depth + 1);
   }
 
   // The fields of every schema a request is held to: 'file:line:field', with

@@ -437,6 +437,8 @@ export class FastifyModel {
     const own = settled(this.option(ev, route.opts, 'validatorCompiler'));
     const compiler = none(own) ? settled(this.nearest(c.inst, 'compiler') ?? UNDEF) : own;
     const how = schema.k !== 'c' && compiler.k === 'fn' ? this.ownAjv(ev, compiler) : null;
+    const back = schema.k === 'c' ? UNDEF : settled(this.option(ev, schema, 'response'));
+    if (back.k === 'obj') for (const s of back.props.values()) this.web.answers(this.schema(ev, c.inst, s));
     const checks = schema.k === 'c' ? [] : PARTS.flatMap(([k, where]) => { const s = this.option(ev, schema, k); return none(s) ? [] : [{ where, s: this.schema(ev, c.inst, s, how), given: s }]; });
     if (!checks.length) return next();
     if (compiler.k === 'fn' && how === null) return this.compiled(ev, c, compiler, checks, next);

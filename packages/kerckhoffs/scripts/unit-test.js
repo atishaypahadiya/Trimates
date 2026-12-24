@@ -816,6 +816,19 @@ ok('exit 3: an empty directory is partial, since no file was read', cli(join(UNI
     ok('live: with routes in two projects, the route probes are not run and the run says so', p.findings.length === 0 && p.gaps.some((g) => /2 projects \(shop-a, shop-b\)/.test(g)) && !paths.slice(before).some((x) => x.startsWith('/api/')), `${p.gaps.join('; ')}; sent ${paths.slice(before).join(' ')}`);
   }
   {
+    // The server above answers every path the same way: nothing shows that a
+    // followed route was reached. A route that was not read is named.
+    const one = join(UNIT, 'live-hono-app');
+    mkdirSync(one, { recursive: true });
+    writeFileSync(join(one, 'package.json'), '{"name":"x","private":true,"type":"module","dependencies":{"hono":"4.13.28"}}\n');
+    writeFileSync(join(one, 'server.js'), "import { Hono } from 'hono';\nconst app = new Hono();\napp.put('/notes/:id', async (c) => { const found = notes.get(c.req.param('id')); if (!found) return c.json({ error: 'none' }, 404); found.title = 'x'; return c.json(found); });\nconst notes = new Map();\napp.get(process.env.HEALTH_PATH, (c) => c.text('ok'));\nexport default app;\n");
+    const before = paths.length;
+    const p = await probe(one, { target: parseTarget(`http://127.0.0.1:${port}`).target, only: ['unauthenticated-write'] });
+    const at = p.probed.find((q) => q.route === '/notes/:id');
+    ok('live: a followed app that answers any path alike leaves the route unclear', p.findings.length === 0 && at?.outcome === 'unclear' && /as the app does for a path it does not have/.test(at.reason ?? '') && paths.slice(before).some((x) => x.includes('kerckhoffs-no-such-path')), JSON.stringify(p.probed));
+    ok('live: a route that could not be read is named and sent nothing', p.notes.some((n) => /server\.js:5\) is not sent anything: /.test(n)), p.notes.join('; '));
+  }
+  {
     // The pinned Public Suffix List: the file is the one vendor/publicsuffix/README.md names.
     const readme = readFileSync(join(dirname(PSL_FILE), 'README.md'), 'utf8');
     const hash = createHash('sha256').update(readFileSync(PSL_FILE)).digest('hex');

@@ -213,6 +213,8 @@ export class HonoModel {
         if (target) checks.push(this.validator(target, ev.member(media, 'schema', node, true), use, 'openapi', !(must.k === 'c' && must.v === true)));
       }
     }
+    const back = ev.member(route ?? UNDEF, 'responses', node, true);
+    if (back.k === 'obj') for (const r of back.props.values()) { const all = settled(ev.member(settled(r), 'content', node, true)); if (all.k === 'obj') for (const m of all.props.values()) this.web.answers(schemaOf(ev.member(settled(m), 'schema', node, true))); }
     for (const h of [...before, ...checks, handler ?? UNDEF]) this.add(ev, app, isStr(method) ? method.v : '?', path, h, node, 'route');
     ev.field(app.core, 'openapi', [...(app.core.openapi ?? []), route]);
     return app;

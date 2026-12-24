@@ -3,8 +3,8 @@
 // a package.json; its frameworks come from that manifest's dependencies.
 //
 // Read: Express (and routers registered the same way: app.get(path, fn)),
-// and the Next.js App Router (route handlers, middleware, server actions;
-// lib/next.js). Not read: everything in NOT_READ, and server code in other
+// the Next.js App Router (route handlers, middleware, server actions;
+// lib/next.js), and Hono and Fastify (lib/app/). Not read: everything in NOT_READ, and server code in other
 // languages (LANGUAGES: Python, Go, Ruby, PHP). Until one is read, every
 // route check reports a project that uses it as info (never silence): its
 // routes were not judged. CONTRACT.md keeps the same lists.

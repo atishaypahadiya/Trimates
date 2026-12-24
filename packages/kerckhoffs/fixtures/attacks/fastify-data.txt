@@ -2261,3 +2261,23 @@ export default async function checkout(app: FastifyInstance) {
 import { buildApp } from './app.js'
 const app = await buildApp()
 await app.listen({ port: 3000, host: '0.0.0.0' })
+@@ app s-response-schema | silent
+@@ file package.json
+{"type":"module","dependencies":{"fastify":"5.12.10","zod":"latest","fastify-type-provider-zod":"latest","@prisma/client":"latest"}}
+@@ file src/app.ts
+import Fastify from 'fastify'
+import { z } from 'zod'
+import { serializerCompiler, validatorCompiler } from 'fastify-type-provider-zod'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const Totals = z.object({ total: z.number(), items: z.array(z.object({ name: z.string(), quantity: z.number(), amount: z.number() })) })
+const app = Fastify()
+app.setValidatorCompiler(validatorCompiler)
+app.setSerializerCompiler(serializerCompiler)
+app.get('/stats', { schema: { response: { 200: Totals } } }, async () => {
+  const items = await prisma.sale.groupBy({ by: ['name'], _sum: { quantity: true, amount: true } })
+  return { total: items.length, items }
+})
+const extra = await import(process.env.EXTRA_PLUGIN!)
+await app.register(extra.default)
+await app.listen({ port: 3000 })
