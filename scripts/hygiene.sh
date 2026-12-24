@@ -19,9 +19,10 @@
 # starting with # are ignored. Lines starting with "private " name a path that
 # must never be committed: the path itself, or anything under it when it is a
 # prefix such as ".cache/", at any depth of the tree and in any letter case.
-# This is the format Kerckhoffs reads too. Without
-# the file the content scan is skipped, with a notice; the built-in path
-# refusals below still run.
+# This is the format Kerckhoffs reads too. A linked worktree without its own
+# file uses the main checkout's. Without either, history mode (the push guard)
+# fails, so nothing is pushed unscanned; the other modes skip the content
+# scan with a notice, and the built-in path refusals below still run.
 #
 # Every file is scanned, as the bytes git stores: one git calls binary too
 # (a text file with a NUL in it, an image, a font, a document).
@@ -56,8 +57,14 @@ set -euo pipefail
 export LC_ALL=C
 
 root=$(git rev-parse --show-toplevel)
-terms_file="$root/.trimates-private-terms"
 mode=${1:-}
+# The main checkout is the folder holding the common .git; in a linked
+# worktree it is not $root.
+common=$(git rev-parse --path-format=absolute --git-common-dir)
+repo_dir=$root
+[[ $common == */.git ]] && repo_dir=${common%/.git}
+terms_file="$root/.trimates-private-terms"
+[[ -f $terms_file || ! -f $repo_dir/.trimates-private-terms ]] || terms_file="$repo_dir/.trimates-private-terms"
 
 # Paths no commit may hold at any depth, whatever the terms file says or
 # whether it exists: any private terms file, its link or backups
@@ -71,7 +78,12 @@ terms_reader='^(packages/itten/)?scripts/lib/private-terms\.js$'
 
 terms=""
 private=""
-if [[ ! -f $terms_file ]]; then
+if [[ ! -f $terms_file && $mode == history ]]; then
+  where="this checkout"
+  [[ $repo_dir == "$root" ]] || where="this worktree or the main checkout, $repo_dir"
+  echo "hygiene: no .trimates-private-terms in $where, so the content cannot be scanned and the push stops; run scripts/setup.sh" >&2
+  exit 1
+elif [[ ! -f $terms_file ]]; then
   if [[ -L $terms_file ]]; then
     echo "hygiene: .trimates-private-terms links to $(readlink "$terms_file"), which does not exist; content not scanned, only built-in private paths checked; run scripts/setup.sh" >&2
   else
@@ -92,10 +104,7 @@ fi
 # "commit <full id> committer", one field each. # starts a comment. Only
 # history mode reads it, so a new commit or the same content staged again is
 # still refused. A linked worktree's folder has its own name, so the name is
-# the main checkout's, the folder holding the common .git.
-common=$(git rev-parse --path-format=absolute --git-common-dir)
-repo_dir=$root
-[[ $common == */.git ]] && repo_dir=${common%/.git}
+# the main checkout's.
 baseline_file=${HYGIENE_BASELINE:-$HOME/.config/specialists/baselines/$(basename "$repo_dir" | tr '[:upper:]' '[:lower:]')}
 baseline=" "
 address_baseline=" "

@@ -2,7 +2,8 @@
 # Tests scripts/hygiene.sh's per-repository allowlist (.private-terms-allow) in
 # every mode: staged, message, all and history, its "private" lines in the
 # modes that read paths, its scan of files git calls binary, and its second match of each line with regex
-# metacharacters removed, and its noreply address check. Each case builds a scratch
+# metacharacters removed, its noreply address check, and where it finds the terms
+# file from a linked worktree. Each case builds a scratch
 # git repository in a temporary folder with a terms file of made-up terms, so no real term
 # appears here:
 #   subject zorblax         a bare name, which a repository may allow
@@ -320,6 +321,35 @@ git_ -C "$dir" worktree add -q "$OUT/elsewhere-named" -b side
 cp "$dir/.trimates-private-terms" "$OUT/elsewhere-named/"
 HOME="$OUT/home" run "$OUT/elsewhere-named" history main; expect 'worktree: the baseline named after the main checkout counts' pass '1 baseline address(es) skipped'
 HOME="$OUT/home" run "$dir" history main; expect 'worktree: and in the main checkout itself' pass '1 baseline address(es) skipped'
+
+echo
+echo "A linked worktree with no terms file of its own scans with the main checkout's"
+dir=$(repo terms-main-only)
+linked="$OUT/terms-main-only-linked"
+git_ -C "$dir" worktree add -q "$linked" -b linked
+mkdir -p "$linked/packages/itten/scripts/lib"
+printf 'x\n' > "$linked/packages/itten/scripts/lib/private-terms.js"
+git_ -C "$linked" add packages/itten/scripts/lib/private-terms.js
+run "$linked" staged; expect "linked terms: Itten's terms reader is let through, its content scanned" pass
+git_ -C "$linked" commit -q -m 'adds the reader'
+run "$linked" history main..linked; expect 'linked terms: and pushed' pass
+printf '%s\n' "$AUTHORSHIP" > "$linked/notes.txt"
+git_ -C "$linked" add notes.txt
+run "$linked" staged; expect 'linked terms: a term in a staged file is found' fail 'matches a private term'
+git_ -C "$linked" commit -q -m 'adds notes'
+run "$linked" history main..linked; expect 'linked terms: and in what a push sends' fail 'matches a private term'
+
+echo
+echo 'With no terms file in the worktree or the main checkout, a push stops'
+dir=$(repo terms-nowhere)
+rm "$dir/.trimates-private-terms"
+linked="$OUT/terms-nowhere-linked"
+git_ -C "$dir" worktree add -q "$linked" -b linked
+printf 'b\n' > "$linked/b.txt"; git_ -C "$linked" add b.txt; git_ -C "$linked" commit -q -m 'adds b'
+run "$linked" history main..linked; expect 'no terms: a push from a linked worktree stops' fail 'the push stops'
+run "$dir" history main; expect 'no terms: and from the main checkout' fail 'the push stops'
+ln -s "$OUT/nothing-here" "$dir/.trimates-private-terms"
+run "$dir" history main; expect 'no terms: a link to nothing stops it too' fail 'the push stops'
 
 echo
 if [[ $failed -eq 0 ]]; then echo 'every hygiene case holds'; else echo 'hygiene cases FAILED'; fi
