@@ -4,8 +4,8 @@
 // three times: each time it does not answer, the names of settings its log says are missing get made-up values.
 // An app is up when it listens on any port and answers an ordinary GET with anything but a server error, a 404
 // included: an API with no route at / is still up.
-import { execFileSync, spawnSync } from 'node:child_process';
-import { chownSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -105,11 +105,13 @@ function services(recipe, needs) {
   if (want.includes('redis') && sh('systemctl', ['start', 'redis-server']).status !== 0) needs.push('Redis could not be started in the VM');
 }
 
-function devVars(dir, env) {
-  const file = join(dir, '.dev.vars');
-  writeFileSync(file, Object.entries(env).map(([k, v]) => `${k}=${JSON.stringify(String(v))}\n`).join(''), { mode: 0o600 });
-  const uid = Number(execFileSync('id', ['-u', APP_USER], { encoding: 'utf8' }).trim());
-  chownSync(file, uid, uid);
+// Written by the app's user, never by root: the folder is the repository's, and a .dev.vars or a folder on the
+// way to it can be a link to any file in the VM. As the app's user, a link reaches only what the app could
+// already write.
+const runAs = (cmd, args, input) => spawnSync(cmd, args, { input, encoding: 'utf8', timeout: 30_000 });
+export function devVars(dir, env, run = runAs) {
+  const text = Object.entries(env).map(([k, v]) => `${k}=${JSON.stringify(String(v))}\n`).join('');
+  return run('runuser', ['-u', APP_USER, '--', 'sh', '-c', 'umask 077 && cd -- "$1" && rm -f .dev.vars && cat > .dev.vars', 'sh', dir], text).status === 0;
 }
 
 function steps(recipe, dir, env, needs, kind) {
@@ -191,7 +193,7 @@ export async function main(recipePath, resultPath) {
   services(recipe, needs);
   const added = {};
   let env = appEnv(recipe, added);
-  if (recipe.devVars && existsSync(dir)) devVars(dir, env);
+  if (recipe.devVars && !devVars(dir, env)) needs.push('its .dev.vars could not be written in the VM');
   steps(recipe, dir, env, needs, 'migrate');
   steps(recipe, dir, env, needs, 'seed');
   const startedAt = Date.now();
@@ -207,7 +209,7 @@ export async function main(recipePath, resultPath) {
     if (!fresh.length) break;
     for (const n of fresh) added[n] = placeholder(n, recipe.services ?? []);
     env = appEnv(recipe, added);
-    if (recipe.devVars && existsSync(dir)) devVars(dir, env);
+    if (recipe.devVars) devVars(dir, env);
   }
   if (result.state !== 'up') {
     log ||= journal();

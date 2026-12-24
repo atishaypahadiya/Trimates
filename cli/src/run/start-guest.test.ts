@@ -1,6 +1,9 @@
+import { mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 // @ts-expect-error: the guest's own script, plain JavaScript run by node in the VM
-import { askAt, missingNames, needFrom, placeholder, verdict } from '../../vmrun/guest/start.mjs';
+import { askAt, devVars, missingNames, needFrom, placeholder, verdict } from '../../vmrun/guest/start.mjs';
 
 describe('when the app in the VM counts as up', () => {
   it('is up on any answer under 500, a 404 included, failing when every answer is a server error, and silent with none', () => {
@@ -53,5 +56,27 @@ describe('what the app needed, from its log', () => {
 
   it('keeps nothing unprintable from the app’s log in what it says', () => {
     expect(needFrom('fatal: \u001b[31mboom\u001b[0m\u0007 failed', [])).not.toMatch(/[\u0000-\u001f]/);
+  });
+});
+
+describe("a Worker's .dev.vars", () => {
+  it('is written by the app’s user, never by root through a link the repository put in its place', () => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), 'trimates-devvars-')));
+    try {
+      writeFileSync(join(dir, 'shadow'), 'root:x:0:0\n');
+      symlinkSync(join(dir, 'shadow'), join(dir, '.dev.vars'));
+      const ran: { cmd: string; args: string[]; input: string }[] = [];
+      const ok = devVars(dir, { API_KEY: 'made "up"' }, (cmd: string, args: string[], input: string) => (ran.push({ cmd, args, input }), { status: 0 }));
+      expect(ok).toBe(true);
+      expect(readFileSync(join(dir, 'shadow'), 'utf8')).toBe('root:x:0:0\n');
+      expect(ran).toHaveLength(1);
+      expect(ran[0]!.cmd).toBe('runuser');
+      expect(ran[0]!.args.slice(0, 3)).toEqual(['-u', 'app', '--']);
+      expect(ran[0]!.args).toContain(dir);
+      expect(ran[0]!.input).toBe('API_KEY="made \\"up\\""\n');
+      expect(devVars(dir, {}, () => ({ status: 1 }))).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
