@@ -295,4 +295,13 @@ describe('a private key in the output', () => {
     const { run } = setup('claude', { lines: ['Found this:', '-----BEGIN OPENSSH PRIVATE KEY-----', 'b3BlbnNzaC1rZXktdjEAAAAABG5vbmU', 'AAAAAAAAAAAAAAAA', '-----END OPENSSH PRIVATE KEY-----', 'That is all.'] });
     expect((await run(PROMPT).done).lines).toEqual(['Found this:', '[private key hidden]', 'That is all.']);
   });
+
+  // A project's value can be a key's first line, as a placeholder in .env.example is: hiding it first must not
+  // hide the start of the key from what drops the rest.
+  it('is still hidden whole when what the project hides masks its first line', async () => {
+    const begin = '-----BEGIN OPENSSH PRIVATE KEY-----';
+    const { run } = setup('claude', { lines: ['Found this:', `see ${begin}`, 'b3BlbnNzaC1rZXktdjEAAAAABG5vbmU', 'AAAAAAAAAAAAAAAA', '-----END OPENSSH PRIVATE KEY-----', 'That is all.'] });
+    const hideText = (s: string) => s.split(begin).join('[hidden]');
+    expect((await run(PROMPT, { hideText }).done).lines).toEqual(['Found this:', 'see [private key hidden]', 'That is all.']);
+  });
 });

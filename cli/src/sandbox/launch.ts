@@ -75,17 +75,17 @@ export function redact(text: string, env: NodeJS.ProcessEnv): string {
 // a private key alone is taken out: what a held line is until the rest is known.
 export function scrubber(env: NodeJS.ProcessEnv | undefined, hide?: (text: string) => string): (line: string) => string | undefined {
   let inKey = false;
+  const scrub = (text: string) => (env ? redact(hide ? hide(text) : text, env) : text);
+  // A key's lines are found on what was printed: hiding or redacting first could mask a marker, and let the rest through.
   return (clean) => {
-    let line = env ? redact(hide ? hide(clean) : clean, env) : clean;
     if (inKey) {
-      if (KEY_END.test(line)) inKey = false;
+      if (KEY_END.test(clean)) inKey = false;
       return undefined;
     }
-    if (KEY_BEGIN.test(line)) {
-      inKey = !KEY_END.test(line);
-      line = line.replace(/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*$/, '[private key hidden]');
-    }
-    return line;
+    const at = KEY_BEGIN.exec(clean);
+    if (!at) return scrub(clean);
+    inKey = !KEY_END.test(clean.slice(at.index));
+    return `${scrub(clean.slice(0, at.index))}[private key hidden]`;
   };
 }
 
