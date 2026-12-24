@@ -175,8 +175,11 @@ function read(root) {
   const taken = new Set(own.flatMap((o) => [...o.text.matchAll(SPEC)].map((m) => modules.resolve(o.file, m[2]).file).filter((f) => f && f !== o.file)));
   for (const { file } of [...own].sort((a, b) => taken.has(a.file) - taken.has(b.file))) ev.load(file);
   const byFile = new Map(own.map((o) => [o.file, o]));
+  // What was registered is loaded before what nobody registers is looked for.
+  const finish = () => { for (const m of web.models) m.finish?.(ev, (mod, node, file, run) => outside(ev, web, mod ?? ev.files.get(file), node ?? { loc: { start: { line: 1 } } }, file, run)); };
+  finish();
   uncalled(ev, own, web);
-  for (const m of web.models) m.finish?.(ev, (mod, node, file, run) => outside(ev, web, mod ?? ev.files.get(file), node ?? { loc: { start: { line: 1 } } }, file, run));
+  finish();
 
   const result = { used: used.map((f) => f.id), projects: new Set(own.map((f) => projectOf(root, f.file) ?? '.')), routes: [], unread, errors: [], notes: [], claimed: new Map(), ev, web, modules };
   const claim = (file, line) => { if (!result.claimed.has(file)) result.claimed.set(file, new Set()); result.claimed.get(file).add(line); };
@@ -403,7 +406,7 @@ function judgeModel(ev, web, model, result, miss, name, taken) {
       if (files(r.entry)) continue;
       // Middleware that never answers is not a route.
       if (r.trace.onlyPasses && !ownWrites(r.trace).length) continue;
-      if (r.entry.kind === 'use' && !endpoint(r.entry) && !ownWrites(r.trace).some(({ e }) => r.trace.events.some((a) => a.type === 'respond' && a.own && !(a.v.status?.k === 'c' && a.v.status.v >= 400)))) continue;
+      if (r.entry.kind === 'use' && !endpoint(r.entry) && ![...ownWrites(r.trace), ...r.trace.events.filter((e) => e.own && e.type === 'call' && !!specOf(e.v) && /^(?:send\w*|create|generate\w*|streamText)$/.test(e.v.name ?? ''))].some(() => r.trace.events.some((a) => a.type === 'respond' && a.own && !(a.v.status?.k === 'c' && a.v.status.v >= 400)))) continue;
       const twin = had.get(key(r));
       if (twin) { twin.also = [...(twin.also ?? []), r]; continue; }
       had.set(key(r), r);
@@ -648,7 +651,7 @@ const files = (e) => e.kind === 'use' && e.handler?.mw === 'serveStatic';
 function routesOf(core) {
   const by = new Map();
   for (const e of core.routes) {
-    const k = `${e.method}|${e.path}|${e.shown}|${e.reg.start}|${e.file}`;
+    const k = `${e.method}|${e.path}|${e.shown}|${e.reg.start}|${e.reg.end}|${e.file}`;
     by.set(k, e);
   }
   const all = [...by.values()];

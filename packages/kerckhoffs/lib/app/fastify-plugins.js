@@ -6,7 +6,7 @@
 import { readdirSync } from 'node:fs';
 import { join, posix } from 'node:path';
 import { within } from '../env.js';
-import { con, UNDEF, x, nat, obj, promise, quick, settled, alts, any, NONE, isStr, isTrue, union, fact } from './values.js';
+import { reaches, con, UNDEF, x, nat, obj, promise, quick, settled, alts, any, NONE, isStr, isTrue, union, fact } from './values.js';
 import { authFact, hold, httpError, maybeFact, specOf } from './known.js';
 import { Thrown } from './evaluate.js';
 
@@ -62,7 +62,7 @@ export const REQUEST_MEMBERS = {
   routerMethod: ({ c }) => con(c.route?.method),
   context: ({ ev, model, c }) => obj([['config', configOf(ev, model, c)]]),
   compileValidationSchema: () => nat('compileValidationSchema', (e, [schema]) => nat('validate', (f, [data], node) => f.fw.parsed(x({ name: 'compile', call: true, ext: { spec: 'ajv', path: ['compile'] }, args: [schema ?? UNDEF] }), [data ?? UNDEF], f, node) ?? x({ name: 'valid' }))),
-  validateInput: () => nat('validateInput', () => x({ name: 'valid' })),
+  validateInput: () => nat('validateInput', (f, [data, schema], node) => (schema && settled(schema).k !== 'c' ? f.fw.parsed(x({ name: 'compile', call: true, ext: { spec: 'ajv', path: ['compile'] }, args: [schema] }), [data ?? UNDEF], f, node) : null) ?? x({ name: 'valid' })),
 };
 const configOf = (ev, model, c) => { const v = settled(model.option(ev, c.route?.opts, 'config')); return v.k === 'c' ? obj([['url', con(c.route?.path ?? undefined)], ['method', con(c.route?.method)]]) : v; };
 
@@ -132,10 +132,11 @@ const jwt = plugin(({ ev, model, inst, options }) => {
     const told = args.map(settled).find((a) => ['fn', 'nat'].includes(a.k));
     const proof = authFact('verified', { cookie, node, by: verified(e, node, [cookie ? model.web.input(c.req, 'cookie') : model.web.input(c.req, 'header', ['authorization'])]) });
     const mine = e.facts;
+    if (!told && e.trace) (e.trace.unverified ??= []).push(e.trace.events.length);
     const got = proof.by;
     const held = shape.k === 'fn' ? settled(e.call(shape, [got], node)) : got;
     e.put(c.vars, name, any([{ v: held.k === 'c' ? got : held, facts: [proof] }]));
-    if (told) { e.ways([{ run: () => { e.call(told, [x({ name: 'err', err: true, status: 401, always: true })], node); return null; } }, { run: () => { hold(e, proof); e.call(told, [con(null), got], node); return null; } }]); return UNDEF; }
+    if (told) { e.ways([{ run: () => { e.call(told, [x({ name: 'err', err: true, status: 401, told: true, always: true })], node); return null; } }, { run: () => { hold(e, proof); e.call(told, [con(null), got], node); return null; } }]); return UNDEF; }
     return { k: 'p', v: got, facts: union(mine, [proof]) };
   });
   const decode = ({ c }) => nat('jwtDecode', () => promise(x({ name: 'decode', call: true, ext: { spec: '@fastify/jwt', path: ['decode'] }, args: [cookie ? model.web.input(c.req, 'cookie') : model.web.input(c.req, 'header', ['authorization'])] })));
@@ -217,7 +218,13 @@ const bearerAuth = plugin(({ ev, model, web, inst, options, node }) => {
   if (!(add.k === 'c' && add.v === false)) model.hook(ev, inst, isStr(add) ? add.v : 'onRequest', check, node);
 });
 
-const csrfProtection = plugin(({ ev, inst }) => {
+const csrfProtection = plugin(({ ev, inst, options, web }) => {
+  // getToken: (req) => req.cookies.token: the browser sends that by itself.
+  const get = opt(ev, options, 'getToken');
+  const asked = web.input({}, 'cookie');
+  let given = null;
+  try { given = get.k === 'fn' && settled(ev.call(get, [obj([['cookies', asked], ...[['headers', 'header'], ['body', 'body'], ['query', 'query'], ['params', 'param']].map(([k, w]) => [k, web.input({}, w)])])], get.node)); } catch (e) { if (!(e instanceof Thrown)) throw e; }
+  if (given && reaches((w) => w.src?.in === 'cookie')(given)) { ev.put(inst.held, 'csrfProtection', hooked('csrfProtection', () => [])); return; }
   ev.put(inst.held, 'csrfProtection', hooked('csrfProtection', (e, c, node) => [fact({ is: 'csrf', how: 'csrfProtection', node })]));
   ev.put(inst.onReply, 'generateCsrf', { make: () => nat('generateCsrf', () => x({ name: 'csrf', always: true, call: true })) });
 });
@@ -250,6 +257,8 @@ const upload = (web, c, k) => x({ name: k, src: { in: 'body', path: [], form: tr
 const sessions = (name) => plugin(({ ev, inst, options }) => {
   const own = opt(ev, options, 'sessionName');
   const at = isStr(own) ? own.v : name;
+  // A store elsewhere is written to before an answer leaves.
+  if (!none(opt(ev, options, 'store'))) ev.field(inst, 'stored', true);
   ev.put(inst.onRequest, at, { make: ({ c }) => c.memo.get(`session ${at}`) ?? c.memo.set(`session ${at}`, session()).get(`session ${at}`) });
   if (inst.onRequest.has('createSecureSession')) return;
   ev.put(inst.held, 'createSecureSession', nat('createSecureSession', () => session()));
@@ -345,10 +354,15 @@ const autoload = plugin(({ ev, model, core, inst, options, node }) => {
     if (!main || main.k === 'c' || main.k === 'obj' && !main.props.has('method')) return;
     const own = say('autoPrefix');
     const over = say('prefixOverride');
-    const tail = isStr(own) ? own.v : prefix;
-    const first = isStr(base) ? base.v.replace(/\/$/, '') : '';
+    const tail = isStr(own) ? (prefix && isTrue(says('appendAutoPrefix')) ? `${prefix}/${own.v}` : own.v) : prefix;
+    // autoConfig = (app) => ({ guard: app.authenticate }), asked with the app
+    // it is registered on; its prefix is not read.
+    const set = say('autoConfig');
+    const config = set.k === 'fn' ? settled(ev.awaited(ev.call(set, [model.appOf(to)], node))) : set;
+    const under = none(base) && set.k !== 'fn' ? opt(ev, config, 'prefix') : base;
+    const first = isStr(under) ? under.v.replace(/\/$/, '') : '';
     const full = isStr(over) ? over.v : tail ? `${first}${tail.replace(/\/+/g, '/')}` : first;
-    const opts = obj([...(shared.k === 'obj' ? shared.props : []), ...(say('autoConfig').k === 'obj' ? say('autoConfig').props : [])]);
+    const opts = obj([...(config.k === 'obj' ? config.props : []), ...(shared.k === 'obj' ? shared.props : [])]);
     if (none(base) || isStr(base) || isStr(over)) opts.props.set('prefix', con(param(full))); else opts.props.set('prefix', { k: 'tpl', parts: [base, tail ?? ''] });
     const f = main.k === 'obj' ? nat('route', (e, [app], n) => { model.route(e, app, main, n); return promise(UNDEF); }) : whole ? main : model.open(main);
     model.enqueue(ev, core, { node, run: () => { ev.stack.push({ mod, node: mod.program ?? node }); try { model.load(ev, core, to, f, opts, node); } finally { ev.stack.pop(); } } });
@@ -374,9 +388,10 @@ const autoload = plugin(({ ev, model, core, inst, options, node }) => {
 });
 
 const passport = () => {
-  const authenticate = nat('authenticate', (ev, [, o, told], node) => nat('authenticate', (e, args, at) => {
+  const authenticate = nat('authenticate', (ev, [o0, o, told], node) => nat('authenticate', (e, args, at) => {
     const c = contextOf(args);
     if ([o, told].map((q) => q && settled(q)).some((q) => q?.k === 'fn')) hold(e, maybeFact('what its passport callback does with a caller was not followed', { node: at }));
+    else if (alts(settled(o0 ?? UNDEF)).flatMap(({ v }) => (v.k === 'arr' ? v.items : [v])).some((v) => isStr(v) && /^(?:session|anonymous)$/.test(v.v))) { /* These let everyone by. */ }
     else hold(e, authFact('authenticate', { cookie: !(o && isTrue(opt(e, o, 'session')) === false && opt(e, o, 'session').k === 'c' && opt(e, o, 'session').v === false), node: at }));
     e.put(c.vars, 'user', user('user'));
     return goOn(e, args, node);

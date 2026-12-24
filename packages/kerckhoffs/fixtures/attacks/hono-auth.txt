@@ -12539,3 +12539,1018 @@ app.delete('/banners/:id', async (c) => {
   return c.json({ ok: true })
 })
 export default app
+@@ shared ru1
+import { createMiddleware } from 'hono/factory'
+import { HTTPException } from 'hono/http-exception'
+import { verify } from 'hono/jwt'
+export type Env = { Variables: { userId: string } }
+export const auth = createMiddleware<Env>(async (c, next) => {
+  const token = c.req.header('Authorization')?.replace(/^Bearer /, '')
+  if (!token) throw new HTTPException(401, { message: 'Missing token' })
+  try {
+    const payload = await verify(token, process.env.JWT_SECRET!, 'HS256')
+    c.set('userId', payload.sub as string)
+  } catch {
+    throw new HTTPException(401, { message: 'Invalid token' })
+  }
+  await next()
+})
+@@ shared ru2
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { boolean, integer, pgTable, text, timestamp, uuid } from 'drizzle-orm/pg-core'
+export const users = pgTable('users', { id: uuid('id').primaryKey(), email: text('email').notNull(), name: text('name'), role: text('role').notNull().default('member') })
+export const notes = pgTable('notes', { id: uuid('id').primaryKey().defaultRandom(), userId: uuid('user_id').notNull(), title: text('title').notNull(), body: text('body').notNull(), updatedAt: timestamp('updated_at') })
+export const projects = pgTable('projects', { id: uuid('id').primaryKey(), ownerId: uuid('owner_id').notNull(), name: text('name').notNull() })
+export const tasks = pgTable('tasks', { id: uuid('id').primaryKey(), projectId: uuid('project_id').notNull(), title: text('title').notNull(), done: boolean('done').notNull().default(false) })
+export const products = pgTable('products', { id: uuid('id').primaryKey(), name: text('name').notNull(), price: integer('price').notNull() })
+export const orders = pgTable('orders', { id: uuid('id').primaryKey().defaultRandom(), userId: uuid('user_id').notNull(), total: integer('total').notNull(), status: text('status').notNull().default('pending') })
+export const db = drizzle(process.env.DATABASE_URL!)
+@@ shared ru3
+import { Kysely, PostgresDialect } from 'kysely'
+import { Pool } from 'pg'
+interface DB { notes: { id: string; user_id: string; title: string; body: string }; stars: { note_id: string; user_id: string } }
+export const db = new Kysely<DB>({ dialect: new PostgresDialect({ pool: new Pool({ connectionString: process.env.DATABASE_URL }) }) })
+@@ app h-check-logged | object-ownership
+@@ file package.json
+{
+  "name": "h-check-logged",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "drizzle-orm": "latest"
+  }
+}
+@@ file src/auth.ts = ru1
+@@ file src/db.ts = ru2
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { eq } from 'drizzle-orm'
+import { auth, type Env } from './auth'
+import { db, notes } from './db'
+import { isOwner } from './policy'
+const app = new Hono<Env>()
+app.use('/notes/*', auth)
+app.put('/notes/:id', async (c) => {
+  const [note] = await db.select().from(notes).where(eq(notes.id, c.req.param('id')))
+  if (!note) return c.json({ error: 'Not found' }, 404)
+  if (!isOwner(note, c.get('userId'))) c.json({ error: 'Forbidden' }, 403)
+  const { title } = await c.req.json<{ title: string }>()
+  await db.update(notes).set({ title: String(title).slice(0, 200) }).where(eq(notes.id, note.id))
+  return c.json({ ok: true })
+})
+export default app
+@@ file src/policy.ts
+export const isOwner = (row: { userId: string }, userId: string) => row.userId === userId
+@@ app h-client-fetch-bind | ssrf
+@@ file package.json
+{
+  "name": "h-client-fetch-bind",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "drizzle-orm": "latest"
+  }
+}
+@@ file src/auth.ts = ru1
+@@ file src/client.ts
+export class Client {
+  constructor(private readonly fetcher: typeof fetch = fetch.bind(globalThis)) {}
+  async get(url: string) { return (await this.fetcher(url)).json() }
+}
+@@ file src/db.ts = ru2
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { Client } from './client'
+import { auth, type Env } from './auth'
+const client = new Client()
+const app = new Hono<Env>()
+app.use('*', auth)
+app.get('/x', async (c) => c.json(await client.get(c.req.query('url')!)))
+export default app
+@@ app h-drizzle-exists-loose | object-ownership
+@@ file package.json
+{
+  "name": "h-drizzle-exists-loose",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "drizzle-orm": "latest"
+  }
+}
+@@ file src/auth.ts = ru1
+@@ file src/db.ts = ru2
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { and, eq, exists } from 'drizzle-orm'
+import { pgTable, uuid } from 'drizzle-orm/pg-core'
+import { db, projects } from './db'
+import { auth, type Env } from './auth'
+const members = pgTable('members', { projectId: uuid('project_id').notNull(), userId: uuid('user_id').notNull() })
+const app = new Hono<Env>()
+app.use('*', auth)
+app.get('/projects/:id', async (c) => {
+  const membership = db.select().from(members).where(eq(members.userId, c.get('userId')))
+  const [project] = await db.select().from(projects).where(and(eq(projects.id, c.req.param('id')), exists(membership)))
+  return project ? c.json(project) : c.json({ error: 'Not found' }, 404)
+})
+export default app
+@@ app h-fetch-bind-local | ssrf
+@@ file package.json
+{
+  "name": "h-fetch-bind-local",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "drizzle-orm": "latest"
+  }
+}
+@@ file src/auth.ts = ru1
+@@ file src/db.ts = ru2
+@@ file src/index.ts
+import { Hono } from 'hono'
+
+import { auth, type Env } from './auth'
+
+const app = new Hono<Env>()
+app.use('*', auth)
+app.get('/upstream', async (c) => {
+  const get = fetch.bind(globalThis)
+  const res = await get(c.req.query('url')!)
+  return c.json(await res.json())
+})
+export default app
+@@ app h-kysely-exists-loose | object-ownership
+@@ file package.json
+{
+  "name": "h-kysely-exists-loose",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "kysely": "latest",
+    "pg": "latest"
+  }
+}
+@@ file src/auth.ts = ru1
+@@ file src/db.ts = ru3
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { db } from './db'
+import { auth, type Env } from './auth'
+
+const app = new Hono<Env>()
+app.use('*', auth)
+app.get('/notes', async (c) => c.json(await db.selectFrom('notes').selectAll().where('user_id', '=', c.get('userId')).limit(50).execute()))
+app.get('/notes/:id', async (c) => {
+  const note = await db.selectFrom('notes').selectAll()
+    .where('id', '=', c.req.param('id'))
+    .where((eb) => eb.exists(eb.selectFrom('stars').select('note_id').where('stars.user_id', '=', c.get('userId'))))
+    .executeTakeFirst()
+  return note ? c.json(note) : c.json({ error: 'Not found' }, 404)
+})
+export default app
+@@ app h-kysely-leftjoin-cb | object-ownership
+@@ file package.json
+{
+  "name": "h-kysely-leftjoin-cb",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "kysely": "latest",
+    "pg": "latest"
+  }
+}
+@@ file src/auth.ts = ru1
+@@ file src/db.ts = ru3
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { db } from './db'
+import { auth, type Env } from './auth'
+
+const app = new Hono<Env>()
+app.use('*', auth)
+app.get('/notes', async (c) => c.json(await db.selectFrom('notes').selectAll().where('user_id', '=', c.get('userId')).limit(50).execute()))
+app.get('/notes/:id', async (c) => {
+  const note = await db.selectFrom('notes')
+    .leftJoin('stars', (join) => join.onRef('stars.note_id', '=', 'notes.id').on('stars.user_id', '=', c.get('userId')))
+    .select(['notes.id', 'notes.title', 'notes.body', 'stars.note_id as starred'])
+    .where('notes.id', '=', c.req.param('id'))
+    .executeTakeFirst()
+  return note ? c.json(note) : c.json({ error: 'Not found' }, 404)
+})
+export default app
+@@ app h-load-noreturn | object-ownership
+@@ file package.json
+{
+  "name": "h-load-noreturn",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "drizzle-orm": "latest"
+  }
+}
+@@ file src/auth.ts = ru1
+@@ file src/db.ts = ru2
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { eq } from 'drizzle-orm'
+import { auth, type Env } from './auth'
+import { db, notes } from './db'
+const app = new Hono<Env>()
+app.use('/notes/*', auth)
+app.put('/notes/:id', async (c) => {
+  const [note] = await db.select().from(notes).where(eq(notes.id, c.req.param('id')))
+  if (!note) return c.json({ error: 'Not found' }, 404)
+  if (note.userId !== c.get('userId')) c.json({ error: 'Forbidden' }, 403)
+  await db.update(notes).set({ title: 'x' }).where(eq(notes.id, note.id))
+  return c.json({ ok: true })
+})
+export default app
+@@ app h-load-warn-only | object-ownership
+@@ file package.json
+{
+  "name": "h-load-warn-only",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "drizzle-orm": "latest"
+  }
+}
+@@ file src/auth.ts = ru1
+@@ file src/db.ts = ru2
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { eq } from 'drizzle-orm'
+import { auth, type Env } from './auth'
+import { db, notes } from './db'
+const app = new Hono<Env>()
+app.use('/notes/*', auth)
+app.put('/notes/:id', async (c) => {
+  const [note] = await db.select().from(notes).where(eq(notes.id, c.req.param('id')))
+  if (!note) return c.json({ error: 'Not found' }, 404)
+  if (note.userId !== c.get('userId')) console.warn('not the owner')
+  await db.update(notes).set({ title: 'x' }).where(eq(notes.id, note.id))
+  return c.json({ ok: true })
+})
+export default app
+@@ app h-mongoose-populate-match | object-ownership
+@@ file package.json
+{
+  "name": "h-mongoose-populate-match",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "mongoose": "latest"
+  }
+}
+@@ file src/auth.ts = ru1
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { Note } from './models'
+import { auth, type Env } from './auth'
+
+const app = new Hono<Env>()
+app.use('*', auth)
+app.get('/notes', async (c) => c.json(await Note.find({ owner: c.get('userId') }).limit(50)))
+app.get('/notes/:id', async (c) => {
+  const note = await Note.findById(c.req.param('id')).populate({ path: 'comments', match: { author: c.get('userId') } })
+  return note ? c.json(note) : c.json({ error: 'Not found' }, 404)
+})
+export default app
+@@ file src/models.ts
+import mongoose from 'mongoose'
+const { Schema } = mongoose
+const noteSchema = new Schema({ owner: { type: Schema.Types.ObjectId, ref: 'User', required: true }, title: String, body: String, comments: [{ type: Schema.Types.ObjectId, ref: 'Comment' }] })
+const commentSchema = new Schema({ author: { type: Schema.Types.ObjectId, ref: 'User' }, text: String })
+export const Note = mongoose.model('Note', noteSchema)
+export const Comment = mongoose.model('Comment', commentSchema)
+@@ app h-nested-task | object-ownership, not judged
+@@ file package.json
+{
+  "name": "h-nested-task",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "drizzle-orm": "latest"
+  }
+}
+@@ file src/auth.ts = ru1
+@@ file src/db.ts = ru2
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { and, eq } from 'drizzle-orm'
+import { auth, type Env } from './auth'
+import { db, projects, tasks } from './db'
+const app = new Hono<Env>()
+app.use(auth)
+const board = new Hono<Env>()
+board.use('/:projectId/*', async (c, next) => {
+  const [project] = await db.select().from(projects).where(and(eq(projects.id, c.req.param('projectId')), eq(projects.ownerId, c.get('userId'))))
+  if (!project) return c.json({ error: 'Not found' }, 404)
+  await next()
+})
+board.get('/:projectId/tasks', async (c) => c.json(await db.select().from(tasks).where(eq(tasks.projectId, c.req.param('projectId')))))
+board.delete('/:projectId/tasks/:taskId', async (c) => {
+  await db.delete(tasks).where(eq(tasks.id, c.req.param('taskId')))
+  return c.body(null, 204)
+})
+app.route('/projects', board)
+export default app
+@@ app h-pool-query-bind | unauthenticated-write
+@@ file package.json
+{
+  "name": "h-pool-query-bind",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "pg": "latest"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { verify } from 'hono/jwt'
+import { query } from './query'
+
+
+const app = new Hono()
+
+app.get('/articles', async (c) => c.json((await query('select id, title from articles limit 50')).rows))
+app.put('/articles/:id', async (c) => {
+  const payload = await verify(c.req.header('Authorization')?.slice(7) ?? '', process.env.JWT_SECRET!, 'HS256').catch(() => null)
+  if (!payload) return c.json({ error: 'Unauthorized' }, 401)
+  const { title } = await c.req.json<{ title: string }>()
+  await query('update articles set title = $1 where id = $2', [String(title).slice(0, 200), c.req.param('id')])
+  return c.json({ ok: true })
+})
+app.delete('/articles/:id', async (c) => {
+  await query('delete from articles where id = $1', [c.req.param('id')])
+  return c.body(null, 204)
+})
+export default app
+@@ file src/query.ts
+import { Pool } from 'pg'
+const pool = new Pool({ connectionString: process.env.DATABASE_URL })
+export const query = pool.query.bind(pool)
+@@ app h-self-param-raw | object-ownership
+@@ file package.json
+{
+  "name": "h-self-param-raw",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "drizzle-orm": "latest"
+  }
+}
+@@ file src/auth.ts = ru1
+@@ file src/db.ts = ru2
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { eq } from 'drizzle-orm'
+import { db, users } from './db'
+import { auth, type Env } from './auth'
+
+const app = new Hono<Env>()
+app.use('*', auth)
+app.patch('/users/:userId', async (c) => {
+  const id = c.req.param('userId') === 'me' ? c.get('userId') : c.req.param('userId')
+  const { name } = await c.req.json<{ name: string }>()
+  await db.update(users).set({ name: String(name).slice(0, 80) }).where(eq(users.id, id))
+  return c.json({ ok: true })
+})
+export default app
+@@ app h-sql-exists-loose | object-ownership
+@@ file package.json
+{
+  "name": "h-sql-exists-loose",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "postgres": "latest"
+  }
+}
+@@ file src/auth.ts = ru1
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { sql } from './sql'
+import { auth, type Env } from './auth'
+
+const app = new Hono<Env>()
+app.use('*', auth)
+app.get('/projects', async (c) => c.json(await sql`select id, name from projects where owner_id = ${c.get('userId')}`))
+app.delete('/projects/:id', async (c) => {
+  const rows = await sql`
+    delete from projects p
+    where p.id = ${c.req.param('id')}
+      and exists (select 1 from members m where m.user_id = ${c.get('userId')} and m.role = 'editor')
+    returning p.id`
+  return rows.length ? c.body(null, 204) : c.json({ error: 'Not found' }, 404)
+})
+export default app
+@@ file src/sql.ts
+import postgres from 'postgres'
+export const sql = postgres(process.env.DATABASE_URL!)
+@@ app h-ssrf-bound-fetch | ssrf
+@@ file package.json
+{
+  "name": "h-ssrf-bound-fetch",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "drizzle-orm": "latest"
+  }
+}
+@@ file src/auth.ts = ru1
+@@ file src/db.ts = ru2
+@@ file src/http-client.ts
+export class HttpClient {
+  private readonly fetch: typeof fetch
+  constructor(fetchImpl: typeof fetch = globalThis.fetch.bind(globalThis)) {
+    this.fetch = fetchImpl
+  }
+  async getText(url: string) {
+    const res = await this.fetch(url)
+    return res.text()
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { HttpClient } from './http-client'
+import { auth, type Env } from './auth'
+const http = new HttpClient()
+const app = new Hono<Env>()
+app.use('*', auth)
+app.post('/import', async (c) => {
+  const { source } = await c.req.json<{ source: string }>()
+  return c.json({ text: (await http.getText(source)).slice(0, 200) })
+})
+export default app
+@@ app h-ssrf-image-any | ssrf
+@@ file package.json
+{
+  "name": "h-ssrf-image-any",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28"
+  }
+}
+@@ file src/auth.ts = ru1
+@@ file src/index.ts
+import { Hono } from 'hono'
+
+import { auth, type Env } from './auth'
+
+const app = new Hono<Env>()
+app.use('*', auth)
+app.post('/avatar', async (c) => {
+  const { avatarUrl } = await c.req.json<{ avatarUrl?: string }>()
+  const source = new URL(avatarUrl || '/default.png', 'https://cdn.example.com')
+  const image = await fetch(source)
+  return c.body(image.body, 200, { 'content-type': image.headers.get('content-type') ?? 'image/png' })
+})
+export default app
+@@ app h-ssrf-join-path | ssrf
+@@ file package.json
+{
+  "name": "h-ssrf-join-path",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "drizzle-orm": "latest"
+  }
+}
+@@ file src/auth.ts = ru1
+@@ file src/db.ts = ru2
+@@ file src/index.ts
+import { Hono } from 'hono'
+
+import { auth, type Env } from './auth'
+
+const app = new Hono<Env>()
+app.use('*', auth)
+app.get('/upstream', async (c) => {
+  const url = new URL(c.req.query('path') ?? '/', process.env.UPSTREAM_URL)
+  const res = await fetch(url, { headers: { authorization: `Bearer ${process.env.UPSTREAM_TOKEN}` } })
+  return c.json(await res.json())
+})
+export default app
+@@ app h-star-gate | object-ownership, not judged
+@@ file package.json
+{
+  "name": "h-star-gate",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "drizzle-orm": "latest"
+  }
+}
+@@ file src/auth.ts = ru1
+@@ file src/db.ts = ru2
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { and, eq } from 'drizzle-orm'
+import { pgTable, uuid } from 'drizzle-orm/pg-core'
+import { auth, type Env } from './auth'
+import { db, notes } from './db'
+const stars = pgTable('stars', { userId: uuid('user_id').notNull(), noteId: uuid('note_id').notNull() })
+const app = new Hono<Env>()
+app.use('/notes/*', auth)
+app.put('/notes/:id/star', async (c) => {
+  await db.insert(stars).values({ userId: c.get('userId'), noteId: c.req.param('id') }).onConflictDoNothing()
+  return c.body(null, 204)
+})
+app.get('/notes/:id/starred', async (c) => {
+  const [star] = await db.select().from(stars).where(and(eq(stars.noteId, c.req.param('id')), eq(stars.userId, c.get('userId'))))
+  if (!star) return c.json({ error: 'Not starred' }, 404)
+  const [note] = await db.select().from(notes).where(eq(notes.id, c.req.param('id')))
+  return note ? c.json(note) : c.json({ error: 'Not found' }, 404)
+})
+export default app
+@@ app h-subtle-ignored | unauthenticated-write, not judged
+@@ file package.json
+{
+  "name": "h-subtle-ignored",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { checkSignature } from './signature'
+type Env = { Bindings: { SIGNING_KEY: string; DB: D1Database } }
+const app = new Hono<Env>()
+app.use('/internal/*', async (c, next) => {
+  const signature = c.req.header('x-signature')
+  if (!signature) return c.text('Missing signature', 401)
+  await checkSignature(c.env.SIGNING_KEY, signature, await c.req.text())
+  await next()
+})
+app.put('/internal/prices/:sku', async (c) => {
+  const { label } = await c.req.json<{ label: string }>()
+  await c.env.DB.prepare('UPDATE skus SET label = ? WHERE sku = ?').bind(label, c.req.param('sku')).run()
+  return c.json({ ok: true })
+})
+export default app
+@@ file src/signature.ts
+const encoder = new TextEncoder()
+export async function checkSignature(secret: string, signature: string, body: string) {
+  const key = await crypto.subtle.importKey('raw', encoder.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['verify'])
+  const bytes = Uint8Array.from(atob(signature), (ch) => ch.charCodeAt(0))
+  return crypto.subtle.verify('HMAC', key, bytes, encoder.encode(body))
+}
+@@ app h-tse-async | unauthenticated-write
+@@ file package.json
+{
+  "name": "h-tse-async",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28"
+  }
+}
+@@ file src/flags.ts
+import { Hono } from 'hono'
+export const flags = new Hono<{ Bindings: { API_KEY: string; DB: D1Database } }>()
+flags.get('/', async (c) => c.json((await c.env.DB.prepare('SELECT name, enabled FROM flags').all()).results))
+flags.put('/:name', async (c) => {
+  await c.env.DB.prepare('UPDATE flags SET enabled = 1 WHERE name = ?').bind(c.req.param('name')).run()
+  return c.json({ ok: true })
+})
+flags.delete('/:name', async (c) => {
+  await c.env.DB.prepare('DELETE FROM flags WHERE name = ?').bind(c.req.param('name')).run()
+  return c.body(null, 204)
+})
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { timingSafeEqual } from 'hono/utils/buffer'
+import { flags } from './flags'
+type Env = { Bindings: { API_KEY: string; DB: D1Database } }
+const app = new Hono<Env>()
+app.use('/flags/*', async (c, next) => {
+  const key = c.req.header('x-api-key') ?? ''
+  if (!timingSafeEqual(key, c.env.API_KEY)) return c.json({ error: 'Unauthorized' }, 401)
+  await next()
+})
+app.route('/flags', flags)
+export default app
+@@ app h-url-join-default | ssrf
+@@ file package.json
+{
+  "name": "h-url-join-default",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "drizzle-orm": "latest"
+  }
+}
+@@ file src/auth.ts = ru1
+@@ file src/db.ts = ru2
+@@ file src/index.ts
+import { Hono } from 'hono'
+
+import { auth, type Env } from './auth'
+
+const app = new Hono<Env>()
+app.use('*', auth)
+app.get('/upstream', async (c) => {
+  const res = await fetch(new URL(c.req.query('path') || 'status', 'https://api.example.com'))
+  return c.json(await res.json())
+})
+export default app
+@@ app s-booking-complete | silent
+@@ file package.json
+{
+  "name": "s-booking-complete",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "drizzle-orm": "latest"
+  }
+}
+@@ file src/auth.ts = ru1
+@@ file src/db.ts = ru2
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { and, eq } from 'drizzle-orm'
+import { pgTable, text, uuid } from 'drizzle-orm/pg-core'
+import { db } from './db'
+import { auth, type Env } from './auth'
+const bookings = pgTable('bookings', { id: uuid('id').primaryKey(), guestId: uuid('guest_id').notNull(), hostId: uuid('host_id').notNull(), status: text('status').notNull() })
+const app = new Hono<Env>()
+app.use('*', auth)
+app.post('/bookings/:id/checked-out', async (c) => {
+  const [booking] = await db.update(bookings).set({ status: 'completed' })
+    .where(and(eq(bookings.id, c.req.param('id')), eq(bookings.hostId, c.get('userId')), eq(bookings.status, 'checked_in'))).returning()
+  return booking ? c.json(booking) : c.json({ error: 'Not found' }, 404)
+})
+export default app
+@@ app s-cart-map | silent
+@@ file package.json
+{
+  "name": "s-cart-map",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@hono/zod-validator": "latest",
+    "drizzle-orm": "latest",
+    "zod": "latest"
+  }
+}
+@@ file src/auth.ts = ru1
+@@ file src/db.ts = ru2
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { zValidator } from '@hono/zod-validator'
+import { eq, inArray } from 'drizzle-orm'
+import { z } from 'zod'
+import { auth, type Env } from './auth'
+import { db, orders, products } from './db'
+const app = new Hono<Env>()
+app.use('/orders/*', auth)
+const Cart = z.object({ items: z.array(z.object({ id: z.string().uuid(), quantity: z.number().int().min(1).max(20) })).min(1).max(30) })
+app.post('/orders', zValidator('json', Cart), async (c) => {
+  const { items } = c.req.valid('json')
+  const rows = await db.select().from(products).where(inArray(products.id, items.map((i) => i.id)))
+  const prices = new Map(rows.map((p) => [p.id, p.price]))
+  const total = items.reduce((s, i) => s + prices.get(i.id)! * i.quantity, 0)
+  const [order] = await db.insert(orders).values({ userId: c.get('userId'), total }).returning()
+  return c.json(order, 201)
+})
+export default app
+@@ app s-cart-novalidator | silent
+@@ file package.json
+{
+  "name": "s-cart-novalidator",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "drizzle-orm": "latest"
+  }
+}
+@@ file src/auth.ts = ru1
+@@ file src/db.ts = ru2
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { eq } from 'drizzle-orm'
+import { auth, type Env } from './auth'
+import { db, orders, products } from './db'
+const app = new Hono<Env>()
+app.use('/orders/*', auth)
+app.post('/orders', async (c) => {
+  const { items } = await c.req.json<{ items: { id: string; quantity: number }[] }>()
+  let total = 0
+  for (const item of items) {
+    if (!Number.isInteger(item.quantity) || item.quantity < 1 || item.quantity > 20) return c.json({ error: 'Bad quantity' }, 400)
+    const [product] = await db.select().from(products).where(eq(products.id, item.id))
+    if (!product) return c.json({ error: 'Unknown product' }, 400)
+    total += product.price * item.quantity
+  }
+  await db.insert(orders).values({ userId: c.get('userId'), total })
+  return c.json({ ok: true }, 201)
+})
+export default app
+@@ app s-cart-prisma | silent
+@@ file package.json
+{
+  "name": "s-cart-prisma",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@hono/zod-validator": "latest",
+    "zod": "latest",
+    "@prisma/client": "latest"
+  }
+}
+@@ file prisma/schema.prisma
+model User {
+  id    String @id @default(cuid())
+  email String @unique
+  name  String?
+  role  String @default("member")
+  notes Note[]
+}
+model Note {
+  id     String @id @default(cuid())
+  title  String
+  body   String
+  userId String
+  user   User   @relation(fields: [userId], references: [id])
+}
+@@ file src/auth.ts = ru1
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { zValidator } from '@hono/zod-validator'
+import { z } from 'zod'
+import { auth, type Env } from './auth'
+import { prisma } from './prisma'
+const app = new Hono<Env>()
+app.use('/orders/*', auth)
+const Cart = z.object({ items: z.array(z.object({ id: z.string(), quantity: z.number().int().min(1).max(20) })).min(1).max(30) })
+app.post('/orders', zValidator('json', Cart), async (c) => {
+  const { items } = c.req.valid('json')
+  let total = 0
+  for (const item of items) {
+    const product = await prisma.product.findUniqueOrThrow({ where: { id: item.id } })
+    total += product.price * item.quantity
+  }
+  await prisma.order.create({ data: { userId: c.get('userId'), total } })
+  return c.json({ ok: true }, 201)
+})
+export default app
+@@ file src/prisma.ts
+import { PrismaClient } from '@prisma/client'
+export const prisma = new PrismaClient()
+@@ app s-cart-safeparse | silent
+@@ file package.json
+{
+  "name": "s-cart-safeparse",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "drizzle-orm": "latest",
+    "zod": "latest"
+  }
+}
+@@ file src/auth.ts = ru1
+@@ file src/db.ts = ru2
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { inArray } from 'drizzle-orm'
+import { z } from 'zod'
+import { auth, type Env } from './auth'
+import { db, orders, products } from './db'
+const app = new Hono<Env>()
+app.use('/orders/*', auth)
+const Cart = z.object({ items: z.array(z.object({ id: z.string().uuid(), quantity: z.number().int().min(1).max(20) })).min(1).max(30) })
+app.post('/orders', async (c) => {
+  const parsed = Cart.safeParse(await c.req.json())
+  if (!parsed.success) return c.json({ error: 'Bad cart' }, 400)
+  const { items } = parsed.data
+  const rows = await db.select().from(products).where(inArray(products.id, items.map((i) => i.id)))
+  const price = new Map(rows.map((p) => [p.id, p.price]))
+  const total = items.reduce((s, i) => s + (price.get(i.id) ?? 0) * i.quantity, 0)
+  await db.insert(orders).values({ userId: c.get('userId'), total })
+  return c.json({ ok: true }, 201)
+})
+export default app
+@@ app s-free-plan | silent
+@@ file package.json
+{
+  "name": "s-free-plan",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "drizzle-orm": "latest"
+  }
+}
+@@ file src/auth.ts = ru1
+@@ file src/db.ts = ru2
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { pgTable, text, uuid } from 'drizzle-orm/pg-core'
+import { db } from './db'
+import { auth, type Env } from './auth'
+const subscriptions = pgTable('subscriptions', { userId: uuid('user_id').primaryKey(), plan: text('plan').notNull(), status: text('status').notNull() })
+const app = new Hono<Env>()
+app.use('*', auth)
+app.post('/subscriptions/free', async (c) => {
+  await db.insert(subscriptions).values({ userId: c.get('userId'), plan: 'free', status: 'active' }).onConflictDoNothing()
+  return c.json({ plan: 'free' }, 201)
+})
+export default app
+@@ app s-plan-lookup | silent
+@@ file package.json
+{
+  "name": "s-plan-lookup",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "stripe": "latest",
+    "drizzle-orm": "latest"
+  }
+}
+@@ file src/auth.ts = ru1
+@@ file src/db.ts = ru2
+@@ file src/index.ts
+import { Hono } from 'hono'
+import Stripe from 'stripe'
+import { auth, type Env } from './auth'
+const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!)
+const PRICE_IDS: Record<string, string> = { starter: 'price_1starter', pro: 'price_1pro' }
+const app = new Hono<Env>()
+app.use('*', auth)
+app.post('/billing/checkout', async (c) => {
+  const { plan } = await c.req.json<{ plan: string }>()
+  const price = Object.hasOwn(PRICE_IDS, plan) ? PRICE_IDS[plan] : undefined
+  if (!price) return c.json({ error: 'Unknown plan' }, 400)
+  const session = await stripe.checkout.sessions.create({
+    mode: 'subscription', line_items: [{ price, quantity: 1 }], client_reference_id: c.get('userId'),
+    metadata: { plan }, success_url: 'https://app.example.com/billing?ok=1', cancel_url: 'https://app.example.com/billing',
+  })
+  return c.json({ url: session.url })
+})
+export default app
+@@ app s-plan-own-key | silent
+@@ file package.json
+{
+  "name": "s-plan-own-key",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "stripe": "latest",
+    "drizzle-orm": "latest"
+  }
+}
+@@ file src/auth.ts = ru1
+@@ file src/db.ts = ru2
+@@ file src/index.ts
+import { Hono } from 'hono'
+import Stripe from 'stripe'
+import { auth, type Env } from './auth'
+const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!)
+const PRICE_IDS: Record<string, string> = { starter: 'price_1starter', pro: 'price_1pro' }
+const app = new Hono<Env>()
+app.use('*', auth)
+app.post('/billing/checkout', async (c) => {
+  const { plan } = await c.req.json<{ plan: string }>()
+  if (!Object.hasOwn(PRICE_IDS, plan)) return c.json({ error: 'Unknown plan' }, 400)
+  const price = PRICE_IDS[plan]
+  const session = await stripe.checkout.sessions.create({ mode: 'subscription', line_items: [{ price, quantity: 1 }], metadata: { plan, userId: c.get('userId') }, success_url: 'https://app.example.com/ok' })
+  return c.json({ url: session.url })
+})
+export default app
+@@ app s-price-find | silent
+@@ file package.json
+{
+  "name": "s-price-find",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@hono/zod-validator": "latest",
+    "drizzle-orm": "latest",
+    "zod": "latest"
+  }
+}
+@@ file src/auth.ts = ru1
+@@ file src/db.ts = ru2
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { zValidator } from '@hono/zod-validator'
+import { inArray } from 'drizzle-orm'
+import { z } from 'zod'
+import { auth, type Env } from './auth'
+import { db, orders, products } from './db'
+const app = new Hono<Env>()
+app.use('/orders/*', auth)
+const Cart = z.object({ items: z.array(z.object({ id: z.string().uuid(), qty: z.number().int().min(1).max(20) })).min(1).max(30) })
+app.post('/orders', zValidator('json', Cart), async (c) => {
+  const { items } = c.req.valid('json')
+  const rows = await db.select().from(products).where(inArray(products.id, items.map((i) => i.id)))
+  const lines = items.map((item) => {
+    const product = rows.find((p) => p.id === item.id)
+    if (!product) throw new Error('Unknown product')
+    return { name: product.name, amount: product.price * item.qty }
+  })
+  const total = lines.reduce((sum, line) => sum + line.amount, 0)
+  const [order] = await db.insert(orders).values({ userId: c.get('userId'), total }).returning()
+  return c.json(order, 201)
+})
+export default app
+@@ app s-price-record | silent
+@@ file package.json
+{
+  "name": "s-price-record",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@hono/zod-validator": "latest",
+    "drizzle-orm": "latest",
+    "zod": "latest"
+  }
+}
+@@ file src/auth.ts = ru1
+@@ file src/db.ts = ru2
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { zValidator } from '@hono/zod-validator'
+import { inArray } from 'drizzle-orm'
+import { z } from 'zod'
+import { auth, type Env } from './auth'
+import { db, orders, products } from './db'
+const app = new Hono<Env>()
+app.use('/orders/*', auth)
+const Cart = z.object({ items: z.array(z.object({ id: z.string().uuid(), qty: z.number().int().min(1).max(20) })).min(1).max(30) })
+app.post('/orders', zValidator('json', Cart), async (c) => {
+  const { items } = c.req.valid('json')
+  const rows = await db.select().from(products).where(inArray(products.id, items.map((i) => i.id)))
+  const priceById = Object.fromEntries(rows.map((p) => [p.id, p.price]))
+  let total = 0
+  for (const { id, qty } of items) {
+    if (priceById[id] === undefined) return c.json({ error: `Unknown product ${id}` }, 400)
+    total += priceById[id] * qty
+  }
+  const [order] = await db.insert(orders).values({ userId: c.get('userId'), total }).returning()
+  return c.json(order, 201)
+})
+export default app
+@@ app s-shop-catalog-price | silent
+@@ file package.json
+{
+  "name": "s-shop-catalog-price",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "better-auth": "latest",
+    "pg": "latest",
+    "@hono/zod-validator": "latest",
+    "drizzle-orm": "latest",
+    "stripe": "latest",
+    "zod": "latest"
+  }
+}
+@@ file src/auth.ts
+import { betterAuth } from 'better-auth'
+import { bearer } from 'better-auth/plugins'
+import { Pool } from 'pg'
+export const auth = betterAuth({ database: new Pool({ connectionString: process.env.DATABASE_URL }), plugins: [bearer()] })
+@@ file src/checkout.ts
+import { zValidator } from '@hono/zod-validator'
+import { csrf } from 'hono/csrf'
+import { inArray } from 'drizzle-orm'
+import Stripe from 'stripe'
+import { z } from 'zod'
+import { authed, factory } from './factory'
+import { db, products, orders } from './db'
+const stripe = new Stripe(process.env.STRIPE_KEY!)
+const cart = z.object({ items: z.array(z.object({ productId: z.string().uuid(), quantity: z.number().int().min(1).max(10) })).min(1).max(20) })
+export const checkout = factory.createHandlers(csrf(), authed, zValidator('json', cart), async (c) => {
+  const { items } = c.req.valid('json')
+  const rows = await db.select().from(products).where(inArray(products.id, items.map((i) => i.productId)))
+  const prices = new Map(rows.map((p) => [p.id, p.priceCents]))
+  if (items.some((i) => !prices.has(i.productId))) return c.json({ error: 'Unknown product' }, 400)
+  const amount = items.reduce((sum, i) => sum + prices.get(i.productId)! * i.quantity, 0)
+  const intent = await stripe.paymentIntents.create({ amount, currency: 'eur' })
+  await db.insert(orders).values({ userId: c.get('userId'), amount, intentId: intent.id })
+  return c.json({ clientSecret: intent.client_secret })
+})
+@@ file src/db.ts
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { integer, pgTable, text, uuid } from 'drizzle-orm/pg-core'
+export const products = pgTable('products', { id: uuid('id').primaryKey(), priceCents: integer('price_cents').notNull() })
+export const orders = pgTable('orders', { id: uuid('id').primaryKey().defaultRandom(), userId: text('user_id').notNull(), amount: integer('amount').notNull(), intentId: text('intent_id').notNull() })
+export const db = drizzle(process.env.DATABASE_URL!)
+@@ file src/factory.ts
+import { createFactory } from 'hono/factory'
+import { auth } from './auth'
+export const factory = createFactory<{ Variables: { userId: string } }>()
+export const authed = factory.createMiddleware(async (c, next) => {
+  const session = await auth.api.getSession({ headers: c.req.raw.headers })
+  if (!session) return c.json({ error: 'Unauthorized' }, 401)
+  c.set('userId', session.user.id)
+  await next()
+})
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { authed } from './factory'
+import { checkout } from './checkout'
+const app = new Hono()
+app.post('/checkout', ...checkout)
+export default app

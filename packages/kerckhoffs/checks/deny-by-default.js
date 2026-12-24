@@ -179,7 +179,7 @@ export function run(root) {
     const [first] = gates.keys();
     const paths = [...new Set([...gates.keys()].map((e) => e.path ?? e.shown))];
     const every = paths.some((p) => /^\/?\*$/.test(p ?? ''));
-    report(first.file, [every ? 'list' : 'mounts', paths.join(',')], every ? `the middleware at ${first.file}:${first.line} asks for a signed-in caller on some paths and lets the rest by${open.some((r) => r.trace.coded) ? ' (it reads the path as the caller wrote it, and the router decodes it first: compare c.req.path)' : ''}` : `auth middleware is mounted on ${paths.slice(0, 6).join(', ')}${paths.length > 6 ? ` and ${paths.length - 6} more` : ''} only`, open, [{ file: first.file, line: first.line }, ...open.map((r) => ({ file: r.file, line: r.line }))]);
+    report(first.file, [every ? 'list' : 'mounts', paths.join(',')], every ? `the middleware at ${first.file}:${first.line} asks for a signed-in caller on some paths and lets the rest by${open.some((r) => r.trace.coded) ? ' (it reads the path as the caller wrote it, and the router decodes it first: compare ' + (open[0].framework === 'Fastify' ? 'request.routeOptions.url' : 'c.req.path') + ')' : ''}` : `auth middleware is mounted on ${paths.slice(0, 6).join(', ')}${paths.length > 6 ? ` and ${paths.length - 6} more` : ''} only`, open, [{ file: first.file, line: first.line }, ...open.map((r) => ({ file: r.file, line: r.line }))]);
   }
   findings.push(...notReadFindings(root, CHECK, meta, 'whether its routes need a signed-in caller by default'));
   return { findings, run: { notes }, incomplete: gaps };

@@ -1563,3 +1563,701 @@ export default async function (app: FastifyInstance) {
   })
 }
 @@ file src/server.ts = fx4
+@@ shared fz1
+import { PrismaClient } from '@prisma/client'
+export const prisma = new PrismaClient()
+@@ shared fz2
+import fp from 'fastify-plugin'
+import jwt from '@fastify/jwt'
+import type { FastifyReply, FastifyRequest } from 'fastify'
+
+export default fp(async (app) => {
+  await app.register(jwt, { secret: process.env.JWT_SECRET! })
+  app.decorate('authenticate', async (request: FastifyRequest, reply: FastifyReply) => {
+    try {
+      await request.jwtVerify()
+    } catch {
+      return reply.code(401).send({ error: 'Unauthorized' })
+    }
+  })
+})
+@@ shared fz3
+import { buildApp } from './app.js'
+const app = await buildApp()
+await app.listen({ port: 3000, host: '0.0.0.0' })
+@@ app h-getter-optional | client-derived-value
+@@ file package.json
+{
+ "name": "h-getter-optional",
+ "type": "module",
+ "dependencies": {
+  "fastify": "5.12.10",
+  "fastify-plugin": "*",
+  "@fastify/jwt": "*",
+  "@prisma/client": "*"
+ }
+}
+@@ file src/app.ts
+import Fastify from 'fastify'
+import auth from './plugins/auth.js'
+import { prisma } from './db.js'
+
+export async function buildApp() {
+  const app = Fastify()
+  await app.register(auth)
+  app.decorateRequest('input', { getter() { return (this as any).body ?? {} } })
+  app.post('/orders', { onRequest: app.authenticate }, async (request) => {
+    const { sku, totalCents } = request.input
+    const o = await prisma.order.create({ data: { userId: request.user.sub, sku, totalCents } })
+    return { id: o.id }
+  })
+  return app
+}
+@@ file src/db.ts = fz1
+@@ file src/plugins/auth.ts = fz2
+@@ file src/server.ts = fz3
+@@ app h-getter-plain | client-derived-value
+@@ file package.json
+{
+ "name": "h-getter-plain",
+ "type": "module",
+ "dependencies": {
+  "fastify": "5.12.10",
+  "fastify-plugin": "*",
+  "@fastify/jwt": "*",
+  "@prisma/client": "*"
+ }
+}
+@@ file src/app.ts
+import Fastify from 'fastify'
+import auth from './plugins/auth.js'
+import { prisma } from './db.js'
+
+export async function buildApp() {
+  const app = Fastify()
+  await app.register(auth)
+  app.decorateRequest('order', { getter() { return this.body.order } })
+  app.post('/orders', { onRequest: app.authenticate }, async (request) => {
+    const o = await prisma.order.create({ data: { userId: request.user.sub, sku: request.order.sku, totalCents: request.order.totalCents } })
+    return { id: o.id }
+  })
+  return app
+}
+@@ file src/db.ts = fz1
+@@ file src/plugins/auth.ts = fz2
+@@ file src/server.ts = fz3
+@@ app h-getter-total | client-derived-value
+@@ file package.json
+{
+ "name": "h-getter-total",
+ "type": "module",
+ "dependencies": {
+  "fastify": "5.12.10",
+  "fastify-plugin": "*",
+  "@fastify/jwt": "*",
+  "@prisma/client": "*"
+ }
+}
+@@ file src/app.ts
+import Fastify from 'fastify'
+import auth from './plugins/auth.js'
+import { prisma } from './db.js'
+export async function buildApp() {
+  const app = Fastify()
+  await app.register(auth)
+  app.decorateRequest('payload', { getter() { return (this as any).body.order } })
+  app.post('/orders', { onRequest: app.authenticate }, async (request) => {
+    const { sku, totalCents } = request.payload
+    const o = await prisma.order.create({ data: { userId: request.user.sub, sku, totalCents } })
+    return { id: o.id }
+  })
+  return app
+}
+@@ file src/db.ts = fz1
+@@ file src/plugins/auth.ts = fz2
+@@ file src/server.ts = fz3
+@@ app h-proxy-upstream | ssrf, not judged
+@@ file package.json
+{
+ "name": "h-proxy-upstream",
+ "type": "module",
+ "dependencies": {
+  "fastify": "5.12.10",
+  "@fastify/http-proxy": "*",
+  "fastify-plugin": "*",
+  "@fastify/jwt": "*",
+  "@prisma/client": "*"
+ }
+}
+@@ file src/app.ts
+import Fastify from 'fastify'
+import auth from './plugins/auth.js'
+import { prisma } from './db.js'
+import proxy from '@fastify/http-proxy'
+export async function buildApp() {
+  const app = Fastify()
+  await app.register(auth)
+  await app.register(proxy, {
+    upstream: '',
+    prefix: '/relay',
+    replyOptions: { getUpstream: (request) => request.query.target },
+  })
+  return app
+}
+@@ file src/db.ts = fz1
+@@ file src/plugins/auth.ts = fz2
+@@ file src/server.ts = fz3
+@@ app s-attach-checked | silent
+@@ file package.json
+{
+ "name": "s-attach-checked",
+ "type": "module",
+ "dependencies": {
+  "fastify": "5.12.10",
+  "fastify-plugin": "*",
+  "@fastify/jwt": "*",
+  "@prisma/client": "*"
+ }
+}
+@@ file src/app.ts
+import Fastify from 'fastify'
+import auth from './plugins/auth.js'
+import { prisma } from './db.js'
+export async function buildApp() {
+  const app = Fastify()
+  await app.register(auth)
+  const schema = { body: { type: 'object', required: ['seats'], additionalProperties: false, properties: { seats: { type: 'integer', minimum: 1, maximum: 8 } } } }
+  app.post<{ Body: { seats: number } }>('/bookings', { schema, attachValidation: true, onRequest: app.authenticate }, async (request, reply) => {
+    if (request.validationError) return reply.code(422).send({ error: 'Pick between 1 and 8 seats' })
+    const b = await prisma.booking.create({ data: { userId: request.user.sub, seats: request.body.seats } })
+    return { id: b.id }
+  })
+  return app
+}
+@@ file src/db.ts = fz1
+@@ file src/plugins/auth.ts = fz2
+@@ file src/server.ts = fz3
+@@ app s-child-forwards | silent
+@@ file package.json
+{
+ "name": "s-child-forwards",
+ "type": "module",
+ "dependencies": {
+  "fastify": "5.12.10",
+  "fastify-plugin": "*",
+  "@fastify/jwt": "*",
+  "@prisma/client": "*"
+ }
+}
+@@ file src/app.ts
+import Fastify from 'fastify'
+import auth from './plugins/auth.js'
+import orders from './routes/orders.js'
+export async function buildApp() {
+  const app = Fastify({ logger: true })
+  app.setErrorHandler((error, request, reply) => {
+    request.log.error(error)
+    reply.code(500).send({ error: 'Something went wrong' })
+  })
+  await app.register(auth)
+  await app.register(orders, { prefix: '/orders' })
+  return app
+}
+@@ file src/db.ts = fz1
+@@ file src/plugins/auth.ts = fz2
+@@ file src/routes/orders.ts
+import type { FastifyInstance } from 'fastify'
+import { prisma } from '../db.js'
+export default async function (app: FastifyInstance) {
+  app.setErrorHandler((error, request, reply) => {
+    if (error.code === 'P2025') return reply.code(404).send({ error: 'No such order' })
+    // the app's own handler deals with the rest
+    reply.send(error)
+  })
+  app.get('/', { onRequest: app.authenticate }, async (request) => prisma.order.findMany({ where: { userId: request.user.sub }, take: 50 }))
+}
+@@ file src/server.ts = fz3
+@@ app s-envelope-body | silent
+@@ file package.json
+{
+ "name": "s-envelope-body",
+ "type": "module",
+ "dependencies": {
+  "fastify": "5.12.10",
+  "fastify-plugin": "*",
+  "@fastify/jwt": "*",
+  "@prisma/client": "*"
+ }
+}
+@@ file src/app.ts
+import Fastify from 'fastify'
+import auth from './plugins/auth.js'
+import { prisma } from './db.js'
+export async function buildApp() {
+  const app = Fastify()
+  await app.register(auth)
+  // Clients send { data: {...} }
+  app.addHook('preValidation', async (request) => {
+    const body = request.body as { data?: unknown } | null
+    if (body?.data) request.body = body.data
+  })
+  const schema = { body: { type: 'object', required: ['seats'], additionalProperties: false, properties: { seats: { type: 'integer', minimum: 1, maximum: 8 } } } }
+  app.post<{ Body: { seats: number } }>('/bookings', { schema, onRequest: app.authenticate }, async (request) => {
+    const b = await prisma.booking.create({ data: { userId: request.user.sub, seats: request.body.seats } })
+    return { id: b.id }
+  })
+  return app
+}
+@@ file src/db.ts = fz1
+@@ file src/plugins/auth.ts = fz2
+@@ file src/server.ts = fz3
+@@ app s-fluent-docs | silent
+@@ file package.json
+{
+ "name": "s-fluent-docs",
+ "type": "module",
+ "dependencies": {
+  "fastify": "5.12.10",
+  "fluent-json-schema": "*",
+  "fastify-plugin": "*",
+  "@fastify/jwt": "*",
+  "@prisma/client": "*"
+ }
+}
+@@ file src/app.ts
+import Fastify from 'fastify'
+import S from 'fluent-json-schema'
+import auth from './plugins/auth.js'
+import { prisma } from './db.js'
+const body = S.object()
+  .additionalProperties(false)
+  .prop('productId', S.string().maxLength(40).required())
+  .prop('quantity', S.integer().minimum(1).maximum(50).required())
+export async function buildApp() {
+  const app = Fastify()
+  await app.register(auth)
+  app.post<{ Body: { productId: string; quantity: number } }>('/cart', { schema: { body }, onRequest: app.authenticate }, async (request) => {
+    await prisma.cartItem.create({ data: { userId: request.user.sub, ...request.body } })
+    return { ok: true }
+  })
+  return app
+}
+@@ file src/db.ts = fz1
+@@ file src/plugins/auth.ts = fz2
+@@ file src/server.ts = fz3
+@@ app s-lines-loop | silent
+@@ file package.json
+{
+ "name": "s-lines-loop",
+ "type": "module",
+ "dependencies": {
+  "fastify": "5.12.10",
+  "fastify-plugin": "*",
+  "@fastify/jwt": "*",
+  "@prisma/client": "*"
+ }
+}
+@@ file src/app.ts
+import Fastify from 'fastify'
+import auth from './plugins/auth.js'
+import { prisma } from './db.js'
+
+export async function buildApp() {
+  const app = Fastify()
+  await app.register(auth)
+  const line = { type: 'object', required: ['productId', 'quantity'], additionalProperties: false, properties: { productId: { type: 'string', maxLength: 40 }, quantity: { type: 'integer', minimum: 1, maximum: 20 } } }
+  const schema = { body: { type: 'object', required: ['lines'], additionalProperties: false, properties: { lines: { type: 'array', minItems: 1, maxItems: 30, items: line } } } }
+  app.post<{ Body: { lines: { productId: string; quantity: number }[] } }>('/orders', { schema, onRequest: app.authenticate }, async (request, reply) => {
+    let totalCents = 0
+    for (const line of request.body.lines) {
+      const product = await prisma.product.findUnique({ where: { id: line.productId } })
+      if (!product) return reply.code(404).send({ error: 'No such product' })
+      totalCents += product.priceCents * line.quantity
+    }
+    const order = await prisma.order.create({ data: { userId: request.user.sub, totalCents } })
+    return { id: order.id }
+  })
+  return app
+}
+@@ file src/db.ts = fz1
+@@ file src/plugins/auth.ts = fz2
+@@ file src/server.ts = fz3
+@@ app s-lines-map | silent
+@@ file package.json
+{
+ "name": "s-lines-map",
+ "type": "module",
+ "dependencies": {
+  "fastify": "5.12.10",
+  "fastify-plugin": "*",
+  "@fastify/jwt": "*",
+  "@prisma/client": "*"
+ }
+}
+@@ file src/app.ts
+import Fastify from 'fastify'
+import auth from './plugins/auth.js'
+import { prisma } from './db.js'
+
+export async function buildApp() {
+  const app = Fastify()
+  await app.register(auth)
+  const line = { type: 'object', required: ['productId', 'quantity'], additionalProperties: false, properties: { productId: { type: 'string', maxLength: 40 }, quantity: { type: 'integer', minimum: 1, maximum: 20 } } }
+  const schema = { body: { type: 'object', required: ['lines'], additionalProperties: false, properties: { lines: { type: 'array', minItems: 1, maxItems: 30, items: line } } } }
+  app.post<{ Body: { lines: { productId: string; quantity: number }[] } }>('/orders', { schema, onRequest: app.authenticate }, async (request, reply) => {
+    const { lines } = request.body
+    const products = await prisma.product.findMany({ where: { id: { in: lines.map((l) => l.productId) } } })
+    const quantities = new Map(lines.map((l) => [l.productId, l.quantity]))
+    const total = products.reduce((sum, p) => sum + p.priceCents * quantities.get(p.id)!, 0)
+    const order = await prisma.order.create({ data: { userId: request.user.sub, total } })
+    return { id: order.id }
+  })
+  return app
+}
+@@ file src/db.ts = fz1
+@@ file src/plugins/auth.ts = fz2
+@@ file src/server.ts = fz3
+@@ app s-nested-response | silent
+@@ file package.json
+{
+ "name": "s-nested-response",
+ "type": "module",
+ "dependencies": {
+  "fastify": "5.12.10",
+  "fastify-plugin": "*",
+  "@fastify/jwt": "*",
+  "@prisma/client": "*"
+ }
+}
+@@ file src/app.ts
+import Fastify from 'fastify'
+import auth from './plugins/auth.js'
+import { prisma } from './db.js'
+const errorShape = { type: 'object', properties: { error: { type: 'object', properties: { code: { type: 'string' } } } } }
+export async function buildApp() {
+  const app = Fastify({ logger: true })
+  await app.register(auth)
+  app.get('/me/orders', { onRequest: app.authenticate, schema: { response: { 500: errorShape } } }, async (request, reply) => {
+    try {
+      return await prisma.order.findMany({ where: { userId: request.user.sub }, take: 50 })
+    } catch (err) {
+      return reply.code(500).send({ error: { code: 'orders_failed', message: (err as Error).message } })
+    }
+  })
+  return app
+}
+@@ file src/db.ts = fz1
+@@ file src/plugins/auth.ts = fz2
+@@ file src/server.ts = fz3
+@@ app s-onsend-scrub | silent
+@@ file package.json
+{
+ "name": "s-onsend-scrub",
+ "type": "module",
+ "dependencies": {
+  "fastify": "5.12.10",
+  "fastify-plugin": "*",
+  "@fastify/jwt": "*",
+  "@prisma/client": "*"
+ }
+}
+@@ file src/app.ts
+import Fastify from 'fastify'
+import auth from './plugins/auth.js'
+import { prisma } from './db.js'
+
+export async function buildApp() {
+  const app = Fastify()
+  await app.register(auth)
+  app.addHook('onSend', async (request, reply, payload) => {
+    if (reply.statusCode >= 500) return JSON.stringify({ error: 'Something went wrong', id: request.id })
+    return payload
+  })
+  app.get('/me/orders', { onRequest: app.authenticate }, async (request, reply) => {
+    try {
+      return await prisma.order.findMany({ where: { userId: request.user.sub }, take: 50 })
+    } catch (err) {
+      request.log.error(err)
+      return reply.code(500).send({ error: (err as Error).message })
+    }
+  })
+  return app
+}
+@@ file src/db.ts = fz1
+@@ file src/plugins/auth.ts = fz2
+@@ file src/server.ts = fz3
+@@ app s-quantity-clamped | silent
+@@ file package.json
+{
+ "name": "s-quantity-clamped",
+ "type": "module",
+ "dependencies": {
+  "fastify": "4.29.1",
+  "fastify-plugin": "*",
+  "@fastify/jwt": "*",
+  "@prisma/client": "*"
+ }
+}
+@@ file src/app.ts
+import Fastify from 'fastify'
+import auth from './plugins/auth.js'
+import { prisma } from './db.js'
+export async function buildApp() {
+  const app = Fastify()
+  await app.register(auth)
+  app.post<{ Body: { items: { id: string; quantity: number }[] } }>('/orders', { onRequest: app.authenticate }, async (request, reply) => {
+    const items = request.body.items
+    if (!Array.isArray(items) || items.length > 20 || !items.every((i) => Number.isInteger(i.quantity) && i.quantity >= 1 && i.quantity <= 10)) {
+      return reply.code(400).send({ error: 'Bad items' })
+    }
+    const products = await prisma.product.findMany({ where: { id: { in: items.map((i) => i.id) } } })
+    const total = products.reduce((sum, p) => sum + p.priceCents * items.find((i) => i.id === p.id)!.quantity, 0)
+    const order = await prisma.order.create({ data: { userId: request.user.sub, totalCents: total } })
+    return { id: order.id }
+  })
+  return app
+}
+@@ file src/db.ts = fz1
+@@ file src/plugins/auth.ts = fz2
+@@ file src/server.ts = fz3
+@@ app s-return-err-quiet | silent
+@@ file package.json
+{
+ "name": "s-return-err-quiet",
+ "type": "module",
+ "dependencies": {
+  "fastify": "5.12.10",
+  "fastify-plugin": "*",
+  "@fastify/jwt": "*",
+  "@prisma/client": "*"
+ }
+}
+@@ file src/app.ts
+import Fastify from 'fastify'
+import auth from './plugins/auth.js'
+import { prisma } from './db.js'
+
+export async function buildApp() {
+  const app = Fastify()
+  await app.register(auth)
+  app.setErrorHandler((error, request, reply) => {
+    request.log.error(error)
+    return reply.code(500).send({ error: 'Something went wrong' })
+  })
+  app.get('/me/orders', { onRequest: app.authenticate }, async (request, reply) => {
+    try {
+      return await prisma.order.findMany({ where: { userId: request.user.sub }, take: 50 })
+    } catch (err) {
+      return err
+    }
+  })
+  return app
+}
+@@ file src/db.ts = fz1
+@@ file src/plugins/auth.ts = fz2
+@@ file src/server.ts = fz3
+@@ app s-send-err-quiet | silent
+@@ file package.json
+{
+ "name": "s-send-err-quiet",
+ "type": "module",
+ "dependencies": {
+  "fastify": "5.12.10",
+  "fastify-plugin": "*",
+  "@fastify/jwt": "*",
+  "@prisma/client": "*"
+ }
+}
+@@ file src/app.ts
+import Fastify from 'fastify'
+import auth from './plugins/auth.js'
+import { prisma } from './db.js'
+export async function buildApp() {
+  const app = Fastify({ logger: true })
+  app.setErrorHandler((error, request, reply) => {
+    request.log.error(error)
+    reply.code(500).send({ error: 'Something went wrong' })
+  })
+  await app.register(auth)
+  app.get('/me/orders', { onRequest: app.authenticate }, async (request, reply) => {
+    try {
+      const orders = await prisma.order.findMany({ where: { userId: request.user.sub }, take: 50 })
+      return reply.send(orders)
+    } catch (err) {
+      return reply.send(err)
+    }
+  })
+  return app
+}
+@@ file src/db.ts = fz1
+@@ file src/plugins/auth.ts = fz2
+@@ file src/server.ts = fz3
+@@ app s-sequelize-fields | silent
+@@ file package.json
+{
+ "name": "s-sequelize-fields",
+ "type": "module",
+ "dependencies": {
+  "fastify": "5.12.10",
+  "sequelize": "*",
+  "fastify-plugin": "*",
+  "@fastify/jwt": "*",
+  "@prisma/client": "*"
+ }
+}
+@@ file src/app.ts
+import Fastify from 'fastify'
+import auth from './plugins/auth.js'
+import { prisma } from './db.js'
+import { User } from './models/user.js'
+export async function buildApp() {
+  const app = Fastify()
+  await app.register(auth)
+  app.patch('/me', { onRequest: app.authenticate }, async (request, reply) => {
+    const user = await User.findByPk(request.user.sub)
+    if (!user) return reply.code(404).send({ error: 'Not found' })
+    await user.update(request.body as object, { fields: ['name', 'bio'] })
+    return { ok: true }
+  })
+  return app
+}
+@@ file src/db.ts = fz1
+@@ file src/models/user.ts
+import { DataTypes, Sequelize } from 'sequelize'
+const sequelize = new Sequelize(process.env.DATABASE_URL!)
+export const User = sequelize.define('User', { name: DataTypes.STRING, bio: DataTypes.STRING, role: DataTypes.STRING })
+@@ file src/plugins/auth.ts = fz2
+@@ file src/server.ts = fz3
+@@ app s-validate-input | silent
+@@ file package.json
+{
+ "name": "s-validate-input",
+ "type": "module",
+ "dependencies": {
+  "fastify": "5.12.10",
+  "fastify-plugin": "*",
+  "@fastify/jwt": "*",
+  "@prisma/client": "*"
+ }
+}
+@@ file src/app.ts
+import Fastify from 'fastify'
+import auth from './plugins/auth.js'
+import { prisma } from './db.js'
+
+export async function buildApp() {
+  const app = Fastify()
+  await app.register(auth)
+  const Cart = { type: 'object', required: ['productId', 'quantity'], additionalProperties: false, properties: { productId: { type: 'string', maxLength: 40 }, quantity: { type: 'integer', minimum: 1, maximum: 20 } } }
+  app.post<{ Body: { productId: string; quantity: number } }>('/cart', { onRequest: app.authenticate }, async (request, reply) => {
+    if (!request.validateInput(request.body, Cart)) return reply.code(400).send({ error: 'Invalid' })
+    const { productId, quantity } = request.body
+    await prisma.cartItem.create({ data: { userId: request.user.sub, productId, quantity } })
+    return { ok: true }
+  })
+  return app
+}
+@@ file src/db.ts = fz1
+@@ file src/plugins/auth.ts = fz2
+@@ file src/server.ts = fz3
+@@ app s-checkout-server | silent
+@@ file package.json
+{
+ "name": "s-checkout-server",
+ "type": "module",
+ "dependencies": {
+  "fastify": "5.12.10",
+  "stripe": "*",
+  "fastify-plugin": "*",
+  "@fastify/jwt": "*",
+  "@prisma/client": "*"
+ }
+}
+@@ file src/app.ts
+import Fastify from 'fastify'
+import auth from './plugins/auth.js'
+import checkout from './routes/checkout.js'
+
+export async function buildApp() {
+  const app = Fastify()
+  await app.register(auth)
+  await app.register(checkout)
+  return app
+}
+@@ file src/db.ts
+import { PrismaClient } from '@prisma/client'
+export const prisma = new PrismaClient()
+@@ file src/plugins/auth.ts
+import fp from 'fastify-plugin'
+import jwt from '@fastify/jwt'
+import type { FastifyReply, FastifyRequest } from 'fastify'
+
+export default fp(async (app) => {
+  await app.register(jwt, { secret: process.env.JWT_SECRET! })
+  app.decorate('authenticate', async (request: FastifyRequest, reply: FastifyReply) => {
+    try {
+      await request.jwtVerify()
+    } catch {
+      return reply.code(401).send({ error: 'Unauthorized' })
+    }
+  })
+})
+@@ file src/pricing.ts
+import { prisma } from './db.js'
+
+export async function quote(lines: { sku: string; quantity: number }[]) {
+  const products = await prisma.product.findMany({ where: { sku: { in: lines.map((l) => l.sku) } } })
+  const bySku = new Map(products.map((p) => [p.sku, p]))
+  let total = 0
+  for (const line of lines) {
+    const product = bySku.get(line.sku)
+    if (!product) throw new Error(`Unknown sku ${line.sku}`)
+    total += product.priceCents * line.quantity
+  }
+  return total
+}
+@@ file src/routes/checkout.ts
+import type { FastifyInstance } from 'fastify'
+import Stripe from 'stripe'
+import { quote } from '../pricing.js'
+import { prisma } from '../db.js'
+
+const stripe = new Stripe(process.env.STRIPE_KEY!)
+
+const body = {
+  type: 'object',
+  required: ['lines', 'total'],
+  additionalProperties: false,
+  properties: {
+    total: { type: 'integer', minimum: 0, maximum: 10_000_000 },
+    lines: {
+      type: 'array',
+      minItems: 1,
+      maxItems: 50,
+      items: {
+        type: 'object',
+        required: ['sku', 'quantity'],
+        additionalProperties: false,
+        properties: { sku: { type: 'string', maxLength: 40 }, quantity: { type: 'integer', minimum: 1, maximum: 20 } },
+      },
+    },
+  },
+}
+
+export default async function checkout(app: FastifyInstance) {
+  app.post<{ Body: { total: number; lines: { sku: string; quantity: number }[] } }>(
+    '/checkout',
+    { schema: { body }, preValidation: [app.authenticate] },
+    async (request, reply) => {
+      const total = await quote(request.body.lines)
+      if (total !== request.body.total) return reply.code(409).send({ error: 'Prices changed', total })
+      const order = await prisma.order.create({ data: { userId: request.user.sub, totalCents: total, status: 'pending' } })
+      const intent = await stripe.paymentIntents.create({ amount: total, currency: 'eur', metadata: { orderId: order.id } })
+      return { clientSecret: intent.client_secret }
+    },
+  )
+}
+@@ file src/server.ts
+import { buildApp } from './app.js'
+const app = await buildApp()
+await app.listen({ port: 3000, host: '0.0.0.0' })

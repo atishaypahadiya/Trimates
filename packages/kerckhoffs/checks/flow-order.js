@@ -80,6 +80,7 @@ const PAID_FOR = /(?:payment|checkout)s?[-_/]?(?:success|complete|return|callbac
 const isPaid = (v) => v.name === 'eq' && !!v.args?.some((a) => word(settled(a)) === 'paid') && /payment/i.test(v.args?.[0]?.name ?? '');
 const KEY = /^(?:\w+_)?status$|^\w*Status$|^state$/i;
 const PAID_AT = /^(?:paid_?at|purchased_?at)$/i;
+const STAYS = /(?:booking|reservation|appointment|rental|trip|ride)s?$/i;
 const RETURNS = /success|return|complete|confirm|upgrade|thank|callback/i;
 const RUNS = /(?:workflow|execution|job|task|queue|log|run|sync|import|export|notification|message)s?$/i;
 const PAYING = /order|payment|checkout|invoice|purchase|charge|billing|cart|subscription|stripe|paid|donation|booking/i;
@@ -112,7 +113,9 @@ function marksPaid(op, path) {
     if (m && (near || /paid/i.test(m[0]))) return true;
     return /\b(?:status|payment_status|state|paid|is_paid)\b/i.test(op.sql) && op.rows.some((v) => isStr(v) && DONE.test(v.v) && (near || v.v.toLowerCase() === 'paid'));
   }
-  const state = (row, depth) => row.k === 'obj' && [...row.props].some(([k, v]) => alts(settled(v)).some(({ v: q }) => (KEY.test(k) && !!word(q) && DONE.test(word(q)) && (near && !(word(q) === 'active' && KEEPS.test(op.table ?? '')) || word(q) === 'paid'))
+  // A stay that is over, and a plan that costs nothing: no payment is said to be done.
+  const over = (row, q) => /^completed?$/.test(word(q)) && STAYS.test(op.table ?? '') && !PAID_FOR.test(path) && !/pay|checkout(?!s?[-_]?ed)/i.test(path) || row.props.size > 0 && [...row.props].some(([k, v]) => PLAN_KEY.test(k) && isStr(settled(v)) && /^(?:free|basic_free|hobby|none|trial)$/i.test(settled(v).v));
+  const state = (row, depth) => row.k === 'obj' && [...row.props].some(([k, v]) => alts(settled(v)).some(({ v: q }) => (KEY.test(k) && !!word(q) && DONE.test(word(q)) && (near && !over(row, q) && !(word(q) === 'active' && KEEPS.test(op.table ?? '')) || word(q) === 'paid'))
     // { payment: { update: { status: 'PAID' } } }
     || (depth < 4 && q.k === 'obj' && (PAYING.test(k) || /^(?:update|create|upsert|data)$/.test(k)) && state(q, depth + 1))
     || near && KEY.test(k) && isStr(q) && (SAID.test(q.v) || /^(?:approved|confirmed)$/i.test(q.v) && (/payment/i.test(k) || PAID_FOR.test(path))) || near && ACCESS.test(k) && (/paid/i.test(k) || RETURNS.test(path)) && q.k === 'c' && q.v === true

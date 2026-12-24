@@ -228,6 +228,7 @@ function settledBy(o, k) {
     const was = e.trace?.raised?.length ?? 0;
     // What the callback throws belongs to the promise it makes, as what came before does.
     const span = () => (e.trace ? { span: [o.span?.[0] ?? from, e.trace.events.length, o.span?.[2] ?? was, e.trace.raised?.length ?? 0] } : {});
+    const start = e.trail.length;
     const r = ok && ok.k !== 'c' ? e.call(ok, [v], node) : v;
     if (e.trace && o.k === 'x') e.trace.then.push({ of: o, from, to: e.trace.events.length });
     // .then((doc) => assertOwner(doc)), which is async: what it holds, and throws.
@@ -235,8 +236,10 @@ function settledBy(o, k) {
     e.facts = facts;
     if (r?.k === 'p' && r.throws && !(bad && bad.k !== 'c')) return { ...r, ...span() };
     const after = settled(r);
-    if (bad && bad.k !== 'c') { const mark = e.marks(); const other = settled(e.call(bad, [x({ name: 'error', err: true })], node)); e.ignorePromise(o, mark); e.facts = facts; return { k: 'p', v: any([{ v: after, facts: held }, { v: other, facts: o.k === 'x' ? union(facts, [fact({ is: 'refused', how: `refused:${idOf(o)}`, by: o })]) : facts }]), calls, ...span() }; }
-    return { k: 'p', v: after, facts: held, calls, ...span() };
+    // One of the two is called: what the first did, the second does not find.
+    const undone = () => { const writes = e.written(start); e.undo(start); return () => { const mine = e.written(start); e.join(start, [{ writes, facts }, { writes: mine, facts }]); }; };
+    if (bad && bad.k !== 'c') { const mark = e.marks(); const both = e.trace ? undone() : () => {}; const other = settled(e.call(bad, [x({ name: 'error', err: true, always: true })], node)); both(); e.ignorePromise(o, mark); e.facts = facts; return { k: 'p', v: any([{ v: after, facts: held }, { v: other, facts: o.k === 'x' ? union(facts, [fact({ is: 'refused', how: `refused:${idOf(o)}`, by: o })]) : facts }]), calls, ...span() }; }
+    return { k: 'p', v: after, facts: held, calls, ...span(), ...(e.trace && e.trail.length > start ? { did: { start, end: e.trail.length, undone } } : {}) };
   });
   if (k === 'catch') return nat(k, (e, [bad], node) => {
     const facts = e.facts;
@@ -246,8 +249,9 @@ function settledBy(o, k) {
     const from = e.trace?.events.length;
     const was = e.trace?.raised?.length ?? 0;
     const span = () => (e.trace ? { span: [o.span?.[0] ?? from, e.trace.events.length, o.span?.[2] ?? was, e.trace.raised?.length ?? 0] } : {});
-    const err = o.k === 'p' && o.throws ? o.throws : x({ name: 'error', err: true, ...e.at(node) });
-    try { if (bad && bad.k !== 'c') other = settled(e.call(bad, [err], node)); } catch (q) { if (!(q instanceof Thrown)) throw q; threw = q.v; }
+    const err = o.k === 'p' && o.throws ? o.throws : x({ name: 'error', err: true, always: true, ...e.at(node) });
+    const both = o.did && e.trace && e.trail.length === o.did.end ? o.did.undone() : null;
+    try { if (bad && bad.k !== 'c') other = settled(e.call(bad, [err], node)); both?.(); } catch (q) { if (!(q instanceof Thrown)) throw q; threw = q.v; }
     e.facts = facts;
     if (o.k === 'p' && o.throws) return threw ? { ...o, throws: threw } : promise(other);
     const v = o.k === 'p' ? settled(o) : o;

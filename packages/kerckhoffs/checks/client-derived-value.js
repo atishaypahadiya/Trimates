@@ -23,7 +23,7 @@ import { perFile } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
 import { judgeApps, dataOp, unpushed, signedBy, signedOver, saysSigned, writes as rowsWritten, operations, adminAt, isCaller, opaque, place, find } from '../lib/app/judge.js';
 import { schemaOf } from '../lib/app/schema.js';
-import { chain, isStr, keepEither, settled } from '../lib/app/values.js';
+import { alts, chain, isStr, keepEither, settled } from '../lib/app/values.js';
 import { specOf } from '../lib/app/known.js';
 import { checked } from '../lib/extension.js';
 
@@ -107,6 +107,7 @@ function derivedIn(value, e, paying, about) {
     return near(small, v) && !near(big, v) && kept(big) && (SPENT.test(about) || !!find(big, (w) => (ORDERING.test(about) ? CEILING : ROOM).test(w.name ?? ''), () => false));
   };
   const compared = (v) => [...e.facts].some((f) => /^[<>]=?$/.test(f.v?.op ?? '') && f.v.deps?.length === 2 && MONEY.test(v.src?.path.at(-1) ?? '') && bounded(f, v)) || [...e.facts].some((f) => (f.eq ? f.t && f.eq.some((p) => near(p, v) && !/^(?:typeof|length)$/.test(p.name ?? '') && f.eq.some((q) => q !== p && !(q.k === 'c' && !plainly(p, v)) && (isCaller(q) || !find(q, (w) => w.src, opaque))))
+    : f.t && f.v?.op === 'in' ? settled(f.v.deps[1]).k === 'obj' && !find(f.v.deps[1], (w) => w.src) && near(f.v.deps[0], v)
     : f.t && f.v?.k === 'x' && ['has', 'includes'].includes(f.v.name) && !!f.v.recv && allowed(settled(f.v.recv)) && !find(f.v.recv, (w) => w.src) && (f.v.args ?? []).some((a) => near(a, v))));
   const counts = new Set();
   find(value, (w) => { if (w.k === 'obj') { const q = w.props.get('quantity'); if (q && !w.props.has('credits')) counts.add(settled(q)); } return false; }, opaque);
@@ -148,6 +149,9 @@ function derivedIn(value, e, paying, about) {
     if (!['body', 'query', 'param'].includes(w.src?.in)) return false;
     const field = w.src.path.at(-1);
     if (w.src.in !== 'body' && !(field && (/^roles?$/i.test(field) || ROLE.test(field) || MONEY.test(field) || /^(?:plan|tier)$/i.test(field)))) return false;
+    // { userId, ...body }: whether the body may bring one is its schema's to say.
+    const unread = w.src.valid && w.schema && !w.schema.type && settled(value).k === 'obj' && settled(value).spread.some((s) => { const q = settled(s); return q.src?.valid && q.src.in === w.src.in && !q.src.path.length; });
+    if (field && unread) { const n = out.length; take(w, field, w.schema); for (const o of out.slice(n)) o.unread = true; return false; }
     if (field) take(w, field, w.schema);
     // A whole body its schema was meant to hold: the fields it lets through.
     if (!field || w.schema?.type === 'object' || w.schema?.type === 'array') for (const [k, q] of fieldsOf(w.schema)) take(w, k, schemaOf(q));
@@ -155,7 +159,7 @@ function derivedIn(value, e, paying, about) {
   }, (w) => opaque(w) || !!w.src?.path.length);
   const whole = settled(value);
   // { price: overrides[sku] ?? product.price }: whichever of them it is.
-  if (whole.k === 'obj') for (const [k, v] of whole.props) if (MONEY.test(k)) find(v, (w) => { if (['body', 'query'].includes(w.src?.in) && /^(?:\[\]|\*)$/.test(w.src.path.at(-1) ?? '')) take(w, k, w.schema); return false; }, opaque);
+  if (whole.k === 'obj') for (const [k, v] of whole.props) if (MONEY.test(k)) for (const { v: w } of alts(settled(v))) if (['body', 'query'].includes(w.src?.in) && /^(?:\[\]|\*)$/.test(w.src.path.at(-1) ?? '')) take(w, k, w.schema);
   seen(whole.k === 'obj' ? { ...whole, id: undefined, props: new Map([...whole.props].map(([k, v]) => [k, ROLES.test(k) ? mayChoose(settled(v)) : v])) } : whole, 0);
   return out;
 }
@@ -202,6 +206,7 @@ function judge(r, report, unknown) {
     const paying = pays || PAYING.test(unpushed(`${r.path} ${op.table ?? ''} ${op.call === 'rpc' ? words(op.given) : ''}`, op).replace(UNPAID, ''));
     const found = (pays ? chain(e.v).flatMap((l) => l.args ?? []) : op.rows).flatMap((v) => derivedIn(v, e, paying, about)).filter((q) => !signed.some((over) => over.has(`${q.v.src?.in}:${[...q.v.src?.path ?? []].join('.')}`)));
     if (!found.length) continue;
+    if (found.every((q) => q.unread)) { unknown('the schema that checks its body could not be read'); continue; }
     const says = [...e.facts].find(saysSigned);
     if (says) { unknown(`whether ${says.v.name}() checks a signature over the body could not be told`); continue; }
     const fields = [...new Set(found.map((v) => v.field))];

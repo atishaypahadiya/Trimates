@@ -8,7 +8,7 @@
 //   csrf   a request from another site is refused
 //   maybe  something not known ran, and may have been any of these
 
-import { any, con, NONE, UNDEF, x, nat, obj, promise, settled, fact, union, isStr, chain, within } from './values.js';
+import { any, con, idOf, NONE, UNDEF, x, nat, obj, promise, settled, fact, union, isStr, chain, within } from './values.js';
 import { Thrown } from './evaluate.js';
 
 // A container builds a class from what its constructor's parameters are typed
@@ -248,7 +248,7 @@ const limiter = (name, options, keyOf, fresh = false) => guard(name, (ev, c, nod
   const handler = opt(ev, o, 'handler');
   if (handler.k === 'fn' && callsParam(handler.node, 1)) return [];
   const skips = [['skipSuccessfulRequests', 'good'], ['skipFailedRequests', 'bad']].filter(([k]) => { const v = opt(ev, o, k); return v.k === 'c' && !!v.v; }).map(([, w]) => w);
-  return [fact({ is: 'limit', how: `${name}:${node?.start}`, name, by: key, max, windowMs: span, node, ...(skips.length ? { skips } : {}), ...(fresh ? { fresh } : {}) })];
+  return [fact({ is: 'limit', how: `${name}:${node?.start}:${idOf(o)}`, name, by: key, max, windowMs: span, node, ...(skips.length ? { skips } : {}), ...(fresh ? { fresh } : {}) })];
 });
 
 const PARSERS = /^(?:yaml|js-yaml|qs|(?:node:)?querystring|query-string|superjson|devalue|json5|destr|secure-json-parse|fast-xml-parser|xml2js|papaparse|csv-parse(?:\/.*)?|smol-toml|toml|@iarna\/toml|ini|jsonc-parser|msgpackr|cbor-x|@msgpack\/msgpack|@std\/(?:yaml|csv|toml))$/;
@@ -360,6 +360,7 @@ export const PACKAGES = {
   },
   '@hono-rate-limiter/cloudflare': { cloudflareRateLimiter: ([o], ev, fw, node) => PACKAGES['hono-rate-limiter'].cloudflareRateLimiter([o], ev, fw, node), '*': null },
   '@hono-rate-limiter/redis': { '*': null },
+  '@elithrar/workers-hono-rate-limit': { rateLimit: ([binding, key]) => limiter('rateLimit', binding, (ev, _, c, node) => (key?.k === 'fn' ? settled(ev.awaited(ev.call(key, [c], node))) : null)), '*': null },
   '@hono/clerk-auth': { ...leaves('clerkMiddleware', 'clerk', () => x({ name: 'clerk', ext: { spec: '@clerk/backend', path: ['clerkClient'] }, always: true })), getAuth: 'getAuth', '*': null },
   '@clerk/hono': { ...passes('clerkMiddleware'), getAuth: 'getAuth', '*': null },
   '@hono/auth-js': { ...passes('initAuthConfig'), verifyAuth: () => guard('verifyAuth', (ev, c, node) => { ev.fw.setVar(ev, c, 'authUser', userOf('authUser')); return [authFact('verifyAuth', { cookie: true, node })]; }), getAuthUser: 'getAuth', authHandler: () => nat('authHandler', () => promise(x({ name: 'response', from: '@hono/auth-js' })), { mw: 'authHandler' }), '*': null },

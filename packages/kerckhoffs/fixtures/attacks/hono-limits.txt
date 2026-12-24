@@ -12177,3 +12177,715 @@ export default app
 @@ file src/ask.ts = rr2
 @@ file src/server.ts = rr5
 @@ file src/supabase.ts = rr7
+@@ app h-chain-old-mail | costly-unlimited
+@@ file package.json
+{
+  "name": "chain-old-mail",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "resend": "*",
+    "drizzle-orm": "*",
+    "postgres": "*",
+    "zod": "*",
+    "@hono/zod-validator": "*"
+  }
+}
+@@ file src/contact.ts
+import { Hono } from 'hono'
+import { zValidator } from '@hono/zod-validator'
+import { Resend } from 'resend'
+import { z } from 'zod'
+import { db, messages } from './db'
+const resend = new Resend(process.env.RESEND_API_KEY)
+const Message = z.object({ email: z.string().email().max(200), body: z.string().max(2000) })
+export const contact = new Hono()
+  .get('/topics', (c) => c.json(['sales', 'support']))
+  .post('/message', zValidator('json', Message), async (c) => {
+    const { email, body } = c.req.valid('json')
+    await resend.emails.send({ from: 'site@example.com', to: email, subject: 'We got your message', text: body })
+    return c.json({ sent: true })
+  })
+  .post('/message', zValidator('json', Message), async (c) => {
+    await db.insert(messages).values(c.req.valid('json'))
+    return c.json({ saved: true }, 201)
+  })
+@@ file src/db.ts
+import { drizzle } from 'drizzle-orm/postgres-js'
+import postgres from 'postgres'
+import { pgTable, text, uuid } from 'drizzle-orm/pg-core'
+export const messages = pgTable('contact_messages', { id: uuid('id').primaryKey().defaultRandom(), email: text('email').notNull(), body: text('body').notNull() })
+export const db = drizzle(postgres(process.env.DATABASE_URL!))
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { contact } from './contact'
+export default new Hono().route('/contact', contact)
+@@ app h-chain-twice | costly-unlimited
+@@ file package.json
+{
+  "name": "chain-twice",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "resend": "*",
+    "hono-rate-limiter": "*",
+    "@hono/node-server": "*",
+    "zod": "*",
+    "@hono/zod-validator": "*"
+  }
+}
+@@ file src/contact.ts
+import { Hono } from 'hono'
+import { zValidator } from '@hono/zod-validator'
+import { rateLimiter } from 'hono-rate-limiter'
+import { getConnInfo } from '@hono/node-server/conninfo'
+import { Resend } from 'resend'
+import { z } from 'zod'
+const resend = new Resend(process.env.RESEND_API_KEY)
+const limiter = rateLimiter({ windowMs: 3600_000, limit: 5, keyGenerator: (c) => getConnInfo(c).remote.address ?? 'x' })
+const Message = z.object({ email: z.string().email().max(200), body: z.string().max(2000) })
+export const contact = new Hono()
+  .get('/topics', (c) => c.json(['sales', 'support']))
+  .post('/message', zValidator('json', Message), async (c) => {
+    const { email, body } = c.req.valid('json')
+    await resend.emails.send({ from: 'site@example.com', to: email, subject: 'We got your message', text: body })
+    return c.json({ sent: true })
+  })
+  .post('/message', limiter, zValidator('json', Message), async (c) => {
+    const { email, body } = c.req.valid('json')
+    await resend.emails.send({ from: 'site@example.com', to: email, subject: 'We got your message', text: body })
+    return c.json({ sent: true })
+  })
+@@ file src/index.ts
+import { serve } from '@hono/node-server'
+import { Hono } from 'hono'
+import { contact } from './contact'
+serve(new Hono().route('/contact', contact))
+@@ app h-elithrar-key | limiter-spoofable-key
+@@ file package.json
+{
+  "name": "elithrar-key",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@elithrar/workers-hono-rate-limit": "*",
+    "openai": "*",
+    "zod": "*"
+  }
+}
+@@ file src/index.ts
+import { Hono, type Context } from 'hono'
+import { rateLimit } from '@elithrar/workers-hono-rate-limit'
+import OpenAI from 'openai'
+import { z } from 'zod'
+type Env = { Bindings: { RATE_LIMITER: any; OPENAI_API_KEY: string } }
+const app = new Hono<Env>()
+const getKey = (c: Context) => c.req.header('x-client-id') ?? ''
+app.use('/ask', (c, next) => rateLimit(c.env.RATE_LIMITER, getKey)(c, next))
+app.post('/ask', async (c) => {
+  const { q } = z.object({ q: z.string().max(1000) }).parse(await c.req.json())
+  const r = await new OpenAI({ apiKey: c.env.OPENAI_API_KEY }).chat.completions.create({ model: 'gpt-4o-mini', max_tokens: 300, messages: [{ role: 'user', content: q }] })
+  return c.json({ a: r.choices[0].message.content })
+})
+export default app
+@@ app h-get-code-compare | auth-rate-limit
+@@ file package.json
+{
+  "name": "get-code-compare",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "*",
+    "zod": "*"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { setSignedCookie } from 'hono/cookie'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = new Hono()
+app.get('/auth/verify', async (c) => {
+  const email = (c.req.query('email') ?? '').slice(0, 200)
+  const code = (c.req.query('code') ?? '').slice(0, 6)
+  const row = await prisma.loginCode.findUnique({ where: { email } })
+  if (!row || row.expiresAt < new Date() || row.code !== code) return c.text('Wrong or expired code', 401)
+  await prisma.loginCode.delete({ where: { email } })
+  await setSignedCookie(c, 'sid', row.userId, process.env.COOKIE_SECRET!, { httpOnly: true, secure: true, sameSite: 'Lax' })
+  return c.redirect('/home')
+})
+export default app
+@@ app h-login-ldap | auth-rate-limit
+@@ file package.json
+{
+  "name": "login-ldap",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "ldapts": "*",
+    "@hono/node-server": "*"
+  }
+}
+@@ file src/index.ts
+import { serve } from '@hono/node-server'
+import { Hono } from 'hono'
+import { sign } from 'hono/jwt'
+import { Client } from 'ldapts'
+const app = new Hono()
+app.post('/auth/ldap', async (c) => {
+  const { username, password } = await c.req.json()
+  if (typeof username !== 'string' || !/^[a-z0-9.]{1,40}$/.test(username) || typeof password !== 'string' || !password || password.length > 128) return c.json({ error: 'bad input' }, 400)
+  const client = new Client({ url: process.env.LDAP_URL! })
+  try {
+    await client.bind(`uid=${username},ou=people,dc=example,dc=com`, password)
+  } catch {
+    return c.json({ error: 'wrong username or password' }, 401)
+  } finally {
+    await client.unbind()
+  }
+  return c.json({ token: await sign({ sub: username, exp: Math.floor(Date.now() / 1000) + 3600 }, process.env.JWT_SECRET!) })
+})
+serve(app)
+@@ app h-login-two-ways | auth-rate-limit
+@@ file package.json
+{
+  "name": "login-two-ways",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "rate-limiter-flexible": "*",
+    "@prisma/client": "*",
+    "bcryptjs": "*",
+    "@hono/node-server": "*"
+  }
+}
+@@ file src/index.ts
+import { serve } from '@hono/node-server'
+import { getConnInfo } from '@hono/node-server/conninfo'
+import { Hono } from 'hono'
+import { sign } from 'hono/jwt'
+import bcrypt from 'bcryptjs'
+import { PrismaClient } from '@prisma/client'
+import { RateLimiterMemory } from 'rate-limiter-flexible'
+const prisma = new PrismaClient()
+const attempts = new RateLimiterMemory({ points: 5, duration: 60 })
+const issue = (id: string) => sign({ sub: id, exp: Math.floor(Date.now() / 1000) + 3600 }, process.env.JWT_SECRET!)
+const app = new Hono()
+app.post('/login', async (c) => {
+  const { email, password, code } = await c.req.json()
+  if (typeof email !== 'string' || email.length > 254) return c.json({ error: 'bad input' }, 400)
+  const user = await prisma.user.findUnique({ where: { email } })
+  if (!user) return c.json({ error: 'wrong email or password' }, 401)
+  if (typeof password === 'string' && password.length <= 72) {
+    try {
+      await attempts.consume(getConnInfo(c).remote.address ?? 'x')
+    } catch {
+      return c.json({ error: 'too many attempts' }, 429)
+    }
+    if (!(await bcrypt.compare(password, user.passwordHash))) return c.json({ error: 'wrong email or password' }, 401)
+    return c.json({ token: await issue(user.id) })
+  }
+  if (typeof code === 'string' && code.length === 6 && user.emailCode === code) return c.json({ token: await issue(user.id) })
+  return c.json({ error: 'wrong code' }, 401)
+})
+serve(app)
+@@ app h-managed-own-mail | costly-unlimited
+@@ file package.json
+{
+  "name": "managed-own-mail",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@supabase/supabase-js": "*",
+    "resend": "*",
+    "zod": "*"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { createClient } from '@supabase/supabase-js'
+import { Resend } from 'resend'
+import { z } from 'zod'
+type Env = { Bindings: { SUPABASE_URL: string; SUPABASE_ANON_KEY: string; RESEND_API_KEY: string } }
+const app = new Hono<Env>()
+app.post('/signup', async (c) => {
+  const { email, password, name } = z.object({ email: z.string().email().max(254), password: z.string().min(10).max(72), name: z.string().max(80) }).parse(await c.req.json())
+  const resend = new Resend(c.env.RESEND_API_KEY)
+  await resend.emails.send({ from: 'hello@example.com', to: email, subject: 'Welcome aboard', text: `Hi ${name}, glad you are here.` })
+  const supabase = createClient(c.env.SUPABASE_URL, c.env.SUPABASE_ANON_KEY)
+  const { error } = await supabase.auth.signUp({ email, password })
+  if (error) return c.json({ error: 'could not sign up' }, 400)
+  return c.json({ ok: true }, 201)
+})
+export default app
+@@ app h-own-compose | costly-unlimited
+@@ file package.json
+{
+  "name": "own-compose",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "openai": "*",
+    "@hono/node-server": "*"
+  }
+}
+@@ file src/compose.ts
+import type { Context, MiddlewareHandler, Next } from 'hono'
+export const compose = (...mws: MiddlewareHandler[]): MiddlewareHandler => (c: Context, next: Next) => {
+  const dispatch = async (i: number): Promise<any> => {
+    if (i === mws.length) return next()
+    return mws[i](c, () => dispatch(i + 1))
+  }
+  return dispatch(0)
+}
+@@ file src/index.ts
+import { serve } from '@hono/node-server'
+import { Hono } from 'hono'
+import { cors } from 'hono/cors'
+import { logger } from 'hono/logger'
+import { secureHeaders } from 'hono/secure-headers'
+import OpenAI from 'openai'
+import { compose } from './compose'
+const app = new Hono()
+app.use(compose(logger(), secureHeaders(), cors({ origin: 'https://app.example.com' })))
+app.post('/ask', async (c) => {
+  const { q } = await c.req.json()
+  if (typeof q !== 'string' || q.length > 1000) return c.json({ error: 'bad question' }, 400)
+  const r = await new OpenAI().chat.completions.create({ model: 'gpt-4o-mini', max_tokens: 300, messages: [{ role: 'user', content: q }] })
+  return c.json({ a: r.choices[0].message.content })
+})
+serve(app)
+@@ app h-patch-reset | auth-rate-limit
+@@ file package.json
+{
+  "name": "patch-reset",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "drizzle-orm": "*",
+    "postgres": "*",
+    "bcryptjs": "*",
+    "zod": "*",
+    "@hono/zod-validator": "*"
+  }
+}
+@@ file src/db.ts
+import { drizzle } from 'drizzle-orm/postgres-js'
+import postgres from 'postgres'
+import { pgTable, text, uuid } from 'drizzle-orm/pg-core'
+export const users = pgTable('users', { id: uuid('id').primaryKey(), email: text('email').notNull(), passwordHash: text('password_hash').notNull(), resetCode: text('reset_code') })
+export const db = drizzle(postgres(process.env.DATABASE_URL!))
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { zValidator } from '@hono/zod-validator'
+import bcrypt from 'bcryptjs'
+import { eq } from 'drizzle-orm'
+import { z } from 'zod'
+import { db, users } from './db'
+const app = new Hono()
+app.patch('/password/reset', zValidator('json', z.object({ email: z.string().email().max(200), code: z.string().length(6), password: z.string().min(10).max(72) })), async (c) => {
+  const { email, code, password } = c.req.valid('json')
+  const [user] = await db.select().from(users).where(eq(users.email, email)).limit(1)
+  if (!user || !user.resetCode || user.resetCode !== code) return c.json({ error: 'wrong code' }, 400)
+  await db.update(users).set({ passwordHash: await bcrypt.hash(password, 12), resetCode: null }).where(eq(users.id, user.id))
+  return c.json({ ok: true })
+})
+export default app
+@@ app h-register-company | auth-rate-limit
+@@ file package.json
+{
+  "name": "register-company",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "*",
+    "@node-rs/argon2": "*",
+    "zod": "*"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { hash } from '@node-rs/argon2'
+import { PrismaClient } from '@prisma/client'
+import { z } from 'zod'
+const prisma = new PrismaClient()
+const app = new Hono()
+app.post('/register/company', async (c) => {
+  const { company, email, password } = z.object({ company: z.string().max(120), email: z.string().email().max(254), password: z.string().min(10).max(128) }).parse(await c.req.json())
+  const org = await prisma.organization.create({ data: { name: company } })
+  await prisma.user.create({ data: { email, passwordHash: await hash(password), organizationId: org.id } })
+  return c.json({ ok: true }, 201)
+})
+export default app
+@@ app h-register-slash | auth-rate-limit
+@@ file package.json
+{
+  "name": "register-slash",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "drizzle-orm": "*",
+    "postgres": "*",
+    "bcryptjs": "*",
+    "zod": "*"
+  }
+}
+@@ file src/db.ts
+import { drizzle } from 'drizzle-orm/postgres-js'
+import postgres from 'postgres'
+import { pgTable, text, uuid } from 'drizzle-orm/pg-core'
+export const users = pgTable('users', { id: uuid('id').primaryKey().defaultRandom(), email: text('email').notNull().unique(), passwordHash: text('password_hash').notNull() })
+export const db = drizzle(postgres(process.env.DATABASE_URL!))
+@@ file src/index.ts
+import { Hono } from 'hono'
+import bcrypt from 'bcryptjs'
+import { z } from 'zod'
+import { db, users } from './db'
+const app = new Hono()
+app.post('/api/register/', async (c) => {
+  const { email, password } = z.object({ email: z.string().email().max(254), password: z.string().min(10).max(72) }).parse(await c.req.json())
+  await db.insert(users).values({ email, passwordHash: await bcrypt.hash(password, 12) }).onConflictDoNothing()
+  return c.json({ ok: true }, 201)
+})
+export default app
+@@ app h-span-nested | costly-unlimited
+@@ file package.json
+{
+  "name": "span-nested",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "openai": "*",
+    "@opentelemetry/api": "*",
+    "zod": "*"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { z } from 'zod'
+import { withSpan } from './span'
+import { summarise } from './summary'
+const app = new Hono()
+app.post('/summary', (c) => withSpan('POST /summary', async () => {
+  const { text } = z.object({ text: z.string().max(5000) }).parse(await c.req.json())
+  return c.json({ summary: await summarise(text) })
+}))
+export default app
+@@ file src/span.ts
+import { trace } from '@opentelemetry/api'
+const tracer = trace.getTracer('api')
+export async function withSpan<T>(name: string, fn: () => Promise<T>): Promise<T> {
+  return tracer.startActiveSpan(name, async (span) => {
+    try {
+      return await fn()
+    } finally {
+      span.end()
+    }
+  })
+}
+@@ file src/summary.ts
+import OpenAI from 'openai'
+import { withSpan } from './span'
+const openai = new OpenAI()
+const callModel = (text: string) => withSpan('openai', () => openai.chat.completions.create({ model: 'gpt-4o-mini', max_tokens: 300, messages: [{ role: 'user', content: text }] }))
+const complete = (text: string) => withSpan('complete', async () => (await callModel(`Summarise: ${text}`)).choices[0].message.content)
+export const summarise = (text: string) => withSpan('summarise', () => complete(text.trim()))
+@@ app h-traced-mw | auth-rate-limit
+@@ file package.json
+{
+  "name": "traced-mw",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "pg": "*",
+    "bcryptjs": "*",
+    "@opentelemetry/api": "*",
+    "@hono/node-server": "*"
+  }
+}
+@@ file src/index.ts
+import { serve } from '@hono/node-server'
+import { Hono } from 'hono'
+import { cors } from 'hono/cors'
+import { logger } from 'hono/logger'
+import { requestId } from 'hono/request-id'
+import { secureHeaders } from 'hono/secure-headers'
+import { traced } from './tracing'
+import { login } from './login'
+const app = new Hono()
+app.use(traced('request-id', requestId()))
+app.use(traced('logger', logger()))
+app.use(traced('headers', secureHeaders()))
+app.use(traced('cors', cors({ origin: 'https://app.example.com' })))
+app.post('/login', login)
+serve(app)
+@@ file src/login.ts
+import type { Context } from 'hono'
+import { sign } from 'hono/jwt'
+import bcrypt from 'bcryptjs'
+import { Pool } from 'pg'
+const pool = new Pool()
+export async function login(c: Context) {
+  const { email, password } = await c.req.json()
+  if (typeof email !== 'string' || typeof password !== 'string' || email.length > 254 || password.length > 72) return c.json({ error: 'bad input' }, 400)
+  const { rows } = await pool.query('select id, password_hash from users where email = $1', [email])
+  if (!rows[0] || !(await bcrypt.compare(password, rows[0].password_hash))) return c.json({ error: 'bad login' }, 401)
+  return c.json({ token: await sign({ sub: rows[0].id, exp: Math.floor(Date.now() / 1000) + 600 }, process.env.SECRET!) })
+}
+@@ file src/tracing.ts
+import { trace } from '@opentelemetry/api'
+import type { MiddlewareHandler } from 'hono'
+const tracer = trace.getTracer('api')
+export const traced = (name: string, mw: MiddlewareHandler): MiddlewareHandler => async (c, next) => {
+  const span = tracer.startSpan(name)
+  try {
+    return await mw(c, next)
+  } finally {
+    span.end()
+  }
+}
+@@ app h-use-answers-ai | costly-unlimited
+@@ file package.json
+{
+  "name": "use-answers-ai",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "openai": "*"
+  }
+}
+@@ file src/chat.ts
+import { createMiddleware } from 'hono/factory'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+export const chat = createMiddleware(async (c, next) => {
+  if (c.req.method !== 'POST') return next()
+  const { q } = await c.req.json()
+  if (typeof q !== 'string' || q.length > 1000) return c.json({ error: 'bad question' }, 400)
+  const r = await openai.chat.completions.create({ model: 'gpt-4o-mini', max_tokens: 300, messages: [{ role: 'user', content: q }] })
+  return c.json({ a: r.choices[0].message.content })
+})
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { chat } from './chat'
+const app = new Hono()
+app.use('/api/chat', chat)
+app.get('/', (c) => c.text('ok'))
+export default app
+@@ app h-validate-four | costly-unlimited
+@@ file package.json
+{
+  "name": "validate-four",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "openai": "*",
+    "zod": "*"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import OpenAI from 'openai'
+import { z } from 'zod'
+import { check } from './validate'
+const app = new Hono<{ Bindings: { OPENAI_API_KEY: string } }>()
+const Locale = z.object({ locale: z.enum(['en', 'de', 'fr']) })
+const Tone = z.object({ tone: z.enum(['formal', 'casual']).optional() })
+const Client = z.object({ 'x-client-version': z.string().max(20) })
+const Body = z.object({ text: z.string().min(1).max(4000) })
+app.post('/translate/:locale',
+  check((c) => c.req.param(), Locale),
+  check((c) => c.req.query(), Tone),
+  check((c) => c.req.header(), Client),
+  check((c) => c.req.json(), Body),
+  async (c) => {
+    const { text } = Body.parse(await c.req.json())
+    const openai = new OpenAI({ apiKey: c.env.OPENAI_API_KEY })
+    const out = await openai.chat.completions.create({ model: 'gpt-4o-mini', max_tokens: 1000, messages: [{ role: 'user', content: `Translate to ${c.req.param('locale')}: ${text}` }] })
+    return c.json({ text: out.choices[0].message.content })
+  })
+export default app
+@@ file src/validate.ts
+import type { MiddlewareHandler } from 'hono'
+import type { ZodType } from 'zod'
+export const check = (read: (c: any) => unknown, schema: ZodType): MiddlewareHandler => async (c, next) => {
+  const result = schema.safeParse(await read(c))
+  if (!result.success) return c.json({ error: 'invalid request' }, 400)
+  await next()
+}
+@@ app s-bun-sendtext | silent
+@@ file package.json
+{
+  "name": "bun-sendtext",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { createBunWebSocket } from 'hono/bun'
+import type { ServerWebSocket } from 'bun'
+const { upgradeWebSocket, websocket } = createBunWebSocket<ServerWebSocket>()
+const app = new Hono()
+const rates = { eur: 1.08, gbp: 1.27 }
+app.get('/ws/rates', upgradeWebSocket(() => {
+  let timer: ReturnType<typeof setInterval>
+  return {
+    onOpen(_event, ws) {
+      const raw = ws.raw as ServerWebSocket
+      raw.sendText(JSON.stringify(rates))
+      timer = setInterval(() => raw.sendText(JSON.stringify(rates)), 5000)
+    },
+    onClose() {
+      clearInterval(timer)
+    },
+  }
+}))
+export default { fetch: app.fetch, websocket }
+@@ app s-game-sessions | silent
+@@ file package.json
+{
+  "name": "game-sessions",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+type Env = { Bindings: { DB: D1Database } }
+const app = new Hono<Env>()
+app.get('/', (c) => c.text('Word game'))
+app.post('/sessions', async (c) => {
+  const id = crypto.randomUUID()
+  await c.env.DB.prepare('INSERT INTO game_sessions (id, board, started_at) VALUES (?, ?, ?)').bind(id, crypto.randomUUID().slice(0, 8), Date.now()).run()
+  return c.json({ id }, 201)
+})
+export default app
+@@ app s-ip-then-email | silent
+@@ file package.json
+{
+  "name": "ip-then-email",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "hono-rate-limiter": "*",
+    "resend": "*",
+    "@hono/node-server": "*"
+  }
+}
+@@ file src/index.ts
+import { serve } from '@hono/node-server'
+import { getConnInfo } from '@hono/node-server/conninfo'
+import { Hono } from 'hono'
+import { rateLimiter } from 'hono-rate-limiter'
+import { Resend } from 'resend'
+const resend = new Resend(process.env.RESEND_API_KEY)
+const perIp = rateLimiter({ windowMs: 3600_000, limit: 5, keyGenerator: (c) => getConnInfo(c).remote.address ?? 'x' })
+const perInbox = rateLimiter({ windowMs: 86_400_000, limit: 1, keyGenerator: async (c) => `inbox:${String((await c.req.json()).email).toLowerCase()}` })
+const app = new Hono()
+app.use('/newsletter/*', perIp)
+app.post('/newsletter/subscribe', perInbox, async (c) => {
+  const { email } = await c.req.json()
+  if (typeof email !== 'string' || email.length > 254) return c.json({ error: 'bad email' }, 400)
+  await resend.emails.send({ from: 'news@example.com', to: email, subject: 'Confirm your subscription', text: 'https://example.com/confirm' })
+  return c.json({ ok: true })
+})
+serve(app)
+@@ app s-limiter-passed-worker | silent
+@@ file package.json
+{
+  "name": "limiter-passed-worker",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "rate-limiter-flexible": "*",
+    "bullmq": "*",
+    "ioredis": "*",
+    "nodemailer": "*"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import './worker'
+const app = new Hono()
+app.get('/health', (c) => c.text('ok'))
+export default app
+@@ file src/take.ts
+import type { RateLimiterAbstract } from 'rate-limiter-flexible'
+export const take = async (limiter: RateLimiterAbstract, key: string) => {
+  try { await limiter.consume(key); return true } catch { return false }
+}
+@@ file src/worker.ts
+import { Worker } from 'bullmq'
+import Redis from 'ioredis'
+import nodemailer from 'nodemailer'
+import { RateLimiterMemory } from 'rate-limiter-flexible'
+import { take } from './take'
+const perInbox = new RateLimiterMemory({ points: 3, duration: 3600 })
+const mail = nodemailer.createTransport(process.env.SMTP_URL!)
+export const worker = new Worker('digest', async (job) => {
+  if (!(await take(perInbox, job.data.to))) return
+  await mail.sendMail({ from: 'news@example.com', to: job.data.to, subject: 'Digest', text: job.data.text })
+}, { connection: new Redis(process.env.REDIS_URL!, { maxRetriesPerRequest: null }) })
+@@ app s-tiptap-text | silent
+@@ file package.json
+{
+  "name": "tiptap-text",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@tiptap/core": "*",
+    "@tiptap/starter-kit": "*",
+    "@prisma/client": "*"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { generateText } from '@tiptap/core'
+import StarterKit from '@tiptap/starter-kit'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = new Hono()
+app.get('/articles/:slug.txt', (c) => c.notFound())
+app.get('/articles/:slug/text', async (c) => {
+  const article = await prisma.article.findFirst({ where: { slug: c.req.param('slug'), published: true }, select: { body: true } })
+  if (!article) return c.notFound()
+  return c.text(generateText(article.body as any, [StarterKit]))
+})
+export default app
+@@ app s-two-limiters-skips | silent
+@@ file package.json
+{
+  "name": "two-limiters-skips",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "openai": "*",
+    "hono-rate-limiter": "*",
+    "@hono/node-server": "*",
+    "zod": "*"
+  }
+}
+@@ file src/index.ts
+import { serve } from '@hono/node-server'
+import { Hono } from 'hono'
+import OpenAI from 'openai'
+import { z } from 'zod'
+import { badRequests, perHour } from './limits'
+const openai = new OpenAI()
+const app = new Hono()
+app.post('/ask', badRequests, perHour, async (c) => {
+  const { q } = z.object({ q: z.string().max(1000) }).parse(await c.req.json())
+  const out = await openai.chat.completions.create({ model: 'gpt-4o-mini', max_tokens: 300, messages: [{ role: 'user', content: q }] })
+  return c.json({ answer: out.choices[0].message.content })
+})
+serve(app)
+@@ file src/limits.ts
+import { rateLimiter } from 'hono-rate-limiter'
+import { getConnInfo } from '@hono/node-server/conninfo'
+import type { Context } from 'hono'
+const ip = (c: Context) => getConnInfo(c).remote.address ?? 'x'
+export const badRequests = rateLimiter({ windowMs: 60_000, limit: 10, skipSuccessfulRequests: true, keyGenerator: ip })
+export const perHour = rateLimiter({ windowMs: 3600_000, limit: 30, keyGenerator: ip })

@@ -26,7 +26,7 @@ import { closing, parts, isName, isPunct, flat } from '../lib/js.js';
 import { perFile } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
 import { judgeApps, found, opaque, place, find, routedByHost } from '../lib/app/judge.js';
-import { alts, chain, keepEither, reaches, settled, shape, isStr, unfold } from '../lib/app/values.js';
+import { alts, any, chain, keepEither, reaches, settled, shape, isStr, unfold } from '../lib/app/values.js';
 import { checked } from '../lib/extension.js';
 
 export const CHECK = 'ssrf';
@@ -227,7 +227,7 @@ function leads(to, set, from) {
     // slash of the app's own before what was sent.
     const joined = !!at.url && at.args?.length === 2;
     if (joined && at.args[0].src?.in === 'url' && at.args[0].src.path[0] === 'pathname' && /^\/?(?:[:*{]|$)/.test(from)) return { v: at.args[0], slug: false };
-    if (joined) at = alts(at.args[0]).some(({ v: a }) => a.k === 'tpl' && typeof a.parts[0] === 'string' && /^\/[^/\\]/.test(a.parts[0]) || isStr(a)) ? at.args[1] : at.args[0];
+    if (joined) { const free = alts(at.args[0]).filter(({ v: a }) => !(a.k === 'tpl' && typeof a.parts[0] === 'string' && /^\/[^/\\]/.test(a.parts[0]) || isStr(a))); at = !free.length ? at.args[1] : free.length === 1 ? free[0].v : any(free); }
     else if (at.url && at.args?.length === 1) { const inner = destination(at.args[0]); if (inner) return inner; continue; }
     for (const part of at.k === 'tpl' ? hostParts(at.parts, joined) : [at]) {
       const got = find(part, sent, settledOn);

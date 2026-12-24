@@ -171,6 +171,8 @@ function leakOf(body, facts) {
       // const { error } = await supabase.from(...): the database's answer.
       if (v.name === 'error' && !v.call && v.recv?.call && !!dataOp(v.recv)) return 'error';
       if (SENT.has(v.name) && v.recv?.name === 'error' && !v.recv.err && find(v.recv, (w) => !!dataOp(w), () => false)) return `${v.recv.name}.${v.name}`;
+      // What @fastify/jwt says is its own fixed text.
+      if (v.told || v.recv?.told) continue;
       // err[key], for each of its names.
       if (v.recv?.err && v.name === '[]') return `${v.recv.name ?? 'err'}[...]`;
       if (v.recv?.err && !v.args) { if (isWritten(known, v)) continue; if (tells(known, v) || SENT.has(v.name) && !raised(known, v.recv)) return `${v.recv.name ?? 'err'}.${v.name}`; continue; }
@@ -206,6 +208,8 @@ function leaksOf(root) {
     const body = e.type === 'respond' ? e.v.type === 'redirect' ? e.v.to : e.v.body : e.type === 'throw' && e.v.error === 'HTTPException' ? (settled(e.v.props?.get('res') ?? { k: 'c' }).body ?? e.v.props?.get('message')) : e.type === 'field' && e.key === 'res' && e.v?.k === 'resp' ? e.v.body : e.type === 'header' ? e.v : e.type === 'call' && (e.v.recv?.stream && (/^write/.test(e.v.name ?? '') || e.v.recv.socket && e.v.name === 'send') || e.v.name === 'enqueue' && /^controller$|^ctrl$/i.test(e.v.recv?.name ?? '')) ? e.v.args?.[0]
       // toUIMessageStreamResponse({ onError: (error) => error.message })
       : e.type === 'call' && /^(?:to\w*|pipe\w*|create\w*)Stream(?:Response|ToResponse)?$/.test(e.v.name ?? '') && settled(e.v.args?.[0] ?? { k: 'c' }).props?.has('onError') && e.v.deps?.length ? { k: 'arr', items: e.v.deps.filter((d) => d !== e.v.of) } : null;
+    // reply.send(err): what is sent is the error handler's to say.
+    if (e.type === 'throw' && !body && !t.spent && t.handled?.size && e.file) { if (!followed.has(e.file)) followed.set(e.file, new Set()); followed.get(e.file).add(e.line); }
     if (e.type !== 'respond' && !body) continue;
     // Sent by the framework itself: said of the route.
     const at = e.file && e.line ? e : t.entry?.r;

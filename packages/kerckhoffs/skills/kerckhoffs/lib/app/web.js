@@ -302,6 +302,8 @@ export class Web {
     // A schema that refuses what it does not name says it of the value it was
     // given too, not only of what it hands back.
     if (s.type === 'object' && ['strict', 'closed'].includes(s.extra) && !s.open) held.push(...alts(g).filter((a) => a.v.src).map((a) => fact({ is: 'kept', how: `kept:${idOf(a.v)}`, of: a.v, schema: s })));
+    // if (!validate(body)) return 400: the body itself is what fits.
+    if (ajv || /^(?:is|Check)$/.test(f.name)) held.push(...alts(g).filter((a) => a.v.src && s.type).map((a) => fact({ is: 'fits', how: `fits:${idOf(a.v)}:${s.file ?? ''}:${s.line ?? ''}`, of: a.v, schema: s })));
     const v = this.changed(ev, s, fine, node);
     const call = ev.unknownCall(f, args, node);
     if (!ajv && !/^safe|^(?:validate|Check|is)$/.test(f.name) || /^yup/.test(spec)) { hold(ev, ...held); return /Async$|^validate/.test(f.name) ? promise(v) : v; }

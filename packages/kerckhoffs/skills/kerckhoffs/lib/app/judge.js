@@ -167,7 +167,7 @@ const WRAPPED = [
   { spec: /^better-auth\/(?:client|react|vue|svelte|solid)/, name: /./ },
 ];
 // Nobody waited for it: a promise, whatever it says.
-const promised = (v) => /^(?:bcrypt|bcryptjs|argon2|jose|@node-rs\/(?:argon2|bcrypt))$/.test(specOf(v) ?? '') && /^(?:compare|verify|jwtVerify)$/.test(v.name ?? '') && !(v.args ?? []).some((a) => a.k === 'fn') && !waited.has(v);
+const promised = (v) => /^(?:bcrypt|bcryptjs|argon2|jose|@node-rs\/(?:argon2|bcrypt)|hono\/utils\/buffer)$/.test(specOf(v) ?? '') && /^(?:compare|verify|jwtVerify|timingSafeEqual)$/.test(v.name ?? '') && !(v.args ?? []).some((a) => a.k === 'fn') && !waited.has(v);
 const inWhole = (v) => (v.args ?? []).some((a) => a.k === 'obj' && ['returnHeaders', 'asResponse', 'returnStatus'].some((k) => a.props.get(k)?.v === true));
 const wraps = (v) => !!v.call && inWhole(v) || chain(v).at(-2)?.name === 'auth' && /^get(?:User|Session|Claims)$/.test(v.name ?? '') || WRAPPED.some((r) => r.spec.test(specOf(v) ?? '') && r.name.test(v.name ?? ''));
 export function always(v) {

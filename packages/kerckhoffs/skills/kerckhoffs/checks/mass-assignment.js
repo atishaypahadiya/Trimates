@@ -27,7 +27,7 @@ import { perFile, decode } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
 import { judgeApps, writes, dataOp, endpointOf, opaque, place, find } from '../lib/app/judge.js';
 import { schemaOf } from '../lib/app/schema.js';
-import { alts, settled } from '../lib/app/values.js';
+import { alts, isStr, settled, UNDEF } from '../lib/app/values.js';
 import { checked } from '../lib/extension.js';
 
 export const CHECK = 'mass-assignment';
@@ -137,6 +137,9 @@ function listedKey(key, facts, there = true) {
 
 function judge(r, unknown, push) {
   for (const { e, op } of writes(r.trace)) {
+    // Sequelize: user.update(body, { fields: ['name', 'bio'] })
+    const only = (e.v.args ?? []).slice(1).map((a) => settled(settled(a).props?.get('fields') ?? UNDEF)).find((q) => q.k === 'arr');
+    if (only && !only.open && only.items.every(isStr)) continue;
     const whole = op.sql && /\bset\s+\?(?!\?)/i.test(op.sql) ? op.given.flatMap((v) => (v.k === 'arr' ? v.items.slice(0, 1) : [])) : null;
     const rows = whole ? whole : op.sql ? op.given.flatMap((v) => (v.k === 'tpl' ? v.parts : v.k === 'x' && v.args ? v.args : [])).filter((q) => q.k === 'x' && q.call && q.args?.length === 1).map((q) => q.args[0]) : op.rows;
     if (op.sql && op.given.some((v) => v.k === 'tpl' && v.parts.slice(0, Math.max(1, v.parts.findIndex((p) => typeof p === 'string' && /\bwhere\b/i.test(p)))).some((p) => typeof p !== 'string' && find(p, (w) => w.name === 'key' && !!find(w, isWhole))))) unknown('it writes columns named by the request\'s own fields, and which it may name could not be told');

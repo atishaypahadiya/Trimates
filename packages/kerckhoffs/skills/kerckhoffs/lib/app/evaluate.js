@@ -838,7 +838,9 @@ export class Evaluator {
         const v = any([{ v: was?.k ? was : UNDEF, facts: NONE }, ...all.map(({ v, facts }) => ({ v, facts }))]);
         if (at instanceof Map) this.put(at, key, v); else this.field(at, key, v);
       }
-      const err = x({ name: 'error', err: true, always: true, ...this.at(s.handler) });
+      // try { await request.jwtVerify() }: nothing else in there can throw.
+      const refused = from !== undefined && !this.trace.events.slice(from).some((q) => q.type === 'call') && this.trace.unverified?.some((n) => n >= from);
+      const err = x({ name: 'error', err: true, always: true, ...(refused ? { status: 401, told: true } : {}), ...this.at(s.handler) });
       // What the block throws itself, each with what was known where it did;
       // one that a try inside it caught goes no further.
       const own = (this.trace?.raised ?? []).slice(before).filter((r) => !r.over && r.v.k === 'obj');
@@ -1051,7 +1053,7 @@ export class Evaluator {
     if (b.k === 'any' || a.k === 'any') {
       const [u, o, un] = a.k === 'any' ? [a, b, nodes?.[0]] : [b, a, nodes?.[1]];
       // token && look(token), found to equal 1: not the token that was empty.
-      const each = u.alts.map((q) => { const t = this.equal(q.v, o); return { q, t: t.T && o.k === 'c' && o.v && q.v.falsy ? { T: null, F: t.F ?? NONE } : t }; });
+      const each = u.alts.map((q) => { const t = this.equal(q.v, o, null, null, strict); return { q, t: t.T && o.k === 'c' && o.v && q.v.falsy ? { T: null, F: t.F ?? NONE } : t }; });
       const side = (k) => {
         const can = each.filter((e) => e.t[k]);
         if (!can.length) return null;
@@ -1198,7 +1200,11 @@ export class Evaluator {
     return this.unnamed.get(name);
   }
 
-  fn(node, env, mod = null, name = null) { return { k: 'fn', node, env, mod: mod ?? this.stack.at(-1).mod, name: node.id?.name ?? name, file: (mod ?? this.stack.at(-1).mod).file }; }
+  fn(node, env, mod = null, name = null) {
+    // function (this: FastifyInstance, request, reply): a type, and no argument.
+    if (node.params?.[0]?.name === 'this') node.params = node.params.slice(1);
+    return { k: 'fn', node, env, mod: mod ?? this.stack.at(-1).mod, name: node.id?.name ?? name, file: (mod ?? this.stack.at(-1).mod).file };
+  }
 
   object(n, env) {
     const o = obj();
@@ -1447,6 +1453,8 @@ export class Evaluator {
       const out = [];
       for (const a of o.alts) { try { out.push({ v: this.member(a.v, key, node, optional), facts: a.facts }); } catch (e) { if (!(e instanceof Thrown)) throw e; } }
       if (!out.length) throw new Thrown(x({ name: 'TypeError', err: true }));
+      // request.user.id, null until a token was found good: past it, one was.
+      if (this.trace && !optional && out.length < o.alts.length) this.facts = union(this.facts, meetAll(out.map((a) => a.facts)));
       return any(out);
     }
     if (o.k === 'c' && (o.v === null || o.v === undefined)) { if (optional || !this.trace) return UNDEF; throw new Thrown(x({ name: 'TypeError', err: true, ...this.at(node) })); }
@@ -1497,7 +1505,7 @@ export class Evaluator {
         return UNDEF;
       }
       case 'fn': case 'nat': {
-        if (k === 'call' || k === 'apply' || k === 'bind') return nat(k, (ev, a, at) => (k === 'bind' ? nat(o.name, (e2, more, at2) => e2.call(o, [...a.slice(1), ...more], at2, a[0])) : ev.call(o, k === 'call' ? a.slice(1) : a[1]?.k === 'arr' ? a[1].items : [], at, a[0])));
+        if (k === 'call' || k === 'apply' || k === 'bind') return nat(k, (ev, a, at) => (k === 'bind' ? o.k === 'fn' && a.length < 2 ? { ...o, id: undefined, memo: undefined, self: o.self ?? settled(a[0] ?? UNDEF) } : nat(o.name, (e2, more, at2) => e2.call(o, [...a.slice(1), ...more], at2, a[0]), { bound: { f: o, given: a.length - 1 } }) : ev.call(o, k === 'call' ? a.slice(1) : a[1]?.k === 'arr' ? a[1].items : [], at, a[0])));
         if (k === 'name') return con(o.name ?? '');
         // Object.getOwnPropertyNames and its like, which are not modelled.
         if (o.k === 'nat' && this.trace && k !== null) return x({ name: k, recv: x({ name: o.name, always: true }) });
@@ -1582,6 +1590,8 @@ export class Evaluator {
       default: {
         const own = this.fw.call?.(f, args, this, node, self);
         if (own) return own;
+        // const query = pool.query.bind(pool); query(sql)
+        if (f.k === 'x' && f.call && f.name === 'bind' && f.recv?.k === 'x') return this.call(f.recv, [...(f.args ?? []).slice(1), ...args], node);
         return this.unknownCall(f, args, node);
       }
     }
@@ -1759,8 +1769,12 @@ export class Evaluator {
 
   // A function of the project, run with these arguments.
   run(f, args, node, self = null) {
-    const deep = this.stack.filter((s) => s.node === f.node).length;
-    if (this.stack.length > DEPTH || deep > (this.trace ? 2 : 24)) {
+    // One that is given other functions, or is on another step of a list, is
+    // not the same again: compose(), withSpan('a', () => withSpan('b', ...)).
+    const again = this.stack.filter((s) => s.node === f.node);
+    const other = (s) => s.env !== f.env || args.some((a, i) => a !== s.args?.[i] && (a.k === 'fn' && a.node !== s.args?.[i]?.node || a.k === 'c' && typeof a.v === 'number' && a.v !== s.args?.[i]?.v));
+    const deep = again.length;
+    if (this.stack.length > DEPTH || deep > (this.trace ? 2 : 24) && (deep > 12 || again.filter((s) => !other(s)).length > 2 || !this.trace)) {
       if (!this.trace && [...args, f.self].some((a) => a?.k === 'app')) this.lost(`${f.name ?? 'a function'}() adds to the app and calls itself too many times to follow`, node, { mount: true });
       // What a function does the third time round, it did the first.
       return x({ name: f.name, args, call: true, again: true, ...this.at(node) });
@@ -1773,7 +1787,7 @@ export class Evaluator {
     const span = () => (this.trace ? { from, span: [began, this.trace.events.length, were, this.trace.raised?.length ?? 0] } : {});
     this.ran.add(n);
     this.trace?.ran.add(n);
-    this.stack.push({ mod: f.mod, node: n, args });
+    this.stack.push({ mod: f.mod, node: n, args, env: f.env });
     const frame = { fn: f, returns: [], mark: this.trail.length, pushed: 0 };
     this.frames.push(frame);
     const facts = this.facts;

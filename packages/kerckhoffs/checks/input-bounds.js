@@ -155,6 +155,13 @@ function endsOf(v, facts, raw = false) {
     if (t && f?.name === 'test' && f.re && DIGITS.test(f.re.v) && f.args?.some((a) => same(a) || [...a.deps ?? []].some((d) => same(d)))) got.lower = got.upper = true;
   };
   for (const f of facts) {
+    if (f.is === 'fits' && v.src && v.src.in === f.of.src.in) {
+      const own = f.of.src.path;
+      let s = own.every((k, i) => k === v.src.path[i]) ? f.schema : null;
+      for (const k of s ? v.src.path.slice(own.length) : []) s = s?.type === 'array' && /^(?:\[\]|\*|\d+)$/.test(k) ? schemaOf(s.of) : s?.type === 'object' && s.fields.has(k) ? schemaOf(s.fields.get(k)) : null;
+      if (s?.type === 'choice') got.lower = got.upper = true;
+      if (s?.type === 'number') { got.lower ||= typeof s.min === 'number'; got.upper ||= typeof s.max === 'number' || !!s.max?.v; }
+    }
     if (f.eq && f.t && f.eq.some(same) && f.eq.some((q) => q.k === 'c')) got.lower = got.upper = true;
     if (f.v) read(f.v, f.t);
   }
