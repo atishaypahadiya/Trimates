@@ -27,6 +27,8 @@ export type FixSteps = {
   tell(phase: 'fix' | 'reprove'): void;
   // An attempt that did not hold, and why, in Trimates' words: a run's record keeps each one.
   gaveUp?(finding: Finding, reason: string): void;
+  // Where the fixes stand once a round is settled, so a run that ends without finishing keeps what held.
+  settled?(so: FixResult): void;
 };
 
 export type FixResult = {
@@ -284,6 +286,7 @@ export async function fixLoop(findings: Finding[], before: string | (SeenLive | 
     } else await judge(r, `${round}`);
     const failed = await settle(`${round}`);
     if (failed) return result([`The fixes could not be put together: ${failed}`]);
+    steps.settled?.(result());
   }
 
   // What was stopped halfway is not kept: only what a VM saw hold.
@@ -303,6 +306,7 @@ export async function fixLoop(findings: Finding[], before: string | (SeenLive | 
     await judge(r, 'last');
     const failed = await settle('last');
     if (failed) return result([`The fixes could not be put together: ${failed}`]);
+    steps.settled?.(result());
     if (!proved.has(r.tree) && tree === r.tree && !inState('waiting').length) break;
   }
   for (const t of inState('waiting')) await giveUp(t, t.on || !t.blocked ? `the change that fixed it was taken out${vms >= MAX_VMS ? ', and no VM was left to check it again' : ''}` : `it could not be judged while the app was broken: ${t.blocked}`, RETRY.unproved, 'last');

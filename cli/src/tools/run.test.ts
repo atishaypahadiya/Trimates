@@ -1001,6 +1001,26 @@ describe('start_run fixing what it proves', { timeout: 60_000 }, () => {
     expect(rec.control).toMatchObject({ salt: expect.stringMatching(/^[0-9a-f]{32}$/), left: [], baselines: { 'GET /': { status: 200 } } });
   });
 
+  it('keeps each fix that held in the record as it goes, so a run that crashed is continued without trying it again', async () => {
+    const made = fixSetup({ fixes: { 'csp-missing': [{ file: 'server.js', text: HEADER_SET }] } });
+    let fixing = false;
+    made.ctx.progress = (u) => {
+      if (u.run.phase === 'fix') fixing = true;
+      else if (fixing) throw new Error('Trimates crashed');
+    };
+    expect((await start(made.ctx, { inspectors: ['kerckhoffs'], fix: true })).forModel).toContain('Trimates crashed');
+    const [id] = readdirSync(join(made.home, '.trimates', 'runs'));
+    const rec = recordOf(made.home, id!);
+    expect(rec).toMatchObject({ state: 'running', phase: 'fix', chain: [expect.any(String)] });
+    expect(rec.findings[0]!.fix).toMatchObject({ state: 'fixed', commit: rec.chain[0] });
+    const calls = made.fakes.calls().length;
+    made.ctx.progress = undefined;
+    const { outcome, forModel } = await start(made.ctx, { continue: 'last' });
+    expect(made.fakes.calls()).toHaveLength(calls);
+    expect(forModel).toContain(`The fixes for csp-missing at server.js:2 were made and reproved in run ${id}; this run did not check them again one by one.`);
+    expect(git(made.project, 'show', `${outcome.run!.plan.parts[0]!.branch!}:server.js`)).toBe(HEADER_SET.trim());
+  });
+
   it('continues a stopped run: asks again, naming it, proves nothing again and tries only the fixes still open', async () => {
     const s = stoppedRun({ fixes: { 'csp-missing': [{ file: 'server.js', text: HEADER_SET }] } }, 'baseline');
     const first = await start(s.ctx, { inspectors: ['kerckhoffs'], fix: true });

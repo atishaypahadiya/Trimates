@@ -300,7 +300,9 @@ const safeName = (s: string) => s.replace(/[^A-Za-z0-9-]+/g, '_').slice(0, 80);
 // baselines the proving VM recorded. One with no baseline is never sent to the agent and uses no VM.
 // seen: for a continued run, where the VM saw each of part's findings, kept in place of the report.
 // trail is what the run's record keeps of each fix: its commit and diff, its attempts' patches and reasons.
-async function fixOnCopy(part: PartResult, located: Located[], report: string, control: { baselines?: string; left: Left[]; salt: string }, proving: Proving, fixing: Fixing, wt: RunWorktree, folder: string, rel: string, project: string, onFix: () => void, ctx: ToolContext, seen?: (SeenLive | undefined)[]): Promise<{ part: PartResult; result: FixResult; fixes: FixRecord[]; compared: ComparedSummary; trail: Map<string, FindingTrail>; chain: string[] }> {
+// settled hears, after each round, the findings and trail as they stand, and the commits of the fixes that held.
+type FixSoFar = { part: PartResult; trail: Map<string, FindingTrail>; chain: string[] };
+async function fixOnCopy(part: PartResult, located: Located[], report: string, control: { baselines?: string; left: Left[]; salt: string }, proving: Proving, fixing: Fixing, wt: RunWorktree, folder: string, rel: string, project: string, onFix: () => void, ctx: ToolContext, seen?: (SeenLive | undefined)[], settled?: (so: FixSoFar) => void): Promise<{ part: PartResult; result: FixResult; fixes: FixRecord[]; compared: ComparedSummary; trail: Map<string, FindingTrail>; chain: string[] }> {
   const opts = { home: ctx.home, signal: ctx.signal };
   const base = wt.head;
   const { trimatesHome, timeoutMs } = ctx.agents!;
@@ -375,6 +377,7 @@ async function fixOnCopy(part: PartResult, located: Located[], report: string, c
       return { report: copy.report, exit: copy.exit, tree: copy.tree, ...(copy.control ? { control: copy.control } : {}), text: shownAsOnMac(folder, [...located, ...locatedIn(report)], copy.report, ctx.env) };
     },
     tell: onFix,
+    settled: (so) => settled?.(soFar(so)),
   };
   const proved = part.findings.filter((f) => f.proof.state === 'proved');
   const own = proved.map(({ inspector: _i, proof: _p, fix: _f, ...f }) => f);
@@ -386,22 +389,26 @@ async function fixOnCopy(part: PartResult, located: Located[], report: string, c
   const planned = own.map((f, i) => ({ finding: f, plan: planFor(f.rule, where[i], baselines, examples, compared) }));
   const testable = planned.flatMap((x) => ('owned' in x.plan ? [{ finding: x.finding, plan: x.plan as Plan }] : []));
   const before = provedSeen ? testable.map((x) => provedSeen[own.indexOf(x.finding)]) : report;
-  const result: FixResult = testable.length ? await fixLoop(testable.map((x) => x.finding), before, text, steps, ctx.signal, testable.map((x) => x.plan), compared) : { outcomes: [], proved: false, vms: 0, notes: [] };
-  const chain = result.head && [...owner.values()].at(-1) === result.head ? [...owner.values()] : [];
   const runs = join(trimatesHome, 'runs');
-  const trail = new Map<string, FindingTrail>();
-  const fixes: FixRecord[] = [];
-  const findings = part.findings.map((f) => {
-    const i = proved.indexOf(f);
-    if (i < 0) return f;
-    const p = planned[i]!.plan;
-    if (!('owned' in p)) return { ...f, fix: { state: 'open' as const, attempts: 0, reason: `not sent to ${fixing.name}: Trimates could not tell whether a fix would leave the app working, since ${p.why}. To make it testable: ${p.hint}` } };
-    const o = result.outcomes[testable.findIndex((x) => x.finding === own[i])]!;
-    const commit = owner.get(commitMessage(f));
-    trail.set(findingKey(f), { ...(reasons.get(findingKey(f)) ? { reasons: reasons.get(findingKey(f))! } : {}), ...(o.state === 'fixed' && commit && chain.includes(commit) ? { commit } : {}), ...(o.state === 'open' && o.patches.length ? { patches: o.patches.map((p) => relative(runs, p)) } : {}) });
-    if (o.state === 'fixed') fixes.push({ rule: f.rule, where: `${f.file}${f.line ? `:${f.line}` : ''}`, checked: o.checked });
-    return { ...f, fix: o.state === 'fixed' ? { state: 'fixed' as const, checked: o.checked } : { state: 'open' as const, attempts: o.attempts, reason: o.reason } };
-  });
+  function soFar(result: FixResult): FixSoFar & { fixes: FixRecord[] } {
+    const chain = result.head && [...owner.values()].at(-1) === result.head ? [...owner.values()] : [];
+    const trail = new Map<string, FindingTrail>();
+    const fixes: FixRecord[] = [];
+    const findings = part.findings.map((f) => {
+      const i = proved.indexOf(f);
+      if (i < 0) return f;
+      const p = planned[i]!.plan;
+      if (!('owned' in p)) return { ...f, fix: { state: 'open' as const, attempts: 0, reason: `not sent to ${fixing.name}: Trimates could not tell whether a fix would leave the app working, since ${p.why}. To make it testable: ${p.hint}` } };
+      const o = result.outcomes[testable.findIndex((x) => x.finding === own[i])]!;
+      const commit = owner.get(commitMessage(f));
+      trail.set(findingKey(f), { ...(reasons.get(findingKey(f)) ? { reasons: reasons.get(findingKey(f))! } : {}), ...(o.state === 'fixed' && commit && chain.includes(commit) ? { commit } : {}), ...(o.state === 'open' && o.patches.length ? { patches: o.patches.map((p) => relative(runs, p)) } : {}) });
+      if (o.state === 'fixed') fixes.push({ rule: f.rule, where: `${f.file}${f.line ? `:${f.line}` : ''}`, checked: o.checked });
+      return { ...f, fix: o.state === 'fixed' ? { state: 'fixed' as const, checked: o.checked } : { state: 'open' as const, attempts: o.attempts, reason: o.reason } };
+    });
+    return { part: { ...part, findings }, trail, chain, fixes };
+  }
+  const result: FixResult = testable.length ? await fixLoop(testable.map((x) => x.finding), before, text, steps, ctx.signal, testable.map((x) => x.plan), compared) : { outcomes: [], proved: false, vms: 0, notes: [] };
+  const { part: done, trail, chain, fixes } = soFar(result);
   // Each fix that held, kept as its own patch beside the attempts, so show_fix has it after the checkout is gone.
   // Not given the run's signal: a run stopped after a fix held still keeps it.
   const kept = join(dirname(fixing.patches), 'fixes');
@@ -417,7 +424,7 @@ async function fixOnCopy(part: PartResult, located: Located[], report: string, c
       t.patch = relative(runs, file);
     } catch {}
   }
-  return { part: { ...part, findings }, result, fixes, compared: { ...summaryOf(compared), ...(result.files ? { files: result.files } : {}) }, trail, chain };
+  return { part: done, result, fixes, compared: { ...summaryOf(compared), ...(result.files ? { files: result.files } : {}) }, trail, chain };
 }
 
 // A fix that held, as merge_run will describe it: the finding, and what was checked.
@@ -777,7 +784,12 @@ export const startRun: Tool = {
             }
             const open = { ...proved.part, findings: proved.part.findings.filter((f) => !carried.includes(f)) };
             const fixed = fixWt
-              ? await fixOnCopy(open, located, proved.report ?? '', reuse?.control ? { baselines: JSON.stringify({ format: 'trimates-control/1', mode: 'baseline', answers: reuse.control.baselines }), left: reuse.control.left, salt } : { ...(proved.control ? { baselines: proved.control } : {}), left: baseline!.left, salt }, proving, fixing, fixWt, inCheckout!, repo!.rel, project, () => tell('fix'), ctx, reuse ? open.findings.map((f) => reuse.seen[proved.part.findings.indexOf(f)]) : undefined)
+              ? await fixOnCopy(open, located, proved.report ?? '', reuse?.control ? { baselines: JSON.stringify({ format: 'trimates-control/1', mode: 'baseline', answers: reuse.control.baselines }), left: reuse.control.left, salt } : { ...(proved.control ? { baselines: proved.control } : {}), left: baseline!.left, salt }, proving, fixing, fixWt, inCheckout!, repo!.rel, project, () => tell('fix'), ctx, reuse ? open.findings.map((f) => reuse.seen[proved.part.findings.indexOf(f)]) : undefined, (so) => {
+                  // Kept as it goes, so a run that ends here without finishing still carries what held.
+                  for (const [key, t] of so.trail) trails.set(key, { ...trails.get(key), ...t });
+                  const now = proved.part.findings.map((f) => (carried.includes(f) ? f : so.part.findings[open.findings.indexOf(f)]!));
+                  save({ findings: recordedFindings([{ ...so.part, findings: now }], trailOf), chain: [...chain, ...so.chain] });
+                })
               : undefined;
             if (fixed) {
               results.set('kerckhoffs', { ...fixed.part, findings: proved.part.findings.map((f) => (carried.includes(f) ? f : fixed.part.findings[open.findings.indexOf(f)]!)) });
