@@ -9,8 +9,8 @@
 // brief's example requests; nothing is ever sent that would change a record
 // the probe did not create. Routes come from the static route table
 // (lib/routes.js, lib/app/), so a route the code does not show is not probed.
-// A route of an app that is followed whole (Hono) is sent only what its code
-// shows to be harmless (lib/app/send.js), and an answer counts as its own only
+// A route of an app that is followed whole (Hono or Fastify) is sent only what its
+// code shows to be harmless (lib/app/send.js), and an answer counts as its own only
 // when a path the app does not have is answered differently.
 //
 // A live finding on the same check and endpoint as a static one is the same
