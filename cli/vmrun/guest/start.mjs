@@ -58,13 +58,17 @@ export function needFrom(log, services) {
   if (has(/ECONNREFUSED[^ ]* (?:127\.0\.0\.1|::1|localhost):5432|connect to (?:server|database).{0,40}5432/i)) return services.includes('postgres') ? 'Postgres refused the connection in the VM: its migrations or setup may have failed' : 'it needs Postgres, and nothing in the repository said so: name it in TRIMATES.md under ## Services';
   if (has(/ECONNREFUSED[^ ]* (?:127\.0\.0\.1|::1|localhost):6379/i)) return services.includes('redis') ? 'Redis refused the connection in the VM' : 'it needs Redis, and nothing in the repository said so: name it in TRIMATES.md under ## Services';
   if (has(/ECONNREFUSED[^ ]* (?:127\.0\.0\.1|::1|localhost):27017|MongoServerSelectionError|mongodb:\/\//i)) return 'it needs MongoDB, which Trimates does not run in the VM';
+  if (has(/ECONNREFUSED[^ ]* (?:127\.0\.0\.1|::1|localhost):3306\b/i)) return 'it needs MySQL, which Trimates does not run in the VM';
+  const missing = has(/^(?:.*: )?[A-Za-z0-9._-]{1,40}: (?:command )?not found$/)?.match(/([A-Za-z0-9._-]{1,40}): (?:command )?not found$/)?.[1];
+  if (missing) return `its start command runs ${missing}, which is not installed in the VM: give a start command that runs on Node`;
   const taken = has(/EADDRINUSE/);
   if (taken) return `a port it wanted was taken: ${cut(taken.replace(/^.*?(EADDRINUSE)/, '$1'), 120)}`;
   const mod = has(/Cannot find (?:module|package) ['"][^'"]{1,120}['"]/);
   if (mod) return `a module could not be found (${cut(mod.match(/['"]([^'"]{1,120})['"]/)[1], 80)}): the install or build may not have made it`;
   const network = has(/\b(?:ENOTFOUND|EAI_AGAIN|getaddrinfo)\b/);
   if (network) return 'it reached for the internet while starting, and the VM is cut off from it once the app runs';
-  const err = [...lines].reverse().find((l) => /\b(?:error|fatal|exception|failed)\b/i.test(l));
+  // systemd's own lines about the unit say only that it stopped, never why.
+  const err = [...lines].reverse().find((l) => /\b(?:error|fatal|exception|failed)\b/i.test(l) && !l.startsWith('trimates-app.service: '));
   return err ? cut(err) : undefined;
 }
 

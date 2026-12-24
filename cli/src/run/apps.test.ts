@@ -132,6 +132,13 @@ describe('what Trimates will run', () => {
     expect(findApps(bidi, '', {}).apps).toEqual([]);
   });
 
+  it('builds first when a start command it guessed runs what the build makes, as express-typescript starters do', () => {
+    const built = repo({ 'package.json': pkg({ scripts: { build: 'tsc && tsup', 'start:prod': 'node dist/index.js' }, dependencies: { express: '^4' } }), Dockerfile: 'FROM node\nRUN npm run build\nCMD ["node", "dist/index.js"]\n' });
+    expect(only(findApps(built, '', {}))).toMatchObject({ start: 'node dist/index.js', build: 'npm run build' });
+    const source = repo({ 'package.json': pkg({ scripts: { build: 'tsc' }, dependencies: { express: '^4' } }), Dockerfile: 'FROM node\nCMD ["node", "server.js"]\n' });
+    expect(only(findApps(source, '', {})).build).toBeUndefined();
+  });
+
   it('refuses a saved command, Procfile line or Dockerfile CMD that is not one printable line', () => {
     const project = repo({ 'package.json': pkg({ scripts: { start: 'node server.js' } }) });
     expect(findApps(project, '', { '': 'node a.js\u0007' }).skipped[0]!.why).toMatch(/TRIMATES\.md is not one printable line/);

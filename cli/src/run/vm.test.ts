@@ -110,6 +110,15 @@ describe('running a copy in the VM', () => {
     );
     expect(await said('error Your lockfile needs to be updated, but yarn was run with `--frozen-lockfile`.')).toBe('the VM run failed during install (exit 1): yarn.lock is out of date with a package.json; run yarn install and commit yarn.lock');
     expect(await said('➤ YN0028: The lockfile would have been modified by this install, which is explicitly forbidden.')).toBe('the VM run failed during install (exit 1): yarn.lock is out of date with a package.json; run yarn install and commit yarn.lock');
+    expect(await said('ERR_PNPM_BROKEN_LOCKFILE The lockfile at "/srv/app/pnpm-lock.yaml" is broken: duplicated mapping key (656:3)')).toBe(
+      'the VM run failed during install (exit 1): pnpm-lock.yaml is broken; run pnpm install and commit pnpm-lock.yaml',
+    );
+    expect(await said('npm error command git --no-replace-objects ls-remote ssh://git@github.com/someone/lib.git')).toBe(
+      'the VM run failed during install (exit 1): a dependency is installed from a git repository, which the install in the VM does not reach; depend on a published version',
+    );
+    expect(await said('Failed to fetch Geist from Google Fonts.')).toBe(
+      'the VM run failed during install (exit 1): the build fetches fonts from Google Fonts, which the install in the VM does not reach; self-host them with next/font/local',
+    );
     // Read only in the install stage: an app's own output at run time saying the same is not taken for it.
     expect(await run(`echo "launch: run" >&2; echo 'ERR_PNPM_OUTDATED_LOCKFILE' >&2; exit 1`)).toEqual({ error: 'the VM run failed during run (exit 1)', stage: 'run' });
   });

@@ -68,6 +68,12 @@ describe('what the app needed, from its log', () => {
     expect(needFrom('Error: connect ECONNREFUSED 127.0.0.1:5432', ['postgres'])).toMatch(/^Postgres refused the connection/);
     expect(needFrom('MongoServerSelectionError: connect ECONNREFUSED 127.0.0.1:27017', [])).toBe('it needs MongoDB, which Trimates does not run in the VM');
     expect(needFrom("Error: Cannot find module 'dist/server.js'", [])).toBe('a module could not be found (dist/server.js): the install or build may not have made it');
+    expect(needFrom('Error: connect ECONNREFUSED 127.0.0.1:3306', [])).toBe('it needs MySQL, which Trimates does not run in the VM');
+    // A command the VM does not have is named, and systemd's own line about the unit is never taken for the reason.
+    expect(needFrom("/bin/sh: 1: bun: not found\ntrimates-app.service: Main process exited, code=exited, status=127/n/a\ntrimates-app.service: Failed with result 'exit-code'.", [])).toBe(
+      'its start command runs bun, which is not installed in the VM: give a start command that runs on Node',
+    );
+    expect(needFrom("trimates-app.service: Failed with result 'exit-code'.", [])).toBeUndefined();
     expect(needFrom('getaddrinfo ENOTFOUND api.example.com', [])).toMatch(/^it reached for the internet while starting/);
     expect(needFrom('starting\nready', [])).toBeUndefined();
   });

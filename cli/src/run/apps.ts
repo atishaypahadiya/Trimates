@@ -517,7 +517,18 @@ export const PLAIN_FOLDER = /^(?=.{1,120}$)[A-Za-z0-9._@-]+(?:\/[A-Za-z0-9._@-]+
 
 type Start = { start: string; confidence: Confidence; from: string; text: string; build?: string };
 
+// A command that runs a file under a build's output folder needs the build first, which a start script carries
+// itself but a Procfile line, a Dockerfile's CMD or package.json's main does not.
+const BUILT_OUTPUT = /(?:^|[\s'"=])(?:\.\/)?(?:dist|build|out|\.output|lib)\//;
+
 function findStart(repo: Repo, dir: string, pkg: Pkg | undefined, pm: Pm, worker: Wrangler | undefined, hasWrangler: boolean, framework: string | undefined, saved: string | undefined): Start | { why: string } | undefined {
+  const found = startOf(repo, dir, pkg, pm, worker, hasWrangler, framework, saved);
+  const build = pkg?.scripts?.build;
+  if (!found || 'why' in found || found.build !== undefined || found.confidence === 'saved' || build === undefined || UNSAFE.test(build) || !BUILT_OUTPUT.test(found.text)) return found;
+  return { ...found, build: run(pm, 'build') };
+}
+
+function startOf(repo: Repo, dir: string, pkg: Pkg | undefined, pm: Pm, worker: Wrangler | undefined, hasWrangler: boolean, framework: string | undefined, saved: string | undefined): Start | { why: string } | undefined {
   if (saved !== undefined) return oneLine(saved) ? { start: saved, confidence: 'saved', from: 'TRIMATES.md', text: saved } : { why: 'the start command saved in TRIMATES.md is not one printable line of at most 300 characters' };
   const scripts = pkg?.scripts ?? {};
   const script = (name: string, build?: boolean): Start | { why: string } => {
