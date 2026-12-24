@@ -310,6 +310,7 @@ async function fixOnCopy(part: PartResult, located: Located[], report: string, c
   // Each fix's commit by its message, followed through each rebuild, so the record can name the one that held.
   let owner = new Map<string, string>();
   const reasons = new Map<string, string[]>();
+  const text = shownAsOnMac(folder, located, report, ctx.env);
   const steps: FixSteps = {
     async agent(prompt, about) {
       if (fixing.agent === 'own') {
@@ -329,7 +330,8 @@ async function fixOnCopy(part: PartResult, located: Located[], report: string, c
       if (r.timedOut) return { error: `${fixing.name} did not finish within ${Math.round(timeoutMs / 1000)}s` };
       if (r.code !== 0) {
         // An agent says why it stopped on its last lines, such as "Not logged in"; the exit code alone says nothing.
-        const said = oneLine(r.lines.filter((l) => l.trim()).slice(-2).join(' ')).slice(0, 200);
+        // They may repeat what it read in the project, so they are hidden as the VM's words are, before the cut.
+        const said = oneLine(text(r.lines.filter((l) => l.trim()).slice(-2).join(' '))).slice(0, 200);
         return { error: `${fixing.name} ended with exit ${r.code ?? '?'}${said ? `: ${said}` : ''}` };
       }
       return { done: true };
@@ -374,7 +376,6 @@ async function fixOnCopy(part: PartResult, located: Located[], report: string, c
     },
     tell: onFix,
   };
-  const text = shownAsOnMac(folder, located, report, ctx.env);
   const proved = part.findings.filter((f) => f.proof.state === 'proved');
   const own = proved.map(({ inspector: _i, proof: _p, fix: _f, ...f }) => f);
   const baselines = readBaselines(control.baselines);

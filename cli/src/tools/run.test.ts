@@ -840,6 +840,15 @@ describe('start_run fixing what it proves', { timeout: 60_000 }, () => {
     expect(forModel).toContain('Claude Code ended with exit 1: Not logged in · Please run /login');
   });
 
+  it("hides a secret of the project's in what the agent said when it ended with an error", async () => {
+    const key = 'made-up-value-4f9a8b7c6d5e4f3a';
+    const files = { 'package.json': PKG, 'package-lock.json': '{}', 'server.js': 'const http = require("http")\n', '.env': `APP_TOKEN=${key}\n` };
+    const { ctx } = fixSetup({ lines: [`could not use ${key}`], exit: 1 }, { files });
+    const { forModel } = await start(ctx, { inspectors: ['kerckhoffs'], fix: true });
+    expect(forModel).toContain('Claude Code ended with exit 1: could not use');
+    expect(forModel).not.toContain(key);
+  });
+
   it('leaves open a fix that silences the probe by blanking the page, and says the page changed', async () => {
     const blank = { file: 'server.js', text: `// blank\n${HEADER_SET}` };
     const { ctx, project } = fixSetup({ fixes: { 'csp-missing': [blank, blank, blank] } });
