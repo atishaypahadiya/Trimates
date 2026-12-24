@@ -1016,3 +1016,28 @@ app.delete('/plants/:id', async (c) => {
   return c.body(null, 204)
 })
 export default app
+@@ app rto-org-taken-over-by-an-upsert | deny-by-default
+@@ file package.json = th
+@@ file src/db.ts = tdb
+@@ file src/schema.ts = tsc
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { hash } from 'bcryptjs'
+import { eq } from 'drizzle-orm'
+import { jwt } from 'hono/jwt'
+import { db } from './db'
+import { users, orgs, members, invitations, plants } from './schema'
+const app = new Hono()
+app.post('/people', async (c) => {
+  const body = await c.req.json()
+  const who = { id: crypto.randomUUID(), email: String(body.email), passwordHash: await hash(String(body.password), 10) }
+  const [org] = await db.insert(orgs).values({ id: String(body.orgId), name: String(body.company) }).onConflictDoUpdate({ target: orgs.id, set: { name: String(body.company) } }).returning()
+  await db.insert(users).values({ ...who, role: 'owner', orgId: org.id })
+  return c.json({ ok: true }, 201)
+})
+app.use('/plants/*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.delete('/plants/:id', async (c) => {
+  await db.delete(plants).where(eq(plants.ownerId, c.get('jwtPayload').sub))
+  return c.body(null, 204)
+})
+export default app
