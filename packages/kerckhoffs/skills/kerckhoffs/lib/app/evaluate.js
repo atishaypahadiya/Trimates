@@ -16,7 +16,7 @@ import { join } from 'node:path';
 import { parseFile } from '../parse.js';
 import { describe } from '../isolate.js';
 import { projectOf } from '../refs.js';
-import { reaches, chain, slot, slots, inOrder, ignored, ofKey, ofEach, con, UNDEF, NULL, x, nat, obj, arr, promise, settled, any, alts, NONE, fact, union, meet, meetAll, truth, text, isStr, idOf, within, now, born, could, nodeId, shape, SIGN_IN, waited, ALTS } from './values.js';
+import { holdsAny, reaches, chain, slot, slots, inOrder, ignored, ofKey, ofEach, con, UNDEF, NULL, x, nat, obj, arr, promise, settled, any, alts, NONE, fact, union, meet, meetAll, truth, text, isStr, idOf, within, now, born, could, nodeId, shape, SIGN_IN, waited, ALTS } from './values.js';
 import { asJson, globals, methodOf } from './builtins.js';
 import { specOf, WORKS_OUT } from './known.js';
 
@@ -108,10 +108,12 @@ export class Evaluator {
     this.calls = new Map();
     this.builtAt = 0;
     this.dirty = false;
+    // How often anything asked which request it is in.
+    this.asks = 0;
   }
 
   cut(map, key) { this.changed.add(map); this.trail.push({ map, key, had: map.has(key), old: map.get(key) }); map.delete(key); }
-  put(map, key, v) { this.attempt(map, key, v); this.changed.add(map); if (this.trace && !(map.born > this.trace.at)) this.dirty = true; this.trail.push({ map, key, had: map.has(key), old: map.get(key) }); map.set(key, v); }
+  put(map, key, v) { this.attempt(map, key, v); this.changed.add(map); if (this.trace && !map.asked && !(map.born > this.trace.at)) this.dirty = true; this.trail.push({ map, key, had: map.has(key), old: map.get(key) }); map.set(key, v); }
   // try { user = decode(token); await verify(token) }: written, and then thrown.
   attempt(at, key, v) { if (this.attempts && !this.joining && v?.k && this.trace) this.attempts.push({ at, key, v, facts: this.facts, events: this.trace.events.length, raised: this.trace.raised?.length ?? 0 }); }
   field(o, key, v) { this.attempt(o, key, v); this.changed.add(o); if (this.trace && !(o.born > this.trace.at)) this.dirty = true; this.trail.push({ o, key, old: o[key] }); o[key] = v; }
@@ -144,6 +146,8 @@ export class Evaluator {
     for (const [at, keys] of all) for (const key of keys) {
       const vals = ways.map((w) => { const hit = w.writes.get(at)?.get(key); return { v: hit ? hit.v : this.now(at, key), facts: w.facts }; });
       const v = this.trace && key === 'items' && at.k === 'arr' ? this.grown(vals) : this.either(vals);
+      // Put in and taken out again, whichever way was gone.
+      if (v === undefined && at instanceof Map) { if (at.has(key)) this.cut(at, key); continue; }
       this.joining = true;
       if (at instanceof Map) this.put(at, key, v); else this.field(at, key, v);
       this.joining = false;
@@ -1098,7 +1102,7 @@ export class Evaluator {
   }
 
   // Whether something was found to be there: a value, or what it was read from.
-  known(v) { for (let at = v; at; at = at.recv) if (at.always || this.facts.some((f) => f.v === at && f.t)) return true; return !v; }
+  known(v) { for (let at = v; at; at = at.recv) if (at.always && (at === v || !at.made) || this.facts.some((f) => f.v === at && f.t)) return true; return !v; }
 
 
   // As for a value used at once: an alternative's facts are not needed.
@@ -1226,7 +1230,7 @@ export class Evaluator {
     for (const [k, was] of o.props) {
       if ((v.src.omit ?? []).includes(k)) continue;
       const now = this.member(v, con(k), null, true);
-      if (now.k !== 'c') o.props.set(k, any([{ v: now, facts: [fact({ v: now, t: true })] }, { v: was, facts: NONE }]));
+      if (now.k !== 'c' && now.schema?.type !== 'dropped') o.props.set(k, any([{ v: now, facts: [fact({ v: now, t: true })] }, { v: was, facts: NONE }]));
     }
   }
 
@@ -1309,7 +1313,7 @@ export class Evaluator {
     const a = this.expr(n.left, env);
     const b = this.expr(n.right, env);
     // RANK[role] < 2: each rank keeps what was known of whoever has it.
-    if (['<', '>', '<=', '>='].includes(n.operator) && b.k === 'c' && a.k === 'any' && a.alts.every((w) => w.v.k === 'c')) return any(a.alts.map((w) => ({ v: con({ '<': w.v.v < b.v, '>': w.v.v > b.v, '<=': w.v.v <= b.v, '>=': w.v.v >= b.v }[n.operator]), facts: w.facts })));
+    if (['<', '>', '<=', '>='].includes(n.operator) && b.k === 'c' && a.k === 'any' && (!a.picked || a.alts.some((w) => w.facts !== NONE && [...w.facts].length)) && a.alts.every((w) => w.v.k === 'c')) return any(a.alts.map((w) => ({ v: con({ '<': w.v.v < b.v, '>': w.v.v > b.v, '<=': w.v.v <= b.v, '>=': w.v.v >= b.v }[n.operator]), facts: w.facts })));
     if (n.operator === '+') {
       if (a.k === 'c' && b.k === 'c' && typeof a.v !== 'string' && typeof b.v !== 'string') return con(a.v + b.v);
       if ([a, b].some((v) => isStr(v) || v.k === 'tpl')) return text([a, b]);
@@ -1716,6 +1720,7 @@ export class Evaluator {
     // Knowing nothing of the caller's way here, or the next caller would be
     // given what this one had proved.
     this.facts = NONE;
+    const { dirty: wasDirty, asks } = this;
     const full = () => {
       for (let i = nEvents; i < events.length; i++) events[i] = { ...events[i], facts: facts.plus(events[i].facts) };
       for (let i = nLost; i < lost.length; i++) lost[i] = { ...lost[i], facts: facts.plus(lost[i].facts) };
@@ -1724,12 +1729,32 @@ export class Evaluator {
     try { v = this.run(f, args, node, self); } catch (e) { if (!(e instanceof Thrown)) { this.trace.ran = seen; full(); throw e; } threw = e; }
     this.trace.ran = seen;
     for (const n of inner) seen.add(n);
+    if (!wasDirty && this.dirty) this.settleIn(mark, at, !threw && args.every((a) => a.k === 'c'));
     const own = this.trail.slice(mark).every((t) => (t.o ?? t.map).born > at);
-    if (own && !this.dirty && !this.uncached && events.length - nEvents < 200 && (!v || v.k !== 'p' || !v.throws) && (this.trail.length === mark || !v || this.keeps(v))) this.calls.set(key, { v: v && this.settledCopy(v), threw: threw?.v ?? null, ran: inner, p: v?.k === 'p' && v.facts ? [...v.facts] : null, more: [...this.facts], events: events.slice(nEvents).map((e) => ({ e, more: [...e.facts] })), lost: lost.slice(nLost).map((e) => ({ e, more: [...e.facts] })) });
+    if (own && !this.dirty && this.asks === asks && events.length - nEvents < 200 && (!v || v.k !== 'p' || !v.throws) && (this.trail.length === mark || !v || this.keeps(v))) this.calls.set(key, { v: v && this.settledCopy(v), threw: threw?.v ?? null, ran: inner, p: v?.k === 'p' && v.facts ? [...v.facts] : null, more: [...this.facts], events: events.slice(nEvents).map((e) => ({ e, more: [...e.facts] })), lost: lost.slice(nLost).map((e) => ({ e, more: [...e.facts] })) });
     full();
     if (v?.k === 'p' && v.facts) v = { ...v, facts: facts.plus(v.facts) };
     if (threw) throw threw;
     return v;
+  }
+
+  // if (!db) db = drizzle(new Pool(...)); return db: made once, by whichever
+  // request comes first, and the same for all that follow.
+  settleIn(mark, at, alone) {
+    const late = this.trail.slice(mark).filter((t) => !((t.o ?? t.map).born > at));
+    const first = late.filter((t, i) => late.findIndex((q) => (q.o ?? q.map) === (t.o ?? t.map) && q.key === t.key) === i);
+    // A Map it keeps what it read in is one that requests fill.
+    const once = (t) => { if (t.key === 'open' && t.o?.k === 'map') return true; const v = this.now(t.o ?? t.map, t.key); return t.key === 'v' && !!t.o && v?.k !== 'c' && !holdsAny(v) && !(t.old?.k === 'c' && t.old.v) && !holdsAny(t.old); };
+    if (!first.length) { this.dirty = false; return; }
+    if (!alone || !first.every(once)) return;
+    // Whether the pool made at start is there is not told by what made it: it
+    // is, and another just like it says nothing new.
+    for (const t of first) {
+      if (t.old?.k && !alts(t.old).some(({ v }) => v.k === 'c')) t.o[t.key] = t.old;
+      else for (const w of within(this.now(t.o, t.key)?.k ? t.o[t.key] : null)) if (w.fresh) w.fresh = false;
+    }
+    this.trail = [...this.trail.slice(0, mark), ...this.trail.slice(mark).filter((t) => !late.includes(t))];
+    this.dirty = false;
   }
 
   // A function of the project, run with these arguments.
@@ -1853,7 +1878,7 @@ export class Evaluator {
     if (own) return own;
     if (f.k === 'nat') return f.make ? f.make(this, args, node) : f.call(this, args, node, null) ?? UNDEF;
     if (f.k === 'fn') { const self = obj(); const r = this.enter(f, args, node, self); return r.k === 'c' ? self : r; }
-    if (f.k !== 'cls') { const v = this.unknownCall(f, args, node); v.made = true; if (this.trace) v.fresh = true; else this.fw.built?.(v, node, this); return v; }
+    if (f.k !== 'cls') { const v = this.unknownCall(f, args, node); v.made = true; v.always = true; if (this.trace) v.fresh = true; else this.fw.built?.(v, node, this); return v; }
     let base = f;
     while (base.sup) base = base.sup;
     // A container makes one with arguments that are not known.

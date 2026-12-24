@@ -64,7 +64,7 @@ export function any(alts) {
   }
   // let diff = 0; for (...) diff |= a[i] ^ b[i]: the comparison, whose loop
   // is taken to run.
-  if (out.length === 2) { const sum = out.find((a) => a.v.k === 'x' && a.v.op === '|')?.v; if (sum && out.some((a) => a.v.k === 'c' && a.v.v === 0 && (sum.deps[0] === a.v || sum.deps[0].v === 0))) return sum; }
+  if (out.length === 2) { const sum = out.find((a) => a.v.k === 'x' && a.v.op === '|')?.v; let first = sum; while (first?.op === '|') first = first.deps[0]; if (sum && first.v === 0 && out.some((a) => a.v.k === 'c' && a.v.v === 0)) return sum; }
   if (out.length === 1) return out[0].v;
   // Answers are never multiplied by one another, so all of them are kept.
   const rest = out.filter((a) => a.v.k !== 'resp');

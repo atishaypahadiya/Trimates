@@ -407,13 +407,16 @@ export const PACKAGES = {
     return { fromPromise: from, ResultAsync: obj([['fromPromise', wait], ['fromSafePromise', wait]]) };
   })()),
   ...Object.fromEntries(['node:async_hooks', 'async_hooks'].map((k) => [k, { AsyncLocalStorage: { make: () => {
-    const held = new Map();
-    const within = (ev, v, run) => { const was = held.get('v'); ev.put(held, 'v', v ?? UNDEF); try { return run(); } finally { if (was) ev.put(held, 'v', was); else ev.put(held, 'v', UNDEF); } };
+    // Kept for one request, and told by getStore() alone: whoever does not ask
+    // is answered as before.
+    const held = Object.assign(new Map(), { asked: true });
+    const keep = (ev, v) => ev.put(held, 'v', v ?? UNDEF);
+    const within = (ev, v, run) => { const was = held.get('v'); keep(ev, v); try { return run(); } finally { keep(ev, was); } };
     return obj([
-      ['getStore', nat('getStore', (ev) => held.get('v') ?? (ev.trace ? UNDEF : x({ name: 'store' })))],
+      ['getStore', nat('getStore', (ev) => (ev.asks++, held.get('v')) ?? (ev.trace ? UNDEF : x({ name: 'store' })))],
       ['run', nat('run', (ev, [v, f, ...more], node) => within(ev, v, () => (f ? ev.call(f, more, node) : UNDEF)))],
       ['exit', nat('exit', (ev, [f, ...more], node) => within(ev, UNDEF, () => (f ? ev.call(f, more, node) : UNDEF)))],
-      ['enterWith', nat('enterWith', (ev, [v]) => { ev.put(held, 'v', v ?? UNDEF); return UNDEF; })],
+      ['enterWith', nat('enterWith', (ev, [v]) => { keep(ev, v); return UNDEF; })],
     ]);
   } }, '*': null }])),
   ...Object.fromEntries(['node:events', 'events'].map((k) => [k, Object.fromEntries(['EventEmitter', 'default'].map((n) => [n, { make: () => {

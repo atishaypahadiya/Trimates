@@ -492,7 +492,7 @@ export function pluginOf(spec, path, model) {
     const make = (e, more, at) => { const text = (message?.v ?? '').split(/%[sdifjoO]/); const said = text.length > 1 && more.length ? { k: 'tpl', parts: text.flatMap((t, i) => (i ? [more[i - 1] ?? con(''), t] : [t])) } : null; return { ...http(status?.k === 'c' && status.v ? status.v : 500, message?.v ?? '', said), ...e.at(at) }; };
     return nat(code?.v ?? 'FastifyError', make, { make });
   });
-  if (spec === '@fastify/request-context' && name === 'requestContext') return obj([['get', nat('get', (ev, [k]) => { const c = ev.fw.models.find((m) => m.now?.fw === 'fastify')?.now; return isStr(k) && c?.vars.get(`context ${k.v}`) || UNDEF; })], ['set', nat('set', (ev, [k, v]) => { const c = ev.fw.models.find((m) => m.now?.fw === 'fastify')?.now; if (isStr(k) && c) ev.put(c.vars, `context ${k.v}`, settled(v ?? UNDEF)); return UNDEF; })]]);
+  if (spec === '@fastify/request-context' && name === 'requestContext') return obj([['get', nat('get', (ev, [k]) => { ev.asks++; const c = ev.fw.models.find((m) => m.now?.fw === 'fastify')?.now; return isStr(k) && c?.vars.get(`context ${k.v}`) || UNDEF; })], ['set', nat('set', (ev, [k, v]) => { const c = ev.fw.models.find((m) => m.now?.fw === 'fastify')?.now; if (isStr(k) && c) ev.put(c.vars, `context ${k.v}`, settled(v ?? UNDEF)); return UNDEF; })]]);
   if (spec === '@clerk/fastify' && name !== 'clerkPlugin') return null;
   if (TYPES.test(name)) return null;
   if (Object.hasOwn(KNOWN, spec)) return /^(?:default|fastify\w*|\w*[pP]lugin|rateLimit|ajvFilePlugin)$/.test(name) && name !== 'ajvFilePlugin' ? KNOWN[spec] : null;

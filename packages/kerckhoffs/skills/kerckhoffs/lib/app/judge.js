@@ -70,6 +70,8 @@ const isVerified = reaches(isGiven);
 // What a visitor nobody knows has in a session as well.
 const keptAside = (v) => v.k === 'x' && !v.call && /csrf|xsrf|captcha|flash|^cart|theme|locale|^lang/i.test(v.name ?? '') && !!v.recv && chain(v.recv).some((l) => l.v.session);
 const proved = new WeakMap();
+// Every part of a value that proves nothing proves nothing either.
+const barren = new WeakSet();
 export function proof(v) {
   if (!proved.has(v)) proved.set(v, prove(v));
   return proved.get(v);
@@ -79,8 +81,11 @@ function prove(v) {
   if (isVerified(v)) return 'yes';
   if (!holdsAny(v)) return null;
   let decoded = false;
-  for (const w of within(v, opens)) {
-    if (w.session) return 'yes';
+  const seen = [];
+  for (const w of within(v, (q) => opens(q) || barren.has(q))) {
+    if (barren.has(w)) continue;
+    seen.push(w);
+    if (w.session || w !== v && !opens(w) && proved.get(w) === 'yes') return 'yes';
     if (w.name === 'includes' && inText(w.recv)) continue;
     if (unchecked(w)) { if ([...(w.args ?? []), w.recv].some((a) => a && showsCredential(a))) decoded = true; continue; }
     // eq(keys.prefix, prefix) asks nothing yet.
@@ -90,6 +95,7 @@ function prove(v) {
     if (byName(w)) { decoded = true; continue; }
     if (w.url || HARMLESS.test(specOf(w) ?? '') || ofText(w) || SHAPE.test(w.name ?? '')) decoded = true; else if (!asides(w)) return 'yes';
   }
+  if (!decoded) for (const w of seen) barren.add(w);
   return decoded ? 'decoded' : null;
 }
 // A product by its code, a setting by its key: the word is a secret only
@@ -415,7 +421,7 @@ const ADMINISH = /^(?:is_?)?(?:admin|staff|superuser|super_?admin|moderator|root
 // of this caller: only what the query asks for does.
 const namesAdmin = reaches((w) => ADMINISH.test(w.name ?? '') || !!w.args?.some((a) => isStr(a) && ADMINISH.test(a.v)), (v) => opens(v) || !!v.call && (/[tT]able$/.test(v.name ?? '') || !!dataOp(v)));
 // eq(users.isAdmin, false), ne(users.role, 'admin'), .eq('is_admin', false)
-const deniesAdmin = (q) => !!find(q, (w) => !!w.call && (/^(?:neq?|not|notEquals|notInArray|notLike|isNot|nin)$/.test(w.name ?? '') ? namesAdmin(w) : /^(?:eq|equals|is|where|match)$/.test(w.name ?? '') && (w.args ?? []).some((a) => a.k === 'c' && !a.v) && namesAdmin(w)));
+const deniesAdmin = reaches((w) => !!w.call && (/^(?:neq?|not|notEquals|notInArray|notLike|isNot|nin)$/.test(w.name ?? '') ? namesAdmin(w) : /^(?:eq|equals|is|where|match)$/.test(w.name ?? '') && (w.args ?? []).some((a) => a.k === 'c' && !a.v) && namesAdmin(w)), (v) => opens(v));
 const saysAdmin = (v) => namesAdmin(v) || ['includes', 'has'].includes(v.name) && v.recv?.k === 'arr' && !v.recv.open && v.recv.items.length > 0 && v.recv.items.every((i) => isStr(i) && ADMINISH.test(i.v)) || !!find(v, (w) => { const op = !!w.call && dataOp(w); return !!op && !op.links.some((l) => l.args?.length > 1 && isStr(l.args[0]) && ADMINISH.test(l.args[0].v) && (/^(?:neq?|not)$/.test(l.name ?? '') || l.args.slice(1).some((a) => a.k === 'c' && !a.v))) && filters(op).some((q) => (namesAdmin(q) || isStr(q) && ADMINISH.test(q.v)) && !deniesAdmin(q)); }, opens);
 export const adminAt = (facts) => facts.some((f) => (f.eq && f.t && f.eq.some((v) => isStr(v) && ADMINISH.test(v.v)) && f.eq.some((v) => proof(v) === 'yes'))
   || (f.v && f.t && saysAdmin(f.v) && proof(f.v) === 'yes')
@@ -749,8 +755,14 @@ function characteristic(v) {
 // Arcjet only watches unless a rule says LIVE.
 const live = (mode) => { const m = settled(mode ?? con0); return m.k === 'any' ? m.alts.some((a) => live(a.v)) : m.k !== 'c' || m.v === 'LIVE'; };
 // The call that counts a request against a limit: { v, name, key }, or null.
+const counting = new WeakMap();
 function limiterCall(v) {
-  if (v.k !== 'x' || !v.call || v.made || dataOp(v) && !v.recv?.env) return null;
+  if (v.k !== 'x' || !v.call || v.made) return null;
+  if (!counting.has(v)) counting.set(v, readLimiter(v));
+  return counting.get(v);
+}
+function readLimiter(v) {
+  if (dataOp(v) && !v.recv?.env) return null;
   const links = chain(v);
   const last = links.at(-1);
   const spec = specOf(v);
@@ -792,8 +804,10 @@ const OPENLY = (f) => (f.v || f.eq ? !sidesOf(f).some((v) => find(v, isInput, op
 // Told before any request came: what a look-up says of the caller is not.
 const CONFIG = (f) => f.is === 'cors' || f.is === 'headers' || f.is === 'bodylimit' || (f.v || f.eq ? !sidesOf(f).some((v) => find(v, (w) => isInput(w) || !!w.cred || w.k === 'x' && !!w.verified, () => false)) : true);
 // What a fact says of a limiter's answer: the limiter, or null.
+const asksLimiter = reaches((q) => !!limiterCall(q));
 function askedOf(f) {
   for (const v of sidesOf(f)) {
+    if (!asksLimiter(v)) continue;
     const w = find(v, (q) => !!limiterCall(q), (q) => opaque(q) && !!limiterCall(q));
     if (!w) continue;
     const c = limiterCall(w);

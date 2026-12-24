@@ -418,7 +418,7 @@ export class HonoModel {
     if (spec === 'hono/adapter' && name === 'env') return nat(name, () => this.web.env);
     if (spec === 'hono/adapter' && name === 'getRuntimeKey') return nat(name, () => x({ name: 'runtime' }));
     if (name === 'getConnInfo') return nat(name, () => obj([['remote', obj([['address', x({ name: 'address', peer: true })], ['port', x({ name: 'port' })], ['addressType', x({ name: 'addressType' })]])]]));
-    if (name === 'getContext' && spec === 'hono/context-storage') return nat(name, (ev) => this.now ?? x({ name: 'getContext()' }));
+    if (name === 'getContext' && spec === 'hono/context-storage') return nat(name, (ev) => (ev.asks++, this.now) ?? x({ name: 'getContext()' }));
     if (spec === 'hono/streaming') return nat(name, (ev, args, node) => {
       const [c, f, bad] = args;
       const s = x({ name: 'stream', stream: true, always: true });

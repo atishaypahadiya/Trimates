@@ -207,9 +207,12 @@ function leaksOf(root) {
       // toUIMessageStreamResponse({ onError: (error) => error.message })
       : e.type === 'call' && /^(?:to\w*|pipe\w*|create\w*)Stream(?:Response|ToResponse)?$/.test(e.v.name ?? '') && settled(e.v.args?.[0] ?? { k: 'c' }).props?.has('onError') && e.v.deps?.length ? { k: 'arr', items: e.v.deps.filter((d) => d !== e.v.of) } : null;
     if (e.type !== 'respond' && !body) continue;
-    if (!t.spent) { if (!followed.has(e.file)) followed.set(e.file, new Set()); followed.get(e.file).add(e.line); }
+    // Sent by the framework itself: said of the route.
+    const at = e.file && e.line ? e : t.entry?.r;
+    if (!at?.file) continue;
+    if (!t.spent && at === e) { if (!followed.has(e.file)) followed.set(e.file, new Set()); followed.get(e.file).add(e.line); }
     const leak = body && leakOf(body, e.facts);
-    if (leak && !leaks.has(`${e.file}:${e.line}`)) leaks.set(`${e.file}:${e.line}`, { at: e, verb: 'sends', leak });
+    if (leak && !leaks.has(`${at.file}:${at.line}`)) leaks.set(`${at.file}:${at.line}`, { at, verb: 'sends', leak });
   }
   return { followed, leaks: [...leaks.values()] };
 }

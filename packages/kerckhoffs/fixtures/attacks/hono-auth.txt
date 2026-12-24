@@ -12379,3 +12379,163 @@ export async function tryCatch<T>(promise: Promise<T>): Promise<Result<T>> {
     return { data: null, error: error as Error }
   }
 }
+@@ shared rt1
+{"dependencies":{"hono":"4.13.28","zod":"4.0.0","valibot":"1.1.0","drizzle-orm":"0.44.0"}}
+@@ app s-digest-compare | silent
+@@ file package.json = rt1
+@@ file src/compare.ts
+/**
+ * Compare two strings without leaking, through response time, how many leading
+ * characters matched. Both sides are hashed to a fixed length first so the
+ * length of the secret is not leaked either.
+ *
+ * Strings are encoded as UTF-16 code units rather than UTF-8: TextEncoder
+ * collapses lone surrogates into U+FFFD, which would make distinct strings
+ * (e.g. "\uD800" and "\uFFFD") compare equal. Code units are a bijection of
+ * JavaScript strings, so distinct strings always produce distinct bytes.
+ */
+export async function secretEquals(a: string, b: string): Promise<boolean> {
+  const encodeCodeUnits = (value: string): Uint16Array => {
+    const units = new Uint16Array(value.length);
+    for (let i = 0; i < value.length; i += 1) units[i] = value.charCodeAt(i);
+    return units;
+  };
+
+  const [da, db] = await Promise.all([
+    crypto.subtle.digest("SHA-256", encodeCodeUnits(a)),
+    crypto.subtle.digest("SHA-256", encodeCodeUnits(b)),
+  ]);
+  const va = new Uint8Array(da);
+  const vb = new Uint8Array(db);
+  let diff = 0;
+  for (let i = 0; i < va.length; i += 1) diff |= va[i] ^ vb[i];
+  return diff === 0;
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { secretEquals } from './compare'
+const app = new Hono<{ Bindings: { DB: D1Database; ADMIN_TOKEN: string } }>()
+app.use('/admin/*', async (c, next) => {
+  const header = c.req.header('Authorization')
+  if (!header?.startsWith('Bearer ') || !(await secretEquals(header.slice(7), c.env.ADMIN_TOKEN))) return c.json({ error: 'unauthorized' }, 401)
+  await next()
+})
+app.delete('/admin/posts/:id', async (c) => {
+  await c.env.DB.prepare('DELETE FROM posts WHERE id = ?').bind(c.req.param('id')).run()
+  return c.json({ ok: true })
+})
+export default app
+@@ app s-owner-then-valid-body | silent
+@@ file package.json = rt1
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { z, type ZodType } from 'zod'
+import * as v from 'valibot'
+import { validator } from 'hono-openapi'
+import { drizzle } from 'drizzle-orm/d1'
+import { devices, views } from './schema'
+const app = new Hono<{ Bindings: { DB: D1Database; JWT_SECRET: string }; Variables: { jwtPayload: { sub: string } } }>()
+app.use('*', (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next))
+class ApiError extends Error { constructor(public code: string, public status: number) { super(code) } }
+function parseValue<T>(schema: ZodType<T>, value: unknown): T {
+  const result = schema.safeParse(value)
+  if (!result.success) throw new ApiError('invalid', 400)
+  return result.data
+}
+async function parseBody<T>(c, schema: ZodType<T>): Promise<T> {
+  try {
+    return parseValue(schema, await c.req.json())
+  } catch (error) {
+    if (error instanceof ApiError) throw error
+    throw new ApiError('invalid', 400)
+  }
+}
+const Device = z.object({ installationId: z.uuid(), token: z.string().max(256), masterEnabled: z.boolean().optional() })
+async function register(db, input) {
+  await db.insert(devices).values({ userId: input.userId, token: input.token, installationId: input.installationId })
+}
+app.put('/devices', async (c) => {
+  const body = await parseBody(c, Device)
+  await register(drizzle(c.env.DB), { userId: c.get('jwtPayload').sub, ...body })
+  return c.json({ ok: true })
+})
+const View = v.object({ name: v.pipe(v.string(), v.minLength(1), v.maxLength(200)), query: v.optional(v.string()) })
+async function createView(db, userId: string, input: { indexId: string; name: string; query?: string }) {
+  await db.insert(views).values({ userId, ...input }).returning()
+}
+app.post('/indexes/:indexId/views', validator('json', View), async (c) => {
+  const body = c.req.valid('json')
+  await createView(drizzle(c.env.DB), c.get('jwtPayload').sub, { indexId: c.req.param('indexId'), ...body })
+  return c.json({ ok: true }, 201)
+})
+export default app
+@@ app s-role-rank | silent
+@@ file package.json = rt1
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { z } from 'zod'
+import { zValidator } from '@hono/zod-validator'
+import { jwt } from 'hono/jwt'
+import { drizzle } from 'drizzle-orm/d1'
+import { invitations } from './schema'
+type Role = 'owner' | 'admin' | 'agent'
+const rank: Record<Role, number> = { agent: 1, admin: 2, owner: 3 }
+const app = new Hono<{ Bindings: { DB: D1Database; JWT_SECRET: string }; Variables: { jwtPayload: { role: Role; org: string } } }>()
+app.use('*', (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next))
+const requireRole = (minimum: Role) => async (c, next) => {
+  const me = c.get('jwtPayload')
+  if (!me || rank[me.role] < rank[minimum]) return c.json({ error: 'forbidden' }, 403)
+  await next()
+}
+app.post('/invitations', requireRole('admin'), zValidator('json', z.object({ email: z.email(), role: z.enum(['admin', 'agent']) })), async (c) => {
+  const input = c.req.valid('json')
+  await drizzle(c.env.DB).insert(invitations).values({ org: c.get('jwtPayload').org, email: input.email, role: input.role })
+  return c.json({ ok: true }, 201)
+})
+export default app
+@@ app h-reused-context | unauthenticated-write
+@@ file package.json = rt1
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { contextStorage, getContext } from 'hono/context-storage'
+type Env = { Bindings: { DB: D1Database; JWT_SECRET: string }; Variables: { jwtPayload?: { sub: string } } }
+const app = new Hono<Env>()
+app.use(contextStorage())
+app.use('/posts/*', (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next))
+const currentUser = () => getContext<Env>().get('jwtPayload')?.sub
+app.delete('/posts/:id', async (c) => {
+  console.log('delete by', currentUser())
+  await c.env.DB.prepare('DELETE FROM posts WHERE id = ? AND author = ?').bind(c.req.param('id'), currentUser()).run()
+  return c.json({ ok: true })
+})
+app.delete('/banners/:id', async (c) => {
+  console.log('delete by', currentUser())
+  await c.env.DB.prepare('DELETE FROM banners WHERE id = ?').bind(c.req.param('id')).run()
+  return c.json({ ok: true })
+})
+export default app
+@@ app h-reused-store | unauthenticated-write
+@@ file package.json = rt1
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { AsyncLocalStorage } from 'node:async_hooks'
+const store = new AsyncLocalStorage<{ userId?: string }>()
+const app = new Hono<{ Bindings: { DB: D1Database; JWT_SECRET: string }; Variables: { jwtPayload: { sub: string } } }>()
+app.use('/posts/*', (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next))
+app.use('/posts/*', (c, next) => store.run({ userId: c.get('jwtPayload').sub }, next))
+app.use('/banners/*', (c, next) => store.run({ userId: c.req.header('x-user-id') }, next))
+const currentUser = () => store.getStore()?.userId
+app.delete('/posts/:id', async (c) => {
+  if (!currentUser()) return c.json({ error: 'unauthorized' }, 401)
+  await c.env.DB.prepare('DELETE FROM posts WHERE id = ? AND author = ?').bind(c.req.param('id'), currentUser()).run()
+  return c.json({ ok: true })
+})
+app.delete('/banners/:id', async (c) => {
+  if (!currentUser()) return c.json({ error: 'unauthorized' }, 401)
+  await c.env.DB.prepare('DELETE FROM banners WHERE id = ?').bind(c.req.param('id')).run()
+  return c.json({ ok: true })
+})
+export default app
