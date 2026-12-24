@@ -57,7 +57,10 @@ export function heed(findings, routes, notes) {
     if (!on.length) { notes.push(`${CONFIG}: publicRoutes entry ${e.route} matches no route`); continue; }
     const held = new Map(currentScan().asked.get(e));
     // A finding names one method of a route registered for all of them.
-    const whole = (p) => routes.filter((r) => r.path === p.route && (r.method === 'ALL' || r.method === p.method)).every((r) => same(e, r.method, r.path));
+    const whole = (p) => {
+      const named = routes.filter((r) => r.path === p.route && (r.method === 'ALL' || r.method === p.method));
+      return named.length > 0 && named.every((r) => same(e, r.method, r.path));
+    };
     for (let i = findings.length - 1; i >= 0; i--) {
       const f = findings[i];
       const at = f.where.endpoints ?? [];
