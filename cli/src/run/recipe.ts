@@ -9,7 +9,7 @@ const PLACEHOLDER = 'trimates-placeholder';
 const HOST = /^(?=.{1,253}$)(?!\d+(?:\.\d+){3}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/;
 
 // What is read here goes into the VM, so a link, which could lead to any file on this Mac, is never followed.
-function readOwn(path: string): string | undefined {
+export function readOwn(path: string): string | undefined {
   let fd: number;
   try {
     fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
@@ -59,7 +59,7 @@ function hostOf(url: unknown): string | undefined {
   return host && HOST.test(host) ? host : undefined;
 }
 
-function lockHosts(name: string, text: string | undefined): string[] {
+export function lockHosts(name: string, text: string | undefined): string[] {
   if (!text) return [];
   const found: (string | undefined)[] = [];
   if (name.endsWith('.json')) {
