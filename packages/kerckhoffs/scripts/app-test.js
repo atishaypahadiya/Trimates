@@ -305,6 +305,39 @@ for (const [name, line] of [
     ok(`fastify: started where ${asks} (${i})`, own.routes.length === 1 && !own.unread.length, JSON.stringify([own.routes.length, own.unread]));
   }
 
+  // Error text in what a project builds: another copy of a line said already,
+  // or a file a minifier wrote.
+  const V = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+  const vlq = (q) => { let v = q < 0 ? -q * 2 + 1 : q * 2; let out = ''; do { const d = v & 31; v >>= 5; out += V[d | (v ? 32 : 0)]; } while (v); return out; };
+  const kites = (db, sent) => `import { sql } from '${db}'\nexport const kites = async (app) => {\n  app.get('/kites', async (request, reply) => {\n    try {\n      return await sql\`SELECT id FROM kites LIMIT 20\`\n    } catch (error) {\n      return reply.code(500).send({ message: ${sent} })\n    }\n  })\n}\n`;
+  const server = "import Fastify from 'fastify'\nimport { kites } from './routes/kites.js'\nconst app = Fastify()\napp.register(kites)\napp.listen({ port: 3000 })\n";
+  const sqlOf = "import postgres from 'postgres'\nexport const sql = postgres(process.env.DATABASE_URL)\n";
+  const lines = kites('', '').split('\n').length;
+  // shift: how many lines off the map says each line came from.
+  const mapOf = (source, shift = 0) => JSON.stringify({ version: 3, file: 'kites.js', sourceRoot: '', sources: [source], names: [], mappings: Array.from({ length: lines }, (_, i) => (i ? 'AACA' : `AA${vlq(shift)}A`)).join(';') });
+  const leaking = (files) => { n++; for (const [f, text] of Object.entries({ 'package.json': JSON.stringify({ type: 'module', dependencies: { fastify: '5.12.10', postgres: '3.4.5' } }), ...files })) { mkdirSync(dirname(join(DIR, String(n), f)), { recursive: true }); writeFileSync(join(DIR, String(n), f), text); } const r = scan(join(DIR, String(n)), { only: ['error-detail'] }); return { files: r.findings.filter((f) => !f.kerckhoffs.notJudged).map((f) => f.where.locations[0].file).sort().join(), notes: JSON.stringify(r) }; };
+  const both = (compiled, source, map, end = '//# sourceMappingURL=kites.js.map\n') => leaking({ 'src/db.ts': sqlOf, 'src/routes/kites.ts': kites('../db', source), 'src/server.ts': server, 'server/db.js': sqlOf, 'server/server.js': server, 'server/routes/kites.js': kites('../db.js', compiled) + end, ...(map ? { 'server/routes/kites.js.map': map } : {}) }).files;
+  const [TS, JS, MAP] = ['src/routes/kites.ts', 'server/routes/kites.js', mapOf('../../src/routes/kites.ts')];
+  const copies = {
+    'the same line of its source is said once': [both('error.message', 'error.message', MAP), TS],
+    'only the compiled file leaks': [both('error.message', "'That did not work'", MAP), JS],
+    'another text of the error is sent': [both('error.stack', 'error.message', MAP), `${JS},${TS}`],
+    'the file does not name the map': [both('error.message', 'error.message', MAP, ''), `${JS},${TS}`],
+    'the map names a file that is not there': [both('error.message', 'error.message', mapOf('../../lib/routes/kites.ts')), `${JS},${TS}`],
+    'the map says another line': [both('error.message', 'error.message', mapOf('../../src/routes/kites.ts', 2)), `${JS},${TS}`],
+    'there is no map': [both('error.message', 'error.message', null), `${JS},${TS}`],
+    'the map cannot be read': [both('error.message', 'error.message', '{'), `${JS},${TS}`],
+  };
+  for (const [what, [got, want]] of Object.entries(copies)) ok(`compiled copy: ${what}`, got === want, got);
+  const [one, two] = ['one', 'two'].map((q, i, all) => ({ [`src/routes/${q}.js`]: `${kites('../db.js', 'error.message')}//# sourceMappingURL=${q}.js.map\n`, [`src/routes/${q}.js.map`]: mapOf(`${all[1 - i]}.js`) }));
+  const round = leaking({ 'src/db.js': sqlOf, 'src/server.js': "import Fastify from 'fastify'\nimport { kites as one } from './routes/one.js'\nimport { kites as two } from './routes/two.js'\nconst app = Fastify()\napp.register(one)\napp.register(two, { prefix: '/two' })\napp.listen({ port: 3000 })\n", ...one, ...two }).files;
+  ok('compiled copy: two files that name each other as the source are said once, not left out both', round === 'src/routes/two.js', round);
+  const small = (text) => `const t=[${Array.from({ length: 500 }, (_, i) => `"t${i}"`).join()}];${text}`;
+  const served = leaking({ 'src/server.js': "import Fastify from 'fastify'\nconst app = Fastify()\napp.get('/', async () => ({ ok: true }))\napp.listen({ port: 3000 })\n", 'public/assets/Kites-HtsxKwGM.js': small('async function k(e){try{await e()}catch(e){return new Response(e.message)}}export{k};') });
+  ok('minified: a file no app loads is not judged, and the report names it', served.files === '' && /minified[^"]*public\/assets\/Kites-HtsxKwGM\.js/.test(served.notes), served.files);
+  const run = leaking({ 'src/db.js': sqlOf, 'src/server.js': small("import Fastify from'fastify';import{sql}from'./db.js';const app=Fastify();app.get('/kites',async(q,r)=>{try{return await sql`SELECT 1`}catch(e){return r.code(500).send({m:e.message})}});app.listen({port:3000});") });
+  ok('minified: a file an app runs is judged as any other', run.files === 'src/server.js', run.files);
+
   // Express with one of Fastify's plain libraries is no Fastify app.
   const busboy = build({ 'package.json': JSON.stringify({ dependencies: { express: '5.1.0', '@fastify/busboy': '3.2.0' } }), 'src/index.js': "import express from 'express'\nimport { Busboy } from '@fastify/busboy'\nconst app = express()\napp.post('/files', (req, res) => { req.pipe(new Busboy({ headers: req.headers })); res.end() })\napp.listen(3000)\n" });
   ok('frameworks: a library of Fastify\'s in an Express app makes no Fastify app', !busboy.used.length && !busboy.unread.length, JSON.stringify([busboy.used, busboy.unread]));

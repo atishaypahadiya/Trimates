@@ -265,3 +265,17 @@ export function given(thrown, name, wraps, cls = null) {
   for (const c of thrown.made) for (let at = c; at; at = at.sup) if (cls ? at.node === cls.node : at.name === name) return true;
   return thrown.lost.size && wraps.has(name) ? `some ${name} in this project repeats a library's text, and whether one of those reaches this answer was not seen` : null;
 }
+
+// Whether what is named at an offset stands by itself as a value of the JSON
+// that the method named at another sends: in { error } it does; in a text, a sum, another call or a
+// spread, what is sent of it is something else.
+export function alone(program, at, method) {
+  const path = pathTo(program, at);
+  for (let i = path.length - 2; i >= 0; i--) {
+    const [n, inner] = [path[i], path[i + 1]];
+    if (isCall(n)) return n.arguments[0] === inner && isMember(bare(n.callee)) && bare(n.callee).property.start === method;
+    if (bare(n) !== n || ['ObjectExpression', 'ArrayExpression'].includes(n.type) || n.type === 'ObjectProperty' && (n.value === inner || n.shorthand) || n.type === 'ConditionalExpression' && n.test !== inner) continue;
+    return false;
+  }
+  return false;
+}

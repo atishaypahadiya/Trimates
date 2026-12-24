@@ -33,7 +33,7 @@
 // never the whole script or line: other inline assignments may be secrets.
 
 import { notReadFindings } from '../lib/route-frameworks.js';
-import { existsSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { join, posix } from 'node:path';
 import { walk, within } from '../lib/env.js';
 import { OUTPUT_DIRS, projectOf } from '../lib/refs.js';
@@ -43,8 +43,9 @@ import { finding, fingerprint } from '../core/finding.js';
 import { dataOp, hasInput, judgeApps, opposite, place, find } from '../lib/app/judge.js';
 import { alts, settled, isStr, keepEither } from '../lib/app/values.js';
 import { apps } from '../lib/app/index.js';
-import { given, itsOwn, ownError, raisedTexts, throwsOf, tryAround, tryAt, wrappers } from '../lib/app/caught.js';
+import { alone, given, itsOwn, ownError, raisedTexts, throwsOf, tryAround, tryAt, wrappers } from '../lib/app/caught.js';
 import { parseText } from '../lib/parse.js';
+import { originalPosition, parse } from '../lib/sourcemap.js';
 import { checked } from '../lib/extension.js';
 import { frameworkAt, NAMES, weigh } from '../lib/app/weigh.js';
 
@@ -71,6 +72,7 @@ export function run(root) {
   const notes = [];
   const gaps = [];
   const counts = {};
+  const small = [];
   const { followed, leaks } = leaksOf(root);
   const found = apps(root);
   const read = found.ev?.files;
@@ -98,7 +100,8 @@ export function run(root) {
     const these = !loaded && /catch/.test(text) && ofThese(root, found, file);
     let program = apart ? null : loaded;
     if (these && !apart) try { program = parseText(file, text); } catch { program = null; }
-    if (!these || !isBundle(file, text)) errorDetail(file, tokens, push, followed.get(file), program, !!found.ev);
+    if (these && isMinified(file, text)) small.push(file);
+    else errorDetail(file, tokens, push, followed.get(file), program, !!found.ev);
     secretInLog(file, tokens, push);
     for (let i = 0; i < tokens.length; i++) {
       if (isName(tokens[i], 'errorhandler') && isPunct(tokens[i + 1], '(') && isPunct(tokens[i - 1], '(') && isName(tokens[i - 2], 'use')) {
@@ -110,10 +113,10 @@ export function run(root) {
   });
   debugConfig(root, push, gaps);
   for (const l of leaks) sayLeak(push, l.at, l.verb, l.leak, l.doubt);
-  // An app kept both as source and as what it compiles to: said once.
-  const said = new Set(findings.filter((f) => f.check === 'error-detail').map((f) => f.where.locations[0].file));
-  const again = new Set([...said].filter((file) => sourcesOf(root, file).some((q) => [...said].filter((f) => f !== file && `/${f}`.endsWith(`/${q}`)).length === 1) && ofThese(root, found, file)));
-  if (again.size) findings.splice(0, findings.length, ...findings.filter((f) => f.check !== 'error-detail' || !again.has(f.where.locations[0].file)));
+  // An app kept both as source and as what it compiles to: a line is said once.
+  const twice = copied(root, found, findings.filter((f) => f.check === 'error-detail'));
+  if (twice.size) findings.splice(0, findings.length, ...findings.filter((f) => !twice.has(f)));
+  if (small.length) notes.push(`minified, so what they may send of an error was not judged: ${small.join(', ')}`);
   const meta = { ...META['error-detail'], strength: 'SHOULD' };
   findings.push(...judgeApps(root, 'error-detail', meta, 'whether they send a caught error back', (r, unknown) => { if (r.trace.opaque) unknown(r.trace.opaque); }));
   findings.push(...notReadFindings(root, 'error-detail', meta, 'errors its routes send back other than through json(), send(), end() or new Response()'));
@@ -131,14 +134,36 @@ function ofThese(root, found, file) {
   }
   return true;
 }
-// Built for a browser: what a minifier leaves has next to no lines.
-const isBundle = (file, text) => /\.[cm]?js$/.test(file) && text.length > 2000 && text.length / text.split('\n').length > 400;
-// The sources a compiled file was made from, by the map beside it. The output
-// is often moved after it is built, so only how a source's path ends is sure.
-function sourcesOf(root, file) {
-  const map = join(root, `${file}.map`);
-  if (!/\.[cm]?js$/.test(file) || !existsSync(map) || !within(root, map)) return [];
-  try { const { sources, sourceRoot = '' } = JSON.parse(decode(readFileSync(map))); return (sources ?? []).map((q) => posix.join(sourceRoot, q).replace(/^(?:\.\.?\/)+/, '')).filter((q) => q.includes('/')); } catch { return []; }
+// What a minifier leaves has next to no lines, and a place in it says nothing.
+const isMinified = (file, text) => /\.[cm]?js$/.test(file) && text.length > 2000 && text.length / text.split('\n').length > 400;
+// The findings in compiled files that were made of the same line of their
+// source too. A map is the scanned project's own word: it counts only where the
+// file names it, it leads to a source that was read, and the same is said there,
+// and each finding there stands for one in a compiled file.
+function copied(root, found, findings) {
+  const out = new Set();
+  const place = (f) => f.where.locations[0];
+  const said = (f) => f.message.replace(`${place(f).file}:${place(f).line} `, '');
+  for (const file of new Set(findings.map((f) => place(f).file))) {
+    if (!/\.[cm]?js$/.test(file)) continue;
+    let map = null;
+    let to = null;
+    try {
+      const named = decode(readFileSync(join(root, file))).match(/^\/\/[#@] sourceMappingURL=(\S+)\s*$/m)?.[1];
+      to = named && !/^[a-z]+:/i.test(named) ? posix.join(posix.dirname(file), named) : null;
+      if (!to || !within(root, join(root, to)) || !ofThese(root, found, file)) continue;
+      map = parse(decode(readFileSync(join(root, to))));
+    } catch { continue; }
+    const used = new Set();
+    for (const f of findings) {
+      if (place(f).file !== file) continue;
+      const at = originalPosition(map, place(f).line - 1, (place(f).column ?? 1) - 1);
+      const source = at && posix.join(posix.dirname(to), at.source);
+      const same = source && source !== file && findings.find((q) => !used.has(q) && !out.has(q) && place(q).file === source && place(q).line === at.line + 1 && said(q) === said(f) && q.severity === f.severity);
+      if (same) { used.add(same); out.add(f); }
+    }
+  }
+  return out;
 }
 
 const DEV = /^(?:dev|development|test|local|debug|staging|preview)$/i;
@@ -290,7 +315,7 @@ function leakOf(body, facts, json = false) {
     for (const { v, facts: more } of alts(settled(value))) {
       const known = more.length ? [...held, ...more] : held;
       if (inDevelopment(known) || cannotBe(more, held)) continue;
-      if (v.k === 'obj') { for (const p of [...v.props.values(), ...v.spread]) { const l = walk(p, known, depth + 1, bare); if (l) return l; } continue; }
+      if (v.k === 'obj') { for (const p of v.props.values()) { const l = walk(p, known, depth + 1, bare); if (l) return l; } for (const p of v.spread) { const l = walk(p, known, depth + 1); if (l) return l; } continue; }
       if (v.k === 'arr') { for (const p of v.items) { const l = walk(p, known, depth + 1, bare); if (l) return l; } continue; }
       if (v.k === 'tpl') { for (const p of v.parts) if (typeof p !== 'string') { const l = walk(p, known, depth + 1); if (l) return l; } continue; }
       if (v.k !== 'x') continue;
@@ -305,7 +330,7 @@ function leakOf(body, facts, json = false) {
       if (v.each) { const l = walk(v.each, known, depth + 1, bare); if (l) return l; continue; }
       if (v.err) { const text = v.name && v.name !== 'err' ? v.name : 'the caught error'; if (known.some((f) => f.inst === v && f.t && outspoken.has(f.of))) return { text, doubt: null }; const l = told(text, v, known, bare); if (l) return l; continue; }
       if (v.when || YES_NO.has(v.name)) continue;
-      if (v.call && !v.pure && /serialize|inspect|stringify|format|toJSON|toString|^encode$/i.test(v.name ?? '')) { const e = (v.args ?? []).find((a) => a.err && !a.recv?.err) ?? (/^(?:encode|format|inspect)$/.test(v.name) ? (v.args ?? []).map((a) => walk(a, known, depth + 1)).find(Boolean) : null); if (e?.text) return e; const l = e && told(e.name && e.name !== 'err' ? e.name : 'the caught error', e, known, v.name === 'stringify'); if (l) return l; }
+      if (v.call && !v.pure && /serialize|inspect|stringify|format|toJSON|toString|^encode$/i.test(v.name ?? '')) { const e = (v.args ?? []).find((a) => a.err && !a.recv?.err) ?? (/^(?:encode|format|inspect)$/.test(v.name) ? (v.args ?? []).map((a) => walk(a, known, depth + 1)).find(Boolean) : null); if (e?.text) return e; const l = e && told(e.name && e.name !== 'err' ? e.name : 'the caught error', e, known); if (l) return l; }
       if (v.tagged || v.jsx) { for (const p of [...v.args ?? [], ...v.deps ?? []]) { const l = walk(p, known, depth + 1); if (l) return l; } continue; }
       // [err.name, err.message].join(': '), err.message.split('\n')[0]
       const cut = v.recv?.name === 'split' ? v.recv : v.name === 'split' ? v : null;
@@ -467,7 +492,7 @@ function errorDetail(file, tokens, push, followed = null, quiet = null, beside =
       const thrown = from && throwsOf(reading.ev, mod, from.block, reading.wraps());
       const own = ownError(quiet, at, name, reading.wraps(), texts, thrown);
       if (own === true) continue;
-      doubt = own || weighed(thrown, file, leak === name && t.value === 'json');
+      doubt = own || weighed(thrown, file, leak === name && t.value === 'json' && alone(quiet, at, t.start));
       if (doubt === '') continue;
     }
     sayLeak(push, { file, line: t.line, column: t.column }, verb, leak, doubt);
