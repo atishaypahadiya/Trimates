@@ -15,7 +15,7 @@ export const carries = (column) => { const w = words(column); return w.length > 
 const FLAG = /^(?:is|has|can)_|(?:^|_)(?:admin|administrator|superuser|superadmin|super|staff|root|owner|moderator|sudo)$/;
 
 const MORE = /admin|staff|super|owner|\broot\b|moderator|manager|maintainer|operator|god\b|\*|\b(?:write|manage|delete|create|update|edit|full|all|any|sudo)\b/i;
-const PLAIN = /^(?:role[_:-])?(?:users?|members?|customers?|viewers?|guests?|students?|clients?|basic|free|readers?|subscribers?|players?|patients?|buyers?|authenticated|anonymous|default|normal|regular|standard|ordinary|individual|personal|pending|none|nobody|public|read(?:[_-]?only)?|profile|email|openid|)$/i;
+const PLAIN = /^(?:role[_:-])?(?:users?|members?|customers?|viewers?|guests?|participants?|students?|clients?|basic|free|readers?|subscribers?|players?|patients?|buyers?|authenticated|anonymous|default|normal|regular|standard|ordinary|individual|personal|pending|none|nobody|public|read(?:[_-]?only)?|profile|email|openid|)$/i;
 // read:plants, plants.read
 const READS = /^(?:[\w-]+[:.])*(?:read|view|list)(?:[:.][\w-]+)*$/i;
 

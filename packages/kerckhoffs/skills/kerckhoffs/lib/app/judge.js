@@ -819,13 +819,13 @@ export const signUpOf = (r, routes) => {
   // A row of a team that could not be read says nothing of the account.
   const said = all.map((w) => ({ ...w, said: rights(w.op, ask) })).filter((w) => w.said !== 'unknown' || PEOPLE.test(w.op.table ?? '') || !/member/i.test(w.op.table ?? '') && !isTeam(w.op.table));
   const at = said.find((w) => w.said === 'more') ?? said.find((w) => w.said === 'unknown');
-  return { kind: at ? { more: 'raised', unknown: 'unclear' }[at.said] : 'ordinary', e: at?.e, i: at?.i };
+  return { kind: at && !isFirst(at.e.facts) ? { more: 'raised', unknown: 'unclear' }[at.said] : 'ordinary', e: at?.e, i: at?.i };
 };
 // The first account is somebody's to make, and after it nobody gets here.
 // So with the first admin: a role written in the code, and no name or address
 // looked up to see whether it is taken.
 const ofAdmins = (op) => { const by = pickedBy(op); return !by.length ? !picksSome(op) && !/\bwhere\b/i.test(op.sql ?? '') : by.every(([k, s]) => carries(k ?? '') && s) && !filters(op).some(hasInput); };
-export const isFirst = (facts) => [...facts].some((f) => nobodyYet(f) || nobodyYet(f, ofAdmins));
+const isFirst = (facts) => [...facts].some((f) => nobodyYet(f) || nobodyYet(f, ofAdmins));
 export const signUp = (r, routes) => signUpOf(r, routes)?.kind ?? null;
 
 // Whether a fact says that what was sent carries a signature made with a

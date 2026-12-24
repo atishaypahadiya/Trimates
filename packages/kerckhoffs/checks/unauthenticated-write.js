@@ -24,7 +24,7 @@ import { jsFiles, readJs, routesIn, authenticatedAt, middlewareOf, authMiddlewar
 import { closing, isName, isPunct, flat } from '../lib/js.js';
 import { perFile } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
-import { judgeApps, filters, writes, ownWrites, holdsOwnSecret, authAt, dataOp, place, find, factsIn, refusals, isFirst, signUp, signUpOf } from '../lib/app/judge.js';
+import { judgeApps, filters, writes, ownWrites, holdsOwnSecret, authAt, dataOp, place, find, factsIn, refusals, signUp, signUpOf } from '../lib/app/judge.js';
 import { isStr, reaches } from '../lib/app/values.js';
 import { apps } from '../lib/app/index.js';
 import { specOf } from '../lib/app/known.js';
@@ -91,7 +91,7 @@ function judge(r, unknown, root) {
   // A way in is open to anyone, and so must give no more than any account has.
   if (r.method === 'POST' && ENTRY.test(r.path ?? '')) {
     const made = signUpOf(r, []);
-    if (['raised', 'unclear'].includes(made?.kind) && !isFirst(made.e.facts)) { const auth = authAt(r.trace, made.e.facts, made.i); if (auth.maybe) unknown(auth.maybe); else if (!auth.ok) return { e: made.e, gives: made.kind, judged: true }; }
+    if (['raised', 'unclear'].includes(made?.kind)) { const auth = authAt(r.trace, made.e.facts, made.i); if (auth.maybe) unknown(auth.maybe); else if (!auth.ok) return { e: made.e, gives: made.kind, judged: true }; }
   }
   if (!['POST', 'PUT', 'PATCH', 'DELETE', 'ALL'].includes(r.method) || (r.method === 'POST' && ENTRY.test(r.path) && !OF_ONE.test(r.path))) return null;
   const { trace } = r;
