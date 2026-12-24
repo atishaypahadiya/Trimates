@@ -114,12 +114,16 @@ const INSTALL_FAILURES: [RegExp, string][] = [
   [/Permission denied \(publickey\)|Please make sure you have the correct access rights|Host key verification failed/, 'a dependency is installed from a git repository over ssh, which needs a key the VM does not have; depend on a published version or an https address'],
 ];
 
+// Kept with NODE_VERSION in vmrun/guest/guest.sh.
+const VM_NODE = '22';
 // What only part of a line can say, in Trimates' words around the part that is a plain name.
 const PLAIN = /^[\w@+./-]{1,160}$/;
 function installSaid(install: string[]): string | undefined {
   const known = INSTALL_FAILURES.find(([re]) => install.some((l) => re.test(l)))?.[1];
   if (known) return known;
   for (const l of install) {
+    const node = /Node version v(\d{1,3})\.[\d.]{1,20} doesn't match the required version, please use ([~^>=<]{0,2}\d{1,3}(?:\.\d{1,5}){0,2})$/.exec(l) ?? /^npm warn EBADENGINE {1,3}required: \{ node: '([~^>=<]{0,2}\d{1,3}(?:\.\d{1,5}){0,2})' \},?$/.exec(l);
+    if (node) return `it needs Node ${node.at(-1)}, and the VM runs Node ${VM_NODE}`;
     const ts = /^(\S{1,160}\.[cm]?tsx?)\((\d{1,7}),\d{1,5}\): error (TS\d{1,5}):/.exec(l);
     if (ts && PLAIN.test(ts[1]!) && !ts[1]!.includes('..')) return `the project's own build does not type-check (${ts[1]}:${ts[2]}, ${ts[3]}); fix that error and run again`;
     const missing = /^(?:sh: \d+: |bash: (?:line \d+: )?)?([\w.-]{1,40}): (?:command )?not found$/.exec(l)?.[1];
@@ -307,7 +311,10 @@ export function runInVm(r: VmRequest): Promise<VmResult | VmFailure> {
       if (code === 75) return done({ error: `this Mac was not free for a VM: ${last(/not started after|waiting, not running alongside/)?.replace(/^.*?: (not started after \d+ s: |waiting, not running alongside: )/, '') ?? 'something else was running'}`, stage: 'machine' });
       if (code === 3) return done({ error: 'the VM had a mount of this Mac, a port forwarded to it, or a wall that did not hold, so the app was not started in it', stage: 'wall' });
       if (code !== 0) {
-        const why = last(/^launch: (?!provision$|install$|run$|probe$|creating )/)?.slice(8) ?? (stage === 'install' ? (installFailure(lines) ?? installLast(lines, code)) : undefined);
+        // The install's own output goes to the launcher's log, not to what it says here.
+        const logged = stage === 'install' ? (readOut(join(r.out, 'launch.log'))?.slice(-512 * 1024).split('\n').map(printable).filter(Boolean) ?? []) : [];
+        const install = logged.includes('launch: install') ? logged : lines;
+        const why = last(/^launch: (?!provision$|install$|run$|probe$|creating )/)?.slice(8) ?? (stage === 'install' ? (installFailure(install) ?? installLast(install, code)) : undefined);
         return done({ error: `the VM run failed${stage ? ` during ${stage}` : ''} (exit ${code ?? 'none'})${why ? `: ${why}` : ''}`, ...(stage ? { stage } : {}) });
       }
       const run = readOut(join(r.out, 'run.json'));
