@@ -818,8 +818,9 @@ export const signUpOf = (r, routes) => {
   const ask = asked(all);
   // A row of a team that could not be read says nothing of the account.
   const said = all.map((w) => ({ ...w, said: rights(w.op, ask) })).filter((w) => w.said !== 'unknown' || PEOPLE.test(w.op.table ?? '') || !/member/i.test(w.op.table ?? '') && !isTeam(w.op.table));
-  const at = said.find((w) => w.said === 'more') ?? said.find((w) => w.said === 'unknown');
-  return { kind: at && !isFirst(at.e.facts) ? { more: 'raised', unknown: 'unclear' }[at.said] : 'ordinary', e: at?.e, i: at?.i };
+  const left = said.filter((w) => !isFirst(w.e.facts));
+  const at = left.find((w) => w.said === 'more') ?? left.find((w) => w.said === 'unknown');
+  return { kind: at ? { more: 'raised', unknown: 'unclear' }[at.said] : 'ordinary', e: at?.e, i: at?.i };
 };
 // The first account is somebody's to make, and after it nobody gets here.
 // So with the first admin: a role written in the code, and no name or address
