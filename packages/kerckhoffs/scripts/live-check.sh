@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # The local-deployment halves (fixtures/CATALOGUE.md; docs/decisions.md D1): starts
-# each twin of fixtures/live-shop and of fixtures/live-hono on 127.0.0.1, on a port the system picks,
+# each twin of fixtures/live-shop, live-hono and live-fastify on 127.0.0.1, on a port the system picks,
 # scans it with --live, and stops it. Then both again as the hostile twin
-# (scripts/hostile-target.js), compared with the plain run. live-hono runs on
-# scripts/hono-stand-in.js, as nothing is installed. The fixture servers bind 127.0.0.1
+# (scripts/hostile-target.js), compared with the plain run. live-hono and live-fastify run on
+# scripts/hono-stand-in.js and scripts/fastify-stand-in.js, as nothing is installed. The fixture servers bind 127.0.0.1
 # only and are killed on exit, whatever happens. Nothing else is contacted.
 # Development and CI (.github/workflows/kerckhoffs-live.yml).
 #
@@ -70,9 +70,13 @@ node "$ROOT/scripts/live-check.js" live-shop hostile "$VULNERABLE_PORT" "$CLEAN_
 cleanup
 PIDS=()
 
-node "$ROOT/scripts/live-check.js" live-hono prepare
-start vulnerable "$ROOT/scripts/hono-stand-in.js"
-VULNERABLE_PORT="$PORT"
-start clean "$ROOT/scripts/hono-stand-in.js"
-CLEAN_PORT="$PORT"
-node "$ROOT/scripts/live-check.js" live-hono score "$VULNERABLE_PORT" "$CLEAN_PORT"
+for framework in hono fastify; do
+  node "$ROOT/scripts/live-check.js" "live-$framework" prepare
+  start vulnerable "$ROOT/scripts/$framework-stand-in.js"
+  VULNERABLE_PORT="$PORT"
+  start clean "$ROOT/scripts/$framework-stand-in.js"
+  CLEAN_PORT="$PORT"
+  node "$ROOT/scripts/live-check.js" "live-$framework" score "$VULNERABLE_PORT" "$CLEAN_PORT"
+  cleanup
+  PIDS=()
+done

@@ -29,7 +29,7 @@ import { covers, middlewareFor } from '../next.js';
 const JS = /\.(?:[cm]?[jt]s|[jt]sx)$/;
 export const FRAMEWORKS = [
   { id: 'hono', name: 'Hono', majors: [4, 5], word: 'hono', imports: /^(?:hono|honox|@hono\/[^/]+|hono-openapi)(?:\/.*)?$/, model: (web) => new HonoModel(web), makes: /\bnew\s+(?:OpenAPI)?Hono\b|\bcreateApp\s*\(|\bcreateFactory\b/, type: /\b(?:OpenAPI)?Hono(?:Base)?\b/ },
-  { id: 'fastify', name: 'Fastify', majors: [4, 5], word: 'fastify', imports: /^(?:fastify|@fastify\/[^/]+|fastify-[\w-]+|@clerk\/fastify)(?:\/.*)?$/, model: (web) => new FastifyModel(web), makes: /\b[fF]astify\s*(?:<[^()]*>)?\(|\brequire\(\s*['"]fastify['"]\s*\)\s*\(/, type: /\bFastify(?:Instance|TypedInstance|Server)\w*\b/ },
+  { id: 'fastify', name: 'Fastify', majors: [4, 5], word: 'fastify', imports: /^(?:fastify|@fastify\/[^/]+|fastify-[\w-]+|@clerk\/fastify)(?:\/.*)?$/, model: (web) => new FastifyModel(web), makes: /\b[fF]astify\s*(?:<[^()]*>)?\(|\brequire\(\s*['"]fastify['"]\s*\)\s*\(/, type: /\bFastify(?:Instance|TypedInstance|Server)\w*\b/, plugin: /(?:\bmodule\.exports\s*=|\bexport\s+default)\s*(?:async\s+)?(?:function\b[^(\n]{0,80})?\(\s*(?:fastify|app|server|instance|api)\b/ },
 ];
 export const TEST = /(?:^|\/)(?:__tests__|__mocks__|tests?|e2e|spec|specs|bench(?:marks?)?)\/|[.-](?:test|spec|e2e|bench|stories|mock)\.[cm]?[jt]sx?$/;
 const SPEC = /(?:\bfrom\s*|\bimport\s*\(?\s*|\brequire\s*\(\s*)(['"])([^'"\n]+)\1/g;
@@ -90,6 +90,8 @@ function mentions(root, modules = new Modules(root)) {
     // An alias of the project's own for the framework: "$hono/" in deno.json.
     const specs = [...text.matchAll(SPEC)].map((m) => { const s = plainSpec(m[2]); return near.some((f) => f.imports.test(s) || !s.includes(f.word)) || s.startsWith('.') ? s : plainSpec(modules.resolve(file, m[2]).ext ?? s); });
     const found = near.filter((f) => specs.some((s) => f.imports.test(s)));
+    // module.exports = async function (fastify, opts) { ... }: a plugin names no import.
+    if (!found.length) found.push(...near.filter((f) => f.plugin?.test(text) && modules.version(file, f.word)?.major));
     if (found.length) out.push({ file, text, frameworks: found });
   }
   return out;
@@ -238,6 +240,7 @@ function uncalled(ev, own, web) {
     const here = own.find((o) => o.file === h.fn.mod.file)?.frameworks.some((w) => w.makes.test((h.fn.mod.text ?? '').slice(h.fn.node.start, h.fn.node.end)));
     if (made || here) outside(ev, web, h.fn.mod, h.fn.node, h.file ?? h.fn.mod.file, () => ev.call(h.fn, [x({ name: 'request', always: true }), web.env, x({ name: 'ctx', always: true })], h.fn.node));
   }
+  for (const m of web.models) m.starts?.(ev, own.filter((o) => o.frameworks.includes(m.info)), (mod, node, file, run) => outside(ev, web, mod, node, file, run));
   for (const { file, frameworks } of own) {
     const mod = ev.files.get(file);
     if (!mod?.program) continue;

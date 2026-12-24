@@ -1,0 +1,12 @@
+{
+  "name": "kerckhoffs-fixture-live-fastify",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Kerckhoffs fixture. Never installed, never published.",
+  "dependencies": {
+    "@fastify/cookie": "^11.0.0",
+    "@fastify/cors": "^11.0.0",
+    "fastify": "^5.0.0"
+  }
+}

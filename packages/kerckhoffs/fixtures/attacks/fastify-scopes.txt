@@ -712,3 +712,57 @@ app.post('/email', async (request) => {
 })
 app.post('/session', async (request, reply) => reply.setCookie('session', 'x', { sameSite: 'none', secure: true, httpOnly: true }).send({ ok: true }))
 await app.listen({ port: 3000 })
+@@ shared fu1
+{"name":"a","dependencies":{"fastify":"4.29.1","pg":"^8.0.0"}}
+@@ shared fu2
+'use strict'
+const { Pool } = require('pg')
+const db = new Pool()
+module.exports = async function (fastify, opts) {
+  fastify.delete('/items/:id', async (request, reply) => {
+    await db.query('delete from items where id = $1', [request.params.id])
+    return reply.code(204).send()
+  })
+}
+@@ app named-registered | unauthenticated-write
+@@ file package.json = fu1
+@@ file routes/items.js = fu2
+@@ file server.js
+const fastify = require('fastify')()
+fastify.register(require('./routes/items'), { prefix: '/api' })
+fastify.listen({ port: 3000 })
+@@ app named-computed | unauthenticated-write, not judged
+@@ file package.json = fu1
+@@ file routes/items.js = fu2
+@@ file server.js
+const fastify = require('fastify')()
+for (const name of process.env.PLUGINS.split(',')) fastify.register(require('./routes/' + name))
+fastify.get('/health', async () => 'ok')
+fastify.listen({ port: 3000 })
+@@ app named-nobody | unauthenticated-write, not judged
+@@ file package.json = fu1
+@@ file routes/items.js = fu2
+@@ file server.js
+const fastify = require('fastify')()
+fastify.get('/health', async () => 'ok')
+fastify.listen({ port: 3000 })
+@@ app cli-app | unauthenticated-write
+@@ file app.js
+'use strict'
+const path = require('node:path')
+const AutoLoad = require('@fastify/autoload')
+module.exports = async function (fastify, opts) {
+  fastify.register(AutoLoad, { dir: path.join(__dirname, 'plugins'), options: Object.assign({}, opts) })
+  fastify.register(AutoLoad, { dir: path.join(__dirname, 'routes'), options: Object.assign({}, opts) })
+}
+module.exports.options = {}
+@@ file package.json
+{"name":"a","scripts":{"start":"fastify start -l info app.js"},"dependencies":{"fastify":"4.29.1","fastify-cli":"^6.0.0","@fastify/autoload":"^5.0.0","pg":"^8.0.0"}}
+@@ file plugins/support.js
+const fp = require('fastify-plugin')
+module.exports = fp(async function (fastify) { fastify.decorate('someSupport', () => 'hugs') })
+@@ file routes/items/index.js = fu2
+@@ app cli-plain | unauthenticated-write
+@@ file package.json
+{"name":"a","scripts":{"start":"fastify start server.js"},"dependencies":{"fastify":"4.29.1","fastify-cli":"^6.0.0","pg":"^8.0.0"}}
+@@ file server.js = fu2

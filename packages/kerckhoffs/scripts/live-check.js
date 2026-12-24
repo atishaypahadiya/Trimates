@@ -1,6 +1,6 @@
 // The local-deployment halves, scored (scripts/live-check.sh starts and
-// stops the servers), for the pair named first: live-shop, or live-hono, a
-// Hono app. prepare: copies each twin of its fixture to dist/live/<twin>
+// stops the servers), for the pair named first: live-shop, or live-hono
+// and live-fastify, apps of those two. prepare: copies each twin of its fixture to dist/live/<twin>
 // with its real names. score <vulnerable port> <clean
 // port>: scans each running twin with --live on 127.0.0.1 and scores the
 // findings observed live against the pair's defects.json, which
@@ -19,9 +19,10 @@ import { copyTwin } from './fixture-test.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const [pair, mode, ...ports] = process.argv.slice(2);
-if (!['live-shop', 'live-hono'].includes(pair)) usage();
+const FOLLOWED = ['live-hono', 'live-fastify'];
+if (!['live-shop', ...FOLLOWED].includes(pair)) usage();
 function usage() {
-  console.error('usage: node scripts/live-check.js <live-shop | live-hono> prepare | score <vulnerable port> <clean port> | hostile <vulnerable port> <clean port>');
+  console.error('usage: node scripts/live-check.js <live-shop | live-hono | live-fastify> prepare | score <vulnerable port> <clean port> | hostile <vulnerable port> <clean port>');
   process.exit(64);
 }
 const WORK = join(ROOT, 'dist', 'live');
@@ -41,7 +42,7 @@ export const LIVE_ENV = {
 const UNRELIABLE = (f) => f.severity === 'info' && /^Timing unreliable/.test(f.message);
 const liveOnly = (r) => ({ ...r, findings: r.findings.filter((f) => f.detection.includes('live') && !UNRELIABLE(f)) });
 const unjudged = [];
-// How many rows each table of live-hono holds.
+// How many rows each table of a followed app's fixture holds.
 const rows = async (port) => (await fetch(`http://127.0.0.1:${port}/counts`)).text();
 // The code shows each of these as well: one seen both ways is one finding.
 const apart = (r) => spec.defects.filter((d) => d.check !== 'cors-origin').flatMap((d) => {
@@ -58,10 +59,10 @@ if (mode === 'prepare') {
   const problems = [];
   for (const [twin, port] of [['vulnerable', ports[0]], ['clean', ports[1]]]) {
     if (!/^\d+$/.test(port ?? '')) { console.error(`live-check: no port for the ${twin} twin`); process.exit(64); }
-    const held = pair === 'live-hono' ? await rows(port) : null;
+    const held = FOLLOWED.includes(pair) ? await rows(port) : null;
     const r = await scanLive(join(WORK, twin), `http://127.0.0.1:${port}`, { only: spec.checks, env: LIVE_ENV });
     if (held !== null && held !== await rows(port)) problems.push(`${twin}: the probe changed what the app keeps`);
-    if (pair === 'live-hono') problems.push(...apart(r).map((p) => `${twin}: ${p}`));
+    if (FOLLOWED.includes(pair)) problems.push(...apart(r).map((p) => `${twin}: ${p}`));
     write(join(WORK, `${twin}-report.json`), r);
     if (JSON.stringify(r).includes(MARK)) problems.push(`${twin}: the report contains a fixture value (${MARK})`);
     for (const v of Object.values(LIVE_ENV)) if (JSON.stringify(r).includes(v)) problems.push(`${twin}: the report contains a test account's credential`);

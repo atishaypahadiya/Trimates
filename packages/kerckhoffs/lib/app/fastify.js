@@ -8,6 +8,9 @@
 // scope whenever it is added; onRoute hooks and decorators are there only
 // for what comes after them.
 
+import { readFileSync } from 'node:fs';
+import { join, posix } from 'node:path';
+import { projectOf } from '../refs.js';
 import { any, con, UNDEF, x, nat, obj, promise, settled, alts, NONE, isStr, isTrue, shape, union, born } from './values.js';
 import { covers, plain } from './paths.js';
 import { baseOf, sameWay, textOf } from './bases.js';
@@ -42,6 +45,17 @@ function nested(prefix, more) {
   if (!more) return prefix;
   const part = prefix.endsWith('/') && more[0] === '/' ? more.slice(1) : more[0] !== '/' && !prefix.endsWith('/') ? `/${more}` : more;
   return prefix + part;
+}
+
+// "start": "fastify start -l info dist/app.js", where src/app.ts is what
+// dist/app.js is built from.
+function startedBy(root, file) {
+  const dir = projectOf(root, file) ?? '.';
+  let scripts;
+  try { ({ scripts } = JSON.parse(readFileSync(join(root, dir, 'package.json'), 'utf8'))); } catch { return false; }
+  const stem = (f) => posix.normalize(f).replace(/\.[cm]?[jt]s$/, '').replace(/^(?:src|dist|build|out|lib)\//, '');
+  const own = stem(dir === '.' ? file : file.slice(dir.length + 1));
+  return Object.values(scripts ?? {}).some((s) => [...String(s).matchAll(/\bfastify\s+start\b([^&|;]*)/g)].some(([, args]) => args.split(/\s+/).some((a) => /\.[cm]?[jt]s$/.test(a) && stem(a) === own)));
 }
 
 export class FastifyModel {
@@ -110,6 +124,27 @@ export class FastifyModel {
   // await app.register(...), await app.after(), await app: a thenable that
   // loads what was registered so far.
   waited(app, ev) { if (app.fw === 'fastify' && !ev.trace) this.drain(ev, app.core); }
+
+  // Plugins that no code in the project registers. The one that
+  // `fastify start app.js` names is the app itself; what another adds is
+  // somewhere below a prefix and hooks that nobody can see.
+  starts(ev, own, outside) {
+    const main = ({ file }) => {
+      const mod = ev.files.get(file);
+      const f = mod?.program && settled(ev.exported(mod, 'default') ?? mod.cjs?.props.get('exports') ?? UNDEF);
+      const first = f?.k === 'fn' && f.mod.file === file && f.node.params[0];
+      return first?.type === 'Identifier' && new RegExp(`\\b${first.name.replace(/\$/g, '\\$')}\\s*\\.\\s*(?:register|get|post|put|patch|delete|all|route|addHook|decorate\\w*)\\s*[(<]`).test(mod.text) ? { mod, f, file } : null;
+    };
+    const run = ({ mod, f, file }, kind, foreign) => outside(mod, f.node, file, () => {
+      const app = this.make(ev, UNDEF, f.node, kind, this.versionOf(ev));
+      Object.assign(app.core, foreign ? { foreign } : { served: true });
+      this.register(ev, app, [f], f.node);
+      this.drain(ev, app.core);
+    });
+    const all = own.map(main).filter(Boolean);
+    for (const p of all) if (!ev.ran.has(p.f.node) && startedBy(ev.root, p.file)) run(p, 'cli');
+    for (const p of all) if (!ev.ran.has(p.f.node)) run(p, 'given', `the plugin in ${p.file} adds it, and nothing in the project was found to register that plugin`);
+  }
 
   // What only starting the server would load.
   finish(ev, outside) {
