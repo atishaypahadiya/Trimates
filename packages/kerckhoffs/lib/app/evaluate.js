@@ -84,8 +84,15 @@ const hasSource = reaches((v) => !!v.src);
 // A field's name; a symbol is one by itself.
 const nameOf = (key) => (key.k === 'c' ? String(key.v) : key.symbol ?? null);
 let scopes = 0;
+// A variable whose block has ended, and that nothing made there can name: what
+// was written to it need not be carried out of every branch it stood in.
+const gone = (at) => !!at.lives && at.lives.over && !at.lives.held;
+// Stands for what was written to those: that something was is still asked.
+const NOWHERE = { born: Infinity };
 class Env {
-  constructor(parent) { this.n = ++scopes; this.vars = born(new Map()); this.parent = parent; }
+  constructor(parent) { this.n = ++scopes; this.vars = born(new Map()); this.parent = parent; this.held = false; this.over = false; }
+  // Named by a function or a class made in it, which may run when it is over.
+  hold() { for (let e = this; e && !e.held; e = e.parent) e.held = true; }
   find(name) { for (let e = this; e; e = e.parent) { const c = e.vars.get(name); if (c) return c; } return null; }
 }
 
@@ -111,6 +118,8 @@ export class Evaluator {
     this.conds = [];
     this.stack = [];
     this.frames = [];
+    // How many branches, loops and tries the running code stands in.
+    this.nest = 0;
     this.steps = 0;
     this.total = 0;
     // Where many routes run what all of them share, and it is too much, the
@@ -150,10 +159,30 @@ export class Evaluator {
     for (let i = mark; i < this.trail.length; i++) {
       const t = this.trail[i];
       const at = t.o ?? t.map;
+      if (gone(at === this.births ? t.key : at)) continue;
       if (!out.has(at)) out.set(at, new Map());
       out.get(at).set(t.key, { t, v: t.o ? t.o[t.key] : t.map.get(t.key) });
     }
     return out;
+  }
+  // One way alone, and the state is still what it left: what join() would do
+  // by undoing it all and writing it again.
+  tidy(mark) {
+    const { trail } = this;
+    const twice = new Set();
+    let to = mark;
+    let left = null;
+    for (let i = mark; i < trail.length; i++) {
+      const t = trail[i];
+      if (t.map === this.births ? gone(t.key) : t.o && (t.o === NOWHERE || gone(t.o))) { if (t.o) left = t; continue; }
+      if (this.trace && t.key === 'items' && t.o?.k === 'arr') twice.add(t.o);
+      trail[to++] = t;
+    }
+    trail.length = to;
+    if (left) trail.push({ o: NOWHERE, key: 'v', old: undefined });
+    this.joining = true;
+    for (const o of twice) { const items = [...new Set(o.items)]; if (items.length < o.items.length) this.field(o, 'items', items); }
+    this.joining = false;
   }
   now(at, key) { return at instanceof Map ? at.get(key) : at[key]; }
   // Leaves the state that holds if any of ways happened: [{ writes, facts }].
@@ -162,8 +191,8 @@ export class Evaluator {
     this.facts = meetAll(ways.map((w) => w.facts));
     const all = new Map();
     const born = ways.map((w) => w.writes.get(this.births));
-    for (const w of ways) for (const [at, m] of w.writes) { if (!all.has(at)) all.set(at, new Set()); for (const k of m.keys()) all.get(at).add(k); }
-    for (const at of all.get(this.births) ?? []) this.begun(at);
+    for (const w of ways) for (const [at, m] of w.writes) { if (gone(at)) continue; if (!all.has(at)) all.set(at, new Set()); for (const k of m.keys()) all.get(at).add(k); }
+    for (const at of all.get(this.births) ?? []) if (!gone(at)) this.begun(at);
     all.delete(this.births);
     for (const [at, keys] of all) for (const key of keys) {
       const had = born.some((b) => b?.has(at)) ? ways.filter((_, i) => born[i]?.has(at)) : ways;
@@ -216,8 +245,11 @@ export class Evaluator {
     const test = label ? ++this.tests : 0;
     const thrown = [];
     const depth = this.conds.length;
+    const { nest } = this;
+    let stays = false;
     try {
       for (const [i, w] of list.entries()) {
+        this.nest = nest + 1;
         this.conds.length = depth;
         if (label) this.conds.push({ text: label, file: this.file, i, n: list.length, test, sig: sigs[i], way: this.way()?.key ?? null });
         this.facts = w.facts ? union(facts, w.facts) : facts;
@@ -231,16 +263,19 @@ export class Evaluator {
           if (e.v?.k === 'obj' && e.v.cls) e.v = { ...e.v, props: new Map(e.v.props) };
           thrown.push(e);
         }
-        done.push({ r, threw, v: threw ? thrown.at(-1).v : null, facts: this.facts, writes: this.written(mark), left: threw || !!r?.done });
-        this.undo(mark);
+        const left = threw || !!r?.done;
+        // The last way, and the only one that goes on.
+        stays = !left && i === list.length - 1 && !thrown.length && done.every((d) => d.left);
+        done.push({ r, threw, v: threw ? thrown.at(-1).v : null, facts: this.facts, writes: left || stays ? null : this.written(mark), left });
+        if (!stays) this.undo(mark);
       }
-    } finally { this.conds.length = depth; }
+    } finally { this.conds.length = depth; this.nest = nest; }
     const on = done.filter((d) => !d.left);
     this.facts = facts;
     // if (limited) throw ...: a refusal on one way only, which nothing else
     // here will report, whether the others go on or have answered.
     if (this.trace && !this.tries && !done.every((d) => d.threw)) for (const d of done) if (d.threw) { const v = settled(d.v); this.emit('throw', null, { v, facts: d.facts, ...(v.file ? { file: v.file, line: v.line, column: v.column } : {}) }); this.trace.thrown?.(v, d.facts); }
-    if (on.length) this.join(mark, on);
+    if (stays) { this.facts = on[0].facts; this.tidy(mark); } else if (on.length) this.join(mark, on);
     else if (done.every((d) => d.threw)) throw thrown[0];
     // What follows runs only when the way that left was not taken.
     if (label && on.length && done.some((d) => d.r?.done && d.r.done !== 'throw')) { this.conds.push({ text: label, file: this.file, i: done.findIndex((d) => !d.left), n: list.length, test, sig: sigs[done.findIndex((d) => !d.left)], way: this.way()?.key ?? null }); this.frames.at(-1).pushed++; }
@@ -472,7 +507,7 @@ export class Evaluator {
         return { done: 'return' };
       }
       case 'ThrowStatement': { const v = this.expr(s.argument, env); this.raise(v, s); throw new Thrown(v); }
-      case 'BlockStatement': { const e = new Env(env); this.hoist(s.body, e, this.stack.at(-1).mod); return this.block(s.body, e); }
+      case 'BlockStatement': { const e = new Env(env); this.hoist(s.body, e, this.stack.at(-1).mod); const r = this.block(s.body, e); e.over = true; return r; }
       case 'IfStatement': {
         const t = this.test(s.test, env);
         const label = this.label(s.test);
@@ -564,7 +599,7 @@ export class Evaluator {
       if (kind === 'returns' && f.loop) continue;
       if (label ? f.label !== label : f.block) continue;
       if (kind === 'continues' && f.isSwitch) continue;
-      (f[kind] ??= []).push({ v, facts: this.facts, writes: this.written(f.mark) });
+      (f[kind] ??= []).push({ v, facts: this.facts, writes: f.nest === this.nest ? null : this.written(f.mark) });
       return;
     }
   }
@@ -597,7 +632,7 @@ export class Evaluator {
   }
 
   bindName(env, name, v) {
-    const c = born({ v: UNDEF });
+    const c = born({ v: UNDEF, lives: env });
     if (env.vars.has(name) && !env.vars.get(name).imp) { this.field(env.vars.get(name), 'v', v); return; }
     env.vars.set(name, c);
     this.begun(c);
@@ -644,7 +679,7 @@ export class Evaluator {
     return x({ name: '...rest', deps: [v] });
   }
 
-  loopFrame(extra) { const f = { since: now(), loop: true, mark: this.trail.length, pushed: 0, ...extra }; this.frames.push(f); return f; }
+  loopFrame(extra) { const f = { since: now(), loop: true, mark: this.trail.length, pushed: 0, ...extra }; this.nest++; this.frames.push(f); return f; }
 
   // One pass of a loop body, in a scope of its own; break leaves with its
   // state kept, continue ends the pass.
@@ -661,6 +696,7 @@ export class Evaluator {
   }
 
   endLoop(f, start, r) {
+    this.nest--;
     this.frames.pop();
     while (f.pushed-- > 0) this.conds.pop();
     // break outer; continue outer: it leaves this loop too.
@@ -689,7 +725,9 @@ export class Evaluator {
       if (s.await) item = this.awaited(item);
       const e = new Env(env);
       if (s.left.type === 'VariableDeclaration') this.bind(s.left.declarations[0].id, item, e); else this.bind(s.left, item, e, true);
-      return this.pass(f, s.body, e);
+      const r = this.pass(f, s.body, e);
+      e.over = true;
+      return r;
     };
     if (items && items.length <= LOOP) {
       let r = null;
@@ -796,7 +834,7 @@ export class Evaluator {
       if (r?.done === 'break' && f.breaks?.length) { this.join(start, f.breaks.map((b) => ({ writes: b.writes, facts: b.facts }))); f.breaks = null; return this.endLoop(f, start, null); }
       if (r) return this.endLoop(f, start, r);
       // A function made in one pass keeps that pass's let.
-      if (s.init?.kind === 'let') { const next = new Env(env); for (const [k, c] of e.vars) next.vars.set(k, { ...c }); e = next; }
+      if (s.init?.kind === 'let') { const next = new Env(env); for (const [k, c] of e.vars) next.vars.set(k, { ...c, lives: next }); e = next; }
       if (s.update) this.expr(s.update, e);
       // while (true) with a break in a branch: one pass says what it does.
       if (!s.update && t.T && n >= 1 && (forever || this.trail.length === had) && truth(this.expr(s.test ?? { type: 'BooleanLiteral', value: true }, e)) === true) return this.endLoop(f, start, null);
@@ -839,6 +877,11 @@ export class Evaluator {
   }
 
   tryIt(s, env) {
+    const { nest } = this;
+    this.nest++;
+    try { return this.tried(s, env); } finally { this.nest = nest; }
+  }
+  tried(s, env) {
     // finally { return doc }: whatever was thrown goes no further.
     if (this.trace && s.finalizer && returnsIn(s.finalizer)) {
       const none = { type: 'BlockStatement', body: [], directives: [], loc: s.finalizer.loc, start: s.finalizer.start, end: s.finalizer.start };
@@ -1287,6 +1330,7 @@ export class Evaluator {
   }
 
   fn(node, env, mod = null, name = null) {
+    env.hold();
     // function (this: FastifyInstance, request, reply): a type, and no argument.
     if (node.params?.[0]?.name === 'this') node.params = node.params.slice(1);
     return { k: 'fn', node, env, mod: mod ?? this.stack.at(-1).mod, name: node.id?.name ?? name, file: (mod ?? this.stack.at(-1).mod).file };
@@ -1921,7 +1965,8 @@ export class Evaluator {
     this.ran.add(n);
     this.trace?.ran.add(n);
     this.stack.push({ mod: f.mod, node: n, args, env: f.env });
-    const frame = { fn: f, returns: [], mark: this.trail.length, pushed: 0 };
+    const { nest } = this;
+    const frame = { fn: f, returns: [], mark: this.trail.length, pushed: 0, nest };
     this.frames.push(frame);
     const facts = this.facts;
     let thrown = null;
@@ -1936,24 +1981,26 @@ export class Evaluator {
         const spread = args.findIndex((a) => a.spreadOf);
         this.bind(p, args[i] && spread !== i ? args[i] : args.open && spread >= 0 && i >= spread ? x({ name: p.name ?? 'argument', deps: [args[spread]] }) : args[i] ?? UNDEF, env);
       });
-      if (n.body.type !== 'BlockStatement') { const v = this.expr(n.body, env); frame.returns.push({ v, facts: this.facts, writes: this.written(frame.mark) }); } else {
+      if (n.body.type !== 'BlockStatement') { const v = this.expr(n.body, env); frame.returns.push({ v, facts: this.facts, writes: null }); } else {
         this.hoist(n.body.body, env, f.mod);
         const r = this.block(n.body.body, env);
-        if (!r) frame.returns.push({ v: UNDEF, facts: this.facts, writes: this.written(frame.mark) });
+        if (!r) frame.returns.push({ v: UNDEF, facts: this.facts, writes: null });
       }
     } catch (e) {
       if (!(e instanceof Thrown)) throw e;
       thrown = e;
     } finally {
+      this.nest = nest;
       this.stack.pop();
       this.frames.pop();
       while (frame.pushed-- > 0) this.conds.pop();
     }
+    env.over = true;
     // return Promise.reject(e) is a throw, and what a returned promise proved
     // holds for the caller that awaits this one.
     const outs = n.async ? frame.returns.filter((o) => !(o.v?.k === 'p' && o.v.throws)).map((o) => (o.v?.k === 'p' && o.v.facts ? { ...o, facts: union(o.facts, o.v.facts) } : o)) : frame.returns;
     if (n.generator && this.trace) {
-      if (outs.length) this.join(frame.mark, outs.map((o) => ({ writes: o.writes, facts: o.facts }))); else this.undo(frame.mark);
+      if (outs.length) this.leaving(frame.mark, outs); else this.undo(frame.mark);
       this.facts = facts;
       return arr([...new Set(frame.yields ?? [])], true);
     }
@@ -1965,7 +2012,7 @@ export class Evaluator {
       if (n.generator) return x({ name: f.name, args, call: true });
       throw thrown ?? new Thrown(UNDEF);
     }
-    this.join(frame.mark, outs.map((o) => ({ writes: o.writes, facts: o.facts })));
+    this.leaving(frame.mark, outs);
     // return token ? verify(token) : null: a promise on one way only.
     const opened = (a) => (a.v.k === 'p' && !a.v.throws ? alts(settled(a.v)).map((b) => ({ v: b.v, facts: union(union(a.facts, a.v.facts ?? NONE), b.facts) })) : [a]);
     const settledOuts = n.async ? outs.flatMap((o) => alts(settled(o.v)).flatMap(opened).map((a) => ({ v: a.v, facts: union(o.facts, a.facts) }))) : outs.map((o) => ({ v: o.v, facts: o.facts }));
@@ -1978,7 +2025,15 @@ export class Evaluator {
     return { k: 'p', v, facts: held, ...(this.trace ? { calls: this.trace.events.slice(began).filter((e) => e.type === 'call'), ...span() } : {}), ...(frame.late ? { late: frame.late } : {}) };
   }
 
+  // The state after a function: with no writes noted, a way out is the last
+  // thing that was run, in no branch, and what it left still stands.
+  leaving(mark, outs) {
+    if (outs.length === 1 && !outs[0].writes) { this.facts = outs[0].facts; this.tidy(mark); return; }
+    this.join(mark, outs.map((o) => ({ writes: o.writes ?? this.written(mark), facts: o.facts })));
+  }
+
   klass(n, env) {
+    env.hold();
     const sup = n.superClass ? this.expr(n.superClass, env) : null;
     const mod = this.stack.at(-1).mod;
     const cls = { k: 'cls', node: n, env, mod, name: n.id?.name ?? null, sup: sup?.k === 'cls' ? sup : null, base: sup && sup.k !== 'cls' ? sup : null, methods: new Map(), setters: new Map(), statics: new Map(), fields: [], ctor: null };
