@@ -1,0 +1,106 @@
+@@ shared sp1
+{ "name": "app", "type": "module", "dependencies": { "hono": "^4.6.0", "pg": "^8.13.0" } }
+@@ app speed-found-on-the-second-pass | deny-by-default
+@@ file package.json = sp1
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { Pool } from 'pg'
+
+const db = new Pool({ connectionString: process.env.DATABASE_URL })
+const app = new Hono()
+
+app.use('/orders/*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/orders/new', async (c) => {
+  const { item } = await c.req.json()
+  await db.query('insert into orders (item, user_id) values ($1, $2)', [item, c.get('jwtPayload').sub])
+  return c.json({ ok: true })
+})
+
+app.post('/parcels/merge', async (c) => {
+  const { parcels } = await c.req.json()
+  let previous = null
+  for (const parcel of parcels) {
+    if (previous) await db.query('delete from parcels where id = $1', [previous])
+    previous = parcel.id
+  }
+  return c.json({ kept: previous })
+})
+
+export default app
+@@ app speed-left-in-a-loop-in-a-try | deny-by-default
+@@ file package.json = sp1
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { Pool } from 'pg'
+
+const db = new Pool({ connectionString: process.env.DATABASE_URL })
+const app = new Hono()
+
+app.use('/orders/*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/orders/new', async (c) => {
+  const { item } = await c.req.json()
+  await db.query('insert into orders (item, user_id) values ($1, $2)', [item, c.get('jwtPayload').sub])
+  return c.json({ ok: true })
+})
+
+const firstOf = (rows) => {
+  let found = null
+  try {
+    outer: for (const row of rows) {
+      switch (row.kind) {
+        case 'box': found = row.id; break outer
+        case 'bag': return row.id
+        default: continue
+      }
+    }
+  } finally {
+    if (!found) found = rows[0].id
+  }
+  return found
+}
+
+app.post('/parcels/drop', async (c) => {
+  const { rows } = await c.req.json()
+  await db.query('delete from parcels where id = $1', [firstOf(rows)])
+  return c.json({ ok: true })
+})
+
+export default app
+@@ app speed-too-much-to-follow-is-said | unauthenticated-write, not judged
+@@ file package.json = sp1
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { Pool } from 'pg'
+
+const db = new Pool({ connectionString: process.env.DATABASE_URL })
+const app = new Hono()
+
+const step17 = (t) => { let u = t; if (t.a17) u = { ...t, a: step18({ ...t, b: 17 }) }; else u = step18({ ...t, c: 17 }); if (u.d17) u = step18({ ...u, d: 17 }); return u; }
+const step16 = (t) => { let u = t; if (t.a16) u = { ...t, a: step17({ ...t, b: 16 }) }; else u = step17({ ...t, c: 16 }); if (u.d16) u = step17({ ...u, d: 16 }); return u; }
+const step15 = (t) => { let u = t; if (t.a15) u = { ...t, a: step16({ ...t, b: 15 }) }; else u = step16({ ...t, c: 15 }); if (u.d15) u = step16({ ...u, d: 15 }); return u; }
+const step14 = (t) => { let u = t; if (t.a14) u = { ...t, a: step15({ ...t, b: 14 }) }; else u = step15({ ...t, c: 14 }); if (u.d14) u = step15({ ...u, d: 14 }); return u; }
+const step13 = (t) => { let u = t; if (t.a13) u = { ...t, a: step14({ ...t, b: 13 }) }; else u = step14({ ...t, c: 13 }); if (u.d13) u = step14({ ...u, d: 13 }); return u; }
+const step12 = (t) => { let u = t; if (t.a12) u = { ...t, a: step13({ ...t, b: 12 }) }; else u = step13({ ...t, c: 12 }); if (u.d12) u = step13({ ...u, d: 12 }); return u; }
+const step11 = (t) => { let u = t; if (t.a11) u = { ...t, a: step12({ ...t, b: 11 }) }; else u = step12({ ...t, c: 11 }); if (u.d11) u = step12({ ...u, d: 11 }); return u; }
+const step10 = (t) => { let u = t; if (t.a10) u = { ...t, a: step11({ ...t, b: 10 }) }; else u = step11({ ...t, c: 10 }); if (u.d10) u = step11({ ...u, d: 10 }); return u; }
+const step9 = (t) => { let u = t; if (t.a9) u = { ...t, a: step10({ ...t, b: 9 }) }; else u = step10({ ...t, c: 9 }); if (u.d9) u = step10({ ...u, d: 9 }); return u; }
+const step8 = (t) => { let u = t; if (t.a8) u = { ...t, a: step9({ ...t, b: 8 }) }; else u = step9({ ...t, c: 8 }); if (u.d8) u = step9({ ...u, d: 8 }); return u; }
+const step7 = (t) => { let u = t; if (t.a7) u = { ...t, a: step8({ ...t, b: 7 }) }; else u = step8({ ...t, c: 7 }); if (u.d7) u = step8({ ...u, d: 7 }); return u; }
+const step6 = (t) => { let u = t; if (t.a6) u = { ...t, a: step7({ ...t, b: 6 }) }; else u = step7({ ...t, c: 6 }); if (u.d6) u = step7({ ...u, d: 6 }); return u; }
+const step5 = (t) => { let u = t; if (t.a5) u = { ...t, a: step6({ ...t, b: 5 }) }; else u = step6({ ...t, c: 5 }); if (u.d5) u = step6({ ...u, d: 5 }); return u; }
+const step4 = (t) => { let u = t; if (t.a4) u = { ...t, a: step5({ ...t, b: 4 }) }; else u = step5({ ...t, c: 4 }); if (u.d4) u = step5({ ...u, d: 4 }); return u; }
+const step3 = (t) => { let u = t; if (t.a3) u = { ...t, a: step4({ ...t, b: 3 }) }; else u = step4({ ...t, c: 3 }); if (u.d3) u = step4({ ...u, d: 3 }); return u; }
+const step2 = (t) => { let u = t; if (t.a2) u = { ...t, a: step3({ ...t, b: 2 }) }; else u = step3({ ...t, c: 2 }); if (u.d2) u = step3({ ...u, d: 2 }); return u; }
+const step1 = (t) => { let u = t; if (t.a1) u = { ...t, a: step2({ ...t, b: 1 }) }; else u = step2({ ...t, c: 1 }); if (u.d1) u = step2({ ...u, d: 1 }); return u; }
+const step0 = (t) => { let u = t; if (t.a0) u = { ...t, a: step1({ ...t, b: 0 }) }; else u = step1({ ...t, c: 0 }); if (u.d0) u = step1({ ...u, d: 0 }); return u; }
+const step18 = (t) => ({ ...t, end: true });
+
+app.post('/parcels/weigh', async (c) => {
+  const parcel = step0(await c.req.json())
+  await db.query('update parcels set weight = $1 where id = $2', [parcel.weight, parcel.id])
+  return c.json({ ok: true })
+})
+
+export default app

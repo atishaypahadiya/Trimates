@@ -10,7 +10,7 @@ import { finding, fingerprint } from '../../core/finding.js';
 import { checked } from '../extension.js';
 import { describe } from '../isolate.js';
 import { apps } from './index.js';
-import { alts, union, chain, fact, idOf, within, shape, isStr, settled, x, keepEither, holdsAny, first, reaches, waited, untimely, ignored } from './values.js';
+import { alts, union, chain, fact, idOf, within, shape, isStr, settled, x, keepEither, holdsAny, first, seeks, gathered, once, about, reaches, waited, untimely, ignored } from './values.js';
 import { carries, idsMade, isTeam, rights } from './authority.js';
 import { specOf, verifies, HARMLESS } from './known.js';
 
@@ -70,12 +70,11 @@ const isGiven = (w) => !!w.verified || w.name === 'authorizer' && w.recv?.name =
 const isVerified = reaches(isGiven);
 // What a visitor nobody knows has in a session as well.
 const keptAside = (v) => v.k === 'x' && /csrf|xsrf|captcha|flash|^cart|theme|locale|^lang/i.test((v.call ? v.name === 'get' && isStr(v.args?.[0]) && v.args[0].v : v.name) || '') && !!v.recv && chain(v.recv).some((l) => l.v.session);
-const proved = new WeakMap();
 // Every part of a value that proves nothing proves nothing either.
-const barren = new WeakSet();
+const barren = (v) => about(v).barren;
 export function proof(v) {
-  if (!proved.has(v)) proved.set(v, prove(v));
-  return proved.get(v);
+  const a = about(v);
+  return a.proof === undefined ? (a.proof = prove(v)) : a.proof;
 }
 function prove(v) {
   if (keptAside(v)) return null;
@@ -83,10 +82,10 @@ function prove(v) {
   if (!holdsAny(v)) return null;
   let decoded = false;
   const seen = [];
-  for (const w of within(v, (q) => opens(q) || barren.has(q))) {
-    if (barren.has(w)) continue;
+  for (const w of within(v, (q) => opens(q) || barren(q))) {
+    if (barren(w)) continue;
     seen.push(w);
-    if (w.session || w !== v && !opens(w) && proved.get(w) === 'yes') return 'yes';
+    if (w.session || w !== v && !opens(w) && about(w).proof === 'yes') return 'yes';
     if (IN_TEXT.test(w.name ?? '') && inText(w.recv)) continue;
     if (unchecked(w)) { if ([...(w.args ?? []), w.recv].some((a) => a && showsCredential(a))) decoded = true; continue; }
     // eq(keys.prefix, prefix) asks nothing yet.
@@ -96,7 +95,7 @@ function prove(v) {
     if (byName(w)) { decoded = true; continue; }
     if (w.url || HARMLESS.test(specOf(w) ?? '') || ofText(w) || SHAPE.test(w.name ?? '')) decoded = true; else if (!asides(w)) return 'yes';
   }
-  if (!decoded) for (const w of seen) barren.add(w);
+  if (!decoded) for (const w of seen) about(w).barren = true;
   return decoded ? 'decoded' : null;
 }
 // A product by its code, a setting by its key: the word is a secret only
@@ -108,13 +107,15 @@ const properly = reaches((v) => credential(v) && !(isInput(v) && ['body', 'query
 // proves the caller is the rest, wherever it is compared.
 const PUBLIC_HALF = /^(?:e_?mail|user_?name|login|handle|phone|\w*prefix|(?:\w*_)?(?:key|client|access)_?id)$/i;
 export const PEOPLE = /^(?:users?|accounts?|profiles?|members?|customers?|admins?|employees?|staff)$/i;
+// The columns that a filter holds against a credential.
+const heldAgainst = gathered((w, out) => {
+  if (w.k === 'x' && w.call && /^(?:eq|where)$/.test(w.name ?? '') && w.args?.length > 1 && w.args.slice(1).some(hasCredential)) out.push(isStr(w.args[0]) ? w.args[0].v : w.args[0].name ?? '');
+  if (w.k === 'obj') for (const [k, q] of w.props) if (k !== 'where' && k !== 'AND' && !/^\$/.test(k) && settled(q).k !== 'obj' && hasCredential(q)) out.push(k);
+});
 function byHalf(op) {
   const on = [];
   if (op.sql) for (const m of op.sql.slice(Math.max(0, op.sql.search(/\bwhere\b/i))).matchAll(/([A-Za-z_]\w*)["`]?\s*=\s*(?:\?|[$:@]\w+|\$?\{\})/g)) on.push(m[1]);
-  for (const v of filters(op)) if (hasCredential(v)) for (const w of within(v)) {
-    if (w.k === 'x' && w.call && /^(?:eq|where)$/.test(w.name ?? '') && w.args?.length > 1 && w.args.slice(1).some(hasCredential)) on.push(isStr(w.args[0]) ? w.args[0].v : w.args[0].name ?? '');
-    if (w.k === 'obj') for (const [k, q] of w.props) if (k !== 'where' && k !== 'AND' && !/^\$/.test(k) && settled(q).k !== 'obj' && hasCredential(q)) on.push(k);
-  }
+  for (const v of filters(op)) if (hasCredential(v)) on.push(...heldAgainst(v));
   for (const l of op.links) if (/^find(?:ById|ByPk)$/.test(l.name ?? '') && l.args?.some(hasCredential)) on.push('id');
   for (const l of op.links) if (l.args?.length > 1 && /^(?:eq|where)$/.test(l.name ?? '') && isStr(l.args[0]) && l.args.slice(1).some(hasCredential)) on.push(l.args[0].v);
   return on.length > 0 && on.every((c) => PUBLIC_HALF.test(c) || PEOPLE.test(op.table ?? '') && /^_?id$|^user_?id$/i.test(c));
@@ -128,11 +129,7 @@ export function holdsOwnSecret(op) {
   return filters(op).some((v) => !byId(v) && !!find(v, own, (w) => isInput(w) || outside(w) && !builds(w)) && !find(v, (w) => w.k === 'x' && !!w.call && /^(?:or|not|ne|neq)$/.test(w.name ?? '')));
 }
 const KEEPS_SECRETS = /user|account|member|invit|verif|reset|confirm|device|client|grant|licen|access|share/i;
-const named = new WeakMap();
-function byName(w) {
-  if (!named.has(w)) named.set(w, namesOnly(w));
-  return named.get(w);
-}
+const byName = once(namesOnly);
 function namesOnly(w) {
   const op = dataOp(w);
   if (op && !op.write && byHalf(op)) return true;
@@ -201,11 +198,8 @@ function ofText(w) {
   while (v && !v.src) v = v.recv ?? (v.deps?.length === 1 ? v.deps[0] : null);
   return !!v && !(w.args ?? []).some((a) => a.k !== 'c' && a.k !== 're' && a.k !== 'fn' && !fromRequest(a));
 }
-const callers = new WeakMap();
-export function isCaller(v) {
-  if (!callers.has(v)) callers.set(v, proof(v) === 'yes' && !!find(v, (w) => isGiven(w) || w.session || outside(w) && [...(w.args ?? []), w.recv].some(ownCredential)));
-  return callers.get(v);
-}
+const ofCaller = seeks((w) => isGiven(w) || w.session || outside(w) && [...(w.args ?? []), w.recv].some(ownCredential), opens, true);
+export const isCaller = once((v) => proof(v) === 'yes' && !!ofCaller(v));
 
 export const namesCaller = reaches(isCaller);
 // A look-up of the caller with something else (their place in a team, a share
@@ -349,7 +343,9 @@ keepEither('admin', (f) => { const a = f.is === 'admin' || adminAt([f]); return 
 const ASKS_LEAVE = /^(?:can(?:not)?|may|is_?(?:allowed|permitted|granted)|(?:has|check|verify|require|assert|ensure)_?(?:\w*(?:perm(?:ission)?|role|scope|privilege|capabilit)\w*|access))$/i;
 const LEAVE = /perm(?:ission)?s?$|^(?:\w+_)?roles?$|Roles?$|privilege|capabilit/i;
 const ORDINARY_ROLE = /^(?:users?|members?|customers?|viewers?|guests?|students?|clients?|basic|free|readers?|subscribers?|players?|patients?|buyers?|authenticated|anonymous|employees?|)$/i;
-const whose = (v) => proof(v) === 'yes' || !!find(v, isCaller, () => false);
+const holdsCaller = seeks(isCaller, opens, true);
+const whose = (v) => proof(v) === 'yes' || !!holdsCaller(v);
+const keptLeave = seeks((w) => w.k === 'x' && !w.src && !w.call && LEAVE.test(w.name ?? '') && whose(w), (w) => opens(w) || !!w.call && !!dataOp(w));
 function leave(f) {
   if (f.is) return null;
   const sides = f.eq ?? [f.v];
@@ -359,9 +355,8 @@ function leave(f) {
   if (!sides.some((v) => v.call && /^(?:can(?:not)?|may)$/.test(v.name ?? '')) && texts.some((s) => ORDINARY_ROLE.test(s.v))) return null;
   const call = sides.find((v) => v.k === 'x' && v.call && ASKS_LEAVE.test(v.name ?? ''));
   if (call && (f.eq ? f.t : f.t !== /^cannot$/i.test(call.name)) && (/^@casl\//.test(specOf(call) ?? '') || [call.recv, ...(call.args ?? [])].some((a) => a && whose(a)))) return `${call.name}()`;
-  const kept = (v) => find(v, (w) => w.k === 'x' && !w.src && !w.call && LEAVE.test(w.name ?? '') && whose(w), (w) => !!w.call && !!dataOp(w));
-  if (f.eq) { const v = f.t && sides.some((q) => q.k === 'c' && q.v !== null && q.v !== undefined && q.v !== '' || q.op === '&') && sides.map(kept).find(Boolean); return v ? v.name : null; }
-  const v = f.t && (['includes', 'has', 'some'].includes(f.v.name) && !!f.v.call || ['&', 'in'].includes(f.v.op)) && [f.v.recv, ...(f.v.args ?? []), ...(f.v.deps ?? [])].filter(Boolean).map(kept).find(Boolean);
+  if (f.eq) { const v = f.t && sides.some((q) => q.k === 'c' && q.v !== null && q.v !== undefined && q.v !== '' || q.op === '&') && sides.map(keptLeave).find(Boolean); return v ? v.name : null; }
+  const v = f.t && (['includes', 'has', 'some'].includes(f.v.name) && !!f.v.call || ['&', 'in'].includes(f.v.op)) && [f.v.recv, ...(f.v.args ?? []), ...(f.v.deps ?? [])].filter(Boolean).map(keptLeave).find(Boolean);
   return v ? v.name : null;
 }
 keepEither('leave', (f) => { if (f.is === 'leave') return { key: f.key, fact: f, asks: f.ways.map((w) => w.asks).find(Boolean) }; const asks = leave(f); return asks ? { key: f.key, fact: f, asks } : adminAt([f]) ? { key: f.key, fact: f, empty: true } : null; });
@@ -490,10 +485,11 @@ const ADMINISH = /^(?:is_?)?(?:admin|staff|superuser|super_?admin|moderator|root
 const namesAdmin = reaches((w) => ADMINISH.test(w.name ?? '') || !!w.args?.some((a) => isStr(a) && ADMINISH.test(a.v)), (v) => opens(v) || !!v.call && (/[tT]able$/.test(v.name ?? '') || !!dataOp(v)));
 // eq(users.isAdmin, false), ne(users.role, 'admin'), .eq('is_admin', false)
 const deniesAdmin = reaches((w) => !!w.call && (/^(?:neq?|not|notEquals|notInArray|notLike|isNot|nin)$/.test(w.name ?? '') ? namesAdmin(w) : /^(?:eq|equals|is|where|match)$/.test(w.name ?? '') && (w.args ?? []).some((a) => a.k === 'c' && !a.v) && namesAdmin(w)), (v) => opens(v));
-const saysAdmin = ofFact((v) => namesAdmin(v) || ['includes', 'has'].includes(v.name) && v.recv?.k === 'arr' && !v.recv.open && v.recv.items.length > 0 && v.recv.items.every((i) => isStr(i) && ADMINISH.test(i.v)) || !!find(v, (w) => { const op = !!w.call && dataOp(w); return !!op && !op.links.some((l) => l.args?.length > 1 && isStr(l.args[0]) && ADMINISH.test(l.args[0].v) && (/^(?:neq?|not)$/.test(l.name ?? '') || l.args.slice(1).some((a) => a.k === 'c' && !a.v))) && filters(op).some((q) => (namesAdmin(q) || isStr(q) && ADMINISH.test(q.v)) && !deniesAdmin(q)); }, opens));
+const asksAdmin = seeks((w) => { const op = !!w.call && dataOp(w); return !!op && !op.links.some((l) => l.args?.length > 1 && isStr(l.args[0]) && ADMINISH.test(l.args[0].v) && (/^(?:neq?|not)$/.test(l.name ?? '') || l.args.slice(1).some((a) => a.k === 'c' && !a.v))) && filters(op).some((q) => (namesAdmin(q) || isStr(q) && ADMINISH.test(q.v)) && !deniesAdmin(q)); }, opens, true);
+const saysAdmin = once((v) => namesAdmin(v) || ['includes', 'has'].includes(v.name) && v.recv?.k === 'arr' && !v.recv.open && v.recv.items.length > 0 && v.recv.items.every((i) => isStr(i) && ADMINISH.test(i.v)) || !!asksAdmin(v));
 // (perms & Permission.Admin) === Permission.Admin
 const holdsBit = (f) => !!f.eq && f.t && f.eq.some((v) => v.k === 'c' && ADMINISH.test(v.member ?? '')) && f.eq.some((v) => v.op === '&' && proof(v) === 'yes');
-const onlyAdmin = ofFact((f) => !!(holdsBit(f) || (f.eq && f.t && f.eq.some((v) => isStr(v) && ADMINISH.test(v.v)) && f.eq.some((v) => proof(v) === 'yes'))
+const onlyAdmin = once((f) => !!(holdsBit(f) || (f.eq && f.t && f.eq.some((v) => isStr(v) && ADMINISH.test(v.v)) && f.eq.some((v) => proof(v) === 'yes'))
   || (f.v && f.t && saysAdmin(f.v) && proof(f.v) === 'yes')
   || (f.is === 'auth' && !!f.against)
   || f.is === 'admin'
@@ -526,13 +522,11 @@ export const opaque = (v) => v.k === 'x' && !!v.call && !v.pure && !HANDS_ON.tes
 
 const READS = /^(?:get|list|find|search|count|fetch|match|is|has|can|check)(?:_|[A-Z]|$)/;
 const BUILT = (links) => links.some((l, i) => l.args && (l.name === 'set' && links[i - 1]?.name === 'update' || l.name === 'values' && links[i - 1]?.name === 'insert'));
-const kept = new WeakMap();
+const opOf = once(readOp);
 // What a call does to stored data: { write, verb, table, columns, sql,
 // links, rows, given } or null when it is no data access.
 export function dataOp(v) {
-  if (v.k !== 'x') return null;
-  if (!kept.has(v)) kept.set(v, readOp(v));
-  return kept.get(v);
+  return v.k === 'x' ? opOf(v) : null;
 }
 function readOp(v) {
   let links = chain(v);
@@ -836,10 +830,7 @@ const LOGIN = /session|jwt|token|auth|user|password|otp|captcha|turnstile|email/
 const LOGIN_SPEC = /jwt|jsonwebtoken|^jose|paseto|clerk|firebase|better-auth|google-auth|cognito|supabase/;
 const SIGNS = /signature|webhook|verify|^constructEvent(?:Async)?$|^unmarshal$|^validateEvent$|^validatePaymentVerification$/i;
 const signs = (v) => SIGNS.test(v?.name ?? '') && !LOGIN.test(v.name) && !LOGIN_SPEC.test(specOf(v) ?? '');
-// The same facts stand at every event of a trace, and a large project asks each
-// of them the same thing millions of times.
-function ofFact(ask) { const known = new WeakMap(); return (f) => { if (!known.has(f)) known.set(f, ask(f)); return known.get(f); }; }
-export const signedBy = ofFact((f) => {
+export const signedBy = once((f) => {
   if (f.is === 'auth') return !!f.by && (signs(f.by) || /^(?:webhooks?|signature|svix|wh)$/i.test(chain(f.by).at(-2)?.name ?? ''));
   if (!f.t) return false;
   const sides = f.eq ?? (f.v ? [f.v] : []);
@@ -900,12 +891,8 @@ function characteristic(v) {
 // Arcjet only watches unless a rule says LIVE.
 const live = (mode) => { const m = settled(mode ?? con0); return m.k === 'any' ? m.alts.some((a) => live(a.v)) : m.k !== 'c' || m.v === 'LIVE'; };
 // The call that counts a request against a limit: { v, name, key }, or null.
-const counting = new WeakMap();
-function limiterCall(v) {
-  if (v.k !== 'x' || !v.call || v.made) return null;
-  if (!counting.has(v)) counting.set(v, readLimiter(v));
-  return counting.get(v);
-}
+const counting = once(readLimiter);
+const limiterCall = (v) => (v.k !== 'x' || !v.call || v.made ? null : counting(v));
 function readLimiter(v) {
   if (dataOp(v) && !v.recv?.env) return null;
   const links = chain(v);
@@ -947,7 +934,7 @@ export function limiterCalls(trace) {
 const sidesOf = (f) => (f.eq ?? [f.v]).filter(Boolean).map(settled);
 const OPENLY = (f) => (f.v || f.eq ? !sidesOf(f).some((v) => find(v, isInput, opaque)) : true);
 // Told before any request came: what a look-up says of the caller is not.
-const CONFIG = ofFact((f) => !f.path && (f.is === 'cors' || f.is === 'headers' || f.is === 'bodylimit' || (f.v || f.eq ? !sidesOf(f).some((v) => find(v, (w) => isInput(w) || !!w.cred || w.k === 'x' && !!w.verified, () => false)) : true)));
+const CONFIG = once((f) => !f.path && (f.is === 'cors' || f.is === 'headers' || f.is === 'bodylimit' || (f.v || f.eq ? !sidesOf(f).some((v) => find(v, (w) => isInput(w) || !!w.cred || w.k === 'x' && !!w.verified, () => false)) : true)));
 // What a fact says of a limiter's answer: the limiter, or null.
 const asksLimiter = reaches((q) => !!limiterCall(q));
 function askedOf(f) {
