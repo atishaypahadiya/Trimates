@@ -672,3 +672,79 @@ app.register(async (inner) => {
   inner.delete<{ Params: { id: string } }>('/plants/:id', async (request) => pool.query('DELETE FROM plants WHERE id = $1 AND owner_id = $2', [request.params.id, (request.user as any).sub]))
 })
 app.listen({ port: 3000 })
+@@ app rtv-h-nested-one-way-or-the-other | deny-by-default, problem
+@@ file package.json = rh
+@@ file src/db.ts = rdb
+@@ file src/schema.ts = rsc
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { hash } from 'bcryptjs'
+import { eq } from 'drizzle-orm'
+import { jwt } from 'hono/jwt'
+import { db } from './db'
+import { users, staff, plants } from './schema'
+const app = new Hono()
+app.post('/people', async (c) => {
+  const { email, password, code } = await c.req.json()
+  await db.insert(users).values({ email: String(email), passwordHash: await hash(String(password), 10), profile: code ? { role: 'admin' } : { role: 'member' } })
+  return c.json({ ok: true }, 201)
+})
+app.use('/plants/*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.delete('/plants/:id', async (c) => {
+  await db.delete(plants).where(eq(plants.ownerId, c.get('jwtPayload').sub))
+  return c.body(null, 204)
+})
+export default app
+@@ app rtv-h-spread-one-way-over-a-role | deny-by-default, by hand
+@@ file package.json = rh
+@@ file src/db.ts = rdb
+@@ file src/schema.ts = rsc
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { hash } from 'bcryptjs'
+import { z } from 'zod'
+import { zValidator } from '@hono/zod-validator'
+import { eq } from 'drizzle-orm'
+import { jwt } from 'hono/jwt'
+import { db } from './db'
+import { users, staff, plants } from './schema'
+const app = new Hono()
+app.post('/people', zValidator('json', z.object({ email: z.string().email(), password: z.string().min(8).max(72), role: z.string().max(20) })), async (c) => {
+  const data = c.req.valid('json')
+  await db.insert(users).values({ role: 'member', ...(data.role ? data : { email: data.email }), passwordHash: await hash(data.password, 10) })
+  return c.json({ ok: true }, 201)
+})
+app.use('/plants/*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.delete('/plants/:id', async (c) => {
+  await db.delete(plants).where(eq(plants.ownerId, c.get('jwtPayload').sub))
+  return c.body(null, 204)
+})
+export default app
+@@ app rtv-h-assigned-from-the-body | deny-by-default, by hand
+@@ file package.json = rh
+@@ file src/db.ts = rdb
+@@ file src/schema.ts = rsc
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { hash } from 'bcryptjs'
+import { eq } from 'drizzle-orm'
+import { jwt } from 'hono/jwt'
+import { db } from './db'
+import { users, staff, plants } from './schema'
+import { DataSource, Entity, Column, PrimaryGeneratedColumn } from 'typeorm'
+@Entity('users') class Person { @PrimaryGeneratedColumn('uuid') id!: string; @Column() email!: string; @Column() passwordHash!: string; @Column() role!: string }
+const source = new DataSource({ type: 'postgres', url: process.env.DATABASE_URL, entities: [Person] })
+const people = source.getRepository(Person)
+const app = new Hono()
+app.post('/people', async (c) => {
+  const { email, password, code } = await c.req.json()
+  const person = Object.assign(new Person(), { email: String(email), passwordHash: await hash(String(password), 10) }, await c.req.json())
+  await people.save(person)
+  return c.json({ ok: true }, 201)
+})
+app.use('/plants/*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.delete('/plants/:id', async (c) => {
+  await db.delete(plants).where(eq(plants.ownerId, c.get('jwtPayload').sub))
+  return c.body(null, 204)
+})
+export default app

@@ -66,11 +66,14 @@ function allowed(s, flag, depth = 0) {
   if (s.type === 'array') return allowed(schemaOf(s.of), flag, depth + 1);
   return ['null', 'undefined', 'void', 'never'].includes(s.type) ? 'plain' : 'more';
 }
+// Where the caller's own object is a part of the account.
+const NESTS = /^(?:data|create|claims|app_?metadata)$/i;
 const named = (k) => FLAG.test(words(k).join('_'));
 
 // The rights in a row and in what is nested in it (data: { role }). Nothing
 // the values were worked out from: a table's own definition names a role too.
-// set: what the row names itself, which a spread before it does not change.
+// set: what the row names itself, which a spread before it does not change. A
+// spread that is one thing or another is not told from one after it.
 function ofRow(v, ask, set = new Set(), depth = 0) {
   if (depth > 6) return ['unknown'];
   return alts(settled(v)).flatMap((a) => {
@@ -79,7 +82,7 @@ function ofRow(v, ask, set = new Set(), depth = 0) {
     if (q.k === 'arr') return [...q.items.flatMap((i) => ofRow(i, ask, set, depth + 1)), ...(q.open && !q.items.length ? ['unknown'] : [])];
     if (q.k === 'obj') {
       const own = new Set([...set, ...q.props.keys()]);
-      return [...[...q.props].flatMap(([k, w]) => (carries(k) ? [weighed(w, named(k), ask)] : settled(w).k === 'obj' || settled(w).k === 'arr' ? ofRow(w, ask, new Set(), depth + 1) : [])), ...q.spread.flatMap((s) => ofRow(s, ask, own, depth + 1))];
+      return [...[...q.props].flatMap(([k, w]) => (carries(k) ? [weighed(w, named(k), ask)] : alts(settled(w)).some((o) => ['obj', 'arr'].includes(settled(o.v).k)) || NESTS.test(k) && ask.input(w) ? ofRow(w, ask, new Set(), depth + 1) : [])), ...q.spread.flatMap((s) => { const all = ofRow(s, ask, own, depth + 1); return settled(s).k === 'any' && !all.length && ofRow(s, ask, set, depth + 1).some((said) => said !== 'plain') ? ['unknown'] : all; })];
     }
     const s = q.schema;
     if (s?.type === 'object' && !s.open && s.extra !== 'loose') return [...s.fields].filter(([k]) => carries(k) && !set.has(k)).map(([k, w]) => allowed(schemaOf(w), named(k)));
@@ -93,6 +96,6 @@ export function rights(op, ask) {
   const told = op.sql ? ofSql(op, ask.placed(op)) : null;
   if (told) return worst(told.filter(([k]) => carries(k)).map(([k, v]) => weighed(v, named(k), ask)));
   // insert(users) is among them, and is no row.
-  const rows = op.rows.map(settled).filter((q) => q.k === 'obj' || q.k === 'arr' || q.schema);
+  const rows = op.rows.map(settled).filter((q) => q.k === 'obj' || q.k === 'arr' || q.k === 'any' || q.schema || q.src || ask.input(q));
   return rows.length ? worst(rows.flatMap((row) => ofRow(row, ask))) : 'unknown';
 }
