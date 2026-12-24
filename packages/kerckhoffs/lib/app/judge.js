@@ -106,7 +106,7 @@ const properly = reaches((v) => credential(v) && !(isInput(v) && ['body', 'query
 // The row of an email or of a key's public half: anyone knows those, and what
 // proves the caller is the rest, wherever it is compared.
 const PUBLIC_HALF = /^(?:e_?mail|user_?name|login|handle|phone|\w*prefix|(?:\w*_)?(?:key|client|access)_?id)$/i;
-const PEOPLE = /^(?:users?|accounts?|profiles?|members?|customers?|admins?|employees?|staff)$/i;
+export const PEOPLE = /^(?:users?|accounts?|profiles?|members?|customers?|admins?|employees?|staff)$/i;
 function byHalf(op) {
   const on = [];
   if (op.sql) for (const m of op.sql.slice(Math.max(0, op.sql.search(/\bwhere\b/i))).matchAll(/([A-Za-z_]\w*)["`]?\s*=\s*(?:\?|[$:@]\w+|\$?\{\})/g)) on.push(m[1]);
@@ -124,7 +124,7 @@ export function holdsOwnSecret(op) {
   if (op.sql && (!/\bwhere\b/i.test(op.sql) || /\bor\b/i.test(op.sql) || !placed(op)) || byHalf(op)) return false;
   const byId = (v) => !!find(v, (w) => !!w.call && /^(?:eq|where)$/.test(w.name ?? '') && w.args?.length > 1 && /^_?id$/i.test(isStr(w.args[0]) ? w.args[0].v : w.args[0].name ?? '') && w.args.slice(1).some((a) => find(a, (q) => q.src?.in === 'param')));
   const own = (w) => credential(w) && !(isInput(w) && ['body', 'query', 'param'].includes(w.src.in) && PLAIN_WORD.test(w.src.path.at(-1) ?? ''));
-  return filters(op).some((v) => !byId(v) && !!find(v, own, (w) => outside(w) && !builds(w)) && !find(v, (w) => w.k === 'x' && !!w.call && /^(?:or|not|ne|neq)$/.test(w.name ?? '')));
+  return filters(op).some((v) => !byId(v) && !!find(v, own, (w) => isInput(w) || outside(w) && !builds(w)) && !find(v, (w) => w.k === 'x' && !!w.call && /^(?:or|not|ne|neq)$/.test(w.name ?? '')));
 }
 const KEEPS_SECRETS = /user|account|member|invit|verif|reset|confirm|device|client|grant|licen|access|share/i;
 const named = new WeakMap();
@@ -322,7 +322,18 @@ const oneForAll = reaches((w) => { const op = w.call && dataOp(w); return !!op?.
 // (header ?? '') === env.KEY: with no header, only a secret left unset lets
 // anyone by. Beside a real proof that is no way in; alone it proves nothing.
 const unset = (f) => !!f.eq && f.t && f.eq.some((v) => v.k === 'c' && (v.v === '' || v.v === undefined || v.v === null)) && f.eq.some((v) => v.k !== 'c' && isEnv(v) && !hasInput(v));
-keepEither('auth', (f) => { const a = authFrom(f) ?? (unset(f) ? { how: 'a secret that is not set', by: null, kind: 'secret', empty: true } : null); return a && { key: f.key, fact: f, ...a }; });
+// if (await users.count() === 0) return: open until the first account is made,
+// when there is nobody's data to change. "At most one" is open for longer.
+const nobodyYet = (f) => {
+  const all = (v) => v?.k === 'x' && chain(v).some((l) => { const op = l.v.call && dataOp(l.v); return !!op && !op.write && PEOPLE.test(op.table ?? '') && !filters(op).length; });
+  if (f.v && !COMPARES[f.v.op]) return !f.t && all(f.v) && !always(f.v);
+  const sides = f.eq ?? f.v?.deps;
+  const at = sides?.findIndex((v) => v?.k === 'c' && typeof v.v === 'number') ?? -1;
+  if (at < 0 || !all(sides[1 - at])) return false;
+  const holds = (n) => (f.eq ? n === sides[at].v : COMPARES[f.v.op](at ? n : sides[at].v, at ? sides[at].v : n)) === f.t;
+  return holds(0) && !holds(1);
+};
+keepEither('auth', (f) => { const a = authFrom(f) ?? (nobodyYet(f) ? { how: 'no account yet', by: null, kind: 'user', empty: true } : unset(f) ? { how: 'a secret that is not set', by: null, kind: 'secret', empty: true } : null); return a && { key: f.key, fact: f, ...a }; });
 keepEither('mode', (f) => {
   // Met a third way, it stays what it was, and so do the others it met.
   if (f.is === 'mode' && f.ways) { const [m] = f.ways.filter((w) => w.fact.mode); return m ? { key: f.key, fact: m.fact, others: f.ways.flatMap((w) => [...(w.fact.mode ? [] : [w.fact]), ...(w.others ?? [])]) } : null; }
@@ -762,6 +773,16 @@ const counts = (op) => /^(?:insert|create|add|put|save|upsert)/i.test(op.verb);
 const ownCount = (op) => !!op.keyed && op.given.some((v) => !!find(v, (w) => w.op === '+' && (w.deps ?? []).some((q) => q.k === 'c' && q.v === 1) && (w.deps ?? []).some((q) => find(q, (g) => !!g.call && /^(?:get|getItem)$/.test(g.name ?? '') && op.given.some((k) => idOf(settled(k)) === idOf(settled(g.args?.[0] ?? con0))), () => false)), () => false));
 const trail = (op, all) => ownCount(op) || TRIES.test(op.table ?? '') && (counts(op) || all.some((q) => q.op.table === op.table && counts(q.op))) || TRAIL.test(op.table ?? '') && !/^(?:delete|remove|destroy|truncate|findByIdAndDelete|findOneAndDelete)/i.test(op.verb) && (/^(?:insert|create|add|put|save)/i.test(op.verb) || /rate_?limit|throttle|hits?$|page_?view|count/i.test(op.table));
 export const ownWrites = (trace) => writes(trace).filter(({ e, op }, _, all) => (e.own || e.mine) && !trail(op, all));
+
+// A sign-up, whatever its path: the one way in is a new account with a
+// password of the caller's choosing, and nothing else changed. An app with
+// another way to sign up keeps this one for whoever adds people.
+const SIGN_UP = /\/(?:register|registration|sign-?up|join)(?:\/|$)/i;
+const makesAccount = (op) => /^(?:insert|create|add|save|put)/i.test(op.verb) && PEOPLE.test(op.table ?? '') && op.rows.some((v) => !!find(v, (w) => w.src?.in === 'body' && /passw|passphrase|^pwd$/i.test(w.src.path.at(-1) ?? ''), () => false));
+export const signsUp = (r, routes) => {
+  const all = ownWrites(r.trace);
+  return r.method === 'POST' && all.length > 0 && all.every(({ op }) => /^(?:insert|create|add|save|put)/i.test(op.verb)) && all.some(({ op }) => makesAccount(op)) && !/admin|staff|invit/i.test(r.path ?? '') && !routes.some((q) => q !== r && q.method === 'POST' && q.path !== r.path && SIGN_UP.test(q.path ?? ''));
+};
 
 // Whether a fact says that what was sent carries a signature made with a
 // secret the app shares with whoever sent it. A digest anyone can make is
