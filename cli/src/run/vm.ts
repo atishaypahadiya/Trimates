@@ -21,7 +21,8 @@ export type VmMade = { name: string; gone: boolean };
 // start: how starting went, as the VM's start.mjs said it: where the app answered, how many tries it took, the
 // settings it was given made-up values for, and what it still needed.
 export type VmStart = { port?: number; attempts?: number; added?: string[]; needs?: string[] };
-export type VmResult = { appStarted: boolean; probeExit: number | null; report?: string; control?: string; seen?: Seen; start?: VmStart; vm?: VmMade };
+// addresses: what the app ships from other origins, as vmrun/guest/addresses.mjs read it, when it was asked.
+export type VmResult = { appStarted: boolean; probeExit: number | null; report?: string; control?: string; addresses?: string; seen?: Seen; start?: VmStart; vm?: VmMade };
 
 // What the VM says of starting comes in part from the app's own log: plain short text only.
 function readStart(x: unknown): VmStart | undefined {
@@ -159,6 +160,9 @@ export type VmRequest = {
   tool: { dir: string; script: string };
   // Trimates' own ordinary requests, sent in the VM before the probe (vmrun/guest/control.mjs).
   control?: ControlInput;
+  // Read what the app ships from other origins: after this build, when one does not run already, from the
+  // first of these folders it leaves.
+  addresses?: { build?: string; out: string[] };
   out: string;
   env: NodeJS.ProcessEnv;
   home: string;
@@ -197,6 +201,7 @@ export function runInVm(r: VmRequest): Promise<VmResult | VmFailure> {
       ...(r.recipe.devVars ? { devVars: true } : {}),
       probe: [r.tool.script, '{dir}', '--out', '{out}', '--live', '{url}'],
       ...(r.control ? { control: r.control } : {}),
+      ...(r.addresses ? { addresses: r.addresses } : {}),
     }),
     { mode: 0o600 },
   );
@@ -276,9 +281,10 @@ export function runInVm(r: VmRequest): Promise<VmResult | VmFailure> {
       const probeExit = Number.isInteger(parsed.probeExit) ? (parsed.probeExit as number) : null;
       const report = readOut(join(r.out, 'probe.json'));
       const control = readOut(join(r.out, 'control.json'));
+      const addresses = readOut(join(r.out, 'addresses.json'));
       const seen = readSeen(parsed.listener);
       const start = readStart(parsed.start);
-      done({ appStarted: parsed.appStarted, probeExit, ...(start ? { start } : {}), ...(report && report.trim() !== 'null' ? { report } : {}), ...(control && control.trim() !== 'null' ? { control } : {}), ...(seen ? { seen } : {}) });
+      done({ appStarted: parsed.appStarted, probeExit, ...(start ? { start } : {}), ...(report && report.trim() !== 'null' ? { report } : {}), ...(control && control.trim() !== 'null' ? { control } : {}), ...(addresses && addresses.trim() !== 'null' ? { addresses } : {}), ...(seen ? { seen } : {}) });
     };
     child.on('error', () => finish(null));
     child.on('close', finish);

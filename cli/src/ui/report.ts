@@ -22,8 +22,10 @@ const INDENT = 4;
 const GAP = 3;
 const SEVERITY_COLOR: Partial<Record<Severity, string>> = { critical: ERROR, high: ERROR, medium: AMBER };
 
-type Section = 'Fixed' | 'Still open' | 'Proved' | 'To review' | 'Ruled out' | 'Not checked';
-const ORDER: Section[] = ['Fixed', 'Still open', 'Proved', 'To review', 'Ruled out', 'Not checked'];
+// To check: fixed and held, but with addresses the app ships, or files, that its new policy could not be shown to
+// leave working.
+type Section = 'Fixed' | 'To check' | 'Still open' | 'Proved' | 'To review' | 'Ruled out' | 'Not checked';
+const ORDER: Section[] = ['Fixed', 'To check', 'Still open', 'Proved', 'To review', 'Ruled out', 'Not checked'];
 
 // One line of a section: a severity and a title, or what was not checked; where it is, or why not; what is
 // said under it; and, opened, the findings in it whole.
@@ -45,7 +47,7 @@ const LEFT_SAID: Record<Left, [string, string]> = {
 
 function sectionOf(f: ProvedFinding): Section {
   if (f.notRun) return 'Not checked';
-  if (f.fix) return f.fix.state === 'fixed' ? 'Fixed' : 'Still open';
+  if (f.fix) return f.fix.state === 'fixed' ? (f.fix.checked?.check ? 'To check' : 'Fixed') : 'Still open';
   if (f.proof.state === 'proved') return 'Proved';
   if (f.proof.state === 'not-reproducible') return 'Ruled out';
   return 'To review';
@@ -57,6 +59,13 @@ function detailOf(f: ProvedFinding, section: Section, unproved: boolean): string
     const dev = f.proof.state === 'proved' && f.proof.dev ? '; it was seen only on the dev server' : '';
     if (answers.length) return `${listed(answers.map((a) => a.route))} still ${answers.length === 1 ? 'answers as it' : 'answer as they'} did before the fix${dev}`;
     return f.fix.checked?.routes.length ? `Kerckhoffs no longer sees it on ${listed(f.fix.checked.routes)}` : undefined;
+  }
+  if (section === 'To check' && f.fix?.state === 'fixed' && f.fix.checked?.check) {
+    const { hosts, unread } = f.fix.checked.check;
+    const did = f.rule === 'csp-missing' ? 'Added a Content-Security-Policy' : 'Changed the Content-Security-Policy';
+    const what = hosts.length ? `${did}. Check these before you merge: ${hosts.slice(0, 8).map((h) => printable(h)).join(', ')}${hosts.length > 8 ? ` and ${hosts.length - 8} more` : ''}.` : `${did}, and not everything the app ships was checked against it.`;
+    const why = unread.length ? ` Not checked: ${unread.slice(0, 3).map((u) => printable(u)).join('; ')}.` : '';
+    return `${what}${why} Sent first as Content-Security-Policy-Report-Only, it shows on the live site what it would block.`;
   }
   if (section === 'Still open' && f.fix?.state === 'open') return `${f.fix.attempts ? `${s(f.fix.attempts, 'attempt')}: ` : ''}${printable(f.fix.reason)}`;
   if (section === 'To review' && f.proof.state === 'couldnt-test' && !unproved) return `not tested: ${printable(f.proof.reason)}`;
@@ -119,7 +128,7 @@ function headline(part: PartResult, sections: Map<Section, ProvedFinding[]>, sto
   const n = (sec: Section) => sections.get(sec)?.length ?? 0;
   if (part.unproved && !stopped) return [dot, { text: name, bold: true, ...tint }, { text: ` couldn’t test: ${printable(part.unproved)}` }];
   const verb = n('Fixed') ? `fixed ${s(n('Fixed'), 'problem')}` : n('Proved') ? `proved ${s(n('Proved'), 'problem')}` : undefined;
-  const rest = [n('Still open') && `${n('Still open')} still open`, n('To review') && `${n('To review')} to review`, n('Ruled out') && `${n('Ruled out')} ruled out`].filter((x): x is string => Boolean(x));
+  const rest = [n('To check') && `${n('To check')} to check before merging`, n('Still open') && `${n('Still open')} still open`, n('To review') && `${n('To review')} to review`, n('Ruled out') && `${n('Ruled out')} ruled out`].filter((x): x is string => Boolean(x));
   const said = verb ? [` ${verb}`, ...rest].join(' · ') : rest.length ? ` · ${rest.join(' · ')}` : ' found no problems';
   return [dot, { text: name, bold: true, ...tint }, { text: said }];
 }

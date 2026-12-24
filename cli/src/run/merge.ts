@@ -3,6 +3,7 @@ import { mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { withoutInheritedGit } from '../tools/git-location.js';
+import { checkSaid, type PolicyCheck } from './control.js';
 import { GIT_SAFETY, KILL_GRACE_MS, killGroup } from '../tools/shell.js';
 
 // A branch a fix run made, and only one: merge_run never touches another.
@@ -79,7 +80,7 @@ export function githubRepo(url: string): string | undefined {
 // What a fix run made, kept in Trimates' own folder, out of every agent's reach: the branch, the commit it
 // was made at, and the repository it is in; whether a VM checked the branch as a whole, and what was
 // checked of each fix.
-type Checked = { routes: string[]; answers: { route: string; status: number; signIn: boolean }[] };
+type Checked = { routes: string[]; answers: { route: string; status: number; signIn: boolean }[]; check?: PolicyCheck };
 export type RecordedFix = { rule: string; where: string; checked: Checked };
 const LEFT = ['parameter', 'example', 'route', 'cap', 'unsteady', 'status', 'unreachable', 'unreached'] as const;
 type Left = (typeof LEFT)[number];
@@ -121,7 +122,11 @@ function fixOf(v: unknown): RecordedFix | undefined {
   if (typeof f.rule !== 'string' || !/^[a-z0-9][a-z0-9-]{0,59}$/.test(f.rule) || typeof f.where !== 'string' || !/^[\x20-\x7e]{1,300}$/.test(f.where)) return undefined;
   if (!Array.isArray(c.routes) || !c.routes.every((r) => typeof r === 'string' && ROUTE.test(r)) || !Array.isArray(c.answers)) return undefined;
   const answers = c.answers.filter((a) => a && typeof a.route === 'string' && ROUTE.test(a.route) && Number.isInteger(a.status) && typeof a.signIn === 'boolean');
-  return { rule: f.rule, where: f.where, checked: { routes: c.routes, answers } };
+  const k = (c.check ?? undefined) as Partial<PolicyCheck> | undefined;
+  const list = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string' && /^[\x20-\x7e]{1,300}$/.test(x)).slice(0, 40) : []);
+  // A check that does not read back is still a check: the fix would otherwise read as fully proved.
+  const check = k === undefined ? undefined : list(k.hosts).length || list(k.unread).length ? { hosts: list(k.hosts), unread: list(k.unread) } : { hosts: [], unread: ['what was left to check could not be read back'] };
+  return { rule: f.rule, where: f.where, checked: { routes: c.routes, answers, ...(check ? { check } : {}) } };
 }
 const count = (v: unknown): v is number => Number.isInteger(v) && (v as number) >= 0 && (v as number) <= 100_000;
 function compareOf(v: unknown): RecordedCompare | undefined {
@@ -168,7 +173,7 @@ export function checkedText(state: Pick<BranchState, 'proved' | 'checked' | 'com
     lines.push('Each fix was checked in a fresh copy of the app after the change:');
     for (const f of state.checked) {
       const answers = f.checked.answers.map((a) => `${a.route} still answers ${a.status} to ${a.signIn ? 'a sign-in with a wrong password' : 'an ordinary request'}, as before`);
-      lines.push(`- ${f.rule} at ${f.where}: Kerckhoffs ran the same check on ${f.checked.routes.join(', ')} and no longer saw it${answers.length ? `; ${answers.join('; ')}` : ''}.`);
+      lines.push(`- ${f.rule} at ${f.where}: Kerckhoffs ran the same check on ${f.checked.routes.join(', ')} and no longer saw it${answers.length ? `; ${answers.join('; ')}` : ''}.${checkSaid(f.checked.check)}`);
     }
     lines.push(comparedText(c));
     if (c.signIn) lines.push('The sign-in was tried only with a wrong password, so this does not show that a correct password still works.');

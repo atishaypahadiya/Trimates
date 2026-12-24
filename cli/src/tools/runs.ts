@@ -1,5 +1,6 @@
 import { lstatSync, readFileSync, realpathSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { checkSaid } from '../run/control.js';
 import { allRecords, isLive, readRecord, type RecordFinding, RUN_ID, type RunRecord } from '../run/record.js';
 import type { Hunk } from '../ui/blocks.js';
 import { printable } from '../ui/printable.js';
@@ -196,7 +197,7 @@ function explained(rec: RunRecord, f: RecordFinding): string[] {
   const fixLines = !fix
     ? [f.proof.state !== 'proved' ? '- Fix: not tried: only what the VM proves is sent to be fixed.' : rec.fix ? `- Fix: not tried${rec.state === 'finished' ? '' : ' yet'}.` : '- Fix: none was asked for; this was a report-only run.']
     : fix.state === 'fixed'
-      ? [`- Fix: fixed${fix.checked ? `: Kerckhoffs ran the check on ${fix.checked.routes.join(', ')} again and no longer saw it` : ''}.`, ...(fix.patch ? ['- show_fix shows its diff.'] : [])]
+      ? [`- Fix: fixed${fix.checked ? `: Kerckhoffs ran the check on ${fix.checked.routes.join(', ')} again and no longer saw it` : ''}.${checkSaid(fix.checked?.check)}`, ...(fix.patch ? ['- show_fix shows its diff.'] : [])]
       : fix.attempts
         ? [
             `- Fix: still open after ${fix.attempts} ${fix.attempts === 1 ? 'attempt' : 'attempts'}. Why each did not hold, in Trimates' words (they can quote what the VM reported):`,

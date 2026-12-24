@@ -28,6 +28,18 @@ describe("the proving VM's settings", () => {
     expect(guest).toMatch(/^valid_recipe\ncase \$stage in$/m);
   });
 
+  it("reads what the app ships as the app's user, from its standard output, and brings it back under the same cap", () => {
+    const guest = read('guest/guest.sh');
+    const reader = guest.match(/^shipped_addresses\(\) \{\n(?:.*\n)*?\}$/m)![0];
+    // Root never opens the project's files: the reader runs as the app's user, and root only reads its answer.
+    expect(reader).toMatch(/as_app timeout --kill-after=10 180 \/usr\/local\/bin\/node \/opt\/vmrun\/addresses\.mjs "\$app" - /);
+    expect(reader.match(/\/opt\/vmrun\/addresses\.mjs/g)).toHaveLength(1);
+    expect(guest.indexOf('phase addresses shipped_addresses')).toBeLessThan(guest.indexOf('egress_report\n}'));
+    const launch = read('host/launch.sh');
+    expect(launch).toMatch(/^guest install -m 0644 \/opt\/vmrun\/in\/addresses\.mjs \/opt\/vmrun\/addresses\.mjs$/m);
+    expect(launch).toMatch(/^for f in run\.json probe\.json egress\.json control\.json addresses\.json; do$/m);
+  });
+
   it("has Node's own fetch go through the proxy too, as corepack's download of pnpm does", () => {
     const asApp = read('guest/guest.sh').match(/^as_app\(\) \{\n(?:.*\n)*?\}$/m)![0];
     expect(asApp).toContain('NODE_USE_ENV_PROXY=1');

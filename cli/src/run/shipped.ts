@@ -1,0 +1,50 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { type Load, type LoadKind, MAX_LOADS } from './page-loads.js';
+
+// What the app ships from other origins, as the VM's reader (vmrun/guest/addresses.mjs) said it, read as data
+// from a machine that ran someone's code. The list keeps the VM's order, which the control numbers loads by, so
+// a list with any entry Trimates cannot read is not used at all rather than shortened.
+export type Shipped = { loads: Load[]; from: 'build' | 'source' | 'none'; unread: string[] };
+
+const KINDS = new Set<Load['kind']>(['script', 'style', 'worker', 'frame', 'connect', 'img', 'font', 'any'] satisfies (LoadKind | 'any')[]);
+const OUTSIDE = /^(?:https?|wss?):\/\/[A-Za-z0-9.-]+(?::\d{1,5})?(?:\/[\x21-\x7e]{0,300})?$/;
+// The reader's own reasons, in its words; anything else is put in Trimates' words.
+const REASON = /^(?:more than \d{1,6} (?:files|MB in all|addresses)|a file over \d{1,4} MB|a (?:file|folder) could not be read|a package it depends on is not installed|the reader did not finish)$/;
+const NOT_READ = 'Trimates could not read what the VM said the app ships';
+
+export function readShipped(json: string | undefined): Shipped {
+  const none = (why: string): Shipped => ({ loads: [], from: 'none', unread: [why] });
+  let r: Record<string, unknown>;
+  try {
+    r = JSON.parse(json ?? '') as Record<string, unknown>;
+  } catch {
+    return none(json ? NOT_READ : 'the VM did not read what the app ships');
+  }
+  if (!r || typeof r !== 'object' || r.format !== 'trimates-addresses/1' || !Array.isArray(r.addresses) || !Array.isArray(r.unchecked)) return none(NOT_READ);
+  if (r.addresses.length > MAX_LOADS) return none(NOT_READ);
+  const loads: Load[] = [];
+  for (const a of r.addresses as Record<string, unknown>[]) {
+    if (!a || typeof a.url !== 'string' || !OUTSIDE.test(a.url) || !KINDS.has(a.kind as Load['kind'])) return none(NOT_READ);
+    loads.push({ kind: a.kind as Load['kind'], url: a.url });
+  }
+  const unread = [...new Set((r.unchecked as unknown[]).slice(0, 10).map((u) => (typeof u === 'string' && REASON.test(u) ? u : 'something the reader could not read')))];
+  const from = r.from === 'build' || r.from === 'source' ? r.from : 'none';
+  return { loads, from, unread: from === 'none' && !unread.length ? [NOT_READ] : unread };
+}
+
+// Where each kind of project leaves what it ships after its build.
+const BUILD_OUT = ['dist', 'build', 'out', '.output/public', '.svelte-kit/output/client', '.next/static', 'public/build'];
+
+// What the VM is asked to read: after the app's own build script, when it has one and the start does not build,
+// run by the package manager its install uses.
+export function shippedRequest(appDir: string, install: string | undefined): { build?: string; out: string[] } {
+  const pm = /\bpnpm\b/.test(install ?? '') ? 'corepack pnpm run' : /\byarn\b/.test(install ?? '') ? 'corepack yarn' : 'npm run';
+  let scripts: Record<string, unknown> = {};
+  try {
+    scripts = (JSON.parse(readFileSync(join(appDir, 'package.json'), 'utf8')) as { scripts?: Record<string, unknown> }).scripts ?? {};
+  } catch {
+    // No package.json: only the source is read.
+  }
+  return { ...(typeof scripts.build === 'string' ? { build: `${pm} build` } : {}), out: BUILD_OUT };
+}

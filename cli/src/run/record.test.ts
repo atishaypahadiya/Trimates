@@ -83,6 +83,17 @@ describe('a run record', () => {
     expect((readRecord(home, 'abcdefgh') as RunRecord).findings.map((x) => x.proof)).toEqual([{ state: 'not-reproducible', reason: why }, { state: 'proved', dev: true }]);
   });
 
+  it('keeps what a fix left to check, and reads a check it cannot read as one still to check', () => {
+    const home = temp();
+    const f = base().findings[0]!;
+    const check = { hosts: ['js.stripe.com'], unread: ['a file over 16 MB'] };
+    writeRecord(home, base({ findings: [{ ...f, fix: { state: 'fixed', attempts: 1, checked: { routes: ['GET /'], answers: [], check } } }] }), {});
+    expect((readRecord(home, 'abcdefgh') as RunRecord).findings[0]!.fix!.checked).toEqual({ routes: ['GET /'], answers: [], check });
+    const file = join(home, 'runs', 'abcdefgh', 'record.json');
+    writeFileSync(file, readFileSync(file, 'utf8').replace('"hosts":["js.stripe.com"],"unread":["a file over 16 MB"]', '"hosts":["js.stripe.com/../x y"],"unread":7'));
+    expect((readRecord(home, 'abcdefgh') as RunRecord).findings[0]!.fix!.checked!.check).toEqual({ hosts: [], unread: ['what was left to check could not be read back'] });
+  });
+
   it('says why one cannot be read', () => {
     const home = temp();
     expect(readRecord(home, 'abcdefgh')).toEqual({ error: 'Trimates has no record of run abcdefgh' });

@@ -41,6 +41,7 @@ valid_recipe() {
     and (.migrate | commands) and (.seed | commands)
     and (.probe | type == "array" and length > 0 and all(type == "string"))
     and (.control == null or ((.control.mode == "baseline" or .control.mode == "compare") and (.control.requests | type == "array")))
+    and (.addresses == null or ((.addresses.build // "" | type == "string" and test("^[ -~]{0,300}$")) and ((.addresses.out // []) | type == "array" and length <= 10 and all(folder))))
     and (.sha | test("^[0-9a-f]{40}$"))' "$R" >/dev/null || { echo "guest: the recipe is not valid" >&2; exit 2; }
 }
 now_ms() { date +%s%3N; }
@@ -278,7 +279,36 @@ install_stage() {
   if [[ $(recipe '.build // ""') != "" ]]; then
     phase build as_app timeout --kill-after=10 900 env $(app_env) bash -c "cd '$app' && $(recipe .build)"
   fi
+  if [[ $(recipe '.addresses // null') != null ]]; then phase addresses shipped_addresses "$app"; fi
   egress_report
+}
+
+# What the app ships from other origins, for a fix that writes a Content-Security-Policy: its build's output
+# when a build ran here, else its source and the packages it depends on. The reader runs as the app's user and
+# answers on its standard output, so root never opens a file that user could have swapped for a link. A build
+# that fails leaves the source to read. A build run only for this is taken away after, so the app starts, and
+# the probe reads, the tree the install left.
+shipped_addresses() {
+  local app=$1 built="" bdir="" o p
+  local -a made=()
+  if [[ $(recipe '.build // ""') != "" ]]; then built=1
+  elif [[ $(recipe '.addresses.build // ""') != "" ]]; then
+    while IFS= read -r o; do
+      p=${o%%/*}; [[ -e $app/$p ]] && p=$o
+      [[ -n $o && ! -e $app/$p ]] && made+=("$p")
+    done < <(recipe '.addresses.out[]?')
+    as_app timeout --kill-after=10 900 env $(app_env) bash -c "cd '$app' && $(recipe .addresses.build)" >&2 && built=1 || echo "guest: the build for reading what the app ships failed" >&2
+  fi
+  if [[ -n $built ]]; then
+    while IFS= read -r o; do
+      if [[ -n $o && -d $app/$o && ! -L $app/$o ]]; then bdir=$app/$o; break; fi
+    done < <(recipe '.addresses.out[]?')
+  fi
+  as_app timeout --kill-after=10 180 /usr/local/bin/node /opt/vmrun/addresses.mjs "$app" - ${bdir:+"$bdir"} > "$OUT/.addresses" || true
+  for p in "${made[@]}"; do as_app rm -rf -- "$app/$p" || true; done
+  if jq -e '.format == "trimates-addresses/1"' "$OUT/.addresses" >/dev/null 2>&1; then mv "$OUT/.addresses" "$OUT/addresses.json"
+  else echo '{"format":"trimates-addresses/1","from":"none","files":0,"addresses":[],"unchecked":["the reader did not finish"]}' > "$OUT/addresses.json"; rm -f "$OUT/.addresses"
+  fi
 }
 
 canary() {
@@ -365,6 +395,10 @@ run_stage() {
   # What the control reads: the recipe and where the app answered, root's alone like the recipe.
   local live=/opt/vmrun/recipe.live.json
   jq --arg url "${url:-}" --argjson port "$port" '. + { url: $url, port: $port }' "$R" > "$live"
+  # The proving VM's baseline takes what the app ships from the reader, in its order, which the Mac keeps.
+  if [[ $(recipe '.control.mode // ""') == baseline && $(recipe '.control.loads // null') == null ]] && jq -e '.format == "trimates-addresses/1"' "$OUT/addresses.json" >/dev/null 2>&1; then
+    jq --slurpfile a "$OUT/addresses.json" '.control.loads = ($a[0].addresses | map({ kind, url }))' "$live" > "$live.x" && mv "$live.x" "$live"
+  fi
   chmod 0644 "$live"
   local app_log; app_log=$(jq -r '.log // ""' "$OUT/.start" | tail -c 8000)
   # Before the probe, which might make the app start or stop servers of its own.
@@ -409,6 +443,7 @@ run_stage() {
   systemctl stop trimates-app 2>/dev/null || true
   [[ -s $OUT/probe.json ]] || echo 'null' > "$OUT/probe.json"
   [[ -s $OUT/control.json ]] || echo 'null' > "$OUT/control.json"
+  [[ -s $OUT/addresses.json ]] || echo 'null' > "$OUT/addresses.json"
 
   jq -n \
     --slurpfile recipe "$R" --slurpfile start "$OUT/.start" --slurpfile phases <(jq -s '.' "$OUT/.phases") --slurpfile canary "$OUT/.canary" \

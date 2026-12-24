@@ -13,9 +13,10 @@ import { pageAddress, refusedFolder, reportText } from '../inspectors/runner.js'
 import { countOf, countsText, type InspectorAdapter, type InspectorResult, type Located } from '../inspectors/types.js';
 import { shortId } from '../run/ids.js';
 import { commitMessage, type FixResult, type FixSteps, fixLoop, MAX_VMS, type PolicyBrief, STRIKES } from '../run/fix-loop.js';
-import { loadsOf, pagesOf } from '../run/page-loads.js';
+import { pagesOf } from '../run/page-loads.js';
+import { readShipped, shippedRequest } from '../run/shipped.js';
 import { productionOf } from '../run/production-headers.js';
-import { type Checked, compareControl, comparedSet, type ComparedSummary, type ControlInput, type Left, newSalt, ownAnswers, type Plan, planFor, provingControl, readBaselines, mergeCompared, summaryOf } from '../run/control.js';
+import { type Checked, checkSaid, compareControl, comparedSet, type ComparedSummary, type ControlInput, type Left, newSalt, ownAnswers, type Plan, planFor, provingControl, readBaselines, mergeCompared, summaryOf } from '../run/control.js';
 import { examplesFor } from '../run/examples.js';
 import { type FoundApp, findApps } from '../run/apps.js';
 import { recordVmTime, vmMinutes } from '../run/vm-times.js';
@@ -342,7 +343,7 @@ function projectHider(folder: string, located: Located[], report: string): (s: s
 
 // The checkout as it stands, copied into a fresh VM: Kerckhoffs' live report on the app there, the commit
 // and tree it ran on, or why there is none. Each copy has a folder of its own beside the checkout.
-type Copy = { report: string; exit: number | null; head: string; tree: string; control?: string; seen?: Seen } | { error: string; ask?: string };
+type Copy = { report: string; exit: number | null; head: string; tree: string; control?: string; addresses?: string; seen?: Seen } | { error: string; ask?: string };
 async function tryCopy(proving: Proving, wt: RunWorktree, folder: string, rel: string, name: string, ctx: ToolContext, located: Located[], control?: ControlInput): Promise<Copy> {
   const out = join(dirname(wt.path), proving.app ? `${proving.app.key}-${name}` : name);
   try {
@@ -360,7 +361,9 @@ async function tryCopy(proving: Proving, wt: RunWorktree, folder: string, rel: s
   const began = Date.now();
   // A reproof's probe is the check that the fix holds.
   const onStage = (s: VmStage) => proving.step?.(s === 'probe' && name !== 'proof' ? 'checking the fix' : STEP_SAID[s]);
-  const r = await proving.prover.run({ bundle, sha: at.head, dir: rel, recipe, tool: proving.tool, ...(control ? { control } : {}), out, env: ctx.env, home: ctx.home, avoid: proving.avoid, signal: ctx.signal, onStage });
+  // A fix run's proving VM also reads what the app ships, for a fix that writes a Content-Security-Policy.
+  const addresses = control?.mode === 'baseline' ? shippedRequest(appFolder(proving, folder, rel).dir, recipe.install) : undefined;
+  const r = await proving.prover.run({ bundle, sha: at.head, dir: rel, recipe, tool: proving.tool, ...(control ? { control } : {}), ...(addresses ? { addresses } : {}), out, env: ctx.env, home: ctx.home, avoid: proving.avoid, signal: ctx.signal, onStage });
   proving.step?.(undefined);
   if (r.vm) (proving.made ??= []).push(r.vm);
   if ('error' in r) return { error: `the copy in the VM could not be tried: ${r.error}` };
@@ -381,7 +384,7 @@ async function tryCopy(proving: Proving, wt: RunWorktree, folder: string, rel: s
     };
   }
   if (!r.report) return { error: `Kerckhoffs wrote no live report in the VM${r.probeExit === null ? '' : ` (exit ${r.probeExit})`}` };
-  return { report: r.report, exit: r.probeExit, head: at.head, tree: at.tree, ...(r.control ? { control: r.control } : {}), ...(r.seen ? { seen: r.seen } : {}) };
+  return { report: r.report, exit: r.probeExit, head: at.head, tree: at.tree, ...(r.control ? { control: r.control } : {}), ...(r.addresses ? { addresses: r.addresses } : {}), ...(r.seen ? { seen: r.seen } : {}) };
 }
 
 // Kerckhoffs' findings as the static run found them, each proved on a copy of the app in a fresh VM, ruled
@@ -402,16 +405,16 @@ function appFolder(proving: Proving, folder: string, rel: string): { dir: string
 }
 const startOf = (proving: Proving) => `${proving.start} ${proving.app?.runs ?? ''}`;
 
-// What a fix that writes a Content-Security-Policy must leave working: the app's pages, and what its code
-// loads from other origins, read from the checkout before any fix.
-function policyBrief(proving: Proving, folder: string, rel: string): PolicyBrief {
-  const { dir, shown } = appFolder(proving, folder, rel);
-  const at = (file: string) => (shown ? posix.join(shown, file) : file);
-  const { loads, unread } = loadsOf(dir);
-  return { pages: pagesOf(dir), loads: [...loads, ...unread].map((l) => ({ ...l, file: at(l.file) })) };
+// What a fix that writes a Content-Security-Policy must leave working: the app's pages, read from the checkout,
+// and what it ships from other origins, as the proving VM read it. Before that VM, none is known.
+function policyBrief(proving: Proving, folder: string, rel: string, addresses: string | undefined, why?: string): PolicyBrief {
+  const { pages, past } = pagesOf(appFolder(proving, folder, rel).dir);
+  const shipped = why ? { loads: [], unread: [why] } : readShipped(addresses);
+  return { pages, loads: shipped.loads, unread: [...shipped.unread, ...(past ? [`the app has more than ${pages.length} pages, and only those were compared`] : [])] };
 }
+const pagesFor = (proving: Proving, folder: string, rel: string) => pagesOf(appFolder(proving, folder, rel).dir).pages;
 
-async function proveOnCopy(part: PartResult, located: Located[], proving: Proving, wt: RunWorktree, folder: string, rel: string, ctx: ToolContext, control?: ControlInput): Promise<{ part: PartResult; ask?: string; report?: string; control?: string }> {
+async function proveOnCopy(part: PartResult, located: Located[], proving: Proving, wt: RunWorktree, folder: string, rel: string, ctx: ToolContext, control?: ControlInput): Promise<{ part: PartResult; ask?: string; report?: string; control?: string; addresses?: string }> {
   const all = (reason: string): PartResult => ({ ...part, unproved: reason, findings: part.findings.map((f) => ({ ...f, proof: { state: 'couldnt-test', reason } })) });
   const copy = await tryCopy(proving, wt, folder, rel, 'proof', ctx, located, control);
   if ('error' in copy) return { part: all(copy.error), ...(copy.ask ? { ask: copy.ask } : {}) };
@@ -422,7 +425,7 @@ async function proveOnCopy(part: PartResult, located: Located[], proving: Provin
   const app = appFolder(proving, folder, rel);
   const proved = proveLive(copy.report, copy.exit, own, shownAsOnMac(folder, located, copy.report, ctx.env), scope, productionOf(app.dir, app.shown, startOf(proving)));
   if ('error' in proved) return { part: all(proved.error) };
-  return { part: { ...part, findings: proved.findings, ...(part.partial || proved.partial ? { partial: [part.partial, proved.partial].filter(Boolean).join('; ') } : {}) }, report: copy.report, ...(copy.control ? { control: copy.control } : {}) };
+  return { part: { ...part, findings: proved.findings, ...(part.partial || proved.partial ? { partial: [part.partial, proved.partial].filter(Boolean).join('; ') } : {}) }, report: copy.report, ...(copy.control ? { control: copy.control } : {}), ...(copy.addresses ? { addresses: copy.addresses } : {}) };
 }
 
 const safeName = (s: string) => s.replace(/[^A-Za-z0-9-]+/g, '_').slice(0, 80);
@@ -521,7 +524,7 @@ async function fixOnCopy(part: PartResult, located: Located[], report: string, c
   const own = proved.map(({ inspector: _i, proof: _p, fix: _f, ...f }) => f);
   const baselines = readBaselines(control.baselines);
   const examples = control.examples;
-  const compared = comparedSet(baselines, control.left, examples, ownAnswers(part.findings), control.brief?.loads);
+  const compared = comparedSet(baselines, control.left, examples, ownAnswers(part.findings), control.brief?.loads, control.brief?.unread);
   const provedSeen = seen && proved.map((f) => seen[part.findings.indexOf(f)]);
   const where = provedSeen ? provedSeen.map((x) => x?.where) : routesProved(report, own, text);
   const planned = own.map((f, i) => ({ finding: f, plan: planFor(f.rule, where[i], baselines, examples, compared) }));
@@ -608,7 +611,7 @@ function fixesForModel(fixing: Fixing, done: PartResult[], branch: string | unde
       branch
         ? `Fixes by ${fixing.name}, on a new branch in the user's repository, ${branch}; nothing in their folder changed. ${proven ? 'A fresh VM reproved the branch as it stands.' : 'The branch as it stands was not reproved as a whole; say so.'}`
         : "No fix held, so no branch was made; nothing in the user's folder changed.",
-      ...tried.map((f) => `- ${f.rule} at ${f.file}${f.line ? `:${f.line}` : ''}: ${f.fix!.state === 'fixed' ? `fixed${f.fix!.checked ? `: Kerckhoffs ran the check on ${f.fix!.checked.routes.join(', ')} again and no longer saw it${f.fix!.checked.answers.length ? `, and ${f.fix!.checked.answers.map((a) => `${a.route} still answers ${a.status}${a.signIn ? ' to a sign-in with a wrong password' : ''}`).join(', ')} as before` : ''}` : ''}` : f.fix!.attempts ? `still open after ${f.fix!.attempts} ${f.fix!.attempts === 1 ? 'attempt' : 'attempts'}: ${f.fix!.reason}` : `still open: ${f.fix!.reason}`}`),
+      ...tried.map((f) => `- ${f.rule} at ${f.file}${f.line ? `:${f.line}` : ''}: ${f.fix!.state === 'fixed' ? `fixed${f.fix!.checked ? `: Kerckhoffs ran the check on ${f.fix!.checked.routes.join(', ')} again and no longer saw it${f.fix!.checked.answers.length ? `, and ${f.fix!.checked.answers.map((a) => `${a.route} still answers ${a.status}${a.signIn ? ' to a sign-in with a wrong password' : ''}`).join(', ')} as before` : ''}${f.fix!.checked.check ? `.${checkSaid(f.fix!.checked.check)} Tell the user this fix is not proved until they check these` : ''}` : ''}` : f.fix!.attempts ? `still open after ${f.fix!.attempts} ${f.fix!.attempts === 1 ? 'attempt' : 'attempts'}: ${f.fix!.reason}` : `still open: ${f.fix!.reason}`}`),
       ...(tried.some((f) => f.fix!.state === 'fixed') && compared ? [comparedText(compared), "Only those requests were checked, and the project's own tests were not run; say so."] : []),
       ...(patched ? [`The attempts that did not hold are kept as patches in ${tidy(fixing.patches, ctx.home)}.`] : []),
       ...notes,
@@ -896,9 +899,9 @@ export const startRun: Tool = {
       for (const p of order) {
         if (ctx.signal.aborted) break;
         const part = { ...read, findings: groups.get(p.app!.dir)! };
-        const brief = fixing ? policyBrief(p, folder, rel) : undefined;
-        const baseline = fixing ? provingControl(part.findings, [...routes, ...brief!.pages], examples, salt, brief!.loads) : undefined;
+        const baseline = fixing ? provingControl(part.findings, [...routes, ...pagesFor(p, folder, rel)], examples, salt) : undefined;
         const proved = await proveOnCopy(part, located, p, wt, folder, rel, ctx, baseline?.input);
+        const brief = fixing ? policyBrief(p, folder, rel, proved.addresses) : undefined;
         if (proved.ask) asks.push(proved.ask);
         if (proved.report) remember(p);
         runs.push({ p, part: proved.part, ...(proved.report ? { report: proved.report } : {}), ...(proved.control ? { control: proved.control } : {}), left: baseline?.left ?? [], ...(brief ? { brief } : {}) });
@@ -1024,9 +1027,10 @@ export const startRun: Tool = {
           tell('prove');
           const salt = reuse?.control?.salt ?? newSalt();
           const examples = examplesFor(inCheckout!, routes);
-          const brief = fixing ? policyBrief(proving, inCheckout!, repo!.rel) : undefined;
-          const baseline = fixing && !reuse ? provingControl(read.findings, [...routes, ...brief!.pages], examples, salt, brief!.loads) : undefined;
-          const proved: { part: PartResult; ask?: string; report?: string; control?: string } = reuse ? { part: reuse.part } : await proveOnCopy(read, located, proving, wt, inCheckout!, repo!.rel, ctx, baseline?.input);
+          const baseline = fixing && !reuse ? provingControl(read.findings, [...routes, ...pagesFor(proving, inCheckout!, repo!.rel)], examples, salt) : undefined;
+          const proved: { part: PartResult; ask?: string; report?: string; control?: string; addresses?: string } = reuse ? { part: reuse.part } : await proveOnCopy(read, located, proving, wt, inCheckout!, repo!.rel, ctx, baseline?.input);
+          // A continued run keeps the earlier baseline, which recorded no addresses Trimates can read again.
+          const brief = fixing ? policyBrief(proving, inCheckout!, repo!.rel, proved.addresses, reuse ? 'a continued run does not read again what the app ships' : undefined) : undefined;
           results.set('kerckhoffs', proved.part);
           if (proved.ask) asks.push(proved.ask);
           if (proved.report) remember(proving);

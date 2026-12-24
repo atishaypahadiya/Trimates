@@ -125,8 +125,15 @@ function checkedOf(v: unknown): Checked | undefined {
     const x = obj(a);
     return typeof x.route === 'string' && KEY.test(x.route) && Number.isInteger(x.status) && typeof x.signIn === 'boolean' ? [{ route: x.route, status: x.status as number, signIn: x.signIn }] : [];
   });
-  return { routes: list, answers };
+  const k = obj(c.check);
+  const words = (v: unknown, max: number) => (Array.isArray(v) ? v.slice(0, max).flatMap((x) => { const t = said(x, MAX_REASON); return t ? [t] : []; }) : []);
+  const hosts = words(k.hosts, 40).filter((h) => HOST.test(h));
+  const unread = words(k.unread, 10);
+  // A check that does not read back is never dropped: the fix would read as fixed.
+  const check = c.check === undefined ? undefined : { hosts, unread: hosts.length || unread.length ? unread : ['what was left to check could not be read back'] };
+  return { routes: list, answers, ...(check ? { check } : {}) };
 }
+const HOST = /^[a-z0-9.-]{1,253}(?::\d{1,5})?$/i;
 
 function fixOf(v: unknown): RecordFix | undefined {
   const f = obj(v);

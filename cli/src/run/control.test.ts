@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { type Baselines, compareControl, type ControlInput, comparedSet, judgeControl, planFor, provingControl, readBaselines, readChanges, readFileCounts, routeChanges, WRONG_SIGN_IN } from './control.js';
+import { type Baselines, compareControl, type ControlInput, comparedSet, doubtedHosts, judgeControl, planFor, provingControl, readBaselines, readChanges, readFileCounts, routeChanges, WRONG_SIGN_IN } from './control.js';
 
 const CONTROL = new URL('../../vmrun/guest/control.mjs', import.meta.url).pathname;
 const run = promisify(execFile);
@@ -195,6 +195,17 @@ describe("what the app's own code loads from other origins", () => {
   it('flags an address the code builds when the new policy governs what it loads, and not when it leaves it alone', async () => {
     expect(await loadsAfter("script-src 'self'", [{ kind: 'script' }, { kind: 'connect' }])).toEqual({ status: [200, 200], changed: [], loads: [{ index: 0, directive: 'script-src' }] });
     expect(await loadsAfter('script-src *', [{ kind: 'script' }])).toEqual({ status: [200, 200], changed: [] });
+  });
+
+  // Relay 005: the reader in the VM cannot always tell how an address is used, so one of unknown use counts as
+  // blocked when the policy would block it as any kind of load.
+  it('blocks an address of unknown use when the policy would block it as any kind of load', async () => {
+    const STRIPE = { kind: 'any', url: 'https://js.stripe.com/v3' };
+    expect(await loadsAfter("script-src 'self'", [STRIPE])).toEqual({ status: [200, 200], changed: [], loads: [{ index: 0, directive: 'script-src' }] });
+    expect(await loadsAfter("connect-src 'self'", [STRIPE])).toEqual({ status: [200, 200], changed: [], loads: [{ index: 0, directive: 'connect-src' }] });
+    expect(await loadsAfter("default-src 'self' https://js.stripe.com", [STRIPE])).toEqual({ status: [200, 200], changed: [] });
+    expect(await loadsAfter("img-src 'self'; frame-ancestors 'none'", [STRIPE])).toEqual({ status: [200, 200], changed: [], loads: [{ index: 0, directive: 'img-src' }] });
+    expect(await loadsAfter("frame-ancestors 'none'", [STRIPE])).toEqual({ status: [200, 200], changed: [] });
   });
 
   // The whole way a run takes: the proving VM's baseline read back on the Mac, then sent to the reproof VM.
@@ -433,6 +444,21 @@ describe('planning what a fix must leave working', () => {
     expect(routeChanges(odd, changes).broken[0]!.reason).toBe('the Content-Security-Policy on GET / now blocks a script that a file in the app loads from https://challenges.cloudflare.com (script-src)');
     const onlyBuilt = readChanges(JSON.stringify({ format: 'trimates-control/1', mode: 'compare', answers: { 'GET /': { status: [200, 200], changed: [], loads: [{ index: 1, directive: 'connect-src' }] } } }));
     expect(judgeControl(plan, onlyBuilt, withLoads.loads)).toEqual({ state: 'unsure', reason: routeChanges(withLoads, onlyBuilt).unsure[0]!.reason });
+  });
+
+  it('never calls a fix broken for an address whose use is not known, and names its host for the person to check', () => {
+    const loads = [{ kind: 'any' as const, url: 'https://js.stripe.com/v3' }, { kind: 'script' as const, url: 'https://www.googletagmanager.com/gtag/js' }, { kind: 'any' as const, url: 'https://js.stripe.com/v2' }];
+    const withLoads = comparedSet(baselines, [], new Map(), new Set(['GET /.env']), loads, ['a file over 16 MB']);
+    expect(withLoads.unread).toEqual(['a file over 16 MB']);
+    const plan = planFor('csp-missing', ['GET /'], baselines, new Map(), withLoads);
+    if (!('owned' in plan)) throw new Error(plan.why);
+    const anyOnly = readChanges(JSON.stringify({ format: 'trimates-control/1', mode: 'compare', answers: { 'GET /': { status: [200, 200], changed: [], loads: [{ index: 0, directive: 'script-src' }, { index: 2, directive: 'connect-src' }] } } }));
+    expect(judgeControl(plan, anyOnly, withLoads.loads)).toBeUndefined();
+    expect(routeChanges(withLoads, anyOnly).unsure.filter((u) => u.route === 'GET /')).toEqual([]);
+    expect(routeChanges(withLoads, anyOnly).broken).toEqual([]);
+    expect(doubtedHosts(anyOnly, withLoads.loads)).toEqual(['js.stripe.com']);
+    const known = readChanges(JSON.stringify({ format: 'trimates-control/1', mode: 'compare', answers: { 'GET /': { status: [200, 200], changed: [], loads: [{ index: 1, directive: 'script-src' }] } } }));
+    expect(judgeControl(plan, known, withLoads.loads)).toEqual({ state: 'broken', reason: 'the Content-Security-Policy on GET / now blocks a script the app loads from https://www.googletagmanager.com (script-src)' });
   });
 
   it('judges every compared route, naming a page file that no longer loads', () => {

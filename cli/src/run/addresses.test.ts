@@ -1,0 +1,82 @@
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { afterAll, describe, expect, it } from 'vitest';
+
+const READER = new URL('../../vmrun/guest/addresses.mjs', import.meta.url).pathname;
+const roots: string[] = [];
+afterAll(() => {
+  for (const r of roots) rmSync(r, { recursive: true, force: true });
+});
+function app(files: Record<string, string>): string {
+  const root = mkdtempSync(join(tmpdir(), 'trimates-addresses-'));
+  roots.push(root);
+  for (const [f, text] of Object.entries(files)) {
+    mkdirSync(dirname(join(root, f)), { recursive: true });
+    writeFileSync(join(root, f), text);
+  }
+  return root;
+}
+type Read = { from: string; addresses: { url: string; kind: string }[]; unchecked: string[] };
+const read = (root: string, build?: string, env: Record<string, string> = {}): Read => JSON.parse(execFileSync(process.execPath, [READER, root, '-', ...(build ? [join(root, build)] : [])], { env: { ...process.env, ...env }, encoding: 'utf8' }));
+const said = (r: Read) => r.addresses.map((a) => `${a.kind} ${a.url}`);
+
+// The coordinator's cases (relay 005): the first reader listed the ways code loads things, and found nothing
+// in 11 of these 13, so a policy that broke them would have been called fixed.
+const CASES: Record<string, [Record<string, string>, string[]]> = {
+  'grosher-like': [{ 'public/p.js': 'form.onfocus=()=>{const s=document.createElement("script"); s.src="https://challenges.cloudflare.com/x.js"; document.head.append(s)}' }, ['any https://challenges.cloudflare.com/x.js']],
+  'jsx-script': [{ 'src/a.tsx': 'export const A=()=> <script src="https://plausible.io/js/script.js" defer />' }, ['script https://plausible.io/js/script.js']],
+  'next-script': [{ 'app/layout.tsx': 'import Script from "next/script"\nexport default ()=> <Script src="https://www.googletagmanager.com/gtag/js?id=G-1" />' }, ['script https://www.googletagmanager.com/gtag/js']],
+  'jsx-iframe': [{ 'src/a.tsx': 'export const A=()=> <iframe src="https://www.youtube.com/embed/x" />' }, ['frame https://www.youtube.com/embed/x']],
+  'jsx-img': [{ 'src/a.tsx': 'export const A=()=> <img src="https://images.unsplash.com/x.jpg" />' }, ['img https://images.unsplash.com/x.jpg']],
+  'object-assign': [{ 'src/a.ts': 'document.head.append(Object.assign(document.createElement("script"),{src:"https://js.hcaptcha.com/1/api.js"}))' }, ['any https://js.hcaptcha.com/1/api.js']],
+  'assigned-later': [{ 'src/a.ts': 'let s; s = document.createElement("script"); s.async=true; s["src"]="https://cdn.x.com/a.js"; document.head.append(s)' }, ['any https://cdn.x.com/a.js']],
+  'const-elsewhere': [{ 'src/c.ts': 'export const URL="https://js.pay.com/v1.js"', 'src/a.ts': 'import {URL} from "./c"\nconst s=document.createElement("script"); s.src=URL' }, ['any https://js.pay.com/v1.js']],
+  'stripe-npm': [
+    { 'package.json': JSON.stringify({ dependencies: { '@stripe/stripe-js': '^5' } }), 'src/a.ts': 'import { loadStripe } from "@stripe/stripe-js"\nexport const s = loadStripe("pk_test_x")', 'node_modules/@stripe/stripe-js/package.json': '{}', 'node_modules/@stripe/stripe-js/dist/stripe.esm.js': 'var V3_URL = "https://js.stripe.com/v3";' },
+    ['any https://js.stripe.com/v3'],
+  ],
+  'turnstile-npm': [
+    { 'package.json': JSON.stringify({ dependencies: { '@marsidev/react-turnstile': '^1' } }), 'src/a.tsx': 'import { Turnstile } from "@marsidev/react-turnstile"\nexport const A=()=> <Turnstile siteKey="x" />', 'node_modules/@marsidev/react-turnstile/package.json': '{}', 'node_modules/@marsidev/react-turnstile/dist/index.mjs': 'const SCRIPT_URL = "https://challenges.cloudflare.com/turnstile/v0/api.js";' },
+    ['any https://challenges.cloudflare.com/turnstile/v0/api.js'],
+  ],
+  'big-file': [{ 'public/big.js': `//${'x'.repeat(1_100_000)}\nconst s=document.createElement("script"); s.src="https://cdn.big.com/a.js"` }, ['any https://cdn.big.com/a.js']],
+  many: [{ ...Object.fromEntries(Array.from({ length: 3005 }, (_, i) => [`src/a${String(i).padStart(5, '0')}.ts`, 'export {}'])), 'src/z.ts': 'const s=document.createElement("script"); s.src="https://cdn.z.com/a.js"' }, ['any https://cdn.z.com/a.js']],
+  axios: [{ 'src/a.ts': 'import axios from "axios"\naxios.get("https://api.other.com/x")' }, ['any https://api.other.com/x']],
+};
+
+describe('what an app ships from other origins, read in the VM', () => {
+  for (const [name, [files, want]] of Object.entries(CASES)) {
+    it(`counts every outside address, however the code uses it: ${name}`, () => {
+      const r = read(app(files));
+      expect(said(r)).toEqual(want);
+      expect(r.unchecked).toEqual([]);
+    });
+  }
+
+  it('leaves out only what never loads: namespaces, source maps, licence and comment lines, plain links, build configuration', () => {
+    const r = read(app({
+      'src/icon.tsx': 'export const I = () => <svg xmlns="http://www.w3.org/2000/svg"><a href="https://docs.example.com/help">help</a></svg>',
+      'src/b.js': '/*! @license MIT https://licence.example.com */\n// see https://comment.example.com/why\nfetch("https://api.example.com/v1")\n//# sourceMappingURL=https://maps.example.com/b.js.map',
+      'vite.config.ts': "export default { server: { proxy: { '/api': 'http://localhost:8787' } } }",
+    }));
+    expect(said(r)).toEqual(['connect https://api.example.com/v1']);
+  });
+
+  it('keeps an address after a comment that starts mid-line, since telling a comment from a string there needs a parser', () => {
+    expect(said(read(app({ 'src/a.js': 'const glob = "src/**/*.ts"; const u = "https://kept.example.com/a.js"; /* x */' })))).toEqual(['any https://kept.example.com/a.js']);
+  });
+
+  it('reads the build output alone when there is one, packages bundled in', () => {
+    const root = app({ 'src/a.ts': 'fetch("https://source-only.example.com/")', 'dist/index.html': '<script src="https://cdn.example.com/x.js"></script>', 'dist/assets/i.js': 'var u="https://js.stripe.com/v3"' });
+    const r = read(root, 'dist');
+    expect([r.from, ...said(r)]).toEqual(['build', 'script https://cdn.example.com/x.js', 'any https://js.stripe.com/v3']);
+  });
+
+  it('says not checked, never fine, for a file too big, too many files, or a package it depends on that is not there', () => {
+    expect(read(app({ 'public/big.js': `var u="https://cdn.big.com/a.js";${'x'.repeat(5000)}` }), undefined, { TRIMATES_ADDRESSES_MAX_FILE: '4096' }).unchecked).toEqual(['a file over 0 MB']);
+    expect(read(app(Object.fromEntries(Array.from({ length: 12 }, (_, i) => [`src/a${i}.ts`, '']))), undefined, { TRIMATES_ADDRESSES_MAX_FILES: '10' }).unchecked).toEqual(['more than 10 files']);
+    expect(read(app({ 'package.json': JSON.stringify({ dependencies: { '@stripe/stripe-js': '^5' } }) })).unchecked).toEqual(['a package it depends on is not installed']);
+  });
+});

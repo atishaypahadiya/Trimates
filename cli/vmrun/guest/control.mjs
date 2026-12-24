@@ -251,10 +251,10 @@ const CODE_FALLBACK = {
   img: ['img-src', 'default-src'],
   font: ['font-src', 'default-src'],
 };
-const MAX_LOADS = 100;
+const MAX_LOADS = 300;
 // By position, kept even when unreadable, so an index means the same load on the Mac and here.
 const codeLoads = (Array.isArray(control.loads) ? control.loads : []).slice(0, MAX_LOADS).map((l) => {
-  const kind = Object.hasOwn(CODE_FALLBACK, l?.kind) ? l.kind : null;
+  const kind = Object.hasOwn(CODE_FALLBACK, l?.kind) || l?.kind === 'any' ? l.kind : null;
   if (typeof l?.url !== 'string') return { kind };
   try {
     const url = new URL(l.url);
@@ -266,7 +266,15 @@ const codeLoads = (Array.isArray(control.loads) ? control.loads : []).slice(0, M
 
 // The directive that stops one of the code's loads under one policy, or none. A script the page's trusted
 // code adds passes under 'strict-dynamic'; an address the code builds passes only where any address would.
+// An address whose use is not known is stopped when the policy would stop it as any kind of load.
 function loadBlockedBy(policy, load, page) {
+  if (load.kind === 'any') {
+    for (const kind of Object.keys(CODE_FALLBACK)) {
+      const d = loadBlockedBy(policy, { ...load, kind }, page);
+      if (d) return d;
+    }
+    return null;
+  }
   const directive = CODE_FALLBACK[load.kind].find((d) => policy.has(d));
   if (!directive) return null;
   const sources = policy.get(directive);
@@ -429,7 +437,7 @@ async function compareOf(r, was) {
   const unloaded = codeLoads.length > 0 && Array.isArray(was.blocked) && !Array.isArray(was.loads) && isHtml(res.headers);
   if (Array.isArray(was.loads) && isHtml(res.headers)) {
     const before = new Set(was.loads);
-    for (const x of blockedLoads(res, new URL(`http://127.0.0.1:${port}${r.path}`))) if (!before.has(x.index) && loads.length < 20) loads.push(x);
+    for (const x of blockedLoads(res, new URL(`http://127.0.0.1:${port}${r.path}`))) if (!before.has(x.index) && loads.length < MAX_LOADS) loads.push(x);
   }
   const files = [];
   if (Array.isArray(was.failing) && isHtml(res.headers)) {

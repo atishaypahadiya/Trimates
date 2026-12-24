@@ -187,7 +187,7 @@ export function readChanges(json: string | undefined): Changes | undefined {
       const x = record(f);
       return (x.kind === 'script' || x.kind === 'stylesheet') && (x.status === 0 || status(x.status)) && typeof x.type === 'boolean' ? [{ kind: x.kind, status: x.status as number, type: x.type } as FileFailed] : [];
     });
-    const loads = (Array.isArray(a.loads) ? a.loads : []).slice(0, 20).flatMap((b) => {
+    const loads = (Array.isArray(a.loads) ? a.loads : []).slice(0, MAX_LOADS).flatMap((b) => {
       const x = record(b);
       return Number.isInteger(x.index) && (x.index as number) >= 0 && (x.index as number) < MAX_LOADS && DIRECTIVES.includes(x.directive as Directive) ? [{ index: x.index as number, directive: x.directive as Directive }] : [];
     });
@@ -215,9 +215,10 @@ export function readFileCounts(json: string | undefined): FileCounts | undefined
 // The routes every reprove VM compares, whatever the findings: each one with an ordinary request and a
 // baseline from the proving VM, and how many were left out, by why.
 // loads: what the app's code loads from other origins, which every page's policy is checked against.
-export type Compared = { targets: string[]; requests: ControlRequest[]; signIns: string[]; pages: boolean; left: { left: Left; count: number }[]; loads?: Load[] };
+// unread: why not everything the app ships was read, which leaves a fix that writes a policy to be checked.
+export type Compared = { targets: string[]; requests: ControlRequest[]; signIns: string[]; pages: boolean; left: { left: Left; count: number }[]; loads?: Load[]; unread?: string[] };
 
-export function comparedSet(baselines: Baselines | undefined, leftBefore: Left[], examples: Map<string, Record<string, unknown>>, skip: Set<string>, loads: Load[] = []): Compared {
+export function comparedSet(baselines: Baselines | undefined, leftBefore: Left[], examples: Map<string, Record<string, unknown>>, skip: Set<string>, loads: Load[] = [], unread: string[] = []): Compared {
   const targets: string[] = [];
   const requests: ControlRequest[] = [];
   const signIns: string[] = [];
@@ -237,7 +238,7 @@ export function comparedSet(baselines: Baselines | undefined, leftBefore: Left[]
   const counts = new Map<Left, number>();
   for (const l of left) counts.set(l, (counts.get(l) ?? 0) + 1);
   const pages = targets.some((t) => Array.isArray((baselines![t] as Shape).blocked));
-  return { targets, requests, signIns, pages, left: [...counts].map(([l, count]) => ({ left: l, count })), ...(loads.length ? { loads: loads.slice(0, MAX_LOADS) } : {}) };
+  return { targets, requests, signIns, pages, left: [...counts].map(([l, count]) => ({ left: l, count })), ...(loads.length ? { loads: loads.slice(0, MAX_LOADS) } : {}), ...(unread.length ? { unread } : {}) };
 }
 
 // What a fix to one finding is checked by: the routes the probe must have run its check on, and the routes it
@@ -289,20 +290,34 @@ const SAID: Record<Feature, string> = {
 };
 
 const an = (s: string) => `${/^[aeiou]/.test(s) ? 'an' : 'a'} ${s}`;
-const LOAD_SAID: Record<Load['kind'], string> = { script: 'script', style: 'stylesheet', worker: 'worker', frame: 'frame', connect: 'request', img: 'image', font: 'font' };
-// The code's loads a page's policy now blocks: those with an address, and those whose address the code builds.
-function loadsOn(c: Change, loads: Load[] | undefined, known: boolean): { load: Load; directive: Directive }[] {
+const LOAD_SAID: Record<Exclude<Load['kind'], 'any'>, string> = { script: 'script', style: 'stylesheet', worker: 'worker', frame: 'frame', connect: 'request', img: 'image', font: 'font' };
+// The loads a page's policy now blocks whose use is known: those with an address, or those whose address the
+// code builds. An address whose use is not known is for the person to check, never a reason to call a fix broken.
+function loadsOn(c: Change, loads: Load[] | undefined, known: boolean): { load: Load & { kind: Exclude<Load['kind'], 'any'> }; directive: Directive }[] {
   if ('unreachable' in c || !c.loads || !loads) return [];
   return c.loads.flatMap((x) => {
     const load = loads[x.index];
-    return load && !!load.url === known ? [{ load, directive: x.directive }] : [];
+    return load && load.kind !== 'any' && !!load.url === known ? [{ load: load as Load & { kind: Exclude<Load['kind'], 'any'> }, directive: x.directive }] : [];
   });
+}
+
+// The hosts of what the app ships, whose use is not known, that a new policy would block on any compared page.
+export function doubtedHosts(changes: Changes | undefined, loads: Load[] | undefined): string[] {
+  const hosts = new Set<string>();
+  for (const c of Object.values(changes ?? {})) {
+    if ('unreachable' in c) continue;
+    for (const x of c.loads ?? []) {
+      const load = loads?.[x.index];
+      if (load?.kind === 'any' && load.url) hosts.add(new URL(load.url).host);
+    }
+  }
+  return [...hosts].sort();
 }
 // The addresses and files are the run's own checkout's, origins and paths read as such, never the VM's text.
 const originOf = (url: string) => new URL(url).origin;
 // A file name is the repository's: one that is not a plain path is not repeated to the agent.
 const PLAIN_FILE = /^(?!\/)(?!.*\.\.)[\w@+./-]{1,300}$/;
-const fileAt = (l: Load) => (PLAIN_FILE.test(l.file) ? `${l.file}:${l.line}` : 'a file in the app');
+const fileAt = (l: Load) => (l.file === undefined ? 'the app' : PLAIN_FILE.test(l.file) ? `${l.file}${l.line ? `:${l.line}` : ''}` : 'a file in the app');
 function unreadOn(t: string, c: Change, loads: Load[] | undefined): string | undefined {
   if (!('unreachable' in c) && c.unloaded && loads?.length) return `Trimates could not check ${t} against what the app's code loads from other origins, since nothing recorded what its policy allowed before the fix`;
   const built = loadsOn(c, loads, false);
@@ -318,7 +333,7 @@ function judgeRoute(t: string, c: Change, signIn: boolean, loads?: Load[]): stri
   if (c.changed.length) return `${t} still answers ${c.status[1]} to ${asked}, but its ${c.changed.map((x) => SAID[x]).join(', ')} changed`;
   if (c.blocked?.length) return `the Content-Security-Policy on ${t} now blocks ${c.blocked.map((b) => `${an(b.kind)} the page used before (${b.directive})`).join(', and ')}`;
   const blocked = loadsOn(c, loads, true);
-  if (blocked.length) return `the Content-Security-Policy on ${t} now blocks ${blocked.map((b) => `${an(LOAD_SAID[b.load.kind])} that ${fileAt(b.load)} loads from ${originOf(b.load.url!)} (${b.directive})`).join(', and ')}`;
+  if (blocked.length) return `the Content-Security-Policy on ${t} now blocks ${blocked.map((b) => `${an(LOAD_SAID[b.load.kind])} ${b.load.file === undefined ? 'the app' : `that ${fileAt(b.load)}`} loads from ${originOf(b.load.url!)} (${b.directive})`).join(', and ')}`;
   if (c.files?.length) return `${t} loads ${c.files.map((f) => `${an(f.kind)} of its own that ${f.status === 0 ? 'no longer answers' : f.status !== 200 ? `now answers ${f.status}` : `is now sent with a type that is not ${f.kind === 'script' ? "a script's" : "a stylesheet's"}`}`).join(', and ')}`;
   return undefined;
 }
@@ -361,11 +376,27 @@ export function judgeControl(plan: Plan, changes: Changes | undefined, loads?: L
 
 // What was checked of a fix that held, for the run's report and the pull request: the routes the probe ran
 // its check on, and each owned route's answer. What was checked of every route is the run's, in Compared.
-export type Checked = { routes: string[]; answers: { route: string; status: number; signIn: boolean }[] };
-export const checkedOf = (plan: Plan, changes: Changes): Checked => ({
+// check: a fix that wrote a Content-Security-Policy and held, with what the person must still check before
+// merging it: hosts the app ships whose use Trimates could not tell and the policy would block, and why not
+// everything the app ships was read.
+export type PolicyCheck = { hosts: string[]; unread: string[] };
+export type Checked = { routes: string[]; answers: { route: string; status: number; signIn: boolean }[]; check?: PolicyCheck };
+export const checkedOf = (plan: Plan, changes: Changes, check?: PolicyCheck): Checked => ({
   routes: plan.routes,
   answers: plan.owned.map((t) => ({ route: t, status: (changes[t] as { status: [number, number] }).status[1], signIn: plan.signIns.includes(t) })),
+  ...(check && (check.hosts.length || check.unread.length) ? { check } : {}),
 });
+
+// What is left to check of a fix that held, as the agent and the pull request say it.
+export function checkSaid(check: PolicyCheck | undefined): string {
+  if (!check) return '';
+  const hosts = check.hosts.length ? ` Its Content-Security-Policy blocks ${check.hosts.slice(0, 20).join(', ')}, which the app ships but Trimates could not tell how it uses: check these before you merge.` : '';
+  const unread = check.unread.length ? ` Not everything the app ships was checked against it: ${check.unread.slice(0, 3).join('; ')}.` : '';
+  return `${hosts}${unread} Sent first as Content-Security-Policy-Report-Only, the policy shows on the live site what it would block.`;
+}
+
+// The findings a fix for writes or tightens a Content-Security-Policy for the whole app.
+export const POLICY_RULES = new Set(['csp-missing', 'csp-unsafe']);
 
 // What the run compared, as the pull request says it.
 export type ComparedSummary = { compared: number; left: { left: Left; count: number }[]; signIn: boolean; pages: boolean; files?: FileCounts };

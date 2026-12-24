@@ -2,7 +2,7 @@ import { type AppScope, appName } from './started-app.js';
 import { shapeSecret } from '../inspectors/kerckhoffs.js';
 import { readFinding } from '../inspectors/report.js';
 import type { Finding } from '../inspectors/types.js';
-import { type Changes, type Checked, checkedOf, judgeControl, type Plan } from './control.js';
+import { type Changes, type Checked, checkedOf, doubtedHosts, judgeControl, type Plan, POLICY_RULES } from './control.js';
 import type { Load } from './page-loads.js';
 import type { Production } from './production-headers.js';
 import type { ProofState, ProvedFinding } from './types.js';
@@ -204,7 +204,7 @@ export function seenLive(before: string, targets: Finding[], text: (s: string) =
 // another route is not taken for fixed. plans[i] says what checks targets[i]; with none, it is never fixed.
 // Every other route is judged by the fix loop, for the whole round.
 // before: the report that proved targets, or what a run's record kept of it, one for each target.
-export function reproveLive(before: string | (SeenLive | undefined)[], after: string, afterExit: number | null, targets: Finding[], text: (s: string) => string, control?: { plans: (Plan | undefined)[]; changes: Changes | undefined; loads?: Load[] }): Reproof[] | { error: string } {
+export function reproveLive(before: string | (SeenLive | undefined)[], after: string, afterExit: number | null, targets: Finding[], text: (s: string) => string, control?: { plans: (Plan | undefined)[]; changes: Changes | undefined; loads?: Load[]; unread?: string[] }): Reproof[] | { error: string } {
   const was = typeof before === 'string' ? readLive(before, 0, text) : undefined;
   const kept = typeof before === 'string' ? [] : before;
   if (was && 'error' in was) return { error: `the report that proved them could not be read again: ${was.error}` };
@@ -232,6 +232,10 @@ export function reproveLive(before: string | (SeenLive | undefined)[], after: st
       if (p.outcome !== 'not-seen') return { state: 'unsure', reason: `the live probe did not judge ${t.rule} on ${r}${p.reason ? `: ${p.reason}` : ''}` };
     }
     const gap = gapFor(t.rule, now);
-    return gap ? { state: 'unsure', reason: gap } : { state: 'fixed', checked: checkedOf(plan, control!.changes!) };
+    if (gap) return { state: 'unsure', reason: gap };
+    // Held, with what the person must still check: hosts the app ships that the new policy blocks, used in a way
+    // Trimates could not tell, and, for a policy for the whole app, why not everything it ships was read.
+    const check = { hosts: doubtedHosts(control!.changes, control!.loads), unread: POLICY_RULES.has(t.rule) ? (control!.unread ?? []) : [] };
+    return { state: 'fixed', checked: checkedOf(plan, control!.changes!, check) };
   });
 }

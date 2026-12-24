@@ -935,7 +935,7 @@ describe('start_run fixing what it proves', { timeout: 60_000 }, () => {
 
   // What the control in the VM records of the home page, and how a fix changes it: one that blanks it breaks it.
   const shapeOf = (server: string) => ({ status: 200, title: server.includes('blank') ? '0000000000000000' : 'aaaaaaaaaaaaaaaa', blocked: [] });
-  function fixSetup(plan: FakeAgentPlan, s: Setup & { identity?: boolean; agent?: AgentId } = {}) {
+  function fixSetup(plan: FakeAgentPlan, s: Setup & { identity?: boolean; agent?: AgentId; shipped?: { kind: string; url: string }[] } = {}) {
     const made = setup({ files: { 'package.json': PKG, 'package-lock.json': '{}', 'server.js': 'const http = require("http")\n' }, kerckhoffs: { report: STATIC, exit: 1 }, ...s });
     if (s.identity !== false) {
       git(made.project, 'config', 'user.name', 'Pat Person');
@@ -955,8 +955,11 @@ describe('start_run fixing what it proves', { timeout: 60_000 }, () => {
         vms.push({ sha: request.sha, server, ...(request.control ? { control: `${request.control.mode} ${request.control.requests.map((r) => `${r.method} ${r.path}`).join(',')}` } : {}) });
         request.onStage?.('probe');
         const now = shapeOf(server);
-        const control = request.control?.mode === 'baseline' ? { 'GET /': now } : request.control?.mode === 'compare' ? { 'GET /': { status: [200, 200], changed: now.title === (request.control.baseline['GET /'] as { title?: string }).title ? [] : ['title'] } } : undefined;
-        return { appStarted: true, probeExit: 1, report: live(!server.includes('Content-Security-Policy')), ...(control ? { control: JSON.stringify({ format: 'trimates-control/1', mode: request.control!.mode, answers: control, ...(request.control!.mode === 'compare' ? { files: { checked: 0, before: 0, unchecked: 0 } } : {}) }) } : {}) };
+        // A policy the fix adds blocks every address the app ships, as the control in the VM would see it.
+        const blocks = server.includes('Content-Security-Policy') && s.shipped?.length ? { loads: s.shipped.map((_, index) => ({ index, directive: 'script-src' })) } : {};
+        const control = request.control?.mode === 'baseline' ? { 'GET /': now } : request.control?.mode === 'compare' ? { 'GET /': { status: [200, 200], changed: now.title === (request.control.baseline['GET /'] as { title?: string }).title ? [] : ['title'], ...blocks } } : undefined;
+        const addresses = request.addresses ? { addresses: JSON.stringify({ format: 'trimates-addresses/1', from: 'source', files: 1, addresses: s.shipped ?? [], unchecked: [] }) } : {};
+        return { appStarted: true, probeExit: 1, report: live(!server.includes('Content-Security-Policy')), ...(control ? { control: JSON.stringify({ format: 'trimates-control/1', mode: request.control!.mode, answers: control, ...(request.control!.mode === 'compare' ? { files: { checked: 0, before: 0, unchecked: 0 } } : {}) }) } : {}), ...addresses };
       },
     };
     made.ctx.agents = { chosen: () => agent, path: async (id) => (id === agent ? join(fakes.path.split(':')[0]!, AGENTS[id].binary) : undefined), runs: new AgentRuns(), timeoutMs: 20_000, trimatesHome: join(made.home, '.trimates') };
@@ -1023,6 +1026,19 @@ describe('start_run fixing what it proves', { timeout: 60_000 }, () => {
     const merged = await runTool({ id: 'm', name: 'merge_run', input: { branch, how: 'merge' } }, ctx);
     expect(merged.forModel).toMatch(new RegExp(`^Merged ${branch} into main with a merge commit`));
     expect(readFileSync(join(project, 'server.js'), 'utf8')).toBe(HEADER_SET);
+  });
+
+  it('leaves a policy fix to check, not fixed, when it blocks an address the app ships whose use Trimates could not tell', async () => {
+    const shipped = [{ kind: 'any', url: 'https://js.stripe.com/v3' }];
+    const { ctx, home, fakes } = fixSetup({ fixes: { 'csp-missing': [{ file: 'server.js', text: HEADER_SET }] } }, { shipped });
+    const { outcome, forModel } = await start(ctx, { inspectors: ['kerckhoffs'], fix: true });
+    const check = { hosts: ['js.stripe.com'], unread: [] };
+    expect(outcome.run!.parts[0]!.findings.map((f) => f.fix)).toEqual([{ state: 'fixed', checked: { routes: ['GET /'], answers: [{ route: 'GET /', status: 200, signIn: false }], check } }]);
+    // The agent was told of the address before its first try, quoted as data.
+    expect(`${fakes.calls()[0]!.argv.join(' ')}\n${fakes.calls()[0]!.stdin}`).toContain('<<<\nused in a way Trimates could not tell: https://js.stripe.com\n>>>');
+    expect(forModel).toContain('Its Content-Security-Policy blocks js.stripe.com, which the app ships but Trimates could not tell how it uses: check these before you merge. Sent first as Content-Security-Policy-Report-Only, the policy shows on the live site what it would block. Tell the user this fix is not proved until they check these');
+    const recorded = JSON.parse(readFileSync(join(home, '.trimates', 'runs', outcome.run!.plan.id, 'branch.json'), 'utf8')) as { fixes: { checked: { check?: unknown } }[] };
+    expect(recorded.fixes[0]!.checked.check).toEqual(check);
   });
 
   it('leaves a finding open after three attempts that did not hold, keeps them as patches, and makes no branch', async () => {

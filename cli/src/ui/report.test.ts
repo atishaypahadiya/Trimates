@@ -138,6 +138,17 @@ describe("a run's report", () => {
     expect(shown).toContain('seen only on the dev server, which your live site does not run');
   });
 
+  it('puts a policy fix that blocks addresses of unknown use under To check, never Fixed, with the hosts and Report-Only', () => {
+    const checked = { routes: ['GET /'], answers: [], check: { hosts: ['js.stripe.com', 'www.googletagmanager.com'], unread: [] } };
+    const f = k({ rule: 'csp-missing', file: 'apps/web/public/_headers', line: 26, proof: { state: 'proved' }, fix: { state: 'fixed', checked } });
+    const lines = text(reportLines({ parts: [{ inspector: 'kerckhoffs', findings: [f] }], plan: { ...PLAN, parts: [{ inspector: 'kerckhoffs' }] } }, 200));
+    expect(lines[0]).toBe('● Kerckhoffs · 1 to check before merging');
+    expect(lines).toContain('  To check');
+    expect(lines.map((l) => l.trim()).join(' ')).toContain('Added a Content-Security-Policy. Check these before you merge: js.stripe.com, www.googletagmanager.com. Sent first as Content-Security-Policy-Report-Only, it shows on the live site what it would block.');
+    const unread = { ...f, fix: { state: 'fixed' as const, checked: { ...checked, check: { hosts: [], unread: ['a file over 16 MB'] } } } };
+    expect(text(reportLines({ parts: [{ inspector: 'kerckhoffs', findings: [unread] }], plan: { ...PLAN, parts: [{ inspector: 'kerckhoffs' }] } }, 200)).map((l) => l.trim()).join(' ')).toContain('Added a Content-Security-Policy, and not everything the app ships was checked against it. Not checked: a file over 16 MB.');
+  });
+
   it('lists proved findings for a run without fixes, and what is still open with why the attempts failed', () => {
     const proved = k({ rule: 'cors-origin', severity: 'high', file: 'server.js', line: 2, proof: { state: 'proved' }, seen: ['GET /orders'] });
     expect(text(reportLines({ parts: [{ inspector: 'kerckhoffs', findings: [proved] }], plan: { ...PLAN, fix: false } }, 102)).slice(0, 4)).toEqual(['● Kerckhoffs proved 1 problem', '', '  Proved', '    high  Any site can read its answers   server.js:2']);
