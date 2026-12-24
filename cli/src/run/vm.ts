@@ -136,14 +136,20 @@ function installFailure(lines: string[]): string | undefined {
   return installSaid(install);
 }
 
-// No install failure is said as an exit code alone: past the ones Trimates knows, its last error line, quoted.
+// No install failure is said as an exit code alone. Past the ones Trimates knows, it names only what a strict
+// pattern takes from the log: an error code, or the Yarn step it stopped at. The rest of the line is the
+// repository's text, which is never passed on.
+const YARN_STEPS = ['Resolution step', 'Post-resolution validation', 'Fetch step', 'Link step'];
 function installLast(lines: string[], code: number | null): string {
   const from = lines.findLastIndex((l) => l === 'launch: install');
-  const install = lines.slice(from + 1).filter((l) => l.trim() && !/^(?:guest|launch): |^time="|\[UNDICI-EHPA\]|--trace-warnings/.test(l));
-  const err = install.findLast((l) => /\b(?:error|ERR!|ERR_[A-Z_]+|failed)\b|YN0\d{3}: .*(?:error|fail)/i.test(l));
-  const quote = (l: string) => `"${l.replace(/[\u0000-\u001f\u007f]+/g, ' ').replaceAll('"', "'").trim().slice(0, 160)}"`;
-  if (code === 124) return `the install did not finish in 15 minutes${install.length ? `; its last line, quoted as data: ${quote(install.at(-1)!)}` : ''}`;
-  return err ? `its last error line, quoted as data: ${quote(err)}` : 'it printed no error line';
+  const install = lines.slice(from + 1).filter((l) => l.trim() && !/^(?:guest|launch): |^time="/.test(l));
+  if (code === 124) {
+    const step = install.map((l) => YARN_STEPS.find((s) => new RegExp(`^\\W*YN0000: \\W*${s}$`).test(l.trim()))).findLast(Boolean);
+    return `the install did not finish in 15 minutes${step ? `; Yarn was at its ${step.toLowerCase()}` : ''}`;
+  }
+  const codes = install.flatMap((l) => /\b(?:npm error code (E[A-Z]{3,30})|(ERR_PNPM_[A-Z_]{3,60})|(YN\d{4}): .*\b(?:error|fail))/i.exec(l)?.slice(1).filter(Boolean) ?? []);
+  const last = codes.findLast((c) => c !== 'YN0000');
+  return last ? `it stopped with ${last}, which Trimates does not know` : 'it printed no error code Trimates could read';
 }
 
 function readOut(path: string): string | undefined {
