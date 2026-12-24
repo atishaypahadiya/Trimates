@@ -354,6 +354,14 @@ describe('a header finding only the dev server shows', () => {
     expect(withProduction({ 'src/fixtures/_headers': HEADERS }, 'vite')[1]).toBe('nosniff proved (dev server)');
   });
 
+  it('lets a rule it cannot vouch by, conditional or unread, still cast doubt on one it can', () => {
+    const good = { source: '/(.*)', headers: [{ key: 'Referrer-Policy', value: 'no-referrer' }] };
+    const vercel = (other: object) => ({ 'vercel.json': JSON.stringify({ headers: [good, other] }) });
+    expect(withProduction(vercel({}), 'next dev')[2]).toMatch(/^referrer-policy not-reproducible/);
+    expect(withProduction(vercel({ source: '/(.*)', has: [{ type: 'host', value: 'example.com' }], headers: [{ key: 'Referrer-Policy', value: 'unsafe-url' }] }), 'next dev')[2]).toBe('referrer-policy proved (dev server)');
+    expect(withProduction(vercel({ source: '/(?!api)(.*)', headers: [{ key: 'Referrer-Policy', value: 'unsafe-url' }] }), 'next dev')[2]).toBe('referrer-policy proved (dev server)');
+  });
+
   it('proves it when the static run found the same check missing in the configuration', () => {
     const host = [...hostOf(json), readFinding({ check: 'nosniff', severity: 'warning', message: 'nosniff found', detection: ['config'], where: { locations: [{ file: 'apps/web/public/_headers', line: 4 }] } })!];
     expect(withProduction({ 'public/_headers': HEADERS }, 'vite', host)).toContain('nosniff proved (dev server)');

@@ -13,7 +13,9 @@ export type Production = {
 };
 
 type Header = { name: string; value: string; at: string };
-type Rule = { matches: (path: string) => boolean; headers: Header[]; detached: string[] };
+// vouches: false for a rule with a condition, or whose path pattern is not read, which is then taken to match
+// every path: it can never say the live site sends a header, but a weaker value in it still casts doubt.
+type Rule = { matches: (path: string) => boolean; headers: Header[]; detached: string[]; vouches: boolean };
 
 const DEV = /\bdev\b|\b(?:ng|vue-cli-service|webpack)\s+serve\b|webpack-dev-server|\bvite\b(?!\s+(?:build|preview)\b)/;
 // Servers that read the host's header files themselves, so what they did not send, the live site does not either.
@@ -43,8 +45,8 @@ const exact = (re: string) => {
 };
 // Netlify and Cloudflare Pages: * is a splat, :name one segment; a pattern with a host is read by its path.
 const splat = (pattern: string) => exact(pattern.replace(/^https?:\/\/[^/]+/, '').split('*').map((part) => escape(part).replace(/:[A-Za-z_]\w*/g, '[^/]+')).join('.*'));
-// Vercel's path-to-regexp: (.*), :name, :name*, :name+ and :name?; any other group is not read, so matches nothing.
-function vercelSource(source: string): (p: string) => boolean {
+// Vercel's path-to-regexp: (.*), :name, :name*, :name+ and :name?; any other group is not read.
+function vercelSource(source: string): ((p: string) => boolean) | undefined {
   let re = '';
   for (let i = 0; i < source.length; ) {
     if (source.startsWith('(.*)', i)) {
@@ -58,7 +60,7 @@ function vercelSource(source: string): (p: string) => boolean {
       i += m[0].length;
       continue;
     }
-    if ('()[]{}|\\'.includes(source[i]!)) return () => false;
+    if ('()[]{}|\\'.includes(source[i]!)) return undefined;
     re += escape(source[i]!);
     i++;
   }
@@ -72,7 +74,7 @@ function headersFile(text: string, shown: string): Rule[] {
   text.split('\n').forEach((line, i) => {
     if (!line.trim() || line.trim().startsWith('#')) return;
     if (!/^\s/.test(line)) {
-      cur = { matches: splat(line.trim()), headers: [], detached: [] };
+      cur = { matches: splat(line.trim()), headers: [], detached: [], vouches: true };
       rules.push(cur);
       return;
     }
@@ -91,13 +93,16 @@ function netlifyToml(text: string, shown: string): Rule[] {
   text.split('\n').forEach((line, i) => {
     const t = line.trim();
     if (t === '[[headers]]') {
-      cur = { matches: () => false, headers: [], detached: [] };
+      cur = { matches: () => true, headers: [], detached: [], vouches: false };
       rules.push(cur);
       values = false;
     } else if (/^\[/.test(t)) values = !!cur && t === '[headers.values]';
     else if (cur && !values && /^for\s*=/.test(t)) {
       const v = /^for\s*=\s*["']([^"']*)["']/.exec(t);
-      if (v) cur.matches = splat(v[1]!);
+      if (v) {
+        cur.matches = splat(v[1]!);
+        cur.vouches = true;
+      }
     } else if (cur && values) {
       const m = /^["']?([A-Za-z0-9-]+)["']?\s*=\s*["']([^"']*)["']/.exec(t);
       if (m) cur.headers.push({ name: m[1]!.toLowerCase(), value: m[2]!, at: `${shown}:${i + 1}` });
@@ -106,7 +111,7 @@ function netlifyToml(text: string, shown: string): Rule[] {
   return rules;
 }
 
-function jsonTable(text: string, shown: string, table: unknown, matcher: (s: string) => (p: string) => boolean): Rule[] {
+function jsonTable(text: string, shown: string, table: unknown, matcher: (s: string) => ((p: string) => boolean) | undefined): Rule[] {
   const lineOf = (needle: string, from: number) => {
     const at = text.indexOf(needle, from);
     return at < 0 ? 1 : text.slice(0, at).split('\n').length;
@@ -115,13 +120,13 @@ function jsonTable(text: string, shown: string, table: unknown, matcher: (s: str
   let from = 0;
   for (const r of Array.isArray(table) ? table : []) {
     const source = typeof r?.source === 'string' ? r.source : typeof r?.glob === 'string' ? r.glob : undefined;
-    // A rule with a condition sends its headers only on some requests, so it vouches for none.
-    if (source === undefined || r.has !== undefined || r.missing !== undefined) continue;
-    from = Math.max(from, text.indexOf(JSON.stringify(source), from));
+    if (source !== undefined) from = Math.max(from, text.indexOf(JSON.stringify(source), from));
     const headers = (Array.isArray(r.headers) ? r.headers : []).flatMap((h: { key?: unknown; value?: unknown }) =>
       typeof h?.key === 'string' && typeof h.value === 'string' ? [{ name: h.key.toLowerCase(), value: h.value, at: `${shown}:${lineOf(JSON.stringify(h.key), from)}` }] : [],
     );
-    rules.push({ matches: matcher(source), headers, detached: [] });
+    // A rule with a condition sends its headers only on some requests, so it vouches for none.
+    const matches = source === undefined ? undefined : matcher(source);
+    rules.push({ matches: matches ?? (() => true), headers, detached: [], vouches: !!matches && r.has === undefined && r.missing === undefined });
   }
   return rules;
 }
@@ -175,9 +180,8 @@ export function productionOf(appDir: string, shownDir: string, start: string): P
       if (!good || !path) return undefined;
       const on = rules.filter((r) => r.matches(path.split('?')[0]!));
       if (on.some((r) => r.detached.some((d) => NAMES[rule]!.includes(d)))) return undefined;
-      const sent = on.flatMap((r) => r.headers);
-      if (sent.some((h) => EVERY[rule]!.includes(h.name) && !good([h]))) return undefined;
-      return sent.find((h) => good([h]))?.at;
+      if (on.flatMap((r) => r.headers).some((h) => EVERY[rule]!.includes(h.name) && !good([h]))) return undefined;
+      return on.filter((r) => r.vouches).flatMap((r) => r.headers).find((h) => good([h]))?.at;
     },
   };
 }
