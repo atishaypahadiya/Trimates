@@ -137,8 +137,9 @@ const fromBody = reaches((w) => w.src?.in === 'body');
 // A try written down before the code is looked at: { tries: tries + 1 }.
 const strikes = (op) => !op.sql && op.rows.length > 0 && op.rows.every((q) => { const o = settled(q); return o.k === 'obj' && o.props.size > 0 && [...o.props.keys()].every((k) => /attempts?$|tries$|^failed/i.test(k)); });
 // A currency's code, or a country's, is no secret.
-const LISTED = /currenc|countr|lang|locale|region|airport|zip|postal|product|sku|categor|unit|status|error/i;
-const ofListed = (v) => !!find(v, (w) => LISTED.test(dataOp(w)?.table ?? ''), () => false);
+const LISTED = /(?:^|_)(?:currenc(?:y|ies)|countr(?:y|ies)|lang(?:uage)?s?|locales?|regions?|airports?|zip_?codes?|post(?:al)?_?codes?|products?|skus?|categor(?:y|ies)|units?|status(?:es)?|errors?)$/i;
+const SECRETS = /code_?hash|otp|login|verif|challenge|user|account|member|invit|token|secret|session/i;
+const ofListed = (v) => !!find(v, (w) => { const t = dataOp(w)?.table ?? ''; return LISTED.test(t) && !SECRETS.test(t); }, () => false);
 function guesses(trace) { return trace.guesses ??= asksToGuess(trace); }
 function asksToGuess(trace) {
   // WHERE password_hash = sha256(password), WHERE pin = ?

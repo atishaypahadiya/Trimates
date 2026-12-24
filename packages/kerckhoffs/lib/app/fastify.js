@@ -8,7 +8,7 @@
 // scope whenever it is added; onRoute hooks and decorators are there only
 // for what comes after them.
 
-import { con, UNDEF, x, nat, obj, promise, settled, alts, NONE, isStr, isTrue, shape, union, born } from './values.js';
+import { any, con, UNDEF, x, nat, obj, promise, settled, alts, NONE, isStr, isTrue, shape, union, born } from './values.js';
 import { covers, plain } from './paths.js';
 import { baseOf, sameWay, textOf } from './bases.js';
 import { jsonSchema, schemaOf } from './schema.js';
@@ -216,7 +216,7 @@ export class FastifyModel {
   // The hooks of one name a route has: its scopes' first, then its own.
   hooksOf(ev, route, name) {
     const out = [];
-    for (const s of this.scopes(route.inst)) for (const h of s.hooks) if (h.name === name) out.push(h);
+    for (const s of this.scopes(route.inst)) for (const h of s.hooks) if (h.name === name) { h.gate ??= { kind: 'use', path: !s.parent ? '*' : s.prefix ? `${s.prefix}/*` : null, shown: 'one plugin', node: h.node, file: h.file, line: h.line }; out.push(h); }
     for (const f of given(settled(this.option(ev, route.opts, name)))) out.push({ name, fn: f, node: route.node, file: route.file, line: route.line, conds: route.conds, mine: true });
     for (const l of route.limits) if (l.hook === name) out.push({ name, fn: l.fn, node: route.node, file: route.file, line: route.line, conds: route.conds });
     return out;
@@ -348,7 +348,7 @@ export class FastifyModel {
     }
     const go = () => {
       const sent = c.out.get(SENT);
-      if (sent) { const t = ev.holds(sent); if (!t.F) return; hold(ev, ...t.F); }
+      if (sent) { const t = ev.holds(sent); if (!t.F) return; hold(ev, ...t.F); this.prune(ev, c.vars); }
       next();
     };
     const done = nat('done', (e, [err]) => {
@@ -363,6 +363,17 @@ export class FastifyModel {
     if (f.k === 'nat' || !f.node.async && f.node.params.length > args.length) { ev.awaited(ev.call(f, [...args, done], node, this.appOf(c.inst))); return; }
     ev.awaited(ev.call(f, args, node, this.appOf(c.inst)));
     go();
+  }
+
+  // What was kept on the way that sent an answer is not there on this one:
+  // request.user is what was found, and never the undefined of a refusal.
+  prune(ev, map) {
+    const opposite = (f) => f.key.replace(/:(true|false)$/, (_, t) => `:${t === 'false'}`);
+    for (const [k, v] of [...map]) {
+      if (v?.k !== 'any') continue;
+      const left = v.alts.filter((a) => ![...a.facts].some((f) => (f.v || f.eq) && ev.facts.has?.(opposite(f))));
+      if (left.length && left.length < v.alts.length) ev.put(map, k, any(left));
+    }
   }
 
   steps(ev, route) {
@@ -405,7 +416,8 @@ export class FastifyModel {
       const go = () => {
         if (s.validates) return this.validate(ev, c, () => run(i + 1));
         if (s.name === 'preValidation' || s.name === 'preHandler') ev.cut(c.out, EARLY);
-        this.guarded(ev, c, s, core, false, !!s.mine, () => this.runHook(ev, c, s.fn, s.node, () => { const w = [ev.trace.own, ev.trace.mine, ev.trace.step]; try { run(i + 1); } finally { [ev.trace.own, ev.trace.mine, ev.trace.step] = w; } }, s.name === 'preParsing' ? x({ name: 'payload' }) : null));
+        const before = ev.facts;
+        this.guarded(ev, c, s, core, false, !!s.mine, () => this.runHook(ev, c, s.fn, s.node, () => { if (s.gate) this.gate(ev, s.gate, before); const w = [ev.trace.own, ev.trace.mine, ev.trace.step]; try { run(i + 1); } finally { [ev.trace.own, ev.trace.mine, ev.trace.step] = w; } }, s.name === 'preParsing' ? x({ name: 'payload' }) : null));
         return null;
       };
       if (one) { if (taken.get(one.test) === one.i) go(); else run(i + 1); return; }
@@ -414,6 +426,13 @@ export class FastifyModel {
     };
     run(0);
     return { chain, c };
+  }
+
+  // What every way through a hook has shown, for whoever asks what guards a scope.
+  gate(ev, e, before) {
+    const { gates } = ev.trace;
+    const got = ev.facts.filter((f) => !before.has?.(f.key));
+    gates.set(e, gates.has(e) ? gates.get(e).filter((f) => got.some((g) => g.key === f.key)) : got);
   }
 
   handle(ev, c, route, core) {

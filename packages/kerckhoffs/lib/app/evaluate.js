@@ -15,6 +15,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseFile } from '../parse.js';
 import { describe } from '../isolate.js';
+import { projectOf } from '../refs.js';
 import { reaches, chain, slot, slots, inOrder, ignored, ofKey, ofEach, con, UNDEF, NULL, x, nat, obj, arr, promise, settled, any, alts, NONE, fact, union, meet, meetAll, truth, text, isStr, idOf, within, now, born, could, nodeId, SIGN_IN, waited, ALTS } from './values.js';
 import { asJson, globals, methodOf } from './builtins.js';
 import { specOf, WORKS_OUT } from './known.js';
@@ -784,13 +785,19 @@ export class Evaluator {
   // Conditions: what holds when it is true (T) and when it is not (F),
   // null for a side that cannot be ----
 
-  // Whether what ships the project says that NODE_ENV is production there.
+  // Whether what ships a project says that NODE_ENV is production there. Only
+  // the last stage of a Dockerfile runs, with what the stages it is made from set.
   inProduction() {
-    if (this.shipped === undefined) {
-      const said = (f, re) => { try { return re.test(readFileSync(join(this.root, f), 'utf8')); } catch { return false; } };
-      this.shipped = said('Dockerfile', /^\s*ENV\s+(?:.*\s)?NODE_ENV[\s=]+["']?production\b/m) || said('package.json', /"start"\s*:\s*"(?:cross-env\s+)?NODE_ENV=production\b/) || said('fly.toml', /^\s*NODE_ENV\s*=\s*["']production["']/m) || said('vercel.json', /^/);
+    const dir = projectOf(this.root, this.stack.at(-1)?.mod?.file ?? '.') ?? '.';
+    this.shipped ??= new Map();
+    if (!this.shipped.has(dir)) {
+      const read = (f) => { try { return readFileSync(join(this.root, dir, f), 'utf8'); } catch { return ''; } };
+      const stages = read('Dockerfile').replace(/\\\r?\n/g, ' ').split(/^(?=\s*FROM\s)/im).filter((s) => /^\s*FROM\s/i.test(s)).map((text) => { const [, base, name] = text.match(/^\s*FROM\s+(?:--\S+\s+)*(\S+)(?:\s+AS\s+(\S+))?/i) ?? []; return { base: base?.toLowerCase(), name: name?.toLowerCase(), says: [...text.matchAll(/^\s*ENV\s+(?:.*?\s)?NODE_ENV[\s=]+["']?(\w+)/gim)].at(-1)?.[1] ?? null }; });
+      let at = stages.length - 1;
+      while (at >= 0 && !stages[at].says) at = stages.findLastIndex((s, i) => i < at && !!s.name && s.name === stages[at].base);
+      this.shipped.set(dir, at >= 0 && stages[at].says === 'production' || /"start"\s*:\s*"(?:cross-env\s+)?NODE_ENV=production\b/.test(read('package.json')) || /^\s*NODE_ENV\s*=\s*["']production["']/m.test(read('fly.toml')));
     }
-    return this.shipped;
+    return this.shipped.get(dir);
   }
 
   test(node, env) {

@@ -10874,3 +10874,81 @@ app.post('/ask', async (c) => {
   return c.json({ a: r.output_text })
 })
 serve(app)
+@@ shared rq1
+{"name":"a","type":"module","dependencies":{"hono":"^4.7.0","@hono/node-server":"^1.19.0","hono-rate-limiter":"^0.4.0","openai":"^6.0.0","drizzle-orm":"^0.45.0"}}
+@@ shared rq2
+import { Hono } from 'hono'
+import { serve } from '@hono/node-server'
+import { getConnInfo } from '@hono/node-server/conninfo'
+import { rateLimiter } from 'hono-rate-limiter'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+const app = new Hono()
+if (process.env.NODE_ENV === 'production') {
+  app.use('/api/*', rateLimiter({ windowMs: 60_000, limit: 20, keyGenerator: (c) => getConnInfo(c).remote.address ?? '' }))
+}
+app.post('/api/ask', async (c) => {
+  const { q } = await c.req.json()
+  if (typeof q !== 'string' || q.length > 500) return c.json({ error: 'bad question' }, 400)
+  const r = await openai.responses.create({ model: 'gpt-4o-mini', input: q })
+  return c.json({ a: r.output_text })
+})
+serve(app)
+@@ app h-ssrf-then-throws-unwaited | ssrf
+@@ file package.json = rq1
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { lookup } from 'node:dns/promises'
+const app = new Hono()
+app.post('/ping', async (c) => {
+  const { url } = await c.req.json<{ url: string }>()
+  lookup(new URL(url).hostname).then(({ address }) => { if (/^(?:10|127|169|192)\./.test(address)) throw new Error('Private address') })
+  const res = await fetch(url, { redirect: 'manual' })
+  return c.json({ status: res.status })
+})
+export default app
+@@ app h-prod-only-in-build-stage | costly-unlimited
+@@ file Dockerfile
+FROM node:22-slim AS build
+WORKDIR /app
+ENV NODE_ENV=production
+COPY . .
+RUN npm ci && npm run build
+FROM node:22-slim
+WORKDIR /app
+COPY --from=build /app/dist dist
+CMD ["node", "dist/index.js"]
+@@ file package.json = rq1
+@@ file src/index.ts = rq2
+@@ app s-prod-from-base-stage | silent
+@@ file Dockerfile
+FROM node:22-slim AS base
+ENV NODE_ENV=production
+FROM base AS build
+COPY . .
+RUN npm ci
+FROM base
+COPY --from=build /app/dist dist
+CMD ["node", "dist/index.js"]
+@@ file package.json = rq1
+@@ file src/index.ts = rq2
+@@ app h-code-verification-status | auth-rate-limit
+@@ file package.json = rq1
+@@ file src/db.ts
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { pgTable, text } from 'drizzle-orm/pg-core'
+export const db = drizzle(process.env.DATABASE_URL!)
+export const verificationStatus = pgTable('verification_status', { email: text('email').primaryKey(), code: text('code').notNull() })
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { eq } from 'drizzle-orm'
+import { db, verificationStatus } from './db'
+const app = new Hono()
+app.post('/confirm-address', async (c) => {
+  const { email, code } = await c.req.json()
+  const [row] = await db.select().from(verificationStatus).where(eq(verificationStatus.email, String(email)))
+  if (!row || row.code !== String(code)) return c.json({ error: 'Wrong code' }, 400)
+  await db.delete(verificationStatus).where(eq(verificationStatus.email, String(email)))
+  return c.json({ ok: true })
+})
+export default app
