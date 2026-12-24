@@ -3,12 +3,17 @@ import { shapeSecret } from '../inspectors/kerckhoffs.js';
 import { readFinding } from '../inspectors/report.js';
 import type { Finding } from '../inspectors/types.js';
 import { type Changes, type Checked, checkedOf, judgeControl, type Plan } from './control.js';
+import type { Load } from './page-loads.js';
+import type { Production } from './production-headers.js';
 import type { ProofState, ProvedFinding } from './types.js';
 
 // Checks whose live probe needs no route and no signed-in caller: response headers on the app's own
 // pages. Only these can be ruled out, and only for a finding on no route. Every other live check depends
 // on which routes were probed and as whom, which the report does not say finding by finding.
 const ROUTE_FREE = new Set(['csp-missing', 'csp-unsafe', 'frame-ancestors', 'nosniff', 'referrer-policy', 'stack-headers']);
+// Checks whose answer a dev server shapes on its own: headers, CORS, error pages, rate limits, dotfiles served
+// from the project folder, cookies over plain http. One seen only live, on a dev server, says so.
+const DEV_SHAPED = new Set([...ROUTE_FREE, 'cors-origin', 'error-detail', 'auth-rate-limit', 'limiter-spoofable-key', 'served-dotfiles', 'cookie-flags']);
 // Kerckhoffs 0.7.1's LIVE_CHECKS (checks/live.js): the checks it can see on a running app at all.
 export const LIVE = new Set(['served-dotfiles', 'object-ownership', 'unauthenticated-write', 'mass-assignment', 'client-derived-value', 'input-bounds', 'ssrf', 'csrf', ...ROUTE_FREE, 'cookie-flags', 'auth-rate-limit', 'limiter-spoofable-key', 'cors-origin', 'error-detail']);
 
@@ -105,7 +110,20 @@ function otherApp(h: Finding, scope: AppScope): string | undefined {
   return owner === scope.started ? undefined : `this run started ${appName(scope.started)}, not ${appName(owner)}`;
 }
 
-export function proveLive(reportJson: string, probeExit: number | null, host: Finding[], text: (s: string) => string, scope: AppScope): { findings: ProvedFinding[]; partial?: string } | { error: string } {
+// A finding the probe saw only live, on a dev server: ruled out when the live site's own configuration sends the
+// header on every route it was seen on and the static run found nothing missing there; otherwise said to be
+// seen on the dev server, when that is all that showed it. A server that is not a dev server may be the live
+// site itself, which reads no host's header file, so what it lacked stands.
+function onlyLiveProof(e: Entry, host: Finding[], production: Production | undefined): ProofState {
+  if (!production?.dev) return { state: 'proved' };
+  if (!host.some((h) => h.rule === e.finding.rule)) {
+    const at = (e.routes.length ? e.routes : ['GET /']).map((r) => production.sends(e.finding.rule, r));
+    if (at.every(Boolean)) return { state: 'not-reproducible', reason: `your live site already sends this (${at[0]}); only the dev server doesn't` };
+  }
+  return DEV_SHAPED.has(e.finding.rule) ? { state: 'proved', dev: true } : { state: 'proved' };
+}
+
+export function proveLive(reportJson: string, probeExit: number | null, host: Finding[], text: (s: string) => string, scope: AppScope, production?: Production): { findings: ProvedFinding[]; partial?: string } | { error: string } {
   const read = readLive(reportJson, probeExit, text);
   if ('error' in read) return read;
   const { entries, partial, unread } = read;
@@ -139,7 +157,7 @@ export function proveLive(reportJson: string, probeExit: number | null, host: Fi
   });
   const findings: ProvedFinding[] = [
     ...fromHost,
-    ...entries.filter((e) => onlyLive(e) && LIVE.has(e.finding.rule) && !confirming.has(e)).map((e) => ({ ...e.finding, inspector: 'kerckhoffs' as const, proof: { state: 'proved' as const } })),
+    ...entries.filter((e) => onlyLive(e) && LIVE.has(e.finding.rule) && !confirming.has(e)).map((e) => ({ ...e.finding, inspector: 'kerckhoffs' as const, proof: onlyLiveProof(e, host, production) })),
   ];
   const said = [...(partial ? [partial] : []), ...(unread ? [`${unread} finding${unread === 1 ? '' : 's'} in the live report could not be read`] : [])];
   return { findings, ...(said.length ? { partial: said.join('; ') } : {}) };
@@ -186,7 +204,7 @@ export function seenLive(before: string, targets: Finding[], text: (s: string) =
 // another route is not taken for fixed. plans[i] says what checks targets[i]; with none, it is never fixed.
 // Every other route is judged by the fix loop, for the whole round.
 // before: the report that proved targets, or what a run's record kept of it, one for each target.
-export function reproveLive(before: string | (SeenLive | undefined)[], after: string, afterExit: number | null, targets: Finding[], text: (s: string) => string, control?: { plans: (Plan | undefined)[]; changes: Changes | undefined }): Reproof[] | { error: string } {
+export function reproveLive(before: string | (SeenLive | undefined)[], after: string, afterExit: number | null, targets: Finding[], text: (s: string) => string, control?: { plans: (Plan | undefined)[]; changes: Changes | undefined; loads?: Load[] }): Reproof[] | { error: string } {
   const was = typeof before === 'string' ? readLive(before, 0, text) : undefined;
   const kept = typeof before === 'string' ? [] : before;
   if (was && 'error' in was) return { error: `the report that proved them could not be read again: ${was.error}` };
@@ -204,7 +222,7 @@ export function reproveLive(before: string | (SeenLive | undefined)[], after: st
     if (moved) return { state: 'still', reason: `the live probe now sees it on ${moved.routes.find((r) => !before.has(r))}, where it did not before` };
     const plan = control?.plans[i];
     if (!plan) return { state: 'unsure', reason: 'nothing recorded how its routes answered before the fix, so Trimates could not tell whether the app still works' };
-    const judged = judgeControl(plan, control!.changes);
+    const judged = judgeControl(plan, control!.changes, control!.loads);
     if (judged) return judged;
     if (!now.probed) return { state: 'unsure', reason: 'the Kerckhoffs in the VM does not say which checks it ran on which routes, so not seeing it there proves nothing' };
     for (const r of plan.routes) {

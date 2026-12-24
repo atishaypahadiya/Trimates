@@ -75,6 +75,14 @@ describe('a run record', () => {
     expect(again.findings[0]!.message).toBe('a?[31mred?');
   });
 
+  it('keeps why a finding was ruled out and that one was seen only on the dev server', () => {
+    const home = temp();
+    const f = base().findings[0]!;
+    const why = "your live site already sends this (apps/web/public/_headers:42); only the dev server doesn't";
+    writeRecord(home, base({ findings: [{ ...f, proof: { state: 'not-reproducible', reason: why } }, { ...f, rule: 'cors-origin', proof: { state: 'proved', dev: true } }] }), {});
+    expect((readRecord(home, 'abcdefgh') as RunRecord).findings.map((x) => x.proof)).toEqual([{ state: 'not-reproducible', reason: why }, { state: 'proved', dev: true }]);
+  });
+
   it('says why one cannot be read', () => {
     const home = temp();
     expect(readRecord(home, 'abcdefgh')).toEqual({ error: 'Trimates has no record of run abcdefgh' });

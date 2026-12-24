@@ -9,7 +9,9 @@ export const FIX_PHASES = ['route', 'plan', 'read', 'prove', 'fix', 'result'] as
 export type Phase = (typeof FIX_PHASES)[number];
 
 // couldnt-test always says why, so a finding left unproved never reads as one that was checked.
-export type ProofState = { state: 'proved' } | { state: 'not-reproducible' } | { state: 'couldnt-test'; reason: string };
+// dev: seen only on a dev server, of a check whose answer a dev server shapes, with nothing in the live site's
+// configuration to say either way. A finding ruled out says why when the VM's probe alone did not decide it.
+export type ProofState = { state: 'proved'; dev?: true } | { state: 'not-reproducible'; reason?: string } | { state: 'couldnt-test'; reason: string };
 
 // What a fix run did with a proved finding: fixed, as a fresh VM saw, or still open after its attempts.
 export type FixState = { state: 'fixed'; checked?: Checked } | { state: 'open'; attempts: number; reason: string };

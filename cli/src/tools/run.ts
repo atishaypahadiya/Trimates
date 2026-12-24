@@ -12,7 +12,9 @@ import { type ChromiumNeed, chromiumNeeded, installNeeded } from './chromium.js'
 import { pageAddress, refusedFolder, reportText } from '../inspectors/runner.js';
 import { countOf, countsText, type InspectorAdapter, type InspectorResult, type Located } from '../inspectors/types.js';
 import { shortId } from '../run/ids.js';
-import { commitMessage, type FixResult, type FixSteps, fixLoop, MAX_VMS, STRIKES } from '../run/fix-loop.js';
+import { commitMessage, type FixResult, type FixSteps, fixLoop, MAX_VMS, type PolicyBrief, STRIKES } from '../run/fix-loop.js';
+import { loadsOf, pagesOf } from '../run/page-loads.js';
+import { productionOf } from '../run/production-headers.js';
 import { type Checked, compareControl, comparedSet, type ComparedSummary, type ControlInput, type Left, newSalt, ownAnswers, type Plan, planFor, provingControl, readBaselines, mergeCompared, summaryOf } from '../run/control.js';
 import { examplesFor } from '../run/examples.js';
 import { type FoundApp, findApps } from '../run/apps.js';
@@ -393,6 +395,22 @@ function startedApp(proving: Proving, folder: string, rel: string, seen: Seen | 
   return typeof scope.started === 'string' ? undefined : `Trimates can’t tell that the VM started ${proving.app.label}: ${scope.started.why}`;
 }
 
+// The started app's folder in the checkout, and as the person's findings name it from their folder.
+function appFolder(proving: Proving, folder: string, rel: string): { dir: string; shown: string } {
+  const shown = proving.app ? posix.relative(rel, proving.app.dir) : '';
+  return { dir: shown ? join(folder, shown) : folder, shown };
+}
+const startOf = (proving: Proving) => `${proving.start} ${proving.app?.runs ?? ''}`;
+
+// What a fix that writes a Content-Security-Policy must leave working: the app's pages, and what its code
+// loads from other origins, read from the checkout before any fix.
+function policyBrief(proving: Proving, folder: string, rel: string): PolicyBrief {
+  const { dir, shown } = appFolder(proving, folder, rel);
+  const at = (file: string) => (shown ? posix.join(shown, file) : file);
+  const { loads, unread } = loadsOf(dir);
+  return { pages: pagesOf(dir), loads: [...loads, ...unread].map((l) => ({ ...l, file: at(l.file) })) };
+}
+
 async function proveOnCopy(part: PartResult, located: Located[], proving: Proving, wt: RunWorktree, folder: string, rel: string, ctx: ToolContext, control?: ControlInput): Promise<{ part: PartResult; ask?: string; report?: string; control?: string }> {
   const all = (reason: string): PartResult => ({ ...part, unproved: reason, findings: part.findings.map((f) => ({ ...f, proof: { state: 'couldnt-test', reason } })) });
   const copy = await tryCopy(proving, wt, folder, rel, 'proof', ctx, located, control);
@@ -401,7 +419,8 @@ async function proveOnCopy(part: PartResult, located: Located[], proving: Provin
   const scope = proving.app ? appScopeFor(folder, posix.relative(rel, proving.app.dir), copy.seen, rel, proving.start) : appScope(folder, proving.start, copy.seen, rel);
   const which = startedApp(proving, folder, rel, copy.seen);
   if (which) return { part: all(which) };
-  const proved = proveLive(copy.report, copy.exit, own, shownAsOnMac(folder, located, copy.report, ctx.env), scope);
+  const app = appFolder(proving, folder, rel);
+  const proved = proveLive(copy.report, copy.exit, own, shownAsOnMac(folder, located, copy.report, ctx.env), scope, productionOf(app.dir, app.shown, startOf(proving)));
   if ('error' in proved) return { part: all(proved.error) };
   return { part: { ...part, findings: proved.findings, ...(part.partial || proved.partial ? { partial: [part.partial, proved.partial].filter(Boolean).join('; ') } : {}) }, report: copy.report, ...(copy.control ? { control: copy.control } : {}) };
 }
@@ -417,7 +436,7 @@ const safeName = (s: string) => s.replace(/[^A-Za-z0-9-]+/g, '_').slice(0, 80);
 // trail is what the run's record keeps of each fix: its commit and diff, its attempts' patches and reasons.
 // settled hears, after each round, the findings and trail as they stand, and the commits of the fixes that held.
 type FixSoFar = { part: PartResult; trail: Map<string, FindingTrail>; chain: string[] };
-async function fixOnCopy(part: PartResult, located: Located[], report: string, control: { baselines?: string; left: Left[]; salt: string; examples: Map<string, Record<string, unknown>> }, proving: Proving, fixing: Fixing, wt: RunWorktree, folder: string, rel: string, project: string, onFix: () => void, ctx: ToolContext, seen?: (SeenLive | undefined)[], settled?: (so: FixSoFar) => void): Promise<{ part: PartResult; result: FixResult; fixes: FixRecord[]; compared: ComparedSummary; trail: Map<string, FindingTrail>; chain: string[] }> {
+async function fixOnCopy(part: PartResult, located: Located[], report: string, control: { baselines?: string; left: Left[]; salt: string; examples: Map<string, Record<string, unknown>>; brief?: PolicyBrief }, proving: Proving, fixing: Fixing, wt: RunWorktree, folder: string, rel: string, project: string, onFix: () => void, ctx: ToolContext, seen?: (SeenLive | undefined)[], settled?: (so: FixSoFar) => void): Promise<{ part: PartResult; result: FixResult; fixes: FixRecord[]; compared: ComparedSummary; trail: Map<string, FindingTrail>; chain: string[] }> {
   const opts = { home: ctx.home, signal: ctx.signal };
   const base = wt.head;
   const { trimatesHome, timeoutMs } = ctx.agents!;
@@ -502,7 +521,7 @@ async function fixOnCopy(part: PartResult, located: Located[], report: string, c
   const own = proved.map(({ inspector: _i, proof: _p, fix: _f, ...f }) => f);
   const baselines = readBaselines(control.baselines);
   const examples = control.examples;
-  const compared = comparedSet(baselines, control.left, examples, ownAnswers(part.findings));
+  const compared = comparedSet(baselines, control.left, examples, ownAnswers(part.findings), control.brief?.loads);
   const provedSeen = seen && proved.map((f) => seen[part.findings.indexOf(f)]);
   const where = provedSeen ? provedSeen.map((x) => x?.where) : routesProved(report, own, text);
   const planned = own.map((f, i) => ({ finding: f, plan: planFor(f.rule, where[i], baselines, examples, compared) }));
@@ -526,7 +545,7 @@ async function fixOnCopy(part: PartResult, located: Located[], report: string, c
     });
     return { part: { ...part, findings }, trail, chain, fixes };
   }
-  const result: FixResult = testable.length ? await fixLoop(testable.map((x) => x.finding), before, text, steps, ctx.signal, testable.map((x) => x.plan), compared) : { outcomes: [], proved: false, vms: 0, notes: [] };
+  const result: FixResult = testable.length ? await fixLoop(testable.map((x) => x.finding), before, text, steps, ctx.signal, testable.map((x) => x.plan), compared, control.brief) : { outcomes: [], proved: false, vms: 0, notes: [] };
   const { part: done, trail, chain, fixes } = soFar(result);
   // Each fix that held, kept as its own patch beside the attempts, so show_fix has it after the checkout is gone.
   // Not given the run's signal: a run stopped after a fix held still keeps it.
@@ -867,7 +886,7 @@ export const startRun: Tool = {
       for (const p of ranked.slice(MAX_APPS)) nowhere.push(...groups.get(p.app!.dir)!.map((f) => ({ ...f, app: p.app!.dir, proof: { state: 'couldnt-test' as const, reason: `a run starts at most ${MAX_APPS} apps, those with the most findings, and ${appName(p.app!.dir)} had fewer` } })));
       const idle = provings.filter((p) => !groups.has(p.app!.dir));
       if (idle.length) shown.push(`${names(idle.map((p) => appName(p.app!.dir)))} had no findings to prove, so ${idle.length === 1 ? 'it was' : 'they were'} not started.`);
-      type AppRun = { p: Proving; part: PartResult; report?: string; control?: string; left: Left[] };
+      type AppRun = { p: Proving; part: PartResult; report?: string; control?: string; left: Left[]; brief?: PolicyBrief };
       const runs: AppRun[] = [];
       const current = (): PartResult => {
         const notRun = order.filter((p) => !runs.some((r) => r.p === p)).flatMap((p) => groups.get(p.app!.dir)!.map((f) => ({ ...f, app: p.app!.dir, proof: { state: 'couldnt-test' as const, reason: `the run stopped before ${appName(p.app!.dir)} was started` } })));
@@ -877,11 +896,12 @@ export const startRun: Tool = {
       for (const p of order) {
         if (ctx.signal.aborted) break;
         const part = { ...read, findings: groups.get(p.app!.dir)! };
-        const baseline = fixing ? provingControl(part.findings, routes, examples, salt) : undefined;
+        const brief = fixing ? policyBrief(p, folder, rel) : undefined;
+        const baseline = fixing ? provingControl(part.findings, [...routes, ...brief!.pages], examples, salt, brief!.loads) : undefined;
         const proved = await proveOnCopy(part, located, p, wt, folder, rel, ctx, baseline?.input);
         if (proved.ask) asks.push(proved.ask);
         if (proved.report) remember(p);
-        runs.push({ p, part: proved.part, ...(proved.report ? { report: proved.report } : {}), ...(proved.control ? { control: proved.control } : {}), left: baseline?.left ?? [] });
+        runs.push({ p, part: proved.part, ...(proved.report ? { report: proved.report } : {}), ...(proved.control ? { control: proved.control } : {}), left: baseline?.left ?? [], ...(brief ? { brief } : {}) });
         const seen = proved.report ? seenLive(proved.report, proved.part.findings, shownAsOnMac(folder, located, proved.report, ctx.env)) : [];
         const found = new Set(part.findings.map(findingKey));
         proved.part.findings.forEach((f, i) => trails.set(findingKey(f), { ...(f.proof.state === 'proved' && seen[i] ? { seen: seen[i] } : {}), ...(found.has(findingKey(f)) ? {} : { live: true }) }));
@@ -909,7 +929,7 @@ export const startRun: Tool = {
             break;
           }
         }
-        const fixed = await fixOnCopy(r.part, located, r.report!, { ...(r.control ? { baselines: r.control } : {}), left: r.left, salt, examples }, r.p, fixing, { ...wt, head }, folder, rel, project, () => tell('fix'), ctx, undefined, (so) => {
+        const fixed = await fixOnCopy(r.part, located, r.report!, { ...(r.control ? { baselines: r.control } : {}), left: r.left, salt, examples, ...(r.brief ? { brief: r.brief } : {}) }, r.p, fixing, { ...wt, head }, folder, rel, project, () => tell('fix'), ctx, undefined, (so) => {
           for (const [key, t] of so.trail) trails.set(key, { ...trails.get(key), ...t });
           r.part = so.part;
           save({ findings: recordedFindings([current()], trailOf), chain: [...chain, ...so.chain] });
@@ -1004,7 +1024,8 @@ export const startRun: Tool = {
           tell('prove');
           const salt = reuse?.control?.salt ?? newSalt();
           const examples = examplesFor(inCheckout!, routes);
-          const baseline = fixing && !reuse ? provingControl(read.findings, routes, examples, salt) : undefined;
+          const brief = fixing ? policyBrief(proving, inCheckout!, repo!.rel) : undefined;
+          const baseline = fixing && !reuse ? provingControl(read.findings, [...routes, ...brief!.pages], examples, salt, brief!.loads) : undefined;
           const proved: { part: PartResult; ask?: string; report?: string; control?: string } = reuse ? { part: reuse.part } : await proveOnCopy(read, located, proving, wt, inCheckout!, repo!.rel, ctx, baseline?.input);
           results.set('kerckhoffs', proved.part);
           if (proved.ask) asks.push(proved.ask);
@@ -1043,7 +1064,7 @@ export const startRun: Tool = {
             }
             const open = { ...proved.part, findings: proved.part.findings.filter((f) => !carried.includes(f)) };
             const fixed = fixWt
-              ? await fixOnCopy(open, located, proved.report ?? '', reuse?.control ? { baselines: JSON.stringify({ format: 'trimates-control/1', mode: 'baseline', answers: reuse.control.baselines }), left: reuse.control.left, salt, examples } : { ...(proved.control ? { baselines: proved.control } : {}), left: baseline!.left, salt, examples }, proving, fixing, fixWt, inCheckout!, repo!.rel, project, () => tell('fix'), ctx, reuse ? open.findings.map((f) => reuse.seen[proved.part.findings.indexOf(f)]) : undefined, (so) => {
+              ? await fixOnCopy(open, located, proved.report ?? '', reuse?.control ? { baselines: JSON.stringify({ format: 'trimates-control/1', mode: 'baseline', answers: reuse.control.baselines }), left: reuse.control.left, salt, examples, brief: brief! } : { ...(proved.control ? { baselines: proved.control } : {}), left: baseline!.left, salt, examples, brief: brief! }, proving, fixing, fixWt, inCheckout!, repo!.rel, project, () => tell('fix'), ctx, reuse ? open.findings.map((f) => reuse.seen[proved.part.findings.indexOf(f)]) : undefined, (so) => {
                   // Kept as it goes, so a run that ends here without finishing still carries what held.
                   for (const [key, t] of so.trail) trails.set(key, { ...trails.get(key), ...t });
                   const now = proved.part.findings.map((f) => (carried.includes(f) ? f : so.part.findings[open.findings.indexOf(f)]!));

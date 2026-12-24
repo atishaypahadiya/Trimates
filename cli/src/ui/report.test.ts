@@ -125,6 +125,19 @@ describe("a run's report", () => {
     expect(shown.split('\n')[0]).toBe('● Kerckhoffs · 2 to review · 1 ruled out');
   });
 
+  it('says why a finding was ruled out, and that one was seen only on the dev server', () => {
+    const part: PartResult = {
+      inspector: 'kerckhoffs',
+      findings: [
+        k({ rule: 'nosniff', file: 'GET /', proof: { state: 'not-reproducible', reason: "your live site already sends this (apps/web/public/_headers:42); only the dev server doesn't" } }),
+        k({ rule: 'cors-origin', severity: 'high', file: 'GET /api', proof: { state: 'proved', dev: true } }),
+      ],
+    };
+    const shown = text(reportLines({ parts: [part], plan: { ...PLAN, fix: false } }, 140)).join('\n');
+    expect(shown).toContain("your live site already sends this (apps/web/public/_headers:42); only the dev server doesn't");
+    expect(shown).toContain('seen only on the dev server, which your live site does not run');
+  });
+
   it('lists proved findings for a run without fixes, and what is still open with why the attempts failed', () => {
     const proved = k({ rule: 'cors-origin', severity: 'high', file: 'server.js', line: 2, proof: { state: 'proved' }, seen: ['GET /orders'] });
     expect(text(reportLines({ parts: [{ inspector: 'kerckhoffs', findings: [proved] }], plan: { ...PLAN, fix: false } }, 102)).slice(0, 4)).toEqual(['● Kerckhoffs proved 1 problem', '', '  Proved', '    high  Any site can read its answers   server.js:2']);

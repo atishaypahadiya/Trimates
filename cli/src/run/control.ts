@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Finding } from '../inspectors/types.js';
+import { type Load, MAX_LOADS } from './page-loads.js';
 
 // The positive control (vmrun/guest/control.mjs): a fix holds only when the probe ran its check where the
 // finding was and saw nothing, and every route Trimates has an ordinary request for still answers it as it
@@ -11,20 +12,26 @@ import type { Finding } from '../inspectors/types.js';
 // counts, digests and names from fixed lists are kept, so nothing the app served reaches a prompt or a PR.
 
 export type ControlRequest = { method: string; path: string; body?: Record<string, unknown> };
-export type ControlInput = { mode: 'baseline'; salt: string; requests: ControlRequest[] } | { mode: 'compare'; salt: string; requests: ControlRequest[]; baseline: Baselines };
+// What the app's code loads from other origins, as the VM checks each page's policy against it: by position, so
+// the VM never sends back the address or the file.
+type VmLoad = { kind: Load['kind']; url?: string };
+export type ControlInput = { mode: 'baseline'; salt: string; requests: ControlRequest[]; loads?: VmLoad[] } | { mode: 'compare'; salt: string; requests: ControlRequest[]; baseline: Baselines; loads?: VmLoad[] };
 
-type Shape = { status: number; type?: string; location?: string; keys?: string; title?: string; forms?: number; scripts?: number; links?: number; body?: boolean; cookies?: string[]; blocked?: string[]; failing?: string[]; unchecked?: string[] };
+type Shape = { status: number; type?: string; location?: string; keys?: string; title?: string; forms?: number; scripts?: number; links?: number; body?: boolean; cookies?: string[]; blocked?: string[]; loads?: number[]; failing?: string[]; unchecked?: string[] };
 type NoBaseline = { none: 'unreachable' | 'unreached' | 'unsteady' | 'status'; status?: number[] };
 export type Baselines = Record<string, Shape | NoBaseline>;
 
 const FEATURES = ['status', 'type', 'location', 'keys', 'title', 'forms', 'scripts', 'links', 'body', 'cookies'] as const;
 type Feature = (typeof FEATURES)[number];
 const KINDS = ['inline script', 'script', 'event handler', 'inline style', 'stylesheet', 'style attribute'] as const;
-const DIRECTIVES = ['script-src-elem', 'script-src', 'script-src-attr', 'style-src-elem', 'style-src', 'style-src-attr', 'default-src'] as const;
-type Blocked = { kind: (typeof KINDS)[number]; directive: (typeof DIRECTIVES)[number] };
+const DIRECTIVES = ['script-src-elem', 'script-src', 'script-src-attr', 'style-src-elem', 'style-src', 'style-src-attr', 'worker-src', 'child-src', 'frame-src', 'connect-src', 'img-src', 'font-src', 'default-src'] as const;
+type Directive = (typeof DIRECTIVES)[number];
+type Blocked = { kind: (typeof KINDS)[number]; directive: Directive };
+// One of the code's loads, by its position in the control's list, that the page's policy now blocks.
+type LoadBlocked = { index: number; directive: Directive };
 // One of the page's own files that no longer loads: its kind, its status, and whether its type was right.
 type FileFailed = { kind: 'script' | 'stylesheet'; status: number; type: boolean };
-export type Change = { status: [number, number]; changed: Feature[]; blocked?: Blocked[]; files?: FileFailed[] } | { unreachable: true };
+export type Change = { status: [number, number]; changed: Feature[]; blocked?: Blocked[]; loads?: LoadBlocked[]; files?: FileFailed[] } | { unreachable: true };
 export type Changes = Record<string, Change>;
 
 // A route as the control names one: a method and a path with nothing in it to fill.
@@ -104,7 +111,9 @@ export const ownAnswers = (findings: Finding[]) => new Set(findings.filter((f) =
 
 // The proving VM's control: /, the routes the findings name, then every other route the code shows, each with
 // an ordinary request, sent twice before the probe; and the routes left out, with why.
-export function provingControl(findings: Finding[], routes: string[], examples: Map<string, Record<string, unknown>>, salt: string): { input: ControlInput; left: Left[] } {
+const forVm = (loads: Load[]): VmLoad[] => loads.slice(0, MAX_LOADS).map(({ kind, url }) => (url ? { kind, url } : { kind }));
+
+export function provingControl(findings: Finding[], routes: string[], examples: Map<string, Record<string, unknown>>, salt: string, loads: Load[] = []): { input: ControlInput; left: Left[] } {
   const skip = ownAnswers(findings);
   const named = findings.flatMap((f) => f.routes ?? (KEY.test(f.file) ? [f.file] : []));
   const requests = new Map<string, ControlRequest>();
@@ -116,7 +125,7 @@ export function provingControl(findings: Finding[], routes: string[], examples: 
     else if (requests.size >= BEFORE_PROBE) left.push('cap');
     else requests.set(r, o.request);
   }
-  return { input: { mode: 'baseline', salt, requests: [...requests.values()] }, left };
+  return { input: { mode: 'baseline', salt, requests: [...requests.values()], ...(loads.length ? { loads: forVm(loads) } : {}) }, left };
 }
 
 function readAnswers(json: string | undefined, mode: string): Record<string, unknown> | undefined {
@@ -176,7 +185,11 @@ export function readChanges(json: string | undefined): Changes | undefined {
       const x = record(f);
       return (x.kind === 'script' || x.kind === 'stylesheet') && (x.status === 0 || status(x.status)) && typeof x.type === 'boolean' ? [{ kind: x.kind, status: x.status as number, type: x.type } as FileFailed] : [];
     });
-    out[key] = { status: [a.status[0] as number, a.status[1] as number], changed, ...(blocked.length ? { blocked } : {}), ...(files.length ? { files } : {}) };
+    const loads = (Array.isArray(a.loads) ? a.loads : []).slice(0, 20).flatMap((b) => {
+      const x = record(b);
+      return Number.isInteger(x.index) && (x.index as number) >= 0 && (x.index as number) < MAX_LOADS && DIRECTIVES.includes(x.directive as Directive) ? [{ index: x.index as number, directive: x.directive as Directive }] : [];
+    });
+    out[key] = { status: [a.status[0] as number, a.status[1] as number], changed, ...(blocked.length ? { blocked } : {}), ...(loads.length ? { loads } : {}), ...(files.length ? { files } : {}) };
   }
   return out;
 }
@@ -199,9 +212,10 @@ export function readFileCounts(json: string | undefined): FileCounts | undefined
 
 // The routes every reprove VM compares, whatever the findings: each one with an ordinary request and a
 // baseline from the proving VM, and how many were left out, by why.
-export type Compared = { targets: string[]; requests: ControlRequest[]; signIns: string[]; pages: boolean; left: { left: Left; count: number }[] };
+// loads: what the app's code loads from other origins, which every page's policy is checked against.
+export type Compared = { targets: string[]; requests: ControlRequest[]; signIns: string[]; pages: boolean; left: { left: Left; count: number }[]; loads?: Load[] };
 
-export function comparedSet(baselines: Baselines | undefined, leftBefore: Left[], examples: Map<string, Record<string, unknown>>, skip: Set<string>): Compared {
+export function comparedSet(baselines: Baselines | undefined, leftBefore: Left[], examples: Map<string, Record<string, unknown>>, skip: Set<string>, loads: Load[] = []): Compared {
   const targets: string[] = [];
   const requests: ControlRequest[] = [];
   const signIns: string[] = [];
@@ -221,7 +235,7 @@ export function comparedSet(baselines: Baselines | undefined, leftBefore: Left[]
   const counts = new Map<Left, number>();
   for (const l of left) counts.set(l, (counts.get(l) ?? 0) + 1);
   const pages = targets.some((t) => Array.isArray((baselines![t] as Shape).blocked));
-  return { targets, requests, signIns, pages, left: [...counts].map(([l, count]) => ({ left: l, count })) };
+  return { targets, requests, signIns, pages, left: [...counts].map(([l, count]) => ({ left: l, count })), ...(loads.length ? { loads: loads.slice(0, MAX_LOADS) } : {}) };
 }
 
 // What a fix to one finding is checked by: the routes the probe must have run its check on, and the routes it
@@ -256,7 +270,7 @@ export function planFor(rule: string, proved: string[] | undefined, baselines: B
 export function compareControl(compared: Compared, baselines: Baselines, salt: string, first: string[] = []): ControlInput {
   const rank = (t: string) => (t === HOME ? 0 : first.includes(t) ? 1 : 2);
   const order = compared.targets.map((t, i) => i).sort((x, y) => rank(compared.targets[x]!) - rank(compared.targets[y]!) || x - y);
-  return { mode: 'compare', salt, requests: order.map((i) => compared.requests[i]!), baseline: Object.fromEntries(compared.targets.map((k) => [k, baselines[k]!])) };
+  return { mode: 'compare', salt, requests: order.map((i) => compared.requests[i]!), baseline: Object.fromEntries(compared.targets.map((k) => [k, baselines[k]!])), ...(compared.loads?.length ? { loads: forVm(compared.loads) } : {}) };
 }
 
 const SAID: Record<Feature, string> = {
@@ -273,14 +287,33 @@ const SAID: Record<Feature, string> = {
 };
 
 const an = (s: string) => `${/^[aeiou]/.test(s) ? 'an' : 'a'} ${s}`;
+const LOAD_SAID: Record<Load['kind'], string> = { script: 'script', style: 'stylesheet', worker: 'worker', frame: 'frame', connect: 'request', img: 'image', font: 'font' };
+// The code's loads a page's policy now blocks: those with an address, and those whose address the code builds.
+function loadsOn(c: Change, loads: Load[] | undefined, known: boolean): { load: Load; directive: Directive }[] {
+  if ('unreachable' in c || !c.loads || !loads) return [];
+  return c.loads.flatMap((x) => {
+    const load = loads[x.index];
+    return load && !!load.url === known ? [{ load, directive: x.directive }] : [];
+  });
+}
+// The addresses and files are the run's own checkout's, origins and paths read as such, never the VM's text.
+const originOf = (url: string) => new URL(url).origin;
+const fileAt = (l: Load) => `${l.file}:${l.line}`;
+function unreadOn(t: string, c: Change, loads: Load[] | undefined): string | undefined {
+  const built = loadsOn(c, loads, false);
+  return built.length ? `the Content-Security-Policy on ${t} now governs what ${built.map((b) => `${fileAt(b.load)} loads from an address Trimates can't read (${b.directive})`).join(', and ')}, so it can't be shown to leave that working` : undefined;
+}
+
 // Whether one route still answers as it did: why not, or nothing. The words are Trimates' own, from fixed lists,
-// routes and status codes, so they can be the agent's retry prompt.
-function judgeRoute(t: string, c: Change, signIn: boolean): string | undefined {
+// routes, status codes and the checkout's own file names and origins, so they can be the agent's retry prompt.
+function judgeRoute(t: string, c: Change, signIn: boolean, loads?: Load[]): string | undefined {
   const asked = signIn ? 'a sign-in with a wrong password' : 'an ordinary request';
   if ('unreachable' in c) return `${t} no longer answers ${asked}`;
   if (c.changed.includes('status')) return `${t} now answers ${c.status[1]} to ${asked}; it answered ${c.status[0]} before the change`;
   if (c.changed.length) return `${t} still answers ${c.status[1]} to ${asked}, but its ${c.changed.map((x) => SAID[x]).join(', ')} changed`;
   if (c.blocked?.length) return `the Content-Security-Policy on ${t} now blocks ${c.blocked.map((b) => `${an(b.kind)} the page used before (${b.directive})`).join(', and ')}`;
+  const blocked = loadsOn(c, loads, true);
+  if (blocked.length) return `the Content-Security-Policy on ${t} now blocks ${blocked.map((b) => `${an(LOAD_SAID[b.load.kind])} that ${fileAt(b.load)} loads from ${originOf(b.load.url!)} (${b.directive})`).join(', and ')}`;
   if (c.files?.length) return `${t} loads ${c.files.map((f) => `${an(f.kind)} of its own that ${f.status === 0 ? 'no longer answers' : f.status !== 200 ? `now answers ${f.status}` : `is now sent with a type that is not ${f.kind === 'script' ? "a script's" : "a stylesheet's"}`}`).join(', and ')}`;
   return undefined;
 }
@@ -295,8 +328,10 @@ export function routeChanges(compared: Compared, changes: Changes | undefined): 
     const c = changes[t];
     if (!c) unsure.push({ route: t, reason: `Trimates could not check that ${t} still answers as it did` });
     else {
-      const why = judgeRoute(t, c, compared.signIns.includes(t));
+      const why = judgeRoute(t, c, compared.signIns.includes(t), compared.loads);
       if (why) broken.push({ route: t, reason: why });
+      const unread = unreadOn(t, c, compared.loads);
+      if (unread) unsure.push({ route: t, reason: unread });
     }
   }
   return { broken, unsure };
@@ -304,13 +339,17 @@ export function routeChanges(compared: Compared, changes: Changes | undefined): 
 
 // Whether the routes a finding owns still answer as they did: broken with why, or unsure when they were not
 // all checked.
-export function judgeControl(plan: Plan, changes: Changes | undefined): { state: 'broken' | 'unsure'; reason: string } | undefined {
+export function judgeControl(plan: Plan, changes: Changes | undefined, loads?: Load[]): { state: 'broken' | 'unsure'; reason: string } | undefined {
   if (!changes) return { state: 'unsure', reason: 'the copy in the VM did not say whether the routes still answer as they did' };
   for (const t of plan.owned) {
     const c = changes[t];
     if (!c) return { state: 'unsure', reason: `Trimates could not check that ${t} still answers as it did` };
-    const why = judgeRoute(t, c, plan.signIns.includes(t));
+    const why = judgeRoute(t, c, plan.signIns.includes(t), loads);
     if (why) return { state: 'broken', reason: why };
+  }
+  for (const t of plan.owned) {
+    const unread = unreadOn(t, changes[t]!, loads);
+    if (unread) return { state: 'unsure', reason: unread };
   }
   return undefined;
 }

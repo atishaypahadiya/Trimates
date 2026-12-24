@@ -1,11 +1,15 @@
 import { randomBytes } from 'node:crypto';
-import { describe, expect, it } from 'vitest';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { afterAll, describe, expect, it } from 'vitest';
 import { hidingShapes } from '../inspectors/env-examples.js';
 import { readFinding } from '../inspectors/report.js';
 import { reportText } from '../inspectors/runner.js';
 import type { Finding } from '../inspectors/types.js';
 import { comparedSet, type Plan, planFor, readBaselines, readChanges } from './control.js';
 import { LIVE, proveLive as prove, reproveLive, routesProved } from './live-proof.js';
+import { productionOf } from './production-headers.js';
 import type { AppScope } from './started-app.js';
 
 type Raw = { check: string; severity?: string; detection: string[]; endpoints?: { method: string; route: string }[]; file?: string; message?: string };
@@ -290,5 +294,61 @@ describe('trying a proved finding again after a fix', () => {
 
   it('says why when the new report cannot be relied on', () => {
     expect(again(report([], { live: ran() }), null)).toBe('Kerckhoffs did not run in the VM');
+  });
+});
+
+// Grosher at 43e13d9: vite's dev server sends neither header, and the live site's public/_headers sends both on
+// every path, so a fix would change nothing the live site serves.
+describe('a header finding only the dev server shows', () => {
+  const HEADERS = '/assets/*\n  Cache-Control: immutable\n\n/*\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: strict-origin-when-cross-origin\n';
+  const roots: string[] = [];
+  afterAll(() => {
+    for (const r of roots) rmSync(r, { recursive: true, force: true });
+  });
+  const appWith = (files: Record<string, string>) => {
+    const root = mkdtempSync(join(tmpdir(), 'trimates-prod-'));
+    roots.push(root);
+    for (const [f, text] of Object.entries(files)) {
+      mkdirSync(dirname(join(root, f)), { recursive: true });
+      writeFileSync(join(root, f), text);
+    }
+    return root;
+  };
+  const ON_HOME = [{ method: 'GET', route: '/' }, { method: 'GET', route: '/health' }];
+  const json = report([
+    { check: 'csp-missing', detection: ['config'], file: 'apps/web/public/_headers' },
+    { check: 'csp-missing', detection: ['live'], endpoints: ON_HOME },
+    { check: 'nosniff', detection: ['live'], endpoints: ON_HOME },
+    { check: 'referrer-policy', detection: ['live'], endpoints: ON_HOME },
+  ]);
+  const said = (out: ReturnType<typeof proveLive>) => ('error' in out ? [out.error] : out.findings.map((f) => `${f.rule} ${f.proof.state}${'reason' in f.proof && f.proof.reason ? `: ${f.proof.reason}` : ''}${'dev' in f.proof && f.proof.dev ? ' (dev server)' : ''}`));
+  const withProduction = (headers: Record<string, string>, start: string, host = hostOf(json)) => said(prove(json, 1, host, TEXT, ONE_APP, productionOf(appWith(headers), 'apps/web', start)));
+
+  // The static run found no CSP in the live site's configuration, so that finding stands on its own.
+  it("rules out what the live site's own header file already sends", () => {
+    expect(withProduction({ 'public/_headers': HEADERS }, 'npm run dev (vite)')).toEqual([
+      'csp-missing proved',
+      "nosniff not-reproducible: your live site already sends this (apps/web/public/_headers:5); only the dev server doesn't",
+      "referrer-policy not-reproducible: your live site already sends this (apps/web/public/_headers:6); only the dev server doesn't",
+    ]);
+  });
+
+  it('reads netlify.toml and vercel.json the same way', () => {
+    const toml = '[[headers]]\n  for = "/*"\n  [headers.values]\n    X-Content-Type-Options = "nosniff"\n';
+    expect(withProduction({ 'netlify.toml': toml }, 'vite')[1]).toBe("nosniff not-reproducible: your live site already sends this (apps/web/netlify.toml:4); only the dev server doesn't");
+    const vercel = JSON.stringify({ headers: [{ source: '/(.*)', headers: [{ key: 'Referrer-Policy', value: 'no-referrer' }] }] }, null, 2);
+    expect(withProduction({ 'vercel.json': vercel }, 'next dev')[2]).toMatch(/^referrer-policy not-reproducible: your live site already sends this \(apps\/web\/vercel\.json:\d+\)/);
+  });
+
+  it('proves it when the file leaves the path out, sends a weaker value, or the started server applies that file itself', () => {
+    expect(withProduction({ 'public/_headers': '/assets/*\n  X-Content-Type-Options: nosniff\n' }, 'vite')[1]).toBe('nosniff proved (dev server)');
+    expect(withProduction({ 'public/_headers': '/*\n  Referrer-Policy: unsafe-url\n' }, 'vite')[2]).toBe('referrer-policy proved (dev server)');
+    expect(withProduction({ 'public/_headers': HEADERS }, 'wrangler pages dev dist')[1]).toBe('nosniff proved (dev server)');
+    expect(withProduction({ 'public/_headers': HEADERS }, 'node server.js')[1]).toBe('nosniff proved');
+  });
+
+  it('proves it when the static run found the same check missing in the configuration', () => {
+    const host = [...hostOf(json), readFinding({ check: 'nosniff', severity: 'warning', message: 'nosniff found', detection: ['config'], where: { locations: [{ file: 'apps/web/public/_headers', line: 4 }] } })!];
+    expect(withProduction({ 'public/_headers': HEADERS }, 'vite', host)).toContain('nosniff proved (dev server)');
   });
 });

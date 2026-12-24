@@ -96,7 +96,7 @@ function cappedFinding(f: RecordFinding): RecordFinding {
     ...(f.fix.reason ? { reason: cap(f.fix.reason, MAX_REASON) } : {}),
     ...(f.fix.reasons ? { reasons: f.fix.reasons.slice(-MAX_REASONS).map((r) => cap(r, MAX_REASON)) } : {}),
   };
-  const proof: ProofState = f.proof.state === 'couldnt-test' ? { state: 'couldnt-test', reason: cap(f.proof.reason, MAX_REASON) } : f.proof;
+  const proof: ProofState = f.proof.state === 'couldnt-test' || (f.proof.state === 'not-reproducible' && f.proof.reason) ? { ...f.proof, reason: cap(f.proof.reason!, MAX_REASON) } : f.proof;
   return { ...f, rule: cap(f.rule, 200), file: cap(f.file, 500), message: cap(f.message, MAX_MESSAGE), proof, ...(f.routes ? { routes: routes(f.routes)! } : {}), ...(seen ? { seen } : {}), ...(fix ? { fix } : {}) };
 }
 
@@ -108,7 +108,11 @@ const count = (v: unknown): v is number => Number.isInteger(v) && (v as number) 
 
 function proofOf(v: unknown): ProofState | undefined {
   const p = obj(v);
-  if (p.state === 'proved' || p.state === 'not-reproducible') return { state: p.state };
+  if (p.state === 'proved') return p.dev === true ? { state: 'proved', dev: true } : { state: 'proved' };
+  if (p.state === 'not-reproducible') {
+    const reason = said(p.reason, MAX_REASON);
+    return reason ? { state: 'not-reproducible', reason } : { state: 'not-reproducible' };
+  }
   if (p.state === 'couldnt-test') return { state: 'couldnt-test', reason: said(p.reason, MAX_REASON) ?? 'no reason was recorded' };
   return undefined;
 }

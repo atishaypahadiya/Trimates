@@ -54,11 +54,14 @@ function sectionOf(f: ProvedFinding): Section {
 function detailOf(f: ProvedFinding, section: Section, unproved: boolean): string | undefined {
   if (section === 'Fixed' && f.fix?.state === 'fixed') {
     const answers = f.fix.checked?.answers ?? [];
-    if (answers.length) return `${listed(answers.map((a) => a.route))} still ${answers.length === 1 ? 'answers as it' : 'answer as they'} did before the fix`;
+    const dev = f.proof.state === 'proved' && f.proof.dev ? '; it was seen only on the dev server' : '';
+    if (answers.length) return `${listed(answers.map((a) => a.route))} still ${answers.length === 1 ? 'answers as it' : 'answer as they'} did before the fix${dev}`;
     return f.fix.checked?.routes.length ? `Kerckhoffs no longer sees it on ${listed(f.fix.checked.routes)}` : undefined;
   }
   if (section === 'Still open' && f.fix?.state === 'open') return `${f.fix.attempts ? `${s(f.fix.attempts, 'attempt')}: ` : ''}${printable(f.fix.reason)}`;
   if (section === 'To review' && f.proof.state === 'couldnt-test' && !unproved) return `not tested: ${printable(f.proof.reason)}`;
+  if (section === 'Ruled out' && f.proof.state === 'not-reproducible' && f.proof.reason) return printable(f.proof.reason);
+  if (section === 'Proved' && f.proof.state === 'proved' && f.proof.dev) return 'seen only on the dev server, which your live site does not run';
   return undefined;
 }
 

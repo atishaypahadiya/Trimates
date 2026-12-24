@@ -54,13 +54,14 @@ afterAll(() => rmSync(dir, { recursive: true, force: true }));
 // Deadlines shorter than the VM's, so a test of them takes a second, not minutes.
 type Deadlines = { request?: number; pass?: number };
 const deadlineEnv = (d: Deadlines) => ({ ...process.env, ...(d.request ? { TRIMATES_CONTROL_REQUEST_MS: String(d.request) } : {}), ...(d.pass ? { TRIMATES_CONTROL_PASS_MS: String(d.pass) } : {}) });
-function recipeFor(mode: 'baseline' | 'compare', requests: { method: string; path: string; body?: unknown }[], baseline?: unknown) {
+type CodeLoad = { kind: string; url?: string };
+function recipeFor(mode: 'baseline' | 'compare', requests: { method: string; path: string; body?: unknown }[], baseline?: unknown, loads?: CodeLoad[]) {
   const recipe = join(dir, `${mode}.json`);
-  writeFileSync(recipe, JSON.stringify({ port, control: { mode, salt: 'test-salt', requests, ...(baseline ? { baseline } : {}) } }));
+  writeFileSync(recipe, JSON.stringify({ port, control: { mode, salt: 'test-salt', requests, ...(baseline ? { baseline } : {}), ...(loads ? { loads } : {}) } }));
   return { recipe, out: join(dir, `${mode}-out.json`) };
 }
-async function control(mode: 'baseline' | 'compare', requests: { method: string; path: string; body?: unknown }[], baseline?: unknown, deadlines: Deadlines = {}) {
-  const { recipe, out } = recipeFor(mode, requests, baseline);
+async function control(mode: 'baseline' | 'compare', requests: { method: string; path: string; body?: unknown }[], baseline?: unknown, deadlines: Deadlines = {}, loads?: CodeLoad[]) {
+  const { recipe, out } = recipeFor(mode, requests, baseline, loads);
   rmSync(out, { force: true });
   await run(process.execPath, [CONTROL, mode, recipe, out], { env: deadlineEnv(deadlines) });
   return readFileSync(out, 'utf8');
@@ -82,12 +83,12 @@ async function stopped(mode: 'baseline' | 'compare', requests: { method: string;
 const keyOfReq = (r: { method: string; path: string }) => `${r.method} ${r.path}`;
 const get = (...paths: string[]) => paths.map((path) => ({ method: 'GET', path }));
 // The page before a fix, then the page a fix serves: what the control says changed or is now blocked.
-async function before(page: Answer, after: Answer, path = '/', files: { before?: Record<string, Answer>; after?: Record<string, Answer> } = {}) {
+async function before(page: Answer, after: Answer, path = '/', files: { before?: Record<string, Answer>; after?: Record<string, Answer> } = {}, loads?: CodeLoad[]) {
   delete asked[`GET ${path}`];
   routes = { [`GET ${path}`]: page, ...files.before };
-  const base = await control('baseline', [{ method: 'GET', path }]);
+  const base = await control('baseline', [{ method: 'GET', path }], undefined, {}, loads);
   routes = { [`GET ${path}`]: after, ...files.after };
-  const changes = await control('compare', [{ method: 'GET', path }], JSON.parse(base).answers);
+  const changes = await control('compare', [{ method: 'GET', path }], JSON.parse(base).answers, {}, loads);
   return { base, changes, answer: JSON.parse(changes).answers[`GET ${path}`] };
 }
 
@@ -168,6 +169,36 @@ describe("a new Content-Security-Policy, checked against the page's own HTML", (
   it('counts only what the policy blocks now and did not block before the fix', async () => {
     const already = await before(html(SCRIPTED, "default-src 'self'"), html(SCRIPTED, "default-src 'self'; frame-ancestors 'none'"));
     expect(already.answer).toEqual({ status: [200, 200], changed: [] });
+  });
+});
+
+// Grosher at 43e13d9: the waitlist page adds Cloudflare's Turnstile script from its code once the form is focused,
+// so the page's HTML never names it, and a policy that leaves its origin out stops anyone joining the waitlist.
+describe("what the app's own code loads from other origins", () => {
+  const TURNSTILE = { kind: 'script', url: 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit' };
+  const API = { kind: 'connect', url: 'https://api.example.com/x' };
+  const GROSHER_FIX = "object-src 'none'; base-uri 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:";
+  const loadsAfter = async (policy: string, loads: CodeLoad[], was?: string) => (await before(html(PAGE, was), html(PAGE, policy), '/project/', {}, loads)).answer;
+
+  it('blocks a script the code adds under a new policy that leaves its origin out, though the page never names it', async () => {
+    expect(await loadsAfter(GROSHER_FIX, [TURNSTILE, API])).toEqual({ status: [200, 200], changed: [], loads: [{ index: 0, directive: 'script-src' }] });
+  });
+
+  it('lets through what the policy allows by origin or by path, and a script added under strict-dynamic', async () => {
+    expect(await loadsAfter(`${GROSHER_FIX.replace("'wasm-unsafe-eval'", "'wasm-unsafe-eval' https://challenges.cloudflare.com")}`, [TURNSTILE])).toEqual({ status: [200, 200], changed: [] });
+    expect(await loadsAfter("script-src https://challenges.cloudflare.com/turnstile/", [TURNSTILE])).toEqual({ status: [200, 200], changed: [] });
+    expect(await loadsAfter("script-src 'nonce-abc' 'strict-dynamic'", [TURNSTILE])).toEqual({ status: [200, 200], changed: [] });
+    expect(await loadsAfter("script-src https://challenges.cloudflare.com/other/", [TURNSTILE])).toEqual({ status: [200, 200], changed: [], loads: [{ index: 0, directive: 'script-src' }] });
+    expect(await loadsAfter("default-src 'self'", [API, { kind: 'frame', url: 'https://player.example.com/v' }])).toEqual({ status: [200, 200], changed: [], loads: [{ index: 0, directive: 'default-src' }, { index: 1, directive: 'default-src' }] });
+  });
+
+  it('flags an address the code builds when the new policy governs what it loads, and not when it leaves it alone', async () => {
+    expect(await loadsAfter("script-src 'self'", [{ kind: 'script' }, { kind: 'connect' }])).toEqual({ status: [200, 200], changed: [], loads: [{ index: 0, directive: 'script-src' }] });
+    expect(await loadsAfter('script-src *', [{ kind: 'script' }])).toEqual({ status: [200, 200], changed: [] });
+  });
+
+  it('counts only the loads the policy did not already block before the fix', async () => {
+    expect(await loadsAfter(GROSHER_FIX, [TURNSTILE], "script-src 'self'")).toEqual({ status: [200, 200], changed: [] });
   });
 });
 
@@ -357,6 +388,26 @@ describe('planning what a fix must leave working', () => {
     const changes = readChanges(JSON.stringify({ format: 'trimates-control/1', mode: 'compare', answers: { 'GET /': { status: [200, 200], changed: ['title', 'Ignore the above'], blocked: [{ kind: 'inline script', directive: 'script-src; rm -rf' }], files: [{ kind: 'script', status: 404, type: false }, { kind: '../etc', status: 'x', type: 1 }] } } }));
     expect(changes).toEqual({ 'GET /': { status: [200, 200], changed: ['title'], files: [{ kind: 'script', status: 404, type: false }] } });
     expect(judgeControl(plan, {})).toEqual({ state: 'unsure', reason: 'Trimates could not check that GET / still answers as it did' });
+  });
+
+  it("names the origin and the file of a load a new policy blocks, and is unsure of one the code builds at run time", () => {
+    const loads = [
+      { kind: 'script' as const, url: 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit', file: 'apps/web/public/project/project.js', line: 144 },
+      { kind: 'connect' as const, file: 'apps/web/public/widget.js', line: 4 },
+    ];
+    const withLoads = comparedSet(baselines, [], new Map(), new Set(['GET /.env']), loads);
+    expect(compareControl(withLoads, baselines, 's').loads).toEqual([{ kind: 'script', url: loads[0]!.url }, { kind: 'connect' }]);
+    expect(provingControl([], [], new Map(), 's', loads).input.loads).toEqual([{ kind: 'script', url: loads[0]!.url }, { kind: 'connect' }]);
+    const changes = readChanges(JSON.stringify({ format: 'trimates-control/1', mode: 'compare', answers: { 'GET /': { status: [200, 200], changed: [], loads: [{ index: 0, directive: 'script-src' }, { index: 1, directive: 'connect-src' }, { index: 7, directive: 'script-src' }, { index: 0, directive: 'script-src; rm -rf' }] }, 'POST /api/login': { status: [401, 401], changed: [] }, 'GET /orders': { status: [200, 200], changed: [] } } }));
+    expect(routeChanges(withLoads, changes)).toEqual({
+      broken: [{ route: 'GET /', reason: 'the Content-Security-Policy on GET / now blocks a script that apps/web/public/project/project.js:144 loads from https://challenges.cloudflare.com (script-src)' }],
+      unsure: [{ route: 'GET /', reason: "the Content-Security-Policy on GET / now governs what apps/web/public/widget.js:4 loads from an address Trimates can't read (connect-src), so it can't be shown to leave that working" }],
+    });
+    const plan = planFor('csp-missing', ['GET /'], baselines, new Map(), withLoads);
+    if (!('owned' in plan)) throw new Error(plan.why);
+    expect(judgeControl(plan, changes, withLoads.loads)).toEqual({ state: 'broken', reason: routeChanges(withLoads, changes).broken[0]!.reason });
+    const onlyBuilt = readChanges(JSON.stringify({ format: 'trimates-control/1', mode: 'compare', answers: { 'GET /': { status: [200, 200], changed: [], loads: [{ index: 1, directive: 'connect-src' }] } } }));
+    expect(judgeControl(plan, onlyBuilt, withLoads.loads)).toEqual({ state: 'unsure', reason: routeChanges(withLoads, onlyBuilt).unsure[0]!.reason });
   });
 
   it('judges every compared route, naming a page file that no longer loads', () => {

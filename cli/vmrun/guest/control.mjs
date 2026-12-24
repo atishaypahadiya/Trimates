@@ -18,6 +18,10 @@
 // and a comparison says only which feature changed, the statuses, the kind of item a new
 // Content-Security-Policy blocks with the directive that blocks it, and the kind, status and whether the
 // type was right of a page's own file that fails.
+//
+// The recipe's control may list what the app's own code loads from other origins, read on the Mac: a script
+// added when a form is focused never shows in the page. Each page's policy is checked against every one of
+// them, and a comparison names a newly blocked one only by its position in that list.
 
 import { request } from 'node:http';
 import { createHash } from 'node:crypto';
@@ -237,6 +241,53 @@ function blockedItems(res, page) {
   return out;
 }
 
+// The directives that govern each kind of load the app's code makes, most specific first.
+const CODE_FALLBACK = {
+  script: ['script-src-elem', 'script-src', 'default-src'],
+  style: ['style-src-elem', 'style-src', 'default-src'],
+  worker: ['worker-src', 'child-src', 'script-src', 'default-src'],
+  frame: ['frame-src', 'child-src', 'default-src'],
+  connect: ['connect-src', 'default-src'],
+  img: ['img-src', 'default-src'],
+  font: ['font-src', 'default-src'],
+};
+const MAX_LOADS = 100;
+// By position, kept even when unreadable, so an index means the same load on the Mac and here.
+const codeLoads = (Array.isArray(control.loads) ? control.loads : []).slice(0, MAX_LOADS).map((l) => {
+  const kind = Object.hasOwn(CODE_FALLBACK, l?.kind) ? l.kind : null;
+  if (typeof l?.url !== 'string') return { kind };
+  try {
+    const url = new URL(l.url);
+    return ['http:', 'https:', 'ws:', 'wss:'].includes(url.protocol) ? { kind, url } : { kind: null };
+  } catch {
+    return { kind: null };
+  }
+});
+
+// The directive that stops one of the code's loads under one policy, or none. A script the page's trusted
+// code adds passes under 'strict-dynamic'; an address the code builds passes only where any address would.
+function loadBlockedBy(policy, load, page) {
+  const directive = CODE_FALLBACK[load.kind].find((d) => policy.has(d));
+  if (!directive) return null;
+  const sources = policy.get(directive);
+  const lower = sources.map((s) => s.toLowerCase());
+  if (load.kind === 'script' && lower.includes("'strict-dynamic'")) return null;
+  if (!load.url) return lower.includes('*') || lower.includes('https:') ? null : directive;
+  return sources.some((s) => urlMatches(s, load.url, page)) ? null : directive;
+}
+
+function blockedLoads(res, page) {
+  const ps = policies(res.headers, res.text);
+  if (!ps.length) return [];
+  const out = [];
+  codeLoads.forEach((load, index) => {
+    if (!load.kind) return;
+    const directive = ps.map((p) => loadBlockedBy(p, load, page)).find(Boolean);
+    if (directive) out.push({ index, directive });
+  });
+  return out;
+}
+
 const SCRIPT_TYPES = new Set(['text/javascript', 'application/javascript', 'application/x-javascript', 'text/ecmascript', 'application/ecmascript']);
 const fileOk = (kind, res) => !!res && res.status === 200 && (kind === 'script' ? SCRIPT_TYPES.has(mediaType(res.headers)) : mediaType(res.headers) === 'text/css');
 const ORIGINS = () => new Set([`127.0.0.1:${port}`, `localhost:${port}`]);
@@ -289,6 +340,7 @@ function shape(r, res) {
     f.scripts = all.filter((x) => x.name === 'script').length;
     f.links = all.filter((x) => x.name === 'a' && 'href' in x.attrs).length;
     f.blocked = blockedItems(res, new URL(`http://127.0.0.1:${port}${r.path}`)).map((x) => x.digest).sort();
+    if (codeLoads.length) f.loads = blockedLoads(res, new URL(`http://127.0.0.1:${port}${r.path}`)).map((x) => x.index);
   }
   const names = [res.headers['set-cookie'] ?? []].flat().map((c) => String(c).split('=')[0].trim()).filter(Boolean);
   if (names.length) f.cookies = [...new Set(names.map(digest))].sort();
@@ -320,7 +372,8 @@ async function baselineOf(r) {
   const y = shape(r, two);
   const kept = {};
   // Only what was the same both times, so content that changes on its own never fails a fix.
-  for (const k of Object.keys(x)) if (k === 'blocked' ? Array.isArray(y.blocked) : same(x[k], y[k])) kept[k] = k === 'blocked' ? [...new Set([...x.blocked, ...y.blocked])].sort() : x[k];
+  const either = new Set(['blocked', 'loads']);
+  for (const k of Object.keys(x)) if (either.has(k) ? Array.isArray(y[k]) : same(x[k], y[k])) kept[k] = either.has(k) ? [...new Set([...x[k], ...y[k]])].sort((p, q) => (p < q ? -1 : p > q ? 1 : 0)) : x[k];
   // The page's own files, each asked twice; one that failed either time is excused after a fix. One the
   // limit or the time left unasked is listed apart: nothing showed it worked, so it cannot be checked.
   if (isHtml(one.headers) && isHtml(two.headers)) {
@@ -371,6 +424,11 @@ async function compareOf(r, was) {
       blocked.push({ kind: x.kind, directive: x.directive });
     }
   }
+  const loads = [];
+  if (Array.isArray(was.loads) && isHtml(res.headers)) {
+    const before = new Set(was.loads);
+    for (const x of blockedLoads(res, new URL(`http://127.0.0.1:${port}${r.path}`))) if (!before.has(x.index) && loads.length < 20) loads.push(x);
+  }
   const files = [];
   if (Array.isArray(was.failing) && isHtml(res.headers)) {
     const excused = new Set(was.failing);
@@ -388,7 +446,7 @@ async function compareOf(r, was) {
       if (files.length < 10 && !files.some((y) => same(y, bad))) files.push(bad);
     }
   }
-  return { status: [was.status, now.status], changed, ...(blocked.length ? { blocked } : {}), ...(files.length ? { files } : {}) };
+  return { status: [was.status, now.status], changed, ...(blocked.length ? { blocked } : {}), ...(loads.length ? { loads } : {}), ...(files.length ? { files } : {}) };
 }
 
 // GET pages with no parameter that the probe's own findings name, for the headers it reads on them; not the
