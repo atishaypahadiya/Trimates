@@ -127,8 +127,8 @@ const SYSTEM = /^E[A-Z]{3,}$|^UND_ERR/;
 const OF_LIBRARY = /^(?:ObjectI[dD]|Number|Date|Boolean|String|Buffer|Decimal128|Map|Embedded|\[?\w+\]|required|unique|min|max|minlength|maxlength|enum|regexp|user defined|CastError|StrictModeError|VersionError|AxiosError|FetchError|ResponseError)$/;
 const BUILT_IN = /^(?:Error|TypeError|RangeError|SyntaxError|ReferenceError|EvalError|URIError|AggregateError|DOMException)$/;
 // Fastify's error.validation: the message says which field of the request is wrong.
-const FOR_CALLER = /^(?:expose|validation|validationContext|isOperational|isPublic|public|userFacing)$/;
-const TOLD = /^(?:isHttpError|isAppError|isOperational\w*|isZodError|isValiError|isJoi)$/;
+const FOR_CALLER = /^(?:expose|validation|validationContext|isOperational|isPublic|public|userFacing|is(?:App|Api|Http|Domain|Business|Custom|Public)Error)$/;
+const TOLD = /^(?:is(?:App|Api|Http|Domain|Business|Custom|Public)\w*(?:Error|Exception)|isOperational\w*|isZodError|isValiError|isJoi)$/;
 // An error the project raises for the caller to read.
 // The project's own error classes that are given a caught error's text.
 let carriers = new Set();
@@ -169,6 +169,8 @@ const raisedBy = (f, v) => (quoted(f) ? quoted(f).includes(v) : f.inst ? f.t && 
     : f.eq?.some((q) => q.k === 'cls') ? f.t && f.eq.some((q) => q.name === 'constructor' && q.recv === v) && !f.eq.some((q) => carriers.has(q))
     : f.eq ? f.t && f.eq.some((q) => q.recv === v && ['name', 'code', '_tag', 'type', 'kind'].includes(q.name)) && f.eq.some((q) => isStr(q) && !OF_LIBRARY.test(q.v) && !DB_CODE.test(q.v) && !SYSTEM.test(q.v) && !DATABASE.test(q.v))
       : !!f.t && f.v?.k === 'x' && (FOR_CALLER.test(f.v.name ?? '') && f.v.recv === v || TOLD.test(f.v.name ?? '') && (f.v.args ?? []).includes(v)
+        // KNOWN.has(err.code), a list written there of codes with fixed texts.
+        || f.v.name === 'has' && (f.v.args ?? []).some((a) => a.name === 'code' && a.recv === v) && ((l) => l?.k === 'arr' && !l.open && l.items.length > 0 && l.items.every((q) => isStr(q) && !OF_LIBRARY.test(q.v) && !DB_CODE.test(q.v) && !SYSTEM.test(q.v) && !DATABASE.test(q.v)))(f.v.recv && settled(settled(f.v.recv).store ?? f.v.recv))
         // STATUS.get(err.constructor): one of the classes in a list.
         || ['get', 'has', 'includes'].includes(f.v.name) && (f.v.args ?? []).some((a) => a.name === 'constructor' && a.recv === v)));
 // err.issues[0] is as much the caller's as err is.

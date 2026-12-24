@@ -37,7 +37,10 @@ export function pathOf(path, param) {
   const open = path.search(/\/[^/]*[*?]/);
   if (open >= 0) return open ? text([pathOf(path.slice(0, open), param), x({ name: 'pathname', src: { in: 'url', path: ['pathname'] } })]) : null;
   const before = prefixOf(path);
-  if (before) return text([x({ name: 'base path' }), pathOf(path.slice(before.length) || '/', param)]);
+  // process.env.PREFIX ?? '/api': code that asks after its own path was
+  // written for the one it usually has.
+  const usual = before && plain(before);
+  if (before) return text([/^\/[^{]*$/.test(usual) ? usual : x({ name: 'base path' }), pathOf(path.slice(before.length) || '/', param)]);
   return text(path.split(/(:[^/{}?]+(?:\{(?:[^{}]|\{[^}]*\})*\})?)/).filter(Boolean).map((p) => (p[0] === ':' ? param(p.slice(1).replace(/\{.*$/, '')) : p)));
 }
 

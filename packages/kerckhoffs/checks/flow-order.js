@@ -13,12 +13,19 @@
 // paymentIntents.retrieve, a capture). Admin routes, which mark payments
 // by hand (a bank transfer), are not judged.
 //
+// On Hono and Fastify a project that names no payment provider, in a route
+// that names no sale, is left as not judged: "completed" may be a delivery.
+//
 // Not read: a confirmation in a helper the handler calls, and flows other
 // than payment (sign-up and approval steps).
 
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { notReadFindings } from '../lib/route-frameworks.js';
 import { jsFiles, readJs, routesIn, middlewareOf, guardAt } from '../lib/routes.js';
 import { closing, isName, isPunct } from '../lib/js.js';
+import { walk } from '../lib/env.js';
+import { projectOf } from '../lib/refs.js';
 import { perFile } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
 import { judgeApps, unpushed, signedBy, signedOver, saysSigned, isCaller, writes as rowsWritten, authAt, adminAt, leaveAt, filters, place, find, dataOp } from '../lib/app/judge.js';
@@ -95,6 +102,21 @@ function sameRow(w, op) {
   if (filters(op).some((v) => !!find(v, (q) => q === w, () => false))) return true;
   const mine = sent(op);
   return mine.size > 0 && [...sent(read)].some((k) => mine.has(k));
+}
+// With no payment provider named anywhere in a project, there is none that
+// could have said so: a delivery done or a debt between friends settled by
+// hand is what somebody writes down. A sale is still asked about.
+const ANY_PROVIDER = /stripe|paypal|braintree|razorpay|adyen|mollie|squareup|paddle|lemon-?squeezy|polar|creem|dodo-?payments|paystack|flutterwave|midtrans|xendit|mercado-?pago|coinbase|nowpayments|btcpay|payu|cashfree|phonepe|payos|vnpay|momo|zarinpal|iyzi|klarna|checkout\.com|wompi|chargebee|recurly|revenuecat|x402|portone|iamport|alipay|wechat-?pay|afdian|payment_?(?:intent|gateway|provider|url|link)/i;
+const SALE = /order(?!_?items?)|checkout|payment|purchase|invoice|cart|basket|ticket|booking|wallet|credit/i;
+const providers = new Map();
+function hasProvider(root, file) {
+  const dir = projectOf(root, file) ?? '.';
+  const key = `${root}\0${dir}`;
+  if (!providers.has(key)) {
+    const at = dir === '.' ? root : join(root, dir);
+    providers.set(key, [...walk(at, (n) => /^(?:package\.json|deno\.jsonc?|\.env.*|.*\.[cm]?[jt]sx?)$/.test(n))].some((f) => { try { return ANY_PROVIDER.test(readFileSync(join(at, f), 'utf8')); } catch { return false; } }));
+  }
+  return providers.get(key);
 }
 function marksPaid(op, path) {
   // A workflow's run, or a job, that is done under /orders/:id/refresh.
@@ -268,6 +290,7 @@ export function run(root) {
       const c = confirmation(r.trace, e.facts, i, op);
       if (c.maybe) { unknown(c.maybe); continue; }
       if (c.ok) continue;
+      if (!SALE.test(`${r.path} ${op.table ?? ''} ${op.call === 'rpc' ? op.given.find(isStr)?.v ?? '' : ''}`) && !hasProvider(root, r.file)) { unknown(`no payment provider is named in the project, and whether ${op.table ? `a row of ${op.table}` : 'what it marks'} is something paid for could not be told`); continue; }
       const asks = leaveAt(e.facts);
       if (asks) { unknown(asks); continue; }
       const route = { file: r.file, line: r.line };

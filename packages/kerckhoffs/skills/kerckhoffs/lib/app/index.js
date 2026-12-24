@@ -28,9 +28,10 @@ import { authFact, maybeFact, specOf } from './known.js';
 import { covers, middlewareFor } from '../next.js';
 
 const JS = /\.(?:[cm]?[jt]s|[jt]sx)$/;
+// Some @fastify packages are plain libraries, used with no Fastify in sight.
 export const FRAMEWORKS = [
   { id: 'hono', name: 'Hono', majors: [4, 5], word: 'hono', imports: /^(?:hono|honox|@hono\/[^/]+|hono-openapi)(?:\/.*)?$/, model: (web) => new HonoModel(web), makes: /\bnew\s+(?:OpenAPI)?Hono\b|\bcreateApp\s*\(|\bcreateFactory\b/, type: /\b(?:OpenAPI)?Hono(?:Base)?\b/ },
-  { id: 'fastify', name: 'Fastify', majors: [4, 5], word: 'fastify', imports: /^(?:fastify|@fastify\/[^/]+|fastify-[\w-]+|@clerk\/fastify)(?:\/.*)?$/, model: (web) => new FastifyModel(web), makes: /\b[fF]astify\s*(?:<[^()]*>)?\(|\brequire\(\s*['"]fastify['"]\s*\)\s*\(/, type: /\bFastify(?:Instance|TypedInstance|Server)\w*\b/, plugin: /(?:\bmodule\.exports\s*=|\bexport\s+default)\s*(?:async\s+)?(?:function\b[^(\n]{0,80})?\(\s*(?:fastify|app|server|instance|api)\b/ },
+  { id: 'fastify', name: 'Fastify', majors: [4, 5], word: 'fastify', imports: /^(?:fastify|@fastify\/(?!(?:accept-negotiator|ajv-compiler|busboy|deepmerge|error|fast-json-stringify-compiler|forwarded|merge-json-schemas|proxy-addr|send)(?:\/|$))[^/]+|fastify-[\w-]+|@clerk\/fastify)(?:\/.*)?$/, model: (web) => new FastifyModel(web), makes: /\b[fF]astify\s*(?:<[^()]*>)?\(|\brequire\(\s*['"]fastify['"]\s*\)\s*\(/, type: /\bFastify(?:Instance|TypedInstance|Server)\w*\b/, plugin: /(?:\bmodule\.exports\s*=|\bexport\s+default)\s*(?:async\s+)?(?:function\b[^(\n]{0,80})?\(\s*(?:fastify|app|server|instance|api)\b/ },
 ];
 export const TEST = /(?:^|\/)(?:__tests__|__mocks__|tests?|e2e|spec|specs|bench(?:marks?)?)\/|[.-](?:test|spec|e2e|bench|stories|mock)\.[cm]?[jt]sx?$/;
 const SPEC = /(?:\bfrom\s*|\bimport\s*\(?\s*|\brequire\s*\(\s*)(['"])([^'"\n]+)\1/g;
@@ -167,12 +168,20 @@ function reachedBy(found) {
   for (const r of found.routes) for (const t of [r.trace, ...(r.also ?? []).map((a) => a.trace)]) for (const e of t.events) { look(e.v); for (const f of e.facts) if (f.is !== 'fits') for (const q of f.eq ?? [f.v]) look(q); }
   return out;
 }
+// heatResultSchema, runManifestSchema: what is answered or kept, by its name.
+const GIVEN_BACK = /(?:result|response|reply|output|manifest|summary|report|snapshot|stats|metrics)s?(?:_?(?:schema|dto|type|model))?$/i;
+function saidOf(root, file, line) {
+  let lines; try { lines = decode(readFileSync(join(root, file))).split('\n'); } catch { return ''; }
+  for (let i = Math.min(line, lines.length) - 1; i >= 0; i--) { const m = lines[i].match(/^(?:export\s+)?(?:const|let|var)\s+(\w+)/); if (m) return m[1]; }
+  return '';
+}
 export function schemaUse(root, file, line, field) {
   const found = apps(root);
   // PAYOUT_DAYS: z.coerce.number(), of the environment: whoever deploys it is
   // whom it trusts. Only where an app was followed: the older reader's
   // answers are kept as they were.
   if (found.projects.has(projectOf(root, file) ?? '.') && (/^[A-Z][A-Z\d]*_[A-Z\d_]+$/.test(field) || isTest(root, file))) return 'unused';
+  if (!found.web?.fields.get(`${file}:${line}:${field}`) && found.used.length && GIVEN_BACK.test(saidOf(root, file, line))) return 'unused';
   if (!found.ev?.files.get(file)?.program) return null;
   const hit = found.web.fields.get(`${file}:${line}:${field}`);
   if (hit) return 'tested';
@@ -184,6 +193,8 @@ export function schemaUse(root, file, line, field) {
   // The routes it may belong to are named as not judged.
   if (found.unread.length || found.routes.some((r) => r.trace.opaque || r.trace.spent)) return others() ? null : 'unread';
   if (found.web.blurred) return null;
+  // Every route here was read, and none of them reads anything by it.
+  if (found.projects.has(dir)) return 'unused';
   return others() ? null : 'unused';
 }
 

@@ -256,6 +256,10 @@ for (const [name, line] of [
   const tested = build({ 'src/helper.ts': `${H}${D}${open}\n`, 'src/a.test.ts': "import { createTestApp } from './helper'\ncreateTestApp()\n", 'src/index.ts': `${H}const app = new Hono()\napp.get('/health', (c) => c.text('ok'))\nexport default app\n` });
   ok('tests: an app that only tests build is not judged', !scan(join(DIR, String(n)), { only: ['unauthenticated-write'] }).findings.length);
   ok('tests: and the reader says so', tested.notes.some((n) => /createTestApp\(\).*called by tests alone/.test(n)), JSON.stringify(tested.notes));
+
+  // Express with one of Fastify's plain libraries is no Fastify app.
+  const busboy = build({ 'package.json': JSON.stringify({ dependencies: { express: '5.1.0', '@fastify/busboy': '3.2.0' } }), 'src/index.js': "import express from 'express'\nimport { Busboy } from '@fastify/busboy'\nconst app = express()\napp.post('/files', (req, res) => { req.pipe(new Busboy({ headers: req.headers })); res.end() })\napp.listen(3000)\n" });
+  ok('frameworks: a library of Fastify\'s in an Express app makes no Fastify app', !busboy.used.length && !busboy.unread.length, JSON.stringify([busboy.used, busboy.unread]));
 }
 
 rmSync(DIR, { recursive: true, force: true });

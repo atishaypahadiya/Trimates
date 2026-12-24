@@ -19,19 +19,32 @@ function joined(p) { return `${prefix(p.usual?.replace(/\/$/, '') || `/{${p.name
 
 // process.env.PREFIX ?? '/api', alone or before a text: what it is does not
 // matter, only that it is one value wherever it stands. Null for others.
+// API_PREFIX: z.string().default('/api'), in the schema the environment was
+// read by: what it is where nobody sets it.
+const PARSED = /^(?:parse|safeParse|parseAsync|safeParseAsync|createEnv)$/;
+function declared(v) {
+  let from = v.recv;
+  while (from && !(from.call && PARSED.test(from.name ?? ''))) from = from.recv;
+  if (!from) return null;
+  const shape = from.name === 'createEnv' ? ['server', 'shared'].map((k) => settled(settled(from.args?.[0] ?? UNDEF).props?.get(k) ?? UNDEF)) : [settled(chainOf(from.recv).find((l) => l.name === 'object' && l.call)?.args?.[0] ?? UNDEF)];
+  const field = shape.map((o) => o.k === 'obj' && o.props.get(v.name)).find(Boolean);
+  const usual = field && settled(chainOf(settled(field)).find((l) => l.name === 'default' && l.call)?.args?.[0] ?? UNDEF);
+  return usual && isStr(usual) && usual.v[0] === '/' ? usual.v : null;
+}
+const chainOf = (v) => { const out = []; for (let at = v; at; at = at.recv) out.push(at); return out; };
 export function prefixed(v) {
   const all = v ? alts(v).map((a) => a.v) : [];
   const free = all.filter((a) => !isStr(a));
   if (free.length !== 1) return null;
   const [d] = free;
   const parts = d.k === 'tpl' ? d.parts.filter((p) => p !== '') : [];
-  const after = parts.length === 2 && typeof parts[0] !== 'string' && typeof parts[1] === 'string' && parts[1][0] === '/' ? parts[1] : d.k === 'x' && !d.ext ? '' : null;
+  const after = parts.length === 2 && typeof parts[0] !== 'string' && typeof parts[1] === 'string' && parts[1][0] === '/' ? parts[1] : d.k === 'x' && (!d.ext || declared(d)) ? '' : null;
   if (after === null || all.some((a) => isStr(a) && !a.v.endsWith(after))) return null;
   let named = d;
   while (/^(?:replace(?:All)?|trim\w*|toLowerCase|toString)$/.test(named.name ?? '') && alts(settled(named.recv ?? UNDEF)).some((a) => a.v.k === 'x')) named = alts(settled(named.recv)).find((a) => a.v.k === 'x').v;
   const head = after ? prefixed(parts[0]) : { id: idOf(d), name: /^\w+$/.test(named.name ?? '') ? named.name : 'base path', after: '' };
   if (!head || head.after) return null;
-  const usual = all.find(isStr)?.v.slice(0, -after.length || undefined) ?? head.usual;
+  const usual = all.find(isStr)?.v.slice(0, -after.length || undefined) ?? head.usual ?? (named.k === 'x' ? declared(named) ?? undefined : undefined);
   return { id: head.id, name: head.name, usual, after };
 }
 

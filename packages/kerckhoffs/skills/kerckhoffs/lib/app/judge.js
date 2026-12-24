@@ -331,6 +331,7 @@ keepEither('mode', (f) => {
 keepEither('admin', (f) => { const a = f.is === 'admin' || adminAt([f]); return a || authFrom(f)?.kind === 'secret' ? { key: f.key, fact: f, empty: !a } : null; });
 // can(user, 'posts:edit'), roles.includes(me.role), me.permissions & BAN: only
 // some callers get by, and who they are is kept where this reader cannot see.
+// A CASL ability is built by a builder that was told of the caller elsewhere.
 const ASKS_LEAVE = /^(?:can(?:not)?|may|is_?(?:allowed|permitted|granted)|(?:has|check|verify|require|assert|ensure)_?(?:\w*(?:perm(?:ission)?|role|scope|privilege|capabilit)\w*|access))$/i;
 const LEAVE = /perm(?:ission)?s?$|^(?:\w+_)?roles?$|Roles?$|privilege|capabilit/i;
 const ORDINARY_ROLE = /^(?:users?|members?|customers?|viewers?|guests?|students?|clients?|basic|free|readers?|subscribers?|players?|patients?|buyers?|authenticated|anonymous|employees?|)$/i;
@@ -340,9 +341,10 @@ function leave(f) {
   const sides = f.eq ?? [f.v];
   if (!sides.every(Boolean)) return null;
   const texts = sides.concat(...sides.map((v) => [...(v.args ?? []), ...(v.recv?.k === 'arr' ? v.recv.items : [])])).map(settled).filter(isStr);
-  if (texts.some((s) => ORDINARY_ROLE.test(s.v))) return null;
+  // cannot('update', 'User'): the User there is what is changed, and no role.
+  if (!sides.some((v) => v.call && /^(?:can(?:not)?|may)$/.test(v.name ?? '')) && texts.some((s) => ORDINARY_ROLE.test(s.v))) return null;
   const call = sides.find((v) => v.k === 'x' && v.call && ASKS_LEAVE.test(v.name ?? ''));
-  if (call && (f.eq ? f.t : f.t !== /^cannot$/i.test(call.name)) && [call.recv, ...(call.args ?? [])].some((a) => a && whose(a))) return `${call.name}()`;
+  if (call && (f.eq ? f.t : f.t !== /^cannot$/i.test(call.name)) && (/^@casl\//.test(specOf(call) ?? '') || [call.recv, ...(call.args ?? [])].some((a) => a && whose(a)))) return `${call.name}()`;
   const kept = (v) => find(v, (w) => w.k === 'x' && !w.src && !w.call && LEAVE.test(w.name ?? '') && whose(w), (w) => !!w.call && !!dataOp(w));
   if (f.eq) { const v = f.t && sides.some((q) => q.k === 'c' && q.v !== null && q.v !== undefined && q.v !== '' || q.op === '&') && sides.map(kept).find(Boolean); return v ? v.name : null; }
   const v = f.t && (['includes', 'has', 'some'].includes(f.v.name) && !!f.v.call || ['&', 'in'].includes(f.v.op)) && [f.v.recv, ...(f.v.args ?? []), ...(f.v.deps ?? [])].filter(Boolean).map(kept).find(Boolean);
@@ -353,6 +355,26 @@ keepEither('leave', (f) => { if (f.is === 'leave') return { key: f.key, fact: f,
 // A role says what kind of account it is, and nothing of whose a record is.
 const allLeaves = (f) => f.ways.flatMap((w) => (w.fact?.is === 'leave' ? allLeaves(w.fact) : [w.asks]));
 export const leaveAt = (facts, roles = true) => { for (const f of facts) { const asks = (f.is === 'leave' ? allLeaves(f) : [leave(f)]).find((a) => a && (roles || !/roles?$/i.test(a))); if (asks) return `only a caller who passes ${asks} gets here, and who that is could not be told`; } return null; };
+// if (!member || !(rank[member.role] >= rank[min])) return 403: where the ways past it
+// met again, what it asked is lost, and only that somebody was turned away is
+// known. One that asked about the request alone (its Origin) says nothing of
+// who may do this.
+const opposite = (key) => key.replace(/:(true|false)$/, (_, t) => (t === 'true' ? ':false' : ':true'));
+const compared = (f) => !!f.eq && f.eq.every((v) => v && v.k !== 'c') && f.eq.some((v) => isCaller(v));
+export function barredAt(trace, facts, before) {
+  for (const r of refusals(trace)) {
+    if (r.status !== 403 || r.i >= before) continue;
+    const own = [...r.e.facts].filter((f) => !facts.has(f.key));
+    if (own.some((f) => !f.is && facts.has(opposite(f.key)))) continue;
+    if (own.length && own.every((f) => !f.is && (f.eq ?? [f.v]).every((v) => v && (v.k === 'c' || showsInput(v))))) continue;
+    // What was compared with the caller is still known, on one side or the other.
+    const known = [...facts].filter((f) => !r.e.facts.has(f.key));
+    if (known.some((f) => f.is === 'each' || f.is === 'admin' || compared(f))) continue;
+    if (own.some((f) => !f.t && f.eq?.some((v) => v && isCaller(v))) && !own.some((f) => (f.eq ?? [f.v]).some((v) => v?.k === 'any'))) continue;
+    return `${r.e.file}:${r.e.line} turns some callers away first, and whom could not be told`;
+  }
+  return null;
+}
 keepEither('refused', (f) => (f.is === 'refused' ? { key: f.key, fact: f } : null));
 // One limiter or another, by the plan somebody is on: either way counted.
 keepEither('limit', (f) => {
@@ -733,7 +755,10 @@ const TRAIL = /audit|(?:^|_)logs?(?:$|_)|activit|analytic|metric|telemetry|visit
 // only where they are counted too: alone, it lets a locked-out guesser go on.
 const TRIES = /(?:unlock|login|failed|verif\w*|password|otp)_?attempts?$/i;
 const counts = (op) => /^(?:insert|create|add|put|save|upsert)/i.test(op.verb);
-const trail = (op, all) => TRIES.test(op.table ?? '') && (counts(op) || all.some((q) => q.op.table === op.table && counts(q.op))) || TRAIL.test(op.table ?? '') && !/^(?:delete|remove|destroy|truncate|findByIdAndDelete|findOneAndDelete)/i.test(op.verb) && (/^(?:insert|create|add|put|save)/i.test(op.verb) || /rate_?limit|throttle|hits?$|page_?view|count/i.test(op.table));
+// kv.put(key, String(seen + 1), { expirationTtl: 60 }), seen being what is
+// under that key: a limiter's own count.
+const ownCount = (op) => !!op.keyed && op.given.some((v) => !!find(v, (w) => w.op === '+' && (w.deps ?? []).some((q) => q.k === 'c' && q.v === 1) && (w.deps ?? []).some((q) => find(q, (g) => !!g.call && /^(?:get|getItem)$/.test(g.name ?? '') && op.given.some((k) => idOf(settled(k)) === idOf(settled(g.args?.[0] ?? con0))), () => false)), () => false));
+const trail = (op, all) => ownCount(op) || TRIES.test(op.table ?? '') && (counts(op) || all.some((q) => q.op.table === op.table && counts(q.op))) || TRAIL.test(op.table ?? '') && !/^(?:delete|remove|destroy|truncate|findByIdAndDelete|findOneAndDelete)/i.test(op.verb) && (/^(?:insert|create|add|put|save)/i.test(op.verb) || /rate_?limit|throttle|hits?$|page_?view|count/i.test(op.table));
 export const ownWrites = (trace) => writes(trace).filter(({ e, op }, _, all) => (e.own || e.mine) && !trail(op, all));
 
 // Whether a fact says that what was sent carries a signature made with a
@@ -766,13 +791,16 @@ export const saysSigned = (f) => !!f.t && !!f.v?.call && signs(f.v) && !signedBy
 const isEnvIn = (sides) => sides.some((v) => !!find(v, (w) => !!w.env || /^(?:createHmac|importKey)$/.test(w.name ?? '')));
 
 const LIMIT_WORD = /(?:rate|request|usage|login|attempts?|api|ip)_?limit|limiter|limit_?(?:er|s|check|by|requests|rate|exceeded|reached)?$|throttle|slow_?down|quota/i;
-const REFUSES = (e) => (e.type === 'respond' && e.v.status?.k === 'c' ? e.v.status.v : e.type === 'throw' ? e.v.status ?? ['status', 'statusCode', 'httpStatus'].map((k) => e.v.props?.get?.(k)).find((q) => q?.k === 'c' && typeof q.v === 'number')?.v ?? 500 : null);
+// flung: what an error held as it was thrown, for one whose making was undone
+// with the block that threw it.
+const heldBy = (v, k) => v.props?.get?.(k) ?? v.flung?.get(k);
+const REFUSES = (e) => (e.type === 'respond' && e.v.status?.k === 'c' ? e.v.status.v : e.type === 'throw' ? e.v.status ?? ['status', 'statusCode', 'httpStatus'].map((k) => heldBy(e.v, k)).find((q) => q?.k === 'c' && typeof q.v === 'number')?.v ?? 500 : null);
 // Every fact that holds at any event of a trace, once: events share most.
 export const factsIn = (trace) => trace.every ??= [...new Set(trace.events.flatMap((e) => [...e.facts]))];
 // i is where the answer was made: a helper's is handed back, and sent, later.
 // throw err, where err is what a limiter's refusal threw or something else.
 const eachThrown = (e) => (e.type === 'throw' && e.v?.k === 'any' ? e.v.alts.map((a) => ({ ...e, v: a.v, facts: union(e.facts, a.facts) })) : [e]);
-export const refusals = (trace) => trace.refusals ??= trace.events.flatMap((e, i) => eachThrown(e).map((w) => ({ e: w, i: Math.min(i, (w.v?.seq ?? i + 1) - 0.5), status: REFUSES(w) }))).filter((r) => r.status >= 400 && !r.e.adrift);
+export const refusals = (trace) => trace.refusals ??= trace.events.flatMap((e, i) => eachThrown(e).map((w) => ({ e: w, i: Math.min(i, (w.v?.seq ?? i + 1) - 0.5, (w.v?.flungAt ?? i + 1) - 0.5), status: REFUSES(w) }))).filter((r) => r.status >= 400 && !r.e.adrift);
 
 // A form's own way of turning someone away: back to the page, with a word.
 const sentAway = (trace) => trace.events.map((e, i) => ({ e, i: Math.min(i, (e.v?.seq ?? i + 1) - 0.5) })).filter(({ e }) => e.type === 'respond' && e.v.type === 'redirect');
@@ -902,6 +930,9 @@ function starved(w, trace, whole = null, most = null) {
   if (trace && givenBack(w, trace)) return 'idle';
   const kept = w.store && w.name === 'get' && w.recv?.store;
   // hits.get([ip, path]): a list made just now is the key of nothing.
+  // if (row.n >= 10), where n is set to 1 and never raised.
+  const held = kept && whole && trace?.adds && find(whole, (q) => q.k === 'x' && !q.call && !!q.name && q.recv === w && !/^(?:length|size)$/.test(q.name), () => false);
+  if (held && !trace.adds(null, held.name)) return 'idle';
   if (kept) return trace && kept.born < trace.at && (!kept.filled || ['arr', 'obj'].includes(settled(w.args?.[0] ?? con0).k)) ? 'idle' : false;
   // pexpire(key, 60): forgotten in 60 milliseconds.
   if (trace?.events.some((e) => e.type === 'call' && e.v.name === 'pexpire' && ((q) => q.k === 'c' && q.v < 1000)(settled(e.v.args?.[1] ?? con0)) && idOf(settled(e.v.args[0])) === idOf(settled(w.args?.[0] ?? con0)))) return 'idle';
@@ -1112,6 +1143,10 @@ keepEither('lock', (f) => (f.is === 'lock' || f.t && sidesOf(f).some(ofLock) ? {
 // be asked for as soon as this one is done.
 const BUSY = /^(?:running|processing|in_?progress|pending|queued|started|working|generating)$/i;
 const atOnce = (v, trace) => { const w = find(v, (q) => !!q.call && !!dataOp(q), () => false); const op = w && dataOp(w); return !!op && !op.write && op.given.some((g) => !!find(g, (q) => isStr(q) && BUSY.test(q.v), () => false)) && operations(trace).some(({ op: o }) => o?.write && o.table === op.table && !/insert|create/i.test(o.verb) && o.rows.some((r) => !!find(r, (q) => isStr(q) && !BUSY.test(q.v), () => false))); };
+// errors.invalid('Too many attempts. Try again later.'): said in words, with
+// whatever status its error has.
+const saysTooMany = reaches((w) => isStr(w) && /\btoo many\b|\brate.?limit|\btry again (?:later|in\b)/i.test(w.v), (v) => !!v.call);
+const tooMany = (r) => r.status === 429 || !!r.e.v && [r.e.v, r.e.v.body, heldBy(r.e.v, 'message')].some((v) => v?.k && saysTooMany(v));
 // Whether requests are counted and refused before index i of the trace.
 // if (!success && !isMobileApp) return 429, where a header says which it is:
 // whoever sends that header is never refused.
@@ -1153,10 +1188,15 @@ function limitedBy(trace, facts, before, what) {
   if (what === 'bad' && [...refusals(trace), ...sentAway(trace)].some((r) => r.i < before && [...r.e.facts].some((f) => !facts.has?.(f.key) && (f.is === 'lock' || sidesOf(f).some((v) => ofLock(v) && !neverLocked(v, trace) && !banned(v, trace))))) && (trace.events.some((e) => e.type === 'call' && !!e.v.recv && /(?:inc|add|record|register|count|bump)\w*(?:fail|attempt|tries)/i.test(e.v.name ?? '')) || operations(trace).some(({ op }) => op?.write && LOCKS.test(`${op.sql ?? ''} ${(op.columns ?? []).join(' ')} ${op.sql ? '' : op.given.map((g) => shape(g) ?? '').join(' ')} ${op.rows.flatMap((q) => (q.k === 'obj' ? [...q.props.keys()] : [])).join(' ')}`.replace(/\binsert\s+into\s+\S+/i, ''))))) return { ok: true, name: 'its own lock' };
   // Sent a while ago, and not again so soon.
   for (const r of refusals(trace)) if (r.i < before) for (const f of r.e.facts) { const k = !facts.has?.(f.key) && f.v && ORDER.test(f.v.op ?? '') && cooled(f, trace, true); if (k) return { ok: true, key: k.key, name: 'its own count' }; }
+  // if (!seen) { hits.set(ip, { n: 1 }); return next(); } if (seen.n >= 10)
+  // return 429: the handler is reached from inside the middleware, before the
+  // line that turns the next one away.
+  const inside = !!trace.events[before]?.own;
   let uncounted = null;
+  let lostCount = null;
   for (const r of refusals(trace)) {
-    if (r.i >= before) continue;
-    if (r.status !== 429) {
+    if (r.i >= before && !(inside && !r.e.own && r.status === 429)) continue;
+    if (!tooMany(r)) {
       for (const f of r.e.facts) if (!facts.has?.(f.key) && ORDER.test(f.v?.op ?? '')) { const w = find(f.v, (q) => !!q.call && starved(q, trace, f.v) === 'never', () => false); if (w && COUNT.test(`${dataOp(w)?.table ?? ''} ${shape(f.v) ?? ''}`)) uncounted ??= `what adds to the count read at ${w.file ?? r.e.file}:${w.line ?? r.e.line} was not found on this route`; }
       continue;
     }
@@ -1165,6 +1205,7 @@ function limitedBy(trace, facts, before, what) {
     if ([...r.e.facts].some((f) => (f.v || f.eq) && sidesOf(f).some((v) => find(v, (w) => /arcjet/.test(w.ext?.spec ?? '') && !limiterCall(w) && w.name === 'protect', () => false)))) continue;
     const why = [...r.e.facts].filter((f) => !facts.has?.(f.key) && (f.v || f.eq || f.inst || f.is === 'within'));
     if (why.some((f) => outOfReach(f) || f.t && sidesOf(f).some((v) => atOnce(v, trace)))) continue;
+    if (r.status !== 429) lostCount ??= `${r.e.file}:${r.e.line} says there were too many, and what counts them could not be told`;
     if (!why.length || why.some((f) => f.inst || sidesOf(f).some((v) => find(v, (w) => !!w.err || w.name === 'fetch' && !w.recv || !!limiterCall(w), () => false)))) continue;
     // Read by a key that is the same for everyone and held to a word: a
     // switch someone flips.
@@ -1180,7 +1221,7 @@ function limitedBy(trace, facts, before, what) {
   }
   for (const q of facts) if (q.is === 'maybe' && !PLAIN.test(q.name ?? '')) return !q.path && limits(q.name ?? '') || LIMITS.test(q.spec ?? '') ? { ok: true, name: q.name } : { maybe: q.why };
   if (trace.opaque) return { maybe: trace.opaque };
-  return unique || uncounted ? { maybe: unique ?? uncounted } : { none: true };
+  return unique || uncounted || lostCount ? { maybe: unique ?? uncounted ?? lostCount } : { none: true };
 }
 
 const platform = new Map();

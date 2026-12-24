@@ -21,7 +21,7 @@ import { closing, isName, isPunct, flat } from '../lib/js.js';
 import { bodyIn } from '../lib/body.js';
 import { perFile } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
-import { judgeApps, dataOp, unpushed, signedBy, signedOver, saysSigned, writes as rowsWritten, operations, adminAt, leaveAt, isCaller, opaque, place, find } from '../lib/app/judge.js';
+import { judgeApps, dataOp, unpushed, signedBy, signedOver, saysSigned, writes as rowsWritten, operations, adminAt, leaveAt, barredAt, isCaller, opaque, place, find } from '../lib/app/judge.js';
 import { schemaOf } from '../lib/app/schema.js';
 import { alts, chain, isStr, keepEither, settled } from '../lib/app/values.js';
 import { specOf } from '../lib/app/known.js';
@@ -120,6 +120,8 @@ function derivedIn(value, e, paying, about) {
   const mine = settled(value).k === 'obj' ? [...settled(value).props].filter(([, w]) => find(w, isCaller)).map(([k]) => k) : [];
   const take = (v, field, schema) => {
     if (!field) return;
+    // { roleTitle: body.role }: what is kept is what somebody calls it.
+    if (/role/i.test(field) && row.k === 'obj' && ((ks) => ks.length > 0 && ks.every((k) => /(?:title|label|name|description|text)$/i.test(k)))([...row.props].filter(([, w]) => near(w, v)).map(([k]) => k))) return;
     // Whoever asks for leave, or sits an exam, says how it went.
     if (/^(?:score|status)$/i.test(field) && decides(field, e, schema, about, v)) { out.push({ v, field }); return; }
     if (/^permissions$/i.test(field) && /\s\w*(?:user|member|account|profile)s?\b/.test(about) && !ordinary(schemaOf(schema?.of)) && !ownerAt(e.facts)) { out.push({ v, field }); return; }
@@ -215,7 +217,7 @@ function judge(r, report, unknown) {
     if (found.every((q) => q.unread)) { unknown('the schema that checks its body could not be read'); continue; }
     const says = [...e.facts].find(saysSigned);
     if (says) { unknown(`whether ${says.v.name}() checks a signature over the body could not be told`); continue; }
-    const asks = leaveAt(e.facts);
+    const asks = leaveAt(e.facts) ?? barredAt(r.trace, e.facts, r.trace.events.indexOf(e));
     if (asks) { unknown(asks); continue; }
     const fields = [...new Set(found.map((v) => v.field))];
     const [{ v }] = found;

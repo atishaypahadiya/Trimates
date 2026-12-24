@@ -32,7 +32,7 @@ import { jsFiles, readJs, routesIn, middlewareOf, authenticatedAt, guardAt } fro
 import { closing, isName, isPunct, flat, dottedFrom } from '../lib/js.js';
 import { perFile, decode } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
-import { always, signedBy, signedOver, placed, judgeApps, accesses, authAt, adminAt, leaveAt, isCaller, credential, dataOp, answers, found, opaque, place, find, filters, opens } from '../lib/app/judge.js';
+import { always, signedBy, signedOver, placed, judgeApps, accesses, authAt, adminAt, leaveAt, barredAt, isCaller, credential, dataOp, answers, found, opaque, place, find, filters, opens } from '../lib/app/judge.js';
 import { specOf } from '../lib/app/known.js';
 import { UNDEF, alts, chain, isStr, reaches, settled, within } from '../lib/app/values.js';
 import { apps } from '../lib/app/index.js';
@@ -592,7 +592,7 @@ function judge(r, unknown, columnsOf, owned) {
     const put = [...e.facts].flatMap((f) => f.eq ?? [f.v]).find((v) => v && find(v, (w) => past(w) && !LIMITS.test(chain(w).map((l) => l.name ?? '').join(' ')) && w !== e.v && !accesses(r.trace).some((q) => q.e.v === w) && [...(w.args ?? []), w.recv].some((a) => a && find(a, about))));
     if (put) { unknown(`whether ${chain(put).map((l) => l.name).findLast((n) => n && !/^\d+$/.test(n)) ?? 'a call'}() asks if the record is the caller's could not be told`); continue; }
     if (!cols && !(op.table && owned.has(op.table)) && !byOwner(op, id)) { unknown(`whether ${op.table ? `a row of ${op.table}` : 'the record it reaches'} (${e.file}:${e.line}) belongs to one user could not be told`); continue; }
-    const asks = leaveAt(e.facts, false);
+    const asks = leaveAt(e.facts, false) ?? (op.write || !out.length ? barredAt(r.trace, e.facts, i) : ((ways) => (ways.every(Boolean) ? ways[0] : null))(out.map((a) => (a.v.status?.v >= 400 ? null : barredAt(r.trace, a.facts, ((n) => (n < 0 ? Infinity : n))(r.trace.events.indexOf(a)))))));
     if (asks) { unknown(asks); continue; }
     return { found: { e, op, id, cols }, judged };
   }

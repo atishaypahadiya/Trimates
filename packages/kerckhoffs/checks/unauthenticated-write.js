@@ -12,6 +12,8 @@
 // inside an if (session) block. Judged on DELETE, PUT and PATCH routes always, and on
 // POST routes whose handler reads the session itself (a sign-up, a
 // contact form or a webhook that never reads one is meant to be open).
+// On Hono and Fastify a POST that only adds a row, and refuses nobody, is left
+// as not judged: a guest may be meant to.
 //
 // Not seen: authentication in a router mounted from another file, a
 // middleware whose name says nothing of auth, and a write in a helper the
@@ -22,7 +24,7 @@ import { jsFiles, readJs, routesIn, authenticatedAt, middlewareOf, authMiddlewar
 import { closing, isName, isPunct, flat } from '../lib/js.js';
 import { perFile } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
-import { judgeApps, filters, writes, ownWrites, holdsOwnSecret, authAt, dataOp, place, find, factsIn } from '../lib/app/judge.js';
+import { judgeApps, filters, writes, ownWrites, holdsOwnSecret, authAt, dataOp, place, find, factsIn, refusals } from '../lib/app/judge.js';
 import { isStr, reaches } from '../lib/app/values.js';
 import { specOf } from '../lib/app/known.js';
 import { checked } from '../lib/extension.js';
@@ -71,6 +73,8 @@ const elsewhere = (v) => {
   return spec === 'neo4j-driver' && /^(?:run|executeQuery)$/.test(v.name ?? '') && isStr(v.args?.[0]) && /\b(?:DELETE|CREATE|MERGE|SET|REMOVE)\b/i.test(v.args[0].v) && sent(v.args);
 };
 const isKnown = reaches(ofCaller);
+// What lets somebody in is no guest's to add.
+const GRANTS = /tokens?$|api_?keys?$|secrets?$|credentials?$|members?(?:hips?)?$|roles?$|invit/i;
 const LOGS = /^(?:log|debug|info|warn|error|trace|child|capture\w*|track\w*)$/;
 // A route's first write with the caller not known: { e, reads, decoded },
 // or { judged } when every write is behind a check.
@@ -95,6 +99,9 @@ function judge(r, unknown) {
     if (op && /^(?:delete|update|remove|destroy|findOneAnd)/i.test(op.verb) && holdsOwnSecret(op)) continue;
     const auth = authAt(trace, e.facts, i);
     if (auth.maybe) { unknown(auth.maybe); continue; }
+    // A guest's order, a like, a link shortened: something added, with the
+    // session read for whoever has one and nobody refused for having none.
+    if (!auth.ok && reads && r.method === 'POST' && !auth.decoded && !trace.coded && !/^(?:update|delete|remove|destroy|truncate)/i.test(op?.verb ?? '') && !GRANTS.test(op?.table ?? '') && !refusals(trace).some((q) => [401, 403].includes(q.status))) { unknown(`it asks who is calling, and a caller it does not know still gets to the write at ${e.file}:${e.line}: whether that is meant could not be told`); continue; }
     if (!auth.ok) return { e, reads, decoded: auth.decoded, judged: true };
   }
   for (const { e, i } of hidden) if (!authAt(trace, e.facts, i).ok) unknown(`what ${e.v.name}() does (${e.file}:${e.line}) could not be followed`);

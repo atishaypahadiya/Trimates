@@ -20,7 +20,7 @@ export function adder(root) {
   const known = new Map();
   return (table, column = null) => {
     const key = `${table} ${column}`;
-    if (!known.has(key)) known.set(key, column ? changes(read(), bare(column)) : grows(read(), bare(table)));
+    if (!known.has(key)) known.set(key, !table ? raises(read(), bare(column)) : column ? changes(read(), bare(column)) : grows(read(), bare(table)));
     return known.get(key);
   };
 }
@@ -37,6 +37,14 @@ function grows(texts, table) {
   for (const t of texts) for (const m of (t ?? '').matchAll(new RegExp(`(\\w+)\\s*(?:=[^;\\n]*\\(|:\\s*[\\w.]*<)\\s*(?:\\w+\\.)*(?:${[...names].join('|')})\\s*[,)>]`, 'g'))) names.add(m[1]);
   const any = `(?:${[...names].join('|')})s?`;
   const re = new RegExp(`\\b(?:insert|insert\\s+(?:or\\s+\\w+\\s+)?into|insertinto|into|update|updatetable|upsert|save|replace|persist|add|copy)\\s*(?:<[^>]*>)?\\(?\\s*(?:\\w+\\.)*${any}\\b|\\b${any}\\s*\\.\\s*(?:create|insert|upsert|update|add|push|save|increment|set|put|append|bulk|findoneandupdate|findorcreate)\\w*\\s*(?:<[^>]*>)?\\(|\\b(?:from|collection|table|model|getrepository|repository|doc|ref)\\s*(?:<[^>]*>)?\\(\\s*(?:\\w+\\.)*${any}\\s*[,)]\\)?\\s*(?:\\.\\s*doc\\([^)]*\\)\\s*)?\\.\\s*(?:insert|upsert|update|add|create|set|put|save)|\\bnew\\s+${any}\\s*\\(|\\b(?:log|record|track|save|add|store)${any}\\b`);
+  return some(texts, (t) => re.test(t));
+}
+
+// A number kept in memory, by a name of its own: row.n++, { n: row.n + 1 }, or
+// n itself raised and put back. Decreased, it counts as well.
+function raises(texts, name) {
+  const c = safe(name);
+  const re = new RegExp(`\\b${c}\\s*(?:[+-]=|\\+\\+|--)|(?:\\+\\+|--)[\\w.!?]*\\b${c}\\b|\\b${c}\\s*(?::|=(?![=>]))[^;,}\\n]*[+-]|\\b${c}\\s*(?::|=(?![=>]))\\s*(?:[a-z_$][\\w$.]*|math\\.\\w+)\\s*\\(|[{,]\\s*${c}\\s*[,}]`);
   return some(texts, (t) => re.test(t));
 }
 

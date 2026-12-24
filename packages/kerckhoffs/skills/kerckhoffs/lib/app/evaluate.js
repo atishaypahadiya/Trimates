@@ -196,7 +196,7 @@ export class Evaluator {
   }
 
   raise(v, s) {
-    if (this.trace) for (const { v: o } of alts(settled(v))) { (this.trace.raised ??= []).push({ index: this.trace.events.length, v: o, cls: o.cls ?? null, message: o.k === 'obj' ? settled(this.member(o, 'message', s, true)) : null, said: ((q) => (q === o ? null : q))(asJson(this, o, s)), held: o.k === 'obj' ? [...o.props] : [], facts: this.facts }); }
+    if (this.trace) for (const { v: o } of alts(settled(v))) { if (o.k === 'obj') { o.flung = new Map(o.props); o.flungAt ??= this.trace.events.length; } (this.trace.raised ??= []).push({ index: this.trace.events.length, v: o, cls: o.cls ?? null, message: o.k === 'obj' ? settled(this.member(o, 'message', s, true)) : null, said: ((q) => (q === o ? null : q))(asJson(this, o, s)), held: o.k === 'obj' ? [...o.props] : [], facts: this.facts }); }
   }
   // reject(err): thrown where the promise is waited for.
   rejects(v, node) {
@@ -897,7 +897,8 @@ export class Evaluator {
       // What the block throws itself, each with what was known where it did;
       // one that a try inside it caught goes no further.
       const own = (this.trace?.raised ?? []).slice(before).filter((r) => !r.over && r.v.k === 'obj');
-      for (const r of own) r.over = true;
+      // Undone with the rest of the block: what its constructor gave it.
+      for (const r of own) { r.over = true; for (const [key, v] of r.held) if (this.now(r.v.props, key) === undefined) this.put(r.v.props, key, v); }
       const known = own.length && own.length < ALTS ? own.map((r) => ({ v: r.v, facts: r.facts })) : raised ? [{ v: raised, facts: NONE }] : [];
       if (s.handler.param) this.bind(s.handler.param, known.length ? any([...known, { v: err, facts: NONE }]) : err, e);
       // try { await limiter.consume(ip) } catch { ok = false }
@@ -975,7 +976,10 @@ export class Evaluator {
         if (sent && ['body', 'query', 'param'].includes(sent.src?.in) && asked.every((v) => v === sent)) other = union(other, [...boff].filter((f) => (f.eq ?? [f.v]).some((v) => v && [...within(v)].includes(sent))).map((f) => fact({ is: 'there', how: `there:${f.key}`, held: f })));
       }
       const enter = () => { (and ? a.onT : a.onF)?.(); (and ? b.onT : b.onF)?.(); };
-      return and ? { T: both, F: other, onT: enter } : { T: other, F: both, onF: enter };
+      // e instanceof A || e instanceof B: one of those the two leave, whichever.
+      const [p, q] = [a.pickT, b.pickT];
+      const pickT = !and && p && q && p.cell === q.cell ? { cell: p.cell, can: [...p.can, ...q.can.filter((w) => !p.can.some((u) => u.v === w.v && u.facts === w.facts))] } : null;
+      return and ? { T: both, F: other, onT: enter } : { T: other, F: both, onF: enter, ...(pickT ? { pickT, onT: () => this.field(pickT.cell, 'v', any(pickT.can)) } : {}) };
     }
     if (n.type === 'BinaryExpression') {
       if (['===', '!==', '==', '!='].includes(n.operator)) {
@@ -1025,10 +1029,11 @@ export class Evaluator {
       const facts = meetAll(can.map((a) => union(a.facts, kind(a.v) === null ? [asked(a.v, want)] : NONE)));
       const n = bare(at);
       const cell = n.type === 'Identifier' ? env.find(n.name) : null;
-      return { facts: can.length === v.alts.length ? union(facts, [asked(v, want)]) : facts, on: cell && !cell.imp && can.length < v.alts.length ? () => this.field(cell, 'v', any(can)) : null };
+      return { facts: can.length === v.alts.length ? union(facts, [asked(v, want)]) : facts, on: cell && !cell.imp && can.length < v.alts.length ? () => this.field(cell, 'v', any(can)) : null,
+        pick: cell && !cell.imp ? { cell, can: can.map((a) => (kind(a.v) === null ? { v: a.v, facts: union(a.facts, [asked(a.v, want)]) } : a)) } : null };
     };
     const [T, F] = [side(true), side(false)];
-    return { T: T && T.facts, F: F && F.facts, onT: T?.on, onF: F?.on };
+    return { T: T && T.facts, F: F && F.facts, onT: T?.on, onF: F?.on, pickT: T?.pick };
   }
 
   isA(cls, of) { for (let c = cls; c; c = c.sup) if (c === of || c.node === of.node) return true; return false; }
