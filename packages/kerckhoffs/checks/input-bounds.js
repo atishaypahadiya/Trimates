@@ -151,6 +151,8 @@ function endsOf(v, facts, raw = false) {
   const got = { lower: false, upper: false };
   const at = (q) => q.src && `${q.src.in}:${q.src.path.join('.').replaceAll('[]', '*')}`;
   const same = (q) => q === v || q.k === 'any' && q.alts.some((a) => same(a.v)) || (q.k === 'x' && (!!q.src && !!v.src && at(q) === at(v) || (q.conv || q.pure) && !q.op && !(raw && /^parse(?:Int|Float)$/.test(q.name ?? '')) && [...q.deps ?? [], ...q.args ?? []].some((d) => d.k === 'x' && same(d))));
+  // new Decimal(price), or one of several: a decimal kept in a text.
+  const made = (q, depth = 0) => !!q && depth < 4 && (same(q) || (q.args ?? []).some((a) => same(settled(a))) || q.k === 'any' && q.alts.some((a) => made(settled(a.v), depth + 1)));
   const read = (f, t) => {
     if (f?.op && f.deps?.length === 2) {
       const [a, b] = f.deps.map((q, i) => ofAll(q, f.op, t, i === 0));
@@ -161,9 +163,8 @@ function endsOf(v, facts, raw = false) {
     }
     // new Decimal(price).gt(MAX)
     const how = f?.call && f.args?.length === 1 && BIG[f.name];
-    if (how && [f.recv, ...f.recv?.args ?? []].some((q) => q && same(settled(q))) && !find(f.args[0], (w) => ['body', 'query'].includes(w.src?.in) && !w.verified, opaque)) got[(how === 'less') === t ? 'upper' : 'lower'] = true;
-    // new Decimal(price).isPositive(): of a decimal held in a text as well.
-    if (f?.call && (t ? f.name === 'isPositive' : f.name === 'isNegative') && [f.recv, ...f.recv?.args ?? []].some((q) => q && same(settled(q)))) got.lower = true;
+    if (how && f.recv && made(settled(f.recv)) && !find(f.args[0], (w) => ['body', 'query'].includes(w.src?.in) && !w.verified, opaque)) got[(how === 'less') === t ? 'upper' : 'lower'] = true;
+    if (f?.call && (t ? f.name === 'isPositive' : f.name === 'isNegative') && f.recv && made(settled(f.recv))) got.lower = true;
     if (t && (f?.name === 'inRange' || /^lodash[./-](?:es\/)?inRange$/i.test(f?.ext?.spec ?? '')) && f.args?.length === 3 && same(f.args[0]) && !f.args.slice(1).some((q) => find(q, (w) => ['body', 'query'].includes(w.src?.in) && !w.verified, opaque))) got.lower = got.upper = true;
     if (t && ['includes', 'has'].includes(f?.name) && f.args?.some(same)) got.lower = got.upper = true;
     // A few digits and nothing else: no sign, and no more than they hold.
