@@ -207,11 +207,14 @@ function read(root) {
   // What was registered is loaded before what nobody registers is looked for.
   const finish = () => { for (const m of web.models) m.finish?.(ev, (mod, node, file, run) => outside(ev, web, mod ?? ev.files.get(file), node ?? { loc: { start: { line: 1 } } }, file, run)); };
   finish();
-  uncalled(ev, own, web);
+  uncalled(ev, own, web, finish);
   finish();
 
   const result = { used: used.map((f) => f.id), projects: new Set(own.map((f) => projectOf(root, f.file) ?? '.')), routes: [], unread, errors: [], notes: [], claimed: new Map(), ev, web, modules };
   const claim = (file, line) => { if (!result.claimed.has(file)) result.claimed.set(file, new Set()); result.claimed.get(file).add(line); };
+  if (web.forTests.length) result.notes.push(`${web.forTests.join(', ')} ${web.forTests.length === 1 ? 'is' : 'are'} called by tests alone: what is built there was not judged`);
+  // Nor by the reader of the other frameworks, which would take them for its own.
+  for (const f of tests) result.claimed.set(f.file, { has: () => true, add() {} });
   if (tests.length) result.notes.push(`${tests.length === 1 ? `${tests[0].file} is a test and builds` : `${tests.length} test files build`} a web app of ${tests.length === 1 ? 'its' : 'their'} own: ${tests.length === 1 ? 'its' : 'their'} routes were not judged`);
 
   for (const model of web.models) {
@@ -270,9 +273,26 @@ function outside(ev, web, mod, node, file, run) {
 // An app made while a request was followed is the one its line makes.
 const alike = (a, b) => a === b || !!a.file && a.file === b.file && a.line === b.line && a.column === b.column;
 
+// createTestApp(router), which tests call and nothing the project runs does.
+function onlyTests(root, name, file, mod, v) {
+  if (settled(mod.exports.get('default') ?? { k: 'c' }) === v || !/^\w+$/.test(name)) return false;
+  const said = new RegExp(`\\b${name}\\b`, 'g');
+  if ([...mod.text.matchAll(said)].length !== 1) return false;
+  let tested = false;
+  for (const f of walk(root, (n) => JS.test(n) && !/\.d\.[cm]?ts$/.test(n))) {
+    if (f === file || output(root, f)) continue;
+    let text;
+    try { text = decode(readFileSync(join(root, f))); } catch { return false; }
+    if (!text.includes(name) || text.search(said) < 0) continue;
+    if (!isTest(root, f)) return false;
+    tested = true;
+  }
+  return tested;
+}
+
 // Functions and classes that build an app, or are given one, and that
 // nothing at the top of a module runs: run once, with arguments not known.
-function uncalled(ev, own, web) {
+function uncalled(ev, own, web, finish) {
   // fetch(req) { return createApp({ auth: true }).fetch(req) }: built with what
   // it is given there, and not with what nobody knows.
   for (const h of [...web.hosts]) if (h.fn.k === 'fn' && !ev.ran.has(h.fn.node)) {
@@ -281,7 +301,8 @@ function uncalled(ev, own, web) {
     const here = own.find((o) => o.file === h.fn.mod.file)?.frameworks.some((w) => w.makes.test((h.fn.mod.text ?? '').slice(h.fn.node.start, h.fn.node.end)));
     if (made || here) outside(ev, web, h.fn.mod, h.fn.node, h.file ?? h.fn.mod.file, () => ev.call(h.fn, [x({ name: 'request', always: true }), web.env, x({ name: 'ctx', always: true })], h.fn.node));
   }
-  for (const m of web.models) m.starts?.(ev, own.filter((o) => o.frameworks.includes(m.info)), (mod, node, file, run) => outside(ev, web, mod, node, file, run));
+  const starts = (how) => { for (const m of web.models) m.starts?.(ev, own.filter((o) => o.frameworks.includes(m.info)), (mod, node, file, run) => outside(ev, web, mod, node, file, run), how); };
+  starts('cli');
   for (const { file, frameworks } of own) {
     const mod = ev.files.get(file);
     if (!mod?.program) continue;
@@ -298,6 +319,7 @@ function uncalled(ev, own, web) {
         const given = ((f.k === 'fn' ? f : f.ctor)?.node.params ?? []).map((p) => p.parameter ?? p).findIndex((p) => frameworks.some((w) => p.typeAnnotation && w.type.test(mod.text.slice(p.typeAnnotation.start, p.typeAnnotation.end))));
         const takes = given >= 0 && !(f.k === 'cls' && f.made);
         if (f.k === 'fn' && ev.ran.has(f.node) || (!fw && !takes) || f.mod.file !== file) continue;
+        if (f.k === 'fn' && onlyTests(ev.root, name, file, mod, v)) { web.forTests.push(`${name}() (${file}:${f.node.loc.start.line})`); ev.skipped ??= new Set(); visit(f.node, (n) => { ev.skipped.add(n); }); continue; }
         const model = web.models.find((m) => m.info === (fw ?? frameworks[0]));
         const args = (f.node.params ?? f.ctor?.node.params ?? []).map((p, i) => {
           if (i !== given || !takes) return x({ name: p.name ?? p.left?.name ?? p.parameter?.name ?? 'argument', unknown: true });
@@ -309,6 +331,10 @@ function uncalled(ev, own, web) {
       }
     }
   }
+  // A plugin that one of those registers is that app's, and no plugin of an
+  // app that was not found.
+  finish();
+  starts('given');
 }
 
 // An app that was made and given routes, and that nothing else in its file
@@ -445,11 +471,13 @@ function judgeModel(ev, web, model, result, miss, name, taken) {
       result.routes.push(r);
     }
     for (const f of [core.onError, ...core.routes.map((r) => r.errors)]) {
-      if (f?.k !== 'fn' || result.errors.some((e) => e.node === f.node)) continue;
+      const at = f?.k === 'nat' && core.errorAt ? core.errorAt : f?.k === 'fn' ? { node: f.node, file: f.file, line: f.node.loc.start.line } : null;
+      if (!at || result.errors.some((e) => e.node === at.node)) continue;
       const t = start(ev);
+      if (f.k === 'nat') t.entry = { r: at };
       try { model.followError(ev, core, f); } catch (e) { if (e instanceof Spent) t.spent = e.why; else if (!(e instanceof Thrown)) throw e; }
       stop(ev);
-      result.errors.push({ framework: name, node: f.node, file: f.file, line: f.node.loc.start.line, trace: t, core });
+      result.errors.push({ framework: name, node: at.node, file: at.file, line: at.line, trace: t, core });
     }
   }
 }

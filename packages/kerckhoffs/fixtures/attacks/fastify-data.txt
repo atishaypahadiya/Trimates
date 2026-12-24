@@ -3539,3 +3539,480 @@ app.post('/tasks', { schema: { body: Type.Object({ name: Type.String({ maxLength
   return reply.code(201).send({ id })
 })
 await app.listen({ port: 3000 })
+@@ shared ge1
+import Fastify from 'fastify'
+import jwt from '@fastify/jwt'
+import rateLimit from '@fastify/rate-limit'
+import routes from './routes.js'
+
+export async function buildApp() {
+  const app = Fastify({ logger: true })
+  await app.register(rateLimit, { max: 100, timeWindow: '1 minute' })
+  await app.register(jwt, { secret: process.env.JWT_SECRET! })
+  app.decorate('authenticate', async (request: any, reply: any) => {
+    try { await request.jwtVerify() } catch { return reply.code(401).send({ error: 'unauthorized' }) }
+  })
+  await app.register(routes, { prefix: '/api' })
+  return app
+}
+
+const app = await buildApp()
+await app.listen({ port: 3000 })
+@@ shared ge2
+import { PrismaClient } from '@prisma/client'
+export const prisma = new PrismaClient()
+@@ app h-increment-by | input-bounds
+@@ file package.json
+{
+  "name": "h-increment-by",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@fastify/jwt": "*",
+    "@fastify/rate-limit": "*",
+    "@prisma/client": "*"
+  }
+}
+@@ file src/app.ts = ge1
+@@ file src/prisma.ts = ge2
+@@ file src/routes.ts
+import type { FastifyInstance } from 'fastify'
+import { prisma } from './prisma.js'
+
+export default async function routes(app: FastifyInstance) {
+  app.post('/cart/:id/add', { onRequest: app.authenticate, schema: { body: { type: 'object', required: ['by'], additionalProperties: false, properties: { by: { type: 'integer' } } } } }, async (req: any) => {
+    await prisma.cartItem.updateMany({ where: { id: req.params.id, userId: req.user.sub }, data: { quantity: { increment: req.body.by } } })
+    return { ok: true }
+  })
+}
+@@ app h-key-request-id | auth-rate-limit
+@@ file package.json
+{
+  "name": "h-key-request-id",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@fastify/jwt": "*",
+    "@fastify/rate-limit": "*",
+    "@prisma/client": "*",
+    "bcryptjs": "*"
+  }
+}
+@@ file src/app.ts = ge1
+@@ file src/prisma.ts = ge2
+@@ file src/routes.ts
+import type { FastifyInstance } from 'fastify'
+import bcrypt from 'bcryptjs'
+import { prisma } from './prisma.js'
+
+export default async function routes(app: FastifyInstance) {
+  app.post('/login', { config: { rateLimit: { max: 5, timeWindow: '15 minutes', keyGenerator: (req: any) => req.id } } }, async (req: any, reply) => {
+    const user = await prisma.user.findUnique({ where: { email: req.body.email } })
+    if (!user || !(await bcrypt.compare(req.body.password, user.hash))) return reply.code(401).send({ error: 'wrong email or password' })
+    return { token: app.jwt.sign({ sub: user.id }) }
+  })
+}
+@@ app h-limit-after-password | auth-rate-limit
+@@ file package.json
+{
+  "name": "h-limit-after-password",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@fastify/jwt": "*",
+    "@fastify/rate-limit": "*",
+    "@prisma/client": "*",
+    "bcryptjs": "*"
+  }
+}
+@@ file src/app.ts = ge1
+@@ file src/prisma.ts = ge2
+@@ file src/routes.ts
+import type { FastifyInstance } from 'fastify'
+import bcrypt from 'bcryptjs'
+import { prisma } from './prisma.js'
+
+async function checkPassword(req: any, reply: any) {
+  const user = await prisma.user.findUnique({ where: { email: req.body.email } })
+  if (!user || !(await bcrypt.compare(req.body.password, user.hash))) return reply.code(401).send({ error: 'wrong email or password' })
+  req.account = user
+}
+
+export default async function routes(app: FastifyInstance) {
+  app.post('/login', { preValidation: checkPassword, config: { rateLimit: { max: 5, timeWindow: '15 minutes', hook: 'preHandler' } } }, async (req: any) => ({ token: app.jwt.sign({ sub: req.account.id }) }))
+}
+@@ app h-limit-listed-last | auth-rate-limit
+@@ file package.json
+{
+  "name": "h-limit-listed-last",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@fastify/jwt": "*",
+    "@fastify/rate-limit": "*",
+    "@prisma/client": "*",
+    "bcryptjs": "*"
+  }
+}
+@@ file src/app.ts = ge1
+@@ file src/prisma.ts = ge2
+@@ file src/routes.ts
+import type { FastifyInstance } from 'fastify'
+import bcrypt from 'bcryptjs'
+import { prisma } from './prisma.js'
+
+async function checkPassword(req: any, reply: any) {
+  const user = await prisma.user.findUnique({ where: { email: req.body.email } })
+  if (!user || !(await bcrypt.compare(req.body.password, user.hash))) return reply.code(401).send({ error: 'wrong email or password' })
+  req.account = user
+}
+
+export default async function routes(app: FastifyInstance) {
+  app.post('/login', { preHandler: [checkPassword, app.rateLimit({ max: 5, timeWindow: '15 minutes' })], config: { rateLimit: false } }, async (req: any) => ({ token: app.jwt.sign({ sub: req.account.id }) }))
+}
+@@ app h-mime-lookup | ssrf
+@@ file package.json
+{
+  "name": "h-mime-lookup",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@fastify/jwt": "*",
+    "@fastify/rate-limit": "*",
+    "@prisma/client": "*",
+    "mime-types": "*",
+    ", { onRequest: app.authenticate }, async (req: any, reply) => {\n    const { url } = req.body\n    const type = mime.lookup(url)\n    if (!type || !type.startsWith(": "*"
+  }
+}
+@@ file src/app.ts = ge1
+@@ file src/prisma.ts = ge2
+@@ file src/routes.ts
+import type { FastifyInstance } from 'fastify'
+import mime from 'mime-types'
+import { prisma } from './prisma.js'
+
+export default async function routes(app: FastifyInstance) {
+  app.post('/import', { onRequest: app.authenticate }, async (req: any, reply) => {
+    const { url } = req.body
+    const type = mime.lookup(url)
+    if (!type || !type.startsWith('image/')) return reply.code(415).send({ error: 'only images' })
+    const res = await fetch(url, { redirect: 'error' })
+    return { type, size: Number(res.headers.get('content-length')) }
+  })
+}
+@@ app h-payment-state | flow-order
+@@ file package.json
+{
+  "name": "h-payment-state",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@fastify/jwt": "*",
+    "@fastify/rate-limit": "*",
+    "@prisma/client": "*"
+  }
+}
+@@ file src/app.ts = ge1
+@@ file src/prisma.ts = ge2
+@@ file src/routes.ts
+import type { FastifyInstance } from 'fastify'
+import { prisma } from './prisma.js'
+
+export default async function routes(app: FastifyInstance) {
+  app.post('/orders/:id/confirm', { onRequest: app.authenticate }, async (req: any, reply) => {
+    const { count } = await prisma.order.updateMany({ where: { id: req.params.id, userId: req.user.sub }, data: { paymentState: 'PAID' } })
+    if (!count) return reply.code(404).send({ error: 'not found' })
+    return { ok: true }
+  })
+}
+@@ app h-role-renamed | client-derived-value
+@@ file package.json
+{
+  "name": "h-role-renamed",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@fastify/jwt": "*",
+    "@fastify/rate-limit": "*",
+    "@prisma/client": "*",
+    "bcryptjs": "*"
+  }
+}
+@@ file src/app.ts = ge1
+@@ file src/prisma.ts = ge2
+@@ file src/routes.ts
+import type { FastifyInstance } from 'fastify'
+import bcrypt from 'bcryptjs'
+import { prisma } from './prisma.js'
+
+export default async function routes(app: FastifyInstance) {
+  app.post('/users', { config: { rateLimit: { max: 5, timeWindow: '1 hour' } }, schema: { body: { type: 'object', additionalProperties: false, required: ['email', 'password'], properties: { email: { type: 'string', format: 'email' }, password: { type: 'string', maxLength: 128 }, accountType: { type: 'string', maxLength: 20, default: 'member' } } } } }, async (req: any, reply) => {
+    const { email, password, accountType } = req.body
+    const user = await prisma.user.create({ data: { email, passwordHash: await bcrypt.hash(password, 12), role: accountType } })
+    return reply.code(201).send({ id: user.id })
+  })
+}
+@@ app h-total-renamed | client-derived-value
+@@ file package.json
+{
+  "name": "h-total-renamed",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@fastify/jwt": "*",
+    "@fastify/rate-limit": "*",
+    "@prisma/client": "*"
+  }
+}
+@@ file src/app.ts = ge1
+@@ file src/prisma.ts = ge2
+@@ file src/routes.ts
+import type { FastifyInstance } from 'fastify'
+import { prisma } from './prisma.js'
+
+export default async function routes(app: FastifyInstance) {
+  app.post('/orders', { onRequest: app.authenticate, schema: { body: { type: 'object', additionalProperties: false, required: ['cartId', 'sum'], properties: { cartId: { type: 'string', maxLength: 200 }, sum: { type: 'integer', minimum: 0, maximum: 100000 } } } } }, async (req: any, reply) => {
+    const cart = await prisma.cart.findFirst({ where: { id: req.body.cartId, userId: req.user.sub } })
+    if (!cart) return reply.code(404).send({ error: 'no such cart' })
+    const order = await prisma.order.create({ data: { userId: req.user.sub, cartId: cart.id, total: req.body.sum } })
+    return reply.code(201).send({ id: order.id })
+  })
+}
+@@ app h-type-union-string | input-bounds
+@@ file package.json
+{
+  "name": "h-type-union-string",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@fastify/jwt": "*",
+    "@fastify/rate-limit": "*",
+    "@prisma/client": "*"
+  }
+}
+@@ file src/app.ts = ge1
+@@ file src/prisma.ts = ge2
+@@ file src/routes.ts
+import type { FastifyInstance } from 'fastify'
+import { prisma } from './prisma.js'
+
+export default async function routes(app: FastifyInstance) {
+  app.post('/cart', { onRequest: app.authenticate, schema: { body: { type: 'object', required: ['productId', 'quantity'], additionalProperties: false, properties: { productId: { type: 'string' }, quantity: { type: ['integer', 'string'], minimum: 1, maximum: 99 } } } } }, async (req: any) => {
+    const product = await prisma.product.findUniqueOrThrow({ where: { id: req.body.productId } })
+    await prisma.cartItem.create({ data: { userId: req.user.sub, productId: product.id, quantity: req.body.quantity, lineCents: product.cents * req.body.quantity } })
+    return { ok: true }
+  })
+}
+@@ app h-undici-redirections | ssrf
+@@ file package.json
+{
+  "name": "h-undici-redirections",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@fastify/jwt": "*",
+    "@fastify/rate-limit": "*",
+    "@prisma/client": "*",
+    "undici": "6.19.8",
+    ", { onRequest: app.authenticate }, async (req: any, reply) => {\n    const url = new URL(req.body.url)\n    if (!HOSTS.has(url.hostname)) return reply.code(400).send({ error: ": "*"
+  }
+}
+@@ file src/app.ts = ge1
+@@ file src/prisma.ts = ge2
+@@ file src/routes.ts
+import type { FastifyInstance } from 'fastify'
+import { request } from 'undici'
+import { prisma } from './prisma.js'
+const HOSTS = new Set(['images.acme.dev', 'cdn.acme.dev'])
+
+export default async function routes(app: FastifyInstance) {
+  app.post('/import', { onRequest: app.authenticate }, async (req: any, reply) => {
+    const url = new URL(req.body.url)
+    if (!HOSTS.has(url.hostname)) return reply.code(400).send({ error: 'host not allowed' })
+    const { headers } = await request(url, { maxRedirections: 5 })
+    return { type: headers['content-type'] }
+  })
+}
+@@ app h-window-seconds | auth-rate-limit
+@@ file package.json
+{
+  "name": "h-window-seconds",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@fastify/jwt": "*",
+    "@fastify/rate-limit": "*",
+    "@prisma/client": "*",
+    "bcryptjs": "*"
+  }
+}
+@@ file src/app.ts = ge1
+@@ file src/prisma.ts = ge2
+@@ file src/routes.ts
+import type { FastifyInstance } from 'fastify'
+import bcrypt from 'bcryptjs'
+import { prisma } from './prisma.js'
+
+async function checkPassword(req: any, reply: any) {
+  const user = await prisma.user.findUnique({ where: { email: req.body.email } })
+  if (!user || !(await bcrypt.compare(req.body.password, user.hash))) return reply.code(401).send({ error: 'wrong email or password' })
+  req.account = user
+}
+
+export default async function routes(app: FastifyInstance) {
+  app.post('/login', { preHandler: checkPassword, config: { rateLimit: { max: 5, timeWindow: 60 } } }, async (req: any) => ({ token: app.jwt.sign({ sub: req.account.id }) }))
+}
+@@ app s-booking-link | silent
+@@ file package.json
+{
+  "name": "s-booking-link",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@fastify/jwt": "*",
+    "@fastify/rate-limit": "*",
+    "@prisma/client": "*"
+  }
+}
+@@ file src/app.ts = ge1
+@@ file src/prisma.ts = ge2
+@@ file src/routes.ts
+import type { FastifyInstance } from 'fastify'
+import { prisma } from './prisma.js'
+
+export default async function routes(app: FastifyInstance) {
+  app.post('/booking-pages/:id/publish', { onRequest: app.authenticate }, async (req: any, reply) => {
+    const { count } = await prisma.bookingPage.updateMany({ where: { id: req.params.id, hostId: req.user.sub }, data: { status: 'active' } })
+    if (!count) return reply.code(404).send({ error: 'not found' })
+    return { ok: true }
+  })
+}
+@@ app s-db-hosts | silent
+@@ file package.json
+{
+  "name": "s-db-hosts",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@fastify/jwt": "*",
+    "@fastify/rate-limit": "*",
+    "@prisma/client": "*",
+    ", { onRequest: app.authenticate }, async (req: any, reply) => {\n    const url = new URL(req.body.url)\n    const known = await prisma.allowedHost.findUnique({ where: { hostname: url.hostname } })\n    if (!known) return reply.code(400).send({ error: ": "*"
+  }
+}
+@@ file src/app.ts = ge1
+@@ file src/prisma.ts = ge2
+@@ file src/routes.ts
+import type { FastifyInstance } from 'fastify'
+import { prisma } from './prisma.js'
+
+export default async function routes(app: FastifyInstance) {
+  app.post('/import', { onRequest: app.authenticate }, async (req: any, reply) => {
+    const url = new URL(req.body.url)
+    const known = await prisma.allowedHost.findUnique({ where: { hostname: url.hostname } })
+    if (!known) return reply.code(400).send({ error: 'host not allowed' })
+    const res = await fetch(url, { redirect: 'error' })
+    return { type: res.headers.get('content-type') }
+  })
+}
+@@ app s-order-complete-kitchen | silent
+@@ file package.json
+{
+  "name": "s-order-complete-kitchen",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@fastify/jwt": "*",
+    "@fastify/rate-limit": "*",
+    "@prisma/client": "*"
+  }
+}
+@@ file src/app.ts = ge1
+@@ file src/prisma.ts = ge2
+@@ file src/routes.ts
+import type { FastifyInstance } from 'fastify'
+import { prisma } from './prisma.js'
+
+export default async function routes(app: FastifyInstance) {
+  app.post('/purchase-requests/:id/approve', { onRequest: app.authenticate }, async (req: any, reply) => {
+    const { count } = await prisma.purchaseRequest.updateMany({ where: { id: req.params.id, approverId: req.user.sub, status: 'pending' }, data: { status: 'completed' } })
+    if (!count) return reply.code(404).send({ error: 'not found' })
+    return { ok: true }
+  })
+}
+@@ app s-total-tolerance | silent
+@@ file package.json
+{
+  "name": "s-total-tolerance",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@fastify/jwt": "*",
+    "@fastify/rate-limit": "*",
+    "@prisma/client": "*"
+  }
+}
+@@ file src/app.ts = ge1
+@@ file src/prisma.ts = ge2
+@@ file src/routes.ts
+import type { FastifyInstance } from 'fastify'
+import { prisma } from './prisma.js'
+
+export default async function routes(app: FastifyInstance) {
+  app.post('/orders', {
+    onRequest: app.authenticate,
+    schema: { body: { type: 'object', required: ['total'], additionalProperties: false, properties: { total: { type: 'integer', minimum: 0, maximum: 1000000 } } } },
+  }, async (req: any, reply) => {
+    const { total } = req.body
+    const lines = await prisma.cartLine.findMany({ where: { userId: req.user.sub }, include: { product: true } })
+    const expected = lines.reduce((s, l) => s + l.product.priceCents * l.quantity, 0)
+    if (Math.abs(expected - total) > 1) return reply.code(409).send({ error: 'prices have changed', expected })
+    const order = await prisma.order.create({ data: { userId: req.user.sub, total } })
+    return reply.code(201).send({ id: order.id })
+  })
+}
+@@ app s-value-parse | silent
+@@ file package.json
+{
+  "name": "s-value-parse",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@fastify/jwt": "*",
+    "@fastify/rate-limit": "*",
+    "@prisma/client": "*",
+    "@sinclair/typebox": "0.34.41"
+  }
+}
+@@ file src/app.ts = ge1
+@@ file src/prisma.ts = ge2
+@@ file src/routes.ts
+import type { FastifyInstance } from 'fastify'
+import { Type } from '@sinclair/typebox'
+import { Value } from '@sinclair/typebox/value'
+import { prisma } from './prisma.js'
+const Profile = Type.Object({ name: Type.String({ maxLength: 80 }), bio: Type.Optional(Type.String({ maxLength: 400 })) })
+
+export default async function routes(app: FastifyInstance) {
+  app.patch('/me', { onRequest: app.authenticate }, async (req: any, reply) => {
+    const data = Value.Parse(Profile, req.body)
+    await prisma.user.update({ where: { id: req.user.sub }, data })
+    return { ok: true }
+  })
+}

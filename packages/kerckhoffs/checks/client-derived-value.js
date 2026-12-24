@@ -106,7 +106,9 @@ function derivedIn(value, e, paying, about) {
     if (near(big, v) && !near(small, v) && kept(small)) return !SPENT.test(about);
     return near(small, v) && !near(big, v) && kept(big) && (SPENT.test(about) || !!find(big, (w) => (ORDERING.test(about) ? CEILING : ROOM).test(w.name ?? ''), () => false));
   };
-  const compared = (v) => [...e.facts].some((f) => /^[<>]=?$/.test(f.v?.op ?? '') && f.v.deps?.length === 2 && MONEY.test(v.src?.path.at(-1) ?? '') && bounded(f, v)) || [...e.facts].some((f) => (f.eq ? f.t && f.eq.some((p) => near(p, v) && !/^(?:typeof|length)$/.test(p.name ?? '') && f.eq.some((q) => q !== p && !(q.k === 'c' && !plainly(p, v)) && (isCaller(q) || !find(q, (w) => w.src, opaque))))
+  // Math.abs(expected - total) > 1: held to within a cent of what was summed.
+  const within = (f, v) => { const [a, b] = f.v.deps; const [far, room] = b.k === 'c' ? [a, b] : [b, a]; return typeof room.v === 'number' && room.v <= 1 && (f.v.op[0] === '<') === (f.t === (far === a)) && !!find(far, (w) => w.name === 'abs' && !!find(w, (q) => q.op === '-' && q.deps.some((p) => near(p, v)) && q.deps.some((p) => !near(p, v) && !find(p, (o) => o.src, opaque))), () => false); };
+  const compared = (v) => [...e.facts].some((f) => /^[<>]=?$/.test(f.v?.op ?? '') && f.v.deps?.length === 2 && within(f, v)) || [...e.facts].some((f) => /^[<>]=?$/.test(f.v?.op ?? '') && f.v.deps?.length === 2 && MONEY.test(v.src?.path.at(-1) ?? '') && bounded(f, v)) || [...e.facts].some((f) => (f.eq ? f.t && f.eq.some((p) => near(p, v) && !/^(?:typeof|length)$/.test(p.name ?? '') && f.eq.some((q) => q !== p && !(q.k === 'c' && !plainly(p, v)) && (isCaller(q) || !find(q, (w) => w.src, opaque))))
     : f.t && f.v?.op === 'in' ? settled(f.v.deps[1]).k === 'obj' && !find(f.v.deps[1], (w) => w.src) && near(f.v.deps[0], v)
     : f.t && f.v?.k === 'x' && ['has', 'includes'].includes(f.v.name) && !!f.v.recv && allowed(settled(f.v.recv)) && !find(f.v.recv, (w) => w.src) && (f.v.args ?? []).some((a) => near(a, v))));
   const counts = new Set();
@@ -121,6 +123,8 @@ function derivedIn(value, e, paying, about) {
     // Whoever asks for leave, or sits an exam, says how it went.
     if (/^(?:score|status)$/i.test(field) && decides(field, e, schema, about, v)) { out.push({ v, field }); return; }
     if (/^permissions$/i.test(field) && /\s\w*(?:user|member|account|profile)s?\b/.test(about) && !ordinary(schemaOf(schema?.of)) && !ownerAt(e.facts)) { out.push({ v, field }); return; }
+    // { plan, amount: PLANS[plan].price }: what it costs is looked up by it.
+    if (/^(?:plan|tier)$/i.test(field) && row.k === 'obj' && [...row.props].some(([k, w]) => /amount|price|total|cents|cost|fee/i.test(k) && k !== field && !w.src && !!find(settled(w), (q) => near(q, v), () => false))) return;
     if (!named(field) || !paying && (MONEY.test(field) || FLOW.test(field)) || compared(v)) return;
     if (/^score$/i.test(field) && /review|rating|feedback/i.test(about)) return;
     if (WRITERS.test(field) && (!WRITTEN.test(about) || mine.some((k) => WRITERS.test(k) || OWNERS.test(k)))) return;
@@ -160,6 +164,8 @@ function derivedIn(value, e, paying, about) {
   const whole = settled(value);
   // { price: overrides[sku] ?? product.price }: whichever of them it is.
   if (whole.k === 'obj') for (const [k, v] of whole.props) if (MONEY.test(k)) for (const { v: w } of alts(settled(v))) if (['body', 'query'].includes(w.src?.in) && /^(?:\[\]|\*)$/.test(w.src.path.at(-1) ?? '')) take(w, k, w.schema);
+  // { total: body.sum }, { role: body.accountType }: by the name it is kept under.
+  if (whole.k === 'obj') for (const [k, v] of whole.props) if (/^(?:total|sub_?total|grand_?total|role|is_?admin)$/i.test(k)) for (const { v: w } of alts(mayChoose(settled(v)))) if (w.src?.in === 'body' && w.src.path.length && !named(w.src.path.at(-1) ?? '')) take(w, k, w.schema);
   seen(whole.k === 'obj' ? { ...whole, id: undefined, props: new Map([...whole.props].map(([k, v]) => [k, ROLES.test(k) ? mayChoose(settled(v)) : v])) } : whole, 0);
   return out;
 }

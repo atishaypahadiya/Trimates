@@ -8607,3 +8607,186 @@ notes.delete('/:id', requireUser, async (c) => {
   await pool.query('delete from notes where id = $1', [c.req.param('id')])
   return c.body(null, 204)
 })
+@@ shared sc1
+import createApp from '@/lib/create-app'
+import tasks from '@/routes/tasks/tasks.index'
+const app = createApp()
+const routes = [tasks] as const
+routes.forEach((route) => { app.route('/', route) })
+export default app
+@@ shared sc2
+import { drizzle } from 'drizzle-orm/libsql'
+import * as schema from './schema'
+export const db = drizzle({ connection: { url: process.env.DATABASE_URL! }, schema })
+@@ shared sc3
+import { integer, sqliteTable, text } from 'drizzle-orm/sqlite-core'
+import { createInsertSchema, createSelectSchema } from 'drizzle-zod'
+export const tasks = sqliteTable('tasks', { id: integer({ mode: 'number' }).primaryKey({ autoIncrement: true }), name: text().notNull(), done: integer({ mode: 'boolean' }).notNull().default(false) })
+export const selectTasksSchema = createSelectSchema(tasks)
+export const patchTasksSchema = createInsertSchema(tasks, { name: (f) => f.min(1).max(500) }).omit({ id: true }).partial()
+@@ shared sc4
+import { eq } from 'drizzle-orm'
+import * as HttpStatusCodes from 'stoker/http-status-codes'
+import type { Context } from 'hono'
+import { db } from '@/db'
+import { tasks } from '@/db/schema'
+export const list = async (c: Context) => c.json(await db.query.tasks.findMany({ limit: 100 }))
+export const patch = async (c: any) => {
+  const { id } = c.req.valid('param')
+  const updates = c.req.valid('json')
+  const [task] = await db.update(tasks).set(updates).where(eq(tasks.id, id)).returning()
+  return task ? c.json(task, HttpStatusCodes.OK) : c.json({ message: 'Not Found' }, HttpStatusCodes.NOT_FOUND)
+}
+@@ shared sc5
+import { createRouter } from '@/lib/create-app'
+import * as handlers from './tasks.handlers'
+import * as routes from './tasks.routes'
+export default createRouter().openapi(routes.list, handlers.list).openapi(routes.patch, handlers.patch)
+@@ shared sc6
+import { createRoute, z } from '@hono/zod-openapi'
+import * as HttpStatusCodes from 'stoker/http-status-codes'
+import { jsonContent, jsonContentRequired } from 'stoker/openapi/helpers'
+import { IdParamsSchema } from 'stoker/openapi/schemas'
+import { patchTasksSchema, selectTasksSchema } from '@/db/schema'
+export const list = createRoute({ path: '/tasks', method: 'get', responses: { [HttpStatusCodes.OK]: jsonContent(z.array(selectTasksSchema), 'The tasks') } })
+export const patch = createRoute({
+  path: '/tasks/{id}', method: 'patch',
+  request: { params: IdParamsSchema, body: jsonContentRequired(patchTasksSchema, 'The changes') },
+  responses: { [HttpStatusCodes.OK]: jsonContent(selectTasksSchema, 'The task') },
+})
+@@ shared sc7
+import { testClient } from 'hono/testing'
+import { createTestApp } from '@/lib/create-app'
+import router from './tasks.index'
+const client = testClient(createTestApp(router))
+void client
+@@ shared sc8
+{ "compilerOptions": { "strict": true, "baseUrl": "./", "paths": { "@/*": ["./src/*"] } } }
+@@ app h-starter-open | unauthenticated-write
+@@ file package.json
+{
+  "name": "h-starter-open",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@hono/zod-openapi": "latest",
+    "drizzle-orm": "latest",
+    "drizzle-zod": "latest",
+    "stoker": "latest",
+    "@libsql/client": "latest"
+  }
+}
+@@ file src/app.ts = sc1
+@@ file src/db/index.ts = sc2
+@@ file src/db/schema.ts = sc3
+@@ file src/lib/create-app.ts
+import { OpenAPIHono } from '@hono/zod-openapi'
+import { requestId } from 'hono/request-id'
+import { bearerAuth } from 'hono/bearer-auth'
+import { notFound, onError, serveEmojiFavicon } from 'stoker/middlewares'
+import { defaultHook } from 'stoker/openapi'
+export function createRouter() {
+  return new OpenAPIHono({ strict: false, defaultHook })
+}
+export default function createApp() {
+  const app = createRouter()
+  app.use(requestId()).use(serveEmojiFavicon('T'))
+  app.notFound(notFound)
+  app.onError(onError)
+  return app
+}
+export function createTestApp(router: OpenAPIHono) {
+  return createApp().route('/', router)
+}
+@@ file src/routes/tasks/tasks.handlers.ts = sc4
+@@ file src/routes/tasks/tasks.index.ts = sc5
+@@ file src/routes/tasks/tasks.routes.ts = sc6
+@@ file src/routes/tasks/tasks.test.ts = sc7
+@@ file tsconfig.json = sc8
+@@ app h-starter-error | error-detail
+@@ file package.json
+{
+  "name": "h-starter-error",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@hono/zod-openapi": "latest",
+    "drizzle-orm": "latest",
+    "drizzle-zod": "latest",
+    "stoker": "latest",
+    "@libsql/client": "latest"
+  }
+}
+@@ file src/app.ts = sc1
+@@ file src/db/index.ts = sc2
+@@ file src/db/schema.ts = sc3
+@@ file src/lib/create-app.ts
+import { OpenAPIHono } from '@hono/zod-openapi'
+import { requestId } from 'hono/request-id'
+import { bearerAuth } from 'hono/bearer-auth'
+import { notFound, onError, serveEmojiFavicon } from 'stoker/middlewares'
+import { defaultHook } from 'stoker/openapi'
+export function createRouter() {
+  return new OpenAPIHono({ strict: false, defaultHook })
+}
+export default function createApp() {
+  const app = createRouter()
+  app.use(requestId()).use(serveEmojiFavicon('T'))
+  app.use(bearerAuth({ token: process.env.API_TOKEN! }))
+  app.notFound(notFound)
+  app.onError(onError)
+  return app
+}
+export function createTestApp(router: OpenAPIHono) {
+  return createApp().route('/', router)
+}
+@@ file src/routes/tasks/tasks.handlers.ts = sc4
+@@ file src/routes/tasks/tasks.index.ts = sc5
+@@ file src/routes/tasks/tasks.routes.ts = sc6
+@@ file src/routes/tasks/tasks.test.ts = sc7
+@@ file tsconfig.json = sc8
+@@ app s-starter-guarded | silent
+@@ file package.json
+{
+  "name": "s-starter-guarded",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@hono/zod-openapi": "latest",
+    "drizzle-orm": "latest",
+    "drizzle-zod": "latest",
+    "stoker": "latest",
+    "@libsql/client": "latest"
+  }
+}
+@@ file src/app.ts = sc1
+@@ file src/db/index.ts = sc2
+@@ file src/db/schema.ts = sc3
+@@ file src/lib/create-app.ts
+import { OpenAPIHono } from '@hono/zod-openapi'
+import { requestId } from 'hono/request-id'
+import { bearerAuth } from 'hono/bearer-auth'
+import { notFound, onError, serveEmojiFavicon } from 'stoker/middlewares'
+import { defaultHook } from 'stoker/openapi'
+export function createRouter() {
+  return new OpenAPIHono({ strict: false, defaultHook })
+}
+export default function createApp() {
+  const app = createRouter()
+  app.use(requestId()).use(serveEmojiFavicon('T'))
+  app.use(bearerAuth({ token: process.env.API_TOKEN! }))
+  app.notFound(notFound)
+  app.onError((err, c) => { console.error(err); return c.json({ message: 'Internal error' }, 500) })
+  return app
+}
+export function createTestApp(router: OpenAPIHono) {
+  return createApp().route('/', router)
+}
+@@ file src/routes/tasks/tasks.handlers.ts = sc4
+@@ file src/routes/tasks/tasks.index.ts = sc5
+@@ file src/routes/tasks/tasks.routes.ts = sc6
+@@ file src/routes/tasks/tasks.test.ts = sc7
+@@ file tsconfig.json = sc8

@@ -4011,3 +4011,329 @@ export default async function orders(app: FastifyInstance) {
     return reply.code(204).send();
   });
 }
+@@ shared gd1
+import { PrismaClient } from '@prisma/client';
+export const prisma = new PrismaClient();
+@@ shared gd2
+import fp from 'fastify-plugin';
+import jwt from '@fastify/jwt';
+import type { FastifyReply, FastifyRequest } from 'fastify';
+
+export default fp(async (app) => {
+  await app.register(jwt, { secret: process.env.JWT_SECRET! });
+  app.decorate('authenticate', async (request: FastifyRequest, reply: FastifyReply) => {
+    try {
+      await request.jwtVerify();
+    } catch {
+      return reply.code(401).send({ error: 'Unauthorized' });
+    }
+  });
+});
+@@ app h-autoload-deps | object-ownership
+@@ file package.json
+{
+  "name": "h-autoload-deps",
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@fastify/autoload": "*",
+    "@fastify/auth": "*",
+    "@fastify/jwt": "*",
+    "fastify-plugin": "*",
+    "@prisma/client": "*"
+  }
+}
+@@ file src/app.ts
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import autoload from '@fastify/autoload';
+import Fastify from 'fastify';
+const here = dirname(fileURLToPath(import.meta.url));
+const app = Fastify();
+app.register(autoload, { dir: join(here, 'plugins') });
+app.register(autoload, { dir: join(here, 'routes'), options: { prefix: '/api' } });
+await app.listen({ port: 3000 });
+@@ file src/plugins/access.ts
+import fp from 'fastify-plugin';
+export default fp(async (app) => {
+  app.decorate('signedIn', app.auth([app.verifyJwt]));
+}, { name: 'access', dependencies: ['strategies'] });
+@@ file src/plugins/prisma.ts
+import fp from 'fastify-plugin';
+import { PrismaClient } from '@prisma/client';
+export default fp(async (app) => { app.decorate('prisma', new PrismaClient()); }, { name: 'prisma' });
+@@ file src/plugins/strategies.ts
+import fp from 'fastify-plugin';
+import auth from '@fastify/auth';
+import jwt from '@fastify/jwt';
+import type { FastifyRequest } from 'fastify';
+export default fp(async (app) => {
+  await app.register(auth);
+  await app.register(jwt, { secret: process.env.JWT_SECRET! });
+  app.decorate('verifyJwt', async (request: FastifyRequest) => { await request.jwtVerify(); });
+}, { name: 'strategies' });
+@@ file src/routes/shelves.ts
+import type { FastifyInstance } from 'fastify';
+export default async function (app: FastifyInstance) {
+  app.addHook('preHandler', app.signedIn);
+  app.get('/shelves', async (request) => app.prisma.shelf.findMany({ where: { userId: request.user.sub }, take: 50 }));
+  app.delete<{ Params: { id: string } }>('/shelves/:id', async (request, reply) => {
+    await app.prisma.shelf.delete({ where: { id: request.params.id } });
+    return reply.code(204).send();
+  });
+}
+@@ app h-extract-token | csrf
+@@ file package.json
+{
+  "name": "h-extract-token",
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@fastify/jwt": "*",
+    "@fastify/cookie": "*",
+    "fastify-plugin": "*",
+    "@prisma/client": "*"
+  }
+}
+@@ file src/account.ts
+import type { FastifyInstance } from 'fastify';
+import { prisma } from './prisma.js';
+
+export default async function account(app: FastifyInstance) {
+  app.addHook('onRequest', async (request) => { await request.jwtVerify(); });
+  app.post('/close', async (request, reply) => {
+    await prisma.user.update({ where: { id: request.user.sub }, data: { closedAt: new Date() } });
+    return reply.code(204).send();
+  });
+}
+@@ file src/prisma.ts = gd1
+@@ file src/server.ts
+import Fastify from 'fastify';
+import cookie from '@fastify/cookie';
+import jwt from '@fastify/jwt';
+import account from './account.js';
+
+const app = Fastify();
+await app.register(cookie);
+await app.register(jwt, {
+  secret: process.env.JWT_SECRET!,
+  verify: { extractToken: (request) => request.cookies.access_token },
+});
+await app.register(account, { prefix: '/account' });
+await app.listen({ port: 3000 });
+@@ app h-model-filter | object-ownership
+@@ file package.json
+{
+  "name": "h-public-delete",
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@fastify/jwt": "*",
+    "fastify-plugin": "*",
+    "@prisma/client": "*"
+  }
+}
+@@ file src/plugins/auth.ts = gd2
+@@ file src/prisma.ts = gd1
+@@ file src/routes.ts
+import type { FastifyInstance } from 'fastify';
+import { prisma } from './prisma.js';
+export default async function routes(app: FastifyInstance) {
+  app.addHook('onRequest', app.authenticate);
+  app.get('/filters', async (request) => prisma.filter.findMany({ where: { userId: request.user.sub }, take: 24 }));
+  app.delete<{ Params: { id: string } }>('/filters/:id', async (request, reply) => {
+    await prisma.filter.deleteMany({ where: { id: request.params.id } });
+    return reply.code(204).send();
+  });
+}
+@@ file src/server.ts
+import Fastify from 'fastify';
+import auth from './plugins/auth.js';
+import routes from './routes.js';
+
+const app = Fastify({ logger: true });
+await app.register(auth);
+await app.register(routes, { prefix: '/api' });
+await app.listen({ port: Number(process.env.PORT ?? 3000), host: '0.0.0.0' });
+@@ app h-optional-reason | csrf
+@@ file package.json
+{
+  "name": "h-optional-reason",
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@fastify/cookie": "*",
+    "@fastify/session": "*",
+    "@prisma/client": "*"
+  }
+}
+@@ file src/membership.ts
+import type { FastifyInstance } from 'fastify';
+import { prisma } from './prisma.js';
+
+export default async function membership(app: FastifyInstance) {
+  app.addHook('preHandler', async (request, reply) => {
+    if (!request.session.userId) return reply.code(401).send({ error: 'Please sign in' });
+  });
+  app.post<{ Body?: { reason?: string } }>('/cancel', async (request) => {
+    const reason = request.body?.reason?.slice(0, 500) ?? null;
+    await prisma.membership.update({
+      where: { userId: request.session.userId },
+      data: { status: 'cancelled', reason },
+    });
+    return { cancelled: true };
+  });
+}
+@@ file src/prisma.ts = gd1
+@@ file src/server.ts
+import Fastify from 'fastify';
+import cookie from '@fastify/cookie';
+import session from '@fastify/session';
+import membership from './membership.js';
+
+const app = Fastify();
+await app.register(cookie);
+await app.register(session, { secret: process.env.SESSION_SECRET!, cookie: { secure: true, sameSite: 'none' } });
+await app.register(membership, { prefix: '/membership' });
+await app.listen({ port: 3000 });
+@@ app h-verify-callback-log | unauthenticated-write
+@@ file package.json
+{
+  "name": "h-verify-callback-log",
+  "dependencies": {
+    "fastify": "4.29.1",
+    "@fastify/jwt": "*",
+    "@fastify/postgres": "*"
+  }
+}
+@@ file routes/tickets.js
+module.exports = function (fastify, opts, done) {
+  fastify.addHook('onRequest', (request, reply, next) => {
+    const token = (request.headers.authorization || '').replace('Bearer ', '')
+    fastify.jwt.verify(token || 'none', (err, decoded) => {
+      if (err) request.log.info({ err }, 'anonymous request')
+      request.user = decoded
+      next()
+    })
+  })
+  fastify.delete('/:id', async (request, reply) => {
+    await fastify.pg.query('DELETE FROM tickets WHERE id = $1', [request.params.id])
+    return reply.code(204).send()
+  })
+  done()
+}
+@@ file server.js
+const fastify = require('fastify')({ logger: true })
+fastify.register(require('@fastify/jwt'), { secret: process.env.JWT_SECRET })
+fastify.register(require('@fastify/postgres'), { connectionString: process.env.DATABASE_URL })
+fastify.register(require('./routes/tickets'), { prefix: '/tickets' })
+fastify.listen({ port: 3000 })
+@@ app h-write-reason-only | csrf
+@@ file package.json
+{
+  "name": "h-write-reason-only",
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@fastify/cookie": "*",
+    "@fastify/session": "*",
+    "pg": "*"
+  }
+}
+@@ file src/server.js
+import Fastify from 'fastify'
+import cookie from '@fastify/cookie'
+import session from '@fastify/session'
+import pg from 'pg'
+const pool = new pg.Pool()
+const app = Fastify()
+await app.register(cookie)
+await app.register(session, { secret: process.env.SESSION_SECRET, cookie: { secure: true, sameSite: 'none' } })
+app.post('/newsletter/toggle', async (request, reply) => {
+  if (!request.session.userId) return reply.code(401).send({ error: 'Sign in first' })
+  const { subscribed = false } = request.body ?? {}
+  await pool.query('UPDATE users SET subscribed = $1 WHERE id = $2', [subscribed, request.session.userId])
+  return { subscribed }
+})
+await app.listen({ port: 3000 })
+@@ app h-ws-handler | object-ownership
+@@ file package.json
+{
+  "name": "h-ws-handler",
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@fastify/jwt": "*",
+    "@fastify/websocket": "*",
+    "fastify-plugin": "*",
+    "@prisma/client": "*"
+  }
+}
+@@ file src/documents.ts
+import type { FastifyInstance } from 'fastify';
+import { prisma } from './prisma.js';
+
+export default async function documents(app: FastifyInstance) {
+  app.route<{ Params: { id: string } }>({
+    method: 'GET',
+    url: '/:id',
+    preValidation: app.authenticate,
+    handler: async (request, reply) => {
+      const doc = await prisma.document.findFirst({ where: { id: request.params.id, ownerId: request.user.sub } });
+      return doc ?? reply.code(404).send({ error: 'Not found' });
+    },
+    wsHandler: (socket, request) => {
+      socket.on('message', async (raw) => {
+        const content = raw.toString().slice(0, 10_000);
+        await prisma.document.update({ where: { id: request.params.id }, data: { content } });
+        socket.send('saved');
+      });
+    },
+  });
+}
+@@ file src/plugins/auth.ts = gd2
+@@ file src/prisma.ts = gd1
+@@ file src/server.ts
+import Fastify from 'fastify';
+import websocket from '@fastify/websocket';
+import auth from './plugins/auth.js';
+import documents from './documents.js';
+
+const app = Fastify();
+await app.register(auth);
+await app.register(websocket);
+await app.register(documents, { prefix: '/documents' });
+await app.listen({ port: 3000 });
+@@ app h-ws-onmessage | object-ownership
+@@ file package.json
+{
+  "name": "h-ws-onmessage",
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@fastify/jwt": "*",
+    "@fastify/websocket": "*",
+    "fastify-plugin": "*",
+    "@prisma/client": "*"
+  }
+}
+@@ file src/plugins/auth.ts = gd2
+@@ file src/prisma.ts = gd1
+@@ file src/server.ts
+import Fastify from 'fastify';
+import websocket from '@fastify/websocket';
+import auth from './plugins/auth.js';
+import { prisma } from './prisma.js';
+const app = Fastify();
+await app.register(auth);
+await app.register(websocket);
+app.get('/canvases', { onRequest: app.authenticate }, async (request) => prisma.canvas.findMany({ where: { ownerId: request.user.sub }, take: 20 }));
+await app.register(async (live) => {
+  live.addHook('preValidation', live.authenticate);
+  live.get<{ Params: { id: string } }>('/canvases/:id/live', { websocket: true }, (socket, request) => {
+    socket.onmessage = async (event) => {
+      await prisma.canvas.update({ where: { id: request.params.id }, data: { drawing: String(event.data).slice(0, 5000) } });
+    };
+  });
+});
+await app.listen({ port: 3000 });

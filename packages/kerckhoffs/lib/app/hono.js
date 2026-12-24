@@ -70,6 +70,18 @@ const sentTo = (v) => {
   return m && m[0] ? m[1] ?? '/' : false;
 };
 
+// The schemas and helpers of stoker/openapi, as its source has them.
+function stoker(spec, name, ev) {
+  if (!/^stoker\/openapi(?:\/|$)/.test(spec)) return null;
+  const which = name === 'default' ? spec.split('/').at(-1).replace(/-(\w)/g, (_, w) => w.toUpperCase()) : name[0].toLowerCase() + name.slice(1);
+  if (which === 'jsonContent' || which === 'jsonContentRequired') return nat(name, (e, [schema, description]) => obj([['content', obj([['application/json', obj([['schema', schema ?? UNDEF]])]])], ['description', description ?? UNDEF], ...(which === 'jsonContentRequired' ? [['required', con(true)]] : [])]));
+  const z = (names, args = []) => ev.call(ev.member(names.slice(0, -1).reduce((o, n) => ev.member(o, n), x({ ext: { spec: 'zod', path: ['z'] }, name: 'z' })), names.at(-1)), args);
+  if (/^idParams(?:Schema)?$/.test(which)) return z(['object'], [obj([['id', z(['coerce', 'number'])]])]);
+  if (/^id(?:UUID|Uuid)Params(?:Schema)?$/.test(which)) return z(['object'], [obj([['id', z(['uuid'])]])]);
+  if (/^slugParams(?:Schema)?$/.test(which)) return z(['object'], [obj([['slug', z(['string'])]])]);
+  return null;
+}
+
 export class HonoModel {
   constructor(web) {
     this.web = web;
@@ -235,12 +247,12 @@ export class HonoModel {
       const good = () => { this.setValid(ev, c, target, v); hold(ev, ...this.web.passed(ev, s, fine, node)); out = ev.call(next, [], node); return null; };
       const h = hook?.lazy ? hook.lazy() : hook;
       const ways = [];
-      if (h && h.k === 'fn') {
+      if (h && (h.k === 'fn' || h.k === 'nat')) {
         const answer = (success) => settled(ev.awaited(ev.call(h, [obj([['success', con(success)], ['data', success ? v : raw], ['target', con(target)], ['error', success ? UNDEF : x({ name: 'error', issues: true, always: true })], ['issues', success ? UNDEF : x({ name: 'issues', issues: true, always: true })]]), c], node)));
         ways.push({ run: () => { const r = answer(false); if (r.k === 'resp') this.answer(ev, c, r, node); else this.answer(ev, c, this.web.response('json', x({ name: 'issues', issues: true }), { status: con(400), node, ev }), node); return { done: 'return' }; } });
         ways.push({ run: () => { const r = answer(true); if (r.k === 'resp') { this.answer(ev, c, r, node); return { done: 'return' }; } return good(); } });
       } else ways.push({ run: () => { this.answer(ev, c, this.web.response('json', x({ name: 'issues', issues: true }), { status: con(400), node, ev }), node); return { done: 'return' }; } }, { run: good });
-      if (h && h.k !== 'fn' && !conDefault(h)) hold(ev, maybeFact('the hook of its validator could not be found'));
+      if (h && !['fn', 'nat'].includes(h.k) && !conDefault(h)) hold(ev, maybeFact('the hook of its validator could not be found'));
       ev.ways(ways);
       return out;
     }, { mw: how, validates: target, schema });
@@ -390,7 +402,7 @@ export class HonoModel {
     if (path.length !== 1) return null;
     const key = `${full}:${name}`;
     if (this.memo.has(key)) return this.memo.get(key);
-    const v = this.value(spec, name, full);
+    const v = stoker(spec, name, ev) ?? this.value(spec, name, full);
     if (v) this.memo.set(key, v);
     return v;
   }
@@ -401,6 +413,15 @@ export class HonoModel {
     if (spec === '@hono/zod-openapi') {
       if (name === 'OpenAPIHono') return cls('OpenAPIHono');
       if (name === 'createRoute' || name === 'defineOpenAPIRoute') return nat(name, (ev, [r]) => { if (r?.k === 'obj') { const p = ev.member(r, 'path', null, true); r.props.set('getRoutingPath', nat('getRoutingPath', () => (isStr(p) ? con(p.v.replaceAll(/\/{(.+?)}/g, '/:$1')) : p))); } return r ?? UNDEF; });
+    }
+    // What it answers is which fields were wrong.
+    if (/^stoker\/openapi(?:\/|$)/.test(spec) && (name === 'defaultHook' || name === 'default' && /default-hook$/.test(spec))) return nat('defaultHook', (ev, [result, c], node) => { const t = ev.holds(ev.member(result ?? UNDEF, 'success', node)); if (!t.F) return UNDEF; let out = UNDEF; ev.ways([{ facts: t.F, run: () => { out = ev.call(ev.member(c, 'json', node), [obj([['success', con(false)]]), con(422)], node); return null; } }, ...(t.T ? [{ facts: t.T, run: () => null }] : [])]); return any([...(t.T ? [{ v: UNDEF, facts: t.T }] : []), { v: out, facts: t.F }]); });
+    if (/^stoker\/middlewares(?:\/|$)/.test(spec)) {
+      const which = name === 'default' ? spec.split('/').at(-1).replace(/-(\w)/g, (_, w) => w.toUpperCase()) : name;
+      if (which === 'serveEmojiFavicon') return nat(which, () => nat(which, (ev, [, next], node) => (next ? ev.call(next, [], node) : UNDEF), { mw: which }));
+      const says = (ev, c, props, status, node) => ev.call(ev.member(c, 'json', node), [obj(props), con(status)], node);
+      if (which === 'notFound') return nat(which, (ev, [c], node) => says(ev, c, [['message', con('Not Found')]], 404, node));
+      if (which === 'onError') return nat(which, (ev, [err, c], node) => says(ev, c, [['message', ev.member(err, 'message', node)]], 500, node));
     }
     if (spec === 'hono/factory') {
       if (name === 'createFactory' || name === 'Factory') { const f = (ev, [init]) => this.factory(ev, init, full); return nat(name, f, { make: f }); }
@@ -517,7 +538,7 @@ export class HonoModel {
       case 'route': return fn((e, args, n) => this.route(e, o, args, n));
       case 'basePath': return fn((e, [p]) => { const to = baseOf(p); return { ...o, id: undefined, base: to.path === null || o.base === null ? null : mergePath(o.base, to.path), baseShown: mergePath(o.base ?? o.baseShown ?? '/', to.path ?? to.shown ?? '${}'), path: '/' }; });
       case 'mount': return fn((e, args, n) => this.mount(e, o, args, n));
-      case 'onError': return fn((e, [f]) => { e.field(o.core, 'onError', f); return o; });
+      case 'onError': return fn((e, [f], n) => { e.field(o.core, 'onError', f); e.field(o.core, 'errorAt', { node: n, ...e.at(n) }); return o; });
       case 'notFound': return fn((e, [f]) => { e.field(o.core, 'notFound', f); return o; });
       case 'openapi': return fn((e, args, n) => this.openapi(e, o, args, n));
       case 'openapiRoutes': return fn((e, [list], n) => { const all = list?.k === 'arr' && !list.open ? list.items.filter((r) => { const add = e.member(r, 'addRoute', n, true); return !(add.k === 'c' && add.v === false); }) : null; if (!all) e.lost('openapiRoutes() is given a list that could not be read', n); for (const r of all ?? []) this.openapi(e, o, ['route', 'handler', 'hook'].map((q) => e.member(r, q, n, true)), n); return o; });
@@ -713,7 +734,9 @@ export class HonoModel {
     const err = x({ name: 'err', err: true, always: true });
     c.error = err;
     ev.facts = NONE;
-    this.answer(ev, c, ev.awaited(ev.call(f, [err, c], f.node)), f.node);
+    // One of a package's: said of the line that names it.
+    const node = f.node ?? core.errorAt.node;
+    this.answer(ev, c, ev.awaited(ev.call(f, [err, c], node)), node);
   }
 }
 

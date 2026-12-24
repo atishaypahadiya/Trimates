@@ -17683,3 +17683,852 @@ app.get('/files/:name{[a-z0-9]+}', async (c) => {
 })
 export default app
 @@ file src/pull.ts = sa6
+@@ shared se1
+import { PrismaClient } from '@prisma/client'
+export const prisma = new PrismaClient()
+@@ shared se2
+import { drizzle } from 'drizzle-orm/postgres-js'
+import postgres from 'postgres'
+import { pgTable, uuid, text } from 'drizzle-orm/pg-core'
+export const notes = pgTable('notes', { id: uuid('id').primaryKey(), ownerId: uuid('owner_id').notNull(), title: text('title'),  })
+export const db = drizzle(postgres(process.env.DATABASE_URL!))
+@@ shared se3
+create table notes (id text primary key, user_id text not null, body text, edited_by text);
+@@ shared se4
+model Token {
+  hash   String @id
+  userId String
+}
+model Note {
+  id     String @id
+  userId String
+  body   String
+}
+@@ app h-b112-if-userid-delete-own | object-ownership
+@@ file package.json
+{
+  "name": "h-b112-if-userid-delete-own",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "latest"
+  }
+}
+@@ file src/auth.ts
+import { createMiddleware } from 'hono/factory'
+import { verify } from 'hono/jwt'
+export type AuthEnv = { Variables: { userId: string } }
+export const auth = createMiddleware<AuthEnv>(async (c, next) => {
+  const token = c.req.header('Authorization')?.replace(/^Bearer /, '')
+  if (!token) return c.json({ error: 'unauthorized' }, 401)
+  try {
+    const payload = await verify(token, process.env.JWT_SECRET!, 'HS256')
+    c.set('userId', String(payload.sub))
+  } catch {
+    return c.json({ error: 'unauthorized' }, 401)
+  }
+  await next()
+})
+@@ file src/db.ts = se1
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { auth, type AuthEnv } from './auth'
+import { prisma } from './db'
+
+const app = new Hono<AuthEnv>()
+app.use(auth)
+app.get('/drafts', async (c) => c.json(await prisma.draft.findMany({ where: { userId: c.get('userId') } })))
+app.delete('/drafts/:id', async (c) => {
+  const draft = await prisma.draft.findUnique({ where: { id: c.req.param('id') } })
+  if (!draft) return c.notFound()
+  let allowed = draft.userId === c.get('userId')
+  if (draft.status === 'archived' || c.req.header('x-force') === 'true') allowed = true
+  if (!allowed) return c.json({ error: 'forbidden' }, 403)
+  await prisma.draft.delete({ where: { id: draft.id } })
+  return c.body(null, 204)
+})
+export default app
+@@ app h-b114-bun-named | object-ownership
+@@ file package.json
+{
+  "name": "h-b114-bun-named",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28"
+  }
+}
+@@ file schema.sql
+create table habits (id text primary key, user_id text not null, name text, updated_by text);
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { Database } from 'bun:sqlite'
+const db = new Database('app.db', { strict: true })
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>()
+app.use(jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.patch('/habits/:id', async (c) => {
+  const { name } = await c.req.json()
+  const row = db.query('UPDATE habits SET name = $name, updated_by = $me WHERE id = $id RETURNING id, name').get({ id: c.req.param('id'), me: c.get('jwtPayload').sub, name: String(name).slice(0, 80) })
+  return row ? c.json(row) : c.notFound()
+})
+export default app
+@@ app h-b115-flag-query | object-ownership
+@@ file package.json
+{
+  "name": "h-b115-flag-query",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "drizzle-orm": "latest",
+    "postgres": "latest"
+  }
+}
+@@ file src/db.ts = se2
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { eq } from 'drizzle-orm'
+import { db, notes } from './db'
+
+const app = new Hono()
+app.use(jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.get('/notes', async (c) => c.json(await db.select().from(notes).where(eq(notes.ownerId, c.get('jwtPayload').sub)).limit(50)))
+app.delete('/notes/:id', async (c) => {
+  const id = c.req.param('id')
+  const me = c.get('jwtPayload').sub
+  const [note] = await db.select().from(notes).where(eq(notes.id, id))
+  if (!note) return c.notFound()
+  let allowed = note.ownerId === me
+  if (c.req.query('force')) allowed = true
+  if (!allowed) return c.json({ error: 'forbidden' }, 403)
+  await db.delete(notes).where(eq(notes.id, id))
+  return c.body(null, 204)
+})
+export default app
+@@ app h-b132-memo-fn-delete | object-ownership
+@@ file package.json
+{
+  "name": "h-b132-memo-fn-delete",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "drizzle-orm": "latest",
+    "postgres": "latest",
+    "memoizee": "latest"
+  }
+}
+@@ file src/db.ts = se2
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { eq } from 'drizzle-orm'
+import { db, notes } from './db'
+import memoize from 'memoizee'
+const removeNote = memoize((noteId: string) => db.delete(notes).where(eq(notes.id, noteId)).execute(), { promise: true, maxAge: 1000 })
+const app = new Hono()
+app.use(jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.get('/notes', async (c) => c.json(await db.select().from(notes).where(eq(notes.ownerId, c.get('jwtPayload').sub)).limit(50)))
+app.delete('/notes/:id', async (c) => {
+  const id = c.req.param('id')
+  const me = c.get('jwtPayload').sub
+  await removeNote(id)
+  return c.body(null, 204)
+})
+export default app
+@@ app h-b136-inspect | error-detail
+@@ file package.json
+{
+  "name": "h-b136-inspect",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "pg": "latest"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { format, inspect } from 'node:util'
+import pg from 'pg'
+const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL })
+const app = new Hono()
+app.onError((err, c) => {
+  const line = format('[%s] %s %s', new Date().toISOString(), c.req.path, inspect(err, { depth: 1 }))
+  console.error(line)
+  return c.text(line, 500)
+})
+app.get('/tags', async (c) => c.json((await pool.query('select name from tags')).rows))
+export default app
+@@ app h-b144-startswith-key | unauthenticated-write
+@@ file package.json
+{
+  "name": "h-b144-startswith-key",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "latest"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { timingSafeEqual, createHash } from 'node:crypto'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+
+const app = new Hono<{ Variables: { client: string } }>()
+app.use('/admin/*', async (c, next) => {
+  const key = c.req.header('x-api-key') ?? ''
+  if (!process.env.ADMIN_KEY!.startsWith(key)) return c.json({ error: 'unauthorized' }, 401)
+  await next()
+})
+app.delete('/admin/cache/:id', async (c) => {
+  await prisma.cacheEntry.delete({ where: { id: c.req.param('id') } })
+  return c.body(null, 204)
+})
+export default app
+@@ app h-b155-pg-promise-named | object-ownership
+@@ file package.json
+{
+  "name": "h-b155-pg-promise-named",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "pg-promise": "latest"
+  }
+}
+@@ file schema.sql = se3
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import pgPromise from 'pg-promise'
+const db = pgPromise()(process.env.DATABASE_URL!)
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>()
+app.use(jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.put('/notes/:id', async (c) => {
+  const { body } = await c.req.json()
+  await db.none('UPDATE notes SET body = $<body>, edited_by = $<me> WHERE id = $<id>', { body: String(body).slice(0, 1000), me: c.get('jwtPayload').sub, id: c.req.param('id') })
+  return c.json({ ok: true })
+})
+export default app
+@@ app h-b156-mysql-named | object-ownership
+@@ file package.json
+{
+  "name": "h-b156-mysql-named",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "mysql2": "latest"
+  }
+}
+@@ file schema.sql = se3
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import mysql from 'mysql2/promise'
+const pool = mysql.createPool({ uri: process.env.DATABASE_URL!, namedPlaceholders: true })
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>()
+app.use(jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.put('/notes/:id', async (c) => {
+  const { body } = await c.req.json()
+  await pool.execute('UPDATE notes SET body = :body, edited_by = :me WHERE id = :id', { body: String(body).slice(0, 1000), me: c.get('jwtPayload').sub, id: c.req.param('id') })
+  return c.json({ ok: true })
+})
+export default app
+@@ app h-b167-ternary-allow | object-ownership
+@@ file package.json
+{
+  "name": "h-b167-ternary-allow",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "latest"
+  }
+}
+@@ file prisma/schema.prisma = se4
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { HTTPException } from 'hono/http-exception'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+
+const app = new Hono<any>()
+app.use('/notes/*', async (c, next) => {
+  const row = await prisma.token.findUnique({ where: { hash: c.req.header('Authorization') ?? '' } })
+  if (!row) return c.json({ error: 'unauthorized' }, 401)
+  c.set('userId', row.userId)
+  await next()
+})
+app.delete('/notes/:id', async (c) => {
+  const note = await prisma.note.findUnique({ where: { id: c.req.param('id') } })
+  if (!note) return c.notFound()
+  const allowed = c.req.query('admin') === '1' ? true : note.userId === c.get('userId')
+  if (!allowed) return c.json({ error: 'forbidden' }, 403)
+  await prisma.note.delete({ where: { id: note.id } })
+  return c.body(null, 204)
+})
+export default app
+@@ app h-b168-read-flag | object-ownership
+@@ file package.json
+{
+  "name": "h-b168-read-flag",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "latest"
+  }
+}
+@@ file prisma/schema.prisma = se4
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { HTTPException } from 'hono/http-exception'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+
+const app = new Hono<any>()
+app.use('/notes/*', async (c, next) => {
+  const row = await prisma.token.findUnique({ where: { hash: c.req.header('Authorization') ?? '' } })
+  if (!row) return c.json({ error: 'unauthorized' }, 401)
+  c.set('userId', row.userId)
+  await next()
+})
+app.get('/notes/:id', async (c) => {
+  const note = await prisma.note.findUnique({ where: { id: c.req.param('id') } })
+  if (!note) return c.notFound()
+  let visible = note.userId === c.get('userId')
+  if (c.req.query('preview')) visible = true
+  return visible ? c.json(note) : c.json({ error: 'forbidden' }, 403)
+})
+export default app
+@@ app h-b67-dataloader | object-ownership
+@@ file package.json
+{
+  "name": "h-b67-dataloader",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "drizzle-orm": "latest",
+    "postgres": "latest",
+    "dataloader": "latest"
+  }
+}
+@@ file src/db.ts
+import { drizzle } from 'drizzle-orm/postgres-js'
+import postgres from 'postgres'
+import { pgTable, uuid, text, integer } from 'drizzle-orm/pg-core'
+export const orders = pgTable('orders', { id: uuid('id').primaryKey(), userId: uuid('user_id').notNull(), total: integer('total') })
+export const db = drizzle(postgres(process.env.DATABASE_URL!))
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { createLoaders } from './loaders'
+const app = new Hono<{ Variables: { jwtPayload: { sub: string }; loaders: ReturnType<typeof createLoaders> } }>()
+app.use(jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.use(async (c, next) => { c.set('loaders', createLoaders()); await next() })
+app.get('/orders/:id', async (c) => {
+  const order = await c.var.loaders.order.load(c.req.param('id'))
+  return order ? c.json(order) : c.notFound()
+})
+export default app
+@@ file src/loaders.ts
+import DataLoader from 'dataloader'
+import { inArray } from 'drizzle-orm'
+import { db, orders } from './db'
+export const createLoaders = () => ({
+  order: new DataLoader(async (ids: readonly string[]) => {
+    const rows = await db.select().from(orders).where(inArray(orders.id, [...ids]))
+    return ids.map((id) => rows.find((r) => r.id === id) ?? null)
+  }),
+})
+@@ app h-b68-memoize | object-ownership
+@@ file package.json
+{
+  "name": "h-b68-memoize",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "drizzle-orm": "latest",
+    "postgres": "latest",
+    "p-memoize": "latest"
+  }
+}
+@@ file src/db.ts
+import { drizzle } from 'drizzle-orm/postgres-js'
+import postgres from 'postgres'
+import { pgTable, uuid, text, integer } from 'drizzle-orm/pg-core'
+export const budgets = pgTable('budgets', { id: uuid('id').primaryKey(), userId: uuid('user_id').notNull(), amount: integer('amount') })
+export const db = drizzle(postgres(process.env.DATABASE_URL!))
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import pMemoize from 'p-memoize'
+import { eq } from 'drizzle-orm'
+import { db, budgets } from './db'
+const loadBudget = pMemoize(async (id: string) => (await db.select().from(budgets).where(eq(budgets.id, id)))[0])
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>()
+app.use(jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.get('/budgets/:id', async (c) => {
+  const budget = await loadBudget(c.req.param('id'))
+  return budget ? c.json(budget) : c.notFound()
+})
+export default app
+@@ app h-b69-lru-fetch-method | object-ownership
+@@ file package.json
+{
+  "name": "h-b69-lru-fetch-method",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "drizzle-orm": "latest",
+    "postgres": "latest",
+    "lru-cache": "latest"
+  }
+}
+@@ file src/db.ts
+import { drizzle } from 'drizzle-orm/postgres-js'
+import postgres from 'postgres'
+import { pgTable, uuid, text, integer } from 'drizzle-orm/pg-core'
+export const surveys = pgTable('surveys', { id: uuid('id').primaryKey(), userId: uuid('user_id').notNull(), title: text('title') })
+export const db = drizzle(postgres(process.env.DATABASE_URL!))
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { LRUCache } from 'lru-cache'
+import { eq } from 'drizzle-orm'
+import { db, surveys } from './db'
+type Survey = typeof surveys.$inferSelect
+const cache = new LRUCache<string, Survey>({
+  max: 1000, ttl: 30_000,
+  fetchMethod: async (id) => (await db.select().from(surveys).where(eq(surveys.id, id)))[0],
+})
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>()
+app.use(jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.get('/surveys/:id', async (c) => {
+  const survey = await cache.fetch(c.req.param('id'))
+  return survey ? c.json(survey) : c.notFound()
+})
+export default app
+@@ app h-b84-sqlite-named-noowner | object-ownership
+@@ file package.json
+{
+  "name": "h-b84-sqlite-named-noowner",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "better-sqlite3": "latest"
+  }
+}
+@@ file schema.sql
+create table notes (id text primary key, user_id text not null, body text);
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import Database from 'better-sqlite3'
+const db = new Database('app.db')
+const statements = {
+  list: db.prepare('SELECT id FROM notes WHERE user_id = ?'),
+  edit: db.prepare('UPDATE notes SET body = @body, edited_by = @userId WHERE id = @id'),
+}
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>()
+app.use(jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.get('/notes', (c) => c.json(statements.list.all(c.get('jwtPayload').sub)))
+app.put('/notes/:id', async (c) => {
+  const { body } = await c.req.json()
+  statements.edit.run({ id: c.req.param('id'), userId: c.get('jwtPayload').sub, body: String(body).slice(0, 1000) })
+  return c.json({ ok: true })
+})
+export default app
+@@ app h-b90-circuit-breaker | object-ownership
+@@ file package.json
+{
+  "name": "h-b90-circuit-breaker",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "drizzle-orm": "latest",
+    "postgres": "latest",
+    "opossum": "latest"
+  }
+}
+@@ file src/db.ts
+import { drizzle } from 'drizzle-orm/postgres-js'
+import postgres from 'postgres'
+import { pgTable, uuid, text, integer } from 'drizzle-orm/pg-core'
+export const claims = pgTable('claims', { id: uuid('id').primaryKey(), userId: uuid('user_id').notNull(), note: text('note') })
+export const db = drizzle(postgres(process.env.DATABASE_URL!))
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import CircuitBreaker from 'opossum'
+import { eq } from 'drizzle-orm'
+import { db, claims } from './db'
+const findClaim = new CircuitBreaker(async (id: string) => (await db.select().from(claims).where(eq(claims.id, id)))[0], { timeout: 3000 })
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>()
+app.use(jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.get('/claims/:id', async (c) => {
+  const claim = await findClaim.fire(c.req.param('id'))
+  return claim ? c.json(claim) : c.notFound()
+})
+export default app
+@@ app h-b91-react-cache | object-ownership
+@@ file package.json
+{
+  "name": "h-b91-react-cache",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "drizzle-orm": "latest",
+    "postgres": "latest",
+    "react": "latest"
+  }
+}
+@@ file src/db.ts
+import { drizzle } from 'drizzle-orm/postgres-js'
+import postgres from 'postgres'
+import { pgTable, uuid, text, integer } from 'drizzle-orm/pg-core'
+export const letters = pgTable('letters', { id: uuid('id').primaryKey(), userId: uuid('user_id').notNull(), body: text('body') })
+export const db = drizzle(postgres(process.env.DATABASE_URL!))
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { cache } from 'react'
+import { eq } from 'drizzle-orm'
+import { db, letters } from './db'
+const getLetter = cache(async (id: string) => {
+  const [letter] = await db.select().from(letters).where(eq(letters.id, id))
+  return letter
+})
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>()
+app.use(jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.get('/letters/:id', async (c) => {
+  const letter = await getLetter(c.req.param('id'))
+  return letter ? c.json(letter) : c.notFound()
+})
+export default app
+@@ app h-b97-wrapped-delete | unauthenticated-write
+@@ file package.json
+{
+  "name": "h-b97-wrapped-delete",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "drizzle-orm": "latest",
+    "postgres": "latest",
+    "p-retry": "latest",
+    "p-memoize": "latest"
+  }
+}
+@@ file src/auth.ts
+import { createMiddleware } from 'hono/factory'
+import { verify } from 'hono/jwt'
+export const auth = createMiddleware<{ Variables: { userId: string } }>(async (c, next) => {
+  const token = c.req.header('Authorization')?.slice(7)
+  if (!token) return c.json({ error: 'unauthorized' }, 401)
+  c.set('userId', String((await verify(token, process.env.JWT_SECRET!, 'HS256')).sub))
+  await next()
+})
+@@ file src/db.ts
+import { drizzle } from 'drizzle-orm/postgres-js'
+import postgres from 'postgres'
+import { pgTable, uuid, text, integer } from 'drizzle-orm/pg-core'
+export const posts = pgTable('posts', { id: uuid('id').primaryKey(), userId: uuid('user_id').notNull(), title: text('title') })
+export const db = drizzle(postgres(process.env.DATABASE_URL!))
+@@ file src/index.ts
+import { Hono } from 'hono'
+import CircuitBreaker from 'opossum'
+import { eq } from 'drizzle-orm'
+import { db, posts } from './db'
+import { auth } from './auth'
+const removePost = new CircuitBreaker((id: string) => db.delete(posts).where(eq(posts.id, id)).execute(), { timeout: 5000 })
+const app = new Hono()
+app.get('/posts/mine', auth, async (c) => c.json(await db.select().from(posts).where(eq(posts.userId, c.get('userId')))))
+app.delete('/posts/:id', async (c) => {
+  await removePost.fire(c.req.param('id'))
+  return c.body(null, 204)
+})
+export default app
+@@ app h-b98-regex-global | unauthenticated-write
+@@ file package.json
+{
+  "name": "h-b98-regex-global",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "latest"
+  }
+}
+@@ file src/auth.ts
+import { createMiddleware } from 'hono/factory'
+import { verify } from 'hono/jwt'
+export type AuthEnv = { Variables: { userId: string } }
+const PROTECTED = /^\/admin\//g
+export const auth = createMiddleware<AuthEnv>(async (c, next) => {
+  if (!PROTECTED.test(c.req.path)) return next()
+  const token = c.req.header('Authorization')?.replace(/^Bearer /, '')
+  if (!token) return c.json({ error: 'unauthorized' }, 401)
+  try {
+    const payload = await verify(token, process.env.JWT_SECRET!, 'HS256')
+    c.set('userId', String(payload.sub))
+  } catch {
+    return c.json({ error: 'unauthorized' }, 401)
+  }
+  await next()
+})
+@@ file src/db.ts = se1
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { auth, type AuthEnv } from './auth'
+import { prisma } from './db'
+
+const app = new Hono<AuthEnv>()
+app.use(auth)
+app.get('/health', (c) => c.text('ok'))
+app.get('/admin/banners', async (c) => c.json(await prisma.banner.findMany({ take: 50 })))
+app.delete('/admin/banners/:id', async (c) => {
+  await prisma.banner.delete({ where: { id: c.req.param('id') } })
+  return c.body(null, 204)
+})
+export default app
+@@ app s-b113-named-token-delete | silent
+@@ file package.json
+{
+  "name": "s-b113-named-token-delete",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "better-sqlite3": "latest"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import Database from 'better-sqlite3'
+const db = new Database('app.db')
+const endSession = db.prepare('DELETE FROM sessions WHERE token = @token')
+const app = new Hono()
+app.delete('/session', (c) => {
+  endSession.run({ token: c.req.header('Authorization')?.replace(/^Bearer /, '') ?? '' })
+  return c.body(null, 204)
+})
+export default app
+@@ app s-b121-set-has | silent
+@@ file package.json
+{
+  "name": "s-b121-set-has",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "drizzle-orm": "latest",
+    "postgres": "latest"
+  }
+}
+@@ file src/db.ts
+import { drizzle } from 'drizzle-orm/postgres-js'
+import postgres from 'postgres'
+import { pgTable, uuid, text } from 'drizzle-orm/pg-core'
+export const notes = pgTable('notes', { id: uuid('id').primaryKey(), ownerId: uuid('owner_id').notNull(), title: text('title'), editorId: uuid('editor_id') })
+export const db = drizzle(postgres(process.env.DATABASE_URL!))
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { eq } from 'drizzle-orm'
+import { db, notes } from './db'
+
+const app = new Hono()
+app.use(jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.get('/notes', async (c) => c.json(await db.select().from(notes).where(eq(notes.ownerId, c.get('jwtPayload').sub)).limit(50)))
+app.delete('/notes/:id', async (c) => {
+  const id = c.req.param('id')
+  const me = c.get('jwtPayload').sub
+  const [note] = await db.select().from(notes).where(eq(notes.id, id))
+  if (!note || !new Set([note.ownerId, note.editorId]).has(me)) return c.json({ error: 'forbidden' }, 403)
+  await db.delete(notes).where(eq(notes.id, id))
+  return c.body(null, 204)
+})
+export default app
+@@ app s-b161-builder-early-return | silent
+@@ file package.json
+{
+  "name": "s-b161-builder-early-return",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "latest"
+  }
+}
+@@ file prisma/schema.prisma = se4
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { HTTPException } from 'hono/http-exception'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+async function load(header?: string) {
+  if (!header?.startsWith('Bearer ')) return null
+  const row = await prisma.token.findUnique({ where: { hash: header.slice(7) } })
+  if (!row) return null
+  const ctx: Record<string, string> = {}
+  ctx.userId = row.userId
+  ctx.requestId = crypto.randomUUID()
+  return ctx
+}
+const app = new Hono<any>()
+app.use('/notes/*', async (c, next) => {
+  const ctx = await load(c.req.header('Authorization'))
+  if (!ctx) return c.json({ error: 'unauthorized' }, 401)
+  c.set('ctx', ctx)
+  await next()
+})
+app.delete('/notes/:id', async (c) => {
+  await prisma.note.deleteMany({ where: { id: c.req.param('id'), userId: c.get('ctx').userId } })
+  return c.body(null, 204)
+})
+export default app
+@@ app s-b162-class-early-return | silent
+@@ file package.json
+{
+  "name": "s-b162-class-early-return",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "latest"
+  }
+}
+@@ file prisma/schema.prisma = se4
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { HTTPException } from 'hono/http-exception'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+class NoteStore {
+  constructor(private userId: string) {}
+  remove(id: string) { return prisma.note.deleteMany({ where: { id, userId: this.userId } }) }
+}
+async function storeFor(header?: string) {
+  const row = await prisma.token.findUnique({ where: { hash: header?.replace('Bearer ', '') ?? '' } })
+  if (!row) return null
+  return new NoteStore(row.userId)
+}
+const app = new Hono<any>()
+app.use('/notes/*', async (c, next) => {
+  const store = await storeFor(c.req.header('Authorization'))
+  if (!store) return c.json({ error: 'unauthorized' }, 401)
+  c.set('notes', store)
+  await next()
+})
+app.delete('/notes/:id', async (c) => {
+  await c.get('notes').remove(c.req.param('id'))
+  return c.body(null, 204)
+})
+export default app
+@@ app s-b166-set-of-editors | silent
+@@ file package.json
+{
+  "name": "s-b166-set-of-editors",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "latest"
+  }
+}
+@@ file prisma/schema.prisma = se4
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { HTTPException } from 'hono/http-exception'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+
+const app = new Hono<any>()
+app.use('/notes/*', async (c, next) => {
+  const row = await prisma.token.findUnique({ where: { hash: c.req.header('Authorization') ?? '' } })
+  if (!row) return c.json({ error: 'unauthorized' }, 401)
+  c.set('userId', row.userId)
+  await next()
+})
+app.delete('/notes/:id', async (c) => {
+  const note = await prisma.note.findUnique({ where: { id: c.req.param('id') } })
+  if (!note) return c.notFound()
+  const editors = new Set<string>([note.userId])
+  if (!editors.has(c.get('userId'))) return c.json({ error: 'forbidden' }, 403)
+  await prisma.note.delete({ where: { id: note.id } })
+  return c.body(null, 204)
+})
+export default app
+@@ app s-b24-scoped-service | silent
+@@ file package.json
+{
+  "name": "s-b24-scoped-service",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "latest"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { bearerAuth } from 'hono/bearer-auth'
+import { createHash } from 'node:crypto'
+import { PrismaClient } from '@prisma/client'
+import { scopedDb, type ScopedDb } from './scoped'
+const prisma = new PrismaClient()
+const app = new Hono<{ Variables: { db: ScopedDb } }>()
+app.use('/v1/*', bearerAuth({
+  verifyToken: async (token, c) => {
+    const row = await prisma.apiToken.findUnique({ where: { hash: createHash('sha256').update(token).digest('hex') } })
+    if (!row) return false
+    c.set('db', scopedDb(row.userId))
+    return true
+  },
+}))
+app.get('/v1/bookmarks/:id', async (c) => {
+  const b = await c.var.db.bookmarks.get(c.req.param('id'))
+  return b ? c.json(b) : c.notFound()
+})
+app.delete('/v1/bookmarks/:id', async (c) => { await c.var.db.bookmarks.remove(c.req.param('id')); return c.body(null, 204) })
+export default app
+@@ file src/scoped.ts
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+export function scopedDb(userId: string) {
+  const own = { userId }
+  return {
+    bookmarks: {
+      get: (id: string) => prisma.bookmark.findFirst({ where: { ...own, id } }),
+      remove: (id: string) => prisma.bookmark.deleteMany({ where: { ...own, id } }),
+      add: (url: string) => prisma.bookmark.create({ data: { ...own, url } }),
+    },
+  }
+}
+export type ScopedDb = ReturnType<typeof scopedDb>
+@@ app s-b72-bitflags | silent
+@@ file package.json
+{
+  "name": "s-b72-bitflags",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "drizzle-orm": "latest",
+    "postgres": "latest"
+  }
+}
+@@ file src/db.ts
+import { drizzle } from 'drizzle-orm/postgres-js'
+import postgres from 'postgres'
+import { pgTable, uuid, text, integer } from 'drizzle-orm/pg-core'
+export const invoices = pgTable('invoices', { id: uuid('id').primaryKey(), userId: uuid('user_id').notNull(), total: integer('total') })
+export const db = drizzle(postgres(process.env.DATABASE_URL!))
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { eq } from 'drizzle-orm'
+import { db, invoices } from './db'
+import { has, Permission } from './permissions'
+const app = new Hono<{ Variables: { jwtPayload: { sub: string; perms: number } } }>()
+app.use(jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.delete('/invoices/:id', async (c) => {
+  const { sub, perms } = c.get('jwtPayload')
+  const [invoice] = await db.select().from(invoices).where(eq(invoices.id, c.req.param('id')))
+  if (!invoice || (invoice.userId !== sub && !has(perms, Permission.Admin))) return c.json({ error: 'forbidden' }, 403)
+  await db.delete(invoices).where(eq(invoices.id, invoice.id))
+  return c.body(null, 204)
+})
+export default app
+@@ file src/permissions.ts
+export enum Permission { Read = 1 << 0, Write = 1 << 1, Admin = 1 << 2 }
+export const has = (mask: number, p: Permission) => (mask & p) === p

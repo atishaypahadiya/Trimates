@@ -101,7 +101,7 @@ export class FastifyModel {
       if (!path.length || path.length === 1 && ['default', 'fastify', 'Fastify'].includes(path[0])) return this.keep('fastify', () => nat('fastify', (e, [o], node) => this.make(e, o, node, 'Fastify', this.versionOf(e)), { props: new Map(), maker: true }));
       return null;
     }
-    if (spec === 'fastify-plugin' && path.length < 2) return this.keep('fp', () => nat('fp', (e, [f, o], n) => (o && isTrue(settled(o.k === 'c' ? UNDEF : e.member(settled(o), 'encapsulate', n, true))) ? f ?? UNDEF : this.open(f ?? UNDEF))));
+    if (spec === 'fastify-plugin' && path.length < 2) return this.keep('fp', () => nat('fp', (e, [f, o], n) => (o && isTrue(settled(o.k === 'c' ? UNDEF : e.member(settled(o), 'encapsulate', n, true))) ? f ?? UNDEF : Object.assign(this.open(f ?? UNDEF), this.metaOf(e, o)))));
     const plugin = pluginOf(spec, path, this);
     return plugin ? this.keep(`${spec}:${path.join('.')}`, () => plugin) : null;
   }
@@ -111,6 +111,11 @@ export class FastifyModel {
     const sent = this.now && ev.trace && ev.trail.slice(p.from).find((t) => t.map === this.now.out && t.key === SENT);
     if (!sent) return;
     if (sent.had) ev.put(sent.map, SENT, sent.old); else ev.cut(sent.map, SENT);
+  }
+  metaOf(ev, o) {
+    const of = (k) => { const v = o && settled(o).k === 'obj' ? settled(settled(o).props.get(k) ?? UNDEF) : UNDEF; return v; };
+    const needs = of('dependencies');
+    return o ? { called: isStr(of('name')) ? of('name').v : null, needs: needs.k === 'arr' ? needs.items.map(settled).filter(isStr).map((v) => v.v) : [] } : {};
   }
   open(f) { const v = settled(f); return v.k === 'c' ? v : { ...v, id: undefined, memo: undefined, opens: true }; }
 
@@ -141,7 +146,7 @@ export class FastifyModel {
   // Plugins that no code in the project registers. The one that
   // `fastify start app.js` names is the app itself; what another adds is
   // somewhere below a prefix and hooks that nobody can see.
-  starts(ev, own, outside) {
+  starts(ev, own, outside, how) {
     const main = ({ file }) => {
       const mod = ev.files.get(file);
       const f = mod?.program && settled(ev.exported(mod, 'default') ?? mod.cjs?.props.get('exports') ?? UNDEF);
@@ -155,8 +160,8 @@ export class FastifyModel {
       this.drain(ev, app.core);
     });
     const all = own.map(main).filter(Boolean);
-    for (const p of all) if (!ev.ran.has(p.f.node) && startedBy(ev.root, p.file)) run(p, 'cli');
-    for (const p of all) if (!ev.ran.has(p.f.node)) run(p, 'given', `the plugin in ${p.file} adds it, and nothing in the project was found to register that plugin`);
+    if (how === 'cli') for (const p of all) if (!ev.ran.has(p.f.node) && startedBy(ev.root, p.file)) run(p, 'cli');
+    if (how === 'given') for (const p of all) if (!ev.ran.has(p.f.node)) run(p, 'given', `the plugin in ${p.file} adds it, and nothing in the project was found to register that plugin`);
   }
 
   // What only starting the server would load.
@@ -624,6 +629,9 @@ export class FastifyModel {
     this.guarded(ev, c, route, core, true, true, () => {
       const socket = isTrue(settled(this.option(ev, route.opts, 'websocket')));
       if (socket) ev.trace.socket = true;
+      // Beside the handler, for whoever asks for a socket on the same path.
+      const other = settled(this.option(ev, route.opts, 'wsHandler'));
+      if (other.k === 'fn') ev.ways([{ run: () => { ev.awaited(ev.call(other, [this.socket(c), c.request], route.node, this.appOf(c.inst))); return null; } }, { run: null }]);
       const r = settled(ev.awaited(ev.call(h, socket ? [this.socket(c), c.request] : [c.request, c.reply], route.node, this.appOf(c.inst))));
       if (socket) return;
       const sent = c.out.get(SENT);
@@ -643,6 +651,7 @@ export class FastifyModel {
     for (const k of ['on', 'once']) ws.memo.set(k, nat(k, on((v) => v)));
     ws.memo.set('addEventListener', nat('addEventListener', on((v) => obj([['data', v]]))));
     ws.memo.set('socket', ws);
+    ws.hears = (e, f, n) => on((v) => obj([['data', v]]))(e, [con('message'), f], n);
     return ws;
   }
 
@@ -707,6 +716,7 @@ export class FastifyModel {
   requestMember(ev, c, k, node) {
     if (k === null) return x({ name: null, recv: c.request });
     if (c.vars.has(k)) return c.vars.get(k);
+    if (k === 'id') return x({ name: 'id', recv: c.request, anew: true });
     if (k === 'getDecorator') return nat(k, (e, [name], n) => (isStr(name) ? this.requestMember(e, c, name.v, n) : x({ name: k, call: true })));
     if (k === 'setDecorator') return nat(k, (e, [name, v], n) => { if (isStr(name)) this.set(c.request, name.v, v ?? UNDEF, e, n); return UNDEF; });
     const own = REQUEST_MEMBERS[k]?.({ ev, model: this, web: this.web, c, node });
@@ -834,6 +844,7 @@ export class FastifyModel {
   set(o, k, v, ev, node) {
     // plugin[Symbol.for('skip-override')] = true
     if (['fn', 'nat'].includes(o.k) && (k === '@@for skip-override' || k === null && /skip-override/.test(ev.stack.at(-1)?.mod.text?.slice(node?.left?.start ?? 0, node?.left?.end ?? 0) ?? ''))) { o.opens = true; return true; }
+    if (o.k === 'x' && o.hears && k === 'onmessage') { o.hears(ev, v, node); return true; }
     if (o.k === 'freq') { if (k !== null) { ev.put(o.c.vars, k, settled(v)); ev.emit('var', node, { key: k, v }); } return true; }
     if (o.k === 'freply') { if (k !== null) ev.put(o.c.out, k === 'statusCode' ? STATUS : `:${k}`, settled(v)); return true; }
     if (o.k === 'app' && o.fw === 'fastify' && k !== null) { ev.put(o.inst.held, k, settled(v)); return true; }

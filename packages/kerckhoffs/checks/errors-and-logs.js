@@ -208,7 +208,7 @@ function leakOf(body, facts) {
       if (v.each) { const l = walk(v.each, known, depth + 1); if (l) return l; continue; }
       if (v.err) { if (!raised(known, v) || known.some((f) => f.inst === v && f.t && outspoken.has(f.of))) return v.name && v.name !== 'err' ? v.name : 'the caught error'; continue; }
       if (v.when || YES_NO.has(v.name)) continue;
-      if (v.call && !v.pure && /serialize|inspect|stringify|format|toJSON|toString|^encode$/i.test(v.name ?? '')) { const e = (v.args ?? []).find((a) => a.err && !a.recv?.err) ?? (v.name === 'encode' ? (v.args ?? []).map((a) => walk(a, known, depth + 1)).find(Boolean) : null); if (typeof e === 'string') return e; if (e && !raised(known, e)) return e.name && e.name !== 'err' ? e.name : 'the caught error'; }
+      if (v.call && !v.pure && /serialize|inspect|stringify|format|toJSON|toString|^encode$/i.test(v.name ?? '')) { const e = (v.args ?? []).find((a) => a.err && !a.recv?.err) ?? (/^(?:encode|format|inspect)$/.test(v.name) ? (v.args ?? []).map((a) => walk(a, known, depth + 1)).find(Boolean) : null); if (typeof e === 'string') return e; if (e && !raised(known, e)) return e.name && e.name !== 'err' ? e.name : 'the caught error'; }
       if (v.tagged || v.jsx) { for (const p of [...v.args ?? [], ...v.deps ?? []]) { const l = walk(p, known, depth + 1); if (l) return l; } continue; }
       // [err.name, err.message].join(': '), err.message.split('\n')[0]
       const cut = v.recv?.name === 'split' ? v.recv : v.name === 'split' ? v : null;

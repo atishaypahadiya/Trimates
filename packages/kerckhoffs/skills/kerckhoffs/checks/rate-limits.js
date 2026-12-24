@@ -157,6 +157,8 @@ function asksToGuess(trace) {
   if (accesses(trace).some(({ op }) => inAuth(op) && (op.sql && /\bcrypt\s*\(/i.test(op.sql) || filters(op).some((v) => find(v, (w) => typed(w) && CODE.test(w.src.path.at(-1)), opaque))))) return true;
   if (operations(trace).some(({ e }) => e.v.name === 'timingSafeEqual' && (e.v.args ?? []).some((a) => find(a, (w) => typed(w) && CODE.test(w.src.path.at(-1)), () => false)) && e.v.args.some((a) => find(a, (w) => !!dataOp(w), () => false)))) return true;
   if (operations(trace).some(({ e }) => /^(?:compare|compareSync|verify|(?:argon2|bcrypt|scrypt)Verify|verifyPassword|timingSafeEqual|check|checkDelta|validate)$/.test(e.v.name ?? '') && (e.v.args ?? []).some((a) => find(a, (w) => typed(w) && (/pass|pwd|pin/i.test(w.src.path.at(-1)) || /otp|speakeasy/i.test(specOf(e.v) ?? '')))))) return true;
+  // bcrypt.compare(code, row.codeHash)
+  if (operations(trace).some(({ e }) => /^(?:compare|compareSync|verify)$/.test(e.v.name ?? '') && (e.v.args ?? []).some((a) => find(a, (w) => typed(w) && CODE.test(w.src.path.at(-1)), () => false)) && e.v.args.some((a) => find(a, (w) => !!dataOp(w), () => false)))) return true;
   // User.authenticate(email, password), whose code is a model's own.
   if (operations(trace).some(({ e }) => /^(?:authenticate|log_?in|sign_?in|(?:check|verify|validate|compare|match)_?(?:password|credentials|user|login))$/i.test(e.v.name ?? '') && !SIGN_IN.test(specOf(e.v) ?? '') && (e.v.args ?? []).some((a) => find(a, (w) => typed(w) && /pass|pwd|pin/i.test(w.src.path.at(-1)), () => false)))) return true;
   // row.code !== code, the row being the one kept for that address.
@@ -253,7 +255,8 @@ function judgeRoutes(root, push, notes, openAuth, unused) {
     if (!isAuth(r)) return false;
     const all = operations(r.trace);
     // What a limit has to stand before: the comparison, or else the write.
-    const own = all.filter(({ e }) => e.own);
+    // A password looked at in the route's own hook comes before what follows it.
+    const own = all.filter(({ e }) => e.own || e.mine);
     const work = own.find(({ e }) => (/^(?:compare|compareSync|verify\w*|timingSafeEqual)$/.test(e.v.name ?? '') || /^check(?:Delta)?$/.test(e.v.name ?? '') && (e.v.args ?? []).some(isTyped)) && !/captcha|turnstile/i.test(specOf(e.v) ?? '')) ?? own.find(({ op }) => op?.write && !/attempt|limit/i.test(op.table ?? '') && !strikes(op) && !/\bset\b[^;]*attempts?\w*\s*=\s*\w*attempts?\w*\s*\+/i.test(op.sql ?? '')) ?? own.findLast(({ e, op }) => op || CREDENTIAL_WORK.test(e.v.name ?? ''));
     const managed = all.find(({ e, op }) => !op && (SIGN_IN.test(specOf(e.v) ?? '') || /cognito/.test(specOf(e.v) ?? '')) && !/firestore|storage|database|messaging/.test(specOf(e.v)) && !chain(e.v).some((l) => l.name === 'api'));
     const facts = work?.e.facts ?? meetAll(answers(r.trace).map((e) => e.facts));
@@ -330,7 +333,7 @@ function judgeRoutes(root, push, notes, openAuth, unused) {
   each('limiter-unmounted', () => {}, (found, open) => {
     const used = tried(found);
     const told = new Set();
-    for (const l of found.web.limiters) {
+    for (const l of found.web?.limiters ?? []) {
       if (told.has(`${l.file}:${l.line}`)) continue;
       if (l.at ? found.web.used.has(l.at) : l.made ? used.has(l.made) : l.options?.k !== 'obj' || found.web.limited.has(l.options)) continue;
       if (found.unread.length || unused.some((d) => d.file === l.file && Math.abs(d.line - l.line) < 2)) continue;
@@ -407,7 +410,7 @@ const usedByApps = (root) => {
 // new value of it is a fresh allowance. A sign-in is counted by the account
 // it is for, which its body names; anything else counted that way is not.
 const ACCOUNT = /mail|user|login|phone|account|name|identifier|handle|number/i;
-const sentAs = (w) => (['body', 'query'].includes(w.src?.in) && w.src.path.length ? `${w.src.in}:${w.src.path.join('.')}` : null);
+const sentAs = (w) => (['body', 'query', 'param'].includes(w.src?.in) && w.src.path.length ? `${w.src.in}:${w.src.path.join('.')}` : null);
 // What the row a guess is tried against is found by: another studentId is
 // another account, and its own allowance. The guess itself is no such thing.
 function askedFor(trace) {
@@ -431,7 +434,9 @@ function spoofable(key, { cloudflare, sets = () => false, anyone, known = false,
   const whole = !(key.k === 'tpl' && key.parts.filter((p) => typeof p !== 'string').length > 1) && key.k !== 'arr';
   const chosen = (w) => w.k === 'x' && !w.verified && !oneOf(w) && !(w.cred && known) && !settledBy(w, facts) && !asks?.has(sentAs(w)) && (w.src?.in === 'url' && !w.src.path.length || looks && !!w.path || w.src?.in === 'header' && !(COOKIE.test(w.src.path[0] ?? '') && known) && !sets(w.src.path[0] ?? '')
     || w.src?.in === 'cookie' && !known && !w.signed
-    || ['body', 'query'].includes(w.src?.in) && (anyone || joins && whole && /mail|phone|user/i.test(w.src.path.at(-1) ?? '') || !!w.src.path.length && !(ACCOUNT.test(w.src.path.at(-1)) && !/^(?:device|client|browser|app|platform|session)/i.test(w.src.path.at(-1))) && !(own && /challenge|request|session|attempt/i.test(w.src.path.at(-1))))
+    // login:${kioskId}, where the account is found by the email.
+    || w.src?.in === 'param' && known === false && !!asks?.size
+    || ['body', 'query'].includes(w.src?.in) && (anyone || asks?.size > 0 && ACCOUNT.test(w.src.path.at(-1) ?? '') && [...asks].some((k) => k.startsWith('body:') && ACCOUNT.test(k)) || !w.src.path.length && !!asks?.size || joins && whole && /mail|phone|user/i.test(w.src.path.at(-1) ?? '') || !!w.src.path.length && !(ACCOUNT.test(w.src.path.at(-1)) && !/^(?:device|client|browser|app|platform|session)/i.test(w.src.path.at(-1))) && !(own && /challenge|request|session|attempt/i.test(w.src.path.at(-1))))
     || anyone && (whole && !known || looks) && w.src?.in === 'param');
   const parts = (v) => (v.k === 'tpl' ? v.parts.filter((p) => typeof p !== 'string') : v.k === 'obj' ? [...v.props.values()] : v.k === 'arr' ? v.items : null);
   const walk = (value, depth) => {

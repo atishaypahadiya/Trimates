@@ -25,14 +25,15 @@ import { jsFiles, readJs, routesIn } from '../lib/routes.js';
 import { closing, parts, isName, isPunct, flat } from '../lib/js.js';
 import { perFile } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
-import { judgeApps, found, opaque, place, find, routedByHost } from '../lib/app/judge.js';
+import { dataOp, filters, judgeApps, opens, found, opaque, place, find, routedByHost } from '../lib/app/judge.js';
 import { alts, any, chain, keepEither, reaches, settled, shape, isStr, unfold } from '../lib/app/values.js';
+import { specOf } from '../lib/app/known.js';
 import { checked } from '../lib/extension.js';
 
 export const CHECK = 'ssrf';
 const SOURCES = ['body', 'query', 'params'];
 const HOST_PARTS = /^(?:hostname|host|origin)$/;
-const ADDRESS = /^(?:lookup|resolve|resolve4|resolve6|isPrivate|isPrivateIp|isPrivateIP|isLoopback|isInternal|ipaddr|requestFilteringAgent|ssrfFilter|ssrfAgent|ssrfReqFilter)$/;
+const ADDRESS = /^(?:lookup|resolve|resolve4|resolve6|isPrivate|isPrivateIp|isPrivateIP|isLoopback|isInternal|ipaddr|requestFilteringAgent|useAgent|ssrfFilter|ssrfAgent|ssrfReqFilter)$/;
 const AGENT = /^(?:requestFilteringAgent|ssrfFilter|ssrfAgent|ssrfReqFilter|useAgent)$/;
 
 // Whether tokens a..b mention the request's input or a tainted name.
@@ -181,7 +182,7 @@ function requestOf(v) {
   if (to.k === 'obj' && !to.cred && base && (!to.props.has('url') || relative(settled(to.props.get('url')))) || base && to.k !== 'obj' && (relative(to) || /^ky/.test(spec ?? ''))) to = settled(base);
   // axios.request({ timeout, ...body.request }): the address is in there.
   if (to.k === 'obj' && !to.cred) { const put = to.spread.find((s) => ['body', 'query'].includes(s.src?.in) && !s.computed && !(s.schema?.type === 'object' && s.schema.extra !== 'loose' && !s.schema.fields.has('url'))); to = ['url', 'uri', 'baseURL', 'host', 'hostname'].map((k) => to.props.get(k)).find(Boolean) ?? put; }
-  return to ? { name: [...links.slice(-2)].map((l) => l.name).filter(Boolean).join('.'), to, options, stays: spec === 'undici' && /^(?:request|stream|pipeline)$/.test(v.name ?? '') || /^(?:node:)?https?$/.test(spec ?? '') || links.some((l) => l.name === 'redirects' && l.args?.[0]?.v === 0) } : null;
+  return to ? { name: [...links.slice(-2)].map((l) => l.name).filter(Boolean).join('.'), to, options, stays: spec === 'undici' && !options.some((o) => !!o.props.get('maxRedirections') && o.props.get('maxRedirections').v !== 0) && /^(?:request|stream|pipeline)$/.test(v.name ?? '') || /^(?:node:)?https?$/.test(spec ?? '') || links.some((l) => l.name === 'redirects' && l.args?.[0]?.v === 0) } : null;
 }
 
 const SENT = new Set(['body', 'query', 'param', 'header', 'cookie']);
@@ -263,17 +264,35 @@ function namesHosts(re, onHost) {
   return !!host && !/(?<!\\)\.|\\[SDWPsn]/.test(host) && /\\\.\w+\)*$/.test(host);
 }
 const hostly = (w) => HOST_PARTS.test(w.name ?? '');
-const isHostly = reaches(hostly);
 // new URLPattern({ hostname: '*.cdn.example.com' })
 function namesPattern(p) {
   const host = p.k === 'obj' ? p.props.get('hostname') : isStr(p) ? { k: 'c', v: p.v.match(/^https?:\/\/([^/:?#]+)(?=[/:?#]|$)/)?.[1] } : null;
   return !!host && isStr(host) && /^(?:\*\.)?(?:[\w-]+\.)+[\w-]+$/.test(host.v);
 }
+// src.split('.').pop(), url.split('://')[0]: how it ends or starts, whatever
+// host it names.
+const pieceOf = (w) => {
+  const cut = w.recv?.name === 'split' && w.recv.args?.[0];
+  if (!cut || !(/^(?:pop|shift|at)$/.test(w.name ?? '') || /^\d+$/.test(w.name ?? ''))) return false;
+  const by = isStr(cut) ? cut.v : null;
+  return by === '.' || by === '://' || w.name === 'pop' || by === '/' && w.name !== '2' || by === ':' && !find(w, hostly);
+};
+const namesHost = reaches(hostly, opens);
+const sendsIt = reaches(sent, opens);
+const cutOff = reaches(pieceOf, opens);
+const namesElse = reaches((w) => ELSEWHERE.test(w.name ?? ''), opens);
+// allowed_hosts asked for the host, and a row was there.
+const hostRow = (v) => { const op = v?.k === 'x' && !!v.call && dataOp(v); return (!!op && !op.write || v?.name === 'get' && !!v.recv?.recv?.env) && [...(op ? filters(op) : []), ...(v.name === 'get' ? v.args ?? [] : [])].map(settled).filter(namesHost); };
+const asksRow = reaches((v) => (hostRow(v) || []).length > 0, opens);
+const ofTheirs = (v, near) => (hostRow(v) || []).some(near);
 // Whether a fact holds the host of what about() names to one the app wrote.
 function holdsHost(f, about, edge = true) {
   if (f.is === 'host') return f.ways.every((w) => holdsHost(w.fact, about, edge));
-  const onHost = (q) => isHostly(q) && !!find(q, hostly);
-  const near = (q) => !!q && isSent(q) && !!find(q, about) && (onHost(q) || !find(q, (w) => ELSEWHERE.test(w.name ?? '')));
+  const onHost = namesHost;
+  const holds = about === sent ? sendsIt : (q) => !!find(q, about);
+  const near = (q) => !!q && isSent(q) && !cutOff(q) && (onHost(q) || !namesElse(q)) && holds(q);
+  const row = f.eq ? !f.t && f.eq.some((q) => q.k === 'c' && (q.v === null || q.v === undefined)) && f.eq.find((q) => q.k !== 'c') : f.t && f.v;
+  if (row && asksRow(row) && find(row, (w) => ofTheirs(w, near), () => false)) return true;
   const place = found(f);
   if (place?.recv) return !isSent(place.recv) && (place.args ?? []).some(near);
   if (f.eq) return f.t && [f.eq, [f.eq[1], f.eq[0]]].some(([p, q]) => near(p) && !PARTLY.test(p.name ?? '') && !isSent(q) && (edge || !find(q, (w) => ['url', 'host'].includes(w.src?.in))) && !(q.k === 'c' && !q.v) && (onHost(p) || p.k === 'x' && (!!p.src || !!p.url)));
@@ -294,11 +313,15 @@ function holdsHost(f, about, edge = true) {
 // Asked of every fact that two ways do not share, so the walk that is
 // remembered goes first.
 keepEither('host', (f) => (f.is === 'host' || (f.eq ?? [f.v]).some(isSent) && holdsHost(f, sent) ? { key: f.key, fact: f } : null));
+// mime.lookup(url), path.resolve(dir, name) look at no address.
+const asksAddress = (w) => ADDRESS.test(w.name ?? '') && !(/^(?:lookup|resolve)$/.test(w.name) && /mime|^(?:node:)?path(?:\/|$)|geoip|^(?:upath|pathe)$/.test(specOf(w) ?? ''));
 const PLAIN_NAME = /^\^(?:\[(?:[a-z0-9A-Z_-]|\\w|\\d)+\][*+]?(?:\{[\d,]+\})?)+\$$/;
 const aboutOf = (v) => (w) => w === v || !!w.src && !!v.src && w.src.in === v.src.in && w.src.path.join('.') === v.src.path.join('.');
 // https://docs.example.com${path}, where path was seen to start with a slash:
 // the host is the app's own.
 const onlyPath = ({ v, after }, facts) => !!after && [...facts].some((f) => f.t && !!f.v && alts(f.v).some(({ v: q }) => q.k !== 'c') && alts(f.v).every(({ v: q }) => (q.k === 'c' ? !!q.v : q.name === 'startsWith' && !!q.recv && given(q.recv, aboutOf(v)) && isStr(q.args?.[0]) && /^\//.test(q.args[0].v))));
+// addresses.length > 0: that there are any says nothing of which.
+const asksIfAny = (f) => (f.eq ?? f.v?.deps ?? []).some((q) => !!q && alts(q).some((a) => a.v.name === 'length')) && (f.eq ?? f.v.deps).some((q) => q?.k === 'c');
 // Whether the host was held to a list, or its address looked at, on the way
 // to the request.
 // Off a platform that routes by host name, the Host header is the sender's.
@@ -318,7 +341,7 @@ function checkedHost({ v, slug, path, whole, url }, facts, trace, edge, at) {
     if (holdsHost(f, about, edge)) return true;
     if (whole && f.v?.name === 'test' && f.t && f.v.re && f.v.args?.[0] && given(f.v.args[0], about) && namesPlainly(f.v.re.v)) return true;
     if (slug && f.v?.name === 'test' && f.t && near(f.v) && PLAIN_NAME.test(f.v.re?.v ?? '')) return true;
-    if (!(f.eq && f.eq.some(isStr))) for (const q of f.eq ?? (f.v ? [f.v] : [])) if (q.name !== 'family' && near(q) && find(q, (w) => ADDRESS.test(w.name ?? ''))) return true;
+    if (!(f.eq && f.eq.some(isStr)) && !asksIfAny(f)) for (const q of f.eq ?? (f.v ? [f.v] : [])) if (q.name !== 'family' && near(q) && find(q, asksAddress)) return true;
     if (!f.t) refused += ` ${(f.eq ?? [f.v?.re, ...(f.v?.args ?? [])]).map(text).join(' ')}`;
   }
   // A list of what is refused, when it names every kind of private address.
@@ -327,7 +350,7 @@ function checkedHost({ v, slug, path, whole, url }, facts, trace, edge, at) {
   // decides whether it is.
   const before = trace.events.filter((e) => e.index < at.index);
   return before.some((e) => {
-    if (e.type !== 'call' || !ADDRESS.test(e.v.name ?? '') || !(e.v.args ?? []).some(near)) return false;
+    if (e.type !== 'call' || !asksAddress(e.v) || !(e.v.args ?? []).some(near)) return false;
     if (/agent|filter/i.test(e.v.name)) return true;
     // Looked at only for some requests, and this one is sent for them all.
     const own = new Set([...facts].map((f) => f.key));
@@ -335,7 +358,7 @@ function checkedHost({ v, slug, path, whole, url }, facts, trace, edge, at) {
     const told = new Set([e.v]);
     const from = (q) => !!q && q.name !== 'family' && !!find(q, (w) => told.has(w), () => false);
     for (const o of before) if (o.type === 'call' && !told.has(o.v) && (o.v.args ?? []).some(from)) told.add(o.v);
-    const decides = (f) => f.is === 'each' ? f.held.some(decides) : !(f.eq?.some(isStr) && !f.eq.some((q) => q.call && from(q))) && !(f.v && !f.v.call && !f.v.op && !f.v.args) && (f.eq ?? [f.v]).some(from);
+    const decides = (f) => f.is === 'each' ? f.held.some(decides) : !asksIfAny(f) && !(f.eq?.some(isStr) && !f.eq.some((q) => q.call && from(q))) && !(f.v && !f.v.call && !f.v.op && !f.v.args) && (f.eq ?? [f.v]).some(from);
     // Thrown inside a try whose handler answers: nothing goes on from there.
     const thrown = (trace.raised ?? []).filter((r) => r.index <= at.index && !(at.index >= r.lost));
     const weighed = trace.weighed.some((w) => w.index > e.index && thrown.includes(trace.raised?.[w.next]) && trace.raised[w.next].index - w.index < 3 && w.v.alts.some((q) => [...q.facts].some(decides)));

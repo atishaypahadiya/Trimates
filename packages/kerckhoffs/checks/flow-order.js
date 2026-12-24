@@ -63,7 +63,7 @@ const confirmed = (tokens, from, to) => tokens.slice(from, to + 1).some((t, k, a
 
 const KEEPS = /cart|basket|session|product|listing|alert|newsletter|push|webhook|notification|feed/i;
 // Orders nobody pays for.
-const UNPAID = /(?<![a-z])(?:work|limit|stop|sort|display|re|b)[-_]?orders?|recorders?|(?:dis|re)?charg(?:ers?|ing)|(?:dis|re)charges?/gi;
+const UNPAID = /bookings?[-_]?(?:pages?|links?|types?)|purchase[-_]?(?:requests?|requisitions?)|(?<![a-z])(?:work|limit|stop|sort|display|re|b)[-_]?orders?|recorders?|(?:dis|re)?charg(?:ers?|ing)|(?:dis|re)charges?/gi;
 const SAID = /^(?:success|successful|captured|settled)$/i;
 const ACCESS = /^(?:has_?paid|has_?access|lifetime_?access|is_?(?:pro|premium)|has_?(?:pro|premium))$/i;
 const ADDS = /balance|credits?|coins|tokens/i;
@@ -78,7 +78,7 @@ const word = (q) => (isStr(q) ? q.v.toLowerCase() : q.k === 'c' && q.member && D
 const turned = (v) => { const out = new Set(); find(v, (w) => { if (w.k === 'obj') for (const [k, q] of w.props) if (/^(?:NOT|not|\$not|\$nor|\$ne)$/.test(k)) out.add(settled(q)).add(q); return false; }, () => false); return (w) => out.has(w) || w.k === 'x' && /^(?:not|ne|neq)$/.test(w.name ?? ''); };
 const PAID_FOR = /(?:payment|checkout)s?[-_/]?(?:success|complete|return|callback|confirm)/i;
 const isPaid = (v) => v.name === 'eq' && !!v.args?.some((a) => word(settled(a)) === 'paid') && /payment/i.test(v.args?.[0]?.name ?? '');
-const KEY = /^(?:\w+_)?status$|^\w*Status$|^state$/i;
+const KEY = /^(?:\w+_)?status$|^\w*Status$|^state$|^(?:payment|order|invoice)_?state$/i;
 const PAID_AT = /^(?:paid_?at|purchased_?at)$/i;
 const STAYS = /(?:booking|reservation|appointment|rental|trip|ride)s?$/i;
 const RETURNS = /success|return|complete|confirm|upgrade|thank|callback/i;

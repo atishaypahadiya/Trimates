@@ -10,7 +10,7 @@ import { finding, fingerprint } from '../../core/finding.js';
 import { checked } from '../extension.js';
 import { describe } from '../isolate.js';
 import { apps } from './index.js';
-import { alts, union, chain, idOf, within, shape, isStr, settled, x, keepEither, holdsAny, reaches, waited, untimely, ignored } from './values.js';
+import { alts, union, chain, idOf, within, shape, isStr, settled, x, keepEither, holdsAny, first, reaches, waited, untimely, ignored } from './values.js';
 import { specOf, verifies, HARMLESS } from './known.js';
 
 // What a caller can only know or have been given. Any other header, field or
@@ -37,7 +37,7 @@ export function credential(v) {
   // /sessions/:sessionId names a row, as any id in a path does.
   return secretish(name) && !(where === 'param' && (/^key$/i.test(name) || /(?:session|ticket|challenge|auth\w*)_?id$/i.test(name)));
 }
-const opens = (v) => v.k === 'ctx' || v.k === 'hreq' || !!v.cred;
+export const opens = (v) => v.k === 'ctx' || v.k === 'hreq' || !!v.cred;
 // The claims of a token read without checking its signature: anyone can
 // write them, so what is looked up by them proves nothing.
 const UNCHECKED = /^decodeProtectedHeader$|(?:decode|parse|peek|read|inspect).{0,8}(?:jwt|token|claims|payload)|(?:jwt|token).{0,6}(?:decode|parse)|^decode$|^unsafe/i;
@@ -57,7 +57,7 @@ export const hasInput = reaches(isInput);
 // Of the request's other parts than its body and its path.
 const ownCredential = reaches((v) => credential(v) && v.src?.in !== 'body' && v.src?.in !== 'param');
 const askedWith = reaches((v) => credential(v) && v.src?.in !== 'body');
-export const find = (v, f, stop = null) => { for (const w of within(v, (q) => opens(q) || !!stop?.(q))) if (f(w)) return w; return null; };
+export const find = (v, f, stop = null) => first(v, f, stop ? (q) => opens(q) || !!stop(q) : opens);
 // A digest or an encoding of a value still says which value it was.
 export const CARRIES = /^(?:digest|update|createHash|createHmac|encode|encodeInto|from|getRandomValues|alloc|concat|copy|Uint8Array|Uint16Array|Uint32Array|DataView|Buffer|TextEncoder|Sha256|sha256|sha512|sha1|md5|hash|toHex|encodeHex|bytesToHex|hex)$/;
 const outside = (v) => v.k === 'x' && v.call && !v.pure && !CARRIES.test(v.name ?? '');
@@ -86,7 +86,7 @@ function prove(v) {
     if (barren.has(w)) continue;
     seen.push(w);
     if (w.session || w !== v && !opens(w) && proved.get(w) === 'yes') return 'yes';
-    if (w.name === 'includes' && inText(w.recv)) continue;
+    if (IN_TEXT.test(w.name ?? '') && inText(w.recv)) continue;
     if (unchecked(w)) { if ([...(w.args ?? []), w.recv].some((a) => a && showsCredential(a))) decoded = true; continue; }
     // eq(keys.prefix, prefix) asks nothing yet.
     if (!outside(w) || /^(?:eq|and|or|inArray|like|ilike)$/.test(w.name ?? '') && builds(w) && !dataOp(w)) continue;
@@ -248,9 +248,10 @@ export function found(f) {
 }
 // env.API_KEYS.includes(key), a text: any part of a key is in it, and so is
 // nothing at all.
+const IN_TEXT = /^(?:includes|startsWith|endsWith|indexOf)$/;
 const inText = (v) => v?.k === 'x' && !v.call && !!v.recv?.env;
 // A list the request had no part in, holding what it sent.
-const listed = (v) => v.k === 'x' && v.recv && !fromRequest(v.recv) && (v.args ?? []).some(showsCredential) && ['includes', 'has', 'some', 'indexOf', 'lastIndexOf'].includes(v.name) && !(v.name === 'includes' && inText(v.recv)) && !(v.among && v.recv.k === 'arr' && v.recv.items.every((i) => constant(i) && !looksSecret(i.v)));
+const listed = (v) => v.k === 'x' && v.recv && !fromRequest(v.recv) && (v.args ?? []).some(showsCredential) && ['includes', 'has', 'some', 'indexOf', 'lastIndexOf'].includes(v.name) && !(IN_TEXT.test(v.name) && inText(v.recv)) && !(v.among && v.recv.k === 'arr' && v.recv.items.every((i) => constant(i) && !looksSecret(i.v)));
 const looksSecret = (t) => typeof t === 'string' && t.length >= 8 && /\d/.test(t) && !/^(?:https?:|application\/|\d+(?:\.\d+)*$)/.test(t);
 // Whether knowing q, or sending it as p, is knowing a secret.
 const isEnv = reaches((v) => !!v.env);
@@ -425,7 +426,9 @@ const namesAdmin = reaches((w) => ADMINISH.test(w.name ?? '') || !!w.args?.some(
 // eq(users.isAdmin, false), ne(users.role, 'admin'), .eq('is_admin', false)
 const deniesAdmin = reaches((w) => !!w.call && (/^(?:neq?|not|notEquals|notInArray|notLike|isNot|nin)$/.test(w.name ?? '') ? namesAdmin(w) : /^(?:eq|equals|is|where|match)$/.test(w.name ?? '') && (w.args ?? []).some((a) => a.k === 'c' && !a.v) && namesAdmin(w)), (v) => opens(v));
 const saysAdmin = (v) => namesAdmin(v) || ['includes', 'has'].includes(v.name) && v.recv?.k === 'arr' && !v.recv.open && v.recv.items.length > 0 && v.recv.items.every((i) => isStr(i) && ADMINISH.test(i.v)) || !!find(v, (w) => { const op = !!w.call && dataOp(w); return !!op && !op.links.some((l) => l.args?.length > 1 && isStr(l.args[0]) && ADMINISH.test(l.args[0].v) && (/^(?:neq?|not)$/.test(l.name ?? '') || l.args.slice(1).some((a) => a.k === 'c' && !a.v))) && filters(op).some((q) => (namesAdmin(q) || isStr(q) && ADMINISH.test(q.v)) && !deniesAdmin(q)); }, opens);
-export const adminAt = (facts) => facts.some((f) => (f.eq && f.t && f.eq.some((v) => isStr(v) && ADMINISH.test(v.v)) && f.eq.some((v) => proof(v) === 'yes'))
+// (perms & Permission.Admin) === Permission.Admin
+const holdsBit = (f) => !!f.eq && f.t && f.eq.some((v) => v.k === 'c' && ADMINISH.test(v.member ?? '')) && f.eq.some((v) => v.op === '&' && proof(v) === 'yes');
+export const adminAt = (facts) => facts.some((f) => holdsBit(f) || (f.eq && f.t && f.eq.some((v) => isStr(v) && ADMINISH.test(v.v)) && f.eq.some((v) => proof(v) === 'yes'))
   || (f.v && f.t && saysAdmin(f.v) && proof(f.v) === 'yes')
   || (f.is === 'auth' && !!f.against)
   || f.is === 'admin'
@@ -616,6 +619,12 @@ export function placed(op) {
   const values = parameters(op);
   const holes = holesOf(op);
   if (holes.length) { const gaps = [...op.sql.matchAll(/\$?\{\}/g)]; return gaps.length === holes.length && !values.length ? gaps.map((m, n) => ({ at: m.index, v: holes[n] })) : null; }
+  // WHERE id = @id, run with { id, me }
+  const by = values.length === 1 ? settled(values[0]) : null;
+  if (by?.k === 'obj' && !/\?|\$\d/.test(op.sql)) {
+    const named = [...op.sql.matchAll(/(?<![:\w])(?:[@:$]([a-z_]\w*)|\$[<{(/[]([a-z_]\w*)[>})/\]])/gi)].map((m) => ({ at: m.index, v: ['', '$', ':', '@'].map((p) => by.props.get(p + (m[1] ?? m[2]))).find(Boolean) }));
+    return named.length && named.every((m) => m.v) ? named.map((m) => ({ ...m, v: settled(m.v) })) : null;
+  }
   const marks = [...op.sql.matchAll(/\$(\d+)|\?(\d+)?/g)].map((m, n) => ({ at: m.index, v: values[m[1] || m[2] ? Number(m[1] ?? m[2]) - 1 : n] }));
   return marks.length >= values.length && marks.every((m) => m.v) ? marks : null;
 }
@@ -816,6 +825,9 @@ function askedOf(f) {
     const w = find(v, (q) => !!limiterCall(q), (q) => opaque(q) && !!limiterCall(q));
     if (!w) continue;
     const c = limiterCall(w);
+    // Upstash's remaining is never below 0.
+    const [a, b] = f.v?.op && /upstash/.test(specOf(w) ?? '') ? f.v.op === '<' ? f.v.deps : f.v.op === '>' ? [f.v.deps[1], f.v.deps[0]] : [] : [];
+    if (a?.name === 'remaining' && b?.k === 'c' && b.v <= 0) continue;
     if (!c.fresh && !(c.object && (v === w || v.k === 'x' && (v.not || v.name === 'status') && v.deps?.[0] === w))) return c;
   }
   return null;
@@ -1040,6 +1052,8 @@ const turnedDown = (f) => !!f.v && !f.t && YES.test(f.v.name ?? '') || f.v?.name
 function countedBy(facts, trace, what) {
   for (const f of facts) {
     if (f.is === 'limit' && f.skips && f.skips.includes(what)) continue;
+    // timeWindow: 60, sixty milliseconds; a key that no two requests share.
+    if (f.is === 'limit' && (f.windowMs?.k === 'c' && typeof f.windowMs.v === 'number' && f.windowMs.v < 1000 || f.by && anew(f.by))) continue;
     if (f.is === 'limit' && !f.some && !f.fresh) return { key: f.by, name: f.name };
     const c = (f.v || f.eq) && (turnedDown(f) ? null : lookless(askedOf(f), trace) ?? counted(f, trace));
     if (c) return { key: c.key, name: c.name ?? 'its own count' };

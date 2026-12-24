@@ -377,6 +377,24 @@ export function* within(v, stop = null) {
     for (let i = from, j = open.length - 1; i < j; i++, j--) { const t = open[i]; open[i] = open[j]; open[j] = t; }
   }
 }
+// The first value within() would give that f holds of. Asked millions of
+// times in a large project, where a generator costs more than the walk.
+export function first(v, f, stop) {
+  if (!v) return null;
+  const seen = new Set();
+  const open = [v];
+  while (open.length && seen.size <= 4000) {
+    const at = open.pop();
+    if (!at || seen.has(at)) continue;
+    seen.add(at);
+    if (f(at)) return at;
+    if (stop(at)) continue;
+    const from = open.length;
+    inside(at, open);
+    for (let i = from, j = open.length - 1; i < j; i++, j--) { const t = open[i]; open[i] = open[j]; open[j] = t; }
+  }
+  return null;
+}
 function inside(v, out) {
   switch (v.k) {
     case 'tpl': for (const p of v.parts) if (typeof p !== 'string') out.push(p); break;

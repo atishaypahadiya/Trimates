@@ -246,7 +246,12 @@ export function jsonSchema(v, depth = 0) {
   for (const k of ['anyOf', 'oneOf']) if (p.has(k)) return p.get(k).k === 'arr' ? { type: 'union', of: p.get(k).items } : unknown();
   if (p.has('allOf')) return p.get('allOf').k === 'arr' ? { type: 'all', of: p.get('allOf').items } : unknown();
   let t = p.get('type');
-  if (t?.k === 'arr') t = t.items.find((i) => isStr(i) && i.v !== 'null');
+  if (t?.k === 'arr') {
+    const kinds = t.items.filter((i) => isStr(i) && i.v !== 'null');
+    // ['integer', 'string']: what bounds the one says nothing of the other.
+    if (kinds.length > 1) return { type: 'union', of: kinds.map((k) => ({ ...v, id: undefined, memo: undefined, props: new Map([...p, ['type', k]]) })) };
+    [t] = kinds;
+  }
   switch (textOf(t)) {
     case 'object': {
       const extra = p.get('additionalProperties');

@@ -137,6 +137,7 @@ const MORE = new Set(['>', '>=']);
 // Which ends of a number's range hold where these facts do.
 // parseInt(body.quantity) was held to 50, and body.quantity itself is counted
 // with: '1e9' is 1 to one and a billion to the other.
+const BIG = Object.fromEntries([...['lt', 'lte', 'lessThan', 'lessThanOrEqualTo', 'isLessThan', 'isLessThanOrEqualTo'].map((k) => [k, 'less']), ...['gt', 'gte', 'greaterThan', 'greaterThanOrEqualTo', 'isGreaterThan', 'isGreaterThanOrEqualTo'].map((k) => [k, 'more'])]);
 function endsOf(v, facts, raw = false) {
   const got = { lower: false, upper: false };
   const at = (q) => q.src && `${q.src.in}:${q.src.path.join('.').replaceAll('[]', '*')}`;
@@ -149,6 +150,9 @@ function endsOf(v, facts, raw = false) {
       if (LESS.has(f.op)) { if (same(a)) got[t ? 'upper' : 'lower'] = true; if (same(b)) got[t ? 'lower' : 'upper'] = true; }
       if (MORE.has(f.op)) { if (same(a)) got[t ? 'lower' : 'upper'] = true; if (same(b)) got[t ? 'upper' : 'lower'] = true; }
     }
+    // new Decimal(price).gt(MAX)
+    const how = f?.call && f.args?.length === 1 && BIG[f.name];
+    if (how && [f.recv, ...f.recv?.args ?? []].some((q) => q && same(settled(q))) && !find(f.args[0], (w) => ['body', 'query'].includes(w.src?.in) && !w.verified, opaque)) got[(how === 'less') === t ? 'upper' : 'lower'] = true;
     if (t && (f?.name === 'inRange' || /^lodash[./-](?:es\/)?inRange$/i.test(f?.ext?.spec ?? '')) && f.args?.length === 3 && same(f.args[0]) && !f.args.slice(1).some((q) => find(q, (w) => ['body', 'query'].includes(w.src?.in) && !w.verified, opaque))) got.lower = got.upper = true;
     if (t && ['includes', 'has'].includes(f?.name) && f.args?.some(same)) got.lower = got.upper = true;
     // A few digits and nothing else: no sign, and no more than they hold.
@@ -162,7 +166,7 @@ function endsOf(v, facts, raw = false) {
       if (s?.type === 'choice') got.lower = got.upper = true;
       if (s?.type === 'number') { got.lower ||= typeof s.min === 'number'; got.upper ||= typeof s.max === 'number' || !!s.max?.v; }
     }
-    if (f.eq && f.t && f.eq.some(same) && f.eq.some((q) => q.k === 'c')) got.lower = got.upper = true;
+    if (f.eq && f.t && f.eq.some(same) && f.eq.some((q) => q.k === 'c' && typeof q.v !== 'boolean')) got.lower = got.upper = true;
     if (f.v) read(f.v, f.t);
   }
   return got;
@@ -202,7 +206,7 @@ function looseIn(value, given, unknown) {
   const fields = (w, s, depth) => {
     if (depth > 4 || !s) return;
     if (s.type === 'array') fields(w, schemaOf(s.of), depth + 1);
-    if (s.type === 'object') for (const [k, q] of s.fields) { const inner = schemaOf(q); if (counted(k) && inner.type === 'number') test({ ...w, src: { ...w.src, path: [...w.src.path, k] } }, k, inner); else fields({ ...w, src: { ...w.src, path: [...w.src.path, k] } }, inner, depth + 1); }
+    if (s.type === 'object') for (const [k, q] of s.fields) { const inner = schemaOf(q); if (counted(k) && inner.type === 'number') test({ ...w, src: { ...w.src, path: [...w.src.path, k] } }, k, inner); else if (counted(k) && !inner.type) unknown(`the schema that checks ${k} could not be read`); else fields({ ...w, src: { ...w.src, path: [...w.src.path, k] } }, inner, depth + 1); }
   };
   const had = new Set();
   const columns = (v, depth) => {
@@ -211,7 +215,9 @@ function looseIn(value, given, unknown) {
       had.add(o);
       if (o.k === 'arr') o.items.forEach((i) => columns(i, depth + 1));
       if (o.k !== 'obj') continue;
-      for (const [k, w] of o.props) { const q = settled(w); if (counted(k) && q.k === 'x' && ['body', 'query'].includes(q.src?.in) && q.src.path.length && !counted(q.src.path.at(-1))) test(q, q.src.path.at(-1), q.schema); else if (/^\$|^(?:data|create|update)$/.test(k)) columns(q, depth + 1); }
+      for (const [k, w] of o.props) { const q = settled(w); if (counted(k) && q.k === 'x' && ['body', 'query'].includes(q.src?.in) && q.src.path.length && !counted(q.src.path.at(-1))) test(q, q.src.path.at(-1), q.schema); else if (/^\$|^(?:data|create|update)$/.test(k)) columns(q, depth + 1);
+        // { quantity: { increment: body.by } }
+        else if (counted(k) && q.k === 'obj') for (const [how, w2] of q.props) { const p = settled(w2); if (/^\$?(?:increment|decrement|inc|set|multiply)$/.test(how) && p.k === 'x' && ['body', 'query'].includes(p.src?.in) && p.src.path.length && !counted(p.src.path.at(-1))) test(p, p.src.path.at(-1), p.schema); } }
     }
   };
   columns(value, 0);

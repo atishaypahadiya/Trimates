@@ -300,6 +300,8 @@ const overAll = (f) => adminAt([f]) && !overOther([f], []);
 // ids.map((id) => find(id)): asked for one at a time, and so for each.
 const eachOf = (op) => filters(op).some((v) => find(v, (w) => /^(?:\[\]|\*)$/.test(w.src?.path.at(-1) ?? '')));
 const ties = (facts, about, record = null, many = false) => [...facts].some((f) => {
+  // let ok = note.ownerId === me; if (query.force) ok = true
+  if (f.t && f.v?.k === 'any' && f.v.alts.some((a) => a.v.k === 'c' && !!a.v.v && ![...a.facts].some(overAll) && !(a.facts.length && ties(a.facts, about, record, many)))) return false;
   if (f.is === 'caller') return f.ways.some((w) => !w.open) && f.ways.every((w) => (w.gone ? f.ways.some((q) => !q.gone && q.fact?.v !== w.fact.v) && !!find(w.fact.v, about, () => false) : w.open ? !changing && (w.fact.eq ?? [w.fact.v]).some((v) => find(v, about)) : overAll(w.fact ?? w) || ties([w.fact ?? w], about, record, many)));
   if (record && saidMine(f, record)) return true;
   // One of the ids looked at, or one row found: nothing about the rest.
@@ -309,6 +311,7 @@ const ties = (facts, about, record = null, many = false) => [...facts].some((f) 
   // Only the owner turned away: everyone else gets by.
   if (!f.t && !found(f) && !/^(?:err|error|errors)$/.test(f.v?.name ?? '') && !COMPARED.test(f.v?.op ?? '')) return false;
   // if (!allowed.has(order.storeId)) return 404, allowed being the stores of the caller's.
+  if (f.t && /^(?:has|includes)$/.test(f.v?.name ?? '') && f.v.args?.length && f.v.recv?.keys?.some((q) => find(q, about)) && !!find(f.v.args[0], isCaller)) return true;
   if (f.t && /^(?:has|includes)$/.test(f.v?.name ?? '') && f.v.args?.length && find(f.v.args[0], about) && ownIds(f.v.recv, isCaller, {})) return true;
   // const mine = await findMany(...): a list is there with nothing in it.
   if (f.t && f.v?.k === 'x' && !f.eq && always(f.v)) return false;
@@ -586,7 +589,7 @@ function judge(r, unknown, columnsOf, owned) {
     }
     // Asked of something that was given both, whose code is not read.
     const put = [...e.facts].flatMap((f) => f.eq ?? [f.v]).find((v) => v && find(v, (w) => past(w) && !LIMITS.test(chain(w).map((l) => l.name ?? '').join(' ')) && w !== e.v && !accesses(r.trace).some((q) => q.e.v === w) && [...(w.args ?? []), w.recv].some((a) => a && find(a, about))));
-    if (put) { unknown(`whether ${put.name ?? 'a call'}() asks if the record is the caller's could not be told`); continue; }
+    if (put) { unknown(`whether ${chain(put).map((l) => l.name).findLast((n) => n && !/^\d+$/.test(n)) ?? 'a call'}() asks if the record is the caller's could not be told`); continue; }
     if (!cols && !(op.table && owned.has(op.table)) && !byOwner(op, id)) { unknown(`whether ${op.table ? `a row of ${op.table}` : 'the record it reaches'} (${e.file}:${e.line}) belongs to one user could not be told`); continue; }
     return { found: { e, op, id, cols }, judged };
   }

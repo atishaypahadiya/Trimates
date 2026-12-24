@@ -289,7 +289,7 @@ function mapMethod(ev, o, k) {
       if (e.trace && o.fresh) return any([...held(e, o).map(([, v]) => ({ v, facts: NONE })), { v: UNDEF, facts: NONE }]);
       return o.open || e.trace ? x({ name: 'get', recv: x({ name: 'Map', store: o }), args, call: true, store: true }) : e.element(arr([...map.values()]));
     });
-    case 'has': return nat(k, (e, args) => (args[0]?.coded && map.has(args[0].v) && e.encoded(null) ? x({ name: 'has', recv: x({ name: 'Map', store: o }), args, call: true, store: true, among: !o.open }) : args[0] && !o.open && (isStr(args[0]) || SELF.has(args[0].k)) ? con(map.has(keyOf(args[0]))) : !o.open && args[0]?.k === 'tpl' && map.size && ![...map.keys()].some((w) => typeof w !== 'string' || could(args[0], w)) ? con(false) : x({ name: 'has', recv: x({ name: 'Map', store: o }), args, call: true, store: true, among: !o.open })));
+    case 'has': return nat(k, (e, args) => (args[0]?.coded && map.has(args[0].v) && e.encoded(null) ? x({ name: 'has', recv: x({ name: 'Map', store: o, keys: held(e, o).map(([q]) => q).filter((q) => q?.k === 'x') }), args, call: true, store: true, among: !o.open }) : args[0] && !o.open && (isStr(args[0]) || SELF.has(args[0].k)) ? con(map.has(keyOf(args[0]))) : !o.open && args[0]?.k === 'tpl' && map.size && ![...map.keys()].some((w) => typeof w !== 'string' || could(args[0], w)) ? con(false) : x({ name: 'has', recv: x({ name: 'Map', store: o, keys: held(e, o).map(([q]) => q).filter((q) => q?.k === 'x') }), args, call: true, store: true, among: !o.open })));
     // One the whole server shares is filled for those that follow as well.
     case 'set': case 'add': return nat(k, (e, args) => { o.filled = true; if (e.trace && !o.fresh && args[0]) (o.given ??= []).push(k === 'add' ? args[0] : arr([args[0], args[1] ?? UNDEF])); if (!e.trace && args[0] && (args[0].k !== 'x' && args[0].k !== 'any' && args[0].k !== 'tpl')) e.put(map, keyOf(args[0]), k === 'add' ? args[0] : args[1] ?? UNDEF); else { if (o.fresh && args[0]) e.field(o, 'pairs', [...(o.pairs ?? []), arr([args[0], k === 'add' ? args[0] : args[1] ?? UNDEF])]); if (e.trace && !o.fresh && o.born < e.trace.at) o.open = true; else e.field(o, 'open', true); } return o; });
     case 'delete': case 'clear': return nat(k, (e, [key], node) => {
@@ -353,7 +353,7 @@ export function methodOf(ev, o, k) {
     case 'p': return promiseMethod(ev, o, k);
     case 'map': return mapMethod(ev, o, k);
     case 'c': case 'tpl': return stringMethod(ev, o, k);
-    case 're': return k === 'test' || k === 'exec' ? nat(k, (e, [v], node) => { const m = k === 'test' && v ? matches(o, v) ?? matching(v, o) : null; return m === null || m === undefined || m && v.coded && e.encoded(node) ? x({ name: k, re: o, recv: o, args: v ? [v] : [], call: true, pure: true }) : con(m); }) : null;
+    case 're': return k === 'test' || k === 'exec' ? nat(k, (e, [v], node) => { if (e.trace && /[gy]/.test(o.flags ?? '') && k === 'test' && !(o.born > e.trace.at)) return x({ name: 'resumed', deps: v ? [v] : [], call: true }); const m = k === 'test' && v ? matches(o, v) ?? matching(v, o) : null; return m === null || m === undefined || m && v.coded && e.encoded(node) ? x({ name: k, re: o, recv: o, args: v ? [v] : [], call: true, pure: true }) : con(m); }) : null;
     case 'obj': return k === 'hasOwnProperty' ? nat(k, (e, [a]) => (a?.k === 'c' && !o.spread.length ? con(o.props.has(String(a.v))) : x({ name: k, deps: [o] }))) : k === 'toString' ? nat(k, () => same(o, k)) : null;
     case 'x': {
       const p = promiseMethod(ev, o, k);
@@ -361,7 +361,8 @@ export function methodOf(ev, o, k) {
       const a = arrayMethod(ev, o, k);
       // find, filter and the rest are also a database's: only one given a
       // function is an array's.
-      if (a) return nat(k, (e, args, node) => (args[0]?.k === 'fn' || args[0]?.k === 'nat' ? a.call(e, args, node) : e.unknownCall(x({ name: k, recv: o }), args, node)));
+      // prisma.filter.deleteMany(): a table may be named as an array's method.
+      if (a) return nat(k, (e, args, node) => (args[0]?.k === 'fn' || args[0]?.k === 'nat' ? a.call(e, args, node) : e.unknownCall(x({ name: k, recv: o }), args, node)), { held: x({ name: k, recv: o }) });
       if (CONVERT.has(k)) return nat(k, () => same(o, k));
       if (o.src && ['sort', 'toSorted', 'reverse', 'toReversed'].includes(k)) return nat(k, () => o);
       const input = o.src || o.pure || o.conv;
@@ -435,6 +436,7 @@ export function globals(ev) {
   ]) }));
   g.set('Array', { ...nat('Array', () => arr([], true)), props: new Map([
     ['isArray', nat('isArray', (e, [v]) => (v?.k === 'arr' ? con(true) : v && ['c', 'tpl', 'obj', 'fn'].includes(v.k) ? con(false) : x({ name: 'isArray', args: v ? [v] : [], call: true, pure: true })))],
+    ['fromAsync', nat('fromAsync', (e, [v, f], node) => { const list = e.awaited(v ?? UNDEF); const base = e.items(list) ? arr(e.items(list)) : list.k === 'arr' ? list : arr([e.element(list)], true); return promise(f ? e.awaited(e.call(e.member(e.globals.get('Promise'), 'all'), [e.call(e.member(base, 'map'), [f], node)], node)) : base); })],
     ['from', nat('from', (e, [v, f], node) => { const times = e.trace && v?.k === 'obj' && settled(v.props.get('length') ?? UNDEF); if (times?.k === 'x') e.trace.counts = [...(e.trace.counts ?? []), { index: e.trace.events.length, v: times, facts: e.facts, node }]; const base = !v ? arr([]) : e.items(v) ? arr(e.items(v)) : v.k === 'arr' ? v : v.k === 'obj' ? arr([], true) : arr([e.element(v)], true); return f ? e.call(e.member(base, 'map'), [f], node) : base; })],
     ['of', nat('of', (e, args) => arr([...args]))],
   ]) });
@@ -444,7 +446,7 @@ export function globals(ev) {
         // Read piece by piece, it is all of it.
         : q.k === 'tpl' && q.parts.length && q.parts.every((p) => p === '' || p.src?.in === 'body' && p.src.path.length === 1 && p.src.path[0] === '[]') ? x({ name: 'JSON.parse', src: { in: 'body', path: [], parsed: true }, deps: [] })
         // The body's text, parsed, is the body.
-        : q.conv && q.deps?.length === 1 && (q.deps[0].src || ofBytes(q.deps[0])) && !q.encoded ? one(q.deps[0])
+        : q.conv && q.deps?.length === 1 && (q.deps[0].src || ofBytes(q.deps[0]) || q.deps[0].conv && q.deps[0].name === 'from') && !q.encoded ? one(q.deps[0])
         // Buffer.from(text).toString()
         : ofBytes(q) ? one(settled(q.args[0]))
         : q.src ? x({ name: 'JSON.parse', src: { ...q.src, parsed: true, ...(q.src.path.length ? {} : { json: undefined }) }, deps: [] }) : q.json ? q.json : x({ name: 'JSON.parse', conv: true, deps: [q] }));

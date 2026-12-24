@@ -13982,3 +13982,813 @@ app.use('/login', async (c, next) => {
 app.post('/login', login)
 serve(app)
 @@ file src/login.ts = rx3
+@@ shared sd1
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { integer, pgTable, uuid } from 'drizzle-orm/pg-core'
+export const items = pgTable('cart_items', { id: uuid('id').primaryKey().defaultRandom(), productId: uuid('product_id').notNull(), quantity: integer('quantity').notNull() })
+export const db = drizzle(process.env.DATABASE_URL!)
+@@ shared sd2
+import type { Context } from 'hono'
+import bcrypt from "bcryptjs"
+import postgres from "postgres"
+const sql = postgres(process.env.DATABASE_URL!)
+export async function signIn(c: Context) {
+  const { email, password } = await c.req.json()
+  const [u] = await sql`select id, hash from users where email = ${email}`
+  if (!u || !(await bcrypt.compare(String(password), u.hash))) return c.json({ error: "invalid" }, 401)
+  return c.json({ id: u.id })
+}
+@@ app h-bounds-classvalidator | input-bounds, not judged
+@@ file package.json
+{
+  "name": "h-bounds-classvalidator",
+  "type": "module",
+  "main": "src/index.ts",
+  "dependencies": {
+    "hono": "4.13.28",
+    "class-validator": "0.14.0",
+    "class-transformer": "0.5.1",
+    "@hono/class-validator": "0.1.0",
+    "postgres": "3.4.0"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { classValidator } from '@hono/class-validator'
+import { IsInt, IsString, Min } from 'class-validator'
+import postgres from 'postgres'
+const sql = postgres(process.env.DATABASE_URL!)
+class AddItemDto {
+  @IsString()
+  sku!: string
+  @IsInt()
+  @Min(1)
+  quantity!: number
+}
+const app = new Hono()
+app.post('/cart', classValidator('json', AddItemDto), async (c) => {
+  const { sku, quantity } = c.req.valid('json')
+  await sql`insert into cart_items (sku, quantity) values (${sku}, ${quantity})`
+  return c.json({ ok: true }, 201)
+})
+export default app
+@@ app h-bounds-drizzle-zod | input-bounds, not judged
+@@ file package.json
+{
+  "name": "h-bounds-drizzle-zod",
+  "type": "module",
+  "main": "src/index.ts",
+  "dependencies": {
+    "hono": "4.13.28",
+    "drizzle-orm": "0.44.0",
+    "drizzle-zod": "0.8.0",
+    "zod": "4.1.0",
+    "@hono/zod-validator": "0.7.0"
+  }
+}
+@@ file src/db.ts = sd1
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { zValidator } from '@hono/zod-validator'
+import { createInsertSchema } from 'drizzle-zod'
+import { db, items } from './db'
+const insertItem = createInsertSchema(items).pick({ productId: true, quantity: true })
+const app = new Hono()
+app.post('/cart', zValidator('json', insertItem), async (c) => {
+  const [row] = await db.insert(items).values(c.req.valid('json')).returning()
+  return c.json(row, 201)
+})
+export default app
+@@ app h-bounds-drizzle-zod-plain | input-bounds, not judged
+@@ file package.json
+{
+  "name": "h-bounds-drizzle-zod-plain",
+  "type": "module",
+  "main": "src/index.ts",
+  "dependencies": {
+    "hono": "4.13.28",
+    "drizzle-orm": "0.44.0",
+    "drizzle-zod": "0.8.0",
+    "zod": "4.1.0",
+    "@hono/zod-validator": "0.7.0"
+  }
+}
+@@ file src/db.ts = sd1
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { zValidator } from '@hono/zod-validator'
+import { createInsertSchema } from 'drizzle-zod'
+import { db, items } from './db'
+const insertItem = createInsertSchema(items)
+const app = new Hono()
+app.post('/cart', zValidator('json', insertItem), async (c) => {
+  const { productId, quantity } = c.req.valid('json')
+  const [row] = await db.insert(items).values({ productId, quantity }).returning()
+  return c.json(row, 201)
+})
+export default app
+@@ app h-bounds-drizzle-zod-whole | input-bounds, not judged
+@@ file package.json
+{
+  "name": "h-bounds-drizzle-zod-whole",
+  "type": "module",
+  "main": "src/index.ts",
+  "dependencies": {
+    "hono": "4.13.28",
+    "drizzle-orm": "0.44.0",
+    "drizzle-zod": "0.8.0",
+    "zod": "4.1.0",
+    "@hono/zod-validator": "0.7.0"
+  }
+}
+@@ file src/db.ts
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { integer, pgTable, uuid } from 'drizzle-orm/pg-core'
+export const items = pgTable('cart_items', { id: uuid('id').primaryKey().defaultRandom(), productId: uuid('product_id').notNull(), quantity: integer('quantity').notNull() })
+export const db = drizzle(process.env.DATABASE_URL!)
+
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { zValidator } from '@hono/zod-validator'
+import { createInsertSchema } from 'drizzle-zod'
+import { db, items } from './db'
+const app = new Hono()
+app.post('/cart', zValidator('json', createInsertSchema(items)), async (c) => {
+  const [row] = await db.insert(items).values(c.req.valid('json')).returning()
+  return c.json(row, 201)
+})
+export default app
+@@ app h-bounds-isnan-false | input-bounds
+@@ file package.json
+{
+  "name": "h-bounds-isnan-false",
+  "type": "module",
+  "main": "src/index.ts",
+  "dependencies": {
+    "hono": "4.13.28",
+    "postgres": "3.4.0"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import postgres from 'postgres'
+const sql = postgres(process.env.DATABASE_URL!)
+const app = new Hono()
+app.post('/cart', async (c) => {
+  const body = await c.req.json()
+  const quantity = Number(body.quantity)
+  if (Number.isNaN(quantity) === false) {
+    await sql`insert into cart_items (sku, quantity) values (${body.sku}, ${quantity})`
+    return c.json({ ok: true }, 201)
+  }
+  return c.json({ error: 'quantity must be a number' }, 400)
+})
+export default app
+@@ app h-code-compare | auth-rate-limit
+@@ file package.json
+{
+  "name": "h-code-compare",
+  "type": "module",
+  "main": "src/index.ts",
+  "dependencies": {
+    "hono": "4.13.28",
+    "bcryptjs": "3.0.0",
+    "@prisma/client": "6.5.0"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import bcrypt from 'bcryptjs'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = new Hono()
+app.post('/phone/confirm', async (c) => {
+  const { phone, code } = await c.req.json<{ phone: string; code: string }>()
+  const pending = await prisma.phoneCode.findUnique({ where: { phone } })
+  if (!pending || pending.expiresAt < new Date()) return c.json({ error: 'expired' }, 400)
+  if (!(await bcrypt.compare(code, pending.codeHash))) return c.json({ error: 'wrong code' }, 401)
+  const session = await prisma.session.create({ data: { phone } })
+  return c.json({ token: session.id })
+})
+export default app
+@@ app h-dataloader-ai | costly-unlimited
+@@ file package.json
+{
+  "name": "h-dataloader-ai",
+  "type": "module",
+  "main": "src/index.ts",
+  "dependencies": {
+    "hono": "4.13.28",
+    "dataloader": "2.2.2",
+    "openai": "4.80.0"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import DataLoader from 'dataloader'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+const embeddings = new DataLoader(async (texts: readonly string[]) => {
+  const res = await openai.embeddings.create({ model: 'text-embedding-3-small', input: [...texts] })
+  return res.data.map((d) => d.embedding)
+}, { maxBatchSize: 100 })
+const app = new Hono()
+app.get('/embed', async (c) => c.json(await embeddings.load((c.req.query('q') ?? '').slice(0, 500))))
+export default app
+@@ app h-flow-static-map | flow-order
+@@ file package.json
+{
+  "name": "h-flow-static-map",
+  "type": "module",
+  "main": "src/index.ts",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "6.5.0"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { completeOrder } from './orders'
+const app = new Hono()
+app.post('/orders/:id/complete-payment', async (c) => {
+  const order = await completeOrder(c.req.param('id'))
+  return c.json(order)
+})
+export default app
+@@ file src/orders.ts
+import { PrismaClient, type Prisma } from '@prisma/client'
+const prisma = new PrismaClient().$extends({
+  model: { order: { async markPaid(id: string) { return prisma.order.update({ where: { id }, data: { status: 'PAID', paidAt: new Date() } }) } } },
+})
+export const completeOrder = (id: string) => prisma.order.markPaid(id)
+@@ app h-jsx-ai | costly-unlimited
+@@ file package.json
+{
+  "name": "h-jsx-ai",
+  "type": "module",
+  "main": "src/index.ts",
+  "dependencies": {
+    "hono": "4.13.28",
+    "openai": "4.80.0"
+  }
+}
+@@ file src/answer.tsx
+import OpenAI from 'openai'
+const openai = new OpenAI()
+export const Answer = async ({ q }: { q: string }) => {
+  const res = await openai.chat.completions.create({ model: 'gpt-4o-mini', max_tokens: 300, messages: [{ role: 'user', content: q }] })
+  return <p>{res.choices[0].message.content}</p>
+}
+@@ file src/index.tsx
+import { Hono } from 'hono'
+import { jsxRenderer } from 'hono/jsx-renderer'
+import { Answer } from './answer'
+const app = new Hono()
+app.use(jsxRenderer(({ children }) => <html><body>{children}</body></html>))
+app.get('/', (c) => c.render(<form action="/ask"><input name="q" /></form>))
+app.get('/ask', (c) => c.render(<Answer q={(c.req.query('q') ?? '').slice(0, 500)} />))
+export default app
+@@ app h-jsx-async | ssrf
+@@ file package.json
+{
+  "name": "h-jsx-async",
+  "type": "module",
+  "main": "src/index.ts",
+  "dependencies": {
+    "hono": "4.13.28"
+  }
+}
+@@ file src/index.tsx
+import { Hono } from 'hono'
+import { Suspense } from 'hono/jsx'
+import { Preview } from './preview'
+const app = new Hono()
+app.get('/preview', (c) => {
+  const url = c.req.query('url') ?? 'https://acme.com'
+  return c.html(<html><body><h1>Preview</h1><Suspense fallback={<p>Loading</p>}><Preview url={url} /></Suspense></body></html>)
+})
+export default app
+@@ file src/preview.tsx
+export async function Preview({ url }: { url: string }) {
+  const html = await (await fetch(url)).text()
+  const title = html.match(/<title>(.*?)<\/title>/)?.[1]
+  return <article><h2>{title}</h2><p>{html.slice(0, 300)}</p></article>
+}
+@@ app h-key-other-field | limiter-spoofable-key
+@@ file package.json
+{
+  "name": "h-key-other-field",
+  "type": "module",
+  "main": "src/index.ts",
+  "dependencies": {
+    "hono": "4.13.28",
+    "rate-limiter-flexible": "5.0.0",
+    "bcryptjs": "3.0.0",
+    "postgres": "3.4.0"
+  }
+}
+@@ file src/auth.ts = sd2
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { RateLimiterMemory } from 'rate-limiter-flexible'
+import { signIn } from './auth'
+const attempts = new RateLimiterMemory({ points: 5, duration: 900 })
+const app = new Hono()
+app.use('/auth/login', async (c, next) => {
+  const body = await c.req.json<{ username?: string; email?: string }>()
+  const account = String(body.username ?? body.email).toLowerCase()
+  try { await attempts.consume(account) } catch { return c.json({ error: 'too many attempts' }, 429) }
+  await next()
+})
+app.post('/auth/login', signIn)
+export default app
+@@ app h-key-param-login | limiter-spoofable-key
+@@ file package.json
+{
+  "name": "h-key-param-login",
+  "type": "module",
+  "main": "src/index.ts",
+  "dependencies": {
+    "hono": "4.13.28",
+    "rate-limiter-flexible": "5.0.0",
+    "bcryptjs": "3.0.0",
+    "postgres": "3.4.0"
+  }
+}
+@@ file src/auth.ts = sd2
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { RateLimiterMemory } from 'rate-limiter-flexible'
+import { signIn } from './auth'
+const attempts = new RateLimiterMemory({ points: 5, duration: 900 })
+const app = new Hono()
+app.post('/kiosks/:kioskId/login', async (c, next) => {
+  try { await attempts.consume(`kiosk:${c.req.param('kioskId')}`) } catch { return c.json({ error: 'too many attempts' }, 429) }
+  await next()
+}, signIn)
+export default app
+@@ app h-login-body-hash | limiter-spoofable-key
+@@ file package.json
+{
+  "name": "h-login-body-hash",
+  "type": "module",
+  "main": "src/index.ts",
+  "dependencies": {
+    "hono": "4.13.28",
+    "ioredis": "5.4.0",
+    "bcryptjs": "3.0.0",
+    "postgres": "3.4.0"
+  }
+}
+@@ file src/auth.ts
+import type { Context } from 'hono'
+import bcrypt from 'bcryptjs'
+import postgres from 'postgres'
+const sql = postgres(process.env.DATABASE_URL!)
+export async function signIn(c: Context) {
+  const { email, password } = await c.req.json()
+  const [u] = await sql`select id, hash from users where email = ${email}`
+  if (!u || !(await bcrypt.compare(String(password), u.hash))) return c.json({ error: 'invalid' }, 401)
+  return c.json({ id: u.id })
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { createHash } from 'node:crypto'
+import Redis from 'ioredis'
+import { signIn } from './auth'
+const redis = new Redis(process.env.REDIS_URL!)
+const app = new Hono()
+app.use('/auth/*', async (c, next) => {
+  const key = createHash('sha256').update(await c.req.text()).digest('hex')
+  const n = await redis.incr(`rl:${c.req.path}:${key}`)
+  if (n === 1) await redis.expire(`rl:${c.req.path}:${key}`, 60)
+  if (n > 5) return c.json({ error: 'too many requests' }, 429)
+  await next()
+})
+app.post('/auth/login', signIn)
+export default app
+@@ app h-ssrf-atob | ssrf
+@@ file package.json
+{
+  "name": "h-ssrf-atob",
+  "type": "module",
+  "main": "src/index.ts",
+  "dependencies": {
+    "hono": "4.13.28"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+const app = new Hono()
+app.get('/camo/:encoded', async (c) => {
+  const target = Buffer.from(c.req.param('encoded'), 'base64url').toString('utf8')
+  const res = await fetch(target)
+  if (!res.headers.get('content-type')?.startsWith('image/')) return c.notFound()
+  return c.body(await res.arrayBuffer())
+})
+export default app
+@@ app h-ssrf-base64-json | ssrf
+@@ file package.json
+{
+  "name": "h-ssrf-base64-json",
+  "type": "module",
+  "main": "src/index.ts",
+  "dependencies": {
+    "hono": "4.13.28"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { decodeOptions } from './options'
+const app = new Hono()
+app.get('/render/:options', async (c) => {
+  const { src, width } = decodeOptions(c.req.param('options'))
+  const res = await fetch(src)
+  c.header('x-width', String(width))
+  return c.body(await res.arrayBuffer())
+})
+export default app
+@@ file src/options.ts
+export function decodeOptions(raw: string): { src: string; width: number } {
+  return JSON.parse(Buffer.from(raw, 'base64').toString('utf8'))
+}
+
+@@ app h-ssrf-ext-list | ssrf
+@@ file package.json
+{
+  "name": "h-ssrf-ext-list",
+  "type": "module",
+  "main": "src/index.ts",
+  "dependencies": {
+    "hono": "4.13.28"
+  }
+}
+@@ file src/images.ts
+import { Hono } from 'hono'
+const EXTENSIONS = ['png', 'jpg', 'jpeg', 'webp']
+export const images = new Hono()
+images.get('/fetch', async (c) => {
+  const src = c.req.query('src')
+  if (!src) return c.json({ error: 'src is required' }, 400)
+  const ext = src.split('.').pop()?.toLowerCase() ?? ''
+  if (!EXTENSIONS.includes(ext)) return c.json({ error: 'unsupported image type' }, 415)
+  const res = await fetch(src, { redirect: 'manual' })
+  return c.body(res.body, 200, { 'content-type': `image/${ext}` })
+})
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { images } from './images'
+const app = new Hono()
+app.route('/images', images)
+export default app
+@@ app h-ssrf-fromasync | ssrf
+@@ file package.json
+{
+  "name": "h-ssrf-fromasync",
+  "type": "module",
+  "main": "src/index.ts",
+  "dependencies": {
+    "hono": "4.13.28"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+const app = new Hono()
+app.post('/statuses', async (c) => {
+  const { urls } = await c.req.json<{ urls: string[] }>()
+  const out = await Array.fromAsync(urls.slice(0, 10), async (url) => ({ url, status: (await fetch(url)).status }))
+  return c.json(out)
+})
+export default app
+@@ app h-ssrf-lru-fetchmethod | ssrf
+@@ file package.json
+{
+  "name": "h-ssrf-lru-fetchmethod",
+  "type": "module",
+  "main": "src/index.ts",
+  "dependencies": {
+    "hono": "4.13.28",
+    "lru-cache": "11.0.0"
+  }
+}
+@@ file src/cache.ts
+import { LRUCache } from 'lru-cache'
+export const pages = new LRUCache<string, string>({
+  max: 500,
+  ttl: 60_000,
+  fetchMethod: async (url, _stale, { signal }) => {
+    const res = await fetch(url, { signal })
+    return res.text()
+  },
+})
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { pages } from './cache'
+const app = new Hono()
+app.get('/unfurl', async (c) => {
+  const url = c.req.query('url')
+  if (!url) return c.json({ error: 'url required' }, 400)
+  const html = await pages.fetch(url)
+  return c.json({ title: html?.match(/<title>(.*?)<\/title>/)?.[1] ?? null })
+})
+export default app
+@@ app h-ssrf-memoize | ssrf
+@@ file package.json
+{
+  "name": "h-ssrf-memoize",
+  "type": "module",
+  "main": "src/index.ts",
+  "dependencies": {
+    "hono": "4.13.28",
+    "p-memoize": "7.1.0"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import pMemoize from 'p-memoize'
+const load = pMemoize(async (url: string) => (await fetch(url)).text())
+const app = new Hono()
+app.get('/unfurl', async (c) => c.text(await load(c.req.query('url')!)))
+export default app
+@@ app h-ssrf-opossum | ssrf
+@@ file package.json
+{
+  "name": "h-ssrf-opossum",
+  "type": "module",
+  "main": "src/index.ts",
+  "dependencies": {
+    "hono": "4.13.28",
+    "opossum": "8.1.0"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import CircuitBreaker from 'opossum'
+async function load(url: string) {
+  const res = await fetch(url)
+  return res.text()
+}
+const breaker = new CircuitBreaker(load, { timeout: 3000, errorThresholdPercentage: 50, resetTimeout: 30000 })
+const app = new Hono()
+app.get('/unfurl', async (c) => c.text(await breaker.fire(c.req.query('url')!)))
+export default app
+@@ app h-ssrf-resolve-exists | ssrf
+@@ file package.json
+{
+  "name": "h-ssrf-resolve-exists",
+  "type": "module",
+  "main": "src/index.ts",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@hono/node-server": "1.14.0"
+  }
+}
+@@ file src/dns.ts
+import { resolve4 } from 'node:dns/promises'
+export async function exists(hostname: string) {
+  const addresses = await resolve4(hostname).catch(() => [])
+  return addresses.length > 0
+}
+@@ file src/index.ts
+import { serve } from '@hono/node-server'
+import { Hono } from 'hono'
+import { exists } from './dns'
+const app = new Hono()
+app.post('/check', async (c) => {
+  const { url } = await c.req.json<{ url: string }>()
+  const target = new URL(url)
+  if (!(await exists(target.hostname))) return c.json({ error: 'domain does not exist' }, 422)
+  const res = await fetch(target, { method: 'GET', redirect: 'manual' })
+  return c.json({ status: res.status, body: (await res.text()).slice(0, 500) })
+})
+serve(app)
+@@ app h-ssrf-scheme-list | ssrf
+@@ file package.json
+{
+  "name": "h-ssrf-scheme-list",
+  "type": "module",
+  "main": "src/index.ts",
+  "dependencies": {
+    "hono": "4.13.28"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+const app = new Hono()
+app.post('/import', async (c) => {
+  const { url } = await c.req.json<{ url: string }>()
+  if (!['http', 'https'].includes(url.split('://')[0])) return c.json({ error: 'only http(s) urls' }, 400)
+  const res = await fetch(url, { redirect: 'manual' })
+  return c.text(await res.text())
+})
+export default app
+
+@@ app h-ssrf-tld-list | ssrf
+@@ file package.json
+{
+  "name": "h-ssrf-tld-list",
+  "type": "module",
+  "main": "src/index.ts",
+  "dependencies": {
+    "hono": "4.13.28"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+const TLDS = new Set(['com', 'org', 'net', 'io', 'dev'])
+const app = new Hono()
+app.get('/title', async (c) => {
+  let url: URL
+  try { url = new URL(c.req.query('url') ?? '') } catch { return c.json({ error: 'invalid url' }, 400) }
+  const tld = url.hostname.split('.').at(-1)!
+  if (!TLDS.has(tld)) return c.json({ error: 'invalid domain' }, 400)
+  const html = await (await fetch(url, { redirect: 'error' })).text()
+  return c.json({ title: html.match(/<title>(.*?)<\/title>/)?.[1] ?? null })
+})
+export default app
+@@ app h-upstash-remaining | costly-unlimited
+@@ file package.json
+{
+  "name": "h-upstash-remaining",
+  "type": "module",
+  "main": "src/index.ts",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@upstash/ratelimit": "2.0.0",
+    "@upstash/redis": "1.34.0",
+    "openai": "4.80.0"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getConnInfo } from 'hono/bun'
+import { Ratelimit } from '@upstash/ratelimit'
+import { Redis } from '@upstash/redis'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+const ratelimit = new Ratelimit({ redis: Redis.fromEnv(), limiter: Ratelimit.slidingWindow(10, '1 m') })
+const app = new Hono()
+app.post('/ask', async (c) => {
+  const { remaining, limit } = await ratelimit.limit(getConnInfo(c).remote.address ?? 'anon')
+  c.header('x-ratelimit-limit', String(limit))
+  if (remaining < 0) return c.json({ error: 'rate limited' }, 429)
+  const { q } = await c.req.json<{ q: string }>()
+  const r = await openai.responses.create({ model: 'gpt-4o-mini', input: String(q).slice(0, 1000), max_output_tokens: 300 })
+  return c.json({ answer: r.output_text })
+})
+export default app
+@@ app s-bounds-big | silent
+@@ file package.json
+{
+  "name": "s-bounds-big",
+  "type": "module",
+  "main": "src/index.ts",
+  "dependencies": {
+    "hono": "4.13.28",
+    "big.js": "6.2.0",
+    "postgres": "3.4.0"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import Big from 'big.js'
+import postgres from 'postgres'
+const sql = postgres(process.env.DATABASE_URL!)
+const MIN = new Big('1.00')
+const MAX = new Big('5000.00')
+const app = new Hono()
+app.post('/tips', async (c) => {
+  const { amount } = await c.req.json<{ amount: string }>()
+  const value = new Big(amount)
+  if (value.lt(MIN) || value.gt(MAX)) return c.json({ error: 'amount out of range' }, 400)
+  await sql`insert into tips (amount) values (${value.toFixed(2)})`
+  return c.json({ ok: true }, 201)
+})
+export default app
+
+@@ app s-bounds-decimal | silent
+@@ file package.json
+{
+  "name": "s-bounds-decimal",
+  "type": "module",
+  "main": "src/index.ts",
+  "dependencies": {
+    "hono": "4.13.28",
+    "decimal.js": "10.4.0",
+    "postgres": "3.4.0"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import Decimal from 'decimal.js'
+import postgres from 'postgres'
+const sql = postgres(process.env.DATABASE_URL!)
+const app = new Hono()
+app.post('/donations', async (c) => {
+  const body = await c.req.json<{ amount: string }>()
+  if (!/^\d{1,6}(\.\d{1,2})?$/.test(body.amount)) return c.json({ error: 'invalid amount' }, 400)
+  const amount = new Decimal(body.amount)
+  if (amount.lt(1) || amount.gt(10000)) return c.json({ error: 'amount must be between 1 and 10000' }, 400)
+  const [row] = await sql`insert into pledges (amount) values (${amount.toFixed(2)}) returning id`
+  return c.json(row, 201)
+})
+export default app
+@@ app s-ssrf-db-domain | silent
+@@ file package.json
+{
+  "name": "s-ssrf-db-domain",
+  "type": "module",
+  "main": "src/index.ts",
+  "dependencies": {
+    "hono": "4.13.28",
+    "drizzle-orm": "0.44.0"
+  }
+}
+@@ file src/db.ts
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { pgTable, text } from 'drizzle-orm/pg-core'
+export const domains = pgTable('allowed_domains', { host: text('host').primaryKey() })
+export const db = drizzle(process.env.DATABASE_URL!)
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { eq } from 'drizzle-orm'
+import { db, domains } from './db'
+const app = new Hono()
+app.get('/image', async (c) => {
+  const url = new URL(c.req.query('src') ?? '')
+  const [allowed] = await db.select().from(domains).where(eq(domains.host, url.hostname)).limit(1)
+  if (!allowed) return c.json({ error: 'host not allowed' }, 403)
+  const res = await fetch(url, { redirect: 'error' })
+  return c.body(await res.arrayBuffer())
+})
+export default app
+@@ app s-ssrf-filtering-agent | silent
+@@ file package.json
+{
+  "name": "s-ssrf-filtering-agent",
+  "type": "module",
+  "main": "src/index.ts",
+  "dependencies": {
+    "hono": "4.13.28",
+    "node-fetch": "3.3.0",
+    "request-filtering-agent": "3.0.0"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import fetch from 'node-fetch'
+import { useAgent } from 'request-filtering-agent'
+const app = new Hono()
+app.post('/check', async (c) => {
+  const { url } = await c.req.json<{ url: string }>()
+  const res = await fetch(url, { agent: useAgent(url), redirect: 'manual' })
+  return c.json({ status: res.status })
+})
+export default app
+@@ app s-ssrf-kv-host | silent
+@@ file package.json
+{
+  "name": "s-ssrf-kv-host",
+  "type": "module",
+  "main": "src/index.ts",
+  "dependencies": {
+    "hono": "4.13.28"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+const app = new Hono<{ Bindings: { HOSTS: KVNamespace } }>()
+app.get('/image', async (c) => {
+  const url = new URL(c.req.query('src') ?? '')
+  const allowed = await c.env.HOSTS.get(url.hostname)
+  if (allowed === null) return c.json({ error: 'host not allowed' }, 403)
+  return fetch(url, { redirect: 'error' })
+})
+export default app
+@@ file wrangler.toml
+name = "img"
+main = "src/index.ts"
+@@ app s-ssrf-prisma-host | silent
+@@ file package.json
+{
+  "name": "s-ssrf-prisma-host",
+  "type": "module",
+  "main": "src/index.ts",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "6.5.0"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = new Hono()
+app.get('/image', async (c) => {
+  const url = new URL(c.req.query('src') ?? '')
+  const allowed = await prisma.allowedHost.findUnique({ where: { host: url.hostname } })
+  if (!allowed) return c.json({ error: 'host not allowed' }, 403)
+  const res = await fetch(url, { redirect: 'error' })
+  return c.body(await res.arrayBuffer())
+})
+export default app

@@ -258,7 +258,7 @@ function refusesOthers(facts, trace) {
   if (!open && trace.events.some((e) => find(e.v, (w) => w.src?.in === 'body' && w.src.valid && !w.src.unsure && w.src.header && !w.src.form && !w.src.path.length && needs(w.schema)))) return true;
   // Fastify reads JSON and plain text unless it is given another parser, and
   // plain text has no fields: what another site sends leaves each one unset.
-  const field = (v) => !!find(v, (w) => w.src?.in === 'body' && w.src.json && w.src.path.length);
+  const field = (v) => !!find(v, (w) => w.src?.in === 'body' && w.src.json && w.src.path.length, (w) => w.k === 'any' && w.alts.some((a) => a.v.k === 'c' && a.v.v !== undefined));
   const writes = ownWrites(trace);
   return !open && (facts.some((f) => f.t && f.v && field(f.v)) || writes.length > 0 && writes.every(({ e }) => field(e.v)));
 }

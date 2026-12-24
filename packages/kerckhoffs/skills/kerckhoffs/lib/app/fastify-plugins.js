@@ -6,7 +6,7 @@
 import { readdirSync } from 'node:fs';
 import { join, posix } from 'node:path';
 import { within } from '../env.js';
-import { reaches, con, UNDEF, x, nat, obj, arr, promise, quick, settled, alts, any, NONE, isStr, isTrue, union, fact } from './values.js';
+import { reaches, con, UNDEF, x, nat, obj, arr, promise, quick, settled, alts, any, NONE, isStr, isTrue, union, fact, within as partsOf } from './values.js';
 import { authFact, hold, httpError, maybeFact, specOf } from './known.js';
 import { Thrown } from './evaluate.js';
 
@@ -127,12 +127,17 @@ const jwt = plugin(({ ev, model, inst, options }) => {
   const at = opt(ev, options, 'decoratorName');
   const name = isStr(at) ? at.v : 'user';
   const cookie = !none(opt(ev, options, 'cookie'));
+  const taken = opt(ev, opt(ev, options, 'verify'), 'extractToken');
+  // jwt.verify(token, (err, decoded) => ...): it goes on in there.
+  const tell = (e, told, node, proof, got) => { e.ways([{ run: () => { e.awaited(e.call(told, [x({ name: 'err', err: true, status: 401, told: true, always: true })], node)); return null; } }, { run: () => { hold(e, ...proof); e.awaited(e.call(told, [con(null), got], node)); return null; } }]); return UNDEF; };
+  const last = (args) => { const f = settled(args.at(-1) ?? UNDEF); return ['fn', 'nat'].includes(f.k) ? f : null; };
   const say = (k, or) => { const v = opt(ev, options, k); return isStr(v) ? v.v : isStr(space) ? `${space.v}${or[0].toUpperCase()}${or.slice(1)}` : or; };
   const shape = opt(ev, options, 'formatUser');
   const verified = (e, node, by) => { const v = user(name, { call: true, ext: { spec: '@fastify/jwt', path: ['verify'] }, args: by, ...e.at(node) }); return v; };
   const verify = ({ c }) => nat('jwtVerify', (e, args, node) => {
     const told = args.map(settled).find((a) => ['fn', 'nat'].includes(a.k));
-    const proof = authFact('verified', { cookie, node, by: verified(e, node, [cookie ? model.web.input(c.req, 'cookie') : model.web.input(c.req, 'header', ['authorization'])]) });
+    const token = taken.k === 'fn' ? settled(e.awaited(e.call(taken, [c.request], node))) : null;
+    const proof = authFact('verified', { cookie: token ? [...partsOf(token)].some((w) => w.src?.in === 'cookie') : cookie, node, by: verified(e, node, [token ?? (cookie ? model.web.input(c.req, 'cookie') : model.web.input(c.req, 'header', ['authorization']))]) });
     const mine = e.facts;
     if (!told && e.trace) (e.trace.unverified ??= []).push(e.trace.events.length);
     const got = proof.by;
@@ -145,10 +150,10 @@ const jwt = plugin(({ ev, model, inst, options }) => {
   ev.put(inst.onRequest, say('jwtVerify', 'jwtVerify'), { make: verify });
   ev.put(inst.onRequest, say('jwtDecode', 'jwtDecode'), { make: decode });
   if (!inst.onRequest.has(name)) ev.put(inst.onRequest, name, con(null));
-  ev.put(inst.onReply, say('jwtSign', 'jwtSign'), { make: () => nat('jwtSign', (e, args, node) => promise(x({ name: 'jwtSign', call: true, args, always: true, ...e.at(node) }))) });
+  ev.put(inst.onReply, say('jwtSign', 'jwtSign'), { make: () => nat('jwtSign', (e, args, node) => last(args) ? tell(e, last(args), node, [], x({ name: 'jwtSign', call: true, args: args.slice(0, -1), always: true, ...e.at(node) })) : promise(x({ name: 'jwtSign', call: true, args, always: true, ...e.at(node) }))) });
   const tools = obj([
-    ['verify', nat('verify', (e, args, node) => { const got = verified(e, node, [args[0] ?? UNDEF]); hold(e, authFact('verified', { by: got, node })); return got; })],
-    ['sign', nat('sign', (e, args, node) => x({ name: 'sign', call: true, args, always: true, ...e.at(node) }))],
+    ['verify', nat('verify', (e, args, node) => { const got = verified(e, node, [args[0] ?? UNDEF]); if (last(args)) return tell(e, last(args), node, [authFact('verified', { by: got, node })], got); hold(e, authFact('verified', { by: got, node })); return got; })],
+    ['sign', nat('sign', (e, args, node) => last(args) ? tell(e, last(args), node, [], x({ name: 'sign', call: true, args: args.slice(0, -1), always: true, ...e.at(node) })) : x({ name: 'sign', call: true, args, always: true, ...e.at(node) }))],
     ['decode', nat('decode', (e, args) => x({ name: 'decode', call: true, args, deps: args }))],
     ['lookupToken', nat('lookupToken', (e, [r]) => (r?.c ? model.web.input(r.c.req, 'header', ['authorization']) : UNDEF))],
   ]);
@@ -371,6 +376,15 @@ const autoload = plugin(({ ev, model, core, inst, options, node }) => {
     const f = main.k === 'obj' ? nat('route', (e, [app], n) => { model.route(e, app, main, n); return promise(UNDEF); }) : whole ? main : model.open(main);
     model.enqueue(ev, core, { node, run: () => { ev.stack.push({ mod, node: mod.program ?? node }); try { model.load(ev, core, to, f, opts, node); } finally { ev.stack.pop(); } } });
   };
+  // One whose dependencies another file adds is loaded after it.
+  const waiting = [];
+  const go = (one) => {
+    if (one.done) return;
+    one.done = true;
+    for (const name of one.main?.needs ?? []) { const before = waiting.find((q) => q.main?.called === name); if (before) go(before); }
+    register(...one.args);
+  };
+  const later = (...args) => waiting.push({ args, main: within(ev.root, join(ev.root, args[1])) ? load(args[1]).main : null });
   const visit = (d, prefix, depth, hooks) => {
     const all = list(d) ?? [];
     const found = isTrue(says('autoHooks')) ? all.find((q) => HOOKED.test(q.name) && q.isFile()) : null;
@@ -381,14 +395,15 @@ const autoload = plugin(({ ev, model, core, inst, options, node }) => {
       for (const h of mine) { if (!within(ev.root, join(ev.root, h))) { lost(`autoload reads ${h}, which is a link out of the project`); continue; } const { main } = load(h); if (main) model.enqueue(ev, core, { node, run: () => model.load(ev, core, to, model.open(main), shared, node) }); }
     }
     const index = all.find((q) => q.isFile() && INDEXES.test(q.name));
-    if (index) register(to, `${d}/${index.name}`, prefix);
+    if (index) later(to, `${d}/${index.name}`, prefix);
     for (const q of all) {
       const file = posix.join(d, q.name);
       if (skip?.test(posix.relative(dir, file))) continue;
-      if (q.isDirectory()) { if (!(deepest.k === 'c' && deepest.v <= depth)) visit(file, `${prefix ?? ''}${plainNames ? `/${q.name}` : ''}` || null, depth + 1, isTrue(says('cascadeHooks')) ? mine : []); } else if (!index && q.isFile() && SCRIPTS.test(q.name) && !HOOKED.test(q.name)) register(to, file, prefix);
+      if (q.isDirectory()) { if (!(deepest.k === 'c' && deepest.v <= depth)) visit(file, `${prefix ?? ''}${plainNames ? `/${q.name}` : ''}` || null, depth + 1, isTrue(says('cascadeHooks')) ? mine : []); } else if (!index && q.isFile() && SCRIPTS.test(q.name) && !HOOKED.test(q.name)) later(to, file, prefix);
     }
   };
   visit(dir, null, 0, []);
+  waiting.forEach(go);
 });
 
 const passport = () => {
