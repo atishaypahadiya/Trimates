@@ -10,7 +10,8 @@ import { readSeen, type Seen } from './started-app.js';
 export const LAUNCHER = fileURLToPath(new URL('../../vmrun/host/launch.sh', import.meta.url));
 // The app listens here inside the VM, told by PORT; nothing outside the VM can reach it.
 export const APP_PORT = 3000;
-const RUN_TIMEOUT_MS = 25 * 60_000;
+export const RUN_MINUTES = 25;
+const RUN_TIMEOUT_MS = RUN_MINUTES * 60_000;
 const KILL_GRACE_MS = 30_000;
 const MAX_JSON = 5 * 1024 * 1024;
 
@@ -206,7 +207,7 @@ export function runInVm(r: VmRequest): Promise<VmResult | VmFailure> {
       if (child.pid) killGroup(child.pid, 'SIGTERM');
       killer ??= setTimeout(() => child.pid && killGroup(child.pid, 'SIGKILL'), KILL_GRACE_MS);
     };
-    const timer = setTimeout(() => stop('the VM run took longer than 25 minutes'), r.timeoutMs ?? RUN_TIMEOUT_MS);
+    const timer = setTimeout(() => stop(`the VM run took longer than ${RUN_MINUTES} minutes`), r.timeoutMs ?? RUN_TIMEOUT_MS);
     const onAbort = () => stop('the run was stopped while the app was being proved');
     r.signal?.addEventListener('abort', onAbort, { once: true });
     let partial = '';

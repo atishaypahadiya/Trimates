@@ -171,6 +171,45 @@ describe("a run's report", () => {
   });
 });
 
+describe('a report on several apps', () => {
+  it('puts each app’s findings under its folder, in the order the apps were proved, and what no one app holds last', () => {
+    const part: PartResult = {
+      inspector: 'kerckhoffs',
+      findings: [
+        k({ app: 'apps/api', rule: 'csp-missing', file: 'apps/api/server.js', line: 1, proof: { state: 'proved' } }),
+        k({ app: 'apps/api', rule: 'error-detail', file: 'apps/api/server.js', line: 4, proof: { state: 'couldnt-test', reason: 'no live probe' } }),
+        k({ app: 'apps/web', rule: 'nosniff', file: 'apps/web/server.js', line: 1, proof: { state: 'proved' } }),
+        k({ rule: 'known-vuln-dependency', severity: 'info', file: 'package-lock.json', line: 1, notRun: { what: 'advisories', packages: 12 } }),
+      ],
+    };
+    expect(text(reportLines({ parts: [part] }, 100))).toEqual([
+      '● Kerckhoffs proved 2 problems · 1 to review',
+      '',
+      '  apps/api',
+      '',
+      '  Proved',
+      '    medium  No Content-Security-Policy         apps/api/server.js:1',
+      '',
+      '  To review',
+      '    medium  Errors show internal details       apps/api/server.js:4',
+      '            not tested: no live probe',
+      '',
+      '  apps/web',
+      '',
+      '  Proved',
+      '    medium  No X-Content-Type-Options header   apps/web/server.js:1',
+      '',
+      '  Not checked',
+      '    Known vulnerabilities in 12 packages       no advisory file',
+    ]);
+  });
+
+  it('draws one app’s findings as before, with no folder above them', () => {
+    const part: PartResult = { inspector: 'kerckhoffs', findings: [k({ app: 'apps/api', rule: 'csp-missing', file: 'apps/api/server.js', line: 1, proof: { state: 'proved' } })] };
+    expect(text(reportLines({ parts: [part] }, 100))).not.toContain('  apps/api');
+  });
+});
+
 describe('a stopped run', () => {
   const stoppedPart: PartResult = { inspector: 'kerckhoffs', unproved: 'the copy in the VM could not be tried: the run was stopped while the app was being proved', findings: [k({ rule: 'csp-missing', file: 'server.js', line: 2, proof: { state: 'couldnt-test', reason: 'the copy in the VM could not be tried: the run was stopped while the app was being proved' } })] };
 

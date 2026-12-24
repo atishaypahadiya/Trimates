@@ -3,7 +3,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, wr
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
-import { appScope, readSeen, readStart, type Seen } from './started-app.js';
+import { appScope, appScopeFor, readSeen, readStart, type Seen } from './started-app.js';
 
 const dirs: string[] = [];
 afterAll(() => {
@@ -246,5 +246,21 @@ describe('what the start command says, and which app a finding is in', () => {
     const dir = repo({ 'package.json': { scripts: { start: 'node server.js' } }, 'server.js': '', 'lib/a.js': '' });
     expect(appScope(dir, 'npm start', undefined)).toMatchObject({ started: '' });
     expect(appScope(dir, 'node server.js', undefined).ownerOf('lib/a.js')).toBe('');
+  });
+});
+
+describe('which app a run started, when Trimates started it in its own folder', () => {
+  const procs: P[] = [BASH('npm run dev'), [20, 10, API, 'node', '/usr/local/bin/npm', 'run', 'dev'], [30, 20, API, 'sh', '-c', 'node server.js'], [40, 30, API, 'node', 'server.js']];
+
+  it('is that app when the VM saw it answer, and no app when the VM saw another or said nothing', () => {
+    const dir = repo(TWO);
+    expect(appScopeFor(dir, 'apps/api', seen([[3000, 40]], procs)).started).toBe('apps/api');
+    expect(appScopeFor(dir, 'apps/web', seen([[3000, 40]], procs)).started).toEqual({ why: 'the VM saw apps/api answer, not apps/web' });
+    expect(appScopeFor(dir, 'apps/api', undefined).started).toEqual({ why: 'the VM did not say which process answered' });
+  });
+
+  it('reads the app folder from the run folder inside the repository', () => {
+    const dir = repo(TWO);
+    expect(appScopeFor(join(dir, 'apps'), 'api', seen([[3000, 40]], procs), 'apps').started).toBe('api');
   });
 });

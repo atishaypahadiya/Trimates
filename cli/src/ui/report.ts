@@ -142,49 +142,61 @@ function partLines(part: PartResult, report: RunReport, width: number, expanded:
     const sec = sectionOf(f);
     sections.set(sec, [...(sections.get(sec) ?? []), f]);
   }
-  const bySection = new Map<Section, Row[]>();
-  for (const sec of ORDER) {
-    const rows = sec === 'Not checked' ? notCheckedRows(sections.get(sec) ?? [], part, part.inspector === 'kerckhoffs' ? report.compared : undefined) : rowsOf(sections.get(sec) ?? [], sec, Boolean(part.unproved));
-    if (rows.length) bySection.set(sec, rows);
-  }
+  // With several apps, each app's findings under its folder, in the order they were proved; what belongs to no
+  // one app, and what was not checked of the whole run, last.
+  const apps = [...new Set(part.findings.flatMap((f) => (f.app !== undefined ? [f.app] : [])))];
+  const groups = apps.length > 1 ? [...apps.map((app) => ({ app, findings: part.findings.filter((f) => f.app === app) })), { app: undefined, findings: part.findings.filter((f) => f.app === undefined || !apps.includes(f.app)) }] : [{ app: undefined, findings: part.findings }];
+  const grouped = groups.map(({ app, findings }) => {
+    const bySection = new Map<Section, Row[]>();
+    const whole = app === undefined;
+    for (const sec of ORDER) {
+      const these = findings.filter((f) => sectionOf(f) === sec);
+      const rows = sec === 'Not checked' ? notCheckedRows(these, whole ? part : { ...part, partial: undefined }, whole && part.inspector === 'kerckhoffs' ? report.compared : undefined) : rowsOf(these, sec, Boolean(part.unproved));
+      if (rows.length) bySection.set(sec, rows);
+    }
+    return { app, bySection };
+  });
   const head = wrap(headline(part, sections, Boolean(report.stopped)), width, [{ text: '  ', chrome: true }]);
 
-  const sevWidth = Math.max(0, ...[...bySection.values()].flat().map((r) => (r.severity ? r.severity.length : 0)));
+  const rows = grouped.flatMap((g) => [...g.bySection.values()].flat());
+  const sevWidth = Math.max(0, ...rows.map((r) => (r.severity ? r.severity.length : 0)));
   const titleAt = INDENT + (sevWidth ? sevWidth + 2 : 0);
   const leftOf = (r: Row) => (r.severity ? titleAt : INDENT) + stringWidth(r.title);
-  const rows = [...bySection.values()].flat();
   const placeAt = Math.max(0, ...rows.map(leftOf)) + GAP;
   // Wide when every row fits on one line; otherwise each place goes under its title.
   const wide = rows.every((r) => placeAt + stringWidth(r.place ?? '') <= width);
 
   const out: Line[] = [...head];
-  for (const [sec, secRows] of bySection) {
-    out.push([], [{ text: '  ', chrome: true }, { text: sec, bold: true, ...(sec === 'Fixed' ? { color: SUCCESS } : {}) }]);
-    secRows.forEach((r, i) => {
-      const lead = r.severity ? titleAt : INDENT;
-      const first: Seg[] = r.severity
-        ? [{ text: ' '.repeat(INDENT), chrome: true }, { text: r.severity, ...(SEVERITY_COLOR[r.severity] ? { color: SEVERITY_COLOR[r.severity] } : { dim: true }) }, { text: ' '.repeat(titleAt - INDENT - r.severity.length) }]
-        : [{ text: ' '.repeat(INDENT), chrome: true }];
-      const under: Seg = { text: ' '.repeat(lead), chrome: true };
-      const place: Seg = { text: r.place ?? '', ...(r.placeIsPath ? { color: PATH } : { dim: true }) };
-      if (wide) {
-        out.push([...first, { text: r.title }, ...(r.place ? [{ text: ' '.repeat(placeAt - leftOf(r)) }, place] : [])]);
-      } else {
-        const titles = wrap([{ text: r.title }], Math.max(1, width - lead));
-        out.push([...first, ...titles[0]!], ...titles.slice(1).map((l) => [under, ...l]));
-        // A path breaks anywhere rather than be cut off; a reason breaks between words.
-        if (r.place) out.push(...(r.placeIsPath ? hardWrap([place], Math.max(1, width - lead)) : wrap([place], Math.max(1, width - lead))).map((l) => [under, ...l]));
-      }
-      if (expanded)
-        for (const f of r.findings) {
-          // The row already says where; a rule names its line only when several share the row.
-          const said = [`${f.rule}${r.findings.length > 1 && f.line ? ` at line ${f.line}` : ''}`, printable(f.message), evidenceOf(f, name)].filter((x): x is string => Boolean(x));
-          for (const para of said) out.push(...wrap([{ text: para, dim: true }], Math.max(1, width - titleAt)).map((l) => [{ text: ' '.repeat(titleAt), chrome: true }, ...l]));
+  for (const { app, bySection } of grouped) {
+    for (const [sec, secRows] of bySection) {
+      if (app !== undefined && sec === [...bySection.keys()][0]) out.push([], [{ text: '  ', chrome: true }, { text: app ? printable(app) : 'the top folder', bold: true, color: PATH }]);
+      out.push([], [{ text: '  ', chrome: true }, { text: sec, bold: true, ...(sec === 'Fixed' ? { color: SUCCESS } : {}) }]);
+      secRows.forEach((r, i) => {
+        const lead = r.severity ? titleAt : INDENT;
+        const first: Seg[] = r.severity
+          ? [{ text: ' '.repeat(INDENT), chrome: true }, { text: r.severity, ...(SEVERITY_COLOR[r.severity] ? { color: SEVERITY_COLOR[r.severity] } : { dim: true }) }, { text: ' '.repeat(titleAt - INDENT - r.severity.length) }]
+          : [{ text: ' '.repeat(INDENT), chrome: true }];
+        const under: Seg = { text: ' '.repeat(lead), chrome: true };
+        const place: Seg = { text: r.place ?? '', ...(r.placeIsPath ? { color: PATH } : { dim: true }) };
+        if (wide) {
+          out.push([...first, { text: r.title }, ...(r.place ? [{ text: ' '.repeat(placeAt - leftOf(r)) }, place] : [])]);
+        } else {
+          const titles = wrap([{ text: r.title }], Math.max(1, width - lead));
+          out.push([...first, ...titles[0]!], ...titles.slice(1).map((l) => [under, ...l]));
+          // A path breaks anywhere rather than be cut off; a reason breaks between words.
+          if (r.place) out.push(...(r.placeIsPath ? hardWrap([place], Math.max(1, width - lead)) : wrap([place], Math.max(1, width - lead))).map((l) => [under, ...l]));
         }
-      // A reason neighbours share is said once, under the last of them.
-      const next = secRows[i + 1];
-      if (r.detail && next?.detail !== r.detail) out.push(...wrap([{ text: r.detail, dim: true }], Math.max(1, width - titleAt)).map((l) => [{ text: ' '.repeat(titleAt), chrome: true }, ...l]));
-    });
+        if (expanded)
+          for (const f of r.findings) {
+            // The row already says where; a rule names its line only when several share the row.
+            const said = [`${f.rule}${r.findings.length > 1 && f.line ? ` at line ${f.line}` : ''}`, printable(f.message), evidenceOf(f, name)].filter((x): x is string => Boolean(x));
+            for (const para of said) out.push(...wrap([{ text: para, dim: true }], Math.max(1, width - titleAt)).map((l) => [{ text: ' '.repeat(titleAt), chrome: true }, ...l]));
+          }
+        // A reason neighbours share is said once, under the last of them.
+        const next = secRows[i + 1];
+        if (r.detail && next?.detail !== r.detail) out.push(...wrap([{ text: r.detail, dim: true }], Math.max(1, width - titleAt)).map((l) => [{ text: ' '.repeat(titleAt), chrome: true }, ...l]));
+      });
+    }
   }
   return out;
 }

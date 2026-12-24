@@ -174,7 +174,10 @@ export const readStartCommand = (dir: string): string | undefined => {
 
 // Undefined when saved; otherwise why not, for the person.
 export function saveStartCommand(dir: string, command: string): string | undefined {
-  const path = join(dir, 'TRIMATES.md');
+  return writeOwn(join(dir, 'TRIMATES.md'), (before) => withStartCommand(before, command));
+}
+
+function writeOwn(path: string, change: (before: string | undefined) => string): string | undefined {
   const before = readOwn(path);
   let fd: number;
   try {
@@ -184,7 +187,7 @@ export function saveStartCommand(dir: string, command: string): string | undefin
   }
   try {
     if (!fstatSync(fd).isFile()) return 'TRIMATES.md is not a file, so Trimates did not write it';
-    const body = Buffer.from(withStartCommand(before, command));
+    const body = Buffer.from(change(before));
     // Emptied only once it is known to be a file of its own.
     ftruncateSync(fd, 0);
     writeSync(fd, body, 0, body.length, 0);
@@ -192,4 +195,54 @@ export function saveStartCommand(dir: string, command: string): string | undefin
   } finally {
     closeSync(fd);
   }
+}
+
+// The start command of each app, by its folder from the top of the repository: one "folder: command" line each,
+// "." for the top, in the section's first fenced block. A folder or command that is not plain is not read.
+const MANY = '## Start commands';
+const FOLDER = /^(?:\.|[A-Za-z0-9._@-]+(?:\/[A-Za-z0-9._@-]+)*)$/;
+const ONE_LINE = /^[\x20-\x7e]{1,300}$/;
+
+function fenced(lines: string[], heading: string): [number, number, number] | undefined {
+  const at = lines.findIndex((l) => l.trim() === heading);
+  if (at < 0) return undefined;
+  let end = at + 1;
+  while (end < lines.length && !/^#{1,2} /.test(lines[end]!)) end++;
+  return [at, end, lines.slice(at + 1, end).findIndex((l) => l.startsWith('```')) + at + 1];
+}
+
+export function startCommandsIn(text: string): Record<string, string> {
+  const lines = text.split('\n');
+  const where = fenced(lines, MANY);
+  const out: Record<string, string> = {};
+  if (!where || where[2] <= where[0]) return out;
+  for (let i = where[2] + 1; i < where[1] && !lines[i]!.startsWith('```'); i++) {
+    const m = /^([^:]+):\s+(.+)$/.exec(lines[i]!.trim());
+    if (!m) continue;
+    const dir = m[1]!.trim();
+    if (!FOLDER.test(dir) || dir.split('/').some((p) => p === '..' || p === '.' && dir !== '.') || !ONE_LINE.test(m[2]!)) continue;
+    out[dir === '.' ? '' : dir] = m[2]!;
+  }
+  return out;
+}
+
+export function withStartCommands(text: string | undefined, commands: Record<string, string>): string {
+  const all = { ...(text === undefined ? {} : startCommandsIn(text)), ...commands };
+  const section = [MANY, '', '```', ...Object.entries(all).map(([dir, c]) => `${dir || '.'}: ${c}`), '```'];
+  if (text === undefined) return ['# Trimates', '', ...section, ''].join('\n');
+  const lines = text.split('\n');
+  const where = fenced(lines, MANY);
+  if (!where) return `${text.replace(/\n*$/, '')}\n\n${section.join('\n')}\n`;
+  const after = lines.slice(where[1]);
+  return [...lines.slice(0, where[0]), ...section, ...(after.length ? ['', ...after] : [''])].join('\n');
+}
+
+export const readStartCommands = (dir: string): Record<string, string> => {
+  const text = readOwn(join(dir, 'TRIMATES.md'));
+  return text === undefined ? {} : startCommandsIn(text);
+};
+
+// Undefined when saved; otherwise why not, for the person. Written as saveStartCommand writes, never through a link.
+export function saveStartCommands(dir: string, commands: Record<string, string>): string | undefined {
+  return writeOwn(join(dir, 'TRIMATES.md'), (before) => withStartCommands(before, commands));
 }

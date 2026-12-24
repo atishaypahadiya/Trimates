@@ -15,7 +15,9 @@ export type ProofState = { state: 'proved' } | { state: 'not-reproducible' } | {
 export type FixState = { state: 'fixed'; checked?: Checked } | { state: 'open'; attempts: number; reason: string };
 
 // seen: the routes the live probe saw a static finding on, when its own live findings proved it.
-export type ProvedFinding = Finding & { inspector: Inspector; proof: ProofState; fix?: FixState; seen?: string[] };
+// app: the folder of the app the finding is in, from the top of the repository, set only when a run proved more
+// than one app.
+export type ProvedFinding = Finding & { inspector: Inspector; proof: ProofState; fix?: FixState; seen?: string[]; app?: string };
 
 // A report-only run makes no branch: each part says instead what it reads, the folder or the page.
 export type RunPart = { inspector: Inspector; branch?: string; reads?: string };

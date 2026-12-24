@@ -326,3 +326,18 @@ export const checkedOf = (plan: Plan, changes: Changes): Checked => ({
 // What the run compared, as the pull request says it.
 export type ComparedSummary = { compared: number; left: { left: Left; count: number }[]; signIn: boolean; pages: boolean; files?: FileCounts };
 export const summaryOf = (c: Compared): ComparedSummary => ({ compared: c.targets.length, left: c.left, signIn: c.signIns.length > 0, pages: c.pages });
+
+// Several apps' comparisons as one, for a run that fixed more than one app.
+export function mergeCompared(all: ComparedSummary[]): ComparedSummary | undefined {
+  if (!all.length) return undefined;
+  const left = new Map<Left, number>();
+  for (const c of all) for (const l of c.left) left.set(l.left, (left.get(l.left) ?? 0) + l.count);
+  const files = all.flatMap((c) => (c.files ? [c.files] : []));
+  return {
+    compared: all.reduce((n, c) => n + c.compared, 0),
+    left: [...left].map(([l, count]) => ({ left: l, count })),
+    signIn: all.some((c) => c.signIn),
+    pages: all.some((c) => c.pages),
+    ...(files.length ? { files: { checked: files.reduce((n, f) => n + f.checked, 0), before: files.reduce((n, f) => n + f.before, 0), unchecked: files.reduce((n, f) => n + f.unchecked, 0) } } : {}),
+  };
+}

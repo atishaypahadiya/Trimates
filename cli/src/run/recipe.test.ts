@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
-import { guessRecipe, guessStart, readStartCommand, saveStartCommand, startCommandIn, withStartCommand } from './recipe.js';
+import { guessRecipe, guessStart, readStartCommand, saveStartCommand, startCommandIn, withStartCommand, startCommandsIn, withStartCommands } from './recipe.js';
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'trimates-recipe-')));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
@@ -92,5 +92,22 @@ describe('the start command in TRIMATES.md', () => {
     expect(readStartCommand(linked)).toBeUndefined();
     expect(saveStartCommand(linked, 'npm start')).toMatch(/is a link/);
     expect(readFileSync(elsewhere, 'utf8')).toBe('theirs\n');
+  });
+});
+
+describe("TRIMATES.md's start command for each app", () => {
+  const TEXT = ['# Trimates', '', 'Notes the person wrote.', '', '## Start commands', '', '```', 'apps/web: npm run dev', '.: npm start', 'apps/../etc: rm -rf /', 'apps/api: \u001b[31mevil', '```', '', '## Later', 'kept'].join('\n');
+
+  it('reads one command per app folder, and nothing that is not a plain folder and one printable line', () => {
+    expect(startCommandsIn(TEXT)).toEqual({ 'apps/web': 'npm run dev', '': 'npm start' });
+    expect(startCommandsIn('# Trimates\n')).toEqual({});
+  });
+
+  it('saves the commands that worked beside those already there, changing no other line', () => {
+    const after = withStartCommands(TEXT, { 'apps/api': 'npx wrangler dev --port 8787', 'apps/web': 'npm run dev -- --host' });
+    expect(startCommandsIn(after)).toEqual({ 'apps/web': 'npm run dev -- --host', '': 'npm start', 'apps/api': 'npx wrangler dev --port 8787' });
+    expect(after).toContain('Notes the person wrote.');
+    expect(after).toContain('## Later\nkept');
+    expect(startCommandsIn(withStartCommands(undefined, { '': 'npm start' }))).toEqual({ '': 'npm start' });
   });
 });

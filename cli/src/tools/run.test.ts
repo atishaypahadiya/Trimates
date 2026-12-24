@@ -6,6 +6,7 @@ import { dirname, join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { AGENTS, type AgentId } from '../agents/agents.js';
 import { AgentRuns } from '../agents/runs.js';
+import { readSeen } from '../run/started-app.js';
 import { FakeBrain } from '../test/fake-brain.js';
 import { type FakeAgentPlan, fakeAgents } from '../test/fake-agents.js';
 import { detectInspectors } from '../inspectors/index.js';
@@ -54,7 +55,10 @@ function setup(s: Setup = {}, onAsk?: () => void) {
   mkdirSync(join(home, '.trimates'), { recursive: true });
   writeFileSync(join(project, 'api', 'pay.js'), "fetch('https://pay.example')\n");
   writeFileSync(join(project, 'README.md'), 'shop\n');
-  for (const [name, body] of Object.entries(s.files ?? {})) writeFileSync(join(project, name), body);
+  for (const [name, body] of Object.entries(s.files ?? {})) {
+    mkdirSync(dirname(join(project, name)), { recursive: true });
+    writeFileSync(join(project, name), body);
+  }
   let head = '';
   if (s.repo !== 'none') {
     git(project, 'init', '-q', '-b', 'main');
@@ -564,10 +568,10 @@ describe('start_run proving on a copy', { timeout: 30_000 }, () => {
     const said = Object.fromEntries(facts!);
     expect(said.Runs).toBe("Kerckhoffs, read-only, then npm start in a fresh VM that can't reach this Mac");
     expect(said.Changes).toBe('TRIMATES.md gets the start command; nothing else in your folder');
-    expect(said.Costs).toBe('time, and 2 CPUs and 4 GiB while the VM runs');
+    expect(said.Costs).toBe('time (not measured on this Mac yet; each VM stops after 25 minutes), and 2 CPUs and 4 GiB while the VM runs');
     const { reason } = asked[0]!;
     expect(reason).toContain("To prove Kerckhoffs' findings, it copies that commit into a fresh Lima VM on this Mac, with no folder of this Mac mounted and no port forwarded to it.");
-    expect(reason).toContain("installs the app's dependencies with their install scripts on, reaching only the npm and yarn registries, then starts the app with its start command and blocks everything outbound while Kerckhoffs probes it. The VM is deleted when the run ends.");
+    expect(reason).toContain("installs the app's dependencies with their install scripts on, reaching only the npm and yarn registries, then blocks everything outbound and starts the app with its start command while Kerckhoffs probes it. Settings the app needs get made-up values, never yours. The VM is deleted when the run ends.");
     expect(reason).toContain('It saves that start command to TRIMATES.md, changing nothing else there.');
     // The start command is said once, in what it runs.
     expect(`${JSON.stringify(facts)} ${reason}`.match(/npm start/g)).toHaveLength(1);
@@ -713,6 +717,108 @@ describe('start_run proving on a copy', { timeout: 30_000 }, () => {
 
 // A fix run end to end: a fenced fake agent edits the run's checkout, Trimates commits each attempt, and a fake VM
 // reads the bundle it is given, seeing csp-missing until server.js sets the header.
+// Two apps in one repository: each started in a VM of its own, the most findings first, each finding judged only by
+// its own app's VM, and the second app's fixes made on top of the first's.
+describe('start_run on a repository with two apps', { timeout: 60_000 }, () => {
+  const SERVER = 'require("http").createServer((q, s) => s.end("ok")).listen(process.env.PORT)\n';
+  const FILES = {
+    'package.json': JSON.stringify({ name: 'shop', private: true, workspaces: ['apps/*'] }),
+    'package-lock.json': '{}',
+    'apps/api/package.json': JSON.stringify({ name: '@shop/api', scripts: { start: 'node server.js' } }),
+    'apps/api/server.js': SERVER,
+    'apps/web/package.json': JSON.stringify({ name: '@shop/web', scripts: { start: 'node server.js' } }),
+    'apps/web/server.js': SERVER,
+  };
+  const API = [
+    { check: 'csp-missing', severity: 'warning' as const, file: 'apps/api/server.js', line: 1, message: 'No Content-Security-Policy.' },
+    { check: 'error-detail', severity: 'warning' as const, file: 'apps/api/server.js', line: 1, message: 'Errors are sent whole.' },
+  ];
+  const WEB = [{ check: 'nosniff', severity: 'warning' as const, file: 'apps/web/server.js', line: 1, message: 'No X-Content-Type-Options.' }];
+  const live = (statics: typeof API, all: string[], open: string[]) =>
+    JSON.stringify({ ...report1(statics), kerckhoffs: { live: { target: 'http://127.0.0.1:3000', requests: 4, notes: [], probed: all.map((check) => ({ check, method: 'GET', route: '/', outcome: open.includes(check) ? 'seen' : 'not-seen' })) } } }).replace(
+      '"findings":[',
+      `"findings":[${open.map((check) => `{"schema":"finding/1","specialist":"kerckhoffs","check":"${check}","severity":"warning","message":"GET / shows it.","detection":["live"],"where":{"endpoints":[{"method":"GET","route":"/"}]}},`).join('')}`,
+    );
+  // What the guest saw answering on the port: node server.js, in the app's own folder.
+  const seenIn = (dir: string) => readSeen({ port: 3000, sockets: [{ port: 3000, pids: [20] }], procs: [{ pid: 20, ppid: 1, cwd: Buffer.from(`/srv/app/${dir}`).toString('base64'), argv: Buffer.from('node\0server.js\0').toString('base64') }] })!;
+  const MARK: Record<string, string> = { 'csp-missing': 'Content-Security-Policy', 'error-detail': 'catch', nosniff: 'X-Content-Type-Options' };
+
+  function twoApps(plan: FakeAgentPlan, s: Setup = {}) {
+    const made = setup({ files: FILES, kerckhoffs: { report: report1([...WEB, ...API]), exit: 1 }, ...s });
+    git(made.project, 'config', 'user.name', 'Pat Person');
+    git(made.project, 'config', 'user.email', 'pat@example.com');
+    const fakes = fakeAgents(temp('fakes'), { claude: plan });
+    const vms: { app: string; sha: string; mode?: string; api: string; web: string }[] = [];
+    made.ctx.inspectors!.prover = {
+      unavailable: () => undefined,
+      tool: () => ({ dir: '/opt/kerckhoffs', script: 'bin/kerckhoffs.js' }),
+      run: async (request) => {
+        const look = temp('vm');
+        execFileSync('git', ['init', '-q'], { cwd: look, env: plainEnv });
+        execFileSync('git', ['fetch', '-q', request.bundle, 'HEAD'], { cwd: look, env: plainEnv });
+        const file = (f: string) => execFileSync('git', ['show', `FETCH_HEAD:${f}`], { cwd: look, env: plainEnv }).toString();
+        const app = request.recipe.appDir!;
+        vms.push({ app, sha: request.sha, ...(request.control ? { mode: request.control.mode } : {}), api: file('apps/api/server.js'), web: file('apps/web/server.js') });
+        const statics = app === 'apps/api' ? API : WEB;
+        const server = file(`${app}/server.js`);
+        const open = statics.map((f) => f.check).filter((c) => !server.includes(MARK[c]!));
+        const control = request.control?.mode === 'baseline' ? { 'GET /': { status: 200, title: 'a', blocked: [] } } : request.control?.mode === 'compare' ? { 'GET /': { status: [200, 200], changed: [] } } : undefined;
+        return { appStarted: true, probeExit: 1, report: live(statics.filter((f) => open.includes(f.check)), statics.map((f) => f.check), open), seen: seenIn(app), ...(control ? { control: JSON.stringify({ format: 'trimates-control/1', mode: request.control!.mode, answers: control, ...(request.control!.mode === 'compare' ? { files: { checked: 0, before: 0, unchecked: 0 } } : {}) }) } : {}) };
+      },
+    };
+    made.ctx.agents = { chosen: () => 'claude', path: async (id) => (id === 'claude' ? join(fakes.path.split(':')[0]!, AGENTS[id].binary) : undefined), runs: new AgentRuns(), timeoutMs: 20_000, trimatesHome: join(made.home, '.trimates') };
+    return { ...made, vms };
+  }
+
+  it('asks once, naming each app with its start command and where it came from, then proves each in a VM of its own, the most findings first', async () => {
+    const { ctx, asked, vms, project } = twoApps({});
+    const { outcome } = await start(ctx, { inspectors: ['kerckhoffs'] });
+    expect(asked).toHaveLength(1);
+    const said = Object.fromEntries(asked[0]!.facts!);
+    expect(said.Runs).toBe("Kerckhoffs, read-only, then 2 apps, each in a fresh VM of its own that can't reach this Mac, one after another");
+    expect(said.Starts).toBe("apps/api with npm start, from package.json's start script; apps/web with npm start, from package.json's start script. To start one another way, say no and give the command");
+    expect(said.Costs).toMatch(/^time \(not measured on this Mac yet; each VM stops after 25 minutes\)/);
+    expect(vms.map((v) => v.app)).toEqual(['apps/api', 'apps/web']);
+    const findings = outcome.run!.parts[0]!.findings;
+    expect(findings.map((f) => [f.app, f.rule, f.proof.state])).toEqual([
+      ['apps/api', 'csp-missing', 'proved'],
+      ['apps/api', 'error-detail', 'proved'],
+      ['apps/web', 'nosniff', 'proved'],
+    ]);
+    // Only what started is remembered, each by its folder.
+    expect(readFileSync(join(project, 'TRIMATES.md'), 'utf8')).toContain('## Start commands\n\n```\napps/api: npm start\napps/web: npm start\n```');
+  });
+
+  it('judges no finding by a VM that started another app', async () => {
+    const { ctx } = twoApps({});
+    const run = ctx.inspectors!.prover!.run;
+    ctx.inspectors!.prover!.run = async (request) => ({ ...(await run(request)), seen: seenIn('apps/web') });
+    const { outcome } = await start(ctx, { inspectors: ['kerckhoffs'] });
+    const api = outcome.run!.parts[0]!.findings.filter((f) => f.app === 'apps/api');
+    expect(api.map((f) => f.proof)).toEqual(api.map(() => ({ state: 'couldnt-test', reason: 'Trimates can’t tell that the VM started apps/api: the VM saw apps/web answer, not apps/api' })));
+    expect(api.map((f) => f.rule)).toEqual(['csp-missing', 'error-detail']);
+  });
+
+  it('fixes each app on top of the last one’s fixes, reproves each in its own VM, and puts them all on one branch', async () => {
+    const fix = (file: string, mark: string) => [{ file, text: `${SERVER}// ${mark}\n` }];
+    const { ctx, vms, project, head } = twoApps({ fixes: { 'csp-missing': fix('apps/api/server.js', 'Content-Security-Policy'), 'error-detail': [{ file: 'apps/api/server.js', text: `${SERVER}// Content-Security-Policy catch\n` }], nosniff: fix('apps/web/server.js', 'X-Content-Type-Options') } });
+    const { outcome } = await start(ctx, { inspectors: ['kerckhoffs'], fix: true });
+    const findings = outcome.run!.parts[0]!.findings;
+    expect(findings.map((f) => [f.app, f.rule, f.fix?.state])).toEqual([
+      ['apps/api', 'csp-missing', 'fixed'],
+      ['apps/api', 'error-detail', 'fixed'],
+      ['apps/web', 'nosniff', 'fixed'],
+    ]);
+    const branch = outcome.run!.plan.parts[0]!.branch!;
+    expect(git(project, 'log', '--format=%s', `${head}..${branch}`).split('\n')).toHaveLength(3);
+    // The web app's reproof ran with the API's fixes already in.
+    const webCheck = vms.find((v) => v.app === 'apps/web' && v.mode === 'compare')!;
+    expect(webCheck.api).toContain('catch');
+    expect(webCheck.web).toContain('X-Content-Type-Options');
+    expect(vms.filter((v) => v.mode === 'baseline').map((v) => [v.app, v.sha])).toEqual([['apps/api', head], ['apps/web', head]]);
+  });
+});
+
 describe('start_run fixing what it proves', { timeout: 60_000 }, () => {
   const PKG = JSON.stringify({ name: 'shop', scripts: { start: 'node server.js' } });
   const CSP = { check: 'csp-missing', severity: 'warning' as const, file: 'server.js', line: 2, message: 'No Content-Security-Policy.' };
@@ -765,7 +871,7 @@ describe('start_run fixing what it proves', { timeout: 60_000 }, () => {
     expect(said.Folder).toMatch(/shop$/);
     expect(said.Runs).toMatch(/; then Claude Code, on the run's checkout only$/);
     expect(said.Changes).toMatch(/^TRIMATES\.md gets the start command, and fixes that hold go on trimates\/kerckhoffs\/\w+; nothing else in your folder$/);
-    expect(said.Costs).toBe('time, 2 CPUs and 4 GiB while each VM runs, and your own Claude Code plan or credits');
+    expect(said.Costs).toBe('time (not measured on this Mac yet; each VM stops after 25 minutes), 2 CPUs and 4 GiB while each VM runs, and your own Claude Code plan or credits');
     const { reason } = asked[0]!;
     // The details say what the agent may do, and agree with the folder line: it edits nothing there.
     expect(reason).toContain("Then Claude Code fixes each finding the VM proves, in the run's checkout: it can edit files there and nowhere else, with no shell, web or MCP, so it edits nothing in your folder.");
