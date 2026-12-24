@@ -1,5 +1,5 @@
 # The local-deployment halves (scripts/live-check.sh): each twin of
-# fixtures/live-shop runs on 127.0.0.1 and is scanned with --live, then
+# fixtures/live-shop, live-hono and live-fastify runs on 127.0.0.1 and is scanned with --live, then
 # stopped. Nothing outside the runner is contacted. Not part of npm test,
 # which starts no servers.
 name: Kerckhoffs live
