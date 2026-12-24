@@ -259,7 +259,8 @@ export class Web {
   // The fields of every schema a request is held to: 'file:line:field', with
   // whether a test of the project's own is part of it.
   seen(s, depth = 0) {
-    if (!s || depth > 8 || this.schemas.has(s)) return;
+    if (!s || this.schemas.has(s)) return;
+    if (depth > 8) { this.blurred = true; return; }
     this.schemas.add(s);
     if (s.type === 'object') for (const [k, v] of s.fields) { const at = `${v.file}:${v.line}:${k}`; this.read.set(at, [...this.read.get(at) ?? [], schemaOf(v)]); }
     if (!s.type) this.blurred = true;

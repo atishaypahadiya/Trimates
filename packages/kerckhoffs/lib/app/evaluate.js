@@ -132,6 +132,8 @@ export class Evaluator {
     this.frames = [];
     // How many branches, loops and tries the running code stands in.
     this.nest = 0;
+    // Loops that were followed for one round only, in words.
+    this.short = new Set();
     this.steps = 0;
     this.total = 0;
     // Where many routes run what all of them share, and it is too much, the
@@ -333,6 +335,8 @@ export class Evaluator {
     }
     return v;
   }
+  // The path that what is running was mounted on: '*' for every request.
+  onPath() { const s = this.trace.step; return (s?.at ? s.at.gate?.path : s?.e?.path) ?? null; }
   emit(type, node, data) {
     if (!this.trace) return;
     const { v } = data;
@@ -340,7 +344,7 @@ export class Evaluator {
     if (v) touched(v);
     if (type === 'call' && v.args) v.args = v.args.map((a) => this.still(a, seen));
     if (v?.k === 'resp' && v.body) v.body = this.still(v.body, seen);
-    this.trace.events.push({ type, index: this.trace.events.length, ...this.at(node), node, facts: this.facts, own: this.trace.own, mine: this.trace.mine, ...(this.caught ? { caught: true } : {}), ...data });
+    this.trace.events.push({ type, index: this.trace.events.length, ...this.at(node), node, facts: this.facts, own: this.trace.own, mine: this.trace.mine, on: this.onPath(), ...(this.caught ? { caught: true } : {}), ...data });
   }
   // Something that could not be followed, where silence would mislead.
   lost(why, node, more) {
@@ -378,7 +382,7 @@ export class Evaluator {
     } finally {
       // Loading is not part of the path that caused it: nothing undoes it.
       this.trail.splice(this.frames[0].mark);
-      afresh();
+      afresh(true);
       Object.assign(this, { trace, facts, conds, stack, frames, steps });
       mod.done = true;
     }
@@ -763,17 +767,18 @@ export class Evaluator {
     let kept = null;
     // The bytes of a digest are never none.
     const run = (g, why) => { if (!/^(?:Uint8Array|Buffer|digest)$/.test(v.name ?? '') || !first(v, (w) => w.name === 'digest' && w.call)) return this.perhaps(f, g, why); g(); return this.endLoop(f, start, null); };
-    const r = run(() => { let q = one(each); if (!q && !f.breaks?.length) { kept = this.facts; q = this.again(f, start, before, () => one(each), (k) => { kept = k; }); } return q?.done === 'return' ? q : null; }, `${this.label(s.right)}, a loop`);
+    const r = run(() => { let q = one(each); if (!q && !f.breaks?.length) { kept = this.facts; q = this.again(f, start, before, () => one(each), (k) => { kept = k; }, s); } return q?.done === 'return' ? q : null; }, `${this.label(s.right)}, a loop`);
     if (kept && !f.breaks?.length && (each.k === 'x' || each.pair)) { const held = [...kept].filter((q) => !before.has(q.key)); this.facts = union(this.facts, [...held.filter(ofEach), ...(held.length && this.trace ? [fact({ is: 'each', how: `each:${idOf(v)}:${held.map((q) => q.key).join()}`, list: v, held })] : [])]); }
     return r;
   }
 
   // target = step.next; checked = true: what one round leaves to the next. A
   // second is followed, once, where it finds something the first did not.
-  again(f, start, before, run, keep) {
-    if (!this.trace || this.round || this.steps > STEPS / 3) return null;
+  again(f, start, before, run, keep, s) {
+    if (!this.trace || this.round) return null;
     const left = [...this.written(start)].some(([at, keys]) => at.born <= f.since && [...keys].some(([key, { t, v }]) => key === 'v' && v?.k && v !== t.old && (v.k === 'c' ? typeof v.v === 'boolean' : !!first(v, (w) => !!w.src))));
     if (!left) return null;
+    if (this.steps > STEPS / 3) { this.short.add(`${this.at(s).file}:${this.at(s).line}: this loop was followed for one round only (a route it stands on is long to follow), so what one round leaves to the next may not be known`); return null; }
     const once = this.facts;
     this.facts = before;
     this.round = true;
@@ -845,7 +850,7 @@ export class Evaluator {
         if (this.trace && over?.times) this.trace.counts = [...(this.trace.counts ?? []), { index: this.trace.events.length, v: over.times, facts: this.facts, node: s }];
         const before = this.facts;
         let kept = null;
-        const done = this.perhaps(f, () => { this.facts = union(this.facts, t.T); t.onT?.(); let r = this.pass(f, s.body, e); if (!r && !f.breaks?.length) { kept = this.facts; r = this.again(f, start, union(before, t.T), () => this.pass(f, s.body, e), (k) => { kept = k; }); } if (s.update && !r) this.expr(s.update, e); return r?.done === 'return' ? r : null; }, this.label(s.test ?? s));
+        const done = this.perhaps(f, () => { this.facts = union(this.facts, t.T); t.onT?.(); let r = this.pass(f, s.body, e); if (!r && !f.breaks?.length) { kept = this.facts; r = this.again(f, start, union(before, t.T), () => this.pass(f, s.body, e), (k) => { kept = k; }, s); } if (s.update && !r) this.expr(s.update, e); return r?.done === 'return' ? r : null; }, this.label(s.test ?? s));
         if (cut) this.uncount(start);
         if (over?.list && kept && !f.breaks?.length) { const held = [...kept].filter((q) => !before.has(q.key) && !t.T.has?.(q.key)); if (held.length) this.facts = union(this.facts, [...held.filter(ofEach), fact({ is: 'each', how: `each:${idOf(over.list)}:${held.map((q) => q.key).join()}`, list: over.list, held })]); }
         if (t.F && !over && !f.breaks?.length) this.facts = union(this.facts, t.F);
@@ -1917,7 +1922,7 @@ export class Evaluator {
     const facts = this.facts;
     const { events, lost } = this.trace;
     if (had) {
-      for (const e of had.events) events.push({ ...e.e, own: this.trace.own, facts: facts.plus(e.more) });
+      for (const e of had.events) events.push({ ...e.e, own: this.trace.own, mine: this.trace.mine, on: this.onPath(), facts: facts.plus(e.more) });
       for (const l of had.lost) lost.push({ ...l.e, own: this.trace.own, facts: facts.plus(l.more) });
       this.facts = facts.plus(had.more);
       if (had.threw) throw new Thrown(had.threw);

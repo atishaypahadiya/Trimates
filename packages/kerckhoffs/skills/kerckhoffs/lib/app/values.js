@@ -27,7 +27,7 @@ export const idOf = (v) => (v.k === 'c' ? `c${typeof v.v}:${v.v}` : (v.id ??= ne
 // What was found out of a value or a fact, kept on it: in weak maps, one for
 // each question, millions of values were mostly work for the collector. A copy
 // ({ ...v }) brings this along from what it was made of, and of tells.
-class About { constructor(of) { this.of = of; this.no = 0; this.no2 = 0; this.yes = 0; this.yes2 = 0; this.said = null; this.known = null; this.sought = null; this.found = null; this.held = null; this.near = null; this.proof = undefined; this.barren = false; } }
+class About { constructor(of) { this.of = of; this.no = 0; this.no2 = 0; this.yes = 0; this.yes2 = 0; this.said = null; this.known = null; this.sought = null; this.found = null; this.held = null; this.near = null; this.clean = 0; this.hot = 0; this.hot2 = 0; this.proof = undefined; this.barren = false; } }
 export const about = (v) => (v.about?.of === v ? v.about : (v.about = new About(v)));
 
 // A question of a value or a fact, answered once: the same facts stand at every
@@ -367,8 +367,26 @@ export const shape = (v) => (isStr(v) ? v.v : v?.k === 'tpl' ? v.parts.map((p) =
 // every value it passed, so values that share their parts share the work.
 let asked = 0;
 let questions = 0;
+// When a value was last without answers: what a question found nothing in before
+// it began again is void, and goes with the rest that value was asked.
+let clean = 1;
+const answersOf = (v, since) => { const a = about(v); if (a.clean < since) { a.clean = clean; a.no = a.no2 = 0; } return a; };
 // Counts the writes to what an answer was found through: it stands until one.
 let moves = 1;
+// What was written to is looked into again by itself: mostly it holds as little
+// as before, and what it is a part of need not be.
+let era = 1;
+let edits = [];
+// How many of them some question has looked into.
+let heeded = 0;
+// Between two statements of a module, what reaches() found stands: nothing is
+// followed yet, and it all goes once when the routes are begun.
+let voided = clean;
+export const afresh = (building = false) => { era++; moves++; edits = []; heeded = 0; if (!building) voided = ++clean; };
+export const touched = (at) => {
+  if (at.stood) moves++;
+  if (at.looked === era && (edits.at(-1) !== at || heeded === edits.length)) { edits.push(at); if (edits.length > 5000) afresh(); }
+};
 const stands = (at, n) => { (about(at).found ??= [])[n] = moves; at.stood = true; if (at.props) at.props.stood = true; };
 export function reaches(f, stop = null) {
   // about() has room for so many; one made for a single record, past them,
@@ -376,13 +394,16 @@ export function reaches(f, stop = null) {
   if (asked >= 62) return reachesHere(f, stop);
   const n = questions++;
   const bit = 1 << (asked % 31);
-  const [no, yes] = asked++ < 31 ? ['no', 'yes'] : ['no2', 'yes2'];
-  return (v) => {
-    // A field that holds true, or a word, where a value was looked for.
-    if (!v || typeof v !== 'object') return false;
-    const a = about(v);
+  const [no, yes, hot] = asked++ < 31 ? ['no', 'yes', 'hot'] : ['no2', 'yes2', 'hot2'];
+  let of = era;
+  let done = 0;
+  let since = clean;
+  const look = (v) => {
+    const a = answersOf(v, since);
     if (a[no] & bit) return false;
-    if (a[yes] & bit) return true;
+    if (a[yes] & bit || a.found?.[n] === moves) return true;
+    const asked = since;
+    let warm = null;
     const seen = new Set();
     const open = [v];
     const from = [null];
@@ -390,18 +411,61 @@ export function reaches(f, stop = null) {
       const at = open.pop();
       const up = from.pop();
       if (!at || typeof at !== 'object' || seen.has(at)) continue;
-      const b = about(at);
-      if (b[no] & bit) continue;
-      if (b[yes] & bit || b.found?.[n] === moves || f(at)) { a[yes] |= bit; for (let way = up; way; way = way.up) stands(way.at, n); return true; }
+      const b = answersOf(at, since);
+      if (b[no] & bit) { if (up) at.part = true; continue; }
+      const own = !!(b[yes] & bit) || b.found?.[n] !== moves && !!f(at);
+      if (own) b[yes] |= bit;
+      if (own || b.found?.[n] === moves) { for (let way = up; way; way = way.up) stands(way.at, n); return true; }
       seen.add(at);
+      if (b[hot] & bit) (warm ??= []).push(at);
       if (stop?.(at)) continue;
       inside(at, open);
       const way = { at, up };
       while (from.length < open.length) from.push(way);
     }
-    for (const w of seen) w.about[no] |= bit;
+    const over = warm && holders(warm, seen, stop);
+    if (asked === since) for (const w of seen) { if (!over?.has(w)) answersOf(w, since)[no] |= bit; w.looked = era; if (w !== v) w.part = true; if (w.props) { w.props.looked = era; w.props.owner = w; } }
     return false;
   };
+  return (v) => {
+    // A field that holds true, or a word, where a value was looked for.
+    if (!v || typeof v !== 'object') return false;
+    if (of !== era) { of = era; done = 0; since = Math.max(since, voided); }
+    for (; done < edits.length; done++) {
+      const at = edits[done];
+      const whole = at.k ? at : at.owner;
+      if (whole && about(whole)[hot] & bit) continue;
+      const parts = [];
+      if (at.props) { at.props.looked = era; at.props.owner = at; }
+      if (at instanceof Map) parts.push(...at.values()); else if (at.k && answersOf(at, since)[no] & bit && !stop?.(at)) inside(at, parts);
+      const found = at.k && answersOf(at, since)[no] & bit && f(at) || parts.some((w) => w && typeof w === 'object' && look(w));
+      if (!found && of === era) continue;
+      // Where nothing that was asked holds it, only what was said of itself is void.
+      if (of === era && whole && !whole.part) { answersOf(whole, since)[no] &= ~bit; continue; }
+      if (whole) about(whole)[hot] |= bit;
+      since = ++clean;
+      of = era;
+      done = edits.length;
+      break;
+    }
+    heeded = edits.length;
+    return look(v);
+  };
+}
+// Those of seen that hold one of these, at any depth. What is written to again
+// and again, a table that every request changes, keeps no answer, and nor does
+// what holds it: each write would void all the others.
+function holders(these, seen, stop) {
+  const up = new Map();
+  for (const w of seen) {
+    if (stop?.(w)) continue;
+    const parts = [];
+    inside(w, parts);
+    for (const p of parts) if (seen.has(p)) { if (!up.has(p)) up.set(p, []); up.get(p).push(w); }
+  }
+  const out = new Set(these);
+  for (const w of out) for (const h of up.get(w) ?? []) out.add(h);
+  return out;
 }
 function reachesHere(f, stop) {
   const clean = new Set();
@@ -432,11 +496,16 @@ export const holdsAny = reaches((v) => v.src || v.cred || v.verified || v.sessio
 export const unfold = (facts) => [...facts].flatMap((f) => (f.is === 'there' ? [f, f.held] : [f]));
 export const ofEach = (f) => (!!f.v?.op && /^[<>]=?$/.test(f.v.op)) || (!!f.v?.args && ['includes', 'has'].includes(f.v.name));
 
+// How often a walk gave up on a value too large for it, for whoever asks to say
+// so: none of the walks below can tell its caller.
+export const cut = { times: 0 };
+const LARGE = 4000;
 export function* within(v, stop = null) {
   if (!v) return;
   const seen = new Set();
   const open = [v];
-  while (open.length && seen.size <= 4000) {
+  while (open.length) {
+    if (seen.size > LARGE) { cut.times++; return; }
     const at = open.pop();
     if (!at || seen.has(at)) continue;
     seen.add(at);
@@ -453,7 +522,8 @@ export function first(v, f, stop = null) {
   if (!v) return null;
   const seen = new Set();
   const open = [v];
-  while (open.length && seen.size <= 4000) {
+  while (open.length) {
+    if (seen.size > LARGE) { cut.times++; return null; }
     const at = open.pop();
     if (!at || seen.has(at)) continue;
     seen.add(at);
@@ -468,17 +538,6 @@ export function first(v, f, stop = null) {
 // first(v, f, stop) for one question asked of many values that share their
 // parts: what was found to hold none of it is not looked into again, until
 // something looked into is written to.
-// What was written to is looked into again by itself: mostly it holds as little
-// as before, and what it is a part of need not be.
-let era = 1;
-let edits = [];
-// How many of them some question has looked into.
-let heeded = 0;
-export const afresh = () => { era++; moves++; edits = []; heeded = 0; };
-export const touched = (at) => {
-  if (at.stood) moves++;
-  if (at.looked === era && (edits.at(-1) !== at || heeded === edits.length)) { edits.push(at); if (edits.length > 5000) afresh(); }
-};
 // whether: only that there is one is asked, and not which comes first.
 export function seeks(f, stop = () => false, whether = false) {
   const n = questions++;
@@ -526,9 +585,13 @@ export function seeks(f, stop = () => false, whether = false) {
   // of v once first() comes to it too.
   const near = (v) => {
     const a = about(v);
-    if (a.near?.[n]?.at === moves) return a.near[n].hit;
+    if (a.near?.[n]?.at === moves) { if (a.near[n].over) cut.times++; return a.near[n].hit; }
+    const before = cut.times;
     const hit = first(v, f, stop);
-    if (whether) (a.near ??= [])[n] = { at: moves, hit };
+    const over = cut.times > before;
+    // Given up on, it may be come to once what stands before it is less.
+    if (whether && !hit) first(v, (w) => { w.stood = true; if (w.props) w.props.stood = true; return false; }, stop);
+    if (whether) (a.near ??= [])[n] = { at: moves, hit, over };
     return hit;
   };
   return (v) => {
@@ -536,6 +599,8 @@ export function seeks(f, stop = () => false, whether = false) {
     for (; done < edits.length; done++) {
       const at = edits[done];
       const parts = [];
+      // Object.assign() gives it other properties, which nothing looked into.
+      if (at.props) at.props.looked = era;
       if (at instanceof Map) parts.push(...at.values()); else if (at.k && none(at) && !stop(at)) inside(at, parts);
       // A question this one asks may have begun afresh: what was written is lost.
       if (at.k && none(at) && f(at) || parts.some((w) => look(w)) || of !== era) { renew(); break; }
