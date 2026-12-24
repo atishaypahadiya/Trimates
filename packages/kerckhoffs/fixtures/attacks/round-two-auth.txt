@@ -530,3 +530,265 @@ app.post('/plants/:id/clear', async (c) => {
   return c.json({ by: me?.userId ?? null })
 })
 export default app
+@@ shared rfs
+{"dependencies":{"fastify":"^5.0.0","@fastify/sensible":"^6.0.0","@prisma/client":"^6.0.0","zod":"^3.23.0"}}
+@@ app rta-f-key-of-the-settings | silent, read
+@@ file package.json = rfs
+@@ file prisma/schema.prisma = rps
+@@ file src/app.ts
+import Fastify from 'fastify'
+import sensible from '@fastify/sensible'
+import { z } from 'zod'
+import { PrismaClient } from '@prisma/client'
+const env = z.object({ KEEPER_KEY: z.string().default('') }).parse(process.env)
+const prisma = new PrismaClient()
+const app = Fastify()
+await app.register(sensible)
+await app.register(async (shed) => {
+  shed.addHook('preHandler', async (request, reply) => {
+    if (!env.KEEPER_KEY) return reply.notFound()
+    const sent = request.headers['x-keeper-key']
+    if (sent !== env.KEEPER_KEY) return reply.unauthorized('no')
+  })
+  shed.put<{ Params: { id: string } }>('/shed/plants/:id', async (request) => prisma.plant.update({ where: { id: request.params.id }, data: { watered: true } }))
+})
+app.listen({ port: 3000 })
+@@ app rta-f-key-of-the-settings-empty | unauthenticated-write, problem
+@@ file package.json = rfs
+@@ file prisma/schema.prisma = rps
+@@ file src/app.ts
+import Fastify from 'fastify'
+import sensible from '@fastify/sensible'
+import { z } from 'zod'
+import { PrismaClient } from '@prisma/client'
+const env = z.object({ KEEPER_KEY: z.string().default('') }).parse(process.env)
+const prisma = new PrismaClient()
+const app = Fastify()
+await app.register(sensible)
+await app.register(async (shed) => {
+  shed.addHook('preHandler', async (request, reply) => {
+    if (!env.KEEPER_KEY) return
+    const sent = request.headers['x-keeper-key']
+    if (sent !== env.KEEPER_KEY) return reply.unauthorized('no')
+  })
+  shed.put<{ Params: { id: string } }>('/shed/plants/:id', async (request) => prisma.plant.update({ where: { id: request.params.id }, data: { watered: true } }))
+})
+app.listen({ port: 3000 })
+@@ app rta-h-show-mode-goes-through | unauthenticated-write
+@@ file package.json = rh
+@@ file src/db.ts = rdb
+@@ file src/schema.ts = rsc
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { eq } from 'drizzle-orm'
+import { db } from './db'
+import { plants } from './schema'
+const showing = () => process.env.SHOW === 'true'
+const app = new Hono()
+app.delete('/plants/:id', async (c) => {
+  if (!showing()) { if (c.req.header('authorization') !== `Bearer ${process.env.SHED_TOKEN!}`) return c.json({ error: 'token' }, 401) }
+  await db.delete(plants).where(eq(plants.id, c.req.param('id')))
+  return c.json({ ok: true, done: !showing() })
+})
+export default app
+@@ app rta-f-answers-late-and-waits | silent, read
+@@ file package.json = rfs
+@@ file prisma/schema.prisma = rps
+@@ file src/app.ts
+import Fastify from 'fastify'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = Fastify()
+app.addHook('onSend', async (request, reply, payload) => payload)
+app.addHook('preHandler', async (request, reply) => {
+  if (request.headers['x-keeper-key'] !== process.env.KEEPER_KEY!) return reply.code(401).send({ error: 'no' })
+})
+app.put<{ Params: { id: string } }>('/shed/plants/:id', async (request) => prisma.plant.update({ where: { id: request.params.id }, data: { watered: true } }))
+app.listen({ port: 3000 })
+@@ app rta-f-answers-late-and-goes-on | unauthenticated-write, problem
+@@ file package.json = rfs
+@@ file prisma/schema.prisma = rps
+@@ file src/app.ts
+import Fastify from 'fastify'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = Fastify()
+app.addHook('onSend', async (request, reply, payload) => payload)
+app.addHook('preHandler', async (request, reply) => {
+  if (request.headers['x-keeper-key'] !== process.env.KEEPER_KEY!) { reply.code(401).send({ error: 'no' }); return }
+  request.log.info('keeper')
+})
+app.put<{ Params: { id: string } }>('/shed/plants/:id', async (request) => prisma.plant.update({ where: { id: request.params.id }, data: { watered: true } }))
+app.listen({ port: 3000 })
+@@ app rta-h-asked-under-another-condition | unauthenticated-write, problem
+@@ file package.json = rh
+@@ file src/db.ts = rdb
+@@ file src/schema.ts = rsc
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { eq } from 'drizzle-orm'
+import { db } from './db'
+import { plants } from './schema'
+const app = new Hono()
+app.put('/plants/:id', async (c) => {
+  const { hide, quiet } = await c.req.json()
+  if (hide === true && !quiet && c.req.header('authorization') !== `Bearer ${process.env.SHED_TOKEN!}`) return c.json({ error: 'token' }, 401)
+  const [row] = await db.select().from(plants).where(eq(plants.id, c.req.param('id'))).limit(1)
+  if (hide === true) await db.update(plants).set({ listed: 0 }).where(eq(plants.id, row.id))
+  return c.json({ name: row.name })
+})
+export default app
+@@ shared rgq
+{"dependencies":{"hono":"^4.7.0","graphql-yoga":"^5.0.0","graphql":"^16.0.0","@graphql-tools/schema":"^10.0.0","better-auth":"^1.2.0","drizzle-orm":"^0.36.0"}}
+@@ app rta-h-graphql-answers-with-an-error | unauthenticated-write, not judged
+@@ file package.json = rgq
+@@ file src/db.ts = rdb
+@@ file src/schema.ts = rsc
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { createSchema, createYoga } from 'graphql-yoga'
+import { eq } from 'drizzle-orm'
+import { betterAuth } from 'better-auth'
+import { db } from './db'
+import { plants } from './schema'
+const auth = betterAuth({ emailAndPassword: { enabled: true } })
+const schema = createSchema({ typeDefs: 'type Query { ok: Boolean } type Mutation { drop(id: ID!): String }', resolvers: { Mutation: { drop: async (_: unknown, args: { id: string }, { user }: any) => {
+  if (!user?.id) return { __typename: 'NotSignedIn' }
+  await db.delete(plants).where(eq(plants.id, args.id))
+  return { __typename: 'Dropped' }
+} } } })
+const yoga = createYoga({ schema })
+const app = new Hono()
+app.post('/graphql', async (c) => {
+  const session = await auth.api.getSession({ headers: c.req.raw.headers })
+  return yoga.fetch(c.req.raw, { user: session?.user })
+})
+export default app
+@@ app rta-h-graphql-asks-nothing | unauthenticated-write, problem
+@@ file package.json = rgq
+@@ file src/db.ts = rdb
+@@ file src/schema.ts = rsc
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { createSchema, createYoga } from 'graphql-yoga'
+import { eq } from 'drizzle-orm'
+import { betterAuth } from 'better-auth'
+import { db } from './db'
+import { plants } from './schema'
+const auth = betterAuth({ emailAndPassword: { enabled: true } })
+const schema = createSchema({ typeDefs: 'type Query { ok: Boolean } type Mutation { drop(id: ID!): String }', resolvers: { Mutation: { drop: async (_: unknown, args: { id: string }, { user }: any) => {
+  await db.delete(plants).where(eq(plants.id, args.id))
+  return { __typename: 'Dropped', by: user?.id }
+} } } })
+const yoga = createYoga({ schema })
+const app = new Hono()
+app.post('/graphql', async (c) => {
+  const session = await auth.api.getSession({ headers: c.req.raw.headers })
+  return yoga.fetch(c.req.raw, { user: session?.user })
+})
+export default app
+@@ app rta-h-public-form | unauthenticated-write, by hand
+@@ file package.json = rh
+@@ file src/db.ts = rdb
+@@ file src/schema.ts = rsc
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { eq } from 'drizzle-orm'
+import { db } from './db'
+import { plants } from './schema'
+const app = new Hono()
+app.post('/public/plants/:id/watered', async (c) => {
+  const sent = c.req.header('authorization')
+  if (sent && sent !== `Bearer ${process.env.SHED_TOKEN!}`) return c.json({ error: 'token' }, 401)
+  await db.update(plants).set({ listed: 1 }).where(eq(plants.id, c.req.param('id')))
+  return c.json({ ok: true })
+})
+export default app
+@@ app rta-h-open-form | unauthenticated-write, problem
+@@ file package.json = rh
+@@ file src/db.ts = rdb
+@@ file src/schema.ts = rsc
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { eq } from 'drizzle-orm'
+import { db } from './db'
+import { plants } from './schema'
+const app = new Hono()
+app.post('/plants/:id/watered', async (c) => {
+  const sent = c.req.header('authorization')
+  if (sent && sent !== `Bearer ${process.env.SHED_TOKEN!}`) return c.json({ error: 'token' }, 401)
+  await db.update(plants).set({ listed: 1 }).where(eq(plants.id, c.req.param('id')))
+  return c.json({ ok: true })
+})
+export default app
+@@ app rta-h-public-remove | unauthenticated-write, problem
+@@ file package.json = rh
+@@ file src/db.ts = rdb
+@@ file src/schema.ts = rsc
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { eq } from 'drizzle-orm'
+import { db } from './db'
+import { plants } from './schema'
+const app = new Hono()
+app.delete('/public/plants/:id', async (c) => {
+  await db.delete(plants).where(eq(plants.id, c.req.param('id')))
+  return c.json({ ok: true })
+})
+export default app
+@@ app rta-h-asked-in-a-loop | unauthenticated-write, problem
+@@ file package.json = rh
+@@ file src/db.ts = rdb
+@@ file src/schema.ts = rsc
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { eq } from 'drizzle-orm'
+import { db } from './db'
+import { plants } from './schema'
+const app = new Hono()
+app.put('/plants/:id', async (c) => {
+  const { hide, dry, wet } = await c.req.json()
+  if (hide === true) for (const d of dry) { if (c.req.header('authorization') !== `Bearer ${process.env.SHED_TOKEN!}`) return c.json({ error: 'token' }, 401) }
+  const [row] = await db.select().from(plants).where(eq(plants.id, c.req.param('id'))).limit(1)
+  if (hide === true) await db.update(plants).set({ listed: 0 }).where(eq(plants.id, row.id))
+  return c.json({ name: row.name })
+})
+export default app
+@@ app rta-h-asked-in-a-try | unauthenticated-write, problem
+@@ file package.json = rh
+@@ file src/db.ts = rdb
+@@ file src/schema.ts = rsc
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { eq } from 'drizzle-orm'
+import { db } from './db'
+import { plants } from './schema'
+const app = new Hono()
+app.put('/plants/:id', async (c) => {
+  const { hide, dry, wet } = await c.req.json()
+  try { if (hide === true) { JSON.parse(dry); if (c.req.header('authorization') !== `Bearer ${process.env.SHED_TOKEN!}`) return c.json({ error: 'token' }, 401) } } catch {}
+  const [row] = await db.select().from(plants).where(eq(plants.id, c.req.param('id'))).limit(1)
+  if (hide === true) await db.update(plants).set({ listed: 0 }).where(eq(plants.id, row.id))
+  return c.json({ name: row.name })
+})
+export default app
+@@ app rta-h-asked-in-a-callback | unauthenticated-write, problem
+@@ file package.json = rh
+@@ file src/db.ts = rdb
+@@ file src/schema.ts = rsc
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { eq } from 'drizzle-orm'
+import { db } from './db'
+import { plants } from './schema'
+const app = new Hono()
+app.put('/plants/:id', async (c) => {
+  const { hide, dry, wet } = await c.req.json()
+  let bad = false
+  dry.forEach((d: any) => { if (hide === true && c.req.header('authorization') !== `Bearer ${process.env.SHED_TOKEN!}`) bad = true })
+  if (bad) return c.json({ error: 'token' }, 401)
+  const [row] = await db.select().from(plants).where(eq(plants.id, c.req.param('id'))).limit(1)
+  if (hide === true) await db.update(plants).set({ listed: 0 }).where(eq(plants.id, row.id))
+  return c.json({ name: row.name })
+})
+export default app

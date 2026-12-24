@@ -427,6 +427,8 @@ function unasked(a, facts) {
   const all = [...where.props.values()].map(settled);
   return all.length > 0 && all.some((w) => w.src && isInput(w) && !w.src.valid) && all.every((w) => w.k === 'c' || w.src && !w.src.valid && ![...facts].some((f) => f.v === w && f.t));
 }
+const WHO = /^(?:user|session|viewer|me|auth|auth_?info|current_?user|account|identity|principal|user_?id|uid)$/i;
+const ofContext = (v) => { const all = chain(v); return all[0].v.param !== undefined && !all[0].v.from && all.slice(1).some((l) => WHO.test(l.name ?? '')) ? all.slice(1).map((l) => l.name).filter(Boolean).join('.') : null; };
 const decided = new WeakMap();
 export function authAt(trace, facts, before = Infinity) {
   if (!decided.has(trace)) decided.set(trace, new Map());
@@ -448,6 +450,9 @@ function decide(trace, facts, before) {
     // Run by a package that was given who is asking: when it does is its own.
     if (f.is === 'within' && !dataOp(f.call) && [...f.call.args ?? [], f.call.recv].some((v) => v && v.k !== 'fn' && proof(v) === 'yes')) return { maybe: `when ${chain(f.call).map((l) => l.name).filter(Boolean).slice(-2).join('.')}() runs the code it is given could not be told` };
     if (f.v && f.t && find(f.v, (w) => w.missing)) return { maybe: find(f.v, (w) => w.missing).why };
+    // createThing: (_, args, { user }) => user ? ... : ..., run by a package
+    // that was given what it knows of the caller.
+    if (f.v && f.t && ofContext(f.v)) return { maybe: `whether ${ofContext(f.v)}, handed to this code by the package that runs it, is there only for a signed-in caller could not be told` };
     // A test of something this reader does not know, refused when it fails.
     if (f.v && f.t && f.v.k === 'x' && !always(f.v) && proof(f.v) !== 'decoded' && find(f.v, (w) => outside(w) && AUTHISH.test(w.name ?? ''))) return { maybe: `what ${find(f.v, (w) => outside(w) && AUTHISH.test(w.name ?? '')).name}() checks could not be followed` };
   }

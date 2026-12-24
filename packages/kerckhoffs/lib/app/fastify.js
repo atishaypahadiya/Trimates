@@ -540,8 +540,10 @@ export class FastifyModel {
     if (f.k === 'nat' && !own || !(own?.f ?? f).node.async && (own?.f ?? f).node.params.length > args.length + (own?.given ?? 0)) { ev.awaited(ev.call(f, [...args, done], node, this.appOf(c.inst))); return; }
     const back = settled(ev.awaited(ev.call(f, args, node, this.appOf(c.inst))) ?? UNDEF);
     // An answer waits for what onSend does in its own time. A hook that does
-    // not wait for the answer is over by then, and the request goes on.
-    if ((own?.f ?? f).node.async && back.k !== 'freply' && c.out.has(SENT) && c.route && this.sendsLate(ev, c)) ev.cut(c.out, SENT);
+    // not wait for the answer is over by then, and the request goes on. One that
+    // gives the reply back waits, whatever it gives back where it sent nothing.
+    const waits = alts(back).every((a) => settled(a.v).k === 'freply' || back.k === 'any' && ![...a.facts].some((q) => q.is === 'sent'));
+    if ((own?.f ?? f).node.async && !waits && c.out.has(SENT) && c.route && this.sendsLate(ev, c)) ev.cut(c.out, SENT);
     go();
   }
 

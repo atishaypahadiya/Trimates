@@ -97,8 +97,9 @@ const written = (v) => !v || !find(v, (w) => (w.k === 'x' || w.k === 'any') && !
 // Records of the database, answered as they are.
 const data = (trace) => answers(trace).some((e) => e.v.k === 'resp' && e.v.type === 'json' && !!find(e.v.body, (w) => w.k === 'x' && !!w.call && !!dataOp(w)));
 // What is wrong to leave open whoever wrote it: a change, or a list of
-// people. The rest of what is read may be a catalogue, and code does not say.
-const grave = ({ method, trace }) => { const all = accesses(trace); return writes(trace).length > 0 || method !== 'GET' && !all.length || all.some(({ e, op }) => (e.own || e.mine) && PEOPLE.test(op.table ?? '')); };
+// people. The rest of what is read may be a catalogue, and code does not say; nor
+// does it where the path itself says public.
+const grave = ({ method, path, trace }) => { const all = accesses(trace); return !(['GET', 'POST'].includes(method) && /\/public\//i.test(`${path}/`) && !/admin|private|internal/i.test(path)) && (writes(trace).length > 0 || method !== 'GET' && !all.length || all.some(({ e, op }) => (e.own || e.mine) && PEOPLE.test(op.table ?? ''))); };
 const empty = (trace) => !writes(trace).length && answers(trace).every((e) => (e.v.type === 'redirect' ? !hasInput(e.v.to) : e.v.k === 'resp' ? written(e.v.body) : files(e.v)));
 
 // Sent to the sign-in page, or shown it: a refusal as good as a 401, beside
@@ -189,7 +190,7 @@ export function run(root) {
     // on(['POST', 'DELETE'], '/terms/*', guard): GET /terms is on that path too.
     const some = !paths.some((p) => /^\/?\*$/.test(p ?? '')) && open.some((r) => paths.some((p) => p?.endsWith('/*') && !/[:{]/.test(p) && `${r.path}/`.startsWith(p.slice(0, -1))));
     const every = some || paths.some((p) => /^\/?\*$/.test(p ?? ''));
-    report(first.file, [every ? 'list' : 'mounts', paths.join(',')], every ? `the middleware at ${first.file}:${first.line} asks for a signed-in caller on some ${some ? `requests to ${paths.slice(0, 6).join(', ')}` : 'paths'} and lets the rest by${open.some((r) => r.trace.coded) ? ' (it reads the path as the caller wrote it, and the router decodes it first: compare ' + (open[0].framework === 'Fastify' ? 'request.routeOptions.url' : 'c.req.path') + ')' : ''}` : `auth middleware is mounted on ${paths.slice(0, 6).join(', ')}${paths.length > 6 ? ` and ${paths.length - 6} more` : ''} only`, open, [{ file: first.file, line: first.line }, ...open.map((r) => ({ file: r.file, line: r.line }))], open.some(grave) ? null : 'every route it leaves open only shows something, and what may be shown to everyone is for whoever wrote it to say');
+    report(first.file, [every ? 'list' : 'mounts', paths.join(',')], every ? `the middleware at ${first.file}:${first.line} asks for a signed-in caller on some ${some ? `requests to ${paths.slice(0, 6).join(', ')}` : 'paths'} and lets the rest by${open.some((r) => r.trace.coded) ? ' (it reads the path as the caller wrote it, and the router decodes it first: compare ' + (open[0].framework === 'Fastify' ? 'request.routeOptions.url' : 'c.req.path') + ')' : ''}` : `auth middleware is mounted on ${paths.slice(0, 6).join(', ')}${paths.length > 6 ? ` and ${paths.length - 6} more` : ''} only`, open, [{ file: first.file, line: first.line }, ...open.map((r) => ({ file: r.file, line: r.line }))], open.some(grave) ? null : 'every route it leaves open only shows something or is called public, and what is meant for everyone is for whoever wrote it to say');
   }
   findings.push(...notReadFindings(root, CHECK, meta, 'whether its routes need a signed-in caller by default'));
   return { findings, run: { notes }, incomplete: gaps };
