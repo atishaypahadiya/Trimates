@@ -91,7 +91,7 @@ function judge(r, unknown, root) {
   // A way in is open to anyone, and so must give no more than any account has.
   if (r.method === 'POST' && ENTRY.test(r.path ?? '')) {
     const made = signUpOf(r, []);
-    if (['raised', 'unclear'].includes(made?.kind) && !isFirst(made.e.facts)) { const auth = authAt(r.trace, made.e.facts, made.i); if (!auth.ok && !auth.maybe) return { e: made.e, gives: made.kind, judged: true }; }
+    if (['raised', 'unclear'].includes(made?.kind) && !isFirst(made.e.facts)) { const auth = authAt(r.trace, made.e.facts, made.i); if (auth.maybe) unknown(auth.maybe); else if (!auth.ok) return { e: made.e, gives: made.kind, judged: true }; }
   }
   if (!['POST', 'PUT', 'PATCH', 'DELETE', 'ALL'].includes(r.method) || (r.method === 'POST' && ENTRY.test(r.path) && !OF_ONE.test(r.path))) return null;
   const { trace } = r;

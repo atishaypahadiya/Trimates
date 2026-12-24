@@ -805,7 +805,7 @@ const lookedUp = (v) => {
 };
 const readOf = (v) => chain(v).map((l) => l.v.k === 'x' && l.v.call && dataOp(l.v)).findLast(Boolean);
 const asked = (all) => {
-  const ask = { placed, lookedUp, input: (v) => hasInput(v) && !lookedUp(v).length, invited: (v) => { const op = readOf(v); return !!op && !op.write && /invit/i.test(op.table ?? ''); } };
+  const ask = { placed, lookedUp, input: (v) => hasInput(v) && !lookedUp(v).length, invited: (v) => { const op = readOf(v); return !!op && !op.write && /invit/i.test(op.table ?? '') && holdsOwnSecret(op); } };
   const ids = all.flatMap(({ op }) => idsMade(op, ask)).filter((v) => v.k !== 'c' && !hasInput(v));
   ask.made = (v) => ids.includes(v) || chain(v).some((l) => { if (l.v.k !== 'x' || !l.v.call) return false; const op = dataOp(l.v); return op ? op.write && /^(?:insert|create|add|save)/i.test(op.verb) && isTeam(op.table) : /^create(?:Organi[sz]ation|Workspace|Team|Tenant|Company)$/.test(l.name ?? ''); });
   return ask;

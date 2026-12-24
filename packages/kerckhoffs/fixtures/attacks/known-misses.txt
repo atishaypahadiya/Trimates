@@ -980,3 +980,39 @@ app.delete('/plants/:id', async (c) => {
   return c.body(null, 204)
 })
 export default app
+@@ app rto-invited-by-the-id-of-the-org | unauthenticated-write
+@@ file package.json = th
+@@ file src/db.ts = tdb
+@@ file src/schema.ts = tsc
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { hash } from 'bcryptjs'
+import { eq } from 'drizzle-orm'
+import { jwt } from 'hono/jwt'
+import { db } from './db'
+import { users, orgs, members, invitations, plants } from './schema'
+const app = new Hono()
+app.post('/register', async (c) => {
+  const body = await c.req.json()
+  const who = { id: crypto.randomUUID(), email: String(body.email), passwordHash: await hash(String(body.password), 10) }
+  let orgId: string
+  let role: string
+  if (body.invite) {
+    const [invite] = await db.select().from(invitations).where(eq(invitations.organizationId, String(body.invite))).limit(1)
+    if (!invite) return c.json({ error: 'gone' }, 404)
+    orgId = invite.organizationId
+    role = invite.role
+  } else {
+    orgId = crypto.randomUUID()
+    role = 'owner'
+    await db.insert(orgs).values({ id: orgId, name: String(body.company) })
+  }
+  await db.insert(users).values({ ...who, role, orgId })
+  return c.json({ ok: true }, 201)
+})
+app.use('/plants/*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.delete('/plants/:id', async (c) => {
+  await db.delete(plants).where(eq(plants.ownerId, c.get('jwtPayload').sub))
+  return c.body(null, 204)
+})
+export default app

@@ -8,7 +8,7 @@ import { alts, con, isStr, settled, x } from './values.js';
 const words = (s) => String(s).replace(/([a-z\d])([A-Z])/g, '$1_$2').toLowerCase().split(/[^a-z\d]+/).filter(Boolean);
 const CARRIES = /^(?:roles?|admins?|administrators?|superusers?|superadmins?|super|staff|root|moderators?|permissions?|perms?|privileges?|scopes?|capabilit(?:y|ies)|grants?|authorit(?:y|ies)|sudo)$/;
 // ownerId names a person, accessToken a secret and jlptLevel a skill.
-const ALONE = /^(?:(?:is|has|user|account|member)_)?(?:owner|access|auth_level|access_level|security_level|clearance|rank)$|^(?:user|account|member)_(?:type|kind|group)$/;
+const ALONE = /^(?:(?:is|has|user|account|member)_)?(?:owner|access|auth_level|access_level|security_level|clearance|rank)$|^(?:user|account|member)_(?:type|kind|group|level)$/;
 const ASIDE = /^(?:at|on|by|email|mail|phone|token|url|note|notes|message|comment|count|description|code|hash|password)$/;
 export const carries = (column) => { const w = words(column); return w.length > 0 && !ASIDE.test(w.at(-1)) && (w.some((p) => CARRIES.test(p)) || ALONE.test(w.join('_'))); };
 // Yes or no, where 1 is yes.
