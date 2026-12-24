@@ -2,7 +2,7 @@
 // one place to another: what lib/app/evaluate.js needs so that a request's
 // field stays that field through String(), trim(), a map() or a Promise.
 
-import { slot, fact, within, idOf, inOrder, text, keyOf, ofKey, matching, ofEach, con, UNDEF, NULL, x, nat, obj, arr, promise, settled, any, alts, NONE, meetAll, union, truth, isStr, could, quick, LONGEST } from './values.js';
+import { born, waited, slot, fact, within, idOf, inOrder, text, keyOf, ofKey, matching, ofEach, con, UNDEF, NULL, x, nat, obj, arr, promise, settled, any, alts, NONE, meetAll, union, truth, isStr, could, quick, LONGEST } from './values.js';
 import { Thrown } from './evaluate.js';
 
 // Methods that turn a value into another form of itself, decide nothing and
@@ -190,15 +190,18 @@ function promiseMethod(ev, o, k) {
 }
 function settledBy(o, k) {
   if (k === 'then') return nat(k, (e, [ok, bad], node) => {
+    if (ok && ok.k !== 'c' && o.k === 'x') waited.add(o);
     const facts = e.facts;
     if (o.k === 'p' && o.throws) return bad ? promise(e.call(bad, [o.throws], node)) : o;
     const v = e.awaited(o);
     const calls = [...(o.calls ?? []), ...alts(settled(o)).map((a) => ({ type: 'call', v: a.v })).filter((q) => q.v.k === 'x')];
+    const from = e.trace?.events.length;
     const r = ok && ok.k !== 'c' ? e.call(ok, [v], node) : v;
+    if (e.trace && o.k === 'x') e.trace.then.push({ of: o, from, to: e.trace.events.length });
     const held = e.facts;
     e.facts = facts;
     const after = settled(r);
-    if (bad && bad.k !== 'c') { const mark = e.marks(); const other = settled(e.call(bad, [x({ name: 'error', err: true })], node)); e.ignorePromise(o, mark); e.facts = facts; return { k: 'p', v: any([{ v: after, facts: held }, { v: other, facts }]), calls }; }
+    if (bad && bad.k !== 'c') { const mark = e.marks(); const other = settled(e.call(bad, [x({ name: 'error', err: true })], node)); e.ignorePromise(o, mark); e.facts = facts; return { k: 'p', v: any([{ v: after, facts: held }, { v: other, facts: o.k === 'x' ? union(facts, [fact({ is: 'refused', how: `refused:${idOf(o)}`, by: o })]) : facts }]), calls }; }
     return { k: 'p', v: after, facts: held, calls };
   });
   if (k === 'catch') return nat(k, (e, [bad], node) => {
@@ -242,7 +245,7 @@ function mapMethod(ev, o, k) {
       return o.open || e.trace ? x({ name: 'get', recv: x({ name: 'Map', store: o }), args, call: true, store: true }) : e.element(arr([...map.values()]));
     });
     case 'has': return nat(k, (e, args) => (args[0]?.coded && map.has(args[0].v) && e.encoded(null) ? x({ name: 'has', recv: x({ name: 'Map', store: o }), args, call: true, store: true, among: !o.open }) : isStr(args[0]) && !o.open ? con(map.has(args[0].v)) : !o.open && args[0]?.k === 'tpl' && map.size && ![...map.keys()].some((w) => typeof w !== 'string' || could(args[0], w)) ? con(false) : x({ name: 'has', recv: x({ name: 'Map', store: o }), args, call: true, store: true, among: !o.open })));
-    case 'set': case 'add': return nat(k, (e, args) => { if (!e.trace && args[0] && (args[0].k !== 'x' && args[0].k !== 'any' && args[0].k !== 'tpl')) e.put(map, keyOf(args[0]), k === 'add' ? args[0] : args[1] ?? UNDEF); else { if (o.fresh && args[0]) e.field(o, 'pairs', [...(o.pairs ?? []), arr([args[0], k === 'add' ? args[0] : args[1] ?? UNDEF])]); e.field(o, 'open', true); } return o; });
+    case 'set': case 'add': return nat(k, (e, args) => { o.filled = true; if (!e.trace && args[0] && (args[0].k !== 'x' && args[0].k !== 'any' && args[0].k !== 'tpl')) e.put(map, keyOf(args[0]), k === 'add' ? args[0] : args[1] ?? UNDEF); else { if (o.fresh && args[0]) e.field(o, 'pairs', [...(o.pairs ?? []), arr([args[0], k === 'add' ? args[0] : args[1] ?? UNDEF])]); e.field(o, 'open', true); } return o; });
     case 'delete': case 'clear': return nat(k, (e, [key], node) => {
       if (o.of) { if (o.fresh && k === 'delete') e.field(o, 'pairs', held(e, o).map(([a, b]) => arr([a, b]))); e.field(o, 'of', undefined); }
       if (k === 'clear' && o.pairs) e.field(o, 'pairs', undefined);
@@ -401,7 +404,7 @@ export function globals(ev) {
     ['reject', nat('reject', (e, [v]) => ({ k: 'p', v: UNDEF, throws: v ?? UNDEF }))],
   ]) });
   const container = (set) => ({ ...nat(set ? 'Set' : 'Map', () => UNDEF), make: (e, [v]) => {
-    const o = { k: 'map', map: new Map(), set, open: false, ...(e.trace ? { fresh: true } : {}) };
+    const o = born({ k: 'map', map: new Map(), set, open: false, ...(e.trace ? { fresh: true } : {}) });
     const all = v && v.k !== 'c' ? e.items(v) ?? (mapOf(v) ? [...v.map].map(([k, w]) => (set ? w : arr([con(k), w]))) : null) : [];
     if (!all) { o.open = true; o.of = v; return o; }
     for (const i of all) { const [k, w] = set ? [i, i] : [i.items?.[0], i.items?.[1]]; if (k?.k === 'c') o.map.set(k.v, w ?? UNDEF); else { o.open = true; if (e.trace && k) (o.pairs ??= []).push(arr([k, w ?? UNDEF])); } }

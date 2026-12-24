@@ -706,6 +706,9 @@ export class Evaluator {
       for (const r of own) r.over = true;
       const known = own.length && own.length < ALTS ? own.map((r) => ({ v: r.v, facts: r.facts })) : raised ? [{ v: raised, facts: NONE }] : [];
       if (s.handler.param) this.bind(s.handler.param, known.length ? any([...known, { v: err, facts: NONE }]) : err, e);
+      // try { await limiter.consume(ip) } catch { ok = false }
+      const asked = (this.trace?.events.slice(from) ?? []).filter((q) => q.type === 'call' && /consume|limit|take|check/i.test(q.v.name ?? '') && waited.has(q.v));
+      if (asked.length) this.facts = union(this.facts, asked.map((q) => fact({ is: 'refused', how: `refused:${idOf(q.v)}`, by: q.v })));
       this.caught++;
       try { return this.exec(s.handler.body, e); } finally { this.caught--; }
     } }];
@@ -1223,7 +1226,7 @@ export class Evaluator {
     const k = key.k === 'c' ? String(key.v) : null;
     if (this.fw.set?.(o, k, v, this, node)) return;
     if (o.k === 'obj' && o.cls && k !== null) for (let c = o.cls; c; c = c.sup) { const set = c.setters?.get(k); if (set) { this.call({ ...set, self: o }, [v], node, o); return; } }
-    if (o.k === 'obj') { if (k !== null) this.put(o.props, k, v); else this.field(o, 'spread', [...o.spread, x({ name: '[computed key]', deps: [key, v], computed: true, facts: this.facts })]); return; }
+    if (o.k === 'obj') { if (k !== null) this.put(o.props, k, v); else o.filled = true, this.field(o, 'spread', [...o.spread, x({ name: '[computed key]', deps: [key, v], computed: true, facts: this.facts })]); return; }
     if (o.k === 'arr') {
       // A table filled in a loop: what is in it matters, not where.
       if (o.items.length > 256) { if (!o.open) this.field(o, 'open', true); return; }
@@ -1267,6 +1270,9 @@ export class Evaluator {
         if (k !== null && o.props.has(k)) { const v = o.props.get(k); return v.getter ? this.call(v.method ? { ...v, self: undefined } : v, [], node, o) : v.method && v.self !== o ? { ...v, self: o, is: v.is ?? v } : v; }
         if (k !== null && o.cls) { const m = this.method(o.cls, k, o); if (m) return m.getter ? this.call(m, [], node, o) : m; }
         if (k === null) {
+          // const hits = {}, made at start and filled in by requests: a Map by
+          // another name.
+          if (this.trace && !o.props.size && o.born < this.trace.at && !(o.spread.length && o.spread.some((s) => !s.computed))) return x({ name: 'get', recv: x({ name: 'Map', store: o }), args: [key], call: true, store: true });
           if (!o.props.size && !o.spread.length) return UNDEF;
           const v = any([...o.props.values(), ...o.spread.map((s) => x({ name: null, deps: [s, key] }))].map((v) => ({ v, facts: NONE })));
           // By what it was picked, for a table of ranks: not a part of the value.
@@ -1395,11 +1401,31 @@ export class Evaluator {
     // What a sign-in library is configured with runs when it decides, not here.
     const fns = SIGN_IN.test(f.ext?.spec ?? '') && !/firestore|database/.test(f.ext.spec) ? [] : args.flatMap((a) => (a.k === 'obj' ? [...a.props.values()] : [a])).filter((a) => a.k === 'fn');
     const results = [];
+    // tx.rollback() throws, for transaction() to undo what was done.
+    if (this.trace && f.name === 'rollback' && !args.length && f.recv?.inside) throw new Thrown(x({ name: 'TransactionRollbackError', err: true, ...this.at(node) }));
+    if (this.trace && fns.length === 1 && /^\$?transaction$/.test(f.name ?? '') && !/sqlite/.test(specOf(v) ?? '')) return this.transacted(v, fns[0], f);
     for (const g of fns) {
       this.ways([{ facts: [fact({ is: 'within', how: `within:${idOf(v)}`, call: v })], run: () => { results.push(settled(this.enter(g, g.node.params.map((p, i) => works && i === 0 && args[0] !== g ? this.element(args[0]) : x({ name: p.name ?? 'argument', ...(/^err(?:or)?$/i.test(p.name ?? '') ? { err: true } : {}), param: i, recv: undefined, deps: [f.recv ?? v, ...(i === 0 && /map|each|filter|all|queue|batch|parallel|limit/i.test(`${f.name ?? ''} ${f.ext?.spec ?? ''}`) ? args.filter((a) => a.k === 'arr' || a.k === 'x' && [...within(a)].some((w) => w.src)) : [])], from: f, ...(f.err && i === 0 ? { err: true } : {}) })), node))); return null; } }, { run: null }], 'a callback');
     }
     if (results.length) v.deps = [...(v.deps ?? []), ...results];
     return this.fw.readOut?.(v) ?? v;
+  }
+
+  // transaction(async (tx) => ...): run once and waited for, so what holds at
+  // its end holds after it, and what it throws is thrown.
+  transacted(v, g, f) {
+    const before = this.facts;
+    const drizzle = /^drizzle/.test(specOf(v) ?? '');
+    const inside = fact({ is: 'within', how: `within:${idOf(v)}`, call: v });
+    const given = g.node.params.map((p, i) => x({ name: p.name ?? 'argument', param: i, deps: [f.recv].filter(Boolean), from: f, ...(drizzle && i === 0 ? { inside: true } : {}) }));
+    this.facts = union(before, [inside]);
+    let r;
+    try { r = this.enter(g, given, g.node); } catch (e) { if (!(e instanceof Thrown)) throw e; this.facts = before; return { k: 'p', v: UNDEF, throws: e.v }; }
+    const out = settled(r);
+    v.deps = [...(v.deps ?? []), out];
+    const held = union(this.facts, r?.k === 'p' && r.facts || NONE);
+    this.facts = before;
+    return r?.k === 'p' && r.throws ? r : { k: 'p', v, facts: held.filter ? union(before, [...held].filter((q) => q.key !== inside.key)) : held };
   }
 
   // What a package like lodash gives back that still holds the items of the

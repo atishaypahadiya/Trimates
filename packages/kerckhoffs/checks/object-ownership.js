@@ -32,7 +32,7 @@ import { jsFiles, readJs, routesIn, middlewareOf, authenticatedAt, guardAt } fro
 import { closing, isName, isPunct, flat, dottedFrom } from '../lib/js.js';
 import { perFile, decode } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
-import { signedBy, placed, judgeApps, accesses, authAt, adminAt, isCaller, credential, dataOp, answers, found, opaque, place, find, filters } from '../lib/app/judge.js';
+import { signedBy, signedOver, placed, judgeApps, accesses, authAt, adminAt, isCaller, credential, dataOp, answers, found, opaque, place, find, filters } from '../lib/app/judge.js';
 import { chain, isStr, settled, within } from '../lib/app/values.js';
 import { apps } from '../lib/app/index.js';
 import { checked } from '../lib/extension.js';
@@ -434,6 +434,9 @@ const byOwner = (op, id, given = filters(op).flatMap((v) => (v.k === 'arr' ? v.i
   const nth = m[2] ? m[2] - 1 : op.sql.slice(0, m.index + m[0].length).split('?').length - 2;
   return OWNER.test(m[1]) && m.index > op.sql.search(/\bwhere\b/i) && !!given[nth] && !!find(given[nth], (w) => w === id);
 });
+// Whether a signature was made over the id: one in the address, or in a field
+// beside those that were signed, is whoever sent it's to choose.
+const covers = (over, id) => id.src?.in === 'body' && (!over || over.has(`body:${id.src.path.join('.')}`));
 // A route's first access to a record by an id the request names that
 // nothing ties to the caller: { found, judged }.
 function judge(r, unknown, columnsOf, owned) {
@@ -458,7 +461,7 @@ function judge(r, unknown, columnsOf, owned) {
     let auth = authAt(r.trace, e.facts, i);
     if (!auth.ok && !auth.maybe && out.length) auth = out.map((a) => authAt(r.trace, a.facts)).find((a) => !a.ok) ?? authAt(r.trace, out[0].facts);
     if (!auth.ok) { if (auth.maybe) unknown(auth.maybe); continue; }
-    if (auth.kind === 'secret' || [...e.facts].some(signedBy) || adminAt(e.facts) && !overOther(e.facts, [...given, ...(first ? filters(first) : [])])) continue;
+    if (auth.kind === 'secret' || [...e.facts].some((f) => signedBy(f) && covers(signedOver(f), id)) || adminAt(e.facts) && !overOther(e.facts, [...given, ...(first ? filters(first) : [])])) continue;
     judged++;
     const steps = [...asked(op), ...(first ? asked(first) : [])];
     // Something else of the request the caller was shown to belong to.

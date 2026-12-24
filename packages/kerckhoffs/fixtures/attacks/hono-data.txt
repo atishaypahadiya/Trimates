@@ -13639,3 +13639,51 @@ export const requireRole = (...roles: Role[]) =>
     if (!me || !roles.includes(me.role as Role)) throw new HTTPException(403)
     await next()
   })
+@@ app s-credit-then-llm | silent
+@@ file package.json
+{
+  "name": "s-credit-then-llm",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "openai": "4.0.0",
+    "drizzle-orm": "0.44.0"
+  }
+}
+@@ file src/credits.ts
+import { and, eq, gte, sql } from 'drizzle-orm'
+import { accounts, db } from './db'
+export async function spendCredit(userId: string) {
+  const rows = await db
+    .update(accounts)
+    .set({ credits: sql`${accounts.credits} - 1` })
+    .where(and(eq(accounts.userId, userId), gte(accounts.credits, 1)))
+    .returning({ credits: accounts.credits })
+  return rows.length > 0
+}
+@@ file src/db.ts
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { pgTable, text, integer } from 'drizzle-orm/pg-core'
+export const accounts = pgTable('accounts', { userId: text('user_id').primaryKey(), credits: integer('credits').notNull() })
+export const db = drizzle(process.env.DATABASE_URL!)
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { bodyLimit } from 'hono/body-limit'
+import OpenAI from 'openai'
+import { spendCredit } from './credits'
+const openai = new OpenAI()
+const app = new Hono()
+app.use('/ai/*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/ai/title', bodyLimit({ maxSize: 16 * 1024 }), async (c) => {
+  const { text } = await c.req.json<{ text: string }>()
+  if (typeof text !== 'string' || text.length > 4000) return c.json({ error: 'Text too long' }, 400)
+  if (!(await spendCredit(c.get('jwtPayload').sub))) return c.json({ error: 'Out of credits' }, 402)
+  const r = await openai.chat.completions.create({
+    model: 'gpt-4o-mini',
+    max_tokens: 60,
+    messages: [{ role: 'user', content: text }],
+  })
+  return c.json({ title: r.choices[0].message.content })
+})
+export default app

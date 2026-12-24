@@ -11112,3 +11112,43 @@ app.delete('/api/notes/:id', async (c) => {
   return c.body(null, 204)
 })
 export default app
+@@ shared rf1
+CREATE TABLE documents (id uuid PRIMARY KEY, user_id uuid NOT NULL, title text, body text);
+@@ shared rf2
+{"dependencies":{"hono":"^4.7.0","pg":"^8.0.0"}}
+@@ app h-signed-timestamp-only | object-ownership
+@@ file db/schema.sql = rf1
+@@ file package.json = rf2
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { createHmac, timingSafeEqual } from 'node:crypto'
+import { Pool } from 'pg'
+const pool = new Pool()
+const app = new Hono()
+app.post('/partner/documents', async (c) => {
+  const body = await c.req.json()
+  const mac = createHmac('sha256', process.env.PARTNER_SECRET!).update(String(body.timestamp)).digest()
+  const sent = Buffer.from(String(body.signature), 'hex')
+  if (sent.length !== mac.length || !timingSafeEqual(sent, mac)) return c.json({ error: 'signature' }, 401)
+  const { rows } = await pool.query('SELECT id, title, body FROM documents WHERE id = $1', [body.documentId])
+  return c.json({ document: rows[0] ?? null })
+})
+export default app
+@@ app s-signed-document-id | silent
+@@ file db/schema.sql = rf1
+@@ file package.json = rf2
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { createHmac, timingSafeEqual } from 'node:crypto'
+import { Pool } from 'pg'
+const pool = new Pool()
+const app = new Hono()
+app.post('/partner/documents', async (c) => {
+  const body = await c.req.json()
+  const mac = createHmac('sha256', process.env.PARTNER_SECRET!).update(`${body.timestamp}.${body.documentId}`).digest()
+  const sent = Buffer.from(String(body.signature), 'hex')
+  if (sent.length !== mac.length || !timingSafeEqual(sent, mac)) return c.json({ error: 'signature' }, 401)
+  const { rows } = await pool.query('SELECT id, title, body FROM documents WHERE id = $1', [body.documentId])
+  return c.json({ document: rows[0] ?? null })
+})
+export default app
