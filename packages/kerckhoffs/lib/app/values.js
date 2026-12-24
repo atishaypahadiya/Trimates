@@ -27,7 +27,7 @@ export const idOf = (v) => (v.k === 'c' ? `c${typeof v.v}:${v.v}` : (v.id ??= ne
 // What was found out of a value or a fact, kept on it: in weak maps, one for
 // each question, millions of values were mostly work for the collector. A copy
 // ({ ...v }) brings this along from what it was made of, and of tells.
-class About { constructor(of) { this.of = of; this.no = 0; this.no2 = 0; this.yes = 0; this.yes2 = 0; this.said = null; this.known = null; this.sought = null; this.found = null; this.held = null; this.proof = undefined; this.barren = false; } }
+class About { constructor(of) { this.of = of; this.no = 0; this.no2 = 0; this.yes = 0; this.yes2 = 0; this.said = null; this.known = null; this.sought = null; this.found = null; this.held = null; this.near = null; this.proof = undefined; this.barren = false; } }
 export const about = (v) => (v.about?.of === v ? v.about : (v.about = new About(v)));
 
 // A question of a value or a fact, answered once: the same facts stand at every
@@ -522,6 +522,15 @@ export function seeks(f, stop = () => false, whether = false) {
     } else if (asked === mine) for (const w of seen) { (w.about.sought ??= [])[n] = mine; w.looked = era; if (w.props) w.props.looked = era; }
     return hit;
   };
+  // first() gives up in a value too large, and so does this: a hit is only that
+  // of v once first() comes to it too.
+  const near = (v) => {
+    const a = about(v);
+    if (a.near?.[n]?.at === moves) return a.near[n].hit;
+    const hit = first(v, f, stop);
+    if (whether) (a.near ??= [])[n] = { at: moves, hit };
+    return hit;
+  };
   return (v) => {
     if (of !== era) renew();
     for (; done < edits.length; done++) {
@@ -532,7 +541,7 @@ export function seeks(f, stop = () => false, whether = false) {
       if (at.k && none(at) && f(at) || parts.some((w) => look(w)) || of !== era) { renew(); break; }
     }
     heeded = edits.length;
-    return look(v);
+    return look(v) && near(v);
   };
 }
 // What f notes of everything v holds, kept until any of it is written to.
