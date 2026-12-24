@@ -460,14 +460,17 @@ export function first(v, f, stop = null) {
 // as before, and what it is a part of need not be.
 let version = 1;
 let edits = [];
-const afresh = () => { version++; edits = []; };
-export const touched = (at) => { if (at.looked === version && edits.at(-1) !== at) { edits.push(at); if (edits.length > 5000) afresh(); } };
+// How many of them a question has looked into.
+let heeded = 0;
+export const afresh = () => { version++; edits = []; heeded = 0; };
+export const touched = (at) => { if (at.looked === version && (edits.at(-1) !== at || heeded === edits.length)) { edits.push(at); if (edits.length > 5000) afresh(); } };
 let questions = 0;
-export function seeks(f, stop) {
+export function seeks(f, stop = () => false) {
   const n = questions++;
   const none = (v) => about(v).sought?.[n] === version;
   const look = (v) => {
     if (!v || none(v)) return null;
+    const asked = version;
     const seen = new Set();
     const open = [v];
     while (open.length) {
@@ -480,7 +483,8 @@ export function seeks(f, stop) {
       inside(at, open);
       for (let i = from, j = open.length - 1; i < j; i++, j--) { const t = open[i]; open[i] = open[j]; open[j] = t; }
     }
-    for (const w of seen) { (w.about.sought ??= [])[n] = version; w.looked = version; if (w.props) w.props.looked = version; }
+    // Another question, asked by this one, may have begun afresh.
+    if (asked === version) for (const w of seen) { (w.about.sought ??= [])[n] = version; w.looked = version; if (w.props) w.props.looked = version; }
     return null;
   };
   let of = version;
@@ -493,6 +497,7 @@ export function seeks(f, stop) {
       if (at instanceof Map) held.push(...at.values()); else if (at.k && none(at) && !stop(at)) inside(at, held);
       if (at.k && none(at) && f(at) || held.some((w) => look(w))) { afresh(); of = version; done = 0; break; }
     }
+    heeded = edits.length;
     return look(v);
   };
 }

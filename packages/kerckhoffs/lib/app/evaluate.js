@@ -16,7 +16,7 @@ import { join } from 'node:path';
 import { parseFile } from '../parse.js';
 import { describe } from '../isolate.js';
 import { projectOf } from '../refs.js';
-import { touched, untimely, holdsAny, reaches, chain, slot, slots, inOrder, ignored, ofKey, ofEach, con, UNDEF, NULL, x, nat, obj, arr, promise, settled, any, alts, NONE, fact, first, union, meet, meetAll, truth, text, isStr, idOf, within, now, born, could, nodeId, shape, SIGN_IN, waited, ALTS } from './values.js';
+import { touched, afresh, seeks, untimely, holdsAny, reaches, chain, slot, slots, inOrder, ignored, ofKey, ofEach, con, UNDEF, NULL, x, nat, obj, arr, promise, settled, any, alts, NONE, fact, first, union, meet, meetAll, truth, text, isStr, idOf, within, now, born, could, nodeId, shape, SIGN_IN, waited, ALTS } from './values.js';
 import { asJson, globals, methodOf } from './builtins.js';
 import { specOf, WORKS_OUT } from './known.js';
 
@@ -81,19 +81,29 @@ const SERVES = /^(?:@modelcontextprotocol\/|@hono\/mcp|mcp-handler|fastmcp|graph
 const functionsIn = (v, depth = 0) => { const s = settled(v); return s?.k === 'fn' ? [s] : depth > 5 ? [] : s?.k === 'obj' ? [...s.props.values()].flatMap((w) => functionsIn(w, depth + 1)) : s?.k === 'arr' ? s.items.flatMap((w) => functionsIn(w, depth + 1)) : []; };
 const fromCaller = reaches((v) => !!v.src);
 const hasSource = reaches((v) => !!v.src);
+const nameless = seeks((w) => w.ofAll);
 // A field's name; a symbol is one by itself.
 const nameOf = (key) => (key.k === 'c' ? String(key.v) : key.symbol ?? null);
 let scopes = 0;
 // A variable whose block has ended, and that nothing made there can name: what
 // was written to it need not be carried out of every branch it stood in.
 const gone = (at) => !!at.lives && at.lives.over && !at.lives.held;
-// Stands for what was written to those: that something was is still asked.
-const NOWHERE = { born: Infinity };
+// Stands for them where something was written, or one was made: that it was is
+// still asked.
+const NOWHERE = { born: Infinity, v: undefined };
 class Env {
   constructor(parent) { this.n = ++scopes; this.vars = born(new Map()); this.parent = parent; this.held = false; this.over = false; }
   // Named by a function or a class made in it, which may run when it is over.
   hold() { for (let e = this; e && !e.held; e = e.parent) e.held = true; }
   find(name) { for (let e = this; e; e = e.parent) { const c = e.vars.get(name); if (c) return c; } return null; }
+}
+
+// A condition the running code stands in. How it was reached is a text of every
+// call on the way: asked only of what adds a route or a middleware, which few
+// branches of a request do.
+class Cond {
+  constructor(ev, more) { Object.assign(this, more); this.ev = ev; this.stack = ev.trace ? [...ev.stack] : null; this.said = ev.trace ? undefined : ev.way()?.key ?? null; }
+  get way() { return this.said === undefined ? (this.said = this.ev.way(this.stack)?.key ?? null) : this.said; }
 }
 
 export class Evaluator {
@@ -159,10 +169,12 @@ export class Evaluator {
     const out = new Map();
     for (let i = mark; i < this.trail.length; i++) {
       const t = this.trail[i];
-      const at = t.o ?? t.map;
-      if (gone(at === this.births ? t.key : at)) continue;
+      const made = t.map === this.births;
+      const over = gone(made ? t.key : t.o ?? t.map);
+      const at = over && !made ? NOWHERE : t.o ?? t.map;
       if (!out.has(at)) out.set(at, new Map());
-      out.get(at).set(t.key, { t, v: t.o ? t.o[t.key] : t.map.get(t.key) });
+      if (over) out.get(at).set(made ? NOWHERE : 'v', { t, v: made || undefined });
+      else out.get(at).set(t.key, { t, v: t.o ? t.o[t.key] : t.map.get(t.key) });
     }
     return out;
   }
@@ -172,15 +184,17 @@ export class Evaluator {
     const { trail } = this;
     const twice = new Set();
     let to = mark;
-    let left = null;
+    let [wrote, made] = [false, false];
     for (let i = mark; i < trail.length; i++) {
       const t = trail[i];
-      if (t.map === this.births ? gone(t.key) : t.o && (t.o === NOWHERE || gone(t.o))) { if (t.o) left = t; continue; }
+      if (t.o === NOWHERE || t.o && gone(t.o)) { wrote = true; continue; }
+      if (t.map === this.births && (t.key === NOWHERE || gone(t.key))) { made = true; continue; }
       if (this.trace && t.key === 'items' && t.o?.k === 'arr') twice.add(t.o);
       trail[to++] = t;
     }
     trail.length = to;
-    if (left) trail.push({ o: NOWHERE, key: 'v', old: undefined });
+    if (wrote) trail.push({ o: NOWHERE, key: 'v', old: undefined });
+    if (made) this.begun(NOWHERE);
     this.joining = true;
     for (const o of twice) { const items = [...new Set(o.items)]; if (items.length < o.items.length) this.field(o, 'items', items); }
     this.joining = false;
@@ -192,8 +206,8 @@ export class Evaluator {
     this.facts = meetAll(ways.map((w) => w.facts));
     const all = new Map();
     const born = ways.map((w) => w.writes.get(this.births));
-    for (const w of ways) for (const [at, m] of w.writes) { if (gone(at)) continue; if (!all.has(at)) all.set(at, new Set()); for (const k of m.keys()) all.get(at).add(k); }
-    for (const at of all.get(this.births) ?? []) if (!gone(at)) this.begun(at);
+    for (const w of ways) for (let [at, m] of w.writes) { if (gone(at)) at = NOWHERE; if (!all.has(at)) all.set(at, new Set()); for (const k of m.keys()) all.get(at).add(at === NOWHERE ? 'v' : k); }
+    for (const at of new Set([...all.get(this.births) ?? []].map((q) => (gone(q) ? NOWHERE : q)))) this.begun(at);
     all.delete(this.births);
     for (const [at, keys] of all) for (const key of keys) {
       const had = born.some((b) => b?.has(at)) ? ways.filter((_, i) => born[i]?.has(at)) : ways;
@@ -252,7 +266,7 @@ export class Evaluator {
       for (const [i, w] of list.entries()) {
         this.nest = nest + 1;
         this.conds.length = depth;
-        if (label) this.conds.push({ text: label, file: this.file, i, n: list.length, test, sig: sigs[i], way: this.way()?.key ?? null });
+        if (label) this.conds.push(new Cond(this, { text: label, file: this.file, i, n: list.length, test, sig: sigs[i] }));
         this.facts = w.facts ? union(facts, w.facts) : facts;
         w.enter?.();
         let r;
@@ -279,7 +293,7 @@ export class Evaluator {
     if (stays) { this.facts = on[0].facts; this.tidy(mark); } else if (on.length) this.join(mark, on);
     else if (done.every((d) => d.threw)) throw thrown[0];
     // What follows runs only when the way that left was not taken.
-    if (label && on.length && done.some((d) => d.r?.done && d.r.done !== 'throw')) { this.conds.push({ text: label, file: this.file, i: done.findIndex((d) => !d.left), n: list.length, test, sig: sigs[done.findIndex((d) => !d.left)], way: this.way()?.key ?? null }); this.frames.at(-1).pushed++; }
+    if (label && on.length && done.some((d) => d.r?.done && d.r.done !== 'throw')) { const i = done.findIndex((d) => !d.left); this.conds.push(new Cond(this, { text: label, file: this.file, i, n: list.length, test, sig: sigs[i] })); this.frames.at(-1).pushed++; }
     return done;
   }
 
@@ -354,14 +368,14 @@ export class Evaluator {
         try { this.exec(s, mod.env); } catch (e) {
           // Each statement has a budget of its own: a long one leaves the
           // exports below it to be read.
-          if (e instanceof Spent) { this.fw.lost?.({ why: e.why, ...this.at(s), spent: true }, this); if (this.total > ALL) break; this.steps = 0; continue; }
+          if (e instanceof Spent) { const whole = this.total > ALL; this.fw.lost?.({ why: whole ? `${e.why}, and nothing below it is read` : e.why, ...this.at(s), spent: true }, this); if (whole) break; this.steps = 0; continue; }
           if (!(e instanceof Thrown)) this.fw.lost?.({ why: `an error stopped its reading (${describe(e)})`, ...this.at(s), spent: true }, this);
         }
       }
     } finally {
       // Loading is not part of the path that caused it: nothing undoes it.
-      const kept = this.trail.splice(this.frames[0].mark);
-      void kept;
+      this.trail.splice(this.frames[0].mark);
+      afresh();
       Object.assign(this, { trace, facts, conds, stack, frames, steps });
       mod.done = true;
     }
@@ -758,14 +772,14 @@ export class Evaluator {
     if (!this.trace || this.round || this.steps > STEPS / 3) return null;
     const left = [...this.written(start)].some(([at, keys]) => at.born <= f.since && [...keys].some(([key, { t, v }]) => key === 'v' && v?.k && v !== t.old && (v.k === 'c' ? typeof v.v === 'boolean' : !!first(v, (w) => !!w.src))));
     if (!left) return null;
-    const first = this.facts;
+    const once = this.facts;
     this.facts = before;
     this.round = true;
     let r;
     try { r = run(); } finally { this.round = false; }
     if (r) return r;
     const told = new Set([...this.facts].map(said));
-    this.facts = before.length ? union(before, [...first].filter((q) => told.has(said(q)))) : NONE.plus([...first].filter((q) => told.has(said(q))));
+    this.facts = before.length ? union(before, [...once].filter((q) => told.has(said(q)))) : NONE.plus([...once].filter((q) => told.has(said(q))));
     keep(this.facts);
     return null;
   }
@@ -1559,7 +1573,7 @@ export class Evaluator {
     const k = nameOf(key);
     if (this.fw.set?.(o, k, v, this, node)) return;
     if (o.k === 'obj' && o.cls && k !== null) for (let c = o.cls; c; c = c.sup) { const set = c.setters?.get(k); if (set) { this.call({ ...set, self: o }, [v], node, o); return; } }
-    if (o.k === 'obj') { if (k !== null) this.put(o.props, k, v); else o.filled = true, this.field(o, 'spread', [...o.spread, first(key, (w) => w.ofAll)?.ofAll ?? x({ name: '[computed key]', deps: [key, v], computed: true, facts: this.facts })]); return; }
+    if (o.k === 'obj') { if (k !== null) this.put(o.props, k, v); else o.filled = true, this.field(o, 'spread', [...o.spread, nameless(key)?.ofAll ?? x({ name: '[computed key]', deps: [key, v], computed: true, facts: this.facts })]); return; }
     if (o.k === 'arr') {
       // A table filled in a loop: what is in it matters, not where.
       if (o.items.length > 256) { if (!o.open) this.field(o, 'open', true); return; }
@@ -1845,9 +1859,15 @@ export class Evaluator {
   // How the running code was reached from the top of a module, as text: two
   // modules that call createApp() the same way are given the same app. Null
   // when an argument has no text.
-  way() {
-    const list = this.stack.slice(1).map((s) => { const g = (s.args ?? []).map((a) => this.givenKey(a)); return !s.args || s.args.open || g.includes(null) ? null : `${nodeId(s.node)}(${g.join(';')})`; });
-    return list.length && !list.includes(null) ? { from: this.stack[0].mod.file, key: list.join('>') } : null;
+  way(stack = this.stack) {
+    if (stack.length < 2 || stack.some((s, i) => i && (!s.args || s.args.open))) return null;
+    const list = [];
+    for (const s of stack.slice(1)) {
+      const g = [];
+      for (const a of s.args) { const k = this.givenKey(a); if (k === null) return null; g.push(k); }
+      list.push(`${nodeId(s.node)}(${g.join(';')})`);
+    }
+    return { from: stack[0].mod.file, key: list.join('>') };
   }
 
   // What a call is given, as text: the same text is the same call. Null for
@@ -1943,7 +1963,7 @@ export class Evaluator {
     // is, and another just like it says nothing new.
     for (const t of first) {
       if (t.old?.k && !alts(t.old).some(({ v }) => v.k === 'c')) t.o[t.key] = t.old;
-      else for (const w of within(this.now(t.o, t.key)?.k ? t.o[t.key] : null)) if (w.fresh) w.fresh = false;
+      else for (const w of within(this.now(t.o, t.key)?.k ? t.o[t.key] : null)) if (w.fresh) { w.fresh = false; touched(w); }
     }
     this.trail = [...this.trail.slice(0, mark), ...this.trail.slice(mark).filter((t) => !late.includes(t))];
     this.dirty = false;
@@ -2089,7 +2109,7 @@ export class Evaluator {
     if (own) return own;
     if (f.k === 'nat') return f.make ? f.make(this, args, node) : f.call(this, args, node, null) ?? UNDEF;
     if (f.k === 'fn') { const self = obj(); const r = this.enter(f, args, node, self); return r.k === 'c' ? self : r; }
-    if (f.k !== 'cls') { const v = this.unknownCall(f, args, node); v.made = true; v.always = true; if (this.trace) v.fresh = true; else this.fw.built?.(v, node, this); return v; }
+    if (f.k !== 'cls') { const v = this.unknownCall(f, args, node); v.made = true; v.always = true; touched(v); if (this.trace) v.fresh = true; else this.fw.built?.(v, node, this); return v; }
     let base = f;
     while (base.sup) base = base.sup;
     // A container makes one with arguments that are not known.

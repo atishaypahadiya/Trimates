@@ -23,7 +23,7 @@ import { Web, plainSpec } from './web.js';
 import { FastifyModel } from './fastify.js';
 import { HonoModel, pathOf } from './hono.js';
 import { covers as pathCovers, mergePath, plain, prefixOf } from './paths.js';
-import { UNDEF, alts, promise, settled, x, obj, nat, con, NONE, meetAll, now, union } from './values.js';
+import { afresh, UNDEF, alts, promise, settled, x, obj, nat, con, NONE, meetAll, now, union } from './values.js';
 import { authFact, maybeFact, specOf } from './known.js';
 import { covers, middlewareFor } from '../next.js';
 
@@ -794,7 +794,7 @@ function endpoint(e) {
 }
 
 function start(ev) {
-  if (!ev.builtAt) loosen(ev);
+  if (!ev.builtAt) { loosen(ev); afresh(); }
   const t = { adds: ev.adds ??= adder(ev.root), then: [], kept: new Set(), weighed: [], events: [], lost: [], ran: new Set(), own: false, step: null, through: new Set(), gates: new Map(), passes: new Set(), handled: new Set(), threw: [], opaque: null, spent: null, at: now() };
   Object.assign(ev, { trace: t, dirty: false, builtAt: ev.builtAt || now(), facts: NONE, conds: [], steps: 0, stack: [], frames: [{ returns: [], pushed: 0, mark: 0 }] });
   ev.trail.length = 0;

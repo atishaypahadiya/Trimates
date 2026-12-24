@@ -3,7 +3,7 @@
 // packages of lib/app/known.js. lib/app/hono.js and lib/app/fastify.js add
 // their own apps to it.
 
-import { alts, any, con, UNDEF, x, nat, obj, promise, settled, isStr, isTrue, idOf, fact, union, first } from './values.js';
+import { alts, any, con, UNDEF, x, nat, obj, promise, settled, isStr, isTrue, idOf, fact, union, first, seeks, touched } from './values.js';
 import { readOut, PACKAGES, authFact, finds, hold, injected, specOf, throwsEmpty, verifies } from './known.js';
 import { fieldOf, isSchemaLib, jsonSchema, schemaOf } from './schema.js';
 import { Thrown } from './evaluate.js';
@@ -25,6 +25,8 @@ const CONTAINERS = { tsyringe: 'container.resolve', typedi: 'Container.get' };
 // HttpStatusCodes.TOO_MANY_REQUESTS
 const CODES = /^(?:stoker(?:\/http-status-codes)?|http-status-codes|http-status)$/;
 const STATUS_NAMES = { OK: 200, CREATED: 201, ACCEPTED: 202, NO_CONTENT: 204, MOVED_TEMPORARILY: 302, FOUND: 302, SEE_OTHER: 303, NOT_MODIFIED: 304, BAD_REQUEST: 400, UNAUTHORIZED: 401, PAYMENT_REQUIRED: 402, FORBIDDEN: 403, NOT_FOUND: 404, METHOD_NOT_ALLOWED: 405, REQUEST_TIMEOUT: 408, CONFLICT: 409, GONE: 410, REQUEST_TOO_LONG: 413, UNPROCESSABLE_ENTITY: 422, LOCKED: 423, TOO_MANY_REQUESTS: 429, INTERNAL_SERVER_ERROR: 500, NOT_IMPLEMENTED: 501, BAD_GATEWAY: 502, SERVICE_UNAVAILABLE: 503, GATEWAY_TIMEOUT: 504 };
+
+const sentIn = seeks((w) => w.src);
 
 export class Web {
   constructor(modules) {
@@ -226,6 +228,7 @@ export class Web {
     if (ev.trace && verifies(f) && specOf(f) === 'jsonwebtoken' && args.length > 2 && told.k === 'fn' && settled(args[1]).k !== 'fn') {
       const v = ev.unknownCall(f, args.slice(0, -1), node);
       v.verified = true;
+      touched(v);
       v.always = true;
       const proof = authFact('verified', { by: v, node });
       ev.ways([{ run: () => { ev.call(told, [x({ name: 'error', err: true, always: true, told: true }), UNDEF], node); return null; } }, { run: () => { hold(ev, proof); ev.call(told, [con(null), v], node); return null; } }], 'a callback');
@@ -234,6 +237,7 @@ export class Web {
     if (verifies(f)) {
       const v = ev.unknownCall(f, args, node);
       v.verified = true;
+      touched(v);
       v.always = true;
       const proof = authFact('verified', { by: v, node });
       // These throw at once: there is nothing to wait for.
@@ -326,9 +330,9 @@ export class Web {
     };
     const g = settled(given);
     if (g.k === 'x' && !g.src) return null;
-    const fine = g.k === 'any' ? any(g.alts.map((a) => ({ v: one(a.v), facts: a.facts }))) : g.k === 'obj' && !ajv && !/^(?:is|Check)$/.test(f.name) && first(g, (w) => w.src) ? shaped(g, s) : one(g);
+    const fine = g.k === 'any' ? any(g.alts.map((a) => ({ v: one(a.v), facts: a.facts }))) : g.k === 'obj' && !ajv && !/^(?:is|Check)$/.test(f.name) && sentIn(g) ? shaped(g, s) : one(g);
     // One that reads the environment, or a file, checks no request.
-    const held = this.passed(ev, s, fine, node, first(g, (w) => w.src) ? 0 : 1);
+    const held = this.passed(ev, s, fine, node, sentIn(g) ? 0 : 1);
     // A schema that refuses what it does not name says it of the value it was
     // given too, not only of what it hands back.
     if (s.type === 'object' && ['strict', 'closed'].includes(s.extra) && !s.open) held.push(...alts(g).filter((a) => a.v.src).map((a) => fact({ is: 'kept', how: `kept:${idOf(a.v)}`, of: a.v, schema: s })));
