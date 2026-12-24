@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.1
 
 ### Fixes
 
@@ -8,7 +8,7 @@ A run judges only the findings of the app it started, so a finding in another ap
 
 Paths the repository tracks are no longer hidden as if they were secrets.
 
-Kerckhoffs no longer reports a secret in a URL when a form posted as a request body is changed in place first, as Cloudflare Turnstile's example does.
+Trimates now runs Kerckhoffs 0.7.2, which no longer reports a secret in a URL when a form posted as a request body is changed in place first, as Cloudflare Turnstile's example does.
 
 ### The report
 
