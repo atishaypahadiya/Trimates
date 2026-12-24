@@ -500,7 +500,7 @@ export class HonoModel {
     if (name === 'getCookie') return nat(name, (ev, [c, k]) => (conDefault(k) ? web.input(web.reqOf(c), 'cookie') : web.input(web.reqOf(c), 'cookie', [isStr(k) ? k.v : '*'])));
     // A signed cookie holds what the server put there.
     if (name === 'getSignedCookie') return nat(name, (ev, [c, secret, k], node) => { const v = x({ name: k?.v ?? 'cookie', recv: web.input(web.reqOf(c), 'cookie', [isStr(k) ? k.v : '*']), args: [secret ?? UNDEF], call: true, verified: true, signed: true, ...ev.at(node) }); return promise(v); });
-    if (['setCookie', 'setSignedCookie', 'deleteCookie', 'generateCookie'].includes(name)) return nat(name, (ev, args, node) => { ev.emit('cookie', node, { name: args[1], v: args[2], args }); return name === 'deleteCookie' ? x({ name }) : promise(UNDEF); });
+    if (['setCookie', 'setSignedCookie', 'deleteCookie', 'generateCookie'].includes(name)) return nat(name, (ev, args, node) => { ev.emit('cookie', node, { name: args[1], v: args[2], args, gone: name === 'deleteCookie' }); return name === 'deleteCookie' ? x({ name }) : promise(UNDEF); });
     return null;
   }
 
