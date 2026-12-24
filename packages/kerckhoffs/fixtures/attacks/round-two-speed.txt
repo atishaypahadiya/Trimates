@@ -1,6 +1,6 @@
 @@ shared sp1
 { "name": "app", "type": "module", "dependencies": { "hono": "^4.6.0", "pg": "^8.13.0" } }
-@@ app speed-found-on-the-second-pass | unauthenticated-write
+@@ app speed-found-on-the-second-pass | deny-by-default
 @@ file package.json = sp1
 @@ file src/index.ts
 import { Hono } from 'hono'
@@ -28,7 +28,7 @@ app.post('/parcels/merge', async (c) => {
 })
 
 export default app
-@@ app speed-left-in-a-loop-in-a-try | unauthenticated-write
+@@ app speed-left-in-a-loop-in-a-try | deny-by-default
 @@ file package.json = sp1
 @@ file src/index.ts
 import { Hono } from 'hono'

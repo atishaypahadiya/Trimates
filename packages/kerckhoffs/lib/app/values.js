@@ -197,7 +197,6 @@ const both = pairs((a, b) => {
   for (const f of b.since(up)) if (!had.has(f.key)) at = new Facts(at, f);
   return at;
 });
-const showing = (list, shows) => { for (const f of list) { const s = shows(f); if (s) return s; } return null; };
 const common = pairs((a, b) => {
   const up = shared(a, b);
   if (up === a || up === b) return up;
@@ -207,14 +206,11 @@ const common = pairs((a, b) => {
   for (const f of mine) if (had.has(f.key)) both = new Facts(both, f);
   // A token or a signature: known either way, though by neither alone.
   for (const [kind, shows] of kinds) {
-    // The shorter first: mostly it shows nothing, and the other need not be asked.
-    const [less, more] = mine.length > theirs.length ? [theirs, mine] : [mine, theirs];
-    const one = showing(less, shows);
-    const other = one && showing(more, shows);
-    if (!other) continue;
-    const [p, q] = less === mine ? [one, other] : [other, one];
-    const none = !!p.empty && !!q.empty;
-    if ((!none || shows.voids) && !both.some((f) => { const s = shows(f); return s && !s.empty; })) both = both.plus([fact({ is: kind, how: 'either', key: [p, q].map((w) => w.key).join('/'), ways: [p, q], ...(none ? { empty: true } : {}) })]);
+    // Every one is asked, needed or not: an answer is kept, and what is asked
+    // later may have been written to.
+    const [p, q] = [mine, theirs].map((l) => l.map((f) => shows(f)).find(Boolean));
+    const none = !!p?.empty && !!q?.empty;
+    if (p && q && (!none || shows.voids) && !both.some((f) => { const s = shows(f); return s && !s.empty; })) both = both.plus([fact({ is: kind, how: 'either', key: [p, q].map((w) => w.key).join('/'), ways: [p, q], ...(none ? { empty: true } : {}) })]);
   }
   return both;
 });
