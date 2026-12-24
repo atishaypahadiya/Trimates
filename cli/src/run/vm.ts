@@ -21,6 +21,10 @@ export type VmResult = { appStarted: boolean; probeExit: number | null; report?:
 export type VmFailure = { error: string; stage?: 'machine' | 'wall' | 'provision' | 'install' | 'tool' | 'run' | 'stopped'; vm?: VmMade };
 
 const printable = (s: string) => s.replace(/[^\x20-\x7e]/g, '').slice(0, 400);
+// macOS takes a socket path of 103 bytes at most, and Lima puts one in each VM's folder, named after the
+// launcher's trimates-<UTC time>-<pid> and its own longest suffix.
+const SOCKET_MAX = 103;
+const SOCKET_TAIL = '/trimates-20261224t000000z-999999/ssh.sock.1234567890123456'.length;
 
 const within = (path: string, dir: string) => path === dir || path.startsWith(dir.endsWith('/') ? dir : `${dir}/`);
 const realOr = (p: string) => {
@@ -134,6 +138,8 @@ export const VM_PROVER = { unavailable: (env: NodeJS.ProcessEnv, avoid: string[]
 
 // One copy of the app in a fresh VM, Kerckhoffs probing it there, and the VM deleted after.
 export function runInVm(r: VmRequest): Promise<VmResult | VmFailure> {
+  const limaHome = r.env.LIMA_HOME ?? join(r.home, '.lima');
+  if (Buffer.byteLength(limaHome) + SOCKET_TAIL > SOCKET_MAX) return Promise.resolve({ error: `Lima keeps each VM's socket under ${limaHome}, and that path is too long for macOS: set LIMA_HOME to a shorter folder`, stage: 'machine' });
   const recipeFile = join(r.out, 'recipe.json');
   writeFileSync(
     recipeFile,

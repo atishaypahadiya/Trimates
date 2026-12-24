@@ -1,8 +1,9 @@
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
-import { findLimactl, kerckhoffsTool, runInVm, vmUnavailable } from './vm.js';
+import { findLimactl, kerckhoffsTool, LAUNCHER, runInVm, vmUnavailable } from './vm.js';
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'trimates-vm-')));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
@@ -19,11 +20,12 @@ mkdirSync(limaBin);
 writeFileSync(join(limaBin, 'limactl'), '#!/bin/sh\n', { mode: 0o755 });
 const RUN = (over = '') => `{"format":"trimates-vmrun/1","appStarted":true,"probeExit":1,"wall":{"holds":true}${over}}`;
 let lastOut = '';
-const run = (body: string, over: Partial<Parameters<typeof runInVm>[0]> = {}) => {
+// A short Lima folder unless a test says otherwise: the test's own temporary folder is too long for Lima's socket.
+const run = (body: string, { env, ...over }: Partial<Parameters<typeof runInVm>[0]> = {}) => {
   const out = join(root, `out-${n++}`);
   mkdirSync(out);
   lastOut = out;
-  return runInVm({ bundle: '/b', sha: 'a'.repeat(40), dir: '', recipe: { start: 'npm start', egress: ['registry.npmjs.org'], env: {} }, tool: { dir: '/k', script: 'bin/kerckhoffs.js' }, out, env: { PATH: `${limaBin}:/usr/bin:/bin` }, home: root, avoid: [], launcher: launcher(body), ...over });
+  return runInVm({ bundle: '/b', sha: 'a'.repeat(40), dir: '', recipe: { start: 'npm start', egress: ['registry.npmjs.org'], env: {} }, tool: { dir: '/k', script: 'bin/kerckhoffs.js' }, out, env: { PATH: `${limaBin}:/usr/bin:/bin`, LIMA_HOME: '/tmp/lima', ...env }, home: root, avoid: [], launcher: launcher(body), ...over });
 };
 
 describe('running a copy in the VM', () => {
@@ -86,6 +88,42 @@ describe('running a copy in the VM', () => {
   it('says what was in the way when the machine was not free, and where a failed run stopped', async () => {
     expect(await run(`echo "trimates-x: not started after 30 s: Lima instance ws-base is running" >&2; exit 75`)).toEqual({ error: 'this Mac was not free for a VM: Lima instance ws-base is running', stage: 'machine' });
     expect(await run(`echo "launch: provision" >&2; echo "launch: install" >&2; exit 1`)).toEqual({ error: 'the VM run failed during install (exit 1)', stage: 'install' });
+  });
+
+  // Lima puts a socket under its folder for each VM, and macOS allows a socket path of 103 characters at most.
+  it('says a home whose Lima folder is too long for the socket, before any VM is made', async () => {
+    const marker = join(root, `ran-${n++}`);
+    const long = join(root, 'a-home-folder-whose-path-is-long-enough-to-break-it');
+    const r = await run(`touch '${marker}'`, { home: long, env: { LIMA_HOME: undefined } });
+    expect(r).toMatchObject({ stage: 'machine' });
+    expect((r as { error: string }).error).toMatch(/^Lima keeps each VM's socket under .*\/\.lima, and that path is too long for macOS: set LIMA_HOME to a shorter folder$/);
+    expect(existsSync(marker)).toBe(false);
+    expect(await run(`touch '${marker}'; echo '${RUN()}' > "$out/run.json"; echo null > "$out/probe.json"`, { home: long, env: { PATH: `${limaBin}:/usr/bin:/bin`, LIMA_HOME: '/tmp/l' } })).toMatchObject({ appStarted: true });
+  });
+
+  it("keeps Lima's own last line when it fails to make the VM", async () => {
+    const bin = join(root, `lima-fails-${n++}`);
+    mkdirSync(bin);
+    writeFileSync(join(bin, 'limactl'), `#!/bin/sh
+case "$1" in
+  start) echo 'time="2026-12-24T09:00:00Z" level=fatal msg="the vz driver needs macOS 13 or later"' >&2; exit 1 ;;
+  *) exit 0 ;;
+esac
+`, { mode: 0o755 });
+    const repo = join(root, `repo-${n++}`);
+    mkdirSync(repo);
+    const git = (...a: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', ...a], { cwd: repo, stdio: 'ignore' });
+    git('init', '-q');
+    git('commit', '-q', '--allow-empty', '-m', 'x');
+    git('bundle', 'create', '-q', join(repo, 'b.bundle'), 'HEAD');
+    mkdirSync(join(root, 'tool'), { recursive: true });
+    const out = join(root, `out-${n++}`);
+    mkdirSync(join(root, 'tool', 'bin'), { recursive: true });
+    writeFileSync(join(out + '-recipe.json'), '{}');
+    const said = spawnSync('/bin/bash', [LAUNCHER, '--bundle', join(repo, 'b.bundle'), '--recipe', `${out}-recipe.json`, '--tool', join(root, 'tool'), '--out', out], { env: { PATH: `${bin}:/usr/bin:/bin`, HOME: root, LIMA_HOME: '/tmp/lima', VMRUN_MIN_FREE_GIB: '0', VMRUN_WAIT_S: '1' }, encoding: 'utf8' });
+    expect(said.status).toBe(1);
+    expect(said.stderr).toContain('launch: Lima did not make the VM: the vz driver needs macOS 13 or later\n');
+    expect(await run('echo "launch: Lima did not make the VM: the vz driver needs macOS 13 or later" >&2; exit 1')).toEqual({ error: 'the VM run failed (exit 1): Lima did not make the VM: the vz driver needs macOS 13 or later' });
   });
 
   it('stops the runner when the run is stopped, letting it delete the VM first', async () => {

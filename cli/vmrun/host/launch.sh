@@ -40,6 +40,10 @@ log=$out/launch.log
 MAX_JSON_BYTES=$(( 5 * 1024 * 1024 ))
 
 say() { echo "launch: $*" | tee -a "$log" >&2; }
+# Lima's own words when it fails, its last error in the log, as printable text alone: the reason a VM could
+# not be made is otherwise lost with the run's folder. Read only while the VM is being made: later the log
+# holds the project's install output too, which must not pass for Lima's.
+lima_said() { grep -E 'level=(fatal|error)' "$log" 2>/dev/null | tail -1 | sed -E 's/.*msg="?//; s/"?[[:space:]]*$//; s/\\"/"/g' | LC_ALL=C tr -cd '\40-\176' | cut -c1-300; }
 guest() { limactl shell --workdir / "$name" sudo "$@"; }
 # A stage's output is the project's install and build talking: kept to its
 # first 2 MB on this Mac, printable text only, while the rest is still drained
@@ -72,7 +76,7 @@ trap 'exit 130' INT
 sed -e "s/^cpus: CPUS$/cpus: $cpus/" -e "s/MEMORYGiB/${memory}GiB/" "$here/lima.yaml" > "$out/lima.yaml"
 started=$(date +%s)
 say "creating $name ($cpus CPUs, $memory GiB)"
-limactl start --tty=false --name "$name" "$out/lima.yaml" >>"$log" 2>&1
+limactl start --tty=false --name "$name" "$out/lima.yaml" >>"$log" 2>&1 || { said_lima=$(lima_said); say "Lima did not make the VM${said_lima:+: $said_lima}"; exit 1; }
 boot_s=$(( $(date +%s) - started ))
 
 mounts=$(limactl shell --workdir / "$name" findmnt -rn -t virtiofs,9p,fuse.sshfs -o TARGET || true)
