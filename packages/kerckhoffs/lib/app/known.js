@@ -355,6 +355,7 @@ export const PACKAGES = {
   '@hono/otel': passes('otel', 'httpInstrumentationMiddleware'),
   '@hono/structured-logger': leaves('structuredLogger', 'logger', there('logger')),
   '@hono/session': { session: () => guard('session', (ev, c) => { ev.fw.setVar(ev, c, 'session', x({ name: 'session', session: true, always: true })); return []; }), '*': null },
+  'hono-sessions': { sessionMiddleware: () => guard('session', (ev, c) => { ev.fw.setVar(ev, c, 'session', x({ name: 'session', session: true, always: true })); return []; }), '*': null },
   '@hono/event-emitter': { ...leaves('emitter', 'emitter', emitting), '*': null },
   '@sentry/hono': { '*': null }, '@sentry/cloudflare': { '*': null },
   'hono-openapi': { ...passes('describeRoute'), '*': null },

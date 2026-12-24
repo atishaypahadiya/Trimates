@@ -355,7 +355,7 @@ const autoload = plugin(({ ev, model, core, inst, options, node }) => {
   const param = (p) => (!isTrue(says('routeParams')) ? p : /__/.test(p) ? p.replace(/__/g, ':') : p.replace(/\/_/g, '/:'));
   const load = (file) => { const mod = ev.load(file); const ex = mod.cjs?.props.get('exports'); const main = ev.exported(mod, 'default') ?? ex; return { mod, main: main && settled(main), say: (k) => { const v = ev.exported(mod, k) ?? (main?.k === 'fn' ? main.props?.get(k) : null); return v ? settled(v) : UNDEF; } }; };
   const register = (to, file, prefix) => {
-    if (!within(ev.root, join(ev.root, file))) { lost(`autoload reads ${file}, which is a link out of the project`); return; }
+    if (!within(ev.root, join(ev.root, file))) { lost(`autoload reads ${file}, which the scan leaves out: it is excluded, or a link out of the project`); return; }
     const { mod, main, say } = load(file);
     if (mod.unparsed) return;
     const off = say('autoload');
@@ -392,7 +392,7 @@ const autoload = plugin(({ ev, model, core, inst, options, node }) => {
     let to = inst;
     if (mine.length) {
       to = model.instance(core, inst, inst.prefix);
-      for (const h of mine) { if (!within(ev.root, join(ev.root, h))) { lost(`autoload reads ${h}, which is a link out of the project`); continue; } const { main } = load(h); if (main) model.enqueue(ev, core, { node, run: () => model.load(ev, core, to, model.open(main), shared, node) }); }
+      for (const h of mine) { if (!within(ev.root, join(ev.root, h))) { lost(`autoload reads ${h}, which the scan leaves out: it is excluded, or a link out of the project`); continue; } const { main } = load(h); if (main) model.enqueue(ev, core, { node, run: () => model.load(ev, core, to, model.open(main), shared, node) }); }
     }
     const index = all.find((q) => q.isFile() && INDEXES.test(q.name));
     if (index) later(to, `${d}/${index.name}`, prefix);
@@ -483,11 +483,13 @@ const KNOWN = {
 const container = (model) => model.keep('awilix', () => {
   const held = new Map();
   const making = new Set();
+  const byName = (v) => (isStr(v) ? v.v === 'CLASSIC' : v?.name === 'CLASSIC');
   const make = (ev, name, node) => {
     const how = held.get(name);
     if (!how || making.has(name)) return x({ name, why: `nothing that was followed registers ${name}` });
     making.add(name);
-    const classic = isStr(opt(ev, how.props.get('options'), 'injectionMode'));
+    const mode = opt(ev, how.props.get('options'), 'injectionMode');
+    const classic = how.props.has('mode') ? isTrue(how.props.get('mode')) : byName(mode);
     try {
       const v = settled(how.props.get('made'));
       if (how.props.get('as').v === 'value') return v;
@@ -508,7 +510,8 @@ const container = (model) => model.keep('awilix', () => {
 });
 const registered = (as) => nat(as, (ev, [made, options]) => {
   const how = obj([['as', con(as.slice(2).toLowerCase())], ['made', made ?? UNDEF], ['options', options ?? UNDEF]]);
-  for (const k of ['singleton', 'scoped', 'transient', 'proxy', 'classic', 'disposer', 'setLifetime', 'setInjectionMode', 'inject']) how.props.set(k, nat(k, () => how));
+  for (const k of ['singleton', 'scoped', 'transient', 'disposer', 'setLifetime', 'inject']) how.props.set(k, nat(k, () => how));
+  for (const k of ['classic', 'proxy', 'setInjectionMode']) how.props.set(k, nat(k, (e, [to]) => { e.put(how.props, 'mode', con(k === 'classic' || k === 'setInjectionMode' && (isStr(to) ? to.v : settled(to ?? UNDEF).name) === 'CLASSIC')); return how; }));
   return how;
 });
 // They add nothing that decides who gets in.

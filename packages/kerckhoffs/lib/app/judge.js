@@ -68,7 +68,7 @@ const outside = (v) => v.k === 'x' && v.call && !v.pure && !CARRIES.test(v.name 
 const isGiven = (w) => !!w.verified || w.name === 'authorizer' && w.recv?.name === 'requestContext';
 const isVerified = reaches(isGiven);
 // What a visitor nobody knows has in a session as well.
-const keptAside = (v) => v.k === 'x' && !v.call && /csrf|xsrf|captcha|flash|^cart|theme|locale|^lang/i.test(v.name ?? '') && !!v.recv && chain(v.recv).some((l) => l.v.session);
+const keptAside = (v) => v.k === 'x' && /csrf|xsrf|captcha|flash|^cart|theme|locale|^lang/i.test((v.call ? v.name === 'get' && isStr(v.args?.[0]) && v.args[0].v : v.name) || '') && !!v.recv && chain(v.recv).some((l) => l.v.session);
 const proved = new WeakMap();
 // Every part of a value that proves nothing proves nothing either.
 const barren = new WeakSet();
@@ -359,7 +359,7 @@ export const leaveAt = (facts, roles = true) => { for (const f of facts) { const
 // met again, what it asked is lost, and only that somebody was turned away is
 // known. One that asked about the request alone (its Origin) says nothing of
 // who may do this.
-const opposite = (key) => key.replace(/:(true|false)$/, (_, t) => (t === 'true' ? ':false' : ':true'));
+export const opposite = (key) => key.replace(/:(true|false)$/, (_, t) => (t === 'true' ? ':false' : ':true'));
 const compared = (f) => !!f.eq && f.eq.every((v) => v && v.k !== 'c') && f.eq.some((v) => isCaller(v));
 export function barredAt(trace, facts, before) {
   for (const r of refusals(trace)) {
@@ -612,8 +612,9 @@ function rowsOf(calls, sql) {
     if (l.name === 'bulkWrite') { for (const a of within(l.args[0] ?? con0)) if (a.k === 'obj') for (const [k, w] of a.props) if (/^(?:document|update|replacement)$/.test(k)) { const o = settled(w); const held = o.k === 'obj' ? inside(o, 'updateOne') : []; if (held.length) held.forEach(([, q]) => row(q)); else row(o); } continue; }
     if (!ROWS.has(l.name)) continue;
     // findByIdAndUpdate(id, row), update(id, row): the first says which.
+    // TypeORM's says it with an object: update({ session }, { status }).
     // Appwrite: (database, collection, id, row).
-    const which = /^(?:update|create)Document$/.test(l.name) ? 3 : l.args.length > 1 && /^(?:findByIdAnd\w+|update|patchAndFetchById|updateAndFetchById|updateDoc|setDoc)$/.test(l.name) && settled(l.args[0]).k !== 'obj' && !(settled(l.args[0]).src && !settled(l.args[0]).src.path.length) && !settled(l.args[1]).props?.has('where') ? 1 : 0;
+    const which = /^(?:update|create)Document$/.test(l.name) ? 3 : l.args.length > 1 && /^(?:findByIdAnd\w+|update|patchAndFetchById|updateAndFetchById|updateDoc|setDoc)$/.test(l.name) && (settled(l.args[0]).k !== 'obj' || /^typeorm$|\/typeorm$/.test(specOf(l.v) ?? '')) && !(settled(l.args[0]).src && !settled(l.args[0]).src.path.length) && !settled(l.args[1]).props?.has('where') ? 1 : 0;
     for (const a of l.args.slice(which)) for (const q of alts(settled(a))) {
       const o = q.v;
       // set((eb) => ({ ... })): what the function gives back.
@@ -765,16 +766,19 @@ export const ownWrites = (trace) => writes(trace).filter(({ e, op }, _, all) => 
 // secret the app shares with whoever sent it. A digest anyone can make is
 // none, and the token of a signed-in caller signs no payment.
 const LOGIN = /session|jwt|token|auth|user|password|otp|captcha|turnstile|email/i;
-const LOGIN_SPEC = /jwt|^jose|paseto|clerk|firebase|better-auth|google-auth|cognito|supabase/;
+const LOGIN_SPEC = /jwt|jsonwebtoken|^jose|paseto|clerk|firebase|better-auth|google-auth|cognito|supabase/;
 const SIGNS = /signature|webhook|verify|^constructEvent(?:Async)?$|^unmarshal$|^validateEvent$|^validatePaymentVerification$/i;
 const signs = (v) => SIGNS.test(v?.name ?? '') && !LOGIN.test(v.name) && !LOGIN_SPEC.test(specOf(v) ?? '');
-export function signedBy(f) {
+// The same facts stand at every event of a trace, and a large project asks each
+// of them the same thing millions of times.
+function ofFact(ask) { const known = new WeakMap(); return (f) => { if (!known.has(f)) known.set(f, ask(f)); return known.get(f); }; }
+export const signedBy = ofFact((f) => {
   if (f.is === 'auth') return !!f.by && (signs(f.by) || /^(?:webhooks?|signature|svix|wh)$/i.test(chain(f.by).at(-2)?.name ?? ''));
   if (!f.t) return false;
   const sides = f.eq ?? (f.v ? [f.v] : []);
   if (sides.some((v) => find(v, (w) => !!w.call && /digest|hmac|sign|timingSafeEqual|verify/i.test(w.name ?? '') && !LOGIN_SPEC.test(specOf(w) ?? '')) && find(v, (w) => w.src?.in === 'body') && isEnvIn(sides))) return true;
   return !!f.v?.call && signs(f.v) && proves(f.v);
-}
+});
 // The fields of a body a signature is made over, as 'body:a.b', or null for
 // the whole of it: what else the body holds, whoever sent it wrote.
 export function signedOver(f) {
@@ -876,7 +880,7 @@ export function limiterCalls(trace) {
 const sidesOf = (f) => (f.eq ?? [f.v]).filter(Boolean).map(settled);
 const OPENLY = (f) => (f.v || f.eq ? !sidesOf(f).some((v) => find(v, isInput, opaque)) : true);
 // Told before any request came: what a look-up says of the caller is not.
-const CONFIG = (f) => !f.path && (f.is === 'cors' || f.is === 'headers' || f.is === 'bodylimit' || (f.v || f.eq ? !sidesOf(f).some((v) => find(v, (w) => isInput(w) || !!w.cred || w.k === 'x' && !!w.verified, () => false)) : true));
+const CONFIG = ofFact((f) => !f.path && (f.is === 'cors' || f.is === 'headers' || f.is === 'bodylimit' || (f.v || f.eq ? !sidesOf(f).some((v) => find(v, (w) => isInput(w) || !!w.cred || w.k === 'x' && !!w.verified, () => false)) : true)));
 // What a fact says of a limiter's answer: the limiter, or null.
 const asksLimiter = reaches((q) => !!limiterCall(q));
 function askedOf(f) {
@@ -926,7 +930,18 @@ const otherKind = (read, write) => {
 // 'idle' where nothing in the project ever adds to it, 'never' where nothing on
 // this route was seen to.
 const alikeKeys = (a, b) => { const plain = (k) => k.replace(/\$?\{[^}]*\}/g, '*').split('*').filter(Boolean); const [p, q] = [plain(a), plain(b)]; return !p.length || !q.length || p.join() === q.join(); };
+const starving = new WeakMap();
 function starved(w, trace, whole = null, most = null) {
+  if (!trace) return starves(w, trace, whole, most);
+  let of = starving.get(trace);
+  if (!of) starving.set(trace, of = new Map());
+  let had = of.get(w);
+  if (!had) of.set(w, had = []);
+  let one = had.find((q) => q.whole === whole && q.most === most);
+  if (!one) had.push(one = { whole, most, says: starves(w, trace, whole, most) });
+  return one.says;
+}
+function starves(w, trace, whole, most) {
   if (trace && givenBack(w, trace)) return 'idle';
   const kept = w.store && w.name === 'get' && w.recv?.store;
   // hits.get([ip, path]): a list made just now is the key of nothing.
@@ -1154,19 +1169,55 @@ const CHOSEN = (w) => ['body', 'query', 'cookie'].includes(w.src?.in) && w.src.p
 // Held to a secret the app keeps, a header is no choice; where a page came
 // from is no secret.
 const excused = (r, c, facts) => [...r.e.facts].some((f) => !facts.has?.(f.key) && !CONFIG(f) && (f.v || f.eq) && askedOf(f)?.v !== c.v && sidesOf(f).some((v) => find(v, CHOSEN, opaque)) && (!sidesOf(f).some((v) => find(v, (w) => !!w.env, () => false)) || sidesOf(f).some((v) => find(v, (w) => w.src?.in === 'header' && /^(?:origin|referer)$/.test(w.src.path[0] ?? ''), opaque))));
+// Which events stand at a line: a route of thousands asks for each of them.
+const placing = new WeakMap();
+function byPlace(trace) {
+  let of = placing.get(trace);
+  if (of?.size !== trace.events.length) {
+    placing.set(trace, of = { size: trace.events.length, at: new Map() });
+    trace.events.forEach((e, i) => { const k = `${e.type} ${e.file}:${e.line}`; if (!of.at.has(k)) of.at.set(k, []); of.at.get(k).push(i); });
+  }
+  return of.at;
+}
+const asking = new WeakMap();
+const asksOf = (list) => { if (!asking.has(list)) asking.set(list, [...list].filter((q) => !CONFIG(q)).map((q) => q.key)); return asking.get(list); };
 export function limitedAt(trace, facts, before = Infinity, what = null) {
   const r = limitedBy(trace, facts, before, what);
   const m = r.ok && [...facts].find((f) => f.is === 'maybe' && f.path);
   const at = m && trace.events[before];
   if (!at) return r;
   // The same place, reached where that middleware did not run.
-  const i = trace.events.findIndex((e) => e.type === at.type && e.file === at.file && e.line === at.line && ![...e.facts].some((f) => f.key === m.key));
+  const i = byPlace(trace).get(`${at.type} ${at.file}:${at.line}`).find((n) => !trace.events[n].facts.has(m.key)) ?? -1;
   return i >= 0 && !limitedBy(trace, trace.events[i].facts, i, what).ok ? { maybe: m.why } : r;
+}
+const unadded = new WeakMap();
+function neverAdded(f, trace) {
+  let of = unadded.get(trace);
+  if (!of) unadded.set(trace, of = new Map());
+  if (!of.has(f.v)) { const w = find(f.v, (q) => !!q.call && starved(q, trace, f.v) === 'never', () => false); of.set(f.v, w && COUNT.test(`${dataOp(w)?.table ?? ''} ${shape(f.v) ?? ''}`) ? w : null); }
+  return of.get(f.v);
+}
+// The refusals of a trace that may count something, sorted out once: a large
+// route has thousands of them, and each of its events asks.
+const turning = new WeakMap();
+function turnsAway(trace) {
+  const all = refusals(trace);
+  if (turning.get(trace)?.of === all.length) return turning.get(trace);
+  const out = { of: all.length, soon: [], counts: [] };
+  turning.set(trace, out);
+  for (const r of all) {
+    const ordered = [...r.e.facts].filter((f) => ORDER.test(f.v?.op ?? ''));
+    for (const f of ordered) { const k = cooled(f, trace, true); if (k) out.soon.push({ r, f, k }); }
+    const many = tooMany(r);
+    const idle = many ? [] : ordered.map((f) => ({ f, w: neverAdded(f, trace) })).filter((q) => q.w);
+    if (many || idle.length) out.counts.push({ r, many, idle });
+  }
+  return out;
 }
 function limitedBy(trace, facts, before, what) {
   const held = countedBy(facts, trace, what);
   if (held) return { ok: true, ...held };
-  const alike = (list) => [...list].every((q) => CONFIG(q) || facts.has?.(q.key));
+  const alike = (list) => list === facts || asksOf(list).every((k) => facts.has?.(k));
   for (const c of limiterCalls(trace)) {
     if (c.i >= before || c.fresh || !lookless(c, trace) || !alike(c.e.facts) || returned(c, trace, what)) continue;
     // consume(key).then(() => next()): what is in there never runs for one
@@ -1187,17 +1238,19 @@ function limitedBy(trace, facts, before, what) {
   // An account, or an address, that is locked after so many wrong tries.
   if (what === 'bad' && [...refusals(trace), ...sentAway(trace)].some((r) => r.i < before && [...r.e.facts].some((f) => !facts.has?.(f.key) && (f.is === 'lock' || sidesOf(f).some((v) => ofLock(v) && !neverLocked(v, trace) && !banned(v, trace))))) && (trace.events.some((e) => e.type === 'call' && !!e.v.recv && /(?:inc|add|record|register|count|bump)\w*(?:fail|attempt|tries)/i.test(e.v.name ?? '')) || operations(trace).some(({ op }) => op?.write && LOCKS.test(`${op.sql ?? ''} ${(op.columns ?? []).join(' ')} ${op.sql ? '' : op.given.map((g) => shape(g) ?? '').join(' ')} ${op.rows.flatMap((q) => (q.k === 'obj' ? [...q.props.keys()] : [])).join(' ')}`.replace(/\binsert\s+into\s+\S+/i, ''))))) return { ok: true, name: 'its own lock' };
   // Sent a while ago, and not again so soon.
-  for (const r of refusals(trace)) if (r.i < before) for (const f of r.e.facts) { const k = !facts.has?.(f.key) && f.v && ORDER.test(f.v.op ?? '') && cooled(f, trace, true); if (k) return { ok: true, key: k.key, name: 'its own count' }; }
+  for (const { r, f, k } of turnsAway(trace).soon) if (r.i < before && !facts.has?.(f.key)) return { ok: true, key: k.key, name: 'its own count' };
   // if (!seen) { hits.set(ip, { n: 1 }); return next(); } if (seen.n >= 10)
   // return 429: the handler is reached from inside the middleware, before the
   // line that turns the next one away.
   const inside = !!trace.events[before]?.own;
   let uncounted = null;
   let lostCount = null;
-  for (const r of refusals(trace)) {
+  const halves = new Set();
+  for (const { r, many, idle } of turnsAway(trace).counts) {
     if (r.i >= before && !(inside && !r.e.own && r.status === 429)) continue;
-    if (!tooMany(r)) {
-      for (const f of r.e.facts) if (!facts.has?.(f.key) && ORDER.test(f.v?.op ?? '')) { const w = find(f.v, (q) => !!q.call && starved(q, trace, f.v) === 'never', () => false); if (w && COUNT.test(`${dataOp(w)?.table ?? ''} ${shape(f.v) ?? ''}`)) uncounted ??= `what adds to the count read at ${w.file ?? r.e.file}:${w.line ?? r.e.line} was not found on this route`; }
+    if (!many) {
+      const q = uncounted ? null : idle.find(({ f }) => !facts.has?.(f.key));
+      if (q) uncounted = `what adds to the count read at ${q.w.file ?? r.e.file}:${q.w.line ?? r.e.line} was not found on this route`;
       continue;
     }
     // The provider's own 429 handed on, or one that a limiter which was
@@ -1216,7 +1269,10 @@ function limitedBy(trace, facts, before, what) {
     const n = by.find(Boolean) ?? null;
     const tells = (f, i) => !!by[i] || sidesOf(f).some((v) => find(v, kept429, (w) => w.k === 'x' && !!w.call && never(w)));
     // Counted only for some requests: if (model === 'gpt-4o') { ... }.
-    if (why.some((f, i) => !tells(f, i) && !OPENLY(f))) continue;
+    const only = why.filter((f, i) => !tells(f, i) && !OPENLY(f));
+    // if (token) { count the user } else { count the address }: both are.
+    if (only.length === 1 && (n || why.some(tells))) { if (halves.has(opposite(only[0].key))) return { ok: true, key: n?.key, name: 'its own count' }; halves.add(only[0].key); }
+    if (only.length) continue;
     if (n || why.some(tells)) return { ok: true, key: n?.key, name: 'its own count' };
   }
   for (const q of facts) if (q.is === 'maybe' && !PLAIN.test(q.name ?? '')) return !q.path && limits(q.name ?? '') || LIMITS.test(q.spec ?? '') ? { ok: true, name: q.name } : { maybe: q.why };
@@ -1239,7 +1295,7 @@ export function onCloudflare(root, file) {
 }
 
 // Headers a host other than Cloudflare writes over whatever the client sent.
-const HOSTS = [{ files: ['vercel.json'], sets: ['x-forwarded-for', 'x-vercel-forwarded-for', 'x-real-ip', 'x-vercel-ip-country'] }, { files: ['netlify.toml'], sets: ['x-nf-client-connection-ip'] }];
+const HOSTS = [{ files: ['vercel.json'], sets: ['x-forwarded-for', 'x-vercel-forwarded-for', 'x-real-ip', 'x-vercel-ip-country'] }, { files: ['netlify.toml'], sets: ['x-nf-client-connection-ip'] }, { files: ['fly.toml'], sets: ['fly-client-ip'] }];
 // proxy_set_header X-Real-IP $remote_addr, in a config kept beside the app.
 const PROXY_FILES = ['nginx.conf', 'nginx/nginx.conf', 'nginx/default.conf', 'deploy/nginx.conf', 'docker/nginx.conf'];
 const proxied = new Map();
@@ -1275,7 +1331,12 @@ export const inputName = (v) => `${v.src.in === 'param' ? 'params' : v.src.in}${
 // The ways a route answers a request it did what was asked for.
 // c.json(error, auth.status), where the only status there is refuses.
 const refusesWith = (s) => s?.k === 'c' ? s.v >= 400 : s?.k === 'any' && s.alts.some((a) => a.v.k === 'c' && a.v.v >= 400) && s.alts.every((a) => a.v.k === 'c' && (a.v.v === undefined || a.v.v >= 400));
-export const answers = (trace) => trace.events.filter((e) => e.type === 'respond' && !refusesWith(e.v.status));
+const answering = new WeakMap();
+export const answers = (trace) => {
+  let had = answering.get(trace);
+  if (had?.of !== trace.events.length) answering.set(trace, had = { of: trace.events.length, list: trace.events.filter((e) => e.type === 'respond' && !refusesWith(e.v.status)) });
+  return had.list;
+};
 // Why a route cannot be judged by its own code: all it does is pass the
 // request on whole to something this reader cannot see into.
 export function handsOver(trace) {

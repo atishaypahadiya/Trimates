@@ -1082,7 +1082,8 @@ checks, judged per project (the directory holding package.json):
                                  resetPassword, verifyOtp)
   limiter-unmounted      LIM-02  a limiter defined and never used; it
                                  names the open authentication routes,
-                                 which are then not reported again
+                                 which are then not reported again (on
+                                 Hono and Fastify each is, by itself)
   limiter-spoofable-key  LIM-03  a limiter keyed on X-Forwarded-For or
                                  another header the client sets
   costly-unlimited       LIM-04  a route that sends email or SMS, or

@@ -24,6 +24,7 @@ import { perFile } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
 import { judgeApps, opaque, operations, place, find } from '../lib/app/judge.js';
 import { apps, schemaUse } from '../lib/app/index.js';
+import { projectOf } from '../lib/refs.js';
 import { schemaOf } from '../lib/app/schema.js';
 import { alts, settled, unfold } from '../lib/app/values.js';
 import { checked } from '../lib/extension.js';
@@ -104,7 +105,10 @@ function schemaFields(tokens) {
       // Only the chain on this value, not a nested object's.
       const chain = flat(tokens, a + 2, b).filter((t) => t.type === 'name');
       if (!chain.some((t) => t.value === 'number' || t.value === 'bigint')) continue;
-      out.push({ name: key.value, at: a, schema, lower: chain.some((t) => LOWER.test(t.value)), upper: chain.some((t) => UPPER.test(t.value)) });
+      // points: z.array(z.object({ x: z.number() })): the number is of x.
+      let deep = 0;
+      const nested = !tokens.slice(a + 2, b + 1).some((t) => { if (isPunct(t, '{')) deep++; else if (isPunct(t, '}')) deep--; return !deep && t.type === 'name' && ['number', 'bigint'].includes(t.value); });
+      out.push({ name: key.value, at: a, nested, schema, lower: chain.some((t) => LOWER.test(t.value)), upper: chain.some((t) => UPPER.test(t.value)) });
     }
   }
   return out;
@@ -308,6 +312,7 @@ export function run(root) {
     const { text, tokens } = read;
     for (const f of schemaFields(tokens)) {
       if (f.lower && f.upper) continue;
+      if (f.nested && apps(root).projects.has(projectOf(root, file) ?? '.')) continue;
       const use = schemaUse(root, file, tokens[f.at].line, f.name);
       if (['tested', 'unused', 'unread'].includes(use)) continue;
       // Held at both ends where it is used, by the handler or by a test of the

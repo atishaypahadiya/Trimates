@@ -257,6 +257,15 @@ for (const [name, line] of [
   ok('tests: an app that only tests build is not judged', !scan(join(DIR, String(n)), { only: ['unauthenticated-write'] }).findings.length);
   ok('tests: and the reader says so', tested.notes.some((n) => /createTestApp\(\).*called by tests alone/.test(n)), JSON.stringify(tested.notes));
 
+  const late = said("import { rateLimiter } from 'hono-rate-limiter'\napp.post('/login', async (c) => { const { email, password } = await c.req.json(); const u = await prisma.user.findUnique({ where: { email } }); if (!u || u.hash !== password) return c.json({ error: 'no' }, 401); return c.json({ ok: true }) })\napp.use('/login', rateLimiter({ windowMs: 60000, limit: 5, keyGenerator: (c) => c.req.header('cf-connecting-ip') ?? '' }))", ['limiter-unmounted']);
+  ok('findings: a limiter added too late on Hono is told what Hono does', late.length === 1 && /Hono runs middleware in the order it is added/.test(late[0].message), JSON.stringify(late.map((f) => f.message)));
+
+  // The file that is started, or its app taken by a test: served either way.
+  for (const [i, asks] of ['require.main === module', 'require.main == module', '!module.parent', 'module.parent === null'].entries()) {
+    const own = build({ 'package.json': JSON.stringify({ dependencies: { fastify: '5.12.10' } }), 'src/app.js': `const Fastify = require('fastify')\nconst app = Fastify()\napp.post('/login', async () => ({ ok: true }))\nif (${asks}) app.listen({ port: 3000 })\nmodule.exports = app\n` });
+    ok(`fastify: started where ${asks} (${i})`, own.routes.length === 1 && !own.unread.length, JSON.stringify([own.routes.length, own.unread]));
+  }
+
   // Express with one of Fastify's plain libraries is no Fastify app.
   const busboy = build({ 'package.json': JSON.stringify({ dependencies: { express: '5.1.0', '@fastify/busboy': '3.2.0' } }), 'src/index.js': "import express from 'express'\nimport { Busboy } from '@fastify/busboy'\nconst app = express()\napp.post('/files', (req, res) => { req.pipe(new Busboy({ headers: req.headers })); res.end() })\napp.listen(3000)\n" });
   ok('frameworks: a library of Fastify\'s in an Express app makes no Fastify app', !busboy.used.length && !busboy.unread.length, JSON.stringify([busboy.used, busboy.unread]));

@@ -1,7 +1,7 @@
 // The live pair for a Hono app (scripts/live-check.sh): a shop that keeps its
 // rows in node:sqlite, so that what the code shows of a write and what a
 // request does to one can both be checked. It runs on Hono 4 or 5, and on
-// scripts/hono-stand-in.js, since nothing is installed for a fixture.
+// fixtures/hono-stand-in.js, since nothing is installed for a fixture.
 
 const server = (v) => {
   const V = (vulnerable, clean) => (v ? vulnerable : clean);

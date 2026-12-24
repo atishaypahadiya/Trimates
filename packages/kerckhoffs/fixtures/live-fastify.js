@@ -1,7 +1,7 @@
 // The live pair for a Fastify app (scripts/live-check.sh): the shop of
 // fixtures/live-hono.js, with its routes in plugins and what guards them in
 // hooks, a schema and a scope. It runs on Fastify 4 or 5, and on
-// scripts/fastify-stand-in.js, since nothing is installed for a fixture.
+// fixtures/fastify-stand-in.js, since nothing is installed for a fixture.
 
 const server = (v) => {
   const V = (vulnerable, clean) => (v ? vulnerable : clean);

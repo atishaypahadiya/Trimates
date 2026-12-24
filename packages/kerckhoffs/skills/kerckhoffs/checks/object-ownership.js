@@ -256,7 +256,7 @@ function scopes(v, mine, id, depth = 0) {
   if (depth > 12) return false;
   // if (role !== 'admin') filters.push(eq(userId, me))
   // request.user?.sub ?? null: with nobody signed in, nobody's rows.
-  if (o.k === 'any') return o.alts.filter((a) => !(a.v.k === 'c' && (a.v.v === null || a.v.v === ''))).length > 0 && o.alts.every((a) => a.v.k === 'c' && (a.v.v === null || a.v.v === '') || scopes(a.v, mine, id, depth + 1) || [...a.facts].some(overAll) || !changing && o.alts.some((b) => find(b.v, mine)) && saysOpen(a.v));
+  if (o.k === 'any') return !!mine.whole?.(o) || o.alts.filter((a) => !(a.v.k === 'c' && (a.v.v === null || a.v.v === ''))).length > 0 && o.alts.every((a) => a.v.k === 'c' && (a.v.v === null || a.v.v === '') || scopes(a.v, mine, id, depth + 1) || [...a.facts].some(overAll) || !changing && o.alts.some((b) => find(b.v, mine)) && saysOpen(a.v));
   // ids.filter((id) => mine.includes(id)), mine being those of the caller's rows.
   if (o.holding && [...o.holding].some((f) => f.t && /^(?:has|includes)$/.test(f.v?.name ?? '') && ownIds(f.v.recv, mine, id))) return true;
   if (o.k === 'x' && o.call && (/^(?:neq?|not|notEq|isNot|notInArray|whereNot|notIn|nin|notExists|notLike)$/.test(o.name ?? '') || (o.args ?? []).some((a) => isStr(a) && /^(?:!=|<>|!==|not in|is not)$/i.test(a.v)))) return false;
@@ -306,6 +306,8 @@ const ties = (facts, about, record = null, many = false) => [...facts].some((f) 
   if (record && saidMine(f, record)) return true;
   // One of the ids looked at, or one row found: nothing about the rest.
   if (many && (found(f) && !(f.eq ?? f.v.deps ?? [f.v]).every((v) => v.k !== 'c') || (f.eq ?? [f.v]).some((v) => v && find(v, (w) => /^\d+$/.test(w.src?.path.at(-1) ?? '') || w.name === '0' && !!w.recv?.src || /^(?:0|\[\])$/.test(w.name ?? '') && !!w.recv && !!dataOp(w.recv) && !eachOf(dataOp(w.recv)) || /^(?:find|some|findLast|at)$/.test(w.name ?? '') && !!w.call)))) return false;
+  // mine.length !== reasons.length: allTheirs() asks what it was held to.
+  if (many && f.eq?.some((v) => v.name === 'length' && find(v, (w) => !!w.call && !!dataOp(w), () => false))) return false;
   // The key a limiter counts by says nothing of whose the record is.
   if ((f.eq ?? [f.v]).some((v) => v && chain(v).some((l) => l.v.call && LIMITS.test(chain(l.v).map((q) => q.name ?? '').join(' '))))) return false;
   // Only the owner turned away: everyone else gets by.
@@ -545,7 +547,8 @@ function judge(r, unknown, columnsOf, owned) {
     if (row) id = filters(first).map(requestId).find(Boolean);
     if (!id) continue;
     // Read first, and the caller asked for afterwards: the answers say who sees it.
-    const out = op.write ? [] : [...r.trace.events.filter((a) => a.type === 'respond' && a.v.body && (answers(r.trace).includes(a) ? [...within(a.v.body)].includes(e.v) : bears(a.v.body, e.v))), ...leaving(r.trace, e.v, i)];
+    const good = op.write ? null : new Set(answers(r.trace));
+    const out = op.write ? [] : [...r.trace.events.filter((a) => a.type === 'respond' && a.v.body && (good.has(a) ? [...within(a.v.body)].includes(e.v) : bears(a.v.body, e.v))), ...leaving(r.trace, e.v, i)];
     let auth = authAt(r.trace, e.facts, i);
     if (!auth.ok && !auth.maybe && out.length) auth = out.map((a) => authAt(r.trace, a.facts)).find((a) => !a.ok) ?? authAt(r.trace, out[0].facts);
     if (!auth.ok) { if (auth.maybe) unknown(auth.maybe); continue; }
@@ -553,7 +556,10 @@ function judge(r, unknown, columnsOf, owned) {
     judged++;
     const steps = [...asked(op), ...(first ? asked(first) : [])];
     // Something else of the request the caller was shown to belong to.
+    // (header ?? query).tenant: looked at whole, and asked for whole.
+    const either = (w) => w.k === 'any' && w.alts.every((a) => !!a.v.src && !partOf(a.v, id)) && ties(e.facts, (q) => w.alts.some((a) => sameField(q, a.v)));
     const allowed = (w) => isCaller(w) || !!w.src && !partOf(w, id) && ties(e.facts, (q) => sameField(q, w));
+    allowed.whole = either;
     // Scoped in the query, or run as the caller (row-level security).
     if (!over && !(op.sql && EITHER.test(op.sql)) && steps.some((v) => scopes(v, allowed, id)) || asCaller(op) || (!op.sql || op.links.length > 1) && find(op.links[0].v, (w) => credential(w)) || (op.sql && /auth\.uid\(\)|current_setting\(/.test(op.sql))) continue;
     if (ownToken(op) === null) { unknown(`whose token the client at ${e.file}:${e.line} is given could not be told`); continue; }

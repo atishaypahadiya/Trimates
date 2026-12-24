@@ -287,6 +287,24 @@ const cached = (op) => op.keyed && (op.call === 'setex' || op.given.some((a) => 
 const getsBy = (r, e) => r.method === 'ALL' && !e.facts.some((f) => f.eq?.some((v) => v.name === 'method'));
 // A route that only reads: a search sent as a POST.
 const looksOnly = (trace) => !trace.opaque && accesses(trace).length > 0 && operations(trace).every(({ e, op }) => (op ? !op.write : !e.own || /^drizzle-orm(?:\/|$)/.test(specOf(e.v) ?? '')));
+// (c) => c.json('create a book', 201): a stub changes nothing whoever sends it.
+// Read off the handler itself, since a change made in memory leaves no event.
+function stub(r) {
+  const f = r.entry?.handler?.node;
+  if (!f?.params || r.trace.opaque) return false;
+  const given = new Set(f.params.map((p) => p.name));
+  const still = (n) => {
+    if (!n || typeof n.type !== 'string') return true;
+    if (/^(?:AssignmentExpression|UpdateExpression|NewExpression|TaggedTemplateExpression|YieldExpression)$/.test(n.type) || n.type === 'UnaryExpression' && n.operator === 'delete') return false;
+    if (/CallExpression$/.test(n.type)) {
+      let at = n.callee;
+      while (at?.object || at?.callee) at = at.object ?? at.callee;
+      if (!given.has(at?.name) && n.callee.property?.name !== 'getSession') return false;
+    }
+    return Object.entries(n).every(([k, v]) => k === 'loc' || (Array.isArray(v) ? v.every((w) => typeof w !== 'object' || still(w)) : !v || typeof v !== 'object' || still(v)));
+  };
+  return still(f.body);
+}
 const PROTOCOL = /\/(?:(?:oauth2?|oidc|sso|saml|auth|login|sign-?in|google|github|gitlab|discord|apple|microsoft|facebook|twitter|x|slack|spotify)[-_])?callback(?:\/|$)|\/(?!device\/)[\w-]*(?:oauth2?|oidc|connect|auth|sso)\/(?:[^/]+\/)?authorize\/?$|^\/authorize\/?$|\/(?:oauth2?|oidc|saml|sso)(?:\/[:{][^/]*)?\/?$/i;
 
 export function run(root) {
@@ -419,7 +437,7 @@ export function run(root) {
       const theirs = (v) => SIGN_IN.test(specOf(v) ?? '') && !chain(v).some((l) => l.name === 'api');
       const read = (v) => /^(?:text|json|body|arrayBuffer|blob)$/.test(v.name ?? '') && !!v.recv && theirs(v.recv);
       if (theirs(e.v) || !!e.v.body && alts(e.v.body).every((a) => read(a.v) || a.v.k === 'c' && !a.v.v) && alts(e.v.body).some((a) => read(a.v)) && !ownWrites(trace).length) continue;
-      if (looksOnly(trace)) continue;
+      if (looksOnly(trace) || stub(r)) continue;
       const auth = authAt(trace, e.facts);
       if (auth.maybe) { unknown(auth.maybe); continue; }
       if (!auth.ok || !rides(e.facts) || refusesOthers(getsBy(r, e) && ownWrites(trace).length ? e.facts.filter((f) => f.is !== 'csrf') : e.facts, trace)) continue;

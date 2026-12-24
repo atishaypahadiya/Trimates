@@ -7,7 +7,8 @@
 //                                  resetPassword, verifyOtp)
 //   limiter-unmounted      LIM-02  a limiter defined and never used; it
 //                                  names the open authentication routes,
-//                                  which are then not reported again
+//                                  which are then not reported again (on
+//                                  Hono and Fastify each is, by itself)
 //   limiter-spoofable-key  LIM-03  a limiter keyed on X-Forwarded-For or
 //                                  another header the client sets
 //   costly-unlimited       LIM-04  a route that sends email or SMS, or
@@ -257,6 +258,8 @@ function judgeRoutes(root, push, notes, openAuth, unused) {
   each('auth-rate-limit', (r, unknown) => {
     if (!isAuth(r)) return false;
     const all = operations(r.trace);
+    // Answered 501, or 410, whatever is sent: nobody signs in here.
+    if (!all.length && !r.trace.opaque && !r.trace.spent && !answers(r.trace).length && r.trace.events.some((e) => e.own && e.type === 'respond' && [410, 501].includes(e.v.status?.v))) return false;
     // What a limit has to stand before: the comparison, or else the write.
     // A password looked at in the route's own hook comes before what follows it.
     const own = all.filter(({ e }) => e.own || e.mine);
@@ -435,12 +438,12 @@ const settledBy = (w, facts) => { const same = (q) => q === w || !!q.src && q.sr
 function spoofable(key, { cloudflare, sets = () => false, anyone, known = false, facts = [], own = false, joins = false, looks = false, asks = null }) {
   let why = null;
   const whole = !(key.k === 'tpl' && key.parts.filter((p) => typeof p !== 'string').length > 1) && key.k !== 'arr';
-  const chosen = (w) => w.k === 'x' && !w.verified && !oneOf(w) && !(w.cred && known) && !settledBy(w, facts) && !asks?.has(sentAs(w)) && (w.src?.in === 'url' && !w.src.path.length || looks && !!w.path || w.src?.in === 'header' && !(COOKIE.test(w.src.path[0] ?? '') && known) && !sets(w.src.path[0] ?? '')
+  const chosen = (w) => w.k === 'x' && !w.verified && !oneOf(w) && !(w.cred && known) && !asks?.has(sentAs(w)) && (w.src?.in === 'url' && !w.src.path.length || looks && !!w.path || w.src?.in === 'header' && !(COOKIE.test(w.src.path[0] ?? '') && known) && !sets(w.src.path[0] ?? '')
     || w.src?.in === 'cookie' && !known && !w.signed
     // login:${kioskId}, where the account is found by the email.
     || w.src?.in === 'param' && known === false && !!asks?.size
     || ['body', 'query'].includes(w.src?.in) && (anyone || asks?.size > 0 && ACCOUNT.test(w.src.path.at(-1) ?? '') && [...asks].some((k) => k.startsWith('body:') && ACCOUNT.test(k)) || !w.src.path.length && !!asks?.size || joins && whole && /mail|phone|user/i.test(w.src.path.at(-1) ?? '') || !!w.src.path.length && !(ACCOUNT.test(w.src.path.at(-1)) && !/^(?:device|client|browser|app|platform|session)/i.test(w.src.path.at(-1))) && !(own && /challenge|request|session|attempt/i.test(w.src.path.at(-1))))
-    || anyone && (whole && !known || looks) && w.src?.in === 'param');
+    || anyone && (whole && !known || looks) && w.src?.in === 'param') && !settledBy(w, facts);
   const parts = (v) => (v.k === 'tpl' ? v.parts.filter((p) => typeof p !== 'string') : v.k === 'obj' ? [...v.props.values()] : v.k === 'arr' ? v.items : null);
   const walk = (value, depth) => {
     const v = settled(value);

@@ -285,8 +285,9 @@ function outside(ev, web, mod, node, file, run) {
   ev.trail.length = 0;
   Object.assign(ev, at);
 }
-// An app made while a request was followed is the one its line makes.
-const alike = (a, b) => a === b || !!a.file && a.file === b.file && a.line === b.line && a.column === b.column;
+// An app made while a request was followed is the one its line makes, unless
+// another file made it: createApp() may be guarded in one and bare in the other.
+const alike = (a, b) => a === b || !!a.file && a.file === b.file && a.line === b.line && a.column === b.column && !(a.way && b.way && a.way.from !== b.way.from);
 
 // createTestApp(router), which tests call and nothing the project runs does.
 function onlyTests(root, name, file, mod, v) {
@@ -400,7 +401,7 @@ function judgeModel(ev, web, model, result, miss, name, taken) {
     result.notes.push(`${c.exported ?? c.file}: nothing in the project mounts or serves this app, so its ${c.routes.length} route${c.routes.length === 1 ? ' was' : 's were'} not judged`);
   }
   for (const c of model.cores) if (c.off && !c.mounted && !roots.includes(c)) result.notes.push(`${c.file}:${c.line}: this app is mounted only behind a setting that is off in the code, so its ${c.routes.length} route${c.routes.length === 1 ? ' was' : 's were'} not judged`);
-  const same = (a, b) => a.way && b.way && a.file === b.file && a.line === b.line && a.way.key === b.way.key && a.way.from !== b.way.from && a.routes.map(key).sort().join('\n') === b.routes.map(key).sort().join('\n');
+  const same = (a, b) => a.way && b.way && a.file === b.file && a.line === b.line && a.way.key === b.way.key && a.way.from !== b.way.from && !!a.exported === !!b.exported && a.hosts.length === b.hosts.length && a.routes.map(key).sort().join('\n') === b.routes.map(key).sort().join('\n');
   for (let i = roots.length - 1; i > 0; i--) if (roots.slice(0, i).some((c) => same(c, roots[i]))) roots.splice(i, 1);
   // An app another one passes requests to is judged after it, with what was
   // established by then.

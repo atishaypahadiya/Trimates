@@ -24,7 +24,7 @@ import { closing, parts, isName, isPunct } from '../lib/js.js';
 import { perFile } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
 import { judgeApps, authAt, authIn, answers, dataOp, find, hasInput, writes } from '../lib/app/judge.js';
-import { isStr, meetAll } from '../lib/app/values.js';
+import { alts, isStr, meetAll } from '../lib/app/values.js';
 import { apps } from '../lib/app/index.js';
 import { checked } from '../lib/extension.js';
 
@@ -98,7 +98,9 @@ const empty = (trace) => !writes(trace).length && answers(trace).every((e) => (e
 
 // Sent to the sign-in page, or shown it: a refusal as good as a 401, beside
 // what the others get. A write counts, however it is answered.
-const refuses = (e) => (e.v.type === 'redirect' ? !hasInput(e.v.to) : e.v.k === 'resp' && e.v.type === 'html' && !e.own && written(e.v.body));
+// c.json({ error }, err.status), from a middleware: whatever was thrown.
+const thrown = (e) => !e.own && !!e.v.status && ((l) => l.some((a) => a.v.k !== 'c') && l.every((a) => (a.v.k === 'c' ? a.v.v >= 400 : /^status(?:Code)?$/.test(a.v.name ?? '') && !!a.v.recv)))(alts(e.v.status));
+const refuses = (e) => thrown(e) || (e.v.type === 'redirect' ? !hasInput(e.v.to) : e.v.k === 'resp' && e.v.type === 'html' && !e.own && written(e.v.body));
 const telling = (trace) => { const all = answers(trace); const rest = [...all.filter((e) => !refuses(e)), ...writes(trace).map(({ e }) => e)]; return rest.length ? rest : all; };
 
 export function run(root) {
@@ -178,8 +180,10 @@ export function run(root) {
     if (methods.every((m) => { const t = apps(root).unlisted(core, m, under); const a = authAt(t, meetAll(telling(t).map((e) => e.facts))); return answers(t).length > 0 && (a.ok || a.maybe || telling(t).length < answers(t).length && authIn(meetAll(telling(t).map((e) => e.facts)))); })) continue;
     const [first] = gates.keys();
     const paths = [...new Set([...gates.keys()].map((e) => e.path ?? e.shown))];
-    const every = paths.some((p) => /^\/?\*$/.test(p ?? ''));
-    report(first.file, [every ? 'list' : 'mounts', paths.join(',')], every ? `the middleware at ${first.file}:${first.line} asks for a signed-in caller on some paths and lets the rest by${open.some((r) => r.trace.coded) ? ' (it reads the path as the caller wrote it, and the router decodes it first: compare ' + (open[0].framework === 'Fastify' ? 'request.routeOptions.url' : 'c.req.path') + ')' : ''}` : `auth middleware is mounted on ${paths.slice(0, 6).join(', ')}${paths.length > 6 ? ` and ${paths.length - 6} more` : ''} only`, open, [{ file: first.file, line: first.line }, ...open.map((r) => ({ file: r.file, line: r.line }))]);
+    // on(['POST', 'DELETE'], '/terms/*', guard): GET /terms is on that path too.
+    const some = !paths.some((p) => /^\/?\*$/.test(p ?? '')) && open.some((r) => paths.some((p) => p?.endsWith('/*') && !/[:{]/.test(p) && `${r.path}/`.startsWith(p.slice(0, -1))));
+    const every = some || paths.some((p) => /^\/?\*$/.test(p ?? ''));
+    report(first.file, [every ? 'list' : 'mounts', paths.join(',')], every ? `the middleware at ${first.file}:${first.line} asks for a signed-in caller on some ${some ? `requests to ${paths.slice(0, 6).join(', ')}` : 'paths'} and lets the rest by${open.some((r) => r.trace.coded) ? ' (it reads the path as the caller wrote it, and the router decodes it first: compare ' + (open[0].framework === 'Fastify' ? 'request.routeOptions.url' : 'c.req.path') + ')' : ''}` : `auth middleware is mounted on ${paths.slice(0, 6).join(', ')}${paths.length > 6 ? ` and ${paths.length - 6} more` : ''} only`, open, [{ file: first.file, line: first.line }, ...open.map((r) => ({ file: r.file, line: r.line }))]);
   }
   findings.push(...notReadFindings(root, CHECK, meta, 'whether its routes need a signed-in caller by default'));
   return { findings, run: { notes }, incomplete: gaps };

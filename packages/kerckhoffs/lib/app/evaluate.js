@@ -134,7 +134,7 @@ export class Evaluator {
   attempt(at, key, v) { if (this.attempts && !this.joining && v?.k && this.trace) this.attempts.push({ at, key, v, facts: this.facts, events: this.trace.events.length, raised: this.trace.raised?.length ?? 0 }); }
   field(o, key, v) { this.attempt(o, key, v); this.changed.add(o); if (this.trace && !(o.born > this.trace.at)) this.dirty = true; this.trail.push({ o, key, old: o[key] }); o[key] = v; }
   // Made on this way: a way that left before never had it.
-  begun(at) { if (this.trace) { this.trail.push({ map: this.births, key: at, had: false }); this.births.set(at, true); } return at; }
+  begun(at) { if (this.trace || this.conds.length) { this.trail.push({ map: this.births, key: at, had: false }); this.births.set(at, true); } return at; }
   undo(mark) {
     while (this.trail.length > mark) {
       const t = this.trail.pop();
@@ -305,7 +305,7 @@ export class Evaluator {
     Object.assign(mod, read);
     const { trace, facts, conds, stack, frames, steps } = this;
     Object.assign(this, { trace: null, facts: NONE, conds: [], stack: [{ mod, node: read.program }], frames: [{ returns: [], pushed: 0, mark: this.trail.length }], steps: 0 });
-    const cjs = { k: 'obj', props: new Map([['exports', obj()]]), spread: [] };
+    const cjs = { k: 'obj', props: new Map([['exports', obj()], ['parent', con(null)]]), spread: [] };
     mod.cjs = cjs;
     mod.env.vars.set('module', { v: cjs });
     mod.env.vars.set('exports', { v: cjs.props.get('exports') });
@@ -994,7 +994,9 @@ export class Evaluator {
         // so an error from elsewhere is none of them.
         const ours = of.k === 'cls' && v.k === 'any' && v.alts.some((a) => a.v.cls && this.isA(a.v.cls, of));
         if (v.k === 'any') return this.sorted(v, (w) => (ours && w.err && w.k === 'x' ? false : this.madeOf(w, of)), (w, t) => fact({ inst: w, of, t }), n.left, env);
-        return { T: known === false ? null : [fact({ inst: v, of, t: true })], F: known ? null : [fact({ inst: v, of, t: false })] };
+        const [is, not] = [true, false].map((t) => fact({ inst: v, of, t }));
+        // Asked before, and answered: what a value was made of does not change.
+        return { T: known === false || this.facts.has(not.key) ? null : [is], F: known || this.facts.has(is.key) ? null : [not] };
       }
       if (n.operator === 'in') {
         const key = this.expr(n.left, env);
@@ -1025,7 +1027,7 @@ export class Evaluator {
   sorted(v, kind, asked, at, env) {
     const side = (want) => {
       const can = v.alts.filter((a) => { const t = kind(a.v); return t === null || t === want; });
-      if (!can.length) return null;
+      if (!can.length || this.facts.has(asked(v, !want).key)) return null;
       const facts = meetAll(can.map((a) => union(a.facts, kind(a.v) === null ? [asked(a.v, want)] : NONE)));
       const n = bare(at);
       const cell = n.type === 'Identifier' ? env.find(n.name) : null;
@@ -1599,6 +1601,8 @@ export class Evaluator {
       case 'fn': case 'nat': {
         if (k === 'call' || k === 'apply' || k === 'bind') return nat(k, (ev, a, at) => (k === 'bind' ? o.k === 'fn' && a.length < 2 ? { ...o, id: undefined, memo: undefined, self: o.self ?? settled(a[0] ?? UNDEF) } : nat(o.name, (e2, more, at2) => e2.call(o, [...a.slice(1), ...more], at2, a[0]), { bound: { f: o, given: a.length - 1 } }) : ev.call(o, k === 'call' ? a.slice(1) : a[1]?.k === 'arr' ? a[1].items : [], at, a[0])));
         if (k === 'name') return con(o.name ?? '');
+        // require.main === module: so where this file is the one started.
+        if (o.name === 'require' && k === 'main') return x({ name: 'main', always: true });
         // Object.getOwnPropertyNames and its like, which are not modelled.
         if (o.held && k !== null) return this.member(o.held, k, node);
         if (o.k === 'nat' && this.trace && k !== null) return x({ name: k, recv: x({ name: o.name, always: true }) });

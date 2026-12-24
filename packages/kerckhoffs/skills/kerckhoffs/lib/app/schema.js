@@ -175,7 +175,7 @@ function valibot(v, depth) {
         if (a.k !== 'x') return unknown();
         if (['maxLength', 'length', 'maxValue', 'ltValue', 'toMaxValue', 'maxBytes', 'maxGraphemes'].includes(a.name)) s.max = n ?? (a.args?.[0] ? { v: a.args[0] } : null);
         else if (['minLength', 'minValue', 'gtValue', 'toMinValue', 'nonEmpty'].includes(a.name)) s.min = n;
-        else if (a.name === 'regex' && bounded(a.args?.[0])) s.max = s.max ?? 1000;
+        else if (a.name === 'regex') { s.pattern = a.args?.[0]?.v ?? null; if (bounded(a.args?.[0])) s.max = s.max ?? 1000; }
         else if (a.name === 'check' && a.args?.[0]?.k === 'fn') s.tests = [...s.tests ?? [], a.args[0]];
         else if (a.name === 'transform' || a.name === 'rawTransform') s.changed = a.args?.[0] ?? true;
         else if (Object.hasOwn(FORMAT, a.name)) { const f = formatOf(a.name); s.format = a.name; s.max ??= f.max; } else if (a.call && ['string', 'number', 'object', 'picklist', 'pipe'].includes(a.name)) s = { ...schemaOf(a, depth + 1) };

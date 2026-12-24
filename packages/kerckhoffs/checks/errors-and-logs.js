@@ -40,7 +40,7 @@ import { OUTPUT_DIRS } from '../lib/refs.js';
 import { tokenize, isName, isPunct, closing, parts, flat } from '../lib/js.js';
 import { perFile, decode } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
-import { dataOp, hasInput, judgeApps, place, find } from '../lib/app/judge.js';
+import { dataOp, hasInput, judgeApps, opposite, place, find } from '../lib/app/judge.js';
 import { alts, settled, isStr, keepEither } from '../lib/app/values.js';
 import { apps } from '../lib/app/index.js';
 import { itsOwn, ownError, raisedTexts, wrappers } from '../lib/app/caught.js';
@@ -192,6 +192,8 @@ const SENT = new Set([...LEAKY, 'details', 'meta', 'params', 'parameters', 'tabl
 // if (err.message === 'Seat is taken'): then it says that and nothing else.
 const isWritten = (facts, v) => v.name === 'message' && facts.some((f) => { const same = (q) => q?.name === 'message' && q.recv === v.recv || q?.k === 'any' && q.alts.some((a) => same(a.v)); if (f.eq) return f.t && f.eq.some(same) && f.eq.some(isStr); const from = f.t && ['has', 'includes'].includes(f.v?.name) && f.v.recv && settled(f.v.recv); const list = from && (from.store ?? from); return !!list && (f.v.args ?? []).some(same) && (list.k === 'arr' ? !list.open && list.items.every(isStr) : list.k === 'map' && !!list.set && !list.open); });
 // The caught error an answer's body holds: err.message, err; or null.
+// The text only an HTTPException has, where every one of those has been answered.
+const cannotBe = (more, held) => { if (!more.length) return false; const not = new Set([...more].filter((f) => f.key && !f.is).map((f) => opposite(f.key))); return [...held].some((f) => not.has(f.key)); };
 function leakOf(body, facts) {
   if (inDevelopment(facts)) return null;
   // What was gone through already with nothing more known: once is enough.
@@ -203,7 +205,7 @@ function leakOf(body, facts) {
     clean.get(held).add(value);
     for (const { v, facts: more } of alts(settled(value))) {
       const known = more.length ? [...held, ...more] : held;
-      if (inDevelopment(known)) continue;
+      if (inDevelopment(known) || cannotBe(more, held)) continue;
       if (v.k === 'obj') { for (const p of [...v.props.values(), ...v.spread]) { const l = walk(p, known, depth + 1); if (l) return l; } continue; }
       if (v.k === 'arr') { for (const p of v.items) { const l = walk(p, known, depth + 1); if (l) return l; } continue; }
       if (v.k === 'tpl') { for (const p of v.parts) if (typeof p !== 'string') { const l = walk(p, known, depth + 1); if (l) return l; } continue; }
@@ -286,10 +288,13 @@ function errorNames(tokens) {
 
 // The caught error tokens args (a response's arguments) carry: a name,
 // e.message, (e as Error).stack, String(e); null when none.
-function leakIn(args, names) {
+function leakIn(args, names, app = false) {
   for (let k = 0; k < args.length; k++) {
     const a = args[k];
     if (a.type !== 'name' || !names.has(a.value) || isPunct(args[k - 1], '.') || isPunct(args[k + 1], ':')) continue;
+    // err instanceof SeatTaken && err.message. Only in an app that is followed:
+    // elsewhere what is said stays as it was.
+    if (app && isName(args[k + 1], 'instanceof')) continue;
     // (err as Error).message: past the cast and its parenthesis.
     let n = k + 1;
     if (isName(args[n], 'as')) { while (n < args.length && !isPunct(args[n], ')')) n++; n++; }
@@ -319,8 +324,9 @@ function errorDetail(file, tokens, push, followed = null, quiet = null, wraps = 
     if (!response || quiet && dotted && t.value !== 'json' && !isName(tokens[i - 2], ['res', 'reply', 'response', 'resp']) && !isPunct(tokens[i - 2], ')')) continue;
     const close = closing(tokens, i + 1);
     if (close < 0) continue;
-    const leak = leakIn(flat(tokens, i + 2, close - 1), names);
-    if (leak) found.push({ t, leak, verb: 'sends' });
+    const args = flat(tokens, i + 2, close - 1);
+    const leak = leakIn(args, names, !!quiet);
+    if (leak) found.push({ t, leak, verb: 'sends', at: args.findLast((a) => a.type === 'name' && a.value === leak.match(/^(?:String\()?([\w$]+)/)[1])?.start });
   }
   // A server action's return value goes back to the browser: a return in
   // a catch block, in a file with actions, is a response.
@@ -346,9 +352,9 @@ function errorDetail(file, tokens, push, followed = null, quiet = null, wraps = 
       }
     }
   }
-  for (const { t, leak, verb } of found) {
+  for (const { t, leak, verb, at = t.start } of found) {
     // Followed as an answer of a route, which says more than its words do.
-    if (followed?.has(t.line) || quiet && ownError(quiet, t.start, leak.match(/^(?:String\()?([\w$]+)/)[1], wraps(), texts)) continue;
+    if (followed?.has(t.line) || quiet && ownError(quiet, at, leak.match(/^(?:String\()?([\w$]+)/)[1], wraps(), texts)) continue;
     sayLeak(push, { file, line: t.line, column: t.column }, verb, leak);
   }
 }

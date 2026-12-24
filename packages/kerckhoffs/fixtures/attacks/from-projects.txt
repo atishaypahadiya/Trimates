@@ -1513,3 +1513,427 @@ app.put('/me/post', async (c) => {
   return c.json({ ok: true })
 })
 export default app
+@@ app s-18-return-page | silent, read
+@@ file package.json
+{
+  "name": "return-page",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hono": "5.0.5",
+    "@hono/node-server": "^1.19.0",
+    "reflect-metadata": "*",
+    "stripe": "^19.0.0",
+    "typeorm": "*"
+  }
+}
+@@ file src/checkout.ts
+import { Hono } from 'hono'
+import Stripe from 'stripe'
+import { dataSource } from './data-source'
+import { Order } from './order.entity'
+
+const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!)
+export const checkout = new Hono()
+
+checkout.post('/confirm', async (c) => {
+  const { sessionId } = await c.req.json<{ sessionId: string }>()
+  const session = await stripe.checkout.sessions.retrieve(sessionId)
+  if (session.payment_status !== 'paid') return c.json({ error: 'Not paid yet' }, 402)
+  await dataSource.getRepository(Order).update({ stripeSession: session.id }, { status: 'paid' })
+  return c.json({ ok: true })
+})
+@@ file src/data-source.ts
+import 'reflect-metadata'
+import { DataSource } from 'typeorm'
+import { Order } from './order.entity'
+export const dataSource = new DataSource({ type: 'postgres', url: process.env.DATABASE_URL, entities: [Order] })
+@@ file src/index.ts
+import { serve } from '@hono/node-server'
+import { Hono } from 'hono'
+import { checkout } from './checkout'
+
+const app = new Hono()
+app.route('/checkout', checkout)
+serve({ fetch: app.fetch, port: 3000 })
+@@ file src/order.entity.ts
+import { Column, Entity, PrimaryGeneratedColumn } from 'typeorm'
+
+@Entity('orders')
+export class Order {
+  @PrimaryGeneratedColumn('uuid') id!: string
+  @Column({ unique: true }) stripeSession!: string
+  @Column({ default: 'pending' }) status!: string
+}
+@@ app s-20-fly-address | silent, read
+@@ file package.json
+{
+  "name": "fly-address",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hono": "5.0.5",
+    "@hono/node-server": "^1.19.0",
+    "hono-rate-limiter": "^0.4.2",
+    "twilio": "*"
+  }
+}
+@@ file fly.toml
+app = "ferry-api"
+primary_region = "ord"
+
+[http_service]
+  internal_port = 8080
+  force_https = true
+@@ file src/index.ts
+import { serve } from '@hono/node-server'
+import { Hono } from 'hono'
+import { every } from 'hono/combine'
+import { bodyLimit } from 'hono/body-limit'
+import { limiter } from './limiter'
+import { sms } from './sms'
+
+const app = new Hono()
+app.use('/sms/*', every(bodyLimit({ maxSize: 10_000 }), limiter))
+app.route('/sms', sms)
+serve({ fetch: app.fetch, port: 8080 })
+@@ file src/limiter.ts
+import { rateLimiter } from 'hono-rate-limiter'
+
+export const limiter = rateLimiter({
+  windowMs: 3600_000,
+  limit: 5,
+  keyGenerator: (c) => c.req.header('fly-client-ip') ?? 'direct',
+})
+@@ file src/sms.ts
+import { Hono } from 'hono'
+import twilio from 'twilio'
+
+const client = twilio(process.env.TWILIO_SID!, process.env.TWILIO_TOKEN!)
+export const sms = new Hono()
+
+sms.post('/app-link', async (c) => {
+  const { phone } = await c.req.json<{ phone: string }>()
+  if (!/^\+1\d{10}$/.test(phone)) return c.json({ error: 'Use a US number' }, 400)
+  await client.messages.create({ to: phone, from: process.env.TWILIO_FROM!, body: 'Get the app: https://ferry.test/app' })
+  return c.json({ sent: true })
+})
+@@ app h-guestlist | csrf
+@@ file package.json
+{
+  "name": "guestlist",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "hono-sessions": "^0.8.0",
+    "drizzle-orm": "^0.44.5",
+    "postgres": "^3.4.7"
+  }
+}
+@@ file src/db.ts
+import { drizzle } from 'drizzle-orm/postgres-js';
+import { pgTable, text, uuid } from 'drizzle-orm/pg-core';
+import postgres from 'postgres';
+
+export const guests = pgTable('guests', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  hostId: uuid('host_id').notNull(),
+  name: text('name').notNull(),
+});
+export const db = drizzle(postgres(process.env.DATABASE_URL!));
+@@ file src/guests.tsx
+import { Hono } from 'hono';
+import { and, eq } from 'drizzle-orm';
+import { db, guests } from './db';
+import type { Env } from './index';
+
+export const guestRoutes = new Hono<Env>();
+
+guestRoutes.get('/', async (c) => {
+  const userId = c.get('session').get('userId');
+  if (!userId) return c.redirect('/login');
+  const rows = await db.select().from(guests).where(eq(guests.hostId, userId));
+  return c.html(
+    <ul>
+      {rows.map((g) => (
+        <li>{g.name}</li>
+      ))}
+    </ul>,
+  );
+});
+
+guestRoutes.post('/', async (c) => {
+  const userId = c.get('session').get('userId');
+  if (!userId) return c.redirect('/login');
+  const form = await c.req.formData();
+  await db.insert(guests).values({ hostId: userId, name: String(form.get('name')).slice(0, 80) });
+  return c.redirect('/guests');
+});
+
+guestRoutes.post('/:id/remove', async (c) => {
+  const userId = c.get('session').get('userId');
+  if (!userId) return c.redirect('/login');
+  await db.delete(guests).where(and(eq(guests.id, c.req.param('id')), eq(guests.hostId, userId)));
+  return c.redirect('/guests');
+});
+@@ file src/index.tsx
+import { Hono } from 'hono';
+import { sessionMiddleware, CookieStore, type Session } from 'hono-sessions';
+import { guestRoutes } from './guests';
+
+export type Env = { Variables: { session: Session<{ userId: string }> } };
+const app = new Hono<Env>();
+
+app.use(
+  sessionMiddleware({
+    store: new CookieStore(),
+    encryptionKey: process.env.SESSION_KEY!,
+    expireAfterSeconds: 60 * 60 * 24 * 7,
+    cookieOptions: { path: '/', httpOnly: true, secure: true, sameSite: 'None' },
+  }),
+);
+app.route('/guests', guestRoutes);
+
+export default app;
+@@ app s-pantry-csrf | silent, read
+@@ file package.json
+{
+  "name": "pantry-csrf",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "hono-sessions": "^0.8.0",
+    "@prisma/client": "^6.16.0"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono';
+import { csrf } from 'hono/csrf';
+import { CookieStore, sessionMiddleware, type Session } from 'hono-sessions';
+import { pantry } from './pantry';
+
+export type Env = { Variables: { session: Session<{ userId: string }>; userId: string } };
+
+const app = new Hono<Env>();
+app.use('*', csrf());
+app.use('*', sessionMiddleware({ store: new CookieStore(), encryptionKey: process.env.SESSION_KEY!, cookieOptions: { httpOnly: true, secure: true, sameSite: 'Lax' } }));
+app.use('*', async (c, next) => {
+  const userId = c.get('session').get('userId');
+  if (!userId) return c.redirect('https://accounts.pantry.example/login');
+  c.set('userId', userId);
+  await next();
+});
+app.route('/pantry', pantry);
+
+export default app;
+@@ file src/pantry.ts
+import { Hono } from 'hono';
+import { PrismaClient } from '@prisma/client';
+import type { Env } from './index';
+
+const prisma = new PrismaClient();
+export const pantry = new Hono<Env>();
+
+pantry.get('/', async (c) => c.json(await prisma.item.findMany({ where: { userId: c.get('userId') } })));
+
+pantry.post('/', async (c) => {
+  const { name } = await c.req.parseBody();
+  if (typeof name !== 'string' || !name) return c.text('Name the item', 400);
+  await prisma.item.create({ data: { name, userId: c.get('userId') } });
+  return c.redirect('/pantry');
+});
+
+pantry.post('/:id/delete', async (c) => {
+  await prisma.item.deleteMany({ where: { id: c.req.param('id'), userId: c.get('userId') } });
+  return c.redirect('/pantry');
+});
+@@ app h-cdv-author-from-body | client-derived-value
+@@ file package.json
+{
+  "name": "cdv-author-from-body",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "start": "node src/app.js"
+  },
+  "dependencies": {
+    "fastify": "5.12.10",
+    "jsonwebtoken": "latest",
+    "pg": "8.13.1",
+    "sequelize": "latest"
+  }
+}
+@@ file src/app.js
+const fastify = require('fastify')();
+const { verifyJwt } = require('./verify');
+
+fastify.decorateRequest('user', null);
+fastify.decorate('verifyJwt', verifyJwt);
+
+fastify.register(require('./reviews.routes'), { prefix: '/reviews' });
+
+fastify.listen({ port: process.env.PORT || 3000 });
+@@ file src/models.js
+const { Sequelize, DataTypes } = require('sequelize');
+
+const sequelize = new Sequelize(process.env.DATABASE_URL);
+
+exports.Review = sequelize.define('Review', {
+  userId: { type: DataTypes.INTEGER, allowNull: false },
+  bookId: { type: DataTypes.INTEGER, allowNull: false },
+  text: { type: DataTypes.TEXT, allowNull: false },
+});
+@@ file src/reviews.routes.js
+const { Review } = require('./models');
+
+module.exports = function (fastify, opts, next) {
+  fastify.get('/book/:bookId', async (request) => Review.findAll({ where: { bookId: request.params.bookId }, limit: 50 }));
+
+  fastify.post('/', { preValidation: [fastify.verifyJwt] }, async (request, reply) => {
+    const review = await Review.create({
+      userId: request.body.userId,
+      bookId: request.body.bookId,
+      text: String(request.body.text).slice(0, 5000),
+    });
+    reply.code(201);
+    return review;
+  });
+
+  next();
+};
+@@ file src/verify.js
+const jwt = require('jsonwebtoken');
+
+exports.verifyJwt = function (request, reply, done) {
+  jwt.verify((request.headers.authorization || '').split(' ')[1], process.env.JWT_SECRET, { algorithms: ['HS256'] }, (err, claims) => {
+    if (err) return reply.code(401).send({ message: 'Invalid token' });
+    request.user = claims;
+    done();
+  });
+};
+@@ app h-unused-redis-limiter | limiter-unmounted
+@@ file package.json
+{
+  "name": "unused-redis-limiter",
+  "version": "1.0.0",
+  "private": true,
+  "dependencies": {
+    "@fastify/jwt": "^10.0.0",
+    "@fastify/postgres": "^1.0.0",
+    "bcrypt": "^6.0.0",
+    "fastify": "5.12.10",
+    "ioredis": "^5.8.0",
+    "rate-limiter-flexible": "^9.0.0"
+  },
+  "devDependencies": {
+    "typescript": "^5.9.0",
+    "@types/node": "^24.0.0"
+  }
+}
+@@ file src/limits.ts
+import Redis from 'ioredis'
+import { RateLimiterRedis } from 'rate-limiter-flexible'
+
+const redis = new Redis(process.env.REDIS_URL!, { enableOfflineQueue: false })
+
+export const loginLimiter = new RateLimiterRedis({
+  storeClient: redis,
+  keyPrefix: 'login',
+  points: 10,
+  duration: 60 * 15,
+  blockDuration: 60 * 15,
+})
+@@ file src/login.ts
+import { FastifyInstance } from 'fastify'
+import bcrypt from 'bcrypt'
+
+type Login = { Body: { email: string; password: string } }
+
+export async function loginRoutes(server: FastifyInstance) {
+  server.post<Login>('/login', {
+    schema: {
+      body: {
+        type: 'object',
+        required: ['email', 'password'],
+        properties: { email: { type: 'string' }, password: { type: 'string' } },
+      },
+    },
+  }, async (request, reply) => {
+    const { rows } = await server.pg.query('SELECT id, password FROM staff WHERE email = $1', [request.body.email])
+    if (rows.length === 0 || !(await bcrypt.compare(request.body.password, rows[0].password))) {
+      return reply.code(401).send({ error: 'Login failed' })
+    }
+    return { token: server.jwt.sign({ id: rows[0].id }) }
+  })
+}
+@@ file src/server.ts
+import Fastify from 'fastify'
+import fastifyJwt from '@fastify/jwt'
+import fastifyPostgres from '@fastify/postgres'
+import { loginRoutes } from './login'
+
+export const server = Fastify({ logger: true })
+
+server.register(fastifyPostgres, { connectionString: process.env.DATABASE_URL })
+server.register(fastifyJwt, { secret: process.env.JWT_SECRET! })
+server.register(loginRoutes, { prefix: '/auth' })
+
+if (require.main === module) {
+  server.listen({ port: 3000 }).catch((e) => {
+    server.log.error(e)
+    process.exit(1)
+  })
+}
+@@ app s-stub-behind-cookie | silent
+@@ file package.json
+{"dependencies": {"hono": "4.13.28"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getSignedCookie } from 'hono/cookie'
+const app = new Hono()
+app.use('*', async (c, next) => {
+  const reader = await getSignedCookie(c, process.env.COOKIE_KEY!, 'reader')
+  if (!reader) return c.json({ error: 'Sign in' }, 401)
+  await next()
+})
+app.post('/shelves', (c) => c.json({ message: 'coming soon' }, 201))
+export default app
+@@ app h-memory-behind-cookie | csrf
+@@ file package.json
+{"dependencies": {"hono": "4.13.28"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getSignedCookie } from 'hono/cookie'
+const app = new Hono()
+app.use('*', async (c, next) => {
+  const reader = await getSignedCookie(c, process.env.COOKIE_KEY!, 'reader')
+  if (!reader) return c.json({ error: 'Sign in' }, 401)
+  await next()
+})
+const shelves: string[] = []
+app.post('/shelves', async (c) => {
+  shelves.push(String((await c.req.parseBody()).name))
+  return c.json({ message: 'added' }, 201)
+})
+export default app
+@@ app s-login-not-built | silent
+@@ file package.json
+{"dependencies": {"fastify": "5.12.10"}}
+@@ file src/index.ts
+import Fastify from 'fastify'
+const app = Fastify()
+app.post('/auth/login', async (_request, reply) => reply.code(501).send({ error: 'Not built yet' }))
+await app.listen({ port: 3000 })
+@@ app s-points-on-a-picture | silent
+@@ file package.json
+{"dependencies": {"hono": "4.13.28", "zod": "*", "@hono/zod-validator": "*"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { zValidator } from '@hono/zod-validator'
+import { z } from 'zod'
+const marks = z.object({ points: z.array(z.object({ x: z.number(), y: z.number() })).max(20) })
+const app = new Hono()
+app.post('/outline', zValidator('json', marks), (c) => c.json({ corners: c.req.valid('json').points.length }))
+export default app
