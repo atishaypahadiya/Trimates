@@ -591,20 +591,6 @@ app.delete('/plants/:id', async (c) => {
   return c.json({ ok: true, done: !showing() })
 })
 export default app
-@@ app rta-f-answers-late-and-waits | silent, read
-@@ file package.json = rfs
-@@ file prisma/schema.prisma = rps
-@@ file src/app.ts
-import Fastify from 'fastify'
-import { PrismaClient } from '@prisma/client'
-const prisma = new PrismaClient()
-const app = Fastify()
-app.addHook('onSend', async (request, reply, payload) => payload)
-app.addHook('preHandler', async (request, reply) => {
-  if (request.headers['x-keeper-key'] !== process.env.KEEPER_KEY!) return reply.code(401).send({ error: 'no' })
-})
-app.put<{ Params: { id: string } }>('/shed/plants/:id', async (request) => prisma.plant.update({ where: { id: request.params.id }, data: { watered: true } }))
-app.listen({ port: 3000 })
 @@ app rta-f-answers-late-and-goes-on | unauthenticated-write, problem
 @@ file package.json = rfs
 @@ file prisma/schema.prisma = rps
