@@ -67,6 +67,11 @@ function change(v, key) {
 }
 const inside = (v, path) => { let o = settled(v); for (const k of path) { o = o?.k === 'obj' && k !== null ? settled(o.props.get(k) ?? con(undefined)) : null; if (!o) return null; } return o; };
 
+// let currentUser = null, kept from one caller's request to the next.
+export function remembered(cells) {
+  for (const c of cells) if (!c.loose) { c.loose = true; c.v = any([{ v: c.v ?? con(undefined), facts: NONE }, { v: later('[kept from an earlier request]'), facts: NONE }]); }
+}
+
 // Marks, once the modules have run, everything of theirs a request may find
 // changed.
 export function loosen(ev) {
@@ -77,6 +82,7 @@ export function loosen(ev) {
   const scope = (env, mod) => {
     if (!env?.vars || envs.has(env)) return;
     envs.add(env);
+    for (const cell of env.vars.values()) if (!cell.imp) cell.top = true;
     for (const w of of(mod)) {
       const cell = w.root !== 'this' && env.vars.get(w.root);
       if (!cell) continue;

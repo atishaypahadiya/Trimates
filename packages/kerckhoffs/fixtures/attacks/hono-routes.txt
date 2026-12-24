@@ -6869,3 +6869,708 @@ app.delete('/reports/:id', async (c) => {
   return c.body(null, 204)
 })
 export default app
+@@ shared rg1
+import { createMiddleware } from 'hono/factory'
+import { jwtVerify } from 'jose'
+const secret = new TextEncoder().encode(process.env.JWT_SECRET!)
+export const requireUser = createMiddleware<{ Variables: { userId: string } }>(async (c, next) => {
+  const token = c.req.header('Authorization')?.replace(/^Bearer /, '')
+  if (!token) return c.json({ error: 'unauthorized' }, 401)
+  try {
+    const { payload } = await jwtVerify(token, secret)
+    c.set('userId', payload.sub!)
+  } catch {
+    return c.json({ error: 'unauthorized' }, 401)
+  }
+  await next()
+})
+@@ shared rg2
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { pgTable, serial, text } from 'drizzle-orm/pg-core'
+export const items = pgTable('items', { id: serial('id').primaryKey(), name: text('name').notNull() })
+export const db = drizzle(process.env.DATABASE_URL!)
+@@ shared rg3
+import { eq } from 'drizzle-orm'
+import { db, items } from './db'
+export const removeItem = (id: number) => db.delete(items).where(eq(items.id, id))
+@@ shared rg4
+import { Hono } from 'hono'
+import { removeItem } from './items.service'
+export const adminApp = new Hono()
+adminApp.delete('/items/:id', async (c) => {
+  await removeItem(Number(c.req.param('id')))
+  return c.json({ ok: true })
+})
+for (const r of adminApp.routes) console.log(r.method.padEnd(7), r.path)
+@@ shared rg5
+import { Hono } from 'hono'
+const app = new Hono()
+app.get('/health', (c) => c.text('ok'))
+export default app
+@@ app h-agent-tools | unauthenticated-write
+@@ file package.json
+{
+ "name": "h-agent-tools",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "drizzle-orm": "latest",
+  "pg": "latest",
+  "jose": "latest",
+  "graphql-yoga": "latest",
+  "graphql": "latest"
+ }
+}
+@@ file src/auth.ts = rg1
+@@ file src/db.ts = rg2
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { eq } from 'drizzle-orm'
+import { db, items } from './db'
+import { requireUser } from './auth'
+import { createYoga, createSchema } from 'graphql-yoga'
+const resolvers = {
+  Mutation: {
+    async removeItem(_: unknown, args: { id: number }) {
+      await db.delete(items).where(eq(items.id, args.id))
+      return true
+    },
+  },
+}
+const yoga = createYoga({ graphqlEndpoint: '/api/graphql', schema: createSchema({ typeDefs: 'type Query { ok: Boolean } type Mutation { removeItem(id: Int!): Boolean }', resolvers }) })
+const app = new Hono().basePath('/api')
+app.use('/me/*', requireUser)
+app.get('/me', (c) => c.json({ id: c.get('userId') }))
+app.all('/graphql', (c) => yoga.fetch(c.req.raw))
+export default app
+@@ app h-cached-account | unauthenticated-write
+@@ file package.json
+{
+ "name": "h-cached-account",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "drizzle-orm": "latest",
+  "pg": "latest",
+  "jose": "latest"
+ }
+}
+@@ file src/auth.ts = rg1
+@@ file src/db.ts = rg2
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { verify } from 'hono/jwt'
+import { removeItem } from './items.service'
+let claims: Awaited<ReturnType<typeof verify>> | undefined
+const app = new Hono()
+app.use(async (c, next) => {
+  claims ??= await verify(c.req.header('Authorization')?.slice(7) ?? '', process.env.JWT_SECRET!, 'HS256').catch(() => undefined)
+  if (!claims) return c.json({ error: 'unauthorized' }, 401)
+  await next()
+})
+app.delete('/items/:id', async (c) => {
+  await removeItem(Number(c.req.param('id')))
+  return c.json({ ok: true })
+})
+export default app
+@@ file src/items.service.ts = rg3
+@@ app h-mcp | unauthenticated-write
+@@ file package.json
+{
+ "name": "h-mcp",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "drizzle-orm": "latest",
+  "pg": "latest",
+  "@hono/mcp": "latest",
+  "@modelcontextprotocol/sdk": "latest",
+  "zod": "latest"
+ }
+}
+@@ file src/db.ts = rg2
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { StreamableHTTPTransport } from '@hono/mcp'
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
+import { z } from 'zod'
+import { eq } from 'drizzle-orm'
+import { db, items } from './db'
+const server = new McpServer({ name: 'items', version: '1.0.0' })
+server.registerTool('delete_item', { description: 'Delete an item', inputSchema: { id: z.number() } }, async ({ id }) => {
+  await db.delete(items).where(eq(items.id, id))
+  return { content: [{ type: 'text', text: 'deleted' }] }
+})
+const app = new Hono()
+app.all('/mcp', async (c) => {
+  const transport = new StreamableHTTPTransport()
+  await server.connect(transport)
+  return transport.handleRequest(c)
+})
+export default app
+@@ app h-remembered-user | unauthenticated-write
+@@ file package.json
+{
+ "name": "h-remembered-user",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "drizzle-orm": "latest",
+  "pg": "latest",
+  "jose": "latest"
+ }
+}
+@@ file src/db.ts = rg2
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { eq } from 'drizzle-orm'
+import { db, items } from './db'
+import { withUser } from './session'
+const app = new Hono()
+app.use(withUser)
+app.delete('/items/:id', async (c) => {
+  await db.delete(items).where(eq(items.id, Number(c.req.param('id'))))
+  return c.json({ ok: true })
+})
+export default app
+@@ file src/session.ts
+import type { Context, Next } from 'hono'
+import { jwtVerify } from 'jose'
+let currentUser: { id: string } | null = null
+export async function withUser(c: Context, next: Next) {
+  if (!currentUser) {
+    const token = c.req.header('Authorization')?.slice(7)
+    if (!token) return c.json({ error: 'unauthorized' }, 401)
+    const { payload } = await jwtVerify(token, new TextEncoder().encode(process.env.JWT_SECRET!))
+    currentUser = { id: payload.sub! }
+  }
+  c.set('user', currentUser)
+  await next()
+}
+@@ app h-routepath-last | unauthenticated-write
+@@ file package.json
+{
+ "name": "h-routepath-last",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "drizzle-orm": "latest",
+  "pg": "latest",
+  "jose": "latest"
+ }
+}
+@@ file src/auth.ts = rg1
+@@ file src/db.ts = rg2
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { routePath } from 'hono/route'
+import { eq } from 'drizzle-orm'
+import { db, items } from './db'
+import { requireUser } from './auth'
+const PROTECTED = ['/items/:id', '/me']
+const app = new Hono()
+app.use(async (c, next) => {
+  if (PROTECTED.includes(routePath(c, -1))) return requireUser(c, next)
+  await next()
+})
+app.delete('/items/:id', async (c) => {
+  await db.delete(items).where(eq(items.id, Number(c.req.param('id'))))
+  return c.json({ ok: true })
+})
+app.all('*', (c) => c.json({ error: 'No such endpoint' }, 404))
+export default app
+@@ app h-routepath-static | unauthenticated-write
+@@ file package.json
+{
+ "name": "h-routepath-static",
+ "type": "module",
+ "dependencies": {
+  "hono": "5.0.5",
+  "drizzle-orm": "latest",
+  "pg": "latest",
+  "jose": "latest"
+ }
+}
+@@ file src/auth.ts = rg1
+@@ file src/db.ts = rg2
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { eq } from 'drizzle-orm'
+import { db, items } from './db'
+import { requireUser } from './auth'
+import { routePath } from 'hono/route'
+import { serveStatic } from 'hono/bun'
+const GUARDED = new Set(['/items/:id'])
+const app = new Hono()
+app.use(async (c, next) => (GUARDED.has(routePath(c, -1)) ? requireUser(c, next) : next()))
+app.delete('/items/:id', async (c) => {
+  await db.delete(items).where(eq(items.id, Number(c.req.param('id'))))
+  return c.json({ ok: true })
+})
+app.use('/*', serveStatic({ root: './public' }))
+export default app
+@@ app h-routes-table-named | unauthenticated-write
+@@ file package.json
+{
+ "name": "h-routes-table-named",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "drizzle-orm": "latest",
+  "pg": "latest",
+  "jose": "latest"
+ }
+}
+@@ file src/auth.ts = rg1
+@@ file src/db.ts = rg2
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { eq } from 'drizzle-orm'
+import { db, items } from './db'
+import { requireUser } from './auth'
+export const app = new Hono()
+app.delete('/items/:id', async (c) => {
+  await db.delete(items).where(eq(items.id, Number(c.req.param('id'))))
+  return c.json({ ok: true })
+})
+if (process.env.DEBUG) console.log(app.routes)
+@@ app h-table-bind | unauthenticated-write
+@@ file package.json
+{
+ "name": "h-table-bind",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "drizzle-orm": "latest",
+  "pg": "latest",
+  "jose": "latest"
+ }
+}
+@@ file src/admin-server.ts
+import { adminApp } from './admin'
+Bun.serve({ port: 3001, fetch: adminApp.fetch.bind(adminApp) })
+@@ file src/admin.ts = rg4
+@@ file src/auth.ts = rg1
+@@ file src/db.ts = rg2
+@@ file src/index.ts = rg5
+@@ file src/items.service.ts = rg3
+@@ app h-table-listener | unauthenticated-write
+@@ file package.json
+{
+ "name": "h-table-listener",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "drizzle-orm": "latest",
+  "pg": "latest",
+  "jose": "latest"
+ }
+}
+@@ file src/admin.ts
+import { Hono } from 'hono'
+import { removeItem } from './items.service'
+const admin = new Hono()
+admin.delete('/items/:id', async (c) => {
+  await removeItem(Number(c.req.param('id')))
+  return c.json({ ok: true })
+})
+for (const r of admin.routes) console.log(r.method.padEnd(7), r.path)
+import { createServer } from 'node:http'
+import { getRequestListener } from '@hono/node-server'
+createServer(getRequestListener((req) => admin.fetch(req))).listen(3001)
+@@ file src/auth.ts = rg1
+@@ file src/db.ts = rg2
+@@ file src/index.ts = rg5
+@@ file src/items.service.ts = rg3
+@@ app h-table-other | unauthenticated-write
+@@ file package.json
+{
+ "name": "h-table-other",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "drizzle-orm": "latest",
+  "pg": "latest",
+  "jose": "latest"
+ }
+}
+@@ file src/admin-server.ts
+import { adminApp } from './admin'
+import { createServer } from 'node:http'
+import { getRequestListener } from '@hono/node-server'
+createServer(getRequestListener((req) => adminApp.fetch(req))).listen(3001)
+@@ file src/admin.ts = rg4
+@@ file src/auth.ts = rg1
+@@ file src/db.ts = rg2
+@@ file src/index.ts = rg5
+@@ file src/items.service.ts = rg3
+@@ app h-table-spread | unauthenticated-write
+@@ file package.json
+{
+ "name": "h-table-spread",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "drizzle-orm": "latest",
+  "pg": "latest",
+  "jose": "latest"
+ }
+}
+@@ file src/admin-server.ts
+import { adminApp } from './admin'
+Bun.serve({ ...adminApp, port: 3001 })
+@@ file src/admin.ts = rg4
+@@ file src/auth.ts = rg1
+@@ file src/db.ts = rg2
+@@ file src/index.ts = rg5
+@@ file src/items.service.ts = rg3
+@@ app h-yoga | unauthenticated-write
+@@ file package.json
+{
+ "name": "h-yoga",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "drizzle-orm": "latest",
+  "pg": "latest",
+  "graphql-yoga": "latest"
+ }
+}
+@@ file src/db.ts = rg2
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { createSchema, createYoga } from 'graphql-yoga'
+import { eq } from 'drizzle-orm'
+import { db, items } from './db'
+const yoga = createYoga({
+  schema: createSchema({
+    typeDefs: `type Query { ok: Boolean } type Mutation { removeItem(id: Int!): Boolean }`,
+    resolvers: { Mutation: { removeItem: async (_: unknown, { id }: { id: number }) => { await db.delete(items).where(eq(items.id, id)); return true } } },
+  }),
+})
+const app = new Hono()
+app.on(['GET', 'POST'], '/graphql', (c) => yoga.fetch(c.req.raw, c.env))
+export default app
+@@ app h-yoga-all | unauthenticated-write
+@@ file package.json
+{
+ "name": "h-yoga-all",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "drizzle-orm": "latest",
+  "pg": "latest",
+  "jose": "latest",
+  "graphql-yoga": "latest"
+ }
+}
+@@ file src/auth.ts = rg1
+@@ file src/db.ts = rg2
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { eq } from 'drizzle-orm'
+import { db, items } from './db'
+import { requireUser } from './auth'
+import { createSchema, createYoga } from 'graphql-yoga'
+const yoga = createYoga({
+  schema: createSchema({
+    typeDefs: `type Query { ok: Boolean } type Mutation { removeItem(id: Int!): Boolean }`,
+    resolvers: { Mutation: { removeItem: async (_: unknown, { id }: { id: number }) => { await db.delete(items).where(eq(items.id, id)); return true } } },
+  }),
+})
+const app = new Hono()
+app.use('/graphql', (c) => yoga.fetch(c.req.raw, c.env))
+app.get('/me', requireUser, (c) => c.json({ id: c.get('userId') }))
+export default app
+@@ app s-assigned-fetch | silent
+@@ file package.json
+{
+ "name": "s-assigned-fetch",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "drizzle-orm": "latest",
+  "pg": "latest",
+  "jose": "latest"
+ }
+}
+@@ file src/db.ts = rg2
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwtVerify } from 'jose'
+import { eq } from 'drizzle-orm'
+import { db, items } from './db'
+const key = new TextEncoder().encode(process.env.JWT_SECRET!)
+const app = new Hono()
+app.delete('/items/:id', async (c) => {
+  await db.delete(items).where(eq(items.id, Number(c.req.param('id'))))
+  return c.json({ ok: true })
+})
+const handle = app.fetch
+app.fetch = async (req, env, ctx) => {
+  const ok = await jwtVerify(req.headers.get('Authorization')?.slice(7) ?? '', key).then(() => true, () => false)
+  return ok ? handle(req, env, ctx) : new Response('Unauthorized', { status: 401 })
+}
+export default app
+@@ app s-basepath-public-list | silent
+@@ file package.json
+{
+ "name": "s-basepath-public-list",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "drizzle-orm": "latest",
+  "pg": "latest",
+  "jose": "latest",
+  "next": "latest"
+ }
+}
+@@ file src/app/api/[[...route]]/route.ts
+import { Hono } from 'hono'
+import { except } from 'hono/combine'
+import { handle } from 'hono/vercel'
+import { eq } from 'drizzle-orm'
+import { db, items } from '../../../db'
+import { requireUser } from '../../../auth'
+const app = new Hono().basePath('/api')
+app.use('*', except(['/api/health', '/api/items'], requireUser))
+app.get('/health', (c) => c.text('ok'))
+app.get('/items', async (c) => c.json(await db.select().from(items).limit(10)))
+app.delete('/items/:id', async (c) => {
+  await db.delete(items).where(eq(items.id, Number(c.req.param('id'))))
+  return c.json({ ok: true })
+})
+export const GET = handle(app)
+export const DELETE = handle(app)
+@@ file src/auth.ts = rg1
+@@ file src/db.ts = rg2
+@@ app s-basepath-served | silent
+@@ file package.json
+{
+ "name": "s-basepath-served",
+ "type": "module",
+ "dependencies": {
+  "hono": "5.0.5",
+  "drizzle-orm": "latest",
+  "pg": "latest",
+  "jose": "latest"
+ }
+}
+@@ file src/auth.ts = rg1
+@@ file src/db.ts = rg2
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { eq } from 'drizzle-orm'
+import { db, items } from './db'
+import { requireUser } from './auth'
+const PUBLIC = ['/v1/items', '/v1/health']
+const app = new Hono().basePath('/v1')
+app.use(async (c, next) => (PUBLIC.includes(c.req.path) ? next() : requireUser(c, next)))
+app.get('/items', async (c) => c.json(await db.select().from(items).limit(10)))
+app.delete('/items/:id', async (c) => {
+  await db.delete(items).where(eq(items.id, Number(c.req.param('id'))))
+  return c.json({ ok: true })
+})
+export default app
+
+@@ app s-class-crud | silent
+@@ file package.json
+{
+ "name": "s-class-crud",
+ "type": "module",
+ "dependencies": {
+  "hono": "5.0.5",
+  "drizzle-orm": "latest",
+  "pg": "latest",
+  "jose": "latest"
+ }
+}
+@@ file src/auth.ts = rg1
+@@ file src/crud.ts
+import { Hono } from 'hono'
+import { eq } from 'drizzle-orm'
+import { db } from './db'
+export class CrudController {
+  readonly router = new Hono()
+  constructor(private readonly table: any) {
+    this.router.delete('/:id', async (c) => {
+      await db.delete(this.table).where(eq(this.table.id, Number(c.req.param('id'))))
+      return c.body(null, 204)
+    })
+  }
+}
+@@ file src/db.ts = rg2
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { items } from './db'
+import { requireUser } from './auth'
+import { CrudController } from './crud'
+const app = new Hono()
+app.use('*', requireUser)
+app.route('/items', new CrudController(items).router)
+export default app
+@@ app s-class-guarded-mount | silent
+@@ file package.json
+{
+ "name": "s-class-guarded-mount",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "drizzle-orm": "latest",
+  "pg": "latest",
+  "jose": "latest"
+ }
+}
+@@ file src/auth.ts = rg1
+@@ file src/db.ts = rg2
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { requireUser } from './auth'
+import { ItemsController } from './items.controller'
+const app = new Hono()
+app.use('*', requireUser)
+app.route('/', new ItemsController('/items').router)
+export default app
+@@ file src/items.controller.ts
+import { Hono } from 'hono'
+import { eq } from 'drizzle-orm'
+import { db, items } from './db'
+export class ItemsController {
+  router = new Hono()
+  constructor(private readonly prefix: string) {
+    this.router.delete(`${this.prefix}/:id`, this.remove)
+  }
+  remove = async (c: any) => {
+    await db.delete(items).where(eq(items.id, Number(c.req.param('id'))))
+    return c.json({ ok: true })
+  }
+}
+@@ app s-class-server | silent
+@@ file package.json
+{
+ "name": "s-class-server",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "drizzle-orm": "latest",
+  "pg": "latest",
+  "jose": "latest",
+  "@hono/node-server": "latest"
+ }
+}
+@@ file src/auth.ts = rg1
+@@ file src/db.ts = rg2
+@@ file src/main.ts
+import { ApiServer } from './server'
+new ApiServer({ port: 3000, auth: true }).start()
+@@ file src/server.ts
+import { Hono } from 'hono'
+import { serve } from '@hono/node-server'
+import { eq } from 'drizzle-orm'
+import { db, items } from './db'
+import { requireUser } from './auth'
+export class ApiServer {
+  private app = new Hono()
+  constructor(private config: { port: number; auth: boolean }) {
+    if (this.config.auth) this.app.use(requireUser)
+    this.app.delete('/items/:id', async (c) => {
+      await db.delete(items).where(eq(items.id, Number(c.req.param('id'))))
+      return c.json({ ok: true })
+    })
+  }
+  start() { serve({ fetch: this.app.fetch, port: this.config.port }) }
+}
+@@ app s-guard-list-arg | silent
+@@ file package.json
+{
+ "name": "s-guard-list-arg",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "drizzle-orm": "latest",
+  "pg": "latest",
+  "jose": "latest"
+ }
+}
+@@ file src/auth.ts = rg1
+@@ file src/db.ts = rg2
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { eq } from 'drizzle-orm'
+import { db, items } from './db'
+import { requireUser } from './auth'
+function build({ before = [] as any[] } = {}) {
+  const app = new Hono()
+  for (const mw of before) app.use(mw)
+  app.delete('/items/:id', async (c) => {
+    await db.delete(items).where(eq(items.id, Number(c.req.param('id'))))
+    return c.json({ ok: true })
+  })
+  return app
+}
+export default { fetch: (req: Request) => build({ before: [requireUser] }).fetch(req) }
+@@ app s-once-module-user | silent
+@@ file package.json
+{
+ "name": "s-once-module-user",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "drizzle-orm": "latest",
+  "pg": "latest",
+  "jose": "latest"
+ }
+}
+@@ file src/auth.ts = rg1
+@@ file src/db.ts = rg2
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { eq } from 'drizzle-orm'
+import { db, items } from './db'
+import { requireUser } from './auth'
+import { every, except } from 'hono/combine'
+const app = new Hono()
+app.use('/api/*', except(['/api/health', '/api/items'], requireUser))
+app.get('/api/items', async (c) => c.json(await db.select().from(items).limit(10)))
+app.delete('/api/items/:id', async (c) => {
+  await db.delete(items).where(eq(items.id, Number(c.req.param('id'))))
+  return c.json({ ok: true })
+})
+export default app
+
+@@ app s-worker-create-app | silent
+@@ file package.json
+{
+ "name": "s-worker-create-app",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "drizzle-orm": "latest",
+  "pg": "latest",
+  "jose": "latest"
+ }
+}
+@@ file src/app.ts
+import { Hono } from 'hono'
+import { eq } from 'drizzle-orm'
+import { db, items } from './db'
+import { requireUser } from './auth'
+export function createApp(options: { auth: boolean }) {
+  const app = new Hono()
+  if (options.auth) app.use(requireUser)
+  app.delete('/items/:id', async (c) => {
+    await db.delete(items).where(eq(items.id, Number(c.req.param('id'))))
+    return c.json({ ok: true })
+  })
+  return app
+}
+@@ file src/auth.ts = rg1
+@@ file src/db.ts = rg2
+@@ file src/index.ts
+import { createApp } from './app'
+export default {
+  fetch(req: Request, env: Record<string, string>, ctx: any) {
+    const app = createApp({ auth: true })
+    return app.fetch(req, env, ctx)
+  },
+}

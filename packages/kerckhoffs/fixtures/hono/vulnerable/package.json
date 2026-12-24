@@ -1,0 +1,16 @@
+{
+  "name": "kerckhoffs-fixture-k71",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Kerckhoffs fixture. Never installed, never published.",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@hono/node-server": "1.19.9",
+    "@hono/zod-validator": "0.7.6",
+    "zod": "4.3.6",
+    "pg": "8.13.1",
+    "drizzle-orm": "0.45.1",
+    "stripe": "20.1.0"
+  }
+}

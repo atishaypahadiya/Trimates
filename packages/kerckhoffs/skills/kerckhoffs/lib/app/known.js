@@ -18,7 +18,7 @@ export function injected(ev, cls, node, depth = 0) {
   const args = params.map((p) => {
     const type = p.typeAnnotation?.typeAnnotation?.typeName;
     const held = type?.type === 'Identifier' ? ev.awaited(cls.ctor.env?.find(type.name)?.v ?? UNDEF) : UNDEF;
-    return held.k === 'cls' && depth < 6 ? injected(ev, held, node, depth + 1) : x({ name: type?.name ?? p.name ?? 'given', always: true });
+    return held.k === 'cls' && depth < 6 ? injected(ev, held, node, depth + 1) : x({ name: type?.name ?? p.name ?? 'given', always: true, injected: true });
   });
   return ev.construct(cls, args, node);
 }

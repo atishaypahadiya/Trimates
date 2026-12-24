@@ -26,6 +26,7 @@ import { createHmac, createHash } from 'node:crypto';
 import { deflateSync } from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import { USERS } from '../scripts/pg-probe.js';
+import { HONO_APPS } from './hono.js';
 import { buildLiveHono } from './live-hono.js';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -5923,6 +5924,7 @@ export const CHECKS = [
   { check: 'dependency-advisories', checks: ['dependency-advisory'], plan: 'k70', make: () => buildRowsCheck({ check: 'dependency-advisory', apps: ADVISORY_APPS }) },
   { check: 'live-shop', live: true, checks: ['served-dotfiles', 'object-ownership', 'unauthenticated-write', 'mass-assignment', 'client-derived-value', 'input-bounds', 'ssrf', 'csrf', 'csp-missing', 'csp-unsafe', 'frame-ancestors', 'nosniff', 'referrer-policy', 'stack-headers', 'cookie-flags', 'auth-rate-limit', 'limiter-spoofable-key', 'cors-origin', 'error-detail'], plan: 'k06, k07, k14-k30, k38, k39 (local-deployment halves)', make: buildLiveShop },
   { check: 'live-hono', live: true, checks: ['object-ownership', 'unauthenticated-write', 'csrf', 'auth-rate-limit', 'limiter-spoofable-key', 'ssrf', 'cors-origin', 'error-detail'], plan: 'hL-01 to hL-08', make: buildLiveHono },
+  { check: 'hono', checks: ['object-ownership', 'unauthenticated-write', 'auth-rate-limit', 'costly-unlimited', 'csrf', 'deny-by-default', 'error-detail', 'flow-order', 'input-bounds', 'limiter-spoofable-key', 'limiter-unmounted', 'mass-assignment', 'client-derived-value', 'ssrf'], plan: 'k71', make: () => buildRowsCheck({ check: 'object-ownership', apps: HONO_APPS }) },
   { check: 'cookie-flags', checks: ['cookie-flags'], plan: 'k27', make: () => buildRowsCheck({ check: 'cookie-flags', apps: COOKIE_APPS }) },
 ];
 

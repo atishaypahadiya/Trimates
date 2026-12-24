@@ -167,8 +167,10 @@ export function run(root) {
     const open = list.filter(({ r, at }) => at.none && !r.trace.onlyPasses && !empty(r.trace) && !isPublic(r.path, r.method, data(r.trace), writes(r.trace).length > 0)).map(({ r }) => r);
     if (!open.length) continue;
     // A path nobody wrote: closed, unless the app starts open.
+    // use('/api/*', guard) where every route there is stands under /api.
+    const under = [...gates.keys()].map((e) => e.path?.match(/^((?:\/[\w.-]+)+)\/\*$/)?.[1]).find((p) => p && list.every(({ r }) => r.path?.startsWith(`${p}/`))) ?? null;
     const methods = [...new Set(open.map((r) => (r.method === 'ALL' ? 'POST' : r.method)))];
-    if (methods.every((m) => { const t = apps(root).unlisted(core, m); const a = authAt(t, meetAll(telling(t).map((e) => e.facts))); return answers(t).length > 0 && (a.ok || a.maybe || telling(t).length < answers(t).length && authIn(meetAll(telling(t).map((e) => e.facts)))); })) continue;
+    if (methods.every((m) => { const t = apps(root).unlisted(core, m, under); const a = authAt(t, meetAll(telling(t).map((e) => e.facts))); return answers(t).length > 0 && (a.ok || a.maybe || telling(t).length < answers(t).length && authIn(meetAll(telling(t).map((e) => e.facts)))); })) continue;
     const [first] = gates.keys();
     const paths = [...new Set([...gates.keys()].map((e) => e.path ?? e.shown))];
     const every = paths.some((p) => /^\/?\*$/.test(p ?? ''));

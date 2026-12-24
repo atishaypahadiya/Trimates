@@ -81,11 +81,13 @@ const isPaid = (v) => v.name === 'eq' && !!v.args?.some((a) => word(settled(a)) 
 const KEY = /^(?:\w+_)?status$|^\w*Status$|^state$/i;
 const PAID_AT = /^(?:paid_?at|purchased_?at)$/i;
 const RETURNS = /success|return|complete|confirm|upgrade|thank|callback/i;
+const RUNS = /(?:workflow|execution|job|task|queue|log|run|sync|import|export|notification|message)s?$/i;
 const PAYING = /order|payment|checkout|invoice|purchase|charge|billing|cart|subscription|stripe|paid|donation|booking/i;
 // Whether a write sets a payment done, by itself: a state the request or a
 // lookup chose is not known to be one.
 function marksPaid(op, path) {
-  const near = PAYING.test(unpushed(`${path} ${op.table ?? ''}`, op).replace(UNPAID, ''));
+  // A workflow's run, or a job, that is done under /orders/:id/refresh.
+  const near = !RUNS.test(op.table ?? '') && PAYING.test(unpushed(`${path} ${op.table ?? ''}`, op).replace(UNPAID, ''));
   // The page a checkout returns to adds what was bought.
   if (/(?:payment|checkout|credit|purchase|billing|top-?up|order)s?\b.*(?:success|return|complete|thank)/i.test(path) && op.rows.some((row) => row.k === 'obj' && [...row.props].some(([k, v]) => ADDS.test(k) && !!find(v, (w) => w.op === '+' || w.name === 'increment' || w.k === 'obj' && w.props.has('increment') || w.k === 'tpl' && w.parts.some((p) => typeof p === 'string' && p.includes('+')), () => false)))) return true;
   // rpc('mark_order_paid')

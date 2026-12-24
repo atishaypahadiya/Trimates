@@ -13,7 +13,7 @@
 
 import { parseFile } from '../parse.js';
 import { describe } from '../isolate.js';
-import { slot, slots, inOrder, ignored, ofKey, ofEach, con, UNDEF, NULL, x, nat, obj, arr, promise, settled, any, alts, NONE, fact, union, meet, meetAll, truth, text, isStr, idOf, within, now, born, could, nodeId, SIGN_IN, waited, ALTS } from './values.js';
+import { reaches, chain, slot, slots, inOrder, ignored, ofKey, ofEach, con, UNDEF, NULL, x, nat, obj, arr, promise, settled, any, alts, NONE, fact, union, meet, meetAll, truth, text, isStr, idOf, within, now, born, could, nodeId, SIGN_IN, waited, ALTS } from './values.js';
 import { asJson, globals, methodOf } from './builtins.js';
 import { specOf, WORKS_OUT } from './known.js';
 
@@ -50,6 +50,10 @@ const leftOver = (v) => {
   const held = [...list.without];
   return [...held.filter(ofEach), fact({ is: 'each', how: `each:${idOf(list.list)}:${held.map((f) => f.key).join()}`, list: list.list, held })];
 };
+// Servers of tools, or of a schema, that run what they were given at start.
+const SERVES = /^(?:@modelcontextprotocol\/|@hono\/mcp|mcp-handler|fastmcp|graphql-yoga|@apollo\/server|@hono\/graphql-server|graphql(?:\/|$)|@graphql-tools\/|@as-integrations\/)/;
+const functionsIn = (v, depth = 0) => { const s = settled(v); return s?.k === 'fn' ? [s] : depth > 5 ? [] : s?.k === 'obj' ? [...s.props.values()].flatMap((w) => functionsIn(w, depth + 1)) : s?.k === 'arr' ? s.items.flatMap((w) => functionsIn(w, depth + 1)) : []; };
+const fromCaller = reaches((v) => !!v.src);
 class Env {
   constructor(parent) { this.vars = born(new Map()); this.parent = parent; }
   find(name) { for (let e = this; e; e = e.parent) { const c = e.vars.get(name); if (c) return c; } return null; }
@@ -389,7 +393,7 @@ export class Evaluator {
         this.leave('returns', v);
         return { done: 'return' };
       }
-      case 'ThrowStatement': { const v = this.expr(s.argument, env); if (this.trace) for (const { v: o } of alts(settled(v))) { (this.trace.raised ??= []).push({ v: o, cls: o.cls ?? null, message: o.k === 'obj' ? settled(this.member(o, 'message', s, true)) : null, said: ((q) => (q === o ? null : q))(asJson(this, o, s)), held: o.k === 'obj' ? [...o.props] : [], facts: this.facts }); } throw new Thrown(v); }
+      case 'ThrowStatement': { const v = this.expr(s.argument, env); if (this.trace) for (const { v: o } of alts(settled(v))) { (this.trace.raised ??= []).push({ index: this.trace.events.length, v: o, cls: o.cls ?? null, message: o.k === 'obj' ? settled(this.member(o, 'message', s, true)) : null, said: ((q) => (q === o ? null : q))(asJson(this, o, s)), held: o.k === 'obj' ? [...o.props] : [], facts: this.facts }); } throw new Thrown(v); }
       case 'BlockStatement': { const e = new Env(env); this.hoist(s.body, e, this.stack.at(-1).mod); return this.block(s.body, e); }
       case 'IfStatement': {
         const t = this.test(s.test, env);
@@ -690,6 +694,7 @@ export class Evaluator {
     }
     if (!s.handler) { let r; try { r = this.exec(s.block, env); } catch (e) { if (e instanceof Thrown) final(null); throw e; } return final(r); }
     let raised = null;
+    let raisedBy = 0;
     const before = this.trace?.raised?.length ?? 0;
     const guarded = () => { this.tries++; try { return this.exec(s.block, env); } catch (e) { if (e instanceof Thrown) raised = e.v; throw e; } finally { this.tries--; } };
     // While an app is being built the block is what happens; a request can
@@ -698,6 +703,7 @@ export class Evaluator {
     let caught = null;
     const list = [{ run: guarded }, { run: () => {
       caught = this.marks();
+      raisedBy = this.trace?.raised?.length ?? 0;
       const e = new Env(env);
       const err = x({ name: 'error', err: true, ...this.at(s.handler) });
       // What the block throws itself, each with what was known where it did;
@@ -716,7 +722,10 @@ export class Evaluator {
     const done = this.ways(this.trace ? list : list.slice(1));
     // A limiter that refuses by throwing refuses nothing when what it throws
     // is caught and the handler goes on.
-    if (this.trace && done.length > 1 && !done[1].left) this.ignore(this.trace.events.slice(from, caught[0]), caught);
+    if (this.trace && done.length > 1 && !done[1].left) {
+      this.ignore(this.trace.events.slice(from, caught[0]), caught);
+      for (const r of (this.trace.raised ?? []).slice(before, raisedBy)) r.lost ??= this.trace.events.length;
+    }
     return final(done.some((d) => !d.left) ? null : { done: done.find((d) => d.r?.done)?.r.done ?? 'throw' });
   }
 
@@ -830,6 +839,9 @@ export class Evaluator {
   // The two sides of a value being truthy.
   holds(v, node = null, env = null) {
     if (v.k === 'any') {
+      // What a long isPrivate(address) looked at is in none of the facts that
+      // hold after it: kept for the refusal that comes next.
+      if (this.trace && this.trace.weighed.length < 2000) this.trace.weighed.push({ v, index: this.trace.events.length, next: this.trace.raised?.length ?? 0 });
       const side = (want) => {
         const can = v.alts.filter((a) => { const t = truth(a.v); return t === null || t === want; });
         if (!can.length) return null;
@@ -1204,7 +1216,7 @@ export class Evaluator {
     const t = bare(target);
     if (t.type === 'Identifier') {
       const c = env.find(t.name);
-      if (c) { if (c.imp) delete c.imp; this.field(c, 'v', v); } else this.put(this.globals, t.name, v);
+      if (c) { if (c.imp) delete c.imp; if (this.trace && c.top && fromCaller(v)) this.trace.kept.add(c); this.field(c, 'v', v); } else this.put(this.globals, t.name, v);
       return;
     }
     if (t.type !== 'MemberExpression' && t.type !== 'OptionalMemberExpression') return;
@@ -1400,6 +1412,12 @@ export class Evaluator {
     if (f.missing && this.trace) this.lost(f.why, node, { given: args });
     // What a sign-in library is configured with runs when it decides, not here.
     const fns = SIGN_IN.test(f.ext?.spec ?? '') && !/firestore|database/.test(f.ext.spec) ? [] : args.flatMap((a) => (a.k === 'obj' ? [...a.props.values()] : [a])).filter((a) => a.k === 'fn');
+    // What a server of tools or of a schema is given when it is made runs when
+    // a request is passed to it.
+    if (SERVES.test(f.ext?.spec ?? '')) {
+      if (!this.trace) { v.runs = args.flatMap((a) => functionsIn(a)); if (f.recv?.k === 'x') (f.recv.runs ??= []).push(...v.runs); }
+      else for (const g of new Set([...chain(v).slice(0, -1).map((l) => l.v), ...args].flatMap((a) => [...within(a)]).flatMap((w) => w.runs ?? []))) if (!this.stack.some((s) => s.node === g.node)) this.ways([{ run: () => { this.enter(g, g.node.params.map((p, i) => (i < 2 ? this.fw.passed(p.name) : x({ name: p.name ?? 'argument', param: i }))), g.node); return null; } }, { run: null }]);
+    }
     const results = [];
     // tx.rollback() throws, for transaction() to undo what was done.
     if (this.trace && f.name === 'rollback' && !args.length && f.recv?.inside) throw new Thrown(x({ name: 'TransactionRollbackError', err: true, ...this.at(node) }));
@@ -1649,6 +1667,8 @@ export class Evaluator {
     if (f.k !== 'cls') { const v = this.unknownCall(f, args, node); v.made = true; if (this.trace) v.fresh = true; else this.fw.built?.(v, node, this); return v; }
     let base = f;
     while (base.sup) base = base.sup;
+    // A container makes one with arguments that are not known.
+    if (!this.trace) for (let c = f; c; c = c.sup) c.made ||= !args.some((a) => a?.injected);
     const self = (base.base && this.fw.construct?.(base.base, args, this, node)) || Object.assign(obj(), base.base ? { foreign: base.base } : {});
     self.cls = f;
     if (base.base) self.based = base.base;

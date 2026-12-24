@@ -13687,3 +13687,56 @@ app.post('/ai/title', bodyLimit({ maxSize: 16 * 1024 }), async (c) => {
   return c.json({ title: r.choices[0].message.content })
 })
 export default app
+@@ shared rh1
+import { lookup } from 'node:dns/promises'
+import { BlockList, isIP } from 'node:net'
+const inside = new BlockList()
+inside.addSubnet('10.0.0.0', 8)
+inside.addSubnet('127.0.0.0', 8)
+inside.addSubnet('169.254.0.0', 16)
+inside.addSubnet('172.16.0.0', 12)
+inside.addSubnet('192.168.0.0', 16)
+export async function assertPublic(address: string) {
+  const { hostname, protocol } = new URL(address)
+  if (protocol !== 'https:' || isIP(hostname)) throw new Error('Not a public address')
+  const found = await lookup(hostname, { all: true })
+  if (found.length === 0 || found.some((a) => a.family === 6 || inside.check(a.address))) throw new Error('Not a public address')
+}
+@@ app h-ssrf-guard-swallowed | ssrf
+@@ file package.json
+{"dependencies":{"hono":"4.13.28"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { assertPublic } from './net'
+const app = new Hono()
+app.post('/unfurl', async (c) => {
+  const { url } = await c.req.json()
+  try {
+    await assertPublic(String(url))
+  } catch {
+    console.warn('odd address')
+  }
+  const page = await fetch(String(url), { redirect: 'error', signal: AbortSignal.timeout(5000) })
+  return c.json({ title: (await page.text()).match(/<title>([^<]{0,200})/)?.[1] ?? null })
+})
+export default app
+@@ file src/net.ts = rh1
+@@ app s-ssrf-guard-in-try | silent
+@@ file package.json
+{"dependencies":{"hono":"4.13.28"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { assertPublic } from './net'
+const app = new Hono()
+app.post('/unfurl', async (c) => {
+  const { url } = await c.req.json()
+  try {
+    await assertPublic(String(url))
+  } catch {
+    return c.json({ error: 'That address is not allowed' }, 400)
+  }
+  const page = await fetch(String(url), { redirect: 'error', signal: AbortSignal.timeout(5000) })
+  return c.json({ title: (await page.text()).match(/<title>([^<]{0,200})/)?.[1] ?? null })
+})
+export default app
+@@ file src/net.ts = rh1

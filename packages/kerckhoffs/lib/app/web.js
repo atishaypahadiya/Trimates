@@ -145,7 +145,12 @@ export class Web {
     return null;
   }
 
-  set(o, k, v, ev, node) { for (const m of this.models) if (m.set?.(o, k, v, ev, node)) return true; return false; }
+  // What a request asks one tool, or one field, for.
+  passed(name) { return this.input(this.current ?? {}, 'body', [], { name: name ?? 'arguments' }); }
+  set(o, k, v, ev, node) {
+    // app.fetch = async (req) => ...: what a request meets first.
+    if (o.k === 'app' && k === 'fetch' && !ev.trace) this.host(v);
+    for (const m of this.models) if (m.set?.(o, k, v, ev, node)) return true; return false; }
 
   construct(f, args, ev, node) {
     for (const m of this.models) { const v = m.construct?.(f, args, ev, node); if (v) return v; }

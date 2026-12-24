@@ -331,12 +331,13 @@ export function reaches(f, stop = null) {
   const clean = new WeakSet();
   const holding = new WeakSet();
   return (v) => {
-    if (!v || clean.has(v)) return false;
+    // A field that holds true, or a word, where a value was looked for.
+    if (!v || typeof v !== 'object' || clean.has(v)) return false;
     const seen = new Set();
     const open = [v];
     while (open.length) {
       const at = open.pop();
-      if (!at || seen.has(at) || clean.has(at)) continue;
+      if (!at || typeof at !== 'object' || seen.has(at) || clean.has(at)) continue;
       if (holding.has(at) || f(at)) { holding.add(v); return true; }
       seen.add(at);
       if (!stop?.(at)) inside(at, open);

@@ -290,7 +290,9 @@ const someOf = (k, o, held, r) => x({ name: k, deps: [o, r], call: true, pure: t
 export function methodOf(ev, o, k) {
   if (k === null) return null;
   switch (o.k) {
-    case 'arr': return arrayMethod(ev, o, k) ?? listMethod(ev, o, k);
+    // map.keys().next().value: the first there is, or none.
+    case 'arr': if (k === 'next') return nat(k, (e) => { const v = o.items.length || o.open ? e.element(o) : UNDEF; return obj([['value', o.open && v !== UNDEF ? any([{ v, facts: NONE }, { v: UNDEF, facts: NONE }]) : v], ['done', x({ name: 'done', pure: true })]]); });
+      return arrayMethod(ev, o, k) ?? listMethod(ev, o, k);
     case 'p': return promiseMethod(ev, o, k);
     case 'map': return mapMethod(ev, o, k);
     case 'c': case 'tpl': return stringMethod(ev, o, k);

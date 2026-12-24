@@ -256,7 +256,7 @@ function judgeRoutes(root, push, notes, openAuth, unused) {
     const seen = new Set();
     for (const e of r.trace.events) for (const f of e.facts) if (f.is === 'limit' && f.by?.k && !seen.has(f.key)) { seen.add(f.key); keys.push({ key: f.by, name: f.name ?? 'its limiter', at: null, facts: e.facts }); }
     for (const c of limiterCalls(r.trace)) if (c.key) keys.push({ key: c.key, name: c.name, at: c.e });
-    const header = authHeader(r.trace);
+    const header = authHeader(root, r.trace);
     if (header) keys.push({ key: { k: 'x', name: header, src: { in: 'header', path: [header.toLowerCase()] } }, name: "better-auth's limiter", at: null, facts: [] });
     // A count of the project's own.
     for (const e of r.trace.events) if (['respond', 'throw'].includes(e.type)) { const l = limitedAt(r.trace, e.facts); if (l.ok && l.key && l.name === 'its own count') keys.push({ key: l.key, name: l.name, at: null, facts: e.facts }); }
@@ -320,7 +320,11 @@ const unlimitedAuth = (trace) => { const o = authOptions(trace); return !!o && (
 // The header its limiter takes the address from, where the app names one that
 // no platform writes.
 const PROXIES = /^(?:cf-connecting-ip|true-client-ip|x-forwarded-for|x-real-ip|x-vercel-\S+|fly-client-ip|x-nf-client-connection-ip)$/i;
-const authHeader = (trace) => { const o = authOptions(trace); const [first] = o ? field(o, 'advanced', 'ipAddress', 'ipAddressHeaders').items ?? [] : []; return isStr(first) && !PROXIES.test(first.v) && !unlimitedAuth(trace) ? first.v : null; };
+const given = (trace) => trace.events.some((e) => e.type === 'call' && e.v.name === 'handler' && chain(e.v).some((l) => l.name === 'betterAuth'));
+const authHeader = (root, trace) => { const o = given(trace) ? authOptions(trace) : null; const [first] = o ? field(o, 'advanced', 'ipAddress', 'ipAddressHeaders').items ?? [] : []; return isStr(first) && !PROXIES.test(first.v) && !unlimitedAuth(trace) && !written(root, first.v) ? first.v : null; };
+// headers.set('x-our-client-ip', address): the app's own word, not the caller's.
+const WRITTEN = new Map();
+const written = (root, name) => { const key = `${root}\0${name}`; if (!WRITTEN.has(key)) WRITTEN.set(key, jsFiles(root).some((f) => { try { return new RegExp(`\\bset\\(\\s*(?:['"\`]${name.replace(/[^\w-]/g, '')}['"\`]|[A-Z_]{4,}\\s*,)`, 'i').test(decode(readFileSync(join(root, f)))); } catch { return true; } })); return WRITTEN.get(key); };
 // Every value a followed request reached: what a limiter was asked through.
 const reachedBy = new WeakMap();
 function tried(found) {

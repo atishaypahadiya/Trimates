@@ -317,8 +317,20 @@ function checkedHost({ v, slug, path, whole }, facts, trace, edge, at) {
     const from = (q) => !!q && q.name !== 'family' && !!find(q, (w) => told.has(w), () => false);
     for (const o of before) if (o.type === 'call' && !told.has(o.v) && (o.v.args ?? []).some(from)) told.add(o.v);
     const decides = (f) => f.is === 'each' ? f.held.some(decides) : !(f.eq?.some(isStr) && !f.eq.some((q) => q.call && from(q))) && !(f.v && !f.v.call && !f.v.op && !f.v.args) && (f.eq ?? [f.v]).some(from);
-    return [...facts].some(decides) || before.some((o) => ['throw', 'respond'].includes(o.type) && o.facts.some(decides));
+    // Thrown inside a try whose handler answers: nothing goes on from there.
+    const thrown = (trace.raised ?? []).filter((r) => r.index <= at.index && !(at.index >= r.lost));
+    const weighed = trace.weighed.some((w) => w.index > e.index && thrown.includes(trace.raised?.[w.next]) && trace.raised[w.next].index - w.index < 3 && w.v.alts.some((q) => [...q.facts].some(decides)));
+    return weighed || [...facts].some(decides) || [...before.filter((o) => ['throw', 'respond'].includes(o.type)), ...thrown].some((o) => [...o.facts].some(decides));
   });
+}
+
+// The host is looked up before the request, and private addresses are refused:
+// that the one is what the other is about could not be followed.
+function lookedAt(v, trace, at) {
+  const about = aboutOf(v);
+  const looked = trace.events.find((e) => e.type === 'call' && e.index < at.index && /^(?:lookup|resolve[46]?)$/.test(e.v.name ?? '') && (e.v.args ?? []).some((q) => !!find(q, about)));
+  const refuses = looked && (trace.raised ?? []).some((r) => r.index > looked.index && r.index <= at.index && !(at.index >= r.lost) && /private|reserved|internal|loopback|non-?public/i.test(r.message?.v ?? ''));
+  return refuses ? `whether the address looked up at ${looked.file}:${looked.line} is the one that is refused when it is private could not be told` : null;
 }
 
 function redirectsOff({ options, stays }) {
@@ -397,7 +409,10 @@ export function run(root) {
       if (chosen?.why) unknown(chosen.why);
       if (!chosen?.v || onlyPath(chosen, e.facts)) continue;
       judged++;
-      const missing = [checkedHost(chosen, e.facts, r.trace, routedByHost(root, r.file), e) ? null : 'no check of the host or the address it resolves to', redirectsOff(o) ? null : 'redirects followed'].filter(Boolean);
+      const seen = checkedHost(chosen, e.facts, r.trace, routedByHost(root, r.file), e);
+      const unsure = !seen && lookedAt(chosen.v, r.trace, e);
+      if (unsure) { unknown(unsure); continue; }
+      const missing = [seen ? null : 'no check of the host or the address it resolves to', redirectsOff(o) ? null : 'redirects followed'].filter(Boolean);
       if (missing.length) { report(r, o.name, e, missing, [place(e)]); return true; }
     }
     return false;

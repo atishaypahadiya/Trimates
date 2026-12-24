@@ -17,7 +17,7 @@ import { parseText } from '../parse.js';
 import { Modules } from './modules.js';
 import { Evaluator, Spent, Thrown, bare } from './evaluate.js';
 import { adder } from './adds.js';
-import { loosen } from './stores.js';
+import { loosen, remembered } from './stores.js';
 import { Web, plainSpec } from './web.js';
 import { HonoModel, pathOf } from './hono.js';
 import { covers as pathCovers, mergePath, plain, prefixOf } from './paths.js';
@@ -186,13 +186,14 @@ function read(root) {
   for (const [file, why] of ev.unparsed) miss(byFile.get(file)?.frameworks[0]?.name ?? web.models[0].info.name, { file, line: 1, why: `the file could not be read: ${why}`, whole: true });
   sweep(ev, own, result, miss);
   // What a request for a path no route names meets on its way.
-  result.unlisted = (core, method) => {
+  result.unlisted = (core, method, under = null) => {
     const model = web.models.find((m) => m.cores.includes(core));
     const node = core.routes[0]?.node;
-    const entry = { method, path: `${prefixOf(core.routes.find((r) => prefixOf(r.path))?.path)}/kerckhoffs-no-such-path`, shown: null, handler: nat('unlisted', (e) => web.response('text', con('ok'), { node, ev: e })), node, reg: {}, kind: 'route', file: core.routes[0]?.file, line: 1, column: 1, conds: [], base: '/' };
+    const entry = { method, path: `${under ?? prefixOf(core.routes.find((r) => prefixOf(r.path))?.path)}/kerckhoffs-no-such-path`, shown: null, handler: nat('unlisted', (e) => web.response('text', con('ok'), { node, ev: e })), node, reg: {}, kind: 'route', file: core.routes[0]?.file, line: 1, column: 1, conds: [], base: '/' };
     return traced(ev, web, model, { ...core, routes: [...core.routes, entry] }, entry, NONE);
   };
-  for (const u of result.unread) claim(u.file, u.line);
+  // A router of another package's may read as Express too.
+  for (const u of result.unread) if (!u.also) claim(u.file, u.line);
   // A file that uses the framework and gave no route is not an empty app.
   for (const f of used) if (!result.routes.some((r) => r.framework === f.name) && !unread.some((u) => u.framework === f.name)) {
     const { file } = own.find((o) => o.frameworks.includes(f));
@@ -204,9 +205,29 @@ function read(root) {
 
 const fileOf = (model, node) => { for (const c of model.cores) for (const r of c.routes) if (r.reg === node) return r.file; return null; };
 
+// Runs something as if a module did.
+function outside(ev, web, mod, node, file, run) {
+  const at = { stack: ev.stack, frames: ev.frames };
+  Object.assign(ev, { stack: [{ mod, node: mod.program }], frames: [{ returns: [], pushed: 0, mark: ev.trail.length }], steps: 0, facts: NONE, conds: [] });
+  try { run(); } catch (e) {
+    if (!(e instanceof Thrown)) web.lost({ why: e instanceof Spent ? e.why : `an error stopped its reading (${describe(e)})`, file, line: node.loc.start.line, column: 1, spent: true });
+  }
+  ev.trail.length = 0;
+  Object.assign(ev, at);
+}
+// An app made while a request was followed is the one its line makes.
+const alike = (a, b) => a === b || !!a.file && a.file === b.file && a.line === b.line && a.column === b.column;
+
 // Functions and classes that build an app, or are given one, and that
 // nothing at the top of a module runs: run once, with arguments not known.
 function uncalled(ev, own, web) {
+  // fetch(req) { return createApp({ auth: true }).fetch(req) }: built with what
+  // it is given there, and not with what nobody knows.
+  for (const h of [...web.hosts]) if (h.fn.k === 'fn' && !ev.ran.has(h.fn.node)) {
+    const calls = new Set([...(h.fn.mod.text ?? '').slice(h.fn.node.start, h.fn.node.end).matchAll(/\b(\w+)\s*\(/g)].map((m) => m[1]));
+    const made = [...calls].some((n) => { const c = h.fn.mod.env?.vars.get(n); const f = c && ev.read(c); return f?.k === 'fn' && own.some((o) => o.file === f.mod.file && o.frameworks.some((w) => w.makes.test(o.text.slice(f.node.start, f.node.end)))); });
+    if (made) outside(ev, web, h.fn.mod, h.fn.node, h.file ?? h.fn.mod.file, () => ev.call(h.fn, [x({ name: 'request', always: true }), web.env, x({ name: 'ctx', always: true })], h.fn.node));
+  }
   for (const { file, frameworks } of own) {
     const mod = ev.files.get(file);
     if (!mod?.program) continue;
@@ -223,8 +244,6 @@ function uncalled(ev, own, web) {
         const given = ((f.k === 'fn' ? f : f.ctor)?.node.params ?? []).map((p) => p.parameter ?? p).findIndex((p) => frameworks.some((w) => p.typeAnnotation && w.type.test(mod.text.slice(p.typeAnnotation.start, p.typeAnnotation.end))));
         const takes = given >= 0 && !(f.k === 'cls' && f.made);
         if (f.k === 'fn' && ev.ran.has(f.node) || (!fw && !takes) || f.mod.file !== file) continue;
-        const at = { stack: ev.stack, frames: ev.frames };
-        Object.assign(ev, { stack: [{ mod, node: mod.program }], frames: [{ returns: [], pushed: 0, mark: ev.trail.length }], steps: 0, facts: NONE, conds: [] });
         const model = web.models.find((m) => m.info === (fw ?? frameworks[0]));
         const args = (f.node.params ?? f.ctor?.node.params ?? []).map((p, i) => {
           if (i !== given || !takes) return x({ name: p.name ?? p.left?.name ?? p.parameter?.name ?? 'argument', unknown: true });
@@ -232,11 +251,7 @@ function uncalled(ev, own, web) {
           app.core.foreign = `${name}() adds it to an app it is given, and nothing in the project was found to call ${name}()`;
           return app;
         });
-        try { if (f.k === 'fn') ev.call(f, args, f.node); else ev.construct(f, args, f.node); } catch (e) {
-          if (!(e instanceof Thrown)) web.lost({ why: e instanceof Spent ? e.why : `an error stopped its reading (${describe(e)})`, file, line: f.node.loc.start.line, column: 1, spent: true });
-        }
-        ev.trail.length = 0;
-        Object.assign(ev, at);
+        outside(ev, web, mod, f.node, file, () => (f.k === 'fn' ? ev.call(f, args, f.node) : ev.construct(f, args, f.node)));
       }
     }
   }
@@ -262,16 +277,32 @@ function judgeModel(ev, web, model, result, miss, name, taken) {
   for (const c of model.cores) unfold(c);
   if (model === web.models[0]) handedTo(ev, web, model);
   // One whose routes are read off and added to another answers nothing itself.
-  const roots = model.cores.filter((c) => (!c.mounted || c.direct) && !(c.copied && !c.served && !c.exported && !c.direct && !c.calls.length));
+  const added = (c) => c.routes.some((r) => model.cores.some((o) => o !== c && o.routes.some((q) => q.handler === r.handler || q.method === r.method && q.path !== null && q.path?.endsWith(r.path))));
+  const roots = model.cores.filter((c) => (!c.mounted || c.direct) && !(c.copied && added(c) && !c.served && !c.exported && !c.direct && !c.calls.length));
   const same = (a, b) => a.way && b.way && a.file === b.file && a.line === b.line && a.way.key === b.way.key && a.way.from !== b.way.from && a.routes.map(key).sort().join('\n') === b.routes.map(key).sort().join('\n');
   for (let i = roots.length - 1; i > 0; i--) if (roots.slice(0, i).some((c) => same(c, roots[i]))) roots.splice(i, 1);
   // An app another one passes requests to is judged after it, with what was
   // established by then.
   const order = [...roots];
   const done = new Map();
+  // app.all() that asks which method it was: one route for each it treats in
+  // a way of its own.
+  const byMethod = (core, r, t, from) => {
+    // Five more readings of a route are paid for by the others.
+    if (r.method !== 'ALL' || !t.byMethod || t.spent || ev.steps > 20000) return [{ entry: r, trace: t }];
+    const ways = new Map();
+    for (const m of ['GET', 'POST', 'PUT', 'PATCH', 'DELETE']) {
+      const one = (q) => (q.reg === r.reg && q.path === r.path && q.method === 'ALL' ? { ...q, method: m } : q);
+      const entry = one(r);
+      const at = traced(ev, web, model, { ...core, routes: core.routes.map(one) }, entry, from);
+      const same = at.events.map((e) => `${e.type}:${e.file}:${e.line}:${e.facts.length ?? [...e.facts].length}`).join();
+      if (!ways.has(same)) ways.set(same, { entry, trace: at });
+    }
+    return ways.size > 1 ? [...ways.values()] : [{ entry: r, trace: t }];
+  };
   const run = (core, start = NONE) => {
     const list = [];
-    web.dead = unreached(ev.root, core);
+    const dead = unreached(ev.root, core);
     for (const r of model.routesOf ? model.routesOf(core) : routesOf(core)) {
       const from = core.behind ? [maybeFact(core.behind)] : start === null ? startOf(core, r) : start;
       const at = { framework: name, method: r.method, path: plain(r.path) ?? r.shown ?? null, file: r.file, line: r.line, column: r.column };
@@ -279,11 +310,14 @@ function judgeModel(ev, web, model, result, miss, name, taken) {
       if (core.version.major && !model.info.majors.includes(core.version.major)) { miss(name, { ...at, why: `it is ${name} ${core.version.major}, and ${model.info.majors.join(' and ')} are read` }); continue; }
       if (r.path === null || r.method === '?') { miss(name, { ...at, why: r.method === '?' ? 'its method is chosen at run time' : 'its path is built at run time' }); continue; }
       if (r.unseen) { miss(name, { ...at, why: r.handler?.why ?? 'another application answers there' }); continue; }
-      list.push({ ...at, column: r.column, entry: r, core, trace: traced(ev, web, model, core, r, union(core.inside ? union(from, [maybeFact(`it runs inside the Durable Object ${core.inside}, and what the Worker asks of a caller before it passes a request on to it could not be told`)]) : union(from, tokened(core, r.path)), before(ev, web, core.hosted ?? core.exported ?? r.file, r.path))) });
+      // A limiter added after every route it was for runs, and guards nothing.
+      web.dead = dead || r.kind === 'use' && !endpoint(r) && !files(r);
+      const known = union(core.inside ? union(from, [maybeFact(`it runs inside the Durable Object ${core.inside}, and what the Worker asks of a caller before it passes a request on to it could not be told`)]) : union(from, tokened(core, r.path)), before(ev, web, core.hosted ?? core.exported ?? r.file, r.path));
+      for (const w of byMethod(core, r, traced(ev, web, model, core, r, known), known)) list.push({ ...at, method: w.entry.method, column: r.column, entry: w.entry, core, trace: w.trace });
     }
     return list;
   };
-  for (const h of web.hosts) for (const { core } of hosted(ev, web, h)) if (!core.hosts.includes(h)) core.hosts.push(h);
+  for (const h of web.hosts) for (const { core } of hosted(ev, web, h)) for (const c of model.cores) if (alike(core, c) && !c.hosts.includes(h)) c.hosts.push(h);
   const mains = order.filter((c) => c.exported).length > 1 ? workersOf(ev.root) : null;
   for (const c of order) if (mains?.has(c.exported)) c.direct = true;
   // An app nothing was seen to serve may be called from inside another's
@@ -298,7 +332,7 @@ function judgeModel(ev, web, model, result, miss, name, taken) {
     // its own path takes.
     const at = c.calls.filter((_, i) => !c.callsAt?.[i] || pathCovers(c.callsAt[i], r.path) !== 'no');
     const parts = [...at.length ? at : c.calls];
-    for (const h of c.hosts) if ((!h.method || r.method === 'ALL' || h.method === r.method) && (!h.path || !r.path || pathCovers(h.path, r.path) !== 'no')) parts.push(...hosted(ev, web, h, r.path).filter((q) => q.core === c).map((q) => q.facts));
+    for (const h of c.hosts) if ((!h.method || r.method === 'ALL' || h.method === r.method) && (!h.path || !r.path || pathCovers(h.path, r.path) !== 'no')) parts.push(...hosted(ev, web, h, r.path).filter((q) => alike(q.core, c)).map((q) => q.facts));
     return parts.length && parts.every((p) => p.length) ? meetAll(parts) : start0(c);
   };
   // What an app mounted by a list of files (import.meta.glob) runs before its
@@ -588,7 +622,7 @@ function endpoint(e) {
 
 function start(ev) {
   if (!ev.builtAt) loosen(ev);
-  const t = { adds: ev.adds ??= adder(ev.root), then: [], events: [], lost: [], ran: new Set(), own: false, step: null, through: new Set(), gates: new Map(), passes: new Set(), handled: new Set(), threw: [], opaque: null, spent: null, at: now() };
+  const t = { adds: ev.adds ??= adder(ev.root), then: [], kept: new Set(), weighed: [], events: [], lost: [], ran: new Set(), own: false, step: null, through: new Set(), gates: new Map(), passes: new Set(), handled: new Set(), threw: [], opaque: null, spent: null, at: now() };
   Object.assign(ev, { trace: t, dirty: false, builtAt: ev.builtAt || now(), facts: NONE, conds: [], steps: 0, stack: [], frames: [{ returns: [], pushed: 0, mark: 0 }] });
   ev.trail.length = 0;
   return t;
@@ -596,6 +630,12 @@ function start(ev) {
 function stop(ev) { ev.undo(0); Object.assign(ev, { trace: null, facts: NONE, conds: [], stack: [], frames: [] }); }
 
 function traced(ev, web, model, core, r, from) {
+  const t = trace(ev, web, model, core, r, from);
+  const kept = t.spent ? [] : [...t.kept].filter((c) => !c.loose);
+  remembered(kept);
+  return kept.length ? trace(ev, web, model, core, r, from) : t;
+}
+function trace(ev, web, model, core, r, from) {
   const t = start(ev);
   ev.stack.push({ mod: { file: r.file, exports: new Map(), stars: [], text: '' }, node: r.node });
   try { const f = model.follow(ev, core, r, from); t.chain = f.chain; } catch (e) {
@@ -625,14 +665,15 @@ function sweep(ev, own, result, miss) {
       const [a, ...rest] = n.arguments.map(bare);
       const path = a.type === 'StringLiteral' ? a.value : a.type === 'TemplateLiteral' ? a.quasis.map((q) => q.value.cooked).join('${}') : null;
       const last = rest.at(-1);
+      const takes = last.type === 'Identifier' && new RegExp(`\\b(?:function\\s+${last.name}\\s*|${last.name}\\s*(?::[^=\\n]*)?=\\s*(?:async\\s*)?)\\(\\s*\\w+\\s*:\\s*(?:\\w+\\.)?Context\\b`).test(text);
       const handler = /Function/.test(last.type) || ['Identifier', 'MemberExpression', 'CallExpression'].includes(last.type);
       if (path === null || !(path.startsWith('/') || path === '*') || !handler) return;
-      if (!/Function/.test(last.type) && !(a.type === 'StringLiteral' && c.property.name !== 'on' && rootIsApp(c.object, text, frameworks))) return;
+      if (!/Function/.test(last.type) && !takes && !(a.type === 'StringLiteral' && c.property.name !== 'on' && rootIsApp(c.object, text, frameworks))) return;
       if (lines.has(n.loc.start.line) || [...lines].some((l) => l === c.property.loc.start.line)) return;
       if (model(result, n)) return;
-      if (fn && ev.ran.has(fn) && !rootIsApp(c.object, text, frameworks)) return;
+      if (fn && ev.ran.has(fn) && !takes && !rootIsApp(c.object, text, frameworks)) return;
       const verb = c.property.name;
-      miss(frameworks[0].name, { method: ['route', 'mount', 'on', 'openapi'].includes(verb) ? null : verb.toUpperCase(), path, file, line: c.property.loc.start.line, column: n.loc.start.column + 1, why: 'the code that adds it was not reached' });
+      miss(frameworks[0].name, { method: ['route', 'mount', 'on', 'openapi'].includes(verb) ? null : verb.toUpperCase(), path, file, line: c.property.loc.start.line, column: n.loc.start.column + 1, why: 'the code that adds it was not reached', ...(takes ? { also: true } : {}) });
     });
   }
 }
