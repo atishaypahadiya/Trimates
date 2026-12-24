@@ -301,6 +301,11 @@ describe('what an app needs', () => {
     expect(only(findApps(project, '', {})).devVars.map((v) => v.name)).toEqual(['SECRET']);
   });
 
+  it('reads no line longer than 2000 characters from a settings example, so no pattern runs over a huge one', () => {
+    const project = repo({ 'package.json': pkg({ scripts: { start: 'node server.js' }, dependencies: { express: '^4' } }), 'server.js': '', '.env.example': `SHORT=1\nLONG=${'x'.repeat(3000)}\n` });
+    expect(only(findApps(project, '', {})).env.map((e) => e.name)).toEqual(['SHORT']);
+  });
+
   it('reads a fixed port from the start script, and none when the app reads PORT', () => {
     const fixed = repo({ 'package.json': pkg({ scripts: { start: 'next start -p 3001' }, dependencies: { next: '^15' } }) });
     expect(only(findApps(fixed, '', {})).port).toBe(3001);

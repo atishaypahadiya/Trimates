@@ -106,6 +106,13 @@ function recipeOf(a: FoundApp): AppRecipe {
   };
 }
 
+// A script as the Yes/No screen shows it: what cannot be shown plainly is shown as a mark, never dropped, and a long
+// one is cut where it says it was.
+function shownScript(s: string): string {
+  const plain = s.replace(/[^\x20-\x7e]/g, '\u25af');
+  return plain.length > 200 ? `${plain.slice(0, 200)}… (${plain.length - 200} more characters)` : plain;
+}
+
 function provingOf(a: FoundApp, prover: Prover, tool: { dir: string; script: string }, avoid: string[], saved: string | undefined): Proving {
   const key = a.dir ? a.dir.replace(/[^A-Za-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'app' : 'top';
   return {
@@ -116,7 +123,7 @@ function provingOf(a: FoundApp, prover: Prover, tool: { dir: string; script: str
     avoid,
     hosts: a.egress.filter((h) => !REGISTRIES.includes(h)),
     recipe: recipeOf(a),
-    app: { dir: a.dir, key, from: a.from, guess: a.confidence === 'guess', talksTo: a.talksTo, ...(a.runs !== undefined ? { runs: a.runs } : {}) },
+    app: { dir: a.dir, key, from: a.from, guess: a.confidence === 'guess', talksTo: a.talksTo, ...(a.runs !== undefined ? { runs: shownScript(a.runs) } : {}) },
   };
 }
 
@@ -711,7 +718,9 @@ export const startRun: Tool = {
       const savedMany = readStartCommands(project);
       const found = findApps(repo.root, repo.rel, { ...(savedOne ? { [repo.rel]: savedOne } : {}), ...savedMany, ...givenStarts });
       if (given !== undefined && found.apps.length > 1) return fail(`start is one command, and ${scope} holds ${found.apps.length} apps (${names(found.apps.map((a) => appName(a.dir)))}): give starts instead, one command for each app's folder.`);
-      const apps = given !== undefined && found.apps.length === 1 ? [{ ...found.apps[0]!, start: given, confidence: 'saved' as const, from: 'you' }] : found.apps.map((a) => (Object.hasOwn(givenStarts, a.dir) ? { ...a, start: givenStarts[a.dir]!, confidence: 'saved' as const, from: 'you' } : a));
+      // A command the person gave replaces the one read, and what the read one's script ran no longer applies.
+      const yours = ({ runs: _runs, ...a }: FoundApp, start: string): FoundApp => ({ ...a, start, confidence: 'saved', from: 'you' });
+      const apps = given !== undefined && found.apps.length === 1 ? [yours(found.apps[0]!, given)] : found.apps.map((a) => (Object.hasOwn(givenStarts, a.dir) ? yours(a, givenStarts[a.dir]!) : a));
       appQuestion = found.question;
       if (cannot) noProof = cannot;
       else if (apps.length) provings = apps.map((a) => provingOf(a, prover!, tool as { dir: string; script: string }, avoid, savedMany[a.dir] ?? (a.dir === repo.rel ? savedOne : undefined)));

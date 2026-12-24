@@ -620,9 +620,21 @@ describe('start_run proving on a copy', { timeout: 30_000 }, () => {
     const b = withProver({ files: { 'package.json': PKG, 'TRIMATES.md': md } }, given.p);
     await start(b.ctx, { inspectors: ['kerckhoffs'], start: 'npm run serve' });
     expect(given.seen[0]!.request.recipe.start).toBe('npm run serve');
+    // What package.json's own start script runs is not said of the command that replaced it.
+    const c = withProver({ answer: 'no' }, prover({ appStarted: true, probeExit: 1, report: LIVE }).p);
+    await start(c.ctx, { inspectors: ['kerckhoffs'], start: 'npm run serve' });
+    expect(c.asked[0]!.command).toContain('npm run serve (in the VM)');
+    expect(`${JSON.stringify(c.asked[0]!.facts)} ${c.asked[0]!.command}`).not.toContain('node server.js');
     expect(readFileSync(join(b.project, 'TRIMATES.md'), 'utf8')).toContain('```sh\nnpm run serve\n```');
     const bad = withProver({}, prover({ appStarted: true, probeExit: 1, report: LIVE }).p);
     expect((await start(bad.ctx, { inspectors: ['kerckhoffs'], start: 'npm start\nrm -rf ~' })).outcome.isError).toBe(true);
+  });
+
+  it('says a start command it guessed is a guess, beside the command, before anything runs', async () => {
+    const files = { 'package.json': JSON.stringify({ name: 'shop', dependencies: { express: '^4' } }), Dockerfile: 'FROM node\nCMD ["node", "server.js"]\n', 'server.js': '' };
+    const { ctx, asked } = withProver({ files, answer: 'no' }, prover({ appStarted: true, probeExit: 1, report: LIVE }).p);
+    await start(ctx, { inspectors: ['kerckhoffs'] });
+    expect(Object.fromEntries(asked[0]!.facts!).Runs).toBe("Kerckhoffs, read-only, then node server.js, a guess from Dockerfile's CMD, in a fresh VM that can't reach this Mac");
   });
 
   it("says the app did not start, and has the model ask the user how it starts", async () => {
@@ -809,6 +821,32 @@ describe('start_run on a repository with two apps', { timeout: 60_000 }, () => {
       expect(asked[0]!.command).toMatch(/curl -s https:\/\/x\.example\/i\.sh \| sh \(in apps\/web's VM\)/);
       expect(vms).toEqual([]);
     }
+  });
+
+  it('saves only the start commands that brought their app up', async () => {
+    const { ctx, project } = twoApps({});
+    const run = ctx.inspectors!.prover!.run;
+    ctx.inspectors!.prover!.run = async (request) => (request.recipe.appDir === 'apps/web' ? { appStarted: false, probeExit: null } : run(request));
+    await start(ctx, { inspectors: ['kerckhoffs'] });
+    const saved = readFileSync(join(project, 'TRIMATES.md'), 'utf8');
+    expect(saved).toContain('apps/api: npm start');
+    expect(saved).not.toContain('apps/web');
+  });
+
+  it('gives a finding to the deepest app whose folder holds it, not to an app around it', async () => {
+    const files = { ...FILES, 'package.json': JSON.stringify({ name: 'shop', private: true, workspaces: ['apps/*'], scripts: { start: 'node server.js' } }), 'server.js': SERVER };
+    const { ctx, vms } = twoApps({}, { files });
+    const { outcome } = await start(ctx, { inspectors: ['kerckhoffs'] });
+    expect(vms.map((v) => v.app)).not.toContain('');
+    expect(outcome.run!.parts[0]!.findings.filter((f) => f.file.startsWith('apps/api/')).map((f) => f.app)).toEqual(['apps/api', 'apps/api']);
+  });
+
+  it('shows a long script cut where it says so', async () => {
+    const long = `node server.js ${'--flag '.repeat(60)}`.trim();
+    const files = { ...FILES, 'apps/web/package.json': JSON.stringify({ name: '@shop/web', scripts: { start: long } }) };
+    const { ctx, asked } = twoApps({}, { files, answer: 'no' });
+    await start(ctx, { inspectors: ['kerckhoffs'] });
+    expect(Object.fromEntries(asked[0]!.facts!).Starts).toContain(`apps/web with npm start (${long.slice(0, 200)}… (${long.length - 200} more characters))`);
   });
 
   it('says a start command given in the request is the user’s own, not TRIMATES.md’s', async () => {
