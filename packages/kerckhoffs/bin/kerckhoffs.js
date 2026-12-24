@@ -138,8 +138,8 @@ export function scan(dir, { started = new Date(), only = null, modules = CHECKS,
     // The routes the code shows, for a caller that checks the running app (Trimates compares each one's
     // ordinary answer before and after a fix). A file it could not read is a gap a check already said.
     const routes = new Map();
-    const table = routeTable(root, []);
-    known.push(...table.filter((r) => !r.app), ...apps(root).routes.map((r) => ({ method: r.method, path: r.path, file: r.file, line: r.line, admins: r.trace.admins })));
+    const table = routeTable(root, [], known);
+    known.push(...apps(root).routes.map((r) => ({ method: r.method, path: r.path, file: r.file, line: r.line, admins: r.trace.admins })));
     for (const r of table) if (!routes.has(`${r.method} ${r.path}`)) routes.set(`${r.method} ${r.path}`, { method: r.method, path: r.path, signedIn: r.signedIn });
     followed = apps(root).used.length > 0;
     run.routes = [...routes.values()].slice(0, ROUTES_LISTED);

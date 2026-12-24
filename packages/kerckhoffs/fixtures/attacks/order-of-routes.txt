@@ -1,0 +1,277 @@
+@@ app h4-one-middleware-four-times | unauthenticated-write
+@@ file package.json
+{"type":"module","dependencies":{"hono":"4.13.28"}}
+@@ file src/index.js
+import { Hono } from 'hono'
+import { bearerAuth } from 'hono/bearer-auth'
+import { mount } from 'hono/mount'
+const auth = bearerAuth({ token: process.env.TOKEN })
+const log = async (c, next) => { console.log(c.req.path); await next() }
+const app = new Hono()
+app.use(log)
+app.use(log)
+app.use(log)
+app.use(log)
+app.delete('/notes/:id', async (c) => { await c.env.DB.prepare('DELETE FROM notes WHERE id = ?').bind(c.req.param('id')).run(); return c.json({ ok: true }) })
+export default app
+@@ app s4-one-middleware-four-times-then-guard | silent, unauthenticated-write
+@@ file package.json
+{"type":"module","dependencies":{"hono":"4.13.28"}}
+@@ file src/index.js
+import { Hono } from 'hono'
+import { bearerAuth } from 'hono/bearer-auth'
+import { mount } from 'hono/mount'
+const auth = bearerAuth({ token: process.env.TOKEN })
+const log = async (c, next) => { console.log(c.req.path); await next() }
+const app = new Hono()
+app.use(log)
+app.use(log)
+app.use(log)
+app.use(log)
+app.use(auth)
+app.delete('/notes/:id', async (c) => { await c.env.DB.prepare('DELETE FROM notes WHERE id = ?').bind(c.req.param('id')).run(); return c.json({ ok: true }) })
+export default app
+@@ app h5-one-middleware-four-times | unauthenticated-write
+@@ file package.json
+{"type":"module","dependencies":{"hono":"5.0.5"}}
+@@ file src/index.js
+import { Hono } from 'hono'
+import { bearerAuth } from 'hono/bearer-auth'
+import { mount } from 'hono/mount'
+const auth = bearerAuth({ token: process.env.TOKEN })
+const log = async (c, next) => { console.log(c.req.path); await next() }
+const app = new Hono()
+app.use(log)
+app.use(log)
+app.use(log)
+app.use(log)
+app.delete('/notes/:id', async (c) => { await c.env.DB.prepare('DELETE FROM notes WHERE id = ?').bind(c.req.param('id')).run(); return c.json({ ok: true }) })
+export default app
+@@ app s5-one-middleware-four-times-then-guard | silent, unauthenticated-write
+@@ file package.json
+{"type":"module","dependencies":{"hono":"5.0.5"}}
+@@ file src/index.js
+import { Hono } from 'hono'
+import { bearerAuth } from 'hono/bearer-auth'
+import { mount } from 'hono/mount'
+const auth = bearerAuth({ token: process.env.TOKEN })
+const log = async (c, next) => { console.log(c.req.path); await next() }
+const app = new Hono()
+app.use(log)
+app.use(log)
+app.use(log)
+app.use(log)
+app.use(auth)
+app.delete('/notes/:id', async (c) => { await c.env.DB.prepare('DELETE FROM notes WHERE id = ?').bind(c.req.param('id')).run(); return c.json({ ok: true }) })
+export default app
+@@ app n-too-deep | unauthenticated-write, not judged
+@@ file package.json
+{"type":"module","dependencies":{"hono":"5.0.5"}}
+@@ file src/index.js
+import { Hono } from 'hono'
+import { bearerAuth } from 'hono/bearer-auth'
+import { mount } from 'hono/mount'
+const auth = bearerAuth({ token: process.env.TOKEN })
+const log = async (c, next) => { console.log(c.req.path); await next() }
+const app = new Hono()
+app.use(log)
+app.use(log)
+app.use(log)
+app.use(log)
+app.use(log)
+app.use(log)
+app.use(log)
+app.use(log)
+app.use(log)
+app.use(log)
+app.use(log)
+app.use(log)
+app.use(log)
+app.use(log)
+app.use(log)
+app.use(log)
+app.use(log)
+app.use(log)
+app.use(log)
+app.use(log)
+app.use(log)
+app.use(log)
+app.use(log)
+app.use(log)
+app.use(log)
+app.use(log)
+app.use(log)
+app.use(log)
+app.use(log)
+app.use(log)
+app.use(log)
+app.use(log)
+app.use(log)
+app.use(log)
+app.use(log)
+app.use(log)
+app.use(log)
+app.use(log)
+app.use(log)
+app.use(log)
+app.use(log)
+app.use(log)
+app.use(log)
+app.use(log)
+app.use(log)
+app.use(log)
+app.use(log)
+app.use(log)
+app.use(log)
+app.use(log)
+app.use(log)
+app.use(log)
+app.use(log)
+app.use(log)
+app.use(log)
+app.use(log)
+app.use(log)
+app.use(log)
+app.use(log)
+app.use(log)
+app.use(log)
+app.use(log)
+app.use(log)
+app.use(log)
+app.use(log)
+app.use(log)
+app.use(log)
+app.use(log)
+app.use(log)
+app.use(log)
+app.delete('/notes/:id', async (c) => { await c.env.DB.prepare('DELETE FROM notes WHERE id = ?').bind(c.req.param('id')).run(); return c.json({ ok: true }) })
+export default app
+@@ app h4-two-stars-over-a-folder | unauthenticated-write
+@@ file package.json
+{"type":"module","dependencies":{"hono":"4.13.28"}}
+@@ file src/index.js
+import { Hono } from 'hono'
+import { bearerAuth } from 'hono/bearer-auth'
+import { mount } from 'hono/mount'
+const auth = bearerAuth({ token: process.env.TOKEN })
+const log = async (c, next) => { console.log(c.req.path); await next() }
+const app = new Hono()
+app.use('/api/*/*', auth)
+app.delete('/api/notes/*', async (c) => { await c.env.DB.prepare('DELETE FROM notes').run(); return c.json({ ok: true }) })
+export default app
+@@ app s-two-stars-over-a-longer-path | silent, unauthenticated-write
+@@ file package.json
+{"type":"module","dependencies":{"hono":"4.13.28"}}
+@@ file src/index.js
+import { Hono } from 'hono'
+import { bearerAuth } from 'hono/bearer-auth'
+import { mount } from 'hono/mount'
+const auth = bearerAuth({ token: process.env.TOKEN })
+const log = async (c, next) => { console.log(c.req.path); await next() }
+const app = new Hono()
+app.use('/api/*/*', auth)
+app.delete('/api/notes/:id', async (c) => { await c.env.DB.prepare('DELETE FROM notes WHERE id = ?').bind(c.req.param('id')).run(); return c.json({ ok: true }) })
+export default app
+@@ app h-mounted-guard-is-not-the-outer-one | unauthenticated-write
+@@ file package.json
+{"type":"module","dependencies":{"hono":"5.0.5"}}
+@@ file src/index.js
+import { Hono } from 'hono'
+import { bearerAuth } from 'hono/bearer-auth'
+import { mount } from 'hono/mount'
+const auth = bearerAuth({ token: process.env.TOKEN })
+const log = async (c, next) => { console.log(c.req.path); await next() }
+const old = new Hono()
+old.use('*', auth)
+old.get('/old/x', (c) => c.text('x'))
+const app = new Hono()
+app.all('/old/*', mount(old.fetch, { replaceRequest: false }))
+app.delete('/notes/:id', async (c) => { await c.env.DB.prepare('DELETE FROM notes WHERE id = ?').bind(c.req.param('id')).run(); return c.json({ ok: true }) })
+export default app
+@@ app s-mounted-guard-over-its-own-folder | silent, unauthenticated-write
+@@ file package.json
+{"type":"module","dependencies":{"hono":"5.0.5"}}
+@@ file src/index.js
+import { Hono } from 'hono'
+import { bearerAuth } from 'hono/bearer-auth'
+import { mount } from 'hono/mount'
+const auth = bearerAuth({ token: process.env.TOKEN })
+const log = async (c, next) => { console.log(c.req.path); await next() }
+const old = new Hono()
+old.use('*', auth)
+old.delete('/old/:id', async (c) => { await c.env.DB.prepare('DELETE FROM notes WHERE id = ?').bind(c.req.param('id')).run(); return c.json({ ok: true }) })
+const app = new Hono()
+app.all('/old/*', mount(old.fetch, { replaceRequest: false }))
+export default app
+@@ app h-mounted-for-get-alone | unauthenticated-write
+@@ file package.json
+{"type":"module","dependencies":{"hono":"5.0.5"}}
+@@ file src/index.js
+import { Hono } from 'hono'
+import { bearerAuth } from 'hono/bearer-auth'
+import { mount } from 'hono/mount'
+const auth = bearerAuth({ token: process.env.TOKEN })
+const log = async (c, next) => { console.log(c.req.path); await next() }
+const old = new Hono()
+old.use('*', auth)
+const app = new Hono()
+app.get('/notes/*', mount(old.fetch))
+app.delete('/notes/:id', async (c) => { await c.env.DB.prepare('DELETE FROM notes WHERE id = ?').bind(c.req.param('id')).run(); return c.json({ ok: true }) })
+export default app
+@@ app h-slash-past-the-guard | unauthenticated-write
+@@ file package.json
+{"type":"module","dependencies":{"hono":"5.0.5"}}
+@@ file src/index.js
+import { Hono } from 'hono'
+import { bearerAuth } from 'hono/bearer-auth'
+import { mount } from 'hono/mount'
+const auth = bearerAuth({ token: process.env.TOKEN })
+const log = async (c, next) => { console.log(c.req.path); await next() }
+const old = new Hono()
+old.delete('/', async (c) => { await c.env.DB.prepare('DELETE FROM notes').run(); return c.json({ ok: true }) })
+const app = new Hono()
+app.use('/purge', auth)
+app.all('/purge/*', mount(old.fetch))
+export default app
+@@ app s-guard-over-the-mount | silent, unauthenticated-write
+@@ file package.json
+{"type":"module","dependencies":{"hono":"5.0.5"}}
+@@ file src/index.js
+import { Hono } from 'hono'
+import { bearerAuth } from 'hono/bearer-auth'
+import { mount } from 'hono/mount'
+const auth = bearerAuth({ token: process.env.TOKEN })
+const log = async (c, next) => { console.log(c.req.path); await next() }
+const old = new Hono()
+old.delete('/', async (c) => { await c.env.DB.prepare('DELETE FROM notes').run(); return c.json({ ok: true }) })
+const app = new Hono()
+app.use('/purge/*', auth)
+app.all('/purge/*', mount(old.fetch))
+export default app
+@@ app h-mounted-at-one-path | unauthenticated-write
+@@ file package.json
+{"type":"module","dependencies":{"hono":"5.0.5"}}
+@@ file src/index.js
+import { Hono } from 'hono'
+import { bearerAuth } from 'hono/bearer-auth'
+import { mount } from 'hono/mount'
+const auth = bearerAuth({ token: process.env.TOKEN })
+const log = async (c, next) => { console.log(c.req.path); await next() }
+const old = new Hono()
+old.delete('/', async (c) => { await c.env.DB.prepare('DELETE FROM notes').run(); return c.json({ ok: true }) })
+const app = new Hono()
+app.all('/purge', mount(old.fetch))
+export default app
+@@ app h-on-no-method-moves-the-path | unauthenticated-write
+@@ file package.json
+{"type":"module","dependencies":{"hono":"5.0.5"}}
+@@ file src/index.js
+import { Hono } from 'hono'
+import { bearerAuth } from 'hono/bearer-auth'
+import { mount } from 'hono/mount'
+const auth = bearerAuth({ token: process.env.TOKEN })
+const log = async (c, next) => { console.log(c.req.path); await next() }
+const app = new Hono()
+app.use('/admin/*', auth)
+app.get('/admin/a', (c) => c.text('a')).on([], '/open/:id', (c) => c.text('b')).delete(async (c) => { await c.env.DB.prepare('DELETE FROM notes WHERE id = ?').bind(c.req.param('id')).run(); return c.json({ ok: true }) })
+export default app
