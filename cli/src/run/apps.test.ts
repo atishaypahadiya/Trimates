@@ -189,6 +189,13 @@ describe('what Trimates will run', () => {
     expect(found.skipped.map((x) => x.why)).toContain('it installs with Bun, which Trimates does not run in the VM yet');
   });
 
+  it("installs only the app's part of a Yarn 4 workspace, with the root's, from the lockfile", () => {
+    const files = { 'package.json': JSON.stringify({ name: 'mono', private: true, workspaces: ['packages/*'], packageManager: 'yarn@4.18.1' }), 'yarn.lock': '', '.yarnrc.yml': '', 'packages/front/package.json': pkg({ name: 'front', scripts: { dev: 'vite' }, dependencies: { vite: '^6' } }), 'packages/front/index.html': '' };
+    expect(only(findApps(repo(files), '', {})).install).toBe('YARN_ENABLE_IMMUTABLE_INSTALLS=true corepack yarn workspaces focus front mono');
+    const alone = { 'package.json': pkg({ name: 'one', scripts: { dev: 'vite' }, dependencies: { vite: '^6' } }), 'index.html': '', 'yarn.lock': '', '.yarnrc.yml': '' };
+    expect(only(findApps(repo(alone), '', {})).install).toBe('corepack yarn install --immutable');
+  });
+
   it("installs with --legacy-peer-deps only where the repository's own CI, Dockerfile or README does", () => {
     const app = { 'package.json': pkg({ scripts: { start: 'node .' }, dependencies: { express: '^4' } }), 'package-lock.json': '{}' };
     expect(only(findApps(repo(app), '', {})).install).toBe('npm ci');

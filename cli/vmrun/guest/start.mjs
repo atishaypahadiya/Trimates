@@ -68,7 +68,9 @@ export function needFrom(log, services) {
   const network = has(/\b(?:ENOTFOUND|EAI_AGAIN|getaddrinfo)\b/);
   if (network) return 'it reached for the internet while starting, and the VM is cut off from it once the app runs';
   // systemd's own lines about the unit say only that it stopped, never why.
-  const err = [...lines].reverse().find((l) => /\b(?:error|fatal|exception|failed)\b/i.test(l) && !l.startsWith('trimates-app.service: '));
+  // Nor do a package manager's own lines about the script it ran: the app's line is the one before them.
+  const wrapper = /ELIFECYCLE|Command failed with exit code|^npm error (?:code|path|command|workdir|A complete log)|^npm ERR! |^error Command failed|YN0000: /;
+  const err = [...lines].reverse().find((l) => /\b(?:error|fatal|exception|failed)\b/i.test(l) && !l.startsWith('trimates-app.service: ') && !wrapper.test(l));
   return err ? cut(err) : undefined;
 }
 

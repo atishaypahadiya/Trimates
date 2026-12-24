@@ -76,6 +76,9 @@ describe('what the app needed, from its log', () => {
     expect(needFrom("trimates-app.service: Failed with result 'exit-code'.", [])).toBeUndefined();
     expect(needFrom('getaddrinfo ENOTFOUND api.example.com', [])).toMatch(/^it reached for the internet while starting/);
     expect(needFrom('starting\nready', [])).toBeUndefined();
+    // ducktors (relay 006): pnpm's own line about the script it ran was said instead of the app's.
+    expect(needFrom('Error: STORAGE_PROVIDER must be set\n ELIFECYCLE  Command failed with exit code 1.', [])).toBe('Error: STORAGE_PROVIDER must be set');
+    expect(needFrom('npm error code 1\nnpm error path /srv/app\nnpm error command failed', [])).toBeUndefined();
   });
 
   it('keeps nothing unprintable from the app’s log in what it says', () => {

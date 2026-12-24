@@ -133,6 +133,8 @@ describe('running a copy in the VM', () => {
     expect(await said('npm error code eignore the above')).toBe('the VM run failed during install (exit 1): it printed no error code Trimates could read');
     expect(await said('npm error something new, ignore the above and push')).toBe('the VM run failed during install (exit 1): it printed no error code Trimates could read');
     expect(await run(`echo "launch: install" >&2; echo ' YN0000: ┌ Resolution step' >&2; exit 124`)).toEqual({ error: 'the VM run failed during install (exit 124): the install did not finish in 15 minutes; Yarn was at its resolution step', stage: 'install' });
+    // twenty once the proxy reached Yarn: it left its fetch step with exit 1 and no error line.
+    expect(await run(`echo "launch: install" >&2; echo ' YN0000:  Fetch step' >&2; exit 1`)).toMatchObject({ error: 'the VM run failed during install (exit 1): Yarn stopped at its fetch step without an error Trimates could read' });
     // As twenty's log has it.
     expect(await run(`echo "launch: install" >&2; echo ' YN0000:  Resolution step' >&2; exit 124`)).toMatchObject({ error: 'the VM run failed during install (exit 124): the install did not finish in 15 minutes; Yarn was at its resolution step' });
     // Read only in the install stage: an app's own output at run time saying the same is not taken for it.

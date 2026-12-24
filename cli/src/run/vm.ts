@@ -149,7 +149,10 @@ function installLast(lines: string[], code: number | null): string {
   }
   const codes = install.flatMap((l) => /^npm error code (E[A-Z0-9_]{2,30})$|^\s*(ERR_PNPM_[A-Z_]{3,60})\b|^\W*(YN\d{4}): /.exec(l)?.slice(1).filter(Boolean) ?? []);
   const last = codes.findLast((c) => c !== 'YN0000');
-  if (!last) return 'it printed no error code Trimates could read';
+  if (!last) {
+    const step = install.map((l) => YARN_STEPS.find((s) => new RegExp(`^\\W*YN0000: \\W*${s}$`).test(l.trim()))).findLast(Boolean);
+    return step ? `Yarn stopped at its ${step.toLowerCase()} without an error Trimates could read` : 'it printed no error code Trimates could read';
+  }
   // An uppercase word can still carry a message: only codes the tools really use are named.
   return KNOWN_CODES.has(last) || /^YN\d{4}$/.test(last) ? `it stopped with ${last}, which Trimates does not explain yet` : 'it stopped with an error code Trimates does not know';
 }

@@ -842,7 +842,12 @@ export function findApps(root: string, scope: string, saved: Record<string, stri
     const egress = new Set(inst.egress);
     for (const d of [...all, ...(installPkg?.all ?? [])]) if (KNOWN_HOSTS[d]) egress.add(KNOWN_HOSTS[d]!);
 
-    const safeName = pkg?.name && /^(?:@[\w.-]+\/)?[\w.-]{1,214}$/.test(pkg.name) ? pkg.name : posix.basename(dir || repo.top);
+    const named = (p: Pkg | undefined) => (p?.name && /^(?:@[\w.-]+\/)?[\w.-]{1,214}$/.test(p.name) ? p.name : undefined);
+    const safeName = named(pkg) ?? posix.basename(dir || repo.top);
+    // A Yarn 4 workspace installs only the app's part of it, with the root's: twenty's whole install of 19
+    // workspaces did not finish in the VM. Still from the lockfile, as --immutable would.
+    const focus = inst.install === 'corepack yarn install --immutable' && dir !== installDir && named(pkg) ? [named(pkg), named(installPkg)].filter(Boolean).join(' ') : undefined;
+    const install = focus ? `YARN_ENABLE_IMMUTABLE_INSTALLS=true corepack yarn workspaces focus ${focus}` : inst.install;
     const byName = (a: EnvVar, b: EnvVar) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
     found.apps.push({
       dir,
@@ -850,7 +855,7 @@ export function findApps(root: string, scope: string, saved: Record<string, stri
       runtime: worker ? 'worker' : 'node',
       ...(framework ? { framework } : {}),
       installDir,
-      ...(inst.install ? { install: inst.install } : {}),
+      ...(install ? { install } : {}),
       ...(started.build ? { build: started.build } : {}),
       start: started.start,
       ...(started.text !== started.start ? { runs: started.text } : {}),
