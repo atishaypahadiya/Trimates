@@ -114,20 +114,21 @@ const INSTALL_FAILURES: [RegExp, string][] = [
   [/Permission denied \(publickey\)|Please make sure you have the correct access rights|Host key verification failed/, 'a dependency is installed from a git repository over ssh, which needs a key the VM does not have; depend on a published version or an https address'],
 ];
 
+const MISSING_KNOWN = new Set(['pnpm', 'yarn', 'bun', 'deno', 'npx', 'python', 'python3', 'make', 'gcc', 'g++', 'git', 'docker', 'java', 'go', 'cargo', 'turbo', 'nx', 'lerna', 'husky', 'prisma']);
 // Kept with NODE_VERSION in vmrun/guest/guest.sh.
 const VM_NODE = '22';
-// What only part of a line can say, in Trimates' words around the part that is a plain name.
-const PLAIN = /^[\w@+./-]{1,160}$/;
 function installSaid(install: string[]): string | undefined {
   const known = INSTALL_FAILURES.find(([re]) => install.some((l) => re.test(l)))?.[1];
   if (known) return known;
   for (const l of install) {
     const node = /Node version v(\d{1,3})\.[\d.]{1,20} doesn't match the required version, please use ([~^>=<]{0,2}\d{1,3}(?:\.\d{1,5}){0,2})$/.exec(l) ?? /^npm warn EBADENGINE {1,3}required: \{ node: '([~^>=<]{0,2}\d{1,3}(?:\.\d{1,5}){0,2})' \},?$/.exec(l);
     if (node) return `it needs Node ${node.at(-1)}, and the VM runs Node ${VM_NODE}`;
-    const ts = /^(\S{1,160}\.[cm]?tsx?)\((\d{1,7}),\d{1,5}\): error (TS\d{1,5}):/.exec(l);
-    if (ts && PLAIN.test(ts[1]!) && !ts[1]!.includes('..')) return `the project's own build does not type-check (${ts[1]}:${ts[2]}, ${ts[3]}); fix that error and run again`;
+    // A file's path and a command's name are the repository's own words, so neither is passed on: only the
+    // TypeScript code, and a command Trimates knows by name.
+    const ts = /^\S{1,160}\.[cm]?tsx?\(\d{1,7},\d{1,5}\): error (TS\d{1,5}):/.exec(l);
+    if (ts) return `the project's own build does not type-check (${ts[1]}); run its build to see where, fix that error and run again`;
     const missing = /^(?:sh: \d+: |bash: (?:line \d+: )?)?([\w.-]{1,40}): (?:command )?not found$/.exec(l)?.[1];
-    if (missing) return `a script of the install runs ${missing}, which is not installed in the VM`;
+    if (missing) return `a script of the install runs ${MISSING_KNOWN.has(missing) ? missing : 'a command'} that is not installed in the VM`;
   }
   return undefined;
 }
