@@ -163,7 +163,7 @@ async function fixerFor(input: Record<string, unknown>, root: string, id: string
     return { agent: 'own', brain: talker.brain, name: talker.name, who, branch: `trimates/kerckhoffs/${id}`, patches: join(ctx.agents.trimatesHome, 'runs', id, 'patches'), instead: name };
   }
   const same = agent ? undefined : ctx.agents.same?.();
-  if (same?.kind === 'talks-only') return `${same.name} is a local model: it talks, but Trimates does not let it write fixes. Tell the user that fixing needs something stronger: Claude Code, a ChatGPT plan or an API key with /model, or a coding agent with /agent. A report-only run needs none of these.`;
+  if (same?.kind === 'talks-only') return `${same.name} is a local model: it talks, but Trimates does not let it write fixes. Tell the user that fixing needs something stronger: ${ctx.agents.off?.('claude') ? '' : 'Claude Code, '}a ChatGPT plan or an API key with /model, or a coding agent with /agent. A report-only run needs none of these.`;
   if (same?.kind === 'agent') agent = same.agent;
   if (same?.kind === 'brain') {
     const who = gitIdentity(root, ctx.home);

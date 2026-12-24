@@ -919,9 +919,17 @@ describe('start_run fixing what it proves', { timeout: 60_000 }, () => {
     const b = fixSetup(plan);
     b.ctx.agents!.chosen = () => undefined;
     b.ctx.agents!.same = () => ({ kind: 'talks-only', name: 'qwen3' });
-    expect((await start(b.ctx, { inspectors: ['kerckhoffs'], fix: true })).forModel).toContain('qwen3 is a local model: it talks, but Trimates does not let it write fixes');
+    expect((await start(b.ctx, { inspectors: ['kerckhoffs'], fix: true })).forModel).toContain('qwen3 is a local model: it talks, but Trimates does not let it write fixes. Tell the user that fixing needs something stronger: Claude Code, a ChatGPT plan or an API key with /model');
     expect(b.asked).toHaveLength(0);
     expect(b.fakes.calls()).toEqual([]);
+    // With Claude Code off, the model is not told to offer it.
+    const c = fixSetup(plan);
+    c.ctx.agents!.chosen = () => undefined;
+    c.ctx.agents!.same = () => ({ kind: 'talks-only', name: 'qwen3' });
+    c.ctx.agents!.off = (id) => (id === 'claude' ? 'Claude Code is turned off in this version of Trimates.' : undefined);
+    const off = (await start(c.ctx, { inspectors: ['kerckhoffs'], fix: true })).forModel;
+    expect(off).toContain('Tell the user that fixing needs something stronger: a ChatGPT plan or an API key with /model, or a coding agent with /agent.');
+    expect(off).not.toContain('Claude Code');
   });
 
   // One switch turns Claude Code off: the saved choice stays, the question says so before anything runs, and the
