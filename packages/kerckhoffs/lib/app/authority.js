@@ -67,7 +67,7 @@ function allowed(s, flag, depth = 0) {
   return ['null', 'undefined', 'void', 'never'].includes(s.type) ? 'plain' : 'more';
 }
 // Where the caller's own object is a part of the account.
-const NESTS = /^(?:data|create|claims|app_?metadata)$/i;
+const NESTS = /^(?:data|create|(?:custom_?)?claims|(?:app|public|private)_?metadata)$/i;
 const named = (k) => FLAG.test(words(k).join('_'));
 
 // The rights in a row and in what is nested in it (data: { role }). Nothing
@@ -82,7 +82,7 @@ function ofRow(v, ask, set = new Set(), depth = 0) {
     if (q.k === 'arr') return [...q.items.flatMap((i) => ofRow(i, ask, set, depth + 1)), ...(q.open && !q.items.length ? ['unknown'] : [])];
     if (q.k === 'obj') {
       const own = new Set([...set, ...q.props.keys()]);
-      return [...[...q.props].flatMap(([k, w]) => (carries(k) ? [weighed(w, named(k), ask)] : alts(settled(w)).some((o) => ['obj', 'arr'].includes(settled(o.v).k)) || NESTS.test(k) && ask.input(w) ? ofRow(w, ask, new Set(), depth + 1) : [])), ...q.spread.flatMap((s) => { const all = ofRow(s, ask, own, depth + 1); return settled(s).k === 'any' && !all.length && ofRow(s, ask, set, depth + 1).some((said) => said !== 'plain') ? ['unknown'] : all; })];
+      return [...[...q.props].flatMap(([k, w]) => (carries(k) ? [weighed(w, named(k), ask)] : alts(settled(w)).some((o) => ['obj', 'arr'].includes(settled(o.v).k)) || NESTS.test(k) && ask.input(w) ? ofRow(w, ask, new Set(), depth + 1) : [])), ...q.spread.flatMap((s) => { const all = ofRow(s, ask, own, depth + 1); return settled(s).k === 'any' && ofRow(s, ask, set, depth + 1).some((said) => said !== 'plain') ? [...all, 'unknown'] : all; })];
     }
     const s = q.schema;
     if (s?.type === 'object' && !s.open && s.extra !== 'loose') return [...s.fields].filter(([k]) => carries(k) && !set.has(k)).map(([k, w]) => allowed(schemaOf(w), named(k)));

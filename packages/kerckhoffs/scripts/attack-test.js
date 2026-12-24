@@ -6,8 +6,10 @@
 //   @@ app <name> | <expected>
 //   @@ file <path> [= <id>]        its text follows, or is the shared one
 //
-// <expected> is the check that must report it; "<check>, not judged" when
-// the most that can truly be said is that the route was not judged; "silent"
+// <expected> is the check that must report it, "<check>, problem" as an error or
+// a warning, "<check>, by hand" as something to look at and no more; "<check>, not
+// judged" when the most that can truly be said is that the route was not judged;
+// "<check>, <check>" where both must; "silent"
 // for no finding of any check here, "silent, <check>" for none of that one, or
 // "silent, read" for none and nothing left unjudged.
 //
@@ -57,10 +59,12 @@ function run({ name, want, files }, dir) {
   const real = new Set(findings.filter((f) => !f.kerckhoffs?.notJudged).map((f) => f.check));
   const open = new Set(findings.filter((f) => f.kerckhoffs?.notJudged).map((f) => f.check));
   const [check, more] = want.split(', ');
-  const holds = check === 'silent' ? more === 'read' ? !real.size && !open.size : !(more ? real.has(more) : real.size) : more ? real.has(check) || open.has(check) : real.has(check);
+  const levels = new Set(findings.filter((f) => f.check === check && !f.kerckhoffs?.notJudged).map((f) => (f.severity === 'info' ? 'by hand' : 'problem')));
+  const as = { problem: () => levels.has('problem'), 'by hand': () => levels.has('by hand') && !levels.has('problem'), 'not judged': () => open.has(check) && !real.has(check) };
+  const holds = check === 'silent' ? more === 'read' ? !real.size && !open.size : !(more ? real.has(more) : real.size) : more ? (as[more] ?? (() => real.has(check) && real.has(more)))() : real.has(check);
   const [stopped] = reason.match(/[\w+-]+: stopped by an error.*/) ?? [];
   if (stopped) return `${name}: ${stopped}`;
-  return holds ? null : `${name}: expected ${want}, got ${[...real].join(', ') || 'nothing'}${open.has(check) ? ', not judged' : ''}`;
+  return holds ? null : `${name}: expected ${want}, got ${[...real].join(', ') || 'nothing'}${levels.size ? ` (${[...levels].join(', ')})` : ''}${open.has(check) ? ', not judged' : ''}`;
 }
 
 const all = readdirSync(FROM).filter((f) => f.endsWith('.txt')).sort()

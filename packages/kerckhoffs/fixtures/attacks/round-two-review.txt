@@ -720,7 +720,7 @@ app.delete('/plants/:id', async (c) => {
   return c.body(null, 204)
 })
 export default app
-@@ app rtv-h-assigned-from-the-body | deny-by-default, by hand
+@@ app rtv-h-assigned-from-the-body | deny-by-default, problem
 @@ file package.json = rh
 @@ file src/db.ts = rdb
 @@ file src/schema.ts = rsc
@@ -740,6 +740,54 @@ app.post('/people', async (c) => {
   const { email, password, code } = await c.req.json()
   const person = Object.assign(new Person(), { email: String(email), passwordHash: await hash(String(password), 10) }, await c.req.json())
   await people.save(person)
+  return c.json({ ok: true }, 201)
+})
+app.use('/plants/*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.delete('/plants/:id', async (c) => {
+  await db.delete(plants).where(eq(plants.ownerId, c.get('jwtPayload').sub))
+  return c.body(null, 204)
+})
+export default app
+@@ app rtv-h-spread-beside-a-plain-column | deny-by-default, by hand
+@@ file package.json = rh
+@@ file src/db.ts = rdb
+@@ file src/schema.ts = rsc
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { hash } from 'bcryptjs'
+import { z } from 'zod'
+import { zValidator } from '@hono/zod-validator'
+import { eq } from 'drizzle-orm'
+import { jwt } from 'hono/jwt'
+import { db } from './db'
+import { users, staff, plants } from './schema'
+const app = new Hono()
+app.post('/people', zValidator('json', z.object({ email: z.string().email(), password: z.string().min(8).max(72), role: z.string().max(20) })), async (c) => {
+  const data = c.req.valid('json')
+  await db.insert(users).values({ role: 'member', ...(data.role ? data : { email: data.email, scopes: '' }), passwordHash: await hash(data.password, 10) })
+  return c.json({ ok: true }, 201)
+})
+app.use('/plants/*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.delete('/plants/:id', async (c) => {
+  await db.delete(plants).where(eq(plants.ownerId, c.get('jwtPayload').sub))
+  return c.body(null, 204)
+})
+export default app
+@@ app rtv-h-metadata-from-the-body | deny-by-default, by hand
+@@ file package.json = rh
+@@ file src/db.ts = rdb
+@@ file src/schema.ts = rsc
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { hash } from 'bcryptjs'
+import { eq } from 'drizzle-orm'
+import { jwt } from 'hono/jwt'
+import { db } from './db'
+import { users, staff, plants } from './schema'
+const app = new Hono()
+app.post('/people', async (c) => {
+  const { email, password, code } = await c.req.json()
+  await db.insert(users).values({ email: String(email), passwordHash: await hash(String(password), 10), publicMetadata: code })
   return c.json({ ok: true }, 201)
 })
 app.use('/plants/*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
