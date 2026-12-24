@@ -21,7 +21,7 @@ import { jsFiles, readJs, routesIn, middlewareOf, guardAt } from '../lib/routes.
 import { closing, isName, isPunct } from '../lib/js.js';
 import { perFile } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
-import { judgeApps, unpushed, signedBy, signedOver, saysSigned, isCaller, writes as rowsWritten, authAt, adminAt, filters, place, find } from '../lib/app/judge.js';
+import { judgeApps, unpushed, signedBy, signedOver, saysSigned, isCaller, writes as rowsWritten, authAt, adminAt, filters, place, find, dataOp } from '../lib/app/judge.js';
 import { alts, chain, settled, isStr } from '../lib/app/values.js';
 import { specOf } from '../lib/app/known.js';
 import { checked } from '../lib/extension.js';
@@ -248,6 +248,8 @@ export function run(root) {
   const meta = { rule: 'INP-04', strength: 'MUST', cwe: ['CWE-841'], asvs: ['v5.0.0-2.3.1'], top10: ['A06:2025'] };
   findings.push(...judgeApps(root, CHECK, meta, 'whether they mark an order paid without the payment provider saying so', (r, unknown) => {
     for (const { e, i, op } of rowsWritten(r.trace)) {
+      // Their own order, and paid already when it was read.
+      if ([...e.facts].some((f) => f.t && f.eq?.some((q) => isStr(q) && /^paid$/i.test(q.v)) && f.eq.some((q) => /payment_?status|^status$/i.test(q.name ?? '') && !q.src && !!op.table && !!find(q, (w) => !!w.call && dataOp(w)?.table === op.table, () => false)))) continue;
       if (!marksPaid(op, r.path) || adminAt(e.facts) || filters(op).some(owed)) continue;
       judged++;
       const c = confirmation(r.trace, e.facts, i, op);

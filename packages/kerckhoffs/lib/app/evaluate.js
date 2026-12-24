@@ -54,6 +54,7 @@ const leftOver = (v) => {
 const SERVES = /^(?:@modelcontextprotocol\/|@hono\/mcp|mcp-handler|fastmcp|graphql-yoga|@apollo\/server|@hono\/graphql-server|graphql(?:\/|$)|@graphql-tools\/|@as-integrations\/)/;
 const functionsIn = (v, depth = 0) => { const s = settled(v); return s?.k === 'fn' ? [s] : depth > 5 ? [] : s?.k === 'obj' ? [...s.props.values()].flatMap((w) => functionsIn(w, depth + 1)) : s?.k === 'arr' ? s.items.flatMap((w) => functionsIn(w, depth + 1)) : []; };
 const fromCaller = reaches((v) => !!v.src);
+const hasSource = reaches((v) => !!v.src);
 // A field's name; a symbol is one by itself.
 const nameOf = (key) => (key.k === 'c' ? String(key.v) : key.symbol ?? null);
 let scopes = 0;
@@ -379,7 +380,17 @@ export class Evaluator {
   exec(s, env) {
     this.tick(s);
     switch (s.type) {
-      case 'ExpressionStatement': this.expr(s.expression, env); return null;
+      case 'ExpressionStatement': {
+        const n = bare(s.expression);
+        const [from, was] = [this.trace?.events.length, this.trace?.raised?.length ?? 0];
+        const v = this.expr(s.expression, env);
+        // check(url), not waited for: what it throws stops nothing here.
+        if (this.trace && v?.k === 'p' && n.type === 'CallExpression') {
+          for (const e of this.trace.events.slice(from)) if (e.type === 'throw') e.adrift = true;
+          for (const r of (this.trace.raised ?? []).slice(was)) r.lost ??= this.trace.events.length;
+        }
+        return null;
+      }
       case 'VariableDeclaration': this.declare(s, env); return null;
       case 'FunctionDeclaration': if (!env.vars.has(s.id.name)) env.vars.set(s.id.name, { v: this.fn(s, env) }); return null;
       case 'ClassDeclaration': this.bindName(env, s.id.name, this.klass(s, env)); return null;
@@ -518,7 +529,7 @@ export class Evaluator {
       }
       case 'ArrayPattern': p.elements.forEach((e, i) => {
         if (!e) return;
-        if (e.type === 'RestElement') this.bind(e.argument, v.k === 'arr' ? arr(v.items.slice(i), v.open) : x({ name: '...', deps: [v] }), env, assign);
+        if (e.type === 'RestElement') this.bind(e.argument, v.k === 'arr' ? arr(v.items.slice(i), v.open) : v.src ? x({ ...v, id: undefined, memo: undefined, props: undefined, name: '...' }) : x({ name: '...', deps: [v] }), env, assign);
         else this.bind(e, this.member(v, con(i), e), env, assign);
       }); return;
       case 'RestElement': this.bind(p.argument, v, env, assign); return;
@@ -594,7 +605,7 @@ export class Evaluator {
     const each = s.type === 'ForInStatement' ? x({ name: 'key', deps: [v] }) : this.element(v);
     let kept = null;
     const r = this.perhaps(f, () => { const q = one(each); if (!q && !f.breaks?.length) kept = this.facts; return q?.done === 'return' ? q : null; }, `${this.label(s.right)}, a loop`);
-    if (kept && !f.breaks?.length && each.k === 'x') { const held = [...kept].filter((q) => !before.has(q.key)); this.facts = union(this.facts, [...held.filter(ofEach), ...(held.length && this.trace ? [fact({ is: 'each', how: `each:${idOf(v)}:${held.map((q) => q.key).join()}`, list: v, held })] : [])]); }
+    if (kept && !f.breaks?.length && (each.k === 'x' || each.pair)) { const held = [...kept].filter((q) => !before.has(q.key)); this.facts = union(this.facts, [...held.filter(ofEach), ...(held.length && this.trace ? [fact({ is: 'each', how: `each:${idOf(v)}:${held.map((q) => q.key).join()}`, list: v, held })] : [])]); }
     return r;
   }
 
@@ -609,6 +620,8 @@ export class Evaluator {
   element(v) {
     if (v.k === 'arr') { const all = v.items.map((i) => (i.spreadOf ? this.element(i.spreadOf) : i)); return all.length ? any(all.map((i) => ({ v: i, facts: NONE }))) : v.open ? x({ name: '[]', deps: [v] }) : UNDEF; }
     if (v.k === 'x' && v.each) return v.each;
+    // for (const [i, line] of body.lines.entries())
+    if (v.name === 'entries' && v.recv?.src?.in === 'body' && v.recv.src.path.length) return Object.assign(arr([x({ name: 'index' }), this.element(v.recv)]), { pair: true });
     if (v.k === 'map') { const all = [...(v.pairs ?? []).map((p) => (v.set ? p.items[0] : p)), ...[...v.map].map(([k, w]) => (v.set ? ofKey(k) : arr([ofKey(k), w]))), ...(v.of ? [this.element(v.of)] : [])]; return all.length ? any(all.map((i) => ({ v: i, facts: NONE }))) : x({ name: '[]', deps: v.of ? [v.of] : [] }); }
     if (v.k === 'any') return any(v.alts.map((a) => ({ v: this.element(a.v), facts: a.facts })));
     if (v.list) return any([{ v: this.element(v.list), facts: v.holding ?? NONE }]);
@@ -639,9 +652,14 @@ export class Evaluator {
         // Cut short: what it counts is somewhere past what was seen.
         const cut = !t.F && long(n);
         if (cut) this.uncount(start);
-        const done = this.perhaps(f, () => { this.facts = union(this.facts, t.T); t.onT?.(); const r = this.pass(f, s.body, e); if (s.update && !r) this.expr(s.update, e); return r?.done === 'return' ? r : null; }, this.label(s.test ?? s));
+        const over = this.trace && n === 0 && this.goesOver(s, e);
+        if (this.trace && over?.times) this.trace.counts = [...(this.trace.counts ?? []), { index: this.trace.events.length, v: over.times, facts: this.facts, node: s }];
+        const before = this.facts;
+        let kept = null;
+        const done = this.perhaps(f, () => { this.facts = union(this.facts, t.T); t.onT?.(); const r = this.pass(f, s.body, e); if (!r && !f.breaks?.length) kept = this.facts; if (s.update && !r) this.expr(s.update, e); return r?.done === 'return' ? r : null; }, this.label(s.test ?? s));
         if (cut) this.uncount(start);
-        if (t.F && !f.breaks?.length) this.facts = union(this.facts, t.F);
+        if (over?.list && kept && !f.breaks?.length) { const held = [...kept].filter((q) => !before.has(q.key) && !t.T.has?.(q.key)); if (held.length) this.facts = union(this.facts, [...held.filter(ofEach), fact({ is: 'each', how: `each:${idOf(over.list)}:${held.map((q) => q.key).join()}`, list: over.list, held })]); }
+        if (t.F && !over && !f.breaks?.length) this.facts = union(this.facts, t.F);
         return done;
       }
       const r = this.pass(f, s.body, e);
@@ -653,6 +671,16 @@ export class Evaluator {
       // while (true) with a break in a branch: one pass says what it does.
       if (!s.update && t.T && n >= 1 && (forever || this.trail.length === had) && truth(this.expr(s.test ?? { type: 'BooleanLiteral', value: true }, e)) === true) return this.endLoop(f, start, null);
     }
+  }
+
+  // for (let i = 0; i < rooms.length; i++): the list it goes through, with i
+  // any place in it; or for (...; i < quantity; ...), how often it goes round.
+  goesOver(s, env) {
+    const n = s.test && bare(s.test);
+    if (s.type !== 'ForStatement' || n.type !== 'BinaryExpression' || !/^<=?$/.test(n.operator) || n.left.type !== 'Identifier' || !isZero(env.vars.get(n.left.name)?.v)) return null;
+    const upto = settled(this.expr(n.right, env));
+    if (n.operator === '<' && upto.name === 'length' && upto.recv?.k === 'x' && upto.recv.src) { env.vars.get(n.left.name).v = x({ name: 'index' }); return { list: upto.recv }; }
+    return upto.k === 'x' ? { times: upto } : null;
   }
 
   switchOn(s, env) {
@@ -768,7 +796,12 @@ export class Evaluator {
       const bon = and ? b.T : b.F;
       const boff = and ? b.F : b.T;
       const both = bon && union(on, bon);
-      const other = off && boff ? meet(union(facts, off), union(facts, union(on, boff))) : off ?? (boff && union(on, boff));
+      let other = off && boff ? meet(union(facts, off), union(facts, union(on, boff))) : off ?? (boff && union(on, boff));
+      // Sent and found good, or not sent: never that somebody was let in.
+      if (this.trace && off && boff) {
+        const sent = [...on].map((f) => (f.v && f.t ? f.v : f.eq && !f.t && f.eq.find((v) => v.k === 'c' && (v.v === null || v.v === undefined || v.v === '')) ? f.eq.find((v) => v.k !== 'c') : null)).find((v) => ['body', 'query', 'param'].includes(v?.src?.in));
+        if (sent) other = union(other, [...boff].filter((f) => (f.eq ?? [f.v]).some((v) => v && [...within(v)].includes(sent))).map((f) => fact({ is: 'there', how: `there:${f.key}`, held: f })));
+      }
       const enter = () => { (and ? a.onT : a.onF)?.(); (and ? b.onT : b.onF)?.(); };
       return and ? { T: both, F: other, onT: enter } : { T: other, F: both, onF: enter };
     }
@@ -1257,7 +1290,12 @@ export class Evaluator {
       if (k !== null && /^\d+$/.test(k) && Number(k) <= 256) { items[Number(k)] = v; this.field(o, 'items', Array.from(items, (i) => i ?? UNDEF)); } else if (k !== 'length') { this.field(o, 'items', [...items, v]); this.field(o, 'open', true); }
       return;
     }
-    if (k === null && o.k === 'x' && o.made) { if (!o.props) o.props = new Map(); this.put(o.props, '[]', v); return; }
+    if (k === null && o.k === 'x' && (o.made || this.trace && !o.src && !o.cred && !o.store && !o.env && !o.stream)) {
+      if (!o.props) o.props = new Map();
+      this.put(o.props, '[]', v);
+      if (this.trace && !o.made) this.emit('field', node, { on: o, v, by: key });
+      return;
+    }
     if (k !== null && ['x', 'fn', 'nat', 'cls', 'app', 'ctx'].includes(o.k)) { if (!o.props) o.props = new Map(); this.put(o.props, k, v); this.emit(o.src ? 'set' : 'field', node, { on: o, key: k, v }); }
   }
 
@@ -1347,6 +1385,11 @@ export class Evaluator {
       return x({ name: '[]', recv: o, deps: [key], src: o.src ? { ...o.src, path: [...o.src.path, '*'], omit: undefined } : undefined, schema: undefined, pick: key });
     }
     if (o.memo?.has(k)) return o.memo.get(k);
+    // A row that a write gives back holds what was just written.
+    const wrote = this.trace && !o.src && (o.call || /^(?:\d+|\[\]|rows)$/.test(o.name ?? '')) ? chain(o).findLast((l) => l.args?.length && /^(?:values|create|insert|insertOne|save|upsert|set)$/.test(l.name ?? '')) : null;
+    const row = wrote && settled(wrote.args[0]);
+    const kept = row?.k === 'obj' ? (row.props.get('data')?.k === 'obj' ? row.props.get('data') : row).props.get(k) : null;
+    if (kept && hasSource(kept)) { const v = x({ name: k, recv: o, deps: [settled(kept)] }); (o.memo ??= new Map()).set(k, v); return v; }
     if (o.name === 'globalThis' && o.always && !o.recv) return this.name(k, new Env(null));
     const m = methodOf(this, o, k);
     if (m) return m;
@@ -1434,7 +1477,7 @@ export class Evaluator {
     if (this.trace && f.name === 'rollback' && !args.length && f.recv?.inside) throw new Thrown(x({ name: 'TransactionRollbackError', err: true, ...this.at(node) }));
     if (this.trace && fns.length === 1 && (/^\$?transaction$/.test(f.name ?? '') || f.name === 'execute' && f.recv?.name === 'transaction' || f.name === 'startSpan' && /sentry/.test(specOf(v) ?? '')) && !/sqlite/.test(specOf(v) ?? '')) return this.transacted(v, fns[0], f);
     for (const g of fns) {
-      this.ways([{ facts: [fact({ is: 'within', how: `within:${idOf(v)}`, call: v })], run: () => { results.push(settled(this.enter(g, g.node.params.map((p, i) => works && i === 0 && args[0] !== g ? this.element(args[0]) : x({ name: p.name ?? 'argument', ...(/^err(?:or)?$/i.test(p.name ?? '') ? { err: true } : {}), param: i, recv: undefined, deps: [f.recv ?? v, ...(i === 0 && /map|each|filter|all|queue|batch|parallel|limit/i.test(`${f.name ?? ''} ${f.ext?.spec ?? ''}`) ? args.filter((a) => a.k === 'arr' || a.k === 'x' && [...within(a)].some((w) => w.src)) : [])], from: f, ...(f.err && i === 0 ? { err: true } : {}) })), node))); return null; } }, { run: null }], 'a callback');
+      this.ways([{ facts: [fact({ is: 'within', how: `within:${idOf(v)}`, call: v })], run: () => { results.push(settled(this.enter(g, g.node.params.map((p, i) => works && i === 0 && args[0] !== g ? this.element(args[0]) : x({ name: p.name ?? 'argument', ...(/^err(?:or)?$/i.test(p.name ?? '') || i === 0 && (f.name === 'on' && isStr(args[0]) && args[0].v === 'error' || g.node.params.length > 1 && g === args.at(-1) && /^(?:e|er|ex|failure)$/.test(p.name ?? '')) ? { err: true } : {}), param: i, recv: undefined, ...(f.name === 'onConflict' ? { from: f } : {}), deps: [f.recv ?? v, ...(i === 0 && /map|each|filter|all|queue|batch|parallel|limit/i.test(`${f.name ?? ''} ${f.ext?.spec ?? ''}`) ? args.filter((a) => a.k === 'arr' || a.k === 'x' && [...within(a)].some((w) => w.src)) : [])], from: f, ...(f.err && i === 0 ? { err: true } : {}) })), node))); return null; } }, { run: null }], 'a callback');
     }
     if (results.length) v.deps = [...(v.deps ?? []), ...results];
     return this.fw.readOut?.(v) ?? v;

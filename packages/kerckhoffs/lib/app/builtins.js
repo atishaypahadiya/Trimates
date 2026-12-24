@@ -90,6 +90,12 @@ function openText(o, k, args, a) {
   return null;
 }
 
+// lines.forEach((line) => { if (bad(line)) throw ... }): none of them is.
+function eachHeld(e, list, one, before, kept) {
+  if (!e.trace || !kept || one.k !== 'x') return;
+  const held = [...kept].filter((q) => !before.has(q.key));
+  if (held.length) e.facts = union(e.facts, [...held.filter(ofEach), fact({ is: 'each', how: `each:${idOf(list)}:${held.map((q) => q.key).join()}`, list, held })]);
+}
 function arrayMethod(ev, o, k) {
   const known = o.k === 'arr' && !o.open;
   const items = o.k === 'arr' ? o.items : null;
@@ -105,7 +111,16 @@ function arrayMethod(ev, o, k) {
       if (k === 'flatMap') return arr(out.flatMap((v) => (v.k === 'arr' ? v.items : [v])), !known || out.some((v) => v.k === 'arr' && v.open));
       return arr(out, !known);
     });
-    case 'forEach': return nat(k, (e, [f], node) => { if (f) each(e, f, node); return UNDEF; });
+    case 'forEach': return nat(k, (e, [f], node) => {
+      if (!f) return UNDEF;
+      if (known) { each(e, f, node); return UNDEF; }
+      const before = e.facts;
+      let kept = null;
+      const one = e.element(o);
+      e.ways([{ run: () => { e.call(f, [one, x({ name: 'index' }), o], node); kept = e.facts; return null; } }, { run: null }], 'a loop');
+      eachHeld(e, o, one, before, kept);
+      return UNDEF;
+    });
     case 'filter': return nat(k, (e, [f], node) => {
       if (!f) return o;
       if (f.k === 'nat' && f.name === 'Boolean' && known) { const t = items.map(truth); return arr(items.filter((_, i) => t[i] !== false), t.includes(null)); }
@@ -117,7 +132,7 @@ function arrayMethod(ev, o, k) {
     });
     case 'some': case 'every': case 'find': case 'findIndex': case 'findLast': return nat(k, (e, [f], node) => {
       if (!f) return x({ name: k, deps: [o] });
-      if (!known) { const r = once(e, f, node); const h = e.holds(told(r)); if (r?.k === 'p' && (k === 'some' || k === 'every')) return x({ name: k, deps: [o] }); return k === 'find' || k === 'findLast' ? any([{ v: e.element(o), facts: h.T ?? NONE }, { v: UNDEF, facts: NONE }]) : k === 'findIndex' ? x({ name: k, recv: o, call: true, pure: true, holding: h.T }) : someOf(k, o, h, r); }
+      if (!known) { const r = once(e, f, node); const h = e.holds(told(r)); if (r?.k === 'p' && (k === 'some' || k === 'every')) return x({ name: k, deps: [o] }); return k === 'find' || k === 'findLast' ? any([{ v: ((q) => (e.trace && q.k === 'x' && q.src && !q.always ? x({ ...q, id: undefined, memo: undefined, always: true }) : q))(e.element(o)), facts: h.T ?? NONE }, { v: UNDEF, facts: h.F && e.trace ? [fact({ is: 'each', how: `each:${idOf(o)}:${[...h.F].map((q) => q.key).join()}`, list: o, held: [...h.F] }), ...[...h.F].filter(ofEach)] : NONE }]) : k === 'findIndex' ? x({ name: k, recv: o, call: true, pure: true, holding: h.T }) : someOf(k, o, h, r); }
       const facts = e.facts;
       const held = each(e, f, node).map((r, i) => (items[i].slot && k === 'every' ? { ...e.holds(told(r)), T: NONE } : loose(e, i, e.holds(told(r)))));
       e.facts = facts;
@@ -145,7 +160,7 @@ function arrayMethod(ev, o, k) {
 function listMethod(ev, o, k) {
   const { items, open } = o;
   switch (k) {
-    case 'push': case 'unshift': return nat(k, (e, args) => { if (o.items.length > 256) { if (!o.open) e.field(o, 'open', true); return x({ name: 'length' }); } e.field(o, 'items', k === 'push' ? [...o.items, ...args] : [...args, ...o.items]); if (args.open || (e.trace === null && e.conds.length)) e.field(o, 'open', true); return x({ name: 'length' }); });
+    case 'push': case 'unshift': return nat(k, (e, args) => { if (e.trace) for (const a of args) if (a.k === 'obj') (e.trace.pushed ??= new Map()).set(a, e.facts); if (o.items.length > 256) { if (!o.open) e.field(o, 'open', true); return x({ name: 'length' }); } e.field(o, 'items', k === 'push' ? [...o.items, ...args] : [...args, ...o.items]); if (args.open || (e.trace === null && e.conds.length)) e.field(o, 'open', true); return x({ name: 'length' }); });
     case 'pop': case 'shift': return nat(k, (e) => { if (o.open || !o.items.length) return o.items.length ? e.element(o) : UNDEF; const v = k === 'pop' ? o.items.at(-1) : o.items[0]; e.field(o, 'items', k === 'pop' ? o.items.slice(0, -1) : o.items.slice(1)); return v; });
     case 'splice': return nat(k, (e, [at, n, ...more], node) => {
       const from = num(at);
@@ -352,7 +367,7 @@ const errorOf = (name) => nat(name, (ev, args, node) => obj([['name', con(name)]
 
 export function globals(ev) {
   const g = new Map();
-  const conv = (name, f) => nat(name, (_, [v]) => (!v ? con(f()) : v.k === 'c' ? con(f(v.v)) : same(v, name)));
+  const conv = (name, f) => nat(name, (_, [v]) => (!v ? con(f()) : v.k === 'c' ? con(f(v.v)) : v.k === 'any' && v.alts.some((a) => a.v.k === 'c') ? any(v.alts.map((a) => ({ v: a.v.k === 'c' ? con(f(a.v.v)) : same(a.v, name), facts: a.facts }))) : same(v, name)));
   g.set('String', { ...conv('String', String), props: new Map([['raw', nat('raw', (e, args) => derived('raw', args))], ['fromCharCode', nat('fromCharCode', (e, args) => derived('fromCharCode', args))]]) });
   g.set('Number', { ...conv('Number', Number), props: new Map([...['parseInt', 'parseFloat'].map((k) => [k, conv(k, Number)]), ...['isInteger', 'isFinite', 'isSafeInteger', 'isNaN'].map((k) => [k, nat(k, (e, [v]) => (v?.k === 'c' ? con(Number[k](v.v)) : x({ name: k, args: v ? [v] : [], call: true, pure: true })))]), ['MAX_SAFE_INTEGER', con(Number.MAX_SAFE_INTEGER)]]) });
   g.set('Boolean', nat('Boolean', (e, [v]) => (v ? e.asValue(e.holds(v)) : con(false))));
@@ -398,16 +413,24 @@ export function globals(ev) {
   ]) }));
   g.set('Array', { ...nat('Array', () => arr([], true)), props: new Map([
     ['isArray', nat('isArray', (e, [v]) => (v?.k === 'arr' ? con(true) : v && ['c', 'tpl', 'obj', 'fn'].includes(v.k) ? con(false) : x({ name: 'isArray', args: v ? [v] : [], call: true, pure: true })))],
-    ['from', nat('from', (e, [v, f], node) => { const base = !v ? arr([]) : e.items(v) ? arr(e.items(v)) : v.k === 'arr' ? v : v.k === 'obj' ? arr([], true) : arr([e.element(v)], true); return f ? e.call(e.member(base, 'map'), [f], node) : base; })],
+    ['from', nat('from', (e, [v, f], node) => { const times = e.trace && v?.k === 'obj' && settled(v.props.get('length') ?? UNDEF); if (times?.k === 'x') e.trace.counts = [...(e.trace.counts ?? []), { index: e.trace.events.length, v: times, facts: e.facts, node }]; const base = !v ? arr([]) : e.items(v) ? arr(e.items(v)) : v.k === 'arr' ? v : v.k === 'obj' ? arr([], true) : arr([e.element(v)], true); return f ? e.call(e.member(base, 'map'), [f], node) : base; })],
     ['of', nat('of', (e, args) => arr([...args]))],
   ]) });
   g.set('JSON', obj([
     ['parse', nat('parse', (e, [v]) => {
       const one = (q) => (isStr(q) ? (() => { try { return e.fromJson(JSON.parse(q.v)); } catch { throw new Thrown(x({ name: 'SyntaxError', err: true })); } })()
+        // Read piece by piece, it is all of it.
+        : q.k === 'tpl' && q.parts.length && q.parts.every((p) => p === '' || p.src?.in === 'body' && p.src.path.length === 1 && p.src.path[0] === '[]') ? x({ name: 'JSON.parse', src: { in: 'body', path: [], parsed: true }, deps: [] })
         // The body's text, parsed, is the body.
         : q.conv && q.deps?.length === 1 && q.deps[0].src && !q.encoded ? one(q.deps[0])
         : q.src ? x({ name: 'JSON.parse', src: { ...q.src, parsed: true }, deps: [] }) : q.json ? q.json : x({ name: 'JSON.parse', conv: true, deps: [q] }));
-      return v ? any(alts(v).map((a) => ({ v: one(a.v), facts: a.facts }))) : UNDEF;
+      if (!v) return UNDEF;
+      // JSON.parse(text ?? ''): the empty one throws, and the others go on.
+      const good = [];
+      let bad = null;
+      for (const a of alts(v)) { try { good.push({ v: one(a.v), facts: a.facts }); } catch (t) { if (!(t instanceof Thrown)) throw t; bad = t; } }
+      if (bad && !good.length) throw bad;
+      return any(good);
     })],
     ['stringify', nat('stringify', (e, [given], node) => ((v) => (v ? x({ name: 'JSON.stringify', conv: true, deps: [v], json: v }) : UNDEF))(given && asJson(e, given, node)))],
   ]));

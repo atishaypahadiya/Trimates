@@ -77,6 +77,11 @@ function lets(s, depth = 0) {
 const KEEPS_ALL = /^(?:merge|mergeDeep|deepmerge|assign|assignIn|extend|defaults|defaultsDeep|clone|cloneDeep|plainToInstance|plainToClass|defu)$/;
 // if (!Object.keys(body).every((k) => ALLOWED.includes(k))) return 400
 const keysSeen = (v, facts) => [...facts].some((f) => (f.eq ?? [f.v]).some((q) => q && find(q, (w) => ['every', 'filter', 'some', 'find'].includes(w.name) && !!find(w, (k) => k.name === 'keys' || k.name === 'key')) && find(q, (w) => w === v)));
+function fromKeys(s, facts) {
+  const [key, w] = s.deps;
+  const from = w && (find(w, isWhole, opaque) ?? find(key, isWhole, opaque));
+  return from && !listedKey(key, [...facts, ...s.facts ?? []]) ? { hit: true, path: [] } : null;
+}
 // Rows a Prisma write keeps inside a row.
 const NESTED = /^(?:create|createMany|update|upsert|connectOrCreate|updateMany)$/;
 // What a row given to a write holds of the request, whole: { hit } naming
@@ -89,7 +94,7 @@ function wholeRow(row, op, trace, facts, depth = 0, seen = new Set()) {
     if (v.k === 'obj') {
       for (const s of v.spread) {
         // for (const key in body) row[key] = body[key]
-        if (s.computed) { const [key, w] = s.deps; const from = find(w, isWhole, opaque) ?? find(key, isWhole, opaque); if (from && !listedKey(key, [...facts, ...s.facts ?? []])) return { hit: true, path: [] }; continue; }
+        if (s.computed) { const got = fromKeys(s, facts); if (got) return got; continue; }
         const r = wholeRow(s, op, trace, facts, depth + 1, seen);
         if (r) return r;
       }

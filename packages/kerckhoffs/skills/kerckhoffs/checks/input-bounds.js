@@ -25,7 +25,7 @@ import { finding, fingerprint } from '../core/finding.js';
 import { judgeApps, opaque, operations, place, find } from '../lib/app/judge.js';
 import { apps, schemaUse } from '../lib/app/index.js';
 import { schemaOf } from '../lib/app/schema.js';
-import { alts, settled } from '../lib/app/values.js';
+import { alts, settled, unfold } from '../lib/app/values.js';
 import { checked } from '../lib/extension.js';
 
 export const CHECK = 'input-bounds';
@@ -125,6 +125,13 @@ function partialCheck(tokens, from, before, v, req) {
   return null;
 }
 
+// Math.max(...quantities) > 50, refused: none of them is more.
+function ofAll(q, op, t, first) {
+  const all = q.clamp && q.args?.length === 1 && q.args[0].name === '...' ? settled(q.args[0].deps[0]) : null;
+  if (!all) return q;
+  const upper = LESS.has(op) === (t === first);
+  return (q.clamp === 'max') === upper ? all.k === 'arr' && all.items.length === 1 ? all.items[0] : all : q;
+}
 const LESS = new Set(['<', '<=']);
 const MORE = new Set(['>', '>=']);
 // Which ends of a number's range hold where these facts do.
@@ -134,7 +141,7 @@ function endsOf(v, facts) {
   const same = (q) => q === v || q.k === 'any' && q.alts.some((a) => same(a.v)) || (q.k === 'x' && (!!q.src && !!v.src && at(q) === at(v) || (q.conv || q.pure) && !q.op && [...q.deps ?? [], ...q.args ?? []].some((d) => d.k === 'x' && same(d))));
   const read = (f, t) => {
     if (f?.op && f.deps?.length === 2) {
-      const [a, b] = f.deps;
+      const [a, b] = f.deps.map((q, i) => ofAll(q, f.op, t, i === 0));
       // quantity > body.maxQuantity: a limit the request set itself.
       if ([a, b].some((q) => !same(q) && find(q, (w) => ['body', 'query'].includes(w.src?.in) && !w.verified, opaque))) return;
       if (LESS.has(f.op)) { if (same(a)) got[t ? 'upper' : 'lower'] = true; if (same(b)) got[t ? 'lower' : 'upper'] = true; }
@@ -171,7 +178,8 @@ const DIGITS = /^\^(?:\[[\d-]+\]|\\d|\{\d+(?:,\d+)?\}|\?)+\$$/;
 const counting = (v, w) => !DIGITS.test(w.schema.pattern ?? '') && !!find(v, (q) => q.k === 'x' && /^(?:Number|parseInt|parseFloat)$/.test(q.name ?? '') && !!find(q, (p) => p === w), () => false);
 // Values of the request named for a quantity or an amount, in what a write
 // or a payment is given or a sum is made of, with the ends left open.
-function looseIn(value, facts, unknown) {
+function looseIn(value, given, unknown) {
+  const facts = unfold(given);
   const out = [];
   const test = (w, field, s) => {
     if (s?.type === 'choice' || s?.type === 'boolean' || s?.type === 'string' || s?.changed && clamped(s.changed)) return;
@@ -223,11 +231,20 @@ function looseIn(value, facts, unknown) {
   return out;
 }
 
+// As many rows as the request asks for.
+function madeOften(trace, e) {
+  return (trace.counts ?? []).filter((q) => q.index <= e.index).flatMap(({ v, facts }) => {
+    const w = find(v, (q) => ['body', 'query'].includes(q.src?.in) && counted(q.src.path.at(-1)), opaque);
+    if (!w || find(v, (q) => q.clamp === 'min', () => false) || typeof w.schema?.max === 'number' || w.schema?.max?.v || w.schema?.type === 'choice' || w.src.valid && w.schema && !w.schema.type) return [];
+    return endsOf(w, unfold([...facts, ...e.facts])).upper ? [] : [{ field: w.src.path.at(-1), v: w }];
+  });
+}
+
 function judge(r, unknown, schemas) {
   for (const { e, op } of operations(r.trace)) {
     const pays = !op && /^(?:create|update|charge|capture)$/.test(e.v.name ?? '');
     if (!op?.write && !pays) continue;
-    const loose = (op ? op.rows : e.v.args ?? []).flatMap((v) => looseIn(v, e.facts, unknown)).filter((l) => !(l.v.src.valid && l.v.schema && schemas.has(l.field)));
+    const loose = [...(op ? op.rows : e.v.args ?? []).flatMap((v) => looseIn(v, r.trace.pushed?.has(v) ? [...e.facts, ...r.trace.pushed.get(v)] : e.facts, unknown)), ...madeOften(r.trace, e)].filter((l) => !(l.v.src.valid && l.v.schema && schemas.has(l.field)));
     if (loose.length) return { e, loose };
   }
   return null;

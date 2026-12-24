@@ -352,6 +352,8 @@ export const holdsAny = reaches((v) => v.src || v.cred || v.verified || v.sessio
 // Of what a pass over a list shows, the part that may be said of every
 // element: how large it is. "None failed" is true of an empty list too, so
 // a signature or a role looked for this way proves nothing.
+// What holds of a value where it was sent at all: if (n && n > 9) return.
+export const unfold = (facts) => [...facts].flatMap((f) => (f.is === 'there' ? [f, f.held] : [f]));
 export const ofEach = (f) => (!!f.v?.op && /^[<>]=?$/.test(f.v.op)) || (!!f.v?.args && ['includes', 'has'].includes(f.v.name));
 
 export function* within(v, stop = null) {

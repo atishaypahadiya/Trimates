@@ -168,6 +168,8 @@ function leakOf(body, facts) {
       // const { error } = await supabase.from(...): the database's answer.
       if (v.name === 'error' && !v.call && v.recv?.call && !!dataOp(v.recv)) return 'error';
       if (SENT.has(v.name) && v.recv?.name === 'error' && !v.recv.err && find(v.recv, (w) => !!dataOp(w), () => false)) return `${v.recv.name}.${v.name}`;
+      // err[key], for each of its names.
+      if (v.recv?.err && v.name === '[]') return `${v.recv.name ?? 'err'}[...]`;
       if (v.recv?.err && !v.args) { if (isWritten(known, v)) continue; if (tells(known, v) || SENT.has(v.name) && !raised(known, v.recv)) return `${v.recv.name ?? 'err'}.${v.name}`; continue; }
       if (v.each) { const l = walk(v.each, known, depth + 1); if (l) return l; continue; }
       if (v.err) { if (!raised(known, v) || known.some((f) => f.inst === v && f.t && outspoken.has(f.of))) return v.name && v.name !== 'err' ? v.name : 'the caught error'; continue; }

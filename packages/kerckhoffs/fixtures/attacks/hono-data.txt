@@ -13834,3 +13834,966 @@ app.all('/mcp', async (c) => {
   return transport.handleRequest(c)
 })
 export default app
+@@ shared rm1
+import { createMiddleware } from 'hono/factory'
+import { verify } from 'hono/jwt'
+
+export type AppEnv = { Variables: { userId: string; role: string } }
+
+export const requireUser = createMiddleware<AppEnv>(async (c, next) => {
+  const token = c.req.header('Authorization')?.split(' ')[1]
+  if (!token) return c.json({ error: 'Unauthorized' }, 401)
+  const claims = await verify(token, process.env.JWT_SECRET!, 'HS256').catch(() => null)
+  if (!claims) return c.json({ error: 'Unauthorized' }, 401)
+  c.set('userId', String(claims.sub))
+  c.set('role', String(claims.role))
+  await next()
+})
+@@ shared rm2
+import { PrismaClient } from '@prisma/client'
+export const prisma = new PrismaClient()
+@@ shared rm3
+import { Kysely, PostgresDialect } from 'kysely'
+import { Pool } from 'pg'
+export const db = new Kysely<any>({ dialect: new PostgresDialect({ pool: new Pool({ connectionString: process.env.DATABASE_URL }) }) })
+@@ shared rm4
+import { Column, DataSource, Entity, PrimaryColumn } from 'typeorm'
+
+@Entity()
+export class Account {
+  @PrimaryColumn() id!: string
+  @Column() name!: string
+  @Column({ default: 'free' }) plan!: string
+}
+export const source = new DataSource({ type: 'postgres', url: process.env.DATABASE_URL, entities: [Account] })
+@@ app h-ssrf-json-parse-empty | ssrf
+@@ file package.json
+{
+  "name": "h-ssrf-json-parse-empty",
+  "type": "module",
+  "dependencies": {
+    "hono": "5.0.5"
+  }
+}
+@@ file src/auth.ts = rm1
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { requireUser, type AppEnv } from './auth'
+
+const app = new Hono<AppEnv>()
+app.get('/preview', requireUser, async (c) => {
+  let options: { url: string; timeout?: number }
+  try {
+    options = JSON.parse(c.req.query('options') ?? '')
+  } catch {
+    return c.json({ error: 'options must be JSON' }, 400)
+  }
+  const res = await fetch(options.url, { signal: AbortSignal.timeout(options.timeout ?? 5000) })
+  return c.json({ status: res.status, text: (await res.text()).slice(0, 1000) })
+})
+export default app
+@@ app h-mass-read-stream | mass-assignment
+@@ file package.json
+{
+  "name": "h-mass-read-stream",
+  "type": "module",
+  "dependencies": {
+    "hono": "5.0.5",
+    "@prisma/client": "*"
+  }
+}
+@@ file src/auth.ts = rm1
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { requireUser, type AppEnv } from './auth'
+import { prisma } from './prisma'
+
+const MAX = 64 * 1024
+async function readJson(stream: ReadableStream<Uint8Array>) {
+  const decoder = new TextDecoder()
+  let text = ''
+  for await (const chunk of stream) {
+    text += decoder.decode(chunk, { stream: true })
+    if (text.length > MAX) throw new Error('Body too large')
+  }
+  return JSON.parse(text)
+}
+const app = new Hono<AppEnv>()
+app.put('/me', requireUser, async (c) => {
+  const input = await readJson(c.req.raw.body!)
+  await prisma.user.update({ where: { id: c.get('userId') }, data: input })
+  return c.body(null, 204)
+})
+export default app
+@@ file src/prisma.ts = rm2
+@@ app h-mass-form-json | mass-assignment
+@@ file package.json
+{
+  "name": "h-mass-form-json",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "*"
+  }
+}
+@@ file src/auth.ts = rm1
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { requireUser, type AppEnv } from './auth'
+import { prisma } from './prisma'
+
+const app = new Hono<AppEnv>()
+app.post('/listings', requireUser, async (c) => {
+  const form = await c.req.formData()
+  const details = JSON.parse(String(form.get('details') ?? '{}'))
+  const photo = form.get('photo')
+  const listing = await prisma.listing.create({ data: { ...details, sellerId: c.get('userId'), hasPhoto: photo instanceof File } })
+  return c.json({ id: listing.id }, 201)
+})
+export default app
+@@ file src/prisma.ts = rm2
+@@ app h-ssrf-guard-one-branch | ssrf
+@@ file package.json
+{
+  "name": "h-ssrf-guard-one-branch",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "ipaddr.js": "*"
+  }
+}
+@@ file src/auth.ts = rm1
+@@ file src/guard.ts
+import { lookup } from 'node:dns/promises'
+import ipaddr from 'ipaddr.js'
+
+export async function assertPublicUrl(raw: string) {
+  const { hostname, protocol } = new URL(raw)
+  if (protocol !== 'https:') throw new Error('https only')
+  for (const { address } of await lookup(hostname, { all: true })) {
+    if (ipaddr.parse(address).range() !== 'unicast') throw new Error('private address')
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { requireUser, type AppEnv } from './auth'
+import { assertPublicUrl } from './guard'
+
+const app = new Hono<AppEnv>()
+app.post('/import', requireUser, async (c) => {
+  const { kind, url } = await c.req.json()
+  if (kind === 'image') await assertPublicUrl(url)
+  const res = await fetch(url, { redirect: 'manual' })
+  if (kind === 'image') return c.body(await res.arrayBuffer())
+  return c.json({ text: (await res.text()).slice(0, 5000) })
+})
+export default app
+@@ app h-ssrf-guard-not-awaited | ssrf
+@@ file package.json
+{
+  "name": "h-ssrf-guard-not-awaited",
+  "type": "module",
+  "dependencies": {
+    "hono": "5.0.5",
+    "ipaddr.js": "*"
+  }
+}
+@@ file src/auth.ts = rm1
+@@ file src/guard.ts
+import { lookup } from 'node:dns/promises'
+import ipaddr from 'ipaddr.js'
+
+export async function assertPublicUrl(raw: string) {
+  const { address } = await lookup(new URL(raw).hostname)
+  if (ipaddr.parse(address).range() !== 'unicast') throw new Error('private address')
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { requireUser, type AppEnv } from './auth'
+import { assertPublicUrl } from './guard'
+
+const app = new Hono<AppEnv>()
+app.post('/unfurl', requireUser, async (c) => {
+  const { url } = await c.req.json()
+  assertPublicUrl(url)
+  const res = await fetch(url, { redirect: 'error' })
+  const html = await res.text()
+  return c.json({ title: html.match(/<title>(.*?)<\/title>/)?.[1] ?? null })
+})
+export default app
+@@ app h-ssrf-guard-other-field | ssrf
+@@ file package.json
+{
+  "name": "h-ssrf-guard-other-field",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28"
+  }
+}
+@@ file src/auth.ts = rm1
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { requireUser, type AppEnv } from './auth'
+
+const HOSTS = new Set(['images.example.com', 'cdn.example.com'])
+const allowed = (raw: string) => URL.canParse(raw) && HOSTS.has(new URL(raw).hostname)
+
+const app = new Hono<AppEnv>()
+app.post('/collage', requireUser, async (c) => {
+  const { background, tiles } = await c.req.json<{ background: string; tiles: string[] }>()
+  if (!allowed(background)) return c.json({ error: 'Host not allowed' }, 400)
+  const images = await Promise.all([background, ...tiles].map((u) => fetch(u, { redirect: 'manual' }).then((r) => r.arrayBuffer())))
+  return c.json({ bytes: images.reduce((n, b) => n + b.byteLength, 0) })
+})
+export default app
+@@ app h-ssrf-saved-then-pinged | ssrf
+@@ file package.json
+{
+  "name": "h-ssrf-saved-then-pinged",
+  "type": "module",
+  "dependencies": {
+    "hono": "5.0.5",
+    "drizzle-orm": "*",
+    "zod": "*",
+    "@hono/zod-validator": "*"
+  }
+}
+@@ file src/auth.ts = rm1
+@@ file src/db.ts
+import { drizzle } from 'drizzle-orm/node-postgres'
+import * as schema from './schema'
+export const db = drizzle(process.env.DATABASE_URL!, { schema })
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { z } from 'zod'
+import { zValidator } from '@hono/zod-validator'
+import { requireUser, type AppEnv } from './auth'
+import { db } from './db'
+import { webhooks } from './schema'
+
+const app = new Hono<AppEnv>()
+app.post('/webhooks', requireUser, zValidator('json', z.object({ url: z.string().url().max(500) })), async (c) => {
+  const [hook] = await db.insert(webhooks).values({ userId: c.get('userId'), url: c.req.valid('json').url }).returning()
+  const ping = await fetch(hook.url, { method: 'POST', body: JSON.stringify({ type: 'ping', id: hook.id }) })
+  return c.json({ id: hook.id, reachable: ping.ok, answer: (await ping.text()).slice(0, 500) }, 201)
+})
+export default app
+@@ file src/schema.ts
+import { pgTable, text, uuid } from 'drizzle-orm/pg-core'
+export const webhooks = pgTable('webhooks', { id: uuid('id').defaultRandom().primaryKey(), userId: text('user_id').notNull(), url: text('url').notNull() })
+@@ app h-price-returned-row | client-derived-value
+@@ file package.json
+{
+  "name": "h-price-returned-row",
+  "type": "module",
+  "dependencies": {
+    "hono": "5.0.5",
+    "@prisma/client": "*",
+    "stripe": "*"
+  }
+}
+@@ file src/auth.ts = rm1
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { requireUser, type AppEnv } from './auth'
+import { prisma } from './prisma'
+import { stripe } from './stripe'
+
+const app = new Hono<AppEnv>()
+app.post('/pay', requireUser, async (c) => {
+  const body = await c.req.json()
+  const draft = await prisma.draft.create({ data: { userId: c.get('userId'), payload: { sku: body.sku, amount: body.amount } } })
+  const { amount } = draft.payload as { amount: number }
+  const intent = await stripe.paymentIntents.create({ amount, currency: 'usd', metadata: { draftId: draft.id } })
+  return c.json({ clientSecret: intent.client_secret })
+})
+export default app
+@@ file src/prisma.ts = rm2
+@@ file src/stripe.ts
+import Stripe from 'stripe'
+export const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!)
+@@ app h-mass-array-rest | mass-assignment
+@@ file package.json
+{
+  "name": "h-mass-array-rest",
+  "type": "module",
+  "dependencies": {
+    "hono": "5.0.5",
+    "kysely": "*",
+    "pg": "*"
+  }
+}
+@@ file src/auth.ts = rm1
+@@ file src/db.ts = rm3
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { requireUser, type AppEnv } from './auth'
+import { db } from './db'
+
+const app = new Hono<AppEnv>()
+app.post('/albums', requireUser, async (c) => {
+  const { name, photos } = await c.req.json()
+  const [cover, ...others] = photos
+  const album = await db.insertInto('albums').values({ name, cover_url: cover.url, owner_id: c.get('userId') }).returning('id').executeTakeFirstOrThrow()
+  if (others.length) await db.insertInto('photos').values(others).execute()
+  return c.json(album, 201)
+})
+export default app
+@@ app h-mass-entity-forof | mass-assignment
+@@ file package.json
+{
+  "name": "h-mass-entity-forof",
+  "type": "module",
+  "dependencies": {
+    "hono": "5.0.5",
+    "typeorm": "*"
+  }
+}
+@@ file src/auth.ts = rm1
+@@ file src/entity.ts = rm4
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { requireUser, type AppEnv } from './auth'
+import { Account, source } from './entity'
+
+const app = new Hono<AppEnv>()
+app.patch('/account', requireUser, async (c) => {
+  const accounts = source.getRepository(Account)
+  const account: any = await accounts.findOneByOrFail({ id: c.get('userId') })
+  for (const [key, value] of Object.entries(await c.req.json())) account[key] = value
+  await accounts.save(account)
+  return c.json({ ok: true })
+})
+export default app
+@@ app h-mass-foreach-entity | mass-assignment
+@@ file package.json
+{
+  "name": "h-mass-foreach-entity",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "typeorm": "*"
+  }
+}
+@@ file src/auth.ts = rm1
+@@ file src/entity.ts = rm4
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { requireUser, type AppEnv } from './auth'
+import { Account, source } from './entity'
+
+const app = new Hono<AppEnv>()
+app.patch('/account', requireUser, async (c) => {
+  const accounts = source.getRepository(Account)
+  const account = await accounts.findOneByOrFail({ id: c.get('userId') })
+  const changes = await c.req.json<Partial<Account>>()
+  Object.keys(changes).forEach((key) => {
+    account[key as keyof Account] = changes[key as keyof Account]!
+  })
+  await accounts.save(account)
+  return c.json({ ok: true })
+})
+export default app
+@@ app h-bounds-array-from-length | input-bounds
+@@ file package.json
+{
+  "name": "h-bounds-array-from-length",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "*"
+  }
+}
+@@ file src/auth.ts = rm1
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { requireUser, type AppEnv } from './auth'
+import { prisma } from './prisma'
+
+const app = new Hono<AppEnv>()
+app.post('/events/:id/tickets', requireUser, async (c) => {
+  const { quantity } = await c.req.json<{ quantity: number }>()
+  const tickets = Array.from({ length: quantity }, () => ({ eventId: c.req.param('id'), code: crypto.randomUUID(), userId: c.get('userId') }))
+  await prisma.ticket.createMany({ data: tickets })
+  return c.json({ codes: tickets.map((t) => t.code) }, 201)
+})
+export default app
+@@ file src/prisma.ts = rm2
+@@ app h-bounds-loop-count | input-bounds
+@@ file package.json
+{
+  "name": "h-bounds-loop-count",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "kysely": "*",
+    "pg": "*"
+  }
+}
+@@ file src/auth.ts = rm1
+@@ file src/db.ts = rm3
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { requireUser, type AppEnv } from './auth'
+import { db } from './db'
+
+const app = new Hono<AppEnv>()
+app.post('/raffle/entries', requireUser, async (c) => {
+  const { quantity } = await c.req.json<{ quantity: number }>()
+  const rows: { user_id: string; code: string }[] = []
+  for (let i = 0; i < quantity; i++) rows.push({ user_id: c.get('userId'), code: crypto.randomUUID() })
+  await db.insertInto('raffle_entries').values(rows).execute()
+  return c.json({ added: rows.length }, 201)
+})
+export default app
+@@ app h-err-node-callback | error-detail
+@@ file package.json
+{
+  "name": "h-err-node-callback",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "mysql2": "*"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import mysql from 'mysql2'
+
+const db = mysql.createPool(process.env.MYSQL_URL!)
+type Outcome = { rows?: unknown; problem?: string }
+const query = (sql: string) =>
+  new Promise<Outcome>((resolve) => {
+    db.query(sql, (e, rows) => {
+      if (e) resolve({ problem: e.message })
+      else resolve({ rows })
+    })
+  })
+
+const app = new Hono()
+app.get('/stations', async (c) => {
+  const { rows, problem } = await query('select id, name from stations limit 200')
+  if (problem) return c.json({ error: problem }, 500)
+  return c.json(rows)
+})
+export default app
+@@ app h-err-emitter | error-detail
+@@ file package.json
+{
+  "name": "h-err-emitter",
+  "type": "module",
+  "dependencies": {
+    "hono": "5.0.5"
+  }
+}
+@@ file src/disk.ts
+import { spawn } from 'node:child_process'
+
+export function diskReport() {
+  return new Promise<{ ok: boolean; detail: string }>((resolve) => {
+    const child = spawn('/usr/local/bin/disk-report', ['--json'])
+    let out = ''
+    child.stdout.on('data', (d) => { out += d })
+    child.on('error', (failure) => resolve({ ok: false, detail: failure.message }))
+    child.on('close', (code) => resolve({ ok: code === 0, detail: code === 0 ? 'fine' : 'failed' }))
+  })
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { diskReport } from './disk'
+
+const app = new Hono()
+app.get('/health/disk', async (c) => {
+  const report = await diskReport()
+  return c.json(report, report.ok ? 200 : 500)
+})
+export default app
+@@ app h-err-own-property-names | error-detail
+@@ file package.json
+{
+  "name": "h-err-own-property-names",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "pg": "*"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { Pool } from 'pg'
+
+const pool = new Pool({ connectionString: process.env.DATABASE_URL })
+const errorToJson = (err: Error) => Object.fromEntries(Object.getOwnPropertyNames(err).map((key) => [key, (err as any)[key]]))
+
+const app = new Hono()
+app.get('/stations', async (c) => c.json((await pool.query('select id, name from stations limit 200')).rows))
+app.onError((err, c) => {
+  console.error(err)
+  return c.json({ ok: false, error: errorToJson(err) }, 500)
+})
+export default app
+@@ app h-mass-kysely-conflict-set | mass-assignment
+@@ file package.json
+{
+  "name": "h-mass-kysely-conflict-set",
+  "type": "module",
+  "dependencies": {
+    "hono": "5.0.5",
+    "kysely": "*",
+    "pg": "*"
+  }
+}
+@@ file src/auth.ts = rm1
+@@ file src/db.ts = rm3
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { requireUser, type AppEnv } from './auth'
+import { db } from './db'
+
+const app = new Hono<AppEnv>()
+app.put('/profile', requireUser, async (c) => {
+  const profile = await c.req.json()
+  await db
+    .insertInto('profiles')
+    .values({ user_id: c.get('userId'), display_name: profile.display_name })
+    .onConflict((oc) => oc.column('user_id').doUpdateSet(profile))
+    .execute()
+  return c.json({ ok: true })
+})
+export default app
+@@ app s-bounds-optional-checked | silent
+@@ file package.json
+{
+  "name": "s-bounds-optional-checked",
+  "type": "module",
+  "dependencies": {
+    "hono": "5.0.5",
+    "@prisma/client": "*"
+  }
+}
+@@ file src/auth.ts = rm1
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { requireUser, type AppEnv } from './auth'
+import { prisma } from './prisma'
+
+const app = new Hono<AppEnv>()
+app.patch('/bookings/:id', requireUser, async (c) => {
+  const { note, guests } = await c.req.json<{ note?: string; guests?: number }>()
+  if (guests !== undefined && (!Number.isInteger(guests) || guests < 1 || guests > 8)) return c.json({ error: 'Guests must be 1 to 8' }, 400)
+  await prisma.booking.updateMany({ where: { id: c.req.param('id'), userId: c.get('userId') }, data: { note: note?.slice(0, 500), guests } })
+  return c.body(null, 204)
+})
+export default app
+@@ file src/prisma.ts = rm2
+@@ app s-ssrf-optional-checked | silent
+@@ file package.json
+{
+  "name": "s-ssrf-optional-checked",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "*"
+  }
+}
+@@ file src/auth.ts = rm1
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { requireUser, type AppEnv } from './auth'
+import { prisma } from './prisma'
+
+const HOSTS = ['images.unsplash.com', 'cdn.shopify.com']
+const isAllowed = (raw: string) => URL.canParse(raw) && HOSTS.includes(new URL(raw).hostname)
+const app = new Hono<AppEnv>()
+app.post('/profile', requireUser, async (c) => {
+  const { name, avatarUrl } = await c.req.json<{ name: string; avatarUrl?: string }>()
+  if (avatarUrl && !isAllowed(avatarUrl)) return c.json({ error: 'Avatar host not allowed' }, 400)
+  let avatarSize = 0
+  if (avatarUrl) {
+    const res = await fetch(avatarUrl, { redirect: 'manual' })
+    avatarSize = (await res.arrayBuffer()).byteLength
+  }
+  await prisma.profile.update({ where: { userId: c.get('userId') }, data: { name: String(name).slice(0, 80), avatarSize } })
+  return c.json({ ok: true })
+})
+export default app
+@@ file src/prisma.ts = rm2
+@@ app s-role-guarded-escalation | silent
+@@ file package.json
+{
+  "name": "s-role-guarded-escalation",
+  "type": "module",
+  "dependencies": {
+    "hono": "5.0.5",
+    "@prisma/client": "*",
+    "zod": "*",
+    "@hono/zod-validator": "*"
+  }
+}
+@@ file src/auth.ts = rm1
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { z } from 'zod'
+import { zValidator } from '@hono/zod-validator'
+import { requireUser, type AppEnv } from './auth'
+import { prisma } from './prisma'
+
+const Invite = z.object({ email: z.string().email().max(200), role: z.enum(['member', 'admin']) })
+const app = new Hono<AppEnv>()
+app.post('/invites', requireUser, zValidator('json', Invite), async (c) => {
+  const { email, role } = c.req.valid('json')
+  if (role === 'admin' && c.get('role') !== 'admin') return c.json({ error: 'Only admins can invite admins' }, 403)
+  await prisma.invite.create({ data: { email, role, invitedById: c.get('userId') } })
+  return c.json({ ok: true }, 201)
+})
+export default app
+@@ file src/prisma.ts = rm2
+@@ app s-role-admin-may-choose | silent
+@@ file package.json
+{
+  "name": "s-role-admin-may-choose",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "*",
+    "zod": "*",
+    "@hono/zod-validator": "*"
+  }
+}
+@@ file src/auth.ts = rm1
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { z } from 'zod'
+import { zValidator } from '@hono/zod-validator'
+import { requireUser, type AppEnv } from './auth'
+import { prisma } from './prisma'
+
+const NewMember = z.object({ email: z.string().email().max(200), role: z.enum(['member', 'admin']).default('member') })
+const app = new Hono<AppEnv>()
+app.post('/members', requireUser, zValidator('json', NewMember), async (c) => {
+  const input = c.req.valid('json')
+  const role = c.get('role') === 'admin' ? input.role : 'member'
+  await prisma.member.create({ data: { email: input.email, role, invitedById: c.get('userId') } })
+  return c.json({ ok: true }, 201)
+})
+export default app
+@@ file src/prisma.ts = rm2
+@@ app s-bounds-collected-valid | silent
+@@ file package.json
+{
+  "name": "s-bounds-collected-valid",
+  "type": "module",
+  "dependencies": {
+    "hono": "5.0.5",
+    "@prisma/client": "*"
+  }
+}
+@@ file src/auth.ts = rm1
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { requireUser, type AppEnv } from './auth'
+import { prisma } from './prisma'
+
+const app = new Hono<AppEnv>()
+app.post('/cart/import', requireUser, async (c) => {
+  const { lines } = await c.req.json<{ lines: { sku: string; quantity: number }[] }>()
+  const accepted: { sku: string; quantity: number; userId: string }[] = []
+  const rejected: string[] = []
+  for (const { sku, quantity } of lines) {
+    if (Number.isInteger(quantity) && quantity >= 1 && quantity <= 20) accepted.push({ sku, quantity, userId: c.get('userId') })
+    else rejected.push(sku)
+  }
+  await prisma.cartLine.createMany({ data: accepted })
+  return c.json({ added: accepted.length, rejected }, 201)
+})
+export default app
+@@ file src/prisma.ts = rm2
+@@ app s-ssrf-filter-then-fetch | silent
+@@ file package.json
+{
+  "name": "s-ssrf-filter-then-fetch",
+  "type": "module",
+  "dependencies": {
+    "hono": "5.0.5"
+  }
+}
+@@ file src/auth.ts = rm1
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { requireUser, type AppEnv } from './auth'
+
+const HOSTS = new Set(['images.unsplash.com', 'cdn.shopify.com'])
+const app = new Hono<AppEnv>()
+app.post('/sizes', requireUser, async (c) => {
+  const { urls } = await c.req.json<{ urls: string[] }>()
+  const targets: URL[] = []
+  for (const raw of urls.slice(0, 10)) {
+    if (!URL.canParse(raw)) continue
+    const url = new URL(raw)
+    if (url.protocol === 'https:' && HOSTS.has(url.hostname)) targets.push(url)
+  }
+  const sizes = await Promise.all(targets.map(async (t) => (await fetch(t, { method: 'HEAD', redirect: 'manual' })).headers.get('content-length')))
+  return c.json({ sizes })
+})
+export default app
+@@ app s-bounds-index-loop | silent
+@@ file package.json
+{
+  "name": "s-bounds-index-loop",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "*"
+  }
+}
+@@ file src/auth.ts = rm1
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { requireUser, type AppEnv } from './auth'
+import { prisma } from './prisma'
+
+const app = new Hono<AppEnv>()
+app.post('/reservations', requireUser, async (c) => {
+  const { rooms } = await c.req.json<{ rooms: { roomId: string; guests: number }[] }>()
+  if (!Array.isArray(rooms) || rooms.length === 0 || rooms.length > 5) return c.json({ error: 'Choose 1 to 5 rooms' }, 400)
+  for (let i = 0; i < rooms.length; i++) {
+    const { guests } = rooms[i]
+    if (!Number.isInteger(guests) || guests < 1 || guests > 6) return c.json({ error: `Room ${i + 1}: 1 to 6 guests` }, 400)
+  }
+  await prisma.reservation.createMany({ data: rooms.map((r) => ({ roomId: r.roomId, guests: r.guests, userId: c.get('userId') })) })
+  return c.json({ ok: true }, 201)
+})
+export default app
+@@ file src/prisma.ts = rm2
+@@ app s-bounds-find-bad | silent
+@@ file package.json
+{
+  "name": "s-bounds-find-bad",
+  "type": "module",
+  "dependencies": {
+    "hono": "5.0.5",
+    "@prisma/client": "*"
+  }
+}
+@@ file src/auth.ts = rm1
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { requireUser, type AppEnv } from './auth'
+import { prisma } from './prisma'
+
+const app = new Hono<AppEnv>()
+app.post('/baskets', requireUser, async (c) => {
+  const { lines } = await c.req.json<{ lines: { productId: string; quantity: number }[] }>()
+  const bad = lines.find((l) => !Number.isInteger(l.quantity) || l.quantity < 1 || l.quantity > 50)
+  if (bad) return c.json({ error: `Quantity of ${bad.productId} must be 1 to 50` }, 422)
+  await prisma.basketLine.createMany({ data: lines.map((l) => ({ productId: l.productId, quantity: l.quantity, userId: c.get('userId') })) })
+  return c.json({ ok: true }, 201)
+})
+export default app
+@@ file src/prisma.ts = rm2
+@@ app s-bounds-entries-loop | silent
+@@ file package.json
+{
+  "name": "s-bounds-entries-loop",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "*"
+  }
+}
+@@ file src/auth.ts = rm1
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { requireUser, type AppEnv } from './auth'
+import { prisma } from './prisma'
+
+const app = new Hono<AppEnv>()
+app.post('/baskets', requireUser, async (c) => {
+  const { lines } = await c.req.json<{ lines: { productId: string; quantity: number }[] }>()
+  for (const [i, line] of lines.entries()) {
+    if (!Number.isInteger(line.quantity) || line.quantity < 1 || line.quantity > 50) return c.json({ error: `Line ${i + 1} is wrong` }, 422)
+  }
+  await prisma.basketLine.createMany({ data: lines.map((l) => ({ productId: l.productId, quantity: l.quantity, userId: c.get('userId') })) })
+  return c.json({ ok: true }, 201)
+})
+export default app
+@@ file src/prisma.ts = rm2
+@@ app s-bounds-math-spread | silent
+@@ file package.json
+{
+  "name": "s-bounds-math-spread",
+  "type": "module",
+  "dependencies": {
+    "hono": "5.0.5",
+    "@prisma/client": "*"
+  }
+}
+@@ file src/auth.ts = rm1
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { requireUser, type AppEnv } from './auth'
+import { prisma } from './prisma'
+
+const app = new Hono<AppEnv>()
+app.post('/baskets', requireUser, async (c) => {
+  const { lines } = await c.req.json<{ lines: { productId: string; quantity: number }[] }>()
+  const quantities = lines.map((l) => l.quantity)
+  if (!quantities.every(Number.isInteger) || Math.min(...quantities) < 1 || Math.max(...quantities) > 50) return c.json({ error: 'Quantities must be 1 to 50' }, 422)
+  await prisma.basketLine.createMany({ data: lines.map((l) => ({ productId: l.productId, quantity: l.quantity, userId: c.get('userId') })) })
+  return c.json({ ok: true }, 201)
+})
+export default app
+@@ file src/prisma.ts = rm2
+@@ app s-bounds-min-from-config | silent
+@@ file package.json
+{
+  "name": "s-bounds-min-from-config",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "*",
+    "zod": "*",
+    "@hono/zod-validator": "*"
+  }
+}
+@@ file src/auth.ts = rm1
+@@ file src/config.ts
+export const limits = {
+  minGuests: Number(process.env.MIN_GUESTS ?? 1),
+  maxGuests: Number(process.env.MAX_GUESTS ?? 12),
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { z } from 'zod'
+import { zValidator } from '@hono/zod-validator'
+import { requireUser, type AppEnv } from './auth'
+import { limits } from './config'
+import { prisma } from './prisma'
+
+const Booking = z.object({ tableId: z.string().uuid(), guests: z.number().int().min(limits.minGuests).max(limits.maxGuests) })
+const app = new Hono<AppEnv>()
+app.post('/bookings', requireUser, zValidator('json', Booking), async (c) => {
+  const { tableId, guests } = c.req.valid('json')
+  await prisma.booking.create({ data: { tableId, guests, userId: c.get('userId') } })
+  return c.json({ ok: true }, 201)
+})
+export default app
+@@ file src/prisma.ts = rm2
+@@ app s-ssrf-source-table | silent
+@@ file package.json
+{
+  "name": "s-ssrf-source-table",
+  "type": "module",
+  "dependencies": {
+    "hono": "5.0.5"
+  }
+}
+@@ file src/auth.ts = rm1
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { requireUser, type AppEnv } from './auth'
+
+const SOURCES: Map<string, { token: string }> = new Map([
+  ['api.github.com', { token: process.env.GITHUB_TOKEN! }],
+  ['gitlab.com', { token: process.env.GITLAB_TOKEN! }],
+])
+const app = new Hono<AppEnv>()
+app.post('/fetch-readme', requireUser, async (c) => {
+  const { url } = await c.req.json()
+  const target = new URL(url)
+  const source = SOURCES.get(target.host)
+  if (!source || target.protocol !== 'https:') return c.json({ error: 'Unsupported source' }, 400)
+  const res = await fetch(target, { redirect: 'error', headers: { authorization: `Bearer ${source.token}` } })
+  return c.json({ text: (await res.text()).slice(0, 20000) })
+})
+export default app
+@@ app s-flow-already-paid-order | silent
+@@ file package.json
+{
+  "name": "s-flow-already-paid-order",
+  "type": "module",
+  "dependencies": {
+    "hono": "5.0.5",
+    "@prisma/client": "*"
+  }
+}
+@@ file src/auth.ts = rm1
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { requireUser, type AppEnv } from './auth'
+import { prisma } from './prisma'
+
+const app = new Hono<AppEnv>()
+app.post('/orders/:id/received', requireUser, async (c) => {
+  const order = await prisma.order.findFirst({ where: { id: c.req.param('id'), userId: c.get('userId') } })
+  if (!order) return c.json({ error: 'Not found' }, 404)
+  if (order.paymentStatus !== 'paid' || !order.shippedAt) return c.json({ error: 'Nothing to receive yet' }, 409)
+  await prisma.order.update({ where: { id: order.id, userId: c.get('userId') }, data: { status: 'completed' } })
+  return c.json({ ok: true })
+})
+export default app
+@@ file src/prisma.ts = rm2
+@@ app s-bounds-foreach-throw | silent
+@@ file package.json
+{
+  "name": "s-bounds-foreach-throw",
+  "type": "module",
+  "dependencies": {
+    "hono": "5.0.5",
+    "@prisma/client": "*"
+  }
+}
+@@ file src/auth.ts = rm1
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { requireUser, type AppEnv } from './auth'
+import { prisma } from './prisma'
+import { assertLines } from './validate'
+
+const app = new Hono<AppEnv>()
+app.post('/baskets', requireUser, async (c) => {
+  const { lines } = await c.req.json<{ lines: { productId: string; quantity: number }[] }>()
+  assertLines(lines)
+  await prisma.basketLine.createMany({ data: lines.map((l) => ({ productId: l.productId, quantity: l.quantity, userId: c.get('userId') })) })
+  return c.json({ ok: true }, 201)
+})
+export default app
+@@ file src/prisma.ts = rm2
+@@ file src/validate.ts
+import { HTTPException } from 'hono/http-exception'
+
+export function assertLines(lines: { quantity: number }[]) {
+  lines.forEach((line, i) => {
+    if (!Number.isInteger(line.quantity) || line.quantity < 1 || line.quantity > 50) {
+      throw new HTTPException(422, { message: `Line ${i + 1}: quantity must be between 1 and 50` })
+    }
+  })
+}
+@@ app s-mass-catchall-never | silent
+@@ file package.json
+{
+  "name": "s-mass-catchall-never",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "*",
+    "zod": "*",
+    "@hono/zod-validator": "*"
+  }
+}
+@@ file src/auth.ts = rm1
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { z } from 'zod'
+import { zValidator } from '@hono/zod-validator'
+import { requireUser, type AppEnv } from './auth'
+import { prisma } from './prisma'
+
+const UpdateMe = z.object({ name: z.string().max(80), bio: z.string().max(500) }).partial().catchall(z.never())
+const app = new Hono<AppEnv>()
+app.patch('/me', requireUser, zValidator('json', UpdateMe), async (c) => {
+  await prisma.user.update({ where: { id: c.get('userId') }, data: c.req.valid('json') })
+  return c.body(null, 204)
+})
+export default app
+@@ file src/prisma.ts = rm2

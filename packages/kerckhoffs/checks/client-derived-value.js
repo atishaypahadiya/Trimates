@@ -23,7 +23,7 @@ import { perFile } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
 import { judgeApps, dataOp, unpushed, signedBy, signedOver, saysSigned, writes as rowsWritten, operations, adminAt, isCaller, opaque, place, find } from '../lib/app/judge.js';
 import { schemaOf } from '../lib/app/schema.js';
-import { chain, isStr, settled } from '../lib/app/values.js';
+import { chain, isStr, keepEither, settled } from '../lib/app/values.js';
 import { specOf } from '../lib/app/known.js';
 import { checked } from '../lib/extension.js';
 
@@ -127,7 +127,7 @@ function derivedIn(value, e, paying, about) {
     if (/^(?:price|amount|cost)$/i.test(field) && (has('title') || has('name')) && mine.length && /rental|subscription/i.test(about) && !ORDERING.test(about) && !has('plan') && !has('planId') && !has('status') && !refers) return;
     // Who says a line of a chat, and what someone does for a living.
     if (/^role$/i.test(field) && (has('content') || has('parts') || has('text')) && /message|chat|conversation/i.test(about) || ROLES.test(field) && /waitlist|lead|contact|application|survey|experience|testimonial/i.test(about) && !/(?:member|user|collaborator)s?$/i.test(about)) return;
-    if ((ROLES.test(field) || OWNERS.test(field)) && ownerAt(e.facts)) return;
+    if ((ROLES.test(field) || OWNERS.test(field)) && ownerAt(e.facts) || ROLES.test(field) && mayGrant(e.facts)) return;
     if (MONEY.test(field) && THEIRS.test(about) && !/accept|approve/i.test(about) && !TO_PAY.test(about.split(' ')[0]) && !(e.v.recv && !dataOp(e.v) && !/top-?up|deposit|donat|tip|pledge/i.test(about)) && !/order|cart|purchase/i.test(about) && !/\s\w*(?:booking|reservation|rental)s?$/i.test(about) && (/top-?up|deposit|withdraw/i.test(about) && !dataOp(e.v) || !/checkout|wallet/i.test(about))) return;
     // UPDATE ... WHERE balance >= amount: taken only where there is as much.
     if (MONEY.test(field) && chain(e.v).some((l) => l.args?.some((a) => !!find(a, (w) => ['gte', 'gt', 'lte', 'lt'].includes(w.name) && (w.args ?? []).some((q) => near(settled(q), v)), () => false)))) return;
@@ -138,6 +138,8 @@ function derivedIn(value, e, paying, about) {
     if ([...counts].some((q) => q === v || q.src && q.src.in === v.src?.in && q.src.path.join('.') === v.src.path.join('.'))) return;
     out.push({ v, field });
   };
+  // role = me.role === 'admin' ? input.role : 'member'
+  const mayChoose = (v) => (v.k === 'any' ? { ...v, id: undefined, alts: v.alts.filter((a) => !adminAt([...a.facts]) && !ownerAt(a.facts)) } : v);
   const seen = (v, depth) => find(v, (w) => {
     if (w.k === 'any' && depth < 4) for (const a of w.alts) if (isStr(a.v) && ROLE.test(a.v.v)) for (const f of a.facts) for (const q of f.eq ?? [f.v]) if (q && f.t) find(q, (p) => { if (p.src?.in === 'body') take(p, p.src.path.at(-1), p.schema); return false; }, opaque);
     // The price in a cart kept in a cookie nobody signed.
@@ -151,7 +153,8 @@ function derivedIn(value, e, paying, about) {
     if (!field || w.schema?.type === 'object' || w.schema?.type === 'array') for (const [k, q] of fieldsOf(w.schema)) take(w, k, schemaOf(q));
     return false;
   }, (w) => opaque(w) || !!w.src?.path.length);
-  seen(value, 0);
+  const whole = settled(value);
+  seen(whole.k === 'obj' ? { ...whole, id: undefined, props: new Map([...whole.props].map(([k, v]) => [k, ROLES.test(k) ? mayChoose(settled(v)) : v])) } : whole, 0);
   return out;
 }
 const JUDGED = /quiz|exam|attempt|leaderboard|high_?score|assessment/i;
@@ -169,6 +172,10 @@ const HANDED = /^(?:String|Number|parseInt|parseFloat|round|floor|trunc|toFixed)
 const fieldsOf = (s, depth = 0) => (!s || depth > 4 ? [] : s.type === 'object' ? [...s.fields] : s.type === 'array' ? fieldsOf(schemaOf(s.of), depth + 1) : s.type === 'union' ? (s.read ?? s.of.map((v) => schemaOf(v))).flatMap((q) => fieldsOf(q, depth + 1)) : []);
 
 // if (me.role !== 'owner') return 403: the owner of a team says who is in it.
+// if (role === 'admin' && me.role !== 'admin') return 403
+const plainRole = (f) => !!f.eq && !f.t && f.eq.some((q) => isStr(q) && /admin|owner/i.test(q.v)) && f.eq.some((q) => q.src?.in === 'body' && ROLES.test(q.src.path.at(-1) ?? ''));
+keepEither('grant', (f) => (f.is === 'grant' || plainRole(f) || adminAt([f]) || ownerAt([f]) ? { key: f.key, fact: f } : null));
+const mayGrant = (facts) => [...facts].some((f) => f.is === 'grant');
 const ownerAt = (facts) => [...facts].some((f) => f.eq && f.t && f.eq.some((q) => isStr(q) && /^owner$/i.test(q.v)) && f.eq.some((q) => /role/i.test(q.name ?? '') && !!find(q, isCaller, () => false)));
 function judge(r, report, unknown) {
   for (const { e, op } of operations(r.trace)) {

@@ -118,7 +118,7 @@ function zod(v, depth) {
     case 'startsWith': return args[0] ? { ...base, starts: args[0] } : base;
     case 'strip': case 'noUnknown': return { ...base, extra: 'strip' };
     case 'max': case 'lte': case 'lt': case 'length': return n === null ? { ...base, max: args[0] ? { v: args[0] } : null } : { ...base, max: base.max === null || base.max === undefined ? n : Math.min(base.max, n), ...(name === 'length' ? { min: n } : {}) };
-    case 'min': case 'gte': case 'gt': return { ...base, min: n };
+    case 'min': case 'gte': case 'gt': return { ...base, min: n ?? (args[0] ? 0 : null) };
     case 'positive': case 'nonnegative': return { ...base, min: 0 };
     case 'regex': return bounded(args[0]) ? { ...base, max: base.max ?? 1000, pattern: args[0].v } : { ...base, pattern: args[0]?.v ?? null };
     case 'array': return { type: 'array', max: null, of: v.recv };
@@ -128,7 +128,7 @@ function zod(v, depth) {
     case 'transform': case 'codec': return { ...base, changed: args[0] ?? true };
     case 'strict': return { ...base, extra: 'strict' };
     case 'passthrough': case 'loose': return { ...base, extra: 'loose' };
-    case 'catchall': return { ...base, extra: 'loose' };
+    case 'catchall': return { ...base, extra: args[0]?.name === 'never' ? 'strict' : 'loose' };
     case 'extend': case 'safeExtend': case 'augment': case 'setKey': { const more = objectOf(args[0], 'strip'); return { ...base, fields: new Map([...base.fields ?? [], ...more.fields]), open: base.open || more.open }; }
     case 'merge': { const more = schemaOf(args[0], depth + 1); return more.type === 'object' && base.type === 'object' ? { ...more, fields: new Map([...base.fields, ...more.fields]), open: base.open || more.open } : unknown(); }
     case 'pick': case 'omit': {
