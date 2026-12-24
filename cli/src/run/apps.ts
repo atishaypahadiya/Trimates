@@ -1,0 +1,755 @@
+import { createHash } from 'node:crypto';
+import { realpathSync } from 'node:fs';
+import { join, posix } from 'node:path';
+import { readGit } from '../tools/shell.js';
+import { lockHosts, readOwn } from './recipe.js';
+
+// Every app in a repository, from what is really in it: which folders serve something, and how each is installed,
+// built, started, and what it needs while it runs. The repository is untrusted and all of this goes into a VM.
+export type Confidence = 'saved' | 'read' | 'guess';
+export type Service = 'postgres' | 'redis';
+export type EnvVar = { name: string; value: string; from: string };
+export type FoundApp = {
+  dir: string;
+  name: string;
+  runtime: 'node' | 'worker';
+  framework?: string;
+  installDir: string;
+  install?: string;
+  build?: string;
+  start: string;
+  confidence: Confidence;
+  from: string;
+  port?: number;
+  env: EnvVar[];
+  devVars: EnvVar[];
+  services: Service[];
+  unsupported: string[];
+  migrate: string[];
+  seed: string[];
+  egress: string[];
+  talksTo: string[];
+};
+export type AppsFound = { apps: FoundApp[]; skipped: { dir: string; why: string }[]; question?: string };
+
+const MAX_TRACKED = 100_000;
+const MAX_CANDIDATES = 500;
+const MAX_COMMAND = 300;
+const MAX_NAMES = 100;
+const MAX_SOURCE_FILES = 400;
+const MAX_SOURCE_BYTES = 512 * 1024;
+const MAX_SKIPPED = 100;
+
+const SKIP_DIRS = new Set(['node_modules', 'dist', 'build', '.next', 'out', 'coverage', 'fixtures', '__fixtures__', 'test', 'tests', 'e2e', 'examples']);
+const ENV_EXAMPLES = ['.env.example', '.env.sample', '.env.template', '.env.local.example', '.env.development.example'];
+const DEV_VARS_EXAMPLE = '.dev.vars.example';
+// The order wrangler itself looks for them in.
+const WRANGLER_FILES = ['wrangler.json', 'wrangler.jsonc', 'wrangler.toml'];
+const COMPOSE_FILES = ['docker-compose.yml', 'docker-compose.yaml', 'compose.yml', 'compose.yaml'];
+const SOURCE = /\.(?:[cm]?[jt]s|[jt]sx)$/;
+const NOT_SOURCE = /\.(?:test|spec)\.[^/]+$|\.d\.[cm]?ts$/;
+const REAL_ENV = /^\.(?:env|dev\.vars)(?:\..*)?$/;
+const SECRET = /KEY|SECRET|TOKEN|PASSWORD|PASS|PRIVATE|CREDENTIAL|AUTH|SESSION|SALT|DSN/i;
+const NOT_ENV = /^(?:PORT|HOST|HOSTNAME|NODE_ENV|CI|PATH|HOME|PWD|npm_.*)$/;
+const VITE_BUILTIN = new Set(['MODE', 'DEV', 'PROD', 'SSR', 'BASE_URL']);
+// Line breaks and the characters that make text read differently from how it runs: control, C1, bidi overrides.
+const UNSAFE = /[\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]/;
+const PRINTABLE = /^[\x20-\x7e]*$/;
+const PG_URL = /^(?:DATABASE_URL|DIRECT_URL|POSTGRES_URL|POSTGRES_PRISMA_URL|PG\w*URL)$/;
+const SERVER_DEPS = ['express', 'fastify', 'hono', 'koa', '@nestjs/core'];
+const FRAMEWORKS: [string, (dep: string) => boolean][] = [
+  ['next', (d) => d === 'next'],
+  ['remix', (d) => d.startsWith('@remix-run/')],
+  ['react-router', (d) => d === '@react-router/dev'],
+  ['astro', (d) => d === 'astro'],
+  ['nuxt', (d) => d === 'nuxt'],
+  ['sveltekit', (d) => d === '@sveltejs/kit'],
+  ['nest', (d) => d === '@nestjs/core'],
+  ['vite', (d) => d === 'vite'],
+  ['hono', (d) => d === 'hono'],
+  ['fastify', (d) => d === 'fastify'],
+  ['koa', (d) => d === 'koa'],
+  ['express', (d) => d === 'express'],
+];
+const DEV_SERVER: Record<string, string> = { next: 'next dev', remix: 'remix vite:dev', 'react-router': 'react-router dev', astro: 'astro dev', nuxt: 'nuxi dev', sveltekit: 'vite dev', nest: 'nest start', vite: 'vite' };
+// A script that only compiles as files change serves nothing, however it is named.
+const WATCH_ONLY = /^\s*(?:tsc|tsup|rollup|babel|unbuild|microbundle|swc|esbuild(?!.*--serve)|webpack(?!\s+serve)|vite\s+build)\b/;
+const HANDS_OFF = /(?:^|\s)(?:-w|--workspace|-F|--filter|-r|--recursive|--prefix)(?:[\s=]|$)|\b(?:turbo|nx|lerna)\s|\byarn\s+workspace\s|\bcd\s+\S/;
+const KNOWN_HOSTS: Record<string, string> = { prisma: 'binaries.prisma.sh', '@prisma/client': 'binaries.prisma.sh' };
+
+type Pm = 'npm' | 'pnpm' | 'yarn';
+type Pkg = { name?: string; scripts: Record<string, string>; deps: Set<string>; all: Set<string>; main?: string; workspaces?: string[]; packageManager?: string; prismaSeed: boolean };
+type Wrangler = { file: string; main?: string; pages: boolean; port?: number; vars: Set<string>; bindings: Set<string>; d1: { name: string; dir: string }[] };
+type Repo = { top: string; files: string[]; tracked: Set<string>; read: (rel: string) => string | undefined };
+
+const dirOf = (f: string) => (posix.dirname(f) === '.' ? '' : posix.dirname(f));
+const inside = (path: string, dir: string) => dir === '' || path === dir || path.startsWith(`${dir}/`);
+const at = (dir: string, rel: string) => (dir ? `${dir}/${rel}` : rel);
+const skipPart = (file: string) => file.split('/').slice(0, -1).find((p) => SKIP_DIRS.has(p));
+const isPort = (n: number) => Number.isInteger(n) && n > 0 && n < 65536;
+
+function openRepo(root: string): Repo | undefined {
+  let top: string;
+  try {
+    top = realpathSync(root);
+  } catch {
+    return undefined;
+  }
+  const listed = readGit(['-c', 'core.quotePath=false', 'ls-files', '-z', '--'], top);
+  if (listed === undefined) return undefined;
+  // A path that cannot be shown plainly is never shown, and so never part of an app.
+  const files = listed.split('\0').filter((f) => f && !UNSAFE.test(f)).slice(0, MAX_TRACKED);
+  const tracked = new Set(files);
+  const read = (rel: string) => {
+    const name = posix.basename(rel);
+    if (!tracked.has(rel) || (REAL_ENV.test(name) && !ENV_EXAMPLES.includes(name) && name !== DEV_VARS_EXAMPLE)) return undefined;
+    const path = join(top, rel);
+    // readOwn refuses only a link at the end of the path. A link anywhere in it is refused here, even one that
+    // stays inside the repository, since it could make .env.example the real .env.
+    try {
+      if (realpathSync(path) !== path) return undefined;
+    } catch {
+      return undefined;
+    }
+    return readOwn(path);
+  };
+  return { top, files, tracked, read };
+}
+
+function readPkg(text: string | undefined): Pkg | undefined {
+  if (text === undefined) return undefined;
+  let j: Record<string, unknown>;
+  try {
+    j = JSON.parse(text) as Record<string, unknown>;
+    if (!j || typeof j !== 'object' || Array.isArray(j)) return undefined;
+  } catch {
+    return undefined;
+  }
+  const obj = (x: unknown) => (x && typeof x === 'object' && !Array.isArray(x) ? (x as Record<string, unknown>) : {});
+  const strings = (x: unknown) => Object.fromEntries(Object.entries(obj(x)).filter(([, v]) => typeof v === 'string')) as Record<string, string>;
+  const deps = new Set(Object.keys(obj(j.dependencies)));
+  const all = new Set([...deps, ...Object.keys(obj(j.devDependencies))]);
+  const ws = Array.isArray(j.workspaces) ? j.workspaces : obj(j.workspaces).packages;
+  return {
+    ...(typeof j.name === 'string' ? { name: j.name } : {}),
+    scripts: strings(j.scripts),
+    deps,
+    all,
+    ...(typeof j.main === 'string' ? { main: j.main } : {}),
+    ...(Array.isArray(ws) ? { workspaces: ws.filter((w): w is string => typeof w === 'string').slice(0, 100) } : {}),
+    ...(typeof j.packageManager === 'string' ? { packageManager: j.packageManager } : {}),
+    prismaSeed: typeof obj(j.prisma).seed === 'string',
+  };
+}
+
+function pnpmPackages(text: string): string[] {
+  const out: string[] = [];
+  const lines = text.split(/\r?\n/);
+  const start = lines.findIndex((l) => /^packages\s*:/.test(l));
+  if (start < 0) return out;
+  for (const line of lines.slice(start + 1, start + 101)) {
+    if (!line.trim() || /^\s*#/.test(line)) continue;
+    const m = /^\s+-\s*(['"]?)([^'"#]+?)\1\s*(?:#.*)?$/.exec(line);
+    if (!m) break;
+    out.push(m[2]!);
+  }
+  return out;
+}
+
+function globRe(pattern: string): RegExp | undefined {
+  const p = pattern.replace(/^\.\//, '').replace(/\/+$/, '');
+  if (!p || p.length > 200 || p.startsWith('/') || p.split('/').includes('..')) return undefined;
+  const body = p
+    .split('/')
+    .map((seg) => (seg === '**' ? '.*' : seg.replace(/[.+^${}()|[\]\\?]/g, '\\$&').replace(/\*/g, '[^/]*')))
+    .join('/');
+  return new RegExp(`^${body}$`);
+}
+
+function memberOf(rel: string, patterns: string[]): boolean {
+  let member = false;
+  for (const p of patterns) {
+    const negated = p.startsWith('!');
+    if (globRe(negated ? p.slice(1) : p)?.test(rel)) member = !negated;
+  }
+  return member;
+}
+
+// Just enough TOML for a wrangler.toml: tables, arrays of tables, and keys holding strings, numbers, booleans,
+// arrays and inline tables. Anything else is left out rather than guessed at.
+function uncomment(line: string): string {
+  let q = '';
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i];
+    if (q) {
+      if (c === '\\' && q === '"') i++;
+      else if (c === q) q = '';
+    } else if (c === '"' || c === "'") q = c;
+    else if (c === '#') return line.slice(0, i);
+  }
+  return line;
+}
+
+function depth(s: string): number {
+  let d = 0;
+  let q = '';
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    if (q) {
+      if (c === '\\' && q === '"') i++;
+      else if (c === q) q = '';
+    } else if (c === '"' || c === "'") q = c;
+    else if (c === '[' || c === '{') d++;
+    else if (c === ']' || c === '}') d--;
+  }
+  return d;
+}
+
+const BAD_KEY = new Set(['__proto__', 'constructor', 'prototype']);
+
+function tomlValue(s: string, p: { i: number }, nest = 0): unknown {
+  const ws = () => {
+    while (p.i < s.length && /\s/.test(s[p.i]!)) p.i++;
+  };
+  ws();
+  const c = s[p.i];
+  if (nest > 20) return undefined;
+  if (c === '"' || c === "'") {
+    let out = '';
+    for (p.i++; p.i < s.length && s[p.i] !== c; p.i++) {
+      if (c === '"' && s[p.i] === '\\') {
+        const e = s[++p.i];
+        out += e === 'n' ? '\n' : e === 't' ? '\t' : (e ?? '');
+      } else out += s[p.i];
+    }
+    p.i++;
+    return out;
+  }
+  if (c === '[' || c === '{') {
+    const close = c === '[' ? ']' : '}';
+    const list: unknown[] = [];
+    const table: Record<string, unknown> = {};
+    p.i++;
+    while (p.i < s.length) {
+      ws();
+      if (s[p.i] === close) {
+        p.i++;
+        break;
+      }
+      const before = p.i;
+      if (c === '[') list.push(tomlValue(s, p, nest + 1));
+      else {
+        const k = /^(?:"([^"]*)"|([A-Za-z0-9_-]+))\s*=/.exec(s.slice(p.i));
+        if (!k) break;
+        p.i += k[0].length;
+        const v = tomlValue(s, p, nest + 1);
+        const key = k[1] ?? k[2]!;
+        if (!BAD_KEY.has(key)) table[key] = v;
+      }
+      ws();
+      if (s[p.i] === ',') p.i++;
+      if (p.i === before) break;
+    }
+    return c === '[' ? list : table;
+  }
+  const m = /^[^,\]}\s]+/.exec(s.slice(p.i));
+  if (!m) return undefined;
+  p.i += m[0].length;
+  if (m[0] === 'true' || m[0] === 'false') return m[0] === 'true';
+  return /^[+-]?\d[\d_]*$/.test(m[0]) ? Number(m[0].replace(/_/g, '')) : m[0];
+}
+
+function readToml(text: string): Record<string, unknown> {
+  const root: Record<string, unknown> = {};
+  let table = root;
+  const lines = text.split(/\r?\n/).slice(0, 5000);
+  const walk = (dotted: string, array: boolean): Record<string, unknown> | undefined => {
+    let node: Record<string, unknown> = root;
+    const keys = dotted.split('.');
+    for (const [n, key] of keys.entries()) {
+      if (BAD_KEY.has(key)) return undefined;
+      const last = n === keys.length - 1;
+      let next = node[key];
+      if (last && array) {
+        if (!Array.isArray(next)) node[key] = next = [];
+        const t = {};
+        (next as unknown[]).push(t);
+        return t;
+      }
+      if (Array.isArray(next)) next = next[next.length - 1];
+      if (!next || typeof next !== 'object') node[key] = next = {};
+      node = next as Record<string, unknown>;
+    }
+    return node;
+  };
+  for (let i = 0; i < lines.length; i++) {
+    const line = uncomment(lines[i]!).trim();
+    if (!line) continue;
+    const header = /^(\[\[?)\s*([A-Za-z0-9_.-]+)\s*\]\]?$/.exec(line);
+    if (header) {
+      table = walk(header[2]!, header[1] === '[[') ?? {};
+      continue;
+    }
+    const kv = /^(?:"([^"]*)"|([A-Za-z0-9_-]+))\s*=\s*(.*)$/.exec(line);
+    if (!kv) continue;
+    let value = kv[3]!;
+    for (let more = 0; depth(value) > 0 && i + 1 < lines.length && more < 500; more++) value += `\n${uncomment(lines[++i]!)}`;
+    const key = kv[1] ?? kv[2]!;
+    if (!BAD_KEY.has(key)) table[key] = tomlValue(value, { i: 0 });
+  }
+  return root;
+}
+
+// JSON with comments and trailing commas, as wrangler.jsonc allows; strings are left exactly as they are.
+function readJsonc(text: string): Record<string, unknown> | undefined {
+  let out = '';
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i]!;
+    if (c === '"') {
+      let j = i + 1;
+      while (j < text.length && text[j] !== '"') j += text[j] === '\\' ? 2 : 1;
+      out += text.slice(i, j + 1);
+      i = j;
+    } else if (c === '/' && text[i + 1] === '/') {
+      while (i < text.length && text[i] !== '\n') i++;
+      out += '\n';
+    } else if (c === '/' && text[i + 1] === '*') {
+      const end = text.indexOf('*/', i + 2);
+      i = end < 0 ? text.length : end + 1;
+    } else if (c === ',' && /^\s*[}\]]/.test(text.slice(i + 1, i + 200))) continue;
+    else out += c;
+  }
+  try {
+    const j = JSON.parse(out) as unknown;
+    return j && typeof j === 'object' && !Array.isArray(j) ? (j as Record<string, unknown>) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function readWrangler(repo: Repo, dir: string): Wrangler | undefined {
+  const file = WRANGLER_FILES.find((f) => repo.tracked.has(at(dir, f)));
+  if (!file) return undefined;
+  const text = repo.read(at(dir, file)) ?? '';
+  const o = (file.endsWith('.toml') ? readToml(text) : readJsonc(text)) ?? {};
+  const bindings = new Set<string>();
+  const collect = (x: unknown, nest: number, inDurable: boolean) => {
+    if (!x || typeof x !== 'object' || nest > 8) return;
+    if (Array.isArray(x)) return x.slice(0, 200).forEach((v) => collect(v, nest + 1, inDurable));
+    for (const [k, v] of Object.entries(x)) {
+      if (nest === 0 && (k === 'env' || k === 'vars')) continue;
+      if ((k === 'binding' || (inDurable && k === 'name')) && typeof v === 'string') bindings.add(v);
+      else collect(v, nest + 1, inDurable || k === 'durable_objects');
+    }
+  };
+  collect(o, 0, false);
+  const vars = o.vars && typeof o.vars === 'object' && !Array.isArray(o.vars) ? new Set(Object.keys(o.vars)) : new Set<string>();
+  const dev = o.dev && typeof o.dev === 'object' ? (o.dev as Record<string, unknown>) : {};
+  const d1: Wrangler['d1'] = [];
+  for (const d of Array.isArray(o.d1_databases) ? o.d1_databases.slice(0, 50) : []) {
+    const r = d as Record<string, unknown> | null;
+    const name = r?.database_name;
+    const mdir = typeof r?.migrations_dir === 'string' ? r.migrations_dir : 'migrations';
+    // Both go into a command line.
+    if (typeof name === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(name) && /^[\w./-]{1,200}$/.test(mdir) && !mdir.split('/').includes('..')) d1.push({ name, dir: posix.normalize(mdir).replace(/^\.\/|\/$/g, '') });
+  }
+  return {
+    file,
+    ...(typeof o.main === 'string' ? { main: o.main } : {}),
+    pages: typeof o.pages_build_output_dir === 'string',
+    ...(typeof dev.port === 'number' && isPort(dev.port) ? { port: dev.port } : {}),
+    vars,
+    bindings,
+    d1,
+  };
+}
+
+function dotenv(text: string | undefined): [string, string][] {
+  const out: [string, string][] = [];
+  for (const line of (text ?? '').split(/\r?\n/).slice(0, 1000)) {
+    const m = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]{0,127})\s*=\s*(.*?)\s*$/.exec(line);
+    if (!m) continue;
+    const q = /^(['"])(.*)\1/.exec(m[2]!);
+    out.push([m[1]!, (q ? q[2]! : m[2]!.replace(/\s+#.*$/, '')).slice(0, 500)]);
+  }
+  return out;
+}
+
+export function madeUpValue(name: string, services: Service[]): string {
+  const n = name.toUpperCase();
+  if (PG_URL.test(n) && services.includes('postgres')) return 'postgresql://app:app@127.0.0.1:5432/app';
+  if (n === 'REDIS_URL' && services.includes('redis')) return 'redis://127.0.0.1:6379';
+  // Port 9 is discard: nothing listens there in the VM, so a call fails at once instead of waiting.
+  if (/_(?:URL|URI|ENDPOINT|HOST)$/.test(n)) return 'http://127.0.0.1:9/';
+  if (n.endsWith('_PORT')) return '9';
+  if (/^(?:IS|ENABLE|DISABLE)_|_ENABLED$/.test(n)) return 'false';
+  if (n.includes('EMAIL')) return 'trimates@example.invalid';
+  return `trimates-made-up-${createHash('sha256').update(name).digest('hex').slice(0, 16)}`;
+}
+
+// What the VM's own services stand in for: an example's address for them would point at nothing there.
+const servedBy = (name: string, services: Service[]) => (PG_URL.test(name) && services.includes('postgres')) || (name === 'REDIS_URL' && services.includes('redis'));
+
+function envVar(name: string, example: string | undefined, from: string, services: Service[]): EnvVar {
+  const keep = example !== undefined && example !== '' && !SECRET.test(name) && PRINTABLE.test(example) && !servedBy(name, services);
+  return { name, value: keep ? example : madeUpValue(name, services), from };
+}
+
+type Code = { env: Map<string, string>; bindingReads: Map<string, string>; readsPort: boolean; listenPort?: number };
+
+function readCode(repo: Repo, files: string[]): Code {
+  const code: Code = { env: new Map(), bindingReads: new Map(), readsPort: false };
+  const add = (into: Map<string, string>, name: string, file: string) => {
+    if (!NOT_ENV.test(name) && !into.has(name) && into.size < MAX_NAMES) into.set(name, file);
+  };
+  for (const file of files) {
+    const text = repo.read(file);
+    if (text === undefined || text.length > MAX_SOURCE_BYTES) continue;
+    for (const m of text.matchAll(/\bprocess\.env(?:\.([A-Z_][A-Z0-9_]*)\b|\[\s*(['"])([A-Z_][A-Z0-9_]*)\2\s*\])/g)) add(code.env, m[1] ?? m[3]!, file);
+    for (const m of text.matchAll(/\bimport\.meta\.env\.([A-Z_][A-Z0-9_]*)\b/g)) if (!VITE_BUILTIN.has(m[1]!)) add(code.env, m[1]!, file);
+    for (const m of text.matchAll(/\bDeno\.env\.get\(\s*(['"])([A-Z_][A-Z0-9_]*)\1\s*\)/g)) add(code.env, m[2]!, file);
+    for (const m of text.matchAll(/(?<!process\.)(?<!meta\.)(?<![\w$])env\.([A-Z_][A-Z0-9_]*)\b/g)) add(code.bindingReads, m[1]!, file);
+    if (/\b(?:process\.)?env(?:\.PORT\b|\[\s*['"]PORT['"]\s*\])/.test(text)) code.readsPort = true;
+    if (code.listenPort === undefined) {
+      const m = /\.listen\(\s*(\d{2,5})\s*[,)]|\.listen\(\s*\{[^}]*?\bport\s*:\s*(\d{2,5})\b|\bserve\(\s*\{[^}]*?\bport\s*:\s*(\d{2,5})\b/.exec(text);
+      const n = Number(m?.[1] ?? m?.[2] ?? m?.[3]);
+      if (isPort(n)) code.listenPort = n;
+    }
+  }
+  return code;
+}
+
+function portIn(text: string): number | undefined {
+  const m = /(?:^|[\s"'&;])(?:--port[=\s]+|-p[=\s]*|PORT=)(\d{2,5})\b/.exec(text);
+  const n = Number(m?.[1]);
+  return isPort(n) ? n : undefined;
+}
+
+function frameworkPort(text: string, viteConfigPort: number | undefined): number | undefined {
+  if (/\bvite\s+preview\b/.test(text)) return 4173;
+  if (/\bastro\s+(?:dev|start|preview)\b/.test(text)) return 4321;
+  if (/\bvite(?!\s+build)\b|\breact-router\s+dev\b|\bremix\s+vite:dev\b/.test(text)) return viteConfigPort ?? 5173;
+  return undefined;
+}
+
+const run = (pm: Pm, script: string) => (pm === 'yarn' ? `corepack yarn ${script}` : `${pm === 'npm' ? 'npm' : 'corepack pnpm'} ${script === 'start' ? 'start' : `run ${script}`}`);
+const tool = (pm: Pm, command: string) => (pm === 'npm' ? `npx ${command}` : pm === 'pnpm' ? `corepack pnpm exec ${command}` : `corepack yarn run ${command}`);
+const oneLine = (s: string) => s.length > 0 && s.length <= MAX_COMMAND && PRINTABLE.test(s);
+const shellWord = (a: string) => (/^[\w@%+=:,./-]+$/.test(a) ? a : `'${a.replace(/'/g, `'\\''`)}'`);
+
+// Docker's CMD and ENTRYPOINT as the one line they would run, from the last of each (the final stage's).
+function dockerStart(text: string): { line: string; which: string } | undefined {
+  let cmd: string | string[] | undefined;
+  let entry: string | string[] | undefined;
+  for (const raw of text.replace(/\\\r?\n/g, ' ').split(/\r?\n/).slice(0, 2000)) {
+    const m = /^\s*(CMD|ENTRYPOINT)\s+(.+?)\s*$/i.exec(raw);
+    if (!m) continue;
+    let v: string | string[] = m[2]!;
+    if (v.startsWith('[')) {
+      try {
+        const a = JSON.parse(v) as unknown;
+        if (!Array.isArray(a) || !a.every((x) => typeof x === 'string')) continue;
+        v = a;
+      } catch {
+        continue;
+      }
+    }
+    if (m[1]!.toUpperCase() === 'CMD') cmd = v;
+    else entry = v;
+  }
+  const line = (v: string | string[]) => (typeof v === 'string' ? v : v.map(shellWord).join(' '));
+  if (entry !== undefined) return { line: typeof entry === 'string' || cmd === undefined ? line(entry) : `${line(entry)} ${line(cmd)}`.trim(), which: 'ENTRYPOINT' };
+  return cmd === undefined ? undefined : { line: line(cmd), which: 'CMD' };
+}
+
+type Start = { start: string; confidence: Confidence; from: string; text: string; build?: string };
+
+function findStart(repo: Repo, dir: string, pkg: Pkg | undefined, pm: Pm, worker: Wrangler | undefined, hasWrangler: boolean, framework: string | undefined, saved: string | undefined): Start | { why: string } | undefined {
+  if (saved !== undefined) return oneLine(saved) ? { start: saved, confidence: 'saved', from: 'TRIMATES.md', text: saved } : { why: 'the start command saved in TRIMATES.md is not one printable line of at most 300 characters' };
+  const scripts = pkg?.scripts ?? {};
+  const script = (name: string, build?: boolean): Start | { why: string } => {
+    const text = scripts[name]!;
+    if (UNSAFE.test(text)) return { why: `its ${name} script has a line break or control character, which Trimates does not run` };
+    if (build && UNSAFE.test(scripts.build ?? '')) return { why: 'its build script has a line break or control character, which Trimates does not run' };
+    return { start: run(pm, name), confidence: 'read', from: `package.json's ${name} script`, text, ...(build && scripts.build !== undefined ? { build: run(pm, 'build') } : {}) };
+  };
+  if (worker) {
+    const s = ['dev', 'start'].find((n) => /\bwrangler\s+dev\b/.test(scripts[n] ?? ''));
+    if (s) return script(s);
+    if (hasWrangler) return { start: tool(pm, 'wrangler dev'), confidence: 'read', from: worker.file, text: 'wrangler dev' };
+  }
+  if (scripts.start !== undefined) return script('start', true);
+  if (scripts.dev !== undefined) return script('dev');
+  if (scripts.serve !== undefined) return script('serve');
+  const procfile = /^web:[ \t]*(.*?)[ \t]*$/m.exec(repo.read(at(dir, 'Procfile')) ?? '')?.[1];
+  if (procfile !== undefined) return oneLine(procfile) ? { start: procfile, confidence: 'read', from: 'Procfile', text: procfile } : { why: "its Procfile's web line is not one printable line of at most 300 characters" };
+  const docker = dockerStart(repo.read(at(dir, 'Dockerfile')) ?? '');
+  if (docker) return oneLine(docker.line) ? { start: docker.line, confidence: 'guess', from: `a guess from Dockerfile's ${docker.which}`, text: docker.line } : { why: `its Dockerfile's ${docker.which} is not one printable line of at most 300 characters` };
+  const dev = framework && DEV_SERVER[framework];
+  if (dev) return { start: tool(pm, dev), confidence: 'guess', from: `a guess from the ${framework} dependency`, text: dev };
+  const main = pkg?.main && posix.normalize(pkg.main).replace(/^\.\//, '');
+  if (main && SERVER_DEPS.some((d) => pkg!.deps.has(d)) && /^[\w./-]{1,200}$/.test(main) && !main.startsWith('..') && repo.tracked.has(at(dir, main))) return { start: `node ${main}`, confidence: 'guess', from: "a guess from package.json's main", text: `node ${main}` };
+  return undefined;
+}
+
+function handsOff(scripts: Record<string, string>): string | undefined {
+  const serving = ['start', 'dev', 'serve'].filter((s) => scripts[s] !== undefined);
+  if (!serving.length) return undefined;
+  const follow = (text: string) => {
+    const m = /^\s*(?:npm|pnpm|yarn)\s+(?:run\s+)?([\w:.-]+)\s*$/.exec(text);
+    return m && scripts[m[1]!] !== undefined && !serving.includes(m[1]!) ? scripts[m[1]!]! : text;
+  };
+  const texts = serving.map((s) => follow(scripts[s]!));
+  if (!texts.every((t) => HANDS_OFF.test(t))) return undefined;
+  const t = texts[0]!;
+  const target = /(?:^|\s)(?:-w|--workspace|-F|--filter)[\s=]+['"]?([@\w./*-]{1,100})/.exec(t)?.[1] ?? /\b(turbo|nx|lerna)\b/.exec(t)?.[1] ?? (/(?:^|\s)(?:-r|--recursive)\b/.test(t) ? 'every workspace' : undefined);
+  return `its ${serving[0]} script hands off to ${target ?? 'other folders'}`;
+}
+
+function servicesOf(repo: Repo, dir: string, pkg: Pkg | undefined, owned: string[], exampleDb: string | undefined) {
+  const deps = pkg?.all ?? new Set<string>();
+  const has = (...names: string[]) => names.some((n) => deps.has(n));
+  const services = new Set<Service>();
+  const unsupported = new Set<string>();
+  const usesPrisma = has('prisma', '@prisma/client');
+  const schemas = usesPrisma ? owned.filter((f) => f.endsWith('.prisma')).slice(0, 20) : [];
+  for (const f of schemas) {
+    const provider = /datasource\s+\w+\s*\{[^}]*?\bprovider\s*=\s*"(\w+)"/.exec(repo.read(f) ?? '')?.[1];
+    if (provider === 'postgresql' || provider === 'postgres') services.add('postgres');
+    else if (provider === 'mysql') unsupported.add('MySQL');
+    else if (provider === 'mongodb') unsupported.add('MongoDB');
+    else if (provider === 'sqlserver') unsupported.add('SQL Server');
+    else if (provider === 'cockroachdb') unsupported.add('CockroachDB');
+  }
+  if (has('pg', 'postgres', 'pg-promise') || (has('drizzle-orm', 'knex', 'typeorm', 'sequelize') && has('pg', 'postgres'))) services.add('postgres');
+  if (has('ioredis', 'redis', 'bullmq')) services.add('redis');
+  if (has('mysql2', 'mysql')) unsupported.add('MySQL');
+  if (has('mongodb', 'mongoose')) unsupported.add('MongoDB');
+  if (exampleDb && /^postgres(?:ql)?:/i.test(exampleDb)) services.add('postgres');
+  // A compose file in a folder above names the databases of every app below it, so it counts only for an app
+  // that talks to some database.
+  const dbClient = usesPrisma || services.size > 0 || unsupported.size > 0 || has('drizzle-orm', 'knex', 'typeorm', 'sequelize', '@mikro-orm/core');
+  for (let d: string | undefined = dir; d !== undefined; d = d === '' ? undefined : dirOf(d)) {
+    if (d !== dir && !dbClient) continue;
+    for (const f of COMPOSE_FILES) {
+      for (const m of (repo.read(at(d, f)) ?? '').matchAll(/^\s*image:\s*['"]?([\w./-]+)/gm)) {
+        const image = m[1]!.split('/').pop()!;
+        if (image.startsWith('postgres')) services.add('postgres');
+        else if (image.startsWith('redis')) services.add('redis');
+        else if (image.startsWith('mysql') || image.startsWith('mariadb')) unsupported.add('MySQL');
+        else if (image.startsWith('mongo')) unsupported.add('MongoDB');
+      }
+    }
+  }
+  return { services: (['postgres', 'redis'] as Service[]).filter((s) => services.has(s)), unsupported: [...unsupported].sort(), prisma: schemas.length > 0 };
+}
+
+export function findApps(root: string, scope: string, saved: Record<string, string>): AppsFound {
+  const found: AppsFound = { apps: [], skipped: [] };
+  const repo = openRepo(root);
+  const s = posix.normalize(scope || '.').replace(/^\.\/?|\/$/g, '');
+  if (!repo || s.startsWith('..') || s.startsWith('/')) return found;
+  const skip = (dir: string, why: string) => {
+    if (inside(dir, s) && found.skipped.length < MAX_SKIPPED) found.skipped.push({ dir, why });
+  };
+
+  const candidates = new Set<string>();
+  for (const f of repo.files) {
+    const name = posix.basename(f);
+    if (name !== 'package.json' && !WRANGLER_FILES.includes(name)) continue;
+    const dir = dirOf(f);
+    const part = skipPart(f);
+    if (part) {
+      if (name === 'package.json' && part !== 'node_modules') skip(dir, `it is inside a ${part} folder, which holds no app of the repository's own`);
+      continue;
+    }
+    candidates.add(dir);
+  }
+  const dirs = [...candidates].sort().slice(0, MAX_CANDIDATES);
+  const pkgs = new Map<string, Pkg | undefined>();
+  for (const d of dirs) if (repo.tracked.has(at(d, 'package.json'))) pkgs.set(d, readPkg(repo.read(at(d, 'package.json'))));
+
+  const workspaces = new Map<string, string[]>();
+  for (const d of dirs) {
+    const patterns = [...(pkgs.get(d)?.workspaces ?? []), ...pnpmPackages(repo.read(at(d, 'pnpm-workspace.yaml')) ?? '')];
+    if (patterns.length) workspaces.set(d, patterns);
+  }
+  const workspaceOf = (d: string) => {
+    let best: string | undefined;
+    for (const w of workspaces.keys()) if (w !== d && inside(d, w) && (best === undefined || w.length > best.length)) best = w;
+    return best;
+  };
+
+  const owned = new Map<string, string[]>(dirs.map((d) => [d, []]));
+  for (const f of repo.files) {
+    if (skipPart(f)) continue;
+    for (let d: string | undefined = dirOf(f); d !== undefined; d = d === '' ? undefined : dirOf(d)) {
+      const list = owned.get(d);
+      if (list) {
+        list.push(f);
+        break;
+      }
+    }
+  }
+
+  const installs = new Map<string, { pm: Pm; install?: string; egress: Set<string> }>();
+  const installAt = (d: string) => {
+    let r = installs.get(d);
+    if (r) return r;
+    const has = (f: string) => repo.tracked.has(at(d, f));
+    const pkg = pkgs.get(d);
+    const manager = pkg?.packageManager ?? '';
+    const pm: Pm = has('package-lock.json') || has('npm-shrinkwrap.json') ? 'npm' : has('pnpm-lock.yaml') || has('pnpm-workspace.yaml') || manager.startsWith('pnpm@') ? 'pnpm' : has('yarn.lock') || manager.startsWith('yarn@') ? 'yarn' : 'npm';
+    const locked = ['package-lock.json', 'npm-shrinkwrap.json', 'pnpm-lock.yaml', 'yarn.lock'].some(has);
+    const install = !repo.tracked.has(at(d, 'package.json'))
+      ? undefined
+      : pm === 'npm'
+        ? locked ? 'npm ci' : 'npm install'
+        : pm === 'pnpm'
+          ? locked ? 'corepack pnpm install --frozen-lockfile' : 'corepack pnpm install'
+          : locked ? `corepack yarn install ${has('.yarnrc.yml') ? '--immutable' : '--frozen-lockfile'}` : 'corepack yarn install';
+    const egress = new Set(['registry.npmjs.org', ...(pm === 'yarn' ? ['repo.yarnpkg.com', 'registry.yarnpkg.com'] : [])]);
+    for (const lock of ['package-lock.json', 'npm-shrinkwrap.json', 'pnpm-lock.yaml', 'yarn.lock']) for (const h of lockHosts(lock, repo.read(at(d, lock)))) egress.add(h);
+    r = { pm, ...(install ? { install } : {}), egress };
+    installs.set(d, r);
+    return r;
+  };
+
+  const ports = new Map<string, { port?: number; targets: Set<number> }>();
+  for (const dir of dirs) {
+    if (!inside(dir, s)) continue;
+    const pkg = pkgs.get(dir);
+    const hasPkg = repo.tracked.has(at(dir, 'package.json'));
+    if (hasPkg && !pkg) {
+      skip(dir, 'its package.json could not be read as JSON');
+      continue;
+    }
+    const w = workspaceOf(dir);
+    if (w !== undefined && !memberOf(w ? dir.slice(w.length + 1) : dir, workspaces.get(w)!)) {
+      skip(dir, `it is not one of the workspaces ${w ? `${w}/package.json` : 'the repository root'} lists`);
+      continue;
+    }
+    const wrangler = readWrangler(repo, dir);
+    const scripts = pkg?.scripts ?? {};
+    const all = pkg?.all ?? new Set<string>();
+    const worker = wrangler && !(wrangler.pages && !wrangler.main) ? wrangler : undefined;
+    const hasDeeper = dirs.some((d) => d !== dir && inside(d, dir));
+    const delegated = hasDeeper && !worker ? handsOff(scripts) : undefined;
+    if (delegated) {
+      skip(dir, delegated);
+      continue;
+    }
+    const serving = ['start', 'dev', 'serve'].some((n) => scripts[n] !== undefined && !WATCH_ONLY.test(scripts[n]!));
+    const deps = [...all];
+    const frameworkDep = deps.some((d) => FRAMEWORKS.some(([f, test]) => test(d) && !SERVER_DEPS.includes(d) && (f !== 'vite' || repo.tracked.has(at(dir, 'index.html')))));
+    const serverDep = SERVER_DEPS.some((d) => pkg?.deps.has(d));
+    if (!worker && !serving && !frameworkDep && !serverDep) {
+      skip(dir, workspaces.has(dir) ? 'it is the workspace root, with no script that serves' : 'a library: no script serves it and it has no server or framework dependency');
+      continue;
+    }
+    const framework = worker ? (all.has('hono') ? 'hono' : 'wrangler') : FRAMEWORKS.find(([, test]) => deps.some(test))?.[0];
+    const installDir = w !== undefined ? w : hasPkg ? dir : (dirs.filter((d) => inside(dir, d) && repo.tracked.has(at(d, 'package.json'))).pop() ?? dir);
+    const inst = installAt(installDir);
+    const installPkg = pkgs.get(installDir);
+    const rootPkg = pkgs.get('');
+    const hasWrangler = [pkg, installPkg, rootPkg].some((p) => p?.all.has('wrangler'));
+    const started = findStart(repo, dir, pkg, inst.pm, worker, hasWrangler, framework, saved[dir]);
+    if (started === undefined) {
+      const label = dir || 'The repository root';
+      skip(dir, 'Trimates found no command that starts it');
+      found.question ??= worker ? `${label} is a Cloudflare Worker but wrangler is not one of its dependencies: what command starts it?` : `${label} has a server but no start script: what command starts it?`;
+      continue;
+    }
+    if ('why' in started) {
+      skip(dir, started.why);
+      continue;
+    }
+
+    const files = owned.get(dir)!;
+    const examples = ENV_EXAMPLES.flatMap((f) => dotenv(repo.read(at(dir, f))).map(([n, v]) => ({ name: n, value: v, from: at(dir, f) })));
+    const devExamples = worker ? dotenv(repo.read(at(dir, DEV_VARS_EXAMPLE))).map(([n, v]) => ({ name: n, value: v, from: at(dir, DEV_VARS_EXAMPLE) })) : [];
+    const exampleDb = examples.find((e) => e.name === 'DATABASE_URL')?.value;
+    const { services, unsupported, prisma } = servicesOf(repo, dir, pkg, files, exampleDb);
+    const sources = files.filter((f) => SOURCE.test(f) && !NOT_SOURCE.test(f)).slice(0, MAX_SOURCE_FILES);
+    const code = readCode(repo, sources);
+
+    const env = new Map<string, EnvVar>();
+    const devVars = new Map<string, EnvVar>();
+    const put = (into: Map<string, EnvVar>, name: string, example: string | undefined, from: string) => {
+      if (!NOT_ENV.test(name) && !into.has(name) && into.size < MAX_NAMES) into.set(name, envVar(name, example, from, services));
+    };
+    for (const e of examples) put(env, e.name, e.value, e.from);
+    for (const [n, f] of code.env) put(env, n, undefined, f);
+    if (worker) {
+      for (const e of devExamples) put(devVars, e.name, e.value, e.from);
+      for (const [n, f] of code.bindingReads) if (!worker.bindings.has(n) && !worker.vars.has(n) && !env.has(n)) put(devVars, n, undefined, f);
+    }
+
+    const viteConfigs = files.filter((f) => /^vite\.config\.[cm]?[jt]s$/.test(posix.basename(f)) && dirOf(f) === dir);
+    const nextConfigs = files.filter((f) => /^next\.config\.[cm]?[jt]s$/.test(posix.basename(f)) && dirOf(f) === dir);
+    let viteConfigPort: number | undefined;
+    const targets = new Set<number>();
+    const local = /\bhttps?:\/\/(?:localhost|127\.0\.0\.1):(\d{2,5})\b/g;
+    for (const f of [...viteConfigs, ...nextConfigs]) {
+      const text = repo.read(f) ?? '';
+      if (viteConfigs.includes(f)) {
+        const n = Number(/\bserver\s*:\s*\{[^}]*?\bport\s*:\s*(\d{2,5})\b/.exec(text)?.[1]);
+        if (isPort(n)) viteConfigPort ??= n;
+      }
+      const from = text.search(viteConfigs.includes(f) ? /\bproxy\b/ : /\brewrites\b/);
+      if (from >= 0) for (const m of text.slice(from).matchAll(local)) targets.add(Number(m[1]));
+    }
+    for (const e of [...examples, ...devExamples]) for (const m of e.value.matchAll(local)) targets.add(Number(m[1]));
+
+    const port = worker
+      ? (portIn(started.text) ?? worker.port ?? 8787)
+      : (portIn(started.text) ?? frameworkPort(started.text, viteConfigPort) ?? (code.readsPort ? undefined : code.listenPort));
+    ports.set(dir, { ...(port !== undefined ? { port } : {}), targets });
+
+    const runIfSafe = (name: string) => (scripts[name] !== undefined && !UNSAFE.test(scripts[name]!) ? run(inst.pm, name) : undefined);
+    const migrate: string[] = [];
+    const migrateScript = ['db:migrate', 'migrate', 'migration:run', 'db:push'].map(runIfSafe).find(Boolean);
+    // The repository's own script says how its migrations run, so it goes before anything inferred.
+    if (migrateScript) migrate.push(migrateScript);
+    else if (prisma) migrate.push(tool(inst.pm, files.some((f) => f.endsWith('/migration.sql')) ? 'prisma migrate deploy' : 'prisma db push --skip-generate'));
+    else if (files.some((f) => dirOf(f) === dir && /^knexfile\.[cm]?[jt]s$/.test(posix.basename(f)))) migrate.push(tool(inst.pm, 'knex migrate:latest'));
+    for (const d of worker?.d1 ?? []) {
+      const mdir = at(dir, d.dir);
+      if (files.some((f) => f.startsWith(`${mdir}/`) && f.endsWith('.sql'))) migrate.push(tool(inst.pm, `wrangler d1 migrations apply ${d.name} --local`));
+    }
+    const seedScript = ['db:seed', 'seed'].map(runIfSafe).find(Boolean);
+    const seed = seedScript ? [seedScript] : prisma && pkg?.prismaSeed ? [tool(inst.pm, 'prisma db seed')] : [];
+
+    const egress = new Set(inst.egress);
+    for (const d of [...all, ...(installPkg?.all ?? [])]) if (KNOWN_HOSTS[d]) egress.add(KNOWN_HOSTS[d]!);
+
+    const safeName = pkg?.name && /^(?:@[\w.-]+\/)?[\w.-]{1,214}$/.test(pkg.name) ? pkg.name : posix.basename(dir || repo.top);
+    const byName = (a: EnvVar, b: EnvVar) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
+    found.apps.push({
+      dir,
+      name: safeName,
+      runtime: worker ? 'worker' : 'node',
+      ...(framework ? { framework } : {}),
+      installDir,
+      ...(inst.install ? { install: inst.install } : {}),
+      ...(started.build ? { build: started.build } : {}),
+      start: started.start,
+      confidence: started.confidence,
+      from: started.from,
+      ...(port !== undefined ? { port } : {}),
+      env: [...env.values()].sort(byName),
+      devVars: [...devVars.values()].sort(byName),
+      services,
+      unsupported,
+      migrate,
+      seed,
+      egress: [...egress],
+      talksTo: [],
+    });
+  }
+  for (const app of found.apps) {
+    const mine = ports.get(app.dir)!;
+    app.talksTo = found.apps.filter((o) => o.dir !== app.dir && o.port !== undefined && mine.targets.has(o.port)).map((o) => o.dir);
+  }
+  return found;
+}
