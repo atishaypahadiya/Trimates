@@ -147,10 +147,16 @@ function installLast(lines: string[], code: number | null): string {
     const step = install.map((l) => YARN_STEPS.find((s) => new RegExp(`^\\W*YN0000: \\W*${s}$`).test(l.trim()))).findLast(Boolean);
     return `the install did not finish in 15 minutes${step ? `; Yarn was at its ${step.toLowerCase()}` : ''}`;
   }
-  const codes = install.flatMap((l) => /\b(?:npm error code (E[A-Z]{3,30})|(ERR_PNPM_[A-Z_]{3,60})|(YN\d{4}): .*\b(?:error|fail))/i.exec(l)?.slice(1).filter(Boolean) ?? []);
+  const codes = install.flatMap((l) => /^npm error code (E[A-Z0-9_]{2,30})$|^\s*(ERR_PNPM_[A-Z_]{3,60})\b|^\W*(YN\d{4}): /.exec(l)?.slice(1).filter(Boolean) ?? []);
   const last = codes.findLast((c) => c !== 'YN0000');
-  return last ? `it stopped with ${last}, which Trimates does not know` : 'it printed no error code Trimates could read';
+  if (!last) return 'it printed no error code Trimates could read';
+  // An uppercase word can still carry a message: only codes the tools really use are named.
+  return KNOWN_CODES.has(last) || /^YN\d{4}$/.test(last) ? `it stopped with ${last}, which Trimates does not explain yet` : 'it stopped with an error code Trimates does not know';
 }
+const KNOWN_CODES = new Set([
+  'E401', 'E403', 'E404', 'E500', 'EACCES', 'EAI_AGAIN', 'EBADENGINE', 'EBADPLATFORM', 'ECONNREFUSED', 'ECONNRESET', 'EEXIST', 'EINTEGRITY', 'EJSONPARSE', 'ELIFECYCLE', 'ENOENT', 'ENOSPC', 'ENOTFOUND', 'ENOTSUP', 'ENOVERSIONS', 'EOVERRIDE', 'EPERM', 'ETARGET', 'ETIMEDOUT', 'EUSAGE',
+  'ERR_PNPM_FETCH_404', 'ERR_PNPM_FETCH_401', 'ERR_PNPM_FETCH_403', 'ERR_PNPM_LOCKFILE_CONFIG_MISMATCH', 'ERR_PNPM_NO_MATCHING_VERSION', 'ERR_PNPM_PEER_DEP_ISSUES', 'ERR_PNPM_UNSUPPORTED_ENGINE', 'ERR_PNPM_WORKSPACE_PKG_NOT_FOUND', 'ERR_PNPM_RECURSIVE_RUN_FIRST_FAIL', 'ERR_PNPM_LIFECYCLE', 'ERR_PNPM_META_FETCH_FAIL', 'ERR_PNPM_ENOENT',
+]);
 
 function readOut(path: string): string | undefined {
   let fd: number;
