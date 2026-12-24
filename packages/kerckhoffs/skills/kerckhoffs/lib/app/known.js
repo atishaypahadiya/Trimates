@@ -242,11 +242,13 @@ const limiter = (name, options, keyOf, fresh = false) => guard(name, (ev, c, nod
   const max = ['limit', 'max', 'points'].map((k) => opt(ev, o, k)).find((v) => !isConst(v, undefined));
   const skip = opt(ev, o, 'skip');
   if (skip.k === 'fn') { const t = ev.holds(ev.awaited(ev.call(skip, [c], node))); if (!t.F) return []; if (t.T) return [maybeFact('its rate limiter is skipped for some requests', { node }), fact({ is: 'limit', how: `${name}:${node?.start}`, key, max, node, by: key, some: true })]; }
-  if (isConst(max, 0) || random(key)) return [];
+  // windowMs: 60 is less than a tenth of a second, not a minute.
+  const span = opt(ev, o, 'windowMs');
+  if (isConst(max, 0) || random(key) || span.k === 'c' && typeof span.v === 'number' && span.v < 1000) return [];
   const handler = opt(ev, o, 'handler');
   if (handler.k === 'fn' && callsParam(handler.node, 1)) return [];
   const skips = [['skipSuccessfulRequests', 'good'], ['skipFailedRequests', 'bad']].filter(([k]) => { const v = opt(ev, o, k); return v.k === 'c' && !!v.v; }).map(([, w]) => w);
-  return [fact({ is: 'limit', how: `${name}:${node?.start}`, name, by: key, max, windowMs: opt(ev, o, 'windowMs'), node, ...(skips.length ? { skips } : {}), ...(fresh ? { fresh } : {}) })];
+  return [fact({ is: 'limit', how: `${name}:${node?.start}`, name, by: key, max, windowMs: span, node, ...(skips.length ? { skips } : {}), ...(fresh ? { fresh } : {}) })];
 });
 
 const PARSERS = /^(?:yaml|js-yaml|qs|(?:node:)?querystring|query-string|superjson|devalue|json5|destr|secure-json-parse|fast-xml-parser|xml2js|papaparse|csv-parse(?:\/.*)?|smol-toml|toml|@iarna\/toml|ini|jsonc-parser|msgpackr|cbor-x|@msgpack\/msgpack|@std\/(?:yaml|csv|toml))$/;

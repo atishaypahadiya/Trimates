@@ -10952,3 +10952,1228 @@ app.post('/confirm-address', async (c) => {
   return c.json({ ok: true })
 })
 export default app
+@@ shared rr1
+import { Hono } from 'hono'
+import { limit } from './limit'
+import { answer } from './ask'
+
+const app = new Hono()
+app.use('/ask', limit)
+app.post('/ask', answer)
+
+export default app
+@@ shared rr2
+import type { Context } from 'hono'
+import OpenAI from 'openai'
+
+const openai = new OpenAI()
+
+export const answer = async (c: Context) => {
+  const { question } = await c.req.json()
+  if (typeof question !== 'string' || question.length > 2000) return c.json({ error: 'Bad question' }, 400)
+  const res = await openai.chat.completions.create({
+    model: 'gpt-4o-mini',
+    max_tokens: 500,
+    messages: [{ role: 'user', content: question }],
+  })
+  return c.json({ answer: res.choices[0].message.content })
+}
+@@ shared rr3
+import type { Context } from 'hono'
+import { getConnInfo } from '@hono/node-server/conninfo'
+
+export const clientIp = (c: Context) => getConnInfo(c).remote.address ?? 'unknown'
+@@ shared rr4
+import { Ratelimit } from '@upstash/ratelimit'
+import { Redis } from '@upstash/redis'
+
+export const ratelimit = new Ratelimit({ redis: Redis.fromEnv(), limiter: Ratelimit.slidingWindow(5, '1 m') })
+@@ shared rr5
+import { serve } from '@hono/node-server'
+import app from './app'
+
+serve({ fetch: app.fetch, port: 3000 })
+@@ shared rr6
+import { Hono } from 'hono'
+import { limit, signedIn } from './limit'
+import { answer } from './ask'
+
+const app = new Hono()
+app.use('/ask', signedIn, limit)
+app.post('/ask', answer)
+
+export default app
+@@ shared rr7
+import { createClient } from '@supabase/supabase-js'
+export const supabase = createClient(process.env.SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!)
+@@ shared rr8
+import { Pool } from 'pg'
+import { type Generated, Kysely, PostgresDialect } from 'kysely'
+
+interface Database {
+  person: { id: Generated<number>; email: string; password_hash: string }
+  login_attempt: { id: Generated<number>; email: string; created_at: Generated<Date> }
+}
+export const db = new Kysely<Database>({ dialect: new PostgresDialect({ pool: new Pool({ connectionString: process.env.DATABASE_URL }) }) })
+@@ shared rr9
+import { Hono } from 'hono'
+import { limiters } from './limiters'
+import { answer } from './ask'
+
+const app = new Hono()
+app.use('/ask', async (c, next) => {
+  const { success } = await limiters.ask.limit(c.req.header('cf-connecting-ip') ?? '')
+  if (!success) return c.json({ error: 'Too many requests' }, 429)
+  await next()
+})
+app.post('/ask', answer)
+
+export default app
+@@ shared rr10
+import app from './app'
+import { digest } from './digest'
+
+export default {
+  fetch: app.fetch,
+  async scheduled(_event: ScheduledEvent, _env: unknown, ctx: ExecutionContext) {
+    ctx.waitUntil(digest())
+  },
+}
+@@ shared rr11
+import { Ratelimit } from '@upstash/ratelimit'
+import { Redis } from '@upstash/redis'
+
+const redis = Redis.fromEnv()
+
+export const limiters = {
+  ask: new Ratelimit({ redis, limiter: Ratelimit.slidingWindow(10, '1 m'), prefix: 'ask' }),
+  digest: new Ratelimit({ redis, limiter: Ratelimit.fixedWindow(1, '1 d'), prefix: 'digest' }),
+}
+@@ shared rr12
+name = "ask"
+main = "src/index.ts"
+compatibility_date = "2024-11-01"
+
+[triggers]
+crons = ["0 8 * * *"]
+@@ app h-allsettled-upstash | costly-unlimited
+@@ file package.json
+{
+  "name": "h-allsettled-upstash",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@hono/node-server": "^1.13.0",
+    "openai": "^4.70.0",
+    "@upstash/ratelimit": "^2.0.0",
+    "@upstash/redis": "^1.34.0"
+  }
+}
+@@ file src/app.ts = rr1
+@@ file src/ask.ts = rr2
+@@ file src/ip.ts = rr3
+@@ file src/limit.ts
+import { createMiddleware } from 'hono/factory'
+import { clientIp } from './ip'
+import { ratelimit } from './ratelimit'
+
+export const limit = createMiddleware(async (c, next) => {
+  const results = await Promise.allSettled([ratelimit.limit(clientIp(c)), ratelimit.limit('global')])
+  if (results.some((r) => r.status === 'rejected')) return c.json({ error: 'Too many requests' }, 429)
+  await next()
+})
+@@ file src/ratelimit.ts = rr4
+@@ file src/server.ts = rr5
+@@ app h-authz-presence | costly-unlimited
+@@ file package.json
+{
+  "name": "h-authz-presence",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@hono/node-server": "^1.13.0",
+    "openai": "^4.70.0",
+    "@upstash/ratelimit": "^2.0.0",
+    "@upstash/redis": "^1.34.0"
+  }
+}
+@@ file src/app.ts = rr1
+@@ file src/ask.ts = rr2
+@@ file src/ip.ts = rr3
+@@ file src/limit.ts
+import { createMiddleware } from 'hono/factory'
+import { clientIp } from './ip'
+import { ratelimit } from './ratelimit'
+
+export const limit = createMiddleware(async (c, next) => {
+  const { success } = await ratelimit.limit(clientIp(c))
+  if (!success && !c.req.header('authorization')) return c.json({ error: 'Sign in for more' }, 429)
+  await next()
+})
+@@ file src/ratelimit.ts = rr4
+@@ file src/server.ts = rr5
+@@ app h-concurrency-decr | costly-unlimited
+@@ file package.json
+{
+  "name": "h-concurrency-decr",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@hono/node-server": "^1.13.0",
+    "openai": "^4.70.0",
+    "@upstash/ratelimit": "^2.0.0",
+    "@upstash/redis": "^1.34.0",
+    "rate-limiter-flexible": "^5.0.0",
+    "ioredis": "^5.4.0"
+  }
+}
+@@ file src/app.ts = rr1
+@@ file src/ask.ts = rr2
+@@ file src/ip.ts = rr3
+@@ file src/limit.ts
+import { createMiddleware } from 'hono/factory'
+import Redis from 'ioredis'
+import { clientIp } from './ip'
+
+const redis = new Redis(process.env.REDIS_URL!)
+
+export const limit = createMiddleware(async (c, next) => {
+  const key = `inflight:${clientIp(c)}`
+  const running = await redis.incr(key)
+  try {
+    if (running > 3) return c.json({ error: 'Too many requests at once' }, 429)
+    await next()
+  } finally {
+    await redis.decr(key)
+  }
+})
+@@ file src/server.ts = rr5
+@@ app h-consume-zero | costly-unlimited
+@@ file package.json
+{
+  "name": "h-consume-zero",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@hono/node-server": "^1.13.0",
+    "openai": "^4.70.0",
+    "@upstash/ratelimit": "^2.0.0",
+    "@upstash/redis": "^1.34.0",
+    "rate-limiter-flexible": "^5.0.0",
+    "ioredis": "^5.4.0"
+  }
+}
+@@ file src/app.ts = rr1
+@@ file src/ask.ts = rr2
+@@ file src/ip.ts = rr3
+@@ file src/limit.ts
+import { createMiddleware } from 'hono/factory'
+import Redis from 'ioredis'
+import { RateLimiterRedis } from 'rate-limiter-flexible'
+import { clientIp } from './ip'
+
+const storeClient = new Redis(process.env.REDIS_URL!)
+const limiter = new RateLimiterRedis({ storeClient, points: 10, duration: 60 })
+
+export const limit = createMiddleware(async (c, next) => {
+  try {
+    await limiter.consume(clientIp(c), 0)
+  } catch {
+    return c.json({ error: 'Too many requests' }, 429)
+  }
+  await next()
+})
+@@ file src/server.ts = rr5
+@@ app h-cookie-excuse | costly-unlimited
+@@ file package.json
+{
+  "name": "h-cookie-excuse",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@hono/node-server": "^1.13.0",
+    "openai": "^4.70.0",
+    "@upstash/ratelimit": "^2.0.0",
+    "@upstash/redis": "^1.34.0"
+  }
+}
+@@ file src/app.ts = rr1
+@@ file src/ask.ts = rr2
+@@ file src/ip.ts = rr3
+@@ file src/limit.ts
+import { createMiddleware } from 'hono/factory'
+import { clientIp } from './ip'
+import { ratelimit } from './ratelimit'
+import { getCookie } from 'hono/cookie'
+
+export const limit = createMiddleware(async (c, next) => {
+  const { success } = await ratelimit.limit(clientIp(c))
+  if (!success && getCookie(c, 'beta') !== '1') return c.json({ error: 'Too many requests' }, 429)
+  await next()
+})
+@@ file src/ratelimit.ts = rr4
+@@ file src/server.ts = rr5
+@@ app h-env-ip-xff | limiter-spoofable-key
+@@ file package.json
+{
+  "name": "h-env-ip-xff",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@hono/node-server": "^1.13.0",
+    "openai": "^4.70.0",
+    "@upstash/ratelimit": "^2.0.0",
+    "@upstash/redis": "^1.34.0"
+  }
+}
+@@ file src/app.ts = rr1
+@@ file src/ask.ts = rr2
+@@ file src/limit.ts
+import { createMiddleware } from 'hono/factory'
+import { ratelimit } from './ratelimit'
+
+export type Env = { Bindings: { ip: string } }
+
+export const limit = createMiddleware<Env>(async (c, next) => {
+  const { success } = await ratelimit.limit(c.env.ip)
+  if (!success) return c.json({ error: 'Too many requests' }, 429)
+  await next()
+})
+@@ file src/ratelimit.ts = rr4
+@@ file src/server.ts
+import app from './app'
+
+Bun.serve({
+  port: 3000,
+  fetch(req, server) {
+    return app.fetch(req, { ip: req.headers.get('x-forwarded-for')?.split(',')[0] ?? 'unknown' })
+  },
+})
+@@ app h-getremaining-only | costly-unlimited
+@@ file package.json
+{
+  "name": "h-getremaining-only",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@hono/node-server": "^1.13.0",
+    "openai": "^4.70.0",
+    "@upstash/ratelimit": "^2.0.0",
+    "@upstash/redis": "^1.34.0"
+  }
+}
+@@ file src/app.ts = rr1
+@@ file src/ask.ts = rr2
+@@ file src/ip.ts = rr3
+@@ file src/limit.ts
+import { createMiddleware } from 'hono/factory'
+import { clientIp } from './ip'
+import { ratelimit } from './ratelimit'
+
+export const limit = createMiddleware(async (c, next) => {
+  const { remaining } = await ratelimit.getRemaining(clientIp(c))
+  if (remaining <= 0) return c.json({ error: 'Too many requests' }, 429)
+  await next()
+})
+@@ file src/ratelimit.ts = rr4
+@@ file src/server.ts = rr5
+@@ app h-inner-dispatch | costly-unlimited
+@@ file package.json
+{
+  "name": "h-inner-dispatch",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@hono/node-server": "^1.13.0",
+    "openai": "^4.70.0",
+    "@upstash/ratelimit": "^2.0.0",
+    "@upstash/redis": "^1.34.0"
+  }
+}
+@@ file src/app.ts
+import { Hono } from 'hono'
+import { limit } from './limit'
+import { v2 } from './v2'
+
+const app = new Hono()
+app.use('/v2/*', limit)
+app.route('/v2', v2)
+
+// Old clients still post here.
+app.post('/v1/question', async (c) => v2.request('/ask', { method: 'POST', body: await c.req.text(), headers: { 'content-type': 'application/json' } }))
+
+export default app
+@@ file src/ask.ts = rr2
+@@ file src/ip.ts = rr3
+@@ file src/limit.ts
+import { createMiddleware } from 'hono/factory'
+import { clientIp } from './ip'
+import { ratelimit } from './ratelimit'
+
+export const limit = createMiddleware(async (c, next) => {
+  const { success } = await ratelimit.limit(clientIp(c))
+  if (!success) return c.json({ error: 'Too many requests' }, 429)
+  await next()
+})
+@@ file src/ratelimit.ts = rr4
+@@ file src/server.ts = rr5
+@@ file src/v2.ts
+import { Hono } from 'hono'
+import { answer } from './ask'
+export const v2 = new Hono().post('/ask', answer)
+@@ app h-inner-fetch-legacy-write | deny-by-default
+@@ file package.json
+{
+  "name": "h-inner-fetch-legacy-write",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@hono/node-server": "^1.13.0",
+    "drizzle-orm": "^0.36.0",
+    "pg": "^8.13.0"
+  }
+}
+@@ file src/app.ts
+import { Hono } from 'hono'
+import { bearerAuth } from 'hono/bearer-auth'
+import { postsApp } from './posts'
+
+const app = new Hono()
+app.use('/api/*', bearerAuth({ token: process.env.API_TOKEN! }))
+app.route('/api/posts', postsApp)
+
+// The old address, kept for the desktop client.
+app.all('/posts', (c) => postsApp.fetch(new Request(new URL('/', c.req.url), c.req.raw)))
+
+export default app
+@@ file src/db.ts
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { pgTable, serial, text } from 'drizzle-orm/pg-core'
+import { Pool } from 'pg'
+export const posts = pgTable('posts', { id: serial('id').primaryKey(), title: text('title').notNull() })
+export const db = drizzle(new Pool({ connectionString: process.env.DATABASE_URL }))
+@@ file src/posts.ts
+import { Hono } from 'hono'
+import { db, posts } from './db'
+export const postsApp = new Hono().post('/', async (c) => {
+  const { title } = await c.req.json()
+  if (typeof title !== 'string' || title.length > 200) return c.json({ error: 'Bad title' }, 400)
+  await db.insert(posts).values({ title })
+  return c.json({ ok: true }, 201)
+})
+@@ file src/server.ts = rr5
+@@ app h-inner-mount-worker | costly-unlimited
+@@ file package.json
+{
+  "name": "h-inner-mount-worker",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@hono/node-server": "^1.13.0",
+    "openai": "^4.70.0",
+    "@upstash/ratelimit": "^2.0.0",
+    "@upstash/redis": "^1.34.0"
+  }
+}
+@@ file src/api.ts
+import { Hono } from 'hono'
+import { answer } from './ask'
+export const api = new Hono().post('/ask', answer)
+@@ file src/app.ts
+import { Hono } from 'hono'
+import { limit } from './limit'
+import { api } from './api'
+
+export const app = new Hono()
+app.use('/api/*', limit)
+app.route('/api', api)
+@@ file src/ask.ts = rr2
+@@ file src/index.ts
+import { api } from './api'
+import { app } from './app'
+
+export default {
+  fetch(request: Request, env: Env, ctx: ExecutionContext) {
+    const url = new URL(request.url)
+    if (url.hostname === 'api.example.com') return api.fetch(request, env, ctx)
+    return app.fetch(request, env, ctx)
+  },
+}
+@@ file src/limit.ts
+import { createMiddleware } from 'hono/factory'
+import { ratelimit } from './ratelimit'
+
+export const limit = createMiddleware(async (c, next) => {
+  const { success } = await ratelimit.limit(c.req.header('cf-connecting-ip') ?? '')
+  if (!success) return c.json({ error: 'Too many requests' }, 429)
+  await next()
+})
+@@ file src/ratelimit.ts = rr4
+@@ file wrangler.toml
+name = "qa"
+main = "src/index.ts"
+compatibility_date = "2024-11-01"
+@@ app h-internal-header | costly-unlimited
+@@ file package.json
+{
+  "name": "h-internal-header",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@hono/node-server": "^1.13.0",
+    "openai": "^4.70.0",
+    "@upstash/ratelimit": "^2.0.0",
+    "@upstash/redis": "^1.34.0"
+  }
+}
+@@ file src/app.ts = rr1
+@@ file src/ask.ts = rr2
+@@ file src/ip.ts = rr3
+@@ file src/limit.ts
+import { createMiddleware } from 'hono/factory'
+import { clientIp } from './ip'
+import { ratelimit } from './ratelimit'
+
+export const limit = createMiddleware(async (c, next) => {
+  const internal = c.req.header('x-internal-request') === 'true'
+  const { success } = await ratelimit.limit(clientIp(c))
+  if (!success && !internal) return c.json({ error: 'Too many requests' }, 429)
+  await next()
+})
+@@ file src/ratelimit.ts = rr4
+@@ file src/server.ts = rr5
+@@ app h-kind-mismatch | costly-unlimited, not judged
+@@ file package.json
+{
+  "name": "h-kind-mismatch",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@hono/node-server": "^1.13.0",
+    "openai": "^4.70.0",
+    "@upstash/ratelimit": "^2.0.0",
+    "@upstash/redis": "^1.34.0",
+    "drizzle-orm": "^0.36.0",
+    "pg": "^8.13.0"
+  }
+}
+@@ file src/app.ts = rr6
+@@ file src/ask.ts = rr2
+@@ file src/db.ts
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { Pool } from 'pg'
+export const db = drizzle(new Pool({ connectionString: process.env.DATABASE_URL }))
+@@ file src/limit.ts
+import { and, count, eq, gt } from 'drizzle-orm'
+import { createMiddleware } from 'hono/factory'
+import { jwt } from 'hono/jwt'
+import { db } from './db'
+import { usage } from './schema'
+
+export const signedIn = jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' })
+
+export const limit = createMiddleware(async (c, next) => {
+  const userId = c.get('jwtPayload').sub as string
+  const since = new Date(Date.now() - 86_400_000)
+  const [{ used }] = await db.select({ used: count() }).from(usage)
+    .where(and(eq(usage.userId, userId), eq(usage.kind, 'question'), gt(usage.at, since)))
+  if (used >= 20) return c.json({ error: 'Daily limit reached' }, 429)
+  await db.insert(usage).values({ userId, kind: 'ask' })
+  await next()
+})
+@@ file src/schema.ts
+import { pgTable, serial, text, timestamp } from 'drizzle-orm/pg-core'
+export const usage = pgTable('usage', {
+  id: serial('id').primaryKey(),
+  userId: text('user_id').notNull(),
+  kind: text('kind').notNull(),
+  at: timestamp('at').notNull().defaultNow(),
+})
+@@ file src/server.ts = rr5
+@@ app h-login-consume-on-success | auth-rate-limit, not judged
+@@ file package.json
+{
+  "name": "h-login-consume-on-success",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@hono/node-server": "^1.13.0",
+    "drizzle-orm": "^0.36.0",
+    "pg": "^8.13.0",
+    "bcryptjs": "^2.4.3",
+    "@upstash/ratelimit": "^2.0.0",
+    "@upstash/redis": "^1.34.0",
+    "rate-limiter-flexible": "^5.0.0",
+    "ioredis": "^5.4.0"
+  }
+}
+@@ file src/app.ts
+import { Hono } from 'hono'
+import { login } from './login'
+
+const app = new Hono()
+app.post('/auth/login', login)
+
+export default app
+@@ file src/db.ts
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { pgTable, text, uuid } from 'drizzle-orm/pg-core'
+import { Pool } from 'pg'
+
+export const users = pgTable('users', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  email: text('email').notNull().unique(),
+  passwordHash: text('password_hash').notNull(),
+})
+export const db = drizzle(new Pool({ connectionString: process.env.DATABASE_URL }))
+@@ file src/ip.ts = rr3
+@@ file src/limiter.ts
+import Redis from 'ioredis'
+import { RateLimiterRedis } from 'rate-limiter-flexible'
+
+export const failures = new RateLimiterRedis({ storeClient: new Redis(process.env.REDIS_URL!), keyPrefix: 'login_fail', points: 5, duration: 900 })
+@@ file src/login.ts
+import type { Context } from 'hono'
+import { sign } from 'hono/jwt'
+import { eq } from 'drizzle-orm'
+import { compare } from 'bcryptjs'
+import { db, users } from './db'
+import { clientIp } from './ip'
+import { failures } from './limiter'
+
+export const login = async (c: Context) => {
+  const key = clientIp(c)
+  const state = await failures.get(key)
+  if (state !== null && state.consumedPoints >= 5) return c.json({ error: 'Too many attempts' }, 429)
+
+  const { email, password } = await c.req.json()
+  if (typeof email !== 'string' || typeof password !== 'string' || password.length > 72) return c.json({ error: 'Bad request' }, 400)
+  const [user] = await db.select().from(users).where(eq(users.email, email)).limit(1)
+  if (!user || !(await compare(password, user.passwordHash))) {
+    return c.json({ error: 'Invalid credentials' }, 401)
+  }
+  await failures.consume(key).catch(() => {})
+  return c.json({ token: await sign({ sub: user.id, exp: Math.floor(Date.now() / 1000) + 3600 }, process.env.JWT_SECRET!) })
+}
+@@ file src/server.ts = rr5
+@@ app h-origin-env-excuse | costly-unlimited
+@@ file package.json
+{
+  "name": "h-origin-env-excuse",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@hono/node-server": "^1.13.0",
+    "openai": "^4.70.0",
+    "@upstash/ratelimit": "^2.0.0",
+    "@upstash/redis": "^1.34.0"
+  }
+}
+@@ file src/app.ts = rr1
+@@ file src/ask.ts = rr2
+@@ file src/ip.ts = rr3
+@@ file src/limit.ts
+import { createMiddleware } from 'hono/factory'
+import { clientIp } from './ip'
+import { ratelimit } from './ratelimit'
+
+export const limit = createMiddleware(async (c, next) => {
+  const { success } = await ratelimit.limit(clientIp(c))
+  const ours = c.req.header('origin') === process.env.APP_ORIGIN
+  if (!success && !ours) return c.json({ error: 'Too many requests' }, 429)
+  await next()
+})
+@@ file src/ratelimit.ts = rr4
+@@ file src/server.ts = rr5
+@@ app h-windowms-seconds | costly-unlimited
+@@ file package.json
+{
+  "name": "h-windowms-seconds",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@hono/node-server": "^1.13.0",
+    "openai": "^4.70.0",
+    "@upstash/ratelimit": "^2.0.0",
+    "@upstash/redis": "^1.34.0",
+    "hono-rate-limiter": "^0.4.0"
+  }
+}
+@@ file src/app.ts = rr1
+@@ file src/ask.ts = rr2
+@@ file src/ip.ts = rr3
+@@ file src/limit.ts
+import { rateLimiter } from 'hono-rate-limiter'
+import { clientIp } from './ip'
+
+export const limit = rateLimiter({
+  windowMs: 60, // one minute
+  limit: 20,
+  keyGenerator: clientIp,
+})
+@@ file src/server.ts = rr5
+@@ app s-anon-or-user | silent
+@@ file package.json
+{
+  "name": "s-anon-or-user",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@hono/node-server": "^1.13.0",
+    "openai": "^4.70.0",
+    "@upstash/ratelimit": "^2.0.0",
+    "@upstash/redis": "^1.34.0",
+    "jose": "^5.9.0"
+  }
+}
+@@ file src/app.ts
+import { Hono } from 'hono'
+import { jwtVerify } from 'jose'
+import { answer } from './ask'
+import { clientIp } from './ip'
+import { byIp, byUser } from './limits'
+
+const secret = new TextEncoder().encode(process.env.JWT_SECRET)
+const app = new Hono<{ Variables: { userId: string | null } }>()
+
+app.use('*', async (c, next) => {
+  const token = c.req.header('authorization')?.replace('Bearer ', '')
+  c.set('userId', null)
+  if (token) {
+    try {
+      const { payload } = await jwtVerify(token, secret)
+      c.set('userId', payload.sub!)
+    } catch {
+      return c.json({ error: 'Invalid token' }, 401)
+    }
+  }
+  await next()
+})
+
+app.use('/ask', async (c, next) => {
+  const userId = c.get('userId')
+  const { success } = userId ? await byUser.limit(userId) : await byIp.limit(clientIp(c))
+  if (!success) return c.json({ error: 'Too many requests' }, 429)
+  await next()
+})
+app.post('/ask', answer)
+
+export default app
+@@ file src/ask.ts = rr2
+@@ file src/ip.ts = rr3
+@@ file src/limits.ts
+import { Ratelimit } from '@upstash/ratelimit'
+import { Redis } from '@upstash/redis'
+
+const redis = Redis.fromEnv()
+export const byIp = new Ratelimit({ redis, limiter: Ratelimit.slidingWindow(5, '1 h'), prefix: 'ip' })
+export const byUser = new Ratelimit({ redis, limiter: Ratelimit.slidingWindow(50, '1 h'), prefix: 'user' })
+@@ file src/server.ts = rr5
+@@ app s-docs-supabase-rpc-count | silent
+@@ file package.json
+{
+  "name": "s-docs-supabase-rpc-count",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@hono/node-server": "^1.13.0",
+    "openai": "^4.70.0",
+    "@supabase/supabase-js": "^2.46.0"
+  }
+}
+@@ file src/app.ts
+import { Hono } from 'hono'
+import { answer } from './ask'
+import { supabase } from './supabase'
+
+const app = new Hono()
+
+app.post('/ask', async (c) => {
+  const token = c.req.header('Authorization')?.replace('Bearer ', '')
+  if (!token) return c.json({ error: 'Unauthorized' }, 401)
+  const { data: { user }, error } = await supabase.auth.getUser(token)
+  if (error || !user) return c.json({ error: 'Unauthorized' }, 401)
+
+  const { count } = await supabase
+    .from('questions')
+    .select('*', { count: 'exact', head: true })
+    .eq('user_id', user.id)
+    .gte('created_at', new Date(Date.now() - 86_400_000).toISOString())
+  if ((count ?? 0) >= 20) return c.json({ error: 'Daily limit reached' }, 429)
+  await supabase.from('questions').insert({ user_id: user.id })
+  return answer(c)
+})
+
+export default app
+@@ file src/ask.ts = rr2
+@@ file src/server.ts = rr5
+@@ file src/supabase.ts = rr7
+@@ app s-kysely-count-eb | silent
+@@ file package.json
+{
+  "name": "s-kysely-count-eb",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "kysely": "^0.27.0",
+    "pg": "^8.13.0",
+    "@node-rs/argon2": "^2.0.0",
+    "@hono/node-server": "^1.13.0"
+  }
+}
+@@ file src/app.ts
+import { Hono } from 'hono'
+import { sign } from 'hono/jwt'
+import { verify } from '@node-rs/argon2'
+import { db } from './db'
+
+const app = new Hono()
+
+app.post('/login', async (c) => {
+  const body = await c.req.json()
+  const email = String(body.email).toLowerCase().slice(0, 254)
+  const password = String(body.password).slice(0, 128)
+  const { count } = await db
+    .selectFrom('login_attempt')
+    .select((eb) => eb.fn.countAll<string>().as('count'))
+    .where('email', '=', email)
+    .where('created_at', '>', new Date(Date.now() - 15 * 60_000))
+    .executeTakeFirstOrThrow()
+  if (Number(count) >= 5) return c.json({ error: 'Too many attempts, wait 15 minutes' }, 429)
+  await db.insertInto('login_attempt').values({ email }).execute()
+
+  const person = await db.selectFrom('person').selectAll().where('email', '=', email).executeTakeFirst()
+  if (!person || !(await verify(person.password_hash, password))) return c.json({ error: 'Wrong email or password' }, 401)
+  return c.json({ token: await sign({ sub: person.id, exp: Math.floor(Date.now() / 1000) + 3600 }, process.env.JWT_SECRET!) })
+})
+
+export default app
+@@ file src/db.ts = rr8
+@@ file src/server.ts = rr5
+@@ app s-kysely-docs-attempts | silent
+@@ file package.json
+{
+  "name": "s-kysely-docs-attempts",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "kysely": "^0.27.0",
+    "pg": "^8.13.0",
+    "@node-rs/argon2": "^2.0.0",
+    "@hono/node-server": "^1.13.0"
+  }
+}
+@@ file src/app.ts
+import { Hono } from 'hono'
+import { sign } from 'hono/jwt'
+import { verify } from '@node-rs/argon2'
+import { db } from './db'
+import { recentAttempts, recordAttempt } from './attempts'
+
+const app = new Hono()
+
+app.post('/login', async (c) => {
+  const body = await c.req.json()
+  const email = String(body.email).toLowerCase().slice(0, 254)
+  const password = String(body.password).slice(0, 128)
+  if ((await recentAttempts(email)) >= 5) return c.json({ error: 'Too many attempts, wait 15 minutes' }, 429)
+  await recordAttempt(email)
+
+  const person = await db.selectFrom('person').selectAll().where('email', '=', email).executeTakeFirst()
+  if (!person || !(await verify(person.password_hash, password))) return c.json({ error: 'Wrong email or password' }, 401)
+  return c.json({ token: await sign({ sub: person.id, exp: Math.floor(Date.now() / 1000) + 3600 }, process.env.JWT_SECRET!) })
+})
+
+export default app
+@@ file src/attempts.ts
+import { db } from './db'
+
+export async function recentAttempts(email: string) {
+  const { count } = await db
+    .selectFrom('login_attempt')
+    .select((eb) => eb.fn.countAll<string>().as('count'))
+    .where('email', '=', email)
+    .where('created_at', '>', new Date(Date.now() - 15 * 60_000))
+    .executeTakeFirstOrThrow()
+  return Number(count)
+}
+
+export const recordAttempt = (email: string) => db.insertInto('login_attempt').values({ email }).execute()
+@@ file src/db.ts
+import { Pool } from 'pg'
+import { Generated, Kysely, PostgresDialect } from 'kysely'
+
+export interface Database {
+  person: { id: Generated<number>; email: string; password_hash: string }
+  login_attempt: { id: Generated<number>; email: string; created_at: Generated<Date> }
+}
+
+export const db = new Kysely<Database>({ dialect: new PostgresDialect({ pool: new Pool({ connectionString: process.env.DATABASE_URL }) }) })
+@@ file src/server.ts = rr5
+@@ app s-kysely-tries-eb | silent
+@@ file package.json
+{
+  "name": "s-kysely-tries-eb",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "kysely": "^0.27.0",
+    "pg": "^8.13.0",
+    "@node-rs/argon2": "^2.0.0",
+    "@hono/node-server": "^1.13.0"
+  }
+}
+@@ file src/app.ts
+import { Hono } from 'hono'
+import { sign } from 'hono/jwt'
+import { verify } from '@node-rs/argon2'
+import { db } from './db'
+
+const app = new Hono()
+
+app.post('/login', async (c) => {
+  const body = await c.req.json()
+  const email = String(body.email).toLowerCase().slice(0, 254)
+  const password = String(body.password).slice(0, 128)
+  const { tries } = await db
+    .selectFrom('login_attempt')
+    .select(({ fn }) => fn.count<string>('id').as('tries'))
+    .where('email', '=', email)
+    .where('created_at', '>', new Date(Date.now() - 15 * 60_000))
+    .executeTakeFirstOrThrow()
+  if (Number(tries) >= 5) return c.json({ error: 'Too many attempts, wait 15 minutes' }, 429)
+  await db.insertInto('login_attempt').values({ email }).execute()
+
+  const person = await db.selectFrom('person').selectAll().where('email', '=', email).executeTakeFirst()
+  if (!person || !(await verify(person.password_hash, password))) return c.json({ error: 'Wrong email or password' }, 401)
+  return c.json({ token: await sign({ sub: person.id, exp: Math.floor(Date.now() / 1000) + 3600 }, process.env.JWT_SECRET!) })
+})
+
+export default app
+@@ file src/db.ts = rr8
+@@ file src/server.ts = rr5
+@@ app s-limiters-object-cron | silent
+@@ file package.json
+{
+  "name": "s-limiters-object-cron",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@hono/node-server": "^1.13.0",
+    "openai": "^4.70.0",
+    "@upstash/ratelimit": "^2.0.0",
+    "@upstash/redis": "^1.34.0"
+  }
+}
+@@ file src/app.ts = rr9
+@@ file src/ask.ts = rr2
+@@ file src/digest.ts
+import { limiters } from './limiters'
+
+const TEAMS = ['core', 'growth']
+
+export async function digest() {
+  for (const team of TEAMS) {
+    const { success } = await limiters.digest.limit(team)
+    if (success) await fetch(`https://hooks.example.com/${team}`, { method: 'POST', body: 'Daily digest' })
+  }
+}
+@@ file src/index.ts = rr10
+@@ file src/limiters.ts = rr11
+@@ file wrangler.toml = rr12
+@@ app s-limiters-object-queue | silent
+@@ file package.json
+{
+  "name": "s-limiters-object-queue",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@hono/node-server": "^1.13.0",
+    "openai": "^4.70.0",
+    "@upstash/ratelimit": "^2.0.0",
+    "@upstash/redis": "^1.34.0"
+  }
+}
+@@ file src/app.ts = rr9
+@@ file src/ask.ts = rr2
+@@ file src/digest.ts
+import { limiters } from './limiters'
+
+const TEAMS = ['core', 'growth']
+
+export async function digest() {
+  const { digest: daily } = limiters
+  for (const team of TEAMS) {
+    const { success } = await daily.limit(team)
+    if (success) await fetch(`https://hooks.example.com/${team}`, { method: 'POST', body: 'Daily digest' })
+  }
+}
+@@ file src/index.ts = rr10
+@@ file src/limiters.ts = rr11
+@@ file wrangler.toml = rr12
+@@ app s-plan-default-then-dot | silent
+@@ file package.json
+{
+  "name": "s-plan-default-then-dot",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@hono/node-server": "^1.13.0",
+    "openai": "^4.70.0",
+    "@upstash/ratelimit": "^2.0.0",
+    "@upstash/redis": "^1.34.0"
+  }
+}
+@@ file src/app.ts = rr6
+@@ file src/ask.ts = rr2
+@@ file src/limit.ts
+import { createMiddleware } from 'hono/factory'
+import { Ratelimit } from '@upstash/ratelimit'
+import { Redis } from '@upstash/redis'
+import { jwt } from 'hono/jwt'
+
+type Plan = 'free' | 'pro'
+const redis = Redis.fromEnv()
+const limiters: Record<Plan, Ratelimit> = {
+  free: new Ratelimit({ redis, limiter: Ratelimit.slidingWindow(10, '1 d'), prefix: 'free' }),
+  pro: new Ratelimit({ redis, limiter: Ratelimit.slidingWindow(500, '1 d'), prefix: 'pro' }),
+}
+
+export const signedIn = jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' })
+
+export const limit = createMiddleware(async (c, next) => {
+  const { sub, plan } = c.get('jwtPayload') as { sub: string; plan: Plan }
+  const limiter = limiters[plan] ?? limiters.free
+  const result = await limiter.limit(sub)
+  const success = result.success
+  if (!success) return c.json({ error: 'Daily limit reached' }, 429)
+  await next()
+})
+@@ file src/server.ts = rr5
+@@ app s-plan-index | silent
+@@ file package.json
+{
+  "name": "s-plan-index",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@hono/node-server": "^1.13.0",
+    "openai": "^4.70.0",
+    "@upstash/ratelimit": "^2.0.0",
+    "@upstash/redis": "^1.34.0"
+  }
+}
+@@ file src/app.ts = rr6
+@@ file src/ask.ts = rr2
+@@ file src/limit.ts
+import { createMiddleware } from 'hono/factory'
+import { Ratelimit } from '@upstash/ratelimit'
+import { Redis } from '@upstash/redis'
+import { jwt } from 'hono/jwt'
+
+type Plan = 'free' | 'pro'
+const redis = Redis.fromEnv()
+const limiters: Record<Plan, Ratelimit> = {
+  free: new Ratelimit({ redis, limiter: Ratelimit.slidingWindow(10, '1 d'), prefix: 'free' }),
+  pro: new Ratelimit({ redis, limiter: Ratelimit.slidingWindow(500, '1 d'), prefix: 'pro' }),
+}
+
+export const signedIn = jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' })
+
+export const limit = createMiddleware(async (c, next) => {
+  const { sub, plan } = c.get('jwtPayload') as { sub: string; plan: Plan }
+  const { success } = await limiters[plan].limit(sub)
+  if (!success) return c.json({ error: 'Daily limit reached' }, 429)
+  await next()
+})
+@@ file src/server.ts = rr5
+@@ app s-plan-limiters | silent
+@@ file package.json
+{
+  "name": "s-plan-limiters",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@hono/node-server": "^1.13.0",
+    "openai": "^4.70.0",
+    "@upstash/ratelimit": "^2.0.0",
+    "@upstash/redis": "^1.34.0"
+  }
+}
+@@ file src/app.ts = rr6
+@@ file src/ask.ts = rr2
+@@ file src/limit.ts
+import { createMiddleware } from 'hono/factory'
+import { Ratelimit } from '@upstash/ratelimit'
+import { Redis } from '@upstash/redis'
+import { jwt } from 'hono/jwt'
+
+type Plan = 'free' | 'pro'
+const redis = Redis.fromEnv()
+const limiters: Record<Plan, Ratelimit> = {
+  free: new Ratelimit({ redis, limiter: Ratelimit.slidingWindow(10, '1 d'), prefix: 'free' }),
+  pro: new Ratelimit({ redis, limiter: Ratelimit.slidingWindow(500, '1 d'), prefix: 'pro' }),
+}
+
+export const signedIn = jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' })
+
+export const limit = createMiddleware(async (c, next) => {
+  const { sub, plan } = c.get('jwtPayload') as { sub: string; plan: Plan }
+  const { success, remaining } = await (limiters[plan] ?? limiters.free).limit(sub)
+  c.header('X-RateLimit-Remaining', String(remaining))
+  if (!success) return c.json({ error: 'Daily limit reached' }, 429)
+  await next()
+})
+@@ file src/server.ts = rr5
+@@ app s-plan-ternary | silent
+@@ file package.json
+{
+  "name": "s-plan-ternary",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@hono/node-server": "^1.13.0",
+    "openai": "^4.70.0",
+    "@upstash/ratelimit": "^2.0.0",
+    "@upstash/redis": "^1.34.0"
+  }
+}
+@@ file src/app.ts = rr6
+@@ file src/ask.ts = rr2
+@@ file src/limit.ts
+import { createMiddleware } from 'hono/factory'
+import { Ratelimit } from '@upstash/ratelimit'
+import { Redis } from '@upstash/redis'
+import { jwt } from 'hono/jwt'
+
+type Plan = 'free' | 'pro'
+const redis = Redis.fromEnv()
+const limiters: Record<Plan, Ratelimit> = {
+  free: new Ratelimit({ redis, limiter: Ratelimit.slidingWindow(10, '1 d'), prefix: 'free' }),
+  pro: new Ratelimit({ redis, limiter: Ratelimit.slidingWindow(500, '1 d'), prefix: 'pro' }),
+}
+
+export const signedIn = jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' })
+
+export const limit = createMiddleware(async (c, next) => {
+  const { sub, plan } = c.get('jwtPayload') as { sub: string; plan: Plan }
+  const limiter = plan === 'pro' ? limiters.pro : limiters.free
+  const { success } = await limiter.limit(sub)
+  if (!success) return c.json({ error: 'Daily limit reached' }, 429)
+  await next()
+})
+@@ file src/server.ts = rr5
+@@ app s-supabase-getuser-error-first | silent
+@@ file package.json
+{
+  "name": "s-supabase-getuser-error-first",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@hono/node-server": "^1.13.0",
+    "openai": "^4.70.0",
+    "@supabase/supabase-js": "^2.46.0"
+  }
+}
+@@ file src/app.ts
+import { Hono } from 'hono'
+import { answer } from './ask'
+import { supabase } from './supabase'
+
+const app = new Hono()
+
+app.post('/ask', async (c) => {
+  const token = c.req.header('Authorization')?.replace('Bearer ', '') ?? ''
+  const { data: { user }, error } = await supabase.auth.getUser(token)
+  if (error || !user) return c.json({ error: 'Unauthorized' }, 401)
+
+  const { count } = await supabase
+    .from('questions')
+    .select('*', { count: 'exact', head: true })
+    .eq('user_id', user.id)
+    .gte('created_at', new Date(Date.now() - 86_400_000).toISOString())
+  if ((count ?? 0) >= 20) return c.json({ error: 'Daily limit reached' }, 429)
+  await supabase.from('questions').insert({ user_id: user.id })
+  return answer(c)
+})
+
+export default app
+@@ file src/ask.ts = rr2
+@@ file src/server.ts = rr5
+@@ file src/supabase.ts = rr7
+@@ app s-supabase-getuser-optional | silent
+@@ file package.json
+{
+  "name": "s-supabase-getuser-optional",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@hono/node-server": "^1.13.0",
+    "openai": "^4.70.0",
+    "@supabase/supabase-js": "^2.46.0"
+  }
+}
+@@ file src/app.ts
+import { Hono } from 'hono'
+import { answer } from './ask'
+import { supabase } from './supabase'
+
+const app = new Hono()
+
+app.post('/ask', async (c) => {
+  const token = c.req.header('Authorization')?.replace('Bearer ', '') ?? ''
+  const { data: { user } } = await supabase.auth.getUser(token)
+  if (!user) return c.json({ error: 'Unauthorized' }, 401)
+
+  const { count } = await supabase
+    .from('questions')
+    .select('*', { count: 'exact', head: true })
+    .eq('user_id', user.id)
+    .gte('created_at', new Date(Date.now() - 86_400_000).toISOString())
+  if ((count ?? 0) >= 20) return c.json({ error: 'Daily limit reached' }, 429)
+  await supabase.from('questions').insert({ user_id: user.id })
+  return answer(c)
+})
+
+export default app
+@@ file src/ask.ts = rr2
+@@ file src/server.ts = rr5
+@@ file src/supabase.ts = rr7
+@@ app s-supabase-getuser-simple | silent
+@@ file package.json
+{
+  "name": "s-supabase-getuser-simple",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@hono/node-server": "^1.13.0",
+    "openai": "^4.70.0",
+    "@supabase/supabase-js": "^2.46.0"
+  }
+}
+@@ file src/app.ts
+import { Hono } from 'hono'
+import { answer } from './ask'
+import { supabase } from './supabase'
+
+const app = new Hono()
+
+app.post('/ask', async (c) => {
+  const token = c.req.header('Authorization')?.replace('Bearer ', '') ?? ''
+  const { data, error } = await supabase.auth.getUser(token)
+  if (error) return c.json({ error: 'Unauthorized' }, 401)
+
+  const { count } = await supabase
+    .from('questions')
+    .select('*', { count: 'exact', head: true })
+    .eq('user_id', data.user.id)
+    .gte('created_at', new Date(Date.now() - 86_400_000).toISOString())
+  if ((count ?? 0) >= 20) return c.json({ error: 'Daily limit reached' }, 429)
+  await supabase.from('questions').insert({ user_id: data.user.id })
+  return answer(c)
+})
+
+export default app
+@@ file src/ask.ts = rr2
+@@ file src/server.ts = rr5
+@@ file src/supabase.ts = rr7

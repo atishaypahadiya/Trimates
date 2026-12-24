@@ -55,6 +55,16 @@ function passedOn(ev, f, node) {
   return r?.inner ? nat('fetch', () => UNDEF, { appFetch: r.inner }) : f;
 }
 
+// The path a request made by hand is for: app.request('/ask'), or
+// new Request(new URL('/ask', c.req.url), c.req.raw). False where it is not told.
+const sentTo = (v) => {
+  const o = settled(v ?? UNDEF);
+  if (o.k === 'x' && /^(?:Request|URL)$/.test(o.name ?? '') && o.args?.length) return sentTo(o.args[0]);
+  const text = isStr(o) ? o.v : o.k === 'tpl' && typeof o.parts[0] === 'string' && o.parts.every((p) => typeof p === 'string') ? o.parts.join('') : null;
+  const m = text?.match(/^(?:https?:\/\/[^/?#]+)?(\/[^?#]*)?/);
+  return m && m[0] ? m[1] ?? '/' : false;
+};
+
 export class HonoModel {
   constructor(web) {
     this.web = web;
@@ -91,7 +101,7 @@ export class HonoModel {
     if (handler?.parts) { for (const p of handler.parts) this.add(ev, app, method, path, p, node, kind, base); return; }
     const full = path === null || app.base === null ? null : mergePath(app.base, path);
     const inner = handler?.mw === 'mount' && handler.inner ? { inner: handler.inner, whole: handler.whole } : {};
-    if (inner.inner) inner.inner.mounted = true;
+    if (inner.inner) inner.inner.mounted = inner.inner.passed = true;
     const entry = { ...inner, method: method.toUpperCase(), path: full, handler: handler ?? UNDEF, node, kind, ...ev.at(at(node)), conds: [...ev.conds], late: ev.lateness(), reg: node, base: app.base, shown: app.base === null && path !== null ? mergePath(app.baseShown, path) : null };
     ev.field(app.core, 'routes', [...app.core.routes, entry]);
     this.claim(ev, node);
@@ -174,7 +184,7 @@ export class HonoModel {
     const full = p.path === null ? null : /(?:^|\/)\*$/.test(p.path) ? p.path : mergePath(p.path, '*');
     this.add(ev, app, 'ALL', full, handler ?? UNDEF, node, 'use');
     const e = app.core.routes.at(-1);
-    if (handler?.appFetch) { e.inner = handler.appFetch; handler.appFetch.mounted = true; const cut = options?.k === 'obj' ? settled(options.props.get('replaceRequest') ?? UNDEF) : UNDEF; e.whole = wholly(cut); if (cut.k === 'fn' && !e.whole) ev.lost(`what replaceRequest leaves of the path under ${p.path} could not be told`, node, { app: handler.appFetch }); } else e.unseen = true;
+    if (handler?.appFetch) { e.inner = handler.appFetch; handler.appFetch.mounted = handler.appFetch.passed = true; const cut = options?.k === 'obj' ? settled(options.props.get('replaceRequest') ?? UNDEF) : UNDEF; e.whole = wholly(cut); if (cut.k === 'fn' && !e.whole) ev.lost(`what replaceRequest leaves of the path under ${p.path} could not be told`, node, { app: handler.appFetch }); } else e.unseen = true;
     e.mount = true;
     return app;
   }
@@ -292,7 +302,7 @@ export class HonoModel {
     const reply = (type) => fn((e, [body, status, headers], n) => web.response(type, body, { status: c.vars.has(STATUS) && (!status || status.k === 'c' && status.v === undefined) ? c.vars.get(STATUS) : web.statusOf(e, status), headers: headers ?? (status?.k === 'obj' ? e.member(status, 'headers', n, true) : undefined), node: n, ev: e }));
     switch (k) {
       case 'req': return { k: 'hreq', c, cred: c.req };
-      case 'env': return web.env;
+      case 'env': return this.envOf(c);
       case 'var': return { k: 'vars', c };
       case 'json': case 'text': case 'html': return reply(k);
       case 'body': case 'newResponse': return reply('raw');
@@ -462,7 +472,12 @@ export class HonoModel {
   lastPath() { const q = this.chain?.at(-1); return q && q.cover !== 'maybe' ? q.e.path : null; }
   matched() { return this.chain ? arr(this.chain.map(({ e }) => obj([['method', con(e.method)], ['path', e.path === null ? x({ name: 'path' }) : con(plain(e.path))], ['basePath', con(e.base ?? '/')], ['handler', e.handler ?? UNDEF]])), this.chain.some((q) => q.cover !== 'yes')) : x({ name: 'matchedRoutes', always: true }); }
 
-  fetchOf(app) { return nat('fetch', (ev, args, node) => { app.core.served = true; if (ev.trace) { if (!this.web.hosting) { app.core.calls.push(ev.facts); const same = settled(args[0] ?? UNDEF) === this.web.current?.raw; (app.core.callsAt ??= []).push(same ? this.now?.route ?? null : null); (app.core.callsFrom ??= []).push(same ? ev.trace.entry : null); } ev.emit('dispatch', node, { core: app.core }); } return promise(x({ name: 'response', response: true, inner: app.core, always: true })); }, { appFetch: app.core }); }
+  // Bun.serve hands an app what it likes: app.fetch(req, { ip }).
+  envOf(c) {
+    const given = this.now?.core?.env;
+    return given ? c.given ??= { ...obj([...given.props]), over: this.web.env } : this.web.env;
+  }
+  fetchOf(app) { return nat('fetch', (ev, args, node) => { app.core.served = true; if (args[1]?.k === 'obj' && args[1].props.size && (this.web.hosting || !app.core.env)) app.core.env = args[1]; if (ev.trace) { if (!this.web.hosting) { app.core.calls.push(ev.facts); const same = settled(args[0] ?? UNDEF) === this.web.current?.raw; (app.core.callsAt ??= []).push(same ? this.now?.route ?? null : null); (app.core.callsFrom ??= []).push(same ? ev.trace.entry : null); (app.core.callsTo ??= []).push(same ? null : sentTo(args[0])); } ev.emit('dispatch', node, { core: app.core }); } return promise(x({ name: 'response', response: true, inner: app.core, always: true })); }, { appFetch: app.core }); }
 
   member(o, k, ev, node, key, base) {
     if (o.k === 'ctx' && o.fw === 'hono') {
@@ -474,6 +489,7 @@ export class HonoModel {
     }
     if (o.k === 'hreq') return k === null ? x({ name: null, recv: o.c }) : this.reqMember(ev, o.c, k, node);
     if (o.k === 'vars') return this.getVar(ev, o.c, k === null ? UNDEF : con(k));
+    if (o.over && k !== null && !o.props.has(k)) return ev.member(o.over, k, node);
     if (o.k !== 'app' || o.fw !== 'hono') return null;
     if (o.props?.has(k)) return o.props.get(k);
     // Hono's constructor sets the others on the app itself, over a subclass's
@@ -557,6 +573,7 @@ export class HonoModel {
     for (const m of (route.path ?? '').matchAll(/:([^/{}?]+)(?:\{((?:[^{}]|\{[^}]*\})*)\})?/g)) c.params.set(m[1], m[2] ? { type: 'string', max: /^(?:\\d|\[[^\]]+\]|\\w)(?:\{\d+(?:,\d+)?\})$/.test(m[2]) ? 100 : null, pattern: m[2] } : null);
     this.web.current = req;
     this.now = c;
+    c.core = core;
     this.web.coversRoute = (p) => covers(p, route.path);
     this.web.pathname = pathOf(route.path, (n) => this.param(ev, c, n));
     this.web.ownPath = !!core.getPath;

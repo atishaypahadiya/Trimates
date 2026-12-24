@@ -320,7 +320,8 @@ function judgeModel(ev, web, model, result, miss, name, taken) {
     const list = [];
     const dead = unreached(ev.root, core);
     for (const r of model.routesOf ? model.routesOf(core) : routesOf(core)) {
-      const from = core.behind ? [maybeFact(core.behind)] : start === null ? startOf(core, r) : start;
+      if (typeof start === 'function' && !start(r)) continue;
+      const from = typeof start === 'function' ? start(r) : core.behind ? [maybeFact(core.behind)] : start === null ? startOf(core, r) : start;
       const at = { framework: name, method: r.method, path: plain(r.path) ?? r.shown ?? null, file: r.file, line: r.line, column: r.column };
       if (core.foreign) { miss(name, { ...at, why: core.foreign }); continue; }
       if (core.version.major && !model.info.majors.includes(core.version.major)) { miss(name, { ...at, why: `it is ${name} ${core.version.major}, and ${model.info.majors.join(' and ')} are read` }); continue; }
@@ -377,6 +378,15 @@ function judgeModel(ev, web, model, result, miss, name, taken) {
     const at = [reached, (c) => c.exported && !taken.has(c.file), (c) => c.exported].map((f) => late.findIndex(f)).find((i) => i >= 0) ?? 0;
     const [core] = late.splice(at, 1);
     done.set(core, run(core, null));
+  }
+  // One that is mounted, and handed requests past what runs where it is.
+  const handed = (c, r) => (c.callsTo ?? []).flatMap((to, i) => ((to === null ? !c.callsAt[i] || pathCovers(c.callsAt[i], r.path) !== 'no' : to === false || pathCovers(r.path, to) !== 'no') ? [to === false ? union(c.calls[i], [maybeFact(`${c.name ?? 'an app'} is handed a request whose path could not be told`)]) : c.calls[i]] : []));
+  for (const core of model.cores) {
+    if (!core.mounted || core.passed || order.includes(core) || !core.calls.length && !core.hosts.length) continue;
+    const own = (r) => core.hosts.filter((h) => (!h.method || r.method === 'ALL' || h.method === r.method) && (!h.path || pathCovers(h.path, r.path) !== 'no')).flatMap((h) => hosted(ev, web, h, r.path).filter((q) => alike(q.core, core)).map((q) => q.facts));
+    const from = (r) => { const all = r.path === null ? [] : [...handed(core, r), ...own(r)]; return all.length ? meetAll(all) : null; };
+    order.push(core);
+    done.set(core, run(core, from));
   }
   const had = new Map(result.routes.map((r) => [key(r), r]));
   for (const core of order) {

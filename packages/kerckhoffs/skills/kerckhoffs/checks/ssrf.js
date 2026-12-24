@@ -251,11 +251,14 @@ const classless = (re) => re.replace(/\[(?:\\.|[^\]\\])*\]/g, (m) => (/^\[\^/.te
 // in the pattern may stand for a slash, an @ or the like.
 const PLAIN_HOST = /^\^(?:\[(?:[A-Za-z0-9_-]|\\[wd])+\]|\((?:\?:)?|\)|[A-Za-z0-9_-]|\\[wd.-]|[*+?]|\{[\d,]+\})+\$$/;
 const namesPlainly = (re) => PLAIN_HOST.test(re) && namesHosts(re, true);
+// ^https://cdn\.example\.com/|x: anything at all, one of the two ways.
+const splits = (re) => { let s = classless(re).replace(/\\./g, 'x'); for (let was = null; was !== s;) { was = s; s = s.replace(/\([^()]*\)/g, 'x'); } return s.includes('|'); };
 function namesHosts(re, onHost) {
+  if (splits(re)) return false;
   const m = classless(re).match(onHost ? /^\^(.*)\$$/ : /^\^https?\??:(?:\\?\/){2}(.*)$/);
   if (!m) return false;
   const host = onHost ? m[1] : m[1].match(/^(.*?)(?:\\?\/|\(\?:\\?\/\|\$\)|\$$)/)?.[1];
-  return !!host && !/(?<!\\)\./.test(host) && /\\\.\w+\)*$/.test(host);
+  return !!host && !/(?<!\\)\.|\\[SDWPsn]/.test(host) && /\\\.\w+\)*$/.test(host);
 }
 const hostly = (w) => HOST_PARTS.test(w.name ?? '');
 const isHostly = reaches(hostly);

@@ -355,12 +355,12 @@ const autoload = plugin(({ ev, model, core, inst, options, node }) => {
   };
   const visit = (d, prefix, depth, hooks) => {
     const all = list(d) ?? [];
-    const found = isTrue(says('autoHooks')) ? all.find((q) => HOOKED.test(q.name)) : null;
+    const found = isTrue(says('autoHooks')) ? all.find((q) => HOOKED.test(q.name) && q.isFile()) : null;
     const mine = found ? [...(isTrue(says('overwriteHooks')) ? [] : hooks), `${d}/${found.name}`] : hooks;
     let to = inst;
     if (mine.length) {
       to = model.instance(core, inst, inst.prefix);
-      for (const h of mine) { const { main } = load(h); if (main) model.enqueue(ev, core, { node, run: () => model.load(ev, core, to, model.open(main), shared, node) }); }
+      for (const h of mine) { if (!within(ev.root, join(ev.root, h))) { lost(`autoload reads ${h}, which is a link out of the project`); continue; } const { main } = load(h); if (main) model.enqueue(ev, core, { node, run: () => model.load(ev, core, to, model.open(main), shared, node) }); }
     }
     const index = all.find((q) => q.isFile() && INDEXES.test(q.name));
     if (index) register(to, `${d}/${index.name}`, prefix);

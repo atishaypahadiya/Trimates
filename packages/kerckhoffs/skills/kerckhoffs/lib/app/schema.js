@@ -252,7 +252,13 @@ export function jsonSchema(v, depth = 0) {
       const extra = p.get('additionalProperties');
       // patternProperties: { '^[a-z]+$': ... } takes names nobody wrote down.
       const named = settled(p.get('patternProperties') ?? { k: 'c' });
-      if (named.k === 'obj' && [...named.props.keys()].some((k) => !/^\^[\w|()?:-]+\$$/.test(k))) return objectOf(p.get('properties'), 'loose');
+      const spelt = named.k === 'obj' ? [...named.props].map(([k, w]) => [k.match(/^\^(?:([\w-]+)|\((?:\?:)?([\w-]+(?:\|[\w-]+)*)\))\$$/), w]) : [];
+      if (spelt.some(([m]) => !m)) return objectOf(p.get('properties'), 'loose');
+      if (spelt.length) {
+        const given = settled(p.get('properties') ?? { k: 'c' });
+        const props = new Map([...spelt.flatMap(([m, w]) => (m[1] ?? m[2]).split('|').map((k) => [k, w])), ...(given.k === 'obj' ? given.props : [])]);
+        return objectOf({ k: 'obj', props, spread: given.spread ?? [] }, extra?.k === 'c' && extra.v === false ? 'closed' : 'loose');
+      }
       if (!p.has('properties')) return extra?.k === 'c' && extra.v === false ? { type: 'object', fields: new Map(), extra: 'strict', open: false } : { type: extra?.k === 'obj' ? 'record' : 'any', of: extra };
       const o = objectOf(p.get('properties'), extra?.k === 'c' && extra.v === false ? 'closed' : 'loose');
       return { ...o, required: p.get('required')?.items?.filter(isStr).map((i) => i.v) ?? [] };

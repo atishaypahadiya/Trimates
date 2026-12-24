@@ -321,7 +321,12 @@ keepEither('mode', (f) => {
 });
 keepEither('admin', (f) => { const a = f.is === 'admin' || adminAt([f]); return a || authFrom(f)?.kind === 'secret' ? { key: f.key, fact: f, empty: !a } : null; });
 keepEither('refused', (f) => (f.is === 'refused' ? { key: f.key, fact: f } : null));
-keepEither('limit', (f) => (f.is === 'limit' && !f.some ? f : null));
+// One limiter or another, by the plan somebody is on: either way counted.
+keepEither('limit', (f) => {
+  if (f.is === 'limit') return f.some || f.fresh || f.skips ? null : f;
+  const c = (f.v || f.eq) && !turnedDown(f) ? askedOf(f) : null;
+  return c && !c.looks ? { key: f.key, by: c.key, name: c.name } : null;
+});
 // Everything the facts say of the caller, the one that names them first: a
 // key every client holds, or an address, does not say which user asks.
 export const authsIn = (facts) => [...facts].map(authFrom).filter(Boolean).sort((a, b) => (a.kind === 'secret') - (b.kind === 'secret'));
@@ -734,7 +739,9 @@ function limiterCall(v) {
   const last = links.at(-1);
   const spec = specOf(v);
   const shield = /arcjet/.test(spec ?? '') && last.name === 'protect' && !!find(v, (w) => /^(?:fixedWindow|slidingWindow|tokenBucket)$/.test(w.name ?? '') && (w.args ?? []).some((a) => live(settled(a).props?.get('mode'))));
-  const known = shield || LIMITS.test(spec ?? '') && /^(?:limit|consume|blockUntilReady|penalty)$/.test(last.name ?? '');
+  // consume(ip, 0) takes nothing.
+  if (last.name === 'consume' && ((q) => q.k === 'c' && q.v === 0)(settled(last.args?.[1] ?? con0))) return null;
+  const known = shield || LIMITS.test(spec ?? '') && /^(?:limit|consume|blockUntilReady|penalty|getRemaining)$/.test(last.name ?? '');
   // A Durable Object kept for one address or one account.
   const own = v.recv?.k === 'x' ? links.flatMap((l) => (/^(?:getByName|idFromName)$/.test(l.name ?? '') ? l.args ?? [] : l.name === 'get' ? (l.args ?? []).filter((a) => a.name === 'idFromName').flatMap((a) => a.args ?? []) : []))[0] : null;
   const gate = !!links[0].v.env && last.name === 'fetch' && !!own && !!find(own, (w) => !!w.peer || w.src?.in === 'header' && /ip$|forwarded/.test(w.src.path[0] ?? ''));
@@ -754,7 +761,7 @@ function limiterCall(v) {
     object: (known || bound) && last.name === 'limit',
     bucket: !!bucket,
     // Looking at a limiter counts nothing.
-    looks: LIMITS.test(spec ?? '') && last.name === 'get',
+    looks: LIMITS.test(spec ?? '') && /^(?:get|getRemaining)$/.test(last.name),
     // Made for this one request, it has counted nothing.
     fresh: !!links[0].v.fresh && /Memory/.test(links[0].v.name ?? ''), throws: last.name === 'consume' };
 }
@@ -774,7 +781,7 @@ function askedOf(f) {
     const w = find(v, (q) => !!limiterCall(q), (q) => opaque(q) && !!limiterCall(q));
     if (!w) continue;
     const c = limiterCall(w);
-    if (!c.fresh && !(c.object && (v === w || v.k === 'x' && v.not && v.deps?.[0] === w))) return c;
+    if (!c.fresh && !(c.object && (v === w || v.k === 'x' && (v.not || v.name === 'status') && v.deps?.[0] === w))) return c;
   }
   return null;
 }
@@ -791,20 +798,37 @@ const ofChange = (w) => /^(?:word|char(?:acter)?|page|line|view|like|comment|fol
 // question: a full chat, and the next one is empty.
 const caps = (op) => !op.write && !op.keyed && /count/i.test(`${op.sql ?? ''} ${op.call ?? ''} ${op.verb ?? ''}`) && !timed(op) && filters(op).some((v) => find(v, (w) => w.src?.in === 'param', () => false)) && !/user|account|owner|member|customer|_ip\b|\bip\b|mail|created_?by|sender/i.test(op.sql ? op.sql.replace(/^[\s\S]*?\bwhere\b/i, '') : (op.columns ?? []).join(' '));
 const ADDS = /^(?:incr\w*|hincr\w*|decr\w*|put|set\w*|hset\w*|eval\w*|zadd|[lr]push|update\w*|write\w*|multi|pipeline)$/i;
+// .select((eb) => eb.fn.countAll().as('n')): what its callback asks for.
+const countsIn = (fn, trace) => trace.events.some((e) => e.type === 'call' && /^count/.test(e.v.name ?? '') && e.file === fn.file && e.line >= fn.node?.loc.start.line && e.line <= fn.node.loc.end.line);
+// Counted where kind is 'question', and written down as kind: 'ask'.
+const otherKind = (read, write) => {
+  const flat = (k) => k.replace(/_/g, '').toLowerCase();
+  const asked = new Map();
+  for (const v of filters(read)) find(v, (w) => {
+    const col = w.k === 'x' && w.name === 'eq' && w.args?.length === 2 ? settled(w.args[0]) : null;
+    const named = col && !col.call && col.name;
+    if (named && settled(w.args[1]).k === 'c') asked.set(flat(named), settled(w.args[1]).v);
+    if (w.k === 'obj') for (const [k, q] of w.props) if (settled(q).k === 'c') asked.set(flat(k), settled(q).v);
+    return w.k === 'x' && /^(?:or|not)$/.test(w.name ?? '');
+  }, () => false);
+  const rows = write.rows.map(settled).filter((r) => r.k === 'obj');
+  return rows.length > 0 && rows.every((o) => [...o.props].some(([k, w]) => { const q = settled(w); return q.k === 'c' && q.v !== undefined && asked.has(flat(k)) && asked.get(flat(k)) !== q.v; }));
+};
 // A count that is read by its key and that nothing on a good request's way
 // adds to: strikes for breaking the rules, or a number kept by nobody.
 // 'idle' where nothing in the project ever adds to it, 'never' where nothing on
 // this route was seen to.
 const alikeKeys = (a, b) => { const plain = (k) => k.replace(/\$?\{[^}]*\}/g, '*').split('*').filter(Boolean); const [p, q] = [plain(a), plain(b)]; return !p.length || !q.length || p.join() === q.join(); };
 function starved(w, trace, whole = null, most = null) {
+  if (trace && givenBack(w, trace)) return 'idle';
   const kept = w.store && w.name === 'get' && w.recv?.store;
   if (kept) return trace && kept.born < trace.at && !kept.filled ? 'idle' : false;
   const op = whole && dataOp(w);
   if (op && !op.write && !op.keyed && op.table && trace?.adds) {
-    const rows = /count/i.test(`${op.call ?? ''} ${op.sql ?? ''}`) || op.links.some((l) => l.name === 'select' && l.args?.some((a) => !!find(a, (q) => !!q.call && /^count/.test(q.name ?? ''), () => false)));
+    const rows = /count/i.test(`${op.call ?? ''} ${op.sql ?? ''}`) || op.links.some((l) => l.name === 'select' && l.args?.some((a) => (a.k === 'fn' ? countsIn(a, trace) : !!find(a, (q) => !!q.call && /^count/.test(q.name ?? ''), () => false))));
     if (rows) {
       if (!trace.adds(op.table)) return 'idle';
-      const here = operations(trace).filter((q) => q.op?.write && q.op.table === op.table);
+      const here = operations(trace).filter((q) => q.op?.write && q.op.table === op.table && !otherKind(op, q.op));
       if (!here.length) return trace.events.some((e) => e.type === 'call' && !dataOp(e.v) && !!e.v.missing && SPENDS.test(e.v.name ?? '')) ? false : 'never';
       const good = answers(trace).filter((a) => !refusesWith(a.v.status));
       // Added only where the request asks for it to be.
@@ -852,6 +876,13 @@ function cooled(f, trace, refused = false) {
   const kept = operations(trace).find(({ op }) => op?.write && op.table === from.table && (op.sql ?? '').concat(' ', (op.columns ?? []).join(' '), ' ', op.rows.flatMap((r) => (r.k === 'obj' ? [...r.props.keys()] : [])).join(' ')).includes(at.name));
   return kept ? { key: { k: 'arr', items: from.given } } : null;
 }
+// How many run at once: taken back when each is done, it holds back nobody who
+// waits their turn. One given back only where the work failed still counts.
+function givenBack(at, trace) {
+  if (!/^(?:incr|increment)$/.test(at.name ?? '') || !at.args?.length) return false;
+  const good = answers(trace).filter((a) => !refusesWith(a.v.status));
+  return trace.events.some((e) => e.type === 'call' && /^(?:decr|decrement)$/.test(e.v.name ?? '') && idOf(settled(e.v.args?.[0] ?? con0)) === idOf(settled(at.args[0])) && good.some((a) => [...e.facts].every((f) => a.facts.has?.(f.key))));
+}
 // A number kept for a caller and compared: if (row.n > DAILY). { key } or null.
 // What a count is kept under, among all that the call is given: a member put
 // in a sorted set has to be new each time, and so has what a script adds.
@@ -892,7 +923,7 @@ function counted(f, trace = null) {
       if (SCORE.test(w.name ?? '')) { dead = true; return false; }
       if (w.name && !/_at$|At$/.test(w.name)) names += ` ${w.name}`;
       if (w.k !== 'x' || !w.call) return false;
-      if (limiterCall(w)?.looks && !(trace && limiterCalls(trace).some((c) => /^(?:consume|penalty)$/.test(c.v.name ?? '')))) return false;
+      if (limiterCall(w)?.looks && !(trace && limiterCalls(trace).some((c) => /^(?:consume|penalty|limit)$/.test(c.v.name ?? '')))) return false;
       if (/^(?:last)?indexOf$|^(?:findIndex|search|localeCompare)$/i.test(w.name ?? '')) return false;
       const op = dataOp(w);
       if (!op && !(chain(w)[0].v.env || /^(?:get|incr|increment|hincrby|incrby|eval|evalsha)$/.test(w.name ?? ''))) return false;
@@ -965,7 +996,7 @@ function countedBy(facts, trace, what) {
   }
   return null;
 }
-const lookless = (c, trace) => (c?.looks && !limiterCalls(trace).some((q) => /^(?:consume|penalty)$/.test(q.v.name ?? '')) ? null : c);
+const lookless = (c, trace) => (c?.looks && !limiterCalls(trace).some((q) => /^(?:consume|penalty|limit)$/.test(q.v.name ?? '')) ? null : c);
 // Told by something kept, not by what the request sent alone.
 const kept429 = (w) => !!w.call && !w.pure && !never(w) && (!!dataOp(w) || !!limiterCall(w) && !limiterCall(w).looks || !!chain(w)[0].v.env || !(w.args ?? []).some(hasInput) || /limit|count|allow|quota|throttl|recent|attempt|incr|hit/i.test(w.name ?? ''));
 const madeIn = ({ e }, { from, to, first, last }) => (e.v?.nth !== undefined ? e.v.nth > first && e.v.nth <= last : (e.index ?? -1) >= from && e.index < to);
@@ -979,7 +1010,10 @@ keepEither('lock', (f) => (f.is === 'lock' || f.t && sidesOf(f).some(ofLock) ? {
 // Whether requests are counted and refused before index i of the trace.
 // if (!success && !isMobileApp) return 429, where a header says which it is:
 // whoever sends that header is never refused.
-const excused = (r, c, facts) => [...r.e.facts].some((f) => !facts.has?.(f.key) && !CONFIG(f) && (f.v || f.eq) && askedOf(f)?.v !== c.v && sidesOf(f).some((v) => find(v, (w) => ['body', 'query'].includes(w.src?.in) && w.src.path.length > 0 || w.src?.in === 'header' && /^(?:user-agent|x-(?!api-key|internal)[\w-]+|referer|origin)$/.test(w.src.path[0] ?? ''), opaque)) && !sidesOf(f).some((v) => find(v, (w) => !!w.env, () => false)));
+const CHOSEN = (w) => ['body', 'query', 'cookie'].includes(w.src?.in) && w.src.path.length > 0 || w.src?.in === 'header' && /^(?:user-agent|x-(?!api-key)[\w-]+|referer|origin|authorization)$/.test(w.src.path[0] ?? '');
+// Held to a secret the app keeps, a header is no choice; where a page came
+// from is no secret.
+const excused = (r, c, facts) => [...r.e.facts].some((f) => !facts.has?.(f.key) && !CONFIG(f) && (f.v || f.eq) && askedOf(f)?.v !== c.v && sidesOf(f).some((v) => find(v, CHOSEN, opaque)) && (!sidesOf(f).some((v) => find(v, (w) => !!w.env, () => false)) || sidesOf(f).some((v) => find(v, (w) => w.src?.in === 'header' && /^(?:origin|referer)$/.test(w.src.path[0] ?? ''), opaque))));
 export function limitedAt(trace, facts, before = Infinity, what = null) {
   const held = countedBy(facts, trace, what);
   if (held) return { ok: true, ...held };

@@ -164,6 +164,19 @@ function askedElsewhere(root, l) {
   try { text = decode(readFileSync(join(root, l.file))); } catch { return null; }
   const lines = text.split('\n');
   const name = lines[l.line - 1]?.match(/([\w]+)\s*(?::[^=]*)?=\s*new\b/)?.[1];
+  // limiters.digest.limit(team), or const { digest } = limiters.
+  const part = !name && lines[l.line - 1]?.match(/^\s*['"]?([\w-]+)['"]?\s*:\s*new\b/)?.[1];
+  const holder = part && lines.slice(0, l.line - 1).reverse().map((s) => s.match(/(?:const|let|var)\s+(\w+)\s*(?::.*)?=\s*\{\s*$/)?.[1]).find(Boolean);
+  if (holder) {
+    const taken = new RegExp(`(?<![\\w$])${holder}\\s*(?:\\??\\.\\s*${part}(?![\\w$-])|\\[\\s*['"]${part}['"])|\\{[^{}]*(?<![\\w$])${part}(?![\\w$-])[^{}]*\\}\\s*=\\s*${holder}(?![\\w$])`);
+    for (const file of [l.file, ...jsFiles(root).filter((f) => f !== l.file)]) {
+      let there;
+      try { there = decode(readFileSync(join(root, file))); } catch { continue; }
+      const n = there.includes(holder) ? there.split('\n').findIndex((s) => taken.test(s)) : -1;
+      if (n >= 0) return `it is asked at ${file}:${n + 1}`;
+    }
+    return null;
+  }
   const at = name ? lines.findIndex((s) => new RegExp(`(?<![\\w$])${name}\\s*\\.\\s*(?:limit|consume|blockUntilReady)\\s*\\(`).test(s)) : -1;
   if (at >= 0) return `it is asked at ${l.file}:${at + 1}`;
   if (!name || name.length < 4) return null;
@@ -258,12 +271,13 @@ function judgeRoutes(root, push, notes, openAuth, unused) {
   each('limiter-spoofable-key', (r, unknown) => {
     const keys = [];
     const seen = new Set();
-    for (const e of r.trace.events) for (const f of e.facts) if (f.is === 'limit' && f.by?.k && !seen.has(f.key)) { seen.add(f.key); keys.push({ key: f.by, name: f.name ?? 'its limiter', at: null, facts: e.facts }); }
+    for (const e of r.trace.events) for (const f of e.facts) for (const l of f.is === 'limit' ? f.ways ?? [f] : []) if (l.by?.k && !seen.has(l.key)) { seen.add(l.key); keys.push({ key: l.by, name: l.name ?? 'its limiter', at: null, facts: e.facts }); }
     for (const c of limiterCalls(r.trace)) if (c.key) keys.push({ key: c.key, name: c.name, at: c.e });
     const header = authHeader(root, r.trace);
     if (header) keys.push({ key: { k: 'x', name: header, src: { in: 'header', path: [header.toLowerCase()] } }, name: "better-auth's limiter", at: null, facts: [] });
     // A count of the project's own.
-    for (const e of r.trace.events) if (['respond', 'throw'].includes(e.type)) { const l = limitedAt(r.trace, e.facts); if (l.ok && l.key && l.name === 'its own count') keys.push({ key: l.key, name: l.name, at: null, facts: e.facts }); }
+    // One that answered before the count was read was not counted.
+    for (const [i, e] of r.trace.events.entries()) if (['respond', 'throw'].includes(e.type)) { const l = limitedAt(r.trace, e.facts, Math.min(i, (e.v?.seq ?? i + 1) - 0.5)); if (l.ok && l.key && l.name === 'its own count') keys.push({ key: l.key, name: l.name, at: null, facts: e.facts }); }
     const anyone = !isAuth(r);
     // An address nobody can choose is counted too, and before.
     const paid = r.trace.events.find((e) => e.type === 'call' && !!costs(e.v))?.index ?? Infinity;

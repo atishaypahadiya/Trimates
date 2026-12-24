@@ -30,7 +30,9 @@ const given = (v) => (none(v) ? [] : v.k === 'arr' ? v.items : [v]);
 const STATUS = 'status';
 const SENT = 'sent';
 const EARLY = 'early';
-const FORMS = ['application/x-www-form-urlencoded', 'multipart/form-data', 'multipart/form-data; boundary=x', 'text/plain'];
+const FORMS = ['application/x-www-form-urlencoded', 'application/x-www-form-urlencoded; charset="utf-8"', 'multipart/form-data', 'multipart/form-data; boundary="x"', 'text/plain', 'text/plain; charset="utf-8"'];
+// /json/ takes text/plain; x="json", which another site's page may send.
+const takesForms = (v) => !(v.v.startsWith('^') && !/\|/.test(v.v.replace(/\((?:[^()\\]|\\.)*\)/g, '')) && quick(v.v, 40) && !FORMS.some((f) => new RegExp(v.v, v.flags ?? '').test(f)));
 
 // find-my-way's patterns as lib/app/paths.js has them: /:id(\\d+) is
 // /:id{\\d+}, and :: is a colon.
@@ -745,7 +747,7 @@ export class FastifyModel {
       case 'addSchema': return fn((e, [s]) => { for (const one of given(settled(s ?? UNDEF))) { const id = settled(e.member(one, '$id', null, true)); if (isStr(id)) e.put(inst.schemas, id.v.replace(/#$/, ''), settled(one)); } });
       case 'getSchema': return nat(k, (e, [id]) => (isStr(id) && this.lookup(inst, 'schemas', id.v)) || UNDEF);
       case 'getDefaultJsonParser': return nat(k, () => x({ name: 'parser', always: true }));
-      case 'addContentTypeParser': return fn((e, [type]) => { const t = given(settled(type ?? UNDEF)); if (t.some((v) => v.k === 're' ? !(quick(v.v, 40) && !FORMS.some((f) => new RegExp(v.v, v.flags ?? '').test(f))) : !isStr(v) || /urlencoded|multipart|^\*$|text\//.test(v.v))) e.field(inst, 'forms', true); });
+      case 'addContentTypeParser': return fn((e, [type]) => { const t = given(settled(type ?? UNDEF)); if (t.some((v) => v.k === 're' ? takesForms(v) : !isStr(v) || /urlencoded|multipart|^\*$|text\//.test(v.v))) e.field(inst, 'forms', true); });
       case 'setValidatorCompiler': return fn((e, [f]) => { e.field(inst, 'compiler', settled(f ?? UNDEF)); });
       case 'getDecorator': return nat(k, (e, [name], n) => (isStr(name) ? this.appMember(e, o, name.v, n) : x({ name: k, call: true })));
       case 'withTypeProvider': case 'setSerializerCompiler': case 'setSchemaErrorFormatter': case 'setReplySerializer': case 'setSchemaController': case 'setGenReqId': case 'setChildLoggerFactory':
