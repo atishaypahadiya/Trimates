@@ -387,6 +387,23 @@ keepEither('limit', (f) => {
 export const authsIn = (facts) => [...facts].map(authFrom).filter(Boolean).sort((a, b) => (a.kind === 'secret') - (b.kind === 'secret'));
 export const authIn = (facts) => authsIn(facts)[0] ?? null;
 
+// JSON.parse(token.split('.')[1]), where the signature over it was made again
+// by hand and compared: what it claims is as good as a library's word.
+const sealed = ofFact((f) => (!f.t || f.is || !authFrom(f) ? [] : (f.eq ?? [f.v]).flatMap((v) => { const by = find(v, (w) => !!w.call && /^(?:update|sign|verify)$/.test(w.name ?? ''), () => false); const w = by && find({ k: 'arr', items: by.args ?? [] }, (q) => ['header', 'cookie'].includes(q.src?.in) && credential(q), () => false); return w ? [w] : []; })));
+export function callerOf(facts) {
+  const over = [...facts].flatMap(sealed);
+  return over.length ? (w) => isCaller(w) || w.k === 'x' && !w.src && !!find(w, (q) => over.some((c) => q.src?.in === c.src.in && q.src.path.join('.') === c.src.path.join('.')), () => false) : isCaller;
+}
+// note.shareToken === query.token, compare(password, user.hash): a secret that
+// was sent, held against the one kept in a row. isRow(call) says which row.
+const HOLDS = /compare|verify|equal|match|^(?:findIndex|some|includes|has|find|indexOf)$/i;
+export const provedFor = (facts, isRow) => [...facts].some((f) => (f.is === 'auth' && f.ways ? f.ways.every((w) => w.fact && provedFor([w.fact], isRow)) : f.t && !f.is && !!authFrom(f) && (found(f) ? [found(f)] : f.eq ?? [f.v]).some((v) => {
+  const row = (q) => find(q, (w) => !w.call && !!w.recv && chain(w.recv).some((l) => l.v.call && !!dataOp(l.v) && !dataOp(l.v).write && isRow(l.v)), () => false);
+  if (f.eq) return !!row(v);
+  const by = find(v, (w) => !!w.call && HOLDS.test(w.name ?? '') && !dataOp(w), () => false);
+  return !!by && !!row({ k: 'arr', items: [...by.args ?? [], ...(by.recv ? [by.recv] : [])] });
+})));
+
 const AUTHISH = /auth|session|user|login|signed|guard|protect|require|verify|token|jwt|permission|role|access|admin|identity|principal|credential/i;
 const PLAIN = /^(?:logger|cors|compress|etag|cache|timing|serveStatic|poweredBy|requestId|metrics|i18n|locale|language|static|helmet|swagger|openapi|docs?|favicon|sentry|trace|tracing|observability|honeybadger|prometheus)/i;
 
@@ -474,12 +491,15 @@ const deniesAdmin = reaches((w) => !!w.call && (/^(?:neq?|not|notEquals|notInArr
 const saysAdmin = ofFact((v) => namesAdmin(v) || ['includes', 'has'].includes(v.name) && v.recv?.k === 'arr' && !v.recv.open && v.recv.items.length > 0 && v.recv.items.every((i) => isStr(i) && ADMINISH.test(i.v)) || !!find(v, (w) => { const op = !!w.call && dataOp(w); return !!op && !op.links.some((l) => l.args?.length > 1 && isStr(l.args[0]) && ADMINISH.test(l.args[0].v) && (/^(?:neq?|not)$/.test(l.name ?? '') || l.args.slice(1).some((a) => a.k === 'c' && !a.v))) && filters(op).some((q) => (namesAdmin(q) || isStr(q) && ADMINISH.test(q.v)) && !deniesAdmin(q)); }, opens));
 // (perms & Permission.Admin) === Permission.Admin
 const holdsBit = (f) => !!f.eq && f.t && f.eq.some((v) => v.k === 'c' && ADMINISH.test(v.member ?? '')) && f.eq.some((v) => v.op === '&' && proof(v) === 'yes');
+const adminKey = (v) => (v.env || v.recv?.env || v.recv?.name === 'process.env') && /(?:^|_)admin(?:_|$)/i.test(v.name ?? '');
 const onlyAdmin = ofFact((f) => !!(holdsBit(f) || (f.eq && f.t && f.eq.some((v) => isStr(v) && ADMINISH.test(v.v)) && f.eq.some((v) => proof(v) === 'yes'))
   || (f.v && f.t && saysAdmin(f.v) && proof(f.v) === 'yes')
   || (f.is === 'auth' && !!f.against)
   || f.is === 'admin'
   // header('x-admin-password') === env.ADMIN_PASSWORD
-  || (f.eq && f.t && f.eq.some((v) => (v.env || v.recv?.env || v.recv?.name === 'process.env') && /(?:^|_)admin(?:_|$)/i.test(v.name ?? '')) && authFrom(f)?.kind === 'secret')
+  || (f.eq && f.t && f.eq.some(adminKey) && authFrom(f)?.kind === 'secret')
+  // the same, a digest of each compared, or in a compare() of the app's own
+  || (f.t && !f.is && authFrom(f)?.kind === 'secret' && (f.eq ?? [f.v]).some((v) => find(v, adminKey, (w) => outside(w) && !/equal|compare/i.test(w.name ?? ''))))
   // const admin = role === 'admin' || ADMIN_EMAILS.has(email)
   || (f.t && f.v?.k === 'any' && f.v.alts.some((a) => !(a.v.k === 'c' && !a.v.v)) && f.v.alts.every((a) => (a.v.k === 'c' && !a.v.v) || adminAt(a.v.k === 'c' ? [...a.facts] : [...a.facts, ...(a.v.when?.T ?? [fact({ v: a.v, t: true })])])))
   // ADMIN_EMAILS.has(me.email), a list whoever deploys the app writes.
@@ -600,13 +620,15 @@ function tableOf(links, sql) {
 
 const ROWS = new Set(['patch', 'patchAndFetch', 'patchAndFetchById', 'updateAndFetchById', 'nativeInsert', 'nativeUpdate', 'values', 'set', 'doUpdateSet', 'insert', 'insertOne', 'insertMany', 'create', 'createMany', 'createManyAndReturn', 'save', 'upsert', 'bulkCreate', 'update', 'updateOne', 'updateMany', 'findByIdAndUpdate', 'findOneAndUpdate', 'replaceOne', 'updateAndFetch', 'insertAndFetch', 'updateDocument', 'createDocument', 'add', 'addDoc', 'setDoc', 'updateDoc', 'onConflictDoUpdate', 'merge', 'onDuplicateKeyUpdate', 'findOneAndReplace']);
 // Where a call keeps its rows among its other options.
+// A column may be called data: Prisma's holds the row, beside its other words.
+const BESIDE = /^(?:where|data|select|include|omit|skipDuplicates|limit|relationLoadStrategy|collection|id|depth|locale|overrideAccess|user|req)$/;
 const WRAPS = { data: /^(?:create|update|upsert|createMany\w*|updateMany\w*)$/, create: /^upsert$/, update: /^(?:upsert|findOneAndUpdate)$/, set: /^on/ };
 // The rows a write is given: the value of each row, or of one bound parameter.
 function rowsOf(calls, sql) {
   const out = [];
   const had = new Set();
   const row = (v) => { for (const a of alts(settled(v))) { if (had.has(a.v)) continue; had.add(a.v); if (a.v.k === 'arr') a.v.items.forEach(row); else out.push(a.v); } };
-  const inside = (o, name) => [...o.props].filter(([k]) => /^\$(?!or|and)/.test(k) || Object.hasOwn(WRAPS, k) && WRAPS[k].test(name) && (k !== 'data' || o.props.size > 1 || !o.props.has('id')));
+  const inside = (o, name) => [...o.props].filter(([k]) => /^\$(?!or|and)/.test(k) || Object.hasOwn(WRAPS, k) && WRAPS[k].test(name) && (k !== 'data' || [...o.props.keys()].every((q) => BESIDE.test(q)) && (o.props.size > 1 || !o.props.has('id'))));
   for (const l of calls) {
     if (sql) { for (const a of l.args) { const bound = a.k === 'obj' && (a.props.get('args') ?? a.props.get('values') ?? a.props.get('params')); if (bound) row(bound); else if (a.k !== 'tpl' && !(isStr(a) && ANY_SQL.test(a.v))) row(a); } for (const a of l.args) if (a.k === 'tpl') for (const p of a.parts) if (typeof p !== 'string') out.push(picked(p) ?? p); continue; }
     if (l.name === 'rpc') { if (l.args[1]) row(l.args[1]); continue; }

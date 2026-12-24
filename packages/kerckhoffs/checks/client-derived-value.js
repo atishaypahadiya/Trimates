@@ -21,7 +21,7 @@ import { closing, isName, isPunct, flat } from '../lib/js.js';
 import { bodyIn } from '../lib/body.js';
 import { perFile } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
-import { judgeApps, dataOp, unpushed, signedBy, signedOver, saysSigned, writes as rowsWritten, operations, adminAt, leaveAt, barredAt, isCaller, opaque, place, find } from '../lib/app/judge.js';
+import { judgeApps, dataOp, unpushed, signedBy, signedOver, saysSigned, writes as rowsWritten, operations, adminAt, callerOf, provedFor, filters, leaveAt, barredAt, isCaller, opaque, place, find } from '../lib/app/judge.js';
 import { schemaOf } from '../lib/app/schema.js';
 import { alts, chain, isStr, keepEither, settled } from '../lib/app/values.js';
 import { specOf } from '../lib/app/known.js';
@@ -128,17 +128,21 @@ function derivedIn(value, e, paying, about) {
     if (/^permissions$/i.test(field) && /\s\w*(?:user|member|account|profile)s?\b/.test(about) && !ordinary(schemaOf(schema?.of)) && !ownerAt(e.facts)) { out.push({ v, field }); return; }
     // { plan, amount: PLANS[plan].price }: what it costs is looked up by it.
     if (/^(?:plan|tier)$/i.test(field) && row.k === 'obj' && [...row.props].some(([k, w]) => /amount|price|total|cents|cost|fee/i.test(k) && k !== field && !w.src && !!find(settled(w), (q) => near(q, v), () => false))) return;
-    if (!named(field) || !paying && (MONEY.test(field) || FLOW.test(field)) || compared(v)) return;
+    if (!named(field) || !paying && (MONEY.test(field) || FLOW.test(field)) || compared(v) || [...e.facts].some((f) => f.is === 'left' && onlyTheirs(f, v))) return;
     if (/^score$/i.test(field) && /review|rating|feedback/i.test(about)) return;
     if (WRITERS.test(field) && (!WRITTEN.test(about) || mine.some((k) => WRITERS.test(k) || OWNERS.test(k)))) return;
     // What someone asks for a thing of their own, or notes that they pay.
     if (/^(?:price|amount|cost)$/i.test(field) && (has('title') || has('name')) && mine.length && /rental|subscription/i.test(about) && !ORDERING.test(about) && !has('plan') && !has('planId') && !has('status') && !refers) return;
     // Who says a line of a chat, and what someone does for a living.
     if (/^role$/i.test(field) && (has('content') || has('parts') || has('text')) && /message|chat|conversation/i.test(about) || ROLES.test(field) && /waitlist|lead|contact|application|survey|experience|testimonial/i.test(about) && !/(?:member|user|collaborator)s?$/i.test(about)) return;
-    if ((ROLES.test(field) || OWNERS.test(field)) && ownerAt(e.facts) || ROLES.test(field) && mayGrant(e.facts, schema)) return;
+    if ((ROLES.test(field) || ROLE.test(field) || OWNERS.test(field)) && runsIt(e.facts) || ROLES.test(field) && mayGrant(e.facts, schema)) return;
     if (MONEY.test(field) && THEIRS.test(about) && !/accept|approve/i.test(about) && !TO_PAY.test(about.split(' ')[0]) && !(e.v.recv && !dataOp(e.v) && !/top-?up|deposit|donat|tip|pledge/i.test(about)) && !/order|cart|purchase/i.test(about) && !/\s\w*(?:booking|reservation|rental)s?$/i.test(about) && (/top-?up|deposit|withdraw/i.test(about) && !dataOp(e.v) || !/checkout|wallet/i.test(about))) return;
     // UPDATE ... WHERE balance >= amount: taken only where there is as much.
     if (MONEY.test(field) && chain(e.v).some((l) => l.args?.some((a) => !!find(a, (w) => ['gte', 'gt', 'lte', 'lt'].includes(w.name) && (w.args ?? []).some((q) => near(settled(q), v)), () => false)))) return;
+    // { suggestedOwnerId: body.ownerId }: kept under a name that says it is none.
+    if (OWNERS.test(field) && row.k === 'obj' && ((ks) => ks.length > 0 && !ks.some((k) => OWNED_BY.test(k)))([...row.props].filter(([, w]) => near(w, v)).map(([k]) => k))) return;
+    // The user whose password or code was just checked.
+    if (OWNERS.test(field) && provedFor(e.facts, (q) => filters(dataOp(q)).some((w) => find(w, (o) => sameSent(o, v))))) return;
     // Another person named beside the caller, who is written too.
     if (OWNERS.test(field) && mine.some((k) => !/org|team|tenant|workspace|company/i.test(k) && (!OWNERS.test(k) || k !== field))) return;
     if (ROLES.test(field) && ordinary(schema) || FLOW.test(field) && (free(schema) || ordinary(schema) && !dataOp(e.v))) return;
@@ -198,6 +202,23 @@ function mayGrant(facts, schema) {
   const add = (f) => { if (f.ways) f.ways.forEach((w) => add(w.fact)); else if (plainRole(f)) for (const q of f.eq) if (isStr(q)) refused.add(q.v); };
   for (const f of facts) if (f.is === 'grant') add(f);
   return refused.size > 0 && schema.values.every((q) => refused.has(q.v) || !/admin|owner|staff|moderator|root|super/i.test(q.v));
+}
+// if (body.role && me.role !== 'admin') return 403: past it the field was not
+// sent, or an administrator sent it.
+const leftOut = (f) => { const v = f.eq ? f.t && f.eq.some((q) => q.k === 'c' && (q.v === undefined || q.v === null)) && f.eq.find((q) => q.src) : !f.t && f.v; return v && ['body', 'query'].includes(v.src?.in) && v.src.path.length && named(v.src.path.at(-1)) ? v : null; };
+keepEither('left', (f) => (f.is === 'left' ? { key: f.key, fact: f } : leftOut(f) ? { key: f.key, fact: f, field: leftOut(f) } : adminAt([f]) || runsIt([f]) ? { key: f.key, fact: f } : null));
+const onlyTheirs = (f, v) => f.is === 'left' ? f.ways.every((w) => (w.field ? sameSent(w.field, v) : onlyTheirs(w.fact, v))) : adminAt([f]) || runsIt([f]);
+const sameSent = (a, b) => a === b || !!a.src && a.src.in === b.src?.in && a.src.path.join('.') === b.src.path.join('.');
+const OWNED_BY = /^(?:(?:owner|user|account|author|member|customer|created_?by|assignee)(?:_?id)?|uid)$/i;
+// The role of the caller, or of their place in a team, held to be one that
+// says who else is what: OrgRole.OWNER, ['owner', 'admin'].includes(role).
+const RUNS = /^(?:(?:super|org|team|workspace)?_?(?:admin(?:istrator)?|owner))$/i;
+const runs = (q) => RUNS.test(isStr(q) ? q.v : q.k === 'c' ? q.member ?? '' : q.k === 'x' && !q.call && !q.src && q.recv ? q.name ?? '' : '');
+function runsIt(facts) {
+  const me = callerOf(facts);
+  const role = (q) => alts(settled(q)).filter((a) => a.v.k !== 'c').every(({ v }) => v.k === 'x' && !v.src && /role/i.test(v.name ?? '') && !!find(v, me, () => false)) && settled(q).k !== 'c';
+  const one = (f) => (f.is === 'left' ? f.ways.every((w) => !w.field && one(w.fact)) : !!f.t && !f.is && (f.eq ? f.eq.some(runs) && f.eq.some((q) => !runs(q) && role(q)) : ['includes', 'has'].includes(f.v?.name) && f.v.recv?.k === 'arr' && f.v.recv.items.length > 0 && f.v.recv.items.every(runs) && (f.v.args ?? []).some(role)));
+  return ownerAt(facts) || [...facts].some(one);
 }
 const ownerAt = (facts) => [...facts].some((f) => f.eq && f.t && f.eq.some((q) => isStr(q) && /^owner$/i.test(q.v)) && f.eq.some((q) => /role/i.test(q.name ?? '') && !!find(q, isCaller, () => false)));
 function judge(r, report, unknown) {
