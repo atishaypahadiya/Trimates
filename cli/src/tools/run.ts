@@ -67,7 +67,7 @@ const names = (list: string[]) => (list.length < 2 ? (list[0] ?? '') : `${list.s
 // app: in a run on several apps, the one this proving starts, with its own recipe, in a VM of its own; its key
 // keeps its copies' folders apart from another app's.
 // label: the app's name in what the run says, set only when the run starts several.
-type ProvingApp = { dir: string; key: string; from: string; guess: boolean; talksTo: string[]; label?: string };
+type ProvingApp = { dir: string; key: string; from: string; guess: boolean; talksTo: string[]; label?: string; runs?: string };
 type Proving = { prover: Prover; start: string; save: boolean; tool: { dir: string; script: string }; avoid: string[]; hosts: string[]; step?: (said: string | undefined) => void; made?: VmMade[]; recipe?: AppRecipe; app?: ProvingApp };
 // The person's own start command for each app, by its folder from the top of the repository, "." for the top;
 // or why they cannot be read.
@@ -116,7 +116,7 @@ function provingOf(a: FoundApp, prover: Prover, tool: { dir: string; script: str
     avoid,
     hosts: a.egress.filter((h) => !REGISTRIES.includes(h)),
     recipe: recipeOf(a),
-    app: { dir: a.dir, key, from: a.from, guess: a.confidence === 'guess', talksTo: a.talksTo },
+    app: { dir: a.dir, key, from: a.from, guess: a.confidence === 'guess', talksTo: a.talksTo, ...(a.runs !== undefined ? { runs: a.runs } : {}) },
   };
 }
 
@@ -170,7 +170,8 @@ async function consent(parts: Part[], scope: string, head: string | undefined, r
   // A guess's origin already says it is one: "a guess from package.json's main".
   const origin = (a: ProvingApp) => (a.guess ? a.from : `from ${a.from}`);
   const guessed = (p: Proving) => (p.app?.guess ? `, ${p.app.from},` : '');
-  const starts = several ? provings.map((p) => `${appName(p.app!.dir)} with ${p.start}, ${origin(p.app!)}`) : [];
+  const script = (p: Proving) => (p.app?.runs !== undefined ? ` (${p.app.runs})` : '');
+  const starts = several ? provings.map((p) => `${appName(p.app!.dir)} with ${p.start}${script(p)}, ${origin(p.app!)}`) : [];
   const reading = parts.filter((p) => !p.cannot && !p.page).map((p) => p.adapter.name);
   const page = parts.find((p) => !p.cannot && p.page);
   const who = fixing && `${fixing.who.name} <${fixing.who.email}>`;
@@ -181,7 +182,7 @@ async function consent(parts: Part[], scope: string, head: string | undefined, r
   const runs = `${before.join(', then ')}${fixing ? `; then ${fixing.name}, on the run's checkout only` : ''}`;
   // What changes is said in this one line, so no other line can say nothing changes while this one names a file.
   const changed = [saving && (several ? 'TRIMATES.md gets the start command of each app that starts' : 'TRIMATES.md gets the start command'), fixing && `fixes that hold go on ${fixing.branch}`].filter((s): s is string => Boolean(s));
-  const costs = [proving && howLong, chromium && `a ${CHROMIUM_SIZE.replace(/^about /, '')} download`, proving && `${VM_SIZE} while ${fixing ? 'each' : 'the'} VM runs`, fixing && `your own ${fixing.name} plan or credits`].filter((s): s is string => Boolean(s));
+  const costs = [proving && howLong, chromium && `a ${CHROMIUM_SIZE.replace(/^about /, '')} download`, proving && `${VM_SIZE} while ${fixing || several ? 'each' : 'the'} VM runs`, fixing && `your own ${fixing.name} plan or credits`].filter((s): s is string => Boolean(s));
   const decision = await ctx.permit!.ask({
     title: fixing ? 'Start a run that fixes what it proves' : 'Start a report-only run',
     facts: [
@@ -197,7 +198,7 @@ async function consent(parts: Part[], scope: string, head: string | undefined, r
       ...(chromium ? [`${chromium.command} (once, before the run)`] : []),
       ...(head && reading.length ? [`git worktree add --detach --lock ${RUNS}/… ${short(head)}`] : []),
       `${parts.filter((p) => !p.cannot).map((p) => p.adapter.binary).join(', ')} (read-only)`,
-      ...(proving ? [`limactl start trimates-… (a fresh VM${several ? ' for each app' : ''}, deleted after)`, ...provings.map((p) => `${p.start} (in ${several ? `${appName(p.app!.dir)}'s` : 'the'} VM)`)] : []),
+      ...(proving ? [`limactl start trimates-… (a fresh VM${several ? ' for each app' : ''}, deleted after)`, ...provings.map((p) => `${p.start}${p.app?.runs !== undefined ? `, which runs ${p.app.runs}` : ''} (in ${several ? `${appName(p.app!.dir)}'s` : 'the'} VM)`)] : []),
       ...(fixing ? [`${fixing.agent === 'own' ? `${fixing.name}, through Trimates' own file tools` : AGENTS[fixing.agent].binary} (edits only the run's checkout)`, `git commit (in the checkout, as ${who})`, `git branch ${fixing.branch} (if a fix holds)`] : []),
     ].join('\n'),
     cwd: oneLine(tidy(root, ctx.home)),

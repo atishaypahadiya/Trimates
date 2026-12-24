@@ -18,6 +18,8 @@ export type FoundApp = {
   install?: string;
   build?: string;
   start: string;
+  // What start runs, when it names a script: shown beside it, so a script's command is never hidden behind npm start.
+  runs?: string;
   confidence: Confidence;
   from: string;
   port?: number;
@@ -508,6 +510,8 @@ function dockerStart(text: string): { line: string; which: string } | undefined 
   return cmd === undefined ? undefined : { line: line(cmd), which: 'CMD' };
 }
 
+export const PLAIN_FOLDER = /^(?=.{1,120}$)[A-Za-z0-9._@-]+(?:\/[A-Za-z0-9._@-]+)*$/;
+
 type Start = { start: string; confidence: Confidence; from: string; text: string; build?: string };
 
 function findStart(repo: Repo, dir: string, pkg: Pkg | undefined, pm: Pm, worker: Wrangler | undefined, hasWrangler: boolean, framework: string | undefined, saved: string | undefined): Start | { why: string } | undefined {
@@ -664,6 +668,12 @@ export function findApps(root: string, scope: string, saved: Record<string, stri
   const ports = new Map<string, { port?: number; targets: Set<number> }>();
   for (const dir of dirs) {
     if (!inside(dir, s)) continue;
+    // An app's folder is said to the model and on the Yes/No screen: one whose name is not a plain path is left
+    // out, with no question about it.
+    if (dir && !PLAIN_FOLDER.test(dir)) {
+      skip(dir, 'its folder’s name is not a plain path');
+      continue;
+    }
     const pkg = pkgs.get(dir);
     const hasPkg = repo.tracked.has(at(dir, 'package.json'));
     if (hasPkg && !pkg) {
@@ -701,8 +711,7 @@ export function findApps(root: string, scope: string, saved: Record<string, stri
     const hasWrangler = [pkg, installPkg, rootPkg].some((p) => p?.all.has('wrangler'));
     const started = findStart(repo, dir, pkg, inst.pm, worker, hasWrangler, framework, saved[dir]);
     if (started === undefined) {
-      // The question reaches the model, and a folder's name is the repository's: only a plain path is said.
-      const label = !dir ? 'The repository root' : /^[A-Za-z0-9._@-]+(?:\/[A-Za-z0-9._@-]+)*$/.test(dir) && dir.length <= 120 ? dir : 'One app';
+      const label = dir || 'The repository root';
       skip(dir, 'Trimates found no command that starts it');
       found.question ??= worker ? `${label} is a Cloudflare Worker but wrangler is not one of its dependencies: what command starts it?` : `${label} has a server but no start script: what command starts it?`;
       continue;
@@ -781,6 +790,7 @@ export function findApps(root: string, scope: string, saved: Record<string, stri
       ...(inst.install ? { install: inst.install } : {}),
       ...(started.build ? { build: started.build } : {}),
       start: started.start,
+      ...(started.text !== started.start ? { runs: started.text } : {}),
       confidence: started.confidence,
       from: started.from,
       ...(port !== undefined ? { port } : {}),

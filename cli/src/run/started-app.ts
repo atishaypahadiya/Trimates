@@ -435,9 +435,10 @@ export function appScopeFor(folder: string, appDir: string, seen: Seen | undefin
   const vm = fromSeen(seen, dir ? posix.join(GUEST_ROOT, dir) : GUEST_ROOT, ctx);
   if ('why' in vm) return { started: vm, ownerOf };
   if (vm.app !== want) return { started: { why: `the VM saw ${appName(vm.app)} answer, not ${appName(want)}` }, ownerOf };
+  // The command is the repository's or the person's, and these reasons reach the model: it is not quoted in them.
   const read = startedBy(start, clean(appDir), ctx, 0);
-  if ('why' in read) return { started: { why: `the VM saw ${appName(vm.app)} answer, but ${start} ${read.why}` }, ownerOf };
-  return read.app === want ? { started: want, ownerOf } : { started: { why: `the VM saw ${appName(vm.app)} answer, but ${start} reads as starting ${appName(read.app)}` }, ownerOf };
+  if ('why' in read) return { started: { why: `the VM saw ${appName(vm.app)} answer, but its start command ${read.why}` }, ownerOf };
+  return read.app === want ? { started: want, ownerOf } : { started: { why: `the VM saw ${appName(vm.app)} answer, but its start command reads as starting ${appName(read.app)}` }, ownerOf };
 }
 
 export const appName = (dir: string) => (dir === '' ? 'the top-level package' : dir);
