@@ -13,7 +13,7 @@ const SANDBOX_EXEC = '/usr/bin/sandbox-exec';
 const PS = '/bin/ps';
 
 const KEY_BEGIN = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/;
-const KEY_END = /-----END [A-Z0-9 ]*PRIVATE KEY-----/;
+const KEY_MARKER = /-----(BEGIN|END) [A-Z0-9 ]*PRIVATE KEY-----/g;
 const ANSI = /\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-Z\\-_]/g;
 
 // A line as a terminal would show it: escapes gone, a carriage return's redraw kept as its last state, each
@@ -76,16 +76,21 @@ export function redact(text: string, env: NodeJS.ProcessEnv): string {
 export function scrubber(env: NodeJS.ProcessEnv | undefined, hide?: (text: string) => string): (line: string) => string | undefined {
   let inKey = false;
   const scrub = (text: string) => (env ? redact(hide ? hide(text) : text, env) : text);
-  // A key's lines are found on what was printed: hiding or redacting first could mask a marker, and let the rest through.
+  // A key's lines are found on what was printed: hiding or redacting first could mask a marker, and let the rest
+  // through. One line can end a key and begin another, so the last marker on it says whether a key goes on.
   return (clean) => {
+    const last = [...clean.matchAll(KEY_MARKER)].at(-1)?.[1];
     if (inKey) {
-      if (KEY_END.test(clean)) inKey = false;
+      if (last) inKey = last === 'BEGIN';
       return undefined;
     }
-    const at = KEY_BEGIN.exec(clean);
-    if (!at) return scrub(clean);
-    inKey = !KEY_END.test(clean.slice(at.index));
-    return `${scrub(clean.slice(0, at.index))}[private key hidden]`;
+    if (!KEY_BEGIN.test(clean)) return scrub(clean);
+    inKey = last === 'BEGIN';
+    // Hidden whole before it is cut, so a value that runs on into the key is not cut in two; where hiding masked the
+    // key's first line, where the value began is not known, and nothing before the key is kept.
+    const whole = scrub(clean);
+    const kept = KEY_BEGIN.exec(whole);
+    return `${kept ? whole.slice(0, kept.index) : ''}[private key hidden]`;
   };
 }
 

@@ -302,6 +302,25 @@ describe('a private key in the output', () => {
     const begin = '-----BEGIN OPENSSH PRIVATE KEY-----';
     const { run } = setup('claude', { lines: ['Found this:', `see ${begin}`, 'b3BlbnNzaC1rZXktdjEAAAAABG5vbmU', 'AAAAAAAAAAAAAAAA', '-----END OPENSSH PRIVATE KEY-----', 'That is all.'] });
     const hideText = (s: string) => s.split(begin).join('[hidden]');
-    expect((await run(PROMPT, { hideText }).done).lines).toEqual(['Found this:', 'see [private key hidden]', 'That is all.']);
+    expect((await run(PROMPT, { hideText }).done).lines).toEqual(['Found this:', '[private key hidden]', 'That is all.']);
+  });
+
+  it("hides a project's value whole when it runs on into a key's first line, or ends before it", async () => {
+    const begin = '-----BEGIN OPENSSH PRIVATE KEY-----';
+    const body = ['secret-body-line', '-----END OPENSSH PRIVATE KEY-----'];
+    const into = setup('claude', { lines: [`see made-up-lead${begin}`, ...body] });
+    const lead = (s: string) => s.split(`made-up-lead${begin}`).join('[hidden]');
+    expect((await into.run(PROMPT, { hideText: lead }).done).lines).toEqual(['[private key hidden]']);
+    const before = setup('claude', { lines: [`see made-up-alone ${begin}`, ...body] });
+    const alone = (s: string) => s.split('made-up-alone').join('[hidden]');
+    expect((await before.run(PROMPT, { hideText: alone }).done).lines).toEqual(['see [hidden] [private key hidden]']);
+  });
+
+  it('stays hidden when one line ends a key and begins another, or begins, ends and begins again', async () => {
+    const [b, e] = ['-----BEGIN OPENSSH PRIVATE KEY-----', '-----END OPENSSH PRIVATE KEY-----'];
+    const one = setup('claude', { lines: [b, 'secret-body-one', `${e} ${b}`, 'secret-body-two', e, 'That is all.'] });
+    expect((await one.run(PROMPT).done).lines).toEqual(['[private key hidden]', 'That is all.']);
+    const two = setup('claude', { lines: [`k: ${b} secret-body-one ${e} ${b}`, 'secret-body-two', e, 'That is all.'] });
+    expect((await two.run(PROMPT).done).lines).toEqual(['k: [private key hidden]', 'That is all.']);
   });
 });
