@@ -670,6 +670,7 @@ function trace(ev, web, model, core, r, from) {
     if (e instanceof Spent) t.spent = e.why;
     else if (!(e instanceof Thrown)) { t.spent = `an error stopped its reading (${describe(e)})`; if (process.env.KERCKHOFFS_DEBUG) throw e; }
   }
+  for (const p of t.named ?? []) ev.drop(p);
   stop(ev);
   if (!t.opaque && t.blind) t.opaque = `what is called at ${t.blind.file}:${t.blind.line} could not be found`;
   const own = t.events.filter((e) => e.own);

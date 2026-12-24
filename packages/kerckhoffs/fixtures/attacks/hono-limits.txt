@@ -9953,3 +9953,924 @@ app.on(['GET', 'POST'], '/api/auth/*', (c) => {
   return auth.handler(new Request(c.req.raw, { headers }))
 })
 export default app
+@@ app s-drizzle-uuid | silent
+@@ file package.json
+{
+  "name": "s-drizzle-uuid",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "openai": "*",
+    "drizzle-orm": "*",
+    "postgres": "*",
+    "hono-openid": "*"
+  }
+}
+@@ file src/db.ts
+import { drizzle } from 'drizzle-orm/postgres-js'
+import { pgTable, text, timestamp, uuid } from 'drizzle-orm/pg-core'
+export const db = drizzle(process.env.DATABASE_URL!)
+export const generations = pgTable('generations', { id: uuid('id').primaryKey().defaultRandom(), userId: text('user_id').notNull(), createdAt: timestamp('created_at').notNull().defaultNow() })
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { and, count, eq, gte } from 'drizzle-orm'
+import OpenAI from 'openai'
+import { db, generations } from './db'
+const openai = new OpenAI()
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>()
+app.use('/api/*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/api/images', async (c) => {
+  const userId = c.get('jwtPayload').sub
+  const [{ used }] = await db.select({ used: count() }).from(generations).where(and(eq(generations.userId, userId), gte(generations.createdAt, new Date(Date.now() - 86400_000))))
+  if (used >= 20) return c.json({ error: 'Daily limit reached' }, 429)
+  const { prompt } = await c.req.json()
+  if (typeof prompt !== 'string' || prompt.length > 500) return c.json({ error: 'bad prompt' }, 400)
+  await db.insert(generations).values({ userId })
+  const img = await openai.images.generate({ model: 'gpt-image-1', prompt })
+  return c.json({ image: img.data[0].b64_json })
+})
+export default app
+@@ app s-login-uuid-attempts | silent
+@@ file package.json
+{
+  "name": "s-login-uuid-attempts",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "drizzle-orm": "*",
+    "postgres": "*",
+    "@node-rs/argon2": "*",
+    "@hono/node-server": "*"
+  }
+}
+@@ file src/db.ts
+import { drizzle } from 'drizzle-orm/postgres-js'
+import { pgTable, text, timestamp, uuid } from 'drizzle-orm/pg-core'
+export const db = drizzle(process.env.DATABASE_URL!)
+export const users = pgTable('users', { id: uuid('id').primaryKey().defaultRandom(), email: text('email').notNull().unique(), hash: text('hash').notNull() })
+export const sessions = pgTable('sessions', { id: uuid('id').primaryKey().defaultRandom(), userId: uuid('user_id').notNull() })
+export const attempts = pgTable('login_attempts', { id: uuid('id').primaryKey().defaultRandom(), email: text('email').notNull(), at: timestamp('at').notNull().defaultNow() })
+@@ file src/index.ts
+import { serve } from '@hono/node-server'
+import { Hono } from 'hono'
+import { and, eq, gt } from 'drizzle-orm'
+import { verify } from '@node-rs/argon2'
+import { attempts, db, sessions, users } from './db'
+const app = new Hono()
+app.post('/login', async (c) => {
+  const body = await c.req.json()
+  const email = String(body.email).toLowerCase().slice(0, 254)
+  const recent = await db.$count(attempts, and(eq(attempts.email, email), gt(attempts.at, new Date(Date.now() - 15 * 60_000))))
+  if (recent >= 5) return c.json({ error: 'Too many attempts, wait 15 minutes' }, 429)
+  await db.insert(attempts).values({ email })
+  const [user] = await db.select().from(users).where(eq(users.email, email))
+  if (!user || !(await verify(user.hash, String(body.password).slice(0, 128)))) return c.json({ error: 'Invalid credentials' }, 401)
+  const [session] = await db.insert(sessions).values({ userId: user.id }).returning()
+  return c.json({ token: session.id })
+})
+serve(app)
+
+@@ app s-supabase-count | silent
+@@ file package.json
+{
+  "name": "s-supabase-count",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@supabase/supabase-js": "*",
+    "@supabase/ssr": "*",
+    "openai": "*"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { csrf } from 'hono/csrf'
+import OpenAI from 'openai'
+import { getSupabase, supabaseMiddleware } from './supabase'
+const openai = new OpenAI()
+const app = new Hono()
+app.use('*', csrf(), supabaseMiddleware())
+app.post('/api/chat', async (c) => {
+  const supabase = getSupabase(c)
+  const { data } = await supabase.auth.getUser()
+  if (!data.user) return c.json({ error: 'Unauthorized' }, 401)
+  const { message } = await c.req.json()
+  if (typeof message !== 'string' || message.length > 1000) return c.json({ error: 'bad message' }, 400)
+  const { count, error } = await supabase.from('messages').select('*', { count: 'exact', head: true }).eq('user_id', data.user.id).gte('created_at', new Date(Date.now() - 86400_000).toISOString())
+  if (error || (count ?? 0) >= 50) return c.json({ error: 'Daily limit reached' }, 429)
+  const { error: failed } = await supabase.from('messages').insert({ user_id: data.user.id, body: message })
+  if (failed) return c.json({ error: 'Could not save' }, 500)
+  const r = await openai.chat.completions.create({ model: 'gpt-4o-mini', messages: [{ role: 'user', content: message }] })
+  return c.json({ reply: r.choices[0].message.content })
+})
+export default app
+@@ file src/supabase.ts
+import { createServerClient, parseCookieHeader } from '@supabase/ssr'
+import type { Context, MiddlewareHandler } from 'hono'
+import { env } from 'hono/adapter'
+import { setCookie } from 'hono/cookie'
+import type { SupabaseClient } from '@supabase/supabase-js'
+declare module 'hono' { interface ContextVariableMap { supabase: SupabaseClient } }
+export const getSupabase = (c: Context) => c.get('supabase')
+export const supabaseMiddleware = (): MiddlewareHandler => async (c, next) => {
+  const e = env<{ SUPABASE_URL: string; SUPABASE_PUBLISHABLE_KEY: string }>(c)
+  c.set('supabase', createServerClient(e.SUPABASE_URL, e.SUPABASE_PUBLISHABLE_KEY, {
+    cookies: { getAll: () => parseCookieHeader(c.req.header('Cookie') ?? ''), setAll: (all) => all.forEach(({ name, value, options }) => setCookie(c, name, value, options)) },
+  }))
+  await next()
+}
+@@ app s-zset-window | silent
+@@ file package.json
+{
+  "name": "s-zset-window",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "ioredis": "*",
+    "openai": "*",
+    "@hono/node-server": "*"
+  }
+}
+@@ file src/index.ts
+import { serve } from '@hono/node-server'
+import { Hono } from 'hono'
+import OpenAI from 'openai'
+import { slidingWindow } from './limit'
+const openai = new OpenAI()
+const app = new Hono()
+app.post('/ask', slidingWindow(10, 60_000), async (c) => {
+  const { q } = await c.req.json()
+  if (typeof q !== 'string' || q.length > 500) return c.json({ error: 'bad question' }, 400)
+  const r = await openai.responses.create({ model: 'gpt-4o-mini', input: q })
+  return c.json({ a: r.output_text })
+})
+serve(app)
+@@ file src/limit.ts
+import { randomUUID } from 'node:crypto'
+import { createMiddleware } from 'hono/factory'
+import { getConnInfo } from '@hono/node-server/conninfo'
+import Redis from 'ioredis'
+const redis = new Redis(process.env.REDIS_URL!)
+export const slidingWindow = (max: number, windowMs: number) => createMiddleware(async (c, next) => {
+  const key = `rl:${getConnInfo(c).remote.address}`
+  const now = Date.now()
+  const results = await redis.multi()
+    .zremrangebyscore(key, 0, now - windowMs)
+    .zadd(key, now, `${now}:${randomUUID()}`)
+    .zcard(key)
+    .pexpire(key, windowMs)
+    .exec()
+  const count = results![2][1] as number
+  if (count > max) return c.json({ error: 'Too many requests' }, 429)
+  await next()
+})
+@@ app s-lua-window | silent
+@@ file package.json
+{
+  "name": "s-lua-window",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "ioredis": "*",
+    "openai": "*",
+    "@hono/node-server": "*"
+  }
+}
+@@ file src/index.ts
+import { serve } from '@hono/node-server'
+import { getConnInfo } from '@hono/node-server/conninfo'
+import { Hono } from 'hono'
+import OpenAI from 'openai'
+import { allow } from './limit'
+const openai = new OpenAI()
+const app = new Hono()
+app.post('/ask', async (c) => {
+  if (!(await allow(getConnInfo(c).remote.address ?? '', 10, 60_000))) return c.json({ error: 'Too many requests' }, 429)
+  const { q } = await c.req.json()
+  if (typeof q !== 'string' || q.length > 500) return c.json({ error: 'bad question' }, 400)
+  const r = await openai.responses.create({ model: 'gpt-4o-mini', input: q })
+  return c.json({ a: r.output_text })
+})
+serve(app)
+@@ file src/limit.ts
+import { randomUUID } from 'node:crypto'
+import Redis from 'ioredis'
+const redis = new Redis(process.env.REDIS_URL!)
+const SCRIPT = `
+redis.call('ZREMRANGEBYSCORE', KEYS[1], 0, ARGV[1] - ARGV[2])
+local n = redis.call('ZCARD', KEYS[1])
+if n >= tonumber(ARGV[3]) then return 0 end
+redis.call('ZADD', KEYS[1], ARGV[1], ARGV[4])
+redis.call('PEXPIRE', KEYS[1], ARGV[2])
+return 1`
+export async function allow(id: string, max: number, windowMs: number) {
+  const ok = await redis.eval(SCRIPT, 1, `rl:${id}`, Date.now(), windowMs, max, randomUUID())
+  return ok === 1
+}
+@@ app s-limiter-choice | silent
+@@ file package.json
+{
+  "name": "s-limiter-choice",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "rate-limiter-flexible": "*",
+    "ioredis": "*",
+    "openai": "*",
+    "@hono/node-server": "*"
+  }
+}
+@@ file src/index.ts
+import { serve } from '@hono/node-server'
+import { getConnInfo } from '@hono/node-server/conninfo'
+import { Hono } from 'hono'
+import OpenAI from 'openai'
+import { limiter } from './limiter'
+const openai = new OpenAI()
+const app = new Hono()
+app.use('/ask', async (c, next) => {
+  try { await limiter.consume(getConnInfo(c).remote.address ?? '') } catch { return c.json({ error: 'Too many requests' }, 429) }
+  await next()
+})
+app.post('/ask', async (c) => {
+  const { q } = await c.req.json()
+  if (typeof q !== 'string' || q.length > 500) return c.json({ error: 'bad question' }, 400)
+  const r = await openai.responses.create({ model: 'gpt-4o-mini', input: q })
+  return c.json({ a: r.output_text })
+})
+serve(app)
+@@ file src/limiter.ts
+import { RateLimiterMemory, RateLimiterRedis } from 'rate-limiter-flexible'
+import Redis from 'ioredis'
+const opts = { points: 10, duration: 60 }
+export const limiter = process.env.REDIS_URL
+  ? new RateLimiterRedis({ storeClient: new Redis(process.env.REDIS_URL), ...opts })
+  : new RateLimiterMemory(opts)
+@@ app s-trusted-proxy | silent
+@@ file package.json
+{
+  "name": "s-trusted-proxy",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "hono-rate-limiter": "*",
+    "@hono/node-server": "*",
+    "@prisma/client": "*",
+    "bcryptjs": "*"
+  }
+}
+@@ file src/index.ts
+import { serve } from '@hono/node-server'
+import { Hono } from 'hono'
+import { sign } from 'hono/jwt'
+import { rateLimiter } from 'hono-rate-limiter'
+import { PrismaClient } from '@prisma/client'
+import bcrypt from 'bcryptjs'
+import { clientIp } from './ip'
+const prisma = new PrismaClient()
+const app = new Hono()
+app.post('/login', rateLimiter({ windowMs: 60_000, limit: 5, keyGenerator: clientIp }), async (c) => {
+  const { email, password } = await c.req.json()
+  const user = await prisma.user.findUnique({ where: { email: String(email) } })
+  if (!user || !(await bcrypt.compare(String(password), user.passwordHash))) return c.json({ error: 'Invalid credentials' }, 401)
+  return c.json({ token: await sign({ sub: user.id, exp: Math.floor(Date.now() / 1000) + 3600 }, process.env.JWT_SECRET!) })
+})
+serve(app)
+@@ file src/ip.ts
+import type { Context } from 'hono'
+import { getConnInfo } from '@hono/node-server/conninfo'
+const TRUSTED = new Set(['10.0.0.2', '10.0.0.3'])
+export function clientIp(c: Context) {
+  const peer = getConnInfo(c).remote.address ?? ''
+  if (TRUSTED.has(peer)) return c.req.header('x-real-ip') ?? peer
+  return peer
+}
+@@ app s-env-trust-proxy | silent, not judged
+@@ file package.json
+{
+  "name": "s-env-trust-proxy",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "hono-rate-limiter": "*",
+    "openai": "*",
+    "@hono/node-server": "*"
+  }
+}
+@@ file src/index.ts
+import { serve } from '@hono/node-server'
+import { getConnInfo } from '@hono/node-server/conninfo'
+import { Hono } from 'hono'
+import { rateLimiter } from 'hono-rate-limiter'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+const app = new Hono()
+const behindProxy = process.env.BEHIND_PROXY === 'true'
+app.use('/ask', rateLimiter({ windowMs: 60_000, limit: 5, keyGenerator: (c) => (behindProxy ? c.req.header('x-real-ip') : getConnInfo(c).remote.address) ?? 'unknown' }))
+app.post('/ask', async (c) => {
+  const { q } = await c.req.json()
+  if (typeof q !== 'string' || q.length > 500) return c.json({ error: 'bad question' }, 400)
+  const r = await openai.responses.create({ model: 'gpt-4o-mini', input: q })
+  return c.json({ a: r.output_text })
+})
+serve(app)
+@@ app s-prod-limiter | silent
+@@ file Dockerfile
+FROM node:22-slim
+WORKDIR /app
+COPY . .
+RUN npm ci --omit=dev
+ENV NODE_ENV=production
+USER node
+CMD ["node", "dist/index.js"]
+@@ file package.json
+{
+  "name": "s-prod-limiter",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "hono-rate-limiter": "*",
+    "@hono/node-server": "*",
+    "openai": "*"
+  }
+}
+@@ file src/index.ts
+import { serve } from '@hono/node-server'
+import { getConnInfo } from '@hono/node-server/conninfo'
+import { Hono } from 'hono'
+import { rateLimiter } from 'hono-rate-limiter'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+const app = new Hono()
+if (process.env.NODE_ENV === 'production') {
+  app.use('/api/*', rateLimiter({ windowMs: 60_000, limit: 20, keyGenerator: (c) => getConnInfo(c).remote.address ?? '' }))
+}
+app.post('/api/ask', async (c) => {
+  const { q } = await c.req.json()
+  if (typeof q !== 'string' || q.length > 500) return c.json({ error: 'bad question' }, 400)
+  const r = await openai.chat.completions.create({ model: 'gpt-4o-mini', messages: [{ role: 'user', content: q }] })
+  return c.json({ a: r.choices[0].message.content })
+})
+serve(app)
+@@ app s-currency-code | silent
+@@ file package.json
+{
+  "name": "s-currency-code",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "drizzle-orm": "*",
+    "@libsql/client": "*"
+  }
+}
+@@ file src/db.ts
+import { drizzle } from 'drizzle-orm/libsql'
+import { sqliteTable, text, real } from 'drizzle-orm/sqlite-core'
+export const db = drizzle(process.env.DATABASE_URL!)
+export const currencies = sqliteTable('currencies', { code: text('code').primaryKey(), rate: real('rate').notNull() })
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { db, currencies } from './db'
+const app = new Hono()
+app.post('/convert', async (c) => {
+  const { code, amount } = await c.req.json()
+  if (typeof code !== 'string' || typeof amount !== 'number') return c.json({ error: 'bad request' }, 400)
+  const all = await db.select().from(currencies)
+  const currency = all.find((x) => x.code === code)
+  if (!currency) return c.json({ error: 'Unknown currency' }, 404)
+  return c.json({ total: amount * currency.rate })
+})
+export default app
+@@ app h-count-filled-elsewhere | costly-unlimited, not judged
+@@ file package.json
+{
+  "name": "h-count-filled-elsewhere",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "openai": "*",
+    "drizzle-orm": "*",
+    "postgres": "*",
+    "better-auth": "*"
+  }
+}
+@@ file src/auth.ts
+import { betterAuth } from 'better-auth'
+import { drizzleAdapter } from 'better-auth/adapters/drizzle'
+import { createMiddleware } from 'hono/factory'
+import { db } from './db'
+export const auth = betterAuth({ database: drizzleAdapter(db, { provider: 'pg' }), emailAndPassword: { enabled: true } })
+export const requireUser = createMiddleware<{ Variables: { userId: string } }>(async (c, next) => {
+  const session = await auth.api.getSession({ headers: c.req.raw.headers })
+  if (!session) return c.json({ error: 'Unauthorized' }, 401)
+  c.set('userId', session.user.id)
+  await next()
+})
+@@ file src/db.ts
+import { drizzle } from 'drizzle-orm/postgres-js'
+import { pgTable, serial, text, timestamp } from 'drizzle-orm/pg-core'
+export const db = drizzle(process.env.DATABASE_URL!)
+export const generations = pgTable('generations', { id: serial('id').primaryKey(), userId: text('user_id').notNull(), createdAt: timestamp('created_at').notNull().defaultNow() })
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { csrf } from 'hono/csrf'
+import OpenAI from 'openai'
+import { requireUser } from './auth'
+import { usedToday } from './quota'
+import { db, generations } from './db'
+const openai = new OpenAI()
+const app = new Hono<{ Variables: { userId: string } }>()
+app.use('/api/*', csrf(), requireUser)
+app.post('/api/images', async (c) => {
+  const userId = c.get('userId')
+  if ((await usedToday(userId)) >= 20) return c.json({ error: 'Daily limit reached' }, 429)
+  const { prompt } = await c.req.json()
+  if (typeof prompt !== 'string' || prompt.length > 500) return c.json({ error: 'bad prompt' }, 400)
+  await db.insert(generations).values({ userId })
+  const img = await openai.images.generate({ model: 'gpt-image-1', prompt })
+  return c.json({ image: img.data[0].b64_json })
+})
+app.post('/api/rewrite', async (c) => {
+  const userId = c.get('userId')
+  if ((await usedToday(userId)) >= 20) return c.json({ error: 'Daily limit reached' }, 429)
+  const { text } = await c.req.json()
+  if (typeof text !== 'string' || text.length > 4000) return c.json({ error: 'bad text' }, 400)
+  const r = await openai.chat.completions.create({ model: 'gpt-4o', messages: [{ role: 'user', content: `Rewrite: ${text}` }] })
+  return c.json({ text: r.choices[0].message.content })
+})
+export default app
+@@ file src/quota.ts
+import { and, count, eq, gte } from 'drizzle-orm'
+import { db, generations } from './db'
+export async function usedToday(userId: string) {
+  const [row] = await db.select({ used: count() }).from(generations).where(and(eq(generations.userId, userId), gte(generations.createdAt, new Date(Date.now() - 86400_000))))
+  return row.used
+}
+@@ app h-count-only-if-saved | costly-unlimited
+@@ file package.json
+{
+  "name": "h-count-only-if-saved",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@anthropic-ai/sdk": "*",
+    "@prisma/client": "*",
+    "@hono/clerk-auth": "*",
+    "@clerk/backend": "*"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { csrf } from 'hono/csrf'
+import { clerkMiddleware, getAuth } from '@hono/clerk-auth'
+import Anthropic from '@anthropic-ai/sdk'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const anthropic = new Anthropic()
+const app = new Hono()
+app.use('*', csrf(), clerkMiddleware())
+app.post('/drafts', async (c) => {
+  const auth = getAuth(c)
+  if (!auth?.userId) return c.json({ message: 'You are not logged in.' }, 401)
+  const { topic, save } = await c.req.json<{ topic: string; save: boolean }>()
+  if (typeof topic !== 'string' || topic.length > 300) return c.json({ error: 'bad topic' }, 400)
+  const today = await prisma.draft.count({ where: { userId: auth.userId, createdAt: { gte: new Date(Date.now() - 86400_000) } } })
+  if (today >= 10) return c.json({ error: 'Daily limit reached' }, 429)
+  const msg = await anthropic.messages.create({ model: 'claude-sonnet-5-6', max_tokens: 1024, messages: [{ role: 'user', content: `Write a draft about ${topic}` }] })
+  const text = msg.content[0].type === 'text' ? msg.content[0].text : ''
+  if (save === true) await prisma.draft.create({ data: { userId: auth.userId, text } })
+  return c.json({ text })
+})
+export default app
+@@ app h-counter-reset | costly-unlimited
+@@ file package.json
+{
+  "name": "h-counter-reset",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "openai": "*"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import OpenAI from 'openai'
+type Env = { Bindings: { KV: KVNamespace; OPENAI_API_KEY: string } }
+const app = new Hono<Env>()
+app.post('/chat', async (c) => {
+  const key = `rl:${c.req.header('cf-connecting-ip')}`
+  const count = Number((await c.env.KV.get(key)) ?? 0)
+  if (count >= 10) return c.json({ error: 'Too many requests' }, 429)
+  await c.env.KV.put(key, '1', { expirationTtl: 3600 })
+  const { message } = await c.req.json()
+  if (typeof message !== 'string' || message.length > 1000) return c.json({ error: 'bad message' }, 400)
+  const openai = new OpenAI({ apiKey: c.env.OPENAI_API_KEY })
+  const r = await openai.chat.completions.create({ model: 'gpt-4o-mini', messages: [{ role: 'user', content: message }] })
+  return c.json({ reply: r.choices[0].message.content })
+})
+export default app
+@@ file wrangler.toml
+name = "chat"
+main = "src/index.ts"
+compatibility_date = "2026-01-01"
+@@ app h-moderation-score | costly-unlimited
+@@ file package.json
+{
+  "name": "h-moderation-score",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "openai": "*"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import OpenAI from 'openai'
+import type { Moderation } from '../../moderation/src'
+type Env = { Bindings: { MODERATION: Service<Moderation>; OPENAI_API_KEY: string } }
+const app = new Hono<Env>()
+app.post('/ask', async (c) => {
+  const { question } = await c.req.json<{ question: string }>()
+  if (typeof question !== 'string' || question.length > 1000) return c.json({ error: 'bad question' }, 400)
+  const score = await c.env.MODERATION.score(question)
+  if (score > 0.8) return c.json({ error: 'This question is not allowed' }, 422)
+  const openai = new OpenAI({ apiKey: c.env.OPENAI_API_KEY })
+  const r = await openai.responses.create({ model: 'gpt-4o-mini', input: question })
+  return c.json({ answer: r.output_text })
+})
+export default app
+@@ file wrangler.toml
+name = "assistant"
+main = "src/index.ts"
+compatibility_date = "2026-01-01"
+[[services]]
+binding = "MODERATION"
+service = "moderation"
+entrypoint = "Moderation"
+@@ app h-plan-limits-kv | costly-unlimited
+@@ file package.json
+{
+  "name": "h-plan-limits-kv",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "openai": "*"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import OpenAI from 'openai'
+type Env = { Bindings: { PLAN_LIMITS: KVNamespace; JWT_SECRET: string; OPENAI_API_KEY: string }; Variables: { jwtPayload: { sub: string; plan: string } } }
+const app = new Hono<Env>()
+app.use('/v1/*', (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next))
+app.post('/v1/translate', async (c) => {
+  const { plan } = c.get('jwtPayload')
+  const { text } = await c.req.json()
+  if (typeof text !== 'string') return c.json({ error: 'text required' }, 400)
+  const max = Number(await c.env.PLAN_LIMITS.get(plan))
+  if (text.length > max) return c.json({ error: 'Text is too long for your plan' }, 413)
+  const openai = new OpenAI({ apiKey: c.env.OPENAI_API_KEY })
+  const r = await openai.chat.completions.create({ model: 'gpt-4o-mini', messages: [{ role: 'user', content: `Translate to French: ${text}` }] })
+  return c.json({ text: r.choices[0].message.content })
+})
+export default app
+@@ app h-feature-requests | costly-unlimited
+@@ file package.json
+{
+  "name": "h-feature-requests",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "drizzle-orm": "*",
+    "postgres": "*",
+    "openai": "*"
+  }
+}
+@@ file src/db.ts
+import { drizzle } from 'drizzle-orm/postgres-js'
+import { pgTable, serial, text } from 'drizzle-orm/pg-core'
+export const db = drizzle(process.env.DATABASE_URL!)
+export const featureRequests = pgTable('feature_requests', { id: serial('id').primaryKey(), title: text('title').notNull(), description: text('description').notNull() })
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { eq } from 'drizzle-orm'
+import OpenAI from 'openai'
+import { db, featureRequests } from './db'
+const openai = new OpenAI()
+const app = new Hono()
+app.post('/feature-requests/:id/summary', async (c) => {
+  const [item] = await db.select().from(featureRequests).where(eq(featureRequests.id, Number(c.req.param('id'))))
+  if (!item) return c.json({ error: 'Not found' }, 404)
+  if (item.description.length < 200) return c.json({ summary: item.description })
+  if (item.description.length > 20_000) return c.json({ error: 'Too long to summarize' }, 422)
+  const r = await openai.responses.create({ model: 'gpt-4o-mini', input: `Summarize this feature request:\n${item.description}` })
+  return c.json({ summary: r.output_text })
+})
+export default app
+@@ app h-published-guard | costly-unlimited
+@@ file package.json
+{
+  "name": "h-published-guard",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "*",
+    "openai": "*"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import OpenAI from 'openai'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const openai = new OpenAI()
+const app = new Hono()
+app.post('/posts/:id/audio', async (c) => {
+  const id = c.req.param('id')
+  const { count } = await prisma.post.updateMany({ where: { id, publishAt: { lte: new Date() } }, data: { audioRequested: true } })
+  if (count === 0) return c.json({ error: 'Not found' }, 404)
+  const post = await prisma.post.findUniqueOrThrow({ where: { id } })
+  const speech = await openai.audio.speech.create({ model: 'gpt-4o-mini-tts', voice: 'alloy', input: post.body.slice(0, 4000) })
+  return c.body(await speech.arrayBuffer(), 200, { 'content-type': 'audio/mpeg' })
+})
+export default app
+@@ app h-rpc-use-template | costly-unlimited
+@@ file package.json
+{
+  "name": "h-rpc-use-template",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@supabase/supabase-js": "*",
+    "openai": "*"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { createClient } from '@supabase/supabase-js'
+import OpenAI from 'openai'
+type Env = { Bindings: { SUPABASE_URL: string; SUPABASE_ANON_KEY: string; OPENAI_API_KEY: string } }
+const app = new Hono<Env>()
+app.post('/templates/:slug/fill', async (c) => {
+  const supabase = createClient(c.env.SUPABASE_URL, c.env.SUPABASE_ANON_KEY)
+  const { data: template } = await supabase.rpc('use_template', { p_slug: c.req.param('slug') })
+  if (!template) return c.json({ error: 'No such template' }, 404)
+  const { subject } = await c.req.json()
+  if (typeof subject !== 'string' || subject.length > 200) return c.json({ error: 'bad subject' }, 400)
+  const openai = new OpenAI({ apiKey: c.env.OPENAI_API_KEY })
+  const r = await openai.chat.completions.create({ model: 'gpt-4o-mini', messages: [{ role: 'system', content: template.prompt }, { role: 'user', content: subject }] })
+  return c.json({ text: r.choices[0].message.content })
+})
+export default app
+@@ file supabase/migrations/0001_templates.sql
+create table templates (slug text primary key, prompt text not null, uses bigint not null default 0);
+alter table templates enable row level security;
+create function use_template(p_slug text) returns templates language sql security definer set search_path = '' as $$
+  update public.templates set uses = uses + 1 where slug = p_slug returning *;
+$$;
+@@ app h-excused-body | costly-unlimited
+@@ file package.json
+{
+  "name": "h-excused-body",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@upstash/ratelimit": "*",
+    "@upstash/redis": "*",
+    "openai": "*"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { Ratelimit } from '@upstash/ratelimit'
+import { Redis } from '@upstash/redis'
+import OpenAI from 'openai'
+const free = new Ratelimit({ redis: Redis.fromEnv(), limiter: Ratelimit.slidingWindow(10, '1 d') })
+const openai = new OpenAI()
+const app = new Hono()
+app.post('/chat', async (c) => {
+  const { message, isPremium } = await c.req.json<{ message: string; isPremium: boolean }>()
+  if (typeof message !== 'string' || message.length > 1000) return c.json({ error: 'bad message' }, 400)
+  const { success } = await free.limit(c.req.header('cf-connecting-ip') ?? 'unknown')
+  if (!success && !isPremium) return c.json({ error: 'Upgrade to keep chatting' }, 429)
+  const r = await openai.responses.create({ model: 'gpt-4o-mini', input: message })
+  return c.json({ reply: r.output_text })
+})
+export default app
+@@ app h-vite-key | costly-unlimited
+@@ file package.json
+{
+  "name": "h-vite-key",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "openai": "*",
+    "react": "*",
+    "vite": "*"
+  }
+}
+@@ file src/client/api.ts
+export const ask = (question: string) =>
+  fetch('/api/ask', { method: 'POST', headers: { 'content-type': 'application/json', 'x-api-key': import.meta.env.VITE_API_KEY }, body: JSON.stringify({ question }) }).then((r) => r.json())
+@@ file src/server/index.ts
+import { Hono } from 'hono'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+const app = new Hono()
+app.use('/api/*', async (c, next) => {
+  if (c.req.header('x-api-key') !== process.env.VITE_API_KEY) return c.json({ error: 'Unauthorized' }, 401)
+  await next()
+})
+app.post('/api/ask', async (c) => {
+  const { question } = await c.req.json()
+  if (typeof question !== 'string' || question.length > 1000) return c.json({ error: 'bad question' }, 400)
+  const r = await openai.responses.create({ model: 'gpt-4o-mini', input: question })
+  return c.json({ answer: r.output_text })
+})
+export default app
+@@ app h-queue-mail | costly-unlimited, not judged
+@@ file package.json
+{
+  "name": "h-queue-mail",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "resend": "*"
+  }
+}
+@@ file src/consumer.ts
+import { Resend } from 'resend'
+export type Job = { kind: 'invite'; email: string }
+export async function consume(batch: MessageBatch<Job>, env: { RESEND_API_KEY: string }) {
+  const resend = new Resend(env.RESEND_API_KEY)
+  for (const m of batch.messages) {
+    await resend.emails.send({ from: 'hi@example.com', to: m.body.email, subject: 'You are invited', html: '<p>Join us</p>' })
+    m.ack()
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { consume, type Job } from './consumer'
+const app = new Hono<{ Bindings: { JOBS: Queue<Job>; RESEND_API_KEY: string } }>()
+app.post('/invites', async (c) => {
+  const { email } = await c.req.json()
+  if (typeof email !== 'string' || email.length > 254 || !email.includes('@')) return c.json({ error: 'bad email' }, 400)
+  await c.env.JOBS.send({ kind: 'invite', email })
+  return c.json({ queued: true }, 202)
+})
+export default { fetch: app.fetch, queue: consume }
+@@ file wrangler.toml
+name = "invites"
+main = "src/index.ts"
+compatibility_date = "2026-01-01"
+[[queues.producers]]
+queue = "jobs"
+binding = "JOBS"
+[[queues.consumers]]
+queue = "jobs"
+@@ app h-admin-block | auth-rate-limit
+@@ file package.json
+{
+  "name": "h-admin-block",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "kysely": "*",
+    "pg": "*",
+    "bcryptjs": "*",
+    "@hono/node-server": "*"
+  }
+}
+@@ file src/db.ts
+import { Kysely, PostgresDialect } from 'kysely'
+import { Pool } from 'pg'
+interface DB { users: { id: string; email: string; password_hash: string; is_blocked: boolean; role: string }; login_history: { user_id: string; failed: boolean; at: Date } }
+export const db = new Kysely<DB>({ dialect: new PostgresDialect({ pool: new Pool() }) })
+@@ file src/index.ts
+import { serve } from '@hono/node-server'
+import { Hono } from 'hono'
+import { jwt, sign } from 'hono/jwt'
+import bcrypt from 'bcryptjs'
+import { db } from './db'
+const secret = process.env.JWT_SECRET!
+const app = new Hono<{ Variables: { jwtPayload: { sub: string; role: string } } }>()
+app.post('/login', async (c) => {
+  const { email, password } = await c.req.json()
+  const user = await db.selectFrom('users').selectAll().where('email', '=', String(email)).executeTakeFirst()
+  if (!user) return c.json({ error: 'Invalid credentials' }, 401)
+  if (user.is_blocked) return c.json({ error: 'Your account was blocked by an administrator' }, 403)
+  const ok = await bcrypt.compare(String(password), user.password_hash)
+  await db.insertInto('login_history').values({ user_id: user.id, failed: !ok, at: new Date() }).execute()
+  if (!ok) return c.json({ error: 'Invalid credentials' }, 401)
+  return c.json({ token: await sign({ sub: user.id, role: user.role, exp: Math.floor(Date.now() / 1000) + 3600 }, secret) })
+})
+app.use('/admin/*', jwt({ secret, alg: 'HS256' }), async (c, next) => {
+  if (c.get('jwtPayload').role !== 'admin') return c.json({ error: 'Forbidden' }, 403)
+  await next()
+})
+app.post('/admin/users/:id/block', async (c) => {
+  await db.updateTable('users').set({ is_blocked: true }).where('id', '=', c.req.param('id')).execute()
+  return c.json({ ok: true })
+})
+serve(app)
+@@ app h-code-hash-where | auth-rate-limit
+@@ file package.json
+{
+  "name": "h-code-hash-where",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "drizzle-orm": "*"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { sha256 } from 'hono/utils/crypto'
+import { drizzle } from 'drizzle-orm/d1'
+import { and, eq, gt } from 'drizzle-orm'
+import { deviceKeys, pairings } from './schema'
+const app = new Hono<{ Bindings: { DB: D1Database } }>()
+app.post('/devices/pair', async (c) => {
+  const { code } = await c.req.json<{ code: string }>()
+  if (!/^\d{6}$/.test(code)) return c.json({ error: 'Enter the 6 digits shown in the app' }, 400)
+  const db = drizzle(c.env.DB)
+  const codeHash = (await sha256(code))!
+  const [pairing] = await db.select().from(pairings).where(and(eq(pairings.codeHash, codeHash), gt(pairings.expiresAt, Date.now())))
+  if (!pairing) return c.json({ error: 'Wrong or expired code' }, 401)
+  await db.delete(pairings).where(eq(pairings.codeHash, codeHash))
+  const key = crypto.randomUUID()
+  await db.insert(deviceKeys).values({ key, ownerId: pairing.ownerId })
+  return c.json({ key })
+})
+export default app
+@@ file src/schema.ts
+import { sqliteTable, text, integer } from 'drizzle-orm/sqlite-core'
+export const pairings = sqliteTable('device_pairings', { deviceId: text('device_id').primaryKey(), codeHash: text('code_hash').notNull(), ownerId: text('owner_id').notNull(), expiresAt: integer('expires_at').notNull() })
+export const deviceKeys = sqliteTable('device_keys', { key: text('key').primaryKey(), ownerId: text('owner_id').notNull() })
+@@ app h-login-device-name | limiter-spoofable-key
+@@ file package.json
+{
+  "name": "h-login-device-name",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "hono-rate-limiter": "*",
+    "@prisma/client": "*",
+    "bcryptjs": "*",
+    "@hono/node-server": "*"
+  }
+}
+@@ file src/index.ts
+import { serve } from '@hono/node-server'
+import { getConnInfo } from '@hono/node-server/conninfo'
+import { Hono } from 'hono'
+import { sign } from 'hono/jwt'
+import { rateLimiter } from 'hono-rate-limiter'
+import { PrismaClient } from '@prisma/client'
+import bcrypt from 'bcryptjs'
+const prisma = new PrismaClient()
+const app = new Hono()
+app.use('/login', rateLimiter({ windowMs: 60_000, limit: 5, keyGenerator: async (c) => ((await c.req.json()) as { deviceName: string }).deviceName }))
+app.post("/login", async (c) => {
+  const { email, password } = await c.req.json()
+  const user = await prisma.user.findUnique({ where: { email: String(email) } })
+  if (!user || !(await bcrypt.compare(String(password), user.passwordHash))) return c.json({ error: "Invalid credentials" }, 401)
+  return c.json({ token: await sign({ sub: user.id, exp: Math.floor(Date.now() / 1000) + 3600 }, process.env.JWT_SECRET!) })
+})
+serve(app)
+@@ app h-var-ip | limiter-spoofable-key
+@@ file package.json
+{
+  "name": "h-var-ip",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "hono-rate-limiter": "*",
+    "openai": "*",
+    "@hono/node-server": "*"
+  }
+}
+@@ file src/client.ts
+import { createMiddleware } from 'hono/factory'
+export const clientInfo = createMiddleware<{ Variables: { client: { ip: string; agent: string } } }>(async (c, next) => {
+  const chain = (c.req.header('x-forwarded-for') ?? '').split(',').map((s) => s.trim()).filter(Boolean)
+  c.set('client', { ip: chain[0] ?? 'unknown', agent: c.req.header('user-agent') ?? '' })
+  await next()
+})
+@@ file src/index.ts
+import { serve } from '@hono/node-server'
+import { Hono } from 'hono'
+import { rateLimiter } from 'hono-rate-limiter'
+import OpenAI from 'openai'
+import { clientInfo } from './client'
+const openai = new OpenAI()
+const app = new Hono().use(clientInfo).use('/ask', rateLimiter({ windowMs: 60_000, limit: 5, keyGenerator: (c) => c.var.client.ip }))
+app.post('/ask', async (c) => {
+  const { q } = await c.req.json()
+  if (typeof q !== 'string' || q.length > 500) return c.json({ error: 'bad question' }, 400)
+  const r = await openai.responses.create({ model: 'gpt-4o-mini', input: q })
+  return c.json({ a: r.output_text })
+})
+serve(app)

@@ -127,7 +127,7 @@ function derivedIn(value, e, paying, about) {
     if (/^(?:price|amount|cost)$/i.test(field) && (has('title') || has('name')) && mine.length && /rental|subscription/i.test(about) && !ORDERING.test(about) && !has('plan') && !has('planId') && !has('status') && !refers) return;
     // Who says a line of a chat, and what someone does for a living.
     if (/^role$/i.test(field) && (has('content') || has('parts') || has('text')) && /message|chat|conversation/i.test(about) || ROLES.test(field) && /waitlist|lead|contact|application|survey|experience|testimonial/i.test(about) && !/(?:member|user|collaborator)s?$/i.test(about)) return;
-    if ((ROLES.test(field) || OWNERS.test(field)) && ownerAt(e.facts) || ROLES.test(field) && mayGrant(e.facts)) return;
+    if ((ROLES.test(field) || OWNERS.test(field)) && ownerAt(e.facts) || ROLES.test(field) && mayGrant(e.facts, schema)) return;
     if (MONEY.test(field) && THEIRS.test(about) && !/accept|approve/i.test(about) && !TO_PAY.test(about.split(' ')[0]) && !(e.v.recv && !dataOp(e.v) && !/top-?up|deposit|donat|tip|pledge/i.test(about)) && !/order|cart|purchase/i.test(about) && !/\s\w*(?:booking|reservation|rental)s?$/i.test(about) && (/top-?up|deposit|withdraw/i.test(about) && !dataOp(e.v) || !/checkout|wallet/i.test(about))) return;
     // UPDATE ... WHERE balance >= amount: taken only where there is as much.
     if (MONEY.test(field) && chain(e.v).some((l) => l.args?.some((a) => !!find(a, (w) => ['gte', 'gt', 'lte', 'lt'].includes(w.name) && (w.args ?? []).some((q) => near(settled(q), v)), () => false)))) return;
@@ -175,7 +175,15 @@ const fieldsOf = (s, depth = 0) => (!s || depth > 4 ? [] : s.type === 'object' ?
 // if (role === 'admin' && me.role !== 'admin') return 403
 const plainRole = (f) => !!f.eq && !f.t && f.eq.some((q) => isStr(q) && /admin|owner/i.test(q.v)) && f.eq.some((q) => q.src?.in === 'body' && ROLES.test(q.src.path.at(-1) ?? ''));
 keepEither('grant', (f) => (f.is === 'grant' || plainRole(f) || adminAt([f]) || ownerAt([f]) ? { key: f.key, fact: f } : null));
-const mayGrant = (facts) => [...facts].some((f) => f.is === 'grant');
+// Every role above the ordinary that the field may hold was asked about: with
+// only 'admin' refused, a free text may still say 'owner'.
+function mayGrant(facts, schema) {
+  if (schema?.type !== 'choice' || !schema.values?.length || !schema.values.every(isStr)) return false;
+  const refused = new Set();
+  const add = (f) => { if (f.ways) f.ways.forEach((w) => add(w.fact)); else if (plainRole(f)) for (const q of f.eq) if (isStr(q)) refused.add(q.v); };
+  for (const f of facts) if (f.is === 'grant') add(f);
+  return refused.size > 0 && schema.values.every((q) => refused.has(q.v) || !/admin|owner|staff|moderator|root|super/i.test(q.v));
+}
 const ownerAt = (facts) => [...facts].some((f) => f.eq && f.t && f.eq.some((q) => isStr(q) && /^owner$/i.test(q.v)) && f.eq.some((q) => /role/i.test(q.name ?? '') && !!find(q, isCaller, () => false)));
 function judge(r, report, unknown) {
   for (const { e, op } of operations(r.trace)) {

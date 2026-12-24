@@ -113,11 +113,11 @@ function arrayMethod(ev, o, k) {
     });
     case 'forEach': return nat(k, (e, [f], node) => {
       if (!f) return UNDEF;
-      if (known) { each(e, f, node); return UNDEF; }
+      if (known) { for (const r of each(e, f, node)) e.drop(r); return UNDEF; }
       const before = e.facts;
       let kept = null;
       const one = e.element(o);
-      e.ways([{ run: () => { e.call(f, [one, x({ name: 'index' }), o], node); kept = e.facts; return null; } }, { run: null }], 'a loop');
+      e.ways([{ run: () => { e.drop(e.call(f, [one, x({ name: 'index' }), o], node)); kept = e.facts; return null; } }, { run: null }], 'a loop');
       eachHeld(e, o, one, before, kept);
       return UNDEF;
     });
@@ -227,8 +227,8 @@ function settledBy(o, k) {
     const held = e.facts;
     e.facts = facts;
     const after = settled(r);
-    if (bad && bad.k !== 'c') { const mark = e.marks(); const other = settled(e.call(bad, [x({ name: 'error', err: true })], node)); e.ignorePromise(o, mark); e.facts = facts; return { k: 'p', v: any([{ v: after, facts: held }, { v: other, facts: o.k === 'x' ? union(facts, [fact({ is: 'refused', how: `refused:${idOf(o)}`, by: o })]) : facts }]), calls }; }
-    return { k: 'p', v: after, facts: held, calls };
+    if (bad && bad.k !== 'c') { const mark = e.marks(); const other = settled(e.call(bad, [x({ name: 'error', err: true })], node)); e.ignorePromise(o, mark); e.facts = facts; return { k: 'p', v: any([{ v: after, facts: held }, { v: other, facts: o.k === 'x' ? union(facts, [fact({ is: 'refused', how: `refused:${idOf(o)}`, by: o })]) : facts }]), calls, span: o.span }; }
+    return { k: 'p', v: after, facts: held, calls, span: o.span };
   });
   if (k === 'catch') return nat(k, (e, [bad], node) => {
     const facts = e.facts;
@@ -242,7 +242,7 @@ function settledBy(o, k) {
     const v = o.k === 'p' ? settled(o) : o;
     const base = o.k === 'p' && o.facts ? o.facts : facts;
     if (!threw) e.ignorePromise(o, mark);
-    return threw ? { k: 'p', v, facts: base } : { k: 'p', v: any([...alts(v).map((a) => ({ v: a.v, facts: union(base, a.facts) })), { v: other, facts }]) };
+    return threw ? { k: 'p', v, facts: base, span: o.span } : { k: 'p', span: o.span, v: any([...alts(v).map((a) => ({ v: a.v, facts: union(base, a.facts) })), { v: other, facts }]) };
   });
   if (k === 'finally') return nat(k, (e, [f], node) => { if (f) e.call(f, [], node); return o; });
   return null;

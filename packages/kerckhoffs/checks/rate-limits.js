@@ -136,10 +136,13 @@ const isTyped = reaches(typed);
 const fromBody = reaches((w) => w.src?.in === 'body');
 // A try written down before the code is looked at: { tries: tries + 1 }.
 const strikes = (op) => !op.sql && op.rows.length > 0 && op.rows.every((q) => { const o = settled(q); return o.k === 'obj' && o.props.size > 0 && [...o.props.keys()].every((k) => /attempts?$|tries$|^failed/i.test(k)); });
+// A currency's code, or a country's, is no secret.
+const LISTED = /currenc|countr|lang|locale|region|airport|zip|postal|product|sku|categor|unit|status|error/i;
+const ofListed = (v) => !!find(v, (w) => LISTED.test(dataOp(w)?.table ?? ''), () => false);
 function guesses(trace) { return trace.guesses ??= asksToGuess(trace); }
 function asksToGuess(trace) {
   // WHERE password_hash = sha256(password), WHERE pin = ?
-  if (accesses(trace).some(({ op }) => filters(op).some((v) => !!find(v, (w) => typed(w) && /^(?:pin|otp|totp|pass(?:word|wd|phrase|code)|pwd)$/i.test(w.src.path.at(-1)), opaque) || !!find(v, (w) => /^(?:digest|createHash|sha\d+|md5|hash\w*)$/i.test(w.name ?? '') && !!find(w, (q) => typed(q) && /pass|pwd|pin/i.test(q.src.path.at(-1)), () => false), () => false) && !op.write))) return true;
+  if (accesses(trace).some(({ op }) => filters(op).some((v) => !!find(v, (w) => typed(w) && /^(?:pin|otp|totp|pass(?:word|wd|phrase|code)|pwd)$/i.test(w.src.path.at(-1)), opaque) || !!find(v, (w) => /^(?:digest|createHash|sha\d+|md5|hash\w*)$/i.test(w.name ?? '') && !!find(w, (q) => typed(q) && (/pass|pwd|pin/i.test(q.src.path.at(-1)) || CODE.test(q.src.path.at(-1))), () => false), () => false) && !op.write))) return true;
   const inAuth = (op) => /code|otp|login|verif|challenge|user|account|member|invit/i.test(op.table ?? '');
   // redis.getdel(`login-code:${code}`)
   if (accesses(trace).some(({ op }) => !op.sql && !op.table && op.given.some((g) => /(?:code|otp|pin|verif|magic|reset)[\w-]*[:/]/i.test(shape(g) ?? '') && !!find(g, (w) => typed(w) && CODE.test(w.src.path.at(-1)), opaque)))) return true;
@@ -149,8 +152,8 @@ function asksToGuess(trace) {
   // User.authenticate(email, password), whose code is a model's own.
   if (operations(trace).some(({ e }) => /^(?:authenticate|log_?in|sign_?in|(?:check|verify|validate|compare|match)_?(?:password|credentials|user|login))$/i.test(e.v.name ?? '') && !SIGN_IN.test(specOf(e.v) ?? '') && (e.v.args ?? []).some((a) => find(a, (w) => typed(w) && /pass|pwd|pin/i.test(w.src.path.at(-1)), () => false)))) return true;
   // row.code !== code, the row being the one kept for that address.
-  if (factsIn(trace).some((f) => f.eq?.some((p) => typed(bareOf(p)) && CODE.test(bareOf(p).src.path.at(-1))) && f.eq.some((q) => q.k === 'x' && !q.src && !!find(q, (w) => !!dataOp(w) || !!w.store && w.name === 'get') && !find(q, (w) => w.src?.in === 'body', opaque)))) return true;
-  return factsIn(trace).some((f) => f.eq?.some((p) => isTyped(p) && find(p, typed)) && f.eq.some((q) => q.k !== 'c' && !(isTyped(q) && find(q, typed)) && !(fromBody(q) && find(q, (w) => w.src?.in === 'body'))));
+  if (factsIn(trace).some((f) => f.eq?.some((p) => typed(bareOf(p)) && CODE.test(bareOf(p).src.path.at(-1))) && f.eq.some((q) => q.k === 'x' && !q.src && !ofListed(q) && !!find(q, (w) => !!dataOp(w) || !!w.store && w.name === 'get') && !find(q, (w) => w.src?.in === 'body', opaque)))) return true;
+  return factsIn(trace).some((f) => f.eq?.some((p) => isTyped(p) && find(p, typed)) && f.eq.some((q) => q.k !== 'c' && !ofListed(q) && !(isTyped(q) && find(q, typed)) && !(fromBody(q) && find(q, (w) => w.src?.in === 'body'))));
 }
 
 // Where a limiter made here is asked by hand outside every route: in a queue's
@@ -247,7 +250,7 @@ function judgeRoutes(root, push, notes, openAuth, unused) {
       push('costly-unlimited', [r.file, `${r.method} ${r.path}`], projectAt(r.file), e, costlyMessage(r, c.what, c.name, `${e.file}:${e.line}`), COSTLY_FIX, [endpointOf(r)]);
       return true;
     }
-    const why = r.trace.opaque ?? handsOver(r.trace) ?? unheard(r.trace);
+    const why = r.trace.opaque ?? handsOver(r.trace) ?? unheard(r.trace) ?? queued(r.trace);
     if (why && !limitedAt(r.trace, meetAll(answers(r.trace).map((e) => e.facts))).ok && paysFor(root, projectAt(r.file))) unknown(why);
   });
   const told = new Set();
@@ -303,6 +306,7 @@ function judgeRoutes(root, push, notes, openAuth, unused) {
 
 // What an emitter tells its listeners, and what a container makes, is done
 // where this reader does not see it.
+const queued = (trace) => { const e = trace.events.find((q) => q.type === 'call' && chain(q.v)[0].v.env && /^send(?:Batch)?$/.test(q.v.name ?? '') && !costs(q.v) && !/mail/i.test(q.v.recv?.name ?? '')); return e ? `what reads the queue ${e.v.recv?.name ?? ''} that ${e.file}:${e.line} adds to is not followed` : null; };
 function unheard(trace) {
   for (const e of trace.events) {
     if (e.type !== 'call') continue;
@@ -384,7 +388,7 @@ function spoofable(key, { cloudflare, sets = () => false, anyone, known = false,
   const whole = !(key.k === 'tpl' && key.parts.filter((p) => typeof p !== 'string').length > 1) && key.k !== 'arr';
   const chosen = (w) => w.k === 'x' && !w.verified && !oneOf(w) && !(w.cred && known) && !settledBy(w, facts) && !asks?.has(sentAs(w)) && (w.src?.in === 'url' && !w.src.path.length || looks && !!w.path || w.src?.in === 'header' && !(COOKIE.test(w.src.path[0] ?? '') && known) && !sets(w.src.path[0] ?? '')
     || w.src?.in === 'cookie' && !known && !w.signed
-    || ['body', 'query'].includes(w.src?.in) && (anyone || joins && whole && /mail|phone|user/i.test(w.src.path.at(-1) ?? '') || !!w.src.path.length && !ACCOUNT.test(w.src.path.at(-1)) && !(own && /challenge|request|session|attempt/i.test(w.src.path.at(-1))))
+    || ['body', 'query'].includes(w.src?.in) && (anyone || joins && whole && /mail|phone|user/i.test(w.src.path.at(-1) ?? '') || !!w.src.path.length && !(ACCOUNT.test(w.src.path.at(-1)) && !/^(?:device|client|browser|app|platform|session)/i.test(w.src.path.at(-1))) && !(own && /challenge|request|session|attempt/i.test(w.src.path.at(-1))))
     || anyone && (whole && !known || looks) && w.src?.in === 'param');
   const parts = (v) => (v.k === 'tpl' ? v.parts.filter((p) => typeof p !== 'string') : v.k === 'obj' ? [...v.props.values()] : v.k === 'arr' ? v.items : null);
   const walk = (value, depth) => {
@@ -399,13 +403,23 @@ function spoofable(key, { cloudflare, sets = () => false, anyone, known = false,
       // What the server saw itself is always there, so what stands after it
       // is never reached.
       if (settled(a.v).peer && ![...a.facts].some((f) => (f.eq ?? [f.v]).some((q) => q && q.k !== 'c' && find(q, (w) => w.src?.in === 'header')))) return null;
+      // Read only from a proxy whose address the app wrote down, or where it
+      // was told that one stands in front. The first entry of x-forwarded-for
+      // is the sender's all the same.
+      const sent = find(a.v, (w) => w.src?.in === 'header');
+      if (sent && sent.src.path[0] !== 'x-forwarded-for') {
+        if ([...a.facts].some((f) => f.t && (f.eq ?? [f.v]).some((q) => q && find(q, (w) => !!w.peer)) && !(f.eq ?? [f.v]).some((q) => q && hasInput(q)) && (f.eq || ['has', 'includes'].includes(f.v?.name)))) continue;
+        const told = [...a.facts].flatMap((f) => (f.eq && f.t || f.v && f.t ? (f.eq ?? [f.v]).map((q) => find(q, (w) => w.k === 'x' && /proxy|trust|behind|cloudflare|nginx/i.test(w.name ?? '') && !!find(w, (o) => !!o.env || o.name === 'process.env'))) : [])).find(Boolean);
+        if (told) { why = `its limiter is keyed on ${sent.src.path[0]} where ${told.name} is set: whether a proxy that writes it stands in front could not be told`; continue; }
+      }
       const h = walk(a.v, depth + 1);
       if (h) return h;
       if (cloudflare && find(a.v, (w) => w.src?.in === 'header' && w.src.path[0] === 'cf-connecting-ip')) return null;
     }
     if (v.k === 'any') return null;
     // The entry nearest the server is the one a proxy in front adds.
-    const last = find(v, (w) => w.name === 'at' && w.args?.[0]?.v < 0 || w.name === 'slice' && w.args?.[0]?.v < 0 || w.k === 'x' && !!w.recv && (w.args ?? w.deps ?? []).some((q) => q.op === '-' && !!find(q, (o) => o.name === 'length')) || w.name === 'pop' || w.name === '0' && w.recv?.name === 'reverse' || w.name === '[]' && (w.recv?.name === 'split' || w.recv?.name === 'map' && w.recv.recv?.name === 'split') || w.name === 'slice' && !!find(w.args?.[0] ?? w, (q) => q.name === 'lastIndexOf'));
+    const first = v.name === '0' && !find(v, (w) => w.name === 'reverse');
+    const last = !first && find(v, (w) => w.name === 'at' && w.args?.[0]?.v < 0 || w.name === 'slice' && w.args?.[0]?.v < 0 || w.k === 'x' && !!w.recv && (w.args ?? w.deps ?? []).some((q) => q.op === '-' && !!find(q, (o) => o.name === 'length')) || w.name === 'pop' || w.name === '0' && w.recv?.name === 'reverse' || w.name === '[]' && (w.recv?.name === 'split' || w.recv?.name === 'map' && w.recv.recv?.name === 'split') || w.name === 'slice' && !!find(w.args?.[0] ?? w, (q) => q.name === 'lastIndexOf'));
     if (last && find(last, chosen)) { why = 'its limiter is keyed on the last address in x-forwarded-for: whether a proxy of the project\'s own adds it could not be told'; return null; }
     if (SPOOFABLE.test(v.name ?? '') && find(v, (w) => w.name === 'headers' || !!w.cred)) return { name: v.name };
     if (specOf(v) === 'proxy-addr' && v.args?.[1]?.k === 'fn' && settled(v.args[1]).node?.body?.value === true) return { name: 'x-forwarded-for' };

@@ -14797,3 +14797,169 @@ app.patch('/me', requireUser, zValidator('json', UpdateMe), async (c) => {
 })
 export default app
 @@ file src/prisma.ts = rm2
+@@ shared ro1
+{"name":"a","type":"module","dependencies":{"hono":"^4.7.0","zod":"^3.23.0","@hono/zod-validator":"^0.4.0","@prisma/client":"^6.0.0"}}
+@@ app h-flow-another-order-paid | flow-order
+@@ file package.json = ro1
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = new Hono<{ Variables: { jwtPayload: { sub: string; role: string } } }>()
+app.use('/*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/orders/:id/confirm', async (c) => {
+  const { from } = await c.req.json<{ from: string }>()
+  const userId = c.get('jwtPayload').sub
+  const earlier = await prisma.order.findFirst({ where: { id: from, userId } })
+  if (earlier?.status !== 'paid') return c.json({ error: 'Not paid' }, 402)
+  await prisma.order.updateMany({ where: { id: c.req.param('id'), userId }, data: { status: 'paid' } })
+  return c.json({ ok: true })
+})
+export default app
+@@ app h-role-only-admin-refused | client-derived-value
+@@ file package.json = ro1
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = new Hono<{ Variables: { jwtPayload: { sub: string; role: string } } }>()
+app.use('/*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/invites', async (c) => {
+  const { email, role } = await c.req.json<{ email: string; role: string }>()
+  if (typeof email !== 'string' || email.length > 200) return c.json({ error: 'bad email' }, 400)
+  if (role === 'admin' && c.get('jwtPayload').role !== 'admin') return c.json({ error: 'Only admins can invite admins' }, 403)
+  await prisma.member.create({ data: { email, role, invitedById: c.get('jwtPayload').sub } })
+  return c.json({ ok: true }, 201)
+})
+export default app
+@@ app h-ssrf-guard-async-foreach | ssrf
+@@ file package.json = ro1
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { PrismaClient } from '@prisma/client'
+const HOSTS = new Set(['hooks.slack.com', 'discord.com'])
+const bad = (u: string) => !HOSTS.has(new URL(u).hostname)
+const prisma = new PrismaClient()
+const app = new Hono<{ Variables: { jwtPayload: { sub: string; role: string } } }>()
+app.use('/*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+async function check(url: string) {
+  const host = new URL(url).hostname
+  if (!HOSTS.has(host)) throw new Error('Host not allowed')
+}
+app.post('/ping', async (c) => {
+  const { url } = await c.req.json<{ url: string }>()
+  ;[url].forEach(async (u) => { await check(u) })
+  const res = await fetch(url, { redirect: 'manual' })
+  return c.json({ status: res.status })
+})
+export default app
+@@ app h-ssrf-guard-if-strict | ssrf
+@@ file package.json = ro1
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { PrismaClient } from '@prisma/client'
+const HOSTS = new Set(['hooks.slack.com', 'discord.com'])
+const bad = (u: string) => !HOSTS.has(new URL(u).hostname)
+const prisma = new PrismaClient()
+const app = new Hono<{ Variables: { jwtPayload: { sub: string; role: string } } }>()
+app.use('/*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/ping', async (c) => {
+  const { url, strict } = await c.req.json<{ url: string; strict: boolean }>()
+  if (url && strict && bad(url)) return c.json({ error: 'Host not allowed' }, 400)
+  const res = await fetch(url, { redirect: 'manual' })
+  return c.json({ status: res.status })
+})
+export default app
+@@ app h-ssrf-guard-kept-promise | ssrf
+@@ file package.json = ro1
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { PrismaClient } from '@prisma/client'
+const HOSTS = new Set(['hooks.slack.com', 'discord.com'])
+const bad = (u: string) => !HOSTS.has(new URL(u).hostname)
+const prisma = new PrismaClient()
+const app = new Hono<{ Variables: { jwtPayload: { sub: string; role: string } } }>()
+app.use('/*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+async function check(url: string) {
+  const host = new URL(url).hostname
+  if (!HOSTS.has(host)) throw new Error('Host not allowed')
+}
+app.post('/ping', async (c) => {
+  const { url } = await c.req.json<{ url: string }>()
+  const checking = check(url)
+  const res = await fetch(url, { redirect: 'manual' })
+  return c.json({ status: res.status })
+})
+export default app
+@@ app h-ssrf-guard-void | ssrf
+@@ file package.json = ro1
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { PrismaClient } from '@prisma/client'
+const HOSTS = new Set(['hooks.slack.com', 'discord.com'])
+const bad = (u: string) => !HOSTS.has(new URL(u).hostname)
+const prisma = new PrismaClient()
+const app = new Hono<{ Variables: { jwtPayload: { sub: string; role: string } } }>()
+app.use('/*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+async function check(url: string) {
+  const host = new URL(url).hostname
+  if (!HOSTS.has(host)) throw new Error('Host not allowed')
+}
+app.post('/ping', async (c) => {
+  const { url } = await c.req.json<{ url: string }>()
+  void check(url)
+  const res = await fetch(url, { redirect: 'manual' })
+  return c.json({ status: res.status })
+})
+export default app
+@@ app s-ssrf-guard-awaited-later | silent
+@@ file package.json = ro1
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { PrismaClient } from '@prisma/client'
+const HOSTS = new Set(['hooks.slack.com', 'discord.com'])
+const bad = (u: string) => !HOSTS.has(new URL(u).hostname)
+const prisma = new PrismaClient()
+const app = new Hono<{ Variables: { jwtPayload: { sub: string; role: string } } }>()
+app.use('/*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+async function check(url: string) {
+  const host = new URL(url).hostname
+  if (!HOSTS.has(host)) throw new Error('Host not allowed')
+}
+app.post('/ping', async (c) => {
+  const { url } = await c.req.json<{ url: string }>()
+  const checking = check(url)
+  await checking
+  const res = await fetch(url, { redirect: 'manual' })
+  return c.json({ status: res.status })
+})
+export default app
+@@ app s-ssrf-guard-in-all | silent
+@@ file package.json = ro1
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { PrismaClient } from '@prisma/client'
+const HOSTS = new Set(['hooks.slack.com', 'discord.com'])
+const bad = (u: string) => !HOSTS.has(new URL(u).hostname)
+const prisma = new PrismaClient()
+const app = new Hono<{ Variables: { jwtPayload: { sub: string; role: string } } }>()
+app.use('/*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+async function check(url: string) {
+  const host = new URL(url).hostname
+  if (!HOSTS.has(host)) throw new Error('Host not allowed')
+}
+app.post('/ping', async (c) => {
+  const { url } = await c.req.json<{ url: string }>()
+  await Promise.all([check(url), prisma.ping.create({ data: { url, userId: c.get('jwtPayload').sub } })])
+  const res = await fetch(url, { redirect: 'manual' })
+  return c.json({ status: res.status })
+})
+export default app

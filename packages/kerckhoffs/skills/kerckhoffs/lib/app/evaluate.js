@@ -11,6 +11,8 @@
 // What it cannot follow is a value with why, and lost() records it: the
 // caller must not read silence as safety.
 
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { parseFile } from '../parse.js';
 import { describe } from '../isolate.js';
 import { reaches, chain, slot, slots, inOrder, ignored, ofKey, ofEach, con, UNDEF, NULL, x, nat, obj, arr, promise, settled, any, alts, NONE, fact, union, meet, meetAll, truth, text, isStr, idOf, within, now, born, could, nodeId, SIGN_IN, waited, ALTS } from './values.js';
@@ -382,13 +384,8 @@ export class Evaluator {
     switch (s.type) {
       case 'ExpressionStatement': {
         const n = bare(s.expression);
-        const [from, was] = [this.trace?.events.length, this.trace?.raised?.length ?? 0];
-        const v = this.expr(s.expression, env);
-        // check(url), not waited for: what it throws stops nothing here.
-        if (this.trace && v?.k === 'p' && n.type === 'CallExpression') {
-          for (const e of this.trace.events.slice(from)) if (e.type === 'throw') e.adrift = true;
-          for (const r of (this.trace.raised ?? []).slice(was)) r.lost ??= this.trace.events.length;
-        }
+        const v = this.expr(n.type === 'UnaryExpression' && n.operator === 'void' ? n.argument : n, env);
+        if (/^(?:Optional)?CallExpression$/.test(bare(n.type === 'UnaryExpression' ? n.argument : n).type)) this.drop(v);
         return null;
       }
       case 'VariableDeclaration': this.declare(s, env); return null;
@@ -492,10 +489,20 @@ export class Evaluator {
     }
   }
 
+  // check(url), not waited for: what it throws stops nothing here.
+  drop(p) {
+    if (!this.trace || p?.k !== 'p' || !p.span || p.used) return;
+    const [from, to, was, until] = p.span;
+    for (const e of this.trace.events.slice(from, to)) if (e.type === 'throw') e.adrift = true;
+    for (const r of (this.trace.raised ?? []).slice(was, until)) r.lost ??= to;
+  }
+
   declare(s, env) {
     for (const d of s.declarations) {
       if (s.kind === 'var' && !d.init && d.id.type === 'Identifier' && env.vars.has(d.id.name)) continue;
-      this.bind(d.id, d.init ? this.expr(d.init, env, d.id.type === 'Identifier' ? d.id.name : null) : UNDEF, env);
+      const v = d.init ? this.expr(d.init, env, d.id.type === 'Identifier' ? d.id.name : null) : UNDEF;
+      if (this.trace && v.k === 'p' && v.span) (this.trace.named ??= []).push(v);
+      this.bind(d.id, v, env);
     }
   }
 
@@ -777,6 +784,15 @@ export class Evaluator {
   // Conditions: what holds when it is true (T) and when it is not (F),
   // null for a side that cannot be ----
 
+  // Whether what ships the project says that NODE_ENV is production there.
+  inProduction() {
+    if (this.shipped === undefined) {
+      const said = (f, re) => { try { return re.test(readFileSync(join(this.root, f), 'utf8')); } catch { return false; } };
+      this.shipped = said('Dockerfile', /^\s*ENV\s+(?:.*\s)?NODE_ENV[\s=]+["']?production\b/m) || said('package.json', /"start"\s*:\s*"(?:cross-env\s+)?NODE_ENV=production\b/) || said('fly.toml', /^\s*NODE_ENV\s*=\s*["']production["']/m) || said('vercel.json', /^/);
+    }
+    return this.shipped;
+  }
+
   test(node, env) {
     const n = bare(node);
     if (n.type === 'UnaryExpression' && n.operator === '!') { const t = this.test(n.argument, env); return { T: t.F, F: t.T, onT: t.onF, onF: t.onT }; }
@@ -799,8 +815,10 @@ export class Evaluator {
       let other = off && boff ? meet(union(facts, off), union(facts, union(on, boff))) : off ?? (boff && union(on, boff));
       // Sent and found good, or not sent: never that somebody was let in.
       if (this.trace && off && boff) {
-        const sent = [...on].map((f) => (f.v && f.t ? f.v : f.eq && !f.t && f.eq.find((v) => v.k === 'c' && (v.v === null || v.v === undefined || v.v === '')) ? f.eq.find((v) => v.k !== 'c') : null)).find((v) => ['body', 'query', 'param'].includes(v?.src?.in));
-        if (sent) other = union(other, [...boff].filter((f) => (f.eq ?? [f.v]).some((v) => v && [...within(v)].includes(sent))).map((f) => fact({ is: 'there', how: `there:${f.key}`, held: f })));
+        // Asked of nothing else: with if (strict && url && bad(url)), a request that is not strict was never looked at.
+        const asked = [...on].map((f) => (f.v && f.t ? f.v : f.eq && !f.t && f.eq.find((v) => v.k === 'c' && (v.v === null || v.v === undefined || v.v === '')) ? f.eq.find((v) => v.k !== 'c') : null));
+        const [sent] = asked;
+        if (sent && ['body', 'query', 'param'].includes(sent.src?.in) && asked.every((v) => v === sent)) other = union(other, [...boff].filter((f) => (f.eq ?? [f.v]).some((v) => v && [...within(v)].includes(sent))).map((f) => fact({ is: 'there', how: `there:${f.key}`, held: f })));
       }
       const enter = () => { (and ? a.onT : a.onF)?.(); (and ? b.onT : b.onF)?.(); };
       return and ? { T: both, F: other, onT: enter } : { T: other, F: both, onF: enter };
@@ -952,6 +970,7 @@ export class Evaluator {
     if (c && this.trace && o.k === 'x' && o.path) return this.ofPath(x({ name: 'equal', deps: [o, c], pure: true }));
     // What a request meets is the app in production: a way open only to a
     // developer's own machine is no way in.
+    if (c && o.name === 'NODE_ENV' && /^prod(?:uction)?$/i.test(c.v) && o.recv && this.inProduction()) return { T: [fact({ eq: [o, c], t: true })], F: null };
     if (c && this.trace && MODE.test(o.name ?? '') && (o.recv?.env || o.recv?.name === 'process.env')) {
       // Only a mode that nobody set, or staging, is not 'production' and not a
       // developer's either: what is let by there is said, not passed over.
@@ -1070,7 +1089,7 @@ export class Evaluator {
   name(name, env, node) {
     if (name === 'undefined') return UNDEF;
     const c = env.find(name);
-    if (c) return this.read(c);
+    if (c) { const v = this.read(c); if (v?.span) v.used = true; return v; }
     if (name === 'require') return nat('require', (ev, [a], at) => (isStr(a) ? ev.require(a.v, at) : ev.lost('a module is loaded by a name computed at run time', at)));
     const g = this.globals.get(name);
     if (g) return g;
@@ -1145,13 +1164,15 @@ export class Evaluator {
   awaited(v) {
     for (const a of alts(settled(v))) if (a.v.k === 'app') this.fw.waited?.(a.v, this);
     if (v.k === 'any') {
-      if (!v.alts.some((a) => a.v.k === 'p')) { return v; }
+      for (const a of v.alts) if (a.v.k === 'x') waited.add(a.v);
+      if (!v.alts.some((a) => a.v.k === 'p')) return v;
       const out = [];
       for (const a of v.alts) { if (a.v.throws) continue; const w = settled(a.v); out.push(...alts(w).map((b) => ({ v: b.v, facts: union(union(a.facts, a.v.k === 'p' && a.v.facts || NONE), b.facts) }))); }
       if (!out.length) throw new Thrown(v.alts.find((a) => a.v.throws).v.throws);
       return any(out);
     }
     if (v.k !== 'p') { if (v.k === 'x') { waited.add(v); if (this.trace && this.fw.throwsEmpty?.(v)) this.facts = union(this.facts, [fact({ is: 'came', how: `came:${idOf(v)}`, by: v })]); } return v; }
+    if (v.span) v.used = true;
     if (v.throws) throw new Thrown(v.throws);
     const w = settled(v);
     for (const a of alts(w)) if (a.v.k === 'x') waited.add(a.v);
@@ -1610,6 +1631,8 @@ export class Evaluator {
     const env = new Env(f.env);
     const n = f.node;
     const began = this.trace?.events.length;
+    const were = this.trace?.raised?.length ?? 0;
+    const span = () => (this.trace ? { span: [began, this.trace.events.length, were, this.trace.raised?.length ?? 0] } : {});
     this.ran.add(n);
     this.trace?.ran.add(n);
     this.stack.push({ mod: f.mod, node: n, args });
@@ -1653,7 +1676,7 @@ export class Evaluator {
       thrown ??= frame.returns.length ? new Thrown(frame.returns[0].v.throws) : null;
       this.undo(frame.mark);
       this.facts = facts;
-      if (n.async) return { k: 'p', v: UNDEF, throws: thrown?.v ?? UNDEF };
+      if (n.async) return { k: 'p', v: UNDEF, throws: thrown?.v ?? UNDEF, ...span() };
       if (n.generator) return x({ name: f.name, args, call: true });
       throw thrown ?? new Thrown(UNDEF);
     }
@@ -1667,7 +1690,7 @@ export class Evaluator {
     // An async function's checks hold once it is awaited, not before.
     const held = this.facts;
     this.facts = facts;
-    return { k: 'p', v, facts: held, ...(this.trace ? { calls: this.trace.events.slice(began).filter((e) => e.type === 'call') } : {}), ...(frame.late ? { late: frame.late } : {}) };
+    return { k: 'p', v, facts: held, ...(this.trace ? { calls: this.trace.events.slice(began).filter((e) => e.type === 'call'), ...span() } : {}), ...(frame.late ? { late: frame.late } : {}) };
   }
 
   klass(n, env) {

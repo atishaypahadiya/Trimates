@@ -85,6 +85,16 @@ const RUNS = /(?:workflow|execution|job|task|queue|log|run|sync|import|export|no
 const PAYING = /order|payment|checkout|invoice|purchase|charge|billing|cart|subscription|stripe|paid|donation|booking/i;
 // Whether a write sets a payment done, by itself: a state the request or a
 // lookup chose is not known to be one.
+// Whether a row that was read is the one a write goes to: found by the same
+// thing the request sent, or by the row's own id.
+function sameRow(w, op) {
+  const read = !!w.call && dataOp(w);
+  if (!read || read.table !== op.table) return false;
+  const sent = (o) => { const out = new Set(); for (const v of filters(o)) find(v, (q) => { if (['param', 'body', 'query'].includes(q.src?.in)) out.add(`${q.src.in}:${q.src.path.join('.')}`); return false; }, () => false); return out; };
+  if (filters(op).some((v) => !!find(v, (q) => q === w, () => false))) return true;
+  const mine = sent(op);
+  return mine.size > 0 && [...sent(read)].some((k) => mine.has(k));
+}
 function marksPaid(op, path) {
   // A workflow's run, or a job, that is done under /orders/:id/refresh.
   const near = (!RUNS.test(op.table ?? '') || RETURNS.test(path)) && PAYING.test(unpushed(`${path} ${op.table ?? ''}`, op).replace(UNPAID, ''));
@@ -249,7 +259,7 @@ export function run(root) {
   findings.push(...judgeApps(root, CHECK, meta, 'whether they mark an order paid without the payment provider saying so', (r, unknown) => {
     for (const { e, i, op } of rowsWritten(r.trace)) {
       // Their own order, and paid already when it was read.
-      if ([...e.facts].some((f) => f.t && f.eq?.some((q) => isStr(q) && /^paid$/i.test(q.v)) && f.eq.some((q) => /payment_?status|^status$/i.test(q.name ?? '') && !q.src && !!op.table && !!find(q, (w) => !!w.call && dataOp(w)?.table === op.table, () => false)))) continue;
+      if ([...e.facts].some((f) => f.t && f.eq?.some((q) => isStr(q) && /^paid$/i.test(q.v)) && f.eq.some((q) => /payment_?status|^status$/i.test(q.name ?? '') && !q.src && !!op.table && !!find(q, (w) => sameRow(w, op), () => false)))) continue;
       if (!marksPaid(op, r.path) || adminAt(e.facts) || filters(op).some(owed)) continue;
       judged++;
       const c = confirmation(r.trace, e.facts, i, op);
