@@ -1903,7 +1903,11 @@ export class Evaluator {
     const again = this.stack.filter((s) => s.node === f.node);
     const other = (s) => s.env !== f.env || args.some((a, i) => a !== s.args?.[i] && (a.k === 'fn' && a.node !== s.args?.[i]?.node || a.k === 'c' && typeof a.v === 'number' && a.v !== s.args?.[i]?.v));
     const deep = again.length;
-    if (this.stack.length > DEPTH || deep > (this.trace ? 2 : 24) && (deep > 12 || again.filter((s) => !other(s)).length > 2 || !this.trace)) {
+    // app.use(log) four times over: each is a step nearer the route, and never the same again.
+    const next = args.find((a) => a.k === 'nat' && a.name === 'next');
+    const onward = !!this.trace && !!next && !again.some((s) => s.args?.includes(next));
+    if (this.stack.length > DEPTH && onward) this.trace.blind ??= { ...this.at(node), why: 'more functions run one inside another than are followed' };
+    if (this.stack.length > DEPTH || !onward && deep > (this.trace ? 2 : 24) && (deep > 12 || again.filter((s) => !other(s)).length > 2 || !this.trace)) {
       if (!this.trace && [...args, f.self].some((a) => a?.k === 'app')) this.lost(`${f.name ?? 'a function'}() adds to the app and calls itself too many times to follow`, node, { mount: true });
       // What a function does the third time round, it did the first.
       return x({ name: f.name, args, call: true, again: true, ...this.at(node) });
