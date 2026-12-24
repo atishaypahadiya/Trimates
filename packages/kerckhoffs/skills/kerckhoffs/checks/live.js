@@ -125,7 +125,8 @@ export const LIVE_CHECKS = ['served-dotfiles', 'object-ownership', 'unauthentica
 // own is how many middleware the route names itself. A route that was
 // followed also has app (the framework), at (paths to ask for whose ids are
 // not there) and may(what, as), why a request is not sent to it, or null.
-export function routeTable(root, gaps = []) {
+// every: also takes each route, those no request is sent to included.
+export function routeTable(root, gaps = [], every = []) {
   const out = [];
   for (const file of jsFiles(root)) perFile(gaps, file, () => {
     const read = readJs(root, file, []);
@@ -136,6 +137,7 @@ export function routeTable(root, gaps = []) {
       out.push({ method: r.method, path: r.path, file, line: r.line, signedIn, own: r.middleware.length, project: projectOf(root, file) ?? '.' });
     }
   });
+  every.push(...out);
   const read = out.filter((r) => r.path.startsWith('/') && !r.path.includes('*') && r.method !== 'ALL');
   return [...read, ...followed(root)];
 }

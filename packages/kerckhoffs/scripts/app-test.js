@@ -260,6 +260,35 @@ for (const [name, line] of [
   const late = said("import { rateLimiter } from 'hono-rate-limiter'\napp.post('/login', async (c) => { const { email, password } = await c.req.json(); const u = await prisma.user.findUnique({ where: { email } }); if (!u || u.hash !== password) return c.json({ error: 'no' }, 401); return c.json({ ok: true }) })\napp.use('/login', rateLimiter({ windowMs: 60000, limit: 5, keyGenerator: (c) => c.req.header('cf-connecting-ip') ?? '' }))", ['limiter-unmounted']);
   ok('findings: a limiter added too late on Hono is told what Hono does', late.length === 1 && /Hono runs middleware in the order it is added/.test(late[0].message), JSON.stringify(late.map((f) => f.message)));
 
+  const config = (o) => writeFileSync(join(DIR, String(n), 'kerckhoffs.config.json'), JSON.stringify(o));
+  const again = (only) => scan(join(DIR, String(n)), only ? { only } : {}).findings;
+  const UW = ['unauthenticated-write', 'owner-word'];
+  said("app.delete('/notes', async (c) => { await prisma.note.deleteMany({}); return c.json({ ok: true }) })\napp.all('/any', async (c) => { await prisma.note.deleteMany({}); return c.json({ ok: true }) })", UW);
+  config({ publicRoutes: [{ route: 'DELETE /notes', why: 'a sandbox' }, { route: 'DELETE /any' }] });
+  const heard = again();
+  ok('config: a route the owner calls public is not reported, and the report says on whose word', !heard.some((f) => f.check === 'unauthenticated-write' && f.message.includes('/notes')) && heard.some((f) => f.check === 'owner-word' && f.severity === 'info' && /DELETE \/notes is public on purpose \("a sandbox"\)/.test(f.message) && f.kerckhoffs.word.checks.includes('unauthenticated-write')), JSON.stringify(heard.map((f) => [f.check, f.message.slice(0, 120)])));
+  ok('config: one method said to be public leaves a route that takes them all reported', heard.some((f) => f.check === 'unauthenticated-write' && f.message.includes('/any')), JSON.stringify(heard.map((f) => f.fingerprint)));
+  n++;
+  const legacy = join(DIR, String(n));
+  mkdirSync(legacy, { recursive: true });
+  writeFileSync(join(legacy, 'package.json'), JSON.stringify({ dependencies: { express: '4.21.0', '@prisma/client': '6.0.0' } }));
+  writeFileSync(join(legacy, 'index.js'), "const express = require('express')\nconst { PrismaClient } = require('@prisma/client')\nconst prisma = new PrismaClient()\nconst app = express()\napp.all('/api/x', async (req, res) => { await prisma.note.deleteMany({}); res.json({}) })\napp.delete('/api/y', async (req, res) => { await prisma.note.deleteMany({}); res.json({}) })\n");
+  const express = (route) => { config({ publicRoutes: [{ route }] }); return again().filter((f) => f.check === 'unauthenticated-write').flatMap((f) => f.where.endpoints.map((e) => e.route)).join(); };
+  ok('config: on Express too, a route for every method needs an entry for every method', express('GET /none') === '/api/x,/api/y' && express('DELETE /api/*') === '/api/x' && express('ALL /api/*') === '', [express('GET /none'), express('DELETE /api/*'), express('ALL /api/*')].join(' | '));
+  config({ publicRoutes: [{ route: 'GET /none' }] });
+  ok('config: an entry that matches no route is a note', scan(join(DIR, String(n))).kerckhoffs.scope.notes.some((q) => q.includes('GET /none matches no route')));
+  said("import { guard } from './guard'\napp.use('/admin/*', guard())\napp.patch('/admin/orders/:id', async (c) => { const { status } = await c.req.json(); await prisma.order.update({ where: { id: c.req.param('id') }, data: { status } }); return c.json({ ok: true }) })", ['client-derived-value']);
+  writeFileSync(join(DIR, String(n), 'src/guard.ts'), "import { createMiddleware } from 'hono/factory'\nimport { getCookie } from 'hono/cookie'\nexport const guard = () => createMiddleware(async (c, next) => { if (!(await prisma.session.findUnique({ where: { id: getCookie(c, 'sid') ?? '' } }))) return c.json({ error: 'no' }, 401); await next() })\n");
+  const before = again().map((f) => f.check);
+  config({ adminChecks: [{ file: 'src/guard.ts', name: 'guard' }] });
+  const after = again();
+  ok('config: a middleware the owner calls the admin check is taken for one, and the report names the routes', before.includes('client-derived-value') && !after.some((f) => f.check === 'client-derived-value') && after.some((f) => f.check === 'owner-word' && /PATCH \/admin\/orders\/:id/.test(f.message)), JSON.stringify([before, after.map((f) => [f.check, f.message.slice(0, 200)])]));
+  build({ 'src/limit.ts': "import { rateLimiter } from 'hono-rate-limiter'\nexport const loginLimiter = rateLimiter({ windowMs: 60000, limit: 5, keyGenerator: (c) => 'all' })\n", 'src/index.ts': `${H}${D}const app = new Hono()\napp.post('/login', async (c) => { const { email, password } = await c.req.json(); const u = await prisma.user.findUnique({ where: { email } }); if (!u || !(await bcrypt.compare(password, u.hash))) return c.json({ error: 'no' }, 401); return c.json({ ok: true }) })\nexport default app\n` });
+  const login = scan(join(DIR, String(n)), { only: ['auth-rate-limit', 'limiter-unmounted'] }).findings;
+  ok('levels: a limiter nobody uses, said by hand, does not stand in for the open sign-in route', login.some((f) => f.check === 'auth-rate-limit' && f.severity !== 'info'), JSON.stringify(login.map((f) => [f.check, f.severity, f.message.slice(0, 160)])));
+  const many = (() => { said("import { odd } from 'odd-guard'\napp.use('*', odd())\napp.post('/a', async (c) => { await prisma.note.create({ data: { text: 'a' } }); return c.json({ ok: true }) })", UW); return again().filter((f) => f.kerckhoffs?.notJudged?.framework === 'Hono'); })();
+  ok('notes: one for the package, with its checks and routes', many.length === 1 && many[0].check === 'routes-not-judged' && many[0].kerckhoffs.notJudged.checks.length > 1 && many[0].kerckhoffs.notJudged.routes[0].path === '/a', JSON.stringify(many.map((f) => f.kerckhoffs.notJudged)));
+
   // The file that is started, or its app taken by a test: served either way.
   for (const [i, asks] of ['require.main === module', 'require.main == module', '!module.parent', 'module.parent === null'].entries()) {
     const own = build({ 'package.json': JSON.stringify({ dependencies: { fastify: '5.12.10' } }), 'src/app.js': `const Fastify = require('fastify')\nconst app = Fastify()\napp.post('/login', async () => ({ ok: true }))\nif (${asks}) app.listen({ port: 3000 })\nmodule.exports = app\n` });
