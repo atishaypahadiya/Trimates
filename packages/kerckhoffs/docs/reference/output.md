@@ -89,6 +89,16 @@ The kerckhoffs object of a finding/1 written by Kerckhoffs. Never holds a secret
 
 | Key | Type | Required | Description |
 |---|---|---|---|
+| `byHand` | `object` | no | On an info finding on a Hono or Fastify app: something to check by hand and not a problem yet, because its check, or the way this one was found, is wrong too often to say more. docs/explanation/how-sure.md has what was measured for each check. |
+| `byHand.framework` | `"Hono"`, `"Fastify"` | yes |  |
+| `byHand.why` | `string` | yes | What it is unsure of. |
+| `word` | `object` | no | On an owner-word finding: what kerckhoffs.config.json says that the code does not prove. |
+| `word.says` | `"public"`, `"admin"` | yes |  |
+| `word.route` | `string` | no |  |
+| `word.file` | `string` | no |  |
+| `word.name` | `string` | no |  |
+| `word.why` | `string` | no |  |
+| `word.checks` | array of `string` | no | The checks that would have reported the route. |
 | `strength` | `"MUST"`, `"SHOULD"`, `"MAY"` | yes | From the rule, as written in reference/. A waiver can lower severity; it cannot change strength. |
 | `cwe` | array of `string` | yes |  |
 | `asvs` | array of `string` | no |  |
@@ -181,4 +191,8 @@ The kerckhoffs object of a finding/1 written by Kerckhoffs. Never holds a secret
 | `notJudged.routes[].file` | `string` | yes |  |
 | `notJudged.routes[].line` | `integer` | yes |  |
 | `notJudged.routes[].why` | `string` | yes |  |
+| `notJudged.routes[].checks` | array of `string` | no | The checks that could not judge this route, on a routes-not-judged note. |
+| `notJudged.project` | `string` | no | For routes, on a routes-not-judged note: the package's directory, . for the subject itself. |
+| `notJudged.checks` | array of `string` | no | On a routes-not-judged note: every check that left something unjudged. |
+| `notJudged.unlisted` | `integer` | no | How many more entries routes would have held. |
 | `notJudged.packages` | `integer` | no | For advisories: how many packages the lockfiles pin. |
