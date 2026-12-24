@@ -307,6 +307,18 @@ describe('files shaped to stall the reading', () => {
     expect(quick({ 'package.json': JSON.stringify({ name: 'm', workspaces: [`${'*a'.repeat(40)}b`, `**/${'*a'.repeat(40)}b/**/**/**`] }), [`${name}/package.json`]: pkg({ scripts: { start: 'node x.js' } }) })).toBeLessThan(2000);
   });
 
+  it('reads a pnpm workspace list with long lines in time, and still reads its plain entries', () => {
+    const odd = `${' '.repeat(600)}- x${' '.repeat(1390)}'`;
+    const found = (() => {
+      const root = repo({ 'package.json': pkg({}), 'pnpm-lock.yaml': "lockfileVersion: '9.0'\n", 'pnpm-workspace.yaml': `packages:\n  - "apps/*"\n${odd}\n${odd}\n`, 'apps/web/package.json': pkg({ name: 'web', scripts: { start: 'node x.js' } }) });
+      const t = performance.now();
+      const f = findApps(root, '', {});
+      return { f, ms: performance.now() - t };
+    })();
+    expect(found.ms).toBeLessThan(2000);
+    expect(found.f.apps.map((a) => a.dir)).toEqual(['apps/web']);
+  });
+
   it('reads an example env file, a Procfile and a Dockerfile with very long lines in time', () => {
     const long = ' '.repeat(400_000);
     expect(quick({ 'package.json': pkg({ scripts: { start: 'node x.js' } }), '.env.example': `A=${long}x\n`.repeat(4), Procfile: `web:${long}x`, Dockerfile: `CMD${long}x\n`.repeat(4) })).toBeLessThan(2000);

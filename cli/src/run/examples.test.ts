@@ -231,6 +231,13 @@ describe('schemas and files shaped to stall the reading', () => {
     expect(performance.now() - t).toBeLessThan(2000);
   });
 
+  it('builds no example from arrays nested so the body would hold more values than any request', () => {
+    const t = performance.now();
+    const nested = Array.from({ length: 11 }).reduce<string>((s) => `z.array(${s}).min(10)`, 'z.string()');
+    expect(codeExamples(route(`z.object({ a: ${nested} })`), ['POST /p']).get('POST /p')).toBeUndefined();
+    expect(performance.now() - t).toBeLessThan(2000);
+  });
+
   it('resolves schemas that refer to each other many times over in time', () => {
     const defs = Array.from({ length: 40 }, (_, i) => `const S${i} = z.object({ ${'abcdefghij'.split('').map((k) => `${k}: S${i + 1}`).join(', ')} });\n`).join('') + 'const S40 = z.string();\n';
     const t = performance.now();

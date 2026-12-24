@@ -701,9 +701,14 @@ function fill(z: Z, depth = 0, left = { n: MAX_FILL }): unknown {
     case 'array': {
       if (z.max < z.min || z.min > 10) return NO;
       if (z.max === 0) return [];
-      const one = fill(z.of, depth + 1, left);
-      if (one === NO) return z.min === 0 ? [] : NO;
-      return Array.from({ length: Math.max(1, z.min) }, () => one);
+      // Each item filled on its own, so every one of them counts against left.
+      const items: unknown[] = [];
+      for (let k = 0; k < Math.max(1, z.min); k++) {
+        const one = fill(z.of, depth + 1, left);
+        if (one === NO) return z.min === 0 && k === 0 ? [] : NO;
+        items.push(one);
+      }
+      return items;
     }
     case 'object': {
       const out: Record<string, unknown> = {};

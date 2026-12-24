@@ -154,9 +154,16 @@ function pnpmPackages(text: string): string[] {
   if (start < 0) return out;
   for (const line of lines.slice(start + 1, start + 101)) {
     if (!line.trim() || /^\s*#/.test(line)) continue;
-    const m = /^\s+-\s*(['"]?)([^'"#]+?)\1\s*(?:#.*)?$/.exec(line);
-    if (!m) break;
-    out.push(m[2]!);
+    if (!/^\s/.test(line) || !line.trim().startsWith('-')) break;
+    let v = line.trim().slice(1).trim();
+    const q = v[0] === '"' || v[0] === "'" ? v[0] : undefined;
+    if (q) {
+      const end = v.indexOf(q, 1);
+      if (end < 0) break;
+      v = v.slice(1, end);
+    } else v = v.replace(/\s#.*$/, '').trim();
+    if (!v || /['"#]/.test(v)) break;
+    out.push(v);
   }
   return out;
 }
