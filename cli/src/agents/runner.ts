@@ -31,6 +31,8 @@ export type AgentRequest = {
   // The home folder, whose credentials it may not read; and folders it may not read at all.
   home: string;
   hide?: string[];
+  // Run on each line it prints before redaction, while the values it hides are still whole.
+  hideText?: (text: string) => string;
   timeoutMs?: number;
   signal?: AbortSignal;
   // Each line as it comes, cleaned and scrubbed.
@@ -83,6 +85,7 @@ export class ProcessRunner implements CodingAgentRunner {
       cwd: request.cwd,
       env,
       redact: request.env,
+      ...(request.hideText ? { hide: request.hideText } : {}),
       ...(adapter.via === 'stdin' ? { stdin: prompt } : {}),
       ...(adapter.fence ? { fence } : {}),
       timeoutMs,
