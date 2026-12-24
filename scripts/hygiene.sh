@@ -59,6 +59,11 @@ export LC_ALL=C
 
 root=$(git rev-parse --show-toplevel)
 mode=${1:-}
+# git ls-tree and ls-files list only the folder they run in, so the checks run
+# from the top; a message file given by a relative path is still read from
+# where it was given.
+given_from=$PWD
+cd "$root"
 # The main checkout is the folder holding the common .git; in a linked
 # worktree it is not $root.
 common=$(git rev-parse --path-format=absolute --git-common-dir)
@@ -256,6 +261,7 @@ case $mode in
     ;;
   message)
     file=${2:?usage: hygiene.sh message <file>}
+    [[ $file == /* ]] || file=$given_from/$file
     scan "commit message" < <(grep -v -E '^#' "$file" || true)
     ;;
   all)

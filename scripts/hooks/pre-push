@@ -23,7 +23,8 @@ done
 for entry in ${checked[@]+"${checked[@]}"}; do
   ref=${entry% *}
   sha=${entry##* }
-  now=$(git rev-parse -q --verify "$ref^{commit}" || true)
+  # Unpeeled, as git hands it over: an annotated tag is its own object, not the commit under it.
+  now=$(git rev-parse -q --verify "$ref" || true)
   if [[ $now != "$sha" ]]; then
     echo "pre-push: $ref moved from ${sha:0:7} to ${now:0:7} while it was checked, so the push stops; push again, or push the commit itself: git push <remote> <commit>:<branch>" >&2
     status=1

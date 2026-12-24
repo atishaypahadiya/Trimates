@@ -390,6 +390,18 @@ PATH="$OUT/bin-fails:$PATH" run "$dir" history main; expect 'once: a list of fil
 PATH="$OUT/bin-silent:$PATH" run "$dir" history main; expect 'once: an empty list of files stops the push' fail 'the push stops'
 
 echo
+echo 'Run from a subfolder: the whole repository is checked'
+dir=$(repo subfolder)
+mkdir -p "$dir/sub"; printf 'x\n' > "$dir/sub/a.txt"; printf 'this was %s\n' "$AUTHORSHIP" > "$dir/notes.txt"
+git_ -C "$dir" add sub/a.txt notes.txt; git_ -C "$dir" commit -q -m 'a term at the top'
+run "$dir/sub" history main; expect 'subfolder: history sees a file at the top' fail 'notes.txt:1 matches a private term'
+run "$dir/sub" all; expect 'subfolder: all sees a file at the top' fail 'notes.txt:1 matches a private term'
+printf 'this was %s\n' "$AUTHORSHIP" > "$dir/sub/MSG"
+run "$dir/sub" message MSG; expect 'subfolder: a message file given by a relative path is read' fail 'commit message:1 matches a private term'
+mkdir -p "$dir/secrets"; printf 'x\n' > "$dir/secrets/key"; git_ -C "$dir" add secrets/key
+run "$dir/sub" staged; expect 'subfolder: staged sees a file at the top' fail 'secrets/key is private'
+
+echo
 echo 'The push guard: what is sent is what was checked'
 # A clone with the hooks and the hygiene script beside its files, as setup.sh
 # gives a real one, pushing to a bare repository.
@@ -431,6 +443,37 @@ if [[ $(git -C "$OUT/guard-commit.git" rev-parse main) == "$checked" ]]; then ec
 dir=$(pushing guard-private)
 mkdir -p "$dir/secrets"; printf 'x\n' > "$dir/secrets/key"; git_ -C "$dir" add secrets/key; git_ -C "$dir" commit -q -m 'adds a key'
 push "$dir" main; expect 'guard: a branch with a private file is not pushed' fail 'secrets/key is private'
+
+# remote_has <remote> <ref> <id or "none"> <label>
+remote_has() {
+  local got
+  got=$(git -C "$OUT/$1.git" rev-parse -q --verify "$2" || echo none)
+  if [[ $got == "$3" ]]; then echo "PASS  $4"; else echo "FAIL  $4 (the remote has $got)"; failed=1; fi
+}
+dir=$(pushing guard-refs)
+git_ -C "$dir" tag -a -m 'a release' v1
+git_ -C "$dir" tag plain
+push "$dir" refs/tags/v1; expect 'guard: an annotated tag is pushed' pass
+remote_has guard-refs refs/tags/v1 "$(git -C "$dir" rev-parse refs/tags/v1)" 'guard: and the remote holds the tag object itself'
+push "$dir" refs/tags/plain; expect 'guard: a plain tag is pushed' pass
+push "$dir" main; expect 'guard: a branch is pushed' pass
+git_ -C "$dir" commit -q --allow-empty -m 'one more'
+push "$dir" "$(git -C "$dir" rev-parse HEAD):refs/heads/by-id"; expect 'guard: a commit given by its id is pushed' pass
+push "$dir" :refs/heads/by-id; expect 'guard: a deletion is pushed' pass
+remote_has guard-refs refs/heads/by-id none 'guard: and the branch is gone from the remote'
+dir=$(pushing guard-tag-moved)
+git_ -C "$dir" tag -a -m 'a release' v1
+mv "$dir/scripts/hygiene.sh" "$dir/scripts/hygiene-real.sh"
+printf '#!/usr/bin/env bash\nif [[ ! -e %q ]]; then touch %q; git -c core.hooksPath=/dev/null -c user.name=test -c user.email=test@users.noreply.github.com tag -f -a -m "moved during the check" v1 > /dev/null; fi\nexec bash %q "$@"\n' \
+  "$dir/.git/made" "$dir/.git/made" "$dir/scripts/hygiene-real.sh" > "$dir/scripts/hygiene.sh"
+push "$dir" refs/tags/v1; expect 'guard: a tag moved while it was checked is not pushed' fail 'refs/tags/v1 moved'
+remote_has guard-tag-moved refs/tags/v1 none 'guard: and nothing reached the remote'
+dir=$(pushing guard-several)
+git_ -C "$dir" tag -a -m 'a release' v1
+during "$dir"
+push "$dir" main refs/tags/v1; expect 'guard: of several refs, the one that moved is named' fail 'refs/heads/main moved'
+if [[ $err == *'refs/tags/v1 moved'* ]]; then echo 'FAIL  guard: a ref that did not move was named too'; failed=1; else echo 'PASS  guard: and only that one'; fi
+remote_has guard-several refs/heads/main none 'guard: and nothing of the push reached the remote'
 
 echo
 if [[ $failed -eq 0 ]]; then echo 'every hygiene case holds'; else echo 'hygiene cases FAILED'; fi
