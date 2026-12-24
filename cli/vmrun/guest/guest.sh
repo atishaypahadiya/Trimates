@@ -23,13 +23,6 @@ APP_USER=app
 PROBE_USER=probe
 PROXY=http://127.0.0.1:3128
 
-NODE_VERSION=22.24.0
-case $(uname -m) in
-  aarch64) node_arch=arm64; NODE_SHA=2c80687029b236cb3db838be270e061391b6cee0bf32ac9aa303a3f15c405152 ;;
-  x86_64) node_arch=x64; NODE_SHA=d97f6cf3dcda8aac8401ffc168b0e6b6debb387a10816752e40e4bc88de33fa2 ;;
-  *) echo "guest: unknown architecture $(uname -m)" >&2; exit 2 ;;
-esac
-
 recipe() { jq -r "$1" "$R"; }
 # The recipe is Trimates', but its folder and probe carry names from the project.
 valid_recipe() {
@@ -42,6 +35,7 @@ valid_recipe() {
     and (.probe | type == "array" and length > 0 and all(type == "string"))
     and (.control == null or ((.control.mode == "baseline" or .control.mode == "compare") and (.control.requests | type == "array")))
     and (.addresses == null or ((.addresses.build // "" | type == "string" and test("^[ -~]{0,300}$")) and ((.addresses.out // []) | type == "array" and length <= 10 and all(folder))))
+    and (.node == null or .node == "22" or .node == "24" or .node == "26")
     and (.sha | test("^[0-9a-f]{40}$"))' "$R" >/dev/null || { echo "guest: the recipe is not valid" >&2; exit 2; }
 }
 now_ms() { date +%s%3N; }
@@ -119,9 +113,28 @@ provision() {
     for svc in postgresql redis-server; do systemctl disable --now "$svc" 2>/dev/null || true; done
   fi
 
+  local node_arch NODE_VERSION NODE_SHA
+  # The Node major the project asks for, among these pinned releases, each by its digest from nodejs.org.
+  case $(uname -m)/$(jq -r '.node // "22"' "$R") in
+    aarch64/22) node_arch=arm64; NODE_VERSION=22.24.0; NODE_SHA=2c80687029b236cb3db838be270e061391b6cee0bf32ac9aa303a3f15c405152 ;;
+    x86_64/22) node_arch=x64; NODE_VERSION=22.24.0; NODE_SHA=d97f6cf3dcda8aac8401ffc168b0e6b6debb387a10816752e40e4bc88de33fa2 ;;
+    aarch64/24) node_arch=arm64; NODE_VERSION=24.24.0; NODE_SHA=1d72b6c0f94bed300f455af7a57c373b1b899cf6768c51176b336a200db5de31 ;;
+    x86_64/24) node_arch=x64; NODE_VERSION=24.24.0; NODE_SHA=e18f625c59096773a08eabc889e41a9b44a265478ca3ad36441b66f8216dde17 ;;
+    aarch64/26) node_arch=arm64; NODE_VERSION=26.15.1; NODE_SHA=47740c479c839dec174bfffccda8207540211c4d33031759fa168472f2fa6420 ;;
+    x86_64/26) node_arch=x64; NODE_VERSION=26.15.1; NODE_SHA=382e7f8a496c242fcfa2063d23d7904cb5b0629a6cb059e26548f047511e41ae ;;
+    *) echo "guest: no pinned Node for $(uname -m) and the recipe's major" >&2; exit 2 ;;
+  esac
   fetch "https://nodejs.org/dist/v$NODE_VERSION/node-v$NODE_VERSION-linux-$node_arch.tar.xz" "$NODE_SHA" /opt/vmrun/tools/node.tar.xz
   # Without --no-same-owner, root keeps the archive's owner, a number the app's user can be given.
   tar -xJf /opt/vmrun/tools/node.tar.xz -C /usr/local --strip-components=1 --no-same-owner
+  # Node 25 and later ship without corepack: then its own release from npm, pinned the same way.
+  if [[ ! -e /usr/local/bin/corepack ]]; then
+    fetch https://registry.npmjs.org/corepack/-/corepack-0.37.0.tgz 6d6d915f2ff791d251248003ba839842735be525adec278f7058755c51f5ef60 /opt/vmrun/tools/corepack.tgz
+    mkdir -p /usr/local/lib/node_modules/corepack
+    tar -xzf /opt/vmrun/tools/corepack.tgz -C /usr/local/lib/node_modules/corepack --strip-components=1 --no-same-owner
+    chmod 0755 /usr/local/lib/node_modules/corepack/dist/corepack.js
+    ln -s ../lib/node_modules/corepack/dist/corepack.js /usr/local/bin/corepack
+  fi
   # pnpm and yarn as corepack's shims beside node, so a project's own scripts that call them, at install and
   # at start, find them; each fetches its version through the proxy at install, and the run uses that copy.
   /usr/local/bin/corepack enable --install-directory /usr/local/bin pnpm yarn

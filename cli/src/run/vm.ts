@@ -115,14 +115,12 @@ const INSTALL_FAILURES: [RegExp, string][] = [
 ];
 
 const MISSING_KNOWN = new Set(['pnpm', 'yarn', 'bun', 'deno', 'npx', 'python', 'python3', 'make', 'gcc', 'g++', 'git', 'docker', 'java', 'go', 'cargo', 'turbo', 'nx', 'lerna', 'husky', 'prisma']);
-// Kept with NODE_VERSION in vmrun/guest/guest.sh.
-const VM_NODE = '22';
-function installSaid(install: string[]): string | undefined {
+function installSaid(install: string[], node: string): string | undefined {
   const known = INSTALL_FAILURES.find(([re]) => install.some((l) => re.test(l)))?.[1];
   if (known) return known;
   for (const l of install) {
-    const node = /Node version v(\d{1,3})\.[\d.]{1,20} doesn't match the required version, please use ([~^>=<]{0,2}\d{1,3}(?:\.\d{1,5}){0,2})$/.exec(l) ?? /^npm warn EBADENGINE {1,3}required: \{ node: '([~^>=<]{0,2}\d{1,3}(?:\.\d{1,5}){0,2})' \},?$/.exec(l);
-    if (node) return `it needs Node ${node.at(-1)}, and the VM runs Node ${VM_NODE}`;
+    const needs = /Node version v(\d{1,3})\.[\d.]{1,20} doesn't match the required version, please use ([~^>=<]{0,2}\d{1,3}(?:\.\d{1,5}){0,2})$/.exec(l) ?? /^npm warn EBADENGINE {1,3}required: \{ node: '([~^>=<]{0,2}\d{1,3}(?:\.\d{1,5}){0,2})' \},?$/.exec(l);
+    if (needs) return `it needs Node ${needs.at(-1)}, and the VM ran Node ${node}`;
     // A file's path and a command's name are the repository's own words, so neither is passed on: only the
     // TypeScript code, and a command Trimates knows by name.
     const ts = /^\S{1,160}\.[cm]?tsx?\(\d{1,7},\d{1,5}\): error (TS\d{1,5}):/.exec(l);
@@ -133,12 +131,12 @@ function installSaid(install: string[]): string | undefined {
   return undefined;
 }
 
-function installFailure(lines: string[]): string | undefined {
+function installFailure(lines: string[], node: string): string | undefined {
   const from = lines.findLastIndex((l) => l === 'launch: install');
   const after = lines.slice(from + 1);
   const end = after.findIndex((l) => /^launch: (run|probe)$/.test(l));
   const install = end < 0 ? after : after.slice(0, end);
-  return installSaid(install);
+  return installSaid(install, node);
 }
 
 // No install failure is said as an exit code alone. Past the ones Trimates knows, it names only what a strict
@@ -246,6 +244,7 @@ export function runInVm(r: VmRequest): Promise<VmResult | VmFailure> {
       ...(r.recipe.migrate?.length ? { migrate: r.recipe.migrate } : {}),
       ...(r.recipe.seed?.length ? { seed: r.recipe.seed } : {}),
       ...(r.recipe.devVars ? { devVars: true } : {}),
+      ...(r.recipe.node ? { node: r.recipe.node } : {}),
       probe: [r.tool.script, '{dir}', '--out', '{out}', '--live', '{url}'],
       ...(r.control ? { control: r.control } : {}),
       ...(r.addresses ? { addresses: r.addresses } : {}),
@@ -315,7 +314,7 @@ export function runInVm(r: VmRequest): Promise<VmResult | VmFailure> {
         // The install's own output goes to the launcher's log, not to what it says here.
         const logged = stage === 'install' ? (readOut(join(r.out, 'launch.log'))?.slice(-512 * 1024).split('\n').map(printable).filter(Boolean) ?? []) : [];
         const install = logged.includes('launch: install') ? logged : lines;
-        const why = last(/^launch: (?!provision$|install$|run$|probe$|creating )/)?.slice(8) ?? (stage === 'install' ? (installFailure(install) ?? installLast(install, code)) : undefined);
+        const why = last(/^launch: (?!provision$|install$|run$|probe$|creating )/)?.slice(8) ?? (stage === 'install' ? (installFailure(install, r.recipe.node ?? '22') ?? installLast(install, code)) : undefined);
         return done({ error: `the VM run failed${stage ? ` during ${stage}` : ''} (exit ${code ?? 'none'})${why ? `: ${why}` : ''}`, ...(stage ? { stage } : {}) });
       }
       const run = readOut(join(r.out, 'run.json'));

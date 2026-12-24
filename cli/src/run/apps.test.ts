@@ -189,6 +189,14 @@ describe('what Trimates will run', () => {
     expect(found.skipped.map((x) => x.why)).toContain('it installs with Bun, which Trimates does not run in the VM yet');
   });
 
+  it('asks for the Node the project names, the .nvmrc first, then engines, the app before its workspace root', () => {
+    const app = { 'package.json': pkg({ name: 'one', scripts: { start: 'node server.js' }, dependencies: { express: '^5' } }), 'package-lock.json': '{}', 'server.js': '' };
+    expect(only(findApps(repo(app), '', {})).node).toBeUndefined();
+    expect(only(findApps(repo({ ...app, 'package.json': pkg({ name: 'one', scripts: { start: 'node server.js' }, dependencies: { express: '^5' }, engines: { node: '^26.5.1' } }) }), '', {})).node).toBe('26');
+    expect(only(findApps(repo({ ...app, '.nvmrc': 'v24\n' }), '', {})).node).toBe('24');
+    expect(only(findApps(repo({ ...app, '.node-version': 'lts/*' }), '', {})).node).toBeUndefined();
+  });
+
   it("installs only the app's part of a Yarn 4 workspace, with the root's, from the lockfile", () => {
     const files = { 'package.json': JSON.stringify({ name: 'mono', private: true, workspaces: ['packages/*'], packageManager: 'yarn@4.18.1' }), 'yarn.lock': '', '.yarnrc.yml': '', 'packages/front/package.json': pkg({ name: 'front', scripts: { dev: 'vite' }, dependencies: { vite: '^6' } }), 'packages/front/index.html': '' };
     expect(only(findApps(repo(files), '', {})).install).toBe('YARN_ENABLE_IMMUTABLE_INSTALLS=true corepack yarn workspaces focus front mono');

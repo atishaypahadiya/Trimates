@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { realpathSync } from 'node:fs';
 import { join, posix } from 'node:path';
 import { readGit } from '../tools/shell.js';
+import { type NodeMajor, nodeMajor } from './node-major.js';
 import { lockHosts, readOwn } from './recipe.js';
 
 // Every app in a repository, from what is really in it: which folders serve something, and how each is installed,
@@ -31,6 +32,8 @@ export type FoundApp = {
   seed: string[];
   egress: string[];
   talksTo: string[];
+  // The pinned Node major the project asks for, when it says.
+  node?: NodeMajor;
 };
 export type AppsFound = { apps: FoundApp[]; skipped: { dir: string; why: string }[]; question?: string };
 
@@ -81,7 +84,7 @@ const KNOWN_HOSTS: Record<string, string> = { prisma: 'binaries.prisma.sh', '@pr
 
 type Pm = 'npm' | 'pnpm' | 'yarn' | 'bun';
 // linked: it depends on another package of its workspace by workspace:, which npm cannot install.
-type Pkg = { name?: string; scripts: Record<string, string>; deps: Set<string>; all: Set<string>; main?: string; workspaces?: string[]; packageManager?: string; prismaSeed: boolean; linked?: true };
+type Pkg = { name?: string; scripts: Record<string, string>; deps: Set<string>; all: Set<string>; main?: string; workspaces?: string[]; packageManager?: string; engines?: string; prismaSeed: boolean; linked?: true };
 type Wrangler = { file: string; main?: string; pages: boolean; port?: number; vars: Set<string>; bindings: Set<string>; d1: { name: string; dir: string }[] };
 type Repo = { top: string; files: string[]; tracked: Set<string>; read: (rel: string) => string | undefined };
 
@@ -146,6 +149,7 @@ function readPkg(text: string | undefined): Pkg | undefined {
     ...(typeof j.main === 'string' ? { main: j.main } : {}),
     ...(Array.isArray(ws) ? { workspaces: ws.filter((w): w is string => typeof w === 'string').slice(0, 100) } : {}),
     ...(typeof j.packageManager === 'string' ? { packageManager: j.packageManager } : {}),
+    ...(typeof obj(j.engines).node === 'string' ? { engines: obj(j.engines).node as string } : {}),
     prismaSeed: typeof obj(j.prisma).seed === 'string',
     ...([j.dependencies, j.devDependencies].some((d) => Object.values(obj(d)).some((v) => typeof v === 'string' && v.startsWith('workspace:'))) ? { linked: true as const } : {}),
   };
@@ -848,6 +852,9 @@ export function findApps(root: string, scope: string, saved: Record<string, stri
     // workspaces did not finish in the VM. Still from the lockfile, as --immutable would.
     const focus = inst.install === 'corepack yarn install --immutable' && dir !== installDir && named(pkg) ? [named(pkg), named(installPkg)].filter(Boolean).join(' ') : undefined;
     const install = focus ? `YARN_ENABLE_IMMUTABLE_INSTALLS=true corepack yarn workspaces focus ${focus}` : inst.install;
+    const nodeDirs = [...new Set([dir, installDir, ''])];
+    const nodeFile = nodeDirs.map((d) => repo.read(at(d, '.nvmrc')) ?? repo.read(at(d, '.node-version'))).find((t) => t !== undefined);
+    const node = nodeMajor(nodeFile, [pkg, installPkg, rootPkg].find((p) => p?.engines)?.engines);
     const byName = (a: EnvVar, b: EnvVar) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
     found.apps.push({
       dir,
@@ -856,6 +863,7 @@ export function findApps(root: string, scope: string, saved: Record<string, stri
       ...(framework ? { framework } : {}),
       installDir,
       ...(install ? { install } : {}),
+      ...(node ? { node } : {}),
       ...(started.build ? { build: started.build } : {}),
       start: started.start,
       ...(started.text !== started.start ? { runs: started.text } : {}),

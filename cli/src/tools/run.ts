@@ -106,6 +106,7 @@ function recipeOf(a: FoundApp): AppRecipe {
     seed: a.seed,
     devVars: a.runtime === 'worker',
     ...(a.port ? { port: a.port } : {}),
+    ...(a.node ? { node: a.node } : {}),
   };
 }
 

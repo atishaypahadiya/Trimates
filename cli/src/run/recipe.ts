@@ -1,5 +1,6 @@
 import { closeSync, constants, fstatSync, ftruncateSync, openSync, readSync, writeSync } from 'node:fs';
 import { join } from 'node:path';
+import type { NodeMajor } from './node-major.js';
 
 // How the copy in the VM is installed, built and started, and what it may reach while installing.
 // appDir: where the app builds and starts, and installDir: where its lockfile is, both from the top of the
@@ -19,6 +20,7 @@ export type AppRecipe = {
   devVars?: boolean;
   port?: number;
   ready?: string[];
+  node?: NodeMajor;
 };
 
 const MAX_BYTES = 4 * 1024 * 1024;

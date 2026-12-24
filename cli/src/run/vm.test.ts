@@ -142,7 +142,7 @@ describe('running a copy in the VM', () => {
     const logged = await run(`echo "launch: install" >&2; printf 'launch: install\\n YN0001:  Error: Node version v22.24.0 does not match\\n' >> "$out/launch.log"; exit 1`);
     expect(logged).toEqual({ error: 'the VM run failed during install (exit 1): it stopped with YN0001, which Trimates does not explain yet', stage: 'install' });
     const node = await run(`echo "launch: install" >&2; cat >> "$out/launch.log" <<'EOF'\nlaunch: install\n YN0001:  Error: Node version v22.24.0 doesn't match the required version, please use ^26.5.1\nEOF\nexit 1`);
-    expect(node).toEqual({ error: 'the VM run failed during install (exit 1): it needs Node ^26.5.1, and the VM runs Node 22', stage: 'install' });
+    expect(node).toEqual({ error: 'the VM run failed during install (exit 1): it needs Node ^26.5.1, and the VM ran Node 22', stage: 'install' });
     // Read only in the install stage: an app's own output at run time saying the same is not taken for it.
     expect(await run(`echo "launch: run" >&2; echo 'ERR_PNPM_OUTDATED_LOCKFILE' >&2; exit 1`)).toEqual({ error: 'the VM run failed during run (exit 1)', stage: 'run' });
   });

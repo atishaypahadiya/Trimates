@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { VM_SIZE } from '../tools/run.js';
+import { NODE_PINNED } from './node-major.js';
 
 const VMRUN = join(import.meta.dirname, '..', '..', 'vmrun');
 const read = (path: string) => readFileSync(join(VMRUN, path), 'utf8');
@@ -52,6 +53,19 @@ describe("the proving VM's settings", () => {
     const at = provision.indexOf('corepack enable --install-directory /usr/local/bin pnpm yarn');
     expect(at).toBeGreaterThan(provision.indexOf('tar -xJf /opt/vmrun/tools/node.tar.xz'));
     expect(at).toBeLessThan(provision.indexOf('chown -R root:root /usr/local'));
+  });
+
+  it('runs the Node major the recipe asks for, only one pinned by digest, and brings corepack where that Node has none', () => {
+    const guest = read('guest/guest.sh');
+    for (const [major, v] of NODE_PINNED) {
+      const rows = guest.match(new RegExp(`^ {4}(?:aarch64|x86_64)/${major}\\) node_arch=\\w+; NODE_VERSION=${v.join('\\.')}; NODE_SHA=[0-9a-f]{64} ;;$`, 'gm'));
+      expect(rows).toHaveLength(2);
+    }
+    expect(guest).toContain(`(.node == null or ${NODE_PINNED.map(([m]) => `.node == "${m}"`).join(' or ')})`);
+    const provision = guest.match(/^provision\(\) \{\n(?:.*\n)*?\}$/m)![0];
+    const corepack = provision.indexOf('fetch https://registry.npmjs.org/corepack/-/corepack-0.37.0.tgz 6d6d915f2ff791d251248003ba839842735be525adec278f7058755c51f5ef60');
+    expect(corepack).toBeGreaterThan(provision.indexOf('tar -xJf /opt/vmrun/tools/node.tar.xz'));
+    expect(corepack).toBeLessThan(provision.indexOf('corepack enable'));
   });
 
   it('makes the VM the size the run question says it costs', () => {
