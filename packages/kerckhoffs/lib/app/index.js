@@ -533,7 +533,7 @@ function judgeModel(ev, web, model, result, miss, name, taken) {
       result.errors.push({ framework: name, node: at.node, file: at.file, line: at.line, trace: t, core });
     }
   }
-  result.notes.push(...web.short.splice(0));
+  result.notes.push(...new Set(web.short.splice(0)));
 }
 
 // What the platform runs before an app: a Next.js project's middleware, and
