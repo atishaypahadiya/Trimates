@@ -16,7 +16,7 @@ import { join } from 'node:path';
 import { parseFile } from '../parse.js';
 import { describe } from '../isolate.js';
 import { projectOf } from '../refs.js';
-import { untimely, holdsAny, reaches, chain, slot, slots, inOrder, ignored, ofKey, ofEach, con, UNDEF, NULL, x, nat, obj, arr, promise, settled, any, alts, NONE, fact, union, meet, meetAll, truth, text, isStr, idOf, within, now, born, could, nodeId, shape, SIGN_IN, waited, ALTS } from './values.js';
+import { touched, untimely, holdsAny, reaches, chain, slot, slots, inOrder, ignored, ofKey, ofEach, con, UNDEF, NULL, x, nat, obj, arr, promise, settled, any, alts, NONE, fact, union, meet, meetAll, truth, text, isStr, idOf, within, now, born, could, nodeId, shape, SIGN_IN, waited, ALTS } from './values.js';
 import { asJson, globals, methodOf } from './builtins.js';
 import { specOf, WORKS_OUT } from './known.js';
 
@@ -128,16 +128,17 @@ export class Evaluator {
     this.asks = 0;
   }
 
-  cut(map, key) { this.changed.add(map); this.trail.push({ map, key, had: map.has(key), old: map.get(key) }); map.delete(key); }
-  put(map, key, v) { this.attempt(map, key, v); this.changed.add(map); if (this.trace && !map.asked && !(map.born > this.trace.at)) this.dirty = true; this.trail.push({ map, key, had: map.has(key), old: map.get(key) }); map.set(key, v); }
+  cut(map, key) { touched(map); this.changed.add(map); this.trail.push({ map, key, had: map.has(key), old: map.get(key) }); map.delete(key); }
+  put(map, key, v) { touched(map); this.attempt(map, key, v); this.changed.add(map); if (this.trace && !map.asked && !(map.born > this.trace.at)) this.dirty = true; this.trail.push({ map, key, had: map.has(key), old: map.get(key) }); map.set(key, v); }
   // try { user = decode(token); await verify(token) }: written, and then thrown.
   attempt(at, key, v) { if (this.attempts && !this.joining && v?.k && this.trace) this.attempts.push({ at, key, v, facts: this.facts, events: this.trace.events.length, raised: this.trace.raised?.length ?? 0 }); }
-  field(o, key, v) { this.attempt(o, key, v); this.changed.add(o); if (this.trace && !(o.born > this.trace.at)) this.dirty = true; this.trail.push({ o, key, old: o[key] }); o[key] = v; }
+  field(o, key, v) { touched(o); this.attempt(o, key, v); this.changed.add(o); if (this.trace && !(o.born > this.trace.at)) this.dirty = true; this.trail.push({ o, key, old: o[key] }); o[key] = v; }
   // Made on this way: a way that left before never had it.
   begun(at) { if (this.trace || this.conds.length) { this.trail.push({ map: this.births, key: at, had: false }); this.births.set(at, true); } return at; }
   undo(mark) {
     while (this.trail.length > mark) {
       const t = this.trail.pop();
+      touched(t.o ?? t.map);
       if (t.o) t.o[t.key] = t.old;
       else if (t.had) t.map.set(t.key, t.old);
       else t.map.delete(t.key);
@@ -283,6 +284,7 @@ export class Evaluator {
     if (!this.trace) return;
     const { v } = data;
     const seen = new Map();
+    if (v) touched(v);
     if (type === 'call' && v.args) v.args = v.args.map((a) => this.still(a, seen));
     if (v?.k === 'resp' && v.body) v.body = this.still(v.body, seen);
     this.trace.events.push({ type, index: this.trace.events.length, ...this.at(node), node, facts: this.facts, own: this.trace.own, mine: this.trace.mine, ...(this.caught ? { caught: true } : {}), ...data });
@@ -1518,13 +1520,13 @@ export class Evaluator {
       return;
     }
     if (k === null && o.k === 'x' && (o.made || this.trace && !o.src && !o.cred && !o.store && !o.env && !o.stream)) {
-      if (!o.props) o.props = propsOf(o);
+      if (!o.props) { touched(o); o.props = propsOf(o); }
       this.put(o.props, '[]', v);
       if (this.trace && !o.made) this.emit('field', node, { on: o, v, by: key });
       return;
     }
     if (o.url && isStr(v) && /^(?:host|hostname|href)$/.test(k ?? '')) this.field(o, 'sets', [...o.sets ?? [], v]);
-    if (k !== null && ['x', 'fn', 'nat', 'cls', 'app', 'ctx'].includes(o.k)) { if (!o.props) o.props = propsOf(o); this.put(o.props, k, v); this.emit(o.src ? 'set' : 'field', node, { on: o, key: k, v }); }
+    if (k !== null && ['x', 'fn', 'nat', 'cls', 'app', 'ctx'].includes(o.k)) { if (!o.props) { touched(o); o.props = propsOf(o); } this.put(o.props, k, v); this.emit(o.src ? 'set' : 'field', node, { on: o, key: k, v }); }
   }
 
   // A member expression: its value, and the object it was read from.
@@ -1739,6 +1741,7 @@ export class Evaluator {
       if (told) { this.ways([{ run: () => { this.enter(g, [x({ name: 'error', err: true }), v], g.node); return null; } }, { run: null }], 'a callback'); continue; }
       this.ways([{ facts: [fact({ is: 'within', how: `within:${idOf(v)}`, call: v })], run: () => { results.push(settled(this.enter(g, g.node.params.map((p, i) => works && i === 0 && args[0] !== g ? this.element(args[0]) : x({ name: p.name ?? 'argument', ...(/^err(?:or)?$/i.test(p.name ?? '') || i === 0 && (f.name === 'on' && isStr(args[0]) && args[0].v === 'error' || g.node.params.length > 1 && g === args.at(-1) && /^(?:e|er|ex|failure)$/.test(p.name ?? '')) ? { err: true } : {}), param: i, recv: undefined, ...(f.name === 'onConflict' ? { from: f } : {}), deps: [f.recv ?? v, ...(i === 0 && /map|each|filter|all|queue|batch|parallel|limit/i.test(`${f.name ?? ''} ${f.ext?.spec ?? ''}`) ? args.filter((a) => a.k === 'arr' || a.k === 'x' && [...within(a)].some((w) => w.src)) : [])], from: f, ...(f.err && i === 0 ? { err: true } : {}) })), node))); return null; } }, { run: null }], 'a callback');
     }
+    if (results.length) touched(v);
     if (results.length) v.deps = [...(v.deps ?? []), ...results];
     return this.fw.readOut?.(v) ?? v;
   }
@@ -1754,6 +1757,7 @@ export class Evaluator {
     let r;
     try { r = this.enter(g, given, g.node); } catch (e) { if (!(e instanceof Thrown)) throw e; this.facts = before; return { k: 'p', v: UNDEF, throws: e.v }; }
     const out = settled(r);
+    touched(v);
     v.deps = [...(v.deps ?? []), out];
     const held = union(this.facts, r?.k === 'p' && r.facts || NONE);
     this.facts = before;

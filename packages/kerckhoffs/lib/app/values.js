@@ -24,6 +24,23 @@ const nodes = new WeakMap();
 export const nodeId = (n) => { if (!nodes.has(n)) nodes.set(n, next++); return nodes.get(n); };
 export const idOf = (v) => (v.k === 'c' ? `c${typeof v.v}:${v.v}` : (v.id ??= next++));
 
+// What was found out of a value or a fact, kept on it: in weak maps, one for
+// each question, millions of values were mostly work for the collector. A copy
+// ({ ...v }) brings this along from what it was made of, and of tells.
+class About { constructor(of) { this.of = of; this.no = 0; this.no2 = 0; this.yes = 0; this.yes2 = 0; this.said = null; this.known = null; this.sought = null; this.proof = undefined; this.barren = false; } }
+export const about = (v) => (v.about?.of === v ? v.about : (v.about = new About(v)));
+
+// A question of a value or a fact, answered once: the same facts stand at every
+// event of a trace, and a large project asks each of them millions of times.
+let answers = 0;
+export function once(ask) {
+  const n = answers++;
+  return (v) => {
+    const known = about(v).known ??= [];
+    return n in known ? known[n] : (known[n] = ask(v));
+  };
+}
+
 export const con = (v) => ({ k: 'c', v });
 export const UNDEF = con(undefined);
 export const NULL = con(null);
@@ -90,8 +107,9 @@ export const alts = (v) => (v.k === 'any' ? v.alts : [{ v, facts: NONE }]);
 
 // A list of them only ever grows from another, and two of them mostly share
 // how they began: kept as a chain, joining two costs what differs.
+let chains = 0;
 class Facts {
-  constructor(up, f) { this.up = up; this.f = f; this.length = up ? up.length + 1 : 0; this.keys = null; this.next = null; }
+  constructor(up, f) { this.n = ++chains; this.up = up; this.f = f; this.length = up ? up.length + 1 : 0; this.keys = null; this.next = null; }
   *[Symbol.iterator]() { const all = []; for (let at = this; at.up; at = at.up) all.push(at.f); for (let i = all.length - 1; i >= 0; i--) yield all[i]; }
   has(key) {
     let far = 0;
@@ -137,28 +155,35 @@ export const fact = (f) => ({ ...f, key: f.is ? `${f.is}:${short(`${f.key ?? f.h
 // shows(f) is { key, ... } or null.
 const kinds = new Map();
 // voids: that neither way had anything to show is itself kept.
-export const keepEither = (kind, shows, voids = false) => { const seen = new WeakMap(); const kept = new WeakMap(); kinds.set(kind, (f) => {
-  const of = f.eq?.find((v) => v.k !== 'c') ?? f.v ?? f.inst ?? f.eq?.[0];
-  if (f.is || !of) { if (!seen.has(f)) seen.set(f, shows(f)); return seen.get(f); }
-  // The same thing said of the same value, by a fact made anew.
-  // Most values have one fact said of them, and there are millions: a Map of
-  // one entry for each would fill the memory.
-  const by = kept.get(of);
-  if (by instanceof Map) { if (!by.has(f.key)) by.set(f.key, shows(f)); return by.get(f.key); }
-  if (by?.key === f.key) return by.said;
-  const said = shows(f);
-  kept.set(of, by ? new Map([[by.key, by.said], [f.key, said]]) : { key: f.key, said });
-  return said;
-}); kinds.get(kind).voids = voids; };
+export const keepEither = (kind, shows, voids = false) => {
+  const at = kinds.size;
+  const answered = (all, f) => (at in all ? all[at] : (all[at] = shows(f)));
+  kinds.set(kind, Object.assign((f) => {
+    const of = f.eq?.find((v) => v.k !== 'c') ?? f.v ?? f.inst ?? f.eq?.[0];
+    if (f.is || !of) return answered(about(f).said ??= [], f);
+    // The same thing said of the same value, by a fact made anew. Most values
+    // have one fact said of them, and a Map for each would fill the memory.
+    const a = about(of);
+    if (a.said instanceof Map) { if (!a.said.has(f.key)) a.said.set(f.key, []); return answered(a.said.get(f.key), f); }
+    a.said ??= { key: f.key, all: [] };
+    if (a.said.key === f.key) return answered(a.said.all, f);
+    a.said = new Map([[a.said.key, a.said.all], [f.key, []]]);
+    return answered(a.said.get(f.key), f);
+  }, { voids }));
+};
 
-// Joining two branches asks for the same pair once for every variable.
+// Joining two branches asks for the same pair once for every variable, one
+// after the other: the last answers are enough, and hold no old trace for long.
 const pairs = (f) => {
-  const kept = new WeakMap();
+  const SIZE = 4096;
+  const kept = new Array(SIZE).fill(null);
   return (a, b) => {
-    if (!kept.has(a)) kept.set(a, new WeakMap());
-    const by = kept.get(a);
-    if (!by.has(b)) by.set(b, f(a, b));
-    return by.get(b);
+    const at = (a.n * 31 + b.n) % SIZE;
+    const had = kept[at];
+    if (had && had.a === a && had.b === b) return had.r;
+    const r = f(a, b);
+    kept[at] = { a, b, r };
+    return r;
   };
 };
 // Nothing a chain gained is in what it grew from, so only the other's gain is
@@ -338,11 +363,38 @@ export const shape = (v) => (isStr(v) ? v.v : v?.k === 'tpl' ? v.parts.map((p) =
 // reaches(f)(v): whether something v is made of is f, at any depth, not
 // looking inside what stop names. A walk that finds nothing answers for
 // every value it passed, so values that share their parts share the work.
+let asked = 0;
 export function reaches(f, stop = null) {
-  const clean = new WeakSet();
-  const holding = new WeakSet();
+  // about() has room for so many; one made for a single record, past them,
+  // keeps its own.
+  if (asked >= 62) return reachesHere(f, stop);
+  const bit = 1 << (asked % 31);
+  const [no, yes] = asked++ < 31 ? ['no', 'yes'] : ['no2', 'yes2'];
   return (v) => {
     // A field that holds true, or a word, where a value was looked for.
+    if (!v || typeof v !== 'object') return false;
+    const a = about(v);
+    if (a[no] & bit) return false;
+    if (a[yes] & bit) return true;
+    const seen = new Set();
+    const open = [v];
+    while (open.length) {
+      const at = open.pop();
+      if (!at || typeof at !== 'object' || seen.has(at)) continue;
+      const b = about(at);
+      if (b[no] & bit) continue;
+      if (b[yes] & bit || f(at)) { a[yes] |= bit; return true; }
+      seen.add(at);
+      if (!stop?.(at)) inside(at, open);
+    }
+    for (const w of seen) w.about[no] |= bit;
+    return false;
+  };
+}
+function reachesHere(f, stop) {
+  const clean = new Set();
+  const holding = new Set();
+  return (v) => {
     if (!v || typeof v !== 'object' || clean.has(v)) return false;
     const seen = new Set();
     const open = [v];
@@ -400,6 +452,32 @@ export function first(v, f, stop) {
     for (let i = from, j = open.length - 1; i < j; i++, j--) { const t = open[i]; open[i] = open[j]; open[j] = t; }
   }
   return null;
+}
+// first(v, f, stop) for one question asked of many values that share their
+// parts: what was found to hold none of it is not looked into again, until
+// something looked into is written to.
+let version = 1;
+export const touched = (at) => { if (at.looked === version) version++; };
+let questions = 0;
+export function seeks(f, stop) {
+  const n = questions++;
+  return (v) => {
+    if (!v || about(v).sought?.[n] === version) return null;
+    const seen = new Set();
+    const open = [v];
+    while (open.length) {
+      const at = open.pop();
+      if (!at || seen.has(at) || about(at).sought?.[n] === version) continue;
+      seen.add(at);
+      if (f(at)) return at;
+      if (stop(at)) continue;
+      const from = open.length;
+      inside(at, open);
+      for (let i = from, j = open.length - 1; i < j; i++, j--) { const t = open[i]; open[i] = open[j]; open[j] = t; }
+    }
+    for (const w of seen) { (w.about.sought ??= [])[n] = version; w.looked = version; if (w.props) w.props.looked = version; }
+    return null;
+  };
 }
 function inside(v, out) {
   switch (v.k) {
