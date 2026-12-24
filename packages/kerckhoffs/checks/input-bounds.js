@@ -23,12 +23,11 @@ import { bodyIn } from '../lib/body.js';
 import { perFile } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
 import { judgeApps, opaque, operations, place, find } from '../lib/app/judge.js';
-import { apps, schemaUse } from '../lib/app/index.js';
-import { projectOf } from '../lib/refs.js';
+import { apps, appsOwn, schemaUse } from '../lib/app/index.js';
 import { schemaOf } from '../lib/app/schema.js';
 import { alts, settled, unfold } from '../lib/app/values.js';
 import { checked } from '../lib/extension.js';
-import { frameworkAt, weigh } from '../lib/app/weigh.js';
+import { NAMES, frameworkAt, weigh } from '../lib/app/weigh.js';
 
 export const CHECK = 'input-bounds';
 const BOUNDED = /^(?:quantity|qty|count|amount|price|tip|discount|seats|units|credits|points|days|nights|guests|percent|percentage)(?:_?cents|Cents)?$|^(?:amount|price|tip|total)_?cents$|Cents$/i;
@@ -40,6 +39,9 @@ const COMPARE = new Set(['<', '>', '<=', '>=']);
 const ARITH = new Set(['*', '+', '-', '/', '|', '*=', '+=', '-=']);
 const LOWER = /^(?:min|gte|gt|positive|nonnegative|nonpositive)$/;
 const UPPER = /^(?:max|lte|lt|finite|safe)$/;
+// The other names libraries have for them, read where an app was followed.
+const LEAST = /^(?:minValue|gtValue|toMinValue|greater|moreThan|minimum|exclusiveMinimum)$/;
+const MOST = /^(?:maxValue|ltValue|toMaxValue|less|lessThan|maximum|exclusiveMaximum|negative|nonpositive)$/;
 
 const extension = (locations, note) => checked({ strength: 'MUST', cwe: ['CWE-20', 'CWE-1284'], asvs: ['v5.0.0-2.2.1', 'v5.0.0-2.2.2'], top10: ['A05:2025'], fix: { kind: 'guided', locations, note } });
 
@@ -93,7 +95,7 @@ function usedIn(tokens, from, to, occ, value) {
 }
 
 // Schema fields: z.object({ name: z.number()... }) -> [{ name, at, lower, upper, schema }].
-function schemaFields(tokens) {
+function schemaFields(tokens, own) {
   const out = [];
   for (let i = 0; i + 3 < tokens.length; i++) {
     if (!isName(tokens[i], 'object') || !isPunct(tokens[i - 1], '.') || !isPunct(tokens[i + 1], '(') || !isPunct(tokens[i + 2], '{')) continue;
@@ -109,7 +111,7 @@ function schemaFields(tokens) {
       // points: z.array(z.object({ x: z.number() })): the number is of x.
       let deep = 0;
       const nested = !tokens.slice(a + 2, b + 1).some((t) => { if (isPunct(t, '{')) deep++; else if (isPunct(t, '}')) deep--; return !deep && t.type === 'name' && ['number', 'bigint'].includes(t.value); });
-      out.push({ name: key.value, at: a, nested, schema, lower: chain.some((t) => LOWER.test(t.value)), upper: chain.some((t) => UPPER.test(t.value)) });
+      out.push({ name: key.value, at: a, nested, schema, lower: chain.some((t) => LOWER.test(t.value) || own && LEAST.test(t.value)), upper: chain.some((t) => UPPER.test(t.value) || own && MOST.test(t.value)) });
     }
   }
   return out;
@@ -160,6 +162,8 @@ function endsOf(v, facts, raw = false) {
     // new Decimal(price).gt(MAX)
     const how = f?.call && f.args?.length === 1 && BIG[f.name];
     if (how && [f.recv, ...f.recv?.args ?? []].some((q) => q && same(settled(q))) && !find(f.args[0], (w) => ['body', 'query'].includes(w.src?.in) && !w.verified, opaque)) got[(how === 'less') === t ? 'upper' : 'lower'] = true;
+    // new Decimal(price).isPositive(): of a decimal held in a text as well.
+    if (f?.call && (t ? f.name === 'isPositive' : f.name === 'isNegative') && [f.recv, ...f.recv?.args ?? []].some((q) => q && same(settled(q)))) got.lower = true;
     if (t && (f?.name === 'inRange' || /^lodash[./-](?:es\/)?inRange$/i.test(f?.ext?.spec ?? '')) && f.args?.length === 3 && same(f.args[0]) && !f.args.slice(1).some((q) => find(q, (w) => ['body', 'query'].includes(w.src?.in) && !w.verified, opaque))) got.lower = got.upper = true;
     if (t && ['includes', 'has'].includes(f?.name) && f.args?.some(same)) got.lower = got.upper = true;
     // A few digits and nothing else: no sign, and no more than they hold.
@@ -198,6 +202,8 @@ const DIGIT = '(?:\\[(?:\\d(?:-\\d)?|\\\\d)+\\]|\\\\d)';
 // A dozen digits at the most: with more, or with no end, it bounds nothing.
 const DIGITS = new RegExp(`^\\^${DIGIT}(?:${DIGIT}\\??){0,2}(?:${DIGIT}?\\{(?:\\d,)?\\d\\})?\\$$`);
 const counting = (v, w) => !DIGITS.test(w.schema.pattern ?? '') && !!find(v, (q) => q.k === 'x' && /^(?:Number|parseInt|parseFloat)$/.test(q.name ?? '') && !!find(q, (p) => p === w), () => false);
+// body.note is of the body, and does not hand on what else the body holds.
+const partial = (w) => !!w.src?.path.length && w.recv?.src?.in === w.src.in && w.recv.src.path.length < w.src.path.length;
 // Values of the request named for a quantity or an amount, in what a write
 // or a payment is given or a sum is made of, with the ends left open.
 function looseIn(value, given, unknown) {
@@ -253,7 +259,7 @@ function looseIn(value, given, unknown) {
     const upper = ends.upper || clamps.includes('min') || !long && (typeof s?.max === 'number' || !!s?.max?.v);
     if (!lower || !upper) out.push({ field, v: w });
     return false;
-  }, (w) => !!w.clamp || opaque(w));
+  }, (w) => !!w.clamp || partial(w) || opaque(w));
   walk(value, []);
   return out;
 }
@@ -311,9 +317,11 @@ export function run(root) {
     const read = readJs(root, file, notes);
     if (!read) return;
     const { text, tokens } = read;
-    for (const f of schemaFields(tokens)) {
+    const fields = schemaFields(tokens, false);
+    const own = fields.length > 0 && appsOwn(root, file);
+    for (const f of own ? schemaFields(tokens, true) : fields) {
       if (f.lower && f.upper) continue;
-      if (f.nested && apps(root).projects.has(projectOf(root, file) ?? '.')) continue;
+      if (f.nested && own) continue;
       const use = schemaUse(root, file, tokens[f.at].line, f.name);
       if (['tested', 'unused', 'unread'].includes(use)) continue;
       // Held at both ends where it is used, by the handler or by a test of the
@@ -323,7 +331,7 @@ export function run(root) {
       const t = tokens[f.at];
       const missing = !f.lower && !f.upper ? 'no lower or upper bound' : !f.lower ? 'no lower bound' : 'no upper bound';
       const locations = [{ file, line: t.line, column: t.column }];
-      findings.push(weigh(frameworkAt(root, file), finding({
+      findings.push(weigh(use === 'perhaps' ? NAMES[apps(root).used[0]] : frameworkAt(root, file), finding({
         specialist: 'kerckhoffs',
         check: CHECK,
         severity: 'error',
@@ -334,7 +342,7 @@ export function run(root) {
         rules: ['INP-01'],
         where: { locations },
         extension: extension(locations, `Bound ${f.name} on both sides in the schema (.min() and .max(), and .int() for counts), and keep a database check constraint as a second line.`),
-      })));
+      }), use === 'perhaps' ? 'no route that was read holds a request to this schema, and what is held to it could not be told' : null));
     }
     const { routes } = routesIn(file, text, tokens);
     for (const r of routes) {

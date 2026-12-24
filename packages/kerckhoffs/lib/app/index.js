@@ -14,6 +14,7 @@ import { decode, describe } from '../isolate.js';
 import { currentScan } from '../scope.js';
 import { ownWrites } from './judge.js';
 import { schemaOf } from './schema.js';
+import { Held, typing } from './held.js';
 import { parseText } from '../parse.js';
 import { Modules } from './modules.js';
 import { Evaluator, Spent, Thrown, bare } from './evaluate.js';
@@ -146,11 +147,22 @@ const depsOf = (root, dir) => { try { const pkg = JSON.parse(decode(readFileSync
 // project, or null.
 export const otherRouter = (root, file) => { const dir = projectOf(root, file); return dir === null ? null : (depsOf(root, dir) ?? []).find((d) => /^(?:@trpc\/server|@orpc\/server|graphql)$/.test(d)) ?? null; };
 // Whether the field is named where its schema is used: in the schema's own
-// file, or in one that imports it.
+// file, or in one that imports it. In a comment or a type it is not used.
 function spoken(found, file, line, field) {
   const name = new RegExp(`\\b${field.replace(/[^\w]/g, '\\$&')}\\b`);
   const from = posix.basename(file).replace(/\.\w+$/, '');
-  return [...found.ev.files.values()].some((m) => typeof m.text === 'string' && (m.file === file ? name.test(m.text.split('\n').filter((_, i) => i !== line - 1).join('\n')) : (m.text.includes(from) || from === 'index') && name.test(m.text)));
+  return [...found.ev.files.values()].some((m) => typeof m.text === 'string' && (m.file === file || m.text.includes(from) || from === 'index') && name.test(m.text) && (!m.program || says(m.program, name, m.file === file ? line : null)));
+}
+function says(program, name, but) {
+  const open = [program];
+  while (open.length) {
+    const n = open.pop();
+    if (typing(n)) continue;
+    const said = n.type === 'Identifier' ? n.name : n.type === 'StringLiteral' ? n.value : n.type === 'TemplateElement' ? n.value.raw : null;
+    if (said !== null && name.test(said) && n.loc.start.line !== but) return true;
+    for (const k in n) if (k !== 'loc' && k !== 'extra' && !/[cC]omments$/.test(k)) for (const c of [n[k]].flat()) if (c && typeof c.type === 'string') open.push(c);
+  }
+  return false;
 }
 // The schemas of what the routes do anything with: of a field, or of all that
 // a value given on whole may hold.
@@ -175,27 +187,42 @@ function saidOf(root, file, line) {
   for (let i = Math.min(line, lines.length) - 1; i >= 0; i--) { const m = lines[i].match(/^(?:export\s+)?(?:const|let|var)\s+(\w+)/); if (m) return m[1]; }
   return '';
 }
+const holders = new WeakMap();
+const heldIn = (root, found) => holders.get(found) ?? holders.set(found, new Held(root, found.modules, [...walk(root, (n) => JS.test(n) && !/\.d\.[cm]?ts$/.test(n))].filter((f) => !isTest(root, f) && !output(root, f)), found.ev.files)).get(found);
+// Whether a schema of this file is judged by what is read here: the project
+// has such an app, or is a package beside one that no other framework uses.
+export function appsOwn(root, file) {
+  const found = apps(root);
+  const dir = projectOf(root, file);
+  if (!found.ev || found.projects.has(dir ?? '.')) return !!found.ev;
+  return dir !== null && !(depsOf(root, dir) ?? ['express']).some((d) => OTHERS.test(d));
+}
 export function schemaUse(root, file, line, field) {
   const found = apps(root);
   // PAYOUT_DAYS: z.coerce.number(), of the environment: whoever deploys it is
   // whom it trusts. Only where an app was followed: the older reader's
   // answers are kept as they were.
   if (found.projects.has(projectOf(root, file) ?? '.') && (/^[A-Z][A-Z\d]*_[A-Z\d_]+$/.test(field) || isTest(root, file))) return 'unused';
-  if (!found.web?.fields.get(`${file}:${line}:${field}`) && found.used.length && GIVEN_BACK.test(saidOf(root, file, line))) return 'unused';
-  if (!found.ev?.files.get(file)?.program) return null;
-  const hit = found.web.fields.get(`${file}:${line}:${field}`);
+  const at = `${file}:${line}:${field}`;
+  const hit = found.web?.fields.get(at);
+  const own = appsOwn(root, file);
+  const held = () => (own ? heldIn(root, found).of(file, line, field) : 'request');
+  if (!hit && found.used.length && GIVEN_BACK.test(saidOf(root, file, line)) && !(own && hit === undefined && held() === 'request')) return 'unused';
   if (hit) return 'tested';
-  if (hit === false) return found.routes.some((r) => r.trace.opaque || r.trace.spent) || found.unread.length || found.web.read.get(`${file}:${line}:${field}`).some((s) => reachedBy(found).has(s)) || spoken(found, file, line, field) ? 'read' : 'unused';
-  if (found.web.sent.has(`${file}:${line}:${field}`)) return 'unused';
+  const cut = () => found.unread.length || found.routes.some((r) => r.trace.opaque || r.trace.spent);
+  if (hit === false) return cut() || found.web.read.get(at).some((s) => reachedBy(found).has(s)) || spoken(found, file, line, field) ? 'read' : 'unused';
+  if (found.web?.sent.has(at)) return 'unused';
+  if (!own) return null;
+  const by = held();
+  if (by === 'nothing') return 'unused';
+  const said = by === 'request' ? null : 'perhaps';
+  if (!found.ev.files.get(file)?.program) return said;
   const dir = projectOf(root, file);
-  if (dir === null) return null;
-  const others = () => { const deps = depsOf(root, dir); return !deps || deps.some((d) => OTHERS.test(d)); };
+  const others = dir === null || (depsOf(root, dir) ?? ['express']).some((d) => OTHERS.test(d));
   // The routes it may belong to are named as not judged.
-  if (found.unread.length || found.routes.some((r) => r.trace.opaque || r.trace.spent)) return others() ? null : 'unread';
-  if (found.web.blurred) return null;
+  if (cut()) return others ? said : 'unread';
   // Every route here was read, and none of them reads anything by it.
-  if (found.projects.has(dir)) return 'unused';
-  return others() ? null : 'unused';
+  return found.web.blurred ? said : 'unused';
 }
 
 export const EMPTY = { used: [], projects: new Set(), routes: [], unread: [], errors: [], notes: [], claimed: new Map() };
