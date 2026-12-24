@@ -921,3 +921,16 @@ otp.post('/send', async (c) => {
   await client.verify.v2.services(process.env.VERIFY_SID!).verifications.create({ to: phone, channel: 'sms' })
   return c.json({ sent: true })
 })
+@@ app s-guard-on-a-wide-first-segment | silent, unauthenticated-write
+@@ file package.json
+{"type":"module","dependencies":{"hono":"5.0.5"}}
+@@ file src/index.js
+import { Hono } from 'hono'
+import { bearerAuth } from 'hono/bearer-auth'
+import { mount } from 'hono/mount'
+const auth = bearerAuth({ token: process.env.TOKEN })
+const log = async (c, next) => { console.log(c.req.path); await next() }
+const app = new Hono()
+app.use('/:r{.+}/x', auth)
+app.delete('/a/:id/x', async (c) => { await c.env.DB.prepare('DELETE FROM notes WHERE id = ?').bind(c.req.param('id')).run(); return c.json({ ok: true }) })
+export default app
