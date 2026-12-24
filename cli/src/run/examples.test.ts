@@ -220,3 +220,26 @@ describe('examplesFor', () => {
     expect(examplesFor(dir, ['POST /resolve'])).toEqual(new Map());
   });
 });
+
+// The repository is untrusted: a schema or file shaped to take all memory or time must cost neither.
+describe('schemas and files shaped to stall the reading', () => {
+  const route = (schema: string, extra = '') => repo({ 'src/app.ts': `import { z } from 'zod';\n${extra}app.post('/p', zValidator('json', ${schema}), h);\n` });
+
+  it('builds no example from an array that must hold a billion items, without making it', () => {
+    const t = performance.now();
+    expect(codeExamples(route('z.object({ a: z.array(z.string()).min(1000000000) })'), ['POST /p']).get('POST /p')).toBeUndefined();
+    expect(performance.now() - t).toBeLessThan(2000);
+  });
+
+  it('resolves schemas that refer to each other many times over in time', () => {
+    const defs = Array.from({ length: 40 }, (_, i) => `const S${i} = z.object({ ${'abcdefghij'.split('').map((k) => `${k}: S${i + 1}`).join(', ')} });\n`).join('') + 'const S40 = z.string();\n';
+    const t = performance.now();
+    codeExamples(route('S0', defs), ['POST /p']);
+    expect(performance.now() - t).toBeLessThan(2000);
+  });
+
+  it('skips a file whose template strings nest past any sane depth, and reads the rest', () => {
+    const root = repo({ 'src/deep.ts': `const x = \`${'${`'.repeat(170_000)}`, 'test/a.test.ts': 'it("adds", async () => {\n  await app.request("/p", { method: "POST", body: JSON.stringify({ a: 1 }) });\n});\n' });
+    expect(codeExamples(root, ['POST /p']).get('POST /p')).toEqual({ body: { a: 1 }, from: 'test/a.test.ts:2' });
+  });
+});

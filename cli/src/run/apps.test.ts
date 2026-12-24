@@ -292,3 +292,27 @@ describe('what an app needs', () => {
     expect(only(findApps(reads, '', {})).port).toBeUndefined();
   });
 });
+
+// The repository is untrusted: a file shaped to make a pattern take a very long time must not stall the run.
+describe('files shaped to stall the reading', () => {
+  const quick = (files: Record<string, string>) => {
+    const root = repo(files);
+    const t = performance.now();
+    findApps(root, '', {});
+    return performance.now() - t;
+  };
+
+  it('matches a workspace pattern full of wildcards in time', () => {
+    const name = 'a'.repeat(120);
+    expect(quick({ 'package.json': JSON.stringify({ name: 'm', workspaces: [`${'*a'.repeat(40)}b`, `**/${'*a'.repeat(40)}b/**/**/**`] }), [`${name}/package.json`]: pkg({ scripts: { start: 'node x.js' } }) })).toBeLessThan(2000);
+  });
+
+  it('reads an example env file, a Procfile and a Dockerfile with very long lines in time', () => {
+    const long = ' '.repeat(400_000);
+    expect(quick({ 'package.json': pkg({ scripts: { start: 'node x.js' } }), '.env.example': `A=${long}x\n`.repeat(4), Procfile: `web:${long}x`, Dockerfile: `CMD${long}x\n`.repeat(4) })).toBeLessThan(2000);
+  });
+
+  it('reads code with many unclosed listen calls in time', () => {
+    expect(quick({ 'package.json': pkg({ scripts: { start: 'node server.js' }, dependencies: { express: '1' } }), 'server.js': 'app.listen({ '.repeat(40_000) })).toBeLessThan(2000);
+  });
+});

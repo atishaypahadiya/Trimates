@@ -15,6 +15,10 @@ const MAX_FILES = 2000;
 const MAX_FILE_BYTES = 512 * 1024;
 const MAX_TOTAL_BYTES = 32 * 1024 * 1024;
 const MAX_BODY = 16_384;
+const MAX_FILL = 2_000;
+const MAX_SCHEMA_STEPS = 20_000;
+// Templates nest no deeper than this in code worth reading; deeper, the rest of the file is not read.
+const MAX_HOLES = 64;
 const MAX_ROUTES = 50;
 const MAX_DEPTH = 32;
 const SKIP_DIRS = new Set(['node_modules', 'dist', 'build', '.next', 'coverage']);
@@ -66,7 +70,7 @@ function lex(text: string): Tok[] {
     }
     return lo + 1;
   };
-  const run = (from: number, inHole: boolean, out: Tok[]): number => {
+  const run = (from: number, inHole: boolean, out: Tok[], holes = 0): number => {
     let i = from;
     let depth = 0;
     const push = (t: Tok['t'], v: string, at: number, parts?: string[]) => out.push({ t, v, line: lineOf(at), ...(parts ? { parts } : {}) });
@@ -122,7 +126,11 @@ function lex(text: string): Tok[] {
             part += s;
             j = next;
           } else if (text[j] === '$' && text[j + 1] === '{') {
-            j = run(j + 2, true, []) + 1;
+            if (holes >= MAX_HOLES) {
+              push('bad', '`', i);
+              return text.length;
+            }
+            j = run(j + 2, true, [], holes + 1) + 1;
             parts.push(part);
             part = '';
           } else part += text[j++];
@@ -341,7 +349,10 @@ function props(s: Src, open: number): Map<string, number> {
   return out;
 }
 
-type Repo = { folder: string; root: string; tracked: string[]; set: Set<string>; cache: Map<string, Src | null>; files: number; bytes: number };
+// schemas: each named schema once per run, so a schema that names others many times over costs no more than
+// their count; one still being worked out stands for itself as unusable, which ends a loop. steps bounds the
+// whole run's schema work.
+type Repo = { folder: string; root: string; tracked: string[]; set: Set<string>; cache: Map<string, Src | null>; files: number; bytes: number; schemas: Map<string, Z | null>; steps: number };
 
 // A tracked file, read only when it is a plain file inside the folder, opened without following a link.
 function load(repo: Repo, file: string): Src | undefined {
@@ -404,7 +415,7 @@ function openRepo(folder: string): Repo | undefined {
   ]
     .sort()
     .slice(0, MAX_FILES);
-  return { folder, root, tracked, set: new Set(tracked), cache: new Map(), files: 0, bytes: 0 };
+  return { folder, root, tracked, set: new Set(tracked), cache: new Map(), files: 0, bytes: 0, schemas: new Map(), steps: 0 };
 }
 
 function importPath(repo: Repo, from: string, spec: string): string | undefined {
@@ -676,8 +687,10 @@ function fillNumber(z: Extract<Z, { k: 'number' }>): unknown {
   return fits && Number.isFinite(v) && (z.step === undefined || v % z.step === 0) ? v : NO;
 }
 
-function fill(z: Z, depth = 0): unknown {
-  if (depth > MAX_DEPTH) return NO;
+// left counts the values still allowed: a schema whose parts are shared can name far more values than it holds,
+// and a body is never larger than MAX_BODY anyway.
+function fill(z: Z, depth = 0, left = { n: MAX_FILL }): unknown {
+  if (depth > MAX_DEPTH || --left.n < 0) return NO;
   switch (z.k) {
     case 'string':
       return fillString(z);
@@ -688,7 +701,7 @@ function fill(z: Z, depth = 0): unknown {
     case 'array': {
       if (z.max < z.min || z.min > 10) return NO;
       if (z.max === 0) return [];
-      const one = fill(z.of, depth + 1);
+      const one = fill(z.of, depth + 1, left);
       if (one === NO) return z.min === 0 ? [] : NO;
       return Array.from({ length: Math.max(1, z.min) }, () => one);
     }
@@ -696,7 +709,7 @@ function fill(z: Z, depth = 0): unknown {
       const out: Record<string, unknown> = {};
       for (const [key, f] of z.fields) {
         if (f.opt) continue;
-        const v = fill(f, depth + 1);
+        const v = fill(f, depth + 1, left);
         if (v === NO || key === '__proto__') return NO;
         out[key] = v;
       }
@@ -704,7 +717,7 @@ function fill(z: Z, depth = 0): unknown {
     }
     case 'union':
       for (const o of z.of) {
-        const v = fill(o, depth + 1);
+        const v = fill(o, depth + 1, left);
         if (v !== NO) return v;
       }
       return NO;
@@ -721,7 +734,7 @@ const numArg = (s: Src, open: number) => {
 // A zod schema at i: z.object({...}) and the like with their checks, or a name for one.
 function zod(repo: Repo, s: Src, i: number, depth = 0): Z {
   const T = s.toks;
-  if (depth > 12) return BAD();
+  if (depth > 12 || ++repo.steps > MAX_SCHEMA_STEPS) return BAD();
   let z: Z;
   let j: number;
   if (is(T[i], 'z') && is(T[i + 1], '.')) {
@@ -732,7 +745,15 @@ function zod(repo: Repo, s: Src, i: number, depth = 0): Z {
     j = pair(s, m + 1) + 1;
   } else if (isName(T[i]) && !is(T[i + 1], '(')) {
     const d = definition(repo, s, T[i]!.v, i);
-    z = d && !d.fn ? zod(repo, d.src, d.at, depth + 1) : BAD();
+    if (d && !d.fn) {
+      const key = `${d.src.file}:${d.at}`;
+      const had = repo.schemas.get(key);
+      if (had === undefined) {
+        repo.schemas.set(key, null);
+        z = zod(repo, d.src, d.at, depth + 1);
+        repo.schemas.set(key, z);
+      } else z = had ?? BAD();
+    } else z = BAD();
     j = i + 1;
   } else return BAD();
   while ((is(T[j], '.') || is(T[j], '?.')) && isName(T[j + 1]) && !PARSE.has(T[j + 1]!.v) && is(T[j + 2], '(') && pair(s, j + 2) > 0) {

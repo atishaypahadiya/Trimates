@@ -116,6 +116,11 @@ function openRepo(root: string): Repo | undefined {
   return { top, files, tracked, read };
 }
 
+// A config file's lines, leaving out any too long to be a real one: each is then matched against patterns
+// whose cost grows with a line's length.
+const MAX_LINE = 2000;
+const shortLines = (text: string | undefined) => (text ?? '').split(/\r?\n/).filter((l) => l.length <= MAX_LINE);
+
 function readPkg(text: string | undefined): Pkg | undefined {
   if (text === undefined) return undefined;
   let j: Record<string, unknown>;
@@ -144,7 +149,7 @@ function readPkg(text: string | undefined): Pkg | undefined {
 
 function pnpmPackages(text: string): string[] {
   const out: string[] = [];
-  const lines = text.split(/\r?\n/);
+  const lines = shortLines(text);
   const start = lines.findIndex((l) => /^packages\s*:/.test(l));
   if (start < 0) return out;
   for (const line of lines.slice(start + 1, start + 101)) {
@@ -156,21 +161,54 @@ function pnpmPackages(text: string): string[] {
   return out;
 }
 
-function globRe(pattern: string): RegExp | undefined {
+// One path segment against a pattern whose only wildcard is *, by the greedy two-pointer walk: time bounded by
+// the product of their lengths, where a regular expression built from a repository's pattern could backtrack
+// for hours.
+function segmentMatches(pat: string, s: string): boolean {
+  let p = 0;
+  let i = 0;
+  let star = -1;
+  let mark = 0;
+  while (i < s.length) {
+    if (p < pat.length && pat[p] === s[i]) {
+      p++;
+      i++;
+    } else if (p < pat.length && pat[p] === '*') {
+      star = p++;
+      mark = i;
+    } else if (star >= 0) {
+      p = star + 1;
+      i = ++mark;
+    } else return false;
+  }
+  while (pat[p] === '*') p++;
+  return p === pat.length;
+}
+
+// A workspace pattern against a path, segment by segment; ** takes any number of segments. Each pair of
+// positions is tried once.
+function globMatches(pattern: string, rel: string): boolean {
   const p = pattern.replace(/^\.\//, '').replace(/\/+$/, '');
-  if (!p || p.length > 200 || p.startsWith('/') || p.split('/').includes('..')) return undefined;
-  const body = p
-    .split('/')
-    .map((seg) => (seg === '**' ? '.*' : seg.replace(/[.+^${}()|[\]\\?]/g, '\\$&').replace(/\*/g, '[^/]*')))
-    .join('/');
-  return new RegExp(`^${body}$`);
+  if (!p || p.length > 200 || p.startsWith('/') || p.split('/').includes('..')) return false;
+  const pats = p.split('/');
+  const segs = rel.split('/');
+  const tried = new Set<number>();
+  const at = (a: number, b: number): boolean => {
+    if (a === pats.length) return b === segs.length;
+    const key = a * (segs.length + 1) + b;
+    if (tried.has(key)) return false;
+    tried.add(key);
+    if (pats[a] === '**') return at(a + 1, b) || (b < segs.length && at(a, b + 1));
+    return b < segs.length && segmentMatches(pats[a]!, segs[b]!) && at(a + 1, b + 1);
+  };
+  return at(0, 0);
 }
 
 function memberOf(rel: string, patterns: string[]): boolean {
   let member = false;
   for (const p of patterns) {
     const negated = p.startsWith('!');
-    if (globRe(negated ? p.slice(1) : p)?.test(rel)) member = !negated;
+    if (globMatches(negated ? p.slice(1) : p, rel)) member = !negated;
   }
   return member;
 }
@@ -262,7 +300,7 @@ function tomlValue(s: string, p: { i: number }, nest = 0): unknown {
 function readToml(text: string): Record<string, unknown> {
   const root: Record<string, unknown> = {};
   let table = root;
-  const lines = text.split(/\r?\n/).slice(0, 5000);
+  const lines = shortLines(text).slice(0, 5000);
   const walk = (dotted: string, array: boolean): Record<string, unknown> | undefined => {
     let node: Record<string, unknown> = root;
     const keys = dotted.split('.');
@@ -366,11 +404,12 @@ function readWrangler(repo: Repo, dir: string): Wrangler | undefined {
 
 function dotenv(text: string | undefined): [string, string][] {
   const out: [string, string][] = [];
-  for (const line of (text ?? '').split(/\r?\n/).slice(0, 1000)) {
-    const m = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]{0,127})\s*=\s*(.*?)\s*$/.exec(line);
+  for (const line of shortLines(text).slice(0, 1000)) {
+    const m = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]{0,127})\s*=(.*)$/.exec(line);
     if (!m) continue;
-    const q = /^(['"])(.*)\1/.exec(m[2]!);
-    out.push([m[1]!, (q ? q[2]! : m[2]!.replace(/\s+#.*$/, '')).slice(0, 500)]);
+    const value = m[2]!.trim();
+    const q = /^(['"])(.*)\1/.exec(value);
+    out.push([m[1]!, (q ? q[2]! : value.replace(/\s#.*$/, '').trim()).slice(0, 500)]);
   }
   return out;
 }
@@ -411,7 +450,7 @@ function readCode(repo: Repo, files: string[]): Code {
     for (const m of text.matchAll(/(?<!process\.)(?<!meta\.)(?<![\w$])env\.([A-Z_][A-Z0-9_]*)\b/g)) add(code.bindingReads, m[1]!, file);
     if (/\b(?:process\.)?env(?:\.PORT\b|\[\s*['"]PORT['"]\s*\])/.test(text)) code.readsPort = true;
     if (code.listenPort === undefined) {
-      const m = /\.listen\(\s*(\d{2,5})\s*[,)]|\.listen\(\s*\{[^}]*?\bport\s*:\s*(\d{2,5})\b|\bserve\(\s*\{[^}]*?\bport\s*:\s*(\d{2,5})\b/.exec(text);
+      const m = /\.listen\(\s*(\d{2,5})\s*[,)]|\.listen\(\s*\{[^}]{0,500}?\bport\s*:\s*(\d{2,5})\b|\bserve\(\s*\{[^}]{0,500}?\bport\s*:\s*(\d{2,5})\b/.exec(text);
       const n = Number(m?.[1] ?? m?.[2] ?? m?.[3]);
       if (isPort(n)) code.listenPort = n;
     }
@@ -441,10 +480,10 @@ const shellWord = (a: string) => (/^[\w@%+=:,./-]+$/.test(a) ? a : `'${a.replace
 function dockerStart(text: string): { line: string; which: string } | undefined {
   let cmd: string | string[] | undefined;
   let entry: string | string[] | undefined;
-  for (const raw of text.replace(/\\\r?\n/g, ' ').split(/\r?\n/).slice(0, 2000)) {
-    const m = /^\s*(CMD|ENTRYPOINT)\s+(.+?)\s*$/i.exec(raw);
-    if (!m) continue;
-    let v: string | string[] = m[2]!;
+  for (const raw of shortLines(text.replace(/\\\r?\n/g, ' ')).slice(0, 2000)) {
+    const m = /^\s*(CMD|ENTRYPOINT)\s(.*)$/i.exec(raw);
+    if (!m || !m[2]!.trim()) continue;
+    let v: string | string[] = m[2]!.trim();
     if (v.startsWith('[')) {
       try {
         const a = JSON.parse(v) as unknown;
@@ -481,7 +520,7 @@ function findStart(repo: Repo, dir: string, pkg: Pkg | undefined, pm: Pm, worker
   if (scripts.start !== undefined) return script('start', true);
   if (scripts.dev !== undefined) return script('dev');
   if (scripts.serve !== undefined) return script('serve');
-  const procfile = /^web:[ \t]*(.*?)[ \t]*$/m.exec(repo.read(at(dir, 'Procfile')) ?? '')?.[1];
+  const procfile = shortLines(repo.read(at(dir, 'Procfile'))).find((l) => l.startsWith('web:'))?.slice(4).trim();
   if (procfile !== undefined) return oneLine(procfile) ? { start: procfile, confidence: 'read', from: 'Procfile', text: procfile } : { why: "its Procfile's web line is not one printable line of at most 300 characters" };
   const docker = dockerStart(repo.read(at(dir, 'Dockerfile')) ?? '');
   if (docker) return oneLine(docker.line) ? { start: docker.line, confidence: 'guess', from: `a guess from Dockerfile's ${docker.which}`, text: docker.line } : { why: `its Dockerfile's ${docker.which} is not one printable line of at most 300 characters` };
