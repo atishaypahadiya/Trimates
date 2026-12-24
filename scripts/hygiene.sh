@@ -8,6 +8,9 @@
 #   scripts/hygiene.sh history [revs]  check every file at every commit in revs (default
 #                                      main) and each commit; the pre-push hook runs it
 #                                      on what is being pushed
+#   scripts/hygiene.sh tag <id>        check an annotated tag's message and tagger, and
+#                                      each tag under it; the pre-push hook runs it on a
+#                                      tag being pushed, whose commit may already be there
 #
 # Every commit checked must have GitHub noreply addresses as author and
 # committer, so no personal address reaches the public history.
@@ -87,13 +90,13 @@ private=""
 # A file that cannot be read, or holds no pattern to scan for, scans nothing,
 # as no file does.
 unscanned() {
-  if [[ $mode == history ]]; then
+  if [[ $mode == history || $mode == tag ]]; then
     echo "hygiene: $1, so the content cannot be scanned and the push stops; run scripts/setup.sh" >&2
     exit 1
   fi
   echo "hygiene: $1; content not scanned, only built-in private paths checked" >&2
 }
-if [[ ! -f $terms_file && $mode == history ]]; then
+if [[ ! -f $terms_file && ( $mode == history || $mode == tag ) ]]; then
   where="this checkout"
   [[ $repo_dir == "$root" ]] || where="this worktree or the main checkout, $repo_dir"
   unscanned "no .trimates-private-terms in $where"
@@ -417,8 +420,22 @@ case $mode in
     fi
     echo "hygiene: history of $revs checked ($(printf '%s\n' "$commits" | wc -l | tr -d ' ') commits; $skipped baseline blob(s) and $skipped_addresses baseline address(es) skipped)" >&2
     ;;
+  tag)
+    obj=$(git rev-parse -q --verify "${2:?usage: hygiene.sh tag <id>}") || { echo "hygiene: no such object: $2" >&2; exit 2; }
+    # A tag may name another tag; each is read until a commit or other object.
+    while [[ $(git cat-file -t "$obj") == tag ]]; do
+      git cat-file tag "$obj" > "$scratch.tag" || { echo "hygiene: tag ${obj:0:7} cannot be read, so the push stops" >&2; exit 1; }
+      header=$(sed -n '1,/^$/p' "$scratch.tag")
+      scan "tag ${obj:0:7} message" < <(sed '1,/^$/d' "$scratch.tag")
+      tagger=$(sed -n 's/^tagger .*<\([^>]*\)>.*$/\1/p' <<< "$header")
+      [[ -z $tagger ]] || grep -q -E "$noreply" <<< "$tagger" || fail "tag ${obj:0:7}: the tagger address is not a GitHub noreply address"
+      obj=$(sed -n 's/^object \([0-9a-f]*\)$/\1/p' <<< "$header")
+      [[ -n $obj ]] || { echo "hygiene: tag names no object, so the push stops" >&2; exit 1; }
+    done
+    rm -f "$scratch.tag"
+    ;;
   *)
-    echo "usage: hygiene.sh staged | message <file> | all | history [revs]" >&2
+    echo "usage: hygiene.sh staged | message <file> | all | history [revs] | tag <id>" >&2
     exit 2
     ;;
 esac

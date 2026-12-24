@@ -461,6 +461,20 @@ git_ -C "$dir" commit -q --allow-empty -m 'one more'
 push "$dir" "$(git -C "$dir" rev-parse HEAD):refs/heads/by-id"; expect 'guard: a commit given by its id is pushed' pass
 push "$dir" :refs/heads/by-id; expect 'guard: a deletion is pushed' pass
 remote_has guard-refs refs/heads/by-id none 'guard: and the branch is gone from the remote'
+dir=$(pushing guard-tag-text)
+push "$dir" main; expect 'guard: a branch is pushed before its tags' pass
+git_ -C "$dir" tag -a -m "this was $AUTHORSHIP" v1
+push "$dir" refs/tags/v1; expect 'guard: a tag whose message holds a private term is not pushed, though its commit is already there' fail 'matches a private term'
+remote_has guard-tag-text refs/tags/v1 none 'guard: and the tag did not reach the remote'
+git -C "$dir" -c core.hooksPath=/dev/null -c user.name=test -c user.email=me@example.com tag -a -m 'a release' v2
+push "$dir" refs/tags/v2; expect 'guard: a tag with a personal tagger address is not pushed' fail 'the tagger address is not a GitHub noreply address'
+git_ -C "$dir" tag -a -m "this was $AUTHORSHIP" inner
+git_ -C "$dir" -c advice.nestedTag=false tag -a -m 'a release' outer inner
+push "$dir" refs/tags/outer; expect 'guard: a tag of a tag is read all the way down' fail 'matches a private term'
+dir=$(repo tag-no-terms)
+git_ -C "$dir" tag -a -m 'a release' v1
+rm "$dir/.trimates-private-terms"
+run "$dir" tag v1; expect 'guard: a tag with no terms file to read it by stops the push' fail 'the push stops'
 dir=$(pushing guard-tag-moved)
 git_ -C "$dir" tag -a -m 'a release' v1
 mv "$dir/scripts/hygiene.sh" "$dir/scripts/hygiene-real.sh"

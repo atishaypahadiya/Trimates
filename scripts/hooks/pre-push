@@ -14,6 +14,8 @@ while read -r local_ref local_sha _ remote_sha; do
     range="$remote_sha..$local_sha"
   fi
   bash "$hygiene" history "$range" || status=1
+  # A tag's own message and tagger, which history does not read; its commit may already be on the remote.
+  if [[ $(git cat-file -t "$local_sha") == tag ]]; then bash "$hygiene" tag "$local_sha" || status=1; fi
   checked+=("$local_ref $local_sha")
 done
 # git may send a ref as it stands once this hook ends, not as it stood when the
