@@ -52,7 +52,7 @@ export class Web {
 
   // A part of the request: where is body, query, param, header, cookie or url.
   input(req, where, path = [], more = {}) {
-    const key = more.schema ? null : `${where}:${path.join('\0')}:${more.valid ? 'v' : ''}${more.form ? 'f' : ''}${more.text ? 't' : ''}${more.parsed ? 'j' : ''}`;
+    const key = more.schema ? null : `${where}:${path.join('\0')}:${more.valid ? 'v' : ''}${more.form ? 'f' : ''}${more.text ? 't' : ''}${more.parsed ? 'j' : ''}${more.json ? 'o' : ''}`;
     const memo = this.parts;
     if (key === null || !memo.has(key)) {
       const { schema, always, ...src } = more;
@@ -93,7 +93,7 @@ export class Web {
 
   schemaField(s, k) { return fieldOf(s, k) ?? { type: 'dropped' }; }
   setVar(ev, c, k, v) { if (c?.vars) ev.put(c.vars, k, v); }
-  reqOf(c) { return c?.req ?? c?.cred ?? (this.current ??= {}); }
+  reqOf(c) { return c?.c?.req ?? c?.req ?? c?.cred ?? (this.current ??= {}); }
   coversRoute() { return 'maybe'; }
 
   external(spec, path, ev) {
@@ -291,6 +291,7 @@ export class Web {
     return /Async$/.test(f.name) ? promise(r) : r;
   }
 
+  waited(app, ev) { for (const m of this.models) m.waited?.(app, ev); }
   arrived(tokens, ev) { for (const m of this.models) m.arrived?.(tokens, ev); }
   throwsEmpty(v) { return throwsEmpty(v); }
   readOut(v) { return readOut(v); }

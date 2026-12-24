@@ -23,7 +23,7 @@ import { perFile } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
 import { judgeApps, unpushed, signedBy, signedOver, saysSigned, isCaller, writes as rowsWritten, authAt, adminAt, filters, place, find } from '../lib/app/judge.js';
 import { alts, chain, settled, isStr } from '../lib/app/values.js';
-import { specOf, verifies } from '../lib/app/known.js';
+import { specOf } from '../lib/app/known.js';
 import { checked } from '../lib/extension.js';
 
 export const CHECK = 'flow-order';

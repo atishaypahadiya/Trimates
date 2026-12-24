@@ -35,7 +35,7 @@ const has = (...dirs) => (dir) => dirs.some((d) => existsSync(join(dir, d)));
 const read = (root, project) => apps(root).projects.has(project);
 export const NOT_READ = [
   { id: 'next-pages', name: 'the Next.js Pages Router (pages/api)', packages: ['next'], when: has('pages/api', 'src/pages/api') },
-  { id: 'fastify', name: 'Fastify', packages: ['fastify'] },
+  { id: 'fastify', name: 'Fastify', packages: ['fastify'], unless: read },
   { id: 'koa', name: 'Koa', packages: ['koa', '@koa/router', 'koa-router'] },
   { id: 'hono', name: 'Hono', packages: ['hono'], unless: read },
   { id: 'nestjs', name: 'NestJS', packages: ['@nestjs/core'] },

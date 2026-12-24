@@ -253,7 +253,11 @@ function refusesOthers(facts, trace) {
   if (facts.some((f) => { const s = stops(f); return s && !(s === 'header' && open); })) return true;
   // A JSON body that must hold something: hono/validator reads it only from
   // a request sent as JSON, which another site cannot send unasked.
-  return !open && trace.events.some((e) => find(e.v, (w) => w.src?.in === 'body' && w.src.valid && !w.src.unsure && w.src.header && !w.src.form && !w.src.path.length && needs(w.schema)));
+  if (!open && trace.events.some((e) => find(e.v, (w) => w.src?.in === 'body' && w.src.valid && !w.src.unsure && w.src.header && !w.src.form && !w.src.path.length && needs(w.schema)))) return true;
+  // Fastify reads JSON and plain text unless it is given another parser, and
+  // plain text has no fields: what another site sends leaves each one unset.
+  const field = (v) => !!find(v, (w) => w.src?.in === 'body' && w.src.json && w.src.path.length);
+  return !open && (facts.some((f) => f.t && f.v && field(f.v)) || trace.events.some((e) => e.type === 'call' && field(e.v)));
 }
 // Kept for the sign-in itself, whichever route it happens on; and the GETs
 // that OAuth itself sends the browser to.

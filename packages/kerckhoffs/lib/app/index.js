@@ -19,15 +19,17 @@ import { Evaluator, Spent, Thrown, bare } from './evaluate.js';
 import { adder } from './adds.js';
 import { loosen, remembered } from './stores.js';
 import { Web, plainSpec } from './web.js';
+import { FastifyModel } from './fastify.js';
 import { HonoModel, pathOf } from './hono.js';
 import { covers as pathCovers, mergePath, plain, prefixOf } from './paths.js';
-import { UNDEF, alts, promise, settled, text, x, obj, nat, con, NONE, meetAll, now, union } from './values.js';
+import { UNDEF, alts, promise, settled, x, obj, nat, con, NONE, meetAll, now, union } from './values.js';
 import { authFact, maybeFact, specOf } from './known.js';
 import { covers, middlewareFor } from '../next.js';
 
 const JS = /\.(?:[cm]?[jt]s|[jt]sx)$/;
 export const FRAMEWORKS = [
   { id: 'hono', name: 'Hono', majors: [4, 5], word: 'hono', imports: /^(?:hono|honox|@hono\/[^/]+|hono-openapi)(?:\/.*)?$/, model: (web) => new HonoModel(web), makes: /\bnew\s+(?:OpenAPI)?Hono\b|\bcreateApp\s*\(|\bcreateFactory\b/, type: /\b(?:OpenAPI)?Hono(?:Base)?\b/ },
+  { id: 'fastify', name: 'Fastify', majors: [4, 5], word: 'fastify', imports: /^(?:fastify|@fastify\/[^/]+|fastify-[\w-]+|@clerk\/fastify)(?:\/.*)?$/, model: (web) => new FastifyModel(web), makes: /\b[fF]astify\s*(?:<[^()]*>)?\(|\brequire\(\s*['"]fastify['"]\s*\)\s*\(/, type: /\bFastify(?:Instance|TypedInstance|Server)\w*\b/ },
 ];
 export const TEST = /(?:^|\/)(?:__tests__|__mocks__|tests?|e2e|spec|specs|bench(?:marks?)?)\/|[.-](?:test|spec|e2e|bench|stories|mock)\.[cm]?[jt]sx?$/;
 const SPEC = /(?:\bfrom\s*|\bimport\s*\(?\s*|\brequire\s*\(\s*)(['"])([^'"\n]+)\1/g;
@@ -167,6 +169,7 @@ function read(root) {
   for (const { file } of [...own].sort((a, b) => taken.has(a.file) - taken.has(b.file))) ev.load(file);
   const byFile = new Map(own.map((o) => [o.file, o]));
   uncalled(ev, own, web);
+  for (const m of web.models) m.finish?.(ev, (mod, node, file, run) => outside(ev, web, mod ?? ev.files.get(file), node ?? { loc: { start: { line: 1 } } }, file, run));
 
   const result = { used: used.map((f) => f.id), projects: new Set(own.map((f) => projectOf(root, f.file) ?? '.')), routes: [], unread, errors: [], notes: [], claimed: new Map(), ev, web, modules };
   const claim = (file, line) => { if (!result.claimed.has(file)) result.claimed.set(file, new Set()); result.claimed.get(file).add(line); };
@@ -190,7 +193,8 @@ function read(root) {
     const model = web.models.find((m) => m.cores.includes(core));
     const node = core.routes[0]?.node;
     const entry = { method, path: `${under ?? prefixOf(core.routes.find((r) => prefixOf(r.path))?.path)}/kerckhoffs-no-such-path`, shown: null, handler: nat('unlisted', (e) => web.response('text', con('ok'), { node, ev: e })), node, reg: {}, kind: 'route', file: core.routes[0]?.file, line: 1, column: 1, conds: [], base: '/' };
-    return traced(ev, web, model, { ...core, routes: [...core.routes, entry] }, entry, NONE);
+    const at = model.unlisted ? model.unlisted(core, entry, entry.path) : entry;
+    return traced(ev, web, model, { ...core, routes: [...core.routes, at] }, at, NONE);
   };
   // A router of another package's may read as Express too.
   for (const u of result.unread) if (!u.also) claim(u.file, u.line);

@@ -824,7 +824,7 @@ export class Evaluator {
     const get = n.type === 'CallExpression' ? bare(n.callee) : null;
     const [from, key] = get?.type === 'MemberExpression' && get.property.name === 'get' && /^String/.test(n.arguments[0]?.type) ? [held(get.object), n.arguments[0].value]
       : n.type === 'MemberExpression' && !n.computed ? [bare(n.object).property?.name === 'var' ? held(bare(n.object).object) : held(n.object), n.property.name] : [];
-    const at = from?.k === 'ctx' ? from.vars : from?.k === 'obj' ? from.props : null;
+    const at = from?.k === 'ctx' ? from.vars : from?.k === 'freq' ? from.c.vars : from?.k === 'obj' ? from.props : null;
     return at?.get(key) === v ? (w) => this.put(at, key, w) : null;
   }
 
@@ -1097,6 +1097,7 @@ export class Evaluator {
     return late;
   }
   awaited(v) {
+    for (const a of alts(settled(v))) if (a.v.k === 'app') this.fw.waited?.(a.v, this);
     if (v.k === 'any') {
       if (!v.alts.some((a) => a.v.k === 'p')) { return v; }
       const out = [];
