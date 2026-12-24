@@ -33,7 +33,7 @@
 // never the whole script or line: other inline assignments may be secrets.
 
 import { notReadFindings } from '../lib/route-frameworks.js';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join, posix } from 'node:path';
 import { walk, within } from '../lib/env.js';
 import { OUTPUT_DIRS, projectOf } from '../lib/refs.js';
@@ -46,7 +46,7 @@ import { apps } from '../lib/app/index.js';
 import { given, itsOwn, ownError, raisedTexts, throwsOf, tryAround, tryAt, wrappers } from '../lib/app/caught.js';
 import { parseText } from '../lib/parse.js';
 import { checked } from '../lib/extension.js';
-import { frameworkAt, weigh } from '../lib/app/weigh.js';
+import { frameworkAt, NAMES, weigh } from '../lib/app/weigh.js';
 
 export const CHECKS = ['error-detail', 'debug-mode', 'secret-in-log'];
 export const META = {
@@ -79,7 +79,7 @@ export function run(root) {
     const key = `${check}|${file}`;
     counts[key] = (counts[key] ?? 0) + 1;
     const locations = [{ file, line: loc.line, ...(loc.column ? { column: loc.column } : {}) }];
-    findings.push(weigh(check === 'error-detail' ? frameworkAt(root, file) : null, finding({
+    findings.push(weigh(check === 'error-detail' ? frameworkAt(root, file) ?? (doubt && NAMES[found.used[0]]) : null, finding({
       specialist: 'kerckhoffs', check, severity: 'warning',
       fingerprint: fingerprint(check, file, String(counts[key])),
       message, floor: 'security', detection: [detection], rules: [m.rule], where: { locations },
@@ -94,7 +94,11 @@ export function run(root) {
       try { tokens = tokenize(text, { jsx: true }); } catch { notes.push(`${file}: not read as JavaScript (${e.message})`); return; }
     }
     const apart = /['"](?:express|koa|next|restify|polka)[/'"]/.test(text);
-    errorDetail(file, tokens, push, followed.get(file), apart ? null : read?.get(file)?.program ?? beside(root, found, file, text), !!found.ev);
+    const loaded = read?.get(file)?.program;
+    const these = !loaded && /catch/.test(text) && ofThese(root, found, file);
+    let program = apart ? null : loaded;
+    if (these && !apart) try { program = parseText(file, text); } catch { program = null; }
+    if (!these || !isBundle(file, text)) errorDetail(file, tokens, push, followed.get(file), program, !!found.ev);
     secretInLog(file, tokens, push);
     for (let i = 0; i < tokens.length; i++) {
       if (isName(tokens[i], 'errorhandler') && isPunct(tokens[i + 1], '(') && isPunct(tokens[i - 1], '(') && isName(tokens[i - 2], 'use')) {
@@ -106,20 +110,35 @@ export function run(root) {
   });
   debugConfig(root, push, gaps);
   for (const l of leaks) sayLeak(push, l.at, l.verb, l.leak, l.doubt);
+  // An app kept both as source and as what it compiles to: said once.
+  const said = new Set(findings.filter((f) => f.check === 'error-detail').map((f) => f.where.locations[0].file));
+  const again = new Set([...said].filter((file) => sourcesOf(root, file).some((q) => [...said].filter((f) => f !== file && `/${f}`.endsWith(`/${q}`)).length === 1) && ofThese(root, found, file)));
+  if (again.size) findings.splice(0, findings.length, ...findings.filter((f) => f.check !== 'error-detail' || !again.has(f.where.locations[0].file)));
   const meta = { ...META['error-detail'], strength: 'SHOULD' };
   findings.push(...judgeApps(root, 'error-detail', meta, 'whether they send a caught error back', (r, unknown) => { if (r.trace.opaque) unknown(r.trace.opaque); }));
   findings.push(...notReadFindings(root, 'error-detail', meta, 'errors its routes send back other than through json(), send(), end() or new Response()'));
   return { findings, run: { notes }, incomplete: gaps };
 }
 
-// A file no app was seen to load, in a project of Hono or Fastify and not of
-// another framework, which is read as it always was.
-function beside(root, found, file, text) {
-  if (!found.ev || !/catch/.test(text)) return null;
-  const dir = projectOf(root, file);
-  const pkg = dir && found.modules.read(dir === '.' ? 'package.json' : `${dir}/package.json`, JSON.parse);
-  if (!pkg || ['express', 'koa', 'next', 'restify', 'polka'].some((n) => pkg.dependencies?.[n] || pkg.devDependencies?.[n] || pkg.peerDependencies?.[n])) return null;
-  try { return parseText(file, text); } catch { return null; }
+// Whether a file is in a project of Hono or Fastify and of no other framework,
+// whose files are read as they always were.
+const ELSE = ['express', 'koa', 'next', 'restify', 'polka'];
+function ofThese(root, found, file) {
+  if (!found.ev) return false;
+  for (let dir = projectOf(root, file); dir; dir = dir === '.' ? null : posix.dirname(dir)) {
+    const pkg = found.modules.read(dir === '.' ? 'package.json' : `${dir}/package.json`, JSON.parse);
+    if (pkg && ELSE.some((n) => pkg.dependencies?.[n] || pkg.devDependencies?.[n] || pkg.peerDependencies?.[n])) return false;
+  }
+  return true;
+}
+// Built for a browser: what a minifier leaves has next to no lines.
+const isBundle = (file, text) => /\.[cm]?js$/.test(file) && text.length > 2000 && text.length / text.split('\n').length > 400;
+// The sources a compiled file was made from, by the map beside it. The output
+// is often moved after it is built, so only how a source's path ends is sure.
+function sourcesOf(root, file) {
+  const map = join(root, `${file}.map`);
+  if (!/\.[cm]?js$/.test(file) || !existsSync(map) || !within(root, map)) return [];
+  try { const { sources, sourceRoot = '' } = JSON.parse(decode(readFileSync(map))); return (sources ?? []).map((q) => posix.join(sourceRoot, q).replace(/^(?:\.\.?\/)+/, '')).filter((q) => q.includes('/')); } catch { return []; }
 }
 
 const DEV = /^(?:dev|development|test|local|debug|staging|preview)$/i;
