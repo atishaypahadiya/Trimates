@@ -327,7 +327,11 @@ async function fixOnCopy(part: PartResult, located: Located[], report: string, c
       if (r.error) return { error: `${fixing.name} could not be run: ${r.error}` };
       if (r.stopped) return { error: `${fixing.name} was stopped` };
       if (r.timedOut) return { error: `${fixing.name} did not finish within ${Math.round(timeoutMs / 1000)}s` };
-      if (r.code !== 0) return { error: `${fixing.name} ended with exit ${r.code ?? '?'}` };
+      if (r.code !== 0) {
+        // An agent says why it stopped on its last lines, such as "Not logged in"; the exit code alone says nothing.
+        const said = oneLine(r.lines.filter((l) => l.trim()).slice(-2).join(' ')).slice(0, 200);
+        return { error: `${fixing.name} ended with exit ${r.code ?? '?'}${said ? `: ${said}` : ''}` };
+      }
       return { done: true };
     },
     async commit(message) {

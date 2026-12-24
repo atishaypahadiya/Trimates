@@ -833,6 +833,13 @@ describe('start_run fixing what it proves', { timeout: 60_000 }, () => {
     expect(records(project)).toEqual([]);
   });
 
+  it('says what the agent said when it ends with an error, such as not being signed in', async () => {
+    const { ctx } = fixSetup({ lines: ['Not logged in · Please run /login'], exit: 1 });
+    const { outcome, forModel } = await start(ctx, { inspectors: ['kerckhoffs'], fix: true });
+    expect(outcome.run!.parts[0]!.findings.map((f) => f.fix?.state)).toEqual(['open']);
+    expect(forModel).toContain('Claude Code ended with exit 1: Not logged in · Please run /login');
+  });
+
   it('leaves open a fix that silences the probe by blanking the page, and says the page changed', async () => {
     const blank = { file: 'server.js', text: `// blank\n${HEADER_SET}` };
     const { ctx, project } = fixSetup({ fixes: { 'csp-missing': [blank, blank, blank] } });
