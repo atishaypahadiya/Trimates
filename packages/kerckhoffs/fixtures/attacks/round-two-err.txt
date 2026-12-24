@@ -1460,3 +1460,97 @@ export async function run() {
     await failures.send({ why: String(error) })
   }
 }
+@@ app s-refused-in-the-words-of-a-schema | silent
+@@ file package.json
+{
+ "name": "s-refused-in-the-words-of-a-schema",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "pg": "8.13.0",
+  "zod": "3.23.0"
+ }
+}
+@@ file src/index.ts
+import { Hono, type Context } from 'hono'
+import { BatchRefused, relabel } from './relabel'
+const app = new Hono()
+app.get('/', (c) => c.text('ok'))
+export async function patchCrates(c: Context) {
+  try {
+    return c.json(await relabel(await c.req.json()))
+  } catch (err) {
+    if (err instanceof BatchRefused) return c.json({ error: err.message }, 400)
+    return c.json({ error: 'Not relabelled' }, 500)
+  }
+}
+export default app
+@@ file src/relabel.ts
+import { Pool } from 'pg'
+import { z } from 'zod'
+const db = new Pool()
+const Batch = z.object({ ids: z.array(z.string().max(40)).max(50), label: z.string().max(80) })
+const GONE = { error: 'That label was deleted', code: 'GONE' } as const
+export class BatchRefused extends Error {
+  constructor(message: string, readonly status: 400 | 409 = 400) {
+    super(message)
+    this.name = 'BatchRefused'
+  }
+}
+export async function relabel(given: unknown) {
+  const parsed = Batch.safeParse(given)
+  if (!parsed.success) throw new BatchRefused(parsed.error.issues[0]?.message ?? 'Not a batch')
+  if (parsed.data.label === GONE.error) throw new BatchRefused(GONE.error)
+  try {
+    await db.query('select 1 from crates where label = $1 limit 1', [parsed.data.label])
+  } catch (err) {
+    throw new BatchRefused('The crates could not be relabelled')
+  }
+  return { ok: true }
+}
+@@ app h-refused-in-the-words-of-a-schema-and-of-the-database | error-detail, problem
+@@ file package.json
+{
+ "name": "h-refused-in-the-words-of-a-schema-and-of-the-database",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "pg": "8.13.0",
+  "zod": "3.23.0"
+ }
+}
+@@ file src/index.ts
+import { Hono, type Context } from 'hono'
+import { BatchRefused, relabel } from './relabel'
+const app = new Hono()
+app.get('/', (c) => c.text('ok'))
+export async function patchCrates(c: Context) {
+  try {
+    return c.json(await relabel(await c.req.json()))
+  } catch (err) {
+    if (err instanceof BatchRefused) return c.json({ error: err.message }, 400)
+    return c.json({ error: 'Not relabelled' }, 500)
+  }
+}
+export default app
+@@ file src/relabel.ts
+import { Pool } from 'pg'
+import { z } from 'zod'
+const db = new Pool()
+const Batch = z.object({ ids: z.array(z.string().max(40)).max(50), label: z.string().max(80) })
+export class BatchRefused extends Error {
+  constructor(message: string, readonly status: 400 | 409 = 400) {
+    super(message)
+    this.name = 'BatchRefused'
+  }
+}
+export async function relabel(given: unknown) {
+  const parsed = Batch.safeParse(given)
+  if (!parsed.success) throw new BatchRefused(parsed.error.issues[0]?.message ?? 'Not a batch')
+  try {
+    await db.query('select 1 from crates where label = $1 limit 1', [parsed.data.label])
+  } catch (err) {
+    throw new BatchRefused(err.message)
+  }
+  return { ok: true }
+}

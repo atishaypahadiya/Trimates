@@ -23,7 +23,7 @@ const leaves = (n) => LEAVES.has(n?.type) || n?.type === 'BlockStatement' && LEA
 export function wrappers(programs) {
   const sites = [];
   for (const p of programs) some(p, (n) => {
-    if (n.type === 'NewExpression' && n.callee.type === 'Identifier' && !BUILT_IN.test(n.callee.name) && n.arguments.some((a) => some(a, (w) => w.type === 'MemberExpression' && w.property.name === 'message' || w.type === 'CallExpression' && w.callee.name === 'String' || w.type === 'Identifier' && /^(?:e|err|error|cause|ex)$/.test(w.name)))) sites.push({ p, n });
+    if (n.type === 'NewExpression' && n.callee.type === 'Identifier' && !BUILT_IN.test(n.callee.name) && n.arguments.some((a) => some(a, (w) => w.type === 'MemberExpression' && w.property.name === 'message' && !ofInput(w) || w.type === 'CallExpression' && w.callee.name === 'String' || w.type === 'Identifier' && /^(?:e|err|error|cause|ex)$/.test(w.name)))) sites.push({ p, n });
     return false;
   });
   // if (err instanceof BadAddress) throw new Refused(err.message): the text is
@@ -107,11 +107,14 @@ const ERR = /^(?:e|err|error|cause|ex)$/;
 
 // A caught error's text among what something is made with; { cause: err } is
 // kept with it and is not its text.
+// parsed.error.issues[0]?.message: what a schema says of the caller's own input.
+const ofInput = (n) => { const at = isMember(n) && nameIn(n) === 'message' ? bare(n.object) : null; return !!at && isMember(at) && at.computed && isMember(bare(at.object)) && /^(?:issues|errors)$/.test(nameIn(bare(at.object)) ?? ''); };
 const carries = (n, held, named = ERR) => {
   const t = bare(n);
   const has = (k) => carries(k, held, named);
   if (!t || isFn(t)) return false;
-  if (isMember(t)) return named === ERR && ['message', 'stack', 'error', 'reason'].includes(nameIn(t)) || has(t.object) && !/^(?:code|name|status|statusCode|length)$/.test(nameIn(t) ?? '');
+  if (ofInput(t)) return false;
+  if (isMember(t)) return named === ERR && ['message', 'stack'].includes(nameIn(t)) || has(t.object) && !/^(?:code|name|status|statusCode|length)$/.test(nameIn(t) ?? '');
   if (t.type === 'Identifier') return named.test(t.name) || held.has(t.name);
   if (t.type === 'ObjectProperty') return !['cause', 'originalError'].includes(t.key.name) && has(t.value);
   if (t.type === 'BinaryExpression' && t.operator === 'instanceof') return false;
