@@ -226,7 +226,7 @@ export const UNDER_THE_REPORT =
   'The user already sees the report Trimates drew of this run, finding by finding: do not repeat it. Under it, say at most three sentences: what changed for the app, and the one thing to look at next. No counts, no list of findings, no branch name. Never call a finding confirmed that the run did not prove, and never call a scan full when checks did not run.';
 function forModel(plan: RunPlan, parts: PartResult[], said: Map<Inspector, string>, notes: string[]): string {
   return [
-    `Report-only run on ${plan.scope}, read-only.${plan.leftOut ? ` Left out: ${plan.leftOut}.` : ''}`,
+    `${plan.fix ? `Fix run on ${plan.scope}: fixes go on a branch of the run's own, not into the folder.` : `Report-only run on ${plan.scope}, read-only.`}${plan.leftOut ? ` Left out: ${plan.leftOut}.` : ''}`,
     ...parts.map((p) => (p.couldntTest ? `${INSPECTORS[p.inspector].name} couldn't test: ${p.couldntTest}` : said.get(p.inspector)!)),
     ...parts.flatMap((p) => proofFor(p) ?? []),
     ...notes,

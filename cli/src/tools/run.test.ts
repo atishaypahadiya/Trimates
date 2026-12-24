@@ -779,6 +779,8 @@ describe('start_run fixing what it proves', { timeout: 60_000 }, () => {
     const steps: string[] = [];
     ctx.progress = (u) => (phases.push(u.run.phase), u.run.step && steps.push(`${u.run.phase} ${u.run.step}`));
     const { outcome, forModel } = await start(ctx, { inspectors: ['kerckhoffs'], fix: true });
+    expect(forModel).toMatch(/^Fix run on \S+: fixes go on a branch of the run's own, not into the folder\./);
+    expect(forModel).not.toContain('Report-only');
     expect(steps).toEqual(['prove probing', 'fix checking the fix']);
     // What the report needs beyond the parts reaches the screen.
     expect(outcome.run!.compared).toEqual({ compared: 1, left: [], signIn: false, pages: true, files: { checked: 0, before: 0, unchecked: 0 } });
