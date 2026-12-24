@@ -465,6 +465,8 @@ function readOp(v) {
   if (links.filter((l) => l.name === 'where' && l.args).length > 1 && links.some((l) => /^drizzle-orm/.test(l.v.ext?.spec ?? ''))) { const last = links.findLastIndex((l) => l.name === 'where'); links = links.filter((l, i) => l.name !== 'where' || i === last); }
   const names = links.map((l) => l.name ?? '');
   if (names.some((n) => HASHES.test(n))) return null;
+  // A database in memory, made for this one request.
+  if (links[0].v.fresh && ((q) => isStr(q) && q.v === ':memory:')(settled(links[0].args?.[0] ?? con0))) return null;
   const from = links[0].v.from;
   const spec = links.map((l) => l.v.ext?.spec).find(Boolean) ?? (from ? specOf(from) : null);
   if (/dynamodb/.test(spec ?? '')) { const c = command(v, links, spec); if (c) return c; }
@@ -775,7 +777,7 @@ function readLimiter(v) {
   const known = shield || LIMITS.test(spec ?? '') && /^(?:limit|consume|blockUntilReady|penalty|getRemaining)$/.test(last.name ?? '');
   // A Durable Object kept for one address or one account.
   const own = v.recv?.k === 'x' ? links.flatMap((l) => (/^(?:getByName|idFromName)$/.test(l.name ?? '') ? l.args ?? [] : l.name === 'get' ? (l.args ?? []).filter((a) => a.name === 'idFromName').flatMap((a) => a.args ?? []) : []))[0] : null;
-  const gate = !!links[0].v.env && last.name === 'fetch' && !!own && !!find(own, (w) => !!w.peer || w.src?.in === 'header' && /ip$|forwarded/.test(w.src.path[0] ?? ''));
+  const gate = !!links[0].v.env && last.name === 'fetch' && !!own && links.slice(0, -1).some((l) => limits(l.name ?? '')) || !!links[0].v.env && last.name === 'fetch' && !!own && !!find(own, (w) => !!w.peer || w.src?.in === 'header' && /ip$|forwarded/.test(w.src.path[0] ?? ''));
   // A binding of Cloudflare's own: env.ANY_NAME.limit({ key }).
   const bound = !!v.recv?.recv?.env && last.name === 'limit';
   const named = !DB.test(spec ?? '') && links.slice(0, -1).some((l) => limits(l.name ?? '') && !(last.name === 'get' && /(?:kv|store|cache|redis|db)$/i.test(l.name))) && TAKES.test(last.name ?? '');

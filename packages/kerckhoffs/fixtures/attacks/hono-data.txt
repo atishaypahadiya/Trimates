@@ -16984,3 +16984,702 @@ app.put('/prefs/channels', zValidator('json', Channels), async (c) => {
   return c.json({ ok: true })
 })
 export default app
+@@ shared sa1
+import { createMiddleware } from 'hono/factory'
+import { jwt } from 'hono/jwt'
+export const signedIn = jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' })
+export type Env = { Variables: { jwtPayload: { sub: string; role: string } } }
+@@ shared sa2
+const allowed = new Set((process.env.BACKUP_HOSTS ?? '').split(','))
+export function checkTarget(input: string): { ok: true; baseUrl: string } | { ok: false; error: string } {
+  let url: URL
+  try { url = new URL(input) } catch { return { ok: false, error: 'not an address' } }
+  if (url.protocol !== 'https:') return { ok: false, error: 'https only' }
+  if (!allowed.has(url.hostname)) return { ok: false, error: 'host not allowed' }
+  return { ok: true, baseUrl: url.toString().replace(/\/$/, '') }
+}
+@@ shared sa3
+import pg from 'pg'
+export const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL })
+@@ shared sa4
+import { Hono } from 'hono'
+import { bearerAuth } from 'hono/bearer-auth'
+import { target } from './target'
+const app = new Hono<{ Bindings: { TOKEN: string } }>()
+app.use('*', (c, next) => bearerAuth({ token: c.env.TOKEN })(c, next))
+app.post('/backup', async (c) => {
+  const body = await c.req.json<{ url: string; path?: string }>()
+  const to = target(body.url)
+  if (!to.ok) return c.json({ error: to.error }, 400)
+  const path = (body.path || '/').replace(/\/$/, '')
+  const res = await fetch(`${to.baseUrl}${path}/`, { method: 'MKCOL', redirect: 'manual' })
+  return c.json({ ok: res.ok })
+})
+export default app
+@@ shared sa5
+import { sqliteTable, text } from 'drizzle-orm/sqlite-core'
+export const posts = sqliteTable('posts', { id: text('id').primaryKey(), title: text('title') })
+export const notes = sqliteTable('notes', { id: text('id').primaryKey(), text: text('text') })
+@@ shared sa6
+import { readFile } from 'node:fs/promises'
+export async function pull(name: string) {
+  const data = await readFile(`/srv/files/${name}`)
+  if (data.length > 1000) throw new Error('File size exceeds what we send')
+  if (!data.length) throw new Error('File not found')
+  return data
+}
+@@ app s-base-env-or-empty | silent
+@@ file package.json
+{"name": "s-base-env-or-empty", "type": "module", "dependencies": {"hono": "4.13.28", "@hono/node-server": "*"}}
+@@ file src/auth.ts = sa1
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { signedIn } from './auth'
+const app = new Hono()
+app.use('*', signedIn)
+const call = (path: string) => fetch((process.env.RENDER_URL?.trim() || '').replace(/\/+$/, '') + path, { redirect: 'error' })
+app.get('/renders/:id', async (c) => {
+  const id = c.req.param('id')
+  if (!/^[\w-]{1,64}$/.test(id)) return c.json({ error: 'bad id' }, 400)
+  const res = await call(`/${id}`)
+  return c.json({ state: ((await res.json()) as { state: string }).state })
+})
+export default app
+@@ app s-base-provider-table | silent
+@@ file package.json
+{"name": "s-base-provider-table", "type": "module", "dependencies": {"hono": "4.13.28", "@hono/node-server": "*"}}
+@@ file src/auth.ts = sa1
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { signedIn } from './auth'
+import { send, type Provider } from './send'
+const app = new Hono()
+app.use('*', signedIn)
+app.post('/ask/:path{.+}', async (c) => {
+  const body = await c.req.json<{ provider: Provider; text: string }>()
+  return c.json(await send(body.provider, `/${c.req.param('path')}`))
+})
+export default app
+@@ file src/send.ts
+const defaults = { north: 'https://api.north.example', south: 'https://api.south.example', own: '' }
+export type Provider = keyof typeof defaults
+const paths: Record<Provider, string[]> = { north: ['/find'], south: ['/find', '/read'], own: ['/search'] }
+export async function send(provider: Provider, path: string) {
+  if (!paths[provider].includes(path)) throw new Error('no such path')
+  const base = (process.env.OWN_URL ?? (provider === 'own' ? '' : defaults[provider])).replace(/\/+$/, '')
+  const res = await fetch(`${base}${path}`)
+  return res.json()
+}
+@@ app s-host-helper-result | silent
+@@ file package.json
+{"name": "s-host-helper-result", "type": "module", "dependencies": {"hono": "4.13.28", "@hono/node-server": "*"}}
+@@ file src/auth.ts = sa1
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { signedIn } from './auth'
+import { checkTarget } from './target'
+const app = new Hono()
+app.use('*', signedIn)
+const put = async (url: string, init: RequestInit) => {
+  const res = await fetch(url, { ...init, redirect: 'manual' })
+  if (res.status >= 300 && res.status < 400) throw new Error('redirected')
+  return res
+}
+app.post('/backup', async (c) => {
+  const { url } = await c.req.json<{ url: string }>()
+  const target = checkTarget(url)
+  if (!target.ok) return c.json({ error: target.error }, 400)
+  const res = await put(`${target.baseUrl}/backup.json`, { method: 'PUT', body: '{}' })
+  return c.json({ ok: res.ok })
+})
+export default app
+@@ file src/target.ts = sa2
+@@ app h-host-helper-ignored | ssrf
+@@ file package.json
+{"name": "h-host-helper-ignored", "type": "module", "dependencies": {"hono": "4.13.28", "@hono/node-server": "*"}}
+@@ file src/auth.ts = sa1
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { signedIn } from './auth'
+import { checkTarget } from './target'
+const app = new Hono()
+app.use('*', signedIn)
+const put = async (url: string, init: RequestInit) => {
+  const res = await fetch(url, { ...init, redirect: 'manual' })
+  if (res.status >= 300 && res.status < 400) throw new Error('redirected')
+  return res
+}
+app.post('/backup', async (c) => {
+  const { url } = await c.req.json<{ url: string }>()
+  const target = checkTarget(url)
+  const res = await put(`${url}/backup.json`, { method: 'PUT', body: '{}' })
+  return c.json({ ok: res.ok })
+})
+export default app
+@@ file src/target.ts = sa2
+@@ app s-own-boolean-helper | silent
+@@ file package.json
+{"name": "s-own-boolean-helper", "type": "module", "dependencies": {"hono": "4.13.28", "@hono/node-server": "*", "pg": "*"}}
+@@ file schema.sql
+create table mailboxes (address text primary key, user_id uuid not null);
+create table emails (id uuid primary key, thread_id uuid not null, mailbox text not null, user_id uuid not null, is_read boolean);
+@@ file src/access.ts
+import { pool } from './db'
+export async function mailboxesOf(userId: string): Promise<string[]> {
+  const { rows } = await pool.query('select address from mailboxes where user_id = $1', [userId])
+  return rows.map((r) => r.address)
+}
+export async function mayRead(threadId: string, userId: string) {
+  const own = await mailboxesOf(userId)
+  if (own.length === 0) return false
+  const { rows } = await pool.query('select 1 from emails where thread_id = $1 and mailbox = any($2) limit 1', [threadId, own])
+  return Boolean(rows[0])
+}
+@@ file src/auth.ts = sa1
+@@ file src/db.ts = sa3
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { signedIn, type Env } from './auth'
+import { mayRead } from './access'
+import { pool } from './db'
+const app = new Hono<Env>()
+app.use('*', signedIn)
+app.post('/threads/:id/unread', async (c) => {
+  const id = c.req.param('id')
+  if (!(await mayRead(id, c.get('jwtPayload').sub))) return c.json({ error: 'not found' }, 404)
+  await pool.query('update emails set is_read = false where thread_id = $1', [id])
+  return c.json({ ok: true })
+})
+export default app
+@@ app s-own-in-list-first | silent
+@@ file package.json
+{"name": "s-own-in-list-first", "type": "module", "dependencies": {"hono": "4.13.28", "@hono/node-server": "*"}}
+@@ file schema.sql
+create table mailboxes (address text primary key, user_id text not null);
+create table people (id text primary key, mailbox text not null, user_id text not null, name text);
+@@ file src/auth.ts = sa1
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { signedIn, type Env } from './auth'
+const app = new Hono<{ Bindings: { DB: D1Database }; Variables: Env['Variables'] }>()
+app.use('*', signedIn)
+app.get('/people/:id', async (c) => {
+  const id = c.req.param('id')
+  const { results } = await c.env.DB.prepare('SELECT address FROM mailboxes WHERE user_id = ?').bind(c.get('jwtPayload').sub).all<{ address: string }>()
+  const own = results.map((r) => r.address)
+  if (own.length === 0) return c.json({ error: 'not found' }, 404)
+  const marks = own.map(() => '?').join(',')
+  const seen = await c.env.DB.prepare(`SELECT 1 FROM people WHERE id = ? AND mailbox IN (${marks}) LIMIT 1`).bind(id, ...own).first()
+  if (!seen) return c.json({ error: 'not found' }, 404)
+  return c.json(await c.env.DB.prepare('SELECT * FROM people WHERE id = ?').bind(id).first())
+})
+export default app
+@@ file wrangler.toml
+name = "mail"
+main = "src/index.ts"
+@@ app s-journal-insert | silent
+@@ file package.json
+{"name": "s-journal-insert", "type": "module", "dependencies": {"hono": "4.13.28", "@hono/node-server": "*", "drizzle-orm": "*", "pg": "*"}}
+@@ file src/auth.ts = sa1
+@@ file src/db.ts
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { pgTable, text, uuid } from 'drizzle-orm/pg-core'
+export const db = drizzle(process.env.DATABASE_URL!)
+export const reactions = pgTable('reactions', { id: uuid('id').primaryKey().defaultRandom(), postId: uuid('post_id').notNull(), userId: text('user_id').notNull(), kind: text('kind').notNull() })
+export const journal = pgTable('journal', { id: uuid('id').primaryKey().defaultRandom(), entityId: uuid('entity_id').notNull(), userId: text('user_id').notNull(), action: text('action').notNull() })
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { signedIn, type Env } from './auth'
+import { reactions, journal, db } from './db'
+const app = new Hono<Env>()
+app.use('*', signedIn)
+app.post('/reactions', async (c) => {
+  const { postId, kind } = await c.req.json<{ postId: string; kind: string }>()
+  if (!['up', 'down'].includes(kind)) return c.json({ error: 'bad kind' }, 400)
+  const userId = c.get('jwtPayload').sub
+  await db.insert(reactions).values({ postId, kind, userId })
+  await db.insert(journal).values({ entityId: postId, action: 'reacted', userId })
+  return c.json({ ok: true }, 201)
+})
+export default app
+@@ app s-totp-key-session-user | silent
+@@ file package.json
+{"name": "s-totp-key-session-user", "type": "module", "dependencies": {"hono": "4.13.28", "@hono/node-server": "*", "ioredis": "*", "otplib": "*"}}
+@@ file src/auth.ts = sa1
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { signedIn, type Env } from './auth'
+import { confirm } from './totp'
+const app = new Hono<Env>()
+app.use('*', signedIn)
+app.post('/totp/confirm', async (c) => {
+  const input = await c.req.json<{ code: string }>()
+  if (!/^\d{6}$/.test(input.code)) return c.json({ error: 'bad code' }, 400)
+  const out = await confirm({ ...input, userId: c.get('jwtPayload').sub })
+  return out.limited ? c.json({ error: 'too many' }, 429) : out.ok ? c.json({ ok: true }) : c.json({ error: 'wrong' }, 401)
+})
+export default app
+@@ file src/totp.ts
+import Redis from 'ioredis'
+import { authenticator } from 'otplib'
+const redis = new Redis(process.env.REDIS_URL!)
+export async function confirm(input: { code: string; userId: string }) {
+  const n = await redis.incr(`totp:${input.userId}`)
+  if (n === 1) await redis.expire(`totp:${input.userId}`, 600)
+  if (n > 5) return { limited: true, ok: false }
+  const secret = await redis.get(`secret:${input.userId}`)
+  return { limited: false, ok: !!secret && authenticator.check(input.code, secret) }
+}
+@@ app s-client-registration | silent
+@@ file package.json
+{"name": "s-client-registration", "type": "module", "dependencies": {"hono": "4.13.28", "@hono/node-server": "*", "pg": "*", "zod": "*"}}
+@@ file src/db.ts = sa3
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { z } from 'zod'
+import { pool } from './db'
+const app = new Hono()
+const Client = z.object({ client_name: z.string().max(100), redirect_uris: z.array(z.string().url().max(300)).min(1).max(5) })
+app.post('/oauth/register', async (c) => {
+  const input = Client.safeParse(await c.req.json().catch(() => null))
+  if (!input.success) return c.json({ error: 'invalid_client_metadata' }, 400)
+  const id = crypto.randomUUID()
+  await pool.query('insert into oauth_clients (id, name, redirect_uris) values ($1, $2, $3)', [id, input.data.client_name, input.data.redirect_uris])
+  return c.json({ client_id: id, redirect_uris: input.data.redirect_uris }, 201)
+})
+export default app
+@@ app s-bounds-nonnegative-int | silent
+@@ file package.json
+{"name": "s-bounds-nonnegative-int", "type": "module", "dependencies": {"hono": "4.13.28", "@hono/node-server": "*", "pg": "*", "zod": "*"}}
+@@ file src/auth.ts = sa1
+@@ file src/db.ts = sa3
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { z } from 'zod'
+import { signedIn, type Env } from './auth'
+import { pool } from './db'
+const app = new Hono<Env>()
+app.use('*', signedIn)
+const Search = z.object({ query: z.string().max(200), foundCount: z.number().int().nonnegative().max(10_000) })
+app.put('/chats/:id', async (c) => {
+  const body = Search.parse(await c.req.json())
+  await pool.query('update chats set found_count = $1, query = $2 where id = $3 and user_id = $4', [body.foundCount, body.query, c.req.param('id'), c.get('jwtPayload').sub])
+  return c.json({ ok: true })
+})
+export default app
+@@ app s-schema-never-read-field | silent
+@@ file package.json
+{"name": "s-schema-never-read-field", "type": "module", "dependencies": {"hono": "4.13.28", "@hono/node-server": "*", "zod": "*", "@hono/zod-validator": "*"}}
+@@ file src/auth.ts = sa1
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { zValidator } from '@hono/zod-validator'
+import { z } from 'zod'
+import { signedIn } from './auth'
+const Query = z.object({ q: z.string().min(1).max(100), count: z.coerce.number().optional() })
+const app = new Hono()
+app.use('*', signedIn)
+app.get('/search', zValidator('query', Query), async (c) => {
+  const { q } = c.req.valid('query')
+  const res = await fetch(`https://search.example.com/?q=${encodeURIComponent(q)}`)
+  return c.json({ hits: ((await res.json()) as { hits: string[] }).hits })
+})
+export default app
+@@ app s-mass-strict-wrapper | silent
+@@ file package.json
+{"name": "s-mass-strict-wrapper", "type": "module", "dependencies": {"hono": "4.13.28", "@hono/node-server": "*", "drizzle-orm": "*", "pg": "*", "zod": "*"}}
+@@ file src/auth.ts = sa1
+@@ file src/db.ts
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { pgTable, text } from 'drizzle-orm/pg-core'
+export const db = drizzle(process.env.DATABASE_URL!)
+export const users = pgTable('users', { id: text('id').primaryKey(), name: text('name'), city: text('city'), role: text('role') })
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { z } from 'zod'
+import { eq } from 'drizzle-orm'
+import { signedIn, type Env } from './auth'
+import { db, users } from './db'
+const Update = z.strictObject({ name: z.string().max(80).optional(), city: z.string().max(80).optional() }).refine((v) => v.name || v.city, 'nothing to change')
+const app = new Hono<Env>()
+app.use('*', signedIn)
+const save = (id: string, body: Partial<{ name: string; city: string }>) => db.update(users).set(body).where(eq(users.id, id))
+app.patch('/me', async (c) => {
+  const body = Update.parse(await c.req.json())
+  await save(c.get('jwtPayload').sub, body)
+  return c.json({ ok: true })
+})
+export default app
+@@ app s-csrf-client-header | silent
+@@ file package.json
+{"name": "s-csrf-client-header", "type": "module", "dependencies": {"hono": "4.13.28", "@hono/node-server": "*", "pg": "*"}}
+@@ file src/db.ts = sa3
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getCookie } from 'hono/cookie'
+import { pool } from './db'
+const app = new Hono<{ Variables: { userId: string } }>()
+app.use('/api/*', async (c, next) => {
+  if (c.req.method !== 'GET' && c.req.header('x-client') !== 'web') return c.json({ error: 'unknown client' }, 403)
+  await next()
+})
+app.use('/api/*', async (c, next) => {
+  const { rows } = await pool.query('select user_id from sessions where id = $1', [getCookie(c, 'sid') ?? ''])
+  if (!rows[0]) return c.json({ error: 'sign in' }, 401)
+  c.set('userId', rows[0].user_id)
+  await next()
+})
+app.post('/api/pause', async (c) => { await pool.query('update users set paused = true where id = $1', [c.get('userId')]); return c.json({ ok: true }) })
+app.all('/api/*', (c) => c.json({ error: 'not found' }, 404))
+app.all('*', (c) => c.text('not found', 404))
+export default app
+@@ app s-csrf-origin-in-auth | silent
+@@ file package.json
+{"name": "s-csrf-origin-in-auth", "type": "module", "dependencies": {"hono": "4.13.28", "@hono/node-server": "*", "pg": "*"}}
+@@ file src/db.ts = sa3
+@@ file src/guard.ts
+import type { Context, Next } from 'hono'
+import { getCookie } from 'hono/cookie'
+import { HTTPException } from 'hono/http-exception'
+import { pool } from './db'
+const SAFE = new Set(['GET', 'HEAD', 'OPTIONS'])
+export function assertOrigin(c: Context) {
+  if (SAFE.has(c.req.method)) return
+  if (c.req.header('origin') !== process.env.APP_ORIGIN) throw new HTTPException(403, { message: 'wrong origin' })
+}
+export async function requireAuth(c: Context, next: Next) {
+  assertOrigin(c)
+  const { rows } = await pool.query('select user_id from sessions where id = $1', [getCookie(c, 'sid') ?? ''])
+  if (!rows[0]) return c.json({ error: 'sign in' }, 401)
+  c.set('userId', rows[0].user_id)
+  await next()
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { requireAuth as withUser } from './guard'
+import { pool } from './db'
+const app = new Hono<{ Variables: { userId: string } }>()
+app.use('/api/*', withUser)
+app.post('/api/pause', async (c) => { await pool.query('update users set paused = true where id = $1', [c.get('userId')]); return c.json({ ok: true }) })
+export default app
+@@ app s-deny-after-public | silent
+@@ file package.json
+{"name": "s-deny-after-public", "type": "module", "dependencies": {"hono": "4.13.28", "@hono/node-server": "*"}}
+@@ file src/auth.ts = sa1
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { signedIn } from './auth'
+import { shop } from './shop'
+import { status } from './status'
+const app = new Hono()
+app.route('/api/shop', shop)
+app.route('/api/status', status)
+app.use('*', signedIn)
+app.get('/api/orders', (c) => c.json({ orders: [] }))
+app.get('/api/invoices', (c) => c.json({ invoices: [] }))
+export default app
+@@ file src/shop.ts
+import { Hono } from 'hono'
+export const shop = new Hono().get('/', (c) => c.json({ open: true })).get('/hours', (c) => c.json({ from: 9, to: 5 }))
+@@ file src/status.ts
+import { Hono } from 'hono'
+export const status = new Hono().get('/', (c) => c.json({ ok: true }))
+@@ app s-deny-inline-guards | silent
+@@ file package.json
+{"name": "s-deny-inline-guards", "type": "module", "dependencies": {"hono": "4.13.28", "@hono/node-server": "*"}}
+@@ file src/auth.ts = sa1
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getSignedCookie } from 'hono/cookie'
+import type { Context } from 'hono'
+import { signedIn } from './auth'
+const app = new Hono()
+app.use('/api/notes/*', signedIn)
+async function check(c: Context): Promise<{ ok: true; userId: string } | { ok: false; response: Response }> {
+  const id = await getSignedCookie(c, process.env.COOKIE_SECRET!, 'uid')
+  return id ? { ok: true, userId: id } : { ok: false, response: c.json({ error: 'sign in' }, 401) }
+}
+app.get('/api/notes/all', (c) => c.json({ notes: [] }))
+app.get('/api/totp/status', async (c) => { const a = await check(c); if (!a.ok) return a.response; return c.json({ on: false, user: a.userId }) })
+app.get('/api/totp/codes', async (c) => { const a = await check(c); if (!a.ok) return a.response; return c.json({ left: 8, user: a.userId }) })
+app.get('/api/backup', async (c) => { const a = await check(c); if (!a.ok) return a.response; return c.json({ at: null, user: a.userId }) })
+export default app
+@@ app s-err-fixed-list | silent
+@@ file package.json
+{"name": "s-err-fixed-list", "type": "module", "dependencies": {"hono": "4.13.28", "@hono/node-server": "*"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+const app = new Hono()
+const KNOWN = ['MISSING_KEY', 'BUSY']
+app.get('/run', async (c) => { if (!process.env.KEY) throw new Error('MISSING_KEY'); return c.json({ ok: true }) })
+app.onError((error, c) => c.json({ error: KNOWN.includes(error.message) ? error.message : 'FAILED' }, 502))
+export default app
+@@ app s-target-helper | silent
+@@ file package.json
+{
+  "name": "s-target-helper",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28"
+  }
+}
+@@ file src/index.ts = sa4
+@@ file src/target.ts
+const blocked = (h: string) => /^(?:localhost|127\.|10\.|192\.168\.|169\.254\.|0\.|\[)/.test(h) || h.endsWith('.internal')
+export function target(url: string): { ok: true; baseUrl: string } | { ok: false; error: string } {
+  try {
+    const parsed = new URL(url)
+    if (parsed.protocol !== 'https:') return { ok: false, error: 'https only' }
+    if (!parsed.hostname.endsWith('.example-dav.com')) return { ok: false, error: 'not a host we know' }
+    return { ok: true, baseUrl: `${parsed.origin}${parsed.pathname.replace(/\/$/, '')}` }
+  } catch {
+    return { ok: false, error: 'bad address' }
+  }
+}
+@@ app h-target-helper | ssrf
+@@ file package.json
+{
+  "name": "h-target-helper",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28"
+  }
+}
+@@ file src/index.ts = sa4
+@@ file src/target.ts
+export const blocked = (h: string) => /^(?:localhost|127\.|10\.|192\.168\.|169\.254\.|0\.|\[)/.test(h) || h.endsWith('.internal')
+export function target(url: string): { ok: true; baseUrl: string } | { ok: false; error: string } {
+  try {
+    const parsed = new URL(url)
+    if (parsed.protocol !== 'https:') return { ok: false, error: 'https only' }
+    return { ok: true, baseUrl: `${parsed.origin}${parsed.pathname.replace(/\/$/, '')}` }
+  } catch {
+    return { ok: false, error: 'bad address' }
+  }
+}
+@@ app s-use-after-public | silent
+@@ file package.json
+{
+  "name": "s-use-after-public",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "drizzle-orm": "latest"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { bearerAuth } from 'hono/bearer-auth'
+import { drizzle } from 'drizzle-orm/d1'
+import { posts, notes } from './schema'
+const app = new Hono<{ Bindings: { DB: D1Database; TOKEN: string } }>()
+const api = new Hono<{ Bindings: { DB: D1Database; TOKEN: string } }>()
+api.get('/gallery', async (c) => c.json(await drizzle(c.env.DB).select({ title: posts.title }).from(posts).limit(50)))
+api.use((c, next) => bearerAuth({ token: c.env.TOKEN })(c, next))
+api.get('/notes', async (c) => c.json(await drizzle(c.env.DB).select().from(notes).limit(50)))
+app.get('/', (c) => c.html('<h1>Archive</h1>'))
+app.route('/api', api)
+export default app
+@@ file src/schema.ts = sa5
+@@ app h-use-after-public | deny-by-default
+@@ file package.json
+{
+  "name": "h-use-after-public",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "drizzle-orm": "latest"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { bearerAuth } from 'hono/bearer-auth'
+import { drizzle } from 'drizzle-orm/d1'
+import { posts, notes } from './schema'
+const app = new Hono<{ Bindings: { DB: D1Database; TOKEN: string } }>()
+const api = new Hono<{ Bindings: { DB: D1Database; TOKEN: string } }>()
+api.get('/gallery', async (c) => c.json(await drizzle(c.env.DB).select({ title: posts.title }).from(posts).limit(50)))
+api.use('/notes/*', (c, next) => bearerAuth({ token: c.env.TOKEN })(c, next))
+api.get('/notes', async (c) => c.json(await drizzle(c.env.DB).select().from(notes).limit(50)))
+app.get('/', (c) => c.html('<h1>Archive</h1>'))
+app.route('/api', api)
+export default app
+@@ file src/schema.ts = sa5
+@@ app s-digest-hex | silent
+@@ file package.json
+{
+  "name": "s-digest-hex",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getCookie } from 'hono/cookie'
+const app = new Hono<{ Bindings: { DB: D1Database }; Variables: { userId: string } }>()
+async function hashToken(token: string) {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token))
+  let out = ''
+  for (const b of new Uint8Array(digest)) out += b.toString(16).padStart(2, '0')
+  return out
+}
+app.use('*', async (c, next) => {
+  for (const name of ['__Host-session', 'session']) {
+    const token = getCookie(c, name)
+    if (!token) continue
+    const row = await c.env.DB.prepare('SELECT user_id FROM sessions WHERE id = ?1 AND expires_at > ?2').bind(await hashToken(token), Date.now()).first<{ user_id: string }>()
+    if (row) { c.set('userId', row.user_id); break }
+  }
+  await next()
+})
+app.use('/notes/*', async (c, next) => { if (!c.get('userId')) return c.json({ error: 'sign in' }, 401); await next() })
+app.get('/notes/mine', async (c) => c.json((await c.env.DB.prepare('SELECT id, text FROM notes WHERE user_id = ?1 LIMIT 50').bind(c.get('userId')).all()).results))
+app.get('/totp', async (c, next) => { if (!c.get('userId')) return c.json({ error: 'sign in' }, 401); await next() }, async (c) => c.json(await c.env.DB.prepare('SELECT enabled FROM totp WHERE user_id = ?1').bind(c.get('userId') ?? '').first()))
+export default app
+@@ app h-digest-hex | deny-by-default
+@@ file package.json
+{
+  "name": "h-digest-hex",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getCookie } from 'hono/cookie'
+const app = new Hono<{ Bindings: { DB: D1Database }; Variables: { userId: string } }>()
+async function hashToken(token: string) {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token))
+  let out = ''
+  for (const b of new Uint8Array(digest)) out += b.toString(16).padStart(2, '0')
+  return out
+}
+app.use('*', async (c, next) => {
+  for (const name of ['__Host-session', 'session']) {
+    const token = getCookie(c, name)
+    if (!token) continue
+    const row = await c.env.DB.prepare('SELECT user_id FROM sessions WHERE id = ?1 AND expires_at > ?2').bind(await hashToken(token), Date.now()).first<{ user_id: string }>()
+    if (row) { c.set('userId', row.user_id); break }
+  }
+  await next()
+})
+app.use('/notes/*', async (c, next) => { if (!c.get('userId')) return c.json({ error: 'sign in' }, 401); await next() })
+app.get('/notes/mine', async (c) => c.json((await c.env.DB.prepare('SELECT id, text FROM notes WHERE user_id = ?1 LIMIT 50').bind(c.get('userId')).all()).results))
+app.get('/totp', async (c) => c.json(await c.env.DB.prepare('SELECT enabled FROM totp WHERE user_id = ?1').bind(c.get('userId') ?? '').first()))
+export default app
+@@ app s-do-named | silent
+@@ file package.json
+{
+  "name": "s-do-named",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@aws-sdk/client-ses": "latest"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { HTTPException } from 'hono/http-exception'
+import { SESClient, SendEmailCommand } from '@aws-sdk/client-ses'
+type Env = { Bindings: { JWT_SECRET: string; RATE_LIMITER: DurableObjectNamespace }; Variables: { jwtPayload: { sub: string; email: string } } }
+const app = new Hono<Env>()
+app.use('*', (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next))
+app.post('/verify-email', async (c) => {
+  const me = c.get('jwtPayload')
+  const stub = c.env.RATE_LIMITER.get(c.env.RATE_LIMITER.idFromName(me.sub))
+  const res = await stub.fetch(new Request('http://limiter/', { method: 'POST', body: JSON.stringify({ limit: 1, interval: 120 }) }))
+  const { blocked } = await res.json<{ blocked: boolean }>()
+  if (blocked) throw new HTTPException(429, { message: 'Too many requests' })
+  await new SESClient({ region: 'eu-west-1' }).send(new SendEmailCommand({ Destination: { ToAddresses: [me.email] }, Source: 'hi@example.com', Message: { Subject: { Data: 'Verify' }, Body: { Text: { Data: 'Verify your address' } } } }))
+  return c.body(null, 204)
+})
+export default app
+@@ app h-do-named | costly-unlimited
+@@ file package.json
+{
+  "name": "h-do-named",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@aws-sdk/client-ses": "latest"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { HTTPException } from 'hono/http-exception'
+import { SESClient, SendEmailCommand } from '@aws-sdk/client-ses'
+type Env = { Bindings: { JWT_SECRET: string; RATE_LIMITER: DurableObjectNamespace }; Variables: { jwtPayload: { sub: string; email: string } } }
+const app = new Hono<Env>()
+app.use('*', (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next))
+app.post('/verify-email', async (c) => {
+  const me = c.get('jwtPayload')
+  const stub = c.env.RATE_LIMITER.get(c.env.RATE_LIMITER.idFromName(crypto.randomUUID()))
+  const res = await stub.fetch(new Request('http://limiter/', { method: 'POST', body: JSON.stringify({ limit: 1, interval: 120 }) }))
+  const { blocked } = await res.json<{ blocked: boolean }>()
+  if (blocked) throw new HTTPException(429, { message: 'Too many requests' })
+  await new SESClient({ region: 'eu-west-1' }).send(new SendEmailCommand({ Destination: { ToAddresses: [me.email] }, Source: 'hi@example.com', Message: { Subject: { Data: 'Verify' }, Body: { Text: { Data: 'Verify your address' } } } }))
+  return c.body(null, 204)
+})
+export default app
+@@ app s-err-own-text | silent
+@@ file package.json
+{
+  "name": "s-err-own-text",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { pull } from './pull'
+const app = new Hono()
+app.get('/files/:name{[a-z0-9]+}', async (c) => {
+  try {
+    return c.body(await pull(c.req.param('name')))
+  } catch (e) {
+    const error = e as Error
+    if (error.message.includes('File size exceeds')) return c.json({ error: error.message }, 400)
+    return c.json({ error: 'Something went wrong' }, 500)
+  }
+})
+export default app
+@@ file src/pull.ts = sa6
+@@ app h-err-shared-text | error-detail
+@@ file package.json
+{
+  "name": "h-err-shared-text",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { pull } from './pull'
+const app = new Hono()
+app.get('/files/:name{[a-z0-9]+}', async (c) => {
+  try {
+    return c.body(await pull(c.req.param('name')))
+  } catch (e) {
+    const error = e as Error
+    if (error.message.includes('not found')) return c.json({ error: error.message }, 400)
+    return c.json({ error: 'Something went wrong' }, 500)
+  }
+})
+export default app
+@@ file src/pull.ts = sa6

@@ -408,14 +408,13 @@ export class FastifyModel {
       const all = kinds.map(([, v]) => this.schema(ev, inst, ev.member(v, 'schema', null, true), how));
       return all.find((a) => a.type !== 'object') ?? all.find((a) => a.extra === 'loose') ?? all[0] ?? schemaOf(s);
     }
-    if (s.k !== 'obj') return schemaOf(s);
+    const ajv = how ?? settled(this.option(ev, settled(this.option(ev, settled(this.option(ev, inst.core.options, 'ajv')), 'customOptions')), 'removeAdditional'));
+    const cut = (read) => (read.type === 'object' && isStr(ajv) && ajv.v === 'all' ? { ...read, extra: 'strip' } : read);
+    if (s.k !== 'obj') return cut(schemaOf(s));
     const full = this.referred(ev, inst, s);
     // { name: { type: 'string' } }: Fastify 4 takes the properties alone.
     const read = full.props.has('type') || full.props.has('properties') || full.props.has('$ref') || full.props.has('anyOf') || full.props.has('oneOf') || full.props.has('allOf') || full.props.has('enum') ? jsonSchema(full) : jsonSchema(obj([['type', con('object')], ['properties', full]]));
-    const ajv = how ?? settled(this.option(ev, settled(this.option(ev, settled(this.option(ev, inst.core.options, 'ajv')), 'customOptions')), 'removeAdditional'));
-    if (read.type !== 'object') return read;
-    if (isStr(ajv) && ajv.v === 'all') return { ...read, extra: 'strip' };
-    return read;
+    return cut(read);
   }
   // { $ref: 'user#' }: what addSchema() was given under that name.
   referred(ev, inst, s, depth = 0) {
@@ -624,6 +623,7 @@ export class FastifyModel {
     }
     this.guarded(ev, c, route, core, true, true, () => {
       const socket = isTrue(settled(this.option(ev, route.opts, 'websocket')));
+      if (socket) ev.trace.socket = true;
       const r = settled(ev.awaited(ev.call(h, socket ? [this.socket(c), c.request] : [c.request, c.reply], route.node, this.appOf(c.inst))));
       if (socket) return;
       const sent = c.out.get(SENT);

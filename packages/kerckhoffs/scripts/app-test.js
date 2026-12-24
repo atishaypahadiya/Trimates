@@ -14,7 +14,7 @@ import { covers, mergePath, plain, prefix } from '../lib/app/paths.js';
 import { apps } from '../lib/app/index.js';
 import { adminAt, authAt, answers, limitedAt } from '../lib/app/judge.js';
 import { unsafe } from '../lib/app/send.js';
-import { con, could, quick, text, x } from '../lib/app/values.js';
+import { con, could, fact, quick, text, x } from '../lib/app/values.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 let failed = 0;
@@ -227,6 +227,13 @@ for (const [name, line] of [
   ]) { const why = by(code); ok(`probe: ${sent ? 'sent' : 'never sent'}: ${code}`, (why === null) === sent, String(why)); }
   const hidden = 'eval(await (await fetch("https://acme.example/task")).text())';
   ok('probe: a POST whose effects could not be followed is not sent', ['id', 'account', 'json', 'post'].every((w) => reason(hidden, w) !== null));
+}
+
+{
+  // A loop's fact is named after all that held in it.
+  const nest = (first) => { let f = fact({ is: 'each', how: first }); for (let i = 0; i < 60; i++) f = fact({ is: 'each', how: `each:${i}:${f.key},${f.key}` }); return f.key; };
+  ok('facts: loops within loops keep a short name', nest('a').length < 1000, String(nest('a').length));
+  ok('facts: and one that still tells them apart', nest('a') === nest('a') && nest('a') !== nest('b'));
 }
 
 rmSync(DIR, { recursive: true, force: true });

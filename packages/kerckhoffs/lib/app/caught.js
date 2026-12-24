@@ -25,9 +25,22 @@ export function wrappers(programs) {
   return out;
 }
 
+// A text of the app's own errors that no library's error has too: 'not
+// found' and 'Access denied' are anyone's.
+export const itsOwn = (said, texts) => said.length > 9 && / /.test(said) && !/not found|required|invalid|denied|fail|error|unauthori[sz]ed|forbidden|exist|time[ds]? ?out|duplicate|expired|not allowed|unexpected|unknown/i.test(said) && texts.some((t) => t.includes(said));
+// What the app writes in the errors it raises.
+export function raisedTexts(programs) {
+  const out = [];
+  for (const p of programs) some(p, (n) => {
+    if (n.type === 'NewExpression') for (const a of n.arguments.map(bare)) { if (a.type === 'StringLiteral') out.push(a.value); if (a.type === 'TemplateLiteral') out.push(...a.quasis.map((q) => q.value.cooked ?? '')); }
+    return false;
+  });
+  return out;
+}
+
 // Whether the error named so is one the app wrote itself where the program
 // stands at an offset, or no caught error at all.
-export function ownError(program, at, name, wraps) {
+export function ownError(program, at, name, wraps, texts = []) {
   const path = pathTo(program, at);
   const is = (n) => bare(n)?.type === 'Identifier' && bare(n).name === name;
   const own = (n) => { const c = bare(n); const called = c?.name ?? c?.property?.name; return !!called && !BUILT_IN.test(called) && !wraps.has(called); };
@@ -37,6 +50,7 @@ export function ownError(program, at, name, wraps) {
     const t = bare(n);
     if (t?.type === 'UnaryExpression' && t.operator === '!') return says(t.argument, !yes);
     if (t?.type === 'LogicalExpression') return (t.operator === '&&') === yes ? says(t.left, yes) || says(t.right, yes) : says(t.left, yes) && says(t.right, yes);
+    if (/^(?:Optional)?CallExpression$/.test(t?.type) && yes && ['includes', 'startsWith'].includes(bare(t.callee).property?.name) && text(bare(t.callee).object)) { const [a] = t.arguments; return a?.type === 'StringLiteral' && itsOwn(a.value, texts); }
     if (t?.type === 'BinaryExpression') return t.operator === 'instanceof' ? yes && is(t.left) && own(t.right) : /^[!=]==?$/.test(t.operator) && (t.operator[0] === '=') === yes && [[t.left, t.right], [t.right, t.left]].some(([a, b]) => text(a) && b.type === 'StringLiteral');
     return false;
   };

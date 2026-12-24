@@ -128,7 +128,11 @@ function shared(a, b) {
   return a;
 }
 export const NONE = new Facts(null, null);
-export const fact = (f) => ({ ...f, key: f.is ? `${f.is}:${f.key ?? f.how ?? ''}` : f.eq ? `e${f.eq.map(idOf).sort().join('=')}:${f.t}` : f.inst ? `i${idOf(f.inst)}:${idOf(f.of)}:${f.t}` : `v${idOf(f.v)}:${f.t}` });
+// A fact is told apart by its key, and a loop's is made of the keys of all
+// that held in it: in loops within loops it would double with each.
+const long = new Map();
+const short = (key) => { if (key.length < 400) return key; if (!long.has(key)) long.set(key, `#${long.size}`); return long.get(key); };
+export const fact = (f) => ({ ...f, key: f.is ? `${f.is}:${short(`${f.key ?? f.how ?? ''}`)}` : f.eq ? `e${f.eq.map(idOf).sort().join('=')}:${f.t}` : f.inst ? `i${idOf(f.inst)}:${idOf(f.of)}:${f.t}` : `v${idOf(f.v)}:${f.t}` });
 // What a fact shows, by kind, for the joins that lose the fact itself:
 // shows(f) is { key, ... } or null.
 const kinds = new Map();

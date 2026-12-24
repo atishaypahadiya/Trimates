@@ -293,7 +293,9 @@ export class Evaluator {
       for (const s of read.program.body) {
         // One statement that cannot be run does not lose the rest.
         try { this.exec(s, mod.env); } catch (e) {
-          if (e instanceof Spent) { this.fw.lost?.({ why: e.why, ...this.at(s), spent: true }, this); break; }
+          // Each statement has a budget of its own: a long one leaves the
+          // exports below it to be read.
+          if (e instanceof Spent) { this.fw.lost?.({ why: e.why, ...this.at(s), spent: true }, this); if (this.total > ALL) break; this.steps = 0; continue; }
           if (!(e instanceof Thrown)) this.fw.lost?.({ why: `an error stopped its reading (${describe(e)})`, ...this.at(s), spent: true }, this);
         }
       }
@@ -670,7 +672,9 @@ export class Evaluator {
     const before = this.facts;
     const each = s.type === 'ForInStatement' ? x({ name: 'key', deps: [v] }) : this.element(v);
     let kept = null;
-    const r = this.perhaps(f, () => { let q = one(each); if (!q && !f.breaks?.length) { kept = this.facts; q = this.again(f, start, before, () => one(each), (k) => { kept = k; }); } return q?.done === 'return' ? q : null; }, `${this.label(s.right)}, a loop`);
+    // The bytes of a digest are never none.
+    const run = (g, why) => { if (![...within(v)].some((w) => w.name === 'digest' && w.call) || !/^(?:Uint8Array|Buffer|digest)$/.test(v.name ?? '')) return this.perhaps(f, g, why); g(); return this.endLoop(f, start, null); };
+    const r = run(() => { let q = one(each); if (!q && !f.breaks?.length) { kept = this.facts; q = this.again(f, start, before, () => one(each), (k) => { kept = k; }); } return q?.done === 'return' ? q : null; }, `${this.label(s.right)}, a loop`);
     if (kept && !f.breaks?.length && (each.k === 'x' || each.pair)) { const held = [...kept].filter((q) => !before.has(q.key)); this.facts = union(this.facts, [...held.filter(ofEach), ...(held.length && this.trace ? [fact({ is: 'each', how: `each:${idOf(v)}:${held.map((q) => q.key).join()}`, list: v, held })] : [])]); }
     return r;
   }
@@ -1026,7 +1030,7 @@ export class Evaluator {
         let facts = meetAll(can.map((a) => union(a.facts, truth(a.v) === null ? this.implied(a.v, want) : NONE)));
         // (path ?? '/').startsWith('/'): the way that is written in the code
         // holds by itself, and the test is still what was asked of the other.
-        if (can.length === v.alts.length && can.some((a) => a.v.k === 'c')) facts = union(facts, [fact({ v, t: want })]);
+        if (can.some((a) => a.v.k === 'c') && can.some((a) => a.v.k !== 'c')) facts = union(facts, [fact({ v, t: want })]);
         const n = node && bare(node);
         const to = n?.type === 'AssignmentExpression' ? bare(n.left) : n;
         const less = env && can.length < v.alts.length ? this.keptAt(to, v, env) : null;

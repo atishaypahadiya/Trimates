@@ -43,7 +43,7 @@ import { finding, fingerprint } from '../core/finding.js';
 import { dataOp, judgeApps, place, find } from '../lib/app/judge.js';
 import { alts, settled, isStr, keepEither } from '../lib/app/values.js';
 import { apps } from '../lib/app/index.js';
-import { ownError, wrappers } from '../lib/app/caught.js';
+import { itsOwn, ownError, raisedTexts, wrappers } from '../lib/app/caught.js';
 import { checked } from '../lib/extension.js';
 
 export const CHECKS = ['error-detail', 'debug-mode', 'secret-in-log'];
@@ -143,7 +143,17 @@ function ofStatus(f, v) {
   const below = (op[0] === '<') === (at === 0);
   return below === f.t && to.v > 400 && to.v <= 500;
 }
-const raisedBy = (f, v) => (f.inst ? f.t && !carriers.has(f.of) && !(f.of.k !== 'cls' && BUILT_IN.test(f.of.name ?? '')) && !(f.of.k === 'x' && (/^@aws-sdk\//.test(f.of.ext?.spec ?? '') || CLIENTS.test(f.of.ext?.spec ?? '') || DATABASE.test(f.of.ext?.spec ?? '') || DATABASE.test(f.of.name ?? ''))) && (f.inst === v || f.inst.k === 'any' && f.inst.alts.some((a) => a.v === v))
+// if (err.message.includes('File too large')), a text the app's own code raises.
+let texts = [];
+// The messages a fact says to hold such a text, or null.
+function quoted(f, any = false) {
+  if (!f.t || !f.v) return null;
+  const ways = alts(f.v).map((a) => a.v).filter((w) => w.k !== 'c');
+  if (!ways.length || !ways.every((w) => w.k === 'x' && ['includes', 'startsWith'].includes(w.name) && isStr(w.args?.[0]) && (any || itsOwn(w.args[0].v, texts)))) return null;
+  const from = ways.flatMap((w) => alts(w.recv).map((a) => a.v).filter((m) => m.k === 'x' && m.name === 'message'));
+  return from.length ? from.map((m) => m.recv) : null;
+}
+const raisedBy = (f, v) => (quoted(f) ? quoted(f).includes(v) : f.inst ? f.t && !carriers.has(f.of) && !(f.of.k !== 'cls' && BUILT_IN.test(f.of.name ?? '')) && !(f.of.k === 'x' && (/^@aws-sdk\//.test(f.of.ext?.spec ?? '') || CLIENTS.test(f.of.ext?.spec ?? '') || DATABASE.test(f.of.ext?.spec ?? '') || DATABASE.test(f.of.name ?? ''))) && (f.inst === v || f.inst.k === 'any' && f.inst.alts.some((a) => a.v === v))
   : f.is === 'raised' ? f.ways.every((w) => raisedBy(w, v))
     // switch (err.constructor) { case NotFound:
     // if ('showToUser' in err)
@@ -165,7 +175,7 @@ let outspoken = new Set();
 let caused = false;
 const tells = (facts, v) => facts.some((f) => f.inst && f.t && f.inst === v.recv && (telling.get(f.of)?.has(v.name) || caused && v.name === 'cause' && f.of?.name === 'HTTPException'));
 // if (e instanceof NotFound || e instanceof Denied)
-keepEither('raised', (f) => (f.inst && f.t || f.is === 'raised' ? f : null));
+keepEither('raised', (f) => (f.inst && f.t || f.is === 'raised' || quoted(f, true) ? f : null));
 
 const SENT = new Set([...LEAKY, 'details', 'meta', 'params', 'parameters', 'table', 'table_name', 'column', 'column_name', 'constraint', 'constraint_name', 'schema_name', 'internalQuery', 'address', 'syscall', 'path', 'stderr', 'config', 'cmd', 'request', 'response']);
 // if (err.message === 'Seat is taken'): then it says that and nothing else.
@@ -217,6 +227,7 @@ function leaksOf(root) {
   const leaks = new Map();
   const found = apps(root);
   carriers = new Set();
+  texts = found.ev ? raisedTexts([...found.ev.files.values()].map((m) => m.program).filter(Boolean)) : [];
   const thrown = found.routes.flatMap((r) => [r.trace, ...(r.also ?? []).map((a) => a.trace)]).flatMap((t) => t.raised ?? []).filter((e) => e.cls && e.message);
   caused = found.routes.flatMap((r) => r.trace.raised ?? []).some((e) => e.v.error === 'HTTPException' && ((c) => !!c && alts(settled(c)).some((a) => !!a.v.err))(e.v.props?.get('cause')));
   telling = new Map();
@@ -326,7 +337,7 @@ function errorDetail(file, tokens, push, followed = null, quiet = null, wraps = 
   }
   for (const { t, leak, verb } of found) {
     // Followed as an answer of a route, which says more than its words do.
-    if (followed?.has(t.line) || quiet && ownError(quiet, t.start, leak.match(/^(?:String\()?([\w$]+)/)[1], wraps())) continue;
+    if (followed?.has(t.line) || quiet && ownError(quiet, t.start, leak.match(/^(?:String\()?([\w$]+)/)[1], wraps(), texts)) continue;
     sayLeak(push, { file, line: t.line, column: t.column }, verb, leak);
   }
 }

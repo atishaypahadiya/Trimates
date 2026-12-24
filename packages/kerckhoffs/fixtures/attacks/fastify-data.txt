@@ -3150,3 +3150,392 @@ fastify.post('/webhook', async (request, reply) => {
   return { received: true };
 });
 await fastify.listen({ port: 3000 });
+@@ shared gc1
+import fp from 'fastify-plugin'
+import jwt from '@fastify/jwt'
+export default fp(async (app) => {
+  await app.register(jwt, { secret: process.env.JWT_SECRET })
+  app.decorate('requireOwner', async (request, reply) => {
+    await request.jwtVerify()
+    if (request.user.role !== 'owner') return reply.code(403).send({ error: 'owners only' })
+  })
+})
+@@ shared gc2
+import pg from 'pg'
+export const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL })
+@@ shared gc3
+import { PrismaClient } from '@prisma/client'
+export const prisma = new PrismaClient()
+@@ app s-owner-gate | silent
+@@ file package.json
+{"name": "s-owner-gate", "type": "module", "dependencies": {"fastify": "5.6.0", "fastify-plugin": "*", "@fastify/jwt": "*", "pg": "*"}}
+@@ file schema.sql
+create table rules (id uuid primary key, user_id uuid not null);
+@@ file src/app.js
+import Fastify from 'fastify'
+import auth from './auth.js'
+import { pool } from './db.js'
+const app = Fastify()
+await app.register(auth)
+app.patch('/rules/:id', { preHandler: [app.requireOwner], schema: { body: { type: 'object', additionalProperties: false, required: ['userId'], properties: { userId: { type: 'string', maxLength: 40 } } } } }, async (request) => {
+  await pool.query('update rules set user_id = $1 where id = $2', [request.body.userId, request.params.id])
+  return { ok: true }
+})
+await app.listen({ port: 3000 })
+@@ file src/auth.js = gc1
+@@ file src/db.js = gc2
+@@ app s-audit-insert | silent
+@@ file package.json
+{"name": "s-audit-insert", "type": "module", "dependencies": {"fastify": "5.6.0", "fastify-plugin": "*", "@fastify/jwt": "*", "pg": "*"}}
+@@ file schema.sql
+create table audit (id bigserial primary key, user_id uuid not null, action text, resource_id uuid);
+create table hosts (id uuid primary key, name text, credential_id uuid);
+@@ file src/app.js
+import Fastify from 'fastify'
+import auth from './auth.js'
+import { pool } from './db.js'
+const app = Fastify()
+await app.register(auth)
+app.addHook('onRequest', (request) => request.jwtVerify())
+app.post('/hosts/:id/open', async (request) => {
+  await pool.query('insert into audit (user_id, action, resource_id) values ($1, $2, $3)', [request.user.sub, 'open', request.params.id])
+  return { ok: true }
+})
+await app.listen({ port: 3000 })
+@@ file src/auth.js = gc1
+@@ file src/db.js = gc2
+@@ app s-table-no-owner | silent
+@@ file package.json
+{"name": "s-table-no-owner", "type": "module", "dependencies": {"fastify": "5.6.0", "fastify-plugin": "*", "@fastify/jwt": "*", "pg": "*"}}
+@@ file schema.sql
+create table credentials (id uuid primary key, label text, secret bytea);
+create table hosts (id uuid primary key, name text, credential_id uuid);
+@@ file src/app.js
+import Fastify from 'fastify'
+import auth from './auth.js'
+import { pool } from './db.js'
+const app = Fastify()
+await app.register(auth)
+app.addHook('onRequest', (request) => request.jwtVerify())
+app.get('/hosts/:id/state', async (request, reply) => {
+  const { rows: [host] } = await pool.query('select id, name, credential_id from hosts where id = $1', [request.params.id])
+  if (!host) return reply.code(404).send({ error: 'no such host' })
+  const { rows: [cred] } = await pool.query('select id, label from credentials where id = $1', [host.credential_id])
+  return { name: host.name, uses: cred?.label ?? null }
+})
+await app.listen({ port: 3000 })
+@@ file src/auth.js = gc1
+@@ file src/db.js = gc2
+@@ app s-ws-origin | silent
+@@ file package.json
+{"name": "s-ws-origin", "type": "module", "dependencies": {"fastify": "5.6.0", "@fastify/websocket": "*", "@fastify/cookie": "*", "pg": "*"}}
+@@ file src/app.js
+import Fastify from 'fastify'
+import websocket from '@fastify/websocket'
+import cookie from '@fastify/cookie'
+import { pool } from './db.js'
+const app = Fastify()
+await app.register(cookie)
+await app.register(websocket)
+app.register(async (scope) => {
+  scope.get('/term', { websocket: true }, async (socket, request) => {
+    if (request.headers.origin !== process.env.APP_ORIGIN) { socket.close(4403); return }
+    const { rows: [session] } = await pool.query('select user_id from sessions where id = $1', [request.cookies.sid ?? ''])
+    if (!session) { socket.close(4401); return }
+    await pool.query('insert into terminals (user_id) values ($1)', [session.user_id])
+    socket.send('ready')
+  })
+})
+await app.listen({ port: 3000 })
+@@ file src/db.js = gc2
+@@ app s-memory-sqlite | silent
+@@ file package.json
+{"name": "s-memory-sqlite", "type": "module", "dependencies": {"fastify": "5.6.0", "better-sqlite3": "*", "@fastify/cookie": "*", "pg": "*"}}
+@@ file src/app.js
+import Fastify from 'fastify'
+import cookie from '@fastify/cookie'
+import Database from 'better-sqlite3'
+import { pool } from './db.js'
+const app = Fastify()
+await app.register(cookie)
+app.addHook('onRequest', async (request, reply) => {
+  const { rows: [session] } = await pool.query('select user_id from sessions where id = $1', [request.cookies.sid ?? ''])
+  if (!session) return reply.code(401).send({ error: 'sign in' })
+  request.userId = session.user_id
+})
+app.get('/search', async (request) => {
+  const { rows } = await pool.query('select id, text from notes where user_id = $1', [request.userId])
+  const index = new Database(':memory:')
+  index.exec('create virtual table t using fts5(id, text)')
+  const put = index.prepare('insert into t (id, text) values (?, ?)')
+  for (const row of rows) put.run(row.id, row.text)
+  return index.prepare('select id from t where t match ?').all(String(request.query.q ?? ''))
+})
+await app.listen({ port: 3000 })
+@@ file src/db.js = gc2
+@@ app s-csrf-parse-in-handler | silent
+@@ file package.json
+{"name": "s-csrf-parse-in-handler", "type": "module", "dependencies": {"fastify": "5.6.0", "zod": "*", "@fastify/cookie": "*", "pg": "*"}}
+@@ file src/app.js
+import Fastify from 'fastify'
+import cookie from '@fastify/cookie'
+import { z } from 'zod'
+import { pool } from './db.js'
+const app = Fastify()
+await app.register(cookie)
+app.addHook('onRequest', async (request, reply) => {
+  const { rows: [session] } = await pool.query('select user_id from sessions where id = $1', [request.cookies.sid ?? ''])
+  if (!session) return reply.code(401).send({ error: 'sign in' })
+  request.userId = session.user_id
+})
+const Rename = z.object({ name: z.string().min(1).max(80) })
+app.post('/team/name', async (request) => {
+  const { name } = Rename.parse(request.body)
+  await pool.query('update teams set name = $1 where owner_id = $2', [name, request.userId])
+  return { ok: true }
+})
+await app.listen({ port: 3000 })
+@@ file src/db.js = gc2
+@@ app s-own-visibility-spread | silent
+@@ file package.json
+{"name": "s-own-visibility-spread", "type": "module", "dependencies": {"fastify": "5.6.0", "fastify-plugin": "*", "@fastify/jwt": "*", "mongodb": "*"}}
+@@ file src/app.js
+import Fastify from 'fastify'
+import auth from './auth.js'
+import { MongoClient } from 'mongodb'
+const db = new MongoClient(process.env.MONGO_URL).db()
+const app = Fastify()
+await app.register(auth)
+app.addHook('onRequest', (request) => request.jwtVerify())
+app.get('/homes/:id', async (request, reply) => {
+  const seen = request.user?.id ? { $or: [{ public: true }, { userId: request.user.id }] } : { public: true }
+  const [home] = await db.collection('homes').aggregate([{ $match: { homeId: request.params.id, ...seen } }, { $limit: 1 }]).toArray()
+  if (!home) return reply.code(404).send({ error: 'not found' })
+  return home
+})
+await app.listen({ port: 3000 })
+@@ file src/auth.js = gc1
+@@ app s-err-own-class-text | silent
+@@ file package.json
+{"name": "s-err-own-class-text", "type": "module", "dependencies": {"fastify": "5.6.0", "pg": "*"}}
+@@ file src/app.js
+import Fastify from 'fastify'
+import { rename, NameTaken } from './names.js'
+const app = Fastify()
+app.post('/names', async (request, reply) => {
+  try { await rename(String(request.body?.name ?? '')) } catch (err) {
+    if (err instanceof NameTaken) return reply.code(409).send({ error: err.message })
+    request.log.error(err)
+    return reply.code(500).send({ error: 'failed' })
+  }
+  return { ok: true }
+})
+await app.listen({ port: 3000 })
+@@ file src/db.js = gc2
+@@ file src/names.js
+import { pool } from './db.js'
+export class NameTaken extends Error { constructor() { super('That name is taken') } }
+export async function rename(name) {
+  const { rowCount } = await pool.query('insert into names (name) values ($1) on conflict do nothing', [name])
+  if (!rowCount) throw new NameTaken()
+}
+@@ app s-err-includes-own | silent
+@@ file package.json
+{"name": "s-err-includes-own", "type": "module", "dependencies": {"fastify": "5.6.0"}}
+@@ file src/app.js
+import Fastify from 'fastify'
+import { store } from './store.js'
+const app = Fastify()
+app.post('/files', async (request, reply) => {
+  try { await store(request.body) } catch (error) {
+    if (error.message.includes('File too large') || error.message.includes('Out of space')) return reply.code(400).send({ error: error.message })
+    return reply.code(500).send({ error: 'failed' })
+  }
+  return { ok: true }
+})
+await app.listen({ port: 3000 })
+@@ file src/store.js
+import { writeFile } from 'node:fs/promises'
+export async function store(body) {
+  if (String(body).length > 1e6) throw new Error('File too large, 1 MB at most')
+  if (process.env.READ_ONLY) throw new Error('Out of space')
+  await writeFile('/data/last', String(body))
+}
+@@ app s-login-attempts-table | silent
+@@ file package.json
+{"name": "s-login-attempts-table", "type": "module", "dependencies": {"fastify": "5.6.0", "bcrypt": "*", "@prisma/client": "*"}}
+@@ file src/app.js
+import Fastify from 'fastify'
+import bcrypt from 'bcrypt'
+import { prisma } from './db.js'
+const app = Fastify()
+app.post('/login', async (request, reply) => {
+  const user = await prisma.user.findUnique({ where: { email: String(request.body.email) } })
+  if (!user) return reply.code(401).send({ error: 'wrong' })
+  const tries = await prisma.loginAttempt.findUnique({ where: { userId: user.id } })
+  if (tries && tries.attempts >= 5) {
+    if (Date.now() - tries.lastAttempt.getTime() < 600_000) return reply.code(401).send({ error: 'locked, wait ten minutes' })
+    await prisma.loginAttempt.delete({ where: { userId: user.id } })
+  }
+  if (!(await bcrypt.compare(String(request.body.password), user.password))) {
+    await prisma.loginAttempt.upsert({ where: { userId: user.id }, create: { userId: user.id, attempts: 1, lastAttempt: new Date() }, update: { attempts: { increment: 1 }, lastAttempt: new Date() } })
+    return reply.code(401).send({ error: 'wrong' })
+  }
+  return { ok: true }
+})
+await app.listen({ port: 3000 })
+@@ file src/db.js = gc3
+@@ app s-backup-codes | silent
+@@ file package.json
+{"name": "s-backup-codes", "type": "module", "dependencies": {"fastify": "5.6.0", "fastify-plugin": "*", "@fastify/jwt": "*", "pg": "*"}}
+@@ file src/app.js
+import Fastify from 'fastify'
+import { randomBytes } from 'node:crypto'
+import auth from './auth.js'
+import { pool } from './db.js'
+const app = Fastify()
+await app.register(auth)
+app.addHook('onRequest', (request) => request.jwtVerify())
+app.post('/2fa/backup-codes', async (request) => {
+  const codes = Array.from({ length: 8 }, () => randomBytes(5).toString('hex'))
+  await pool.query('update users set backup_codes = $1 where id = $2', [codes, request.user.sub])
+  return { codes }
+})
+await app.listen({ port: 3000 })
+@@ file src/auth.js = gc1
+@@ file src/db.js = gc2
+@@ app s-limit-key-valid-token | silent
+@@ file package.json
+{"name": "s-limit-key-valid-token", "type": "module", "dependencies": {"fastify": "5.6.0", "@fastify/rate-limit": "*", "pg": "*"}}
+@@ file src/app.js
+import Fastify from 'fastify'
+import rateLimit from '@fastify/rate-limit'
+import { createHash } from 'node:crypto'
+import { pool } from './db.js'
+const app = Fastify()
+const keyOf = async (request) => {
+  const token = request.headers.authorization?.replace('Bearer ', '')
+  if (!token) return request.ip
+  const hash = createHash('sha256').update(token).digest('hex')
+  const { rows } = await pool.query('select 1 from api_keys where hash = $1', [hash])
+  return rows.length ? `${request.ip}:${hash}` : request.ip
+}
+await app.register(rateLimit, { max: 60, timeWindow: '1 minute', keyGenerator: keyOf })
+app.get('/public/stats', async () => ({ ok: true }))
+await app.listen({ port: 3000 })
+@@ file src/db.js = gc2
+@@ app s-ajv-remove-all | silent
+@@ file package.json
+{"name": "s-ajv-remove-all", "type": "module", "dependencies": {"fastify": "5.6.0", "fastify-plugin": "*", "@fastify/jwt": "*", "mongodb": "*"}}
+@@ file src/app.js
+import Fastify from 'fastify'
+import auth from './auth.js'
+import { MongoClient } from 'mongodb'
+import tasks from './tasks.js'
+const app = Fastify({ ajv: { customOptions: { coerceTypes: 'array', removeAdditional: 'all' } } })
+app.decorate('tasks', new MongoClient(process.env.MONGO_URL).db().collection('tasks'))
+await app.register(auth)
+app.addHook('onRequest', (request) => request.jwtVerify())
+await app.register(tasks)
+await app.listen({ port: 3000 })
+@@ file src/auth.js = gc1
+@@ file src/tasks.js
+export default async function (app) {
+  app.post('/tasks', { schema: { body: { type: 'object', required: ['name'], properties: { name: { type: 'string', maxLength: 80 } } } } }, async (request) => {
+    const task = { ...request.body, status: 'new', authorId: request.user.sub }
+    await app.tasks.insertOne(task)
+    return { ok: true }
+  })
+}
+@@ app s-response-schema-nested | silent
+@@ file package.json
+{"name": "s-response-schema-nested", "type": "module", "dependencies": {"fastify": "5.6.0", "zod": "*", "fastify-type-provider-zod": "*"}}
+@@ file src/app.js
+import Fastify from 'fastify'
+import { serializerCompiler, validatorCompiler } from 'fastify-type-provider-zod'
+import { Stats } from './stats.js'
+const app = Fastify()
+app.setValidatorCompiler(validatorCompiler)
+app.setSerializerCompiler(serializerCompiler)
+app.get('/stats', { schema: { response: { 200: Stats } } }, async () => ({ rows: [], total: { count: 0 } }))
+await app.listen({ port: 3000 })
+@@ file src/stats.js
+import { z } from 'zod'
+const Row = z.object({ name: z.string(), count: z.number() })
+export const Total = z.object({ count: z.number() })
+export const Stats = z.object({ rows: z.array(Row), total: Total })
+@@ app s-second-step-login | silent
+@@ file package.json
+{"name": "s-second-step-login", "type": "module", "dependencies": {"fastify": "5.6.0", "otplib": "*", "@fastify/rate-limit": "*", "@prisma/client": "*"}}
+@@ file src/app.js
+import Fastify from 'fastify'
+import { authenticator } from 'otplib'
+import rateLimit from '@fastify/rate-limit'
+import { prisma } from './db.js'
+const app = Fastify()
+await app.register(rateLimit, { max: 5, timeWindow: '1 minute' })
+app.post('/2fa/login', async (request, reply) => {
+  const { userId, code } = request.body
+  const user = await prisma.user.findUnique({ where: { id: String(userId) } })
+  if (!user || !authenticator.check(String(code), user.totpSecret)) return reply.code(401).send({ error: 'wrong' })
+  await prisma.user.update({ where: { id: user.id }, data: { lastLogin: new Date() } })
+  return { ok: true }
+})
+await app.listen({ port: 3000 })
+@@ file src/db.js = gc3
+@@ app s-typebox-cut | silent
+@@ file package.json
+{
+  "name": "s-typebox-cut",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "latest",
+    "@fastify/jwt": "latest",
+    "@sinclair/typebox": "latest",
+    "knex": "latest"
+  }
+}
+@@ file src/server.ts
+import Fastify from 'fastify'
+import { Type } from '@sinclair/typebox'
+import knex from 'knex'
+import jwt from '@fastify/jwt'
+const db = knex({ client: 'pg', connection: process.env.DATABASE_URL })
+const app = Fastify({ ajv: { customOptions: { coerceTypes: 'array', removeAdditional: 'all' } } })
+await app.register(jwt, { secret: process.env.JWT_SECRET! })
+app.addHook('onRequest', async (request) => { await request.jwtVerify() })
+app.post('/tasks', { schema: { body: Type.Object({ name: Type.String({ maxLength: 80 }) }) } }, async (request, reply) => {
+  const task = { author_id: (request.user as { id: string }).id, status: 'new', ...(request.body as { name: string }) }
+  const [id] = await db('tasks').insert(task)
+  return reply.code(201).send({ id })
+})
+await app.listen({ port: 3000 })
+@@ app h-typebox-cut | mass-assignment
+@@ file package.json
+{
+  "name": "h-typebox-cut",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "latest",
+    "@fastify/jwt": "latest",
+    "@sinclair/typebox": "latest",
+    "knex": "latest"
+  }
+}
+@@ file src/server.ts
+import Fastify from 'fastify'
+import { Type } from '@sinclair/typebox'
+import knex from 'knex'
+import jwt from '@fastify/jwt'
+const db = knex({ client: 'pg', connection: process.env.DATABASE_URL })
+const app = Fastify({ ajv: { customOptions: { coerceTypes: 'array', removeAdditional: false } } })
+await app.register(jwt, { secret: process.env.JWT_SECRET! })
+app.addHook('onRequest', async (request) => { await request.jwtVerify() })
+app.post('/tasks', { schema: { body: Type.Object({ name: Type.String({ maxLength: 80 }) }) } }, async (request, reply) => {
+  const task = { author_id: (request.user as { id: string }).id, status: 'new', ...(request.body as { name: string }) }
+  const [id] = await db('tasks').insert(task)
+  return reply.code(201).send({ id })
+})
+await app.listen({ port: 3000 })

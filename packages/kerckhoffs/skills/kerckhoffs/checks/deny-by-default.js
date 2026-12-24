@@ -173,7 +173,7 @@ export function run(root) {
     if (!open.length) continue;
     // A path nobody wrote: closed, unless the app starts open.
     // use('/api/*', guard) where every route there is stands under /api.
-    const under = [...gates.keys()].map((e) => e.path?.match(/^((?:\/[\w.-]+)+)\/\*$/)?.[1]).find((p) => p && list.every(({ r }) => r.path?.startsWith(`${p}/`))) ?? null;
+    const under = [...gates.keys()].map((e) => e.path?.match(/^((?:\/[\w.-]+)+)\/\*$/)?.[1]).find((p) => p && list.every(({ r }) => r.path?.startsWith(`${p}/`) || empty(r.trace) && isPublic(r.path, r.method))) ?? null;
     const methods = [...new Set(open.map((r) => (r.method === 'ALL' ? 'POST' : r.method)))];
     if (methods.every((m) => { const t = apps(root).unlisted(core, m, under); const a = authAt(t, meetAll(telling(t).map((e) => e.facts))); return answers(t).length > 0 && (a.ok || a.maybe || telling(t).length < answers(t).length && authIn(meetAll(telling(t).map((e) => e.facts)))); })) continue;
     const [first] = gates.keys();

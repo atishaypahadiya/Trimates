@@ -186,6 +186,8 @@ function ownedTables(root) {
   out.asked = new Set();
   // Tables the caller may put themselves in, for whatever id they send.
   out.open = new Set();
+  // Whoever signs up is the owner of what they start.
+  out.founders = apps(root).routes.some((r) => accesses(r.trace).some(({ op }) => op.write && op.rows.some((w) => ((q) => isStr(q) && /^owner$/i.test(q.v))(settled(settled(w).props?.get('role') ?? { k: 'c' })))));
   // Asked for by the caller, or only marked with who made it.
   for (const r of apps(root).routes) for (const { op } of accesses(r.trace)) if (op.table) { if (filters(op).some(callerIn)) { out.add(op.table); out.asked.add(op.table); } else if (op.rows.some(callerIn)) out.add(op.table); }
   for (const r of apps(root).routes) for (const { e, op } of accesses(r.trace)) if (op.table && op.write && /^(?:insert|create|upsert)/i.test(op.verb) && op.rows.some(callerIn)) {
@@ -232,7 +234,7 @@ const partOf = (a, b) => !!a.src && !!b.src && a.src.in === b.src.in && a.src.pa
 // something the caller was shown to belong to. A choice between the id and
 // the caller holds it to neither.
 // Rows anyone may read.
-const saysOpen = (q) => !!find(q, (w) => /public|publish|visib|shared|listed/i.test(w.name ?? '') || isStr(w) && /^(?:public|published|shared|unlisted)$/i.test(w.v), (w) => /[tT]able$/.test(w.name ?? '') || w.k === 'x' && !w.call && w.recv?.call) || settled(q).k === 'obj' && [...settled(q).props.keys()].some((k) => /public|publish|visib|shared|listed/i.test(k));
+const saysOpen = (q) => !!find(q, (w) => /public|publish|visib|shared|listed/i.test(w.name ?? '') || isStr(w) && /^(?:public|published|shared|unlisted)$/i.test(w.v), (w) => /[tT]able$/.test(w.name ?? '') || w.k === 'x' && !w.call && w.recv?.call) || settled(q).k === 'obj' && [...settled(q).props.keys()].some((k) => /public|publish|visib|shared|listed|^is_?active$/i.test(k));
 // exists(select from members where user_id = me): true of every row alike,
 // where nothing in it speaks of the row, or of the id that was sent.
 function apart(args, id) {
@@ -254,7 +256,7 @@ function scopes(v, mine, id, depth = 0) {
   if (depth > 12) return false;
   // if (role !== 'admin') filters.push(eq(userId, me))
   // request.user?.sub ?? null: with nobody signed in, nobody's rows.
-  if (o.k === 'any') return o.alts.filter((a) => !(a.v.k === 'c' && (a.v.v === null || a.v.v === ''))).length > 0 && o.alts.every((a) => a.v.k === 'c' && (a.v.v === null || a.v.v === '') || scopes(a.v, mine, id, depth + 1) || [...a.facts].some(overAll));
+  if (o.k === 'any') return o.alts.filter((a) => !(a.v.k === 'c' && (a.v.v === null || a.v.v === ''))).length > 0 && o.alts.every((a) => a.v.k === 'c' && (a.v.v === null || a.v.v === '') || scopes(a.v, mine, id, depth + 1) || [...a.facts].some(overAll) || !changing && o.alts.some((b) => find(b.v, mine)) && saysOpen(a.v));
   // ids.filter((id) => mine.includes(id)), mine being those of the caller's rows.
   if (o.holding && [...o.holding].some((f) => f.t && /^(?:has|includes)$/.test(f.v?.name ?? '') && ownIds(f.v.recv, mine, id))) return true;
   if (o.k === 'x' && o.call && (/^(?:neq?|not|notEq|isNot|notInArray|whereNot|notIn|nin|notExists|notLike)$/.test(o.name ?? '') || (o.args ?? []).some((a) => isStr(a) && /^(?:!=|<>|!==|not in|is not)$/i.test(a.v)))) return false;
@@ -263,7 +265,8 @@ function scopes(v, mine, id, depth = 0) {
   if (o.k === 'x' && o.call && o.name === 'or') return or(o.args.flatMap((a) => (a.k === 'arr' ? a.items : [a])));
   if (o.k === 'x' && o.call && o.name === 'and') return o.args.some((a) => scopes(a, mine, id, depth + 1));
   // TypeORM's where: [a, b] is either; elsewhere a list is all of it.
-  if (o.k === 'arr') return o.items[depth ? 'some' : 'every']((w) => scopes(w, mine, id, depth + 1));
+  // An aggregation's stages are gone through one after another.
+  if (o.k === 'arr') return o.items[depth || o.items.some((i) => settled(i).props?.has?.('$match')) ? 'some' : 'every']((w) => scopes(w, mine, id, depth + 1));
   if (o.k === 'x' && o.call && /^(?:where)?exists$/i.test(o.name ?? '') && apart(o.args, id)) return false;
   // eq(users.id, sent === 'me' ? me : sent): the caller's one way only.
   if (o.k === 'x' && o.call && o.name === 'eq' && o.args?.length === 2 && o.args.some((w) => settled(w).k === 'any' && settled(w).alts.filter((a) => a.v.k !== 'c').length > 1)) return o.args.some((w) => scopes(w, mine, id, depth + 1));
@@ -521,6 +524,7 @@ const leaving = (trace, record, from) => trace.events.slice(from + 1).flatMap((e
   if (op?.write && op.table === dataOp(record)?.table && op.rows.some(callerIn) && op.rows.some(text)) return [{ ...e, v: { body: args[0] } }];
   return [];
 });
+const ownerRole = (facts) => [...facts].some((f) => f.t && f.eq?.some((v) => isStr(v) && /^owner$/i.test(v.v)) && f.eq.some((v) => v.k === 'x' && /^(?:role|type|userType)$/i.test(v.name ?? '') && callerIn(v) && !find(v, (w) => /member|team|org|workspace/i.test(dataOp(w)?.table ?? ''), () => false)));
 function judge(r, unknown, columnsOf, owned) {
   let judged = 0;
   const all = accesses(r.trace);
@@ -565,6 +569,8 @@ function judge(r, unknown, columnsOf, owned) {
     if (session) { unknown(`the caller is given to the database first, and whether a policy on ${op.table ?? 'the table'} uses it could not be told`); continue; }
     const cols = columnsOf(op);
     const people = PEOPLE.test(op.table ?? '');
+    // The owner of the whole install, or of one team in it.
+    if (ownerRole(e.facts) && !owned.founders) { unknown('only a caller whose role is owner gets here, and whether that is of everything or of one team could not be told'); continue; }
     if (cols && !cols.some((c) => OWNER.test(c) || GROUP.test(c) || OWNS.test(c)) && !people && !owned.asked.has(op.table) && !(op.write && cols.some((c) => SELLS.test(c)))) {
       const by = cols.through?.() ?? cols.find((c) => { const m = c.match(/^(\w+?)_?[iI]d$/); return !!m && [...owned.asked].some((t) => t === m[1].toLowerCase() || t === `${m[1].toLowerCase()}s`); });
       if (by) unknown(`whether a row of ${op.table} belongs to one user through its ${by} could not be told`);

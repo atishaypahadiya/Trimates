@@ -290,7 +290,7 @@ export function run(root) {
     findings.push(finding({
       specialist: 'kerckhoffs', check: CHECK, severity: 'error',
       fingerprint: fingerprint(CHECK, r.file, `GET ${r.path}`),
-      message: `GET ${r.path} changes state (${at.file}:${at.line}) for the signed-in user, who is known by a cookie. Any page can trigger it with a link or an image tag, and the browser sends the cookie along; no forgery check can protect a GET. Make it a POST (or PUT, PATCH, DELETE) behind the app's forgery check, and keep GET for reads.`,
+      message: `GET ${r.path} changes state (${at.file}:${at.line}) for the signed-in user, who is known by a cookie. ${r.trace?.socket ? 'It is a WebSocket, which any page may open, and the browser sends the cookie along: compare the Origin header with the app\'s own before anything else.' : 'Any page can trigger it with a link or an image tag, and the browser sends the cookie along; no forgery check can protect a GET. Make it a POST (or PUT, PATCH, DELETE) behind the app\'s forgery check, and keep GET for reads.'}`,
       floor: 'security', detection: ['static'], rules: ['HDR-13'],
       where: { endpoints: [{ method: 'GET', route: r.path }], locations },
       extension: extension(locations, 'Change the route to POST (a form or fetch from the app), put it behind the forgery check, and make the GET show a page that asks for confirmation.'),
@@ -400,7 +400,7 @@ export function run(root) {
     if (r.method === 'GET' && !PROTOCOL.test(r.path)) for (const { e, i, op } of ownWrites(trace)) {
       if (BOOKKEEPING.test(op.table ?? '') && !lessons(op) || cached(op) || touch(op)) continue;
       const auth = authAt(trace, e.facts, i);
-      if (!auth.ok || !rides(e.facts)) continue;
+      if (!auth.ok || !rides(e.facts) || trace.socket && refusesOthers(e.facts, trace)) continue;
       reads(r, e, [{ file: r.file, line: r.line }, ...(e.line !== r.line || e.file !== r.file ? [placeOf(e)] : [])]);
       return true;
     }

@@ -13,6 +13,7 @@ import { OUTPUT_DIRS, projectOf } from '../refs.js';
 import { decode, describe } from '../isolate.js';
 import { currentScan } from '../scope.js';
 import { ownWrites } from './judge.js';
+import { schemaOf } from './schema.js';
 import { parseText } from '../parse.js';
 import { Modules } from './modules.js';
 import { Evaluator, Spent, Thrown, bare } from './evaluate.js';
@@ -143,16 +144,43 @@ const depsOf = (root, dir) => { try { const pkg = JSON.parse(decode(readFileSync
 // A package whose procedures have middleware of their own, in a file's
 // project, or null.
 export const otherRouter = (root, file) => { const dir = projectOf(root, file); return dir === null ? null : (depsOf(root, dir) ?? []).find((d) => /^(?:@trpc\/server|@orpc\/server|graphql)$/.test(d)) ?? null; };
+// Whether the field is named where its schema is used: in the schema's own
+// file, or in one that imports it.
+function spoken(found, file, line, field) {
+  const name = new RegExp(`\\b${field.replace(/[^\w]/g, '\\$&')}\\b`);
+  const from = posix.basename(file).replace(/\.\w+$/, '');
+  return [...found.ev.files.values()].some((m) => typeof m.text === 'string' && (m.file === file ? name.test(m.text.split('\n').filter((_, i) => i !== line - 1).join('\n')) : (m.text.includes(from) || from === 'index') && name.test(m.text)));
+}
+// The schemas of what the routes do anything with: of a field, or of all that
+// a value given on whole may hold.
+function reachedBy(found) {
+  if (found.reached) return found.reached;
+  const out = found.reached = new Set();
+  const all = (s, depth = 0) => { if (!s || depth > 8 || out.has(s)) return; out.add(s); if (s.type === 'object') for (const q of s.fields.values()) all(schemaOf(q), depth + 1); if (s.type === 'array' || s.type === 'record') all(schemaOf(s.of), depth + 1); if (s.type === 'union' || s.type === 'all') for (const q of s.read ?? s.of.map((w) => schemaOf(w))) all(q, depth + 1); };
+  const met = new Set();
+  const look = (v, depth = 0) => {
+    if (!v || typeof v !== 'object' || met.has(v) || depth > 40) return;
+    met.add(v);
+    if (v.schema) { all(v.schema); if (v.src) return; }
+    for (const w of [v.v, v.body, v.to, v.recv, v.of, ...v.args ?? [], ...v.deps ?? [], ...v.items ?? [], ...v.spread ?? [], ...(v.parts ?? []).filter((p) => typeof p !== 'string'), ...(v.alts ?? []).map((a) => a.v), ...(v.props instanceof Map ? v.props.values() : []), ...(v.map instanceof Map ? v.map.values() : [])]) look(w, depth + 1);
+  };
+  for (const r of found.routes) for (const t of [r.trace, ...(r.also ?? []).map((a) => a.trace)]) for (const e of t.events) { look(e.v); for (const f of e.facts) if (f.is !== 'fits') for (const q of f.eq ?? [f.v]) look(q); }
+  return out;
+}
 export function schemaUse(root, file, line, field) {
   const found = apps(root);
   if (!found.ev?.files.get(file)?.program) return null;
   const hit = found.web.fields.get(`${file}:${line}:${field}`);
-  if (hit !== undefined) return hit ? 'tested' : 'read';
+  if (hit) return 'tested';
+  if (hit === false) return found.routes.some((r) => r.trace.opaque || r.trace.spent) || found.unread.length || found.web.read.get(`${file}:${line}:${field}`).some((s) => reachedBy(found).has(s)) || spoken(found, file, line, field) ? 'read' : 'unused';
   if (found.web.sent.has(`${file}:${line}:${field}`)) return 'unused';
   const dir = projectOf(root, file);
-  if (dir === null || found.web.blurred || found.unread.length || found.routes.some((r) => r.trace.opaque || r.trace.spent)) return null;
-  const deps = depsOf(root, dir);
-  return !deps || deps.some((d) => OTHERS.test(d)) ? null : 'unused';
+  if (dir === null) return null;
+  const others = () => { const deps = depsOf(root, dir); return !deps || deps.some((d) => OTHERS.test(d)); };
+  // The routes it may belong to are named as not judged.
+  if (found.unread.length || found.routes.some((r) => r.trace.opaque || r.trace.spent)) return others() ? null : 'unread';
+  if (found.web.blurred) return null;
+  return others() ? null : 'unused';
 }
 
 export const EMPTY = { used: [], projects: new Set(), routes: [], unread: [], errors: [], notes: [], claimed: new Map() };

@@ -8550,3 +8550,60 @@ app.use('*', async (c, next) => {
 app.get('/documents', async (c) => c.json((await pool.query('SELECT id, title FROM documents WHERE owner_id = $1', [c.get('jwtPayload').sub])).rows))
 app.get('/customers', async (c) => c.json((await pool.query('SELECT id, email FROM customers LIMIT 100')).rows))
 export default app
+@@ shared sb1
+import pg from 'pg'
+export const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL })
+@@ shared sb2
+import { Hono } from 'hono'
+import { notes } from './routes/notes'
+const app = new Hono()
+app.route('/notes', notes)
+export default app
+@@ app h-late-export | unauthenticated-write
+@@ file package.json
+{
+  "name": "h-late-export",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28"
+  }
+}
+@@ file src/db.ts = sb1
+@@ file src/index.ts = sb2
+@@ file src/routes/notes.ts
+import { Hono } from 'hono'
+import { bearerAuth } from 'hono/bearer-auth'
+import { pool } from '../db'
+const levels = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]
+export const table = levels.map((a) => levels.map((b) => levels.map((c) => levels.map((d) => ({ a, b, c, d, sum: a + b + c + d })))))
+const requireUser = bearerAuth({ token: process.env.TOKEN! })
+export const notes = new Hono()
+notes.delete('/:id', async (c) => {
+  await pool.query('delete from notes where id = $1', [c.req.param('id')])
+  return c.body(null, 204)
+})
+@@ app s-late-export | silent
+@@ file package.json
+{
+  "name": "s-late-export",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28"
+  }
+}
+@@ file src/db.ts = sb1
+@@ file src/index.ts = sb2
+@@ file src/routes/notes.ts
+import { Hono } from 'hono'
+import { bearerAuth } from 'hono/bearer-auth'
+import { pool } from '../db'
+const levels = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]
+export const table = levels.map((a) => levels.map((b) => levels.map((c) => levels.map((d) => ({ a, b, c, d, sum: a + b + c + d })))))
+const requireUser = bearerAuth({ token: process.env.TOKEN! })
+export const notes = new Hono()
+notes.delete('/:id', requireUser, async (c) => {
+  await pool.query('delete from notes where id = $1', [c.req.param('id')])
+  return c.body(null, 204)
+})

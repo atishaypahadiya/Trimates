@@ -39,6 +39,7 @@ export class Web {
     this.limited = new Set();
     this.schemas = new WeakSet();
     this.fields = new Map();
+    this.read = new Map();
     // The fields of schemas an answer is held to, by the same name.
     this.sent = new Set();
     this.blurred = false;
@@ -242,6 +243,7 @@ export class Web {
   seen(s, depth = 0) {
     if (!s || depth > 8 || this.schemas.has(s)) return;
     this.schemas.add(s);
+    if (s.type === 'object') for (const [k, v] of s.fields) { const at = `${v.file}:${v.line}:${k}`; this.read.set(at, [...this.read.get(at) ?? [], schemaOf(v)]); }
     if (!s.type) this.blurred = true;
     if (s.type === 'object') for (const [k, v] of s.fields) { const f = schemaOf(v); this.fields.set(`${v.file}:${v.line}:${k}`, !!f.tests || typeof f.min === 'number' && (typeof f.max === 'number' || !!f.max?.v) || !!this.fields.get(`${v.file}:${v.line}:${k}`)); this.seen(f, depth + 1); }
     if (s.type === 'array' || s.type === 'record') this.seen(schemaOf(s.of), depth + 1);

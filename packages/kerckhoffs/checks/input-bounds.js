@@ -301,7 +301,7 @@ export function run(root) {
     for (const f of schemaFields(tokens)) {
       if (f.lower && f.upper) continue;
       const use = schemaUse(root, file, tokens[f.at].line, f.name);
-      if (['tested', 'unused'].includes(use)) continue;
+      if (['tested', 'unused', 'unread'].includes(use)) continue;
       // Held at both ends where it is used, by the handler or by a test of the
       // whole body.
       if (use === 'read') { written ??= survey(root); if (written.seen.has(f.name) && !written.loose.has(f.name) && !written.loose.has(null)) continue; }
