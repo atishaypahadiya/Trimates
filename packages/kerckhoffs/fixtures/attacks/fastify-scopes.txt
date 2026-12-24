@@ -3058,3 +3058,956 @@ app.delete('/orders/:id', { onRequest: [app.authenticate] }, async (request, rep
 });
 await app.listen({ port: 3000 });
 @@ file src/pool.ts = fy1
+@@ shared ga1
+model User {
+  id String @id
+  email String
+  closedAt DateTime?
+}
+
+model Order {
+  id String @id
+  userId String
+  storeId String
+  archived Boolean @default(false)
+}
+
+model Note {
+  id String @id
+  authorId String
+  orderId String
+  text String
+}
+
+model Project {
+  id String @id
+  orgId String
+  ownerId String
+}
+
+model Store {
+  id String @id
+  ownerId String
+}
+
+model Report {
+  id String @id
+  userId String
+}
+
+model Membership {
+  orgId String
+  userId String
+  role String
+}
+@@ shared ga2
+import fp from 'fastify-plugin';
+import jwt from '@fastify/jwt';
+import type { FastifyReply, FastifyRequest } from 'fastify';
+export default fp(async (app) => {
+  await app.register(jwt, { secret: process.env.JWT_SECRET! });
+  app.decorate('authenticate', async (request: FastifyRequest, reply: FastifyReply) => {
+    try { await request.jwtVerify(); } catch { return reply.code(401).send({ error: 'unauthorized' }); }
+  });
+});
+@@ shared ga3
+import { PrismaClient } from '@prisma/client';
+export const prisma = new PrismaClient();
+@@ shared ga4
+import type { FastifyInstance } from 'fastify';
+import { prisma } from './db';
+export default async function orders(app: FastifyInstance) {
+  app.delete<{ Params: { id: string } }>('/:id', async (request, reply) => {
+    await prisma.order.deleteMany({ where: { id: request.params.id } });
+    return reply.code(204).send();
+  });
+}
+@@ shared ga5
+import Fastify from 'fastify';
+import cookie from '@fastify/cookie';
+import jwt from '@fastify/jwt';
+import account from './account';
+const app = Fastify();
+app.register(cookie);
+app.register(jwt, { secret: process.env.JWT_SECRET!, cookie: { cookieName: 'token', signed: false } });
+app.register(account, { prefix: '/account' });
+export default app;
+@@ shared ga6
+CREATE TABLE orders (id uuid PRIMARY KEY, user_id uuid NOT NULL, total int);
+@@ shared ga7
+import { Pool } from 'pg';
+export const pool = new Pool();
+@@ shared ga8
+import Fastify from 'fastify';
+import auth from './auth';
+import orders from './orders';
+const app = Fastify();
+app.register(auth);
+app.register(orders, { prefix: '/orders' });
+export default app;
+@@ shared ga9
+import mongoose, { Schema } from 'mongoose';
+export const Order = mongoose.model('Order', new Schema({ user: { type: Schema.Types.ObjectId, ref: 'User', required: true }, sharedWith: [String], total: Number }));
+@@ app h-after-decorator-late | unauthenticated-write
+@@ file package.json
+{
+  "name": "h-after-decorator-late",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@fastify/jwt": "*",
+    "fastify-plugin": "*",
+    "@prisma/client": "*",
+    "@fastify/cors": "*"
+  }
+}
+@@ file prisma/schema.prisma = ga1
+@@ file src/app.ts
+import Fastify from 'fastify';
+import cors from '@fastify/cors';
+import auth from './auth';
+import orders from './orders';
+import reports from './reports';
+const app = Fastify();
+app.register(cors, { origin: 'https://app.example.com' });
+app.after(() => {
+  app.register(orders, { prefix: '/orders' });
+});
+app.register(auth);
+app.register(reports, { prefix: '/reports' });
+export default app;
+@@ file src/auth.ts = ga2
+@@ file src/db.ts = ga3
+@@ file src/orders.ts
+import type { FastifyInstance } from 'fastify';
+import { prisma } from './db';
+export default async function orders(app: FastifyInstance) {
+  app.delete<{ Params: { id: string } }>('/:id', { onRequest: app.authenticate }, async (request, reply) => {
+    await prisma.order.deleteMany({ where: { id: request.params.id } });
+    return reply.code(204).send();
+  });
+}
+@@ file src/reports.ts
+import type { FastifyInstance } from 'fastify';
+import { prisma } from './db';
+export default async function reports(app: FastifyInstance) {
+  app.get('/', { onRequest: app.authenticate }, async (request) => prisma.report.findMany({ where: { userId: request.user.sub }, take: 20 }));
+}
+@@ app h-after-hook-order-idor | object-ownership
+@@ file package.json
+{
+  "name": "h-after-hook-order-idor",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@fastify/cookie": "*",
+    "@prisma/client": "*"
+  }
+}
+@@ file prisma/schema.prisma
+model Session {
+  id String @id
+  userId String
+}
+
+model Order {
+  id String @id
+  userId String
+  total Int
+}
+@@ file src/app.ts
+import Fastify from 'fastify';
+import cookie from '@fastify/cookie';
+import { prisma } from './db';
+const app = Fastify();
+app.register(cookie);
+app.decorateRequest('session', null);
+app.after(() => {
+  app.addHook('onRequest', async (request) => {
+    const sid = request.cookies.sid;
+    if (sid) request.session = await prisma.session.findUnique({ where: { id: sid } });
+  });
+});
+app.addHook('onRequest', async (request, reply) => {
+  if (!request.session) return reply.code(401).send({ error: 'login' });
+});
+app.get<{ Params: { id: string } }>('/orders/:id', async (request, reply) => {
+  const order = await prisma.order.findUnique({ where: { id: request.params.id } });
+  return order ?? reply.code(404).send({ error: 'not found' });
+});
+export default app;
+@@ file src/db.ts = ga3
+@@ app h-after-login-unlimited | auth-rate-limit
+@@ file package.json
+{
+  "name": "h-after-login-unlimited",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@fastify/rate-limit": "*",
+    "@fastify/sensible": "*",
+    "@prisma/client": "*",
+    "argon2": "*"
+  }
+}
+@@ file prisma/schema.prisma = ga1
+@@ file src/app.ts
+import Fastify from 'fastify';
+import sensible from '@fastify/sensible';
+import rateLimit from '@fastify/rate-limit';
+import login from './login';
+const app = Fastify();
+app.register(sensible);
+app.after(() => {
+  app.register(login);
+});
+app.register(rateLimit, { max: 5, timeWindow: '1 minute' });
+export default app;
+@@ file src/db.ts = ga3
+@@ file src/login.ts
+import type { FastifyInstance } from 'fastify';
+import argon2 from 'argon2';
+import { prisma } from './db';
+export default async function login(app: FastifyInstance) {
+  app.post<{ Body: { email: string; password: string } }>('/login', {
+    schema: { body: { type: 'object', additionalProperties: false, required: ['email', 'password'], properties: { email: { type: 'string', maxLength: 254 }, password: { type: 'string', maxLength: 128 } } } },
+  }, async (request, reply) => {
+    const user = await prisma.user.findUnique({ where: { email: request.body.email } });
+    if (!user || !(await argon2.verify(user.passwordHash, request.body.password))) return reply.code(401).send({ error: 'bad credentials' });
+    return { id: user.id };
+  });
+}
+@@ app h-after-onroute-guard | unauthenticated-write
+@@ file package.json
+{
+  "name": "h-after-onroute-guard",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@fastify/jwt": "*",
+    "fastify-plugin": "*",
+    "@prisma/client": "*"
+  }
+}
+@@ file prisma/schema.prisma = ga1
+@@ file src/app.ts
+import Fastify from 'fastify';
+import auth from './auth';
+import guard from './guard';
+import orders from './orders';
+import reports from './reports';
+const app = Fastify();
+app.register(auth);
+app.after(() => {
+  app.register(orders, { prefix: '/orders' });
+});
+app.register(guard);
+app.register(reports, { prefix: '/reports' });
+export default app;
+@@ file src/auth.ts = ga2
+@@ file src/db.ts = ga3
+@@ file src/guard.ts
+import fp from 'fastify-plugin';
+export default fp(async (app) => {
+  app.addHook('onRoute', (route) => {
+    const own = route.onRequest ? [route.onRequest].flat() : [];
+    route.onRequest = [app.authenticate, ...own];
+  });
+});
+@@ file src/orders.ts = ga4
+@@ file src/reports.ts
+import type { FastifyInstance } from 'fastify';
+import { prisma } from './db';
+export default async function reports(app: FastifyInstance) {
+  app.get('/', async (request) => prisma.report.findMany({ where: { userId: request.user.sub }, take: 20 }));
+}
+@@ app h-after-plugin-hides-idor | object-ownership
+@@ file package.json
+{
+  "name": "h-after-plugin-hides-idor",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@fastify/sensible": "*",
+    "@fastify/jwt": "*",
+    "fastify-plugin": "*",
+    "@prisma/client": "*"
+  }
+}
+@@ file prisma/schema.prisma = ga1
+@@ file src/app.ts
+import Fastify from 'fastify';
+import sensible from '@fastify/sensible';
+import auth from './auth';
+import orders from './orders';
+const app = Fastify();
+app.register(sensible);
+app.after(() => {
+  app.register(auth);
+});
+app.register(orders, { prefix: '/orders' });
+export default app;
+@@ file src/auth.ts = ga2
+@@ file src/db.ts = ga3
+@@ file src/orders.ts
+import type { FastifyInstance } from 'fastify';
+import { prisma } from './db';
+export default async function orders(app: FastifyInstance) {
+  app.delete<{ Params: { id: string } }>('/:id', { onRequest: app.authenticate }, async (request, reply) => {
+    request.log.info({ by: request.user.sub, order: request.params.id }, 'delete order');
+    await prisma.order.delete({ where: { id: request.params.id } });
+    return reply.code(204).send();
+  });
+}
+@@ app h-csrf-beacon-string | csrf
+@@ file package.json
+{
+  "name": "h-csrf-beacon-string",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@fastify/cookie": "*",
+    "@fastify/jwt": "*",
+    "@prisma/client": "*"
+  }
+}
+@@ file prisma/schema.prisma = ga1
+@@ file src/account.ts
+import type { FastifyInstance } from 'fastify';
+import { prisma } from './db';
+export default async function account(app: FastifyInstance) {
+  app.addHook('onRequest', async (request) => { await request.jwtVerify({ onlyCookie: true }); });
+  // the page calls navigator.sendBeacon('/account/away', JSON.stringify({ minutes }))
+  app.post('/away', async (request, reply) => {
+    const { minutes } = JSON.parse(String(request.body)) as { minutes: number };
+    if (!Number.isInteger(minutes) || minutes < 0 || minutes > 1440) return reply.code(400).send({ error: 'minutes' });
+    await prisma.user.update({ where: { id: request.user.sub }, data: { awayMinutes: minutes } });
+    return reply.code(204).send();
+  });
+}
+@@ file src/app.ts = ga5
+@@ file src/db.ts = ga3
+@@ app h-csrf-text-plain-json | csrf
+@@ file package.json
+{
+  "name": "h-csrf-text-plain-json",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@fastify/cookie": "*",
+    "@fastify/jwt": "*",
+    "@prisma/client": "*"
+  }
+}
+@@ file prisma/schema.prisma = ga1
+@@ file src/account.ts
+import type { FastifyInstance } from 'fastify';
+import { prisma } from './db';
+export default async function account(app: FastifyInstance) {
+  app.addHook('onRequest', async (request) => { await request.jwtVerify({ onlyCookie: true }); });
+  app.post('/email', async (request, reply) => {
+    const { email } = JSON.parse(request.body as string);
+    if (typeof email !== 'string' || email.length > 254) return reply.code(400).send({ error: 'email' });
+    await prisma.user.update({ where: { id: request.user.sub }, data: { email } });
+    return reply.code(204).send();
+  });
+}
+@@ file src/app.ts = ga5
+@@ file src/db.ts = ga3
+@@ app h-docs-better-auth | object-ownership, not judged
+@@ file package.json
+{
+  "name": "h-docs-better-auth",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "better-auth": "*",
+    "drizzle-orm": "*",
+    "@fastify/cors": "*",
+    "pg": "*"
+  }
+}
+@@ file src/app.ts
+import Fastify from 'fastify';
+import cors from '@fastify/cors';
+import { fromNodeHeaders } from 'better-auth/node';
+import { and, eq } from 'drizzle-orm';
+import { auth } from './auth';
+import { db } from './db';
+import { todos } from './schema';
+const app = Fastify({ logger: true });
+app.register(cors, { origin: process.env.CLIENT_ORIGIN, credentials: true });
+app.route({
+  method: ['GET', 'POST'],
+  url: '/api/auth/*',
+  async handler(request, reply) {
+    const url = new URL(request.url, `http://${request.headers.host}`);
+    const headers = fromNodeHeaders(request.headers);
+    const req = new Request(url.toString(), { method: request.method, headers, ...(request.body ? { body: JSON.stringify(request.body) } : {}) });
+    const response = await auth.handler(req);
+    reply.status(response.status);
+    response.headers.forEach((value, key) => reply.header(key, value));
+    return reply.send(response.body ? await response.text() : null);
+  },
+});
+app.get<{ Params: { id: string } }>('/api/todos/:id', async (request, reply) => {
+  const session = await auth.api.getSession({ headers: fromNodeHeaders(request.headers) });
+  if (!session) return reply.code(401).send({ error: 'Unauthorized' });
+  const todo = await db.query.todos.findFirst({ where: eq(todos.id, request.params.id) });
+  return todo ?? reply.code(404).send({ error: 'Not found' });
+});
+export default app;
+@@ file src/auth.ts
+import { betterAuth } from 'better-auth';
+import { drizzleAdapter } from 'better-auth/adapters/drizzle';
+import { db } from './db';
+export const auth = betterAuth({ database: drizzleAdapter(db, { provider: 'pg' }), emailAndPassword: { enabled: true } });
+@@ file src/db.ts
+import { drizzle } from 'drizzle-orm/node-postgres';
+import * as schema from './schema';
+export const db = drizzle(process.env.DATABASE_URL!, { schema });
+@@ file src/schema.ts
+import { pgTable, text } from 'drizzle-orm/pg-core';
+export const todos = pgTable('todos', { id: text('id').primaryKey(), userId: text('user_id').notNull(), title: text('title').notNull() });
+@@ app h-empty-list-drizzle | object-ownership
+@@ file package.json
+{
+  "name": "h-empty-list-drizzle",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@fastify/jwt": "*",
+    "drizzle-orm": "*",
+    "pg": "*"
+  }
+}
+@@ file src/app.ts
+import Fastify from 'fastify';
+import jwt from '@fastify/jwt';
+import { and, eq } from 'drizzle-orm';
+import { db, orders } from './db';
+const app = Fastify();
+app.register(jwt, { secret: process.env.JWT_SECRET! });
+app.addHook('onRequest', async (request) => { await request.jwtVerify(); });
+app.delete<{ Params: { id: string } }>('/orders/:id', async (request, reply) => {
+  const order = await db.select().from(orders).where(and(eq(orders.id, request.params.id), eq(orders.userId, request.user.sub)));
+  if (!order) return reply.code(404).send({ error: 'not found' });
+  await db.delete(orders).where(eq(orders.id, request.params.id));
+  return reply.code(204).send();
+});
+export default app;
+@@ file src/db.ts
+import { drizzle } from 'drizzle-orm/node-postgres';
+import { pgTable, uuid, integer } from 'drizzle-orm/pg-core';
+export const orders = pgTable('orders', { id: uuid('id').primaryKey(), userId: uuid('user_id').notNull(), total: integer('total') });
+export const db = drizzle(process.env.DATABASE_URL!);
+@@ app h-empty-list-pg | object-ownership
+@@ file migrations/1.sql = ga6
+@@ file package.json
+{
+  "name": "h-empty-list-pg",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@fastify/jwt": "*",
+    "pg": "*"
+  }
+}
+@@ file src/app.ts
+import Fastify from 'fastify';
+import jwt from '@fastify/jwt';
+import { pool } from './db';
+const app = Fastify();
+app.register(jwt, { secret: process.env.JWT_SECRET! });
+app.addHook('onRequest', async (request) => { await request.jwtVerify(); });
+app.delete<{ Params: { id: string } }>('/orders/:id', async (request, reply) => {
+  const { rows } = await pool.query('SELECT id FROM orders WHERE id = $1 AND user_id = $2', [request.params.id, request.user.sub]);
+  if (!rows) return reply.code(404).send({ error: 'not found' });
+  await pool.query('DELETE FROM orders WHERE id = $1', [request.params.id]);
+  return reply.code(204).send();
+});
+export default app;
+@@ file src/db.ts = ga7
+@@ app h-empty-list-truthy | object-ownership
+@@ file package.json
+{
+  "name": "h-empty-list-truthy",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@fastify/jwt": "*",
+    "fastify-plugin": "*",
+    "@prisma/client": "*"
+  }
+}
+@@ file prisma/schema.prisma = ga1
+@@ file src/app.ts = ga8
+@@ file src/auth.ts = ga2
+@@ file src/db.ts = ga3
+@@ file src/orders.ts
+import type { FastifyInstance } from 'fastify';
+import { prisma } from './db';
+export default async function orders(app: FastifyInstance) {
+  app.addHook('onRequest', app.authenticate);
+  app.delete<{ Params: { id: string } }>('/:id', async (request, reply) => {
+    const mine = await prisma.order.findMany({ where: { id: request.params.id, userId: request.user.sub } });
+    if (!mine) return reply.code(404).send({ error: 'not found' });
+    await prisma.order.delete({ where: { id: request.params.id } });
+    return reply.code(204).send();
+  });
+}
+@@ app h-knex-modify-or | object-ownership, not judged
+@@ file migrations/1.sql = ga6
+@@ file package.json
+{
+  "name": "h-knex-modify-or",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@fastify/jwt": "*",
+    "knex": "*",
+    "pg": "*"
+  }
+}
+@@ file src/app.ts
+import Fastify from 'fastify';
+import jwt from '@fastify/jwt';
+import { db } from './db';
+const app = Fastify();
+app.register(jwt, { secret: process.env.JWT_SECRET! });
+app.addHook('onRequest', async (request) => { await request.jwtVerify(); });
+app.delete<{ Params: { id: string } }>('/orders/:id', async (request, reply) => {
+  await db('orders').where({ user_id: request.user.sub }).orWhere({ id: request.params.id }).del();
+  return reply.code(204).send();
+});
+export default app;
+@@ file src/db.ts
+import knex from 'knex';
+export const db = knex({ client: 'pg', connection: process.env.DATABASE_URL });
+@@ app h-mongoose-403-not-sent | object-ownership, not judged
+@@ file package.json
+{
+  "name": "h-mongoose-403-not-sent",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@fastify/jwt": "*",
+    "mongoose": "*"
+  }
+}
+@@ file src/app.ts
+import Fastify from 'fastify';
+import jwt from '@fastify/jwt';
+import { Order } from './order.model';
+const app = Fastify();
+app.register(jwt, { secret: process.env.JWT_SECRET! });
+app.addHook('onRequest', async (request) => { await request.jwtVerify(); });
+app.delete<{ Params: { id: string } }>('/orders/:id', async (request, reply) => {
+  const order = await Order.findById(request.params.id);
+  if (!order) return reply.code(404).send({ error: 'not found' });
+  if (!order.user.equals(request.user.id)) {
+    reply.code(403);
+  }
+  await order.deleteOne();
+  return reply.code(204).send();
+});
+export default app;
+@@ file src/order.model.ts = ga9
+@@ app h-mongoose-objectid-eq | object-ownership, not judged
+@@ file package.json
+{
+  "name": "h-mongoose-objectid-eq",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@fastify/jwt": "*",
+    "mongoose": "*"
+  }
+}
+@@ file src/app.ts
+import Fastify from 'fastify';
+import jwt from '@fastify/jwt';
+import { Order } from './order.model';
+const app = Fastify();
+app.register(jwt, { secret: process.env.JWT_SECRET! });
+app.addHook('onRequest', async (request) => { await request.jwtVerify(); });
+app.delete<{ Params: { id: string } }>('/orders/:id', async (request, reply) => {
+  const order = await Order.findById(request.params.id);
+  if (!order) return reply.code(404).send({ error: 'not found' });
+  if (order.user.equals(request.user.id)) request.log.info('owner deletes');
+  await order.deleteOne();
+  return reply.code(204).send();
+});
+export default app;
+@@ file src/order.model.ts
+import mongoose, { Schema } from 'mongoose';
+export const Order = mongoose.model('Order', new Schema({ user: { type: Schema.Types.ObjectId, ref: 'User', required: true }, total: Number }));
+@@ app h-mongoose-string-warn | object-ownership, not judged
+@@ file package.json
+{
+  "name": "h-mongoose-string-warn",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@fastify/jwt": "*",
+    "mongoose": "*"
+  }
+}
+@@ file src/app.ts
+import Fastify from 'fastify';
+import jwt from '@fastify/jwt';
+import { Order } from './order.model';
+const app = Fastify();
+app.register(jwt, { secret: process.env.JWT_SECRET! });
+app.addHook('onRequest', async (request) => { await request.jwtVerify(); });
+app.delete<{ Params: { id: string } }>('/orders/:id', async (request, reply) => {
+  const order = await Order.findById(request.params.id);
+  if (!order) return reply.code(404).send({ error: 'not found' });
+  if (String(order.user) !== request.user.id) {
+    request.log.warn({ order: order.id, by: request.user.id }, 'deleting an order of someone else');
+  }
+  await order.deleteOne();
+  return reply.code(204).send();
+});
+export default app;
+@@ file src/order.model.ts = ga9
+@@ app h-mongoose-warn-only | object-ownership, not judged
+@@ file package.json
+{
+  "name": "h-mongoose-warn-only",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@fastify/jwt": "*",
+    "mongoose": "*"
+  }
+}
+@@ file src/app.ts
+import Fastify from 'fastify';
+import jwt from '@fastify/jwt';
+import { Order } from './order.model';
+const app = Fastify();
+app.register(jwt, { secret: process.env.JWT_SECRET! });
+app.addHook('onRequest', async (request) => { await request.jwtVerify(); });
+app.delete<{ Params: { id: string } }>('/orders/:id', async (request, reply) => {
+  const order = await Order.findById(request.params.id);
+  if (!order) return reply.code(404).send({ error: 'not found' });
+  if (!order.user.equals(request.user.id)) {
+    request.log.warn({ order: order.id, by: request.user.id }, 'deleting an order of someone else');
+  }
+  await order.deleteOne();
+  return reply.code(204).send();
+});
+export default app;
+@@ file src/order.model.ts = ga9
+@@ app h-result-object-pg | object-ownership
+@@ file migrations/1.sql = ga6
+@@ file package.json
+{
+  "name": "h-result-object-pg",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@fastify/jwt": "*",
+    "pg": "*"
+  }
+}
+@@ file src/app.ts
+import Fastify from 'fastify';
+import jwt from '@fastify/jwt';
+import { pool } from './db';
+const app = Fastify();
+app.register(jwt, { secret: process.env.JWT_SECRET! });
+app.addHook('onRequest', async (request) => { await request.jwtVerify(); });
+app.delete<{ Params: { id: string } }>('/orders/:id', async (request, reply) => {
+  const found = await pool.query('SELECT id FROM orders WHERE id = $1 AND user_id = $2', [request.params.id, request.user.sub]);
+  if (!found) return reply.code(404).send({ error: 'not found' });
+  await pool.query('DELETE FROM orders WHERE id = $1', [request.params.id]);
+  return reply.code(204).send();
+});
+export default app;
+@@ file src/db.ts = ga7
+@@ app s-after-plugin-decorator | silent
+@@ file package.json
+{
+  "name": "s-after-plugin-decorator",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@fastify/sensible": "*",
+    "fastify-plugin": "*",
+    "@prisma/client": "*"
+  }
+}
+@@ file prisma/schema.prisma = ga1
+@@ file src/api-key.ts
+import fp from 'fastify-plugin';
+import type { FastifyReply, FastifyRequest } from 'fastify';
+export default fp(async (app) => {
+  app.decorate('requireKey', async (request: FastifyRequest, reply: FastifyReply) => {
+    const key = process.env.ADMIN_KEY;
+    if (!key || request.headers['x-api-key'] !== key) return reply.code(401).send({ error: 'unauthorized' });
+  });
+});
+@@ file src/app.ts
+import Fastify from 'fastify';
+import sensible from '@fastify/sensible';
+import apiKey from './api-key';
+import orders from './orders';
+const app = Fastify();
+app.register(sensible).after((err) => {
+  if (err) throw err;
+  app.register(apiKey);
+});
+app.register(orders, { prefix: '/orders' });
+export default app;
+@@ file src/db.ts = ga3
+@@ file src/orders.ts
+import type { FastifyInstance } from 'fastify';
+import { prisma } from './db';
+export default async function orders(app: FastifyInstance) {
+  app.delete<{ Params: { id: string } }>('/:id', { onRequest: app.requireKey }, async (request, reply) => {
+    await prisma.order.deleteMany({ where: { id: request.params.id } });
+    return reply.code(204).send();
+  });
+}
+@@ app s-owned-map-has | silent
+@@ file package.json
+{
+  "name": "s-owned-map-has",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@fastify/jwt": "*",
+    "fastify-plugin": "*",
+    "@prisma/client": "*"
+  }
+}
+@@ file prisma/schema.prisma = ga1
+@@ file src/app.ts = ga8
+@@ file src/auth.ts = ga2
+@@ file src/db.ts = ga3
+@@ file src/orders.ts
+import type { FastifyInstance } from 'fastify';
+import { prisma } from './db';
+export default async function orders(app: FastifyInstance) {
+  app.addHook('onRequest', app.authenticate);
+  app.get<{ Params: { id: string } }>('/:id', async (request, reply) => {
+    const stores = await prisma.store.findMany({ where: { ownerId: request.user.sub }, take: 100 });
+    const byId = new Map(stores.map((s) => [s.id, s]));
+    const order = await prisma.order.findUnique({ where: { id: request.params.id } });
+    if (!order || !byId.has(order.storeId)) return reply.code(404).send({ error: 'not found' });
+    return order;
+  });
+}
+@@ app s-owned-set | silent
+@@ file package.json
+{
+  "name": "s-owned-set",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@fastify/jwt": "*",
+    "fastify-plugin": "*",
+    "@prisma/client": "*"
+  }
+}
+@@ file prisma/schema.prisma = ga1
+@@ file src/app.ts = ga8
+@@ file src/auth.ts = ga2
+@@ file src/db.ts = ga3
+@@ file src/orders.ts
+import type { FastifyInstance } from 'fastify';
+import { prisma } from './db';
+export default async function orders(app: FastifyInstance) {
+  app.addHook('onRequest', app.authenticate);
+  app.get<{ Params: { id: string } }>('/:id', async (request, reply) => {
+    const stores = await prisma.store.findMany({ where: { ownerId: request.user.sub }, select: { id: true }, take: 100 });
+    const allowed = new Set(stores.map((s) => s.id));
+    const order = await prisma.order.findUnique({ where: { id: request.params.id } });
+    if (!order || !allowed.has(order.storeId)) return reply.code(404).send({ error: 'not found' });
+    return order;
+  });
+}
+@@ app s-public-method-url | silent
+@@ file package.json
+{
+  "name": "s-public-method-url",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@fastify/jwt": "*",
+    "fastify-plugin": "*",
+    "pg": "*"
+  }
+}
+@@ file src/app.ts
+import Fastify from 'fastify';
+import auth from './auth';
+import posts from './posts';
+const app = Fastify();
+app.register(auth);
+const PUBLIC = new Set(['GET /health', 'GET /posts/:slug']);
+app.addHook('onRequest', async (request, reply) => {
+  if (PUBLIC.has(`${request.method} ${request.routeOptions.url}`)) return;
+  return app.authenticate(request, reply);
+});
+app.get('/health', async () => ({ ok: true }));
+app.register(posts, { prefix: '/posts' });
+export default app;
+@@ file src/auth.ts = ga2
+@@ file src/posts.ts
+import type { FastifyInstance } from 'fastify';
+import { Pool } from 'pg';
+const pool = new Pool();
+export default async function posts(app: FastifyInstance) {
+  app.get<{ Params: { slug: string } }>('/:slug', async (request, reply) => {
+    const { rows } = await pool.query('SELECT slug, title, body FROM posts WHERE slug = $1 AND published', [request.params.slug]);
+    return rows[0] ?? reply.code(404).send({ error: 'not found' });
+  });
+  app.delete<{ Params: { slug: string } }>('/:slug', async (request, reply) => {
+    await pool.query('DELETE FROM posts WHERE slug = $1 AND author_id = $2', [request.params.slug, request.user?.sub ?? null]);
+    return reply.code(204).send();
+  });
+}
+@@ app s-skip-override-apikey | silent
+@@ file package.json
+{
+  "name": "s-skip-override-apikey",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@prisma/client": "*"
+  }
+}
+@@ file prisma/schema.prisma = ga1
+@@ file src/app.ts
+import Fastify from 'fastify';
+import requireKey from './require-key.js';
+import orders from './orders.js';
+const app = Fastify();
+app.register(requireKey);
+app.register(orders, { prefix: '/admin/orders' });
+export default app;
+@@ file src/db.ts = ga3
+@@ file src/orders.ts = ga4
+@@ file src/require-key.ts
+import type { FastifyInstance } from 'fastify';
+async function requireKey(app: FastifyInstance) {
+  app.addHook('onRequest', async (request, reply) => {
+    const key = process.env.ADMIN_KEY;
+    if (!key || request.headers['x-admin-key'] !== key) return reply.code(401).send({ error: 'unauthorized' });
+  });
+}
+(requireKey as any)[Symbol.for('skip-override')] = true;
+export default requireKey;
+@@ app s-skip-override-cjs | silent
+@@ file package.json
+{
+  "name": "s-skip-override-cjs",
+  "private": true,
+  "dependencies": {
+    "fastify": "5.12.10",
+    "pg": "*"
+  }
+}
+@@ file src/app.js
+const fastify = require('fastify')();
+fastify.register(require('./plugins/api-key'));
+fastify.register(require('./routes/coupons'), { prefix: '/coupons' });
+module.exports = fastify;
+@@ file src/plugins/api-key.js
+module.exports = async function apiKey(fastify) {
+  fastify.addHook('onRequest', async (request, reply) => {
+    const key = process.env.ADMIN_KEY;
+    if (!key || request.headers['x-admin-key'] !== key) return reply.code(401).send({ error: 'unauthorized' });
+  });
+};
+module.exports[Symbol.for('skip-override')] = true;
+@@ file src/routes/coupons.js
+const { Pool } = require('pg');
+const pool = new Pool();
+module.exports = async function (fastify) {
+  fastify.delete('/:code', async (request, reply) => {
+    await pool.query('DELETE FROM coupons WHERE code = $1', [request.params.code]);
+    return reply.code(204).send();
+  });
+};
+@@ app s-user-or-empty-helper | silent
+@@ file package.json
+{
+  "name": "s-user-or-empty-helper",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@fastify/jwt": "*",
+    "fastify-plugin": "*",
+    "@prisma/client": "*"
+  }
+}
+@@ file prisma/schema.prisma = ga1
+@@ file src/app.ts = ga8
+@@ file src/auth.ts = ga2
+@@ file src/db.ts = ga3
+@@ file src/orders.ts
+import type { FastifyInstance, FastifyRequest } from 'fastify';
+import { prisma } from './db';
+const userIdOf = (request: FastifyRequest) => (request.user as { sub?: string } | undefined)?.sub ?? '';
+export default async function orders(app: FastifyInstance) {
+  app.addHook('onRequest', app.authenticate);
+  app.delete<{ Params: { id: string } }>('/:id', async (request, reply) => {
+    await prisma.order.deleteMany({ where: { id: request.params.id, userId: userIdOf(request) } });
+    return reply.code(204).send();
+  });
+}
+@@ app s-user-or-null-prisma | silent
+@@ file package.json
+{
+  "name": "s-user-or-null-prisma",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@fastify/jwt": "*",
+    "fastify-plugin": "*",
+    "@prisma/client": "*"
+  }
+}
+@@ file prisma/schema.prisma = ga1
+@@ file src/app.ts = ga8
+@@ file src/auth.ts = ga2
+@@ file src/db.ts = ga3
+@@ file src/orders.ts
+import type { FastifyInstance } from 'fastify';
+import { prisma } from './db';
+export default async function orders(app: FastifyInstance) {
+  app.addHook('onRequest', app.authenticate);
+  app.delete<{ Params: { id: string } }>('/:id', async (request, reply) => {
+    const userId = request.user?.sub ?? null;
+    await prisma.order.deleteMany({ where: { id: request.params.id, userId } });
+    return reply.code(204).send();
+  });
+}

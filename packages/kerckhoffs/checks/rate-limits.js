@@ -30,7 +30,7 @@ import { finding, fingerprint } from '../core/finding.js';
 import { judgeApps, dataOp, signedBy, operations, refusals, limitedAt, limiterCalls, authAt, adminAt, answers, handsOver, onCloudflare, setByHost, accesses, filters, opaque, CARRIES, endpointOf, place, find, factsIn, hasInput, random } from '../lib/app/judge.js';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { chain, settled, isStr, shape, meetAll, reaches, SIGN_IN } from '../lib/app/values.js';
+import { chain, con, settled, isStr, shape, meetAll, reaches, SIGN_IN } from '../lib/app/values.js';
 import { apps, otherRouter } from '../lib/app/index.js';
 import { specOf } from '../lib/app/known.js';
 import { checked } from '../lib/extension.js';
@@ -118,7 +118,9 @@ export function costs(v) {
   if (last === 'fetch' && !(v.recv && !v.recv.glob) || last === 'proxy' && spec === 'hono/proxy' || HTTP.test(spec ?? '')) {
     const text = (w) => (isStr(w) ? w.v : w.k === 'tpl' ? w.parts.map((p) => (typeof p === 'string' ? p : '')).join('') : '');
     const texts = [];
-    for (const a of links.flatMap((l) => [...l.args ?? [], ...l.v.of?.args ?? []])) find(a, (w) => { const t = text(w); if (/^(?:https?:|\/)/.test(t)) texts.push(t); return false; }, () => false);
+    // url.host = 'api.openai.com'
+    const set = (a) => (a.url ? a.sets ?? [] : []).map((q) => con(`${/:\/\//.test(q.v) ? '' : 'https://'}${q.v}/`));
+    for (const a of links.flatMap((l) => [...(l.args ?? []).flatMap((q) => [q, ...set(q)]), ...l.v.of?.args ?? []])) find(a, (w) => { const t = text(w); if (/^(?:https?:|\/)/.test(t)) texts.push(t); return false; }, () => false);
     if (links.some((l) => sends(l.v)) && links.some((l) => (l.args ?? []).slice(0, 1).some((a) => !!find(a, (w) => !!w.recv?.env && PAID_ENV.test(w.name ?? ''), () => false)))) return { name: name || 'fetch', what: 'calls a paid API' };
     if (texts.some((t) => AI_PATH.test(t)) && !texts.some((t) => AT_HOME.test(t))) return { name: name || 'fetch', what: 'calls a paid AI API' };
     if (texts.some((t) => PAID_HOST.test(t)) && !(texts.some((t) => FREE_PATH.test(t.replace(/^https?:\/\/[^/]+/, ''))) && !links.some((l) => sends(l.v)))) return { name: name || 'fetch', what: 'calls a paid API' };
@@ -460,7 +462,7 @@ function spoofable(key, { cloudflare, sets = () => false, anyone, known = false,
     // The entry nearest the server is the one a proxy in front adds.
     const first = v.name === '0' && !find(v, (w) => w.name === 'reverse');
     const last = !first && find(v, (w) => w.name === 'at' && w.args?.[0]?.v < 0 || w.name === 'slice' && w.args?.[0]?.v < 0 || w.k === 'x' && !!w.recv && (w.args ?? w.deps ?? []).some((q) => q.op === '-' && !!find(q, (o) => o.name === 'length')) || w.name === 'pop' || w.name === '0' && w.recv?.name === 'reverse' || w.name === '[]' && (w.recv?.name === 'split' || w.recv?.name === 'map' && w.recv.recv?.name === 'split') || w.name === 'slice' && !!find(w.args?.[0] ?? w, (q) => q.name === 'lastIndexOf'));
-    if (last && find(last, chosen)) { why = 'its limiter is keyed on the last address in x-forwarded-for: whether a proxy of the project\'s own adds it could not be told'; return null; }
+    if (last && find(last, chosen)) { { const at = find(last, chosen)?.src?.path[0] ?? 'x-forwarded-for'; why = `its limiter is keyed on one of the addresses in ${at}: whether it is the one a proxy of the project's own adds could not be told`; }; return null; }
     if (SPOOFABLE.test(v.name ?? '') && find(v, (w) => w.name === 'headers' || !!w.cred)) return { name: v.name };
     if (specOf(v) === 'proxy-addr' && v.args?.[1]?.k === 'fn' && settled(v.args[1]).node?.body?.value === true) return { name: 'x-forwarded-for' };
     const h = find(v, chosen, (w) => !!w.src?.path.length || w.k === 'x' && !!w.call && !w.pure && !w.recv && !DECODES.test(w.name ?? '') && !/^ipKey/.test(w.name ?? '') && !CARRIES.test(w.name ?? '') && !HASHES.test(`${w.name ?? ''} ${specOf(w) ?? ''}`));

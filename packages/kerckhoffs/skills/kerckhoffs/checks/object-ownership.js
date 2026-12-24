@@ -32,7 +32,7 @@ import { jsFiles, readJs, routesIn, middlewareOf, authenticatedAt, guardAt } fro
 import { closing, isName, isPunct, flat, dottedFrom } from '../lib/js.js';
 import { perFile, decode } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
-import { signedBy, signedOver, placed, judgeApps, accesses, authAt, adminAt, isCaller, credential, dataOp, answers, found, opaque, place, find, filters } from '../lib/app/judge.js';
+import { always, signedBy, signedOver, placed, judgeApps, accesses, authAt, adminAt, isCaller, credential, dataOp, answers, found, opaque, place, find, filters } from '../lib/app/judge.js';
 import { specOf } from '../lib/app/known.js';
 import { UNDEF, alts, chain, isStr, settled, within } from '../lib/app/values.js';
 import { apps } from '../lib/app/index.js';
@@ -253,7 +253,8 @@ function scopes(v, mine, id, depth = 0) {
   const o = settled(v);
   if (depth > 12) return false;
   // if (role !== 'admin') filters.push(eq(userId, me))
-  if (o.k === 'any') return o.alts.every((a) => scopes(a.v, mine, id, depth + 1) || [...a.facts].some(overAll));
+  // request.user?.sub ?? null: with nobody signed in, nobody's rows.
+  if (o.k === 'any') return o.alts.filter((a) => !(a.v.k === 'c' && (a.v.v === null || a.v.v === ''))).length > 0 && o.alts.every((a) => a.v.k === 'c' && (a.v.v === null || a.v.v === '') || scopes(a.v, mine, id, depth + 1) || [...a.facts].some(overAll));
   // ids.filter((id) => mine.includes(id)), mine being those of the caller's rows.
   if (o.holding && [...o.holding].some((f) => f.t && /^(?:has|includes)$/.test(f.v?.name ?? '') && ownIds(f.v.recv, mine, id))) return true;
   if (o.k === 'x' && o.call && (/^(?:neq?|not|notEq|isNot|notInArray|whereNot|notIn|nin|notExists|notLike)$/.test(o.name ?? '') || (o.args ?? []).some((a) => isStr(a) && /^(?:!=|<>|!==|not in|is not)$/i.test(a.v)))) return false;
@@ -304,6 +305,10 @@ const ties = (facts, about, record = null, many = false) => [...facts].some((f) 
   if ((f.eq ?? [f.v]).some((v) => v && chain(v).some((l) => l.v.call && LIMITS.test(chain(l.v).map((q) => q.name ?? '').join(' '))))) return false;
   // Only the owner turned away: everyone else gets by.
   if (!f.t && !found(f) && !/^(?:err|error|errors)$/.test(f.v?.name ?? '') && !COMPARED.test(f.v?.op ?? '')) return false;
+  // if (!allowed.has(order.storeId)) return 404, allowed being the stores of the caller's.
+  if (f.t && /^(?:has|includes)$/.test(f.v?.name ?? '') && f.v.args?.length && find(f.v.args[0], about) && ownIds(f.v.recv, isCaller, {})) return true;
+  // const mine = await findMany(...): a list is there with nothing in it.
+  if (f.t && f.v?.k === 'x' && !f.eq && always(f.v)) return false;
   const sides = f.eq ?? (f.v ? [f.v] : []);
   // file.size > user.quota, file.region === user.region: many share those.
   if (COMPARED.test(f.v?.op ?? '') && !found(f)) return false;

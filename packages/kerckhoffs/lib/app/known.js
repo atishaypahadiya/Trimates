@@ -8,7 +8,7 @@
 //   csrf   a request from another site is refused
 //   maybe  something not known ran, and may have been any of these
 
-import { any, con, idOf, NONE, UNDEF, x, nat, obj, promise, settled, fact, union, isStr, chain, within } from './values.js';
+import { alts, truth, any, con, idOf, NONE, UNDEF, x, nat, obj, promise, settled, fact, union, isStr, chain, within } from './values.js';
 import { Thrown } from './evaluate.js';
 
 // A container builds a class from what its constructor's parameters are typed
@@ -131,14 +131,21 @@ const refuse = (ev, node, status, message, ways) => ev.ways([{ run: () => { thro
 
 // A credential handed to the project's own function to decide on.
 function decided(ev, f, args, node, how, next) {
+  // What it set for the caller it turned down is not there past it.
+  const vars = args.map((a) => a?.vars).find(Boolean);
   const r = ev.awaited(ev.call(f, args, node));
   const t = ev.holds(r);
+  const way = (facts) => [...facts].map((q) => q.key).sort().join('\n');
+  const ends = (want) => new Set(alts(settled(r)).filter((a) => truth(a.v) === want).map((a) => way(a.facts)));
+  const [refused, passed] = [ends(false), ends(true)];
   if (!t.T) throw new Thrown(httpError(401, 'Unauthorized'));
   // true, whatever was sent: it checks nothing.
   if (!t.F) { ev.emit('hollow', node, { how }); return ev.call(next, [], node); }
   // What it asks is judged as if the app had asked it itself.
   let out = UNDEF;
-  refuse(ev, node, 401, 'Unauthorized', [{ facts: t.T, run: () => { out = ev.call(next, [], node); return null; } }]);
+  refuse(ev, node, 401, 'Unauthorized', [{ facts: t.T, run: () => {
+    if (vars) for (const [k, v] of [...vars]) if (v?.k === 'any') { const left = v.alts.filter((a) => !refused.has(way(a.facts)) || passed.has(way(a.facts))); if (left.length && left.length < v.alts.length) ev.put(vars, k, any(left)); }
+    if (vars) ev.prune(vars); out = ev.call(next, [], node); return null; } }]);
   return out;
 }
 
@@ -244,7 +251,7 @@ const limiter = (name, options, keyOf, fresh = false) => guard(name, (ev, c, nod
   if (skip.k === 'fn') { const t = ev.holds(ev.awaited(ev.call(skip, [c], node))); if (!t.F) return []; if (t.T) return [maybeFact('its rate limiter is skipped for some requests', { node }), fact({ is: 'limit', how: `${name}:${node?.start}`, key, max, node, by: key, some: true })]; }
   // windowMs: 60 is less than a tenth of a second, not a minute.
   const span = opt(ev, o, 'windowMs');
-  if (isConst(max, 0) || random(key) || span.k === 'c' && typeof span.v === 'number' && span.v < 1000) return [];
+  if (isConst(max, 0) || random(key) || within(key).some((w) => w.anew) || span.k === 'c' && typeof span.v === 'number' && span.v < 1000) return [];
   const handler = opt(ev, o, 'handler');
   if (handler.k === 'fn' && callsParam(handler.node, 1)) return [];
   const skips = [['skipSuccessfulRequests', 'good'], ['skipFailedRequests', 'bad']].filter(([k]) => { const v = opt(ev, o, k); return v.k === 'c' && !!v.v; }).map(([, w]) => w);

@@ -131,6 +131,7 @@ function arrayMethod(ev, o, k) {
       const held = each(e, f, node).map((v, i) => (known ? loose(e, i, e.holds(told(v))) : e.holds(told(v))));
       e.facts = facts;
       if (!known) return x({ name: 'filter', deps: [o], conv: true, open: true, list: o, holding: held[0].T, without: held[0].F });
+      if (!e.trace) items.forEach((v, i) => { if (!held[i].T) e.turnedOff(v); });
       return arr(items.filter((_, i) => held[i].T), held.some((h) => h.T && h.F));
     });
     case 'some': case 'every': case 'find': case 'findIndex': case 'findLast': return nat(k, (e, [f], node) => {
@@ -238,7 +239,7 @@ function settledBy(o, k) {
     const after = settled(r);
     // One of the two is called: what the first did, the second does not find.
     const undone = () => { const writes = e.written(start); e.undo(start); return () => { const mine = e.written(start); e.join(start, [{ writes, facts }, { writes: mine, facts }]); }; };
-    if (bad && bad.k !== 'c') { const mark = e.marks(); const both = e.trace ? undone() : () => {}; const other = settled(e.call(bad, [x({ name: 'error', err: true, always: true })], node)); both(); e.ignorePromise(o, mark); e.facts = facts; return { k: 'p', v: any([{ v: after, facts: held }, { v: other, facts: o.k === 'x' ? union(facts, [fact({ is: 'refused', how: `refused:${idOf(o)}`, by: o })]) : facts }]), calls, ...span() }; }
+    if (bad && bad.k !== 'c') { const mark = e.marks(); const both = e.trace ? undone() : () => {}; let other = null; try { other = settled(e.call(bad, [x({ name: 'error', err: true, always: true })], node)); } catch (q) { if (!(q instanceof Thrown)) throw q; e.rejects(q.v, node); } both(); if (!other) { e.facts = facts; return { k: 'p', v: after, facts: held, calls, ...span() }; } e.ignorePromise(o, mark); e.facts = facts; return { k: 'p', v: any([{ v: after, facts: held }, { v: other, facts: o.k === 'x' ? union(facts, [fact({ is: 'refused', how: `refused:${idOf(o)}`, by: o })]) : facts }]), calls, ...span() }; }
     return { k: 'p', v: after, facts: held, calls, ...span(), ...(e.trace && e.trail.length > start ? { did: { start, end: e.trail.length, undone } } : {}) };
   });
   if (k === 'catch') return nat(k, (e, [bad], node) => {
@@ -256,7 +257,7 @@ function settledBy(o, k) {
     if (o.k === 'p' && o.throws) return threw ? { ...o, throws: threw } : promise(other);
     const v = o.k === 'p' ? settled(o) : o;
     const base = o.k === 'p' && o.facts ? o.facts : facts;
-    if (!threw) e.ignorePromise(o, mark);
+    if (!threw) e.ignorePromise(o, mark); else e.rejects(threw, node);
     return threw ? { k: 'p', v, facts: base, ...span() } : { k: 'p', ...span(), v: any([...alts(v).map((a) => ({ v: a.v, facts: union(base, a.facts) })), { v: other, facts }]) };
   });
   if (k === 'finally') return nat(k, (e, [f], node) => { if (f) e.call(f, [], node); return o; });
@@ -379,15 +380,20 @@ export function asJson(e, v, node) {
 }
 const find1 = (v, w) => !!v && [...within(v)].includes(w);
 
+const ofBytes = (q) => q.k === 'x' && q.name === 'from' && q.recv?.name === 'Buffer' && q.args?.length > 0 && (!q.args[1] || isStr(q.args[1]) && /^utf-?8$/i.test(q.args[1].v));
 const errorOf = (name) => nat(name, (ev, args, node) => obj([['name', con(name)], ['message', args[0] ? same(args[0], 'String') : con('')], ['stack', x({ name: 'stack', stack: true, deps: args.slice(0, 1) })], ['cause', args[1] ? ev.member(args[1], 'cause', node, true) : UNDEF]], { error: name }));
 
+// problems.quantity = '...', on one way: what holds where it is there, and where not.
+const sides = (w) => { const none = w.k === 'any' ? w.alts.filter((a) => a.v === UNDEF) : []; return none.length ? [meetAll(w.alts.filter((a) => a.v !== UNDEF).map((a) => a.facts)), meetAll(none.map((a) => a.facts))] : []; };
 export function globals(ev) {
   const g = new Map();
   const conv = (name, f) => nat(name, (_, [v]) => (!v ? con(f()) : v.k === 'c' ? con(f(v.v)) : v.k === 'any' && v.alts.some((a) => a.v.k === 'c') ? any(v.alts.map((a) => ({ v: a.v.k === 'c' ? con(f(a.v.v)) : same(a.v, name), facts: a.facts }))) : same(v, name)));
   g.set('String', { ...conv('String', String), props: new Map([['raw', nat('raw', (e, args) => derived('raw', args))], ['fromCharCode', nat('fromCharCode', (e, args) => derived('fromCharCode', args))]]) });
-  g.set('Number', { ...conv('Number', Number), props: new Map([...['parseInt', 'parseFloat'].map((k) => [k, conv(k, Number)]), ...['isInteger', 'isFinite', 'isSafeInteger', 'isNaN'].map((k) => [k, nat(k, (e, [v]) => (v?.k === 'c' ? con(Number[k](v.v)) : x({ name: k, args: v ? [v] : [], call: true, pure: true })))]), ['MAX_SAFE_INTEGER', con(Number.MAX_SAFE_INTEGER)]]) });
+  g.set('Number', { ...conv('Number', Number), props: new Map([...['parseInt', 'parseFloat'].map((k) => [k, conv(k, k === 'parseInt' ? (v) => parseInt(v, 10) : parseFloat)]), ...['isInteger', 'isFinite', 'isSafeInteger', 'isNaN'].map((k) => [k, nat(k, (e, [v]) => (v?.k === 'c' ? con(Number[k](v.v)) : x({ name: k, args: v ? [v] : [], call: true, pure: true })))]), ['MAX_SAFE_INTEGER', con(Number.MAX_SAFE_INTEGER)]]) });
   g.set('Boolean', nat('Boolean', (e, [v]) => (v ? e.asValue(e.holds(v)) : con(false))));
-  for (const k of ['parseInt', 'parseFloat', 'BigInt']) g.set(k, conv(k, Number));
+  g.set('parseInt', conv('parseInt', (v) => parseInt(v, 10)));
+  g.set('parseFloat', conv('parseFloat', parseFloat));
+  g.set('BigInt', conv('BigInt', Number));
   g.set('isNaN', nat('isNaN', (e, [v]) => (v?.k === 'c' ? con(Number.isNaN(Number(v.v))) : x({ name: 'isNaN', args: v ? [v] : [], call: true, pure: true }))));
   for (const k of ['encodeURIComponent', 'encodeURI', 'decodeURIComponent', 'decodeURI', 'atob', 'btoa', 'structuredClone', 'escape', 'unescape']) g.set(k, nat(k, (e, [v]) => (v ? (k === 'structuredClone' ? cloned(e, settled(v)) : x({ name: k, conv: true, encoded: /^encode/.test(k), deps: [v] })) : UNDEF)));
   g.set('Symbol', { ...nat('Symbol', (e, [v]) => { const s = x({ name: `Symbol(${v?.v ?? ''})`, always: true }); s.symbol = `@@${idOf(s)}`; return s; }), props: new Map([['for', nat('for', (e, [v]) => x({ name: `Symbol(${v?.v ?? ''})`, always: true, symbol: `@@for ${v?.v}` }))]]) });
@@ -397,7 +403,7 @@ export function globals(ev) {
   // import * as routers: its names, in the order a module gives them.
   const keysOf = (v) => (v?.k === 'obj' && !v.spread.length ? inOrder(v.props) : v?.k === 'x' && v.mod && v.name === '*' ? ev.membersOf(v.mod) : null);
   g.set('Object', nat('Object', (e, [v]) => v ?? obj(), { props: new Map([
-    ['keys', nat('keys', (e, [v]) => { const p = keysOf(v); return p ? arr(p.map(([k, w]) => (w.slot ? slot(con(k)) : con(k)))) : arr([x({ name: 'key', deps: v ? [v] : [], src: v?.src ? { ...v.src, key: true } : undefined })], true); })],
+    ['keys', nat('keys', (e, [v]) => { const p = keysOf(v); return p ? arr(p.map(([k, w]) => (w.slot ? slot(con(k), ...sides(w)) : con(k)))) : arr([x({ name: 'key', deps: v ? [v] : [], src: v?.src ? { ...v.src, key: true } : undefined })], true); })],
     ['values', nat('values', (e, [v]) => { const p = keysOf(v); return p ? arr(p.map(([, w]) => w)) : arr(v ? [e.element(v)] : [], true); })],
     ['entries', nat('entries', (e, [v]) => { const p = keysOf(v); return p ? arr(p.map(([k, w]) => (w.slot ? slot(arr([con(k), w])) : arr([con(k), w])))) : arr(v ? [arr([x({ name: 'key', deps: [v] }), e.element(v)])] : [], true); })],
     ['assign', nat('assign', (e, [to, ...from], node) => {
@@ -438,8 +444,10 @@ export function globals(ev) {
         // Read piece by piece, it is all of it.
         : q.k === 'tpl' && q.parts.length && q.parts.every((p) => p === '' || p.src?.in === 'body' && p.src.path.length === 1 && p.src.path[0] === '[]') ? x({ name: 'JSON.parse', src: { in: 'body', path: [], parsed: true }, deps: [] })
         // The body's text, parsed, is the body.
-        : q.conv && q.deps?.length === 1 && q.deps[0].src && !q.encoded ? one(q.deps[0])
-        : q.src ? x({ name: 'JSON.parse', src: { ...q.src, parsed: true }, deps: [] }) : q.json ? q.json : x({ name: 'JSON.parse', conv: true, deps: [q] }));
+        : q.conv && q.deps?.length === 1 && (q.deps[0].src || ofBytes(q.deps[0])) && !q.encoded ? one(q.deps[0])
+        // Buffer.from(text).toString()
+        : ofBytes(q) ? one(settled(q.args[0]))
+        : q.src ? x({ name: 'JSON.parse', src: { ...q.src, parsed: true, ...(q.src.path.length ? {} : { json: undefined }) }, deps: [] }) : q.json ? q.json : x({ name: 'JSON.parse', conv: true, deps: [q] }));
       if (!v) return UNDEF;
       // JSON.parse(text ?? ''): the empty one throws, and the others go on.
       const good = [];
@@ -472,12 +480,19 @@ export function globals(ev) {
   }, props: new Map([
     ...['all', 'allSettled', 'race', 'any'].map((k) => [k, nat(k, (e, [v]) => {
       const facts = e.facts;
-      const got = v?.k === 'arr' ? arr(v.items.map((i) => { const w = e.awaited(i); return k === 'allSettled' ? obj([['status', x({ name: 'status', deps: [w] })], ['value', w], ['reason', x({ name: 'reason', err: true })]]) : w; }), v.open) : v ?? UNDEF;
+      // race([work(), refuseAfter(ms)]): the one that is refused loses, or is
+      // refused itself, and what the other did was done either way.
+      const lost = [];
+      const ways = [];
+      const waits = (i) => { if (k === 'all') return e.awaited(i); const was = e.facts; try { if (k === 'allSettled') return e.awaited(i); e.facts = facts; const w = e.awaited(i); ways.push({ v: w, facts: e.facts }); e.facts = was; return w; } catch (q) { if (!(q instanceof Thrown)) throw q; e.facts = was; if (k === 'allSettled') return UNDEF; lost.push(q); return null; } };
+      const came = v?.k === 'arr' ? v.items.map(waits) : [];
+      if (lost.length && lost.length === came.length) throw lost[0];
+      const got = v?.k === 'arr' ? arr(came.filter(Boolean).map((w) => { return k === 'allSettled' ? obj([['status', x({ name: 'status', deps: [w] })], ['value', w], ['reason', x({ name: 'reason', err: true })]]) : w; }), v.open) : v ?? UNDEF;
       if (v?.from) got.from = v.from;
       const held = e.facts;
       e.facts = facts;
       const after = e.trace || v?.k !== 'arr' ? [] : v.items.flatMap((i) => (i.k === 'p' && i.late ? [i.late] : []));
-      return { k: 'p', v: k === 'race' || k === 'any' ? e.element(got) : got, facts: k === 'all' ? held : facts, ...(after.length ? { late: { done: false, after } } : {}) };
+      return { k: 'p', v: ways.length ? any(ways) : k === 'race' || k === 'any' ? e.element(got) : got, facts: k === 'all' ? held : ways.length === 1 ? ways[0].facts : facts, ...(after.length ? { late: { done: false, after } } : {}) };
     })]),
     ['resolve', nat('resolve', (e, [v]) => promise(v ?? UNDEF))],
     ['reject', nat('reject', (e, [v]) => ({ k: 'p', v: UNDEF, throws: v ?? UNDEF }))],
@@ -492,6 +507,7 @@ export function globals(ev) {
   const container = (set) => ({ ...nat(set ? 'Set' : 'Map', () => UNDEF), make: (e, [v]) => {
     const o = born({ k: 'map', map: new Map(), set, open: false, ...(e.trace ? { fresh: true } : {}) });
     const all = v && v.k !== 'c' ? e.items(v) ?? (mapOf(v) ? [...v.map].map(([k, w]) => (set ? w : arr([con(k), w]))) : null) : [];
+    if (!set && v?.headers) return v;
     if (!all) { o.open = true; o.of = v; return o; }
     for (const i of all) { const [k, w] = set ? [i, i] : [i.items?.[0], i.items?.[1]]; if (k && (k.k === 'c' || !e.trace && SELF.has(k.k))) o.map.set(keyOf(k), w ?? UNDEF); else { o.open = true; if (e.trace && k) (o.pairs ??= []).push(arr([k, w ?? UNDEF])); } }
     return o;
@@ -516,7 +532,8 @@ export function globals(ev) {
   const env = x({ name: 'process.env', env: true, always: true });
   g.set('process', x({ name: 'process', always: true, memo: new Map([['env', env], ['exit', nat('exit', () => { throw new Thrown(x({ name: 'exit' })); })], ['on', nat('on', () => UNDEF)], ['nextTick', nat('nextTick', (e, args, node) => g.get('setImmediate').call(e, args, node))]]) }));
   g.set('console', x({ name: 'console', always: true, memo: new Map(['log', 'info', 'warn', 'error', 'debug', 'trace', 'table', 'dir', 'time', 'timeEnd', 'group', 'groupEnd'].map((k) => [k, nat(k, () => UNDEF)])) }));
-  const soon = (k) => nat(k, (e, [f, ...rest], node) => { if (f && f.k !== 'c') { const facts = e.facts; e.afterwards(() => { try { e.call(f, k === 'setTimeout' || k === 'setInterval' ? rest.slice(1) : rest, node); } catch (q) { if (!(q instanceof Thrown)) throw q; } }); e.facts = facts; } return x({ name: k }); });
+  // What a timer does may be done by the time the rest runs, or may not.
+  const soon = (k) => nat(k, (e, [f, ...rest], node) => { if (f && f.k !== 'c') { const facts = e.facts; const start = e.trail.length; e.afterwards(() => { try { e.call(f, k === 'setTimeout' || k === 'setInterval' ? rest.slice(1) : rest, node); } catch (q) { if (!(q instanceof Thrown)) throw q; } }); if (e.trace && e.trail.length > start) { const writes = e.written(start); e.undo(start); e.join(start, [{ writes, facts }, { writes: e.written(start), facts }]); } e.facts = facts; } return x({ name: k }); });
   for (const k of ['setTimeout', 'setInterval', 'setImmediate', 'queueMicrotask']) g.set(k, soon(k));
   for (const k of ['clearTimeout', 'clearInterval']) g.set(k, nat(k, () => UNDEF));
   g.set('globalThis', x({ name: 'globalThis', always: true }));

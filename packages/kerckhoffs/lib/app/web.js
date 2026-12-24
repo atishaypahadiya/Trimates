@@ -22,6 +22,10 @@ export const versionIn = (spec) => { const m = spec.match(/(?:@)v?(\d+)[^/]*/g)?
 const FORM = new Set(['get', 'getAll', 'has', 'entries', 'keys', 'values', 'forEach']);
 
 const CONTAINERS = { tsyringe: 'container.resolve', typedi: 'Container.get' };
+// HttpStatusCodes.TOO_MANY_REQUESTS
+const CODES = /^(?:stoker(?:\/http-status-codes)?|http-status-codes|http-status)$/;
+const STATUS_NAMES = { OK: 200, CREATED: 201, ACCEPTED: 202, NO_CONTENT: 204, MOVED_TEMPORARILY: 302, FOUND: 302, SEE_OTHER: 303, NOT_MODIFIED: 304, BAD_REQUEST: 400, UNAUTHORIZED: 401, PAYMENT_REQUIRED: 402, FORBIDDEN: 403, NOT_FOUND: 404, METHOD_NOT_ALLOWED: 405, REQUEST_TIMEOUT: 408, CONFLICT: 409, GONE: 410, REQUEST_TOO_LONG: 413, UNPROCESSABLE_ENTITY: 422, LOCKED: 423, TOO_MANY_REQUESTS: 429, INTERNAL_SERVER_ERROR: 500, NOT_IMPLEMENTED: 501, BAD_GATEWAY: 502, SERVICE_UNAVAILABLE: 503, GATEWAY_TIMEOUT: 504 };
+
 export class Web {
   constructor(modules) {
     this.modules = modules;
@@ -55,11 +59,11 @@ export class Web {
 
   // A part of the request: where is body, query, param, header, cookie or url.
   input(req, where, path = [], more = {}) {
-    const key = more.schema ? null : `${where}:${path.join('\0')}:${more.valid ? 'v' : ''}${more.form ? 'f' : ''}${more.text ? 't' : ''}${more.parsed ? 'j' : ''}${more.json ? 'o' : ''}`;
+    const key = more.schema ? null : `${where}:${path.join('\0')}:${more.valid ? 'v' : ''}${more.form ? 'f' : ''}${more.text ? 't' : ''}${more.parsed ? 'j' : ''}${more.json ? 'o' : ''}${more.parts ? 'p' : ''}`;
     const memo = this.parts;
     if (key === null || !memo.has(key)) {
       const { schema, always, ...src } = more;
-      memo.set(key, x({ name: path.at(-1) ?? where, src: { in: where, path, ...src }, schema, always: always ?? (path.length === 0 && where !== 'cookie' ? true : undefined) }));
+      memo.set(key, x({ name: path.at(-1) ?? where, src: { in: where, path, ...src }, schema, always: always === undefined ? (path.length === 0 && where !== 'cookie' ? true : undefined) : always ?? undefined }));
     }
     return memo.get(key);
   }
@@ -68,7 +72,8 @@ export class Web {
     return (req.headers ??= obj([
       ['get', nat('get', (ev, [n]) => (isStr(n) ? this.input(req, 'header', [n.v.toLowerCase()]) : this.input(req, 'header', ['*'])))],
       ['has', nat('has', (ev, [n]) => ev.asValue(ev.holds(isStr(n) ? this.input(req, 'header', [n.v.toLowerCase()]) : this.input(req, 'header', ['*']))))],
-      ...['entries', 'keys', 'values', 'forEach', 'getSetCookie'].map((k) => [k, nat(k, () => this.input(req, 'header'))]),
+      ['forEach', nat('forEach', (ev, [f], node) => { if (f) { const [name, value] = ev.element(this.input(req, 'header')).items; ev.call(f, [value, name], node); } return UNDEF; })],
+      ...['entries', 'keys', 'values', 'getSetCookie'].map((k) => [k, nat(k, () => this.input(req, 'header'))]),
     ], { cred: req, headers: true }));
   }
 
@@ -101,6 +106,7 @@ export class Web {
 
   external(spec, path, ev) {
     const plain = plainSpec(spec);
+    if (CODES.test(plain) && Object.hasOwn(STATUS_NAMES, path.at(-1) ?? '')) return con(STATUS_NAMES[path.at(-1)]);
     for (const m of this.models) { const v = m.external?.(plain, path, ev, spec); if (v) return v; }
     if (path.length === 1 && Object.hasOwn(PACKAGES, plain)) {
       const make = PACKAGES[plain][path[0]];
@@ -321,7 +327,7 @@ export class Web {
     if (ajv || /^(?:Check|is)$/.test(f.name)) return ok;
     const bad = x({ name: 'error', issues: true, recv: call });
     const error = held.length ? x({ ...bad, id: undefined, memo: undefined, when: { T: [fact({ v: bad, t: true })], F: [fact({ v: bad, t: false }), ...held] } }) : bad;
-    const r = obj([['success', ok], ['data', v], ['output', v], ['value', v], ['typed', ok], ['error', error], ['issues', error]]);
+    const r = obj([['success', ok], ['data', v], ['output', v], ...(/^(?:zod|@zod)/.test(spec) ? [] : [['value', v]]), ['typed', ok], ['error', error], ['issues', error]]);
     return /Async$/.test(f.name) ? promise(r) : r;
   }
 

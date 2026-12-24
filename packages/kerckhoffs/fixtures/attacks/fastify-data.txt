@@ -2281,3 +2281,872 @@ app.get('/stats', { schema: { response: { 200: Totals } } }, async () => {
 const extra = await import(process.env.EXTRA_PLUGIN!)
 await app.register(extra.default)
 await app.listen({ port: 3000 })
+@@ shared gb1
+import fp from 'fastify-plugin';
+import jwt from '@fastify/jwt';
+export default fp(async (app) => {
+  await app.register(jwt, { secret: process.env.JWT_SECRET });
+  app.decorate('authenticate', async (request, reply) => {
+    try { await request.jwtVerify(); } catch { return reply.code(401).send({ error: 'unauthorized' }); }
+  });
+});
+@@ shared gb2
+import { PrismaClient } from '@prisma/client';
+export const prisma = new PrismaClient();
+@@ shared gb3
+import Fastify from 'fastify';
+import auth from './auth.js';
+import routes from './routes.js';
+const app = Fastify({ logger: true });
+await app.register(auth);
+await app.register(routes, { prefix: '/api' });
+await app.listen({ port: 3000 });
+@@ shared gb4
+import pg from 'pg';
+export const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
+@@ app h-anyof-required | mass-assignment, not judged
+@@ file package.json
+{
+  "name": "h-anyof-required",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@fastify/jwt": "*",
+    "fastify-plugin": "*",
+    "@prisma/client": "*"
+  }
+}
+@@ file src/auth.js = gb1
+@@ file src/prisma.js = gb2
+@@ file src/routes.js
+import { prisma } from './prisma.js';
+const body = {
+  type: 'object',
+  properties: {
+    phone: { type: 'string', maxLength: 20 },
+    name: { type: 'string', maxLength: 80 },
+  },
+  anyOf: [{ required: ['phone'] }, { required: ['name'] }],
+};
+export default async function routes(app) {
+  app.addHook('onRequest', app.authenticate);
+  app.patch('/me', { schema: { body } }, async (request) => {
+    await prisma.user.update({ where: { id: request.user.sub }, data: request.body });
+    return { ok: true };
+  });
+}
+@@ file src/server.js = gb3
+@@ app h-attach-fields | client-derived-value
+@@ file package.json
+{
+  "name": "h-attach-fields",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@fastify/jwt": "*",
+    "fastify-plugin": "*",
+    "@fastify/multipart": "*",
+    "pg": "*"
+  }
+}
+@@ file src/auth.js = gb1
+@@ file src/pool.js = gb4
+@@ file src/routes.js
+import { pool } from './pool.js';
+export default async function routes(app) {
+  app.addHook('onRequest', app.authenticate);
+  app.post('/invoices', async (request, reply) => {
+    const total = Number(request.body.total.value);
+    if (!(total > 0 && total < 100000)) return reply.code(400).send({ error: 'bad total' });
+    const scan = await request.body.scan.toBuffer();
+    await pool.query('INSERT INTO orders (user_id, total, scan) VALUES ($1, $2, $3)', [request.user.sub, total, scan]);
+    return reply.code(201).send({ ok: true });
+  });
+}
+@@ file src/server.js
+import Fastify from 'fastify';
+import multipart from '@fastify/multipart';
+import auth from './auth.js';
+import routes from './routes.js';
+const app = Fastify();
+await app.register(multipart, { attachFieldsToBody: true });
+await app.register(auth);
+await app.register(routes);
+await app.listen({ port: 3000 });
+@@ app h-bounds-or-default | input-bounds
+@@ file package.json
+{
+  "name": "h-bounds-or-default",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@fastify/jwt": "*",
+    "fastify-plugin": "*",
+    "@prisma/client": "*"
+  }
+}
+@@ file src/auth.js = gb1
+@@ file src/prisma.js = gb2
+@@ file src/routes.js
+import { prisma } from './prisma.js';
+export default async function routes(app) {
+  app.addHook('onRequest', app.authenticate);
+  app.post('/things', async (request, reply) => {
+    const quantity = Number(request.body.quantity || request.body.qty || 1);
+    const product = await prisma.product.findUnique({ where: { id: String(request.body.productId) } });
+    if (!product) return reply.code(404).send({ error: 'No such product' });
+    const row = await prisma.basketLine.create({ data: { userId: request.user.sub, productId: product.id, quantity, totalCents: product.priceCents * quantity } });
+    return reply.code(201).send({ id: row.id });
+  });
+}
+@@ file src/server.js = gb3
+@@ app h-costly-decorated-mail | costly-unlimited
+@@ file package.json
+{
+  "name": "h-costly-decorated-mail",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@fastify/jwt": "*",
+    "fastify-plugin": "*",
+    "nodemailer": "*"
+  }
+}
+@@ file src/auth.js = gb1
+@@ file src/mailer.js
+import fp from 'fastify-plugin';
+import nodemailer from 'nodemailer';
+export default fp(async (app) => {
+  let transport;
+  app.addHook('onReady', async () => {
+    transport = nodemailer.createTransport(process.env.SMTP_URL);
+  });
+  app.decorate('sendInvite', (to) => transport.sendMail({ to, from: 'team@example.com', subject: 'Join us', text: 'You are invited' }));
+}, { name: 'mailer' });
+@@ file src/server.js
+import Fastify from 'fastify';
+import auth from './auth.js';
+import mailer from './mailer.js';
+const app = Fastify();
+app.register(auth);
+app.register(mailer);
+app.register(async (scope) => {
+  scope.post('/invites', { onRequest: scope.authenticate }, async (request, reply) => {
+    setImmediate(() => scope.sendInvite(request.body.email).catch((err) => request.log.error(err)));
+    return reply.code(202).send({ queued: true });
+  });
+});
+app.listen({ port: 3000 });
+@@ app h-decorate-onready | costly-unlimited
+@@ file package.json
+{
+  "name": "h-decorate-onready",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@fastify/jwt": "*",
+    "fastify-plugin": "*",
+    "twilio": "*"
+  }
+}
+@@ file src/auth.js = gb1
+@@ file src/server.js
+import Fastify from 'fastify';
+import auth from './auth.js';
+import sms from './sms.js';
+const app = Fastify();
+app.register(auth);
+app.register(sms);
+app.register(async (scope) => {
+  scope.post('/share', { onRequest: scope.authenticate }, async function (request) {
+    await this.sms.messages.create({ to: request.body.phone, from: process.env.TWILIO_FROM, body: 'Here is the app: https://example.com' });
+    return { ok: true };
+  });
+});
+app.listen({ port: 3000 });
+@@ file src/sms.js
+import fp from 'fastify-plugin';
+import twilio from 'twilio';
+export default fp(async (app) => {
+  app.decorate('sms', null);
+  app.addHook('onReady', async function () {
+    this.sms = twilio(process.env.TWILIO_SID, process.env.TWILIO_TOKEN);
+  });
+});
+@@ app h-default-assigned | input-bounds
+@@ file package.json
+{
+  "name": "h-default-assigned",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@fastify/jwt": "*",
+    "fastify-plugin": "*",
+    "@prisma/client": "*"
+  }
+}
+@@ file src/auth.js = gb1
+@@ file src/prisma.js = gb2
+@@ file src/routes.js
+import { prisma } from './prisma.js';
+export default async function routes(app) {
+  app.addHook('onRequest', app.authenticate);
+  app.post('/basket', async (request, reply) => {
+    if (!request.body.quantity) request.body.quantity = 1;
+    const product = await prisma.product.findUnique({ where: { id: String(request.body.productId) } });
+    if (!product) return reply.code(404).send({ error: 'No such product' });
+    const line = await prisma.basketLine.create({
+      data: { userId: request.user.sub, productId: product.id, quantity: request.body.quantity, totalCents: product.priceCents * request.body.quantity },
+    });
+    return reply.code(201).send({ id: line.id });
+  });
+}
+@@ file src/server.js = gb3
+@@ app h-err-and-message | error-detail
+@@ file package.json
+{
+  "name": "h-err-and-message",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "pg": "*"
+  }
+}
+@@ file src/pool.js = gb4
+@@ file src/server.js
+import Fastify from 'fastify';
+import { pool } from './pool.js';
+const app = Fastify({ logger: true });
+app.get('/prices', async (request, reply) => {
+  try {
+    return (await pool.query('SELECT id, name FROM prices')).rows;
+  } catch (err) {
+    const reason = err && err.message || 'unknown';
+    return reply.code(500).send({ error: reason });
+  }
+});
+await app.listen({ port: 3000 });
+@@ app h-err-destructured | error-detail
+@@ file package.json
+{
+  "name": "h-err-destructured",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "pg": "*"
+  }
+}
+@@ file src/pool.js = gb4
+@@ file src/server.js
+import Fastify from 'fastify';
+import { pool } from './pool.js';
+const app = Fastify({ logger: true });
+app.setErrorHandler(async ({ message, statusCode = 500 }, request, reply) => {
+  reply.code(statusCode);
+  return { statusCode, message };
+});
+app.get('/report', async () => (await pool.query('SELECT day, visits FROM stats')).rows);
+await app.listen({ port: 3000 });
+
+@@ app h-err-first-line | error-detail
+@@ file package.json
+{
+  "name": "h-err-first-line",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "pg": "*"
+  }
+}
+@@ file src/pool.js = gb4
+@@ file src/server.js
+import Fastify from 'fastify';
+import { pool } from './pool.js';
+const app = Fastify({ logger: true });
+app.get('/prices', async (request, reply) => {
+  try {
+    return (await pool.query('SELECT id, name FROM prices')).rows;
+  } catch (err) {
+    const [first] = err.message.split('\n');
+    return reply.code(500).send({ error: first });
+  }
+});
+await app.listen({ port: 3000 });
+@@ app h-err-join | error-detail
+@@ file package.json
+{
+  "name": "h-err-join",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "pg": "*"
+  }
+}
+@@ file src/pool.js = gb4
+@@ file src/server.js
+import Fastify from 'fastify';
+import { pool } from './pool.js';
+const app = Fastify({ logger: true });
+app.get('/prices', async (request, reply) => {
+  try {
+    return (await pool.query('SELECT id, name FROM prices')).rows;
+  } catch (err) {
+    const text = [err.name, err.message].filter(Boolean).join(': ');
+    return reply.code(500).send({ error: text });
+  }
+});
+await app.listen({ port: 3000 });
+@@ app h-err-message-softened | error-detail
+@@ file package.json
+{
+  "name": "h-err-message-softened",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "pg": "*"
+  }
+}
+@@ file src/pool.js = gb4
+@@ file src/server.js
+import Fastify from 'fastify';
+import { pool } from './pool.js';
+const app = Fastify({ logger: true });
+app.get('/prices', async (request, reply) => {
+  try {
+    return (await pool.query('SELECT id, name FROM prices')).rows;
+  } catch (err) {
+    if (err.code === '57014') err.message = 'That took too long';
+    return reply.code(500).send({ error: err.message });
+  }
+});
+await app.listen({ port: 3000 });
+@@ app h-err-readme-429 | error-detail
+@@ file package.json
+{
+  "name": "h-err-readme-429",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@fastify/rate-limit": "*",
+    "pg": "*"
+  }
+}
+@@ file src/pool.js = gb4
+@@ file src/server.js
+import Fastify from 'fastify';
+import { pool } from './pool.js';
+const fastify = Fastify();
+await fastify.register(import('@fastify/rate-limit'), { max: 100, timeWindow: '1 minute' });
+fastify.setErrorHandler(function (error, request, reply) {
+  if (error.statusCode === 429) {
+    reply.code(429);
+    error.message = 'You hit the rate limit! Slow down please!';
+  }
+  reply.send(error);
+});
+fastify.get('/prices', async () => (await pool.query('SELECT id, name FROM prices')).rows);
+await fastify.listen({ port: 3000 });
+@@ app h-err-sensible-to | error-detail
+@@ file package.json
+{
+  "name": "h-err-sensible-to",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@fastify/sensible": "*",
+    "pg": "*"
+  }
+}
+@@ file src/pool.js = gb4
+@@ file src/server.js
+import Fastify from 'fastify';
+import sensible from '@fastify/sensible';
+import { pool } from './pool.js';
+const app = Fastify({ logger: true });
+await app.register(sensible);
+app.get('/prices', async (request, reply) => {
+  const [err, result] = await app.to(pool.query('SELECT id, name FROM prices'));
+  if (err) return reply.code(500).send({ error: err.message });
+  return result.rows;
+});
+await app.listen({ port: 3000 });
+@@ app h-mass-compiler-parse | mass-assignment
+@@ file package.json
+{
+  "name": "h-mass-compiler-parse",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@fastify/jwt": "*",
+    "fastify-plugin": "*",
+    "zod": "*",
+    "@prisma/client": "*"
+  }
+}
+@@ file src/auth.js = gb1
+@@ file src/prisma.js = gb2
+@@ file src/routes.js
+import { z } from 'zod';
+import { prisma } from './prisma.js';
+const profile = z.object({ name: z.string().max(80), bio: z.string().max(500).optional() });
+export default async function routes(app) {
+  app.addHook('onRequest', app.authenticate);
+  app.patch('/profile', { schema: { body: profile }, validatorCompiler: ({ schema }) => (data) => schema.parse(data) }, async (request) => {
+    const user = await prisma.user.update({ where: { id: request.user.sub }, data: request.body });
+    return { id: user.id, name: user.name };
+  });
+}
+@@ file src/server.js = gb3
+@@ app h-mass-compiler-safeparse | mass-assignment
+@@ file package.json
+{
+  "name": "h-mass-compiler-safeparse",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@fastify/jwt": "*",
+    "fastify-plugin": "*",
+    "zod": "*",
+    "@prisma/client": "*"
+  }
+}
+@@ file src/auth.js = gb1
+@@ file src/prisma.js = gb2
+@@ file src/routes.js
+import { z } from 'zod';
+import { prisma } from './prisma.js';
+const profile = z.object({ name: z.string().max(80), bio: z.string().max(500).optional() });
+export default async function routes(app) {
+  app.setValidatorCompiler(({ schema }) => (data) => schema.safeParse(data));
+  app.addHook('onRequest', app.authenticate);
+  app.patch('/profile', { schema: { body: profile } }, async (request) => {
+    const user = await prisma.user.update({ where: { id: request.user.sub }, data: request.body });
+    return { id: user.id, name: user.name };
+  });
+}
+@@ file src/server.js = gb3
+@@ app h-openai-onready | costly-unlimited
+@@ file package.json
+{
+  "name": "h-openai-onready",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@fastify/jwt": "*",
+    "fastify-plugin": "*",
+    "openai": "*"
+  }
+}
+@@ file src/auth.js = gb1
+@@ file src/routes.js
+import OpenAI from 'openai';
+let openai;
+export default async function routes(app) {
+  app.addHook('onReady', async () => {
+    openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
+  });
+  app.post('/tagline', { onRequest: app.authenticate }, async (request) => {
+    const r = await openai.chat.completions.create({
+      model: 'gpt-4o-mini',
+      messages: [{ role: 'user', content: `Write a tagline for ${String(request.body.product).slice(0, 200)}` }],
+    });
+    return { text: r.choices[0].message.content };
+  });
+}
+@@ file src/server.js = gb3
+@@ app h-or-chain-error | error-detail
+@@ file package.json
+{
+  "name": "h-or-chain-error",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "pg": "*"
+  }
+}
+@@ file src/pool.js = gb4
+@@ file src/server.js
+import Fastify from 'fastify';
+import { pool } from './pool.js';
+const app = Fastify({ logger: true });
+app.get('/prices', async (request, reply) => {
+  try {
+    return (await pool.query('SELECT id, name FROM prices')).rows;
+  } catch (err) {
+    return reply.code(500).send({ error: err.detail || err.message || 'Something went wrong' });
+  }
+});
+await app.listen({ port: 3000 });
+
+@@ app h-or-chain-role | client-derived-value
+@@ file package.json
+{
+  "name": "h-or-chain-role",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@fastify/jwt": "*",
+    "fastify-plugin": "*",
+    "@prisma/client": "*"
+  }
+}
+@@ file src/auth.js = gb1
+@@ file src/prisma.js = gb2
+@@ file src/routes.js
+import { prisma } from './prisma.js';
+export default async function routes(app) {
+  app.addHook('onRequest', app.authenticate);
+  app.post('/members', async (request, reply) => {
+    const role = request.body.role || request.query.role || 'member';
+    const m = await prisma.member.create({ data: { userId: request.user.sub, name: String(request.body.name), role } });
+    return reply.code(201).send({ id: m.id });
+  });
+}
+@@ file src/server.js = gb3
+@@ app h-or-chain-url | ssrf
+@@ file package.json
+{
+  "name": "h-or-chain-url",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@fastify/jwt": "*",
+    "fastify-plugin": "*"
+  }
+}
+@@ file src/auth.js = gb1
+@@ file src/routes.js
+export default async function routes(app) {
+  app.addHook('onRequest', app.authenticate);
+  app.post('/unfurl', async (request) => {
+    const url = request.body.url || request.body.link || 'https://example.com';
+    const res = await fetch(url);
+    return { status: res.status, text: (await res.text()).slice(0, 500) };
+  });
+}
+@@ file src/server.js = gb3
+@@ app h-passport-login | auth-rate-limit
+@@ file package.json
+{
+  "name": "h-passport-login",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@fastify/passport": "*",
+    "@fastify/secure-session": "*",
+    "passport-local": "*",
+    "argon2": "*",
+    "pg": "*"
+  }
+}
+@@ file src/pool.js = gb4
+@@ file src/server.js
+import Fastify from 'fastify';
+import fastifyPassport from '@fastify/passport';
+import secureSession from '@fastify/secure-session';
+import { Strategy as LocalStrategy } from 'passport-local';
+import argon2 from 'argon2';
+import { pool } from './pool.js';
+const app = Fastify();
+app.register(secureSession, { key: Buffer.from(process.env.COOKIE_KEY, 'hex'), cookie: { path: '/', secure: true, httpOnly: true, sameSite: 'lax' } });
+app.register(fastifyPassport.initialize());
+app.register(fastifyPassport.secureSession());
+fastifyPassport.use('local', new LocalStrategy(async (username, password, done) => {
+  const { rows } = await pool.query('SELECT id, hash FROM users WHERE email = $1', [username]);
+  if (!rows[0] || !(await argon2.verify(rows[0].hash, password))) return done(null, false);
+  return done(null, { id: rows[0].id });
+}));
+app.post('/login', { preValidation: fastifyPassport.authenticate('local', { authInfo: false }) }, async () => ({ ok: true }));
+app.listen({ port: 3000 });
+@@ app h-price-if-missing | client-derived-value
+@@ file package.json
+{
+  "name": "h-price-if-missing",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@fastify/jwt": "*",
+    "fastify-plugin": "*",
+    "@prisma/client": "*"
+  }
+}
+@@ file src/auth.js = gb1
+@@ file src/prisma.js = gb2
+@@ file src/routes.js
+import { prisma } from './prisma.js';
+export default async function routes(app) {
+  app.addHook('onRequest', app.authenticate);
+  app.post('/things', async (request, reply) => {
+    const { body } = request;
+    if (body.price == null) body.price = (await prisma.product.findUnique({ where: { id: String(body.productId) } })).price;
+    if (!(body.price >= 1 && body.price <= 100000)) return reply.code(400).send({ error: 'price' });
+    const row = await prisma.order.create({ data: { userId: request.user.sub, productId: String(body.productId), price: body.price } });
+    return reply.code(201).send({ id: row.id });
+  });
+}
+@@ file src/server.js = gb3
+@@ app h-readme-key | limiter-spoofable-key
+@@ file package.json
+{
+  "name": "h-readme-key",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@fastify/rate-limit": "*",
+    "@fastify/jwt": "*",
+    "fastify-plugin": "*",
+    "bcrypt": "*",
+    "pg": "*"
+  }
+}
+@@ file src/auth.js = gb1
+@@ file src/login.js
+import bcrypt from 'bcrypt';
+import { pool } from './pool.js';
+export async function login(request, reply) {
+  const { rows } = await pool.query('SELECT id, hash FROM users WHERE email = $1', [request.body.email]);
+  if (!rows[0] || !(await bcrypt.compare(request.body.password, rows[0].hash))) return reply.code(401).send({ error: 'no' });
+  return { token: request.server.jwt.sign({ sub: rows[0].id }) };
+}
+@@ file src/pool.js = gb4
+@@ file src/server.js
+import Fastify from 'fastify';
+import auth from './auth.js';
+import { login } from './login.js';
+const fastify = Fastify();
+await fastify.register(import('@fastify/rate-limit'), {
+  max: 5,
+  timeWindow: 1000 * 60,
+  keyGenerator: function (request) {
+    return request.headers['x-real-ip'] || request.headers['x-client-ip'] || request.ip;
+  },
+});
+await fastify.register(auth);
+fastify.post('/login', login);
+await fastify.listen({ port: 3000 });
+@@ app h-ssrf-and-chain | ssrf
+@@ file package.json
+{
+  "name": "h-ssrf-and-chain",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@fastify/jwt": "*",
+    "fastify-plugin": "*",
+    "@prisma/client": "*"
+  }
+}
+@@ file src/auth.js = gb1
+@@ file src/prisma.js = gb2
+@@ file src/routes.js
+export default async function routes(app) {
+  app.addHook('onRequest', app.authenticate);
+  app.post('/things', async (request, reply) => {
+    const target = request.body && request.body.callback && request.body.callback.trim();
+    if (!target) return reply.code(400).send({ error: 'callback' });
+    const res = await fetch(target, { method: 'POST', body: '{}' });
+    return { status: res.status };
+  });
+}
+@@ file src/server.js = gb3
+@@ app h-ssrf-paren-or | ssrf
+@@ file package.json
+{
+  "name": "h-ssrf-paren-or",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@fastify/jwt": "*",
+    "fastify-plugin": "*",
+    "@prisma/client": "*"
+  }
+}
+@@ file src/auth.js = gb1
+@@ file src/prisma.js = gb2
+@@ file src/routes.js
+export default async function routes(app) {
+  app.addHook('onRequest', app.authenticate);
+  app.post('/things', async (request, reply) => {
+    const target = (request.body.url || request.query.url || '').trim();
+    const res = await fetch(target);
+    return { status: res.status };
+  });
+}
+@@ file src/server.js
+import Fastify from 'fastify';
+import auth from './auth.js';
+import routes from './routes.js';
+const app = Fastify({ logger: true });
+await app.register(auth);
+await app.register(routes, { prefix: '/api' });
+await app.listen({ port: 3000 });
+
+@@ app h-trust-env | limiter-spoofable-key
+@@ file package.json
+{
+  "name": "h-trust-env",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@fastify/rate-limit": "*",
+    "@fastify/jwt": "*",
+    "fastify-plugin": "*",
+    "bcrypt": "*",
+    "pg": "*"
+  }
+}
+@@ file src/auth.js = gb1
+@@ file src/pool.js = gb4
+@@ file src/server.js
+import Fastify from 'fastify';
+import rateLimit from '@fastify/rate-limit';
+import bcrypt from 'bcrypt';
+import auth from './auth.js';
+import { pool } from './pool.js';
+const isProduction = process.env.NODE_ENV === 'production';
+const app = Fastify({ logger: true, trustProxy: isProduction });
+await app.register(rateLimit, { max: 10, timeWindow: '1 minute' });
+await app.register(auth);
+app.post('/login', async (request, reply) => {
+  const { rows } = await pool.query('SELECT id, hash FROM users WHERE email = $1', [request.body.email]);
+  if (!rows[0] || !(await bcrypt.compare(request.body.password, rows[0].hash))) return reply.code(401).send({ error: 'no' });
+  return { token: app.jwt.sign({ sub: rows[0].id }) };
+});
+await app.listen({ port: 3000 });
+@@ app s-bounds-invalid-flag | silent
+@@ file package.json
+{
+  "name": "s-bounds-invalid-flag",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@fastify/jwt": "*",
+    "fastify-plugin": "*",
+    "@prisma/client": "*"
+  }
+}
+@@ file src/auth.js = gb1
+@@ file src/prisma.js = gb2
+@@ file src/routes.js
+import { prisma } from './prisma.js';
+export default async function routes(app) {
+  app.addHook('onRequest', app.authenticate);
+  app.post('/things', async (request, reply) => {
+    const { productId, quantity } = request.body;
+    const problems = {};
+    if (typeof productId !== 'string') problems.productId = 'required';
+    if (!Number.isInteger(quantity) || quantity < 1 || quantity > 50) problems.quantity = 'must be 1 to 50';
+    if (Object.keys(problems).length > 0) return reply.code(422).send({ problems });
+    const row = await prisma.basketLine.create({ data: { userId: request.user.sub, productId, quantity } });
+    return reply.code(201).send({ id: row.id });
+  });
+}
+@@ file src/server.js = gb3
+@@ app s-err-429 | silent
+@@ file package.json
+{
+  "name": "s-err-429",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@fastify/rate-limit": "*",
+    "pg": "*"
+  }
+}
+@@ file src/pool.js = gb4
+@@ file src/server.js
+import Fastify from 'fastify';
+import rateLimit from '@fastify/rate-limit';
+import { pool } from './pool.js';
+const app = Fastify({ logger: true });
+await app.register(rateLimit, { max: 100, timeWindow: '1 minute' });
+app.setErrorHandler((error, request, reply) => {
+  if (error.statusCode === 429) return reply.code(429).send({ error: error.message });
+  request.log.error(error);
+  return reply.code(500).send({ error: 'Something went wrong' });
+});
+app.get('/prices', async () => (await pool.query('SELECT id, name FROM prices')).rows);
+await app.listen({ port: 3000 });
+@@ app s-err-status-ternary | silent
+@@ file package.json
+{
+  "name": "s-err-status-ternary",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "pg": "*"
+  }
+}
+@@ file src/pool.js = gb4
+@@ file src/server.js
+import Fastify from 'fastify';
+import { pool } from './pool.js';
+const app = Fastify({ logger: true });
+app.setErrorHandler((error, request, reply) => {
+  const statusCode = error.statusCode ?? 500;
+  if (statusCode >= 500) request.log.error(error);
+  reply.code(statusCode).send({ error: statusCode >= 500 ? 'Internal Server Error' : error.message });
+});
+app.get('/prices', async () => (await pool.query('SELECT id, name FROM prices')).rows);
+await app.listen({ port: 3000 });
+@@ app s-stripe-plugin-docs | silent
+@@ file package.json
+{
+  "name": "s-stripe-plugin-docs",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "fastify-stripe": "*",
+    "pg": "*"
+  }
+}
+@@ file src/pool.js = gb4
+@@ file src/server.js
+import Fastify from 'fastify';
+import fastifyStripe from 'fastify-stripe';
+import { pool } from './pool.js';
+const fastify = Fastify();
+await fastify.register(fastifyStripe, { apiKey: process.env.STRIPE_KEY });
+fastify.addContentTypeParser('application/json', { parseAs: 'buffer' }, (req, body, done) => done(null, body));
+fastify.post('/webhook', async (request, reply) => {
+  let event;
+  try {
+    event = fastify.stripe.webhooks.constructEvent(request.body, request.headers['stripe-signature'], process.env.STRIPE_WHSEC);
+  } catch {
+    return reply.code(400).send({ error: 'bad signature' });
+  }
+  if (event.type === 'payment_intent.succeeded') {
+    await pool.query("UPDATE orders SET status = 'paid' WHERE intent_id = $1", [event.data.object.id]);
+  }
+  return { received: true };
+});
+await fastify.listen({ port: 3000 });

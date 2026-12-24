@@ -165,6 +165,7 @@ export class FastifyModel {
       const core = this.cores[i];
       const [item] = core.loading[0].queue;
       if (item) outside(item.stack[0]?.mod, item.node, core.file, () => { core.loading.length = 1; this.drain(ev, core); });
+      for (const h of core.onReady ?? []) outside(h.mod, h.node, h.file, () => ev.awaited(ev.call(h.fn, [nat('done', () => UNDEF)], h.node, h.app)));
     }
     for (const c of this.cores) {
       c.onError = c.root.onError;
@@ -184,7 +185,7 @@ export class FastifyModel {
     for (const { v: p } of alts(ev.awaited(given))) {
       let f = settled(p);
       // await import('./routes.js'), or a module with a default.
-      if (f.k === 'obj' && f.props.has('default')) f = settled(ev.member(f, 'default', node, true));
+      if (f.k === 'obj' && f.props.has('default') || f.k === 'x' && f.mod && f.name === '*') f = settled(ev.member(f, 'default', node, true));
       f = settled(ev.awaited(f));
       if (f.k === 'c') continue;
       const app = this.appOf(parent);
@@ -218,6 +219,8 @@ export class FastifyModel {
     const { inst, core } = app;
     if (!isStr(name)) return void ev.lost('a hook is added by a name known only at run time', node, { app: core });
     if (name.v === 'onRoute') { if (fn) ev.field(inst, 'onRoute', [...inst.onRoute, fn]); return; }
+    // Run once the plugins are there and before a request is: what it makes is there for each.
+    if (/^on(?:Ready|Listen)$/.test(name.v) && fn && !ev.trace) { (core.onReady ??= []).push({ fn, app, node, mod: ev.stack.at(-1)?.mod, file: ev.file }); return; }
     if (!LIFECYCLE.has(name.v) || !fn) return;
     this.hook(ev, inst, name.v, fn, node);
     // It waits its turn behind the plugins registered before it, whose own
@@ -307,7 +310,7 @@ export class FastifyModel {
 
   body(c) {
     if (c.valid.has('body')) return c.valid.get('body');
-    return this.web.input(c.req, 'body', [], { parsed: true, always: false, ...(this.forms(c) ? {} : { json: true }) });
+    return this.web.input(c.req, 'body', [], { parsed: true, always: null, ...(this.forms(c) ? {} : { json: true }), ...(this.scopes(c.inst).some((i) => i.attached) ? { parts: true } : {}) });
   }
   said(c) { const v = c.out.get(STATUS); return none(v) ? null : v; }
   // Whether something reads a body a page of another site can send.
@@ -486,6 +489,9 @@ export class FastifyModel {
       for (const a of alts(settled(r))) {
         const v = settled(ev.awaited(a.v));
         if (v.k === 'c') { ways.push({ facts: a.facts, run: v.v === false ? refuse : () => step(i + 1) }); continue; }
+        // (data) => schema.parse(data): what is neither an error nor under value is
+        // not taken, and the body stays as it was sent.
+        if (v.k === 'x' && v.src && !v.recv) { ways.push({ facts: a.facts, run: () => step(i + 1) }); continue; }
         const error = ev.member(v, 'error', c.route.node, true);
         const t = none(error) ? { T: null, F: NONE } : ev.holds(settled(error));
         if (t.T) ways.push({ facts: union(a.facts, t.T), run: refuse });
@@ -543,12 +549,7 @@ export class FastifyModel {
       const left = v.alts.filter((a) => ![...a.facts].some((f) => f.is === 'sent'));
       if (left.length && left.length < v.alts.length) ev.put(map, k, any(left));
     }
-    const opposite = (f) => f.key.replace(/:(true|false)$/, (_, t) => `:${t === 'false'}`);
-    for (const [k, v] of [...map]) {
-      if (v?.k !== 'any') continue;
-      const left = v.alts.filter((a) => ![...a.facts].some((f) => (f.v || f.eq) && ev.facts.has?.(opposite(f))));
-      if (left.length && left.length < v.alts.length) ev.put(map, k, any(left));
-    }
+    ev.prune(map);
   }
 
   steps(ev, route) {
@@ -683,7 +684,9 @@ export class FastifyModel {
     ev.facts = NONE;
     const err = x({ name: 'err', err: true, always: true });
     const r = ev.awaited(ev.call(f, [err, c.request, c.reply], f.node, this.appOf(core.root)));
-    if (!c.out.has(SENT)) this.answer(ev, c, r, f.node);
+    if (c.out.has(SENT)) return;
+    ev.stack.push({ mod: f.mod, node: f.node });
+    try { this.answer(ev, c, r, f.node); } finally { ev.stack.pop(); }
   }
 
   param(c, name) {
@@ -785,7 +788,11 @@ export class FastifyModel {
       case 'route': return fn((e, [opts], n) => this.route(e, o, opts, n));
       case 'register': return fn((e, args, n) => this.register(e, o, args, n));
       case 'addHook': return fn((e, args, n) => this.addHook(e, o, args, n));
-      case 'after': return fn((e, [f], n) => { if (f && !e.trace) this.enqueue(e, core, { node: n, run: () => { e.awaited(e.call(f, settled(f).node?.params.length > 1 ? [UNDEF, o, nat('done', () => UNDEF)] : [UNDEF], n, o)); } }); });
+      case 'after': return fn((e, [f], n) => { if (f && !e.trace) this.enqueue(e, core, { node: n, run: () => {
+        // What it registers is loaded before what is registered after it.
+        core.loading.push({ queue: [], inst });
+        try { e.awaited(e.call(f, settled(f).node?.params.length > 1 ? [UNDEF, o, nat('done', () => UNDEF)] : [UNDEF], n, o)); this.drain(e, core); } finally { core.loading.pop(); }
+      } }); });
       case 'ready': case 'listen': return nat(k, (e, args, n) => {
         ev.field(core, 'served', true);
         core.hosted ??= e.file;
@@ -826,7 +833,7 @@ export class FastifyModel {
 
   set(o, k, v, ev, node) {
     // plugin[Symbol.for('skip-override')] = true
-    if (['fn', 'nat'].includes(o.k) && k === null && /skip-override/.test(ev.stack.at(-1)?.mod.text?.slice(node?.left?.start ?? 0, node?.left?.end ?? 0) ?? '')) { o.opens = true; return true; }
+    if (['fn', 'nat'].includes(o.k) && (k === '@@for skip-override' || k === null && /skip-override/.test(ev.stack.at(-1)?.mod.text?.slice(node?.left?.start ?? 0, node?.left?.end ?? 0) ?? ''))) { o.opens = true; return true; }
     if (o.k === 'freq') { if (k !== null) { ev.put(o.c.vars, k, settled(v)); ev.emit('var', node, { key: k, v }); } return true; }
     if (o.k === 'freply') { if (k !== null) ev.put(o.c.out, k === 'statusCode' ? STATUS : `:${k}`, settled(v)); return true; }
     if (o.k === 'app' && o.fw === 'fastify' && k !== null) { ev.put(o.inst.held, k, settled(v)); return true; }

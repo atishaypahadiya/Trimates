@@ -101,7 +101,7 @@ function zod(v, depth) {
       case 'enum': case 'nativeEnum': case 'literal': return { type: 'choice', values: args[0]?.k === 'arr' ? args[0].items : args.slice(0, 1) };
       case 'array': return { type: 'array', max: null, of: args[0] };
       case 'tuple': return { type: 'tuple', items: args[0]?.k === 'arr' ? args[0].items : [] };
-      case 'record': return { type: 'record', of: args[1] ?? args[0] };
+      case 'record': return { type: 'record', of: args[1] ?? args[0], ...(args[1] && schemaOf(args[0], depth + 1).type === 'choice' ? { named: true } : {}) };
       case 'any': case 'unknown': case 'json': return { type: 'any' };
       case 'union': case 'discriminatedUnion': case 'xor': { const list = args.find((a) => a?.k === 'arr'); return list && !list.open ? { type: 'union', of: list.items } : unknown(); }
       case 'intersection': return { type: 'all', of: args };

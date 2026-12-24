@@ -32,7 +32,10 @@ const wholly = (cut) => cut?.k === 'c' && cut.v === false || cut?.k === 'fn' && 
 
 // The path a route's requests have, as far as its pattern says it.
 export function pathOf(path, param) {
-  if (!path || /[*?]/.test(path)) return null;
+  if (!path) return null;
+  // /ai/:model?, /files/*: how it begins is known, and not how it ends.
+  const open = path.search(/\/[^/]*[*?]/);
+  if (open >= 0) return open ? text([pathOf(path.slice(0, open), param), x({ name: 'pathname', src: { in: 'url', path: ['pathname'] } })]) : null;
   const before = prefixOf(path);
   if (before) return text([x({ name: 'base path' }), pathOf(path.slice(before.length) || '/', param)]);
   return text(path.split(/(:[^/{}?]+(?:\{(?:[^{}]|\{[^}]*\})*\})?)/).filter(Boolean).map((p) => (p[0] === ':' ? param(p.slice(1).replace(/\{.*$/, '')) : p)));
@@ -419,7 +422,7 @@ export class HonoModel {
     } });
     if (spec === 'hono/adapter' && name === 'env') return nat(name, () => this.web.env);
     if (spec === 'hono/adapter' && name === 'getRuntimeKey') return nat(name, () => x({ name: 'runtime' }));
-    if (name === 'getConnInfo') return nat(name, () => obj([['remote', obj([['address', x({ name: 'address', peer: true })], ['port', x({ name: 'port' })], ['addressType', x({ name: 'addressType' })]])]]));
+    if (name === 'getConnInfo') return nat(name, () => obj([['remote', obj([['address', x({ name: 'address', peer: true })], ['port', x({ name: 'port', anew: true })], ['addressType', x({ name: 'addressType' })]])]]));
     if (name === 'getContext' && spec === 'hono/context-storage') return nat(name, (ev) => (ev.asks++, this.now) ?? x({ name: 'getContext()' }));
     if (spec === 'hono/streaming') return nat(name, (ev, args, node) => {
       const [c, f, bad] = args;
@@ -624,7 +627,7 @@ export class HonoModel {
         return null;
       };
       if (cover === 'yes' || one && taken.get(one.test) === one.i) go();
-      else ev.ways([{ run: () => { if (cover === 'maybe') hold(ev, maybeFact(`whether ${e.path ?? 'middleware on a path built at run time'} takes its requests could not be told`)); return go(); } }, { run: () => { run(i + 1); return null; } }]);
+      else ev.ways([{ run: () => { if (cover === 'maybe') hold(ev, { ...maybeFact(`whether ${e.path ?? 'middleware on a path built at run time'} takes its requests could not be told`), path: true }); return go(); } }, { run: () => { run(i + 1); return null; } }]);
       return UNDEF;
     };
     run(0);

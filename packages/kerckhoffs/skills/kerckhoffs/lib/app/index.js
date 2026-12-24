@@ -304,7 +304,8 @@ function judgeModel(ev, web, model, result, miss, name, taken) {
   if (model === web.models[0]) handedTo(ev, web, model);
   // One whose routes are read off and added to another answers nothing itself.
   const added = (c) => c.routes.some((r) => model.cores.some((o) => o !== c && o.routes.some((q) => q.handler === r.handler || q.method === r.method && q.path !== null && q.path?.endsWith(r.path))));
-  const roots = model.cores.filter((c) => (!c.mounted || c.direct) && !(c.copied && added(c) && !c.served && !c.exported && !c.direct && !c.calls.length));
+  const roots = model.cores.filter((c) => (!c.mounted || c.direct) && !(c.copied && added(c) && !c.served && !c.exported && !c.direct && !c.calls.length) && !(c.off && !c.served && !c.direct && !c.calls.length && !c.hosts.length && c.routes.length > 0 && !workersOf(ev.root)?.has(c.exported)));
+  for (const c of model.cores) if (c.off && !c.mounted && !roots.includes(c)) result.notes.push(`${c.file}:${c.line}: this app is mounted only behind a setting that is off in the code, so its ${c.routes.length} route${c.routes.length === 1 ? ' was' : 's were'} not judged`);
   const same = (a, b) => a.way && b.way && a.file === b.file && a.line === b.line && a.way.key === b.way.key && a.way.from !== b.way.from && a.routes.map(key).sort().join('\n') === b.routes.map(key).sort().join('\n');
   for (let i = roots.length - 1; i > 0; i--) if (roots.slice(0, i).some((c) => same(c, roots[i]))) roots.splice(i, 1);
   // An app another one passes requests to is judged after it, with what was
@@ -323,6 +324,8 @@ function judgeModel(ev, web, model, result, miss, name, taken) {
       const at = traced(ev, web, model, { ...core, routes: core.routes.map(one) }, entry, from);
       const same = at.events.map((e) => `${e.type}:${e.file}:${e.line}:${e.facts.length ?? [...e.facts].length}`).join();
       if (!ways.has(same)) ways.set(same, { entry, trace: at });
+      // PUT /login gets by where GET does, and is no less a login.
+      else if (ways.get(same).entry.method === 'GET') ways.set(`${same}:sent`, ways.get(`${same}:sent`) ?? { entry, trace: at });
     }
     return ways.size > 1 ? [...ways.values()] : [{ entry: r, trace: t }];
   };
@@ -725,7 +728,7 @@ function sweep(ev, own, result, miss) {
       if (path === null || !(path.startsWith('/') || path === '*') || !handler) return;
       if (!/Function/.test(last.type) && !takes && !(a.type === 'StringLiteral' && c.property.name !== 'on' && rootIsApp(c.object, text, frameworks))) return;
       if (lines.has(n.loc.start.line) || [...lines].some((l) => l === c.property.loc.start.line)) return;
-      if (model(result, n)) return;
+      if (ev.skipped?.has(n) || model(result, n)) return;
       if (fn && ev.ran.has(fn) && !result.web.midway.has(n) && !takes && !rootIsApp(c.object, text, frameworks)) return;
       const verb = c.property.name;
       miss(frameworks[0].name, { method: ['route', 'mount', 'on', 'openapi'].includes(verb) ? null : verb.toUpperCase(), path, file, line: c.property.loc.start.line, column: n.loc.start.column + 1, why: 'the code that adds it was not reached', ...(takes ? { also: true } : {}) });

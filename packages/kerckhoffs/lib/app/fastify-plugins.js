@@ -6,7 +6,7 @@
 import { readdirSync } from 'node:fs';
 import { join, posix } from 'node:path';
 import { within } from '../env.js';
-import { reaches, con, UNDEF, x, nat, obj, promise, quick, settled, alts, any, NONE, isStr, isTrue, union, fact } from './values.js';
+import { reaches, con, UNDEF, x, nat, obj, arr, promise, quick, settled, alts, any, NONE, isStr, isTrue, union, fact } from './values.js';
 import { authFact, hold, httpError, maybeFact, specOf } from './known.js';
 import { Thrown } from './evaluate.js';
 
@@ -23,7 +23,9 @@ const http = (status, message, said = null) => { const e = { ...httpError(status
 const address = ({ ev, web, c }) => {
   const trust = opt(ev, c.core.options, 'trustProxy');
   // trustProxy: () => true trusts whoever sent it as well.
-  if (isTrue(trust) || trust.k === 'fn' && isTrue(settled(ev.awaited(ev.call(trust, [x({ name: 'address', always: true }), x({ name: 'hop', always: true })], trust.node))))) return c.memo.get('ip') ?? c.memo.set('ip', ev.member(x({ name: 'split', recv: web.input(c.req, 'header', ['x-forwarded-for']), args: [con(',')], pure: true, call: true, always: true }), '0', null)).get('ip');
+  // trustProxy: isProduction: true where it matters.
+  const on = alts(trust).some((a) => isTrue(a.v) || !!a.v.when);
+  if (on || trust.k === 'fn' && isTrue(settled(ev.awaited(ev.call(trust, [x({ name: 'address', always: true }), x({ name: 'hop', always: true })], trust.node))))) return c.memo.get('ip') ?? c.memo.set('ip', ev.member(x({ name: 'split', recv: web.input(c.req, 'header', ['x-forwarded-for']), args: [con(',')], pure: true, call: true, always: true }), '0', null)).get('ip');
   return c.memo.get('ip') ?? c.memo.set('ip', x({ name: 'ip', peer: true, always: true })).get('ip');
 };
 const named = (web, c) => ({ ...web.headers(c.req), named: true });
@@ -248,8 +250,10 @@ const cors = plugin(({ ev, model, web, inst, options, node }) => {
   }), node);
 });
 
-const forms = (more = {}) => plugin(({ ev, inst }) => {
+const forms = (more = {}) => plugin(({ ev, inst, options }) => {
   ev.field(inst, 'forms', true);
+  // attachFieldsToBody: true: each field is an object around what was sent.
+  if (isTrue(opt(ev, options, 'attachFieldsToBody'))) ev.field(inst, 'attached', true);
   for (const [k, v] of Object.entries(more)) ev.put(inst.onRequest, k, { make: v });
 });
 const upload = (web, c, k) => x({ name: k, src: { in: 'body', path: [], form: true, parsed: true }, always: true, memo: new Map([['fields', web.input(c.req, 'body', [], { parts: true })]]) });
@@ -277,7 +281,7 @@ const sensible = plugin(({ ev, inst }) => {
     e.ways([{ facts: t.F, run: bad }, { facts: t.T, run: null }]);
     return UNDEF;
   }));
-  ev.put(inst.held, 'to', nat('to', (e, [p], node) => e.unknownCall(x({ name: 'to' }), [p ?? UNDEF], node)));
+  ev.put(inst.held, 'to', nat('to', (e, [p], node) => { const v = settled(e.awaited(p ?? UNDEF)); const err = x({ name: 'err', err: true, ...e.at(node) }); return promise(any([{ v: arr([con(null), v]), facts: NONE }, { v: arr([err, UNDEF]), facts: NONE }])); }));
   for (const [k, status] of Object.entries(ERRORS)) ev.put(inst.onReply, k, { make: ({ c }) => nat(k, (e, [m], node) => { e.emit('respond', node, { v: e.fw.response('json', obj([['message', m ?? con(k)]]), { status: con(status), node, ev: e }) }); e.put(c.out, 'sent', con(true)); return c.reply; }) });
 });
 
@@ -392,7 +396,11 @@ const passport = () => {
     const c = contextOf(args);
     if ([o, told].map((q) => q && settled(q)).some((q) => q?.k === 'fn')) hold(e, maybeFact('what its passport callback does with a caller was not followed', { node: at }));
     else if (alts(settled(o0 ?? UNDEF)).flatMap(({ v }) => (v.k === 'arr' ? v.items : [v])).some((v) => isStr(v) && /^(?:session|anonymous)$/.test(v.v))) { /* These let everyone by. */ }
-    else hold(e, authFact('authenticate', { cookie: !(o && isTrue(opt(e, o, 'session')) === false && opt(e, o, 'session').k === 'c' && opt(e, o, 'session').v === false), node: at }));
+    else {
+      // The local strategy compares the password in the body with the one it keeps.
+      if (alts(settled(o0 ?? UNDEF)).some(({ v }) => isStr(v) && /^(?:local|login|password|ldap)/i.test(v.v))) e.emit('call', at, { v: x({ name: 'verifyPassword', ext: { spec: 'passport-local', path: [] }, args: [e.member(e.fw.asked?.('request') ?? c.request, 'body', at)].flatMap((b) => [e.member(b, 'username', at, true), e.member(b, 'password', at, true)]), call: true }) });
+      hold(e, authFact('authenticate', { cookie: !(o && isTrue(opt(e, o, 'session')) === false && opt(e, o, 'session').k === 'c' && opt(e, o, 'session').v === false), node: at }));
+    }
     e.put(c.vars, 'user', user('user'));
     return goOn(e, args, node);
   }, { mw: 'authenticate' }));
@@ -451,7 +459,7 @@ const KNOWN = {
   '@fastify/view': plugin(({ ev, inst }) => { for (const k of ['view', 'render', 'viewAsync']) ev.put(inst.onReply, k, { make: ({ c }) => nat(k, (e, args, node) => { e.emit('respond', node, { v: e.fw.response('html', x({ name: k, deps: args, call: true, args }), { node, ev: e }) }); e.put(c.out, 'sent', con(true)); return c.reply; }) }); }),
   '@fastify/websocket': plugin(() => {}),
   '@fastify/awilix': plugin(({ ev, model, inst }) => { ev.put(inst.held, 'diContainer', container(model)); ev.put(inst.onRequest, 'diScope', { make: () => container(model) }); }),
-  '@fastify/schedule': later('scheduler', 'toad-scheduler'), '@fastify/request-context': plugin(({ ev, inst }) => { ev.put(inst.onRequest, 'requestContext', { make: ({ c }) => obj([['get', nat('get', (e, [k]) => (isStr(k) && c.vars.get(`context ${k.v}`)) || UNDEF)], ['set', nat('set', (e, [k, v]) => { if (isStr(k)) e.put(c.vars, `context ${k.v}`, settled(v ?? UNDEF)); return UNDEF; })]]) }); }),
+  'fastify-stripe': later('stripe', 'stripe'), '@fastify/schedule': later('scheduler', 'toad-scheduler'), '@fastify/request-context': plugin(({ ev, inst }) => { ev.put(inst.onRequest, 'requestContext', { make: ({ c }) => obj([['get', nat('get', (e, [k]) => (isStr(k) && c.vars.get(`context ${k.v}`)) || UNDEF)], ['set', nat('set', (e, [k, v]) => { if (isStr(k)) e.put(c.vars, `context ${k.v}`, settled(v ?? UNDEF)); return UNDEF; })]]) }); }),
   '@clerk/fastify': plugin(() => {}),
   'fastify-raw-body': decorates({}),
 };

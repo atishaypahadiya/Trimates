@@ -218,7 +218,7 @@ function destinations(to, set = [], from = '-') {
 function leads(to, set, from) {
   for (let { v: at } of alts(settled(to))) {
     // url.host = host
-    for (const e of set) { const got = e.on === at && find(e.v, sent, opaque); if (got) return { v: got, slug: false }; }
+    for (const e of set) { const got = e.on === at && find(e.v, sent, opaque); if (got) { const v = settled(e.v); return { v: got, slug: v.k === 'tpl' && ((p) => p[0] === got && p.length === 2 && /^\.[\w-]+(?:\.[\w-]+)+$/.test(p[1]))(v.parts.filter((p) => p !== '')) }; } }
     while (at.k === 'x' && at.recv?.url && /^(?:href|toString|origin|host|hostname)$/.test(at.name ?? '')) at = at.recv;
     // https://${shop}.example.com/: a name with no dot or slash in it stays
     // under the domain that follows.

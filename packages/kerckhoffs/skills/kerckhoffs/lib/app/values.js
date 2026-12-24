@@ -41,6 +41,8 @@ export const arr = (items, open = false) => (items.length > MOST ? born({ k: 'ar
 // Calls whose answer was waited for. One that was not is a promise, and a
 // promise is always there.
 export const waited = new WeakSet();
+// Those tested before they were waited for.
+export const untimely = new WeakSet();
 // Calls whose error is caught by code that then goes on, and which events and
 // answers the catching code made: { from, to, first, last }.
 export const ignored = new WeakMap();

@@ -65,7 +65,7 @@ const parsesJson = (f) => f.name === 'parse' || !!f.node && JSON.stringify(f.nod
 // What a schema lets through beside the fields it names.
 function lets(s, depth = 0) {
   if (!s?.type || depth > 6) return { why: 'the schema that checks its body could not be read' };
-  if (s.type === 'any' || s.type === 'record' || s.extra === 'loose') return { loose: true };
+  if (s.type === 'any' || s.type === 'record' && !s.named || s.extra === 'loose') return { loose: true };
   if (s.type === 'array') return lets(schemaOf(s.of), depth + 1);
   if (s.type === 'union' || s.type === 'all') { const each = (s.read ?? s.of.map((v) => schemaOf(v))).map((q) => lets(q, depth + 1)); return each.find((q) => q?.loose) ?? each.find((q) => q?.why) ?? null; }
   // z.string().transform(JSON.parse): a body inside the body.

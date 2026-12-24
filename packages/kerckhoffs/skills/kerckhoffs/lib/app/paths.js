@@ -72,6 +72,8 @@ function one(a, b) {
   for (let i = 0; i < a.length; i++) {
     const [p, r] = [a[i], b[i]];
     const last = i === a.length - 1;
+    // use('/a/*/*') and /a/b: Hono 5 runs it, and Hono 4 does not.
+    if (p.any && last && i > 0 && i === b.length && a[i - 1].any) return 'maybe';
     if (p.any && last) return out;
     if (p.prefix ? p.prefix !== r?.prefix : r?.prefix) return 'maybe';
     if (p.prefix) continue;

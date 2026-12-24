@@ -16,7 +16,7 @@ import { join } from 'node:path';
 import { parseFile } from '../parse.js';
 import { describe } from '../isolate.js';
 import { projectOf } from '../refs.js';
-import { holdsAny, reaches, chain, slot, slots, inOrder, ignored, ofKey, ofEach, con, UNDEF, NULL, x, nat, obj, arr, promise, settled, any, alts, NONE, fact, union, meet, meetAll, truth, text, isStr, idOf, within, now, born, could, nodeId, shape, SIGN_IN, waited, ALTS } from './values.js';
+import { untimely, holdsAny, reaches, chain, slot, slots, inOrder, ignored, ofKey, ofEach, con, UNDEF, NULL, x, nat, obj, arr, promise, settled, any, alts, NONE, fact, union, meet, meetAll, truth, text, isStr, idOf, within, now, born, could, nodeId, shape, SIGN_IN, waited, ALTS } from './values.js';
 import { asJson, globals, methodOf } from './builtins.js';
 import { specOf, WORKS_OUT } from './known.js';
 
@@ -56,11 +56,15 @@ const hasKey = (v, key) => (v.k === 'obj' ? v.props.has(key) || (v.spread.length
 const SESSIONS = /^(?:getSession|auth|getServerSession)$/;
 // What picks an object's fields or puts two together: which are left is not known.
 const REMAKES = /^(?:merge|omit|pick|defaults|assign|extend|set|update|unset|mapKeys|mapValues|invert)/;
+const PIPES = /^(?:remeda|ramda|lodash(?:[-./].*)?|es-toolkit(?:\/.*)?|@mobily\/ts-belt|fp-ts\/(?:lib\/)?function)$/;
 const isZero = (v) => v?.k === 'c' && v.v === 0;
+const propsOf = (o) => Object.assign(new Map(), { of: o });
 // problems.length === 0, problems being the items that failed a test: what
 // that says of each item, and of the list.
 const leftOver = (v) => {
   const list = v?.k === 'x' && v.name === 'length' ? v.recv ?? v.deps?.[0] : null;
+  // Each is there only where something was wrong, and none of them is.
+  if (list?.k === 'arr' && !list.open && list.items.length && list.items.every((i) => i.slot)) return [...list.items.flatMap((i) => i.alts.filter((a) => a.v === UNDEF)).reduce((all, a) => union(all, a.facts), NONE)];
   if (!list?.without) return null;
   const held = [...list.without];
   return [...held.filter(ofEach), fact({ is: 'each', how: `each:${idOf(list.list)}:${held.map((f) => f.key).join()}`, list: list.list, held })];
@@ -144,7 +148,7 @@ export class Evaluator {
     const all = new Map();
     for (const w of ways) for (const [at, m] of w.writes) { if (!all.has(at)) all.set(at, new Set()); for (const k of m.keys()) all.get(at).add(k); }
     for (const [at, keys] of all) for (const key of keys) {
-      const vals = ways.map((w) => { const hit = w.writes.get(at)?.get(key); return { v: hit ? hit.v : this.now(at, key), facts: w.facts }; });
+      const vals = ways.map((w) => { const hit = w.writes.get(at)?.get(key); return { v: hit ? hit.v : this.now(at, key) ?? this.unset(at, key), facts: w.facts }; });
       const v = this.trace && key === 'items' && at.k === 'arr' ? this.grown(vals) : this.either(vals);
       // Put in and taken out again, whichever way was gone.
       if (v === undefined && at instanceof Map) { if (at.has(key)) this.cut(at, key); continue; }
@@ -153,6 +157,9 @@ export class Evaluator {
       this.joining = false;
     }
   }
+  // if (!body.quantity) body.quantity = 1: on the other way it is still what
+  // was sent.
+  unset(at, key) { return this.trace && at.of?.k === 'x' && at instanceof Map && key !== '[]' ? this.member(at.of, key) : undefined; }
   // if (bad) errors.push('...'): there on one way, and not on the other.
   grown(vals) {
     const all = [...new Set(vals.flatMap((b) => b.v))];
@@ -439,6 +446,8 @@ export class Evaluator {
         const t = this.test(s.test, env);
         const label = this.label(s.test);
         const list = [];
+        // if (features.assistant) app.route('/ai', assistant), where it is false.
+        if (!this.trace && !t.T) this.notRun(s.consequent, env);
         if (t.T) list.push({ facts: t.T, enter: t.onT, run: () => this.exec(s.consequent, env) });
         if (t.F) list.push({ facts: t.F, enter: t.onF, run: s.alternate ? () => this.exec(s.alternate, env) : null });
         // feature(app, FLAG_A) and feature(app, FLAG_B) ask on the same line.
@@ -529,8 +538,17 @@ export class Evaluator {
     }
   }
 
+  // An app that is only named where nothing runs is served to nobody.
+  notRun(node, env) {
+    if (node.type === 'Identifier') { const c = env.find(node.name); if (c) this.turnedOff(this.read(c)); return; }
+    if (node.type === 'CallExpression') (this.skipped ??= new Set()).add(node);
+    for (const [k, v] of Object.entries(node)) if (k !== 'loc') for (const w of Array.isArray(v) ? v : [v]) if (typeof w?.type === 'string') this.notRun(w, env);
+  }
+  turnedOff(v) { for (const w of within(v)) if (w.k === 'app' && w.core) w.core.off = true; }
   // check(url), not waited for: what it throws stops nothing here.
   drop(p) {
+    // list.map(async () => ...), and nothing done with what it gives.
+    if (p?.k === 'arr' && this.trace) for (const q of p.items) if (q.k === 'p') this.drop(q);
     if (!this.trace || p?.k !== 'p' || !p.span || p.used) return;
     this.fw.unwaited?.(p, this);
     const [from, to, was, until] = p.span;
@@ -695,6 +713,9 @@ export class Evaluator {
     if (this.awaits(v)) return any(v.given.map((w) => ({ v: v.set && w.k === 'arr' ? w.items[0] : w, facts: NONE })));
     if (v.k === 'arr') { const all = v.items.map((i) => (i.spreadOf ? this.element(i.spreadOf) : i)); return all.length ? any(all.map((i) => ({ v: i, facts: NONE }))) : v.open ? x({ name: '[]', deps: [v] }) : UNDEF; }
     if (v.k === 'x' && v.each) return v.each;
+    // for (const [name, value] of request.headers)
+    const all = v.headers ? this.fw.input(v.cred, 'header') : v.src?.in === 'header' && !v.src.path.length ? v : null;
+    if (all) return Object.assign(arr([x({ name: 'header name', ofAll: all }), this.member(all, con('*'))]), { pair: true });
     // for (const [i, line] of body.lines.entries())
     if (v.name === 'entries' && v.recv?.src?.in === 'body' && v.recv.src.path.length) return Object.assign(arr([x({ name: 'index' }), this.element(v.recv)]), { pair: true });
     if (v.k === 'map') { const all = [...(v.pairs ?? []).map((p) => (v.set ? p.items[0] : p)), ...[...v.map].map(([k, w]) => (v.set ? ofKey(k) : arr([ofKey(k), w]))), ...(v.of ? [this.element(v.of)] : [])]; return all.length ? any(all.map((i) => ({ v: i, facts: NONE }))) : x({ name: '[]', deps: v.of ? [v.of] : [] }); }
@@ -1034,10 +1055,21 @@ export class Evaluator {
   // decodes it: /%61dmin reaches /admin, and does not start with it.
   encoded(node = null) { if (this.trace) this.trace.coded ??= this.at(node ?? this.stack.at(-1)?.node); return true; }
 
+  // What was put there on a way that what holds now rules out.
+  prune(map) {
+    const opposite = (f) => f.key.replace(/:(true|false)$/, (_, t) => `:${t === 'false'}`);
+    for (const [k, v] of [...map]) {
+      if (v?.k !== 'any') continue;
+      const left = v.alts.filter((a) => ![...a.facts].some((f) => (f.v || f.eq) && this.facts.has?.(opposite(f))));
+      if (left.length && left.length < v.alts.length) this.put(map, k, any(left));
+    }
+  }
+
   // What a value being truthy or falsy says. A comparison kept as a value
   // says what the comparison does.
   implied(v, t) {
     if (v.when) return (t ? v.when.T : v.when.F) ?? NONE;
+    if (v.call && !waited.has(v)) untimely.add(v);
     const none = t ? null : v.op === '>' && isZero(v.deps[1]) ? leftOver(v.deps[0]) : leftOver(v);
     return [fact({ v, t }), ...(none ?? [])];
   }
@@ -1152,7 +1184,7 @@ export class Evaluator {
       case 'TaggedTemplateExpression': {
         const tag = this.expr(n.tag, env);
         const body = this.expr(n.quasi, env);
-        if (tag.k === 'fn') return this.call(tag, [arr(n.quasi.quasis.map((q) => con(q.value.cooked))), ...n.quasi.expressions.map((e) => this.expr(e, env))], n);
+        if (tag.k === 'fn') return this.call(tag, [Object.assign(arr(n.quasi.quasis.map((q) => con(q.value.cooked))), { props: new Map([['raw', arr(n.quasi.quasis.map((q) => con(q.value.raw)))]]) }), ...n.quasi.expressions.map((e) => this.expr(e, env))], n);
         const v = x({ name: tag.name ?? null, recv: tag.recv, ext: tag.ext, args: [body], tagged: true, call: true, ...this.at(n) });
         this.emit('call', n, { v });
         return v;
@@ -1355,6 +1387,13 @@ export class Evaluator {
     const and = n.operator === '&&';
     let left;
     const l = bare(n.left);
+    // A test keeps only whether its left side holds, and a || b || c is one of
+    // the values: the same choices in an order where each is a value.
+    if (!and && l.type === 'LogicalExpression' && l.operator !== '??') {
+      const rest = { ...n, left: l.right };
+      if (l.operator === '||') return this.logical({ ...n, left: l.left, right: rest }, env);
+      if (!['UnaryExpression', 'BinaryExpression', 'BooleanLiteral'].includes(bare(l.right).type)) return this.expr({ ...n, type: 'ConditionalExpression', test: l.left, consequent: rest, alternate: n.right }, env);
+    }
     const t = (() => { left = null; if (['UnaryExpression', 'LogicalExpression', 'BinaryExpression'].includes(l.type) && l.operator !== '??' && l.operator !== '+') return this.test(l, env); left = this.expr(l, env); return this.holds(left, l, env); })();
     const keep = (want) => () => {
       if (!left) return con(want);
@@ -1416,22 +1455,23 @@ export class Evaluator {
     const k = nameOf(key);
     if (this.fw.set?.(o, k, v, this, node)) return;
     if (o.k === 'obj' && o.cls && k !== null) for (let c = o.cls; c; c = c.sup) { const set = c.setters?.get(k); if (set) { this.call({ ...set, self: o }, [v], node, o); return; } }
-    if (o.k === 'obj') { if (k !== null) this.put(o.props, k, v); else o.filled = true, this.field(o, 'spread', [...o.spread, x({ name: '[computed key]', deps: [key, v], computed: true, facts: this.facts })]); return; }
+    if (o.k === 'obj') { if (k !== null) this.put(o.props, k, v); else o.filled = true, this.field(o, 'spread', [...o.spread, [...within(key)].find((w) => w.ofAll)?.ofAll ?? x({ name: '[computed key]', deps: [key, v], computed: true, facts: this.facts })]); return; }
     if (o.k === 'arr') {
       // A table filled in a loop: what is in it matters, not where.
       if (o.items.length > 256) { if (!o.open) this.field(o, 'open', true); return; }
       const items = [...o.items];
-      if (k === 'length' && v.k === 'c' && v.v < items.length && !this.trace) { this.taken(items.slice(v.v), node); this.field(o, 'items', items.slice(0, v.v)); return; }
+      if (k === 'length' && v.k === 'c' && v.v < items.length) { if (!this.trace) this.taken(items.slice(v.v), node); this.field(o, 'items', items.slice(0, v.v)); return; }
       if (k !== null && /^\d+$/.test(k) && Number(k) <= 256) { items[Number(k)] = v; this.field(o, 'items', Array.from(items, (i) => i ?? UNDEF)); } else if (k !== 'length') { this.field(o, 'items', [...items, v]); this.field(o, 'open', true); }
       return;
     }
     if (k === null && o.k === 'x' && (o.made || this.trace && !o.src && !o.cred && !o.store && !o.env && !o.stream)) {
-      if (!o.props) o.props = new Map();
+      if (!o.props) o.props = propsOf(o);
       this.put(o.props, '[]', v);
       if (this.trace && !o.made) this.emit('field', node, { on: o, v, by: key });
       return;
     }
-    if (k !== null && ['x', 'fn', 'nat', 'cls', 'app', 'ctx'].includes(o.k)) { if (!o.props) o.props = new Map(); this.put(o.props, k, v); this.emit(o.src ? 'set' : 'field', node, { on: o, key: k, v }); }
+    if (o.url && isStr(v) && /^(?:host|hostname|href)$/.test(k ?? '')) this.field(o, 'sets', [...o.sets ?? [], v]);
+    if (k !== null && ['x', 'fn', 'nat', 'cls', 'app', 'ctx'].includes(o.k)) { if (!o.props) o.props = propsOf(o); this.put(o.props, k, v); this.emit(o.src ? 'set' : 'field', node, { on: o, key: k, v }); }
   }
 
   // A member expression: its value, and the object it was read from.
@@ -1466,6 +1506,7 @@ export class Evaluator {
     switch (o.k) {
       case 'obj': {
         if (k !== null && o.props.has(k)) { const v = o.props.get(k); return v.getter ? this.call(v.method ? { ...v, self: undefined } : v, [], node, o) : v.method && v.self !== o ? { ...v, self: o, is: v.is ?? v } : v; }
+        if (k === 'constructor' && o.cls) return o.cls;
         if (k !== null && o.cls) { const m = this.method(o.cls, k, o); if (m) return m.getter ? this.call(m, [], node, o) : m; }
         if (k === null) {
           // const hits = {}, made at start and filled in by requests: a Map by
@@ -1604,6 +1645,8 @@ export class Evaluator {
     const works = WORKS_OUT.test(f.ext?.spec ?? '') && !REMAKES.test(f.name?.split(/[/.]/).at(-1) ?? '');
     if (works && /(?:^|\/|\.)clamp$/.test(f.name ?? '') && args.length === 3) return x({ name: 'min', clamp: 'min', args: [x({ name: 'max', clamp: 'max', args: args.slice(0, 2), call: true, pure: true }), args[2]], call: true, pure: true });
     if (args.length === 2 && args[1].k === 'fn' && /^@epic-web\/remember$/.test(f.ext?.spec ?? '')) return this.call(args[1], [], node);
+    const piped = PIPES.test(f.ext?.spec ?? '') && this.piped(f, args, node);
+    if (piped) return piped;
     if (works && args.length && (this.trace || args[0].k === 'fn')) { const w = this.worked(f.name?.split(/[/.]/).at(-1), args, node); if (w) return w; }
     const v = x({ name: f.name ?? null, recv: f.recv, ext: f.ext, args, call: true, deps: f.deps, glob: f.glob, ...(works ? { pure: true, worked: true } : {}), ...(f.missing ? { why: f.why, missing: true } : {}), ...this.at(node), of: f });
     this.emit('call', node, { v });
@@ -1645,6 +1688,22 @@ export class Evaluator {
     const held = union(this.facts, r?.k === 'p' && r.facts || NONE);
     this.facts = before;
     return r?.k === 'p' && r.throws ? r : { k: 'p', v, facts: held.filter ? union(before, [...held].filter((q) => q.key !== inside.key)) : held };
+  }
+
+  // pipe(body, omit(['id']), (b) => ({ ...b })): one after the other, and
+  // flow() the same with its value still to come.
+  piped(f, args, node) {
+    const name = f.name?.split(/[/.]/).at(-1);
+    const each = (fns) => (v) => fns.reduce((got, g) => {
+      if (g.k === 'fn' || g.k === 'nat') return settled(this.awaited(this.call(g, [got], node)));
+      return g.k === 'x' && g.call && g.of ? settled(this.call(g.of, [got, ...g.args ?? []], node)) : x({ name: 'pipe', deps: [got, g] });
+    }, v);
+    const all = args.flatMap((a) => (a.k === 'arr' ? a.items : [a]));
+    if (/^(?:flow|createPipe|compose|flowRight)$/.test(name) || name === 'pipe' && /ramda/.test(f.ext.spec)) { const run = each(/^(?:compose|flowRight)$/.test(name) ? all.toReversed() : all); return nat(name, (_, [v]) => run(v ?? UNDEF)); }
+    if (name === 'pipe' && args.length > 1) return each(args.slice(1))(settled(args[0]));
+    // pipe(urls, map((url) => fetch(url)))
+    if (/^(?:map|forEach|filter|flatMap)$/.test(name) && args.length === 2 && args[1].k === 'fn' && ['x', 'arr'].includes(args[0].k)) { const r = this.call(args[1], [this.element(args[0]), x({ name: 'index' })], node); return arr([name === 'map' || name === 'flatMap' ? r : this.element(args[0])], true); }
+    return name === 'take' && args.length === 2 && args[0].k !== 'c' ? args[0] : null;
   }
 
   // What a package like lodash gives back that still holds the items of the

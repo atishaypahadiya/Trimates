@@ -43,6 +43,7 @@ import { finding, fingerprint } from '../core/finding.js';
 import { dataOp, judgeApps, place, find } from '../lib/app/judge.js';
 import { alts, settled, isStr, keepEither } from '../lib/app/values.js';
 import { apps } from '../lib/app/index.js';
+import { ownError, wrappers } from '../lib/app/caught.js';
 import { checked } from '../lib/extension.js';
 
 export const CHECKS = ['error-detail', 'debug-mode', 'secret-in-log'];
@@ -70,6 +71,8 @@ export function run(root) {
   const counts = {};
   const { followed, leaks } = leaksOf(root);
   const read = apps(root).ev?.files;
+  let wrapping = null;
+  const wraps = () => (wrapping ??= wrappers([...read.values()].map((m) => m.program).filter(Boolean)));
   const push = (check, file, loc, message, note, detection = 'static') => {
     const m = META[check];
     const key = `${check}|${file}`;
@@ -89,7 +92,7 @@ export function run(root) {
     try { tokens = tokenize(text, { jsx: /x$/.test(file) }); } catch (e) {
       try { tokens = tokenize(text, { jsx: true }); } catch { notes.push(`${file}: not read as JavaScript (${e.message})`); return; }
     }
-    errorDetail(file, tokens, push, followed.get(file), read?.get(file)?.program && !/['"](?:express|koa|next|restify|polka)[/'"]/.test(text));
+    errorDetail(file, tokens, push, followed.get(file), /['"](?:express|koa|next|restify|polka)[/'"]/.test(text) ? null : read?.get(file)?.program, wraps);
     secretInLog(file, tokens, push);
     for (let i = 0; i < tokens.length; i++) {
       if (isName(tokens[i], 'errorhandler') && isPunct(tokens[i + 1], '(') && isPunct(tokens[i - 1], '(') && isName(tokens[i - 2], 'use')) {
@@ -126,11 +129,27 @@ const TOLD = /^(?:isHttpError|isAppError|isOperational\w*|isZodError|isValiError
 let carriers = new Set();
 // A client's own errors say what it asked, of whom and with what.
 const CLIENTS = /^(?:axios|openai|@anthropic-ai\/|groq-sdk|ai$|@ai-sdk\/|got$|ky$|ofetch$|@elastic\/|@opensearch-project\/|mongoose$|undici|googleapis|@google|@octokit\/|octokit|twilio|ioredis|redis|@upstash\/|nodemailer|kafkajs|amqplib)/;
+const STATUS = /^status(?:Code)?$/;
+const statusOf = (q, v) => (q.k === 'any' ? q.alts.find((a) => a.v.k === 'x')?.v : q)?.recv === v && STATUS.test((q.k === 'any' ? q.alts.find((a) => a.v.k === 'x')?.v : q).name ?? '');
+function ofStatus(f, v) {
+  const four = (n) => n?.k === 'c' && n.v >= 400 && n.v < 500;
+  if (f.eq) return f.t && f.eq.some((q) => statusOf(q, v)) && f.eq.some(four);
+  const { op, deps } = f.v ?? {};
+  if (!/^[<>]=?$/.test(op ?? '') || deps?.length !== 2) return false;
+  const at = deps.findIndex((q) => statusOf(q, v));
+  const to = deps[1 - at];
+  if (at < 0 || to?.k !== 'c') return false;
+  // Below 500, one way or the other.
+  const below = (op[0] === '<') === (at === 0);
+  return below === f.t && to.v > 400 && to.v <= 500;
+}
 const raisedBy = (f, v) => (f.inst ? f.t && !carriers.has(f.of) && !(f.of.k !== 'cls' && BUILT_IN.test(f.of.name ?? '')) && !(f.of.k === 'x' && (/^@aws-sdk\//.test(f.of.ext?.spec ?? '') || CLIENTS.test(f.of.ext?.spec ?? '') || DATABASE.test(f.of.ext?.spec ?? '') || DATABASE.test(f.of.name ?? ''))) && (f.inst === v || f.inst.k === 'any' && f.inst.alts.some((a) => a.v === v))
   : f.is === 'raised' ? f.ways.every((w) => raisedBy(w, v))
     // switch (err.constructor) { case NotFound:
     // if ('showToUser' in err)
     : f.v?.op === 'in' ? f.t && f.v.deps[1] === v && isStr(f.v.deps[0]) && /^(?:show\w*|expose\w*|(?:is_?)?(?:public|operational|safe|user_?facing)|(?:user|public|safe|client|friendly)_?(?:message|error|facing|visible))$/i.test(f.v.deps[0].v)
+    // error.statusCode < 500, error.statusCode === 429: whoever threw it gave it one.
+    : ofStatus(f, v) ? true
     : f.eq?.some((q) => q.k === 'cls') ? f.t && f.eq.some((q) => q.name === 'constructor' && q.recv === v) && !f.eq.some((q) => carriers.has(q))
     : f.eq ? f.t && f.eq.some((q) => q.recv === v && ['name', 'code', '_tag', 'type', 'kind'].includes(q.name)) && f.eq.some((q) => isStr(q) && !OF_LIBRARY.test(q.v) && !DB_CODE.test(q.v) && !SYSTEM.test(q.v) && !DATABASE.test(q.v))
       : !!f.t && f.v?.k === 'x' && (FOR_CALLER.test(f.v.name ?? '') && f.v.recv === v || TOLD.test(f.v.name ?? '') && (f.v.args ?? []).includes(v)
@@ -181,7 +200,10 @@ function leakOf(body, facts) {
       if (v.when || YES_NO.has(v.name)) continue;
       if (v.call && !v.pure && /serialize|inspect|stringify|format|toJSON|toString|^encode$/i.test(v.name ?? '')) { const e = (v.args ?? []).find((a) => a.err && !a.recv?.err) ?? (v.name === 'encode' ? (v.args ?? []).map((a) => walk(a, known, depth + 1)).find(Boolean) : null); if (typeof e === 'string') return e; if (e && !raised(known, e)) return e.name && e.name !== 'err' ? e.name : 'the caught error'; }
       if (v.tagged || v.jsx) { for (const p of [...v.args ?? [], ...v.deps ?? []]) { const l = walk(p, known, depth + 1); if (l) return l; } continue; }
-      if (v.conv || v.pure) for (const p of [...(v.worked ? v.args : []), ...(v.deps ?? []), ...(v.recv ? [v.recv] : [])]) { const l = walk(p, known, depth + 1); if (l) return l; }
+      // [err.name, err.message].join(': '), err.message.split('\n')[0]
+      const cut = v.recv?.name === 'split' ? v.recv : v.name === 'split' ? v : null;
+      if (cut?.recv) { const l = walk(cut.recv, known, depth + 1); if (l) return l; }
+      if (v.conv || v.pure || v.name === 'join') for (const p of [...(v.worked ? v.args : []), ...(v.deps ?? []), ...(v.recv ? [v.recv] : [])]) { const l = walk(p, known, depth + 1); if (l) return l; }
     }
     return null;
   };
@@ -261,7 +283,7 @@ function leakIn(args, names) {
 // to the browser.
 const hasActions = (tokens) => tokens.some((t, i) => t.type === 'str' && t.value === 'use server' && (i === 0 || isPunct(tokens[i - 1], '{')));
 
-function errorDetail(file, tokens, push, followed = null, quiet = false) {
+function errorDetail(file, tokens, push, followed = null, quiet = null, wraps = null) {
   const names = errorNames(tokens);
   if (!names.size) return;
   const found = [];
@@ -304,7 +326,7 @@ function errorDetail(file, tokens, push, followed = null, quiet = false) {
   }
   for (const { t, leak, verb } of found) {
     // Followed as an answer of a route, which says more than its words do.
-    if (followed?.has(t.line)) continue;
+    if (followed?.has(t.line) || quiet && ownError(quiet, t.start, leak.match(/^(?:String\()?([\w$]+)/)[1], wraps())) continue;
     sayLeak(push, { file, line: t.line, column: t.column }, verb, leak);
   }
 }
