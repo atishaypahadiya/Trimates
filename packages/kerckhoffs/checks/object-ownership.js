@@ -584,11 +584,11 @@ function reached(facts, base, id, record) {
 const PLAIN = /^(?:code|key|pin)$/i;
 const KEEPS_ONE = /token|code|invit|verif|reset|share|ticket|otp|challenge|magic/i;
 const wasSent = (w, facts) => w.src.in === 'param' || w.src.in !== 'header' && !!w.src.valid && !!w.schema?.type && !w.schema.optional || [...facts].some((f) => f.t && f.v === w);
-const asSecret = (table, facts, sure) => (w) => ['param', 'body', 'query', 'header'].includes(w.src?.in) && !w.cred && w.src.path.length > 0 && credential(w) && (!PLAIN.test(w.src.path.at(-1)) || KEEPS_ONE.test(table ?? '')) && (sure || wasSent(w, facts));
+const asSecret = (table, facts, sure) => (w) => ['param', 'body', 'query', 'header'].includes(w.src?.in) && !w.cred && w.src.path.length > 0 && credential(w) && !/(?:^|_)id$|Id$/.test(w.src.path.at(-1)) && (!PLAIN.test(w.src.path.at(-1)) || KEEPS_ONE.test(table ?? '')) && (sure || wasSent(w, facts));
 const LEAVES_OUT = /^(?:@prisma\/|\.prisma\/|typeorm$)/;
 function bySecret(op, id, facts) {
   const holds = asSecret(op.table, facts, !op.links.some((l) => LEAVES_OUT.test(specOf(l.v) ?? '')));
-  return holds(id) || asked(op).some((v) => scopes(v, (w) => holds(w) && !sameField(w, id), id));
+  return holds(id) || asked(op).some((v) => scopes(v, (w) => holds(w) && !partOf(id, w), id));
 }
 // Whoever is followed or blocked is somebody else.
 const FOLLOWS = /follow|friend|block|mute/i;

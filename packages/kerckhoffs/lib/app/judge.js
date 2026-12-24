@@ -397,11 +397,12 @@ export function callerOf(facts) {
 // note.shareToken === query.token, compare(password, user.hash): a secret that
 // was sent, held against the one kept in a row. isRow(call) says which row.
 const HOLDS = /compare|verify|equal|match|^(?:findIndex|some|includes|has|find|indexOf)$/i;
-export const provedFor = (facts, isRow) => [...facts].some((f) => (f.is === 'auth' && f.ways ? f.ways.every((w) => w.fact && provedFor([w.fact], isRow)) : f.t && !f.is && !!authFrom(f) && (found(f) ? [found(f)] : f.eq ?? [f.v]).some((v) => {
+export const provedFor = (facts, isRow) => [...facts].some((f) => (f.is === 'auth' && f.ways ? f.ways.every((w) => w.fact && provedFor([w.fact], isRow)) : (f.t || !!found(f)) && !f.is && !!authFrom(f) && (found(f) ? [found(f)] : f.eq ?? [f.v]).some((v) => {
   const row = (q) => find(q, (w) => !w.call && !!w.recv && chain(w.recv).some((l) => l.v.call && !!dataOp(l.v) && !dataOp(l.v).write && isRow(l.v)), () => false);
   if (f.eq) return !!row(v);
   const by = find(v, (w) => !!w.call && HOLDS.test(w.name ?? '') && !dataOp(w), () => false);
-  return !!by && !!row({ k: 'arr', items: [...by.args ?? [], ...(by.recv ? [by.recv] : [])] });
+  // verifyAuthenticationResponse() answers { verified: false } as well.
+  return !!by && !(by === v && /^verify\w*Response$/.test(by.name)) && !!row({ k: 'arr', items: [...by.args ?? [], ...(by.recv ? [by.recv] : [])] });
 })));
 
 const AUTHISH = /auth|session|user|login|signed|guard|protect|require|verify|token|jwt|permission|role|access|admin|identity|principal|credential/i;

@@ -20,7 +20,7 @@
 }
 @@ shared tables
 import { integer, sqliteTable, text } from 'drizzle-orm/sqlite-core'
-export const users = sqliteTable('users', { id: text('id').primaryKey(), email: text('email').notNull(), role: text('role').notNull().default('user'), loginCode: text('login_code') })
+export const users = sqliteTable('users', { id: text('id').primaryKey(), email: text('email').notNull(), role: text('role').notNull().default('user'), loginCode: text('login_code'), spareCodes: text('spare_codes') })
 export const crews = sqliteTable('crews', { id: text('id').primaryKey(), name: text('name').notNull(), ownerId: text('owner_id').notNull() })
 export const crewMembers = sqliteTable('crew_members', { id: text('id').primaryKey(), crewId: text('crew_id').notNull(), userId: text('user_id').notNull(), role: text('role').notNull() })
 export const boats = sqliteTable('boats', { id: text('id').primaryKey(), crewId: text('crew_id').notNull(), name: text('name').notNull() })
@@ -32,6 +32,7 @@ export const plans = sqliteTable('plans', { id: text('id').primaryKey(), userId:
 export const follows = sqliteTable('follows', { id: text('id').primaryKey(), followerId: text('follower_id').notNull(), followedId: text('followed_id').notNull() })
 export const devices = sqliteTable('devices', { id: text('id').primaryKey(), userId: text('user_id').notNull() })
 export const links = sqliteTable('links', { id: text('id').primaryKey(), suggestedOwnerId: text('suggested_owner_id'), ownerId: text('owner_id') })
+export const passkeys = sqliteTable('passkeys', { id: text('id').primaryKey(), userId: text('user_id').notNull(), credentialId: text('credential_id').notNull(), publicKey: text('public_key').notNull() })
 export const resetCodes = sqliteTable('reset_codes', { id: text('id').primaryKey(), userId: text('user_id').notNull(), resetToken: text('reset_token').notNull(), expiresAt: integer('expires_at').notNull() })
 @@ shared schema.prisma
 datasource db {
@@ -53,6 +54,14 @@ model Sheet {
   user      User   @relation(fields: [userId], references: [id])
   content   String
   guests    Guest[]
+  pages     Page[]
+  pageToken String? @unique
+}
+model Page {
+  id      String @id @default(cuid())
+  sheetId String
+  sheet   Sheet  @relation(fields: [sheetId], references: [id])
+  text    String
 }
 model Guest {
   id          String @id @default(cuid())
@@ -715,6 +724,334 @@ const input = z.object({ ownerId: z.string().optional() })
 app.post('/link', signedIn, async (c) => {
   const { ownerId } = input.parse(await c.req.json())
   await drizzle(c.env.DB).insert(t.links).values({ id: crypto.randomUUID(), ownerId })
+  return c.json({ ok: true })
+})
+export default app
+@@ app s-dates-made-of-what-was-parsed | silent, read
+@@ file package.json = hono-drizzle
+@@ file src/tables.ts = tables
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { drizzle } from 'drizzle-orm/d1'
+import { and, eq, sql } from 'drizzle-orm'
+import { z } from 'zod'
+import * as t from './tables'
+type Env = { Bindings: { DB: D1Database; JWT_SECRET: string; SYNC_KEY: string }; Variables: { jwtPayload: { sub: string } } }
+const app = new Hono<Env>()
+const signedIn = (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next)
+const schemas = {
+  boats: z.object({ name: z.string().max(80), crewId: z.string().max(40) }).strict(),
+  crews: z.object({ name: z.string().max(80), foundedAt: z.string().max(40) }).strict(),
+}
+const parsed = (kind, input) => schemas[kind].partial().parse(input) as Record<string, unknown>
+function dated(input) {
+  const row = { ...input }
+  for (const [key, value] of Object.entries(row)) if (key.endsWith('At')) row[key] = new Date(value)
+  return row
+}
+app.patch('/mine/:kind', signedIn, async (c) => {
+  const patch = dated(parsed(c.req.param('kind'), await c.req.json()))
+  await drizzle(c.env.DB).update(t.crews).set(patch).where(eq(t.crews.ownerId, c.get('jwtPayload').sub))
+  return c.json({ ok: true })
+})
+export default app
+@@ app m-dates-made-of-what-was-parsed | mass-assignment
+@@ file package.json = hono-drizzle
+@@ file src/tables.ts = tables
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { drizzle } from 'drizzle-orm/d1'
+import { and, eq, sql } from 'drizzle-orm'
+import { z } from 'zod'
+import * as t from './tables'
+type Env = { Bindings: { DB: D1Database; JWT_SECRET: string; SYNC_KEY: string }; Variables: { jwtPayload: { sub: string } } }
+const app = new Hono<Env>()
+const signedIn = (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next)
+const schemas = {
+  boats: z.object({ name: z.string().max(80), crewId: z.string().max(40) }).strict(),
+  crews: z.object({ name: z.string().max(80), foundedAt: z.string().max(40) }).passthrough(),
+}
+const parsed = (kind, input) => schemas[kind].partial().parse(input) as Record<string, unknown>
+function dated(input) {
+  const row = { ...input }
+  for (const [key, value] of Object.entries(row)) if (key.endsWith('At')) row[key] = new Date(value)
+  return row
+}
+app.patch('/mine/:kind', signedIn, async (c) => {
+  const patch = dated(parsed(c.req.param('kind'), await c.req.json()))
+  await drizzle(c.env.DB).update(t.crews).set(patch).where(eq(t.crews.ownerId, c.get('jwtPayload').sub))
+  return c.json({ ok: true })
+})
+export default app
+@@ shared hono-passkeys
+{
+ "name": "small-app",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "drizzle-orm": "0.44.7",
+  "zod": "4.1.12",
+  "@simplewebauthn/server": "13.2.2"
+ }
+}
+@@ app s-passkey-signed-in-with | silent, read
+@@ file package.json = hono-passkeys
+@@ file src/tables.ts = tables
+@@ file src/index.ts
+import { verifyAuthenticationResponse } from '@simplewebauthn/server'
+
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { drizzle } from 'drizzle-orm/d1'
+import { and, eq, sql } from 'drizzle-orm'
+import { z } from 'zod'
+import * as t from './tables'
+type Env = { Bindings: { DB: D1Database; JWT_SECRET: string; SYNC_KEY: string }; Variables: { jwtPayload: { sub: string } } }
+const app = new Hono<Env>()
+const signedIn = (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next)
+app.get('/passkeys', signedIn, async (c) => c.json(await drizzle(c.env.DB).select({ id: t.passkeys.id }).from(t.passkeys).where(eq(t.passkeys.userId, c.get('jwtPayload').sub)).limit(20)))
+app.post('/passkeys/check', async (c) => {
+  const { credential } = await c.req.json()
+  const db = drizzle(c.env.DB)
+  const [passkey] = await db.select().from(t.passkeys).where(eq(t.passkeys.credentialId, credential.id)).limit(1)
+  if (!passkey) return c.json({ error: 'No' }, 400)
+  const seen = await verifyAuthenticationResponse({ response: credential, expectedChallenge: () => true, expectedOrigin: 'https://boats.example', expectedRPID: 'boats.example', credential: { id: passkey.credentialId, publicKey: passkey.publicKey, counter: 0 } })
+  if (!seen.verified) return c.json({ error: 'No' }, 400)
+  return c.json({ userId: passkey.userId })
+})
+export default app
+@@ app m-passkey-signed-in-with | object-ownership
+@@ file package.json = hono-passkeys
+@@ file src/tables.ts = tables
+@@ file src/index.ts
+import { verifyAuthenticationResponse } from '@simplewebauthn/server'
+
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { drizzle } from 'drizzle-orm/d1'
+import { and, eq, sql } from 'drizzle-orm'
+import { z } from 'zod'
+import * as t from './tables'
+type Env = { Bindings: { DB: D1Database; JWT_SECRET: string; SYNC_KEY: string }; Variables: { jwtPayload: { sub: string } } }
+const app = new Hono<Env>()
+const signedIn = (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next)
+app.get('/passkeys', signedIn, async (c) => c.json(await drizzle(c.env.DB).select({ id: t.passkeys.id }).from(t.passkeys).where(eq(t.passkeys.userId, c.get('jwtPayload').sub)).limit(20)))
+app.post('/passkeys/check', signedIn, async (c) => {
+  const { credential } = await c.req.json()
+  const db = drizzle(c.env.DB)
+  const [passkey] = await db.select().from(t.passkeys).where(eq(t.passkeys.credentialId, credential.id)).limit(1)
+  if (!passkey) return c.json({ error: 'No' }, 400)
+  const seen = await verifyAuthenticationResponse({ response: credential, expectedChallenge: () => true, expectedOrigin: 'https://boats.example', expectedRPID: 'boats.example', credential: { id: passkey.credentialId, publicKey: passkey.publicKey, counter: 0 } })
+  if (!seen) return c.json({ error: 'No' }, 400)
+  return c.json({ userId: passkey.userId })
+})
+export default app
+@@ app s-sheet-by-guest-or-page-token | silent, read
+@@ file package.json = hono-prisma
+@@ file prisma/schema.prisma = schema.prisma
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { PrismaClient } from '@prisma/client'
+import { z } from 'zod'
+const prisma = new PrismaClient()
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>()
+const signedIn = jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' })
+app.get('/sheets', signedIn, async (c) => c.json(await prisma.sheet.findMany({ where: { userId: c.get('jwtPayload').sub }, take: 50 })))
+app.get('/guest/:token/sheets/:id/pages/:pageId', async (c) => {
+  const { token, id, pageId } = c.req.param()
+  let sheet = { id, guests: { some: { accessToken: token } } }
+  if (token.startsWith('page_')) sheet = { id, pageToken: token }
+  const page = await prisma.page.findFirst({ where: { id: pageId, sheet } })
+  if (!page) return c.json({ error: 'Not found' }, 404)
+  return c.json({ text: page.text })
+})
+export default app
+@@ app m-sheet-by-guest-or-page-token | object-ownership, not judged
+@@ file package.json = hono-prisma
+@@ file prisma/schema.prisma = schema.prisma
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { PrismaClient } from '@prisma/client'
+import { z } from 'zod'
+const prisma = new PrismaClient()
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>()
+const signedIn = jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' })
+app.get('/sheets', signedIn, async (c) => c.json(await prisma.sheet.findMany({ where: { userId: c.get('jwtPayload').sub }, take: 50 })))
+app.get('/guest/:token/sheets/:id/pages/:pageId', signedIn, async (c) => {
+  const { token, id, pageId } = c.req.param()
+  let sheet = { id, guests: { some: { accessToken: token } } }
+  if (token.startsWith('page_')) sheet = { id }
+  const page = await prisma.page.findFirst({ where: { id: pageId, sheet } })
+  if (!page) return c.json({ error: 'Not found' }, 404)
+  return c.json({ text: page.text })
+})
+export default app
+@@ app s-device-of-whoever-gave-a-spare-code | silent, read
+@@ file package.json = hono-drizzle
+@@ file src/tables.ts = tables
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { drizzle } from 'drizzle-orm/d1'
+import { and, eq, sql } from 'drizzle-orm'
+import { z } from 'zod'
+import * as t from './tables'
+type Env = { Bindings: { DB: D1Database; JWT_SECRET: string; SYNC_KEY: string }; Variables: { jwtPayload: { sub: string } } }
+const app = new Hono<Env>()
+const signedIn = (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next)
+import { createHash } from 'node:crypto'
+const input = z.object({ userId: z.string(), code: z.string() })
+app.post('/login/code', async (c) => {
+  const { userId, code } = input.parse(await c.req.json())
+  const db = drizzle(c.env.DB)
+  const [user] = await db.select().from(t.users).where(eq(t.users.id, userId)).limit(1)
+  if (!user) return c.json({ error: 'No' }, 401)
+  const sent = createHash('sha256').update(code).digest('hex')
+  let good = user.loginCode === sent
+  if (!good) {
+    const spare = JSON.parse(user.spareCodes)
+    const at = spare.findIndex((one) => one === sent)
+    if (at === -1) return c.json({ error: 'No' }, 401)
+  }
+  await db.insert(t.devices).values({ id: crypto.randomUUID(), userId })
+  return c.json({ ok: true })
+})
+export default app
+@@ app m-device-of-whoever-gave-a-spare-code | client-derived-value
+@@ file package.json = hono-drizzle
+@@ file src/tables.ts = tables
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { drizzle } from 'drizzle-orm/d1'
+import { and, eq, sql } from 'drizzle-orm'
+import { z } from 'zod'
+import * as t from './tables'
+type Env = { Bindings: { DB: D1Database; JWT_SECRET: string; SYNC_KEY: string }; Variables: { jwtPayload: { sub: string } } }
+const app = new Hono<Env>()
+const signedIn = (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next)
+import { createHash } from 'node:crypto'
+const input = z.object({ userId: z.string(), code: z.string() })
+app.post('/login/code', async (c) => {
+  const { userId, code } = input.parse(await c.req.json())
+  const db = drizzle(c.env.DB)
+  const [user] = await db.select().from(t.users).where(eq(t.users.id, userId)).limit(1)
+  if (!user) return c.json({ error: 'No' }, 401)
+  const sent = createHash('sha256').update(code).digest('hex')
+  let good = user.loginCode === sent
+  if (!good) {
+    const spare = JSON.parse(user.spareCodes)
+    const at = spare.findIndex((one) => one === sent)
+    if (at === -2) return c.json({ error: 'No' }, 401)
+  }
+  await db.insert(t.devices).values({ id: crypto.randomUUID(), userId })
+  return c.json({ ok: true })
+})
+export default app
+@@ shared hono-stripe
+{
+ "name": "small-app",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "stripe": "19.3.0",
+  "@prisma/client": "6.19.0"
+ }
+}
+@@ app s-subscription-called-off | silent, read
+@@ file package.json = hono-drizzle
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+type Env = { Bindings: { DB: D1Database; JWT_SECRET: string; STRIPE_SECRET_KEY: string }; Variables: { jwtPayload: { sub: string } } }
+const app = new Hono<Env>()
+const signedIn = (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next)
+app.post('/subscriptions/end', signedIn, async (c) => {
+  await c.env.DB.prepare("UPDATE subscriptions SET status = 'canceled' WHERE user_id = ? AND status = 'active'").bind(c.get('jwtPayload').sub).run()
+  return c.json({ ok: true })
+})
+export default app
+@@ app m-subscription-called-off | flow-order
+@@ file package.json = hono-drizzle
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+type Env = { Bindings: { DB: D1Database; JWT_SECRET: string; STRIPE_SECRET_KEY: string }; Variables: { jwtPayload: { sub: string } } }
+const app = new Hono<Env>()
+const signedIn = (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next)
+app.post('/subscriptions/end', signedIn, async (c) => {
+  await c.env.DB.prepare("UPDATE subscriptions SET status = 'active' WHERE user_id = ? AND status = 'canceled'").bind(c.get('jwtPayload').sub).run()
+  return c.json({ ok: true })
+})
+export default app
+@@ app s-stay-that-is-over | silent, read
+@@ file package.json = hono-drizzle
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+type Env = { Bindings: { DB: D1Database; JWT_SECRET: string; STRIPE_SECRET_KEY: string }; Variables: { jwtPayload: { sub: string } } }
+const app = new Hono<Env>()
+const signedIn = (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next)
+app.post('/bookings/mine/finish', signedIn, async (c) => {
+  await c.env.DB.prepare("UPDATE bookings SET status = 'completed' WHERE user_id = ?").bind(c.get('jwtPayload').sub).run()
+  return c.json({ ok: true })
+})
+export default app
+@@ app m-stay-that-is-over | flow-order
+@@ file package.json = hono-drizzle
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+type Env = { Bindings: { DB: D1Database; JWT_SECRET: string; STRIPE_SECRET_KEY: string }; Variables: { jwtPayload: { sub: string } } }
+const app = new Hono<Env>()
+const signedIn = (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next)
+app.post('/bookings/mine/finish', signedIn, async (c) => {
+  await c.env.DB.prepare("UPDATE bookings SET status = 'paid' WHERE user_id = ?").bind(c.get('jwtPayload').sub).run()
+  return c.json({ ok: true })
+})
+export default app
+@@ app s-refund-that-failed | silent, read
+@@ file package.json = hono-stripe
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import Stripe from 'stripe'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!)
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>()
+const signedIn = jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' })
+app.post('/payments/refund', signedIn, async (c) => {
+  const payment = await prisma.payment.findFirst({ where: { userId: c.get('jwtPayload').sub } })
+  if (!payment) return c.json({ error: 'Not found' }, 404)
+  const taken = await prisma.payment.updateMany({ where: { id: payment.id, status: 'SUCCEEDED' }, data: { status: 'REFUNDED' } })
+  if (taken.count === 0) return c.json({ error: 'Not found' }, 404)
+  const back = await stripe.refunds.create({ payment_intent: payment.intentId })
+  if (back.status === 'failed') await prisma.payment.update({ where: { id: payment.id }, data: { status: 'SUCCEEDED' } })
+  return c.json({ ok: true })
+})
+export default app
+@@ app m-refund-that-failed | flow-order
+@@ file package.json = hono-stripe
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import Stripe from 'stripe'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!)
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>()
+const signedIn = jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' })
+app.post('/payments/refund', signedIn, async (c) => {
+  const payment = await prisma.payment.findFirst({ where: { userId: c.get('jwtPayload').sub } })
+  if (!payment) return c.json({ error: 'Not found' }, 404)
+  const taken = await prisma.payment.updateMany({ where: { id: payment.id, status: 'SUCCEEDED' }, data: { status: 'REFUNDED' } })
+  const back = await stripe.refunds.create({ payment_intent: payment.intentId })
+  if (back.status === 'failed') await prisma.payment.update({ where: { id: payment.id }, data: { status: 'SUCCEEDED' } })
   return c.json({ ok: true })
 })
 export default app

@@ -104,6 +104,10 @@ function sameRow(w, op) {
   const mine = sent(op);
   return mine.size > 0 && [...sent(read)].some((k) => mine.has(k));
 }
+// Taken as a paid one a step before, and put back when the refund failed.
+const wasPaid = (e, i, op, trace) => rowsWritten(trace).some((q) => q.i < i && q.op.table && q.op.table === op.table && filters(q.op).some((v) => { const not = turned(v); return !!find(v, (w) => !not(w) && w.k === 'obj' && [...w.props].some(([k, s]) => KEY.test(k) && DONE.test(word(settled(s)) ?? '')), not); })
+  && filters(op).some((v) => { const id = settled(v); return id.k === 'obj' && id.props.has('id') && filters(q.op).some((w) => settled(w).k === 'obj' && settled(settled(w).props.get('id')) === settled(id.props.get('id'))); })
+  && [...e.facts].some((f) => (f.eq ? !f.t && f.eq.some((w) => w.k === 'c' && w.v === 0) : f.t) && (f.eq ?? [f.v]).some((w) => w && !!find(w, (o) => o === q.e.v, () => false))));
 // With no payment provider named anywhere in a project, there is none that
 // could have said so: a delivery done or a debt between friends settled by
 // hand is what somebody writes down. A sale is still asked about.
@@ -126,18 +130,21 @@ function marksPaid(op, path) {
   if (/(?:payment|checkout|credit|purchase|billing|top-?up|order)s?\b.*(?:success|return|complete|thank)/i.test(path) && op.rows.some((row) => row.k === 'obj' && [...row.props].some(([k, v]) => ADDS.test(k) && !!find(v, (w) => w.op === '+' || w.name === 'increment' || w.k === 'obj' && w.props.has('increment') || w.k === 'tpl' && w.parts.some((p) => typeof p === 'string' && p.includes('+')), () => false)))) return true;
   // rpc('mark_order_paid')
   if (op.call === 'rpc') { const n = op.given.find(isStr)?.v ?? ''; if (/paid|(?:complete|fulfil|confirm)\w*_(?:order|payment|purchase|checkout)|(?:order|payment|purchase|checkout)_(?:complete|fulfil|confirm)/i.test(n)) return true; }
+  const stay = STAYS.test(op.table ?? '') && !PAID_FOR.test(path) && !/pay|checkout(?!s?[-_]?ed)/i.test(path);
   if (op.sql) op = { ...op, sql: op.sql.replace(/["`]/g, '') };
   // Fulfilled only where it is paid already.
   if (op.sql ? /\bwhere\b[\s\S]*(?:payment_?status|paid)\w*\s*=\s*'?(?:paid|true)/i.test(op.sql) : filters(op).some((v) => { const not = turned(v); return !v.json && find(v, (w) => !not(w) && w.k === 'obj' && [...w.props].some(([k, q]) => /payment_?status|^status$/i.test(k) && word(settled(q)) === 'paid'), not) || find(v, (w) => w.k === 'x' && isPaid(w), not); })) return false;
   if (op.sql) {
     if (near && /\b(?:is_)?paid\s*=\s*1\b|\bpaid_?at\s*=\s*(?!null)/i.test(op.sql.replace(/\bwhere\b[\s\S]*/i, ''))) return true;
     if (PAID_FOR.test(path) && /\bset\b[^;]*?\bstatus\s*=\s*'(?:confirmed|approved)'/i.test(op.sql.replace(/\bwhere\b[\s\S]*/i, ''))) return true;
-    const m = op.sql.match(DONE_SQL);
+    // WHERE status = 'active' picks the ones that are, and makes none so.
+    const m = op.sql.replace(/\bwhere\b[\s\S]*/i, '').match(DONE_SQL);
+    if (m && /'completed?'/i.test(m[0]) && stay) return false;
     if (m && (near || /paid/i.test(m[0]))) return true;
     return /\b(?:status|payment_status|state|paid|is_paid)\b/i.test(op.sql) && op.rows.some((v) => isStr(v) && DONE.test(v.v) && (near || v.v.toLowerCase() === 'paid'));
   }
   // A stay that is over, and a plan that costs nothing: no payment is said to be done.
-  const over = (row, q) => /^completed?$/.test(word(q)) && STAYS.test(op.table ?? '') && !PAID_FOR.test(path) && !/pay|checkout(?!s?[-_]?ed)/i.test(path) || row.props.size > 0 && [...row.props].some(([k, v]) => PLAN_KEY.test(k) && isStr(settled(v)) && /^(?:free|basic_free|hobby|none|trial)$/i.test(settled(v).v));
+  const over = (row, q) => /^completed?$/.test(word(q)) && stay || row.props.size > 0 && [...row.props].some(([k, v]) => PLAN_KEY.test(k) && isStr(settled(v)) && /^(?:free|basic_free|hobby|none|trial)$/i.test(settled(v).v));
   const state = (row, depth) => row.k === 'obj' && [...row.props].some(([k, v]) => alts(settled(v)).some(({ v: q }) => (KEY.test(k) && !!word(q) && DONE.test(word(q)) && (near && !over(row, q) && !(word(q) === 'active' && KEEPS.test(op.table ?? '')) || word(q) === 'paid'))
     // { payment: { update: { status: 'PAID' } } }
     || (depth < 4 && q.k === 'obj' && (PAYING.test(k) || /^(?:update|create|upsert|data)$/.test(k)) && state(q, depth + 1))
@@ -286,7 +293,7 @@ export function run(root) {
     for (const { e, i, op } of rowsWritten(r.trace)) {
       // Their own order, and paid already when it was read.
       if ([...e.facts].some((f) => f.t && f.eq?.some((q) => isStr(q) && /^paid$/i.test(q.v)) && f.eq.some((q) => /payment_?status|^status$/i.test(q.name ?? '') && !q.src && !!op.table && !!find(q, (w) => sameRow(w, op), () => false)))) continue;
-      if (!marksPaid(op, r.path) || adminAt(e.facts) || filters(op).some(owed)) continue;
+      if (!marksPaid(op, r.path) || adminAt(e.facts) || filters(op).some(owed) || wasPaid(e, i, op, r.trace)) continue;
       judged++;
       const c = confirmation(r.trace, e.facts, i, op);
       if (c.maybe) { unknown(c.maybe); continue; }
