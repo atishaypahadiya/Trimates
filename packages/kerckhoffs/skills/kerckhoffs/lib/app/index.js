@@ -205,6 +205,12 @@ function read(root) {
   };
   // What guards a route whose guard reads the path as it was sent, for a
   // request that sends it as it is written.
+  // A list one route fills and another goes through, whichever was read first.
+  for (const r of result.routes) if ([...r.trace.emptied ?? []].some((l) => l.given?.length) && !r.trace.spent) {
+    const { model, core, r: entry, from } = r.trace.entry;
+    const t = traced(ev, web, model, core, entry, from);
+    if (!t.spent) r.trace = t;
+  }
   result.plainly = (r) => { web.decoded = true; try { return traced(ev, web, web.models.find((m) => m.cores.includes(r.core)), r.core, r.entry, NONE); } finally { web.decoded = false; } };
   // A router of another package's may read as Express too.
   for (const u of result.unread) if (!u.also) claim(u.file, u.line);

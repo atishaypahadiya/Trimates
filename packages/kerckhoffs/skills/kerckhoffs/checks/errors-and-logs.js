@@ -142,7 +142,9 @@ const raised = (facts, v) => { for (let at = v; at; at = at.recv) if (facts.some
 let telling = new Map();
 // One whose own toJSON() sends it.
 let outspoken = new Set();
-const tells = (facts, v) => facts.some((f) => f.inst && f.t && f.inst === v.recv && telling.get(f.of)?.has(v.name));
+// new HTTPException(502, { cause: err }), where the handler sends err.cause.
+let caused = false;
+const tells = (facts, v) => facts.some((f) => f.inst && f.t && f.inst === v.recv && (telling.get(f.of)?.has(v.name) || caused && v.name === 'cause' && f.of?.name === 'HTTPException'));
 // if (e instanceof NotFound || e instanceof Denied)
 keepEither('raised', (f) => (f.inst && f.t || f.is === 'raised' ? f : null));
 
@@ -192,6 +194,7 @@ function leaksOf(root) {
   const found = apps(root);
   carriers = new Set();
   const thrown = found.routes.flatMap((r) => [r.trace, ...(r.also ?? []).map((a) => a.trace)]).flatMap((t) => t.raised ?? []).filter((e) => e.cls && e.message);
+  caused = found.routes.flatMap((r) => r.trace.raised ?? []).some((e) => e.v.error === 'HTTPException' && ((c) => !!c && alts(settled(c)).some((a) => !!a.v.err))(e.v.props?.get('cause')));
   telling = new Map();
   outspoken = new Set();
   for (const e of thrown) {

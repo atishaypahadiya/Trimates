@@ -92,6 +92,7 @@ function openText(o, k, args, a) {
   return null;
 }
 
+const LOOKS = /^(?:map|flatMap|forEach|filter|some|every|find|findLast)$/;
 // lines.forEach((line) => { if (bad(line)) throw ... }): none of them is.
 function eachHeld(e, list, one, before, kept) {
   if (!e.trace || !kept || one.k !== 'x') return;
@@ -99,7 +100,7 @@ function eachHeld(e, list, one, before, kept) {
   if (held.length) e.facts = union(e.facts, [...held.filter(ofEach), fact({ is: 'each', how: `each:${idOf(list)}:${held.map((q) => q.key).join()}`, list, held })]);
 }
 function arrayMethod(ev, o, k) {
-  const known = o.k === 'arr' && !o.open;
+  const known = o.k === 'arr' && !o.open && !(LOOKS.test(k) && ev.awaits(o));
   const items = o.k === 'arr' ? o.items : null;
   // keys.some(async (key) => ...): a promise, which is always true.
   const told = (r) => (r?.k === 'p' ? con(true) : settled(r));
@@ -111,7 +112,7 @@ function arrayMethod(ev, o, k) {
       if (!f) return arr([], true);
       const out = each(e, f, node);
       if (k === 'flatMap') return arr(out.flatMap((v) => (v.k === 'arr' ? v.items : [v])), !known || out.some((v) => v.k === 'arr' && v.open));
-      return arr(out, !known);
+      return known ? arr(out) : { ...arr(out, true), from: o.from ?? o };
     });
     case 'forEach': return nat(k, (e, [f], node) => {
       if (!f) return UNDEF;
@@ -134,7 +135,7 @@ function arrayMethod(ev, o, k) {
     });
     case 'some': case 'every': case 'find': case 'findIndex': case 'findLast': return nat(k, (e, [f], node) => {
       if (!f) return x({ name: k, deps: [o] });
-      if (!known) { const r = once(e, f, node); const h = e.holds(told(r)); if (r?.k === 'p' && (k === 'some' || k === 'every')) return x({ name: k, deps: [o] }); return k === 'find' || k === 'findLast' ? any([{ v: ((q) => (e.trace && q.k === 'x' && q.src && !q.always ? x({ ...q, id: undefined, memo: undefined, always: true }) : q))(e.element(o)), facts: h.T ?? NONE }, { v: UNDEF, facts: h.F && e.trace ? [fact({ is: 'each', how: `each:${idOf(o)}:${[...h.F].map((q) => q.key).join()}`, list: o, held: [...h.F] }), ...[...h.F].filter(ofEach)] : NONE }]) : k === 'findIndex' ? x({ name: k, recv: o, call: true, pure: true, holding: h.T }) : someOf(k, o, h, r); }
+      if (!known) { const r = once(e, f, node); const h = e.holds(told(r)); if (r?.k === 'p' && (k === 'some' || k === 'every')) return x({ name: k, deps: [o] }); return k === 'find' || k === 'findLast' ? any([{ v: ((q) => (e.trace && q.k === 'x' && q.src && !q.always ? x({ ...q, id: undefined, memo: undefined, always: true }) : q))(e.element(o)), facts: h.T ?? NONE }, { v: UNDEF, facts: h.F && e.trace ? [fact({ is: 'each', how: `each:${idOf(o)}:${[...h.F].map((q) => q.key).join()}`, list: o, held: [...h.F] }), ...[...h.F].filter(ofEach)] : NONE }]) : k === 'findIndex' ? x({ name: k, recv: o, call: true, pure: true, holding: h.T }) : someOf(k, o.from ?? o, h, r); }
       const facts = e.facts;
       const held = each(e, f, node).map((r, i) => (items[i].slot && k === 'every' ? { ...e.holds(told(r)), T: NONE } : loose(e, i, e.holds(told(r)))));
       e.facts = facts;
@@ -162,7 +163,7 @@ function arrayMethod(ev, o, k) {
 function listMethod(ev, o, k) {
   const { items, open } = o;
   switch (k) {
-    case 'push': case 'unshift': return nat(k, (e, args) => { if (e.trace) for (const a of args) if (a.k === 'obj') (e.trace.pushed ??= new Map()).set(a, e.facts); if (o.items.length > 256) { if (!o.open) e.field(o, 'open', true); return x({ name: 'length' }); } e.field(o, 'items', k === 'push' ? [...o.items, ...args] : [...args, ...o.items]); if (args.open || (e.trace === null && e.conds.length)) e.field(o, 'open', true); return x({ name: 'length' }); });
+    case 'push': case 'unshift': return nat(k, (e, args) => { if (e.trace && o.born < e.trace.at) (o.given ??= []).push(...args.slice(0, 8)); if (e.trace) for (const a of args) if (a.k === 'obj') (e.trace.pushed ??= new Map()).set(a, e.facts); if (o.items.length > 256) { if (!o.open) e.field(o, 'open', true); return x({ name: 'length' }); } e.field(o, 'items', k === 'push' ? [...o.items, ...args] : [...args, ...o.items]); if (args.open || (e.trace === null && e.conds.length)) e.field(o, 'open', true); return x({ name: 'length' }); });
     case 'pop': case 'shift': return nat(k, (e) => { if (o.open || !o.items.length) return o.items.length ? e.element(o) : UNDEF; const v = k === 'pop' ? o.items.at(-1) : o.items[0]; e.field(o, 'items', k === 'pop' ? o.items.slice(0, -1) : o.items.slice(1)); return v; });
     case 'splice': return nat(k, (e, [at, n, ...more], node) => {
       const from = num(at);
@@ -229,8 +230,10 @@ function settledBy(o, k) {
     const span = () => (e.trace ? { span: [o.span?.[0] ?? from, e.trace.events.length, o.span?.[2] ?? was, e.trace.raised?.length ?? 0] } : {});
     const r = ok && ok.k !== 'c' ? e.call(ok, [v], node) : v;
     if (e.trace && o.k === 'x') e.trace.then.push({ of: o, from, to: e.trace.events.length });
-    const held = e.facts;
+    // .then((doc) => assertOwner(doc)), which is async: what it holds, and throws.
+    const held = r?.k === 'p' && r.facts ? union(e.facts, r.facts) : e.facts;
     e.facts = facts;
+    if (r?.k === 'p' && r.throws && !(bad && bad.k !== 'c')) return { ...r, ...span() };
     const after = settled(r);
     if (bad && bad.k !== 'c') { const mark = e.marks(); const other = settled(e.call(bad, [x({ name: 'error', err: true })], node)); e.ignorePromise(o, mark); e.facts = facts; return { k: 'p', v: any([{ v: after, facts: held }, { v: other, facts: o.k === 'x' ? union(facts, [fact({ is: 'refused', how: `refused:${idOf(o)}`, by: o })]) : facts }]), calls, ...span() }; }
     return { k: 'p', v: after, facts: held, calls, ...span() };
@@ -259,7 +262,7 @@ function settledBy(o, k) {
 // Each key and value of a Map: those written, those put there at run time,
 // and those of the list it was made from.
 function held(e, o) {
-  const from = o.of ? e.element(o.of) : null;
+  const from = o.of ? e.element(o.of) : e.awaits(o) ? any(o.given.map((v) => ({ v, facts: NONE }))) : null;
   const pair = (p) => (p.k === 'arr' && !o.set ? [p.items[0] ?? UNDEF, p.items[1] ?? UNDEF] : [p, p]);
   return [...[...o.map].map(([a, b]) => [ofKey(a), b]), ...(o.pairs ?? []).map((p) => p.items), ...(from ? [o.set ? [from, from] : pair(from)] : [])];
 }
@@ -282,7 +285,7 @@ function mapMethod(ev, o, k) {
       return o.open || e.trace ? x({ name: 'get', recv: x({ name: 'Map', store: o }), args, call: true, store: true }) : e.element(arr([...map.values()]));
     });
     case 'has': return nat(k, (e, args) => (args[0]?.coded && map.has(args[0].v) && e.encoded(null) ? x({ name: 'has', recv: x({ name: 'Map', store: o }), args, call: true, store: true, among: !o.open }) : args[0] && !o.open && (isStr(args[0]) || SELF.has(args[0].k)) ? con(map.has(keyOf(args[0]))) : !o.open && args[0]?.k === 'tpl' && map.size && ![...map.keys()].some((w) => typeof w !== 'string' || could(args[0], w)) ? con(false) : x({ name: 'has', recv: x({ name: 'Map', store: o }), args, call: true, store: true, among: !o.open })));
-    case 'set': case 'add': return nat(k, (e, args) => { o.filled = true; if (!e.trace && args[0] && (args[0].k !== 'x' && args[0].k !== 'any' && args[0].k !== 'tpl')) e.put(map, keyOf(args[0]), k === 'add' ? args[0] : args[1] ?? UNDEF); else { if (o.fresh && args[0]) e.field(o, 'pairs', [...(o.pairs ?? []), arr([args[0], k === 'add' ? args[0] : args[1] ?? UNDEF])]); e.field(o, 'open', true); } return o; });
+    case 'set': case 'add': return nat(k, (e, args) => { o.filled = true; if (e.trace && !o.fresh && args[0]) (o.given ??= []).push(k === 'add' ? args[0] : arr([args[0], args[1] ?? UNDEF])); if (!e.trace && args[0] && (args[0].k !== 'x' && args[0].k !== 'any' && args[0].k !== 'tpl')) e.put(map, keyOf(args[0]), k === 'add' ? args[0] : args[1] ?? UNDEF); else { if (o.fresh && args[0]) e.field(o, 'pairs', [...(o.pairs ?? []), arr([args[0], k === 'add' ? args[0] : args[1] ?? UNDEF])]); e.field(o, 'open', true); } return o; });
     case 'delete': case 'clear': return nat(k, (e, [key], node) => {
       if (o.of) { if (o.fresh && k === 'delete') e.field(o, 'pairs', held(e, o).map(([a, b]) => arr([a, b]))); e.field(o, 'of', undefined); }
       if (k === 'clear' && o.pairs) e.field(o, 'pairs', undefined);
@@ -293,7 +296,7 @@ function mapMethod(ev, o, k) {
     case 'keys': return nat(k, (e) => arr(held(e, o).map(([a]) => a), o.open));
     case 'values': return nat(k, (e) => arr(held(e, o).map(([, b]) => b), o.open));
     case 'entries': return nat(k, (e) => arr(held(e, o).map(([a, b]) => arr([a, b])), o.open));
-    case 'forEach': return nat(k, (e, [f], node) => { if (f) for (const [a, b] of held(e, o)) e.call(f, [b, a], node); return UNDEF; });
+    case 'forEach': return nat(k, (e, [f], node) => { const run = () => { if (f) for (const [a, b] of held(e, o)) e.call(f, [b, a], node); return null; }; if (e.awaits(o)) e.ways([{ run }, { run: null }], 'a loop'); else run(); return UNDEF; });
     case 'size': return o.open ? x({ name: 'size', ...(o.of && { unique: o.of }) }) : con(map.size);
     default: return null;
   }
@@ -449,12 +452,23 @@ export function globals(ev) {
   ]));
   g.set('Promise', { ...nat('Promise', () => UNDEF), make: (e, [f], node) => {
     const out = [];
-    if (f && f.k !== 'c') e.call(f, [nat('resolve', (_, [v]) => { out.push(v ?? UNDEF); return UNDEF; }), nat('reject', () => UNDEF)], node);
-    return promise(out.length ? any(out.map((v) => ({ v: settled(v), facts: NONE }))) : x({ name: 'Promise' }));
+    const bad = [];
+    const { facts } = e;
+    const from = e.trace?.events.length;
+    const was = e.trace?.raised?.length ?? 0;
+    if (f && f.k !== 'c') e.call(f, [
+      nat('resolve', (_, [v]) => { const p = v?.k === 'p' ? v : null; out.push({ v: settled(v ?? UNDEF), facts: p?.facts ? union(_.facts, p.facts) : _.facts }); return UNDEF; }),
+      nat('reject', (_, [v], at) => { bad.push(v ?? UNDEF); _.rejects(v ?? UNDEF, at ?? node); return UNDEF; }),
+    ], node);
+    e.facts = facts;
+    const span = e.trace ? { span: [from, e.trace.events.length, was, e.trace.raised?.length ?? 0] } : {};
+    if (!out.length) return bad.length ? { k: 'p', v: UNDEF, throws: bad[0], ...span } : promise(x({ name: 'Promise' }));
+    return { k: 'p', v: any(out), facts: meetAll(out.map((o) => o.facts)), ...span };
   }, props: new Map([
     ...['all', 'allSettled', 'race', 'any'].map((k) => [k, nat(k, (e, [v]) => {
       const facts = e.facts;
       const got = v?.k === 'arr' ? arr(v.items.map((i) => { const w = e.awaited(i); return k === 'allSettled' ? obj([['status', x({ name: 'status', deps: [w] })], ['value', w], ['reason', x({ name: 'reason', err: true })]]) : w; }), v.open) : v ?? UNDEF;
+      if (v?.from) got.from = v.from;
       const held = e.facts;
       e.facts = facts;
       const after = e.trace || v?.k !== 'arr' ? [] : v.items.flatMap((i) => (i.k === 'p' && i.late ? [i.late] : []));

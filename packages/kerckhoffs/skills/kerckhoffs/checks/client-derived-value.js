@@ -154,6 +154,8 @@ function derivedIn(value, e, paying, about) {
     return false;
   }, (w) => opaque(w) || !!w.src?.path.length);
   const whole = settled(value);
+  // { price: overrides[sku] ?? product.price }: whichever of them it is.
+  if (whole.k === 'obj') for (const [k, v] of whole.props) if (MONEY.test(k)) find(v, (w) => { if (['body', 'query'].includes(w.src?.in) && /^(?:\[\]|\*)$/.test(w.src.path.at(-1) ?? '')) take(w, k, w.schema); return false; }, opaque);
   seen(whole.k === 'obj' ? { ...whole, id: undefined, props: new Map([...whole.props].map(([k, v]) => [k, ROLES.test(k) ? mayChoose(settled(v)) : v])) } : whole, 0);
   return out;
 }

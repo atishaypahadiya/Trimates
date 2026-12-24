@@ -179,7 +179,8 @@ function requestOf(v) {
   // axios joins its baseURL to a path, ky its prefixUrl to anything.
   const base = options.flatMap((o) => ['baseURL', 'baseUrl', 'prefixUrl', 'prefix'].map((k) => o.props.get(k))).find(Boolean);
   if (to.k === 'obj' && !to.cred && base && (!to.props.has('url') || relative(settled(to.props.get('url')))) || base && to.k !== 'obj' && (relative(to) || /^ky/.test(spec ?? ''))) to = settled(base);
-  if (to.k === 'obj' && !to.cred) to = ['url', 'uri', 'baseURL', 'host', 'hostname'].map((k) => to.props.get(k)).find(Boolean);
+  // axios.request({ timeout, ...body.request }): the address is in there.
+  if (to.k === 'obj' && !to.cred) { const put = to.spread.find((s) => ['body', 'query'].includes(s.src?.in) && !s.computed && !(s.schema?.type === 'object' && s.schema.extra !== 'loose' && !s.schema.fields.has('url'))); to = ['url', 'uri', 'baseURL', 'host', 'hostname'].map((k) => to.props.get(k)).find(Boolean) ?? put; }
   return to ? { name: [...links.slice(-2)].map((l) => l.name).filter(Boolean).join('.'), to, options, stays: spec === 'undici' && /^(?:request|stream|pipeline)$/.test(v.name ?? '') || /^(?:node:)?https?$/.test(spec ?? '') || links.some((l) => l.name === 'redirects' && l.args?.[0]?.v === 0) } : null;
 }
 

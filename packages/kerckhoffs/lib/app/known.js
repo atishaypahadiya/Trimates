@@ -266,7 +266,18 @@ const assertEqual = ([a, b], ev, fw, node) => assertion([ev.asValue(ev.equal(a ?
 const ASSERT = { default: assertion, ok: assertion, assert: assertion, equal: assertEqual, strictEqual: assertEqual };
 
 // spec -> { export: (args, ev, fw) => value }. '*' is every other export.
+// promisify(jwt.verify): the call without its callback, or a function of the
+// project's own with one that settles the promise.
+const promisify = ([f]) => (!f ? UNDEF : nat('promisified', (ev, args, node) => {
+  if (f.k !== 'fn') return ev.call(f, args, node);
+  return ev.globals.get('Promise').make(ev, [nat('run', (e, [ok, no]) => e.call(f, [...args, nat('done', (e2, [err, v], at) => {
+    const t = err ? e2.holds(settled(err)) : { T: null, F: NONE };
+    e2.ways([...(t.T ? [{ facts: t.T, run: () => { e2.call(no, [err], at); return null; } }] : []), ...(t.F ? [{ facts: t.F, run: () => { e2.call(ok, v ? [v] : [], at); return null; } }] : [])]);
+    return UNDEF;
+  })], node))], node);
+}));
 export const PACKAGES = {
+  util: { promisify }, 'node:util': { promisify },
   'hono/bearer-auth': { bearerAuth: ([o]) => nat('bearerAuth', (ev, [c, next], node) => {
     const name = opt(ev, o, 'headerName');
     const token = ev.fw.input(ev.fw.reqOf(c), 'header', [isStr(name) ? name.v.toLowerCase() : 'authorization']);

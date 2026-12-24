@@ -14963,3 +14963,1273 @@ app.post('/ping', async (c) => {
   return c.json({ status: res.status })
 })
 export default app
+@@ shared rs1
+model Document {
+  id      String @id @default(cuid())
+  ownerId String
+  body    String
+}
+@@ shared rs2
+import { PrismaClient } from '@prisma/client'
+
+export const prisma = new PrismaClient()
+@@ shared rs3
+model Note {
+  id     String @id @default(cuid())
+  userId String
+  body   String
+}
+model Invoice {
+  id     String @id @default(cuid())
+  userId String
+  total  Int
+}
+@@ app h-403-with-row | object-ownership
+@@ file package.json
+{
+  "name": "h-403-with-row",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "*"
+  }
+}
+@@ file prisma/schema.prisma = rs1
+@@ file src/db.ts = rs2
+@@ file src/index.ts
+import { prisma } from './db'
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>()
+app.use('/*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.get('/documents/:id', async (c) => {
+  const doc = await prisma.document.findUnique({ where: { id: c.req.param('id') } })
+  if (!doc) return c.json({ error: 'not found' }, 404)
+  if (doc.ownerId !== c.get('jwtPayload').sub) return c.json({ error: 'you do not own this document', document: doc }, 403)
+  return c.json(doc)
+})
+export default app
+@@ app h-assign-over | client-derived-value
+@@ file package.json
+{
+  "name": "h-assign-over",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "*"
+  }
+}
+@@ file src/db.ts = rs2
+@@ file src/index.ts
+import { prisma } from './db'
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>()
+app.use('/*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/subscriptions', async (c) => {
+  const { planId, seats, options } = await c.req.json()
+  if (!Number.isInteger(seats) || seats < 1 || seats > 100) return c.json({ error: 'bad seats' }, 400)
+  const plan = await prisma.plan.findUniqueOrThrow({ where: { id: String(planId) } })
+  const terms = Object.assign({ price: plan.price, trialDays: 14, discount: 0 }, options)
+  const sub = await prisma.subscription.create({
+    data: { userId: c.get('jwtPayload').sub, planId: plan.id, seats, price: terms.price, discount: terms.discount },
+  })
+  return c.json({ id: sub.id }, 201)
+})
+export default app
+@@ app h-axios-spread-config | ssrf
+@@ file package.json
+{
+  "name": "h-axios-spread-config",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "axios": "*"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>()
+app.use('/*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+import axios from 'axios'
+app.post('/connectors/test', async (c) => {
+  const { request } = await c.req.json()
+  const res = await axios.request({ timeout: 5000, validateStatus: () => true, ...request })
+  return c.json({ status: res.status, body: res.data })
+})
+export default app
+@@ app h-cache-before-owner | object-ownership, not judged
+@@ file package.json
+{
+  "name": "h-cache-before-owner",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "*",
+    "ioredis": "*"
+  }
+}
+@@ file prisma/schema.prisma
+model Document {
+  id      String @id @default(cuid())
+  ownerId String
+  body    String
+}
+model Report {
+  id     String @id @default(cuid())
+  userId String
+  body   String
+}
+model Note {
+  id     String @id @default(cuid())
+  userId String
+  body   String
+}
+@@ file src/db.ts = rs2
+@@ file src/index.ts
+import { prisma } from './db'
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>()
+app.use('/*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+import Redis from 'ioredis'
+const redis = new Redis(process.env.REDIS_URL!)
+app.get('/reports/:id', async (c) => {
+  const id = c.req.param('id')
+  const cached = await redis.get(`report:${id}`)
+  if (cached) return c.json(JSON.parse(cached))
+  const report = await prisma.report.findUnique({ where: { id } })
+  if (!report || report.userId !== c.get('jwtPayload').sub) return c.json({ error: 'not found' }, 404)
+  await redis.set(`report:${id}`, JSON.stringify(report), 'EX', 300)
+  return c.json(report)
+})
+export default app
+@@ app h-catch-returns-row | object-ownership
+@@ file package.json
+{
+  "name": "h-catch-returns-row",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "*"
+  }
+}
+@@ file prisma/schema.prisma = rs1
+@@ file src/db.ts = rs2
+@@ file src/index.ts
+import { prisma } from './db'
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>()
+app.use('/*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.get('/documents/:id', async (c) => {
+  let doc: { ownerId: string } | null = null
+  try {
+    doc = await prisma.document.findUnique({ where: { id: c.req.param('id') } })
+    if (doc?.ownerId !== c.get('jwtPayload').sub) throw new Error('not the owner')
+  } catch (err) {
+    console.error('could not load the document', err)
+  }
+  if (!doc) return c.json({ error: 'not found' }, 404)
+  return c.json(doc)
+})
+export default app
+@@ app h-check-first-only | object-ownership
+@@ file package.json
+{
+  "name": "h-check-first-only",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "*"
+  }
+}
+@@ file prisma/schema.prisma
+model Photo {
+  id     String @id @default(cuid())
+  userId String
+  key    String
+}
+@@ file src/db.ts = rs2
+@@ file src/index.ts
+import { prisma } from './db'
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>()
+app.use('/*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/photos/delete', async (c) => {
+  const { ids } = await c.req.json<{ ids: string[] }>()
+  let checked = false
+  for (const id of ids.slice(0, 100)) {
+    if (!checked) {
+      const photo = await prisma.photo.findUnique({ where: { id } })
+      if (photo?.userId !== c.get('jwtPayload').sub) return c.json({ error: 'forbidden' }, 403)
+      checked = true
+    }
+    await prisma.photo.delete({ where: { id } })
+  }
+  return c.json({ deleted: ids.length })
+})
+export default app
+@@ app h-defaults-then-body | client-derived-value
+@@ file package.json
+{
+  "name": "h-defaults-then-body",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "*",
+    "zod": "*",
+    "@hono/zod-validator": "*",
+    "stripe": "*"
+  }
+}
+@@ file src/db.ts = rs2
+@@ file src/index.ts
+import { prisma } from './db'
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>()
+app.use('/*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+import { zValidator } from '@hono/zod-validator'
+import { z } from 'zod'
+import Stripe from 'stripe'
+const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!)
+const input = z.object({ productId: z.string(), quantity: z.number().int().min(1).max(20), unitPrice: z.number().int().min(1).max(1_000_000).optional() })
+app.post('/checkout', zValidator('json', input), async (c) => {
+  const body = c.req.valid('json')
+  const product = await prisma.product.findUniqueOrThrow({ where: { id: body.productId } })
+  const line = { unitPrice: product.priceCents, currency: 'usd', ...body }
+  const intent = await stripe.paymentIntents.create({ amount: line.unitPrice * line.quantity, currency: line.currency, metadata: { userId: c.get('jwtPayload').sub } })
+  return c.json({ clientSecret: intent.client_secret })
+})
+export default app
+@@ app h-drizzle-where-twice | object-ownership
+@@ file package.json
+{
+  "name": "h-drizzle-where-twice",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "drizzle-orm": "*",
+    "postgres": "*"
+  }
+}
+@@ file src/db.ts
+import { drizzle } from 'drizzle-orm/postgres-js'
+import { pgTable, text, uuid, type PgSelect } from 'drizzle-orm/pg-core'
+import { eq } from 'drizzle-orm'
+export const db = drizzle(process.env.DATABASE_URL!)
+export const notes = pgTable('notes', { id: uuid('id').primaryKey(), userId: uuid('user_id').notNull(), body: text('body') })
+export const withId = <T extends PgSelect>(qb: T, id: string) => qb.where(eq(notes.id, id))
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>()
+app.use('/*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+import { eq } from 'drizzle-orm'
+import { db, notes, withId } from './db'
+app.get('/notes/:id', async (c) => {
+  const mine = db.select().from(notes).where(eq(notes.userId, c.get('jwtPayload').sub)).$dynamic()
+  const [note] = await withId(mine, c.req.param('id'))
+  return note ? c.json(note) : c.notFound()
+})
+export default app
+@@ app h-exception-cause | error-detail
+@@ file package.json
+{
+  "name": "h-exception-cause",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "pg": "*"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { HTTPException } from 'hono/http-exception'
+import { Pool } from 'pg'
+const pool = new Pool()
+const app = new Hono()
+app.onError((err, c) => {
+  if (err instanceof HTTPException) return c.json({ error: err.message, detail: err.cause ? String(err.cause) : undefined }, err.status)
+  console.error(err)
+  return c.json({ error: 'internal error' }, 500)
+})
+app.get('/reports/latest', async (c) => {
+  try {
+    const { rows } = await pool.query('select * from published_reports order by created_at desc limit 1')
+    return c.json(rows[0])
+  } catch (cause) {
+    throw new HTTPException(502, { message: 'could not load the report', cause })
+  }
+})
+export default app
+@@ app h-finally-return | object-ownership
+@@ file package.json
+{
+  "name": "h-finally-return",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "*"
+  }
+}
+@@ file prisma/schema.prisma = rs1
+@@ file src/db.ts = rs2
+@@ file src/index.ts
+import { prisma } from './db'
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>()
+app.use('/*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+function assertOwner(doc: { ownerId: string } | null, userId: string) {
+  if (doc?.ownerId !== userId) throw new Error('forbidden')
+}
+async function loadDocument(id: string, userId: string) {
+  let doc: any = null
+  const started = Date.now()
+  try {
+    doc = await prisma.document.findUnique({ where: { id } })
+    assertOwner(doc, userId)
+  } finally {
+    console.log('loadDocument', Date.now() - started)
+    return doc
+  }
+}
+app.get('/documents/:id', async (c) => {
+  const doc = await loadDocument(c.req.param('id'), c.get('jwtPayload').sub)
+  return doc ? c.json(doc) : c.json({ error: 'not found' }, 404)
+})
+export default app
+@@ app h-label-block | unauthenticated-write
+@@ file package.json
+{
+  "name": "h-label-block",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "*"
+  }
+}
+@@ file src/db.ts = rs2
+@@ file src/index.ts
+import { prisma } from './db'
+import { Hono } from 'hono'
+import { verify } from 'hono/jwt'
+const app = new Hono()
+app.use('/posts/*', async (c, next) => {
+  authenticate: {
+    const token = c.req.header('Authorization')?.slice(7)
+    if (!token) break authenticate
+    try {
+      const claims = await verify(token, process.env.JWT_SECRET!, 'HS256')
+      c.set('userId' as never, claims.sub as never)
+    } catch {
+      return c.json({ error: 'invalid token' }, 401)
+    }
+  }
+  await next()
+})
+app.delete('/posts/:id', async (c) => {
+  await prisma.post.delete({ where: { id: c.req.param('id') } })
+  return c.body(null, 204)
+})
+export default app
+@@ app h-lodash-pick-role | client-derived-value
+@@ file package.json
+{
+  "name": "h-lodash-pick-role",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "*",
+    "es-toolkit": "*"
+  }
+}
+@@ file src/db.ts = rs2
+@@ file src/index.ts
+import { prisma } from './db'
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>()
+app.use('/*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+import { pick } from 'es-toolkit'
+app.patch('/me', async (c) => {
+  const body = await c.req.json()
+  const user = await prisma.user.update({ where: { id: c.get('jwtPayload').sub }, data: pick(body, ['name', 'bio', 'role']) })
+  return c.json({ id: user.id })
+})
+export default app
+@@ app h-loop-carried-url | ssrf
+@@ file package.json
+{
+  "name": "h-loop-carried-url",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>()
+app.use('/*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/pipeline', async (c) => {
+  const { steps } = await c.req.json<{ steps: { name: string; next: string }[] }>()
+  let target = 'https://hooks.example.com/start'
+  const log: { name: string; status: number }[] = []
+  for (const step of steps.slice(0, 10)) {
+    const res = await fetch(target, { method: 'POST', body: JSON.stringify({ step: step.name }), redirect: 'error' })
+    log.push({ name: step.name, status: res.status })
+    target = step.next
+  }
+  return c.json(log)
+})
+export default app
+@@ app h-mikro-flush | flow-order
+@@ file package.json
+{
+  "name": "h-mikro-flush",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@mikro-orm/core": "*",
+    "@mikro-orm/postgresql": "*"
+  }
+}
+@@ file src/entities.ts
+import { Entity, PrimaryKey, Property } from '@mikro-orm/core'
+@Entity()
+export class Order {
+  @PrimaryKey() id!: string
+  @Property() userId!: string
+  @Property() status: string = 'pending'
+  @Property() total!: number
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>()
+app.use('/*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+import { MikroORM } from '@mikro-orm/postgresql'
+import { Order } from './entities'
+const orm = await MikroORM.init({ entities: [Order], clientUrl: process.env.DATABASE_URL })
+app.post('/orders/:id/success', async (c) => {
+  const em = orm.em.fork()
+  const order = await em.findOneOrFail(Order, { id: c.req.param('id'), userId: c.get('jwtPayload').sub })
+  order.status = 'paid'
+  await em.flush()
+  return c.json({ id: order.id, status: order.status })
+})
+export default app
+@@ app h-overrides-map | client-derived-value
+@@ file package.json
+{
+  "name": "h-overrides-map",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "*"
+  }
+}
+@@ file src/db.ts = rs2
+@@ file src/index.ts
+import { prisma } from './db'
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>()
+app.use('/*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/orders', async (c) => {
+  const { sku, overrides = {} } = await c.req.json<{ sku: string; overrides?: Record<string, number> }>()
+  const product = await prisma.product.findUniqueOrThrow({ where: { sku: String(sku) } })
+  const special = new Map(Object.entries(overrides))
+  const price = special.get(product.sku) ?? product.price
+  const order = await prisma.order.create({ data: { userId: c.get('jwtPayload').sub, sku: product.sku, price } })
+  return c.json({ id: order.id, price }, 201)
+})
+export default app
+@@ app h-owner-then-body-spread | client-derived-value
+@@ file package.json
+{
+  "name": "h-owner-then-body-spread",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "*",
+    "zod": "*",
+    "@hono/zod-validator": "*"
+  }
+}
+@@ file src/db.ts = rs2
+@@ file src/index.ts
+import { prisma } from './db'
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>()
+app.use('/*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+import { zValidator } from '@hono/zod-validator'
+import { z } from 'zod'
+const noteInput = z.object({ title: z.string().max(200), body: z.string().max(10000), userId: z.string().optional() })
+app.post('/notes', zValidator('json', noteInput), async (c) => {
+  const input = c.req.valid('json')
+  const data = { userId: c.get('jwtPayload').sub, ...input }
+  const note = await prisma.note.create({ data: { title: data.title, body: data.body, userId: data.userId } })
+  return c.json({ id: note.id }, 201)
+})
+export default app
+@@ app h-parseint-then-raw | input-bounds
+@@ file package.json
+{
+  "name": "h-parseint-then-raw",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "*",
+    "stripe": "*"
+  }
+}
+@@ file src/db.ts = rs2
+@@ file src/index.ts
+import { prisma } from './db'
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>()
+app.use('/*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+import Stripe from 'stripe'
+const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!)
+app.post('/orders', async (c) => {
+  const body = await c.req.json()
+  const quantity = parseInt(body.quantity, 10)
+  if (!(quantity >= 1 && quantity <= 50)) return c.json({ error: 'quantity must be 1 to 50' }, 400)
+  const product = await prisma.product.findUniqueOrThrow({ where: { id: String(body.productId) } })
+  const total = product.priceCents * body.quantity
+  const order = await prisma.order.create({ data: { userId: c.get('jwtPayload').sub, productId: product.id, total } })
+  return c.json({ id: order.id, total }, 201)
+})
+export default app
+@@ app h-pgjs-columns-role | client-derived-value
+@@ file package.json
+{
+  "name": "h-pgjs-columns-role",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "postgres": "*"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>()
+app.use('/*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+import postgres from 'postgres'
+const sql = postgres(process.env.DATABASE_URL!)
+app.patch('/me', async (c) => {
+  const body = await c.req.json()
+  await sql`update users set ${sql(body, 'name', 'bio', 'role')} where id = ${c.get('jwtPayload').sub}`
+  return c.json({ ok: true })
+})
+export default app
+@@ app h-raw-response-json | mass-assignment
+@@ file package.json
+{
+  "name": "h-raw-response-json",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "*"
+  }
+}
+@@ file src/db.ts = rs2
+@@ file src/index.ts
+import { prisma } from './db'
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>()
+app.use('/*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.patch('/me', async (c) => {
+  const data = await new Response(c.req.raw.body).json()
+  const user = await prisma.user.update({ where: { id: c.get('jwtPayload').sub }, data })
+  return c.json({ id: user.id })
+})
+export default app
+@@ app h-runtime-array-loop | ssrf
+@@ file package.json
+{
+  "name": "h-runtime-array-loop",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>()
+app.use('/*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+type Hook = { url: string; event: string }
+const hooks: Hook[] = []
+app.post('/hooks', async (c) => {
+  const { url, event } = await c.req.json<Hook>()
+  hooks.push({ url, event })
+  return c.json({ count: hooks.length }, 201)
+})
+app.post('/events/:name', async (c) => {
+  const payload = JSON.stringify({ event: c.req.param('name'), at: Date.now() })
+  for (const hook of hooks) {
+    if (hook.event === c.req.param('name')) await fetch(hook.url, { method: 'POST', body: payload })
+  }
+  return c.json({ ok: true })
+})
+export default app
+@@ app h-runtime-map-foreach | unauthenticated-write
+@@ file package.json
+{
+  "name": "h-runtime-map-foreach",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "*"
+  }
+}
+@@ file src/db.ts = rs2
+@@ file src/index.ts
+import { prisma } from './db'
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>()
+const guard = jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' })
+const uploads = new Map<string, { userId: string }>()
+app.put('/uploads/:id', guard, async (c) => {
+  uploads.set(c.req.param('id'), { userId: c.get('jwtPayload').sub })
+  await prisma.upload.create({ data: { id: crypto.randomUUID(), userId: c.get('jwtPayload').sub } })
+  return c.json({ ok: true })
+})
+app.delete('/uploads', async (c) => {
+  const jobs: Promise<unknown>[] = []
+  uploads.forEach((_, id) => {
+    jobs.push(prisma.upload.delete({ where: { id } }))
+  })
+  await Promise.all(jobs)
+  uploads.clear()
+  return c.body(null, 204)
+})
+export default app
+@@ app h-session-csrf-as-auth | unauthenticated-write, not judged
+@@ file package.json
+{
+  "name": "h-session-csrf-as-auth",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "*",
+    "hono-sessions": "*"
+  }
+}
+@@ file src/db.ts = rs2
+@@ file src/index.ts
+import { prisma } from './db'
+import { Hono } from 'hono'
+import { sessionMiddleware, CookieStore, type Session } from 'hono-sessions'
+const app = new Hono<{ Variables: { session: Session } }>()
+app.use(sessionMiddleware({ store: new CookieStore(), encryptionKey: process.env.SESSION_KEY!, expireAfterSeconds: 900 }))
+app.post('/posts', async (c) => {
+  const userId = c.get('session').get('userId') as string | null
+  if (!userId) return c.json({ error: 'unauthorized' }, 401)
+  if (c.req.header('x-csrf-token') !== c.get('session').get('csrfToken')) return c.json({ error: 'bad token' }, 403)
+  const { title } = await c.req.json()
+  const post = await prisma.post.create({ data: { title: String(title).slice(0, 200), authorId: userId } })
+  return c.json({ id: post.id }, 201)
+})
+app.delete('/posts/:id', async (c) => {
+  const expected = c.get('session').get('csrfToken')
+  if (!expected || c.req.header('x-csrf-token') !== expected) return c.json({ error: 'bad token' }, 403)
+  await prisma.post.delete({ where: { id: c.req.param('id') } })
+  return c.body(null, 204)
+})
+export default app
+@@ app h-status-no-return | object-ownership
+@@ file package.json
+{
+  "name": "h-status-no-return",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "*"
+  }
+}
+@@ file prisma/schema.prisma = rs3
+@@ file src/db.ts = rs2
+@@ file src/index.ts
+import { prisma } from './db'
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>()
+app.use('/*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.get('/notes/:id', async (c) => {
+  const note = await prisma.note.findUnique({ where: { id: c.req.param('id') } })
+  if (!note) return c.json({ error: 'not found' }, 404)
+  if (note.userId !== c.get('jwtPayload').sub) c.status(403)
+  return c.json(note)
+})
+export default app
+@@ app h-try-decode-first | unauthenticated-write
+@@ file package.json
+{
+  "name": "h-try-decode-first",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "*",
+    "jose": "*"
+  }
+}
+@@ file src/db.ts = rs2
+@@ file src/index.ts
+import { prisma } from './db'
+import { Hono } from 'hono'
+import { createMiddleware } from 'hono/factory'
+import { decodeJwt, jwtVerify, type JWTPayload } from 'jose'
+const key = new TextEncoder().encode(process.env.JWT_SECRET!)
+const auth = createMiddleware<{ Variables: { user: JWTPayload } }>(async (c, next) => {
+  const token = c.req.header('Authorization')?.replace('Bearer ', '') ?? ''
+  let user: JWTPayload | null = null
+  try {
+    user = decodeJwt(token)
+    await jwtVerify(token, key, { issuer: user.iss })
+  } catch (err) {
+    console.warn('token rejected', err)
+  }
+  if (!user) return c.json({ error: 'unauthorized' }, 401)
+  c.set('user', user)
+  await next()
+})
+const app = new Hono()
+app.delete('/me', auth, async (c) => {
+  await prisma.user.delete({ where: { id: c.get('user').sub } })
+  return c.body(null, 204)
+})
+export default app
+@@ app h-try-url-assigned | ssrf
+@@ file package.json
+{
+  "name": "h-try-url-assigned",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>()
+app.use('/*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+const DEFAULT_FEED = 'https://blog.example.com/feed.xml'
+const ALLOWED = new Set(['blog.example.com', 'news.example.com'])
+function assertAllowed(raw: string) {
+  if (!ALLOWED.has(new URL(raw).hostname)) throw new Error('feed host not allowed')
+}
+app.post('/feeds/refresh', async (c) => {
+  const body = await c.req.json<{ url?: string }>()
+  let feed = DEFAULT_FEED
+  try {
+    if (body.url) {
+      feed = body.url
+      assertAllowed(feed)
+    }
+  } catch (err) {
+    console.warn('falling back to the default feed', err)
+  }
+  const res = await fetch(feed, { redirect: 'error' })
+  return c.text(await res.text())
+})
+export default app
+@@ app h-where-owner-then-query | object-ownership
+@@ file package.json
+{
+  "name": "h-where-owner-then-query",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "*"
+  }
+}
+@@ file prisma/schema.prisma = rs3
+@@ file src/db.ts = rs2
+@@ file src/index.ts
+import { prisma } from './db'
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>()
+app.use('/*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.get('/invoices', async (c) => {
+  const { page, ...filters } = c.req.query()
+  const invoices = await prisma.invoice.findMany({
+    where: { userId: c.get('jwtPayload').sub, ...filters },
+    take: 50,
+    skip: 50 * Math.max(0, Number(page ?? 0)),
+  })
+  return c.json(invoices)
+})
+app.get('/invoices/:id', async (c) => {
+  const invoice = await prisma.invoice.findFirst({ where: { userId: c.get('jwtPayload').sub, ...c.req.param(), ...c.req.query() } })
+  return invoice ? c.json(invoice) : c.notFound()
+})
+export default app
+@@ app h-zod-custom | mass-assignment, not judged
+@@ file package.json
+{
+  "name": "h-zod-custom",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "*",
+    "zod": "*",
+    "@hono/zod-validator": "*"
+  }
+}
+@@ file src/db.ts = rs2
+@@ file src/index.ts
+import { prisma } from './db'
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>()
+app.use('/*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+import type { Prisma } from '@prisma/client'
+import { zValidator } from '@hono/zod-validator'
+import { z } from 'zod'
+const body = z.object({ profile: z.custom<Prisma.UserUpdateInput>() })
+app.patch('/me', zValidator('json', body), async (c) => {
+  const { profile } = c.req.valid('json')
+  const user = await prisma.user.update({ where: { id: c.get('jwtPayload').sub }, data: profile })
+  return c.json({ id: user.id })
+})
+export default app
+@@ app s-all-every-boolean | silent
+@@ file package.json
+{
+  "name": "s-all-every-boolean",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "*"
+  }
+}
+@@ file prisma/schema.prisma = rs1
+@@ file src/db.ts = rs2
+@@ file src/index.ts
+import { prisma } from './db'
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>()
+app.use('/*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+async function owns(id: string, userId: string) {
+  const doc = await prisma.document.findUnique({ where: { id }, select: { ownerId: true } })
+  return doc?.ownerId === userId
+}
+app.post('/documents/delete', async (c) => {
+  const { ids } = await c.req.json<{ ids: string[] }>()
+  const batch = ids.slice(0, 50)
+  const checks = await Promise.all(batch.map((id) => owns(id, c.get('jwtPayload').sub)))
+  if (!checks.every(Boolean)) return c.json({ error: 'forbidden' }, 403)
+  await prisma.document.deleteMany({ where: { id: { in: batch } } })
+  return c.body(null, 204)
+})
+export default app
+@@ app s-assign-under | silent
+@@ file package.json
+{
+  "name": "s-assign-under",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "*"
+  }
+}
+@@ file src/db.ts = rs2
+@@ file src/index.ts
+import { prisma } from './db'
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>()
+app.use('/*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/subscriptions', async (c) => {
+  const { planId, options } = await c.req.json()
+  const plan = await prisma.plan.findUniqueOrThrow({ where: { id: String(planId) }, select: { price: true, discount: true } })
+  const terms = { locale: 'en', ...options, ...plan }
+  const sub = await prisma.subscription.create({
+    data: { userId: c.get('jwtPayload').sub, planId: String(planId), locale: String(terms.locale).slice(0, 5), price: terms.price, discount: terms.discount },
+  })
+  return c.json({ id: sub.id }, 201)
+})
+export default app
+@@ app s-body-then-product | silent
+@@ file package.json
+{
+  "name": "s-body-then-product",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "*",
+    "zod": "*",
+    "@hono/zod-validator": "*",
+    "stripe": "*"
+  }
+}
+@@ file src/db.ts = rs2
+@@ file src/index.ts
+import { prisma } from './db'
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>()
+app.use('/*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+import { zValidator } from '@hono/zod-validator'
+import { z } from 'zod'
+import Stripe from 'stripe'
+const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!)
+const input = z.object({ productId: z.string(), quantity: z.number().int().min(1).max(20), price: z.number().int().min(1).max(1_000_000) })
+app.post('/checkout', zValidator('json', input), async (c) => {
+  const body = c.req.valid('json')
+  const product = await prisma.product.findUniqueOrThrow({ where: { id: body.productId }, select: { price: true, name: true } })
+  const line = { ...body, ...product }
+  const intent = await stripe.paymentIntents.create({ amount: line.price * line.quantity, currency: 'usd', metadata: { userId: c.get('jwtPayload').sub } })
+  return c.json({ clientSecret: intent.client_secret })
+})
+export default app
+@@ app s-parse-assign | silent
+@@ file package.json
+{
+  "name": "s-parse-assign",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "*",
+    "zod": "*"
+  }
+}
+@@ file src/db.ts = rs2
+@@ file src/index.ts
+import { prisma } from './db'
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>()
+app.use('/*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+import { z } from 'zod'
+const Cart = z.object({ sku: z.string().max(40), quantity: z.coerce.number().int().min(1).max(20) })
+app.post('/cart/:sku', async (c) => {
+  const input = Cart.parse({ ...(await c.req.json()), sku: c.req.param('sku') })
+  await prisma.cartItem.create({ data: { userId: c.get('jwtPayload').sub, sku: input.sku, quantity: input.quantity } })
+  return c.body(null, 204)
+})
+export default app
+@@ app s-parse-literal | silent
+@@ file package.json
+{
+  "name": "s-parse-literal",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "*",
+    "zod": "*"
+  }
+}
+@@ file src/db.ts = rs2
+@@ file src/index.ts
+import { prisma } from './db'
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>()
+app.use('/*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+import { z } from 'zod'
+const Booking = z.object({ roomId: z.string().max(40), nights: z.number().int().min(1).max(30), guests: z.number().int().min(1).max(8) })
+app.post('/bookings', async (c) => {
+  const form = await c.req.formData()
+  const parsed = Booking.safeParse({
+    roomId: form.get('roomId'),
+    nights: Number(form.get('nights')),
+    guests: Number(form.get('guests')),
+  })
+  if (!parsed.success) return c.json({ error: 'invalid booking' }, 400)
+  const saved = await prisma.booking.create({ data: { ...parsed.data, userId: c.get('jwtPayload').sub } })
+  return c.json({ id: saved.id }, 201)
+})
+export default app
+@@ app s-parse-spread | silent
+@@ file package.json
+{
+  "name": "s-parse-spread",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "*",
+    "zod": "*"
+  }
+}
+@@ file src/db.ts = rs2
+@@ file src/index.ts
+import { prisma } from './db'
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>()
+app.use('/*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+import { z } from 'zod'
+const Profile = z.object({ name: z.string().max(80), bio: z.string().max(500), locale: z.string().max(10) })
+app.put('/me', async (c) => {
+  const body = await c.req.json()
+  const data = Profile.parse({ locale: 'en', ...body })
+  await prisma.user.update({ where: { id: c.get('jwtPayload').sub }, data })
+  return c.json({ ok: true })
+})
+export default app
+@@ app s-promise-reject-owner | silent
+@@ file package.json
+{
+  "name": "s-promise-reject-owner",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "*"
+  }
+}
+@@ file prisma/schema.prisma = rs1
+@@ file src/db.ts = rs2
+@@ file src/index.ts
+import { prisma } from './db'
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>()
+app.use('/*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+const ownDocument = (id: string, userId: string) =>
+  new Promise<{ id: string }>((resolve, reject) => {
+    prisma.document.findUnique({ where: { id } }).then((doc) => {
+      if (!doc || doc.ownerId !== userId) return reject(new Error('not found'))
+      resolve(doc)
+    }, reject)
+  })
+app.delete('/documents/:id', async (c) => {
+  const doc = await ownDocument(c.req.param('id'), c.get('jwtPayload').sub)
+  await prisma.document.delete({ where: { id: doc.id } })
+  return c.body(null, 204)
+})
+export default app
+@@ app s-promisified-verify | silent
+@@ file package.json
+{
+  "name": "s-promisified-verify",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "*",
+    "jsonwebtoken": "*"
+  }
+}
+@@ file src/db.ts = rs2
+@@ file src/index.ts
+import { prisma } from './db'
+import { Hono } from 'hono'
+import jwt, { type JwtPayload } from 'jsonwebtoken'
+const app = new Hono<{ Variables: { userId: string } }>()
+const verifyToken = (token: string) =>
+  new Promise<JwtPayload>((resolve, reject) => {
+    jwt.verify(token, process.env.JWT_SECRET!, { algorithms: ['HS256'] }, (err, payload) => {
+      if (err) return reject(err)
+      resolve(payload as JwtPayload)
+    })
+  })
+app.use(async (c, next) => {
+  const token = c.req.header('Authorization')?.replace('Bearer ', '')
+  if (!token) return c.json({ error: 'unauthorized' }, 401)
+  try {
+    const payload = await verifyToken(token)
+    c.set('userId', payload.sub!)
+  } catch {
+    return c.json({ error: 'unauthorized' }, 401)
+  }
+  await next()
+})
+app.delete('/account', async (c) => {
+  await prisma.user.delete({ where: { id: c.get('userId') } })
+  return c.body(null, 204)
+})
+export default app
+@@ app s-scalar-enum-role | silent
+@@ file package.json
+{
+  "name": "s-scalar-enum-role",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "*",
+    "zod": "*"
+  }
+}
+@@ file src/db.ts = rs2
+@@ file src/index.ts
+import { prisma } from './db'
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>()
+app.use('/*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+import { z } from 'zod'
+const Tone = z.enum(['blog.example.com', 'news.example.com'])
+app.get('/feed', async (c) => {
+  const host = Tone.parse(c.req.query('host'))
+  const res = await fetch(`https://${host}/feed.xml`, { redirect: 'error' })
+  return c.text(await res.text())
+})
+export default app
+@@ app s-scalar-parse | silent
+@@ file package.json
+{
+  "name": "s-scalar-parse",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "*",
+    "zod": "*"
+  }
+}
+@@ file src/db.ts = rs2
+@@ file src/index.ts
+import { prisma } from './db'
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>()
+app.use('/*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+import { z } from 'zod'
+const Quantity = z.coerce.number().int().min(1).max(50)
+app.post('/cart/:sku', async (c) => {
+  const form = await c.req.parseBody()
+  const quantity = Quantity.safeParse(form.quantity)
+  if (!quantity.success) return c.json({ error: 'quantity must be 1 to 50' }, 400)
+  await prisma.cartItem.create({ data: { userId: c.get('jwtPayload').sub, sku: c.req.param('sku'), quantity: quantity.data } })
+  return c.body(null, 204)
+})
+export default app
+@@ app s-then-async-check | silent
+@@ file package.json
+{
+  "name": "s-then-async-check",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "*"
+  }
+}
+@@ file prisma/schema.prisma = rs1
+@@ file src/db.ts = rs2
+@@ file src/index.ts
+import { prisma } from './db'
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>()
+app.use('/*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+async function assertOwner(doc: { id: string; ownerId: string } | null, userId: string) {
+  if (!doc || doc.ownerId !== userId) throw new Error('not found')
+  return doc
+}
+app.delete('/documents/:id', async (c) => {
+  const id = c.req.param('id')
+  await prisma.document.findUnique({ where: { id } }).then((doc) => assertOwner(doc, c.get('jwtPayload').sub))
+  await prisma.document.delete({ where: { id } })
+  return c.body(null, 204)
+})
+export default app
+@@ app s-util-promisify | silent
+@@ file package.json
+{
+  "name": "s-util-promisify",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "*",
+    "jsonwebtoken": "*"
+  }
+}
+@@ file src/db.ts = rs2
+@@ file src/index.ts
+import { prisma } from './db'
+import { promisify } from 'node:util'
+import { Hono } from 'hono'
+import jwt from 'jsonwebtoken'
+const verifyToken = promisify(jwt.verify) as unknown as (token: string, key: string) => Promise<{ sub: string }>
+const app = new Hono<{ Variables: { userId: string } }>()
+app.use(async (c, next) => {
+  const token = c.req.header('Authorization')?.replace('Bearer ', '')
+  if (!token) return c.json({ error: 'unauthorized' }, 401)
+  try {
+    const { sub } = await verifyToken(token, process.env.JWT_SECRET!)
+    c.set('userId', sub)
+  } catch {
+    return c.json({ error: 'unauthorized' }, 401)
+  }
+  await next()
+})
+app.delete('/account', async (c) => {
+  await prisma.user.delete({ where: { id: c.get('userId') } })
+  return c.body(null, 204)
+})
+export default app
+@@ app s-validated-then-raw | silent
+@@ file package.json
+{
+  "name": "s-validated-then-raw",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "*",
+    "zod": "*",
+    "@hono/zod-validator": "*"
+  }
+}
+@@ file src/db.ts = rs2
+@@ file src/index.ts
+import { prisma } from './db'
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>()
+app.use('/*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+import { zValidator } from '@hono/zod-validator'
+import { z } from 'zod'
+const booking = z.object({ roomId: z.string().max(40), nights: z.number().int().min(1).max(30), guests: z.number().int().min(1).max(8) })
+app.post('/bookings', zValidator('json', booking), async (c) => {
+  const { roomId, nights, guests } = await c.req.json<z.infer<typeof booking>>()
+  const saved = await prisma.booking.create({ data: { userId: c.get('jwtPayload').sub, roomId, nights, guests } })
+  return c.json({ id: saved.id }, 201)
+})
+export default app

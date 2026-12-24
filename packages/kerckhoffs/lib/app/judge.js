@@ -452,7 +452,9 @@ export function dataOp(v) {
   return kept.get(v);
 }
 function readOp(v) {
-  const links = chain(v);
+  let links = chain(v);
+  // Drizzle keeps the last .where() of a query, and forgets those before it.
+  if (links.filter((l) => l.name === 'where' && l.args).length > 1 && links.some((l) => /^drizzle-orm/.test(l.v.ext?.spec ?? ''))) { const last = links.findLastIndex((l) => l.name === 'where'); links = links.filter((l, i) => l.name !== 'where' || i === last); }
   const names = links.map((l) => l.name ?? '');
   if (names.some((n) => HASHES.test(n))) return null;
   const from = links[0].v.from;
@@ -538,7 +540,7 @@ function rowsOf(calls, sql) {
   const row = (v) => { for (const a of alts(settled(v))) { if (had.has(a.v)) continue; had.add(a.v); if (a.v.k === 'arr') a.v.items.forEach(row); else out.push(a.v); } };
   const inside = (o, name) => [...o.props].filter(([k]) => /^\$(?!or|and)/.test(k) || Object.hasOwn(WRAPS, k) && WRAPS[k].test(name) && (k !== 'data' || o.props.size > 1 || !o.props.has('id')));
   for (const l of calls) {
-    if (sql) { for (const a of l.args) { const bound = a.k === 'obj' && (a.props.get('args') ?? a.props.get('values') ?? a.props.get('params')); if (bound) row(bound); else if (a.k !== 'tpl' && !(isStr(a) && ANY_SQL.test(a.v))) row(a); } for (const a of l.args) if (a.k === 'tpl') for (const p of a.parts) if (typeof p !== 'string') out.push(p); continue; }
+    if (sql) { for (const a of l.args) { const bound = a.k === 'obj' && (a.props.get('args') ?? a.props.get('values') ?? a.props.get('params')); if (bound) row(bound); else if (a.k !== 'tpl' && !(isStr(a) && ANY_SQL.test(a.v))) row(a); } for (const a of l.args) if (a.k === 'tpl') for (const p of a.parts) if (typeof p !== 'string') out.push(picked(p) ?? p); continue; }
     if (l.name === 'rpc') { if (l.args[1]) row(l.args[1]); continue; }
     if (l.name === 'bulkWrite') { for (const a of within(l.args[0] ?? con0)) if (a.k === 'obj') for (const [k, w] of a.props) if (/^(?:document|update|replacement)$/.test(k)) { const o = settled(w); const held = o.k === 'obj' ? inside(o, 'updateOne') : []; if (held.length) held.forEach(([, q]) => row(q)); else row(o); } continue; }
     if (!ROWS.has(l.name)) continue;
@@ -554,6 +556,13 @@ function rowsOf(calls, sql) {
     }
   }
   return out;
+}
+// sql`update users set ${sql(body, 'name', 'role')}`: those columns of it.
+function picked(p) {
+  const [from, ...names] = p.k === 'x' && p.call && p.ext?.spec === 'postgres' ? p.args ?? [] : [];
+  const o = from && settled(from);
+  if (!names.length || !names.every(isStr) || !o.src && o.k !== 'obj') return null;
+  return { k: 'obj', spread: [], props: new Map(names.map(({ v: k }) => [k, o.k === 'obj' ? o.props.get(k) ?? con0 : x({ name: k, src: { ...o.src, path: [...o.src.path, k] } })])) };
 }
 // What a store of keys and texts is given: hset(key, row), and the object
 // inside put(key, JSON.stringify(row)).
@@ -644,13 +653,20 @@ function saved(trace, i, v) {
   return out.map((q) => settled(q));
 }
 
+// order.status = 'paid'; await em.flush(): MikroORM writes what was changed.
+function flushed(trace, v, i) {
+  if (v.name !== 'flush' || !/^@mikro-orm\//.test(specOf(v) ?? '')) return null;
+  const set = trace.events.slice(0, i).filter((e) => e.type === 'field' && e.key && e.on?.call && /^@mikro-orm\//.test(specOf(e.on) ?? ''));
+  const from = set.length ? dataOp(set[0].on) : null;
+  return from && { ...from, write: true, verb: 'update', call: 'flush', links: chain(v), rows: [{ k: 'obj', props: new Map(set.filter((e) => e.on === set[0].on).map((e) => [e.key, e.v])), spread: [] }], given: [set[0].on] };
+}
 // Each statement once, at its longest: prepare().bind().run() is one.
 export function operations(trace) {
   if (trace.operations) return trace.operations;
   const inner = new Set();
   for (const e of trace.events) if (e.type === 'call') for (let at = e.v.recv; at; at = at.recv) inner.add(at);
   trace.operations = trace.events.map((e, i) => ({ e, i })).filter(({ e }) => e.type === 'call' && !inner.has(e.v))
-    .map(({ e, i }) => { const op = dataOp(e.v); return { e, i, op: op?.call === 'save' ? { ...op, rows: [...op.rows, ...saved(trace, i, e.v)] } : op }; });
+    .map(({ e, i }) => { const op = dataOp(e.v); return { e, i, op: op?.call === 'save' ? { ...op, rows: [...op.rows, ...saved(trace, i, e.v)] } : flushed(trace, e.v, i) ?? op }; });
   return trace.operations;
 }
 // What a browser signs up to be sent, which nobody pays for.

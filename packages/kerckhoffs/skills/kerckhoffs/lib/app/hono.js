@@ -43,6 +43,8 @@ const SET = new Set(['on', 'use', 'notFound', 'onError', 'fetch', 'request', 'fi
 
 // Where c.status() is kept: beside the variables, under a name none can have.
 const STATUS = '\0status';
+// if (!mine) c.status(403): one that was not set is 200.
+const orOk = (v) => (v.k === 'any' ? any(v.alts.map((a) => (a.v.k === 'c' && a.v.v === undefined ? { ...a, v: con(200) } : a))) : v);
 
 // (request, env) => inner.fetch(request, env): the inner app itself.
 function passedOn(ev, f, node) {
@@ -299,7 +301,7 @@ export class HonoModel {
   ctxMember(ev, c, k, node) {
     const { web } = this;
     const fn = (f) => nat(k, f);
-    const reply = (type) => fn((e, [body, status, headers], n) => web.response(type, body, { status: c.vars.has(STATUS) && (!status || status.k === 'c' && status.v === undefined) ? c.vars.get(STATUS) : web.statusOf(e, status), headers: headers ?? (status?.k === 'obj' ? e.member(status, 'headers', n, true) : undefined), node: n, ev: e }));
+    const reply = (type) => fn((e, [body, status, headers], n) => web.response(type, body, { status: c.vars.has(STATUS) && (!status || status.k === 'c' && status.v === undefined) ? orOk(c.vars.get(STATUS)) : web.statusOf(e, status), headers: headers ?? (status?.k === 'obj' ? e.member(status, 'headers', n, true) : undefined), node: n, ev: e }));
     switch (k) {
       case 'req': return { k: 'hreq', c, cred: c.req };
       case 'env': return this.envOf(c);
@@ -337,11 +339,18 @@ export class HonoModel {
     const { req } = c;
     const fn = (f) => nat(k, f);
     const pick = (where) => fn((e, [name]) => (conDefault(name) ? (where === 'param' && c.params ? this.params(e, c) : web.input(req, where)) : where === 'param' && isStr(name) ? this.param(e, c, name.v) : web.input(req, where, [isStr(name) ? (where === 'header' ? name.v.toLowerCase() : name.v) : '*'])));
+    // Read again after a validator let it through: what the validator said of
+    // its fields holds, and what it would have dropped is still there.
+    const checked = (target) => {
+      const v = c.valid.get(target);
+      if (v?.k !== 'x' || v.schema?.type !== 'object' || v.src?.unsure) return null;
+      return (c.again ??= new Map()).get(target) ?? (c.again.set(target, x({ ...v, id: undefined, memo: undefined, props: undefined, schema: { ...v.schema, extra: 'loose', changed: undefined } })), c.again.get(target));
+    };
     switch (k) {
-      case 'json': return fn(() => promise(web.input(req, 'body', [], { parsed: true })));
+      case 'json': return fn(() => promise(checked('json') ?? web.input(req, 'body', [], { parsed: true })));
       case 'text': case 'arrayBuffer': case 'blob': case 'bytes': return fn(() => promise(web.input(req, 'body', [], { text: true })));
-      case 'formData': return fn(() => promise(web.input(req, 'body', [], { form: true })));
-      case 'parseBody': return fn(() => promise(web.input(req, 'body', [])));
+      case 'formData': return fn(() => promise(checked('form') ?? web.input(req, 'body', [], { form: true })));
+      case 'parseBody': return fn(() => promise(checked('form') ?? web.input(req, 'body', [])));
       case 'query': case 'param': case 'header': return pick(k);
       case 'queries': return pick('query');
       case 'cookie': return pick('cookie');

@@ -135,10 +135,12 @@ function ofAll(q, op, t, first) {
 const LESS = new Set(['<', '<=']);
 const MORE = new Set(['>', '>=']);
 // Which ends of a number's range hold where these facts do.
-function endsOf(v, facts) {
+// parseInt(body.quantity) was held to 50, and body.quantity itself is counted
+// with: '1e9' is 1 to one and a billion to the other.
+function endsOf(v, facts, raw = false) {
   const got = { lower: false, upper: false };
   const at = (q) => q.src && `${q.src.in}:${q.src.path.join('.').replaceAll('[]', '*')}`;
-  const same = (q) => q === v || q.k === 'any' && q.alts.some((a) => same(a.v)) || (q.k === 'x' && (!!q.src && !!v.src && at(q) === at(v) || (q.conv || q.pure) && !q.op && [...q.deps ?? [], ...q.args ?? []].some((d) => d.k === 'x' && same(d))));
+  const same = (q) => q === v || q.k === 'any' && q.alts.some((a) => same(a.v)) || (q.k === 'x' && (!!q.src && !!v.src && at(q) === at(v) || (q.conv || q.pure) && !q.op && !(raw && /^parse(?:Int|Float)$/.test(q.name ?? '')) && [...q.deps ?? [], ...q.args ?? []].some((d) => d.k === 'x' && same(d))));
   const read = (f, t) => {
     if (f?.op && f.deps?.length === 2) {
       const [a, b] = f.deps.map((q, i) => ofAll(q, f.op, t, i === 0));
@@ -150,7 +152,7 @@ function endsOf(v, facts) {
     if (t && (f?.name === 'inRange' || /^lodash[./-](?:es\/)?inRange$/i.test(f?.ext?.spec ?? '')) && f.args?.length === 3 && same(f.args[0]) && !f.args.slice(1).some((q) => find(q, (w) => ['body', 'query'].includes(w.src?.in) && !w.verified, opaque))) got.lower = got.upper = true;
     if (t && ['includes', 'has'].includes(f?.name) && f.args?.some(same)) got.lower = got.upper = true;
     // A few digits and nothing else: no sign, and no more than they hold.
-    if (t && f?.name === 'test' && f.re && /^\^(?:\[[\d-]+\]|\\d|\{\d+(?:,\d+)?\}|\?)+\$$/.test(f.re.v) && f.args?.some((a) => same(a) || [...a.deps ?? []].some((d) => same(d)))) got.lower = got.upper = true;
+    if (t && f?.name === 'test' && f.re && DIGITS.test(f.re.v) && f.args?.some((a) => same(a) || [...a.deps ?? []].some((d) => same(d)))) got.lower = got.upper = true;
   };
   for (const f of facts) {
     if (f.eq && f.t && f.eq.some(same) && f.eq.some((q) => q.k === 'c')) got.lower = got.upper = true;
@@ -208,6 +210,8 @@ function looseIn(value, given, unknown) {
   columns(value, 0);
   // let q = n; if (q > 99) q = 99: what holds of each value it may be.
   const each = [];
+  // What a schema was given, whose answer is looked at in its place.
+  const cleared = new Set();
   const walk = (v, clamps) => find(v, (w) => {
     if (w.k === 'any') for (const a of w.alts) if (a.facts.length) each.push(a);
     if (w.clamp && clamps.length < 4) { for (const a of w.args) walk(a, [...clamps, w.clamp]); return false; }
@@ -215,13 +219,14 @@ function looseIn(value, given, unknown) {
     // Object.entries(body.quantities): each of them is a quantity.
     const field = ['body', 'query', 'param'].includes(w.src?.in) && !w.src.dropped && (['[]', '*'].includes(last) ? one(w.src.path.at(-2) ?? '') : last);
     if (w.src && !w.src.dropped && w.src.in === 'body' && w.src.valid) fields(w, w.schema, 0);
-    if (!field || !counted(field)) return false;
+    if (!field || !counted(field) || cleared.has(w)) return false;
     const s = w.schema;
+    if (w.src.valid && s?.type) for (const d of w.deps ?? []) cleared.add(d);
     if (s?.changed && clamped(s.changed)) return false;
     looked?.add(field);
     if (s?.type === 'choice' || s?.type === 'boolean' || s?.type === 'string' && DIGITS.test(s.pattern ?? '')) return false;
     if (w.src.valid && s && !s.type) { unknown(`the schema that checks ${field} could not be read`); return false; }
-    const ends = endsOf(w, [...facts, ...each.filter((a) => find(a.v, (q) => q === w)).flatMap((a) => [...a.facts])]);
+    const ends = endsOf(w, [...facts, ...each.filter((a) => find(a.v, (q) => q === w)).flatMap((a) => [...a.facts])], !!find(value, (q) => q.op === '*' && (q.deps ?? []).some((d) => settled(d) === w), opaque));
     // Of a text, min and max are how long it is.
     const long = s?.type === 'string' && counting(value, w);
     const lower = ends.lower || clamps.includes('max') || !long && typeof s?.min === 'number';

@@ -34,7 +34,7 @@ import { perFile, decode } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
 import { signedBy, signedOver, placed, judgeApps, accesses, authAt, adminAt, isCaller, credential, dataOp, answers, found, opaque, place, find, filters } from '../lib/app/judge.js';
 import { specOf } from '../lib/app/known.js';
-import { UNDEF, chain, isStr, settled, within } from '../lib/app/values.js';
+import { UNDEF, alts, chain, isStr, settled, within } from '../lib/app/values.js';
 import { apps } from '../lib/app/index.js';
 import { checked } from '../lib/extension.js';
 
@@ -283,7 +283,9 @@ const ties = (facts, about, record = null, many = false) => [...facts].some((f) 
 // if (rows.length !== ids.length) return 404, where rows are those of the ids
 // that are the caller's: as many as were asked for, so every one of them is.
 const sameList = (w, id) => !!w.src && partOf(id, w);
-function allTheirs(facts, id, table) {
+// ids.slice(0, 50), where it is those that were looked at and no others.
+const cutFrom = (w, id) => w.name === 'slice' && !!w.pure && !!w.recv && sameList(w.recv, id);
+function allTheirs(facts, id, table, op = null) {
   // A join may give one row twice, and so the count of one that is not theirs.
   const joined = (v) => chain(v).some((l) => /join/i.test(l.name ?? ''));
   const query = (v) => { const at = v?.k !== 'x' ? null : v.name === 'length' ? v.recv : v.name === 'count' ? v : null; const op = at && !joined(at) && dataOp(at); return op && !op.write && op.table === table && !op.sql ? op : null; };
@@ -293,7 +295,7 @@ function allTheirs(facts, id, table) {
   const theirs = (held) => !!held && [...held].some((q) => q.eq && q.t && q.eq.some((v) => isCaller(v)) && q.eq.some((v) => OWNER.test(v.name ?? '') || OWNS.test(v.name ?? '')));
   const none = (f) => { const at = (f.eq ?? f.v?.deps ?? [f.v]).find((v) => v?.name === 'length' && v.recv?.name === 'filter' && v.recv.without); return at && !found(f) && (f.eq ? f.t && f.eq.some((v) => v.k === 'c' && v.v === 0) : f.v === at ? !f.t : f.v?.op === '>' && !f.t && f.v.deps[0] === at && f.v.deps[1].v === 0) ? at.recv : null; };
   return [...facts].some((f) => {
-    if (f.is === 'each') return whole(f.list) && theirs(f.held) || sameList(f.list, id) && ties(f.held, (w) => !!w.src && partOf(w, id));
+    if (f.is === 'each') return whole(f.list) && theirs(f.held) || (sameList(f.list, id) || cutFrom(f.list, id) && !!op && op.given.some((g) => !!find(g, (w) => w === f.list, () => false))) && ties(f.held, (w) => !!w.src && partOf(w, id));
     const kept = f.eq && f.t && f.eq.find((v) => v?.name === 'length' && v.recv?.holding);
     if (kept && counted(f.eq.find((v) => v !== kept))) return whole(settled(kept.recv.deps[0])) && theirs(kept.recv.holding);
     const left = none(f);
@@ -450,6 +452,8 @@ const byOwner = (op, id, given = filters(op).flatMap((v) => (v.k === 'arr' ? v.i
 const covers = (over, id) => id.src?.in === 'body' && (!over || over.has(`body:${id.src.path.join('.')}`));
 // A route's first access to a record by an id the request names that
 // nothing ties to the caller: { found, judged }.
+// c.json({ error: 'not yours', document }, 403): turned away, and given it.
+const bears = (body, row, depth = 0) => depth < 4 && alts(settled(body)).some(({ v }) => v === row || v.k === 'obj' && [...v.props.values(), ...v.spread].some((w) => bears(w, row, depth + 1)) || v.k === 'arr' && v.items.some((w) => bears(w, row, depth + 1)));
 // Other ways a record reaches whoever asked: a stream, the address they are
 // sent to, a mail to where they say, a copy of it that is theirs.
 const leaving = (trace, record, from) => trace.events.slice(from + 1).flatMap((e) => {
@@ -484,7 +488,7 @@ function judge(r, unknown, columnsOf, owned) {
     if (!id) continue;
     changing = op.write;
     // Read first, and the caller asked for afterwards: the answers say who sees it.
-    const out = op.write ? [] : [...answers(r.trace).filter((a) => a.v.body && [...within(a.v.body)].includes(e.v)), ...leaving(r.trace, e.v, i)];
+    const out = op.write ? [] : [...r.trace.events.filter((a) => a.type === 'respond' && a.v.body && (answers(r.trace).includes(a) ? [...within(a.v.body)].includes(e.v) : bears(a.v.body, e.v))), ...leaving(r.trace, e.v, i)];
     let auth = authAt(r.trace, e.facts, i);
     if (!auth.ok && !auth.maybe && out.length) auth = out.map((a) => authAt(r.trace, a.facts)).find((a) => !a.ok) ?? authAt(r.trace, out[0].facts);
     if (!auth.ok) { if (auth.maybe) unknown(auth.maybe); continue; }
@@ -502,7 +506,7 @@ function judge(r, unknown, columnsOf, owned) {
     const gave = new Set(all.filter((q) => q.i < i && q.op.write && /^(?:insert|create|upsert|save|add|put)/i.test(q.op.verb) && q.op.rows.some(callerIn)).map((q) => q.op.table));
     const less = (facts) => (gave.size ? [...facts].filter((f) => ![f, ...(f.ways ?? []).map((w) => w.fact ?? w)].some((g) => (g.eq ?? [g.v]).some((v) => v && find(v, (w) => !!w.call && gave.has(dataOp(w)?.table))))) : facts);
     const many = /ids$/i.test(id.src?.path.findLast((p) => !/^(?:\d+|\*|\[\])$/.test(p)) ?? '');
-    if (oneOfTheirs(e.facts, id, op.table) || ties(less(e.facts), about, row ?? e.v, many) || id.src && allTheirs(e.facts, id, op.table)) continue;
+    if (oneOfTheirs(e.facts, id, op.table) || ties(less(e.facts), about, row ?? e.v, many) || id.src && allTheirs(e.facts, id, op.table, op)) continue;
     if (op.write && r.trace.events.some((q, n) => n > i && q.type === 'call' && q.v.name === 'rollback' && q.v.recv && (q.v.recv === op.links[0].v || q.v.recv === op.links[0].v.recv))) { unknown(`whether the write at ${e.file}:${e.line} is rolled back for a record that is not the caller's could not be told`); continue; }
     if (session) { unknown(`the caller is given to the database first, and whether a policy on ${op.table ?? 'the table'} uses it could not be told`); continue; }
     const cols = columnsOf(op);
@@ -518,7 +522,7 @@ function judge(r, unknown, columnsOf, owned) {
     if (!op.write && all.some((o) => !o.op.write && o.e.file === e.file && o.e.line === e.line && answers(r.trace).some((a) => !['error'].includes(a.v.type) && a.v.body && [...within(a.v.body)].includes(o.e.v) && ((q) => !q.ok && !q.maybe)(authAt(r.trace, a.facts)) && ![...a.facts].some((f) => (f.eq ?? [f.v]).some((v) => v && find(v, (w) => !!w.recv && OWNER.test(w.name ?? ''))))))) continue;
     if (!op.write) {
       // Read, then compared before it is answered with.
-      if (!out.length || out.every((a) => shown(a.v.body, e.v, less(a.facts), about) || id.src && allTheirs(a.facts, id, op.table))) continue;
+      if (!out.length || out.every((a) => shown(a.v.body, e.v, less(a.facts), about) || id.src && allTheirs(a.facts, id, op.table, op))) continue;
     }
     // Asked of something that was given both, whose code is not read.
     const put = [...e.facts].flatMap((f) => f.eq ?? [f.v]).find((v) => v && find(v, (w) => past(w) && !LIMITS.test(chain(w).map((l) => l.name ?? '').join(' ')) && w !== e.v && !accesses(r.trace).some((q) => q.e.v === w) && [...(w.args ?? []), w.recv].some((a) => a && find(a, about))));

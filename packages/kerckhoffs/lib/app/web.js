@@ -115,6 +115,8 @@ export class Web {
 
   member(o, k, ev, node, key, base) {
     for (const m of this.models) { const v = m.member?.(o, k, ev, node, key, base); if (v) return v; }
+    // new Response(c.req.raw.body).json(): the body, by another way round.
+    if (o.k === 'resp' && o.body?.src?.in === 'body' && !o.body.src.path.length && /^(?:json|text|formData|arrayBuffer|blob|bytes)$/.test(k ?? '')) return nat(k, () => promise(x({ ...o.body, id: undefined, memo: undefined, props: undefined, src: { ...o.body.src, text: undefined, ...(k === 'json' ? { parsed: true } : k === 'formData' ? { form: true } : { text: true }) } })));
     if (o.named && k !== null && !o.props.has(k)) return this.input(o.cred, 'header', [k.toLowerCase()]);
     if (o.k !== 'x' || k === null) return null;
     if (o.ext && CONTAINERS[o.ext.spec] === `${o.name}.${k}`) return nat(k, (e, args, at) => (args[0]?.k === 'cls' ? injected(e, args[0], at) : e.unknownCall(x({ name: k, recv: o }), args, at)));
@@ -194,6 +196,8 @@ export class Web {
   }
 
   call(f, args, ev, node, self) {
+    // pick(body, ['name', 'role']): those fields of it, by name.
+    if (f.k === 'x' && f.name === 'pick' && /^(?:lodash|es-toolkit|radash|remeda|rambda)(?:[-./]|$)/.test(specOf(f) ?? '') && args[0] && args[1]?.k === 'arr' && !args[1].open && args[1].items.every(isStr)) return obj(args[1].items.map((k) => [k.v, ev.member(args[0], k, node, true)]));
     for (const m of this.models) { const v = m.call?.(f, args, ev, node, self); if (v) return v; }
     if (f.k !== 'x') return null;
     if (!ev.trace) this.given.push({ args, file: ev.file, serves: f.name === 'serve' && /^(?:Bun|Deno)$/.test(f.recv?.name ?? '') });
@@ -273,9 +277,26 @@ export class Web {
     // What an option of the call itself does with the fields nobody named.
     const s = read.type !== 'object' ? read : says('allowUnknown') ? { ...read, extra: 'loose' } : says('stripUnknown') || f.name === 'mask' && read.extra !== 'loose' ? { ...read, extra: 'strip' } : read;
     const one = (v) => (v.k === 'x' && v.src ? x({ name: v.name, conv: true, always: true, deps: [v], src: { ...v.src, valid: true, text: undefined, ...(s.type ? {} : { unsure: true }) }, schema: s, ...ev.at(node) }) : v);
+    // Booking.parse({ nights: Number(form.get('nights')) }): put together from
+    // the request, and each part held to its field.
+    const shaped = (v, s, depth = 0) => {
+      const held = (w) => x({ ...w, id: undefined, memo: undefined, props: undefined, conv: true, always: true, deps: [w], src: { ...w.src, valid: true, text: undefined }, schema: s });
+      if (depth > 6 || !s?.type) return v;
+      if (v.k === 'any') return any(v.alts.map((a) => ({ v: shaped(a.v, s, depth), facts: a.facts })));
+      if (v.k === 'x') return v.src ? held(v) : v.conv && v.deps?.length === 1 && v.deps[0].src ? x({ ...v, id: undefined, memo: undefined, deps: [held(v.deps[0])] }) : v;
+      if (v.k !== 'obj' || s.type !== 'object') return v;
+      const props = new Map();
+      const loose = { k: 'obj', props: new Map(), spread: v.spread };
+      for (const k of s.fields.keys()) {
+        const w = v.props.get(k) ?? (v.spread.length ? ev.member(loose, con(k), node, true) : null);
+        if (w) props.set(k, shaped(settled(w), fieldOf(s, k), depth + 1));
+      }
+      if (!s.open && s.extra !== 'loose') return obj([...props]);
+      return obj([...v.props, ...props], { spread: v.spread });
+    };
     const g = settled(given);
     if (g.k === 'x' && !g.src) return null;
-    const fine = g.k === 'any' ? any(g.alts.map((a) => ({ v: one(a.v), facts: a.facts }))) : one(g);
+    const fine = g.k === 'any' ? any(g.alts.map((a) => ({ v: one(a.v), facts: a.facts }))) : g.k === 'obj' && !ajv && !/^(?:is|Check)$/.test(f.name) && [...within(g)].some((w) => w.src) ? shaped(g, s) : one(g);
     // One that reads the environment, or a file, checks no request.
     const held = this.passed(ev, s, fine, node, [...within(g)].some((w) => w.src) ? 0 : 1);
     // A schema that refuses what it does not name says it of the value it was
