@@ -350,6 +350,16 @@ run "$linked" history main..linked; expect 'no terms: a push from a linked workt
 run "$dir" history main; expect 'no terms: and from the main checkout' fail 'the push stops'
 ln -s "$OUT/nothing-here" "$dir/.trimates-private-terms"
 run "$dir" history main; expect 'no terms: a link to nothing stops it too' fail 'the push stops'
+rm "$dir/.trimates-private-terms"
+: > "$dir/.trimates-private-terms"
+run "$dir" history main; expect 'no terms: an empty terms file stops it' fail 'the push stops'
+printf '# only a comment\nprivate secrets/\n' > "$dir/.trimates-private-terms"
+run "$dir" history main; expect 'no terms: one with no pattern to scan for stops it' fail 'the push stops'
+run "$dir" staged; expect 'no terms: a commit goes on, saying the content was not scanned' pass 'content not scanned'
+printf '%s\n' "$AUTHORSHIP" > "$dir/.trimates-private-terms"
+chmod 000 "$dir/.trimates-private-terms"
+run "$dir" history main; expect 'no terms: one that cannot be read stops it' fail 'the push stops'
+chmod 600 "$dir/.trimates-private-terms"
 
 echo
 if [[ $failed -eq 0 ]]; then echo 'every hygiene case holds'; else echo 'hygiene cases FAILED'; fi

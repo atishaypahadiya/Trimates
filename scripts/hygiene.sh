@@ -20,7 +20,8 @@
 # must never be committed: the path itself, or anything under it when it is a
 # prefix such as ".cache/", at any depth of the tree and in any letter case.
 # This is the format Kerckhoffs reads too. A linked worktree without its own
-# file uses the main checkout's. Without either, history mode (the push guard)
+# file uses the main checkout's. Without either, or with one that cannot be read
+# or holds no pattern, history mode (the push guard)
 # fails, so nothing is pushed unscanned; the other modes skip the content
 # scan with a notice, and the built-in path refusals below still run.
 #
@@ -78,11 +79,22 @@ terms_reader='^(packages/itten/)?scripts/lib/private-terms\.js$'
 
 terms=""
 private=""
+# A file that cannot be read, or holds no pattern to scan for, scans nothing,
+# as no file does.
+unscanned() {
+  if [[ $mode == history ]]; then
+    echo "hygiene: $1, so the content cannot be scanned and the push stops; run scripts/setup.sh" >&2
+    exit 1
+  fi
+  echo "hygiene: $1; content not scanned, only built-in private paths checked" >&2
+}
 if [[ ! -f $terms_file && $mode == history ]]; then
   where="this checkout"
   [[ $repo_dir == "$root" ]] || where="this worktree or the main checkout, $repo_dir"
-  echo "hygiene: no .trimates-private-terms in $where, so the content cannot be scanned and the push stops; run scripts/setup.sh" >&2
-  exit 1
+  unscanned "no .trimates-private-terms in $where"
+elif [[ -f $terms_file && ! -r $terms_file ]]; then
+  unscanned "$terms_file cannot be read"
+  terms_file=""
 elif [[ ! -f $terms_file ]]; then
   if [[ -L $terms_file ]]; then
     echo "hygiene: .trimates-private-terms links to $(readlink "$terms_file"), which does not exist; content not scanned, only built-in private paths checked; run scripts/setup.sh" >&2
@@ -96,6 +108,7 @@ else
   subjects=$(grep -E '^[[:space:]]*subject[[:space:]]+' <<< "$patterns" | sed -E 's/^[[:space:]]*subject[[:space:]]+//' || true)
   authorship=$(grep -v -E '^[[:space:]]*subject[[:space:]]+' <<< "$patterns" || true)
   private=$(grep -E '^private ' "$terms_file" | sed -e 's/^private //' | tr '[:upper:]' '[:lower:]' || true)
+  [[ -n $patterns ]] || unscanned "$terms_file holds no pattern to scan for"
 fi
 
 # What the history scan skips, kept in history by decision: old file versions
