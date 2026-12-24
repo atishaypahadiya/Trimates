@@ -52,11 +52,12 @@ function unreached(f) {
 }
 
 // framework: null for a finding on a framework that is not read here.
-// doubt: what this one finding is unsure of, in a check that is sure enough.
+// doubt: what this one finding is unsure of, in a check that is sure enough;
+// false where the code settles it in a check that otherwise is not.
 export function weigh(framework, f, doubt = null) {
   const stray = framework ? null : unreached(f);
   if (!framework && !stray) return f;
-  const why = stray ? UNREACHED : doubt ?? UNSURE[f.check];
+  const why = stray ? UNREACHED : doubt === false ? null : doubt ?? UNSURE[f.check];
   if (!why) return f;
   f.severity = 'info';
   f.message = `Check by hand: ${f.message} This is not counted as a problem: ${why}.`;
