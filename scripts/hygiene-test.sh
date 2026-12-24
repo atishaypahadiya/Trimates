@@ -362,5 +362,76 @@ run "$dir" history main; expect 'no terms: one that cannot be read stops it' fai
 chmod 600 "$dir/.trimates-private-terms"
 
 echo
+echo 'History: each path and blob once, and a list that cannot be made stops the push'
+dir=$(repo once)
+mkdir -p "$dir/secrets"; printf 'x\n' > "$dir/secrets/key"; git_ -C "$dir" add secrets/key; git_ -C "$dir" commit -q -m 'adds a key'
+git_ -C "$dir" rm -q secrets/key; git_ -C "$dir" commit -q -m 'takes it out'
+run "$dir" history main; expect 'once: a private file added and taken out later is still refused' fail 'secrets/key is private and must not be committed'
+dir=$(repo odd-paths)
+for p in $'notes\nprivate-terms' 'x-private-terms:y' 'a:b/secrets/x' 'Deep/SECRETS/y' 'private-terms~'; do
+  mkdir -p "$dir/$(dirname "$p")"; printf 'x\n' > "$dir/$p"; git_ -C "$dir" add -- "$p"
+done
+git_ -C "$dir" commit -q -m 'odd paths'
+run "$dir" history main
+for p in 'private-terms is private' 'x-private-terms:y is private' 'a:b/secrets/x is private' 'Deep/SECRETS/y is private' 'private-terms~ is private'; do
+  expect "once: a path with a newline, a colon or capitals: $p" fail "$p"
+done
+dir=$(repo joined)
+printf 'made by zor' > "$dir/a.txt"; printf 'bot\n' > "$dir/b.txt"
+git_ -C "$dir" add a.txt b.txt; git_ -C "$dir" commit -q -m 'no newline at the end'
+run "$dir" history main; expect 'once: a file with no newline at its end does not run into the next' pass
+printf 'made by zorbot' > "$dir/c.txt"; git_ -C "$dir" add c.txt; git_ -C "$dir" commit -q -m 'and a term'
+run "$dir" history main; expect 'once: a term on the last line of a file with no newline is refused' fail 'c.txt:1 matches a private term'
+mkdir -p "$OUT/bin-fails" "$OUT/bin-silent"
+printf '#!/bin/sh\nexit 1\n' > "$OUT/bin-fails/perl"; printf '#!/bin/sh\nexit 0\n' > "$OUT/bin-silent/perl"
+chmod +x "$OUT/bin-fails/perl" "$OUT/bin-silent/perl"
+dir=$(repo stops)
+PATH="$OUT/bin-fails:$PATH" run "$dir" history main; expect 'once: a list of files that cannot be made stops the push' fail 'the push stops'
+PATH="$OUT/bin-silent:$PATH" run "$dir" history main; expect 'once: an empty list of files stops the push' fail 'the push stops'
+
+echo
+echo 'The push guard: what is sent is what was checked'
+# A clone with the hooks and the hygiene script beside its files, as setup.sh
+# gives a real one, pushing to a bare repository.
+pushing() {
+  local dir
+  dir=$(repo "$1")
+  mkdir -p "$dir/scripts/hooks"
+  cp "$HYG" "$dir/scripts/hygiene.sh"; cp "$ROOT/scripts/hooks/pre-push" "$dir/scripts/hooks/pre-push"
+  git init -q --bare "$OUT/$1.git"
+  git -C "$dir" remote add origin "$OUT/$1.git"
+  echo "$dir"
+}
+push() {
+  local dir=$1; shift
+  set +e
+  err=$(cd "$dir" && git -c core.hooksPath="$dir/scripts/hooks" push -q origin "$@" 2>&1)
+  code=$?
+  set -e
+}
+# The check, with a commit made on the branch while it runs, once.
+during() {
+  mv "$1/scripts/hygiene.sh" "$1/scripts/hygiene-real.sh"
+  printf '#!/usr/bin/env bash\nif [[ ! -e %q ]]; then touch %q; git -c core.hooksPath=/dev/null -c user.name=test -c user.email=test@users.noreply.github.com commit -q --allow-empty -m "made during the check"; fi\nexec bash %q "$@"\n' \
+    "$1/.git/made" "$1/.git/made" "$1/scripts/hygiene-real.sh" > "$1/scripts/hygiene.sh"
+}
+dir=$(pushing guard-clean)
+push "$dir" main; expect 'guard: a clean branch is pushed' pass
+[[ $(git -C "$OUT/guard-clean.git" rev-parse main) == $(git -C "$dir" rev-parse main) ]] || { echo 'FAIL  guard: the clean branch did not arrive'; failed=1; }
+dir=$(pushing guard-race)
+checked=$(git -C "$dir" rev-parse main)
+during "$dir"
+push "$dir" main; expect 'guard: a branch that moved while it was checked is not pushed' fail 'while it was checked, so the push stops'
+if git -C "$OUT/guard-race.git" rev-parse -q --verify main > /dev/null; then echo 'FAIL  guard: the moved branch reached the remote'; failed=1; else echo 'PASS  guard: and nothing reached the remote'; fi
+dir=$(pushing guard-commit)
+checked=$(git -C "$dir" rev-parse main)
+during "$dir"
+push "$dir" "$checked:refs/heads/main"; expect 'guard: a commit pushed by its id is sent as checked, whatever the branch does meanwhile' pass
+if [[ $(git -C "$OUT/guard-commit.git" rev-parse main) == "$checked" ]]; then echo 'PASS  guard: and the remote holds the commit checked'; else echo 'FAIL  guard: the remote holds another commit'; failed=1; fi
+dir=$(pushing guard-private)
+mkdir -p "$dir/secrets"; printf 'x\n' > "$dir/secrets/key"; git_ -C "$dir" add secrets/key; git_ -C "$dir" commit -q -m 'adds a key'
+push "$dir" main; expect 'guard: a branch with a private file is not pushed' fail 'secrets/key is private'
+
+echo
 if [[ $failed -eq 0 ]]; then echo 'every hygiene case holds'; else echo 'hygiene cases FAILED'; fi
 exit "$failed"

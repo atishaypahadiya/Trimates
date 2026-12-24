@@ -280,25 +280,135 @@ case $mode in
     git rev-parse -q --verify "${revs##*..}^{commit}" > /dev/null || { echo "hygiene: no such revision: $revs" >&2; exit 2; }
     commits=$(git rev-list "$revs")
     [[ -n $commits ]] || { echo "hygiene: no commits in $revs" >&2; exit 0; }
-    seen=" "
-    skipped=0
+    # A step that cannot be done stops the push: a list that could not be made
+    # would otherwise check nothing and say nothing.
+    stop() { echo "hygiene: $1, so the push stops" >&2; exit 1; }
+    command -v perl > /dev/null || stop "perl is not installed"
+    trap 'rm -f "$scratch" "$scratch".*' EXIT
+    : > "$scratch.entries"
     while IFS= read -r hash; do
       short=${hash:0:7}
       scan "commit $short message" < <(git log -1 --format=%B "$hash")
       check_emails "$hash"
-      while IFS= read -r -d '' entry; do
-        meta=${entry%%$'\t'*}
-        path=${entry#*$'\t'}
-        blob=${meta##* }
-        check_path "$path" "$short:$path"
-        # Scan each distinct content once, under the first commit that has it.
-        [[ $seen == *" $blob "* ]] && continue
-        seen="$seen$blob "
-        if [[ $baseline == *" $blob "* ]]; then skipped=$((skipped + 1)); continue; fi
-        [[ $meta == 160000* ]] && continue
-        scan "$short:$path" < <(git cat-file blob "$blob")
-      done < <(git ls-tree -r -z "$hash")
+      git ls-tree -r -z "$hash" > "$scratch.tree" || stop "the files of commit $short cannot be listed"
+      { printf '@%s\0' "$short"; cat "$scratch.tree"; } >> "$scratch.entries" || stop "the files of commit $short cannot be gathered"
     done <<< "$commits"
+    # Whether a path is private does not depend on the commit, and a blob's
+    # content does not depend on its path, so each distinct path is checked,
+    # and each distinct blob listed for the scan, once, under the first commit
+    # that has it. The rules are check_path's: a line of the path matching
+    # always_private, unless it is the terms reader and there are terms; or the
+    # path, its ASCII letters lowered, starting with a "private" line at its
+    # start or after a slash.
+    set +e
+    HYG_TERMS=${terms:+1} HYG_PRIVATE=$private HYG_BASELINE=$baseline perl -0 -e '
+      use strict;
+      my (%path, %blob, $short, $paths, $refused, $skipped);
+      my @private = grep { length } split /\n/, ($ENV{HYG_PRIVATE} // "");
+      my $baseline = $ENV{HYG_BASELINE} // " ";
+      open(my $list, ">", $ARGV[1]) or exit 4;
+      open(my $oids, ">", $ARGV[2]) or exit 4;
+      open(my $in, "<", $ARGV[0]) or exit 4;
+      while (my $r = <$in>) {
+        chomp $r;
+        if ($r =~ /^@([0-9a-f]{7})\z/) { $short = $1; next; }
+        defined $short or exit 5;
+        my ($meta, $p) = split /\t/, $r, 2;
+        defined $p or exit 5;
+        my ($mode, $type, $oid) = split / /, $meta;
+        $oid =~ /^[0-9a-f]{40,64}\z/ or exit 5;
+        unless ($path{$p}++) {
+          $paths++;
+          my $why;
+          if ($p =~ m{(^|/)([^/\n]*-)?private-terms}mi && !($ENV{HYG_TERMS} && $p =~ m{^(packages/itten/)?scripts/lib/private-terms\.js$}m)) {
+            $why = 1;
+          } else {
+            (my $lower = $p) =~ tr/A-Z/a-z/;
+            for my $q (@private) { if (index($lower, $q) == 0 || index($lower, "/$q") >= 0) { $why = 1; last; } }
+          }
+          if ($why) { print STDERR "hygiene: $short:$p is private and must not be committed\n"; $refused = 1; }
+        }
+        next if $blob{$oid}++;
+        if (index($baseline, " $oid ") >= 0) { $skipped++; next; }
+        next if $mode eq "160000";
+        print $list "$oid $short:$p\0";
+        print $oids "$oid\n";
+      }
+      close $in or exit 4;
+      close $list or exit 4;
+      close $oids or exit 4;
+      print "$paths $skipped\n";
+      exit($refused ? 3 : 0);
+    ' "$scratch.entries" "$scratch.blobs" "$scratch.oids" > "$scratch.counts"
+    listed=$?
+    set -e
+    [[ $listed -eq 0 || $listed -eq 3 ]] || stop "the files in $revs could not be read for checking (perl exit $listed)"
+    [[ $listed -eq 0 ]] || failed=1
+    read -r paths skipped < "$scratch.counts" || stop "the count of files checked is missing"
+    [[ $paths =~ ^[1-9][0-9]*$ ]] || stop "no file was listed in $revs to check"
+    [[ $skipped =~ ^[0-9]+$ ]] || skipped=0
+    if [[ -n $terms && -s $scratch.blobs ]]; then
+      # One pass over every blob listed, each as scan reads it (NULs dropped)
+      # and ending in a newline of its own, so no line runs into the next
+      # blob's. Only blobs with a line matching here get scan, which reports
+      # what it reports on every blob.
+      git cat-file --batch < "$scratch.oids" > "$scratch.cat" || stop "the files in $revs cannot be read"
+      perl -e '
+        use strict;
+        open(my $cat, "<", $ARGV[0]) or exit 4;
+        open(my $all, ">", $ARGV[1]) or exit 4;
+        open(my $index, ">", $ARGV[2]) or exit 4;
+        my ($n, $line) = (0, 1);
+        while (my $head = <$cat>) {
+          $head =~ /^([0-9a-f]{40,64}) blob ([0-9]+)\n\z/ or exit 5;
+          my $size = $2;
+          my $got = read($cat, my $body, $size);
+          defined $got && $got == $size or exit 5;
+          my $end;
+          read($cat, $end, 1) == 1 && $end eq "\n" or exit 5;
+          $body =~ tr/\0//d;
+          print $all $body, "\n";
+          my $lines = ($body =~ tr/\n//) + 1;
+          print $index $line, " ", $line + $lines - 1, "\n";
+          $line += $lines;
+          $n++;
+        }
+        close $all or exit 4;
+        close $index or exit 4;
+        exit($n == $ARGV[3] ? 0 : 6);
+      ' "$scratch.cat" "$scratch.all" "$scratch.index" "$(wc -l < "$scratch.oids" | tr -d ' ')" || stop "the files in $revs could not be gathered for the scan"
+      rm -f "$scratch.cat"
+      # grep says 1 for no line and 2 for an error, which must not pass as none.
+      set +e
+      grep -a -n -i -E -f <(printf '%s\n' "$terms") "$scratch.all" | cut -d: -f1 > "$scratch.hits"
+      plain=${PIPESTATUS[0]}
+      sed -e "$split_chars" "$scratch.all" | grep -a -n -i -E -f <(printf '%s\n' "$terms") | cut -d: -f1 >> "$scratch.hits"
+      split=${PIPESTATUS[1]}
+      set -e
+      [[ $plain -le 1 && $split -le 1 ]] || stop "the scan of $revs could not be run"
+      if [[ -s $scratch.hits ]]; then
+        perl -e '
+          use strict;
+          open(my $index, "<", $ARGV[0]) or exit 4;
+          my @end; while (<$index>) { my (undef, $e) = split; push @end, $e; }
+          open(my $hits, "<", $ARGV[1]) or exit 4;
+          my %hit;
+          while (my $l = <$hits>) {
+            chomp $l;
+            my ($lo, $hi) = (0, $#end);
+            while ($lo < $hi) { my $mid = int(($lo + $hi) / 2); if ($end[$mid] < $l) { $lo = $mid + 1 } else { $hi = $mid } }
+            $hit{$lo} = 1;
+          }
+          open(my $list, "<", $ARGV[2]) or exit 4;
+          local $/ = "\0";
+          my $i = 0;
+          while (my $r = <$list>) { print $r if $hit{$i++}; }
+        ' "$scratch.index" "$scratch.hits" "$scratch.blobs" > "$scratch.closer" || stop "the blobs matching in $revs could not be found"
+        while IFS= read -r -d '' entry; do
+          scan "${entry#* }" < <(git cat-file blob "${entry%% *}")
+        done < "$scratch.closer"
+      fi
+    fi
     echo "hygiene: history of $revs checked ($(printf '%s\n' "$commits" | wc -l | tr -d ' ') commits; $skipped baseline blob(s) and $skipped_addresses baseline address(es) skipped)" >&2
     ;;
   *)
