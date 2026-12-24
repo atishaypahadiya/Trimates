@@ -310,6 +310,41 @@ for (const [name, line] of [
   ok('frameworks: a library of Fastify\'s in an Express app makes no Fastify app', !busboy.used.length && !busboy.unread.length, JSON.stringify([busboy.used, busboy.unread]));
 }
 
+{
+  // What was read in part is said whichever check is asked for.
+  const long = (turns) => `for (const a of '${'x'.repeat(turns)}') for (const b of digits) for (const d of digits) for (const e of digits) for (const f of digits) {}`;
+  const notesOf = (n, body, more = '') => {
+    mkdirSync(join(DIR, n), { recursive: true });
+    writeFileSync(join(DIR, n, 'package.json'), JSON.stringify({ type: 'module', dependencies: { hono: '4.9.0', zod: '3.23.0' } }));
+    writeFileSync(join(DIR, n, 'index.js'), `import { Hono } from 'hono'\n${more}const digits = '0123456789'\nconst app = new Hono()\n${body}\nexport default app\n`);
+    const said = (only) => { const { scope, checks } = scan(join(DIR, n), { only }).kerckhoffs; return [...scope.notes, ...Object.values(checks).flatMap((c) => c.notes ?? [])].filter((q) => /one round only|read in part|too large to look|to its end/.test(q)).length; };
+    return [said(['error-detail']), said(['error-detail', 'deny-by-default'])];
+  };
+  const handler = notesOf('said-handler', `app.onError((e, c) => { ${long(10)}; return c.text(e.stack, 500) })\napp.get('/', () => { throw new Error('no') })`);
+  ok('limits: an error handler read in part is said once, whichever checks run', same(handler, [1, 1]), JSON.stringify(handler));
+  const large = notesOf('said-large', "app.post('/', async (c) => { let s = 'x'\n for (const d of '012345678901') s += s\n const all = { big: [...s], last: (await c.req.json()).n }\n return c.json(z.object({ last: z.number() }).parse(all)) })", "import { z } from 'zod'\n");
+  ok('limits: a value too large to look through is said', large.every((n) => n > 0), JSON.stringify(large));
+  const deep = notesOf('said-deep', `const m0 = async (c, next) => { if (!c.req.header('x')) throw new Error('no'); await next() }\n${[1, 2, 3, 4, 5].map((n) => `const m${n} = (c, next) => { return m${n - 1}(c, next) }`).join('\n')}\napp.use('*', some(m5, m0))\napp.get('/', (c) => c.text('ok'))`, "import { some } from 'hono/combine'\n");
+  ok('limits: a middleware not followed to its end is said', deep.every((n) => n > 0), JSON.stringify(deep));
+  notesOf('said-nowhere', `app.get('/', (c) => c.text('ok'))\napp.notFound((c) => { ${long(10)}; return c.text('missing', 404) })`);
+  const nowhere = apps(join(DIR, 'said-nowhere'));
+  ok('limits: an answer for no route that was read in part is not judged, and is no route', !nowhere.routes.some((r) => r.path === '/*') && nowhere.unread.some((u) => u.path === '/*'), JSON.stringify(nowhere.unread.map((u) => u.why)));
+  const loop = notesOf('said-loop', `app.post('/', async (c) => { ${long(3)}\n let last = null\n for (const row of await c.req.json()) { last = row.id }\n return c.json({ last }) })`);
+  ok('limits: a loop followed for one round only is said', same(loop, [1, 1]), JSON.stringify(loop));
+}
+
+{
+  // An ignored finding stays ignored: nothing of this reader's own numbering is in what tells it apart.
+  const printOf = (n, more) => {
+    mkdirSync(join(DIR, n), { recursive: true });
+    writeFileSync(join(DIR, n, 'package.json'), JSON.stringify({ type: 'module', dependencies: { hono: '4.9.0', pg: '8.13.0' } }));
+    writeFileSync(join(DIR, n, 'index.js'), `import { Hono } from 'hono'\nimport { jwt } from 'hono/jwt'\nimport { Pool } from 'pg'\n${more}\nconst db = new Pool()\nconst api = new Hono()\napi.use('/admin/*', jwt({ secret: process.env.JWT_SECRET, alg: 'HS256' }))\napi.get('/admin/all', (c) => c.text('ok'))\napi.post('/notes', async (c) => { await db.query('insert into notes (t) values ($1)', [(await c.req.json()).t]); return c.json({ ok: true }) })\nconst app = new Hono()\napp.route(\`/\${process.env.API_VERSION}\`, api)\nexport default app\n`);
+    return scan(join(DIR, n), { only: ['deny-by-default'] }).findings.filter((f) => f.severity === 'error').map((f) => [f.fingerprint, f.message].join()).map((s) => s.replace(/line \d+/g, ''));
+  };
+  const [one, two] = [printOf('print', ''), printOf('print', "const table = { a: [1, 2, 3], b: 'x'.repeat(3) }; console.log(table)")];
+  ok('fingerprints: the same finding has the same one, whatever else is in the file', one.length === 1 && same(one, two) && !one[0].includes('\x01'), JSON.stringify([one, two]).slice(0, 400));
+}
+
 rmSync(DIR, { recursive: true, force: true });
 console.log(failed ? `\n${failed} failed` : '\nall passed');
 process.exit(failed ? 1 : 0);

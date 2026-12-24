@@ -170,8 +170,9 @@ function decided(ev, f, args, node, how, next) {
 // Whether a middleware some() asks can end in a throw or in false, which are
 // what sends some() on to the next: a comparison handed back is both.
 const REFUSING = /^verif|OrThrow$|^assert|^require[A-Z_]/i;
-function fails(m, depth = 0) {
+function fails(m, deep, depth = 0) {
   if (m?.k === 'nat') return !m.mw || /auth|jwt|jwk|csrf|ip|limit|every|some|except|valid|clerk|session/i.test(m.mw);
+  if (m?.k === 'fn' && depth > 3) deep();
   if (m?.k !== 'fn' || depth > 3) return true;
   const goes = (n) => {
     if (!n) return true;
@@ -179,7 +180,7 @@ function fails(m, depth = 0) {
     if (n.type === 'ConditionalExpression') return goes(n.consequent) && goes(n.alternate);
     if (n.type === 'CallExpression') {
       const f = n.callee.type === 'Identifier' ? m.env.find(n.callee.name)?.v : null;
-      return n.callee.name === m.node.params[1]?.name || n.callee.type === 'MemberExpression' && n.callee.object.name === m.node.params[0]?.name || f?.k === 'fn' && !fails(f, depth + 1);
+      return n.callee.name === m.node.params[1]?.name || n.callee.type === 'MemberExpression' && n.callee.object.name === m.node.params[0]?.name || f?.k === 'fn' && !fails(f, deep, depth + 1);
     }
     return ['ObjectExpression', 'NewExpression', 'TemplateLiteral', 'StringLiteral', 'NullLiteral'].includes(n.type) || n.type === 'BooleanLiteral' && n.value || n.type === 'Identifier' && n.name === 'undefined';
   };
@@ -211,7 +212,7 @@ export const combine = {
     let out = UNDEF;
     // The next is asked only where the one before it threw, or said false:
     // one that answers 401 has answered.
-    const last = mws.findIndex((m) => !fails(m));
+    const last = mws.findIndex((m) => !fails(m, () => ev.short.add(`${ev.at(m.node).file}:${m.node.loc.start.line}: whether this middleware can refuse was not followed to its end, so what some() lets by may not be known`)));
     const ways = (last < 0 ? mws : mws.slice(0, last + 1)).map((m) => ({ run: () => { out = e.awaited(boolean(e, e.call(m, [c, next], node), () => e.call(next, [], node), node)); return null; } }));
     if (ways.length) e.ways(ways, `some() at line ${node?.loc?.start.line}`);
     return out;

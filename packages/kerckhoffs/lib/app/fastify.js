@@ -661,7 +661,7 @@ export class FastifyModel {
   guarded(ev, c, at, core, own, mine, run) {
     const { trace } = ev;
     const was = [trace.own, trace.mine, trace.step, trace.thrown];
-    [trace.own, trace.mine, trace.step] = [own, mine, { own, e: c.route }];
+    [trace.own, trace.mine, trace.step] = [own, mine, { own, e: c.route, at }];
     const handler = c.route.errors ?? this.nearest(c.inst, 'onError');
     trace.thrown = handler?.k === 'fn' ? null : (v, facts) => { const had = ev.facts; ev.facts = facts; try { this.unhandled(ev, c, v, at.node); } finally { ev.facts = had; } };
     try { run(); } catch (q) {

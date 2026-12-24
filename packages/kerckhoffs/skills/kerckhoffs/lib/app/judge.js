@@ -9,8 +9,8 @@ import { projectOf } from '../refs.js';
 import { finding, fingerprint } from '../../core/finding.js';
 import { checked } from '../extension.js';
 import { describe } from '../isolate.js';
-import { apps } from './index.js';
-import { alts, union, chain, fact, idOf, within, shape, isStr, settled, x, keepEither, holdsAny, first, seeks, gathered, once, about, reaches, waited, untimely, ignored } from './values.js';
+import { apps, tooLarge } from './index.js';
+import { cut, alts, union, chain, fact, idOf, within, shape, isStr, settled, x, keepEither, holdsAny, first, seeks, gathered, once, about, reaches, waited, untimely, ignored } from './values.js';
 import { carries, idsMade, isTeam, rights } from './authority.js';
 import { specOf, verifies, HARMLESS } from './known.js';
 
@@ -1408,13 +1408,17 @@ export const place = (e) => ({ file: e.file, line: e.line, ...(e.column ? { colu
 export function judgeApps(root, check, meta, says, judge, more = null) {
   const found = apps(root);
   if (!found.used.length) return [];
+  found.judged = true;
+  const { large } = found;
   const open = found.unread.map((u) => ({ ...u }));
   for (const r of found.routes) for (const each of [r, ...(r.also ?? [])]) {
     const whys = new Set();
     if (each.trace.spent) whys.add(each.trace.spent);
     // One route that stops the judge leaves the others judged.
     let found;
+    const before = cut.times;
     try { found = judge(each, (why) => whys.add(why)); } catch (e) { if (process.env.KERCKHOFFS_DEBUG) console.error(e); whys.add(`an error stopped its judging (${describe(e)})`); }
+    if (cut.times > before) large.add(tooLarge(r));
     if (found) { whys.clear(); break; }
     if (whys.size && !open.some((o) => o.file === r.file && o.line === r.line && o.method === r.method && o.path === r.path)) open.push({ framework: r.framework, method: r.method, path: r.path, file: r.file, line: r.line, why: [...whys][0] });
   }

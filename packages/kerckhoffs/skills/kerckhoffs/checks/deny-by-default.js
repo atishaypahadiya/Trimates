@@ -23,9 +23,10 @@ import { jsFiles, readJs, routesIn, middlewareOf, authMiddleware, guardAt } from
 import { closing, parts, isName, isPunct } from '../lib/js.js';
 import { perFile } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
-import { judgeApps, accesses, authAt, authIn, answers, dataOp, find, hasInput, ownWrites, signUp, writes, PEOPLE } from '../lib/app/judge.js';
+import { judgeApps, accesses, authAt, authIn, answers, dataOp, find, hasInput, signUp, writes, PEOPLE } from '../lib/app/judge.js';
 import { alts, isStr, meetAll } from '../lib/app/values.js';
 import { apps } from '../lib/app/index.js';
+import { plain as plainPath } from '../lib/app/paths.js';
 import { checked } from '../lib/extension.js';
 import { saidPublic } from '../lib/word.js';
 import { weigh } from '../lib/app/weigh.js';
@@ -101,7 +102,10 @@ const asksPeople = (trace) => trace.events.some((e) => e.own && !!e.v?.call && !
 // What is wrong to leave open whoever wrote it: a change, or a list of
 // people. The rest of what is read may be a catalogue, and code does not say; nor
 // does it where the path itself says public.
-const grave = ({ method, path, trace }) => { const all = accesses(trace); return !(['GET', 'POST'].includes(method) && /\/public\//i.test(`${path}/`) && !/admin|private|internal/i.test(path)) && (ownWrites(trace).length > 0 || method !== 'GET' && !all.length || asksPeople(trace) || all.some(({ e, op }) => (e.own || e.mine) && PEOPLE.test(op.table ?? ''))); };
+// What a middleware writes on every request says nothing of the route behind
+// it; one mounted on a path of its own is a part of what stands there.
+const itsWrites = (trace) => writes(trace).filter(({ e }) => e.own || e.mine || !/^\/?\*$/.test(e.on ?? ''));
+const grave = ({ method, path, trace }) => { const all = accesses(trace); return !(['GET', 'POST'].includes(method) && /\/public\//i.test(`${path}/`) && !/admin|private|internal/i.test(path)) && (itsWrites(trace).length > 0 || method !== 'GET' && !all.length || asksPeople(trace) || all.some(({ e, op }) => (e.own || e.mine) && PEOPLE.test(op.table ?? ''))); };
 const empty = (trace) => !writes(trace).length && answers(trace).every((e) => (e.v.type === 'redirect' ? !hasInput(e.v.to) : e.v.k === 'resp' ? written(e.v.body) : files(e.v)));
 
 // Sent to the sign-in page, or shown it: a refusal as good as a 401, beside
@@ -109,8 +113,7 @@ const empty = (trace) => !writes(trace).length && answers(trace).every((e) => (e
 // c.json({ error }, err.status), from a middleware: whatever was thrown.
 const thrown = (e) => !e.own && !!e.v.status && ((l) => l.some((a) => a.v.k !== 'c') && l.every((a) => (a.v.k === 'c' ? a.v.v >= 400 : /^status(?:Code)?$/.test(a.v.name ?? '') && !!a.v.recv)))(alts(e.v.status));
 const refuses = (e) => thrown(e) || (e.v.type === 'redirect' ? !hasInput(e.v.to) : e.v.k === 'resp' && e.v.type === 'html' && !e.own && written(e.v.body));
-// What a middleware writes before the guard was asked says nothing of the route behind it.
-const telling = (trace) => { const all = answers(trace); const rest = [...all.filter((e) => !refuses(e)), ...writes(trace).filter(({ e }) => e.own || e.mine).map(({ e }) => e)]; return rest.length ? rest : all; };
+const telling = (trace) => { const all = answers(trace); const rest = [...all.filter((e) => !refuses(e)), ...itsWrites(trace).map(({ e }) => e)]; return rest.length ? rest : all; };
 
 export function run(root) {
   const findings = [];
@@ -188,9 +191,9 @@ export function run(root) {
     // use('/api/*', guard) where every route there is stands under /api.
     const under = [...gates.keys()].map((e) => e.path?.match(/^((?:\/[\w.-]+)+)\/\*$/)?.[1]).find((p) => p && list.every(({ r }) => r.path?.startsWith(`${p}/`) || empty(r.trace) && isPublic(r.path, r.method))) ?? null;
     const methods = [...new Set(open.map((r) => (r.method === 'ALL' ? 'POST' : r.method)))];
-    if (methods.every((m) => { const t = apps(root).unlisted(core, m, under); const a = authAt(t, meetAll(telling(t).map((e) => e.facts))); return answers(t).length > 0 && (a.ok || a.maybe || telling(t).length < answers(t).length && authIn(meetAll(telling(t).map((e) => e.facts)))); })) continue;
+    if (methods.every((m) => { const t = apps(root).unlisted(core, m, under); const a = authAt(t, meetAll(telling(t).map((e) => e.facts))); return !t.spent && answers(t).length > 0 && (a.ok || a.maybe || telling(t).length < answers(t).length && authIn(meetAll(telling(t).map((e) => e.facts)))); })) continue;
     const [first] = gates.keys();
-    const paths = [...new Set([...gates.keys()].map((e) => e.path ?? e.shown))];
+    const paths = [...new Set([...gates.keys()].map((e) => plainPath(e.path) ?? e.shown))];
     // on(['POST', 'DELETE'], '/terms/*', guard): GET /terms is on that path too.
     const some = !paths.some((p) => /^\/?\*$/.test(p ?? '')) && open.some((r) => paths.some((p) => p?.endsWith('/*') && !/[:{]/.test(p) && `${r.path}/`.startsWith(p.slice(0, -1))));
     const every = some || paths.some((p) => /^\/?\*$/.test(p ?? ''));
