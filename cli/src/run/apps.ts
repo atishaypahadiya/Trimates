@@ -374,19 +374,22 @@ function readJsonc(text: string): Record<string, unknown> | undefined {
   }
 }
 
+const NAMED_BINDINGS = new Set(['durable_objects', 'unsafe', 'ratelimits', 'send_email']);
+
 function readWrangler(repo: Repo, dir: string): Wrangler | undefined {
   const file = WRANGLER_FILES.find((f) => repo.tracked.has(at(dir, f)));
   if (!file) return undefined;
   const text = repo.read(at(dir, file)) ?? '';
   const o = (file.endsWith('.toml') ? readToml(text) : readJsonc(text)) ?? {};
   const bindings = new Set<string>();
-  const collect = (x: unknown, nest: number, inDurable: boolean) => {
+  // Most bindings are named by binding; Durable Objects, rate limits, unsafe bindings and email senders by name.
+  const collect = (x: unknown, nest: number, byName: boolean) => {
     if (!x || typeof x !== 'object' || nest > 8) return;
-    if (Array.isArray(x)) return x.slice(0, 200).forEach((v) => collect(v, nest + 1, inDurable));
+    if (Array.isArray(x)) return x.slice(0, 200).forEach((v) => collect(v, nest + 1, byName));
     for (const [k, v] of Object.entries(x)) {
       if (nest === 0 && (k === 'env' || k === 'vars')) continue;
-      if ((k === 'binding' || (inDurable && k === 'name')) && typeof v === 'string') bindings.add(v);
-      else collect(v, nest + 1, inDurable || k === 'durable_objects');
+      if ((k === 'binding' || (byName && k === 'name')) && typeof v === 'string') bindings.add(v);
+      else collect(v, nest + 1, byName || NAMED_BINDINGS.has(k));
     }
   };
   collect(o, 0, false);

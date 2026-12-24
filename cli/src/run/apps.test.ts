@@ -292,6 +292,15 @@ describe('what an app needs', () => {
     });
   });
 
+  it('makes up nothing for a binding wrangler.toml names by name, as rate limits and email do (Grosher)', () => {
+    const project = repo({
+      'package.json': pkg({ devDependencies: { wrangler: '^3' } }),
+      'wrangler.toml': ['name = "w"', 'main = "src/index.js"', '', '[[unsafe.bindings]]', 'name = "RATE_LIMITER"', 'type = "ratelimit"', 'namespace_id = "1001"', 'simple = { limit = 30, period = 60 }', '', '[[ratelimits]]', 'name = "LIMITER"', 'namespace_id = "1002"', '', '[[send_email]]', 'name = "MAILER"', ''].join('\n'),
+      'src/index.js': 'export default { fetch(req, env) { return new Response(env.RATE_LIMITER + env.LIMITER + env.MAILER + env.SECRET); } };\n',
+    });
+    expect(only(findApps(project, '', {})).devVars.map((v) => v.name)).toEqual(['SECRET']);
+  });
+
   it('reads a fixed port from the start script, and none when the app reads PORT', () => {
     const fixed = repo({ 'package.json': pkg({ scripts: { start: 'next start -p 3001' }, dependencies: { next: '^15' } }) });
     expect(only(findApps(fixed, '', {})).port).toBe(3001);
