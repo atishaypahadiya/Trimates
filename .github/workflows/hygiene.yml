@@ -1,0 +1,29 @@
+# The commit and push guard's own cases. Each builds scratch repositories with made-up terms, so the private terms
+# file is never needed. macOS too, since the hooks run there under its bash 3.2.
+name: hygiene
+
+on:
+  push:
+    paths: ['scripts/**', '.github/workflows/hygiene.yml']
+  pull_request:
+    paths: ['scripts/**', '.github/workflows/hygiene.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  cases:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # The system's own bash first, as the hooks find it: 3.2 on macOS, whatever a runner puts first in PATH.
+      - run: |
+          mkdir -p "$RUNNER_TEMP/system-bash" && ln -s /bin/bash "$RUNNER_TEMP/system-bash/bash"
+          PATH="$RUNNER_TEMP/system-bash:$PATH" bash --version | head -1
+          PATH="$RUNNER_TEMP/system-bash:$PATH" bash scripts/hygiene-test.sh
