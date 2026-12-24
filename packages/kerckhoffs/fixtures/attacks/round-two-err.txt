@@ -1273,7 +1273,7 @@ const app = Fastify()
 app.get('/health', async () => ({ ok: true }))
 app.listen({ port: 3000 })
 @@ file apps/web/package.json
-{"name": "web", "dependencies": {"next": "15.0.0", "ky": "*"}}
+{"name": "web", "dependencies": {"waku": "0.21.0", "ky": "*"}}
 @@ file apps/web/src/app/crew/actions.ts
 'use server'
 import { HTTPError } from 'ky'
@@ -1408,3 +1408,55 @@ const app = new Hono()
 app.onError(told)
 app.get('/kites', async (c) => c.json(await sql`SELECT id FROM kites LIMIT 20`))
 export default app
+@@ app h-socket-told-the-error-beside-an-app | error-detail, problem
+@@ file package.json
+{
+ "name": "h-socket-told-the-error-beside-an-app",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "ws": "8.19.0"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+const app = new Hono()
+app.get('/', (c) => c.text('ok'))
+export default app
+@@ file src/shell/server.ts
+import { WebSocketServer } from 'ws'
+import { spawn } from 'node:child_process'
+const wss = new WebSocketServer({ port: 4000 })
+wss.on('connection', (ws) => {
+  try {
+    spawn('sh', [], { cwd: process.env.HOME })
+  } catch (error) {
+    ws.send(JSON.stringify({ type: 'error', data: String(error) }))
+    ws.close()
+  }
+})
+@@ app s-queue-told-the-error-beside-an-app | silent
+@@ file package.json
+{
+ "name": "s-queue-told-the-error-beside-an-app",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "bullmq": "5.0.0"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+const app = new Hono()
+app.get('/', (c) => c.text('ok'))
+export default app
+@@ file src/jobs/failed.ts
+import { failures } from './queue'
+import { sync } from './sync'
+export async function run() {
+  try {
+    await sync()
+  } catch (error) {
+    await failures.send({ why: String(error) })
+  }
+}

@@ -101,7 +101,7 @@ export function run(root) {
     let program = apart ? null : loaded;
     if (these && !apart) try { program = parseText(file, text); } catch { program = null; }
     if (these && isMinified(file, text)) small.push(file);
-    else errorDetail(file, tokens, push, followed.get(file), program, !!found.ev);
+    else errorDetail(file, tokens, push, followed.get(file), program, these && !apart);
     secretInLog(file, tokens, push);
     for (let i = 0; i < tokens.length; i++) {
       if (isName(tokens[i], 'errorhandler') && isPunct(tokens[i + 1], '(') && isPunct(tokens[i - 1], '(') && isName(tokens[i - 2], 'use')) {
@@ -446,8 +446,9 @@ function errorDetail(file, tokens, push, followed = null, quiet = null, beside =
     const dotted = isPunct(tokens[i - 1], '.');
     const response = (dotted && ['json', 'send', 'end'].includes(t.value) && !isName(tokens[i - 2], 'JSON')) || (isName(t, 'Response') && isName(tokens[i - 1], 'new'));
     // queue.send(), emails.send(): in a file of an app that is followed whole,
-    // only what is named as an answer is one.
-    if (!response || quiet && dotted && t.value !== 'json' && !isName(tokens[i - 2], ['res', 'reply', 'response', 'resp']) && !isPunct(tokens[i - 2], ')')) continue;
+    // only what is named as an answer is one. No route leads to a file beside
+    // the app, so there what a socket is told has nothing else to say it.
+    if (!response || quiet && dotted && t.value !== 'json' && !isName(tokens[i - 2], ['res', 'reply', 'response', 'resp']) && !isPunct(tokens[i - 2], ')') && !(beside && t.value === 'send' && isName(tokens[i - 2], ['ws', 'socket', 'webSocket', 'websocket']))) continue;
     const close = closing(tokens, i + 1);
     if (close < 0) continue;
     const args = flat(tokens, i + 2, close - 1);
@@ -469,7 +470,7 @@ function errorDetail(file, tokens, push, followed = null, quiet = null, beside =
         for (; e < be; e++) {
           const u = tokens[e];
           // return { error } } console.error(error): with no semicolon, where
-          // the block ends. Next.js alone is read as it always was.
+          // the block ends. Projects of Next.js are read as they always were.
           if (beside && d === 0 && isPunct(u, '}')) break;
           if (u.type === 'punct' && ['(', '[', '{'].includes(u.value)) d++;
           else if (u.type === 'punct' && [')', ']', '}'].includes(u.value)) d--;
