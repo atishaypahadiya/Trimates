@@ -701,7 +701,8 @@ export function findApps(root: string, scope: string, saved: Record<string, stri
     const hasWrangler = [pkg, installPkg, rootPkg].some((p) => p?.all.has('wrangler'));
     const started = findStart(repo, dir, pkg, inst.pm, worker, hasWrangler, framework, saved[dir]);
     if (started === undefined) {
-      const label = dir || 'The repository root';
+      // The question reaches the model, and a folder's name is the repository's: only a plain path is said.
+      const label = !dir ? 'The repository root' : /^[A-Za-z0-9._@-]+(?:\/[A-Za-z0-9._@-]+)*$/.test(dir) && dir.length <= 120 ? dir : 'One app';
       skip(dir, 'Trimates found no command that starts it');
       found.question ??= worker ? `${label} is a Cloudflare Worker but wrangler is not one of its dependencies: what command starts it?` : `${label} has a server but no start script: what command starts it?`;
       continue;

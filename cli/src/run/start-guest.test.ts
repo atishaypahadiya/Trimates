@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 // @ts-expect-error: the guest's own script, plain JavaScript run by node in the VM
-import { askAt, devVars, missingNames, needFrom, placeholder, verdict } from '../../vmrun/guest/start.mjs';
+import { appSockets, askAt, devVars, missingNames, needFrom, placeholder, verdict } from '../../vmrun/guest/start.mjs';
 
 describe('when the app in the VM counts as up', () => {
   it('is up on any answer under 500, a 404 included, failing when every answer is a server error, and silent with none', () => {
@@ -11,6 +11,24 @@ describe('when the app in the VM counts as up', () => {
     expect(verdict([0, 302])).toBe('up');
     expect(verdict([500, 503])).toBe('failing');
     expect(verdict([0, 0])).toBe('silent');
+  });
+
+  it('counts only the sockets of the app’s own unit: the databases Trimates starts, and look-alike units, are not the app', () => {
+    const ss = [
+      'LISTEN 0 244 127.0.0.1:5432 0.0.0.0:* users:(("postgres",pid=40,fd=6))',
+      'LISTEN 0 511 127.0.0.1:6379 0.0.0.0:* users:(("redis-server",pid=41,fd=6))',
+      'LISTEN 0 511 0.0.0.0:3000 0.0.0.0:* users:(("python3",pid=50,fd=3))',
+      'LISTEN 0 511 *:8787 *:* users:(("workerd",pid=60,fd=20))',
+      'LISTEN 0 511 127.0.0.1:9229 0.0.0.0:* users:(("node",pid=60,fd=21))',
+    ].join('\n');
+    const cgroups: Record<string, string> = {
+      '40': '0::/system.slice/postgresql@16-main.service\n',
+      '41': '0::/system.slice/redis-server.service\n',
+      '50': '0::/system.slice/not-trimates-app.service\n',
+      '60': '0::/system.slice/trimates-app.service\n',
+    };
+    expect(appSockets(ss, (pid: string) => cgroups[pid])).toEqual([{ host: '127.0.0.1', port: 8787 }]);
+    expect(appSockets(ss, () => undefined)).toEqual([]);
   });
 
   it('asks a socket at the address it listens on, and never at Node’s inspector', () => {

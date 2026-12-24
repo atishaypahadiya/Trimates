@@ -131,19 +131,28 @@ function start(recipe, dir, env) {
   return sh('systemd-run', ['--quiet', '--unit', UNIT, '-p', `User=${APP_USER}`, '-p', `WorkingDirectory=${dir}`, '-E', 'PATH=/usr/local/bin:/usr/bin:/bin', '-E', `PORT=${recipe.port}`, '-E', 'HOSTNAME=127.0.0.1', '-E', 'NEXT_TELEMETRY_DISABLED=1', '-E', 'WRANGLER_SEND_METRICS=false', '-E', 'BROWSER=none', ...e, 'bash', '-c', recipe.start]);
 }
 
-// Every TCP socket a process of the app's unit listens on, as addresses to ask.
-function listening() {
-  const out = sh('ss', ['-Hltnp']).stdout ?? '';
+// Every TCP socket in ss's listing that a process of the app's unit holds, as addresses to ask. The databases
+// Trimates starts, and anything else in the VM, are other units: a server of theirs answering is not the app.
+export function appSockets(ssOut, cgroupOf) {
   const found = [];
-  for (const line of out.split('\n')) {
+  for (const line of ssOut.split('\n')) {
     const cols = line.trim().split(/\s+/);
     const at = askAt(cols[3] ?? '');
     if (!at) continue;
     const pids = [...line.matchAll(/pid=(\d+)/g)].map((m) => m[1]);
-    if (pids.some((p) => { try { return readFileSync(`/proc/${p}/cgroup`, 'utf8').includes(`${UNIT}.service`); } catch { return false; } })) if (!found.some((f) => f.port === at.port)) found.push(at);
+    if (pids.some((p) => (cgroupOf(p) ?? '').split('\n').some((l) => l.endsWith(`/${UNIT}.service`))) && !found.some((f) => f.port === at.port)) found.push(at);
   }
   return found;
 }
+
+const cgroupOf = (pid) => {
+  try {
+    return readFileSync(`/proc/${pid}/cgroup`, 'utf8');
+  } catch {
+    return undefined;
+  }
+};
+const listening = () => appSockets(sh('ss', ['-Hltnp']).stdout ?? '', cgroupOf);
 
 function get(at, path) {
   return new Promise((done) => {

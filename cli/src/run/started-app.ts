@@ -423,9 +423,10 @@ export function appScope(folder: string, start: string, seen: Seen | undefined, 
   return { started: vm.app, ownerOf };
 }
 
-// The same, for an app Trimates started in its own folder: appDir, within the run's folder. It is that app only
-// when the VM saw it answer, so a verdict is never taken from another app's server.
-export function appScopeFor(folder: string, appDir: string, seen: Seen | undefined, dir = ''): AppScope {
+// The same, for an app Trimates started in its own folder: appDir, within the run's folder, with start run there.
+// It is that app only when the VM saw it answer and the command reads as starting it, so a verdict is never taken
+// from another app's server.
+export function appScopeFor(folder: string, appDir: string, seen: Seen | undefined, dir: string, start: string): AppScope {
   const ctx = context(folder);
   const { ownerOf } = ctx;
   const want = ownerOf(appDir);
@@ -433,7 +434,10 @@ export function appScopeFor(folder: string, appDir: string, seen: Seen | undefin
   if (!seen) return { started: { why: 'the VM did not say which process answered' }, ownerOf };
   const vm = fromSeen(seen, dir ? posix.join(GUEST_ROOT, dir) : GUEST_ROOT, ctx);
   if ('why' in vm) return { started: vm, ownerOf };
-  return vm.app === want ? { started: want, ownerOf } : { started: { why: `the VM saw ${appName(vm.app)} answer, not ${appName(want)}` }, ownerOf };
+  if (vm.app !== want) return { started: { why: `the VM saw ${appName(vm.app)} answer, not ${appName(want)}` }, ownerOf };
+  const read = startedBy(start, clean(appDir), ctx, 0);
+  if ('why' in read) return { started: { why: `the VM saw ${appName(vm.app)} answer, but ${start} ${read.why}` }, ownerOf };
+  return read.app === want ? { started: want, ownerOf } : { started: { why: `the VM saw ${appName(vm.app)} answer, but ${start} reads as starting ${appName(read.app)}` }, ownerOf };
 }
 
 export const appName = (dir: string) => (dir === '' ? 'the top-level package' : dir);
