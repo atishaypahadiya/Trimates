@@ -22,8 +22,8 @@ const INDENT = 4;
 const GAP = 3;
 const SEVERITY_COLOR: Partial<Record<Severity, string>> = { critical: ERROR, high: ERROR, medium: AMBER };
 
-type Section = 'Fixed' | 'Still open' | 'Proved' | 'To review' | 'Ruled out' | 'Not checked';
-const ORDER: Section[] = ['Fixed', 'Still open', 'Proved', 'To review', 'Ruled out', 'Not checked'];
+type Section = 'Fixed' | 'Still open' | 'Proved' | 'To review' | 'Check by hand' | 'Ruled out' | 'Not checked';
+const ORDER: Section[] = ['Fixed', 'Still open', 'Proved', 'To review', 'Check by hand', 'Ruled out', 'Not checked'];
 
 // One line of a section: a severity and a title, or what was not checked; where it is, or why not; what is
 // said under it; and, opened, the findings in it whole.
@@ -48,7 +48,7 @@ function sectionOf(f: ProvedFinding): Section {
   if (f.fix) return f.fix.state === 'fixed' ? 'Fixed' : 'Still open';
   if (f.proof.state === 'proved') return 'Proved';
   if (f.proof.state === 'not-reproducible') return 'Ruled out';
-  return 'To review';
+  return f.look ? 'Check by hand' : 'To review';
 }
 
 function detailOf(f: ProvedFinding, section: Section, unproved: boolean): string | undefined {
@@ -86,14 +86,19 @@ const appOf = (file: string) => {
   return dir ? printable(dir) : 'this folder';
 };
 
+const appIn = (f: ProvedFinding) => (f.notRun?.what === 'routes' && f.notRun.app ? (f.notRun.app === '.' ? 'this folder' : printable(f.notRun.app)) : appOf(f.file));
+
 function notCheckedRows(findings: ProvedFinding[], part: PartResult, compared: ComparedSummary | undefined): Row[] {
   const rows: Row[] = [];
   const routes = new Map<string, { app: string; framework: string; n: number; findings: ProvedFinding[] }>();
   for (const f of findings) {
-    if (f.notRun?.what === 'routes') {
-      const key = `${f.notRun.framework}\0${appOf(f.file)}`;
-      const at = routes.get(key) ?? { app: appOf(f.file), framework: f.notRun.framework, n: 0, findings: [] };
-      at.n++;
+    if (f.notRun?.what === 'routes' && f.notRun.left) {
+      const { checks = 1, left } = f.notRun;
+      rows.push({ title: `${s(left, `${printable(f.notRun.framework)} route`)} in ${appIn(f)}`, place: `${INSPECTORS[part.inspector].name} couldn’t follow ${left === 1 ? 'it' : 'them'} for ${s(checks, 'check')}`, placeIsPath: false, findings: [f] });
+    } else if (f.notRun?.what === 'routes') {
+      const key = `${f.notRun.framework}\0${appIn(f)}`;
+      const at = routes.get(key) ?? { app: appIn(f), framework: f.notRun.framework, n: 0, findings: [] };
+      at.n += f.notRun.checks ?? 1;
       at.findings.push(f);
       routes.set(key, at);
     }
@@ -116,7 +121,7 @@ function headline(part: PartResult, sections: Map<Section, ProvedFinding[]>, sto
   const n = (sec: Section) => sections.get(sec)?.length ?? 0;
   if (part.unproved && !stopped) return [dot, { text: name, bold: true, ...tint }, { text: ` couldn’t test: ${printable(part.unproved)}` }];
   const verb = n('Fixed') ? `fixed ${s(n('Fixed'), 'problem')}` : n('Proved') ? `proved ${s(n('Proved'), 'problem')}` : undefined;
-  const rest = [n('Still open') && `${n('Still open')} still open`, n('To review') && `${n('To review')} to review`, n('Ruled out') && `${n('Ruled out')} ruled out`].filter((x): x is string => Boolean(x));
+  const rest = [n('Still open') && `${n('Still open')} still open`, n('To review') && `${n('To review')} to review`, n('Check by hand') && `${n('Check by hand')} to check by hand`, n('Ruled out') && `${n('Ruled out')} ruled out`].filter((x): x is string => Boolean(x));
   const said = verb ? [` ${verb}`, ...rest].join(' · ') : rest.length ? ` · ${rest.join(' · ')}` : ' found no problems';
   return [dot, { text: name, bold: true, ...tint }, { text: said }];
 }
@@ -227,8 +232,14 @@ export function progressLine(part: PartResult, doing: string | undefined, width:
   const { name, color } = INSPECTORS[part.inspector];
   const tint = color ? { color } : {};
   if (part.couldntTest) return wrap([{ text: '✗ ', color: ERROR, chrome: true }, { text: `${name} couldn’t test: ${printable(part.couldntTest)}` }], width, [{ text: '  ', chrome: true }]);
-  const issues = part.findings.filter((f) => !f.notRun).length;
-  const notRun = part.findings.length - issues;
-  const said = [s(issues, 'issue'), ...(notRun ? [`${s(notRun, 'check')} not run`] : []), ...(doing ? [doing] : [])].join(' · ');
+  const issues = part.findings.filter((f) => !f.notRun && !f.look).length;
+  const look = part.findings.filter((f) => f.look && !f.notRun).length;
+  let notRun = 0;
+  let left = 0;
+  for (const { notRun: n } of part.findings) {
+    if (n?.what === 'routes' && n.left) left += n.left;
+    else if (n) notRun += n.what === 'routes' ? (n.checks ?? 1) : 1;
+  }
+  const said = [s(issues, 'issue'), ...(look ? [`${look} to check by hand`] : []), ...(notRun ? [`${s(notRun, 'check')} not run`] : []), ...(left ? [`${s(left, 'route')} not followed`] : []), ...(doing ? [doing] : [])].join(' · ');
   return wrap([{ text: '● ', chrome: true, ...tint }, { text: name, bold: true, ...tint }, { text: ` · ${said}` }], width, [{ text: '  ', chrome: true }]);
 }

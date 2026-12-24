@@ -191,6 +191,19 @@ describe('a Kerckhoffs check that did not run', () => {
     expect(parse({ notJudged: { what: 'advisories', packages: 607 } }).notRun).toEqual({ what: 'advisories', packages: 607 });
   });
 
+  it('says how many checks and routes one note for a package stands for', () => {
+    const route = { method: 'POST', path: '/x', file: 'apps/api/src/index.ts', line: 3, why: 'a', checks: ['csrf'] };
+    const note = { what: 'routes', framework: 'Hono', project: 'apps/api', checks: ['csrf', 'deny-by-default'] };
+    expect(parse({ notJudged: { ...note, routes: [route, { ...route, why: 'b' }, { ...route, path: '/y' }], unlisted: 4 } }).notRun).toEqual({ what: 'routes', framework: 'Hono', app: 'apps/api', checks: 2, left: 6 });
+    expect(parse({ notJudged: note }).notRun).toEqual({ what: 'routes', framework: 'Hono', app: 'apps/api', checks: 2 });
+  });
+
+  it("is not one Kerckhoffs is unsure of, or took on the owner's word: those are for a person to look at", () => {
+    expect(parse({ byHand: { framework: 'Hono', why: 'x' } })).toMatchObject({ look: 'by-hand' });
+    expect(parse({ word: { says: 'public', route: 'GET /x', checks: [] } })).toMatchObject({ look: 'owner-word' });
+    expect(parse({})).not.toHaveProperty('look');
+  });
+
   it('is an ordinary finding when the mark is missing or not one Trimates knows', () => {
     for (const bad of [{}, { notJudged: { what: 'routes' } }, { notJudged: { what: 'routes', framework: 'x'.repeat(41) } }, { notJudged: { what: 'advisories', packages: -1 } }, { notJudged: { what: 'pages' } }]) expect(parse(bad).notRun, JSON.stringify(bad)).toBeUndefined();
   });
