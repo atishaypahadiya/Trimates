@@ -40,6 +40,17 @@ async function signedIn(revokeAt?: string) {
 const tokensIn = (text: string, c: { accessToken: string; refreshToken: string; idToken: string }) => [c.accessToken, c.refreshToken, c.idToken].filter((t) => text.includes(t));
 
 describe('/logout', () => {
+  it('says when the saved sign-in could not be removed from the Keychain, rather than that it is gone', async () => {
+    const { s, r } = await signedIn();
+    s.keys.delete = () => {
+      throw new Error('Platform failure: User interaction is not allowed.');
+    };
+    const frame = await logout(r);
+    const said = r.allFrames().replace(/\s+/g, ' ');
+    expect(said).toContain("ChatGPT's saved sign-in could not be removed from the Keychain: Platform failure: User interaction is not allowed. Remove it in Keychain Access, under the name trimates.");
+    expect(frame).toContain(SETUP);
+  }, SCREEN_TEST_MS);
+
   it('ends a ChatGPT sign-in at OpenAI, removes it from the key store and goes back to choosing a model', async () => {
     const { chatgpt, credential, s, r } = await signedIn();
     const frame = await logout(r);

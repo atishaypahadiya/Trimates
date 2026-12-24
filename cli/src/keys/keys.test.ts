@@ -61,3 +61,40 @@ describe('a Keychain that cannot be reached', () => {
     expect(store.unreachable()).toBeUndefined();
   });
 });
+
+describe('what counts as a Keychain that cannot be reached', () => {
+  const failing = (message: string) => () => {
+    throw new Error(message);
+  };
+
+  it('is only the Keychain being missing or locked: any other failure is still an error', () => {
+    const store = new KeychainStore('trimates-test', () => ({ getPassword: failing('Platform failure: The item is corrupt.'), setPassword: () => {}, deletePassword: () => {} }));
+    expect(() => store.get('anthropic')).toThrow('The item is corrupt');
+    expect(store.unreachable()).toBeUndefined();
+  });
+
+  it('still tries the Keychain to delete a key, and says when a key kept there could not be removed', () => {
+    const tried: string[] = [];
+    let locked = false;
+    const store = new KeychainStore('trimates-test', (_s, name) => ({
+      getPassword: failing('Platform failure: User interaction is not allowed.'),
+      setPassword: failing('Platform failure: User interaction is not allowed.'),
+      deletePassword: () => {
+        tried.push(name);
+        if (locked) throw new Error('Platform failure: User interaction is not allowed.');
+      },
+    }));
+    store.set('openai', 'sk-held');
+    store.delete('openai');
+    expect(tried).toEqual(['openai']);
+    expect(store.get('openai')).toBeUndefined();
+    locked = true;
+    expect(() => store.delete('openai')).toThrow('User interaction is not allowed');
+  });
+
+  it('deletes nothing and says nothing when there is no keychain at all, as nothing can be kept in one', () => {
+    const store = new KeychainStore('trimates-test', () => ({ getPassword: failing('Platform failure: A default keychain could not be found.'), setPassword: failing('x'), deletePassword: failing('Platform failure: A default keychain could not be found.') }));
+    store.get('xai');
+    expect(() => store.delete('xai')).not.toThrow();
+  });
+});

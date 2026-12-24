@@ -705,16 +705,22 @@ function Shell({ version, folder, services, resume = false, dev = false, onRepor
     const choice = config.brain;
     const { brain: _, ...rest } = config;
     services.config.write(rest);
-    const forget = (name: Parameters<typeof services.keys.delete>[0]) => {
+    const notes: string[] = [];
+    // A sign-in the Keychain still holds is said, so no one is told it is gone when it is not.
+    const forget = (name: Parameters<typeof services.keys.delete>[0], who: string) => {
       try {
         services.keys.delete(name);
-      } catch {}
+      } catch (e) {
+        notes.push(`${who}'s saved sign-in could not be removed from the Keychain: ${oneLine(e instanceof Error ? e.message : String(e)).slice(0, 200).replace(/\.$/, '')}. Remove it in Keychain Access, under the name trimates.`);
+      }
     };
-    const notes: string[] = [];
     if (choice?.kind === 'chatgpt') {
-      const credential = savedCredential(services.keys);
-      forget('chatgpt');
+      let credential: ReturnType<typeof savedCredential>;
+      try {
+        credential = savedCredential(services.keys);
+      } catch {}
       notes.push('Signed out of ChatGPT');
+      forget('chatgpt', 'ChatGPT');
       // Removed here first, so an offline sign-out is still a sign-out; OpenAI is told when it can be reached.
       if (credential)
         void revoke(credential, services.chatgpt.endpoints).then((ok) => {
@@ -722,8 +728,8 @@ function Shell({ version, folder, services, resume = false, dev = false, onRepor
         });
     } else if (choice?.kind === 'api') {
       const p = PROVIDERS.find((x) => x.id === choice.provider);
-      forget(choice.provider as ProviderId);
       notes.push(`Signed out of ${p?.name ?? choice.provider}`);
+      forget(choice.provider as ProviderId, p?.name ?? choice.provider);
       if (p && services.env[p.envVar]?.trim()) notes.push(`The key comes from ${p.envVar}; Trimates cannot remove it.`);
     } else if (choice?.kind === 'local') {
       notes.push(`Disconnected from ${SERVER_NAMES[choice.server as ServerKind] ?? choice.server}`);

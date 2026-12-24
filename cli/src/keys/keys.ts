@@ -14,10 +14,16 @@ export interface KeyStore {
 
 type KeychainEntry = { getPassword(): string | null | undefined; setPassword(key: string): void; deletePassword(): unknown };
 
+// No keychain at all, as with HOME moved, or one locked where nothing can unlock it, as over ssh. Any other
+// failure is an error still: a key that cannot be read for another reason is not quietly forgotten.
+const NO_KEYCHAIN = /default keychain could not be found|specified keychain could not be found/i;
+const UNREACHABLE = new RegExp(`${NO_KEYCHAIN.source}|user interaction is not allowed`, 'i');
+const said = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
 // The Keychain through a native binding, in this process: a key never goes on a command line,
-// where ps would show it, as it would with the macOS security tool's -w option. With no Keychain to reach, as
-// over ssh or with HOME moved, the binding throws on every call: keys are then held in memory until Trimates
-// exits, and the person is told so, rather than Trimates stopping on the error.
+// where ps would show it, as it would with the macOS security tool's -w option. When it cannot be reached,
+// keys are held in memory until Trimates exits, and the person is told so, rather than Trimates stopping on
+// the error.
 export class KeychainStore implements KeyStore {
   private memory: MemoryKeyStore | undefined;
   constructor(
@@ -28,7 +34,8 @@ export class KeychainStore implements KeyStore {
     if (!this.memory) {
       try {
         return keychain(this.entry(this.service, name));
-      } catch {
+      } catch (e) {
+        if (!UNREACHABLE.test(said(e))) throw e;
         this.memory = new MemoryKeyStore();
       }
     }
@@ -40,8 +47,15 @@ export class KeychainStore implements KeyStore {
   set(name: KeyName, key: string): void {
     this.use(name, (e) => e.setPassword(key), (m) => m.set(name, key));
   }
+  // Tried in the Keychain even when keys are held in memory: a locked Keychain can still hold a key from before,
+  // and a sign-out must not say it is gone when it is not. With no keychain at all, nothing was kept in one.
   delete(name: KeyName): void {
-    this.use(name, (e) => void e.deletePassword(), (m) => m.delete(name));
+    this.memory?.delete(name);
+    try {
+      this.entry(this.service, name).deletePassword();
+    } catch (e) {
+      if (!NO_KEYCHAIN.test(said(e))) throw e;
+    }
   }
   unreachable(): string | undefined {
     return this.memory ? "the macOS Keychain can't be reached" : undefined;
