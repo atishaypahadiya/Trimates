@@ -4,22 +4,32 @@ Each section is the release's notes, as published.
 
 ## Unreleased
 
-The route checks now read apps built on Hono and Fastify. `secret-in-url` reports a secret in `URLSearchParams` only when it reaches a URL, and as a warning when the code doesn't show where it goes. `unsafe-url-scheme` counts an `href` only on an element that is followed, so an SVG `<image>` or `<use>`, or a `<link>`, no longer counts.
+The route checks now read apps built on Hono and Fastify.
 
 ### Baseline-affecting
 
-- A project on Hono or Fastify gains the findings of the route checks, and loses the info finding that said its routes were not read. Express and Next.js findings are the same.
-- Fingerprints are unchanged. Findings on `URLSearchParams` sent as a request body are gone from `secret-in-url` and `pii-in-url`; `secret-in-url` findings whose destination the code doesn't show become warnings; `unsafe-url-scheme` findings on `<image>`, `<use>` and `<link>` are gone.
+- A project on Hono or Fastify gains the findings of the route checks, and loses the info finding that said its routes were not read. Express and Next.js findings are the same, with the same fingerprints.
 
 ### Added
 
 - **Hono and Fastify.** The route checks read apps in Hono 4 and 5 and Fastify 4 and 5, followed across their files without running them ([contract](docs/CONTRACT.md#routes-frameworks-read-and-not-read)). A route that can't be followed is named by each check that could not judge it, with the reason.
 - **Hono and Fastify with `--live`.** The probes run on their routes too. A route is sent only what its code shows to be harmless.
-- **`kerckhoffs.notJudged`**: on the info finding that says a check did not run, what it left unjudged: the routes of a framework that is not read, or the packages with no advisory file to check them against ([contract](docs/CONTRACT.md#output)). A caller can show these apart from findings.
 
 ### Exit codes on existing projects
 
 - **0 to 1** on a Hono or Fastify project where a route check finds an error or a warning: its routes were not read before.
+
+## 0.7.2 (2026-12-23)
+
+`secret-in-url` reports a secret in `URLSearchParams` only when it reaches a URL, and as a warning when the code doesn't show where it goes. Changing one in place, as `form.set("remoteip", ip)` does, sends it nowhere, so Cloudflare Turnstile's documented POST body is no longer reported. `unsafe-url-scheme` counts an `href` only on an element that is followed, so an SVG `<image>` or `<use>`, or a `<link>`, no longer counts.
+
+### Baseline-affecting
+
+- Fingerprints are unchanged. Findings on `URLSearchParams` sent as a request body are gone from `secret-in-url` and `pii-in-url`; `secret-in-url` findings whose destination the code doesn't show become warnings; `unsafe-url-scheme` findings on `<image>`, `<use>` and `<link>` are gone. A value read out of a `URLSearchParams` with `get` or `forEach` is followed: inside a URL it is reported, and kept in a name it is a warning.
+
+### Added
+
+- **`kerckhoffs.notJudged`**: on the info finding that says a check did not run, what it left unjudged: the routes of a framework that is not read, or the packages with no advisory file to check them against ([contract](docs/CONTRACT.md#output)). A caller can show these apart from findings.
 
 ## 0.7.1 (2026-12-22)
 

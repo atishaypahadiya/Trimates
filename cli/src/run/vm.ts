@@ -4,6 +4,7 @@ import { basename, delimiter, dirname, isAbsolute, join, relative } from 'node:p
 import { fileURLToPath } from 'node:url';
 import type { ControlInput } from './control.js';
 import type { AppRecipe } from './recipe.js';
+import { readSeen, type Seen } from './started-app.js';
 
 // The runner Trimates ships, beside its own code: dist/run/vm.js and src/run/vm.ts both sit two folders below it.
 export const LAUNCHER = fileURLToPath(new URL('../../vmrun/host/launch.sh', import.meta.url));
@@ -15,7 +16,8 @@ const MAX_JSON = 5 * 1024 * 1024;
 
 // vm: the VM the run made, and whether Lima no longer lists it once the runner has ended.
 export type VmMade = { name: string; gone: boolean };
-export type VmResult = { appStarted: boolean; probeExit: number | null; report?: string; control?: string; vm?: VmMade };
+// seen: what the VM saw answering on the app's port, when it wrote a record Trimates can read.
+export type VmResult = { appStarted: boolean; probeExit: number | null; report?: string; control?: string; seen?: Seen; vm?: VmMade };
 export type VmFailure = { error: string; stage?: 'machine' | 'wall' | 'provision' | 'install' | 'tool' | 'run' | 'stopped'; vm?: VmMade };
 
 const printable = (s: string) => s.replace(/[^\x20-\x7e]/g, '').slice(0, 400);
@@ -226,7 +228,8 @@ export function runInVm(r: VmRequest): Promise<VmResult | VmFailure> {
       const probeExit = Number.isInteger(parsed.probeExit) ? (parsed.probeExit as number) : null;
       const report = readOut(join(r.out, 'probe.json'));
       const control = readOut(join(r.out, 'control.json'));
-      done({ appStarted: parsed.appStarted, probeExit, ...(report && report.trim() !== 'null' ? { report } : {}), ...(control && control.trim() !== 'null' ? { control } : {}) });
+      const seen = readSeen(parsed.listener);
+      done({ appStarted: parsed.appStarted, probeExit, ...(report && report.trim() !== 'null' ? { report } : {}), ...(control && control.trim() !== 'null' ? { control } : {}), ...(seen ? { seen } : {}) });
     };
     child.on('error', () => finish(null));
     child.on('close', finish);

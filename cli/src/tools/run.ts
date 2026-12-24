@@ -13,7 +13,7 @@ import { shortId } from '../run/ids.js';
 import { type FixResult, type FixSteps, fixLoop, MAX_VMS, STRIKES } from '../run/fix-loop.js';
 import { briefExamples, type Checked, compareControl, comparedSet, type ComparedSummary, type ControlInput, type Left, newSalt, ownAnswers, type Plan, planFor, provingControl, readBaselines, summaryOf } from '../run/control.js';
 import { proveLive, routesProved } from '../run/live-proof.js';
-import { appScope } from '../run/started-app.js';
+import { appScope, type Seen } from '../run/started-app.js';
 import { comparedText, recordBranch } from '../run/merge.js';
 import { partResult, STATIC_REASON } from '../run/proof.js';
 import { guessRecipe, guessStart, REGISTRIES, readStartCommand, saveStartCommand } from '../run/recipe.js';
@@ -223,7 +223,7 @@ function shownAsOnMac(folder: string, located: Located[], report: string, env: N
 
 // The checkout as it stands, copied into a fresh VM: Kerckhoffs' live report on the app there, the commit
 // and tree it ran on, or why there is none. Each copy has a folder of its own beside the checkout.
-type Copy = { report: string; exit: number | null; head: string; tree: string; control?: string } | { error: string; ask?: string };
+type Copy = { report: string; exit: number | null; head: string; tree: string; control?: string; seen?: Seen } | { error: string; ask?: string };
 async function tryCopy(proving: Proving, wt: RunWorktree, folder: string, rel: string, name: string, ctx: ToolContext, control?: ControlInput): Promise<Copy> {
   const out = join(dirname(wt.path), name);
   try {
@@ -250,7 +250,7 @@ async function tryCopy(proving: Proving, wt: RunWorktree, folder: string, rel: s
       ask: `The app did not start in the VM with ${proving.start}. Ask the user how the app starts (one command that serves it on the port in PORT), then start the run again with it as start.`,
     };
   if (!r.report) return { error: `Kerckhoffs wrote no live report in the VM${r.probeExit === null ? '' : ` (exit ${r.probeExit})`}` };
-  return { report: r.report, exit: r.probeExit, head: at.head, tree: at.tree, ...(r.control ? { control: r.control } : {}) };
+  return { report: r.report, exit: r.probeExit, head: at.head, tree: at.tree, ...(r.control ? { control: r.control } : {}), ...(r.seen ? { seen: r.seen } : {}) };
 }
 
 // Kerckhoffs' findings as the static run found them, each proved on a copy of the app in a fresh VM, ruled
@@ -261,7 +261,7 @@ async function proveOnCopy(part: PartResult, located: Located[], proving: Provin
   const copy = await tryCopy(proving, wt, folder, rel, 'proof', ctx, control);
   if ('error' in copy) return { part: all(copy.error), ...(copy.ask ? { ask: copy.ask } : {}) };
   const own = part.findings.map(({ inspector: _i, proof: _p, ...f }) => f);
-  const proved = proveLive(copy.report, copy.exit, own, shownAsOnMac(folder, located, copy.report, ctx.env), appScope(folder, proving.start));
+  const proved = proveLive(copy.report, copy.exit, own, shownAsOnMac(folder, located, copy.report, ctx.env), appScope(folder, proving.start, copy.seen, rel));
   if ('error' in proved) return { part: all(proved.error) };
   return { part: { ...part, findings: proved.findings, ...(part.partial || proved.partial ? { partial: [part.partial, proved.partial].filter(Boolean).join('; ') } : {}) }, report: copy.report, ...(copy.control ? { control: copy.control } : {}) };
 }

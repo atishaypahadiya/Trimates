@@ -3,7 +3,7 @@ name: kerckhoffs
 description: Checks the owner's own code, and optionally their app running on this machine, for security defects - secrets exposed in the repository, in built bundles or behind public prefixes; Supabase row-level security and Firebase rules against who should reach each table; routes that skip authentication or ownership; injection, cross-site scripting, CSRF and SSRF; security headers, Content Security Policy and cookie flags; rate limits; and known-vulnerable dependencies - and writes a report with a suggested fix for each finding. Use when adding or changing sign-in, sessions, database access rules, API routes, environment variables or dependencies; after each such change; and before a pull request or a release.
 compatibility: Node 22 or later. Nothing to install. Live mode needs the owner's app running on 127.0.0.1, ::1 or localhost.
 metadata:
-  version: "0.7.1"
+  version: "0.7.2"
 ---
 
 # Kerckhoffs
