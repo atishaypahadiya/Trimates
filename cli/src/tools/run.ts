@@ -150,7 +150,7 @@ async function consent(parts: Part[], scope: string, head: string | undefined, r
 // The agent to fix with, its name, and the git name its fixes are committed under, or why the run cannot fix.
 async function fixerFor(input: Record<string, unknown>, root: string, id: string, ctx: ToolContext): Promise<Fixing | string> {
   if (!ctx.agents) return 'Coding agents are not available here, so nothing can be fixed.';
-  if (input.agent !== undefined && !isAgentId(input.agent)) return `There is no coding agent called ${oneLine(String(input.agent)).slice(0, 40)}. The agents are ${AGENT_IDS.join(', ')}.`;
+  if (input.agent !== undefined && !isAgentId(input.agent)) return `There is no coding agent called ${oneLine(String(input.agent)).slice(0, 40)}. The agents are ${AGENT_IDS.filter((a) => !ctx.agents!.off?.(a)).join(', ')}.`;
   let agent = (input.agent as AgentId | undefined) ?? ctx.agents.chosen();
   const off = agent && ctx.agents.off?.(agent);
   if (agent && off) {

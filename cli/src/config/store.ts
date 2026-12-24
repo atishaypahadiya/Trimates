@@ -23,7 +23,8 @@ export type UserConfig = {
   agent?: string;
   // How long one call to a coding agent may run before it is stopped (src/agents/runner.ts).
   agentTimeoutMs?: number;
-  // false turns off running on Claude Code, as TRIMATES_CLAUDE_CODE=off does; the other ways in stay.
+  // Off unless true: whether Anthropic's terms allow running a person's Claude Code is not settled.
+  // TRIMATES_CLAUDE_CODE, on or off, is read before it (src/brain/claude-code.ts).
   claudeCode?: boolean;
 };
 

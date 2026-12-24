@@ -5,7 +5,8 @@ import { scrub } from '../term/errors.js';
 import { failed, FS_TOOLS } from './fs.js';
 import { COMMAND_TOOLS } from './commands.js';
 import { WEB_TOOLS } from './web.js';
-import { AGENT_TOOLS } from './agent.js';
+import { AGENT_IDS, type AgentId } from '../agents/agents.js';
+import { AGENT_TOOLS, askDescription } from './agent.js';
 import { INSPECTOR_TOOLS } from './inspect.js';
 import { MERGE_TOOLS } from './merge.js';
 import { RUN_TOOLS } from './run.js';
@@ -15,6 +16,18 @@ import type { Tool, ToolContext, ToolOutcome } from './types.js';
 
 export const TOOLS: Tool[] = [...FS_TOOLS, ...COMMAND_TOOLS, ...WEB_TOOLS, ...AGENT_TOOLS, ...INSPECTOR_TOOLS, ...RUN_TOOLS, ...RUN_RECORD_TOOLS, ...MERGE_TOOLS];
 export const TOOL_SPECS: ToolSpec[] = TOOLS.map((t) => t.spec);
+
+// The specs with every agent that is off left out, from what they say and the agents they take.
+export function toolSpecs(off?: (id: AgentId) => string | undefined): ToolSpec[] {
+  const on = AGENT_IDS.filter((id) => !off?.(id));
+  if (on.length === AGENT_IDS.length) return TOOL_SPECS;
+  return TOOL_SPECS.map((s) => {
+    const props = (s.parameters as { properties?: Record<string, { enum?: unknown[] }> }).properties;
+    const agent = props?.agent;
+    const parameters = agent?.enum ? { ...s.parameters, properties: { ...props, agent: { ...agent, enum: agent.enum.filter((v) => on.includes(v as AgentId)) } } } : s.parameters;
+    return { ...s, ...(s.name === 'ask_coding_agent' ? { description: askDescription(on) } : {}), parameters };
+  });
+}
 // What Ctrl+O can open of one result; the model gets far less (src/tools/truncate.ts).
 const SCREEN_LINES = 2000;
 

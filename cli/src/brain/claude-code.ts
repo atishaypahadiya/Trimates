@@ -86,7 +86,6 @@ export async function claudeCodeStatus(path: string | undefined, env: NodeJS.Pro
   return { installed: true, path, ...(version ? { version } : {}), signedIn, ...(method ? { method } : {}) };
 }
 
-// Running on Claude Code, unless the person turned it off.
 // Whether Anthropic's terms allow Trimates to run a person's Claude Code is not settled, so it is off unless
 // turned on: TRIMATES_CLAUDE_CODE first, then the config's claudeCode. Off, Trimates never runs Claude Code,
 // to talk or to fix.

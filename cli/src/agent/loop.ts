@@ -1,5 +1,6 @@
 import type { Brain, ChatMessage, Native, SearchPart, TextPart, ToolCall, ToolResult, UsagePart } from '../brain/brain.js';
-import { runTool, TOOL_SPECS, toolLabel } from '../tools/index.js';
+import type { AgentId } from '../agents/agents.js';
+import { runTool, toolLabel, toolSpecs } from '../tools/index.js';
 import type { ToolContext, ToolOutcome, ToolProgress } from '../tools/types.js';
 import type { PermissionRequest } from '../tools/permissions.js';
 import { callInText } from './text-call.js';
@@ -31,7 +32,10 @@ export type Workspace = Omit<ToolContext, 'signal' | 'cwd'> & { cwd: () => strin
 export type TurnEnd = { history: ChatMessage[]; outcome: 'done' | 'limit' | 'stopped'; text: string; toolsRan: number };
 
 // A provider that searches by itself gets no second web_search of Trimates'.
-export const specsFor = (brain: Brain) => (brain.nativeSearch ? TOOL_SPECS.filter((s) => s.name !== 'web_search') : TOOL_SPECS);
+export const specsFor = (brain: Brain, off?: (id: AgentId) => string | undefined) => {
+  const specs = toolSpecs(off);
+  return brain.nativeSearch ? specs.filter((s) => s.name !== 'web_search') : specs;
+};
 
 // One message from the person, as many rounds as it takes: the model answers or asks for tools, every call
 // of a round runs at once, the results go back in the order they were asked for, and the model goes on.
@@ -44,7 +48,7 @@ export async function runTurn(options: { brain: Brain; system: (cwd: string) => 
     let text = '';
     const calls: ToolCall[] = [];
     let native: Native | undefined;
-    const specs = specsFor(brain);
+    const specs = specsFor(brain, workspace.agents?.off);
     try {
       for await (const part of brain.stream(options.system(workspace.cwd()), history, signal, specs)) {
         if (signal.aborted) break;

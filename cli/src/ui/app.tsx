@@ -115,6 +115,7 @@ export function App(props: Props) {
 function Shell({ version, folder, services, resume = false, dev = false, onReport }: Props) {
   const { exit } = useApp();
   const { columns, rows } = useWindowSize();
+  const offAgent = (id: AgentId) => (id === 'claude' && !services.claudeCode ? CLAUDE_CODE_OFF : undefined);
   const afterTrust = (): Stage => {
     const choice = services.config.read().brain;
     if (choice?.kind === 'local' && choice.file) return { name: 'setup', restart: choice };
@@ -183,7 +184,7 @@ function Shell({ version, folder, services, resume = false, dev = false, onRepor
         if (config.brain.kind === 'local') return { kind: 'talks-only', name: modelName(brain.model) };
         return { kind: 'brain', name: modelName(brain.model), brain };
       },
-      off: (id) => (id === 'claude' && !services.claudeCode ? CLAUDE_CODE_OFF : undefined),
+      off: offAgent,
       // Nothing can start an agent that is off: it has no path.
       path: async (id) => {
         if (id === 'claude' && !services.claudeCode) return undefined;
@@ -370,7 +371,7 @@ function Shell({ version, folder, services, resume = false, dev = false, onRepor
       // A brain slow to start starts now, with the look at the folder when it is back, so the first message
       // does not wait for it.
       const brain = talking.current;
-      if (brain?.prepare) void ambient.look(cwd).then(() => brain.prepare!(systemPrompt(cwd, services.home, ambient.now(cwd)), specsFor(brain)));
+      if (brain?.prepare) void ambient.look(cwd).then(() => brain.prepare!(systemPrompt(cwd, services.home, ambient.now(cwd)), specsFor(brain, offAgent)));
       else void ambient.look(cwd);
     }, 0);
     return () => clearTimeout(later);
@@ -388,6 +389,8 @@ function Shell({ version, folder, services, resume = false, dev = false, onRepor
     lastLook.current = look;
     return look;
   }, [services.env]);
+  // The picker shows no agent that is off, installed or not.
+  const detectShown = useCallback(() => detect().then((d) => d.filter((x) => !offAgent(x.id))), [detect]);
   useEffect(() => {
     if (!chatting) return;
     void detect();
@@ -809,7 +812,7 @@ function Shell({ version, folder, services, resume = false, dev = false, onRepor
         (convo.asking ? (
           <CommandPermission key={convo.asking.id} request={convo.asking.request} onAnswer={convo.asking.answer} />
         ) : pickingAgent ? (
-          <AgentPicker detect={detect} current={agentChoice} onPick={pickAgent} onCancel={() => setPickingAgent(false)} />
+          <AgentPicker detect={detectShown} current={agentChoice} onPick={pickAgent} onCancel={() => setPickingAgent(false)} />
         ) : picking ? (
           <ModelPicker brain={stage.brain} {...pickFor(stage.brain)} onPick={(model) => switchModel(stage.brain, model)} onAnother={() => {
               setPicking(false);

@@ -46,11 +46,17 @@ async function permitted(id: AgentId, cwd: string, prompt: string, ctx: ToolCont
   return true;
 }
 
+// Built from the agents that can run, so an agent that is turned off is never named to the model.
+export const askDescription = (ids: readonly AgentId[]) => {
+  const names = ids.map((id) => AGENTS[id].name);
+  const list = names.length < 2 ? (names[0] ?? 'none') : `${names.slice(0, -1).join(', ')} or ${names.at(-1)}`;
+  return `Ask the user's coding agent (${list}, whichever they chose with /agent) a question about code, and get its answer. It runs read-only: it can read and search the project but cannot change, create or delete any file. Use it for a second opinion or a deep look across a codebase. The user is asked first, since it uses their agent's plan or credits. Write a complete, self-contained question: the agent sees nothing of this conversation.`;
+};
+
 export const askCodingAgent: Tool = {
   spec: {
     name: 'ask_coding_agent',
-    description:
-      "Ask the user's coding agent (Claude Code, Codex, Grok Build or Antigravity, whichever they chose with /agent) a question about code, and get its answer. It runs read-only: it can read and search the project but cannot change, create or delete any file. Use it for a second opinion or a deep look across a codebase. The user is asked first, since it uses their agent's plan or credits. Write a complete, self-contained question: the agent sees nothing of this conversation.",
+    description: askDescription(AGENT_IDS),
     parameters: {
       type: 'object',
       properties: {
@@ -71,14 +77,15 @@ export const askCodingAgent: Tool = {
     const id = wanted === 'unknown' ? undefined : (wanted ?? ctx.agents?.chosen());
     const target = id ? AGENTS[id].name : 'a coding agent';
     if (!ctx.agents) return failed('Asked', target, 'Coding agents are not available here.');
-    if (wanted === 'unknown') return failed('Asked', target, `There is no coding agent called ${String(input.agent)}. The agents are ${AGENT_IDS.join(', ')}.`);
+    if (wanted === 'unknown') return failed('Asked', target, `There is no coding agent called ${String(input.agent)}. The agents are ${AGENT_IDS.filter((a) => !ctx.agents?.off?.(a)).join(', ')}.`);
     if (!id) return { ...failed('Asked', target, NO_AGENT), summary: 'no coding agent chosen' };
     const off = ctx.agents.off?.(id);
     if (off) return failed('Asked', target, `${off} Tell the user they can choose another agent with /agent; their choice of ${AGENTS[id].name} is kept.`);
     const path = await ctx.agents.path(id);
     if (!path) {
-      const found = await Promise.all(AGENT_IDS.map((a) => ctx.agents!.path(a)));
-      const installed = AGENT_IDS.filter((_, i) => found[i]);
+      const shown = AGENT_IDS.filter((a) => !ctx.agents!.off?.(a));
+      const found = await Promise.all(shown.map((a) => ctx.agents!.path(a)));
+      const installed = shown.filter((_, i) => found[i]);
       return failed('Asked', target, `${AGENTS[id].name} is not installed on this Mac.${installed.length ? ` Installed: ${installed.join(', ')}.` : ' None is; tell the user about /agent.'}`);
     }
     if (!prompt) return failed('Asked', target, 'ask_coding_agent needs a prompt.');
