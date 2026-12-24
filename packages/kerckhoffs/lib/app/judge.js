@@ -11,7 +11,7 @@ import { checked } from '../extension.js';
 import { describe } from '../isolate.js';
 import { apps } from './index.js';
 import { alts, union, chain, fact, idOf, within, shape, isStr, settled, x, keepEither, holdsAny, first, reaches, waited, untimely, ignored } from './values.js';
-import { rights } from './authority.js';
+import { carries, idsMade, isTeam, rights } from './authority.js';
 import { specOf, verifies, HARMLESS } from './known.js';
 
 // What a caller can only know or have been given. Any other header, field or
@@ -323,10 +323,12 @@ const oneForAll = reaches((w) => { const op = w.call && dataOp(w); return !!op?.
 // (header ?? '') === env.KEY: with no header, only a secret left unset lets
 // anyone by. Beside a real proof that is no way in; alone it proves nothing.
 const unset = (f) => !!f.eq && f.t && f.eq.some((v) => v.k === 'c' && (v.v === '' || v.v === undefined || v.v === null)) && f.eq.some((v) => v.k !== 'c' && isEnv(v) && !hasInput(v));
+// db.select().from(users): what the connection was opened with picks no row.
+const picksSome = (op) => { const from = op.links.findIndex((l) => l.name === 'from' && l.args); return from < 0 ? filters(op).length > 0 : op.links.slice(from + 1).some((l) => l.args && !/^(?:select|limit|all|get|execute|orderBy)$/.test(l.name ?? '')); };
 // if (await users.count() === 0) return: open until the first account is made,
 // when there is nobody's data to change. "At most one" is open for longer.
-const nobodyYet = (f) => {
-  const all = (v) => v?.k === 'x' && chain(v).some((l) => { const op = l.v.call && dataOp(l.v); return !!op && !op.write && PEOPLE.test(op.table ?? '') && !filters(op).length && !/\b(?:where|having|join|offset)\b/i.test(op.sql ?? ''); });
+const nobodyYet = (f, none = (op) => !picksSome(op) && !/\b(?:where|having|join|offset)\b/i.test(op.sql ?? '')) => {
+  const all = (v) => { const op = v?.k === 'x' && readOf(v); return !!op && !op.write && PEOPLE.test(op.table ?? '') && none(op); };
   if (f.v && !COMPARES[f.v.op]) return !f.t && all(f.v) && !always(f.v);
   const sides = f.eq ?? f.v?.deps;
   const at = sides?.findIndex((v) => v?.k === 'c' && typeof v.v === 'number') ?? -1;
@@ -786,26 +788,45 @@ export const ownWrites = (trace) => writes(trace).filter(({ e, op }, _, all) => 
 const SIGN_UP = /\/(?:register|registration|sign-?up|join)(?:\/|$)/i;
 const STAFF = /admin|staff|employee|owner/i;
 const makesAccount = (op) => /^(?:insert|create|add|save|put)/i.test(op.verb) && PEOPLE.test(op.table ?? '') && op.rows.some((v) => !!find(v, (w) => w.src?.in === 'body' && /passw|passphrase|^pwd$/i.test(w.src.path.at(-1) ?? ''), () => false));
-// Whoever starts a team is its owner: a place in one is no right over the app.
-const OF_TEAM = /member|organi[sz]ation|(?:^|_)orgs?(?:_|$)|team|workspace|tenant|compan|business|household|project/i;
 // eq(roles.name, 'member'), { where: { name: 'member' } }, WHERE name = 'member':
 // the names a row was looked up by, or none where anything else picks it too.
 const NAMES = /^(?:name|slug|key|code|title|label|role)$/i;
+const pickedBy = (op) => {
+  // What the connection was opened with stands among the filters too.
+  const from = op.links.findIndex((l) => l.name === 'from' && l.args);
+  const pairs = [...(from < 0 ? filters(op) : op.links.slice(from + 1).flatMap((l) => l.args ?? [])).map(settled), ...op.links].flatMap((q) => (q.k === 'obj' ? [...q.props].flatMap(([k, w]) => (k === 'where' && settled(w).k === 'obj' ? [...settled(w).props] : [[k, w]])) : /^(?:eq|equals?|is)$/.test(q.name ?? '') && q.args?.length > 1 ? [[isStr(q.args[0]) ? q.args[0].v : settled(q.args[0]).name, q.args.at(-1)]] : []));
+  return [...pairs.filter(([, s]) => settled(s).k !== 'obj').map(([k, s]) => [k, isStr(settled(s)) ? settled(s).v : null]), ...[...(op.sql ?? '').matchAll(/([\w]+)["`]?\s*=\s*'([^']+)'/g)].map((m) => [m[1], m[2]])];
+};
 const lookedUp = (v) => {
   const op = chain(v).map((l) => l.v.k === 'x' && l.v.call && dataOp(l.v)).findLast(Boolean);
   if (!op || op.write) return [];
-  const pairs = [...filters(op).map(settled), ...op.links].flatMap((q) => (q.k === 'obj' ? [...q.props] : /^(?:eq|equals?|is)$/.test(q.name ?? '') && q.args?.length > 1 ? [[isStr(q.args[0]) ? q.args[0].v : settled(q.args[0]).name, q.args.at(-1)]] : []));
-  const told = [...pairs.map(([k, s]) => [k, isStr(settled(s)) ? settled(s).v : null]), ...[...(op.sql ?? '').matchAll(/([\w]+)["`]?\s*=\s*'([^']+)'/g)].map((m) => [m[1], m[2]])].filter(([k]) => NAMES.test(k ?? ''));
+  const told = pickedBy(op).filter(([k]) => NAMES.test(k ?? ''));
   return told.length && told.every(([, s]) => s) && !filters(op).some(hasInput) ? told.map(([, s]) => s) : [];
 };
-const asked = { input: (v) => hasInput(v) && !lookedUp(v).length, lookedUp, placed };
-// 'ordinary', 'unclear' where what the account may do could not be read, or null.
-export const signUp = (r, routes) => {
+const readOf = (v) => chain(v).map((l) => l.v.k === 'x' && l.v.call && dataOp(l.v)).findLast(Boolean);
+const asked = (all) => {
+  const ask = { placed, lookedUp, input: (v) => hasInput(v) && !lookedUp(v).length, invited: (v) => { const op = readOf(v); return !!op && !op.write && /invit/i.test(op.table ?? ''); } };
+  const ids = all.flatMap(({ op }) => idsMade(op, ask)).filter((v) => v.k !== 'c' && !hasInput(v));
+  ask.made = (v) => ids.includes(v) || chain(v).some((l) => { if (l.v.k !== 'x' || !l.v.call) return false; const op = dataOp(l.v); return op ? op.write && /^(?:insert|create|add|save)/i.test(op.verb) && isTeam(op.table) : /^create(?:Organi[sz]ation|Workspace|Team|Tenant|Company)$/.test(l.name ?? ''); });
+  return ask;
+};
+// A sign-up as { kind, e, i }: 'ordinary', 'raised' where the account it makes
+// is more than that, 'unclear' where that could not be read. Or null.
+export const signUpOf = (r, routes) => {
   const all = ownWrites(r.trace);
   if (!(r.method === 'POST' && all.length > 0 && all.every(({ op }) => /^(?:insert|create|add|save|put)/i.test(op.verb) && !STAFF.test(op.table ?? '')) && all.some(({ op }) => makesAccount(op)) && !/admin|staff|invit/i.test(r.path ?? '') && !routes.some((q) => q !== r && q.method === 'POST' && q.path !== r.path && SIGN_UP.test(q.path ?? '')))) return null;
-  const said = all.filter(({ op }) => PEOPLE.test(op.table ?? '') || !OF_TEAM.test(op.table ?? '')).map(({ op }) => rights(op, asked));
-  return said.includes('more') ? null : said.includes('unknown') ? 'unclear' : 'ordinary';
+  const ask = asked(all);
+  // A row of a team that could not be read says nothing of the account.
+  const said = all.map((w) => ({ ...w, said: rights(w.op, ask) })).filter((w) => w.said !== 'unknown' || PEOPLE.test(w.op.table ?? '') || !/member/i.test(w.op.table ?? '') && !isTeam(w.op.table));
+  const at = said.find((w) => w.said === 'more') ?? said.find((w) => w.said === 'unknown');
+  return { kind: at ? { more: 'raised', unknown: 'unclear' }[at.said] : 'ordinary', e: at?.e, i: at?.i };
 };
+// The first account is somebody's to make, and after it nobody gets here.
+// So with the first admin: a role written in the code, and no name or address
+// looked up to see whether it is taken.
+const ofAdmins = (op) => { const by = pickedBy(op); return !by.length ? !picksSome(op) && !/\bwhere\b/i.test(op.sql ?? '') : by.every(([k, s]) => carries(k ?? '') && s) && !filters(op).some(hasInput); };
+export const isFirst = (facts) => [...facts].some((f) => nobodyYet(f) || nobodyYet(f, ofAdmins));
+export const signUp = (r, routes) => signUpOf(r, routes)?.kind ?? null;
 
 // Whether a fact says that what was sent carries a signature made with a
 // secret the app shares with whoever sent it. A digest anyone can make is
