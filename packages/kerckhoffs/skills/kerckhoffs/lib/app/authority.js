@@ -2,6 +2,7 @@
 // end (role, isAdmin: 1, scopes: ['*']), so it is asked the other way round:
 // each column that could carry authority must hold a value known to carry none.
 
+import { schemaOf } from './schema.js';
 import { alts, con, isStr, settled, x } from './values.js';
 
 const words = (s) => String(s).replace(/([a-z\d])([A-Z])/g, '$1_$2').toLowerCase().split(/[^a-z\d]+/).filter(Boolean);
@@ -33,6 +34,7 @@ function weighed(v, flag, ask, depth = 0) {
   if (v.json) return on(v.json);
   // Role.USER, of an enum whose code is not here.
   if (v.k === 'x' && !v.call && !v.src && !ask.input(v) && /^[A-Z][A-Z_\d]*$/.test(v.name ?? '')) return ofText(v.name, false);
+  if (v.schema?.type === 'choice') return allowed(v.schema, flag);
   if (ask.input(v)) return 'more';
   // The id of the role that was looked up by its name.
   const named = ask.lookedUp(v);
@@ -42,7 +44,7 @@ function weighed(v, flag, ask, depth = 0) {
 // INSERT INTO users (email, role) VALUES (?, 'admin'), as columns and values.
 function ofSql(op, marks) {
   const m = op.sql.match(/\binsert\s+(?:or\s+\w+\s+)?into\s+[^\s(]+\s*\(([^)]*)\)\s*values\s*\(/i);
-  if (!m) return [];
+  if (!m) return null;
   let at = m.index + m[0].length;
   return m[1].split(',').map((c) => {
     let end = at;
@@ -57,21 +59,40 @@ function ofSql(op, marks) {
   });
 }
 
-// What a row holds, and what is nested in it (data: { role }), and nothing the
-// values were worked out from: a table's own definition names a role as well.
-function columnsOf(v, depth = 0) {
-  if (!v || depth > 6) return [];
+// What the caller may write there, by the schema that checks it.
+function allowed(s, flag, depth = 0) {
+  if (!s?.type || depth > 6) return 'unknown';
+  if (s.type === 'choice') return s.values?.length ? worst(s.values.map((v) => (isStr(v) ? ofText(v.v, flag) : v?.k === 'c' && (v.v === false || v.v === null) ? 'plain' : 'more'))) : 'unknown';
+  if (s.type === 'array') return allowed(schemaOf(s.of), flag, depth + 1);
+  return ['null', 'undefined', 'void', 'never'].includes(s.type) ? 'plain' : 'more';
+}
+const named = (k) => FLAG.test(words(k).join('_'));
+
+// The rights in a row and in what is nested in it (data: { role }). Nothing
+// the values were worked out from: a table's own definition names a role too.
+// set: what the row names itself, which a spread before it does not change.
+function ofRow(v, ask, set = new Set(), depth = 0) {
+  if (depth > 6) return ['unknown'];
   return alts(settled(v)).flatMap((a) => {
     const q = settled(a.v);
-    if (q.k === 'arr') return q.items.flatMap((i) => columnsOf(i, depth + 1));
-    if (q.k !== 'obj') return [];
-    return [...[...q.props].flatMap(([k, w]) => (carries(k) ? [[k, w]] : columnsOf(w, depth + 1))), ...q.spread.flatMap((s) => columnsOf(s, depth + 1))];
+    if (q.k === 'c') return [];
+    if (q.k === 'arr') return [...q.items.flatMap((i) => ofRow(i, ask, set, depth + 1)), ...(q.open && !q.items.length ? ['unknown'] : [])];
+    if (q.k === 'obj') {
+      const own = new Set([...set, ...q.props.keys()]);
+      return [...[...q.props].flatMap(([k, w]) => (carries(k) ? [weighed(w, named(k), ask)] : settled(w).k === 'obj' || settled(w).k === 'arr' ? ofRow(w, ask, new Set(), depth + 1) : [])), ...q.spread.flatMap((s) => ofRow(s, ask, own, depth + 1))];
+    }
+    const s = q.schema;
+    if (s?.type === 'object' && !s.open && s.extra !== 'loose') return [...s.fields].filter(([k]) => carries(k) && !set.has(k)).map(([k, w]) => allowed(schemaOf(w), named(k)));
+    return ['unknown'];
   });
 }
 
 // What a row an insert writes says of the account's rights: 'plain', 'more' or
 // 'unknown'. ask: { input, lookedUp, placed }, of lib/app/judge.js.
 export function rights(op, ask) {
-  const columns = op.sql ? ofSql(op, ask.placed(op)) : op.rows.flatMap((row) => columnsOf(row));
-  return worst(columns.filter(([k]) => carries(k)).map(([k, v]) => weighed(v, FLAG.test(words(k).join('_')), ask)));
+  const told = op.sql ? ofSql(op, ask.placed(op)) : null;
+  if (told) return worst(told.filter(([k]) => carries(k)).map(([k, v]) => weighed(v, named(k), ask)));
+  // insert(users) is among them, and is no row.
+  const rows = op.rows.map(settled).filter((q) => q.k === 'obj' || q.k === 'arr' || q.schema);
+  return rows.length ? worst(rows.flatMap((row) => ofRow(row, ask))) : 'unknown';
 }

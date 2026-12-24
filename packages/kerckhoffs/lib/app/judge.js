@@ -788,14 +788,17 @@ const STAFF = /admin|staff|employee|owner/i;
 const makesAccount = (op) => /^(?:insert|create|add|save|put)/i.test(op.verb) && PEOPLE.test(op.table ?? '') && op.rows.some((v) => !!find(v, (w) => w.src?.in === 'body' && /passw|passphrase|^pwd$/i.test(w.src.path.at(-1) ?? ''), () => false));
 // Whoever starts a team is its owner: a place in one is no right over the app.
 const OF_TEAM = /member|organi[sz]ation|(?:^|_)orgs?(?:_|$)|team|workspace|tenant|compan|business|household|project/i;
-// eq(roles.name, 'member'), { where: { name: 'member' } }, WHERE name = 'member'
-const constantsOf = (v) => [...within(v)].flatMap((w) => {
-  const op = w.k === 'x' && w.call && dataOp(w);
+// eq(roles.name, 'member'), { where: { name: 'member' } }, WHERE name = 'member':
+// the names a row was looked up by, or none where anything else picks it too.
+const NAMES = /^(?:name|slug|key|code|title|label|role)$/i;
+const lookedUp = (v) => {
+  const op = chain(v).map((l) => l.v.k === 'x' && l.v.call && dataOp(l.v)).findLast(Boolean);
   if (!op || op.write) return [];
-  const near = [...filters(op).map(settled), ...op.links].flatMap((q) => (q.k === 'obj' ? [...q.props.values()] : /^(?:eq|equals?|is)$/.test(q.name ?? '') ? (q.args ?? []).slice(-1) : []));
-  return [...near.filter((s) => isStr(s) && s.v).map((s) => s.v), ...[...(op.sql ?? '').matchAll(/=\s*'([^']+)'/g)].map((m) => m[1])];
-});
-const asked = { input: (v) => hasInput(v) && !constantsOf(v).length, lookedUp: constantsOf, placed };
+  const pairs = [...filters(op).map(settled), ...op.links].flatMap((q) => (q.k === 'obj' ? [...q.props] : /^(?:eq|equals?|is)$/.test(q.name ?? '') && q.args?.length > 1 ? [[isStr(q.args[0]) ? q.args[0].v : settled(q.args[0]).name, q.args.at(-1)]] : []));
+  const told = [...pairs.map(([k, s]) => [k, isStr(settled(s)) ? settled(s).v : null]), ...[...(op.sql ?? '').matchAll(/([\w]+)["`]?\s*=\s*'([^']+)'/g)].map((m) => [m[1], m[2]])].filter(([k]) => NAMES.test(k ?? ''));
+  return told.length && told.every(([, s]) => s) && !filters(op).some(hasInput) ? told.map(([, s]) => s) : [];
+};
+const asked = { input: (v) => hasInput(v) && !lookedUp(v).length, lookedUp, placed };
 // 'ordinary', 'unclear' where what the account may do could not be read, or null.
 export const signUp = (r, routes) => {
   const all = ownWrites(r.trace);
