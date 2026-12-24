@@ -20,7 +20,8 @@ const word = () => currentScan()?.word ?? { publicRoutes: [], adminChecks: [] };
 
 const same = (entry, method, path) => {
   const [m, p] = entry.route.split(' ');
-  return (m === 'ALL' || m === method || method === 'ALL') && (p === path || p.endsWith('/*') && path.startsWith(p.slice(0, -1)));
+  // A route that takes every method is public only where the entry says ALL.
+  return (m === 'ALL' || m === method) && (p === path || p.endsWith('/*') && path.startsWith(p.slice(0, -1)));
 };
 // For a check that leaves the route out itself: who asked is kept.
 export function saidPublic(method, path, check) {
@@ -55,10 +56,12 @@ export function heed(findings, routes, notes) {
     const on = routes.filter((r) => same(e, r.method, r.path));
     if (!on.length) { notes.push(`${CONFIG}: publicRoutes entry ${e.route} matches no route`); continue; }
     const held = new Map(currentScan().asked.get(e));
+    // A finding names one method of a route registered for all of them.
+    const whole = (p) => routes.filter((r) => r.path === p.route && (r.method === 'ALL' || r.method === p.method)).every((r) => same(e, r.method, r.path));
     for (let i = findings.length - 1; i >= 0; i--) {
       const f = findings[i];
       const at = f.where.endpoints ?? [];
-      if (WHO.has(f.check) && !f.kerckhoffs?.notJudged && at.length && at.every((p) => same(e, p.method, p.route))) { held.set(`${f.check} on ${at.map((p) => `${p.method} ${p.route}`).join(', ')}`, f.check); findings.splice(i, 1); }
+      if (WHO.has(f.check) && !f.kerckhoffs?.notJudged && at.length && at.every((p) => same(e, p.method, p.route) && whole(p))) { held.set(`${f.check} on ${at.map((p) => `${p.method} ${p.route}`).join(', ')}`, f.check); findings.splice(i, 1); }
     }
     const locations = on.filter((r) => r.file).slice(0, 50).map((r) => ({ file: r.file, line: r.line }));
     findings.push(finding({
