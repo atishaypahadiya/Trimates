@@ -21,7 +21,6 @@ let failed = 0;
 const ok = (name, pass, detail = '') => { if (!pass) failed++; console.log(`${pass ? 'PASS' : 'FAIL'}  ${name}${pass || !detail ? '' : `  (${detail})`}`); };
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
-// ---- The vendored parser ----
 {
   const file = readFileSync(join(ROOT, 'vendor/babel-parser/index.cjs'));
   const hash = createHash('sha256').update(file).digest('hex');
@@ -61,7 +60,6 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
   ok('parser: a file that is not TypeScript is refused, not guessed at', refused);
 }
 
-// ---- Paths ----
 for (const [a, b, want] of [
   ['*', '/a', 'yes'], ['/*', '/', 'yes'], ['/a/*', '/a', 'yes'], ['/a/*', '/a/b/c', 'yes'], ['/a/*', '/ab', 'no'], ['/a', '/a/', 'no'],
   ['/a/*', '/b/c', 'no'], ['/:x', '/a', 'yes'], ['/a', '/:x', 'part'], ['/:x{[0-9]+}', '/12', 'yes'], ['/:x{[0-9]+}', '/ab', 'no'],
@@ -81,7 +79,6 @@ for (const [a, b, want] of [
   ok('paths: it is shown by its usual value, or by name', plain(mergePath(Q, '/a')) === '/a' && plain(mergePath(P, '/a')) === '/{base path}/a');
 }
 
-// ---- Small apps ----
 const DIR = join(ROOT, 'dist', 'app-test');
 rmSync(DIR, { recursive: true, force: true });
 let n = 0;

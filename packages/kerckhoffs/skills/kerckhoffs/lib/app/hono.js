@@ -63,8 +63,6 @@ export class HonoModel {
     this.memo = new Map();
   }
 
-  // ---- Apps ----
-
   make(ev, options, node, kind, version) {
     const strict = options ? ev.member(options, 'strict', node, true) : UNDEF;
     const core = { fw: 'hono', id: this.cores.length, way: ev.way(), inside: ev.inside ?? null, routes: [], kind, ...ev.at(node), version, strict: !(strict.k === 'c' && strict.v === false), onError: null, notFound: null, mounted: false, served: false, calls: [], conds: [...ev.conds], openapi: null, hook: options ? ev.member(options, 'defaultHook', node, true) : UNDEF, options, getPath: options ? !conDefault(ev.member(options, 'getPath', node, true)) : false, hosts: [] };
@@ -248,8 +246,6 @@ export class HonoModel {
     return app;
   }
 
-  // ---- Validators ----
-
   validator(target, schema, hook, how, strip = false) {
     return nat(`${how} validator`, (ev, [c, next], node) => {
       const where = TARGETS[target];
@@ -304,8 +300,6 @@ export class HonoModel {
       return out;
     }, { mw: 'validator', validates: t });
   }
-
-  // ---- The context a handler is given ----
 
   context(req, vars = new Map()) { return born({ k: 'ctx', fw: 'hono', req, vars: born(vars), valid: born(new Map()), memo: new Map(), cred: req }); }
 
@@ -405,8 +399,6 @@ export class HonoModel {
   }
   // Every parameter of the path, as one object.
   params(ev, c) { const at = ev.trace?.step?.e; return obj([...(at?.path && at.path !== c.route && !at.path.includes('\x01') ? this.aliases(at.path, c.route) : c.params).keys()].map((n) => [n, this.param(ev, c, n)]), { always: true }); }
-
-  // ---- Hooks ----
 
   external(spec, path, ev, full) {
     const [name] = path;
@@ -573,8 +565,6 @@ export class HonoModel {
   }
 
   exports(v, mod) { for (const a of [v, ...(v.k === 'obj' ? v.props.values() : [])]) if (a.k === 'app') { a.core.served = true; a.core.exported ??= mod?.file; } }
-
-  // ---- A request ----
 
   // The entries of an app that take requests a route does, in order, up to
   // and including its own; what follows them runs only if they pass on.

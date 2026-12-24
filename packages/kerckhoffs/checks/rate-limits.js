@@ -324,7 +324,17 @@ const given = (trace) => trace.events.some((e) => e.type === 'call' && e.v.name 
 const authHeader = (root, trace) => { const o = given(trace) ? authOptions(trace) : null; const [first] = o ? field(o, 'advanced', 'ipAddress', 'ipAddressHeaders').items ?? [] : []; return isStr(first) && !PROXIES.test(first.v) && !unlimitedAuth(trace) && !written(root, first.v) ? first.v : null; };
 // headers.set('x-our-client-ip', address): the app's own word, not the caller's.
 const WRITTEN = new Map();
-const written = (root, name) => { const key = `${root}\0${name}`; if (!WRITTEN.has(key)) WRITTEN.set(key, jsFiles(root).some((f) => { try { return new RegExp(`\\bset\\(\\s*(?:['"\`]${name.replace(/[^\w-]/g, '')}['"\`]|[A-Z_]{4,}\\s*,)`, 'i').test(decode(readFileSync(join(root, f)))); } catch { return true; } })); return WRITTEN.get(key); };
+function written(root, name) {
+  const key = `${root}\0${name.toLowerCase()}`;
+  if (!WRITTEN.has(key)) {
+    const texts = jsFiles(root).flatMap((f) => { try { return [decode(readFileSync(join(root, f)))]; } catch { return []; } });
+    const quoted = `['"\`]${name.replace(/[^\w-]/g, '')}['"\`]`;
+    const names = texts.flatMap((t) => [...t.matchAll(new RegExp(`\\b([A-Za-z_]\\w*)\\s*=\\s*${quoted}`, 'gi'))].map((m) => m[1]));
+    const sets = new RegExp(`\\bset\\(\\s*(?:${quoted}|(\\w+))\\s*,`, 'gi');
+    WRITTEN.set(key, texts.some((t) => [...t.matchAll(sets)].some((m) => !m[1] || names.includes(m[1]))));
+  }
+  return WRITTEN.get(key);
+}
 // Every value a followed request reached: what a limiter was asked through.
 const reachedBy = new WeakMap();
 function tried(found) {

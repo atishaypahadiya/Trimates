@@ -50,8 +50,6 @@ export class Web {
 
   lost(l) { this.buildLost.push(l); }
 
-  // ---- The request ----
-
   // A part of the request: where is body, query, param, header, cookie or url.
   input(req, where, path = [], more = {}) {
     const key = more.schema ? null : `${where}:${path.join('\0')}:${more.valid ? 'v' : ''}${more.form ? 'f' : ''}${more.text ? 't' : ''}${more.parsed ? 'j' : ''}`;
@@ -97,8 +95,6 @@ export class Web {
   setVar(ev, c, k, v) { if (c?.vars) ev.put(c.vars, k, v); }
   reqOf(c) { return c?.req ?? c?.cred ?? (this.current ??= {}); }
   coversRoute() { return 'maybe'; }
-
-  // ---- Hooks of the evaluator ----
 
   external(spec, path, ev) {
     const plain = plainSpec(spec);
@@ -146,7 +142,7 @@ export class Web {
   }
 
   // What a request asks one tool, or one field, for.
-  passed(name) { return this.input(this.current ?? {}, 'body', [], { name: name ?? 'arguments' }); }
+  asked(name) { return this.input(this.current ?? {}, 'body', [], { name: name ?? 'arguments' }); }
   set(o, k, v, ev, node) {
     // app.fetch = async (req) => ...: what a request meets first.
     if (o.k === 'app' && k === 'fetch' && !ev.trace) this.host(v);

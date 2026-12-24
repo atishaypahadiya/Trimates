@@ -9913,3 +9913,43 @@ app.post('/ask', async (c) => {
 })
 serve(app)
 @@ file src/limit.ts = rd5
+@@ shared ri1
+{"dependencies":{"hono":"4.13.28","better-auth":"1.3.0","drizzle-orm":"0.40.0"}}
+@@ app h-auth-ip-header-cache | limiter-spoofable-key
+@@ file package.json = ri1
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { betterAuth } from 'better-auth'
+const CACHE_KEY = 'settings'
+const cache = new Map<string, unknown>()
+cache.set(CACHE_KEY, { theme: 'dark' })
+export const auth = betterAuth({
+  emailAndPassword: { enabled: true },
+  rateLimit: { enabled: true, window: 60, max: 10 },
+  advanced: { ipAddress: { ipAddressHeaders: ['x-visitor-ip'] } },
+})
+const app = new Hono()
+app.get('/settings', (c) => c.json(cache.get(CACHE_KEY)))
+app.on(['GET', 'POST'], '/api/auth/*', (c) => auth.handler(c.req.raw))
+export default app
+@@ app s-auth-ip-header-written | silent
+@@ file package.json = ri1
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { betterAuth } from 'better-auth'
+const CACHE_KEY = 'settings'
+const cache = new Map<string, unknown>()
+cache.set(CACHE_KEY, { theme: 'dark' })
+export const auth = betterAuth({
+  emailAndPassword: { enabled: true },
+  rateLimit: { enabled: true, window: 60, max: 10 },
+  advanced: { ipAddress: { ipAddressHeaders: ['x-visitor-ip'] } },
+})
+const app = new Hono()
+app.get('/settings', (c) => c.json(cache.get(CACHE_KEY)))
+app.on(['GET', 'POST'], '/api/auth/*', (c) => {
+  const headers = new Headers(c.req.raw.headers)
+  headers.set('x-visitor-ip', c.req.header('cf-connecting-ip') ?? 'none')
+  return auth.handler(new Request(c.req.raw, { headers }))
+})
+export default app

@@ -87,7 +87,7 @@ const PAYING = /order|payment|checkout|invoice|purchase|charge|billing|cart|subs
 // lookup chose is not known to be one.
 function marksPaid(op, path) {
   // A workflow's run, or a job, that is done under /orders/:id/refresh.
-  const near = !RUNS.test(op.table ?? '') && PAYING.test(unpushed(`${path} ${op.table ?? ''}`, op).replace(UNPAID, ''));
+  const near = (!RUNS.test(op.table ?? '') || RETURNS.test(path)) && PAYING.test(unpushed(`${path} ${op.table ?? ''}`, op).replace(UNPAID, ''));
   // The page a checkout returns to adds what was bought.
   if (/(?:payment|checkout|credit|purchase|billing|top-?up|order)s?\b.*(?:success|return|complete|thank)/i.test(path) && op.rows.some((row) => row.k === 'obj' && [...row.props].some(([k, v]) => ADDS.test(k) && !!find(v, (w) => w.op === '+' || w.name === 'increment' || w.k === 'obj' && w.props.has('increment') || w.k === 'tpl' && w.parts.some((p) => typeof p === 'string' && p.includes('+')), () => false)))) return true;
   // rpc('mark_order_paid')

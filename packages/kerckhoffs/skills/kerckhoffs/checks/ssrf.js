@@ -324,15 +324,6 @@ function checkedHost({ v, slug, path, whole }, facts, trace, edge, at) {
   });
 }
 
-// The host is looked up before the request, and private addresses are refused:
-// that the one is what the other is about could not be followed.
-function lookedAt(v, trace, at) {
-  const about = aboutOf(v);
-  const looked = trace.events.find((e) => e.type === 'call' && e.index < at.index && /^(?:lookup|resolve[46]?)$/.test(e.v.name ?? '') && (e.v.args ?? []).some((q) => !!find(q, about)));
-  const refuses = looked && (trace.raised ?? []).some((r) => r.index > looked.index && r.index <= at.index && !(at.index >= r.lost) && /private|reserved|internal|loopback|non-?public/i.test(r.message?.v ?? ''));
-  return refuses ? `whether the address looked up at ${looked.file}:${looked.line} is the one that is refused when it is private could not be told` : null;
-}
-
 function redirectsOff({ options, stays }) {
   const off = (o) => {
     const get = (k) => o.props.get(k);
@@ -410,8 +401,6 @@ export function run(root) {
       if (!chosen?.v || onlyPath(chosen, e.facts)) continue;
       judged++;
       const seen = checkedHost(chosen, e.facts, r.trace, routedByHost(root, r.file), e);
-      const unsure = !seen && lookedAt(chosen.v, r.trace, e);
-      if (unsure) { unknown(unsure); continue; }
       const missing = [seen ? null : 'no check of the host or the address it resolves to', redirectsOff(o) ? null : 'redirects followed'].filter(Boolean);
       if (missing.length) { report(r, o.name, e, missing, [place(e)]); return true; }
     }

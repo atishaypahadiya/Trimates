@@ -91,8 +91,6 @@ export class Evaluator {
     this.dirty = false;
   }
 
-  // ---- State: every write can be undone, so two ways can be compared ----
-
   cut(map, key) { this.changed.add(map); this.trail.push({ map, key, had: map.has(key), old: map.get(key) }); map.delete(key); }
   put(map, key, v) { this.changed.add(map); if (this.trace && !(map.born > this.trace.at)) this.dirty = true; this.trail.push({ map, key, had: map.has(key), old: map.get(key) }); map.set(key, v); }
   field(o, key, v) { this.changed.add(o); if (this.trace && !(o.born > this.trace.at)) this.dirty = true; this.trail.push({ o, key, old: o[key] }); o[key] = v; }
@@ -180,8 +178,6 @@ export class Evaluator {
     return done;
   }
 
-  // ---- Bookkeeping ----
-
   tick(node) {
     if (++this.total > ALL && this.trace) throw new Spent('the project is too large to follow every route, and this one was past the limit');
     if (++this.steps > STEPS) throw new Spent(`too much to follow from line ${node?.loc?.start.line ?? '?'}`);
@@ -227,8 +223,6 @@ export class Evaluator {
     else this.fw.lost?.(l, this);
     return x({ name: null, why });
   }
-
-  // ---- Modules ----
 
   load(file) {
     if (this.files.has(file)) return this.files.get(file);
@@ -373,8 +367,6 @@ export class Evaluator {
     }
     return c.v ?? UNDEF;
   }
-
-  // ---- Statements: null when the next one runs, { done } when it leaves ----
 
   block(body, env) {
     for (const s of body) { const r = this.exec(s, env); if (r) return r; }
@@ -741,7 +733,7 @@ export class Evaluator {
   }
   marks() { return [this.trace?.events.length ?? 0, this.trace?.made ?? 0]; }
 
-  // ---- Conditions: what holds when it is true (T) and when it is not (F),
+  // Conditions: what holds when it is true (T) and when it is not (F),
   // null for a side that cannot be ----
 
   test(node, env) {
@@ -1251,8 +1243,6 @@ export class Evaluator {
     if (k !== null && ['x', 'fn', 'nat', 'cls', 'app', 'ctx'].includes(o.k)) { if (!o.props) o.props = new Map(); this.put(o.props, k, v); this.emit(o.src ? 'set' : 'field', node, { on: o, key: k, v }); }
   }
 
-  // ---- Members and calls ----
-
   // A member expression: its value, and the object it was read from.
   reach(n, env) {
     const o = this.expr(n.object, env);
@@ -1416,7 +1406,7 @@ export class Evaluator {
     // a request is passed to it.
     if (SERVES.test(f.ext?.spec ?? '')) {
       if (!this.trace) { v.runs = args.flatMap((a) => functionsIn(a)); if (f.recv?.k === 'x') (f.recv.runs ??= []).push(...v.runs); }
-      else for (const g of new Set([...chain(v).slice(0, -1).map((l) => l.v), ...args].flatMap((a) => [...within(a)]).flatMap((w) => w.runs ?? []))) if (!this.stack.some((s) => s.node === g.node)) this.ways([{ run: () => { this.enter(g, g.node.params.map((p, i) => (i < 2 ? this.fw.passed(p.name) : x({ name: p.name ?? 'argument', param: i }))), g.node); return null; } }, { run: null }]);
+      else for (const g of new Set([...chain(v).slice(0, -1).map((l) => l.v), ...args].flatMap((a) => [...within(a)]).flatMap((w) => w.runs ?? []))) if (!this.stack.some((s) => s.node === g.node)) this.ways([{ run: () => { this.enter(g, g.node.params.map((p, i) => (i < 2 ? this.fw.asked(p.name) : x({ name: p.name ?? 'argument', param: i }))), g.node); return null; } }, { run: null }]);
     }
     const results = [];
     // tx.rollback() throws, for transaction() to undo what was done.
@@ -1614,8 +1604,6 @@ export class Evaluator {
     this.facts = facts;
     return { k: 'p', v, facts: held, ...(this.trace ? { calls: this.trace.events.slice(began).filter((e) => e.type === 'call') } : {}), ...(frame.late ? { late: frame.late } : {}) };
   }
-
-  // ---- Classes ----
 
   klass(n, env) {
     const sup = n.superClass ? this.expr(n.superClass, env) : null;

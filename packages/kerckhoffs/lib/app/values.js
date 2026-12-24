@@ -80,7 +80,6 @@ export const slot = (v, facts = NONE, without = NONE, other = UNDEF) => (v?.slot
 export const slots = (o) => o.items.some((i) => i.slot);
 export const alts = (v) => (v.k === 'any' ? v.alts : [{ v, facts: NONE }]);
 
-// ---- Facts ----
 // What is known on the path being run: [{ key, ... }], each one of
 //   { v, t }        v is truthy (t) or falsy
 //   { eq, t }       the two values of eq are equal, or are not

@@ -13740,3 +13740,97 @@ app.post('/unfurl', async (c) => {
 })
 export default app
 @@ file src/net.ts = rh1
+@@ shared rj1
+{"dependencies":{"hono":"4.13.28","@modelcontextprotocol/sdk":"1.12.0","@hono/mcp":"0.1.0","zod":"3.25.0"}}
+@@ app h-paid-log | flow-order
+@@ file package.json
+{"dependencies":{"hono":"4.13.28","drizzle-orm":"0.40.0","postgres":"3.4.0"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { drizzle } from 'drizzle-orm/postgres-js'
+import { eq } from 'drizzle-orm'
+import { pgTable, text } from 'drizzle-orm/pg-core'
+import postgres from 'postgres'
+const purchaseLog = pgTable('purchase_log', { id: text('id').primaryKey(), status: text('status').notNull() })
+const db = drizzle(postgres(process.env.DATABASE_URL!))
+const app = new Hono()
+app.post('/checkout/:id/success', async (c) => {
+  await db.update(purchaseLog).set({ status: 'completed' }).where(eq(purchaseLog.id, c.req.param('id')))
+  return c.json({ ok: true })
+})
+export default app
+@@ app h-lookup-logs-only | ssrf
+@@ file package.json
+{"dependencies":{"hono":"4.13.28"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { lookup } from 'node:dns/promises'
+import { isIP } from 'node:net'
+
+const app = new Hono()
+app.post('/check', async (c) => {
+  const { url } = await c.req.json()
+  const { hostname } = new URL(url)
+  const found = await lookup(hostname, { all: true })
+  if (process.env.PAUSED) throw new Error('Paused for internal maintenance')
+  console.log(found.length)
+  const res = await fetch(url)
+  return c.json({ status: res.status, text: (await res.text()).slice(0, 200) })
+})
+export default app
+@@ app h-lookup-redirects | ssrf
+@@ file package.json
+{"dependencies":{"hono":"4.13.28"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { lookup } from 'node:dns/promises'
+import { isIP } from 'node:net'
+import { isInside } from 'our-net-rules'
+const app = new Hono()
+app.post('/check', async (c) => {
+  const { url } = await c.req.json()
+  const { hostname } = new URL(url)
+  const found = await lookup(hostname, { all: true })
+  if (isInside(found)) throw new Error('That is a private address')
+  const res = await fetch(url)
+  return c.json({ status: res.status, text: (await res.text()).slice(0, 200) })
+})
+export default app
+@@ app h-mcp-tool-fetch | ssrf
+@@ file package.json = rj1
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
+import { StreamableHTTPTransport } from '@hono/mcp'
+import { z } from 'zod'
+const app = new Hono()
+const server = new McpServer({ name: 'reader', version: '1.0.0' })
+server.tool('read_page', 'Reads a page', { url: z.string() }, async ({ url }) => {
+  const page = await fetch(url)
+  return { content: [{ type: 'text', text: await page.text() }] }
+})
+app.all('/mcp', async (c) => {
+  const transport = new StreamableHTTPTransport()
+  await server.connect(transport)
+  return transport.handleRequest(c)
+})
+export default app
+@@ app s-mcp-tool-fetch | silent
+@@ file package.json = rj1
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
+import { StreamableHTTPTransport } from '@hono/mcp'
+import { z } from 'zod'
+const app = new Hono()
+const server = new McpServer({ name: 'reader', version: '1.0.0' })
+server.tool('read_page', 'Reads a page', { url: z.string() }, async ({ url }) => {
+  const page = await fetch(`https://docs.example.com/pages/${encodeURIComponent(url)}`)
+  return { content: [{ type: 'text', text: await page.text() }] }
+})
+app.all('/mcp', async (c) => {
+  const transport = new StreamableHTTPTransport()
+  await server.connect(transport)
+  return transport.handleRequest(c)
+})
+export default app

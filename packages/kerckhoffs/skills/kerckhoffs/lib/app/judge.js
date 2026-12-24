@@ -13,8 +13,6 @@ import { apps } from './index.js';
 import { alts, union, chain, idOf, within, shape, isStr, settled, x, keepEither, holdsAny, reaches, waited, ignored } from './values.js';
 import { specOf, verifies, HARMLESS } from './known.js';
 
-// ---- Where values come from ----
-
 // What a caller can only know or have been given. Any other header, field or
 // parameter (a user id, a tenant, a client version) is what they say of
 // themselves, and finding a row by it proves nothing.
@@ -412,8 +410,6 @@ export const adminAt = (facts) => facts.some((f) => (f.eq && f.t && f.eq.some((v
   || ranked(f)
   || (f.how === 'either' && f.ways.every((w) => w.fact && adminAt([w.fact]))));
 
-// ---- Data ----
-
 const DB = /^(?:@aws-sdk\/lib-dynamodb|drizzle-orm(?:\/.*)?|@prisma\/.*|\.prisma\/.*|kysely(?:-.*)?|mongoose|mongodb|pg|pg-promise|postgres|slonik|mysql2?(?:\/.*)?|better-sqlite3|sqlite3?|node:sqlite|bun:sqlite|bun|@libsql\/.*|@neondatabase\/.*|@supabase\/.*|@planetscale\/.*|typeorm|sequelize|knex|objection|@mikro-orm\/.*|firebase-admin(?:\/.*)?|@google-cloud\/(?:firestore|datastore)|@aws-sdk\/(?:client|lib)-dynamodb|faunadb|@upstash\/redis|ioredis|redis|convex(?:\/.*)?|dexie|nedb|@vercel\/(?:postgres|kv)|@databases\/.*|surrealdb|edgedb|gel|@electric-sql\/.*|electrodb|dynamoose|@elastic\/elasticsearch|@opensearch-project\/opensearch|@sanity\/client|@instantdb\/admin|pocketbase|node-appwrite|airtable|drizzle-.*)$/;
 const DB_NAME = /^(?:db|database|prisma|drizzle|knex|sql|pool|conn|connection|supabase\w*|orm|em|tx|trx|pg|mongo|sqlite|repo|repository|\w*(?:Repo|Repository|Collection|Db|DB|Dao|DAO|Prisma|Supabase|Pool))$/;
 const WRITE = /^(?:mutation|transact|deleteById|deleteDocument|updateDocument|createDocument|srem|zrem|lrem|hmset|zremrangebyscore|flushall|flushdb|findOrCreate|findCreateFind|nativeDelete|nativeUpdate|nativeInsert|hdel|hincrby|hincrbyfloat|incrby|incrbyfloat|decr|decrby|softRemove|recursiveDelete|removeAndFlush|persistAndFlush|patch|patchAndFetch\w*|insert|insertOne|insertMany|insertInto|insertAndFetch|update|updateOne|updateMany|updateTable|updateManyAndReturn|upsert|delete|deleteOne|deleteMany|deleteFrom|remove|destroy|create|createMany|createManyAndReturn|save|findByIdAndUpdate|findByIdAndDelete|findOneAndUpdate|findOneAndDelete|findOneAndReplace|findByIdAndRemove|replaceOne|bulkWrite|bulkCreate|softDelete|hset|incr|del|unlink|setDoc|addDoc|updateDoc|deleteDoc|rpc)$/;
@@ -687,8 +683,6 @@ export function signedOver(f) {
 const proves = (v) => !v.missing && (/stripe|svix|webhook|paddle|lemon|polar|razorpay|paypal|square|adyen|braintree|mollie|octokit|twilio|x402|coinbase|creem|dodo|standard/i.test(specOf(v) ?? '') || chain(v).some((l) => (l.args ?? []).some((a) => isEnvIn([a]))));
 export const saysSigned = (f) => !!f.t && !!f.v?.call && signs(f.v) && !signedBy(f);
 const isEnvIn = (sides) => sides.some((v) => !!find(v, (w) => !!w.env || /^(?:createHmac|importKey)$/.test(w.name ?? '')));
-
-// ---- Limits ----
 
 const LIMIT_WORD = /(?:rate|request|usage|login|attempts?|api|ip)_?limit|limiter|limit_?(?:er|s|check|by|requests|rate|exceeded|reached)?$|throttle|slow_?down|quota/i;
 const REFUSES = (e) => (e.type === 'respond' && e.v.status?.k === 'c' ? e.v.status.v : e.type === 'throw' ? e.v.status ?? (e.v.props?.get?.('status')?.k === 'c' ? e.v.props.get('status').v : 500) : null);
@@ -994,8 +988,6 @@ export function limitedAt(trace, facts, before = Infinity, what = null) {
   return unique || uncounted ? { maybe: unique ?? uncounted } : { none: true };
 }
 
-// ---- Projects ----
-
 const platform = new Map();
 // Whether a project runs on Cloudflare, which sets cf-connecting-ip itself.
 export function onCloudflare(root, file) {
@@ -1039,8 +1031,6 @@ function passes(text) {
 export const setByHost = (root, file, name) => { const dir = projectOf(root, file) ?? '.'; return setByProxy(root, dir, name) || HOSTS.some((h) => h.sets.includes(name) && h.files.some((f) => existsSync(join(root, dir, f)))); };
 // Where a request gets in only by a host name the project owns.
 export const routedByHost = (root, file) => { const dir = projectOf(root, file) ?? '.'; return onCloudflare(root, file) || HOSTS.some((h) => h.files.some((f) => existsSync(join(root, dir, f)))); };
-
-// ---- Reporting ----
 
 export const inputName = (v) => `${v.src.in === 'param' ? 'params' : v.src.in}${v.src.path.length ? `.${v.src.path.join('.')}` : ''}`;
 // The ways a route answers a request it did what was asked for.
