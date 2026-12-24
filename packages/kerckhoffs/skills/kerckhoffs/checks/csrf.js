@@ -454,13 +454,20 @@ export function run(root) {
   const set = new Map();
   for (const { trace } of apps(root).routes) for (const e of trace.events) if (e.type === 'cookie' && !e.gone) { const name = e.name && isStr(settled(e.name)) ? settled(e.name).v : null; set.set(name, [...(set.get(name) ?? []), ...sitesOf(e)]); }
   const wide = new Set();
-  for (const file of files) if (!TEST.test(file)) perFile(gaps, file, () => { const read = /sameSite/.test(decode(readFileSync(join(root, file)))) && readJs(root, file, notes); if (read && wideIn(read.tokens)) wide.add(projectOf(root, file) ?? '.'); });
+  // A header written by hand sets a cookie with no call to read SameSite from.
+  let byHand = false;
+  for (const file of files) if (!TEST.test(file)) perFile(gaps, file, () => {
+    const text = decode(readFileSync(join(root, file)));
+    if (/['"`]set-cookie['"`]/i.test(text)) byHand = true;
+    const read = /sameSite/.test(text) && readJs(root, file, notes);
+    if (read && wideIn(read.tokens)) wide.add(projectOf(root, file) ?? '.');
+  });
   // The SameSite of what proves the caller, where the code says it.
   const siteOf = (r, facts) => {
     const all = namesOf(facts).map((name) => {
       const ways = name ? set.get(name) : null;
       if (!ways) return wide.has(projectOf(root, r.file) ?? '.') ? 'none' : null;
-      return ways.includes('none') ? 'none' : ways.every((w) => w === 'strict') && !set.has(null) && !wide.size ? 'strict' : null;
+      return ways.includes('none') ? 'none' : ways.every((w) => w === 'strict') && !set.has(null) && !wide.size && !byHand ? 'strict' : null;
     });
     return all.length && all.every((w) => w === all[0]) ? all[0] : null;
   };

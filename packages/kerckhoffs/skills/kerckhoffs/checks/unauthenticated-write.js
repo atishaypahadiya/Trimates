@@ -82,8 +82,9 @@ const GRANTS = /tokens?$|api_?keys?$|secrets?$|credentials?$|members?(?:hips?)?$
 const LOGS = /^(?:log|debug|info|warn|error|trace|child|capture\w*|track\w*)$/;
 // A challenge or a code is used up before it is checked, or it could be tried
 // again: part of signing in, where the route goes on to make a session.
-const ONE_TIME = /challenge|verif|nonce|otp|one_?time|magic|(?:reset|login)_?(?:code|token|link)|(?:oauth|auth)_?(?:state|code)/i;
-const signsIn = (trace) => trace.events.some((e) => (e.own || e.mine) && (e.type === 'cookie' ? !e.gone && SESSION.test(e.name?.v ?? '') && !NO_SESSION.test(e.name?.v ?? '') : e.type === 'call' && (/^sign(?:JWT|Token|Async)?$/i.test(e.v.name ?? '') || /^(?:insert|create|save|put|set)/i.test(dataOp(e.v)?.verb ?? '') && /sessions?$/i.test(dataOp(e.v).table ?? ''))));
+const ONE_TIME = /(?:^|_)(?:challenges?|verifications?|nonces?|otps?|one_?times?|magic|(?:reset|login|verification)_?(?:codes?|tokens?|links?)|(?:oauth|auth)_?(?:states?|codes?))(?:_|$)/i;
+const words = (s) => s.replace(/([a-z\d])([A-Z])/g, '$1_$2');
+const signsIn = (events) => events.some((e) => (e.own || e.mine) && (e.type === 'cookie' ? !e.gone && SESSION.test(e.name?.v ?? '') && !NO_SESSION.test(e.name?.v ?? '') : e.type === 'call' && (/^sign(?:JWT|Token|Async)?$/i.test(e.v.name ?? '') || /^(?:insert|create|save|put|set)/i.test(dataOp(e.v)?.verb ?? '') && /sessions?$/i.test(dataOp(e.v).table ?? ''))));
 // A route's first write with the caller not known: { e, reads, decoded },
 // or { judged } when every write is behind a check.
 function judge(r, unknown, root) {
@@ -105,7 +106,7 @@ function judge(r, unknown, root) {
   const hidden = trace.events.map((e, i) => ({ e, i })).filter(({ e }) => e.type === 'call' && (e.v.missing && CHANGES.test(e.v.name ?? '') || OF_PACKAGE.test(e.v.name ?? '') && !!specOf(e.v) && !dataOp(e.v) && (e.v.args ?? []).some((a) => !!find(a, (w) => ['param', 'body', 'query'].includes(w.src?.in)))));
   for (const { e, i, op } of done) {
     if (op && /^(?:delete|update|remove|destroy|findOneAnd)/i.test(op.verb) && holdsOwnSecret(op)) continue;
-    if (op && ONE_TIME.test(op.table ?? '') && signsIn(trace)) continue;
+    if (op && ONE_TIME.test(words(op.table ?? '')) && signsIn(trace.events.slice(i + 1))) continue;
     const auth = authAt(trace, e.facts, i);
     if (auth.maybe) { unknown(auth.maybe); continue; }
     // A guest's order, a like, a link shortened: something added, with the

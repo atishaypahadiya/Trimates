@@ -325,7 +325,7 @@ const unset = (f) => !!f.eq && f.t && f.eq.some((v) => v.k === 'c' && (v.v === '
 // if (await users.count() === 0) return: open until the first account is made,
 // when there is nobody's data to change. "At most one" is open for longer.
 const nobodyYet = (f) => {
-  const all = (v) => v?.k === 'x' && chain(v).some((l) => { const op = l.v.call && dataOp(l.v); return !!op && !op.write && PEOPLE.test(op.table ?? '') && !filters(op).length; });
+  const all = (v) => v?.k === 'x' && chain(v).some((l) => { const op = l.v.call && dataOp(l.v); return !!op && !op.write && PEOPLE.test(op.table ?? '') && !filters(op).length && !/\b(?:where|having|join|offset)\b/i.test(op.sql ?? ''); });
   if (f.v && !COMPARES[f.v.op]) return !f.t && all(f.v) && !always(f.v);
   const sides = f.eq ?? f.v?.deps;
   const at = sides?.findIndex((v) => v?.k === 'c' && typeof v.v === 'number') ?? -1;
@@ -783,10 +783,14 @@ export const ownWrites = (trace) => writes(trace).filter(({ e, op }, _, all) => 
 // password of the caller's choosing, and nothing else changed. An app with
 // another way to sign up keeps this one for whoever adds people.
 const SIGN_UP = /\/(?:register|registration|sign-?up|join)(?:\/|$)/i;
-const makesAccount = (op) => /^(?:insert|create|add|save|put)/i.test(op.verb) && PEOPLE.test(op.table ?? '') && op.rows.some((v) => !!find(v, (w) => w.src?.in === 'body' && /passw|passphrase|^pwd$/i.test(w.src.path.at(-1) ?? ''), () => false));
+const STAFF = /admin|staff|employee|owner/i;
+const ROLE = /^(?:roles?|is_?admin|is_?staff|user_?type|permissions?)$/i;
+// An account with a role above the others', or one the caller names.
+const raised = (v) => !!find(v, (w) => w.k === 'obj' && [...w.props].some(([k, q]) => { const s = settled(q); return ROLE.test(k) && (isStr(s) ? STAFF.test(s.v) : s.k === 'c' ? s.v === true : hasInput(s)); }), () => false);
+const makesAccount = (op) => /^(?:insert|create|add|save|put)/i.test(op.verb) && PEOPLE.test(op.table ?? '') && !op.rows.some(raised) && op.rows.some((v) => !!find(v, (w) => w.src?.in === 'body' && /passw|passphrase|^pwd$/i.test(w.src.path.at(-1) ?? ''), () => false));
 export const signsUp = (r, routes) => {
   const all = ownWrites(r.trace);
-  return r.method === 'POST' && all.length > 0 && all.every(({ op }) => /^(?:insert|create|add|save|put)/i.test(op.verb)) && all.some(({ op }) => makesAccount(op)) && !/admin|staff|invit/i.test(r.path ?? '') && !routes.some((q) => q !== r && q.method === 'POST' && q.path !== r.path && SIGN_UP.test(q.path ?? ''));
+  return r.method === 'POST' && all.length > 0 && all.every(({ op }) => /^(?:insert|create|add|save|put)/i.test(op.verb) && !STAFF.test(op.table ?? '')) && all.some(({ op }) => makesAccount(op)) && !/admin|staff|invit/i.test(r.path ?? '') && !routes.some((q) => q !== r && q.method === 'POST' && q.path !== r.path && SIGN_UP.test(q.path ?? ''));
 };
 
 // Whether a fact says that what was sent carries a signature made with a
