@@ -12,7 +12,7 @@ import { con, UNDEF, x, nat, obj, arr, promise, settled, any, alts, NONE, isStr,
 import { mergePath, covers, alias, plain, prefixOf } from './paths.js';
 import { baseOf, prefixed, sameWay, textOf } from './bases.js';
 import { schemaOf } from './schema.js';
-import { hold, maybeFact, specOf } from './known.js';
+import { heedOwner, hold, maybeFact, specOf } from './known.js';
 import { versionIn } from './web.js';
 import { Thrown } from './evaluate.js';
 
@@ -674,6 +674,7 @@ export class HonoModel {
     const passOn = nat('next', () => {
       (own ? trace.passes : trace.through).add(e);
       if (!own) { const got = ev.facts.filter((f) => !before.has?.(f.key)); trace.gates.set(e, trace.gates.has(e) ? trace.gates.get(e).filter((f) => got.some((g) => g.key === f.key)) : got); }
+      heedOwner(ev, h);
       next();
       return promise(UNDEF);
     });

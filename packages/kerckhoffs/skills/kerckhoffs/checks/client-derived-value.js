@@ -26,6 +26,7 @@ import { schemaOf } from '../lib/app/schema.js';
 import { alts, chain, isStr, keepEither, settled } from '../lib/app/values.js';
 import { specOf } from '../lib/app/known.js';
 import { checked } from '../lib/extension.js';
+import { weigh } from '../lib/app/weigh.js';
 
 export const CHECK = 'client-derived-value';
 const DERIVED = /^(?:total|total_?cents|totalCents|amount|amount_?cents|amountCents|price|unit_?price|unitPrice|price_?cents|priceCents|subtotal|cost|discount|role|roles|is_?admin|isAdmin|owner_?id|ownerId|user_?id|userId|status|payment_?status|paymentStatus|paid|is_?paid|isPaid|balance|credits|score|plan|tier)$/i;
@@ -235,7 +236,7 @@ export function run(root) {
   let judged = 0;
   const report = (r, fields, locations) => {
     const kinds = [...new Set(fields.map(KIND))];
-    findings.push(finding({
+    findings.push(weigh(r.framework, finding({
       specialist: 'kerckhoffs',
       check: CHECK,
       severity: 'error',
@@ -252,7 +253,7 @@ export function run(root) {
         top10: ['A06:2025', 'A01:2025'],
         fix: { kind: 'guided', locations, note: 'Stop reading the value from the request. Compute it on the server: look prices up by product id and add them up, take the owner from the session, keep roles in your own table, and mark orders paid only from the payment provider\'s verified webhook. A value the client sends for these may be compared and rejected, never used.' },
       }, r.file),
-    }));
+    })));
   };
   for (const file of jsFiles(root)) perFile(gaps, file, () => {
     const read = readJs(root, file, notes);

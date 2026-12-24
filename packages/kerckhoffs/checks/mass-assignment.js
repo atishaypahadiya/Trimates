@@ -29,6 +29,7 @@ import { judgeApps, writes, dataOp, endpointOf, opaque, place, find } from '../l
 import { schemaOf } from '../lib/app/schema.js';
 import { alts, isStr, settled, UNDEF } from '../lib/app/values.js';
 import { checked } from '../lib/extension.js';
+import { weigh } from '../lib/app/weigh.js';
 
 export const CHECK = 'mass-assignment';
 const WRITES = /^(?:insert|insertOne|insertMany|update|updateOne|updateMany|upsert|create|createMany|save|findByIdAndUpdate|findOneAndUpdate|bulkCreate|build|merge)$/;
@@ -149,7 +150,7 @@ function judge(r, unknown, push) {
       if (w.why) { unknown(w.why); continue; }
       const locations = [place(e), ...(e.file === r.file && e.line === r.line ? [] : [{ file: r.file, line: r.line }])];
       const what = `${w.rest ? 'the body minus a block-list' : w.path.length ? `the whole of body.${w.path.join('.')}` : 'the whole body'}${w.loose ? ', through a schema that keeps fields it does not name,' : ''}`;
-      push(r.file, fingerprint(CHECK, r.file, `${r.method} ${r.path}`), locations, { endpoints: [endpointOf(r)] }, routeMessage(r, what, `.${op.call}()`, `${e.file}:${e.line}`));
+      push(r.file, fingerprint(CHECK, r.file, `${r.method} ${r.path}`), locations, { endpoints: [endpointOf(r)] }, routeMessage(r, what, `.${op.call}()`, `${e.file}:${e.line}`), r.framework);
       return true;
     }
   }
@@ -161,7 +162,7 @@ export function run(root) {
   const findings = [];
   const notes = [];
   const gaps = [];
-  const push = (file, fp, locations, where, message) => findings.push(finding({
+  const push = (file, fp, locations, where, message, framework = null) => findings.push(weigh(framework, finding({
     specialist: 'kerckhoffs',
     check: CHECK,
     severity: 'error',
@@ -178,7 +179,7 @@ export function run(root) {
       top10: ['A08:2025'],
       fix: { kind: 'guided', locations, note: 'Name the fields this action may set, read only those from the request (const { items } = req.body, or a schema that lists them and drops the rest), and set everything else on the server: the owner from the session, the status and totals from server logic.' },
     }, file),
-  }));
+  })));
   const describe = (w) => (w.rest ? `the body minus a block-list (${w.name})` : w.name ? `the whole body (${w.name})` : 'the whole body');
   for (const file of jsFiles(root)) perFile(gaps, file, () => {
     const read = readJs(root, file, notes);

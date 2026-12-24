@@ -28,6 +28,7 @@ import { judgeApps, filters, writes, ownWrites, holdsOwnSecret, authAt, dataOp, 
 import { isStr, reaches } from '../lib/app/values.js';
 import { specOf } from '../lib/app/known.js';
 import { checked } from '../lib/extension.js';
+import { weigh } from '../lib/app/weigh.js';
 
 export const CHECK = 'unauthenticated-write';
 const WRITE_SQL = /^\s*(?:with\b[\s\S]*?\b)?(?:insert|update|delete|upsert|merge|truncate)\b/i;
@@ -115,7 +116,7 @@ export function run(root) {
   const gaps = [];
   let judged = 0;
   const report = (r, write, how, named, locations) => {
-    findings.push(finding({
+    findings.push(weigh(r.framework, finding({
       specialist: 'kerckhoffs',
       check: CHECK,
       severity: 'error',
@@ -136,7 +137,7 @@ export function run(root) {
           note: 'Authenticate first, on every path: put the auth middleware on the route, or refuse at the top of the handler when there is no session, before any branch. Then check the caller owns what they change.',
         },
       }, r.file),
-    }));
+    })));
   };
   for (const file of jsFiles(root)) perFile(gaps, file, () => {
     const read = readJs(root, file, notes);

@@ -28,6 +28,7 @@ import { projectOf } from '../lib/refs.js';
 import { schemaOf } from '../lib/app/schema.js';
 import { alts, settled, unfold } from '../lib/app/values.js';
 import { checked } from '../lib/extension.js';
+import { frameworkAt, weigh } from '../lib/app/weigh.js';
 
 export const CHECK = 'input-bounds';
 const BOUNDED = /^(?:quantity|qty|count|amount|price|tip|discount|seats|units|credits|points|days|nights|guests|percent|percentage)(?:_?cents|Cents)?$|^(?:amount|price|tip|total)_?cents$|Cents$/i;
@@ -293,7 +294,7 @@ export function run(root) {
   const findings = [];
   const notes = [];
   const gaps = [];
-  const report = (r, names, use, locations) => findings.push(finding({
+  const report = (r, names, use, locations) => findings.push(weigh(r.framework, finding({
     specialist: 'kerckhoffs',
     check: CHECK,
     severity: 'error',
@@ -304,7 +305,7 @@ export function run(root) {
     rules: ['INP-01'],
     where: { endpoints: [{ method: r.method === 'ALL' ? 'POST' : r.method, route: r.path }], locations },
     extension: extension(locations, 'Validate on the server, before any use: an integer for counts, a lower and an upper bound for every quantity and amount, and reject (400) anything outside. A schema (zod, valibot, joi) with .int().min().max() does it in one place; a database check constraint is a second line.'),
-  }));
+  })));
   const schemas = new Set();
   for (const file of jsFiles(root)) perFile(gaps, file, () => {
     const read = readJs(root, file, notes);
@@ -322,7 +323,7 @@ export function run(root) {
       const t = tokens[f.at];
       const missing = !f.lower && !f.upper ? 'no lower or upper bound' : !f.lower ? 'no lower bound' : 'no upper bound';
       const locations = [{ file, line: t.line, column: t.column }];
-      findings.push(finding({
+      findings.push(weigh(frameworkAt(root, file), finding({
         specialist: 'kerckhoffs',
         check: CHECK,
         severity: 'error',
@@ -333,7 +334,7 @@ export function run(root) {
         rules: ['INP-01'],
         where: { locations },
         extension: extension(locations, `Bound ${f.name} on both sides in the schema (.min() and .max(), and .int() for counts), and keep a database check constraint as a second line.`),
-      }));
+      })));
     }
     const { routes } = routesIn(file, text, tokens);
     for (const r of routes) {

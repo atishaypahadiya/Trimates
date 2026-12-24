@@ -32,6 +32,7 @@ import { judgeApps, unpushed, signedBy, signedOver, saysSigned, isCaller, writes
 import { alts, chain, settled, isStr } from '../lib/app/values.js';
 import { specOf } from '../lib/app/known.js';
 import { checked } from '../lib/extension.js';
+import { weigh } from '../lib/app/weigh.js';
 
 export const CHECK = 'flow-order';
 const DONE = /^(?:paid|succeeded|complete|completed|fulfilled|active)$/i;
@@ -239,7 +240,7 @@ export function run(root) {
   const gaps = [];
   let judged = 0;
   const report = (r, write, locations, lacks = 'no verified webhook event, no lookup of the payment') => {
-    findings.push(finding({
+    findings.push(weigh(r.framework, finding({
       specialist: 'kerckhoffs',
       check: CHECK,
       severity: 'error',
@@ -256,7 +257,7 @@ export function run(root) {
         top10: ['A06:2025'],
         fix: { kind: 'guided', locations, note: 'Move the state change to the payment provider\'s webhook, verified with its signing secret (stripe.webhooks.constructEvent), and have the success page only show the order\'s state. If the page must update it, retrieve the payment by the id the provider gave, check it is paid and belongs to this order, and only then write.' },
       }, r.file),
-    }));
+    })));
   };
   for (const file of jsFiles(root)) perFile(gaps, file, () => {
     const read = readJs(root, file, notes);

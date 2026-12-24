@@ -45,6 +45,7 @@ import { alts, settled, isStr, keepEither } from '../lib/app/values.js';
 import { apps } from '../lib/app/index.js';
 import { itsOwn, ownError, raisedTexts, wrappers } from '../lib/app/caught.js';
 import { checked } from '../lib/extension.js';
+import { frameworkAt, weigh } from '../lib/app/weigh.js';
 
 export const CHECKS = ['error-detail', 'debug-mode', 'secret-in-log'];
 export const META = {
@@ -78,12 +79,12 @@ export function run(root) {
     const key = `${check}|${file}`;
     counts[key] = (counts[key] ?? 0) + 1;
     const locations = [{ file, line: loc.line, ...(loc.column ? { column: loc.column } : {}) }];
-    findings.push(finding({
+    findings.push(weigh(check === 'error-detail' ? frameworkAt(root, file) : null, finding({
       specialist: 'kerckhoffs', check, severity: 'warning',
       fingerprint: fingerprint(check, file, String(counts[key])),
       message, floor: 'security', detection: [detection], rules: [m.rule], where: { locations },
       extension: checked({ strength: 'SHOULD', cwe: m.cwe, asvs: m.asvs, top10: m.top10, fix: { kind: 'guided', locations, note } }, file),
-    }));
+    })));
   };
   for (const file of walk(root, (n) => CODE.test(n)).filter((f) => outside(f) && !TESTY.test(f))) perFile(gaps, file, () => {
     const text = decode(readFileSync(join(root, file)));

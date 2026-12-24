@@ -27,6 +27,8 @@ import { judgeApps, authAt, authIn, answers, dataOp, find, hasInput, writes } fr
 import { alts, isStr, meetAll } from '../lib/app/values.js';
 import { apps } from '../lib/app/index.js';
 import { checked } from '../lib/extension.js';
+import { saidPublic } from '../lib/word.js';
+import { weigh } from '../lib/app/weigh.js';
 
 export const CHECK = 'deny-by-default';
 const PROTECTED_NAME = /protect|private|secure|guarded|restricted|members|authed|auth(?:enticated)?(?:Routes|Paths|Prefixes)|requiresAuth|loginRequired/i;
@@ -109,7 +111,7 @@ export function run(root) {
   const gaps = [];
   const report = (file, key, how, open, locations) => {
     const listed = open.slice(0, 5).map((r) => `${r.method} ${r.path} (line ${r.line})`).join(', ') + (open.length > 5 ? `, and ${open.length - 5} more` : '');
-  findings.push(finding({
+  findings.push(weigh(open[0].framework, finding({
     specialist: 'kerckhoffs',
     check: CHECK,
     severity: 'error',
@@ -130,7 +132,7 @@ export function run(root) {
         note: 'Mount the auth middleware on every path (app.use(requireUser) before the routes, or a check that skips only a short list of public paths), so a route is closed unless it is listed as public. Then confirm each route named here is meant to be public, and add it to that list if it is.',
       },
     }, file),
-  }));
+  })));
   };
   for (const file of jsFiles(root)) perFile(gaps, file, () => {
     const read = readJs(root, file, notes);
@@ -151,7 +153,8 @@ export function run(root) {
     const open = routes.filter((r) => r.handler
       && !shape.prefixes.some((p) => under(r.path, p))
       && !middlewareOf(r, uses).some((m) => authMiddleware(m.name))
-      && guardAt(tokens, r.handler.from, r.handler.to) < 0);
+      && guardAt(tokens, r.handler.from, r.handler.to) < 0
+      && !saidPublic(r.method, r.path, CHECK));
     if (!open.length) return;
     const locations = [shape.at, ...open.map((r) => ({ file, line: r.line }))];
     const how = shape.kind === 'list'
@@ -171,7 +174,7 @@ export function run(root) {
     const gates = new Map();
     for (const { r } of list) for (const [e, facts] of (r.trace.coded ? apps(root).plainly(r) : r.trace).gates) if ((e.kind === 'use' || e.path?.includes('*')) && authIn(facts)) gates.set(e, facts);
     if (!gates.size) continue;
-    const open = list.filter(({ r, at }) => at.none && !r.trace.onlyPasses && !empty(r.trace) && !isPublic(r.path, r.method, data(r.trace), writes(r.trace).length > 0)).map(({ r }) => r);
+    const open = list.filter(({ r, at }) => at.none && !r.trace.onlyPasses && !empty(r.trace) && !isPublic(r.path, r.method, data(r.trace), writes(r.trace).length > 0) && !saidPublic(r.method, r.path, CHECK)).map(({ r }) => r);
     if (!open.length) continue;
     // A path nobody wrote: closed, unless the app starts open.
     // use('/api/*', guard) where every route there is stands under /api.

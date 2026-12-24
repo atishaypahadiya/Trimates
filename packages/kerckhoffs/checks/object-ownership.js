@@ -37,6 +37,7 @@ import { specOf } from '../lib/app/known.js';
 import { UNDEF, alts, chain, isStr, reaches, settled, within } from '../lib/app/values.js';
 import { apps } from '../lib/app/index.js';
 import { checked } from '../lib/extension.js';
+import { weigh } from '../lib/app/weigh.js';
 
 export const CHECK = 'object-ownership';
 const ADMIN = /admin|staff|role/i;
@@ -613,7 +614,7 @@ export function run(root) {
   const sql = sqlFilesOf(root, gaps);
   const seen = new Map();
   const report = (r, { read, verb, table, column }, access, locations) => {
-    findings.push(finding({
+    findings.push(weigh(r.framework, finding({
       specialist: 'kerckhoffs',
       check: CHECK,
       severity: 'error',
@@ -634,7 +635,7 @@ export function run(root) {
           note: `Add the owner to the query, compared with the caller's id from the session (never from the request), and return 404 when no row matches; or load the row and compare its owner with the caller before answering. Row-level security${table ? ` on ${table}` : ''} does the same in the database if the query runs as the caller.`,
         },
       }, r.file),
-    }));
+    })));
   };
   for (const file of jsFiles(root)) perFile(gaps, file, () => {
     const read = readJs(root, file, notes);

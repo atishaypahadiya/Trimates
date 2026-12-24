@@ -10,6 +10,7 @@
 
 import { alts, truth, any, con, idOf, NONE, UNDEF, x, nat, obj, promise, settled, fact, union, isStr, chain, within } from './values.js';
 import { Thrown } from './evaluate.js';
+import { saidAdmin } from '../word.js';
 
 // A container builds a class from what its constructor's parameters are typed
 // as, and each of those the same way.
@@ -26,6 +27,23 @@ export function injected(ev, cls, node, depth = 0) {
 export const authFact = (how, more) => fact({ is: 'auth', how, ...more });
 export const maybeFact = (why, more) => fact({ is: 'maybe', how: why, why, ...more });
 export const hold = (ev, ...facts) => { ev.facts = union(ev.facts, facts); };
+// Where a file declares a name at its top level: [from, to], or null.
+const declared = (ev) => (file, name) => {
+  for (const s of ev.files.get(file)?.program?.body ?? []) {
+    const d = s.declaration ?? s;
+    if (d.id?.name === name) return [d.start, d.end];
+    for (const v of d.declarations ?? []) if (v.id?.name === name) return [v.start, v.end];
+  }
+  return null;
+};
+// A middleware has let the request on: if the owner named it as the check for
+// an administrator, that is who is here, on the owner's word.
+export function heedOwner(ev, fn) {
+  const e = saidAdmin(settled(fn ?? UNDEF), declared(ev));
+  if (!e) return;
+  (ev.trace.admins ??= new Set()).add(e);
+  hold(ev, fact({ is: 'admin', how: 'the word of the owner' }), authFact('the word of the owner'));
+}
 export const httpError = (status, message, more) => obj([['name', con('HTTPException')], ['status', con(status)], ['message', con(message)]], { error: 'HTTPException', status, ...more });
 
 // Calls that throw unless the credential they are given is good: coming back

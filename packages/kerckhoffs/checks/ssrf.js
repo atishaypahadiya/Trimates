@@ -29,6 +29,7 @@ import { dataOp, filters, judgeApps, opens, found, opaque, place, find, routedBy
 import { alts, any, chain, keepEither, reaches, settled, shape, isStr, unfold } from '../lib/app/values.js';
 import { specOf } from '../lib/app/known.js';
 import { checked } from '../lib/extension.js';
+import { weigh } from '../lib/app/weigh.js';
 
 export const CHECK = 'ssrf';
 const SOURCES = ['body', 'query', 'params'];
@@ -381,7 +382,7 @@ export function run(root) {
   const gaps = [];
   let judged = 0;
   const report = (r, name, at, missing, locations) => {
-  findings.push(finding({
+  findings.push(weigh(r.framework, finding({
     specialist: 'kerckhoffs',
     check: CHECK,
     severity: 'error',
@@ -398,7 +399,7 @@ export function run(root) {
       top10: ['A01:2025'],
       fix: { kind: 'guided', locations, note: "Parse the URL (new URL), refuse anything but https:, check the hostname against an allow-list, resolve it (dns.promises.lookup) and refuse private, loopback, link-local and metadata addresses, and fetch with redirect: 'manual' (axios: maxRedirects: 0). Fetching by the resolved address, or an agent that filters addresses (request-filtering-agent), closes the gap between the check and the request." },
     }, r.file),
-  }));
+  })));
   };
   for (const file of jsFiles(root)) perFile(gaps, file, () => {
     const read = readJs(root, file, notes);

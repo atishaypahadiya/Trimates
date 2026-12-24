@@ -33,6 +33,10 @@ import { report, write } from '../core/report.js';
 import { describe, takeSkipped } from '../lib/isolate.js';
 import { readScope, enter, leave } from '../lib/scope.js';
 import { walk } from '../lib/env.js';
+import { heed } from '../lib/word.js';
+import { apps } from '../lib/app/index.js';
+import { assure } from '../lib/app/weigh.js';
+import { gather } from '../lib/app/notes.js';
 import { parseTarget, resolveLoopback } from '../lib/live.js';
 import { USAGE, parseArgs } from '../lib/options.js';
 import { briefFor } from '../lib/brief.js';
@@ -122,16 +126,22 @@ export function scan(dir, { started = new Date(), only = null, modules = CHECKS,
   const findings = [];
   const incomplete = [];
   const run = { scope: { config: scope.config, exclude: scope.exclude, notes: scope.notes }, checks: {} };
-  enter(root, scope.exclude);
+  const asked = new Map();
+  enter(root, scope.exclude, scope.word, asked);
   takeSkipped();
+  const known = [];
   let read = 0;
+  let followed = false;
   try {
     read = walk(root).length;
     runChecks(root, { only, modules, findings, incomplete, run, started });
     // The routes the code shows, for a caller that checks the running app (Trimates compares each one's
     // ordinary answer before and after a fix). A file it could not read is a gap a check already said.
     const routes = new Map();
-    for (const r of routeTable(root, [])) if (!routes.has(`${r.method} ${r.path}`)) routes.set(`${r.method} ${r.path}`, { method: r.method, path: r.path, signedIn: r.signedIn });
+    const table = routeTable(root, []);
+    known.push(...table.filter((r) => !r.app), ...apps(root).routes.map((r) => ({ method: r.method, path: r.path, file: r.file, line: r.line, admins: r.trace.admins })));
+    for (const r of table) if (!routes.has(`${r.method} ${r.path}`)) routes.set(`${r.method} ${r.path}`, { method: r.method, path: r.path, signedIn: r.signedIn });
+    followed = apps(root).used.length > 0;
     run.routes = [...routes.values()].slice(0, ROUTES_LISTED);
   } finally { leave(); }
   // Binary files met while sweeping the tree: skipped and said, not a gap.
@@ -152,9 +162,16 @@ export function scan(dir, { started = new Date(), only = null, modules = CHECKS,
     run.liveDb = { target: liveDb.target, attempts: liveDb.attempts, skipped: liveDb.skipped, contradicted, notes: liveDb.notes };
     incomplete.push(...liveDb.gaps);
   }
+  const word = [];
+  enter(root, scope.exclude, scope.word, asked);
+  try { heed(findings, known, word); } finally { leave(); }
+  if (word.length) run.scope.notes = [...run.scope.notes, ...word];
+  // A run of some checks answers for those: each says what it left. Where only
+  // Express and Next.js are read, so does every other run.
+  const said = only || !followed ? findings : gather(findings);
   // Checks that share a reader report the same gaps; each is said once.
-  if (incomplete.length) return report({ ...base, status: 'partial', reason: `not everything could be read: ${[...new Set(incomplete)].join('; ')}`, findings, run });
-  return report({ ...base, findings, run });
+  if (incomplete.length) return report({ ...base, status: 'partial', reason: `not everything could be read: ${[...new Set(incomplete)].join('; ')}`, findings: said, run });
+  return report({ ...base, findings: said, run });
 }
 
 // A live finding on the same check and endpoint as a static one is that
@@ -182,6 +199,7 @@ export function mergeLive(findings, live, answersAt = new Map()) {
     f.detection = [...new Set([...f.detection, 'live'])];
     if (!f.where.endpoints) name(f, lf);
     if (RANK[lf.severity] > RANK[f.severity]) f.severity = lf.severity;
+    if (f.kerckhoffs?.byHand) assure(f);
     f.message = `${f.message} Confirmed live: ${lf.message}`;
     f.kerckhoffs = { ...(f.kerckhoffs ?? {}), live: lf.kerckhoffs.live };
   }
@@ -254,7 +272,7 @@ async function scanWithLive(dir, { started = new Date(), only = null, modules = 
   const scope = readScope(root);
   if (scope.error) return scan(dir, { started });
   const { brief, gaps: briefGaps } = briefFor(root, '.');
-  enter(root, scope.exclude);
+  enter(root, scope.exclude, scope.word);
   let live = null;
   let fromDb = null;
   try {

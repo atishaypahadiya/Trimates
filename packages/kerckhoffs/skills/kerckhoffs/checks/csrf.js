@@ -55,6 +55,7 @@ import { needs } from '../lib/app/schema.js';
 import { alts, chain, isStr, keepEither, reaches, settled, SIGN_IN } from '../lib/app/values.js';
 import { checked } from '../lib/extension.js';
 import { section as suffixSection, wildcardRuleOver } from '../lib/psl.js';
+import { weigh } from '../lib/app/weigh.js';
 
 export const CHECK = 'csrf';
 // Next.js: cookies() from next/headers, request.cookies, and the session
@@ -312,26 +313,26 @@ export function run(root) {
   const notes = [];
   const gaps = [];
   const reads = (r, at, locations) => {
-    findings.push(finding({
+    findings.push(weigh(r.framework, finding({
       specialist: 'kerckhoffs', check: CHECK, severity: 'error',
       fingerprint: fingerprint(CHECK, r.file, `GET ${r.path}`),
       message: `GET ${r.path} changes state (${at.file}:${at.line}) for the signed-in user, who is known by a cookie. ${r.trace?.socket ? 'It is a WebSocket, which any page may open, and the browser sends the cookie along: compare the Origin header with the app\'s own before anything else.' : 'Any page can trigger it with a link or an image tag, and the browser sends the cookie along; no forgery check can protect a GET. Make it a POST (or PUT, PATCH, DELETE) behind the app\'s forgery check, and keep GET for reads.'}`,
       floor: 'security', detection: ['static'], rules: ['HDR-13'],
       where: { endpoints: [{ method: 'GET', route: r.path }], locations },
       extension: extension(locations, 'Change the route to POST (a form or fetch from the app), put it behind the forgery check, and make the GET show a page that asks for confirmation.'),
-    }));
+    })));
   };
   const unguarded = (file, open) => {
     const locations = open.map((r) => ({ file: r.file ?? file, line: r.line }));
     const listed = open.slice(0, 6).map((r) => `${r.method} ${r.path}`).join(', ') + (open.length > 6 ? `, and ${open.length - 6} more` : '');
-    findings.push(finding({
+    findings.push(weigh(open[0].framework, finding({
       specialist: 'kerckhoffs', check: CHECK, severity: 'error',
       fingerprint: fingerprint(CHECK, file, 'unguarded'),
       message: `${file}: the app knows the user by a cookie, and ${open.length === 1 ? 'this state-changing route accepts' : `these ${open.length} state-changing routes accept`} a request from any site: ${listed}. A page elsewhere can submit a form to ${open.length === 1 ? 'it' : 'them'}, and the browser sends the cookie along. Check every state-changing request before the routes: refuse when Sec-Fetch-Site is present and not same-origin (or the Origin is not yours), or require a custom header (forcing a CORS preflight) or an anti-forgery token. SameSite cookies are a second layer, not the check.`,
       floor: 'security', detection: ['static'], rules: ['HDR-13'],
       where: { endpoints: open.map((r) => ({ method: r.method === 'ALL' ? 'POST' : r.method, route: r.path })), locations },
       extension: extension(locations, "Add one middleware before the routes that refuses POST, PUT, PATCH and DELETE requests whose Sec-Fetch-Site is present and not 'same-origin' (falling back to an Origin check), or that lack a custom header such as X-Requested-With, or an anti-forgery token. Keep SameSite=Lax on the session cookie as a second layer."),
-    }));
+    })));
   };
   const files = jsFiles(root);
   // Which projects authenticate by cookie.

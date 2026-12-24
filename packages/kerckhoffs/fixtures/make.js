@@ -30,6 +30,7 @@ import { HONO_APPS } from './hono.js';
 import { FASTIFY_APPS } from './fastify.js';
 import { buildLiveHono } from './live-hono.js';
 import { buildLiveFastify } from './live-fastify.js';
+import { UNSURE } from '../lib/app/weigh.js';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const MARK = 'KERCKHOFFS_FIXTURE_NOT_A_KEY';
@@ -618,7 +619,7 @@ const realPath = (path) => { const i = path.lastIndexOf('/') + 1; return path.sl
 
 // live: a pair the live database tests score, not scripts/fixture-test.js,
 // so an expected row there may be above info: no static run is failed by it.
-function buildRowsCheck({ check, apps, live = false }) {
+function buildRowsCheck({ check, apps, live = false, followed = false }) {
   const files = { vulnerable: {}, clean: {} };
   const defects = [];
   const decoys = [];
@@ -665,7 +666,7 @@ function buildRowsCheck({ check, apps, live = false }) {
   for (const { row, place, at, app } of pending) {
     const where = (row.with ?? []).map((w) => ({ file: realPath(at(w.file)), ...placeOf(files.vulnerable[stored(at(w.file))], w.find, at(w.file)) }));
     where.push(place);
-    defects.push({ id: row.planted, check: row.check ?? check, title: row.title, severity: row.severity ?? 'error', where: where.length > 1 ? where : where[0], ...(row.probe ? { probe: { project: app.dir || '.', ...row.probe } } : {}) });
+    defects.push({ id: row.planted, check: row.check ?? check, title: row.title, severity: followed && Object.hasOwn(UNSURE, row.check ?? check) ? 'info' : row.severity ?? 'error', where: where.length > 1 ? where : where[0], ...(row.probe ? { probe: { project: app.dir || '.', ...row.probe } } : {}) });
   }
   defects.sort((x, y) => x.id.localeCompare(y.id));
   expected.sort((x, y) => x.id.localeCompare(y.id));
@@ -5927,8 +5928,8 @@ export const CHECKS = [
   { check: 'live-shop', live: true, checks: ['served-dotfiles', 'object-ownership', 'unauthenticated-write', 'mass-assignment', 'client-derived-value', 'input-bounds', 'ssrf', 'csrf', 'csp-missing', 'csp-unsafe', 'frame-ancestors', 'nosniff', 'referrer-policy', 'stack-headers', 'cookie-flags', 'auth-rate-limit', 'limiter-spoofable-key', 'cors-origin', 'error-detail'], plan: 'k06, k07, k14-k30, k38, k39 (local-deployment halves)', make: buildLiveShop },
   { check: 'live-hono', live: true, checks: ['object-ownership', 'unauthenticated-write', 'csrf', 'auth-rate-limit', 'limiter-spoofable-key', 'ssrf', 'cors-origin', 'error-detail'], plan: 'hL-01 to hL-08', make: buildLiveHono },
   { check: 'live-fastify', live: true, checks: ['object-ownership', 'unauthenticated-write', 'csrf', 'auth-rate-limit', 'limiter-spoofable-key', 'ssrf', 'cors-origin', 'error-detail'], plan: 'fL-01 to fL-08', make: buildLiveFastify },
-  { check: 'hono', checks: ['object-ownership', 'unauthenticated-write', 'auth-rate-limit', 'costly-unlimited', 'csrf', 'deny-by-default', 'error-detail', 'flow-order', 'input-bounds', 'limiter-spoofable-key', 'limiter-unmounted', 'mass-assignment', 'client-derived-value', 'ssrf'], plan: 'k71', make: () => buildRowsCheck({ check: 'object-ownership', apps: HONO_APPS }) },
-  { check: 'fastify', checks: ['object-ownership', 'unauthenticated-write', 'auth-rate-limit', 'costly-unlimited', 'csrf', 'deny-by-default', 'error-detail', 'flow-order', 'input-bounds', 'limiter-spoofable-key', 'limiter-unmounted', 'mass-assignment', 'client-derived-value', 'ssrf'], plan: 'k72', make: () => buildRowsCheck({ check: 'object-ownership', apps: FASTIFY_APPS }) },
+  { check: 'hono', checks: ['object-ownership', 'unauthenticated-write', 'auth-rate-limit', 'costly-unlimited', 'csrf', 'deny-by-default', 'error-detail', 'flow-order', 'input-bounds', 'limiter-spoofable-key', 'limiter-unmounted', 'mass-assignment', 'client-derived-value', 'ssrf'], plan: 'k71', make: () => buildRowsCheck({ check: 'object-ownership', apps: HONO_APPS, followed: true }) },
+  { check: 'fastify', checks: ['object-ownership', 'unauthenticated-write', 'auth-rate-limit', 'costly-unlimited', 'csrf', 'deny-by-default', 'error-detail', 'flow-order', 'input-bounds', 'limiter-spoofable-key', 'limiter-unmounted', 'mass-assignment', 'client-derived-value', 'ssrf'], plan: 'k72', make: () => buildRowsCheck({ check: 'object-ownership', apps: FASTIFY_APPS, followed: true }) },
   { check: 'cookie-flags', checks: ['cookie-flags'], plan: 'k27', make: () => buildRowsCheck({ check: 'cookie-flags', apps: COOKIE_APPS }) },
 ];
 

@@ -15,7 +15,7 @@ import { any, con, UNDEF, x, nat, obj, promise, fact, quick, settled, alts, NONE
 import { covers, plain } from './paths.js';
 import { baseOf, sameWay, textOf } from './bases.js';
 import { jsonSchema, schemaOf } from './schema.js';
-import { hold, maybeFact, specOf } from './known.js';
+import { heedOwner, hold, maybeFact, specOf } from './known.js';
 import { Thrown } from './evaluate.js';
 import { pathOf, Refused } from './hono.js';
 import { APP_MEMBERS, pluginOf, REPLY_MEMBERS, REQUEST_MEMBERS } from './fastify-plugins.js';
@@ -599,7 +599,7 @@ export class FastifyModel {
         if (s.validates) return this.validate(ev, c, () => run(i + 1));
         if (s.name === 'preValidation' || s.name === 'preHandler') ev.cut(c.out, EARLY);
         const before = ev.facts;
-        this.guarded(ev, c, s, core, false, !!s.mine, () => this.runHook(ev, c, s.fn, s.node, () => { if (s.gate) this.gate(ev, s.gate, before); const w = [ev.trace.own, ev.trace.mine, ev.trace.step]; try { run(i + 1); } finally { [ev.trace.own, ev.trace.mine, ev.trace.step] = w; } }, s.name === 'preParsing' ? x({ name: 'payload' }) : null));
+        this.guarded(ev, c, s, core, false, !!s.mine, () => this.runHook(ev, c, s.fn, s.node, () => { heedOwner(ev, s.fn); if (s.gate) this.gate(ev, s.gate, before); const w = [ev.trace.own, ev.trace.mine, ev.trace.step]; try { run(i + 1); } finally { [ev.trace.own, ev.trace.mine, ev.trace.step] = w; } }, s.name === 'preParsing' ? x({ name: 'payload' }) : null));
         return null;
       };
       if (one) { if (taken.get(one.test) === one.i) go(); else run(i + 1); return; }

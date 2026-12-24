@@ -25,7 +25,7 @@
       "id": "k72a",
       "check": "object-ownership",
       "title": "GET /api/orders/:id reads any user's order: signed in, and never compared",
-      "severity": "error",
+      "severity": "info",
       "where": {
         "file": "src/routes/orders.ts",
         "line": 21
@@ -65,7 +65,7 @@
       "id": "k72e",
       "check": "csrf",
       "title": "Writes behind a cookie session take a form, and nothing asks where it came from",
-      "severity": "error",
+      "severity": "info",
       "where": {
         "file": "src/index.ts",
         "line": 31
@@ -95,7 +95,7 @@
       "id": "k72h",
       "check": "flow-order",
       "title": "POST /api/orders/:id/confirm marks an order paid because the browser says so",
-      "severity": "error",
+      "severity": "info",
       "where": {
         "file": "src/routes/orders.ts",
         "line": 36
@@ -125,7 +125,7 @@
       "id": "k72k",
       "check": "limiter-unmounted",
       "title": "The limiter is loaded after the routes it is for",
-      "severity": "error",
+      "severity": "info",
       "where": {
         "file": "office/src/index.ts",
         "line": 13
@@ -155,7 +155,7 @@
       "id": "k72n",
       "check": "ssrf",
       "title": "POST /api/preview fetches any address it is sent",
-      "severity": "error",
+      "severity": "info",
       "where": {
         "file": "src/index.ts",
         "line": 33
