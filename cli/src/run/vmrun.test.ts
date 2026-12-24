@@ -28,6 +28,11 @@ describe("the proving VM's settings", () => {
     expect(guest).toMatch(/^valid_recipe\ncase \$stage in$/m);
   });
 
+  it("has Node's own fetch go through the proxy too, as corepack's download of pnpm does", () => {
+    const asApp = read('guest/guest.sh').match(/^as_app\(\) \{\n(?:.*\n)*?\}$/m)![0];
+    expect(asApp).toContain('NODE_USE_ENV_PROXY=1');
+  });
+
   it('makes the VM the size the run question says it costs', () => {
     expect(read('host/launch.sh')).toMatch(/^bundle='' recipe='' tool='' out='' cpus=2 memory=4 keep=false$/m);
     expect(VM_SIZE).toBe('2 CPUs and 4 GiB');

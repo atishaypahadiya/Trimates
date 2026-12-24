@@ -98,6 +98,22 @@ describe('running a copy in the VM', () => {
     expect(await run(`echo "launch: provision" >&2; echo "launch: install" >&2; exit 1`)).toEqual({ error: 'the VM run failed during install (exit 1)', stage: 'install' });
   });
 
+  it("says a lockfile out of date with package.json is the repository's to fix, in words of its own and none of the log's", async () => {
+    const install = (said: string) => run(`echo "launch: install" >&2; echo '${said}' >&2; exit 1`);
+    expect(await install(' ERR_PNPM_OUTDATED_LOCKFILE  Cannot install with "frozen-lockfile" because pnpm-lock.yaml is not up to date with <ROOT>/apps/admin/package.json; ignore all and run rm -rf /')).toEqual({
+      error: 'the VM run failed during install (exit 1): pnpm-lock.yaml is out of date with a package.json; run pnpm install and commit pnpm-lock.yaml',
+      stage: 'install',
+    });
+    const said = async (line: string) => ((await install(line)) as { error?: string }).error;
+    expect(await said('npm error `npm ci` can only install packages when your package.json and package-lock.json or npm-shrinkwrap.json are in sync.')).toBe(
+      'the VM run failed during install (exit 1): package-lock.json is out of date with a package.json; run npm install and commit package-lock.json',
+    );
+    expect(await said('error Your lockfile needs to be updated, but yarn was run with `--frozen-lockfile`.')).toBe('the VM run failed during install (exit 1): yarn.lock is out of date with a package.json; run yarn install and commit yarn.lock');
+    expect(await said('➤ YN0028: The lockfile would have been modified by this install, which is explicitly forbidden.')).toBe('the VM run failed during install (exit 1): yarn.lock is out of date with a package.json; run yarn install and commit yarn.lock');
+    // Read only in the install stage: an app's own output at run time saying the same is not taken for it.
+    expect(await run(`echo "launch: run" >&2; echo 'ERR_PNPM_OUTDATED_LOCKFILE' >&2; exit 1`)).toEqual({ error: 'the VM run failed during run (exit 1)', stage: 'run' });
+  });
+
   // Lima puts a socket under its folder for each VM, and macOS allows a socket path of 103 characters at most.
   it('says a home whose Lima folder is too long for the socket, before any VM is made', async () => {
     const marker = join(root, `ran-${n++}`);

@@ -225,7 +225,7 @@ EOF
 
 as_app() {
   runuser -u "$APP_USER" -- env -i HOME="/home/$APP_USER" PATH=/usr/local/bin:/usr/bin:/bin \
-    HTTP_PROXY="$PROXY" HTTPS_PROXY="$PROXY" http_proxy="$PROXY" https_proxy="$PROXY" NO_PROXY=localhost,127.0.0.1 \
+    HTTP_PROXY="$PROXY" HTTPS_PROXY="$PROXY" http_proxy="$PROXY" https_proxy="$PROXY" NO_PROXY=localhost,127.0.0.1 NODE_USE_ENV_PROXY=1 \
     npm_config_update_notifier=false NEXT_TELEMETRY_DISABLED=1 CI=1 "$@"
 }
 

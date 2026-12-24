@@ -98,6 +98,24 @@ export function kerckhoffsTool(binary: string): { dir: string; script: string } 
 
 // The runner's output is data from a machine that ran someone else's code: read whole only when it is a
 // plain file of a sane size, never through a link.
+// The install's output is the repository's text, so a known failure is told in words of Trimates' own, and only
+// one read after the install stage began.
+const STALE_LOCKS: [RegExp, string][] = [
+  [/ERR_PNPM_OUTDATED_LOCKFILE/, 'pnpm'],
+  [/`npm ci` can only install packages when your package\.json and package-lock\.json/, 'npm'],
+  [/Your lockfile needs to be updated, but yarn was run with `--frozen-lockfile`|YN0028: The lockfile would have been modified/, 'yarn'],
+];
+const LOCKFILE: Record<string, string> = { pnpm: 'pnpm-lock.yaml', npm: 'package-lock.json', yarn: 'yarn.lock' };
+
+function staleLock(lines: string[]): string | undefined {
+  const from = lines.findLastIndex((l) => l === 'launch: install');
+  const after = lines.slice(from + 1);
+  const end = after.findIndex((l) => /^launch: (run|probe)$/.test(l));
+  const install = end < 0 ? after : after.slice(0, end);
+  const pm = STALE_LOCKS.find(([re]) => install.some((l) => re.test(l)))?.[1];
+  return pm ? `${LOCKFILE[pm]} is out of date with a package.json; run ${pm} install and commit ${LOCKFILE[pm]}` : undefined;
+}
+
 function readOut(path: string): string | undefined {
   let fd: number;
   try {
@@ -240,7 +258,7 @@ export function runInVm(r: VmRequest): Promise<VmResult | VmFailure> {
       if (code === 75) return done({ error: `this Mac was not free for a VM: ${last(/not started after|waiting, not running alongside/)?.replace(/^.*?: (not started after \d+ s: |waiting, not running alongside: )/, '') ?? 'something else was running'}`, stage: 'machine' });
       if (code === 3) return done({ error: 'the VM had a mount of this Mac, a port forwarded to it, or a wall that did not hold, so the app was not started in it', stage: 'wall' });
       if (code !== 0) {
-        const why = last(/^launch: (?!provision$|install$|run$|probe$|creating )/)?.slice(8);
+        const why = last(/^launch: (?!provision$|install$|run$|probe$|creating )/)?.slice(8) ?? (stage === 'install' ? staleLock(lines) : undefined);
         return done({ error: `the VM run failed${stage ? ` during ${stage}` : ''} (exit ${code ?? 'none'})${why ? `: ${why}` : ''}`, ...(stage ? { stage } : {}) });
       }
       const run = readOut(join(r.out, 'run.json'));
