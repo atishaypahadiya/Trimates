@@ -425,6 +425,8 @@ async function compareOf(r, was) {
     }
   }
   const loads = [];
+  // A page with no record of the code's loads before the fix cannot be compared on them: said, never skipped.
+  const unloaded = codeLoads.length > 0 && Array.isArray(was.blocked) && !Array.isArray(was.loads) && isHtml(res.headers);
   if (Array.isArray(was.loads) && isHtml(res.headers)) {
     const before = new Set(was.loads);
     for (const x of blockedLoads(res, new URL(`http://127.0.0.1:${port}${r.path}`))) if (!before.has(x.index) && loads.length < 20) loads.push(x);
@@ -446,7 +448,7 @@ async function compareOf(r, was) {
       if (files.length < 10 && !files.some((y) => same(y, bad))) files.push(bad);
     }
   }
-  return { status: [was.status, now.status], changed, ...(blocked.length ? { blocked } : {}), ...(loads.length ? { loads } : {}), ...(files.length ? { files } : {}) };
+  return { status: [was.status, now.status], changed, ...(blocked.length ? { blocked } : {}), ...(loads.length ? { loads } : {}), ...(unloaded ? { unloaded: true } : {}), ...(files.length ? { files } : {}) };
 }
 
 // GET pages with no parameter that the probe's own findings name, for the headers it reads on them; not the

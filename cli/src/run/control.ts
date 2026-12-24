@@ -31,7 +31,8 @@ type Blocked = { kind: (typeof KINDS)[number]; directive: Directive };
 type LoadBlocked = { index: number; directive: Directive };
 // One of the page's own files that no longer loads: its kind, its status, and whether its type was right.
 type FileFailed = { kind: 'script' | 'stylesheet'; status: number; type: boolean };
-export type Change = { status: [number, number]; changed: Feature[]; blocked?: Blocked[]; loads?: LoadBlocked[]; files?: FileFailed[] } | { unreachable: true };
+// unloaded: a page whose baseline recorded nothing of the code's loads, so they could not be compared.
+export type Change = { status: [number, number]; changed: Feature[]; blocked?: Blocked[]; loads?: LoadBlocked[]; unloaded?: true; files?: FileFailed[] } | { unreachable: true };
 export type Changes = Record<string, Change>;
 
 // A route as the control names one: a method and a path with nothing in it to fill.
@@ -158,6 +159,7 @@ export function readBaselines(json: string | undefined): Baselines | undefined {
     if (typeof a.body === 'boolean') shape.body = a.body;
     if (Array.isArray(a.cookies) && a.cookies.length <= 50 && a.cookies.every(hex)) shape.cookies = a.cookies as string[];
     if (Array.isArray(a.blocked) && a.blocked.length <= 400 && a.blocked.every(hex)) shape.blocked = a.blocked as string[];
+    if (Array.isArray(a.loads) && a.loads.length <= MAX_LOADS && a.loads.every((n) => Number.isInteger(n) && n >= 0 && n < MAX_LOADS)) shape.loads = a.loads as number[];
     if (Array.isArray(a.failing) && a.failing.length <= 400 && a.failing.every(hex)) shape.failing = a.failing as string[];
     if (Array.isArray(a.unchecked) && a.unchecked.length <= 400 && a.unchecked.every(hex)) shape.unchecked = a.unchecked as string[];
     out[key] = shape;
@@ -189,7 +191,7 @@ export function readChanges(json: string | undefined): Changes | undefined {
       const x = record(b);
       return Number.isInteger(x.index) && (x.index as number) >= 0 && (x.index as number) < MAX_LOADS && DIRECTIVES.includes(x.directive as Directive) ? [{ index: x.index as number, directive: x.directive as Directive }] : [];
     });
-    out[key] = { status: [a.status[0] as number, a.status[1] as number], changed, ...(blocked.length ? { blocked } : {}), ...(loads.length ? { loads } : {}), ...(files.length ? { files } : {}) };
+    out[key] = { status: [a.status[0] as number, a.status[1] as number], changed, ...(blocked.length ? { blocked } : {}), ...(loads.length ? { loads } : {}), ...(a.unloaded === true ? { unloaded: true as const } : {}), ...(files.length ? { files } : {}) };
   }
   return out;
 }
@@ -298,8 +300,11 @@ function loadsOn(c: Change, loads: Load[] | undefined, known: boolean): { load: 
 }
 // The addresses and files are the run's own checkout's, origins and paths read as such, never the VM's text.
 const originOf = (url: string) => new URL(url).origin;
-const fileAt = (l: Load) => `${l.file}:${l.line}`;
+// A file name is the repository's: one that is not a plain path is not repeated to the agent.
+const PLAIN_FILE = /^(?!\/)(?!.*\.\.)[\w@+./-]{1,300}$/;
+const fileAt = (l: Load) => (PLAIN_FILE.test(l.file) ? `${l.file}:${l.line}` : 'a file in the app');
 function unreadOn(t: string, c: Change, loads: Load[] | undefined): string | undefined {
+  if (!('unreachable' in c) && c.unloaded && loads?.length) return `Trimates could not check ${t} against what the app's code loads from other origins, since nothing recorded what its policy allowed before the fix`;
   const built = loadsOn(c, loads, false);
   return built.length ? `the Content-Security-Policy on ${t} now governs what ${built.map((b) => `${fileAt(b.load)} loads from an address Trimates can't read (${b.directive})`).join(', and ')}, so it can't be shown to leave that working` : undefined;
 }

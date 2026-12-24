@@ -81,7 +81,7 @@ function policyLines(brief: PolicyBrief): string[] {
   const lines: string[] = [];
   const said = new Set<string>();
   for (const l of brief.loads) {
-    if (!FILE.test(`${l.file}:${l.line}`)) continue;
+    const file = FILE.test(`${l.file}:${l.line}`) ? `${l.file}:${l.line}` : 'a file in the app';
     let line: string;
     if (l.url) {
       let origin: string;
@@ -92,8 +92,8 @@ function policyLines(brief: PolicyBrief): string[] {
       }
       if (said.has(`${l.kind} ${origin}`)) continue;
       said.add(`${l.kind} ${origin}`);
-      line = `${DIRECTIVE_OF[l.kind]}: ${origin}, which ${l.file}:${l.line} loads`;
-    } else line = `${DIRECTIVE_OF[l.kind]}: ${l.file}:${l.line} loads from an address built at run time, which Trimates can't read`;
+      line = `${DIRECTIVE_OF[l.kind]}: ${origin}, which ${file} loads`;
+    } else line = `${DIRECTIVE_OF[l.kind]}: ${file} loads from an address built at run time, which Trimates can't read`;
     if (lines.length < 30) lines.push(fenced(line, 400));
   }
   return [
@@ -126,7 +126,7 @@ export function fixPrompt(f: Finding, retry?: string, brief?: PolicyBrief): stri
     fenced(f.message, 600),
     '>>>',
     ...(brief && POLICY_RULES.has(f.rule) ? policyLines(brief) : []),
-    ...(retry ? ['', `An earlier attempt did not hold: ${retry}. Try another way.`] : []),
+    ...(retry ? ['', `An earlier attempt did not hold: ${oneLine(retry, 1200)}. Try another way.`] : []),
     '',
     'Make the smallest change in this folder that fixes this one finding where the app handles it, so a request to the running app no longer shows it. Edit files only: you cannot run commands. Do not change tests, checks or config only to hide the finding, and do not touch anything unrelated.',
   ].join('\n');

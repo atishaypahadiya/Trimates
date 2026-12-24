@@ -347,6 +347,13 @@ describe('a header finding only the dev server shows', () => {
     expect(withProduction({ 'public/_headers': HEADERS }, 'node server.js')[1]).toBe('nosniff proved');
   });
 
+  it('proves it when another rule on the path sends a weaker value, the rule has a condition, or the file is not where the host reads it', () => {
+    expect(withProduction({ 'public/_headers': `${HEADERS}\n/health\n  Referrer-Policy: unsafe-url\n` }, 'vite')[2]).toBe('referrer-policy proved (dev server)');
+    const conditional = JSON.stringify({ headers: [{ source: '/(.*)', has: [{ type: 'host', value: 'admin.example.com' }], headers: [{ key: 'X-Content-Type-Options', value: 'nosniff' }] }] });
+    expect(withProduction({ 'vercel.json': conditional }, 'next dev')[1]).toBe('nosniff proved (dev server)');
+    expect(withProduction({ 'src/fixtures/_headers': HEADERS }, 'vite')[1]).toBe('nosniff proved (dev server)');
+  });
+
   it('proves it when the static run found the same check missing in the configuration', () => {
     const host = [...hostOf(json), readFinding({ check: 'nosniff', severity: 'warning', message: 'nosniff found', detection: ['config'], where: { locations: [{ file: 'apps/web/public/_headers', line: 4 }] } })!];
     expect(withProduction({ 'public/_headers': HEADERS }, 'vite', host)).toContain('nosniff proved (dev server)');

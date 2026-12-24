@@ -1,4 +1,4 @@
-import { lstatSync, readdirSync, readFileSync } from 'node:fs';
+import { lstatSync, readFileSync } from 'node:fs';
 import { join, posix } from 'node:path';
 
 // The headers an app's live site sends by its host's own configuration: _headers (Netlify, Cloudflare Pages),
@@ -18,7 +18,6 @@ type Rule = { matches: (path: string) => boolean; headers: Header[]; detached: s
 const DEV = /\bdev\b|\b(?:ng|vue-cli-service|webpack)\s+serve\b|webpack-dev-server|\bvite\b(?!\s+(?:build|preview)\b)/;
 // Servers that read the host's header files themselves, so what they did not send, the live site does not either.
 const APPLIES_ITSELF = /\b(?:wrangler\s+pages\s+dev|netlify\s+dev|vercel\s+dev|firebase\s+(?:serve|emulators))\b/;
-const SKIP_DIRS = new Set(['node_modules', '.git', 'dist', 'build', 'out', '.output', '.next', '.nuxt', '.svelte-kit', '.vercel', '.wrangler', '.netlify', 'coverage']);
 const STRICT_REFERRER = new Set(['no-referrer', 'same-origin', 'strict-origin', 'strict-origin-when-cross-origin']);
 
 const GOOD: Record<string, (h: Header[]) => boolean> = {
@@ -31,6 +30,11 @@ const GOOD: Record<string, (h: Header[]) => boolean> = {
 };
 // The header names a rule's check reads, which a rule's ! line can take off a path again.
 const NAMES: Record<string, string[]> = { nosniff: ['x-content-type-options'], 'referrer-policy': ['referrer-policy'], 'csp-missing': ['content-security-policy'], 'csp-unsafe': ['content-security-policy'], 'frame-ancestors': ['content-security-policy', 'x-frame-options'] };
+// The headers on a path that must each pass for the live site to be vouched for: a host joins every rule that
+// matches, so one weaker value beside a good one leaves the header in doubt.
+const EVERY: Record<string, string[]> = { nosniff: ['x-content-type-options'], 'referrer-policy': ['referrer-policy'], 'csp-missing': ['content-security-policy'], 'csp-unsafe': ['content-security-policy'], 'frame-ancestors': ['x-frame-options'] };
+// Where Netlify and Cloudflare Pages take _headers from: the published folder, which a build copies from these.
+const HEADERS_FILES = ['_headers', 'public/_headers', 'static/_headers'];
 
 const escape = (s: string) => s.replace(/[.+?^${}()|[\]\\]/g, '\\$&');
 const exact = (re: string) => {
@@ -111,7 +115,8 @@ function jsonTable(text: string, shown: string, table: unknown, matcher: (s: str
   let from = 0;
   for (const r of Array.isArray(table) ? table : []) {
     const source = typeof r?.source === 'string' ? r.source : typeof r?.glob === 'string' ? r.glob : undefined;
-    if (source === undefined) continue;
+    // A rule with a condition sends its headers only on some requests, so it vouches for none.
+    if (source === undefined || r.has !== undefined || r.missing !== undefined) continue;
     from = Math.max(from, text.indexOf(JSON.stringify(source), from));
     const headers = (Array.isArray(r.headers) ? r.headers : []).flatMap((h: { key?: unknown; value?: unknown }) =>
       typeof h?.key === 'string' && typeof h.value === 'string' ? [{ name: h.key.toLowerCase(), value: h.value, at: `${shown}:${lineOf(JSON.stringify(h.key), from)}` }] : [],
@@ -131,26 +136,15 @@ function rulesOf(appDir: string, shownDir: string): Rule[] {
     }
   };
   const rules: Rule[] = [];
-  const walk = (rel: string, depth: number) => {
-    let names: string[];
+  for (const p of HEADERS_FILES) {
+    let st;
     try {
-      names = readdirSync(join(appDir, rel)).sort();
+      st = lstatSync(join(appDir, p));
     } catch {
-      return;
+      continue;
     }
-    for (const n of names) {
-      const p = rel ? `${rel}/${n}` : n;
-      let st;
-      try {
-        st = lstatSync(join(appDir, p));
-      } catch {
-        continue;
-      }
-      if (st.isDirectory() && depth < 4 && !SKIP_DIRS.has(n)) walk(p, depth + 1);
-      else if (st.isFile() && n === '_headers') rules.push(...headersFile(read(p) ?? '', shown(p)));
-    }
-  };
-  walk('', 0);
+    if (st.isFile()) rules.push(...headersFile(read(p) ?? '', shown(p)));
+  }
   const toml = read('netlify.toml');
   if (toml) rules.push(...netlifyToml(toml, shown('netlify.toml')));
   for (const [file, tableOf, matcher] of [
@@ -181,7 +175,9 @@ export function productionOf(appDir: string, shownDir: string, start: string): P
       if (!good || !path) return undefined;
       const on = rules.filter((r) => r.matches(path.split('?')[0]!));
       if (on.some((r) => r.detached.some((d) => NAMES[rule]!.includes(d)))) return undefined;
-      return on.flatMap((r) => r.headers).find((h) => good([h]))?.at;
+      const sent = on.flatMap((r) => r.headers);
+      if (sent.some((h) => EVERY[rule]!.includes(h.name) && !good([h]))) return undefined;
+      return sent.find((h) => good([h]))?.at;
     },
   };
 }
