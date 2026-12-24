@@ -667,11 +667,18 @@ function handedTo(ev, web, model) {
 function unfold(core, depth = 0) {
   if (depth > 8 || !core.routes.some((e) => e.inner)) return;
   core.routes = core.routes.flatMap((e) => {
-    if (!e.inner || !e.path?.endsWith('/*')) return [e];
+    if (!e.inner || !e.path) return [e];
     unfold(e.inner, depth + 1);
-    const under = e.path.slice(0, -2);
-    if (e.whole) return e.inner.routes.filter((r) => r.path === null || pathCovers(e.path, r.path) !== 'no').map((r) => ({ ...r, conds: [...e.conds, ...r.conds] }));
-    return e.inner.routes.map((r) => ({ ...r, path: r.path === null ? null : mergePath(under || '/', r.path), strip: `${under}${r.strip ?? ''}`, conds: [...e.conds, ...r.conds] }));
+    // app.get('/old/*', mount(...)): what is in there gets no other method.
+    const taken = e.method === 'ALL' ? e.inner.routes : e.inner.routes.filter((r) => r.method === 'ALL' || r.method === e.method).map((r) => ({ ...r, method: e.method }));
+    if (e.whole) return taken.filter((r) => r.path === null || pathCovers(e.path, r.path) !== 'no').map((r) => ({ ...r, within: [e.path, ...(r.within ?? [])], slash: r.slash || !e.inner.strict, conds: [...e.conds, ...r.conds] }));
+    // Mounted at one path and not under it: the app in there sees / alone.
+    if (!e.path.endsWith('/*')) return taken.filter((r) => r.path === null || pathCovers(r.path, '/') !== 'no').map((r) => ({ ...r, path: r.path === null ? null : e.path, strip: `${e.path}${r.strip ?? ''}`, conds: [...e.conds, ...r.conds] }));
+    // A * in what it is mounted under is one segment, though nothing follows it.
+    const under = e.path.slice(0, -2).replace(/\/\*(?=\/|$)/g, '/:any');
+    // /old and /old/ are both / in there, and an app that is not strict takes a / after any path.
+    const slash = (r) => r.path === '/' || !e.inner.strict || !!r.slash;
+    return taken.map((r) => ({ ...r, path: r.path === null ? null : mergePath(under || '/', r.path), slash: slash(r), strip: `${under}${r.strip ?? ''}`, conds: [...e.conds, ...r.conds] }));
   });
 }
 
@@ -800,7 +807,7 @@ function trace(ev, web, model, core, r, from) {
   }
   for (const p of t.named ?? []) ev.drop(p);
   stop(ev);
-  if (!t.opaque && t.blind) t.opaque = `what is called at ${t.blind.file}:${t.blind.line} could not be found`;
+  if (!t.opaque && t.blind) t.opaque = t.blind.why ? `${t.blind.why} (${t.blind.file}:${t.blind.line})` : `what is called at ${t.blind.file}:${t.blind.line} could not be found`;
   const own = t.events.filter((e) => e.own);
   t.onlyPasses = !t.opaque && !t.spent && t.passes.size > 0 && !own.some((e) => e.type === 'respond' && !(e.v.status?.k === 'c' && e.v.status.v >= 400) && e.v.type !== 'redirect');
   return t;

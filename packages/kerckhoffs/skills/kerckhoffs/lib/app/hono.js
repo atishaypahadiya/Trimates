@@ -160,10 +160,10 @@ export class HonoModel {
     const methods = list(args[0]);
     const paths = list(args[1]);
     const texts = methods?.map((m) => (isStr(m) ? m.v : null)) ?? [null];
-    for (const p of paths ?? [UNDEF]) for (const m of texts) {
+    for (const p of paths ?? [UNDEF]) {
       const at = textOf(p);
       ev.field(app, 'path', at.path ?? app.path);
-      for (const h of args.slice(2)) this.add(ev, app, m ?? '?', at.path, h, node, 'on');
+      for (const m of texts) for (const h of args.slice(2)) this.add(ev, app, m ?? '?', at.path, h, node, 'on');
       if (at.path === null) for (const e of app.core.routes) if (e.node === node) e.shown = at.shown;
     }
     this.claim(ev, node);
@@ -584,10 +584,15 @@ export class HonoModel {
   // and including its own; what follows them runs only if they pass on.
   chainOf(core, route) {
     const out = [];
+    const slashed = core.strict && route.slash && route.path !== null && !/[/*?]$/.test(route.path) ? `${route.path}/` : null;
     for (const [i, e] of core.routes.entries()) {
       if (e.reg === route.reg && e.path === route.path && e.method === route.method) { out.push({ e, i, own: true, cover: 'yes' }); continue; }
       if (e.method !== 'ALL' && route.method !== 'ALL' && e.method !== route.method && e.method !== '?') continue;
-      const cover = e.path === null ? 'maybe' : covers(e.path, route.path);
+      let cover = e.path === null ? 'maybe' : covers(e.path, route.path);
+      // Of an app mounted with the path left whole: only what the mount takes reaches it.
+      for (const w of e.within ?? []) { const also = cover === 'no' ? 'no' : covers(w, route.path); cover = ['no', 'maybe', 'part', 'yes'].find((k) => k === cover || k === also); }
+      // use('/old', auth) stands before /old, and not before /old/.
+      if (slashed && !e.strip && e.path !== null) { const also = covers(e.path, slashed); if (also !== cover) cover = cover === 'maybe' || also === 'maybe' ? 'maybe' : 'part'; }
       if (cover === 'no') continue;
       const sure = cover === 'yes' && (e.method === 'ALL' || e.method === route.method) && e.conds.every((c) => route.conds.some((d) => sameWay(c, d)));
       const left = e.conds.filter((c) => !route.conds.some((d) => sameWay(c, d)));

@@ -696,13 +696,15 @@ export function run(root) {
   const unread = judgeRoutes(root, push, notes, openAuth, unused);
   // Unused limiters, naming the project's open authentication routes.
   for (const d of unused) {
-    const open = openAuth.get(d.project) ?? [];
-    openAuth.delete(d.project);
+    // A finding that only asks for a look does not stand for the routes.
+    const framework = frameworkAt(root, d.file);
+    const open = framework ? [] : openAuth.get(d.project) ?? [];
+    if (!framework) openAuth.delete(d.project);
     const listed = open.map(({ r }) => `${r.method} ${r.path}`).join(', ');
     push('limiter-unmounted', [d.file, d.name], d.project, { file: d.file, line: d.line, column: d.column },
       `${d.file}:${d.line} defines the limiter ${d.name}, and nothing uses it: it protects no route.${open.length ? ` ${open.length === 1 ? 'This authentication route runs' : 'These authentication routes run'} no limiter: ${listed}.` : ''} Apply it to the routes it was written for${open.length ? ' (as middleware, before the handler)' : ''}, or delete it.`,
       `Pass ${d.name} to each route it protects, before the handler (app.post('/api/login', ${d.name}, handler)), or app.use it on their path; check the same for any WebSocket upgrade that reaches the same handlers.`,
-      open.length ? open.map(({ r }) => ({ method: 'POST', route: r.path })) : null, open.map(({ r, file }) => ({ file, line: r.line })), frameworkAt(root, d.file));
+      open.length ? open.map(({ r }) => ({ method: 'POST', route: r.path })) : null, open.map(({ r, file }) => ({ file, line: r.line })), framework);
   }
   for (const [project, open] of openAuth) for (const { r, file } of open) {
     push('auth-rate-limit', [file, `${r.method} ${r.path}`], project, { file, line: r.line },
