@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { type FakeAgentPlan, fakeAgents, gone } from '../test/fake-agents.js';
 import { MAX_ARGV_PROMPT } from './adapters.js';
 import { AGENTS, type AgentId } from './agents.js';
+import { scrubber, shownLines } from '../sandbox/launch.js';
 import { cleanLine, fenceProfile, nocase, ProcessRunner, SECRET_PARTS } from './runner.js';
 
 const dirs: string[] = [];
@@ -314,6 +315,24 @@ describe('a private key in the output', () => {
     const before = setup('claude', { lines: [`see made-up-alone ${begin}`, ...body] });
     const alone = (s: string) => s.split('made-up-alone').join('[hidden]');
     expect((await before.run(PROMPT, { hideText: alone }).done).lines).toEqual(['see [hidden] [private key hidden]']);
+  });
+
+  it("keeps nothing before the keys when hiding masks the first of two on one line", () => {
+    const [b, e] = ['-----BEGIN OPENSSH PRIVATE KEY-----', '-----END OPENSSH PRIVATE KEY-----'];
+    const hide = (s: string) => s.split(`made-up-lead${b}`).join('[hidden]');
+    expect(shownLines([`see made-up-lead${b} secret-body-one ${e} ${b}`, 'secret-body-two', e, 'That is all.'], {}, hide)).toEqual(['[private key hidden]', 'That is all.']);
+  });
+
+  // Held lines are hidden only once the program has ended: what ran on into a key must still be whole by then.
+  it("hides a project's value that ran on into a key in held lines, once they are shown", () => {
+    const [b, e] = ['-----BEGIN OPENSSH PRIVATE KEY-----', '-----END OPENSSH PRIVATE KEY-----'];
+    const held = scrubber(undefined);
+    const lines = [`see made-up-lead${b}`, 'secret-body', e, 'That is all.'].flatMap((l) => held(l) ?? []);
+    const hide = (s: string) => s.split(`made-up-lead${b}`).join('[hidden]');
+    const shown = shownLines(lines, {}, hide).join('\n');
+    expect(shown).not.toContain('made-up-lead');
+    expect(shown).not.toContain('secret-body');
+    expect(shown).toContain('That is all.');
   });
 
   it('stays hidden when one line ends a key and begins another, or begins, ends and begins again', async () => {

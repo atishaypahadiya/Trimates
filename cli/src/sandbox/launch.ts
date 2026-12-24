@@ -14,6 +14,7 @@ const PS = '/bin/ps';
 
 const KEY_BEGIN = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/;
 const KEY_MARKER = /-----(BEGIN|END) [A-Z0-9 ]*PRIVATE KEY-----/g;
+const KEY_BEGINS = new RegExp(KEY_BEGIN.source, 'g');
 const ANSI = /\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-Z\\-_]/g;
 
 // A line as a terminal would show it: escapes gone, a carriage return's redraw kept as its last state, each
@@ -86,10 +87,14 @@ export function scrubber(env: NodeJS.ProcessEnv | undefined, hide?: (text: strin
     }
     if (!KEY_BEGIN.test(clean)) return scrub(clean);
     inKey = last === 'BEGIN';
-    // Hidden whole before it is cut, so a value that runs on into the key is not cut in two; where hiding masked the
-    // key's first line, where the value began is not known, and nothing before the key is kept.
+    // A held line is hidden only later, when a value that ran on into the key would no longer be whole: nothing
+    // before the key is kept.
+    if (!env) return '[private key hidden]';
+    // Hidden whole before it is cut, so a value that runs on into the key is not cut in two. Where hiding masked a
+    // key's first line, the cut would fall at a later key, or where the value began is not known: nothing is kept.
     const whole = scrub(clean);
-    const kept = KEY_BEGIN.exec(whole);
+    const begins = (s: string) => [...s.matchAll(KEY_BEGINS)].length;
+    const kept = begins(whole) === begins(clean) ? KEY_BEGIN.exec(whole) : null;
     return `${kept ? whole.slice(0, kept.index) : ''}[private key hidden]`;
   };
 }
