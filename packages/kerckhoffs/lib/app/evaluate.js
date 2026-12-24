@@ -16,7 +16,7 @@ import { join } from 'node:path';
 import { parseFile } from '../parse.js';
 import { describe } from '../isolate.js';
 import { projectOf } from '../refs.js';
-import { touched, untimely, holdsAny, reaches, chain, slot, slots, inOrder, ignored, ofKey, ofEach, con, UNDEF, NULL, x, nat, obj, arr, promise, settled, any, alts, NONE, fact, union, meet, meetAll, truth, text, isStr, idOf, within, now, born, could, nodeId, shape, SIGN_IN, waited, ALTS } from './values.js';
+import { touched, untimely, holdsAny, reaches, chain, slot, slots, inOrder, ignored, ofKey, ofEach, con, UNDEF, NULL, x, nat, obj, arr, promise, settled, any, alts, NONE, fact, first, union, meet, meetAll, truth, text, isStr, idOf, within, now, born, could, nodeId, shape, SIGN_IN, waited, ALTS } from './values.js';
 import { asJson, globals, methodOf } from './builtins.js';
 import { specOf, WORKS_OUT } from './known.js';
 
@@ -104,6 +104,7 @@ export class Evaluator {
     this.fw = framework;
     this.tries = 0;
     this.files = new Map();
+    this.moving = new Map();
     this.forIts = new Set();
     this.caught = 0;
     this.supers = [];
@@ -464,7 +465,11 @@ export class Evaluator {
   // it was first read.
   moves({ from, spec, name }) {
     const { file } = this.modules.resolve(from, spec);
-    return !!file && new RegExp(`\\b(?:let|var)\\s+${name.replace(/[$*]/g, '\\$&')}\\b`).test(this.files.get(file)?.text ?? '');
+    const text = file && this.files.get(file)?.text;
+    if (!text) return false;
+    const key = `${file}\0${name}`;
+    if (!this.moving.has(key)) this.moving.set(key, new RegExp(`\\b(?:let|var)\\s+${name.replace(/[$*]/g, '\\$&')}\\b`).test(text));
+    return this.moving.get(key);
   }
 
   read(cell) {
@@ -741,7 +746,7 @@ export class Evaluator {
     const each = s.type === 'ForInStatement' ? x({ name: 'key', deps: [v] }) : this.element(v);
     let kept = null;
     // The bytes of a digest are never none.
-    const run = (g, why) => { if (![...within(v)].some((w) => w.name === 'digest' && w.call) || !/^(?:Uint8Array|Buffer|digest)$/.test(v.name ?? '')) return this.perhaps(f, g, why); g(); return this.endLoop(f, start, null); };
+    const run = (g, why) => { if (!/^(?:Uint8Array|Buffer|digest)$/.test(v.name ?? '') || !first(v, (w) => w.name === 'digest' && w.call)) return this.perhaps(f, g, why); g(); return this.endLoop(f, start, null); };
     const r = run(() => { let q = one(each); if (!q && !f.breaks?.length) { kept = this.facts; q = this.again(f, start, before, () => one(each), (k) => { kept = k; }); } return q?.done === 'return' ? q : null; }, `${this.label(s.right)}, a loop`);
     if (kept && !f.breaks?.length && (each.k === 'x' || each.pair)) { const held = [...kept].filter((q) => !before.has(q.key)); this.facts = union(this.facts, [...held.filter(ofEach), ...(held.length && this.trace ? [fact({ is: 'each', how: `each:${idOf(v)}:${held.map((q) => q.key).join()}`, list: v, held })] : [])]); }
     return r;
@@ -751,7 +756,7 @@ export class Evaluator {
   // second is followed, once, where it finds something the first did not.
   again(f, start, before, run, keep) {
     if (!this.trace || this.round || this.steps > STEPS / 3) return null;
-    const left = [...this.written(start)].some(([at, keys]) => at.born <= f.since && [...keys].some(([key, { t, v }]) => key === 'v' && v?.k && v !== t.old && (v.k === 'c' ? typeof v.v === 'boolean' : [...within(v)].some((w) => !!w.src))));
+    const left = [...this.written(start)].some(([at, keys]) => at.born <= f.since && [...keys].some(([key, { t, v }]) => key === 'v' && v?.k && v !== t.old && (v.k === 'c' ? typeof v.v === 'boolean' : !!first(v, (w) => !!w.src))));
     if (!left) return null;
     const first = this.facts;
     this.facts = before;
@@ -1018,7 +1023,7 @@ export class Evaluator {
         // Asked of nothing else: with if (strict && url && bad(url)), a request that is not strict was never looked at.
         const asked = [...on].map((f) => (f.v && f.t ? f.v : f.eq && !f.t && f.eq.find((v) => v.k === 'c' && (v.v === null || v.v === undefined || v.v === '')) ? f.eq.find((v) => v.k !== 'c') : null));
         const [sent] = asked;
-        if (sent && ['body', 'query', 'param'].includes(sent.src?.in) && asked.every((v) => v === sent)) other = union(other, [...boff].filter((f) => (f.eq ?? [f.v]).some((v) => v && [...within(v)].includes(sent))).map((f) => fact({ is: 'there', how: `there:${f.key}`, held: f })));
+        if (sent && ['body', 'query', 'param'].includes(sent.src?.in) && asked.every((v) => v === sent)) other = union(other, [...boff].filter((f) => (f.eq ?? [f.v]).some((v) => v && first(v, (w) => w === sent))).map((f) => fact({ is: 'there', how: `there:${f.key}`, held: f })));
       }
       const enter = () => { (and ? a.onT : a.onF)?.(); (and ? b.onT : b.onF)?.(); };
       // e instanceof A || e instanceof B: one of those the two leave, whichever.
@@ -1554,7 +1559,7 @@ export class Evaluator {
     const k = nameOf(key);
     if (this.fw.set?.(o, k, v, this, node)) return;
     if (o.k === 'obj' && o.cls && k !== null) for (let c = o.cls; c; c = c.sup) { const set = c.setters?.get(k); if (set) { this.call({ ...set, self: o }, [v], node, o); return; } }
-    if (o.k === 'obj') { if (k !== null) this.put(o.props, k, v); else o.filled = true, this.field(o, 'spread', [...o.spread, [...within(key)].find((w) => w.ofAll)?.ofAll ?? x({ name: '[computed key]', deps: [key, v], computed: true, facts: this.facts })]); return; }
+    if (o.k === 'obj') { if (k !== null) this.put(o.props, k, v); else o.filled = true, this.field(o, 'spread', [...o.spread, first(key, (w) => w.ofAll)?.ofAll ?? x({ name: '[computed key]', deps: [key, v], computed: true, facts: this.facts })]); return; }
     if (o.k === 'arr') {
       // A table filled in a loop: what is in it matters, not where.
       if (o.items.length > 256) { if (!o.open) this.field(o, 'open', true); return; }
@@ -1783,7 +1788,7 @@ export class Evaluator {
       // db.query(sql, values, (err, result) => ...): what was asked for comes there.
       const told = this.trace && g === args.at(-1) && g.node.params.length > 1 && /^(?:query|execute|get|all|exec|find\w*)$/.test(f.name ?? '') && /^_?e(?:rr(?:or)?)?$/i.test(g.node.params[0].name ?? '');
       if (told) { this.ways([{ run: () => { this.enter(g, [x({ name: 'error', err: true }), v], g.node); return null; } }, { run: null }], 'a callback'); continue; }
-      this.ways([{ facts: [fact({ is: 'within', how: `within:${idOf(v)}`, call: v })], run: () => { results.push(settled(this.enter(g, g.node.params.map((p, i) => works && i === 0 && args[0] !== g ? this.element(args[0]) : x({ name: p.name ?? 'argument', ...(/^err(?:or)?$/i.test(p.name ?? '') || i === 0 && (f.name === 'on' && isStr(args[0]) && args[0].v === 'error' || g.node.params.length > 1 && g === args.at(-1) && /^(?:e|er|ex|failure)$/.test(p.name ?? '')) ? { err: true } : {}), param: i, recv: undefined, ...(f.name === 'onConflict' ? { from: f } : {}), deps: [f.recv ?? v, ...(i === 0 && /map|each|filter|all|queue|batch|parallel|limit/i.test(`${f.name ?? ''} ${f.ext?.spec ?? ''}`) ? args.filter((a) => a.k === 'arr' || a.k === 'x' && [...within(a)].some((w) => w.src)) : [])], from: f, ...(f.err && i === 0 ? { err: true } : {}) })), node))); return null; } }, { run: null }], 'a callback');
+      this.ways([{ facts: [fact({ is: 'within', how: `within:${idOf(v)}`, call: v })], run: () => { results.push(settled(this.enter(g, g.node.params.map((p, i) => works && i === 0 && args[0] !== g ? this.element(args[0]) : x({ name: p.name ?? 'argument', ...(/^err(?:or)?$/i.test(p.name ?? '') || i === 0 && (f.name === 'on' && isStr(args[0]) && args[0].v === 'error' || g.node.params.length > 1 && g === args.at(-1) && /^(?:e|er|ex|failure)$/.test(p.name ?? '')) ? { err: true } : {}), param: i, recv: undefined, ...(f.name === 'onConflict' ? { from: f } : {}), deps: [f.recv ?? v, ...(i === 0 && /map|each|filter|all|queue|batch|parallel|limit/i.test(`${f.name ?? ''} ${f.ext?.spec ?? ''}`) ? args.filter((a) => a.k === 'arr' || a.k === 'x' && first(a, (w) => w.src)) : [])], from: f, ...(f.err && i === 0 ? { err: true } : {}) })), node))); return null; } }, { run: null }], 'a callback');
     }
     if (results.length) touched(v);
     if (results.length) v.deps = [...(v.deps ?? []), ...results];

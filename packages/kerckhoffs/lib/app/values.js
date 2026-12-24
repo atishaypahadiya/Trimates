@@ -437,7 +437,7 @@ export function* within(v, stop = null) {
 }
 // The first value within() would give that f holds of. Asked millions of
 // times in a large project, where a generator costs more than the walk.
-export function first(v, f, stop) {
+export function first(v, f, stop = null) {
   if (!v) return null;
   const seen = new Set();
   const open = [v];
@@ -446,7 +446,7 @@ export function first(v, f, stop) {
     if (!at || seen.has(at)) continue;
     seen.add(at);
     if (f(at)) return at;
-    if (stop(at)) continue;
+    if (stop?.(at)) continue;
     const from = open.length;
     inside(at, open);
     for (let i = from, j = open.length - 1; i < j; i++, j--) { const t = open[i]; open[i] = open[j]; open[j] = t; }
@@ -456,18 +456,23 @@ export function first(v, f, stop) {
 // first(v, f, stop) for one question asked of many values that share their
 // parts: what was found to hold none of it is not looked into again, until
 // something looked into is written to.
+// What was written to is looked into again by itself: mostly it holds as little
+// as before, and what it is a part of need not be.
 let version = 1;
-export const touched = (at) => { if (at.looked === version) version++; };
+let edits = [];
+const afresh = () => { version++; edits = []; };
+export const touched = (at) => { if (at.looked === version && edits.at(-1) !== at) { edits.push(at); if (edits.length > 5000) afresh(); } };
 let questions = 0;
 export function seeks(f, stop) {
   const n = questions++;
-  return (v) => {
-    if (!v || about(v).sought?.[n] === version) return null;
+  const none = (v) => about(v).sought?.[n] === version;
+  const look = (v) => {
+    if (!v || none(v)) return null;
     const seen = new Set();
     const open = [v];
     while (open.length) {
       const at = open.pop();
-      if (!at || seen.has(at) || about(at).sought?.[n] === version) continue;
+      if (!at || seen.has(at) || none(at)) continue;
       seen.add(at);
       if (f(at)) return at;
       if (stop(at)) continue;
@@ -477,6 +482,18 @@ export function seeks(f, stop) {
     }
     for (const w of seen) { (w.about.sought ??= [])[n] = version; w.looked = version; if (w.props) w.props.looked = version; }
     return null;
+  };
+  let of = version;
+  let done = 0;
+  return (v) => {
+    if (of !== version) { of = version; done = 0; }
+    for (; done < edits.length; done++) {
+      const at = edits[done];
+      const held = [];
+      if (at instanceof Map) held.push(...at.values()); else if (at.k && none(at) && !stop(at)) inside(at, held);
+      if (at.k && none(at) && f(at) || held.some((w) => look(w))) { afresh(); of = version; done = 0; break; }
+    }
+    return look(v);
   };
 }
 function inside(v, out) {

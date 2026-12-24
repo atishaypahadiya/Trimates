@@ -99,6 +99,17 @@ function mentions(root, modules = new Modules(root)) {
   return out;
 }
 
+// The files stand still while they are read, and a variable that is imported is
+// looked up at every use.
+class Settled extends Modules {
+  found = new Map();
+  resolve(from, spec) {
+    const key = `${posix.dirname(from)}\0${spec}`;
+    if (!this.found.has(key)) this.found.set(key, super.resolve(from, spec));
+    return this.found.get(key);
+  }
+}
+
 const TYPES = /\bimport\s+type\s[^'"]*?\bfrom\s*(['"])([^'"\n]+)\1/g;
 // The files an app reaches without naming its framework: one that takes it
 // from a helper (createApp()) and adds the routes, and whoever imports that.
@@ -204,7 +215,7 @@ function read(root) {
   const files = mentions(root);
   if (!files.length) return EMPTY;
   const tests = files.filter((f) => isTest(root, f.file));
-  const modules = new Modules(root);
+  const modules = new Settled(root);
   const { own, acts } = importers(root, files.filter((f) => !isTest(root, f.file)), modules);
   const web = new Web(modules);
   const used = FRAMEWORKS.filter((f) => own.some((o) => o.frameworks.includes(f)));

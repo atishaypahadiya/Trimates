@@ -11,7 +11,7 @@
 import { readFileSync } from 'node:fs';
 import { join, posix } from 'node:path';
 import { projectOf } from '../refs.js';
-import { any, con, UNDEF, x, nat, obj, promise, fact, quick, settled, alts, NONE, isStr, isTrue, shape, union, born, within } from './values.js';
+import { any, con, UNDEF, x, nat, obj, promise, fact, quick, settled, alts, NONE, isStr, isTrue, shape, union, born, first } from './values.js';
 import { covers, plain } from './paths.js';
 import { baseOf, sameWay, textOf } from './bases.js';
 import { jsonSchema, schemaOf } from './schema.js';
@@ -345,7 +345,7 @@ export class FastifyModel {
   }
   // An onSend hook that puts another text in the place of an error's.
   rewritten(ev, c, body, status, node) {
-    if (!c.route || c.out.has('rewriting') || ![...within(body)].some((w) => w.err)) return body;
+    if (!c.route || c.out.has('rewriting') || !first(body, (w) => w.err)) return body;
     const { events } = ev.trace;
     const [length, facts, mark] = [events.length, ev.facts, ev.trail.length];
     let v = body;
@@ -359,7 +359,7 @@ export class FastifyModel {
         let told = null;
         const out = ev.awaited(ev.call(f, [c.request, c.reply, payload, nat('done', (e, [, p]) => { told = p ?? null; return UNDEF; })], node, this.appOf(c.inst)));
         const got = settled(told ?? out ?? UNDEF);
-        if (alts(got).every((a) => !none(settled(a.v)) && ![...within(a.v)].includes(payload))) v = got;
+        if (alts(got).every((a) => !none(settled(a.v)) && !first(a.v, (w) => w === payload))) v = got;
       }
     } catch (e) { if (!(e instanceof Thrown)) throw e; }
     events.length = length;

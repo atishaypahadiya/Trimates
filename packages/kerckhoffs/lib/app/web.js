@@ -3,7 +3,7 @@
 // packages of lib/app/known.js. lib/app/hono.js and lib/app/fastify.js add
 // their own apps to it.
 
-import { alts, any, con, UNDEF, x, nat, obj, promise, settled, isStr, isTrue, idOf, fact, union, within } from './values.js';
+import { alts, any, con, UNDEF, x, nat, obj, promise, settled, isStr, isTrue, idOf, fact, union, first } from './values.js';
 import { readOut, PACKAGES, authFact, finds, hold, injected, specOf, throwsEmpty, verifies } from './known.js';
 import { fieldOf, isSchemaLib, jsonSchema, schemaOf } from './schema.js';
 import { Thrown } from './evaluate.js';
@@ -141,7 +141,7 @@ export class Web {
     if (this.hosting && o.headers && k !== null && !o.props.has(k)) return this.input(o.cred, 'header', [k.toLowerCase()]);
     // What a request's own URL holds is what the request sent.
     if (o.url && o.args?.[0] && k === 'searchParams' || o.name === 'URLSearchParams' && o.made && FORM.has(k) || o.params && FORM.has(k)) {
-      const from = [...within(o)].find((v) => v.src);
+      const from = first(o, (v) => v.src);
       if (!from) return null;
       const req = from.src.req ?? this.current;
       if (k === 'searchParams') return x({ name: 'searchParams', params: true, always: true, deps: [from], src: { in: 'query', path: [] } });
@@ -326,9 +326,9 @@ export class Web {
     };
     const g = settled(given);
     if (g.k === 'x' && !g.src) return null;
-    const fine = g.k === 'any' ? any(g.alts.map((a) => ({ v: one(a.v), facts: a.facts }))) : g.k === 'obj' && !ajv && !/^(?:is|Check)$/.test(f.name) && [...within(g)].some((w) => w.src) ? shaped(g, s) : one(g);
+    const fine = g.k === 'any' ? any(g.alts.map((a) => ({ v: one(a.v), facts: a.facts }))) : g.k === 'obj' && !ajv && !/^(?:is|Check)$/.test(f.name) && first(g, (w) => w.src) ? shaped(g, s) : one(g);
     // One that reads the environment, or a file, checks no request.
-    const held = this.passed(ev, s, fine, node, [...within(g)].some((w) => w.src) ? 0 : 1);
+    const held = this.passed(ev, s, fine, node, first(g, (w) => w.src) ? 0 : 1);
     // A schema that refuses what it does not name says it of the value it was
     // given too, not only of what it hands back.
     if (s.type === 'object' && ['strict', 'closed'].includes(s.extra) && !s.open) held.push(...alts(g).filter((a) => a.v.src).map((a) => fact({ is: 'kept', how: `kept:${idOf(a.v)}`, of: a.v, schema: s })));
