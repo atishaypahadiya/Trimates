@@ -674,7 +674,17 @@ export function findApps(root: string, scope: string, saved: Record<string, stri
   // How the repository installs itself where it says so: its CI, Dockerfiles and README. Only npm's
   // --legacy-peer-deps is taken from there, never a command; a .npmrc in the repository reaches npm by itself.
   const SAYS_HOW = /^(?:\.github\/workflows\/[^/]+\.ya?ml|\.circleci\/config\.ya?ml|\.gitlab-ci\.ya?ml|azure-pipelines\.ya?ml|(?:.+\/)?Dockerfile[^/]*|README\.md)$/;
-  const legacyPeers = [...repo.tracked].filter((f) => SAYS_HOW.test(f)).slice(0, 50).some((f) => /\bnpm (?:ci|install|i)\b[^\n]*--legacy-peer-deps\b/.test(repo.read(f) ?? ''));
+  let peers: boolean | undefined;
+  const legacyPeers = () =>
+    (peers ??= [...repo.tracked]
+      .filter((f) => SAYS_HOW.test(f))
+      .slice(0, 50)
+      .some((f) =>
+        shortLines(repo.read(f)).some((l) => {
+          const i = l.search(/\bnpm (?:ci|install|i)\b/);
+          return i >= 0 && l.includes('--legacy-peer-deps', i);
+        }),
+      ));
   const installs = new Map<string, { pm: Pm; install?: string; egress: Set<string> }>();
   const installAt = (d: string) => {
     let r = installs.get(d);
@@ -703,7 +713,7 @@ export function findApps(root: string, scope: string, saved: Record<string, stri
     const install = !repo.tracked.has(at(d, 'package.json')) || pm === 'bun'
       ? undefined
       : pm === 'npm'
-        ? `${locked ? 'npm ci' : 'npm install'}${legacyPeers ? ' --legacy-peer-deps' : ''}`
+        ? `${locked ? 'npm ci' : 'npm install'}${legacyPeers() ? ' --legacy-peer-deps' : ''}`
         : pm === 'pnpm'
           ? locked ? 'corepack pnpm install --frozen-lockfile' : 'corepack pnpm install'
           : locked ? `corepack yarn install ${has('.yarnrc.yml') ? '--immutable' : '--frozen-lockfile'}` : 'corepack yarn install';
