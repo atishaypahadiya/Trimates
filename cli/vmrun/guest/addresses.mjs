@@ -90,7 +90,9 @@ function useOf(before) {
 }
 
 const found = new Map();
-function addressesIn(text, html) {
+// A package's text is no word on how the app uses an address: one read there is of unknown use, so the fixing
+// agent is never told to allow it as known, and a policy that blocks it goes to the person to check.
+function addressesIn(text, html, packaged) {
   const t = uncommented(text, html);
   for (const m of t.matchAll(URL_RE)) {
     let raw = m[0].replace(/[.,;:]+$/, '');
@@ -101,7 +103,7 @@ function addressesIn(text, html) {
     const plain = `${url.protocol}//${url.host}${url.pathname.replace(/[^\x21-\x7e]/g, '')}`.slice(0, 300);
     const lower = plain.toLowerCase();
     if (NAMESPACES.has(lower) || NAMESPACES.has(lower.replace(/\/$/, ''))) continue;
-    const use = useOf(t.slice(Math.max(0, m.index - 200), m.index));
+    const use = packaged ? null : useOf(t.slice(Math.max(0, m.index - 200), m.index));
     if (use === 'link') continue;
     const at = found.get(plain) ?? { url: plain, uses: new Set() };
     at.uses.add(use ?? 'any');
@@ -133,10 +135,13 @@ if (buildDir && existsSync(buildDir) && lstatSync(buildDir).isDirectory()) {
   read.push(...filesOf(buildDir, (n) => SHIPPED.test(n) && !/\.map$/.test(n), () => false));
 } else {
   read.push(...filesOf(appDir, (n) => SOURCE.test(n) && !SKIP_FILE.test(n), (n, rel) => SKIP_DIRS.has(n) || (rel === '' && SKIP_TOP.has(n))));
-  for (const d of dependencyDirs(appDir)) read.push(...filesOf(d, (n) => SHIPPED.test(n) && !/\.map$|\.d\.[cm]?ts$/.test(n), (n) => n === 'node_modules'));
 }
+const packaged = from === 'source' ? dependencyDirs(appDir).flatMap((d) => filesOf(d, (n) => /\.(?:[cm]?js|css)$/i.test(n) && !/\.map$/.test(n), (n) => n === 'node_modules')) : [];
 for (const f of read) {
-  try { addressesIn(readFileSync(f, 'utf8'), /\.html?$/i.test(f)); } catch { unchecked.add('a file could not be read'); }
+  try { addressesIn(readFileSync(f, 'utf8'), /\.html?$/i.test(f), false); } catch { unchecked.add('a file could not be read'); }
+}
+for (const f of packaged) {
+  try { addressesIn(readFileSync(f, 'utf8'), false, true); } catch { unchecked.add('a file could not be read'); }
 }
 // Each origin a few times at most, its paths in order: a policy can name a path, so one path is not all.
 const byOrigin = new Map();

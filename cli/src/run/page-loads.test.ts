@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
@@ -27,5 +27,12 @@ describe('the pages a policy for the whole app covers', () => {
     const many = Object.fromEntries(Array.from({ length: 45 }, (_, i) => [`public/p${i}.html`, '']));
     const { pages, past } = pagesOf(app(many));
     expect([pages.length, past]).toEqual([40, true]);
+  });
+
+  it('never follows a public folder that is a link out of the checkout', () => {
+    const outside = app({ 'secret/index.html': '' });
+    const root = app({ 'index.html': '' });
+    symlinkSync(outside, join(root, 'public'));
+    expect(pagesOf(root)).toEqual({ pages: ['GET /'], past: false });
   });
 });

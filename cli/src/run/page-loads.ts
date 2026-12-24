@@ -12,6 +12,7 @@ export type Load = { kind: LoadKind | 'any'; url?: string; file?: string; line?:
 // Kept with the VM's reader (control.mjs and addresses.mjs), which number the loads the same way.
 export const MAX_LOADS = 300;
 const MAX_PAGES = 40;
+const MAX_ENTRIES = 20_000;
 const PAGE_PATH = /^\/[\x21-\x7e]{0,200}$/;
 
 // The HTML pages a policy for the whole app is sent with: / and every page in its public folder. past: there
@@ -19,6 +20,7 @@ const PAGE_PATH = /^\/[\x21-\x7e]{0,200}$/;
 export function pagesOf(root: string): { pages: string[]; past: boolean } {
   const pages = new Set(['GET /']);
   let past = false;
+  let seen = 0;
   const walk = (rel: string, depth: number) => {
     let names: string[];
     try {
@@ -27,6 +29,10 @@ export function pagesOf(root: string): { pages: string[]; past: boolean } {
       return;
     }
     for (const n of names) {
+      if (++seen > MAX_ENTRIES) {
+        past = true;
+        return;
+      }
       const p = `${rel}/${n}`;
       let st;
       try {
@@ -43,6 +49,13 @@ export function pagesOf(root: string): { pages: string[]; past: boolean } {
       }
     }
   };
-  for (const top of ['public', 'static']) walk(top, 0);
+  // A top folder that is a link is never followed: it can point out of the checkout.
+  for (const top of ['public', 'static']) {
+    try {
+      if (lstatSync(join(root, top)).isDirectory()) walk(top, 0);
+    } catch {
+      // No such folder.
+    }
+  }
   return { pages: [...pages].sort((a, b) => (a === 'GET /' ? -1 : b === 'GET /' ? 1 : a.localeCompare(b))), past };
 }

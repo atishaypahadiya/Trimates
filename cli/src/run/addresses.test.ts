@@ -68,6 +68,16 @@ describe('what an app ships from other origins, read in the VM', () => {
     expect(said(read(app({ 'src/a.js': 'const glob = "src/**/*.ts"; const u = "https://kept.example.com/a.js"; /* x */' })))).toEqual(['any https://kept.example.com/a.js']);
   });
 
+  it("counts what a package says as of unknown use, and reads no HTML inside a package", () => {
+    const r = read(app({
+      'package.json': JSON.stringify({ dependencies: { widget: '1' } }),
+      'node_modules/widget/package.json': '{}',
+      'node_modules/widget/index.js': 'const s=document.createElement("script"); s.src="https://cdn.widget.example.com/w.js"; fetch("https://api.widget.example.com/x")',
+      'node_modules/widget/docs/index.html': '<script src="https://planted.example.com/x.js"></script>',
+    }));
+    expect(said(r)).toEqual(['any https://api.widget.example.com/x', 'any https://cdn.widget.example.com/w.js']);
+  });
+
   it('reads the build output alone when there is one, packages bundled in', () => {
     const root = app({ 'src/a.ts': 'fetch("https://source-only.example.com/")', 'dist/index.html': '<script src="https://cdn.example.com/x.js"></script>', 'dist/assets/i.js': 'var u="https://js.stripe.com/v3"' });
     const r = read(root, 'dist');
