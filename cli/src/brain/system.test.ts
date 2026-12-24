@@ -20,6 +20,13 @@ describe('the system prompt', () => {
     expect(prompt).toContain('Never call a finding confirmed that the run did not prove, and never call a scan full when checks did not run.');
   });
 
+  it('sends a request to check and fix the whole repository to a run with kerckhoffs, never to a dev server on this computer', () => {
+    const prompt = systemPrompt('/w', '/h');
+    expect(prompt).toContain(
+      '- When the user asks for their repository or app as a whole to be checked, proved or fixed ("check this repo and fix what you can prove"), call start_run with kerckhoffs, whose findings are the ones a VM proves, and set fix to true when the same request asks for fixes. Add itten or erlang only when they ask about design or load. Never start their app on this computer for it: start_run starts each app in a VM of its own.',
+    );
+  });
+
   it('asks for tables only to compare, lists only for real lists, a little bold, and no heading in a short answer', () => {
     const prompt = systemPrompt('/w', '/h');
     expect(prompt).not.toContain('no Markdown headings or tables');
