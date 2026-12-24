@@ -607,6 +607,13 @@ describe('start_run proving on a copy', { timeout: 30_000 }, () => {
     expect(readFileSync(join(yes.project, 'TRIMATES.md'), 'utf8')).toBe('# Trimates\n\nOur notes.\n\n## Start command\n\n```sh\nnpm start\n```\n');
   });
 
+  it('asks the VM for the Node the project names', async () => {
+    const asked = prover({ appStarted: true, probeExit: 1, report: LIVE });
+    const a = withProver({ files: { 'package.json': PKG, '.nvmrc': '26\n' } }, asked.p);
+    await start(a.ctx, { inspectors: ['kerckhoffs'] });
+    expect(asked.seen[0]!.request.recipe.node).toBe('26');
+  });
+
   it('starts the app with the command TRIMATES.md names, and saves nothing; a command the user gave wins and is saved', async () => {
     const md = '# Trimates\n\n## Start command\n\n```sh\nnode server.js --port 3000\n```\n';
     const saved = prover({ appStarted: true, probeExit: 1, report: LIVE });
