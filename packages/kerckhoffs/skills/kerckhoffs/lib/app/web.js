@@ -220,6 +220,17 @@ export class Web {
     const read = this.parsed(f, args, ev, node);
     if (read) return read;
     this.handed(f, args, ev, node);
+    // jwt.verify(token, secret, (err, claims) => ...) calls back before it
+    // returns, where the key is given and not looked up.
+    const told = settled(args.at(-1) ?? UNDEF);
+    if (ev.trace && verifies(f) && specOf(f) === 'jsonwebtoken' && args.length > 2 && told.k === 'fn' && settled(args[1]).k !== 'fn') {
+      const v = ev.unknownCall(f, args.slice(0, -1), node);
+      v.verified = true;
+      v.always = true;
+      const proof = authFact('verified', { by: v, node });
+      ev.ways([{ run: () => { ev.call(told, [x({ name: 'error', err: true, always: true, told: true }), UNDEF], node); return null; } }, { run: () => { hold(ev, proof); ev.call(told, [con(null), v], node); return null; } }], 'a callback');
+      return UNDEF;
+    }
     if (verifies(f)) {
       const v = ev.unknownCall(f, args, node);
       v.verified = true;

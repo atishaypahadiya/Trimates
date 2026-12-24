@@ -169,6 +169,10 @@ function reachedBy(found) {
 }
 export function schemaUse(root, file, line, field) {
   const found = apps(root);
+  // PAYOUT_DAYS: z.coerce.number(), of the environment: whoever deploys it is
+  // whom it trusts. Only where an app was followed: the older reader's
+  // answers are kept as they were.
+  if (found.projects.has(projectOf(root, file) ?? '.') && (/^[A-Z][A-Z\d]*_[A-Z\d_]+$/.test(field) || isTest(root, file))) return 'unused';
   if (!found.ev?.files.get(file)?.program) return null;
   const hit = found.web.fields.get(`${file}:${line}:${field}`);
   if (hit) return 'tested';
@@ -337,6 +341,27 @@ function uncalled(ev, own, web, finish) {
   starts('given');
 }
 
+// A file of routes that no other file takes, beside an app that is started and
+// takes others like it: left there, its mount removed.
+const ROUTES_FILE = /(?:^|[/.-])(?:routes?|routers?|controllers?|handlers?)(?:[/.-]|$)/i;
+const MAIN = /(?:^|\/)(?:index|main|server|worker|app|entry[\w.-]*|\[[^/]*\]|route|\+server)\.\w+$/;
+function leftOut(ev, web, core, roots) {
+  const file = core.exported ?? core.file;
+  if (!file || (core.served === true) !== !!core.exported || core.mounted || core.direct || core.calls.length || core.hosts.length || MAIN.test(file) || !ROUTES_FILE.test(file) || web.buildLost.some((l) => l.mount)) return false;
+  if (/(?:^|\/)(?:api|functions|pages|app)\/(?:\[|[^/]+\.\w+$)/.test(file)) return false;
+  const name = posix.basename(file).replace(/\.\w+$/, '');
+  const dir = projectOf(ev.root, file);
+  const beside = (o) => o !== core && !o.mounted && (o.file ? projectOf(ev.root, o.file) === dir : false) && MAIN.test(o.file) && o.routes.length > 0;
+  if (!roots.some(beside)) return false;
+  const said = new RegExp(`['"\`/]${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?:\\.\\w+)?['"\`]`);
+  const text = (f) => { try { return decode(readFileSync(join(ev.root, f))); } catch { return ''; } };
+  const sources = [...ev.files.keys()].filter((f) => f !== file);
+  const settings = ['package.json', 'wrangler.toml', 'wrangler.jsonc', 'wrangler.json', 'vercel.json', 'serverless.yml', 'tsup.config.ts'].map((f) => (dir && dir !== '.' ? `${dir}/${f}` : f));
+  // An import that was commented out is none.
+  const bare = (t) => t.replace(/^\s*\/\/.*$/gm, '');
+  return ![...sources, ...settings].some((f) => said.test(bare(text(f))) || settings.includes(f) && text(f).includes(name));
+}
+
 // An app that was made and given routes, and that nothing else in its file
 // names: it is mounted nowhere.
 function unreached(root, core) {
@@ -359,6 +384,10 @@ function judgeModel(ev, web, model, result, miss, name, taken) {
   // One whose routes are read off and added to another answers nothing itself.
   const added = (c) => c.routes.some((r) => model.cores.some((o) => o !== c && o.routes.some((q) => q.handler === r.handler || q.method === r.method && q.path !== null && q.path?.endsWith(r.path))));
   const roots = model.cores.filter((c) => (!c.mounted || c.direct) && !(c.copied && added(c) && !c.served && !c.exported && !c.direct && !c.calls.length) && !(c.off && !c.served && !c.direct && !c.calls.length && !c.hosts.length && c.routes.length > 0 && !workersOf(ev.root)?.has(c.exported)));
+  for (const c of [...roots]) if ((c.exported || name === 'Hono') && leftOut(ev, web, c, roots)) {
+    roots.splice(roots.indexOf(c), 1);
+    result.notes.push(`${c.exported ?? c.file}: nothing in the project mounts or serves this app, so its ${c.routes.length} route${c.routes.length === 1 ? ' was' : 's were'} not judged`);
+  }
   for (const c of model.cores) if (c.off && !c.mounted && !roots.includes(c)) result.notes.push(`${c.file}:${c.line}: this app is mounted only behind a setting that is off in the code, so its ${c.routes.length} route${c.routes.length === 1 ? ' was' : 's were'} not judged`);
   const same = (a, b) => a.way && b.way && a.file === b.file && a.line === b.line && a.way.key === b.way.key && a.way.from !== b.way.from && a.routes.map(key).sort().join('\n') === b.routes.map(key).sort().join('\n');
   for (let i = roots.length - 1; i > 0; i--) if (roots.slice(0, i).some((c) => same(c, roots[i]))) roots.splice(i, 1);

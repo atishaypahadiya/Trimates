@@ -31,7 +31,7 @@ const PASS = new Set(['optional', 'nullable', 'nullish', 'default', 'prefault', 
 
 const OPTIONAL = new Set(['optional', 'nullish', 'default', 'prefault', 'catch', 'exactOptional']);
 // Whether something has to be sent for an object to pass.
-export const needs = (s) => s?.type === 'object' && !s.partial && !s.optional && [...s.fields.values()].some((v) => { const f = schemaOf(v); return f.type && f.type !== 'any' && !f.optional; });
+export const needs = (s) => !!s && !s.optional && (s.type === 'array' || s.type === 'tuple' || s.type === 'object' && !s.partial && [...s.fields.values()].some((v) => { if (v.needed) return true; const f = schemaOf(v); return f.type && f.type !== 'any' && !f.optional; }));
 
 const specOf = (v) => chain(v).map((l) => l.v.ext?.spec).find(Boolean) ?? '';
 const read = new WeakMap();
@@ -79,7 +79,8 @@ function tableSchema({ name, args = [] }) {
   const t = settled(args[0] ?? { k: 'c' });
   const cols = t.k === 'x' && t.call ? settled(t.args?.[1] ?? { k: 'c' }) : null;
   if (cols?.k !== 'obj') return { type: 'object', fields: new Map(), extra: 'strip', open: true };
-  return { type: 'object', fields: new Map([...cols.props].map(([k]) => [k, { k: 'obj', props: new Map([['type', { k: 'c', v: 'column' }]]), spread: [] }])), extra: 'strip', open: false };
+  const must = (c) => { const said = chain(c).map((l) => l.name ?? ''); return name === 'createInsertSchema' && said.includes('notNull') && !said.some((n) => /default|serial|generated|onUpdate/i.test(n)); };
+  return { type: 'object', fields: new Map([...cols.props].map(([k, c]) => [k, { k: 'obj', props: new Map([['type', { k: 'c', v: 'column' }]]), spread: [], ...(must(settled(c)) ? { needed: true } : {}) }])), extra: 'strip', open: false };
 }
 
 function zod(v, depth) {

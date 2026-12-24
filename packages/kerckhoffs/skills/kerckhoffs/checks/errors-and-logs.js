@@ -40,7 +40,7 @@ import { OUTPUT_DIRS } from '../lib/refs.js';
 import { tokenize, isName, isPunct, closing, parts, flat } from '../lib/js.js';
 import { perFile, decode } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
-import { dataOp, judgeApps, place, find } from '../lib/app/judge.js';
+import { dataOp, hasInput, judgeApps, place, find } from '../lib/app/judge.js';
 import { alts, settled, isStr, keepEither } from '../lib/app/values.js';
 import { apps } from '../lib/app/index.js';
 import { itsOwn, ownError, raisedTexts, wrappers } from '../lib/app/caught.js';
@@ -112,7 +112,12 @@ export function run(root) {
 
 const DEV = /^(?:dev|development|test|local|debug|staging|preview)$/i;
 const inDevelopment = (facts) => facts.some((f) => f.eq && f.eq.some((v) => find(v, (w) => w.env)) && f.eq.some((v) => isStr(v) && (f.t ? DEV.test(v.v) : /^prod/i.test(v.v))))
-  || facts.some((f) => f.v && f.t && f.v.k === 'x' && (f.v.recv?.env || f.v.recv?.name === 'env' && f.v.recv.recv?.name === 'import.meta') && /debug|dev/i.test(f.v.name ?? ''));
+  || facts.some((f) => f.v && f.t && f.v.k === 'x' && (f.v.recv?.env || f.v.recv?.name === 'env' && f.v.recv.recv?.name === 'import.meta') && /debug|dev/i.test(f.v.name ?? ''))
+  // options.exposeErrors, options.withStack: off unless whoever runs the app asks for it.
+  || facts.some((f) => f.is === 'development' || f.v && f.t && f.v.k === 'x' && !f.v.call && SHOWS.test(f.v.name ?? '') && !hasInput(f.v));
+const SHOWS = /^(?:expose|show|include|with|return|send)_?(?:internal_?)?(?:errors?|stack(?:_?trace)?s?|error_?(?:details?|messages?|stack))$/i;
+// !(env !== 'development' && env !== 'local'): one or the other.
+keepEither('development', (f) => (f.is === 'development' || inDevelopment([f]) ? { key: f.key, fact: f } : null));
 // An error of the database's own, whatever class or code it is told by.
 const DATABASE = /prisma|drizzle|database|postgres|sql|mongo|query|typeorm|sequelize|knex|kysely/i;
 const DB_CODE = /^(?:\d{5}|\d{2}[0-9A-Z]{3}|P\d{4}|ER_\w+|SQLITE_\w+|\d{4,5})$/;
@@ -133,7 +138,8 @@ const STATUS = /^status(?:Code)?$/;
 const statusOf = (q, v) => (q.k === 'any' ? q.alts.find((a) => a.v.k === 'x')?.v : q)?.recv === v && STATUS.test((q.k === 'any' ? q.alts.find((a) => a.v.k === 'x')?.v : q).name ?? '');
 function ofStatus(f, v) {
   const four = (n) => n?.k === 'c' && n.v >= 400 && n.v < 500;
-  if (f.eq) return f.t && f.eq.some((q) => statusOf(q, v)) && f.eq.some(four);
+  // Not 500, which is what one without a status is given.
+  if (f.eq) return f.eq.some((q) => statusOf(q, v)) && (f.t ? f.eq.some(four) : f.eq.some((q) => q.k === 'c' && q.v === 500) && f.eq.some((q) => q.k === 'any' && q.alts.some((a) => a.v.k === 'c' && a.v.v === 500)));
   const { op, deps } = f.v ?? {};
   if (!/^[<>]=?$/.test(op ?? '') || deps?.length !== 2) return false;
   const at = deps.findIndex((q) => statusOf(q, v));
@@ -166,7 +172,9 @@ const raisedBy = (f, v) => (quoted(f) ? quoted(f).includes(v) : f.inst ? f.t && 
         // STATUS.get(err.constructor): one of the classes in a list.
         || ['get', 'has', 'includes'].includes(f.v.name) && (f.v.args ?? []).some((a) => a.name === 'constructor' && a.recv === v)));
 // err.issues[0] is as much the caller's as err is.
-const raised = (facts, v) => { for (let at = v; at; at = at.recv) if (facts.some((f) => raisedBy(f, at))) return true; return false; };
+const raised = (facts, v) => { for (let at = v; at; at = at.recv) if (/^(?:issues|validation)$/.test(at.name ?? '') && !at.call && !!at.recv || facts.some((f) => raisedBy(f, at)) || given500(facts, at)) return true; return false; };
+// const status = err.statusCode || 500; status === 500 ? 'Something broke' : err.message
+const given500 = (facts, v) => facts.some((f) => f.t && f.v && statusOf(f.v, v)) && facts.some((f) => f.eq && !f.t && f.eq.some((q) => statusOf(q, v)) && f.eq.some((q) => q.k === 'c' && q.v === 500));
 // An app's class that is given a caught error's text in a field of its own.
 let telling = new Map();
 // One whose own toJSON() sends it.
@@ -175,7 +183,8 @@ let outspoken = new Set();
 let caused = false;
 const tells = (facts, v) => facts.some((f) => f.inst && f.t && f.inst === v.recv && (telling.get(f.of)?.has(v.name) || caused && v.name === 'cause' && f.of?.name === 'HTTPException'));
 // if (e instanceof NotFound || e instanceof Denied)
-keepEither('raised', (f) => (f.inst && f.t || f.is === 'raised' || quoted(f, true) ? f : null));
+// if (err instanceof ApiError || err.name === 'ApiError')
+keepEither('raised', (f) => (f.inst && f.t || f.is === 'raised' || quoted(f, true) || f.t && f.eq?.some((q) => ['name', 'code', '_tag'].includes(q.name) && q.recv?.err) && f.eq.some(isStr) ? f : null));
 
 const SENT = new Set([...LEAKY, 'details', 'meta', 'params', 'parameters', 'table', 'table_name', 'column', 'column_name', 'constraint', 'constraint_name', 'schema_name', 'internalQuery', 'address', 'syscall', 'path', 'stderr', 'config', 'cmd', 'request', 'response']);
 // if (err.message === 'Seat is taken'): then it says that and nothing else.
@@ -203,7 +212,7 @@ function leakOf(body, facts) {
       // What @fastify/jwt says is its own fixed text.
       if (v.told || v.recv?.told) continue;
       // err[key], for each of its names.
-      if (v.recv?.err && v.name === '[]') return `${v.recv.name ?? 'err'}[...]`;
+      if (v.recv?.err && v.name === '[]' && !raised(known, v.recv)) return `${v.recv.name ?? 'err'}[...]`;
       if (v.recv?.err && !v.args) { if (isWritten(known, v)) continue; if (tells(known, v) || SENT.has(v.name) && !raised(known, v.recv)) return `${v.recv.name ?? 'err'}.${v.name}`; continue; }
       if (v.each) { const l = walk(v.each, known, depth + 1); if (l) return l; continue; }
       if (v.err) { if (!raised(known, v) || known.some((f) => f.inst === v && f.t && outspoken.has(f.of))) return v.name && v.name !== 'err' ? v.name : 'the caught error'; continue; }

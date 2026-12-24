@@ -315,6 +315,7 @@ export class FastifyModel {
 
   body(c) {
     if (c.valid.has('body')) return c.valid.get('body');
+    if (/^(?:GET|HEAD)$/.test(c.route?.method ?? '')) return UNDEF;
     return this.web.input(c.req, 'body', [], { parsed: true, always: null, ...(this.forms(c) ? {} : { json: true }), ...(this.scopes(c.inst).some((i) => i.attached) ? { parts: true } : {}) });
   }
   said(c) { const v = c.out.get(STATUS); return none(v) ? null : v; }
@@ -326,7 +327,8 @@ export class FastifyModel {
     for (const a of alts(settled(v))) {
       const r = a.v;
       if (r.k === 'freply' || none(r) && !how.always) continue;
-      if (r.k === 'resp') { ev.emit('respond', node, { v: r, facts: union(ev.facts, a.facts) }); continue; }
+      const at = node && node === c.route?.node ? { file: c.route.file } : {};
+      if (r.k === 'resp') { ev.emit('respond', node, { v: r, facts: union(ev.facts, a.facts), ...at }); continue; }
       const err = this.isError(r);
       // reply.send(err), return err: the error handler's to answer, and one
       // that is sent there goes to the next above it.
@@ -338,7 +340,7 @@ export class FastifyModel {
       const kind = err ? 'json' : isStr(type) && /html/.test(type.v) ? 'html' : r.k === 'c' && typeof r.v === 'string' || r.k === 'tpl' ? 'text' : 'json';
       const body = this.rewritten(ev, c, err ? obj([['message', ev.member(r, 'message', node, true)]]) : this.shown(ev, c, this.serialized(ev, c, r, node), code), code, node);
       if (err && how.sent) ev.emit('throw', node, { v: r });
-      ev.emit('respond', node, { v: web.response(kind, body, { status: code, node, ev }), facts: union(ev.facts, a.facts) });
+      ev.emit('respond', node, { v: web.response(kind, body, { status: code, node, ev }), facts: union(ev.facts, a.facts), ...at });
     }
   }
   // An onSend hook that puts another text in the place of an error's.

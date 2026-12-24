@@ -151,12 +151,18 @@ function admits(entry, suffix) {
   return lead[0] === '**' && lead.filter((l) => l === '*' || l === '**').length === 1 ? `any host under ${suffix}` : `hosts ${lead.slice(0, lead.length - suffix.split('.').length).length === 1 ? 'one label' : 'some labels'} under ${suffix}`;
 }
 
+const inHeader = (w) => {
+  const list = w.name === 'authenticateRequest' && settled(w.args?.[1] ?? { k: 'c' }).props?.get('acceptsToken');
+  const all = !list ? [] : settled(list).k === 'arr' ? settled(list).items : [settled(list)];
+  return all.length > 0 && all.every((q) => isStr(q) && !/^(?:session_token|any)$/.test(q.v));
+};
 const SESSION_CALL = /session|getAuth|getUser|currentUser|authenticate|validateRequest|^auth$|^handler$/i;
 // Whether what proves the caller travels by itself: a cookie, or all the
 // request's headers handed to a session library.
 function byCookie(auth) {
   if (auth.cookie) return true;
-  if (!auth.by) return false;
+  // Clerk looks for these in the Authorization header alone.
+  if (!auth.by || find(auth.by, inHeader)) return false;
   return !!find(auth.by, (w) => w.src?.in === 'cookie' || (w.src?.in === 'header' && w.src.path[0] === 'cookie') || w.session || (w.k === 'x' && w.call && SESSION_CALL.test(w.name ?? '') && (w.args ?? []).some((a) => find(a, (q) => !!q.cred || q.k === 'ctx' || q.k === 'hreq'))));
 }
 // Whether a request another site makes a browser send is taken for the
@@ -274,7 +280,7 @@ const EXPIRES = /^(?:expirationTtl|expiration|ex|px|EX|PX)$/;
 // that whoever sends it could want.
 const touch = (op) => {
   const cols = op.sql ? op.sql.match(/^\s*update\b[\s\S]*?\bset\b([\s\S]*?)(?:\bwhere\b|$)/i)?.[1].split(',').map((c) => c.split('=')[0].trim()) : /^update/i.test(op.verb ?? '') ? op.rows.flatMap((v) => (v.k === 'obj' && !v.spread.length ? [...v.props.keys()] : [''])) : null;
-  return !!cols?.length && cols.every((c) => /^["`]?(?:last_?(?:seen|used|active|activity|login|access(?:ed)?|visit(?:ed)?)\w*|updated_?at|seen_?at)["`]?$/i.test(c));
+  return !!cols?.length && cols.every((c) => /^["`]?(?:last_?(?:seen|used|active|activity|login|access(?:ed)?|visit(?:ed)?)\w*|updated_?at|seen_?at|(?:usage|use|request|access|view|hit)_?counts?)["`]?$/i.test(c));
 };
 const cached = (op) => op.keyed && (op.call === 'setex' || op.given.some((a) => isStr(a) && EXPIRES.test(a.v) || a.k === 'obj' && [...a.props.keys()].some((k) => EXPIRES.test(k))));
 // Hono's csrf() lets every GET by, and an ALL route takes one.

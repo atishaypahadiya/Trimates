@@ -141,10 +141,14 @@ export const keepEither = (kind, shows, voids = false) => { const seen = new Wea
   const of = f.eq?.find((v) => v.k !== 'c') ?? f.v ?? f.inst ?? f.eq?.[0];
   if (f.is || !of) { if (!seen.has(f)) seen.set(f, shows(f)); return seen.get(f); }
   // The same thing said of the same value, by a fact made anew.
-  if (!kept.has(of)) kept.set(of, new Map());
+  // Most values have one fact said of them, and there are millions: a Map of
+  // one entry for each would fill the memory.
   const by = kept.get(of);
-  if (!by.has(f.key)) by.set(f.key, shows(f));
-  return by.get(f.key);
+  if (by instanceof Map) { if (!by.has(f.key)) by.set(f.key, shows(f)); return by.get(f.key); }
+  if (by?.key === f.key) return by.said;
+  const said = shows(f);
+  kept.set(of, by ? new Map([[by.key, by.said], [f.key, said]]) : { key: f.key, said });
+  return said;
 }); kinds.get(kind).voids = voids; };
 
 // Joining two branches asks for the same pair once for every variable.

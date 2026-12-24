@@ -4,13 +4,13 @@
 // the last by route (notJudged), and never as safe.
 
 import { existsSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, posix } from 'node:path';
 import { projectOf } from '../refs.js';
 import { finding, fingerprint } from '../../core/finding.js';
 import { checked } from '../extension.js';
 import { describe } from '../isolate.js';
 import { apps } from './index.js';
-import { alts, union, chain, idOf, within, shape, isStr, settled, x, keepEither, holdsAny, first, reaches, waited, untimely, ignored } from './values.js';
+import { alts, union, chain, fact, idOf, within, shape, isStr, settled, x, keepEither, holdsAny, first, reaches, waited, untimely, ignored } from './values.js';
 import { specOf, verifies, HARMLESS } from './known.js';
 
 // What a caller can only know or have been given. Any other header, field or
@@ -329,6 +329,30 @@ keepEither('mode', (f) => {
   return f.mode || f.is === 'limit' && !f.some || authFrom(f) ? { key: f.key, fact: f, empty: !f.mode } : null;
 });
 keepEither('admin', (f) => { const a = f.is === 'admin' || adminAt([f]); return a || authFrom(f)?.kind === 'secret' ? { key: f.key, fact: f, empty: !a } : null; });
+// can(user, 'posts:edit'), roles.includes(me.role), me.permissions & BAN: only
+// some callers get by, and who they are is kept where this reader cannot see.
+const ASKS_LEAVE = /^(?:can(?:not)?|may|is_?(?:allowed|permitted|granted)|(?:has|check|verify|require|assert|ensure)_?(?:\w*(?:perm(?:ission)?|role|scope|privilege|capabilit)\w*|access))$/i;
+const LEAVE = /perm(?:ission)?s?$|^(?:\w+_)?roles?$|Roles?$|privilege|capabilit/i;
+const ORDINARY_ROLE = /^(?:users?|members?|customers?|viewers?|guests?|students?|clients?|basic|free|readers?|subscribers?|players?|patients?|buyers?|authenticated|anonymous|employees?|)$/i;
+const whose = (v) => proof(v) === 'yes' || !!find(v, isCaller, () => false);
+function leave(f) {
+  if (f.is) return null;
+  const sides = f.eq ?? [f.v];
+  if (!sides.every(Boolean)) return null;
+  const texts = sides.concat(...sides.map((v) => [...(v.args ?? []), ...(v.recv?.k === 'arr' ? v.recv.items : [])])).map(settled).filter(isStr);
+  if (texts.some((s) => ORDINARY_ROLE.test(s.v))) return null;
+  const call = sides.find((v) => v.k === 'x' && v.call && ASKS_LEAVE.test(v.name ?? ''));
+  if (call && (f.eq ? f.t : f.t !== /^cannot$/i.test(call.name)) && [call.recv, ...(call.args ?? [])].some((a) => a && whose(a))) return `${call.name}()`;
+  const kept = (v) => find(v, (w) => w.k === 'x' && !w.src && !w.call && LEAVE.test(w.name ?? '') && whose(w), (w) => !!w.call && !!dataOp(w));
+  if (f.eq) { const v = f.t && sides.some((q) => q.k === 'c' && q.v !== null && q.v !== undefined && q.v !== '' || q.op === '&') && sides.map(kept).find(Boolean); return v ? v.name : null; }
+  const v = f.t && (['includes', 'has', 'some'].includes(f.v.name) && !!f.v.call || ['&', 'in'].includes(f.v.op)) && [f.v.recv, ...(f.v.args ?? []), ...(f.v.deps ?? [])].filter(Boolean).map(kept).find(Boolean);
+  return v ? v.name : null;
+}
+keepEither('leave', (f) => { if (f.is === 'leave') return { key: f.key, fact: f, asks: f.ways.map((w) => w.asks).find(Boolean) }; const asks = leave(f); return asks ? { key: f.key, fact: f, asks } : adminAt([f]) ? { key: f.key, fact: f, empty: true } : null; });
+// What a caller was asked to hold on the way here, or null.
+// A role says what kind of account it is, and nothing of whose a record is.
+const allLeaves = (f) => f.ways.flatMap((w) => (w.fact?.is === 'leave' ? allLeaves(w.fact) : [w.asks]));
+export const leaveAt = (facts, roles = true) => { for (const f of facts) { const asks = (f.is === 'leave' ? allLeaves(f) : [leave(f)]).find((a) => a && (roles || !/roles?$/i.test(a))); if (asks) return `only a caller who passes ${asks} gets here, and who that is could not be told`; } return null; };
 keepEither('refused', (f) => (f.is === 'refused' ? { key: f.key, fact: f } : null));
 // One limiter or another, by the plan somebody is on: either way counted.
 keepEither('limit', (f) => {
@@ -432,6 +456,12 @@ export const adminAt = (facts) => facts.some((f) => holdsBit(f) || (f.eq && f.t 
   || (f.v && f.t && saysAdmin(f.v) && proof(f.v) === 'yes')
   || (f.is === 'auth' && !!f.against)
   || f.is === 'admin'
+  // header('x-admin-password') === env.ADMIN_PASSWORD
+  || (f.eq && f.t && f.eq.some((v) => (v.env || v.recv?.env || v.recv?.name === 'process.env') && /(?:^|_)admin(?:_|$)/i.test(v.name ?? '')) && authFrom(f)?.kind === 'secret')
+  // const admin = role === 'admin' || ADMIN_EMAILS.has(email)
+  || (f.t && f.v?.k === 'any' && f.v.alts.some((a) => !(a.v.k === 'c' && !a.v.v)) && f.v.alts.every((a) => (a.v.k === 'c' && !a.v.v) || adminAt(a.v.k === 'c' ? [...a.facts] : [...a.facts, ...(a.v.when?.T ?? [fact({ v: a.v, t: true })])])))
+  // ADMIN_EMAILS.has(me.email), a list whoever deploys the app writes.
+  || (f.t && !!f.v?.call && ['has', 'includes'].includes(f.v.name) && !!f.v.recv && (f.v.args ?? []).some((a) => proof(a) === 'yes') && !!find(f.v.recv.store ?? f.v.recv, (w) => /(?:^|_)admins?(?:_|$)/i.test(w.name ?? '') && (!!w.env || !!w.recv?.env || w.recv?.name === 'process.env'), () => false))
   || ranked(f)
   || (f.how === 'either' && f.ways.every((w) => w.fact && adminAt([w.fact]))));
 
@@ -481,7 +511,7 @@ function readOp(v) {
   const inside = !spec && names.includes('storage') && names.some((n) => /^(?:ctx|state)$/.test(n)) && /^(?:get|put|delete|deleteAll|list)$/.test(v.name ?? '');
   if (inside) return { write: /^(?:put|delete)/.test(v.name), verb: v.name, table: prefixed(v.args?.[0]) ? v.args[0].parts[0].match(/^\w+/)[0].toLowerCase() : null, columns: null, sql: null, links, spec: null, call: v.name, rows: v.name === 'put' ? v.args.slice(1) : [], keyed: v.name === 'put', given: v.args ?? [] };
   const deno = names.includes('openKv') && ['set', 'delete', 'get', 'list'].includes(v.name);
-  const remote = env && !!v.call && REMOTE.test(v.name ?? '');
+  const remote = env && !!v.call && REMOTE.test(v.name ?? '') && v.name !== 'writeHttpMetadata';
   const byId = env && v.name === 'get' && links.length < 5 && !!v.args?.[0]?.src || env && v.name === 'list' && v.args?.[0]?.k === 'obj' && v.args[0].props.has('prefix');
   if (remote || deno || byId) return { write: remote || ['set', 'delete'].includes(v.name), verb: remote ? v.name.match(REMOTE)[1] : v.name, table: byId ? links.at(-2)?.name?.toLowerCase() ?? null : null, columns: null, sql: null, links, spec: null, call: v.name, rows: remote ? [...v.args] : v.name === 'set' ? v.args.slice(1) : [], keyed: v.name === 'set', given: v.args ?? [] };
   // clerk.users.updateUser(id, row), supabase.auth.admin.updateUserById(id, row)
@@ -519,8 +549,10 @@ const prefixed = (a) => a?.k === 'tpl' && typeof a.parts[0] === 'string' && /^\w
 
 // The table a data access names, and its columns where the code declares
 // them (Drizzle).
+// (select count(*) from likes ...) beside what is shown names no row's table.
+function outermost(sql) { let d = 0; let out = ''; for (const ch of sql) { if (ch === ')') d--; out += d > 0 ? ' ' : ch; if (ch === '(') d++; } return out; }
 function tableOf(links, sql) {
-  if (sql) { const m = sql.match(/\b(?:from|into|update|join)\s+(?:only\s+)?["`[]?(?:[A-Za-z_][\w$]*["`\]]?\.)?["`[]?([A-Za-z_][\w$]*)/i); return { table: m?.[1].toLowerCase() ?? null, columns: null }; }
+  if (sql) { const re = /\b(?:from|into|update|join)\s+(?:only\s+)?["`[]?(?:[A-Za-z_][\w$]*["`\]]?\.)?["`[]?([A-Za-z_][\w$]*)/i; const m = (/^\s*select\b/i.test(sql) && outermost(sql).match(re)) || sql.match(re); return { table: m?.[1].toLowerCase() ?? null, columns: null }; }
   for (const l of links) for (const a of l.args ?? []) {
     if (a.k !== 'x' || !a.call) continue;
     if (/(?:Table|table|collection|model|createTable)$/.test(a.name ?? '') && isStr(a.args?.[0])) {
@@ -734,7 +766,7 @@ export const saysSigned = (f) => !!f.t && !!f.v?.call && signs(f.v) && !signedBy
 const isEnvIn = (sides) => sides.some((v) => !!find(v, (w) => !!w.env || /^(?:createHmac|importKey)$/.test(w.name ?? '')));
 
 const LIMIT_WORD = /(?:rate|request|usage|login|attempts?|api|ip)_?limit|limiter|limit_?(?:er|s|check|by|requests|rate|exceeded|reached)?$|throttle|slow_?down|quota/i;
-const REFUSES = (e) => (e.type === 'respond' && e.v.status?.k === 'c' ? e.v.status.v : e.type === 'throw' ? e.v.status ?? (e.v.props?.get?.('status')?.k === 'c' ? e.v.props.get('status').v : 500) : null);
+const REFUSES = (e) => (e.type === 'respond' && e.v.status?.k === 'c' ? e.v.status.v : e.type === 'throw' ? e.v.status ?? ['status', 'statusCode', 'httpStatus'].map((k) => e.v.props?.get?.(k)).find((q) => q?.k === 'c' && typeof q.v === 'number')?.v ?? 500 : null);
 // Every fact that holds at any event of a trace, once: events share most.
 export const factsIn = (trace) => trace.every ??= [...new Set(trace.events.flatMap((e) => [...e.facts]))];
 // i is where the answer was made: a helper's is handed back, and sent, later.
@@ -957,6 +989,7 @@ function scripted(w) {
 const inFuture = (w) => !!w.call && /^gte?$/.test(w.name ?? '') && !!find(w.args?.[1] ?? con0, (q) => q.op === '+' && !!q.deps?.some((d) => d.clock || d.name === 'now' && !!d.call), () => false);
 const outOfReach = (f) => ORDER.test(f.v?.op ?? '') && f.v.deps.some((v, i) => { const most = settled(f.v.deps[1 - i] ?? con0); const w = most.k === 'c' && find(v, (q) => !!q.call && !!dataOp(q), () => false); return !!w && (!!find(w, inFuture, () => false) || dataOp(w).links.some((l) => ['limit', 'take'].includes(l.name) && ((q) => q.k === 'c' && (q.v < most.v || q.v === most.v && !f.v.op.includes('=')))(settled(l.args?.[0] ?? con0)))); });
 const SCORE = /score|moderat|toxic|similar|confidence|probab/i;
+const CHANGED_ROWS = /^(?:changes|rowCount|affectedRows|affected|rowsAffected|matchedCount|modifiedCount|deletedCount|numDeletedRows|numUpdatedRows|count)$/;
 function counted(f, trace = null) {
   if (outOfReach(f)) return null;
   const once = spent(f, trace);
@@ -992,7 +1025,11 @@ function counted(f, trace = null) {
       key = keptUnder(w, op);
       // since(now - DAY), asked of a table, is no key.
       if (key.some(op && !op.keyed && !/redis|valkey|keyv|vercel\/kv/i.test(specOf(w) ?? '') ? random : anew) || starved(w, trace, v, to.v) || op && caps(op)) { dead = true; return false; }
-      if (none && op && !op.keyed && !timed(op)) return false;
+      if (none && op && !op.keyed && (!timed(op) || trace && !refusals(trace).some((r) => [...r.e.facts].some((q) => q.v === f.v && q.t !== f.t)))) return false;
+      // How many rows a write that asks for no allowance changed.
+      if (op?.write && CHANGED_ROWS.test(names.trim().split(' ')[0]) && !whileLeft(op)) { dead = true; return false; }
+      // if (now - kept.at < HOUR) return kept.data: an answer kept, whoever asks.
+      if (trace && !op?.write && !names.split(' ').some((n) => COUNT.test(n)) && answers(trace).some((e) => e.facts.has?.(f.key) && !!find(e.v.body ?? con0, (q) => q.recv === w && !COUNT.test(q.name ?? '') && !/_?at$/i.test(q.name ?? '') || q === w, () => false))) { dead = true; return false; }
       const kept = op && !op.write && trace && bound(f, i) === 'under' && writes(trace).some((q) => q.op.keyed && q.op.table && q.op.table === op.table);
       return kept || op ? kept || COUNT.test(op.table ?? '') || op.write || (op.columns ?? []).some((c) => names.includes(c) && COUNT.test(c)) || names.split(' ').some((n) => COUNT.test(n)) : true;
     }, (w) => ofChange(w) || w.name === 'fetch' && !w.recv);
@@ -1152,7 +1189,10 @@ export function onCloudflare(root, file) {
   const key = `${root}\0${projectOf(root, file) ?? '.'}`;
   if (!platform.has(key)) {
     const dir = projectOf(root, file) ?? '.';
-    platform.set(key, ['wrangler.toml', 'wrangler.json', 'wrangler.jsonc', 'alchemy.run.ts'].some((f) => existsSync(join(root, dir, f))));
+    const CONFIGS = ['wrangler.toml', 'wrangler.json', 'wrangler.jsonc', 'alchemy.run.ts'];
+    // One further up is this project's where its main is in here.
+    const above = () => { for (let at = posix.dirname(dir); dir !== '.'; at = posix.dirname(at)) { for (const f of CONFIGS.slice(0, 3)) { try { const main = readFileSync(join(root, at, f), 'utf8').match(/["']?\bmain["']?\s*[=:]\s*["'](?:\.\/)?([^"']+)/)?.[1]; if (main && posix.join(at, main).startsWith(`${dir}/`)) return true; } catch { /* none there */ } } if (at === '.' || at === '/') return false; } return false; };
+    platform.set(key, CONFIGS.some((f) => existsSync(join(root, dir, f))) || above());
   }
   return platform.get(key);
 }

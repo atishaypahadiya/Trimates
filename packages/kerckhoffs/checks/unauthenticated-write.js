@@ -71,17 +71,24 @@ const elsewhere = (v) => {
   return spec === 'neo4j-driver' && /^(?:run|executeQuery)$/.test(v.name ?? '') && isStr(v.args?.[0]) && /\b(?:DELETE|CREATE|MERGE|SET|REMOVE)\b/i.test(v.args[0].v) && sent(v.args);
 };
 const isKnown = reaches(ofCaller);
+const LOGS = /^(?:log|debug|info|warn|error|trace|child|capture\w*|track\w*)$/;
 // A route's first write with the caller not known: { e, reads, decoded },
 // or { judged } when every write is behind a check.
 function judge(r, unknown) {
   if (!['POST', 'PUT', 'PATCH', 'DELETE', 'ALL'].includes(r.method) || (r.method === 'POST' && ENTRY.test(r.path) && !OF_ONE.test(r.path))) return null;
   const { trace } = r;
   const known = (v) => isKnown(v) && !!find(v, ofCaller);
-  const reads = trace.events.some((e) => e.type === 'call' && !dataOp(e.v) && (e.v.args ?? []).some(known)) || factsIn(trace).some((f) => (f.eq ?? [f.v]).some((v) => v && known(v)));
+  // What the whole app does with a session before any handler (a cookie that
+  // is looked up, a visitor who is counted) does not make this route one that
+  // asks who is calling.
+  const own = trace.events.filter((e) => e.own || e.mine);
+  const before = new Set([...(own[0]?.facts ?? [])].map((f) => f.key));
+  const reads = own.some((e) => e.type === 'call' && !LOGS.test(e.v.name ?? '') && (dataOp(e.v) ? (e.v.args ?? []).some((a) => !!find(a, (w) => !!w.session)) : (e.v.args ?? []).some(known)))
+    || own.some((e) => [...e.facts].some((f) => !before.has(f.key) && (f.eq ?? [f.v]).some((v) => v && known(v))));
   if (r.method === 'POST' && !reads) return null;
   // A hook that changes the row the path names, before anyone was asked.
-  const before = writes(trace).filter(({ e, op }) => !e.own && !e.mine && /^(?:update|delete|remove)/i.test(op.verb) && !/\b(\w+)\s*=\s*\1\s*[+-]/i.test(op.sql ?? '') && filters(op).some((v) => find(v, (w) => w.src?.in === 'param')));
-  const done = [...ownWrites(trace), ...before, ...trace.events.map((e, i) => ({ e, i, op: null })).filter(({ e }) => (e.own || e.mine) && e.type === 'call' && elsewhere(e.v))].sort((a, b) => a.i - b.i);
+  const early = writes(trace).filter(({ e, op }) => !e.own && !e.mine && /^(?:update|delete|remove)/i.test(op.verb) && !/\b(\w+)\s*=\s*\1\s*[+-]/i.test(op.sql ?? '') && filters(op).some((v) => find(v, (w) => w.src?.in === 'param')));
+  const done = [...ownWrites(trace), ...early, ...trace.events.map((e, i) => ({ e, i, op: null })).filter(({ e }) => (e.own || e.mine) && e.type === 'call' && elsewhere(e.v))].sort((a, b) => a.i - b.i);
   // Named for a change, and its code is not in the project.
   const hidden = trace.events.map((e, i) => ({ e, i })).filter(({ e }) => e.type === 'call' && (e.v.missing && CHANGES.test(e.v.name ?? '') || OF_PACKAGE.test(e.v.name ?? '') && !!specOf(e.v) && !dataOp(e.v) && (e.v.args ?? []).some((a) => !!find(a, (w) => ['param', 'body', 'query'].includes(w.src?.in)))));
   for (const { e, i, op } of done) {

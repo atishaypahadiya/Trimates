@@ -23,6 +23,9 @@ import { specOf, WORKS_OUT } from './known.js';
 // One route, and a whole scan: a route past either is not judged, and named.
 const STEPS = 150000;
 const ALL = 5000000;
+// Set by a test runner alone.
+const RUNNER = /^(?:is_?)?(?:VITEST|JEST|JEST_WORKER_ID)$/i;
+const byRunner = (v) => v?.k === 'x' && RUNNER.test(v.name ?? '') && (!!v.recv?.env || v.recv?.name === 'process.env' || v.recv?.name === 'env');
 const MODE = /^(?:NODE_ENV|APP_ENV|ENV|ENVIRONMENT|VERCEL_ENV|DEPLOY_ENV)$/;
 const DEPTH = 60;
 const LOOP = 2000;
@@ -113,6 +116,7 @@ export class Evaluator {
     // Where many routes run what all of them share, and it is too much, the
     // rest get less, so that the small ones among them are still reached.
     this.outrun = 0;
+    this.building = 0;
     this.trace = null;
     this.ran = new Set();
     this.unparsed = new Map();
@@ -244,7 +248,10 @@ export class Evaluator {
 
   tick(node) {
     if (++this.total > ALL && this.trace) throw new Spent('the project is too large to follow every route, and this one was past the limit');
-    if (++this.steps > (this.outrun < 8 ? STEPS : STEPS / 5)) { if (this.trace) this.outrun++; throw new Spent(`too much to follow from line ${node?.loc?.start.line ?? '?'}`); }
+    if (!this.trace) this.building++;
+    // Many statements that each take long to run are cut shorter and shorter.
+    const most = this.trace ? (this.outrun < 8 ? STEPS : STEPS / 5) : this.building < ALL / 4 ? STEPS : this.building < ALL / 2 ? STEPS / 10 : STEPS / 100;
+    if (++this.steps > most) { if (this.trace) this.outrun++; throw new Spent(`too much to follow from line ${node?.loc?.start.line ?? '?'}`); }
   }
   get file() { return this.stack.at(-1)?.mod.file ?? null; }
   at(node) { return { file: node?.file ?? this.file, line: node?.loc?.start.line ?? 1, column: (node?.loc?.start.column ?? 0) + 1 }; }
@@ -1063,6 +1070,7 @@ export class Evaluator {
     }
     const t = truth(v);
     if (t !== null) return t ? { T: NONE, F: null } : { T: null, F: NONE };
+    if (this.trace && byRunner(v)) return { T: null, F: NONE };
     // Asked before, and nothing it was read from can change on the way.
     if (this.trace && v.k === 'x' && v.id) for (const known of [true, false]) if (this.facts.has?.(`v${v.id}:${known}`)) return known ? { T: NONE, F: null } : { T: null, F: NONE };
     // if (isPrivate(c.req.path)): asked of the path alone, in a way this
@@ -1129,6 +1137,7 @@ export class Evaluator {
     // What a request meets is the app in production: a way open only to a
     // developer's own machine is no way in.
     if (c && o.name === 'NODE_ENV' && /^prod(?:uction)?$/i.test(c.v) && o.recv && this.inProduction()) return { T: [fact({ eq: [o, c], t: true })], F: null };
+    if (c && c.v && this.trace && byRunner(o)) return { T: null, F: NONE };
     if (c && this.trace && MODE.test(o.name ?? '') && (o.recv?.env || o.recv?.name === 'process.env')) {
       // Only a mode that nobody set, or staging, is not 'production' and not a
       // developer's either: what is let by there is said, not passed over.

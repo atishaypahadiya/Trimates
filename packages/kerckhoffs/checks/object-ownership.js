@@ -32,7 +32,7 @@ import { jsFiles, readJs, routesIn, middlewareOf, authenticatedAt, guardAt } fro
 import { closing, isName, isPunct, flat, dottedFrom } from '../lib/js.js';
 import { perFile, decode } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
-import { always, signedBy, signedOver, placed, judgeApps, accesses, authAt, adminAt, isCaller, credential, dataOp, answers, found, opaque, place, find, filters, opens } from '../lib/app/judge.js';
+import { always, signedBy, signedOver, placed, judgeApps, accesses, authAt, adminAt, leaveAt, isCaller, credential, dataOp, answers, found, opaque, place, find, filters, opens } from '../lib/app/judge.js';
 import { specOf } from '../lib/app/known.js';
 import { UNDEF, alts, chain, isStr, reaches, settled, within } from '../lib/app/values.js';
 import { apps } from '../lib/app/index.js';
@@ -569,7 +569,9 @@ function judge(r, unknown, columnsOf, owned) {
     if (oneOfTheirs(e.facts, id, op.table) || ties(less(e.facts), about, row ?? e.v, many) || id.src && allTheirs(e.facts, id, op.table, op)) continue;
     if (op.write && r.trace.events.some((q, n) => n > i && q.type === 'call' && q.v.name === 'rollback' && q.v.recv && (q.v.recv === op.links[0].v || q.v.recv === op.links[0].v.recv))) { unknown(`whether the write at ${e.file}:${e.line} is rolled back for a record that is not the caller's could not be told`); continue; }
     if (session) { unknown(`the caller is given to the database first, and whether a policy on ${op.table ?? 'the table'} uses it could not be told`); continue; }
-    const cols = columnsOf(op);
+    // A file kept under a row's key is as much anyone's as the row is.
+    const from = columnsOf(op) || !op.write ? null : dataOp(first ? row : given.map(loaded).find(Boolean) ?? {});
+    const cols = columnsOf(op) ?? (from ? columnsOf(from) : null);
     const people = PEOPLE.test(op.table ?? '');
     // The owner of the whole install, or of one team in it.
     if (ownerRole(e.facts) && !owned.founders) { unknown('only a caller whose role is owner gets here, and whether that is of everything or of one team could not be told'); continue; }
@@ -590,6 +592,8 @@ function judge(r, unknown, columnsOf, owned) {
     const put = [...e.facts].flatMap((f) => f.eq ?? [f.v]).find((v) => v && find(v, (w) => past(w) && !LIMITS.test(chain(w).map((l) => l.name ?? '').join(' ')) && w !== e.v && !accesses(r.trace).some((q) => q.e.v === w) && [...(w.args ?? []), w.recv].some((a) => a && find(a, about))));
     if (put) { unknown(`whether ${chain(put).map((l) => l.name).findLast((n) => n && !/^\d+$/.test(n)) ?? 'a call'}() asks if the record is the caller's could not be told`); continue; }
     if (!cols && !(op.table && owned.has(op.table)) && !byOwner(op, id)) { unknown(`whether ${op.table ? `a row of ${op.table}` : 'the record it reaches'} (${e.file}:${e.line}) belongs to one user could not be told`); continue; }
+    const asks = leaveAt(e.facts, false);
+    if (asks) { unknown(asks); continue; }
     return { found: { e, op, id, cols }, judged };
   }
   return { judged };
@@ -657,9 +661,12 @@ export function run(root) {
   const meta = { rule: 'AUZ-01', strength: 'MUST', cwe: ['CWE-639', 'CWE-566'], asvs: ['v5.0.0-8.2.2'], top10: ['A01:2025'] };
   const models = modelsOf(root, gaps);
   const owned = ownedTables(root);
+  // Prisma's schema is the table as it stands: SQLite's migrations drop one and
+  // rename another, and what they made first is what the SQL alone would say.
+  const columnsNow = (op) => (op.links.some((l) => /^@prisma\/|\.prisma\//.test(specOf(l.v) ?? '')) ? models.get(op.table?.replace(/_/g, '')) : null);
   findings.push(...judgeApps(root, CHECK, meta, 'whether they reach a record by an id from the request without checking its owner', (r, unknown) => {
     const tables = tablesFor(root, sql, projectOf(root, r.file), seen);
-    const hit = judge(r, unknown, (op) => op.columns ?? tables.get(op.table) ?? models.get(op.table?.replace(/_/g, '')) ?? null, owned);
+    const hit = judge(r, unknown, (op) => op.columns ?? columnsNow(op) ?? tables.get(op.table) ?? models.get(op.table?.replace(/_/g, '')) ?? null, owned);
     judged += hit.judged;
     if (!hit.found) return false;
     const { e, op, id, cols } = hit.found;

@@ -21,7 +21,7 @@ import { closing, isName, isPunct, flat } from '../lib/js.js';
 import { bodyIn } from '../lib/body.js';
 import { perFile } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
-import { judgeApps, dataOp, unpushed, signedBy, signedOver, saysSigned, writes as rowsWritten, operations, adminAt, isCaller, opaque, place, find } from '../lib/app/judge.js';
+import { judgeApps, dataOp, unpushed, signedBy, signedOver, saysSigned, writes as rowsWritten, operations, adminAt, leaveAt, isCaller, opaque, place, find } from '../lib/app/judge.js';
 import { schemaOf } from '../lib/app/schema.js';
 import { alts, chain, isStr, keepEither, settled } from '../lib/app/values.js';
 import { specOf } from '../lib/app/known.js';
@@ -215,6 +215,8 @@ function judge(r, report, unknown) {
     if (found.every((q) => q.unread)) { unknown('the schema that checks its body could not be read'); continue; }
     const says = [...e.facts].find(saysSigned);
     if (says) { unknown(`whether ${says.v.name}() checks a signature over the body could not be told`); continue; }
+    const asks = leaveAt(e.facts);
+    if (asks) { unknown(asks); continue; }
     const fields = [...new Set(found.map((v) => v.field))];
     const [{ v }] = found;
     report(r, fields, [place(e), ...(v.file && (v.line !== e.line || v.file !== e.file) ? [place(v)] : [])]);

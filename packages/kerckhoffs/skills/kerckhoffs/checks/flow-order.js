@@ -21,7 +21,7 @@ import { jsFiles, readJs, routesIn, middlewareOf, guardAt } from '../lib/routes.
 import { closing, isName, isPunct } from '../lib/js.js';
 import { perFile } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
-import { judgeApps, unpushed, signedBy, signedOver, saysSigned, isCaller, writes as rowsWritten, authAt, adminAt, filters, place, find, dataOp } from '../lib/app/judge.js';
+import { judgeApps, unpushed, signedBy, signedOver, saysSigned, isCaller, writes as rowsWritten, authAt, adminAt, leaveAt, filters, place, find, dataOp } from '../lib/app/judge.js';
 import { alts, chain, settled, isStr } from '../lib/app/values.js';
 import { specOf } from '../lib/app/known.js';
 import { checked } from '../lib/extension.js';
@@ -268,6 +268,8 @@ export function run(root) {
       const c = confirmation(r.trace, e.facts, i, op);
       if (c.maybe) { unknown(c.maybe); continue; }
       if (c.ok) continue;
+      const asks = leaveAt(e.facts);
+      if (asks) { unknown(asks); continue; }
       const route = { file: r.file, line: r.line };
       report(r, e, e.file === r.file && e.line === r.line ? [route] : [route, place(e)], c.lacks);
       return true;
