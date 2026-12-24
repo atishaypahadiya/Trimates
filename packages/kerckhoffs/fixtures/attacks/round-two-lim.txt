@@ -1,0 +1,111 @@
+@@ app own-model-open | costly-unlimited
+@@ file package.json
+{ "name": "recipes-api", "type": "module", "dependencies": { "hono": "^4.6.0" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+type Env = { OLLAMA_URL: string; OLLAMA_KEY: string }
+const app = new Hono<{ Bindings: Env }>()
+
+async function ask(cfg: { url: string; key: string }, prompt: string) {
+  const res = await fetch(`${cfg.url.replace(/\/$/, '')}/api/generate`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${cfg.key}` },
+    body: JSON.stringify({ model: 'qwen3:8b', prompt, stream: false }),
+  })
+  if (!res.ok) throw new Error('no answer')
+  return ((await res.json()) as { response: string }).response
+}
+
+app.post('/ideas', async (c) => {
+  const { text } = await c.req.json<{ text: string }>()
+  if (typeof text !== 'string' || text.length > 200) return c.json({ error: 'text' }, 400)
+  return c.json({ ideas: await ask({ url: c.env.OLLAMA_URL, key: c.env.OLLAMA_KEY }, text) })
+})
+export default app
+@@ app own-model-limited | silent, costly-unlimited
+@@ file package.json
+{ "name": "recipes-api", "type": "module", "dependencies": { "hono": "^4.6.0" } }
+@@ file wrangler.toml
+name = "recipes-api"
+main = "src/index.ts"
+@@ file src/index.ts
+import { Hono, type Context } from 'hono'
+type Env = { OLLAMA_URL: string; LIMITER?: { limit(o: { key: string }): Promise<{ success: boolean }> } }
+const app = new Hono<{ Bindings: Env }>()
+
+async function turnAway(c: Context<{ Bindings: Env }>): Promise<Response | null> {
+  if (c.env.LIMITER) {
+    const { success } = await c.env.LIMITER.limit({ key: c.req.header('cf-connecting-ip') ?? 'unknown' })
+    if (!success) return c.json({ error: 'slow down' }, 429)
+  }
+  return null
+}
+
+app.post('/ideas', async (c) => {
+  const no = await turnAway(c)
+  if (no) return no
+  const { text } = await c.req.json<{ text: string }>()
+  if (typeof text !== 'string' || text.length > 200) return c.json({ error: 'text' }, 400)
+  const res = await fetch(`${c.env.OLLAMA_URL}/api/generate`, { method: 'POST', body: JSON.stringify({ model: 'qwen3:8b', prompt: text }) })
+  return c.json({ ok: res.ok })
+})
+export default app
+@@ app own-model-client | costly-unlimited
+@@ file package.json
+{ "name": "notes-api", "type": "module", "dependencies": { "fastify": "^5.0.0", "openai": "^4.0.0" } }
+@@ file src/server.ts
+import Fastify from 'fastify'
+import OpenAI from 'openai'
+const app = Fastify()
+const llm = new OpenAI({ baseURL: process.env.VLLM_URL ?? 'http://10.0.3.7:8000/v1', apiKey: 'none' })
+
+app.post<{ Body: { note: string } }>('/titles', { schema: { body: { type: 'object', additionalProperties: false, required: ['note'], properties: { note: { type: 'string', maxLength: 2000 } } } } }, async (req) => {
+  const out = await llm.chat.completions.create({ model: 'local', messages: [{ role: 'user', content: req.body.note }] })
+  return { title: out.choices[0].message.content }
+})
+await app.listen({ port: 3000, host: '0.0.0.0' })
+@@ app own-model-signed-in | silent, costly-unlimited
+@@ file package.json
+{ "name": "notes-api", "type": "module", "dependencies": { "fastify": "^5.0.0", "@fastify/jwt": "^9.0.0", "openai": "^4.0.0" } }
+@@ file src/server.ts
+import Fastify from 'fastify'
+import jwt from '@fastify/jwt'
+import OpenAI from 'openai'
+const app = Fastify()
+await app.register(jwt, { secret: process.env.JWT_SECRET! })
+const llm = new OpenAI({ baseURL: process.env.VLLM_URL ?? 'http://10.0.3.7:8000/v1', apiKey: 'none' })
+
+app.post<{ Body: { note: string } }>('/titles', { onRequest: async (req) => { await req.jwtVerify() }, schema: { body: { type: 'object', additionalProperties: false, required: ['note'], properties: { note: { type: 'string', maxLength: 2000 } } } } }, async (req) => {
+  const out = await llm.chat.completions.create({ model: 'local', messages: [{ role: 'user', content: req.body.note }] })
+  return { title: out.choices[0].message.content }
+})
+await app.listen({ port: 3000, host: '0.0.0.0' })
+@@ app own-model-package | costly-unlimited
+@@ file package.json
+{ "name": "glossary", "type": "module", "dependencies": { "hono": "^4.6.0", "ollama": "^0.5.0" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import ollama from 'ollama'
+const app = new Hono()
+app.get('/define/:word', async (c) => {
+  const word = c.req.param('word').slice(0, 40)
+  const out = await ollama.chat({ model: 'llama3.2', messages: [{ role: 'user', content: `Define ${word}` }] })
+  return c.json({ text: out.message.content })
+})
+export default app
+@@ app own-backend-post | silent, costly-unlimited
+@@ file package.json
+{ "name": "front", "type": "module", "dependencies": { "hono": "^4.6.0" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+const app = new Hono()
+app.post('/chat', async (c) => {
+  const { text } = await c.req.json<{ text: string }>()
+  const res = await fetch(`${process.env.BACKEND_URL}/api/chat`, { method: 'POST', body: JSON.stringify({ room: 'lobby', text: String(text).slice(0, 200) }) })
+  return c.json({ ok: res.ok })
+})
+app.get('/models', async (c) => {
+  const res = await fetch(`${process.env.OLLAMA_URL}/api/tags`)
+  return c.json({ up: res.ok })
+})
+export default app
