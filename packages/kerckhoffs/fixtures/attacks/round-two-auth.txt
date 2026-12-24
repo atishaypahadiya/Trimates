@@ -778,3 +778,43 @@ app.put('/plants/:id', async (c) => {
   return c.json({ name: row.name })
 })
 export default app
+@@ app rta-h-client-not-there-people | deny-by-default, problem
+@@ file package.json
+{"dependencies":{"hono":"^4.7.0","@prisma/client":"^6.0.0"}}
+@@ file src/db.ts
+import { PrismaClient } from '../generated/prisma/client'
+export const prisma = new PrismaClient()
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { prisma } from './db'
+const app = new Hono()
+app.use('/beds/*', async (c, next) => {
+  if (c.req.header('authorization') !== `Bearer ${process.env.SHED_TOKEN!}`) return c.json({ error: 'no' }, 401)
+  await next()
+})
+app.get('/beds/:id', async (c) => c.json({ id: c.req.param('id') }))
+app.get('/keepers/taken', async (c) => {
+  const row = await prisma.user.findUnique({ where: { email: c.req.query('mail') } })
+  return c.json({ taken: !!row })
+})
+export default app
+@@ app rta-h-client-not-there-plants | deny-by-default, by hand
+@@ file package.json
+{"dependencies":{"hono":"^4.7.0","@prisma/client":"^6.0.0"}}
+@@ file src/db.ts
+import { PrismaClient } from '../generated/prisma/client'
+export const prisma = new PrismaClient()
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { prisma } from './db'
+const app = new Hono()
+app.use('/beds/*', async (c, next) => {
+  if (c.req.header('authorization') !== `Bearer ${process.env.SHED_TOKEN!}`) return c.json({ error: 'no' }, 401)
+  await next()
+})
+app.get('/beds/:id', async (c) => c.json({ id: c.req.param('id') }))
+app.get('/plants/taken', async (c) => {
+  const row = await prisma.plant.findUnique({ where: { name: c.req.query('name') } })
+  return c.json({ taken: !!row })
+})
+export default app

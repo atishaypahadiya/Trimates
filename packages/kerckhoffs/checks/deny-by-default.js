@@ -96,10 +96,12 @@ const put = (w) => !!w.jsx || !!w.pure || /^get(?:Full)?(?:Year|Month|Date)$/.te
 const written = (v) => !v || !find(v, (w) => (w.k === 'x' || w.k === 'any') && !plain(w) && !put(w), plain);
 // Records of the database, answered as they are.
 const data = (trace) => answers(trace).some((e) => e.v.k === 'resp' && e.v.type === 'json' && !!find(e.v.body, (w) => w.k === 'x' && !!w.call && !!dataOp(w)));
+// A generated client is seldom in the repository, and the table is named all the same.
+const asksPeople = (trace) => trace.events.some((e) => e.own && !!e.v?.call && !dataOp(e.v) && !!e.v.recv?.recv && PEOPLE.test(e.v.recv.name ?? '') && /^(?:find|get|count|select|query)/i.test(e.v.name ?? ''));
 // What is wrong to leave open whoever wrote it: a change, or a list of
 // people. The rest of what is read may be a catalogue, and code does not say; nor
 // does it where the path itself says public.
-const grave = ({ method, path, trace }) => { const all = accesses(trace); return !(['GET', 'POST'].includes(method) && /\/public\//i.test(`${path}/`) && !/admin|private|internal/i.test(path)) && (writes(trace).length > 0 || method !== 'GET' && !all.length || all.some(({ e, op }) => (e.own || e.mine) && PEOPLE.test(op.table ?? ''))); };
+const grave = ({ method, path, trace }) => { const all = accesses(trace); return !(['GET', 'POST'].includes(method) && /\/public\//i.test(`${path}/`) && !/admin|private|internal/i.test(path)) && (writes(trace).length > 0 || method !== 'GET' && !all.length || asksPeople(trace) || all.some(({ e, op }) => (e.own || e.mine) && PEOPLE.test(op.table ?? ''))); };
 const empty = (trace) => !writes(trace).length && answers(trace).every((e) => (e.v.type === 'redirect' ? !hasInput(e.v.to) : e.v.k === 'resp' ? written(e.v.body) : files(e.v)));
 
 // Sent to the sign-in page, or shown it: a refusal as good as a 401, beside
