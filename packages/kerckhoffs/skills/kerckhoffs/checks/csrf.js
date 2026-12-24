@@ -190,6 +190,11 @@ function sitesOf(e) {
     return alts(settled(same)).map((a) => { const w = settled(a.v); return isStr(w) && /^(?:none|lax|strict)$/i.test(w.v) ? w.v.toLowerCase() : w.k !== 'c' ? 'unknown' : w.v === true ? 'strict' : w.v ? 'unknown' : 'none'; });
   });
 }
+const HOST = /headers?\s*(?:\.\s*get\s*)?(?:\.|\(\s*['"`]|\[\s*['"`])(?:x-forwarded-)?host\b|\.hostname\b|\breq(?:uest)?\.host\b/i;
+const TENANT = /\.split\(\s*['"`]\.['"`]\s*\)|sub_?domain|tenant|custom_?domain/i;
+const NO_NAME = { k: 'c', v: null };
+// domain: '.example.com': sent to every host under it.
+const widened = (e) => alts(settled((e.args ?? []).slice(3).at(-1) ?? NO_NAME)).some(({ v }) => { const d = settled(v).k === 'obj' && settled(v).props.get('domain'); return !!d && alts(settled(d)).some((a) => a.v.k !== 'c' || !!a.v.v); });
 // { sameSite: production ? 'none' : 'lax' }, given to a library or a plugin that
 // sets the cookie itself.
 function wideIn(tokens) {
@@ -350,7 +355,7 @@ export function run(root) {
       extension: extension(locations, 'Change the route to POST (a form or fetch from the app), put it behind the forgery check, and make the GET show a page that asks for confirmation.'),
     })));
   };
-  const unguarded = (file, open, certain = false) => {
+  const unguarded = (file, open, certain = false, doubt = null) => {
     const locations = open.map((r) => ({ file: r.file ?? file, line: r.line }));
     const listed = open.slice(0, 6).map((r) => `${r.method} ${r.path}`).join(', ') + (open.length > 6 ? `, and ${open.length - 6} more` : '');
     // The code itself lets the cookie go along: nothing is left in doubt.
@@ -361,7 +366,7 @@ export function run(root) {
       floor: 'security', detection: ['static'], rules: ['HDR-13'],
       where: { endpoints: open.map((r) => ({ method: r.method === 'ALL' ? 'POST' : r.method, route: r.path })), locations },
       extension: extension(locations, "Add one middleware before the routes that refuses POST, PUT, PATCH and DELETE requests whose Sec-Fetch-Site is present and not 'same-origin' (falling back to an Origin check), or that lack a custom header such as X-Requested-With, or an anti-forgery token. Keep SameSite=Lax on the session cookie as a second layer."),
-    }), certain ? false : null));
+    }), certain ? false : doubt));
   };
   const files = jsFiles(root);
   // Which projects authenticate by cookie.
@@ -456,13 +461,20 @@ export function run(root) {
   const wide = new Set();
   // A header written by hand sets a cookie with no call to read SameSite from.
   let byHand = false;
+  // A subdomain for each customer: another customer's page is the same site,
+  // and Strict lets it send the cookie.
+  let shared = false;
   for (const file of files) if (!TEST.test(file)) perFile(gaps, file, () => {
     const text = decode(readFileSync(join(root, file)));
     if (/['"`]set-cookie['"`]/i.test(text)) byHand = true;
+    if (HOST.test(text) && TENANT.test(text)) shared = true;
     const read = /sameSite/.test(text) && readJs(root, file, notes);
     if (read && wideIn(read.tokens)) wide.add(projectOf(root, file) ?? '.');
   });
   // The SameSite of what proves the caller, where the code says it.
+  const parent = new Set(apps(root).routes.flatMap(({ trace }) => trace.events.filter((e) => e.type === 'cookie' && !e.gone && widened(e)).map((e) => (isStr(settled(e.name ?? NO_NAME)) ? settled(e.name).v : null))));
+  const oneSite = (facts) => shared || parent.has(null) || namesOf(facts).some((name) => parent.has(name));
+  const strict = new Set();
   const siteOf = (r, facts) => {
     const all = namesOf(facts).map((name) => {
       const ways = name ? set.get(name) : null;
@@ -495,7 +507,7 @@ export function run(root) {
       // A browser asks first before it sends one of these from another site.
       if (!['POST', 'ALL'].includes(r.method) && !letsAny(e.facts, trace) && !e.facts.some((f) => f.is === 'override')) continue;
       const site = siteOf(r, e.facts);
-      if (site === 'strict') continue;
+      if (site === 'strict') { if (!oneSite(e.facts)) continue; strict.add(r); }
       if (site === 'none' && r.method === 'POST' && ownWrites(trace).some(({ op }) => !touch(op) && !cached(op))) sure.add(r);
       if (!byApp.has(r.core)) byApp.set(r.core, []);
       byApp.get(r.core).push(r);
@@ -504,7 +516,7 @@ export function run(root) {
     return false;
   }));
   // One middleware on the app guards them all, wherever they are written.
-  for (const [core, open] of byApp) for (const list of [open.filter((r) => sure.has(r)), open.filter((r) => !sure.has(r))]) if (list.length) unguarded(core.file ?? list[0].file, list, sure.has(list[0]));
+  for (const [core, open] of byApp) for (const list of [open.filter((r) => sure.has(r)), open.filter((r) => !sure.has(r))]) if (list.length) unguarded(core.file ?? list[0].file, list, sure.has(list[0]), list.every((r) => strict.has(r)) ? 'its cookie is SameSite=Strict, which stops other sites, and not a page on another subdomain of this one' : null);
   findings.push(...notReadFindings(root, CHECK, meta, 'whether its cookie-authenticated routes that change data refuse cross-site requests'));
   return { findings, run: { cookieProjects: cookieProjects.size, notes }, incomplete: gaps };
 }

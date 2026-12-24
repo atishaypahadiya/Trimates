@@ -11,6 +11,7 @@ import { checked } from '../extension.js';
 import { describe } from '../isolate.js';
 import { apps } from './index.js';
 import { alts, union, chain, fact, idOf, within, shape, isStr, settled, x, keepEither, holdsAny, first, reaches, waited, untimely, ignored } from './values.js';
+import { rights } from './authority.js';
 import { specOf, verifies, HARMLESS } from './known.js';
 
 // What a caller can only know or have been given. Any other header, field or
@@ -784,13 +785,23 @@ export const ownWrites = (trace) => writes(trace).filter(({ e, op }, _, all) => 
 // another way to sign up keeps this one for whoever adds people.
 const SIGN_UP = /\/(?:register|registration|sign-?up|join)(?:\/|$)/i;
 const STAFF = /admin|staff|employee|owner/i;
-const ROLE = /^(?:roles?|is_?admin|is_?staff|user_?type|permissions?)$/i;
-// An account with a role above the others', or one the caller names.
-const raised = (v) => !!find(v, (w) => w.k === 'obj' && [...w.props].some(([k, q]) => { const s = settled(q); return ROLE.test(k) && (isStr(s) ? STAFF.test(s.v) : s.k === 'c' ? s.v === true : hasInput(s)); }), () => false);
-const makesAccount = (op) => /^(?:insert|create|add|save|put)/i.test(op.verb) && PEOPLE.test(op.table ?? '') && !op.rows.some(raised) && op.rows.some((v) => !!find(v, (w) => w.src?.in === 'body' && /passw|passphrase|^pwd$/i.test(w.src.path.at(-1) ?? ''), () => false));
-export const signsUp = (r, routes) => {
+const makesAccount = (op) => /^(?:insert|create|add|save|put)/i.test(op.verb) && PEOPLE.test(op.table ?? '') && op.rows.some((v) => !!find(v, (w) => w.src?.in === 'body' && /passw|passphrase|^pwd$/i.test(w.src.path.at(-1) ?? ''), () => false));
+// Whoever starts a team is its owner: a place in one is no right over the app.
+const OF_TEAM = /member|organi[sz]ation|(?:^|_)orgs?(?:_|$)|team|workspace|tenant|compan|business|household|project/i;
+// eq(roles.name, 'member'), { where: { name: 'member' } }, WHERE name = 'member'
+const constantsOf = (v) => [...within(v)].flatMap((w) => {
+  const op = w.k === 'x' && w.call && dataOp(w);
+  if (!op || op.write) return [];
+  const near = [...filters(op).map(settled), ...op.links].flatMap((q) => (q.k === 'obj' ? [...q.props.values()] : /^(?:eq|equals?|is)$/.test(q.name ?? '') ? (q.args ?? []).slice(-1) : []));
+  return [...near.filter((s) => isStr(s) && s.v).map((s) => s.v), ...[...(op.sql ?? '').matchAll(/=\s*'([^']+)'/g)].map((m) => m[1])];
+});
+const asked = { input: (v) => hasInput(v) && !constantsOf(v).length, lookedUp: constantsOf, placed };
+// 'ordinary', 'unclear' where what the account may do could not be read, or null.
+export const signUp = (r, routes) => {
   const all = ownWrites(r.trace);
-  return r.method === 'POST' && all.length > 0 && all.every(({ op }) => /^(?:insert|create|add|save|put)/i.test(op.verb) && !STAFF.test(op.table ?? '')) && all.some(({ op }) => makesAccount(op)) && !/admin|staff|invit/i.test(r.path ?? '') && !routes.some((q) => q !== r && q.method === 'POST' && q.path !== r.path && SIGN_UP.test(q.path ?? ''));
+  if (!(r.method === 'POST' && all.length > 0 && all.every(({ op }) => /^(?:insert|create|add|save|put)/i.test(op.verb) && !STAFF.test(op.table ?? '')) && all.some(({ op }) => makesAccount(op)) && !/admin|staff|invit/i.test(r.path ?? '') && !routes.some((q) => q !== r && q.method === 'POST' && q.path !== r.path && SIGN_UP.test(q.path ?? '')))) return null;
+  const said = all.filter(({ op }) => PEOPLE.test(op.table ?? '') || !OF_TEAM.test(op.table ?? '')).map(({ op }) => rights(op, asked));
+  return said.includes('more') ? null : said.includes('unknown') ? 'unclear' : 'ordinary';
 };
 
 // Whether a fact says that what was sent carries a signature made with a

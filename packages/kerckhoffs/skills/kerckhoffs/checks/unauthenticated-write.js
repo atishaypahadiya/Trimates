@@ -24,7 +24,7 @@ import { jsFiles, readJs, routesIn, authenticatedAt, middlewareOf, authMiddlewar
 import { closing, isName, isPunct, flat } from '../lib/js.js';
 import { perFile } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
-import { judgeApps, filters, writes, ownWrites, holdsOwnSecret, authAt, dataOp, place, find, factsIn, refusals, signsUp } from '../lib/app/judge.js';
+import { judgeApps, filters, writes, ownWrites, holdsOwnSecret, authAt, dataOp, place, find, factsIn, refusals, signUp } from '../lib/app/judge.js';
 import { isStr, reaches } from '../lib/app/values.js';
 import { apps } from '../lib/app/index.js';
 import { specOf } from '../lib/app/known.js';
@@ -98,7 +98,7 @@ function judge(r, unknown, root) {
   const before = new Set([...(own[0]?.facts ?? [])].map((f) => f.key));
   const reads = own.some((e) => e.type === 'call' && !LOGS.test(e.v.name ?? '') && (dataOp(e.v) ? (e.v.args ?? []).some((a) => !!find(a, (w) => !!w.session)) : (e.v.args ?? []).some(known)))
     || own.some((e) => [...e.facts].some((f) => !before.has(f.key) && (f.eq ?? [f.v]).some((v) => v && known(v))));
-  if (r.method === 'POST' && (!reads || signsUp(r, apps(root).routes.filter((q) => q.core === r.core)))) return null;
+  if (r.method === 'POST' && (!reads || signUp(r, apps(root).routes.filter((q) => q.core === r.core)) === 'ordinary')) return null;
   // A hook that changes the row the path names, before anyone was asked.
   const early = writes(trace).filter(({ e, op }) => !e.own && !e.mine && /^(?:update|delete|remove)/i.test(op.verb) && !/\b(\w+)\s*=\s*\1\s*[+-]/i.test(op.sql ?? '') && filters(op).some((v) => find(v, (w) => w.src?.in === 'param')));
   const done = [...ownWrites(trace), ...early, ...trace.events.map((e, i) => ({ e, i, op: null })).filter(({ e }) => (e.own || e.mine) && e.type === 'call' && elsewhere(e.v))].sort((a, b) => a.i - b.i);

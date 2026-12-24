@@ -23,7 +23,7 @@ import { jsFiles, readJs, routesIn, middlewareOf, authMiddleware, guardAt } from
 import { closing, parts, isName, isPunct } from '../lib/js.js';
 import { perFile } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
-import { judgeApps, accesses, authAt, authIn, answers, dataOp, find, hasInput, signsUp, writes, PEOPLE } from '../lib/app/judge.js';
+import { judgeApps, accesses, authAt, authIn, answers, dataOp, find, hasInput, signUp, writes, PEOPLE } from '../lib/app/judge.js';
 import { alts, isStr, meetAll } from '../lib/app/values.js';
 import { apps } from '../lib/app/index.js';
 import { checked } from '../lib/extension.js';
@@ -180,7 +180,8 @@ export function run(root) {
     const gates = new Map();
     for (const { r } of list) for (const [e, facts] of (r.trace.coded ? apps(root).plainly(r) : r.trace).gates) if ((e.kind === 'use' || e.path?.includes('*')) && authIn(facts)) gates.set(e, facts);
     if (!gates.size) continue;
-    const open = list.filter(({ r, at }) => at.none && !r.trace.onlyPasses && !empty(r.trace) && !isPublic(r.path, r.method, data(r.trace), writes(r.trace).length > 0) && !signsUp(r, list.map((q) => q.r)) && !saidPublic(r.method, r.path, CHECK)).map(({ r }) => r);
+    const kinds = new Map(list.map(({ r }) => [r, signUp(r, list.map((q) => q.r))]));
+    const open = list.filter(({ r, at }) => at.none && !r.trace.onlyPasses && !empty(r.trace) && !isPublic(r.path, r.method, data(r.trace), writes(r.trace).length > 0) && kinds.get(r) !== 'ordinary' && !saidPublic(r.method, r.path, CHECK)).map(({ r }) => r);
     if (!open.length) continue;
     // A path nobody wrote: closed, unless the app starts open.
     // use('/api/*', guard) where every route there is stands under /api.
@@ -192,7 +193,7 @@ export function run(root) {
     // on(['POST', 'DELETE'], '/terms/*', guard): GET /terms is on that path too.
     const some = !paths.some((p) => /^\/?\*$/.test(p ?? '')) && open.some((r) => paths.some((p) => p?.endsWith('/*') && !/[:{]/.test(p) && `${r.path}/`.startsWith(p.slice(0, -1))));
     const every = some || paths.some((p) => /^\/?\*$/.test(p ?? ''));
-    report(first.file, [every ? 'list' : 'mounts', paths.join(',')], every ? `the middleware at ${first.file}:${first.line} asks for a signed-in caller on some ${some ? `requests to ${paths.slice(0, 6).join(', ')}` : 'paths'} and lets the rest by${open.some((r) => r.trace.coded) ? ' (it reads the path as the caller wrote it, and the router decodes it first: compare ' + (open[0].framework === 'Fastify' ? 'request.routeOptions.url' : 'c.req.path') + ')' : ''}` : `auth middleware is mounted on ${paths.slice(0, 6).join(', ')}${paths.length > 6 ? ` and ${paths.length - 6} more` : ''} only`, open, [{ file: first.file, line: first.line }, ...open.map((r) => ({ file: r.file, line: r.line }))], open.some(grave) ? null : 'every route it leaves open only shows something or is called public, and what is meant for everyone is for whoever wrote it to say');
+    report(first.file, [every ? 'list' : 'mounts', paths.join(',')], every ? `the middleware at ${first.file}:${first.line} asks for a signed-in caller on some ${some ? `requests to ${paths.slice(0, 6).join(', ')}` : 'paths'} and lets the rest by${open.some((r) => r.trace.coded) ? ' (it reads the path as the caller wrote it, and the router decodes it first: compare ' + (open[0].framework === 'Fastify' ? 'request.routeOptions.url' : 'c.req.path') + ')' : ''}` : `auth middleware is mounted on ${paths.slice(0, 6).join(', ')}${paths.length > 6 ? ` and ${paths.length - 6} more` : ''} only`, open, [{ file: first.file, line: first.line }, ...open.map((r) => ({ file: r.file, line: r.line }))], open.some((r) => grave(r) && kinds.get(r) !== 'unclear') ? null : open.some((r) => kinds.get(r) === 'unclear') ? 'it looks like a sign-up, and what the new account may do could not be read from the code' : 'every route it leaves open only shows something or is called public, and what is meant for everyone is for whoever wrote it to say');
   }
   findings.push(...notReadFindings(root, CHECK, meta, 'whether its routes need a signed-in caller by default'));
   return { findings, run: { notes }, incomplete: gaps };
