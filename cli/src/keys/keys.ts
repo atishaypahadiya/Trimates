@@ -8,20 +8,43 @@ export interface KeyStore {
   get(name: KeyName): string | undefined;
   set(name: KeyName, key: string): void;
   delete(name: KeyName): void;
+  // Why keys are held for this session alone, when they are.
+  unreachable?(): string | undefined;
 }
 
+type KeychainEntry = { getPassword(): string | null | undefined; setPassword(key: string): void; deletePassword(): unknown };
+
 // The Keychain through a native binding, in this process: a key never goes on a command line,
-// where ps would show it, as it would with the macOS security tool's -w option.
+// where ps would show it, as it would with the macOS security tool's -w option. With no Keychain to reach, as
+// over ssh or with HOME moved, the binding throws on every call: keys are then held in memory until Trimates
+// exits, and the person is told so, rather than Trimates stopping on the error.
 export class KeychainStore implements KeyStore {
-  constructor(private readonly service = 'trimates') {}
+  private memory: MemoryKeyStore | undefined;
+  constructor(
+    private readonly service = 'trimates',
+    private readonly entry: (service: string, name: string) => KeychainEntry = (service, name) => new Entry(service, name),
+  ) {}
+  private use<T>(name: KeyName, keychain: (e: KeychainEntry) => T, memory: (m: MemoryKeyStore) => T): T {
+    if (!this.memory) {
+      try {
+        return keychain(this.entry(this.service, name));
+      } catch {
+        this.memory = new MemoryKeyStore();
+      }
+    }
+    return memory(this.memory);
+  }
   get(name: KeyName): string | undefined {
-    return new Entry(this.service, name).getPassword() ?? undefined;
+    return this.use(name, (e) => e.getPassword() ?? undefined, (m) => m.get(name));
   }
   set(name: KeyName, key: string): void {
-    new Entry(this.service, name).setPassword(key);
+    this.use(name, (e) => e.setPassword(key), (m) => m.set(name, key));
   }
   delete(name: KeyName): void {
-    new Entry(this.service, name).deletePassword();
+    this.use(name, (e) => void e.deletePassword(), (m) => m.delete(name));
+  }
+  unreachable(): string | undefined {
+    return this.memory ? "the macOS Keychain can't be reached" : undefined;
   }
 }
 

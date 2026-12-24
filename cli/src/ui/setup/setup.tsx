@@ -38,16 +38,18 @@ export function Setup({ services, restart, onDone, keep }: { services: Services;
   if (way === 'local') return <LocalSetup services={services} {...(restart ? { restart } : {})} onDone={onDone} onBack={() => setWay('choose')} />;
   if (claude === undefined) return <Text dimColor>Looking for Claude Code…</Text>;
   const why = claude && claude.installed ? cannotTalk(claude) : undefined;
+  // A ChatGPT sign-in renews itself into the Keychain, so without one only what lasts the session is offered.
+  const noKeychain = services.keys.unreachable?.();
   return (
     <Box flexDirection="column">
       <Text>What should Trimates run on?</Text>
-      <Text dimColor>It talks with you and writes the fixes, and a fresh VM proves each one.</Text>
+      <Text dimColor>{noKeychain ? "The macOS Keychain can't be reached, so no sign-in can be read or kept." : 'It talks with you and writes the fixes, and a fresh VM proves each one.'}</Text>
       <Text> </Text>
       <Select
         options={[
           ...(claude && claude.installed ? [{ value: 'claude-code' as const, label: 'Claude Code', detail: why ? (claude.signedIn ? 'needs an update' : 'not signed in yet') : 'signed in on this Mac' }] : []),
-          { value: 'chatgpt' as const, label: 'Sign in with ChatGPT', detail: 'uses your ChatGPT plan' },
-          { value: 'api' as const, label: 'API key', detail: 'Anthropic, OpenAI, xAI, Google' },
+          ...(noKeychain ? [] : [{ value: 'chatgpt' as const, label: 'Sign in with ChatGPT', detail: 'uses your ChatGPT plan' }]),
+          { value: 'api' as const, label: 'API key', detail: noKeychain ? 'held for this session only' : 'Anthropic, OpenAI, xAI, Google' },
           { value: 'local' as const, label: 'Local model', detail: 'talks; fixes need one of the above' },
         ]}
         onSelect={setWay}

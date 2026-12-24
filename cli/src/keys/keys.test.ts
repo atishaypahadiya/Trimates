@@ -38,3 +38,26 @@ describe.runIf(process.env.TRIMATES_KEYCHAIN_TEST === '1')('the Keychain', () =>
     expect(store.get('openai')).toBeUndefined();
   });
 });
+
+describe('a Keychain that cannot be reached', () => {
+  const gone = () => {
+    throw new Error('Platform failure: A default keychain could not be found.');
+  };
+  const unreachable = { getPassword: gone, setPassword: gone, deletePassword: gone };
+
+  it('holds a key for this session alone and says why, instead of failing', () => {
+    const store = new KeychainStore('trimates-test', () => unreachable);
+    expect(store.get('anthropic')).toBeUndefined();
+    expect(store.unreachable()).toBe("the macOS Keychain can't be reached");
+    store.set('anthropic', 'sk-session-only');
+    expect(store.get('anthropic')).toBe('sk-session-only');
+    store.delete('anthropic');
+    expect(store.get('anthropic')).toBeUndefined();
+  });
+
+  it('is reachable while the Keychain answers, a missing key included', () => {
+    const store = new KeychainStore('trimates-test', () => ({ getPassword: () => null, setPassword: () => {}, deletePassword: () => {} }));
+    expect(store.get('openai')).toBeUndefined();
+    expect(store.unreachable()).toBeUndefined();
+  });
+});

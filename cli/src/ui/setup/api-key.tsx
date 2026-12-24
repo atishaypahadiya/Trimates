@@ -75,7 +75,7 @@ export function ApiKeySetup({ services, onDone, onBack }: { services: Services; 
     case 'paste':
       return (
         <Box flexDirection="column">
-          <Text>{`Paste your ${provider(step.id).name} API key. Trimates keeps it in the macOS Keychain.`}</Text>
+          <Text>{`Paste your ${provider(step.id).name} API key. ${services.keys.unreachable?.() ? "Trimates holds it for this session only: the macOS Keychain can't be reached." : 'Trimates keeps it in the macOS Keychain.'}`}</Text>
           <Text dimColor>{`Or set ${provider(step.id).envVar} before starting Trimates.`}</Text>
           <Text> </Text>
           <Box borderStyle="round" borderDimColor paddingX={1}>

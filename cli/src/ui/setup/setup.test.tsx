@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { BrainError } from '../../brain/brain.js';
 import { at, panel, renderAt, SCREEN_TEST_MS, shows, unmountAll } from '../../test/render.js';
 import { FOLDER, services } from '../../test/services.js';
+import { KeychainStore } from '../../keys/keys.js';
 import { App } from '../app.js';
 
 afterEach(unmountAll);
@@ -81,5 +82,26 @@ describe('connecting with an API key', () => {
     await at(r, HOW, '2');
     await at(r, WHICH, '\x1b');
     expect(body(await shows(r, HOW))).toContain(HOW);
+  }, SCREEN_TEST_MS);
+});
+
+describe('a Keychain that cannot be reached', () => {
+  const gone = () => {
+    throw new Error('Platform failure: A default keychain could not be found.');
+  };
+
+  it('says so, and offers an API key held for this session or a local model, never an internal error', async () => {
+    const s = services({ brain: { kind: 'chatgpt', model: 'gpt-5' } }, { env: {} });
+    const keys = new KeychainStore('trimates-test', () => ({ getPassword: gone, setPassword: gone, deletePassword: gone }));
+    const r = renderAt(<App version="0.0.1" folder={FOLDER} services={{ ...s, keys }} />, 80);
+    const frame = await shows(r, HOW);
+    expect(frame).toContain("The macOS Keychain can't be reached, so no sign-in can be read or kept.");
+    expect(frame).toContain('1. API key');
+    expect(frame).toContain('2. Local model');
+    expect(frame).not.toContain('ChatGPT');
+    expect(r.allFrames()).not.toContain('internal error');
+    await at(r, HOW, '1');
+    await at(r, WHICH, '1');
+    expect(await shows(r, 'Paste your')).toContain('Trimates holds it for this session only');
   }, SCREEN_TEST_MS);
 });
