@@ -193,10 +193,14 @@ export function setRipgrep(path: string | null | undefined) {
   rgPath = path;
 }
 
-// Runs rg and returns its first lines; stops it once it has given enough.
-function rgLines(rg: string, args: string[], cwd: string, max: number, signal: AbortSignal): Promise<string[]> {
+// Runs rg and returns its first lines that keep accepts; stops it once it has given enough. --no-require-git:
+// rg reads .gitignore only inside a git repository unless told, and the walk without rg reads it everywhere;
+// the walk's noise folders are left out as it leaves them out.
+// The model's glob is never passed as --glob, which would bring back files .gitignore leaves out: keep applies
+// it, as the walk does.
+function rgLines(rg: string, args: string[], cwd: string, max: number, signal: AbortSignal, keep: (line: string) => boolean = () => true): Promise<string[]> {
   return new Promise((resolve, reject) => {
-    const child = spawn(rg, args, { cwd, stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn(rg, ['--no-require-git', ...[...NOISE].map((n) => `--glob=!${n}`), ...args], { cwd, stdio: ['ignore', 'pipe', 'pipe'] });
     const out: string[] = [];
     let rest = '';
     let stderr = '';
@@ -205,14 +209,14 @@ function rgLines(rg: string, args: string[], cwd: string, max: number, signal: A
     child.stdout.on('data', (chunk: Buffer) => {
       const parts = (rest + chunk.toString('utf8')).split('\n');
       rest = parts.pop()!;
-      for (const p of parts) if (out.length < max) out.push(p);
+      for (const p of parts) if (out.length < max && keep(p)) out.push(p);
       if (out.length >= max) stop();
     });
     child.stderr.on('data', (c: Buffer) => (stderr += c.toString()));
     child.on('error', reject);
     child.on('close', (code) => {
       signal.removeEventListener('abort', stop);
-      if (rest && out.length < max) out.push(rest);
+      if (rest && out.length < max && keep(rest)) out.push(rest);
       // rg exits 1 when nothing matched, and 2 when some file could not be read but others were.
       if (code === 2 && !out.length && stderr.trim()) reject(new Error(stderr.trim().split('\n')[0]));
       else resolve(out);
@@ -251,7 +255,7 @@ const globFiles: Tool = {
       // From a folder that holds credential folders, only the walk, which checks every path, is safe.
       const rg = holdsSecrets(root, ctx.home) ? undefined : ripgrep(ctx.env);
       if (rg) {
-        const all = await rgLines(rg, ['--files', '--color', 'never', '--glob', pattern, ...SECRET_GLOBS.map((g) => `--iglob=!${g}`), '.'], root, max + 1, ctx.signal);
+        const all = await rgLines(rg, ['--files', '--color', 'never', ...SECRET_GLOBS.map((g) => `--iglob=!${g}`), '.'], root, max + 1, ctx.signal, (l) => matches(l.replace(/^\.\//, '')));
         found.push(...all.map((l) => l.replace(/^\.\//, '')).filter((l) => !isSecret(join(root, l), ctx.home)));
       } else
         for await (const f of walk(root, { signal: ctx.signal, home: ctx.home })) {
@@ -308,15 +312,19 @@ const grepText: Tool = {
     try {
       const rg = holdsSecrets(root, ctx.home) ? undefined : ripgrep(ctx.env);
       if (rg) {
-        // rg lets a later glob win, so the model's own glob goes first and the exclusions, which APFS matches
-        // whatever the case, after it. Every file it names is checked again all the same, as glob_files does.
+        // The exclusions are matched whatever the case, as APFS matches names. Every file rg names is checked
+        // again all the same, as glob_files does.
         const args = ['--line-number', '--no-heading', '--with-filename', '--null', '--color', 'never', '--max-columns', '300', '--max-columns-preview'];
-        if (glob) args.push('--glob', glob);
         args.push(...SECRET_GLOBS.map((g) => `--iglob=!${g}`));
         if (!regex) args.push('--fixed-strings');
         args.push('-e', query, '--', info.isDirectory() ? '.' : root);
         const base = info.isDirectory() ? root : ctx.cwd;
-        found = (await rgLines(rg, args, base, max + 1, ctx.signal)).flatMap((l) => {
+        const only = glob ? globMatcher(glob) : () => true;
+        const inGlob = (l: string) => {
+          const cut = l.indexOf('\0');
+          return cut >= 0 && only(relative(base, resolve(base, l.slice(0, cut))));
+        };
+        found = (await rgLines(rg, args, base, max + 1, ctx.signal, inGlob)).flatMap((l) => {
           const cut = l.indexOf('\0');
           if (cut < 0) return [];
           const file = l.slice(0, cut);

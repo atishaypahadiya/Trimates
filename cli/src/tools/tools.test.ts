@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
-import { setRipgrep } from './fs.js';
+import { ripgrep, setRipgrep } from './fs.js';
 import { runTool } from './index.js';
 import { BLOCKED, isSecret } from './paths.js';
 import { forModel } from './truncate.js';
@@ -92,8 +92,10 @@ describe('read_file', () => {
 });
 
 describe('glob_files and grep_text', () => {
+  // Without rg on PATH, "with rg" would test the walk twice and pass whatever rg does, so it is skipped and
+  // says so. CI installs rg.
   for (const rg of [true, false])
-    describe(rg ? 'with rg' : 'without rg', () => {
+    describe.skipIf(rg && !ripgrep())(rg ? 'with rg' : 'without rg', () => {
       const prepare = () => setRipgrep(rg ? undefined : null);
 
       it('finds files by glob, following .gitignore and skipping noise and credentials', async () => {
