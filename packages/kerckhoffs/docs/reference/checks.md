@@ -437,6 +437,8 @@ when the guard leaves whichever way: lib/routes.js guardAt), and not
 inside an if (session) block. Judged on DELETE, PUT and PATCH routes always, and on
 POST routes whose handler reads the session itself (a sign-up, a
 contact form or a webhook that never reads one is meant to be open).
+On Hono and Fastify a POST that only adds a row, and refuses nobody, is left
+as not judged: a guest may be meant to.
 
 Not seen: authentication in a router mounted from another file, a
 middleware whose name says nothing of auth, and a write in a helper the
@@ -895,6 +897,9 @@ from the payment provider in the handler: a verified webhook event
 a lookup of the payment itself (sessions.retrieve,
 paymentIntents.retrieve, a capture). Admin routes, which mark payments
 by hand (a bank transfer), are not judged.
+
+On Hono and Fastify a project that names no payment provider, in a route
+that names no sale, is left as not judged: "completed" may be a delivery.
 
 Not read: a confirmation in a helper the handler calls, and flows other
 than payment (sign-up and approval steps).
