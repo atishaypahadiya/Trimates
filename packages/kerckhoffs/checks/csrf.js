@@ -241,10 +241,11 @@ const secretPair = (p, q) => p.k !== 'c' && q.k !== 'c' && ['body', 'query', 'he
 // Referer be sent: the way of a request
 // without it is no hole beside a check of the header.
 const absent = (f) => {
+  if (f.is === 'csrf') return !!f.empty;
   const v = plainly(f.v ?? f.eq?.find((q) => q.k !== 'c'));
   return !!v && v.src?.in === 'header' && /^(?:origin|sec-fetch-site)$/.test(v.src.path[0] ?? '') && (f.v ? !f.t && f.v === v : f.t && f.eq.some(NOTHING));
 };
-keepEither('csrf', (f) => (stops(f) ? { key: f.key, fact: f } : absent(f) ? { key: f.key, empty: true } : null));
+keepEither('csrf', (f) => (stops(f) ? { key: f.key, fact: f } : absent(f) ? { key: f.key, empty: true } : null), true);
 // The origin that asks, written back by hand with credentials allowed.
 const said = (trace, name) => trace.events.filter((e) => e.type === 'header' && e.name?.v?.toLowerCase?.() === name);
 const echoes = (trace) => said(trace, 'access-control-allow-credentials').length > 0 && said(trace, 'access-control-allow-origin').some((e) => ![...e.facts].some((f) => (f.eq ?? [f.v]).some((v) => v && holds.origin(v) && v !== plainly(v)) || f.eq?.some(holds.origin)) && alts(settled(e.v)).some((a) => { const v = plainly(a.v); return v?.src?.in === 'header' && v.src.path[0] === 'origin' && [...a.facts].every((f) => f.v === v); }));
@@ -279,7 +280,7 @@ const cached = (op) => op.keyed && (op.call === 'setex' || op.given.some((a) => 
 // Hono's csrf() lets every GET by, and an ALL route takes one.
 const getsBy = (r, e) => r.method === 'ALL' && !e.facts.some((f) => f.eq?.some((v) => v.name === 'method'));
 // A route that only reads: a search sent as a POST.
-const looksOnly = (trace) => !trace.opaque && accesses(trace).length > 0 && operations(trace).every(({ e, op }) => (op ? !op.write : !e.own));
+const looksOnly = (trace) => !trace.opaque && accesses(trace).length > 0 && operations(trace).every(({ e, op }) => (op ? !op.write : !e.own || /^drizzle-orm(?:\/|$)/.test(specOf(e.v) ?? '')));
 const PROTOCOL = /\/(?:(?:oauth2?|oidc|sso|saml|auth|login|sign-?in|google|github|gitlab|discord|apple|microsoft|facebook|twitter|x|slack|spotify)[-_])?callback(?:\/|$)|\/(?!device\/)[\w-]*(?:oauth2?|oidc|connect|auth|sso)\/(?:[^/]+\/)?authorize\/?$|^\/authorize\/?$|\/(?:oauth2?|oidc|saml|sso)(?:\/[:{][^/]*)?\/?$/i;
 
 export function run(root) {

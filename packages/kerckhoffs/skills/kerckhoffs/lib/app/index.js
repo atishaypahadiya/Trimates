@@ -591,11 +591,13 @@ function handedTo(ev, web, model) {
       if (v.k === 'app') names.push(`${safe}\\s*\\.\\s*(?:fetch|request)\\b`); else if (v.appFetch) names.push(`${safe}\\b`);
     }
     if (!names.length || !new RegExp(`(?<![\\w$.])(?:${names.join('|')})`).test(mod.text)) continue;
-    const seen = new Set();
+    // export { handler as GET, handler as PUT }: the same one, asked as each.
+    const seen = new Map();
     const deep = (value, depth, at) => {
       const v = settled(value ?? UNDEF);
-      if (seen.has(v) || depth > 5) return;
-      seen.add(v);
+      const as = `${at.method ?? ''} ${at.path ?? ''}`;
+      if (seen.get(v)?.has(as) || depth > 5) return;
+      seen.set(v, (seen.get(v) ?? new Set()).add(as));
       if (v.appFetch) { if (at.out && (at.method || at.path)) web.host(v, false, { method: at.method, path: at.path, file: mod.file }); else if (at.out) v.appFetch.direct = true; return; }
       if (v.k === 'fn') web.host(v, false, { method: at.method, why: at.why, path: at.path });
       else if (v.k === 'cls') {
@@ -784,7 +786,9 @@ function sweep(ev, own, result, miss) {
       if (path === null || !(path.startsWith('/') || path === '*') || !handler) return;
       if (!/Function/.test(last.type) && !takes && !(a.type === 'StringLiteral' && c.property.name !== 'on' && rootIsApp(c.object, text, frameworks))) return;
       if (lines.has(n.loc.start.line) || [...lines].some((l) => l === c.property.loc.start.line)) return;
-      if (ev.skipped?.has(n) || model(result, n)) return;
+      // Never added, and so not for the reader of the other frameworks either.
+      if (ev.skipped?.has(n)) { if (!result.claimed.has(file)) result.claimed.set(file, new Set()); result.claimed.get(file).add(n.loc.start.line).add(c.property.loc.start.line); return; }
+      if (model(result, n)) return;
       if (fn && ev.ran.has(fn) && !result.web.midway.has(n) && !takes && !rootIsApp(c.object, text, frameworks)) return;
       const verb = c.property.name;
       miss(frameworks[0].name, { method: ['route', 'mount', 'on', 'openapi'].includes(verb) ? null : verb.toUpperCase(), path, file, line: c.property.loc.start.line, column: n.loc.start.column + 1, why: 'the code that adds it was not reached', ...(takes ? { also: true } : {}) });

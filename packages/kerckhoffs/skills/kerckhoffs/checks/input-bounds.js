@@ -127,10 +127,12 @@ function partialCheck(tokens, from, before, v, req) {
 
 // Math.max(...quantities) > 50, refused: none of them is more.
 function ofAll(q, op, t, first) {
-  const all = q.clamp && q.args?.length === 1 && q.args[0].name === '...' ? settled(q.args[0].deps[0]) : null;
+  // Math.min(...list, 1)
+  const lists = q.clamp ? (q.args ?? []).filter((a) => a.name === '...') : [];
+  const all = lists.length === 1 && q.args.every((a) => a === lists[0] || a.k === 'c') ? settled(lists[0].deps[0]) : null;
   if (!all) return q;
   const upper = LESS.has(op) === (t === first);
-  return (q.clamp === 'max') === upper ? all.k === 'arr' && all.items.length === 1 ? all.items[0] : all : q;
+  return (q.clamp === 'max') === upper ? all.k === 'arr' && all.items.length === 1 ? all.items[0] : q.args.length > 1 && all.src ? { ...all, src: { ...all.src, path: [...all.src.path, '[]'] } } : all : q;
 }
 const LESS = new Set(['<', '<=']);
 const MORE = new Set(['>', '>=']);

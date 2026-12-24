@@ -32,9 +32,9 @@ import { jsFiles, readJs, routesIn, middlewareOf, authenticatedAt, guardAt } fro
 import { closing, isName, isPunct, flat, dottedFrom } from '../lib/js.js';
 import { perFile, decode } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
-import { always, signedBy, signedOver, placed, judgeApps, accesses, authAt, adminAt, isCaller, credential, dataOp, answers, found, opaque, place, find, filters } from '../lib/app/judge.js';
+import { always, signedBy, signedOver, placed, judgeApps, accesses, authAt, adminAt, isCaller, credential, dataOp, answers, found, opaque, place, find, filters, opens } from '../lib/app/judge.js';
 import { specOf } from '../lib/app/known.js';
-import { UNDEF, alts, chain, isStr, settled, within } from '../lib/app/values.js';
+import { UNDEF, alts, chain, isStr, reaches, settled, within } from '../lib/app/values.js';
 import { apps } from '../lib/app/index.js';
 import { checked } from '../lib/extension.js';
 
@@ -513,8 +513,7 @@ const covers = (over, id) => id.src?.in === 'body' && (!over || over.has(`body:$
 const bears = (body, row, depth = 0) => depth < 4 && alts(settled(body)).some(({ v }) => v === row || v.k === 'obj' && [...v.props.values(), ...v.spread].some((w) => bears(w, row, depth + 1)) || v.k === 'arr' && v.items.some((w) => bears(w, row, depth + 1)));
 // Other ways a record reaches whoever asked: a stream, the address they are
 // sent to, a mail to where they say, a copy of it that is theirs.
-const leaving = (trace, record, from) => trace.events.slice(from + 1).flatMap((e) => {
-  const holds = (v) => !!v && !!find(v, (w) => w === record, () => false);
+const leaving = (trace, record, from, holds = reaches((w) => w === record, opens)) => trace.events.slice(from + 1).flatMap((e) => {
   if (e.type === 'respond' && e.v.type === 'redirect' && find(e.v.to ?? UNDEF, (w) => w.call && w !== record && holds(w), () => false)) return [{ ...e, v: { body: e.v.to } }];
   if (e.type !== 'call') return [];
   const args = (e.v.args ?? []).filter(holds);
@@ -538,13 +537,13 @@ function judge(r, unknown, columnsOf, owned) {
     let id = given.map(requestId).find(Boolean);
     const over = !id && overwrites(op);
     if (over) id = over;
+    changing = op.write;
     const taken = !over && op.write && joins(op, owned);
     if (taken && !ties(e.facts, (w) => w === taken.id || sameField(w, taken.id)) && authAt(r.trace, e.facts, i).ok && !adminAt(e.facts)) return { found: { e, op: { ...op, table: taken.table }, id: taken.id, cols: null }, judged: judged + 1 };
     const row = id || !op.write ? null : given.map(loaded).find(Boolean);
     const first = row && dataOp(row);
     if (row) id = filters(first).map(requestId).find(Boolean);
     if (!id) continue;
-    changing = op.write;
     // Read first, and the caller asked for afterwards: the answers say who sees it.
     const out = op.write ? [] : [...r.trace.events.filter((a) => a.type === 'respond' && a.v.body && (answers(r.trace).includes(a) ? [...within(a.v.body)].includes(e.v) : bears(a.v.body, e.v))), ...leaving(r.trace, e.v, i)];
     let auth = authAt(r.trace, e.facts, i);

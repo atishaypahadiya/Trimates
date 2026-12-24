@@ -136,7 +136,8 @@ export const fact = (f) => ({ ...f, key: f.is ? `${f.is}:${short(`${f.key ?? f.h
 // What a fact shows, by kind, for the joins that lose the fact itself:
 // shows(f) is { key, ... } or null.
 const kinds = new Map();
-export const keepEither = (kind, shows) => { const seen = new WeakMap(); const kept = new WeakMap(); kinds.set(kind, (f) => {
+// voids: that neither way had anything to show is itself kept.
+export const keepEither = (kind, shows, voids = false) => { const seen = new WeakMap(); const kept = new WeakMap(); kinds.set(kind, (f) => {
   const of = f.eq?.find((v) => v.k !== 'c') ?? f.v ?? f.inst ?? f.eq?.[0];
   if (f.is || !of) { if (!seen.has(f)) seen.set(f, shows(f)); return seen.get(f); }
   // The same thing said of the same value, by a fact made anew.
@@ -144,7 +145,7 @@ export const keepEither = (kind, shows) => { const seen = new WeakMap(); const k
   const by = kept.get(of);
   if (!by.has(f.key)) by.set(f.key, shows(f));
   return by.get(f.key);
-}); };
+}); kinds.get(kind).voids = voids; };
 
 // Joining two branches asks for the same pair once for every variable.
 const pairs = (f) => {
@@ -177,7 +178,8 @@ const common = pairs((a, b) => {
   // A token or a signature: known either way, though by neither alone.
   for (const [kind, shows] of kinds) {
     const [p, q] = [mine, theirs].map((l) => l.map((f) => shows(f)).find(Boolean));
-    if (p && q && !(p.empty && q.empty) && !both.some((f) => { const s = shows(f); return s && !s.empty; })) both = both.plus([fact({ is: kind, how: 'either', key: [p, q].map((w) => w.key).join('/'), ways: [p, q] })]);
+    const none = !!p?.empty && !!q?.empty;
+    if (p && q && (!none || shows.voids) && !both.some((f) => { const s = shows(f); return s && !s.empty; })) both = both.plus([fact({ is: kind, how: 'either', key: [p, q].map((w) => w.key).join('/'), ways: [p, q], ...(none ? { empty: true } : {}) })]);
   }
   return both;
 });

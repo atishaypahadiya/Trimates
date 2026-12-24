@@ -40,10 +40,13 @@ export function raisedTexts(programs) {
 
 // Whether the error named so is one the app wrote itself where the program
 // stands at an offset, or no caught error at all.
+// The database driver's: what it says is the database's own text.
+const DRIVER = /^(?:pg|postgres|mysql2?|mongodb|mongoose|better-sqlite3|@prisma|drizzle-orm|typeorm|sequelize|knex|kysely|@libsql|@neondatabase|@supabase|@planetscale)(?:[-/]|$)/;
 export function ownError(program, at, name, wraps, texts = []) {
   const path = pathTo(program, at);
   const is = (n) => bare(n)?.type === 'Identifier' && bare(n).name === name;
-  const own = (n) => { const c = bare(n); const called = c?.name ?? c?.property?.name; return !!called && !BUILT_IN.test(called) && !wraps.has(called); };
+  const drivers = new Set((program.body ?? []).filter((s) => s.type === 'ImportDeclaration' && DRIVER.test(s.source.value)).flatMap((s) => s.specifiers.map((q) => q.local.name)));
+  const own = (n) => { const c = bare(n); let root = c; while (root?.object) root = bare(root.object); if (drivers.has(root?.name)) return false; const called = c?.name ?? c?.property?.name; return !!called && !BUILT_IN.test(called) && !wraps.has(called); };
   const text = (n) => { const m = bare(n); return /^(?:Optional)?MemberExpression$/.test(m?.type) && m.property.name === 'message' && is(m.object); };
   // What holds of it where the test came out as `yes`.
   const says = (n, yes) => {

@@ -14,6 +14,7 @@ import { covers, mergePath, plain, prefix } from '../lib/app/paths.js';
 import { apps } from '../lib/app/index.js';
 import { adminAt, authAt, answers, limitedAt } from '../lib/app/judge.js';
 import { unsafe } from '../lib/app/send.js';
+import { scan } from '../bin/kerckhoffs.js';
 import { con, could, fact, quick, text, x } from '../lib/app/values.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -234,6 +235,27 @@ for (const [name, line] of [
   const nest = (first) => { let f = fact({ is: 'each', how: first }); for (let i = 0; i < 60; i++) f = fact({ is: 'each', how: `each:${i}:${f.key},${f.key}` }); return f.key; };
   ok('facts: loops within loops keep a short name', nest('a').length < 1000, String(nest('a').length));
   ok('facts: and one that still tells them apart', nest('a') === nest('a') && nest('a') !== nest('b'));
+}
+
+{
+  const D = "import { PrismaClient } from '@prisma/client'\nconst prisma = new PrismaClient()\n";
+  // A finding names what a reader acts on: the method as it is, once.
+  const said = (code, only) => { build({ 'src/index.ts': `${H}${D}const app = new Hono()\n${code}\nexport default app\n` }); return scan(join(DIR, String(n)), { only }).findings; };
+  const uw = said("app.put('/notes/:id', async (c) => { await prisma.note.delete({ where: { id: c.req.param('id') } }); return c.body(null, 204) })", ['unauthenticated-write']);
+  ok('findings: an open PUT is named as a PUT, once', uw.length === 1 && uw[0].where.endpoints[0].method === 'PUT', JSON.stringify(uw.map((f) => f.where.endpoints)));
+  const ssrf = said("app.patch('/fetch', async (c) => { const { url } = await c.req.json(); const r = await fetch(url); return c.text(await r.text()) })", ['ssrf']);
+  ok('findings: a fetch behind PATCH is named as a PATCH, once', ssrf.length === 1 && ssrf[0].where.endpoints[0].method === 'PATCH', JSON.stringify(ssrf.map((f) => f.where.endpoints)));
+
+  const own = build({ 'src/rules.ts': 'export const rules = (id: string) => ({ a: { eval: (o: any) => o.total > 1 } } as any)[id]\n', 'src/index.ts': `${H}import { rules } from './rules'\nconst app = new Hono()\napp.get('/rules/:id', (c) => c.json({ holds: rules(c.req.param('id'))?.eval({ total: 10 }) ?? null }))\nexport default app\n` });
+  ok('probe: a method of the project\'s own that is called eval is sent to', unsafe(own.routes[0].trace, 'id') === null, String(unsafe(own.routes[0].trace, 'id')));
+  const queue = build({ 'src/index.ts': `${H}import amqp from 'amqplib'\nconst app = new Hono()\napp.post('/events', async (c) => { const e = await c.req.json(); const conn = await amqp.connect(process.env.Q!); const ch = await conn.createChannel(); ch.publish(e.topic, '', Buffer.from('x')); return c.json({ ok: true }) })\nexport default app\n` });
+  ok('probe: a queue the request names is not sent to', /publish\(\) of amqplib/.test(unsafe(queue.routes[0].trace, 'post') ?? ''), String(unsafe(queue.routes[0].trace, 'post')));
+
+  // What only tests build is served to nobody, and is not passed over quietly.
+  const open = `export const createTestApp = () => { const app = new Hono(); app.delete('/notes/:id', async (c) => { await prisma.note.delete({ where: { id: c.req.param('id') } }); return c.body(null, 204) }); return app }`;
+  const tested = build({ 'src/helper.ts': `${H}${D}${open}\n`, 'src/a.test.ts': "import { createTestApp } from './helper'\ncreateTestApp()\n", 'src/index.ts': `${H}const app = new Hono()\napp.get('/health', (c) => c.text('ok'))\nexport default app\n` });
+  ok('tests: an app that only tests build is not judged', !scan(join(DIR, String(n)), { only: ['unauthenticated-write'] }).findings.length);
+  ok('tests: and the reader says so', tested.notes.some((n) => /createTestApp\(\).*called by tests alone/.test(n)), JSON.stringify(tested.notes));
 }
 
 rmSync(DIR, { recursive: true, force: true });

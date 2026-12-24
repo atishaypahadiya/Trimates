@@ -716,8 +716,8 @@ export class HonoModel {
         const ws = x({ name: 'ws', stream: true, socket: true, always: true });
         const data = this.web.input(this.web.reqOf(c), 'body', [], { text: true });
         for (const k of ['onOpen', 'onMessage', 'onClose', 'onError']) {
-          const f = e.member(on, k, node, true);
-          if (f?.k === 'fn') e.ways([{ run: () => { e.awaited(e.call(f, [obj([['data', data]]), ws], node)); return null; } }, { run: null }]);
+          const all = e.member(on, k, node, true);
+          for (const { v: f } of alts(settled(all ?? UNDEF))) if (f.k === 'fn') e.ways([{ run: () => { e.awaited(e.call(f, [obj([['data', data]]), ws], node)); return null; } }, { run: null }]);
         }
         this.answer(e, c, this.web.response('raw', UNDEF, { status: con(101), node, ev: e }), node);
         return { done: 'return' };

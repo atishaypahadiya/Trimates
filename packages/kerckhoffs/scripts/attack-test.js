@@ -8,7 +8,8 @@
 //
 // <expected> is the check that must report it; "<check>, not judged" when
 // the most that can truly be said is that the route was not judged; "silent"
-// for no finding of any check here, or "silent, <check>" for none of that one.
+// for no finding of any check here, "silent, <check>" for none of that one, or
+// "silent, read" for none and nothing left unjudged.
 //
 // Usage: node scripts/attack-test.js [name]     exit 0 when every app holds
 import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -56,7 +57,7 @@ for (const file of readdirSync(FROM).filter((f) => f.endsWith('.txt')).sort()) {
     const real = new Set(findings.filter((f) => !f.kerckhoffs?.notJudged).map((f) => f.check));
     const open = new Set(findings.filter((f) => f.kerckhoffs?.notJudged).map((f) => f.check));
     const [check, more] = want.split(', ');
-    const held = check === 'silent' ? !(more ? real.has(more) : real.size) : more ? real.has(check) || open.has(check) : real.has(check);
+    const held = check === 'silent' ? more === 'read' ? !real.size && !open.size : !(more ? real.has(more) : real.size) : more ? real.has(check) || open.has(check) : real.has(check);
     const [stopped] = reason.match(/[\w+-]+: stopped by an error.*/) ?? [];
     if (stopped) missed.push(`${name}: ${stopped}`);
     else if (!held) missed.push(`${name}: expected ${want}, got ${[...real].join(', ') || 'nothing'}${open.has(check) ? ', not judged' : ''}`);

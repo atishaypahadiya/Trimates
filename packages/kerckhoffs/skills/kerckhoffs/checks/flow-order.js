@@ -195,7 +195,7 @@ function elsewhere(f, op, facts) {
   const row = sent({ k: 'arr', items: filters(op) });
   if (!row.size || [...row].some((q) => over.has(q))) return false;
   // order.razorpayOrderId === razorpay_order_id
-  return ![...facts].some((g) => g !== f && g.eq && g.t && g.eq.some((q) => [...sent(q)].some((k) => over.has(k))) && g.eq.some((q) => q.k === 'x' && !q.src && !find(q, (w) => !!w.env, () => false)));
+  return ![...facts].some((g) => g !== f && g.eq && g.t && !g.typeOf && !g.eq.some((q) => q.name === 'typeof') && g.eq.some((q) => [...sent(q)].some((k) => over.has(k))) && g.eq.some((q) => q.k === 'x' && !q.src && !find(q, (w) => !!w.env, () => false)));
 }
 // Whether the payment asked about is the one of the row that is marked: the
 // row is found by what the provider said, or the provider was asked by what

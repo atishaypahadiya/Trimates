@@ -338,7 +338,7 @@ export class Evaluator {
     if (name === '*') return x({ name: '*', mod });
     for (const s of mod.stars) {
       const r = this.modules.resolve(mod.file, s);
-      if (r.file) { const v = this.exported(this.load(r.file), name, seen); if (v) return v; } else if (r.ext && name !== 'default') return x({ ext: { spec: r.ext, path: [name] }, name });
+      if (r.file) { const v = this.exported(this.load(r.file), name, seen); if (v) return v; } else if (r.ext && name !== 'default') return this.fw.external?.(r.ext, [name], this) ?? x({ ext: { spec: r.ext, path: [name] }, name });
     }
     const ex = mod.cjs?.props.get('exports');
     if (ex && (ex.k !== 'obj' || ex.props.size)) {
@@ -435,7 +435,13 @@ export class Evaluator {
   }
 
   block(body, env) {
-    for (const s of body) { const r = this.exec(s, env); if (r) return r; }
+    for (const [i, s] of body.entries()) {
+      const r = this.exec(s, env);
+      if (!r) continue;
+      // if (READ_ONLY) return: what is written below it is never added.
+      if (!this.trace) for (const rest of body.slice(i + 1)) if (rest.type === 'ExpressionStatement') this.notRun(rest, env);
+      return r;
+    }
     return null;
   }
 
