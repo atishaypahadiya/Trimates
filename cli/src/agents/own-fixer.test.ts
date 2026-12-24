@@ -371,5 +371,8 @@ describe('ownFix', () => {
     const { checkout } = places();
     const { result } = await fix(checkout, [{ error: new BrainError('auth', 'The key was refused.') }]);
     expect(result).toEqual({ error: 'The key was refused.' });
+    // An error no retry can change carries Trimates' own line, so the loop stops at it.
+    const limited = await fix(checkout, [{ error: new BrainError('rate', 'Usage limit reached.', undefined, 'Your ChatGPT plan hit its usage limit') }]);
+    expect(limited.result).toEqual({ error: 'Usage limit reached.', stop: 'Your ChatGPT plan hit its usage limit' });
   });
 });

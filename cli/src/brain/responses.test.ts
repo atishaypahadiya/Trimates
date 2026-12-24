@@ -175,6 +175,12 @@ describe('the Responses brain, with a token that is renewed', () => {
     const { error } = await streamFailure(xai(s.url));
     expect(error.kind).toBe('rate');
     expect(hint(error)).toBe("Your ChatGPT plan's usage limit is reached for now. Manage usage at https://chatgpt.com/settings/usage");
+    // No retry can change it, and the answer gives no time it resets, so none is said.
+    expect(error.stop).toBe('Your ChatGPT plan hit its usage limit');
+    const t = await serve({ 'POST /v1/responses': (_req, res) => json(res, 429, { error: { code: 'subscription_sharing_usage_limit_exceeded', message: 'Usage limit reached.' } }) });
+    expect((await streamFailure(xai(t.url))).error.stop).toBe('Your ChatGPT plan hit its usage limit');
+    const u = await serve({ 'POST /v1/responses': (_req, res) => json(res, 429, { error: { code: 'rate_limit_exceeded', message: 'Slow down.' } }) });
+    expect((await streamFailure(xai(u.url))).error.stop).toBeUndefined();
   });
 });
 

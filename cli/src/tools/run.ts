@@ -459,6 +459,7 @@ async function fixOnCopy(part: PartResult, located: Located[], report: string, c
         const r = await ownFix({ brain: fixing.brain, prompt, checkout: wt.path, signal });
         if ('done' in r) return { done: true };
         if (ctx.signal.aborted) return { error: `${fixing.name} was stopped` };
+        if (r.stop) return { error: r.stop, stop: true };
         return { error: signal.aborted ? `${fixing.name} did not finish within ${Math.round(timeoutMs / 1000)}s` : `${fixing.name} stopped with an error: ${oneLine(r.error).slice(0, 200)}` };
       }
       const git = gitFence(folder, ctx.home, ctx.env);

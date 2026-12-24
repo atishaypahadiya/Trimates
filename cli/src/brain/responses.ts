@@ -17,8 +17,9 @@ export type ResponsesOptions = {
 // Error codes that need their own advice; the rest go by HTTP status.
 // ChatGPT plan codes: developers.openai.com/siwc/token-sharing-open-source/errors-and-recovery
 const MANAGE_USAGE = 'https://chatgpt.com/settings/usage';
-const CODES: Record<string, { kind: BrainError['kind']; advice?: string }> = {
-  subscription_sharing_usage_limit_exceeded: { kind: 'rate', advice: `Your ChatGPT plan's usage limit is reached for now. Manage usage at ${MANAGE_USAGE}` },
+// The ChatGPT plan's answer gives no reset time, and its documentation says not to infer one, so none is said.
+const CODES: Record<string, { kind: BrainError['kind']; advice?: string; stop?: string }> = {
+  subscription_sharing_usage_limit_exceeded: { kind: 'rate', advice: `Your ChatGPT plan's usage limit is reached for now. Manage usage at ${MANAGE_USAGE}`, stop: 'Your ChatGPT plan hit its usage limit' },
   subscription_sharing_usage_unavailable: { kind: 'network', advice: 'ChatGPT plan usage is unavailable for the moment. Try again in a little while.' },
   subscription_sharing_user_unavailable: { kind: 'network', advice: 'ChatGPT plan usage is unavailable for the moment. Try again in a little while.' },
   subscription_sharing_user_not_eligible: { kind: 'auth', advice: 'This ChatGPT account cannot use its plan in other apps. Connect with an API key or a local model instead.' },
@@ -138,7 +139,7 @@ export class ResponsesBrain implements Brain {
 
   private wrap(error: unknown): BrainError {
     const secret = typeof this.options.apiKey === 'string' ? this.options.apiKey : undefined;
-    const clean = (e: BrainError) => new BrainError(e.kind, scrub(redact(e.message, secret)), e.advice);
+    const clean = (e: BrainError) => new BrainError(e.kind, scrub(redact(e.message, secret)), e.advice, e.stop);
     if (error instanceof BrainError) return clean(error);
     // The SDK wraps what the token function throws, such as a sign-in that has ended.
     if (error instanceof OpenAI.OpenAIError && error.cause instanceof BrainError) return clean(error.cause);
@@ -146,7 +147,7 @@ export class ResponsesBrain implements Brain {
     if (error instanceof OpenAI.APIError) {
       const message = error.message.replace(/^\d{3} /, '');
       const known = typeof error.code === 'string' ? CODES[error.code] : undefined;
-      if (known) return clean(new BrainError(known.kind, message, known.advice));
+      if (known) return clean(new BrainError(known.kind, message, known.advice, known.stop));
       // xAI answers a wrong key with 400 invalid-argument, not 401.
       if (error.status === 400 && /api key/i.test(message)) return clean(new BrainError('auth', message));
       return clean(classify(error.status, message, secret));
@@ -179,7 +180,7 @@ export function toResponses(messages: readonly ChatMessage[]): ResponseInputItem
 
 function fromCode(code: string | undefined, message: string): BrainError {
   const known = code ? CODES[code] : undefined;
-  return new BrainError(known?.kind ?? 'other', message, known?.advice);
+  return new BrainError(known?.kind ?? 'other', message, known?.advice, known?.stop);
 }
 
 // The SDK reads an error from { error: { message, code } }. xAI sends { code, error: "text" } and the

@@ -312,7 +312,7 @@ export async function ownFix(o: {
   onLine?: (line: string) => void;
   // For tests: runs once a write has checked its path and before it makes the first file or folder.
   beforeCreate?: () => void;
-}): Promise<{ done: true; changed: string[] } | { error: string }> {
+}): Promise<{ done: true; changed: string[] } | { error: string; stop?: string }> {
   const { brain, signal } = o;
   const max = o.maxRounds ?? OWN_FIX_ROUNDS;
   const root = realpathSync(o.checkout);
@@ -355,7 +355,7 @@ export async function ownFix(o: {
         }
       } catch (error) {
         if (signal.aborted) return { error: 'stopped' };
-        if (error instanceof BrainError) return { error: error.message };
+        if (error instanceof BrainError) return { error: error.message, ...(error.stop ? { stop: error.stop } : {}) };
         throw error;
       }
       history.push({ role: 'assistant', content: text, ...(calls.length ? { toolCalls: calls } : {}), ...(native ? { native } : {}) });

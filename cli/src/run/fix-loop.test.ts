@@ -40,7 +40,7 @@ const FIXED = { state: 'fixed', checked: expect.objectContaining({ routes: expec
 
 // What one attempt does to the app: fixes its finding, misses it, undoes another's fix, changes nothing, or fails.
 // fix-orders: fixes its finding, and makes GET /orders answer 404.
-type Move = 'fix' | 'fix-orders' | 'fix-all' | 'miss' | `undo:${string}` | 'none' | 'error';
+type Move = 'fix' | 'fix-orders' | 'fix-all' | 'miss' | `undo:${string}` | 'none' | 'error' | 'limit';
 type Commit = { id: string; rule: string; move: Move; attempt: number };
 
 // A checkout and a VM, as the loop sees them: the agent's moves are scripted per finding and attempt.
@@ -79,6 +79,7 @@ function world(script: Record<string, Move[]>, over: { files?: (vm: number) => {
       log.push(`agent ${rule} ${move}`);
       over.stopAfterAgent?.abort();
       if (move === 'error') return { error: 'the agent timed out' };
+      if (move === 'limit') return { error: 'Your ChatGPT plan hit its usage limit', stop: true };
       made = move === 'none' ? undefined : { rule, move, attempt };
       return { done: true };
     },
@@ -164,6 +165,22 @@ describe('the fix loop', () => {
     expect(r.proved).toBe(false);
     expect(r.notes).toEqual([`Each fix kept was seen to hold, but not reproved together once the attempts that failed were taken out: the run had used its ${MAX_VMS} VMs.`]);
     expect(w.log.at(-1)).toBe('rebuild cors-origin:fix:1');
+  });
+
+  it('stops at the first usage-limit error, says it once and leaves the findings open, still proving what was made before it', async () => {
+    const w = world({ 'cors-origin': ['fix'], 'csp-missing': ['limit', 'fix', 'fix'] });
+    const r = await run(w);
+    expect(w.abouts.map((a) => `${a.rule} ${a.attempt}`)).toEqual(['cors-origin 1', 'csp-missing 1']);
+    expect(r.outcomes).toEqual([FIXED, { state: 'open', attempts: 1, reason: 'Your ChatGPT plan hit its usage limit', patches: [] }]);
+    expect(w.log).toEqual(['agent cors-origin fix', 'commit Fix cors-origin in server.js:2', 'agent csp-missing limit', 'discard', 'vm cors-origin:fix:1']);
+    const first = world({ 'cors-origin': ['limit'], 'csp-missing': ['fix'] });
+    const stopped = await run(first);
+    expect(first.abouts).toHaveLength(1);
+    expect(stopped.outcomes).toEqual([
+      { state: 'open', attempts: 1, reason: 'Your ChatGPT plan hit its usage limit', patches: [] },
+      { state: 'open', attempts: 0, reason: 'it was not tried', patches: [] },
+    ]);
+    expect(stopped.vms).toBe(0);
   });
 
   it('reproves the fixes kept once more when the rounds left a VM to spare', async () => {

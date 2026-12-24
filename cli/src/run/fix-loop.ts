@@ -13,7 +13,8 @@ export type FixOutcome = { state: 'fixed'; checked: Checked } | { state: 'open';
 // What the loop does outside itself, each step on the run's checkout.
 export type FixSteps = {
   // The coding agent, told to fix one finding in the checkout: about says which, and which attempt this is.
-  agent(prompt: string, about: { rule: string; attempt: number }): Promise<{ done: true } | { error: string }>;
+  // stop: no attempt after this one can go otherwise, as when the plan's usage limit is reached.
+  agent(prompt: string, about: { rule: string; attempt: number }): Promise<{ done: true } | { error: string; stop?: true }>;
   commit(message: string): Promise<{ commit: string } | { unchanged: true } | { error: string }>;
   // Whatever the last attempt left in the checkout, gone.
   discard(): Promise<{ discarded: true } | { error: string }>;
@@ -279,7 +280,9 @@ export async function fixLoop(findings: Finding[], before: string | (SeenLive | 
     for (const t of inState('waiting')) await giveUp(t, `it could not be judged while the app was broken: ${first.reason}`, RETRY.unproved, label);
   };
 
-  for (let round = 1; vms < MAX_VMS && !signal?.aborted; round++) {
+  // Said once, on the attempt it stopped; the findings it left untried stay open as not tried.
+  let halted = false;
+  for (let round = 1; vms < MAX_VMS && !signal?.aborted && !halted; round++) {
     const open = inState('open').filter((t) => t.strikes < STRIKES);
     if (!open.length) break;
     // An attempt taken out with others for a change none could be told from is tried alone.
@@ -292,6 +295,16 @@ export async function fixLoop(findings: Finding[], before: string | (SeenLive | 
       t.apart = false;
       tried.add(t);
       const ran = await steps.agent(fixPrompt(t.finding, t.retry, brief), { rule: t.finding.rule, attempt: t.strikes + 1 });
+      if ('stop' in ran && ran.stop) {
+        halted = true;
+        await giveUp(t, ran.error, RETRY.failed, `${round}`);
+        const back = await steps.discard();
+        if ('error' in back) {
+          broken = true;
+          return result([`The checkout could not be put back after an attempt: ${back.error}`]);
+        }
+        break;
+      }
       const made = 'error' in ran ? ran : await steps.commit(commitMessage(t.finding));
       if ('commit' in made) {
         t.state = 'pending';

@@ -58,10 +58,13 @@ export type BrainErrorKind = 'auth' | 'rate' | 'network' | 'refused' | 'not-foun
 
 export class BrainError extends Error {
   // advice: what to try, when the provider's answer says more than the kind of error does.
+  // stop: Trimates' own line for an error no retry can change, such as a plan's usage limit: work that would
+  // ask again stops at the first.
   constructor(
     readonly kind: BrainErrorKind,
     message: string,
     readonly advice?: string,
+    readonly stop?: string,
   ) {
     super(message);
     this.name = 'BrainError';
