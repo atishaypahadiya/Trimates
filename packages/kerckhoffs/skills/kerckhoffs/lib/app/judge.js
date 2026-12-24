@@ -471,10 +471,10 @@ const ADMINISH = /^(?:is_?)?(?:admin|staff|superuser|super_?admin|moderator|root
 const namesAdmin = reaches((w) => ADMINISH.test(w.name ?? '') || !!w.args?.some((a) => isStr(a) && ADMINISH.test(a.v)), (v) => opens(v) || !!v.call && (/[tT]able$/.test(v.name ?? '') || !!dataOp(v)));
 // eq(users.isAdmin, false), ne(users.role, 'admin'), .eq('is_admin', false)
 const deniesAdmin = reaches((w) => !!w.call && (/^(?:neq?|not|notEquals|notInArray|notLike|isNot|nin)$/.test(w.name ?? '') ? namesAdmin(w) : /^(?:eq|equals|is|where|match)$/.test(w.name ?? '') && (w.args ?? []).some((a) => a.k === 'c' && !a.v) && namesAdmin(w)), (v) => opens(v));
-const saysAdmin = (v) => namesAdmin(v) || ['includes', 'has'].includes(v.name) && v.recv?.k === 'arr' && !v.recv.open && v.recv.items.length > 0 && v.recv.items.every((i) => isStr(i) && ADMINISH.test(i.v)) || !!find(v, (w) => { const op = !!w.call && dataOp(w); return !!op && !op.links.some((l) => l.args?.length > 1 && isStr(l.args[0]) && ADMINISH.test(l.args[0].v) && (/^(?:neq?|not)$/.test(l.name ?? '') || l.args.slice(1).some((a) => a.k === 'c' && !a.v))) && filters(op).some((q) => (namesAdmin(q) || isStr(q) && ADMINISH.test(q.v)) && !deniesAdmin(q)); }, opens);
+const saysAdmin = ofFact((v) => namesAdmin(v) || ['includes', 'has'].includes(v.name) && v.recv?.k === 'arr' && !v.recv.open && v.recv.items.length > 0 && v.recv.items.every((i) => isStr(i) && ADMINISH.test(i.v)) || !!find(v, (w) => { const op = !!w.call && dataOp(w); return !!op && !op.links.some((l) => l.args?.length > 1 && isStr(l.args[0]) && ADMINISH.test(l.args[0].v) && (/^(?:neq?|not)$/.test(l.name ?? '') || l.args.slice(1).some((a) => a.k === 'c' && !a.v))) && filters(op).some((q) => (namesAdmin(q) || isStr(q) && ADMINISH.test(q.v)) && !deniesAdmin(q)); }, opens));
 // (perms & Permission.Admin) === Permission.Admin
 const holdsBit = (f) => !!f.eq && f.t && f.eq.some((v) => v.k === 'c' && ADMINISH.test(v.member ?? '')) && f.eq.some((v) => v.op === '&' && proof(v) === 'yes');
-export const adminAt = (facts) => facts.some((f) => holdsBit(f) || (f.eq && f.t && f.eq.some((v) => isStr(v) && ADMINISH.test(v.v)) && f.eq.some((v) => proof(v) === 'yes'))
+const onlyAdmin = ofFact((f) => !!(holdsBit(f) || (f.eq && f.t && f.eq.some((v) => isStr(v) && ADMINISH.test(v.v)) && f.eq.some((v) => proof(v) === 'yes'))
   || (f.v && f.t && saysAdmin(f.v) && proof(f.v) === 'yes')
   || (f.is === 'auth' && !!f.against)
   || f.is === 'admin'
@@ -485,7 +485,8 @@ export const adminAt = (facts) => facts.some((f) => holdsBit(f) || (f.eq && f.t 
   // ADMIN_EMAILS.has(me.email), a list whoever deploys the app writes.
   || (f.t && !!f.v?.call && ['has', 'includes'].includes(f.v.name) && !!f.v.recv && (f.v.args ?? []).some((a) => proof(a) === 'yes') && !!find(f.v.recv.store ?? f.v.recv, (w) => /(?:^|_)admins?(?:_|$)/i.test(w.name ?? '') && (!!w.env || !!w.recv?.env || w.recv?.name === 'process.env'), () => false))
   || ranked(f)
-  || (f.how === 'either' && f.ways.every((w) => w.fact && adminAt([w.fact]))));
+  || (f.how === 'either' && f.ways.every((w) => w.fact && adminAt([w.fact])))));
+export const adminAt = (facts) => facts.some(onlyAdmin);
 
 const DB = /^(?:@aws-sdk\/lib-dynamodb|drizzle-orm(?:\/.*)?|@prisma\/.*|\.prisma\/.*|kysely(?:-.*)?|mongoose|mongodb|pg|pg-promise|postgres|slonik|mysql2?(?:\/.*)?|better-sqlite3|sqlite3?|node:sqlite|bun:sqlite|bun|@libsql\/.*|@neondatabase\/.*|@supabase\/.*|@planetscale\/.*|typeorm|sequelize|knex|objection|@mikro-orm\/.*|firebase-admin(?:\/.*)?|@google-cloud\/(?:firestore|datastore)|@aws-sdk\/(?:client|lib)-dynamodb|faunadb|@upstash\/redis|ioredis|redis|convex(?:\/.*)?|dexie|nedb|@vercel\/(?:postgres|kv)|@databases\/.*|surrealdb|edgedb|gel|@electric-sql\/.*|electrodb|dynamoose|@elastic\/elasticsearch|@opensearch-project\/opensearch|@sanity\/client|@instantdb\/admin|pocketbase|node-appwrite|airtable|drizzle-.*)$/;
 const DB_NAME = /^(?:db|database|prisma|drizzle|knex|sql|pool|conn|connection|supabase\w*|orm|em|tx|trx|pg|mongo|sqlite|repo|repository|\w*(?:Repo|Repository|Collection|Db|DB|Dao|DAO|Prisma|Supabase|Pool))$/;
