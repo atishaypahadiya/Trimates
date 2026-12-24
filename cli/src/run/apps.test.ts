@@ -132,6 +132,19 @@ describe('what Trimates will run', () => {
     expect(findApps(bidi, '', {}).apps).toEqual([]);
   });
 
+  it('makes up no value for a setting the code only tests for, since a made-up one turns on a path, as HTTPS_KEY does in Grosher', () => {
+    const config = [
+      'const https = process.env.HTTPS_KEY && process.env.HTTPS_CERT ? { key: readFileSync(process.env.HTTPS_KEY), cert: readFileSync(process.env.HTTPS_CERT) } : undefined;',
+      "process.env.VITE_BUILD_ID ||= process.env.CF_PAGES_COMMIT_SHA?.slice(0, 7) || 'x';",
+      "const branch = process.env.CF_PAGES_BRANCH ?? null; const legacy = process.env.LEGACY === '1';",
+      'if (process.env.PREVIEW) console.log(1);',
+      "if (!process.env.SESSION_SECRET) throw new Error('SESSION_SECRET is required');",
+      'const api = process.env.API_URL; const both = process.env.SHOWN;',
+    ].join('\n');
+    const project = repo({ 'package.json': pkg({ scripts: { dev: 'vite' }, devDependencies: { vite: '^6' } }), 'vite.config.ts': config, '.env.example': 'SHOWN=\n' });
+    expect(only(findApps(project, '', {})).env.map((e) => e.name)).toEqual(['API_URL', 'SESSION_SECRET', 'SHOWN']);
+  });
+
   it('builds first when a start command it guessed runs what the build makes, as express-typescript starters do', () => {
     const built = repo({ 'package.json': pkg({ scripts: { build: 'tsc && tsup', 'start:prod': 'node dist/index.js' }, dependencies: { express: '^4' } }), Dockerfile: 'FROM node\nRUN npm run build\nCMD ["node", "dist/index.js"]\n' });
     expect(only(findApps(built, '', {}))).toMatchObject({ start: 'node dist/index.js', build: 'npm run build' });

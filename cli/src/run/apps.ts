@@ -446,19 +446,32 @@ function envVar(name: string, example: string | undefined, from: string, service
   return { name, value: keep ? example : madeUpValue(name, services), from };
 }
 
-type Code = { env: Map<string, string>; bindingReads: Map<string, string>; readsPort: boolean; listenPort?: number };
+type Code = { env: Map<string, string>; tested: Set<string>; bindingReads: Map<string, string>; readsPort: boolean; listenPort?: number };
+
+// A read the code tests or gives a fallback: the app runs without the setting, and a made-up value would switch
+// on what it guards, such as reading a certificate from a path that is not there. A negated test is how an app
+// demands a setting, so it is not one.
+const TESTED_AFTER = /^\s*(?:&&|\|\|=?|\?\?=?|\?\.|\?(?!\?)|[!=]==?)/;
+const TESTED_BEFORE = /\bif\s*\(\s*$/;
+const TESTED_CLOSE = /^\s*\)/;
 
 function readCode(repo: Repo, files: string[]): Code {
-  const code: Code = { env: new Map(), bindingReads: new Map(), readsPort: false };
+  const code: Code = { env: new Map(), tested: new Set(), bindingReads: new Map(), readsPort: false };
+  const read = (text: string, m: RegExpMatchArray, name: string, file: string) => {
+    add(code.env, name, file);
+    const after = text.slice(m.index! + m[0].length, m.index! + m[0].length + 8);
+    const before = text.slice(Math.max(0, m.index! - 12), m.index);
+    if (TESTED_AFTER.test(after) || (TESTED_BEFORE.test(before) && TESTED_CLOSE.test(after))) code.tested.add(name);
+  };
   const add = (into: Map<string, string>, name: string, file: string) => {
     if (!NOT_ENV.test(name) && !into.has(name) && into.size < MAX_NAMES) into.set(name, file);
   };
   for (const file of files) {
     const text = repo.read(file);
     if (text === undefined || text.length > MAX_SOURCE_BYTES) continue;
-    for (const m of text.matchAll(/\bprocess\.env(?:\.([A-Z_][A-Z0-9_]*)\b|\[\s*(['"])([A-Z_][A-Z0-9_]*)\2\s*\])/g)) add(code.env, m[1] ?? m[3]!, file);
-    for (const m of text.matchAll(/\bimport\.meta\.env\.([A-Z_][A-Z0-9_]*)\b/g)) if (!VITE_BUILTIN.has(m[1]!)) add(code.env, m[1]!, file);
-    for (const m of text.matchAll(/\bDeno\.env\.get\(\s*(['"])([A-Z_][A-Z0-9_]*)\1\s*\)/g)) add(code.env, m[2]!, file);
+    for (const m of text.matchAll(/\bprocess\.env(?:\.([A-Z_][A-Z0-9_]*)\b|\[\s*(['"])([A-Z_][A-Z0-9_]*)\2\s*\])/g)) read(text, m, m[1] ?? m[3]!, file);
+    for (const m of text.matchAll(/\bimport\.meta\.env\.([A-Z_][A-Z0-9_]*)\b/g)) if (!VITE_BUILTIN.has(m[1]!)) read(text, m, m[1]!, file);
+    for (const m of text.matchAll(/\bDeno\.env\.get\(\s*(['"])([A-Z_][A-Z0-9_]*)\1\s*\)/g)) read(text, m, m[2]!, file);
     for (const m of text.matchAll(/(?<!process\.)(?<!meta\.)(?<![\w$])env\.([A-Z_][A-Z0-9_]*)\b/g)) add(code.bindingReads, m[1]!, file);
     if (/\b(?:process\.)?env(?:\.PORT\b|\[\s*['"]PORT['"]\s*\])/.test(text)) code.readsPort = true;
     if (code.listenPort === undefined) {
@@ -749,7 +762,7 @@ export function findApps(root: string, scope: string, saved: Record<string, stri
       if (!NOT_ENV.test(name) && !into.has(name) && into.size < MAX_NAMES) into.set(name, envVar(name, example, from, services));
     };
     for (const e of examples) put(env, e.name, e.value, e.from);
-    for (const [n, f] of code.env) put(env, n, undefined, f);
+    for (const [n, f] of code.env) if (!code.tested.has(n)) put(env, n, undefined, f);
     if (worker) {
       for (const e of devExamples) put(devVars, e.name, e.value, e.from);
       for (const [n, f] of code.bindingReads) if (!worker.bindings.has(n) && !worker.vars.has(n) && !env.has(n)) put(devVars, n, undefined, f);
