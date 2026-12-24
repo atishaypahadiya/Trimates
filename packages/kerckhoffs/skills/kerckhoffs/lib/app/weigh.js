@@ -22,10 +22,11 @@ export const NAMES = { hono: 'Hono', fastify: 'Fastify' };
 // The framework of the project a file is in, for a finding that names no route.
 export const frameworkAt = (root, file) => { const a = apps(root); return a.projects.has(projectOf(root, file) ?? '.') ? NAMES[a.used[0]] ?? null : null; };
 
-// A route in a Hono or Fastify package that no app read there adds. Nothing in
-// such a package is Express or Next.js, so neither's reader can be sure of it.
+// A route in a Hono or Fastify package that no app read there adds. With no
+// Express, Next.js or the like in the package, their reader cannot be sure of it.
 const UNREACHED = 'no app that was read adds this route, so what runs before it is not known';
-const OTHERS = /^(?:express|next|@types\/express)$/;
+// Or a server that takes routes as Express does.
+const OTHERS = /^(?:next|connect|router|polka|restify|hyper-express|ultimate-express|find-my-way|koa|@?koa[-/]router|@nestjs\/.+|(?:@types\/)?express(?:-.+)?)$/;
 const others = new WeakMap();
 function hasOthers(scan, project) {
   if (!others.has(scan)) others.set(scan, new Map());
@@ -35,7 +36,7 @@ function hasOthers(scan, project) {
     let found = false;
     for (let dir = project; !found; dir = posix.dirname(dir)) {
       const at = join(scan.root, dir, 'package.json');
-      if (existsSync(at)) try { const m = JSON.parse(readFileSync(at, 'utf8')); found = Object.keys({ ...m.dependencies, ...m.devDependencies, ...m.peerDependencies }).some((d) => OTHERS.test(d)); } catch { found = true; }
+      if (existsSync(at)) try { const m = JSON.parse(readFileSync(at, 'utf8')); found = Object.entries({ ...m.dependencies, ...m.devDependencies, ...m.peerDependencies, ...m.optionalDependencies }).some(([d, v]) => OTHERS.test(d) || OTHERS.test(/^npm:(@?[^@]+)/.exec(v)?.[1] ?? '')); } catch { found = true; }
       if (dir === '.' || dir === '/') break;
     }
     known.set(project, found);

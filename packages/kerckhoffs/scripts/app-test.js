@@ -294,8 +294,8 @@ for (const [name, line] of [
     writeFileSync(join(DIR, String(n), 'src/old.js'), "import { PrismaClient } from '@prisma/client'\nconst prisma = new PrismaClient()\nexport function old(app) { app.delete('/api/notes/:id', async (req, res) => { await prisma.note.delete({ where: { id: req.params.id } }); return { ok: true } }) }\n");
     return again(['unauthenticated-write']).filter((f) => !f.kerckhoffs.notJudged);
   };
-  const [lone, beside] = [stray({}), stray({ express: '4.21.0' })];
-  ok('levels: a route no Fastify app adds is to be checked by hand, and is a problem where the package has Express too', lone.length === 1 && lone[0].kerckhoffs.byHand?.framework === 'Fastify' && beside.length === 1 && beside[0].severity === 'error', JSON.stringify([lone, beside].map((l) => l.map((f) => [f.severity, f.kerckhoffs.byHand]))));
+  const [lone, beside, alias] = [stray({}), stray({ express: '4.21.0' }), stray({ web: 'npm:express@4.21.0' })];
+  ok('levels: a route no Fastify app adds is to be checked by hand, and is a problem where the package has Express too', lone.length === 1 && lone[0].kerckhoffs.byHand?.framework === 'Fastify' && [beside, alias].every((l) => l.length === 1 && l[0].severity === 'error'), JSON.stringify([lone, beside, alias].map((l) => l.map((f) => [f.severity, f.kerckhoffs.byHand]))));
   const many = (() => { said("import { odd } from 'odd-guard'\napp.use('*', odd())\napp.post('/a', async (c) => { await prisma.note.create({ data: { text: 'a' } }); return c.json({ ok: true }) })", UW); return again().filter((f) => f.kerckhoffs?.notJudged?.framework === 'Hono'); })();
   ok('notes: one for the package, with its checks and routes', many.length === 1 && many[0].check === 'routes-not-judged' && many[0].kerckhoffs.notJudged.checks.length > 1 && many[0].kerckhoffs.notJudged.routes[0].path === '/a', JSON.stringify(many.map((f) => f.kerckhoffs.notJudged)));
 
