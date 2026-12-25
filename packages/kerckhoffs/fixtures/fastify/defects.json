@@ -75,7 +75,7 @@
       "id": "k72f",
       "check": "deny-by-default",
       "title": "Sessions are asked for in the orders plugin only: GET /customers starts open",
-      "severity": "error",
+      "severity": "info",
       "where": {
         "file": "office/src/routes/customers/index.ts",
         "line": 8

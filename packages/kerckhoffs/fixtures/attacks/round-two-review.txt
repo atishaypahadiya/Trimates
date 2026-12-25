@@ -64,7 +64,7 @@ app.delete('/plants/:id', async (c) => {
   return c.body(null, 204)
 })
 export default app
-@@ app rtv-h-anyone-adds-staff | deny-by-default, problem
+@@ app rtv-h-anyone-adds-staff | deny-by-default, by hand
 @@ file package.json = rh
 @@ file src/db.ts = rdb
 @@ file src/schema.ts = rsc
@@ -720,7 +720,7 @@ app.delete('/plants/:id', async (c) => {
   return c.body(null, 204)
 })
 export default app
-@@ app rtv-h-assigned-from-the-body | deny-by-default, problem
+@@ app rtv-h-assigned-from-the-body | deny-by-default, by hand
 @@ file package.json = rh
 @@ file src/db.ts = rdb
 @@ file src/schema.ts = rsc

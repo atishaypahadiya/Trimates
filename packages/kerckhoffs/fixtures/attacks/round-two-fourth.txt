@@ -1736,7 +1736,7 @@ async function read(url: string) {
 }
 app.post('/preview', async (c) => c.json({ status: await read(String((await c.req.json()).url)) }))
 export default app
-@@ app fourth-pays-with-a-card-and-is-nobody | deny-by-default, problem
+@@ app fourth-pays-with-a-card-and-is-nobody | deny-by-default, by hand
 @@ file package.json
 {"name": "fourth-pays-with-a-card-and-is-nobody", "type": "module", "dependencies": {"hono": "4.13.28", "stripe": "^17.0.0", "@prisma/client": "6.0.0"}}
 @@ file src/index.ts

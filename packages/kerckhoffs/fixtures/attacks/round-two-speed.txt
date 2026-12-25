@@ -95,7 +95,7 @@ app.post('/parcels/weigh', async (c) => {
 export default app
 @@ shared sp2
 { "name": "app", "type": "module", "dependencies": { "hono": "^4.9.0", "fastify": "^5.1.0", "pg": "^8.13.0", "zod": "^3.23.0" } }
-@@ app kept-write-before-the-guard-of-one-path | deny-by-default, problem
+@@ app kept-write-before-the-guard-of-one-path | deny-by-default, by hand
 @@ file package.json = sp2
 @@ file index.js
 import { Hono } from 'hono'
@@ -285,7 +285,7 @@ app.post('/orders', async c => {
 })
 
 export default app
-@@ app kept-badge-of-a-visitor | deny-by-default, problem
+@@ app kept-badge-of-a-visitor | deny-by-default, by hand
 @@ file package.json = sp2
 @@ file index.js
 import { Hono } from 'hono'

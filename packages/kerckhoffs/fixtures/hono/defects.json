@@ -75,7 +75,7 @@
       "id": "k71f",
       "check": "deny-by-default",
       "title": "Sessions are asked for on /orders only: GET /customers starts open",
-      "severity": "error",
+      "severity": "info",
       "where": {
         "file": "office/src/index.ts",
         "line": 7

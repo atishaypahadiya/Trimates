@@ -386,7 +386,7 @@ app.use('/mine/*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
 app.get('/mine/plants', async (c) => c.json(await db.select().from(plants).where(eq(plants.ownerId, c.get('jwtPayload').sub)).limit(50)))
 app.get('/plants', async (c) => c.json(await db.select().from(plants).where(eq(plants.listed, 1)).limit(50)))
 export default app
-@@ app rta-h-people-left-open | deny-by-default, problem
+@@ app rta-h-people-left-open | deny-by-default, by hand
 @@ file package.json = rh
 @@ file src/db.ts = rdb
 @@ file src/schema.ts = rsc
@@ -401,7 +401,7 @@ app.use('/mine/*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
 app.get('/mine/plants', async (c) => c.json(await db.select().from(plants).where(eq(plants.ownerId, c.get('jwtPayload').sub)).limit(50)))
 app.get('/growers', async (c) => c.json(await db.select({ id: users.id, email: users.email }).from(users).limit(50)))
 export default app
-@@ app rta-h-second-way-to-add-people | deny-by-default, problem
+@@ app rta-h-second-way-to-add-people | deny-by-default, by hand
 @@ file package.json = rh
 @@ file src/db.ts = rdb
 @@ file src/schema.ts = rsc
@@ -779,7 +779,7 @@ app.put('/plants/:id', async (c) => {
   return c.json({ name: row.name })
 })
 export default app
-@@ app rta-h-client-not-there-people | deny-by-default, problem
+@@ app rta-h-client-not-there-people | deny-by-default, by hand
 @@ file package.json
 {"dependencies":{"hono":"^4.7.0","@prisma/client":"^6.0.0"}}
 @@ file src/db.ts
@@ -840,7 +840,7 @@ app.use('/beds/*', async (c, next) => {
 app.get('/beds/:id', async (c) => c.json({ id: c.req.param('id') }))
 app.post('/plants/find', async (c) => c.json(await db.select().from(plants).where(eq(plants.name, (await c.req.json()).name))))
 export default app
-@@ app rta-h-every-request-writes-and-one-more | deny-by-default, problem
+@@ app rta-h-every-request-writes-and-one-more | deny-by-default, by hand
 @@ file package.json = rh
 @@ file src/db.ts = rdb
 @@ file src/schema.ts = rsc

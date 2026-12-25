@@ -466,7 +466,7 @@ for (const [name, line] of [
     mkdirSync(join(DIR, n), { recursive: true });
     writeFileSync(join(DIR, n, 'package.json'), JSON.stringify({ type: 'module', dependencies: { hono: '4.9.0', pg: '8.13.0' } }));
     writeFileSync(join(DIR, n, 'index.js'), `import { Hono } from 'hono'\nimport { jwt } from 'hono/jwt'\nimport { Pool } from 'pg'\n${more}\nconst db = new Pool()\nconst api = new Hono()\napi.use('/admin/*', jwt({ secret: process.env.JWT_SECRET, alg: 'HS256' }))\napi.get('/admin/all', (c) => c.text('ok'))\napi.post('/notes', async (c) => { await db.query('insert into notes (t) values ($1)', [(await c.req.json()).t]); return c.json({ ok: true }) })\nconst app = new Hono()\napp.route(\`/\${process.env.API_VERSION}\`, api)\nexport default app\n`);
-    return scan(join(DIR, n), { only: ['deny-by-default'] }).findings.filter((f) => f.severity === 'error').map((f) => [f.fingerprint, f.message].join()).map((s) => s.replace(/line \d+/g, ''));
+    return scan(join(DIR, n), { only: ['deny-by-default'] }).findings.filter((f) => f.check === 'deny-by-default').map((f) => [f.fingerprint, f.message].join()).map((s) => s.replace(/line \d+/g, ''));
   };
   const [one, two] = [printOf('print', ''), printOf('print', "const table = { a: [1, 2, 3], b: 'x'.repeat(3) }; console.log(table)")];
   ok('fingerprints: the same finding has the same one, whatever else is in the file', one.length === 1 && same(one, two) && !one[0].includes('\x01'), JSON.stringify([one, two]).slice(0, 400));

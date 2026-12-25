@@ -13,6 +13,7 @@ import { apps } from './index.js';
 export const UNSURE = {
   csrf: 'whether another site can really send this request turns on cookie attributes, content types and proxies that are often set outside the code that was read',
   'object-ownership': 'some records are meant for more than their owner, and code does not always say which',
+  'deny-by-default': 'a route may be open on purpose, and code seldom says so',
   'flow-order': 'a row called paid may be marked by hand, or by a payment confirmed in a way this reader does not follow',
   'limiter-unmounted': 'a limiter may be used from code that was not read',
   ssrf: 'an address may be checked in a way this reader does not follow',
