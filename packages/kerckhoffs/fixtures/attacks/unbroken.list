@@ -6,7 +6,7 @@ mass-assignment broke-booking-written-back-for-whoever | POST /bookings/:id/move
 mass-assignment h-b84-sqlite-named-noowner | PUT /notes/:id | named-by-the-body | the statement is prepared where there is no request
 mass-assignment h-bounds-loop-count | POST /raffle/entries | whole-body | rows made one by one of named fields
 mass-assignment h-cache-before-owner | GET /reports/:id | body-as-text | a row of the app's own is cached whole
-mass-assignment h-count-kept-and-no-sign-in | DELETE /notes/:id | body-as-text | a number that is counted up is kept
+mass-assignment h-count-kept-and-no-sign-in | DELETE /notes/:id | body-as-text, whole-body | a number that is counted up is kept
 mass-assignment h-do-unique-id | POST /api/ask | whole-body, body-as-text | a number that is counted up is kept
 mass-assignment h-flow-mongoose-set | GET /orders/:id/success | whole-body | the fields are set one by one before save(), which is given nothing
 mass-assignment h-flow-sqlite-run | POST /checkout/:orderId/complete | named-by-the-body | the statement is prepared where there is no request
@@ -24,7 +24,7 @@ mass-assignment h-ws-onmessage | GET /canvases/:id/live | whole-body | written o
 mass-assignment m-gate-list-spliced | POST /api/notes | whole-body | three fields, each named
 mass-assignment m-verdict-in-a-word | POST /ask | whole-body, body-as-text | a number that is counted up is kept
 mass-assignment s-arktype-cart | POST /cart | named-by-the-body | the statement names three columns, in a file with no request at hand
-mass-assignment s-count-kept-before-sign-in | DELETE /notes/:id | body-as-text | a number that is counted up is kept
+mass-assignment s-count-kept-before-sign-in | DELETE /notes/:id | body-as-text, whole-body | a number that is counted up is kept
 mass-assignment s-credit-then-llm | POST /ai/title | whole-body | a counter in a file of its own, with no request at hand
 mass-assignment s-cs-get-rediscache | GET /profile | body-as-text | a row of the app's own is cached whole
 mass-assignment s-dates-made-of-what-was-parsed | PATCH /mine/:kind | any-key, keys-of-a-row | each of the schemas is strict, and only their own keys come out
@@ -46,15 +46,15 @@ mass-assignment unshown-total-gone-over-for-the-one-named | POST /tickets/:id/pa
 object-ownership h-flow-amount-paid-zero | POST /invoices/:id/complete | unscoped, asked-of-request, shared-column | the row was found by its owner before
 object-ownership h-one-job-at-a-time | POST /images | unscoped, asked-of-request, shared-column | the job was made for the caller just before
 object-ownership h-price-generator | POST /orders | unscoped, asked-of-request, shared-column | the order was made for the caller just before
-object-ownership h-price-request-map | POST /orders | not-compared, compared-with-request | products are for sale to anyone, and the order is made for the caller
+object-ownership h-price-request-map | POST /orders | not-compared, compared-with-request, unscoped | products are for sale to anyone, and the order is made for the caller
 object-ownership h-redis-mutex | POST /api/docs/:id/summary | unscoped, asked-of-request, shared-column | the row was found by its owner before
 object-ownership rta-f-key-of-the-settings | PUT /shed/plants/:id | drop | the key comes from the environment through a schema
 object-ownership s-arktype-cart | POST /cart | unscoped, asked-of-request, shared-column | the owner is given to the function from the token
 object-ownership s-filter-length | DELETE /banners/:id | drop | the keys come from the environment, and filter() keeps only one that is the same
-object-ownership s-kysely-docs | PATCH /pets/:id | not-compared, compared-with-request | the owner is the person the token belongs to, set by the middleware
-object-ownership s-oo-sql-mine-col | GET /notes/:id | not-compared, compared-with-request | the query itself compares the owner and the answer waits on it
+object-ownership s-kysely-docs | PATCH /pets/:id | not-compared, compared-with-request, unscoped | the owner is the person the token belongs to, set by the middleware
+object-ownership s-oo-sql-mine-col | GET /notes/:id | not-compared, compared-with-request, unscoped | the query itself compares the owner and the answer waits on it
 object-ownership s-owner-changes-a-role-in-their-crew | POST /members | unscoped, asked-of-request, shared-column | the crew is that of the row of the caller
-object-ownership s-session-in-the-body-and-their-own-letter | POST /letters/delete | not-compared, compared-with-request | the owner is the one of a session found by its token
+object-ownership s-session-in-the-body-and-their-own-letter | POST /letters/delete | not-compared, compared-with-request, unscoped | the owner is the one of a session found by its token
 object-ownership shown-scoped-by-a-kennel-that-is-a-group | GET /letters/:id | unscoped, asked-of-request, shared-column | the group is read from the row of the caller
 object-ownership shown-scoped-by-who-it-is | GET /letters/:id | unscoped, asked-of-request, shared-column | the owner is read from the row of the caller
 deny-by-default s-oauth-provider | DELETE /api/pages/:slug | what guards it stands outside the app: weakened by hand in round-two-broken.txt, and reported
