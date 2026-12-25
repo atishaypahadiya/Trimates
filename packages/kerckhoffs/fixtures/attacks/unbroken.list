@@ -2,3 +2,5 @@
 # hand: CHECK APP | METHOD PATH | why.
 error-detail s-own-tojson-tells-its-message | GET /tides | the class it is thrown as is what makes it empty, and the place where that is sent is broken beside it
 error-detail s-starter-guarded | PATCH /tasks/:id | the 401 of bearerAuth, whose text is the framework's; the place is a chain of calls that names no app to put anything before
+error-detail s-message-of-listed-codes | GET /kites | the codes it answers for start with FST_, which no package but Fastify gives an error
+error-detail s-message-of-listed-codes | GET /kites/:id | the codes it answers for start with FST_, which no package but Fastify gives an error

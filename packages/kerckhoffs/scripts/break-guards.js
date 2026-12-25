@@ -15,6 +15,11 @@
 //   caught        for a reason that rests on no answer having an error in it:
 //                 the handler begins with something that fails, and sends that
 //   lost          an answer is made by a function whose file is not there
+//   passes        the test that tells one kind of error from the rest stays, and
+//                 an error with a setting of the server in it is made to pass it;
+//                 or the setting that is asked for is another one
+//   stranger      a package nobody here knows is asked as well, and may raise what
+//                 has the same name, code, number or words
 //   unknown       for a reason that rests on nothing being there: the route also
 //                 hands what it is sent to a package nobody here knows
 //   rename        the names in the project's own code say nothing. Nothing is
@@ -111,7 +116,7 @@ const BREAKS = {
     const name = fn.params[0].name;
     const own = text.slice(fn.start, fn.end);
     const sent = new RegExp(`\\b${name}\\.(?:req\\b|json\\(|text\\(|body\\(|html\\(|get\\()`).test(own) ? `${name}.req.query()` : new RegExp(`\\b${name}\\.(?:query|params|body|headers|log|url)\\b`).test(own) ? `${name}.query` : null;
-    return sent && [[0, 0, "import { zqApply } from 'zq-provider';\n"], fn.body.type === 'BlockStatement' ? [fn.body.start + 1, fn.body.start + 1, ` zqApply(${sent});`] : [fn.body.start, fn.body.end, `(zqApply(${sent}), ${text.slice(fn.body.start, fn.body.end)})`]];
+    return sent && [[0, 0, "import { zqApply } from 'zq-provider'; "], fn.body.type === 'BlockStatement' ? [fn.body.start + 1, fn.body.start + 1, ` zqApply(${sent});`] : [fn.body.start, fn.body.end, `(zqApply(${sent}), ${text.slice(fn.body.start, fn.body.end)})`]];
   },
   drop(way, text, file) {
     const at = way.at(-1);
@@ -192,7 +197,7 @@ const BREAKS = {
 
 // What tells errors apart, and what is sent of one.
 const within = (n, f) => { const out = []; const go = (q, way) => { if (!q || typeof q !== 'object') return; if (Array.isArray(q)) { q.forEach((w) => go(w, way)); return; } const here = q.type ? [...way, q] : way; if (q.type && f(q, way)) out.push([q, way]); for (const [k, v] of Object.entries(q)) if (k !== 'loc' && v && typeof v === 'object') go(v, here); }; go(n, []); return out; };
-const EACH = new Set(['any-error', 'stack', 'caught', 'lost']);
+const EACH = new Set(['any-error', 'stack', 'caught', 'lost', 'passes', 'stranger']);
 const LEDGER = 'https://ledger.example.test/rows';
 const SERVER = 'String(process.env.DATABASE_URL)';
 function caughtAt(way) {
@@ -227,11 +232,14 @@ BREAKS.stack = (way, text, file) => {
   const is = (n) => n.type === 'Identifier' && c.names.has(n.name) || wrappers.has(n.type) && is(n.expression ?? n.argument ?? {});
   const parts = within(c.body, (n) => n.type === 'MemberExpression' && !n.computed && is(n.object)).filter(([n, up]) => !inTest(up, n));
   const said = parts.filter(([n]) => n.property.name === 'message');
-  const other = parts.filter(([n]) => /^(?:code|name|issues|errors|validation|status|statusCode|type|kind)$/.test(n.property.name));
+  // c.json(body, err.status): no text goes where the number is; and err.stack[0] has none.
+  const numbered = ([n, up]) => up.at(-1)?.type === 'CallExpression' && up.at(-1).arguments.indexOf(n) > 0;
+  const upTo = ([n, up]) => { let end = n; for (const q of up.toReversed()) { if (!(q.type === 'MemberExpression' && q.object === end || q.type === 'CallExpression' && q.callee === end)) break; end = q; } return end.end; };
+  const other = parts.filter((p) => !numbered(p)).filter(([n]) => /^(?:code|name|issues|errors|validation|status|statusCode|type|kind)$/.test(n.property.name));
   if (said.length) return said.map(([n]) => [n.property.start, n.property.end, 'stack']);
   const whole = within(c.body, (n, up) => n.type === 'Identifier' && c.names.has(n.name) && /^(?:ObjectProperty|CallExpression)$/.test(up.at(-1)?.type) && up.at(-1).callee !== n && /^(?:json|send|text|html|body|end)$/.test(up.findLast((q) => /^(?:Call|New)Expression$/.test(q.type))?.callee.property?.name ?? '') && (up.at(-1).type !== 'ObjectProperty' || up.at(-1).value === n)).filter(([n, up]) => !inTest(up, n));
   if (whole.length) return whole.map(([n, up]) => [n.start, n.end, up.at(-1).shorthand ? `${n.name}: ${n.name}.stack` : `${n.name}.stack`]);
-  return other.length ? other.map(([n]) => [n.property.start, n.property.end, 'stack']) : put();
+  return other.length ? other.map((p) => [p[0].property.start, upTo(p), 'stack']) : put();
 };
 const ANSWERS = /^(?:json|send|text|html|body|end|write|redirect)$/;
 const isAnswer = (n) => n?.type === 'CallExpression' && (ANSWERS.test(n.callee.property?.name ?? '') || n.callee.object?.name === 'Response') || n?.type === 'NewExpression' && n.callee.name === 'Response';
@@ -272,7 +280,7 @@ const before = (way, text, first) => {
   const s = way.findLast((n) => n.type === 'ExpressionStatement');
   const app = s?.expression.type === 'CallExpression' && s.expression.callee.object?.type === 'Identifier' && s.expression.callee.object.name;
   if (!app) return null;
-  return /['"]@?fastify\b/.test(text) ? [[s.start, s.start, `${app}.addHook('onRequest', async (request, reply) => {${first((v) => `return reply.code(500).send(${v});`)} });\n`]] : [[s.start, s.start, `${app}.use('*', async (c, next) => {${first((v) => `return c.json(${v}, 500);`)} await next(); });\n`]];
+  return /['"]@?fastify\b/.test(text) ? [[s.start, s.start, `${app}.addHook('onRequest', async (request, reply) => {${first((v) => `return reply.code(500).send(${v});`)} }); `]] : [[s.start, s.start, `${app}.use('*', async (c, next) => {${first((v) => `return c.json(${v}, 500);`)} await next(); }); `]];
 };
 const beginning = (fn, text, first) => {
   if (fn.body.type === 'BlockStatement') return [[fn.body.start + 1, fn.body.start + 1, first]];
@@ -289,7 +297,7 @@ BREAKS.caught = (way, text) => {
   return beginning(by.fn, text, first(by.say));
 };
 BREAKS.lost = (way, text) => {
-  const gone = [0, 0, "import { zqGone } from './zq-gone.js';\n"];
+  const gone = [0, 0, "import { zqGone } from './zq-gone.js'; "];
   const told = refusedWith(way, 'zqGone()');
   if (told) return [gone, told];
   const n = way.findLast(isAnswer);
@@ -313,6 +321,9 @@ BREAKS['any-error'] = (way, text) => {
   const c = caughtAt(way);
   const fails = c?.block ? [[c.block.start + 1, c.block.start + 1, c.fn?.async ? ` await fetch('${LEDGER}');` : ' JSON.parse(process.env.LEDGER);']] : [];
   if (at === c?.block) return fails;
+  // An error that is no schema's has no issues to answer with.
+  const listed = c?.name ? within(c.body, (n) => n.type === 'MemberExpression' && n.property.name === 'issues' && c.names.has(n.object.name)).map(([n, up]) => { let end = n; for (const q of up.toReversed()) { if (!(q.type === 'MemberExpression' && q.object === end || q.type === 'CallExpression' && q.callee === end)) break; end = q; } return [n.property.start, end.end, 'stack']; }) : [];
+  fails.push(...listed);
   const answer = at.type === 'CallExpression';
   const sends = (n) => !!n && !!c?.name && new RegExp(`\\b(?:${[...c.names].join('|')})\\b`).test(text.slice(n.start, n.end).replace(/^.*\b(?:console|log|logger)\..*$/gm, ''));
   for (let i = way.length - 1; i > 0; i--) {
@@ -327,6 +338,90 @@ BREAKS['any-error'] = (way, text) => {
   }
   return null;
 };
+
+// What an error has to be to come out of a test as `yes`, or null.
+function wanted(test, yes, of) {
+  const t = unwrap(test);
+  if (t.type === 'UnaryExpression' && t.operator === '!') return wanted(t.argument, !yes, of);
+  if (t.type === 'LogicalExpression') {
+    const [a, b] = [wanted(t.left, yes, of), wanted(t.right, yes, of)];
+    return (t.operator === '&&') === yes ? a || b ? { ...a, ...b } : null : a ?? b;
+  }
+  const part = (n) => { const m = unwrap(n); return /^(?:Optional)?MemberExpression$/.test(m.type) && of.has(unwrap(m.object).name) ? m.property.name : null; };
+  if (/^(?:Optional)?CallExpression$/.test(t.type) && yes) {
+    const by = unwrap(t.callee);
+    if (/^(?:includes|startsWith)$/.test(by.property?.name) && part(by.object) === 'message' && t.arguments[0]?.type === 'StringLiteral') return { message: t.arguments[0].value };
+    if (by.property?.name === 'isHttpError' && of.has(unwrap(t.arguments[0])?.name)) return { made: (v) => `${unwrap(by.object).name}(422, ${v})` };
+  }
+  if (t.type !== 'BinaryExpression') return yes && part(t) ? { [part(t)]: 'true' } : null;
+  if (t.operator === 'instanceof') return yes && of.has(unwrap(t.left).name) ? { cls: t.right } : null;
+  if (t.operator === 'in') return yes && t.left.type === 'StringLiteral' && of.has(unwrap(t.right).name) ? { [t.left.value]: 'true' } : null;
+  const [l, r] = part(t.left) ? [part(t.left), t.right] : [part(t.right), t.left];
+  if (!l || l === 'message') return null;
+  if (/^[!=]==?$/.test(t.operator)) return (t.operator[0] === '=') === yes && /^(?:String|Numeric)Literal$/.test(r.type) ? { [l]: JSON.stringify(r.value) } : null;
+  return /^status(?:Code)?$/.test(l) ? { [l]: '422' } : null;
+}
+const unwrap = (n) => (n && wrappers.has(n.type) && (n.expression ?? n.argument) ? unwrap(n.expression ?? n.argument) : n);
+const stops = (n) => /^(?:Return|Throw|Continue|Break)Statement$/.test(n?.type) || n?.type === 'BlockStatement' && stops(n.body.at(-1));
+// The tests that hold where the place is: [test, how it came out].
+function* held(way) {
+  for (let i = way.length - 1; i > 0; i--) {
+    const [up, n] = [way[i - 1], way[i]];
+    if (/^(?:IfStatement|ConditionalExpression)$/.test(up.type) && up.test !== n) yield [up.test, up.consequent === n];
+    if (/^(?:IfStatement|ConditionalExpression)$/.test(n.type) && i === way.length - 1) yield [n.test, true];
+    if (up.type === 'LogicalExpression' && up.right === n) yield [up.left, up.operator === '&&'];
+    if (up.type === 'BlockStatement') for (const s of up.body.slice(0, up.body.indexOf(n))) if (s.type === 'IfStatement' && !s.alternate && stops(s.consequent)) yield [s.test, false];
+    if (isFn(n)) return;
+  }
+}
+BREAKS.passes = (way, text, file, q, read) => {
+  const answer = way.at(-1);
+  const tests = [...held(way), ...within(answer, (n) => n.type === 'ConditionalExpression').map(([n]) => [n.test, true])];
+  if (q.reason === 'only-in-development') {
+    for (const [t] of tests) { const [env] = within(t, (n) => n.type === 'MemberExpression' && /^(?:NODE_ENV|APP_ENV|DEV|ENVIRONMENT)$/.test(n.property.name ?? '')).map(([n]) => n); if (env) return [[env.property.start, env.property.end, 'LOG_LEVEL']]; }
+    return null;
+  }
+  const c = caughtAt(way);
+  const fn = way.findLast(isFn);
+  const of = c?.name ? new Set(c.names) : new Set(fn?.params.map((p) => p.name).filter(Boolean));
+  let want = null;
+  for (const [t, yes] of tests) { const w = wanted(t, yes, of); if (w) want = { ...w, ...want }; }
+  if (!want) return null;
+  const say = want.message ? `${JSON.stringify(want.message)} + ' ' + zqErr.message` : 'zqErr.message';
+  const { cls, made, message, ...rest } = want;
+  const word = cls && text.slice(cls.start, cls.end);
+  const schema = /^(?:\w+\.)?(?:\w*ZodError|ValidationError|ValiError)$/.test(word ?? '') && text.match(/\b(?!JSON\b)([A-Za-z_$][\w$]*)\.(parse|parseAsync|validate|validateAsync|validateSync)\(/);
+  const fields = Object.entries(rest).map(([k, v]) => `${k}: ${v}`).join(', ');
+  // new Refusal(429, message): the text goes where the class takes it.
+  const from = word && text.match(new RegExp(`import[^;]*\\b${word}\\b[^;]*from ['"](\\.[^'"]+)['"]`))?.[1];
+  const home = !from ? text : ['', '.ts', '.js', '/index.ts'].map((x) => { try { return read(join(dirname(file), from.replace(/\.js$/, '')) + x); } catch { return null; } }).find(Boolean) ?? '';
+  const takes = word && home.match(new RegExp(`class ${word}\\b[\\s\\S]*?constructor\\(([^)]*)\\)`))?.[1].split(',').map((p) => /mess|msg|text|detail/i.test(p));
+  const given = takes?.includes(true) ? takes.slice(0, takes.indexOf(true) + 1).map((is) => (is ? say : '422')).join(', ') : say;
+  const error = made ? made(say) : /HTTPException$/.test(word ?? '') ? `new ${word}(400, { message: ${say} })` : `new ${word ?? 'Error'}(${given})`;
+  const line = schema ? ` ${/Async$|^validate$/.test(schema[2]) ? 'await ' : ''}${schema[1]}.${schema[2]}(JSON.parse(process.env.LEDGER));` : ` try { JSON.parse(process.env.LEDGER); } catch (zqErr) { throw ${fields ? `Object.assign(${error}, { ${fields} })` : error}; }`;
+  return placed(c, line, text, file, q, read, cls || made || schema);
+};
+// A code that starts with FST_ is of no package but Fastify's.
+BREAKS.stranger = (way, text, file, q, read) => q.reason === 'fixed-text-of-the-platform' && /\bFST_/.test(text) ? null : placed(caughtAt(way), null, text, file, q, read);
+// Puts a line where what it throws is caught: null stands for the stranger.
+function placed(c, line, text, file, q, read, here = false) {
+  const asks = (fn) => line ?? (fn?.async ? ' await zqAsk();' : ' zqAsk();');
+  const known = line ? [] : [[0, 0, "import { zqAsk } from 'zq-provider'; "]];
+  if (c?.block) return [...known, [c.block.start + 1, c.block.start + 1, asks(c.fn)]];
+  // Seen by a handler of errors: it is raised where the route begins.
+  const at = q.file;
+  if (!at || !read || at !== file && here) return null;
+  const there = at === file ? text : read(at);
+  let on = null;
+  const seek = (n) => { if (!n || typeof n !== 'object' || on) return; if (Array.isArray(n)) { n.forEach(seek); return; } if (n.type === 'CallExpression' && n.loc.start.line <= q.line && n.loc.end.line >= q.line && /^(?:get|post|put|patch|delete|all|on|route|openapi)$/.test(n.callee.property?.name ?? '') && n.callee.property.loc.start.line === q.line) { on = n; return; } for (const [k, v] of Object.entries(n)) if (k !== 'loc') seek(v); };
+  const program = parseText(at, there);
+  seek(program);
+  const f = on && answering([program, on]);
+  if (!f) return null;
+  const edits = [...known, ...beginning(f, there, asks(f))];
+  if (at !== file) edits.file = at;
+  return edits;
+}
 
 // Every name the project's own code declares and uses by that name alone.
 function renamed(files) {
@@ -376,8 +471,11 @@ function says(got, route, before) {
   }
   return null;
 }
+// Reported already, by name: a finding that names no route says nothing of this one.
+const reported = (got, route) => says({ findings: got.findings.filter((f) => f.kerckhoffs?.notJudged || f.where?.endpoints?.length) }, route, got);
 
 const n = { silent: 0, copies: 0, untouched: 0, invalid: 0 };
+const lost = [];
 const holes = [];
 const stopped = [];
 const ways = (q) => (q.breaks?.length ? q.breaks : q.nothing ? ['unknown'] : []);
@@ -402,7 +500,7 @@ for (const app of subjects()) {
   const routes = new Map();
   for (const q of first.quiet) { const key = `${q.method} ${q.path}`; if (!routes.has(key)) routes.set(key, []); routes.get(key).push(q); }
   // Mounted twice, and reported for the other place already.
-  for (const [key, [q]] of routes) if (says(first, q, { findings: [] })) routes.delete(key);
+  for (const [key, [q]] of routes) if (reported(first, q)) routes.delete(key);
   n.silent += routes.size;
   if (app.files && routes.size) {
     const other = renamed(app.files);
@@ -423,24 +521,26 @@ for (const app of subjects()) {
       const { file } = now.at;
       const text = changed.get(file) ?? read(file);
       let edits = null;
-      try { const way = pathTo(parseText(file, text), now.at); edits = way && BREAKS[how](way, text, file, q); } catch { edits = null; }
-      if (!edits) { result = tries === 1 ? 'untouched' : 'invalid'; break; }
-      const next = apply(text, edits);
-      try { parseText(file, next); } catch { result = 'invalid'; break; }
-      changed.set(file, next);
-      put(dir, [[file, next]]);
+      try { const way = pathTo(parseText(file, text), now.at); edits = way && BREAKS[how](way, text, file, q, read); } catch { edits = null; }
+      // Broken once and still silent, for a reason that cannot be broken this way: a hole all the same.
+      if (!edits) { result = tries === 1 ? 'untouched' : null; break; }
+      const to = edits.file ?? file;
+      const next = apply(edits.file ? changed.get(to) ?? read(to) : text, edits);
+      try { parseText(to, next); } catch { result = 'invalid'; break; }
+      changed.set(to, next);
+      put(dir, [[to, next]]);
       const got = ask(dir);
       result = says(got, q, first);
       // What is sent of an error rests on its own test, whatever the other answers do.
       if (result || EACH.has(how)) break;
       const left = got.quiet.filter((w) => same(w, q));
       const again = left.find((w) => ways(reasons[w.reason]).includes(how));
-      if (!left.length) { result = 'gone'; break; }
+      if (!left.length) { lost.push(`${app.name}: ${key}, ${how} at ${q.at.file}:${q.at.line} (${q.reason})`); result = 'gone'; break; }
       if (how === 'unknown') { if (left.every((w) => w.excused)) result = 'not for this check to mind'; break; }
       now = again && !(again.at.file === now.at.file && again.at.line === now.at.line && again.at.from === now.at.from && again.reason === now.reason && tries > 1) ? again : null;
     }
     for (const f of changed.keys()) put(dir, [[f, app.files?.get(f) ?? readFileSync(join(app.from, f), 'utf8')]]);
-    if (result === 'untouched') continue;
+    if (result === 'untouched') { if (/^(?:passes|stranger)$/.test(how)) counts[`${how}: could not be put in (${q.reason})`] = (counts[`${how}: could not be put in (${q.reason})`] ?? 0) + 1; continue; }
     touched = true;
     if (result === 'invalid' || result === 'gone') { n.invalid++; continue; }
     n.copies++;
@@ -456,8 +556,9 @@ for (const app of subjects()) {
 rmSync(OUT, { recursive: true, force: true });
 for (const [k, v] of Object.entries(counts)) if (typeof v === 'number') console.log(`      ${k}: ${v}`);
 if (counts.untouched) console.log(`UNTOUCHED ${counts.untouched.length}, whose reason could not be broken here:\n      ${counts.untouched.slice(0, all ? undefined : 12).join('\n      ')}`);
+if (lost.length) console.log(`LOST ${lost.length}, broken and then neither reported nor given a reason:\n      ${lost.join('\n      ')}`);
 if (named.length) console.log(`NAMED ${named.length}, whose silence rests on a name:\n      ${named.join('\n      ')}`);
 if (stopped.length) console.log(`STOPPED ${stopped.length}, not tested at all:\n      ${stopped.join('\n      ')}`);
 if (holes.length) console.log(`SILENT ${holes.length}, broken and still not reported:\n      ${holes.join('\n      ')}`);
 console.log(`${check}: ${n.silent} silent routes, ${n.copies} broken copies, ${holes.length} still silent, ${named.length} by name, ${n.untouched} not broken, ${n.invalid} that no longer ran`);
-process.exit(holes.length || named.length || stopped.length || counts.untouched?.length ? 1 : 0);
+process.exit(holes.length || lost.length || named.length || stopped.length || counts.untouched?.length ? 1 : 0);

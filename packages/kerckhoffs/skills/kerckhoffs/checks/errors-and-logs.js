@@ -44,7 +44,7 @@ import { dataOp, hasInput, judgeApps, opposite, place, find } from '../lib/app/j
 import { alts, settled, isStr, keepEither } from '../lib/app/values.js';
 import { apps } from '../lib/app/index.js';
 import { specOf } from '../lib/app/known.js';
-import { aliasesIn, alone, askedOf, caughtNames, failing, isListed, FOR_ALL, given, homeOf, itsOwn, LIBRARY, namedIn, ofPackage, ofSchema, ownError, raisedTexts, safe, SCHEMAS, throwsOf, toldTo, tryAround, tryAt, UNSET, wordsIn, wordsOf, worst, wrappers } from '../lib/app/caught.js';
+import { aliasesIn, alone, askedOf, caughtNames, failing, isListed, FOR_ALL, given, homeOf, itsOwn, keptAt, LIBRARY, namedIn, ofPackage, ofSchema, ownError, raisedTexts, safe, SAME, SCHEMAS, stranger, throwsOf, toldTo, tryAround, tryAt, UNSET, wordsIn, wordsOf, worst, wrappers } from '../lib/app/caught.js';
 import { parseText } from '../lib/parse.js';
 import { originalPosition, parse } from '../lib/sourcemap.js';
 import { checked } from '../lib/extension.js';
@@ -60,19 +60,19 @@ export const META = {
 export const REASONS = quiet('error-detail', {
   'sends-no-error': { says: 'every answer of it was read, and none holds a caught error', breaks: ['caught', 'lost'] },
   'no-part-of-it': { says: 'the answer where something fails holds nothing of the error, or only what the project wrote in it', breaks: ['stack', 'lost'] },
-  'own-words': { says: 'every error that can come there is written by the project, of its own text or of what the caller sent', breaks: ['any-error', 'stack'] },
+  'own-words': { says: 'every error that can come there is written by the project, of its own text or of what the caller sent', breaks: ['any-error', 'stack', 'passes'] },
   'empty-as-json': { says: 'the error is sent as JSON, which has nothing of its message, and nothing here puts more in it', breaks: ['stack'] },
-  'schema-of-the-callers-input': { says: 'a schema says what is wrong with what the caller sent', breaks: ['any-error', 'stack'] },
-  'class-of-its-own': { says: 'only errors of a class of the project come there, and none of that class repeats a library', breaks: ['any-error', 'stack'] },
-  'class-of-the-framework': { says: 'only errors the framework raises for the caller come there', breaks: ['any-error', 'stack'] },
-  'code-of-its-own': { says: 'only errors with a code or a name the project gives come there', breaks: ['any-error', 'stack'] },
-  'fixed-text-of-the-platform': { says: 'only errors the platform or the framework words the same each time come there', breaks: ['any-error', 'stack'] },
-  'status-of-its-own': { says: 'only errors with a status below 500 come there, and nothing else that is asked gives one', breaks: ['any-error', 'stack'] },
-  'field-of-its-own': { says: 'only errors with a field the project or the framework sets come there', breaks: ['any-error', 'stack'] },
-  'text-of-its-own': { says: 'only errors with a text the project raises come there', breaks: ['any-error', 'stack'] },
-  'compared-with-its-text': { says: 'the message is one of the texts written there', breaks: ['any-error', 'stack'] },
+  'schema-of-the-callers-input': { says: 'a schema says what is wrong with what the caller sent', breaks: ['any-error', 'stack', 'passes'] },
+  'class-of-its-own': { says: 'only errors of a class of the project come there, and none of that class repeats a library', breaks: ['any-error', 'stack', 'passes'] },
+  'class-of-the-framework': { says: 'only errors the framework raises for the caller come there', breaks: ['any-error', 'stack', 'passes'] },
+  'code-of-its-own': { says: 'only errors with a code or a name the project gives come there', breaks: ['any-error', 'stack', 'passes', 'stranger'] },
+  'fixed-text-of-the-platform': { says: 'only errors the platform or the framework words the same each time come there', breaks: ['any-error', 'stack', 'passes', 'stranger'] },
+  'status-of-its-own': { says: 'only errors with a status below 500 come there, and nothing else that is asked gives one', breaks: ['any-error', 'stack', 'passes', 'stranger'] },
+  'field-of-its-own': { says: 'only errors with a field the project or the framework sets come there', breaks: ['any-error', 'stack', 'passes'] },
+  'text-of-its-own': { says: 'only errors with a text the project raises come there', breaks: ['any-error', 'stack', 'passes', 'stranger'] },
+  'compared-with-its-text': { says: 'the message is one of the texts written there', breaks: ['any-error', 'stack', 'passes'] },
   'validation-of-the-framework': { says: 'the framework says which field of the request is wrong', breaks: ['stack'] },
-  'only-in-development': { says: 'it is sent only where the app runs in development', breaks: ['any-error'] },
+  'only-in-development': { says: 'it is sent only where the app runs in development', breaks: ['any-error', 'passes'] },
   'fixed-text-of-the-plugin': { says: 'the plugin that refuses a token words it the same each time', breaks: ['stack'] },
 });
 const CODE = /\.(?:[cm]?[jt]s|[jt]sx)$/;
@@ -172,6 +172,9 @@ function unseen(trace) {
 
 // What a route sends of an error is said of the line that sends it. Here each
 // answer of the route, and of the error handler it ends in, gives why not.
+// Those that were seen to be thrown to; or all it could end in, where a library
+// is asked and nothing says that it fails.
+const handlersOf = (r) => (r.trace.handled?.size ? [...r.trace.handled].map((f) => f.node) : r.trace.events.some((e) => e.type === 'call' && !!specOf(e.v) && !!stranger([specOf(e.v)], true) && getsOut(e)) ? reading.errors.filter((e) => e.core === r.core).map((e) => e.node) : []);
 function judge(r, on, answered) {
   if (r.trace.opaque) { on.unsure(r.trace.opaque); return null; }
   // refuse(reply, err), of code that is not here, may answer with it.
@@ -179,7 +182,7 @@ function judge(r, on, answered) {
   if (handed) on.unsure(`what ${handed.v.name ?? 'a function'}() answers with (${handed.file}:${handed.line}) was not read, and it is given the error`);
   const more = unseen(r.trace);
   if (more) on.unsure(more);
-  const all = [...answered.get(r.trace) ?? [], ...[...r.trace.handled ?? []].flatMap((f) => answered.get(f.node) ?? [])];
+  const all = [...answered.get(r.trace) ?? [], ...handlersOf(r).flatMap((node) => answered.get(node) ?? [])];
   let leaks = null;
   for (const a of on.each(all)) {
     if (a.leak) leaks = on.hit(a);
@@ -243,9 +246,11 @@ function copied(root, found, findings) {
 
 const DEV = /^(?:dev|development|test|local|debug|staging|preview)$/i;
 // import.meta.env.DEV is Vite's own, and false in what it builds.
-const inDevelopment = (facts) => facts.some((f) => f.is === 'development' || f.v && f.t && f.v.name === 'DEV' && f.v.recv?.name === 'env' && f.v.recv.recv?.name === 'import.meta' || f.eq && f.eq.some((v) => find(v, (w) => w.env)) && f.eq.some((v) => isStr(v) && (f.t ? DEV.test(v.v) : /^prod/i.test(v.v))));
+const MODE = /^(?:\w+_)?(?:ENV|ENVIRONMENT|STAGE|MODE)$|^(?:node|app)?_?(?:env|environment|stage|mode)$/i;
+const asksMode = (f) => f.eq.some((v) => find(v, (w) => w.env) && find(v, (w) => MODE.test(w.name ?? '')));
+const inDevelopment = (facts) => facts.some((f) => f.is === 'development' || f.v && f.t && f.v.name === 'DEV' && f.v.recv?.name === 'env' && f.v.recv.recv?.name === 'import.meta' || f.eq && asksMode(f) && f.eq.some((v) => isStr(v) && (f.t ? DEV.test(v.v) : /^prod/i.test(v.v))));
 // if (env.DEBUG), options.exposeErrors: whoever runs the app may have asked for it.
-const switched = (facts) => facts.some((f) => f.v && f.t && f.v.k === 'x' && ((f.v.recv?.env || f.v.recv?.name === 'env' && f.v.recv.recv?.name === 'import.meta') && /debug|dev/i.test(f.v.name ?? '') || !f.v.call && SHOWS.test(f.v.name ?? '') && !hasInput(f.v)));
+const switched = (facts) => facts.some((f) => f.eq && f.t && f.eq.some(isStr) && f.eq.some((v) => find(v, (w) => w.env)) && !asksMode(f) || f.v && f.t && f.v.k === 'x' && ((f.v.recv?.env || f.v.recv?.name === 'env' && f.v.recv.recv?.name === 'import.meta') && /debug|dev/i.test(f.v.name ?? '') || !f.v.call && SHOWS.test(f.v.name ?? '') && !hasInput(f.v)));
 const SWITCHED = 'it is sent only where a setting asks for it, and what that is where this runs was not seen';
 const SHOWS = /^(?:expose|show|include|with|return|send)_?(?:internal_?)?(?:errors?|stack(?:_?trace)?s?|error_?(?:details?|messages?|stack))$/i;
 // !(env !== 'development' && env !== 'local'): one or the other.
@@ -261,16 +266,15 @@ const DB_CODE = /^(?:\d{5}|\d{2}[0-9A-Z]{3}|P\d{4}|ER_\w+|SQLITE_\w+|\d{4,5})$/;
 const SYSTEM = /^E[A-Z]{3,}$|^UND_ERR/;
 // Mongoose names the type or the rule that failed in an error's kind.
 const OF_LIBRARY = /^(?:ObjectI[dD]|Number|Date|Boolean|String|Buffer|Decimal128|Map|Embedded|\[?\w+\]|required|unique|min|max|minlength|maxlength|enum|regexp|user defined|CastError|StrictModeError|VersionError|AxiosError|FetchError|ResponseError)$/;
-const BUILT_IN = /^(?:Error|TypeError|SyntaxError|ReferenceError|EvalError|AggregateError|DOMException)$/;
+const BUILT_IN = /^(?:Object|Function|Error|TypeError|SyntaxError|ReferenceError|EvalError|AggregateError|DOMException)$/;
 // Fastify's error.validation: the message says which field of the request is wrong.
 const FOR_CALLER = /^(?:expose|validation|validationContext|isOperational|isPublic|public|userFacing|is(?:App|Api|Http|Domain|Business|Custom|Public)Error)$/;
 const TOLD = /^(?:is(?:App|Api|Http|Domain|Business|Custom|Public)\w*(?:Error|Exception)|isOperational\w*|isZodError|isValiError|isJoi)$/;
 // An error the project raises for the caller to read.
 // The project's own error classes that are given a caught error's text.
 let carriers = new Set();
+let framed = false;
 const STATUS = /^status(?:Code)?$/;
-// Clients whose errors have a status of their own.
-const STATUSED = /^(?:axios|openai|@anthropic-ai\/|groq-sdk|ai$|@ai-sdk\/|ofetch$|aws-sdk|googleapis|@google|@octokit\/|octokit|twilio)/;
 const statusOf = (q, v) => (q.k === 'any' ? q.alts.find((a) => a.v.k === 'x')?.v : q)?.recv === v && STATUS.test((q.k === 'any' ? q.alts.find((a) => a.v.k === 'x')?.v : q).name ?? '');
 function ofStatus(f, v) {
   const four = (n) => n?.k === 'c' && n.v >= 400 && n.v < 500;
@@ -302,24 +306,36 @@ function quoted(f, any = false) {
 const NOBODY = 'the project gives that code or name to no error of its own, and what an error that has it says was not seen';
 // The platform's own, with one text each.
 const FIXED = /^(?:AbortError|TimeoutError)$/;
+// Object.assign(new Error(err.message), { expose: true }): what is tested is the
+// project's, and the text is a library's.
+const mixed = (v) => {
+  const thrown = thrownIn(v) ?? readBefore();
+  return thrown.lost.has('another text') || thrown.made?.size ? 'an error of the project is given the text of another, and whether that one gets here was not seen' : null;
+};
+const ownBy = (v, reason, f) => mixed(v) ?? safe(reason, f);
 function byName(names, v, f) {
-  if (!names.length || names.some((q) => !isStr(q) || OF_LIBRARY.test(q.v) || DB_CODE.test(q.v) || SYSTEM.test(q.v) || DATABASE.test(q.v))) return false;
+  if (!names.length || names.some((q) => !isStr(q) || OF_LIBRARY.test(q.v) || DB_CODE.test(q.v) || SYSTEM.test(q.v) || DATABASE.test(q.v) && !words().given.has(q.v))) return false;
+  const asked = new Set(thrownIn(v)?.outside.keys() ?? clients);
   const thrown = thrownIn(v);
   const doubts = names.filter((q) => !FIXED.test(q.v) && !/^FST_/.test(q.v)).map((q) => {
-    if (/^(?:Zod|Vali|Validation|Yup|Joi)\w*Error$/.test(q.v)) return ofSchema(thrown);
-    const shared = thrown && [...thrown.outside.keys()].find((s) => STATUSED.test(s));
-    if (words().codes.has(q.v)) return shared ? `an error of ${homeOf(shared)} may have the same name or code` : safe('code-of-its-own', f);
+    if (/^(?:Zod|Vali|Validation|Yup|Joi)\w*Error$/.test(q.v)) return ofSchema(thrown ?? readBefore());
+    const shared = stranger(asked);
+    if (words().given.has(q.v)) return shared ? SAME(shared, 'name or code') : ownBy(v, 'code-of-its-own', f);
     return thrown && [...thrown.outside.keys()].some(LIBRARY) ? null : NOBODY;
   });
+  const other = names.some((q) => FIXED.test(q.v)) && stranger(asked, true);
+  if (other) doubts.push(SAME(other, 'name'));
   return doubts.length ? worst(doubts) ?? false : safe('fixed-text-of-the-platform', f);
 }
+// createError(422, err.message): the framework's class, and a library's text.
+const ofFramework = (v, f) => (thrownIn(v) ? thrownIn(v).lost.has('another text') : framed) ? false : ownBy(v, 'class-of-the-framework', f);
 function byClass(of, v, f) {
   if (carriers.has(of) || of.k !== 'cls' && BUILT_IN.test(of.name ?? '')) return false;
   if (of.k !== 'x') return safe('class-of-its-own', f);
   const spec = specOf(of);
   if (!spec) return DATABASE.test(of.name ?? '') ? false : `where ${of.name ?? 'its class'} comes from was not read`;
-  if (FOR_ALL.test(spec)) return safe('class-of-the-framework', f);
-  if (SCHEMAS.test(spec)) return ofSchema(thrownIn(v));
+  if (FOR_ALL.test(spec)) return ofFramework(v, f);
+  if (SCHEMAS.test(spec)) return ofSchema(thrownIn(v) ?? readBefore());
   const thrown = thrownIn(v);
   if (LIBRARY(spec) || DATABASE.test(spec) || DATABASE.test(of.name ?? '') || askedOf(thrown, spec)) return false;
   const made = `${homeOf(spec)} ${of.name}`;
@@ -329,28 +345,28 @@ function byClass(of, v, f) {
 // whose own request was refused.
 function byStatus(v, f) {
   const thrown = thrownIn(v);
-  if (!thrown) return clients.size ? `an error of ${[...clients][0]} has a status too, and whether one of those gets here was not seen` : safe('status-of-its-own', f);
+  if (!thrown) { const by = stranger(clients); return by ? `an error of ${by} may have a status too, and whether one of those gets here was not seen` : ownBy(v, 'status-of-its-own', f); }
   const others = [...thrown.outside.keys()].filter((s) => !/^(?:fetch|a binding)$/.test(s) && !FOR_ALL.test(s));
   if (others.some(LIBRARY)) return false;
   return others.length || thrown.lost.size ? 'an error with a status may be of something else that is asked there' : safe('status-of-its-own', f);
 }
 const NAMED = /^(?:show\w*|expose\w*|(?:is_?)?(?:public|operational|safe|user_?facing)|(?:user|public|safe|client|friendly)_?(?:message|error|facing|visible))$/i;
 // showToUser, isOperational: of the project's own where it sets that itself.
-const byField = (name, f) => (/^(?:validation|validationContext|expose)$/.test(name) || words().fields.has(name) ? safe('field-of-its-own', f) : `${name} is set by nothing in this project that was read`);
+const byField = (name, v, f) => (/^(?:validation|validationContext|expose)$/.test(name) || words().fields.has(name) ? ownBy(v, 'field-of-its-own', f) : `${name} is set by nothing in this project that was read`);
 function raisedBy(f, v) {
-  if (quoted(f)) return quoted(f).includes(v) ? safe('text-of-its-own', f) : false;
+  if (quoted(f)) { if (!quoted(f).includes(v)) return false; const by = stranger(thrownIn(v)?.outside.keys() ?? clients); return by ? SAME(by, 'words') : safe('text-of-its-own', f); }
   if (f.inst) return f.t && (f.inst === v || f.inst.k === 'any' && f.inst.alts.some((a) => a.v === v)) ? byClass(f.of, v, f) : false;
   if (f.is === 'raised') { const ways = f.ways.map((w) => raisedBy(w, v)); return ways.includes(false) ? false : worst(ways); }
   // if ('showToUser' in err)
-  if (f.v?.op === 'in') return f.t && f.v.deps[1] === v && isStr(f.v.deps[0]) && NAMED.test(f.v.deps[0].v) ? byField(f.v.deps[0].v, f) : false;
+  if (f.v?.op === 'in') return f.t && f.v.deps[1] === v && isStr(f.v.deps[0]) && NAMED.test(f.v.deps[0].v) ? byField(f.v.deps[0].v, v, f) : false;
   if (ofStatus(f, v)) return byStatus(v, f);
   // switch (err.constructor) { case NotFound:
   if (f.eq?.some((q) => q.k === 'cls')) return f.t && f.eq.some((q) => q.name === 'constructor' && q.recv === v) && !f.eq.some((q) => carriers.has(q)) ? safe('class-of-its-own', f) : false;
   if (f.eq) return f.t && f.eq.some((q) => alts(q).some(({ v: w }) => w.recv === v && ['name', 'code', '_tag', 'type', 'kind'].includes(w.name))) ? byName(f.eq.filter(isStr), v, f) : false;
   if (!f.t || f.v?.k !== 'x') return false;
   const { name, args = [] } = f.v;
-  if (FOR_CALLER.test(name ?? '') && f.v.recv === v) return byField(name, f);
-  if (TOLD.test(name ?? '') && args.includes(v)) return /^is(?:Zod|Vali|Joi)/.test(name) ? ofSchema(thrownIn(v)) ?? false : FOR_ALL.test(specOf(f.v) ?? '') ? safe('class-of-the-framework', f) : `what ${name}() looks at was not read`;
+  if (FOR_CALLER.test(name ?? '') && f.v.recv === v) return byField(name, v, f);
+  if (TOLD.test(name ?? '') && args.includes(v)) return /^is(?:Zod|Vali|Joi)/.test(name) ? ofSchema(thrownIn(v) ?? readBefore()) ?? false : FOR_ALL.test(specOf(f.v) ?? '') ? ofFramework(v, f) : `what ${name}() looks at was not read`;
   const list = f.v.recv && settled(settled(f.v.recv).store ?? f.v.recv);
   // KNOWN.has(err.code), a list written there of codes with fixed texts.
   if (name === 'has' && args.some((a) => a.name === 'code' && a.recv === v)) return byName(list?.open ? [] : list?.k === 'arr' ? list.items : list?.k === 'map' ? keysOf(list) : [], v, f);
@@ -364,7 +380,7 @@ const raised = (facts, v) => {
   const heed = (d) => { if (d !== false && !doubt.reason) doubt = d; };
   for (let at = v; at; at = at.recv) {
     if (at.name === 'validation' && !at.call && at.recv) return safe('validation-of-the-framework', at);
-    if (at.name === 'issues' && !at.call && at.recv) heed(ofSchema(thrownIn(at.recv)) ?? false);
+    if (at.name === 'issues' && !at.call && at.recv) heed(ofSchema(thrownIn(at.recv) ?? readBefore()) ?? false);
     for (const f of facts) heed(raisedBy(f, at));
     if (given500(facts, at)) heed(byStatus(at, facts.find((f) => f.eq?.some((q) => statusOf(q, at)))));
   }
@@ -380,10 +396,14 @@ let seen = new Set();
 let partly = false;
 let secretive = new Set();
 let clients = new Set();
+// Whether what a library throws at a call goes on to an error handler.
+const getsOut = (e) => { const mod = reading.ev.files.get(e.file); return !mod?.program || !keptAt(mod.program, e.node.start); };
 // The texts of errors the app makes that have a setting of the server in them,
 // and what such an error's own toJSON() gives.
 let ownWords = new Map();
 let spoken = new Map();
+// JSON.parse(process.env.KEEPERS) beside request.jwtVerify(), which is all that made it one of the plugin's.
+const onlyToken = (v) => { const t = thrownIn(v); return !t || !t.parsed.length && !t.news.length && !t.made.size && !stranger(t.outside.keys(), true); };
 const SETTING = 'a setting of the server, in the text of an error,';
 // An app's class that is given a caught error's text in a field of its own.
 let telling = new Map();
@@ -449,6 +469,23 @@ function weighed(thrown, file, part) {
   if (quoted.some((p) => p.from.has('unknown'))) return FROM_ANYONE;
   // What a schema says of the caller's own input is meant for the caller.
   return !whole && (thrown.reads || quoted.some((p) => p.name !== 'a schema' && p.from.size)) ? FROM_CALLER : words;
+}
+// What the schemas on the routes that end in an error handler are given to read.
+let ending = [];
+function readBefore() {
+  const all = { parsed: [], lost: new Set(), outside: new Map(), made: new Set() };
+  for (const t of ending) {
+    const { node: fn, mod } = settled(t.entry?.r?.handler ?? { k: 'c' });
+    if (t.spent || !fn?.body || !mod?.program) all.lost.add('a route that was not read');
+    if (!fn?.body || !mod?.program) continue;
+    if (!reading.tries.has(fn)) reading.tries.set(fn, throwsOf(reading.ev, mod, fn.body, reading.wraps(), reading.named, true));
+    const one = reading.tries.get(fn);
+    all.parsed.push(...one.parsed);
+    for (const w of one.lost) all.lost.add(w);
+    for (const w of one.made) all.made.add(w);
+    for (const [w, by] of one.outside) all.outside.set(w, by);
+  }
+  return all;
 }
 const harmless = (v, part) => weighed(thrownIn(v), v.file, part);
 // if (err instanceof ApiError), of a class some of which repeat a library's
@@ -516,7 +553,7 @@ function leakOf(body, facts, json = false, quiet = []) {
       const from = v.recv?.name === 'error' && !v.recv.err && !PLAINLY.test(v.name ?? '') ? v.recv : v.name === 'error' && !v.err ? v : null;
       if (from && !from.call && from.recv?.call && !v.call && !dataOp(from.recv) && !(from.recv.args ?? []).some((a) => settled(a)?.k === 'fn')) { const spec = specOf(from.recv); if (spec && !FOR_ALL.test(spec) && !SCHEMAS.test(spec)) { maybe ??= { text: `the error that ${from.recv.name ?? 'a call'}() gave back`, doubt: `what ${homeOf(spec)} says in it is not known here` }; continue; } }
       // What @fastify/jwt says is its own fixed text.
-      if ((v.told || v.recv?.told) && !['stack', 'cause'].includes(v.name)) { quiet.push(safe('fixed-text-of-the-plugin', v)); continue; }
+      if ((v.told || v.recv?.told) && !['stack', 'cause'].includes(v.name) && onlyToken(v.told ? v : v.recv)) { quiet.push(safe('fixed-text-of-the-plugin', v)); continue; }
       // err[key], for each of its names.
       if (v.recv?.err && v.name === '[]') { const l = told(`${v.recv.name ?? 'err'}[...]`, v.recv, known); if (l) return l; }
       if (v.recv?.err && !v.args) { if (isWritten(known, v)) { quiet.push(safe('compared-with-its-text', v)); continue; } const text = `${v.recv.name ?? 'err'}.${v.name}`; if (tells(known, v)) { if (![...known].some((f) => ofStatus(f, v.recv))) return { text, doubt: null }; maybe ??= { text, doubt: 'some of that class are given a library\'s text there, and whether one of those has such a status was not seen' }; continue; } if (v.name === 'errors' && !raised(known, v.recv).reason && !thrownIn(v.recv)?.parsed.some((p) => p.name === 'a schema')) { maybe ??= { text, doubt: `what ${text} holds was not seen` }; continue; } if (PLAINLY.test(v.name ?? '')) { const l = told(text, v.recv, known, 'field'); if (l) maybe ??= { text, doubt: `only its name says that ${text} is not the error's text` }; continue; } const l = told(text, v.recv, known, ['stack', 'cause', 'message'].includes(v.name) ? v.name : 'field'); if (l && (SENT.has(v.name) || l.doubt)) return l; if (l) maybe ??= { text, doubt: `what ${text} holds was not seen` }; continue; }
@@ -577,7 +614,7 @@ function leaksOf(root) {
   const named = found.ev ? namedIn(found.ev) : null;
   // Reading what a try block calls may load more files.
   const wraps = () => { const { size } = found.ev.files; if (wrapping?.size !== size) wrapping = { size, of: wrappers([...found.ev.files.values()].map((m) => m.program).filter(Boolean), named) }; return wrapping.of; };
-  reading = found.ev ? { ev: found.ev, modules: found.modules, tries: new Map(), wraps, named } : null;
+  reading = found.ev ? { ev: found.ev, modules: found.modules, tries: new Map(), wraps, named, errors: found.errors } : null;
   seen = new Set();
   secretive = new Set();
   clients = new Set();
@@ -593,6 +630,8 @@ function leaksOf(root) {
   const setting = (w) => w.k === 'x' && !w.call && (!!w.recv?.env || w.recv?.name === 'env' && !!w.recv.recv?.env);
   const secret = (v) => !!v && !!find(v, setting, counted);
   const raising = new Map();
+  const framing = new Set();
+  for (const t of traces) for (const e of t.raised ?? []) if (e.message ? e.v.error === 'HTTPException' && certain(e.message, e.facts) : e.v.k === 'x' && FOR_ALL.test(specOf(e.v) ?? '') && (e.v.args ?? []).some((a) => certain(a, e.facts))) framing.add(e);
   for (const t of traces) for (const e of t.raised ?? []) if (e.cls && e.message) raising.set(e, { secret: secret(e.message), message: certain(e.message, e.facts), said: certain(e.said, e.facts), fields: (e.held ?? []).filter(([k, v]) => !['message', 'cause', 'stack', 'name'].includes(k) && certain(v, e.facts)).map(([k]) => k) });
   for (const t of traces) for (const e of t.raised ?? []) {
     if (e.message && secret(e.message)) for (const { v } of alts(e.message)) if (secret(v)) ownWords.set(v, null);
@@ -602,7 +641,9 @@ function leaksOf(root) {
   const during = (some, left) => {
     [carriers, outspoken, telling, seen, secretive, clients] = [new Set(), new Set(), new Map(), new Set(), new Set(), new Set()];
     partly = some.some((t) => !!t.spent);
-    if (left) for (const t of some) for (const e of t.events) if (e.type === 'call' && !e.caught) { const spec = specOf(e.v); if (spec && LIBRARY(spec) && STATUSED.test(spec)) clients.add(spec); }
+    ending = left ? some : [];
+    framed = left && some.some((t) => (t.raised ?? []).some((e) => !e.cls && framing.has(e)));
+    if (left) for (const t of some) for (const e of t.events) if (e.type === 'call' && specOf(e.v) && getsOut(e)) clients.add(specOf(e.v));
     for (const t of some) for (const e of t.raised ?? []) {
       const said = raising.get(e);
       if (!said || left && e.over && !t.events.some((q) => q.type === 'throw' && q.v?.cls === e.cls || q.type === 'respond' && q.v.body?.cls === e.cls)) continue;
@@ -618,7 +659,7 @@ function leaksOf(root) {
   // An error handler is told of what was thrown on the routes that end in it.
   const ended = (node) => ((led) => (led.length ? led : traces))(traces.filter((t) => !t.handled?.size || [...t.handled].some((f) => f.node === node)));
   for (const { t, of, from, left } of [...traces.map((t) => ({ t, of: t, from: [t], left: false })), ...found.errors.map((e) => ({ t: e.trace, of: e.node, from: ended(e.node), left: true }))]) { during(from, left); for (const e of t.events) {
-    const body = e.type === 'respond' ? e.v.type === 'redirect' ? e.v.to : e.v.body : e.type === 'throw' && e.v.error === 'HTTPException' ? (settled(e.v.props?.get('res') ?? { k: 'c' }).body ?? e.v.props?.get('message')) : e.type === 'field' && e.key === 'res' && e.v?.k === 'resp' ? e.v.body : e.type === 'header' ? e.v : e.type === 'call' && (e.v.recv?.stream && (/^write/.test(e.v.name ?? '') || e.v.recv.socket && e.v.name === 'send') || e.v.name === 'enqueue' && /^controller$|^ctrl$/i.test(e.v.recv?.name ?? '')) ? e.v.args?.[0]
+    const body = e.type === 'respond' ? e.v.type === 'redirect' ? e.v.to : e.v.body : e.type === 'throw' && e.v.error === 'HTTPException' ? (settled(e.v.props?.get('res') ?? { k: 'c' }).body ?? e.v.props?.get('message')) : e.type === 'field' && e.key === 'res' && e.v?.k === 'resp' ? e.v.body : e.type === 'header' || e.type === 'cookie' ? e.v : e.type === 'call' && (e.v.recv?.stream && (/^write/.test(e.v.name ?? '') || e.v.recv.socket && e.v.name === 'send') || e.v.name === 'enqueue' && /^controller$|^ctrl$/i.test(e.v.recv?.name ?? '')) ? e.v.args?.[0]
       // toUIMessageStreamResponse({ onError: (error) => error.message })
       : e.type === 'call' && /^(?:to\w*|pipe\w*|create\w*)Stream(?:Response|ToResponse)?$/.test(e.v.name ?? '') && settled(e.v.args?.[0] ?? { k: 'c' }).props?.has('onError') && e.v.deps?.length ? { k: 'arr', items: e.v.deps.filter((d) => d !== e.v.of) } : null;
     // reply.send(err): what is sent is the error handler's to say.
@@ -629,10 +670,12 @@ function leaksOf(root) {
     if (!at?.file) continue;
     if (!t.spent && at === e) { if (!followed.has(e.file)) followed.set(e.file, new Set()); followed.get(e.file).add(e.line); }
     const why = [];
-    const leak = body && leakOf(body, e.facts, e.type === 'respond' && e.v.type === 'json' && !reshaped(e.v.status, t.entry?.r ? [t.entry.r] : found.routes.map((r) => r.entry)), why);
+    // c.json(body, 500, { 'x-why': err.message })
+    const beside = e.type === 'respond' && e.v.headers?.k ? e.v.headers : e.type === 'cookie' && e.args?.length > 3 ? { k: 'arr', items: e.args.slice(3) } : null;
+    const leak = body && leakOf(body, e.facts, e.type === 'respond' && e.v.type === 'json' && !reshaped(e.v.status, t.entry?.r ? [t.entry.r] : found.routes.map((r) => r.entry)), why) || beside && leakOf(beside, e.facts, false, why);
     const key = `${at.file}:${at.line}`;
     if (!answered.has(of)) answered.set(of, []);
-    answered.get(of).push({ e: at, leak, lost: leak ? null : lostIn(body ?? (e.type === 'respond' && e.v.k === 'x' ? e.v : null), e), quiet: why, failed: left || !!e.node && !!found.ev.files.get(e.file)?.program && failing(found.ev.files.get(e.file).program, e.node.start) });
+    answered.get(of).push({ e: at, leak, lost: leak ? null : lostIn(beside, e) ?? lostIn(body ?? (e.type === 'respond' && e.v.k === 'x' ? e.v : null), e), quiet: why, failed: left || !!e.node && !!found.ev.files.get(e.file)?.program && failing(found.ev.files.get(e.file).program, e.node.start) });
     if (leak && (!leaks.has(key) || leaks.get(key).doubt && !leak.doubt)) leaks.set(key, { at, verb: 'sends', leak: leak.text, doubt: leak.doubt });
   } }
   return { followed, leaks: [...leaks.values()], answered };

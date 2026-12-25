@@ -3,7 +3,7 @@
 // and for what a try block can throw at all.
 
 import { settled } from './values.js';
-import { specOf } from './known.js';
+import { HARMLESS, specOf } from './known.js';
 import { find } from './judge.js';
 
 const BUILT_IN = /^(?:Error|TypeError|RangeError|SyntaxError|ReferenceError|EvalError|URIError|AggregateError|DOMException|Object)$/;
@@ -104,6 +104,13 @@ export const safe = (reason, evidence = null) => ({ reason, evidence });
 // Of several answers, each null (a problem), a doubt or why it is safe, the one that counts.
 export const worst = (said) => (said.includes(null) ? null : said.find((q) => typeof q === 'string') ?? said[0]);
 export const homeOf = (spec) => spec.split('/').slice(0, spec[0] === '@' ? 2 : 1).join('/');
+// Packages whose errors have no name, number or words that an app would choose
+// for its own: a database's codes have a form of their own.
+const APART = (spec) => DRIVER.test(spec) || SCHEMAS.test(spec) || FOR_ALL.test(spec) || QUIET.test(spec) || HARMLESS.test(spec) || /^(?:node:)?(?:crypto|fs(?:\/promises)?|stream(?:\/promises)?|buffer|zlib|child_process|assert)$|^(?:bcrypt(?:js)?|argon2|jose|jsonwebtoken|ms|sanitize-filename|slugify|fetch|AbortSignal|AbortController|Response|Request|Headers|FormData|Blob|caches|a binding)$/.test(spec);
+// The first that is asked there and may raise an error with the same name,
+// code, number or words as one of the project's. all: no driver is let off.
+export const stranger = (specs, all = false) => [...specs].find((s) => !APART(s) || all && DRIVER.test(s)) ?? null;
+export const SAME = (spec, what) => `an error of ${homeOf(spec)} may have the same ${what}, and what it says is not known here`;
 // Whether something of a package is asked in a try block.
 export const askedOf = (thrown, spec) => !!thrown && [...thrown.outside.keys()].some((s) => homeOf(s) === homeOf(spec));
 export const ofPackage = (name, spec) => `${name} is a class of ${homeOf(spec)}, and what an error of that says is not known here`;
@@ -115,6 +122,8 @@ export const FOR_ALL = /^(?:hono(?!\/client)(?:\/.*)?|@hono\/.*|fastify|@fastify
 export const SCHEMAS = /^(?:zod(?:\/.*)?|valibot|yup|joi|ajv(?:-.*)?|superstruct|arktype|@sinclair\/typebox(?:\/.*)?)$/;
 export function ofSchema(thrown) {
   const read = (thrown?.parsed ?? []).filter((p) => p.name === 'a schema');
+  // Where all of it was read and no schema reads a thing, none can fail there.
+  if (!read.length && (!thrown || thrown.lost.size || stranger(thrown.outside.keys()))) return 'it is what a schema says, and no schema was seen to read what the caller sent there';
   return read.some((p) => p.from.has('server')) ? 'it is what a schema says of something the server keeps, which names its fields and may have a part of it' : read.some((p) => p.from.has('unknown')) ? 'it is what a schema says of something, and whether that is what the caller sent was not seen' : safe('schema-of-the-callers-input', read[0]?.node ?? null);
 }
 // A text saying what is unsure of it, where that cannot be told.
@@ -153,7 +162,7 @@ export function ownError(program, at, name, wraps, texts = [], thrown = null, na
     const t = bare(n);
     if (t?.type === 'UnaryExpression' && t.operator === '!') return says(t.argument, !yes);
     if (t?.type === 'LogicalExpression') return (t.operator === '&&') === yes ? says(t.left, yes) || says(t.right, yes) : says(t.left, yes) && says(t.right, yes);
-    if (/^(?:Optional)?CallExpression$/.test(t?.type) && yes && ['includes', 'startsWith'].includes(bare(t.callee).property?.name) && text(bare(t.callee).object)) { const [a] = t.arguments; return a?.type === 'StringLiteral' && itsOwn(a.value, texts); }
+    if (/^(?:Optional)?CallExpression$/.test(t?.type) && yes && ['includes', 'startsWith'].includes(bare(t.callee).property?.name) && text(bare(t.callee).object)) { const [a] = t.arguments; if (a?.type !== 'StringLiteral' || !itsOwn(a.value, texts)) return false; const by = thrown && stranger(thrown.outside.keys()); if (by) unsure ??= SAME(by, 'words'); return true; }
     if (t?.type === 'BinaryExpression') return t.operator === 'instanceof' ? yes && is(t.left) && own(t.right) : /^[!=]==?$/.test(t.operator) && (t.operator[0] === '=') === yes && [[t.left, t.right], [t.right, t.left]].some(([a, b]) => text(a) && b.type === 'StringLiteral');
     return false;
   };
@@ -179,7 +188,7 @@ const QUIET = /^(?:pino(?:-.*)?|winston|consola|debug|chalk|dayjs(?:\/.*)?|date-
 // Of these, the ones whose error quotes what they were given to read.
 const READS = [[/^superjson$/, /^(?:parse|deserialize)$/], [/^ms$/, /^/], [/^(?:node:)?url$/, /^(?:URL|parse|fileURLToPath)$/]];
 // A schema's error names the fields of what it was given, and some of it.
-const SCHEMA = /^(?:zod(?:\/.*)?|valibot)$/;
+const SCHEMA = /^(?:zod(?:\/.*)?|valibot|yup|joi)$/;
 // What runs a function it is given, or gives back one that does.
 const RUNS = /^(?:retry|try\w*|attempt\w*|memo\w*|once|debounce|throttle|parallel|defer|guard|partial\w*|flow\w*|pipe\w*|compose\w*|promisify|callbackify|start(?:Active)?Span\w*|with\w*|wrap\w*|bind|run)$/;
 // Methods of texts, lists, dates and numbers, which throw nothing worth hiding.
@@ -621,7 +630,13 @@ export function throwsOf(ev, mod, node, wraps = new Set(), named = NOTHING, foll
       if (f.name === 'Object' && method === 'assign') for (const a of n.arguments.slice(1)) for (const q of bare(a).type === 'ObjectExpression' ? bare(a).properties : [{ value: a }]) setOn(null, n, q.key?.name ?? q.key?.value ?? null, q.value ?? q.argument ?? a, m, path, ctx);
       if (n.type === 'NewExpression' && BUILT_IN.test(f.name) && n.arguments.some((a) => carries(a, ctx.held))) out.lost.add('another text');
       if (BUILT_IN.test(f.name) && f.name !== 'Object') made(null, n, m, path, ctx);
-      if (f.name === 'Promise' && /^(?:all|allSettled|any|race|resolve)$/.test(method ?? '')) return;
+      if (f.name === 'Promise' && /^(?:all|allSettled|any|race|resolve)$/.test(method ?? '')) {
+        // Promise.all([asked, begun()]), where asked was begun before the try block.
+        const [of] = n.arguments.map(bare);
+        const each = of?.type === 'ArrayExpression' ? of.elements.filter(Boolean).map((q) => (q.type === 'SpreadElement' ? q.argument : q)) : of ? [of] : [];
+        if (method !== 'allSettled' && !each.every((q) => begun(q) || here(q, path))) out.lost.add('what is waited for');
+        return;
+      }
       if (QUOTES.test(f.name)) { if (!/^(?:stringify|canParse|createObjectURL|revokeObjectURL|asIntN|asUintN)$/.test(method ?? '')) parses(f.name, n.arguments, m, path, ctx); } else if (PARSES.test(f.name)) { if (n.arguments.some((a) => whose(a, m, path, ctx).has('caller'))) out.reads = true; } else if (!TOTAL.test(f.name)) asks(f.name, method);
       return;
     }
@@ -637,7 +652,7 @@ export function throwsOf(ev, mod, node, wraps = new Set(), named = NOTHING, foll
         return;
       }
       if (SCHEMA.test(spec)) {
-        if (/^(?:parse|parseAsync|assert)$/.test(as)) out.parsed.push({ name: 'a schema', node: n, from: new Set((spec === 'valibot' ? n.arguments.slice(1) : n.arguments).flatMap((a) => [...whose(a, m, path, ctx)])) });
+        if (/^(?:parse|parseAsync|assert)$/.test(as) || /^(?:yup|joi)$/.test(spec) && /^(?:validate(?:Sync|Async)?|cast|attempt)$/.test(as)) out.parsed.push({ name: 'a schema', node: n, from: new Set((spec === 'valibot' ? n.arguments.slice(1) : n.arguments).flatMap((a) => [...whose(a, m, path, ctx)])) });
         // What a refinement of the project's own does runs in there too.
         if (/parse|^assert$/i.test(as)) for (const g of functionsOf(f, n.arguments.map((a) => value(a, m, path)))) enter(g, { held: new Set(), from: new Map() });
         return;
@@ -646,6 +661,7 @@ export function throwsOf(ev, mod, node, wraps = new Set(), named = NOTHING, foll
       if (made2) { for (const g of made2) if (g?.k === 'fn') enter(g, { held: new Set(), from: new Map() }); else out.lost.add(as); }
       if (READS.some(([of, by]) => of.test(spec) && by.test(as))) { parses(/url$/.test(spec) ? 'URL' : 'JSON', n.arguments, m, path, ctx); return; }
       if (QUIET.test(spec) && RUNS.test(as) && n.arguments.some((a) => !isFn(bare(a)) && !/Literal$|^(?:Array|Object)Expression$/.test(bare(a).type) && !['fn', 'c'].includes(value(a, m, path)?.k))) out.lost.add(as);
+      if (FOR_ALL.test(spec) && n.arguments.some((a) => carries(a, ctx.held))) out.lost.add('another text');
       asks(spec, as);
       return;
     }
@@ -731,6 +747,7 @@ export function throwsOf(ev, mod, node, wraps = new Set(), named = NOTHING, foll
   };
   // Whether what is waited for is begun there: const asked = db.query(...);
   // try { await asked } has begun before it.
+  const here = (at, path) => { const n = bare(at); const b = n.type === 'Identifier' && bound(n.name, path); return b?.how === 'var' && !!b.init && path.indexOf(node) >= 0 && b.i > path.indexOf(node); };
   const begun = (at) => { const n = bare(at); return n.type === 'ConditionalExpression' ? begun(n.consequent) && begun(n.alternate) : n.type === 'LogicalExpression' ? begun(n.left) && begun(n.right) : /Call|New|Import|TaggedTemplate|Literal/.test(n.type); };
   const walk = (n, m, path, ctx) => {
     const go = (q) => q && walk(q, m, [...path, q], ctx);
@@ -806,12 +823,21 @@ const INDEX = new WeakMap();
 export function wordsIn(ev) {
   const had = INDEX.get(ev);
   if (had?.size === ev.files.size) return had;
-  const out = { size: ev.files.size, getters: new Set(), codes: new Set(), fields: new Set(), written: false, iterates: false };
+  const out = { size: ev.files.size, getters: new Set(), codes: new Set(), given: new Set(), fields: new Set(), written: false, iterates: false };
   for (const { program } of ev.files.values()) if (program) some(program, (n) => {
     const key = n.key?.name ?? n.key?.value;
     if (n.kind === 'get') out.getters.add(key);
     if (n.computed && isMember(n.key) && /^(?:asyncIterator|iterator)$/.test(nameIn(n.key) ?? '')) out.iterates = true;
     if (['ClassProperty', 'ObjectProperty'].includes(n.type)) { out.fields.add(key); if (bare(n.value)?.type === 'StringLiteral') out.codes.add(bare(n.value).value); }
+    // What an error is given: { code: 'GONE' } in an answer gives none its code.
+    const texts = (at) => some(at, (w) => { if (w.type === 'StringLiteral') out.given.add(w.value); return false; });
+    if (n.type === 'ClassProperty' && n.value || n.type === 'AssignmentExpression' && isMember(n.left)) texts(n.value ?? n.right);
+    if (n.type === 'AssignmentPattern') texts(n.right);
+    if (n.type === 'TSEnumMember' && n.initializer) texts(n.initializer);
+    if (n.type === 'ClassDeclaration' && n.id) out.given.add(n.id.name);
+    if (n.type === 'ThrowStatement' || n.type === 'NewExpression' && !/^(?:Map|Set|Response)$/.test(n.callee.name ?? '')) texts(n);
+    if (isCall(n) && (n.callee.type === 'Identifier' && !/^(?:setCookie|setSignedCookie)$/.test(n.callee.name) || nameIn(bare(n.callee)) === 'assign')) n.arguments.forEach(texts);
+    if (n.type === 'Program') for (const s of n.body) for (const d of (s.declaration ?? s).declarations ?? []) if (bare(d.init)?.type === 'ObjectExpression') texts(d.init);
     if (n.type === 'TSParameterProperty') for (const k of names(n)) out.fields.add(k);
     if (n.type === 'TSEnumMember' && n.initializer?.type === 'StringLiteral') out.codes.add(n.initializer.value);
     if (n.type === 'AssignmentPattern' && n.right.type === 'StringLiteral') out.codes.add(n.right.value);
@@ -958,6 +984,13 @@ export function isListed(program, at, name) {
     if (['IfStatement', 'ConditionalExpression'].includes(n.type) && (next === n.test ? n.test.type === 'BinaryExpression' : one(n.test, next === n.consequent))) return true;
   }
   return false;
+}
+// Whether what fails at an offset is kept there: by a catch clause that throws
+// nothing on, or by .catch().
+export function keptAt(program, at) {
+  const path = pathTo(program, at);
+  return path.some((n, i) => n.type === 'TryStatement' && !!n.handler && path[i + 1] === n.block && !some(n.handler.body, (w) => w.type === 'ThrowStatement')
+    || isCall(n) && nameIn(bare(n.callee)) === 'catch' && path[i + 1] === n.callee && !some(n.arguments[0] ?? n, (w) => w.type === 'ThrowStatement'));
 }
 // The try whose catch clause names what is said at an offset, if one does.
 export function tryAround(program, at, name) {

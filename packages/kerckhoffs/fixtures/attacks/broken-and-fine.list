@@ -10,3 +10,7 @@ unauthenticated-write s-some-boolean-then-bearer | DELETE /banners/:id | some() 
 error-detail s-response-schema-nested | GET /stats | the response schema has no error, and the serializer refuses what does not fit it
 error-detail h-then-notfound | POST /preview | what readBody() gives back is the body the handler reads, and is not sent
 error-detail s-bun-sendtext | GET /ws/rates | what upgradeWebSocket() is given back is a set of events, and an answer in its place is not sent
+error-detail s-response-schema | GET /stats | the response schema has no error, and the serializer refuses what does not fit it
+error-detail h-side-effect-silent | DELETE /exports/:id | an answer of 204 has no body, so none can be sent with it
+error-detail s-side-effect-order | DELETE /projects/:id | an answer of 204 has no body, so none can be sent with it
+error-detail h-openapi-starter | GET /doc | what the function that adds the route gives back is not an answer
