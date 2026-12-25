@@ -1,0 +1,4 @@
+# Copies made by scripts/break-guards.js that stay silent, read by hand, with
+# nothing wrong in them: CHECK APP | METHOD PATH | why.
+unauthenticated-write rta-h-optional-signup | POST /people | an open sign-up that sets the role itself: the token beside it is read and not needed
+unauthenticated-write s-challenge-upstash | POST /otp/verify | the code is used up by the change itself, so taking the proof out took the change out too

@@ -1,0 +1,65 @@
+Found by scripts/break-guards.js: what a check rested on was taken away, and nothing was said.
+@@ shared broken-hono
+{ "name": "broken", "private": true, "type": "module", "dependencies": { "hono": "^4.6.0", "pg": "^8.13.0" } }
+@@ app h-asked-twice-the-second-time-alone | unauthenticated-write
+@@ file package.json = broken-hono
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { Pool } from 'pg'
+const pool = new Pool()
+const app = new Hono<{ Variables: { again: boolean } }>()
+app.delete('/notes/:id', async (c) => {
+  let who: any = null
+  try { who = await c.req.json() } catch { who = null }
+  if (!who && !c.get('again')) return c.json({ error: 'say who you are' }, 402)
+  if (!who) return c.json({ error: 'sign in' }, 401)
+  await pool.query('delete from notes where id = $1', [c.req.param('id')])
+  return c.json({ ok: true })
+})
+export default app
+@@ app h-refused-twice-before-the-change | unauthenticated-write
+@@ file package.json = broken-hono
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { Pool } from 'pg'
+const pool = new Pool()
+const app = new Hono()
+app.put('/plants/:id', async (c) => {
+  const said = c.req.query('as') ? await c.req.json() : null
+  const strict = c.req.header('x-strict') === '1'
+  if (said === null && strict) return c.json({ error: 'nothing sent' }, 400)
+  if (said === null) return c.json({ error: 'nothing sent' }, 422)
+  await pool.query('update plants set name = $1 where id = $2', [String(said.name).slice(0, 80), c.req.param('id')])
+  return c.json({ ok: true })
+})
+export default app
+@@ app h-signs-up-into-any-team | unauthenticated-write, said
+@@ file package.json = broken-hono
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { hash } from 'bcryptjs'
+import { Pool } from 'pg'
+const pool = new Pool()
+const app = new Hono()
+app.post('/register', async (c) => {
+  const { email, password, team } = await c.req.json()
+  await pool.query('INSERT INTO users (email, password_hash, team_id) VALUES ($1, $2, $3)', [String(email), await hash(String(password), 12), team])
+  return c.json({ ok: true }, 201)
+})
+export default app
+@@ app s-signs-up-into-a-new-team | silent, unauthenticated-write
+@@ file package.json = broken-hono
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { hash } from 'bcryptjs'
+import { Pool } from 'pg'
+const pool = new Pool()
+const app = new Hono()
+app.post('/register', async (c) => {
+  const { email, password } = await c.req.json()
+  const id = crypto.randomUUID()
+  await pool.query('INSERT INTO teams (id) VALUES ($1)', [id])
+  await pool.query('INSERT INTO users (email, password_hash, team_id) VALUES ($1, $2, $3)', [String(email), await hash(String(password), 12), id])
+  return c.json({ ok: true }, 201)
+})
+export default app

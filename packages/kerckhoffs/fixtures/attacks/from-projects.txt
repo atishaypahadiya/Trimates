@@ -1513,7 +1513,7 @@ app.put('/me/post', async (c) => {
   return c.json({ ok: true })
 })
 export default app
-@@ app s-18-return-page | silent, read
+@@ app s-18-return-page | silent
 @@ file package.json
 {
   "name": "return-page",
