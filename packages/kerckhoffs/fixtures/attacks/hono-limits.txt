@@ -2011,7 +2011,7 @@ app.post('/api/notes', async (c) => {
   return c.json({ id: m.id })
 })
 export default app
-@@ app s14-ollama | silent
+@@ app s14-ollama | costly-unlimited
 @@ file package.json
 {
  "name": "s14-ollama",
@@ -4422,7 +4422,7 @@ app.post('/api/lessons/done', zValidator('json', z.object({ lesson: z.uuid() }))
   return c.json({ done: true })
 })
 export default app
-@@ app s-local-openai | silent
+@@ app s-local-openai | costly-unlimited
 @@ file package.json
 {
   "name": "s-local-openai",

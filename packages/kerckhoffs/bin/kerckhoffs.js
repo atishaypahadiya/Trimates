@@ -325,7 +325,7 @@ async function readDatabase(root, raw, target, { brief, only, resolver }) {
 function runChecks(root, { only, modules, findings, incomplete, run, started }) {
   for (const c of only ? modules.filter((x) => namesOf(x).some((n) => only.includes(n))) : modules) {
     let r;
-    try { r = c.run(root, { started }); } catch (e) {
+    try { r = c.run(root, { started, only }); } catch (e) {
       incomplete.push(`${namesOf(c).join('+')}: stopped by an error outside any one file, so nothing it would have found is reported (${describe(e)})`);
       continue;
     }

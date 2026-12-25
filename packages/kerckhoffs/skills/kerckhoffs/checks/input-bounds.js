@@ -16,13 +16,16 @@
 // and the rule asks for both. A database check constraint is a second
 // line, not the server-side check the rule asks for.
 
+import { readFileSync } from 'node:fs';
+import { join, posix } from 'node:path';
 import { notReadFindings } from '../lib/route-frameworks.js';
 import { jsFiles, readJs, routesIn } from '../lib/routes.js';
 import { closing, parts, isName, isPunct, flat } from '../lib/js.js';
 import { bodyIn } from '../lib/body.js';
 import { perFile } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
-import { judgeApps, opaque, operations, place, find } from '../lib/app/judge.js';
+import { dataOp, judgeApps, opaque, operations, place, find } from '../lib/app/judge.js';
+import { namedBy, takers } from '../lib/app/hosts.js';
 import { apps, schemaUse } from '../lib/app/index.js';
 import { projectOf } from '../lib/refs.js';
 import { schemaOf, writtenAs } from '../lib/app/schema.js';
@@ -31,7 +34,7 @@ import { oneServer, ofBinding } from '../lib/app/left.js';
 import { kept, quiet, restsOn } from '../lib/app/quiet.js';
 import { UNDEF, alts, settled, unfold } from '../lib/app/values.js';
 import { checked } from '../lib/extension.js';
-import { frameworkAt, weigh } from '../lib/app/weigh.js';
+import { frameworkAt, servesOtherwise, weigh } from '../lib/app/weigh.js';
 
 export const CHECK = 'input-bounds';
 const BOUNDED = /^(?:quantity|qty|count|amount|price|tip|discount|seats|units|credits|points|days|nights|guests|percent|percentage)(?:_?cents|Cents)?$|^(?:amount|price|tip|total)_?cents$|Cents$/i;
@@ -140,6 +143,95 @@ function schemaFields(tokens, more = false) {
   return out;
 }
 
+const READS = /pars|decode|encode|valid|assert|^(?:is|check|cast|run)$/i;
+// Whether nothing in the project hands a request to the schema declared above
+// token `at`: only its type is taken, an answer is described with it, or a
+// schema of which the same holds is made of it. Anything not known for one of
+// these is a use.
+function onlyDescribes(root, file, tokens, at, met = new Set()) {
+  const name = heldIn(tokens, at)?.name;
+  if (!name) return false;
+  if (met.has(name)) return true;
+  met.add(name);
+  const places = new Set([...file.replace(/\.\w+$/, '').split('/'), 'index', '.', '..', '']);
+  for (const other of jsFiles(root)) {
+    let read = null;
+    try { read = readJs(root, other, []); } catch {}
+    // One that is too odd to read may still be seen not to name it.
+    if (!read) { let raw; try { raw = readFileSync(join(root, other), 'utf8'); } catch { return false; } if (raw.includes(name) || /\*\s*as\b/.test(raw)) return false; continue; }
+    const { text, tokens: ts } = read;
+    // import * as all from './types': gone through by its keys, it may be used
+    // without its name.
+    for (const [, how, as, spec] of text.matchAll(/(\bimport|\bexport)\s*\*\s*as\s+(\w+)\s+from\s*['"]([^'"]*)['"]/g)) if (places.has(spec.split('/').at(-1).replace(/\.\w+$/, '')) && (how === 'export' || ts.some((t, i) => isName(t, as) && !isPunct(ts[i + 1], '.') && !isName(ts[i - 1], 'as')))) return false;
+    if (!text.includes(name)) continue;
+    for (let i = 0; i < ts.length; i++) {
+      if (!isName(ts[i], name) || isName(ts[i - 1], 'typeof')) continue;
+      if (isName(ts[i - 1], 'const') && isPunct(ts[i + 1], '=')) continue;
+      if (listed(ts, i)) { if (isName(ts[i + 1], 'as')) return false; continue; }
+      if (answered(ts, i) && !readsAnswer(root)) continue;
+      const by = heldIn(ts, i);
+      if (!by || !(isName(ts[by.from], 'z') || by.from === i) || ts.slice(by.from, by.to).some((t, n) => t.type === 'name' && isPunct(ts[by.from + n + 1], '(') && (READS.test(t.value) || !isPunct(ts[by.from + n - 1], '.')))) return false;
+      if (!onlyDescribes(root, other, ts, i, met)) return false;
+    }
+  }
+  return true;
+}
+// const shapes = { response: orderSchema }, and then shapes.response.parse(body).
+const answersRead = new Map();
+function readsAnswer(root) {
+  if (!answersRead.has(root)) answersRead.set(root, jsFiles(root).some((f) => { try { return /\bresponses?\b(?:\s*(?:\??\.\s*\w+|\[[^\]]*\]))?\s*\??\.\s*(?:safe)?(?:parse|decode|validate)\w*\s*\(/i.test(readFileSync(join(root, f), 'utf8')); } catch { return true; } }));
+  return answersRead.get(root);
+}
+// const orderSchema = z.object({ ... }), at the top of its file, around index i.
+function heldIn(tokens, i) {
+  let from = i;
+  for (let deep = 0; from > 0; from--) {
+    const t = tokens[from];
+    if (isPunct(t, ')') || isPunct(t, '}') || isPunct(t, ']')) deep++;
+    else if (isPunct(t, '(') || isPunct(t, '{') || isPunct(t, '[')) deep--;
+    else if (deep <= 0 && t.type === 'name' && ['const', 'let', 'var', 'return', 'function', 'class'].includes(t.value)) break;
+  }
+  if (!isName(tokens[from], 'const') || tokens[from + 1]?.type !== 'name' || !isPunct(tokens[from + 2], '=')) return null;
+  let to = from + 3;
+  for (; to < tokens.length; to++) {
+    if (isPunct(tokens[to], '(') || isPunct(tokens[to], '{') || isPunct(tokens[to], '[')) { const c = closing(tokens, to); if (c < 0) return null; to = c; continue; }
+    if (isPunct(tokens[to], ';') || isPunct(tokens[to], ',') || to > from + 3 && tokens[to].type === 'name' && !isPunct(tokens[to - 1], '.')) break;
+  }
+  return to > i ? { name: tokens[from + 1].value, from: from + 3, to } : null;
+}
+// import { orderSchema } from, export { orderSchema }
+function listed(tokens, i) {
+  let k = i;
+  while (k > 0 && (tokens[k].type === 'name' && !['import', 'export'].includes(tokens[k].value) || isPunct(tokens[k], ','))) k--;
+  return isPunct(tokens[k], '{') && (isName(tokens[k - 1], 'import') || isName(tokens[k - 1], 'export') || isName(tokens[k - 1], 'type'));
+}
+// response: { 200: z.array(orderSchema) }. Under that name { response:
+// orderSchema.parse(body) } and { response: read(orderSchema, body) } are uses:
+// only what makes a schema, or a description of one, may stand around it.
+const DESCRIBES = /^(?:resolver|describe\w*|json(?:Content|Response)\w*|zodToJsonSchema|toJSONSchema|\$?ref)$/;
+const SCHEMA_ROOT = /^(?:z|v|t|s|yup|joi|type)$/i;
+function answered(tokens, i) {
+  for (let k = i + 1; isPunct(tokens[k], '.') && tokens[k + 1]?.type === 'name'; ) {
+    if (!isPunct(tokens[k + 2], '(')) { k += 2; continue; }
+    if (READS.test(tokens[k + 1].value)) return false;
+    const c = closing(tokens, k + 2);
+    if (c < 0) return false;
+    k = c + 1;
+  }
+  for (let k = i, deep = 0; k > 0; k--) {
+    const t = tokens[k];
+    if (isPunct(t, ')') || isPunct(t, '}') || isPunct(t, ']')) { deep++; continue; }
+    const opens = isPunct(t, '(') || isPunct(t, '{') || isPunct(t, '[');
+    if (opens && deep) { deep--; continue; }
+    if (deep || !opens && k !== i) continue;
+    let b = k - 1;
+    while (tokens[b]?.type === 'name' || isPunct(tokens[b], '.')) b--;
+    if (opens && isPunct(t, '(') && b < k - 1 && (READS.test(tokens[k - 1].value ?? '') || !SCHEMA_ROOT.test(tokens[b + 1].value ?? '') && !DESCRIBES.test(tokens[k - 1].value ?? ''))) return false;
+    if (isPunct(tokens[b], ':') && ['response', 'responses'].includes(tokens[b - 1]?.value)) return true;
+  }
+  return false;
+}
+
 // The first if before index `before` whose condition reads the value v
 // (its local name, or req.body.<field>): a token, or null.
 function partialCheck(tokens, from, before, v, req) {
@@ -186,6 +278,8 @@ function endsOf(v, facts, raw = false) {
     // new Decimal(price).gt(MAX)
     const how = f?.call && f.args?.length === 1 && BIG[f.name];
     if (how && [f.recv, ...f.recv?.args ?? []].some((q) => q && same(settled(q))) && !find(f.args[0], (w) => ['body', 'query'].includes(w.src?.in) && !w.verified, opaque)) got[(how === 'less') === t ? 'upper' : 'lower'] = true;
+    // dec(amount).isPositive()
+    if (f?.call && !f.args?.length && [f.recv, ...f.recv?.args ?? []].some((q) => q && same(settled(q))) && (f.name === 'isPositive' && t || /^isNeg(?:ative)?$/.test(f.name) && !t)) got.lower = true;
     if (t && (f?.name === 'inRange' || /^lodash[./-](?:es\/)?inRange$/i.test(f?.ext?.spec ?? '')) && f.args?.length === 3 && same(f.args[0]) && !f.args.slice(1).some((q) => find(q, (w) => ['body', 'query'].includes(w.src?.in) && !w.verified, opaque))) got.lower = got.upper = true;
     if (t && ['includes', 'has'].includes(f?.name) && f.args?.some(same) && !(f.recv && ofRequest(f.recv))) got.lower = got.upper = true;
     // A few digits and nothing else: no sign, and no more than they hold.
@@ -206,6 +300,8 @@ function endsOf(v, facts, raw = false) {
       if (s?.type === 'number') { got.lower ||= typeof s.min === 'number'; got.upper ||= typeof s.max === 'number' || !!s.max?.v; }
     }
     if (f.eq && f.t && f.eq.some(same) && f.eq.some((q) => q.k === 'c' && typeof q.v !== 'boolean')) got.lower = got.upper = true;
+    // count !== saved.items.length, refused: it is what the server counted itself.
+    if (f.eq && f.t && f.eq.some(same) && f.eq.some((q) => q.k === 'x' && !same(q) && (q.name === 'length' || !!find(q, (w) => !!dataOp(w), () => false)) && !find(q, (w) => ['body', 'query', 'param', 'header'].includes(w.src?.in) && !w.verified, opaque))) got.lower = got.upper = true;
     if (f.v) read(f.v, f.t);
   }
 }
@@ -228,9 +324,9 @@ const TO_NUMBER = /^(?:Number|parseInt|parseFloat|BigInt)$/;
 const numbers = (n) => !!n && typeof n === 'object' && (Array.isArray(n) ? n.some(numbers) : n.type === 'CallExpression' && TO_NUMBER.test(n.callee.name ?? n.callee.property?.name ?? '') || n.type === 'UnaryExpression' && n.operator === '+' || Object.entries(n).some(([k, v]) => k !== 'loc' && numbers(v)));
 const madeNumber = (s) => s?.type === 'string' && !!s.changed && (s.changed.k === 'fn' ? numbers(s.changed.node.body) : TO_NUMBER.test(s.changed.name ?? ''));
 const ended = (s) => typeof s?.min === 'number' && (typeof s?.max === 'number' || !!s?.max?.v);
-const listed = (s, depth = 0) => (s?.type === 'array' && depth < 6 ? listed(schemaOf(s.of), depth + 1) : s);
+const itemsOf = (s, depth = 0) => (s?.type === 'array' && depth < 6 ? itemsOf(schemaOf(s.of), depth + 1) : s);
 // { price: { value } }: a number in it that has not both its ends.
-const looseInside = (s, depth = 0) => depth > 4 || s.open || [...s.fields.values()].some((v) => { const q = listed(schemaOf(v)); return !q.type || q.type === 'number' && !ended(q) || madeNumber(q) || q.type === 'object' && looseInside(q, depth + 1); });
+const looseInside = (s, depth = 0) => depth > 4 || s.open || [...s.fields.values()].some((v) => { const q = itemsOf(schemaOf(v)); return !q.type || q.type === 'number' && !ended(q) || madeNumber(q) || q.type === 'object' && looseInside(q, depth + 1); });
 // The fields met on the way, while the followed routes are gone through.
 let looked = null;
 const one = (k) => (typeof k === 'string' ? k.replace(/ies$/, 'y').replace(/(?<!s)s$/, '') : k);
@@ -248,7 +344,7 @@ function looseIn(value, given, unknown, shown = () => {}) {
   const facts = unfold(given);
   const out = [];
   const test = (w, field, whole) => {
-    const s = listed(whole);
+    const s = itemsOf(whole);
     if (s?.type === 'object' && !looseInside(s)) { shown('bounded', s); return; }
     if (s?.type === 'choice' || s?.type === 'boolean' || s?.type === 'string' && (!madeNumber(s) || DIGITS.test(s.pattern ?? '')) || s?.changed && clamped(s.changed)) { shown('one-of-a-few', s); return; }
     if (w.src.valid && s && !s.type) { unknown(`the schema that checks ${field} could not be read`); return; }
@@ -268,7 +364,7 @@ function looseIn(value, given, unknown, shown = () => {}) {
       for (const q of all) fields(w, q.type === 'object' ? { ...q, fields: new Map([...q.fields].filter(([k]) => !held.has(k))) } : q, depth + 1);
     }
     if (s.type === 'array') fields(w, schemaOf(s.of), depth + 1);
-    if (s.type === 'object') for (const [k, q] of s.fields) { const inner = schemaOf(q); if (counted(k) && (listed(inner).type === 'number' || madeNumber(listed(inner)))) test({ ...w, src: { ...w.src, path: [...w.src.path, k] } }, k, inner); else if (counted(k) && !inner.type) unknown(`the schema that checks ${k} could not be read`); else fields({ ...w, src: { ...w.src, path: [...w.src.path, k] } }, inner, depth + 1); }
+    if (s.type === 'object') for (const [k, q] of s.fields) { const inner = schemaOf(q); if (counted(k) && (itemsOf(inner).type === 'number' || madeNumber(itemsOf(inner)))) test({ ...w, src: { ...w.src, path: [...w.src.path, k] } }, k, inner); else if (counted(k) && !inner.type) unknown(`the schema that checks ${k} could not be read`); else fields({ ...w, src: { ...w.src, path: [...w.src.path, k] } }, inner, depth + 1); }
   };
   const had = new Set();
   const columns = (v, depth) => {
@@ -296,7 +392,7 @@ function looseIn(value, given, unknown, shown = () => {}) {
     const field = ['body', 'query', 'param'].includes(w.src?.in) && !w.src.dropped && (['[]', '*'].includes(last) ? one(w.src.path.at(-2) ?? '') : last);
     if (w.src && !w.src.dropped && w.src.in === 'body' && w.src.valid) fields(w, w.schema, 0);
     if (!field || !counted(field) || cleared.has(w)) return false;
-    const s = listed(w.schema);
+    const s = itemsOf(w.schema);
     if (w.src.valid && s?.type) for (const d of w.deps ?? []) cleared.add(d);
     if (s?.changed && clamped(s.changed)) { shown('one-of-a-few', s); return false; }
     looked?.add(field);
@@ -327,9 +423,28 @@ function madeOften(trace, e) {
   });
 }
 
+// chat.completions.create({ messages }): what is read there is text. How many
+// answers are asked for, and how long, is paid for as much as any quantity.
+const TEXTS = /^(?:messages|input|prompt|system|instructions|metadata|user)$/;
+const askedOf = (a) => { const o = settled(a); return o.k === 'obj' && [...o.props.keys()].some((k) => TEXTS.test(k)) ? { ...o, id: undefined, props: new Map([...o.props].filter(([k]) => !TEXTS.test(k))) } : a; };
+const asksModel = (v) => v.name === 'create' && ['completions', 'messages', 'responses', 'embeddings'].includes(v.recv?.name ?? v.recv?.prop);
+
+// Whether the routes that were followed are all there is to a file: it is in
+// a package of theirs, or in one that no server of another kind takes in, by
+// its name or by its folder.
+const alone = new Map();
+function followedWhole(root, file) {
+  const { projects, used } = apps(root);
+  const dir = projectOf(root, file) ?? '.';
+  if (!used.length || projects.has(dir)) return used.length > 0;
+  const key = `${root}\0${dir}`;
+  if (!alone.has(key)) alone.set(key, ![dir, ...takers(root, dir)].some((d) => !projects.has(d) && servesOtherwise(root, d)) && !namedBy(root, dir).some((d) => !projects.has(d) && servesOtherwise(root, d)));
+  return alone.get(key);
+}
+
 // { views: { increment: body.by } }, stock: row.stock - body.n: a number of the
 // request's, whatever it is called.
-const numeric = (d) => { const q = settled(d); return q.k === 'c' && typeof q.v === 'number' || q.k === 'x' && (listed(q.schema)?.type === 'number' || TO_NUMBER.test(q.name ?? '') && !!q.conv); };
+const numeric = (d) => { const q = settled(d); return q.k === 'c' && typeof q.v === 'number' || q.k === 'x' && (itemsOf(q.schema)?.type === 'number' || TO_NUMBER.test(q.name ?? '') && !!q.conv); };
 const reckoned = (value) => {
   const out = [];
   const sent = (w) => w.k === 'x' && ['body', 'query'].includes(w.src?.in) && w.src.path.length > 0 && !w.src.dropped && !counted(w.src.path.at(-1));
@@ -370,7 +485,7 @@ const used = (trace) => operations(trace).filter(({ e, op }) => op?.write || !op
 const openNumber = (value) => {
   let got = null;
   const see = (s, path, depth) => {
-    const q = listed(s);
+    const q = itemsOf(s);
     if (got || !q || depth > 4) return;
     if (q.type === 'number' && !ended(q)) got = path;
     if (q.type === 'object') for (const [k, v] of q.fields) see(schemaOf(v), k, depth + 1);
@@ -383,7 +498,7 @@ const numbered = (op, facts) => {
   for (const row of op?.rows ?? []) for (const { v: o } of alts(settled(row))) for (const [k, w] of o.k === 'obj' ? o.props : []) {
     const q = settled(w);
     if (!op.numbers?.includes(k) || /_?id$/i.test(k) || q.k !== 'x' || !['body', 'query'].includes(q.src?.in) || !q.src.path.length) continue;
-    const s = listed(q.schema);
+    const s = itemsOf(q.schema);
     const ends = endsOf(q, facts);
     if (!(s && ended(s)) && s?.type !== 'choice' && s?.type !== 'boolean' && !(ends.lower && ends.upper)) return k;
   }
@@ -396,7 +511,7 @@ function judge(r, unknown, schemas, on = REASONS.on(r, unknown)) {
   for (const { e, op } of on.each(all)) {
     const doubts = [];
     const shown = [];
-    const given = op ? op.rows : e.v.args ?? [];
+    const given = op ? op.rows : asksModel(e.v) ? e.v.args.map(askedOf) : e.v.args ?? [];
     const facts = (v) => (r.trace.pushed?.has(v) ? [...e.facts, ...r.trace.pushed.get(v)] : e.facts);
     const found = [...given.flatMap((v) => looseIn(v, facts(v), (why) => doubts.push(why), (key, by) => shown.push([key, by]))), ...madeOften(r.trace, e)];
     const at = (l) => l.v.src.valid && l.v.schema && schemas.has(l.field);
@@ -428,7 +543,7 @@ function survey(root) {
   const loose = new Set();
   const seen = looked = new Set();
   // What only narrows a question counts too: Math.min(days, 90) in a select.
-  for (const r of apps(root).routes) for (const { e, op } of [...used(r.trace), ...operations(r.trace).filter((o) => o.op && !o.op.write)]) for (const v of op ? op.write ? op.rows : op.given : e.v.args ?? []) for (const l of looseIn(v, e.facts, () => loose.add(null))) loose.add(l.field);
+  for (const r of apps(root).routes) for (const { e, op } of [...used(r.trace), ...operations(r.trace).filter((o) => o.op && !o.op.write)]) for (const v of op ? op.write ? op.rows : op.given : asksModel(e.v) ? e.v.args.map(askedOf) : e.v.args ?? []) for (const l of looseIn(v, e.facts, () => loose.add(null))) loose.add(l.field);
   looked = null;
   return { loose, seen };
 }
@@ -458,12 +573,13 @@ export function run(root) {
     const whole = new Set(schemaFields(tokens, true).filter((f) => f.lower && f.upper && f.one).map((f) => f.at));
     for (const f of schemaFields(tokens)) {
       if (f.lower && f.upper || apps(root).used.length && whole.has(f.at)) continue;
-      if (f.nested && apps(root).projects.has(projectOf(root, file) ?? '.')) continue;
+      if (f.nested && followedWhole(root, file)) continue;
       const use = schemaUse(root, file, tokens[f.at].line, f.name);
       if (['tested', 'unused', 'unread'].includes(use)) continue;
       // Held at both ends where it is used, by the handler or by a test of the
       // whole body.
       if (use === 'read') { written ??= survey(root); if (written.seen.has(f.name) && !written.loose.has(f.name) && !written.loose.has(null)) continue; }
+      if (apps(root).used.length && onlyDescribes(root, file, tokens, f.at)) continue;
       schemas.add(f.name);
       const t = tokens[f.at];
       const missing = !f.lower && !f.upper ? 'no lower or upper bound' : !f.lower ? 'no lower bound' : 'no upper bound';

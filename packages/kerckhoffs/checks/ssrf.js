@@ -25,7 +25,8 @@ import { jsFiles, readJs, routesIn } from '../lib/routes.js';
 import { closing, parts, isName, isPunct, flat } from '../lib/js.js';
 import { perFile } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
-import { dataOp, filters, judgeApps, opens, found, opaque, place, find, routedByHost } from '../lib/app/judge.js';
+import { dataOp, filters, judgeApps, opens, found, opaque, place, find } from '../lib/app/judge.js';
+import { routedByHost } from '../lib/app/hosts.js';
 import { alts, any, chain, keepEither, reaches, settled, shape, isStr, unfold } from '../lib/app/values.js';
 import { specOf } from '../lib/app/known.js';
 import { apps } from '../lib/app/index.js';
@@ -194,20 +195,37 @@ const SENT = new Set(['body', 'query', 'param', 'header', 'cookie']);
 const sent = (w) => w.k === 'x' && !w.verified && (SENT.has(w.src?.in) || w.src?.in === 'url' && w.src.path[0] === 'pathname') && w.schema?.type !== 'choice' && w.schema?.type !== 'number';
 const isSent = reaches(sent);
 // One of a list, or a number: nothing behind it is asked where it came from.
-const settledOn = (w) => opaque(w) || !!w.src && ['choice', 'number'].includes(w.schema?.type);
+// iss.replace('accounts', 'oauth2') is still the address that was sent.
+const REWRITES = /^(?:replace|replaceAll|trim|trimStart|trimEnd|toLowerCase|toUpperCase|normalize|concat|slice|substring|at|split|join)$/;
+const settledOn = (w) => opaque(w) && !(REWRITES.test(w.name ?? '') && !!w.recv && !specOf(w)) || !!w.src && ['choice', 'number'].includes(w.schema?.type);
 const forwards = (w) => w.k === 'x' && w.name === 'get' && isStr(w.args?.[0]) && w.args[0].v.toLowerCase() === 'location';
 // The pieces of a text that can say which host it names: up to the first
 // slash after ://, or the whole of one that starts with a hole.
 // A path that begins with a slash, however long the text before it: the
 // request's own, or one of its own with its first part replaced.
 const slashed = (v) => { const p = settled(v); return isStr(p) ? /^\//.test(p.v) : p.k === 'tpl' ? typeof p.parts[0] === 'string' && /^\//.test(p.parts[0]) : p.k === 'any' ? p.alts.every((a) => slashed(a.v)) : p.k === 'x' && (!!p.path || p.src?.in === 'url' && p.src.path[0] === 'pathname' || p.name === 'pathname' && !!p.recv?.url || /^replace(?:All)?$/.test(p.name ?? '') && !!p.recv && slashed(p.recv) && isStr(p.args?.[1]) && /^\//.test(p.args[1].v)); };
-function hostParts(parts, joined = false) {
+// /chain, cut off the path of a route on /chain/*: what is left starts with a
+// slash or is nothing. /chain/ would take the slash with it, and a length says
+// where a path is cut only where the route writes every letter up to there and
+// the path is the one that was routed: /%63hain/x is /chain/x to the router.
+const cutTo = (v, from) => {
+  const p = settled(v);
+  if (p.k === 'any') return p.alts.every((a) => cutTo(a.v, from));
+  const whole = p.recv && settled(p.recv);
+  if (p.k !== 'x' || !whole || !(whole.path || whole.src?.in === 'url' && whole.src.path[0] === 'pathname' || whole.name === 'pathname' && whole.recv?.url)) return false;
+  const [cut, to] = (p.args ?? []).map(settled);
+  const said = isStr(cut) ? cut.v : cut?.k === 're' ? cut.v.match(/^\^((?:\\\/|[\w-])+)$/)?.[1].replace(/\\/g, '') : null;
+  const begins = (text) => /^\/.*[^/]$/.test(text) && from.startsWith(`${text}/`);
+  if (p.name === 'replace') return !!said && isStr(to) && to.v === '' && begins(said);
+  return /^(?:slice|substring)$/.test(p.name ?? '') && !!whole.path && !whole.asSent && cut?.k === 'c' && typeof cut.v === 'number' && !to && !/[:*{]/.test(from.slice(0, cut.v)) && begins(from.slice(0, cut.v));
+};
+function hostParts(parts, joined = false, from = '-') {
   const out = [];
   let seen = '';
   for (const p of parts) {
     if (p === '') continue;
     // `${base}/${id}`, base being '' where it is not set: then it is no address.
-    if (typeof p !== 'string') { if (/^(?:[a-z][a-z0-9+.-]*:\/\/[^/?#\\\0]+|\0)$/i.test(seen) && slashed(p) || seen === '\0/' && !find(out[0], sent, settledOn)) break; out.push(p); seen += '\0'; continue; }
+    if (typeof p !== 'string') { if (/^(?:[a-z][a-z0-9+.-]*:\/\/[^/?#\\\0]+|\0)$/i.test(seen) && (slashed(p) || cutTo(p, from)) || seen === '\0/' && !find(out[0], sent, settledOn)) break; out.push(p); seen += '\0'; continue; }
     seen += p;
     if (/^(?:[a-z\0][a-z0-9+.\0-]*:)?\/\/[^/?#\\]+[/?#\\]/i.test(seen) || (!/^\0/.test(seen) && !/^[a-z][a-z0-9+.-]*:/i.test(seen)) && !(joined && /^\/\0?$/.test(seen)) || /^\0(?:\/(?!\/).|[?#])/.test(seen)) break;
   }
@@ -236,7 +254,7 @@ function leads(to, set, from) {
     if (joined && at.args[0].src?.in === 'url' && at.args[0].src.path[0] === 'pathname' && /^\/?(?:[:*{]|$)/.test(from)) return { v: at.args[0], slug: false };
     if (joined) { const free = alts(at.args[0]).filter(({ v: a }) => !(a.k === 'tpl' && typeof a.parts[0] === 'string' && /^\/[^/\\]/.test(a.parts[0]) || isStr(a))); at = !free.length ? at.args[1] : free.length === 1 ? free[0].v : any(free); }
     else if (at.url && at.args?.length === 1) { const inner = destination(at.args[0]); if (inner) return inner; continue; }
-    for (const part of at.k === 'tpl' ? hostParts(at.parts, joined) : [at]) {
+    for (const part of at.k === 'tpl' ? hostParts(at.parts, joined, from) : [at]) {
       const got = find(part, sent, settledOn);
       if (got && !(got.src.in === 'url' && at.k !== 'tpl')) return { v: got, slug, url: part === at && got === at, whole: at.k === 'tpl' && typeof before(at, part) === 'string' && /:\/\/$/.test(before(at, part)), after: at.k === 'tpl' && typeof before(at, part) === 'string' && /^[a-z][a-z0-9+.-]*:\/\/[^/]+$/i.test(before(at, part)), path: part.name === 'pathname' && at.k === 'tpl' && at.parts[0] !== part };
       const next = find(part, forwards);

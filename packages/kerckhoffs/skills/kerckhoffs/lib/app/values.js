@@ -50,7 +50,10 @@ export const nat = (name, call, props) => ({ k: 'nat', name, call, ...props });
 // things can be told from what it was given.
 let clock = 0;
 export const now = () => clock;
-export const born = (o) => { o.born = ++clock; return o; };
+// A file first read while a request is followed stood there before it came.
+let before = null;
+export const standing = (at) => { const was = before; before = at; return was; };
+export const born = (o) => { ++clock; o.born = before ?? clock; return o; };
 export const obj = (entries = [], more) => born({ k: 'obj', props: born(new Map(entries)), spread: [], ...more });
 // A list the project builds is kept whole up to here, like a text (LONGEST).
 const MOST = 10_000;
@@ -335,6 +338,15 @@ export function language(re) {
   const whole = row();
   return whole && i === re.length ? whole.map((p) => ({ s: p.s, open: !!p.open || !p.end })) : null;
 }
+// A mark no pattern of a project's holds, in place of a whole segment: what
+// [^/]+ takes it for, it takes any other segment for too. Nothing else in the
+// pattern may take it, for one character says nothing of the rest.
+const SEGMENT = '\uE000';
+function holdsForAny(v, re, flags) {
+  const own = re.replaceAll('[^/]+', SEGMENT).replaceAll('[^\\/]+', SEGMENT);
+  if (!own.includes(SEGMENT) || re.includes(SEGMENT) || !quick(re, 1) || /\[\^|\\[WSDPpBbkux]|\(\?[=!<]|\{|\uE000[?*+]/.test(own) || own.replace(/\\./g, '').includes('.')) return false;
+  try { return new RegExp(own.replaceAll(SEGMENT, `(?:${SEGMENT}|[^/${SEGMENT}]+)`), flags.replace(/[gy]/g, '')).test(v.parts.map((p) => (typeof p === 'string' ? p : SEGMENT)).join('')); } catch { return false; }
+}
 // Whether a text with holes can be one a pattern matches, where that can be
 // told: false or null.
 export function matching(v, { v: re, flags = '' }) {
@@ -345,6 +357,7 @@ export function matching(v, { v: re, flags = '' }) {
   // /^\/api\//: a beginning, and this text has it.
   const start = re.match(/^\^((?:\\[/.-]|[\w/-])+)(\(\?:\\?\/\|\$\)|\(\\?\/\|\$\))?$/);
   if (start && head.startsWith(as(start[1].replace(/\\/g, '')) + (start[2] ? '/' : ''))) return true;
+  if (v.segments && holdsForAny(v, re, flags)) return true;
   const list = language(re);
   if (!list) return null;
   return list.some((p) => (p.open ? as(p.s).startsWith(head) || head.startsWith(as(p.s)) : could(at, as(p.s)))) ? null : false;

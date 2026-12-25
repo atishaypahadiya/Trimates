@@ -18,6 +18,7 @@ import { parseText } from '../parse.js';
 import { Modules } from './modules.js';
 import { Evaluator, Spent, Thrown, bare } from './evaluate.js';
 import { adder } from './adds.js';
+import { onCloudflare } from './hosts.js';
 import { loosen, remembered } from './stores.js';
 import { Web, plainSpec } from './web.js';
 import { FastifyModel } from './fastify.js';
@@ -161,7 +162,7 @@ export const otherRouter = (root, file) => { const dir = projectOf(root, file); 
 function spoken(found, file, line, field) {
   const name = new RegExp(`\\b${field.replace(/[^\w]/g, '\\$&')}\\b`);
   const from = posix.basename(file).replace(/\.\w+$/, '');
-  return [...found.ev.files.values()].some((m) => typeof m.text === 'string' && (m.file === file ? name.test(m.text.split('\n').filter((_, i) => i !== line - 1).join('\n')) : (m.text.includes(from) || from === 'index') && name.test(m.text)));
+  return [...found.ev.files.values()].some((m) => typeof m.text === 'string' && (m.file === file ? name.test(m.text.split('\n').filter((l, i) => i !== line - 1 && !/^\s*(?:\/\/|\*|\/\*)/.test(l)).join('\n')) : (m.text.includes(from) || from === 'index') && name.test(m.text)));
 }
 // The schemas of what the routes do anything with: of a field, or of all that
 // a value given on whole may hold.
@@ -222,6 +223,8 @@ function read(root) {
   const used = FRAMEWORKS.filter((f) => own.some((o) => o.frameworks.includes(f)));
   for (const f of used) { const m = f.model(web); m.info = f; web.models.push(m); }
   const ev = new Evaluator(root, modules, web);
+  // Handed over, as known.js is read before hosts.js can be.
+  ev.edge = (file) => onCloudflare(root, file);
   const unread = [];
   const seen = new Set();
   const miss = (framework, u) => { const key = `${u.file}:${u.line}:${u.method ?? ''}:${u.path ?? ''}`; if (!seen.has(key)) { seen.add(key); unread.push({ framework, method: null, path: null, column: 1, ...u }); } };

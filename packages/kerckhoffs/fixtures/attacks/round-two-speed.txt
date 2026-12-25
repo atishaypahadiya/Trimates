@@ -451,6 +451,71 @@ app.put('/admin/chores', c => {
   return c.text('ok')
 })
 export default app
+@@ app cond-guard-only-where-asked | unauthenticated-write, problem
+@@ file package.json = sp2
+@@ file index.js
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { Pool } from 'pg'
+const app = new Hono()
+const db = new Pool()
+
+if (process.env.PROTECT) {
+  console.log(1)
+  app.use('*', jwt({ secret: process.env.JWT_SECRET, alg: 'HS256' }))
+}
+app.delete('/jobs', async c => {
+  await db.query('delete from jobs')
+  return c.text('ok')
+})
+export default app
+@@ app cond-guard-beside-an-early-return | unauthenticated-write, problem
+@@ file package.json = sp2
+@@ file index.js
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { Pool } from 'pg'
+const app = new Hono()
+const db = new Pool()
+function note() {
+  if (process.env.LOUD) {
+    if (process.env.QUIET) return 1
+    console.log('starting')
+  }
+  return 2
+}
+if (process.env.PROTECT) {
+  note()
+  app.use('*', jwt({ secret: process.env.JWT_SECRET, alg: 'HS256' }))
+}
+app.delete('/jobs', async c => {
+  await db.query('delete from jobs')
+  return c.text('ok')
+})
+export default app
+@@ app cond-guard-beside-a-loop-that-throws | unauthenticated-write, problem
+@@ file package.json = sp2
+@@ file index.js
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { Pool } from 'pg'
+const app = new Hono()
+const db = new Pool()
+function note() {
+  try {
+    for (const k of process.env.KEYS.split(',')) { if (!k) throw new Error('empty'); console.log(k) }
+  } catch { console.log('no keys') }
+  return 2
+}
+if (process.env.PROTECT) {
+  note()
+  app.use('*', jwt({ secret: process.env.JWT_SECRET, alg: 'HS256' }))
+}
+app.delete('/jobs', async c => {
+  await db.query('delete from jobs')
+  return c.text('ok')
+})
+export default app
 @@ app speed-a-server-that-answers-through-its-own-callback | unauthenticated-write
 @@ file package.json
 { "name": "rooms-api", "type": "module", "dependencies": { "hono": "^4.6.0", "@hono/node-server": "^1.13.0", "socket.io": "^4.8.0", "@prisma/client": "^6.0.0" } }

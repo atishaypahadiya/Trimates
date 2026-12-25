@@ -997,6 +997,37 @@ app.delete('/plants/:id', async (c) => {
   return c.body(null, 204)
 })
 export default app
+@@ shared tp
+{ "name": "account-api", "type": "module", "dependencies": { "hono": "^4.6.0", "hono-rate-limiter": "^0.4.0", "otplib": "^12.0.0", "@prisma/client": "^6.0.0" } }
+@@ app second-step-code-compared-in-a-loop | auth-rate-limit
+@@ file package.json = tp
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { PrismaClient } from '@prisma/client'
+import { hotp } from 'otplib'
+const app = new Hono()
+const db = new PrismaClient()
+async function good(secret: string, code: string, window = 2) {
+  let now = Date.now()
+  for (let i = 0; i < window; i++) {
+    const want = await hotp.generate(secret, Math.floor(now / 30_000))
+    if (code === want) return true
+    now -= 30_000
+  }
+  return false
+}
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/2fa/disable', async (c) => {
+  const { totpCode } = await c.req.json()
+  const user = await db.user.findUniqueOrThrow({ where: { id: c.get('jwtPayload').sub } })
+  let ok = false
+  if (totpCode) ok = await good(user.totpSecret, totpCode)
+  if (!ok) return c.json({ error: 'code' }, 400)
+  await db.user.update({ where: { id: user.id }, data: { totpSecret: null } })
+  return c.json({ ok: true })
+})
+export default app
 @@ app s-key-refused-before-an-answer-that-waits | silent, unauthenticated-write
 @@ file package.json
 {
@@ -1051,3 +1082,14 @@ app.post('/jars', { schema: { body: { type: 'object', properties: { amount: { ty
   return { ok: true }
 })
 app.listen({ port: 3000 })
+@@ app cut-counted-on-the-address-as-sent | ssrf
+@@ file package.json
+{"name": "gate", "type": "module", "dependencies": {"hono": "^4.6.0"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+const app = new Hono()
+app.get('/chain/*', async (c) => {
+  const res = await fetch(`https://chain.example.com${new URL(c.req.url).pathname.slice(6)}`, { redirect: 'manual' })
+  return c.json({ status: res.status })
+})
+export default app
