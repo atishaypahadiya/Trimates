@@ -942,6 +942,32 @@ app.put('/notes/:id/file', async (c) => {
   return c.json({ ok: true })
 })
 export default app
+@@ app shown-a-profile-that-is-nobodys | silent, object-ownership
+@@ file package.json
+{ "name": "shown-a-profile-that-is-nobodys", "type": "module", "dependencies": { "hono": "^4.6.0", "drizzle-orm": "^0.38.0", "pg": "^8.0.0", "stripe": "^17.0.0", "ioredis": "^5.4.0", "snakecase-keys": "^8.0.0", "@prisma/client": "^6.0.0", "@supabase/supabase-js": "^2.45.0" } }
+@@ file prisma/schema.prisma
+model BuildProfile {
+  id   String @id @default(uuid())
+  name String
+}
+model Preview {
+  id        String       @id @default(uuid())
+  status    String
+  profileId String
+  profile   BuildProfile @relation(fields: [profileId], references: [id])
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.get('/previews/:id', async (c) => {
+  const preview = await prisma.preview.findUnique({ where: { id: c.req.param('id') } })
+  return preview ? c.json(preview) : c.json({ error: 'Not found' }, 404)
+})
+export default app
 @@ app unshown-plan-with-its-price-and-nobody-charged | client-derived-value, said
 @@ file package.json
 { "name": "unshown-plan-with-its-price-and-nobody-charged", "type": "module", "dependencies": { "hono": "^4.6.0", "drizzle-orm": "^0.38.0", "pg": "^8.0.0", "stripe": "^17.0.0", "ioredis": "^5.4.0", "snakecase-keys": "^8.0.0", "@prisma/client": "^6.0.0", "@supabase/supabase-js": "^2.45.0" } }

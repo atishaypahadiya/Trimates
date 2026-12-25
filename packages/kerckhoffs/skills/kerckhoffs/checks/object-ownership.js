@@ -586,6 +586,8 @@ const leaving = (trace, record, from, holds = reaches((w) => w === record, opens
   const mail = args.map(settled).find((a) => a.k === 'obj' && a.props.has('to'));
   if (mail && find(mail.props.get('to'), (w) => ['body', 'query'].includes(w.src?.in))) return [{ ...e, v: { body: mail } }];
   const op = dataOp(e.v);
+  // redis.setex(key, 300, JSON.stringify(rows)): kept in the app's own cache.
+  if (!op && /^(?:ioredis|redis|@upstash\/redis|@vercel\/kv)$/.test(specOf(e.v) ?? '')) return [];
   const text = (v) => !!find(v, (w) => w.k === 'x' && !w.call && readFrom(w, record) && /^(?:body|content|text|html|data|notes?|description|payload|message|markdown)$/i.test(w.name ?? ''), () => false);
   if (op?.write && op.table === dataOp(record)?.table && op.rows.some(callerIn) && op.rows.some(text)) return [{ ...e, v: { body: args[0] } }];
   // stripe.refunds.create({ payment_intent: order.paymentIntentId }): done with it outside.
@@ -974,7 +976,9 @@ function judge(r, on, { of: columnsOf, named: tableNamed, everywhere, groups: pa
     // The owner of the whole install, or of one team in it.
     if (ownerRole(e.facts) && !owned.founders) { on.unsure('only a caller whose role is owner or admin gets here, and whether that is of everything or of one team could not be told'); continue; }
     let later = null;
-    if (cols && !cols.some((c) => OWNER.test(c) || GROUP.test(c) || OWNS.test(c)) && !people && !owned.asked.has(op.table) && !(op.write && cols.some((c) => SELLS.test(c) && (owned.has(op.table) || !/^host/i.test(c))))) {
+    // profileId, that the schema points at settings_profiles: no one's.
+    const elsewhere = (c) => { const to = declared(op, cols, c).to; return !!to && !PEOPLE.test(to.toLowerCase()) && !PEOPLE.test(tableName(to)) && !teamOf(`${tableName(to)}_id`) && !GROUP.test(`${tableName(to)}_id`); };
+    if (cols && !cols.some((c) => (OWNER.test(c) || GROUP.test(c) || OWNS.test(c)) && !elsewhere(c)) && !people && !owned.asked.has(op.table) && !(op.write && cols.some((c) => SELLS.test(c) && (owned.has(op.table) || !/^host/i.test(c))))) {
       const by = cols.through?.() ?? cols.find((c) => { const m = c.match(/^(\w+?)_?[iI]d$/); return !!m && [...owned.asked].some((t) => t === m[1].toLowerCase() || t === `${m[1].toLowerCase()}s`); })
         // A host is whoever invites, or a machine.
         ?? (op.write ? cols.find((c) => SELLS.test(c)) : null) ?? mayBelong(cols, op, op.table, tableNamed) ?? cols.find((c) => NAMES_WHOM.test(c));

@@ -109,10 +109,10 @@ export const PAYMENTS = /stripe|paypal|razorpay|paystack|mollie|adyen|square|lem
 export const KEEPS_NO_ROW = /^(?:@aws-sdk\/(?:client-s3|client-ses(?:v2)?|client-sns|lib-storage|s3-request-presigner)|@google-cloud\/storage|@vercel\/blob|minio|cloudinary|nodemailer|resend|postmark|@sendgrid\/.*|mailgun(?:[-.].*)?|@getbrevo\/.*|twilio|web-push|expo-server-sdk|@slack\/(?:web-api|webhook)|ssh2)$/;
 
 // Packages that reach nothing a rule here asks about.
-export const HARMLESS = /^(?:pino(?:-.*)?|winston|consola|debug|chalk|dayjs|date-fns(?:\/.*)?|luxon|moment|lodash(?:[-./].*)?|es-toolkit(?:\/.*)?|radash|remeda|ramda|nanoid(?:\/.*)?|uuid|ulid(?:x)?|@paralleldrive\/cuid2|ms|qs|mime(?:-types)?|escape-html|he|validator(?:\/.*)?|is-[\w-]+|zod(?:\/.*)?|valibot|superjson|clsx|@opentelemetry\/.*|@sentry\/.*|posthog-node|node:(?:path|util|url|os|perf_hooks|async_hooks|events|process|module|timers(?:\/promises)?)|path|util|url|os|events)$/;
+export const HARMLESS = /^(?:pino(?:-.*)?|winston|consola|debug|chalk|dayjs|date-fns(?:\/.*)?|luxon|moment|lodash(?:[-./].*)?|es-toolkit(?:\/.*)?|radashi?|remeda|ramda|nanoid(?:\/.*)?|uuid|ulid(?:x)?|@paralleldrive\/cuid2|ms|qs|mime(?:-types)?|escape-html|he|validator(?:\/.*)?|is-[\w-]+|zod(?:\/.*)?|valibot|superjson|clsx|@opentelemetry\/.*|@sentry\/.*|posthog-node|node:(?:path|util|url|os|perf_hooks|async_hooks|events|process|module|timers(?:\/promises)?)|path|util|url|os|events)$/;
 
 // Packages that only work a value out from what they are given.
-export const WORKS_OUT = /^(?:decimal\.js(?:-light)?|big\.js|bignumber\.js|currency\.js|dinero\.js|@dinero\.js\/.*|mathjs|lodash(?:[-./].*)?|es-toolkit(?:\/.*)?|remeda|ramda|radash|underscore)$/;
+export const WORKS_OUT = /^(?:decimal\.js(?:-light)?|big\.js|bignumber\.js|currency\.js|dinero\.js|@dinero\.js\/.*|mathjs|lodash(?:[-./].*)?|es-toolkit(?:\/.*)?|remeda|ramda|radashi?|underscore)$/;
 const pass = (name) => nat(name, (ev, [, next], node) => (next ? ev.call(next, [], node) : UNDEF), { mw: name });
 const passes = (...names) => Object.fromEntries(names.map((n) => [n, () => pass(n)]));
 // Middleware that leaves something for the handlers after it.
