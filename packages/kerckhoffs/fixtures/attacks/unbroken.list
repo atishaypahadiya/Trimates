@@ -37,8 +37,10 @@ mass-assignment s-mass-override-after | PATCH /api/me | pickFields() is given th
 mass-assignment s-owner-then-valid-body | PUT /devices | three fields, each named
 mass-assignment s-ws-origin | GET /term | the statement names one column, on a socket
 mass-assignment s08-customerror | POST /api/ask | a number that is counted up is kept
+mass-assignment shown-as-a-doubt-totals-gone-over-after-the-answer | POST /tickets/:id/payment | no body is read, and the one field is worked out from the row
 mass-assignment shown-booking-written-back-for-them | POST /bookings/:id/move | the fields are set one by one before flush(), which is given nothing
 mass-assignment shown-one-field-of-the-hash | PATCH /me | the field is named beside its value
+mass-assignment unshown-total-gone-over-for-the-one-named | POST /tickets/:id/payment | no body is read, and the one field is worked out from the row
 object-ownership h-flow-amount-paid-zero | POST /invoices/:id/complete | the row was found by its owner before
 object-ownership h-one-job-at-a-time | POST /images | the job was made for the caller just before
 object-ownership h-price-generator | POST /orders | the order was made for the caller just before
