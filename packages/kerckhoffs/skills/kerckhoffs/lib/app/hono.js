@@ -618,6 +618,8 @@ export class HonoModel {
     c.core = core;
     this.web.coversRoute = (p) => covers(p, route.path);
     this.web.pathname = pathOf(route.path, (n) => this.param(ev, c, n));
+    // Each :name of such a path is one whole segment, and never empty.
+    if (this.web.pathname?.k === 'tpl' && /^(?:\/(?::\w+|[\w.~-]*))+$/.test(route.path)) this.web.pathname = { ...this.web.pathname, id: undefined, segments: true };
     this.web.ownPath = !!core.getPath;
     ev.facts = start;
     const seen = new Map();

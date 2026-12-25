@@ -329,6 +329,15 @@ export function language(re) {
 }
 // Whether a text with holes can be one a pattern matches, where that can be
 // told: false or null.
+// A mark no pattern of a project's holds, in place of a whole segment: what
+// [^/]+ takes it for, it takes any other segment for too. Nothing else in the
+// pattern may take it, for one character says nothing of the rest.
+const SEGMENT = '\uE000';
+function holdsForAny(v, re, flags) {
+  const own = re.replaceAll('[^/]+', SEGMENT).replaceAll('[^\\/]+', SEGMENT);
+  if (!own.includes(SEGMENT) || re.includes(SEGMENT) || !quick(re, 1) || /\[\^|\\[WSDPpBbkux]|\(\?[=!<]|\{|\uE000[?*+]/.test(own) || own.replace(/\\./g, '').includes('.')) return false;
+  try { return new RegExp(own.replaceAll(SEGMENT, `(?:${SEGMENT}|[^/${SEGMENT}]+)`), flags.replace(/[gy]/g, '')).test(v.parts.map((p) => (typeof p === 'string' ? p : SEGMENT)).join('')); } catch { return false; }
+}
 export function matching(v, { v: re, flags = '' }) {
   if (v.k !== 'tpl' || typeof v.parts[0] !== 'string' || /[^giuyd]/.test(flags)) return null;
   const as = flags.includes('i') ? (s) => s.toLowerCase() : (s) => s;
@@ -337,6 +346,7 @@ export function matching(v, { v: re, flags = '' }) {
   // /^\/api\//: a beginning, and this text has it.
   const start = re.match(/^\^((?:\\[/.-]|[\w/-])+)(\(\?:\\?\/\|\$\)|\(\\?\/\|\$\))?$/);
   if (start && head.startsWith(as(start[1].replace(/\\/g, '')) + (start[2] ? '/' : ''))) return true;
+  if (v.segments && holdsForAny(v, re, flags)) return true;
   const list = language(re);
   if (!list) return null;
   return list.some((p) => (p.open ? as(p.s).startsWith(head) || head.startsWith(as(p.s)) : could(at, as(p.s)))) ? null : false;

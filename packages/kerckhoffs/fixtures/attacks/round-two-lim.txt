@@ -1129,3 +1129,143 @@ export const careful: MiddlewareHandler = async (c, next) => {
   if (c.req.header('x-audit') === 'yes') return next()
   return limit(c, next)
 }
+@@ app mail-once-by-a-client-kept-on-global | silent
+@@ file package.json
+{ "name": "bookings-api", "type": "module", "dependencies": { "hono": "^4.6.0", "@prisma/client": "^6.0.0", "resend": "^4.0.0" } }
+@@ file src/db.ts
+import { PrismaClient } from '@prisma/client'
+const kept = globalThis as unknown as { db?: PrismaClient }
+export const db = kept.db ?? new PrismaClient()
+if (process.env.NODE_ENV !== 'production') kept.db = db
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { Resend } from 'resend'
+import { db } from './db'
+const app = new Hono()
+const resend = new Resend(process.env.RESEND_API_KEY)
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/bookings/:id/confirm', async (c) => {
+  const row = await db.booking.findFirst({ where: { id: c.req.param('id'), ownerId: c.get('jwtPayload').sub } })
+  if (!row) return c.json({ error: 'none' }, 404)
+  const moved = await db.booking.updateMany({ where: { id: row.id, status: 'PENDING' }, data: { status: 'CONFIRMED' } })
+  if (moved.count === 0) return c.json({ error: 'state' }, 409)
+  await resend.emails.send({ from: 'a@example.com', to: row.email, subject: 'Confirmed', text: 'See you' })
+  return c.json({ ok: true })
+})
+export default app
+@@ app mail-again-by-a-client-kept-on-global | costly-unlimited
+@@ file package.json
+{ "name": "bookings-api", "type": "module", "dependencies": { "hono": "^4.6.0", "@prisma/client": "^6.0.0", "resend": "^4.0.0" } }
+@@ file src/db.ts
+import { PrismaClient } from '@prisma/client'
+const kept = globalThis as unknown as { db?: PrismaClient }
+export const db = kept.db ?? new PrismaClient()
+if (process.env.NODE_ENV !== 'production') kept.db = db
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { Resend } from 'resend'
+import { db } from './db'
+const app = new Hono()
+const resend = new Resend(process.env.RESEND_API_KEY)
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/bookings/:id/confirm', async (c) => {
+  const row = await db.booking.findFirst({ where: { id: c.req.param('id'), ownerId: c.get('jwtPayload').sub } })
+  if (!row) return c.json({ error: 'none' }, 404)
+  const moved = await db.booking.updateMany({ where: { id: row.id }, data: { status: 'CONFIRMED' } })
+  if (moved.count === 0) return c.json({ error: 'state' }, 409)
+  await resend.emails.send({ from: 'a@example.com', to: row.email, subject: 'Confirmed', text: 'See you' })
+  return c.json({ ok: true })
+})
+export default app
+@@ app path-held-to-its-one-segment | silent
+@@ file package.json
+{ "name": "small-chat", "type": "module", "dependencies": { "hono": "^4.6.0", "openai": "^6.0.0", "hono-rate-limiter": "^0.4.0" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import OpenAI from 'openai'
+import { rateLimiter } from 'hono-rate-limiter'
+import { getConnInfo } from '@hono/node-server/conninfo'
+const app = new Hono()
+const ai = new OpenAI()
+const slow = rateLimiter({ windowMs: 60000, limit: 5, keyGenerator: (c) => getConnInfo(c).remote.address ?? '' })
+const costs = (path: string) => /^\/chats\/[^/]+\/(again|messages)\/?$/.test(path)
+app.use('*', async (c, next) => (costs(c.req.path) ? slow(c, next) : next()))
+app.post('/chats/:id/again', async (c) => {
+  const r = await ai.chat.completions.create({ model: 'gpt-5-mini', max_tokens: 200, messages: [{ role: 'user', content: 'Again: ' + c.req.param('id').slice(0, 80) }] })
+  return c.json({ text: r.choices[0].message.content })
+})
+export default app
+@@ app path-held-to-a-segment-of-digits | costly-unlimited
+@@ file package.json
+{ "name": "small-chat", "type": "module", "dependencies": { "hono": "^4.6.0", "openai": "^6.0.0", "hono-rate-limiter": "^0.4.0" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import OpenAI from 'openai'
+import { rateLimiter } from 'hono-rate-limiter'
+import { getConnInfo } from '@hono/node-server/conninfo'
+const app = new Hono()
+const ai = new OpenAI()
+const slow = rateLimiter({ windowMs: 60000, limit: 5, keyGenerator: (c) => getConnInfo(c).remote.address ?? '' })
+const costs = (path: string) => /^\/chats\/\d+\/again$/.test(path)
+app.use('*', async (c, next) => (costs(c.req.path) ? slow(c, next) : next()))
+app.post('/chats/:id/again', async (c) => {
+  const r = await ai.chat.completions.create({ model: 'gpt-5-mini', max_tokens: 200, messages: [{ role: 'user', content: 'Again: ' + c.req.param('id').slice(0, 80) }] })
+  return c.json({ text: r.choices[0].message.content })
+})
+export default app
+@@ app path-held-to-four-letters | costly-unlimited
+@@ file package.json
+{ "name": "small-chat", "type": "module", "dependencies": { "hono": "^4.6.0", "openai": "^6.0.0", "hono-rate-limiter": "^0.4.0" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import OpenAI from 'openai'
+import { rateLimiter } from 'hono-rate-limiter'
+import { getConnInfo } from '@hono/node-server/conninfo'
+const app = new Hono()
+const ai = new OpenAI()
+const slow = rateLimiter({ windowMs: 60000, limit: 5, keyGenerator: (c) => getConnInfo(c).remote.address ?? '' })
+const costs = (path: string) => /^\/chats\/[^/][^/]..\/again$/.test(path)
+app.use('*', async (c, next) => (costs(c.req.path) ? slow(c, next) : next()))
+app.post('/chats/:id/again', async (c) => {
+  const r = await ai.chat.completions.create({ model: 'gpt-5-mini', max_tokens: 200, messages: [{ role: 'user', content: 'Again: ' + c.req.param('id').slice(0, 80) }] })
+  return c.json({ text: r.choices[0].message.content })
+})
+export default app
+@@ app path-held-to-one-segment-of-many | costly-unlimited
+@@ file package.json
+{ "name": "small-chat", "type": "module", "dependencies": { "hono": "^4.6.0", "openai": "^6.0.0", "hono-rate-limiter": "^0.4.0" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import OpenAI from 'openai'
+import { rateLimiter } from 'hono-rate-limiter'
+import { getConnInfo } from '@hono/node-server/conninfo'
+const app = new Hono()
+const ai = new OpenAI()
+const slow = rateLimiter({ windowMs: 60000, limit: 5, keyGenerator: (c) => getConnInfo(c).remote.address ?? '' })
+const costs = (path: string) => /^\/chats\/[^/]+\/again$/.test(path)
+app.use('*', async (c, next) => (costs(c.req.path) ? slow(c, next) : next()))
+app.post('/chats/:id{.+}/again', async (c) => {
+  const r = await ai.chat.completions.create({ model: 'gpt-5-mini', max_tokens: 200, messages: [{ role: 'user', content: 'Again: ' + c.req.param('id').slice(0, 80) }] })
+  return c.json({ text: r.choices[0].message.content })
+})
+export default app
+@@ app path-held-to-a-segment-or-none | costly-unlimited
+@@ file package.json
+{ "name": "small-chat", "type": "module", "dependencies": { "hono": "^4.6.0", "openai": "^6.0.0", "hono-rate-limiter": "^0.4.0" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import OpenAI from 'openai'
+import { rateLimiter } from 'hono-rate-limiter'
+import { getConnInfo } from '@hono/node-server/conninfo'
+const app = new Hono()
+const ai = new OpenAI()
+const slow = rateLimiter({ windowMs: 60000, limit: 5, keyGenerator: (c) => getConnInfo(c).remote.address ?? '' })
+const costs = (path: string) => /^\/chats\/[^/]+?x\/again$/.test(path)
+app.use('*', async (c, next) => (costs(c.req.path) ? slow(c, next) : next()))
+app.post('/chats/:id/again', async (c) => {
+  const r = await ai.chat.completions.create({ model: 'gpt-5-mini', max_tokens: 200, messages: [{ role: 'user', content: 'Again: ' + c.req.param('id').slice(0, 80) }] })
+  return c.json({ text: r.choices[0].message.content })
+})
+export default app
