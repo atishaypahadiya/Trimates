@@ -2305,7 +2305,7 @@ async function cloth(id: string) {
   await row(`${id}/8`)
   await row(`${id}/9`)
 }
-app.post('/beads/:id', async (c) => {
+app.put('/beads/:id', async (c) => {
   await strand(c.req.param('id'))
   return c.json({ ok: true })
 })
@@ -2358,7 +2358,7 @@ async function cloth(id: string) {
   await row(`${id}/8`)
   await row(`${id}/9`)
 }
-app.post('/beads/:id', async (c) => {
+app.put('/beads/:id', async (c) => {
   await cloth(c.req.param('id'))
   return c.json({ ok: true })
 })
