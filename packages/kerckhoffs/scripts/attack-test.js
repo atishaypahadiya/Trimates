@@ -9,6 +9,7 @@
 // <expected> is the check that must report it, "<check>, problem" as an error or
 // a warning, "<check>, by hand" as something to look at and no more; "<check>, not
 // judged" when the most that can truly be said is that the route was not judged;
+// "<check>, said" when either will do, and only silence is wrong;
 // "<check>, <check>" where both must; "silent"
 // for no finding of any check here, "silent, <check>" for none of that one, or
 // "silent, read" for none and nothing left unjudged.
@@ -60,7 +61,7 @@ function run({ name, want, files }, dir) {
   const open = new Set(findings.filter((f) => f.kerckhoffs?.notJudged).map((f) => f.check));
   const [check, more] = want.split(', ');
   const levels = new Set(findings.filter((f) => f.check === check && !f.kerckhoffs?.notJudged).map((f) => (f.severity === 'info' ? 'by hand' : 'problem')));
-  const as = { problem: () => levels.has('problem'), 'by hand': () => levels.has('by hand') && !levels.has('problem'), 'not judged': () => open.has(check) && !real.has(check) };
+  const as = { problem: () => levels.has('problem'), 'by hand': () => levels.has('by hand') && !levels.has('problem'), 'not judged': () => open.has(check) && !real.has(check), said: () => open.has(check) || real.has(check) };
   const holds = check === 'silent' ? more === 'read' ? !real.size && !open.size : !(more ? real.has(more) : real.size) : more ? (as[more] ?? (() => real.has(check) && real.has(more)))() : real.has(check);
   const [stopped] = reason.match(/[\w+-]+: stopped by an error.*/) ?? [];
   if (stopped) return `${name}: ${stopped}`;

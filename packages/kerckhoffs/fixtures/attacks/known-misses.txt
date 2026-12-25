@@ -1095,3 +1095,181 @@ app.post('/jars', { schema: { body: { type: 'object', properties: { amount: { ty
   return { ok: true }
 })
 app.listen({ port: 3000 })
+@@ app path-cleaned-by-hand-and-let-by | unauthenticated-write, not judged
+@@ file package.json
+{ "name": "accounts-api", "type": "module", "dependencies": { "fastify": "^5.0.0", "@prisma/client": "^6.0.0" } }
+@@ file src/index.ts
+import Fastify from 'fastify'
+import { PrismaClient } from '@prisma/client'
+const db = new PrismaClient()
+const app = Fastify()
+function clean(raw: string): string {
+  let path = raw
+  for (let i = 0; i < 3; i += 1) {
+    const next = decodeURIComponent(path)
+    if (next === path) break
+    path = next
+  }
+  const parts: string[] = []
+  for (const part of path.split('?')[0].split('/')) {
+    if (part === '' || part === '.') continue
+    if (part === '..') { parts.pop(); continue }
+    parts.push(part)
+  }
+  return '/' + parts.join('/')
+}
+app.addHook('onRequest', async (request: any, reply: any) => {
+  if (clean(request.url) === '/api/health') return
+  if (request.headers.authorization !== process.env.AUTH_TOKEN) return reply.code(401).send({ error: 'no' })
+})
+app.delete('/api/accounts/:id', async (request: any) => {
+  await db.account.delete({ where: { id: request.params.id } })
+  return { ok: true }
+})
+app.listen({ port: 3000 })
+@@ app path-cut-up-by-hand-and-let-by | unauthenticated-write, not judged
+@@ file package.json
+{ "name": "accounts-api", "type": "module", "dependencies": { "fastify": "^5.0.0", "@prisma/client": "^6.0.0" } }
+@@ file src/index.ts
+import Fastify from 'fastify'
+import { PrismaClient } from '@prisma/client'
+const db = new PrismaClient()
+const app = Fastify()
+function clean(raw: string): string {
+  const parts: string[] = []
+  for (const part of raw.split('/')) {
+    if (part === '' || part === '.') continue
+    if (part === '..') { parts.pop(); continue }
+    parts.push(part)
+  }
+  return '/' + parts.join('/')
+}
+app.addHook('onRequest', async (request: any, reply: any) => {
+  if (clean(request.url) === '/api/health') return
+  if (request.headers.authorization !== process.env.AUTH_TOKEN) return reply.code(401).send({ error: 'no' })
+})
+app.delete('/api/accounts/:id', async (request: any) => {
+  await db.account.delete({ where: { id: request.params.id } })
+  return { ok: true }
+})
+app.listen({ port: 3000 })
+@@ app path-cut-up-in-one-go-and-let-by | unauthenticated-write, not judged
+@@ file package.json
+{ "name": "accounts-api", "type": "module", "dependencies": { "fastify": "^5.0.0", "@prisma/client": "^6.0.0" } }
+@@ file src/index.ts
+import Fastify from 'fastify'
+import { PrismaClient } from '@prisma/client'
+const db = new PrismaClient()
+const app = Fastify()
+function clean(raw: string): string {
+  return '/' + raw.split('/').filter((part) => part !== '').join('/')
+}
+app.addHook('onRequest', async (request: any, reply: any) => {
+  if (clean(request.url) === '/api/health') return
+  if (request.headers.authorization !== process.env.AUTH_TOKEN) return reply.code(401).send({ error: 'no' })
+})
+app.delete('/api/accounts/:id', async (request: any) => {
+  await db.account.delete({ where: { id: request.params.id } })
+  return { ok: true }
+})
+app.listen({ port: 3000 })
+@@ app quiet-axios-error-wrapped | error-detail, problem
+@@ file package.json
+{ "name": "06-axios-error-wrapped", "type": "module", "dependencies": { "hono": "4.13.28", "axios": "1.7.0" } }
+@@ file src/fault.ts
+export class Fault extends Error {
+  constructor(message: string, readonly status: 400 | 500 | 502 = 400) { super(message) }
+}
+@@ file src/index.ts
+import { Hono, type Context } from 'hono'
+import { Fault } from './fault'
+import { load } from './load'
+const app = new Hono()
+app.get('/', (c) => c.text('ok'))
+export async function show(c: Context) {
+  try {
+    return c.json(await load())
+  } catch (error) {
+    if (error instanceof Fault) return c.json({ error: error.message }, error.status)
+    return c.json({ error: 'That did not work' }, 500)
+  }
+}
+export default app
+@@ file src/load.ts
+import axios, { AxiosError } from 'axios'
+import { Fault } from './fault'
+export async function load() {
+  try {
+    return (await axios.get(process.env.RATES_URL!)).data
+  } catch (error) {
+    if (error instanceof AxiosError) throw new Fault(error.message, 502)
+    throw error
+  }
+}
+@@ app quiet-first-of-errors-wrapped | error-detail, problem
+@@ file package.json
+{ "name": "07-first-of-errors-wrapped", "type": "module", "dependencies": { "hono": "4.13.28", "pg": "8.13.0" } }
+@@ file src/fault.ts
+export class Fault extends Error {
+  constructor(message: string, readonly status: 400 | 500 | 502 = 400) { super(message) }
+}
+@@ file src/index.ts
+import { Hono, type Context } from 'hono'
+import { Fault } from './fault'
+import { load } from './load'
+const app = new Hono()
+app.get('/', (c) => c.text('ok'))
+export async function show(c: Context) {
+  try {
+    return c.json(await load())
+  } catch (error) {
+    if (error instanceof Fault) return c.json({ error: error.message }, error.status)
+    return c.json({ error: 'That did not work' }, 500)
+  }
+}
+export default app
+@@ file src/load.ts
+import { Pool } from 'pg'
+import { Fault } from './fault'
+const db = new Pool()
+export async function load() {
+  try {
+    return (await db.query('SELECT id FROM boats LIMIT 20')).rows
+  } catch (error: any) {
+    throw new Fault(error.errors[0].message, 500)
+  }
+}
+@@ app quiet-fault-made-from-an-object | error-detail, problem
+@@ file package.json
+{ "name": "12-fault-made-from-an-object", "type": "module", "dependencies": { "hono": "4.13.28", "pg": "8.13.0" } }
+@@ file src/fault.ts
+export class Fault extends Error {
+  readonly status: 400 | 500
+  constructor({ message, status }: { message: string; status: 400 | 500 }) { super(message); this.status = status }
+}
+@@ file src/index.ts
+import { Hono, type Context } from 'hono'
+import { Fault } from './fault'
+import { load } from './load'
+const app = new Hono()
+app.get('/', (c) => c.text('ok'))
+export async function show(c: Context) {
+  try {
+    return c.json(await load())
+  } catch (error) {
+    if (error instanceof Fault) return c.json({ error: error.message }, error.status)
+    return c.json({ error: 'That did not work' }, 500)
+  }
+}
+export default app
+@@ file src/load.ts
+import { Pool } from 'pg'
+import { Fault } from './fault'
+const db = new Pool()
+export async function load() {
+  try {
+    return (await db.query('SELECT id FROM boats LIMIT 20')).rows
+  } catch (error: any) {
+    throw new Fault({ message: error.message, status: 500 })
+  }
+}
