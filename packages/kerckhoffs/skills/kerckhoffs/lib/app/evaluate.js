@@ -267,6 +267,7 @@ export class Evaluator {
     const thrown = [];
     const depth = this.conds.length;
     const { nest } = this;
+    const within = this.frames.length;
     let stays = false;
     try {
       for (const [i, w] of list.entries()) {
@@ -280,6 +281,7 @@ export class Evaluator {
         try { r = w.run ? w.run() : null; } catch (e) {
           if (!(e instanceof Thrown)) throw e;
           threw = true;
+          this.frames.length = within;
           // What was put into it on this way is undone below.
           if (e.v?.k === 'obj' && e.v.cls) e.v = { ...e.v, props: new Map(e.v.props) };
           thrown.push(e);
@@ -299,7 +301,7 @@ export class Evaluator {
     if (stays) { this.facts = on[0].facts; this.tidy(mark); } else if (on.length) this.join(mark, on);
     else if (done.every((d) => d.threw)) throw thrown[0];
     // What follows runs only when the way that left was not taken.
-    if (label && on.length && done.some((d) => d.r?.done && d.r.done !== 'throw')) { const i = done.findIndex((d) => !d.left); this.conds.push(new Cond(this, { text: label, file: this.file, i, n: list.length, test, sig: sigs[i] })); this.frames.at(-1).pushed++; }
+    if (label && on.length && done.some((d) => d.r?.done && d.r.done !== 'throw')) { const i = done.findIndex((d) => !d.left); this.conds.push(new Cond(this, { text: label, file: this.file, i, n: list.length, test, sig: sigs[i] })); }
     return done;
   }
 
@@ -364,7 +366,7 @@ export class Evaluator {
     try { read = parseFile(this.root, file); } catch (e) { mod.unparsed = describe(e); this.unparsed.set(file, mod.unparsed); mod.done = true; return mod; }
     Object.assign(mod, read);
     const { trace, facts, conds, stack, frames, steps } = this;
-    Object.assign(this, { trace: null, facts: NONE, conds: [], stack: [{ mod, node: read.program }], frames: [{ returns: [], pushed: 0, mark: this.trail.length }], steps: 0 });
+    Object.assign(this, { trace: null, facts: NONE, conds: [], stack: [{ mod, node: read.program }], frames: [{ returns: [], mark: this.trail.length }], steps: 0 });
     const cjs = { k: 'obj', props: new Map([['exports', obj()], ['parent', con(null)]]), spread: [] };
     mod.cjs = cjs;
     mod.env.vars.set('module', { v: cjs });
@@ -708,7 +710,15 @@ export class Evaluator {
     return x({ name: '...rest', deps: [v] });
   }
 
-  loopFrame(extra) { const f = { since: now(), loop: true, mark: this.trail.length, pushed: 0, ...extra }; this.nest++; this.frames.push(f); return f; }
+  // What a function or a loop said of its own ways ends with it, and what its
+  // caller stands on stays: counted, one of the caller's went with those that
+  // ways() had taken back already. A loop that was thrown out of is still here.
+  close(f) {
+    this.frames.length = this.frames.lastIndexOf(f);
+    this.conds.length = Math.min(this.conds.length, f.conds);
+  }
+
+  loopFrame(extra) { const f = { since: now(), loop: true, mark: this.trail.length, conds: this.conds.length, ...extra }; this.nest++; this.frames.push(f); return f; }
 
   // One pass of a loop body, in a scope of its own; break leaves with its
   // state kept, continue ends the pass.
@@ -726,8 +736,7 @@ export class Evaluator {
 
   endLoop(f, start, r) {
     this.nest--;
-    this.frames.pop();
-    while (f.pushed-- > 0) this.conds.pop();
+    this.close(f);
     // break outer; continue outer: it leaves this loop too.
     if (!f.breaks?.length) return r?.done === 'return' || r?.done === 'throw' || r?.label ? r : null;
     const ways = f.breaks.map((b) => ({ writes: b.writes, facts: b.facts }));
@@ -954,7 +963,7 @@ export class Evaluator {
     };
     // While an app is being built the block is what happens; a request can
     // meet either way.
-    if (!this.trace) { try { return final(guarded()); } catch (e) { if (!(e instanceof Thrown)) throw e; } }
+    if (!this.trace) { const within = this.frames.length; try { return final(guarded()); } catch (e) { if (!(e instanceof Thrown)) throw e; this.frames.length = within; } }
     let caught = null;
     const list = [{ run: guarded }, { run: () => {
       caught = this.marks();
@@ -2003,7 +2012,7 @@ export class Evaluator {
     this.ran.add(n);
     this.stack.push({ mod: f.mod, node: n, args, env: f.env });
     const { nest } = this;
-    const frame = { fn: f, returns: [], mark: this.trail.length, pushed: 0, nest };
+    const frame = { fn: f, returns: [], mark: this.trail.length, conds: this.conds.length, nest };
     this.frames.push(frame);
     const facts = this.facts;
     let thrown = null;
@@ -2029,8 +2038,7 @@ export class Evaluator {
     } finally {
       this.nest = nest;
       this.stack.pop();
-      this.frames.pop();
-      while (frame.pushed-- > 0) this.conds.pop();
+      this.close(frame);
     }
     env.over = true;
     // return Promise.reject(e) is a throw, and what a returned promise proved
