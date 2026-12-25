@@ -231,3 +231,227 @@ const most = { points: 10, duration: 60 }
 export const limiter = process.env.REDIS_URL
   ? new RateLimiterRedis({ storeClient: new Redis(process.env.REDIS_URL), ...most })
   : new RateLimiterMemory(most)
+@@ app six-digits-called-a-token | auth-rate-limit, problem
+@@ file package.json
+{"name": "club", "type": "module", "dependencies": {"hono": "^4.6.0", "pg": "^8.0.0", "bcryptjs": "^2.4.3"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { createHash, randomBytes, randomInt } from 'node:crypto'
+import bcrypt from 'bcryptjs'
+import pg from 'pg'
+const db = new pg.Pool()
+const app = new Hono()
+app.post('/reset-password', async (c) => {
+  const { token, password } = await c.req.json<{ token: string, password: string }>()
+  const { rows } = await db.query('select id from members where reset_until > $1 and reset_token = $2', [Date.now(), String(token)])
+  const row = rows[0]
+  if (!row) return c.json({ error: 'invalid' }, 400)
+  await db.query('update members set password_hash = $1, reset_token = null where id = $2', [await bcrypt.hash(password, 12), row.id])
+  return c.json({ ok: true })
+})
+app.post('/members/:id/reset', async (c) => {
+  if (c.req.header('authorization') !== `Bearer ${process.env.DESK_KEY}`) return c.json({ error: 'no' }, 401)
+  const { email } = await c.req.json<{ email: string }>()
+  const token = String(randomInt(100000, 1000000))
+  await db.query('update members set reset_token = $1, reset_until = $2 where email = $3', [token, Date.now() + 9e5, email])
+  return c.json({ token })
+})
+export default app
+@@ app six-digits-called-a-token-by-builder | auth-rate-limit, problem
+@@ file package.json
+{"name": "club", "type": "module", "dependencies": {"hono": "^4.6.0", "bcryptjs": "^2.4.3", "drizzle-orm": "^0.36.0", "postgres": "^3.4.0"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { createHash, randomBytes, randomInt } from 'node:crypto'
+import bcrypt from 'bcryptjs'
+import { and, eq, gt } from 'drizzle-orm'
+import { db } from './db'
+import { members } from './schema'
+const app = new Hono()
+app.post('/reset-password', async (c) => {
+  const { token, password } = await c.req.json<{ token: string, password: string }>()
+  const [row] = await db.select().from(members).where(and(eq(members.resetToken, String(token)), gt(members.resetUntil, Date.now())))
+  if (!row) return c.json({ error: 'invalid' }, 400)
+  await db.update(members).set({ passwordHash: await bcrypt.hash(password, 12), resetToken: null }).where(eq(members.id, row.id))
+  return c.json({ ok: true })
+})
+app.post('/members/:id/reset', async (c) => {
+  if (c.req.header('authorization') !== `Bearer ${process.env.DESK_KEY}`) return c.json({ error: 'no' }, 401)
+  const { email } = await c.req.json<{ email: string }>()
+  const token = Math.floor(100000 + Math.random() * 900000).toString()
+  await db.update(members).set({ resetToken: token, resetUntil: Date.now() + 9e5 }).where(eq(members.email, email))
+  return c.json({ token })
+})
+export default app
+@@ file src/db.ts
+import { drizzle } from 'drizzle-orm/postgres-js'
+import postgres from 'postgres'
+export const db = drizzle(postgres(process.env.DATABASE_URL!))
+@@ file src/schema.ts
+import { bigint, pgTable, text, uuid } from 'drizzle-orm/pg-core'
+export const members = pgTable('members', { id: uuid('id').primaryKey().defaultRandom(), email: text('email').notNull(), passwordHash: text('password_hash'), resetToken: text('reset_token'), resetUntil: bigint('reset_until', { mode: 'number' }) })
+@@ app six-digits-called-a-token-and-hashed | auth-rate-limit, problem
+@@ file package.json
+{"name": "club", "type": "module", "dependencies": {"hono": "^4.6.0", "pg": "^8.0.0", "bcryptjs": "^2.4.3"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { createHash, randomBytes, randomInt } from 'node:crypto'
+import bcrypt from 'bcryptjs'
+import pg from 'pg'
+const db = new pg.Pool()
+const app = new Hono()
+app.post('/reset-password', async (c) => {
+  const { token, password } = await c.req.json<{ token: string, password: string }>()
+  const { rows } = await db.query('select id from members where reset_until > $1 and reset_token = $2', [Date.now(), createHash('sha256').update(String(token)).digest('hex')])
+  const row = rows[0]
+  if (!row) return c.json({ error: 'invalid' }, 400)
+  await db.query('update members set password_hash = $1, reset_token = null where id = $2', [await bcrypt.hash(password, 12), row.id])
+  return c.json({ ok: true })
+})
+app.post('/members/:id/reset', async (c) => {
+  if (c.req.header('authorization') !== `Bearer ${process.env.DESK_KEY}`) return c.json({ error: 'no' }, 401)
+  const { email } = await c.req.json<{ email: string }>()
+  const token = String(randomInt(100000, 1000000))
+  await db.query('update members set reset_token = $1, reset_until = $2 where email = $3', [createHash('sha256').update(token).digest('hex'), Date.now() + 9e5, email])
+  return c.json({ token })
+})
+export default app
+@@ app three-random-bytes-as-a-token | auth-rate-limit, problem
+@@ file package.json
+{"name": "club", "type": "module", "dependencies": {"hono": "^4.6.0", "pg": "^8.0.0", "bcryptjs": "^2.4.3"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { createHash, randomBytes, randomInt } from 'node:crypto'
+import bcrypt from 'bcryptjs'
+import pg from 'pg'
+const db = new pg.Pool()
+const app = new Hono()
+app.post('/reset-password', async (c) => {
+  const { token, password } = await c.req.json<{ token: string, password: string }>()
+  const { rows } = await db.query('select id from members where reset_until > $1 and reset_token = $2', [Date.now(), String(token)])
+  const row = rows[0]
+  if (!row) return c.json({ error: 'invalid' }, 400)
+  await db.query('update members set password_hash = $1, reset_token = null where id = $2', [await bcrypt.hash(password, 12), row.id])
+  return c.json({ ok: true })
+})
+app.post('/members/:id/reset', async (c) => {
+  if (c.req.header('authorization') !== `Bearer ${process.env.DESK_KEY}`) return c.json({ error: 'no' }, 401)
+  const { email } = await c.req.json<{ email: string }>()
+  const token = randomBytes(3).toString('hex')
+  await db.query('update members set reset_token = $1, reset_until = $2 where email = $3', [token, Date.now() + 9e5, email])
+  return c.json({ token })
+})
+export default app
+@@ app six-digits-called-a-token-and-limited | silent, read
+@@ file package.json
+{"name": "club", "type": "module", "dependencies": {"hono": "^4.6.0", "pg": "^8.0.0", "bcryptjs": "^2.4.3", "hono-rate-limiter": "^0.4.0", "@hono/node-server": "^1.13.0"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { createHash, randomBytes, randomInt } from 'node:crypto'
+import bcrypt from 'bcryptjs'
+import pg from 'pg'
+const db = new pg.Pool()
+import { rateLimiter } from 'hono-rate-limiter'
+import { getConnInfo } from '@hono/node-server/conninfo'
+const app = new Hono()
+app.post('/reset-password', rateLimiter({ windowMs: 900_000, limit: 5, keyGenerator: (c) => getConnInfo(c).remote.address ?? '' }), async (c) => {
+  const { token, password } = await c.req.json<{ token: string, password: string }>()
+  const { rows } = await db.query('select id from members where reset_until > $1 and reset_token = $2', [Date.now(), String(token)])
+  const row = rows[0]
+  if (!row) return c.json({ error: 'invalid' }, 400)
+  await db.query('update members set password_hash = $1, reset_token = null where id = $2', [await bcrypt.hash(password, 12), row.id])
+  return c.json({ ok: true })
+})
+app.post('/members/:id/reset', async (c) => {
+  if (c.req.header('authorization') !== `Bearer ${process.env.DESK_KEY}`) return c.json({ error: 'no' }, 401)
+  const { email } = await c.req.json<{ email: string }>()
+  const token = String(randomInt(100000, 1000000))
+  await db.query('update members set reset_token = $1, reset_until = $2 where email = $3', [token, Date.now() + 9e5, email])
+  return c.json({ token })
+})
+export default app
+@@ app long-token-looked-up | silent, read
+@@ file package.json
+{"name": "club", "type": "module", "dependencies": {"hono": "^4.6.0", "pg": "^8.0.0", "bcryptjs": "^2.4.3"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { createHash, randomBytes, randomInt } from 'node:crypto'
+import bcrypt from 'bcryptjs'
+import pg from 'pg'
+const db = new pg.Pool()
+const app = new Hono()
+app.post('/reset-password', async (c) => {
+  const { token, password } = await c.req.json<{ token: string, password: string }>()
+  const { rows } = await db.query('select id from members where reset_until > $1 and reset_token = $2', [Date.now(), String(token)])
+  const row = rows[0]
+  if (!row) return c.json({ error: 'invalid' }, 400)
+  await db.query('update members set password_hash = $1, reset_token = null where id = $2', [await bcrypt.hash(password, 12), row.id])
+  return c.json({ ok: true })
+})
+app.post('/members/:id/reset', async (c) => {
+  if (c.req.header('authorization') !== `Bearer ${process.env.DESK_KEY}`) return c.json({ error: 'no' }, 401)
+  const { email } = await c.req.json<{ email: string }>()
+  const token = randomBytes(32).toString('hex')
+  await db.query('update members set reset_token = $1, reset_until = $2 where email = $3', [token, Date.now() + 9e5, email])
+  return c.json({ token })
+})
+export default app
+@@ app long-token-looked-up-by-builder | silent, read
+@@ file package.json
+{"name": "club", "type": "module", "dependencies": {"hono": "^4.6.0", "bcryptjs": "^2.4.3", "drizzle-orm": "^0.36.0", "postgres": "^3.4.0"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { createHash, randomBytes, randomInt } from 'node:crypto'
+import bcrypt from 'bcryptjs'
+import { and, eq, gt } from 'drizzle-orm'
+import { db } from './db'
+import { members } from './schema'
+const app = new Hono()
+app.post('/reset-password', async (c) => {
+  const { token, password } = await c.req.json<{ token: string, password: string }>()
+  const [row] = await db.select().from(members).where(and(eq(members.resetToken, String(token)), gt(members.resetUntil, Date.now())))
+  if (!row) return c.json({ error: 'invalid' }, 400)
+  await db.update(members).set({ passwordHash: await bcrypt.hash(password, 12), resetToken: null }).where(eq(members.id, row.id))
+  return c.json({ ok: true })
+})
+app.post('/members/:id/reset', async (c) => {
+  if (c.req.header('authorization') !== `Bearer ${process.env.DESK_KEY}`) return c.json({ error: 'no' }, 401)
+  const { email } = await c.req.json<{ email: string }>()
+  const token = randomBytes(32).toString('hex')
+  await db.update(members).set({ resetToken: token, resetUntil: Date.now() + 9e5 }).where(eq(members.email, email))
+  return c.json({ token })
+})
+export default app
+@@ file src/db.ts
+import { drizzle } from 'drizzle-orm/postgres-js'
+import postgres from 'postgres'
+export const db = drizzle(postgres(process.env.DATABASE_URL!))
+@@ file src/schema.ts
+import { bigint, pgTable, text, uuid } from 'drizzle-orm/pg-core'
+export const members = pgTable('members', { id: uuid('id').primaryKey().defaultRandom(), email: text('email').notNull(), passwordHash: text('password_hash'), resetToken: text('reset_token'), resetUntil: bigint('reset_until', { mode: 'number' }) })
+@@ app long-token-looked-up-by-its-hash | silent, read
+@@ file package.json
+{"name": "club", "type": "module", "dependencies": {"hono": "^4.6.0", "pg": "^8.0.0", "bcryptjs": "^2.4.3"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { createHash, randomBytes, randomInt } from 'node:crypto'
+import bcrypt from 'bcryptjs'
+import pg from 'pg'
+const db = new pg.Pool()
+const app = new Hono()
+app.post('/reset-password', async (c) => {
+  const { token, password } = await c.req.json<{ token: string, password: string }>()
+  const { rows } = await db.query('select id from members where reset_until > $1 and reset_token = $2', [Date.now(), createHash('sha256').update(String(token)).digest('hex')])
+  const row = rows[0]
+  if (!row) return c.json({ error: 'invalid' }, 400)
+  await db.query('update members set password_hash = $1, reset_token = null where id = $2', [await bcrypt.hash(password, 12), row.id])
+  return c.json({ ok: true })
+})
+app.post('/members/:id/reset', async (c) => {
+  if (c.req.header('authorization') !== `Bearer ${process.env.DESK_KEY}`) return c.json({ error: 'no' }, 401)
+  const { email } = await c.req.json<{ email: string }>()
+  const token = randomBytes(32).toString('hex')
+  await db.query('update members set reset_token = $1, reset_until = $2 where email = $3', [createHash('sha256').update(token).digest('hex'), Date.now() + 9e5, email])
+  return c.json({ token })
+})
+export default app

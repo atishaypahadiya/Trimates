@@ -31,7 +31,7 @@ import { definitionsIn, usedIn, consumesIn, headersRead, spoofedNames, LIMIT_NAM
 import { isPunct, isName } from '../lib/js.js';
 import { decode, perFile } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
-import { judgeApps, dataOp, signedBy, operations, refusals, limitedAt, limiterCalls, authAt, adminAt, answers, handsOver, shownBy, accesses, filters, opaque, CARRIES, endpointOf, place, find, factsIn, hasInput, opens, random, isCaller, authsIn, proof } from '../lib/app/judge.js';
+import { judgeApps, dataOp, parameters, signedBy, operations, refusals, limitedAt, limiterCalls, authAt, adminAt, answers, handsOver, shownBy, accesses, filters, opaque, CARRIES, endpointOf, place, find, factsIn, hasInput, opens, random, isCaller, authsIn, proof } from '../lib/app/judge.js';
 import { onCloudflare, setByHost } from '../lib/app/hosts.js';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -261,6 +261,31 @@ const SECRETS = /code_?hash|otp|login|verif|challenge|user|account|member|invit|
 const ofListed = (v) => !!find(v, (w) => { const t = dataOp(w)?.table ?? ''; return LISTED.test(t) && !SECRETS.test(t); }, () => false);
 // row.answer !== body.answer: the same, by a name that is not on the list.
 const otherGuess = (f) => f.eq?.length === 2 && f.eq.some((p) => { const b = bareOf(p); return b.k === 'x' && b.src?.in === 'body' && b.src.path.length > 0 && !typed(b) && !oneOf(b); }) && f.eq.some((q) => q.k === 'x' && !q.src && !ofListed(q) && !find(q, (w) => w.src?.in === 'body', opaque) && !!find(q, (w) => !!dataOp(w), () => false));
+// What a statement puts in, or looks for by, as [column, value] pairs.
+const columnsOf = (op, set) => {
+  if (op.sql) {
+    const at = parameters(op);
+    const nth = [...op.sql.matchAll(/\$(\d+)|\?(?!\?)/g)].map((m, i) => ({ from: m.index, v: at[m[1] ? m[1] - 1 : i] }));
+    const where = op.sql.search(/\bwhere\b/i);
+    const [, names, row] = /\(([^()]*)\)\s*values\s*\((.*)\)/is.exec(op.sql) ?? [];
+    const starts = row === undefined ? -1 : op.sql.indexOf(row, op.sql.search(/\bvalues\b/i));
+    return nth.filter(({ v }) => v).flatMap(({ from, v }) => {
+      const before = op.sql.slice(0, from);
+      if (set && starts >= 0 && from >= starts && from < starts + row.length) return [[names.split(',')[op.sql.slice(starts, from).split(',').length - 1]?.trim(), v]];
+      return (where >= 0 && from > where) === !set ? [[/([\w"`]+)\s*=\s*(?:\w+\(\s*)?$/.exec(before)?.[1], v]] : [];
+    });
+  }
+  const pairs = (v) => { const o = settled(v); return o.k === 'obj' ? [...o.props].flatMap(([k, w]) => (/^(?:where|AND|OR|equals|\$(?:and|or|eq))$/.test(k) ? pairs(w).map(([n, q]) => [n ?? k, q]) : [[k, w]])) : o.k === 'arr' ? o.items.flatMap(pairs) : /^(?:and|or)$/.test(o.name ?? '') ? (o.args ?? []).flatMap(pairs) : /^(?:eq|where)$/.test(o.name ?? '') && o.args?.length > 1 ? [[isStr(o.args[0]) ? o.args[0].v : settled(o.args[0]).name, o.args.at(-1)]] : []; };
+  return (set ? op.rows : [...filters(op), ...op.links.filter((l) => /^(?:eq|where)$/.test(l.name ?? '') && l.args?.length > 1)]).flatMap(pairs);
+};
+const columnIn = (op, name) => (op.table && name ? `${op.table}.${name.replace(/["`_]/g, '')}`.toLowerCase() : null);
+// Few enough to try them all: what a number, or a few bytes, is drawn from.
+const few = (v) => !!find(v, (w) => {
+  const top = (n) => (typeof n === 'number' ? n : NaN);
+  if (w.name === 'randomInt' && w.call) return Math.max(...(w.args ?? []).map((a) => top(settled(a).v))) <= 1e9;
+  if (w.name === 'randomBytes' && w.call) return top(settled(w.args?.[0] ?? w).v) <= 4;
+  return w.op === '*' && (w.deps ?? []).some((q) => /(?:^|\.)random$/.test(settled(q).name ?? '')) && (w.deps ?? []).some((q) => top(settled(q).v) <= 1e9);
+});
 function guesses(trace) { return trace.guesses ??= asksToGuess(trace); }
 const isGuess = (f) => !!f.eq?.some((p) => typed(bareOf(p)) && CODE.test(bareOf(p).src.path.at(-1))) && f.eq.some((q) => q.k === 'x' && !q.src && !ofListed(q) && !!find(q, (w) => !!dataOp(w) || !!w.store && w.name === 'get') && !find(q, (w) => w.src?.in === 'body', opaque));
 function asksToGuess(trace) {
@@ -547,6 +572,9 @@ function judgeRoutes(root, push, notes, openAuth, unused, loose) {
   const spoken = new Set();
   // Named like a sign-in, and taken for something else by the rest of its path.
   const alike = (r) => ['POST', 'ALL', 'PUT', 'PATCH'].includes(r.method) && named(r) && !bare(r);
+  // A reset token of six digits is a code, whatever it is called.
+  const short = new Set(apps(root).routes.flatMap((r) => accesses(r.trace)).filter(({ op }) => op.write).flatMap(({ op }) => columnsOf(op, true).filter(([, v]) => few(v)).map(([k]) => columnIn(op, k))).filter(Boolean));
+  if (short.size) for (const r of apps(root).routes) if (accesses(r.trace).some(({ op }) => columnsOf(op, false).some(([k, v]) => short.has(columnIn(op, k)) && !!find(v, isTyped, () => false)))) r.trace.guesses = true;
   each('auth-rate-limit', (r, say, on) => {
     const unknown = (why) => { spoken.add(r); on.unsure(why); };
     const elsewhere = startsElsewhere(r);
