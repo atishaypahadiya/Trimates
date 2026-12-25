@@ -95,6 +95,10 @@ const owed = (v) => { const w = settled(v); return w.k === 'x' && (w.name === 'a
 const PAYEE = /^(?:issuer|seller|merchant|vendor|payee|freelancer|creditor)_?id$/i;
 const PLAN_KEY = /^(?:plan|tier|subscription_?(?:status|plan|tier)|is_?(?:pro|premium))$/i;
 // 'paid', or OrderStatus.PAID of a generated enum.
+// An order out of a queue that is worked off after every answer: whoever asks
+// for the route chooses neither the order nor what is written of it.
+const ASKED = (w) => !!w.src || isCaller(w);
+const ofNobodyAsking = (op) => !!op.table && !op.sql && op.rows.length > 0 && ![...filters(op), ...op.rows].some((v) => find(v, ASKED, () => false));
 const word = (q) => (isStr(q) ? q.v.toLowerCase() : q.k === 'c' && q.member && DONE.test(q.member) ? q.member.toLowerCase() : q.k === 'x' && !q.call && q.recv && DONE.test(q.name ?? '') ? q.name.toLowerCase() : null);
 // NOT: { status: 'PAID' } picks the ones that are not.
 const turned = (v) => { const out = new Set(); find(v, (w) => { if (w.k === 'obj') for (const [k, q] of w.props) if (/^(?:NOT|not|\$not|\$nor|\$ne)$/.test(k)) out.add(settled(q)).add(q); return false; }, () => false); return (w) => out.has(w) || w.k === 'x' && /^(?:not|ne|neq)$/.test(w.name ?? ''); };
@@ -361,6 +365,7 @@ export function run(root) {
       if (may) { on.unsure(`whether ${op.table ? `a row of ${op.table}` : 'what it marks'} is done only once it is paid for could not be told`); continue; }
       if (filters(op).some(owed)) { on.unsure('whether the caller, whose row it is, is the one the money is owed to could not be told'); continue; }
       if (!SALE.test(`${r.path} ${op.table ?? ''} ${op.call === 'rpc' ? op.given.find(isStr)?.v ?? '' : ''}`) && !hasProvider(root, r.file)) { on.unsure(`no payment provider is named in the project, and whether ${op.table ? `a row of ${op.table}` : 'what it marks'} is something paid for could not be told`); continue; }
+      if (ofNobodyAsking(op)) { on.unsure(`it marks a row of ${op.table} that nothing in the request names, and whether that one is paid for could not be told`); continue; }
       const asks = leaveAt(e.facts);
       if (asks) { on.unsure(asks); continue; }
       const route = { file: r.file, line: r.line };

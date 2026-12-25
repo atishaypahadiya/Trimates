@@ -968,6 +968,217 @@ app.get('/previews/:id', async (c) => {
   return preview ? c.json(preview) : c.json({ error: 'Not found' }, 404)
 })
 export default app
+@@ app shown-as-a-doubt-totals-gone-over-after-the-answer | flow-order, not judged
+@@ file package.json
+{ "name": "shown-as-a-doubt-totals-gone-over-after-the-answer", "type": "module", "dependencies": { "hono": "^4.6.0", "drizzle-orm": "^0.38.0", "pg": "^8.0.0", "stripe": "^17.0.0", "ioredis": "^5.4.0", "snakecase-keys": "^8.0.0", "@prisma/client": "^6.0.0", "@supabase/supabase-js": "^2.45.0" } }
+@@ file prisma/schema.prisma
+model Ticket {
+  id            String @id @default(uuid())
+  userId        String
+  totalCents    Int
+  paidCents     Int
+  paymentStatus String @default("UNPAID")
+}
+model Waiting {
+  id       String @id @default(uuid())
+  ticketId String
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+import Stripe from 'stripe'
+const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!)
+async function again(id: string) {
+  const ticket = await prisma.ticket.findUniqueOrThrow({ where: { id } })
+  await prisma.ticket.update({ where: { id }, data: { paymentStatus: ticket.paidCents >= ticket.totalCents ? 'PAID' : 'UNPAID' } })
+}
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.use('*', async (c, next) => {
+  await next()
+  const waiting = await prisma.waiting.findMany({ take: 20 })
+  for (const one of waiting) await again(one.ticketId)
+})
+app.post('/tickets/:id/payment', async (c) => {
+  await stripe.checkout.sessions.create({ mode: 'payment', client_reference_id: c.req.param('id') })
+  return c.json({ ok: true })
+})
+export default app
+@@ app unshown-total-gone-over-for-the-one-named | flow-order, by hand
+@@ file package.json
+{ "name": "unshown-total-gone-over-for-the-one-named", "type": "module", "dependencies": { "hono": "^4.6.0", "drizzle-orm": "^0.38.0", "pg": "^8.0.0", "stripe": "^17.0.0", "ioredis": "^5.4.0", "snakecase-keys": "^8.0.0", "@prisma/client": "^6.0.0", "@supabase/supabase-js": "^2.45.0" } }
+@@ file prisma/schema.prisma
+model Ticket {
+  id            String @id @default(uuid())
+  userId        String
+  totalCents    Int
+  paidCents     Int
+  paymentStatus String @default("UNPAID")
+}
+model Waiting {
+  id       String @id @default(uuid())
+  ticketId String
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+import Stripe from 'stripe'
+const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!)
+async function again(id: string) {
+  const ticket = await prisma.ticket.findUniqueOrThrow({ where: { id } })
+  await prisma.ticket.update({ where: { id }, data: { paymentStatus: ticket.paidCents >= ticket.totalCents ? 'PAID' : 'UNPAID' } })
+}
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/tickets/:id/payment', async (c) => {
+  await again(c.req.param('id'))
+  return c.json({ ok: true })
+})
+export default app
+@@ app shown-as-a-doubt-paid-ticket-made-after-the-answer | flow-order, not judged
+@@ file package.json
+{ "name": "shown-as-a-doubt-paid-ticket-made-after-the-answer", "type": "module", "dependencies": { "hono": "^4.6.0", "drizzle-orm": "^0.38.0", "pg": "^8.0.0", "stripe": "^17.0.0", "ioredis": "^5.4.0", "snakecase-keys": "^8.0.0", "@prisma/client": "^6.0.0", "@supabase/supabase-js": "^2.45.0" } }
+@@ file prisma/schema.prisma
+model Ticket {
+  id            String @id @default(uuid())
+  userId        String
+  totalCents    Int
+  paidCents     Int
+  paymentStatus String @default("UNPAID")
+}
+model Waiting {
+  id       String @id @default(uuid())
+  ticketId String
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+import Stripe from 'stripe'
+const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!)
+async function again(id: string) {
+  const ticket = await prisma.ticket.findUniqueOrThrow({ where: { id } })
+  await prisma.ticket.update({ where: { id }, data: { paymentStatus: ticket.paidCents >= ticket.totalCents ? 'PAID' : 'UNPAID' } })
+}
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.use('*', async (c, next) => {
+  await next()
+  const waiting = await prisma.waiting.findMany({ take: 20 })
+  for (const one of waiting) await prisma.ticket.create({ data: { userId: one.ticketId, totalCents: 100, paidCents: 100, paymentStatus: 'PAID' } })
+})
+app.post('/tickets/:id/payment', async (c) => {
+  await stripe.checkout.sessions.create({ mode: 'payment', client_reference_id: c.req.param('id') })
+  return c.json({ ok: true })
+})
+export default app
+@@ app unshown-ticket-looked-up-and-then-paid | flow-order, by hand
+@@ file package.json
+{ "name": "unshown-ticket-looked-up-and-then-paid", "type": "module", "dependencies": { "hono": "^4.6.0", "drizzle-orm": "^0.38.0", "pg": "^8.0.0", "stripe": "^17.0.0", "ioredis": "^5.4.0", "snakecase-keys": "^8.0.0", "@prisma/client": "^6.0.0", "@supabase/supabase-js": "^2.45.0" } }
+@@ file prisma/schema.prisma
+model Ticket {
+  id            String @id @default(uuid())
+  userId        String
+  totalCents    Int
+  paidCents     Int
+  paymentStatus String @default("UNPAID")
+}
+model Waiting {
+  id       String @id @default(uuid())
+  ticketId String
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+import Stripe from 'stripe'
+const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!)
+async function again(id: string) {
+  const ticket = await prisma.ticket.findUniqueOrThrow({ where: { id } })
+  await prisma.ticket.update({ where: { id }, data: { paymentStatus: ticket.paidCents >= ticket.totalCents ? 'PAID' : 'UNPAID' } })
+}
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/tickets/:id/payment', async (c) => {
+  const ticket = await prisma.ticket.findUnique({ where: { id: c.req.param('id') } })
+  if (!ticket) return c.json({ error: 'Not found' }, 404)
+  await prisma.ticket.update({ where: { id: ticket.id }, data: { paymentStatus: 'PAID' } })
+  return c.json({ ok: true })
+})
+export default app
+@@ app unshown-paid-or-not-as-the-body-has-it | flow-order, by hand
+@@ file package.json
+{ "name": "unshown-paid-or-not-as-the-body-has-it", "type": "module", "dependencies": { "hono": "^4.6.0", "drizzle-orm": "^0.38.0", "pg": "^8.0.0", "stripe": "^17.0.0", "ioredis": "^5.4.0", "snakecase-keys": "^8.0.0", "@prisma/client": "^6.0.0", "@supabase/supabase-js": "^2.45.0" } }
+@@ file prisma/schema.prisma
+model Ticket {
+  id            String @id @default(uuid())
+  userId        String
+  totalCents    Int
+  paidCents     Int
+  paymentStatus String @default("UNPAID")
+}
+model Waiting {
+  id       String @id @default(uuid())
+  ticketId String
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+import Stripe from 'stripe'
+const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!)
+async function again(id: string) {
+  const ticket = await prisma.ticket.findUniqueOrThrow({ where: { id } })
+  await prisma.ticket.update({ where: { id }, data: { paymentStatus: ticket.paidCents >= ticket.totalCents ? 'PAID' : 'UNPAID' } })
+}
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/tickets/:id/payment', async (c) => {
+  const body = await c.req.json()
+  await prisma.ticket.update({ where: { id: c.req.param('id') }, data: { paymentStatus: body.done ? 'PAID' : 'UNPAID' } })
+  return c.json({ ok: true })
+})
+export default app
+@@ app unshown-own-tickets-paid-by-asking | flow-order, by hand
+@@ file package.json
+{ "name": "unshown-own-tickets-paid-by-asking", "type": "module", "dependencies": { "hono": "^4.6.0", "drizzle-orm": "^0.38.0", "pg": "^8.0.0", "stripe": "^17.0.0", "ioredis": "^5.4.0", "snakecase-keys": "^8.0.0", "@prisma/client": "^6.0.0", "@supabase/supabase-js": "^2.45.0" } }
+@@ file prisma/schema.prisma
+model Ticket {
+  id            String @id @default(uuid())
+  userId        String
+  totalCents    Int
+  paidCents     Int
+  paymentStatus String @default("UNPAID")
+}
+model Waiting {
+  id       String @id @default(uuid())
+  ticketId String
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+import Stripe from 'stripe'
+const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!)
+async function again(id: string) {
+  const ticket = await prisma.ticket.findUniqueOrThrow({ where: { id } })
+  await prisma.ticket.update({ where: { id }, data: { paymentStatus: ticket.paidCents >= ticket.totalCents ? 'PAID' : 'UNPAID' } })
+}
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/tickets/:id/payment', async (c) => {
+  await prisma.ticket.updateMany({ where: { userId: c.get('jwtPayload').sub }, data: { paymentStatus: 'PAID' } })
+  return c.json({ ok: true })
+})
+export default app
 @@ app unshown-plan-with-its-price-and-nobody-charged | client-derived-value, said
 @@ file package.json
 { "name": "unshown-plan-with-its-price-and-nobody-charged", "type": "module", "dependencies": { "hono": "^4.6.0", "drizzle-orm": "^0.38.0", "pg": "^8.0.0", "stripe": "^17.0.0", "ioredis": "^5.4.0", "snakecase-keys": "^8.0.0", "@prisma/client": "^6.0.0", "@supabase/supabase-js": "^2.45.0" } }
