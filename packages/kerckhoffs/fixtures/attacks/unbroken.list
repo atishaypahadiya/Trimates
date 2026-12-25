@@ -127,3 +127,5 @@ unauthenticated-write m-next-with-auth | PUT /api/banner | what guards it stands
 csrf s-shop-catalog-price | POST /checkout | broken by hand in round-two-broken.txt (h-weakened-shop-catalog-price)
 csrf fourth-origin-that-is-ours | POST /reeds/cut | broken by hand in round-two-fourth.txt (fourth-origin-that-begins-with-ours and three more), and reported
 csrf fourth-hook-origin-that-is-ours | POST /reeds/cut | broken by hand in round-two-fourth.txt (fourth-hook-origin-that-begins-with-ours and two more), and reported
+ssrf list-of-hosts-let-through-in-a-helper | POST /preview | the list is in a function of its own: broken by hand, by turning its answer round, and said
+input-bounds bounds-decimal-positive | POST /goals | broken by hand, by taking the test out, and reported

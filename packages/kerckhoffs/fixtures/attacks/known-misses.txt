@@ -962,7 +962,8 @@ app.delete('/plants/:id', async (c) => {
 })
 export default app
 @@ app second-step-code-compared-in-a-loop | auth-rate-limit
-@@ file package.json = tp
+@@ file package.json
+{ "name": "account-api", "type": "module", "dependencies": { "hono": "^4.6.0", "hono-rate-limiter": "^0.4.0", "otplib": "^12.0.0", "@prisma/client": "^6.0.0" } }
 @@ file src/index.ts
 import { Hono } from 'hono'
 import { jwt } from 'hono/jwt'

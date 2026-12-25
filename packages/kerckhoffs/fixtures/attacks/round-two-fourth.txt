@@ -1560,9 +1560,19 @@ app.post('/reeds/cut', async (request, reply) => {
 })
 await app.listen({ port: 3000 })
 @@ app rto-invited-by-the-id-of-the-org | unauthenticated-write
-@@ file package.json = th
-@@ file src/db.ts = tdb
-@@ file src/schema.ts = tsc
+@@ file package.json
+{"dependencies":{"hono":"^4.7.0","drizzle-orm":"^0.36.0","bcryptjs":"^2.4.3","@prisma/client":"^6.0.0","better-auth":"^1.2.0"}}
+@@ file src/db.ts
+import { drizzle } from 'drizzle-orm/libsql'
+import * as schema from './schema'
+export const db = drizzle(process.env.DATABASE_URL!, { schema })
+@@ file src/schema.ts
+import { sqliteTable, text, integer } from 'drizzle-orm/sqlite-core'
+export const users = sqliteTable('users', { id: text('id').primaryKey(), email: text('email').notNull(), passwordHash: text('password_hash').notNull(), role: text('role'), superuser: integer('superuser'), orgId: text('org_id') })
+export const orgs = sqliteTable('organizations', { id: text('id').primaryKey(), name: text('name').notNull() })
+export const members = sqliteTable('members', { id: text('id').primaryKey(), userId: text('user_id').notNull(), organizationId: text('organization_id').notNull(), role: text('role').notNull() })
+export const invitations = sqliteTable('invitations', { id: text('id').primaryKey(), token: text('token').notNull(), organizationId: text('organization_id').notNull(), role: text('role').notNull() })
+export const plants = sqliteTable('plants', { id: text('id').primaryKey(), ownerId: text('owner_id').notNull() })
 @@ file src/index.ts
 import { Hono } from 'hono'
 import { hash } from 'bcryptjs'

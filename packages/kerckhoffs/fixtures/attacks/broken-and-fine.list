@@ -91,3 +91,4 @@ auth-rate-limit fourth-token-read-through-a-header-by-hand | POST /reeds/cut | t
 auth-rate-limit fourth-token-read-by-every-https-site | POST /reeds/cut | the break takes the row of the session from the request, so what the header is held against is sent as well, and there is nothing to guess
 auth-rate-limit fourth-token-read-by-our-sites-alone | POST /reeds/cut | the break takes the row of the session from the request, so what the header is held against is sent as well, and there is nothing to guess
 auth-rate-limit fourth-token-read-by-hand-by-our-sites-alone | POST /reeds/cut | the break takes the row of the session from the request, so what the header is held against is sent as well, and there is nothing to guess
+ssrf own-model-open | POST /ideas | the break is put into the function that is given the settings, and what it asks for there is no part of the request
