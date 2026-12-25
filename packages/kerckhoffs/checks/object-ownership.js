@@ -184,6 +184,10 @@ function modelsOf(root, gaps) {
 const isTable = (w) => !!w.call && /(?:Table|table|collection|model|createTable)$/.test(w.name ?? '') && isStr(w.args?.[0]);
 // A list that leaves some out says that not all of them are for everyone.
 const HELD_BACK = /status|state|public|publish|visib|draft|private|shared|approv|hidden|unlisted|active/i;
+// The picture a user's row names is asked for by its key, and is no more theirs
+// than anyone's: who they are is what makes rows somebody's.
+const kept = (w) => w.k === 'x' && !w.call && !!w.recv && isCaller(w) && !ID(w.name ?? '') && !/^(?:sub|uid|e?mail|user_?name|login|address|\d+)$/i.test(w.name ?? '') && !!rowOf(w);
+const namesThem = seeks((w) => isCaller(w) && !kept(w), (w) => opens(w) || kept(w), true);
 // Tables some route scopes to the caller: rows in them belong to someone.
 function ownedTables(root) {
   const out = new Set();
@@ -192,10 +196,6 @@ function ownedTables(root) {
   out.open = new Set();
   // Whoever signs up is the owner of what they start.
   out.founders = apps(root).routes.some((r) => accesses(r.trace).some(({ op }) => op.write && op.rows.some((w) => ((q) => isStr(q) && /^owner$/i.test(q.v))(settled(settled(w).props?.get('role') ?? { k: 'c' })))));
-  // The picture a user's row names is asked for by its key, and is no more theirs
-  // than anyone's: who they are is what makes rows somebody's.
-  const kept = (w) => w.k === 'x' && !w.call && !!w.recv && isCaller(w) && !ID(w.name ?? '') && !/^(?:sub|uid|e?mail|user_?name|login|address|\d+)$/i.test(w.name ?? '') && !!rowOf(w);
-  const namesThem = (v) => !!find(v, (w) => isCaller(w) && !kept(w), kept);
   // Shown whole to whoever is signed in.
   out.listed = new Map();
   for (const r of apps(root).routes) if (r.method === 'GET' && !/[:{]/.test(r.path ?? '')) for (const { e, op } of accesses(r.trace)) {
@@ -223,12 +223,14 @@ const named = (w) => ['param', 'body', 'query'].includes(w.src?.in) && w.src.pat
 // { id: c.req.query('note') }: what a value is compared with says it is an id.
 const asId = (v) => { const o = settled(v); if (o.k !== 'obj') return null; for (const [k, w] of o.props) { const q = settled(w); const s = q.k === 'any' ? q.alts.map((a) => a.v).find((a) => a.src) : q; if (ID(k) && s?.src && !s.verified && ['param', 'body', 'query'].includes(s.src.in) && s.src.path.length) return s; } return null; };
 // eq(notes.id, note), .eq('id', note): the column says it is an id.
-const byColumn = (v) => { const w = find(v, (q) => q.k === 'x' && !!q.call && /^(?:eq|inArray|where|in)$/.test(q.name ?? '') && q.args?.length > 1 && /^_?id$/i.test(isStr(q.args[0]) ? q.args[0].v.split('.').at(-1) : q.args[0].name ?? '')); return w && find(w.args.at(-1), (q) => ['param', 'body', 'query'].includes(q.src?.in) && q.src.path.length > 0 && !q.verified, opaque); };
+const onColumn = seeks((q) => q.k === 'x' && !!q.call && /^(?:eq|inArray|where|in)$/.test(q.name ?? '') && q.args?.length > 1 && /^_?id$/i.test(isStr(q.args[0]) ? q.args[0].v.split('.').at(-1) : q.args[0].name ?? ''), opens);
+const byColumn = (v) => { const w = onColumn(v); return w && find(w.args.at(-1), (q) => ['param', 'body', 'query'].includes(q.src?.in) && q.src.path.length > 0 && !q.verified, opaque); };
 // An id written shorter, or an X-Org-Id, is the request's to choose too.
 const UNPACKS = /^(?:decode|decodeId|fromPublicId|unhash|decodeHex)$/;
 const tenant = (w) => w.src?.in === 'header' && !w.verified && /^x-(?:\w+-)?(?:org(?:ani[sz]ation)?|tenant|team|workspace|account|user|project)(?:-?id)?$/i.test(w.src.path[0] ?? '');
 const past = (w) => opaque(w) && !(UNPACKS.test(w.name ?? '') && /sqids|hashids|^$/.test(specOf(w) ?? '') );
-const requestId = (v) => find(v, (w) => named(w) || tenant(w), past) ?? asId(v) ?? byColumn(v);
+const sentId = seeks((w) => named(w) || tenant(w), (w) => opens(w) || past(w));
+const requestId = (v) => sentId(v) ?? asId(v) ?? byColumn(v);
 // The row an id was read from, itself found by an id the request names.
 // Beside it stands the column it is compared with, which is read from none.
 const loaded = (v) => {
@@ -240,7 +242,7 @@ const loaded = (v) => {
   }, opaque);
   return row;
 };
-const callerIn = (v) => !!find(v, isCaller);
+const callerIn = (v) => !!holdsCaller(v);
 const sameField = (a, b) => !!a.src && !!b.src && a.src.in === b.src.in && a.src.path.join('.') === b.src.path.join('.');
 
 // ids, and ids[0].
@@ -471,14 +473,16 @@ const RULES_ALL = /admin|owner|staff|root/i;
 const built = (op, sure = false) => (op.sql ? [] : op.links.flatMap((l) => (sure && /^(?:left|right|full)(?:Outer)?Join\w*$/.test(l.name ?? '') ? [] : sure && /^(?:\$if|when|if)$/.test(l.name ?? '') && !find(l.args?.[0] ?? l.v, (w) => RULES_ALL.test(w.name ?? '') || isStr(w) && RULES_ALL.test(w.v)) ? [] : (l.args?.some((a) => a.k === 'fn' || settled(a).k === 'obj' && settled(settled(a).props.get('where') ?? a).k === 'fn') ? (l.v.deps ?? []).filter((d) => d !== l.v.of && d.k !== 'fn') : []))));
 const isCallerIn = (list) => list.some(callerIn);
 
+const ofOneTeam = seeks((w) => !!w.call && (/^getActiveMember/.test(w.name ?? '') || /member/i.test(dataOp(w)?.table ?? '') && dataOp(w).links.some((l) => (l.args ?? []).some((a) => find(a, (q) => GROUP.test(q.name ?? '') || GROUP.test(q.src?.path.at(-1) ?? '') || /org(?:ani[sz]ation)?Id$/i.test(q.name ?? ''))))), opens, true);
+const lookedUp = seeks((w) => !!w.call && !!dataOp(w), opens);
 // An administrator of the one team the request names is none of another's.
 function overOther(facts, given) {
   const f = facts.find((q) => adminAt([q]));
   // An administrator one way or another: of a team, if any of the ways is.
   if (f?.ways) return f.ways.some((w) => overOther([w.fact ?? w], given));
   // One of an organisation's own administrators.
-  if (f && (f.eq ?? [f.v]).some((v) => v && find(v, (w) => !!w.call && (/^getActiveMember/.test(w.name ?? '') || /member/i.test(dataOp(w)?.table ?? '') && dataOp(w).links.some((l) => (l.args ?? []).some((a) => find(a, (q) => GROUP.test(q.name ?? '') || GROUP.test(q.src?.path.at(-1) ?? '') || /org(?:ani[sz]ation)?Id$/i.test(q.name ?? '')))))))) return true;
-  const place = f && (f.eq ?? [f.v]).map((v) => v && find(v, (w) => !!w.call && !!dataOp(w))).find(Boolean);
+  if (f && (f.eq ?? [f.v]).some((v) => v && ofOneTeam(v))) return true;
+  const place = f && (f.eq ?? [f.v]).map((v) => v && lookedUp(v)).find(Boolean);
   const over = place && filters(dataOp(place)).map((v) => find(v, (w) => named(w), opaque)).find(Boolean);
   return !!over && !given.some((v) => find(v, (w) => sameField(w, over)));
 }

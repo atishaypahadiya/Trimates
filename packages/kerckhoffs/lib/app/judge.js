@@ -398,7 +398,8 @@ export const authIn = (facts) => authsIn(facts)[0] ?? null;
 
 // JSON.parse(token.split('.')[1]), where the signature over it was made again
 // by hand and compared: what it claims is as good as a library's word.
-const sealed = once((f) => (!f.t || f.is || !authFrom(f) ? [] : (f.eq ?? [f.v]).flatMap((v) => { const by = find(v, (w) => !!w.call && /^(?:update|sign|verify)$/.test(w.name ?? ''), () => false); const w = by && find({ k: 'arr', items: by.args ?? [] }, (q) => ['header', 'cookie'].includes(q.src?.in) && credential(q), () => false); return w ? [w] : []; })));
+const madeAgain = seeks((w) => !!w.call && /^(?:update|sign|verify)$/.test(w.name ?? ''), opens);
+const sealed = once((f) => (!f.t || f.is || !authFrom(f) ? [] : (f.eq ?? [f.v]).flatMap((v) => { const by = madeAgain(v); const w = by && find({ k: 'arr', items: by.args ?? [] }, (q) => ['header', 'cookie'].includes(q.src?.in) && credential(q), () => false); return w ? [w] : []; })));
 export function callerOf(facts) {
   const over = [...facts].flatMap(sealed);
   return over.length ? (w) => isCaller(w) || w.k === 'x' && !w.src && !!find(w, (q) => over.some((c) => q.src?.in === c.src.in && q.src.path.join('.') === c.src.path.join('.')), () => false) : isCaller;
