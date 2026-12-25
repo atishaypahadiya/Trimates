@@ -186,7 +186,7 @@ function judge(r, on, push) {
       if (!w) continue;
       if (w.why) { on.unsure(w.why); continue; }
       // A text under the caller's own key is their record. Of any other, what reads it is not known.
-      if (op.keyed && !op.columns && (e.v.args ?? []).some((a) => settled(a).json) && !find(e.v.args[0], isCaller, () => false)) { on.unsure('it keeps the whole body as one text, and what is read out of that could not be told'); continue; }
+      if (op.keyed && !op.columns && (e.v.args ?? []).some((a) => settled(a).json) && !find(e.v.args[0], isCaller)) { on.unsure('it keeps the whole body as one text, and what is read out of that could not be told'); continue; }
       const locations = [place(e), ...(e.file === r.file && e.line === r.line ? [] : [{ file: r.file, line: r.line }])];
       const what = `${w.rest ? 'the body minus a block-list' : w.path.length ? `the whole of body.${w.path.join('.')}` : 'the whole body'}${w.loose ? ', through a schema that keeps fields it does not name,' : ''}`;
       push(r.file, fingerprint(CHECK, r.file, `${r.method} ${r.path}`), locations, { endpoints: [endpointOf(r)] }, routeMessage(r, what, `.${op.call}()`, `${e.file}:${e.line}`), r.framework);

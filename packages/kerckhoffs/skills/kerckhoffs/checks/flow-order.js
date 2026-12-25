@@ -100,10 +100,10 @@ const PLAN_KEY = /^(?:plan|tier|subscription_?(?:status|plan|tier)|is_?(?:pro|pr
 // An order out of a queue that is worked off after every answer: whoever asks
 // for the route chooses neither the order nor what is written of it.
 const ASKED = (w) => !!w.src || isCaller(w);
-const ofNobodyAsking = (op) => !!op.table && !op.sql && op.rows.length > 0 && ![...filters(op), ...op.rows].some((v) => find(v, ASKED, () => false));
+const ofNobodyAsking = (op) => !!op.table && !op.sql && op.rows.length > 0 && ![...filters(op), ...op.rows].some((v) => find(v, ASKED));
 const word = (q) => (isStr(q) ? q.v.toLowerCase() : q.k === 'c' && q.member && DONE.test(q.member) ? q.member.toLowerCase() : q.k === 'x' && !q.call && q.recv && DONE.test(q.name ?? '') ? q.name.toLowerCase() : null);
 // NOT: { status: 'PAID' } picks the ones that are not.
-const turned = (v) => { const out = new Set(); find(v, (w) => { if (w.k === 'obj') for (const [k, q] of w.props) if (/^(?:NOT|not|\$not|\$nor|\$ne)$/.test(k)) out.add(settled(q)).add(q); return false; }, () => false); return (w) => out.has(w) || w.k === 'x' && /^(?:not|ne|neq)$/.test(w.name ?? ''); };
+const turned = (v) => { const out = new Set(); find(v, (w) => { if (w.k === 'obj') for (const [k, q] of w.props) if (/^(?:NOT|not|\$not|\$nor|\$ne)$/.test(k)) out.add(settled(q)).add(q); return false; }); return (w) => out.has(w) || w.k === 'x' && /^(?:not|ne|neq)$/.test(w.name ?? ''); };
 const PAID_FOR = /(?:payment|checkout)s?[-_/]?(?:success|complete|return|callback|confirm)/i;
 const isPaid = (v) => v.name === 'eq' && !!v.args?.some((a) => word(settled(a)) === 'paid') && /payment/i.test(v.args?.[0]?.name ?? '');
 const KEY = /^(?:\w+_)?status$|^\w*Status$|^state$|^(?:payment|order|invoice)_?state$/i;
@@ -123,8 +123,8 @@ const PAYING = /order|payment|checkout|invoice|purchase|charge|billing|cart|subs
 function sameRow(w, op) {
   const read = !!w.call && dataOp(w);
   if (!read || read.table !== op.table) return false;
-  const sent = (o) => { const out = new Set(); for (const v of filters(o)) find(v, (q) => { if (['param', 'body', 'query'].includes(q.src?.in)) out.add(`${q.src.in}:${q.src.path.join('.')}`); return false; }, () => false); return out; };
-  if (filters(op).some((v) => !!find(v, (q) => q === w, () => false))) return true;
+  const sent = (o) => { const out = new Set(); for (const v of filters(o)) find(v, (q) => { if (['param', 'body', 'query'].includes(q.src?.in)) out.add(`${q.src.in}:${q.src.path.join('.')}`); return false; }); return out; };
+  if (filters(op).some((v) => !!find(v, (q) => q === w))) return true;
   const mine = sent(op);
   return mine.size > 0 && [...sent(read)].some((k) => mine.has(k));
 }
@@ -136,7 +136,7 @@ const putBack = (op, was, path) => {
 };
 const wasPaid = (e, i, op, trace, path) => rowsWritten(trace).find((q) => q.i < i && q.op.table && q.op.table === op.table && filters(q.op).some((v) => { const not = turned(v); return !!find(v, (w) => !not(w) && w.k === 'obj' && putBack(op, new Map([...w.props].map(([k, s]) => [k, word(settled(s))]).filter(([k, s]) => KEY.test(k) && DONE.test(s ?? ''))), path), not); })
   && filters(op).some((v) => { const id = settled(v); return id.k === 'obj' && id.props.has('id') && filters(q.op).some((w) => settled(w).k === 'obj' && settled(settled(w).props.get('id')) === settled(id.props.get('id'))); })
-  && [...e.facts].some((f) => (f.eq ? !f.t && f.eq.some((w) => w.k === 'c' && w.v === 0) : f.t) && (f.eq ?? [f.v]).some((w) => w && !!find(w, (o) => o === q.e.v, () => false))));
+  && [...e.facts].some((f) => (f.eq ? !f.t && f.eq.some((w) => w.k === 'c' && w.v === 0) : f.t) && (f.eq ?? [f.v]).some((w) => w && !!find(w, (o) => o === q.e.v))));
 // With no payment provider named anywhere in a project, there is none that
 // could have said so: a delivery done or a debt between friends settled by
 // hand is what somebody writes down. A sale is still asked about.
@@ -172,7 +172,7 @@ function marksPaid(op, path, { back = false, loose = false, wide = loose } = {})
   // A workflow's run, or a job, that is done under /orders/:id/refresh.
   const near = loose || (wide || !RUNS.test(op.table ?? '') || RETURNS.test(path)) && PAYING.test(unpushed(`${path} ${op.table ?? ''}`, op).replace(UNPAID, ''));
   // The page a checkout returns to adds what was bought.
-  if (/(?:payment|checkout|credit|purchase|billing|top-?up|order)s?\b.*(?:success|return|complete|thank)/i.test(path) && op.rows.some((row) => row.k === 'obj' && [...row.props].some(([k, v]) => ADDS.test(k) && !!find(v, (w) => w.op === '+' || w.name === 'increment' || w.k === 'obj' && w.props.has('increment') || w.k === 'tpl' && w.parts.some((p) => typeof p === 'string' && p.includes('+')), () => false)))) return true;
+  if (/(?:payment|checkout|credit|purchase|billing|top-?up|order)s?\b.*(?:success|return|complete|thank)/i.test(path) && op.rows.some((row) => row.k === 'obj' && [...row.props].some(([k, v]) => ADDS.test(k) && !!find(v, (w) => w.op === '+' || w.name === 'increment' || w.k === 'obj' && w.props.has('increment') || w.k === 'tpl' && w.parts.some((p) => typeof p === 'string' && p.includes('+')))))) return true;
   // rpc('mark_order_paid')
   if (op.call === 'rpc') { const n = op.given.find(isStr)?.v ?? ''; if (/paid|(?:complete|fulfil|confirm)\w*_(?:order|payment|purchase|checkout)|(?:order|payment|purchase|checkout)_(?:complete|fulfil|confirm)/i.test(n)) return true; }
   const stay = !wide && !back && STAYS.test(op.table ?? '') && !PAID_FOR.test(path) && !/pay|checkout(?!s?[-_]?ed)/i.test(path);
@@ -213,7 +213,7 @@ const asks = (w) => {
   if (n.at(-1) === 'create' && n.slice(0, -1).some((q) => PAYMENT_RECEIVER.test(q)) && settled(w.args?.[0])?.props?.get('confirm')?.v === true) return true;
   return w.name === 'fetch' && !!find(w.args?.[0], (q) => PROVIDER.test(q.k === 'c' ? String(q.v) : q.k === 'tpl' ? q.parts.filter((s) => typeof s === 'string').join(' ') : q.env || q.recv?.env ? q.name ?? '' : ''));
 };
-const asked = (v) => find(v, asks, () => false);
+const asked = (v) => find(v, asks);
 const STATED = /^(?:is_?paid|isPaid|verification_status|success|status|payment_?status|paymentStatus|paid|captured|state|type|eventType|event_type|event|amount_received|amountReceived)$/;
 // Words of a provider's that say the money is there.
 const GOOD = /^(?:paid|succeeded|complete[ds]?|captured|approved|success|successful|active|settled|authorized|processed|no_payment_required|requires_capture|fulfilled|settling|submitted_for_settlement)$|paid|succeeded|completed|captured|approved/i;
@@ -221,7 +221,7 @@ const HELD = /^(?:amount_received|amountReceived|amount_captured|amount_paid)$/;
 // Whether a fact about the provider's answer says it was paid, rather than
 // only naming its status.
 function saysPaid(f, sides) {
-  const about = (q) => !!find(q, (w) => STATED.test(w.name ?? ''), () => false);
+  const about = (q) => !!find(q, (w) => STATED.test(w.name ?? ''));
   if (f.eq) {
     const said = f.eq.find(isStr);
     if (said) return f.t ? sides.some(about) && GOOD.test(said.v) && !/^un/i.test(said.v) : /^unpaid$/i.test(said.v);
@@ -230,13 +230,13 @@ function saysPaid(f, sides) {
     if (sides.some((q) => q.k === 'c' && !q.v)) return !f.t && sides.some((q) => HELD.test(q.name ?? ''));
     return f.t && sides.some(about);
   }
-  if (/^[<>]=?$/.test(f.v?.op ?? '')) return !!find(f.v.deps[(f.v.op[0] === '>') === f.t ? 0 : 1], (w) => HELD.test(w.name ?? ''), () => false);
+  if (/^[<>]=?$/.test(f.v?.op ?? '')) return !!find(f.v.deps[(f.v.op[0] === '>') === f.t ? 0 : 1], (w) => HELD.test(w.name ?? ''));
   if (!f.t || !about(f.v)) return false;
   if (['includes', 'has'].includes(f.v.name)) { const list = settled(f.v.recv ?? f.v); return !(list.k === 'arr' && list.items.some((i) => isStr(i) && !GOOD.test(i.v))); }
   return !/status|^state$|type$/i.test(f.v.name ?? '');
 }
 // Asked of the event itself: event.type === '...', payment.status.
-const asksOfIt = (f) => (f.eq ?? [f.v]).some((q) => q && !!find(q, (w) => STATED.test(w.name ?? '') || STATED.test(w.src?.path?.at(-1) ?? ''), () => false));
+const asksOfIt = (f) => (f.eq ?? [f.v]).some((q) => q && !!find(q, (w) => STATED.test(w.name ?? '') || STATED.test(w.src?.path?.at(-1) ?? '')));
 const saysOtherwise = (f) => f.t && !!f.eq?.some((q) => isStr(q) && /expired|fail|cancel|refund|dispute|unpaid|declin|void/i.test(q.v));
 // What the provider was asked, or what it signed, on the way to the write:
 // { ok }, { maybe }, or { lacks }.
@@ -260,7 +260,7 @@ function confirmation(trace, facts, before, op) {
     const told = sides.map(asked).find(Boolean);
     if (told) {
       // Only the paid ones were asked for, and there was one.
-      const some = told.name === 'search' && !!find({ k: 'arr', items: told.args ?? [] }, (w) => /(?:succeeded|paid)/.test(isStr(w) ? w.v : w.k === 'tpl' ? w.parts.filter((p) => typeof p === 'string').join(' ') : ''), () => false)
+      const some = told.name === 'search' && !!find({ k: 'arr', items: told.args ?? [] }, (w) => /(?:succeeded|paid)/.test(isStr(w) ? w.v : w.k === 'tpl' ? w.parts.filter((p) => typeof p === 'string').join(' ') : ''))
         && (f.eq ? !f.t && f.eq.some((q) => q.k === 'c' && q.v === 0) : f.t && !/^[<>!]/.test(f.v?.op ?? ''));
       if (!some && !saysPaid(f, sides) && !(f.t && /^(?:capture|captureOrder)$/.test(names(told).at(-1)))) { lacks ??= 'the payment is looked up, and whether it was paid is not'; continue; }
       const same = ofThis(told, op, facts);
@@ -275,7 +275,7 @@ function confirmation(trace, facts, before, op) {
   const auth = authAt(trace, facts, before);
   return auth.maybe ? { maybe: auth.maybe } : auth.ok && auth.kind === 'secret' ? { ok: true, by: shownBy(trace, auth), key: 'app-key' } : { lacks: lacks ?? undefined };
 }
-const sent = (v) => { const out = new Set(); find(v, (w) => { if (['body', 'query', 'param', 'cookie'].includes(w.src?.in) && !w.verified) out.add(`${w.src.in}:${w.src.path.join('.')}`); return false; }, () => false); return out; };
+const sent = (v) => { const out = new Set(); find(v, (w) => { if (['body', 'query', 'param', 'cookie'].includes(w.src?.in) && !w.verified) out.add(`${w.src.in}:${w.src.path.join('.')}`); return false; }); return out; };
 // Whether the row that is marked is one the request names outside of what was
 // signed: razorpay_order_id is signed, and the orderId beside it is not.
 function elsewhere(f, op, facts) {
@@ -284,7 +284,7 @@ function elsewhere(f, op, facts) {
   const row = sent({ k: 'arr', items: filters(op) });
   if (!row.size || [...row].some((q) => over.has(q))) return false;
   // order.razorpayOrderId === razorpay_order_id
-  return ![...facts].some((g) => g !== f && g.eq && g.t && !g.typeOf && !g.eq.some((q) => q.name === 'typeof') && g.eq.some((q) => [...sent(q)].some((k) => over.has(k))) && g.eq.some((q) => q.k === 'x' && !q.src && !find(q, (w) => !!w.env, () => false)));
+  return ![...facts].some((g) => g !== f && g.eq && g.t && !g.typeOf && !g.eq.some((q) => q.name === 'typeof') && g.eq.some((q) => [...sent(q)].some((k) => over.has(k))) && g.eq.some((q) => q.k === 'x' && !q.src && !find(q, (w) => !!w.env)));
 }
 // Whether the payment asked about is the one of the row that is marked: the
 // row is found by what the provider said, or the provider was asked by what
@@ -293,20 +293,20 @@ function elsewhere(f, op, facts) {
 function ofThis(told, op, facts) {
   const by = filters(op);
   if (!by.length) return null;
-  if (by.some((v) => find(v, (w) => w === told, () => false))) return true;
+  if (by.some((v) => find(v, (w) => w === told))) return true;
   const about = sent({ k: 'arr', items: told.args ?? [] });
   const row = sent({ k: 'arr', items: by });
   // Held to the order: the id that picks it, or what is kept in it. That it was
   // the caller who paid says so only where the row is picked by nothing else.
   const tie = (q) => {
-    if (q.k === 'c' || find(q, (w) => w === told, () => false)) return false;
-    if ([...sent(q)].some((k) => row.has(k)) || by.some((v) => find(v, (w) => w === q, () => false)) && !(row.size && isCaller(q))) return true;
-    const from = find(q, (w) => !!rowOf(w), () => false);
+    if (q.k === 'c' || find(q, (w) => w === told)) return false;
+    if ([...sent(q)].some((k) => row.has(k)) || by.some((v) => find(v, (w) => w === q)) && !(row.size && isCaller(q))) return true;
+    const from = find(q, (w) => !!rowOf(w));
     if (!from) return isCaller(q) && !row.size;
     const read = rowOf(from);
-    return sameRow(read, op) || !row.size || [...sent({ k: 'arr', items: filters(dataOp(read)) })].some((k) => row.has(k)) || by.some((v) => find(v, (w) => rowOf(w) === read, () => false));
+    return sameRow(read, op) || !row.size || [...sent({ k: 'arr', items: filters(dataOp(read)) })].some((k) => row.has(k)) || by.some((v) => find(v, (w) => rowOf(w) === read));
   };
-  if ([...facts].some((f) => f.eq && f.t && f.eq.some((q) => find(q, (w) => w === told, () => false) && !/amount|total|currency|price/i.test(q.name ?? '')) && f.eq.some(tie))) return true;
+  if ([...facts].some((f) => f.eq && f.t && f.eq.some((q) => find(q, (w) => w === told) && !/amount|total|currency|price/i.test(q.name ?? '')) && f.eq.some(tie))) return true;
   return !about.size || [...about].some((q) => row.has(q)) || (row.size ? false : null);
 }
 
@@ -363,7 +363,7 @@ export function run(root) {
     const written = rowsWritten(r.trace);
     for (const { e, i, op } of on.each(written)) {
       // Their own order, and paid already when it was read.
-      const paid = [...e.facts].find((f) => f.t && f.eq?.some((q) => isStr(q) && /^paid$/i.test(q.v)) && f.eq.some((q) => /payment_?status|^status$/i.test(q.name ?? '') && !q.src && !!op.table && !!find(q, (w) => sameRow(w, op), () => false)));
+      const paid = [...e.facts].find((f) => f.t && f.eq?.some((q) => isStr(q) && /^paid$/i.test(q.v)) && f.eq.some((q) => /payment_?status|^status$/i.test(q.name ?? '') && !q.src && !!op.table && !!find(q, (w) => sameRow(w, op))));
       if (paid) { on.safe('already-paid', paid); continue; }
       const back = COMES_BACK.test(r.path) && hasProvider(root, r.file);
       const marks = marksPaid(op, r.path, { back });

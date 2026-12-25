@@ -21,11 +21,11 @@ import { closing, isName, isPunct, flat } from '../lib/js.js';
 import { bodyIn } from '../lib/body.js';
 import { perFile } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
-import { judgeApps, dataOp, unpushed, signedBy, signedOver, saysSigned, writes as rowsWritten, operations, adminAt, authsIn, callerOf, provedFor, rowOf, readFrom, columnsHeld, heldOn, keepsSecret, credential, filters, leaveAt, barredAt, isCaller, opaque, place, find } from '../lib/app/judge.js';
+import { judgeApps, dataOp, unpushed, signedBy, signedOver, saysSigned, writes as rowsWritten, operations, adminAt, authsIn, callerOf, provedFor, rowOf, readFrom, columnsHeld, heldOn, keepsSecret, credential, filters, leaveAt, barredAt, isCaller, opaque, opens, place, find } from '../lib/app/judge.js';
 import { FLOW, powerOf, teamOf } from '../lib/app/authority.js';
 import { columnsIn, declared, ofMongoose, plain as bare, randomlyFilled, tableName } from '../lib/app/columns.js';
 import { schemaOf } from '../lib/app/schema.js';
-import { alts, chain, isStr, keepEither, settled } from '../lib/app/values.js';
+import { alts, chain, isStr, keepEither, reaches, settled } from '../lib/app/values.js';
 import { KEEPS_NO_ROW, MODELS, PAYMENTS, specOf } from '../lib/app/known.js';
 import { isTakenAway, isTally } from '../lib/app/left.js';
 import { kept as quietOf, quiet, restsOn } from '../lib/app/quiet.js';
@@ -156,7 +156,7 @@ function derivedIn(value, e, paying, about, here, keeps, charged) {
   const near = (q, v) => q === v || !!find(q, (w) => w === v, (w) => opaque(w) || w.k === 'x' && !w.pure && !w.conv && !HANDED.test(w.name ?? ''));
   const plainly = (q, v) => q === v || q.k === 'x' && !q.src && /^(?:String|Number|parseInt|parseFloat|trim|toLowerCase|toUpperCase|toString)$/.test(q.name ?? '') && !q.op && [...q.deps ?? [], ...q.args ?? [], ...(q.recv ? [q.recv] : [])].some((d) => plainly(d, v));
   const allowed = (list, field) => { const all = membersOf(list); const said = all ? weighWords(field, all, about) : 'maybe'; return said === 'bad' && !dataOp(e.v) && FLOW.test(field) ? 'maybe' : said; };
-  const kept = (q) => !!find(q, (w) => !!w.call && !!dataOp(w), () => false);
+  const kept = (q) => !!find(q, (w) => !!w.call && !!dataOp(w));
   // What is taken out may be no more than what is there; what is paid, no
   // less than what is asked.
   const bounded = (f, v) => {
@@ -168,11 +168,11 @@ function derivedIn(value, e, paying, about, here, keeps, charged) {
       return GIVEN.test(about) || says(ASKED_FOR) && !says(LEAST) ? 'ok' : says(LEAST) && !says(ASKED_FOR) ? 'bad' : 'maybe';
     }
     if (!near(small, v) || near(big, v) || !kept(big)) return 'bad';
-    const called = (re) => !!find(big, (w) => re.test(w.name ?? ''), () => false);
+    const called = (re) => !!find(big, (w) => re.test(w.name ?? ''));
     return SPENT.test(about) && called(THERE) ? 'ok' : SPENT.test(about) || called(ORDERING.test(about) ? CEILING : ROOM) ? 'maybe' : 'bad';
   };
   // Math.abs(expected - total) > 1: held to within a cent of what was summed.
-  const within = (f, v) => { const [a, b] = f.v.deps; const [far, room] = b.k === 'c' ? [a, b] : [b, a]; return typeof room.v === 'number' && room.v <= 1 && (f.v.op[0] === '<') === (f.t === (far === a)) && !!find(far, (w) => w.name === 'abs' && !!find(w, (q) => q.op === '-' && q.deps.some((p) => near(p, v)) && q.deps.some((p) => !near(p, v) && !find(p, (o) => o.src, opaque))), () => false); };
+  const within = (f, v) => { const [a, b] = f.v.deps; const [far, room] = b.k === 'c' ? [a, b] : [b, a]; return typeof room.v === 'number' && room.v <= 1 && (f.v.op[0] === '<') === (f.t === (far === a)) && !!find(far, (w) => w.name === 'abs' && !!find(w, (q) => q.op === '-' && q.deps.some((p) => near(p, v)) && q.deps.some((p) => !near(p, v) && !find(p, (o) => o.src, opaque)))); };
   // 'ok' where the field was held to what the server knows, 'maybe' where that
   // is only likely, 'bad' where nothing asked about it, or let the worst through.
   const asked = (f, v, field) => {
@@ -188,7 +188,7 @@ function derivedIn(value, e, paying, about, here, keeps, charged) {
   };
   // What the provider is told it costs: { price: PRICES[plan] }.
   const costsIn = (call) => chain(call).flatMap((l) => l.args ?? []).flatMap((a) => told(a)).filter(([k, q]) => COSTS.test(k) && !['obj', 'arr'].includes(settled(q).k)).map(([, q]) => q);
-  const follows = (q, v, depth = 0) => !!find(q, (w) => w === v || sameSent(w, v) || depth < 4 && w.k === 'any' && (!!w.picked && follows(w.picked, v, depth + 1) || w.alts.some((a) => a.facts.some((f) => (f.eq ?? [f.v]).some((o) => o && follows(o, v, depth + 1))))), () => false);
+  const follows = (q, v, depth = 0) => !!find(q, (w) => w === v || sameSent(w, v) || depth < 4 && w.k === 'any' && (!!w.picked && follows(w.picked, v, depth + 1) || w.alts.some((a) => a.facts.some((f) => (f.eq ?? [f.v]).some((o) => o && follows(o, v, depth + 1))))));
   const compared = (v, field) => { const all = [...e.facts].map((f) => asked(f, v, field)); return all.includes('ok') ? 'ok' : all.includes('maybe') ? 'maybe' : 'bad'; };
   const counts = new Set();
   find(value, (w) => { if (w.k === 'obj') { const q = w.props.get('quantity'); if (q && !w.props.has('credits')) counts.add(settled(q)); } return false; }, opaque);
@@ -224,7 +224,7 @@ function derivedIn(value, e, paying, about, here, keeps, charged) {
     // { plan, amount: PLANS[plan].price }: what it costs is looked up by it.
     // Nobody pays it for that, unless a provider is asked to take it here, or
     // what is kept is a bill that is still open.
-    if (/^(?:plan|tier)$/i.test(field) && row.k === 'obj' && find(row, (o) => o.k === 'obj' && [...o.props].some(([k, w]) => /amount|price|total|cents|cost|fee/i.test(k) && k !== field && !w.src && settled(w).k !== 'obj' && settled(w).k !== 'arr' && !!find(settled(w), (q) => near(q, v), () => false)), (w) => w.k === 'x')) {
+    if (/^(?:plan|tier)$/i.test(field) && row.k === 'obj' && find(row, (o) => o.k === 'obj' && [...o.props].some(([k, w]) => /amount|price|total|cents|cost|fee/i.test(k) && k !== field && !w.src && settled(w).k !== 'obj' && settled(w).k !== 'arr' && !!find(settled(w), (q) => near(q, v))), (w) => w.k === 'x')) {
       if (charged || [...row.props].some(([k, w]) => /status|state/i.test(k) && isStr(settled(w)) && /^(?:draft|new|open|pending|requested|waiting|unpaid|due|incomplete)$/i.test(settled(w).v))) return safe('priced-by-look-up', e);
       onTrust(`whether anybody is charged for the ${field} it writes`);
     }
@@ -244,12 +244,12 @@ function derivedIn(value, e, paying, about, here, keeps, charged) {
     if (/^role$/i.test(field) && (has('content') || has('parts') || has('text')) && /message|chat|conversation/i.test(about) || ROLES.test(field) && /waitlist|lead|contact|application|survey|experience|testimonial/i.test(about) && !/(?:member|user|collaborator)s?$/i.test(about)) onTrust('whether the role is who says a line, or what somebody does, and gives no rights');
     if (ROLES.test(field) || ROLE.test(field) || OWNERS.test(field)) {
       const grants = ROLES.test(field) && mayGrant(e.facts, schema);
-      if (runsIt(e.facts, here) || grants && mayGrant(e.facts, schema, here)) { if (!adminAt(e.facts) && ofAccounts(e, here)) onTrust('whether an owner runs the place, or is an ordinary kind of account,'); else if (here.guessed) onTrust(here.guessed); else return safe('who-may-say-so', [...e.facts].find((f) => runsIt([f], here)) ?? [...e.facts].find((f) => f.is === 'grant' && restsOn(f)) ?? [...e.facts].find((f) => runsIt([f])) ?? [...e.facts].find((f) => f.v && find(f.v, isCaller, () => false) && restsOn(f))); }
+      if (runsIt(e.facts, here) || grants && mayGrant(e.facts, schema, here)) { if (!adminAt(e.facts) && ofAccounts(e, here)) onTrust('whether an owner runs the place, or is an ordinary kind of account,'); else if (here.guessed) onTrust(here.guessed); else return safe('who-may-say-so', [...e.facts].find((f) => runsIt([f], here)) ?? [...e.facts].find((f) => f.is === 'grant' && restsOn(f)) ?? [...e.facts].find((f) => runsIt([f])) ?? [...e.facts].find((f) => f.v && find(f.v, isCaller) && restsOn(f))); }
       elsewhere ||= grants || runsIt(e.facts);
     }
     if (MONEY.test(field) && THEIRS.test(about) && !/accept|approve/i.test(about) && !TO_PAY.test(about.split(' ')[0]) && !(e.v.recv && !dataOp(e.v) && !/top-?up|deposit|donat|tip|pledge/i.test(about)) && !/order|cart|purchase/i.test(about) && !/\s\w*(?:booking|reservation|rental)s?$/i.test(about) && (/top-?up|deposit|withdraw/i.test(about) && !dataOp(e.v) || !/checkout|wallet/i.test(about)) && !/redeem|claim/i.test(about)) onTrust(`whether the ${field} is the caller's own to spend, give or bill`);
     // UPDATE ... WHERE balance >= amount: taken only where there is as much.
-    const enough = MONEY.test(field) && chain(e.v).flatMap((l) => l.args ?? []).map((a) => find(a, (w) => ['gte', 'gt', 'lte', 'lt'].includes(w.name) && (w.args ?? []).some((q) => near(settled(q), v)), () => false)).find(Boolean);
+    const enough = MONEY.test(field) && chain(e.v).flatMap((l) => l.args ?? []).map((a) => find(a, (w) => ['gte', 'gt', 'lte', 'lt'].includes(w.name) && (w.args ?? []).some((q) => near(settled(q), v)))).find(Boolean);
     if (enough) return safe('no-more-than-is-there', enough);
     // { suggestedOwnerId: body.ownerId }: kept under a name that says it is none.
     // One that says neither ({ recipientId: body.userId }) is asked about.
@@ -366,7 +366,8 @@ keepEither('left', (f) => (f.is === 'left' ? { key: f.key, fact: f } : leftOut(f
 const onlyTheirs = (f, v, here = anywhere) => f.is === 'left' ? f.ways.every((w) => (w.field ? sameSent(w.field, v) : onlyTheirs(w.fact, v, here))) : adminAt([f]) ? adminOf(f, here) : runsIt([f], here);
 // A program with a key of its own, on one way in, and an administrator on the
 // other; or a program alone, that writes what is its project's.
-const keyed = (f) => !f.is && authsIn([f]).some((a) => !!a.by && !!find(a.by, (w) => w.src?.in === 'header' && /key/i.test(w.src.path[0] ?? ''), () => false));
+const sentAsKey = reaches((w) => w.src?.in === 'header' && /key/i.test(w.src.path[0] ?? ''), opens);
+const keyed = (f) => !f.is && authsIn([f]).some((a) => !!a.by && sentAsKey(a.by));
 keepEither('staff', (f) => (f.is === 'staff' || adminAt([f]) || runsIt([f]) ? { key: f.key, fact: f } : keyed(f) ? { key: f.key, fact: f, machine: true } : null));
 const isStaff = (f) => f.is === 'staff' && f.ways.some((w) => !w.machine) && f.ways.every((w) => w.machine || w.fact.is !== 'staff' || isStaff(w.fact));
 function byKey(facts, sent, op) {
@@ -374,7 +375,7 @@ function byKey(facts, sent, op) {
   if ([...facts].some(isStaff)) return 'a caller with a key gets here beside the administrators, and what such a key may do could not be told';
   const by = authsIn(facts);
   const own = op?.rows.some((v) => { const o = settled(v); return o.k === 'obj' && [...o.props].some(([k, w]) => /\w(?:_id|Id)$/.test(k) && !OWNERS.test(k) && !!find(w, isCaller)); });
-  return own && by.length && facts.some(keyed) && sent.every(({ field }) => OWNERS.test(field)) && by.every((a) => !!a.by && !!find(a.by, (w) => w.src?.in === 'header' && /key/i.test(w.src.path[0] ?? ''), () => false)) ? 'the caller is a program known by its key, and whose users it may name could not be told' : null;
+  return own && by.length && facts.some(keyed) && sent.every(({ field }) => OWNERS.test(field)) && by.every((a) => !!a.by && !!find(a.by, (w) => w.src?.in === 'header' && /key/i.test(w.src.path[0] ?? ''))) ? 'the caller is a program known by its key, and whose users it may name could not be told' : null;
 }
 const sameSent = (a, b) => a === b || !!a.src && a.src.in === b.src?.in && a.src.path.join('.') === b.src.path.join('.');
 const OWNED_BY = /^(?:(?:\w+_)?(?:owner|user|account|author|member|customer|created_?by|assignee|seller|vendor|merchant|host|organi[sz]er|instructor|publisher|poster|uploader|sender|buyer|patient|student|client|creator|holder)(?:_?(?:user_?)?id)?|\w+(?:Owner|User)(?:Id)?|uid)$/i;
@@ -387,7 +388,7 @@ const RUNS = /^(?:(?:super|org|team|workspace)?_?(?:admin(?:istrator)?|owner))$/
 const runs = (q) => RUNS.test(isStr(q) ? q.v : q.k === 'c' ? q.member ?? '' : q.k === 'x' && !q.call && !q.src && q.recv ? q.name ?? '' : '');
 function runsIt(facts, here = anywhere) {
   let me = null;
-  const role = (q) => alts(settled(q)).filter((a) => a.v.k !== 'c').every(({ v }) => v.k === 'x' && !v.src && /role/i.test(v.name ?? '') && !!find(v, me ??= callerOf(facts), () => false)) && settled(q).k !== 'c' && here(q);
+  const role = (q) => alts(settled(q)).filter((a) => a.v.k !== 'c').every(({ v }) => v.k === 'x' && !v.src && /role/i.test(v.name ?? '') && !!find(v, me ??= callerOf(facts))) && settled(q).k !== 'c' && here(q);
   const one = (f) => (f.is === 'left' ? f.ways.every((w) => !w.field && one(w.fact)) : !!f.t && !f.is && (f.eq ? f.eq.some(runs) && f.eq.some((q) => !runs(q) && role(q)) : ['includes', 'has'].includes(f.v?.name) && f.v.recv?.k === 'arr' && f.v.recv.items.length > 0 && f.v.recv.items.every(runs) && (f.v.args ?? []).some(role)));
   return ownerAt(facts, here) || [...facts].some(one);
 }
@@ -395,17 +396,17 @@ function runsIt(facts, here = anywhere) {
 // too, as is a landlord.
 function ofAccounts(e, here) {
   return [...e.facts].some((f) => f.t && !f.is && (f.eq ?? [f.v, ...(f.v?.args ?? [])]).some((q) => {
-    const role = q && find(q, ROLE_IN, () => false);
+    const role = q && find(q, ROLE_IN);
     const row = role && rowOf(role);
     const said = f.eq ? f.eq.some((w) => isStr(w) && /^owner$/i.test(w.v)) : f.v?.recv?.k === 'arr' && f.v.recv.items.some((w) => isStr(w) && /^owner$/i.test(w.v));
     return said && !!row && ACCOUNT.test(dataOp(row).table ?? '') && !here.columns(dataOp(row))?.some((c) => teamOf(c) || /\w(?:_id|Id)$/.test(c) && !OWN_ID.test(c));
   }));
 }
 const anywhere = () => true;
-const ownerAt = (facts, here = anywhere) => [...facts].some((f) => f.eq && f.t && f.eq.some((q) => isStr(q) && /^owner$/i.test(q.v)) && f.eq.some((q) => /role/i.test(q.name ?? '') && !!find(q, isCaller, () => false) && here(q)));
+const ownerAt = (facts, here = anywhere) => [...facts].some((f) => f.eq && f.t && f.eq.some((q) => isStr(q) && /^owner$/i.test(q.v)) && f.eq.some((q) => /role/i.test(q.name ?? '') && !!find(q, isCaller) && here(q)));
 // An administrator by a role kept in a row: of that row's team, and no other's.
 const ROLE_IN = (w) => w.k === 'x' && !w.call && !w.src && /role|admin/i.test(w.name ?? '') && !!rowOf(w);
-const adminOf = (f, here) => (f.ways ? f.ways.every((w) => !w.fact || !adminAt([w.fact]) || adminOf(w.fact, here)) : (f.eq ?? [f.v]).every((v) => { const role = v && find(v, ROLE_IN, () => false); return !role || here(role); }));
+const adminOf = (f, here) => (f.ways ? f.ways.every((w) => !w.fact || !adminAt([w.fact]) || adminOf(w.fact, here)) : (f.eq ?? [f.v]).every((v) => { const role = v && find(v, ROLE_IN); return !role || here(role); }));
 const adminHere = (facts, here) => [...facts].some((f) => adminAt([f]) && adminOf(f, here));
 // Which team a role was looked up in, and whether that is the one written to:
 // the owner of one crew has no say in another. A role of the account itself, or
@@ -414,7 +415,7 @@ const ACCOUNT = /^(?:(?:app|auth|tbl)_?)?(?:users?|accounts?|profiles?|customers
 // What another service calls the account, or a picture it has.
 const ELSEWHERES = /^(?:google|git_?hub|gitlab|apple|facebook|microsoft|azure|discord|slack|telegram|twitter|linked_?in|clerk|auth0|firebase|cognito|supabase|stripe|paddle|polar|external|avatar|image|photo|device|session)/i;
 const OWN_ID = /^(?:_?id|uid|sub|e?mail|(?:user|account|member|profile|customer|role)_?id)$/i;
-const sentIn = (v, out = new Set()) => { find(v, (w) => { if (['body', 'query', 'param', 'header'].includes(w.src?.in) && !w.verified && !credential(w)) out.add(`${w.src.in}:${w.src.path.join('.')}`); return false; }, () => false); return out; };
+const sentIn = (v, out = new Set()) => { find(v, (w) => { if (['body', 'query', 'param', 'header'].includes(w.src?.in) && !w.verified && !credential(w)) out.add(`${w.src.in}:${w.src.path.join('.')}`); return false; }); return out; };
 const fieldSent = (names) => (w) => names.has(`${w.src?.in}:${w.src?.path.join('.')}`);
 // { fleetId, userId, role }: whatever else a role is given in is a team as well;
 // and WHERE org_id = ? picks the rows of a team.
@@ -435,7 +436,7 @@ function inPlace(e, columnsOf) {
     const account = !read || (holder ? ACCOUNT.test(holder) : alone || !its && ACCOUNT.test(read.table ?? ''));
     if (account && read && !holder && !its) here.guessed ??= `whether the role kept in ${read.table} is of everything or of one team`;
     if (account) return teamsIn(op, its).every(([, w]) => { const sent = sentIn(w); return !sent.size || !!find(w, isCaller) || same.some((f) => f.eq.some((q) => isCaller(q)) && f.eq.some((q) => find(q, fieldSent(sent)))); });
-    const theirs = (v) => !!find(v, (w) => w.k === 'x' && !w.call && readFrom(w, row) && w !== row && /id$/i.test(w.name ?? '') && !OWN_ID.test(w.name), () => false);
+    const theirs = (v) => !!find(v, (w) => w.k === 'x' && !w.call && readFrom(w, row) && w !== row && /id$/i.test(w.name ?? '') && !OWN_ID.test(w.name));
     const by = filters(read).flatMap((v) => (settled(v).k === 'arr' ? settled(v).items : [v]));
     const asked = new Set();
     for (const v of by) sentIn(v, asked);
@@ -447,7 +448,7 @@ function inPlace(e, columnsOf) {
     const columns = new Set(heldOn(read, fieldSent(asked)).map((c) => c.replace(/_/g, '').toLowerCase()));
     const plain = (k) => k.replace(/_/g, '').toLowerCase();
     const named = pairsIn(op).filter(([k]) => /\w(?:_id|Id)$/.test(k) && !OWN_ID.test(k) && (columns.has(plain(k)) || teamOf(k) || !!its?.some((c) => plain(c) === plain(k))));
-    const ofIt = (v) => theirs(v) || asked.size > 0 && !!find(v, fieldSent(asked), () => false);
+    const ofIt = (v) => theirs(v) || asked.size > 0 && !!find(v, fieldSent(asked));
     return named.every(([, w]) => ofIt(w)) && uses.some(ofIt);
   };
   const here = (role) => alts(settled(role)).filter((a) => a.v.k !== 'c').every(({ v }) => {

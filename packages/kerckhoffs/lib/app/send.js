@@ -41,7 +41,7 @@ const PIECE = /^(?:slice|substr(?:ing)?|charAt|charCodeAt|at|length|split|match|
 const EQUAL = /^(?:eq|equals|where|filter|filterWhere)$/;
 function pinned(op, named) {
   const looked = (w) => w.k === 'x' && !!w.call && !!dataOp(w);
-  const is = (v) => { const all = alts(settled(v)); return all.length > 0 && all.every((a) => !a.v.slot && ['x', 'tpl'].includes(a.v.k) && find(a.v, named, looked) && !find(a.v, (w) => LOOSE.test(w.name ?? '') || !!w.op || PIECE.test(w.name ?? ''), () => false)); };
+  const is = (v) => { const all = alts(settled(v)); return all.length > 0 && all.every((a) => !a.v.slot && ['x', 'tpl'].includes(a.v.k) && find(a.v, named, looked) && !find(a.v, (w) => LOOSE.test(w.name ?? '') || !!w.op || PIECE.test(w.name ?? ''))); };
   if (op.sql) {
     const at = op.sql.search(/\bwhere\b/i);
     const after = op.sql.slice(at);
@@ -68,7 +68,7 @@ function pinned(op, named) {
     return EQUAL.test(l.name ?? '') && holds(a);
   });
 }
-const isRow = (v, named) => find(v, (w) => { const op = !!w.call && dataOp(w); return !!op && !op.write && pinned(op, named); }, () => false);
+const isRow = (v, named) => find(v, (w) => { const op = !!w.call && dataOp(w); return !!op && !op.write && pinned(op, named); });
 // What a call that is none of these does is not known, and it may be done to
 // something real: another package's, eval(), a request that is no GET.
 const ONLY_LOOKS = /^(?:get|list|find|search|count|fetch|match|is|has|can|check|read|head|describe|query|parse|verify|decode|encode|validate|compare|hash|sign|digest|random|create(?:Hash|Hmac)|authenticate|authorize|limit|consume)(?:_|[A-Z]|$)/;
@@ -93,7 +93,7 @@ const holdsRow = (f, named) => { const n = found(f); return n ? isRow(n, named) 
 // JSON that does not parse stops a handler at c.req.json(), unless what it
 // throws is caught and something else put in its place.
 const parsed = (w) => w.src?.in === 'body' && (w.src.parsed || w.src.header);
-const strictly = (v) => !!find(v, parsed, () => false) && !find(v, (w) => w.k === 'any' && w.alts.some((a) => find(a.v, parsed, () => false)), () => false);
+const strictly = (v) => !!find(v, parsed) && !find(v, (w) => w.k === 'any' && w.alts.some((a) => find(a.v, parsed)));
 
 // Why a request is not sent to a route, or null. what: 'id' for one with ids
 // that are not there, 'account' for a sign-in as nobody, 'json' for a body

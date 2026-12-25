@@ -2,9 +2,9 @@
 // holds only where every call the route makes was understood. What is left over
 // is named here, once for every check that gives such a reason.
 
-import { DB, dataOp, find } from './judge.js';
+import { DB, dataOp, find, opens } from './judge.js';
 import { HARMLESS, WORKS_OUT, specOf } from './known.js';
-import { SIGN_IN, UNDEF, chain, isStr, seeks, settled, shape } from './values.js';
+import { SIGN_IN, UNDEF, chain, isStr, reaches, seeks, settled, shape } from './values.js';
 
 // Packages whose calls work on what they are given and reach nothing outside.
 // A model answers what it is asked, and what that costs is costly-unlimited's to say.
@@ -40,13 +40,15 @@ const chosen = (v) => { for (let at = v, n = 0; at?.k === 'x' && n < 12; at = at
 const TAKES_TEXT = /^(?:(?:node:)?(?:buffer|crypto|stream|url|util)|date-fns.*|dayjs|moment|luxon|decimal\.js|bignumber\.js|big\.js|mongodb|bson|ulid|nanoid|jose|hono.*|@hono\/.*)$/;
 // The whole request, or a header of it, is as good as a field.
 const SENT = (w) => OF_REQUEST(w) || ['header', 'cookie'].includes(w.src?.in) || w.k === 'ctx' || w.k === 'hreq' || !!w.request;
-const given = (v) => (v.args ?? []).some((a) => !!find(a, SENT));
+const holdsSent = reaches(SENT, (v) => opens(v));
+const given = (v) => (v.args ?? []).some((a) => !!a && holdsSent(a));
 // handler.handle(c.req.raw): what it reads of it is any field there is.
 const handedOver = (v) => !SIGN_IN.test(specOf(v) ?? '') && (v.args ?? []).some((a) => settled(a).k === 'obj' && !!settled(a).request);
 const RUNS_SQL = /^(?:query|queryObject|queryArray|execute|exec|run|raw|unsafe|none|one|any|oneOrNone|manyOrNone|\$(?:query|execute)Raw(?:Unsafe)?)$/;
 // BEGIN, SET search_path, CREATE TABLE IF NOT EXISTS: about the connection or the tables, and no record.
 const HOUSE = /^\s*(?:begin|start|commit|rollback|savepoint|release|set|show|pragma|listen|notify|explain|analyze|vacuum|create|alter|reset|discard|lock|refresh)\b/i;
-const says = (v) => (v.args ?? []).some((a) => !!find(a, OF_REQUEST));
+const holdsRequest = reaches(OF_REQUEST, (v) => opens(v));
+const says = (v) => (v.args ?? []).some((a) => !!a && holdsRequest(a));
 const CLEARS = /^(?:delete|remove|rm|unlink|rmdir|truncate|reset|clear|drop|purge|wipe|flush(?:all|db)|destroy|revoke|cancel|terminate|shutdown|restart)(?:[A-Z_]|Sync$|$)/i;
 const sendsOn = (v) => { const o = settled(v.args?.[1] ?? UNDEF); const how = o.k === 'obj' ? settled(o.props.get('method') ?? UNDEF) : null; return how?.k === 'c' && /^(?:DELETE|PUT|PATCH|POST)$/i.test(how.v ?? '') && says(v) ? how.v.toUpperCase() : null; };
 const sqlOf = (a) => { const v = settled(a); return shape(v.k === 'obj' ? v.props.get('text') ?? v.props.get('sql') ?? v : v) ?? null; };
@@ -72,7 +74,7 @@ export function unread(e, asks) {
   if (dataOp(v)) return null;
   if (v.missing && PAGE.test(v.why ?? '')) return null;
   // findUnique() of a client that is made when the project is built. What it writes is still said.
-  if (v.missing && ASKS.test(v.name ?? '') && find(v, (w) => w.made && w.name === 'PrismaClient', () => false)) return null;
+  if (v.missing && ASKS.test(v.name ?? '') && find(v, (w) => w.made && w.name === 'PrismaClient')) return null;
   // css.replace(), of a file that is imported and is no code.
   if (v.missing && v.recv && !v.recv.call && TEXT.test(v.name ?? '')) return null;
   if (v.missing) return `what ${nameOf(v)}() does (${e.file}:${e.line}) could not be followed: its code is not in the project`;

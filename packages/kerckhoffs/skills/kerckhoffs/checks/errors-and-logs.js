@@ -40,8 +40,8 @@ import { OUTPUT_DIRS, projectOf } from '../lib/refs.js';
 import { tokenize, isName, isPunct, closing, parts, flat } from '../lib/js.js';
 import { perFile, decode } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
-import { dataOp, hasInput, judgeApps, opposite, place, find } from '../lib/app/judge.js';
-import { alts, settled, isStr, keepEither } from '../lib/app/values.js';
+import { dataOp, hasInput, judgeApps, opens, opposite, place, find } from '../lib/app/judge.js';
+import { alts, settled, isStr, keepEither, once, reaches } from '../lib/app/values.js';
 import { apps } from '../lib/app/index.js';
 import { HARMLESS, specOf } from '../lib/app/known.js';
 import { aliasesIn, alone, askedOf, caughtNames, failing, isListed, FOR_ALL, given, homeOf, itsOwn, keptAt, LIBRARY, namedIn, ofPackage, ofSchema, ownError, raisedTexts, safe, SAME, SCHEMAS, stranger, throwsOf, toldTo, tryAround, tryAt, UNSET, wordsIn, wordsOf, worst, wrappers } from '../lib/app/caught.js';
@@ -253,10 +253,12 @@ function copied(root, found, findings) {
 const DEV = /^(?:dev|development|test|local|debug|staging|preview)$/i;
 // import.meta.env.DEV is Vite's own, and false in what it builds.
 const MODE = /^(?:\w+_)?(?:ENV|ENVIRONMENT|STAGE)$|^(?:(?:NODE|APP|VITE|RUN|BUILD)_)?MODE$|^(?:node|app)(?:Env|Environment|Stage|Mode)$/i;
-const asksMode = (f) => f.eq.some((v) => find(v, (w) => w.env) && find(v, (w) => MODE.test(w.name ?? '')));
-const inDevelopment = (facts) => facts.some((f) => f.is === 'development' || f.v && f.t && f.v.name === 'DEV' && f.v.recv?.name === 'env' && f.v.recv.recv?.name === 'import.meta' || f.eq && asksMode(f) && f.eq.some((v) => isStr(v) && (f.t ? DEV.test(v.v) : /^prod/i.test(v.v))));
+const ofSettings = reaches((w) => !!w.env, opens);
+const namesMode = reaches((w) => MODE.test(w.name ?? ''), opens);
+const asksMode = once((f) => f.eq.some((v) => ofSettings(v) && namesMode(v)));
+const inDevelopment = (facts) => facts.some((f) => f.is === 'development' || f.v && f.t && f.v.name === 'DEV' && f.v.recv?.name === 'env' && f.v.recv.recv?.name === 'import.meta' || f.eq && f.eq.some((v) => isStr(v) && (f.t ? DEV.test(v.v) : /^prod/i.test(v.v))) && asksMode(f));
 // if (env.DEBUG), options.exposeErrors: whoever runs the app may have asked for it.
-const switched = (facts) => facts.some((f) => f.eq && f.t && f.eq.some((v) => isStr(v) && DEV.test(v.v)) && f.eq.some((v) => find(v, (w) => w.env)) && !asksMode(f) || f.v && f.t && f.v.k === 'x' && ((f.v.recv?.env || f.v.recv?.name === 'env' && f.v.recv.recv?.name === 'import.meta') && /debug|dev/i.test(f.v.name ?? '') || !f.v.call && SHOWS.test(f.v.name ?? '') && !hasInput(f.v)));
+const switched = (facts) => facts.some((f) => f.eq && f.t && f.eq.some((v) => isStr(v) && DEV.test(v.v)) && f.eq.some(ofSettings) && !asksMode(f) || f.v && f.t && f.v.k === 'x' && ((f.v.recv?.env || f.v.recv?.name === 'env' && f.v.recv.recv?.name === 'import.meta') && /debug|dev/i.test(f.v.name ?? '') || !f.v.call && SHOWS.test(f.v.name ?? '') && !hasInput(f.v)));
 const SWITCHED = 'it is sent only where a setting asks for it, and what that is where this runs was not seen';
 const SHOWS = /^(?:expose|show|include|with|return|send)_?(?:internal_?)?(?:errors?|stack(?:_?trace)?s?|error_?(?:details?|messages?|stack))$/i;
 // !(env !== 'development' && env !== 'local'): one or the other.
@@ -554,7 +556,7 @@ function leakOf(body, facts, json = false, quiet = []) {
       if (v.k !== 'x') continue;
       // const { error } = await supabase.from(...): the database's answer.
       if (v.name === 'error' && !v.call && v.recv?.call && !!dataOp(v.recv)) return { text: 'error', doubt: null };
-      if (SENT.has(v.name) && v.recv?.name === 'error' && !v.recv.err && find(v.recv, (w) => !!dataOp(w), () => false)) return { text: `${v.recv.name}.${v.name}`, doubt: null };
+      if (SENT.has(v.name) && v.recv?.name === 'error' && !v.recv.err && find(v.recv, (w) => !!dataOp(w))) return { text: `${v.recv.name}.${v.name}`, doubt: null };
       // const { error } = await mailer.send(...): the package's own.
       const from = v.recv?.name === 'error' && !v.recv.err && !PLAINLY.test(v.name ?? '') ? v.recv : v.name === 'error' && !v.err ? v : null;
       if (from && !from.call && from.recv?.call && !v.call && !dataOp(from.recv) && !(from.recv.args ?? []).some((a) => settled(a)?.k === 'fn')) { const spec = specOf(from.recv); if (spec && !FOR_ALL.test(spec) && !SCHEMAS.test(spec)) { maybe ??= { text: `the error that ${from.recv.name ?? 'a call'}() gave back`, doubt: `what ${homeOf(spec)} says in it is not known here` }; continue; } }

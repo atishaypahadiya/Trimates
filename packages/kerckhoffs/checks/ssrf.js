@@ -320,7 +320,7 @@ function holdsHost(f, about, edge = true) {
   const holds = about === sent ? sendsIt : (q) => !!find(q, about);
   const near = (q) => !!q && isSent(q) && !cutOff(q) && (partHost(q) || !namesElse(q)) && holds(q);
   const row = f.eq ? !f.t && f.eq.some((q) => q.k === 'c' && (q.v === null || q.v === undefined)) && f.eq.find((q) => q.k !== 'c') : f.t && f.v;
-  if (row && asksRow(row) && find(row, (w) => ofTheirs(w, near), () => false)) return true;
+  if (row && asksRow(row) && find(row, (w) => ofTheirs(w, near))) return true;
   const place = found(f);
   if (place?.recv) return !isSent(place.recv) && (place.args ?? []).some(near);
   if (f.eq) return f.t && [f.eq, [f.eq[1], f.eq[0]]].some(([p, q]) => near(p) && !PARTLY.test(p.name ?? '') && !isSent(q) && (edge || !find(q, (w) => ['url', 'host'].includes(w.src?.in))) && !(q.k === 'c' && !q.v) && (onHost(p) || p.k === 'x' && (!!p.src || !!p.url)));
@@ -400,7 +400,7 @@ function checkedHost({ v, slug, path, whole, url }, facts, trace, edge, at) {
     const own = new Set([...facts].map((f) => f.key));
     if ([...e.facts].some((f) => (f.eq ?? [f.v]).some((q) => q && isSent(q) && !near(q)) && (f.eq?.some((q) => q.k === 'c') || f.v) && !own.has(f.key) && !f.is)) return false;
     const told = new Set([e.v]);
-    const from = (q) => !!q && q.name !== 'family' && !!find(q, (w) => told.has(w), () => false);
+    const from = (q) => !!q && q.name !== 'family' && !!find(q, (w) => told.has(w));
     for (const o of before) if (o.type === 'call' && !told.has(o.v) && (o.v.args ?? []).some(from)) told.add(o.v);
     const decides = (f) => f.is === 'each' ? f.held.some(decides) : !asksIfAny(f) && (every() || !inText(f)) && !(f.eq?.some(isStr) && !f.eq.some((q) => q.call && from(q))) && !(f.v && !f.v.call && !f.v.op && !f.v.args) && (f.eq ?? [f.v]).some(from);
     // Thrown inside a try whose handler answers: nothing goes on from there.

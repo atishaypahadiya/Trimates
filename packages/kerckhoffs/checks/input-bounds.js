@@ -301,7 +301,7 @@ function endsOf(v, facts, raw = false) {
     }
     if (f.eq && f.t && f.eq.some(same) && f.eq.some((q) => q.k === 'c' && typeof q.v !== 'boolean')) got.lower = got.upper = true;
     // count !== saved.items.length, refused: it is what the server counted itself.
-    if (f.eq && f.t && f.eq.some(same) && f.eq.some((q) => q.k === 'x' && !same(q) && (q.name === 'length' || !!find(q, (w) => !!dataOp(w), () => false)) && !find(q, (w) => ['body', 'query', 'param', 'header'].includes(w.src?.in) && !w.verified, opaque))) got.lower = got.upper = true;
+    if (f.eq && f.t && f.eq.some(same) && f.eq.some((q) => q.k === 'x' && !same(q) && (q.name === 'length' || !!find(q, (w) => !!dataOp(w))) && !find(q, (w) => ['body', 'query', 'param', 'header'].includes(w.src?.in) && !w.verified, opaque))) got.lower = got.upper = true;
     if (f.v) read(f.v, f.t);
   }
 }
@@ -333,7 +333,7 @@ const one = (k) => (typeof k === 'string' ? k.replace(/ies$/, 'y').replace(/(?<!
 const DIGIT = '(?:\\[(?:\\d(?:-\\d)?|\\\\d)+\\]|\\\\d)';
 // A dozen digits at the most: with more, or with no end, it bounds nothing.
 const DIGITS = new RegExp(`^\\^${DIGIT}(?:${DIGIT}\\??){0,2}(?:${DIGIT}?\\{(?:\\d,)?\\d\\})?\\$$`);
-const counting = (v, w) => !DIGITS.test(w.schema.pattern ?? '') && !!find(v, (q) => q.k === 'x' && /^(?:Number|parseInt|parseFloat)$/.test(q.name ?? '') && !!find(q, (p) => p === w), () => false);
+const counting = (v, w) => !DIGITS.test(w.schema.pattern ?? '') && !!find(v, (q) => q.k === 'x' && /^(?:Number|parseInt|parseFloat)$/.test(q.name ?? '') && !!find(q, (p) => p === w));
 // body.note is of the body, and does not hand on what else the body holds:
 // body[name] may be any of it.
 const partial = (w) => !!w.src?.path.length && w.src.path.at(-1) !== '*' && w.recv?.src?.in === w.src.in && w.recv.src.path.length < w.src.path.length;
@@ -418,7 +418,7 @@ function looseIn(value, given, unknown, shown = () => {}) {
 function madeOften(trace, e) {
   return (trace.counts ?? []).filter((q) => q.index <= e.index).flatMap(({ v, facts }) => {
     const w = find(v, (q) => ['body', 'query'].includes(q.src?.in) && counted(q.src.path.at(-1)), opaque);
-    if (!w || find(v, (q) => q.clamp === 'min', () => false) || typeof w.schema?.max === 'number' || w.schema?.max?.v || w.schema?.type === 'choice' || w.src.valid && w.schema && !w.schema.type) return [];
+    if (!w || find(v, (q) => q.clamp === 'min') || typeof w.schema?.max === 'number' || w.schema?.max?.v || w.schema?.type === 'choice' || w.src.valid && w.schema && !w.schema.type) return [];
     return endsOf(w, unfold([...facts, ...e.facts])).upper ? [] : [{ field: w.src.path.at(-1), v: w }];
   });
 }

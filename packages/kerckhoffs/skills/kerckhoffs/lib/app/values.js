@@ -565,6 +565,36 @@ export function first(v, f, stop = null) {
   }
   return null;
 }
+// first(v, f, stop) for many questions asked of one value: from the third on,
+// what the walk comes to is kept in its order, until any of it is written to.
+const ROOM = 2e6;
+export function walked(stop) {
+  const n = questions++;
+  let kept = [];
+  let held = 0;
+  const walk = (v) => {
+    const all = [];
+    const before = cut.times;
+    first(v, (w) => { all.push(w); w.stood = true; if (w.props) w.props.stood = true; return false; }, stop);
+    const over = cut.times > before;
+    cut.times = before;
+    if (held > ROOM) { for (const a of kept) a.near[n] = undefined; kept = []; held = 0; }
+    held += all.length;
+    const a = about(v);
+    kept.push(a);
+    return ((a.near ??= [])[n] = { at: moves, n: 3, all, over });
+  };
+  return (v, f) => {
+    if (!v) return null;
+    const a = about(v);
+    let had = a.near?.[n];
+    if (!had || had.at !== moves) { had = (a.near ??= [])[n] = { at: moves, n: 0, all: null, over: false }; }
+    if (!had.all) { if (++had.n < 3) return first(v, f, stop); had = walk(v); }
+    for (const w of had.all) if (f(w)) return w;
+    if (had.over) cut.times++;
+    return null;
+  };
+}
 // first(v, f, stop) for one question asked of many values that share their
 // parts: what was found to hold none of it is not looked into again, until
 // something looked into is written to.
@@ -652,6 +682,17 @@ export function gathered(f) {
     return out;
   };
 }
+// drizzle(pool, { schema }): every table of the project hangs from the client,
+// and so from every query. They say nothing of a request, and thousands of
+// parts to look through made a large project's scan slow and its values "too
+// large".
+function outsideSchema(args, out) {
+  for (const a of args ?? []) {
+    if (a?.k !== 'obj' || !a.props.has('schema') && !a.props.has('relations')) { out.push(a); continue; }
+    for (const [name, p] of a.props) if (name !== 'schema' && name !== 'relations') out.push(p);
+    out.push(...a.spread);
+  }
+}
 function inside(v, out) {
   switch (v.k) {
     case 'tpl': for (const p of v.parts) if (typeof p !== 'string') out.push(p); break;
@@ -662,7 +703,7 @@ function inside(v, out) {
     case 'resp': if (v.body) out.push(v.body); break;
     case 'x':
       if (v.recv) out.push(v.recv);
-      if (v.args) out.push(...v.args);
+      if (v.call && v.name === 'drizzle') outsideSchema(v.args, out); else if (v.args) out.push(...v.args);
       if (v.deps) out.push(...v.deps);
       if (v.props) out.push(...v.props.values());
       break;

@@ -14,7 +14,7 @@ export const sameField = (a, b) => !!a.src && !!b.src && a.src.in === b.src.in &
 const ofTeam = (c) => GROUP.test(c) || ID(c) && !/^_?id$/i.test(c) && teamOf(c);
 const OF_USER = /^(?:_?id|user_?id|account_?id|member_?id|person_?id)$/i;
 // role: 'superadmin' is of everything by its own word.
-const inToken = (v) => !!find(v, (w) => w.k === 'x' && !w.call && /role|admin|rank/i.test(w.name ?? '') && isCaller(w) && !rowOf(w), () => false);
+const inToken = (v) => !!find(v, (w) => w.k === 'x' && !w.call && /role|admin|rank/i.test(w.name ?? '') && isCaller(w) && !rowOf(w));
 const OVER_ALL = /super|platform|system|global|root|internal|staff/i;
 const ofOneTeam = seeks((w) => !!w.call && (/^getActiveMember/.test(w.name ?? '') || /member/i.test(dataOp(w)?.table ?? '') && dataOp(w).links.some((l) => (l.args ?? []).some((a) => find(a, (q) => GROUP.test(q.name ?? '') || GROUP.test(q.src?.path.at(-1) ?? '') || /org(?:ani[sz]ation)?Id$/i.test(q.name ?? ''))))), opens, true);
 const lookedUp = seeks((w) => !!w.call && !!dataOp(w), opens);
@@ -25,7 +25,7 @@ export function placeOf(facts, columnsOf, op = null) {
     if (f.ways) { const by = f.ways.map((w) => w.fact && adminAt([w.fact]) && placeOf([w.fact], columnsOf, op)).find(Boolean); if (by) return by; continue; }
     if (!adminAt([f])) continue;
     for (const v of f.eq ?? [f.v]) {
-      const role = v && find(v, (w) => w.k === 'x' && !w.call && !w.src && /role|admin|rank/i.test(w.name ?? '') && !!rowOf(w), () => false);
+      const role = v && find(v, (w) => w.k === 'x' && !w.call && !w.src && /role|admin|rank/i.test(w.name ?? '') && !!rowOf(w));
       const from = role && dataOp(rowOf(role));
       const cols = from && columnsOf(from);
       if (cols?.some(ofTeam) || !PEOPLE.test(from?.table ?? '') && cols?.some((c) => /^user_?id$/i.test(c)) && cols.some((c) => /\w(?:_id|Id)$/.test(c) && !OF_USER.test(c))) return { table: from.table, account: PEOPLE.test(from.table ?? ''), why: `whether the role kept in ${from.table} is of everything or of one team could not be told` };

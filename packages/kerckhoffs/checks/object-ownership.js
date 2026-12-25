@@ -294,10 +294,10 @@ function scopes(v, mine, id, depth = 0) {
 }
 function ownIds(v, mine, id) {
   const from = v?.recv?.store?.of ?? v?.store?.of ?? v?.recv?.store ?? v;
-  return !!from && !!find(from, (w) => { const op = !!w.call && dataOp(w); return !!op && !op.write && asked(op).some((q) => scopes(q, mine, id)); }, () => false);
+  return !!from && !!find(from, (w) => { const op = !!w.call && dataOp(w); return !!op && !op.write && asked(op).some((q) => scopes(q, mine, id)); });
 }
 // The one with that id, among the rows that are the caller's.
-const oneOfTheirs = (facts, id, table) => [...facts].some((f) => f.t && f.eq?.some((v) => sameField(v, id)) && f.eq.some((v) => ID(v.name ?? '') && ownIds(v, whoAsks, id) && !!find(v, (w) => !!w.call && dataOp(w)?.table === table, () => false)));
+const oneOfTheirs = (facts, id, table) => [...facts].some((f) => f.t && f.eq?.some((v) => sameField(v, id)) && f.eq.some((v) => ID(v.name ?? '') && ownIds(v, whoAsks, id) && !!find(v, (w) => !!w.call && dataOp(w)?.table === table)));
 const EITHER = /\bid\s*=\s*\S+\s+or\s+\w*(?:user|owner|author|member)|(?:user|owner|author)_?id\s*=\s*\S+\s+or\s+(?:\w+\.)?id\s*=/i;
 
 const SHARED = /^(?:region|country|city|locale|lang(?:uage)?|time_?zone|currency|plan|tier|status|version|quota\w*|level|theme|type|kind|active|enabled)$/i;
@@ -325,12 +325,12 @@ const maySpeak = (v, about) => { const all = madeOf(v); return all.seen >= 4000 
 const ties = (facts, about, record = null, many = false, own = whoAsks) => [...facts].some((f) => {
   // let ok = note.ownerId === me; if (query.force) ok = true
   if (f.t && f.v?.k === 'any' && f.v.alts.some((a) => a.v.k === 'c' && !!a.v.v && ![...a.facts].some(overAll) && !(a.facts.length && ties(a.facts, about, record, many, own)))) return false;
-  if (f.is === 'caller' || f.is === 'tied') return f.ways.some((w) => !w.open) && f.ways.every((w) => (w.gone ? f.ways.some((q) => !q.gone && q.fact?.v !== w.fact.v) && !!find(w.fact.v, about, () => false) : w.open ? !changing && (w.fact.eq ?? [w.fact.v]).some((v) => find(v, about)) : overAll(w.fact ?? w) || ties([w.fact ?? w], about, record, many, own)));
+  if (f.is === 'caller' || f.is === 'tied') return f.ways.some((w) => !w.open) && f.ways.every((w) => (w.gone ? f.ways.some((q) => !q.gone && q.fact?.v !== w.fact.v) && !!find(w.fact.v, about) : w.open ? !changing && (w.fact.eq ?? [w.fact.v]).some((v) => find(v, about)) : overAll(w.fact ?? w) || ties([w.fact ?? w], about, record, many, own)));
   if (record && saidMine(f, record)) return true;
   // One of the ids looked at, or one row found: nothing about the rest.
   if (many && (found(f) && !(f.eq ?? f.v.deps ?? [f.v]).every((v) => v.k !== 'c') || (f.eq ?? [f.v]).some((v) => v && find(v, (w) => /^\d+$/.test(w.src?.path.at(-1) ?? '') || w.name === '0' && !!w.recv?.src || /^(?:0|\[\])$/.test(w.name ?? '') && !!w.recv && !!dataOp(w.recv) && !eachOf(dataOp(w.recv)) || /^(?:find|some|findLast|at)$/.test(w.name ?? '') && !!w.call)))) return false;
   // mine.length !== reasons.length: allTheirs() asks what it was held to.
-  if (many && f.eq?.some((v) => v.name === 'length' && find(v, (w) => !!w.call && !!dataOp(w), () => false))) return false;
+  if (many && f.eq?.some((v) => v.name === 'length' && find(v, (w) => !!w.call && !!dataOp(w)))) return false;
   // The key a limiter counts by says nothing of whose the record is.
   if ((f.eq ?? [f.v]).some((v) => v && chain(v).some((l) => l.v.call && LIMITS.test(chain(l.v).map((q) => q.name ?? '').join(' '))))) return false;
   // Only the owner turned away: everyone else gets by.
@@ -374,7 +374,7 @@ function allTheirs(facts, id, table, op = null) {
   const theirs = (held) => !!held && [...held].some((q) => q.eq && q.t && q.eq.some((v) => isCaller(v)) && q.eq.some((v) => OWNER.test(v.name ?? '') || OWNS.test(v.name ?? '')));
   const none = (f) => { const at = (f.eq ?? f.v?.deps ?? [f.v]).find((v) => v?.name === 'length' && v.recv?.name === 'filter' && v.recv.without); return at && !found(f) && (f.eq ? f.t && f.eq.some((v) => v.k === 'c' && v.v === 0) : f.v === at ? !f.t : f.v?.op === '>' && !f.t && f.v.deps[0] === at && f.v.deps[1].v === 0) ? at.recv : null; };
   return [...facts].some((f) => {
-    if (f.is === 'each') return whole(f.list) && theirs(f.held) || (sameList(f.list, id) || cutFrom(f.list, id) && !!op && op.given.some((g) => !!find(g, (w) => w === f.list, () => false))) && ties(f.held, (w) => !!w.src && partOf(w, id));
+    if (f.is === 'each') return whole(f.list) && theirs(f.held) || (sameList(f.list, id) || cutFrom(f.list, id) && !!op && op.given.some((g) => !!find(g, (w) => w === f.list))) && ties(f.held, (w) => !!w.src && partOf(w, id));
     const kept = f.eq && f.t && f.eq.find((v) => v?.name === 'length' && v.recv?.holding);
     if (kept && counted(f.eq.find((v) => v !== kept))) return whole(settled(kept.recv.deps[0])) && theirs(kept.recv.holding);
     const left = none(f);
@@ -555,7 +555,7 @@ function askedIn(trace) {
   return out;
 }
 const leaving = (trace, record, from, holds = reaches((w) => w === record, opens)) => trace.events.slice(from + 1).flatMap((e) => {
-  if (e.type === 'respond' && e.v.type === 'redirect' && find(e.v.to ?? UNDEF, (w) => w.call && w !== record && holds(w), () => false)) return [{ ...e, v: { body: e.v.to } }];
+  if (e.type === 'respond' && e.v.type === 'redirect' && find(e.v.to ?? UNDEF, (w) => w.call && w !== record && holds(w))) return [{ ...e, v: { body: e.v.to } }];
   if (e.type !== 'call') return [];
   const args = (e.v.args ?? []).filter(holds);
   if (!args.length) return [];
@@ -565,7 +565,7 @@ const leaving = (trace, record, from, holds = reaches((w) => w === record, opens
   const op = dataOp(e.v);
   // redis.setex(key, 300, JSON.stringify(rows)): kept in the app's own cache.
   if (!op && /^(?:ioredis|redis|@upstash\/redis|@vercel\/kv)$/.test(specOf(e.v) ?? '')) return [];
-  const text = (v) => !!find(v, (w) => w.k === 'x' && !w.call && readFrom(w, record) && /^(?:body|content|text|html|data|notes?|description|payload|message|markdown)$/i.test(w.name ?? ''), () => false);
+  const text = (v) => !!find(v, (w) => w.k === 'x' && !w.call && readFrom(w, record) && /^(?:body|content|text|html|data|notes?|description|payload|message|markdown)$/i.test(w.name ?? ''));
   if (op?.write && op.table === dataOp(record)?.table && op.rows.some(callerIn) && op.rows.some(text)) return [{ ...e, v: { body: args[0] } }];
   // stripe.refunds.create({ payment_intent: order.paymentIntentId }): done with it outside.
   const posts = e.v.name === 'fetch' && settled(e.v.args[1] ?? UNDEF).props?.has('method') && !/^(?:get|head)$/i.test(settled(settled(e.v.args[1]).props.get('method')).v ?? '');
@@ -576,7 +576,7 @@ const leaving = (trace, record, from, holds = reaches((w) => w === record, opens
   if (!op && !mail && !ends && (posts || !e.v.missing && unread(e)) && !asked()) return [{ ...e, v: { body: { k: 'arr', items: args } } }];
   return [];
 });
-const ownRole = (v) => v?.k === 'x' && /^(?:role|type|userType)$/i.test(v.name ?? '') && callerIn(v) && !find(v, (w) => /member|team|org|workspace/i.test(dataOp(w)?.table ?? ''), () => false);
+const ownRole = (v) => v?.k === 'x' && /^(?:role|type|userType)$/i.test(v.name ?? '') && callerIn(v) && !find(v, (w) => /member|team|org|workspace/i.test(dataOp(w)?.table ?? ''));
 const RUNS_IT = /^(?:owner|(?:super_?)?admin(?:istrator)?)$/i;
 const ownerRole = (facts) => [...facts].some((f) => f.t && (f.eq ? f.eq.some((v) => isStr(v) && /^owner$/i.test(v.v)) && f.eq.some(ownRole)
   : ['includes', 'has'].includes(f.v?.name) && f.v.recv?.k === 'arr' && f.v.recv.items.length > 0 && f.v.recv.items.every((q) => isStr(q) && RUNS_IT.test(q.v)) && (f.v.args ?? []).some((a) => ownRole(settled(a)))));
@@ -693,7 +693,7 @@ const handsOver = (body, record, depth = 0) => !!body && depth < 6 && alts(settl
 // Of someone else's row, more than who they are: their address, their phone.
 const SHOWN = /^(?:_?id|uuid|uid|slug|handle|(?:user|nick|first|last|full|display|given|family)?_?name|(?:profile_?)?(?:avatar|image|picture|photo)(?:_?(?:url|key|path|src))?|bio|(?:is_?)?(?:private|verified|public)|(?:is_?)?(?:follow(?:ed|ers?|ing)|blocked|muted|friends)(?:_?by)?(?:_?counts?)?)$/i;
 const OF_SHOWN = /^(?:url|src|key|path|length|\d+)$/i;
-const onlyItsId = (body, record) => !find(body, (w) => w === record || !!w.call && opaque(w) && !!find(w, (q) => q === record, () => false), (w) => w.k === 'x' && !w.call && /^_?id$/i.test(w.name ?? '') && readFrom(w, record));
+const onlyItsId = (body, record) => !find(body, (w) => w === record || !!w.call && opaque(w) && !!find(w, (q) => q === record), (w) => w.k === 'x' && !w.call && /^_?id$/i.test(w.name ?? '') && readFrom(w, record));
 const tellsMore = (body, record) => !!find(body, (w) => {
   if (w.k !== 'x' || w.call || w === record || !readFrom(w, record)) return false;
   const names = chain(w).slice(chain(record).length).filter((l) => !l.args).map((l) => l.name ?? '');
@@ -737,7 +737,7 @@ function tallied(op, id, all) {
 }
 // A row found by a secret, or whose own secret was asked for: a card's token,
 // charged for an order's total, says nothing of whose the order is.
-const isOf = (by, row) => readFrom(by, row) || filters(dataOp(row)).some((v) => find(v, credential, () => false)) || !!find(by, (w) => rowOf(w) === row && keepsSecret(dataOp(row).table, w.name ?? ''), () => false);
+const isOf = (by, row) => readFrom(by, row) || filters(dataOp(row)).some((v) => find(v, credential)) || !!find(by, (w) => rowOf(w) === row && keepsSecret(dataOp(row).table, w.name ?? ''));
 // The rows found by what was sent in the body or the path that say who signed
 // in: a session, or somebody's own row.
 const sessionsIn = (facts) => authsIn(facts).filter((a) => a.kind !== 'secret' && a.by && !callerIn(a.by)).flatMap((a) => { const row = find(a.by, (w) => !!w.call && !!dataOp(w) && !dataOp(w).write); return row && ofPerson(dataOp(row)) !== false && isOf(a.by, row) ? [row] : []; });
@@ -807,8 +807,8 @@ function unprovedLogin(trace, row, i) {
 const unproved = (op) => `it signs the caller in as whoever the row of ${op.table ?? 'a table'} found by what was sent names, and whether they proved to be them could not be told`;
 const cameOf = (w) => { if (w.k !== 'x' || w.call) return null; for (let at = w.recv; at; at = at.recv) if (at.call && dataOp(at)) return at; return null; };
 // The query itself asks for the caller's, and not only through a row read before.
-const directly = (at, signedIn = []) => { const q = dataOp(at.v ?? at); return !!q && !!find({ k: 'arr', items: [...(q.sql ? q.given : filters(q)), ...q.write ? q.rows : []] }, (w) => w.k === 'x' && !w.op && isCaller(w) && !(w.call && (dataOp(w) || HOLDER.test(w.name ?? ''))) && !((from) => from && !signedIn.includes(from) && !(!dataOp(from).write && filters(dataOp(from)).some((v) => find(v, credential, () => false))))(cameOf(w)), (w) => !!w.call && !!dataOp(w)); };
-const rowIn = (v, but) => { const by = v && find(v, (w) => { const q = cameOf(w); return !!q && !but.includes(q); }, () => false); return by && cameOf(by); };
+const directly = (at, signedIn = []) => { const q = dataOp(at.v ?? at); return !!q && !!find({ k: 'arr', items: [...(q.sql ? q.given : filters(q)), ...q.write ? q.rows : []] }, (w) => w.k === 'x' && !w.op && isCaller(w) && !(w.call && (dataOp(w) || HOLDER.test(w.name ?? ''))) && !((from) => from && !signedIn.includes(from) && !(!dataOp(from).write && filters(dataOp(from)).some((v) => find(v, credential))))(cameOf(w)), (w) => !!w.call && !!dataOp(w)); };
+const rowIn = (v, but) => { const by = v && find(v, (w) => { const q = cameOf(w); return !!q && !but.includes(q); }); return by && cameOf(by); };
 // insert(reviews).values({ bookingId: body.bookingId }): kept under a row that
 // other routes keep to its owner: [the id that was sent, that row's table].
 function addsUnder(op, cols, columnsNamed, owned) {
@@ -821,12 +821,12 @@ function addsUnder(op, cols, columnsNamed, owned) {
     const to = (row && dataOp(row).table) ?? declared(op, cols, k).to ?? k.replace(/_?(?:id|uuid)$/i, '');
     const there = columnsNamed(to);
     // Found by the key they came with: that is who they are.
-    if (row && filters(dataOp(row)).some((q) => find(q, credential, () => false))) return [];
+    if (row && filters(dataOp(row)).some((q) => find(q, credential))) return [];
     return id && there && !PEOPLE.test(to) && ![...owned.listed.keys()].some((q) => tableName(q) === tableName(to)) && (groups.has(plain(k)) || there.some((c) => OWNER.test(c) || OWNS.test(c)) && own(to)) ? [{ id, row, to }] : [];
   });
 }
 // The look-up that says what part the caller has in it: not the record's own.
-const partIn = (f, records) => { for (const g of each(f)) for (const v of g.eq ?? [g.v]) { const w = v && find(v, (q) => !!q.call && !!dataOp(q) && !dataOp(q).write && !records.includes(q) && find({ k: 'arr', items: filters(dataOp(q)) }, isCaller), () => false); if (w) return w; } return null; };
+const partIn = (f, records) => { for (const g of each(f)) for (const v of g.eq ?? [g.v]) { const w = v && find(v, (q) => !!q.call && !!dataOp(q) && !dataOp(q).write && !records.includes(q) && find({ k: 'arr', items: filters(dataOp(q)) }, isCaller)); if (w) return w; } return null; };
 const every = (f) => f && { ...f, v: f.v ?? f.list };
 function judge(r, on, { of: columnsOf, named: tableNamed, everywhere, groups: paired }, owned, random) {
   let judged = 0;
