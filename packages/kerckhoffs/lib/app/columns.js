@@ -144,6 +144,8 @@ export function modelsOf(root, gaps) {
 // crew_members(user_id, crew_id, role): a table that does nothing but put users
 // in something says that it is a group, whatever its name.
 const HOW_PLACED = /^(?:_?id|uuid|role|status|state|position|permissions?|is_?(?:admin|owner|active|default)|(?:joined|invited|added|created|updated|accepted|deleted|left)_?(?:at|on|by|date)|i?serial)$/i;
+// One that also says what part each has in it is no list of favourites.
+const RANKS = /^(?:\w+_)?(?:role|permissions?|rank)$/i;
 function pairedIn(cols) {
   const rest = cols.filter((c) => !HOW_PLACED.test(c) && !OWNER.test(c));
   return cols.some((c) => OWNER.test(c)) && rest.length && new Set(rest.map(plain)).size === 1 && /\w(?:_id|Id)$/.test(rest[0]) ? [plain(rest[0])] : [];
@@ -177,7 +179,7 @@ export function columnsIn(root, gaps, sql = sqlFilesOf(root, gaps), seen = new M
       // Of whichever tables have such a column: { guests: { some: { accessToken } } }
       // asks another table than the one it is asked of.
       everywhere: (column) => [...every().values()].map((c) => c.defs?.get(plain(column))).filter(Boolean),
-      groups: () => paired ??= new Set([...every().values()].flatMap(pairedIn)),
+      groups: () => paired ??= Object.assign(new Set([...every().values()].flatMap(pairedIn)), { ranked: new Set([...every().values()].filter((c) => c.some((k) => RANKS.test(k))).flatMap(pairedIn)) }),
     };
   };
 }

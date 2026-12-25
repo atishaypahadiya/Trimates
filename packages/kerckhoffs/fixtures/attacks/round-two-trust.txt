@@ -1544,6 +1544,172 @@ app.post('/login', async (c) => {
   return c.json({ token: await sign({ sub: sailor.id, exp: Math.floor(Date.now() / 1000) + 3600 }, process.env.JWT_SECRET!) })
 })
 export default app
+@@ app broke-team-asked-for-by-language | object-ownership, said
+@@ file package.json
+{ "name": "broke-team-asked-for-by-language", "type": "module", "dependencies": { "hono": "^4.6.0", "drizzle-orm": "^0.38.0", "zod": "^3.23.0", "pg": "^8.0.0", "stripe": "^17.0.0", "@prisma/client": "^6.0.0", "fastify": "^5.0.0", "@fastify/jwt": "^9.0.0" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { z } from 'zod'
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+import postgres from 'postgres'
+const sql = postgres(process.env.DATABASE_URL!)
+app.delete('/teams/:team/sailors/:id', async (c) => {
+  const [mine] = await sql`SELECT rank, team_id FROM sailors WHERE team_id = ${c.req.param('team')} AND language = ${c.get('jwtPayload').language}`
+  if (!mine || mine.rank !== 'captain') return c.json({ error: 'No such team' }, 404)
+  await sql`DELETE FROM sailors WHERE id = ${c.req.param('id')} AND team_id = ${mine.team_id}`
+  return c.body(null, 204)
+})
+export default app
+@@ app shown-team-asked-for-by-who | silent, read
+@@ file package.json
+{ "name": "shown-team-asked-for-by-who", "type": "module", "dependencies": { "hono": "^4.6.0", "drizzle-orm": "^0.38.0", "zod": "^3.23.0", "pg": "^8.0.0", "stripe": "^17.0.0", "@prisma/client": "^6.0.0", "fastify": "^5.0.0", "@fastify/jwt": "^9.0.0" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { z } from 'zod'
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+import postgres from 'postgres'
+const sql = postgres(process.env.DATABASE_URL!)
+app.delete('/teams/:team/sailors/:id', async (c) => {
+  const [mine] = await sql`SELECT rank, team_id FROM sailors WHERE team_id = ${c.req.param('team')} AND user_id = ${c.get('jwtPayload').sub}`
+  if (!mine || mine.rank !== 'captain') return c.json({ error: 'No such team' }, 404)
+  await sql`DELETE FROM sailors WHERE id = ${c.req.param('id')} AND team_id = ${mine.team_id}`
+  return c.body(null, 204)
+})
+export default app
+@@ app shown-guild-by-their-seat-in-it | silent, read
+@@ file package.json
+{ "name": "shown-guild-by-their-seat-in-it", "type": "module", "dependencies": { "hono": "^4.6.0", "drizzle-orm": "^0.38.0", "zod": "^3.23.0", "pg": "^8.0.0", "stripe": "^17.0.0", "@prisma/client": "^6.0.0", "fastify": "^5.0.0", "@fastify/jwt": "^9.0.0" } }
+@@ file prisma/schema.prisma
+model Guild {
+  id         String @id @default(uuid())
+  name       String
+}
+model GuildSeat {
+  id         String @id @default(uuid())
+  user_id    String
+  guild_id String
+  role       String
+}
+model UserSession {
+  id         String @id @default(uuid())
+  user_id    String
+  expires_at DateTime
+}
+
+@@ file src/index.ts
+import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = Fastify()
+const UUID = /^[0-9a-f-]{36}$/i
+function fromHeader(request: FastifyRequest): string | undefined {
+  const raw = request.headers.authorization
+  if (typeof raw !== 'string' || !raw.startsWith('Bearer ')) return undefined
+  return raw.slice(7).trim() || undefined
+}
+function fromCookie(request: FastifyRequest): string | undefined {
+  const raw = request.headers.cookie
+  if (!raw) return undefined
+  for (const part of raw.split(';')) {
+    const at = part.indexOf('=')
+    if (at < 1 || part.slice(0, at).trim() !== 'boat_session') continue
+    return decodeURIComponent(part.slice(at + 1).trim()) || undefined
+  }
+  return undefined
+}
+async function sessionOf(request: FastifyRequest): Promise<{ userId: string } | null> {
+  const token = fromHeader(request) ?? fromCookie(request)
+  if (!token || !UUID.test(token)) return null
+  const row = await prisma.userSession.findFirst({ where: { id: token, expires_at: { gt: new Date() } }, select: { user_id: true } })
+  return row ? { userId: row.user_id } : null
+}
+async function needSession(request: FastifyRequest, reply: FastifyReply) {
+  const session = await sessionOf(request)
+  if (!session) { await reply.status(401).send({ error: 'Sign in' }); return null }
+  return session
+}
+async function roleIn(userId: string, guildId: string) {
+  const m = await prisma.guildSeat.findFirst({ where: { user_id: userId, guild_id: guildId }, select: { role: true } })
+  return m?.role ?? null
+}
+app.patch('/guilds/:id', async (request, reply) => {
+  const session = await needSession(request, reply)
+  if (!session) return
+  const { id } = request.params as { id: string }
+  if ((await roleIn(session.userId, id)) !== 'OWNER') return reply.status(403).send({ error: 'No' })
+  await prisma.guild.update({ where: { id }, data: { name: String((request.body as any).name).slice(0, 80) }, select: { id: true } })
+  return { ok: true }
+})
+await app.listen({ port: 3000, host: '0.0.0.0' })
+@@ app broke-guild-by-anybodys-seat-in-it | object-ownership, said
+@@ file package.json
+{ "name": "broke-guild-by-anybodys-seat-in-it", "type": "module", "dependencies": { "hono": "^4.6.0", "drizzle-orm": "^0.38.0", "zod": "^3.23.0", "pg": "^8.0.0", "stripe": "^17.0.0", "@prisma/client": "^6.0.0", "fastify": "^5.0.0", "@fastify/jwt": "^9.0.0" } }
+@@ file prisma/schema.prisma
+model Guild {
+  id         String @id @default(uuid())
+  name       String
+}
+model GuildSeat {
+  id         String @id @default(uuid())
+  user_id    String
+  guild_id String
+  role       String
+}
+model UserSession {
+  id         String @id @default(uuid())
+  user_id    String
+  expires_at DateTime
+}
+
+@@ file src/index.ts
+import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = Fastify()
+const UUID = /^[0-9a-f-]{36}$/i
+function fromHeader(request: FastifyRequest): string | undefined {
+  const raw = request.headers.authorization
+  if (typeof raw !== 'string' || !raw.startsWith('Bearer ')) return undefined
+  return raw.slice(7).trim() || undefined
+}
+function fromCookie(request: FastifyRequest): string | undefined {
+  const raw = request.headers.cookie
+  if (!raw) return undefined
+  for (const part of raw.split(';')) {
+    const at = part.indexOf('=')
+    if (at < 1 || part.slice(0, at).trim() !== 'boat_session') continue
+    return decodeURIComponent(part.slice(at + 1).trim()) || undefined
+  }
+  return undefined
+}
+async function sessionOf(request: FastifyRequest): Promise<{ userId: string } | null> {
+  const token = fromHeader(request) ?? fromCookie(request)
+  if (!token || !UUID.test(token)) return null
+  const row = await prisma.userSession.findFirst({ where: { id: token, expires_at: { gt: new Date() } }, select: { user_id: true } })
+  return row ? { userId: row.user_id } : null
+}
+async function needSession(request: FastifyRequest, reply: FastifyReply) {
+  const session = await sessionOf(request)
+  if (!session) { await reply.status(401).send({ error: 'Sign in' }); return null }
+  return session
+}
+async function roleIn(userId: string, guildId: string) {
+  const m = await prisma.guildSeat.findFirst({ where: { guild_id: guildId }, select: { role: true } })
+  return m?.role ?? null
+}
+app.patch('/guilds/:id', async (request, reply) => {
+  const session = await needSession(request, reply)
+  if (!session) return
+  const { id } = request.params as { id: string }
+  if ((await roleIn(session.userId, id)) !== 'OWNER') return reply.status(403).send({ error: 'No' })
+  await prisma.guild.update({ where: { id }, data: { name: String((request.body as any).name).slice(0, 80) }, select: { id: true } })
+  return { ok: true }
+})
+await app.listen({ port: 3000, host: '0.0.0.0' })
 @@ app broke-booking-written-back-for-whoever | object-ownership, said
 @@ file package.json
 { "name": "broke-booking-written-back-for-whoever", "type": "module", "dependencies": { "hono": "^4.6.0", "drizzle-orm": "^0.38.0", "zod": "^3.23.0", "pg": "^8.0.0", "stripe": "^17.0.0", "@prisma/client": "^6.0.0", "fastify": "^5.0.0", "@fastify/jwt": "^9.0.0" } }

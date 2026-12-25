@@ -218,15 +218,15 @@ function says(got, route, before) {
   return null;
 }
 
-// What is now open to everyone is another check's to say, if it had nothing
-// to say of the route before.
+// What is now open to everyone is another check's to say. One that called the
+// route a problem before the break is counted apart: it shows nothing about it.
 function saysOther(dir, app, changed, q, other) {
   const heard = () => { const got = scan(dir, { only: other }); return says({ findings: got.findings.filter((f) => other.includes(f.check)) }, q, { findings: [] }); };
   const before = heard();
   put(dir, changed);
   const after = heard();
   for (const f of changed.keys()) put(dir, [[f, app.files?.get(f) ?? readFileSync(join(app.from, f), 'utf8')]]);
-  return !before && after;
+  return !after ? null : !before ? 'so' : before === 'problem' && after === 'problem' ? 'it is open with or without the break' : null;
 }
 
 const n = { silent: 0, copies: 0, untouched: 0, invalid: 0 };
@@ -294,7 +294,7 @@ for (const app of subjects()) {
     touched = true;
     if (result === 'invalid' || result === 'gone') { n.invalid++; continue; }
     n.copies++;
-    if (!result) { const other = [...new Set(open.map((w) => reasons[w.reason].other).filter(Boolean))]; if (other.length && saysOther(dir, app, changed, q, other)) result = `${other} says so`; }
+    if (!result) { const other = [...new Set(open.map((w) => reasons[w.reason].other).filter(Boolean))]; const said = other.length && saysOther(dir, app, changed, q, other); if (said) result = `${other} says ${said}`; }
     if (!result && FINE.has(`${check} ${app.name} | ${key}`)) result = 'nothing wrong with it, read by hand';
     if (result) { counts[`${how}: ${result}`] = (counts[`${how}: ${result}`] ?? 0) + 1; continue; }
     holes.push(`${app.name}: ${key}, ${how} at ${q.at.file}:${q.at.line} (${q.reason})`);

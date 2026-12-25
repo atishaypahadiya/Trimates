@@ -585,6 +585,8 @@ function kindOf(name, row) {
   const words = wordsOf(name);
   if (words.some((w) => BY_MANY.test(w)) || /^(?:is|has|can|last|first)$/.test(words[0] ?? '') || /^(?:at|date|time|on|since|until)$/.test(words.at(-1) ?? '')) return 'many';
   if (ID(name) && groups.has(plain(name))) return 'who';
+  // githubUserId, and not managerUserId.
+  if (/user_?id$/i.test(name) && !/manager|invit|parent|assign|target|other|refer|friend|owner|last|added|created|partner/i.test(name)) return 'who';
   if (PERSONAL.test(words.at(-1) ?? '') || ID(name) && row && ofTable(name.replace(/_?(?:id|uuid)$/i, ''), dataOp(row)?.table)) return 'who';
   return 'maybe';
 }
@@ -616,6 +618,8 @@ function reached(facts, base, id, record) {
   const me = ((by) => (signedIn.length ? (w) => by(w) || ID(w.name ?? '') && signedIn.includes(rowOf(w)) : by))(callerOf(facts));
   // How that row was found is not looked at for a column that says nothing.
   const past = (w) => PLACED(w) && (!!rowOf(w) || me(w));
+  // The session kept under the token they came with.
+  const byTheirKey = (row) => filters(dataOp(row)).some((v) => find(v, credential, past));
   const theirs = (row, depth) => {
     if (!known.has(row)) {
       known.set(row, false);
@@ -628,9 +632,9 @@ function reached(facts, base, id, record) {
     const row = depth < 5 ? rowOf(w) : null;
     // A row found by the caller's language is not the caller's.
     const by = row ?? (depth < 5 && w.call && dataOp(w) && !dataOp(w).write ? w : null);
-    if (me(w)) return identifies(w) && (!by || by === record || !isCallerIn(filters(dataOp(by))) || theirs(by, depth));
+    if (me(w)) return identifies(w) && (!by || by === record || !isCallerIn(filters(dataOp(by))) || byTheirKey(by) || theirs(by, depth));
     // The token they came with holds more than what was checked of it.
-    if (w.src) { if (partOf(w, id) || ['header', 'cookie'].includes(w.src.in) && credential(w)) return false; const key = `${on === facts}${w.src.in}:${w.src.path.join('.')}`; if (!known.has(key)) { known.set(key, false); known.set(key, depth < 5 && ties(on, (q) => sameField(q, w), null, false, (q) => near(on)(q, depth + 1))); } return known.get(key); }
+    if (w.src) { if (partOf(w, id) || ['header', 'cookie'].includes(w.src.in) && credential(w)) return false; const key = `${on === facts}${w.src.in}:${w.src.path.join('.')}`; if (!known.has(key)) { known.set(key, false); known.set(key, depth < 5 && ties(on, (q) => sameField(q, w), null, false, Object.assign((q) => near(on)(q, depth + 1), { past }))); } return known.get(key); }
     return !!row && row !== record && saysWhich(w, row) && theirs(row, depth);
   };
   return Object.assign(near(facts), { past });
@@ -883,6 +887,7 @@ function judge(r, on, { of: columnsOf, named: tableNamed, everywhere, groups: pa
       const common = owned.common.get(op.table);
       if (common && !by) later = (`another query keeps ${op.table} to the caller's ${common}, and whether this one should could not be told`);
       if (by) later = `whether a row of ${op.table} belongs to one user through its ${by} could not be told`;
+      if (!later && ((k) => groups.ranked?.has(k) || groups.has(k) && (GROUP.test(k) || teamOf(k)))(plain(`${tableName(op.table)}_id`))) later = `another table gives users a part in ${op.table}, and whether the caller has to have one could not be told`;
       if (!later) { on.safe('table-without-owner', op.declares ?? cols.at); continue; }
     }
     // The same read, for a caller nobody knows: it is public by design, and
