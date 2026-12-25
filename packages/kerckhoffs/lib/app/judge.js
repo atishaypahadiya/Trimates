@@ -10,7 +10,7 @@ import { finding, fingerprint } from '../../core/finding.js';
 import { checked } from '../extension.js';
 import { describe } from '../isolate.js';
 import { apps, tooLarge } from './index.js';
-import { cut, alts, union, chain, fact, idOf, within, shape, isStr, settled, x, keepEither, holdsAny, first, seeks, gathered, once, about, reaches, waited, untimely, ignored } from './values.js';
+import { walked, cut, alts, union, chain, fact, idOf, within, shape, isStr, settled, x, keepEither, holdsAny, first, seeks, gathered, once, about, reaches, waited, untimely, ignored } from './values.js';
 import { carries, idsMade, isTeam, rights } from './authority.js';
 import { specOf, verifies, HARMLESS } from './known.js';
 
@@ -58,7 +58,8 @@ export const hasInput = reaches(isInput);
 // Of the request's other parts than its body and its path.
 const ownCredential = reaches((v) => credential(v) && v.src?.in !== 'body' && v.src?.in !== 'param');
 const askedWith = reaches((v) => credential(v) && v.src?.in !== 'body');
-export const find = (v, f, stop = null) => first(v, f, stop ? (q) => opens(q) || !!stop(q) : opens);
+const among = walked(opens);
+export const find = (v, f, stop = null) => (stop ? first(v, f, (q) => opens(q) || !!stop(q)) : among(v, f));
 // A digest or an encoding of a value still says which value it was.
 export const CARRIES = /^(?:digest|update|createHash|createHmac|encode|encodeInto|from|getRandomValues|alloc|concat|copy|Uint8Array|Uint16Array|Uint32Array|DataView|Buffer|TextEncoder|Sha256|sha256|sha512|sha1|md5|hash|toHex|encodeHex|bytesToHex|hex)$/;
 const outside = (v) => v.k === 'x' && v.call && !v.pure && !CARRIES.test(v.name ?? '');
@@ -500,7 +501,7 @@ const onlyAdmin = once((f) => !!(holdsBit(f) || (f.eq && f.t && f.eq.some((v) =>
   // const admin = role === 'admin' || ADMIN_EMAILS.has(email)
   || (f.t && f.v?.k === 'any' && f.v.alts.some((a) => !(a.v.k === 'c' && !a.v.v)) && f.v.alts.every((a) => (a.v.k === 'c' && !a.v.v) || adminAt(a.v.k === 'c' ? [...a.facts] : [...a.facts, ...(a.v.when?.T ?? [fact({ v: a.v, t: true })])])))
   // ADMIN_EMAILS.has(me.email), a list whoever deploys the app writes.
-  || (f.t && !!f.v?.call && ['has', 'includes'].includes(f.v.name) && !!f.v.recv && (f.v.args ?? []).some((a) => proof(a) === 'yes') && !!find(f.v.recv.store ?? f.v.recv, (w) => /(?:^|_)admins?(?:_|$)/i.test(w.name ?? '') && (!!w.env || !!w.recv?.env || w.recv?.name === 'process.env'), () => false))
+  || (f.t && !!f.v?.call && ['has', 'includes'].includes(f.v.name) && !!f.v.recv && (f.v.args ?? []).some((a) => proof(a) === 'yes') && !!find(f.v.recv.store ?? f.v.recv, (w) => /(?:^|_)admins?(?:_|$)/i.test(w.name ?? '') && (!!w.env || !!w.recv?.env || w.recv?.name === 'process.env')))
   || ranked(f)
   || (f.how === 'either' && f.ways.every((w) => w.fact && adminAt([w.fact])))));
 export const adminAt = (facts) => facts.some(onlyAdmin);
@@ -774,7 +775,7 @@ const TRIES = /(?:unlock|login|failed|verif\w*|password|otp)_?attempts?$/i;
 const counts = (op) => /^(?:insert|create|add|put|save|upsert)/i.test(op.verb);
 // kv.put(key, String(seen + 1), { expirationTtl: 60 }), seen being what is
 // under that key: a limiter's own count.
-const ownCount = (op) => !!op.keyed && op.given.some((v) => !!find(v, (w) => w.op === '+' && (w.deps ?? []).some((q) => q.k === 'c' && q.v === 1) && (w.deps ?? []).some((q) => find(q, (g) => !!g.call && /^(?:get|getItem)$/.test(g.name ?? '') && op.given.some((k) => idOf(settled(k)) === idOf(settled(g.args?.[0] ?? con0))), () => false)), () => false));
+const ownCount = (op) => !!op.keyed && op.given.some((v) => !!find(v, (w) => w.op === '+' && (w.deps ?? []).some((q) => q.k === 'c' && q.v === 1) && (w.deps ?? []).some((q) => find(q, (g) => !!g.call && /^(?:get|getItem)$/.test(g.name ?? '') && op.given.some((k) => idOf(settled(k)) === idOf(settled(g.args?.[0] ?? con0)))))));
 const trail = (op, all) => ownCount(op) || TRIES.test(op.table ?? '') && (counts(op) || all.some((q) => q.op.table === op.table && counts(q.op))) || TRAIL.test(op.table ?? '') && !/^(?:delete|remove|destroy|truncate|findByIdAndDelete|findOneAndDelete)/i.test(op.verb) && (/^(?:insert|create|add|put|save)/i.test(op.verb) || /rate_?limit|throttle|hits?$|page_?view|count/i.test(op.table));
 export const ownWrites = (trace) => writes(trace).filter(({ e, op }, _, all) => (e.own || e.mine) && !trail(op, all));
 
@@ -783,7 +784,7 @@ export const ownWrites = (trace) => writes(trace).filter(({ e, op }, _, all) => 
 // another way to sign up keeps this one for whoever adds people.
 const SIGN_UP = /\/(?:register|registration|sign-?up|join)(?:\/|$)/i;
 const STAFF = /admin|staff|employee|owner/i;
-const makesAccount = (op) => /^(?:insert|create|add|save|put)/i.test(op.verb) && PEOPLE.test(op.table ?? '') && op.rows.some((v) => !!find(v, (w) => w.src?.in === 'body' && /passw|passphrase|^pwd$/i.test(w.src.path.at(-1) ?? ''), () => false));
+const makesAccount = (op) => /^(?:insert|create|add|save|put)/i.test(op.verb) && PEOPLE.test(op.table ?? '') && op.rows.some((v) => !!find(v, (w) => w.src?.in === 'body' && /passw|passphrase|^pwd$/i.test(w.src.path.at(-1) ?? '')));
 // eq(roles.name, 'member'), { where: { name: 'member' } }, WHERE name = 'member':
 // the names a row was looked up by, or none where anything else picks it too.
 const NAMES = /^(?:name|slug|key|code|title|label|role)$/i;
@@ -844,7 +845,7 @@ export const signedBy = once((f) => {
 export function signedOver(f) {
   const over = new Set();
   let whole = false;
-  for (const v of f.eq ?? (f.v ? [f.v] : [])) find(v, (w) => { if (w.name === 'update' && w.call) for (const a of w.args ?? []) find(a, (q) => { if (q.src?.in === 'body') { if (q.src.path.length) over.add(`body:${q.src.path.join('.')}`); else whole = true; } return false; }, (q) => !!q.src); return false; }, () => false);
+  for (const v of f.eq ?? (f.v ? [f.v] : [])) find(v, (w) => { if (w.name === 'update' && w.call) for (const a of w.args ?? []) find(a, (q) => { if (q.src?.in === 'body') { if (q.src.path.length) over.add(`body:${q.src.path.join('.')}`); else whole = true; } return false; }, (q) => !!q.src); return false; });
   return whole || !over.size ? null : over;
 }
 // A name says what a function is for, and not what it was given: it checks
@@ -936,7 +937,7 @@ export function limiterCalls(trace) {
 const sidesOf = (f) => (f.eq ?? [f.v]).filter(Boolean).map(settled);
 const OPENLY = (f) => (f.v || f.eq ? !sidesOf(f).some((v) => find(v, isInput, opaque)) : true);
 // Told before any request came: what a look-up says of the caller is not.
-const CONFIG = once((f) => !f.path && (f.is === 'cors' || f.is === 'headers' || f.is === 'bodylimit' || (f.v || f.eq ? !sidesOf(f).some((v) => find(v, (w) => isInput(w) || !!w.cred || w.k === 'x' && !!w.verified, () => false)) : true)));
+const CONFIG = once((f) => !f.path && (f.is === 'cors' || f.is === 'headers' || f.is === 'bodylimit' || (f.v || f.eq ? !sidesOf(f).some((v) => find(v, (w) => isInput(w) || !!w.cred || w.k === 'x' && !!w.verified)) : true)));
 // What a fact says of a limiter's answer: the limiter, or null.
 const asksLimiter = reaches((q) => !!limiterCall(q));
 function askedOf(f) {
@@ -963,7 +964,7 @@ const bound = (f, i) => { const under = (f.v.op[0] === '<') === (i === 0); retur
 const ofChange = (w) => /^(?:word|char(?:acter)?|page|line|view|like|comment|follower|member|seat|guest)s?_?(?:counts?|used|taken|sold)$/i.test(w.name ?? '') || /updated|deleted|inserted|affected|changed|modified|matched/i.test(w.name ?? '');
 // How many of a thing's own rows there are, with no time and no caller in the
 // question: a full chat, and the next one is empty.
-const caps = (op) => !op.write && !op.keyed && /count/i.test(`${op.sql ?? ''} ${op.call ?? ''} ${op.verb ?? ''}`) && !timed(op) && filters(op).some((v) => find(v, (w) => w.src?.in === 'param', () => false)) && !/user|account|owner|member|customer|_ip\b|\bip\b|mail|created_?by|sender/i.test(op.sql ? op.sql.replace(/^[\s\S]*?\bwhere\b/i, '') : (op.columns ?? []).join(' '));
+const caps = (op) => !op.write && !op.keyed && /count/i.test(`${op.sql ?? ''} ${op.call ?? ''} ${op.verb ?? ''}`) && !timed(op) && filters(op).some((v) => find(v, (w) => w.src?.in === 'param')) && !/user|account|owner|member|customer|_ip\b|\bip\b|mail|created_?by|sender/i.test(op.sql ? op.sql.replace(/^[\s\S]*?\bwhere\b/i, '') : (op.columns ?? []).join(' '));
 const ADDS = /^(?:incr\w*|hincr\w*|decr\w*|put|set\w*|hset\w*|eval\w*|zadd|[lr]push|update\w*|write\w*|multi|pipeline)$/i;
 // .select((eb) => eb.fn.countAll().as('n')): what its callback asks for.
 const countsIn = (fn, trace) => trace.events.some((e) => e.type === 'call' && /^count/.test(e.v.name ?? '') && e.file === fn.file && e.line >= fn.node?.loc.start.line && e.line <= fn.node.loc.end.line);
@@ -977,7 +978,7 @@ const otherKind = (read, write) => {
     if (named && settled(w.args[1]).k === 'c') asked.set(flat(named), settled(w.args[1]).v);
     if (w.k === 'obj') for (const [k, q] of w.props) if (settled(q).k === 'c') asked.set(flat(k), settled(q).v);
     return w.k === 'x' && /^(?:or|not)$/.test(w.name ?? '');
-  }, () => false);
+  });
   const rows = write.rows.map(settled).filter((r) => r.k === 'obj');
   return rows.length > 0 && rows.every((o) => [...o.props].some(([k, w]) => { const q = settled(w); return q.k === 'c' && q.v !== undefined && asked.has(flat(k)) && asked.get(flat(k)) !== q.v; }));
 };
@@ -1002,14 +1003,14 @@ function starves(w, trace, whole, most) {
   const kept = w.store && w.name === 'get' && w.recv?.store;
   // hits.get([ip, path]): a list made just now is the key of nothing.
   // if (row.n >= 10), where n is set to 1 and never raised.
-  const held = kept && whole && trace?.adds && find(whole, (q) => q.k === 'x' && !q.call && !!q.name && q.recv === w && !/^(?:length|size)$/.test(q.name), () => false);
+  const held = kept && whole && trace?.adds && find(whole, (q) => q.k === 'x' && !q.call && !!q.name && q.recv === w && !/^(?:length|size)$/.test(q.name));
   if (held && !trace.adds(null, held.name)) return 'idle';
   if (kept) return trace && kept.born < trace.at && (!kept.filled || ['arr', 'obj'].includes(settled(w.args?.[0] ?? con0).k)) ? 'idle' : false;
   // pexpire(key, 60): forgotten in 60 milliseconds.
   if (trace?.events.some((e) => e.type === 'call' && e.v.name === 'pexpire' && ((q) => q.k === 'c' && q.v < 1000)(settled(e.v.args?.[1] ?? con0)) && idOf(settled(e.v.args[0])) === idOf(settled(w.args?.[0] ?? con0)))) return 'idle';
   const op = whole && dataOp(w);
   if (op && !op.write && !op.keyed && op.table && trace?.adds) {
-    const rows = /count/i.test(`${op.call ?? ''} ${op.sql ?? ''}`) || op.links.some((l) => l.name === 'select' && l.args?.some((a) => (a.k === 'fn' ? countsIn(a, trace) : !!find(a, (q) => !!q.call && /^count/.test(q.name ?? ''), () => false))));
+    const rows = /count/i.test(`${op.call ?? ''} ${op.sql ?? ''}`) || op.links.some((l) => l.name === 'select' && l.args?.some((a) => (a.k === 'fn' ? countsIn(a, trace) : !!find(a, (q) => !!q.call && /^count/.test(q.name ?? '')))));
     if (rows) {
       if (!trace.adds(op.table)) return 'idle';
       const here = operations(trace).filter((q) => q.op?.write && q.op.table === op.table && !otherKind(op, q.op));
@@ -1018,7 +1019,7 @@ function starves(w, trace, whole, most) {
       // Added only where the request asks for it to be.
       return good.length > 0 && here.every(({ e }) => [...e.facts].some((q) => !CONFIG(q) && (q.v || q.eq) && !OPENLY(q) && good.some((a) => a.facts.has?.(q.key) === false)));
     }
-    const column = find(whole, (q) => q.k === 'x' && !q.call && !!q.name && !/^\d+$|^(?:rows|data|length|\[\])$/.test(q.name) && !!q.recv && chain(q).some((l) => l.v === w) && [w, '0', 'rows', 'data', '[]'].includes(q.recv === w ? w : q.recv.name), () => false);
+    const column = find(whole, (q) => q.k === 'x' && !q.call && !!q.name && !/^\d+$|^(?:rows|data|length|\[\])$/.test(q.name) && !!q.recv && chain(q).some((l) => l.v === w) && [w, '0', 'rows', 'data', '[]'].includes(q.recv === w ? w : q.recv.name));
     if (column) return COUNT.test(column.name) && !trace.adds(op.table, column.name) ? 'idle' : false;
   }
   const [top] = chain(w);
@@ -1050,13 +1051,13 @@ function moved(v, at, depth = 0) {
 }
 // refused: whether the fact is one of an answer that turns the request away.
 function cooled(f, trace, refused = false) {
-  const at = find(f.v, (w) => SENT_AT.test(w.name ?? '') && !!w.recv && !!find(w.recv, (o) => !!dataOp(o), () => false), () => false);
+  const at = find(f.v, (w) => SENT_AT.test(w.name ?? '') && !!w.recv && !!find(w.recv, (o) => !!dataOp(o)));
   if (!at || !trace) return null;
   // now - session.used_at > IDLE turns away the one that waited.
   const [a, b] = f.v.deps;
   const up = moved(a, at) || -moved(b, at);
   if (up && ((f.v.op[0] === '>') === f.t === (up > 0)) !== refused) return null;
-  const from = dataOp(find(at.recv, (o) => !!dataOp(o), () => false));
+  const from = dataOp(find(at.recv, (o) => !!dataOp(o)));
   const kept = operations(trace).find(({ op }) => op?.write && op.table === from.table && (op.sql ?? '').concat(' ', (op.columns ?? []).join(' '), ' ', op.rows.flatMap((r) => (r.k === 'obj' ? [...r.props.keys()] : [])).join(' ')).includes(at.name));
   return kept ? { key: { k: 'arr', items: from.given } } : null;
 }
@@ -1088,8 +1089,8 @@ function scripted(w) {
 }
 // .limit(50), and turned away where there are more than 50 of them.
 // where(gt(createdAt, tomorrow)): there are none.
-const inFuture = (w) => !!w.call && /^gte?$/.test(w.name ?? '') && !!find(w.args?.[1] ?? con0, (q) => q.op === '+' && !!q.deps?.some((d) => d.clock || d.name === 'now' && !!d.call), () => false);
-const outOfReach = (f) => ORDER.test(f.v?.op ?? '') && f.v.deps.some((v, i) => { const most = settled(f.v.deps[1 - i] ?? con0); const w = most.k === 'c' && find(v, (q) => !!q.call && !!dataOp(q), () => false); return !!w && (!!find(w, inFuture, () => false) || dataOp(w).links.some((l) => ['limit', 'take'].includes(l.name) && ((q) => q.k === 'c' && (q.v < most.v || q.v === most.v && !f.v.op.includes('=')))(settled(l.args?.[0] ?? con0)))); });
+const inFuture = (w) => !!w.call && /^gte?$/.test(w.name ?? '') && !!find(w.args?.[1] ?? con0, (q) => q.op === '+' && !!q.deps?.some((d) => d.clock || d.name === 'now' && !!d.call));
+const outOfReach = (f) => ORDER.test(f.v?.op ?? '') && f.v.deps.some((v, i) => { const most = settled(f.v.deps[1 - i] ?? con0); const w = most.k === 'c' && find(v, (q) => !!q.call && !!dataOp(q)); return !!w && (!!find(w, inFuture) || dataOp(w).links.some((l) => ['limit', 'take'].includes(l.name) && ((q) => q.k === 'c' && (q.v < most.v || q.v === most.v && !f.v.op.includes('=')))(settled(l.args?.[0] ?? con0)))); });
 const SCORE = /score|moderat|toxic|similar|confidence|probab/i;
 const CHANGED_ROWS = /^(?:changes|rowCount|affectedRows|affected|rowsAffected|matchedCount|modifiedCount|deletedCount|numDeletedRows|numUpdatedRows|count)$/;
 function counted(f, trace = null) {
@@ -1097,7 +1098,7 @@ function counted(f, trace = null) {
   const once = spent(f, trace);
   if (once) return once;
   // Math.max(0, 21 - used) === 0
-  if (f.eq && f.eq.some((q) => q.k === 'c' && q.v === 0)) { const w = f.eq.find((q) => q.k === 'x' && find(q, (o) => /^(?:incr|incrby|hincrby|increment)$/i.test(o.name ?? '') && !!o.call && !(o.args ?? []).some(anew), () => false)); if (w && !f.t) return { key: find(w, (o) => /^(?:incr|incrby|hincrby|increment)$/i.test(o.name ?? '')).args[0] ?? null }; }
+  if (f.eq && f.eq.some((q) => q.k === 'c' && q.v === 0)) { const w = f.eq.find((q) => q.k === 'x' && find(q, (o) => /^(?:incr|incrby|hincrby|increment)$/i.test(o.name ?? '') && !!o.call && !(o.args ?? []).some(anew))); if (w && !f.t) return { key: find(w, (o) => /^(?:incr|incrby|hincrby|increment)$/i.test(o.name ?? '')).args[0] ?? null }; }
   if (!ORDER.test(f.v?.op ?? '')) return null;
   const since = cooled(f, trace);
   if (since) return since;
@@ -1131,7 +1132,7 @@ function counted(f, trace = null) {
       // How many rows a write that asks for no allowance changed.
       if (op?.write && CHANGED_ROWS.test(names.trim().split(' ')[0]) && !whileLeft(op)) { dead = true; return false; }
       // if (now - kept.at < HOUR) return kept.data: an answer kept, whoever asks.
-      if (trace && !op?.write && !names.split(' ').some((n) => COUNT.test(n)) && answers(trace).some((e) => e.facts.has?.(f.key) && !!find(e.v.body ?? con0, (q) => q.recv === w && !COUNT.test(q.name ?? '') && !/_?at$/i.test(q.name ?? '') || q === w, () => false))) { dead = true; return false; }
+      if (trace && !op?.write && !names.split(' ').some((n) => COUNT.test(n)) && answers(trace).some((e) => e.facts.has?.(f.key) && !!find(e.v.body ?? con0, (q) => q.recv === w && !COUNT.test(q.name ?? '') && !/_?at$/i.test(q.name ?? '') || q === w))) { dead = true; return false; }
       const kept = op && !op.write && trace && bound(f, i) === 'under' && writes(trace).some((q) => q.op.keyed && q.op.table && q.op.table === op.table);
       return kept || op ? kept || COUNT.test(op.table ?? '') || op.write || (op.columns ?? []).some((c) => names.includes(c) && COUNT.test(c)) || names.split(' ').some((n) => COUNT.test(n)) : true;
     }, (w) => ofChange(w) || w.name === 'fetch' && !w.recv);
@@ -1152,7 +1153,7 @@ const spans = (o, depth = 0) => o?.k === 'obj' && depth < 4 && [...o.props].some
 // .where(gt(users.credits, 0)), .where('credits', '>', 0)
 const countName = (v) => COUNT.test(isStr(v) ? v.v.split('.').at(-1) : v?.name ?? '');
 const overLeft = (l) => (l.args?.length === 3 && isStr(l.args[1]) && ORDER.test(l.args[1].v) || l.args?.length === 2 && /^(?:gte?|lte?)$/.test(l.name ?? '')) && countName(l.args[0]) && !hasInput(l.args.at(-1));
-const whileLeft = (op) => (op.sql ? WHILE.test(op.sql) : op.given.some((g) => spans(settled(g))) || op.links.some((l) => overLeft(l) || /where|and/i.test(l.name ?? '') && (l.args ?? []).some((a) => !!find(a, (w) => !!w.call && overLeft(w), () => false))));
+const whileLeft = (op) => (op.sql ? WHILE.test(op.sql) : op.given.some((g) => spans(settled(g))) || op.links.some((l) => overLeft(l) || /where|and/i.test(l.name ?? '') && (l.args ?? []).some((a) => !!find(a, (w) => !!w.call && overLeft(w)))));
 // One row for each day, where a second is refused by the database.
 const PERIOD = /^(?:day|date|period|window|hour|week|month)(?:_?key)?$/i;
 const onePer = (op) => /^(?:insert|create)/i.test(op.verb) && !op.links.some((l) => /conflict|duplicate/i.test(l.name ?? '')) && op.rows.some((r) => { const o = settled(r); return o.k === 'obj' && [...o.props.keys()].some((k) => PERIOD.test(k)); });
@@ -1205,15 +1206,15 @@ const kept429 = (w) => !!w.call && !w.pure && !never(w) && (!!dataOp(w) || !!lim
 const madeIn = ({ e }, { from, to, first, last }) => (e.v?.nth !== undefined ? e.v.nth > first && e.v.nth <= last : (e.index ?? -1) >= from && e.index < to);
 const ofLock = reaches((w) => /^(?:is_?)?(?:locked|blocked)(?:_?(?:at|until|out))?$/i.test(w.name ?? '') || /^(?:exists|get|has|p?ttl)$/.test(w.name ?? '') && /lock|block/i.test(shape(w.args?.[0]) ?? ''));
 // An account that nothing in the project ever locks.
-const neverLocked = (v, trace) => { const w = find(v, (q) => /^(?:is_?)?(?:locked|blocked)(?:_?(?:at|until|out))?$/i.test(q.name ?? '') && !!q.recv, () => false); const op = w && trace.adds && dataOp(find(w.recv, (q) => !!q.call && !!dataOp(q), () => false) ?? w); return !!op?.table && !trace.adds(op.table, w.name); };
+const neverLocked = (v, trace) => { const w = find(v, (q) => /^(?:is_?)?(?:locked|blocked)(?:_?(?:at|until|out))?$/i.test(q.name ?? '') && !!q.recv); const op = w && trace.adds && dataOp(find(w.recv, (q) => !!q.call && !!dataOp(q)) ?? w); return !!op?.table && !trace.adds(op.table, w.name); };
 // is_blocked, which signing in never sets: somebody was turned away for good.
-const banned = (v, trace) => { const w = find(v, (q) => /^(?:is_?)?(?:blocked|banned)$/i.test(q.name ?? '') && !!q.recv, () => false); return !!w && !operations(trace).some(({ op }) => op?.write && (op.sql ? op.sql.includes(w.name) : op.rows.some((q) => q.k === 'obj' && q.props.has(w.name)))); };
+const banned = (v, trace) => { const w = find(v, (q) => /^(?:is_?)?(?:blocked|banned)$/i.test(q.name ?? '') && !!q.recv); return !!w && !operations(trace).some(({ op }) => op?.write && (op.sql ? op.sql.includes(w.name) : op.rows.some((q) => q.k === 'obj' && q.props.has(w.name)))); };
 // Locked by one count or by another: which one, the refusal does not say.
 keepEither('lock', (f) => (f.is === 'lock' || f.t && sidesOf(f).some(ofLock) ? { key: f.key, fact: f } : null));
 // A row that says one is being made, and is changed once it is: the next may
 // be asked for as soon as this one is done.
 const BUSY = /^(?:running|processing|in_?progress|pending|queued|started|working|generating)$/i;
-const atOnce = (v, trace) => { const w = find(v, (q) => !!q.call && !!dataOp(q), () => false); const op = w && dataOp(w); return !!op && !op.write && op.given.some((g) => !!find(g, (q) => isStr(q) && BUSY.test(q.v), () => false)) && operations(trace).some(({ op: o }) => o?.write && o.table === op.table && !/insert|create/i.test(o.verb) && o.rows.some((r) => !!find(r, (q) => isStr(q) && !BUSY.test(q.v), () => false))); };
+const atOnce = (v, trace) => { const w = find(v, (q) => !!q.call && !!dataOp(q)); const op = w && dataOp(w); return !!op && !op.write && op.given.some((g) => !!find(g, (q) => isStr(q) && BUSY.test(q.v))) && operations(trace).some(({ op: o }) => o?.write && o.table === op.table && !/insert|create/i.test(o.verb) && o.rows.some((r) => !!find(r, (q) => isStr(q) && !BUSY.test(q.v)))); };
 // errors.invalid('Too many attempts. Try again later.'): said in words, with
 // whatever status its error has.
 const saysTooMany = reaches((w) => isStr(w) && /\btoo many\b|\brate.?limit|\btry again (?:later|in\b)/i.test(w.v), (v) => !!v.call);
@@ -1224,7 +1225,7 @@ const tooMany = (r) => r.status === 429 || !!r.e.v && [r.e.v, r.e.v.body, heldBy
 const CHOSEN = (w) => ['body', 'query', 'cookie'].includes(w.src?.in) && w.src.path.length > 0 || w.src?.in === 'header' && /^(?:user-agent|x-(?!api-key)[\w-]+|referer|origin|authorization)$/.test(w.src.path[0] ?? '');
 // Held to a secret the app keeps, a header is no choice; where a page came
 // from is no secret.
-const excused = (r, c, facts) => [...r.e.facts].some((f) => !facts.has?.(f.key) && !CONFIG(f) && (f.v || f.eq) && askedOf(f)?.v !== c.v && sidesOf(f).some((v) => find(v, CHOSEN, opaque)) && (!sidesOf(f).some((v) => find(v, (w) => !!w.env, () => false)) || sidesOf(f).some((v) => find(v, (w) => w.src?.in === 'header' && /^(?:origin|referer)$/.test(w.src.path[0] ?? ''), opaque))));
+const excused = (r, c, facts) => [...r.e.facts].some((f) => !facts.has?.(f.key) && !CONFIG(f) && (f.v || f.eq) && askedOf(f)?.v !== c.v && sidesOf(f).some((v) => find(v, CHOSEN, opaque)) && (!sidesOf(f).some((v) => find(v, (w) => !!w.env)) || sidesOf(f).some((v) => find(v, (w) => w.src?.in === 'header' && /^(?:origin|referer)$/.test(w.src.path[0] ?? ''), opaque))));
 // Which events stand at a line: a route of thousands asks for each of them.
 const placing = new WeakMap();
 function byPlace(trace) {
@@ -1250,7 +1251,7 @@ const unadded = new WeakMap();
 function neverAdded(f, trace) {
   let of = unadded.get(trace);
   if (!of) unadded.set(trace, of = new Map());
-  if (!of.has(f.v)) { const w = find(f.v, (q) => !!q.call && starved(q, trace, f.v) === 'never', () => false); of.set(f.v, w && COUNT.test(`${dataOp(w)?.table ?? ''} ${shape(f.v) ?? ''}`) ? w : null); }
+  if (!of.has(f.v)) { const w = find(f.v, (q) => !!q.call && starved(q, trace, f.v) === 'never'); of.set(f.v, w && COUNT.test(`${dataOp(w)?.table ?? ''} ${shape(f.v) ?? ''}`) ? w : null); }
   return of.get(f.v);
 }
 // The refusals of a trace that may count something, sorted out once: a large
@@ -1311,15 +1312,15 @@ function limitedBy(trace, facts, before, what) {
     }
     // The provider's own 429 handed on, or one that a limiter which was
     // never asked properly would give.
-    if ([...r.e.facts].some((f) => (f.v || f.eq) && sidesOf(f).some((v) => find(v, (w) => /arcjet/.test(w.ext?.spec ?? '') && !limiterCall(w) && w.name === 'protect', () => false)))) continue;
+    if ([...r.e.facts].some((f) => (f.v || f.eq) && sidesOf(f).some((v) => find(v, (w) => /arcjet/.test(w.ext?.spec ?? '') && !limiterCall(w) && w.name === 'protect')))) continue;
     const why = [...r.e.facts].filter((f) => !facts.has?.(f.key) && (f.v || f.eq || f.inst || f.is === 'within'));
     if (why.some((f) => outOfReach(f) || f.t && sidesOf(f).some((v) => atOnce(v, trace)))) continue;
     if (r.status !== 429) lostCount ??= `${r.e.file}:${r.e.line} says there were too many, and what counts them could not be told`;
-    if (!why.length || why.some((f) => f.inst || sidesOf(f).some((v) => find(v, (w) => !!w.err || w.name === 'fetch' && !w.recv || !!limiterCall(w), () => false)))) continue;
+    if (!why.length || why.some((f) => f.inst || sidesOf(f).some((v) => find(v, (w) => !!w.err || w.name === 'fetch' && !w.recv || !!limiterCall(w))))) continue;
     // Read by a key that is the same for everyone and held to a word: a
     // switch someone flips.
     if (why.some((f) => f.eq?.some(isStr)) && why.every((f) => (f.eq ? f.eq.some(isStr) : f.t) && sidesOf(f).some((q) => q.k === 'x' && find(q, (w) => !!w.call && !hasInput({ k: 'arr', items: w.args ?? [] }) && /^(?:get|getItem)$/.test(w.name ?? ''))))) continue;
-    const lost = why.flatMap((f) => sidesOf(f).flatMap((v) => (ORDER.test(f.v?.op ?? '') ? f.v.deps.map((q, i) => [q, settled(f.v.deps[1 - i] ?? con0).v]) : [[v, null]])).map(([v, most]) => { const whole = ORDER.test(f.v?.op ?? '') ? v : null; const w = find(v, (q) => !!q.call && !!starved(q, trace, whole, most), () => false); return w && { ...w, says: starved(w, trace, whole, most) }; })).find(Boolean);
+    const lost = why.flatMap((f) => sidesOf(f).flatMap((v) => (ORDER.test(f.v?.op ?? '') ? f.v.deps.map((q, i) => [q, settled(f.v.deps[1 - i] ?? con0).v]) : [[v, null]])).map(([v, most]) => { const whole = ORDER.test(f.v?.op ?? '') ? v : null; const w = find(v, (q) => !!q.call && !!starved(q, trace, whole, most)); return w && { ...w, says: starved(w, trace, whole, most) }; })).find(Boolean);
     if (lost) { if (lost.says === 'never') uncounted ??= `what adds to the count read at ${lost.file ?? r.e.file}:${lost.line ?? r.e.line} was not found on this route`; continue; }
     const by = why.map((f) => counted(f));
     const n = by.find(Boolean) ?? null;

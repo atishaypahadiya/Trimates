@@ -1,0 +1,178 @@
+@@ app large-schema-and-a-member-asked-for | silent, read
+@@ file package.json
+{ "name": "boards", "type": "module", "dependencies": { "hono": "^4.6.0", "drizzle-orm": "^0.44.0", "pg": "^8.0.0" } }
+@@ file src/schema.ts
+import { pgTable, text, timestamp } from 'drizzle-orm/pg-core'
+const wide = () => ({ id: text('id').primaryKey(), a: text('a').notNull(), b: text('b').notNull(), c: text('c').notNull(), d: text('d').notNull(), e: text('e').notNull(), f: text('f').notNull(), g: text('g').notNull(), h: text('h').notNull(), i: timestamp('i').defaultNow().notNull(), j: timestamp('j').defaultNow().notNull() })
+export const boards = pgTable('boards', { id: text('id').primaryKey(), teamId: text('team_id').notNull(), title: text('title').notNull() })
+export const teamMembers = pgTable('team_members', { userId: text('user_id').notNull(), teamId: text('team_id').notNull() })
+export const extra0 = pgTable('extra_0', wide())
+export const extra1 = pgTable('extra_1', wide())
+export const extra2 = pgTable('extra_2', wide())
+export const extra3 = pgTable('extra_3', wide())
+export const extra4 = pgTable('extra_4', wide())
+export const extra5 = pgTable('extra_5', wide())
+export const extra6 = pgTable('extra_6', wide())
+export const extra7 = pgTable('extra_7', wide())
+export const extra8 = pgTable('extra_8', wide())
+export const extra9 = pgTable('extra_9', wide())
+export const extra10 = pgTable('extra_10', wide())
+export const extra11 = pgTable('extra_11', wide())
+export const extra12 = pgTable('extra_12', wide())
+export const extra13 = pgTable('extra_13', wide())
+export const extra14 = pgTable('extra_14', wide())
+export const extra15 = pgTable('extra_15', wide())
+export const extra16 = pgTable('extra_16', wide())
+export const extra17 = pgTable('extra_17', wide())
+export const extra18 = pgTable('extra_18', wide())
+export const extra19 = pgTable('extra_19', wide())
+export const extra20 = pgTable('extra_20', wide())
+export const extra21 = pgTable('extra_21', wide())
+export const extra22 = pgTable('extra_22', wide())
+export const extra23 = pgTable('extra_23', wide())
+export const extra24 = pgTable('extra_24', wide())
+export const extra25 = pgTable('extra_25', wide())
+export const extra26 = pgTable('extra_26', wide())
+export const extra27 = pgTable('extra_27', wide())
+export const extra28 = pgTable('extra_28', wide())
+export const extra29 = pgTable('extra_29', wide())
+export const extra30 = pgTable('extra_30', wide())
+export const extra31 = pgTable('extra_31', wide())
+export const extra32 = pgTable('extra_32', wide())
+export const extra33 = pgTable('extra_33', wide())
+export const extra34 = pgTable('extra_34', wide())
+export const extra35 = pgTable('extra_35', wide())
+export const extra36 = pgTable('extra_36', wide())
+export const extra37 = pgTable('extra_37', wide())
+export const extra38 = pgTable('extra_38', wide())
+export const extra39 = pgTable('extra_39', wide())
+export const extra40 = pgTable('extra_40', wide())
+export const extra41 = pgTable('extra_41', wide())
+export const extra42 = pgTable('extra_42', wide())
+export const extra43 = pgTable('extra_43', wide())
+export const extra44 = pgTable('extra_44', wide())
+export const extra45 = pgTable('extra_45', wide())
+export const extra46 = pgTable('extra_46', wide())
+export const extra47 = pgTable('extra_47', wide())
+export const extra48 = pgTable('extra_48', wide())
+export const extra49 = pgTable('extra_49', wide())
+export const extra50 = pgTable('extra_50', wide())
+export const extra51 = pgTable('extra_51', wide())
+export const extra52 = pgTable('extra_52', wide())
+export const extra53 = pgTable('extra_53', wide())
+export const extra54 = pgTable('extra_54', wide())
+export const extra55 = pgTable('extra_55', wide())
+export const extra56 = pgTable('extra_56', wide())
+export const extra57 = pgTable('extra_57', wide())
+export const extra58 = pgTable('extra_58', wide())
+export const extra59 = pgTable('extra_59', wide())
+@@ file src/db.ts
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { Pool } from 'pg'
+import * as schema from './schema'
+export const db = drizzle(new Pool({ connectionString: process.env.DATABASE_URL }), { schema })
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { and, eq } from 'drizzle-orm'
+import { db } from './db'
+import { boards, teamMembers } from './schema'
+const app = new Hono()
+app.use(jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.get('/boards/:id', async (c) => {
+  const [board] = await db.select().from(boards).where(eq(boards.id, c.req.param('id'))).limit(1)
+  if (!board) return c.json({ error: 'none' }, 404)
+  const [member] = await db.select().from(teamMembers).where(and(eq(teamMembers.teamId, board.teamId), eq(teamMembers.userId, c.get('jwtPayload').sub))).limit(1)
+  if (!member) return c.json({ error: 'none' }, 404)
+  return c.json(board)
+})
+export default app
+@@ app large-schema-and-any-member-will-do | object-ownership
+@@ file package.json
+{ "name": "boards", "type": "module", "dependencies": { "hono": "^4.6.0", "drizzle-orm": "^0.44.0", "pg": "^8.0.0" } }
+@@ file src/schema.ts
+import { pgTable, text, timestamp } from 'drizzle-orm/pg-core'
+const wide = () => ({ id: text('id').primaryKey(), a: text('a').notNull(), b: text('b').notNull(), c: text('c').notNull(), d: text('d').notNull(), e: text('e').notNull(), f: text('f').notNull(), g: text('g').notNull(), h: text('h').notNull(), i: timestamp('i').defaultNow().notNull(), j: timestamp('j').defaultNow().notNull() })
+export const boards = pgTable('boards', { id: text('id').primaryKey(), teamId: text('team_id').notNull(), title: text('title').notNull() })
+export const teamMembers = pgTable('team_members', { userId: text('user_id').notNull(), teamId: text('team_id').notNull() })
+export const extra0 = pgTable('extra_0', wide())
+export const extra1 = pgTable('extra_1', wide())
+export const extra2 = pgTable('extra_2', wide())
+export const extra3 = pgTable('extra_3', wide())
+export const extra4 = pgTable('extra_4', wide())
+export const extra5 = pgTable('extra_5', wide())
+export const extra6 = pgTable('extra_6', wide())
+export const extra7 = pgTable('extra_7', wide())
+export const extra8 = pgTable('extra_8', wide())
+export const extra9 = pgTable('extra_9', wide())
+export const extra10 = pgTable('extra_10', wide())
+export const extra11 = pgTable('extra_11', wide())
+export const extra12 = pgTable('extra_12', wide())
+export const extra13 = pgTable('extra_13', wide())
+export const extra14 = pgTable('extra_14', wide())
+export const extra15 = pgTable('extra_15', wide())
+export const extra16 = pgTable('extra_16', wide())
+export const extra17 = pgTable('extra_17', wide())
+export const extra18 = pgTable('extra_18', wide())
+export const extra19 = pgTable('extra_19', wide())
+export const extra20 = pgTable('extra_20', wide())
+export const extra21 = pgTable('extra_21', wide())
+export const extra22 = pgTable('extra_22', wide())
+export const extra23 = pgTable('extra_23', wide())
+export const extra24 = pgTable('extra_24', wide())
+export const extra25 = pgTable('extra_25', wide())
+export const extra26 = pgTable('extra_26', wide())
+export const extra27 = pgTable('extra_27', wide())
+export const extra28 = pgTable('extra_28', wide())
+export const extra29 = pgTable('extra_29', wide())
+export const extra30 = pgTable('extra_30', wide())
+export const extra31 = pgTable('extra_31', wide())
+export const extra32 = pgTable('extra_32', wide())
+export const extra33 = pgTable('extra_33', wide())
+export const extra34 = pgTable('extra_34', wide())
+export const extra35 = pgTable('extra_35', wide())
+export const extra36 = pgTable('extra_36', wide())
+export const extra37 = pgTable('extra_37', wide())
+export const extra38 = pgTable('extra_38', wide())
+export const extra39 = pgTable('extra_39', wide())
+export const extra40 = pgTable('extra_40', wide())
+export const extra41 = pgTable('extra_41', wide())
+export const extra42 = pgTable('extra_42', wide())
+export const extra43 = pgTable('extra_43', wide())
+export const extra44 = pgTable('extra_44', wide())
+export const extra45 = pgTable('extra_45', wide())
+export const extra46 = pgTable('extra_46', wide())
+export const extra47 = pgTable('extra_47', wide())
+export const extra48 = pgTable('extra_48', wide())
+export const extra49 = pgTable('extra_49', wide())
+export const extra50 = pgTable('extra_50', wide())
+export const extra51 = pgTable('extra_51', wide())
+export const extra52 = pgTable('extra_52', wide())
+export const extra53 = pgTable('extra_53', wide())
+export const extra54 = pgTable('extra_54', wide())
+export const extra55 = pgTable('extra_55', wide())
+export const extra56 = pgTable('extra_56', wide())
+export const extra57 = pgTable('extra_57', wide())
+export const extra58 = pgTable('extra_58', wide())
+export const extra59 = pgTable('extra_59', wide())
+@@ file src/db.ts
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { Pool } from 'pg'
+import * as schema from './schema'
+export const db = drizzle(new Pool({ connectionString: process.env.DATABASE_URL }), { schema })
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { and, eq } from 'drizzle-orm'
+import { db } from './db'
+import { boards, teamMembers } from './schema'
+const app = new Hono()
+app.use(jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.get('/boards/:id', async (c) => {
+  const [board] = await db.select().from(boards).where(eq(boards.id, c.req.param('id'))).limit(1)
+  if (!board) return c.json({ error: 'none' }, 404)
+  const [member] = await db.select().from(teamMembers).where(eq(teamMembers.teamId, board.teamId)).limit(1)
+  if (!member) return c.json({ error: 'none' }, 404)
+  return c.json(board)
+})
+export default app
