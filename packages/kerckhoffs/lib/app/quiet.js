@@ -35,7 +35,7 @@ export function quiet(check, reasons, past = () => false) {
 }
 
 class Silence {
-  constructor(check, reasons, r, unknown, past) { Object.assign(this, { check, reasons, r, unknown, past, kept: [], bare: [], now: null, said: false }); }
+  constructor(check, reasons, r, unknown, past) { Object.assign(this, { check, reasons, r, unknown, past, kept: [], bare: [], now: null, said: false, left: undefined, all: undefined }); }
 
   // Goes through what the check could report. A turn that ends in no answer,
   // by continue or by falling through, is kept as one with no reason.
@@ -57,11 +57,12 @@ class Silence {
     if (!at) return;
     this.settle();
     if (this.reasons[key].nothing && this.rest()) return;
-    if (!this.kept.some((k) => k.reason === key && k.at.file === at.file && k.at.line === at.line && k.at.from === at.from)) this.kept.push({ reason: key, at, ...(this.reasons[key].nothing && leftOver(this.r.trace) ? { excused: true } : {}) });
+    if (!this.kept.some((k) => k.reason === key && k.at.file === at.file && k.at.line === at.line && k.at.from === at.from)) this.kept.push({ reason: key, at, ...(this.reasons[key].nothing && (this.all === undefined ? (this.all = leftOver(this.r.trace)) : this.all) ? { excused: true } : {}) });
   }
 
   // Says what the route does that no check looked at. True where there was any.
-  rest() { const why = leftOver(this.r.trace, (e, i) => this.past(this.r, e, i)); if (why) this.unsure(why); return !!why; }
+  // Worked out once: a route may write a hundred rows, and it is one answer.
+  rest() { const why = this.left === undefined ? (this.left = leftOver(this.r.trace, (e, i) => this.past(this.r, e, i))) : this.left; if (why) this.unsure(why); return !!why; }
 
   // Why nothing can be said of the route where nothing was, or null.
   missing() {

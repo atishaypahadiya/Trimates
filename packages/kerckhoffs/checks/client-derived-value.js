@@ -208,7 +208,7 @@ function derivedIn(value, e, paying, about, here, keeps, charged) {
     // { plan, amount: PLANS[plan].price }: what it costs is looked up by it.
     // Nobody pays it for that, unless a provider is asked to take it here, or
     // what is kept is a bill that is still open.
-    if (/^(?:plan|tier)$/i.test(field) && row.k === 'obj' && find(row, (o) => o.k === 'obj' && [...o.props].some(([k, w]) => /amount|price|total|cents|cost|fee/i.test(k) && k !== field && !w.src && !!find(settled(w), (q) => near(q, v), () => false)), (w) => w.k === 'x')) {
+    if (/^(?:plan|tier)$/i.test(field) && row.k === 'obj' && find(row, (o) => o.k === 'obj' && [...o.props].some(([k, w]) => /amount|price|total|cents|cost|fee/i.test(k) && k !== field && !w.src && settled(w).k !== 'obj' && settled(w).k !== 'arr' && !!find(settled(w), (q) => near(q, v), () => false)), (w) => w.k === 'x')) {
       if (charged || [...row.props].some(([k, w]) => /status|state/i.test(k) && isStr(settled(w)) && /^(?:draft|new|open|pending|requested|waiting|unpaid|due|incomplete)$/i.test(settled(w).v))) return safe('priced-by-look-up', e);
       onTrust(`whether anybody is charged for the ${field} it writes`);
     }
@@ -449,7 +449,7 @@ function judge(r, report, on, columnsOf, random) {
     if (!all.length) {
       const why = each.flatMap((q) => q.safe);
       if (each.some((q) => q.length)) why.push(['signed-over', [...e.facts].find(signedBy)]);
-      if (!why.length) why.push(['sends-no-such-field', e]);
+      if (!why.length) why.push(['sends-no-such-field', r]);
       for (const [key, by] of why) on.safe(key, by);
       continue;
     }

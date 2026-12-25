@@ -349,7 +349,7 @@ export function run(root) {
       // Nor is a row whose table was read and holds no money, under no word of any.
       const cols = !marks && op.write ? columns(r.file).of(op) : null;
       const may = !marks && marksPaid(op, r.path, { loose: true }) && !(cols && !cols.some((q) => HOLDS_MONEY.test(q)) && !marksPaid(op, r.path, { wide: true })) && hasProvider(root, r.file);
-      if (!marks && !may) { on.safe('marks-nothing-paid', e); continue; }
+      if (!marks && !may) { on.safe('marks-nothing-paid', r); continue; }
       if (adminAt(e.facts)) { on.safe('administrator', [...e.facts].find((f) => adminAt([f]))); continue; }
       if (wasPaid(e, i, op, r.trace, r.path)) { on.safe('put-back', e); continue; }
       judged++;

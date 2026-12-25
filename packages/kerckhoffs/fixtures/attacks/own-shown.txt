@@ -468,6 +468,85 @@ app.post('/invites/:id/open', async (c) => {
   return c.json({ orgId: invite.orgId })
 })
 export default app
+@@ app unshown-login-that-asks-only-for-the-address | object-ownership, said
+@@ file package.json
+{ "name": "unshown-login-that-asks-only-for-the-address", "type": "module", "dependencies": { "hono": "^4.6.0", "drizzle-orm": "^0.38.0", "pg": "^8.0.0", "stripe": "^17.0.0", "ioredis": "^5.4.0", "snakecase-keys": "^8.0.0", "@prisma/client": "^6.0.0", "@supabase/supabase-js": "^2.45.0" } }
+@@ file prisma/schema.prisma
+model Person {
+  id           String @id @default(uuid())
+  email        String @unique
+  passwordHash String
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { sign } from 'hono/jwt'
+import { compare } from 'bcryptjs'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = new Hono()
+app.post('/login', async (c) => {
+  const { email, password } = await c.req.json()
+  const people = await prisma.person.findMany({ where: { email: String(email) }, take: 1 })
+  if (people.length === 0) return c.json({ error: 'Wrong' }, 401)
+  return c.json({ token: await sign({ sub: people[0].id, exp: Math.floor(Date.now() / 1000) + 3600 }, process.env.JWT_SECRET!) })
+})
+export default app
+@@ app shown-login-that-asks-for-the-password | silent, object-ownership
+@@ file package.json
+{ "name": "shown-login-that-asks-for-the-password", "type": "module", "dependencies": { "hono": "^4.6.0", "drizzle-orm": "^0.38.0", "pg": "^8.0.0", "stripe": "^17.0.0", "ioredis": "^5.4.0", "snakecase-keys": "^8.0.0", "@prisma/client": "^6.0.0", "@supabase/supabase-js": "^2.45.0" } }
+@@ file prisma/schema.prisma
+model Person {
+  id           String @id @default(uuid())
+  email        String @unique
+  passwordHash String
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { sign } from 'hono/jwt'
+import { compare } from 'bcryptjs'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = new Hono()
+app.post('/login', async (c) => {
+  const { email, password } = await c.req.json()
+  const people = await prisma.person.findMany({ where: { email: String(email) }, take: 1 })
+  if (people.length === 0 || !(await compare(String(password), people[0].passwordHash))) return c.json({ error: 'Wrong' }, 401)
+  return c.json({ token: await sign({ sub: people[0].id, exp: Math.floor(Date.now() / 1000) + 3600 }, process.env.JWT_SECRET!) })
+})
+export default app
+@@ app unshown-signed-in-as-whoever-they-say | object-ownership, said
+@@ file package.json
+{ "name": "unshown-signed-in-as-whoever-they-say", "type": "module", "dependencies": { "hono": "^4.6.0", "drizzle-orm": "^0.38.0", "pg": "^8.0.0", "stripe": "^17.0.0", "ioredis": "^5.4.0", "snakecase-keys": "^8.0.0", "@prisma/client": "^6.0.0", "@supabase/supabase-js": "^2.45.0" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { sign } from 'hono/jwt'
+const app = new Hono()
+app.post('/enter', async (c) => {
+  const { email } = await c.req.json()
+  return c.json({ token: await sign({ sub: email, exp: Math.floor(Date.now() / 1000) + 3600 }, process.env.JWT_SECRET!) })
+})
+export default app
+@@ app shown-signed-in-as-the-account-just-made | silent, object-ownership
+@@ file package.json
+{ "name": "shown-signed-in-as-the-account-just-made", "type": "module", "dependencies": { "hono": "^4.6.0", "drizzle-orm": "^0.38.0", "pg": "^8.0.0", "stripe": "^17.0.0", "ioredis": "^5.4.0", "snakecase-keys": "^8.0.0", "@prisma/client": "^6.0.0", "@supabase/supabase-js": "^2.45.0" } }
+@@ file prisma/schema.prisma
+model Person {
+  id           String @id @default(uuid())
+  email        String @unique
+  passwordHash String
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { sign } from 'hono/jwt'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = new Hono()
+app.post('/enter', async (c) => {
+  const { email } = await c.req.json()
+  await prisma.person.create({ data: { email, passwordHash: '' } })
+  return c.json({ token: await sign({ sub: email, exp: Math.floor(Date.now() / 1000) + 3600 }, process.env.JWT_SECRET!) })
+})
+export default app
 @@ app unshown-session-header-beside-the-service-key | object-ownership, said
 @@ file package.json
 { "name": "unshown-session-header-beside-the-service-key", "type": "module", "dependencies": { "hono": "^4.6.0", "drizzle-orm": "^0.38.0", "pg": "^8.0.0", "stripe": "^17.0.0", "ioredis": "^5.4.0", "snakecase-keys": "^8.0.0", "@prisma/client": "^6.0.0", "@supabase/supabase-js": "^2.45.0" } }

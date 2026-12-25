@@ -134,7 +134,7 @@ function wholeRow(row, op, trace, facts, depth = 0, seen = new Set(), why = [], 
       if (v.call && v.name === 'produce' && trace.events.some((e) => e.type === 'call' && e.v.name === 'assign' && !e.v.args?.[0]?.src && (e.v.args ?? []).slice(1).some((a) => isWhole(settled(a)) && !settled(a).schema))) return { hit: true, path: [] };
       if (v.call && !v.pure && !dataOp(v)) { const all = (v.args ?? []).map((a) => settled(a)).find((a) => a.k === 'x' && isWhole(a) && !a.schema); if (all && KEEPS_ALL.test(v.name ?? '')) return { hit: true, path: [] }; if (all) return { why: `what ${v.name ?? 'a call'}() keeps of the request's fields could not be told` };
         // snakecaseKeys({ ...body, updatedBy }), snakecaseKeys(body.profile): a row in, a row out.
-        if (depth < 8) for (const a of v.args ?? []) if (!isStr(settled(a)) && wholeRow(a, op, trace, facts, depth + 1, new Set(seen), [])) return { why: `what ${v.name ?? 'a call'}() keeps of the request's fields could not be told` }; }
+        if (depth < 8) for (const a of v.args ?? []) if (!isStr(settled(a)) && wholeRow(a, op, trace, facts, depth + 1, seen, [])) return { why: `what ${v.name ?? 'a call'}() keeps of the request's fields could not be told` }; }
       continue;
     }
     if (!isBody(v)) continue;
@@ -183,7 +183,9 @@ function judge(r, on, push) {
       on.hit(e);
       return true;
     }
-    if (!why.length) why.push([op.sql ? 'named-in-sql' : !rows.length ? 'sets-no-fields' : op.keyed || rows.every((q) => alts(settled(q)).every(({ v }) => v.k === 'c' || v.k === 'tpl' || !!v.op || v.name === 'toString' || v.name === 'stringify')) ? 'one-value' : rows.some((q) => alts(settled(q)).some(({ v }) => v.k === 'obj')) ? 'names-its-fields' : 'holds-no-body', e]);
+    const takes = op.sql ? /^\s*(?:delete|truncate)\b/i.test(op.sql) : !rows.length;
+    if (!why.length && takes) why.push(['sets-no-fields', r]);
+    if (!why.length) why.push([op.sql ? 'named-in-sql' : op.keyed || rows.every((q) => alts(settled(q)).every(({ v }) => v.k === 'c' || v.k === 'tpl' || !!v.op || v.name === 'toString' || v.name === 'stringify')) ? 'one-value' : rows.some((q) => alts(settled(q)).some(({ v }) => v.k === 'obj')) ? 'names-its-fields' : 'holds-no-body', e]);
     for (const [key, ...by] of why) on.safe(key, by.find((q) => restsOn(q)) ?? e);
   }
 }

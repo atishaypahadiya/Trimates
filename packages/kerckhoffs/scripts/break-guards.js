@@ -97,13 +97,16 @@ function declared(program, name) {
 const BREAKS = {
   ...QUERIES,
   ...BODIES,
-  unknown(way, text, file, q) {
+  unknown(way, text) {
     // The handler: written in the call that adds the route, or by its name in the same file.
     const fits = (n) => isFn(n) && n.params[0]?.type === 'Identifier';
     const call = way.findLast((n) => n.type === 'CallExpression' && n.arguments.length);
     const inside = (n, depth = 0) => (!n || depth > 6 ? null : fits(n) ? n : n.type === 'Identifier' ? declared(way[0], n.name) : n.type === 'ObjectExpression' ? inside(n.properties.find((p) => p.key?.name === 'handler')?.value ?? n.properties.find((p) => p.type === 'ObjectMethod' && p.key.name === 'handler'), depth + 1) : n.type === 'CallExpression' ? [...n.arguments].reverse().map((a) => inside(a, depth + 1)).find(Boolean) : wrappers.has(n.type) ? inside(n.expression ?? n.argument, depth + 1) : null);
     const fn = [...call?.arguments ?? []].reverse().map((a) => inside(a)).find(Boolean) ?? way.findLast(fits);
+    // (app) => { app.get(...) }: it adds the routes, and is given no request.
     if (!fits(fn)) return null;
+    const adds = new RegExp(`\\b${fn.params[0].name}\\.(?:get|post|put|patch|delete|route|all|register|addHook|doc|openapi)\\(`);
+    if (!/^(?:c|ctx|context|req|request)$/.test(fn.params[0].name) && adds.test(text.slice(fn.start, fn.end))) return null;
     const name = fn.params[0].name;
     const own = text.slice(fn.start, fn.end);
     const sent = new RegExp(`\\b${name}\\.(?:req\\b|json\\(|text\\(|body\\(|html\\(|get\\()`).test(own) ? `${name}.req.query()` : new RegExp(`\\b${name}\\.(?:query|params|body|headers|log|url)\\b`).test(own) ? `${name}.query` : null;

@@ -41,6 +41,8 @@ import { checked } from '../lib/extension.js';
 import { weigh } from '../lib/app/weigh.js';
 
 export const CHECK = 'object-ownership';
+// Where nothing was found, it is the whole route that shows it, and not the one
+// query it was asked of: the route is what is given with those reasons.
 export const REASONS = quiet(CHECK, {
   'reaches-no-record': { says: 'it was followed to its end, and reaches no kept record', nothing: true },
   'picks-none-by-request': { says: 'nothing of the request picks the record by its id', nothing: true },
@@ -564,6 +566,17 @@ const covers = (over, id) => id.src?.in === 'body' && (!over || over.has(`body:$
 const bears = (body, row, depth = 0) => depth < 4 && alts(settled(body)).some(({ v }) => v === row || v.k === 'obj' && [...v.props.values(), ...v.spread].some((w) => bears(w, row, depth + 1)) || v.k === 'arr' && v.items.some((w) => bears(w, row, depth + 1)));
 // Other ways a record reaches whoever asked: a stream, the address they are
 // sent to, a mail to where they say, a copy of it that is theirs.
+// Each call some test of the route turns on. Kept, for it is asked of every call
+// after every query, and a route may make thousands of either.
+const askedOf = new WeakMap();
+function askedIn(trace) {
+  if (askedOf.has(trace)) return askedOf.get(trace);
+  const out = new Set();
+  const been = new Set();
+  for (const q of trace.events) for (const f of q.facts) if (!been.has(f)) { been.add(f); for (const v of f.eq ?? [f.v]) if (v) find(v, (w) => { if (w.call) out.add(w); return false; }); }
+  askedOf.set(trace, out);
+  return out;
+}
 const leaving = (trace, record, from, holds = reaches((w) => w === record, opens)) => trace.events.slice(from + 1).flatMap((e) => {
   if (e.type === 'respond' && e.v.type === 'redirect' && find(e.v.to ?? UNDEF, (w) => w.call && w !== record && holds(w), () => false)) return [{ ...e, v: { body: e.v.to } }];
   if (e.type !== 'call') return [];
@@ -580,8 +593,8 @@ const leaving = (trace, record, from, holds = reaches((w) => w === record, opens
   // capture and confirm end what its payer has approved; mayOpen(me, row) is
   // asked, and what comes back is what decides.
   const ends = posts ? /\/(?:capture|confirm|verify)\b[^/]*$/.test(spelt(e.v.args[0])) : /^(?:capture|confirm|verify)/.test(e.v.name ?? '');
-  const asked = !posts && !PAYMENTS.test(specOf(e.v) ?? '') && trace.events.some((q) => [...q.facts].some((f) => (f.eq ?? [f.v]).some((v) => v && !!find(v, (w) => w === e.v))));
-  if (!op && !mail && !ends && !asked && (posts || !e.v.missing && unread(e))) return [{ ...e, v: { body: { k: 'arr', items: args } } }];
+  const asked = () => !posts && !PAYMENTS.test(specOf(e.v) ?? '') && askedIn(trace).has(e.v);
+  if (!op && !mail && !ends && (posts || !e.v.missing && unread(e)) && !asked()) return [{ ...e, v: { body: { k: 'arr', items: args } } }];
   return [];
 });
 const ownRole = (v) => v?.k === 'x' && /^(?:role|type|userType)$/i.test(v.name ?? '') && callerIn(v) && !find(v, (w) => /member|team|org|workspace/i.test(dataOp(w)?.table ?? ''), () => false);
@@ -782,14 +795,32 @@ function mayBelong(cols, op, table, named, depth = 0, been = new Set()) {
 // A token or a session made out to the user a row names, and nothing asked of
 // the caller that whoever sent the id could not answer.
 const MAKES = /^(?:sign(?:JWT|Token|Async)?|(?:create|start|new|issue|generate)\w*(?:Session|Token|Jwt))$/i;
+// Whether something the caller sent was held against what is kept of them.
+function provedAt(facts) {
+  const asks = (v) => !!v && !!find(v, (w) => !!w.recv && !!rowOf(w) && !/^\d*$|^length$|expir|At$|_at$/i.test(w.name ?? '') || !!w.call && !w.pure && !!w.args?.length && !dataOp(w) && !/limit|consume/i.test(w.name ?? ''), (w) => !!w.call && !!dataOp(w) || /limit|consume/i.test(w.name ?? ''));
+  // That the row is there, and how many there are, proves nobody: what was sent
+  // has to be held against what the row keeps.
+  const sent = (v) => !!v && !!find(v, (w) => !!w.src && !w.verified, (w) => !!w.call && !!dataOp(w));
+  const column = (v) => !!v && !!find(v, (w) => !!w.recv && !!rowOf(w) && w.name !== 'length', (w) => !!w.call && !!dataOp(w));
+  const proof = (f) => { const sides = f.eq ?? [f.v]; return sides.some(asks) && (!sides.some(column) || sides.some(sent)); };
+  return [...facts].some((f) => f.is === 'auth' || f.ways || proof(f));
+}
+// sign({ sub: body.email }): a session for whoever the request says, which only
+// the account that is made with it in the same breath may have for the asking.
+const IDENTITY = /^(?:sub|id|uid|user_?id|email|phone|username)$/i;
+function namesItself(trace) {
+  const made = (w) => trace.events.some((q) => { const o = q.type === 'call' && dataOp(q.v); return !!o?.write && !/delete|remove|destroy/i.test(o.verb ?? '') && o.rows.some((v) => !!find(v, (u) => sameField(u, w))); });
+  const said = (v) => find(v, (w) => w.k === 'obj' && [...w.props].some(([k, u]) => IDENTITY.test(k) && !!find(u, (x) => ['param', 'body', 'query'].includes(x.src?.in) && !x.verified && !made(x), (x) => !!x.call && !x.pure)));
+  const makes = (w) => !!w.call && !dataOp(w) && MAKES.test(w.name ?? '') && (w.args ?? []).slice(0, 1).some(said);
+  return trace.events.some((q) => (q.type === 'call' ? makes(q.v) : q.type === 'respond' && !!q.v.body && !!find(q.v.body, makes)) && !provedAt(q.facts));
+}
 function unprovedLogin(trace, row, i) {
-  const its = (v) => !!v && !!find(v, (w) => readFrom(w, row) && (ID(w.name ?? '') || OWNER.test(w.name ?? '')));
-  const at = trace.events.find((q, n) => n > i && (q.type === 'call' && !dataOp(q.v) && MAKES.test(q.v.name ?? '') && (q.v.args ?? []).some(its) || q.type === 'cookie' && !q.gone && its(q.value) || q.type === 'call' && dataOp(q.v)?.write && /session/i.test(dataOp(q.v).table ?? '') && dataOp(q.v).rows.some(its)));
+  const its = (v) => !!v && !!find(v, (w) => readFrom(w, row) && (ID(w.name ?? '') || OWNER.test(w.name ?? '') || WHOM.test(w.name ?? '')));
+  const at = trace.events.find((q, n) => n > i && (q.type === 'call' && !dataOp(q.v) && MAKES.test(q.v.name ?? '') && (q.v.args ?? []).some(its) || q.type === 'respond' && !!q.v.body && !!find(q.v.body, (w) => !!w.call && !dataOp(w) && MAKES.test(w.name ?? '') && (w.args ?? []).some(its)) || q.type === 'cookie' && !q.gone && its(q.value) || q.type === 'call' && dataOp(q.v)?.write && /session/i.test(dataOp(q.v).table ?? '') && dataOp(q.v).rows.some(its)));
   // where email = ? and password_hash = ?: the query itself asked for the proof.
   const { table } = dataOp(row);
   if (!at || heldOn(dataOp(row), (w) => !!w.src || !!w.call && !w.pure && !dataOp(w)).some((c) => keepsSecret(table, c))) return null;
-  const asks = (v) => !!v && !!find(v, (w) => !!w.recv && !!rowOf(w) && !/^\d*$|expir|At$|_at$/i.test(w.name ?? '') || !!w.call && !w.pure && !!w.args?.length && !dataOp(w) && !/limit|consume/i.test(w.name ?? ''), (w) => !!w.call && !!dataOp(w) || /limit|consume/i.test(w.name ?? ''));
-  return [...at.facts].some((f) => f.is === 'auth' || f.ways || (f.eq ?? [f.v]).some(asks)) ? null : at;
+  return provedAt(at.facts) ? null : at;
 }
 const unproved = (op) => `it signs the caller in as whoever the row of ${op.table ?? 'a table'} found by what was sent names, and whether they proved to be them could not be told`;
 const cameOf = (w) => { if (w.k !== 'x' || w.call) return null; for (let at = w.recv; at; at = at.recv) if (at.call && dataOp(at)) return at; return null; };
@@ -855,7 +886,7 @@ function judge(r, on, { of: columnsOf, named: tableNamed, everywhere, groups: pa
       if (auth && !auth.ok && !auth.maybe && given.some((v) => find(v, (w) => ['param', 'body', 'query'].includes(w.src?.in) && !w.verified, opens)) && unprovedLogin(r.trace, e.v, i)) { on.unsure(unproved(op)); continue; }
       const under = op.write && ((by) => by.ok && by.kind !== 'secret')(authAt(r.trace, e.facts, i)) && !adminAt(e.facts) ? addsUnder(op, columnsOf(op), tableNamed, owned) : [];
       const loose = under.find((u) => { const is = (w) => w === u.row || sameField(w, u.id); return !passes(() => ties(e.facts, is, u.row, false, reached(e.facts, e.facts, u.id, u.row)) || !!u.row && [...asked(dataOp(u.row))].some((v) => scopes(v, reached(e.facts, e.facts, u.id, u.row), u.id)))?.shown; });
-      if (loose) on.unsure(`whether the row of ${loose.to} it adds to is one the caller may add to could not be told`); else on.safe('picks-none-by-request', e);
+      if (loose) on.unsure(`whether the row of ${loose.to} it adds to is one the caller may add to could not be told`); else on.safe('picks-none-by-request', r);
       continue;
     }
     // Read first, and the caller asked for afterwards: the answers say who sees it.
@@ -863,19 +894,23 @@ function judge(r, on, { of: columnsOf, named: tableNamed, everywhere, groups: pa
     let out = op.write ? [] : [...r.trace.events.filter((a) => a.type === 'respond' && a.v.body && (good.has(a) ? [...within(a.v.body)].includes(e.v) : bears(a.v.body, e.v))), ...leaving(r.trace, e.v, i)];
     let auth = authAt(r.trace, e.facts, i);
     // A stranger is told the title, and whoever is signed in gets all of it.
-    const strangers = out.filter((a) => ((q) => !q.ok && !q.maybe)(authAt(r.trace, a.facts)));
+    const strangers = out.length < 2 ? [] : out.filter((a) => ((q) => !q.ok && !q.maybe)(authAt(r.trace, a.facts)));
     const told = new Set(strangers.flatMap((a) => [...fieldsOf(a.v.body, e.v)]));
     const more = !strangers.length || told.has('*') ? [] : out.filter((a) => authAt(r.trace, a.facts).ok && [...fieldsOf(a.v.body, e.v)].some((k) => !told.has(k)));
     if (more.length) { out = more; auth = authAt(r.trace, more[0].facts); }
     if (!auth.ok && !auth.maybe && out.length) auth = out.map((a) => authAt(r.trace, a.facts)).find((a) => !a.ok) ?? authAt(r.trace, out[0].facts);
-    if (!auth.ok) { if (auth.maybe) on.unsure(auth.maybe); else if (!op.write && unprovedLogin(r.trace, e.v, i)) on.unsure(unproved(op)); else on.safe('open-to-everyone', e); continue; }
+    if (!auth.ok) { if (auth.maybe) on.unsure(auth.maybe); else if (!op.write && unprovedLogin(r.trace, e.v, i)) on.unsure(unproved(op)); else on.safe('open-to-everyone', r); continue; }
+    // row.code !== code: the secret is that of the row itself, and no key of the app's.
+    const heldTo = (facts) => [...facts].find((f) => f.t && f.eq?.some((v) => find(v, (w) => !!w.recv && !w.call && !!op.table && !!rowOf(w) && dataOp(rowOf(w))?.table === op.table && keepsSecret(op.table, w.name ?? ''))) && f.eq.some((v) => find(v, (w) => ['param', 'body', 'query'].includes(w.src?.in))));
+    const held = auth.kind === 'secret' && (heldTo(e.facts) ?? (!op.write && out.length && out.every((q) => heldTo(q.facts)) ? heldTo(out[0].facts) : null));
+    if (held) { on.safe('proved-secret', held); continue; }
     if (auth.kind === 'secret') { on.safe('app-key', shownBy(r.trace, auth)); continue; }
     const signed = [...e.facts].find((f) => signedBy(f) && covers(signedOver(f), id));
     if (signed) { on.safe('signed-over', signed); continue; }
     const place = adminAt(e.facts) ? placeOf(e.facts, columnsOf) : null;
     if (adminAt(e.facts) && !place && !overOther(e.facts, [...given, ...(first ? filters(first) : [])])) { on.safe('administrator', [...e.facts].find((f) => adminAt([f]))); continue; }
     judged++;
-    if (!op.write && !out.length && !r.trace.cut && !r.trace.opaque) { on.safe('answers-with-none-of-it', e); continue; }
+    if (!op.write && !out.length && !r.trace.cut && !r.trace.opaque) { on.safe('answers-with-none-of-it', r); continue; }
     let onTrust = place?.account ? `whether the role kept in ${place.table} is of everything or of one team could not be told` : null;
     // Lets it by for good, or keeps what it was let by on.
     const by = (mine = known()) => { let at = e.v; for (let n = 0; n < 5 && !directly(at, sessionsIn(e.facts)); n++) { const on = n ? null : steps.find((v) => scopes(v, mine, id)); const next = rowIn(on, [at]) ?? rowIn({ k: 'arr', items: ((q) => [...filters(q), ...q.write ? q.rows : []])(at === e.v ? op : dataOp(at)) }, [at]) ?? (n ? null : row); if (!next || next === at) break; at = next; } return at === e.v ? e : at; };
@@ -952,16 +987,16 @@ function judge(r, on, { of: columnsOf, named: tableNamed, everywhere, groups: pa
     // The same read, for a caller nobody knows: it is public by design, and
     // whether it should be is not this question. One they get only where it
     // has no owner is not.
-    if (!op.write && !more.length && all.some((o) => !o.op.write && o.e.file === e.file && o.e.line === e.line && answers(r.trace).some((a) => !['error'].includes(a.v.type) && a.v.body && [...within(a.v.body)].includes(o.e.v) && ((q) => !q.ok && !q.maybe)(authAt(r.trace, a.facts)) && ![...a.facts].some((f) => (f.eq ?? [f.v]).some((v) => v && find(v, (w) => !!w.recv && OWNER.test(w.name ?? ''))))))) { on.safe('open-to-everyone', e); continue; }
+    if (!op.write && !more.length && all.some((o) => !o.op.write && o.e.file === e.file && o.e.line === e.line && answers(r.trace).some((a) => !['error'].includes(a.v.type) && a.v.body && [...within(a.v.body)].includes(o.e.v) && ((q) => !q.ok && !q.maybe)(authAt(r.trace, a.facts)) && ![...a.facts].some((f) => (f.eq ?? [f.v]).some((v) => v && find(v, (w) => !!w.recv && OWNER.test(w.name ?? ''))))))) { on.safe('open-to-everyone', r); continue; }
     if (!op.write) {
       // Read, then compared before it is answered with.
-      if (!out.length) { on.safe('answers-with-none-of-it', e); continue; }
+      if (!out.length) { on.safe('answers-with-none-of-it', r); continue; }
       const at = () => out.map((a) => tied([...less(a.facts), ...alts(settled(a.v.body)).flatMap((q) => [...q.facts])], allowedAt(a.facts)) ?? every(one(a.facts, (f) => id.src && allTheirs(f, id, op.table, op)))).find(Boolean);
       const byShown = () => out.every((a) => shown(a.v.body, e.v, less(a.facts), about, allowedAt(a.facts)) || id.src && allTheirs(a.facts, id, op.table, op));
       if (settledBy('caller-has-a-part', () => byShown() && !!at()?.call, at) || settledBy('compared-with-caller', byShown, at)) continue;
     }
     // That there is one, and the id it was asked for by, is all that is said of it.
-    if (!op.write && out.every((a) => onlyItsId(a.v.body, e.v))) { on.safe('only-its-id', e); continue; }
+    if (!op.write && out.every((a) => onlyItsId(a.v.body, e.v))) { on.safe('only-its-id', r); continue; }
     if (later) { on.unsure(later); continue; }
     if (!op.write && people && !out.some((a) => handsOver(a.v.body, e.v) || tellsMore(a.v.body, e.v)) && all.some((q) => q.op.write && [...q.op.rows, ...filters(q.op)].some(callerIn) && [...q.op.rows, ...filters(q.op)].some((v) => find(v, (w) => FOLLOWS.test(q.op.table ?? '') && sameField(w, id) || readFrom(w, e.v) && w !== e.v)) && (FOLLOWS.test(q.op.table ?? '') || q.op.rows.some((v) => settled(v).k === 'obj' && [...settled(v).props.keys()].some((k) => FOLLOWS.test(k)))))) onTrust ??= `whether what it shows of ${op.table} is for everyone to see could not be told`;
     if (onTrust) { on.unsure(onTrust); continue; }
@@ -982,6 +1017,7 @@ function judge(r, on, { of: columnsOf, named: tableNamed, everywhere, groups: pa
     if (key) { on.unsure(`whether the ${key.src.path.at(-1)} that picks a row of ${op.table} is known to its owner alone could not be told`); continue; }
     return { found: on.hit({ e, op, id, cols }), judged };
   }
+  if (namesItself(r.trace)) on.unsure('it signs the caller in as whoever the request names, and whether they proved to be them could not be told');
   if (!all.length) { if (r.trace.opaque) on.unsure(r.trace.opaque); else on.safe('reaches-no-record', r); }
   return { judged };
 }

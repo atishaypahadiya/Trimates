@@ -134,14 +134,16 @@ export const BODIES = {
     const got = whole(way, text, file);
     const wait = got?.waits ? waits(way) : [];
     if (!got || !wait) return null;
+    // A schema that closes the body would still keep every other field out.
+    const open = (cuts) => [...cuts, ...(BODIES['raw-body'](way, text, file) ?? []).filter(([a, b]) => !cuts.some(([c, d]) => a <= d && b >= c) && !way.some((u) => u.type === 'IfStatement' && u.test.start === a)), ...wait];
     for (const { n, up } of all(way.at(-1), (q) => /^(?:StringLiteral|TemplateLiteral)$/.test(q.type))) {
       const sql = text.slice(n.start, n.end);
       const m = /\bset\s+[\s\S]*?(?=\s+where\b|\s+returning\b|[`'"]$)/i.exec(sql) ?? /\(\s*\w+(?:\s*,\s*\w+)*\s*\)\s*(?:values\s*\([\s\S]*\)|select[\s\S]*)/i.exec(sql);
       if (!m) continue;
       const tag = up.at(-1)?.type === 'TaggedTemplateExpression' ? text.slice(up.at(-1).tag.start, up.at(-1).tag.end) : null;
       const list = up.findLast((u) => u.type === 'CallExpression')?.arguments.find((q) => q.type === 'ArrayExpression');
-      if (tag) return [[n.start + m.index, n.start + m.index + m[0].length, `${/^set/i.test(m[0]) ? 'set ' : ''}\${${tag}(${got.said})}`], ...wait];
-      if (list) return [[n.start + m.index, n.start + m.index + m[0].length, 'SET ?'], [list.start + 1, list.start + 1, `${got.said}${list.elements.length ? ', ' : ''}`], ...wait];
+      if (tag) return open([[n.start + m.index, n.start + m.index + m[0].length, `${/^set/i.test(m[0]) ? 'set ' : ''}\${${tag}(${got.said})}`]]);
+      if (list) return open([[n.start + m.index, n.start + m.index + m[0].length, 'SET ?'], [list.start + 1, list.start + 1, `${got.said}${list.elements.length ? ', ' : ''}`]]);
     }
     return null;
   },
