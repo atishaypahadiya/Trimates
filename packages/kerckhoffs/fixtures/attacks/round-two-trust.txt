@@ -1321,3 +1321,282 @@ app.delete('/parcels/:id', async (c) => {
   return c.json({ ok: true })
 })
 export default app
+@@ app broke-board-by-a-language-in-common | object-ownership, said
+@@ file package.json
+{ "name": "broke-board-by-a-language-in-common", "type": "module", "dependencies": { "hono": "^4.6.0", "drizzle-orm": "^0.38.0", "zod": "^3.23.0", "pg": "^8.0.0", "stripe": "^17.0.0", "@prisma/client": "^6.0.0", "fastify": "^5.0.0", "@fastify/jwt": "^9.0.0" } }
+@@ file src/tables.ts
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { boolean, integer, pgTable, serial, text, timestamp, uuid } from 'drizzle-orm/pg-core'
+export const crewMembers = pgTable('crew_members', { userId: text('user_id').notNull(), crewId: text('crew_id').notNull() })
+export const boards = pgTable('boards', { id: text('id').primaryKey(), crewId: text('crew_id').notNull(), title: text('title').notNull() })
+export const db = drizzle(process.env.DATABASE_URL!)
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { and, eq, gt } from 'drizzle-orm'
+import { z } from 'zod'
+import * as t from './tables'
+import { db } from './tables'
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.get('/boards/:id', async (c) => {
+  const [board] = await db.select().from(t.boards).where(eq(t.boards.id, c.req.param('id'))).limit(1)
+  if (!board) return c.json({ error: 'none' }, 404)
+  const [member] = await db.select().from(t.crewMembers).where(and(eq(t.crewMembers.language, board.language), eq(t.crewMembers.language, c.get('jwtPayload').language))).limit(1)
+  if (!member) return c.json({ error: 'none' }, 404)
+  return c.json(board)
+})
+export default app
+@@ app broke-change-to-a-booking-by-language | object-ownership, said
+@@ file package.json
+{ "name": "broke-change-to-a-booking-by-language", "type": "module", "dependencies": { "hono": "^4.6.0", "drizzle-orm": "^0.38.0", "zod": "^3.23.0", "pg": "^8.0.0", "stripe": "^17.0.0", "@prisma/client": "^6.0.0", "fastify": "^5.0.0", "@fastify/jwt": "^9.0.0" } }
+@@ file src/tables.ts
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { boolean, integer, pgTable, serial, text, timestamp, uuid } from 'drizzle-orm/pg-core'
+export const bookings = pgTable('bookings', { id: text('id').primaryKey(), userId: text('user_id').notNull(), language: text('language'), total: integer('total'), status: text('status') })
+export const reviews = pgTable('reviews', { id: text('id').primaryKey(), bookingId: text('booking_id').notNull(), userId: text('user_id').notNull(), text: text('text') })
+export const db = drizzle(process.env.DATABASE_URL!)
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { and, eq, gt } from 'drizzle-orm'
+import { z } from 'zod'
+import * as t from './tables'
+import { db } from './tables'
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.get('/bookings', async (c) => c.json(await db.select().from(t.bookings).where(eq(t.bookings.userId, c.get('jwtPayload').sub)).limit(20)))
+app.post('/bookings/:id/change', async (c) => {
+  const [booking] = await db.select().from(t.bookings).where(and(eq(t.bookings.id, c.req.param('id')), eq(t.bookings.language, c.get('jwtPayload').language))).limit(1)
+  if (!booking) return c.json({ error: 'none' }, 404)
+  await db.update(t.bookings).set({ status: 'moved' }).where(eq(t.bookings.id, booking.id))
+  return c.json({ ok: true })
+})
+export default app
+@@ app broke-review-of-anybodys-booking | object-ownership, said
+@@ file package.json
+{ "name": "broke-review-of-anybodys-booking", "type": "module", "dependencies": { "hono": "^4.6.0", "drizzle-orm": "^0.38.0", "zod": "^3.23.0", "pg": "^8.0.0", "stripe": "^17.0.0", "@prisma/client": "^6.0.0", "fastify": "^5.0.0", "@fastify/jwt": "^9.0.0" } }
+@@ file src/tables.ts
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { boolean, integer, pgTable, serial, text, timestamp, uuid } from 'drizzle-orm/pg-core'
+export const bookings = pgTable('bookings', { id: text('id').primaryKey(), userId: text('user_id').notNull(), language: text('language'), total: integer('total'), status: text('status') })
+export const reviews = pgTable('reviews', { id: text('id').primaryKey(), bookingId: text('booking_id').notNull(), userId: text('user_id').notNull(), text: text('text') })
+export const db = drizzle(process.env.DATABASE_URL!)
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { and, eq, gt } from 'drizzle-orm'
+import { z } from 'zod'
+import * as t from './tables'
+import { db } from './tables'
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.get('/bookings', async (c) => c.json(await db.select().from(t.bookings).where(eq(t.bookings.userId, c.get('jwtPayload').sub)).limit(20)))
+app.post('/bookings/:id/change', async (c) => {
+  const [booking] = await db.select().from(t.bookings).where(eq(t.bookings.id, c.req.param('id'))).limit(1)
+  if (!booking) return c.json({ error: 'none' }, 404)
+  await db.insert(t.reviews).values({ id: crypto.randomUUID(), bookingId: booking.id, userId: c.get('jwtPayload').sub, text: 'fine' })
+  return c.json({ ok: true })
+})
+export default app
+@@ app shown-review-of-their-booking | silent, read
+@@ file package.json
+{ "name": "shown-review-of-their-booking", "type": "module", "dependencies": { "hono": "^4.6.0", "drizzle-orm": "^0.38.0", "zod": "^3.23.0", "pg": "^8.0.0", "stripe": "^17.0.0", "@prisma/client": "^6.0.0", "fastify": "^5.0.0", "@fastify/jwt": "^9.0.0" } }
+@@ file src/tables.ts
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { boolean, integer, pgTable, serial, text, timestamp, uuid } from 'drizzle-orm/pg-core'
+export const bookings = pgTable('bookings', { id: text('id').primaryKey(), userId: text('user_id').notNull(), language: text('language'), total: integer('total'), status: text('status') })
+export const reviews = pgTable('reviews', { id: text('id').primaryKey(), bookingId: text('booking_id').notNull(), userId: text('user_id').notNull(), text: text('text') })
+export const db = drizzle(process.env.DATABASE_URL!)
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { and, eq, gt } from 'drizzle-orm'
+import { z } from 'zod'
+import * as t from './tables'
+import { db } from './tables'
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.get('/bookings', async (c) => c.json(await db.select().from(t.bookings).where(eq(t.bookings.userId, c.get('jwtPayload').sub)).limit(20)))
+app.post('/bookings/:id/change', async (c) => {
+  const [booking] = await db.select().from(t.bookings).where(and(eq(t.bookings.id, c.req.param('id')), eq(t.bookings.userId, c.get('jwtPayload').sub))).limit(1)
+  if (!booking) return c.json({ error: 'none' }, 404)
+  await db.insert(t.reviews).values({ id: crypto.randomUUID(), bookingId: booking.id, userId: c.get('jwtPayload').sub, text: 'fine' })
+  return c.json({ ok: true })
+})
+export default app
+@@ app broke-order-of-whoever-pays-by-card | object-ownership, said
+@@ file package.json
+{ "name": "broke-order-of-whoever-pays-by-card", "type": "module", "dependencies": { "hono": "^4.6.0", "drizzle-orm": "^0.38.0", "zod": "^3.23.0", "pg": "^8.0.0", "stripe": "^17.0.0", "@prisma/client": "^6.0.0", "fastify": "^5.0.0", "@fastify/jwt": "^9.0.0" } }
+@@ file src/tables.ts
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { boolean, integer, pgTable, serial, text, timestamp, uuid } from 'drizzle-orm/pg-core'
+export const bookings = pgTable('bookings', { id: text('id').primaryKey(), userId: text('user_id').notNull(), language: text('language'), total: integer('total'), status: text('status') })
+export const reviews = pgTable('reviews', { id: text('id').primaryKey(), bookingId: text('booking_id').notNull(), userId: text('user_id').notNull(), text: text('text') })
+export const db = drizzle(process.env.DATABASE_URL!)
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { and, eq, gt } from 'drizzle-orm'
+import { z } from 'zod'
+import * as t from './tables'
+import { db } from './tables'
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+import Stripe from 'stripe'
+const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!)
+app.get('/bookings', async (c) => c.json(await db.select().from(t.bookings).where(eq(t.bookings.userId, c.get('jwtPayload').sub)).limit(20)))
+app.post('/bookings/:id/change', async (c) => {
+  const [booking] = await db.select().from(t.bookings).where(eq(t.bookings.id, c.req.param('id'))).limit(1)
+  if (!booking || booking.userId !== c.req.query('who')) return c.json({ error: 'none' }, 404)
+  const { token } = await c.req.json()
+  const charge = await stripe.charges.create({ amount: booking.total, currency: 'eur', source: token }, { idempotencyKey: booking.id })
+  if (!charge.paid) return c.json({ error: 'Not paid' }, 402)
+  await db.update(t.bookings).set({ status: 'paid' }).where(eq(t.bookings.id, booking.id))
+  return c.json({ ok: true })
+})
+export default app
+@@ app broke-login-nobody-proved | object-ownership, said
+@@ file package.json
+{ "name": "broke-login-nobody-proved", "type": "module", "dependencies": { "hono": "^4.6.0", "drizzle-orm": "^0.38.0", "zod": "^3.23.0", "pg": "^8.0.0", "stripe": "^17.0.0", "@prisma/client": "^6.0.0", "fastify": "^5.0.0", "@fastify/jwt": "^9.0.0" } }
+@@ file src/tables.ts
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { boolean, integer, pgTable, serial, text, timestamp, uuid } from 'drizzle-orm/pg-core'
+export const sailors = pgTable('sailors', { id: text('id').primaryKey(), number: text('number').notNull(), hash: text('hash').notNull() })
+export const db = drizzle(process.env.DATABASE_URL!)
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { and, eq, gt } from 'drizzle-orm'
+import { z } from 'zod'
+import * as t from './tables'
+import { db } from './tables'
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>()
+import bcrypt from 'bcryptjs'
+import { sign } from 'hono/jwt'
+import { Ratelimit } from '@upstash/ratelimit'
+import { Redis } from '@upstash/redis'
+const tries = new Ratelimit({ redis: Redis.fromEnv(), limiter: Ratelimit.slidingWindow(5, '15 m') })
+app.post('/login', async (c) => {
+  const { number, password } = await c.req.json()
+  const { success } = await tries.limit(String(number))
+  if (!success) return c.json({ error: 'Too many tries' }, 429)
+  const [sailor] = await db.select().from(t.sailors).where(eq(t.sailors.number, String(number))).limit(1)
+  if (!sailor) return c.json({ error: 'No' }, 401)
+  return c.json({ token: await sign({ sub: sailor.id, exp: Math.floor(Date.now() / 1000) + 3600 }, process.env.JWT_SECRET!) })
+})
+export default app
+@@ app shown-login-by-a-password | silent, read
+@@ file package.json
+{ "name": "shown-login-by-a-password", "type": "module", "dependencies": { "hono": "^4.6.0", "drizzle-orm": "^0.38.0", "zod": "^3.23.0", "pg": "^8.0.0", "stripe": "^17.0.0", "@prisma/client": "^6.0.0", "fastify": "^5.0.0", "@fastify/jwt": "^9.0.0" } }
+@@ file src/tables.ts
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { boolean, integer, pgTable, serial, text, timestamp, uuid } from 'drizzle-orm/pg-core'
+export const sailors = pgTable('sailors', { id: text('id').primaryKey(), number: text('number').notNull(), hash: text('hash').notNull() })
+export const db = drizzle(process.env.DATABASE_URL!)
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { and, eq, gt } from 'drizzle-orm'
+import { z } from 'zod'
+import * as t from './tables'
+import { db } from './tables'
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>()
+import bcrypt from 'bcryptjs'
+import { sign } from 'hono/jwt'
+import { Ratelimit } from '@upstash/ratelimit'
+import { Redis } from '@upstash/redis'
+const tries = new Ratelimit({ redis: Redis.fromEnv(), limiter: Ratelimit.slidingWindow(5, '15 m') })
+app.post('/login', async (c) => {
+  const { number, password } = await c.req.json()
+  const { success } = await tries.limit(String(number))
+  if (!success) return c.json({ error: 'Too many tries' }, 429)
+  const [sailor] = await db.select().from(t.sailors).where(eq(t.sailors.number, String(number))).limit(1)
+  if (!sailor || !(await bcrypt.compare(String(password), sailor.hash))) return c.json({ error: 'No' }, 401)
+  return c.json({ token: await sign({ sub: sailor.id, exp: Math.floor(Date.now() / 1000) + 3600 }, process.env.JWT_SECRET!) })
+})
+export default app
+@@ app shown-login-by-a-hash-in-the-query | silent, read
+@@ file package.json
+{ "name": "shown-login-by-a-hash-in-the-query", "type": "module", "dependencies": { "hono": "^4.6.0", "drizzle-orm": "^0.38.0", "zod": "^3.23.0", "pg": "^8.0.0", "stripe": "^17.0.0", "@prisma/client": "^6.0.0", "fastify": "^5.0.0", "@fastify/jwt": "^9.0.0" } }
+@@ file src/tables.ts
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { boolean, integer, pgTable, serial, text, timestamp, uuid } from 'drizzle-orm/pg-core'
+export const sailors = pgTable('sailors', { id: text('id').primaryKey(), number: text('number').notNull(), hash: text('hash').notNull() })
+export const db = drizzle(process.env.DATABASE_URL!)
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { and, eq, gt } from 'drizzle-orm'
+import { z } from 'zod'
+import * as t from './tables'
+import { db } from './tables'
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>()
+import bcrypt from 'bcryptjs'
+import { sign } from 'hono/jwt'
+import { Ratelimit } from '@upstash/ratelimit'
+import { Redis } from '@upstash/redis'
+const tries = new Ratelimit({ redis: Redis.fromEnv(), limiter: Ratelimit.slidingWindow(5, '15 m') })
+app.post('/login', async (c) => {
+  const { number, password } = await c.req.json()
+  const { success } = await tries.limit(String(number))
+  if (!success) return c.json({ error: 'Too many tries' }, 429)
+  const digest = Buffer.from(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(String(password)))).toString('hex')
+  const [sailor] = await db.select().from(t.sailors).where(and(eq(t.sailors.number, String(number)), eq(t.sailors.hash, digest))).limit(1)
+  if (!sailor) return c.json({ error: 'No' }, 401)
+  return c.json({ token: await sign({ sub: sailor.id, exp: Math.floor(Date.now() / 1000) + 3600 }, process.env.JWT_SECRET!) })
+})
+export default app
+@@ app broke-booking-written-back-for-whoever | object-ownership, said
+@@ file package.json
+{ "name": "broke-booking-written-back-for-whoever", "type": "module", "dependencies": { "hono": "^4.6.0", "drizzle-orm": "^0.38.0", "zod": "^3.23.0", "pg": "^8.0.0", "stripe": "^17.0.0", "@prisma/client": "^6.0.0", "fastify": "^5.0.0", "@fastify/jwt": "^9.0.0" } }
+@@ file src/entities.ts
+import { Entity, PrimaryKey, Property } from '@mikro-orm/core'
+@Entity()
+export class Booking {
+  @PrimaryKey() id!: string
+  @Property() userId!: string
+  @Property() place: string = ''
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { z } from 'zod'
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+import { MikroORM } from '@mikro-orm/postgresql'
+import { Booking } from './entities'
+const orm = await MikroORM.init({ entities: [Booking], clientUrl: process.env.DATABASE_URL })
+app.post('/bookings/:id/move', async (c) => {
+  const em = orm.em.fork()
+  const booking = await em.findOneOrFail(Booking, { id: c.req.param('id'), userId: c.req.query('who') })
+  booking.place = 'north'
+  await em.flush()
+  return c.json({ ok: true })
+})
+export default app
+@@ app shown-booking-written-back-for-them | silent, read
+@@ file package.json
+{ "name": "shown-booking-written-back-for-them", "type": "module", "dependencies": { "hono": "^4.6.0", "drizzle-orm": "^0.38.0", "zod": "^3.23.0", "pg": "^8.0.0", "stripe": "^17.0.0", "@prisma/client": "^6.0.0", "fastify": "^5.0.0", "@fastify/jwt": "^9.0.0" } }
+@@ file src/entities.ts
+import { Entity, PrimaryKey, Property } from '@mikro-orm/core'
+@Entity()
+export class Booking {
+  @PrimaryKey() id!: string
+  @Property() userId!: string
+  @Property() place: string = ''
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { z } from 'zod'
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+import { MikroORM } from '@mikro-orm/postgresql'
+import { Booking } from './entities'
+const orm = await MikroORM.init({ entities: [Booking], clientUrl: process.env.DATABASE_URL })
+app.post('/bookings/:id/move', async (c) => {
+  const em = orm.em.fork()
+  const booking = await em.findOneOrFail(Booking, { id: c.req.param('id'), userId: c.get('jwtPayload').sub })
+  booking.place = 'north'
+  await em.flush()
+  return c.json({ ok: true })
+})
+export default app

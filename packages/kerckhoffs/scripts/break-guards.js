@@ -20,6 +20,8 @@ import { fileURLToPath } from 'node:url';
 import { scan } from '../bin/kerckhoffs.js';
 import { parseText } from '../lib/parse.js';
 import { listed } from '../lib/app/quiet.js';
+import { QUERIES } from './break-queries.js';
+import { BODIES } from './break-bodies.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const FROM = join(ROOT, 'fixtures', 'attacks');
@@ -86,6 +88,8 @@ function trusting(way, text, file) {
 }
 // Each a list of [start, end, text] in the file, or null where it can't be done.
 const BREAKS = {
+  ...QUERIES,
+  ...BODIES,
   drop(way, text, file) {
     const at = way.at(-1);
     // The test that turns a caller away, where the place is in it or is the refusal.
@@ -132,6 +136,8 @@ const BREAKS = {
       return list.length === 1 ? [[n.start, n.end, '']] : [k ? [list[k - 1].end, n.end, ''] : [n.start, list[1].start, '']];
     }
     if (up?.type === 'ObjectProperty' && /^(?:preHandler|onRequest|preValidation|middleware)$/.test(up.key.name ?? '')) return [[n.start, n.end, '[]']];
+    // return key === process.env.API_KEY: some() looks for true, and nothing else will do.
+    if (at.type === 'BinaryExpression' && /^[!=]==?$/.test(at.operator)) return [[at.start, at.end, String(at.operator[0] === '=')]];
     // verify(...).catch(() => null): what follows it stays.
     if (way.at(-2)?.type === 'MemberExpression' && /^(?:then|catch|finally)$/.test(way.at(-2).property.name ?? '')) { const v = trusting(way, text, file); return v && [[at.start, at.end, `Promise.resolve(${v})`]]; }
     if (/Statement|Declar|Assign|Return|Arrow|Logical|Conditional/.test(up?.type ?? '') || up?.type === 'CallExpression' && up.arguments.includes(n) || wrappers.has(way.at(-2)?.type)) {
@@ -190,6 +196,8 @@ function renamed(files) {
 }
 const apply = (text, edits) => { let t = text; let last = Infinity; for (const [a, b, w] of [...edits].sort((x, y) => y[0] - x[0])) { if (b > last) continue; t = t.slice(0, a) + w + t.slice(b); last = a; } return t; };
 
+// A table may be declared in SQL or Prisma's own language.
+const isCode = (file) => /\.[cm]?[jt]sx?$/.test(file);
 const same = (a, b) => a.method === b.method && a.path === b.path;
 function ask(dir) {
   const { findings, kerckhoffs, reason = '' } = scan(dir, { only: [check] });
@@ -210,6 +218,17 @@ function says(got, route, before) {
   return null;
 }
 
+// What is now open to everyone is another check's to say, if it had nothing
+// to say of the route before.
+function saysOther(dir, app, changed, q, other) {
+  const heard = () => { const got = scan(dir, { only: other }); return says({ findings: got.findings.filter((f) => other.includes(f.check)) }, q, { findings: [] }); };
+  const before = heard();
+  put(dir, changed);
+  const after = heard();
+  for (const f of changed.keys()) put(dir, [[f, app.files?.get(f) ?? readFileSync(join(app.from, f), 'utf8')]]);
+  return !before && after;
+}
+
 const n = { silent: 0, copies: 0, untouched: 0, invalid: 0 };
 const holes = [];
 // Copies read by hand in which nothing is wrong, each with why.
@@ -220,8 +239,11 @@ function* subjects() {
   if (!dirs) { yield* fixtures(); return; }
   for (const d of dirs) yield { name: basename(d), from: d };
 }
+let nth = 0;
 for (const app of subjects()) {
-  const dir = join(OUT, 'app');
+  // Some of what a check reads is kept by folder: each app has its own.
+  rmSync(join(OUT, `app${nth}`), { recursive: true, force: true });
+  const dir = join(OUT, `app${++nth}`);
   rmSync(dir, { recursive: true, force: true });
   if (app.from) cpSync(app.from, dir, { recursive: true, filter: (p) => !/\/(?:node_modules|\.git)(?:\/|$)/.test(p) }); else put(dir, app.files);
   const read = (p) => app.files?.get(p) ?? readFileSync(join(dir, p), 'utf8');
@@ -246,21 +268,23 @@ for (const app of subjects()) {
     if (how === 'rename') continue;
     // Behind one proof there may be another: that one goes as well.
     const changed = new Map();
+    let open = [];
     let [now, result, tries] = [q, null, 0];
     while (now && tries++ < 5) {
       const { file } = now.at;
       const text = changed.get(file) ?? read(file);
       let edits = null;
-      try { const way = pathTo(parseText(file, text), now.at); edits = way && BREAKS[how](way, text, file); } catch { edits = null; }
+      try { const way = isCode(file) ? pathTo(parseText(file, text), now.at) : []; edits = way && BREAKS[how](way, text, file, now.at); } catch { edits = null; }
       if (!edits) { result = tries === 1 ? 'untouched' : 'invalid'; break; }
       const next = apply(text, edits);
-      try { parseText(file, next); } catch { result = 'invalid'; break; }
+      try { if (isCode(file)) parseText(file, next); } catch { result = 'invalid'; break; }
       changed.set(file, next);
       put(dir, [[file, next]]);
       const got = ask(dir);
       result = says(got, q, first);
       if (result) break;
       const left = got.quiet.filter((w) => same(w, q));
+      open = left;
       const again = left.find((w) => reasons[w.reason].breaks.includes(how));
       if (!left.length) { result = 'gone'; break; }
       now = again && !(again.at.file === now.at.file && again.at.line === now.at.line && again.at.from === now.at.from && again.reason === now.reason && tries > 1) ? again : null;
@@ -270,6 +294,7 @@ for (const app of subjects()) {
     touched = true;
     if (result === 'invalid' || result === 'gone') { n.invalid++; continue; }
     n.copies++;
+    if (!result) { const other = [...new Set(open.map((w) => reasons[w.reason].other).filter(Boolean))]; if (other.length && saysOther(dir, app, changed, q, other)) result = `${other} says so`; }
     if (!result && FINE.has(`${check} ${app.name} | ${key}`)) result = 'nothing wrong with it, read by hand';
     if (result) { counts[`${how}: ${result}`] = (counts[`${how}: ${result}`] ?? 0) + 1; continue; }
     holes.push(`${app.name}: ${key}, ${how} at ${q.at.file}:${q.at.line} (${q.reason})`);

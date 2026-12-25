@@ -28,10 +28,23 @@ import { finding, fingerprint } from '../core/finding.js';
 import { judgeApps, writes, dataOp, endpointOf, opaque, place, find } from '../lib/app/judge.js';
 import { schemaOf } from '../lib/app/schema.js';
 import { alts, isStr, settled, UNDEF } from '../lib/app/values.js';
+import { kept as quietOf, quiet, restsOn } from '../lib/app/quiet.js';
+import { apps } from '../lib/app/index.js';
 import { checked } from '../lib/extension.js';
 import { weigh } from '../lib/app/weigh.js';
 
 export const CHECK = 'mass-assignment';
+export const REASONS = quiet(CHECK, {
+  'writes-nothing': { says: 'it was followed to its end, and changes no kept row', breaks: [] },
+  'names-its-fields': { says: 'each field of the row is named where it is written', breaks: ['whole-body'] },
+  'sets-no-fields': { says: 'it is given no row: it only takes rows away', breaks: [] },
+  'named-in-sql': { says: 'the query itself names the columns it writes', breaks: [] },
+  'holds-no-body': { says: 'what it writes was followed, and the body the request sends is not it', breaks: ['whole-body'] },
+  'fields-listed': { says: 'the write takes only the fields in a list', breaks: ['left-out'] },
+  'schema-names-the-fields': { says: 'the body went through a schema that lets nothing by but what it names', breaks: ['raw-body', 'loosened'] },
+  'keys-held-to-a-list': { says: 'each key was looked for in a list of the app\'s own', breaks: ['any-key'] },
+  'one-value': { says: 'what was sent is kept as one value, and names no column', breaks: [] },
+});
 const WRITES = /^(?:insert|insertOne|insertMany|update|updateOne|updateMany|upsert|create|createMany|save|findByIdAndUpdate|findOneAndUpdate|bulkCreate|build|merge)$/;
 const CLIENT = /\.(?:vue|svelte)$/;
 
@@ -89,23 +102,23 @@ function fromKeys(s, facts) {
 const NESTED = /^(?:create|createMany|update|upsert|connectOrCreate|updateMany)$/;
 // What a row given to a write holds of the request, whole: { hit } naming
 // how, { why } when that could not be told, or null.
-function wholeRow(row, op, trace, facts, depth = 0, seen = new Set()) {
+function wholeRow(row, op, trace, facts, depth = 0, seen = new Set(), why = []) {
   for (const { v } of alts(settled(row))) {
     if (seen.has(v)) continue;
     seen.add(v);
-    if (v.k === 'arr' && depth < 8) { for (const w of v.items) { const r = wholeRow(w, op, trace, facts, depth + 1, seen); if (r) return r; } continue; }
+    if (v.k === 'arr' && depth < 8) { for (const w of v.items) { const r = wholeRow(w, op, trace, facts, depth + 1, seen, why); if (r) return r; } continue; }
     if (v.k === 'obj') {
       for (const s of v.spread) {
         // for (const key in body) row[key] = body[key]
-        if (s.computed) { const got = fromKeys(s, facts); if (got) return got; continue; }
-        const r = wholeRow(s, op, trace, facts, depth + 1, seen);
+        if (s.computed) { const got = fromKeys(s, facts); if (got) return got; why.push(['keys-held-to-a-list', [...facts, ...s.facts ?? []].find((f) => listedKey(s.deps[0], [f])) ?? s]); continue; }
+        const r = wholeRow(s, op, trace, facts, depth + 1, seen, why);
         if (r) return r;
       }
-      if (depth < 8 && !op.sql) for (const w of v.props.values()) { const o = settled(w); if (o.k === 'obj') for (const [k, q] of o.props) if (NESTED.test(k)) { const inner = settled(q); const r = wholeRow(inner.k === 'obj' && inner.props.has('data') ? inner.props.get('data') : q, op, trace, facts, depth + 1, seen); if (r) return r; } }
+      if (depth < 8 && !op.sql) for (const w of v.props.values()) { const o = settled(w); if (o.k === 'obj') for (const [k, q] of o.props) if (NESTED.test(k)) { const inner = settled(q); const r = wholeRow(inner.k === 'obj' && inner.props.has('data') ? inner.props.get('data') : q, op, trace, facts, depth + 1, seen, why); if (r) return r; } }
       continue;
     }
     if (v.k !== 'x') continue;
-    if (v.name === 'slice' && v.pure && v.recv?.src?.path.length && op.keyed !== true && !op.sql) { const r = wholeRow(v.recv, op, trace, facts, depth + 1, seen); if (r) return r; continue; }
+    if (v.name === 'slice' && v.pure && v.recv?.src?.path.length && op.keyed !== true && !op.sql) { const r = wholeRow(v.recv, op, trace, facts, depth + 1, seen, why); if (r) return r; continue; }
     if (!v.src) {
       if (v.name === 'fromEntries') {
         const all = find(v, (w) => isWhole(w) || isBody(w) && w.src.path.at(-1) === '*', (w) => opaque(w) || !!w.src?.path.length) ?? find(v, (w) => w.name === 'URLSearchParams' && !!find(w, (q) => q.src?.in === 'body'));
@@ -113,22 +126,26 @@ function wholeRow(row, op, trace, facts, depth = 0, seen = new Set()) {
         continue;
       }
       // Only what the class exposes: plainToInstance(Dto, body, { excludeExtraneousValues: true })
-      if (v.call && (v.args ?? []).some((a) => settled(a).props?.get('excludeExtraneousValues')?.v === true)) continue;
+      if (v.call && (v.args ?? []).some((a) => settled(a).props?.get('excludeExtraneousValues')?.v === true)) { why.push(['schema-names-the-fields', v]); continue; }
       // produce(user, (draft) => { Object.assign(draft, body); })
       if (v.call && v.name === 'produce' && trace.events.some((e) => e.type === 'call' && e.v.name === 'assign' && !e.v.args?.[0]?.src && (e.v.args ?? []).slice(1).some((a) => isWhole(settled(a)) && !settled(a).schema))) return { hit: true, path: [] };
       if (v.call && !v.pure && !dataOp(v)) { const all = (v.args ?? []).map((a) => settled(a)).find((a) => a.k === 'x' && isWhole(a) && !a.schema); if (all && KEEPS_ALL.test(v.name ?? '')) return { hit: true, path: [] }; if (all) return { why: `what ${v.name ?? 'a call'}() keeps of the request's fields could not be told` }; }
       continue;
     }
     if (!isBody(v)) continue;
-    if (v.src.path.length && (op.keyed || v.src.key || op.sql)) continue;
-    if (trace.events.some((e) => e.type === 'drop' && e.on === v && listedKey(e.key, e.facts, false))) continue;
-    if ([...facts].some((f) => f.v?.k === 'x' && f.t && ['includes', 'has'].includes(f.v.name) && !(f.v.recv && find(f.v.recv, (w) => !!w.src)) && (f.v.args ?? []).some((a) => a.name === 'key' && (a.deps ?? []).includes(v)))) continue;
-    if ([...facts].some((f) => f.is === 'kept' && (f.of === v || f.of.src.in === v.src.in && !f.of.src.path.length && !v.src.path.length) && !lets(f.schema))) continue;
+    if (v.src.path.length && (op.keyed || v.src.key || op.sql)) { why.push(['one-value', v]); continue; }
+    const dropped = trace.events.find((e) => e.type === 'drop' && e.on === v && listedKey(e.key, e.facts, false));
+    if (dropped) { why.push(['keys-held-to-a-list', [...dropped.facts].find((f) => listedKey(dropped.key, [f], false))]); continue; }
+    const held = [...facts].find((f) => f.v?.k === 'x' && f.t && ['includes', 'has'].includes(f.v.name) && !(f.v.recv && find(f.v.recv, (w) => !!w.src)) && (f.v.args ?? []).some((a) => a.name === 'key' && (a.deps ?? []).includes(v)));
+    if (held) { why.push(['keys-held-to-a-list', held]); continue; }
+    const kept = [...facts].find((f) => f.is === 'kept' && (f.of === v || f.of.src.in === v.src.in && !f.of.src.path.length && !v.src.path.length) && !lets(f.schema));
+    if (kept) { why.push(['schema-names-the-fields', kept, v]); continue; }
     if (keysSeen(v, facts)) return { why: 'which of the request\'s fields it refuses could not be told' };
     if (!v.schema && !v.src.valid) return { hit: true, rest: !!v.src.omit, path: v.src.path };
     const more = lets(v.schema);
     if (more?.why) return more;
     if (more) return { hit: true, rest: !!v.src.omit, path: v.src.path, loose: true };
+    why.push(['schema-names-the-fields', v]);
   }
   return null;
 }
@@ -138,23 +155,29 @@ function listedKey(key, facts, there = true) {
   return [...facts].some((f) => f.v?.k === 'x' && f.t === there && ['includes', 'has', 'some', 'hasOwn', 'hasOwnProperty'].includes(f.v.name) && !(f.v.recv && find(f.v.recv, (w) => !!w.src)) && (f.v.args ?? []).some(near));
 }
 
-function judge(r, unknown, push) {
-  for (const { e, op } of writes(r.trace)) {
+function judge(r, on, push) {
+  const written = writes(r.trace);
+  if (!written.length) { if (r.trace.opaque) on.unsure(r.trace.opaque); else on.safe('writes-nothing', r); }
+  for (const { e, op } of on.each(written)) {
     // Sequelize: user.update(body, { fields: ['name', 'bio'] })
     const only = (e.v.args ?? []).slice(1).map((a) => settled(settled(a).props?.get('fields') ?? UNDEF)).find((q) => q.k === 'arr');
-    if (only && !only.open && only.items.every(isStr)) continue;
+    if (only && !only.open && only.items.every(isStr)) { on.safe('fields-listed', e); continue; }
     const whole = op.sql && /\bset\s+\?(?!\?)/i.test(op.sql) ? op.given.flatMap((v) => (v.k === 'arr' ? v.items.slice(0, 1) : [])) : null;
     const rows = whole ? whole : op.sql ? op.given.flatMap((v) => (v.k === 'tpl' ? v.parts : v.k === 'x' && v.args ? v.args : [])).filter((q) => q.k === 'x' && q.call && q.args?.length === 1).map((q) => q.args[0]) : op.rows;
-    if (op.sql && op.given.some((v) => v.k === 'tpl' && v.parts.slice(0, Math.max(1, v.parts.findIndex((p) => typeof p === 'string' && /\bwhere\b/i.test(p)))).some((p) => typeof p !== 'string' && find(p, (w) => w.name === 'key' && !!find(w, isWhole))))) unknown('it writes columns named by the request\'s own fields, and which it may name could not be told');
+    if (op.sql && op.given.some((v) => v.k === 'tpl' && v.parts.slice(0, Math.max(1, v.parts.findIndex((p) => typeof p === 'string' && /\bwhere\b/i.test(p)))).some((p) => typeof p !== 'string' && find(p, (w) => w.name === 'key' && !!find(w, isWhole))))) on.unsure('it writes columns named by the request\'s own fields, and which it may name could not be told');
+    const why = [];
     for (const row of rows) {
-      const w = wholeRow(row, op, r.trace, e.facts);
+      const w = wholeRow(row, op, r.trace, e.facts, 0, new Set(), why);
       if (!w) continue;
-      if (w.why) { unknown(w.why); continue; }
+      if (w.why) { on.unsure(w.why); continue; }
       const locations = [place(e), ...(e.file === r.file && e.line === r.line ? [] : [{ file: r.file, line: r.line }])];
       const what = `${w.rest ? 'the body minus a block-list' : w.path.length ? `the whole of body.${w.path.join('.')}` : 'the whole body'}${w.loose ? ', through a schema that keeps fields it does not name,' : ''}`;
       push(r.file, fingerprint(CHECK, r.file, `${r.method} ${r.path}`), locations, { endpoints: [endpointOf(r)] }, routeMessage(r, what, `.${op.call}()`, `${e.file}:${e.line}`), r.framework);
+      on.hit(e);
       return true;
     }
+    if (!why.length) why.push([op.sql ? 'named-in-sql' : !rows.length ? 'sets-no-fields' : op.keyed || rows.every((q) => alts(settled(q)).every(({ v }) => v.k === 'c' || v.k === 'tpl' || !!v.op || v.name === 'toString' || v.name === 'stringify')) ? 'one-value' : rows.some((q) => alts(settled(q)).some(({ v }) => v.k === 'obj')) ? 'names-its-fields' : 'holds-no-body', e]);
+    for (const [key, ...by] of why) on.safe(key, by.find((q) => restsOn(q)) ?? e);
   }
 }
 
@@ -231,7 +254,7 @@ export function run(root) {
     }
   });
   const meta = { rule: 'INP-02', strength: 'MUST', cwe: ['CWE-915'], asvs: ['v5.0.0-15.3.3'], top10: ['A08:2025'] };
-  findings.push(...judgeApps(root, CHECK, meta, 'whether the request body is written whole', (r, unknown) => judge(r, unknown, push)));
+  findings.push(...judgeApps(root, CHECK, meta, 'whether the request body is written whole', (r, unknown, on) => judge(r, on, push), null, REASONS));
   findings.push(...notReadFindings(root, CHECK, meta, 'whether its routes write the request body whole'));
-  return { findings, run: { notes }, incomplete: gaps };
+  return { findings, run: { notes, quiet: quietOf(apps(root), CHECK) }, incomplete: gaps };
 }

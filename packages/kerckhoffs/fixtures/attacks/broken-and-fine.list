@@ -2,3 +2,7 @@
 # nothing wrong in them: CHECK APP | METHOD PATH | why.
 unauthenticated-write rta-h-optional-signup | POST /people | an open sign-up that sets the role itself: the token beside it is read and not needed
 unauthenticated-write s-challenge-upstash | POST /otp/verify | the code is used up by the change itself, so taking the proof out took the change out too
+object-ownership m-checks-gone-through-once | DELETE /products/:id | the products belong to nobody, so whose one is was never asked: that every signed-in caller may now delete them is a missing role, which no table or query shows
+object-ownership s-signed-document-id | POST /partner/documents | what was sent is still held against the seal made over the id, read from another place
+object-ownership s-letter-by-share-token | GET /shared/:id | the row is no longer read: the answer holds only what the same request sent
+object-ownership s-uw-unlock-attempts | POST /posts/:slug/unlock | the row is no longer read: the answer holds only what the same request sent

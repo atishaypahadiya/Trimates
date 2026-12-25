@@ -1097,6 +1097,9 @@ export class Evaluator {
         const v = this.expr(n.right, env);
         return v.k === 'any' && isStr(key) ? this.keyed(key, v, n, env) : this.holds(this.isIn(key, v), n, env);
       }
+      const t = this.holds(this.expr(n, env), n, env);
+      for (const f of [...t.T ?? [], ...t.F ?? []]) if (f.v) f.asked ??= n;
+      return t;
     }
     return this.holds(this.expr(n, env), n, env);
   }

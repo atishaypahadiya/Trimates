@@ -28,14 +28,26 @@ import { walk } from '../lib/env.js';
 import { projectOf } from '../lib/refs.js';
 import { perFile } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
-import { judgeApps, unpushed, signedBy, signedOver, saysSigned, isCaller, writes as rowsWritten, authAt, adminAt, leaveAt, filters, place, find, dataOp } from '../lib/app/judge.js';
+import { judgeApps, unpushed, signedBy, signedOver, saysSigned, isCaller, writes as rowsWritten, authAt, adminAt, leaveAt, filters, place, find, dataOp, shownBy } from '../lib/app/judge.js';
 import { alts, chain, settled, isStr } from '../lib/app/values.js';
 import { specOf } from '../lib/app/known.js';
 import { columnsIn } from '../lib/app/columns.js';
+import { kept as quietOf, quiet } from '../lib/app/quiet.js';
+import { apps } from '../lib/app/index.js';
 import { checked } from '../lib/extension.js';
 import { weigh } from '../lib/app/weigh.js';
 
 export const CHECK = 'flow-order';
+export const REASONS = quiet(CHECK, {
+  'writes-nothing': { says: 'it was followed to its end, and changes no kept row', breaks: [] },
+  'marks-nothing-paid': { says: 'no row it writes is marked as paid for or done', breaks: [] },
+  'provider-said-so': { says: 'the payment provider signed it, or was asked, and said that this one is paid', breaks: ['drop', 'not-compared'] },
+  'already-paid': { says: 'the row was found to be paid before', breaks: ['not-compared'] },
+  'put-back': { says: 'it puts back the state that it took the row out of itself', breaks: [] },
+  'nothing-due': { says: 'the server\'s own total is nothing', breaks: ['not-compared'] },
+  administrator: { says: 'only an administrator of everything gets here', breaks: ['drop', 'not-compared'] },
+  'app-key': { says: 'only a program with the app\'s own key gets here', breaks: ['drop'] },
+});
 const DONE = /^(?:paid|succeeded|complete|completed|fulfilled|active)$/i;
 const DONE_SQL = /\b(?:status|payment_status|state)\s*=\s*'(?:paid|succeeded|complete|completed|fulfilled|active)'|\b(?:is_)?paid\s*=\s*true\b/i;
 const STATE_KEY = /^(?:status|paymentStatus|payment_status|state)$/;
@@ -217,10 +229,10 @@ function confirmation(trace, facts, before, op) {
   let lacks = null;
   let unsure = null;
   for (const f of facts) {
-    if (signedBy(f)) { if (!elsewhere(f, op, facts)) return { ok: true }; lacks = 'what the provider signed does not name the order that is marked'; continue; }
+    if (signedBy(f)) { if (!elsewhere(f, op, facts)) return { ok: true, by: f }; lacks = 'what the provider signed does not name the order that is marked'; continue; }
     const sides = f.eq ?? (f.v ? [f.v] : []);
     // Nothing was due: if (order.total === 0).
-    if (f.eq && f.t && f.eq.some((q) => q.k === 'c' && q.v === 0) && f.eq.some((q) => /total|amount|price|due|cost/i.test(q.name ?? '') && !/paid|received|captured|refund/i.test(q.name) && !find(q, (w) => ['body', 'query', 'param', 'header'].includes(w.src?.in), (w) => w.call && !w.pure))) return { ok: true };
+    if (f.eq && f.t && f.eq.some((q) => q.k === 'c' && q.v === 0) && f.eq.some((q) => /total|amount|price|due|cost/i.test(q.name ?? '') && !/paid|received|captured|refund/i.test(q.name) && !find(q, (w) => ['body', 'query', 'param', 'header'].includes(w.src?.in), (w) => w.call && !w.pure))) return { ok: true, by: f, key: 'nothing-due' };
     const told = sides.map(asked).find(Boolean);
     if (told) {
       // Only the paid ones were asked for, and there was one.
@@ -228,7 +240,7 @@ function confirmation(trace, facts, before, op) {
         && (f.eq ? !f.t && f.eq.some((q) => q.k === 'c' && q.v === 0) : f.t && !/^[<>!]/.test(f.v?.op ?? ''));
       if (!some && !saysPaid(f, sides) && !(f.t && /^(?:capture|captureOrder)$/.test(names(told).at(-1)))) { lacks ??= 'the payment is looked up, and whether it was paid is not'; continue; }
       const same = ofThis(told, op, facts);
-      if (same) return { ok: true };
+      if (same) return { ok: true, by: { ...f, eq: undefined, v: told } };
       if (same === null) { unsure ??= 'whether the payment it looks up is the one for the row it marks paid could not be told'; continue; }
       lacks = 'the payment looked up is not tied to the order that is marked';
       continue;
@@ -237,7 +249,7 @@ function confirmation(trace, facts, before, op) {
   }
   if (unsure) return { maybe: unsure };
   const auth = authAt(trace, facts, before);
-  return auth.maybe ? { maybe: auth.maybe } : auth.ok && auth.kind === 'secret' ? { ok: true } : { lacks: lacks ?? undefined };
+  return auth.maybe ? { maybe: auth.maybe } : auth.ok && auth.kind === 'secret' ? { ok: true, by: shownBy(trace, auth), key: 'app-key' } : { lacks: lacks ?? undefined };
 }
 const sent = (v) => { const out = new Set(); find(v, (w) => { if (['body', 'query', 'param', 'cookie'].includes(w.src?.in) && !w.verified) out.add(`${w.src.in}:${w.src.path.join('.')}`); return false; }, () => false); return out; };
 // Whether the row that is marked is one the request names outside of what was
@@ -313,33 +325,38 @@ export function run(root) {
   });
   const columns = columnsIn(root, []);
   const meta = { rule: 'INP-04', strength: 'MUST', cwe: ['CWE-841'], asvs: ['v5.0.0-2.3.1'], top10: ['A06:2025'] };
-  findings.push(...judgeApps(root, CHECK, meta, 'whether they mark an order paid without the payment provider saying so', (r, unknown) => {
-    for (const { e, i, op } of rowsWritten(r.trace)) {
+  findings.push(...judgeApps(root, CHECK, meta, 'whether they mark an order paid without the payment provider saying so', (r, unknown, on) => {
+    const written = rowsWritten(r.trace);
+    for (const { e, i, op } of on.each(written)) {
       // Their own order, and paid already when it was read.
-      if ([...e.facts].some((f) => f.t && f.eq?.some((q) => isStr(q) && /^paid$/i.test(q.v)) && f.eq.some((q) => /payment_?status|^status$/i.test(q.name ?? '') && !q.src && !!op.table && !!find(q, (w) => sameRow(w, op), () => false)))) continue;
+      const paid = [...e.facts].find((f) => f.t && f.eq?.some((q) => isStr(q) && /^paid$/i.test(q.v)) && f.eq.some((q) => /payment_?status|^status$/i.test(q.name ?? '') && !q.src && !!op.table && !!find(q, (w) => sameRow(w, op), () => false)));
+      if (paid) { on.safe('already-paid', paid); continue; }
       const back = COMES_BACK.test(r.path) && hasProvider(root, r.file);
       const marks = marksPaid(op, r.path, { back });
       // Where the project names nobody who takes money, nothing is paid for.
       // Nor is a row whose table was read and holds no money, under no word of any.
       const cols = !marks && op.write ? columns(r.file).of(op) : null;
       const may = !marks && marksPaid(op, r.path, { loose: true }) && !(cols && !cols.some((q) => HOLDS_MONEY.test(q)) && !marksPaid(op, r.path, { wide: true })) && hasProvider(root, r.file);
-      if (!marks && !may || adminAt(e.facts) || wasPaid(e, i, op, r.trace, r.path)) continue;
+      if (!marks && !may) { on.safe('marks-nothing-paid', e); continue; }
+      if (adminAt(e.facts)) { on.safe('administrator', [...e.facts].find((f) => adminAt([f]))); continue; }
+      if (wasPaid(e, i, op, r.trace, r.path)) { on.safe('put-back', e); continue; }
       judged++;
       const c = confirmation(r.trace, e.facts, i, op);
-      if (c.maybe) { unknown(c.maybe); continue; }
-      if (c.ok) continue;
-      if (may) { unknown(`whether ${op.table ? `a row of ${op.table}` : 'what it marks'} is done only once it is paid for could not be told`); continue; }
-      if (filters(op).some(owed)) { unknown('whether the caller, whose row it is, is the one the money is owed to could not be told'); continue; }
-      if (!SALE.test(`${r.path} ${op.table ?? ''} ${op.call === 'rpc' ? op.given.find(isStr)?.v ?? '' : ''}`) && !hasProvider(root, r.file)) { unknown(`no payment provider is named in the project, and whether ${op.table ? `a row of ${op.table}` : 'what it marks'} is something paid for could not be told`); continue; }
+      if (c.maybe) { on.unsure(c.maybe); continue; }
+      if (c.ok) { on.safe(c.key ?? 'provider-said-so', c.by); continue; }
+      if (may) { on.unsure(`whether ${op.table ? `a row of ${op.table}` : 'what it marks'} is done only once it is paid for could not be told`); continue; }
+      if (filters(op).some(owed)) { on.unsure('whether the caller, whose row it is, is the one the money is owed to could not be told'); continue; }
+      if (!SALE.test(`${r.path} ${op.table ?? ''} ${op.call === 'rpc' ? op.given.find(isStr)?.v ?? '' : ''}`) && !hasProvider(root, r.file)) { on.unsure(`no payment provider is named in the project, and whether ${op.table ? `a row of ${op.table}` : 'what it marks'} is something paid for could not be told`); continue; }
       const asks = leaveAt(e.facts);
-      if (asks) { unknown(asks); continue; }
+      if (asks) { on.unsure(asks); continue; }
       const route = { file: r.file, line: r.line };
       report(r, e, e.file === r.file && e.line === r.line ? [route] : [route, place(e)], c.lacks);
+      on.hit(e);
       return true;
     }
-    if (r.trace.opaque) unknown(r.trace.opaque);
+    if (r.trace.opaque) on.unsure(r.trace.opaque); else if (!written.length) on.safe('writes-nothing', r);
     return false;
-  }));
+  }, null, REASONS));
   findings.push(...notReadFindings(root, CHECK, meta, 'whether its routes mark an order paid without the payment provider saying so'));
-  return { findings, run: { judged, notes }, incomplete: gaps };
+  return { findings, run: { judged, notes, quiet: quietOf(apps(root), CHECK) }, incomplete: gaps };
 }

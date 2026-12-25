@@ -37,7 +37,7 @@ function ofCall(table) {
     if (v.k !== 'x') continue;
     const links = chain(v).filter((l) => l.args);
     const refs = links.find((l) => l.name === 'references');
-    const def = said(links.map((l) => [l.name, ...(l.name === 'references' ? [] : l.args.flatMap(namesIn))].join(' ')).join(' '), refs ? namesIn(refs.args[0])[0] ?? null : null);
+    const def = { at: v, ...said(links.map((l) => [l.name, ...(l.name === 'references' ? [] : l.args.flatMap(namesIn))].join(' ')).join(' '), refs ? namesIn(refs.args[0])[0] ?? null : null) };
     out.set(plain(k), def);
     const name = links.flatMap((l) => l.args.slice(0, 1)).find(isStr);
     if (name) out.set(plain(name.v), def);
@@ -45,6 +45,13 @@ function ofCall(table) {
   return out;
 }
 
+// Where a table and each of its columns are declared, for a reason to rest on.
+function placed(cols, file, text, { index, 0: whole }) {
+  const line = (at) => text.slice(0, at).split('\n').length;
+  cols.at = { file, line: line(index) };
+  for (const [name, def] of cols.defs) def.at = { file, line: line(index + Math.max(0, whole.search(new RegExp(`(?<![\\w$])${[...name].map((c) => (c === '$' ? '\\$' : c)).join('_*')}(?![\\w$])`, 'i')))) };
+  return cols;
+}
 // SQL and Prisma, whose text is the declaration: [name, the rest of it].
 export function fromText(columns) {
   const out = new Map();
@@ -58,7 +65,7 @@ export const declared = (op, cols, column) => (op?.declares && ofCall(op.declare
 export const makesRandom = (name) => RANDOM.test(name ?? '') || /^(?:generate|make|create|new|random)\w*(?:token|secret|code|key|nonce)$/i.test(name ?? '');
 
 // The columns some route fills with something random: invites.token = nanoid().
-// table -> Set of columns, each as plain() has it.
+// table -> Map of columns, each as plain() has it, to what fills it.
 const filled = new WeakMap();
 export function randomlyFilled(root) {
   const read = apps(root);
@@ -68,7 +75,7 @@ export function randomlyFilled(root) {
   for (const r of read.routes) for (const { op } of accesses(r.trace)) if (op.write && op.table) for (const row of op.rows) {
     const o = settled(row);
     if (o.k !== 'obj') continue;
-    for (const [k, v] of o.props) if (find(v, (w) => !!w.call && makesRandom(w.name))) { const t = tableName(op.table); if (!out.has(t)) out.set(t, new Set()); out.get(t).add(plain(k)); }
+    for (const [k, v] of o.props) if (find(v, (w) => !!w.call && makesRandom(w.name))) { const t = tableName(op.table); if (!out.has(t)) out.set(t, new Map()); out.get(t).set(plain(k), find(v, (w) => !!w.call && makesRandom(w.name))); }
   }
   return out;
 }
@@ -85,6 +92,7 @@ export function sqlFilesOf(root, gaps) {
     for (const m of text.matchAll(/create\s+table\s+(?:if\s+not\s+exists\s+)?(?:"?([A-Za-z_][\w$]*)"?\.)?"?([A-Za-z_][\w$]*)"?\s*\(([\s\S]*?)\);/gi)) {
       const cols = m[3].split(/,(?![^(]*\))/).map((c) => c.trim().match(/^"?([A-Za-z_][\w$]*)"?/)?.[1]).filter(Boolean);
       cols.defs = fromText(m[3].split(/,(?![^(]*\))/).map((c) => { const [, unique, key, to] = c.match(/^\s*(?:constraint\s+\S+\s+)?(?:unique\s*\(\s*["`]?(\w+)["`]?\s*\)|foreign\s+key\s*\(\s*["`]?(\w+)["`]?\s*\)\s*(references\s+[\s\S]*))/i) ?? []; return unique ? [unique, 'unique'] : key ? [key, to] : c.trim().match(/^["`]?([A-Za-z_][\w$]*)["`]?([\s\S]*)/)?.slice(1); }).filter(Boolean));
+      placed(cols, file, text, m);
       tables.set(m[2].toLowerCase(), cols);
     }
     const added = [...text.matchAll(/alter\s+table\s+(?:if\s+exists\s+)?(?:only\s+)?(?:["`]?\w+["`]?\.)?["`]?(\w+)["`]?\s+add\s+(?:column\s+)?(?:if\s+not\s+exists\s+)?["`]?(?!(?:constraint|primary|foreign|unique|check|index)\b)(\w+)["`]?([^;]*)/gi)].map((m) => [m[1].toLowerCase(), m[2], m[3]]);
@@ -123,7 +131,8 @@ export function modelsOf(root, gaps) {
   const out = new Map();
   const kinds = new Map();
   for (const file of walk(root, (n) => n.endsWith('.prisma'))) perFile(gaps, file, () => {
-    for (const m of decode(readFileSync(join(root, file))).matchAll(/^\s*model\s+(\w+)\s*\{([\s\S]*?)^\s*\}/gm)) out.set(m[1].toLowerCase(), Object.assign([...m[2].matchAll(/^\s*([A-Za-z_]\w*)\s+[A-Za-z]/gm)].map((q) => q[1]), { defs: ofModel(m[2]) })), kinds.set(m[1].toLowerCase(), [...m[2].matchAll(/^\s*(\w+)\s+([A-Z]\w*)\??\s+@relation/gm)].map((q) => [q[1], q[2].toLowerCase()]));
+    const text = decode(readFileSync(join(root, file)));
+    for (const m of text.matchAll(/^\s*model\s+(\w+)\s*\{([\s\S]*?)^\s*\}/gm)) out.set(m[1].toLowerCase(), placed(Object.assign([...m[2].matchAll(/^\s*([A-Za-z_]\w*)\s+[A-Za-z]/gm)].map((q) => q[1]), { defs: ofModel(m[2]) }), file, text, m)), kinds.set(m[1].toLowerCase(), [...m[2].matchAll(/^\s*(\w+)\s+([A-Z]\w*)\??\s+@relation/gm)].map((q) => [q[1], q[2].toLowerCase()]));
   });
   // An invoice has no owner of its own, its subscription has.
   for (const [name, cols] of out) cols.kinds = kinds.get(name) ?? [];
@@ -145,7 +154,7 @@ export function columnsIn(root, gaps, sql = sqlFilesOf(root, gaps), seen = new M
   const models = modelsOf(root, gaps);
   const whole = new Map();
   const drizzle = new Map();
-  for (const r of apps(root).routes) for (const { op } of accesses(r.trace)) if (op.declares && op.columns && !drizzle.has(tableName(op.table))) drizzle.set(tableName(op.table), Object.assign([...op.columns], { defs: ofCall(op.declares) }));
+  for (const r of apps(root).routes) for (const { op } of accesses(r.trace)) if (op.declares && op.columns && !drizzle.has(tableName(op.table))) drizzle.set(tableName(op.table), Object.assign([...op.columns], { at: op.declares, defs: ofCall(op.declares) }));
   // Prisma's schema is the table as it stands: SQLite's migrations drop one and
   // rename another, and what they made first is what the SQL alone would say.
   const isPrisma = (op) => op.links.some((l) => /^@prisma\/|\.prisma\//.test(specOf(l.v) ?? ''));
@@ -154,7 +163,7 @@ export function columnsIn(root, gaps, sql = sqlFilesOf(root, gaps), seen = new M
     const tables = tablesFor(root, sql, project, seen);
     if (!whole.has(tables)) {
       const all = new Map(tables);
-      for (const [t, column, text] of tables.added ?? []) if (all.has(t)) { const had = all.get(t); all.set(t, Object.assign([...had, column], { defs: new Map([...had.defs, ...fromText([[column, text]])]) })); }
+      for (const [t, column, text] of tables.added ?? []) if (all.has(t)) { const had = all.get(t); all.set(t, Object.assign([...had, column], { at: had.at, defs: new Map([...had.defs, ...fromText([[column, text]])]) })); }
       whole.set(tables, all);
     }
     const all = whole.get(tables);
