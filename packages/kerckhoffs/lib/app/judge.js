@@ -486,17 +486,20 @@ export const keepsSecret = (table, column) => HOLDS_SECRET.test(column) || PLAIN
 const HOLDS = /compare|verify|equal|match|^(?:findIndex|some|includes|has|find|indexOf)$/i;
 // Who somebody is, held against the row's owner, says whose the row is and not
 // that a secret of its own was shown; nor does what a token nobody checked says.
-// invoice.currencyCode === query.code: a word that is a secret only where the
-// column it is held against keeps one.
-const givesSecret = (v, on) => !isCaller(v) && !!find(v, (w) => !!w.src && !w.verified && credential(w) && (!PLAIN_WORD.test(w.src.path.at(-1) ?? '') || !['param', 'body', 'query'].includes(w.src.in) || ((l) => keepsSecret(dataOp(rowOf(on))?.table, l.findLast((n) => !/^\d+$/.test(n)) ?? '') || l.some((n) => HOLDS_SECRET.test(n)))(columnPath(on))), (w) => !w.src && (isCaller(w) || unchecked(w) || /^(?:JSON\.)?parse$/.test(w.name ?? '')));
-const columnPath = (on) => { const row = rowOf(on); const out = []; for (let at = on; at && at !== row; at = at.recv) out.unshift(at.name ?? ''); return out; };
-export const provedFor = (facts, isRow) => [...facts].some((f) => (f.is === 'auth' && f.ways ? f.ways.every((w) => w.fact && provedFor([w.fact], isRow)) : (f.t || !!found(f)) && !f.is && !!authFrom(f) && (found(f) ? [found(f)] : f.eq ?? [f.v]).some((v) => {
+// booking.ticketType === body.ticketType: a word is a secret only where the
+// column it is held against keeps one, whatever the word was called. keeps says
+// so of a column: by its name, or by what is declared of it.
+const DIGESTS = /^(?:digest|sha\d+|md5|hash\w*|createHash|createHmac)$/i;
+const keptByName = (op, path) => keepsSecret(op?.table, path.at(-1) ?? '') || path.some((n) => HOLDS_SECRET.test(n));
+const givesSecret = (v, on, keeps, hashed = false) => !isCaller(v) && !!find(v, (w) => !!w.src && !w.verified && credential(w), (w) => !w.src && (isCaller(w) || unchecked(w) || /^(?:JSON\.)?parse$/.test(w.name ?? ''))) && (hashed || !!find(v, (w) => !!w.call && DIGESTS.test(w.name ?? ''), () => false) || keeps(dataOp(rowOf(on)), columnPath(on)));
+const columnPath = (on) => { const row = rowOf(on); const out = []; for (let at = on; at && at !== row; at = at.recv) if (!/^\d+$/.test(at.name ?? '')) out.unshift(at.name ?? ''); return out; };
+export const provedFor = (facts, isRow, keeps = keptByName) => [...facts].some((f) => (f.is === 'auth' && f.ways ? f.ways.every((w) => w.fact && provedFor([w.fact], isRow, keeps)) : (f.t || !!found(f)) && !f.is && !!authFrom(f) && (found(f) ? [found(f)] : f.eq ?? [f.v]).some((v) => {
   const row = (q) => find(q, (w) => !w.call && !!w.recv && chain(w.recv).some((l) => l.v.call && !!dataOp(l.v) && !dataOp(l.v).write && isRow(l.v)), () => false);
-  if (f.eq && !found(f)) { const on = row(v); return !!on && f.eq.some((q) => q !== v && givesSecret(q, on)); }
+  if (f.eq && !found(f)) { const on = row(v); return !!on && f.eq.some((q) => q !== v && givesSecret(q, on, keeps)); }
   const by = find(v, (w) => !!w.call && HOLDS.test(w.name ?? '') && !dataOp(w), () => false);
   // verifyAuthenticationResponse() answers { verified: false } as well.
   const on = by && row({ k: 'arr', items: [...by.args ?? [], ...(by.recv ? [by.recv] : [])] });
-  return !!on && !(by === v && /^verify\w*Response$/.test(by.name)) && (authFrom(f).kind === 'secret' || (by.args ?? []).some((a) => givesSecret(a, on)));
+  return !!on && !(by === v && /^verify\w*Response$/.test(by.name)) && (authFrom(f).kind === 'secret' || (by.args ?? []).some((a) => givesSecret(a, on, keeps, !!specOf(by) && /^(?:verify|compare)/i.test(by.name))));
 })));
 
 const AUTHISH = /auth|session|user|login|signed|guard|protect|require|verify|token|jwt|permission|role|access|admin|identity|principal|credential/i;
@@ -580,19 +583,22 @@ function ranked(f) {
   return passes.includes(false);
 }
 
-const ADMINISH = /^(?:is_?)?(?:admin|staff|superuser|super_?admin|moderator|root(?![a-z])|maintainer)(?!_?(?:approv|verif|confirm|review|notif|contact|email|note|message|comment|url))/i;
+// Said in whole words: administrativeArea is a province, root_folder_id a
+// folder, and staffId says which one somebody is or who looks after them.
+const RUNS_ALL = /^(?:(?:is|has|am)_)?(?:(?:super|sys)_?)?(?:admins?|administrators?|users?(?<=super_?users?)|staff|moderators?|root|maintainers?)(?:_(?:roles?|users?|members?|access|rights?|permissions?|perms?|privileges?|levels?|flag|only|scopes?|all|any|full|write|read|manage|edit|delete|create|update|view))*$/;
+export const ADMINISH = { test: (s) => RUNS_ALL.test(String(s).replace(/([a-z\d])([A-Z])/g, '$1_$2').replace(/([A-Z])([A-Z][a-z])/g, '$1_$2').toLowerCase().replace(/[^a-z\d]+/g, '_').replace(/^_|_$/g, '')) };
 // Whether only an administrator gets here: by a role checked on the caller.
 // The path says who a route is meant for, never who gets in.
 // A table that has an isAdmin column, or a query that reads it, says nothing
 // of this caller: only what the query asks for does.
-const namesAdmin = reaches((w) => ADMINISH.test(w.name ?? '') || !!w.args?.some((a) => isStr(a) && ADMINISH.test(a.v)), (v) => opens(v) || !!v.call && (/[tT]able$/.test(v.name ?? '') || !!dataOp(v)));
+const namesAdmin = reaches((w) => ADMINISH.test(w.name ?? '') || adminKey(w) || !!w.args?.some((a) => isStr(a) && ADMINISH.test(a.v)), (v) => opens(v) || !!v.call && (/[tT]able$/.test(v.name ?? '') || !!dataOp(v)));
 // eq(users.isAdmin, false), ne(users.role, 'admin'), .eq('is_admin', false)
 const deniesAdmin = reaches((w) => !!w.call && (/^(?:neq?|not|notEquals|notInArray|notLike|isNot|nin)$/.test(w.name ?? '') ? namesAdmin(w) : /^(?:eq|equals|is|where|match)$/.test(w.name ?? '') && (w.args ?? []).some((a) => a.k === 'c' && !a.v) && namesAdmin(w)), (v) => opens(v));
 const asksAdmin = seeks((w) => { const op = !!w.call && dataOp(w); return !!op && !op.links.some((l) => l.args?.length > 1 && isStr(l.args[0]) && ADMINISH.test(l.args[0].v) && (/^(?:neq?|not)$/.test(l.name ?? '') || l.args.slice(1).some((a) => a.k === 'c' && !a.v))) && filters(op).some((q) => (namesAdmin(q) || isStr(q) && ADMINISH.test(q.v)) && !deniesAdmin(q)); }, opens, true);
 const saysAdmin = once((v) => namesAdmin(v) || ['includes', 'has'].includes(v.name) && v.recv?.k === 'arr' && !v.recv.open && v.recv.items.length > 0 && v.recv.items.every((i) => isStr(i) && ADMINISH.test(i.v)) || !!asksAdmin(v));
 // (perms & Permission.Admin) === Permission.Admin
 const holdsBit = (f) => !!f.eq && f.t && f.eq.some((v) => v.k === 'c' && ADMINISH.test(v.member ?? '')) && f.eq.some((v) => v.op === '&' && proof(v) === 'yes');
-const adminKey = (v) => (v.env || v.recv?.env || v.recv?.name === 'process.env') && /(?:^|_)admin(?:_|$)/i.test(v.name ?? '');
+const adminKey = (v) => !!(v.env || v.recv?.env || v.recv?.name === 'process.env') && /(?:^|_)admin(?:_|$)/i.test(v.name ?? '');
 const onlyAdmin = once((f) => !!(holdsBit(f) || (f.eq && f.t && f.eq.some((v) => isStr(v) && ADMINISH.test(v.v)) && f.eq.some((v) => proof(v) === 'yes'))
   || (f.v && f.t && saysAdmin(f.v) && proof(f.v) === 'yes')
   || (f.is === 'auth' && !!f.against)
@@ -666,8 +672,8 @@ function readOp(v) {
   const writer = calls.find((l) => WRITE.test(l.name ?? '') && !(l.name === 'rpc' && isStr(l.args[0]) && READS.test(l.args[0].v))) ?? (/surrealdb/.test(spec ?? '') ? calls.find((l) => l.name === 'merge') : null) ?? (calls.some((l) => l.name === 'doc') || /redis|kv/i.test(spec ?? '') ? calls.find((l) => l.name === 'set') : null) ?? (calls.some((l) => l.name === 'collection') ? calls.find((l) => l.name === 'add') : null) ?? (env ? calls.find((l) => ['put', 'delete'].includes(l.name)) : null);
   const write = sql ? WRITE_SQL.test(sql) : !!writer;
   if (!write && !sql && !calls.some((l) => READ.test(l.name ?? ''))) return null;
-  const { table, columns } = tableOf(links, sql);
-  return { write, verb: verb ?? writer?.name ?? 'select', table, columns, sql, links, spec, call: writer?.name ?? calls.at(-1)?.name ?? 'query', rows: write ? unpacked(rowsOf(calls, sql), writer, sql) : [], keyed: !!writer && /^(?:set|put|hset|setex|lpush|sadd|zadd)$/.test(writer.name) && writer.args.length > 1, given: calls.flatMap((l) => l.args) };
+  const { table, columns, declares = null } = tableOf(links, sql);
+  return { write, verb: verb ?? writer?.name ?? 'select', table, columns, declares, sql, links, spec, call: writer?.name ?? calls.at(-1)?.name ?? 'query', rows: write ? unpacked(rowsOf(calls, sql), writer, sql) : [], keyed: !!writer && /^(?:set|put|hset|setex|lpush|sadd|zadd)$/.test(writer.name) && writer.args.length > 1, given: calls.flatMap((l) => l.args) };
 }
 
 // A change asked of a Durable Object or another Worker by name.
@@ -699,7 +705,7 @@ function tableOf(links, sql) {
     if (a.k !== 'x' || !a.call) continue;
     if (/(?:Table|table|collection|model|createTable)$/.test(a.name ?? '') && isStr(a.args?.[0])) {
       const c = settled(a.args[1] ?? a.args[0]);
-      return { table: a.args[0].v.toLowerCase(), columns: c.k === 'obj' ? [...c.props].flatMap(([k, w]) => [k, ...(w.k === 'x' ? chain(w).flatMap((q) => (q.args && isStr(q.args[0]) ? [q.args[0].v] : [])) : [])]) : null };
+      return { table: a.args[0].v.toLowerCase(), declares: a, columns: c.k === 'obj' ? [...c.props].flatMap(([k, w]) => [k, ...(w.k === 'x' ? chain(w).flatMap((q) => (q.args && isStr(q.args[0]) ? [q.args[0].v] : [])) : [])]) : null };
     }
   }
   const kind = links.find((l) => l.name === 'getRepository' && l.args)?.args[0];
@@ -727,7 +733,9 @@ function rowsOf(calls, sql) {
   const out = [];
   const had = new Set();
   const row = (v) => { for (const a of alts(settled(v))) { if (had.has(a.v)) continue; had.add(a.v); if (a.v.k === 'arr') a.v.items.forEach(row); else out.push(a.v); } };
-  const inside = (o, name) => [...o.props].filter(([k]) => /^\$(?!or|and)/.test(k) || Object.hasOwn(WRAPS, k) && WRAPS[k].test(name) && (k !== 'data' || [...o.props.keys()].every((q) => BESIDE.test(q)) && (o.props.size > 1 || !o.props.has('id'))));
+  // An extension of the client may add any word beside where and data.
+  const ofPrisma = calls.some((l) => /^@prisma\/|\.prisma\//.test(specOf(l.v) ?? ''));
+  const inside = (o, name) => [...o.props].filter(([k]) => /^\$(?!or|and)/.test(k) || Object.hasOwn(WRAPS, k) && WRAPS[k].test(name) && (k !== 'data' || ofPrisma || o.props.has('where') || [...o.props.keys()].every((q) => BESIDE.test(q)) && (o.props.size > 1 || !o.props.has('id'))));
   for (const l of calls) {
     if (sql) { for (const a of l.args) { const bound = a.k === 'obj' && (a.props.get('args') ?? a.props.get('values') ?? a.props.get('params')); if (bound) row(bound); else if (a.k !== 'tpl' && !(isStr(a) && ANY_SQL.test(a.v))) row(a); } for (const a of l.args) if (a.k === 'tpl') for (const p of a.parts) if (typeof p !== 'string') out.push(picked(p) ?? p); continue; }
     if (l.name === 'rpc') { if (l.args[1]) row(l.args[1]); continue; }

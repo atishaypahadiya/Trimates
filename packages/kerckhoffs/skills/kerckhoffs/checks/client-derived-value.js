@@ -21,8 +21,9 @@ import { closing, isName, isPunct, flat } from '../lib/js.js';
 import { bodyIn } from '../lib/body.js';
 import { perFile } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
-import { judgeApps, dataOp, unpushed, signedBy, signedOver, saysSigned, writes as rowsWritten, operations, adminAt, authsIn, callerOf, provedFor, rowOf, readFrom, columnsHeld, heldOn, credential, filters, leaveAt, barredAt, isCaller, opaque, place, find } from '../lib/app/judge.js';
-import { teamOf } from '../lib/app/authority.js';
+import { judgeApps, dataOp, unpushed, signedBy, signedOver, saysSigned, writes as rowsWritten, operations, adminAt, authsIn, callerOf, provedFor, rowOf, readFrom, columnsHeld, heldOn, keepsSecret, credential, filters, leaveAt, barredAt, isCaller, opaque, place, find } from '../lib/app/judge.js';
+import { powerOf, teamOf } from '../lib/app/authority.js';
+import { columnsIn, declared, ofMongoose, plain as bare, randomlyFilled, tableName } from '../lib/app/columns.js';
 import { schemaOf } from '../lib/app/schema.js';
 import { alts, chain, isStr, keepEither, settled } from '../lib/app/values.js';
 import { specOf } from '../lib/app/known.js';
@@ -91,28 +92,69 @@ const named = (f) => WRITERS.test(f) || CENTS.test(f) || ROLES.test(f) || DERIVE
 const ordinary = (s) => s?.type === 'choice' && !!s.values?.length && s.values.every((v) => isStr(v) && !/admin|owner|staff|moderator|root|super/i.test(v.v));
 // Something that is paid for, or that a payment makes so.
 const BOUGHT = /^(?:pro|premium|enterprise|business|plus|team|paid|gold|platinum|ultimate|unlimited|completed?|succeeded|fulfilled|refunded)$/i;
-const free = (s) => ordinary(s) && !s.values.some((v) => BOUGHT.test(v.v));
+// Of the words a field may hold: 'bad' where one gives what only the server may
+// give, 'ok' where every one is known to give nothing, and else 'maybe': no list
+// of names of plans or roles is ever whole.
+const GRAVE = /admin|owner|staff|moderator|root|super/i;
+const SETTLES = /^(?:success|successful|captured|settled)$/i;
+const FREE = /^(?:free|basic_free|hobby|trial|none|)$/i;
+const NO_CLAIM = /^(?:draft|new|open|opened|pending|requested|waiting|unpaid|due|overdue|cancell?ed|void(?:ed)?|closed|archived|inactive|paused|rejected|declined|failed|expired|deleted|hidden|)$/i;
+function weighWords(field, words) {
+  const rights = ROLES.test(field) || ROLE.test(field);
+  // What a 9 stands for is nowhere said.
+  const of = (w) => (w === true || typeof w === 'number' && (rights || FLOW.test(field)) ? 'bad' : typeof w !== 'string' ? 'ok'
+    : rights ? (GRAVE.test(w) ? 'bad' : powerOf(w) === 'plain' ? 'ok' : 'maybe')
+    : !FLOW.test(field) ? 'ok' : BOUGHT.test(w) || SETTLES.test(w) ? 'bad' : (/^(?:plan|tier)$/i.test(field) ? FREE : NO_CLAIM).test(w) ? 'ok' : 'maybe');
+  const all = words.map(of);
+  return all.includes('bad') ? 'bad' : all.includes('maybe') ? 'maybe' : 'ok';
+}
+const ofChoice = (field, s) => (s?.type === 'choice' && s.values?.length ? (s.values.every((v) => v?.k === 'c') ? weighWords(field, s.values.map((v) => v.v)) : 'maybe') : null);
+// What stands in a list, a Set or an object's keys, or null where that is not
+// written in the code.
+function membersOf(v) {
+  const o = settled(v);
+  if (o.k === 'arr') return !o.open && o.items.every((i) => i.k === 'c') ? o.items.map((i) => i.v) : null;
+  if (o.k === 'obj') return o.spread.length ? null : [...o.props.keys()];
+  const store = o.store;
+  if (!store?.map || store.open || store.filled) return null;
+  const from = store.of ? membersOf(store.of) : [];
+  const own = [...store.map.keys()];
+  return from && own.every((k) => typeof k === 'string' || typeof k === 'number') ? [...own, ...from] : null;
+}
 // The fields named for a value only the server may set, among what a write
 // is given: a price where something is paid for, an owner who is not the
 // caller, a role. A status or a plan is a payment's only near a payment.
-function derivedIn(value, e, paying, about) {
+function derivedIn(value, e, paying, about, here, keeps) {
   const out = [];
   const near = (q, v) => q === v || !!find(q, (w) => w === v, (w) => opaque(w) || w.k === 'x' && !w.pure && !w.conv && !HANDED.test(w.name ?? ''));
   const plainly = (q, v) => q === v || q.k === 'x' && !q.src && /^(?:String|Number|parseInt|parseFloat|trim|toLowerCase|toUpperCase|toString)$/.test(q.name ?? '') && !q.op && [...q.deps ?? [], ...q.args ?? [], ...(q.recv ? [q.recv] : [])].some((d) => plainly(d, v));
-  const allowed = (list) => !(list?.k === 'arr' && list.items.every(isStr)) || !list.items.some((i) => /admin|owner|staff|moderator|root|super/i.test(i.v) || BOUGHT.test(i.v));
+  const allowed = (list, field) => { const all = membersOf(list); const said = all ? weighWords(field, all) : 'maybe'; return said === 'bad' && !dataOp(e.v) && FLOW.test(field) ? 'maybe' : said; };
   const kept = (q) => !!find(q, (w) => !!w.call && !!dataOp(w), () => false);
   // What is taken out may be no more than what is there; what is paid, no
   // less than what is asked.
   const bounded = (f, v) => {
     const [small, big] = (f.v.op[0] === '<') === f.t ? f.v.deps : [...f.v.deps].reverse();
-    if (near(big, v) && !near(small, v) && kept(small)) return !SPENT.test(about);
-    return near(small, v) && !near(big, v) && kept(big) && (SPENT.test(about) || !!find(big, (w) => (ORDERING.test(about) ? CEILING : ROOM).test(w.name ?? ''), () => false));
+    if (near(big, v) && !near(small, v) && kept(small)) return SPENT.test(about) ? 'bad' : 'ok';
+    if (!near(small, v) || near(big, v) || !kept(big)) return 'bad';
+    const called = (re) => !!find(big, (w) => re.test(w.name ?? ''), () => false);
+    return SPENT.test(about) && called(THERE) ? 'ok' : SPENT.test(about) || called(ORDERING.test(about) ? CEILING : ROOM) ? 'maybe' : 'bad';
   };
   // Math.abs(expected - total) > 1: held to within a cent of what was summed.
   const within = (f, v) => { const [a, b] = f.v.deps; const [far, room] = b.k === 'c' ? [a, b] : [b, a]; return typeof room.v === 'number' && room.v <= 1 && (f.v.op[0] === '<') === (f.t === (far === a)) && !!find(far, (w) => w.name === 'abs' && !!find(w, (q) => q.op === '-' && q.deps.some((p) => near(p, v)) && q.deps.some((p) => !near(p, v) && !find(p, (o) => o.src, opaque))), () => false); };
-  const compared = (v) => [...e.facts].some((f) => /^[<>]=?$/.test(f.v?.op ?? '') && f.v.deps?.length === 2 && within(f, v)) || [...e.facts].some((f) => /^[<>]=?$/.test(f.v?.op ?? '') && f.v.deps?.length === 2 && MONEY.test(v.src?.path.at(-1) ?? '') && bounded(f, v)) || [...e.facts].some((f) => (f.eq ? f.t && f.eq.some((p) => near(p, v) && !/^(?:typeof|length)$/.test(p.name ?? '') && f.eq.some((q) => q !== p && !(q.k === 'c' && !plainly(p, v)) && (isCaller(q) || !find(q, (w) => w.src, opaque))))
-    : f.t && f.v?.op === 'in' ? settled(f.v.deps[1]).k === 'obj' && !find(f.v.deps[1], (w) => w.src) && near(f.v.deps[0], v)
-    : f.t && f.v?.k === 'x' && ['has', 'includes'].includes(f.v.name) && !!f.v.recv && allowed(settled(f.v.recv)) && !find(f.v.recv, (w) => w.src) && (f.v.args ?? []).some((a) => near(a, v))));
+  // 'ok' where the field was held to what the server knows, 'maybe' where that
+  // is only likely, 'bad' where nothing asked about it, or let the worst through.
+  const asked = (f, v, field) => {
+    if (/^[<>]=?$/.test(f.v?.op ?? '') && f.v.deps?.length === 2) return within(f, v) ? 'ok' : MONEY.test(v.src?.path.at(-1) ?? '') ? bounded(f, v) : 'bad';
+    if (!f.t) return 'bad';
+    if (f.eq) {
+      if (!f.eq.some((p) => near(p, v) && !/^(?:typeof|length)$/.test(p.name ?? ''))) return 'bad';
+      const held = f.eq.filter((q) => f.eq.some((p) => p !== q && near(p, v) && !(q.k === 'c' && !plainly(p, v))) && (isCaller(q) || !find(q, (w) => w.src, opaque)));
+      return !held.length ? 'bad' : held.some((q) => q.k !== 'c') ? 'ok' : weighWords(field, held.map((q) => q.v));
+    }
+    if (f.v?.op === 'in') return settled(f.v.deps[1]).k === 'obj' && !find(f.v.deps[1], (w) => w.src) && near(f.v.deps[0], v) ? allowed(f.v.deps[1], field) : 'bad';
+    return f.v?.k === 'x' && ['has', 'includes'].includes(f.v.name) && !!f.v.recv && !find(f.v.recv, (w) => w.src) && (f.v.args ?? []).some((a) => near(a, v)) ? allowed(f.v.recv, field) : 'bad';
+  };
+  const compared = (v, field) => { const all = [...e.facts].map((f) => asked(f, v, field)); return all.includes('ok') ? 'ok' : all.includes('maybe') ? 'maybe' : 'bad'; };
   const counts = new Set();
   find(value, (w) => { if (w.k === 'obj') { const q = w.props.get('quantity'); if (q && !w.props.has('credits')) counts.add(settled(q)); } return false; }, opaque);
   const row = settled(value);
@@ -120,51 +162,70 @@ function derivedIn(value, e, paying, about) {
   // What is rented is somebody else's: { bikeId, name, price }.
   const refers = row.k === 'obj' && [...row.props].some(([k, w]) => /\w(?:Id|_id)$/.test(k) && !find(w, isCaller));
   const mine = settled(value).k === 'obj' ? [...settled(value).props].filter(([, w]) => find(w, isCaller)).map(([k]) => k) : [];
-  const here = inPlace(e);
+  const table = dataOp(e.v)?.table ?? '';
   const take = (v, field, schema) => {
     if (!field) return;
     // Its owner, or an administrator, gets here: of which team was not shown.
     let elsewhere = adminAt(e.facts);
     let doubt = null;
+    // What only a word says: the route is named, with what was taken on trust.
+    let trust = null;
+    const onTrust = (why) => { trust ??= `${why} could not be told`; };
     // { roleTitle: body.role }: what is kept is what somebody calls it.
-    if (/role/i.test(field) && row.k === 'obj' && ((ks) => ks.length > 0 && ks.every((k) => /(?:title|label|name|description|text)$/i.test(k)))([...row.props].filter(([, w]) => near(w, v)).map(([k]) => k))) return;
+    // An account's roleName is its role, and a role's own name is a name.
+    if (/role/i.test(field) && row.k === 'obj') {
+      const under = [...row.props].filter(([, w]) => near(w, v)).map(([k]) => k);
+      if (under.length && under.every((k) => /(?:title|label|name|description|text)$/i.test(k))) {
+        if (/^(?:\w+_)?roles?$/i.test(table)) return;
+        if (!(under.some((k) => /name$/i.test(k)) && (ACCOUNT.test(table) || /member/i.test(table)))) onTrust(`whether ${under[0]} is only what a role is called`);
+      }
+    }
     // Whoever asks for leave, or sits an exam, says how it went.
     if (/^(?:score|status)$/i.test(field) && decides(field, e, schema, about, v)) { out.push({ v, field }); return; }
     if (/^permissions$/i.test(field) && /\s\w*(?:user|member|account|profile)s?\b/.test(about) && !ordinary(schemaOf(schema?.of)) && !ownerAt(e.facts, here)) { out.push({ v, field, elsewhere: elsewhere || ownerAt(e.facts) }); return; }
     // { plan, amount: PLANS[plan].price }: what it costs is looked up by it.
     if (/^(?:plan|tier)$/i.test(field) && row.k === 'obj' && [...row.props].some(([k, w]) => /amount|price|total|cents|cost|fee/i.test(k) && k !== field && !w.src && !!find(settled(w), (q) => near(q, v), () => false))) return;
-    if (!named(field) || !paying && (MONEY.test(field) || FLOW.test(field)) || compared(v)) return;
-    if (e.facts.some((f) => f.is === 'left' && onlyTheirs(f, v, here))) return;
+    if (!named(field)) return;
+    const held = compared(v, field);
+    if (held === 'ok') return;
+    if (held === 'maybe') onTrust(`whether every ${field} that passes the check before it is anyone's to choose`);
+    if (!paying && (MONEY.test(field) || FLOW.test(field))) onTrust(`whether the ${field} of ${table || 'what it writes'} is the caller's to say`);
+    if (e.facts.some((f) => f.is === 'left' && onlyTheirs(f, v, here))) { if (!here.guessed) return; onTrust(here.guessed); }
     elsewhere ||= e.facts.some((f) => f.is === 'left' && onlyTheirs(f, v));
-    if (/^score$/i.test(field) && /review|rating|feedback/i.test(about)) return;
-    if (WRITERS.test(field) && (!WRITTEN.test(about) || mine.some((k) => WRITERS.test(k) || OWNERS.test(k)))) return;
+    if (/^score$/i.test(field) && /review|rating|feedback/i.test(about)) onTrust('whether the score is what the caller thinks of something');
+    if (WRITERS.test(field) && mine.some((k) => WRITERS.test(k) || OWNERS.test(k))) return;
+    if (WRITERS.test(field) && !WRITTEN.test(about)) onTrust(`whether ${field} names a user, whom the caller is not shown to be,`);
     // What someone asks for a thing of their own, or notes that they pay.
-    if (/^(?:price|amount|cost)$/i.test(field) && (has('title') || has('name')) && mine.length && /rental|subscription/i.test(about) && !ORDERING.test(about) && !has('plan') && !has('planId') && !has('status') && !refers) return;
+    if (/^(?:price|amount|cost)$/i.test(field) && (has('title') || has('name')) && mine.length && /rental|subscription/i.test(about) && !ORDERING.test(about) && !has('plan') && !has('planId') && !has('status') && !refers) onTrust(`whether the ${field} is what the caller notes down of a thing of their own`);
     // Who says a line of a chat, and what someone does for a living.
-    if (/^role$/i.test(field) && (has('content') || has('parts') || has('text')) && /message|chat|conversation/i.test(about) || ROLES.test(field) && /waitlist|lead|contact|application|survey|experience|testimonial/i.test(about) && !/(?:member|user|collaborator)s?$/i.test(about)) return;
+    if (/^role$/i.test(field) && (has('content') || has('parts') || has('text')) && /message|chat|conversation/i.test(about) || ROLES.test(field) && /waitlist|lead|contact|application|survey|experience|testimonial/i.test(about) && !/(?:member|user|collaborator)s?$/i.test(about)) onTrust('whether the role is who says a line, or what somebody does, and gives no rights');
     if (ROLES.test(field) || ROLE.test(field) || OWNERS.test(field)) {
       const grants = ROLES.test(field) && mayGrant(e.facts, schema);
-      if (runsIt(e.facts, here) || grants && mayGrant(e.facts, schema, here)) return;
+      if (runsIt(e.facts, here) || grants && mayGrant(e.facts, schema, here)) { if (!adminAt(e.facts) && ofAccounts(e, here)) onTrust('whether an owner runs the place, or is an ordinary kind of account,'); else if (here.guessed) onTrust(here.guessed); else return; }
       elsewhere ||= grants || runsIt(e.facts);
     }
-    if (MONEY.test(field) && THEIRS.test(about) && !/accept|approve/i.test(about) && !TO_PAY.test(about.split(' ')[0]) && !(e.v.recv && !dataOp(e.v) && !/top-?up|deposit|donat|tip|pledge/i.test(about)) && !/order|cart|purchase/i.test(about) && !/\s\w*(?:booking|reservation|rental)s?$/i.test(about) && (/top-?up|deposit|withdraw/i.test(about) && !dataOp(e.v) || !/checkout|wallet/i.test(about))) return;
+    if (MONEY.test(field) && THEIRS.test(about) && !/accept|approve/i.test(about) && !TO_PAY.test(about.split(' ')[0]) && !(e.v.recv && !dataOp(e.v) && !/top-?up|deposit|donat|tip|pledge/i.test(about)) && !/order|cart|purchase/i.test(about) && !/\s\w*(?:booking|reservation|rental)s?$/i.test(about) && (/top-?up|deposit|withdraw/i.test(about) && !dataOp(e.v) || !/checkout|wallet/i.test(about)) && !/redeem|claim/i.test(about)) onTrust(`whether the ${field} is the caller's own to spend, give or bill`);
     // UPDATE ... WHERE balance >= amount: taken only where there is as much.
     if (MONEY.test(field) && chain(e.v).some((l) => l.args?.some((a) => !!find(a, (w) => ['gte', 'gt', 'lte', 'lt'].includes(w.name) && (w.args ?? []).some((q) => near(settled(q), v)), () => false)))) return;
     // { suggestedOwnerId: body.ownerId }: kept under a name that says it is none.
     // One that says neither ({ recipientId: body.userId }) is asked about.
     if (OWNERS.test(field) && row.k === 'obj') {
       const under = [...row.props].filter(([, w]) => near(w, v)).map(([k]) => k);
-      if (under.length && under.every((k) => NO_OWNER.test(k))) return;
-      if (under.length && !under.some((k) => OWNED_BY.test(k))) doubt = `whether ${under[0]} says whose the row is could not be told`;
+      if (under.length && under.every((k) => NO_OWNER.test(k))) onTrust(`whether ${under[0]} gives nobody the row`);
+      else if (under.length && !under.some((k) => OWNED_BY.test(k))) doubt = `whether ${under[0]} says whose the row is could not be told`;
     }
     // The user whose password or code was just checked.
-    if (OWNERS.test(field) && provedFor(e.facts, (q) => filters(dataOp(q)).some((w) => find(w, (o) => sameSent(o, v))))) return;
+    if (OWNERS.test(field) && provedFor(e.facts, (q) => filters(dataOp(q)).some((w) => find(w, (o) => sameSent(o, v))), keeps)) return;
+    if (OWNERS.test(field) && provedFor(e.facts, (q) => filters(dataOp(q)).some((w) => find(w, (o) => sameSent(o, v))))) onTrust('whether what was sent for that user is a secret nobody can guess');
     // Another person named beside the caller, who is written too.
-    if (OWNERS.test(field) && mine.some((k) => !/org|team|tenant|workspace|company/i.test(k) && (!OWNERS.test(k) || k !== field))) return;
-    if (ROLES.test(field) && ordinary(schema) || FLOW.test(field) && (free(schema) || ordinary(schema) && !dataOp(e.v))) return;
+    if (OWNERS.test(field) && mine.some((k) => !/org|team|tenant|workspace|company/i.test(k) && (!OWNERS.test(k) || k !== field))) onTrust(`whether the ${field} is somebody else's, named beside the caller,`);
+    if (FLOW.test(field) && ordinary(schema) && !dataOp(e.v)) return;
+    const may = ROLES.test(field) || FLOW.test(field) ? ofChoice(field, schema) : null;
+    if (may === 'ok') return;
+    if (may === 'maybe') onTrust(`whether every ${field} its schema lets by is anyone's to choose`);
     // How many of something whose price the server sets.
     if ([...counts].some((q) => q === v || q.src && q.src.in === v.src?.in && q.src.path.join('.') === v.src.path.join('.'))) return;
-    out.push({ v, field, elsewhere, doubt });
+    out.push({ v, field, elsewhere, doubt, trust });
   };
   // role = me.role === 'admin' ? input.role : 'member'
   const mayChoose = (v) => (v.k === 'any' ? { ...v, id: undefined, alts: v.alts.filter((a) => !adminAt([...a.facts]) && !ownerAt(a.facts)) } : v);
@@ -201,7 +262,9 @@ function decides(field, e, schema, about, v) {
 }
 const SPENT = /withdraw|refund|transfer|payout|redeem|debit|spend|cash_?out|send|donat|tip/i;
 // There is enough to pay it, which says nothing of what it should cost.
-const CEILING = /limit|max|refundable|captured|paid|due/i;
+// A credit limit least of all: a total of 1 is well under it.
+const CEILING = /refundable|captured|paid|due/i;
+const THERE = /balance|available|remaining|refundable|captured|funds/i;
 const ROOM = /balance|credit|available|remaining|limit|max|refundable|captured|paid|budget|funds|allowance/i;
 const HANDED = /^(?:String|Number|parseInt|parseFloat|round|floor|trunc|toFixed)$/;
 const fieldsOf = (s, depth = 0) => (!s || depth > 4 ? [] : s.type === 'object' ? [...s.fields] : s.type === 'array' ? fieldsOf(schemaOf(s.of), depth + 1) : s.type === 'union' ? (s.read ?? s.of.map((v) => schemaOf(v))).flatMap((q) => fieldsOf(q, depth + 1)) : []);
@@ -252,6 +315,16 @@ function runsIt(facts, here = anywhere) {
   const one = (f) => (f.is === 'left' ? f.ways.every((w) => !w.field && one(w.fact)) : !!f.t && !f.is && (f.eq ? f.eq.some(runs) && f.eq.some((q) => !runs(q) && role(q)) : ['includes', 'has'].includes(f.v?.name) && f.v.recv?.k === 'arr' && f.v.recv.items.length > 0 && f.v.recv.items.every(runs) && (f.v.args ?? []).some(role)));
   return ownerAt(facts, here) || [...facts].some(one);
 }
+// role === 'owner' of the account itself, and of no team: a pet's owner is one
+// too, as is a landlord.
+function ofAccounts(e, here) {
+  return [...e.facts].some((f) => f.t && !f.is && (f.eq ?? [f.v, ...(f.v?.args ?? [])]).some((q) => {
+    const role = q && find(q, ROLE_IN, () => false);
+    const row = role && rowOf(role);
+    const said = f.eq ? f.eq.some((w) => isStr(w) && /^owner$/i.test(w.v)) : f.v?.recv?.k === 'arr' && f.v.recv.items.some((w) => isStr(w) && /^owner$/i.test(w.v));
+    return said && !!row && ACCOUNT.test(dataOp(row).table ?? '') && !here.columns(dataOp(row))?.some((c) => teamOf(c) || /\w(?:_id|Id)$/.test(c) && !OWN_ID.test(c));
+  }));
+}
 const anywhere = () => true;
 const ownerAt = (facts, here = anywhere) => [...facts].some((f) => f.eq && f.t && f.eq.some((q) => isStr(q) && /^owner$/i.test(q.v)) && f.eq.some((q) => /role/i.test(q.name ?? '') && !!find(q, isCaller, () => false) && here(q)));
 // An administrator by a role kept in a row: of that row's team, and no other's.
@@ -262,25 +335,30 @@ const adminHere = (facts, here) => [...facts].some((f) => adminAt([f]) && adminO
 // the owner of one crew has no say in another. A role of the account itself, or
 // of a token, is of everything, or of the team that stands beside it.
 const ACCOUNT = /^(?:(?:app|auth|tbl)_?)?(?:users?|accounts?|profiles?|customers?|admins?|employees?|staff|(?:user_?)?roles?)(?:_?(?:table|tbl|model))?$/i;
+// What another service calls the account, or a picture it has.
+const ELSEWHERES = /^(?:google|git_?hub|gitlab|apple|facebook|microsoft|azure|discord|slack|telegram|twitter|linked_?in|clerk|auth0|firebase|cognito|supabase|stripe|paddle|polar|external|avatar|image|photo|device|session)/i;
 const OWN_ID = /^(?:_?id|uid|sub|e?mail|(?:user|account|member|profile|customer|role)_?id)$/i;
 const sentIn = (v, out = new Set()) => { find(v, (w) => { if (['body', 'query', 'param', 'header'].includes(w.src?.in) && !w.verified && !credential(w)) out.add(`${w.src.in}:${w.src.path.join('.')}`); return false; }, () => false); return out; };
 const fieldSent = (names) => (w) => names.has(`${w.src?.in}:${w.src?.path.join('.')}`);
 // { fleetId, userId, role }: whatever else a role is given in is a team as well;
 // and WHERE org_id = ? picks the rows of a team.
-const columnsIn = (op) => [...op.rows.map(settled).filter((o) => o.k === 'obj').flatMap((o) => [...o.props]), ...columnsHeld(op)];
-const teamsIn = (op, columns) => { const all = columnsIn(op); const member = all.some(([k]) => ROLES.test(k)) && all.some(([k]) => COLLEAGUE.test(k)); return all.filter(([k]) => teamOf(k) || /\w(?:_id|Id)$/.test(k) && !OWN_ID.test(k) && (member || columns?.includes(k))); };
-function inPlace(e) {
+const pairsIn = (op) => [...op.rows.map(settled).filter((o) => o.k === 'obj').flatMap((o) => [...o.props]), ...columnsHeld(op)];
+const teamsIn = (op, columns) => { const all = pairsIn(op); const member = all.some(([k]) => ROLES.test(k)) && all.some(([k]) => COLLEAGUE.test(k)); return all.filter(([k]) => teamOf(k) || /\w(?:_id|Id)$/.test(k) && !OWN_ID.test(k) && (member || columns?.includes(k))); };
+function inPlace(e, columnsOf) {
   const known = new Map();
   const op = dataOp(e.v);
+  const cols = (read) => read && (columnsOf.of(read) ?? columnsOf.named(read.table) ?? ofMongoose(read));
   const tied = (row, holder) => {
     if (!op) return true;
     const same = [...e.facts].filter((f) => f.t && f.eq);
     const read = row && dataOp(row);
-    const alone = read?.columns && !read.columns.some((c) => teamOf(c) || /\w(?:_id|Id)$/.test(c) && !OWN_ID.test(c));
+    const its = cols(read);
+    const alone = its && !its.some((c) => teamOf(c) || /\w(?:_id|Id)$/.test(c) && !OWN_ID.test(c) && !ELSEWHERES.test(c));
     // A user or a session may be in one team at a time, and the role is then of
     // that team. What user.membership holds is not the user's own.
-    const account = !read || (holder ? ACCOUNT.test(holder) : alone || !read.columns && ACCOUNT.test(read.table ?? ''));
-    if (account) return teamsIn(op, read?.columns).every(([, w]) => { const sent = sentIn(w); return !sent.size || !!find(w, isCaller) || same.some((f) => f.eq.some((q) => isCaller(q)) && f.eq.some((q) => find(q, fieldSent(sent)))); });
+    const account = !read || (holder ? ACCOUNT.test(holder) : alone || !its && ACCOUNT.test(read.table ?? ''));
+    if (account && read && !holder && !its) here.guessed ??= `whether the role kept in ${read.table} is of everything or of one team`;
+    if (account) return teamsIn(op, its).every(([, w]) => { const sent = sentIn(w); return !sent.size || !!find(w, isCaller) || same.some((f) => f.eq.some((q) => isCaller(q)) && f.eq.some((q) => find(q, fieldSent(sent)))); });
     const theirs = (v) => !!find(v, (w) => w.k === 'x' && !w.call && readFrom(w, row) && w !== row && /id$/i.test(w.name ?? '') && !OWN_ID.test(w.name), () => false);
     const by = filters(read).flatMap((v) => (settled(v).k === 'arr' ? settled(v).items : [v]));
     const asked = new Set();
@@ -292,11 +370,11 @@ function inPlace(e) {
     // { crewId: body.crewId } beside a crew that was looked up by the path.
     const columns = new Set(heldOn(read, fieldSent(asked)).map((c) => c.replace(/_/g, '').toLowerCase()));
     const plain = (k) => k.replace(/_/g, '').toLowerCase();
-    const named = columnsIn(op).filter(([k]) => /\w(?:_id|Id)$/.test(k) && !OWN_ID.test(k) && (columns.has(plain(k)) || teamOf(k) || !!read.columns?.some((c) => plain(c) === plain(k))));
+    const named = pairsIn(op).filter(([k]) => /\w(?:_id|Id)$/.test(k) && !OWN_ID.test(k) && (columns.has(plain(k)) || teamOf(k) || !!its?.some((c) => plain(c) === plain(k))));
     const ofIt = (v) => theirs(v) || asked.size > 0 && !!find(v, fieldSent(asked), () => false);
     return named.every(([, w]) => ofIt(w)) && uses.some(ofIt);
   };
-  return (role) => alts(settled(role)).filter((a) => a.v.k !== 'c').every(({ v }) => {
+  const here = (role) => alts(settled(role)).filter((a) => a.v.k !== 'c').every(({ v }) => {
     const from = rowOf(v) ? v : find(v, ROLE_IN);
     const row = from && rowOf(from);
     const by = from?.recv;
@@ -306,6 +384,9 @@ function inPlace(e) {
     if (!kept.has(holder)) kept.set(holder, tied(row, holder));
     return kept.get(holder);
   });
+  here.guessed = null;
+  here.columns = cols;
+  return here;
 }
 // { orgId: me.orgId, userId: body.userId }: a colleague put on a rota. An
 // ownerId or authorId says that they did it.
@@ -313,8 +394,9 @@ const COLLEAGUE = /^(?:user|member|account|customer)_?id$/i;
 const inTheirOrg = (row) => { const o = settled(row); return o.k === 'obj' && [...o.props].some(([k, w]) => /(?:org|organi[sz]ation|team|tenant|workspace|company)_?id$/i.test(k) && !!find(w, isCaller) && !find(w, (q) => ['body', 'query', 'param'].includes(q.src?.in) && !q.verified)); };
 const WITHIN = 'the row stays in an organization of the caller\'s, and whether its members may name one another could not be told';
 const ELSEWHERE = 'only an owner or an administrator gets here, and whether that is of the team that is written to could not be told';
-function judge(r, report, unknown) {
+function judge(r, report, unknown, columnsOf, random) {
   let unsure = null;
+  const keeps = (q, path) => { const column = path.at(-1) ?? ''; return (declared(q, columnsOf.of(q), column).random || !!random.get(tableName(q?.table))?.has(bare(column))) && keepsSecret(q?.table, column); };
   for (const { e, op } of operations(r.trace)) {
     const pays = !op && (/^(?:create|update|confirm|capture)$/.test(e.v.name ?? '') && (PAYING.test(chain(e.v).map((l) => l.name).join('.')) || PROVIDER.test(specOf(e.v) ?? ''))
       || /^create(?:Checkout|Payment|Order|Charge|Session)\w*$/.test(e.v.name ?? '') && PROVIDER.test(specOf(e.v) ?? '')
@@ -322,13 +404,19 @@ function judge(r, report, unknown) {
     // Every field of a body its sender signed is the sender's word.
     const signed = [...e.facts].filter(signedBy).map(signedOver);
     if (signed.some((over) => !over)) continue;
-    if (!(op?.write || pays) || adminAt(e.facts) && (!op || adminHere(e.facts, inPlace(e)))) continue;
-    // A price list is the seller's to write.
-    if (pays && /^(?:prices|products|plans)$/.test(chain(e.v).at(-2)?.name ?? '')) continue;
+    const here = inPlace(e, columnsOf);
+    if (!(op?.write || pays)) continue;
+    const runs = adminAt(e.facts) && (!op || adminHere(e.facts, here));
+    if (runs && !here.guessed) continue;
     const about = unpushed(`${r.path} ${op?.table ?? ''} ${pays ? words(e.v.args ?? []) : ''}`, op).replace(UNPAID, '').trim();
     const paying = pays || PAYING.test(unpushed(`${r.path} ${op.table ?? ''} ${op.call === 'rpc' ? words(op.given) : ''}`, op).replace(UNPAID, ''));
-    const found = (pays ? chain(e.v).flatMap((l) => l.args ?? []) : op.rows).flatMap((v) => derivedIn(v, e, paying, about)).filter((q) => !signed.some((over) => over.has(`${q.v.src?.in}:${[...q.v.src?.path ?? []].join('.')}`)));
-    if (!found.length) continue;
+    const all = (pays ? chain(e.v).flatMap((l) => l.args ?? []) : op.rows).flatMap((v) => derivedIn(v, e, paying, about, here, keeps)).filter((q) => !signed.some((over) => over.has(`${q.v.src?.in}:${[...q.v.src?.path ?? []].join('.')}`)));
+    const found = all.filter((q) => !q.trust);
+    if (!all.length) continue;
+    if (runs) { unknown(`${here.guessed} could not be told`); continue; }
+    // A price list is the seller's to write, where it is one.
+    if (pays && /^(?:prices|products|plans)$/.test(chain(e.v).at(-2)?.name ?? '')) { unknown('whether only a seller writes that price list could not be told'); continue; }
+    if (!found.length) { unknown(all[0].trust); continue; }
     if (found.every((q) => q.unread)) { unknown('the schema that checks its body could not be read'); continue; }
     if (found.every((q) => q.elsewhere)) { unknown(ELSEWHERE); continue; }
     const says = [...e.facts].find(saysSigned);
@@ -405,8 +493,9 @@ export function run(root) {
       report({ ...r, file }, fields, locations);
     }
   });
+  const columns = columnsIn(root, []);
   const meta = { rule: 'INP-03', strength: 'MUST', cwe: ['CWE-602', 'CWE-639'], asvs: ['v5.0.0-2.2.2', 'v5.0.0-8.3.1'], top10: ['A06:2025', 'A01:2025'] };
-  findings.push(...judgeApps(root, CHECK, meta, 'whether a price, total or owner the client sends is trusted', (r, unknown) => { const { found, judged: any } = judge(r, report, unknown); if (any) judged++; return found; }));
+  findings.push(...judgeApps(root, CHECK, meta, 'whether a price, total or owner the client sends is trusted', (r, unknown) => { const { found, judged: any } = judge(r, report, unknown, columns(r.file), randomlyFilled(root)); if (any) judged++; return found; }));
   findings.push(...notReadFindings(root, CHECK, meta, 'whether its routes trust a price, total or owner the client sends'));
   return { findings, run: { judged, notes }, incomplete: gaps };
 }

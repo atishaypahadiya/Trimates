@@ -3596,7 +3596,7 @@ export default app;
 @@ file src/db.ts
 import knex from 'knex';
 export const db = knex({ client: 'pg', connection: process.env.DATABASE_URL });
-@@ app h-mongoose-403-not-sent | object-ownership, not judged
+@@ app h-mongoose-403-not-sent | object-ownership, by hand
 @@ file package.json
 {
   "name": "h-mongoose-403-not-sent",
@@ -3626,7 +3626,7 @@ app.delete<{ Params: { id: string } }>('/orders/:id', async (request, reply) => 
 });
 export default app;
 @@ file src/order.model.ts = ga9
-@@ app h-mongoose-objectid-eq | object-ownership, not judged
+@@ app h-mongoose-objectid-eq | object-ownership, by hand
 @@ file package.json
 {
   "name": "h-mongoose-objectid-eq",
@@ -3686,7 +3686,7 @@ app.delete<{ Params: { id: string } }>('/orders/:id', async (request, reply) => 
 });
 export default app;
 @@ file src/order.model.ts = ga9
-@@ app h-mongoose-warn-only | object-ownership, not judged
+@@ app h-mongoose-warn-only | object-ownership, by hand
 @@ file package.json
 {
   "name": "h-mongoose-warn-only",

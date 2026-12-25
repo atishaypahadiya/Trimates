@@ -655,7 +655,7 @@ export const boats = sqliteTable('boats', { id: text('id').primaryKey(), crewId:
 export const repairs = sqliteTable('repairs', { id: text('id').primaryKey(), boatId: text('boat_id').notNull(), userId: text('user_id').notNull(), notes: text('notes') })
 export const recipes = sqliteTable('recipes', { id: text('id').primaryKey(), userId: text('user_id').notNull(), title: text('title').notNull(), likeCount: integer('like_count').notNull().default(0), stock: integer('stock').notNull().default(0), shared: integer('shared', { mode: 'boolean' }).notNull().default(false) })
 export const recipeLikes = sqliteTable('recipe_likes', { id: text('id').primaryKey(), recipeId: text('recipe_id').notNull(), userId: text('user_id').notNull() })
-export const letters = sqliteTable('letters', { id: text('id').primaryKey(), userId: text('user_id').notNull(), text: text('text').notNull(), shareToken: text('share_token').notNull() })
+export const letters = sqliteTable('letters', { id: text('id').primaryKey(), userId: text('user_id').notNull(), text: text('text').notNull(), shareToken: text('share_token').notNull().$defaultFn(() => crypto.randomUUID()) })
 export const plans = sqliteTable('plans', { id: text('id').primaryKey(), userId: text('user_id').notNull(), step: integer('step').notNull(), role: text('role'), data: text('data', { mode: 'json' }) })
 export const follows = sqliteTable('follows', { id: text('id').primaryKey(), followerId: text('follower_id').notNull(), followedId: text('followed_id').notNull() })
 export const devices = sqliteTable('devices', { id: text('id').primaryKey(), userId: text('user_id').notNull() })
@@ -664,7 +664,7 @@ export const passkeys = sqliteTable('passkeys', { id: text('id').primaryKey(), u
 export const crewKeys = sqliteTable('crew_keys', { id: text('id').primaryKey(), orgId: text('org_id').notNull(), prefix: text('prefix').notNull(), hash: text('hash').notNull(), siteId: text('site_id') })
 export const visits = sqliteTable('visits', { id: text('id').primaryKey(), siteId: text('site_id'), userId: text('user_id'), page: text('page') })
 export const sailors = sqliteTable('sailors', { id: text('id').primaryKey(), orgId: text('org_id').notNull(), name: text('name').notNull(), userId: text('user_id') })
-export const resetCodes = sqliteTable('reset_codes', { id: text('id').primaryKey(), userId: text('user_id').notNull(), resetToken: text('reset_token').notNull(), expiresAt: integer('expires_at').notNull() })
+export const resetCodes = sqliteTable('reset_codes', { id: text('id').primaryKey(), userId: text('user_id').notNull(), resetToken: text('reset_token').notNull().$defaultFn(() => crypto.randomUUID()), expiresAt: integer('expires_at').notNull() })
 @@ shared schema.prisma
 datasource db {
   provider = "postgresql"
@@ -698,7 +698,7 @@ model Guest {
   id          String @id @default(cuid())
   sheetId     String
   sheet       Sheet  @relation(fields: [sheetId], references: [id])
-  accessToken String @unique
+  accessToken String @unique @default(uuid())
 }
 @@ app s-letter-by-share-token | silent, read
 @@ file package.json = hono-drizzle
@@ -859,7 +859,7 @@ app.get('/crews/:crewId/repairs/:id', signedIn, async (c) => {
   return c.json({ notes: repair.notes })
 })
 export default app
-@@ app s-like-counted | silent, read
+@@ app s-like-counted | object-ownership, not judged
 @@ file package.json = hono-drizzle
 @@ file src/tables.ts = tables
 @@ file src/index.ts
@@ -1099,6 +1099,30 @@ app.patch('/plans', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }), asyn
 })
 export default app
 @@ app s-password-set-with-a-mailed-code | silent, read
+@@ file package.json = hono-drizzle
+@@ file src/tables.ts = tables
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { drizzle } from 'drizzle-orm/d1'
+import { and, eq, sql } from 'drizzle-orm'
+import { z } from 'zod'
+import * as t from './tables'
+type Env = { Bindings: { DB: D1Database; JWT_SECRET: string; SYNC_KEY: string }; Variables: { jwtPayload: { sub: string } } }
+const app = new Hono<Env>()
+const signedIn = (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next)
+const input = z.object({ resetToken: z.string().length(64) })
+app.get('/codes', signedIn, async (c) => c.json(await drizzle(c.env.DB).select({ expiresAt: t.resetCodes.expiresAt }).from(t.resetCodes).where(eq(t.resetCodes.userId, c.get('jwtPayload').sub)).limit(5)))
+app.post('/codes/use', async (c) => {
+  const { resetToken } = input.parse(await c.req.json())
+  const db = drizzle(c.env.DB)
+  const [code] = await db.select().from(t.resetCodes).where(eq(t.resetCodes.resetToken, resetToken)).limit(1)
+  if (!code || code.expiresAt < Date.now()) return c.json({ error: 'Too late' }, 400)
+  await db.delete(t.resetCodes).where(eq(t.resetCodes.resetToken, resetToken))
+  return c.json({ ok: true })
+})
+export default app
+@@ app m-password-set-with-a-code-kept-as-its-id | object-ownership, not judged
 @@ file package.json = hono-drizzle
 @@ file src/tables.ts = tables
 @@ file src/index.ts
@@ -1387,7 +1411,7 @@ app.post('/login/code', async (c) => {
   return c.json({ ok: true })
 })
 export default app
-@@ app s-owner-put-in-a-link | silent, read
+@@ app s-owner-put-in-a-link | client-derived-value, not judged
 @@ file package.json = hono-drizzle
 @@ file src/tables.ts = tables
 @@ file src/index.ts
@@ -2097,7 +2121,7 @@ app.post('/subscriptions/end', signedIn, async (c) => {
   return c.json({ ok: true })
 })
 export default app
-@@ app s-stay-that-is-over | silent, read
+@@ app s-stay-that-is-over | flow-order, not judged
 @@ file package.json = hono-drizzle
 @@ file src/index.ts
 import { Hono } from 'hono'

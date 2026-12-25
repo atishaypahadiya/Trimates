@@ -21,6 +21,8 @@ const READS = /^(?:[\w-]+[:.])*(?:read|view|list)(?:[:.][\w-]+)*$/i;
 
 const worst = (list) => (list.includes('more') ? 'more' : list.includes('unknown') ? 'unknown' : 'plain');
 const ofText = (s, flag) => (flag && /^(?:true|yes|y|1|on)$/i.test(s) ? 'more' : flag && /^(?:false|no|n|0|off)$/i.test(s) || PLAIN.test(s) ? 'plain' : MORE.test(s.replace(/_/g, ' ')) ? 'more' : READS.test(s) ? 'plain' : 'unknown');
+// The same of one word for a role.
+export const powerOf = (s) => ofText(s, false);
 // 'plain', 'more' or 'unknown', whatever way the value was made.
 function weighed(v, flag, ask, depth = 0) {
   const all = alts(settled(v));
