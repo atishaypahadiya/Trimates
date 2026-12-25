@@ -2273,3 +2273,83 @@ app.post('/looms/new', async (c) => {
   return c.json({ id: loom.id }, 201)
 })
 export default app
+@@ app keeps-the-count-it-read | costly-unlimited, not judged
+@@ file package.json
+{"name": "keeps-the-count-it-read", "type": "module", "dependencies": {"hono": "4.13.28", "openai": "4.70.0"}}
+@@ file wrangler.toml
+name = "glazes"
+main = "src/index.ts"
+@@ file src/index.ts
+import { Hono } from 'hono'
+import OpenAI from 'openai'
+const app = new Hono<{ Bindings: { COUNTS: KVNamespace, OPENAI_API_KEY: string } }>()
+app.use('*', async (c, next) => {
+  const key = `tries:${c.req.header('cf-connecting-ip') ?? 'nobody'}`
+  const seen = await c.env.COUNTS.get(key)
+  let count = seen ? parseInt(seen, 10) : 0
+  if (count >= 20) return c.json({ error: 'Too many' }, 429)
+  await c.env.COUNTS.put(key, String(count++), { expirationTtl: 60 })
+  await next()
+})
+app.post('/glazes/name', async (c) => {
+  const { colour } = await c.req.json()
+  const said = await new OpenAI({ apiKey: c.env.OPENAI_API_KEY }).chat.completions.create({ model: 'gpt-4o-mini', max_tokens: 40, messages: [{ role: 'user', content: String(colour).slice(0, 80) }] })
+  return c.json({ name: said.choices[0].message.content })
+})
+export default app
+@@ app keeps-one-more-than-it-read | silent, costly-unlimited, read
+@@ file package.json
+{"name": "keeps-one-more-than-it-read", "type": "module", "dependencies": {"hono": "4.13.28", "openai": "4.70.0"}}
+@@ file wrangler.toml
+name = "glazes"
+main = "src/index.ts"
+@@ file src/index.ts
+import { Hono } from 'hono'
+import OpenAI from 'openai'
+const app = new Hono<{ Bindings: { COUNTS: KVNamespace, OPENAI_API_KEY: string } }>()
+app.use('*', async (c, next) => {
+  const key = `tries:${c.req.header('cf-connecting-ip') ?? 'nobody'}`
+  const seen = await c.env.COUNTS.get(key)
+  let count = seen ? parseInt(seen, 10) : 0
+  if (count >= 20) return c.json({ error: 'Too many' }, 429)
+  await c.env.COUNTS.put(key, String(count + 1), { expirationTtl: 60 })
+  await next()
+})
+app.post('/glazes/name', async (c) => {
+  const { colour } = await c.req.json()
+  const said = await new OpenAI({ apiKey: c.env.OPENAI_API_KEY }).chat.completions.create({ model: 'gpt-4o-mini', max_tokens: 40, messages: [{ role: 'user', content: String(colour).slice(0, 80) }] })
+  return c.json({ name: said.choices[0].message.content })
+})
+export default app
+@@ app counts-by-the-whole-address-asked-for | limiter-spoofable-key
+@@ file package.json
+{"name": "counts-by-the-whole-address-asked-for", "type": "module", "dependencies": {"fastify": "5.12.10", "rate-limiter-flexible": "5.0.0", "pg": "8.13.0"}}
+@@ file src/index.js
+import Fastify from 'fastify'
+import { Pool } from 'pg'
+import { RateLimiterMemory } from 'rate-limiter-flexible'
+const db = new Pool()
+const app = Fastify()
+const reads = new RateLimiterMemory({ points: 30, duration: 60 })
+app.get('/kilns/summary', async (request, reply) => {
+  try { await reads.consume(`${request.ip}:${request.url}`) } catch { return reply.code(429).send({ error: 'Too many' }) }
+  const { rows } = await db.query('SELECT id, name FROM kilns ORDER BY name LIMIT 50')
+  return rows
+})
+app.listen({ port: 3000 })
+@@ app counts-by-the-route-asked-for | silent, limiter-spoofable-key, read
+@@ file package.json
+{"name": "counts-by-the-route-asked-for", "type": "module", "dependencies": {"fastify": "5.12.10", "rate-limiter-flexible": "5.0.0", "pg": "8.13.0"}}
+@@ file src/index.js
+import Fastify from 'fastify'
+import { Pool } from 'pg'
+import { RateLimiterMemory } from 'rate-limiter-flexible'
+const db = new Pool()
+const app = Fastify()
+const reads = new RateLimiterMemory({ points: 30, duration: 60 })
+app.get('/kilns/summary', async (request, reply) => {
+  try { await reads.consume(`${request.ip}:${request.routeOptions.url}`) } catch { return reply.code(429).send({ error: 'Too many' }) }
+  const { rows } = await db.query('SELECT id, name FROM kilns ORDER BY name LIMIT 50')
+  return rows
+})
+app.listen({ port: 3000 })

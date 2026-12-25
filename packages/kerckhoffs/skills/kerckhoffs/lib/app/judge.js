@@ -1344,7 +1344,9 @@ function starves(w, trace, whole, most) {
   const adds = trace.events.filter((e) => e.type === 'call' && ADDS.test(e.v.name ?? '') && chain(e.v).length > 1 && (store(e.v) === store(w) || !!top.v.ext && chain(e.v)[0].v.ext?.spec === top.v.ext.spec));
   if (!adds.length) return 'never';
   // put('n', n), as it was read.
-  if (adds.every((e) => /^(?:put|set)$/.test(e.v.name ?? '') && e.v.args?.length === 2 && sameAs(e.v.args[1], w))) return 'never';
+  // put(key, String(count++), { expirationTtl: 60 }) keeps what count was before.
+  const unraised = (v) => !!v && !!find(v, (q) => q === w) && !find(v, (q) => q !== w && (!!q.op || ['obj', 'arr'].includes(q.k) || !!q.call && !/^(?:String|Number|parseInt|parseFloat|toString)$/.test(q.name ?? '')), (q) => q === w);
+  if (adds.every((e) => /^(?:put|set)$/.test(e.v.name ?? '') && (e.v.args?.length === 2 && sameAs(e.v.args[1], w) || unraised(e.v.args?.[1])))) return 'never';
   // put(key, '1') where ten are allowed: it never gets there.
   if (typeof most === 'number' && adds.every((e) => /^(?:put|set|setex)$/.test(e.v.name ?? '') && ((q) => q?.k === 'c' && q.v !== '' && Number(q.v) < most)(settled(e.v.args?.[e.v.name === 'setex' ? 2 : 1] ?? con0)))) return 'idle';
   // Read as ratelimit:<ip> and added to as rate-limit:<ip>.

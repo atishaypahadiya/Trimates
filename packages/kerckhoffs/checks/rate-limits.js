@@ -895,7 +895,7 @@ function spoofable(key, { secret = false, row = false, cloudflare, sets = () => 
   let held = [...facts];
   let sure = known;
   const whole = !(key.k === 'tpl' && key.parts.filter((p) => typeof p !== 'string').length > 1) && key.k !== 'arr';
-  const chosen = (w) => w.k === 'x' && !w.verified && !oneOf(w) && !(secret && w.src?.path.length && SECRET_NAME.test(w.src.path.at(-1))) && !(w.cred && sure) && !asks?.has(sentAs(w)) && (w.src?.in === 'url' && !w.src.path.length || looks && !!w.path || w.src?.in === 'header' && !(COOKIE.test(w.src.path[0] ?? '') && sure) && sets(w.src.path[0] ?? '') !== true
+  const chosen = (w) => w.k === 'x' && !w.verified && !oneOf(w) && !(secret && w.src?.path.length && SECRET_NAME.test(w.src.path.at(-1))) && !(w.cred && sure) && !asks?.has(sentAs(w)) && (w.src?.in === 'url' && (!w.src.path.length || w.src.path[0] === 'search') || looks && !!w.path || w.src?.in === 'header' && !(COOKIE.test(w.src.path[0] ?? '') && sure) && sets(w.src.path[0] ?? '') !== true
     || w.src?.in === 'cookie' && !sure && !w.signed
     // login:${kioskId}, where the account is found by the email.
     || w.src?.in === 'param' && known === false && !!asks?.size
