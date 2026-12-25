@@ -27,7 +27,7 @@ function stringMethod(ev, o, k) {
     const r = stringCall(e, o, k, args);
     if (!o.coded) return r;
     // What holds of a path as it was sent holds of it only as it was sent.
-    if (r.k === 'c' && r.v === true || k === 'indexOf' && r.k === 'c' && r.v >= 0) { e.encoded(at); return x({ name: k, recv: o, args, call: true, pure: true }); }
+    if (r.k === 'c' && r.v === true || (k === 'indexOf' || k === 'search') && r.k === 'c' && r.v >= 0) { e.encoded(at); return x({ name: k, recv: o, args, call: true, pure: true }); }
     return r.k === 'c' && typeof r.v === 'string' || r.k === 'tpl' ? { ...r, coded: true } : r.k === 'arr' ? { ...r, items: r.items.map((i) => (i.k === 'c' || i.k === 'tpl' ? { ...i, coded: true } : i)) } : r;
   });
 }
@@ -399,7 +399,7 @@ export function globals(ev) {
   g.set('isNaN', nat('isNaN', (e, [v]) => (v?.k === 'c' ? con(Number.isNaN(Number(v.v))) : x({ name: 'isNaN', args: v ? [v] : [], call: true, pure: true }))));
   const CODED = { encodeURIComponent, encodeURI, decodeURIComponent, decodeURI };
   // decodeURIComponent('%') throws, and is left as something not known.
-  const coded = (k, v) => { if (!CODED[k] || !isStr(v) || v.v.length > LONGEST) return null; try { return { ...con(CODED[k](v.v)), ...(v.coded ? { coded: true } : {}) }; } catch { return null; } };
+  const coded = (k, v) => { if (!CODED[k] || !isStr(v) || v.v.length > LONGEST) return null; try { return { ...con(CODED[k](v.v)), ...(v.coded && k.startsWith('encode') ? { coded: true } : {}) }; } catch { return null; } };
   for (const k of ['encodeURIComponent', 'encodeURI', 'decodeURIComponent', 'decodeURI', 'atob', 'btoa', 'structuredClone', 'escape', 'unescape']) g.set(k, nat(k, (e, [v]) => (v ? (k === 'structuredClone' ? cloned(e, settled(v)) : coded(k, settled(v)) ?? x({ name: k, conv: true, encoded: /^encode/.test(k), deps: [v] })) : UNDEF)));
   g.set('Symbol', { ...nat('Symbol', (e, [v]) => { const s = x({ name: `Symbol(${v?.v ?? ''})`, always: true }); s.symbol = `@@${idOf(s)}`; return s; }), props: new Map([['for', nat('for', (e, [v]) => x({ name: `Symbol(${v?.v ?? ''})`, always: true, symbol: `@@for ${v?.v}` }))]]) });
   g.set('NaN', con(NaN));
