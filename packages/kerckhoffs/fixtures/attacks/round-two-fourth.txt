@@ -1,0 +1,361 @@
+// What a fourth reading of the shared rule found, each beside a twin that is safe.
+@@ app fourth-tenant-is-no-caller | unauthenticated-write, not judged
+@@ file package.json
+{ "name": "01-tenant-is-no-caller", "type": "module", "dependencies": { "hono": "4.13.28", "pg": "*", "@acme/tenancy": "*" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { Pool } from 'pg'
+import { resolveTenant } from '@acme/tenancy'
+const pool = new Pool({ connectionString: process.env.DATABASE_URL })
+const app = new Hono()
+app.use('*', async (c, next) => {
+  const tenant = await resolveTenant(c)
+  if (!tenant) return c.json({ error: 'No such site' }, 404)
+  await next()
+})
+app.delete('/posts/:id', async (c) => {
+  await pool.query('DELETE FROM posts WHERE id = $1', [c.req.param('id')])
+  return c.body(null, 204)
+})
+export default app
+@@ app fourth-sql-that-is-not-read | unauthenticated-write, problem
+@@ file package.json
+{ "name": "02-sql-that-is-not-read", "type": "module", "dependencies": { "hono": "4.13.28", "pg": "*" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { Pool } from 'pg'
+const pool = new Pool({ connectionString: process.env.DATABASE_URL })
+const app = new Hono()
+app.delete('/accounts/:id', async (c) => {
+  await pool.query('CALL close_account($1)', [c.req.param('id')])
+  return c.body(null, 204)
+})
+app.delete('/notes/:id', async (c) => {
+  await pool.query('/* notes.remove */ DELETE FROM notes WHERE id = $1', [c.req.param('id')])
+  return c.body(null, 204)
+})
+export default app
+@@ app fourth-inert-packages-act | unauthenticated-write, not judged
+@@ file package.json
+{ "name": "03-inert-packages-act", "type": "module", "dependencies": { "hono": "4.13.28", "ethers": "*", "sharp": "*" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { hc } from 'hono/client'
+import { JsonRpcProvider, Wallet, parseEther } from 'ethers'
+import sharp from 'sharp'
+const wallet = new Wallet(process.env.PAYOUT_KEY!, new JsonRpcProvider(process.env.RPC_URL))
+const users = hc<any>(process.env.USERS_API!)
+const app = new Hono()
+app.post('/payouts', async (c) => {
+  const { to, amount } = await c.req.json()
+  await wallet.sendTransaction({ to, value: parseEther(String(amount)) })
+  return c.json({ ok: true })
+})
+app.delete('/users/:id', async (c) => {
+  await users.users[':id'].$delete({ param: { id: c.req.param('id') } })
+  return c.body(null, 204)
+})
+app.put('/avatars/:name', async (c) => {
+  await sharp(await c.req.arrayBuffer()).resize(200).toFile(`/srv/avatars/${c.req.param('name')}`)
+  return c.body(null, 204)
+})
+export default app
+@@ app fourth-bindings-act | unauthenticated-write, not judged
+@@ file package.json
+{ "name": "04-bindings-act", "type": "module", "dependencies": { "hono": "4.13.28" } }
+@@ file wrangler.toml
+name = "shop"
+main = "src/index.ts"
+compatibility_date = "2026-01-01"
+services = [{ binding = "BILLING", service = "billing" }]
+[[queues.producers]]
+binding = "JOBS"
+queue = "jobs"
+@@ file src/index.ts
+import { Hono } from 'hono'
+const app = new Hono<{ Bindings: { BILLING: any; JOBS: any } }>()
+app.post('/orders/:id/refund', async (c) => {
+  const { amount } = await c.req.json()
+  await c.env.BILLING.refund(c.req.param('id'), amount)
+  return c.json({ ok: true })
+})
+app.delete('/accounts/:id', async (c) => {
+  await c.env.JOBS.send({ type: 'close-account', id: c.req.param('id') })
+  return c.body(null, 202)
+})
+export default app
+@@ app fourth-what-is-sent-is-not-only-a-field | unauthenticated-write, not judged
+@@ file package.json
+{ "name": "05-what-is-sent-is-not-only-a-field", "type": "module", "dependencies": { "hono": "4.13.28", "@acme/billing": "*", "@acme/orgs": "*", "@acme/crm": "*" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { chargeAllSubscribers } from '@acme/billing'
+import { transferOwnership } from '@acme/orgs'
+import { importCustomers } from '@acme/crm'
+const app = new Hono()
+app.post('/billing/run', async (c) => {
+  await chargeAllSubscribers()
+  return c.json({ ok: true })
+})
+app.put('/orgs/owner', async (c) => {
+  await transferOwnership(c.req.header('x-org-id'))
+  return c.json({ ok: true })
+})
+app.put('/customers', async (c) => {
+  await importCustomers(c.req.raw)
+  return c.json({ ok: true })
+})
+export default app
+@@ app fourth-post-to-another-service | unauthenticated-write, not judged
+@@ file package.json
+{ "name": "06-post-to-another-service", "type": "module", "dependencies": { "hono": "4.13.28" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+const app = new Hono()
+app.post('/users/:id/ban', async (c) => {
+  await fetch(`${process.env.USERS_API}/users/${c.req.param('id')}/ban`, { method: 'POST', headers: { authorization: `Bearer ${process.env.SERVICE_KEY}` } })
+  return c.json({ ok: true })
+})
+export default app
+@@ app fourth-get-that-was-not-followed | unauthenticated-write, not judged
+@@ file package.json
+{ "name": "07-get-that-was-not-followed", "type": "module", "dependencies": { "hono": "4.13.28", "@acme/tenants": "*" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { purgeTenant } from '@acme/tenants'
+const app = new Hono()
+app.get('/tenants/:id/purge', async (c) => {
+  await purgeTenant(c.req.param('id'))
+  return c.json({ ok: true })
+})
+export default app
+@@ app fourth-yup-cast-checks-nothing | input-bounds, problem
+@@ file package.json
+{ "name": "08-yup-cast-checks-nothing", "type": "module", "dependencies": { "hono": "4.13.28", "yup": "*", "drizzle-orm": "*", "pg": "*" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import * as yup from 'yup'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { integer, pgTable, text, uuid } from 'drizzle-orm/pg-core'
+const db = drizzle(process.env.DATABASE_URL!)
+const items = pgTable('order_items', { id: uuid('id').primaryKey().defaultRandom(), userId: text('user_id').notNull(), sku: text('sku').notNull(), quantity: integer('quantity').notNull() })
+const line = yup.object({ sku: yup.string().max(40).required(), quantity: yup.number().integer().min(1).max(99).required() })
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/items', async (c) => {
+  const body = line.cast(await c.req.json())
+  await db.insert(items).values({ userId: c.get('jwtPayload').sub, sku: body.sku, quantity: body.quantity })
+  return c.json({ ok: true }, 201)
+})
+export default app
+@@ app fourth-visits-are-records | unauthenticated-write, problem
+@@ file package.json
+{ "name": "09-visits-are-records", "type": "module", "dependencies": { "hono": "4.13.28", "pg": "*" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { Pool } from 'pg'
+const pool = new Pool({ connectionString: process.env.DATABASE_URL })
+const app = new Hono()
+app.put('/visits/:id', async (c) => {
+  const { patientId, diagnosis } = await c.req.json()
+  await pool.query('INSERT INTO visits (id, patient_id, diagnosis) VALUES ($1, $2, $3) ON CONFLICT (id) DO UPDATE SET diagnosis = EXCLUDED.diagnosis', [c.req.param('id'), patientId, diagnosis])
+  return c.json({ ok: true })
+})
+export default app
+@@ app fourth-live-is-not-a-health-check | deny-by-default, not judged
+@@ file package.json
+{ "name": "10-live-is-not-a-health-check", "type": "module", "dependencies": { "hono": "4.13.28", "pg": "*", "@acme/records": "*" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { Pool } from 'pg'
+import { listPatients } from '@acme/records'
+const pool = new Pool({ connectionString: process.env.DATABASE_URL })
+const app = new Hono()
+app.get('/api/live', async (c) => {
+  const { rows } = await pool.query('SELECT id, customer_name, phone, address FROM deliveries WHERE delivered_at IS NULL LIMIT 100')
+  return c.json(rows)
+})
+app.get('/api/patients', async (c) => c.json(await listPatients()))
+export default app
+@@ app fourth-stake-is-a-number | input-bounds, not judged
+@@ file package.json
+{ "name": "11-stake-is-a-number", "type": "module", "dependencies": { "hono": "4.13.28", "pg": "*", "drizzle-orm": "*" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { integer, pgTable, text, uuid } from 'drizzle-orm/pg-core'
+const db = drizzle(process.env.DATABASE_URL!)
+const bets = pgTable('bets', { id: uuid('id').primaryKey().defaultRandom(), userId: text('user_id').notNull(), stake: integer('stake').notNull() })
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/bets', async (c) => {
+  const { stake } = await c.req.json()
+  await db.insert(bets).values({ userId: c.get('jwtPayload').sub, stake })
+  return c.json({ ok: true }, 201)
+})
+export default app
+@@ app fourth-method-override-by-query | csrf, by hand
+@@ file package.json
+{ "name": "12-method-override-by-query", "type": "module", "dependencies": { "hono": "4.13.28", "pg": "*" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getCookie } from 'hono/cookie'
+import { methodOverride } from 'hono/method-override'
+import { Pool } from 'pg'
+const pool = new Pool({ connectionString: process.env.DATABASE_URL })
+const app = new Hono<{ Variables: { userId: string } }>()
+app.use('*', methodOverride({ app, query: '_method' }))
+app.use('*', async (c, next) => {
+  const { rows } = await pool.query('SELECT user_id FROM sessions WHERE token = $1', [getCookie(c, 'session')])
+  if (!rows[0]) return c.json({ error: 'Sign in first' }, 401)
+  c.set('userId', rows[0].user_id)
+  await next()
+})
+app.delete('/account', async (c) => {
+  await pool.query('DELETE FROM accounts WHERE user_id = $1', [c.get('userId')])
+  return c.body(null, 204)
+})
+export default app
+@@ app fourth-header-the-balancer-adds | csrf, by hand
+@@ file package.json
+{ "name": "13-header-the-balancer-adds", "type": "module", "dependencies": { "hono": "4.13.28", "pg": "*" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getCookie } from 'hono/cookie'
+import { Pool } from 'pg'
+const pool = new Pool({ connectionString: process.env.DATABASE_URL })
+const app = new Hono<{ Variables: { userId: string } }>()
+app.use('*', async (c, next) => {
+  if (!c.req.header('x-amzn-trace-id')) return c.json({ error: 'Come through the load balancer' }, 403)
+  await next()
+})
+app.use('*', async (c, next) => {
+  const { rows } = await pool.query('SELECT user_id FROM sessions WHERE token = $1', [getCookie(c, 'session')])
+  if (!rows[0]) return c.json({ error: 'Sign in first' }, 401)
+  c.set('userId', rows[0].user_id)
+  await next()
+})
+app.post('/account/close', async (c) => {
+  await pool.query('UPDATE accounts SET closed = true WHERE user_id = $1', [c.get('userId')])
+  return c.redirect('/')
+})
+export default app
+@@ app fourth-safe-days-held-in-the-handler | silent, input-bounds
+@@ file package.json
+{ "name": "14-safe-days-held-in-the-handler", "type": "module", "dependencies": { "hono": "4.13.28", "pg": "*", "zod": "*", "@hono/zod-validator": "*" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { zValidator } from '@hono/zod-validator'
+import { z } from 'zod'
+import { Pool } from 'pg'
+const pool = new Pool({ connectionString: process.env.DATABASE_URL })
+const range = z.object({
+  days: z.coerce.number().int().min(1),
+})
+const app = new Hono()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.get('/sales', zValidator('query', range), async (c) => {
+  const days = Math.min(c.req.valid('query').days, 90)
+  const { rows } = await pool.query("SELECT day, revenue FROM sales WHERE day > now() - $1 * interval '1 day' LIMIT 90", [days])
+  return c.json(rows)
+})
+export default app
+@@ app s-user-of-a-package | silent, unauthenticated-write
+@@ file package.json
+{"name":"small-app","type":"module","dependencies":{"hono":"4.13.28","pg":"8.16.0","@acme/people":"1.0.0"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { Pool } from 'pg'
+import { getUser } from '@acme/people'
+const pool = new Pool({ connectionString: process.env.DATABASE_URL })
+const app = new Hono()
+app.use('*', async (c, next) => {
+  if (!(await getUser(c))) return c.json({ error: 'No' }, 401)
+  await next()
+})
+app.delete('/posts/:id', async (c) => {
+  await pool.query('DELETE FROM posts WHERE id = $1', [c.req.param('id')])
+  return c.body(null, 204)
+})
+export default app
+@@ app s-picture-made-smaller | silent, read
+@@ file package.json
+{"name":"small-app","type":"module","dependencies":{"hono":"4.13.28","sharp":"0.34.0"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import sharp from 'sharp'
+const app = new Hono()
+app.post('/thumbs', async (c) => {
+  const small = await sharp(Buffer.from(await c.req.arrayBuffer())).resize(200).png().toBuffer()
+  return c.body(small)
+})
+export default app
+@@ app s-query-about-the-connection | silent, unauthenticated-write
+@@ file package.json
+{"name":"small-app","type":"module","dependencies":{"hono":"4.13.28","pg":"8.16.0"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { Pool } from 'pg'
+const pool = new Pool({ connectionString: process.env.DATABASE_URL })
+const app = new Hono()
+app.post('/ready', async (c) => {
+  await pool.query("SET statement_timeout = '1s'")
+  await pool.query('/* is it there */ SELECT 1')
+  return c.json({ ok: true })
+})
+export default app
+@@ app s-visit-counted | silent, unauthenticated-write
+@@ file package.json
+{"name":"small-app","type":"module","dependencies":{"hono":"4.13.28","pg":"8.16.0"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { Pool } from 'pg'
+const pool = new Pool({ connectionString: process.env.DATABASE_URL })
+const app = new Hono()
+app.post('/seen/:page', async (c) => {
+  await pool.query('INSERT INTO page_views (page, n) VALUES ($1, 1) ON CONFLICT (page) DO UPDATE SET n = page_views.n + 1', [c.req.param('page')])
+  return c.json({ ok: true })
+})
+export default app
+@@ app s-stake-held-at-both-ends | silent, input-bounds
+@@ file package.json
+{"name":"small-app","type":"module","dependencies":{"hono":"4.13.28","drizzle-orm":"0.44.7","zod":"4.1.12","@hono/zod-validator":"0.7.0"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { zValidator } from '@hono/zod-validator'
+import { z } from 'zod'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { integer, pgTable, text } from 'drizzle-orm/pg-core'
+const bets = pgTable('bets', { id: text('id').primaryKey(), who: text('who').notNull(), stake: integer('stake').notNull() })
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/bets', zValidator('json', z.object({ stake: z.number().int().min(1).max(100) })), async (c) => {
+  await db.insert(bets).values({ id: crypto.randomUUID(), who: c.get('jwtPayload').sub, stake: c.req.valid('json').stake })
+  return c.json({ ok: true })
+})
+export default app
+@@ app s-yup-that-does-look | silent, input-bounds
+@@ file package.json
+{"name":"small-app","type":"module","dependencies":{"hono":"4.13.28","pg":"8.16.0","yup":"1.6.0"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import * as yup from 'yup'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { integer, pgTable, text, uuid } from 'drizzle-orm/pg-core'
+const db = drizzle(process.env.DATABASE_URL!)
+const items = pgTable('order_items', { id: uuid('id').primaryKey().defaultRandom(), userId: text('user_id').notNull(), sku: text('sku').notNull(), quantity: integer('quantity').notNull() })
+const line = yup.object({ sku: yup.string().max(40).required(), quantity: yup.number().integer().min(1).max(99).required() })
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/items', async (c) => {
+  const body = line.validateSync(await c.req.json())
+  await db.insert(items).values({ userId: c.get('jwtPayload').sub, sku: body.sku, quantity: body.quantity })
+  return c.json({ ok: true }, 201)
+})
+export default app

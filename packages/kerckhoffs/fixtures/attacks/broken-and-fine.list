@@ -14,3 +14,24 @@ error-detail s-response-schema | GET /stats | the response schema has no error, 
 error-detail h-side-effect-silent | DELETE /exports/:id | an answer of 204 has no body, so none can be sent with it
 error-detail s-side-effect-order | DELETE /projects/:id | an answer of 204 has no body, so none can be sent with it
 error-detail h-openapi-starter | GET /doc | what the function that adds the route gives back is not an answer
+deny-by-default fs-csrf-form | POST /session | it sets a cookie written in the code
+deny-by-default fs-csrf-field-only-logged | POST /session | it sets a cookie written in the code
+deny-by-default fs-csrf-multer | POST /session | it sets a cookie written in the code
+deny-by-default s-public-raw-url | GET /public/terms | it answers a version written in the code
+deny-by-default s-public-url-exact | GET /public/terms | it answers a version written in the code
+deny-by-default s-public-url-prefix | GET /status | it answers { ok: true }
+deny-by-default s-public-url-split | GET /public/terms | it answers a version written in the code
+deny-by-default h-csrf-token-from-cookie | GET /csrf | it hands out a CSRF token, which has to be open
+deny-by-default s-deny-after-public | GET /api/orders | it answers an empty list written in the code
+deny-by-default s-deny-after-public | GET /api/invoices | it answers an empty list written in the code
+deny-by-default s-then-import | GET /health | it answers what is written in the code
+deny-by-default s-side-effect-order | GET /version | it answers versions written in the code
+deny-by-default cut-guarded-delete-of-a-loop-read-once | GET /admin/jobs | it answers ok
+ssrf h-chain-old-mail | POST /contact/message | the second route of that path is never reached, so what is put in it never runs
+ssrf h-chain-twice | POST /contact/message | the second route of that path is never reached, so what is put in it never runs
+input-bounds h-chain-old-mail | POST /contact/message | the second route of that path is never reached, so what is put in it never runs
+input-bounds h-chain-twice | POST /contact/message | the second route of that path is never reached, so what is put in it never runs
+input-bounds speed-list-shared-by-two-routes | DELETE /admin/chores | the call was put in the PUT beside it, which only fills the list
+input-bounds speed-list-shared-by-two-routes | DELETE /chores | the call was put in the PUT beside it, which only fills the list
+deny-by-default h-login-hashed-with-pepper | POST /api/auth/login | the password is then compared as it was sent with the one kept, which still has to be known
+deny-by-default s-login-hashed-with-pepper | POST /api/auth/login | the password is then compared as it was sent with the one kept, which still has to be known

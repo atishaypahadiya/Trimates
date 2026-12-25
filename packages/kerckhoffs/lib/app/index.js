@@ -337,7 +337,7 @@ const fileOf = (model, node) => { for (const c of model.cores) for (const r of c
 // Runs something as if a module did.
 function outside(ev, web, mod, node, file, run) {
   const at = { stack: ev.stack, frames: ev.frames };
-  Object.assign(ev, { stack: [{ mod, node: mod.program }], frames: [{ returns: [], pushed: 0, mark: ev.trail.length }], steps: 0, facts: NONE, conds: [] });
+  Object.assign(ev, { stack: [{ mod, node: mod.program }], frames: [{ returns: [], mark: ev.trail.length }], steps: 0, facts: NONE, conds: [] });
   try { run(); } catch (e) {
     if (!(e instanceof Thrown)) web.lost({ why: e instanceof Spent ? e.why : `an error stopped its reading (${describe(e)})`, file, line: node.loc.start.line, column: 1, spent: true });
   }
@@ -846,7 +846,7 @@ function endpoint(e) {
 function start(ev) {
   if (!ev.builtAt) { loosen(ev); afresh(); }
   const t = { adds: ev.adds ??= adder(ev.root), then: [], kept: new Set(), weighed: [], events: [], lost: [], own: false, step: null, through: new Set(), gates: new Map(), passes: new Set(), handled: new Set(), threw: [], opaque: null, spent: null, at: now() };
-  Object.assign(ev, { trace: t, dirty: false, builtAt: ev.builtAt || now(), facts: NONE, conds: [], steps: 0, stack: [], frames: [{ returns: [], pushed: 0, mark: 0 }] });
+  Object.assign(ev, { trace: t, dirty: false, builtAt: ev.builtAt || now(), facts: NONE, conds: [], steps: 0, stack: [], frames: [{ returns: [], mark: 0 }] });
   ev.trail.length = 0;
   return t;
 }

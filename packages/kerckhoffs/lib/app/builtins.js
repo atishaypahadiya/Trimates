@@ -472,7 +472,7 @@ export function globals(ev) {
     ['stringify', nat('stringify', (e, [given], node) => ((v) => (v ? x({ name: 'JSON.stringify', conv: true, deps: [v], json: v }) : UNDEF))(given && asJson(e, given, node)))],
   ]));
   g.set('Math', obj([
-    ...['min', 'max'].map((k) => [k, nat(k, (e, args) => (args.every((a) => num(a) !== null) ? con(Math[k](...args.map((a) => a.v))) : x({ name: k, clamp: k, args, call: true, pure: true })))]),
+    ...['min', 'max'].map((k) => [k, nat(k, (e, args, node) => (args.every((a) => num(a) !== null) ? con(Math[k](...args.map((a) => a.v))) : x({ name: k, clamp: k, args, call: true, pure: true, wrote: node })))]),
     ...['floor', 'ceil', 'round', 'trunc', 'abs'].map((k) => [k, nat(k, (e, [v]) => (num(v) !== null ? con(Math[k](v.v)) : v ? x({ name: k, conv: k !== 'abs', abs: k === 'abs', deps: [v] }) : UNDEF))]),
     ['random', nat('random', () => x({ name: 'Math.random' }))], ['pow', nat('pow', (e, a) => derived('pow', a))], ['sqrt', nat('sqrt', (e, a) => derived('sqrt', a))],
   ]));

@@ -6,7 +6,7 @@
 // Usage: node scripts/app-test.js      exit 0 only when everything passes
 
 import { createHash } from 'node:crypto';
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseText } from '../lib/parse.js';
@@ -358,6 +358,61 @@ for (const [name, line] of [
   // Express with one of Fastify's plain libraries is no Fastify app.
   const busboy = build({ 'package.json': JSON.stringify({ dependencies: { express: '5.1.0', '@fastify/busboy': '3.2.0' } }), 'src/index.js': "import express from 'express'\nimport { Busboy } from '@fastify/busboy'\nconst app = express()\napp.post('/files', (req, res) => { req.pipe(new Busboy({ headers: req.headers })); res.end() })\napp.listen(3000)\n" });
   ok('frameworks: a library of Fastify\'s in an Express app makes no Fastify app', !busboy.used.length && !busboy.unread.length, JSON.stringify([busboy.used, busboy.unread]));
+}
+
+{
+  // The second of two methods of one name silently takes the first's place.
+  for (const f of readdirSync(join(ROOT, 'lib/app')).filter((n) => n.endsWith('.js'))) for (const [, name, body] of readFileSync(join(ROOT, 'lib/app', f), 'utf8').matchAll(/^(?:export )?class (\w+)[^\n]*\{\n([\s\S]*?)^\}/gm)) {
+    const all = [...body.matchAll(/^  (?:async |static |\*)*(\w+)\([^\n]*\) \{/gm)].map((m) => m[1]);
+    ok(`one method of each name: ${f} ${name}`, new Set(all).size === all.length, all.filter((n, q) => all.indexOf(n) !== q).join(', '));
+  }
+}
+
+{
+  // A guard in another package of the workspace, by every way a manifest or a
+  // tsconfig has of pointing at it. dist/ is never there: nothing was built.
+  const guard = "import { createMiddleware } from 'hono/factory'\nimport { verify } from 'hono/jwt'\nexport const guard = createMiddleware(async (c, next) => { await verify(c.req.header('authorization') ?? '', process.env.KEY!, 'HS256'); await next() })\n";
+  const space = (name, { kit = {}, at, spec = '@acme/kit/http', from = 'apps/api/src/index.ts', deps = { '@acme/kit': 'workspace:*' }, more = {}, found = at }) => {
+    const own = build({
+      'package.json': JSON.stringify({ name: 'root', private: true, workspaces: ['apps/*', 'packages/*'] }),
+      'apps/api/package.json': JSON.stringify({ name: '@acme/api', dependencies: { hono: '4.13.0', ...deps } }),
+      ...(kit && { 'packages/kit/package.json': JSON.stringify({ name: '@acme/kit', ...kit }) }),
+      [at]: guard,
+      [from]: `${H}import { guard } from '${spec}'\nconst app = new Hono()\napp.use(guard)\napp.get('/notes', (c) => c.json([]))\nexport default app\n`,
+      ...more,
+    });
+    const r = own.modules.resolve(from, spec);
+    ok(`workspace: ${name}`, (r.file ?? null) === found && (!found || authed(own, '/notes')), JSON.stringify([r, list(own)]));
+  };
+  const src = 'packages/kit/src/http.ts';
+  space('exports under a condition, each naming dist', { at: src, kit: { exports: { './http': { types: './dist/http.d.ts', import: './dist/http.js', require: './dist/http.cjs' } } } });
+  space('exports of .mjs alone', { at: src, kit: { exports: { './http': './dist/http.mjs' } } });
+  space('exports under another name than the file has', { at: 'packages/kit/src/server/guards.ts', kit: { exports: { './http': { import: { types: './dist/server/guards.d.mts', default: './dist/server/guards.mjs' } } } } });
+  space('a folder for each format', { at: 'packages/kit/src/server/guards.ts', kit: { exports: { './http': { import: './dist/esm/server/guards.js', require: './dist/cjs/server/guards.cjs' } } } });
+  space('a pattern', { at: 'packages/kit/src/http/guard.ts', spec: '@acme/kit/http/guard', kit: { exports: { './*': './dist/*.js' } } });
+  space('a pattern, for a file that is a folder with an index', { at: 'packages/kit/src/http/index.ts', kit: { exports: { './*': './dist/*.js' } } });
+  space('a folder written as one', { at: src, kit: { exports: { './': './src/' } } });
+  space('a list to try in turn', { at: 'packages/kit/src/http/index.ts', kit: { exports: { './*': ['./src/*.ts', './src/*/index.ts'] } } });
+  space('exports of source, dist only when published', { at: src, kit: { exports: { './http': './src/http.ts' }, publishConfig: { exports: { './http': './dist/http.js' } } } });
+  space('main in dist', { at: 'packages/kit/src/index.ts', spec: '@acme/kit', kit: { main: 'dist/index.js', types: 'dist/index.d.ts' } });
+  space('module as .mjs, with an outDir and a rootDir', { at: 'packages/kit/lib/main.ts', spec: '@acme/kit', kit: { module: './dist/main.mjs' }, more: { 'packages/kit/tsconfig.json': '{ "compilerOptions": { "outDir": "dist", "rootDir": "lib" } }' } });
+  space('an outDir of its own name', { at: 'packages/kit/code/http.ts', kit: { exports: { './http': './.made/http.js' } }, more: { 'packages/kit/tsconfig.json': '{ "compilerOptions": { "outDir": "./.made", "rootDir": "./code" } }' } });
+  space('an output folder that starts with a dot', { at: 'packages/kit/server/guards.ts', kit: { exports: { './http': './.dist/server/guards.js' } } });
+  space('typesVersions, where nothing is exported', { at: 'packages/kit/src/server/guards.ts', kit: { typesVersions: { '*': { http: ['./dist/server/guards.d.ts'] } } } });
+  // customConditions are the type checker's: what runs takes the default, where it is there.
+  const asks = { 'apps/api/tsconfig.json': '{ "compilerOptions": { "customConditions": ["@acme/source"] } }' };
+  space('a condition only the type checker asks for', { at: 'packages/kit/other/http.ts', kit: { exports: { './http': { '@acme/source': './src/http.ts', default: './other/http.ts' } } }, more: asks });
+  space('a condition of the source, where no build is there', { at: src, kit: { exports: { './http': { '@acme/source': './src/http.ts', default: './other/http.ts' } } }, more: asks });
+  space('a condition only the workspace knows', { at: 'packages/kit/code/http.ts', kit: { exports: { './http': { '@acme/source': './code/http.ts', default: './made/http.js' } } } });
+  space('paths of a tsconfig at the root, extended', { at: 'packages/kit/code/http.ts', kit: null, more: { 'tsconfig.base.json': '{ "compilerOptions": { "baseUrl": ".", "paths": { "@acme/kit/*": ["packages/kit/code/*"] } } }', 'apps/api/tsconfig.json': '{ "extends": "../../tsconfig.base.json" }' } });
+  space('paths from ${configDir}', { at: 'apps/api/src/own/http.ts', kit: null, spec: '~own/http', more: { 'tsconfig.base.json': '{ "compilerOptions": { "paths": { "~own/*": ["${configDir}/src/own/*"] } } }', 'apps/api/tsconfig.json': '{ "extends": "../../tsconfig.base.json" }' } });
+  space('a folder that an app\'s tsconfig takes in', { at: 'apps/api/src/http.ts', kit: null, spec: '@inner/http', from: 'extra/index.ts', more: { 'extra/package.json': '{ "dependencies": { "hono": "4.13.0" } }', 'apps/api/tsconfig.json': '{ "compilerOptions": { "baseUrl": ".", "paths": { "@inner/*": ["src/*"] } }, "include": ["src", "../../extra/**/*"] }' } });
+  space('a name given in the dependencies', { at: src, spec: 'kit/http', deps: { kit: 'workspace:@acme/kit@*' }, kit: { exports: { './http': './src/http.ts' } } });
+  space('a folder given in the dependencies', { at: src, spec: 'kit/http', deps: { kit: 'file:../../packages/kit' }, kit: { exports: { './http': './src/http.ts' } } });
+  // What cannot be found is said to be missing, never guessed at.
+  space('a subpath that nothing exports is missing', { at: src, spec: '@acme/kit/htpp', kit: { exports: { './http': './src/http.ts' } }, found: null });
+  const named = build({ 'package.json': JSON.stringify({ name: 'hono', dependencies: { hono: '4.13.0' } }), 'src/index.ts': `${H}const app = new Hono()\napp.get('/', (c) => c.text('ok'))\nexport default app\n` });
+  ok('workspace: an app named hono runs on hono, and is not it', named.routes.length === 1 && named.modules.resolve('src/index.ts', 'hono').ext === 'hono', String(named.routes.length));
 }
 
 {

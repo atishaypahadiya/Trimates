@@ -365,8 +365,8 @@ export const PACKAGES = {
     'hono/logger': 'logger', 'hono/compress': 'compress', 'hono/etag': 'etag', 'hono/cache': 'cache', 'hono/pretty-json': 'prettyJSON', 'hono/powered-by': 'poweredBy', 'hono/request-id': 'requestId',
     'hono/timing': 'timing', 'hono/timeout': 'timeout', 'hono/context-storage': 'contextStorage', 'hono/jsx-renderer': 'jsxRenderer', 'hono/language': 'languageDetector', 'hono/method-not-allowed': 'methodNotAllowed',
   }).map(([k, v]) => [k, { ...passes(v), '*': null }])),
-  // A form may name the method in a field: a POST from any page becomes a DELETE.
-  'hono/method-override': { methodOverride: ([o]) => guard('methodOverride', (ev, c, node) => (isConst(opt(ev, o, 'header'), undefined) && isConst(opt(ev, o, 'query'), undefined) ? [fact({ is: 'override', how: 'methodOverride()', node })] : [])), '*': null },
+  // A form may name the method in a field, or in the address it is sent to: a POST from any page becomes a DELETE.
+  'hono/method-override': { methodOverride: ([o]) => guard('methodOverride', (ev, c, node) => (isConst(opt(ev, o, 'header'), undefined) ? [fact({ is: 'override', how: 'methodOverride()', node })] : [])), '*': null },
   'hono/request-id': { ...leaves('requestId', 'requestId', sentId), '*': null },
   'hono/language': { ...leaves('languageDetector', 'language', () => x({ name: 'language', always: true })), '*': null },
   'hono/trailing-slash': passes('trimTrailingSlash', 'appendTrailingSlash'),
