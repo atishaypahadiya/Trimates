@@ -3,7 +3,7 @@ import { realpathSync } from 'node:fs';
 import { join, posix } from 'node:path';
 import { readGit } from '../tools/shell.js';
 import { type NodeMajor, nodeMajor } from './node-major.js';
-import { lockHosts, readOwn } from './recipe.js';
+import { lockHosts, readOwn, servicesIn } from './recipe.js';
 
 // Every app in a repository, from what is really in it: which folders serve something, and how each is installed,
 // built, started, and what it needs while it runs. The repository is untrusted and all of this goes into a VM.
@@ -613,6 +613,8 @@ function servicesOf(repo: Repo, dir: string, pkg: Pkg | undefined, owned: string
   // that talks to some database.
   const dbClient = usesPrisma || services.size > 0 || unsupported.size > 0 || has('drizzle-orm', 'knex', 'typeorm', 'sequelize', '@mikro-orm/core');
   for (let d: string | undefined = dir; d !== undefined; d = d === '' ? undefined : dirOf(d)) {
+    // Read as the start commands beside it are, from the folder as it is: a section just written counts.
+    for (const named of servicesIn(readOwn(join(repo.top, at(d, 'TRIMATES.md'))))) services.add(named);
     if (d !== dir && !dbClient) continue;
     for (const f of COMPOSE_FILES) {
       for (const m of (repo.read(at(d, f)) ?? '').matchAll(/^\s*image:\s*['"]?([\w./-]+)/gm)) {

@@ -189,6 +189,17 @@ describe('what Trimates will run', () => {
     expect(found.skipped.map((x) => x.why)).toContain('it installs with Bun, which Trimates does not run in the VM yet');
   });
 
+  it('runs the databases TRIMATES.md names under ## Services, as the VM tells a person to when it found none', () => {
+    const app = { 'package.json': pkg({ name: 'one', scripts: { start: 'node server.js' }, dependencies: { express: '^5' } }), 'package-lock.json': '{}', 'server.js': '' };
+    expect(only(findApps(repo(app), '', {})).services).toEqual([]);
+    expect(only(findApps(repo({ ...app, 'TRIMATES.md': '# Trimates\n\n## Services\n\n- postgres\n- `redis`\n- mongodb\n\n## Start command\n' }), '', {})).services).toEqual(['postgres', 'redis']);
+    expect(only(findApps(repo({ ...app, 'TRIMATES.md': '# Trimates\n\nWe use postgres.\n' }), '', {})).services).toEqual([]);
+    // Just written, not yet committed: it counts, as a start command there does.
+    const fresh = repo(app);
+    writeFileSync(join(fresh, 'TRIMATES.md'), '## Services\n\npostgres\n');
+    expect(only(findApps(fresh, '', {})).services).toEqual(['postgres']);
+  });
+
   it('asks for the Node the project names, the .nvmrc first, then engines, the app before its workspace root', () => {
     const app = { 'package.json': pkg({ name: 'one', scripts: { start: 'node server.js' }, dependencies: { express: '^5' } }), 'package-lock.json': '{}', 'server.js': '' };
     expect(only(findApps(repo(app), '', {})).node).toBeUndefined();

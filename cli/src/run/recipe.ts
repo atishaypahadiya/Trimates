@@ -143,6 +143,20 @@ export function guessRecipe(dir: string, start: string): AppRecipe {
 
 const HEADING = '## Start command';
 
+// The databases a person names under "## Services", one a line, as the VM's own advice tells them to: postgres
+// or redis, the two Trimates runs there. Anything else in the section is not read.
+export function servicesIn(text: string | undefined): ('postgres' | 'redis')[] {
+  const lines = (text ?? '').split('\n');
+  const at = lines.findIndex((l) => l.trim() === '## Services');
+  if (at < 0) return [];
+  const out = new Set<'postgres' | 'redis'>();
+  for (let i = at + 1; i < lines.length && !/^#{1,2} /.test(lines[i]!); i++) {
+    const word = /^\s*(?:[-*]\s+)?`?(postgres(?:ql)?|redis)`?\s*$/i.exec(lines[i]!)?.[1]?.toLowerCase();
+    if (word) out.add(word === 'redis' ? 'redis' : 'postgres');
+  }
+  return [...out];
+}
+
 // The section's first fenced block, its one line. Nothing outside the section is read as a command.
 export function startCommandIn(text: string): string | undefined {
   const lines = text.split('\n');
