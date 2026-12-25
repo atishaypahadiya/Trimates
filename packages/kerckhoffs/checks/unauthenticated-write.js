@@ -24,14 +24,22 @@ import { jsFiles, readJs, routesIn, authenticatedAt, middlewareOf, authMiddlewar
 import { closing, isName, isPunct, flat } from '../lib/js.js';
 import { perFile } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
-import { judgeApps, filters, writes, ownWrites, holdsOwnSecret, authAt, dataOp, place, find, factsIn, refusals, signUp, signUpOf } from '../lib/app/judge.js';
+import { judgeApps, filters, writes, ownWrites, holdsOwnSecret, authAt, dataOp, place, find, factsIn, shownBy, refusals, signUp, signUpOf } from '../lib/app/judge.js';
 import { isStr, reaches } from '../lib/app/values.js';
 import { apps } from '../lib/app/index.js';
 import { specOf } from '../lib/app/known.js';
 import { checked } from '../lib/extension.js';
 import { weigh } from '../lib/app/weigh.js';
+import { kept, quiet } from '../lib/app/quiet.js';
 
 export const CHECK = 'unauthenticated-write';
+export const REASONS = quiet(CHECK, {
+  'only-reads': { says: 'its method changes nothing', breaks: [] },
+  'changes-nothing': { says: 'it was followed to its end, and changes nothing', breaks: [] },
+  'caller-known': { says: 'a caller nobody knows is refused before the change', breaks: ['drop', 'from-request'] },
+  'signs-in': { says: 'the change is part of signing in: the route goes on to make the session', breaks: ['drop'] },
+  'ordinary-account': { says: 'it makes the caller an account that may do no more than any other', breaks: [] },
+});
 const WRITE_SQL = /^\s*(?:with\b[\s\S]*?\b)?(?:insert|update|delete|upsert|merge|truncate)\b/i;
 const WRITE_CALL = /^(?:insert|insertOne|insertMany|update|updateOne|updateMany|upsert|delete|deleteOne|deleteMany|remove|destroy|create|createMany)$/;
 const READS_SESSION = /^(?:sessionOf|getSession|getServerSession|getUser|currentUser|getCurrentUser|verifySession|readSession|getToken|getAuth|auth)$/;
@@ -84,16 +92,16 @@ const LOGS = /^(?:log|debug|info|warn|error|trace|child|capture\w*|track\w*)$/;
 // again: part of signing in, where the route goes on to make a session.
 const ONE_TIME = /(?:^|_)(?:challenges?|verifications?|nonces?|otps?|one_?times?|magic|(?:reset|login|verification)_?(?:codes?|tokens?|links?)|(?:oauth|auth)_?(?:states?|codes?))(?:_|$)/i;
 const words = (s) => s.replace(/([a-z\d])([A-Z])/g, '$1_$2');
-const signsIn = (events) => events.some((e) => (e.own || e.mine) && (e.type === 'cookie' ? !e.gone && SESSION.test(e.name?.v ?? '') && !NO_SESSION.test(e.name?.v ?? '') : e.type === 'call' && (/^sign(?:JWT|Token|Async)?$/i.test(e.v.name ?? '') || /^(?:insert|create|save|put|set)/i.test(dataOp(e.v)?.verb ?? '') && /sessions?$/i.test(dataOp(e.v).table ?? ''))));
+const signsIn = (events) => events.find((e) => (e.own || e.mine) && (e.type === 'cookie' ? !e.gone && SESSION.test(e.name?.v ?? '') && !NO_SESSION.test(e.name?.v ?? '') : e.type === 'call' && (/^sign(?:JWT|Token|Async)?$/i.test(e.v.name ?? '') || /^(?:insert|create|save|put|set)/i.test(dataOp(e.v)?.verb ?? '') && /sessions?$/i.test(dataOp(e.v).table ?? ''))));
 // A route's first write with the caller not known: { e, reads, decoded },
 // or { judged } when every write is behind a check.
-function judge(r, unknown, root) {
+function judge(r, unknown, root, on = REASONS.on(r, unknown)) {
   // A way in is open to anyone, and so must give no more than any account has.
   if (r.method === 'POST' && ENTRY.test(r.path ?? '')) {
     const made = signUpOf(r, []);
-    if (['raised', 'unclear'].includes(made?.kind)) { const auth = authAt(r.trace, made.e.facts, made.i); if (auth.maybe) unknown(auth.maybe); else if (!auth.ok) return { e: made.e, gives: made.kind, judged: true }; }
+    if (['raised', 'unclear'].includes(made?.kind)) { const auth = authAt(r.trace, made.e.facts, made.i); if (auth.maybe) on.unsure(auth.maybe); else if (!auth.ok) return on.hit({ e: made.e, gives: made.kind, judged: true }); }
   }
-  if (!['POST', 'PUT', 'PATCH', 'DELETE', 'ALL'].includes(r.method) || (r.method === 'POST' && ENTRY.test(r.path) && !OF_ONE.test(r.path))) return null;
+  if (!['POST', 'PUT', 'PATCH', 'DELETE', 'ALL'].includes(r.method)) { on.safe('only-reads', r); return null; }
   const { trace } = r;
   const known = (v) => isKnown(v) && !!find(v, ofCaller);
   // What the whole app does with a session before any handler (a cookie that
@@ -103,26 +111,39 @@ function judge(r, unknown, root) {
   const before = new Set([...(own[0]?.facts ?? [])].map((f) => f.key));
   const reads = own.some((e) => e.type === 'call' && !LOGS.test(e.v.name ?? '') && (dataOp(e.v) ? (e.v.args ?? []).some((a) => !!find(a, (w) => !!w.session)) : (e.v.args ?? []).some(known)))
     || own.some((e) => [...e.facts].some((f) => !before.has(f.key) && (f.eq ?? [f.v]).some((v) => v && known(v))));
-  if (r.method === 'POST' && (!reads || signUp(r, apps(root).routes.filter((q) => q.core === r.core)) === 'ordinary')) return null;
   // A hook that changes the row the path names, before anyone was asked.
   const early = writes(trace).filter(({ e, op }) => !e.own && !e.mine && /^(?:update|delete|remove)/i.test(op.verb) && !/\b(\w+)\s*=\s*\1\s*[+-]/i.test(op.sql ?? '') && filters(op).some((v) => find(v, (w) => w.src?.in === 'param')));
   const done = [...ownWrites(trace), ...early, ...trace.events.map((e, i) => ({ e, i, op: null })).filter(({ e }) => (e.own || e.mine) && e.type === 'call' && elsewhere(e.v))].sort((a, b) => a.i - b.i);
   // Named for a change, and its code is not in the project.
   const hidden = trace.events.map((e, i) => ({ e, i })).filter(({ e }) => e.type === 'call' && (e.v.missing && CHANGES.test(e.v.name ?? '') || OF_PACKAGE.test(e.v.name ?? '') && !!specOf(e.v) && !dataOp(e.v) && (e.v.args ?? []).some((a) => !!find(a, (w) => ['param', 'body', 'query'].includes(w.src?.in)))));
-  for (const { e, i, op } of done) {
-    if (op && /^(?:delete|update|remove|destroy|findOneAnd)/i.test(op.verb) && holdsOwnSecret(op)) continue;
-    if (op && ONE_TIME.test(words(op.table ?? '')) && signsIn(trace.events.slice(i + 1))) continue;
+  const wayIn = r.method === 'POST' && ENTRY.test(r.path) && !OF_ONE.test(r.path);
+  const makes = r.method === 'POST' && !!done.length && signUp(r, apps(root).routes.filter((q) => q.core === r.core)) === 'ordinary';
+  for (const { e, i, op } of on.each(done)) {
     const auth = authAt(trace, e.facts, i);
-    if (auth.maybe) { unknown(auth.maybe); continue; }
+    if (auth.ok) { on.safe('caller-known', shownBy(trace, auth)); continue; }
+    const session = op && (wayIn || ONE_TIME.test(words(op.table ?? ''))) && signsIn(trace.events.slice(i + 1));
+    if (session) {
+      const by = authAt(trace, session.facts, trace.events.indexOf(session));
+      if (by.ok) { on.safe('signs-in', shownBy(trace, by)); continue; }
+      if (makes) { on.safe('ordinary-account', e); continue; }
+      on.unsure(`it goes on to make a session at ${session.file}:${session.line}, and what proves who is signing in could not be told`);
+      continue;
+    }
+    if (makes) { on.safe('ordinary-account', e); continue; }
+    if (op && /^(?:delete|update|remove|destroy|findOneAnd)/i.test(op.verb) && holdsOwnSecret(op)) { on.unsure(`the change at ${e.file}:${e.line} is found by something the caller sends that is named like a secret: whether it is one could not be told`); continue; }
+    if (auth.maybe) { on.unsure(auth.maybe); continue; }
+    if (wayIn) { on.unsure(`its path says callers nobody knows yet come here, and what the change at ${e.file}:${e.line} is for could not be told`); continue; }
+    if (r.method === 'POST' && !reads) { on.unsure(`anyone may add with it, at ${e.file}:${e.line}, and no code on the way asks who is calling: whether that is meant could not be told`); continue; }
     // A guest's order, a like, a link shortened: something added, with the
     // session read for whoever has one and nobody refused for having none.
-    if (!auth.ok && reads && r.method === 'POST' && !auth.decoded && !trace.coded && !/^(?:update|delete|remove|destroy|truncate)/i.test(op?.verb ?? '') && !GRANTS.test(op?.table ?? '') && !refusals(trace).some((q) => [401, 403].includes(q.status))) { unknown(`it asks who is calling, and a caller it does not know still gets to the write at ${e.file}:${e.line}: whether that is meant could not be told`); continue; }
-    if (!auth.ok) return { e, reads, decoded: auth.decoded, judged: true };
+    if (reads && r.method === 'POST' && !auth.decoded && !trace.coded && !/^(?:update|delete|remove|destroy|truncate)/i.test(op?.verb ?? '') && !GRANTS.test(op?.table ?? '') && !refusals(trace).some((q) => [401, 403].includes(q.status))) { on.unsure(`it asks who is calling, and a caller it does not know still gets to the write at ${e.file}:${e.line}: whether that is meant could not be told`); continue; }
+    return on.hit({ e, reads, decoded: auth.decoded, judged: true });
   }
-  for (const { e, i } of hidden) if (!authAt(trace, e.facts, i).ok) unknown(`what ${e.v.name}() does (${e.file}:${e.line}) could not be followed`);
-  if (trace.opaque) unknown(trace.opaque);
+  for (const { e, i } of hidden) if (!authAt(trace, e.facts, i).ok) on.unsure(`what ${e.v.name}() does (${e.file}:${e.line}) could not be followed`);
+  if (trace.opaque) on.unsure(trace.opaque);
   // DELETE /merge, whose loop was not followed to its end: what it changes there was not seen.
-  if (trace.cut && trace.events.some((e, i) => (e.own || e.mine) && e.type === 'respond' && !(e.v.status?.k === 'c' && e.v.status.v >= 400) && ((a) => !a.ok && !a.maybe)(authAt(trace, e.facts, i)))) unknown(trace.cut);
+  if (trace.cut && trace.events.some((e, i) => (e.own || e.mine) && e.type === 'respond' && !(e.v.status?.k === 'c' && e.v.status.v >= 400) && ((a) => !a.ok && !a.maybe)(authAt(trace, e.facts, i)))) on.unsure(trace.cut);
+  if (!done.length) on.safe('changes-nothing', r);
   return { judged: done.length > 0 };
 }
 
@@ -189,8 +210,8 @@ export function run(root) {
     }
   });
   const meta = { rule: 'AUZ-02', strength: 'MUST', cwe: ['CWE-862', 'CWE-306'], asvs: ['v5.0.0-8.2.1'], top10: ['A01:2025', 'A07:2025'] };
-  findings.push(...judgeApps(root, CHECK, meta, 'whether they change data with no sign-in', (r, unknown) => {
-    const hit = judge(r, unknown, root);
+  findings.push(...judgeApps(root, CHECK, meta, 'whether they change data with no sign-in', (r, unknown, on) => {
+    const hit = judge(r, unknown, root, on);
     if (hit?.judged) judged++;
     if (!hit?.e) return false;
     const way = apps(root).spelled(r, (trace) => { let why = null; return judge({ ...r, trace }, (w) => { why ??= w; }, root)?.e ? true : why && !/ for this path /.test(why) ? undefined : false; });
@@ -202,7 +223,7 @@ export function run(root) {
       : hit.reads ? 'the handler reads the caller\'s credentials, and a request without them, or with ones that are not good, still gets to it' : 'nothing on the route authenticates the caller';
     report(r, hit.e, how, false, hit.e.file === r.file && hit.e.line === r.line ? [route] : [route, place(hit.e)], hit.gives);
     return true;
-  }));
+  }, null, REASONS));
   findings.push(...notReadFindings(root, CHECK, meta, 'which of its routes change data with no sign-in'));
-  return { findings, run: { judged, notes }, incomplete: gaps };
+  return { findings, run: { judged, notes, quiet: kept(apps(root), CHECK) }, incomplete: gaps };
 }

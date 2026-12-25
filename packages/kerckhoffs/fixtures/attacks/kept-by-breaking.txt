@@ -5978,7 +5978,7 @@ app.post('/me/close', openapiRequest('./openapi.yaml'), async (c) => {
 });
 
 export default app;
-@@ app m-body-cache-is-no-caller | silent, read
+@@ app m-body-cache-is-no-caller | silent
 @@ file package.json
 {"dependencies": {"hono": "4.13.28", "pg": "8.16.0", "@acme/spam": "1.0.0"}}
 @@ file src/index.js
