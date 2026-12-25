@@ -116,6 +116,8 @@ describe("the proving VM's settings", () => {
         { dir: 'packages/c', makes: 'dist/index.js', run: 'exit 3' },
         { dir: 'packages/b', makes: 'dist/index.js', run: 'echo again > dist/index.js' },
         { dir: 'packages/a', makes: 'dist/index.js', run: 'cat; mkdir dist && echo "$WORD" > dist/index.js' },
+        // The repository's root: its folder has no name.
+        { dir: '', makes: 'gen/client', run: 'mkdir -p gen/client && echo root > gen/client/a.js' },
       ],
     }));
     const script = `set -euo pipefail; R=${r}; WORK=${work}\nrecipe() { jq -r "$1" "$R"; }\napp_env() { printf 'WORD=two words\\0'; }\nas_app() { "$@"; }\ntimeout() { shift 2; "$@"; }\n${fn('example_settings')}\n${fn('build_siblings')}\nexample_settings\nbuild_siblings`;
@@ -123,7 +125,7 @@ describe("the proving VM's settings", () => {
     expect([done.status, done.stderr]).toEqual([0, 'guest: packages/c did not build\n']);
     expect([readFileSync(join(work, '.env'), 'utf8'), readFileSync(join(work, 'have.json'), 'utf8')]).toEqual(['', 'its own']);
     const has = (f: string) => readFileSync(join(work, f), 'utf8').trim();
-    expect([has('wrangler.toml'), has('have.json'), has('packages/b/dist/index.js'), has('packages/a/dist/index.js')]).toEqual(['name = "g"', 'its own', 'built', 'two words']);
+    expect([has('wrangler.toml'), has('have.json'), has('packages/b/dist/index.js'), has('packages/a/dist/index.js'), has('gen/client/a.js')]).toEqual(['name = "g"', 'its own', 'built', 'two words', 'root']);
     expect(existsSync('/nowhere/there')).toBe(false);
   });
 

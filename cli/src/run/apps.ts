@@ -60,7 +60,7 @@ const MAX_SOURCE_BYTES = 512 * 1024;
 const MAX_SKIPPED = 100;
 
 const SKIP_DIRS = new Set(['node_modules', 'dist', 'build', '.next', 'out', 'coverage', 'fixtures', '__fixtures__', 'test', 'tests', 'e2e', 'examples']);
-const ENV_EXAMPLES = ['.env.example', '.env.sample', '.env.template', '.env.local.example', '.env.development.example'];
+const ENV_EXAMPLES = ['.env.example', '.env.sample', '.env.template', '.env.local.example', '.env.development.example', '.env.local.template', '.env.dist', 'env.example', 'template.env', 'example.env', 'sample.env'];
 const DEV_VARS_EXAMPLE = '.dev.vars.example';
 // The order wrangler itself looks for them in.
 const WRANGLER_FILES = ['wrangler.json', 'wrangler.jsonc', 'wrangler.toml'];
@@ -94,16 +94,17 @@ const FRAMEWORKS: [string, (dep: string) => boolean][] = [
 ];
 const DEV_SERVER: Record<string, string> = { next: 'next dev', remix: 'remix vite:dev', 'react-router': 'react-router dev', astro: 'astro dev', nuxt: 'nuxi dev', sveltekit: 'vite dev', nest: 'nest start', vite: 'vite' };
 // A script that only compiles as files change serves nothing, however it is named.
-const WATCH_ONLY = /^\s*(?:tsc|tsup|rollup|babel|unbuild|microbundle|swc|esbuild(?!.*--serve)|webpack(?!\s+serve)|vite\s+build)\b/;
+const WATCH_ONLY = /^\s*(?:cross-env\s+)?(?:[A-Z_][A-Z0-9_]*=\S*\s+)*(?:tsc(?!-)|tsup|rollup|babel|unbuild|microbundle|swc|esbuild(?!.*--serve)|webpack(?!\s+serve)|vite\s+build|vp\s+pack)\b/;
 const HANDS_OFF = /(?:^|\s)(?:-w|--workspace|-F|--filter|-r|--recursive|--prefix)(?:[\s=]|$)|\b(?:turbo|nx|lerna)\s|\byarn\s+workspace\s|\bcd\s+\S/;
-const ELECTRON = /(?:^|[\s;&|])electron(?:-forge|-vite|mon)?(?=\s|$)/;
+const DESKTOP = /(?:^|[\s;&|])(?:electron(?:-forge|-vite|mon)?|tauri\s+dev)(?=\s|$)/;
 const KNOWN_HOSTS: Record<string, string> = { prisma: 'binaries.prisma.sh', '@prisma/client': 'binaries.prisma.sh' };
 
 type Pm = 'npm' | 'pnpm' | 'yarn' | 'bun';
+const LOCKS: [Pm, string[]][] = [['npm', ['package-lock.json', 'npm-shrinkwrap.json']], ['pnpm', ['pnpm-lock.yaml']], ['yarn', ['yarn.lock']], ['bun', ['bun.lock', 'bun.lockb']]];
 // linked: it depends on another package of its workspace by workspace:, which npm cannot install.
-type Pkg = { name?: string; scripts: Record<string, string>; deps: Set<string>; all: Set<string>; main?: string; workspaces?: string[]; packageManager?: string; engines?: string; prismaSeed: boolean; linked?: true; peers: Set<string>; entries: string[] };
+type Pkg = { name?: string; scripts: Record<string, string>; deps: Set<string>; all: Set<string>; main?: string; bins: string[]; workspaces?: string[]; packageManager?: string; engines?: string; prismaSeed: boolean; linked?: true; peers: Set<string>; entries: string[] };
 type Wrangler = { file: string; main?: string; assets?: string; pages: boolean; port?: number; vars: Set<string>; bindings: Set<string>; d1: { name: string; dir: string }[] };
-type Repo = { top: string; files: string[]; tracked: Set<string>; read: (rel: string) => string | undefined; load: (rels: string[]) => void; missed: () => boolean };
+type Repo = { top: string; files: string[]; tracked: Set<string>; read: (rel: string) => string | undefined; load: (rels: string[]) => void; missed: () => boolean; own: Set<string> };
 
 const dirOf = (f: string) => (posix.dirname(f) === '.' ? '' : posix.dirname(f));
 const inside = (path: string, dir: string) => dir === '' || path === dir || path.startsWith(`${dir}/`);
@@ -121,7 +122,7 @@ function openRepo(root: string, commit: string): Repo | undefined {
     const name = posix.basename(rel);
     return tracked.has(rel) && !(REAL_ENV.test(name) && !ENV_EXAMPLES.includes(name) && name !== DEV_VARS_EXAMPLE);
   };
-  return { top: from.top, files, tracked, read: (rel) => (mayRead(rel) ? from.read(rel) : undefined), load: (rels) => from.load(rels.filter(mayRead)), missed: from.missed };
+  return { top: from.top, files, tracked, read: (rel) => (mayRead(rel) ? from.read(rel) : undefined), load: (rels) => from.load(rels.filter(mayRead)), missed: from.missed, own: new Set() };
 }
 
 // A config file's lines, leaving out any too long to be a real one: each is then matched against patterns
@@ -158,6 +159,7 @@ function readPkg(text: string | undefined): Pkg | undefined {
     ...(Array.isArray(ws) ? { workspaces: ws.filter((w): w is string => typeof w === 'string').slice(0, 100) } : {}),
     ...(typeof j.packageManager === 'string' ? { packageManager: j.packageManager } : {}),
     ...(typeof obj(j.engines).node === 'string' ? { engines: obj(j.engines).node as string } : {}),
+    bins: (typeof j.bin === 'string' ? [j.bin] : Object.values(strings(j.bin))).slice(0, 50),
     peers: new Set(Object.keys(obj(j.peerDependencies))),
     entries: [j.main, j.module, ...exportsIn(j.exports)].filter((e): e is string => typeof e === 'string'),
     prismaSeed: typeof obj(j.prisma).seed === 'string',
@@ -478,7 +480,11 @@ export function madeUpValue(name: string, services: Service[]): string {
 const servedBy = (name: string, services: Service[]) => served(name.toUpperCase(), services) !== undefined;
 
 function envVar(name: string, example: string | undefined, from: string, services: Service[]): EnvVar {
-  const keep = example !== undefined && example !== '' && !SECRET.test(name) && PRINTABLE.test(example) && !servedBy(name, services);
+  const plain = /^(?:true|false|yes|no|on|off|\d{1,6})$/i.test(example ?? '') && !SECRET_ITSELF.test(name.toUpperCase());
+  const kind = /^(postgres(?:ql)?|rediss?|mysql|mariadb):\/\//i.exec(example ?? '')?.[1]!.toLowerCase();
+  const own = !kind ? undefined : kind.startsWith('postgres') ? served('POSTGRES_URL', services) : kind.startsWith('redis') ? served('REDIS_URL', services) : served('MYSQL_URL', services);
+  if (own !== undefined) return { name, value: own, from };
+  const keep = example !== undefined && example !== '' && (plain || !SECRET.test(name)) && PRINTABLE.test(example) && !servedBy(name, services);
   return { name, value: keep ? example : madeUpValue(name, services), from };
 }
 
@@ -573,10 +579,32 @@ function dockerStart(text: string): { line: string; which: string } | undefined 
   return cmd === undefined ? undefined : { line: line(cmd), which: 'CMD' };
 }
 
+// The project's own build scripts an image runs before its command, in order.
+function dockerBuilds(text: string, scripts: Record<string, string>): string[] {
+  const out: string[] = [];
+  for (const raw of shortLines(text.replace(/\\\r?\n/g, ' ')).slice(0, 2000)) {
+    if (!/^\s*RUN\s/i.test(raw)) continue;
+    for (const m of raw.matchAll(/\b(?:npm run|pnpm(?: run)?|yarn(?: run)?|bun run)\s+([\w:.-]{1,60})/g)) {
+      const name = m[1]!;
+      if (/build|compile|generate/.test(name) && scripts[name] !== undefined && !UNSAFE.test(scripts[name]!) && !out.includes(name) && out.length < 5) out.push(name);
+    }
+  }
+  return out;
+}
+
 export const PLAIN_FOLDER = /^(?=.{1,120}$)[A-Za-z0-9._@-]+(?:\/[A-Za-z0-9._@-]+)*$/;
 export const NOT_PLAIN = 'a folder whose name is not a plain path';
 
-type Start = { start: string; confidence: Confidence; from: string; text: string; build?: string };
+// A server listens, or is started by a helper that does. A package where nothing does is a library or a tool, and
+// what looked like its start command would only end, or wait on nothing.
+const LISTENS = /\.listen\s*\(|\bserve\s*\(|\bstart\w{0,40}Server\s*\(|\b(?:app|server)\.start\s*\(/;
+const EXPORTS = /^export\b|\bmodule\.exports\b|^exports\./m;
+const RUNS_FILE = /^\s*(?:cross-env\s+)?(?:[A-Z_][A-Z0-9_]*=\S*\s+)*(?:node|tsx|ts-node|nodemon)\s+(?:watch\s+)?(?:-{1,2}[\w-]+\s+)*([\w./-]{1,200})\s*$/;
+const SERVES_ANYWAY = 'if it does serve, put the command that starts it in TRIMATES.md, under ## Start command';
+const LIBRARY = `a library: nothing in it listens for requests; ${SERVES_ANYWAY}`;
+const COMMAND_LINE = `a command-line tool: nothing it starts listens for requests; ${SERVES_ANYWAY}`;
+
+type Start = { start: string; confidence: Confidence; from: string; text: string; build?: string; which?: string };
 
 // A command that runs a file under a build's output folder needs the build first, which a start script carries
 // itself but a Procfile line, a Dockerfile's CMD or package.json's main does not.
@@ -591,19 +619,27 @@ const notMade = (repo: Repo, dir: string, worker: Wrangler | undefined) => [work
 
 const BUILT_OUTPUT = /(?:^|[\s'"=])(?:\.\/)?(?:dist|build|out|\.output|lib)\//;
 
-function findStart(repo: Repo, dir: string, pkg: Pkg | undefined, pm: Pm, worker: Wrangler | undefined, hasWrangler: boolean, framework: string | undefined, saved: string | undefined): Start | { why: string } | undefined {
-  const found = startOf(repo, dir, pkg, pm, worker, hasWrangler, framework, saved);
+function findStart(repo: Repo, dir: string, pkg: Pkg | undefined, pm: Pm, worker: Wrangler | undefined, hasWrangler: boolean, framework: string | undefined, saved: string | undefined, files: string[], nestCli: boolean): Start | { why: string } | undefined {
+  const found = startOf(repo, dir, pkg, pm, worker, hasWrangler, framework, saved, files, nestCli);
   const build = pkg?.scripts?.build;
+  // A build that only checks the types makes nothing an app run from its source needs.
+  if (found && !('why' in found) && found.build !== undefined && /^\s*(?:tsc|nest\s+build)\b[^&|;]*$/.test(build ?? '') && RUNS_FILE.exec(found.text)?.[1]?.match(/\.[cm]?tsx?$/)) {
+    const { build: _, ...rest } = found;
+    return rest;
+  }
   // wrangler dev runs what its main names: when that is in what the build writes, and not in the repository,
   // wrangler finds nothing there until the build has run.
   const main = worker?.main && posix.normalize(worker.main).replace(/^\.\//, '');
   const builtMain = Boolean(main && /\bwrangler\s+dev\b/.test(found && !('why' in found) ? found.text : '') && BUILT_OUTPUT.test(main) && !repo.tracked.has(at(dir, main)))
     || (/\bwrangler\s+dev\b/.test(found && !('why' in found) ? found.text : '') && pkg?.scripts.predev === undefined && notMade(repo, dir, worker));
-  if (!found || 'why' in found || found.build !== undefined || found.confidence === 'saved' || build === undefined || UNSAFE.test(build) || !(BUILT_OUTPUT.test(found.text) || builtMain)) return found;
+  if (!found || 'why' in found || found.build !== undefined || found.confidence === 'saved' || build === undefined || UNSAFE.test(build) || !(BUILT_OUTPUT.test(found.text) || builtMain)) {
+    const builds = found && !('why' in found) && build === undefined && found.which && BUILT_OUTPUT.test(found.text) ? dockerBuilds(repo.read(at(dir, 'Dockerfile')) ?? '', pkg?.scripts ?? {}) : [];
+    return found && !('why' in found) && builds.length ? { ...found, build: builds.map((b) => run(pm, b)).join(' && ') } : found;
+  }
   return { ...found, build: run(pm, 'build') };
 }
 
-function startOf(repo: Repo, dir: string, pkg: Pkg | undefined, pm: Pm, worker: Wrangler | undefined, hasWrangler: boolean, framework: string | undefined, saved: string | undefined): Start | { why: string } | undefined {
+function startOf(repo: Repo, dir: string, pkg: Pkg | undefined, pm: Pm, worker: Wrangler | undefined, hasWrangler: boolean, framework: string | undefined, saved: string | undefined, files: string[], nestCli: boolean): Start | { why: string } | undefined {
   if (saved !== undefined) return oneLine(saved) ? { start: saved, confidence: 'saved', from: 'TRIMATES.md', text: saved } : { why: 'the start command saved in TRIMATES.md is not one printable line of at most 300 characters' };
   const scripts = pkg?.scripts ?? {};
   const script = (name: string, build?: boolean): Start | { why: string } => {
@@ -620,16 +656,33 @@ function startOf(repo: Repo, dir: string, pkg: Pkg | undefined, pm: Pm, worker: 
     if (notMade(repo, dir, worker) && [worker.main, worker.assets].some((p) => p !== undefined && /^(?:\.\/)?\.\w/.test(p)) && scripts.dev !== undefined && !WATCH_ONLY.test(scripts.dev)) return script('dev');
     if (hasWrangler) return { start: tool(pm, 'wrangler dev'), confidence: 'read', from: worker.file, text: 'wrangler dev' };
   }
+  // What a package beside it exports may be what listens, so only one that stands alone is judged by its own code.
+  const alone = ![...(pkg?.deps ?? [])].some((d) => repo.own.has(d));
+  const sources = files.filter((f) => SOURCE.test(f) && !NOT_SOURCE.test(f)).slice(0, MAX_SOURCE_FILES);
+  const listens = () => {
+    repo.load(sources);
+    return sources.some((f) => LISTENS.test(repo.read(f) ?? ''));
+  };
+  const exportsOnly = (rel: string) => {
+    const file = within(dir, rel);
+    return file !== undefined && EXPORTS.test(repo.read(file) ?? '');
+  };
   if (scripts.start !== undefined) return script('start', true);
-  if (scripts.dev !== undefined) return script('dev');
+  if (scripts.dev !== undefined && !(pkg && WATCH_ONLY.test(scripts.dev) && !/[&|;]/.test(scripts.dev))) {
+    const file = RUNS_FILE.exec(scripts.dev)?.[1];
+    if (file && alone && sources.length && (pkg!.bins.length || exportsOnly(file)) && !listens()) return { why: pkg!.bins.length ? COMMAND_LINE : LIBRARY };
+    return script('dev');
+  }
   if (scripts.serve !== undefined) return script('serve');
   const procfile = shortLines(repo.read(at(dir, 'Procfile'))).find((l) => l.startsWith('web:'))?.slice(4).trim();
   if (procfile !== undefined) return oneLine(procfile) ? { start: procfile, confidence: 'read', from: 'Procfile', text: procfile } : { why: "its Procfile's web line is not one printable line of at most 300 characters" };
   const docker = dockerStart(repo.read(at(dir, 'Dockerfile')) ?? '');
-  if (docker) return oneLine(docker.line) ? { start: docker.line, confidence: 'guess', from: `a guess from Dockerfile's ${docker.which}`, text: docker.line } : { why: `its Dockerfile's ${docker.which} is not one printable line of at most 300 characters` };
+  if (docker) return oneLine(docker.line) ? { start: docker.line, confidence: 'guess', from: `a guess from Dockerfile's ${docker.which}`, text: docker.line, which: docker.which } : { why: `its Dockerfile's ${docker.which} is not one printable line of at most 300 characters` };
   const dev = framework && DEV_SERVER[framework];
-  if (dev) return { start: tool(pm, dev), confidence: 'guess', from: `a guess from the ${framework} dependency`, text: dev };
+  if (dev && (framework !== 'nest' || (nestCli && repo.tracked.has(at(dir, 'src/main.ts'))))) return { start: tool(pm, dev), confidence: 'guess', from: `a guess from the ${framework} dependency`, text: dev };
   const main = pkg?.main && posix.normalize(pkg.main).replace(/^\.\//, '');
+  if (main && pkg!.bins.some((b) => posix.normalize(b).replace(/^\.\//, '') === main)) return { why: COMMAND_LINE };
+  if (alone && sources.length && sources.some((f) => EXPORTS.test(repo.read(f) ?? '')) && !listens()) return { why: LIBRARY };
   if (main && SERVER_DEPS.some((d) => pkg!.deps.has(d)) && /^[\w./-]{1,200}$/.test(main) && !main.startsWith('..') && repo.tracked.has(at(dir, main))) {
     const start = `${pm === 'bun' ? 'bun' : 'node'} ${main}`;
     return { start, confidence: 'guess', from: "a guess from package.json's main", text: start };
@@ -791,6 +844,16 @@ export function findApps(root: string, scope: string, saved: Record<string, stri
           return i >= 0 && l.includes('--legacy-peer-deps', i);
         }),
       ));
+  // Of two managers' lockfiles, one is often left over: the one the project's CI installs with is kept up to date.
+  const ciManager = (held: Pm[]): Pm | undefined => {
+    if (held.length < 2) return undefined;
+    const used = new Set<Pm>();
+    for (const f of [...repo.tracked].filter((x) => SAYS_HOW.test(x) && /\.ya?ml$/.test(x)).slice(0, 50))
+      for (const l of shortLines(repo.read(f)))
+        for (const m of l.matchAll(/\b(npm|pnpm|yarn|bun)\s+(?:ci|install|i)\b(?!\s+(?:-g|--global)\b)/g)) used.add(m[1] as Pm);
+    const known = held.filter((m) => used.has(m));
+    return known.length === 1 ? known[0] : undefined;
+  };
   const installs = new Map<string, { pm: Pm; install?: string; egress: Set<string> }>();
   const installAt = (d: string) => {
     let r = installs.get(d);
@@ -803,6 +866,7 @@ export function findApps(root: string, scope: string, saved: Record<string, stri
     const linked = pkg?.linked || [...pkgs].some(([p, x]) => x?.linked && inside(p, d));
     const pm: Pm =
       manager ??
+      ciManager(LOCKS.filter(([, files]) => files.some(has)).map(([m]) => m)) ??
       (has('package-lock.json') || has('npm-shrinkwrap.json')
         ? 'npm'
         : has('pnpm-lock.yaml')
@@ -815,7 +879,7 @@ export function findApps(root: string, scope: string, saved: Record<string, stri
                 ? 'pnpm'
                 : 'npm');
     // Its own lockfile: one of another manager's is no lock for this one.
-    const locked = (pm === 'npm' ? ['package-lock.json', 'npm-shrinkwrap.json'] : pm === 'pnpm' ? ['pnpm-lock.yaml'] : pm === 'bun' ? ['bun.lock', 'bun.lockb'] : ['yarn.lock']).some(has);
+    const locked = LOCKS.find(([m]) => m === pm)![1].some(has);
     const install = !repo.tracked.has(at(d, 'package.json'))
       ? undefined
       : pm === 'bun'
@@ -834,7 +898,10 @@ export function findApps(root: string, scope: string, saved: Record<string, stri
 
   const examples = examplesIn(repo, pkgs, owned);
   const byName = new Map<string, string>();
-  for (const [d, p] of pkgs) if (p?.name && (!d || PLAIN_FOLDER.test(d))) byName.set(p.name, d);
+  for (const [d, p] of pkgs) if (p?.name) {
+    repo.own.add(p.name);
+    if (!d || PLAIN_FOLDER.test(d)) byName.set(p.name, d);
+  }
   // Each before what loads it. One whose entry the repository holds, or that has no build, needs none.
   const siblingsOf = (dir: string, installDir: string, pm: Pm): Sibling[] => {
     const out: Sibling[] = [];
@@ -843,8 +910,25 @@ export function findApps(root: string, scope: string, saved: Record<string, stri
       const build = pkgs.get(d)?.scripts.build;
       if (build !== undefined && !UNSAFE.test(build) && PLAIN_FOLDER.test(makes) && out.length < 20) out.push({ dir: d, makes, run: run(pm, 'build') });
     };
+    // A Prisma client written into a folder of the project's own is made by no install, and is left out of git.
+    const generated = (d: string) => {
+      const p = pkgs.get(d);
+      if (!p || !(p.all.has('prisma') || p.all.has('@prisma/client'))) return;
+      for (const f of (owned.get(d) ?? []).filter((x) => x.endsWith('.prisma')).slice(0, 20)) {
+        const output = /\bgenerator\s+\w+\s*\{[^}]{0,2000}?\boutput\s*=\s*"([^"\n]{1,200})"/.exec(repo.read(f) ?? '')?.[1];
+        const path = output === undefined ? undefined : within(dirOf(f), output);
+        if (path === undefined || !inside(path, d) || path === d || !absent(repo, path)) continue;
+        const makes = d ? path.slice(d.length + 1) : path;
+        const own = Object.keys(p.scripts).find((n) => /^\s*prisma\s+generate\b[^&|;]*$/.test(p.scripts[n]!) && !UNSAFE.test(p.scripts[n]!) && /^[\w:.-]{1,60}$/.test(n));
+        if (PLAIN_FOLDER.test(makes) && out.length < 20) out.push({ dir: d, makes, run: own ? run(pm, own) : tool(pm, 'prisma generate') });
+        return;
+      }
+    };
     const visit = (d: string) => {
-      for (const name of pkgs.get(d)?.all ?? []) {
+      generated(d);
+      // A workspace root can use a member it does not list, and its scripts then name it (yarn workspace @x/db build).
+      const texts = Object.values(pkgs.get(d)?.scripts ?? {}).join('\n').split(/[\s'"=]+/);
+      for (const name of new Set([...(pkgs.get(d)?.all ?? []), ...(workspaces.has(d) ? texts.filter((t) => t.startsWith('@')) : [])])) {
         const to = byName.get(name);
         if (to === undefined || seen.has(to) || !inside(to, installDir)) continue;
         seen.add(to);
@@ -860,9 +944,11 @@ export function findApps(root: string, scope: string, saved: Record<string, stri
       const assets = assetsOf((e.to.endsWith('.toml') ? readToml(text) : readJsonc(text)) ?? {});
       const path = assets === undefined ? undefined : within(dirOf(e.to), assets);
       const owner = path === undefined ? undefined : dirs.filter((d) => d !== '' && inside(path, d)).sort((a, b) => b.length - a.length)[0];
-      if (path !== undefined && owner !== undefined && absent(repo, path) && !seen.has(owner)) {
-        seen.add(owner);
-        visit(owner);
+      if (path !== undefined && owner !== undefined && absent(repo, path) && !out.some((x) => x.dir === owner)) {
+        if (!seen.has(owner)) {
+          seen.add(owner);
+          visit(owner);
+        }
         add(owner, path.slice(owner.length + 1));
       }
     }
@@ -915,7 +1001,7 @@ export function findApps(root: string, scope: string, saved: Record<string, stri
     const installPkg = pkgs.get(installDir);
     const rootPkg = pkgs.get('');
     const hasWrangler = [pkg, installPkg, rootPkg].some((p) => p?.all.has('wrangler'));
-    const started = findStart(repo, dir, pkg, inst.pm, worker, hasWrangler, framework, saved[dir]);
+    const started = findStart(repo, dir, pkg, inst.pm, worker, hasWrangler, framework, saved[dir], owned.get(dir)!, [pkg, installPkg, rootPkg].some((p) => p?.all.has('@nestjs/cli')));
     if (started === undefined) {
       const label = dir || 'The repository root';
       skip(dir, 'Trimates found no command that starts it');
@@ -926,7 +1012,7 @@ export function findApps(root: string, scope: string, saved: Record<string, stri
       skip(dir, started.why);
       continue;
     }
-    if (started.confidence !== 'saved' && ELECTRON.test(started.text)) {
+    if (started.confidence !== 'saved' && DESKTOP.test(started.text)) {
       skip(dir, 'it is a desktop app, which opens a window and serves no page or API to test');
       continue;
     }
@@ -953,7 +1039,8 @@ export function findApps(root: string, scope: string, saved: Record<string, stri
     };
     // Left blank in the example too, where the code runs without it.
     for (const e of envExamples) if (e.value !== '' || !code.tested.has(e.name)) put(env, e.name, e.value, e.from);
-    for (const [n, f] of code.env) if (!code.tested.has(n) && !optional.has(n)) put(env, n, undefined, f);
+    // The address of a database the VM runs is given even where the code has a fallback: that one is not there.
+    for (const [n, f] of code.env) if ((!code.tested.has(n) && !optional.has(n)) || servedBy(n, services)) put(env, n, undefined, f);
     // A setting the code allows only a fixed list of values for: one of them, where a made-up word would fail
     // the app's own check (ducktors' STORAGE_PROVIDER).
     // Never a secret's: a value from the repository's code is no value to give a secret, even a listed one.
@@ -1025,6 +1112,7 @@ export function findApps(root: string, scope: string, saved: Record<string, stri
     const node = nodeMajor(nodeFile, [pkg, installPkg, rootPkg].find((p) => p?.engines)?.engines);
     const sorted = (a: EnvVar, b: EnvVar) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
     const siblings = siblingsOf(dir, installDir, inst.pm);
+    for (const x of siblings) for (const d of pkgs.get(x.dir)?.all ?? []) if (KNOWN_HOSTS[d]) egress.add(KNOWN_HOSTS[d]!);
     const envFiles = [...new Set(Object.values(scripts).flatMap((t) => [...t.matchAll(/--env-file[=\s]([\w./-]{1,100})/g)].map((m) => (m[1]!.startsWith('/') ? undefined : within(dir, m[1]!)))))].filter((f): f is string => f !== undefined && PLAIN_FOLDER.test(f) && (!repo.tracked.has(f) || REAL_ENV.test(posix.basename(f)))).sort().slice(0, 10);
     const bun = inst.pm === 'bun' || [started.text, ...(started.build ? [scripts.build ?? ''] : [])].some((t) => /(?:^|[\s;&|(])bunx?(?=\s|$)/.test(t));
     found.apps.push({

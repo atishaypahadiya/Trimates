@@ -319,6 +319,66 @@ describe('what Trimates will run', () => {
     expect(findApps(project, '', {}).skipped[0]!.why).toMatch(/^a library/);
   });
 
+  it('takes no library or command-line tool for an app, and asks nothing about one, unless something in it listens', () => {
+    const why = (files: Record<string, string>) => {
+      const f = findApps(repo(files), '', {});
+      expect(f.question).toBeUndefined();
+      expect(f.apps).toEqual([]);
+      return f.skipped[0]!.why;
+    };
+    const plugin = { 'package.json': pkg({ main: 'index.js', dependencies: { express: '^5' } }), 'index.js': 'module.exports = function plugin() {};\n' };
+    expect(why(plugin)).toMatch(/^a library: nothing in it listens/);
+    const factory = { 'package.json': pkg({ main: 'dist/index.js', scripts: { dev: 'NODE_ENV=development tsx watch src/index.ts' }, dependencies: { fastify: '^5' } }), 'src/index.ts': '// Call listen() on what this returns.\nexport async function createApp() {}\n' };
+    expect(why(factory)).toMatch(/^a library: nothing in it listens/);
+    expect(why({ 'package.json': pkg({ main: 'dist/index.js', dependencies: { '@nestjs/core': '^12' } }), 'src/index.ts': 'export * from "./a.js";\n' })).toMatch(/^a library/);
+    expect(why({ 'package.json': pkg({ main: './bin/make.js', bin: { make: './bin/make.js' }, dependencies: { express: '^5' } }), 'bin/make.js': 'write("app.listen(3000)");\n' })).toMatch(/^a command-line tool/);
+    expect(why({ 'package.json': pkg({ bin: './index.js', scripts: { dev: 'ts-node src/make.ts' } }), 'src/make.ts': 'main();\n', 'src/make.spec.ts': 'server.listen(1);\n' })).toMatch(/^a command-line tool/);
+    // One that does listen, one that a package beside it may start, and what the person saved are left as they were.
+    expect(only(findApps(repo({ ...factory, 'src/serve.ts': 'app.listen(3000);\n' }), '', {})).start).toBe('npm run dev');
+    const beside = { 'package.json': pkg({ workspaces: ['a', 'b'] }), 'a/package.json': pkg({ name: 'a', scripts: { dev: 'tsx src/index.ts' }, dependencies: { b: '*' } }), 'a/src/index.ts': 'import { go } from "b";\nexport const x = go();\n', 'b/package.json': pkg({ name: 'b' }) };
+    expect(only(findApps(repo(beside), '', {}))).toMatchObject({ dir: 'a', start: 'npm run dev' });
+    expect(only(findApps(repo(plugin), '', { '': 'node example.js' })).start).toBe('node example.js');
+  });
+
+  it('guesses nest start only where the Nest command line is installed and there is a main file', () => {
+    const nest = { 'package.json': pkg({ dependencies: { '@nestjs/core': '^12' }, devDependencies: { '@nestjs/cli': '^12' } }), 'src/main.ts': 'const app = await NestFactory.create(A);\nawait app.listen(3000);\n' };
+    expect(only(findApps(repo(nest), '', {})).start).toBe('npx nest start');
+    const without = findApps(repo({ ...nest, 'package.json': pkg({ dependencies: { '@nestjs/core': '^12' } }) }), '', {});
+    expect(without.apps).toEqual([]);
+    expect(without.question).toMatch(/what command starts it\?$/);
+  });
+
+  it('starts nothing with a script that only packs or opens a desktop window, whatever is set before it', () => {
+    const packs = findApps(repo({ 'package.json': pkg({ scripts: { dev: 'cross-env NODE_ENV=development vp pack --watch' }, dependencies: { express: '^4' } }), 'src/mock.ts': 'app.listen(1);\n' }), '', {});
+    expect(packs.apps).toEqual([]);
+    expect(packs.question).toMatch(/what command starts it/);
+    expect(only(findApps(repo({ 'package.json': pkg({ scripts: { dev: 'tsc-watch --onSuccess "node dist/a.js"' }, dependencies: { express: '^4' } }), 'src/a.ts': 'app.listen(1);\n' }), '', {})).start).toBe('npm run dev');
+    const desktop = findApps(repo({ 'package.json': pkg({ scripts: { dev: 'tauri dev' }, devDependencies: { vite: '^6' } }), 'index.html': '' }), '', {});
+    expect(desktop.skipped[0]!.why).toMatch(/^it is a desktop app/);
+  });
+
+  it('takes the package manager its CI installs with, where the repository holds the lockfiles of two', () => {
+    const two = { 'package.json': pkg({ scripts: { start: 'node a.js' } }), 'package-lock.json': '{}', 'pnpm-lock.yaml': '' };
+    const ci = (run: string) => ({ ...two, '.github/workflows/test.yml': `jobs:\n  t:\n    steps:\n      - run: |\n${run}` });
+    expect(only(findApps(repo(two), '', {})).install).toBe('npm ci');
+    expect(only(findApps(repo(ci('          npm i -g pnpm\n          pnpm i\n')), '', {}))).toMatchObject({ install: 'corepack pnpm install --frozen-lockfile', start: 'corepack pnpm start' });
+    // Both, or one it holds no lockfile of: as before.
+    expect(only(findApps(repo(ci('          npm ci\n          pnpm i\n')), '', {})).install).toBe('npm ci');
+    expect(only(findApps(repo(ci('          yarn install\n')), '', {})).install).toBe('npm ci');
+  });
+
+  it("builds with the Dockerfile's own build scripts, when its command runs what they make and there is no build script", () => {
+    const files = { 'package.json': pkg({ scripts: { 'api:build': 'tsc -p tsconfig.build.json', 'db:generate': 'prisma generate' }, dependencies: { express: '^5' } }), 'yarn.lock': '', Dockerfile: 'FROM node AS a\nRUN yarn install\nRUN yarn db:generate\nCMD ["yarn", "worker"]\nFROM a\nRUN yarn api:build && rm -rf src\nCMD ["node", "dist/index.js"]\n' };
+    expect(only(findApps(repo(files), '', {}))).toMatchObject({ start: 'node dist/index.js', build: 'corepack yarn db:generate && corepack yarn api:build' });
+  });
+
+  it('does not stop an app that runs from its source on a build that only checks its types', () => {
+    const files = { 'package.json': pkg({ scripts: { build: 'tsc -p tsconfig.build.json', start: 'tsx src/main.ts' } }), 'src/main.ts': 'app.listen(1);\n' };
+    expect(only(findApps(repo(files), '', {})).build).toBeUndefined();
+    expect(only(findApps(repo({ ...files, 'package.json': pkg({ scripts: { build: 'vite build', start: 'tsx src/main.ts' } }) }), '', {})).build).toBe('npm run build');
+    expect(only(findApps(repo({ ...files, 'package.json': pkg({ scripts: { build: 'tsc', start: 'tsx src/main.ts && node dist/a.js' } }) }), '', {})).build).toBe('npm run build');
+  });
+
   it('takes a root that hands off to turbo, or that only lists workspaces, for no app', () => {
     const turbo = repo({ 'package.json': pkg({ workspaces: ['apps/*'], scripts: { dev: 'turbo run dev', start: 'turbo run start' } }), 'apps/a/package.json': pkg({ name: 'a', scripts: { start: 'node a.js' } }) });
     expect(findApps(turbo, '', {}).skipped).toEqual([{ dir: '', why: 'its start script hands off to turbo' }]);
@@ -351,6 +411,48 @@ describe('what an app needs', () => {
       SMTP_PORT: '9',
     });
     expect(JSON.stringify(env)).not.toMatch(/abc123|xyz|hunter2/);
+  });
+
+  it('keeps an example that is a plain yes, no or small number, which is no secret whatever its name holds', () => {
+    const env = only(findApps(repo({
+      'package.json': pkg({ scripts: { start: 'node server.js' } }),
+      '.env.example': 'ALLOW_PRIVATE_NETWORK=false\nRATE_LIMIT_AUTH_PER_MINUTE=10\nAUTH_MODE=hunter2\nADMIN_PASSWORD=123456\nAUTH_PIN=1234567\n',
+    }), '', {})).env;
+    expect(Object.fromEntries(env.map((e) => [e.name, e.value]))).toEqual({
+      ALLOW_PRIVATE_NETWORK: 'false',
+      RATE_LIMIT_AUTH_PER_MINUTE: '10',
+      AUTH_MODE: madeUpValue('AUTH_MODE', []),
+      ADMIN_PASSWORD: madeUpValue('ADMIN_PASSWORD', []),
+      AUTH_PIN: madeUpValue('AUTH_PIN', []),
+    });
+  });
+
+  it('reads a settings example under the other names projects give it', () => {
+    for (const name of ['env.example', 'template.env', 'example.env', 'sample.env', '.env.local.template', '.env.dist'])
+      expect(only(findApps(repo({ 'package.json': pkg({ scripts: { start: 'node a.js' } }), [name]: 'API_PORT=8080\n' }), '', {})).env).toEqual([{ name: 'API_PORT', value: '8080', from: name }]);
+  });
+
+  it('gives the VM’s own address for any setting whose example is a database’s, whatever its name', () => {
+    const app = only(findApps(repo({
+      'package.json': pkg({ scripts: { start: 'node a.js' }, dependencies: { pg: '^8', ioredis: '^5' } }),
+      '.env.example': 'DATABASE_DIRECT_URL="postgresql://postgres:123@db/postgres"\nSTORE=postgres://a:b@localhost:5434/x\nQUEUE=redis://redis:6379\nMYSQL=mysql://a:b@db/x\n',
+    }), '', {}));
+    expect(Object.fromEntries(app.env.map((e) => [e.name, e.value]))).toEqual({
+      DATABASE_DIRECT_URL: 'postgresql://app:app@127.0.0.1:5432/app',
+      STORE: 'postgresql://app:app@127.0.0.1:5432/app',
+      QUEUE: 'redis://127.0.0.1:6379',
+      MYSQL: 'mysql://a:b@db/x',
+    });
+  });
+
+  it('gives the address of the database the VM runs even where some file has a fallback for it, as a test config does', () => {
+    const app = only(findApps(repo({
+      'package.json': pkg({ scripts: { start: 'node server.js' }, dependencies: { postgres: '^3' } }),
+      'server.js': 'const url = process.env.DATABASE_URL;\nif (!url) throw new Error("DATABASE_URL must be set");\n',
+      'vitest.config.ts': 'process.env.DATABASE_URL ??= "postgres://a:b@localhost:5434/test";\n',
+    }), '', {}));
+    expect(app.services).toEqual(['postgres']);
+    expect(app.env).toEqual([expect.objectContaining({ name: 'DATABASE_URL', value: 'postgresql://app:app@127.0.0.1:5432/app' })]);
   });
 
   it('makes up values that are never real and always the same', () => {
@@ -529,6 +631,39 @@ describe('what an app needs', () => {
       'packages/unused/package.json': lib('unused'),
     }), '', {});
     expect(found.apps.map((a) => [a.dir, a.siblings])).toEqual([['apps/web', [{ dir: 'packages/shared', makes: 'dist/index.mjs', run: 'npm run build' }, { dir: 'packages/ui', makes: 'dist/index.js', run: 'npm run build' }]]]);
+  });
+
+  it('generates a Prisma client first where the schema writes it into a folder the repository does not hold', () => {
+    const schema = (output: string) => `generator client {\n  provider = "prisma-client"\n${output}}\ndatasource db {\n  provider = "postgresql"\n}\n`;
+    const own = (files: Record<string, string>) => only(findApps(repo({ 'package.json': pkg({ scripts: { dev: 'node a.js', 'prisma:generate': 'prisma generate' }, devDependencies: { prisma: '^7' } }), ...files }), '', {})).siblings;
+    expect(own({ 'prisma/schema.prisma': schema('  output = "../src/generated/prisma"\n') })).toEqual([{ dir: '', makes: 'src/generated/prisma', run: 'npm run prisma:generate' }]);
+    expect(own({ 'prisma/schema.prisma': schema('') })).toBeUndefined();
+    expect(own({ 'prisma/schema.prisma': schema('  output = "../src/generated"\n'), 'src/generated/client.ts': '' })).toBeUndefined();
+    expect(own({ 'prisma/schema.prisma': schema('  output = "../../out"\n') })).toBeUndefined();
+    // In a package beside the app, before any build that needs it; with no script of its own, by Prisma's command.
+    const beside = only(findApps(repo({
+      'package.json': pkg({ workspaces: ['api', 'db'] }),
+      'api/package.json': pkg({ name: 'api', scripts: { start: 'node a.js' }, dependencies: { express: '^5', '@x/db': '*' } }),
+      'db/package.json': pkg({ name: '@x/db', main: 'dist/index.js', scripts: { build: 'tsc' }, dependencies: { prisma: '^7' } }),
+      'db/schema.prisma': schema('  output = "./gen"\n'),
+    }), '', {}));
+    expect(beside.egress).toContain('binaries.prisma.sh');
+    expect(beside.siblings).toEqual([{ dir: 'db', makes: 'gen', run: 'npx prisma generate' }, { dir: 'db', makes: 'dist/index.js', run: 'npm run build' }]);
+    // A root that uses a member it names only in a script.
+    const root = findApps(repo({
+      'package.json': pkg({ workspaces: ['db'], scripts: { start: 'node a.js', compile: 'yarn workspace @x/db build && tsc' }, dependencies: { express: '^5' } }),
+      'db/package.json': pkg({ name: '@x/db', main: './db.ts', scripts: { build: 'tsc', make: 'prisma generate' }, dependencies: { prisma: '^7' } }),
+      'db/schema.prisma': schema('  output = "./gen"\n'),
+    }), '', {}).apps.find((x) => x.dir === '')!;
+    expect(root.siblings).toEqual([{ dir: 'db', makes: 'gen', run: 'npm run make' }]);
+    // A member named in a script whose files a Worker serves is still built for them.
+    const worker = findApps(repo({
+      'package.json': pkg({ workspaces: ['web'], scripts: { dev: 'wrangler dev', 'dev:web': 'npm run dev -w @x/web' }, devDependencies: { wrangler: '^4' } }),
+      'wrangler.toml.example': 'main = "a.js"\nassets = { directory = "web/dist" }\n',
+      'a.js': '',
+      'web/package.json': pkg({ name: '@x/web', scripts: { build: 'vite build' } }),
+    }), '', {}).apps.find((x) => x.dir === '')!;
+    expect(worker.siblings).toEqual([{ dir: 'web', makes: 'dist', run: 'npm run build' }]);
   });
 
   it('takes a package that plugs into a server framework, with nothing that serves, for a library', () => {

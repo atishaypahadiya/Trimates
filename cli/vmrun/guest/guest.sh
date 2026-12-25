@@ -400,7 +400,8 @@ build_siblings() {
     from=$SECONDS
     as_app timeout --kill-after=10 "$left" env "${envs[@]}" bash -c "cd '$WORK/$dir' && $run" < /dev/null || echo "guest: $dir did not build" >&2
     left=$(( left - (SECONDS - from) ))
-  done < <(jq -r '.siblings[] | [.dir, .makes, .run] | join("\t")' "$R")
+  # read drops an empty field before a tab, and the root's folder is one.
+  done < <(jq -r '.siblings[] | [(if .dir == "" then "." else .dir end), .makes, .run] | join("\t")' "$R")
 }
 
 install_stage() {

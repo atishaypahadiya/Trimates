@@ -96,6 +96,8 @@ export function needFrom(log, services, hide = plainWords) {
   if (has(/ECONNREFUSED[^ ]* (?:127\.0\.0\.1|::1|localhost):5432|connect to (?:server|database).{0,40}5432/i)) return services.includes('postgres') ? 'Postgres refused the connection in the VM: its migrations or setup may have failed' : 'it needs Postgres, and nothing in the repository said so: name it in TRIMATES.md under ## Services';
   if (has(/ECONNREFUSED[^ ]* (?:127\.0\.0\.1|::1|localhost):6379/i)) return services.includes('redis') ? 'Redis refused the connection in the VM' : 'it needs Redis, and nothing in the repository said so: name it in TRIMATES.md under ## Services';
   if (has(/ECONNREFUSED[^ ]* (?:127\.0\.0\.1|::1|localhost):27017|MongoServerSelectionError|mongodb:\/\//i)) return 'it needs MongoDB, which Trimates does not run in the VM';
+  if (has(/ECONNREFUSED[^ ]* (?:127\.0\.0\.1|::1|localhost):5672\b|failed to connect to a RabbitMQ broker/i)) return 'it needs RabbitMQ, which Trimates does not run in the VM';
+  if (has(/Unable to detect a Project Id in the current environment/)) return 'it needs a Google Cloud project, which the VM has none of';
   if (has(/ECONNREFUSED[^ ]* (?:127\.0\.0\.1|::1|localhost):3306\b/i)) return services.includes('mysql') ? 'MySQL refused the connection in the VM: its migrations or setup may have failed' : 'it needs MySQL, and nothing in the repository said so: name it in TRIMATES.md under ## Services';
   const missing = has(/^(?:.*: )?[A-Za-z0-9._-]{1,40}: (?:command )?not found$/)?.match(/([A-Za-z0-9._-]{1,40}): (?:command )?not found$/)?.[1];
   if (missing) return `its start command runs ${missing}, which is not installed in the VM: give a start command that runs on Node`;
