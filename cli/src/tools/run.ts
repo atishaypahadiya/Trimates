@@ -29,7 +29,7 @@ import { type FindingTrail, findingKey, RUN_ID, recordedFindings, reuseProof, RU
 import { BUN_PINNED } from '../run/node-major.js';
 import { askWith, MAX_TRIES, nextTries, PROPOSAL_MINUTES, type TryRecipe } from '../run/recipe-model.js';
 import { readSavedRecipes, type SavedRecipe, saveRecipes, toSaved } from '../run/recipe-saved.js';
-import { plansFor, type StartPlan } from '../run/start-plans.js';
+import { plansFor, type StartPlan, waitsForServer } from '../run/start-plans.js';
 import { type AppRecipe, guessRecipe, guessStart, REGISTRIES, readStartCommand, readStartCommands, saveStartCommand, saveStartCommands } from '../run/recipe.js';
 import { committedGaps, gitIdentity, probeRepo } from '../run/repo.js';
 import { FIX_PHASES, type LivePart, type Phase, PHASES, type PartResult, type ProvedFinding, type RunPart, type RunPlan, type RunWorktree } from '../run/types.js';
@@ -94,7 +94,7 @@ function noneStarted(skipped: { dir: string; why: string }[]): string {
 // app: in a run on several apps, the one this proving starts, with its own recipe, in a VM of its own; its key
 // keeps its copies' folders apart from another app's.
 // label: the app's name in what the run says, set only when the run starts several.
-type ProvingApp = { dir: string; key: string; from: string; guess: boolean; page?: true; installsAs?: string; mayBe?: string; talksTo: string[]; label?: string; runs?: string };
+type ProvingApp = { dir: string; key: string; from: string; guess: boolean; page?: true; installsAs?: string; mayBe?: string; ownServer?: true; talksTo: string[]; label?: string; runs?: string };
 // checks: the project's own checks, read from the checkout the first fix run's VM was given, those left out that
 // could have said something, and what they did there before any fix. base: the commit the scan on this Mac read, where
 // its report's places are. browser: the folder whose own Playwright downloads Chromium into the VM for those checks,
@@ -170,7 +170,7 @@ function provingOf(a: FoundApp, prover: Prover, tool: { dir: string; script: str
     hosts: a.egress.filter((h) => !REGISTRIES.includes(h)),
     ...(a.github ? { github: a.github } : {}),
     recipe: recipeOf(a),
-    app: { dir: a.dir, key, from: a.from, guess: a.confidence === 'guess', talksTo: a.talksTo, ...(a.page ? { page: true } : {}), ...(a.installsAs ? { installsAs: a.installsAs } : {}), ...(a.mayBe ? { mayBe: a.mayBe } : {}), ...(a.runs !== undefined ? { runs: shownScript(a.runs) } : {}) },
+    app: { dir: a.dir, key, from: a.from, guess: a.confidence === 'guess', talksTo: a.talksTo, ...(a.page ? { page: true } : {}), ...(a.installsAs ? { installsAs: a.installsAs } : {}), ...(a.mayBe ? { mayBe: a.mayBe } : {}), ...(a.ownServer ? { ownServer: true } : {}), ...(a.runs !== undefined ? { runs: shownScript(a.runs) } : {}) },
   };
   return first!.how === 'rules' ? proving : startedWith(proving, first!);
 }
@@ -504,7 +504,7 @@ async function tryCopy(proving: Proving, wt: RunWorktree, folder: string, rel: s
 }
 
 // Only a recipe that did not work is worth another: a busy Mac, a wall that did not hold or a stopped run is not that.
-const didNotStart = (r: VmResult | VmFailure) => ('error' in r ? r.stage === 'install' : !r.appStarted);
+const didNotStart = (r: VmResult | VmFailure) => ('error' in r ? r.stage === 'install' : !r.appStarted || r.start?.alone === true);
 
 // Once the first way did not start the app: the project's own Dockerfile, and then the recipes a model works out from
 // what the project says, each in a VM made fresh from the same commit. The way that worked is the proving's from then on.
@@ -526,7 +526,7 @@ async function otherWays(first: VmResult | VmFailure, proving: Proving, inVm: (r
     const r = await inVm(plan.recipe, out);
     const as = startedWith(proving, plan);
     const other = !('error' in r) && r.appStarted ? startedApp(as, folder, rel, r.seen) : undefined;
-    const started = !('error' in r) && r.appStarted && !other;
+    const started = !didNotStart(r) && !('error' in r) && !other;
     if (started) Object.assign(proving, { from: undefined, sure: undefined }, as);
     return { r, started, other };
   };
@@ -558,7 +558,7 @@ async function otherWays(first: VmResult | VmFailure, proving: Proving, inVm: (r
   try {
     const t = await nextTries({
       files,
-      rules,
+      rules: waitsForServer(proving.app!.ownServer, rules),
       failed: log,
       before: failed.filter((f) => f !== base),
       ask: (system, messages, signal) => (proving.step?.(`${proving.model!.name} is reading why it did not start`), asking(system, messages, signal)),

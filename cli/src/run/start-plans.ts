@@ -18,11 +18,14 @@ export type StartPlan = {
   saved?: SavedRecipe;
 };
 
+// A command that is not the one Trimates read may open a page beside the server, or in its place.
+export const waitsForServer = (own: boolean | undefined, r: TryRecipe): TryRecipe => (own ? { ...r, beside: true } : r);
+
 const dockerPlan = (a: FoundApp, rules: AppRecipe): StartPlan | undefined => {
   const recipe = followingDocker(rules, a);
   const d = a.docker;
   if (!recipe || !d) return undefined;
-  return { how: 'docker', recipe, from: `the project's Dockerfile (${d.file}, line ${d.line}${d.namedBy ? `, which ${d.namedBy} names` : ''})`, runs: d.starts, sure: d.fit >= 4 || a.dir === '', docker: d, saved: { dockerfile: d.file } };
+  return { how: 'docker', recipe: waitsForServer(a.ownServer, recipe), from: `the project's Dockerfile (${d.file}, line ${d.line}${d.namedBy ? `, which ${d.namedBy} names` : ''})`, runs: d.starts, sure: d.fit >= 4 || a.dir === '', docker: d, saved: { dockerfile: d.file } };
 };
 
 export function plansFor(a: FoundApp, rules: AppRecipe, saved: SavedRecipe | undefined): StartPlan[] {
@@ -30,7 +33,7 @@ export function plansFor(a: FoundApp, rules: AppRecipe, saved: SavedRecipe | und
   // The person's own command is run as they gave it, and nothing else in its place.
   if (a.from === 'you') return [own];
   const docker = dockerPlan(a, rules);
-  const first: StartPlan[] = !saved ? [] : 'recipe' in saved ? [{ how: 'saved', recipe: fromSaved(saved.recipe, rules), from: 'TRIMATES.md', saved }] : docker?.docker?.file === saved.dockerfile ? [docker] : [];
+  const first: StartPlan[] = !saved ? [] : 'recipe' in saved ? [{ how: 'saved', recipe: waitsForServer(a.ownServer, fromSaved(saved.recipe, rules)), from: 'TRIMATES.md', saved }] : docker?.docker?.file === saved.dockerfile ? [docker] : [];
   const seen = new Set<string>();
   return [...first, own, ...(docker ? [docker] : [])].filter((p) => {
     const { globals = [], folders = [] } = p.recipe;

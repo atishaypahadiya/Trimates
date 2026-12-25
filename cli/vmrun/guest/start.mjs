@@ -414,6 +414,7 @@ export async function main(recipePath, resultPath, secretsPath) {
   }
   writeFileSync(resultPath, JSON.stringify({
     ready: up,
+    ...(result.alone ? { alone: true } : {}),
     ...(up ? { url: `http://${result.at.host.includes(':') ? `[${result.at.host}]` : result.at.host}:${result.at.port}`, port: result.at.port, status: result.status, path: result.path } : {}),
     attempts: Math.min(attempt + 1, ATTEMPTS),
     added: Object.keys(added),

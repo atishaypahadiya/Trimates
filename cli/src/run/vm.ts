@@ -23,7 +23,7 @@ export type VmMade = { name: string; gone: boolean };
 // seen: what the VM saw answering on the app's port, when it wrote a record Trimates can read.
 // start: how starting went, as the VM's start.mjs said it: where the app answered, how many tries it took, the
 // settings it was given made-up values for, and what it still needed.
-export type VmStart = { port?: number; attempts?: number; added?: string[]; needs?: string[] };
+export type VmStart = { port?: number; attempts?: number; added?: string[]; needs?: string[]; alone?: true };
 // addresses: what the app ships from other origins, as vmrun/guest/addresses.mjs read it, when it was asked.
 // checks: what the project's own checks did, one for each the request gave, or undefined for one not read.
 export type VmResult = { appStarted: boolean; probeExit: number | null; report?: string; control?: string; addresses?: string; seen?: Seen; start?: VmStart; vm?: VmMade; checks?: (CheckResult | undefined)[]; log?: string };
@@ -37,7 +37,7 @@ function readStart(x: unknown): VmStart | undefined {
   const added = Array.isArray(s.added) ? s.added.filter((n): n is string => typeof n === 'string' && /^[A-Z][A-Z0-9_]{1,63}$/.test(n)).slice(0, 20) : undefined;
   // Whole, up to the guest's own line limit: the run hides the values in it again and only then cuts it.
   const needs = Array.isArray(s.needs) ? s.needs.filter((n): n is string => typeof n === 'string').map((n) => n.replace(/[^\x20-\x7e]/g, '').replace(/\s+/g, ' ').trim()).filter((n) => n && n.length <= 2400).slice(0, 5) : undefined;
-  const out: VmStart = { ...(port ? { port } : {}), ...(attempts !== undefined ? { attempts } : {}), ...(added?.length ? { added } : {}), ...(needs?.length ? { needs } : {}) };
+  const out: VmStart = { ...(port ? { port } : {}), ...(attempts !== undefined ? { attempts } : {}), ...(added?.length ? { added } : {}), ...(needs?.length ? { needs } : {}), ...(s.alone === true ? { alone: true as const } : {}) };
   return Object.keys(out).length ? out : undefined;
 }
 export type VmFailure = { error: string; stage?: 'machine' | 'wall' | 'provision' | 'install' | 'tool' | 'run' | 'stopped'; vm?: VmMade; log?: string };

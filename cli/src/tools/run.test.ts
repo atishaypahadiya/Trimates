@@ -625,6 +625,19 @@ describe('start_run proving on a copy', { timeout: 30_000 }, () => {
       expect(Object.fromEntries(made.asked[0]!.facts!).Runs).not.toContain('tries again');
     });
 
+    it('counts no page that answered in place of the app’s own server, and asks each further VM to wait for it', async () => {
+      const page = { ...UP, start: { port: 5173, alone: true as const, needs: ["only the web page's own dev server answered, on port 5173"] } };
+      const { p, seen } = inTurn(page, page, UP);
+      const made = withProver({ files: { ...FILES, 'server.js': 'app.listen(3000)' } }, p);
+      talking(made, { recipe: RECIPE });
+      const { outcome } = await start(made.ctx, { inspectors: ['kerckhoffs'] });
+      expect(seen.map((s) => s.request.recipe.beside)).toEqual([undefined, true, true]);
+      expect(JSON.stringify(outcome.run!.notes)).toContain('did with a recipe Kimi worked out');
+      // Nothing better came up: what the first VM showed is still told, as an app that answered without its server.
+      const none = withProver({ files: FILES }, inTurn(page).p);
+      expect((await start(none.ctx, { inspectors: ['kerckhoffs'] })).outcome.run!.parts[0]!.partial).toContain("only the web page's own dev server answered");
+    });
+
     it('goes on after a failed install, and stops when a later VM could not be made', async () => {
       const { p, seen } = inTurn({ error: 'the VM run failed during install (exit 1)', stage: 'install', log: 'npm error' }, { error: 'busy', stage: 'machine' });
       const made = withProver({ files: FILES }, p);

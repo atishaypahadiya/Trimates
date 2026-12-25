@@ -55,6 +55,8 @@ export type FoundApp = {
   page?: true;
   // Its start command runs a server and that page's dev server together: the page answering is not the server up.
   beside?: true;
+  // Its own code is the server, so a page's dev server answering is never it, whatever command is tried.
+  ownServer?: true;
   // Nothing in its code was seen to listen: what to say it may be when nothing answers.
   mayBe?: 'a library' | 'a command-line tool';
   // Where the way it installs was taken from the project's own CI or Dockerfile: what, and the file that says so.
@@ -1211,6 +1213,7 @@ export function findApps(root: string, scope: string, saved: Record<string, stri
       ...(bun ? { bun: true as const } : {}),
       ...(page ? { page: true as const } : {}),
       ...(beside ? { beside: true as const } : {}),
+      ...(!worker && !SERVER_FRAMEWORKS.has(framework ?? '') && (!serves || listens) ? { ownServer: true as const } : {}),
       ...(!worker && !serves && !listens && !(framework && DEV_SERVER[framework]) && started.confidence !== 'saved' ? { mayBe: pkg?.bins.length ? ('a command-line tool' as const) : ('a library' as const) } : {}),
       ...(inst.installsAs ? { installsAs: inst.installsAs } : {}),
       ...(started.build ? { build: started.build } : {}),

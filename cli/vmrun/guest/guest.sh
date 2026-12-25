@@ -752,7 +752,7 @@ run_stage() {
       wall: $canary[0],
       phases: $phases[0],
       appStarted: $ready,
-      start: ($start[0] | { url, port, status, path, attempts, added, needs } | with_entries(select(.value != null))),
+      start: ($start[0] | { url, port, status, path, attempts, added, needs, alone } | with_entries(select(.value != null))),
       listener: $listener,
       appLog: (if $appLog == "" then null else $appLog end),
       checks: $checks[0],
