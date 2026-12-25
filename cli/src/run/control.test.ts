@@ -180,7 +180,8 @@ describe("what the app's own code loads from other origins", () => {
   const TURNSTILE = { kind: 'script', url: 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit' };
   const API = { kind: 'connect', url: 'https://api.example.com/x' };
   const ALL_LOOSE = ['blob-script', 'data-script', 'no-script-src', 'unsafe-eval', 'unsafe-inline', 'unsafe-inline-attr', 'wildcard-script'];
-  const RUN5_POLICY = "object-src 'none'; base-uri 'none'; script-src 'self' 'wasm-unsafe-eval' https://challenges.cloudflare.com; worker-src 'self' blob:";
+  // Run 5's policy for Grosher, as its branch wrote it in apps/web/public/_headers.
+  const RUN5_POLICY = "object-src 'none'; base-uri 'none'; script-src 'self' 'wasm-unsafe-eval' https://challenges.cloudflare.com; worker-src 'self' blob:; frame-src 'self' https://challenges.cloudflare.com";
   const GROSHER_FIX = "object-src 'none'; base-uri 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:";
   const loadsAfter = async (policy: string, loads: CodeLoad[], was?: string) => (await before(html(PAGE, was), html(PAGE, policy), '/project/', {}, loads)).answer;
 
