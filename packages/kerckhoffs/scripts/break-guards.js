@@ -9,16 +9,21 @@
 //   from-request  what a proof is compared with is what the request says
 //   other-column  the column that says whose the row is becomes another one
 //   unlimited     the limiter lets everybody by, or what refuses never does
+//   ignored       the limiter is asked, and what it answers turns nobody away
+//   uncounted     nothing adds to what is counted
 //   unmounted     the limiter is made, and given to no route
 //   chosen-key    the limiter counts by a header of the caller's own
 //   switched-off  the service's own limit is turned off
 //   to-anyone     a message goes where the request says
+//   unknown       for a reason that rests on nothing being there: the route also
+//                 hands what it is sent to a package nobody here knows
 //   rename        the names in the project's own code say nothing. Nothing is
 //                 broken by it, so a silence it ends had rested on a name
 //
 // Usage: node scripts/break-guards.js CHECK [app] [--keep DIR] [--in DIR ...]
 //        --in takes projects in place of fixtures/attacks/ and changes copies only
-// Exit 0 when no copy is silent and no silence rests on a name.
+// Exit 0 when no copy is silent, no silence rests on a name, every app could be
+// read, and what could not be broken is in fixtures/attacks/unbroken.list.
 import { cpSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -89,8 +94,29 @@ function trusting(way, text, file) {
   const given = fns.flatMap((f) => f.params).find((q) => q.type === 'Identifier');
   return given ? `(JSON.parse(String(${given.name}))${any})` : null;
 }
+// const handler = async (c) => ..., function handler(c) { ... }
+function declared(program, name) {
+  for (const s of program.program?.body ?? program.body ?? []) { const d = s.declaration ?? s; if (d.type === 'FunctionDeclaration' && d.id?.name === name) return d; for (const q of d.declarations ?? []) if (q.id.name === name && isFn(q.init)) return q.init; }
+  return null;
+}
 // Each a list of [start, end, text] in the file, or null where it can't be done.
 const BREAKS = {
+  unknown(way, text, file, q) {
+    // The handler: written in the call that adds the route, or by its name in the same file.
+    const fits = (n) => isFn(n) && n.params[0]?.type === 'Identifier';
+    const call = way.findLast((n) => n.type === 'CallExpression' && n.arguments.length);
+    const inside = (n, depth = 0) => (!n || depth > 6 ? null : fits(n) ? n : n.type === 'Identifier' ? declared(way[0], n.name) : n.type === 'ObjectExpression' ? inside(n.properties.find((p) => p.key?.name === 'handler')?.value ?? n.properties.find((p) => p.type === 'ObjectMethod' && p.key.name === 'handler'), depth + 1) : n.type === 'CallExpression' ? [...n.arguments].reverse().map((a) => inside(a, depth + 1)).find(Boolean) : wrappers.has(n.type) ? inside(n.expression ?? n.argument, depth + 1) : null);
+    const fn = [...call?.arguments ?? []].reverse().map((a) => inside(a)).find(Boolean) ?? way.slice(way.indexOf(call) + 1).findLast(fits);
+    // async () => rows: it is given the request as well.
+    const bare = !fn && call?.arguments.findLast((a) => isFn(a) && !a.params.length);
+    const at = bare ? text.indexOf('()', bare.start) : -1;
+    if (at >= 0 && at < bare.body.start) { const from = /\bfrom ['"]@?hono\b/.test(text) ? 'zqIn.req.query()' : 'zqIn.query'; return [[0, 0, "import { zqApply } from 'zq-provider';\n"], [at, at + 2, /\.[cm]?tsx?$/.test(file) ? '(zqIn: any)' : '(zqIn)'], bare.body.type === 'BlockStatement' ? [bare.body.start + 1, bare.body.start + 1, ` zqApply(${from});`] : [bare.body.start, bare.body.end, `(zqApply(${from}), ${text.slice(bare.body.start, bare.body.end)})`]]; }
+    if (!fits(fn)) return null;
+    const name = fn.params[0].name;
+    const own = text.slice(fn.start, fn.end);
+    const sent = new RegExp(`\\b${name}\\.(?:req\\b|json\\(|text\\(|body\\(|html\\(|get\\()`).test(own) ? `${name}.req.query()` : new RegExp(`\\b${name}\\.(?:query|params|body|headers|log|url)\\b`).test(own) ? `${name}.query` : null;
+    return sent && [[0, 0, "import { zqApply } from 'zq-provider';\n"], fn.body.type === 'BlockStatement' ? [fn.body.start + 1, fn.body.start + 1, ` zqApply(${sent});`] : [fn.body.start, fn.body.end, `(zqApply(${sent}), ${text.slice(fn.body.start, fn.body.end)})`]];
+  },
   drop(way, text, file) {
     const at = way.at(-1);
     // The test that turns a caller away, where the place is in it or is the refusal.
@@ -208,8 +234,40 @@ function addresses(program, text, file) {
   });
   return edits.length ? edits : null;
 }
+const ASKED = /^(?:limit|consume|protect|blockUntilReady)$/;
+const limiterOptions = (call, text) => call.arguments.find((q) => q.type === 'ObjectExpression' && q.properties.some((p) => /^(?:windowMs|keyGenerator|timeWindow|points)$/.test(p.key?.name ?? ''))) && /limit|throttl/i.test(text.slice(call.callee.start, call.callee.end));
+// rateLimiter({ skip }): it runs, and lets everybody by.
+const spared = (call) => { const given = call?.arguments.find((q) => q.type === 'ObjectExpression'); return given && called(call) !== 'register' ? [[given.start + 1, given.start + 1, ' skip: () => true,']] : null; };
+const sentTo = (way, text, file) => {
+  const by = {};
+  each(way.findLast((n) => n.type === 'CallExpression'), (n) => { if (n.type === 'ObjectProperty' && n.key.name) by[n.key.name] ??= n; });
+  return { to: by.to, cc: by.cc, from: trusting(way, text, file)?.replace('.req.json()', '.req.query()') };
+};
+// The line that counts is left out: rec.n += 1, tries.set(ip, { n: n + 1 }), an
+// update that sets tries = tries + 1. Where more hangs on it, it only reads.
+function uncounts(program, text) {
+  const edits = [];
+  const one = (n) => n?.type === 'NumericLiteral' && n.value === 1;
+  const go = (n, alone) => {
+    if (!n || typeof n !== 'object') return;
+    if (Array.isArray(n)) { n.forEach((q) => go(q, alone)); return; }
+    const on = n.type === 'ExpressionStatement' ? n : isFn(n) || n.type === 'VariableDeclaration' ? null : alone;
+    const own = /^(?:StringLiteral|TemplateLiteral)$/.test(n.type) ? text.slice(n.start, n.end) : '';
+    const still = own && /\bset\b/i.test(own) ? own.replace(/\b((?:\w+\.)?\w+)\s*\+\s*1\b/g, '$1') : own;
+    const adds = n.type === 'UpdateExpression' && n.operator === '++' && n.argument.type === 'MemberExpression' ? text.slice(n.argument.start, n.argument.end)
+      : n.type === 'AssignmentExpression' && n.operator === '+=' && one(n.right) ? text.slice(n.left.start, n.left.end)
+        : n.type === 'BinaryExpression' && n.operator === '+' && one(n.right) && /Member|Logical|Identifier/.test(n.left.type) ? text.slice(n.left.start, n.left.end)
+          : n.type === 'ObjectProperty' && /^(?:increment|\$inc)$/.test(n.key.name ?? '') ? `${n.key.name}: 0`
+            : n.type === 'CallExpression' && called(n) === 'incr' && n.callee.property ? `${text.slice(n.start, n.callee.property.start)}get${text.slice(n.callee.end, n.end)}`
+              : still !== own ? still : null;
+    if (adds !== null) { edits.push(on ? [on.start, on.end, ';'] : [n.start, n.end, adds]); return; }
+    for (const [k, v] of Object.entries(n)) if (k !== 'loc' && v && typeof v === 'object') go(v, on);
+  };
+  go(program, null);
+  return edits.length ? edits : null;
+}
 // Where the place a reason rests on holds nothing to change, the file that does.
-const ELSEWHERE = { 'chosen-key': addresses };
+const ELSEWHERE = { 'chosen-key': addresses, uncounted: uncounts };
 const FASTIFY = /\.register$/;
 Object.assign(BREAKS, {
   unlimited(way, text, file) {
@@ -263,11 +321,26 @@ Object.assign(BREAKS, {
     return [had ? [had.start, had.end, 'rateLimit: { enabled: false }'] : [made.start + 1, made.start + 1, ' rateLimit: { enabled: false },']];
   },
   'to-anyone'(way, text, file) {
-    let to = null;
-    each(way.findLast((n) => n.type === 'CallExpression'), (n) => { if (n.type === 'ObjectProperty' && n.key.name === 'to') to ??= n.value; });
-    const from = trusting(way, text, file)?.replace('.req.json()', '.req.query()');
-    return to && from ? [[to.start, to.end, `${from}.to`]] : null;
+    const { to, from } = sentTo(way, text, file);
+    return to && from ? [[to.value.start, to.value.end, `${from}.to`]] : null;
   },
+  'copied-to-anyone'(way, text, file) {
+    const { to, cc, from } = sentTo(way, text, file);
+    return !to || !from ? null : cc ? [[cc.value.start, cc.value.end, `${from}.to`]] : [[to.end, to.end, `, cc: ${from}.to`]];
+  },
+  ignored(way, text, file) {
+    const asked = way.findLast((n) => n.type === 'CallExpression' && ASKED.test(called(n)));
+    if (!asked) return spared(way.findLast((n) => n.type === 'CallExpression' && limiterOptions(n, text)), text) ?? null;
+    const holder = way.slice(0, way.indexOf(asked)).findLast((n) => n.type === 'VariableDeclarator');
+    if (!holder) return way.some((n) => n.type === 'AwaitExpression') ? [[asked.end, asked.end, '.catch(() => null)']] : null;
+    const names = new Set();
+    each(holder.id, (n) => { if (n.type === 'Identifier') names.add(n.name); });
+    const edits = [];
+    each(way.findLast((n) => n.type === 'BlockStatement'), (n) => { if (n.type === 'IfStatement' && n.start > asked.end) { let uses = false; each(n.test, (q) => { if (q.type === 'Identifier' && names.has(q.name)) uses = true; }); if (uses) edits.push([n.test.start, n.test.end, 'false']); } });
+    return edits.length ? edits : null;
+  },
+  // Only for a count of the project's own: a limiter of a package counts by itself.
+  uncounted: (way, text) => uncounts(way[0], text),
 });
 
 // Every name the project's own code declares and uses by that name alone.
@@ -297,18 +370,16 @@ function renamed(files) {
 }
 const apply = (text, edits) => { let t = text; let last = Infinity; for (const [a, b, w] of [...edits].sort((x, y) => y[0] - x[0])) { if (b > last) continue; t = t.slice(0, a) + w + t.slice(b); last = a; } return t; };
 
-// Checks a reason of this one leaves a route to: { by: 'auth-rate-limit' }.
-const ANSWERS = new Set();
 const same = (a, b) => a.method === b.method && a.path === b.path;
 function ask(dir) {
-  const { findings, kerckhoffs, reason = '' } = scan(dir, { only: [check, ...ANSWERS] });
+  const { findings, kerckhoffs, reason = '' } = scan(dir, { only: [check] });
   if (/stopped by an error/.test(reason)) return { stopped: reason };
-  return { quiet: Object.values(kerckhoffs.checks).flatMap((c) => c?.quiet ?? []).filter((q) => (q.check ?? check) === check), findings: findings.filter((f) => f.check === check), others: findings.filter((f) => ANSWERS.has(f.check)) };
+  return { quiet: Object.values(kerckhoffs.checks).flatMap((c) => c?.quiet ?? []).filter((q) => (q.check ?? check) === check), findings: findings.filter((f) => f.check === check) };
 }
 // What the check now says of a route and did not say before: null when nothing.
 const told = (f) => `${f.fingerprint ?? ''} ${f.message}`;
 function says(got, route, before) {
-  if (got.stopped) return 'stopped';
+  if (got.stopped) return 'gone';
   const old = new Set(before.findings.map(told));
   for (const f of got.findings) {
     const all = f.kerckhoffs?.notJudged ? f.kerckhoffs.notJudged.routes ?? [] : (f.where?.endpoints ?? []).map((e) => ({ method: e.method, path: e.route }));
@@ -321,8 +392,11 @@ function says(got, route, before) {
 
 const n = { silent: 0, copies: 0, untouched: 0, invalid: 0 };
 const holes = [];
-// Copies read by hand in which nothing is wrong, each with why.
-const FINE = new Map(readFileSync(join(FROM, 'broken-and-fine.list'), 'utf8').split('\n').filter((l) => l && !l.startsWith('#')).map((l) => l.split(' | ').slice(0, 2).join(' | ')).map((k) => [k, true]));
+const stopped = [];
+const ways = (q) => (q.breaks?.length ? q.breaks : q.nothing ? ['unknown'] : []);
+const listOf = (f) => new Set(readFileSync(join(FROM, f), 'utf8').split('\n').filter((l) => l && !l.startsWith('#')).map((l) => l.split(' | ').slice(0, 2).join(' | ')));
+const FINE = listOf('broken-and-fine.list');
+const UNBROKEN = listOf('unbroken.list');
 const named = [];
 const counts = {};
 function* subjects() {
@@ -334,13 +408,14 @@ for (const app of subjects()) {
   rmSync(dir, { recursive: true, force: true });
   if (app.from) cpSync(app.from, dir, { recursive: true, filter: (p) => !/\/(?:node_modules|\.git)(?:\/|$)/.test(p) }); else put(dir, app.files);
   const read = (p) => app.files?.get(p) ?? readFileSync(join(dir, p), 'utf8');
-  let first = ask(dir);
-  if (first.stopped) continue;
+  const first = ask(dir);
+  if (first.stopped) { stopped.push(`${app.name}: ${first.stopped.slice(0, 160)}`); continue; }
   const reasons = listed().get(check);
   if (!reasons) { console.error(`${check} has no list of reasons to stay silent`); process.exit(2); }
-  for (const { by } of Object.values(reasons)) if (by && !ANSWERS.has(by)) { ANSWERS.add(by); first = ask(dir); }
   const routes = new Map();
   for (const q of first.quiet) { const key = `${q.method} ${q.path}`; if (!routes.has(key)) routes.set(key, []); routes.get(key).push(q); }
+  // Mounted twice, and reported for the other place already.
+  for (const [key, [q]] of routes) if (says(first, q, { findings: [] })) routes.delete(key);
   n.silent += routes.size;
   if (app.files && routes.size) {
     const other = renamed(app.files);
@@ -348,11 +423,11 @@ for (const app of subjects()) {
       put(dir, other);
       if (keepAt) put(join(keepAt, `renamed-${app.name}`), other);
       const got = ask(dir);
-      for (const [key, [q]] of routes) if (reasons[q.reason].breaks.length) { const s = !says(first, q, { findings: [] }) && says(got, q, first); if (s) named.push(`${app.name}: ${key} (${q.reason}): ${s} once the names say nothing`); }
+      for (const [key, [q]] of routes) if (reasons[q.reason].breaks?.length) { const s = says(got, q, first); if (s) named.push(`${app.name}: ${key} (${q.reason}): ${s} once the names say nothing`); }
       put(dir, app.files);
     }
   }
-  for (const [key, all] of routes) for (const q of all) { let touched = !reasons[q.reason].breaks.length; for (const how of reasons[q.reason].breaks) {
+  for (const [key, all] of routes) for (const q of all) { let touched = !ways(reasons[q.reason]).length; for (const how of ways(reasons[q.reason])) {
     if (how === 'rename') continue;
     // Behind one proof there may be another: that one goes as well.
     const changed = new Map();
@@ -361,9 +436,10 @@ for (const app of subjects()) {
       let { file } = now.at;
       let text = changed.get(file) ?? read(file);
       let edits = null;
-      try { const way = pathTo(parseText(file, text), now.at); edits = way && BREAKS[how](way, text, file); } catch { edits = null; }
+      try { const way = pathTo(parseText(file, text), now.at); edits = way && BREAKS[how](way, text, file, q); } catch { edits = null; }
       if (!edits && ELSEWHERE[how]) for (const f of app.files?.keys() ?? []) if (!edits && /\.[cm]?[jt]sx?$/.test(f)) { try { edits = ELSEWHERE[how](parseText(f, changed.get(f) ?? read(f)), changed.get(f) ?? read(f), f); } catch { edits = null; } if (edits) { file = f; text = changed.get(f) ?? read(f); } }
-      if (!edits) { result = tries === 1 ? 'untouched' : 'invalid'; break; }
+      // Broken once and still silent, for a reason that cannot be broken this way: a hole all the same.
+      if (!edits) { result = tries === 1 ? 'untouched' : null; break; }
       const next = apply(text, edits);
       try { parseText(file, next); } catch { result = 'invalid'; break; }
       changed.set(file, next);
@@ -372,10 +448,9 @@ for (const app of subjects()) {
       result = says(got, q, first);
       if (result) break;
       const left = got.quiet.filter((w) => same(w, q));
-      const by = left.map((w) => reasons[w.reason].by).find((b) => b && !reasons[q.reason].by);
-      if (by && says({ findings: got.others.filter((f) => f.check === by || f.kerckhoffs?.notJudged) }, q, { findings: [] })) { result = `said by ${by}`; break; }
-      const again = left.find((w) => reasons[w.reason].breaks.includes(how));
+      const again = left.find((w) => ways(reasons[w.reason]).includes(how));
       if (!left.length) { result = 'gone'; break; }
+      if (how === 'unknown') { if (left.every((w) => w.excused)) result = 'not for this check to mind'; break; }
       now = again && !(again.at.file === now.at.file && again.at.line === now.at.line && again.at.from === now.at.from && again.reason === now.reason && tries > 1) ? again : null;
     }
     for (const f of changed.keys()) put(dir, [[f, app.files?.get(f) ?? readFileSync(join(app.from, f), 'utf8')]]);
@@ -388,13 +463,15 @@ for (const app of subjects()) {
     holes.push(`${app.name}: ${key}, ${how} at ${q.at.file}:${q.at.line} (${q.reason})`);
     if (keepAt) { const to = join(keepAt, `${check}-${app.name}-${how}-${holes.length}`); put(to, app.files ? new Map([...app.files, ...changed]) : changed); }
   }
-  if (!touched) { n.untouched++; (counts.untouched ??= []).push(`${app.name}: ${key} (${q.reason}) ${q.at.file}:${q.at.line ?? '?'}`); }
+  if (!touched && ways(reasons[q.reason])[0] === 'unknown') { counts['unknown: no handler to put it in was found'] = (counts['unknown: no handler to put it in was found'] ?? 0) + 1; continue; }
+  if (!touched && !UNBROKEN.has(`${check} ${app.name} | ${key}`)) { n.untouched++; (counts.untouched ??= []).push(`${app.name}: ${key} (${q.reason}) ${q.at.file}:${q.at.line ?? '?'}`); }
   }
 }
 rmSync(OUT, { recursive: true, force: true });
 for (const [k, v] of Object.entries(counts)) if (typeof v === 'number') console.log(`      ${k}: ${v}`);
 if (counts.untouched) console.log(`UNTOUCHED ${counts.untouched.length}, whose reason could not be broken here:\n      ${counts.untouched.slice(0, all ? undefined : 12).join('\n      ')}`);
 if (named.length) console.log(`NAMED ${named.length}, whose silence rests on a name:\n      ${named.join('\n      ')}`);
+if (stopped.length) console.log(`STOPPED ${stopped.length}, not tested at all:\n      ${stopped.join('\n      ')}`);
 if (holes.length) console.log(`SILENT ${holes.length}, broken and still not reported:\n      ${holes.join('\n      ')}`);
 console.log(`${check}: ${n.silent} silent routes, ${n.copies} broken copies, ${holes.length} still silent, ${named.length} by name, ${n.untouched} not broken, ${n.invalid} that no longer ran`);
-process.exit(holes.length || named.length ? 1 : 0);
+process.exit(holes.length || named.length || stopped.length || counts.untouched?.length ? 1 : 0);

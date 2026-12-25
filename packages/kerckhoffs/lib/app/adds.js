@@ -51,6 +51,6 @@ function raises(texts, name) {
 function changes(texts, column) {
   const c = safe(column);
   // attempts: codes.attempts only reads it.
-  const re = new RegExp(`\\b${c}\\s*\\??:(?!\\s*(?:${TYPES}))(?!\\s*(?:\\w+\\??!?\\.)+${c}\\b\\s*(?:[,})\\n;]|$))|\\b${c}\\s*(?:=(?![=>])|[+*/-]=|\\+\\+|--)|(?:\\+\\+|--)[\\w.]*${c}\\b|\\b(?:increment|decrement|inc|incr|hincrby|incrementcolumn)\\b[^;]{0,120}\\b${c}\\b|[{,]\\s*${c}\\s*[,}](?!\\s*(?:=|from))|\\.set\\(\\s*${c}\\b|\\bvirtual\\(\\s*${c}\\b|\\bget\\s+${c}\\b|\\brpc\\(\\s*\\w*(?:inc|use|count|log|track|record|consume|spend)`);
+  const re = new RegExp(`\\b${c}\\s*\\??:(?!\\s*(?:${TYPES}))(?!\\s*(?:\\w+\\??!?\\.)+${c}\\b\\s*(?:[,})\\n;]|$))|\\b${c}\\s*(?:=(?![=>])(?!\\s*(?:\\w+\\.)?${c}\\b(?!\\s*[-+*/(]))|[+*/-]=|\\+\\+|--)|(?:\\+\\+|--)[\\w.]*${c}\\b|\\b(?:increment|decrement|inc|incr|hincrby|incrementcolumn)\\b[^;]{0,120}\\b${c}\\b|[{,]\\s*${c}\\s*[,}](?!\\s*(?:=|from))|\\.set\\(\\s*${c}\\b|\\bvirtual\\(\\s*${c}\\b|\\bget\\s+${c}\\b|\\brpc\\(\\s*\\w*(?:inc|use|count|log|track|record|consume|spend)`);
   return some(texts, (t) => re.test(t));
 }

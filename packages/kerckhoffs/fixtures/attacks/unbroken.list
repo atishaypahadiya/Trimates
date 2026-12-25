@@ -1,0 +1,17 @@
+# Reasons scripts/break-guards.js cannot take away in an app, each looked at by
+# hand: CHECK APP | METHOD PATH | why.
+auth-rate-limit s-cognito-login | POST /login | the vendor does the counting, so there is no line here that could be taken away
+auth-rate-limit h-managed-own-mail | POST /signup | the vendor does the counting, so there is no line here that could be taken away
+auth-rate-limit accounts-made-by-the-service-itself | POST /register | the vendor does the counting, so there is no line here that could be taken away
+costly-unlimited h-var-ip | POST /ask | the limiter is made inside the chain the app is declared with, which the break does not take apart
+limiter-spoofable-key s-otp-challenge-attempts | POST /auth/otp/verify | tries are counted on the row of the code that is tried, in one statement
+limiter-spoofable-key s-otp-tries-kysely | POST /otp/verify | tries are counted on the row of the code that is tried, in one statement
+limiter-spoofable-key h-count-filled-elsewhere | POST /api/images | the count is by the id a session set in another file, which the break does not follow
+limiter-spoofable-key m-counted-where-signed-in | POST /ask | one count by the verified caller and one for all guests together: neither place holds a value to swap
+limiter-spoofable-key limiter-known-only-by-its-name | POST /login | it is handed the email that is tried; how it counts is not in the project, and auth-rate-limit says so
+limiter-spoofable-key limiter-not-read-that-answers-429 | POST /login | it is handed the email that is tried; how it counts is not in the project
+limiter-unmounted s-trusted-proxy | POST /login | the limiter is made where it is given to the route, so it cannot be made and not given
+limiter-unmounted h-var-ip | POST /ask | the limiter is made where it is given to the route, so it cannot be made and not given
+limiter-unmounted six-digits-called-a-token-and-limited | POST /reset-password | the limiter is made where it is given to the route, so it cannot be made and not given
+limiter-unmounted second-step-switched-off-within-a-limit | POST /2fa/disable | the limiter is made where it is given to the route, so it cannot be made and not given
+limiter-spoofable-key credits-of-a-row-that-has-to-be-there | POST /ask | it is counted by a header as it stands, and a made-up id finds no row with credits

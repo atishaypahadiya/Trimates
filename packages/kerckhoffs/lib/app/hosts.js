@@ -93,25 +93,43 @@ function leadsTo(root, dir, targets) {
   return each.includes(true) ? true : each.length && each.every((q) => q === false) ? false : null;
 }
 
+// The files that say a project is put somewhere, by the place.
+const PLACES = { cloudflare: ['wrangler.toml', 'wrangler.json', 'wrangler.jsonc', 'alchemy.run.ts'], vercel: ['vercel.json'], netlify: ['netlify.toml'], fly: ['fly.toml'], other: ['render.yaml', 'railway.json', 'railway.toml', 'app.yaml', 'Procfile', 'heroku.yml', 'nixpacks.toml', 'captain-definition', 'apprunner.yaml'] };
+const has = (root, dir, f) => existsSync(join(root, dir, f));
+const STARTS_NODE = /(?:^|&&|\s)(?:bun|deno|node|tsx|ts-node|pm2|forever)\b/;
+// Whether the same code is also started where that host does not stand in front:
+// by a container, by its start script, or on another host. A script for the
+// desk (dev) is nobody's way in.
+const elsewhereToo = kept((root, dir, place) => {
+  if (Object.entries(PLACES).some(([name, files]) => name !== place && files.some((f) => has(root, dir, f)))) return true;
+  // Fly builds the container it runs.
+  if (place === 'fly') return false;
+  const contained = has(root, dir, 'Dockerfile') ? read(root, posix.join(dir, 'Dockerfile')) : '';
+  if (contained && !/\b(?:wrangler|workerd)\b/.test(contained.split('\n').filter((l) => /^\s*(?:CMD|ENTRYPOINT)\b/i.test(l)).at(-1) ?? '')) return true;
+  let scripts = {};
+  try { scripts = JSON.parse(read(root, posix.join(dir, 'package.json'))).scripts ?? {}; } catch { /* no manifest says how it starts */ }
+  return ['start', 'start:prod', 'start:production', 'serve', 'prod'].some((k) => STARTS_NODE.test(scripts[k] ?? '') && !/\bwrangler\b/.test(scripts[k]));
+});
+
 const platform = new Map();
 // Whether a project runs on Cloudflare, which sets cf-connecting-ip itself.
 export function onCloudflare(root, file) {
   const key = `${root}\0${projectOf(root, file) ?? '.'}`;
   if (!platform.has(key)) {
     const dir = projectOf(root, file) ?? '.';
-    const CONFIGS = ['wrangler.toml', 'wrangler.json', 'wrangler.jsonc', 'alchemy.run.ts'];
+    const CONFIGS = PLACES.cloudflare;
     // One further up is this project's where its main is in here.
     const above = () => { for (let at = posix.dirname(dir); dir !== '.'; at = posix.dirname(at)) { for (const f of CONFIGS.slice(0, 3)) { try { const main = readFileSync(join(root, at, f), 'utf8').match(/["']?\bmain["']?\s*[=:]\s*["'](?:\.\/)?([^"']+)/)?.[1]; if (main && posix.join(at, main).startsWith(`${dir}/`)) return true; } catch { /* none there */ } } if (at === '.' || at === '/') return false; } return false; };
-    const here = (d) => CONFIGS.some((f) => existsSync(join(root, d, f)));
+    const here = (d) => CONFIGS.some((f) => has(root, d, f)) && !elsewhereToo(root, d, 'cloudflare');
     // A package of the workspace runs where the apps that take it in do.
     const shippedBy = () => { const all = takers(root, dir); return !servesItself(root, dir) && all.length > 0 && all.every(here); };
-    platform.set(key, here(dir) || above() || shippedBy());
+    platform.set(key, here(dir) || !elsewhereToo(root, dir, 'cloudflare') && above() || shippedBy());
   }
   return platform.get(key);
 }
 
 // Headers a host other than Cloudflare writes over whatever the client sent.
-const HOSTS = [{ files: ['vercel.json'], sets: ['x-forwarded-for', 'x-vercel-forwarded-for', 'x-real-ip', 'x-vercel-ip-country'] }, { files: ['netlify.toml'], sets: ['x-nf-client-connection-ip'] }, { files: ['fly.toml'], sets: ['fly-client-ip'] }];
+const HOSTS = [{ place: 'vercel', sets: ['x-forwarded-for', 'x-vercel-forwarded-for', 'x-real-ip', 'x-vercel-ip-country'] }, { place: 'netlify', sets: ['x-nf-client-connection-ip'] }, { place: 'fly', sets: ['fly-client-ip'] }];
 // proxy_set_header X-Real-IP $remote_addr, in a config kept beside the app.
 const PROXY_FILE = /^(?:caddyfile(?:\.\w+)?|[\w.-]+\.caddy|[\w.-]*nginx[\w.-]*|[\w.-]+\.conf(?:\.(?:template|tpl|j2))?)$/i;
 const SET_ASIDE = /\.(?:old|bak|backup|orig|save|disabled|off|example|sample|dist)$|~$/i;
@@ -172,6 +190,11 @@ function relays(text) {
 }
 // true, false, or 'unsure' where a proxy writes it and what that proxy stands
 // in front of could not be told.
-export const setByHost = (root, file, name) => { const dir = projectOf(root, file) ?? '.'; return HOSTS.some((h) => h.sets.includes(name) && h.files.some((f) => existsSync(join(root, dir, f)))) || setByProxy(root, dir, name); };
+export const setByHost = (root, file, name) => {
+  const dir = projectOf(root, file) ?? '.';
+  const by = HOSTS.filter((h) => h.sets.includes(name) && PLACES[h.place].some((f) => has(root, dir, f)));
+  if (by.some((h) => !elsewhereToo(root, dir, h.place))) return true;
+  return setByProxy(root, dir, name) || (by.length ? 'unsure' : false);
+};
 // Where a request gets in only by a host name the project owns.
-export const routedByHost = (root, file) => { const dir = projectOf(root, file) ?? '.'; return onCloudflare(root, file) || HOSTS.some((h) => h.files.some((f) => existsSync(join(root, dir, f)))); };
+export const routedByHost = (root, file) => { const dir = projectOf(root, file) ?? '.'; return onCloudflare(root, file) || HOSTS.some((h) => PLACES[h.place].some((f) => has(root, dir, f)) && !elsewhereToo(root, dir, h.place)); };

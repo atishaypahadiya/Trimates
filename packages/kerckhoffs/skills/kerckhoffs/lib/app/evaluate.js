@@ -363,6 +363,8 @@ export class Evaluator {
     if (v?.k === 'resp' && v.body) v.body = this.still(v.body, seen);
     this.trace.events.push({ type, index: this.trace.events.length, ...this.at(node), node, facts: this.facts, own: this.trace.own, mine: this.trace.mine, on: this.onPath(), ...(this.caught ? { caught: true } : {}), ...data });
   }
+  // What a request says, put in or taken out of something the whole server shares.
+  shares(o, name, v, node) { if (this.trace && v && !o.fresh && o.born < this.trace.at) this.emit('kept', node, { v: x({ name, args: [v] }) }); }
   // Something that could not be followed, where silence would mislead.
   lost(why, node, more) {
     const l = { why, ...this.at(node), ...more };
@@ -446,6 +448,8 @@ export class Evaluator {
   imported(file, spec, name, node) {
     const r = this.modules.resolve(file, spec);
     if (r.ext) return this.fw.external(r.ext, name === '*' ? [] : [name], this) ?? x({ ext: { spec: r.ext, path: name === '*' ? [] : [name] }, name: name === 'default' || name === '*' ? r.ext : name });
+    // import mail from './mail.html': a bundler gives its text, and text does nothing.
+    if (/\.(?:html?|css|scss|less|txt|md|svg|sql|graphql|gql|csv|xml|ya?ml|hbs|mustache|liquid)(?:\?\w+)?$/i.test(spec)) return x({ name });
     if (r.missing) return x({ name, why: `${spec}, imported by ${file}, is not in the repository`, missing: true });
     const mod = this.load(r.file);
     if (mod.unparsed) return x({ name, why: `${r.file} could not be read: ${mod.unparsed}`, missing: true });
@@ -582,6 +586,7 @@ export class Evaluator {
       }
       case 'ExportNamedDeclaration': {
         const d = s.declaration;
+        if (!d && s.specifiers?.some((e) => (e.exported?.name ?? e.exported?.value) === 'default')) { const { mod } = this.stack.at(-1); const v = this.exported(mod, 'default'); if (v) this.fw.exports?.(v, mod, this); }
         if (!d) return null;
         this.exec(d, env);
         const mod = this.stack.at(-1).mod;
@@ -1000,7 +1005,7 @@ export class Evaluator {
       const known = own.length && own.length < ALTS ? own.map((r) => ({ v: r.v, facts: r.facts })) : raised ? [{ v: raised, facts: NONE }] : [];
       if (s.handler.param) this.bind(s.handler.param, known.length ? any([...known, { v: err, facts: NONE }]) : err, e);
       // try { await limiter.consume(ip) } catch { ok = false }
-      const asked = (this.trace?.events.slice(from) ?? []).filter((q) => q.type === 'call' && /consume|limit|take|check/i.test(q.v.name ?? '') && waited.has(q.v));
+      const asked = (this.trace?.events.slice(from) ?? []).filter((q) => q.type === 'call' && /consume|limit|take|check/i.test(q.v.name ?? '') && waited.has(q.v) && !ignored.has(q.v));
       if (asked.length) this.facts = union(this.facts, asked.map((q) => fact({ is: 'refused', how: `refused:${idOf(q.v)}`, by: q.v })));
       this.caught++;
       try { return this.exec(s.handler.body, e); } finally { this.caught--; }
@@ -1623,7 +1628,7 @@ export class Evaluator {
     const k = nameOf(key);
     if (this.fw.set?.(o, k, v, this, node)) return;
     if (o.k === 'obj' && o.cls && k !== null) for (let c = o.cls; c; c = c.sup) { const set = c.setters?.get(k); if (set) { this.call({ ...set, self: o }, [v], node, o); return; } }
-    if (o.k === 'obj') { if (k !== null) this.put(o.props, k, v); else o.filled = true, this.field(o, 'spread', [...o.spread, nameless(key)?.ofAll ?? x({ name: '[computed key]', deps: [key, v], computed: true, facts: this.facts })]); return; }
+    if (o.k === 'obj') { this.shares(o, k ?? 'set', v, node); if (k !== null) this.put(o.props, k, v); else o.filled = true, this.field(o, 'spread', [...o.spread, nameless(key)?.ofAll ?? x({ name: '[computed key]', deps: [key, v], computed: true, facts: this.facts })]); return; }
     if (o.k === 'arr') {
       // A table filled in a loop: what is in it matters, not where.
       if (o.items.length > 256) { if (!o.open) this.field(o, 'open', true); return; }
