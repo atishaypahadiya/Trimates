@@ -142,12 +142,16 @@ export function scan(dir, { started = new Date(), only = null, modules = CHECKS,
     known.push(...apps(root).routes.map((r) => ({ method: r.method, path: r.path, file: r.file, line: r.line, admins: r.trace.admins })));
     for (const r of table) if (!routes.has(`${r.method} ${r.path}`)) routes.set(`${r.method} ${r.path}`, { method: r.method, path: r.path, signedIn: r.signedIn });
     followed = apps(root).used.length > 0;
+    const short = Object.values(run.checks).flatMap((c) => c?.short ?? []);
+    let partly = short.length;
     // deny-by-default says what of the apps was read in part. Without it, it is still to be said.
     if (apps(root).judged) {
       const { places, notes } = apps(root).short();
-      run.scope.notes = [...run.scope.notes, ...(run.checks['deny-by-default'] ? [] : apps(root).notes), ...notes];
-      if (places) { run.scope.partly = places; run.scope.short = notes; }
+      run.scope.notes = [...run.scope.notes, ...(run.checks['deny-by-default'] ? [] : apps(root).notes)];
+      partly += places;
+      short.push(...notes);
     }
+    if (partly) { run.scope.notes = [...run.scope.notes, ...short]; run.scope.partly = partly; run.scope.short = short; }
     run.routes = [...routes.values()].slice(0, ROUTES_LISTED);
   } finally { leave(); }
   // Binary files met while sweeping the tree: skipped and said, not a gap.

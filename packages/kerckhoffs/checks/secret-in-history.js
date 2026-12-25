@@ -41,8 +41,8 @@
 //
 // secret-in-repo does not read a current file over 1 MB, so a key still in
 // one is reported here, saying where it still is. A shallow clone's history
-// ends where the clone does, and an info finding says so, with how to fetch
-// the rest: the history that is there was read, so the run is not partial.
+// ends where the clone does, and the run's last lines say so, with how to
+// fetch the rest: the history that is there was read, so it is not partial.
 
 import { readFileSync, statSync } from 'node:fs';
 import { basename, join } from 'node:path';
@@ -75,6 +75,7 @@ export function run(root) {
   const findings = [];
   const notes = [];
   const gaps = [];
+  const short = [];
   const repo = open(root);
   if (repo.reason) {
     if (repo.gap) gaps.push(`${CHECK}: history not read: ${repo.reason}`);
@@ -110,27 +111,7 @@ export function run(root) {
       }
     }
     if (missingParent) gaps.push(`${CHECK}: a parent commit is not in .git and the clone is not marked shallow, so history before it was not read`);
-    if (repo.shallow?.length) {
-      const locations = [{ file: '.git/shallow' }];
-      findings.push(finding({
-        specialist: 'kerckhoffs',
-        check: CHECK,
-        severity: 'info',
-        fingerprint: fingerprint(CHECK, '.git/shallow'),
-        message: `History was not read past ${repo.shallow.length === 1 ? 'the commit' : `the ${repo.shallow.length} commits`} in .git/shallow: this is a shallow clone, so its earlier commits were never fetched, and a key committed in them was not looked for. In CI, fetch the whole history (actions/checkout with fetch-depth: 0); in a local clone, run git fetch --unshallow.`,
-        floor: 'security',
-        detection: ['static'],
-        rules: ['SEC-04'],
-        where: { locations },
-        extension: checked({
-          strength: 'MUST',
-          cwe: ['CWE-798', 'CWE-540'],
-          asvs: ['v5.0.0-13.3.1'],
-          top10: ['A07:2025', 'A01:2025'],
-          fix: { kind: 'guided', locations, note: 'Fetch the whole history before the scan: with: fetch-depth: 0 on actions/checkout, or git fetch --unshallow.' },
-        }, '.git/shallow'),
-      }));
-    }
+    if (repo.shallow?.length) short.push('the commits before the oldest in this shallow clone were never fetched, so a key committed in them was not looked for: in CI, use actions/checkout with fetch-depth: 0; in a local clone, run git fetch --unshallow');
     const order = [...commits].sort((a, b) => a[1].time - b[1].time || (a[0] < b[0] ? -1 : 1));
 
     // history.since: the commits before it are not read. For a commit, its
@@ -328,7 +309,7 @@ export function run(root) {
     }
     if (oversized) gaps.push(`${CHECK}: ${oversized} object${oversized === 1 ? '' : 's'} not read: a commit or tree over 64 MB, or a file stored as a change to an object over 64 MB; what is below them is not read either`);
     if (large.length) gaps.push(`${CHECK}: ${large.length} file version${large.length === 1 ? '' : 's'} over 64 MB in history not read: ${large.slice(0, 10).join(', ')}${large.length > 10 ? `, and ${large.length - 10} more` : ''}`);
-    return { findings, run: { commits: commits.size, files, notes }, incomplete: gaps };
+    return { findings, run: { commits: commits.size, files, notes, ...(short.length ? { short } : {}) }, incomplete: gaps };
   } finally {
     repo.close();
   }
