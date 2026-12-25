@@ -106,7 +106,7 @@ export const worst = (said) => (said.includes(null) ? null : said.find((q) => ty
 export const homeOf = (spec) => spec.split('/').slice(0, spec[0] === '@' ? 2 : 1).join('/');
 // Packages whose errors have no name, number or words that an app would choose
 // for its own: a database's codes have a form of their own.
-const APART = (spec) => DRIVER.test(spec) || SCHEMAS.test(spec) || FOR_ALL.test(spec) || QUIET.test(spec) || HARMLESS.test(spec) || /^(?:node:)?(?:crypto|fs(?:\/promises)?|stream(?:\/promises)?|buffer|zlib|child_process|assert)$|^(?:bcrypt(?:js)?|argon2|jose|jsonwebtoken|ms|sanitize-filename|slugify|fetch|AbortSignal|AbortController|Response|Request|Headers|FormData|Blob|caches|a binding)$/.test(spec);
+const APART = (spec) => DRIVER.test(spec) || SCHEMAS.test(spec) || FOR_ALL.test(spec) || QUIET.test(spec) || HARMLESS.test(spec) || /^(?:node:)?(?:crypto|fs(?:\/promises)?|stream(?:\/promises)?|buffer|zlib|child_process|assert)$|^(?:(?:@node-rs\/)?(?:bcrypt|argon2)|bcryptjs|prom-client|sanitize-html|ipaddr\.js|tsyringe|jose|jsonwebtoken|ms|sanitize-filename|slugify|fetch|AbortSignal|AbortController|Response|Request|Headers|FormData|Blob|caches|a binding)$/.test(spec);
 // The first that is asked there and may raise an error with the same name,
 // code, number or words as one of the project's. all: no driver is let off.
 export const stranger = (specs, all = false) => [...specs].find((s) => !APART(s) || all && DRIVER.test(s)) ?? null;

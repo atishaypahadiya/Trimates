@@ -780,3 +780,56 @@ app.get('/reeds/new', async (c) => {
   return c.redirect('/reeds')
 })
 export default app
+@@ app p-another-setting-asked-before-it | error-detail, problem
+@@ file package.json
+{"name":"p-another-setting-asked-before-it","type":"module","dependencies":{"hono":"4.13.28","pg":"8.13.0"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { Pool } from 'pg'
+const db = new Pool()
+const app = new Hono()
+app.get('/reeds', async (c) => {
+  if (process.env.REEDS_SHOWN !== 'true') return c.json({ error: 'Nothing to see yet' }, 403)
+  try {
+    return c.json((await db.query('SELECT id FROM reeds LIMIT 20')).rows)
+  } catch (err: any) {
+    return c.json({ error: err.message }, 500)
+  }
+})
+export default app
+@@ app p-storage-mode-is-local | error-detail, said
+@@ file package.json
+{"name":"p-storage-mode-is-local","type":"module","dependencies":{"hono":"4.13.28","pg":"8.13.0"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { Pool } from 'pg'
+const db = new Pool()
+const app = new Hono()
+app.get('/reeds', async (c) => {
+  try {
+    return c.json((await db.query('SELECT id FROM reeds LIMIT 20')).rows)
+  } catch (err: any) {
+    return c.json({ error: process.env.STORAGE_MODE === 'local' ? err.stack : 'That did not work' }, 500)
+  }
+})
+export default app
+@@ app s-status-beside-a-password-hash | silent, error-detail
+@@ file package.json
+{"name":"s-status-beside-a-password-hash","type":"module","dependencies":{"hono":"4.13.28","pg":"8.13.0","@node-rs/argon2":"2.0.2"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { hash } from '@node-rs/argon2'
+import { Pool } from 'pg'
+const db = new Pool()
+class Refused extends Error { statusCode = 409 }
+const app = new Hono()
+app.onError((err: any, c) => {
+  if (err.statusCode < 500) return c.json({ error: err.message }, err.statusCode)
+  return c.json({ error: 'That did not work' }, 500)
+})
+app.get('/reeds', async (c) => {
+  const { rows } = await db.query('SELECT id FROM reeds LIMIT 20')
+  if (!rows.length) throw new Refused('No reeds are left')
+  return c.json({ mark: await hash(String(rows.length)) })
+})
+export default app

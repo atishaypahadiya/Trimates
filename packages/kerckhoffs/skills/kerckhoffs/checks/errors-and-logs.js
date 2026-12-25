@@ -246,11 +246,11 @@ function copied(root, found, findings) {
 
 const DEV = /^(?:dev|development|test|local|debug|staging|preview)$/i;
 // import.meta.env.DEV is Vite's own, and false in what it builds.
-const MODE = /^(?:\w+_)?(?:ENV|ENVIRONMENT|STAGE|MODE)$|^(?:node|app)?_?(?:env|environment|stage|mode)$/i;
+const MODE = /^(?:\w+_)?(?:ENV|ENVIRONMENT|STAGE)$|^(?:(?:NODE|APP|VITE|RUN|BUILD)_)?MODE$|^(?:node|app)(?:Env|Environment|Stage|Mode)$/i;
 const asksMode = (f) => f.eq.some((v) => find(v, (w) => w.env) && find(v, (w) => MODE.test(w.name ?? '')));
 const inDevelopment = (facts) => facts.some((f) => f.is === 'development' || f.v && f.t && f.v.name === 'DEV' && f.v.recv?.name === 'env' && f.v.recv.recv?.name === 'import.meta' || f.eq && asksMode(f) && f.eq.some((v) => isStr(v) && (f.t ? DEV.test(v.v) : /^prod/i.test(v.v))));
 // if (env.DEBUG), options.exposeErrors: whoever runs the app may have asked for it.
-const switched = (facts) => facts.some((f) => f.eq && f.t && f.eq.some(isStr) && f.eq.some((v) => find(v, (w) => w.env)) && !asksMode(f) || f.v && f.t && f.v.k === 'x' && ((f.v.recv?.env || f.v.recv?.name === 'env' && f.v.recv.recv?.name === 'import.meta') && /debug|dev/i.test(f.v.name ?? '') || !f.v.call && SHOWS.test(f.v.name ?? '') && !hasInput(f.v)));
+const switched = (facts) => facts.some((f) => f.eq && f.t && f.eq.some((v) => isStr(v) && DEV.test(v.v)) && f.eq.some((v) => find(v, (w) => w.env)) && !asksMode(f) || f.v && f.t && f.v.k === 'x' && ((f.v.recv?.env || f.v.recv?.name === 'env' && f.v.recv.recv?.name === 'import.meta') && /debug|dev/i.test(f.v.name ?? '') || !f.v.call && SHOWS.test(f.v.name ?? '') && !hasInput(f.v)));
 const SWITCHED = 'it is sent only where a setting asks for it, and what that is where this runs was not seen';
 const SHOWS = /^(?:expose|show|include|with|return|send)_?(?:internal_?)?(?:errors?|stack(?:_?trace)?s?|error_?(?:details?|messages?|stack))$/i;
 // !(env !== 'development' && env !== 'local'): one or the other.
