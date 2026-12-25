@@ -59,6 +59,24 @@ describe('what an app ships from other origins, read in the VM', () => {
     });
   }
 
+  // Relay 012, from Grosher at 43e13d9: JSON-LD, meta content, a placeholder and a library's error text are words;
+  // a whole value in code, or an attribute the code reads to fetch, is not.
+  it('marks an address seen only as words, and keeps one the code holds as a whole value', () => {
+    type A = { url: string; kind: string; text?: boolean };
+    const r = read(app({
+      'public/p/index.html': '<meta property="og:image" content="https://grosher.pages.dev/x.png">\n<script type="application/ld+json">\n{ "@context": "https://schema.org", "url": "https://grosher.pages.dev/" }\n</script>\n<section data-endpoint="https://api.example.workers.dev/waitlist"></section>',
+      'src/Settings.tsx': 'export const S = () => <input placeholder="http://192.168.1.20:11434" />',
+      'src/app.ts': 'const APP = "https://app.example.com/";\nthrow new Error("Minified error; visit https://react.dev/errors/1 for the full message")',
+    })).addresses as A[];
+    const words = r.filter((a) => a.text).map((a) => a.url);
+    const used = r.filter((a) => !a.text).map((a) => a.url);
+    expect(words).toEqual(['http://192.168.1.20:11434/', 'https://grosher.pages.dev/', 'https://grosher.pages.dev/x.png', 'https://react.dev/errors/1', 'https://schema.org/']);
+    expect(used).toEqual(['https://api.example.workers.dev/waitlist', 'https://app.example.com/']);
+    expect(r.every((a) => a.kind === 'any')).toBe(true);
+    // Seen as words in one place and as a whole value in another, it is not words.
+    expect(read(app({ 'src/a.ts': 'const u = "https://x.example.com/a";\nconst t = "see https://x.example.com/a now"' })).addresses).toEqual([{ url: 'https://x.example.com/a', kind: 'any' }]);
+  });
+
   it('leaves out only what never loads: namespaces, source maps, licence and comment lines, plain links, build configuration', () => {
     const r = read(app({
       'src/icon.tsx': 'export const I = () => <svg xmlns="http://www.w3.org/2000/svg"><a href="https://docs.example.com/help">help</a></svg>',

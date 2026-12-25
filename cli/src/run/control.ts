@@ -302,16 +302,19 @@ function loadsOn(c: Change, loads: Load[] | undefined, known: boolean): { load: 
 }
 
 // The hosts of what the app ships, whose use is not known, that a new policy would block on any compared page.
-export function doubtedHosts(changes: Changes | undefined, loads: Load[] | undefined): string[] {
+// The hosts a policy blocks whose use Trimates could not tell: those the code hands on as whole values, and,
+// apart, those it saw only as words, which a person can pass over faster but is still shown.
+export function doubtedHosts(changes: Changes | undefined, loads: Load[] | undefined): { hosts: string[]; text: string[] } {
   const hosts = new Set<string>();
+  const words = new Set<string>();
   for (const c of Object.values(changes ?? {})) {
     if ('unreachable' in c) continue;
     for (const x of c.loads ?? []) {
       const load = loads?.[x.index];
-      if (load?.kind === 'any' && load.url) hosts.add(new URL(load.url).host);
+      if (load?.kind === 'any' && load.url) (load.text ? words : hosts).add(new URL(load.url).host);
     }
   }
-  return [...hosts].sort();
+  return { hosts: [...hosts].sort(), text: [...words].filter((h) => !hosts.has(h)).sort() };
 }
 // The addresses and files are the run's own checkout's, origins and paths read as such, never the VM's text.
 const originOf = (url: string) => new URL(url).origin;
@@ -379,20 +382,22 @@ export function judgeControl(plan: Plan, changes: Changes | undefined, loads?: L
 // check: a fix that wrote a Content-Security-Policy and held, with what the person must still check before
 // merging it: hosts the app ships whose use Trimates could not tell and the policy would block, and why not
 // everything the app ships was read.
-export type PolicyCheck = { hosts: string[]; unread: string[] };
+// text: hosts seen only as words, which a person is shown as a count with the list a Ctrl+O away.
+export type PolicyCheck = { hosts: string[]; unread: string[]; text?: string[] };
 export type Checked = { routes: string[]; answers: { route: string; status: number; signIn: boolean }[]; check?: PolicyCheck };
 export const checkedOf = (plan: Plan, changes: Changes, check?: PolicyCheck): Checked => ({
   routes: plan.routes,
   answers: plan.owned.map((t) => ({ route: t, status: (changes[t] as { status: [number, number] }).status[1], signIn: plan.signIns.includes(t) })),
-  ...(check && (check.hosts.length || check.unread.length) ? { check } : {}),
+  ...(check && (check.hosts.length || check.unread.length || check.text?.length) ? { check } : {}),
 });
 
 // What is left to check of a fix that held, as the agent and the pull request say it.
 export function checkSaid(check: PolicyCheck | undefined): string {
   if (!check) return '';
   const hosts = check.hosts.length ? ` Its Content-Security-Policy blocks ${check.hosts.slice(0, 20).join(', ')}, which the app ships but Trimates could not tell how it uses: check these before you merge.` : '';
+  const text = check.text?.length ? ` It also blocks ${check.text.length} more that the app's code holds only as words, such as links or text, and likely never loads: ${check.text.slice(0, 40).join(', ')}.` : '';
   const unread = check.unread.length ? ` Not everything the app ships was checked against it: ${check.unread.slice(0, 3).join('; ')}.` : '';
-  return `${hosts}${unread} The fix enforces it; to see on the live site what it would block before it blocks anything, ship it first as Content-Security-Policy-Report-Only.`;
+  return `${hosts}${text}${unread} The fix enforces it; to see on the live site what it would block before it blocks anything, ship it first as Content-Security-Policy-Report-Only.`;
 }
 
 // The findings a fix for writes or tightens a Content-Security-Policy for the whole app.

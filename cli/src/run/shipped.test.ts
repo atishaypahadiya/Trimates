@@ -12,6 +12,11 @@ describe("what the VM says the app ships, read on the Mac as data", () => {
     expect(said(ok)).toEqual({ loads: [{ kind: 'any', url: 'https://js.stripe.com/v3' }, { kind: 'script', url: 'https://cdn.example.com/x.js' }], from: 'build', unread: [] });
   });
 
+  it('keeps that an address of unknown use was seen only as words, and nothing of the kind on a known use', () => {
+    const words = { ...ok, addresses: [{ url: 'https://schema.org/', kind: 'any', text: true }, { url: 'https://cdn.example.com/x.js', kind: 'script', text: true }, { url: 'https://x.com/', kind: 'any', text: 'yes' }] };
+    expect(said(words).loads).toEqual([{ kind: 'any', url: 'https://schema.org/', text: true }, { kind: 'script', url: 'https://cdn.example.com/x.js' }, { kind: 'any', url: 'https://x.com/' }]);
+  });
+
   it('uses none of a list with any entry it cannot read, since the control numbers loads by position', () => {
     const odd = said({ ...ok, addresses: [...ok.addresses, { url: 'javascript:alert(1)', kind: 'script' }] });
     expect(odd).toEqual({ loads: [], from: 'none', unread: ['Trimates could not read what the VM said the app ships'] });

@@ -92,6 +92,11 @@ describe('a run record', () => {
     const file = join(home, 'runs', 'abcdefgh', 'record.json');
     writeFileSync(file, readFileSync(file, 'utf8').replace('"hosts":["js.stripe.com"],"unread":["a file over 16 MB"]', '"hosts":["js.stripe.com/../x y"],"unread":7'));
     expect((readRecord(home, 'abcdefgh') as RunRecord).findings[0]!.fix!.checked!.check).toEqual({ hosts: [], unread: ['what was left to check could not be read back'] });
+    // Hosts seen only as words read back too, so a continued run still shows them.
+    const words = temp();
+    const withText = { hosts: [], text: ['schema.org', 'x.com'], unread: [] };
+    writeRecord(words, base({ findings: [{ ...f, fix: { state: 'fixed', attempts: 1, checked: { routes: ['GET /'], answers: [], check: withText } } }] }), {});
+    expect((readRecord(words, 'abcdefgh') as RunRecord).findings[0]!.fix!.checked!.check).toEqual(withText);
   });
 
   it('says why one cannot be read', () => {

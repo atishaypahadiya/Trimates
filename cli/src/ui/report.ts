@@ -63,7 +63,7 @@ function sectionOf(f: ProvedFinding): Section {
   return 'To review';
 }
 
-function detailOf(f: ProvedFinding, section: Section, unproved: boolean): string | undefined {
+function detailOf(f: ProvedFinding, section: Section, unproved: boolean, expanded: boolean): string | undefined {
   if (section === 'Fixed' && f.fix?.state === 'fixed') {
     const answers = f.fix.checked?.answers ?? [];
     const dev = f.proof.state === 'proved' && f.proof.dev ? '; it was seen only on the dev server' : '';
@@ -71,9 +71,16 @@ function detailOf(f: ProvedFinding, section: Section, unproved: boolean): string
     return f.fix.checked?.routes.length ? `Kerckhoffs no longer sees it on ${listed(f.fix.checked.routes)}` : undefined;
   }
   if (section === 'To check' && f.fix?.state === 'fixed' && f.fix.checked?.check) {
-    const { hosts, unread } = f.fix.checked.check;
+    const { hosts, unread, text = [] } = f.fix.checked.check;
     const did = f.rule === 'csp-missing' ? 'Added a Content-Security-Policy' : 'Changed the Content-Security-Policy';
-    const what = hosts.length ? `${did}. Check these before you merge: ${hosts.slice(0, 8).map((h) => printable(h)).join(', ')}${hosts.length > 8 ? ` and ${hosts.length - 8} more` : ''}.` : `${did}, and not everything the app ships was checked against it.`;
+    // Hosts the code hands on are named; those seen only as words are counted, and named when opened.
+    const named = expanded ? hosts : hosts.slice(0, 8);
+    const more = hosts.length - named.length;
+    const listed = named.map((h) => printable(h)).join(', ') + (more ? ` and ${more} more` : '');
+    const n = text.length;
+    const words = !n ? '' : expanded ? `seen only as links or text: ${text.map((h) => printable(h)).join(', ')}` : hosts.length ? `${n} more that ${n === 1 ? 'looks' : 'look'} like links or text` : `${s(n, 'address', 'addresses')} that ${n === 1 ? 'looks' : 'look'} like links or text`;
+    const these = [listed, words].filter(Boolean).join(hosts.length && n ? (expanded ? '; and, ' : ', and ') : '');
+    const what = these ? `${did}. Check these before you merge: ${these}.` : `${did}, and not everything the app ships was checked against it.`;
     const why = unread.length ? ` Not checked: ${unread.slice(0, 3).map((u) => printable(u)).join('; ')}.` : '';
     // Advice, not what the fix did: the fixer writes a policy that is enforced, since one that blocks nothing
     // protects no one.
@@ -98,12 +105,12 @@ const commonDir = (files: string[]) => {
 };
 
 // One row for each kind of finding in a section, whatever file it is in; those in test files after the rest.
-function rowsOf(findings: ProvedFinding[], section: Section, unproved: boolean): Row[] {
+function rowsOf(findings: ProvedFinding[], section: Section, unproved: boolean, expanded = false): Row[] {
   const rows: Row[] = [];
   for (const f of bySeverity(findings) as ProvedFinding[]) {
     const test = TEST_FILE.test(f.file);
     const title = `${titleOf(f.rule)}${test ? ', in test files' : ''}`;
-    const detail = detailOf(f, section, unproved);
+    const detail = detailOf(f, section, unproved, expanded);
     const same = rows.find((r) => r.title === title && r.severity === f.severity && r.detail === detail);
     if (same) same.findings.push(f);
     else rows.push({ severity: f.severity, title, placeIsPath: true, ...(detail ? { detail } : {}), findings: [f], ...(test ? { test } : {}) });
@@ -227,7 +234,7 @@ function partLines(part: PartResult, report: RunReport, width: number, expanded:
     const whole = app === undefined;
     for (const sec of ORDER) {
       const these = findings.filter((f) => sectionOf(f) === sec);
-      const rows = sec === 'Not checked' ? notCheckedRows(these, whole ? part : { ...part, partial: undefined }, whole && part.inspector === 'kerckhoffs' ? report.compared : undefined) : folded(rowsOf(these, sec, Boolean(part.unproved)), expanded);
+      const rows = sec === 'Not checked' ? notCheckedRows(these, whole ? part : { ...part, partial: undefined }, whole && part.inspector === 'kerckhoffs' ? report.compared : undefined) : folded(rowsOf(these, sec, Boolean(part.unproved), expanded), expanded);
       if (rows.length) bySection.set(sec, rows);
     }
     return { app, bySection };

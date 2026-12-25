@@ -147,6 +147,17 @@ describe("a run's report", () => {
     expect(lines.map((l) => l.trim()).join(' ')).toContain('Added a Content-Security-Policy. Check these before you merge: js.stripe.com, www.googletagmanager.com. To see on the live site what it would block before it blocks anything, ship it first as Content-Security-Policy-Report-Only.');
     // Advice: the fix itself enforces the policy, and the screen never says it was sent Report-Only.
     expect(lines.join(' ')).not.toMatch(/Sent first|was sent as/);
+    // Relay 012: hosts seen only as words are a count, named when opened, never left out.
+    const grosher = { ...f, fix: { state: 'fixed' as const, checked: { ...checked, check: { hosts: ['grosher-resolver.example.workers.dev', 'grosher.pages.dev'], text: ['schema.org', 'x.com', 'orcid.org'], unread: [] } } } };
+    const shut = text(reportLines({ parts: [{ inspector: 'kerckhoffs', findings: [grosher] }], plan: { ...PLAN, parts: [{ inspector: 'kerckhoffs' }] } }, 200)).map((l) => l.trim()).join(' ');
+    expect(shut).toContain('Check these before you merge: grosher-resolver.example.workers.dev, grosher.pages.dev, and 3 more that look like links or text.');
+    expect(shut).not.toContain('schema.org');
+    const open = text(reportLines({ parts: [{ inspector: 'kerckhoffs', findings: [grosher] }], plan: { ...PLAN, parts: [{ inspector: 'kerckhoffs' }] } }, 200, true)).map((l) => l.trim()).join(' ');
+    expect(open).toContain('Check these before you merge: grosher-resolver.example.workers.dev, grosher.pages.dev; and, seen only as links or text: schema.org, x.com, orcid.org.');
+    const onlyWords = { ...f, fix: { state: 'fixed' as const, checked: { ...checked, check: { hosts: [], text: ['schema.org'], unread: [] } } } };
+    const lines2 = text(reportLines({ parts: [{ inspector: 'kerckhoffs', findings: [onlyWords] }], plan: { ...PLAN, parts: [{ inspector: 'kerckhoffs' }] } }, 200));
+    expect(lines2[0]).toBe('● Kerckhoffs · 1 to check before merging');
+    expect(lines2.map((l) => l.trim()).join(' ')).toContain('Check these before you merge: 1 address that looks like links or text.');
     const unread = { ...f, fix: { state: 'fixed' as const, checked: { ...checked, check: { hosts: [], unread: ['a file over 16 MB'] } } } };
     expect(text(reportLines({ parts: [{ inspector: 'kerckhoffs', findings: [unread] }], plan: { ...PLAN, parts: [{ inspector: 'kerckhoffs' }] } }, 200)).map((l) => l.trim()).join(' ')).toContain('Added a Content-Security-Policy, and not everything the app ships was checked against it. Not checked: a file over 16 MB.');
   });

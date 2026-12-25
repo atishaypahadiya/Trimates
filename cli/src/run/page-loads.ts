@@ -5,9 +5,10 @@ import { join } from 'node:path';
 // app ships from other origins, as the VM's reader (vmrun/guest/addresses.mjs) says it.
 
 export type LoadKind = 'script' | 'style' | 'worker' | 'frame' | 'connect' | 'img' | 'font';
-// kind 'any': the reader could not tell how the address is used. url is absent for one whose address the code
-// builds; file and line, where the address was read on this Mac.
-export type Load = { kind: LoadKind | 'any'; url?: string; file?: string; line?: number };
+// kind 'any': the reader could not tell how the address is used; text, when it saw the address only as words
+// (part of a longer string, a page's text, JSON-LD). url is absent for one whose address the code builds; file
+// and line, where the address was read on this Mac.
+export type Load = { kind: LoadKind | 'any'; url?: string; file?: string; line?: number; text?: true };
 
 // Kept with the VM's reader (control.mjs and addresses.mjs), which number the loads the same way.
 export const MAX_LOADS = 300;

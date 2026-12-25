@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { type Baselines, compareControl, type ControlInput, comparedSet, doubtedHosts, judgeControl, planFor, provingControl, readBaselines, readChanges, readFileCounts, routeChanges, WRONG_SIGN_IN } from './control.js';
+import { type Baselines, checkSaid, compareControl, type ControlInput, comparedSet, doubtedHosts, judgeControl, planFor, provingControl, readBaselines, readChanges, readFileCounts, routeChanges, WRONG_SIGN_IN } from './control.js';
 
 const CONTROL = new URL('../../vmrun/guest/control.mjs', import.meta.url).pathname;
 const run = promisify(execFile);
@@ -465,7 +465,13 @@ describe('planning what a fix must leave working', () => {
     expect(judgeControl(plan, anyOnly, withLoads.loads)).toBeUndefined();
     expect(routeChanges(withLoads, anyOnly).unsure.filter((u) => u.route === 'GET /')).toEqual([]);
     expect(routeChanges(withLoads, anyOnly).broken).toEqual([]);
-    expect(doubtedHosts(anyOnly, withLoads.loads)).toEqual(['js.stripe.com']);
+    expect(doubtedHosts(anyOnly, withLoads.loads)).toEqual({ hosts: ['js.stripe.com'], text: [] });
+    // Relay 012: one seen only as words is kept apart, never dropped; a host also handed on is named.
+    const words = [{ kind: 'any' as const, url: 'https://schema.org/', text: true as const }, { kind: 'any' as const, url: 'https://js.stripe.com/v3', text: true as const }, ...loads];
+    const both = readChanges(JSON.stringify({ format: 'trimates-control/1', mode: 'compare', answers: { 'GET /': { status: [200, 200], changed: [], loads: [{ index: 0, directive: 'script-src' }, { index: 1, directive: 'script-src' }, { index: 2, directive: 'script-src' }] } } }));
+    expect(doubtedHosts(both, words)).toEqual({ hosts: ['js.stripe.com'], text: ['schema.org'] });
+    // The agent and the pull request get every host, those seen only as words said apart.
+    expect(checkSaid({ hosts: ['js.stripe.com'], text: ['schema.org', 'x.com'], unread: [] })).toBe(" Its Content-Security-Policy blocks js.stripe.com, which the app ships but Trimates could not tell how it uses: check these before you merge. It also blocks 2 more that the app's code holds only as words, such as links or text, and likely never loads: schema.org, x.com. The fix enforces it; to see on the live site what it would block before it blocks anything, ship it first as Content-Security-Policy-Report-Only.");
     const known = readChanges(JSON.stringify({ format: 'trimates-control/1', mode: 'compare', answers: { 'GET /': { status: [200, 200], changed: [], loads: [{ index: 1, directive: 'script-src' }] } } }));
     expect(judgeControl(plan, known, withLoads.loads)).toEqual({ state: 'broken', reason: 'the Content-Security-Policy on GET / now blocks a script the app loads from https://www.googletagmanager.com (script-src)' });
   });

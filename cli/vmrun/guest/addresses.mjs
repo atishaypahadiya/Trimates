@@ -99,6 +99,22 @@ function useOf(before) {
   return null;
 }
 
+// Where an address is only words: part of a longer string or of a page's text, a value of an attribute that
+// holds words, or inside a data block the browser does not run (JSON-LD). Such an address is still counted,
+// as text, so a person can see it; it is not one the code hands to something that loads.
+const WORDS_ATTR = /\b(?:content|placeholder|title|alt|aria-[\w-]+|value|label)\s*=\s*\{?\s*["'`]$/i;
+const DATA_SCRIPT = /<script\b[^<>]*\btype\s*=\s*["']?application\/(?:ld\+)?json["']?[^<>]*>[^<]*$/i;
+function wordsOnly(t, start, end, html) {
+  const prev = t[start - 1] ?? '';
+  const next = t[end] ?? '';
+  if (WORDS_ATTR.test(t.slice(Math.max(0, start - 160), start))) return true;
+  if (html && DATA_SCRIPT.test(t.slice(Math.max(0, start - 20000), start))) return true;
+  // A whole value starts at a quote, a bracket or an equals sign; anything else before it is words around it,
+  // and so is a space after it inside the same string.
+  if (!/["'`(=]/.test(prev)) return true;
+  return /\s/.test(next) && /["'`]/.test(prev) && new RegExp(`^[^${prev}\n]*${prev === '`' ? '`' : prev}`).test(t.slice(end, end + 400)) && /\S/.test(t.slice(end, end + 400).split(prev)[0]);
+}
+
 const found = new Map();
 // A package's text is no word on how the app uses an address: one read there is of unknown use, so the fixing
 // agent is never told to allow it as known, and a policy that blocks it goes to the person to check.
@@ -116,7 +132,7 @@ function addressesIn(text, html, packaged) {
     const use = packaged ? null : useOf(t.slice(Math.max(0, m.index - 200), m.index));
     if (use === 'link') continue;
     const at = found.get(plain) ?? { url: plain, uses: new Set() };
-    at.uses.add(use ?? 'any');
+    at.uses.add(use ?? (wordsOnly(t, m.index, m.index + m[0].length, html) ? 'text' : 'any'));
     found.set(plain, at);
   }
 }
@@ -162,8 +178,10 @@ for (const a of [...found.values()].sort((x, y) => (x.url < y.url ? -1 : 1))) {
   if (n >= MAX_PER_ORIGIN) continue;
   byOrigin.set(origin, n + 1);
   if (addresses.length >= MAX_ADDRESSES) { unchecked.add(`more than ${MAX_ADDRESSES} addresses`); break; }
-  const uses = [...a.uses];
-  addresses.push({ url: a.url, kind: uses.includes('any') || uses.length > 1 ? 'any' : uses[0] });
+  // Seen as words in one place and used in another, it is the use that counts.
+  const used = [...a.uses].filter((u) => u !== 'text');
+  if (!used.length) addresses.push({ url: a.url, kind: 'any', text: true });
+  else addresses.push({ url: a.url, kind: used.includes('any') || used.length > 1 ? 'any' : used[0] });
 }
 const result = { format: 'trimates-addresses/1', from, files: read.length, addresses, unchecked: [...unchecked].sort() };
 if (out === '-') process.stdout.write(JSON.stringify(result));

@@ -125,7 +125,8 @@ function fixOf(v: unknown): RecordedFix | undefined {
   const k = (c.check ?? undefined) as Partial<PolicyCheck> | undefined;
   const list = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string' && /^[\x20-\x7e]{1,300}$/.test(x)).slice(0, 40) : []);
   // A check that does not read back is still a check: the fix would otherwise read as fully proved.
-  const check = k === undefined ? undefined : list(k.hosts).length || list(k.unread).length ? { hosts: list(k.hosts), unread: list(k.unread) } : { hosts: [], unread: ['what was left to check could not be read back'] };
+  const text = list(k?.text).filter((h) => /^[a-z0-9.-]{1,253}(?::\d{1,5})?$/i.test(h));
+  const check = k === undefined ? undefined : list(k.hosts).length || list(k.unread).length || text.length ? { hosts: list(k.hosts), ...(text.length ? { text } : {}), unread: list(k.unread) } : { hosts: [], unread: ['what was left to check could not be read back'] };
   return { rule: f.rule, where: f.where, checked: { routes: c.routes, answers, ...(check ? { check } : {}) } };
 }
 const count = (v: unknown): v is number => Number.isInteger(v) && (v as number) >= 0 && (v as number) <= 100_000;
