@@ -2,7 +2,8 @@ import { existsSync, lstatSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 // One of the project's own checks, run in the VM before and after a fix: its test script, or a step its CI runs.
-// dir is the folder it runs in, from the checkout's root; run is shell, as the project wrote it.
+// name is Trimates' own label, never the step's name or command, which are the repository's words and can hold
+// instructions or secrets; dir is the folder it runs in, from the checkout's root; run is shell, as written.
 export type ProjectCheck = { name: string; dir: string; run: string };
 // What the VM says of one: whether it ran in the time, and whether it passed. Never its output, which can hold
 // the app's secrets.
@@ -14,7 +15,8 @@ const MAX_FILE = 256 * 1024;
 export const CHECKS_BUDGET_S = 600;
 const FOLDER = /^(?!\/)(?!.*(?:^|\/)\.\.(?:\/|$))[A-Za-z0-9._@/-]{0,200}$/;
 
-// Steps never run: they install what the VM installed, reach outside it, or publish. Read by line, as words.
+// Steps never run, and not counted as checks: they set up what the VM set up, reach outside it, or publish, and
+// none of that says whether the app still works. Read by line, as words.
 const NEVER = [
   /\b(?:npm|pnpm|yarn|bun)\s+(?:ci|install|i|add)\b/,
   /\bplaywright\s+install\b/,
@@ -96,8 +98,9 @@ export function stepsOf(text: string): Step[] {
 // Whether a workflow runs on a push or a pull request, the checks a change must pass.
 const onChanges = (text: string) => /^on:\s*(?:\[[^\]]*\b(?:push|pull_request)\b|(?:push|pull_request)\b)|^on:\s*$[\s\S]*?^\s+(?:push|pull_request):?/m.test(text);
 
-// The project's own checks, its test script first, then each CI step that runs on a change, in order, and why
-// each step left out was. Read from the checkout as data: the VM runs them as the app's user behind its wall.
+// The project's own checks, its test script first, then each CI step that runs on a change, in order, and each
+// step left out that could have said something, with why: those leave a fix to check. Read from the checkout as
+// data: the VM runs them as the app's user behind its wall.
 export function projectChecks(root: string): { checks: ProjectCheck[]; left: string[] } {
   const checks: ProjectCheck[] = [];
   const left: string[] = [];
@@ -106,7 +109,7 @@ export function projectChecks(root: string): { checks: ProjectCheck[]; left: str
     const key = `${c.dir}\u0000${c.run.replace(/\s+/g, ' ').trim()}`;
     if (seen.has(key)) return;
     seen.add(key);
-    if (checks.length >= MAX_CHECKS) left.push(`${c.name}: more than ${MAX_CHECKS} checks`);
+    if (checks.length >= MAX_CHECKS) left.push(`${c.name} (past the ${MAX_CHECKS} checks a VM runs)`);
     else checks.push(c);
   };
   const manager = managerOf(root);
@@ -115,29 +118,29 @@ export function projectChecks(root: string): { checks: ProjectCheck[]; left: str
     const test = pkg.scripts?.test;
     if (typeof test === 'string' && !/no test specified/.test(test)) add({ name: `${manager} test`, dir: '', run: `${manager} test` });
   } catch {
-    left.push('package.json could not be read');
+    left.push('the test script (package.json could not be read)');
   }
   const flows = join(root, '.github', 'workflows');
   let files: string[] = [];
   try {
-    files = readdirSync(flows).filter((f) => /\.ya?ml$/.test(f)).sort().slice(0, 20);
+    files = readdirSync(flows).filter((f) => /^[A-Za-z0-9._-]{1,80}\.ya?ml$/.test(f)).sort().slice(0, 20);
   } catch {
     files = [];
   }
   for (const f of files) {
     const text = readSmall(join(flows, f));
     if (text === undefined) {
-      left.push(`.github/workflows/${f} could not be read`);
+      left.push(`${f} (it could not be read)`);
       continue;
     }
     if (!onChanges(text)) continue;
-    for (const s of stepsOf(text)) {
+    for (const [n, s] of stepsOf(text).entries()) {
       if (s.uses || !s.run) continue;
-      const name = (s.name ?? s.run.split('\n')[0]!).replace(/[^\x20-\x7e]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80);
+      const name = `step ${n + 1} of ${f}`;
       const dir = (s.dir ?? '').replace(/^\.(?:\/|$)/, '').replace(/\/+$/, '');
-      if (s.github) left.push(`${name}: it uses GitHub's own values`);
+      if (s.github) left.push(`${name} (it uses GitHub's own values)`);
       else if (s.run.split('\n').some((l) => NEVER.some((p) => p.test(l)))) continue;
-      else if (!FOLDER.test(dir) || s.run.length > MAX_RUN) left.push(`${name}: Trimates could not read where or what it runs`);
+      else if (!FOLDER.test(dir) || s.run.length > MAX_RUN) left.push(`${name} (Trimates could not read where or what it runs)`);
       else add({ name, dir, run: s.run });
     }
   }

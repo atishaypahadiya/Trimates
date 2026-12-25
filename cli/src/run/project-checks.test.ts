@@ -61,17 +61,19 @@ describe("the project's own checks", () => {
     const { checks, left } = projectChecks(root);
     expect(checks).toEqual([
       { name: 'npm test', dir: '', run: 'npm test' },
-      { name: 'Close-up gate (hero zone 70 draw calls)', dir: 'apps/web', run: 'curl -sf http://localhost:4173/ > /dev/null || (npx vite preview --port 4173 --strictPort &)\nnode scripts/hero-gate.mjs http://localhost:4173 --json .numbers/closeup.json' },
-      { name: 'Docs numbers', dir: 'apps/web', run: 'node scripts/docs-numbers.mjs --run' },
+      { name: 'step 5 of ci.yml', dir: 'apps/web', run: 'curl -sf http://localhost:4173/ > /dev/null || (npx vite preview --port 4173 --strictPort &)\nnode scripts/hero-gate.mjs http://localhost:4173 --json .numbers/closeup.json' },
+      { name: 'step 6 of ci.yml', dir: 'apps/web', run: 'node scripts/docs-numbers.mjs --run' },
     ]);
-    expect(left).toEqual(["The live app reports this commit: it uses GitHub's own values"]);
+    expect(left).toEqual(["step 1 of deploy-check.yml (it uses GitHub's own values)"]);
+    // A step's own name and command are the repository's words: never a label.
+    expect(JSON.stringify(checks.map((c) => c.name))).not.toMatch(/Close-up|Docs|hero/);
   });
 
   it('never runs a step outside the checkout, and skips a workflow no change runs', () => {
     const outside = CI.replace('working-directory: apps/web', 'working-directory: ../elsewhere');
     const { checks, left } = projectChecks(repo({ '.github/workflows/ci.yml': outside, '.github/workflows/nightly.yml': 'on:\n  schedule:\n    - cron: "0 0 * * *"\njobs:\n  n:\n    steps:\n      - run: npm run nightly\n' }));
-    expect(checks.map((c) => c.name)).toEqual(['Test', 'Docs numbers']);
-    expect(left).toEqual(['Close-up gate (hero zone 70 draw calls): Trimates could not read where or what it runs']);
+    expect(checks.map((c) => c.name)).toEqual(['step 3 of ci.yml', 'step 6 of ci.yml']);
+    expect(left).toEqual(['step 5 of ci.yml (Trimates could not read where or what it runs)']);
   });
 
   it('breaks a fix when a check that passed before fails after it, and says each that told nothing', () => {

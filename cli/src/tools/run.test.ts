@@ -1150,6 +1150,14 @@ describe('start_run fixing what it proves', { timeout: 60_000 }, () => {
     expect(t.forModel).toContain("These of the project's own checks did not tell whether it still works: npm test (it failed before the fix too). Run them before you merge. Tell the user this fix is not proved until those checks pass");
   });
 
+  // From a security review: a CI step left out could have said something, so its fix is never Fixed.
+  it('leaves a fix to check when a CI step was left out, and calls a project with nothing to run that', async () => {
+    const ci = 'on: [push]\njobs:\n  t:\n    steps:\n      - name: e2e\n        env:\n          KEY: ${{ secrets.KEY }}\n        run: node e2e.js\n';
+    const left = fixSetup({ fixes: { 'csp-missing': [{ file: 'server.js', text: HEADER_SET }] } }, { files: { 'package.json': PKG, 'package-lock.json': '{}', 'server.js': 'const http = require("http")\n', '.github/workflows/ci.yml': ci } });
+    const l = await start(left.ctx, { inspectors: ['kerckhoffs'], fix: true });
+    expect(l.outcome.run!.parts[0]!.findings.map((f) => (f.fix?.state === 'fixed' ? f.fix.checked?.own : f.fix?.state))).toEqual([{ passed: 0, unchecked: ["step 1 of ci.yml (it uses GitHub's own values), not run"] }]);
+  });
+
   it('leaves a policy fix to check, not fixed, when it blocks an address the app ships whose use Trimates could not tell', async () => {
     const shipped = [{ kind: 'any', url: 'https://js.stripe.com/v3' }];
     const { ctx, home, fakes } = fixSetup({ fixes: { 'csp-missing': [{ file: 'server.js', text: HEADER_SET }] } }, { shipped });

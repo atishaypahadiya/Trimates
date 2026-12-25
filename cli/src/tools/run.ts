@@ -83,9 +83,9 @@ function noneStarted(skipped: { dir: string; why: string }[]): string {
 // keeps its copies' folders apart from another app's.
 // label: the app's name in what the run says, set only when the run starts several.
 type ProvingApp = { dir: string; key: string; from: string; guess: boolean; talksTo: string[]; label?: string; runs?: string };
-// checks: the project's own checks, read from the checkout the first fix run's VM was given, and what they did
-// there before any fix.
-type Proving = { prover: Prover; start: string; save: boolean; tool: { dir: string; script: string }; avoid: string[]; hosts: string[]; step?: (said: string | undefined) => void; made?: VmMade[]; recipe?: AppRecipe; app?: ProvingApp; checks?: { list: ProjectCheck[]; before?: (CheckResult | undefined)[] } };
+// checks: the project's own checks, read from the checkout the first fix run's VM was given, those left out that
+// could have said something, and what they did there before any fix.
+type Proving = { prover: Prover; start: string; save: boolean; tool: { dir: string; script: string }; avoid: string[]; hosts: string[]; step?: (said: string | undefined) => void; made?: VmMade[]; recipe?: AppRecipe; app?: ProvingApp; checks?: { list: ProjectCheck[]; left: string[]; before?: (CheckResult | undefined)[] } };
 // The person's own start command for each app, by its folder from the top of the repository, "." for the top;
 // or why they cannot be read.
 const APP_FOLDER = /^(?:\.|[A-Za-z0-9._@-]+(?:\/[A-Za-z0-9._@-]+)*)$/;
@@ -383,7 +383,7 @@ async function tryCopy(proving: Proving, wt: RunWorktree, folder: string, rel: s
   // A fix run's proving VM also reads what the app ships, for a fix that writes a Content-Security-Policy.
   const addresses = control?.mode === 'baseline' ? shippedRequest(appFolder(proving, folder, rel).dir, recipe.install) : undefined;
   // A fix run's VMs also run the project's own checks, before the fix and after it, on what the VM was given.
-  if (control) proving.checks ??= { list: projectChecks(wt.path).checks };
+  if (control) proving.checks ??= (({ checks: list, left }) => ({ list, left }))(projectChecks(wt.path));
   const checks = control && proving.checks?.list.length ? { list: proving.checks.list.map(({ dir, run }) => ({ dir, run })), budget: CHECKS_BUDGET_S } : undefined;
   const r = await proving.prover.run({ bundle, sha: at.head, dir: rel, recipe, tool: proving.tool, ...(control ? { control } : {}), ...(addresses ? { addresses } : {}), ...(checks ? { checks } : {}), out, env: ctx.env, home: ctx.home, avoid: proving.avoid, signal: ctx.signal, onStage });
   proving.step?.(undefined);
@@ -553,7 +553,10 @@ async function fixOnCopy(part: PartResult, located: Located[], report: string, c
       if (which) return { error: which };
       const after = shownAsOnMac(folder, [...located, ...locatedIn(report)], copy.report, ctx.env);
       // The project's own checks, against the same before the fix: one that passed and fails breaks the fix.
-      const own = !proving.checks ? undefined : proving.checks.list.length ? judgeChecks(proving.checks.list, proving.checks.before, copy.checks) : { passed: 0, unchecked: [], none: true as const };
+      // One left out that could have said something told nothing; none only when there was nothing to run.
+      const c = proving.checks;
+      const judged = c?.list.length ? judgeChecks(c.list, c.before, copy.checks) : undefined;
+      const own = !c ? undefined : !c.list.length && !c.left.length ? { passed: 0, unchecked: [], none: true as const } : { ...(judged ?? { passed: 0, unchecked: [] }), unchecked: [...(judged?.unchecked ?? []), ...c.left.map((l) => `${l}, not run`)] };
       return { report: copy.report, exit: copy.exit, tree: copy.tree, ...(copy.control ? { control: copy.control } : {}), ...(own ? { own } : {}), text: (s: string) => after(hideText(s)) };
     },
     tell: onFix,
