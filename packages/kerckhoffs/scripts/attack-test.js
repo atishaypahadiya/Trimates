@@ -63,6 +63,9 @@ function run({ name, want, files }, dir) {
   const levels = new Set(findings.filter((f) => f.check === check && !f.kerckhoffs?.notJudged).map((f) => (f.severity === 'info' ? 'by hand' : 'problem')));
   const as = { problem: () => levels.has('problem'), 'by hand': () => levels.has('by hand') && !levels.has('problem'), 'not judged': () => open.has(check) && !real.has(check), said: () => open.has(check) || real.has(check) };
   const holds = check === 'silent' ? more === 'read' ? !real.size && !open.size : !(more ? real.has(more) : real.size) : more ? (as[more] ?? (() => real.has(check) && real.has(more)))() : real.has(check);
+  // Silence is said to be safety, so a check with a list of reasons (lib/app/quiet.js) gives one each time.
+  const bare = findings.flatMap((f) => f.kerckhoffs?.notJudged?.routes ?? []).find((r) => /holds no reason why$/.test(r.why ?? ''));
+  if (bare) return `${name}: ${bare.method} ${bare.path}: ${bare.why}`;
   const [stopped] = reason.match(/[\w+-]+: stopped by an error.*/) ?? [];
   if (stopped) return `${name}: ${stopped}`;
   return holds ? null : `${name}: expected ${want}, got ${[...real].join(', ') || 'nothing'}${levels.size ? ` (${[...levels].join(', ')})` : ''}${open.has(check) ? ', not judged' : ''}`;

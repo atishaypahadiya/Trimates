@@ -291,7 +291,8 @@ function read(root) {
   // the route: sent as it is written, with its letters coded, whole or in one
   // part, and with what the guard compares it with in place of a parameter or in
   // the query. { coded, trace } of the first that open(trace) says gets through,
-  // null when none does, or undefined when there was nothing to work out.
+  // null when none does, or undefined when there was nothing to work out:
+  // open() says undefined of a request that something else left unjudged.
   result.spelled = (r, open) => {
     const { model, core, r: entry, from } = r.trace.entry;
     const usual = samplePath(entry.path);
@@ -300,13 +301,16 @@ function read(root) {
     const parts = usual.split('/');
     const tried = [{}, { coded: true }, ...parts.flatMap((p, coded) => (/[a-z]/i.test(p) && parts.length > 2 ? [{ coded }] : []))];
     const last = tried.length - 1;
+    let unsure = false;
     for (let n = 0; n < tried.length; n++) {
       const sent = web.asSent.call({ sample: tried[n] }, samplePath(entry.path, tried[n].one));
       web.sample = { ...tried[n], parts: new Set(sent.split('/')) };
       try {
         const t = traced(ev, web, model, core, entry, from);
         if (t.spent || t.opaque) return undefined;
-        if (open(t)) return { coded: tried[n].coded !== undefined, trace: t };
+        const gets = open(t);
+        if (gets) return { coded: tried[n].coded !== undefined, trace: t };
+        unsure ||= gets === undefined;
       } finally { web.sample = null; }
       if (n !== last) continue;
       // Too many to try is not known to be refused.
@@ -315,7 +319,7 @@ function read(root) {
       tried.push(...[...ones].filter((one) => samplePath(entry.path, one) !== usual).map((one) => ({ one })));
       if (r.framework === 'Fastify') tried.push(...[...web.compared].map((query) => ({ query })));
     }
-    return null;
+    return unsure ? undefined : null;
   };
   // A router of another package's may read as Express too.
   for (const u of result.unread) if (!u.also) claim(u.file, u.line);

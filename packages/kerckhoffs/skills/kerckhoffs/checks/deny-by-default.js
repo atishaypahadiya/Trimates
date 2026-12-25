@@ -178,7 +178,7 @@ export function run(root) {
     if (!cores.has(r.core)) cores.set(r.core, []);
     const known = (trace) => authAt(trace, meetAll(telling(trace).map((e) => e.facts)));
     let at = known(r.trace);
-    if (at.none && apps(root).spelled(r, (trace) => !!known(trace).none) === null) at = { maybe: 'what a check on the way makes of the address could not be followed for every spelling of it. The address as it is written is refused, and so are the other spellings tried; whether another gets by could not be told' };
+    if (at.none && apps(root).spelled(r, (trace) => { const q = known(trace); return q.none ? true : q.maybe && !/ for this path /.test(q.maybe) ? undefined : false; }) === null) at = { maybe: 'what a check on the way makes of the address could not be followed for every spelling of it. The address as it is written is refused, and so are the other spellings tried; whether another gets by could not be told' };
     cores.get(r.core).push({ r, at });
     if (at.maybe) unknown(at.maybe);
   }));

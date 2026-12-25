@@ -169,6 +169,20 @@ export class Evaluator {
       else t.map.delete(t.key);
     }
   }
+  // Takes back what was written from one mark to another, and keeps what came after.
+  lift(from, to) {
+    for (let i = to - 1; i >= from; i--) {
+      const t = this.trail[i];
+      if (t.map === this.births) continue;
+      const later = this.trail.slice(to).find((w) => (t.o ? w.o === t.o : w.map === t.map) && w.key === t.key);
+      if (later) { later.old = t.old; later.had = t.had; continue; }
+      touched(t.o ?? t.map);
+      if (t.o) t.o[t.key] = t.old;
+      else if (t.had) t.map.set(t.key, t.old);
+      else t.map.delete(t.key);
+    }
+    this.trail.splice(from, to - from);
+  }
   // What was written since mark: [{ map | o, key, v }], the last of each.
   written(mark) {
     const out = new Map();
@@ -1036,9 +1050,12 @@ export class Evaluator {
       const facts = this.facts;
       this.facts = union(facts, on);
       (and ? a.onT : a.onF)?.();
+      const narrowed = this.trail.length;
       let b;
       try { b = this.test(n.right, env); } catch (e) { if (!(e instanceof Thrown) || !off) throw e; this.undo(mark); this.facts = facts; return and ? { T: null, F: off } : { T: off, F: null }; }
       this.facts = facts;
+      // Only while the right side was read did the left one hold.
+      this.lift(mark, narrowed);
       const bon = and ? b.T : b.F;
       const boff = and ? b.F : b.T;
       const both = bon && union(on, bon);
@@ -1059,6 +1076,8 @@ export class Evaluator {
     if (n.type === 'BinaryExpression') {
       if (['===', '!==', '==', '!='].includes(n.operator)) {
         const t = this.equal(this.expr(n.left, env), this.expr(n.right, env), [n.left, n.right], env, n.operator.length === 3);
+        // Where it was asked, for whoever rests on it (quiet.js).
+        for (const f of [...t.T ?? [], ...t.F ?? []]) if (f.eq) f.asked ??= n;
         return n.operator[0] === '!' ? { T: t.F, F: t.T, onT: t.onF, onF: t.onT } : t;
       }
       if (n.operator === 'instanceof') {

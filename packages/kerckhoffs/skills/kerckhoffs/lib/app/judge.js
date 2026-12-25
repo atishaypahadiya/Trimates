@@ -3,6 +3,7 @@
 // answer is yes, no, or that it could not be told and why; a check reports
 // the last by route (notJudged), and never as safe.
 
+import { keep } from './quiet.js';
 import { existsSync, readFileSync } from 'node:fs';
 import { join, posix } from 'node:path';
 import { projectOf } from '../refs.js';
@@ -395,7 +396,7 @@ keepEither('limit', (f) => {
 });
 // Everything the facts say of the caller, the one that names them first: a
 // key every client holds, or an address, does not say which user asks.
-export const authsIn = (facts) => [...facts].map(authFrom).filter(Boolean).sort((a, b) => (a.kind === 'secret') - (b.kind === 'secret'));
+export const authsIn = (facts) => [...facts].map((f) => { const a = authFrom(f); return a && { ...a, from: f }; }).filter(Boolean).sort((a, b) => (a.kind === 'secret') - (b.kind === 'secret'));
 export const authIn = (facts) => authsIn(facts)[0] ?? null;
 
 // The parts of a token that a value is made of: 'header.authorization 1' is
@@ -541,6 +542,9 @@ export function authAt(trace, facts, before = Infinity) {
   if (!by.has(facts)) by.set(facts, {});
   return (by.get(facts)[key] ??= decide(trace, facts, before));
 }
+// What shows it, for a reason to stay silent (quiet.js): the proof, and the
+// answer that turns away whoever has none.
+export const shownBy = (trace, auth) => ({ ...auth, refused: (refusals(trace).find((r) => auth.from && r.e.facts.has(opposite(auth.from.key))) ?? refusals(trace).find((r) => [401, 403].includes(r.status)))?.e });
 function decide(trace, facts, before) {
   let decoded = null;
   const known = authsIn(facts).find((a) => !unasked(a, facts));
@@ -1521,7 +1525,9 @@ export const place = (e) => ({ file: e.file, line: e.line, ...(e.column ? { colu
 // and says so with true, and calls unknown(why) for what it could not tell.
 // A route is reported once, however many apps it is mounted in. Returns the info
 // findings that name each route left unjudged, and why.
-export function judgeApps(root, check, meta, says, judge, more = null) {
+// With reasons (quiet.js), judge gets a third argument to say why it stays
+// silent, and a route it leaves with no reason is one it did not judge.
+export function judgeApps(root, check, meta, says, judge, more = null, reasons = null) {
   const found = apps(root);
   if (!found.used.length) return [];
   found.judged = true;
@@ -1530,11 +1536,14 @@ export function judgeApps(root, check, meta, says, judge, more = null) {
     const whys = new Set();
     if (each.trace.spent) whys.add(each.trace.spent);
     // One route that stops the judge leaves the others judged.
-    let found;
+    let hit;
     const before = cut.times;
-    try { found = judge(each, (why) => whys.add(why)); } catch (e) { if (process.env.KERCKHOFFS_DEBUG) console.error(e); whys.add(`an error stopped its judging (${describe(e)})`); }
+    const unknown = (why) => whys.add(why);
+    const on = reasons?.on(each, unknown);
+    try { hit = judge(each, unknown, on); if (!hit && on?.missing()) { if (!whys.size) whys.add(on.missing()); } } catch (e) { if (process.env.KERCKHOFFS_DEBUG) console.error(e); whys.add(`an error stopped its judging (${describe(e)})`); }
     if (cut.times > before) apps(root).ev.short.add(tooLarge(r));
-    if (found) { whys.clear(); break; }
+    if (hit) { whys.clear(); break; }
+    if (on && !whys.size) for (const k of on.kept) keep(found, check, { method: r.method, path: r.path, file: r.file, line: r.line, ...k });
     if (whys.size && !open.some((o) => o.file === r.file && o.line === r.line && o.method === r.method && o.path === r.path)) open.push({ framework: r.framework, method: r.method, path: r.path, file: r.file, line: r.line, why: [...whys][0] });
   }
   more?.(found, open);

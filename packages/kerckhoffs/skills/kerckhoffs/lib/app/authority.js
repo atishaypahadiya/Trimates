@@ -120,10 +120,12 @@ function ofRow(v, ask, set = new Set(), depth = 0, tied = false) {
 // 'unknown'. ask: { input, lookedUp, invited, made, placed }, of lib/app/judge.js.
 export function rights(op, ask) {
   const told = op.sql ? ofSql(op, ask.placed(op)) : null;
-  if (told) return worst(told.filter(([k]) => carries(k)).map(([k, v]) => inTeam(k, v, told, ask, isTeam(op.table))));
+  // Whoever names a team in the request is let into it, unless an invitation says so.
+  const joins = (columns) => (columns.some(([k, v]) => teamOf(k) && alts(settled(v)).some((a) => ask.input(a.v) && !ask.invited(a.v) && !madeHere(a.v, ask))) ? ['unknown'] : []);
+  if (told) return worst([...told.filter(([k]) => carries(k)).map(([k, v]) => inTeam(k, v, told, ask, isTeam(op.table))), ...joins(told)]);
   // insert(users) is among them, and is no row.
   const rows = op.rows.map(settled).filter((q) => q.k === 'obj' || q.k === 'arr' || q.k === 'any' || q.schema || q.src || ask.input(q));
-  return rows.length ? worst(rows.flatMap((row) => ofRow(row, ask, new Set(), 0, isTeam(op.table)))) : 'unknown';
+  return rows.length ? worst(rows.flatMap((row) => [...ofRow(row, ask, new Set(), 0, isTeam(op.table)), ...(row.k === 'obj' ? joins([...row.props, ...(settled(row.props.get('data') ?? con(null)).props ?? [])]) : [])])) : 'unknown';
 }
 
 // The ids of the teams an insert makes.
