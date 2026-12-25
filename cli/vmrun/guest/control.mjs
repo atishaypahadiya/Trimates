@@ -333,24 +333,31 @@ function forbiddenUses(res) {
 // A source that lets any host through: a lone *, a whole scheme, or a * host with any scheme, port or path.
 const ANY_HOST = /^(?:\*|https?:|wss?:|(?:[a-z][a-z0-9+.-]*:\/\/)?\*(?::(?:\*|\d+))?(?:\/[^?#]*)?)$/;
 // What a page's policies allow of scripts that a policy is meant to stop, each as a fixed word: code from strings,
-// inline script or handlers with no nonce or hash, scripts from data: or blob: or any host, or a kind of script
-// no directive governs. Each is read from the directive that governs it, as a browser reads it. Compared before
-// and after a fix, so a fix that loosens what was there is said; with no policy before, all of it is new.
+// inline script, inline handlers, scripts from data:, from blob: or from any host, and a kind of script no
+// directive governs. Each is read from the directive that governs it, as a browser reads it, and the policies are
+// enforced together, so one is allowed only when every policy allows it; one that governs nothing allows all.
+// Compared before and after a fix, so a fix that loosens what was there is said; with no policy before, all of
+// what the new one allows is new.
 function loosenings(res) {
-  const out = new Set();
-  for (const p of policies(res.headers, res.text)) {
+  const ps = policies(res.headers, res.text);
+  if (!ps.length) return [];
+  const inline = (l) => l.includes("'unsafe-inline'") && !l.some((s) => /^'(?:nonce-|sha(?:256|384|512)-)/.test(s) || s === "'strict-dynamic'");
+  const each = ps.map((p) => {
     const of = (chain) => { const d = chain.find((x) => p.has(x)); return d ? p.get(d).map((s) => s.toLowerCase()) : null; };
     const strings = of(['script-src', 'default-src']);
     const elem = of(FALLBACK.script);
     const attr = of(FALLBACK['event handler']);
-    if (!strings || !elem || !attr) out.add('no-script-src');
-    const inline = (l) => l.includes("'unsafe-inline'") && !l.some((s) => /^'(?:nonce-|sha(?:256|384|512)-)/.test(s) || s === "'strict-dynamic'");
-    if (strings?.includes("'unsafe-eval'")) out.add('unsafe-eval');
-    if ((elem && inline(elem)) || (attr && inline(attr))) out.add('unsafe-inline');
-    if (elem?.some((s) => s === 'data:' || s === 'blob:')) out.add('data-script');
-    if (elem?.some((s) => ANY_HOST.test(s))) out.add('wildcard-script');
-  }
-  return [...out].sort();
+    const allows = new Set();
+    if (!strings || !elem || !attr) allows.add('no-script-src');
+    if (!strings || strings.includes("'unsafe-eval'")) allows.add('unsafe-eval');
+    if (!elem || inline(elem)) allows.add('unsafe-inline');
+    if (!attr || inline(attr)) allows.add('unsafe-inline-attr');
+    if (!elem || elem.includes('data:')) allows.add('data-script');
+    if (!elem || elem.includes('blob:')) allows.add('blob-script');
+    if (!elem || elem.some((s) => ANY_HOST.test(s))) allows.add('wildcard-script');
+    return allows;
+  });
+  return [...each[0]].filter((x) => each.every((a) => a.has(x))).sort();
 }
 
 function blockedLoads(res, page) {

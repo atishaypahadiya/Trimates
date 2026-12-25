@@ -36,7 +36,7 @@ type FileFailed = { kind: 'script' | 'stylesheet'; status: number; type: boolean
 // unused, the same for what the code does with no address.
 // loosened: what the page's policy now allows of scripts that it did not before the fix.
 export type Change = { status: [number, number]; changed: Feature[]; blocked?: Blocked[]; loads?: LoadBlocked[]; unloaded?: true; uses?: LoadBlocked[]; unused?: true; loosened?: Loose[]; files?: FileFailed[] } | { unreachable: true };
-export const LOOSE = ['unsafe-eval', 'unsafe-inline', 'data-script', 'wildcard-script', 'no-script-src', 'no-policy', 'not-compared'] as const;
+export const LOOSE = ['unsafe-eval', 'unsafe-inline', 'unsafe-inline-attr', 'data-script', 'blob-script', 'wildcard-script', 'no-script-src', 'no-policy', 'not-compared'] as const;
 export type Loose = (typeof LOOSE)[number];
 export type Changes = Record<string, Change>;
 
@@ -458,8 +458,10 @@ export function checkSaid(check: PolicyCheck | undefined): string {
 
 const LOOSE_SAID: Record<Exclude<Loose, 'no-policy' | 'not-compared'>, string> = {
   'unsafe-eval': "lets scripts run code from strings ('unsafe-eval')",
-  'unsafe-inline': "lets inline script or handlers run ('unsafe-inline' with no nonce or hash)",
-  'data-script': 'lets scripts load from data: or blob: addresses',
+  'unsafe-inline': "lets inline script run ('unsafe-inline' with no nonce or hash)",
+  'unsafe-inline-attr': "lets inline event handlers run ('unsafe-inline' with no nonce or hash)",
+  'data-script': 'lets scripts load from data: addresses',
+  'blob-script': 'lets scripts load from blob: addresses',
   'wildcard-script': 'lets scripts load from any host',
   'no-script-src': 'leaves a kind of script that no directive governs',
 };
