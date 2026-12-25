@@ -93,12 +93,13 @@ const decorates = (table) => plugin(({ ev, inst }) => { for (const [k, v] of Obj
 const limitOn = (model, web, params, node) => hooked('rateLimit', (ev, c, at) => {
   if (!web.dead) web.limited.add(params.made);
   const key = params.key(ev, c, at);
-  const max = params.get(ev, 'max');
+  const most = params.get(ev, 'max');
+  const max = most.k === 'fn' ? ev.awaited(ev.call(most, [c.request, key], at)) : most;
   const allow = params.get(ev, 'allowList');
   if (max.k === 'c' && max.v === 0) return [];
   const some = allow.k === 'fn' ? ev.holds(settled(ev.awaited(ev.call(allow, [c.request, key], at)))) : null;
   if (some && !some.F) return [];
-  if (some?.T) return [maybeFact('its rate limiter is skipped for some requests', { node: at }), fact({ is: 'limit', how: `rateLimit:${node?.start}`, name: 'rateLimit', key, max, node, by: key, some: true })];
+  if (some?.T) return [maybeFact('its rate limiter is skipped for some requests', { node: at }), fact({ is: 'limit', how: `rateLimit:${node?.start}`, name: 'rateLimit', max, node, by: key, some: true })];
   return [fact({ is: 'limit', how: `rateLimit:${node?.start}`, name: 'rateLimit', by: key, max: none(max) ? con(1000) : max, windowMs: params.get(ev, 'timeWindow'), node })];
 });
 const merged = (web, made, ...sources) => {

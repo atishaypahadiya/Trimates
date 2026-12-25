@@ -50,7 +50,10 @@ export const nat = (name, call, props) => ({ k: 'nat', name, call, ...props });
 // things can be told from what it was given.
 let clock = 0;
 export const now = () => clock;
-export const born = (o) => { o.born = ++clock; return o; };
+// A file first read while a request is followed stood there before it came.
+let before = null;
+export const standing = (at) => { const was = before; before = at; return was; };
+export const born = (o) => { ++clock; o.born = before ?? clock; return o; };
 export const obj = (entries = [], more) => born({ k: 'obj', props: born(new Map(entries)), spread: [], ...more });
 // A list the project builds is kept whole up to here, like a text (LONGEST).
 const MOST = 10_000;

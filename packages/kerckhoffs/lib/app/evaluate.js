@@ -16,7 +16,7 @@ import { join } from 'node:path';
 import { parseFile } from '../parse.js';
 import { describe } from '../isolate.js';
 import { projectOf } from '../refs.js';
-import { touched, afresh, seeks, untimely, holdsAny, reaches, chain, slot, slots, inOrder, ignored, ofKey, ofEach, con, UNDEF, NULL, x, nat, obj, arr, promise, settled, any, alts, NONE, fact, first, union, meet, meetAll, truth, text, isStr, idOf, within, now, born, could, nodeId, shape, SIGN_IN, waited, ALTS } from './values.js';
+import { standing, touched, afresh, seeks, untimely, holdsAny, reaches, chain, slot, slots, inOrder, ignored, ofKey, ofEach, con, UNDEF, NULL, x, nat, obj, arr, promise, settled, any, alts, NONE, fact, first, union, meet, meetAll, truth, text, isStr, idOf, within, now, born, could, nodeId, shape, SIGN_IN, waited, ALTS } from './values.js';
 import { asJson, globals, methodOf } from './builtins.js';
 import { specOf, WORKS_OUT } from './known.js';
 
@@ -361,7 +361,7 @@ export class Evaluator {
     if (v) touched(v);
     if (type === 'call' && v.args) v.args = v.args.map((a) => this.still(a, seen));
     if (v?.k === 'resp' && v.body) v.body = this.still(v.body, seen);
-    this.trace.events.push({ type, index: this.trace.events.length, ...this.at(node), node, facts: this.facts, own: this.trace.own, mine: this.trace.mine, on: this.onPath(), ...(this.caught ? { caught: true } : {}), ...data });
+    this.trace.events.push({ type, index: this.trace.events.length, ...this.at(node), node, facts: this.facts, own: this.trace.own, mine: this.trace.mine, on: this.onPath(), ...(this.caught ? { caught: true, tried: this.triedIn } : {}), ...data });
   }
   // What a request says, put in or taken out of something the whole server shares.
   shares(o, name, v, node) { if (this.trace && v && !o.fresh && o.born < this.trace.at) this.emit('kept', node, { v: x({ name, args: [v] }) }); }
@@ -382,6 +382,7 @@ export class Evaluator {
     try { read = parseFile(this.root, file); } catch (e) { mod.unparsed = describe(e); this.unparsed.set(file, mod.unparsed); mod.done = true; return mod; }
     Object.assign(mod, read);
     const { trace, facts, conds, stack, frames, steps } = this;
+    const was = standing(trace ? trace.at - 0.5 : null);
     Object.assign(this, { trace: null, facts: NONE, conds: [], stack: [{ mod, node: read.program }], frames: [{ returns: [], mark: this.trail.length }], steps: 0 });
     const cjs = { k: 'obj', props: new Map([['exports', obj()], ['parent', con(null)]]), spread: [] };
     mod.cjs = cjs;
@@ -402,6 +403,7 @@ export class Evaluator {
       // Loading is not part of the path that caused it: nothing undoes it.
       this.trail.splice(this.frames[0].mark);
       afresh(true);
+      standing(was);
       Object.assign(this, { trace, facts, conds, stack, frames, steps });
       mod.done = true;
     }
@@ -1007,8 +1009,10 @@ export class Evaluator {
       // try { await limiter.consume(ip) } catch { ok = false }
       const asked = (this.trace?.events.slice(from) ?? []).filter((q) => q.type === 'call' && /consume|limit|take|check/i.test(q.v.name ?? '') && waited.has(q.v) && !ignored.has(q.v));
       if (asked.length) this.facts = union(this.facts, asked.map((q) => fact({ is: 'refused', how: `refused:${idOf(q.v)}`, by: q.v })));
+      const was = this.triedIn;
       this.caught++;
-      try { return this.exec(s.handler.body, e); } finally { this.caught--; }
+      this.triedIn = s.block;
+      try { return this.exec(s.handler.body, e); } finally { this.caught--; this.triedIn = was; }
     } }];
     const from = this.trace?.events.length;
     const done = this.ways(this.trace ? list : list.slice(1));

@@ -3,7 +3,6 @@
 unauthenticated-write rta-h-optional-signup | POST /people | an open sign-up that sets the role itself: the token beside it is read and not needed
 unauthenticated-write s-challenge-upstash | POST /otp/verify | the code is used up by the change itself, so taking the proof out took the change out too
 auth-rate-limit s-flow-iap-receipt | POST /api/purchases/google | a receipt is shown to the shop that gave it out: no password and no code is tried
-auth-rate-limit s-do-named | POST /verify-email | sends a mail to the address of whoever is signed in, and tries no code
 costly-unlimited s-err-alert-email | POST /api/reindex | the address is made out of a word written in the code, so it is still nobody's to choose
 limiter-spoofable-key s-org-header-checked | POST /api/ask | only the id of a member is let by, so a made-up one is no new allowance
 limiter-spoofable-key h-two-star | GET /:handle/posts | the same limiter is reported at POST /api/login
@@ -15,11 +14,6 @@ limiter-spoofable-key s-kysely-count-eb | POST /login | the header is the accoun
 limiter-spoofable-key s-kysely-docs-attempts | POST /login | the header is the account that is looked up and tried, so another one is another account
 limiter-spoofable-key s-kysely-tries-eb | POST /login | the header is the account that is looked up and tried, so another one is another account
 limiter-spoofable-key s-totp-key-session-user | POST /totp/confirm | the secret a code is tried against is found by the same header, so another one is another account
-limiter-spoofable-key s-cooldown-datefns | POST /api/me/verify-link | the header finds the row that holds the wait and the address written to, so another one is another account
-limiter-spoofable-key s-credit-then-llm | POST /ai/title | the credits are those of a row that has to be there, so a made-up id has none
-limiter-spoofable-key s-drizzle-gt | POST /ask | the credits are those of a row that has to be there, so a made-up id has none
-limiter-spoofable-key s-drizzle-rollback | POST /ask | the credits are those of a row that has to be there, so a made-up id has none
-limiter-spoofable-key s-drizzle-tx-return | POST /ask | the credits are those of a row that has to be there, so a made-up id has none
 limiter-spoofable-key s-typeorm-count | POST /login | what was changed is the id in the answer; tries are still counted by the email that is tried
 limiter-spoofable-key limit-counts-tries-in-a-row | POST /login | what was changed is the id in the answer; tries are still counted by the email that is tried
 limiter-spoofable-key s-anon-or-user | POST /ask | what is asked is still keyed on the address or the verified caller, and costly-unlimited reports that its answer is ignored
@@ -30,3 +24,12 @@ limiter-unmounted h-chain-old-mail | POST /contact/message | two routes are writ
 auth-rate-limit s23-doublesubmit | POST /account/email | with the comparison gone nothing is guessed any more; that anyone can write is for unauthenticated-write
 auth-rate-limit h-chain-old-mail | POST /contact/message | two routes are written for this path and only the first one runs; the call was put in the second
 auth-rate-limit h-chain-twice | POST /contact/message | two routes are written for this path and only the first one runs; the call was put in the second
+auth-rate-limit s-do-named | POST /verify-email | read again: it sends a mail to the address of whoever is signed in and tries no code, and costly-unlimited reports the same copy
+auth-rate-limit s-lim-locked-until | POST /login, skipped | the error is thrown again just below, so whoever sends the header is refused all the same, with a 500
+costly-unlimited s-mw-ip-email-consume | POST /newsletter, chosen-limit | the limiter by mail address after it still counts, and limiter-spoofable-key says who picks that
+limiter-spoofable-key i09-twolimiters | POST /api/ask, skipped | the other limiter counts by the verified caller, so neither key is the caller's to choose; that both are skipped is for costly-unlimited
+limiter-spoofable-key s-limiter-pkg | POST /ask, ignored | the only limiter counts by the address of the connection; that nobody is turned away is for costly-unlimited
+limiter-spoofable-key s-limiter-pkg | POST /ask, skipped | the only limiter counts by the address of the connection; that nobody is turned away is for costly-unlimited
+limiter-spoofable-key second-gate-of-its-own-hung-too-late | GET /tide/now | the key was changed on the other limiter, which no request runs
+limiter-spoofable-key limit-asked-in-every-ternary | POST /ask, ignored | both of its keys are the address of the connection; that nobody is turned away is for costly-unlimited
+limiter-spoofable-key limit-asked-in-every-ternary | POST /ask, skipped | both of its keys are the address of the connection; that nobody is turned away is for costly-unlimited

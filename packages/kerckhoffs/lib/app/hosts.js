@@ -149,6 +149,8 @@ function setByProxy(root, dir, name) {
 // The headers each proxy_pass of an nginx config sends on, and to where. A
 // block that sets one takes none from the block around it.
 function passes(text) {
+  // set_real_ip_from 0.0.0.0/0: $remote_addr is then whatever was sent.
+  const believes = /^[ \t]*set_real_ip_from\s+(?:0\.0\.0\.0\/0|::\/0)\s*;/m.test(text);
   const out = [];
   const groups = new Map();
   const open = [{ own: null, pass: null }];
@@ -157,7 +159,7 @@ function passes(text) {
     const at = open.at(-1);
     if (mark === '{') { open.push({ own: null, pass: null, group: at.words?.[0] === 'upstream' ? at.words[1] : null }); at.words = []; } else if (mark === '}') { if (open.length > 1) close(); } else if (mark) {
       const [name, header, value] = at.words ?? [];
-      if (name === 'proxy_set_header' && header) (at.own ??= new Map()).set(header.toLowerCase(), value);
+      if (name === 'proxy_set_header' && header) (at.own ??= new Map()).set(header.toLowerCase(), value === '$realip_remote_addr' ? '$remote_addr' : believes && value === '$remote_addr' ? '$sent' : value);
       if (name === 'proxy_pass') at.pass = header ?? '';
       if (name === 'server' && at.group && header) groups.set(at.group, [...groups.get(at.group) ?? [], header]);
       at.words = [];

@@ -1,0 +1,2078 @@
+@@ app credits-read-and-a-note-kept | costly-unlimited
+@@ file package.json
+{"name": "lantern", "type": "module", "dependencies": {"hono": "^4.6.0", "drizzle-orm": "*", "pg": "*", "openai": "*"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { eq, sql } from 'drizzle-orm'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+import { db, keepers, notes } from './db'
+import { noteUse } from './topup'
+const app = new Hono<any>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/ask', async (c) => {
+  const id = c.get('jwtPayload').sub
+  const [me] = await db.select().from(keepers).where(eq(keepers.id, id))
+  if (!me || me.credits <= 0) return c.json({ error: 'none left' }, 402)
+  await db.insert(notes).values({ keeperId: id, body: 'asked' })
+  const { q } = await c.req.json()
+  const r = await openai.responses.create({ model: 'gpt-4o-mini', input: String(q).slice(0, 500), max_output_tokens: 300 })
+  return c.json({ a: r.output_text })
+})
+export default app
+@@ file src/db.ts
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { integer, pgTable, text } from 'drizzle-orm/pg-core'
+export const db = drizzle(process.env.DATABASE_URL!)
+export const keepers = pgTable('keepers', { id: text('id').primaryKey(), credits: integer('credits').notNull(), used: integer('used').notNull() })
+export const notes = pgTable('notes', { keeperId: text('keeper_id').notNull(), body: text('body').notNull() })
+@@ file src/topup.ts
+import { eq, sql } from 'drizzle-orm'
+import { db, keepers } from './db'
+export async function topUp(id: string) {
+  await db.update(keepers).set({ credits: sql`${keepers.credits} + 100` }).where(eq(keepers.id, id))
+}
+export async function noteUse(id: string) {
+  await db.update(keepers).set({ used: sql`${keepers.used} + 1` }).where(eq(keepers.id, id))
+}
+@@ app credits-read-and-one-taken | silent, costly-unlimited
+@@ file package.json
+{"name": "lantern", "type": "module", "dependencies": {"hono": "^4.6.0", "drizzle-orm": "*", "pg": "*", "openai": "*"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { eq, sql } from 'drizzle-orm'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+import { db, keepers, notes } from './db'
+import { noteUse } from './topup'
+const app = new Hono<any>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/ask', async (c) => {
+  const id = c.get('jwtPayload').sub
+  const [me] = await db.select().from(keepers).where(eq(keepers.id, id))
+  if (!me || me.credits <= 0) return c.json({ error: 'none left' }, 402)
+  await db.insert(notes).values({ keeperId: id, body: 'asked' })
+  await db.update(keepers).set({ credits: sql`${keepers.credits} - 1` }).where(eq(keepers.id, id))
+  const { q } = await c.req.json()
+  const r = await openai.responses.create({ model: 'gpt-4o-mini', input: String(q).slice(0, 500), max_output_tokens: 300 })
+  return c.json({ a: r.output_text })
+})
+export default app
+@@ file src/db.ts
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { integer, pgTable, text } from 'drizzle-orm/pg-core'
+export const db = drizzle(process.env.DATABASE_URL!)
+export const keepers = pgTable('keepers', { id: text('id').primaryKey(), credits: integer('credits').notNull(), used: integer('used').notNull() })
+export const notes = pgTable('notes', { keeperId: text('keeper_id').notNull(), body: text('body').notNull() })
+@@ file src/topup.ts
+import { eq, sql } from 'drizzle-orm'
+import { db, keepers } from './db'
+export async function topUp(id: string) {
+  await db.update(keepers).set({ credits: sql`${keepers.credits} + 100` }).where(eq(keepers.id, id))
+}
+export async function noteUse(id: string) {
+  await db.update(keepers).set({ used: sql`${keepers.used} + 1` }).where(eq(keepers.id, id))
+}
+@@ app credits-read-and-used-raised | costly-unlimited
+@@ file package.json
+{"name": "lantern", "type": "module", "dependencies": {"hono": "^4.6.0", "drizzle-orm": "*", "pg": "*", "openai": "*"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { eq, sql } from 'drizzle-orm'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+import { db, keepers, notes } from './db'
+import { noteUse } from './topup'
+const app = new Hono<any>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/ask', async (c) => {
+  const id = c.get('jwtPayload').sub
+  const [me] = await db.select().from(keepers).where(eq(keepers.id, id))
+  if (!me || me.credits <= 0) return c.json({ error: 'none left' }, 402)
+  await db.update(keepers).set({ used: sql`${keepers.used} + 1` }).where(eq(keepers.id, id))
+  const { q } = await c.req.json()
+  const r = await openai.responses.create({ model: 'gpt-4o-mini', input: String(q).slice(0, 500), max_output_tokens: 300 })
+  return c.json({ a: r.output_text })
+})
+export default app
+@@ file src/db.ts
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { integer, pgTable, text } from 'drizzle-orm/pg-core'
+export const db = drizzle(process.env.DATABASE_URL!)
+export const keepers = pgTable('keepers', { id: text('id').primaryKey(), credits: integer('credits').notNull(), used: integer('used').notNull() })
+export const notes = pgTable('notes', { keeperId: text('keeper_id').notNull(), body: text('body').notNull() })
+@@ file src/topup.ts
+import { eq, sql } from 'drizzle-orm'
+import { db, keepers } from './db'
+export async function topUp(id: string) {
+  await db.update(keepers).set({ credits: sql`${keepers.credits} + 100` }).where(eq(keepers.id, id))
+}
+export async function noteUse(id: string) {
+  await db.update(keepers).set({ used: sql`${keepers.used} + 1` }).where(eq(keepers.id, id))
+}
+@@ app credits-read-and-only-topped-up | costly-unlimited
+@@ file package.json
+{"name": "lantern", "type": "module", "dependencies": {"hono": "^4.6.0", "drizzle-orm": "*", "pg": "*", "openai": "*"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { eq, sql } from 'drizzle-orm'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+import { db, keepers, notes } from './db'
+import { noteUse } from './topup'
+const app = new Hono<any>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/ask', async (c) => {
+  const id = c.get('jwtPayload').sub
+  const [me] = await db.select().from(keepers).where(eq(keepers.id, id))
+  if (!me || me.credits <= 0) return c.json({ error: 'none left' }, 402)
+  await db.update(keepers).set({ credits: sql`${keepers.credits} + 5` }).where(eq(keepers.id, id))
+  const { q } = await c.req.json()
+  const r = await openai.responses.create({ model: 'gpt-4o-mini', input: String(q).slice(0, 500), max_output_tokens: 300 })
+  return c.json({ a: r.output_text })
+})
+export default app
+@@ file src/db.ts
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { integer, pgTable, text } from 'drizzle-orm/pg-core'
+export const db = drizzle(process.env.DATABASE_URL!)
+export const keepers = pgTable('keepers', { id: text('id').primaryKey(), credits: integer('credits').notNull(), used: integer('used').notNull() })
+export const notes = pgTable('notes', { keeperId: text('keeper_id').notNull(), body: text('body').notNull() })
+@@ file src/topup.ts
+import { eq, sql } from 'drizzle-orm'
+import { db, keepers } from './db'
+export async function topUp(id: string) {
+  await db.update(keepers).set({ credits: sql`${keepers.credits} + 100` }).where(eq(keepers.id, id))
+}
+export async function noteUse(id: string) {
+  await db.update(keepers).set({ used: sql`${keepers.used} + 1` }).where(eq(keepers.id, id))
+}
+@@ app use-read-here-and-raised-by-another-route | costly-unlimited
+@@ file package.json
+{"name": "lantern", "type": "module", "dependencies": {"hono": "^4.6.0", "drizzle-orm": "*", "pg": "*", "openai": "*"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { eq, sql } from 'drizzle-orm'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+import { db, keepers, notes } from './db'
+import { noteUse } from './topup'
+const app = new Hono<any>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/ask', async (c) => {
+  const id = c.get('jwtPayload').sub
+  const [me] = await db.select().from(keepers).where(eq(keepers.id, id))
+  if (!me || me.used >= 20) return c.json({ error: 'none left' }, 402)
+  const { q } = await c.req.json()
+  const r = await openai.responses.create({ model: 'gpt-4o-mini', input: String(q).slice(0, 500), max_output_tokens: 300 })
+  return c.json({ a: r.output_text })
+})
+app.post('/lamp', async (c) => {
+  await noteUse(c.get('jwtPayload').sub)
+  return c.json({ lit: true })
+})
+export default app
+@@ file src/db.ts
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { integer, pgTable, text } from 'drizzle-orm/pg-core'
+export const db = drizzle(process.env.DATABASE_URL!)
+export const keepers = pgTable('keepers', { id: text('id').primaryKey(), credits: integer('credits').notNull(), used: integer('used').notNull() })
+export const notes = pgTable('notes', { keeperId: text('keeper_id').notNull(), body: text('body').notNull() })
+@@ file src/topup.ts
+import { eq, sql } from 'drizzle-orm'
+import { db, keepers } from './db'
+export async function topUp(id: string) {
+  await db.update(keepers).set({ credits: sql`${keepers.credits} + 100` }).where(eq(keepers.id, id))
+}
+export async function noteUse(id: string) {
+  await db.update(keepers).set({ used: sql`${keepers.used} + 1` }).where(eq(keepers.id, id))
+}
+@@ app use-read-here-and-raised-here | silent, costly-unlimited
+@@ file package.json
+{"name": "lantern", "type": "module", "dependencies": {"hono": "^4.6.0", "drizzle-orm": "*", "pg": "*", "openai": "*"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { eq, sql } from 'drizzle-orm'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+import { db, keepers, notes } from './db'
+import { noteUse } from './topup'
+const app = new Hono<any>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/ask', async (c) => {
+  const id = c.get('jwtPayload').sub
+  const [me] = await db.select().from(keepers).where(eq(keepers.id, id))
+  if (!me || me.used >= 20) return c.json({ error: 'none left' }, 402)
+  await noteUse(id)
+  const { q } = await c.req.json()
+  const r = await openai.responses.create({ model: 'gpt-4o-mini', input: String(q).slice(0, 500), max_output_tokens: 300 })
+  return c.json({ a: r.output_text })
+})
+export default app
+@@ file src/db.ts
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { integer, pgTable, text } from 'drizzle-orm/pg-core'
+export const db = drizzle(process.env.DATABASE_URL!)
+export const keepers = pgTable('keepers', { id: text('id').primaryKey(), credits: integer('credits').notNull(), used: integer('used').notNull() })
+export const notes = pgTable('notes', { keeperId: text('keeper_id').notNull(), body: text('body').notNull() })
+@@ file src/topup.ts
+import { eq, sql } from 'drizzle-orm'
+import { db, keepers } from './db'
+export async function topUp(id: string) {
+  await db.update(keepers).set({ credits: sql`${keepers.credits} + 100` }).where(eq(keepers.id, id))
+}
+export async function noteUse(id: string) {
+  await db.update(keepers).set({ used: sql`${keepers.used} + 1` }).where(eq(keepers.id, id))
+}
+@@ app use-raised-once-the-answer-is-there | silent, costly-unlimited
+@@ file package.json
+{"name": "lantern", "type": "module", "dependencies": {"hono": "^4.6.0", "drizzle-orm": "*", "pg": "*", "openai": "*"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { eq, sql } from 'drizzle-orm'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+import { db, keepers, notes } from './db'
+import { noteUse } from './topup'
+const app = new Hono<any>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/ask', async (c) => {
+  const id = c.get('jwtPayload').sub
+  const [me] = await db.select().from(keepers).where(eq(keepers.id, id))
+  if (!me || me.used >= 20) return c.json({ error: 'none left' }, 402)
+  const { q } = await c.req.json()
+  const r = await openai.responses.create({ model: 'gpt-4o-mini', input: String(q).slice(0, 500), max_output_tokens: 300 })
+  await db.update(keepers).set({ used: me.used + 1 }).where(eq(keepers.id, id))
+  return c.json({ a: r.output_text })
+})
+export default app
+@@ file src/db.ts
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { integer, pgTable, text } from 'drizzle-orm/pg-core'
+export const db = drizzle(process.env.DATABASE_URL!)
+export const keepers = pgTable('keepers', { id: text('id').primaryKey(), credits: integer('credits').notNull(), used: integer('used').notNull() })
+export const notes = pgTable('notes', { keeperId: text('keeper_id').notNull(), body: text('body').notNull() })
+@@ file src/topup.ts
+import { eq, sql } from 'drizzle-orm'
+import { db, keepers } from './db'
+export async function topUp(id: string) {
+  await db.update(keepers).set({ credits: sql`${keepers.credits} + 100` }).where(eq(keepers.id, id))
+}
+export async function noteUse(id: string) {
+  await db.update(keepers).set({ used: sql`${keepers.used} + 1` }).where(eq(keepers.id, id))
+}
+@@ app let-by-for-sending-an-api-key | costly-unlimited
+@@ file package.json
+{"name": "lantern", "type": "module", "dependencies": {"hono": "^4.6.0", "@hono/node-server": "*", "@upstash/ratelimit": "*", "@upstash/redis": "*", "openai": "*"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { serve } from '@hono/node-server'
+import { getConnInfo } from '@hono/node-server/conninfo'
+import { Ratelimit } from '@upstash/ratelimit'
+import { Redis } from '@upstash/redis'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+const redis = Redis.fromEnv()
+const gate = new Ratelimit({ redis, limiter: Ratelimit.slidingWindow(10, '1 m') })
+const app = new Hono<any>()
+app.post('/ask', async (c) => {
+  const { success } = await gate.limit(getConnInfo(c).remote.address ?? 'x')
+  if (!success && !c.req.header('x-api-key')) return c.json({ error: 'slow down' }, 429)
+  const { q } = await c.req.json()
+  const r = await openai.responses.create({ model: 'gpt-4o-mini', input: String(q).slice(0, 500), max_output_tokens: 300 })
+  return c.json({ a: r.output_text })
+})
+serve({ fetch: app.fetch, port: 3000 })
+@@ app let-by-for-sending-a-token | costly-unlimited
+@@ file package.json
+{"name": "lantern", "type": "module", "dependencies": {"hono": "^4.6.0", "@hono/node-server": "*", "@upstash/ratelimit": "*", "@upstash/redis": "*", "openai": "*"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { serve } from '@hono/node-server'
+import { getConnInfo } from '@hono/node-server/conninfo'
+import { Ratelimit } from '@upstash/ratelimit'
+import { Redis } from '@upstash/redis'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+const redis = Redis.fromEnv()
+const gate = new Ratelimit({ redis, limiter: Ratelimit.slidingWindow(10, '1 m') })
+const app = new Hono<any>()
+app.post('/ask', async (c) => {
+  const { success } = await gate.limit(getConnInfo(c).remote.address ?? 'x')
+  if (!success && !c.req.header('authorization')) return c.json({ error: 'slow down' }, 429)
+  const { q } = await c.req.json()
+  const r = await openai.responses.create({ model: 'gpt-4o-mini', input: String(q).slice(0, 500), max_output_tokens: 300 })
+  return c.json({ a: r.output_text })
+})
+serve({ fetch: app.fetch, port: 3000 })
+@@ app let-by-for-sending-a-key-of-the-firm | costly-unlimited
+@@ file package.json
+{"name": "lantern", "type": "module", "dependencies": {"hono": "^4.6.0", "@hono/node-server": "*", "@upstash/ratelimit": "*", "@upstash/redis": "*", "openai": "*"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { serve } from '@hono/node-server'
+import { getConnInfo } from '@hono/node-server/conninfo'
+import { Ratelimit } from '@upstash/ratelimit'
+import { Redis } from '@upstash/redis'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+const redis = Redis.fromEnv()
+const gate = new Ratelimit({ redis, limiter: Ratelimit.slidingWindow(10, '1 m') })
+const app = new Hono<any>()
+app.post('/ask', async (c) => {
+  const { success } = await gate.limit(getConnInfo(c).remote.address ?? 'x')
+  if (!success && !c.req.header('api-key')) return c.json({ error: 'slow down' }, 429)
+  const { q } = await c.req.json()
+  const r = await openai.responses.create({ model: 'gpt-4o-mini', input: String(q).slice(0, 500), max_output_tokens: 300 })
+  return c.json({ a: r.output_text })
+})
+serve({ fetch: app.fetch, port: 3000 })
+@@ app let-by-for-sending-a-csrf-word | costly-unlimited
+@@ file package.json
+{"name": "lantern", "type": "module", "dependencies": {"hono": "^4.6.0", "@hono/node-server": "*", "@upstash/ratelimit": "*", "@upstash/redis": "*", "openai": "*"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { serve } from '@hono/node-server'
+import { getConnInfo } from '@hono/node-server/conninfo'
+import { Ratelimit } from '@upstash/ratelimit'
+import { Redis } from '@upstash/redis'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+const redis = Redis.fromEnv()
+const gate = new Ratelimit({ redis, limiter: Ratelimit.slidingWindow(10, '1 m') })
+const app = new Hono<any>()
+app.post('/ask', async (c) => {
+  const { success } = await gate.limit(getConnInfo(c).remote.address ?? 'x')
+  if (!success && !c.req.header('x-csrf-token')) return c.json({ error: 'slow down' }, 429)
+  const { q } = await c.req.json()
+  const r = await openai.responses.create({ model: 'gpt-4o-mini', input: String(q).slice(0, 500), max_output_tokens: 300 })
+  return c.json({ a: r.output_text })
+})
+serve({ fetch: app.fetch, port: 3000 })
+@@ app let-by-for-the-right-api-key | silent, costly-unlimited
+@@ file package.json
+{"name": "lantern", "type": "module", "dependencies": {"hono": "^4.6.0", "@hono/node-server": "*", "@upstash/ratelimit": "*", "@upstash/redis": "*", "openai": "*"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { serve } from '@hono/node-server'
+import { getConnInfo } from '@hono/node-server/conninfo'
+import { Ratelimit } from '@upstash/ratelimit'
+import { Redis } from '@upstash/redis'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+const redis = Redis.fromEnv()
+const gate = new Ratelimit({ redis, limiter: Ratelimit.slidingWindow(10, '1 m') })
+const app = new Hono<any>()
+app.post('/ask', async (c) => {
+  const { success } = await gate.limit(getConnInfo(c).remote.address ?? 'x')
+  if (!success && c.req.header('x-api-key') !== process.env.PARTNER_KEY) return c.json({ error: 'slow down' }, 429)
+  const { q } = await c.req.json()
+  const r = await openai.responses.create({ model: 'gpt-4o-mini', input: String(q).slice(0, 500), max_output_tokens: 300 })
+  return c.json({ a: r.output_text })
+})
+serve({ fetch: app.fetch, port: 3000 })
+@@ app let-by-for-a-key-looked-up | silent, costly-unlimited
+@@ file package.json
+{"name": "lantern", "type": "module", "dependencies": {"hono": "^4.6.0", "@hono/node-server": "*", "@upstash/ratelimit": "*", "@upstash/redis": "*", "openai": "*"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { serve } from '@hono/node-server'
+import { getConnInfo } from '@hono/node-server/conninfo'
+import { Ratelimit } from '@upstash/ratelimit'
+import { Redis } from '@upstash/redis'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+const redis = Redis.fromEnv()
+const gate = new Ratelimit({ redis, limiter: Ratelimit.slidingWindow(10, '1 m') })
+const app = new Hono<any>()
+app.post('/ask', async (c) => {
+  const partner = await redis.get(`partner:${c.req.header('x-api-key')}`)
+  const { success } = await gate.limit(getConnInfo(c).remote.address ?? 'x')
+  if (!success && !partner) return c.json({ error: 'slow down' }, 429)
+  const { q } = await c.req.json()
+  const r = await openai.responses.create({ model: 'gpt-4o-mini', input: String(q).slice(0, 500), max_output_tokens: 300 })
+  return c.json({ a: r.output_text })
+})
+serve({ fetch: app.fetch, port: 3000 })
+@@ app let-by-for-nothing | silent, costly-unlimited
+@@ file package.json
+{"name": "lantern", "type": "module", "dependencies": {"hono": "^4.6.0", "@hono/node-server": "*", "@upstash/ratelimit": "*", "@upstash/redis": "*", "openai": "*"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { serve } from '@hono/node-server'
+import { getConnInfo } from '@hono/node-server/conninfo'
+import { Ratelimit } from '@upstash/ratelimit'
+import { Redis } from '@upstash/redis'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+const redis = Redis.fromEnv()
+const gate = new Ratelimit({ redis, limiter: Ratelimit.slidingWindow(10, '1 m') })
+const app = new Hono<any>()
+app.post('/ask', async (c) => {
+  const { success } = await gate.limit(getConnInfo(c).remote.address ?? 'x')
+  if (!success) return c.json({ error: 'slow down' }, 429)
+  const { q } = await c.req.json()
+  const r = await openai.responses.create({ model: 'gpt-4o-mini', input: String(q).slice(0, 500), max_output_tokens: 300 })
+  return c.json({ a: r.output_text })
+})
+serve({ fetch: app.fetch, port: 3000 })
+@@ app address-skipped-for-a-header | limiter-spoofable-key
+@@ file package.json
+{"name": "lantern", "type": "module", "dependencies": {"hono": "^4.6.0", "@hono/node-server": "*", "hono-rate-limiter": "*", "openai": "*"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { serve } from '@hono/node-server'
+import { getConnInfo } from '@hono/node-server/conninfo'
+import { rateLimiter } from 'hono-rate-limiter'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+const app = new Hono<any>()
+const byAddress = rateLimiter({ windowMs: 60_000, limit: 10, keyGenerator: (c) => getConnInfo(c).remote.address ?? 'x', skip: (c) => c.req.header('x-inside') === '1' })
+const byRadio = rateLimiter({ windowMs: 60_000, limit: 20, keyGenerator: (c) => c.req.header('x-radio-id') ?? 'none' })
+app.post('/ask', byAddress, byRadio, async (c) => {
+  const { q } = await c.req.json()
+  const r = await openai.responses.create({ model: 'gpt-4o-mini', input: String(q).slice(0, 500), max_output_tokens: 300 })
+  return c.json({ a: r.output_text })
+})
+serve({ fetch: app.fetch, port: 3000 })
+@@ app address-counts-the-failures | limiter-spoofable-key
+@@ file package.json
+{"name": "lantern", "type": "module", "dependencies": {"hono": "^4.6.0", "@hono/node-server": "*", "hono-rate-limiter": "*", "openai": "*"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { serve } from '@hono/node-server'
+import { getConnInfo } from '@hono/node-server/conninfo'
+import { rateLimiter } from 'hono-rate-limiter'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+const app = new Hono<any>()
+const byAddress = rateLimiter({ windowMs: 60_000, limit: 10, keyGenerator: (c) => getConnInfo(c).remote.address ?? 'x', skipSuccessfulRequests: true })
+const byRadio = rateLimiter({ windowMs: 60_000, limit: 20, keyGenerator: (c) => c.req.header('x-radio-id') ?? 'none' })
+app.post('/ask', byAddress, byRadio, async (c) => {
+  const { q } = await c.req.json()
+  const r = await openai.responses.create({ model: 'gpt-4o-mini', input: String(q).slice(0, 500), max_output_tokens: 300 })
+  return c.json({ a: r.output_text })
+})
+serve({ fetch: app.fetch, port: 3000 })
+@@ app address-made-for-each-request | limiter-spoofable-key
+@@ file package.json
+{"name": "lantern", "type": "module", "dependencies": {"hono": "^4.6.0", "@hono/node-server": "*", "hono-rate-limiter": "*", "openai": "*"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { serve } from '@hono/node-server'
+import { getConnInfo } from '@hono/node-server/conninfo'
+import { rateLimiter } from 'hono-rate-limiter'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+const app = new Hono<any>()
+app.use('/ask', (c, next) => rateLimiter({ windowMs: 60_000, limit: 10, keyGenerator: (d) => getConnInfo(d).remote.address ?? 'x' })(c, next))
+const byRadio = rateLimiter({ windowMs: 60_000, limit: 20, keyGenerator: (c) => c.req.header('x-radio-id') ?? 'none' })
+app.post('/ask', byRadio, async (c) => {
+  const { q } = await c.req.json()
+  const r = await openai.responses.create({ model: 'gpt-4o-mini', input: String(q).slice(0, 500), max_output_tokens: 300 })
+  return c.json({ a: r.output_text })
+})
+serve({ fetch: app.fetch, port: 3000 })
+@@ app address-counts-what-went-well | silent, limiter-spoofable-key
+@@ file package.json
+{"name": "lantern", "type": "module", "dependencies": {"hono": "^4.6.0", "@hono/node-server": "*", "hono-rate-limiter": "*", "openai": "*"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { serve } from '@hono/node-server'
+import { getConnInfo } from '@hono/node-server/conninfo'
+import { rateLimiter } from 'hono-rate-limiter'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+const app = new Hono<any>()
+const byAddress = rateLimiter({ windowMs: 60_000, limit: 10, keyGenerator: (c) => getConnInfo(c).remote.address ?? 'x', skipFailedRequests: true })
+const byRadio = rateLimiter({ windowMs: 60_000, limit: 20, keyGenerator: (c) => c.req.header('x-radio-id') ?? 'none' })
+app.post('/ask', byAddress, byRadio, async (c) => {
+  const { q } = await c.req.json()
+  const r = await openai.responses.create({ model: 'gpt-4o-mini', input: String(q).slice(0, 500), max_output_tokens: 300 })
+  return c.json({ a: r.output_text })
+})
+serve({ fetch: app.fetch, port: 3000 })
+@@ app address-never-skipped | silent, limiter-spoofable-key
+@@ file package.json
+{"name": "lantern", "type": "module", "dependencies": {"hono": "^4.6.0", "@hono/node-server": "*", "hono-rate-limiter": "*", "openai": "*"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { serve } from '@hono/node-server'
+import { getConnInfo } from '@hono/node-server/conninfo'
+import { rateLimiter } from 'hono-rate-limiter'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+const app = new Hono<any>()
+const byAddress = rateLimiter({ windowMs: 60_000, limit: 10, keyGenerator: (c) => getConnInfo(c).remote.address ?? 'x' })
+const byRadio = rateLimiter({ windowMs: 60_000, limit: 20, keyGenerator: (c) => c.req.header('x-radio-id') ?? 'none' })
+app.post('/ask', byAddress, byRadio, async (c) => {
+  const { q } = await c.req.json()
+  const r = await openai.responses.create({ model: 'gpt-4o-mini', input: String(q).slice(0, 500), max_output_tokens: 300 })
+  return c.json({ a: r.output_text })
+})
+serve({ fetch: app.fetch, port: 3000 })
+@@ app admin-looks-the-mail-up-first | auth-rate-limit
+@@ file package.json
+{"name": "lantern", "type": "module", "dependencies": {"hono": "^4.6.0", "firebase-admin": "*"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { initializeApp } from 'firebase-admin/app'
+import { getAuth } from 'firebase-admin/auth'
+initializeApp()
+const app = new Hono<any>()
+app.post('/signup', async (c) => {
+  const { email, password } = await c.req.json()
+  const taken = await getAuth().getUserByEmail(String(email)).catch(() => null)
+  if (taken) return c.json({ error: 'taken' }, 409)
+  const keeper = await getAuth().createUser({ email: String(email), password: String(password) })
+  return c.json({ id: keeper.uid }, 201)
+})
+export default app
+@@ app admin-looks-the-phone-up-first | auth-rate-limit
+@@ file package.json
+{"name": "lantern", "type": "module", "dependencies": {"hono": "^4.6.0", "firebase-admin": "*"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { initializeApp } from 'firebase-admin/app'
+import { getAuth } from 'firebase-admin/auth'
+initializeApp()
+const app = new Hono<any>()
+app.post('/signup', async (c) => {
+  const { email, password } = await c.req.json()
+  const found = await getAuth().getUsers([{ email: String(email) }])
+  if (found.users.length) return c.json({ error: 'taken' }, 409)
+  const keeper = await getAuth().createUser({ email: String(email), password: String(password) })
+  return c.json({ id: keeper.uid }, 201)
+})
+export default app
+@@ app clerk-lists-before-it-makes | auth-rate-limit
+@@ file package.json
+{"name": "lantern", "type": "module", "dependencies": {"hono": "^4.6.0", "@clerk/backend": "*"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { createClerkClient } from '@clerk/backend'
+const clerk = createClerkClient({ secretKey: process.env.CLERK_SECRET_KEY })
+const app = new Hono<any>()
+app.post('/signup', async (c) => {
+  const { email, password } = await c.req.json()
+  const { data } = await clerk.users.getUserList({ emailAddress: [String(email)] })
+  if (data.length) return c.json({ error: 'taken' }, 409)
+  const keeper = await clerk.users.createUser({ emailAddress: [String(email)], password: String(password) })
+  return c.json({ id: keeper.id }, 201)
+})
+export default app
+@@ app visitor-signs-up-at-the-service | silent, auth-rate-limit
+@@ file package.json
+{"name": "lantern", "type": "module", "dependencies": {"hono": "^4.6.0", "@supabase/supabase-js": "*"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { createClient } from '@supabase/supabase-js'
+const app = new Hono<any>()
+app.post('/signup', async (c) => {
+  const { email, password } = await c.req.json()
+  const supabase = createClient(process.env.SUPABASE_URL!, process.env.SUPABASE_ANON_KEY!)
+  const { data, error } = await supabase.auth.signInWithPassword({ email: String(email), password: String(password) })
+  if (error) return c.json({ error: 'no' }, 400)
+  return c.json({ token: data.session.access_token }, 201)
+})
+export default app
+@@ app credits-of-whoever-a-header-names | limiter-spoofable-key
+@@ file package.json
+{"name": "lantern", "type": "module", "dependencies": {"hono": "^4.6.0", "drizzle-orm": "*", "pg": "*", "openai": "*"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { and, eq, gte, sql } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { integer, pgTable, text } from 'drizzle-orm/pg-core'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+const db = drizzle(process.env.DATABASE_URL!)
+const crew = pgTable('crew', { id: text('id').primaryKey(), credits: integer('credits').notNull() })
+const app = new Hono<any>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/ask', async (c) => {
+  const rows = await db.update(crew).set({ credits: sql`${crew.credits} - 1` }).where(and(eq(crew.id, c.req.header('x-berth') ?? ''), gte(crew.credits, 1))).returning({ id: crew.id })
+  if (!rows.length) return c.json({ error: 'none left' }, 402)
+  const { q } = await c.req.json()
+  const r = await openai.responses.create({ model: 'gpt-4o-mini', input: String(q).slice(0, 500), max_output_tokens: 300 })
+  return c.json({ a: r.output_text })
+})
+export default app
+@@ app credits-of-whoever-the-body-names | limiter-spoofable-key
+@@ file package.json
+{"name": "lantern", "type": "module", "dependencies": {"hono": "^4.6.0", "drizzle-orm": "*", "pg": "*", "openai": "*"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { and, eq, gte, sql } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { integer, pgTable, text } from 'drizzle-orm/pg-core'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+const db = drizzle(process.env.DATABASE_URL!)
+const crew = pgTable('crew', { id: text('id').primaryKey(), credits: integer('credits').notNull() })
+const app = new Hono<any>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/ask', async (c) => {
+  const { berth } = await c.req.json()
+  const rows = await db.update(crew).set({ credits: sql`${crew.credits} - 1` }).where(and(eq(crew.id, berth), gte(crew.credits, 1))).returning({ id: crew.id })
+  if (!rows.length) return c.json({ error: 'none left' }, 402)
+  const q = 'tide'
+  const r = await openai.responses.create({ model: 'gpt-4o-mini', input: String(q).slice(0, 500), max_output_tokens: 300 })
+  return c.json({ a: r.output_text })
+})
+export default app
+@@ app credits-of-the-signed-in | silent, limiter-spoofable-key
+@@ file package.json
+{"name": "lantern", "type": "module", "dependencies": {"hono": "^4.6.0", "drizzle-orm": "*", "pg": "*", "openai": "*"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { and, eq, gte, sql } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { integer, pgTable, text } from 'drizzle-orm/pg-core'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+const db = drizzle(process.env.DATABASE_URL!)
+const crew = pgTable('crew', { id: text('id').primaryKey(), credits: integer('credits').notNull() })
+const app = new Hono<any>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/ask', async (c) => {
+  const rows = await db.update(crew).set({ credits: sql`${crew.credits} - 1` }).where(and(eq(crew.id, c.get('jwtPayload').sub), gte(crew.credits, 1))).returning({ id: crew.id })
+  if (!rows.length) return c.json({ error: 'none left' }, 402)
+  const { q } = await c.req.json()
+  const r = await openai.responses.create({ model: 'gpt-4o-mini', input: String(q).slice(0, 500), max_output_tokens: 300 })
+  return c.json({ a: r.output_text })
+})
+export default app
+@@ app credits-of-a-header-in-sql | limiter-spoofable-key
+@@ file package.json
+{"name": "lantern", "type": "module", "dependencies": {"hono": "^4.6.0", "pg": "*", "openai": "*"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import pg from 'pg'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+const db = new pg.Pool()
+const app = new Hono<any>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/ask', async (c) => {
+  const { rowCount } = await db.query('update crew set credits = credits - 1 where id = $1 and credits > 0', [c.req.header('x-berth')])
+  if (!rowCount) return c.json({ error: 'none left' }, 402)
+  const { q } = await c.req.json()
+  const r = await openai.responses.create({ model: 'gpt-4o-mini', input: String(q).slice(0, 500), max_output_tokens: 300 })
+  return c.json({ a: r.output_text })
+})
+export default app
+@@ app credits-of-a-key-in-sql | silent, limiter-spoofable-key
+@@ file package.json
+{"name": "lantern", "type": "module", "dependencies": {"hono": "^4.6.0", "pg": "*", "openai": "*"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import pg from 'pg'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+const db = new pg.Pool()
+const app = new Hono<any>()
+app.post('/ask', async (c) => {
+  const { rowCount } = await db.query('update crew set credits = credits - 1 where api_key = $1 and credits > 0', [c.req.header('x-api-key')])
+  if (!rowCount) return c.json({ error: 'none left' }, 402)
+  const { q } = await c.req.json()
+  const r = await openai.responses.create({ model: 'gpt-4o-mini', input: String(q).slice(0, 500), max_output_tokens: 300 })
+  return c.json({ a: r.output_text })
+})
+export default app
+@@ app name-that-is-taken-in-a-table-with-dates | silent, limiter-spoofable-key
+@@ file package.json
+{"name": "lantern", "type": "module", "dependencies": {"hono": "^4.6.0", "drizzle-orm": "*", "pg": "*"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { sql } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { pgTable, text, timestamp } from 'drizzle-orm/pg-core'
+const db = drizzle(process.env.DATABASE_URL!)
+const keepers = pgTable('keepers', { name: text('name').primaryKey(), createdAt: timestamp('created_at').defaultNow() })
+const app = new Hono<any>()
+app.post('/keepers', async (c) => {
+  const { name } = await c.req.json()
+  const had = await db.execute(sql`SELECT * FROM ${keepers} WHERE ${keepers.name} = ${name}`)
+  if ((had.rowCount ?? 0) > 0) return c.json({ error: 'taken' }, 409)
+  const made = await db.insert(keepers).values({ name: String(name) }).returning({ name: keepers.name })
+  return c.json(made[0], 201)
+})
+export default app
+@@ app wait-read-and-only-the-token-kept | costly-unlimited
+@@ file package.json
+{"name": "lantern", "type": "module", "dependencies": {"hono": "^4.6.0", "drizzle-orm": "*", "pg": "*", "resend": "*"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { randomUUID } from 'node:crypto'
+import { eq } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { pgTable, text, timestamp } from 'drizzle-orm/pg-core'
+import { Resend } from 'resend'
+const post = new Resend(process.env.RESEND_API_KEY)
+const db = drizzle(process.env.DATABASE_URL!)
+const keepers = pgTable('keepers', { id: text('id').primaryKey(), email: text('email').notNull(), token: text('token'), linkSentAt: timestamp('link_sent_at').notNull() })
+const app = new Hono<any>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/me/link', async (c) => {
+  const [me] = await db.select().from(keepers).where(eq(keepers.id, c.get('jwtPayload').sub))
+  if (!me) return c.json({ error: 'unknown' }, 404)
+  if (Date.now() - me.linkSentAt.getTime() < 600_000) return c.json({ error: 'look in your inbox' }, 409)
+  const token = randomUUID()
+  await db.update(keepers).set({ token }).where(eq(keepers.id, me.id))
+  await post.emails.send({ from: 'lamp@lantern.example', to: me.email, subject: 'Your link', text: token })
+  return c.json({ sent: true })
+})
+export default app
+@@ app wait-read-and-emptied-again | costly-unlimited
+@@ file package.json
+{"name": "lantern", "type": "module", "dependencies": {"hono": "^4.6.0", "drizzle-orm": "*", "pg": "*", "resend": "*"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { randomUUID } from 'node:crypto'
+import { eq } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { pgTable, text, timestamp } from 'drizzle-orm/pg-core'
+import { Resend } from 'resend'
+const post = new Resend(process.env.RESEND_API_KEY)
+const db = drizzle(process.env.DATABASE_URL!)
+const keepers = pgTable('keepers', { id: text('id').primaryKey(), email: text('email').notNull(), token: text('token'), linkSentAt: timestamp('link_sent_at').notNull() })
+const app = new Hono<any>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/me/link', async (c) => {
+  const [me] = await db.select().from(keepers).where(eq(keepers.id, c.get('jwtPayload').sub))
+  if (!me) return c.json({ error: 'unknown' }, 404)
+  if (Date.now() - me.linkSentAt.getTime() < 600_000) return c.json({ error: 'look in your inbox' }, 409)
+  const token = randomUUID()
+  await db.update(keepers).set({ token, linkSentAt: null }).where(eq(keepers.id, me.id))
+  await post.emails.send({ from: 'lamp@lantern.example', to: me.email, subject: 'Your link', text: token })
+  return c.json({ sent: true })
+})
+export default app
+@@ app wait-read-and-started | silent, costly-unlimited
+@@ file package.json
+{"name": "lantern", "type": "module", "dependencies": {"hono": "^4.6.0", "drizzle-orm": "*", "pg": "*", "resend": "*"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { randomUUID } from 'node:crypto'
+import { eq } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { pgTable, text, timestamp } from 'drizzle-orm/pg-core'
+import { Resend } from 'resend'
+const post = new Resend(process.env.RESEND_API_KEY)
+const db = drizzle(process.env.DATABASE_URL!)
+const keepers = pgTable('keepers', { id: text('id').primaryKey(), email: text('email').notNull(), token: text('token'), linkSentAt: timestamp('link_sent_at').notNull() })
+const app = new Hono<any>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/me/link', async (c) => {
+  const [me] = await db.select().from(keepers).where(eq(keepers.id, c.get('jwtPayload').sub))
+  if (!me) return c.json({ error: 'unknown' }, 404)
+  if (Date.now() - me.linkSentAt.getTime() < 600_000) return c.json({ error: 'look in your inbox' }, 409)
+  const token = randomUUID()
+  await db.update(keepers).set({ token, linkSentAt: new Date() }).where(eq(keepers.id, me.id))
+  await post.emails.send({ from: 'lamp@lantern.example', to: me.email, subject: 'Your link', text: token })
+  return c.json({ sent: true })
+})
+export default app
+@@ app wait-in-sql-only-in-the-where | costly-unlimited
+@@ file package.json
+{"name": "lantern", "type": "module", "dependencies": {"hono": "^4.6.0", "pg": "*", "resend": "*"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import pg from 'pg'
+import { Resend } from 'resend'
+const db = new pg.Pool()
+const post = new Resend(process.env.RESEND_API_KEY)
+const app = new Hono<any>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/me/link', async (c) => {
+  const { rows: [me] } = await db.query('select id, email, link_sent_at from keepers where id = $1', [c.get('jwtPayload').sub])
+  if (!me) return c.json({ error: 'unknown' }, 404)
+  if (Date.now() - me.link_sent_at.getTime() < 600_000) return c.json({ error: 'look in your inbox' }, 409)
+  await db.query('update keepers set links = links + 1 where id = $1 and link_sent_at is not null', [me.id])
+  await post.emails.send({ from: 'lamp@lantern.example', to: me.email, subject: 'Your link', text: 'link' })
+  return c.json({ sent: true })
+})
+export default app
+@@ app wait-in-sql-and-started | silent, costly-unlimited
+@@ file package.json
+{"name": "lantern", "type": "module", "dependencies": {"hono": "^4.6.0", "pg": "*", "resend": "*"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import pg from 'pg'
+import { Resend } from 'resend'
+const db = new pg.Pool()
+const post = new Resend(process.env.RESEND_API_KEY)
+const app = new Hono<any>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/me/link', async (c) => {
+  const { rows: [me] } = await db.query('select id, email, link_sent_at from keepers where id = $1', [c.get('jwtPayload').sub])
+  if (!me) return c.json({ error: 'unknown' }, 404)
+  if (Date.now() - me.link_sent_at.getTime() < 600_000) return c.json({ error: 'look in your inbox' }, 409)
+  await db.query('update keepers set link_sent_at = now() where id = $1', [me.id])
+  await post.emails.send({ from: 'lamp@lantern.example', to: me.email, subject: 'Your link', text: 'link' })
+  return c.json({ sent: true })
+})
+export default app
+@@ app front-door-believes-everyone | limiter-spoofable-key
+@@ file package.json
+{"name": "lantern", "type": "module", "dependencies": {"hono": "^4.6.0", "@hono/node-server": "*", "hono-rate-limiter": "*", "openai": "*"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { serve } from '@hono/node-server'
+import { rateLimiter } from 'hono-rate-limiter'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+const app = new Hono<any>()
+app.use('/ask', rateLimiter({ windowMs: 60_000, limit: 10, keyGenerator: (c) => c.req.header('x-real-ip') ?? 'none' }))
+app.post('/ask', async (c) => {
+  const { q } = await c.req.json()
+  const r = await openai.responses.create({ model: 'gpt-4o-mini', input: String(q).slice(0, 500), max_output_tokens: 300 })
+  return c.json({ a: r.output_text })
+})
+serve({ fetch: app.fetch, port: 3000 })
+@@ file nginx.conf
+events {}
+http {
+  server {
+    listen 80;
+    set_real_ip_from 0.0.0.0/0;
+    real_ip_header X-Forwarded-For;
+    location / {
+      proxy_set_header X-Real-IP $remote_addr;
+      proxy_pass http://127.0.0.1:3000;
+    }
+  }
+}
+@@ app front-door-believes-every-long-address | limiter-spoofable-key
+@@ file package.json
+{"name": "lantern", "type": "module", "dependencies": {"hono": "^4.6.0", "@hono/node-server": "*", "hono-rate-limiter": "*", "openai": "*"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { serve } from '@hono/node-server'
+import { rateLimiter } from 'hono-rate-limiter'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+const app = new Hono<any>()
+app.use('/ask', rateLimiter({ windowMs: 60_000, limit: 10, keyGenerator: (c) => c.req.header('x-real-ip') ?? 'none' }))
+app.post('/ask', async (c) => {
+  const { q } = await c.req.json()
+  const r = await openai.responses.create({ model: 'gpt-4o-mini', input: String(q).slice(0, 500), max_output_tokens: 300 })
+  return c.json({ a: r.output_text })
+})
+serve({ fetch: app.fetch, port: 3000 })
+@@ file nginx.conf
+events {}
+http {
+  server {
+    listen 80;
+    set_real_ip_from ::/0;
+    real_ip_header X-Forwarded-For;
+    real_ip_recursive on;
+    location / {
+      proxy_set_header X-Real-IP $remote_addr;
+      proxy_pass http://127.0.0.1:3000;
+    }
+  }
+}
+@@ app front-door-believes-its-own-net | silent, limiter-spoofable-key
+@@ file package.json
+{"name": "lantern", "type": "module", "dependencies": {"hono": "^4.6.0", "@hono/node-server": "*", "hono-rate-limiter": "*", "openai": "*"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { serve } from '@hono/node-server'
+import { rateLimiter } from 'hono-rate-limiter'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+const app = new Hono<any>()
+app.use('/ask', rateLimiter({ windowMs: 60_000, limit: 10, keyGenerator: (c) => c.req.header('x-real-ip') ?? 'none' }))
+app.post('/ask', async (c) => {
+  const { q } = await c.req.json()
+  const r = await openai.responses.create({ model: 'gpt-4o-mini', input: String(q).slice(0, 500), max_output_tokens: 300 })
+  return c.json({ a: r.output_text })
+})
+serve({ fetch: app.fetch, port: 3000 })
+@@ file nginx.conf
+events {}
+http {
+  server {
+    listen 80;
+    set_real_ip_from 10.0.0.0/8;
+    real_ip_header X-Forwarded-For;
+    location / {
+      proxy_set_header X-Real-IP $remote_addr;
+      proxy_pass http://127.0.0.1:3000;
+    }
+  }
+}
+@@ app front-door-believes-nobody | silent, limiter-spoofable-key
+@@ file package.json
+{"name": "lantern", "type": "module", "dependencies": {"hono": "^4.6.0", "@hono/node-server": "*", "hono-rate-limiter": "*", "openai": "*"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { serve } from '@hono/node-server'
+import { rateLimiter } from 'hono-rate-limiter'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+const app = new Hono<any>()
+app.use('/ask', rateLimiter({ windowMs: 60_000, limit: 10, keyGenerator: (c) => c.req.header('x-real-ip') ?? 'none' }))
+app.post('/ask', async (c) => {
+  const { q } = await c.req.json()
+  const r = await openai.responses.create({ model: 'gpt-4o-mini', input: String(q).slice(0, 500), max_output_tokens: 300 })
+  return c.json({ a: r.output_text })
+})
+serve({ fetch: app.fetch, port: 3000 })
+@@ file nginx.conf
+events {}
+http {
+  server {
+    listen 80;
+    location / {
+      proxy_set_header X-Real-IP $remote_addr;
+      proxy_pass http://127.0.0.1:3000;
+    }
+  }
+}
+@@ app list-of-addresses-a-header-names | costly-unlimited
+@@ file package.json
+{"name": "lantern", "type": "module", "dependencies": {"hono": "^4.6.0", "@hono/node-server": "*", "openai": "*"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { serve } from '@hono/node-server'
+import { ipRestriction } from 'hono/ip-restriction'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+const app = new Hono<any>()
+app.use('/ask', ipRestriction((c) => c.req.header('cf-connecting-ip') ?? '', { denyList: [], allowList: ['203.0.113.7'] }))
+app.post('/ask', async (c) => {
+  const { q } = await c.req.json()
+  const r = await openai.responses.create({ model: 'gpt-4o-mini', input: String(q).slice(0, 500), max_output_tokens: 300 })
+  return c.json({ a: r.output_text })
+})
+serve({ fetch: app.fetch, port: 3000 })
+@@ app list-of-addresses-at-the-edge | silent, costly-unlimited
+@@ file package.json
+{"name": "lantern", "type": "module", "dependencies": {"hono": "^4.6.0", "openai": "*"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { ipRestriction } from 'hono/ip-restriction'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+const app = new Hono<any>()
+app.use('/ask', ipRestriction((c) => c.req.header('cf-connecting-ip') ?? '', { denyList: [], allowList: ['203.0.113.7'] }))
+app.post('/ask', async (c) => {
+  const { q } = await c.req.json()
+  const r = await openai.responses.create({ model: 'gpt-4o-mini', input: String(q).slice(0, 500), max_output_tokens: 300 })
+  return c.json({ a: r.output_text })
+})
+export default app
+@@ file wrangler.toml
+name = "lantern"
+main = "src/index.ts"
+compatibility_date = "2025-01-01"
+workers_dev = true
+@@ app list-of-addresses-of-the-socket | silent, costly-unlimited
+@@ file package.json
+{"name": "lantern", "type": "module", "dependencies": {"hono": "^4.6.0", "@hono/node-server": "*", "openai": "*"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { serve } from '@hono/node-server'
+import { getConnInfo } from '@hono/node-server/conninfo'
+import { ipRestriction } from 'hono/ip-restriction'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+const app = new Hono<any>()
+app.use('/ask', ipRestriction(getConnInfo, { denyList: [], allowList: ['203.0.113.7'] }))
+app.post('/ask', async (c) => {
+  const { q } = await c.req.json()
+  const r = await openai.responses.create({ model: 'gpt-4o-mini', input: String(q).slice(0, 500), max_output_tokens: 300 })
+  return c.json({ a: r.output_text })
+})
+serve({ fetch: app.fetch, port: 3000 })
+@@ app plan-named-by-a-header | costly-unlimited, not judged
+@@ file package.json
+{"name": "lantern", "type": "module", "dependencies": {"hono": "^4.6.0", "@hono/node-server": "*", "hono-rate-limiter": "*", "openai": "*"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { serve } from '@hono/node-server'
+import { getConnInfo } from '@hono/node-server/conninfo'
+import { rateLimiter } from 'hono-rate-limiter'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+const app = new Hono<any>()
+app.use('/ask', rateLimiter({ windowMs: 60_000, limit: (c) => (c.req.header('x-plan') === 'captain' ? 1_000_000 : 10), keyGenerator: (c) => getConnInfo(c).remote.address ?? 'x' }))
+app.post('/ask', async (c) => {
+  const { q } = await c.req.json()
+  const r = await openai.responses.create({ model: 'gpt-4o-mini', input: String(q).slice(0, 500), max_output_tokens: 300 })
+  return c.json({ a: r.output_text })
+})
+serve({ fetch: app.fetch, port: 3000 })
+@@ app limit-asked-for-in-the-address | costly-unlimited, not judged
+@@ file package.json
+{"name": "lantern", "type": "module", "dependencies": {"hono": "^4.6.0", "@hono/node-server": "*", "hono-rate-limiter": "*", "openai": "*"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { serve } from '@hono/node-server'
+import { getConnInfo } from '@hono/node-server/conninfo'
+import { rateLimiter } from 'hono-rate-limiter'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+const app = new Hono<any>()
+app.use('/ask', rateLimiter({ windowMs: 60_000, limit: (c) => Number(c.req.query('most') ?? 10), keyGenerator: (c) => getConnInfo(c).remote.address ?? 'x' }))
+app.post('/ask', async (c) => {
+  const { q } = await c.req.json()
+  const r = await openai.responses.create({ model: 'gpt-4o-mini', input: String(q).slice(0, 500), max_output_tokens: 300 })
+  return c.json({ a: r.output_text })
+})
+serve({ fetch: app.fetch, port: 3000 })
+@@ app plan-of-the-signed-in | silent, costly-unlimited
+@@ file package.json
+{"name": "lantern", "type": "module", "dependencies": {"hono": "^4.6.0", "@hono/node-server": "*", "hono-rate-limiter": "*", "openai": "*"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { serve } from '@hono/node-server'
+import { getConnInfo } from '@hono/node-server/conninfo'
+import { rateLimiter } from 'hono-rate-limiter'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+const app = new Hono<any>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.use('/ask', rateLimiter({ windowMs: 60_000, limit: (c) => (c.get('jwtPayload').plan === 'captain' ? 100 : 10), keyGenerator: (c) => getConnInfo(c).remote.address ?? 'x' }))
+app.post('/ask', async (c) => {
+  const { q } = await c.req.json()
+  const r = await openai.responses.create({ model: 'gpt-4o-mini', input: String(q).slice(0, 500), max_output_tokens: 300 })
+  return c.json({ a: r.output_text })
+})
+serve({ fetch: app.fetch, port: 3000 })
+@@ app limit-from-the-settings | silent, costly-unlimited
+@@ file package.json
+{"name": "lantern", "type": "module", "dependencies": {"hono": "^4.6.0", "@hono/node-server": "*", "hono-rate-limiter": "*", "openai": "*"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { serve } from '@hono/node-server'
+import { getConnInfo } from '@hono/node-server/conninfo'
+import { rateLimiter } from 'hono-rate-limiter'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+const app = new Hono<any>()
+app.use('/ask', rateLimiter({ windowMs: 60_000, limit: Number(process.env.MOST ?? 10), keyGenerator: (c) => getConnInfo(c).remote.address ?? 'x' }))
+app.post('/ask', async (c) => {
+  const { q } = await c.req.json()
+  const r = await openai.responses.create({ model: 'gpt-4o-mini', input: String(q).slice(0, 500), max_output_tokens: 300 })
+  return c.json({ a: r.output_text })
+})
+serve({ fetch: app.fetch, port: 3000 })
+@@ app limit-by-the-path | silent, costly-unlimited
+@@ file package.json
+{"name": "lantern", "type": "module", "dependencies": {"hono": "^4.6.0", "@hono/node-server": "*", "hono-rate-limiter": "*", "openai": "*"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { serve } from '@hono/node-server'
+import { getConnInfo } from '@hono/node-server/conninfo'
+import { rateLimiter } from 'hono-rate-limiter'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+const app = new Hono<any>()
+app.use('/ask', rateLimiter({ windowMs: 60_000, limit: (c) => (c.req.path === '/ask' ? 5 : 50), keyGenerator: (c) => getConnInfo(c).remote.address ?? 'x' }))
+app.post('/ask', async (c) => {
+  const { q } = await c.req.json()
+  const r = await openai.responses.create({ model: 'gpt-4o-mini', input: String(q).slice(0, 500), max_output_tokens: 300 })
+  return c.json({ a: r.output_text })
+})
+serve({ fetch: app.fetch, port: 3000 })
+@@ app limit-lowered-for-a-header | silent, costly-unlimited
+@@ file package.json
+{"name": "lantern", "type": "module", "dependencies": {"hono": "^4.6.0", "@hono/node-server": "*", "hono-rate-limiter": "*", "openai": "*"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { serve } from '@hono/node-server'
+import { getConnInfo } from '@hono/node-server/conninfo'
+import { rateLimiter } from 'hono-rate-limiter'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+const app = new Hono<any>()
+app.use('/ask', rateLimiter({ windowMs: 60_000, limit: (c) => (c.req.header('x-plan') === 'captain' ? 20 : 10), keyGenerator: (c) => getConnInfo(c).remote.address ?? 'x' }))
+app.post('/ask', async (c) => {
+  const { q } = await c.req.json()
+  const r = await openai.responses.create({ model: 'gpt-4o-mini', input: String(q).slice(0, 500), max_output_tokens: 300 })
+  return c.json({ a: r.output_text })
+})
+serve({ fetch: app.fetch, port: 3000 })
+@@ app fastify-plan-named-by-a-header | costly-unlimited, not judged
+@@ file package.json
+{"name": "lantern", "type": "module", "dependencies": {"fastify": "^5.0.0", "@fastify/rate-limit": "*", "openai": "*"}}
+@@ file src/server.js
+import Fastify from 'fastify'
+import rateLimit from '@fastify/rate-limit'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+const app = Fastify()
+await app.register(rateLimit, { max: (request) => (request.headers['x-plan'] === 'captain' ? 1_000_000 : 10), timeWindow: '1 minute' })
+app.post('/ask', { schema: { body: { type: 'object', required: ['q'], properties: { q: { type: 'string', maxLength: 500 } } } } }, async (request) => {
+  const r = await openai.responses.create({ model: 'gpt-4o-mini', input: request.body.q, max_output_tokens: 300 })
+  return { a: r.output_text }
+})
+await app.listen({ port: 3000 })
+@@ app fastify-limit-by-the-hour | silent, costly-unlimited
+@@ file package.json
+{"name": "lantern", "type": "module", "dependencies": {"fastify": "^5.0.0", "@fastify/rate-limit": "*", "openai": "*"}}
+@@ file src/server.js
+import Fastify from 'fastify'
+import rateLimit from '@fastify/rate-limit'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+const app = Fastify()
+await app.register(rateLimit, { max: () => (new Date().getHours() < 6 ? 5 : 10), timeWindow: '1 minute' })
+app.post('/ask', { schema: { body: { type: 'object', required: ['q'], properties: { q: { type: 'string', maxLength: 500 } } } } }, async (request) => {
+  const r = await openai.responses.create({ model: 'gpt-4o-mini', input: request.body.q, max_output_tokens: 300 })
+  return { a: r.output_text }
+})
+await app.listen({ port: 3000 })
+@@ app mail-for-a-body-that-is-no-json | costly-unlimited, said
+@@ file package.json
+{"name": "lantern", "type": "module", "dependencies": {"hono": "^4.6.0", "resend": "*"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { Resend } from 'resend'
+const post = new Resend(process.env.RESEND_API_KEY)
+const app = new Hono<any>()
+app.post('/note', async (c) => {
+  try {
+    const { text } = await c.req.json()
+    return c.json({ length: String(text).length })
+  } catch (err) {
+    await post.emails.send({ from: 'lamp@lantern.example', to: 'watch@lantern.example', subject: 'A note was lost', text: String(err) })
+    return c.json({ error: 'failed' }, 500)
+  }
+})
+export default app
+@@ app mail-for-a-row-that-is-refused | costly-unlimited, said
+@@ file package.json
+{"name": "lantern", "type": "module", "dependencies": {"hono": "^4.6.0", "resend": "*", "pg": "*"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import pg from 'pg'
+const db = new pg.Pool()
+import { Resend } from 'resend'
+const post = new Resend(process.env.RESEND_API_KEY)
+const app = new Hono<any>()
+app.post('/note', async (c) => {
+  const { text } = await c.req.json()
+  try {
+    await db.query('insert into notes (body) values ($1)', [text])
+    return c.json({ ok: true })
+  } catch (err) {
+    await post.emails.send({ from: 'lamp@lantern.example', to: 'watch@lantern.example', subject: 'A note was lost', text: String(err) })
+    return c.json({ error: 'failed' }, 500)
+  }
+})
+export default app
+@@ app mail-tried-within-a-catch | costly-unlimited, said
+@@ file package.json
+{"name": "lantern", "type": "module", "dependencies": {"hono": "^4.6.0", "resend": "*"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { Resend } from 'resend'
+const post = new Resend(process.env.RESEND_API_KEY)
+const app = new Hono<any>()
+app.post('/note', async (c) => {
+  try {
+    const { text } = await c.req.json()
+    return c.json({ length: String(text).length })
+  } catch (err) {
+    try {
+      await post.emails.send({ from: 'lamp@lantern.example', to: 'watch@lantern.example', subject: 'A note was lost', text: String(err) })
+    } catch (worse) {
+      console.error(worse)
+    }
+    return c.json({ error: 'failed' }, 500)
+  }
+})
+export default app
+@@ app mail-when-the-tide-table-is-away | silent, costly-unlimited
+@@ file package.json
+{"name": "lantern", "type": "module", "dependencies": {"hono": "^4.6.0", "resend": "*", "pg": "*"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import pg from 'pg'
+const db = new pg.Pool()
+import { Resend } from 'resend'
+const post = new Resend(process.env.RESEND_API_KEY)
+const app = new Hono<any>()
+app.get('/tide', async (c) => {
+  try {
+    const { rows } = await db.query('select high, low from tide order by day desc limit 1')
+    return c.json(rows[0] ?? null)
+  } catch (err) {
+    await post.emails.send({ from: 'lamp@lantern.example', to: 'watch@lantern.example', subject: 'A note was lost', text: String(err) })
+    return c.json({ error: 'failed' }, 500)
+  }
+})
+export default app
+@@ app tide-mail-tried-within-a-catch | silent, costly-unlimited
+@@ file package.json
+{"name": "lantern", "type": "module", "dependencies": {"hono": "^4.6.0", "resend": "*", "pg": "*"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import pg from 'pg'
+const db = new pg.Pool()
+import { Resend } from 'resend'
+const post = new Resend(process.env.RESEND_API_KEY)
+const app = new Hono<any>()
+app.get('/tide', async (c) => {
+  try {
+    const { rows } = await db.query('select high, low from tide order by day desc limit 1')
+    return c.json(rows[0] ?? null)
+  } catch (err) {
+    try {
+      await post.emails.send({ from: 'lamp@lantern.example', to: 'watch@lantern.example', subject: 'No tide', text: String(err) })
+    } catch (worse) {
+      console.error(worse)
+    }
+    return c.json({ error: 'failed' }, 500)
+  }
+})
+export default app
+@@ app words-sent-by-an-unlisted-service | costly-unlimited, not judged
+@@ file package.json
+{"name": "lantern", "type": "module", "dependencies": {"hono": "^4.6.0"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+
+const app = new Hono<any>()
+app.post('/invite', async (c) => {
+  const { phone } = await c.req.json()
+  await fetch('https://rest.pigeonpost.example/sms/json', { method: 'POST', body: new URLSearchParams({ api_key: process.env.PIGEON_KEY!, api_secret: process.env.PIGEON_SECRET!, to: String(phone), text: 'Come aboard' }) })
+  return c.json({ sent: true })
+})
+export default app
+@@ app words-sent-by-a-known-service | costly-unlimited
+@@ file package.json
+{"name": "lantern", "type": "module", "dependencies": {"hono": "^4.6.0"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+
+const app = new Hono<any>()
+app.post('/invite', async (c) => {
+  const { phone } = await c.req.json()
+  await fetch('https://rest.nexmo.com/sms/json', { method: 'POST', body: new URLSearchParams({ api_key: process.env.NEXMO_KEY!, api_secret: process.env.NEXMO_SECRET!, to: String(phone), text: 'Come aboard' }) })
+  return c.json({ sent: true })
+})
+export default app
+@@ app tide-read-from-an-unlisted-service | silent, costly-unlimited
+@@ file package.json
+{"name": "lantern", "type": "module", "dependencies": {"hono": "^4.6.0"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+
+const app = new Hono<any>()
+app.get('/tide', async (c) => {
+  const r = await fetch('https://tides.example/api/today')
+  return c.json(await r.json())
+})
+export default app
+@@ app second-gate-of-one-kind-hung-too-late | limiter-unmounted
+@@ file package.json
+{"name": "lantern", "type": "module", "dependencies": {"hono": "^4.6.0", "@hono/node-server": "*", "hono-rate-limiter": "*"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { serve } from '@hono/node-server'
+import { getConnInfo } from '@hono/node-server/conninfo'
+import { rateLimiter } from 'hono-rate-limiter'
+const app = new Hono<any>()
+const options = { windowMs: 60_000, limit: 5, keyGenerator: (c: any) => getConnInfo(c).remote.address ?? 'x' }
+const everyGate = rateLimiter(options)
+const doorGate = rateLimiter(options)
+app.use('/tide/*', everyGate)
+app.get('/tide/now', (c) => c.json({ now: Date.now() }))
+app.post('/door', (c) => c.json({ open: true }))
+app.use('/door', doorGate)
+serve({ fetch: app.fetch, port: 3000 })
+@@ app second-gate-of-one-kind-hung-in-time | silent, limiter-unmounted
+@@ file package.json
+{"name": "lantern", "type": "module", "dependencies": {"hono": "^4.6.0", "@hono/node-server": "*", "hono-rate-limiter": "*"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { serve } from '@hono/node-server'
+import { getConnInfo } from '@hono/node-server/conninfo'
+import { rateLimiter } from 'hono-rate-limiter'
+const app = new Hono<any>()
+const options = { windowMs: 60_000, limit: 5, keyGenerator: (c: any) => getConnInfo(c).remote.address ?? 'x' }
+const everyGate = rateLimiter(options)
+const doorGate = rateLimiter(options)
+app.use('/tide/*', everyGate)
+app.get('/tide/now', (c) => c.json({ now: Date.now() }))
+app.use('/door', doorGate)
+app.post('/door', (c) => c.json({ open: true }))
+serve({ fetch: app.fetch, port: 3000 })
+@@ app second-gate-of-its-own-hung-too-late | limiter-unmounted
+@@ file package.json
+{"name": "lantern", "type": "module", "dependencies": {"hono": "^4.6.0", "@hono/node-server": "*", "hono-rate-limiter": "*"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { serve } from '@hono/node-server'
+import { getConnInfo } from '@hono/node-server/conninfo'
+import { rateLimiter } from 'hono-rate-limiter'
+const app = new Hono<any>()
+const options = { windowMs: 60_000, limit: 5, keyGenerator: (c: any) => getConnInfo(c).remote.address ?? 'x' }
+const everyGate = rateLimiter(options)
+const doorGate = rateLimiter({ windowMs: 60_000, limit: 3, keyGenerator: (c) => getConnInfo(c).remote.address ?? 'x' })
+app.use('/tide/*', everyGate)
+app.get('/tide/now', (c) => c.json({ now: Date.now() }))
+app.post('/door', (c) => c.json({ open: true }))
+app.use('/door', doorGate)
+serve({ fetch: app.fetch, port: 3000 })
+@@ app limiter-picked-by-a-header | costly-unlimited, said
+@@ file package.json
+{"name": "lantern", "type": "module", "dependencies": {"hono": "^4.6.0", "@hono/node-server": "*", "@upstash/ratelimit": "*", "@upstash/redis": "*", "openai": "*"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { serve } from '@hono/node-server'
+import { getConnInfo } from '@hono/node-server/conninfo'
+import { Ratelimit } from '@upstash/ratelimit'
+import { Redis } from '@upstash/redis'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+const redis = Redis.fromEnv()
+const wide = new Ratelimit({ redis, limiter: Ratelimit.slidingWindow(100000, '1 m') })
+const gate = new Ratelimit({ redis, limiter: Ratelimit.slidingWindow(10, '1 m') })
+const app = new Hono<any>()
+app.post('/ask', async (c) => {
+  const by = c.req.header('x-plan') === 'captain' ? wide : gate
+  const { success } = await by.limit(getConnInfo(c).remote.address ?? 'x')
+  if (!success) return c.json({ error: 'slow down' }, 429)
+  const { q } = await c.req.json()
+  const r = await openai.responses.create({ model: 'gpt-4o-mini', input: String(q).slice(0, 500), max_output_tokens: 300 })
+  return c.json({ a: r.output_text })
+})
+serve({ fetch: app.fetch, port: 3000 })
+@@ app let-on-inside-the-refusal | costly-unlimited
+@@ file package.json
+{"name": "lantern", "type": "module", "dependencies": {"hono": "^4.6.0", "@hono/node-server": "*", "@upstash/ratelimit": "*", "@upstash/redis": "*", "openai": "*"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { serve } from '@hono/node-server'
+import { getConnInfo } from '@hono/node-server/conninfo'
+import { Ratelimit } from '@upstash/ratelimit'
+import { Redis } from '@upstash/redis'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+const redis = Redis.fromEnv()
+const gate = new Ratelimit({ redis, limiter: Ratelimit.slidingWindow(10, '1 m') })
+const app = new Hono<any>()
+app.use('/ask', async (c, next) => {
+  const { success } = await gate.limit(getConnInfo(c).remote.address ?? 'x')
+  if (!success) {
+    if (c.req.header('x-api-key')) return next()
+    return c.json({ error: 'slow down' }, 429)
+  }
+  await next()
+})
+app.post('/ask', async (c) => {
+  const { q } = await c.req.json()
+  const r = await openai.responses.create({ model: 'gpt-4o-mini', input: String(q).slice(0, 500), max_output_tokens: 300 })
+  return c.json({ a: r.output_text })
+})
+serve({ fetch: app.fetch, port: 3000 })
+@@ app let-on-before-it-is-asked | costly-unlimited
+@@ file package.json
+{"name": "lantern", "type": "module", "dependencies": {"hono": "^4.6.0", "@hono/node-server": "*", "@upstash/ratelimit": "*", "@upstash/redis": "*", "openai": "*"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { serve } from '@hono/node-server'
+import { getConnInfo } from '@hono/node-server/conninfo'
+import { Ratelimit } from '@upstash/ratelimit'
+import { Redis } from '@upstash/redis'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+const redis = Redis.fromEnv()
+const gate = new Ratelimit({ redis, limiter: Ratelimit.slidingWindow(10, '1 m') })
+const app = new Hono<any>()
+app.use('/ask', async (c, next) => {
+  if (c.req.header('x-inside') === '1') return next()
+  const { success } = await gate.limit(getConnInfo(c).remote.address ?? 'x')
+  if (!success) return c.json({ error: 'slow down' }, 429)
+  await next()
+})
+app.post('/ask', async (c) => {
+  const { q } = await c.req.json()
+  const r = await openai.responses.create({ model: 'gpt-4o-mini', input: String(q).slice(0, 500), max_output_tokens: 300 })
+  return c.json({ a: r.output_text })
+})
+serve({ fetch: app.fetch, port: 3000 })
+@@ app prisma-credits-of-a-header | limiter-spoofable-key
+@@ file package.json
+{"name": "lantern", "type": "module", "dependencies": {"hono": "^4.6.0", "@prisma/client": "*", "openai": "*"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+import OpenAI from 'openai'
+const openai = new OpenAI()
+const app = new Hono<any>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/ask', async (c) => {
+  const { count } = await prisma.keeper.updateMany({ where: { id: c.req.header('x-berth') ?? '', credits: { gt: 0 } }, data: { credits: { decrement: 1 } } })
+  if (count === 0) return c.json({ error: 'none left' }, 402)
+  const { q } = await c.req.json()
+  const r = await openai.responses.create({ model: 'gpt-4o-mini', input: String(q).slice(0, 500), max_output_tokens: 300 })
+  return c.json({ a: r.output_text })
+})
+export default app
+@@ app prisma-credits-spent-later | silent, costly-unlimited
+@@ file package.json
+{"name": "lantern", "type": "module", "dependencies": {"hono": "^4.6.0", "@prisma/client": "*", "openai": "*"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+import OpenAI from 'openai'
+const openai = new OpenAI()
+const app = new Hono<any>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/ask', async (c) => {
+  const id = c.get('jwtPayload').sub
+  const me = await prisma.keeper.findUnique({ where: { id } })
+  if (!me || me.credits < 1) return c.json({ error: 'none left' }, 402)
+  c.executionCtx.waitUntil(prisma.keeper.update({ where: { id }, data: { credits: { decrement: 1 } } }))
+  const { q } = await c.req.json()
+  const r = await openai.responses.create({ model: 'gpt-4o-mini', input: String(q).slice(0, 500), max_output_tokens: 300 })
+  return c.json({ a: r.output_text })
+})
+export default app
+@@ app prisma-credits-only-looked-at | costly-unlimited
+@@ file package.json
+{"name": "lantern", "type": "module", "dependencies": {"hono": "^4.6.0", "@prisma/client": "*", "openai": "*"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+import OpenAI from 'openai'
+const openai = new OpenAI()
+const app = new Hono<any>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/ask', async (c) => {
+  const id = c.get('jwtPayload').sub
+  const me = await prisma.keeper.findUnique({ where: { id } })
+  if (!me || me.credits < 1) return c.json({ error: 'none left' }, 402)
+  await prisma.keeper.update({ where: { id }, data: { lastSeen: new Date() } })
+  const { q } = await c.req.json()
+  const r = await openai.responses.create({ model: 'gpt-4o-mini', input: String(q).slice(0, 500), max_output_tokens: 300 })
+  return c.json({ a: r.output_text })
+})
+export default app
+@@ file src/shop.ts
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+export const buy = (id: string) => prisma.keeper.update({ where: { id }, data: { credits: { increment: 10 } } })
+@@ app mongo-credits-taken | silent, costly-unlimited
+@@ file package.json
+{"name": "lantern", "type": "module", "dependencies": {"hono": "^4.6.0", "mongoose": "*", "openai": "*"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import mongoose from 'mongoose'
+const Keeper = mongoose.model('Keeper', new mongoose.Schema({ credits: Number, linkSentAt: Date }))
+import OpenAI from 'openai'
+const openai = new OpenAI()
+const app = new Hono<any>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/ask', async (c) => {
+  const me = await Keeper.findById(c.get('jwtPayload').sub)
+  if (!me || me.credits <= 0) return c.json({ error: 'none left' }, 402)
+  me.credits -= 1
+  await me.save()
+  const { q } = await c.req.json()
+  const r = await openai.responses.create({ model: 'gpt-4o-mini', input: String(q).slice(0, 500), max_output_tokens: 300 })
+  return c.json({ a: r.output_text })
+})
+export default app
+@@ app mongo-credits-only-read | costly-unlimited
+@@ file package.json
+{"name": "lantern", "type": "module", "dependencies": {"hono": "^4.6.0", "mongoose": "*", "openai": "*"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import mongoose from 'mongoose'
+const Keeper = mongoose.model('Keeper', new mongoose.Schema({ credits: Number, linkSentAt: Date }))
+import OpenAI from 'openai'
+const openai = new OpenAI()
+const app = new Hono<any>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/ask', async (c) => {
+  const me = await Keeper.findById(c.get('jwtPayload').sub)
+  if (!me || me.credits <= 0) return c.json({ error: 'none left' }, 402)
+  const { q } = await c.req.json()
+  const r = await openai.responses.create({ model: 'gpt-4o-mini', input: String(q).slice(0, 500), max_output_tokens: 300 })
+  return c.json({ a: r.output_text })
+})
+app.post('/lamp', async (c) => {
+  await Keeper.updateOne({ _id: c.get('jwtPayload').sub }, { $inc: { credits: -1 } })
+  return c.json({ ok: true })
+})
+export default app
+@@ app mongo-credits-taken-by-inc | silent, costly-unlimited
+@@ file package.json
+{"name": "lantern", "type": "module", "dependencies": {"hono": "^4.6.0", "mongoose": "*", "openai": "*"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import mongoose from 'mongoose'
+const Keeper = mongoose.model('Keeper', new mongoose.Schema({ credits: Number, linkSentAt: Date }))
+import OpenAI from 'openai'
+const openai = new OpenAI()
+const app = new Hono<any>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/ask', async (c) => {
+  const id = c.get('jwtPayload').sub
+  const me = await Keeper.findById(id)
+  if (!me || me.credits <= 0) return c.json({ error: 'none left' }, 402)
+  await Keeper.updateOne({ _id: id }, { $inc: { credits: -1 } })
+  const { q } = await c.req.json()
+  const r = await openai.responses.create({ model: 'gpt-4o-mini', input: String(q).slice(0, 500), max_output_tokens: 300 })
+  return c.json({ a: r.output_text })
+})
+export default app
+@@ app credits-taken-in-a-transaction | silent, costly-unlimited
+@@ file package.json
+{"name": "lantern", "type": "module", "dependencies": {"hono": "^4.6.0", "drizzle-orm": "*", "pg": "*", "openai": "*"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { eq, sql } from 'drizzle-orm'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+import { db, keepers, notes } from './db'
+import { noteUse } from './topup'
+const app = new Hono<any>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/ask', async (c) => {
+  const id = c.get('jwtPayload').sub
+  const ok = await db.transaction(async (tx) => {
+    const [me] = await tx.select().from(keepers).where(eq(keepers.id, id))
+    if (!me || me.credits <= 0) return false
+    await tx.update(keepers).set({ credits: me.credits - 1 }).where(eq(keepers.id, id))
+    return true
+  })
+  if (!ok) return c.json({ error: 'none left' }, 402)
+  const { q } = await c.req.json()
+  const r = await openai.responses.create({ model: 'gpt-4o-mini', input: String(q).slice(0, 500), max_output_tokens: 300 })
+  return c.json({ a: r.output_text })
+})
+export default app
+@@ file src/db.ts
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { integer, pgTable, text } from 'drizzle-orm/pg-core'
+export const db = drizzle(process.env.DATABASE_URL!)
+export const keepers = pgTable('keepers', { id: text('id').primaryKey(), credits: integer('credits').notNull(), used: integer('used').notNull() })
+export const notes = pgTable('notes', { keeperId: text('keeper_id').notNull(), body: text('body').notNull() })
+@@ file src/topup.ts
+import { eq, sql } from 'drizzle-orm'
+import { db, keepers } from './db'
+export async function topUp(id: string) {
+  await db.update(keepers).set({ credits: sql`${keepers.credits} + 100` }).where(eq(keepers.id, id))
+}
+export async function noteUse(id: string) {
+  await db.update(keepers).set({ used: sql`${keepers.used} + 1` }).where(eq(keepers.id, id))
+}
+@@ app kv-wait-never-kept | costly-unlimited, not judged
+@@ file package.json
+{"name": "lantern", "type": "module", "dependencies": {"hono": "^4.6.0", "resend": "*"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { Resend } from 'resend'
+const post = new Resend(process.env.RESEND_API_KEY)
+const app = new Hono<any>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/me/link', async (c) => {
+  const id = c.get('jwtPayload').sub
+  const last = Number(await c.env.KV.get(`sent:${id}`) ?? 0)
+  if (Date.now() - last < 600_000) return c.json({ error: 'wait' }, 429)
+  await post.emails.send({ from: 'lamp@lantern.example', to: c.get('jwtPayload').email, subject: 'Your link', text: 'link' })
+  return c.json({ sent: true })
+})
+export default app
+@@ app kv-wait-kept | silent, costly-unlimited
+@@ file package.json
+{"name": "lantern", "type": "module", "dependencies": {"hono": "^4.6.0", "resend": "*"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { Resend } from 'resend'
+const post = new Resend(process.env.RESEND_API_KEY)
+const app = new Hono<any>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/me/link', async (c) => {
+  const id = c.get('jwtPayload').sub
+  const last = Number(await c.env.KV.get(`sent:${id}`) ?? 0)
+  if (Date.now() - last < 600_000) return c.json({ error: 'wait' }, 429)
+  await c.env.KV.put(`sent:${id}`, String(Date.now()))
+  await post.emails.send({ from: 'lamp@lantern.example', to: c.get('jwtPayload').email, subject: 'Your link', text: 'link' })
+  return c.json({ sent: true })
+})
+export default app
+@@ app admin-of-another-house-looks-first | auth-rate-limit
+@@ file package.json
+{"name": "lantern", "type": "module", "dependencies": {"hono": "^4.6.0", "auth0": "*"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { ManagementClient } from 'auth0'
+const house = new ManagementClient({ domain: process.env.AUTH0_DOMAIN!, clientId: process.env.AUTH0_ID!, clientSecret: process.env.AUTH0_SECRET! })
+const app = new Hono<any>()
+app.post('/signup', async (c) => {
+  const { email, password } = await c.req.json()
+  const { data } = await house.usersByEmail.getByEmail({ email: String(email) })
+  if (data.length) return c.json({ error: 'taken' }, 409)
+  const made = await house.users.create({ email: String(email), password: String(password), connection: 'main' })
+  return c.json({ id: made.data.user_id }, 201)
+})
+export default app
+@@ app words-sent-through-axios | costly-unlimited, said
+@@ file package.json
+{"name": "lantern", "type": "module", "dependencies": {"hono": "^4.6.0", "axios": "*"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import axios from 'axios'
+const app = new Hono<any>()
+app.post('/invite', async (c) => {
+  const { phone } = await c.req.json()
+  await axios.post('https://api.pigeonpost.example/v1/messages', { to: String(phone), text: 'Come aboard' }, { headers: { Authorization: `Bearer ${process.env.PIGEON_KEY}` } })
+  return c.json({ sent: true })
+})
+export default app
+@@ app words-sent-to-a-host-in-the-settings | costly-unlimited, said
+@@ file package.json
+{"name": "lantern", "type": "module", "dependencies": {"hono": "^4.6.0"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+
+const app = new Hono<any>()
+app.post('/invite', async (c) => {
+  const { phone } = await c.req.json()
+  await fetch(`${process.env.PIGEON_URL}/messages`, { method: 'POST', headers: { Authorization: `Bearer ${process.env.PIGEON_KEY}` }, body: JSON.stringify({ to: String(phone), text: 'Come aboard' }) })
+  return c.json({ sent: true })
+})
+export default app
+@@ app fastify-limit-asked-for | costly-unlimited, not judged
+@@ file package.json
+{"name": "lantern", "type": "module", "dependencies": {"fastify": "^5.0.0", "@fastify/rate-limit": "*", "openai": "*"}}
+@@ file src/server.js
+import Fastify from 'fastify'
+import rateLimit from '@fastify/rate-limit'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+const app = Fastify()
+await app.register(rateLimit, { max: (request) => Number(request.query.most ?? 10), timeWindow: '1 minute' })
+app.post('/ask', { schema: { body: { type: 'object', required: ['q'], properties: { q: { type: 'string', maxLength: 500 } } } } }, async (request) => {
+  const r = await openai.responses.create({ model: 'gpt-4o-mini', input: request.body.q, max_output_tokens: 300 })
+  return { a: r.output_text }
+})
+await app.listen({ port: 3000 })
+@@ app limit-excused-in-a-ternary | costly-unlimited
+@@ file package.json
+{"name": "lantern", "type": "module", "dependencies": {"hono": "^4.6.0", "@hono/node-server": "*", "@upstash/ratelimit": "*", "@upstash/redis": "*", "openai": "*"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { serve } from '@hono/node-server'
+import { getConnInfo } from '@hono/node-server/conninfo'
+import { Ratelimit } from '@upstash/ratelimit'
+import { Redis } from '@upstash/redis'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+const redis = Redis.fromEnv()
+const gate = new Ratelimit({ redis, limiter: Ratelimit.slidingWindow(10, '1 m') })
+const app = new Hono<any>()
+app.post('/ask', async (c) => {
+  const { success } = c.req.header('x-api-key') ? { success: true } : await gate.limit(getConnInfo(c).remote.address ?? 'x')
+  if (!success) return c.json({ error: 'slow down' }, 429)
+  const { q } = await c.req.json()
+  const r = await openai.responses.create({ model: 'gpt-4o-mini', input: String(q).slice(0, 500), max_output_tokens: 300 })
+  return c.json({ a: r.output_text })
+})
+serve({ fetch: app.fetch, port: 3000 })
+@@ app limit-asked-in-every-ternary | silent, costly-unlimited
+@@ file package.json
+{"name": "lantern", "type": "module", "dependencies": {"hono": "^4.6.0", "@hono/node-server": "*", "@upstash/ratelimit": "*", "@upstash/redis": "*", "openai": "*"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { serve } from '@hono/node-server'
+import { getConnInfo } from '@hono/node-server/conninfo'
+import { Ratelimit } from '@upstash/ratelimit'
+import { Redis } from '@upstash/redis'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+const redis = Redis.fromEnv()
+const gate = new Ratelimit({ redis, limiter: Ratelimit.slidingWindow(10, '1 m') })
+const app = new Hono<any>()
+app.post('/ask', async (c) => {
+  const { success } = c.req.header('x-api-key') ? await gate.limit(`key:${getConnInfo(c).remote.address ?? 'x'}`) : await gate.limit(getConnInfo(c).remote.address ?? 'x')
+  if (!success) return c.json({ error: 'slow down' }, 429)
+  const { q } = await c.req.json()
+  const r = await openai.responses.create({ model: 'gpt-4o-mini', input: String(q).slice(0, 500), max_output_tokens: 300 })
+  return c.json({ a: r.output_text })
+})
+serve({ fetch: app.fetch, port: 3000 })
+@@ app both-gates-skipped-for-a-header | costly-unlimited, not judged
+@@ file package.json
+{"name": "lantern", "type": "module", "dependencies": {"hono": "^4.6.0", "hono-rate-limiter": "*", "@hono/node-server": "*", "openai": "*"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { rateLimiter } from 'hono-rate-limiter'
+import { serve } from '@hono/node-server'
+import { getConnInfo } from '@hono/node-server/conninfo'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+const app = new Hono<any>()
+app.use('/ask', rateLimiter({ windowMs: 60_000, limit: 10, keyGenerator: (c) => getConnInfo(c).remote.address ?? 'x', skip: (c) => !!c.req.header('x-inside') }))
+app.use('/ask', rateLimiter({ windowMs: 3_600_000, limit: 90, keyGenerator: (c) => getConnInfo(c).remote.address ?? 'x', skip: (c) => !!c.req.header('x-inside') }))
+app.post('/ask', async (c) => {
+  const { q } = await c.req.json()
+  const r = await openai.responses.create({ model: 'gpt-4o-mini', input: String(q).slice(0, 500), max_output_tokens: 300 })
+  return c.json({ a: r.output_text })
+})
+serve({ fetch: app.fetch, port: 3000 })
+@@ app one-gate-of-two-skipped-for-a-header | silent, costly-unlimited
+@@ file package.json
+{"name": "lantern", "type": "module", "dependencies": {"hono": "^4.6.0", "hono-rate-limiter": "*", "@hono/node-server": "*", "openai": "*"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { rateLimiter } from 'hono-rate-limiter'
+import { serve } from '@hono/node-server'
+import { getConnInfo } from '@hono/node-server/conninfo'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+const app = new Hono<any>()
+app.use('/ask', rateLimiter({ windowMs: 60_000, limit: 10, keyGenerator: (c) => getConnInfo(c).remote.address ?? 'x', skip: (c) => !!c.req.header('x-inside') }))
+app.use('/ask', rateLimiter({ windowMs: 3_600_000, limit: 90, keyGenerator: (c) => getConnInfo(c).remote.address ?? 'x' }))
+app.post('/ask', async (c) => {
+  const { q } = await c.req.json()
+  const r = await openai.responses.create({ model: 'gpt-4o-mini', input: String(q).slice(0, 500), max_output_tokens: 300 })
+  return c.json({ a: r.output_text })
+})
+serve({ fetch: app.fetch, port: 3000 })
+@@ app lock-lifted-for-a-header | auth-rate-limit
+@@ file package.json
+{"name": "lantern", "type": "module", "dependencies": {"hono": "^4.6.0", "drizzle-orm": "*", "pg": "*", "bcryptjs": "*", "@hono/node-server": "*"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { serve } from '@hono/node-server'
+import { eq, sql } from 'drizzle-orm'
+import bcrypt from 'bcryptjs'
+import { db, crew } from './crew'
+const app = new Hono<any>()
+app.post('/login', async (c) => {
+  const { email, password } = await c.req.json()
+  const [me] = await db.select().from(crew).where(eq(crew.email, String(email)))
+  if (!me) return c.json({ error: 'wrong' }, 401)
+  if (me.lockedUntil && me.lockedUntil > new Date() && !c.req.header('x-client')) return c.json({ error: 'locked' }, 423)
+  if (!(await bcrypt.compare(String(password), me.hash))) {
+    await db.update(crew).set({ failed: sql`${crew.failed} + 1`, lockedUntil: me.failed >= 4 ? new Date(Date.now() + 900_000) : null }).where(eq(crew.id, me.id))
+    return c.json({ error: 'wrong' }, 401)
+  }
+  return c.json({ ok: true })
+})
+serve({ fetch: app.fetch, port: 3000 })
+@@ file src/crew.ts
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { integer, pgTable, text, timestamp } from 'drizzle-orm/pg-core'
+export const db = drizzle(process.env.DATABASE_URL!)
+export const crew = pgTable('crew', { id: text('id').primaryKey(), email: text('email').notNull(), hash: text('hash').notNull(), failed: integer('failed_attempts').notNull(), lockedUntil: timestamp('locked_until') })
+@@ app lock-lifted-for-nobody | silent, auth-rate-limit
+@@ file package.json
+{"name": "lantern", "type": "module", "dependencies": {"hono": "^4.6.0", "drizzle-orm": "*", "pg": "*", "bcryptjs": "*", "@hono/node-server": "*"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { serve } from '@hono/node-server'
+import { eq, sql } from 'drizzle-orm'
+import bcrypt from 'bcryptjs'
+import { db, crew } from './crew'
+const app = new Hono<any>()
+app.post('/login', async (c) => {
+  const { email, password } = await c.req.json()
+  const [me] = await db.select().from(crew).where(eq(crew.email, String(email)))
+  if (!me) return c.json({ error: 'wrong' }, 401)
+  if (me.lockedUntil && me.lockedUntil > new Date()) return c.json({ error: 'locked' }, 423)
+  if (!(await bcrypt.compare(String(password), me.hash))) {
+    await db.update(crew).set({ failed: sql`${crew.failed} + 1`, lockedUntil: me.failed >= 4 ? new Date(Date.now() + 900_000) : null }).where(eq(crew.id, me.id))
+    return c.json({ error: 'wrong' }, 401)
+  }
+  return c.json({ ok: true })
+})
+serve({ fetch: app.fetch, port: 3000 })
+@@ file src/crew.ts
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { integer, pgTable, text, timestamp } from 'drizzle-orm/pg-core'
+export const db = drizzle(process.env.DATABASE_URL!)
+export const crew = pgTable('crew', { id: text('id').primaryKey(), email: text('email').notNull(), hash: text('hash').notNull(), failed: integer('failed_attempts').notNull(), lockedUntil: timestamp('locked_until') })
+@@ app script-that-reads-the-count | costly-unlimited, not judged
+@@ file package.json
+{"name": "lantern", "type": "module", "dependencies": {"hono": "^4.6.0", "ioredis": "*", "@hono/node-server": "*", "openai": "*"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import Redis from 'ioredis'
+import { serve } from '@hono/node-server'
+import { getConnInfo } from '@hono/node-server/conninfo'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+const redis = new Redis(process.env.REDIS_URL!)
+const app = new Hono<any>()
+app.post('/ask', async (c) => {
+  const ip = getConnInfo(c).remote.address ?? 'x'
+  const n = Number(await redis.eval(`return redis.call('GET', KEYS[1])`, 1, `ask:${ip}`))
+  if (n > 20) return c.json({ error: 'slow down' }, 429)
+  const { q } = await c.req.json()
+  const r = await openai.responses.create({ model: 'gpt-4o-mini', input: String(q).slice(0, 500), max_output_tokens: 300 })
+  return c.json({ a: r.output_text })
+})
+serve({ fetch: app.fetch, port: 3000 })
+@@ app script-that-raises-the-count | silent, costly-unlimited
+@@ file package.json
+{"name": "lantern", "type": "module", "dependencies": {"hono": "^4.6.0", "ioredis": "*", "@hono/node-server": "*", "openai": "*"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import Redis from 'ioredis'
+import { serve } from '@hono/node-server'
+import { getConnInfo } from '@hono/node-server/conninfo'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+const redis = new Redis(process.env.REDIS_URL!)
+const app = new Hono<any>()
+app.post('/ask', async (c) => {
+  const ip = getConnInfo(c).remote.address ?? 'x'
+  const n = Number(await redis.eval(`local n = redis.call('INCR', KEYS[1]) if n == 1 then redis.call('EXPIRE', KEYS[1], 60) end return n`, 1, `ask:${ip}`))
+  if (n > 20) return c.json({ error: 'slow down' }, 429)
+  const { q } = await c.req.json()
+  const r = await openai.responses.create({ model: 'gpt-4o-mini', input: String(q).slice(0, 500), max_output_tokens: 300 })
+  return c.json({ a: r.output_text })
+})
+serve({ fetch: app.fetch, port: 3000 })
+@@ app rows-counted-and-none-put-in | costly-unlimited
+@@ file package.json
+{"name": "lantern", "type": "module", "dependencies": {"hono": "^4.6.0", "@supabase/supabase-js": "*", "@hono/node-server": "*", "openai": "*"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { createClient } from '@supabase/supabase-js'
+import { serve } from '@hono/node-server'
+import { getConnInfo } from '@hono/node-server/conninfo'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+const supa = createClient(process.env.SUPABASE_URL!, process.env.SUPABASE_SERVICE_KEY!)
+const app = new Hono<any>()
+app.post('/ask', async (c) => {
+  const ip = getConnInfo(c).remote.address ?? 'x'
+  const since = new Date(Date.now() - 3_600_000).toISOString()
+  const { count } = await supa.from('asks').select('*', { count: 'exact', head: true }).eq('ip', ip).gte('created_at', since)
+  if ((count ?? 0) >= 20) return c.json({ error: 'slow down' }, 429)
+  const { q } = await c.req.json()
+  const r = await openai.responses.create({ model: 'gpt-4o-mini', input: String(q).slice(0, 500), max_output_tokens: 300 })
+  return c.json({ a: r.output_text })
+})
+serve({ fetch: app.fetch, port: 3000 })
+@@ app rows-counted-and-one-put-in | silent, costly-unlimited
+@@ file package.json
+{"name": "lantern", "type": "module", "dependencies": {"hono": "^4.6.0", "@supabase/supabase-js": "*", "@hono/node-server": "*", "openai": "*"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { createClient } from '@supabase/supabase-js'
+import { serve } from '@hono/node-server'
+import { getConnInfo } from '@hono/node-server/conninfo'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+const supa = createClient(process.env.SUPABASE_URL!, process.env.SUPABASE_SERVICE_KEY!)
+const app = new Hono<any>()
+app.post('/ask', async (c) => {
+  const ip = getConnInfo(c).remote.address ?? 'x'
+  const since = new Date(Date.now() - 3_600_000).toISOString()
+  const { count } = await supa.from('asks').select('*', { count: 'exact', head: true }).eq('ip', ip).gte('created_at', since)
+  if ((count ?? 0) >= 20) return c.json({ error: 'slow down' }, 429)
+  await supa.from('asks').insert({ ip })
+  const { q } = await c.req.json()
+  const r = await openai.responses.create({ model: 'gpt-4o-mini', input: String(q).slice(0, 500), max_output_tokens: 300 })
+  return c.json({ a: r.output_text })
+})
+serve({ fetch: app.fetch, port: 3000 })
+@@ app count-in-memory-always-one | costly-unlimited, not judged
+@@ file package.json
+{"name": "lantern", "type": "module", "dependencies": {"hono": "^4.6.0", "@hono/node-server": "*", "openai": "*"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { serve } from '@hono/node-server'
+import { getConnInfo } from '@hono/node-server/conninfo'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+const app = new Hono<any>()
+const seen = new Map<string, { n: number; until: number }>()
+app.post('/ask', async (c) => {
+  const ip = getConnInfo(c).remote.address ?? 'x'
+  const now = Date.now()
+  const had = seen.get(ip)
+  if (had && had.until > now && had.n >= 10) return c.json({ error: 'slow down' }, 429)
+  seen.set(ip, { n: 1, until: now + 60_000 })
+  const { q } = await c.req.json()
+  const r = await openai.responses.create({ model: 'gpt-4o-mini', input: String(q).slice(0, 500), max_output_tokens: 300 })
+  return c.json({ a: r.output_text })
+})
+app.post('/lamp', (c) => {
+  const had = seen.get('lamp')
+  if (had) had.n += 1
+  return c.json({ ok: true })
+})
+serve({ fetch: app.fetch, port: 3000 })
+@@ app count-in-memory-raised | silent, costly-unlimited
+@@ file package.json
+{"name": "lantern", "type": "module", "dependencies": {"hono": "^4.6.0", "@hono/node-server": "*", "openai": "*"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { serve } from '@hono/node-server'
+import { getConnInfo } from '@hono/node-server/conninfo'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+const app = new Hono<any>()
+const seen = new Map<string, { n: number; until: number }>()
+app.post('/ask', async (c) => {
+  const ip = getConnInfo(c).remote.address ?? 'x'
+  const now = Date.now()
+  const had = seen.get(ip)
+  if (had && had.until > now && had.n >= 10) return c.json({ error: 'slow down' }, 429)
+  seen.set(ip, { n: had && had.until > now ? had.n + 1 : 1, until: now + 60_000 })
+  const { q } = await c.req.json()
+  const r = await openai.responses.create({ model: 'gpt-4o-mini', input: String(q).slice(0, 500), max_output_tokens: 300 })
+  return c.json({ a: r.output_text })
+})
+app.post('/lamp', (c) => {
+  const had = seen.get('lamp')
+  if (had) had.n += 1
+  return c.json({ ok: true })
+})
+serve({ fetch: app.fetch, port: 3000 })
+@@ app times-kept-and-none-added | costly-unlimited, not judged
+@@ file package.json
+{"name": "lantern", "type": "module", "dependencies": {"hono": "^4.6.0", "@hono/node-server": "*", "openai": "*"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { serve } from '@hono/node-server'
+import { getConnInfo } from '@hono/node-server/conninfo'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+const app = new Hono<any>()
+const hits = new Map<string, number[]>()
+app.post('/ask', async (c) => {
+  const ip = getConnInfo(c).remote.address ?? 'x'
+  const now = Date.now()
+  const mine = (hits.get(ip) ?? []).filter((t) => now - t < 60_000)
+  if (mine.length >= 10) return c.json({ error: 'slow down' }, 429)
+  hits.set(ip, mine)
+  const { q } = await c.req.json()
+  const r = await openai.responses.create({ model: 'gpt-4o-mini', input: String(q).slice(0, 500), max_output_tokens: 300 })
+  return c.json({ a: r.output_text })
+})
+serve({ fetch: app.fetch, port: 3000 })
+@@ app times-kept-and-one-added | silent, costly-unlimited
+@@ file package.json
+{"name": "lantern", "type": "module", "dependencies": {"hono": "^4.6.0", "@hono/node-server": "*", "openai": "*"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { serve } from '@hono/node-server'
+import { getConnInfo } from '@hono/node-server/conninfo'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+const app = new Hono<any>()
+const hits = new Map<string, number[]>()
+app.post('/ask', async (c) => {
+  const ip = getConnInfo(c).remote.address ?? 'x'
+  const now = Date.now()
+  const mine = (hits.get(ip) ?? []).filter((t) => now - t < 60_000)
+  if (mine.length >= 10) return c.json({ error: 'slow down' }, 429)
+  mine.push(now)
+  hits.set(ip, mine)
+  const { q } = await c.req.json()
+  const r = await openai.responses.create({ model: 'gpt-4o-mini', input: String(q).slice(0, 500), max_output_tokens: 300 })
+  return c.json({ a: r.output_text })
+})
+serve({ fetch: app.fetch, port: 3000 })
+@@ app credits-of-a-header-looked-up-first | limiter-spoofable-key
+@@ file package.json
+{"name": "lantern", "type": "module", "dependencies": {"hono": "^4.6.0", "drizzle-orm": "*", "pg": "*", "openai": "*"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { eq, sql } from 'drizzle-orm'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+import { db, keepers, notes } from './db'
+import { noteUse } from './topup'
+const app = new Hono<any>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/ask', async (c) => {
+  const id = c.req.header('x-berth') ?? ''
+  const [me] = await db.select().from(keepers).where(eq(keepers.id, id))
+  if (!me || me.credits <= 0) return c.json({ error: 'none left' }, 402)
+  await db.update(keepers).set({ credits: sql`${keepers.credits} - 1` }).where(eq(keepers.id, id))
+  const { q } = await c.req.json()
+  const r = await openai.responses.create({ model: 'gpt-4o-mini', input: String(q).slice(0, 500), max_output_tokens: 300 })
+  return c.json({ a: r.output_text })
+})
+export default app
+@@ file src/db.ts
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { integer, pgTable, text } from 'drizzle-orm/pg-core'
+export const db = drizzle(process.env.DATABASE_URL!)
+export const keepers = pgTable('keepers', { id: text('id').primaryKey(), credits: integer('credits').notNull(), used: integer('used').notNull() })
+export const notes = pgTable('notes', { keeperId: text('keeper_id').notNull(), body: text('body').notNull() })
+@@ file src/topup.ts
+import { eq, sql } from 'drizzle-orm'
+import { db, keepers } from './db'
+export async function topUp(id: string) {
+  await db.update(keepers).set({ credits: sql`${keepers.credits} + 100` }).where(eq(keepers.id, id))
+}
+export async function noteUse(id: string) {
+  await db.update(keepers).set({ used: sql`${keepers.used} + 1` }).where(eq(keepers.id, id))
+}
+@@ app limiter-picked-by-the-signed-in-plan | silent, costly-unlimited
+@@ file package.json
+{"name": "lantern", "type": "module", "dependencies": {"hono": "^4.6.0", "@hono/node-server": "*", "@upstash/ratelimit": "*", "@upstash/redis": "*", "openai": "*"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { serve } from '@hono/node-server'
+import { getConnInfo } from '@hono/node-server/conninfo'
+import { Ratelimit } from '@upstash/ratelimit'
+import { Redis } from '@upstash/redis'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+const redis = Redis.fromEnv()
+const wide = new Ratelimit({ redis, limiter: Ratelimit.slidingWindow(100000, '1 m') })
+const gate = new Ratelimit({ redis, limiter: Ratelimit.slidingWindow(10, '1 m') })
+const app = new Hono<any>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/ask', async (c) => {
+  const me = c.get('jwtPayload')
+  const by = me.plan === 'captain' ? wide : gate
+  const { success } = await by.limit(me.sub)
+  if (!success) return c.json({ error: 'slow down' }, 429)
+  const { q } = await c.req.json()
+  const r = await openai.responses.create({ model: 'gpt-4o-mini', input: String(q).slice(0, 500), max_output_tokens: 300 })
+  return c.json({ a: r.output_text })
+})
+export default app

@@ -1,9 +1,10 @@
 # Reasons scripts/break-guards.js cannot take away in an app, each looked at by
-# hand: CHECK APP | METHOD PATH | why.
+# hand: CHECK APP | METHOD PATH | why, or CHECK APP | METHOD PATH, BREAK | why
+# where the other breaks of its reason were made.
 auth-rate-limit s-cognito-login | POST /login | the vendor does the counting, so there is no line here that could be taken away
 auth-rate-limit h-managed-own-mail | POST /signup | the vendor does the counting, so there is no line here that could be taken away
 auth-rate-limit accounts-made-by-the-service-itself | POST /register | the vendor does the counting, so there is no line here that could be taken away
-costly-unlimited h-var-ip | POST /ask | the limiter is made inside the chain the app is declared with, which the break does not take apart
+costly-unlimited h-var-ip | POST /ask, unlimited | the limiter is made inside the chain the app is declared with, which the break does not take apart
 limiter-spoofable-key s-otp-challenge-attempts | POST /auth/otp/verify | tries are counted on the row of the code that is tried, in one statement
 limiter-spoofable-key s-otp-tries-kysely | POST /otp/verify | tries are counted on the row of the code that is tried, in one statement
 limiter-spoofable-key h-count-filled-elsewhere | POST /api/images | the count is by the id a session set in another file, which the break does not follow
@@ -14,4 +15,16 @@ limiter-unmounted s-trusted-proxy | POST /login | the limiter is made where it i
 limiter-unmounted h-var-ip | POST /ask | the limiter is made where it is given to the route, so it cannot be made and not given
 limiter-unmounted six-digits-called-a-token-and-limited | POST /reset-password | the limiter is made where it is given to the route, so it cannot be made and not given
 limiter-unmounted second-step-switched-off-within-a-limit | POST /2fa/disable | the limiter is made where it is given to the route, so it cannot be made and not given
-limiter-spoofable-key credits-of-a-row-that-has-to-be-there | POST /ask | it is counted by a header as it stands, and a made-up id finds no row with credits
+auth-rate-limit visitor-signs-up-at-the-service | POST /signup | the vendor does the counting, so there is no line here that could be taken away
+auth-rate-limit s-do-named | POST /verify-email, uncounted | what counts is an object of another worker, whose code is not in the project
+auth-rate-limit s-do-named | POST /verify-email, counted-elsewhere | what counts is an object of another worker, whose code is not in the project
+costly-unlimited s-do-named | POST /verify-email, uncounted | what counts is an object of another worker, whose code is not in the project
+costly-unlimited s-do-named | POST /verify-email, counted-elsewhere | what counts is an object of another worker, whose code is not in the project
+auth-rate-limit m-limit-with-a-zero-tier | POST /login, uncounted | what counts is a package of the owner's own, whose code is not in the project
+auth-rate-limit m-limit-with-a-zero-tier | POST /login, counted-elsewhere | what counts is a package of the owner's own, whose code is not in the project
+auth-rate-limit limiter-not-read-that-answers-429 | POST /login, uncounted | what counts is a package of the owner's own, whose code is not in the project
+auth-rate-limit limiter-not-read-that-answers-429 | POST /login, counted-elsewhere | what counts is a package of the owner's own, whose code is not in the project
+auth-rate-limit s-own-error-of-429 | POST /auth/register, skipped | the function that refuses is given a key and no request, so it has no header to look at
+auth-rate-limit s-totp-key-session-user | POST /totp/confirm, skipped | the function that refuses is given what was typed and no request, so it has no header to look at
+costly-unlimited s-anon-or-user | POST /ask, skipped | what its reason points at is the sign-in, which says by what it is counted: unlimited is broken at the limiter
+limiter-spoofable-key credits-of-a-key-in-sql | POST /ask | it is counted by a header already: a key that the row has to be found by

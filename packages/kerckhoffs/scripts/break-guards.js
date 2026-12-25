@@ -11,6 +11,10 @@
 //   unlimited     the limiter lets everybody by, or what refuses never does
 //   ignored       the limiter is asked, and what it answers turns nobody away
 //   uncounted     nothing adds to what is counted
+//   counted-elsewhere  what is counted is added to, and not by this route
+//   skipped       the refusal, or the limiter, lets by whoever sends a header
+//   chosen-limit  a header of the caller's own says how many are let by
+//   not-started   the time a wait is counted from is never kept
 //   unmounted     the limiter is made, and given to no route
 //   chosen-key    the limiter counts by a header of the caller's own
 //   switched-off  the service's own limit is turned off
@@ -60,6 +64,8 @@ function* fixtures() {
 const put = (dir, files) => { for (const [p, t] of files) { mkdirSync(dirname(join(dir, p)), { recursive: true }); writeFileSync(join(dir, p), t); } };
 
 const wrappers = new Set(['AwaitExpression', 'ParenthesizedExpression', 'TSAsExpression', 'TSNonNullExpression', 'TSSatisfiesExpression', 'ChainExpression']);
+// What a break gives back where an app holds nothing it could spoil.
+const NONE = 'none';
 const isFn = (n) => /^(?:FunctionDeclaration|FunctionExpression|ArrowFunctionExpression|ObjectMethod|ClassMethod)$/.test(n?.type ?? '');
 // The nodes from the program down to the one at a place, outermost first.
 function pathTo(program, at) {
@@ -177,7 +183,7 @@ const BREAKS = {
   },
   'from-request'(way, text) {
     const pair = [...way].reverse().find((n) => n.type === 'BinaryExpression' && /^[!=]==?$/.test(n.operator) || n.type === 'CallExpression' && /^(?:eq|equals|timingSafeEqual|safeEqual|compare)$/.test(n.callee.property?.name ?? n.callee.name ?? '') && n.arguments.length === 2);
-    if (!pair) return null;
+    if (!pair) return NONE;
     const sides = pair.arguments ?? [pair.left, pair.right];
     const said = (n) => /\.(?:req|request|headers|query|params|body)\b/.test(text.slice(n.start, n.end));
     const names = way.filter(isFn).flatMap((f) => (f.params[0]?.type === 'Identifier' ? [f.params[0].name] : []));
@@ -253,21 +259,127 @@ function uncounts(program, text) {
     if (Array.isArray(n)) { n.forEach((q) => go(q, alone)); return; }
     const on = n.type === 'ExpressionStatement' ? n : isFn(n) || n.type === 'VariableDeclaration' ? null : alone;
     const own = /^(?:StringLiteral|TemplateLiteral)$/.test(n.type) ? text.slice(n.start, n.end) : '';
-    const still = own && /\bset\b/i.test(own) ? own.replace(/\b((?:\w+\.)?\w+)\s*\+\s*1\b/g, '$1') : own;
-    const adds = n.type === 'UpdateExpression' && n.operator === '++' && n.argument.type === 'MemberExpression' ? text.slice(n.argument.start, n.argument.end)
-      : n.type === 'AssignmentExpression' && n.operator === '+=' && one(n.right) ? text.slice(n.left.start, n.left.end)
+    const still = own && (/\bset\b/i.test(own) ? own.replace(/\b((?:\w+\.)?\w+)\s*[-+]\s*1\b/g, '$1') : own).replace(/^`(\$\{[^}]*\})\s*[-+]\s*1`$/, '`$1`')
+      .replace(/(call\(\s*\\?['"])incr(?:by)?(\\?['"][^)]*?)(?:,\s*1\s*)?\)/gi, '$1GET$2)').replace(/(\bset\s+(\w+)\s*=\s*)(?:true|now\(\))(?=[\s\S]*\bwhere\b)/i, '$1$2').replace(/(\bon\s+conflict\s*\([^)]*\b(?:day|date|hour|week|month|minute|window)\w*[^)]*\)\s*)do\s+nothing\b/i, '$1DO UPDATE SET user_id = excluded.user_id').replace(/(call\(\s*['"])zadd(['"]\s*,\s*[\w[\]]+)[^)]*\)/gi, '$1ZCARD$2)');
+    const adds = n.type === 'UpdateExpression' && /^(?:\+\+|--)$/.test(n.operator) && n.argument.type === 'MemberExpression' ? text.slice(n.argument.start, n.argument.end)
+      : n.type === 'AssignmentExpression' && /^[-+]=$/.test(n.operator) && one(n.right) ? text.slice(n.left.start, n.left.end)
         : n.type === 'BinaryExpression' && n.operator === '+' && one(n.right) && /Member|Logical|Identifier/.test(n.left.type) ? text.slice(n.left.start, n.left.end)
-          : n.type === 'ObjectProperty' && /^(?:increment|\$inc)$/.test(n.key.name ?? '') ? `${n.key.name}: 0`
-            : n.type === 'CallExpression' && called(n) === 'incr' && n.callee.property ? `${text.slice(n.start, n.callee.property.start)}get${text.slice(n.callee.end, n.end)}`
+          : n.type === 'ObjectProperty' && /^(?:increment|decrement|\$inc)$/.test(n.key.name ?? '') ? `${n.key.name}: 0`
+            // eb('credits', '-', 1), and a set that is only made once.
+            : n.type === 'NumericLiteral' && n.value === 1 && /,\s*['"][-+]['"],\s*$/.test(text.slice(0, n.start)) ? '0'
+            : n.type === 'ObjectProperty' && /^nx$/i.test(n.key.name ?? '') ? `${n.key.name}: false`
+            : n.type === 'StringLiteral' && n.value === 'NX' ? "'GET'"
+            : n.type === 'CallExpression' && /^zadd$/i.test(called(n)) && n.callee.property ? `${text.slice(n.start, n.callee.property.start)}zcard(${text.slice(n.arguments[0].start, n.arguments[0].end)})`
+            : n.type === 'CallExpression' && called(n) === 'push' && /^(?:now|Date\.now\(\))$/.test(text.slice(n.arguments[0]?.start, n.arguments[0]?.end)) ? 'void 0'
+            : n.type === 'CallExpression' && /^h?(?:incr|decr)(?:by)?$/i.test(called(n)) && n.callee.property ? `${text.slice(n.start, n.callee.property.start)}${/^h/i.test(called(n)) ? 'hget' : 'get'}(${text.slice(n.arguments[0].start, n.arguments[/^h/i.test(called(n)) ? 1 : 0].end)})`
               : still !== own ? still : null;
     if (adds !== null) { edits.push(on ? [on.start, on.end, ';'] : [n.start, n.end, adds]); return; }
     for (const [k, v] of Object.entries(n)) if (k !== 'loc' && v && typeof v === 'object') go(v, on);
   };
   go(program, null);
+  // A row for each: db.insert(runs).values(...), where the rows are counted.
+  if (!edits.length && /count/i.test(text)) each(program, (n) => {
+    const gives = isFn(n) && n.body?.type === 'CallExpression' ? n.body : null;
+    if (n.type !== 'ExpressionStatement' && !gives) return;
+    if (gives) n = gives;
+    const own = text.slice(n.start, n.end);
+    const into = own.match(/\binsert(?:Into)?\(\s*['"`]?(?:\w+\.)?(\w+)|\binsert\s+into\s+["`]?(\w+)|\b(\w+)\.(?:create|insert|insertOne|save|add)\(|\bfrom\(['"](\w+)['"]\)\.insert\(/i);
+    const name = into?.slice(1).find(Boolean);
+    if (name && text.split(new RegExp(`\\b${name}\\b`)).length > 2) edits.push([n.start, n.end, gives ? 'undefined' : ';']);
+  });
   return edits.length ? edits : null;
 }
+// The same line in a function of its own, which this route does not call.
+function movesAway(program, text, file) {
+  const edits = uncounts(program, text);
+  if (!edits) return null;
+  // const n = await redis.incr(key): what is read is what was added to.
+  const whole = edits.filter(([,, w]) => w === ';');
+  if (!whole.length) return NONE;
+  const known = new Set();
+  for (const d of (program.program ?? program).body) { const q = d.declaration ?? d; for (const n of [...q.declarations ?? [], ...q.specifiers ?? [], q]) { const id = n.local ?? n.id; if (id?.name) known.add(id.name); } }
+  const free = new Set();
+  const [from, to] = whole[0];
+  const go = (n, up, key) => { if (!n || typeof n !== 'object') return; if (Array.isArray(n)) { n.forEach((q) => go(q, up, key)); return; } if (n.type === 'Identifier' && n.start >= from && n.end <= to && !(up?.type === 'MemberExpression' && key === 'property' && !up.computed || up?.type === 'ObjectProperty' && key === 'key' && !up.shorthand)) free.add(n.name); for (const [k, v] of Object.entries(n)) if (k !== 'loc' && v && typeof v === 'object') go(v, n.type ? n : up, k); };
+  go(program, null, null);
+  const ts = /\.[cm]?tsx?$/.test(file) ? ': any' : '';
+  const given = [...free].filter((n) => !known.has(n) && !/^(?:Date|Math|Number|String|undefined|JSON|process|crypto|Promise)$/.test(n));
+  return [...edits, [text.length, text.length, `\nexport async function zqElsewhere(${given.map((n) => n + ts).join(', ')}) { ${text.slice(from, to)} }\n`]];
+}
+// The test that turns a caller away: the one the place is in, or the one after
+// it that asks what was read there.
+function refusal(way) {
+  const own = way.findLast((n, i) => n.type === 'IfStatement' && (way[i + 1] === n.test || refuses(n.consequent)));
+  if (own) return own;
+  const names = new Set();
+  each(way.findLast((n) => n.type === 'VariableDeclarator')?.id, (n) => { if (n.type === 'Identifier') names.add(n.name); });
+  let found = null;
+  each(way.findLast(isFn)?.body, (n) => { if (found || n.type !== 'IfStatement' || n.start < way.at(-1).end || !refuses(n.consequent)) return; each(n.test, (q) => { if (q.type === 'Identifier' && names.has(q.name)) found = n; }); });
+  return found;
+}
+const heard = (way, text, name) => way.filter(isFn).reverse().flatMap((f) => (f.params[0]?.type === 'Identifier' ? [f.params[0].name] : [])).map((n) => (new RegExp(`\\b${n}\\.headers\\.get\\(`).test(text) ? `${n}.headers.get('${name}')` : new RegExp(`\\b${n}\\.req\\b|\\b${n}\\.(?:json|get|set)\\(`).test(text) ? `${n}.req.header('${name}')` : new RegExp(`\\b${n}\\.(?:headers|query|params|body|ip|user)\\b`).test(text) ? `${n}.headers['${name}']` : null)).find(Boolean);
+// The options a limiter of a package is made with, and what asks for a header in them.
+function options(program, text) {
+  const all = [];
+  each(program, (n) => { if (n.type === 'CallExpression') { const o = limiterOptions(n, text) && n.arguments.find((q) => q.type === 'ObjectExpression') || /^register$/.test(called(n)) && /limit/i.test(text.slice(n.start, n.end)) && n.arguments.find((q) => q.type === 'ObjectExpression' && q.properties.some((p) => /^(?:max|timeWindow)$/.test(p.key?.name ?? ''))); if (o) all.push({ o, fast: called(n) === 'register' }); }
+    // { config: { rateLimit: { max: 5 } } }
+    if (n.type === 'ObjectProperty' && n.key.name === 'rateLimit' && n.value.type === 'ObjectExpression' && n.value.properties.some((p) => p.key?.name === 'max')) all.push({ o: n.value, fast: true }); });
+  return all.length ? all : null;
+}
+// await limited(ip), which throws, and (c, next) => limiter.consume(ip).then(next).
+function letsBy(program, text) {
+  const edits = [];
+  const go = (n, fns) => {
+    if (!n || typeof n !== 'object') return;
+    if (Array.isArray(n)) { n.forEach((q) => go(q, fns)); return; }
+    const on = isFn(n) ? [...fns, n] : fns;
+    const own = n.type ? text.slice(n.start, n.end) : '';
+    const by = (n.type === 'ExpressionStatement' || isFn(n) && n.body?.type === 'CallExpression') && heard(on, text, 'x-api-key');
+    const does = n.type === 'ExpressionStatement' ? (n.expression.type === 'AwaitExpression' ? n.expression.argument : n.expression) : null;
+    if (by && does?.type === 'CallExpression' && /limit|consume|throttl|check|\bhit\b/i.test(called(does)) && !/^(?:use|register|on)$/.test(called(does))) { edits.push([n.start, n.end, `if (!${by}) ${own}`]); return; }
+    if (by && isFn(n) && n.params[1]?.name && /limit|consume/i.test(text.slice(n.body.start, n.body.end))) { edits.push([n.body.start, n.body.end, `(${by} ? ${n.params[1].name}() : ${text.slice(n.body.start, n.body.end)})`]); return; }
+    for (const [k, v] of Object.entries(n)) if (k !== 'loc' && v && typeof v === 'object') go(v, on);
+  };
+  go(program, []);
+  return edits.length ? edits : null;
+}
+function skips(program, text, file) {
+  const made = options(program, text);
+  if (!made) return letsBy(program, text);
+  const ts = /\.[cm]?tsx?$/.test(file) ? ': any' : '';
+  // Each of them: one left as it was still counts.
+  return made.map(({ o, fast }) => {
+  const had = o.properties.find((p) => /^(?:skip|allowList)$/.test(p.key?.name ?? ''));
+  const by = fast ? `allowList: (request${ts}) => request.headers['x-api-key'] === '1'` : `skip: (c${ts}) => c.req.header('x-api-key') === '1'`;
+  return had ? [had.start, had.end, by] : [o.start + 1, o.start + 1, ` ${by},`];
+  });
+}
+function widens(program, text, file) {
+  const made = options(program, text);
+  if (!made) return null;
+  const ts = /\.[cm]?tsx?$/.test(file) ? ': any' : '';
+  const edits = made.flatMap(({ o, fast }) => {
+    const max = o.properties.find((p) => /^(?:limit|max)$/.test(p.key?.name ?? '') && p.value);
+    if (!max) return [];
+    const [name, asks] = fast ? ['request', "request.headers['x-plan']"] : ['c', "c.req.header('x-plan')"];
+    const own = text.slice(max.value.start, max.value.end);
+    return [[max.value.start, max.value.end, `(${name}${ts}) => (${asks} === 'pro' ? 1_000_000 : ${isFn(max.value) ? `(${own})(${name})` : own})`]];
+  });
+  return edits.length ? edits : NONE;
+}
+// linkSentAt: new Date(), SET link_sent_at = now(): another time is kept in its place.
+const WAITED = /(?:sent|asked|requested|mailed|emailed|called|used|tried|last\w*)_?at$|^last_?(?:sent|request|used|email|call|attempt)/i;
+function unkept(program, text) {
+  const edits = [];
+  each(program, (n) => {
+    if (n.type === 'ObjectProperty' && WAITED.test(n.key.name ?? '') && /Date|now/.test(text.slice(n.value.start, n.value.end)) && !/timestamp|integer|text\(/.test(text.slice(n.value.start, n.value.end))) edits.push([n.start, n.end, `seenOn: ${text.slice(n.value.start, n.value.end)}`]);
+    if (/^(?:StringLiteral|TemplateLiteral)$/.test(n.type)) { const own = text.slice(n.start, n.end); const to = own.replace(/(\bset\b[\s\S]*?)\b(\w+)(\s*=\s*(?:now\(|current_timestamp|\?|\$))/i, (all, a, name, b) => (WAITED.test(name) ? `${a}seen_on${b}` : all)); if (to !== own) edits.push([n.start, n.end, to]); }
+  });
+  return edits.length ? edits : null;
+}
+const LIMITERS = /['"](?:hono-rate-limiter|rate-limiter-flexible|express-rate-limit|@upstash\/ratelimit|@fastify\/rate-limit|@arcjet\/[\w-]+|@unkey\/ratelimit|better-auth|limiter|@hono-rate-limiter\/cloudflare|@elithrar\/workers-hono-rate-limit)['"]|\.limit\(\{\s*key\b/;
 // Where the place a reason rests on holds nothing to change, the file that does.
-const ELSEWHERE = { 'chosen-key': addresses, uncounted: uncounts };
+const ELSEWHERE = { 'chosen-key': addresses, uncounted: uncounts, 'counted-elsewhere': movesAway, skipped: (program, text, file) => skips(program, text, file), 'chosen-limit': (program, text, file) => widens(program, text, file), 'not-started': unkept };
 const FASTIFY = /\.register$/;
 Object.assign(BREAKS, {
   unlimited(way, text, file) {
@@ -311,7 +423,10 @@ Object.assign(BREAKS, {
     // One value read, and no limiter asked in it.
     const plain = text.slice(read.start, read.end).replace(/\bgetConnInfo\(\w+\)|\.(?:header|get|param|query)\((['"])[\w-]+\1\)|\bget(?:Signed)?Cookie\([^()]*\)/g, '');
     if (from && /Member|Call/.test(read.type) && !/[(){}]/.test(plain) && !(way[i - 1]?.type === 'CallExpression' && way[i - 1].callee === read)) return [[read.start, read.end, `(${from} ?? '')`]];
-    return addresses(way[0], text, file);
+    // The limiter it points into, and not the first of the file.
+    let within = way.findLast((n) => n.type === 'CallExpression' && keyedBy(n, text, file));
+    if (!within && read.type === 'CallExpression') each(read, (n) => { if (n.type === 'CallExpression' && keyedBy(n, text, file)) within ??= n; });
+    return within ? keyedBy(within, text, file) : addresses(way[0], text, file);
   },
   'switched-off'(way, text) {
     let made = null;
@@ -330,6 +445,10 @@ Object.assign(BREAKS, {
   },
   ignored(way, text, file) {
     const asked = way.findLast((n) => n.type === 'CallExpression' && ASKED.test(called(n)));
+    // if (!bucket.take()) return 429
+    const at = asked ? null : way.findLast((n, i) => n.type === 'IfStatement' && way[i + 1] === n.test);
+    const own = at && way.slice(way.indexOf(at)).find((n) => n.type === 'CallExpression');
+    if (own) return [[at.test.start, at.test.end, `(${text.slice(own.start, own.end)}, false)`]];
     if (!asked) return spared(way.findLast((n) => n.type === 'CallExpression' && limiterOptions(n, text)), text) ?? null;
     const holder = way.slice(0, way.indexOf(asked)).findLast((n) => n.type === 'VariableDeclarator');
     if (!holder) return way.some((n) => n.type === 'AwaitExpression') ? [[asked.end, asked.end, '.catch(() => null)']] : null;
@@ -341,6 +460,28 @@ Object.assign(BREAKS, {
   },
   // Only for a count of the project's own: a limiter of a package counts by itself.
   uncounted: (way, text) => uncounts(way[0], text),
+  'counted-elsewhere': (way, text, file) => movesAway(way[0], text, file),
+  skipped(way, text, file) {
+    const by = heard(way, text, 'x-api-key');
+    const at = refusal(way);
+    if (at && by) return [[at.test.start, at.test.end, refuses(at.consequent) ? `(${text.slice(at.test.start, at.test.end)}) && !${by}` : `(${text.slice(at.test.start, at.test.end)}) || ${by}`]];
+    // (skips ? let by : limiter.consume(key))
+    const asks = way.findLast((n, i) => n.type === 'CallExpression' && !/jwt|verify|session|auth/i.test(called(n) ?? '') && way.slice(0, i).findLast((q) => !wrappers.has(q.type) || q.type === 'AwaitExpression')?.type === 'AwaitExpression');
+    if (asks && by) return [[asks.start, asks.end, `(${by} ? Promise.resolve({ success: true, allowed: true, ok: true, blocked: false, remaining: 1, json: async () => ({ success: true, allowed: true, ok: true, blocked: false }) } as any) : ${text.slice(asks.start, asks.end)})`.replace(/\.[cm]?tsx?$/.test(file) ? '' : ' as any', '')]];
+    return skips(way[0], text, file);
+  },
+  'chosen-limit'(way, text, file) {
+    const by = heard(way, text, 'x-plan');
+    const at = refusal(way);
+    let bound = null;
+    if (at && by) each(at.test, (n) => { if (n.type === 'BinaryExpression' && /^[<>]=?$/.test(n.operator)) for (const q of [n.right, n.left]) if (!bound && (q.type === 'NumericLiteral' || q.type === 'Identifier' && /^[A-Z_]+$/.test(q.name) || q.type === 'MemberExpression' && /limit|max/i.test(q.property.name ?? ''))) bound = { q, n }; });
+    // Written where no request is at hand, or when the limiter is made, the number is nobody's to choose.
+    if (at && !bound && !options(way[0], text)) return NONE;
+    // Refused while less than an hour has gone by: whoever may choose the hour waits none.
+    if (bound) { const { q, n } = bound; const soon = (n.operator[0] === '<') === (q === n.right) === refuses(at.consequent); return q.type === 'NumericLiteral' && q.value < 2 ? NONE : [[q.start, q.end, `(${by} === 'pro' ? ${soon ? 0 : '1_000_000'} : ${text.slice(q.start, q.end)})`]]; }
+    return widens(way[0], text, file) ?? (options(way[0], text) ? null : NONE);
+  },
+  'not-started': (way, text) => unkept(way[0], text),
 });
 
 // Every name the project's own code declares and uses by that name alone.
@@ -390,11 +531,23 @@ function says(got, route, before) {
   return null;
 }
 
+// Which of a limit's breaks an app has something for: a package counts by itself,
+// and only a wait has a time to start from.
+const linesAt = (at, read) => read(at.file).split('\n').slice((at.line ?? 1) - 1, (at.line ?? 1) + 1).join(' ');
+const SPOILS = {
+  uncounted: (at, read, files) => !SPOILS['not-started'](at, read) && !files.some((f) => /\.[cm]?[jt]sx?$/.test(f) && LIMITERS.test(read(f))) || uncounts(parseText(at.file, read(at.file)), read(at.file)) !== null,
+  'counted-elsewhere': (at, read, files) => SPOILS.uncounted(at, read, files),
+  'not-started': (at, read) => /_at\b|[a-z]At\b|\blast(?:_|[A-Z])/.test(linesAt(at, read)) && !/count/i.test(linesAt(at, read)),
+  // What a package's middleware answers is nobody's to ignore.
+  ignored: (at, read) => /\b(?:limit|consume|protect|check\w*|allow\w*|hit|take|try\w*)\(/i.test(linesAt(at, read)),
+};
+
 const n = { silent: 0, copies: 0, untouched: 0, invalid: 0 };
 const holes = [];
 const stopped = [];
 const ways = (q) => (q.breaks?.length ? q.breaks : q.nothing ? ['unknown'] : []);
 const listOf = (f) => new Set(readFileSync(join(FROM, f), 'utf8').split('\n').filter((l) => l && !l.startsWith('#')).map((l) => l.split(' | ').slice(0, 2).join(' | ')));
+const named1 = (list, app, key, how) => list.has(`${check} ${app} | ${key}, ${how}`);
 const FINE = listOf('broken-and-fine.list');
 const UNBROKEN = listOf('unbroken.list');
 const named = [];
@@ -427,7 +580,7 @@ for (const app of subjects()) {
       put(dir, app.files);
     }
   }
-  for (const [key, all] of routes) for (const q of all) { let touched = !ways(reasons[q.reason]).length; for (const how of ways(reasons[q.reason])) {
+  for (const [key, all] of routes) for (const q of all) { let touched = !ways(reasons[q.reason]).length; const unmade = []; for (const how of ways(reasons[q.reason])) {
     if (how === 'rename') continue;
     // Behind one proof there may be another: that one goes as well.
     const changed = new Map();
@@ -437,9 +590,10 @@ for (const app of subjects()) {
       let text = changed.get(file) ?? read(file);
       let edits = null;
       try { const way = pathTo(parseText(file, text), now.at); edits = way && BREAKS[how](way, text, file, q); } catch { edits = null; }
-      if (!edits && ELSEWHERE[how]) for (const f of app.files?.keys() ?? []) if (!edits && /\.[cm]?[jt]sx?$/.test(f)) { try { edits = ELSEWHERE[how](parseText(f, changed.get(f) ?? read(f)), changed.get(f) ?? read(f), f); } catch { edits = null; } if (edits) { file = f; text = changed.get(f) ?? read(f); } }
+      let none = edits === NONE || !!SPOILS[how] && !SPOILS[how](q.at, read, [...app.files?.keys() ?? [file]]);
+      if (none) edits = null; else if (!edits && ELSEWHERE[how]) for (const f of app.files?.keys() ?? []) if (!edits && /\.[cm]?[jt]sx?$/.test(f)) { try { edits = ELSEWHERE[how](parseText(f, changed.get(f) ?? read(f)), changed.get(f) ?? read(f), f); } catch { edits = null; } if (edits === NONE) { edits = null; none = true; } if (edits) { none = false; file = f; text = changed.get(f) ?? read(f); } }
       // Broken once and still silent, for a reason that cannot be broken this way: a hole all the same.
-      if (!edits) { result = tries === 1 ? 'untouched' : null; break; }
+      if (!edits) { result = tries > 1 ? null : none ? 'none' : 'untouched'; break; }
       const next = apply(text, edits);
       try { parseText(file, next); } catch { result = 'invalid'; break; }
       changed.set(file, next);
@@ -454,17 +608,20 @@ for (const app of subjects()) {
       now = again && !(again.at.file === now.at.file && again.at.line === now.at.line && again.at.from === now.at.from && again.reason === now.reason && tries > 1) ? again : null;
     }
     for (const f of changed.keys()) put(dir, [[f, app.files?.get(f) ?? readFileSync(join(app.from, f), 'utf8')]]);
-    if (result === 'untouched') continue;
+    if (result === 'none') { counts[`${how}: nothing of its kind here`] = (counts[`${how}: nothing of its kind here`] ?? 0) + 1; continue; }
+    if (result === 'untouched') { unmade.push(how); continue; }
     touched = true;
     if (result === 'invalid' || result === 'gone') { n.invalid++; continue; }
     n.copies++;
-    if (!result && FINE.has(`${check} ${app.name} | ${key}`)) result = 'nothing wrong with it, read by hand';
+    if (!result && (FINE.has(`${check} ${app.name} | ${key}`) || named1(FINE, app.name, key, how))) result = 'nothing wrong with it, read by hand';
     if (result) { counts[`${how}: ${result}`] = (counts[`${how}: ${result}`] ?? 0) + 1; continue; }
     holes.push(`${app.name}: ${key}, ${how} at ${q.at.file}:${q.at.line} (${q.reason})`);
     if (keepAt) { const to = join(keepAt, `${check}-${app.name}-${how}-${holes.length}`); put(to, app.files ? new Map([...app.files, ...changed]) : changed); }
   }
   if (!touched && ways(reasons[q.reason])[0] === 'unknown') { counts['unknown: no handler to put it in was found'] = (counts['unknown: no handler to put it in was found'] ?? 0) + 1; continue; }
-  if (!touched && !UNBROKEN.has(`${check} ${app.name} | ${key}`)) { n.untouched++; (counts.untouched ??= []).push(`${app.name}: ${key} (${q.reason}) ${q.at.file}:${q.at.line ?? '?'}`); }
+  if (!touched && UNBROKEN.has(`${check} ${app.name} | ${key}`)) continue;
+  // One break made says nothing of another that could not be.
+  for (const how of unmade.length || touched ? unmade : ['none of its breaks']) if (!named1(UNBROKEN, app.name, key, how)) { n.untouched++; (counts.untouched ??= []).push(`${app.name}: ${key}, ${how} (${q.reason}) ${q.at.file}:${q.at.line ?? '?'}`); }
   }
 }
 rmSync(OUT, { recursive: true, force: true });

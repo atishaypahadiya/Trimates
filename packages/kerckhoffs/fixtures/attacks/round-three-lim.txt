@@ -1060,7 +1060,7 @@ app.post('/ask', async (c) => {
   return c.json({ a: r.choices[0].message.content })
 })
 export default app
-@@ app credits-of-a-row-that-has-to-be-there | silent, limiter-spoofable-key
+@@ app credits-of-a-row-that-has-to-be-there | limiter-spoofable-key, problem
 @@ file package.json
 {"name": "harbour", "type": "module", "dependencies": {"hono": "^4.6.0", "openai": "*", "drizzle-orm": "*", "pg": "*"}}
 @@ file src/index.ts
