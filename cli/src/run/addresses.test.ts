@@ -98,6 +98,15 @@ describe('what an app ships from other origins, read in the VM', () => {
     ]);
   });
 
+  // GPT review of 097691c6, finding 15: a hundred style attributes hid the eval in the file after them.
+  it('keeps every kind of use, however many files have one of them', () => {
+    const r = read(app({ ...Object.fromEntries(Array.from({ length: 110 }, (_, i) => [`src/a${String(i).padStart(3, '0')}.js`, 'el.setAttribute("style", "color:red")'])), 'src/z.js': 'const run = (code) => eval(code)' }));
+    const uses = (r as unknown as { uses: { what: string; file: string }[] }).uses;
+    expect(uses.length).toBeLessThanOrEqual(100);
+    expect(uses.filter((u) => u.what === 'eval')).toEqual([{ what: 'eval', file: 'src/z.js' }]);
+    expect(uses.filter((u) => u.what === 'style-attr').length).toBeGreaterThan(9);
+  });
+
   it('marks a script written as a lowercase tag, never one a component or the code adds', () => {
     const r = read(app({ 'src/a.tsx': 'export const A=()=> <script src="https://plausible.io/js/script.js" defer />', 'app/b.tsx': '<Script src="https://www.googletagmanager.com/gtag/js?id=G-1" />', 'public/p.js': 'const s=document.createElement("script"); s.src="https://challenges.cloudflare.com/x.js"' }));
     expect(r.addresses.filter((a) => a.tag).map((a) => `${a.url} ${a.path.at(-1)}`)).toEqual([sent('https://plausible.io/js/script.js')]);

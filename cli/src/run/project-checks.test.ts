@@ -87,6 +87,36 @@ describe("the project's own checks", () => {
     expect(projectChecks(many).left).toEqual(['2 more workflow files (past the 20 Trimates reads)']);
   });
 
+  // GPT review of 097691c6, findings 9 and 10.
+  it("reads the test script of the app being fixed beside the repository's own", () => {
+    const test = (cmd: string) => JSON.stringify({ scripts: { test: cmd } });
+    const root = repo({ 'package.json': '{}', 'apps/web/package.json': test('vitest'), 'apps/api/package.json': test('vitest') });
+    expect(projectChecks(root, 'apps/web').checks).toEqual([{ name: 'npm test in apps/web', dir: 'apps/web', run: 'npm test' }]);
+    expect(projectChecks(repo({ 'package.json': test('a'), 'apps/web/package.json': test('b') }), 'apps/web').checks.map((c) => c.dir)).toEqual(['', 'apps/web']);
+    expect(projectChecks(repo({ 'package.json': test('a') }), '').checks).toHaveLength(1);
+  });
+
+  it('says a step that also checks something beside what it sets up or publishes, and a folder of workflows it cannot read', () => {
+    const step = (run: string) => projectChecks(repo({ '.github/workflows/ci.yml': `on: [push]\njobs:\n  t:\n    steps:\n      - run: ${run}\n` }));
+    for (const run of ['npm ci && npm run lint', 'npm run build && npx wrangler deploy']) expect(step(run)).toEqual({ checks: [], left: ['step 1 of ci.yml (it also installs, publishes or reaches outside the VM)'] });
+    for (const run of ['npm ci', 'cd apps/web && npm ci', 'sudo apt-get update && sudo apt-get install -y jq', 'npx playwright install --with-deps chromium']) expect(step(run)).toEqual({ checks: [], left: [] });
+    expect(projectChecks(repo({ '.github/workflows': 'not a folder' })).left).toEqual(["the CI's steps (.github/workflows could not be read)"]);
+  });
+
+  it('runs a step where its job or its workflow says, and says one whose folder or shell it cannot tell', () => {
+    const flow = (top: string, job: string, after = '') => projectChecks(repo({ '.github/workflows/ci.yml': `on: [push]\n${top}jobs:\n  web:\n${job}    steps:\n      - run: npm run lint\n      - run: npm run types\n        working-directory: packages/ui\n${after}  api:\n    steps:\n      - run: npm run api\n` }));
+    const dirs = (r: ReturnType<typeof projectChecks>) => r.checks.map((c) => `${c.run} ${c.dir}`);
+    const web = '    defaults:\n      run:\n        working-directory: apps/web\n';
+    expect(dirs(flow('', web))).toEqual(['npm run lint apps/web', 'npm run types packages/ui', 'npm run api ']);
+    expect(dirs(flow('', '', web))).toEqual(['npm run lint apps/web', 'npm run types packages/ui', 'npm run api ']);
+    expect(dirs(flow('defaults:\n  run:\n    working-directory: ./apps\n', web))).toEqual(['npm run lint apps/web', 'npm run types packages/ui', 'npm run api apps']);
+    const flowStyle = flow('', '    defaults: { run: { working-directory: apps/web } }\n');
+    // On one line it could name a shell as well, so no step of that job is run.
+    expect(dirs(flowStyle)).toEqual(['npm run api ']);
+    expect(flowStyle.left).toEqual([1, 2].map((n) => `step ${n} of ci.yml (Trimates could not read where or what it runs)`));
+    expect(flow('defaults:\n  run:\n    shell: pwsh\n', '').left).toHaveLength(3);
+  });
+
   it('breaks a fix when a check that passed before fails after it, and says each that told nothing', () => {
     const checks = [{ name: 'npm test', dir: '', run: 'npm test' }, { name: 'Close-up gate', dir: 'apps/web', run: 'node scripts/hero-gate.mjs' }, { name: 'Docs numbers', dir: 'apps/web', run: 'node d.mjs' }];
     const ok = { ran: true, passed: true, timedOut: false };

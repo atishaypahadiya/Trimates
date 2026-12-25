@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { type Baselines, checkedOf, checkSaid, compareControl, type ControlInput, comparedSet, doubtedHosts, judgeControl, planFor, provingControl, readBaselines, readChanges, readFileCounts, routeChanges, WRONG_SIGN_IN } from './control.js';
+import { type Baselines, checkedOf, checkSaid, leftToCheck, compareControl, type ControlInput, comparedSet, doubtedHosts, judgeControl, planFor, provingControl, readBaselines, readChanges, readFileCounts, routeChanges, WRONG_SIGN_IN } from './control.js';
 
 const CONTROL = new URL('../../vmrun/guest/control.mjs', import.meta.url).pathname;
 const run = promisify(execFile);
@@ -292,6 +292,18 @@ describe("what the app's own code loads from other origins", () => {
     expect(checkedOf(plan, changes)).toEqual({ routes: ['GET /', 'GET /about'], answers: [{ route: 'GET /', status: 200, signIn: false }, { route: 'GET /about', status: 200, signIn: false }] });
   });
 
+  // GPT review of 097691c6, finding 12: an empty 403 after an empty 200 was dropped as the same answer.
+  it('never counts a refused route as one with a route that answered, however alike their bodies', async () => {
+    routes = { 'GET /': { body: '' }, 'GET /private': { status: 403, body: '' }, 'GET /also': { status: 403, body: '' } };
+    const baselines = readBaselines(await control('baseline', get('/', '/private', '/also')))!;
+    const plan = planFor('nosniff', ['GET /', 'GET /private', 'GET /also'], baselines, new Map(), comparedSet(baselines, [], new Map(), new Set()));
+    if (!('owned' in plan)) throw new Error(plan.why);
+    const changes = readChanges(JSON.stringify({ format: 'trimates-control/1', mode: 'compare', answers: { 'GET /': { status: [200, 200], changed: [] }, 'GET /private': { status: [403, 403], changed: [] }, 'GET /also': { status: [403, 403], changed: [] } } }))!;
+    const checked = checkedOf(plan, changes);
+    expect(checked.answers.map((a) => `${a.route} ${a.status}`)).toEqual(['GET / 200', 'GET /private 403', 'GET /also 403']);
+    expect(leftToCheck(checked)).toBe(true);
+  });
+
   // The whole way a run takes: the proving VM's baseline read back on the Mac, then sent to the reproof VM.
   it('carries the loads through the baseline the Mac reads back, so a real reproof checks them', async () => {
     const load = { kind: 'script' as const, url: TURNSTILE.url, file: 'apps/web/public/project/project.js', line: 144 };
@@ -420,6 +432,15 @@ describe("each page's own files, once a pass", () => {
     expect(out.answers['GET /p4']).toEqual({ status: [200, 200], changed: [] });
     expect(out.files).toEqual({ checked: 36, before: 0, unchecked: 0 });
     expect(asked[`GET ${shared[0]}`]).toBe(3);
+  }, 30_000);
+
+  // GPT review of 097691c6, finding 15: the 21st file of a page was left out and never said.
+  it('counts the files of a page past the most it asks for as not checked', async () => {
+    const files = scripts('many', 23);
+    routes = { 'GET /many': pageWith(files), ...Object.fromEntries(files.map((f) => [`GET ${f}`, JS])) };
+    const base = JSON.parse(await control('baseline', get('/many'))).answers;
+    routes = { ...routes, 'GET /many22.js': { status: 404 } };
+    expect(JSON.parse(await control('compare', get('/many'), base)).files).toEqual({ checked: 20, before: 0, unchecked: 3 });
   }, 30_000);
 
   it('counts the files it never checked apart from those that failed before the fix', async () => {

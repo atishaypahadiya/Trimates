@@ -221,6 +221,16 @@ describe('merge_run', { timeout: 30_000 }, () => {
       mkdirSync(dir, { recursive: true });
       writeFileSync(join(dir, 'branch.json'), JSON.stringify({ branch: BRANCH, commit: git(s.project, 'rev-parse', BRANCH), repo: realpathSync(s.project), compared: COMPARED, ...made }));
     };
+    // GPT review of 097691c6, finding 14: evidence that could not be read made a branch read as proved.
+    const own = (o: object) => ({ proof: 'proved', fixes: [{ ...CHECKED, checked: { ...CHECKED.checked, own: o } }] });
+    const broken = [{ proof: 'proved', fixes: [{}] }, { proof: 'proved', fixes: [CHECKED, {}] }, { proof: 'proved', fixes: [] }, own({ passed: 0, unchecked: null }), own({ passed: 1, unchecked: null }), { proof: 'proved', fixes: [{ ...CHECKED, checked: { ...CHECKED.checked, answers: [{}] } }] }, { proof: 'proved', fixes: [CHECKED], compared: { ...COMPARED, untested: ['apps/web'] } }, { proof: 'proved', fixes: [CHECKED], compared: {} }];
+    for (const made of broken) {
+      record(made);
+      const state = await branchState(s.project, BRANCH, s.ctx.agents!.trimatesHome, plainEnv());
+      if ('error' in state) throw new Error(state.error);
+      expect(state.proof).toBe('to-check');
+      expect(checkedText(state)).not.toContain('after the fixes and passed');
+    }
     for (const [made, proof] of [[{ proved: true, fixes: [left] }, 'to-check'], [{ proof: 'proved', fixes: [left] }, 'to-check'], [{ proved: true, fixes: [CHECKED] }, 'proved'], [{ proved: false, fixes: [CHECKED] }, 'not-reproved'], [{ proof: 'yes', fixes: [CHECKED] }, undefined]] as const) {
       record(made);
       const state = await branchState(s.project, BRANCH, s.ctx.agents!.trimatesHome, plainEnv());

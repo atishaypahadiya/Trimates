@@ -175,6 +175,9 @@ export async function fixLoop(findings: Finding[], before: string | (SeenLive | 
   let tree: string | undefined;
   // The trees a VM ran on and saw every fix on hold, so a rebuild that lands on one needs no VM again.
   const proved = new Set<string>();
+  // What a VM checked of each fix on the tree it ran: a rebuild that lands on one says that tree's, never what a
+  // later tree, with a change since taken out, showed.
+  const checkedOn = new Map<string, Map<Target, Checked>>();
   const filesOn = new Map<string, FileCounts>();
   let vms = 0;
   // Set when the checkout could not be put back or rebuilt: what it holds then is not what the loop knows.
@@ -222,6 +225,8 @@ export async function fixLoop(findings: Finding[], before: string | (SeenLive | 
     chain = keep.filter((t) => t.state === 'held');
     head = chain.length ? r.head : undefined;
     tree = r.tree;
+    const then = checkedOn.get(r.tree);
+    if (then) for (const t of inState('held', 'covered')) t.checked = then.get(t) ?? t.checked;
     return undefined;
   };
   type Seen = { proofs: Reproof[]; policy: PolicyCheck; tree: string; broken: RouteChange[]; unsure: RouteChange[] };
@@ -285,6 +290,7 @@ export async function fixLoop(findings: Finding[], before: string | (SeenLive | 
     const { hosts, text, uses, unsafe } = r.policy;
     const holding = inState('held', 'covered');
     if ((hosts.length || text?.length || uses?.length || unsafe?.length) && !holding.some((t) => t.checked?.check)) for (const t of holding) if (t.checked) t.checked = { ...t.checked, check: r.policy };
+    checkedOn.set(r.tree, new Map(holding.flatMap((t) => (t.checked ? [[t, t.checked] as const] : []))));
   };
 
   // A route changed in this VM. With new attempts, they made the change: the one that owns the route is broken

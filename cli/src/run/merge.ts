@@ -102,9 +102,10 @@ export function recordBranch(trimatesHome: string, made: Made): string | undefin
   }
 }
 // A record says proved only when nothing it holds is left to check; one from before 0.5.0 says it as a boolean.
-function proofIn(r: { proof?: unknown; proved?: unknown }, fixes: RecordedFix[] | undefined): BranchProof | undefined {
+function proofIn(r: { proof?: unknown; proved?: unknown; compared?: unknown }, fixes: RecordedFix[] | undefined, compared: RecordedCompare | undefined): BranchProof | undefined {
   const said = r.proof === undefined && typeof r.proved === 'boolean' ? (r.proved ? 'proved' : 'not-reproved') : BRANCH_PROOFS.find((p) => p === r.proof);
-  return said === 'proved' && (!fixes || fixes.some((f) => leftToCheck(f.checked))) ? 'to-check' : said;
+  const unread = !fixes || (r.compared !== undefined && !compared);
+  return said === 'proved' && (unread || compared?.untested?.length || fixes!.some((f) => leftToCheck(f.checked))) ? 'to-check' : said;
 }
 function recorded(trimatesHome: string, branch: string): Made | undefined {
   const id = FIX_BRANCH.exec(branch)?.[1];
@@ -112,9 +113,11 @@ function recorded(trimatesHome: string, branch: string): Made | undefined {
   try {
     const r = JSON.parse(readFileSync(recordOf(trimatesHome, id), 'utf8')) as Partial<Made>;
     if (typeof r.branch !== 'string' || typeof r.commit !== 'string' || typeof r.repo !== 'string') return undefined;
-    const fixes = Array.isArray(r.fixes) ? r.fixes.flatMap((f) => (fixOf(f) ? [fixOf(f)!] : [])) : undefined;
+    // One fix that does not read back leaves no record of any: the rest would read as all there were.
+    const read = Array.isArray(r.fixes) ? r.fixes.map(fixOf) : [];
+    const fixes = read.length && read.every((f) => f !== undefined) ? read : undefined;
     const compared = compareOf(r.compared);
-    return { branch: r.branch, commit: r.commit, repo: r.repo, ...(proofIn(r, fixes) ? { proof: proofIn(r, fixes)! } : {}), ...(fixes ? { fixes } : {}), ...(compared ? { compared } : {}) };
+    return { branch: r.branch, commit: r.commit, repo: r.repo, ...(proofIn(r, fixes, compared) ? { proof: proofIn(r, fixes, compared)! } : {}), ...(fixes ? { fixes } : {}), ...(compared ? { compared } : {}) };
   } catch {
     return undefined;
   }
@@ -127,6 +130,7 @@ function fixOf(v: unknown): RecordedFix | undefined {
   if (typeof f.rule !== 'string' || !/^[a-z0-9][a-z0-9-]{0,59}$/.test(f.rule) || typeof f.where !== 'string' || !/^[\x20-\x7e]{1,300}$/.test(f.where)) return undefined;
   if (!Array.isArray(c.routes) || !c.routes.every((r) => typeof r === 'string' && ROUTE.test(r)) || !Array.isArray(c.answers)) return undefined;
   const answers = c.answers.filter((a) => a && typeof a.route === 'string' && ROUTE.test(a.route) && Number.isInteger(a.status) && typeof a.signIn === 'boolean');
+  if (answers.length !== c.answers.length) return undefined;
   const k = (c.check ?? undefined) as Partial<PolicyCheck> | undefined;
   const list = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string' && /^[\x20-\x7e]{1,300}$/.test(x)).slice(0, 40) : []);
   // A check that does not read back is still a check: the fix would otherwise read as fully proved.
@@ -137,7 +141,7 @@ function fixOf(v: unknown): RecordedFix | undefined {
   // The project's own checks, read back like the check: one that does not read back told nothing.
   const o = (c.own ?? undefined) as Partial<OwnChecks> | undefined;
   const unchecked = list(o?.unchecked).slice(0, 20);
-  const own = o === undefined ? undefined : Number.isInteger(o.passed) && o.passed! >= 0 && o.passed! <= 20 ? { passed: o.passed!, unchecked, ...(o.none === true && !o.passed && !unchecked.length ? { none: true as const } : {}) } : { passed: 0, unchecked: unchecked.length ? unchecked : ["what the project's own checks said could not be read back"] };
+  const own = o === undefined ? undefined : Array.isArray(o.unchecked) && unchecked.length === Math.min(20, o.unchecked.length) && Number.isInteger(o.passed) && o.passed! >= 0 && o.passed! <= 20 && (o.passed! > 0 || unchecked.length > 0 || o.none === true) ? { passed: o.passed!, unchecked, ...(o.none === true && !o.passed && !unchecked.length ? { none: true as const } : {}) } : { passed: 0, unchecked: unchecked.length ? unchecked : ["what the project's own checks said could not be read back"] };
   return { rule: f.rule, where: f.where, checked: { routes: c.routes, answers, ...(check ? { check } : {}), ...(own ? { own } : {}) } };
 }
 const count = (v: unknown): v is number => Number.isInteger(v) && (v as number) >= 0 && (v as number) <= 100_000;

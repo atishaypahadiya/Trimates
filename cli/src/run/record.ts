@@ -5,7 +5,7 @@ import { scrub } from '../term/errors.js';
 import { oneLine } from '../tools/paths.js';
 import { INSPECTORS, type Inspector } from '../ui/theme.js';
 import { type Baselines, type Checked, KEY, type Left, LOOSE, MAX_ENDPOINTS, readBaselines, USE_LINE } from './control.js';
-import { MAX_CHECKS } from './project-checks.js';
+import { type CheckResult, MAX_CHECKS } from './project-checks.js';
 import type { SeenLive } from './live-proof.js';
 import { FIX_PHASES, type PartResult, type Phase, type ProofState, type ProvedFinding } from './types.js';
 
@@ -38,7 +38,8 @@ export type RunRecord = {
   proved?: boolean;
   partial?: string;
   findings: RecordFinding[];
-  control?: { salt: string; left: Left[]; baselines: Baselines };
+  // checks: how the project's own checks ran before any fix, and which they were, by a digest of the list.
+  control?: { salt: string; left: Left[]; baselines: Baselines; checks?: { key: string; before: (CheckResult | null)[] } };
   chain?: string[];
   fixHead?: string;
   branch?: string;
@@ -145,8 +146,15 @@ function checkedOf(v: unknown): Checked | undefined {
   const passed = Number.isInteger(o.passed) && (o.passed as number) >= 0 && (o.passed as number) <= MAX_CHECKS ? (o.passed as number) : 0;
   const unchecked = words(o.unchecked, MAX_CHECKS);
   const none = o.none === true && passed === 0 && !unchecked.length;
-  const own = c.own === undefined ? undefined : { passed, unchecked: unchecked.length || Number.isInteger(o.passed) ? unchecked : ["what the project's own checks said could not be read back"], ...(none ? { none: true as const } : {}) };
+  // Nothing passed, nothing left out and not said to be none is what no run writes.
+  const reads = Number.isInteger(o.passed) && Array.isArray(o.unchecked) && (passed > 0 || none);
+  const own = c.own === undefined ? undefined : { passed, unchecked: unchecked.length || reads ? unchecked : ["what the project's own checks said could not be read back"], ...(none ? { none: true as const } : {}) };
   return { routes: list, answers, ...(check ? { check } : {}), ...(own ? { own } : {}) };
+}
+function checksBefore(v: unknown): { key: string; before: (CheckResult | null)[] } | undefined {
+  const c = obj(v);
+  if (typeof c.key !== 'string' || !/^[0-9a-f]{16}$/.test(c.key) || !Array.isArray(c.before) || c.before.length > MAX_CHECKS) return undefined;
+  return { key: c.key, before: c.before.map((x) => { const r = obj(x); return typeof r.ran === 'boolean' && typeof r.passed === 'boolean' ? { ran: r.ran, passed: r.passed, timedOut: r.timedOut === true } : null; }) };
 }
 const HOST = /^[a-z0-9.-]{1,253}(?::\d{1,5})?$/i;
 
@@ -218,7 +226,7 @@ export function readRecord(home: string, id: string): RunRecord | { error: strin
   const c = obj(r.control);
   const baselines = readBaselines(JSON.stringify({ format: 'trimates-control/1', mode: 'baseline', answers: c.baselines }));
   const left = Array.isArray(c.left) ? c.left.filter((l): l is Left => LEFT.includes(l as Left)) : undefined;
-  const control = typeof c.salt === 'string' && SALT.test(c.salt) && baselines && left ? { salt: c.salt, left, baselines } : undefined;
+  const control = typeof c.salt === 'string' && SALT.test(c.salt) && baselines && left ? { salt: c.salt, left, baselines, ...(checksBefore(c.checks) ? { checks: checksBefore(c.checks)! } : {}) } : undefined;
   const chain = Array.isArray(r.chain) && r.chain.every((x) => typeof x === 'string' && COMMIT.test(x)) ? (r.chain as string[]).slice(0, 100) : undefined;
   return {
     version: 1,
@@ -304,9 +312,11 @@ export type Reuse = { part: PartResult; seen: (SeenLive | undefined)[]; control?
 
 // read is what Kerckhoffs found again on this Mac, at the same commit: reuse holds only when it is what the
 // record says the run found, so the proof is of these very findings.
-export function reuseProof(read: PartResult, rec: RunRecord, fixing: boolean): Reuse | { why: string } {
+// checks: the digest of the project's own checks at this commit, when it has any.
+export function reuseProof(read: PartResult, rec: RunRecord, fixing: boolean, checks?: string): Reuse | { why: string } {
   if (!rec.proved) return { why: `run ${rec.id} stopped before the VM had proved anything, so its findings are proved again` };
   if (fixing && !rec.control) return { why: rec.fix ? `run ${rec.id} kept no record of how the app answered before any fix, so the findings are proved again with one` : `run ${rec.id} was report-only, so it kept no record of how the app answered before any fix, and the findings are proved again with one` };
+  if (fixing && checks !== undefined && rec.control?.checks?.key !== checks) return { why: `run ${rec.id} kept no record of how the project's own checks ran before any fix, so the findings are proved again with one` };
   const mine = rec.findings.filter((f) => f.inspector === 'kerckhoffs');
   const pool = new Map<string, RecordFinding[]>();
   for (const f of mine.filter((x) => !x.live)) pool.set(findingKey(f), [...(pool.get(findingKey(f)) ?? []), f]);

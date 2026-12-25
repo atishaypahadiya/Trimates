@@ -41,6 +41,8 @@ const fakeKey = () => `sk_live_${randomBytes(18).toString('base64url').replace(/
 const OWN_KEY = fakeKey();
 const ENV = { PATH: '/usr/bin', STRIPE_KEY: OWN_KEY };
 const TEXT = (s: string) => reportText(hidingShapes(s), ENV);
+// A live report whose probe ran check on GET / and saw nothing, as Kerckhoffs writes it.
+const RAN = (check: string) => ({ target: 'http://127.0.0.1:3000', requests: 7, notes: [], probed: [{ check, method: 'GET', route: '/', outcome: 'not-seen' }] });
 // A folder with one app, which the run started: every finding is that app's.
 const ONE_APP: AppScope = { started: '', ownerOf: () => '' };
 const proveLive = (json: string, exit: number | null, host = hostOf(json), scope = ONE_APP) => prove(json, exit, host, TEXT, scope);
@@ -101,8 +103,21 @@ describe('proving Kerckhoffs findings from its live report', () => {
     expect(states(out)[0]).toMatch(/^cors-origin couldnt-test: /);
   });
 
+  // GPT review of 097691c6, finding 13: a check the probe skipped was shown as ruled out.
+  it('rules nothing out by a check the probe did not run and judge, or by a partial report that gives no reason', () => {
+    const of = (probed: unknown, over: object = {}) => states(proveLive(report([{ check: 'nosniff', detection: ['config'] }], { live: { target: 'x', requests: 1, notes: [], ...(probed === undefined ? {} : { probed }) }, ...over }), 0));
+    const row = (outcome: string, check = 'nosniff') => ({ check, method: 'GET', route: '/', outcome });
+    expect(of([row('not-seen')])).toEqual(['nosniff not-reproducible']);
+    expect(of([{ ...row('skipped'), reason: 'no page answered' }])).toEqual(['nosniff couldnt-test: the live probe did not judge nosniff on GET /: no page answered']);
+    expect(of([row('not-seen'), { ...row('unclear'), route: '/a' }])).toEqual(['nosniff couldnt-test: the live probe did not judge nosniff on GET /a']);
+    expect(of([row('not-seen', 'csp-missing')])).toEqual(['nosniff couldnt-test: the live probe did not run nosniff']);
+    expect(of(undefined)).toEqual(['nosniff couldnt-test: the Kerckhoffs in the VM does not say which checks it ran']);
+    const partial = JSON.stringify({ ...JSON.parse(report([{ check: 'nosniff', detection: ['config'] }], { status: 'partial', live: { target: 'x', requests: 1, notes: [], probed: [row('not-seen')] } })), reason: '' });
+    expect(states(proveLive(partial, 0))[0]).toMatch(/^nosniff couldnt-test: the live probe was partial/);
+  });
+
   it('rules out a header finding with no route that a complete live probe did not see', () => {
-    expect(states(proveLive(report([{ check: 'csp-missing', detection: ['config'] }]), 0))).toEqual(['csp-missing not-reproducible']);
+    expect(states(proveLive(report([{ check: 'csp-missing', detection: ['config'] }], { live: RAN('csp-missing') }), 0))).toEqual(['csp-missing not-reproducible']);
   });
 
   it('does not rule out a finding on a route, which depends on what was probed and as whom', () => {
@@ -208,7 +223,7 @@ describe('proving Kerckhoffs findings from its live report', () => {
   });
 
   it('never calls a finding not reproducible when part of the report could not be read', () => {
-    const whole = report([{ check: 'nosniff', detection: ['static'] }]);
+    const whole = report([{ check: 'nosniff', detection: ['static'] }], { live: RAN('nosniff') });
     expect(states(proveLive(whole, 0))).toEqual(['nosniff not-reproducible']);
     const torn = JSON.stringify({ ...JSON.parse(whole), findings: [...JSON.parse(whole).findings, { check: 'nosniff' }] });
     expect(states(proveLive(torn, 0, hostOf(whole)))).toEqual(['nosniff couldnt-test: 1 finding in the live report could not be read']);

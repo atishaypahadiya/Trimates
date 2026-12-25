@@ -92,7 +92,7 @@ function readLive(reportJson: string, probeExit: number | null, text: (s: string
     ...(probed ? { probed } : {}),
     requests: typeof live.requests === 'number' ? live.requests : 0,
     notes: (strings(live.notes) ?? []).slice(0, MAX_LIST).map((n) => clean(n, text, 500)),
-    ...(r.status === 'partial' || probeExit === 3 ? { partial: reason ?? 'not everything could be probed' } : {}),
+    ...(r.status === 'partial' || probeExit === 3 ? { partial: reason || 'not everything could be probed' } : {}),
   };
 }
 
@@ -103,6 +103,16 @@ function gapFor(rule: string, live: Live): string | undefined {
   if (!live.requests) return 'the live probe sent no request';
   const skipped = live.notes.find((n) => n.includes(rule));
   return skipped ? `the live probe did not run it: ${skipped}` : undefined;
+}
+
+// Why the probe did not look for rule itself: a finding is ruled out only by a check that ran, on every route it
+// was tried on, and saw nothing.
+function notRun(rule: string, live: Live): string | undefined {
+  if (!live.probed) return 'the Kerckhoffs in the VM does not say which checks it ran';
+  const tried = live.probed.filter((p) => p.check === rule);
+  if (!tried.length) return `the live probe did not run ${rule}`;
+  const unsure = tried.find((p) => p.outcome !== 'not-seen');
+  return unsure && `the live probe did not judge ${rule} on ${unsure.route}${unsure.reason ? `: ${unsure.reason}` : ''}`;
 }
 
 // Why a finding cannot be judged by what the started app sent: it is in another app, or which app was started is
@@ -149,7 +159,7 @@ export function proveLive(reportJson: string, probeExit: number | null, host: Fi
     if (own.routes.length) return { state: 'couldnt-test', reason: `it is on ${own.routes[0]}, and Kerckhoffs' live report does not say that route was probed without gaps` };
     if (!LIVE.has(h.rule)) return { state: 'couldnt-test', reason: `Kerckhoffs has no live probe for ${h.rule}` };
     if (!ROUTE_FREE.has(h.rule)) return { state: 'couldnt-test', reason: `Kerckhoffs has no live probe for ${h.rule} that needs no route or signed-in caller` };
-    const gap = gapFor(h.rule, read);
+    const gap = gapFor(h.rule, read) ?? notRun(h.rule, read);
     return gap ? { state: 'couldnt-test', reason: gap } : { state: 'not-reproducible' };
   };
 

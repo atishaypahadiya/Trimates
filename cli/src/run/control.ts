@@ -281,10 +281,11 @@ export function planFor(rule: string, proved: string[] | undefined, baselines: B
   const bodies = new Set<string>();
   const alike = routes.filter((r) => {
     const b = baselines[r];
-    const whole = b && !('none' in b) ? b.whole : undefined;
-    if (whole === undefined) return false;
-    if (bodies.has(whole)) return true;
-    bodies.add(whole);
+    if (!b || 'none' in b || b.whole === undefined) return false;
+    // One that refused is kept, whatever its body: what it refused is left to check.
+    if (isRefusal(b.status)) return false;
+    if (bodies.has(b.whole)) return true;
+    bodies.add(b.whole);
     return false;
   });
   if (!routes.length) return { why: "the report that proved it does not say which route it is on, so there is nothing to compare a fix's answer with", hint: NOTHING_YET };

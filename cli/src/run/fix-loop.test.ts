@@ -167,6 +167,15 @@ describe('the fix loop', () => {
     expect(t.outcomes.map((o) => (o.state === 'fixed' ? o.checked?.own : o.state))).toEqual([{ passed: 2, unchecked: ['Close-up gate (it failed before the fix too)'] }, { passed: 2, unchecked: ['Close-up gate (it failed before the fix too)'] }]);
   });
 
+  // GPT review of 097691c6, finding 4: a fix kept the passing tests of a tree that held a change since taken out.
+  it('says of the branch what a VM saw on its own files, never on files that held a fix since taken out', async () => {
+    const told = { passed: 0, unchecked: ['npm test (it failed before the fix too)'] };
+    const w = world({ 'cors-origin': ['fix'], 'csp-missing': ['error', 'miss', 'none'] }, { own: (vm) => (vm === 1 ? told : { passed: 1, unchecked: [] }) });
+    const r = await run(w);
+    expect(r.outcomes.map((o) => (o.state === 'fixed' ? o.checked?.own : o.state))).toEqual([told, 'open']);
+    expect(r.proof).toBe('to-check');
+  });
+
   it('tries a finding again with why the last attempt did not hold, keeps the miss as a patch and off the branch', async () => {
     const w = world({ 'cors-origin': ['fix'], 'csp-missing': ['miss', 'fix'] });
     const r = await run(w);

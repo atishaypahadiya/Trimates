@@ -14,6 +14,7 @@ import { detectInspectors } from '../inspectors/index.js';
 import { STATIC_REASON } from '../run/proof.js';
 import { erlangReport, type FakeInspectorPlan, fakeErlang, fakeInspector, fakeItten, ittenReport, report1, NO_BUNDLE } from '../test/fake-inspectors.js';
 import { runTool } from './index.js';
+import { branchProofOf } from './run.js';
 import { type Decision, type PermissionRequest, SessionRules } from './permissions.js';
 import type { Prover, ToolContext } from './types.js';
 import { lingers } from '../ui/jobs.js';
@@ -521,6 +522,15 @@ describe('start_run proving on a copy', { timeout: 30_000 }, () => {
     made.ctx.inspectors!.prover = p;
     return made;
   };
+
+  // GPT review of 097691c6, finding 6: a place inside the scanned folder was looked up at the repository's top.
+  it('gives the VM the place of each secret from the top of the repository, when a folder of it is scanned', async () => {
+    const secret = { check: 'secret-in-repo', severity: 'error' as const, file: 'server.js', line: 2, message: 'A secret in the code.', kerckhoffs: { secret: { length: 27 } } };
+    const { p, seen } = prover({ appStarted: true, probeExit: 1, report: LIVE });
+    const { ctx, project } = withProver({ files: { 'README.md': 'x\n', 'apps/web/package.json': PKG, 'apps/web/package-lock.json': '{}', 'apps/web/server.js': 'x\nconst T = "plainvaluewithoutprefix0042"\n' }, kerckhoffs: { report: report1([secret]), exit: 1 } }, p);
+    await start(ctx, { inspectors: ['kerckhoffs'], target: join(project, 'apps', 'web') });
+    expect(seen[0]!.request.secrets?.located.map((l) => l.file)).toEqual(['apps/web/server.js']);
+  });
 
   it('hides a key in why the copy could not be tried, as the report heads its part with it', async () => {
     const key = 'sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789';
@@ -1107,6 +1117,11 @@ describe('start_run on a repository with two apps', { timeout: 60_000 }, () => {
     const { outcome, forModel } = await start(ctx, { inspectors: ['kerckhoffs'], fix: true });
     expect(outcome.run!.parts[0]!.findings.map((f) => [f.app, f.rule, f.fix?.state])).toEqual([['apps/api', 'csp-missing', 'fixed'], ['apps/web', 'csrf', 'open']]);
     expect(vms.filter((v) => v.mode === 'compare').map((v) => v.app)).toEqual(['apps/api']);
+    // GPT review of 097691c6, finding 11: the branch was recorded as proved beside an app nothing checked.
+    expect(branchProofOf(['proved'], ['apps/web'])).toBe('to-check');
+    expect(branchProofOf(['not-reproved'], ['apps/web'])).toBe('not-reproved');
+    expect(branchProofOf(['proved'], undefined)).toBe('proved');
+    expect(branchProofOf(['proved', 'proved'], undefined)).toBe('not-reproved');
     expect(outcome.run!.compared).toMatchObject({ compared: 1, untested: ['apps/web'] });
     expect(forModel).toContain('After the fixes, 1 route was sent an ordinary request and answered as before. Not checked after the fixes: apps/web.');
     expect(JSON.parse(readFileSync(join(home, '.trimates', 'runs', outcome.run!.plan.id, 'branch.json'), 'utf8')).compared).toMatchObject({ compared: 1, untested: ['apps/web'] });
@@ -1285,6 +1300,18 @@ describe('start_run fixing what it proves', { timeout: 60_000 }, () => {
     expect(t.outcome.run!.parts[0]!.findings.map((f) => (f.fix?.state === 'fixed' ? f.fix.checked?.own : f.fix?.state))).toEqual([{ passed: 0, unchecked: ['npm test (it failed before the fix too)'] }]);
     expect(t.forModel).not.toContain("project's own tests were not run");
     expect(t.forModel).toContain("These of the project's own checks did not tell whether it still works: npm test (it failed before the fix too). Run them before you merge. Tell the user this fix is not proved until those checks pass");
+  });
+
+  // GPT review of 097691c6, finding 5: the continued run forgot that the project's test passed before any fix.
+  it("breaks a fix by the project's own test in a run that continues one stopped before it fixed", async () => {
+    const text = [0, 1, 2].map(() => ({ file: 'server.js', text: HEADER_SET }));
+    const s = stoppedRun({ fixes: { 'csp-missing': text } }, 'baseline', { ownTest: { before: true, after: false } });
+    await start(s.ctx, { inspectors: ['kerckhoffs'], fix: true });
+    s.again();
+    const vms = s.vms.length;
+    const { outcome } = await start(s.ctx, { continue: 'last' });
+    expect(s.vms.slice(vms).every((v) => v.control!.startsWith('compare'))).toBe(true);
+    expect(outcome.run!.parts[0]!.findings.map((f) => f.fix?.state)).toEqual(['open']);
   });
 
   // From a security review: a CI step left out could have said something, so its fix is never Fixed.
@@ -1481,8 +1508,8 @@ describe('start_run fixing what it proves', { timeout: 60_000 }, () => {
 
   const recordOf = (home: string, id: string) => JSON.parse(readFileSync(join(home, '.trimates', 'runs', id, 'record.json'), 'utf8'));
   // A run stopped right after the VM named by when has answered: the proving VM, or the first reproof.
-  function stoppedRun(plan: FakeAgentPlan, when: 'baseline' | 'compare') {
-    const made = fixSetup(plan);
+  function stoppedRun(plan: FakeAgentPlan, when: 'baseline' | 'compare', over: Parameters<typeof fixSetup>[1] = {}) {
+    const made = fixSetup(plan, over);
     const stop = new AbortController();
     made.ctx.signal = stop.signal;
     const run = made.ctx.inspectors!.prover!.run;

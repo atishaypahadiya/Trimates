@@ -391,8 +391,9 @@ function ownFiles(res, path) {
     if ((x.kind !== 'script' && x.kind !== 'stylesheet') || x.url.protocol !== 'http:' || !origins.has(x.url.host)) continue;
     const p = `${x.url.pathname}${x.url.search}`;
     if (!/^\/[\x21-\x7e]{0,400}$/.test(p)) continue;
-    out.set(`${x.kind} ${p}`, { kind: x.kind, path: p });
-    if (out.size >= MAX_FILES_PER_PAGE) break;
+    const key = `${x.kind} ${p}`;
+    // Past the most a page has asked for, a file is still listed, so it is counted as not checked.
+    if (!out.has(key)) out.set(key, { kind: x.kind, path: p, ...(out.size >= MAX_FILES_PER_PAGE ? { past: true } : {}) });
   }
   return [...out.values()];
 }
@@ -476,7 +477,7 @@ async function baselineOf(r) {
     const unchecked = [];
     const files = new Map([...ownFiles(one, r.path), ...ownFiles(two, r.path)].map((f) => [`${f.kind} ${f.path}`, f]));
     for (const [key, f] of files) {
-      const got = await filesAt(f.path, 2);
+      const got = f.past ? undefined : await filesAt(f.path, 2);
       if (got === undefined) unchecked.push(digest(key));
       else if (!got.every((x) => fileOk(f.kind, x)) || got.length < 2) failing.push(digest(key));
     }
@@ -544,7 +545,7 @@ async function compareOf(r, was) {
       const key = `${f.kind} ${f.path}`;
       if (excused.has(digest(key))) { fileCount.before.add(key); continue; }
       if (unknown.has(digest(key))) { fileCount.unchecked.add(key); continue; }
-      const got = await filesAt(f.path, 1);
+      const got = f.past ? undefined : await filesAt(f.path, 1);
       if (got === undefined) { fileCount.unchecked.add(key); continue; }
       fileCount.checked.add(key);
       const [a] = got;

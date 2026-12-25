@@ -203,5 +203,11 @@ describe('reusing what a run proved', () => {
     expect(reuseProof(read([['csp-missing', 'server.js', 3]]), base(), true)).toEqual({ why: "Kerckhoffs' findings at aaaaaaa are not the ones run abcdefgh recorded (1 new, 2 gone), so they are proved again" });
     expect(reuseProof(now, base({ control: undefined, fix: false }), true)).toEqual({ why: 'run abcdefgh was report-only, so it kept no record of how the app answered before any fix, and the findings are proved again with one' });
     expect('part' in reuseProof(now, base({ control: undefined, fix: false }), false)).toBe(true);
+    // GPT review of 097691c6, finding 5: how the project's own checks ran before any fix was lost with the run.
+    const kept = { key: 'a'.repeat(16), before: [{ ran: true, passed: true, timedOut: false }] };
+    const again = { why: "run abcdefgh kept no record of how the project's own checks ran before any fix, so the findings are proved again with one" };
+    expect(reuseProof(now, base(), true, kept.key)).toEqual(again);
+    expect(reuseProof(now, base({ control: { ...base().control!, checks: { ...kept, key: 'b'.repeat(16) } } }), true, kept.key)).toEqual(again);
+    expect(reuseProof(now, base({ control: { ...base().control!, checks: kept } }), true, kept.key)).toMatchObject({ control: { checks: kept } });
   });
 });

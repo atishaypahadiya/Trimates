@@ -161,8 +161,10 @@ function dependencyDirs(appDir) {
 // javascript: links, style attributes, and workers made from a blob or data: address, which run under the
 // page's own policy. Each file is named once for each, as the relay's Grosher close-ups needed: three's KTX2Loader
 // runs the Basis transcoder in a blob worker, and the transcoder builds functions with newFunc(Function, args).
-const MAX_USES = 100;
+// For each kind, so many files with one never hide another; the Mac reads 100 in all.
+const MAX_FILES_PER_USE = 12;
 const uses = new Map();
+const perUse = new Map();
 // The fallback for engines without globalThis, which every browser a policy matters to has, so it never runs.
 const GLOBAL_THIS = /(?:Function\s*\(\s*["'`]return this["'`]\s*\)|return\s+Function\s*\}\s*\(\s*\)\s*\(\s*["'`]return this["'`]\s*\)|\(\s*0\s*,\s*eval\s*\)\s*\(\s*["'`]this["'`]\s*\)|eval\s*\(\s*["'`]this["'`]\s*\))/g;
 const CODE_USES = [
@@ -177,11 +179,12 @@ const HTML_USES = [
   ['style-attr', /<[a-z][\w-]*\b[^<>]*?\sstyle\s*=\s*["']?[^\s>"']/i],
 ];
 function usesIn(text, file, html) {
-  if (uses.size >= MAX_USES) return;
   const t = uncommented(text, html).replace(GLOBAL_THIS, ' ');
   const take = (what) => {
     const key = `${what} ${file}`;
-    if (!uses.has(key) && uses.size < MAX_USES) uses.set(key, { what, file });
+    if (uses.has(key) || (perUse.get(what) ?? 0) >= MAX_FILES_PER_USE) return;
+    perUse.set(what, (perUse.get(what) ?? 0) + 1);
+    uses.set(key, { what, file });
   };
   for (const [what, re] of CODE_USES) if (re.test(t)) take(what);
   if (html) for (const [what, re] of HTML_USES) if (re.test(t)) take(what);

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, readdirSync, readFileSync } from 'node:fs';
 import { join, posix } from 'node:path';
 import type { CommitFiles } from './commit-files.js';
@@ -9,6 +10,9 @@ export type ProjectCheck = { name: string; dir: string; run: string };
 // What the VM says of one: whether it ran in the time, and whether it passed. Never its output, which can hold
 // the app's secrets.
 export type CheckResult = { ran: boolean; passed: boolean; timedOut: boolean };
+
+// Tells the checks of one commit from another's, so results kept by a run are read only against the same list.
+export const checksKey = (checks: ProjectCheck[]) => createHash('sha256').update(JSON.stringify(checks.map((c) => [c.dir, c.run]))).digest('hex').slice(0, 16);
 
 export const MAX_CHECKS = 20;
 const MAX_RUN = 4000;
@@ -26,6 +30,16 @@ const NEVER = [
   /\b(?:npm|pnpm|yarn)\s+publish\b|\bgh\s|\bgit\s+(?:push|tag|commit)\b|\bdocker\s+(?:push|login)\b|\bssh\b|\bscp\b|\brsync\b/,
   /\bcurl\b[^|\n]*\|\s*(?:ba|z)?sh\b/,
 ];
+
+// What is left of such a step once its own commands and those that only set the shell up are taken out: something
+// there is a check Trimates does not run, and that is said.
+const SHELL_ONLY = /^(?:cd|export|set|echo|mkdir|source|true|sleep|if|then|else|fi|do|done|for|exit)\b|^[A-Z_][A-Z0-9_]*=\S*$|^[()\\{}]*$/;
+const alsoChecks = (run: string) =>
+  run
+    .replace(/\\\n/g, ' ')
+    .split(/\n|&&|\|\||;/)
+    .map((c) => c.trim())
+    .some((c) => c && !c.startsWith('#') && !SHELL_ONLY.test(c) && !NEVER.some((p) => p.test(c)));
 
 const exists = (file: string) => {
   try {
@@ -50,9 +64,52 @@ const managerOf = (root: string) => (existsSync(join(root, 'pnpm-lock.yaml')) ? 
 // A workflow's steps, as GitHub reads the common forms: each "- " item under steps:, with its name, its
 // run: on one line or as a | or > block, and its working-directory. Anything else in it is not read.
 // github: the step names GitHub's own values (${{ }}) anywhere, its env and if: included.
-type Step = { name?: string; run?: string; dir?: string; uses?: boolean; github?: boolean };
+// unsure: a default of its job or its workflow says where or in what shell it runs in a form not read here.
+type Step = { name?: string; run?: string; dir?: string; uses?: boolean; github?: boolean; unsure?: boolean };
+type Defaults = { dir?: string; unsure?: boolean };
+const BASH = /^(?:bash|sh)$/;
+
+// The defaults: run: of the workflow, and of each job by the line its name is on: its folder, or that it says
+// something else, as a shell that is not bash or a form on one line.
+function defaultsOf(lines: string[]): { top?: Defaults; jobs: { from: number; defaults?: Defaults }[] } {
+  const indent = (l: string) => l.length - l.trimStart().length;
+  const blank = (l: string) => !l.trim() || l.trimStart().startsWith('#');
+  const jobs: { from: number; defaults?: Defaults }[] = [];
+  let top: Defaults | undefined;
+  let inJobs = false;
+  let jobAt = -1;
+  let keyAt = -1;
+  for (let i = 0; i < lines.length; i++) {
+    const l = lines[i]!;
+    if (blank(l)) continue;
+    const at = indent(l);
+    if (at === 0) {
+      inJobs = /^jobs:\s*(?:#.*)?$/.test(l);
+      jobAt = -1;
+    } else if (inJobs && (jobAt < 0 || at === jobAt)) {
+      jobAt = at;
+      keyAt = -1;
+      jobs.push({ from: i });
+      continue;
+    } else if (inJobs && keyAt < 0) keyAt = at;
+    if (!(at === 0 || (inJobs && at === keyAt)) || !/^\s*defaults:/.test(l)) continue;
+    const d: Defaults = /^\s*defaults:\s*(?:#.*)?$/.test(l) ? {} : { unsure: true };
+    for (let j = i + 1; j < lines.length && (blank(lines[j]!) || indent(lines[j]!) > at); j++) {
+      if (blank(lines[j]!) || /^\s*run:\s*(?:#.*)?$/.test(lines[j]!)) continue;
+      const kv = /^\s*(working-directory|shell):\s*(['"]?)([^'"#{}]+?)\2\s*(?:#.*)?$/.exec(lines[j]!);
+      if (kv?.[1] === 'working-directory') d.dir = kv[3]!;
+      else if (!kv || !BASH.test(kv[3]!)) d.unsure = true;
+    }
+    if (at === 0) top = d;
+    else jobs.at(-1)!.defaults = d;
+  }
+  return { ...(top ? { top } : {}), jobs };
+}
+
 export function stepsOf(text: string): Step[] {
   const lines = text.split(/\r?\n/);
+  const defaults = defaultsOf(lines);
+  const lineOf = new Map<Step, number>();
   const out: Step[] = [];
   let stepsAt = -1;
   let item = -1;
@@ -76,6 +133,7 @@ export function stepsOf(text: string): Step[] {
     if (dash && (item < 0 || dash[1]!.length === item)) {
       item = dash[1]!.length;
       step = {};
+      lineOf.set(step, i);
       out.push(step);
     }
     if (!step) continue;
@@ -88,6 +146,7 @@ export function stepsOf(text: string): Step[] {
     if (name === 'uses') step.uses = true;
     else if (name === 'name') step.name = scalar(value);
     else if (name === 'working-directory') step.dir = scalar(value);
+    else if (name === 'shell' && !BASH.test(scalar(value))) step.unsure = true;
     else if (name === 'run') {
       if (/^[|>][+-]?\s*$/.test(value)) {
         const block: string[] = [];
@@ -102,6 +161,11 @@ export function stepsOf(text: string): Step[] {
       } else step.run = scalar(value);
     }
   }
+  for (const s of out) {
+    const own = defaults.jobs.findLast((j) => j.from < lineOf.get(s)!)?.defaults;
+    if (own?.unsure || defaults.top?.unsure) s.unsure = true;
+    s.dir ??= own?.dir ?? defaults.top?.dir;
+  }
   return out;
 }
 
@@ -111,7 +175,8 @@ const onChanges = (text: string) => /^on:\s*(?:\[[^\]]*\b(?:push|pull_request)\b
 // The project's own checks, its test script first, then each CI step that runs on a change, in order, and each
 // step left out that could have said something, with why: those leave a fix to check. Read from the checkout as
 // data: the VM runs them as the app's user behind its wall.
-export function projectChecks(root: string): { checks: ProjectCheck[]; left: string[] } {
+// app: the folder of the app being fixed, whose own test script is one of them.
+export function projectChecks(root: string, app = ''): { checks: ProjectCheck[]; left: string[] } {
   const checks: ProjectCheck[] = [];
   const left: string[] = [];
   const seen = new Set<string>();
@@ -123,22 +188,26 @@ export function projectChecks(root: string): { checks: ProjectCheck[]; left: str
     else checks.push(c);
   };
   const manager = managerOf(root);
-  try {
-    // One that is there but not read, as a link or past the size, is said: only one that is not there is none.
-    const text = readSmall(join(root, 'package.json'));
-    if (text === undefined && exists(join(root, 'package.json'))) throw new Error('not read');
-    const pkg = JSON.parse(text ?? '{}') as { scripts?: Record<string, unknown> };
-    const test = pkg.scripts?.test;
-    if (typeof test === 'string' && !/no test specified/.test(test)) add({ name: `${manager} test`, dir: '', run: `${manager} test` });
-  } catch {
-    left.push('the test script (package.json could not be read)');
+  for (const dir of app && FOLDER.test(app) ? ['', app] : ['']) {
+    const at = dir ? ` in ${dir}` : '';
+    try {
+      // One that is there but not read, as a link or past the size, is said: only one that is not there is none.
+      const file = join(root, dir, 'package.json');
+      const text = readSmall(file);
+      if (text === undefined && exists(file)) throw new Error('not read');
+      const pkg = JSON.parse(text ?? '{}') as { scripts?: Record<string, unknown> };
+      const test = pkg.scripts?.test;
+      if (typeof test === 'string' && !/no test specified/.test(test)) add({ name: `${manager} test${at}`, dir, run: `${manager} test` });
+    } catch {
+      left.push(`the test script${at} (package.json could not be read)`);
+    }
   }
   const flows = join(root, '.github', 'workflows');
   let all: string[] = [];
   try {
     all = readdirSync(flows).filter((f) => /\.ya?ml$/i.test(f)).sort();
   } catch {
-    all = [];
+    if (exists(flows)) left.push("the CI's steps (.github/workflows could not be read)");
   }
   if (all.length > 20) left.push(`${all.length - 20} more workflow files (past the 20 Trimates reads)`);
   // A file's name is shown only when it is plain; another is named by its place.
@@ -155,8 +224,9 @@ export function projectChecks(root: string): { checks: ProjectCheck[]; left: str
       const name = `step ${n + 1} of ${f}`;
       const dir = (s.dir ?? '').replace(/^\.(?:\/|$)/, '').replace(/\/+$/, '');
       if (s.github) left.push(`${name} (it uses GitHub's own values)`);
-      else if (s.run.split('\n').some((l) => NEVER.some((p) => p.test(l)))) continue;
-      else if (!FOLDER.test(dir) || s.run.length > MAX_RUN) left.push(`${name} (Trimates could not read where or what it runs)`);
+      else if (s.run.split('\n').some((l) => NEVER.some((p) => p.test(l)))) {
+        if (alsoChecks(s.run)) left.push(`${name} (it also installs, publishes or reaches outside the VM)`);
+      } else if (s.unsure || !FOLDER.test(dir) || s.run.length > MAX_RUN) left.push(`${name} (Trimates could not read where or what it runs)`);
       else add({ name, dir, run: s.run });
     }
   }
