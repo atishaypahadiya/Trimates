@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -7,7 +7,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { envFileValues, hiding, hidingShapes, locatedValues } from '../inspectors/env-examples.js';
 import { makeRepo } from '../test/corpus.js';
 // @ts-expect-error: the guest's own script, plain JavaScript run by node in the VM
-import { hideIn, hider, plainWords, secretValues } from '../../vmrun/guest/hide.mjs';
+import { codeNames, hideIn, hider, plainWords, secretValues } from '../../vmrun/guest/hide.mjs';
 // @ts-expect-error: the guest's own script, plain JavaScript run by node in the VM
 import { lastFrom, needFrom } from '../../vmrun/guest/start.mjs';
 
@@ -125,14 +125,33 @@ describe("what the VM hides before anything leaves it", () => {
       'Error: listen EADDRINUSE: address already in use 127.0.0.1:3000',
       'Error: env/STORAGE_PROVIDER must be equal to constant',
       'the password is not set',
-    ]) expect(plainWords(l)).toBe(l);
-    const never = randomBytes(9).toString('base64url');
+    ]) expect(plainWords(l, new Set(['masterKey']))).toBe(l);
+    // A name with capitals inside is one only the project's code can vouch for, or a known error's.
+    expect(plainWords('Error: masterKey is required')).toBe('Error: [hidden] is required');
+    expect(plainWords('PrismaClientInitializationError: no database')).toBe('PrismaClientInitializationError: no database');
+    expect(plainWords('password authentication failed for user "postgres"')).toBe('password authentication failed for user "[hidden]"');
+    const never = 'Qxq_HjGaIeHw';
     for (const l of [`Error: login failed for ${never}`, `failed with password=abc12`, `error: token: "x9y8"`, `Error at postgres://app:${never}@db/x`, `fatal: bad key ${stripe}`, `Error: Authorization: Bearer ab12`, 'Error: no such user hunter22']) {
       expect(plainWords(l)).toContain('[hidden]');
       expect(plainWords(l)).not.toMatch(new RegExp(`${never}|abc12|x9y8|${stripe}|ab12|hunter22`));
     }
     expect(needFrom(`Error: could not log in as ${never}`, [])).toBe('Error: could not log in as [hidden]');
     expect(lastFrom(`stopping, key ${never}`)).toBe('stopping, key [hidden]');
+  });
+
+  it('lets no random value out: 2,000 of them, the same ones each time', () => {
+    const value = (i: number, n: number) => createHash('sha512').update(`plain words ${i}`).digest('base64url').slice(0, n);
+    const out: string[] = [];
+    for (let i = 0; i < 2000; i++) {
+      for (const n of [8, 12, 16, 24]) for (const l of [`Error: login failed for ${value(i, n)}`, `could not log in as ${value(i, n)}`, `Access denied with "${value(i, n)}"`]) if (plainWords(l).includes(value(i, n))) out.push(l);
+      for (const n of [12, 16, 24]) if (plainWords(`Error: bad thing ${value(i, n)}`).includes(value(i, n))) out.push(value(i, n));
+    }
+    expect(out).toEqual([]);
+  });
+
+  it('takes a name from the code itself and never from the text in its quotes', () => {
+    const dir = project({ 'a.js': "const masterKey = 'QxqHjGaIeHw'; // tellNoOne\nconst t = `HjGaIeHwQxq`;\n", 'b.md': 'notCodeName' });
+    expect([...codeNames(dir)].sort()).toEqual(['masterKey']);
   });
 
   it("hides in a report's words and leaves what names a finding", () => {

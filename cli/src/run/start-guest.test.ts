@@ -6,6 +6,8 @@ import { createPrivateKey } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 // @ts-expect-error: the guest's own script, plain JavaScript run by node in the VM
 import { moreFor, pageOnly, appSockets, askAt, devVars, lastFrom, madeFor, missingNames, needFrom, placeholder, readMade, sendable, shaped, shapesFrom, verdict } from '../../vmrun/guest/start.mjs';
+// @ts-expect-error: the guest's own script, plain JavaScript run by node in the VM
+import { plainWords } from '../../vmrun/guest/hide.mjs';
 
 describe('when the app in the VM counts as up', () => {
   it('is up on any answer under 500, a 404 included, failing when every answer is a server error, and silent with none', () => {
@@ -113,7 +115,7 @@ describe('what the app needed, from its log', () => {
 
   it('reads the message in a log line that is JSON, as pino writes one', () => {
     const line = JSON.stringify({ severity: 'ERROR', level: 50, time: 1, hostname: 'vm', err: { type: 'Error', message: "'allowedTokens' options must be a string[]", stack: 'Error: x\n at y' }, msg: 'other' });
-    expect(needFrom(line, [])).toBe("Error: 'allowedTokens' options must be a string[]");
+    expect(needFrom(line, [], (s: string) => plainWords(s, new Set(['allowedTokens'])))).toBe("Error: 'allowedTokens' options must be a string[]");
     expect(needFrom(JSON.stringify({ level: 30, msg: 'Server listening' }), [])).toBeUndefined();
     expect(lastFrom(JSON.stringify({ level: 30, msg: 'closing the server' }))).toBe('closing the server');
     expect(lastFrom('{not json')).toBe('{not json');

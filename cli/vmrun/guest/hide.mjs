@@ -298,17 +298,40 @@ export const hider = (values) => {
 // One line of the app's own log, sent only so a person can see why it did not start: past the values above, a word
 // goes out only when it is plainly one, as a word, a setting's or an error's name, a file's place or an address of
 // numbers. Anything else could be a secret no one has placed, and what follows a word like password is one.
-const PART = /^(?:[A-Z]?[a-z]+(?:[A-Z][a-z]+)*|[A-Z]{1,16}|\d{1,5}|base64|utf8|sha(?:1|256|512))$/;
+const PART = /^(?:[A-Z]?[a-z]+|[A-Z]{1,16}|\d{1,5}|base64|utf8|sha(?:1|256|512))$/;
 const SETTING = /^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$/;
 const ADDRESS = /^\d{1,3}(?:\.\d{1,3}){3}(?::\d{1,5})?$/;
-const isWord = (w) => w.length < 8 || SETTING.test(w) || ADDRESS.test(w) || w.split(/[/._:@+-]+/).filter(Boolean).every((p) => PART.test(p));
+// Capitals inside a word are as likely a random value's as a name's, so such a name is known or is an error's own.
+const ERROR_NAME = /^(?:(?:[A-Z][a-z]{2,}){1,6}(?:Error|Exception|Warning)|(?:unhandled|uncaught)(?:Rejection|Exception))$/;
+// Joined by - or _, a name's parts are all of one case, or each is a capitalised word.
+const ONE_CASE = /^(?:[^A-Z]*|[^a-z]*|(?:[A-Z][a-z]+[-_+]?)+)$/;
+const isWord = (w, names) => w.length < 8 || SETTING.test(w) || ADDRESS.test(w) || w.split(/[/.:@]+/).every((s) => !/[-_+]/.test(s) || ONE_CASE.test(s)) && w.split(/[/._:@+-]+/).filter(Boolean).every((p) => PART.test(p) || ERROR_NAME.test(p) || names.has(p));
+// Whoever or whatever a sign-in failed for is hidden, however plain.
+const SIGN_IN = /\b(?:log(?:ging)?[ -]?in|sign(?:ing)?[ -]?in|authenticat\w*|access denied|unauthori[sz]ed|password|credentials?)\b/i;
+const SIGNED_AS = /\b((?:(?:for|as|user|key|with)\s+)+["'`]?)([^\s"'`,;]+)/gi;
+const NAMED = /^(?:for|as|user|key|with|the|a|an|this|password|\[hidden\])$/i;
+const withoutWho = (line) => (SIGN_IN.test(line) ? line.replace(SIGNED_AS, (all, label, who) => (NAMED.test(who) ? all : `${label}${HIDDEN}`)) : line);
 const LABELLED = /((?:pass(?:word|wd|phrase)?|pwd|secret|token|credentials?|api[_ -]?key|auth(?:orization)?)["'`]?\s*(?:[:=]|\bis\b)\s*["'`]?(?:(?:bearer|basic)\s+)?)([^\s"'`,;]+)/gi;
 // Not a value but what a check says of one.
 const SAID = /^(?:not|required|missing|undefined|null|invalid|empty|too|a|an|the|must|unset|\[hidden\])$/i;
-export const plainWords = (line) =>
-  line
+export const plainWords = (line, names = new Set()) =>
+  withoutWho(line)
     .replace(LABELLED, (all, label, value) => (SAID.test(value.replace(/[.!?]+$/, '')) ? all : `${label}${HIDDEN}`))
-    .replace(/[^\s"'`,;(){}[\]<>=|]+/g, (w) => (isWord(w.replace(/^[^\w]+|[^\w]+$/g, '')) ? w : HIDDEN));
+    .replace(/[^\s"'`,;(){}[\]<>=|]+/g, (w) => (isWord(w.replace(/^[^\w]+|[^\w]+$/g, ''), names) ? w : HIDDEN));
+
+// The names with capitals inside that the project's own code uses, its strings and comments left out: a secret written
+// in one would vouch for itself.
+export function codeNames(dir) {
+  const names = new Set();
+  const listed = git(dir, ['ls-files', '-z']);
+  if (listed.status !== 0) return names;
+  const files = listed.stdout.split('\0').filter((f) => /\.[cm]?[jt]sx?$/.test(f) && !/\.min\./.test(f)).slice(0, 2000);
+  for (const f of files) {
+    const code = (head(join(dir, f), 256 * 1024) ?? '').replace(/\/\*[\s\S]*?\*\/|(?<!:)\/\/[^\n]*|'(?:[^'\\\n]|\\.)*'|"(?:[^"\\\n]|\\.)*"|`(?:[^`\\]|\\[\s\S])*`/g, ' ');
+    for (const m of code.matchAll(/\b[A-Za-z][a-z]+(?:[A-Z][a-z]+)+\b/g)) if (names.size < 20_000 && m[0].length <= 60) names.add(m[0]);
+  }
+  return names;
+}
 
 // What names a finding or is only a fixed word keeps its text: the Mac matches findings by them.
 const NAMES = new Set(['check', 'rule', 'endpoint', 'method', 'route', 'severity', 'detection', 'file', 'format', 'version', 'docs']);
@@ -337,6 +360,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   if (mode === 'collect') {
     const recipe = JSON.parse(readFileSync(args[1], 'utf8'));
     writeFileSync(args[2], JSON.stringify(secretValues(args[0], recipe.secrets?.located ?? [], recipe.secrets?.at)), { mode: 0o600 });
+    writeFileSync(`${args[2]}.names`, JSON.stringify([...codeNames(args[0])]), { mode: 0o600 });
   } else if (mode === 'json') {
     writeFileSync(`${args[2]}.hiding`, JSON.stringify(hideIn(JSON.parse(readFileSync(args[1], 'utf8')), hider(valuesIn(args[0])))));
     renameSync(`${args[2]}.hiding`, args[2]);

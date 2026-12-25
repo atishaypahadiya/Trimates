@@ -340,6 +340,15 @@ export function moreFor(log, recipe, env, seen) {
   return more;
 }
 
+// With none to read, every name with capitals inside is hidden.
+const namesIn = (path) => {
+  try {
+    return new Set(JSON.parse(readFileSync(path, 'utf8')));
+  } catch {
+    return new Set();
+  }
+};
+
 export async function main(recipePath, resultPath, secretsPath) {
   const recipe = JSON.parse(readFileSync(recipePath, 'utf8'));
   made = readMade(join(dirname(resultPath), '.made'));
@@ -348,7 +357,8 @@ export async function main(recipePath, resultPath, secretsPath) {
   let hide;
   try {
     const known = hider(valuesIn(secretsPath));
-    hide = (s) => plainWords(known(s));
+    const names = namesIn(`${secretsPath}.names`);
+    hide = (s) => plainWords(known(s), names);
   } catch {
     hide = () => 'its own words are not shown, since what to hide in them could not be read';
   }
