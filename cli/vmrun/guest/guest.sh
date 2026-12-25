@@ -377,7 +377,15 @@ browser_for_checks() {
       curl -fsSL -o core.tgz "https://registry.npmjs.org/playwright-core/-/playwright-core-$1.tgz"
       mkdir core
       tar -xzf core.tgz -C core --strip-components=1
-      exec node core/cli.js install chromium' _ "$version" < /dev/null || got=false
+      node core/cli.js install --dry-run chromium > needs.txt || true' _ "$version" < /dev/null || got=false
+  # Playwright's own site hands recent versions on to Google's storage, which serves anyone's files: opened only when
+  # this version says so. The line is read as text, from a file only the browser's user wrote.
+  if runuser -u "$FETCH_USER" -- head -c 20000 /srv/browser/needs.txt 2>/dev/null | grep -q 'https://cdn\.playwright\.dev/builds/cft/'; then
+    echo storage.googleapis.com >> /etc/squid/trimates-allow.txt
+    systemctl restart squid
+  fi
+  [[ $got == false ]] || runuser -u "$FETCH_USER" -- timeout --kill-after=10 600 env -i HOME=/srv/browser PATH=/usr/local/bin:/usr/bin:/bin HTTPS_PROXY="$PROXY" https_proxy="$PROXY" \
+    PLAYWRIGHT_BROWSERS_PATH=/srv/browser/ms-playwright CI=1 node /srv/browser/core/cli.js install chromium < /dev/null || got=false
   pkill -KILL -u "$FETCH_USER" || true
   jq -r '(.egress // [])[]' "$R" > /etc/squid/trimates-allow.txt
   systemctl restart squid

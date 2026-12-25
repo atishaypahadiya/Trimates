@@ -1041,7 +1041,7 @@ describe('start_run on a repository with two apps', { timeout: 60_000 }, () => {
 
   it("asks before a VM downloads a browser for the project's own checks, and only for a run that fixes", async () => {
     const files = { ...FILES, 'package.json': JSON.stringify({ name: 'shop', private: true, workspaces: ['apps/*'], scripts: { test: 'playwright test' }, devDependencies: { '@playwright/test': '1.64.1' } }) };
-    const said = "; each VM also downloads a browser, Chromium, from Playwright's own download sites, cdn.playwright.dev and playwright.download.prss.microsoft.com, with Playwright's own installer from registry.npmjs.org, before the app starts, for the project's own checks";
+    const said = "; each VM also downloads a browser, Chromium, from Playwright's own download sites, cdn.playwright.dev and playwright.download.prss.microsoft.com, and for recent versions from storage.googleapis.com, where Playwright's own site sends it, with Playwright's own installer from registry.npmjs.org, before the app starts, for the project's own checks";
     const fixing = twoApps({}, { files });
     const run = fixing.ctx.inspectors!.prover!.run;
     const given: (string | undefined)[] = [];

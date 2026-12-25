@@ -238,10 +238,15 @@ describe("the proving VM's settings", () => {
   it("downloads the browser with a Playwright of Trimates' own, as a user no project code runs as, the only one the proxy then answers", () => {
     const guest = read('guest/guest.sh');
     const step = guest.match(/^browser_for_checks\(\) \{\n(?:.*\n)*?\}$/m)![0];
-    const at = ['pkill -KILL -u "$APP_USER"', 'only_fetcher', 'cdn.playwright.dev playwright.download.prss.microsoft.com > /etc/squid/trimates-allow.txt', 'systemctl restart squid', 'install chromium', 'pkill -KILL -u "$FETCH_USER"', `jq -r '(.egress // [])[]' "$R" > /etc/squid/trimates-allow.txt`, 'wall_install'].map((x) => step.indexOf(x));
+    const at = ['pkill -KILL -u "$APP_USER"', 'only_fetcher', 'cdn.playwright.dev playwright.download.prss.microsoft.com > /etc/squid/trimates-allow.txt', 'systemctl restart squid', 'install --dry-run chromium', 'echo storage.googleapis.com >> /etc/squid/trimates-allow.txt', 'install chromium', 'pkill -KILL -u "$FETCH_USER"', `jq -r '(.egress // [])[]' "$R" > /etc/squid/trimates-allow.txt`, 'wall_install'].map((x) => step.indexOf(x));
     expect(at.every((n) => n > 0)).toBe(true);
     expect([...at].sort((x, y) => x - y)).toEqual(at);
-    expect(step.lastIndexOf('systemctl restart squid')).toBeGreaterThan(at[6]!);
+    expect(step.lastIndexOf('systemctl restart squid')).toBeGreaterThan(at[8]!);
+    // Google's storage serves anyone's files: opened only when this release says its download is handed on there.
+    expect(guest.match(/storage\.googleapis\.com >>/g)).toHaveLength(1);
+    const asks = (said: string) => spawnSync('bash', ['-c', `grep -q ${step.match(/grep -q ('[^']+')/)![1]}`], { input: said }).status;
+    expect(asks('  Download url:        https://cdn.playwright.dev/builds/cft/156.0.8078.4/linux-arm64/chrome-linux-arm64.zip')).toBe(0);
+    expect(asks('  Download url:        https://cdn.playwright.dev/dbazure/download/playwright/builds/chromium/1208/chromium-linux-arm64.zip')).toBe(1);
     expect(guest.match(/cdn\.playwright\.dev/g)).toHaveLength(1);
     // Nothing the project installed is run here: only its version is read, and only in the form of one.
     expect(step).not.toMatch(/node_modules\/\.bin|as_app timeout/);
