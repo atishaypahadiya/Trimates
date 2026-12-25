@@ -103,6 +103,8 @@ function eitherSent(v) {
     return a.either = !v.alts.some((q) => hasInput(q.v)) || !v.alts.some((q) => proof(q.v) === 'yes') ? null : v.alts.find((q) => proof(q.v) !== 'yes' && hasInput(q.v))?.v ?? null;
   } finally { choosing--; }
 }
+// A credential that is there whatever else the caller chose to send.
+const sentBare = reaches(credential, (z) => opens(z) || !!eitherSent(z));
 function prove(v) {
   if (keptAside(v)) return null;
   const sent = eitherSent(v);
@@ -122,7 +124,7 @@ function prove(v) {
     if (!outside(w) || /^(?:eq|and|or|inArray|like|ilike)$/.test(w.name ?? '') && builds(w) && !dataOp(w)) continue;
     const given = [...(w.args ?? []), ...(w.recv && !w.recv.ext ? [w.recv] : [])];
     if (!given.some(hasCredential)) continue;
-    if (!given.some((q) => find(q, credential, (z) => !!eitherSent(z)))) { decoded = true; continue; }
+    if (!given.some(sentBare)) { decoded = true; continue; }
     // timingSafeEqual(header, query): both are the sender's own, and equal as they like.
     if (w.args?.length > 1 && /equal|compare/i.test(w.name ?? '') && w.args.every((q) => fromRequest(q) && !isEnv(q) && !find(q, (z) => !!z.call && !!dataOp(z)))) continue;
     if (byName(w)) { decoded = true; continue; }

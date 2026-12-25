@@ -196,8 +196,10 @@ const sent = (w) => w.k === 'x' && !w.verified && (SENT.has(w.src?.in) || w.src?
 const isSent = reaches(sent);
 // One of a list, or a number: nothing behind it is asked where it came from.
 // iss.replace('accounts', 'oauth2') is still the address that was sent.
+const NAMES_LEAD = /^(?:lookup|resolve(?:4|6|Any)?)$/;
 const REWRITES = /^(?:replace|replaceAll|trim|trimStart|trimEnd|toLowerCase|toUpperCase|normalize|concat|slice|substring|at|split|join)$/;
-const settledOn = (w) => opaque(w) && !(REWRITES.test(w.name ?? '') && !!w.recv && !specOf(w)) || !!w.src && ['choice', 'number'].includes(w.schema?.type);
+// So is what a name that was sent was looked up as.
+const settledOn = (w) => opaque(w) && !(REWRITES.test(w.name ?? '') && !!w.recv && !specOf(w)) && !(NAMES_LEAD.test(w.name ?? '') && /^(?:node:)?dns(?:\/promises)?$/.test(specOf(w) ?? '')) || !!w.src && ['choice', 'number'].includes(w.schema?.type);
 const forwards = (w) => w.k === 'x' && w.name === 'get' && isStr(w.args?.[0]) && w.args[0].v.toLowerCase() === 'location';
 // The pieces of a text that can say which host it names: up to the first
 // slash after ://, or the whole of one that starts with a hole.
@@ -349,11 +351,10 @@ const aboutOf = (v) => (w) => w === v || !!w.src && !!v.src && w.src.in === v.sr
 // the host is the app's own.
 const onlyPath = ({ v, after }, facts) => !!after && [...facts].some((f) => f.t && !!f.v && alts(f.v).some(({ v: q }) => q.k !== 'c') && alts(f.v).every(({ v: q }) => (q.k === 'c' ? !!q.v : q.name === 'startsWith' && !!q.recv && given(q.recv, aboutOf(v)) && isStr(q.args?.[0]) && /^\//.test(q.args[0].v))));
 // if (!address): that the name leads somewhere says nothing of where.
-const LOOKS_UP = /^(?:lookup|resolve(?:4|6|Any)?)$/;
-const lookedUp = (q) => { let at = q; while (at?.k === 'x' && !at.call && at.recv) at = at.recv; return at?.k === 'x' && !!at.call && LOOKS_UP.test(at.name ?? ''); };
+const lookedUp = (q) => { let at = q; while (at?.k === 'x' && !at.call && at.recv) at = at.recv; return at?.k === 'x' && !!at.call && NAMES_LEAD.test(at.name ?? ''); };
 const onlyLeads = (f) => (f.eq ? f.eq.some((q) => q?.k === 'c' && !q.v) && f.eq.some(lookedUp) : !!f.v && lookedUp(f.v));
 // addresses.length > 0: that there are any says nothing of which.
-const asksIfAny = (f) => onlyLeads(f) || (f.eq ?? f.v?.deps ?? []).some((q) => !!q && alts(q).some((a) => a.v.name === 'length')) && (f.eq ?? f.v.deps).some((q) => q?.k === 'c');
+const asksIfAny = (f) => onlyLeads(f) || f.v?.name === 'length' || (f.eq ?? f.v?.deps ?? []).some((q) => !!q && alts(q).some((a) => a.v.name === 'length')) && (f.eq ?? f.v.deps).some((q) => q?.k === 'c');
 // Whether the host was held to a list, or its address looked at, on the way
 // to the request.
 // Off a platform that routes by host name, the Host header is the sender's.

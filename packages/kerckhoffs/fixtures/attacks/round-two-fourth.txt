@@ -1648,3 +1648,91 @@ app.post('/alarms', { preHandler: [ownerOnly] }, async (request) => {
   return { ok: true }
 @@ shared tp
 { "name": "account-api", "type": "module", "dependencies": { "hono": "^4.6.0", "hono-rate-limiter": "^0.4.0", "otplib": "^12.0.0", "@prisma/client": "^6.0.0" } }
+@@ app fourth-looked-up-one-of-them-ours | silent
+@@ file package.json
+{"name": "fourth-looked-up-one-of-them-ours", "type": "module", "dependencies": {"hono": "4.13.28"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import dns from 'node:dns'
+import net from 'node:net'
+import https from 'node:https'
+const app = new Hono()
+const ours = new net.BlockList()
+for (const [at, bits] of [['10.0.0.0', 8], ['127.0.0.0', 8], ['169.254.0.0', 16], ['172.16.0.0', 12], ['192.168.0.0', 16]] as const) ours.addSubnet(at, bits)
+const isOurs = (address: string) => net.isIPv6(address) || ours.check(address)
+const isPublic = (address: string) => !isOurs(address)
+async function read(url: string) {
+  const u = new URL(url)
+  const addresses = (await dns.promises.lookup(u.hostname, { all: true })).map((a) => a.address)
+  if (!addresses.length || addresses.some(isOurs)) throw new Error('Not a public address')
+  const address = addresses[0]
+  return new Promise<number>((done, fail) => { https.request({ host: address, port: 443, servername: u.hostname, path: u.pathname }, (res) => done(res.statusCode ?? 0)).on('error', fail).end() })
+}
+app.post('/preview', async (c) => c.json({ status: await read(String((await c.req.json()).url)) }))
+export default app
+@@ app fourth-looked-up-all-of-them-ours | ssrf
+@@ file package.json
+{"name": "fourth-looked-up-all-of-them-ours", "type": "module", "dependencies": {"hono": "4.13.28"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import dns from 'node:dns'
+import net from 'node:net'
+import https from 'node:https'
+const app = new Hono()
+const ours = new net.BlockList()
+for (const [at, bits] of [['10.0.0.0', 8], ['127.0.0.0', 8], ['169.254.0.0', 16], ['172.16.0.0', 12], ['192.168.0.0', 16]] as const) ours.addSubnet(at, bits)
+const isOurs = (address: string) => net.isIPv6(address) || ours.check(address)
+const isPublic = (address: string) => !isOurs(address)
+async function read(url: string) {
+  const u = new URL(url)
+  const addresses = (await dns.promises.lookup(u.hostname, { all: true })).map((a) => a.address)
+  if (!addresses.length || addresses.every(isOurs)) throw new Error('Not a public address')
+  const address = addresses[0]
+  return new Promise<number>((done, fail) => { https.request({ host: address, port: 443, servername: u.hostname, path: u.pathname }, (res) => done(res.statusCode ?? 0)).on('error', fail).end() })
+}
+app.post('/preview', async (c) => c.json({ status: await read(String((await c.req.json()).url)) }))
+export default app
+@@ app fourth-looked-up-all-of-them-public | silent
+@@ file package.json
+{"name": "fourth-looked-up-all-of-them-public", "type": "module", "dependencies": {"hono": "4.13.28"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import dns from 'node:dns'
+import net from 'node:net'
+import https from 'node:https'
+const app = new Hono()
+const ours = new net.BlockList()
+for (const [at, bits] of [['10.0.0.0', 8], ['127.0.0.0', 8], ['169.254.0.0', 16], ['172.16.0.0', 12], ['192.168.0.0', 16]] as const) ours.addSubnet(at, bits)
+const isOurs = (address: string) => net.isIPv6(address) || ours.check(address)
+const isPublic = (address: string) => !isOurs(address)
+async function read(url: string) {
+  const u = new URL(url)
+  const addresses = (await dns.promises.lookup(u.hostname, { all: true })).map((a) => a.address)
+  if (!addresses.length || !addresses.every(isPublic)) throw new Error('Not a public address')
+  const address = addresses[0]
+  return new Promise<number>((done, fail) => { https.request({ host: address, port: 443, servername: u.hostname, path: u.pathname }, (res) => done(res.statusCode ?? 0)).on('error', fail).end() })
+}
+app.post('/preview', async (c) => c.json({ status: await read(String((await c.req.json()).url)) }))
+export default app
+@@ app fourth-looked-up-one-of-them-public | ssrf
+@@ file package.json
+{"name": "fourth-looked-up-one-of-them-public", "type": "module", "dependencies": {"hono": "4.13.28"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import dns from 'node:dns'
+import net from 'node:net'
+import https from 'node:https'
+const app = new Hono()
+const ours = new net.BlockList()
+for (const [at, bits] of [['10.0.0.0', 8], ['127.0.0.0', 8], ['169.254.0.0', 16], ['172.16.0.0', 12], ['192.168.0.0', 16]] as const) ours.addSubnet(at, bits)
+const isOurs = (address: string) => net.isIPv6(address) || ours.check(address)
+const isPublic = (address: string) => !isOurs(address)
+async function read(url: string) {
+  const u = new URL(url)
+  const addresses = (await dns.promises.lookup(u.hostname, { all: true })).map((a) => a.address)
+  if (!addresses.length || !addresses.some(isPublic)) throw new Error('Not a public address')
+  const address = addresses[0]
+  return new Promise<number>((done, fail) => { https.request({ host: address, port: 443, servername: u.hostname, path: u.pathname }, (res) => done(res.statusCode ?? 0)).on('error', fail).end() })
+}
+app.post('/preview', async (c) => c.json({ status: await read(String((await c.req.json()).url)) }))
+export default app

@@ -88,6 +88,8 @@ export function unread(e, asks) {
   // pool.query('CALL close_account($1)'), or a text that is put together out of sight.
   if (DB.test(spec ?? '') && RUNS_SQL.test(v.name ?? '') && !!v.args?.length && !asks) { const text = sqlOf(v.args[0]); return text !== null && HOUSE.test(text) ? null : `what the query at ${e.file}:${e.line} does could not be read`; }
   if (DB.test(spec ?? '') && CONNECTION.test(v.name ?? '') && !says(v)) return null;
+  // net.isIP(text) and a BlockList only look at what they are given.
+  if (/^(?:node:)?net$/.test(spec ?? '') && /^(?:isIP(?:v[46])?|BlockList|SocketAddress|check|add(?:Address|Range|Subnet))$/.test(v.name ?? '')) return null;
   // auth.handler(request): what it changes is its own, and it asks who is calling where that matters.
   if (/^better-auth(?:$|\/)/.test(spec ?? '') && v.name === 'handler' && !asks) return null;
   if (spec && !asks && !says(v) && CLEARS.test(v.name ?? '') && !HARMLESS.test(spec) && !WORKS_OUT.test(spec) && !INERT.test(spec)) return `what ${nameOf(v)}() of ${spec} takes away (${e.file}:${e.line}) is not known here`;

@@ -2,7 +2,7 @@
 // one place to another: what lib/app/evaluate.js needs so that a request's
 // field stays that field through String(), trim(), a map() or a Promise.
 
-import { born, waited, slot, fact, first, idOf, inOrder, text, keyOf, ofKey, matching, ofEach, con, UNDEF, NULL, x, nat, obj, arr, promise, settled, any, alts, NONE, meetAll, union, truth, isStr, could, quick, LONGEST } from './values.js';
+import { chain, reaches, born, waited, slot, fact, first, idOf, inOrder, text, keyOf, ofKey, matching, ofEach, con, UNDEF, NULL, x, nat, obj, arr, promise, settled, any, alts, NONE, meetAll, union, truth, isStr, could, quick, LONGEST } from './values.js';
 import { Thrown } from './evaluate.js';
 
 // Methods that turn a value into another form of itself, decide nothing and
@@ -140,7 +140,9 @@ function arrayMethod(ev, o, k) {
     });
     case 'some': case 'every': case 'find': case 'findIndex': case 'findLast': return nat(k, (e, [f], node) => {
       if (!f) return x({ name: k, deps: [o] });
-      if (!known) { const r = once(e, f, node); const h = e.holds(told(r)); if (r?.k === 'p' && (k === 'some' || k === 'every')) return x({ name: k, deps: [o] }); return k === 'find' || k === 'findLast' ? any([{ v: ((q) => (e.trace && q.k === 'x' && q.src && !q.always ? x({ ...q, id: undefined, memo: undefined, always: true }) : q))(e.element(o)), facts: h.T ?? NONE }, { v: UNDEF, facts: h.F && e.trace ? [fact({ is: 'each', how: `each:${idOf(o)}:${[...h.F].map((q) => q.key).join()}`, list: o, held: [...h.F] }), ...[...h.F].filter(ofEach)] : NONE }]) : k === 'findIndex' ? x({ name: k, recv: o, call: true, pure: true, holding: h.T }) : someOf(k, o.from ?? o, h, r); }
+      // What is asked of one element decides nothing until some() or every() says so.
+      const asked = e.trace?.weighed.length;
+      if (!known) { const r = once(e, f, node); const h = e.holds(told(r)); if (e.trace && (k === 'some' || k === 'every')) e.trace.weighed.length = asked; if (r?.k === 'p' && (k === 'some' || k === 'every')) return x({ name: k, deps: [o] }); return k === 'find' || k === 'findLast' ? any([{ v: ((q) => (e.trace && q.k === 'x' && q.src && !q.always ? x({ ...q, id: undefined, memo: undefined, always: true }) : q))(e.element(o)), facts: h.T ?? NONE }, { v: UNDEF, facts: h.F && e.trace ? [fact({ is: 'each', how: `each:${idOf(o)}:${[...h.F].map((q) => q.key).join()}`, list: o, held: [...h.F] }), ...[...h.F].filter(ofEach)] : NONE }]) : k === 'findIndex' ? x({ name: k, recv: o, call: true, pure: true, holding: h.T }) : someOf(k, o.from ?? o, h, r); }
       const facts = e.facts;
       const held = each(e, f, node).map((r, i) => (items[i].slot && k === 'every' ? { ...e.holds(told(r)), T: NONE } : loose(e, i, e.holds(told(r)))));
       e.facts = facts;
@@ -348,7 +350,9 @@ function order(e, items, f, node) {
 }
 // What every() and some() say of each element, with the list it is said of.
 const ofAll = (o, held) => (held ? [fact({ is: 'each', how: `each:${idOf(o)}:${held.map((f) => f.key).join()}`, list: o, held: [...held] })] : []);
-const someOf = (k, o, held, r) => x({ name: k, deps: [o, r], call: true, pure: true, args: [r], ...(held.T && held.F ? { when: k === 'some' ? { T: union(NONE, held.T.filter((f) => !(o.src || o.items?.some((i) => i.src)) || ofEach(f) === false)), F: union(NONE, [...held.F.filter(ofEach), ...ofAll(o, held.F)]) } : { T: union(NONE, [...held.T.filter(ofEach), ...ofAll(o, held.T)]), F: NONE } } : {}) });
+// addresses.some(isPublic): the one that is spoken to may be another.
+const lookedUp = reaches((w) => !!w.call && /^(?:lookup|resolve(?:4|6|Any)?)$/.test(w.name ?? '') && /^(?:node:)?dns(?:\/promises)?$/.test(chain(w)[0].v.ext?.spec ?? ''));
+const someOf = (k, o, held, r) => x({ name: k, deps: [o, r], call: true, pure: true, args: [r], ...(held.T && held.F ? { when: k === 'some' ? { T: union(NONE, lookedUp(o) ? [] : held.T.filter((f) => !(o.src || o.items?.some((i) => i.src)) || ofEach(f) === false)), F: union(NONE, [...held.F.filter(ofEach), ...ofAll(o, held.F)]) } : { T: union(NONE, [...held.T.filter(ofEach), ...ofAll(o, held.T)]), F: NONE } } : {}) });
 
 export function methodOf(ev, o, k) {
   if (k === null) return null;

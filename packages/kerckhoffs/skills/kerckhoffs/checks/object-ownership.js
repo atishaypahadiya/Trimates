@@ -322,7 +322,25 @@ const eachOf = (op) => filters(op).some((v) => find(v, (w) => /^(?:\[\]|\*)$/.te
 // through may speak of anything.
 const madeOf = gathered((w, out) => { out.seen = (out.seen ?? 0) + 1; if (w.src || w.call && dataOp(w)) out.push(w); });
 const maySpeak = (v, about) => { const all = madeOf(v); return all.seen >= 4000 || all.some(about); };
+// An answer made many ways has the same facts on each of them: what one of them
+// was found to say is kept, with what was taken on trust for it.
+const tied1 = new WeakMap();
 const ties = (facts, about, record = null, many = false, own = whoAsks) => [...facts].some((f) => {
+  if (!tied1.has(about)) tied1.set(about, new Map());
+  const kept = tied1.get(about);
+  if (!kept.has(f)) kept.set(f, []);
+  let one = kept.get(f).find((q) => q.record === record && q.many === many && q.own === own && q.sure === sure && q.changing === changing);
+  if (!one) {
+    const before = taken;
+    taken = null;
+    one = { record, many, own, sure, changing, says: tiesOne(f, about, record, many, own), why: taken };
+    kept.get(f).push(one);
+    taken = before;
+  }
+  if (one.why) taken ??= one.why;
+  return one.says;
+});
+function tiesOne(f, about, record, many, own) {
   // let ok = note.ownerId === me; if (query.force) ok = true
   if (f.t && f.v?.k === 'any' && f.v.alts.some((a) => a.v.k === 'c' && !!a.v.v && ![...a.facts].some(overAll) && !(a.facts.length && ties(a.facts, about, record, many, own)))) return false;
   if (f.is === 'caller' || f.is === 'tied') return f.ways.some((w) => !w.open) && f.ways.every((w) => (w.gone ? f.ways.some((q) => !q.gone && q.fact?.v !== w.fact.v) && !!find(w.fact.v, about) : w.open ? !changing && (w.fact.eq ?? [w.fact.v]).some((v) => find(v, about)) : overAll(w.fact ?? w) || ties([w.fact ?? w], about, record, many, own)));
@@ -354,7 +372,7 @@ const ties = (facts, about, record = null, many = false, own = whoAsks) => [...f
   const there = f.t && (f.eq ? f.eq.some((v) => (v.k === 'c' ? !!v.v : !find(v, (w) => !!w.src || !!w.call))) : f.v?.k === 'x' && !f.v.op);
   const itself = there ? new Set(sides.flatMap((v) => (v.k === 'any' ? v.alts.map((a) => a.v) : [v])).flatMap((v) => { const out = []; for (let at = v; at && !(at.call && dataOp(at)); at = at.recv) out.push(at); return rowOf(v) ? out : []; })) : null;
   return sides.some((v) => find(v, (w) => own(w) && !readFrom(w, record), (w) => w === record || !itself?.has(w) && !!own.past?.(w))) && sides.some((v) => find(v, about, other)) && (!by || trust(`whether ${by}() asks if the record is the caller's could not be told`));
-});
+}
 // canOpen(me, note), whose code was not read: it was given both, and what it
 // asked of them is only its name's to say. A query that found a row, and a list
 // that has the caller in it, say so themselves.
