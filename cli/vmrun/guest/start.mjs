@@ -250,8 +250,9 @@ export function appSockets(ssOut, cgroupOf) {
 
 // Whether what holds a port is a web page's own dev server, which serves files and none of the app's routes.
 const PAGE_SERVER = /(?:^|\/)(?:vite|react-scripts|webpack|webpack-dev-server|ng|storybook|start-storybook|expo)(?:\.[cm]?js)?$|\/node_modules\/(?:vite|react-scripts|webpack-dev-server|@angular\/cli|storybook|@storybook\/[\w-]+|expo|@expo\/cli)\//;
+export const holding = (ssOut, port) => ssOut.split('\n').filter((l) => (l.trim().split(/\s+/)[3] ?? '').endsWith(`:${port}`)).flatMap((l) => [...l.matchAll(/pid=(\d+)/g)].map((m) => m[1]));
 export function pageOnly(ssOut, port, argvOf) {
-  const pids = ssOut.split('\n').filter((l) => (l.trim().split(/\s+/)[3] ?? '').endsWith(`:${port}`)).flatMap((l) => [...l.matchAll(/pid=(\d+)/g)].map((m) => m[1]));
+  const pids = holding(ssOut, port);
   return pids.length > 0 && pids.every((p) => argvOf(p).slice(0, 3).some((a) => PAGE_SERVER.test(a)));
 }
 
@@ -310,7 +311,11 @@ async function answer(recipe) {
         statuses.push(s);
         if (answered(s)) {
           const up = { state: 'up', at, status: s, path: p };
-          if (!recipe.beside || !pageOnly(sh('ss', ['-Hltnp']).stdout ?? '', at.port, argvOf)) return up;
+          if (!recipe.beside) return up;
+          const held = sh('ss', ['-Hltnp']).stdout ?? '';
+          // A script that runs both stops the page when its server ends: gone by now, it was no server's answer.
+          if (!holding(held, at.port).length) break;
+          if (!pageOnly(held, at.port, argvOf)) return up;
           page ??= { ...up, alone: true };
           pageAt ||= Date.now();
           break;

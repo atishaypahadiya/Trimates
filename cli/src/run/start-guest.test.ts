@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { createPrivateKey } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 // @ts-expect-error: the guest's own script, plain JavaScript run by node in the VM
-import { moreFor, pageOnly, appSockets, askAt, devVars, lastFrom, madeFor, missingNames, needFrom, placeholder, readMade, sendable, shaped, shapesFrom, verdict, ownPorts } from '../../vmrun/guest/start.mjs';
+import { holding, moreFor, pageOnly, appSockets, askAt, devVars, lastFrom, madeFor, missingNames, needFrom, placeholder, readMade, sendable, shaped, shapesFrom, verdict, ownPorts } from '../../vmrun/guest/start.mjs';
 // @ts-expect-error: the guest's own script, plain JavaScript run by node in the VM
 import { plainWords } from '../../vmrun/guest/hide.mjs';
 
@@ -40,6 +40,8 @@ describe('when the app in the VM counts as up', () => {
     const words: Record<string, string[]> = { 7: ['node', '/srv/app/node_modules/.bin/vite', '--host'], 8: ['node', '/srv/app/node_modules/tsx/dist/cli.mjs', 'api/server.ts'], 9: ['node', '/srv/app/node_modules/vite-node/vite-node.mjs', 'src/main.ts'] };
     const of = (pid: string) => words[pid] ?? [];
     expect([5173, 3001, 4000, 9999].map((p) => pageOnly(ss, p, of))).toEqual([true, false, false, false]);
+    // One that answered and was gone when its owner was read is not the app's server either.
+    expect([5173, 3001, 9999].map((p) => holding(ss, p).length > 0)).toEqual([true, true, false]);
   });
 
   it('asks a socket at the address it listens on, and never at Node’s inspector', () => {
