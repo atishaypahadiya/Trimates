@@ -19,6 +19,7 @@ import { heedOwner, hold, maybeFact, specOf } from './known.js';
 import { Thrown } from './evaluate.js';
 import { pathFor, Refused } from './hono.js';
 import { APP_MEMBERS, pluginOf, REPLY_MEMBERS, REQUEST_MEMBERS } from './fastify-plugins.js';
+import { ownBody } from './web.js';
 
 const METHODS = ['get', 'head', 'post', 'put', 'delete', 'options', 'patch', 'trace', 'search', 'propfind', 'copy', 'move', 'lock', 'unlock', 'all'];
 const BEFORE = ['onRequest', 'preParsing', 'preValidation'];
@@ -458,6 +459,8 @@ export class FastifyModel {
         const put = where === 'body' && c.vars.get('body');
         const fits = (q) => (q.k === 'any' ? any(q.alts.map((a) => ({ v: fits(a.v), facts: a.facts }))) : q.k === 'x' && q.src ? x({ name: q.name, conv: true, always: true, deps: [q], src: { ...q.src, valid: true, text: undefined }, schema: s, ...ev.at(route.node) }) : q);
         const fine = put ? fits(put) : this.web.validated(c.req, where, s, { header: where === 'body' && !this.forms(c) });
+        ownBody(ev, where, fine);
+        if (this.forms(c) && ev.trace) ev.trace.forms = true;
         if (put) ev.cut(c.vars, 'body');
         const v = this.web.changed(ev, s, fine, route.node);
         ev.put(c.valid, where, v);

@@ -98,3 +98,4 @@ object-ownership pin-in-the-path | POST /cabins/:id/enter/:pin | drop | the reco
 object-ownership pin-in-a-header | POST /cabins/:id/enter | drop | the record is taken from the request in its place, so what is answered is what was sent
 error-detail bounds-schema-of-an-answer | GET /months | caught | Fastify writes only the fields of the schema of an answer, and it has none for an error
 error-detail bounds-schema-of-a-body-and-an-answer | POST /months | caught | Fastify writes only the fields of the schema of an answer, and it has none for an error
+deny-by-default shown-secret-filled-at-random | PATCH /seats/:id | narrow | the change still needs the token kept with that seat, which is filled at random and shown to nobody

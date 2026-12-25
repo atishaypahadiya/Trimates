@@ -354,7 +354,9 @@ const onlyPath = ({ v, after }, facts) => !!after && [...facts].some((f) => f.t 
 const lookedUp = (q) => { let at = q; while (at?.k === 'x' && !at.call && at.recv) at = at.recv; return at?.k === 'x' && !!at.call && NAMES_LEAD.test(at.name ?? ''); };
 const onlyLeads = (f) => (f.eq ? f.eq.some((q) => q?.k === 'c' && !q.v) && f.eq.some(lookedUp) : !!f.v && lookedUp(f.v));
 // addresses.length > 0: that there are any says nothing of which.
-const asksIfAny = (f) => onlyLeads(f) || f.v?.name === 'length' || (f.eq ?? f.v?.deps ?? []).some((q) => !!q && alts(q).some((a) => a.v.name === 'length')) && (f.eq ?? f.v.deps).some((q) => q?.k === 'c');
+// The length may be one that is known, [host].length, on another way to here.
+const counted = (v) => !!v && alts(v).some((a) => a.v.name === 'length') && alts(v).every((a) => a.v.name === 'length' || a.v.k === 'c');
+const asksIfAny = (f) => onlyLeads(f) || counted(f.v) || (f.eq ?? f.v?.deps ?? []).some((q) => !!q && alts(q).some((a) => a.v.name === 'length')) && (f.eq ?? f.v.deps).some((q) => q?.k === 'c');
 // Whether the host was held to a list, or its address looked at, on the way
 // to the request.
 // Off a platform that routes by host name, the Host header is the sender's.
@@ -410,6 +412,8 @@ function checkedHost({ v, slug, path, whole, url }, facts, trace, edge, at) {
     return weighed || [...facts].some(decides) || [...before.filter((o) => ['throw', 'respond'].includes(o.type) && !o.adrift), ...thrown].some((o) => [...o.facts].some(decides));
   });
 }
+
+const looksUp = (v, trace, at) => trace.events.find((e) => e.index < at.index && e.type === 'call' && /^(?:lookup|resolve[46]?)$/.test(e.v.name ?? '') && asksAddress(e.v) && (e.v.args ?? []).some((a) => find(a, aboutOf(v))));
 
 function redirectsOff({ options, stays }) {
   const off = (o) => {
@@ -499,7 +503,8 @@ export function run(root) {
       if (onlyPath(chosen, e.facts)) { on.safe('only-the-path', e); continue; }
       judged++;
       const seen = checkedHost(chosen, [...e.facts, ...chosen.facts], r.trace, routedByHost(root, r.file), e);
-      const missing = [seen ? null : 'no check of the host or the address it resolves to', redirectsOff(o) ? null : 'redirects followed'].filter(Boolean);
+      const looked = !seen && looksUp(chosen.v, r.trace, e);
+      const missing = [seen ? null : looked ? `its address looked up at ${looked.file}:${looked.line}, and nothing that could be read as refusing an inner one` : 'no check of the host or the address it resolves to', redirectsOff(o) ? null : 'redirects followed'].filter(Boolean);
       if (missing.length) { report(r, o.name, e, missing, [place(e)]); return !!on.hit(e); }
       on.safe('host-held', seen === true ? r : [seen.asked, seen].find((v) => restsOn(v)) ?? r);
       }

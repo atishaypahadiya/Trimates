@@ -28,6 +28,10 @@ const STATUS_NAMES = { OK: 200, CREATED: 201, ACCEPTED: 202, NO_CONTENT: 204, MO
 
 const sentIn = seeks((w) => w.src, undefined, true);
 
+// A body kept in the server's memory by one route may be read by another, and
+// says nothing of how that other is asked.
+export const ownBody = (ev, where, v) => { if (where === 'body' && ev.trace) (ev.trace.bodies ??= new Set()).add(v); };
+
 export class Web {
   constructor(modules) {
     this.modules = modules;

@@ -13,7 +13,7 @@ import { mergePath, covers, alias, plain, prefixOf } from './paths.js';
 import { baseOf, prefixed, sameWay, textOf } from './bases.js';
 import { schemaOf } from './schema.js';
 import { heedOwner, hold, maybeFact, specOf } from './known.js';
-import { versionIn } from './web.js';
+import { ownBody, versionIn } from './web.js';
 import { Thrown } from './evaluate.js';
 
 const METHODS = ['get', 'post', 'put', 'delete', 'options', 'patch', 'query', 'all'];
@@ -259,6 +259,7 @@ export class HonoModel {
       const s = optional && read.extra === 'loose' ? { ...read, extra: 'strip' } : read;
       const raw = this.target(ev, c, target);
       const fine = this.web.validated(c.req, where, s, { header: target === 'json' });
+      ownBody(ev, where, fine);
       const v = this.web.changed(ev, s, fine, node);
       let out = UNDEF;
       const good = () => { this.setValid(ev, c, target, v); if (optional && target === 'json') ev.put(c.valid, 'optional', con(true)); hold(ev, ...this.web.passed(ev, s, fine, node)); out = ev.call(next, [], node); return null; };
