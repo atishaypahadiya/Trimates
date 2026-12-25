@@ -11,7 +11,7 @@
 import { readFileSync } from 'node:fs';
 import { join, posix } from 'node:path';
 import { projectOf } from '../refs.js';
-import { any, con, UNDEF, x, nat, obj, promise, fact, quick, settled, alts, NONE, isStr, isTrue, shape, union, born, first } from './values.js';
+import { setUpAs, any, con, UNDEF, x, nat, obj, promise, fact, quick, settled, alts, NONE, isStr, isTrue, shape, union, born, first } from './values.js';
 import { covers, plain } from './paths.js';
 import { baseOf, sameWay, textOf } from './bases.js';
 import { anyKind, jsonSchema, schemaOf } from './schema.js';
@@ -594,7 +594,7 @@ export class FastifyModel {
       const left = s.conds.filter((d) => !route.conds.some((q) => sameWay(d, q)));
       const one = left.length === 1 && left[0].test && left[0].n > 1 && left[0].n < 9 ? left[0] : null;
       // if (dev) addHook(a) else addHook(b): one of the two runs.
-      if (one && !taken.has(one.test)) { ev.ways(Array.from({ length: one.n }, (_, k) => ({ run: () => { taken.set(one.test, k); try { run(i); } finally { taken.delete(one.test); } return null; } }))); return; }
+      if (one && !taken.has(one.test)) { ev.ways(Array.from({ length: one.n }, (_, k) => ({ facts: [setUpAs(`t${one.test}`, k)], run: () => { taken.set(one.test, k); try { run(i); } finally { taken.delete(one.test); } return null; } }))); return; }
       const go = () => {
         if (s.validates) return this.validate(ev, c, () => run(i + 1));
         if (s.name === 'preValidation' || s.name === 'preHandler') ev.cut(c.out, EARLY);
@@ -604,7 +604,7 @@ export class FastifyModel {
       };
       if (one) { if (taken.get(one.test) === one.i) go(); else run(i + 1); return; }
       if (!left.length) { go(); return; }
-      ev.ways([{ run: go }, { run: () => { run(i + 1); return null; } }]);
+      ev.ways([{ run: go, facts: [setUpAs(`h${i}`, true)] }, { run: () => { run(i + 1); return null; }, facts: [setUpAs(`h${i}`, false)] }]);
     };
     run(0);
     return { chain, c };

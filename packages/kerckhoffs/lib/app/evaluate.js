@@ -16,7 +16,7 @@ import { join } from 'node:path';
 import { parseFile } from '../parse.js';
 import { describe } from '../isolate.js';
 import { projectOf } from '../refs.js';
-import { touched, afresh, seeks, untimely, holdsAny, reaches, chain, slot, slots, inOrder, ignored, ofKey, ofEach, con, UNDEF, NULL, x, nat, obj, arr, promise, settled, any, alts, NONE, fact, first, union, meet, meetAll, truth, text, isStr, idOf, within, now, born, could, nodeId, shape, SIGN_IN, waited, ALTS } from './values.js';
+import { setUpAs, touched, afresh, seeks, untimely, holdsAny, reaches, chain, slot, slots, inOrder, ignored, ofKey, ofEach, con, UNDEF, NULL, x, nat, obj, arr, promise, settled, any, alts, NONE, fact, first, union, meet, meetAll, truth, text, isStr, idOf, within, now, born, could, nodeId, shape, SIGN_IN, waited, ALTS } from './values.js';
 import { asJson, globals, methodOf } from './builtins.js';
 import { specOf, WORKS_OUT } from './known.js';
 
@@ -361,6 +361,8 @@ export class Evaluator {
     if (v?.k === 'resp' && v.body) v.body = this.still(v.body, seen);
     this.trace.events.push({ type, index: this.trace.events.length, ...this.at(node), node, facts: this.facts, own: this.trace.own, mine: this.trace.mine, on: this.onPath(), ...(this.caught ? { caught: true } : {}), ...data });
   }
+  // What a request says, put in or taken out of something the whole server shares.
+  shares(o, name, v, node) { if (this.trace && v && !o.fresh && o.born < this.trace.at) this.emit('kept', node, { v: x({ name, args: [v] }) }); }
   // Something that could not be followed, where silence would mislead.
   lost(why, node, more) {
     const l = { why, ...this.at(node), ...more };
@@ -1161,6 +1163,8 @@ export class Evaluator {
         let facts = meetAll(can.map((a) => union(a.facts, truth(a.v) === null ? this.implied(a.v, want) : NONE)));
         // (path ?? '/').startsWith('/'): the way that is written in the code
         // holds by itself, and the test is still what was asked of the other.
+        // Worked out as the app starts: AUTH_ENABLED, true or false, and nothing says of what.
+        if (this.trace && v.alts.every((a) => a.v.k === 'c' && !a.facts.length)) facts = union(facts, [setUpAs(idOf(v), want)]);
         if (can.some((a) => a.v.k === 'c') && can.some((a) => a.v.k !== 'c')) facts = union(facts, [fact({ v, t: want })]);
         const n = node && bare(node);
         const to = n?.type === 'AssignmentExpression' ? bare(n.left) : n;
@@ -1612,7 +1616,7 @@ export class Evaluator {
     const k = nameOf(key);
     if (this.fw.set?.(o, k, v, this, node)) return;
     if (o.k === 'obj' && o.cls && k !== null) for (let c = o.cls; c; c = c.sup) { const set = c.setters?.get(k); if (set) { this.call({ ...set, self: o }, [v], node, o); return; } }
-    if (o.k === 'obj') { if (k !== null) this.put(o.props, k, v); else o.filled = true, this.field(o, 'spread', [...o.spread, nameless(key)?.ofAll ?? x({ name: '[computed key]', deps: [key, v], computed: true, facts: this.facts })]); return; }
+    if (o.k === 'obj') { this.shares(o, k ?? 'set', v, node); if (k !== null) this.put(o.props, k, v); else o.filled = true, this.field(o, 'spread', [...o.spread, nameless(key)?.ofAll ?? x({ name: '[computed key]', deps: [key, v], computed: true, facts: this.facts })]); return; }
     if (o.k === 'arr') {
       // A table filled in a loop: what is in it matters, not where.
       if (o.items.length > 256) { if (!o.open) this.field(o, 'open', true); return; }

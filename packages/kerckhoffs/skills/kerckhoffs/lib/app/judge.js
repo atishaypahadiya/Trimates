@@ -93,6 +93,8 @@ function prove(v) {
     if (!outside(w) || /^(?:eq|and|or|inArray|like|ilike)$/.test(w.name ?? '') && builds(w) && !dataOp(w)) continue;
     const given = [...(w.args ?? []), ...(w.recv && !w.recv.ext ? [w.recv] : [])];
     if (!given.some(hasCredential)) continue;
+    // timingSafeEqual(header, query): both are the sender's own, and equal as they like.
+    if (w.args?.length > 1 && /equal|compare/i.test(w.name ?? '') && w.args.every((q) => fromRequest(q) && !isEnv(q) && !find(q, (z) => !!z.call && !!dataOp(z)))) continue;
     if (byName(w)) { decoded = true; continue; }
     if (w.url || HARMLESS.test(specOf(w) ?? '') || ofText(w) || SHAPE.test(w.name ?? '')) decoded = true; else if (!asides(w)) return 'yes';
   }
@@ -334,9 +336,22 @@ const nobodyYet = (f, none = (op) => !picksSome(op) && !/\b(?:where|having|join|
   return holds(0) && !holds(1);
 };
 keepEither('auth', (f) => { const a = authFrom(f) ?? (nobodyYet(f) ? { how: 'no account yet', by: null, kind: 'user', empty: true } : unset(f) ? { how: 'a secret that is not set', by: null, kind: 'secret', empty: true } : null); return a && { key: f.key, fact: f, ...a }; });
+// if (!AUTH_ENABLED) return, if (options.auth === null): how the app is set up,
+// which no caller chooses. A key that is not set, where the check compares with
+// that key, is a hole of its own: sameKey().
+const ofEnv = (v) => { let at = v; while (at?.k === 'x' && !at.env && (at.recv || at.op && at.deps?.length)) at = at.recv ?? at.deps[0]; return !!at?.env; };
+const sameKey = (set, shown) => (set.eq ?? [set.v]).some((v) => v?.k === 'x' && (shown.eq ?? [shown.v]).some((s) => s && !!find(s, (w) => w === v || !!w.name && w.name === v.name && (ofEnv(w) || w.recv === v.recv))));
+const setUp = (f) => {
+  const sides = (f.eq ?? (f.v ? [f.v] : [])).filter((v) => v && v.k !== 'c');
+  if (f.is || !sides.length || !sides.every((v) => v.k === 'x' && !hasInput(v) && (ofEnv(v) || v.unknown))) return null;
+  return /^\w+$/.test(sides[0].name ?? '') && sides[0].name !== 'argument' ? sides[0].name : 'a setting';
+};
 keepEither('mode', (f) => {
   // Met a third way, it stays what it was, and so do the others it met.
-  if (f.is === 'mode' && f.ways) { const [m] = f.ways.filter((w) => w.fact.mode); return m ? { key: f.key, fact: m.fact, others: f.ways.flatMap((w) => [...(w.fact.mode ? [] : [w.fact]), ...(w.others ?? [])]) } : null; }
+  if (f.is === 'mode' && f.ways) { const [m] = f.ways.filter((w) => w.fact.mode); return m ? { key: f.key, fact: m.fact, weak: f.ways.every((w) => w.fact.mode && w.weak && !(w.others ?? []).length), others: f.ways.flatMap((w) => [...(w.fact.mode ? [] : [w.fact]), ...(w.others ?? [])]) } : null; }
+  const by = f.mode ? null : setUp(f);
+  if (by) return { key: f.key, weak: true, fact: { ...f, mode: true, setUp: true, why: `the check of who is calling is there only as ${by} says, which is set where it runs` }, empty: false };
+  if (f.is === 'setup') return { key: f.key, fact: f, weak: true, empty: false };
   return f.mode || f.is === 'limit' && !f.some || authFrom(f) ? { key: f.key, fact: f, empty: !f.mode } : null;
 });
 keepEither('admin', (f) => { const a = f.is === 'admin' || adminAt([f]); return a || authFrom(f)?.kind === 'secret' ? { key: f.key, fact: f, empty: !a } : null; });
@@ -445,7 +460,7 @@ function decide(trace, facts, before) {
   let decoded = null;
   const known = authsIn(facts).find((a) => !unasked(a, facts));
   if (known) return { ok: true, ...known };
-  for (const f of facts) if (f.is === 'mode' && f.ways.some((w) => w.fact.mode) && ((l) => l.length > 0 && l.every(authFrom))(f.ways.flatMap((w) => [...(w.fact.mode ? [] : [w.fact]), ...(w.others ?? [])]))) return { maybe: f.ways.find((w) => w.fact.mode).fact.why };
+  for (const f of facts) if (f.is === 'mode' && f.ways.some((w) => w.fact.mode) && ((l) => l.length > 0 && l.every(authFrom))(f.ways.flatMap((w) => [...(w.fact.mode ? [] : [w.fact]), ...(w.others ?? [])]))) { const set = f.ways.find((w) => w.fact.mode); if (!set.fact.setUp) return { maybe: set.fact.why }; if (!f.ways.some((w) => w !== set && !w.fact.mode && set.fact.is !== 'setup' && sameKey(set.fact, w.fact))) return { maybe: set.fact.why, setUp: true }; }
   for (const f of facts) if (f.is === 'came' && proof(f.by) === 'yes') return { maybe: `whether the service asked at ${f.by.file}:${f.by.line} knows the caller could not be told` };
   for (const f of facts) if (f.v && f.t && bodyOf(f.v) && proof(f.v) === 'yes') return { maybe: `whether ${f.v.file}:${f.v.line} gets an empty answer for a caller nobody knows could not be told: its status is not looked at` };
   for (const f of facts) if (f.v && f.t && proof(f.v) === 'decoded') decoded = f;
@@ -465,6 +480,8 @@ function decide(trace, facts, before) {
     if (e.facts.every((f) => facts.has?.(f.key) ?? true)) return { maybe: `whether ${e.v.name ?? 'a call'}() at ${e.file}:${e.line} refuses a caller it does not know could not be told` };
   }
   if (trace.opaque) return { maybe: trace.opaque };
+  // The way where the check is not there, gone on its own, before the other or after it.
+  for (const f of facts) if (f.is === 'setup' && refusals(trace).some((q) => [401, 403].includes(q.status) && [...q.e.facts].some((g) => g.is === 'setup' && g.on === f.on && g.t !== f.t))) return { maybe: f.why, setUp: true };
   return { none: true, decoded: !!decoded };
 }
 
@@ -509,7 +526,7 @@ const onlyAdmin = once((f) => !!(holdsBit(f) || (f.eq && f.t && f.eq.some((v) =>
   || (f.how === 'either' && f.ways.every((w) => w.fact && adminAt([w.fact])))));
 export const adminAt = (facts) => facts.some(onlyAdmin);
 
-const DB = /^(?:@aws-sdk\/lib-dynamodb|drizzle-orm(?:\/.*)?|@prisma\/.*|\.prisma\/.*|kysely(?:-.*)?|mongoose|mongodb|pg|pg-promise|postgres|slonik|mysql2?(?:\/.*)?|better-sqlite3|sqlite3?|node:sqlite|bun:sqlite|bun|@libsql\/.*|@neondatabase\/.*|@supabase\/.*|@planetscale\/.*|typeorm|sequelize|knex|objection|@mikro-orm\/.*|firebase-admin(?:\/.*)?|@google-cloud\/(?:firestore|datastore)|@aws-sdk\/(?:client|lib)-dynamodb|faunadb|@upstash\/redis|ioredis|redis|convex(?:\/.*)?|dexie|nedb|@vercel\/(?:postgres|kv)|@databases\/.*|surrealdb|edgedb|gel|@electric-sql\/.*|electrodb|dynamoose|@elastic\/elasticsearch|@opensearch-project\/opensearch|@sanity\/client|@instantdb\/admin|pocketbase|node-appwrite|airtable|drizzle-.*)$/;
+export const DB = /^(?:@aws-sdk\/lib-dynamodb|drizzle-orm(?:\/.*)?|@prisma\/.*|\.prisma\/.*|kysely(?:-.*)?|mongoose|mongodb|pg|pg-promise|postgres|slonik|mysql2?(?:\/.*)?|better-sqlite3|sqlite3?|node:sqlite|bun:sqlite|bun|@libsql\/.*|@neondatabase\/.*|@supabase\/.*|@planetscale\/.*|typeorm|sequelize|knex|objection|@mikro-orm\/.*|firebase-admin(?:\/.*)?|@google-cloud\/(?:firestore|datastore)|@aws-sdk\/(?:client|lib)-dynamodb|faunadb|@upstash\/redis|ioredis|redis|convex(?:\/.*)?|dexie|nedb|@vercel\/(?:postgres|kv)|@databases\/.*|surrealdb|edgedb|gel|@electric-sql\/.*|electrodb|dynamoose|@elastic\/elasticsearch|@opensearch-project\/opensearch|@sanity\/client|@instantdb\/admin|pocketbase|node-appwrite|airtable|drizzle-.*)$/;
 const DB_NAME = /^(?:db|database|prisma|drizzle|knex|sql|pool|conn|connection|supabase\w*|orm|em|tx|trx|pg|mongo|sqlite|repo|repository|\w*(?:Repo|Repository|Collection|Db|DB|Dao|DAO|Prisma|Supabase|Pool))$/;
 const WRITE = /^(?:doUpdateSet|mutation|transact|deleteById|deleteDocument|updateDocument|createDocument|srem|zrem|lrem|hmset|zremrangebyscore|flushall|flushdb|findOrCreate|findCreateFind|nativeDelete|nativeUpdate|nativeInsert|hdel|hincrby|hincrbyfloat|incrby|incrbyfloat|decr|decrby|softRemove|recursiveDelete|removeAndFlush|persistAndFlush|patch|patchAndFetch\w*|insert|insertOne|insertMany|insertInto|insertAndFetch|update|updateOne|updateMany|updateTable|updateManyAndReturn|upsert|delete|deleteOne|deleteMany|deleteFrom|remove|destroy|create|createMany|createManyAndReturn|save|findByIdAndUpdate|findByIdAndDelete|findOneAndUpdate|findOneAndDelete|findOneAndReplace|findByIdAndRemove|replaceOne|bulkWrite|bulkCreate|softDelete|hset|incr|del|unlink|setDoc|addDoc|updateDoc|deleteDoc|rpc)$/;
 const READ = /^(?:getOne|getOneOrFail|getMany|getManyAndCount|getRawOne|getRawMany|countBy|findAndCountBy|getdel|\$count|count|countDocuments|ttl|pttl|hget|findOneBy|findOneByOrFail|findOneOrFail|findBy|executeTakeFirst|executeTakeFirstOrThrow|select|selectFrom|selectDistinct|from|find|findOne|findMany|findFirst|findFirstOrThrow|findUnique|findUniqueOrThrow|findById|findByPk|findAll|findAndCountAll|get|getAll|first|all|one|oneOrNone|many|count|aggregate|collection|doc|scan|hgetall)$/;
@@ -563,11 +580,11 @@ function readOp(v) {
   // auth.admin.createUser and friends are the auth service, not a table.
   if (names.includes('auth') && !sql) return null;
   const verb = sql ? sql.trim().match(/\b(insert|update|delete|upsert|merge|truncate|replace|select)\b/i)[1].toLowerCase() : null;
-  const writer = calls.find((l) => WRITE.test(l.name ?? '') && !(l.name === 'rpc' && isStr(l.args[0]) && READS.test(l.args[0].v))) ?? (/surrealdb/.test(spec ?? '') ? calls.find((l) => l.name === 'merge') : null) ?? (calls.some((l) => l.name === 'doc') || /redis|kv/i.test(spec ?? '') ? calls.find((l) => l.name === 'set') : null) ?? (calls.some((l) => l.name === 'collection') ? calls.find((l) => l.name === 'add') : null) ?? (env ? calls.find((l) => ['put', 'delete'].includes(l.name)) : null);
+  const writer = calls.find((l) => WRITE.test(l.name ?? '') && !(l.name === 'rpc' && isStr(l.args[0]) && READS.test(l.args[0].v))) ?? (/surrealdb/.test(spec ?? '') ? calls.find((l) => l.name === 'merge') : null) ?? (/^(?:sequelize|typeorm)/.test(spec ?? '') && links.length > 1 ? calls.find((l) => /^(?:increment|decrement|clear|restore)$/.test(l.name ?? '')) : null) ?? (calls.some((l) => l.name === 'doc') || /redis|kv/i.test(spec ?? '') ? calls.find((l) => l.name === 'set') : null) ?? (calls.some((l) => l.name === 'collection') ? calls.find((l) => l.name === 'add') : null) ?? (env ? calls.find((l) => ['put', 'delete'].includes(l.name)) : null);
   const write = sql ? WRITE_SQL.test(sql) : !!writer;
   if (!write && !sql && !calls.some((l) => READ.test(l.name ?? ''))) return null;
   const { table, columns } = tableOf(links, sql);
-  return { write, verb: verb ?? writer?.name ?? 'select', table, columns, sql, links, spec, call: writer?.name ?? calls.at(-1)?.name ?? 'query', rows: write ? unpacked(rowsOf(calls, sql), writer, sql) : [], keyed: !!writer && /^(?:set|put|hset|setex|lpush|sadd|zadd)$/.test(writer.name) && writer.args.length > 1, given: calls.flatMap((l) => l.args) };
+  return { write, verb: verb ?? writer?.name ?? 'select', table, columns, sql, links, spec, call: writer?.name ?? calls.at(-1)?.name ?? 'query', rows: write ? unpacked(/^(?:in|de)crement$/.test(writer?.name ?? '') ? writer.args.slice(0, 1) : rowsOf(calls, sql), writer, sql) : [], keyed: !!writer && /^(?:set|put|hset|setex|lpush|sadd|zadd)$/.test(writer.name) && writer.args.length > 1, given: calls.flatMap((l) => l.args) };
 }
 
 // A change asked of a Durable Object or another Worker by name.

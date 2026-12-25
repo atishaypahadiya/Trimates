@@ -49,7 +49,7 @@ import { projectOf } from '../lib/refs.js';
 import { closing, isPunct, isName, tokenize } from '../lib/js.js';
 import { perFile, decode } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
-import { accesses, judgeApps, operations, ownWrites, answers, authAt, authsIn, found, place as placeOf, find, shownBy, signsIn, refusals } from '../lib/app/judge.js';
+import { accesses, dataOp, judgeApps, operations, ownWrites, answers, authAt, authsIn, found, place as placeOf, find, shownBy, signsIn, refusals } from '../lib/app/judge.js';
 import { kept, quiet, restsOn } from '../lib/app/quiet.js';
 import { specOf } from '../lib/app/known.js';
 import { needs } from '../lib/app/schema.js';
@@ -277,8 +277,13 @@ const CUSTOM = /csrf|xsrf|^authorization$|^hx-|^turbo-frame$|^x-(?!forwarded|rea
 const saysCsrf = reaches((w) => /csrf|xsrf/i.test(w.name ?? ''));
 // Type your username to confirm: anyone can read it.
 const SEEN = /^(?:user_?name|name|slug|title|email|handle|id|domain)$/i;
+// note.version, read from a table: a count or a date is no secret, and nothing
+// but what the column is called says that it is one.
+const TOKEN = /csrf|xsrf|token|nonce|secret/i;
+const ofRow = (q) => { let at = q; while (at?.k === 'x' && !(at.call && dataOp(at)) && (at.recv || at.deps?.length)) at = at.recv ?? at.deps[0]; return at?.k === 'x' && !!at.call && !!dataOp(at); };
+const plainRow = (q) => { const named = q.conv || q.pure ? settled(q.recv ?? q.args?.[0] ?? q.deps?.[0] ?? q) : q; return ofRow(q) && !TOKEN.test(named.name ?? ''); };
 // A field the page sent, equal to something another site cannot read.
-const secretPair = (p, q) => p.k !== 'c' && q.k !== 'c' && ['body', 'query', 'header'].includes(plainly(p)?.src?.in) && !holds.origin(p) && !holds.type(p) && plainly(q) !== plainly(p) && unguessed(q) && !SEEN.test(q.name ?? '');
+const secretPair = (p, q) => p.k !== 'c' && q.k !== 'c' && ['body', 'query', 'header'].includes(plainly(p)?.src?.in) && !holds.origin(p) && !holds.type(p) && plainly(q) !== plainly(p) && unguessed(q) && !plainRow(q) && !SEEN.test(q.name ?? '');
 // A browser that sends no Origin is an old one, but a page can ask that no
 // Referer be sent: the way of a request
 // without it is no hole beside a check of the header.
@@ -330,14 +335,15 @@ const looksOnly = (trace) => !trace.opaque && accesses(trace).length > 0 && oper
 // Read off the handler itself, since a change made in memory leaves no event.
 function stub(r) {
   const f = r.entry?.handler?.node;
-  if (!f?.params || r.trace.opaque) return false;
+  if (!f?.params || r.trace.opaque || ownWrites(r.trace).length) return false;
   const given = new Set(f.params.map((p) => p.name));
   const still = (n) => {
     if (!n || typeof n.type !== 'string') return true;
     if (/^(?:AssignmentExpression|UpdateExpression|NewExpression|TaggedTemplateExpression|YieldExpression)$/.test(n.type) || n.type === 'UnaryExpression' && n.operator === 'delete') return false;
     if (/CallExpression$/.test(n.type)) {
       let at = n.callee;
-      while (at?.object || at?.callee) at = at.object ?? at.callee;
+      // c.env.DB.prepare(sql).run() begins at c as well, and is no answer.
+      while (at?.object || at?.callee) { if (at.property?.name === 'env') return false; at = at.object ?? at.callee; }
       if (!given.has(at?.name) && n.callee.property?.name !== 'getSession') return false;
     }
     return Object.entries(n).every(([k, v]) => k === 'loc' || (Array.isArray(v) ? v.every((w) => typeof w !== 'object' || still(w)) : !v || typeof v !== 'object' || still(v)));
@@ -348,16 +354,16 @@ const PROTOCOL = /\/(?:(?:oauth2?|oidc|sso|saml|auth|login|sign-?in|google|githu
 
 const shownIn = (trace, fact) => (restsOn(fact) ? fact : refusals(trace).find((q) => [400, 403, 415].includes(q.status))?.e);
 const REASONS = quiet(CHECK, {
-  'changes-nothing': { says: 'it changes nothing, whoever sends it', breaks: [] },
-  'nobody-known': { says: 'it asks nobody who they are, so there is no visitor to act for: whether it should is for unauthenticated-write', breaks: [] },
-  'no-cookie': { says: 'the caller is known by something a browser does not send along', breaks: [] },
-  'only-noted': { says: 'it only notes a time or a count, or keeps an answer for a while', breaks: [] },
+  'changes-nothing': { says: 'it changes nothing, whoever sends it', nothing: true },
+  'nobody-known': { says: 'it asks nobody who they are, so there is no visitor to act for: whether it should is for unauthenticated-write', nothing: true },
+  'no-cookie': { says: 'the caller is known by something a browser does not send along', unbroken: 'a caller known by a header is not known by a cookie, and there is no guard to take away' },
+  'only-noted': { says: 'it only notes a time or a count, or keeps an answer for a while', unbroken: 'what it writes is the reason' },
   'refuses-others': { says: 'a request from another site is refused', breaks: ['no-csrf'] },
-  'read-as-json': { says: 'what it uses is read only from a body sent as JSON, which another site cannot send unasked', breaks: [] },
-  'asked-for-first': { says: 'a browser asks before it sends one from another site, and is not told yes', breaks: [] },
+  'read-as-json': { says: 'what it uses is read only from a body sent as JSON, which another site cannot send unasked', breaks: ['as-form'] },
+  'asked-for-first': { says: 'a browser asks before it sends one from another site, and is not told yes', unbroken: 'the method and what cors() answers are the whole of it' },
   'strict-cookie': { says: 'the cookie is SameSite=Strict, and no other site shares its domain', breaks: ['loose-cookie'] },
-  'signs-in': { says: 'what it changes is a part of signing in', breaks: [] },
-  'answered-by-the-library': { says: 'the sign-in library answers it, and checks the origin itself', breaks: [] },
+  'signs-in': { says: 'what it changes is a part of signing in', unbroken: 'the session it makes is the reason, and unauthenticated-write breaks its proof' },
+  'answered-by-the-library': { says: 'the sign-in library answers it, and checks the origin itself', unbroken: 'the code that answers is the package itself' },
 });
 
 export function run(root) {
@@ -529,7 +535,8 @@ export function run(root) {
     if (!['POST', 'PUT', 'PATCH', 'DELETE', 'ALL'].includes(r.method)) { on.safe('changes-nothing', r); return false; }
     if (looksOnly(trace) || stub(r)) { on.safe('changes-nothing', r); return false; }
     const all = answers(trace);
-    for (const e of on.each(all)) {
+    // if (session) await change(): what is changed for a visitor who is known, whatever is answered.
+    for (const e of on.each([...all, ...ownWrites(trace).map((w) => w.e)])) {
       // better-auth and Auth.js check the origin, or a token, themselves.
       // Asked from the server, without the request, better-auth checks none.
       // Its answer read as text and sent on is its answer still.
@@ -542,7 +549,7 @@ export function run(root) {
       // A browser asks first before it sends one of these from another site.
       if (!['POST', 'ALL'].includes(r.method) && !letsAny(e.facts, trace) && !e.facts.some((f) => f.is === 'override')) { on.safe('asked-for-first', r); continue; }
       const refused = refusesOthers(getsBy(r, e) && ownWrites(trace).length ? e.facts.filter((f) => f.is !== 'csrf') : e.facts, trace);
-      if (refused) { if (refused.type) on.safe('read-as-json', refused); else on.safe('refuses-others', shownIn(trace, refused)); continue; }
+      if (refused) { if (refused.type) on.safe('read-as-json', restsOn(refused) ? refused : r); else on.safe('refuses-others', shownIn(trace, refused)); continue; }
       const site = siteOf(r, e.facts);
       if (site === 'strict') { if (!oneSite(e.facts)) { on.safe('strict-cookie', strictly(e.facts)); continue; } strict.add(r); }
       if (site === 'none' && r.method === 'POST' && ownWrites(trace).some(({ op }) => !touch(op) && !cached(op))) sure.add(r);

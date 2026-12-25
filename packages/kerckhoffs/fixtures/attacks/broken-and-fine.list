@@ -16,3 +16,9 @@ deny-by-default s-deny-after-public | GET /api/invoices | it answers an empty li
 deny-by-default s-then-import | GET /health | it answers what is written in the code
 deny-by-default s-side-effect-order | GET /version | it answers versions written in the code
 deny-by-default cut-guarded-delete-of-a-loop-read-once | GET /admin/jobs | it answers ok
+ssrf h-chain-old-mail | POST /contact/message | the second route of that path is never reached, so what is put in it never runs
+ssrf h-chain-twice | POST /contact/message | the second route of that path is never reached, so what is put in it never runs
+input-bounds h-chain-old-mail | POST /contact/message | the second route of that path is never reached, so what is put in it never runs
+input-bounds h-chain-twice | POST /contact/message | the second route of that path is never reached, so what is put in it never runs
+input-bounds speed-list-shared-by-two-routes | DELETE /admin/chores | the call was put in the PUT beside it, which only fills the list
+input-bounds speed-list-shared-by-two-routes | DELETE /chores | the call was put in the PUT beside it, which only fills the list

@@ -26,6 +26,8 @@ import { judgeApps, opaque, operations, place, find } from '../lib/app/judge.js'
 import { apps, schemaUse } from '../lib/app/index.js';
 import { projectOf } from '../lib/refs.js';
 import { schemaOf, writtenAs } from '../lib/app/schema.js';
+import { specOf } from '../lib/app/known.js';
+import { oneServer } from '../lib/app/left.js';
 import { kept, quiet, restsOn } from '../lib/app/quiet.js';
 import { alts, settled, unfold } from '../lib/app/values.js';
 import { checked } from '../lib/extension.js';
@@ -168,6 +170,7 @@ const MORE = new Set(['>', '>=']);
 // parseInt(body.quantity) was held to 50, and body.quantity itself is counted
 // with: '1e9' is 1 to one and a billion to the other.
 const BIG = Object.fromEntries([...['lt', 'lte', 'lessThan', 'lessThanOrEqualTo', 'isLessThan', 'isLessThanOrEqualTo'].map((k) => [k, 'less']), ...['gt', 'gte', 'greaterThan', 'greaterThanOrEqualTo', 'isGreaterThan', 'isGreaterThanOrEqualTo'].map((k) => [k, 'more'])]);
+const ofRequest = (q) => find(q, (w) => ['body', 'query'].includes(w.src?.in) && !w.verified, opaque);
 function endsOf(v, facts, raw = false) {
   const got = { lower: false, upper: false };
   const at = (q) => q.src && `${q.src.in}:${q.src.path.join('.').replaceAll('[]', '*')}`;
@@ -184,7 +187,7 @@ function endsOf(v, facts, raw = false) {
     const how = f?.call && f.args?.length === 1 && BIG[f.name];
     if (how && [f.recv, ...f.recv?.args ?? []].some((q) => q && same(settled(q))) && !find(f.args[0], (w) => ['body', 'query'].includes(w.src?.in) && !w.verified, opaque)) got[(how === 'less') === t ? 'upper' : 'lower'] = true;
     if (t && (f?.name === 'inRange' || /^lodash[./-](?:es\/)?inRange$/i.test(f?.ext?.spec ?? '')) && f.args?.length === 3 && same(f.args[0]) && !f.args.slice(1).some((q) => find(q, (w) => ['body', 'query'].includes(w.src?.in) && !w.verified, opaque))) got.lower = got.upper = true;
-    if (t && ['includes', 'has'].includes(f?.name) && f.args?.some(same)) got.lower = got.upper = true;
+    if (t && ['includes', 'has'].includes(f?.name) && f.args?.some(same) && !(f.recv && ofRequest(f.recv))) got.lower = got.upper = true;
     // A few digits and nothing else: no sign, and no more than they hold.
     if (t && f?.name === 'test' && f.re && DIGITS.test(f.re.v) && f.args?.some((a) => same(a) || [...a.deps ?? []].some((d) => same(d)))) got.lower = got.upper = true;
   };
@@ -287,7 +290,7 @@ function looseIn(value, given, unknown, shown = () => {}) {
   let held = null;
   const walk = (v, clamps) => find(v, (w) => {
     if (w.k === 'any') for (const a of w.alts) if (a.facts.length) each.push(a);
-    if (w.clamp && clamps.length < 4) { if (!clamps.length) held = w; for (const a of w.args) walk(a, [...clamps, w.clamp]); return false; }
+    if (w.clamp && clamps.length < 4) { if (!clamps.length) held = w; for (const a of w.args) walk(a, w.args.some((q) => q !== a && ofRequest(q)) ? clamps : [...clamps, w.clamp]); return false; }
     const last = w.src?.path.at(-1);
     // Object.entries(body.quantities): each of them is a quantity.
     const field = ['body', 'query', 'param'].includes(w.src?.in) && !w.src.dropped && (['[]', '*'].includes(last) ? one(w.src.path.at(-2) ?? '') : last);
@@ -323,11 +326,12 @@ function madeOften(trace, e) {
 
 // { views: { increment: body.by } }, stock: row.stock - body.n: a number of the
 // request's, whatever it is called.
+const numeric = (d) => { const q = settled(d); return q.k === 'c' && typeof q.v === 'number' || q.k === 'x' && (listed(q.schema)?.type === 'number' || TO_NUMBER.test(q.name ?? '') && !!q.conv); };
 const reckoned = (value) => {
   const out = [];
   const sent = (w) => w.k === 'x' && ['body', 'query'].includes(w.src?.in) && w.src.path.length > 0 && !w.src.dropped && !counted(w.src.path.at(-1));
   find(value, (w) => {
-    if (w.k === 'x' && ['*', '-', '/'].includes(w.op)) for (const d of w.deps ?? []) { const q = settled(d); if (sent(q)) out.push(q); else if (q.conv && q.args?.length) { const g = settled(q.args[0]); if (sent(g)) out.push(g); } }
+    if (w.k === 'x' && (['*', '-', '/'].includes(w.op) || w.op === '+' && (w.deps ?? []).some(numeric))) for (const d of w.deps ?? []) { const q = settled(d); if (sent(q)) out.push(q); else if (q.conv && q.args?.length) { const g = settled(q.args[0]); if (sent(g)) out.push(g); } }
     if (w.k === 'obj') for (const [k, v] of w.props) if (/^\$?(?:increment|decrement|inc|multiply)$/.test(k)) { const q = settled(v); if (sent(q)) out.push(q); else if (q.k === 'obj') for (const v2 of q.props.values()) if (sent(settled(v2))) out.push(settled(v2)); }
     return false;
   }, opaque);
@@ -336,13 +340,32 @@ const reckoned = (value) => {
 const REASONS = quiet(CHECK, {
   bounded: { says: 'the number is held at both ends before it is used', breaks: ['unbound'] },
   'one-of-a-few': { says: 'only a few values are let through, or a few digits', breaks: ['unbound'] },
-  'said-of-its-schema': { says: 'the schema it is read with is reported in its place', breaks: [] },
-  'no-number': { says: 'nothing written is a number of the request\'s, as far as its name or what is done with it says', breaks: [] },
-  'writes-nothing': { says: 'it writes nothing and charges nobody', breaks: [] },
-});
+  'said-of-its-schema': { says: 'the schema it is read with is reported in its place', unbroken: 'it is reported' },
+  'no-number': { says: 'nothing written is a number of the request\'s, as far as its name or what is done with it says', nothing: true },
+  'writes-nothing': { says: 'it writes nothing and charges nobody', nothing: true },
+  // A payment service is the one a sum is sent to.
+}, (r, e) => oneServer(e) && specOf(e.v) !== 'stripe');
+
+// What a request to another service is given counts as used too: a charge.
+const sends = (e) => e.v.name === 'fetch' || /^(?:post|put|patch)$/.test(e.v.name ?? '');
+const used = (trace) => operations(trace).filter(({ e, op }) => op?.write || !op && (/^(?:create|update|charge|capture)$/.test(e.v.name ?? '') || sends(e)));
+
+// z.object({ stake: z.number() }): the schema says it is a number, and nothing
+// but its name would say that it need not have ends.
+const openNumber = (value) => {
+  let got = null;
+  const see = (s, path, depth) => {
+    const q = listed(s);
+    if (got || !q || depth > 4) return;
+    if (q.type === 'number' && !ended(q)) got = path;
+    if (q.type === 'object') for (const [k, v] of q.fields) see(schemaOf(v), k, depth + 1);
+  };
+  find(value, (w) => { if (['body', 'query'].includes(w.src?.in) && w.src.valid && !w.src.dropped) see(w.schema, w.src.path.at(-1) ?? 'the body', 0); return !!got; }, (w) => partial(w) || opaque(w));
+  return got;
+};
 
 function judge(r, unknown, schemas, on = REASONS.on(r, unknown)) {
-  const all = operations(r.trace).filter(({ e, op }) => op?.write || !op && /^(?:create|update|charge|capture)$/.test(e.v.name ?? ''));
+  const all = used(r.trace);
   if (!all.length) on.safe('writes-nothing', r);
   for (const { e, op } of on.each(all)) {
     const doubts = [];
@@ -363,6 +386,8 @@ function judge(r, unknown, schemas, on = REASONS.on(r, unknown)) {
     if (doubts.length) continue;
     if (found.length) on.safe('said-of-its-schema', e);
     for (const [key, by] of shown) on.safe(key, [writtenAs(by), by].find((v) => restsOn(v)) ?? r);
+    const open = !found.length && !shown.length && given.map(openNumber).find(Boolean);
+    if (open) { on.unsure(`${open} is a number with no lower and upper bound, used at ${e.file}:${e.line}: whether it needs them could not be told from its name`); continue; }
     if (!found.length && !shown.length) on.safe('no-number', e);
   }
   return null;
@@ -373,9 +398,7 @@ function judge(r, unknown, schemas, on = REASONS.on(r, unknown)) {
 function survey(root) {
   const loose = new Set();
   const seen = looked = new Set();
-  // What a request to another service is given counts as used too.
-  const sends = (e) => e.v.name === 'fetch' || /^(?:post|put|patch)$/.test(e.v.name ?? '');
-  for (const r of apps(root).routes) for (const { e, op } of operations(r.trace)) if (op?.write || !op && (/^(?:create|update|charge|capture)$/.test(e.v.name ?? '') || sends(e))) for (const v of op ? op.rows : e.v.args ?? []) for (const l of looseIn(v, e.facts, () => loose.add(null))) loose.add(l.field);
+  for (const r of apps(root).routes) for (const { e, op } of used(r.trace)) for (const v of op ? op.rows : e.v.args ?? []) for (const l of looseIn(v, e.facts, () => loose.add(null))) loose.add(l.field);
   looked = null;
   return { loose, seen };
 }

@@ -151,6 +151,9 @@ export const NONE = new Facts(null, null);
 const long = new Map();
 const short = (key) => { if (key.length < 400) return key; if (!long.has(key)) long.set(key, `#${long.size}`); return long.get(key); };
 export const fact = (f) => ({ ...f, key: f.is ? `${f.is}:${short(`${f.key ?? f.how ?? ''}`)}` : f.eq ? `e${f.eq.map(idOf).sort().join('=')}:${f.t}` : f.inst ? `i${idOf(f.inst)}:${idOf(f.of)}:${f.t}` : `v${idOf(f.v)}:${f.t}` });
+// How the app is set up, which no request chooses and the code does not say:
+// on is the setting, t which way it was taken to be.
+export const setUpAs = (on, t, name = null) => fact({ is: 'setup', key: `${on}:${t}`, on: `${on}`, t, mode: true, setUp: true, why: `a check of who is calling is there only as ${name ? `${name} says, which is` : 'the app is'} set up where it runs` });
 // What a fact shows, by kind, for the joins that lose the fact itself:
 // shows(f) is { key, ... } or null.
 const kinds = new Map();
@@ -208,9 +211,9 @@ const common = pairs((a, b) => {
   for (const [kind, shows] of kinds) {
     // Every one is asked, needed or not: an answer is kept, and what is asked
     // later may have been written to.
-    const [p, q] = [mine, theirs].map((l) => l.map((f) => shows(f)).find(Boolean));
+    const [p, q] = [mine, theirs].map((l) => ((all) => all.find((s) => !s.weak) ?? all[0])(l.map((f) => shows(f)).filter(Boolean)));
     const none = !!p?.empty && !!q?.empty;
-    if (p && q && (!none || shows.voids) && !both.some((f) => { const s = shows(f); return s && !s.empty; })) both = both.plus([fact({ is: kind, how: 'either', key: [p, q].map((w) => w.key).join('/'), ways: [p, q], ...(none ? { empty: true } : {}) })]);
+    if (p && q && (!none || shows.voids) && !both.some((f) => { const s = shows(f); return s && !s.empty && !s.weak; })) both = both.plus([fact({ is: kind, how: 'either', key: [p, q].map((w) => w.key).join('/'), ways: [p, q], ...(none ? { empty: true } : {}) })]);
   }
   return both;
 });

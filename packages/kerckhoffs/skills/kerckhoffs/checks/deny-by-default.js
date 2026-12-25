@@ -23,7 +23,7 @@ import { jsFiles, readJs, routesIn, middlewareOf, authMiddleware, guardAt } from
 import { closing, parts, isName, isPunct } from '../lib/js.js';
 import { perFile } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
-import { judgeApps, accesses, authAt, authIn, answers, dataOp, find, hasInput, signUp, signsIn, writes, PEOPLE } from '../lib/app/judge.js';
+import { shownBy, judgeApps, accesses, authAt, authIn, answers, dataOp, find, hasInput, signUp, signsIn, writes, PEOPLE } from '../lib/app/judge.js';
 import { alts, isStr, meetAll } from '../lib/app/values.js';
 import { apps } from '../lib/app/index.js';
 import { kept, quiet } from '../lib/app/quiet.js';
@@ -107,7 +107,10 @@ const asksPeople = (trace) => trace.events.some((e) => e.own && !!e.v?.call && !
 // it; one mounted on a path of its own is a part of what stands there.
 const itsWrites = (trace) => writes(trace).filter(({ e }) => e.own || e.mine || !/^\/?\*$/.test(e.on ?? ''));
 const grave = ({ method, path, trace }) => { const all = accesses(trace); return !(['GET', 'POST'].includes(method) && /\/public\//i.test(`${path}/`) && !/admin|private|internal/i.test(path)) && (itsWrites(trace).length > 0 || method !== 'GET' && !all.length || asksPeople(trace) || all.some(({ e, op }) => (e.own || e.mine) && PEOPLE.test(op.table ?? ''))); };
-const empty = (trace) => !writes(trace).length && answers(trace).every((e) => (e.v.type === 'redirect' ? !hasInput(e.v.to) : e.v.k === 'resp' ? written(e.v.body) : files(e.v)));
+// stream(c, async (s) => { await s.write(doc.body) }): the answer itself is
+// bare, and what it carries is written to it later.
+const streams = (trace) => trace.events.some((e) => e.type === 'call' && /^(?:write|writeln|writeSSE|pipe|enqueue)$/.test(e.v?.name ?? '') && (e.v.args ?? []).some((a) => !written(a)));
+const empty = (trace) => !writes(trace).length && !streams(trace) && answers(trace).every((e) => (e.v.type === 'redirect' ? !hasInput(e.v.to) : e.v.k === 'resp' ? written(e.v.body) : files(e.v)));
 
 // Sent to the sign-in page, or shown it: a refusal as good as a 401, beside
 // what the others get. A write counts, however it is answered.
@@ -118,12 +121,12 @@ const telling = (trace) => { const all = answers(trace); const rest = [...all.fi
 
 const REASONS = quiet(CHECK, {
   'under-a-guard': { says: 'a guard on a group of paths turns away whoever is not signed in', breaks: ['narrow'] },
-  'asks-by-itself': { says: 'the route itself turns away whoever is not signed in', breaks: [] },
-  'no-guard-for-more-than-one': { says: 'the app has no guard for a group of paths, so there is no default to turn round: unauthenticated-write judges each route', breaks: [] },
-  'gives-nothing-away': { says: 'it changes nothing and answers what is written in the code', breaks: [] },
-  'ordinary-account': { says: 'it makes an ordinary account, and nothing more', breaks: [] },
-  'said-public': { says: 'kerckhoffs.config.json says it is public', breaks: [] },
-  'signs-in': { says: 'it makes a session for a caller it has just proved', breaks: [] },
+  'asks-by-itself': { says: 'the route itself turns away whoever is not signed in', breaks: ['drop', 'from-request'] },
+  'no-guard-for-more-than-one': { says: 'the app has no guard for a group of paths, so there is no default to turn round: unauthenticated-write judges each route', unbroken: 'it rests on the whole app, and is not given where something mounted for a group of paths was not read', leaves: 'unauthenticated-write' },
+  'gives-nothing-away': { says: 'it changes nothing and answers what is written in the code', nothing: true },
+  'ordinary-account': { says: 'it makes an ordinary account, and nothing more', unbroken: 'what it writes is the reason, and signUp() reads every column of it' },
+  'said-public': { says: 'kerckhoffs.config.json says it is public', unbroken: 'it is the word of the owner' },
+  'signs-in': { says: 'it makes a session for a caller it has just proved', unbroken: 'the session it makes is the reason, and unauthenticated-write breaks its proof' },
   'closed-unless-listed': { says: 'a path nobody listed is turned away, so this one was let by on purpose', breaks: ['narrow'] },
 });
 
@@ -219,7 +222,10 @@ export function run(root) {
     const at = stateOf(r);
     const app = appOf(r.core);
     if (at.maybe) { on.unsure(at.maybe); return false; }
-    if (at.ok) { const gate = [...app.gates.keys()].find((e) => [...(r.trace.coded ? apps(root).plainly(r) : r.trace).gates].some(([g]) => g === e)); on.safe(gate ? 'under-a-guard' : 'asks-by-itself', gate ?? r); return false; }
+    if (at.ok) { const gate = [...app.gates.keys()].find((e) => [...(r.trace.coded ? apps(root).plainly(r) : r.trace).gates].some(([g]) => g === e)); on.safe(gate ? 'under-a-guard' : 'asks-by-itself', gate ?? shownBy(r.trace, at)); return false; }
+    // use('/api/*', requireUser), whose code is not here: it may be the guard this route stands outside of.
+    const unread = app.gates.size ? null : app.list.map(({ at: a }) => a.maybe?.match(/^(.*) runs before it and is not known$/)?.[1]).find(Boolean);
+    if (unread) { on.unsure(`${unread} stands before other routes of the app and is not known: whether this one was left out of a guard could not be told`); return false; }
     if (!app.gates.size) { on.safe('no-guard-for-more-than-one', r); return false; }
     if (!r.trace.onlyPasses && !answers(r.trace).length && !r.trace.raised?.length) { on.unsure('no answer of it was found in the code'); return false; }
     // Its answer is fixed, and that is not all it does: a loop not followed to its end, or a request it sends on.

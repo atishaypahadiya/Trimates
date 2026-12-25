@@ -1,0 +1,27 @@
+# Reasons scripts/break-guards.js cannot take away in an app, each looked at by
+# hand: CHECK APP | METHOD PATH | why.
+deny-by-default s-oauth-provider | DELETE /api/pages/:slug | what guards it stands outside the app: weakened by hand in round-two-broken.txt, and reported
+deny-by-default s-oauth-provider | DELETE /api/posts/:id | what guards it stands outside the app: weakened by hand in round-two-broken.txt, and reported
+deny-by-default s-oauth-one-app | DELETE /api/posts/:id | what guards it stands outside the app: weakened by hand in round-two-broken.txt, and reported
+deny-by-default m-next-with-auth | PUT /api/banner | what guards it stands outside the app: weakened by hand in round-two-broken.txt, and reported
+deny-by-default h-admin-approved | GET /listings/mine | the only other route is /listings/:id, whose guard stands before this one as well
+deny-by-default h-returning-mine | GET /comments/mine | the only other route is /comments/:id, whose guard stands before this one as well
+deny-by-default h-otp-map | POST /auth/finish | the code that was mailed is the proof, and the route is the sign-in
+csrf s-csrf-parse-in-handler | POST /team/name | broken by hand in round-two-broken.txt (h-weakened-…), and reported
+csrf fs-csrf-json-only | POST /email | broken by hand in round-two-broken.txt (h-weakened-…), and reported
+csrf s-regexp-parser | POST /profile | broken by hand in round-two-broken.txt (h-weakened-…), and reported
+csrf s24-jsonregex | POST /account/email | broken by hand in round-two-broken.txt (h-weakened-…), and reported
+csrf s-user-or-xff | POST /api/ask | broken by hand in round-two-broken.txt (h-weakened-…), and reported
+csrf h-anon-cookie-id | POST /api/ask | the cookie only counts a visitor, and signs nobody in
+ssrf s-param-slug | GET /status/:region{[a-z]{2}} | broken by hand in round-two-broken.txt (h-weakened-…), and reported
+ssrf s-ssrf-filtering-agent | POST /check | broken by hand in round-two-broken.txt (h-weakened-…), and reported
+input-bounds s-param-digits | PUT /cart/:sku/:quantity{\d{1,2}} | broken by hand in round-two-broken.txt (h-weakened-…), and reported
+input-bounds s-bounds-refine | POST /api/order-items | broken by hand in round-two-broken.txt (h-weakened-…), and reported
+input-bounds s-bounds-object-refine | POST /api/orders | broken by hand in round-two-broken.txt (h-weakened-…), and reported
+input-bounds s-f-each-kind-of-body-bounded | POST /orders | broken by hand in round-two-broken.txt (h-weakened-…), and reported
+unauthenticated-write s-filter-length | DELETE /banners/:id | broken by hand in round-two-broken.txt (h-weakened-…), and reported
+unauthenticated-write rta-f-key-of-the-settings | PUT /shed/plants/:id | broken by hand in round-two-broken.txt (h-weakened-…), and reported
+unauthenticated-write s-oauth-provider | DELETE /api/pages/:slug | what guards it stands outside the app: weakened by hand in round-two-broken.txt, and reported
+unauthenticated-write s-oauth-provider | DELETE /api/posts/:id | what guards it stands outside the app: weakened by hand in round-two-broken.txt, and reported
+unauthenticated-write s-oauth-one-app | DELETE /api/posts/:id | what guards it stands outside the app: weakened by hand in round-two-broken.txt, and reported
+unauthenticated-write m-next-with-auth | PUT /api/banner | what guards it stands outside the app: weakened by hand in round-two-broken.txt, and reported

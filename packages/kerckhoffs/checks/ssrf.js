@@ -29,6 +29,7 @@ import { dataOp, filters, judgeApps, opens, found, opaque, place, find, routedBy
 import { alts, any, chain, keepEither, reaches, settled, shape, isStr, unfold } from '../lib/app/values.js';
 import { specOf } from '../lib/app/known.js';
 import { apps } from '../lib/app/index.js';
+import { oneServer } from '../lib/app/left.js';
 import { kept, quiet, restsOn } from '../lib/app/quiet.js';
 import { writtenAs } from '../lib/app/schema.js';
 import { checked } from '../lib/extension.js';
@@ -242,6 +243,9 @@ function leads(to, set, from) {
       if (next && find(next, (w) => w.name === 'fetch' && !!w.args?.length && !!destination(w.args[0]))) return { v: next };
       const lost = find(part, (w) => w.missing);
       if (lost && find(lost, (w) => SENT.has(w.src?.in))) return { why: `the address ${lost.name ?? 'a function'}() makes could not be followed` };
+      // fetch(hook.url): whoever saved the row chose it.
+      const row = find(part, (w) => w.call && dataOp(w), settledOn);
+      if (row) return { why: `the host is read from ${dataOp(row).table || 'a table'}, and who may write it there could not be told` };
     }
   }
   return null;
@@ -324,8 +328,12 @@ const aboutOf = (v) => (w) => w === v || !!w.src && !!v.src && w.src.in === v.sr
 // https://docs.example.com${path}, where path was seen to start with a slash:
 // the host is the app's own.
 const onlyPath = ({ v, after }, facts) => !!after && [...facts].some((f) => f.t && !!f.v && alts(f.v).some(({ v: q }) => q.k !== 'c') && alts(f.v).every(({ v: q }) => (q.k === 'c' ? !!q.v : q.name === 'startsWith' && !!q.recv && given(q.recv, aboutOf(v)) && isStr(q.args?.[0]) && /^\//.test(q.args[0].v))));
+// if (!address): that the name leads somewhere says nothing of where.
+const LOOKS_UP = /^(?:lookup|resolve(?:4|6|Any)?)$/;
+const lookedUp = (q) => { let at = q; while (at?.k === 'x' && !at.call && at.recv) at = at.recv; return at?.k === 'x' && !!at.call && LOOKS_UP.test(at.name ?? ''); };
+const onlyLeads = (f) => (f.eq ? f.eq.some((q) => q?.k === 'c' && !q.v) && f.eq.some(lookedUp) : !!f.v && lookedUp(f.v));
 // addresses.length > 0: that there are any says nothing of which.
-const asksIfAny = (f) => (f.eq ?? f.v?.deps ?? []).some((q) => !!q && alts(q).some((a) => a.v.name === 'length')) && (f.eq ?? f.v.deps).some((q) => q?.k === 'c');
+const asksIfAny = (f) => onlyLeads(f) || (f.eq ?? f.v?.deps ?? []).some((q) => !!q && alts(q).some((a) => a.v.name === 'length')) && (f.eq ?? f.v.deps).some((q) => q?.k === 'c');
 // Whether the host was held to a list, or its address looked at, on the way
 // to the request.
 // Off a platform that routes by host name, the Host header is the sender's.
@@ -381,11 +389,12 @@ function redirectsOff({ options, stays }) {
 }
 
 const REASONS = quiet(CHECK, {
-  'sends-nothing': { says: 'it asks nothing of another server', breaks: [] },
-  'host-of-the-app': { says: 'the request does not choose the host it is sent to', breaks: [] },
-  'only-the-path': { says: 'the request chooses the path, and the host before it is written in the code', breaks: [] },
+  'sends-nothing': { says: 'it asks nothing of another server', nothing: true },
+  'host-of-the-app': { says: 'the request does not choose the host it is sent to', nothing: true },
+  'only-the-path': { says: 'the request chooses the path, and the host before it is written in the code', unbroken: 'the host is written in the code' },
   'host-held': { says: 'the host the request names is held to a list, or its address is looked at first', breaks: ['unbound', 'drop'] },
-});
+  // What is kept in memory is sent nowhere.
+}, (r, e) => e.type === 'kept' || oneServer(e), { asks: true });
 
 export function run(root) {
   const findings = [];
