@@ -26,7 +26,7 @@ export function wrappers(programs, named = NOTHING) {
   for (const p of programs) {
     learn(p);
     some(p, (n) => {
-      if (n.type === 'NewExpression' && n.callee.type === 'Identifier' && !BUILT_IN.test(n.callee.name) && n.arguments.some((a) => some(a, (w) => w.type === 'MemberExpression' && w.property.name === 'message' && !ofInput(w) || w.type === 'CallExpression' && w.callee.name === 'String' || w.type === 'Identifier' && ERR.test(w.name)))) sites.push({ p, n, name: classOf(named, p, n.callee)?.name ?? n.callee.name });
+      if (n.type === 'NewExpression' && n.callee.type === 'Identifier' && !BUILT_IN.test(n.callee.name) && n.arguments.some((a) => carries(a, NONE_HELD) || some(a, (w) => w.type === 'CallExpression' && w.callee.name === 'String'))) sites.push({ p, n, name: classOf(named, p, n.callee)?.name ?? n.callee.name });
       return false;
     });
   }
@@ -37,6 +37,7 @@ export function wrappers(programs, named = NOTHING) {
   return out;
 }
 const NOTHING = () => null;
+const NONE_HELD = new Set();
 const classOf = (named, program, n) => ((v) => (v?.k === 'cls' ? v : null))(named(program, n));
 // What a name at the top of a file stands for, wherever it was brought in from.
 export function namedIn(ev) {
@@ -59,8 +60,11 @@ export function namedIn(ev) {
 // Whether the caught error a new one is given the text of is the app's own.
 function ofOwn(program, n, wraps, named) {
   const names = new Set();
-  for (const a of n.arguments) some(a, (w) => { const m = bare(w); if (m.type === 'MemberExpression' && m.property.name === 'message' && !ofInput(m)) { const on = bare(m.object); const root = rootOf(on); names.add(on === root || bound(root?.name, pathTo(program, n.start))?.how === 'catch' ? root?.name : undefined); } else if (m.type === 'Identifier' && ERR.test(m.name)) names.add(m.name); return false; });
-  return names.size === 1 && !names.has(undefined) && ownError(program, n.start, [...names][0], wraps, [], null, named) === true;
+  // const body = await answer.json(): its message is what another service said.
+  const asked = (at) => { const c = bare(at?.type === 'AwaitExpression' ? at.argument : at); if (!isCall(c)) return false; const v = named(program, c.callee); return ['json', 'text'].includes(nameIn(bare(c.callee))) || v?.k === 'x' && !QUIET.test(specOf(v) ?? ''); };
+  let fetched = false;
+  for (const a of n.arguments) some(a, (w) => { const m = bare(w); if (m.type === 'MemberExpression' && m.property.name === 'message' && !ofInput(m)) { const on = bare(m.object); const root = rootOf(on); const b = root?.type === 'Identifier' ? bound(root.name, pathTo(program, n.start)) : null; if (b?.how === 'var' && asked(bare(b.init))) fetched = true; names.add(on === root || b?.how === 'catch' ? root?.name : undefined); } else if (m.type === 'Identifier' && ERR.test(m.name)) names.add(m.name); return false; });
+  return !fetched && names.size === 1 && !names.has(undefined) && ownError(program, n.start, [...names][0], wraps, [], null, named) === true;
 }
 
 // A text of the app's own errors that no library's error has too: 'not
@@ -83,6 +87,10 @@ export function raisedTexts(programs) {
 const DRIVER = /^(?:pg|postgres|mysql2?|mongodb|mongoose|better-sqlite3|@prisma|drizzle-orm|typeorm|sequelize|knex|kysely|@libsql|@neondatabase|@supabase|@planetscale)(?:[-/]|$)/;
 export const CLIENTS = /^(?:axios|openai|@anthropic-ai\/|groq-sdk|ai$|@ai-sdk\/|got$|ky$|ofetch$|@elastic\/|@opensearch-project\/|mongoose$|undici|googleapis|@google|@octokit\/|octokit|twilio|ioredis|redis|@upstash\/|nodemailer|kafkajs|amqplib)/;
 export const LIBRARY = (spec) => DRIVER.test(spec) || CLIENTS.test(spec) || /^(?:@aws-sdk\/|aws-sdk(?:\/|$))/.test(spec);
+// Why an error may be passed over, and the place in the code that shows it.
+export const safe = (reason, evidence = null) => ({ reason, evidence });
+// Of several answers, each null (a problem), a doubt or why it is safe, the one that counts.
+export const worst = (said) => (said.includes(null) ? null : said.find((q) => typeof q === 'string') ?? said[0]);
 export const homeOf = (spec) => spec.split('/').slice(0, spec[0] === '@' ? 2 : 1).join('/');
 // Whether something of a package is asked in a try block.
 export const askedOf = (thrown, spec) => !!thrown && [...thrown.outside.keys()].some((s) => homeOf(s) === homeOf(spec));
@@ -95,7 +103,7 @@ export const FOR_ALL = /^(?:hono(?!\/client)(?:\/.*)?|@hono\/.*|fastify|@fastify
 export const SCHEMAS = /^(?:zod(?:\/.*)?|valibot|yup|joi|ajv(?:-.*)?|superstruct|arktype|@sinclair\/typebox(?:\/.*)?)$/;
 export function ofSchema(thrown) {
   const read = (thrown?.parsed ?? []).filter((p) => p.name === 'a schema');
-  return read.some((p) => p.from.has('server')) ? null : read.some((p) => p.from.has('unknown')) ? 'it is what a schema says of something, and whether that is what the caller sent was not seen' : '';
+  return read.some((p) => p.from.has('server')) ? null : read.some((p) => p.from.has('unknown')) ? 'it is what a schema says of something, and whether that is what the caller sent was not seen' : safe('schema-of-the-callers-input', read[0]?.node ?? null);
 }
 // A text saying what is unsure of it, where that cannot be told.
 export function ownError(program, at, name, wraps, texts = [], thrown = null, named = NOTHING, part = 'message') {
@@ -113,16 +121,16 @@ export function ownError(program, at, name, wraps, texts = [], thrown = null, na
     const spec = v?.k === 'x' ? specOf(v) : null;
     if (spec) {
       if (LIBRARY(spec) || askedOf(thrown, spec)) return false;
-      const doubt = FOR_ALL.test(spec) ? '' : SCHEMAS.test(spec) ? ofSchema(thrown) : ofPackage(called, spec);
-      if (doubt) unsure = doubt;
+      const doubt = FOR_ALL.test(spec) ? safe('class-of-the-framework', c) : SCHEMAS.test(spec) ? ofSchema(thrown) : ofPackage(called, spec);
+      if (typeof doubt === 'string') unsure = doubt;
       return doubt !== null;
     }
     const cls = v?.k === 'cls' ? v : null;
     const q = given(thrown, cls?.name ?? called, wraps, cls);
     if (typeof q === 'string') unsure = q;
     if (q === true) return false;
-    const words = thrown ? wordsOf(thrown, cls ?? called, part) : '';
-    if (words) unsure = words; else if (!cls && named !== NOTHING) unsure ??= `where ${called} comes from was not read`;
+    const words = thrown ? wordsOf(thrown, cls ?? called, part) : safe('own-words', c);
+    if (typeof words === 'string') unsure = words; else if (!cls && named !== NOTHING) unsure ??= `where ${called} comes from was not read`;
     return words !== null;
   };
   let unsure = null;
@@ -324,7 +332,7 @@ const only = (w) => new Set([w]);
 //            of 'caller', 'server' and 'unknown'
 //   lost     calls that name nothing which was found
 export function throwsOf(ev, mod, node, wraps = new Set(), named = NOTHING, followed = false) {
-  const out = { made: new Set(), kept: false, caused: false, outside: new Map(), reads: false, parsed: [], lost: new Set(), news: [], guess: new Set() };
+  const out = { made: new Set(), kept: false, caused: false, outside: new Map(), reads: false, parsed: [], lost: new Set(), news: [], guess: new Set(), block: node };
   const seen = new Map();
   // What the parameters of a function that was entered were given.
   const given = new Map();
@@ -554,7 +562,7 @@ export function throwsOf(ev, mod, node, wraps = new Set(), named = NOTHING, foll
   const causes = (args) => args.some((a) => bare(a).type === 'ObjectExpression' ? bare(a).properties.some((q) => q.type === 'SpreadElement' || ['cause', 'originalError'].includes(q.key.name)) : bare(a).type === 'Identifier' && ERR.test(bare(a).name));
   const made = (cls, n, m, path, ctx) => {
     const { message, fields } = written(cls, n.arguments, m, path, ctx);
-    out.news.push({ cls, message, fields, caused: causes(n.arguments) });
+    out.news.push({ cls, node: n, message, fields, caused: causes(n.arguments) });
   };
   const called = (n, m, path, ctx) => {
     const callee = bare(n.callee);
@@ -587,7 +595,7 @@ export function throwsOf(ev, mod, node, wraps = new Set(), named = NOTHING, foll
       const spec = specOf(f);
       const as = method ?? callee.name ?? '';
       if (SCHEMA.test(spec)) {
-        if (/^(?:parse|parseAsync|assert)$/.test(as)) out.parsed.push({ name: 'a schema', from: new Set((spec === 'valibot' ? n.arguments.slice(1) : n.arguments).flatMap((a) => [...whose(a, m, path, ctx)])) });
+        if (/^(?:parse|parseAsync|assert)$/.test(as)) out.parsed.push({ name: 'a schema', node: n, from: new Set((spec === 'valibot' ? n.arguments.slice(1) : n.arguments).flatMap((a) => [...whose(a, m, path, ctx)])) });
         // What a refinement of the project's own does runs in there too.
         if (/parse|^assert$/i.test(as)) for (const g of functionsOf(f, n.arguments.map((a) => value(a, m, path)))) enter(g, { held: new Set(), from: new Map() });
         return;
@@ -774,21 +782,23 @@ const asEver = (f) => { if (!isFn(f) || f.params.length !== 1) return false; con
 
 // What an error the project makes says, of a class or of any: null where a
 // setting, a secret or a file of the server, or another service's words, are in it, a text saying what is
-// not known of it, or ''. part: 'message', 'json' or 'cause'.
+// not known of it, or why it is safe. part: 'message', 'json' or 'cause'.
 export function wordsOf(thrown, cls, part) {
-  let doubt = '';
+  let doubt = null;
+  let at = null;
   const kin = (c) => { for (let at = c; at; at = at.sup) if (cls === undefined || (typeof cls === 'string' ? at.name === cls : at.node === cls.node)) return true; return cls === undefined; };
   for (const n of thrown.news) {
     if (!kin(n.cls)) continue;
+    at ??= n.node;
     const own = part === 'json' ? within2(n.cls, 'toJSON') : null;
     const tells = (k) => !!own?.node && some(own.node.body, (w) => isMember(w) && nameIn(w) === k);
     if (tells('stack') || (part === 'cause' || tells('cause')) && (n.caused || thrown.caused)) return null;
     const from = new Set([...(part === 'message' || own ? n.message : []), ...(part === 'json' ? n.fields : [])]);
     if (from.has('secret')) return null;
     if (from.has('server')) doubt = 'the text is the project\'s own, and has something in it that came from a store or another service';
-    else if (from.has('unknown')) doubt ||= 'the text is the project\'s own, and where a part of it comes from was not seen';
+    else if (from.has('unknown')) doubt ??= 'the text is the project\'s own, and where a part of it comes from was not seen';
   }
-  return doubt;
+  return doubt ?? safe(part === 'json' ? 'empty-as-json' : 'own-words', at ?? thrown.block);
 }
 // Every node of a function's body, and none of the functions in it.
 function within(n, f) { f(n); for (const k of kids(n)) if (!isFn(k)) within(k, f); }

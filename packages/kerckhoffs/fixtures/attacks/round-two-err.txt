@@ -2468,6 +2468,88 @@ app.get('/health', (c) => {
   try {
     Settings.parse(process.env)
     return c.json({ ok: true })
+@@ app h-fault-with-the-words-of-another-service | error-detail, problem
+@@ file package.json
+{ "name": "h-fault-with-the-words-of-another-service", "type": "module", "dependencies": { "hono": "4.13.28" } }
+@@ file src/tides.ts
+export class Refused extends Error {}
+export async function tides() {
+  const answer = await fetch(process.env.TIDES_URL!)
+  const body = (await answer.json()) as { message: string; tides: number[] }
+  if (!answer.ok) throw new Refused(body.message)
+  return body.tides
+}
+@@ file src/index.ts
+import { Hono, type Context } from 'hono'
+import { Refused, tides } from './tides'
+const app = new Hono()
+app.get('/', (c) => c.text('ok'))
+export async function show(c: Context) {
+  try {
+    return c.json(await tides())
+  } catch (error) {
+    if (error instanceof Refused) return c.json({ error: error.message }, 502)
+    return c.json({ error: 'That did not work' }, 500)
+  }
+}
+export default app
+@@ app s-fault-given-the-issues-of-a-schema | silent, error-detail
+@@ file package.json
+{ "name": "s-fault-given-the-issues-of-a-schema", "type": "module", "dependencies": { "hono": "4.13.28", "pg": "8.13.0", "zod": "3.23.0" } }
+@@ file src/tides.ts
+import { z } from 'zod'
+import { sheet } from './sheet'
+const Sheet = z.object({ tides: z.array(z.number()).max(50) })
+export class Refused extends Error {
+  constructor(message: string, readonly issues: unknown = null) { super(message) }
+}
+export async function tides() {
+  const parsed = Sheet.safeParse(await sheet())
+  if (!parsed.success) throw new Refused('That is no sheet of tides', parsed.error.issues)
+  return parsed.data.tides
+}
+@@ file src/index.ts
+import { Hono, type Context } from 'hono'
+import { Refused, tides } from './tides'
+const app = new Hono()
+app.get('/', (c) => c.text('ok'))
+export async function show(c: Context) {
+  try {
+    return c.json(await tides())
+  } catch (error) {
+    if (error instanceof Refused) return c.json({ error: error.message }, 502)
+    return c.json({ error: 'That did not work' }, 500)
+  }
+}
+export default app
+@@ file src/sheet.ts
+import { Pool } from 'pg'
+const db = new Pool()
+export const sheet = async () => (await db.query('SELECT tides FROM sheets LIMIT 1')).rows[0]
+@@ app h-error-object-of-an-address-by-import | error-detail, problem
+@@ file package.json
+{ "name": "h-error-object-of-an-address-by-import", "type": "module", "dependencies": { "hono": "4.13.28" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { URL } from 'node:url'
+const app = new Hono()
+app.get('/health', (c) => {
+  try {
+    return c.json({ of: new URL(process.env.DATABASE_URL!).pathname })
+  } catch (error) {
+    return c.json({ error: error }, 500)
+  }
+})
+export default app
+@@ app h-pattern-of-the-server | error-detail, problem
+@@ file package.json
+{ "name": "h-pattern-of-the-server", "type": "module", "dependencies": { "hono": "4.13.28" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+const app = new Hono()
+app.get('/health', (c) => {
+  try {
+    return c.json({ of: new RegExp(process.env.HIDDEN_NAMES!).test('kite') })
   } catch (error) {
     return c.json({ error: (error as Error).message }, 500)
   }
