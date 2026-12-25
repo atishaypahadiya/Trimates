@@ -113,6 +113,8 @@ const INSTALL_FAILURES: [RegExp, string][] = [
   [/Your lockfile needs to be updated, but yarn was run with `--frozen-lockfile`|YN0028: The lockfile would have been modified/, stale('yarn', 'yarn.lock')],
   [/^npm error command git (?:--no-replace-objects )?ls-remote /, 'a dependency is installed from a git repository, which the install in the VM does not reach; depend on a published version'],
   [/^Failed to fetch .{1,80} from Google Fonts\.$/, 'the build fetches fonts from Google Fonts, which the install in the VM does not reach; self-host them with next/font/local'],
+  [/\bRollup failed to resolve import /, "the project's own build imports a module it could not find; run its build to see which"],
+  [/\b(?:Request failed:|Response code|status(?: ?code)?[ :=]) ?403\b/i, 'a dependency downloads a file as it installs, from a site the install in the VM does not reach'],
   [/^npm error code EUNSUPPORTEDPROTOCOL$/, "npm cannot install its workspace: dependencies: set packageManager in the workspace's package.json to the manager it uses"],
   [/^npm error code ERESOLVE$/, "npm found peer dependencies that conflict; if the project installs with --legacy-peer-deps, say so in its CI or README, or set legacy-peer-deps=true in its .npmrc"],
   [/Permission denied \(publickey\)|Please make sure you have the correct access rights|Host key verification failed/, 'a dependency is installed from a git repository over ssh, which needs a key the VM does not have; depend on a published version or an https address'],
@@ -146,6 +148,8 @@ function installFailure(lines: string[], node: string): string | undefined {
 // No install failure is said as an exit code alone. Past the ones Trimates knows, it names only what a strict
 // pattern takes from the log: an error code, or the Yarn step it stopped at. The rest of the line is the
 // repository's text, which is never passed on.
+// What Yarn says along the way, never why it stopped.
+const YARN_NOTICES = new Set(['YN0000', 'YN0002', 'YN0004', 'YN0005', 'YN0007', 'YN0008', 'YN0013', 'YN0019', 'YN0060', 'YN0061', 'YN0076', 'YN0086']);
 const YARN_STEPS = ['Resolution step', 'Post-resolution validation', 'Fetch step', 'Link step'];
 function installLast(lines: string[], code: number | null): string {
   const from = lines.findLastIndex((l) => l === 'launch: install');
@@ -155,7 +159,7 @@ function installLast(lines: string[], code: number | null): string {
     return `the install did not finish in 15 minutes${step ? `; Yarn was at its ${step.toLowerCase()}` : ''}`;
   }
   const codes = install.flatMap((l) => /^npm error code (E[A-Z0-9_]{2,30})$|^\s*(ERR_PNPM_[A-Z_]{3,60})\b|^\W*(YN\d{4}): /.exec(l)?.slice(1).filter(Boolean) ?? []);
-  const last = codes.findLast((c) => c !== 'YN0000');
+  const last = codes.findLast((c) => !YARN_NOTICES.has(c));
   if (!last) {
     const step = install.map((l) => YARN_STEPS.find((s) => new RegExp(`^\\W*YN0000: \\W*${s}$`).test(l.trim()))).findLast(Boolean);
     return step ? `Yarn stopped at its ${step.toLowerCase()} without an error Trimates could read` : 'it printed no error code Trimates could read';

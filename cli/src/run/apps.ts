@@ -996,7 +996,7 @@ export function findApps(root: string, scope: string, saved: Record<string, stri
 
     const runIfSafe = (name: string) => (scripts[name] !== undefined && !UNSAFE.test(scripts[name]!) ? run(inst.pm, name) : undefined);
     const migrate: string[] = [];
-    const migrateScript = ['db:migrate', 'migrate', 'migration:run', 'db:push'].map(runIfSafe).find(Boolean);
+    const migrateScript = ['db:migrate', 'database:migrate', 'migrate', 'migration:run', 'migrations:run', 'db:migrate:local', 'db:migrate:deploy', 'migrate:deploy', 'migrate:up', 'db:push'].map(runIfSafe).find(Boolean);
     // The repository's own script says how its migrations run, so it goes before anything inferred.
     if (migrateScript) migrate.push(migrateScript);
     else if (prisma) migrate.push(tool(inst.pm, files.some((f) => f.endsWith('/migration.sql')) ? 'prisma migrate deploy' : 'prisma db push --skip-generate'));

@@ -389,6 +389,10 @@ describe('what an app needs', () => {
     expect(only(findApps(push, '', {}))).toMatchObject({ migrate: ['npx prisma db push --skip-generate'], services: [] });
     const script = repo({ 'package.json': pkg({ scripts: { start: 'node .', migrate: 'x', 'db:push': 'y', seed: 'z' }, dependencies: { express: '^4', '@prisma/client': '^6' } }), 'prisma/schema.prisma': 'datasource db { provider = "postgresql" }\n' });
     expect(only(findApps(script, '', {}))).toMatchObject({ migrate: ['npm run migrate'], seed: ['npm run seed'] });
+    for (const name of ['database:migrate', 'db:migrate:local', 'migrate:deploy']) {
+      const named = repo({ 'package.json': pkg({ scripts: { start: 'node .', [name]: 'node migrate.js', 'db:migrate:remote': 'x' }, dependencies: { express: '^4', pg: '^8' } }) });
+      expect(only(findApps(named, '', {})).migrate).toEqual([`npm run ${name}`]);
+    }
     const knex = repo({ 'package.json': pkg({ scripts: { start: 'node .' }, dependencies: { express: '^4', knex: '^3', pg: '^8' } }), 'knexfile.js': 'module.exports = {};\n' });
     expect(only(findApps(knex, '', {}))).toMatchObject({ migrate: ['npx knex migrate:latest'], services: ['postgres'] });
   });

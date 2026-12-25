@@ -82,7 +82,8 @@ describe('what the app needed, from its log', () => {
     const npm = 'npm error Lifecycle script `dev` failed with error:\nnpm error code 1\nnpm error location /srv/app/apps/worker\nnpm error command failed';
     expect(needFrom(`ERROR Could not read file: wrangler.local.toml\n${npm}`, [])).toBe('ERROR Could not read file: wrangler.local.toml');
     expect(needFrom(npm, [])).toBeUndefined();
-    expect(needFrom('getaddrinfo ENOTFOUND api.example.com', [])).toMatch(/^it reached for the internet while starting/);
+    expect(needFrom('getaddrinfo ENOTFOUND api.example.com', [])).toBe('it looked up api.example.com while starting, and the VM reaches no name but localhost once the app runs: if that is its own address, set its host to localhost');
+    expect(needFrom('Error: getaddrinfo EAI_AGAIN', [])).toMatch(/^it reached for the internet while starting/);
     expect(needFrom('starting\nready', [])).toBeUndefined();
     // ducktors (relay 006): pnpm's own line about the script it ran was said instead of the app's.
     expect(needFrom('Error: STORAGE_PROVIDER must be set\n ELIFECYCLE  Command failed with exit code 1.', [])).toBe('Error: STORAGE_PROVIDER must be set');

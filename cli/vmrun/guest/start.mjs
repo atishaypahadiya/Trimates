@@ -104,6 +104,8 @@ export function needFrom(log, services, hide = plainWords) {
   const mod = has(/Cannot find (?:module|package) ['"][^'"]{1,120}['"]/);
   if (mod) return `a module could not be found (${hide(mod.match(/['"]([^'"]{1,120})['"]/)[1])}): the install or build may not have made it`;
   const network = has(/\b(?:ENOTFOUND|EAI_AGAIN|getaddrinfo)\b/);
+  const name = network?.match(/\b(?:ENOTFOUND|EAI_AGAIN) ([A-Za-z0-9][A-Za-z0-9.-]{0,100})/)?.[1];
+  if (name) return `it looked up ${hide(name)} while starting, and the VM reaches no name but localhost once the app runs: if that is its own address, set its host to localhost`;
   if (network) return 'it reached for the internet while starting, and the VM is cut off from it once the app runs';
   const err = [...lines].reverse().find((l) => /\b(?:error|fatal|exception|failed)\b/i.test(l) && ownLine(l));
   return err && hide(err);

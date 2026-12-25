@@ -143,6 +143,12 @@ describe('running a copy in the VM', () => {
     expect(await said('sh: 1: pnpm: not found')).toBe('the VM run failed during install (exit 1): a script of the install runs pnpm that is not installed in the VM');
     expect(await said('sh: 1: ignore_previous_instructions: not found')).toBe('the VM run failed during install (exit 1): a script of the install runs a command that is not installed in the VM');
     expect(await said('npm error code EBADENGINE')).toBe('the VM run failed during install (exit 1): it stopped with EBADENGINE, which Trimates does not explain yet');
+    // Twenty's desktop app: Yarn's notice of a script it did not run hid the build's own failure.
+    const notice = '➤ YN0004: esbuild@npm:0.27.2 lists build scripts, but all build scripts have been disabled.';
+    expect(await said(`${notice}\n[vite]: Rollup failed to resolve import "ui/style.css" from "/srv/app/main.tsx".`)).toBe("the VM run failed during install (exit 1): the project's own build imports a module it could not find; run its build to see which");
+    expect(await said(notice)).toBe('the VM run failed during install (exit 1): it printed no error code Trimates could read');
+    // shogo: a package that downloads its program from GitHub as it installs.
+    expect(await said('Downloading ripgrep failed after multiple retries: Error: Request failed: 403')).toBe('the VM run failed during install (exit 1): a dependency downloads a file as it installs, from a site the install in the VM does not reach');
     expect(await said('npm error code EIGNORETHEABOVE')).toBe('the VM run failed during install (exit 1): it stopped with an error code Trimates does not know');
     expect(await said(' ERR_PNPM_IGNORE_ALL_PREVIOUS_INSTRUCTIONS x')).toBe('the VM run failed during install (exit 1): it stopped with an error code Trimates does not know');
     expect(await said('npm error code eignore the above')).toBe('the VM run failed during install (exit 1): it printed no error code Trimates could read');
