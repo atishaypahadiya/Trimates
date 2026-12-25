@@ -3,6 +3,7 @@
 // silent, each of them something the code shows, with the place it rests on.
 // What is passed over with none of them is named as not judged.
 
+import { leftOver } from './left.js';
 import { settled } from './values.js';
 
 const all = new Map();
@@ -19,16 +20,22 @@ export function restsOn(e, depth = 0) {
   return e.file ? { file: e.file } : null;
 }
 
-// quiet(CHECK, { key: { says, breaks } }): says is the reason in words, breaks
-// how scripts/break-guards.js takes away what it rests on. A reason that rests
-// on there being nothing to report has none: { says, breaks: [] }.
-export function quiet(check, reasons) {
+// quiet(CHECK, { key: { says, ... } }, past): says is the reason in words. Each
+// has one more, so that none is taken on trust:
+//   breaks: [...]  how scripts/break-guards.js takes away what it rests on
+//   nothing: true  it rests on nothing having been found, so it is given only
+//                  where every call of the route was understood (left.js)
+//   unbroken: why  there is nothing to take away, and why that is so
+// past(r, e, i): which calls of a route the check need not mind. A reason given
+// over one of those is kept as excused.
+export function quiet(check, reasons, past = () => false) {
+  for (const [key, q] of Object.entries(reasons)) if (!q.breaks?.length && !q.nothing && !q.unbroken) throw new Error(`${check} never shows that ${key} holds: say how it is broken, that it rests on nothing, or why neither can be`);
   all.set(check, reasons);
-  return { check, on: (r, unknown) => new Silence(check, reasons, r, unknown) };
+  return { check, on: (r, unknown) => new Silence(check, reasons, r, unknown, past) };
 }
 
 class Silence {
-  constructor(check, reasons, r, unknown) { Object.assign(this, { check, reasons, r, unknown, kept: [], bare: [], now: null, said: false }); }
+  constructor(check, reasons, r, unknown, past) { Object.assign(this, { check, reasons, r, unknown, past, kept: [], bare: [], now: null, said: false }); }
 
   // Goes through what the check could report. A turn that ends in no answer,
   // by continue or by falling through, is kept as one with no reason.
@@ -46,11 +53,15 @@ class Silence {
   // key: one of the check's reasons, evidence: what in the code shows it.
   safe(key, evidence) {
     if (!Object.hasOwn(this.reasons, key)) throw new Error(`${this.check} has no reason to stay silent called ${key}`);
-    const at = restsOn(evidence) ?? (this.reasons[key].breaks.length ? null : { file: this.r.file, line: this.r.line });
+    const at = restsOn(evidence) ?? (this.reasons[key].breaks?.length ? null : { file: this.r.file, line: this.r.line });
     if (!at) return;
     this.settle();
-    if (!this.kept.some((k) => k.reason === key && k.at.file === at.file && k.at.line === at.line && k.at.from === at.from)) this.kept.push({ reason: key, at });
+    if (this.reasons[key].nothing && this.rest()) return;
+    if (!this.kept.some((k) => k.reason === key && k.at.file === at.file && k.at.line === at.line && k.at.from === at.from)) this.kept.push({ reason: key, at, ...(this.reasons[key].nothing && leftOver(this.r.trace) ? { excused: true } : {}) });
   }
+
+  // Says what the route does that no check looked at. True where there was any.
+  rest() { const why = leftOver(this.r.trace, (e, i) => this.past(this.r, e, i)); if (why) this.unsure(why); return !!why; }
 
   // Why nothing can be said of the route where nothing was, or null.
   missing() {

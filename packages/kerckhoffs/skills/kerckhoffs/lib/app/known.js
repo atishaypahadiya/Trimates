@@ -102,6 +102,9 @@ export function specOf(v) {
   return null;
 }
 
+// Who takes the money. What is asked of them changes no row of the app.
+export const PAYMENTS = /stripe|paypal|razorpay|paystack|mollie|adyen|square|lemonsqueezy|paddle|mercadopago|coinbase|flutterwave|polar|cashfree|braintree|xendit|midtrans/i;
+
 // Packages that reach nothing a rule here asks about.
 export const HARMLESS = /^(?:pino(?:-.*)?|winston|consola|debug|chalk|dayjs|date-fns(?:\/.*)?|luxon|moment|lodash(?:[-./].*)?|es-toolkit(?:\/.*)?|radash|remeda|ramda|nanoid(?:\/.*)?|uuid|ulid(?:x)?|@paralleldrive\/cuid2|ms|qs|mime(?:-types)?|escape-html|he|validator(?:\/.*)?|is-[\w-]+|zod(?:\/.*)?|valibot|superjson|clsx|@opentelemetry\/.*|@sentry\/.*|posthog-node|node:(?:path|util|url|os|perf_hooks|async_hooks|events|process|module|timers(?:\/promises)?)|path|util|url|os|events)$/;
 

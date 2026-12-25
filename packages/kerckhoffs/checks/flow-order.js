@@ -30,7 +30,7 @@ import { perFile } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
 import { judgeApps, unpushed, signedBy, signedOver, saysSigned, isCaller, writes as rowsWritten, authAt, adminAt, leaveAt, filters, place, find, dataOp, shownBy } from '../lib/app/judge.js';
 import { alts, chain, settled, isStr } from '../lib/app/values.js';
-import { specOf } from '../lib/app/known.js';
+import { PAYMENTS, specOf } from '../lib/app/known.js';
 import { columnsIn } from '../lib/app/columns.js';
 import { kept as quietOf, quiet } from '../lib/app/quiet.js';
 import { apps } from '../lib/app/index.js';
@@ -39,15 +39,15 @@ import { weigh } from '../lib/app/weigh.js';
 
 export const CHECK = 'flow-order';
 export const REASONS = quiet(CHECK, {
-  'writes-nothing': { says: 'it was followed to its end, and changes no kept row', breaks: [] },
-  'marks-nothing-paid': { says: 'no row it writes is marked as paid for or done', breaks: [] },
+  'writes-nothing': { says: 'it was followed to its end, and changes no kept row', nothing: true },
+  'marks-nothing-paid': { says: 'no row it writes is marked as paid for or done', nothing: true },
   'provider-said-so': { says: 'the payment provider signed it, or was asked, and said that this one is paid', breaks: ['drop', 'not-compared'] },
   'already-paid': { says: 'the row was found to be paid before', breaks: ['not-compared'] },
-  'put-back': { says: 'it puts back the state that it took the row out of itself', breaks: [] },
+  'put-back': { says: 'it puts back the state that it took the row out of itself', breaks: ['not-paid-before'] },
   'nothing-due': { says: 'the server\'s own total is nothing', breaks: ['not-compared'] },
   administrator: { says: 'only an administrator of everything gets here', breaks: ['drop', 'not-compared'] },
   'app-key': { says: 'only a program with the app\'s own key gets here', breaks: ['drop'] },
-});
+}, (r, e) => PAYMENTS.test(specOf(e.v) ?? ''));
 const DONE = /^(?:paid|succeeded|complete|completed|fulfilled|active)$/i;
 const DONE_SQL = /\b(?:status|payment_status|state)\s*=\s*'(?:paid|succeeded|complete|completed|fulfilled|active)'|\b(?:is_)?paid\s*=\s*true\b/i;
 const STATE_KEY = /^(?:status|paymentStatus|payment_status|state)$/;
@@ -184,7 +184,7 @@ function marksPaid(op, path, { back = false, loose = false, wide = loose } = {})
     // { payment: { update: { status: 'PAID' } } }
     || (depth < 4 && q.k === 'obj' && (PAYING.test(k) || /^(?:update|create|upsert|data)$/.test(k)) && state(q, depth + 1))
     || near && KEY.test(k) && isStr(q) && (SAID.test(q.v) || /^(?:approved|confirmed)$/i.test(q.v) && (/payment/i.test(k) || PAID_FOR.test(path))) || near && ACCESS.test(k) && (/paid/i.test(k) || RETURNS.test(path)) && q.k === 'c' && q.v === true
-    || (PAID_AT.test(k) && near && !(q.k === 'c' && !q.v)) || (PLAN_KEY.test(k) && near && RETURNS.test(path) && (isStr(q) && !/free|none|basic|trial|cancel|inactive/i.test(q.v) || q.k === 'c' && q.v === true)) || (FLAG_KEY.test(k) && q.k === 'c' && (q.v === true || q.v === 1))));
+    || (PAID_AT.test(k) && near && !(q.k === 'c' && !q.v)) || (PLAN_KEY.test(k) && near && (loose || RETURNS.test(path)) && (isStr(q) && !/free|none|basic|trial|cancel|inactive/i.test(q.v) || q.k === 'c' && q.v === true)) || (FLAG_KEY.test(k) && q.k === 'c' && (q.v === true || q.v === 1))));
   return op.rows.some((row) => state(row, 0));
 }
 
@@ -223,13 +223,25 @@ function saysPaid(f, sides) {
   if (['includes', 'has'].includes(f.v.name)) { const list = settled(f.v.recv ?? f.v); return !(list.k === 'arr' && list.items.some((i) => isStr(i) && !GOOD.test(i.v))); }
   return !/status|^state$|type$/i.test(f.v.name ?? '');
 }
+// Asked of the event itself: event.type === '...', payment.status.
+const told = (f) => (f.eq ?? [f.v]).some((q) => q && !!find(q, (w) => STATED.test(w.name ?? '') || STATED.test(w.src?.path?.at(-1) ?? ''), () => false));
+const saysOtherwise = (f) => f.t && !!f.eq?.some((q) => isStr(q) && /expired|fail|cancel|refund|dispute|unpaid|declin|void/i.test(q.v));
 // What the provider was asked, or what it signed, on the way to the write:
 // { ok }, { maybe }, or { lacks }.
 function confirmation(trace, facts, before, op) {
   let lacks = null;
   let unsure = null;
   for (const f of facts) {
-    if (signedBy(f)) { if (!elsewhere(f, op, facts)) return { ok: true, by: f }; lacks = 'what the provider signed does not name the order that is marked'; continue; }
+    if (signedBy(f)) {
+      if (elsewhere(f, op, facts)) { lacks = 'what the provider signed does not name the order that is marked'; continue; }
+      // A signature over one payment is made for it. One over a whole event says
+      // who sent it, and an expired checkout is signed as well.
+      const all = signedOver(f) ? [] : [...facts].filter((g) => g !== f && told(g));
+      if (signedOver(f) || all.some((g) => saysPaid(g, g.eq ?? [g.v]))) return { ok: true, by: f };
+      if (all.some(saysOtherwise)) { lacks = 'the event the provider signed says something else than that it is paid'; continue; }
+      unsure ??= all.length ? 'whether the event the provider signed says that it is paid could not be told' : 'the provider signed the event, and whether that says it is paid is not looked at';
+      continue;
+    }
     const sides = f.eq ?? (f.v ? [f.v] : []);
     // Nothing was due: if (order.total === 0).
     if (f.eq && f.t && f.eq.some((q) => q.k === 'c' && q.v === 0) && f.eq.some((q) => /total|amount|price|due|cost/i.test(q.name ?? '') && !/paid|received|captured|refund/i.test(q.name) && !find(q, (w) => ['body', 'query', 'param', 'header'].includes(w.src?.in), (w) => w.call && !w.pure))) return { ok: true, by: f, key: 'nothing-due' };

@@ -6,3 +6,4 @@ object-ownership m-checks-gone-through-once | DELETE /products/:id | the product
 object-ownership s-signed-document-id | POST /partner/documents | what was sent is still held against the seal made over the id, read from another place
 object-ownership s-letter-by-share-token | GET /shared/:id | the row is no longer read: the answer holds only what the same request sent
 object-ownership s-uw-unlock-attempts | POST /posts/:slug/unlock | the row is no longer read: the answer holds only what the same request sent
+unauthenticated-write s-some-boolean-then-bearer | DELETE /banners/:id | some() given an object back runs neither what follows nor the route, so nothing is deleted

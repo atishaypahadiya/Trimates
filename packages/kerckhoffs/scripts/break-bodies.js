@@ -9,6 +9,9 @@
 //   worse-choice  the list of what may be chosen holds what should not be in it
 //   sent-price    the price beside it is what the request says
 //   sent          who wrote it is what the request says
+//   under-another-name  how many, or what a role is called, is kept as a price or a role
+//   not-paid-before     what is put back was never paid for
+//   named-by-the-body   the query writes the columns the body names
 import { each, fromRequest, nameOf, refuses, without } from './break-queries.js';
 
 const isFn = (n) => /Function|Method/.test(n.type);
@@ -117,6 +120,30 @@ export const BODIES = {
     const from = fromRequest(way, text);
     const priced = from && all(way.at(-1), (q) => q.type === 'ObjectProperty' && !q.computed && /amount|price|total|cents|cost|fee/i.test(q.key.name ?? '') && q.value.type !== 'ObjectExpression');
     return priced?.length ? priced.map(({ n }) => [n.start, n.end, `${n.key.name}: Number(${from})`]) : null;
+  },
+  // { quantity: v } kept as a price, { name: v } as a role.
+  'under-another-name'(way) {
+    const out = all(way.at(-1), (q) => q.type === 'ObjectProperty' && !q.computed && /^quantity$|(?:title|label|name|description|text)$/i.test(q.key.name ?? '')).map(({ n }) => [n.start, n.shorthand ? n.start : n.key.end, `${n.key.name === 'quantity' ? 'price' : 'role'}${n.shorthand ? ': ' : ''}`]);
+    return out.length ? out : null;
+  },
+  'not-paid-before'(way, text) {
+    const out = all(way.at(-1), (q, up) => up.some((u) => u.type === 'ObjectProperty' && u.key.name === 'where') && (q.type === 'StringLiteral' || q.type === 'MemberExpression') && /(?:paid|completed?|confirmed)['"]?$/i.test(text.slice(q.start, q.end))).map(({ n }) => [n.start, n.end, "'pending'"]);
+    return out.length ? out : null;
+  },
+  'named-by-the-body'(way, text, file) {
+    const got = whole(way, text, file);
+    const wait = got?.waits ? waits(way) : [];
+    if (!got || !wait) return null;
+    for (const { n, up } of all(way.at(-1), (q) => /^(?:StringLiteral|TemplateLiteral)$/.test(q.type))) {
+      const sql = text.slice(n.start, n.end);
+      const m = /\bset\s+[\s\S]*?(?=\s+where\b|\s+returning\b|[`'"]$)/i.exec(sql) ?? /\(\s*\w+(?:\s*,\s*\w+)*\s*\)\s*(?:values\s*\([\s\S]*\)|select[\s\S]*)/i.exec(sql);
+      if (!m) continue;
+      const tag = up.at(-1)?.type === 'TaggedTemplateExpression' ? text.slice(up.at(-1).tag.start, up.at(-1).tag.end) : null;
+      const list = up.findLast((u) => u.type === 'CallExpression')?.arguments.find((q) => q.type === 'ArrayExpression');
+      if (tag) return [[n.start + m.index, n.start + m.index + m[0].length, `${/^set/i.test(m[0]) ? 'set ' : ''}\${${tag}(${got.said})}`], ...wait];
+      if (list) return [[n.start + m.index, n.start + m.index + m[0].length, 'SET ?'], [list.start + 1, list.start + 1, `${got.said}${list.elements.length ? ', ' : ''}`], ...wait];
+    }
+    return null;
   },
   sent(way, text) {
     const from = fromRequest(way, text);

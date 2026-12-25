@@ -7459,7 +7459,7 @@ app.delete('/posts/:id', async (c) => {
   return c.body(null, 204)
 })
 export default app
-@@ app h-uw-prisma7 | unauthenticated-write, not judged
+@@ app h-uw-prisma7 | unauthenticated-write, problem
 @@ file package.json
 {
   "name": "h-uw-prisma7",

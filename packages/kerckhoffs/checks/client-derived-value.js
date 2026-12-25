@@ -26,7 +26,7 @@ import { powerOf, teamOf } from '../lib/app/authority.js';
 import { columnsIn, declared, ofMongoose, plain as bare, randomlyFilled, tableName } from '../lib/app/columns.js';
 import { schemaOf } from '../lib/app/schema.js';
 import { alts, chain, isStr, keepEither, settled } from '../lib/app/values.js';
-import { specOf } from '../lib/app/known.js';
+import { PAYMENTS, specOf } from '../lib/app/known.js';
 import { kept as quietOf, quiet, restsOn } from '../lib/app/quiet.js';
 import { apps } from '../lib/app/index.js';
 import { checked } from '../lib/extension.js';
@@ -34,20 +34,21 @@ import { weigh } from '../lib/app/weigh.js';
 
 export const CHECK = 'client-derived-value';
 export const REASONS = quiet(CHECK, {
-  'writes-nothing': { says: 'it was followed to its end, and keeps nothing and pays nobody', breaks: [] },
-  'sends-no-such-field': { says: 'nothing the request sends is kept as a price, a state, a role or an owner', breaks: [] },
+  'writes-nothing': { says: 'it was followed to its end, and keeps nothing and pays nobody', nothing: true },
+  'sends-no-such-field': { says: 'nothing the request sends is kept as a price, a state, a role or an owner', nothing: true },
   'harmless-choices': { says: 'every value the field may hold was read, and none gives anything', breaks: ['worse-choice', 'raw-body', 'not-compared'] },
   'held-to-server-value': { says: 'the field was compared with what the server knows', breaks: ['drop', 'not-compared'] },
   'no-more-than-is-there': { says: 'what is taken is held to what a row says is left', breaks: ['drop', 'left-out', 'not-compared'] },
   'priced-by-look-up': { says: 'what it costs is looked up by it', breaks: ['sent-price'] },
-  'quantity-only': { says: 'it says how many, and not at what price', breaks: [], other: 'input-bounds' },
-  'name-of-a-role': { says: 'it names a row of the table of roles', breaks: [] },
+  'quantity-only': { says: 'it says how many, and not at what price', breaks: ['under-another-name'], other: 'input-bounds' },
+  'name-of-a-role': { says: 'it names a row of the table of roles', breaks: ['under-another-name'] },
   'caller-written-beside': { says: 'who really wrote it is kept in the same row', breaks: ['sent'] },
   'who-may-say-so': { says: 'only an administrator, or who runs the team that is written to, may send it', breaks: ['drop', 'not-compared'] },
   'proved-secret': { says: 'a secret of the user it names was proved first', breaks: ['drop', 'not-compared'] },
   'signed-over': { says: 'who sent it signed it', breaks: ['drop'] },
-  'bought-from-provider': { says: 'it is what is asked of the payment provider, and the provider is paid for it', breaks: [] },
-});
+  'bought-from-provider': { says: 'it is what is asked of the payment provider, and the provider is paid for it', breaks: ['raw-body'] },
+  // What the provider is sent is looked at below, with what is written.
+}, (r, e) => PAYMENTS.test(specOf(e.v) ?? ''));
 const DERIVED = /^(?:total|total_?cents|totalCents|amount|amount_?cents|amountCents|price|unit_?price|unitPrice|price_?cents|priceCents|subtotal|cost|discount|role|roles|is_?admin|isAdmin|owner_?id|ownerId|user_?id|userId|status|payment_?status|paymentStatus|paid|is_?paid|isPaid|balance|credits|score|plan|tier)$/i;
 const WRITES = /^(?:insert|insertOne|insertMany|update|updateOne|updateMany|upsert|create|createMany|save|findByIdAndUpdate|findOneAndUpdate|set)$/;
 const WRITE_SQL = /^\s*(?:with\b[\s\S]*?\b)?(?:insert|update|upsert|merge)\b/i;
@@ -94,7 +95,8 @@ const PAYING = /booking|reservation|rental|order|payment|checkout|invoice|purcha
 const THEIRS = /donat|(?:^|[^a-z])tips?(?:$|[^a-z])|pledge|gift|(?:^|[^a-z])bids?(?:$|[^a-z])|offer|expense|budget|estimate|quote|goal|invoice|top-?up|deposit|withdraw/i;
 const TO_PAY = /\/(?:pay|checkout|charge|purchase)(?:\/|$)/i;
 const PROVIDER = /stripe|paypal|razorpay|paystack|mollie|adyen|square|lemonsqueezy|paddle|mercadopago|coinbase|cashfree|flutterwave|polar|braintree|xendit|midtrans/i;
-const FLOW = /^(?:status|payment_?status|score|plan|tier|paid|is_?paid)$/i;
+// isPremium, subscriptionStatus: what an account has paid for, said another way.
+const FLOW = /^(?:status|payment_?status|score|plan|tier|paid|is_?paid|(?:is_?|has_?)?(?:premium|pro|vip|subscribed|lifetime)(?:_?(?:user|member|access|until|status|tier|since|expires_?at))?|(?:subscription|membership|premium)_?(?:status|state|plan|tier|level|type|until|ends_?at|expires_?at))$/i;
 const OWNERS = /^(?:owner_?id|user_?id)$/i;
 // Whoever wrote it, where it is something a person writes: a book has an
 // author too, and it is not the caller.
@@ -105,7 +107,7 @@ const ROLE = /^(?:is_?)?(?:admin|super_?user|super_?admin|staff|moderator)$/i;
 // the token reader uses, since here the value is known to reach the write.
 const CENTS = /^fare(?:_?cents)?$|^\w*(?:price|total|amount|discount|balance|credits|cost)_?(?:in)?_?(?:cents|paise|pence|kobo|minor)$|^(?:shipping|delivery|service)_?(?:fee|cost|price)$|^tax(?:_?amount)?$|^\w*discount_?(?:percent(?:age)?|pct|rate|amount|value)$/i;
 const ROLES = /^(?:(?:user|account|member)_?)?roles?$/i;
-const named = (f) => WRITERS.test(f) || CENTS.test(f) || ROLES.test(f) || DERIVED.test(f) || ROLE.test(f) || /^\w*(?:Price|Total|Amount|Discount|Balance|Credits|Cost)(?:Cents)?$|^\w+_(?:price|total|amount|discount|balance|credits|cost)(?:_cents)?$/.test(f);
+const named = (f) => WRITERS.test(f) || CENTS.test(f) || ROLES.test(f) || DERIVED.test(f) || FLOW.test(f) || ROLE.test(f) || /^\w*(?:Price|Total|Amount|Discount|Balance|Credits|Cost)(?:Cents)?$|^\w+_(?:price|total|amount|discount|balance|credits|cost)(?:_cents)?$/.test(f);
 const ordinary = (s) => s?.type === 'choice' && !!s.values?.length && s.values.every((v) => isStr(v) && !/admin|owner|staff|moderator|root|super/i.test(v.v));
 // Something that is paid for, or that a payment makes so.
 const BOUGHT = /^(?:pro|premium|enterprise|business|plus|team|paid|gold|platinum|ultimate|unlimited|completed?|succeeded|fulfilled|refunded)$/i;
@@ -141,7 +143,7 @@ function membersOf(v) {
 // The fields named for a value only the server may set, among what a write
 // is given: a price where something is paid for, an owner who is not the
 // caller, a role. A status or a plan is a payment's only near a payment.
-function derivedIn(value, e, paying, about, here, keeps) {
+function derivedIn(value, e, paying, about, here, keeps, charged) {
   const out = [];
   // Why a field that is one of them was left out.
   out.safe = [];
@@ -204,7 +206,12 @@ function derivedIn(value, e, paying, about, here, keeps) {
     if (/^(?:score|status)$/i.test(field) && decides(field, e, schema, about, v)) { out.push({ v, field }); return; }
     if (/^permissions$/i.test(field) && /\s\w*(?:user|member|account|profile)s?\b/.test(about) && !ordinary(schemaOf(schema?.of)) && !ownerAt(e.facts, here)) { out.push({ v, field, elsewhere: elsewhere || ownerAt(e.facts) }); return; }
     // { plan, amount: PLANS[plan].price }: what it costs is looked up by it.
-    if (/^(?:plan|tier)$/i.test(field) && row.k === 'obj' && [...row.props].some(([k, w]) => /amount|price|total|cents|cost|fee/i.test(k) && k !== field && !w.src && !!find(settled(w), (q) => near(q, v), () => false))) return safe('priced-by-look-up', e);
+    // Nobody pays it for that, unless a provider is asked to take it here, or
+    // what is kept is a bill that is still open.
+    if (/^(?:plan|tier)$/i.test(field) && row.k === 'obj' && find(row, (o) => o.k === 'obj' && [...o.props].some(([k, w]) => /amount|price|total|cents|cost|fee/i.test(k) && k !== field && !w.src && !!find(settled(w), (q) => near(q, v), () => false)), (w) => w.k === 'x')) {
+      if (charged || [...row.props].some(([k, w]) => /status|state/i.test(k) && isStr(settled(w)) && /^(?:draft|new|open|pending|requested|waiting|unpaid|due|incomplete)$/i.test(settled(w).v))) return safe('priced-by-look-up', e);
+      onTrust(`whether anybody is charged for the ${field} it writes`);
+    }
     if (!named(field)) return;
     const held = compared(v, field);
     if (held === 'ok') { const f = [...e.facts].find((q) => asked(q, v, field) === 'ok'); return safe(/^[<>]=?$/.test(f.v?.op ?? '') && !within(f, v) ? 'no-more-than-is-there' : f.eq && !f.eq.every((q) => q.k === 'c' || near(q, v)) || f.v?.op && f.v.op !== 'in' ? 'held-to-server-value' : 'harmless-choices', f); }
@@ -258,7 +265,7 @@ function derivedIn(value, e, paying, about, here, keeps) {
     if (w.src?.in === 'cookie' && w.src.path.length > 1 && !w.verified && MONEY.test(w.src.path.at(-1))) take(w, w.src.path.at(-1), null);
     if (!['body', 'query', 'param'].includes(w.src?.in)) return false;
     const field = w.src.path.at(-1);
-    if (w.src.in !== 'body' && !(field && (/^roles?$/i.test(field) || ROLE.test(field) || MONEY.test(field) || /^(?:plan|tier)$/i.test(field)))) return false;
+    if (w.src.in !== 'body' && !(field && (/^roles?$/i.test(field) || ROLE.test(field) || MONEY.test(field) || /^(?:plan|tier)$/i.test(field) || dataOp(e.v) && (OWNERS.test(field) || FLOW.test(field) || WRITERS.test(field))))) return false;
     // { userId, ...body }: whether the body may bring one is its schema's to say.
     const unread = w.src.valid && w.schema && !w.schema.type && settled(value).k === 'obj' && settled(value).spread.some((s) => { const q = settled(s); return q.src?.valid && q.src.in === w.src.in && !q.src.path.length; });
     if (field && unread) { const n = out.length; take(w, field, w.schema); for (const o of out.slice(n)) o.unread = true; return false; }
@@ -435,7 +442,7 @@ function judge(r, report, on, columnsOf, random) {
     const theirs = signed.some((over) => !over) ? ['signed-over', [...e.facts].find((f) => signedBy(f) && !signedOver(f))] : runs && !here.guessed ? ['who-may-say-so', [...e.facts].find((f) => adminAt([f]))] : null;
     const about = unpushed(`${r.path} ${op?.table ?? ''} ${pays ? words(e.v.args ?? []) : ''}`, op).replace(UNPAID, '').trim();
     const paying = pays || PAYING.test(unpushed(`${r.path} ${op.table ?? ''} ${op.call === 'rpc' ? words(op.given) : ''}`, op).replace(UNPAID, ''));
-    const each = (pays ? chain(e.v).flatMap((l) => l.args ?? []) : op.rows).map((v) => derivedIn(v, e, paying, about, here, keeps));
+    const each = (pays ? chain(e.v).flatMap((l) => l.args ?? []) : op.rows).map((v) => derivedIn(v, e, paying, about, here, keeps, kept.some((o) => o.pays)));
     if (theirs && each.some((q) => q.length)) { on.safe(...theirs); continue; }
     const all = each.flat().filter((q) => !theirs && !signed.some((over) => over?.has(`${q.v.src?.in}:${[...q.v.src?.path ?? []].join('.')}`)));
     const found = all.filter((q) => !q.trust);

@@ -22,6 +22,8 @@ function jsonc(text) {
 
 const ASIDE = /(?:^|\/)(?:examples?|fixtures?|templates?|demos?|samples?|playgrounds?|__tests__|tests?|e2e)\//;
 
+// prisma generate writes the client here, and it is rarely committed.
+const GENERATED = /(?:^|\/)generated\/(?:prisma|client|prisma-client)(?:\/(?:client|index|edge))?(?:\.js|\.ts)?$|(?:^|\/)prisma\/generated(?:\/(?:prisma|client|index))*(?:\.js|\.ts)?$/;
 export class Modules {
   constructor(root) {
     this.root = root;
@@ -121,7 +123,7 @@ export class Modules {
     const dir = posix.dirname(from);
     if (spec.startsWith('.') || spec.startsWith('/')) {
       const file = this.file(spec.startsWith('/') ? spec.slice(1) : posix.join(dir, spec));
-      return file ? { file } : { missing: spec };
+      return file ? { file } : GENERATED.test(spec) ? { ext: '@prisma/client' } : { missing: spec };
     }
     if (spec.startsWith('#')) {
       const manifest = this.up(dir, 'package.json');

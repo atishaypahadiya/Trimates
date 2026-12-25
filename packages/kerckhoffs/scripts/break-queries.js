@@ -3,11 +3,11 @@
 //
 //   unscoped          the condition on whose the row is is left out
 //   asked-of-request  it is held to what the request says
-//   as-the-service    the database is asked with the app's own key
+//   as-the-service    the database is asked with the app's own key, or for anyone signed in
 //   not-compared      the row is read, and never held against who asks
 //   compared-with-request  it is held against what the request says
 //   shared-column     both sides are read by a column many rows have in common
-//   guessable         what was filled at random is counted, or given
+//   guessable         what was filled at random is counted, or the time of day
 //   give-owner        the table gets a column that says whose a row is
 const PERSON = /user|owner|author|account|customer|created_?by|seller|host|follower|recipient|sender|by$/i;
 const WHOSE = /member|sub(?:ject)?$|org|team|tenant|workspace|company|crew/i;
@@ -137,7 +137,7 @@ function lets({ n, way }) {
 export const QUERIES = {
   'as-the-service'(way, text) {
     const out = [];
-    each(way[0], (n) => { if (n.type === 'CallExpression' && nameOf(n.callee) === 'createClient' && n.arguments.length > 2) out.push([n.arguments[1].end, n.arguments[2].end, '']); });
+    each(way[0], (n) => { if (n.type === 'CallExpression' && nameOf(n.callee) === 'createClient' && n.arguments.length > 2) out.push([n.arguments[1].start, n.arguments[2].end, 'process.env.SUPABASE_SERVICE_ROLE_KEY']); });
     each(way.at(-1), (n) => { if (n.type === 'CallExpression' && /^\$?withAuth$/.test(nameOf(n.callee)) && n.callee.object) out.push([n.callee.object.end, n.end, '']); });
     for (const m of text.matchAll(/=\s*auth\.uid\(\)/g)) out.push([m.index, m.index + m[0].length, 'IS NOT NULL']);
     return out.length ? out : null;
@@ -174,7 +174,8 @@ export const QUERIES = {
     const [from, to] = way.length ? [way.at(-1).start, way.at(-1).end] : lineAt(text, at.line);
     const said = text.slice(from, to);
     const m = said.match(RANDOM);
-    if (m) return [[from + m.index, from + m.index + m[0].length, '']];
+    // Counted up, or the time of day: the next one is known from the last.
+    if (m) return [[from + m.index, from + m.index + m[0].length, m[0].startsWith('.') ? '.$defaultFn(() => String(Date.now()))' : m[0].startsWith('@') ? '@default(autoincrement())' : "default nextval('ids')"]];
     return way.length && way.at(-1).type === 'CallExpression' && !/\.(?:primaryKey|notNull|unique)\(/.test(said) ? [[from, to, "String(Date.now())"]] : null;
   },
   'give-owner'(way, text, file, at) {

@@ -15,6 +15,7 @@
 // A body passed through a schema first is what the schema allows, and not
 // reported (lib/body.js).
 
+import { PAYMENTS, specOf } from '../lib/app/known.js';
 import { notReadFindings } from '../lib/route-frameworks.js';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -35,16 +36,16 @@ import { weigh } from '../lib/app/weigh.js';
 
 export const CHECK = 'mass-assignment';
 export const REASONS = quiet(CHECK, {
-  'writes-nothing': { says: 'it was followed to its end, and changes no kept row', breaks: [] },
+  'writes-nothing': { says: 'it was followed to its end, and changes no kept row', nothing: true },
   'names-its-fields': { says: 'each field of the row is named where it is written', breaks: ['whole-body'] },
-  'sets-no-fields': { says: 'it is given no row: it only takes rows away', breaks: [] },
-  'named-in-sql': { says: 'the query itself names the columns it writes', breaks: [] },
+  'sets-no-fields': { says: 'it is given no row: it only takes rows away', nothing: true },
+  'named-in-sql': { says: 'the query itself names the columns it writes', breaks: ['named-by-the-body'] },
   'holds-no-body': { says: 'what it writes was followed, and the body the request sends is not it', breaks: ['whole-body'] },
   'fields-listed': { says: 'the write takes only the fields in a list', breaks: ['left-out'] },
   'schema-names-the-fields': { says: 'the body went through a schema that lets nothing by but what it names', breaks: ['raw-body', 'loosened'] },
   'keys-held-to-a-list': { says: 'each key was looked for in a list of the app\'s own', breaks: ['any-key'] },
-  'one-value': { says: 'what was sent is kept as one value, and names no column', breaks: [] },
-});
+  'one-value': { says: 'what was sent is kept as one value, and names no column', breaks: ['whole-body'] },
+}, (r, e) => PAYMENTS.test(specOf(e.v) ?? ''));
 const WRITES = /^(?:insert|insertOne|insertMany|update|updateOne|updateMany|upsert|create|createMany|save|findByIdAndUpdate|findOneAndUpdate|bulkCreate|build|merge)$/;
 const CLIENT = /\.(?:vue|svelte)$/;
 
@@ -98,11 +99,13 @@ function fromKeys(s, facts) {
   if (from && (from.schema && !lets(from.schema) || [...facts, ...s.facts ?? []].some((f) => f.is === 'kept' && f.of === from && !lets(f.schema)))) return null;
   return from && !listedKey(key, [...facts, ...s.facts ?? []]) ? { hit: true, path: [] } : null;
 }
+// hset(key, row) and not hset(key, field, value).
+const fieldsGiven = (trace, v) => trace.events.some((e) => e.type === 'call' && /^hm?set$/.test(e.v.name ?? '') && e.v.args?.length === 2 && settled(e.v.args[1]) === v);
 // Rows a Prisma write keeps inside a row.
 const NESTED = /^(?:create|createMany|update|upsert|connectOrCreate|updateMany)$/;
 // What a row given to a write holds of the request, whole: { hit } naming
 // how, { why } when that could not be told, or null.
-function wholeRow(row, op, trace, facts, depth = 0, seen = new Set(), why = []) {
+function wholeRow(row, op, trace, facts, depth = 0, seen = new Set(), why = [], spread = false) {
   for (const { v } of alts(settled(row))) {
     if (seen.has(v)) continue;
     seen.add(v);
@@ -111,7 +114,7 @@ function wholeRow(row, op, trace, facts, depth = 0, seen = new Set(), why = []) 
       for (const s of v.spread) {
         // for (const key in body) row[key] = body[key]
         if (s.computed) { const got = fromKeys(s, facts); if (got) return got; why.push(['keys-held-to-a-list', [...facts, ...s.facts ?? []].find((f) => listedKey(s.deps[0], [f])) ?? s]); continue; }
-        const r = wholeRow(s, op, trace, facts, depth + 1, seen, why);
+        const r = wholeRow(s, op, trace, facts, depth + 1, seen, why, true);
         if (r) return r;
       }
       if (depth < 8 && !op.sql) for (const w of v.props.values()) { const o = settled(w); if (o.k === 'obj') for (const [k, q] of o.props) if (NESTED.test(k)) { const inner = settled(q); const r = wholeRow(inner.k === 'obj' && inner.props.has('data') ? inner.props.get('data') : q, op, trace, facts, depth + 1, seen, why); if (r) return r; } }
@@ -129,11 +132,15 @@ function wholeRow(row, op, trace, facts, depth = 0, seen = new Set(), why = []) 
       if (v.call && (v.args ?? []).some((a) => settled(a).props?.get('excludeExtraneousValues')?.v === true)) { why.push(['schema-names-the-fields', v]); continue; }
       // produce(user, (draft) => { Object.assign(draft, body); })
       if (v.call && v.name === 'produce' && trace.events.some((e) => e.type === 'call' && e.v.name === 'assign' && !e.v.args?.[0]?.src && (e.v.args ?? []).slice(1).some((a) => isWhole(settled(a)) && !settled(a).schema))) return { hit: true, path: [] };
-      if (v.call && !v.pure && !dataOp(v)) { const all = (v.args ?? []).map((a) => settled(a)).find((a) => a.k === 'x' && isWhole(a) && !a.schema); if (all && KEEPS_ALL.test(v.name ?? '')) return { hit: true, path: [] }; if (all) return { why: `what ${v.name ?? 'a call'}() keeps of the request's fields could not be told` }; }
+      if (v.call && !v.pure && !dataOp(v)) { const all = (v.args ?? []).map((a) => settled(a)).find((a) => a.k === 'x' && isWhole(a) && !a.schema); if (all && KEEPS_ALL.test(v.name ?? '')) return { hit: true, path: [] }; if (all) return { why: `what ${v.name ?? 'a call'}() keeps of the request's fields could not be told` };
+        // snakecaseKeys({ ...body, updatedBy }), snakecaseKeys(body.profile): a row in, a row out.
+        if (depth < 8) for (const a of v.args ?? []) if (!isStr(settled(a)) && wholeRow(a, op, trace, facts, depth + 1, new Set(seen), [])) return { why: `what ${v.name ?? 'a call'}() keeps of the request's fields could not be told` }; }
       continue;
     }
     if (!isBody(v)) continue;
-    if (v.src.path.length && (op.keyed || v.src.key || op.sql)) { why.push(['one-value', v]); continue; }
+    // hset(key, body.profile), { ...user, ...body.profile }: each of its keys is a field.
+    const fields = spread || /^hm?set$/.test(op.verb) && op.keyed && !!op.given && fieldsGiven(trace, v);
+    if (v.src.path.length && !fields && (op.keyed || v.src.key || op.sql)) { why.push(['one-value', v]); continue; }
     const dropped = trace.events.find((e) => e.type === 'drop' && e.on === v && listedKey(e.key, e.facts, false));
     if (dropped) { why.push(['keys-held-to-a-list', [...dropped.facts].find((f) => listedKey(dropped.key, [f], false))]); continue; }
     const held = [...facts].find((f) => f.v?.k === 'x' && f.t && ['includes', 'has'].includes(f.v.name) && !(f.v.recv && find(f.v.recv, (w) => !!w.src)) && (f.v.args ?? []).some((a) => a.name === 'key' && (a.deps ?? []).includes(v)));
