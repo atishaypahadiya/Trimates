@@ -152,7 +152,7 @@ export class Web {
       return k === 'get' || k === 'getAll' ? nat(k, (e, [n]) => this.input(req ?? (this.current ??= {}), 'query', [isStr(n) ? n.v : '*'])) : null;
     }
     if (o.made && o.glob !== true && /^(?:URLSearchParams|FormData)$/.test(o.name ?? '') && (k === 'append' || k === 'set')) return nat(k, (e, [name, v]) => { if (e.trace && name && v) e.field(o, 'args', [...o.args, obj([[isStr(name) ? name.v : '*', v]])]); return UNDEF; });
-    if (o.url && k === 'pathname' && this.pathname && !this.ownPath && o.args?.length === 1 && o.args[0].src?.in === 'url') return { ...this.pathname, id: undefined, coded: !this.decoded };
+    if (o.url && k === 'pathname' && this.pathname && !this.ownPath && o.args?.length === 1 && o.args[0].src?.in === 'url') return { ...this.pathname, id: undefined, coded: !this.decoded, asSent: true };
     // The router was told to read the path its own way.
     if (o.url && k === 'pathname' && this.pathname && this.ownPath && o.args?.[0]?.src?.in === 'url') return x({ name: 'pathname', path: true, always: true });
     if (o.url && ['pathname', 'href', 'search', 'host', 'hostname', 'origin', 'protocol', 'port'].includes(k) && o.args?.length === 1 && o.args[0].src?.in === 'url') return x({ name: k, src: { in: ['host', 'hostname', 'origin', 'protocol', 'port'].includes(k) ? 'host' : 'url', path: [k] }, always: true });
