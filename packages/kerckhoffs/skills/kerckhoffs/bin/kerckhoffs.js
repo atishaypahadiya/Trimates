@@ -446,6 +446,8 @@ if (process.argv[1] && invoked()) {
   let r;
   try { r = liveDb ? await scanLiveDb(dir, { liveUrl }) : hasLive ? await scanLive(dir, liveUrl) : scan(dir); } catch (e) { internal(e, 'the scan'); }
   try { write(path, r); } catch (e) { internal(e, `writing the report to ${relative(process.cwd(), path) || path}`); }
+  // Piped into head: it closes early, and the report is already on disk.
+  process.stdout.on('error', (e) => (e.code === 'EPIPE' ? process.exit(exitCode(r)) : internal(e, 'writing the output')));
   for (const f of r.findings) {
     const loc = f.where.locations?.[0];
     console.log(`${f.severity.padEnd(7)} ${f.check}  ${loc ? `${loc.file}:${loc.line ?? ''}` : ''}  ${f.message}`);
@@ -458,5 +460,6 @@ if (process.argv[1] && invoked()) {
   const { partly = 0, short = [] } = r.kerckhoffs?.scope ?? {};
   if (partly) console.log(`\nRead in part, so something there may have been missed:\n${short.map((n) => `  ${n}`).join('\n')}\n`);
   console.log(`${r.status}${partly ? `, ${partly} place${partly === 1 ? '' : 's'} read in part` : ''}: ${r.findings.length} finding(s)${info ? `, ${info} of them info, which do not fail the run` : ''}${unverified ? `; ${unverified} can't be verified, a policy condition Kerckhoffs can't evaluate` : ''}${skipped ? `; ${skipped} binary file(s) skipped, named in the report` : ''}${r.reason ? ` (${r.reason})` : ''}. Report: ${relative(process.cwd(), path)}`);
-  process.exit(exitCode(r));
+  // A pipe on macOS is written later, and exit() drops what still waits.
+  process.stdout.write('', () => process.exit(exitCode(r)));
 }
