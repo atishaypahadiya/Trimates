@@ -1937,3 +1937,85 @@ const marks = z.object({ points: z.array(z.object({ x: z.number(), y: z.number()
 const app = new Hono()
 app.post('/outline', zValidator('json', marks), (c) => c.json({ corners: c.req.valid('json').points.length }))
 export default app
+@@ app kysely-rests-a-kiln-of-its-own-in-a-transaction | silent, object-ownership, read
+@@ file package.json
+{"name": "kysely-rests-a-kiln-of-its-own-in-a-transaction", "type": "module", "dependencies": {"hono": "4.13.28", "kysely": "0.27.4", "pg": "8.13.0"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { mkdir } from 'node:fs/promises'
+import { Kysely, PostgresDialect } from 'kysely'
+import { Pool } from 'pg'
+const db = new Kysely<any>({ dialect: new PostgresDialect({ pool: new Pool({ connectionString: process.env.DATABASE_URL }) }) })
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.get('/kilns', async (c) => c.json(await db.selectFrom('kilns').select(['id', 'name']).where('ownerId', '=', c.get('jwtPayload').sub).limit(50).execute()))
+app.post('/kilns/:id/rest', async (c) => {
+  const me = c.get('jwtPayload').sub
+  await db.transaction().execute(async (trx) => {
+    await trx.updateTable('kilns').set({ resting: true }).where('id', '=', c.req.param('id')).where('ownerId', '=', me).execute()
+  })
+  return c.json({ ok: true })
+})
+export default app
+@@ app kysely-rests-any-kiln-in-a-transaction | object-ownership
+@@ file package.json
+{"name": "kysely-rests-any-kiln-in-a-transaction", "type": "module", "dependencies": {"hono": "4.13.28", "kysely": "0.27.4", "pg": "8.13.0"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { mkdir } from 'node:fs/promises'
+import { Kysely, PostgresDialect } from 'kysely'
+import { Pool } from 'pg'
+const db = new Kysely<any>({ dialect: new PostgresDialect({ pool: new Pool({ connectionString: process.env.DATABASE_URL }) }) })
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.get('/kilns', async (c) => c.json(await db.selectFrom('kilns').select(['id', 'name']).where('ownerId', '=', c.get('jwtPayload').sub).limit(50).execute()))
+app.post('/kilns/:id/rest', async (c) => {
+  const me = c.get('jwtPayload').sub
+  await db.transaction().execute(async (trx) => {
+    await trx.updateTable('kilns').set({ resting: true }).where('id', '=', c.req.param('id')).execute()
+  })
+  return c.json({ ok: true })
+})
+export default app
+@@ app makes-a-folder-and-rests-its-own-kiln | silent, object-ownership, read
+@@ file package.json
+{"name": "makes-a-folder-and-rests-its-own-kiln", "type": "module", "dependencies": {"hono": "4.13.28", "kysely": "0.27.4", "pg": "8.13.0"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { mkdir } from 'node:fs/promises'
+import { Kysely, PostgresDialect } from 'kysely'
+import { Pool } from 'pg'
+const db = new Kysely<any>({ dialect: new PostgresDialect({ pool: new Pool({ connectionString: process.env.DATABASE_URL }) }) })
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.get('/kilns', async (c) => c.json(await db.selectFrom('kilns').select(['id', 'name']).where('ownerId', '=', c.get('jwtPayload').sub).limit(50).execute()))
+app.post('/kilns/:id/rest', async (c) => {
+  const me = c.get('jwtPayload').sub
+  await mkdir(`/srv/kilns/${encodeURIComponent(c.req.param('id'))}`, { recursive: true })
+  await db.updateTable('kilns').set({ resting: true }).where('id', '=', c.req.param('id')).where('ownerId', '=', me).execute()
+  return c.json({ ok: true })
+})
+export default app
+@@ app makes-a-folder-and-rests-any-kiln | object-ownership
+@@ file package.json
+{"name": "makes-a-folder-and-rests-any-kiln", "type": "module", "dependencies": {"hono": "4.13.28", "kysely": "0.27.4", "pg": "8.13.0"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { mkdir } from 'node:fs/promises'
+import { Kysely, PostgresDialect } from 'kysely'
+import { Pool } from 'pg'
+const db = new Kysely<any>({ dialect: new PostgresDialect({ pool: new Pool({ connectionString: process.env.DATABASE_URL }) }) })
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.get('/kilns', async (c) => c.json(await db.selectFrom('kilns').select(['id', 'name']).where('ownerId', '=', c.get('jwtPayload').sub).limit(50).execute()))
+app.post('/kilns/:id/rest', async (c) => {
+  const me = c.get('jwtPayload').sub
+  await mkdir(`/srv/kilns/${encodeURIComponent(c.req.param('id'))}`, { recursive: true })
+  await db.updateTable('kilns').set({ resting: true }).where('id', '=', c.req.param('id')).execute()
+  return c.json({ ok: true })
+})
+export default app

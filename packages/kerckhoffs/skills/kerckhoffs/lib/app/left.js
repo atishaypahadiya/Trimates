@@ -87,6 +87,8 @@ export function unread(e, asks) {
   // rm('/data/uploads'), client.flushAll(): nothing of the request in it, and a change all the same.
   if (ofBinding(v)) return asks ? (says(v) ? `what ${nameOf(v)}() of ${chain(v)[1].name} does with what it is sent (${e.file}:${e.line}) is up to who takes it` : null) : ASKS.test(v.name ?? '') && v.name !== 'fetch' ? null : `what ${nameOf(v)}() of ${chain(v)[1].name} does (${e.file}:${e.line}) is up to who takes it`;
   if (ofRuntime(v) && !asks) return `what ${chain(v).map((l) => l.name).join('.')}() changes on the machine it runs on (${e.file}:${e.line}) is not known here`;
+  // db.transaction().execute(fn): nothing happens before execute(), whose body is followed.
+  if (/^kysely(?:$|\/)/.test(spec ?? '') && (v.name === 'transaction' && !v.args?.length || v.name === 'execute' && v.recv?.name === 'transaction' && settled(v.args?.[0] ?? UNDEF).k === 'fn')) return null;
   // pool.query('CALL close_account($1)'), or a text that is put together out of sight.
   if (DB.test(spec ?? '') && RUNS_SQL.test(v.name ?? '') && !!v.args?.length && !asks) { const text = sqlOf(v.args[0]); return text !== null && HOUSE.test(text) ? null : `what the query at ${e.file}:${e.line} does could not be read`; }
   if (DB.test(spec ?? '') && CONNECTION.test(v.name ?? '') && !says(v)) return null;
@@ -95,6 +97,8 @@ export function unread(e, asks) {
   if (/^(?:node:)?net$/.test(spec ?? '') && v.name === 'address') return null;
   // Its body was run where it was called.
   if (v.atOnce) return null;
+  // A folder with nothing in it is no record.
+  if (/^(?:(?:node:)?fs(?:\/promises)?|fs-extra)$/.test(spec ?? '') && /^mk(?:dirp?|dtemp)(?:Sync)?$/.test(v.name ?? '')) return null;
   // How long what is kept under a key stays there.
   if (/^(?:ioredis|redis)$/.test(spec ?? '') && /^p?expire$/i.test(v.name ?? '') && !!v.args?.[1] && !holdsSent(v.args[1])) return null;
   // s3.send(new GetObjectCommand(...)), and the name says that it reads.
