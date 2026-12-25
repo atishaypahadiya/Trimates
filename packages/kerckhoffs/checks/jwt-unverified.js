@@ -3,9 +3,9 @@
 // claims are whatever the client wrote.
 //
 // Reported, in JavaScript that handles requests (it registers routes, or
-// reads req.headers or request.headers.get('authorization')):
+// reads req.headers, request.headers.get('authorization') or c.req.header()):
 //   - a decode: jwt.decode(t) (jsonwebtoken), jwtDecode(t) or jwt_decode(t)
-//     (jwt-decode), decodeJwt(t) (jose), or the payload parsed by hand
+//     (jwt-decode), decodeJwt(t) (jose), decode(t) (hono/jwt), or the payload parsed by hand
 //     (JSON.parse of atob or Buffer.from of t.split('.')[1]), when no
 //     verify call in the file (verify, jwtVerify, verifyIdToken,
 //     verifyJwt, verifyToken) is given the same token;
@@ -39,15 +39,24 @@ function firstArg(tokens, open) {
   return tokens.slice(a[0], a[1] + 1).find((t) => t.type === 'name')?.value ?? null;
 }
 
+// import { decode as read } from 'hono/jwt': the name it goes by, or null.
+function honos(tokens) {
+  const from = tokens.findIndex((t, i) => t.type === 'str' && /^hono\/(?:utils\/)?jwt(?:\/jwt)?$/.test(t.value) && isName(tokens[i - 1], 'from'));
+  if (from < 0) return null;
+  for (let i = from - 1; i >= 0 && !isName(tokens[i], 'import'); i--) if (isName(tokens[i], 'decode')) return isName(tokens[i + 1], 'as') ? tokens[i + 2].value : 'decode';
+  return null;
+}
+
 // Decodes in a file: { at, line, column, kind, token }.
 function decodes(tokens) {
   const out = [];
+  const own = honos(tokens);
   for (let i = 0; i < tokens.length; i++) {
     const t = tokens[i];
     if (t.type !== 'name') continue;
     if (t.value === 'decode' && isPunct(tokens[i - 1], '.') && isName(tokens[i - 2], ['jwt', 'jsonwebtoken', 'JWT']) && isPunct(tokens[i + 1], '(')) {
       out.push({ at: i - 2, line: tokens[i - 2].line, column: tokens[i - 2].column, kind: `${tokens[i - 2].value}.decode`, token: firstArg(tokens, i + 1) });
-    } else if (DECODERS.has(t.value) && isPunct(tokens[i + 1], '(') && !isPunct(tokens[i - 1], '.')) {
+    } else if ((DECODERS.has(t.value) || t.value === own) && isPunct(tokens[i + 1], '(') && !isPunct(tokens[i - 1], '.')) {
       out.push({ at: i, line: t.line, column: t.column, kind: t.value, token: firstArg(tokens, i + 1) });
     } else if (t.value === 'split' && isPunct(tokens[i - 1], '.') && isPunct(tokens[i + 1], '(') && tokens[i + 2]?.type === 'str' && tokens[i + 2].value === '.' && isPunct(tokens[i + 3], ')') && isPunct(tokens[i + 4], '[') && tokens[i + 5]?.value === '1') {
       // The statement around it: JSON.parse of atob or Buffer.from.
@@ -135,7 +144,7 @@ export function run(root) {
     }
     const ds = decodes(tokens);
     if (!ds.length) return;
-    const handles = routesIn(file, text, tokens).routes.length > 0 || /\b(?:req|request)\.headers\b|\bheaders\.get\(\s*['"`]authorization/i.test(text);
+    const handles = routesIn(file, text, tokens).routes.length > 0 || /\b(?:req|request)\.headers\b|\w\.req\.header\(|\bheaders\.get\(\s*['"`]authorization/i.test(text);
     if (!handles) { notes.push(`${file}: decodes a token but handles no requests (client code): not judged`); return; }
     for (const d of ds) {
       judged++;

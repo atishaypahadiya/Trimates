@@ -488,9 +488,9 @@ without verifying it. A decode function is not a verify function: the
 claims are whatever the client wrote.
 
 Reported, in JavaScript that handles requests (it registers routes, or
-reads req.headers or request.headers.get('authorization')):
+reads req.headers, request.headers.get('authorization') or c.req.header()):
   - a decode: jwt.decode(t) (jsonwebtoken), jwtDecode(t) or jwt_decode(t)
-    (jwt-decode), decodeJwt(t) (jose), or the payload parsed by hand
+    (jwt-decode), decodeJwt(t) (jose), decode(t) (hono/jwt), or the payload parsed by hand
     (JSON.parse of atob or Buffer.from of t.split('.')[1]), when no
     verify call in the file (verify, jwtVerify, verifyIdToken,
     verifyJwt, verifyToken) is given the same token;
@@ -969,6 +969,10 @@ Per route, in such an app, two findings:
     unauthenticated-write reads them), which no forgery check can
     protect: a link or an image tag sends it. One finding per route.
 SameSite cookies are a second layer, not the control (HDR-13).
+On Hono and Fastify, a SameSite=Strict cookie is taken for enough where the
+code shows no page of someone else's on the same site. The browser still
+sends it along from another subdomain and from another port of the host:
+where someone else's pages run there, compare the Origin header as well.
 Next.js: route handlers are judged, and middleware.ts counts as the
 forgery check for the paths it matches when it refuses a request whose
 Sec-Fetch-Site or Origin it tests; server actions are not judged (Next.js

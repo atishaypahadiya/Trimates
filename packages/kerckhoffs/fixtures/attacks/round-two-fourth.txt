@@ -1930,3 +1930,436 @@ app.register(jwt, { secret: process.env.LOOM_KEY! })
 app.addHook('onRequest', async (request) => { await request.jwtVerify() })
 app.get('/looms', async (request) => prisma.loom.findMany({ where: { userId: (request.user as { sub: string }).sub }, take: 20 }))
 app.listen({ port: 3000 })
+@@ app fifth-token-only-decoded-by-hono | jwt-unverified
+@@ file package.json
+{"name": "fifth-token-only-decoded-by-hono", "type": "module", "dependencies": {"hono": "4.13.28", "jsonwebtoken": "9.0.2", "@prisma/client": "6.0.0"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { decode } from 'hono/jwt'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = new Hono<{ Variables: { user: any } }>()
+app.use('*', async (c, next) => {
+  const token = c.req.header('Authorization')?.split(' ')[1]
+  if (!token) return c.json({ error: 'Sign in' }, 401)
+  c.set('user', decode(token).payload)
+  await next()
+})
+app.get('/kilns', async (c) => c.json(await prisma.kiln.findMany({ where: { userId: c.get('user').sub }, take: 20 })))
+export default app
+@@ app fifth-token-only-decoded-by-jsonwebtoken | jwt-unverified
+@@ file package.json
+{"name": "fifth-token-only-decoded-by-jsonwebtoken", "type": "module", "dependencies": {"hono": "4.13.28", "jsonwebtoken": "9.0.2", "@prisma/client": "6.0.0"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import jwt from 'jsonwebtoken'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = new Hono<{ Variables: { user: any } }>()
+app.use('*', async (c, next) => {
+  const token = c.req.header('Authorization')?.split(' ')[1]
+  if (!token) return c.json({ error: 'Sign in' }, 401)
+  c.set('user', jwt.decode(token))
+  await next()
+})
+app.get('/kilns', async (c) => c.json(await prisma.kiln.findMany({ where: { userId: c.get('user').sub }, take: 20 })))
+export default app
+@@ app fifth-token-verified-by-hono | silent
+@@ file package.json
+{"name": "fifth-token-verified-by-hono", "type": "module", "dependencies": {"hono": "4.13.28", "jsonwebtoken": "9.0.2", "@prisma/client": "6.0.0"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { verify } from 'hono/jwt'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = new Hono<{ Variables: { user: any } }>()
+app.use('*', async (c, next) => {
+  const token = c.req.header('Authorization')?.split(' ')[1]
+  if (!token) return c.json({ error: 'Sign in' }, 401)
+  c.set('user', await verify(token, process.env.KILN_KEY!))
+  await next()
+})
+app.get('/kilns', async (c) => c.json(await prisma.kiln.findMany({ where: { userId: c.get('user').sub }, take: 20 })))
+export default app
+@@ app fifth-text-decoded-that-is-no-token | silent
+@@ file package.json
+{"name": "fifth-text-decoded-that-is-no-token", "type": "module", "dependencies": {"hono": "4.13.28", "jsonwebtoken": "9.0.2", "@prisma/client": "6.0.0"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { decode } from 'html-entities'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = new Hono<{ Variables: { user: any } }>()
+app.get('/kilns', (c) => c.json({ hint: decode(c.req.header('x-hint') ?? '') }))
+export default app
+@@ app fifth-answers-with-the-user-a-header-names | deny-by-default, not judged
+@@ file package.json
+{"name": "fifth-answers-with-the-user-a-header-names", "type": "module", "dependencies": {"hono": "4.13.28", "jsonwebtoken": "9.0.2", "@prisma/client": "6.0.0"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = new Hono<{ Variables: { user: any } }>()
+app.use('*', async (c, next) => {
+  const id = c.req.header('x-user-id')
+  const user = id && (await prisma.user.findUnique({ where: { id }, select: { id: true, email: true } }))
+  if (!user) return c.json({ error: 'Sign in' }, 401)
+  c.set('user', user)
+  await next()
+})
+app.get('/me', (c) => c.json(c.get('user')))
+export default app
+@@ app fifth-old-password-asked-and-not-waited-for | unauthenticated-write
+@@ file package.json
+{"name": "fifth-old-password-asked-and-not-waited-for", "type": "module", "dependencies": {"hono": "4.13.28", "jsonwebtoken": "9.0.2", "@prisma/client": "6.0.0"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = new Hono<{ Variables: { user: any } }>()
+app.put('/users/:id/password', async (c) => {
+  const { before, after } = await c.req.json()
+  const user = await prisma.user.findUnique({ where: { id: c.req.param('id') } })
+  if (!user) return c.json({ error: 'No such user' }, 404)
+  const match = Bun.password.verify(String(before), user.passwordHash)
+  if (!match) return c.json({ error: 'Wrong password' }, 403)
+  await prisma.user.update({ where: { id: user.id }, data: { passwordHash: await Bun.password.hash(String(after)) } })
+  return c.json({ ok: true })
+})
+export default app
+@@ app fifth-old-password-asked-and-waited-for | silent, unauthenticated-write
+@@ file package.json
+{"name": "fifth-old-password-asked-and-waited-for", "type": "module", "dependencies": {"hono": "4.13.28", "jsonwebtoken": "9.0.2", "@prisma/client": "6.0.0"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = new Hono<{ Variables: { user: any } }>()
+app.put('/users/:id/password', async (c) => {
+  const { before, after } = await c.req.json()
+  const user = await prisma.user.findUnique({ where: { id: c.req.param('id') } })
+  if (!user) return c.json({ error: 'No such user' }, 404)
+  const match = await Bun.password.verify(String(before), user.passwordHash)
+  if (!match) return c.json({ error: 'Wrong password' }, 403)
+  await prisma.user.update({ where: { id: user.id }, data: { passwordHash: await Bun.password.hash(String(after)) } })
+  return c.json({ ok: true })
+})
+export default app
+@@ app fifth-kiln-reads-json-alone | silent, csrf
+@@ file package.json
+{"name": "fifth-kiln-reads-json-alone", "type": "module", "dependencies": {"hono": "4.13.28", "fastify": "5.0.0", "@fastify/cookie": "11.0.0", "@fastify/cors": "10.0.0", "@prisma/client": "6.0.0"}}
+@@ file src/server.ts
+import Fastify from 'fastify'
+import cookie from '@fastify/cookie'
+import cors from '@fastify/cors'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = Fastify()
+app.register(cookie)
+
+app.post('/session', async (request, reply) => {
+  const { secret } = request.body as { secret: string }
+  const found = await prisma.session.findUnique({ where: { secret: String(secret) } })
+  if (!found) return reply.code(401).send({ error: 'Sign in' })
+  reply.setCookie('kiln', found.secret, { httpOnly: true, secure: true, sameSite: 'lax', path: '/' })
+  return { ok: true }
+})
+app.register(async (kilns) => {
+  kilns.addHook('onRequest', async (request, reply) => {
+    const secret = request.cookies.kiln
+    const session = secret && (await prisma.session.findUnique({ where: { secret } }))
+    if (!session || !session.admin) return reply.code(401).send({ error: 'Sign in' })
+  })
+  
+  kilns.post('/kilns/remove', { schema: { body: { type: 'object', required: ['id'], properties: { id: { type: 'string', maxLength: 40 } } } } }, async (request) => {
+    const { id } = request.body as { id: string }
+    await prisma.kiln.delete({ where: { id } })
+    return { ok: true }
+  })
+})
+app.listen({ port: 3000 })
+@@ app fifth-kiln-reads-json-in-plain-text | csrf
+@@ file package.json
+{"name": "fifth-kiln-reads-json-in-plain-text", "type": "module", "dependencies": {"hono": "4.13.28", "fastify": "5.0.0", "@fastify/cookie": "11.0.0", "@fastify/cors": "10.0.0", "@prisma/client": "6.0.0"}}
+@@ file src/server.ts
+import Fastify from 'fastify'
+import cookie from '@fastify/cookie'
+import cors from '@fastify/cors'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = Fastify()
+app.register(cookie)
+
+app.post('/session', async (request, reply) => {
+  const { secret } = request.body as { secret: string }
+  const found = await prisma.session.findUnique({ where: { secret: String(secret) } })
+  if (!found) return reply.code(401).send({ error: 'Sign in' })
+  reply.setCookie('kiln', found.secret, { httpOnly: true, secure: true, sameSite: 'lax', path: '/' })
+  return { ok: true }
+})
+app.register(async (kilns) => {
+  kilns.addHook('onRequest', async (request, reply) => {
+    const secret = request.cookies.kiln
+    const session = secret && (await prisma.session.findUnique({ where: { secret } }))
+    if (!session || !session.admin) return reply.code(401).send({ error: 'Sign in' })
+  })
+  kilns.addContentTypeParser('text/plain', { parseAs: 'string' }, kilns.getDefaultJsonParser('error', 'error'))
+  kilns.post('/kilns/remove', { schema: { body: { type: 'object', required: ['id'], properties: { id: { type: 'string', maxLength: 40 } } } } }, async (request) => {
+    const { id } = request.body as { id: string }
+    await prisma.kiln.delete({ where: { id } })
+    return { ok: true }
+  })
+})
+app.listen({ port: 3000 })
+@@ app fifth-kiln-reads-json-in-plain-text-with-a-strict-cookie | silent, csrf
+@@ file package.json
+{"name": "fifth-kiln-reads-json-in-plain-text-with-a-strict-cookie", "type": "module", "dependencies": {"hono": "4.13.28", "fastify": "5.0.0", "@fastify/cookie": "11.0.0", "@fastify/cors": "10.0.0", "@prisma/client": "6.0.0"}}
+@@ file src/server.ts
+import Fastify from 'fastify'
+import cookie from '@fastify/cookie'
+import cors from '@fastify/cors'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = Fastify()
+app.register(cookie)
+
+app.post('/session', async (request, reply) => {
+  const { secret } = request.body as { secret: string }
+  const found = await prisma.session.findUnique({ where: { secret: String(secret) } })
+  if (!found) return reply.code(401).send({ error: 'Sign in' })
+  reply.setCookie('kiln', found.secret, { httpOnly: true, secure: true, sameSite: 'strict', path: '/' })
+  return { ok: true }
+})
+app.register(async (kilns) => {
+  kilns.addHook('onRequest', async (request, reply) => {
+    const secret = request.cookies.kiln
+    const session = secret && (await prisma.session.findUnique({ where: { secret } }))
+    if (!session || !session.admin) return reply.code(401).send({ error: 'Sign in' })
+  })
+  kilns.addContentTypeParser('text/plain', { parseAs: 'string' }, kilns.getDefaultJsonParser('error', 'error'))
+  kilns.post('/kilns/remove', { schema: { body: { type: 'object', required: ['id'], properties: { id: { type: 'string', maxLength: 40 } } } } }, async (request) => {
+    const { id } = request.body as { id: string }
+    await prisma.kiln.delete({ where: { id } })
+    return { ok: true }
+  })
+})
+app.listen({ port: 3000 })
+@@ app fifth-kiln-lets-in-a-page-with-no-origin | csrf
+@@ file package.json
+{"name": "fifth-kiln-lets-in-a-page-with-no-origin", "type": "module", "dependencies": {"hono": "4.13.28", "fastify": "5.0.0", "@fastify/cookie": "11.0.0", "@fastify/cors": "10.0.0", "@prisma/client": "6.0.0"}}
+@@ file src/server.ts
+import Fastify from 'fastify'
+import cookie from '@fastify/cookie'
+import cors from '@fastify/cors'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = Fastify()
+app.register(cookie)
+app.register(cors, { origin: ['null', 'https://kilns.example'], credentials: true })
+app.post('/session', async (request, reply) => {
+  const { secret } = request.body as { secret: string }
+  const found = await prisma.session.findUnique({ where: { secret: String(secret) } })
+  if (!found) return reply.code(401).send({ error: 'Sign in' })
+  reply.setCookie('kiln', found.secret, { httpOnly: true, secure: true, sameSite: 'none', path: '/' })
+  return { ok: true }
+})
+app.register(async (kilns) => {
+  kilns.addHook('onRequest', async (request, reply) => {
+    const secret = request.cookies.kiln
+    const session = secret && (await prisma.session.findUnique({ where: { secret } }))
+    if (!session || !session.admin) return reply.code(401).send({ error: 'Sign in' })
+  })
+  
+  kilns.post('/kilns/remove', { schema: { body: { type: 'object', required: ['id'], properties: { id: { type: 'string', maxLength: 40 } } } } }, async (request) => {
+    const { id } = request.body as { id: string }
+    await prisma.kiln.delete({ where: { id } })
+    return { ok: true }
+  })
+})
+app.listen({ port: 3000 })
+@@ app fifth-kiln-lets-in-its-own-page | silent, csrf
+@@ file package.json
+{"name": "fifth-kiln-lets-in-its-own-page", "type": "module", "dependencies": {"hono": "4.13.28", "fastify": "5.0.0", "@fastify/cookie": "11.0.0", "@fastify/cors": "10.0.0", "@prisma/client": "6.0.0"}}
+@@ file src/server.ts
+import Fastify from 'fastify'
+import cookie from '@fastify/cookie'
+import cors from '@fastify/cors'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = Fastify()
+app.register(cookie)
+app.register(cors, { origin: ['https://kilns.example'], credentials: true })
+app.post('/session', async (request, reply) => {
+  const { secret } = request.body as { secret: string }
+  const found = await prisma.session.findUnique({ where: { secret: String(secret) } })
+  if (!found) return reply.code(401).send({ error: 'Sign in' })
+  reply.setCookie('kiln', found.secret, { httpOnly: true, secure: true, sameSite: 'none', path: '/' })
+  return { ok: true }
+})
+app.register(async (kilns) => {
+  kilns.addHook('onRequest', async (request, reply) => {
+    const secret = request.cookies.kiln
+    const session = secret && (await prisma.session.findUnique({ where: { secret } }))
+    if (!session || !session.admin) return reply.code(401).send({ error: 'Sign in' })
+  })
+  
+  kilns.post('/kilns/remove', { schema: { body: { type: 'object', required: ['id'], properties: { id: { type: 'string', maxLength: 40 } } } } }, async (request) => {
+    const { id } = request.body as { id: string }
+    await prisma.kiln.delete({ where: { id } })
+    return { ok: true }
+  })
+})
+app.listen({ port: 3000 })
+@@ app fifth-loom-lets-in-a-page-with-no-origin | csrf
+@@ file package.json
+{"name": "fifth-loom-lets-in-a-page-with-no-origin", "type": "module", "dependencies": {"hono": "4.13.28", "@prisma/client": "6.0.0"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { cors } from 'hono/cors'
+import { getCookie, setCookie } from 'hono/cookie'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = new Hono()
+app.use('*', cors({ origin: ['null', process.env.LOOM_URL!], credentials: true }))
+app.use('/looms/*', async (c, next) => {
+  const secret = getCookie(c, 'loom')
+  const session = secret && (await prisma.session.findUnique({ where: { secret } }))
+  if (!session || !session.admin) return c.json({ error: 'Sign in' }, 401)
+  await next()
+})
+app.delete('/looms/:id', async (c) => {
+  await prisma.loom.delete({ where: { id: c.req.param('id') } })
+  return c.json({ ok: true })
+})
+export default app
+@@ app fifth-loom-lets-in-its-own-page | silent
+@@ file package.json
+{"name": "fifth-loom-lets-in-its-own-page", "type": "module", "dependencies": {"hono": "4.13.28", "@prisma/client": "6.0.0"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { cors } from 'hono/cors'
+import { getCookie, setCookie } from 'hono/cookie'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = new Hono()
+app.use('*', cors({ origin: [process.env.LOOM_URL!], credentials: true }))
+app.use('/looms/*', async (c, next) => {
+  const secret = getCookie(c, 'loom')
+  const session = secret && (await prisma.session.findUnique({ where: { secret } }))
+  if (!session || !session.admin) return c.json({ error: 'Sign in' }, 401)
+  await next()
+})
+app.delete('/looms/:id', async (c) => {
+  await prisma.loom.delete({ where: { id: c.req.param('id') } })
+  return c.json({ ok: true })
+})
+export default app
+@@ app fifth-beads-strung-in-a-few-ways | unauthenticated-write
+@@ file package.json
+{"name": "fifth-beads-strung-in-a-few-ways", "type": "module", "dependencies": {"hono": "4.13.28", "@prisma/client": "6.0.0"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = new Hono()
+app.use('/beads', jwt({ secret: process.env.BEAD_KEY!, alg: 'HS256' }))
+app.post('/beads', async (c) => c.json(await prisma.bead.create({ data: { colour: 'red' } })))
+async function strand(id: string) {
+  await prisma.bead.update({ where: { id: `${id}-0` }, data: { strung: true } })
+  await prisma.bead.update({ where: { id: `${id}-1` }, data: { strung: true } })
+  await prisma.bead.update({ where: { id: `${id}-2` }, data: { strung: true } })
+  await prisma.bead.update({ where: { id: `${id}-3` }, data: { strung: true } })
+  await prisma.bead.update({ where: { id: `${id}-4` }, data: { strung: true } })
+  await prisma.bead.update({ where: { id: `${id}-5` }, data: { strung: true } })
+  await prisma.bead.update({ where: { id: `${id}-6` }, data: { strung: true } })
+  await prisma.bead.update({ where: { id: `${id}-7` }, data: { strung: true } })
+  await prisma.bead.update({ where: { id: `${id}-8` }, data: { strung: true } })
+  await prisma.bead.update({ where: { id: `${id}-9` }, data: { strung: true } })
+  await prisma.bead.update({ where: { id: `${id}-10` }, data: { strung: true } })
+}
+async function row(id: string) {
+  await strand(`${id}/0`)
+  await strand(`${id}/1`)
+  await strand(`${id}/2`)
+  await strand(`${id}/3`)
+  await strand(`${id}/4`)
+  await strand(`${id}/5`)
+  await strand(`${id}/6`)
+  await strand(`${id}/7`)
+  await strand(`${id}/8`)
+  await strand(`${id}/9`)
+}
+async function cloth(id: string) {
+  await row(`${id}/0`)
+  await row(`${id}/1`)
+  await row(`${id}/2`)
+  await row(`${id}/3`)
+  await row(`${id}/4`)
+  await row(`${id}/5`)
+  await row(`${id}/6`)
+  await row(`${id}/7`)
+  await row(`${id}/8`)
+  await row(`${id}/9`)
+}
+app.post('/beads/:id', async (c) => {
+  await strand(c.req.param('id'))
+  return c.json({ ok: true })
+})
+export default app
+@@ app fifth-beads-strung-in-more-ways-than-are-followed | unauthenticated-write, not judged
+@@ file package.json
+{"name": "fifth-beads-strung-in-more-ways-than-are-followed", "type": "module", "dependencies": {"hono": "4.13.28", "@prisma/client": "6.0.0"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = new Hono()
+app.use('/beads', jwt({ secret: process.env.BEAD_KEY!, alg: 'HS256' }))
+app.post('/beads', async (c) => c.json(await prisma.bead.create({ data: { colour: 'red' } })))
+async function strand(id: string) {
+  await prisma.bead.update({ where: { id: `${id}-0` }, data: { strung: true } })
+  await prisma.bead.update({ where: { id: `${id}-1` }, data: { strung: true } })
+  await prisma.bead.update({ where: { id: `${id}-2` }, data: { strung: true } })
+  await prisma.bead.update({ where: { id: `${id}-3` }, data: { strung: true } })
+  await prisma.bead.update({ where: { id: `${id}-4` }, data: { strung: true } })
+  await prisma.bead.update({ where: { id: `${id}-5` }, data: { strung: true } })
+  await prisma.bead.update({ where: { id: `${id}-6` }, data: { strung: true } })
+  await prisma.bead.update({ where: { id: `${id}-7` }, data: { strung: true } })
+  await prisma.bead.update({ where: { id: `${id}-8` }, data: { strung: true } })
+  await prisma.bead.update({ where: { id: `${id}-9` }, data: { strung: true } })
+  await prisma.bead.update({ where: { id: `${id}-10` }, data: { strung: true } })
+}
+async function row(id: string) {
+  await strand(`${id}/0`)
+  await strand(`${id}/1`)
+  await strand(`${id}/2`)
+  await strand(`${id}/3`)
+  await strand(`${id}/4`)
+  await strand(`${id}/5`)
+  await strand(`${id}/6`)
+  await strand(`${id}/7`)
+  await strand(`${id}/8`)
+  await strand(`${id}/9`)
+}
+async function cloth(id: string) {
+  await row(`${id}/0`)
+  await row(`${id}/1`)
+  await row(`${id}/2`)
+  await row(`${id}/3`)
+  await row(`${id}/4`)
+  await row(`${id}/5`)
+  await row(`${id}/6`)
+  await row(`${id}/7`)
+  await row(`${id}/8`)
+  await row(`${id}/9`)
+}
+app.post('/beads/:id', async (c) => {
+  await cloth(c.req.param('id'))
+  return c.json({ ok: true })
+})
+export default app

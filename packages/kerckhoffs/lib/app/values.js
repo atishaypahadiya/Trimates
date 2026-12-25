@@ -670,13 +670,13 @@ export function seeks(f, stop = () => false, whether = false) {
   };
 }
 // What f notes of everything v holds, kept until any of it is written to.
-export function gathered(f) {
+export function gathered(f, stop = null) {
   const n = questions++;
   return (v) => {
     const a = about(v);
     if (a.found?.[n] === moves) return a.held[n];
     const out = [];
-    first(v, (w) => { w.stood = true; if (w.props) w.props.stood = true; f(w, out); return false; });
+    first(v, (w) => { w.stood = true; if (w.props) w.props.stood = true; f(w, out); return false; }, stop);
     (a.found ??= [])[n] = moves;
     (a.held ??= [])[n] = out;
     return out;

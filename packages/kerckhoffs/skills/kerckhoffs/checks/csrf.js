@@ -18,6 +18,10 @@
 //     unauthenticated-write reads them), which no forgery check can
 //     protect: a link or an image tag sends it. One finding per route.
 // SameSite cookies are a second layer, not the control (HDR-13).
+// On Hono and Fastify, a SameSite=Strict cookie is taken for enough where the
+// code shows no page of someone else's on the same site. The browser still
+// sends it along from another subdomain and from another port of the host:
+// where someone else's pages run there, compare the Origin header as well.
 // Next.js: route handlers are judged, and middleware.ts counts as the
 // forgery check for the paths it matches when it refuses a request whose
 // Sec-Fetch-Site or Origin it tests; server actions are not judged (Next.js

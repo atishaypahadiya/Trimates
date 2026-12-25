@@ -243,7 +243,9 @@ export function run(root) {
     // A change is judged by unauthenticated-write; what is only read, by nobody else.
     if (!app.gates.size) {
       if (ownWrites(r.trace).length) { on.safe('a-change-and-no-guard', r); return false; }
-      const reads = accesses(r.trace).filter(({ e, op }) => (e.own || e.mine) && !op.write);
+      const given = answers(r.trace);
+      // c.json(c.get('user')): read on the way, and handed out here.
+      const reads = accesses(r.trace).filter(({ e, op }) => !op.write && (e.own || e.mine || given.some((a) => !!find(a.v, (w) => w === e.v))));
       const read = !saidPublic(r.method, r.path, CHECK) && reads[0];
       if (read && reads.every(({ op }) => catalogue(op))) { on.safe('a-catalogue', read.e); return false; }
       const wayIn = isPublic(r.path, r.method, data(r.trace), false);

@@ -28,7 +28,7 @@ import { scan } from '../bin/kerckhoffs.js';
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const FROM = join(ROOT, 'fixtures', 'attacks');
 const OUT = join(ROOT, 'dist', 'attacks');
-const ONLY = ['auth-rate-limit', 'client-derived-value', 'costly-unlimited', 'csrf', 'deny-by-default', 'error-detail', 'flow-order', 'input-bounds', 'limiter-spoofable-key', 'limiter-unmounted', 'mass-assignment', 'object-ownership', 'secret-in-repo', 'ssrf', 'unauthenticated-write'];
+const ONLY = ['auth-rate-limit', 'client-derived-value', 'costly-unlimited', 'csrf', 'deny-by-default', 'error-detail', 'flow-order', 'input-bounds', 'jwt-unverified', 'limiter-spoofable-key', 'limiter-unmounted', 'mass-assignment', 'object-ownership', 'secret-in-repo', 'ssrf', 'unauthenticated-write'];
 const THREADS = 3;
 const MISSES = 'known-misses.txt';
 const asked = process.argv[2];

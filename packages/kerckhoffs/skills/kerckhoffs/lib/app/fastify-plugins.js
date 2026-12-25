@@ -249,7 +249,8 @@ const cors = plugin(({ ev, model, web, inst, options, node }) => {
     const origin = opt(e, options, 'origin');
     const sent = web.input(c.req, 'header', ['origin']);
     const allowed = isTrue(opt(e, options, 'credentials'));
-    let back = allowed && (isTrue(origin) || origin.k !== 'fn' && openList(origin));
+    // A sandboxed frame, on whatever page, has the origin null.
+    let back = allowed && (isTrue(origin) || (origin.k === 'arr' ? origin.items : [origin]).some((v) => isStr(settled(v)) && settled(v).v === 'null') || origin.k !== 'fn' && openList(origin));
     if (allowed && origin.k === 'fn') {
       const told = nat('callback', (q, [, v]) => { ways.push({ v: settled(v ?? UNDEF), facts: q.facts }); return UNDEF; });
       const r = settled(e.awaited(e.call(origin, [sent, told], node)));

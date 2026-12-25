@@ -15,6 +15,7 @@ The route checks now read apps built on Hono and Fastify.
 
 - **Hono and Fastify.** The route checks read apps in Hono 4 and 5 and Fastify 4 and 5, followed across their files without running them ([contract](docs/CONTRACT.md#routes-frameworks-read-and-not-read)). A route that can't be followed is named by each check that could not judge it, with the reason.
 - **Hono and Fastify with `--live`.** The probes run on their routes too. A route is sent only what its code shows to be harmless.
+- **`secret-in-repo` on Hono and Fastify.** A token checked with a secret that is written in the code is an error: anyone who can read the repository can sign in as any user.
 
 ### Fixed
 

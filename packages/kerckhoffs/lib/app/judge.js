@@ -216,6 +216,7 @@ const WRAPPED = [
 ];
 // Nobody waited for it: a promise, whatever it says.
 const promised = (v) => /^@octokit\/webhooks/.test(specOf(v) ?? '') && v.name === 'verify' && !waited.has(v) || /^(?:bcrypt|bcryptjs|argon2|jose|@node-rs\/(?:argon2|bcrypt)|hono\/utils\/buffer)$/.test(specOf(v) ?? '') && /^(?:compare|verify|jwtVerify|timingSafeEqual)$/.test(v.name ?? '') && !(v.args ?? []).some((a) => a.k === 'fn') && !waited.has(v)
+  || v.name === 'verify' && chain(v)[0].v.glob && chain(v)[0].v.name === 'Bun' && !waited.has(v)
   // better-auth's auth.api.getSession(), @hono/auth-js's getAuthUser(), env.SESSIONS.get()
   || (/^better-auth/.test(specOf(v) ?? '') && chain(v).some((l) => l.name === 'api') || specOf(v) === '@hono/auth-js' && v.name === 'getAuthUser' || /^get(?:WithMetadata)?$/.test(v.name ?? '') && !!v.recv?.recv?.env) && (!waited.has(v) || untimely.has(v));
 const inWhole = (v) => (v.args ?? []).some((a) => a.k === 'obj' && ['returnHeaders', 'asResponse', 'returnStatus'].some((k) => a.props.get(k)?.v === true));
@@ -1818,6 +1819,9 @@ export function handsOver(trace) {
 export const endpointOf = (r, asAll = 'POST') => ({ method: r.method === 'ALL' ? asAll : r.method, route: r.path });
 export const place = (e) => ({ file: e.file, line: e.line, ...(e.column ? { column: e.column } : {}) });
 
+// An event every handler of the app listens to: the same few calls, reached in
+// over a thousand ways, took a check ten minutes each.
+const TOO_MANY = 1000;
 // Runs a judge over every route: judge(r, unknown) reports what it finds
 // and says so with true, and calls unknown(why) for what it could not tell.
 // A route is reported once, however many apps it is mounted in. Returns the info
@@ -1837,7 +1841,9 @@ export function judgeApps(root, check, meta, says, judge, more = null, reasons =
     const before = cut.times;
     const unknown = (why) => whys.add(why);
     const on = reasons?.on(each, unknown);
-    try { hit = judge(each, unknown, on); if (!hit && on?.missing()) { if (!whys.size) whys.add(on.missing()); } } catch (e) { if (process.env.KERCKHOFFS_DEBUG) console.error(e); whys.add(`an error stopped its judging (${describe(e)})`); }
+    const many = accesses(each.trace).length;
+    if (many > TOO_MANY) whys.add(`it reads or changes records in ${many.toLocaleString('en')} ways, one code path after another, and those were not gone through`);
+    else try { hit = judge(each, unknown, on); if (!hit && on?.missing()) { if (!whys.size) whys.add(on.missing()); } } catch (e) { if (process.env.KERCKHOFFS_DEBUG) console.error(e); whys.add(`an error stopped its judging (${describe(e)})`); }
     if (cut.times > before) apps(root).ev.short.add(tooLarge(r));
     if (hit || whys.size) said = true;
     if (hit) { whys.clear(); break; }

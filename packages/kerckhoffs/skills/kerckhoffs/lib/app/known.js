@@ -8,7 +8,7 @@
 //   csrf   a request from another site is refused
 //   maybe  something not known ran, and may have been any of these
 
-import { alts, truth, any, con, idOf, NONE, UNDEF, x, nat, obj, promise, settled, fact, union, isStr, chain, within } from './values.js';
+import { isTrue, alts, truth, any, con, idOf, NONE, UNDEF, x, nat, obj, promise, settled, fact, union, isStr, chain, within } from './values.js';
 import { Thrown } from './evaluate.js';
 import { saidAdmin } from '../word.js';
 import { namesSite } from './origin.js';
@@ -355,7 +355,9 @@ export const PACKAGES = {
     const sent = ev.fw.input(ev.fw.reqOf(c), 'header', ['origin']);
     // The origin that asks is given back to it, whichever it is.
     const back = origin.k === 'fn' && !isConst(opt(ev, o, 'credentials'), undefined) ? settled(ev.awaited(ev.call(origin, [sent, c], node))) : null;
-    return [fact({ is: 'cors', how: `cors:${node?.start}`, options: o ?? UNDEF, node, ...(back === sent || back?.k === 'any' && back.alts.some((a) => a.v === sent && ![...a.facts].some(namesSite)) ? { reflects: true } : {}) })];
+    // A sandboxed frame, on whatever page, has the origin null.
+    const nobody = isTrue(opt(ev, o, 'credentials')) && (origin.k === 'arr' ? origin.items : [origin]).some((v) => isConst(settled(v), 'null'));
+    return [fact({ is: 'cors', how: `cors:${node?.start}`, options: o ?? UNDEF, node, ...(nobody || back === sent || back?.k === 'any' && back.alts.some((a) => a.v === sent && ![...a.facts].some(namesSite)) ? { reflects: true } : {}) })];
   }) },
   'hono/secure-headers': { secureHeaders: ([o]) => guard('secureHeaders', (ev, c, node) => [fact({ is: 'headers', how: 'secureHeaders', options: o ?? UNDEF, node })]), '*': null },
   'hono/body-limit': { bodyLimit: ([o]) => guard('bodyLimit', (ev, c, node) => [fact({ is: 'bodylimit', how: 'bodyLimit', max: opt(ev, o, 'maxSize'), node })]) },

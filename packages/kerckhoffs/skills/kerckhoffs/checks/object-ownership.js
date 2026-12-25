@@ -209,16 +209,18 @@ const asId = (v) => { const o = settled(v); if (o.k !== 'obj') return null; for 
 // eq(notes.id, note), .eq('id', note): the column says it is an id.
 const onColumn = seeks((q) => q.k === 'x' && !!q.call && /^(?:eq|inArray|where|in)$/.test(q.name ?? '') && q.args?.length > 1 && /^_?id$/i.test(isStr(q.args[0]) ? q.args[0].v.split('.').at(-1) : q.args[0].name ?? ''), opens);
 const byColumn = (v) => { const w = onColumn(v); return w && find(w.args.at(-1), (q) => ['param', 'body', 'query'].includes(q.src?.in) && q.src.path.length > 0 && !q.verified, opaque); };
-function byUnique(op, cols) {
-  if (!cols || !cols.some((c) => OWNER.test(c))) return null;
-  let sent = null;
-  const unique = (c) => !!c && declared(op, cols, c).unique;
-  heldOn(op, (w) => { if (!['param', 'body', 'query'].includes(w.src?.in) || w.verified || !w.src.path.length) return false; if (heldOn(op, (q) => q === w).some(unique)) sent ??= w; return false; });
-  return sent;
+const sentIn = gathered((w, out) => { if (['param', 'body', 'query'].includes(w.src?.in) && !w.verified && w.src.path.length) out.push(w); }, opens);
+// The first thing sent that a column which fits is held against.
+function sentFor(op, fits) {
+  const by = new Map();
+  for (const [c, v] of columnsHeld(op)) for (const w of sentIn(v)) (by.get(w) ?? by.set(w, []).get(w)).push(c);
+  for (const [w, columns] of by) if (columns.some(fits)) return w;
+  return null;
 }
+const byUnique = (op, cols) => (cols?.some((c) => OWNER.test(c)) ? sentFor(op, (c) => !!c && declared(op, cols, c).unique) : null);
 // orderBy the address that was sent: { where: { email: c.req.query('email') } }.
 const WHOM = /^(?:e_?mail|phone|user_?name|login)$/i;
-const whom = (op) => { let sent = null; if (!PEOPLE.test(op.table ?? '') && !SECRET_ROW.test(op.table ?? '')) heldOn(op, (w) => { if (!['param', 'body', 'query'].includes(w.src?.in) || w.verified || !w.src.path.length) return false; if (heldOn(op, (q) => q === w).some((c) => WHOM.test(c) || OWNS.test(c) || OWNER.test(c))) sent ??= w; return false; }); return sent; };
+const whom = (op) => (PEOPLE.test(op.table ?? '') || SECRET_ROW.test(op.table ?? '') ? null : sentFor(op, (c) => WHOM.test(c) || OWNS.test(c) || OWNER.test(c)));
 // An id written shorter, or an X-Org-Id, is the request's to choose too.
 const UNPACKS = /^(?:decode|decodeId|fromPublicId|unhash|decodeHex)$/;
 const tenant = (w) => w.src?.in === 'header' && !w.verified && /^x-(?:\w+-)?(?:org(?:ani[sz]ation)?|tenant|team|workspace|account|user|project)(?:-?id)?$/i.test(w.src.path[0] ?? '');
@@ -270,9 +272,29 @@ function apart(args, id) {
 // only leaves some out, or takes what lies beyond, is held to nobody's rows.
 const AGAINST = /^(?:!=|<>|!==|not in|is not|[<>]=?|i?like)$/i;
 let changing = false;
+// One condition stands in many queries, and in many places of one: kept, with
+// what was taken on trust for it. What was asked nearer the top saw more of it.
+const scoped = new WeakMap();
 function scopes(v, mine, id, depth = 0) {
-  const o = settled(v);
   if (depth > 12) return false;
+  const o = settled(v);
+  const mode = (sure ? 1 : 0) + (changing ? 2 : 0) + (depth ? 4 : 0);
+  const under = (map, key) => map.get(key) ?? map.set(key, new WeakMap()).get(key);
+  if (!scoped.has(mine)) scoped.set(mine, new WeakMap());
+  const by = under(scoped.get(mine), o);
+  const kept = by.get(id) ?? by.set(id, []).get(id);
+  let one = kept[mode];
+  if (!one || one.depth > depth) {
+    const before = taken;
+    taken = null;
+    one = { depth, says: scopesHere(o, mine, id, depth), why: taken };
+    kept[mode] = one;
+    taken = before;
+  }
+  if (one.why) taken ??= one.why;
+  return one.says;
+}
+function scopesHere(o, mine, id, depth) {
   // if (role !== 'admin') filters.push(eq(userId, me))
   // request.user?.sub ?? null: with nobody signed in, nobody's rows.
   if (o.k === 'any') return !!mine.whole?.(o) || o.alts.filter((a) => !(a.v.k === 'c' && (a.v.v === null || a.v.v === ''))).length > 0 && o.alts.every((a) => a.v.k === 'c' && (a.v.v === null || a.v.v === '') || scopes(a.v, mine, id, depth + 1) || [...a.facts].some(overAll) || !changing && o.alts.some((b) => find(b.v, mine)) && saysOpen(a.v));
@@ -572,7 +594,21 @@ function askedIn(trace) {
   askedOf.set(trace, out);
   return out;
 }
-const leaving = (trace, record, from, holds = reaches((w) => w === record, opens)) => trace.events.slice(from + 1).flatMap((e) => {
+// Which later calls and redirects of a route hold each record it read.
+const recordsIn = gathered((w, out) => { if (w.call && dataOp(w)) out.push(w); }, opens);
+const later = new WeakMap();
+const heldLater = (trace) => {
+  if (later.has(trace)) return later.get(trace);
+  const by = new Map();
+  later.set(trace, by);
+  trace.events.forEach((e, n) => {
+    const given = e.type === 'call' ? e.v.args ?? [] : e.type === 'respond' && e.v.type === 'redirect' ? [e.v.to ?? UNDEF] : [];
+    for (const w of new Set(given.flatMap((a) => recordsIn(a)))) (by.get(w) ?? by.set(w, []).get(w)).push(n);
+  });
+  return by;
+};
+const leaving = (trace, record, from) => (heldLater(trace).get(record) ?? []).filter((n) => n > from).map((n) => trace.events[n]).flatMap((e) => {
+  const holds = (v) => recordsIn(v).includes(record);
   if (e.type === 'respond' && e.v.type === 'redirect' && find(e.v.to ?? UNDEF, (w) => w.call && w !== record && holds(w))) return [{ ...e, v: { body: e.v.to } }];
   if (e.type !== 'call') return [];
   const args = (e.v.args ?? []).filter(holds);
@@ -664,21 +700,32 @@ function reached(facts, base, id, record) {
   const past = (w) => PLACED(w) && (!!rowOf(w) || me(w)) || unread(w);
   // The session kept under the token they came with.
   const byTheirKey = (row) => filters(dataOp(row)).some((v) => find(v, credential, past));
-  const theirs = (row, depth) => {
-    if (!known.has(row)) {
-      known.set(row, false);
-      const mine = Object.assign((q) => near(base)(q, depth + 1), { past });
-      known.set(row, asked(dataOp(row)).some((v) => scopes(v, mine, id)) || ties(base, (q) => readFrom(q, row), row, false, mine));
+  // What an answer took on trust is kept with it, and said again with it.
+  const answered = (key, ask) => {
+    if (!known.has(key)) {
+      const before = taken;
+      const one = { says: false, why: null };
+      known.set(key, one);
+      taken = null;
+      one.says = ask();
+      one.why = taken;
+      taken = before;
     }
-    return known.get(row);
+    const one = known.get(key);
+    if (one.why) taken ??= one.why;
+    return one.says;
   };
+  const theirs = (row, depth) => answered(row, () => {
+    const mine = Object.assign((q) => near(base)(q, depth + 1), { past });
+    return asked(dataOp(row)).some((v) => scopes(v, mine, id)) || ties(base, (q) => readFrom(q, row), row, false, mine);
+  });
   const near = (on) => (w, depth = 0) => {
     const row = depth < 5 ? rowOf(w) : null;
     // A row found by the caller's language is not the caller's.
     const by = row ?? (depth < 5 && w.call && dataOp(w) && !dataOp(w).write ? w : null);
     if (me(w)) return identifies(w) && !(by && unread(by)) && (!by || by === record || !isCallerIn(filters(dataOp(by))) || byTheirKey(by) || theirs(by, depth));
     // The token they came with holds more than what was checked of it.
-    if (w.src) { if (partOf(w, id) || ['header', 'cookie'].includes(w.src.in) && credential(w)) return false; const key = `${on === facts}${w.src.in}:${w.src.path.join('.')}`; if (!known.has(key)) { known.set(key, false); known.set(key, depth < 5 && ties(on, (q) => sameField(q, w), null, false, Object.assign((q) => near(on)(q, depth + 1), { past }))); } return known.get(key); }
+    if (w.src) { if (partOf(w, id) || ['header', 'cookie'].includes(w.src.in) && credential(w)) return false; const key = `${on === facts}${w.src.in}:${w.src.path.join('.')}`; return answered(key, () => depth < 5 && ties(on, (q) => sameField(q, w), null, false, Object.assign((q) => near(on)(q, depth + 1), { past }))); }
     return !!row && row !== record && saysWhich(w, row) && theirs(row, depth);
   };
   return Object.assign(near(facts), { past });
@@ -938,8 +985,13 @@ function judge(r, on, { of: columnsOf, named: tableNamed, everywhere, groups: pa
     const gave = new Set(all.filter((q) => q.i < i && q.op.write && /^(?:insert|create|upsert|save|add|put)/i.test(q.op.verb) && q.op.rows.some(callerIn)).map((q) => q.op.table));
     const without = (facts, tables) => (tables.size ? [...facts].filter((f) => ![f, ...(f.ways ?? []).map((w) => w.fact ?? w)].some((g) => (g.eq ?? [g.v]).some((v) => v && maySpeak(v, (w) => !!w.call && tables.has(dataOp(w)?.table)) && find(v, (w) => !!w.call && tables.has(dataOp(w)?.table))))) : facts);
     const byOthers = new Set([...owned.open, ...gave].filter((t) => t !== op.table));
-    const allowedAt = (facts) => reached(facts, without(facts, byOthers), id, e.v);
-    const known = () => Object.assign(allowedAt(e.facts), { whole: either });
+    const allowances = new Map();
+    const allowedAt = (facts) => {
+      const kept = allowances.get(facts) ?? allowances.set(facts, new Map()).get(facts);
+      return kept.get(sure) ?? kept.set(sure, reached(facts, without(facts, byOthers), id, e.v)).get(sure);
+    };
+    const sayings = new Map();
+    const known = () => sayings.get(sure) ?? sayings.set(sure, Object.assign(reached(e.facts, without(e.facts, byOthers), id, e.v), { whole: either })).get(sure);
     const allowed = known();
     // Scoped in the query, or run as the caller (row-level security).
     if (!over && !(op.sql && EITHER.test(op.sql)) && settledBy(() => (directly(by(), sessionsIn(e.facts)) ? 'scoped-to-caller' : 'compared-with-caller'), () => { const mine = known(); return steps.some((v) => scopes(v, mine, id)); }, () => { const mine = known(); return by(mine); })) continue;
