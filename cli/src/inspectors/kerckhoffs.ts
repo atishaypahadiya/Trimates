@@ -145,6 +145,24 @@ export function retellKerckhoffs(lines: string[], findings: Finding[]): string[]
 // how it ended, and what it printed stays with the run, hidden as the rest is.
 const SEE_OUTPUT = "what it printed is with the run's output on the user's screen, not here, since it can quote a file Kerckhoffs read";
 
+// What Kerckhoffs read only in part (its report's kerckhoffs.scope.partly and .short, from 493e9c89), as one
+// note: something there may have been missed, so the screen says so beside the findings.
+function partlyRead(json: string | undefined): string | undefined {
+  let scope: Record<string, unknown> | undefined;
+  try {
+    const k = (JSON.parse(json ?? 'null') as { kerckhoffs?: { scope?: unknown } } | null)?.kerckhoffs?.scope;
+    scope = k && typeof k === 'object' ? (k as Record<string, unknown>) : undefined;
+  } catch {
+    return undefined;
+  }
+  const n = scope?.partly;
+  if (typeof n !== 'number' || !Number.isInteger(n) || n <= 0) return undefined;
+  const short = (Array.isArray(scope!.short) ? scope!.short : []).filter((s): s is string => typeof s === 'string' && s.trim() !== '');
+  const said = short.slice(0, 5).map((s) => s.replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, 300));
+  const more = short.length > 5 ? `; and ${short.length - 5} more` : '';
+  return `${n} place${n === 1 ? ' was' : 's were'} read in part${said.length ? `: ${said.join('; ')}${more}` : ''}`;
+}
+
 export function parseKerckhoffs(run: RunOutput): Parsed {
   const error = (why: string) => ({ status: 'error' as const, counts: noCounts(), findings: [], error: why });
   const { code } = run;
@@ -176,6 +194,8 @@ export function parseKerckhoffs(run: RunOutput): Parsed {
   const located = locatedIn(run.report!);
   const routes = routesOf(run.report);
   const notes = [...(report.status === 'partial' ? [report.reason ?? 'not everything could be read'] : []), ...(report.unread ? [`${report.unread} finding${report.unread === 1 ? '' : 's'} in the report could not be read`] : [])];
+  const partly = partlyRead(run.report);
+  if (partly) notes.push(partly);
   return {
     // The exit code and the report agree on a well-formed run; where they do not, the more cautious wins.
     status: failing || code === 1 ? 'findings' : 'pass',

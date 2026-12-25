@@ -30,6 +30,21 @@ const slipped = report1([
   { check: 'rls-disabled', severity: 'error', file: 'supabase/migrations/001.sql', line: 2, message: 'Row-level security is off on public.payouts.' },
 ]);
 
+describe('what Kerckhoffs read only in part', () => {
+  it('is said beside the findings, and nothing is said for a report without it', () => {
+    const scope = { partly: 3, short: ['an error handler was read in part (steps), so what it answers may not be known: src/app.ts:12', 'this loop was followed for one round only: src/a.ts:4, src/b.ts:9'] };
+    const read = parseKerckhoffs({ code: 0, lines: [], report: JSON.stringify(report1([], { kerckhoffs: { scope } })) });
+    expect(read.partial).toBe('3 places were read in part: an error handler was read in part (steps), so what it answers may not be known: src/app.ts:12; this loop was followed for one round only: src/a.ts:4, src/b.ts:9');
+    expect(read.status).toBe('pass');
+    expect(parseKerckhoffs({ code: 0, lines: [], report: JSON.stringify(report1([])) }).partial).toBeUndefined();
+    expect(parseKerckhoffs({ code: 0, lines: [], report: JSON.stringify(report1([], { kerckhoffs: { scope: { partly: 0, short: [] } } })) }).partial).toBeUndefined();
+    expect(parseKerckhoffs({ code: 0, lines: [], report: JSON.stringify(report1([], { kerckhoffs: { scope: { partly: '2' } } })) }).partial).toBeUndefined();
+    expect(parseKerckhoffs({ code: 0, lines: [], report: JSON.stringify(report1([], { kerckhoffs: { scope: { partly: 1 } } })) }).partial).toBe('1 place was read in part');
+    const partial = parseKerckhoffs({ code: 3, lines: [], report: JSON.stringify(report1([], { status: 'partial', reason: 'a file was too big', kerckhoffs: { scope: { partly: 2, short: ['x\u001b[31m: a.ts:1'] } } })) });
+    expect(partial.partial).toBe('a file was too big; 2 places were read in part: x [31m: a.ts:1');
+  });
+});
+
 describe("a Kerckhoffs finding about a secret, in Trimates' words", () => {
   it('says where, what kind and a masked fingerprint, from fields that hold no part of the value, and none of its own words', () => {
     const r = parseKerckhoffs({ code: 1, lines: [], report: JSON.stringify(slipped) });
