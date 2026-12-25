@@ -326,25 +326,30 @@ describe('what Trimates will run', () => {
     expect(findApps(project, '', {}).skipped[0]!.why).toMatch(/^a library/);
   });
 
-  it('takes no library or command-line tool for an app, and asks nothing about one, unless something in it listens', () => {
-    const why = (files: Record<string, string>) => {
-      const f = findApps(repo(files), '', {});
-      expect(f.question).toBeUndefined();
-      expect(f.apps).toEqual([]);
+  // Coordinator's three servers that 3643f895 called a library or a tool: no listen call seen is not nothing listens.
+  it('calls a package a library or a tool only when its own fields show it, and tries what is not clear', () => {
+    const one = (files: Record<string, string>) => only(findApps(repo(files), '', {}));
+    const bun = { 'package.json': pkg({ main: 'src/index.ts', dependencies: { hono: '^4' } }), 'bun.lock': '{}' };
+    expect(one({ ...bun, 'src/index.ts': 'export default app\n' })).toMatchObject({ start: 'bun src/index.ts', bun: true });
+    expect(one({ ...bun, 'src/index.ts': 'export default { port: 3000, fetch: app.fetch }\n' }).start).toBe('bun src/index.ts');
+    expect(one({ 'package.json': pkg({ scripts: { dev: 'tsx watch src/index.ts' }, dependencies: { '@acme/boot': '^1' } }), 'src/index.ts': "import { boot } from '@acme/boot';\nexport const app = boot({ port: 3000 });\n" })).toMatchObject({ start: 'npm run dev', mayBe: 'a library' });
+    expect(one({ 'package.json': pkg({ bin: './cli.js', scripts: { dev: 'node server.js' } }), 'server.js': 'const listen = s.listen.bind(s);\nlisten(3000);\n' })).toMatchObject({ start: 'npm run dev', mayBe: 'a command-line tool' });
+    // One seen to listen is not doubted.
+    expect(one({ 'package.json': pkg({ scripts: { dev: 'node server.js' } }), 'server.js': 'app.listen(1);\n' }).mayBe).toBeUndefined();
+    // Written by npm init, main says nothing of who the package is for.
+    expect(one({ 'package.json': pkg({ main: 'index.js', dependencies: { express: '^5' } }), 'index.js': 'module.exports = function plugin() {};\n' })).toMatchObject({ start: 'node index.js', mayBe: 'a library' });
+    expect(one({ 'package.json': pkg({ main: 'dist/main.js', scripts: { build: 'tsc' }, dependencies: { '@nestjs/core': '^12' } }), 'src/main.ts': 'go();\n' })).toMatchObject({ start: 'node dist/main.js', build: 'npm run build' });
+
+    const why = (x: Record<string, unknown>, files: Record<string, string> = {}) => {
+      const f = findApps(repo({ 'package.json': pkg(x), 'index.js': 'module.exports = (app) => app;\n', ...files }), '', {});
+      expect([f.apps, f.question]).toEqual([[], undefined]);
       return f.skipped[0]!.why;
     };
-    const plugin = { 'package.json': pkg({ main: 'index.js', dependencies: { express: '^5' } }), 'index.js': 'module.exports = function plugin() {};\n' };
-    expect(why(plugin)).toMatch(/^a library: nothing in it listens/);
-    const factory = { 'package.json': pkg({ main: 'dist/index.js', scripts: { dev: 'NODE_ENV=development tsx watch src/index.ts' }, dependencies: { fastify: '^5' } }), 'src/index.ts': '// Call listen() on what this returns.\nexport async function createApp() {}\n' };
-    expect(why(factory)).toMatch(/^a library: nothing in it listens/);
-    expect(why({ 'package.json': pkg({ main: 'dist/index.js', dependencies: { '@nestjs/core': '^12' } }), 'src/index.ts': 'export * from "./a.js";\n' })).toMatch(/^a library/);
-    expect(why({ 'package.json': pkg({ main: './bin/make.js', bin: { make: './bin/make.js' }, dependencies: { express: '^5' } }), 'bin/make.js': 'write("app.listen(3000)");\n' })).toMatch(/^a command-line tool/);
-    expect(why({ 'package.json': pkg({ bin: './index.js', scripts: { dev: 'ts-node src/make.ts' } }), 'src/make.ts': 'main();\n', 'src/make.spec.ts': 'server.listen(1);\n' })).toMatch(/^a command-line tool/);
-    // One that does listen, one that a package beside it may start, and what the person saved are left as they were.
-    expect(only(findApps(repo({ ...factory, 'src/serve.ts': 'app.listen(3000);\n' }), '', {})).start).toBe('npm run dev');
-    const beside = { 'package.json': pkg({ workspaces: ['a', 'b'] }), 'a/package.json': pkg({ name: 'a', scripts: { dev: 'tsx src/index.ts' }, dependencies: { b: '*' } }), 'a/src/index.ts': 'import { go } from "b";\nexport const x = go();\n', 'b/package.json': pkg({ name: 'b' }) };
-    expect(only(findApps(repo(beside), '', {}))).toMatchObject({ dir: 'a', start: 'npm run dev' });
-    expect(only(findApps(repo(plugin), '', { '': 'node example.js' })).start).toBe('node example.js');
+    for (const field of [{ types: 'index.d.ts' }, { exports: './index.js' }, { module: 'index.mjs' }, { files: ['dist'] }, { publishConfig: { access: 'public' } }]) expect(why({ main: 'index.js', dependencies: { express: '^5' }, ...field })).toMatch(/^a library: /);
+    expect(why({ main: './bin/make.js', bin: { make: './bin/make.js' }, dependencies: { express: '^5' } }, { 'bin/make.js': 'write();\n' })).toMatch(/^a command-line tool/);
+    // A private package is published to no one.
+    expect(one({ 'package.json': pkg({ private: true, main: 'index.js', types: 'index.d.ts', dependencies: { express: '^5' } }), 'index.js': '' }).start).toBe('node index.js');
+    expect(only(findApps(repo({ 'package.json': pkg({ main: 'index.js', types: 'i.d.ts', dependencies: { express: '^5' } }), 'index.js': '' }), '', { '': 'node example.js' })).start).toBe('node example.js');
   });
 
   it('says what a repository with nothing to start is, when that is all it holds', () => {
@@ -359,6 +364,10 @@ describe('what Trimates will run', () => {
     expect(none({ 'package.json': pkg({ private: true, workspaces: ['packages/*'] }), 'packages/suite/package.json': lib({ name: 'suite', dependencies: { express: '^5' } }), 'packages/suite/src/a.ts': 'export const s = app.listen(0);\n' })).toBe('a library');
     expect(none({ 'package.json': pkg({ main: 'bin/a.js', bin: { a: 'bin/a.js' }, dependencies: { express: '^5' } }), 'bin/a.js': '' })).toBe('a command-line tool');
     expect(none({ 'package.json': pkg({ scripts: { start: 'electron .' }, devDependencies: { electron: '^30' } }) })).toBe('a desktop app');
+    // A root that holds only its tools' settings, with a server among what its members are tested on.
+    const root = { 'package.json': pkg({ private: true, workspaces: ['packages/*'], dependencies: { '@nestjs/core': '^12', express: '^5' } }), 'jest.config.js': '', 'jest.setup.js': '', '.changeset/log.cjs': '', 'packages/a/package.json': lib({ name: 'a' }) };
+    expect(none(root)).toBe('a library');
+    expect(findApps(repo({ ...root, 'src/main.ts': 'go();\n' }), '', {}).question).toMatch(/what command starts it/);
     // Its examples, integration tests and the templates it copies out are not its app.
     const extras = { 'package.json': lib({ workspaces: ['apps/*', 'integration/*', 'templates/*'] }), 'apps/hono-example/package.json': pkg({ name: 'e', scripts: { dev: 'tsx a.ts' } }), 'integration/mq/package.json': pkg({ name: 'i', scripts: { start: 'node a.js' } }), 'templates/t/package.json': pkg({ name: 't', scripts: { start: 'node a.js' } }) };
     expect(none(extras)).toBe('a library');
@@ -391,7 +400,7 @@ describe('what Trimates will run', () => {
 
   it('guesses no page from a vite dependency alone, and no app from a compiler Bun runs', () => {
     expect(findApps(repo({ 'package.json': pkg({ devDependencies: { vite: '^6' }, dependencies: { express: '^5' } }) }), '', {}).apps).toEqual([]);
-    expect(findApps(repo({ 'package.json': pkg({ main: 'dist/index.js', scripts: { dev: 'bun run --bun tsc --watch' }, dependencies: { hono: '^4' } }) }), '', {})).toMatchObject({ apps: [], none: 'a library' });
+    expect(findApps(repo({ 'package.json': pkg({ main: 'dist/index.js', types: 'dist/index.d.ts', scripts: { dev: 'bun run --bun tsc --watch' }, dependencies: { hono: '^4' } }) }), '', {})).toMatchObject({ apps: [], none: 'a library' });
   });
 
   it('guesses nest start only where the Nest command line is installed and there is a main file', () => {

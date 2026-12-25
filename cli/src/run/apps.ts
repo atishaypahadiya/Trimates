@@ -54,6 +54,8 @@ export type FoundApp = {
   page?: true;
   // Its start command runs a server and that page's dev server together: the page answering is not the server up.
   beside?: true;
+  // Nothing in its code was seen to listen: what to say it may be when nothing answers.
+  mayBe?: 'a library' | 'a command-line tool';
   // Where the way it installs was taken from the project's own CI or Dockerfile: what, and the file that says so.
   installsAs?: string;
 };
@@ -174,7 +176,8 @@ function readPkg(text: string | undefined): Pkg | undefined {
     ...(typeof j.packageManager === 'string' ? { packageManager: j.packageManager } : {}),
     ...(typeof obj(j.engines).node === 'string' ? { engines: obj(j.engines).node as string } : {}),
     bins: (typeof j.bin === 'string' ? [j.bin] : Object.values(strings(j.bin))).slice(0, 50),
-    published: j.private !== true && [j.main, j.module, j.exports, j.bin, j.types].some((x) => x !== undefined),
+    // main alone says nothing: npm init writes it for every package.
+    published: j.private !== true && [j.module, j.exports, j.types, j.typings, j.files, j.publishConfig, j.peerDependencies].some((x) => x !== undefined),
     peers: new Set(Object.keys(obj(j.peerDependencies))),
     entries: [j.main, j.module, ...exportsIn(j.exports)].filter((e): e is string => typeof e === 'string'),
     prismaSeed: typeof obj(j.prisma).seed === 'string',
@@ -620,21 +623,21 @@ function dockerBuilds(text: string, scripts: Record<string, string>): string[] {
 export const PLAIN_FOLDER = /^(?=.{1,120}$)[A-Za-z0-9._@-]+(?:\/[A-Za-z0-9._@-]+)*$/;
 export const NOT_PLAIN = 'a folder whose name is not a plain path';
 
-// A server listens, or is started by a helper that does. A package where nothing does is a library or a tool, and
-// what looked like its start command would only end, or wait on nothing.
+// A server listens, or is started by a helper that does. One that is not seen to may still do it in a package it
+// uses, so this only casts doubt: it never says by itself that nothing listens.
 // Its entry files first, so that one of very many files is not past what is read.
 const ENTRY = /(?:^|\/)(?:server|main|index|app|www|start)\.[cm]?[jt]sx?$/;
 const byEntry = (files: string[]) => {
   const own = files.filter((f) => SOURCE.test(f) && !NOT_SOURCE.test(f));
   return [...own.filter((f) => ENTRY.test(f)), ...own.filter((f) => !ENTRY.test(f))].slice(0, MAX_SOURCE_FILES);
 };
+const TOOL_SETTINGS = /(?:^|\/)\.[^/]+\/|(?:^|\/)(?:jest|vitest|vite|eslint|prettier|babel|commitlint)[\w.-]*\.[cm]?[jt]s$|\.(?:config|setup)\.[cm]?[jt]s$/;
 const PAGE_SERVER = /\bng\s+serve\b|\breact-scripts\s+start\b|\bwebpack(?:-dev-server\b|\s+serve\b)|(?:^|[\s"'&|;])vite(?!-|\s+build)\b/;
 const LISTENS = /\.listen\s*\(|\bserve\s*\(|\bstart\w{0,40}Server\s*\(|\b(?:app|server)\.start\s*\(/;
-const EXPORTS = /^export\b|\bmodule\.exports\b|^exports\./m;
 const RUNS_FILE = /^\s*(?:cross-env\s+)?(?:[A-Z_][A-Z0-9_]*=\S*\s+)*(?:node|tsx|ts-node|nodemon)\s+(?:watch\s+)?(?:-{1,2}[\w-]+\s+)*([\w./-]{1,200})\s*$/;
 const SERVES_ANYWAY = 'if it does serve, put the command that starts it in TRIMATES.md, under ## Start command';
-const LIBRARY = `a library: nothing in it listens for requests; ${SERVES_ANYWAY}`;
-const COMMAND_LINE = `a command-line tool: nothing it starts listens for requests; ${SERVES_ANYWAY}`;
+const LIBRARY = `a library: its package.json says it is published for other code to import, and no script starts it; ${SERVES_ANYWAY}`;
+const COMMAND_LINE = `a command-line tool: its package.json publishes a command, and no script starts a server; ${SERVES_ANYWAY}`;
 
 type Start = { start: string; confidence: Confidence; from: string; text: string; build?: string; which?: string };
 
@@ -688,24 +691,8 @@ function startOf(repo: Repo, dir: string, pkg: Pkg | undefined, pm: Pm, worker: 
     if (notMade(repo, dir, worker) && [worker.main, worker.assets].some((p) => p !== undefined && /^(?:\.\/)?\.\w/.test(p)) && scripts.dev !== undefined && !WATCH_ONLY.test(scripts.dev)) return script('dev');
     if (hasWrangler) return { start: tool(pm, 'wrangler dev'), confidence: 'read', from: worker.file, text: 'wrangler dev' };
   }
-  // What a package beside it exports may be what listens, so only one that stands alone is judged by its own code.
-  const alone = ![...(pkg?.deps ?? [])].some((d) => repo.own.has(d));
-  const sources = files.filter((f) => SOURCE.test(f) && !NOT_SOURCE.test(f)).slice(0, MAX_SOURCE_FILES);
-  const listens = () => {
-    const entries = byEntry(files);
-    repo.load(entries);
-    return entries.some((f) => LISTENS.test(repo.read(f) ?? ''));
-  };
-  const exportsOnly = (rel: string) => {
-    const file = within(dir, rel);
-    return file !== undefined && EXPORTS.test(repo.read(file) ?? '');
-  };
   if (scripts.start !== undefined) return script('start', true);
-  if (scripts.dev !== undefined && !(pkg && WATCH_ONLY.test(scripts.dev) && !/[&|;]/.test(scripts.dev))) {
-    const file = RUNS_FILE.exec(scripts.dev)?.[1];
-    if (file && alone && sources.length && (pkg!.bins.length || exportsOnly(file)) && !listens()) return { why: pkg!.bins.length ? COMMAND_LINE : LIBRARY };
-    return script('dev');
-  }
+  if (scripts.dev !== undefined && !(pkg && WATCH_ONLY.test(scripts.dev) && !/[&|;]/.test(scripts.dev))) return script('dev');
   if (scripts.serve !== undefined) return script('serve');
   const procfile = shortLines(repo.read(at(dir, 'Procfile'))).find((l) => l.startsWith('web:'))?.slice(4).trim();
   if (procfile !== undefined) return oneLine(procfile) ? { start: procfile, confidence: 'read', from: 'Procfile', text: procfile } : { why: "its Procfile's web line is not one printable line of at most 300 characters" };
@@ -715,8 +702,8 @@ function startOf(repo: Repo, dir: string, pkg: Pkg | undefined, pm: Pm, worker: 
   if (dev && (framework !== 'nest' || (nestCli && repo.tracked.has(at(dir, 'src/main.ts'))))) return { start: tool(pm, dev), confidence: 'guess', from: `a guess from the ${framework} dependency`, text: dev };
   const main = pkg?.main && posix.normalize(pkg.main).replace(/^\.\//, '');
   if (main && pkg!.bins.some((b) => posix.normalize(b).replace(/^\.\//, '') === main)) return { why: COMMAND_LINE };
-  if (alone && sources.length && sources.some((f) => EXPORTS.test(repo.read(f) ?? '')) && !listens()) return { why: LIBRARY };
-  if (main && SERVER_DEPS.some((d) => pkg!.deps.has(d)) && /^[\w./-]{1,200}$/.test(main) && !main.startsWith('..') && repo.tracked.has(at(dir, main))) {
+  if (pkg?.published) return { why: LIBRARY };
+  if (main && SERVER_DEPS.some((d) => pkg!.deps.has(d)) && /^[\w./-]{1,200}$/.test(main) && !main.startsWith('..') && (repo.tracked.has(at(dir, main)) || (BUILT_OUTPUT.test(main) && scripts.build !== undefined))) {
     const start = `${pm === 'bun' ? 'bun' : 'node'} ${main}`;
     return { start, confidence: 'guess', from: "a guess from package.json's main", text: start };
   }
@@ -1075,8 +1062,9 @@ export function findApps(root: string, scope: string, saved: Record<string, stri
     const rootPkg = pkgs.get('');
     const hasWrangler = [pkg, installPkg, rootPkg].some((p) => p?.all.has('wrangler'));
     const started = findStart(repo, dir, pkg, inst.pm, worker, hasWrangler, framework, saved[dir], owned.get(dir)!, [pkg, installPkg, rootPkg].some((p) => p?.all.has('@nestjs/cli')));
-    if (started === undefined && !worker && pkg?.published) {
-      skip(dir, 'a library: it is published for other code to run, and has nothing that starts it');
+    const holds = (owned.get(dir) ?? []).some((f) => SOURCE.test(f) && !NOT_SOURCE.test(f) && !TOOL_SETTINGS.test(f));
+    if (started === undefined && workspaces.has(dir) && !holds) {
+      skip(dir, 'it is the workspace root, with no script that serves');
       continue;
     }
     if (started === undefined) {
@@ -1217,6 +1205,7 @@ export function findApps(root: string, scope: string, saved: Record<string, stri
       ...(bun ? { bun: true as const } : {}),
       ...(page ? { page: true as const } : {}),
       ...(beside ? { beside: true as const } : {}),
+      ...(!worker && !serves && !listens && !(framework && DEV_SERVER[framework]) && started.confidence !== 'saved' ? { mayBe: pkg?.bins.length ? ('a command-line tool' as const) : ('a library' as const) } : {}),
       ...(inst.installsAs ? { installsAs: inst.installsAs } : {}),
       ...(started.build ? { build: started.build } : {}),
       ...(examples.length ? { examples } : {}),
