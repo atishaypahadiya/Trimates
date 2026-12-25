@@ -1,11 +1,13 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { type Load, type LoadKind, MAX_LOADS } from './page-loads.js';
+import { type Load, type LoadKind, MAX_LOADS, MAX_USES, type Use, USE_KINDS } from './page-loads.js';
 
 // What the app ships from other origins, as the VM's reader (vmrun/guest/addresses.mjs) said it, read as data
 // from a machine that ran someone's code. The list keeps the VM's order, which the control numbers loads by, so
 // a list with any entry Trimates cannot read is not used at all rather than shortened.
-export type Shipped = { loads: Load[]; from: 'build' | 'source' | 'none'; unread: string[] };
+export type Shipped = { loads: Load[]; uses: Use[]; from: 'build' | 'source' | 'none'; unread: string[] };
+// A file's place, as the reader names it: a plain relative path, never one that leaves what was read.
+const USE_FILE = /^(?!.*(?:^|\/)\.\.(?:\/|$))[\w@.+-][\w@./+-]{0,299}$/;
 
 const KINDS = new Set<Load['kind']>(['script', 'style', 'worker', 'frame', 'connect', 'img', 'font', 'any'] satisfies (LoadKind | 'any')[]);
 const OUTSIDE = /^(?:https?|wss?):\/\/[A-Za-z0-9.-]+(?::\d{1,5})?(?:\/[\x21-\x7e]{0,300})?$/;
@@ -14,7 +16,7 @@ const REASON = /^(?:more than \d{1,6} (?:files|MB in all|addresses)|a file over 
 const NOT_READ = 'Trimates could not read what the VM said the app ships';
 
 export function readShipped(json: string | undefined): Shipped {
-  const none = (why: string): Shipped => ({ loads: [], from: 'none', unread: [why] });
+  const none = (why: string): Shipped => ({ loads: [], uses: [], from: 'none', unread: [why] });
   let r: Record<string, unknown>;
   try {
     r = JSON.parse(json ?? '') as Record<string, unknown>;
@@ -29,8 +31,14 @@ export function readShipped(json: string | undefined): Shipped {
     loads.push({ kind: a.kind as Load['kind'], url: a.url, ...(a.kind === 'any' && a.text === true ? { text: true as const } : {}), ...(a.kind === 'script' && a.tag === true ? { tag: true as const } : {}) });
   }
   const unread = [...new Set((r.unchecked as unknown[]).slice(0, 10).map((u) => (typeof u === 'string' && REASON.test(u) ? u : 'something the reader could not read')))];
+  // What the code does that a policy forbids without an address: one entry Trimates cannot read and none is used,
+  // which is said, so a fix is never taken to be checked against them.
+  const said = Array.isArray(r.uses) ? (r.uses as Record<string, unknown>[]) : [];
+  const readable = said.length <= MAX_USES && said.every((u) => u && USE_KINDS.includes(u.what as Use['what']) && typeof u.file === 'string' && USE_FILE.test(u.file));
+  const uses = readable ? said.map((u) => ({ what: u.what as Use['what'], file: u.file as string })) : [];
+  if (!readable) unread.push('Trimates could not read what the VM said the app does that a policy can forbid');
   const from = r.from === 'build' || r.from === 'source' ? r.from : 'none';
-  return { loads, from, unread: from === 'none' && !unread.length ? [NOT_READ] : unread };
+  return { loads, uses, from, unread: from === 'none' && !unread.length ? [NOT_READ] : unread };
 }
 
 // Where each kind of project leaves what it ships after its build.

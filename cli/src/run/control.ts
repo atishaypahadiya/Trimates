@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Finding } from '../inspectors/types.js';
-import { type Load, MAX_LOADS } from './page-loads.js';
+import { type Load, MAX_LOADS, MAX_USES, type Use, type UseKind, USE_KINDS } from './page-loads.js';
 
 // The positive control (vmrun/guest/control.mjs): a fix holds only when the probe ran its check where the
 // finding was and saw nothing, and every route Trimates has an ordinary request for still answers it as it
@@ -15,9 +15,10 @@ export type ControlRequest = { method: string; path: string; body?: Record<strin
 // What the app's code loads from other origins, as the VM checks each page's policy against it: by position, so
 // the VM never sends back the address or the file.
 type VmLoad = { kind: Load['kind']; url?: string; tag?: true };
-export type ControlInput = { mode: 'baseline'; salt: string; requests: ControlRequest[]; loads?: VmLoad[] } | { mode: 'compare'; salt: string; requests: ControlRequest[]; baseline: Baselines; loads?: VmLoad[] };
+// uses: what the code does that a policy forbids with no address, by position too.
+export type ControlInput = { mode: 'baseline'; salt: string; requests: ControlRequest[]; loads?: VmLoad[] } | { mode: 'compare'; salt: string; requests: ControlRequest[]; baseline: Baselines; loads?: VmLoad[]; uses?: { what: UseKind }[] };
 
-type Shape = { status: number; whole?: string; type?: string; location?: string; keys?: string; title?: string; forms?: number; scripts?: number; links?: number; body?: boolean; cookies?: string[]; blocked?: string[]; loads?: number[]; failing?: string[]; unchecked?: string[] };
+type Shape = { status: number; whole?: string; type?: string; location?: string; keys?: string; title?: string; forms?: number; scripts?: number; links?: number; body?: boolean; cookies?: string[]; blocked?: string[]; loads?: number[]; uses?: number[]; failing?: string[]; unchecked?: string[] };
 type NoBaseline = { none: 'unreachable' | 'unreached' | 'unsteady' | 'status'; status?: number[] };
 export type Baselines = Record<string, Shape | NoBaseline>;
 
@@ -31,8 +32,9 @@ type Blocked = { kind: (typeof KINDS)[number]; directive: Directive };
 type LoadBlocked = { index: number; directive: Directive };
 // One of the page's own files that no longer loads: its kind, its status, and whether its type was right.
 type FileFailed = { kind: 'script' | 'stylesheet'; status: number; type: boolean };
-// unloaded: a page whose baseline recorded nothing of the code's loads, so they could not be compared.
-export type Change = { status: [number, number]; changed: Feature[]; blocked?: Blocked[]; loads?: LoadBlocked[]; unloaded?: true; files?: FileFailed[] } | { unreachable: true };
+// unloaded: a page whose baseline recorded nothing of the code's loads, so they could not be compared; uses and
+// unused, the same for what the code does with no address.
+export type Change = { status: [number, number]; changed: Feature[]; blocked?: Blocked[]; loads?: LoadBlocked[]; unloaded?: true; uses?: LoadBlocked[]; unused?: true; files?: FileFailed[] } | { unreachable: true };
 export type Changes = Record<string, Change>;
 
 // A route as the control names one: a method and a path with nothing in it to fill.
@@ -161,6 +163,7 @@ export function readBaselines(json: string | undefined): Baselines | undefined {
     if (Array.isArray(a.cookies) && a.cookies.length <= 50 && a.cookies.every(hex)) shape.cookies = a.cookies as string[];
     if (Array.isArray(a.blocked) && a.blocked.length <= 400 && a.blocked.every(hex)) shape.blocked = a.blocked as string[];
     if (Array.isArray(a.loads) && a.loads.length <= MAX_LOADS && a.loads.every((n) => Number.isInteger(n) && n >= 0 && n < MAX_LOADS)) shape.loads = a.loads as number[];
+    if (Array.isArray(a.uses) && a.uses.length <= MAX_USES && a.uses.every((n) => Number.isInteger(n) && n >= 0 && n < MAX_USES)) shape.uses = a.uses as number[];
     if (Array.isArray(a.failing) && a.failing.length <= 400 && a.failing.every(hex)) shape.failing = a.failing as string[];
     if (Array.isArray(a.unchecked) && a.unchecked.length <= 400 && a.unchecked.every(hex)) shape.unchecked = a.unchecked as string[];
     out[key] = shape;
@@ -192,7 +195,11 @@ export function readChanges(json: string | undefined): Changes | undefined {
       const x = record(b);
       return Number.isInteger(x.index) && (x.index as number) >= 0 && (x.index as number) < MAX_LOADS && DIRECTIVES.includes(x.directive as Directive) ? [{ index: x.index as number, directive: x.directive as Directive }] : [];
     });
-    out[key] = { status: [a.status[0] as number, a.status[1] as number], changed, ...(blocked.length ? { blocked } : {}), ...(loads.length ? { loads } : {}), ...(a.unloaded === true ? { unloaded: true as const } : {}), ...(files.length ? { files } : {}) };
+    const uses = (Array.isArray(a.uses) ? a.uses : []).slice(0, MAX_USES).flatMap((b) => {
+      const x = record(b);
+      return Number.isInteger(x.index) && (x.index as number) >= 0 && (x.index as number) < MAX_USES && DIRECTIVES.includes(x.directive as Directive) ? [{ index: x.index as number, directive: x.directive as Directive }] : [];
+    });
+    out[key] = { status: [a.status[0] as number, a.status[1] as number], changed, ...(blocked.length ? { blocked } : {}), ...(loads.length ? { loads } : {}), ...(a.unloaded === true ? { unloaded: true as const } : {}), ...(uses.length ? { uses } : {}), ...(a.unused === true ? { unused: true as const } : {}), ...(files.length ? { files } : {}) };
   }
   return out;
 }
@@ -217,9 +224,9 @@ export function readFileCounts(json: string | undefined): FileCounts | undefined
 // baseline from the proving VM, and how many were left out, by why.
 // loads: what the app's code loads from other origins, which every page's policy is checked against.
 // unread: why not everything the app ships was read, which leaves a fix that writes a policy to be checked.
-export type Compared = { targets: string[]; requests: ControlRequest[]; signIns: string[]; pages: boolean; left: { left: Left; count: number }[]; loads?: Load[]; unread?: string[] };
+export type Compared = { targets: string[]; requests: ControlRequest[]; signIns: string[]; pages: boolean; left: { left: Left; count: number }[]; loads?: Load[]; uses?: Use[]; unread?: string[] };
 
-export function comparedSet(baselines: Baselines | undefined, leftBefore: Left[], examples: Map<string, Record<string, unknown>>, skip: Set<string>, loads: Load[] = [], unread: string[] = []): Compared {
+export function comparedSet(baselines: Baselines | undefined, leftBefore: Left[], examples: Map<string, Record<string, unknown>>, skip: Set<string>, loads: Load[] = [], unread: string[] = [], uses: Use[] = []): Compared {
   const targets: string[] = [];
   const requests: ControlRequest[] = [];
   const signIns: string[] = [];
@@ -239,7 +246,7 @@ export function comparedSet(baselines: Baselines | undefined, leftBefore: Left[]
   const counts = new Map<Left, number>();
   for (const l of left) counts.set(l, (counts.get(l) ?? 0) + 1);
   const pages = targets.some((t) => Array.isArray((baselines![t] as Shape).blocked));
-  return { targets, requests, signIns, pages, left: [...counts].map(([l, count]) => ({ left: l, count })), ...(loads.length ? { loads: loads.slice(0, MAX_LOADS) } : {}), ...(unread.length ? { unread } : {}) };
+  return { targets, requests, signIns, pages, left: [...counts].map(([l, count]) => ({ left: l, count })), ...(loads.length ? { loads: loads.slice(0, MAX_LOADS) } : {}), ...(uses.length ? { uses: uses.slice(0, MAX_USES) } : {}), ...(unread.length ? { unread } : {}) };
 }
 
 // What a fix to one finding is checked by: the routes the probe must have run its check on, and the routes it
@@ -286,7 +293,7 @@ export function planFor(rule: string, proved: string[] | undefined, baselines: B
 export function compareControl(compared: Compared, baselines: Baselines, salt: string, first: string[] = []): ControlInput {
   const rank = (t: string) => (t === HOME ? 0 : first.includes(t) ? 1 : 2);
   const order = compared.targets.map((t, i) => i).sort((x, y) => rank(compared.targets[x]!) - rank(compared.targets[y]!) || x - y);
-  return { mode: 'compare', salt, requests: order.map((i) => compared.requests[i]!), baseline: Object.fromEntries(compared.targets.map((k) => [k, baselines[k]!])), ...(compared.loads?.length ? { loads: forVm(compared.loads) } : {}) };
+  return { mode: 'compare', salt, requests: order.map((i) => compared.requests[i]!), baseline: Object.fromEntries(compared.targets.map((k) => [k, baselines[k]!])), ...(compared.loads?.length ? { loads: forVm(compared.loads) } : {}), ...(compared.uses?.length ? { uses: compared.uses.map(({ what }) => ({ what })) } : {}) };
 }
 
 const SAID: Record<Feature, string> = {
@@ -312,6 +319,34 @@ function loadsOn(c: Change, loads: Load[] | undefined, known: boolean): { load: 
     const load = loads[x.index];
     return load && load.kind !== 'any' && !!load.url === known ? [{ load: load as Load & { kind: Exclude<Load['kind'], 'any'> }, directive: x.directive }] : [];
   });
+}
+
+const USE_SAID: Record<UseKind, string> = {
+  eval: 'runs code from a string with eval',
+  function: 'builds code from strings with Function',
+  'string-timer': 'gives setTimeout or setInterval a string of code',
+  'inline-handler': 'has an inline event handler',
+  'javascript-url': 'has a javascript: link',
+  'style-attr': 'sets a style attribute',
+  'blob-worker': 'starts a worker from a blob, which runs under the page\'s policy',
+  'data-worker': 'starts a worker from a data: address, which runs under the page\'s policy',
+};
+// A use as forbiddenUses words it: a file of the app and what it does, or a page it could not be compared on.
+export const USE_LINE = /^(?:(?:[\w@+./-]{1,300}|a file in the app) (?:runs|builds|gives|has|sets|starts) [ -~]{1,200} \([a-z-]{3,20}\)|what the app does with no address could not be compared on [A-Z]{3,7} \/[ -~]{0,200})$/;
+// What the code does with no address that a new policy forbids on any compared page, each file and what it does,
+// and each page where that could not be compared. Never a reason to call a fix broken: for the person to check,
+// since Trimates cannot tell whether that code runs.
+export function forbiddenUses(changes: Changes | undefined, uses: Use[] | undefined): string[] {
+  const out = new Set<string>();
+  for (const [t, c] of Object.entries(changes ?? {})) {
+    if ('unreachable' in c) continue;
+    for (const x of c.uses ?? []) {
+      const u = uses?.[x.index];
+      if (u && USE_KINDS.includes(u.what)) out.add(`${PLAIN_FILE.test(u.file) ? u.file : 'a file in the app'} ${USE_SAID[u.what]}, which it forbids (${x.directive})`);
+    }
+    if (c.unused && uses?.length) out.add(`what the app does with no address could not be compared on ${t}, since nothing recorded it before the fix`);
+  }
+  return [...out].sort();
 }
 
 // The hosts of what the app ships, whose use is not known, that a new policy would block on any compared page.
@@ -396,12 +431,12 @@ export function judgeControl(plan: Plan, changes: Changes | undefined, loads?: L
 // merging it: hosts the app ships whose use Trimates could not tell and the policy would block, and why not
 // everything the app ships was read.
 // text: hosts seen only as words, which a person is shown as a count with the list a Ctrl+O away.
-export type PolicyCheck = { hosts: string[]; unread: string[]; text?: string[] };
+export type PolicyCheck = { hosts: string[]; unread: string[]; text?: string[]; uses?: string[] };
 export type Checked = { routes: string[]; answers: { route: string; status: number; signIn: boolean }[]; check?: PolicyCheck };
 export const checkedOf = (plan: Plan, changes: Changes, check?: PolicyCheck): Checked => ({
   routes: plan.routes.filter((t) => !plan.alike?.includes(t)),
   answers: plan.owned.filter((t) => !plan.alike?.includes(t)).map((t) => ({ route: t, status: (changes[t] as { status: [number, number] }).status[1], signIn: plan.signIns.includes(t) })),
-  ...(check && (check.hosts.length || check.unread.length || check.text?.length) ? { check } : {}),
+  ...(check && (check.hosts.length || check.unread.length || check.text?.length || check.uses?.length) ? { check } : {}),
 });
 
 // What is left to check of a fix that held, as the agent and the pull request say it.
@@ -410,7 +445,8 @@ export function checkSaid(check: PolicyCheck | undefined): string {
   const hosts = check.hosts.length ? ` Its Content-Security-Policy blocks ${check.hosts.slice(0, 20).join(', ')}, which the app ships but Trimates could not tell how it uses: check these before you merge.` : '';
   const text = check.text?.length ? ` It also blocks ${check.text.length} more that the app's code holds only as words, such as links or text, and likely never loads: ${check.text.slice(0, 40).join(', ')}.` : '';
   const unread = check.unread.length ? ` Not everything the app ships was checked against it: ${check.unread.slice(0, 3).join('; ')}.` : '';
-  return `${hosts}${text}${unread} The fix enforces it; to see on the live site what it would block before it blocks anything, ship it first as Content-Security-Policy-Report-Only.`;
+  const uses = check.uses?.length ? ` It forbids what the app's own code does with no address: ${check.uses.slice(0, 10).join('; ')}. Check that this still works before you merge.` : '';
+  return `${uses}${hosts}${text}${unread} The fix enforces it; to see on the live site what it would block before it blocks anything, ship it first as Content-Security-Policy-Report-Only.`;
 }
 
 // The findings a fix for writes or tightens a Content-Security-Policy for the whole app.

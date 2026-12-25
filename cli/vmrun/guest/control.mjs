@@ -290,6 +290,46 @@ function loadBlockedBy(policy, load, page) {
   return sources.some((s) => urlMatches(s, load.url, page)) ? null : directive;
 }
 
+// What the code does that a policy forbids with no address, by position as the Mac numbers them.
+const USE_FALLBACK = {
+  eval: ['script-src', 'default-src'],
+  function: ['script-src', 'default-src'],
+  'string-timer': ['script-src', 'default-src'],
+  'inline-handler': ['script-src-attr', 'script-src', 'default-src'],
+  'javascript-url': ['script-src-elem', 'script-src', 'default-src'],
+  'style-attr': ['style-src-attr', 'style-src', 'default-src'],
+  'blob-worker': ['worker-src', 'child-src', 'script-src', 'default-src'],
+  'data-worker': ['worker-src', 'child-src', 'script-src', 'default-src'],
+};
+const MAX_USES = 100;
+const codeUses = (Array.isArray(control.uses) ? control.uses : []).slice(0, MAX_USES).map((u) => (Object.hasOwn(USE_FALLBACK, u?.what) ? u.what : null));
+
+// The directive of one policy that forbids one use, or none. Code from strings needs 'unsafe-eval'
+// ('wasm-unsafe-eval' allows WebAssembly alone); an inline handler, a javascript: link or a style attribute needs
+// 'unsafe-inline', which a nonce, a hash or 'strict-dynamic' turns off; a worker needs its scheme listed.
+function useForbiddenBy(policy, what) {
+  const directive = USE_FALLBACK[what].find((d) => policy.has(d));
+  if (!directive) return null;
+  const lower = policy.get(directive).map((s) => s.toLowerCase());
+  if (what === 'eval' || what === 'function' || what === 'string-timer') return lower.includes("'unsafe-eval'") ? null : directive;
+  if (what === 'blob-worker') return lower.includes('blob:') ? null : directive;
+  if (what === 'data-worker') return lower.includes('data:') ? null : directive;
+  const turnedOff = lower.some((s) => /^'(?:nonce-|sha(?:256|384|512)-)/.test(s)) || (what !== 'style-attr' && lower.includes("'strict-dynamic'"));
+  return lower.includes("'unsafe-inline'") && !turnedOff ? null : directive;
+}
+
+function forbiddenUses(res) {
+  const ps = policies(res.headers, res.text);
+  if (!ps.length) return [];
+  const out = [];
+  codeUses.forEach((what, index) => {
+    if (!what) return;
+    const directive = ps.map((p) => useForbiddenBy(p, what)).find(Boolean);
+    if (directive) out.push({ index, directive });
+  });
+  return out;
+}
+
 function blockedLoads(res, page) {
   const ps = policies(res.headers, res.text);
   if (!ps.length) return [];
@@ -356,6 +396,7 @@ function shape(r, res) {
     f.links = all.filter((x) => x.name === 'a' && 'href' in x.attrs).length;
     f.blocked = blockedItems(res, new URL(`http://127.0.0.1:${port}${r.path}`)).map((x) => x.digest).sort();
     if (codeLoads.length) f.loads = blockedLoads(res, new URL(`http://127.0.0.1:${port}${r.path}`)).map((x) => x.index);
+    if (codeUses.length) f.uses = forbiddenUses(res).map((x) => x.index);
   }
   const names = [res.headers['set-cookie'] ?? []].flat().map((c) => String(c).split('=')[0].trim()).filter(Boolean);
   if (names.length) f.cookies = [...new Set(names.map(digest))].sort();
@@ -387,7 +428,7 @@ async function baselineOf(r) {
   const y = shape(r, two);
   const kept = {};
   // Only what was the same both times, so content that changes on its own never fails a fix.
-  const either = new Set(['blocked', 'loads']);
+  const either = new Set(['blocked', 'loads', 'uses']);
   for (const k of Object.keys(x)) if (either.has(k) ? Array.isArray(y[k]) : same(x[k], y[k])) kept[k] = either.has(k) ? [...new Set([...x[k], ...y[k]])].sort((p, q) => (p < q ? -1 : p > q ? 1 : 0)) : x[k];
   // The page's own files, each asked twice; one that failed either time is excused after a fix. One the
   // limit or the time left unasked is listed apart: nothing showed it worked, so it cannot be checked.
@@ -442,6 +483,13 @@ async function compareOf(r, was) {
   const loads = [];
   // A page with no record of the code's loads before the fix cannot be compared on them: said, never skipped.
   const unloaded = codeLoads.length > 0 && Array.isArray(was.blocked) && !Array.isArray(was.loads) && isHtml(res.headers);
+  // The same for what the code does with no address.
+  const uses = [];
+  const unused = codeUses.length > 0 && Array.isArray(was.blocked) && !Array.isArray(was.uses) && isHtml(res.headers);
+  if (Array.isArray(was.uses) && isHtml(res.headers)) {
+    const before = new Set(was.uses);
+    for (const x of forbiddenUses(res)) if (!before.has(x.index) && uses.length < MAX_USES) uses.push(x);
+  }
   if (Array.isArray(was.loads) && isHtml(res.headers)) {
     const before = new Set(was.loads);
     for (const x of blockedLoads(res, new URL(`http://127.0.0.1:${port}${r.path}`))) if (!before.has(x.index) && loads.length < MAX_LOADS) loads.push(x);
@@ -463,7 +511,7 @@ async function compareOf(r, was) {
       if (files.length < 10 && !files.some((y) => same(y, bad))) files.push(bad);
     }
   }
-  return { status: [was.status, now.status], changed, ...(blocked.length ? { blocked } : {}), ...(loads.length ? { loads } : {}), ...(unloaded ? { unloaded: true } : {}), ...(files.length ? { files } : {}) };
+  return { status: [was.status, now.status], changed, ...(blocked.length ? { blocked } : {}), ...(loads.length ? { loads } : {}), ...(unloaded ? { unloaded: true } : {}), ...(uses.length ? { uses } : {}), ...(unused ? { unused: true } : {}), ...(files.length ? { files } : {}) };
 }
 
 // GET pages with no parameter that the probe's own findings name, for the headers it reads on them; not the

@@ -3,7 +3,7 @@ import { mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { withoutInheritedGit } from '../tools/git-location.js';
-import { checkSaid, type PolicyCheck } from './control.js';
+import { checkSaid, type PolicyCheck, USE_LINE } from './control.js';
 import { GIT_SAFETY, KILL_GRACE_MS, killGroup } from '../tools/shell.js';
 
 // A branch a fix run made, and only one: merge_run never touches another.
@@ -126,7 +126,8 @@ function fixOf(v: unknown): RecordedFix | undefined {
   const list = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string' && /^[\x20-\x7e]{1,300}$/.test(x)).slice(0, 40) : []);
   // A check that does not read back is still a check: the fix would otherwise read as fully proved.
   const text = list(k?.text).filter((h) => /^[a-z0-9.-]{1,253}(?::\d{1,5})?$/i.test(h));
-  const check = k === undefined ? undefined : list(k.hosts).length || list(k.unread).length || text.length ? { hosts: list(k.hosts), ...(text.length ? { text } : {}), unread: list(k.unread) } : { hosts: [], unread: ['what was left to check could not be read back'] };
+  const uses = list(k?.uses).filter((u) => USE_LINE.test(u));
+  const check = k === undefined ? undefined : list(k.hosts).length || list(k.unread).length || text.length || uses.length ? { hosts: list(k.hosts), ...(text.length ? { text } : {}), ...(uses.length ? { uses } : {}), unread: list(k.unread) } : { hosts: [], unread: ['what was left to check could not be read back'] };
   return { rule: f.rule, where: f.where, checked: { routes: c.routes, answers, ...(check ? { check } : {}) } };
 }
 const count = (v: unknown): v is number => Number.isInteger(v) && (v as number) >= 0 && (v as number) <= 100_000;

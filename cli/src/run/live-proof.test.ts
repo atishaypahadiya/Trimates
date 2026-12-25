@@ -7,7 +7,7 @@ import { hidingShapes } from '../inspectors/env-examples.js';
 import { readFinding } from '../inspectors/report.js';
 import { reportText } from '../inspectors/runner.js';
 import type { Finding } from '../inspectors/types.js';
-import { comparedSet, type Plan, planFor, readBaselines, readChanges } from './control.js';
+import { checkSaid, comparedSet, type Plan, planFor, readBaselines, readChanges } from './control.js';
 import { LIVE, proveLive as prove, reproveLive, routesProved } from './live-proof.js';
 import { productionOf } from './production-headers.js';
 import type { AppScope } from './started-app.js';
@@ -260,6 +260,16 @@ describe('trying a proved finding again after a fix', () => {
     const r = reproveLive(before, report([], { live: ran() }), 0, targets, TEXT, { plans, changes: answered({ 'GET /': { status: [200, 200], changed: [], loads: [{ index: 0, directive: 'default-src' }] } }), loads });
     if ('error' in r) throw new Error(r.error);
     expect(targets.map((t, i) => [t.rule, r[i]!.state === 'fixed' ? r[i]!.checked.check?.hosts : r[i]!.state])).toEqual([['cors-origin', undefined], ['csp-missing', ['cdn.example.com']]]);
+  });
+
+  // Relay 013: run 5's policy named every address Grosher loads and still stopped the Basis transcoder.
+  it('puts a policy fix that forbids what the code does with no address under what to check, naming the file', () => {
+    const uses = [{ what: 'function' as const, file: 'public/basis/basis_transcoder.js' }, { what: 'blob-worker' as const, file: 'node_modules/three/examples/jsm/loaders/KTX2Loader.js' }];
+    const r = reproveLive(before, report([], { live: ran() }), 0, targets, TEXT, { plans, changes: answered({ 'GET /': { status: [200, 200], changed: [], uses: [{ index: 0, directive: 'script-src' }] } }), uses });
+    if ('error' in r) throw new Error(r.error);
+    const csp = r[targets.findIndex((t) => t.rule === 'csp-missing')]!;
+    expect(csp.state === 'fixed' && csp.checked.check).toEqual({ hosts: [], uses: ['public/basis/basis_transcoder.js builds code from strings with Function, which it forbids (script-src)'], unread: [] });
+    expect(checkSaid(csp.state === 'fixed' ? csp.checked.check : undefined)).toMatch(/^ It forbids what the app's own code does with no address: public\/basis\/basis_transcoder\.js builds code from strings with Function, which it forbids \(script-src\)\. Check that this still works before you merge\./);
   });
 
   it('is still there when the probe sees it where it was seen, and not taken for fixed when seen on another route', () => {

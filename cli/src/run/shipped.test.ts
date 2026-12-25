@@ -9,19 +9,24 @@ const ok = { format: 'trimates-addresses/1', from: 'build', files: 3, addresses:
 
 describe("what the VM says the app ships, read on the Mac as data", () => {
   it('keeps the addresses in the order the VM numbered them', () => {
-    expect(said(ok)).toEqual({ loads: [{ kind: 'any', url: 'https://js.stripe.com/v3' }, { kind: 'script', url: 'https://cdn.example.com/x.js' }], from: 'build', unread: [] });
+    expect(said(ok)).toEqual({ uses: [], loads: [{ kind: 'any', url: 'https://js.stripe.com/v3' }, { kind: 'script', url: 'https://cdn.example.com/x.js' }], from: 'build', unread: [] });
   });
 
   it('keeps that an address of unknown use was seen only as words, and nothing of the kind on a known use', () => {
     const words = { ...ok, addresses: [{ url: 'https://schema.org/', kind: 'any', text: true }, { url: 'https://cdn.example.com/x.js', kind: 'script', text: true }, { url: 'https://x.com/', kind: 'any', text: 'yes' }] };
     expect(said(words).loads).toEqual([{ kind: 'any', url: 'https://schema.org/', text: true }, { kind: 'script', url: 'https://cdn.example.com/x.js' }, { kind: 'any', url: 'https://x.com/' }]);
+    // What the code does with no address: kept when every entry reads, else none and said.
+    expect(readShipped(JSON.stringify({ ...ok, uses: [{ what: 'function', file: 'public/basis/basis_transcoder.js' }] })).uses).toEqual([{ what: 'function', file: 'public/basis/basis_transcoder.js' }]);
+    const bad = readShipped(JSON.stringify({ ...ok, uses: [{ what: 'function', file: '../../etc/passwd' }] }));
+    expect(bad.uses).toEqual([]);
+    expect(bad.unread).toContain('Trimates could not read what the VM said the app does that a policy can forbid');
     const tags = { ...ok, addresses: [{ url: 'https://a.example.com/x.js', kind: 'script', tag: true }, { url: 'https://b.example.com/', kind: 'img', tag: true }] };
     expect(said(tags).loads).toEqual([{ kind: 'script', url: 'https://a.example.com/x.js', tag: true }, { kind: 'img', url: 'https://b.example.com/' }]);
   });
 
   it('uses none of a list with any entry it cannot read, since the control numbers loads by position', () => {
     const odd = said({ ...ok, addresses: [...ok.addresses, { url: 'javascript:alert(1)', kind: 'script' }] });
-    expect(odd).toEqual({ loads: [], from: 'none', unread: ['Trimates could not read what the VM said the app ships'] });
+    expect(odd).toEqual({ loads: [], uses: [], from: 'none', unread: ['Trimates could not read what the VM said the app ships'] });
     expect(said({ ...ok, addresses: [{ url: 'https://x.example/a', kind: 'eval' }] }).loads).toEqual([]);
     expect(said({ ...ok, addresses: Array.from({ length: 301 }, () => ok.addresses[0]) }).loads).toEqual([]);
   });

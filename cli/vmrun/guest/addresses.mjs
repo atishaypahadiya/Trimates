@@ -13,7 +13,7 @@
 // used when that is known, and fixed words for why something was not read.
 
 import { lstatSync, readdirSync, readFileSync, writeFileSync, renameSync, existsSync } from 'node:fs';
-import { join, dirname, resolve } from 'node:path';
+import { join, dirname, relative, resolve } from 'node:path';
 
 // The tests shorten these; nothing can lengthen them.
 const shorter = (name, max) => {
@@ -155,6 +155,43 @@ function dependencyDirs(appDir) {
   return dirs;
 }
 
+// What a policy forbids that has no address, by what the code does: code built from strings, inline handlers and
+// javascript: links, style attributes, and workers made from a blob or data: address, which run under the
+// page's own policy. Each file is named once for each, as the relay's Grosher close-ups needed: three's KTX2Loader
+// runs the Basis transcoder in a blob worker, and the transcoder builds functions with newFunc(Function, args).
+const MAX_USES = 100;
+const uses = new Map();
+// The fallback for engines without globalThis, which every browser a policy matters to has, so it never runs.
+const GLOBAL_THIS = /(?:Function\s*\(\s*["'`]return this["'`]\s*\)|return\s+Function\s*\}\s*\(\s*\)\s*\(\s*["'`]return this["'`]\s*\)|\(\s*0\s*,\s*eval\s*\)\s*\(\s*["'`]this["'`]\s*\)|eval\s*\(\s*["'`]this["'`]\s*\))/g;
+const CODE_USES = [
+  ['eval', /(?<![\w$.])eval\s*\(|(?:window|self|globalThis)\.eval\s*\(|\(\s*0\s*,\s*eval\s*\)/],
+  ['function', /\bnew\s+Function\s*\(|(?<![\w$.])Function\s*\(|[\w$]\s*\(\s*Function\s*,/],
+  ['string-timer', /(?<![\w$])(?:(?:window|self|globalThis)\.)?set(?:Timeout|Interval)\s*\(\s*["'`]/],
+  ['javascript-url', /(?:\bhref|\blocation(?:\.href)?)\s*=\s*\{?\s*["'`]\s*javascript:|setAttribute\(\s*["'`]href["'`]\s*,\s*["'`]\s*javascript:/i],
+  ['style-attr', /\.setAttribute\(\s*["'`]style["'`]/],
+];
+const HTML_USES = [
+  ['inline-handler', /<[a-z][\w-]*\b[^<>]*?\son[a-z]+\s*=\s*["']?[^\s>]/i],
+  ['style-attr', /<[a-z][\w-]*\b[^<>]*?\sstyle\s*=\s*["']?[^\s>"']/i],
+];
+function usesIn(text, file, html) {
+  if (uses.size >= MAX_USES) return;
+  const t = uncommented(text, html).replace(GLOBAL_THIS, ' ');
+  const take = (what) => {
+    const key = `${what} ${file}`;
+    if (!uses.has(key) && uses.size < MAX_USES) uses.set(key, { what, file });
+  };
+  for (const [what, re] of CODE_USES) if (re.test(t)) take(what);
+  if (html) for (const [what, re] of HTML_USES) if (re.test(t)) take(what);
+  // A worker made from a blob or a data: address runs under the page's policy.
+  if (/\bnew\s+(?:Shared)?Worker\s*\(/.test(t)) {
+    if (/\bcreateObjectURL\s*\(|\bnew\s+(?:Shared)?Worker\s*\(\s*["'`]blob:/.test(t)) take('blob-worker');
+    if (/\bnew\s+(?:Shared)?Worker\s*\(\s*["'`]data:/.test(t)) take('data-worker');
+  }
+}
+// A package's file by its place in node_modules, the same on any machine; the app's own by its place in what was read.
+const nameOf = (f, root) => (f.includes('/node_modules/') ? f.slice(f.lastIndexOf('/node_modules/') + 1) : relative(root, f));
+
 const [appDir, out, buildDir] = process.argv.slice(2).map((a, i) => (i === 1 ? a : a && resolve(a)));
 let from = 'source';
 const read = [];
@@ -165,11 +202,20 @@ if (buildDir && existsSync(buildDir) && lstatSync(buildDir).isDirectory()) {
   read.push(...filesOf(appDir, (n) => SOURCE.test(n) && !SKIP_FILE.test(n), (n, rel) => SKIP_DIRS.has(n) || (rel === '' && SKIP_TOP.has(n))));
 }
 const packaged = from === 'source' ? dependencyDirs(appDir).flatMap((d) => filesOf(d, (n) => /\.(?:[cm]?js|css)$/i.test(n) && !/\.map$/.test(n), (n) => n === 'node_modules')) : [];
+const root = from === 'build' ? buildDir : appDir;
 for (const f of read) {
-  try { addressesIn(readFileSync(f, 'utf8'), /\.html?$/i.test(f), false); } catch { unchecked.add('a file could not be read'); }
+  try {
+    const text = readFileSync(f, 'utf8');
+    addressesIn(text, /\.html?$/i.test(f), false);
+    usesIn(text, nameOf(f, root), /\.html?$/i.test(f));
+  } catch { unchecked.add('a file could not be read'); }
 }
 for (const f of packaged) {
-  try { addressesIn(readFileSync(f, 'utf8'), false, true); } catch { unchecked.add('a file could not be read'); }
+  try {
+    const text = readFileSync(f, 'utf8');
+    addressesIn(text, false, true);
+    usesIn(text, nameOf(f, root), false);
+  } catch { unchecked.add('a file could not be read'); }
 }
 // Each origin a few times at most for each use, its paths in order: a policy can name a path, so one path is not
 // all, and it allows an origin for one use and not another, so five images never hide its script.
@@ -188,7 +234,7 @@ for (const a of [...found.values()].sort((x, y) => (x.url < y.url ? -1 : 1))) {
   if (addresses.length >= MAX_ADDRESSES) { unchecked.add(`more than ${MAX_ADDRESSES} addresses`); break; }
   addresses.push(one);
 }
-const result = { format: 'trimates-addresses/1', from, files: read.length, addresses, unchecked: [...unchecked].sort() };
+const result = { format: 'trimates-addresses/1', from, files: read.length, addresses, uses: [...uses.values()], unchecked: [...unchecked].sort() };
 if (out === '-') process.stdout.write(JSON.stringify(result));
 else {
   writeFileSync(`${out}.part`, JSON.stringify(result));

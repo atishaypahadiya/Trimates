@@ -4,7 +4,7 @@ import { SEVERITIES, type Severity } from '../inspectors/types.js';
 import { scrub } from '../term/errors.js';
 import { oneLine } from '../tools/paths.js';
 import { INSPECTORS, type Inspector } from '../ui/theme.js';
-import { type Baselines, type Checked, KEY, type Left, readBaselines } from './control.js';
+import { type Baselines, type Checked, KEY, type Left, readBaselines, USE_LINE } from './control.js';
 import type { SeenLive } from './live-proof.js';
 import { FIX_PHASES, type PartResult, type Phase, type ProofState, type ProvedFinding } from './types.js';
 
@@ -130,8 +130,9 @@ function checkedOf(v: unknown): Checked | undefined {
   const hosts = words(k.hosts, 40).filter((h) => HOST.test(h));
   const text = words(k.text, 40).filter((h) => HOST.test(h));
   const unread = words(k.unread, 10);
+  const uses = words(k.uses, 20).filter((u) => USE_LINE.test(u));
   // A check that does not read back is never dropped: the fix would read as fixed.
-  const check = c.check === undefined ? undefined : { hosts, ...(text.length ? { text } : {}), unread: hosts.length || unread.length || text.length ? unread : ['what was left to check could not be read back'] };
+  const check = c.check === undefined ? undefined : { hosts, ...(text.length ? { text } : {}), ...(uses.length ? { uses } : {}), unread: hosts.length || unread.length || text.length || uses.length ? unread : ['what was left to check could not be read back'] };
   return { routes: list, answers, ...(check ? { check } : {}) };
 }
 const HOST = /^[a-z0-9.-]{1,253}(?::\d{1,5})?$/i;

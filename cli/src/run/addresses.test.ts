@@ -62,6 +62,35 @@ describe('what an app ships from other origins, read in the VM', () => {
   // Relay 012, from Grosher at 43e13d9: JSON-LD, meta content, a placeholder and a library's error text are words;
   // a whole value in code, or an attribute the code reads to fetch, is not.
   // From an independent review: five images at one origin hid its script, which a policy can block alone.
+  // Relay 013: Grosher's Basis transcoder, run in a blob worker by three's KTX2Loader, builds functions from
+  // strings, and run 5's policy stopped the 3D close-ups though it named every address.
+  it('names each file that does what a policy forbids with no address, minified forms included', () => {
+    const r = read(app({
+      'public/basis/basis_transcoder.js': 'if(typeof globalThis==="object"){return globalThis}return function(){return Function}()("return this")()};var invokerFn=newFunc(Function,args)(...closureArgs);',
+      'public/runtime.js': 'var g=Function("return this")();var h=(0,eval)("this");',
+      'src/ktx2.js': 'const url=URL.createObjectURL(new Blob([body]));const w=new Worker(url);',
+      'src/old.js': 'setTimeout("tick()", 10); var f = new Function("a", "return a"); el.setAttribute("style", "color:red")',
+      'src/props.vue': 'export default { props: { onDone: { type: Function }, kinds: [String, Function] } }',
+      'src/link.tsx': 'export const A = () => <a href="javascript:void(0)">x</a>',
+      'index.html': '<button onclick="go()">go</button><div style="color:red"></div>',
+      'src/data.js': 'new Worker("data:text/javascript,postMessage(1)")',
+      'src/indirect.js': 'const run = (code) => eval(code)',
+    }));
+    const uses = (r as unknown as { uses: { what: string; file: string }[] }).uses.map((u) => `${u.what} ${u.file}`).sort();
+    expect(uses).toEqual([
+      'blob-worker src/ktx2.js',
+      'data-worker src/data.js',
+      'eval src/indirect.js',
+      'function public/basis/basis_transcoder.js',
+      'function src/old.js',
+      'inline-handler index.html',
+      'javascript-url src/link.tsx',
+      'string-timer src/old.js',
+      'style-attr index.html',
+      'style-attr src/old.js',
+    ]);
+  });
+
   it('marks a script written as a lowercase tag, never one a component or the code adds', () => {
     const r = read(app({ 'src/a.tsx': 'export const A=()=> <script src="https://plausible.io/js/script.js" defer />', 'app/b.tsx': '<Script src="https://www.googletagmanager.com/gtag/js?id=G-1" />', 'public/p.js': 'const s=document.createElement("script"); s.src="https://challenges.cloudflare.com/x.js"' }));
     expect(r.addresses.filter((a) => a.tag).map((a) => a.url)).toEqual(['https://plausible.io/js/script.js']);

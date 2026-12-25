@@ -20,6 +20,13 @@ describe('what the agent is told before it writes a Content-Security-Policy', ()
     expect(p).toContain('leave out one that is only a link or a name');
   });
 
+  // Relay 013: the fixer hears, before it writes, what the app's files do that a policy forbids with no address.
+  it('lists each file that does what a policy forbids with no address, and what it needs', () => {
+    const p = fixPrompt(finding, undefined, { ...brief, uses: [{ what: 'function', file: 'public/basis/basis_transcoder.js' }, { what: 'blob-worker', file: 'node_modules/three/examples/jsm/loaders/KTX2Loader.js' }, { what: 'eval', file: '../outside.js' }] });
+    expect(p).toContain("<<<\npublic/basis/basis_transcoder.js: builds code from strings with Function: needs 'unsafe-eval' in script-src\nnode_modules/three/examples/jsm/loaders/KTX2Loader.js: starts a worker from a blob, which runs under this policy: needs blob: in worker-src\n>>>");
+    expect(p).not.toContain('outside.js');
+  });
+
   it('says nothing of pages or loads for a finding that is not about the policy', () => {
     const p = fixPrompt({ ...finding, rule: 'nosniff' }, undefined, brief);
     expect(p).not.toContain('challenges.cloudflare.com');

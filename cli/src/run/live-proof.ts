@@ -2,8 +2,8 @@ import { type AppScope, appName } from './started-app.js';
 import { shapeSecret } from '../inspectors/kerckhoffs.js';
 import { readFinding } from '../inspectors/report.js';
 import type { Finding } from '../inspectors/types.js';
-import { type Changes, type Checked, checkedOf, doubtedHosts, judgeControl, type Plan, POLICY_RULES } from './control.js';
-import type { Load } from './page-loads.js';
+import { type Changes, type Checked, checkedOf, doubtedHosts, forbiddenUses, judgeControl, type Plan, POLICY_RULES } from './control.js';
+import type { Load, Use } from './page-loads.js';
 import type { Production } from './production-headers.js';
 import type { ProofState, ProvedFinding } from './types.js';
 
@@ -204,7 +204,7 @@ export function seenLive(before: string, targets: Finding[], text: (s: string) =
 // another route is not taken for fixed. plans[i] says what checks targets[i]; with none, it is never fixed.
 // Every other route is judged by the fix loop, for the whole round.
 // before: the report that proved targets, or what a run's record kept of it, one for each target.
-export function reproveLive(before: string | (SeenLive | undefined)[], after: string, afterExit: number | null, targets: Finding[], text: (s: string) => string, control?: { plans: (Plan | undefined)[]; changes: Changes | undefined; loads?: Load[]; unread?: string[] }): Reproof[] | { error: string } {
+export function reproveLive(before: string | (SeenLive | undefined)[], after: string, afterExit: number | null, targets: Finding[], text: (s: string) => string, control?: { plans: (Plan | undefined)[]; changes: Changes | undefined; loads?: Load[]; uses?: Use[]; unread?: string[] }): Reproof[] | { error: string } {
   const was = typeof before === 'string' ? readLive(before, 0, text) : undefined;
   const kept = typeof before === 'string' ? [] : before;
   if (was && 'error' in was) return { error: `the report that proved them could not be read again: ${was.error}` };
@@ -239,7 +239,8 @@ export function reproveLive(before: string | (SeenLive | undefined)[], after: st
     // round has none, since then something else changed the policy and that must still be said.
     const policy = POLICY_RULES.has(t.rule) || !targets.some((x) => POLICY_RULES.has(x.rule));
     const { hosts, text } = policy ? doubtedHosts(control!.changes, control!.loads) : { hosts: [], text: [] };
-    const check = { hosts, ...(text.length ? { text } : {}), unread: POLICY_RULES.has(t.rule) ? (control!.unread ?? []) : [] };
+    const uses = policy ? forbiddenUses(control!.changes, control!.uses) : [];
+    const check = { hosts, ...(text.length ? { text } : {}), ...(uses.length ? { uses } : {}), unread: POLICY_RULES.has(t.rule) ? (control!.unread ?? []) : [] };
     return { state: 'fixed', checked: checkedOf(plan, control!.changes!, check) };
   });
 }

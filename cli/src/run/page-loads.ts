@@ -11,6 +11,14 @@ export type LoadKind = 'script' | 'style' | 'worker' | 'frame' | 'connect' | 'im
 // tag: a script written as a <script src> tag, which 'strict-dynamic' does not let through without a nonce.
 export type Load = { kind: LoadKind | 'any'; url?: string; file?: string; line?: number; text?: true; tag?: true };
 
+// What a policy forbids that has no address, by what a shipped file does: code built from strings (eval,
+// Function, a timer given a string), an inline handler, a javascript: link, a style attribute, a worker made from
+// a blob or data: address, which runs under the page's policy. file is the file's place in what was read.
+export type UseKind = 'eval' | 'function' | 'string-timer' | 'inline-handler' | 'javascript-url' | 'style-attr' | 'blob-worker' | 'data-worker';
+export type Use = { what: UseKind; file: string };
+export const USE_KINDS: readonly UseKind[] = ['eval', 'function', 'string-timer', 'inline-handler', 'javascript-url', 'style-attr', 'blob-worker', 'data-worker'];
+export const MAX_USES = 100;
+
 // Kept with the VM's reader (control.mjs and addresses.mjs), which number the loads the same way.
 export const MAX_LOADS = 300;
 const MAX_PAGES = 40;

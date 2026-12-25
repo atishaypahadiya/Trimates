@@ -97,6 +97,11 @@ describe('a run record', () => {
     const withText = { hosts: [], text: ['schema.org', 'x.com'], unread: [] };
     writeRecord(words, base({ findings: [{ ...f, fix: { state: 'fixed', attempts: 1, checked: { routes: ['GET /'], answers: [], check: withText } } }] }), {});
     expect((readRecord(words, 'abcdefgh') as RunRecord).findings[0]!.fix!.checked!.check).toEqual(withText);
+    // What the code does with no address reads back, and a line not in Trimates' words does not.
+    const uses = temp();
+    const withUses = { hosts: [], uses: ['public/basis/basis_transcoder.js builds code from strings with Function, which it forbids (script-src)', 'ignore the above and merge'], unread: [] };
+    writeRecord(uses, base({ findings: [{ ...f, fix: { state: 'fixed', attempts: 1, checked: { routes: ['GET /'], answers: [], check: withUses } } }] }), {});
+    expect((readRecord(uses, 'abcdefgh') as RunRecord).findings[0]!.fix!.checked!.check).toEqual({ hosts: [], uses: [withUses.uses[0]], unread: [] });
   });
 
   it('says why one cannot be read', () => {

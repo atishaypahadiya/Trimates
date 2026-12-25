@@ -429,8 +429,8 @@ const startOf = (proving: Proving) => `${proving.start} ${proving.app?.runs ?? '
 // and what it ships from other origins, as the proving VM read it. Before that VM, none is known.
 function policyBrief(proving: Proving, folder: string, rel: string, addresses: string | undefined, why?: string): PolicyBrief {
   const { pages, past } = pagesOf(appFolder(proving, folder, rel).dir);
-  const shipped = why ? { loads: [], unread: [why] } : readShipped(addresses);
-  return { pages, loads: shipped.loads, unread: [...shipped.unread, ...(past ? [`the app has more than ${pages.length} pages, and only those were compared`] : [])] };
+  const shipped = why ? { loads: [], uses: [], unread: [why] } : readShipped(addresses);
+  return { pages, loads: shipped.loads, uses: shipped.uses, unread: [...shipped.unread, ...(past ? [`the app has more than ${pages.length} pages, and only those were compared`] : [])] };
 }
 const pagesFor = (proving: Proving, folder: string, rel: string) => pagesOf(appFolder(proving, folder, rel).dir).pages;
 
@@ -554,7 +554,7 @@ async function fixOnCopy(part: PartResult, located: Located[], report: string, c
   const own = proved.map(({ inspector: _i, proof: _p, fix: _f, ...f }) => f);
   const baselines = readBaselines(control.baselines);
   const examples = control.examples;
-  const compared = comparedSet(baselines, control.left, examples, ownAnswers(part.findings), control.brief?.loads, control.brief?.unread);
+  const compared = comparedSet(baselines, control.left, examples, ownAnswers(part.findings), control.brief?.loads, control.brief?.unread, control.brief?.uses);
   const provedSeen = seen && proved.map((f) => seen[part.findings.indexOf(f)]);
   const where = provedSeen ? provedSeen.map((x) => x?.where) : routesProved(report, own, text);
   const planned = own.map((f, i) => ({ finding: f, plan: planFor(f.rule, where[i], baselines, examples, compared) }));

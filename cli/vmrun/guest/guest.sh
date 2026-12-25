@@ -425,8 +425,10 @@ run_stage() {
   local live=/opt/vmrun/recipe.live.json
   jq --arg url "${url:-}" --argjson port "$port" '. + { url: $url, port: $port }' "$R" > "$live"
   # The proving VM's baseline takes what the app ships from the reader, in its order, which the Mac keeps.
+  # With the tag a script written as markup carries, as the comparison after the fix has it, and what the code
+  # does that a policy forbids with no address.
   if [[ $(recipe '.control.mode // ""') == baseline && $(recipe '.control.loads // null') == null ]] && jq -e '.format == "trimates-addresses/1"' "$OUT/addresses.json" >/dev/null 2>&1; then
-    jq --slurpfile a "$OUT/addresses.json" '.control.loads = ($a[0].addresses | map({ kind, url }))' "$live" > "$live.x" && mv "$live.x" "$live"
+    jq --slurpfile a "$OUT/addresses.json" '.control.loads = ($a[0].addresses | map({ kind, url } + (if .tag == true then { tag: true } else {} end))) | .control.uses = (($a[0].uses // []) | map({ what }))' "$live" > "$live.x" && mv "$live.x" "$live"
   fi
   chmod 0644 "$live"
   local app_log; app_log=$(jq -r '.log // ""' "$OUT/.start" | tail -c 8000)

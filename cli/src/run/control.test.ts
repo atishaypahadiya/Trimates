@@ -55,9 +55,11 @@ afterAll(() => rmSync(dir, { recursive: true, force: true }));
 type Deadlines = { request?: number; pass?: number };
 const deadlineEnv = (d: Deadlines) => ({ ...process.env, ...(d.request ? { TRIMATES_CONTROL_REQUEST_MS: String(d.request) } : {}), ...(d.pass ? { TRIMATES_CONTROL_PASS_MS: String(d.pass) } : {}) });
 type CodeLoad = { kind: string; url?: string; tag?: true };
+// What the code does with no address, given to the control as guest.sh and the Mac give it, while a test sets it.
+let codeUses: { what: string }[] | undefined;
 function recipeFor(mode: 'baseline' | 'compare', requests: { method: string; path: string; body?: unknown }[], baseline?: unknown, loads?: CodeLoad[]) {
   const recipe = join(dir, `${mode}.json`);
-  writeFileSync(recipe, JSON.stringify({ port, control: { mode, salt: 'test-salt', requests, ...(baseline ? { baseline } : {}), ...(loads ? { loads } : {}) } }));
+  writeFileSync(recipe, JSON.stringify({ port, control: { mode, salt: 'test-salt', requests, ...(baseline ? { baseline } : {}), ...(loads ? { loads } : {}), ...(codeUses ? { uses: codeUses } : {}) } }));
   return { recipe, out: join(dir, `${mode}-out.json`) };
 }
 async function control(mode: 'baseline' | 'compare', requests: { method: string; path: string; body?: unknown }[], baseline?: unknown, deadlines: Deadlines = {}, loads?: CodeLoad[]) {
@@ -177,11 +179,27 @@ describe("a new Content-Security-Policy, checked against the page's own HTML", (
 describe("what the app's own code loads from other origins", () => {
   const TURNSTILE = { kind: 'script', url: 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit' };
   const API = { kind: 'connect', url: 'https://api.example.com/x' };
+  const RUN5_POLICY = "object-src 'none'; base-uri 'none'; script-src 'self' 'wasm-unsafe-eval' https://challenges.cloudflare.com; worker-src 'self' blob:";
   const GROSHER_FIX = "object-src 'none'; base-uri 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:";
   const loadsAfter = async (policy: string, loads: CodeLoad[], was?: string) => (await before(html(PAGE, was), html(PAGE, policy), '/project/', {}, loads)).answer;
 
   it('blocks a script the code adds under a new policy that leaves its origin out, though the page never names it', async () => {
     expect(await loadsAfter(GROSHER_FIX, [TURNSTILE, API])).toEqual({ status: [200, 200], changed: [], loads: [{ index: 0, directive: 'script-src' }] });
+  });
+
+  // Relay 013, Grosher's close-ups: run 5's policy kept the waitlist working and stopped the Basis transcoder,
+  // which builds functions with Function(...) in a blob worker that runs under the page's policy.
+  it('says which of what the code does with no address a new policy forbids', async () => {
+    codeUses = [{ what: 'function' }, { what: 'blob-worker' }, { what: 'style-attr' }, { what: 'inline-handler' }, { what: 'nope' }];
+    try {
+      expect((await before(html(PAGE), html(PAGE, RUN5_POLICY), '/project/')).answer).toEqual({ status: [200, 200], changed: [], uses: [{ index: 0, directive: 'script-src' }, { index: 3, directive: 'script-src' }] });
+      // Forbidden before the fix as well: not the fix's doing.
+      expect((await before(html(PAGE, "script-src 'self'"), html(PAGE, RUN5_POLICY), '/project/')).answer).toEqual({ status: [200, 200], changed: [] });
+      expect((await before(html(PAGE), html(PAGE, "script-src 'self' 'unsafe-eval' 'unsafe-inline'; worker-src blob:; style-src 'self'"), '/project/')).answer).toEqual({ status: [200, 200], changed: [], uses: [{ index: 2, directive: 'style-src' }] });
+      expect((await before(html(PAGE), html(PAGE, "script-src 'self' 'wasm-unsafe-eval' 'unsafe-inline' 'nonce-x'; worker-src 'self'"), '/project/')).answer).toEqual({ status: [200, 200], changed: [], uses: [{ index: 0, directive: 'script-src' }, { index: 1, directive: 'worker-src' }, { index: 3, directive: 'script-src' }] });
+    } finally {
+      codeUses = undefined;
+    }
   });
 
   it('lets through what the policy allows by origin or by path, and a script added under strict-dynamic', async () => {

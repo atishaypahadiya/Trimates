@@ -158,6 +158,11 @@ describe("a run's report", () => {
     const lines2 = text(reportLines({ parts: [{ inspector: 'kerckhoffs', findings: [onlyWords] }], plan: { ...PLAN, parts: [{ inspector: 'kerckhoffs' }] } }, 200));
     expect(lines2[0]).toBe('● Kerckhoffs · 1 to check before merging');
     expect(lines2.map((l) => l.trim()).join(' ')).toContain('Check these before you merge: 1 address that looks like links or text.');
+    // Relay 013: what the code does with no address puts the fix under To check, the file named first.
+    const closeUps = { ...f, fix: { state: 'fixed' as const, checked: { ...checked, check: { hosts: [], uses: ['public/basis/basis_transcoder.js builds code from strings with Function, which it forbids (script-src)'], unread: [] } } } };
+    const lines3 = text(reportLines({ parts: [{ inspector: 'kerckhoffs', findings: [closeUps] }], plan: { ...PLAN, parts: [{ inspector: 'kerckhoffs' }] } }, 200));
+    expect(lines3[0]).toBe('● Kerckhoffs · 1 to check before merging');
+    expect(lines3.map((l) => l.trim()).join(' ')).toContain("Added a Content-Security-Policy. It forbids what the app's code does: public/basis/basis_transcoder.js builds code from strings with Function, which it forbids (script-src). Check that this still works.");
     const unread = { ...f, fix: { state: 'fixed' as const, checked: { ...checked, check: { hosts: [], unread: ['a file over 16 MB'] } } } };
     expect(text(reportLines({ parts: [{ inspector: 'kerckhoffs', findings: [unread] }], plan: { ...PLAN, parts: [{ inspector: 'kerckhoffs' }] } }, 200)).map((l) => l.trim()).join(' ')).toContain('Added a Content-Security-Policy, and not everything the app ships was checked against it. Not checked: a file over 16 MB.');
   });
