@@ -535,7 +535,7 @@ app.post('/titles', async (c) => {
   return c.json({ title: out.choices[0].message.content })
 })
 export default app
-@@ app quiet-state-put-back-by-parameter | costly-unlimited, problem
+@@ app quiet-state-put-back-by-parameter | costly-unlimited, by hand
 @@ file package.json
 { "name": "rooms", "type": "module", "dependencies": { "hono": "^4.6.0", "@prisma/client": "^6.0.0", "resend": "^4.0.0" } }
 @@ file src/index.ts
@@ -563,7 +563,7 @@ app.post('/stays/:id/state', async (c) => {
   return c.json({ ok: true })
 })
 export default app
-@@ app quiet-state-put-back-by-unread-route | costly-unlimited, problem
+@@ app quiet-state-put-back-by-unread-route | costly-unlimited, by hand
 @@ file package.json
 { "name": "rooms", "type": "module", "dependencies": { "hono": "^4.6.0", "@prisma/client": "^6.0.0", "resend": "^4.0.0" } }
 @@ file src/index.ts
@@ -587,7 +587,7 @@ app.post('/stays/:id/cancel', async (c) => {
 })
 app.post('/stays/:id/reopen', reopen(db))
 export default app
-@@ app quiet-a-new-row-each-time | costly-unlimited, problem
+@@ app quiet-a-new-row-each-time | costly-unlimited, by hand
 @@ file package.json
 { "name": "rooms", "type": "module", "dependencies": { "hono": "^4.6.0", "@prisma/client": "^6.0.0", "resend": "^4.0.0" } }
 @@ file src/index.ts

@@ -118,6 +118,7 @@ const SAYS = {
 };
 
 const PAID_HOST = /(?:api\.(?:openai|anthropic|mistral|cohere|groq|together|perplexity|replicate|deepseek|x|stability|assemblyai|deepgram)\.(?:com|ai|xyz)|generativelanguage\.googleapis\.com|openrouter\.ai|gateway\.ai\.cloudflare\.com|\.openai\.azure\.com|api\.(?:eu\.)?(?:resend|sendgrid|postmarkapp|mailgun|twilio|brevo|mailersend|sendinblue|mailjet|plivo|vonage|mailchannels|telnyx)\.(?:com|net)|api\.elevenlabs\.io|fal\.run|(?:rest|api)\.nexmo\.com|rest\.messagebird\.com|rest\.clicksend\.com|api\.africastalking\.com|api\.smtp2go\.com|api\.sparkpost\.com|mandrillapp\.com|api\.elasticemail\.com)/;
+const MAIL_HOST = /resend|sendgrid|postmark|mailgun|twilio|brevo|mailersend|sendinblue|mailjet|plivo|vonage|mailchannels|telnyx|nexmo|messagebird|clicksend|africastalking|smtp2go|sparkpost|mandrill|elasticemail/;
 const PAID_PACKAGE = /^(?:openai|@anthropic-ai\/sdk|@google\/(?:genai|generative-ai)|groq-sdk|@mistralai\/mistralai|cohere-ai|replicate|together-ai|@fal-ai\/client|elevenlabs|@elevenlabs\/elevenlabs-js|@huggingface\/inference|loops|@getbrevo\/brevo|@vonage\/(?:server-sdk|sms|messages)|@azure\/(?:communication-(?:email|sms)|openai)|@openai\/agents(?:-.*)?|@mastra\/.*|resend|twilio|nodemailer|@sendgrid\/mail|mailersend|telnyx|plivo|postmark|mailgun\.js|@aws-sdk\/client-(?:ses|sesv2|sns|bedrock-runtime)|@cloudflare\/ai|@deepgram\/sdk|assemblyai|fireworks-ai|@cartesia\/cartesia-js|node-mailjet|worker-mailer)$/;
 const PAID_CALL = /^(?:send[A-Z]\w*|transcribe\w*|request|beginSend|edit|convert\w*|chatCompletion\w*|text(?:Generation|To[A-Z])\w*|aiSearch|send|sendMail|sendEmail|create|stream|parse|run|generate|generateContent|generateContentStream|chat|complete|embed|messages|subscribe|submit|runTools|generate(?:Images?|Videos?))$/;
 // Lists, checks and settings of the same services, which nobody pays for.
@@ -244,7 +245,7 @@ function pays(v) {
     if (texts.some((t) => AI_PATH.test(t)) && !texts.some((t) => AT_HOME.test(t))) return { name: name || 'fetch', what: 'calls a paid AI API' };
     // A code changed for a key at the same service.
     if (texts.length && texts.every((t) => !PAID_HOST.test(t) || GRANTS.test(t))) return null;
-    if (texts.some((t) => PAID_HOST.test(t)) && !(texts.some((t) => FREE_PATH.test(t.replace(/^https?:\/\/[^/]+/, ''))) && !links.some((l) => sends(l.v)))) return { name: name || 'fetch', what: 'calls a paid API' };
+    if (texts.some((t) => PAID_HOST.test(t)) && !(texts.some((t) => FREE_PATH.test(t.replace(/^https?:\/\/[^/]+/, ''))) && !links.some((l) => sends(l.v)))) return { name: name || 'fetch', what: 'calls a paid API', mail: texts.some((t) => MAIL_HOST.test(t)) };
   }
   return null;
 }
@@ -709,7 +710,7 @@ function judgeRoutes(root, push, notes, openAuth, unused, loose, signIns) {
       if (limit.maybe ?? once.maybe) { on.unsure(limit.maybe ?? once.maybe); continue; }
       if (c.own && who.ok) { on.unsure(`whether the model ${c.name} asks at ${e.file}:${e.line} is the project's own or one that is paid for could not be told`); continue; }
       if (c.host) { on.unsure(`what ${c.host} does with what ${e.file}:${e.line} sends it, and whether each request is paid for, is not known`); continue; }
-      push('costly-unlimited', [r.file, `${r.method} ${r.path}`], projectAt(r.file), e, c.own ? ownMessage(r, c, `${e.file}:${e.line}`) : costlyMessage(r, c.what, c.name, `${e.file}:${e.line}`), c.own ? OWN_FIX : COSTLY_FIX, [endpointOf(r)], [], r.framework);
+      push('costly-unlimited', [r.file, `${r.method} ${r.path}`], projectAt(r.file), e, c.own ? ownMessage(r, c, `${e.file}:${e.line}`) : costlyMessage(r, c.what, c.name, `${e.file}:${e.line}`), c.own ? OWN_FIX : COSTLY_FIX, [endpointOf(r)], [], r.framework, who.ok && (c.mail || /^sends (?:email|a message)$/.test(c.what ?? '')) ? 'a mail or a text set off by somebody who is signed in often goes out once for each change they make, and code does not always say so' : null);
       return on.hit(true);
     }
     const why = r.trace.opaque ?? handsOver(r.trace) ?? unheard(r.trace) ?? queued(r.trace);
@@ -1001,7 +1002,7 @@ export function run(root, { only = null } = {}) {
   const read = apps(root).projects;
   const asked = (d) => read.has(d.project) && files.some((f) => f.project === d.project && f.file !== d.file && new RegExp(`\\.\\s*${d.name}\\s*\\.\\s*(?:limit|consume|blockUntilReady)\\b`).test(f.text));
   const unused = defs.filter((d) => !inApps(d) && !asked(d) && !files.some((f) => f.project === d.project && usedIn(d.name, f.text, f.tokens)));
-  const push = (check, key, project, loc, message, note, endpoints = null, extra = [], framework = null) => {
+  const push = (check, key, project, loc, message, note, endpoints = null, extra = [], framework = null, doubt = null) => {
     const m = META[check];
     const locations = [{ file: loc.file, line: loc.line, ...(loc.column ? { column: loc.column } : {}) }, ...extra];
     const f = weigh(framework, finding({
@@ -1010,7 +1011,7 @@ export function run(root, { only = null } = {}) {
       message, floor: 'security', detection: ['static'], rules: [m.rule],
       where: { ...(endpoints ? { endpoints } : {}), locations },
       extension: checked({ strength: m.strength, cwe: m.cwe, ...(m.asvs ? { asvs: m.asvs } : {}), top10: m.top10, fix: { kind: 'guided', locations, note } }, loc.file),
-    }));
+    }), doubt);
     findings.push(f);
     return f;
   };

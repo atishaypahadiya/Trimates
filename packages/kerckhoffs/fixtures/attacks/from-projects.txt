@@ -2353,3 +2353,30 @@ app.get('/kilns/summary', async (request, reply) => {
   return rows
 })
 app.listen({ port: 3000 })
+@@ app mail-that-anyone-sets-off | costly-unlimited, problem
+@@ file package.json
+{"name": "mail-that-anyone-sets-off", "type": "module", "dependencies": {"hono": "4.13.28"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+const app = new Hono()
+app.post('/kilns/tell', async (c) => {
+  const { to } = await c.req.json()
+  const sent = await fetch('https://api.resend.com/emails', { method: 'POST', headers: { Authorization: `Bearer ${process.env.RESEND_API_KEY}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ from: 'kiln@example.com', to: String(to), subject: 'The kiln is ready', text: 'Come and see.' }) })
+  return c.json({ ok: sent.ok })
+})
+export default app
+@@ app mail-that-a-known-caller-sets-off | costly-unlimited, by hand
+@@ file package.json
+{"name": "mail-that-a-known-caller-sets-off", "type": "module", "dependencies": {"hono": "4.13.28"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+const app = new Hono()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/kilns/tell', async (c) => {
+  const { to } = await c.req.json()
+  const sent = await fetch('https://api.resend.com/emails', { method: 'POST', headers: { Authorization: `Bearer ${process.env.RESEND_API_KEY}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ from: 'kiln@example.com', to: String(to), subject: 'The kiln is ready', text: 'Come and see.' }) })
+  return c.json({ ok: sent.ok })
+})
+export default app

@@ -444,7 +444,7 @@ app.post('/stays', few, async (c) => {
   return c.json({ id: stay.id })
 })
 export default app
-@@ app mail-again-by-a-whole-body | costly-unlimited, problem
+@@ app mail-again-by-a-whole-body | costly-unlimited, by hand
 @@ file package.json
 {"name": "rooms", "type": "module", "dependencies": {"hono": "^4.6.0", "@prisma/client": "^6.0.0", "resend": "^4.0.0", "hono-rate-limiter": "^0.4.0"}}
 @@ file src/index.ts
@@ -480,7 +480,7 @@ app.post('/stays/:id/edit', async (c) => {
   return c.json({ ok: true })
 })
 export default app
-@@ app mail-again-by-an-upsert | costly-unlimited, problem
+@@ app mail-again-by-an-upsert | costly-unlimited, by hand
 @@ file package.json
 {"name": "rooms", "type": "module", "dependencies": {"hono": "^4.6.0", "@prisma/client": "^6.0.0", "resend": "^4.0.0", "hono-rate-limiter": "^0.4.0"}}
 @@ file src/index.ts
@@ -516,7 +516,7 @@ app.post('/stays/:id/edit', async (c) => {
   return c.json({ ok: true })
 })
 export default app
-@@ app mail-again-by-a-numbered-value | costly-unlimited, problem
+@@ app mail-again-by-a-numbered-value | costly-unlimited, by hand
 @@ file package.json
 {"name": "rooms", "type": "module", "dependencies": {"hono": "^4.6.0", "@prisma/client": "^6.0.0", "resend": "^4.0.0", "hono-rate-limiter": "^0.4.0"}}
 @@ file src/index.ts
@@ -552,7 +552,7 @@ app.post('/stays/:id/state', async (c) => {
   return c.json({ ok: true })
 })
 export default app
-@@ app mail-again-by-a-change-of-every-row | costly-unlimited, problem
+@@ app mail-again-by-a-change-of-every-row | costly-unlimited, by hand
 @@ file package.json
 {"name": "rooms", "type": "module", "dependencies": {"hono": "^4.6.0", "@prisma/client": "^6.0.0", "resend": "^4.0.0", "hono-rate-limiter": "^0.4.0"}}
 @@ file src/index.ts
@@ -588,7 +588,7 @@ app.post('/stays/:id/reset', async (c) => {
   return c.json({ ok: true })
 })
 export default app
-@@ app mail-again-by-a-row-inside-another | costly-unlimited, problem
+@@ app mail-again-by-a-row-inside-another | costly-unlimited, by hand
 @@ file package.json
 {"name": "rooms", "type": "module", "dependencies": {"hono": "^4.6.0", "@prisma/client": "^6.0.0", "resend": "^4.0.0", "hono-rate-limiter": "^0.4.0"}}
 @@ file src/index.ts
@@ -660,7 +660,7 @@ app.post('/walk-ins', async (c) => {
   return c.json({ id: stay.id })
 })
 export default app
-@@ app mail-again-for-rows-made-before-it | costly-unlimited, problem
+@@ app mail-again-for-rows-made-before-it | costly-unlimited, by hand
 @@ file package.json
 {"name": "rooms", "type": "module", "dependencies": {"hono": "^4.6.0", "@prisma/client": "^6.0.0", "resend": "^4.0.0", "hono-rate-limiter": "^0.4.0"}}
 @@ file src/index.ts
@@ -703,7 +703,7 @@ app.post('/stays/:id/put', async (c) => {
   return c.json({ ok: true })
 })
 export default app
-@@ app mail-again-for-rows-made-as-the-request-says | costly-unlimited, problem
+@@ app mail-again-for-rows-made-as-the-request-says | costly-unlimited, by hand
 @@ file package.json
 {"name": "rooms", "type": "module", "dependencies": {"hono": "^4.6.0", "@prisma/client": "^6.0.0", "resend": "^4.0.0", "hono-rate-limiter": "^0.4.0"}}
 @@ file src/index.ts
@@ -739,7 +739,7 @@ app.post('/walk-ins', async (c) => {
   return c.json({ id: stay.id })
 })
 export default app
-@@ app mail-again-by-an-insert-that-finds-the-row | costly-unlimited, problem
+@@ app mail-again-by-an-insert-that-finds-the-row | costly-unlimited, by hand
 @@ file package.json
 {"name": "rooms", "type": "module", "dependencies": {"hono": "^4.6.0", "@prisma/client": "^6.0.0", "resend": "^4.0.0", "hono-rate-limiter": "^0.4.0"}}
 @@ file src/index.ts
@@ -775,7 +775,7 @@ app.post('/stays/:id/put', async (c) => {
   return c.json({ ok: true })
 })
 export default app
-@@ app mail-again-by-a-builder-that-finds-the-row | costly-unlimited, problem
+@@ app mail-again-by-a-builder-that-finds-the-row | costly-unlimited, by hand
 @@ file package.json
 {"name": "rooms", "type": "module", "dependencies": {"hono": "^4.6.0", "drizzle-orm": "^0.36.0", "pg": "^8.0.0", "resend": "^4.0.0", "hono-rate-limiter": "^0.4.0"}}
 @@ file src/db.ts
@@ -918,7 +918,7 @@ app.post('/walk-ins', async (c) => {
   return c.json({ ok: true })
 })
 export default app
-@@ app mail-again-for-rows-another-builder-makes | costly-unlimited, problem
+@@ app mail-again-for-rows-another-builder-makes | costly-unlimited, by hand
 @@ file package.json
 {"name": "rooms", "type": "module", "dependencies": {"hono": "^4.6.0", "drizzle-orm": "^0.36.0", "pg": "^8.0.0", "resend": "^4.0.0", "hono-rate-limiter": "^0.4.0"}}
 @@ file src/db.ts
@@ -956,7 +956,7 @@ app.post('/walk-ins', async (c) => {
   return c.json({ ok: true })
 })
 export default app
-@@ app mail-again-as-another-builder-is-told | costly-unlimited, problem
+@@ app mail-again-as-another-builder-is-told | costly-unlimited, by hand
 @@ file package.json
 {"name": "rooms", "type": "module", "dependencies": {"hono": "^4.6.0", "drizzle-orm": "^0.36.0", "pg": "^8.0.0", "resend": "^4.0.0", "hono-rate-limiter": "^0.4.0"}}
 @@ file src/db.ts
