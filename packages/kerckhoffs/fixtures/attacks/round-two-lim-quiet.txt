@@ -1,0 +1,139 @@
+@@ app limiter-known-only-by-its-name | auth-rate-limit, not judged
+@@ file package.json
+{"name": "club", "type": "module", "dependencies": {"hono": "^4.6.0", "pg": "^8.0.0", "bcryptjs": "^2.4.3"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import bcrypt from 'bcryptjs'
+import pg from 'pg'
+import { checkRateLimit } from '@club/shared'
+const db = new pg.Pool()
+const app = new Hono()
+app.post('/login', async (c) => {
+  const { email, password } = await c.req.json<{ email: string, password: string }>()
+  if (!(await checkRateLimit(email))) return c.json({ error: 'no' }, 403)
+  const { rows } = await db.query('select id, password_hash from members where email = $1', [email])
+  if (!rows[0] || !(await bcrypt.compare(password, rows[0].password_hash))) return c.json({ error: 'wrong' }, 401)
+  return c.json({ id: rows[0].id })
+})
+export default app
+@@ app limiter-not-read-that-answers-429 | silent, auth-rate-limit
+@@ file package.json
+{"name": "club", "type": "module", "dependencies": {"hono": "^4.6.0", "pg": "^8.0.0", "bcryptjs": "^2.4.3"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import bcrypt from 'bcryptjs'
+import pg from 'pg'
+import { checkRateLimit } from '@club/shared'
+const db = new pg.Pool()
+const app = new Hono()
+app.post('/login', async (c) => {
+  const { email, password } = await c.req.json<{ email: string, password: string }>()
+  if (!(await checkRateLimit(email))) return c.json({ error: 'slow down' }, 429)
+  const { rows } = await db.query('select id, password_hash from members where email = $1', [email])
+  if (!rows[0] || !(await bcrypt.compare(password, rows[0].password_hash))) return c.json({ error: 'wrong' }, 401)
+  return c.json({ id: rows[0].id })
+})
+export default app
+@@ app limiter-by-name-that-is-read-and-counts-nothing | auth-rate-limit, problem
+@@ file package.json
+{"name": "club", "type": "module", "dependencies": {"hono": "^4.6.0", "pg": "^8.0.0", "bcryptjs": "^2.4.3"}}
+@@ file src/shared.ts
+export async function checkRateLimit(email: string) {
+  return email.length < 200
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import bcrypt from 'bcryptjs'
+import pg from 'pg'
+import { checkRateLimit } from './shared'
+const db = new pg.Pool()
+const app = new Hono()
+app.post('/login', async (c) => {
+  const { email, password } = await c.req.json<{ email: string, password: string }>()
+  if (!(await checkRateLimit(email))) return c.json({ error: 'no' }, 403)
+  const { rows } = await db.query('select id, password_hash from members where email = $1', [email])
+  if (!rows[0] || !(await bcrypt.compare(password, rows[0].password_hash))) return c.json({ error: 'wrong' }, 401)
+  return c.json({ id: rows[0].id })
+})
+export default app
+@@ app secret-by-another-name-compared | auth-rate-limit, not judged
+@@ file package.json
+{"name": "club", "type": "module", "dependencies": {"hono": "^4.6.0", "pg": "^8.0.0", "bcryptjs": "^2.4.3"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import pg from 'pg'
+const db = new pg.Pool()
+const app = new Hono()
+app.post('/unlock', async (c) => {
+  const body = await c.req.json<{ answer: string, member: string }>()
+  const { rows } = await db.query('select answer, id from riddles where member = $1', [body.member])
+  if (rows[0]?.answer !== body.answer) return c.json({ error: 'wrong' }, 403)
+  return c.json({ id: rows[0].id })
+})
+export default app
+@@ app token-of-a-thing-that-is-not-looked-at | auth-rate-limit, not judged
+@@ file package.json
+{"name": "club", "type": "module", "dependencies": {"hono": "^4.6.0", "pg": "^8.0.0", "bcryptjs": "^2.4.3"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import pg from 'pg'
+const db = new pg.Pool()
+const app = new Hono()
+app.post('/kiosks/:id/token', async (c) => {
+  const { word } = await c.req.json<{ word: string }>()
+  await db.query('insert into kiosk_visits (kiosk, word) values ($1, $2)', [c.req.param('id'), word])
+  return c.json({ ok: true })
+})
+export default app
+@@ app name-that-is-taken-is-no-guess | silent, read
+@@ file package.json
+{"name": "club", "type": "module", "dependencies": {"hono": "^4.6.0", "pg": "^8.0.0", "bcryptjs": "^2.4.3"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import pg from 'pg'
+const db = new pg.Pool()
+const app = new Hono()
+app.post('/kiosks', async (c) => {
+  const { label } = await c.req.json<{ label: string }>()
+  const { rows } = await db.query('select label from kiosks where hall = 1', [])
+  if (rows[0]?.label === label) return c.json({ error: 'taken' }, 409)
+  return c.json({ label })
+})
+export default app
+@@ app unlock-that-compares-nothing-kept | silent, read
+@@ file package.json
+{"name": "club", "type": "module", "dependencies": {"hono": "^4.6.0", "pg": "^8.0.0", "bcryptjs": "^2.4.3"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import pg from 'pg'
+const db = new pg.Pool()
+const app = new Hono()
+app.post('/unlock', async (c) => {
+  const { answer } = await c.req.json<{ answer: string }>()
+  if (answer.length > 200) return c.json({ error: 'long' }, 400)
+  return c.json({ said: answer.length })
+})
+export default app
+@@ app key-made-by-a-call-that-is-not-read | limiter-spoofable-key, not judged
+@@ file package.json
+{"name": "club", "type": "module", "dependencies": {"hono": "^4.6.0", "hono-rate-limiter": "^0.4.0"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { rateLimiter } from 'hono-rate-limiter'
+import { callerOf } from '@club/shared'
+const app = new Hono()
+app.use('*', rateLimiter({ windowMs: 60_000, limit: 20, keyGenerator: (c) => callerOf(c.req.header('x-member')) }))
+app.get('/tables', (c) => c.json({ free: 3 }))
+export default app
+@@ app limiter-named-in-a-file-no-route-reaches | limiter-unmounted, not judged
+@@ file package.json
+{"name": "club", "type": "module", "dependencies": {"hono": "^4.6.0", "express-rate-limit": "^7.0.0"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+const app = new Hono()
+app.get('/tables', (c) => c.json({ free: 3 }))
+export default app
+@@ file src/limits.ts
+import { rateLimit } from 'express-rate-limit'
+const few = rateLimit({ windowMs: 60_000, limit: 5 })
+export const all = [few]

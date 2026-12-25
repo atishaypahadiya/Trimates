@@ -934,6 +934,8 @@ function readLimiter(v) {
     // Its answer is an object, true whatever it says.
     object: (known || bound) && last.name === 'limit',
     bucket: !!bucket,
+    // Taken for a limiter by its name alone: what it counts was not read.
+    byName: !known && !bound && !bucket,
     // Looking at a limiter counts nothing.
     looks: LIMITS.test(spec ?? '') && /^(?:get|getRemaining)$/.test(last.name),
     // Made for this one request, it has counted nothing.
@@ -1153,7 +1155,7 @@ function counted(f, trace = null) {
       return kept || op ? kept || COUNT.test(op.table ?? '') || op.write || (op.columns ?? []).some((c) => names.includes(c) && COUNT.test(c)) || names.split(' ').some((n) => COUNT.test(n)) : true;
     }, (w) => ofChange(w) || w.name === 'fetch' && !w.recv);
     // left = await env.QUOTA.getByName(ip).spend(): asking takes one.
-    if (at && !dataOp(at) && chain(at)[0].v.env && SPENDS.test(at.name ?? '')) return { key: { k: 'arr', items: key } };
+    if (at && !dataOp(at) && chain(at)[0].v.env && SPENDS.test(at.name ?? '')) return { key: { k: 'arr', items: key }, maybe: `${at.name}(), at ${at.file}:${at.line}, is named for an allowance, and what it counts could not be read` };
     // At least one of something they have, or of an allowance nothing takes from.
     if (at && trace && bound(f, i) === 'over' && (!LEFT.test(names) || !operations(trace).some(({ e, op }) => (op ? op.write : SPENDS.test(e.v.name ?? ''))))) continue;
     if (at) return { key: { k: 'arr', items: key } };
@@ -1190,7 +1192,7 @@ function spent(f, trace = null) {
     // get_quota('...') only looks.
     if (at.name === 'rpc' && isStr(at.args?.[0]) && !/^(?:get|list|read|fetch|show|view|has|is|count|select|find|load)_/i.test(at.args[0].v) && /(?:^|_)(?:use|consume|take|spend|charge|deduct|claim)_|quota|limit|allowance|credits?/i.test(at.args[0].v) && !!at.args[1]
       // use_template(slug): named for a thing, whoever asks.
-      && (/quota|limit|allowance|credits?|daily/i.test(at.args[0].v) || !(at.args[1].k === 'obj' && at.args[1].props.size > 0 && [...at.args[1].props.values()].every((q) => ['param', 'body', 'query'].includes(settled(q).src?.in))))) return { key: at.args[1] };
+      && (/quota|limit|allowance|credits?|daily/i.test(at.args[0].v) || !(at.args[1].k === 'obj' && at.args[1].props.size > 0 && [...at.args[1].props.values()].every((q) => ['param', 'body', 'query'].includes(settled(q).src?.in))))) return { key: at.args[1], maybe: `the database function ${at.args[0].v}, asked at ${at.file}:${at.line}, is named for an allowance, and what it counts could not be read` };
     if (op.write && op.sql && (/\bon\s+conflict\b[\s\S]*\bdo\s+update\b[\s\S]*\bwhere\b[\s\S]*[\w"]\s*<=?\s*[\d?$]/i.test(op.sql) || /\bon\s+conflict\s*\([^)]*\b(?:day|date|hour|week|month|minute|window)\w*[^)]*\)\s*do\s+nothing\b/i.test(op.sql) || /\bset\b[\s\S]*?\b(\w+)\s*=\s*(?:true|1|now\(\))[\s\S]*\bwhere\b[\s\S]*\b\1\s*(?:=\s*(?:false|0)|is\s+(?:null|not\s+true))/i.test(op.sql))) return { key: { k: 'arr', items: op.given } };
     if (op.write && !/insert|create/.test(op.verb) && whileLeft(op)) return { key: { k: 'arr', items: op.given } };
     const nx = op.call === 'set' && op.given.some((a) => isStr(a) && /^nx$/i.test(a.v) || a.k === 'obj' && settled(a.props.get('nx') ?? a.props.get('NX') ?? { k: 'c' }).v === true);
@@ -1205,16 +1207,20 @@ const YES = /^(?:success|allowed|ok|pass(?:ed)?|isAllowed|allow)$/;
 const turnedDown = (f) => !!f.v && !f.t && YES.test(f.v.name ?? '') || f.v?.name === 'isDenied' && f.t;
 // what: 'good' where it is the requests that succeed that have to be counted
 // (a paid call), 'bad' where it is the ones that fail (a guess).
+const unseen = (c, trace) => (c.byName && !refusals(trace).some((r) => tooMany(r) && [...r.e.facts].some((f) => (f.v || f.eq) && askedOf(f)?.v === c.v)) ? `${c.name || 'a call'}(), at ${c.v.file}:${c.v.line}, is named for a limit, and what it counts could not be read` : null);
 function countedBy(facts, trace, what) {
+  let maybe = null;
   for (const f of facts) {
     if (f.is === 'limit' && f.skips && f.skips.includes(what)) continue;
     // timeWindow: 60, sixty milliseconds; a key that no two requests share.
     if (f.is === 'limit' && (f.windowMs?.k === 'c' && typeof f.windowMs.v === 'number' && f.windowMs.v < 1000 || f.by && anew(f.by))) continue;
     if (f.is === 'limit' && !f.some && !f.fresh) return { key: f.by, name: f.name };
     const c = (f.v || f.eq) && (turnedDown(f) ? null : lookless(askedOf(f), trace) ?? counted(f, trace));
+    const why = c && (c.maybe ?? (c.v ? unseen(c, trace) : null));
+    if (why) { maybe ??= why; continue; }
     if (c) return { key: c.key, name: c.name ?? 'its own count' };
   }
-  return null;
+  return maybe ? { maybe } : null;
 }
 const lookless = (c, trace) => (c?.looks && !limiterCalls(trace).some((q) => /^(?:consume|penalty|limit)$/.test(q.v.name ?? '')) ? null : c);
 // Told by something kept, not by what the request sent alone.
@@ -1298,12 +1304,14 @@ function turnsAway(trace) {
 }
 function limitedBy(trace, facts, before, what) {
   const held = countedBy(facts, trace, what);
-  if (held) return { ok: true, ...held };
+  if (held && !held.maybe) return { ok: true, ...held };
+  let named = held?.maybe ?? null;
   const alike = (list) => list === facts || asksOf(list).every((k) => facts.has?.(k));
   for (const c of limiterCalls(trace)) {
     if (c.i >= before || c.fresh || !lookless(c, trace) || !alike(c.e.facts) || returned(c, trace, what)) continue;
     // consume(key).then(() => next()): what is in there never runs for one
     // that is refused.
+    if (unseen(c, trace)) { if (c.v.missing || c.throws || [...refusals(trace), ...caughtThrows(trace)].some((r) => stops(r, before) && [...r.e.facts].some((f) => (f.v || f.eq) && askedOf(f)?.v === c.v))) named ??= unseen(c, trace); continue; }
     if (c.throws && trace.then.some((t) => t.of === c.v && t.from <= before && before < t.to)) return { ok: true, key: c.key, name: c.name };
     if (c.throws && refusals(trace).some((r) => r.status === 429 && r.i < before && [...r.e.facts].some((f) => f.is === 'refused' && (f.by === c.v || f.ways?.some((w) => w.fact.by === c.v))))) return { ok: true, key: c.key, name: c.name };
     // Called only when it is configured, or refusing by throwing.
@@ -1357,7 +1365,8 @@ function limitedBy(trace, facts, before, what) {
     if (only.length) continue;
     if (n || why.some(tells)) return { ok: true, key: n?.key, name: 'its own count' };
   }
-  for (const q of facts) if (q.is === 'maybe' && !PLAIN.test(q.name ?? '')) return !q.path && limits(q.name ?? '') || LIMITS.test(q.spec ?? '') ? { ok: true, name: q.name } : { maybe: q.why };
+  for (const q of facts) if (q.is === 'maybe' && !PLAIN.test(q.name ?? '')) return LIMITS.test(q.spec ?? '') ? { ok: true, name: q.name } : { maybe: q.why };
+  if (named) return { maybe: named };
   if (trace.opaque) return { maybe: trace.opaque };
   return unique || uncounted || lostCount ? { maybe: unique ?? uncounted ?? lostCount } : { none: true };
 }
