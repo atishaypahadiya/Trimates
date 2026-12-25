@@ -43,11 +43,12 @@ import { finding, fingerprint } from '../core/finding.js';
 import { dataOp, hasInput, judgeApps, opposite, place, find } from '../lib/app/judge.js';
 import { alts, settled, isStr, keepEither } from '../lib/app/values.js';
 import { apps } from '../lib/app/index.js';
-import { specOf } from '../lib/app/known.js';
+import { HARMLESS, specOf } from '../lib/app/known.js';
 import { aliasesIn, alone, askedOf, caughtNames, failing, isListed, FOR_ALL, given, homeOf, itsOwn, keptAt, LIBRARY, namedIn, ofPackage, ofSchema, ownError, raisedTexts, safe, SAME, SCHEMAS, stranger, throwsOf, toldTo, tryAround, tryAt, UNSET, wordsIn, wordsOf, worst, wrappers } from '../lib/app/caught.js';
 import { parseText } from '../lib/parse.js';
 import { originalPosition, parse } from '../lib/sourcemap.js';
 import { checked } from '../lib/extension.js';
+import { byDefault } from '../lib/app/notes.js';
 import { frameworkAt, NAMES, weigh } from '../lib/app/weigh.js';
 import { kept, quiet, restsOn } from '../lib/app/quiet.js';
 
@@ -170,11 +171,13 @@ function unseen(trace) {
   return gone ? `what runs before it at ${gone.file}:${gone.line} may answer, and was not read (${gone.why})` : trace.cut ?? null;
 }
 
+const isSet = (f) => !!f && settled(f).k !== 'c';
 // What a route sends of an error is said of the line that sends it. Here each
 // answer of the route, and of the error handler it ends in, gives why not.
 // Those that were seen to be thrown to; or all it could end in, where a library
 // is asked and nothing says that it fails.
-const handlersOf = (r) => (r.trace.handled?.size ? [...r.trace.handled].map((f) => f.node) : r.trace.events.some((e) => e.type === 'call' && !!specOf(e.v) && !!stranger([specOf(e.v)], true) && getsOut(e)) ? reading.errors.filter((e) => e.core === r.core).map((e) => e.node) : []);
+// A handler that two apps share was followed for the first of them alone.
+const handlersOf = (r) => (r.trace.handled?.size ? [...r.trace.handled].map((f) => f.node) : r.trace.events.some((e) => e.type === 'call' && !!specOf(e.v) && !!stranger([specOf(e.v)], true) && getsOut(e)) ? [...new Set([...reading.errors.filter((e) => e.core === r.core).map((e) => e.node), ...(isSet(r.entry.errors) ? [settled(r.entry.errors).node] : [])])] : []);
 function judge(r, on, answered) {
   if (r.trace.opaque) { on.unsure(r.trace.opaque); return null; }
   // refuse(reply, err), of code that is not here, may answer with it.
@@ -191,6 +194,9 @@ function judge(r, on, answered) {
     // What is known of an error, or a part of one, has no place but its catch clause: the answer stands below the test.
     else for (const { reason, evidence } of a.quiet) on.safe(reason, (evidence?.loc || evidence?.k === 'obj') && restsOn(evidence) ? evidence : a.e);
   }
+  // With no error handler, Fastify answers with error.message, at 500 too.
+  const asked = r.framework === 'Fastify' && !r.trace.handled?.size && !isSet(r.entry.errors) && r.trace.events.find((e) => e.type === 'call' && specOf(e.v) && getsOut(e) && !HARMLESS.test(specOf(e.v)) && !SCHEMAS.test(specOf(e.v)) && !FOR_ALL.test(specOf(e.v)));
+  if (asked) on.unsure(byDefault(r.core));
   if (!all.length) on.safe('sends-no-error', r);
   return leaks;
 }

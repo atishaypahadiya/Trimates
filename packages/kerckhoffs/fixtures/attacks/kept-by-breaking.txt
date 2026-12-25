@@ -5223,6 +5223,7 @@ import Fastify from 'fastify';
 import jwt from '@fastify/jwt';
 import { pool } from './db.js';
 const app = Fastify();
+app.setErrorHandler((error, request, reply) => { reply.code(error.statusCode ?? 500).send({ error: 'That did not work' }) });
 await app.register(jwt, { secret: process.env.JWT_SECRET! });
 app.addHook('onRoute', (route) => {
   if ('config' in route) return;
@@ -5268,6 +5269,7 @@ import Fastify from 'fastify';
 import jwt from '@fastify/jwt';
 import { pool } from './db.js';
 const app = Fastify();
+app.setErrorHandler((error, request, reply) => { reply.code(error.statusCode ?? 500).send({ error: 'That did not work' }) });
 await app.register(jwt, { secret: process.env.JWT_SECRET! });
 app.addHook('onRequest', async (request) => { await request.jwtVerify(); });
 app.addSchema({ $id: 'quantity', type: 'integer', minimum: 1, maximum: 99 });
@@ -5347,6 +5349,7 @@ import { and, eq } from 'drizzle-orm';
 import { db } from './db.js';
 import { orders } from './schema.js';
 const app = Fastify();
+app.setErrorHandler((error, request, reply) => { reply.code(error.statusCode ?? 500).send({ error: 'That did not work' }) });
 await app.register(jwt, { secret: process.env.JWT_SECRET! });
 app.decorateRequest('tenantId', null);
 app.addHook('onRequest', async (request) => { await request.jwtVerify(); });
@@ -5470,6 +5473,7 @@ import pg from 'pg';
 import { createHash, timingSafeEqual } from 'node:crypto';
 
 const app = Fastify();
+app.setErrorHandler((error, request, reply) => { reply.code(error.statusCode ?? 500).send({ error: 'That did not work' }) });
 const pool = new pg.Pool();
 const digest = (text) => createHash('sha256').update(text).digest();
 
@@ -5496,6 +5500,7 @@ import pg from 'pg';
 import { createHash, timingSafeEqual } from 'node:crypto';
 
 const app = Fastify();
+app.setErrorHandler((error, request, reply) => { reply.code(error.statusCode ?? 500).send({ error: 'That did not work' }) });
 const pool = new pg.Pool();
 const digest = (text) => createHash('sha256').update(text).digest();
 
@@ -5918,6 +5923,7 @@ import pg from 'pg';
 import { createHash, timingSafeEqual } from 'node:crypto';
 
 const app = Fastify();
+app.setErrorHandler((error, request, reply) => { reply.code(error.statusCode ?? 500).send({ error: 'That did not work' }) });
 const pool = new pg.Pool();
 const digest = (text) => createHash('sha256').update(text).digest();
 
@@ -6641,6 +6647,7 @@ import jwt from '@fastify/jwt';
 import { db } from './db';
 import { orders } from './schema';
 const app = Fastify();
+app.setErrorHandler((error, request, reply) => { reply.code(error.statusCode ?? 500).send({ error: 'That did not work' }) });
 app.register(jwt, { secret: process.env.JWT_SECRET! });
 app.addHook('onRequest', async (req) => { await req.jwtVerify(); });
 const body = { allOf: [

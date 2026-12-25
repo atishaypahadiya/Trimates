@@ -299,6 +299,22 @@ for (const [name, line] of [
   ok('levels: a route no Fastify app adds is to be checked by hand, and is a problem where the package has Express too', lone.length === 1 && lone[0].kerckhoffs.byHand?.framework === 'Fastify' && [beside, alias].every((l) => l.length === 1 && l[0].severity === 'error'), JSON.stringify([lone, beside, alias].map((l) => l.map((f) => [f.severity, f.kerckhoffs.byHand]))));
   const many = (() => { said("import { odd } from 'odd-guard'\napp.use('*', odd())\napp.post('/a', async (c) => { await prisma.note.create({ data: { text: 'a' } }); return c.json({ ok: true }) })", UW); return again().filter((f) => f.kerckhoffs?.notJudged?.framework === 'Hono'); })();
   ok('notes: one for the package, with its checks and routes', many.length === 1 && many[0].check === 'routes-not-judged' && many[0].kerckhoffs.notJudged.checks.length > 1 && many[0].kerckhoffs.notJudged.routes[0].path === '/a', JSON.stringify(many.map((f) => f.kerckhoffs.notJudged)));
+  const bare = (() => {
+    n++;
+    mkdirSync(join(DIR, String(n), 'src'), { recursive: true });
+    writeFileSync(join(DIR, String(n), 'package.json'), JSON.stringify({ type: 'module', dependencies: { fastify: '5.12.10', pg: '8.13.0' } }));
+    writeFileSync(join(DIR, String(n), 'src/index.js'), `import Fastify from 'fastify'\nimport { Pool } from 'pg'\nconst db = new Pool()\nconst app = Fastify()\n${['reeds', 'ponds', 'boats'].map((t) => `app.get('/${t}', async () => (await db.query('SELECT id FROM ${t} LIMIT 20')).rows)`).join('\n')}\napp.listen({ port: 3000 })\n`);
+    return again().filter((f) => f.kerckhoffs?.notJudged?.framework === 'Fastify');
+  })();
+  ok('notes: an app with no error handler is said once, with its routes, and each route is kept as not judged', bare.length === 1 && bare[0].message.split('has no error handler').length === 2 && ['/reeds', '/ponds', '/boats'].every((q) => bare[0].message.includes(`GET ${q} `) && bare[0].kerckhoffs.notJudged.routes.some((r) => r.path === q && r.checks.includes('error-detail'))), JSON.stringify(bare.map((f) => f.message)));
+  const pair = (() => {
+    n++;
+    mkdirSync(join(DIR, String(n), 'src'), { recursive: true });
+    const of = (path, port) => `import Fastify from 'fastify'\nimport { Pool } from 'pg'\nimport { said } from './said.js'\nconst db = new Pool()\nconst app = Fastify()\napp.setErrorHandler(said)\napp.get('${path}', async () => (await db.query('SELECT id FROM reeds LIMIT 20')).rows)\napp.listen({ port: ${port} })\n`;
+    for (const [f, text] of Object.entries({ 'package.json': JSON.stringify({ type: 'module', dependencies: { fastify: '5.12.10', pg: '8.13.0' } }), 'src/said.js': "export const said = (error, request, reply) => { reply.code(500).send({ error: error.stack }) }\n", 'src/one.js': of('/reeds', 3000), 'src/two.js': of('/ponds', 3001) })) writeFileSync(join(DIR, String(n), f), text);
+    return scan(join(DIR, String(n)), { only: ['error-detail'] });
+  })();
+  ok('errors: a handler two apps share is the handler of the routes of both', pair.findings.some((f) => f.check === 'error-detail' && f.severity !== 'info') && !Object.values(pair.kerckhoffs.checks).some((c) => c?.quiet?.length), JSON.stringify(Object.values(pair.kerckhoffs.checks).flatMap((c) => c?.quiet ?? [])));
 
   // The file that is started, or its app taken by a test: served either way.
   for (const [i, asks] of ['require.main === module', 'require.main == module', '!module.parent', 'module.parent === null'].entries()) {

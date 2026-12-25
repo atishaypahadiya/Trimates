@@ -233,7 +233,10 @@ BREAKS.stack = (way, text, file) => {
   const parts = within(c.body, (n) => n.type === 'MemberExpression' && !n.computed && is(n.object)).filter(([n, up]) => !inTest(up, n));
   const said = parts.filter(([n]) => n.property.name === 'message');
   // c.json(body, err.status): no text goes where the number is; and err.stack[0] has none.
-  const numbered = ([n, up]) => up.at(-1)?.type === 'CallExpression' && up.at(-1).arguments.indexOf(n) > 0;
+  const numbered = ([n, up]) => {
+    const call = up.findLast((q) => q.type === 'CallExpression');
+    return up.at(-1) === call && call?.arguments.indexOf(n) > 0 || /^(?:code|status)$/.test(call?.callee.property?.name ?? '') && call.arguments.some((a) => a.start <= n.start && a.end >= n.end);
+  };
   const upTo = ([n, up]) => { let end = n; for (const q of up.toReversed()) { if (!(q.type === 'MemberExpression' && q.object === end || q.type === 'CallExpression' && q.callee === end)) break; end = q; } return end.end; };
   const other = parts.filter((p) => !numbered(p)).filter(([n]) => /^(?:code|name|issues|errors|validation|status|statusCode|type|kind)$/.test(n.property.name));
   if (said.length) return said.map(([n]) => [n.property.start, n.property.end, 'stack']);

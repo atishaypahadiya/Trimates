@@ -1067,6 +1067,7 @@ import session from '@fastify/session'
 import { PrismaClient } from '@prisma/client'
 const db = new PrismaClient()
 const app = Fastify()
+app.setErrorHandler((error, request, reply) => { reply.code(error.statusCode ?? 500).send({ error: 'That did not work' }) })
 app.register(session, { secret: process.env.SESSION_SECRET! })
 app.register(async (api) => {
   api.addHook('onRequest', async (request, reply) => {

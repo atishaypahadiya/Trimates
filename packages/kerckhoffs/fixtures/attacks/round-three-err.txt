@@ -833,3 +833,64 @@ app.get('/reeds', async (c) => {
   return c.json({ mark: await hash(String(rows.length)) })
 })
 export default app
+@@ app p-rejected-query-with-no-error-handler | error-detail, not judged
+@@ file package.json
+{"name":"p-rejected-query-with-no-error-handler","type":"module","dependencies":{"fastify":"5.2.1","pg":"8.13.0"}}
+@@ file src/index.ts
+import Fastify from 'fastify'
+import { Pool } from 'pg'
+const db = new Pool()
+const app = Fastify()
+app.get('/reeds', async () => (await db.query('SELECT id FROM reeds LIMIT 20')).rows)
+app.listen({ port: 3000 })
+@@ app s-rejected-query-with-an-error-handler | silent, error-detail
+@@ file package.json
+{"name":"s-rejected-query-with-an-error-handler","type":"module","dependencies":{"fastify":"5.2.1","pg":"8.13.0"}}
+@@ file src/index.ts
+import Fastify from 'fastify'
+import { Pool } from 'pg'
+const db = new Pool()
+const app = Fastify()
+app.setErrorHandler((error, request, reply) => { request.log.error(error); reply.code(500).send({ error: 'That did not work' }) })
+app.get('/reeds', async () => (await db.query('SELECT id FROM reeds LIMIT 20')).rows)
+app.listen({ port: 3000 })
+@@ app p-error-handler-of-another-plugin | error-detail, not judged
+@@ file package.json
+{"name":"p-error-handler-of-another-plugin","type":"module","dependencies":{"fastify":"5.2.1","pg":"8.13.0"}}
+@@ file src/index.ts
+import Fastify from 'fastify'
+import { Pool } from 'pg'
+const db = new Pool()
+const app = Fastify()
+app.register(async (dry) => {
+  dry.setErrorHandler((error, request, reply) => { reply.code(500).send({ error: 'That did not work' }) })
+  dry.get('/dry', async () => ({ ok: true }))
+})
+app.get('/reeds', async () => (await db.query('SELECT id FROM reeds LIMIT 20')).rows)
+app.listen({ port: 3000 })
+@@ app s-caught-with-no-error-handler | silent, error-detail
+@@ file package.json
+{"name":"s-caught-with-no-error-handler","type":"module","dependencies":{"fastify":"5.2.1","pg":"8.13.0"}}
+@@ file src/index.ts
+import Fastify from 'fastify'
+import { Pool } from 'pg'
+const db = new Pool()
+const app = Fastify()
+app.get('/reeds', async (request, reply) => {
+  try {
+    return (await db.query('SELECT id FROM reeds LIMIT 20')).rows
+  } catch {
+    return reply.code(500).send({ error: 'That did not work' })
+  }
+})
+app.listen({ port: 3000 })
+@@ app s-nothing-asked-with-no-error-handler | silent, error-detail
+@@ file package.json
+{"name":"s-nothing-asked-with-no-error-handler","type":"module","dependencies":{"fastify":"5.2.1","pg":"8.13.0"}}
+@@ file src/index.ts
+import Fastify from 'fastify'
+import { Pool } from 'pg'
+const db = new Pool()
+const app = Fastify()
+app.get('/reeds', async () => ({ ok: true }))
+app.listen({ port: 3000 })
