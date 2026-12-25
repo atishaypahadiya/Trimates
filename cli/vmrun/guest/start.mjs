@@ -46,7 +46,7 @@ export function placeholder(name, services) {
 export function missingNames(log) {
   const found = new Set();
   const take = (n) => NAME.test(n) && found.size < MAX_ADDED && found.add(n);
-  const lines = log.split('\n').filter((l) => l.length <= 2000);
+  const lines = log.replace(ANSI, '').split('\n').filter((l) => l.length <= 2000);
   for (const line of lines) {
     for (const m of line.matchAll(/missing (?:required )?(?:environment |env )?(?:variables?|vars?|keys?|secrets?)\b[:\s]{0,4}((?:["'`]?[A-Z][A-Z0-9_]{1,63}["'`]?[,\s]{0,3}){1,20})/gi)) for (const n of m[1].match(/[A-Z][A-Z0-9_]{1,63}/g) ?? []) take(n);
     for (const m of line.matchAll(/["'`]?\b([A-Z][A-Z0-9_]{1,63})\b["'`]? (?:env(?:ironment)? var(?:iable)? )?(?:is|must be) (?:not set|required|missing|undefined|not defined|empty)/g)) take(m[1]);
@@ -129,9 +129,9 @@ export function shaped(shape) {
 // The form an app's log says a setting must have, as common checks print it.
 export function shapesFrom(log) {
   const found = new Map();
-  for (const line of log.split('\n').filter((l) => l.length <= 2000)) {
+  for (const line of log.replace(ANSI, '').split('\n').filter((l) => l.length <= 2000)) {
     for (const m of line.matchAll(/\b([A-Z][A-Z0-9_]{1,63})\b["'`]? must (?:be|start with)[^.\n]{0,80}?-----BEGIN/g)) found.set(m[1], 'pem');
-    for (const m of line.matchAll(/\b([A-Z][A-Z0-9_]{1,63})\b["'`]? must be (?:a )?(?:valid )?(UUID|URL|number)\b/gi)) found.set(m[1], m[2].toLowerCase());
+    for (const m of line.matchAll(/\b([A-Z][A-Z0-9_]{1,63})\b["'`]? must be (?:an? )?(?:valid )?(UUID|URL|uuid|url|[Nn]umber)\b/g)) found.set(m[1], m[2].toLowerCase());
     // One of a fixed list, where the message names the list: the first value in it. zod, joi and envalid say so.
     const listed = /\b([A-Z][A-Z0-9_]{1,63})\b["'`]?:? .{0,80}?Expected ['"]([^'"]{1,64})['"] \|/.exec(line) ?? /["'`]([A-Z][A-Z0-9_]{1,63})["'`] must be one of \[\s*["']?([^,\]"'\s]{1,64})/.exec(line) ?? /env var ([A-Z][A-Z0-9_]{1,63})\b.{0,160}?not in choices \[\s*["']?([^,\]"'\s]{1,64})/.exec(line);
     if (listed && ONE_OF.test(listed[2])) found.set(listed[1], `one-of:${listed[2]}`);
@@ -264,6 +264,7 @@ export async function main(recipePath, resultPath) {
   let attempt = 0;
   let result;
   let log = '';
+  const reshapedOnce = new Set();
   for (; attempt < ATTEMPTS; attempt++) {
     start(recipe, dir, env);
     result = await answer(recipe);
@@ -272,10 +273,13 @@ export async function main(recipePath, resultPath) {
     const fresh = missingNames(log).filter((n) => !(n in env) && placeholder(n, recipe.services ?? []) !== undefined);
     // A setting the log says must have a form it does not have yet: once each, so a check that is never met
     // does not use up the attempts.
-    const reshaped = shapesFrom(log).filter(([n, s]) => !(n in added) && recipe.shapes?.[n] !== s);
+    const reshaped = shapesFrom(log).filter(([n, s]) => !reshapedOnce.has(n) && recipe.shapes?.[n] !== s);
     if (!fresh.length && !reshaped.length) break;
     for (const n of fresh) added[n] = placeholder(n, recipe.services ?? []);
-    for (const [n, s] of reshaped) added[n] = shaped(s);
+    for (const [n, s] of reshaped) {
+      reshapedOnce.add(n);
+      added[n] = shaped(s);
+    }
     env = appEnv(recipe, added);
     if (recipe.devVars) devVars(dir, env);
   }

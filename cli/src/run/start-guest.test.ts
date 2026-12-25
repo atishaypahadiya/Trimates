@@ -105,6 +105,10 @@ describe('what the app needed, from its log', () => {
     expect(shapesFrom("MODE: Invalid enum value. Expected 'a b' | 'c'")).toEqual([]);
     expect(shaped('one-of:local')).toBe('local');
     expect(shaped('one-of:$(id)')).toBeUndefined();
+    // From an independent review: a lowercase word is no setting, and colour codes do not hide one.
+    expect(shapesFrom('port must be a number')).toEqual([]);
+    expect(shapesFrom('\x1b[31mJWT_KEY\x1b[39m must be a valid UUID')).toEqual([['JWT_KEY', 'uuid']]);
+    expect(missingNames('\x1b[31mMissing required environment variable: \x1b[1mAPNS_KEY\x1b[22m\x1b[39m')).toEqual(['APNS_KEY']);
   });
 
   it('sends each need whole, a value across where the screen cuts included, and leaves out whole one too long to send', () => {

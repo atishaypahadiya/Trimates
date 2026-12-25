@@ -18,7 +18,9 @@ function shapeOf(hint: string, value: string): Shape | undefined {
   if (b64) return `base64:${b64}`;
   if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v) || /\buuid\b/i.test(hint)) return 'uuid';
   if (/^[0-9a-f]{32,1024}$/i.test(v) && v.length % 2 === 0) return `hex:${v.length / 2}`;
-  if (v.length <= 1024 && /^[A-Za-z0-9+/]{22,}={0,2}$/.test(v) && v.length % 4 === 0 && (/[+/=]/.test(v) || (/[A-Z]/.test(v) && /[a-z]/.test(v) && /\d/.test(v)))) return `base64:${Math.floor((v.length * 3) / 4) - (v.match(/=/g)?.length ?? 0)}`;
+  // bytes() bounds it as the VM does, which makes no value over 512 bytes.
+  const sized = bytes(String(Math.floor((v.length * 3) / 4) - (v.match(/=/g)?.length ?? 0)));
+  if (sized && /^[A-Za-z0-9+/]{22,}={0,2}$/.test(v) && v.length % 4 === 0 && (/[+/=]/.test(v) || (/[A-Z]/.test(v) && /[a-z]/.test(v) && /\d/.test(v)))) return `base64:${sized}`;
   if (/^-?\d{1,15}$/.test(v)) return 'number';
   return undefined;
 }

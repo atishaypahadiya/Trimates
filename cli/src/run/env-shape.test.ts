@@ -40,6 +40,11 @@ describe('the form an example file shows a setting needs', () => {
     expect(exampleShapes(undefined)).toEqual({ shapes: new Map(), optional: new Set() });
   });
 
+  it('gives no form to a sample longer than the VM makes', () => {
+    const long = 'Ab1+'.repeat(200);
+    expect(exampleShapes(`BIG=${long}\nSMALL=${'Ab1+'.repeat(100)}\n`).shapes).toEqual(new Map([['SMALL', 'base64:300']]));
+  });
+
   // Relay 012, from ducktors: a setting with a fixed list gets one of its values, never a made-up word.
   it('reads the default or first allowed value from the schema next to a setting', () => {
     const ducktors = "export const STORAGE_PROVIDERS = {\n  LOCAL: 'local',\n  S3: 'S3',\n} as const\nconst schema = Type.Object({\n    STORAGE_PROVIDER: Type.Optional(\n      Type.Enum(STORAGE_PROVIDERS, { default: STORAGE_PROVIDERS.LOCAL }),\n    ),\n    STORAGE_PATH: Type.Optional(Type.String()),\n})";
