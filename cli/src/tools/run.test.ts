@@ -986,6 +986,38 @@ describe('start_run on a repository with two apps', { timeout: 60_000 }, () => {
     for (const said of [JSON.stringify(outcome), forModel]) expect(said).not.toContain('first second');
   });
 
+  // GPT review of e36bf4f6, finding 1: with one app that runs beside a package that does not, no VM was checked.
+  describe('with one app that runs beside a package that does not', () => {
+    const files = { ...FILES, 'apps/web/package.json': JSON.stringify({ name: '@two/web' }) };
+    it('proves nothing, a finding only the live app shows included, by a VM it cannot show started that app', async () => {
+      for (const [seen, why] of [[seenIn('apps/web'), 'the VM saw apps/web answer, not apps/api'], [undefined, 'the VM did not say which process answered']] as const) {
+        const { ctx, vms } = twoApps({}, { files, kerckhoffs: { report: report1(API), exit: 1 } });
+        const run = ctx.inspectors!.prover!.run;
+        ctx.inspectors!.prover!.run = async (request) => {
+          const r = await run(request);
+          if ('error' in r) return r;
+          const { seen: _seen, ...rest } = r;
+          return { ...rest, report: live(API, ['csp-missing', 'error-detail', 'nosniff'], ['nosniff']), ...(seen ? { seen } : {}) };
+        };
+        const { outcome } = await start(ctx, { inspectors: ['kerckhoffs'] });
+        expect(vms.map((v) => v.app)).toEqual(['apps/api']);
+        const part = outcome.run!.parts[0]!;
+        expect(part.findings.filter((f) => f.proof.state === 'proved')).toEqual([]);
+        expect(part.unproved).toBe(`Trimates can’t tell that the VM started apps/api: ${why}`);
+      }
+    });
+
+    it('keeps no fix by a reproof VM that started the other package', async () => {
+      const fixes = [0, 1, 2].map(() => ({ file: 'apps/api/server.js', text: `${SERVER}// Content-Security-Policy catch\n` }));
+      const { ctx } = twoApps({ fixes: { 'csp-missing': fixes, 'error-detail': fixes } }, { files, kerckhoffs: { report: report1(API), exit: 1 } });
+      const run = ctx.inspectors!.prover!.run;
+      ctx.inspectors!.prover!.run = async (request) => ({ ...(await run(request)), ...(request.control?.mode === 'compare' ? { seen: seenIn('apps/web') } : {}) });
+      const { outcome } = await start(ctx, { inspectors: ['kerckhoffs'], fix: true });
+      expect(outcome.run!.parts[0]!.findings).toHaveLength(2);
+      for (const f of outcome.run!.parts[0]!.findings) expect(f.fix).toMatchObject({ state: 'open', reason: expect.stringContaining('Trimates can’t tell that the VM started apps/api') });
+    });
+  });
+
   it('hides in what a later app\'s reproof says the secrets an earlier app\'s fix moved', async () => {
     const token = 'plainvaluewithoutprefix0042';
     const files = { ...FILES, 'apps/api/server.js': `${SERVER}const TOKEN = "${token}"\n` };

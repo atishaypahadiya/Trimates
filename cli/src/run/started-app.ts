@@ -55,10 +55,11 @@ export function readSeen(x: unknown): Seen | undefined {
 type Pkg = { name?: string; scripts: Record<string, string> };
 
 // Only tracked package.json files count: one the build or an install wrote is not an app of the repository's.
-function packages(folder: string): Map<string, Pkg> {
+// undefined when git could not list them, which is never read as a repository with none.
+function packages(folder: string): Map<string, Pkg> | undefined {
   const out = new Map<string, Pkg>();
   const listed = readGit(['-c', 'core.quotePath=false', 'ls-files', '-z', '--', 'package.json', ':(glob)**/package.json'], folder);
-  if (listed === undefined) return out;
+  if (listed === undefined) return undefined;
   for (const file of listed.split('\0').filter(Boolean)) {
     if (file.split('/').includes('node_modules')) continue;
     const dir = posix.dirname(file) === '.' ? '' : posix.dirname(file);
@@ -391,19 +392,23 @@ function fromArgs(args: string[], cwd: string, { ownerOf }: Ctx): Opinion {
   return { why: 'names no app of the several in this folder' };
 }
 
-function context(folder: string): Ctx & { dirs: string[] } {
-  const pkgs = packages(folder);
+const UNLISTED = 'git could not list the packages in the repository';
+function context(folder: string): Ctx & { dirs: string[]; listed: boolean } {
+  const read = packages(folder);
+  const pkgs = read ?? new Map<string, Pkg>();
   const dirs = [...pkgs.keys()].sort((a, b) => b.length - a.length);
   const ownerOf = (file: string) => {
     const f = clean(file);
     return dirs.find((d) => d !== '' && (f === d || f.startsWith(`${d}/`))) ?? '';
   };
-  return { pkgs, ownerOf, dirs, left: STEPS };
+  return { pkgs, ownerOf, dirs, left: STEPS, listed: read !== undefined };
 }
 
 // What the start command alone says, as `${start} ${why}` when it can't say.
 export function readStart(folder: string, start: string): Opinion {
-  const read = startedBy(start, '', context(folder), 0);
+  const ctx = context(folder);
+  if (!ctx.listed) return { why: `${start} could not be read, since ${UNLISTED}` };
+  const read = startedBy(start, '', ctx, 0);
   return 'why' in read ? { why: `${start} ${read.why}` } : read;
 }
 
@@ -412,6 +417,7 @@ export function readStart(folder: string, start: string): Opinion {
 export function appScope(folder: string, start: string, seen: Seen | undefined, dir = ''): AppScope {
   const ctx = context(folder);
   const { ownerOf } = ctx;
+  if (!ctx.listed) return { started: { why: UNLISTED }, ownerOf };
   // A folder with one package, or none, holds one app: whatever starts, starts it.
   if (ctx.dirs.filter((d) => d !== '').length === 0) return { started: '', ownerOf };
   if (!seen) return { started: { why: 'the VM did not say which process answered on the app’s port' }, ownerOf };
@@ -429,6 +435,7 @@ export function appScope(folder: string, start: string, seen: Seen | undefined, 
 export function appScopeFor(folder: string, appDir: string, seen: Seen | undefined, dir: string, start: string): AppScope {
   const ctx = context(folder);
   const { ownerOf } = ctx;
+  if (!ctx.listed) return { started: { why: UNLISTED }, ownerOf };
   const want = ownerOf(appDir);
   if (ctx.dirs.filter((d) => d !== '').length === 0) return { started: '', ownerOf };
   if (!seen) return { started: { why: 'the VM did not say which process answered' }, ownerOf };

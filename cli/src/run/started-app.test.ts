@@ -60,6 +60,22 @@ const TWO = {
 const API = '/srv/app/apps/api';
 
 describe('which app a run started, from what the VM saw and what the start command says', () => {
+  // GPT review of e36bf4f6, finding 9: git failing to list the packages read as a repository with one.
+  it('knows no app when git cannot list the packages, whatever the VM saw', () => {
+    const dir = repo(TWO);
+    const was = process.env.PATH;
+    const saw = seen([[3000, 11]], [BASH('npm start'), [11, 10, API, 'node', 'server.js']]);
+    try {
+      process.env.PATH = '/nonexistent';
+      const why = { why: 'git could not list the packages in the repository' };
+      expect(appScopeFor(dir, 'apps/api', saw, '', 'npm start').started).toEqual(why);
+      expect(appScope(dir, 'npm start', saw).started).toEqual(why);
+      expect(readStart(dir, 'npm start')).toEqual({ why: 'npm start could not be read, since git could not list the packages in the repository' });
+    } finally {
+      process.env.PATH = was;
+    }
+  });
+
   // Each start command, and what the guest sees answering on the port when it runs it.
   const five: [string, P[]][] = [
     ['npm run build -w packages/core && node apps/api/server.js', [BASH('…'), [20, 10, '/srv/app', 'node', 'apps/api/server.js']]],

@@ -419,12 +419,12 @@ async function tryCopy(proving: Proving, wt: RunWorktree, folder: string, rel: s
 // Kerckhoffs' findings as the static run found them, each proved on a copy of the app in a fresh VM, ruled
 // out, or not testable there, with why. Whatever goes wrong leaves each "couldn't test" with the reason.
 // With control, a fix run's: the ordinary answers recorded in the same VM, before anything is fixed.
-// Why a VM meant for one of several apps gives no verdict, or undefined when it can be shown to have started that
-// app. Its findings, live ones included, would otherwise be another app's.
+// Why a VM meant for an app gives no verdict, or undefined when it can be shown to have started that app, the only
+// one that runs or not. Its findings, live ones included, would otherwise be another app's.
 function startedApp(proving: Proving, folder: string, rel: string, seen: Seen | undefined): string | undefined {
-  if (!proving.app?.label) return undefined;
+  if (!proving.app) return undefined;
   const scope = appScopeFor(folder, posix.relative(rel, proving.app.dir), seen, rel, proving.start);
-  return typeof scope.started === 'string' ? undefined : `Trimates can’t tell that the VM started ${proving.app.label}: ${scope.started.why}`;
+  return typeof scope.started === 'string' ? undefined : `Trimates can’t tell that the VM started ${appName(proving.app.dir)}: ${scope.started.why}`;
 }
 
 // The started app's folder in the checkout, and as the person's findings name it from their folder.
