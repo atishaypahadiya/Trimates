@@ -143,7 +143,11 @@ export function scan(dir, { started = new Date(), only = null, modules = CHECKS,
     for (const r of table) if (!routes.has(`${r.method} ${r.path}`)) routes.set(`${r.method} ${r.path}`, { method: r.method, path: r.path, signedIn: r.signedIn });
     followed = apps(root).used.length > 0;
     // deny-by-default says what of the apps was read in part. Without it, it is still to be said.
-    if (apps(root).judged) run.scope.notes = [...run.scope.notes, ...(run.checks['deny-by-default'] ? [] : apps(root).notes), ...apps(root).late()];
+    if (apps(root).judged) {
+      const { places, notes } = apps(root).short();
+      run.scope.notes = [...run.scope.notes, ...(run.checks['deny-by-default'] ? [] : apps(root).notes), ...notes];
+      if (places) { run.scope.partly = places; run.scope.short = notes; }
+    }
     run.routes = [...routes.values()].slice(0, ROUTES_LISTED);
   } finally { leave(); }
   // Binary files met while sweeping the tree: skipped and said, not a gap.
@@ -447,6 +451,8 @@ if (process.argv[1] && invoked()) {
   // severity: "nothing found" and "nothing found, 3 unchecked" differ.
   const unverified = r.findings.filter((f) => f.kerckhoffs?.unverified).length;
   const skipped = r.kerckhoffs?.scope?.skipped ?? 0;
-  console.log(`${r.status}: ${r.findings.length} finding(s)${info ? `, ${info} of them info, which do not fail the run` : ''}${unverified ? `; ${unverified} can't be verified, a policy condition Kerckhoffs can't evaluate` : ''}${skipped ? `; ${skipped} binary file(s) skipped, named in the report` : ''}${r.reason ? ` (${r.reason})` : ''}. Report: ${relative(process.cwd(), path)}`);
+  const { partly = 0, short = [] } = r.kerckhoffs?.scope ?? {};
+  if (partly) console.log(`\nRead in part, so something there may have been missed:\n${short.map((n) => `  ${n}`).join('\n')}\n`);
+  console.log(`${r.status}${partly ? `, ${partly} place${partly === 1 ? '' : 's'} read in part` : ''}: ${r.findings.length} finding(s)${info ? `, ${info} of them info, which do not fail the run` : ''}${unverified ? `; ${unverified} can't be verified, a policy condition Kerckhoffs can't evaluate` : ''}${skipped ? `; ${skipped} binary file(s) skipped, named in the report` : ''}${r.reason ? ` (${r.reason})` : ''}. Report: ${relative(process.cwd(), path)}`);
   process.exit(exitCode(r));
 }

@@ -164,7 +164,7 @@ function arrayMethod(ev, o, k) {
 function listMethod(ev, o, k) {
   const { items, open } = o;
   switch (k) {
-    case 'push': case 'unshift': return nat(k, (e, args) => { if (e.trace && o.born < e.trace.at) (o.given ??= []).push(...args); if (e.trace) for (const a of args) if (a.k === 'obj') (e.trace.pushed ??= new Map()).set(a, e.facts); if (o.items.length > 256) { if (!o.open) e.field(o, 'open', true); return x({ name: 'length' }); } e.field(o, 'items', k === 'push' ? [...o.items, ...args] : [...args, ...o.items]); if (args.open || (e.trace === null && e.conds.length)) e.field(o, 'open', true); return x({ name: 'length' }); });
+    case 'push': case 'unshift': return nat(k, (e, args, at) => { if (e.trace && o.born < e.trace.at) { (o.given ??= []).push(...args.slice(0, 8)); if (args.length > 8) e.cutAt(at, 'of what is put in a list at once only the first eight are followed'); } if (e.trace) for (const a of args) if (a.k === 'obj') (e.trace.pushed ??= new Map()).set(a, e.facts); if (o.items.length > 256) { if (!o.open) e.field(o, 'open', true); return x({ name: 'length' }); } e.field(o, 'items', k === 'push' ? [...o.items, ...args] : [...args, ...o.items]); if (args.open || (e.trace === null && e.conds.length)) e.field(o, 'open', true); return x({ name: 'length' }); });
     case 'pop': case 'shift': return nat(k, (e) => { if (o.open || !o.items.length) return o.items.length ? e.element(o) : UNDEF; const v = k === 'pop' ? o.items.at(-1) : o.items[0]; e.field(o, 'items', k === 'pop' ? o.items.slice(0, -1) : o.items.slice(1)); return v; });
     case 'splice': return nat(k, (e, [at, n, ...more], node) => {
       const from = num(at);

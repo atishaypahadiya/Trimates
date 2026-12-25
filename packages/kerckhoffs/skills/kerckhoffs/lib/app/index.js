@@ -237,7 +237,7 @@ function read(root) {
   uncalled(ev, own, web, finish);
   finish();
 
-  const result = { used: used.map((f) => f.id), projects: new Set(own.map((f) => projectOf(root, f.file) ?? '.')), routes: [], unread, errors: [], notes: [], large: new Set(), claimed: new Map(), ev, web, modules };
+  const result = { used: used.map((f) => f.id), projects: new Set(own.map((f) => projectOf(root, f.file) ?? '.')), routes: [], unread, errors: [], notes: [], claimed: new Map(), ev, web, modules };
   const claim = (file, line) => { if (!result.claimed.has(file)) result.claimed.set(file, new Set()); result.claimed.get(file).add(line); };
   if (web.forTests.length) result.notes.push(`${web.forTests.join(', ')} ${web.forTests.length === 1 ? 'is' : 'are'} called by tests alone: what is built there was not judged`);
   // Nor by the reader of the other frameworks, which would take them for its own.
@@ -264,18 +264,24 @@ function read(root) {
     const entry = { method, path: `${under ?? prefixOf(core.routes.find((r) => prefixOf(r.path))?.path)}/kerckhoffs-no-such-path`, shown: null, handler: nat('unlisted', (e) => web.response('text', con('ok'), { node, ev: e })), node, reg: {}, kind: 'route', file: core.routes[0]?.file, line: 1, column: 1, conds: [], base: '/' };
     const at = model.unlisted ? model.unlisted(core, entry, entry.path) : entry;
     const t = traced(ev, web, model, { ...core, routes: [...core.routes, at] }, at, NONE);
-    if (t.spent) result.large.add(`${entry.file}: what a request for a path that no route names meets was read in part (${t.spent}), so whether the app starts open may not be known`);
+    if (t.spent) ev.short.add(`${entry.file}\0what a request for a path that no route names meets was read in part (${t.spent}), so whether the app starts open may not be known`);
     return t;
   };
-  // What was found to be read in part only once the checks asked.
-  result.late = () => [...new Set([...web.short, ...ev.short, ...result.large])];
+  // What was read in part, the checks' own reading included: said once for all
+  // the places it holds of, and only when the checks have asked.
+  result.short = () => {
+    const by = new Map();
+    for (const s of new Set([...web.short, ...ev.short])) { const [at, words] = s.split('\0'); by.set(words, [...by.get(words) ?? [], at]); }
+    const notes = [...by].map(([words, all]) => `${words}: ${all.slice(0, 5).join(', ')}${all.length > 5 ? `, and ${all.length - 5} more` : ''}`);
+    return { places: [...by.values()].flat().length, notes };
+  };
   // What guards a route whose guard reads the path as it was sent, for a
   // request that sends it as it is written.
   // A list one route fills and another goes through, whichever was read first.
   for (const r of result.routes) if ([...r.trace.emptied ?? []].some((l) => l.given?.length) && !r.trace.spent) {
     const { model, core, r: entry, from } = r.trace.entry;
     const t = traced(ev, web, model, core, entry, from);
-    if (!t.spent) r.trace = t; else r.trace.spent = t.spent;
+    if (!t.spent) r.trace = t; else ev.short.add(`${r.file}:${r.line}\0what another route puts in a list that this one goes through was not followed (${t.spent})`);
   }
   result.plainly = (r) => { web.decoded = true; try { return traced(ev, web, web.models.find((m) => m.cores.includes(r.core)), r.core, r.entry, NONE); } finally { web.decoded = false; } };
   // A router of another package's may read as Express too.
@@ -533,13 +539,11 @@ function judgeModel(ev, web, model, result, miss, name, taken) {
       const t = start(ev);
       if (f.k === 'nat') t.entry = { r: at };
       try { model.followError(ev, core, f); } catch (e) { if (e instanceof Spent) t.spent = e.why; else if (!(e instanceof Thrown)) throw e; }
-      if (t.spent) result.notes.push(`${at.file}:${at.line}: this error handler was read in part (${t.spent}), so what it answers may not be known`);
+      if (t.spent) ev.short.add(`${at.file}:${at.line}\0an error handler was read in part (${t.spent}), so what it answers may not be known`);
       stop(ev);
       result.errors.push({ framework: name, node: at.node, file: at.file, line: at.line, trace: t, core });
     }
   }
-  result.notes.push(...new Set([...web.short.splice(0), ...ev.short]));
-  ev.short.clear();
 }
 
 // What the platform runs before an app: a Next.js project's middleware, and
@@ -657,7 +661,7 @@ function handedTo(ev, web) {
       const v = settled(value ?? UNDEF);
       const as = `${at.method ?? ''} ${at.path ?? ''}`;
       if (seen.get(v)?.has(as)) return;
-      if (depth > 5) { if (['fn', 'app', 'cls'].includes(v.k) || v.appFetch) web.short.push(`${mod.file}: what this file hands out is nested deeper than is followed, so an app in there was not judged`); return; }
+      if (depth > 5) { if (['fn', 'app', 'cls'].includes(v.k) || v.appFetch) web.short.push(`${mod.file}\0what a file hands out is nested deeper than is followed, so an app in there was not judged`); return; }
       seen.set(v, (seen.get(v) ?? new Set()).add(as));
       if (v.appFetch) { if (at.out && (at.method || at.path)) web.host(v, false, { method: at.method, path: at.path, file: mod.file }); else if (at.out) v.appFetch.direct = true; return; }
       if (v.k === 'fn') web.host(v, false, { method: at.method, why: at.why, path: at.path });
@@ -685,7 +689,7 @@ function handedTo(ev, web) {
 // unless it is given the request as it came.
 function unfold(core, short, depth = 0) {
   if (!core.routes.some((e) => e.inner)) return;
-  if (depth > 8) { short.push(`${core.file}:${core.line}: apps are mounted here deeper inside one another than is followed, so what they answer was not judged`); return; }
+  if (depth > 8) { short.push(`${core.file}:${core.line}\0apps are mounted deeper inside one another than is followed, so what they answer was not judged`); return; }
   core.routes = core.routes.flatMap((e) => {
     if (!e.inner || !e.path) return [e];
     unfold(e.inner, short, depth + 1);
@@ -750,7 +754,7 @@ function hosted(ev, web, h, path = null) {
   const given = node ? obj([['headers', web.input(req, 'header')], ['url', web.input(req, 'url')], ['method', x({ name: 'method' })]], { cred: req, request: true }) : asGiven(web, req);
   const run = fn.k === 'cls' ? ev.member(ev.construct(fn, [], fn.node), 'fetch', fn.node, true) : fn;
   ev.awaited(ev.call(run, [given, node ? x({ name: 'res', always: true }) : web.env, x({ name: 'ctx', always: true })], fn.node));
-  }, (why) => { if (!h.spent) web.short.push(`${h.file ?? fn.mod?.file}: what hands requests to an app here was read in part (${h.spent = why}), so what it asks of a caller first may not be known`); }, out);
+  }, (why) => { if (!h.spent) web.short.push(`${h.file ?? fn.mod?.file}\0what hands requests to an app was read in part (${h.spent = why}), so what it asks of a caller first may not be known`); }, out);
   const more = [...(h.why ? [maybeFact(h.why)] : []), ...(path === null ? [] : before(ev, web, fn.mod?.file ?? h.file, path))];
   const all = out.map((q) => ({ core: q.core, facts: more.length ? union(q.facts, more) : q.facts }));
   h.ran.set(path, all);
@@ -817,7 +821,7 @@ function traced(ev, web, model, core, r, from) {
   remembered(kept);
   return kept.length ? trace(ev, web, model, core, r, from) : t;
 }
-export const tooLarge = (r) => `${r.file}:${r.line}: ${[r.method, r.path].filter(Boolean).join(' ')} works with a value too large to look through, so what it holds may not be known`;
+export const tooLarge = (r) => `${r.file}:${r.line}\0a route works with a value too large to look through, so what it holds may not be known`;
 function trace(ev, web, model, core, r, from) {
   const t = start(ev);
   const before = cut.times;
@@ -829,7 +833,7 @@ function trace(ev, web, model, core, r, from) {
   }
   for (const p of t.named ?? []) ev.drop(p);
   stop(ev);
-  if (cut.times > before) ev.short.add(tooLarge(r));
+  if (cut.times > before) { ev.short.add(tooLarge(r)); t.cut ??= tooLarge(r).split('\0')[1]; }
   if (!t.opaque && t.blind) t.opaque = t.blind.why ? `${t.blind.why} (${t.blind.file}:${t.blind.line})` : `what is called at ${t.blind.file}:${t.blind.line} could not be found`;
   const own = t.events.filter((e) => e.own);
   t.onlyPasses = !t.opaque && !t.spent && t.passes.size > 0 && !own.some((e) => e.type === 'respond' && !(e.v.status?.k === 'c' && e.v.status.v >= 400) && e.v.type !== 'redirect');
