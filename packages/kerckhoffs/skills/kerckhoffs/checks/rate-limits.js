@@ -150,7 +150,8 @@ function runsOwnModel(v) {
     const [to] = links.flatMap((l) => l.args ?? []).map((a) => { const o = settled(a); return o.k === 'obj' ? o.props.get('url') : a; }).filter(Boolean);
     if (!to || !links.some((l) => sends(l.v)) || !alts(settled(to)).some((a) => GENERATES.test(endsWith(a.v) ?? '')) || !asksModel(v, to)) return null;
     const at = base && /^\//.test(shape(to) ?? '') ? base : to;
-    return pointsTo(at) ? { name: name || 'fetch', ...MODEL } : null;
+    const whose = pointsTo(at);
+    return whose ? { name: name || 'fetch', ...MODEL, unnamed: whose === 'set' } : null;
   }
   return null;
 }
@@ -471,7 +472,7 @@ function judgeRoutes(root, push, notes, openAuth, unused) {
       const limit = limitedAt(r.trace, e.facts, i, 'good');
       if (limit.ok || !c.own && who.ok && sentOnce(root, r, e, i)) continue;
       if (limit.maybe) { unknown(limit.maybe); continue; }
-      push('costly-unlimited', [r.file, `${r.method} ${r.path}`], projectAt(r.file), e, c.own ? ownMessage(r, c.name, `${e.file}:${e.line}`) : costlyMessage(r, c.what, c.name, `${e.file}:${e.line}`), c.own ? OWN_FIX : COSTLY_FIX, [endpointOf(r)], [], r.framework);
+      push('costly-unlimited', [r.file, `${r.method} ${r.path}`], projectAt(r.file), e, c.own ? ownMessage(r, c, `${e.file}:${e.line}`) : costlyMessage(r, c.what, c.name, `${e.file}:${e.line}`), c.own ? OWN_FIX : COSTLY_FIX, [endpointOf(r)], [], r.framework);
       return true;
     }
     const why = r.trace.opaque ?? handsOver(r.trace) ?? unheard(r.trace) ?? queued(r.trace);
@@ -489,9 +490,11 @@ function judgeRoutes(root, push, notes, openAuth, unused) {
     // One that answered before the count was read was not counted.
     for (const [i, e] of r.trace.events.entries()) if (['respond', 'throw'].includes(e.type)) { const l = limitedAt(r.trace, e.facts, Math.min(i, (e.v?.seq ?? i + 1) - 0.5)); if (l.ok && l.key && l.name === 'its own count') keys.push({ key: l.key, name: l.name, at: null, facts: e.facts }); }
     const anyone = !isAuth(r);
-    // Whoever is no administrator is turned away whatever the count says.
+    // Whoever is no administrator is turned away whatever the count says. A row
+    // that was found may only name a role, and a password for all can be guessed.
+    const ofRole = (f) => adminAt([f]) && (!!f.eq || !!f.is && !f.against || /^(?:has|includes|some)$/.test(f.v?.name ?? '') || f.v?.k === 'x' && !f.v.call && !dataOp(f.v) && ADMIN.test(f.v.name ?? ''));
     const good = answers(r.trace);
-    if (anyone && good.length && good.every((e) => adminAt(e.facts) && ((a) => a.ok && a.kind !== 'secret')(authAt(r.trace, e.facts)))) return false;
+    if (anyone && !r.trace.opaque && !r.trace.spent && good.length && good.every((e) => [...e.facts].some(ofRole) && ((a) => a.ok && a.kind !== 'secret')(authAt(r.trace, e.facts)))) return false;
     // An address nobody can choose is counted too, and before.
     const paid = r.trace.events.find((e) => e.type === 'call' && !!costs(e.v))?.index ?? Infinity;
     const looks = /[:*]/.test(r.path);
@@ -687,7 +690,9 @@ const HASHES = /md5|sha\d|hash|digest|fingerprint|xxh|murmur/i;
 // A failure told to an address written in the code.
 const toOurselves = (e) => { const to = e.caught && settled(settled(e.v.args?.[0] ?? { k: 'c' }).props?.get('to') ?? { k: 'c' }); return !!to && (isStr(to) || !!to.env || to.k === 'arr' && to.items.length > 0 && to.items.every((q) => isStr(q) || !!q.env)); };
 const costlyMessage = (r, what, name, at) => `${r.method} ${r.path} ${what} (${name}, ${at}) with no rate limit. A script can call it in a loop: inboxes and phones are flooded from your domain, which lands it on spam lists, and the provider's bill is yours. Limit it per account and per client address, and cap what one account can send in a day.`;
-const ownMessage = (r, name, at) => `${r.method} ${r.path} runs a model on a server of the project's own (${name}, ${at}) for anyone who asks, with no sign-in and no rate limit. No bill comes for it, but each answer takes the machine while it is made: a script that calls it in a loop keeps the server busy, and nobody else gets an answer. Limit it per client address, and cap how many answers are made at once.`;
+const ownMessage = (r, { name, unnamed }, at) => (unnamed
+  ? `${r.method} ${r.path} asks a model at an address the deployment sets (${name}, ${at}) for anyone who asks, with no sign-in and no rate limit. A script can call it in a loop: that runs up a bill where the model is paid for, and keeps the machine busy where it is the project's own. Limit it per client address, and cap how many answers are made at once.`
+  : `${r.method} ${r.path} runs a model on a server of the project's own (${name}, ${at}) for anyone who asks, with no sign-in and no rate limit. No bill comes for it, but each answer takes the machine while it is made: a script that calls it in a loop keeps the server busy, and nobody else gets an answer. Limit it per client address, and cap how many answers are made at once.`);
 const OWN_FIX = 'Add a limiter to the route keyed on the client address, and hold how many requests reach the model server at one time to what the machine can do; or ask for a sign-in first and count per account.';
 const COSTLY_FIX = 'Add a limiter to the route keyed on the signed-in account (and one on the client address), such as express-rate-limit with keyGenerator: (req) => req.user.id, and a daily cap per account.';
 
