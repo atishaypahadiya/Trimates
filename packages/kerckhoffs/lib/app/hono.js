@@ -30,6 +30,20 @@ const conDefault = (v) => !v || (v.k === 'c' && v.v === undefined);
 // replaceRequest: false, or (req) => req: the inner app is given the path whole.
 const wholly = (cut) => cut?.k === 'c' && cut.v === false || cut?.k === 'fn' && cut.node.body?.type === 'Identifier' && cut.node.params[0]?.name === cut.node.body.name;
 
+// One path a route's pattern takes, or null where none is sure to be taken.
+export function samplePath(path, one = '1') {
+  // A pattern is the project's own, and only a short text can't keep it busy.
+  const out = path?.replace(/:[^/{}?*().-]+(?:\{((?:[^{}]|\{[^}]*\})*)\})?/g, (_, re) => { if (!re) return one; try { return ['1', 'a'].find((s) => new RegExp(`^(?:${re})$`).test(s)) ?? '*'; } catch { return '*'; } });
+  return out && /^\/[\w./~-]*$/.test(out) ? out : null;
+}
+
+// What the path of a request for this route is, for the code that reads it.
+export function pathFor(web, path, param) {
+  if (!web.sample) return pathOf(path, param);
+  const at = samplePath(path, web.sample.one);
+  return at === null ? pathOf(path, param) : con(at);
+}
+
 // The path a route's requests have, as far as its pattern says it.
 export function pathOf(path, param) {
   if (!path) return null;
@@ -382,7 +396,7 @@ export class HonoModel {
       });
       case 'raw': { const raw = web.raw(req); if (isStr(c.method)) raw.props.set('method', c.method); return raw; }
       case 'url': return web.input(req, 'url');
-      case 'path': return web.pathname ? { ...web.pathname, id: undefined, path: true, coded: undefined } : web.input(req, 'url', ['pathname']);
+      case 'path': web.looked = true; return web.pathname ? { ...web.pathname, id: undefined, path: true, coded: undefined } : web.input(req, 'url', ['pathname']);
       case 'method': if (ev.trace && !isStr(c.method)) ev.trace.byMethod = true; return isStr(c.method) ? c.method : x({ name: 'method', method: true, always: true });
       // Of what is running now: in middleware, the middleware's own.
       case 'routePath': { const p = ev.trace?.step?.e.path ?? c.route; return p ? con(p) : x({ name: k }); }
@@ -617,7 +631,7 @@ export class HonoModel {
     this.now = c;
     c.core = core;
     this.web.coversRoute = (p) => covers(p, route.path);
-    this.web.pathname = pathOf(route.path, (n) => this.param(ev, c, n));
+    this.web.pathname = pathFor(this.web, route.path, (n) => this.param(ev, c, n));
     this.web.ownPath = !!core.getPath;
     ev.facts = start;
     const seen = new Map();
@@ -666,7 +680,7 @@ export class HonoModel {
   invoke(ev, c, e, own, next, core) {
     const whole = this.web.pathname;
     if (!e.strip || !whole) return this.asked(ev, c, e, own, next, core);
-    const inner = c.route?.startsWith(e.strip) ? pathOf(c.route.slice(e.strip.length) || '/', (n) => this.param(ev, c, n)) : null;
+    const inner = c.route?.startsWith(e.strip) ? pathFor(this.web, c.route.slice(e.strip.length) || '/', (n) => this.param(ev, c, n)) : null;
     this.web.pathname = inner;
     try { return this.asked(ev, c, e, own, () => { this.web.pathname = whole; try { return next(); } finally { this.web.pathname = inner; } }, core); } finally { this.web.pathname = whole; }
   }
