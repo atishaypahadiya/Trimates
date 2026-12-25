@@ -171,7 +171,12 @@ function judge(r, on, push) {
     if (only && !only.open && only.items.every(isStr)) { on.safe('fields-listed', e); continue; }
     const whole = op.sql && /\bset\s+\?(?!\?)/i.test(op.sql) ? op.given.flatMap((v) => (v.k === 'arr' ? v.items.slice(0, 1) : [])) : null;
     const rows = whole ? whole : op.sql ? op.given.flatMap((v) => (v.k === 'tpl' ? v.parts : v.k === 'x' && v.args ? v.args : [])).filter((q) => q.k === 'x' && q.call && q.args?.length === 1).map((q) => q.args[0]) : op.rows;
-    if (op.sql && op.given.some((v) => v.k === 'tpl' && v.parts.slice(0, Math.max(1, v.parts.findIndex((p) => typeof p === 'string' && /\bwhere\b/i.test(p)))).some((p) => typeof p !== 'string' && find(p, (w) => w.name === 'key' && !!find(w, isWhole))))) on.unsure('it writes columns named by the request\'s own fields, and which it may name could not be told');
+    // What stands before the where: all of an upsert, which may have none.
+    const sets = (v) => { const n = v.parts.findIndex((p) => typeof p === 'string' && /\bwhere\b/i.test(p)); return n < 0 ? v.parts : v.parts.slice(0, Math.max(1, n)); };
+    const texts = op.sql ? [...op.given, ...op.links.flatMap((l) => l.args ?? []).map((q) => settled(settled(q).props?.get('sql') ?? UNDEF))] : [];
+    if (texts.some((v) => v.k === 'tpl' && sets(v).some((p) => typeof p !== 'string' && find(p, (w) => w.name === 'key' && !!find(w, isWhole))))) on.unsure('it writes columns named by the request\'s own fields, and which it may name could not be told');
+    // insert into users select * from jsonb_populate_record(null::users, $1)
+    if (op.sql && /\bjsonb?_(?:populate_record(?:set)?|to_record(?:set)?)\s*\(/i.test(op.sql) && op.given.some((v) => find(v, (w) => ['param', 'body', 'query'].includes(w.src?.in)))) { on.unsure('the columns it writes are the keys of a value it is given, and which those are could not be told'); continue; }
     const why = [];
     for (const row of rows) {
       const w = wholeRow(row, op, r.trace, e.facts, 0, new Set(), why);

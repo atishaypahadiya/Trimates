@@ -144,6 +144,13 @@ export const BODIES = {
       const list = up.findLast((u) => u.type === 'CallExpression')?.arguments.find((q) => q.type === 'ArrayExpression');
       if (tag) return open([[n.start + m.index, n.start + m.index + m[0].length, `${/^set/i.test(m[0]) ? 'set ' : ''}\${${tag}(${got.said})}`]]);
       if (list) return open([[n.start + m.index, n.start + m.index + m[0].length, 'SET ?'], [list.start + 1, list.start + 1, `${got.said}${list.elements.length ? ', ' : ''}`]]);
+      // Nothing to spread a row into: the columns are put together from its keys.
+      const keys = `Object.keys(${got.said})`;
+      const names = /^set/i.test(m[0]) ? `set \${${keys}.map((k) => \`\${k} = ?\`).join(', ')}` : `(\${${keys}.join(', ')}) values (?)`;
+      if (n.type === 'TemplateLiteral') return open([[n.start + m.index, n.start + m.index + m[0].length, names]]);
+      const said = (q) => q.replace(/\\(['"])/g, '$1').replace(/[`]|\$\{/g, '\\$&');
+      const end = m.index + m[0].length;
+      return open([[n.start, n.end, `\`${said(sql.slice(1, m.index))}${names}${said(sql.slice(end, Math.max(end, sql.length - 1)))}\``]]);
     }
     return null;
   },

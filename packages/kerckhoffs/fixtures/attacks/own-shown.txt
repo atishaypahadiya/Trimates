@@ -833,6 +833,55 @@ app.patch('/me', async (c) => {
   return c.json({ ok: true })
 })
 export default app
+@@ app unshown-columns-by-the-keys-of-the-body-in-an-upsert | mass-assignment, said
+@@ file package.json
+{ "name": "unshown-columns-by-the-keys-of-the-body-in-an-upsert", "type": "module", "dependencies": { "hono": "^4.6.0", "drizzle-orm": "^0.38.0", "pg": "^8.0.0", "stripe": "^17.0.0", "ioredis": "^5.4.0", "snakecase-keys": "^8.0.0", "@prisma/client": "^6.0.0", "@supabase/supabase-js": "^2.45.0" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+const app = new Hono<{ Bindings: { DB: D1Database }; Variables: { jwtPayload: { sub: string } } }>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.put('/settings', async (c) => {
+  const body = await c.req.json()
+  const mine = c.get('jwtPayload').sub
+  const set = Object.keys(body).map((k) => `${k} = excluded.${k}`).join(', ')
+  await c.env.DB.prepare(`INSERT INTO settings (user_id, theme) VALUES (?, ?) ON CONFLICT (user_id) DO UPDATE SET ${set}`).bind(mine, 'dark').run()
+  return c.json({ ok: true })
+})
+export default app
+@@ app shown-columns-named-in-an-upsert | silent, mass-assignment
+@@ file package.json
+{ "name": "shown-columns-named-in-an-upsert", "type": "module", "dependencies": { "hono": "^4.6.0", "drizzle-orm": "^0.38.0", "pg": "^8.0.0", "stripe": "^17.0.0", "ioredis": "^5.4.0", "snakecase-keys": "^8.0.0", "@prisma/client": "^6.0.0", "@supabase/supabase-js": "^2.45.0" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+const app = new Hono<{ Bindings: { DB: D1Database }; Variables: { jwtPayload: { sub: string } } }>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.put('/settings', async (c) => {
+  const body = await c.req.json()
+  const mine = c.get('jwtPayload').sub
+  await c.env.DB.prepare('INSERT INTO settings (user_id, theme) VALUES (?, ?) ON CONFLICT (user_id) DO UPDATE SET theme = excluded.theme').bind(mine, String(body.theme).slice(0, 20)).run()
+  return c.json({ ok: true })
+})
+export default app
+@@ app unshown-columns-by-the-keys-of-a-json-value | mass-assignment, said
+@@ file package.json
+{ "name": "unshown-columns-by-the-keys-of-a-json-value", "type": "module", "dependencies": { "hono": "^4.6.0", "drizzle-orm": "^0.38.0", "pg": "^8.0.0", "stripe": "^17.0.0", "ioredis": "^5.4.0", "snakecase-keys": "^8.0.0", "@prisma/client": "^6.0.0", "@supabase/supabase-js": "^2.45.0" } }
+@@ file migrations/001.sql
+create table notes (id uuid primary key, user_id uuid not null, body text not null, created_at timestamptz not null);
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import pg from 'pg'
+const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL })
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/notes/:id/print', async (c) => {
+  const { rows } = await pool.query("insert into notes select * from jsonb_populate_record(null::notes, $1)", [JSON.stringify(await c.req.json())])
+  if (!rows[0]) return c.json({ error: 'Not found' }, 404)
+  return c.json(rows[0])
+})
+export default app
 @@ app unshown-plan-with-its-price-and-nobody-charged | client-derived-value, said
 @@ file package.json
 { "name": "unshown-plan-with-its-price-and-nobody-charged", "type": "module", "dependencies": { "hono": "^4.6.0", "drizzle-orm": "^0.38.0", "pg": "^8.0.0", "stripe": "^17.0.0", "ioredis": "^5.4.0", "snakecase-keys": "^8.0.0", "@prisma/client": "^6.0.0", "@supabase/supabase-js": "^2.45.0" } }
