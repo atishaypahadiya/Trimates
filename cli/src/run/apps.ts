@@ -11,6 +11,10 @@ export type Confidence = 'saved' | 'read' | 'guess';
 export type Service = 'postgres' | 'redis';
 // shape: the form its example file shows, for a value Trimates made up; the VM makes one of that form.
 export type EnvVar = { name: string; value: string; from: string; shape?: Shape };
+// A settings file the repository holds only as an example, given in the VM under the name it is looked for by.
+export type Example = { from: string; to: string };
+// A package of the workspace the app loads built: its folder, the file its build makes, and that build.
+export type Sibling = { dir: string; makes: string; run: string };
 export type FoundApp = {
   dir: string;
   name: string;
@@ -19,6 +23,8 @@ export type FoundApp = {
   installDir: string;
   install?: string;
   build?: string;
+  examples?: Example[];
+  siblings?: Sibling[];
   start: string;
   // What start runs, when it names a script: shown beside it, so a script's command is never hidden behind npm start.
   runs?: string;
@@ -86,8 +92,8 @@ const KNOWN_HOSTS: Record<string, string> = { prisma: 'binaries.prisma.sh', '@pr
 
 type Pm = 'npm' | 'pnpm' | 'yarn' | 'bun';
 // linked: it depends on another package of its workspace by workspace:, which npm cannot install.
-type Pkg = { name?: string; scripts: Record<string, string>; deps: Set<string>; all: Set<string>; main?: string; workspaces?: string[]; packageManager?: string; engines?: string; prismaSeed: boolean; linked?: true };
-type Wrangler = { file: string; main?: string; pages: boolean; port?: number; vars: Set<string>; bindings: Set<string>; d1: { name: string; dir: string }[] };
+type Pkg = { name?: string; scripts: Record<string, string>; deps: Set<string>; all: Set<string>; main?: string; workspaces?: string[]; packageManager?: string; engines?: string; prismaSeed: boolean; linked?: true; peers: Set<string>; entries: string[] };
+type Wrangler = { file: string; main?: string; assets?: string; pages: boolean; port?: number; vars: Set<string>; bindings: Set<string>; d1: { name: string; dir: string }[] };
 type Repo = { top: string; files: string[]; tracked: Set<string>; read: (rel: string) => string | undefined; load: (rels: string[]) => void; missed: () => boolean };
 
 const dirOf = (f: string) => (posix.dirname(f) === '.' ? '' : posix.dirname(f));
@@ -114,6 +120,12 @@ function openRepo(root: string, commit: string): Repo | undefined {
 const MAX_LINE = 2000;
 const shortLines = (text: string | undefined) => (text ?? '').split(/\r?\n/).filter((l) => l.length <= MAX_LINE);
 
+function exportsIn(x: unknown, nest = 0): string[] {
+  if (typeof x === 'string') return [x];
+  if (!x || typeof x !== 'object' || nest > 5) return [];
+  return Object.values(x).slice(0, 50).flatMap((v) => exportsIn(v, nest + 1)).slice(0, 50);
+}
+
 function readPkg(text: string | undefined): Pkg | undefined {
   if (text === undefined) return undefined;
   let j: Record<string, unknown>;
@@ -137,6 +149,8 @@ function readPkg(text: string | undefined): Pkg | undefined {
     ...(Array.isArray(ws) ? { workspaces: ws.filter((w): w is string => typeof w === 'string').slice(0, 100) } : {}),
     ...(typeof j.packageManager === 'string' ? { packageManager: j.packageManager } : {}),
     ...(typeof obj(j.engines).node === 'string' ? { engines: obj(j.engines).node as string } : {}),
+    peers: new Set(Object.keys(obj(j.peerDependencies))),
+    entries: [j.main, j.module, ...exportsIn(j.exports)].filter((e): e is string => typeof e === 'string'),
     prismaSeed: typeof obj(j.prisma).seed === 'string',
     ...([j.dependencies, j.devDependencies].some((d) => Object.values(obj(d)).some((v) => typeof v === 'string' && v.startsWith('workspace:'))) ? { linked: true as const } : {}),
   };
@@ -367,13 +381,18 @@ function readJsonc(text: string): Record<string, unknown> | undefined {
   }
 }
 
+const assetsOf = (o: Record<string, unknown>) => {
+  const dir = o.assets && typeof o.assets === 'object' ? (o.assets as Record<string, unknown>).directory : undefined;
+  return typeof dir === 'string' ? dir : undefined;
+};
+
 const NAMED_BINDINGS = new Set(['durable_objects', 'unsafe', 'ratelimits', 'send_email']);
 
-function readWrangler(repo: Repo, dir: string): Wrangler | undefined {
-  const file = WRANGLER_FILES.find((f) => repo.tracked.has(at(dir, f)));
+function readWrangler(repo: Repo, dir: string, examples: Example[]): Wrangler | undefined {
+  const file = WRANGLER_FILES.find((f) => repo.tracked.has(at(dir, f))) ?? WRANGLER_FILES.flatMap((f) => examples.filter((e) => e.to === at(dir, f)).map((e) => posix.basename(e.from)))[0];
   if (!file) return undefined;
   const text = repo.read(at(dir, file)) ?? '';
-  const o = (file.endsWith('.toml') ? readToml(text) : readJsonc(text)) ?? {};
+  const o = (file.includes('.toml') ? readToml(text) : readJsonc(text)) ?? {};
   const bindings = new Set<string>();
   // Most bindings are named by binding; Durable Objects, rate limits, unsafe bindings and email senders by name.
   const collect = (x: unknown, nest: number, byName: boolean) => {
@@ -399,6 +418,7 @@ function readWrangler(repo: Repo, dir: string): Wrangler | undefined {
   return {
     file,
     ...(typeof o.main === 'string' ? { main: o.main } : {}),
+    ...(assetsOf(o) !== undefined ? { assets: assetsOf(o)! } : {}),
     pages: typeof o.pages_build_output_dir === 'string',
     ...(typeof dev.port === 'number' && isPort(dev.port) ? { port: dev.port } : {}),
     vars,
@@ -439,6 +459,9 @@ function envVar(name: string, example: string | undefined, from: string, service
   return { name, value: keep ? example : madeUpValue(name, services), from };
 }
 
+// A setting its schema gives a default or calls optional: TypeBox, zod and envalid.
+const OPTIONAL_IN_SCHEMA = /\b([A-Z_][A-Z0-9_]{0,127})\s*:\s*(?:Type\.Optional\(|z\b[^,;\n]{0,200}?\.(?:optional|default|nullish)\(|(?:str|bool|num|port|url|host|email|json)\(\s*\{[^}]{0,200}?\bdefault\b)/g;
+
 type Code = { env: Map<string, string>; tested: Set<string>; bindingReads: Map<string, string>; readsPort: boolean; listenPort?: number };
 
 // A read the code tests or gives a fallback: the app runs without the setting, and a made-up value would switch
@@ -452,6 +475,9 @@ function readCode(repo: Repo, files: string[]): Code {
   const code: Code = { env: new Map(), tested: new Set(), bindingReads: new Map(), readsPort: false };
   const read = (text: string, m: RegExpMatchArray, name: string, file: string) => {
     add(code.env, name, file);
+    test(text, m, name);
+  };
+  const test = (text: string, m: RegExpMatchArray, name: string) => {
     const after = text.slice(m.index! + m[0].length, m.index! + m[0].length + 8);
     const before = text.slice(Math.max(0, m.index! - 12), m.index);
     if (TESTED_AFTER.test(after) || (TESTED_BEFORE.test(before) && TESTED_CLOSE.test(after))) code.tested.add(name);
@@ -466,7 +492,11 @@ function readCode(repo: Repo, files: string[]): Code {
     for (const m of text.matchAll(/\bprocess\.env(?:\.([A-Z_][A-Z0-9_]*)\b|\[\s*(['"])([A-Z_][A-Z0-9_]*)\2\s*\])/g)) read(text, m, m[1] ?? m[3]!, file);
     for (const m of text.matchAll(/\bimport\.meta\.env\.([A-Z_][A-Z0-9_]*)\b/g)) if (!VITE_BUILTIN.has(m[1]!)) read(text, m, m[1]!, file);
     for (const m of text.matchAll(/\bDeno\.env\.get\(\s*(['"])([A-Z_][A-Z0-9_]*)\1\s*\)/g)) read(text, m, m[2]!, file);
-    for (const m of text.matchAll(/(?<!process\.)(?<!meta\.)(?<![\w$])env\.([A-Z_][A-Z0-9_]*)\b/g)) add(code.bindingReads, m[1]!, file);
+    for (const m of text.matchAll(/(?<!process\.)(?<!meta\.)(?<![\w$])env\.([A-Z_][A-Z0-9_]*)\b/g)) {
+      add(code.bindingReads, m[1]!, file);
+      test(text, m, m[1]!);
+    }
+    for (const m of text.matchAll(OPTIONAL_IN_SCHEMA)) code.tested.add(m[1]!);
     if (/\b(?:process\.)?env(?:\.PORT\b|\[\s*['"]PORT['"]\s*\])/.test(text)) code.readsPort = true;
     if (code.listenPort === undefined) {
       const m = /\.listen\(\s*(\d{2,5})\s*[,)]|\.listen\(\s*\{[^}]{0,500}?\bport\s*:\s*(\d{2,5})\b|\bserve\(\s*\{[^}]{0,500}?\bport\s*:\s*(\d{2,5})\b/.exec(text);
@@ -527,6 +557,15 @@ type Start = { start: string; confidence: Confidence; from: string; text: string
 
 // A command that runs a file under a build's output folder needs the build first, which a start script carries
 // itself but a Procfile line, a Dockerfile's CMD or package.json's main does not.
+// Nothing the repository holds is at a path, or under it, so something has to make it first.
+const absent = (repo: Repo, path: string) => !repo.tracked.has(path) && !repo.files.some((f) => f.startsWith(`${path}/`));
+const within = (dir: string, rel: string) => {
+  const p = posix.normalize(at(dir, rel));
+  return p.startsWith('..') || p.startsWith('/') ? undefined : p;
+};
+// What wrangler is told to serve and the repository does not hold: its entry, or its folder of files.
+const notMade = (repo: Repo, dir: string, worker: Wrangler | undefined) => [worker?.main, worker?.assets].some((p) => p !== undefined && !p.startsWith('@') && absent(repo, within(dir, p) ?? p));
+
 const BUILT_OUTPUT = /(?:^|[\s'"=])(?:\.\/)?(?:dist|build|out|\.output|lib)\//;
 
 function findStart(repo: Repo, dir: string, pkg: Pkg | undefined, pm: Pm, worker: Wrangler | undefined, hasWrangler: boolean, framework: string | undefined, saved: string | undefined): Start | { why: string } | undefined {
@@ -535,7 +574,8 @@ function findStart(repo: Repo, dir: string, pkg: Pkg | undefined, pm: Pm, worker
   // wrangler dev runs what its main names: when that is in what the build writes, and not in the repository,
   // wrangler finds nothing there until the build has run.
   const main = worker?.main && posix.normalize(worker.main).replace(/^\.\//, '');
-  const builtMain = Boolean(main && /\bwrangler\s+dev\b/.test(found && !('why' in found) ? found.text : '') && BUILT_OUTPUT.test(main) && !repo.tracked.has(at(dir, main)));
+  const builtMain = Boolean(main && /\bwrangler\s+dev\b/.test(found && !('why' in found) ? found.text : '') && BUILT_OUTPUT.test(main) && !repo.tracked.has(at(dir, main)))
+    || (/\bwrangler\s+dev\b/.test(found && !('why' in found) ? found.text : '') && pkg?.scripts.predev === undefined && notMade(repo, dir, worker));
   if (!found || 'why' in found || found.build !== undefined || found.confidence === 'saved' || build === undefined || UNSAFE.test(build) || !(BUILT_OUTPUT.test(found.text) || builtMain)) return found;
   return { ...found, build: run(pm, 'build') };
 }
@@ -552,6 +592,9 @@ function startOf(repo: Repo, dir: string, pkg: Pkg | undefined, pm: Pm, worker: 
   if (worker) {
     const s = ['dev', 'start'].find((n) => /\bwrangler\s+dev\b/.test(scripts[n] ?? ''));
     if (s) return script(s);
+    // Its entry is in a framework's own folder, such as .open-next, which the plain build script often does not
+    // make: the project's dev script is how it runs from source.
+    if (notMade(repo, dir, worker) && [worker.main, worker.assets].some((p) => p !== undefined && /^(?:\.\/)?\.\w/.test(p)) && scripts.dev !== undefined && !WATCH_ONLY.test(scripts.dev)) return script('dev');
     if (hasWrangler) return { start: tool(pm, 'wrangler dev'), confidence: 'read', from: worker.file, text: 'wrangler dev' };
   }
   if (scripts.start !== undefined) return script('start', true);
@@ -624,6 +667,33 @@ function servicesOf(repo: Repo, dir: string, pkg: Pkg | undefined, owned: string
 
 // commit: the one the run checks out and the VM is given. Only TRIMATES.md, the person's own word, is read from the
 // folder as it is.
+// Settings files held only as an example, for the tool that looks for them by name or the script or code beside
+// them that names them. Never an .env or .dev.vars: those are made value by value.
+const EXAMPLE = /^(?:(.+\.(?:toml|jsonc?|ya?ml|[cm]?[jt]s))\.(?:example|sample|template|dist)|(.+)\.(?:example|sample)(\.(?:toml|jsonc?|ya?ml|[cm]?[jt]s)))$/;
+function examplesIn(repo: Repo, pkgs: Map<string, Pkg | undefined>, owned: Map<string, string[]>): Example[] {
+  const out: Example[] = [];
+  for (const [dir, files] of owned) {
+    const mine: Example[] = [];
+    for (const from of files) {
+      const m = EXAMPLE.exec(posix.basename(from));
+      if (!m || !PLAIN_FOLDER.test(from) || posix.basename(from).startsWith('.')) continue;
+      const to = at(dirOf(from), m[1] ?? `${m[2]}${m[3]}`);
+      if (!repo.tracked.has(to) && !mine.some((e) => e.to === to)) mine.push({ from, to });
+    }
+    if (!mine.length) continue;
+    const texts = Object.values(pkgs.get(dir)?.scripts ?? {});
+    const sources = files.filter((f) => SOURCE.test(f) && !NOT_SOURCE.test(f)).slice(0, MAX_SOURCE_FILES);
+    repo.load(sources);
+    texts.push(...sources.map((f) => repo.read(f) ?? '').filter((t) => t.length <= MAX_SOURCE_BYTES));
+    for (const e of mine.slice(0, 20)) {
+      const name = posix.basename(e.to);
+      const byTool = WRANGLER_FILES.includes(name) && !WRANGLER_FILES.some((f) => repo.tracked.has(at(dirOf(e.to), f)));
+      if (byTool || (!WRANGLER_FILES.includes(name) && texts.some((t) => t.includes(name)))) out.push(e);
+    }
+  }
+  return out.sort((a, b) => (a.from < b.from ? -1 : 1)).slice(0, 20);
+}
+
 export function findApps(root: string, scope: string, saved: Record<string, string>, commit = 'HEAD'): AppsFound {
   const found: AppsFound = { apps: [], skipped: [] };
   const repo = openRepo(root, commit);
@@ -734,6 +804,43 @@ export function findApps(root: string, scope: string, saved: Record<string, stri
     return r;
   };
 
+  const examples = examplesIn(repo, pkgs, owned);
+  const byName = new Map<string, string>();
+  for (const [d, p] of pkgs) if (p?.name && (!d || PLAIN_FOLDER.test(d))) byName.set(p.name, d);
+  // Each before what loads it. One whose entry the repository holds, or that has no build, needs none.
+  const siblingsOf = (dir: string, installDir: string, pm: Pm): Sibling[] => {
+    const out: Sibling[] = [];
+    const seen = new Set([dir]);
+    const add = (d: string, makes: string) => {
+      const build = pkgs.get(d)?.scripts.build;
+      if (build !== undefined && !UNSAFE.test(build) && PLAIN_FOLDER.test(makes) && out.length < 20) out.push({ dir: d, makes, run: run(pm, 'build') });
+    };
+    const visit = (d: string) => {
+      for (const name of pkgs.get(d)?.all ?? []) {
+        const to = byName.get(name);
+        if (to === undefined || seen.has(to) || !inside(to, installDir)) continue;
+        seen.add(to);
+        visit(to);
+        const made = (pkgs.get(to)?.entries ?? []).map((e) => posix.normalize(e).replace(/^\.\//, '')).find((e) => /^(?:dist|build|lib|out)\//.test(e) && !e.includes('*') && !e.endsWith('.d.ts') && !repo.tracked.has(at(to, e)));
+        if (made) add(to, made);
+      }
+    };
+    visit(dir);
+    // A Worker's own settings can serve the files another app of the workspace builds.
+    for (const e of examples.filter((x) => /^wrangler\b/.test(posix.basename(x.to)) && inside(dirOf(x.to), dir))) {
+      const text = repo.read(e.from) ?? '';
+      const assets = assetsOf((e.to.endsWith('.toml') ? readToml(text) : readJsonc(text)) ?? {});
+      const path = assets === undefined ? undefined : within(dirOf(e.to), assets);
+      const owner = path === undefined ? undefined : dirs.filter((d) => d !== '' && inside(path, d)).sort((a, b) => b.length - a.length)[0];
+      if (path !== undefined && owner !== undefined && absent(repo, path) && !seen.has(owner)) {
+        seen.add(owner);
+        visit(owner);
+        add(owner, path.slice(owner.length + 1));
+      }
+    }
+    return out;
+  };
+
   const ports = new Map<string, { port?: number; targets: Set<number> }>();
   for (const dir of dirs) {
     if (!inside(dir, s)) continue;
@@ -754,7 +861,7 @@ export function findApps(root: string, scope: string, saved: Record<string, stri
       skip(dir, `it is not one of the workspaces ${!w ? 'the repository root' : PLAIN_FOLDER.test(w) ? `${w}/package.json` : 'its workspace root'} lists`);
       continue;
     }
-    const wrangler = readWrangler(repo, dir);
+    const wrangler = readWrangler(repo, dir, examples);
     const scripts = pkg?.scripts ?? {};
     const all = pkg?.all ?? new Set<string>();
     const worker = wrangler && !(wrangler.pages && !wrangler.main) ? wrangler : undefined;
@@ -768,7 +875,9 @@ export function findApps(root: string, scope: string, saved: Record<string, stri
     const deps = [...all];
     const frameworkDep = deps.some((d) => FRAMEWORKS.some(([f, test]) => test(d) && !SERVER_DEPS.includes(d) && (f !== 'vite' || repo.tracked.has(at(dir, 'index.html')))));
     const serverDep = SERVER_DEPS.some((d) => pkg?.deps.has(d));
-    if (!worker && !serving && !frameworkDep && !serverDep) {
+    // One that asks its user for the framework is a plugin of it, whatever it depends on.
+    const plugin = SERVER_DEPS.some((d) => pkg?.peers.has(d));
+    if (!worker && !serving && ((!frameworkDep && !serverDep) || plugin)) {
       skip(dir, workspaces.has(dir) ? 'it is the workspace root, with no script that serves' : 'a library: no script serves it and it has no server or framework dependency');
       continue;
     }
@@ -795,13 +904,13 @@ export function findApps(root: string, scope: string, saved: Record<string, stri
     }
 
     const files = owned.get(dir)!;
-    const examples = ENV_EXAMPLES.flatMap((f) => dotenv(repo.read(at(dir, f))).map(([n, v]) => ({ name: n, value: v, from: at(dir, f) })));
+    const envExamples = ENV_EXAMPLES.flatMap((f) => dotenv(repo.read(at(dir, f))).map(([n, v]) => ({ name: n, value: v, from: at(dir, f) })));
     const told = ENV_EXAMPLES.map((f) => exampleShapes(repo.read(at(dir, f))));
     const shapeOf = (n: string) => told.find((t) => t.shapes.has(n))?.shapes.get(n);
     // Listed only commented out in an example file, and set in none: the project says the app runs without it.
-    const optional = new Set(told.flatMap((t) => [...t.optional]).filter((n) => !examples.some((e) => e.name === n)));
+    const optional = new Set(told.flatMap((t) => [...t.optional]).filter((n) => !envExamples.some((e) => e.name === n)));
     const devExamples = worker ? dotenv(repo.read(at(dir, DEV_VARS_EXAMPLE))).map(([n, v]) => ({ name: n, value: v, from: at(dir, DEV_VARS_EXAMPLE) })) : [];
-    const exampleDb = examples.find((e) => e.name === 'DATABASE_URL')?.value;
+    const exampleDb = envExamples.find((e) => e.name === 'DATABASE_URL')?.value;
     const { services, unsupported, prisma } = servicesOf(repo, dir, pkg, files, exampleDb);
     const sources = files.filter((f) => SOURCE.test(f) && !NOT_SOURCE.test(f)).slice(0, MAX_SOURCE_FILES);
     const code = readCode(repo, sources);
@@ -814,7 +923,8 @@ export function findApps(root: string, scope: string, saved: Record<string, stri
       const shape = v.value !== example ? shapeOf(name) : undefined;
       into.set(name, shape ? { ...v, shape } : v);
     };
-    for (const e of examples) put(env, e.name, e.value, e.from);
+    // Left blank in the example too, where the code runs without it.
+    for (const e of envExamples) if (e.value !== '' || !code.tested.has(e.name)) put(env, e.name, e.value, e.from);
     for (const [n, f] of code.env) if (!code.tested.has(n) && !optional.has(n)) put(env, n, undefined, f);
     // A setting the code allows only a fixed list of values for: one of them, where a made-up word would fail
     // the app's own check (ducktors' STORAGE_PROVIDER).
@@ -849,7 +959,7 @@ export function findApps(root: string, scope: string, saved: Record<string, stri
       const from = text.search(viteConfigs.includes(f) ? /\bproxy\b/ : /\brewrites\b/);
       if (from >= 0) for (const m of text.slice(from).matchAll(local)) targets.add(Number(m[1]));
     }
-    for (const e of [...examples, ...devExamples]) for (const m of e.value.matchAll(local)) targets.add(Number(m[1]));
+    for (const e of [...envExamples, ...devExamples]) for (const m of e.value.matchAll(local)) targets.add(Number(m[1]));
 
     const port = worker
       ? (portIn(started.text) ?? worker.port ?? 8787)
@@ -882,7 +992,8 @@ export function findApps(root: string, scope: string, saved: Record<string, stri
     const nodeDirs = [...new Set([dir, installDir, ''])];
     const nodeFile = nodeDirs.map((d) => repo.read(at(d, '.nvmrc')) ?? repo.read(at(d, '.node-version'))).find((t) => t !== undefined);
     const node = nodeMajor(nodeFile, [pkg, installPkg, rootPkg].find((p) => p?.engines)?.engines);
-    const byName = (a: EnvVar, b: EnvVar) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
+    const sorted = (a: EnvVar, b: EnvVar) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
+    const siblings = siblingsOf(dir, installDir, inst.pm);
     found.apps.push({
       dir,
       name: safeName,
@@ -892,13 +1003,15 @@ export function findApps(root: string, scope: string, saved: Record<string, stri
       ...(install ? { install } : {}),
       ...(node ? { node } : {}),
       ...(started.build ? { build: started.build } : {}),
+      ...(examples.length ? { examples } : {}),
+      ...(siblings.length ? { siblings } : {}),
       start: started.start,
       ...(started.text !== started.start ? { runs: started.text } : {}),
       confidence: started.confidence,
       from: started.from,
       ...(port !== undefined ? { port } : {}),
-      env: [...env.values()].sort(byName),
-      devVars: [...devVars.values()].sort(byName),
+      env: [...env.values()].sort(sorted),
+      devVars: [...devVars.values()].sort(sorted),
       services,
       unsupported,
       migrate,

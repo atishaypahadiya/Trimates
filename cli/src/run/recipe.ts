@@ -10,6 +10,10 @@ import type { NodeMajor } from './node-major.js';
 export type AppRecipe = {
   install?: string;
   build?: string;
+  // Settings files copied from their examples after the clone, and packages of the workspace built before the app,
+  // each folder and file from the top of the repository.
+  examples?: { from: string; to: string }[];
+  siblings?: { dir: string; makes: string; run: string }[];
   start: string;
   egress: string[];
   env: Record<string, string>;

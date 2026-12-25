@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -79,8 +79,8 @@ describe("the proving VM's settings", () => {
   it("hands the build the app's env whole, a value with spaces or a * included, and refuses a value with a NUL", () => {
     const guest = read('guest/guest.sh');
     expect(guest).not.toMatch(/env \$\(app_env\)/);
-    // The build, the reader of what the app ships, and the project's own checks.
-    expect(guest.match(/while IFS= read -r -d '' e; do envs\+=\("\$e"\); done < <\(app_env\)/g)).toHaveLength(3);
+    // The build, the workspace's packages built before it, the reader of what the app ships, and the project's own checks.
+    expect(guest.match(/while IFS= read -r -d '' e; do envs\+=\("\$e"\); done < <\(app_env\)/g)).toHaveLength(4);
     const appEnv = `${guest.match(/^made_env\(\) \{.*\}$/m)![0]}\n${guest.match(/^app_env\(\) \{.*\}$/m)![0]}`;
     const dir = mkdtempSync(join(tmpdir(), 'trimates-appenv-'));
     const recipe = join(dir, 'recipe.json');
@@ -96,6 +96,33 @@ describe("the proving VM's settings", () => {
     expect(check).toContain('test("^[A-Za-z_][A-Za-z0-9_]{0,127}$")');
     // A shape is one of the forms start.mjs makes, never a value.
     expect(check).toContain('test("^(pem|pem-base64|uuid|number|(base64|hex):[1-9][0-9]{0,2})$")');
+  });
+
+  it('copies a settings file from its example only where there is none, and builds the packages an app loads built', () => {
+    const guest = read('guest/guest.sh');
+    const fn = (name: string) => guest.match(new RegExp(`^${name}\\(\\) \\{\\n(?:.*\\n)*?\\}$`, 'm'))![0];
+    const work = mkdtempSync(join(tmpdir(), 'trimates-siblings-'));
+    spawnSync('mkdir', ['-p', join(work, 'packages/a'), join(work, 'packages/b/dist'), join(work, 'packages/c')]);
+    writeFileSync(join(work, 'wrangler.example.toml'), 'name = "g"\n');
+    writeFileSync(join(work, 'have.json.example'), 'example');
+    writeFileSync(join(work, 'have.json'), 'its own');
+    writeFileSync(join(work, 'packages/b/dist/index.js'), 'built');
+    symlinkSync('/nowhere/there', join(work, 'link.json'));
+    const r = join(work, 'recipe.json');
+    writeFileSync(r, JSON.stringify({
+      examples: [{ from: 'wrangler.example.toml', to: 'wrangler.toml' }, { from: 'have.json.example', to: 'have.json' }, { from: 'have.json.example', to: 'link.json' }],
+      siblings: [
+        { dir: 'packages/c', makes: 'dist/index.js', run: 'exit 3' },
+        { dir: 'packages/b', makes: 'dist/index.js', run: 'echo again > dist/index.js' },
+        { dir: 'packages/a', makes: 'dist/index.js', run: 'cat; mkdir dist && echo "$WORD" > dist/index.js' },
+      ],
+    }));
+    const script = `set -euo pipefail; R=${r}; WORK=${work}\nrecipe() { jq -r "$1" "$R"; }\napp_env() { printf 'WORD=two words\\0'; }\nas_app() { "$@"; }\ntimeout() { shift 2; "$@"; }\n${fn('example_settings')}\n${fn('build_siblings')}\nexample_settings\nbuild_siblings`;
+    const done = spawnSync('bash', ['-c', script], { encoding: 'utf8' });
+    expect([done.status, done.stderr]).toEqual([0, 'guest: packages/c did not build\n']);
+    const has = (f: string) => readFileSync(join(work, f), 'utf8').trim();
+    expect([has('wrangler.toml'), has('have.json'), has('packages/b/dist/index.js'), has('packages/a/dist/index.js')]).toEqual(['name = "g"', 'its own', 'built', 'two words']);
+    expect(existsSync('/nowhere/there')).toBe(false);
   });
 
   // Relay 013: the project's own checks, run in the VM as GitHub runs a step, with only whether each passed sent back.

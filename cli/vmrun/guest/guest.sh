@@ -44,6 +44,8 @@ valid_recipe() {
     and (.checksBudget == null or (.checksBudget | type == "number" and . == floor and . > 0 and . <= 1800))
     and (.browser | folder)
     and (.secrets == null or ((.secrets.at | type == "string" and test("^[0-9a-f]{40}$")) and (.secrets.located | type == "array" and length <= 200)))
+    and ((.examples // []) | type == "array" and length <= 20 and all((.from | type == "string" and folder) and (.to | type == "string" and folder)))
+    and ((.siblings // []) | type == "array" and length <= 20 and all((.dir | type == "string" and folder) and (.makes | type == "string" and folder) and (.run | type == "string" and test("^[ -~]{1,300}$"))))
     and (.sha | test("^[0-9a-f]{40}$"))' "$R" >/dev/null || { echo "guest: the recipe is not valid" >&2; exit 2; }
 }
 # What leaves the VM as text goes through one of these. A report that cannot be hidden in is not sent.
@@ -328,10 +330,32 @@ browser_for_checks() {
   systemctl restart squid
 }
 
+# As the app's user, so a link in the repository leads nowhere that user could not write already.
+example_settings() {
+  local from to
+  while IFS=$'\t' read -r from to; do
+    as_app bash -c '[[ -f $1 && ! -e $2 && ! -L $2 ]] && cp -- "$1" "$2"' _ "$WORK/$from" "$WORK/$to" || true
+  done < <(recipe '.examples[]? | [.from, .to] | @tsv')
+}
+
+# A package that does not build is not the end: the app may start without it, and says so when it does not.
+# One time limit for them all, so they never hold the VM past its own.
+build_siblings() {
+  local dir makes run left=900 from; local -a envs=()
+  while IFS= read -r -d '' e; do envs+=("$e"); done < <(app_env)
+  while IFS=$'\t' read -r dir makes run; do
+    [[ ! -e $WORK/$dir/$makes && $left -gt 0 ]] || continue
+    from=$SECONDS
+    as_app timeout --kill-after=10 "$left" env "${envs[@]}" bash -c "cd '$WORK/$dir' && $run" < /dev/null || echo "guest: $dir did not build" >&2
+    left=$(( left - (SECONDS - from) ))
+  done < <(jq -r '.siblings[] | [.dir, .makes, .run] | join("\t")' "$R")
+}
+
 install_stage() {
   local dir app; dir=$WORK/$(recipe '.installDir // .dir // ""'); app=$WORK/$(recipe '.appDir // .dir // ""')
   phase root-only root_only
   phase clone clone
+  if [[ $(recipe '(.examples // []) | length') -gt 0 ]]; then phase examples example_settings; fi
   phase wall-install wall_install
   resolvectl flush-caches
   phase dns-closed dns_closed
@@ -339,6 +363,7 @@ install_stage() {
     phase install as_app timeout --kill-after=10 900 bash -c "cd '$dir' && $(recipe .install)"
   fi
   if [[ $(recipe '.browser != null') == true ]]; then phase browser browser_for_checks "$WORK/$(recipe .browser)"; fi
+  if [[ $(recipe '(.siblings // []) | length') -gt 0 ]]; then phase siblings build_siblings; fi
   if [[ $(recipe '.build // ""') != "" ]]; then
     local -a envs=()
     while IFS= read -r -d '' e; do envs+=("$e"); done < <(app_env)

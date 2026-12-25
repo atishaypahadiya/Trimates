@@ -235,7 +235,7 @@ describe('what Trimates will run', () => {
       'package.json': pkg({ name: 'cache', scripts: { start: 'node dist/index.js' }, dependencies: { fastify: '^5' } }),
       'package-lock.json': '{}',
       '.env.example': 'STORAGE_PROVIDER=\nSTORAGE_PATH=\n',
-      'src/env.ts': "export const STORAGE_PROVIDERS = { LOCAL: 'local', S3: 's3' } as const\nexport const schema = Type.Object({\n  STORAGE_PROVIDER: Type.Optional(Type.Enum(STORAGE_PROVIDERS, { default: STORAGE_PROVIDERS.LOCAL })),\n  STORAGE_PATH: Type.Optional(Type.String()),\n})\n",
+      'src/env.ts': "export const STORAGE_PROVIDERS = { LOCAL: 'local', S3: 's3' } as const\nexport const schema = Type.Object({\n  STORAGE_PROVIDER: Type.Enum(STORAGE_PROVIDERS),\n  STORAGE_PATH: Type.String(),\n})\n",
       'src/index.ts': 'import "./env"\n',
     };
     const env = only(findApps(repo(files), '', {})).env;
@@ -429,6 +429,64 @@ describe('what an app needs', () => {
     expect(only(findApps(repo({ ...files, 'wrangler.toml': 'name = "r"\nmain = "src/app.ts"\n' }), '', {})).build).toBeUndefined();
     // A main the repository holds is there already, built or not.
     expect(only(findApps(repo({ ...files, 'dist/app.mjs': 'export default {};\n' }), '', {})).build).toBeUndefined();
+  });
+
+  it('leaves unset what the code runs without: tested through a name for the environment, or optional in its schema', () => {
+    const project = repo({
+      'package.json': pkg({ scripts: { start: 'node server.js' }, dependencies: { express: '^4' } }),
+      '.env.example': 'STORAGE=\nLIMIT=\nNEEDED=\nREGION=eu\n',
+      'server.js': 'function kind(env = process.env) {\n  if (env.DATABASE_URL) return "postgres";\n  return "file";\n}\nexport const store = kind() === "postgres" ? open(process.env.DATABASE_URL) : file(process.env.TITLE);\n',
+      'env.js': 'const schema = Type.Object({\n  STORAGE: Type.Optional(\n    Type.Enum(KINDS, { default: "local" }),\n  ),\n  LIMIT: z.coerce.number().int().default(5),\n  REGION: z.string().optional(),\n  NEEDED: z.string(),\n});\n',
+    });
+    expect(only(findApps(project, '', {})).env.map((e) => [e.name, e.name === 'REGION' ? e.value : ''])).toEqual([['NEEDED', ''], ['REGION', 'eu'], ['TITLE', '']]);
+  });
+
+  it('gives a settings file the repository holds only as an example, where a tool or a script looks for it', () => {
+    const worker = only(findApps(repo({
+      'package.json': pkg({ scripts: { dev: 'wrangler dev' }, devDependencies: { wrangler: '^4' } }),
+      'wrangler.example.toml': 'name = "g"\nmain = "src/index.ts"\n[[kv_namespaces]]\nbinding = "CACHE"\nid = "<YOUR ID>"\n',
+      'src/index.ts': 'export default { fetch(req, env) { return new Response(env.CACHE); } };\n',
+      'notes.example.json': '{}',
+    }), '', {}));
+    expect(worker).toMatchObject({ runtime: 'worker', start: 'npm run dev', devVars: [], examples: [{ from: 'wrangler.example.toml', to: 'wrangler.toml' }] });
+    const named = findApps(repo({
+      'package.json': pkg({ workspaces: ['apps/*'], scripts: { dev: 'npm run dev -w api' } }),
+      'apps/api/package.json': pkg({ name: 'api', scripts: { dev: 'wrangler d1 migrations apply DB --local -c wrangler.local.toml && node dev.js' }, dependencies: { hono: '^4' } }),
+      'apps/api/wrangler.local.toml.example': 'name = "a"\nmain = "src/index.ts"\n',
+      'apps/api/config.json.example': '{}',
+      'apps/api/dev.js': 'readFileSync("config.json");\n',
+    }), '', {});
+    expect(named.apps.find((a) => a.dir === 'apps/api')!.examples).toEqual([{ from: 'apps/api/config.json.example', to: 'apps/api/config.json' }, { from: 'apps/api/wrangler.local.toml.example', to: 'apps/api/wrangler.local.toml' }]);
+    // One the repository also holds under its real name is left as it is.
+    expect(only(findApps(repo({ 'package.json': pkg({ scripts: { dev: 'wrangler dev' }, devDependencies: { wrangler: '^4' } }), 'wrangler.toml': 'main = "a.js"\n', 'wrangler.toml.example': 'main = "b.js"\n', 'a.js': '' }), '', {})).examples).toBeUndefined();
+  });
+
+  it('starts a Worker whose entry is built with the project’s own dev script, or builds it first when it has none', () => {
+    const files = { 'package.json': pkg({ scripts: { dev: 'next dev -p 3010', build: 'next build' }, dependencies: { next: '^15' }, devDependencies: { wrangler: '^4' } }), 'wrangler.jsonc': '{ "name": "w", "main": ".open-next/worker.js", "assets": { "directory": ".open-next/assets" } }' };
+    expect(only(findApps(repo(files), '', {}))).toMatchObject({ start: 'npm run dev', port: 3010 });
+    const docs = { '.vitepress/config.mts': 'export default {};\n', 'package.json': pkg({ scripts: { build: 'vitepress build' }, devDependencies: { wrangler: '^4', vitepress: '^1' } }), 'wrangler.jsonc': '{ "name": "d", "assets": { "directory": ".vitepress/dist" } }' };
+    expect(only(findApps(repo(docs), '', {}))).toMatchObject({ start: 'npx wrangler dev', build: 'npm run build' });
+    const own = { 'package.json': pkg({ scripts: { predev: 'node assets.js', dev: 'wrangler dev', build: 'wrangler deploy --dry-run' }, devDependencies: { wrangler: '^4' } }), 'assets.js': '', 'wrangler.toml': 'main = "assets.js"\nassets = { directory = "public" }\n' };
+    expect(only(findApps(repo(own), '', {})).build).toBeUndefined();
+  });
+
+  it('builds first the packages of its workspace the app loads built, in the order they need, as twenty’s do', () => {
+    const lib = (name: string, deps: Record<string, string> = {}, more: Record<string, unknown> = {}) => pkg({ name, main: 'dist/index.js', scripts: { build: 'tsup' }, dependencies: deps, ...more });
+    const found = findApps(repo({
+      'package.json': pkg({ workspaces: ['apps/*', 'packages/*'] }),
+      'apps/web/package.json': pkg({ name: 'web', scripts: { start: 'node server.js' }, dependencies: { express: '^4', ui: '*', plain: '*' } }),
+      'packages/ui/package.json': lib('ui', { shared: '*' }),
+      'packages/shared/package.json': pkg({ name: 'shared', scripts: { build: 'tsup' }, exports: { '.': { import: './dist/index.mjs' } } }),
+      'packages/plain/package.json': lib('plain', {}, { main: 'src/index.js' }),
+      'packages/plain/src/index.js': '',
+      'packages/unused/package.json': lib('unused'),
+    }), '', {});
+    expect(found.apps.map((a) => [a.dir, a.siblings])).toEqual([['apps/web', [{ dir: 'packages/shared', makes: 'dist/index.mjs', run: 'npm run build' }, { dir: 'packages/ui', makes: 'dist/index.js', run: 'npm run build' }]]]);
+  });
+
+  it('takes a package that plugs into a server framework, with nothing that serves, for a library', () => {
+    const adapter = repo({ 'package.json': pkg({ name: '@nestjs/platform-express', main: 'index.js', dependencies: { express: '^5' }, peerDependencies: { '@nestjs/core': '^12' }, devDependencies: { '@nestjs/core': '^12' } }), 'index.js': '' });
+    expect(findApps(adapter, '', {}).skipped[0]!.why).toMatch(/^a library/);
   });
 
   it('makes up nothing for a binding wrangler.toml names by name, as rate limits and email do (Grosher)', () => {

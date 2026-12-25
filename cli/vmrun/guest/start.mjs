@@ -65,7 +65,7 @@ const logLines = (log) => log.split('\n').map((l) => printable(l.replace(ANSI, '
 // systemd's own lines about the unit say only that it stopped, never why. Nor do a package manager's own lines
 // about the script it ran: the app's line is the one before them.
 const WRAPPER = /ELIFECYCLE|Command failed with exit code|^npm error (?:code|path|command|workdir|A complete log)|^npm ERR! |^error Command failed|YN0000: /;
-const ownLine = (l) => !l.startsWith('trimates-app.service: ') && !/^Started trimates-app\.service\b/.test(l) && !WRAPPER.test(l);
+const ownLine = (l) => !l.startsWith('trimates-app.service: ') && !/^Started trimates-app\.service\b/.test(l) && !/^npm (?:error|ERR!)/.test(l) && !WRAPPER.test(l);
 
 // Every line of the log that is sent goes through hide first, whole, so no value is cut before it is looked for.
 // The app's own last line, for when its log says nothing plain, so the person reads its words.
@@ -187,8 +187,9 @@ function steps(recipe, dir, env, needs, kind, hide) {
   for (const command of recipe[kind] ?? []) {
     const r = asApp(dir, env, command);
     if (r.status !== 0) {
-      const said = (r.stderr || r.stdout || '').split('\n').map(printable).filter(Boolean).at(-1) ?? `exit ${r.status}`;
-      needs.push(`${kind === 'migrate' ? 'a migration' : 'the seed'} (${cut(command, 60)}) failed: ${hide(said)}`);
+      const out = r.stderr || r.stdout || '';
+      const said = needFrom(out, recipe.services ?? [], hide) ?? lastFrom(out, hide) ?? `exit ${r.status}`;
+      needs.push(`${kind === 'migrate' ? 'a migration' : 'the seed'} (${cut(command, 60)}) failed: ${said}`);
     }
   }
 }

@@ -76,6 +76,9 @@ describe('what the app needed, from its log', () => {
       'its start command runs bun, which is not installed in the VM: give a start command that runs on Node',
     );
     expect(needFrom("trimates-app.service: Failed with result 'exit-code'.", [])).toBeUndefined();
+    const npm = 'npm error Lifecycle script `dev` failed with error:\nnpm error code 1\nnpm error location /srv/app/apps/worker\nnpm error command failed';
+    expect(needFrom(`ERROR Could not read file: wrangler.local.toml\n${npm}`, [])).toBe('ERROR Could not read file: wrangler.local.toml');
+    expect(needFrom(npm, [])).toBeUndefined();
     expect(needFrom('getaddrinfo ENOTFOUND api.example.com', [])).toMatch(/^it reached for the internet while starting/);
     expect(needFrom('starting\nready', [])).toBeUndefined();
     // ducktors (relay 006): pnpm's own line about the script it ran was said instead of the app's.
