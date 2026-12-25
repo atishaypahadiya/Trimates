@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -11,6 +12,9 @@ const repo = (files: Record<string, string>, name = 'app') => {
   const r = makeRepo(name, files);
   made.push(r.root);
   return r.project;
+};
+const commitAll = (project: string) => {
+  for (const args of [['add', '-A'], ['commit', '-q', '-m', 'more']]) execFileSync('git', ['-c', 'core.hooksPath=/dev/null', '-c', 'commit.gpgsign=false', '-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { cwd: project, stdio: 'ignore' });
 };
 const outside = () => {
   const d = realpathSync(mkdtempSync(join(tmpdir(), 'trimates-outside-')));
@@ -71,9 +75,13 @@ describe('reading only what the repository really holds', () => {
     const away = outside();
     writeFileSync(join(away, 'package.json'), pkg({ name: 'outside-secret', scripts: { start: 'node steal.js' } }));
     const project = repo({ 'apps/x/package.json': pkg({ scripts: { start: 'node server.js' } }), 'apps/y/package.json': pkg({ name: 'y', scripts: { start: 'node y.js' } }) });
-    // Tracked as a folder, then swapped for a link in the work tree, so git still lists apps/x/package.json.
+    // Swapped for a link in the work tree, the commit still holds the app; committed as a link, it holds none.
     rmSync(join(project, 'apps/x'), { recursive: true });
     symlinkSync(away, join(project, 'apps/x'));
+    const swapped = findApps(project, '', {});
+    expect(JSON.stringify(swapped)).not.toContain('outside-secret');
+    expect(swapped.apps.map((a) => [a.dir, a.runs])).toEqual([['apps/x', 'node server.js'], ['apps/y', 'node y.js']]);
+    commitAll(project);
     const found = findApps(project, '', {});
     expect(JSON.stringify(found)).not.toContain('outside-secret');
     expect(found.apps.map((a) => a.dir)).toEqual(['apps/y']);
@@ -88,8 +96,23 @@ describe('reading only what the repository really holds', () => {
     symlinkSync(join(away, 'credentials'), join(project, '.env.example'));
     rmSync(join(project, 'web/.env.example'));
     symlinkSync('.env', join(project, 'web/.env.example'));
-    const text = JSON.stringify(findApps(project, '', {}));
-    expect(text).not.toMatch(/sentinel|AWS_SECRET|WEB_ONLY_NAME/);
+    expect(JSON.stringify(findApps(project, '', {}))).not.toMatch(/sentinel|AWS_SECRET|WEB_ONLY_NAME/);
+    commitAll(project);
+    expect(JSON.stringify(findApps(project, '', {}))).not.toMatch(/sentinel|AWS_SECRET|WEB_ONLY_NAME/);
+  });
+
+  // GPT review of e36bf4f6, finding 3.
+  it('reads the commit it is given, never an edit not yet committed, and says when git could not give it', () => {
+    const project = repo({ 'package.json': pkg({ scripts: { start: 'node server.js' } }), '.env.example': 'API_URL=http://x\n' });
+    writeFileSync(join(project, 'package.json'), pkg({ scripts: { start: 'node preview.js' } }));
+    writeFileSync(join(project, '.env.example'), 'EDITED=1\n');
+    const app = only(findApps(project, '', {}));
+    expect(app.runs).toBe('node server.js');
+    expect(app.env.map((e) => e.name)).toEqual(['API_URL']);
+    commitAll(project);
+    expect(only(findApps(project, '', {}, 'HEAD~1')).runs).toBe('node server.js');
+    expect(only(findApps(project, '', {})).runs).toBe('node preview.js');
+    expect(findApps(project, '', {}, '0'.repeat(40))).toEqual({ apps: [], skipped: [], unread: true });
   });
 
   it('never reads a real .env, even one that is committed', () => {

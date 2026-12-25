@@ -54,8 +54,12 @@ export function readOwn(path: string): string | undefined {
   }
 }
 
-function scripts(dir: string): Record<string, unknown> | undefined {
-  const text = readOwn(join(dir, 'package.json'));
+// One file of the app's folder: from the folder itself, or from a commit.
+export type ReadFile = (name: string) => string | undefined;
+const inFolder = (dir: string): ReadFile => (name) => readOwn(join(dir, name));
+
+function scripts(read: ReadFile): Record<string, unknown> | undefined {
+  const text = read('package.json');
   if (text === undefined) return undefined;
   try {
     const s = (JSON.parse(text) as { scripts?: unknown }).scripts;
@@ -65,8 +69,8 @@ function scripts(dir: string): Record<string, unknown> | undefined {
   }
 }
 
-export function guessStart(dir: string): string | undefined {
-  const s = scripts(dir);
+export function guessStart(dir: string, read = inFolder(dir)): string | undefined {
+  const s = scripts(read);
   if (typeof s?.start === 'string') return 'npm start';
   if (typeof s?.dev === 'string') return 'npm run dev';
   return undefined;
@@ -109,9 +113,9 @@ export function lockHosts(name: string, text: string | undefined): string[] {
   return [...new Set(found.filter((h): h is string => h !== undefined))].slice(0, 20);
 }
 
-function envExample(dir: string): Record<string, string> {
+function envExample(read: ReadFile): Record<string, string> {
   const out: Record<string, string> = {};
-  for (const line of (readOwn(join(dir, '.env.example')) ?? '').split('\n').slice(0, 1000)) {
+  for (const line of (read('.env.example') ?? '').split('\n').slice(0, 1000)) {
     const m = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]{0,127})\s*=\s*(.*?)\s*$/.exec(line);
     if (!m) continue;
     const value = m[2]!.replace(/^(['"])(.*)\1$/, '$2').slice(0, 500);
@@ -123,9 +127,9 @@ function envExample(dir: string): Record<string, string> {
 // The package registries every install may reach; any other host a lockfile names is shown to the person first.
 export const REGISTRIES = ['registry.npmjs.org', 'repo.yarnpkg.com', 'registry.yarnpkg.com'];
 
-export function guessRecipe(dir: string, start: string): AppRecipe {
-  const s = scripts(dir);
-  const has = (name: string) => readOwn(join(dir, name)) !== undefined;
+export function guessRecipe(dir: string, start: string, read = inFolder(dir)): AppRecipe {
+  const s = scripts(read);
+  const has = (name: string) => read(name) !== undefined;
   const yarn = has('yarn.lock');
   const install =
     s === undefined
@@ -140,8 +144,8 @@ export function guessRecipe(dir: string, start: string): AppRecipe {
   // A dev server builds as it serves; npm start usually serves what a build made.
   const build = start === 'npm start' && typeof s?.build === 'string' ? 'npm run build' : undefined;
   const egress = new Set(['registry.npmjs.org', ...(yarn ? ['repo.yarnpkg.com', 'registry.yarnpkg.com'] : [])]);
-  for (const lock of ['package-lock.json', 'npm-shrinkwrap.json', 'pnpm-lock.yaml', 'yarn.lock']) for (const h of lockHosts(lock, readOwn(join(dir, lock)))) egress.add(h);
-  return { ...(install ? { install } : {}), ...(build ? { build } : {}), start, egress: [...egress], env: envExample(dir) };
+  for (const lock of ['package-lock.json', 'npm-shrinkwrap.json', 'pnpm-lock.yaml', 'yarn.lock']) for (const h of lockHosts(lock, read(lock))) egress.add(h);
+  return { ...(install ? { install } : {}), ...(build ? { build } : {}), start, egress: [...egress], env: envExample(read) };
 }
 
 const HEADING = '## Start command';

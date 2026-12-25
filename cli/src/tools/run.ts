@@ -19,6 +19,7 @@ import { productionOf } from '../run/production-headers.js';
 import { type Checked, checkSaid, compareControl, ownChecksAll, ownChecksSaid, comparedSet, type ComparedSummary, type ControlInput, type Left, newSalt, ownAnswers, type Plan, planFor, provingControl, readBaselines, mergeCompared, summaryOf } from '../run/control.js';
 import { examplesFor } from '../run/examples.js';
 import { type FoundApp, findApps } from '../run/apps.js';
+import { commitFiles } from '../run/commit-files.js';
 import { recordVmTime, vmMinutes } from '../run/vm-times.js';
 import { proveLive, routesProved, type SeenLive, seenLive } from '../run/live-proof.js';
 import { appName, appScope, appScopeFor, type Seen } from '../run/started-app.js';
@@ -780,18 +781,23 @@ export const startRun: Tool = {
       // Each app in the folder, with how it installs and starts: what TRIMATES.md says first, the person's own
       // commands over that, and the repository's files for the rest.
       const savedMany = readStartCommands(project);
-      const found = findApps(repo.root, repo.rel, { ...(savedOne ? { [repo.rel]: savedOne } : {}), ...savedMany, ...givenStarts });
+      const found = findApps(repo.root, repo.rel, { ...(savedOne ? { [repo.rel]: savedOne } : {}), ...savedMany, ...givenStarts }, repo.head);
       if (given !== undefined && found.apps.length > 1) return fail(`start is one command, and ${scope} holds ${found.apps.length} apps (${names(found.apps.map((a) => appName(a.dir)))}): give starts instead, one command for each app's folder.`);
       // A command the person gave replaces the one read, and what the read one's script ran no longer applies.
       const yours = ({ runs: _runs, ...a }: FoundApp, start: string): FoundApp => ({ ...a, start, confidence: 'saved', from: 'you' });
       const apps = given !== undefined && found.apps.length === 1 ? [yours(found.apps[0]!, given)] : found.apps.map((a) => (Object.hasOwn(givenStarts, a.dir) ? yours(a, givenStarts[a.dir]!) : a));
       appQuestion = found.question;
       if (cannot) noProof = cannot;
+      // Never a start command shown from what was half read: the person agrees to what the VM will run.
+      else if (found.unread) noProof = `git could not give every file of ${short(repo.head)}, so Trimates does not know what starts the app`;
       else if (apps.length) provings = apps.map((a) => provingOf(a, prover!, tool as { dir: string; script: string }, avoid, savedMany[a.dir] ?? (a.dir === repo.rel ? savedOne : undefined)));
       else {
         // No app Trimates recognises: the one start command of old, read from the run's folder.
-        const start = given ?? savedOne ?? guessStart(target);
-        if (start) provings = [{ prover: prover!, start, save: start !== saved, tool: tool as { dir: string; script: string }, avoid, hosts: guessRecipe(target, start).egress.filter((h) => !REGISTRIES.includes(h)) }];
+        const files = commitFiles(repo.root, repo.head);
+        const rel = repo.rel;
+        const committed = (name: string) => files?.read(rel ? `${rel}/${name}` : name);
+        const start = given ?? savedOne ?? guessStart(target, committed);
+        if (start) provings = [{ prover: prover!, start, save: start !== saved, tool: tool as { dir: string; script: string }, avoid, hosts: guessRecipe(target, start, committed).egress.filter((h) => !REGISTRIES.includes(h)) }];
         else if (!found.question && blockers(found.skipped).length) noProof = noneStarted(blockers(found.skipped));
         else noProof = found.question ? `Trimates could not tell how to start the app: ${found.question}` : "Trimates could not tell how to start the app: package.json has no start or dev script, and TRIMATES.md names no start command";
       }

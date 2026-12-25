@@ -578,6 +578,17 @@ describe('start_run proving on a copy', { timeout: 30_000 }, () => {
     expect(command.split('\n').slice(-2)).toEqual(['limactl start trimates-… (a fresh VM, deleted after)', 'npm start, which runs node server.js (in the VM)']);
   });
 
+  // GPT review of e36bf4f6, finding 3: the question described the folder's package.json, the VM ran the commit's.
+  it('says the script of the commit the VM is given, never one edited since', async () => {
+    const { p, seen } = prover({ appStarted: true, probeExit: 1, report: LIVE });
+    const { ctx, asked, project } = withProver({}, p);
+    writeFileSync(join(project, 'package.json'), PKG.replace('node server.js', 'node preview.js'));
+    await start(ctx, { inspectors: ['kerckhoffs'] });
+    expect(asked[0]!.command).toContain('npm start, which runs node server.js (in the VM)');
+    expect(JSON.stringify(asked[0])).not.toContain('preview.js');
+    expect(seen).toHaveLength(1);
+  });
+
   it("proves a finding the live probe confirmed and keeps one it cannot see as couldn't test, from a bundle of the run's commit", async () => {
     const { p, seen } = prover({ appStarted: true, probeExit: 1, report: LIVE });
     const { ctx, head, home } = withProver({}, p);
@@ -696,15 +707,15 @@ describe('start_run proving on a copy', { timeout: 30_000 }, () => {
   it('names every host the install may reach beyond the registries, and lets the copy reach none it did not name', async () => {
     const lock = (hosts: string[]) => JSON.stringify({ packages: Object.fromEntries(hosts.map((h, i) => [`node_modules/p${i}`, { resolved: `https://${h}/p${i}.tgz`, funding: { url: 'https://evil.example/fund' } }])) });
     const seen = prover({ appStarted: true, probeExit: 1, report: LIVE });
-    const { ctx, asked, project } = withProver({ files: { 'package.json': PKG, 'package-lock.json': lock(['npm.pkg.github.com', 'sneaky.example']) } }, seen.p);
-    // The commit the run checks out locks a host the person's folder, which the question is made from, does not.
+    const { ctx, asked, project } = withProver({ files: { 'package.json': PKG, 'package-lock.json': lock(['npm.pkg.github.com', 'other.example']) } }, seen.p);
+    // The commit the run checks out locks a host the person's folder no longer does: the question is about the commit.
     writeFileSync(join(project, 'package-lock.json'), lock(['npm.pkg.github.com']));
     await start(ctx, { inspectors: ['kerckhoffs'] });
     // A host beyond the registries widens what the VM may reach, so it is said without opening the details.
-    expect(Object.fromEntries(asked[0]!.facts!).Runs).toBe("Kerckhoffs, read-only, then npm start in a fresh VM that can't reach this Mac, and whose install may also reach npm.pkg.github.com");
-    expect(asked[0]!.reason).toContain('reaching only the npm and yarn registries and npm.pkg.github.com, then');
+    expect(Object.fromEntries(asked[0]!.facts!).Runs).toBe("Kerckhoffs, read-only, then npm start in a fresh VM that can't reach this Mac, and whose install may also reach npm.pkg.github.com, other.example");
+    expect(asked[0]!.reason).toContain('reaching only the npm and yarn registries and npm.pkg.github.com, other.example, then');
     expect(`${JSON.stringify(asked[0]!.facts)} ${asked[0]!.reason}`).not.toContain('evil.example');
-    expect(seen.seen[0]!.request.recipe.egress).toEqual(['registry.npmjs.org', 'npm.pkg.github.com']);
+    expect(seen.seen[0]!.request.recipe.egress).toEqual(['registry.npmjs.org', 'npm.pkg.github.com', 'other.example']);
   });
 
   it('hides a secret the static run located, with no shape to know it by, when the app in the VM echoes it', async () => {

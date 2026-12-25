@@ -1,7 +1,6 @@
 import { createHash } from 'node:crypto';
-import { realpathSync } from 'node:fs';
 import { join, posix } from 'node:path';
-import { readGit } from '../tools/shell.js';
+import { commitFiles } from './commit-files.js';
 import { choiceIn, exampleShapes, type Shape } from './env-shape.js';
 import { type NodeMajor, nodeMajor } from './node-major.js';
 import { lockHosts, readOwn, servicesIn } from './recipe.js';
@@ -37,7 +36,8 @@ export type FoundApp = {
   // The pinned Node major the project asks for, when it says.
   node?: NodeMajor;
 };
-export type AppsFound = { apps: FoundApp[]; skipped: { dir: string; why: string }[]; question?: string };
+// unread: git could not give the commit's files, so no app found is not the same as none there.
+export type AppsFound = { apps: FoundApp[]; skipped: { dir: string; why: string }[]; question?: string; unread?: true };
 
 const MAX_TRACKED = 100_000;
 const MAX_CANDIDATES = 500;
@@ -88,7 +88,7 @@ type Pm = 'npm' | 'pnpm' | 'yarn' | 'bun';
 // linked: it depends on another package of its workspace by workspace:, which npm cannot install.
 type Pkg = { name?: string; scripts: Record<string, string>; deps: Set<string>; all: Set<string>; main?: string; workspaces?: string[]; packageManager?: string; engines?: string; prismaSeed: boolean; linked?: true };
 type Wrangler = { file: string; main?: string; pages: boolean; port?: number; vars: Set<string>; bindings: Set<string>; d1: { name: string; dir: string }[] };
-type Repo = { top: string; files: string[]; tracked: Set<string>; read: (rel: string) => string | undefined };
+type Repo = { top: string; files: string[]; tracked: Set<string>; read: (rel: string) => string | undefined; load: (rels: string[]) => void; missed: () => boolean };
 
 const dirOf = (f: string) => (posix.dirname(f) === '.' ? '' : posix.dirname(f));
 const inside = (path: string, dir: string) => dir === '' || path === dir || path.startsWith(`${dir}/`);
@@ -96,32 +96,17 @@ const at = (dir: string, rel: string) => (dir ? `${dir}/${rel}` : rel);
 const skipPart = (file: string) => file.split('/').slice(0, -1).find((p) => SKIP_DIRS.has(p));
 const isPort = (n: number) => Number.isInteger(n) && n > 0 && n < 65536;
 
-function openRepo(root: string): Repo | undefined {
-  let top: string;
-  try {
-    top = realpathSync(root);
-  } catch {
-    return undefined;
-  }
-  const listed = readGit(['-c', 'core.quotePath=false', 'ls-files', '-z', '--'], top);
-  if (listed === undefined) return undefined;
+function openRepo(root: string, commit: string): Repo | undefined {
+  const from = commitFiles(root, commit);
+  if (!from) return undefined;
   // A path that cannot be shown plainly is never shown, and so never part of an app.
-  const files = listed.split('\0').filter((f) => f && !UNSAFE.test(f)).slice(0, MAX_TRACKED);
+  const files = from.files.filter((f) => !UNSAFE.test(f)).slice(0, MAX_TRACKED);
   const tracked = new Set(files);
-  const read = (rel: string) => {
+  const mayRead = (rel: string) => {
     const name = posix.basename(rel);
-    if (!tracked.has(rel) || (REAL_ENV.test(name) && !ENV_EXAMPLES.includes(name) && name !== DEV_VARS_EXAMPLE)) return undefined;
-    const path = join(top, rel);
-    // readOwn refuses only a link at the end of the path. A link anywhere in it is refused here, even one that
-    // stays inside the repository, since it could make .env.example the real .env.
-    try {
-      if (realpathSync(path) !== path) return undefined;
-    } catch {
-      return undefined;
-    }
-    return readOwn(path);
+    return tracked.has(rel) && !(REAL_ENV.test(name) && !ENV_EXAMPLES.includes(name) && name !== DEV_VARS_EXAMPLE);
   };
-  return { top, files, tracked, read };
+  return { top: from.top, files, tracked, read: (rel) => (mayRead(rel) ? from.read(rel) : undefined), load: (rels) => from.load(rels.filter(mayRead)), missed: from.missed };
 }
 
 // A config file's lines, leaving out any too long to be a real one: each is then matched against patterns
@@ -474,6 +459,7 @@ function readCode(repo: Repo, files: string[]): Code {
   const add = (into: Map<string, string>, name: string, file: string) => {
     if (!NOT_ENV.test(name) && !into.has(name) && into.size < MAX_NAMES) into.set(name, file);
   };
+  repo.load(files);
   for (const file of files) {
     const text = repo.read(file);
     if (text === undefined || text.length > MAX_SOURCE_BYTES) continue;
@@ -636,11 +622,14 @@ function servicesOf(repo: Repo, dir: string, pkg: Pkg | undefined, owned: string
   return { services: (['postgres', 'redis'] as Service[]).filter((s) => services.has(s)), unsupported: [...unsupported].sort(), prisma: schemas.length > 0 };
 }
 
-export function findApps(root: string, scope: string, saved: Record<string, string>): AppsFound {
+// commit: the one the run checks out and the VM is given. Only TRIMATES.md, the person's own word, is read from the
+// folder as it is.
+export function findApps(root: string, scope: string, saved: Record<string, string>, commit = 'HEAD'): AppsFound {
   const found: AppsFound = { apps: [], skipped: [] };
-  const repo = openRepo(root);
+  const repo = openRepo(root, commit);
   const s = posix.normalize(scope || '.').replace(/^\.\/?|\/$/g, '');
-  if (!repo || s.startsWith('..') || s.startsWith('/')) return found;
+  if (!repo) return { ...found, unread: true };
+  if (s.startsWith('..') || s.startsWith('/')) return found;
   // What is skipped is said to the model: a folder name that is not a plain path is never said, as it could
   // carry words meant for it.
   // A folder skipped for where it sits counts against its own share, so many examples never crowd out why an
@@ -666,6 +655,7 @@ export function findApps(root: string, scope: string, saved: Record<string, stri
   }
   const dirs = [...candidates].sort().slice(0, MAX_CANDIDATES);
   const pkgs = new Map<string, Pkg | undefined>();
+  repo.load(dirs.map((d) => at(d, 'package.json')));
   for (const d of dirs) if (repo.tracked.has(at(d, 'package.json'))) pkgs.set(d, readPkg(repo.read(at(d, 'package.json'))));
 
   const workspaces = new Map<string, string[]>();
@@ -921,5 +911,6 @@ export function findApps(root: string, scope: string, saved: Record<string, stri
     const mine = ports.get(app.dir)!;
     app.talksTo = found.apps.filter((o) => o.dir !== app.dir && o.port !== undefined && mine.targets.has(o.port)).map((o) => o.dir);
   }
+  if (repo.missed()) found.unread = true;
   return found;
 }
