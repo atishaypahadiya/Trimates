@@ -10,7 +10,17 @@ const BUILT_IN = /^(?:Error|TypeError|RangeError|SyntaxError|ReferenceError|Eval
 const LEAVES = new Set(['ReturnStatement', 'ThrowStatement', 'ContinueStatement', 'BreakStatement']);
 
 const bare = (n) => (n && /^(?:TS(?:As|Satisfies|NonNull|TypeAssertion)|Parenthesized)/.test(n.type) ? bare(n.expression) : n);
-const kids = (n) => Object.entries(n).flatMap(([k, v]) => (['loc', 'extra', 'typeAnnotation'].includes(k) ? [] : Array.isArray(v) ? v : [v])).filter((v) => typeof v?.type === 'string');
+// Asked of the same code for each error that is looked into: kept by the node.
+const KIDS = new WeakMap();
+const kids = (n) => {
+  let of = KIDS.get(n);
+  if (!of) {
+    of = [];
+    for (const k in n) { const v = n[k]; if (k !== 'loc' && k !== 'extra' && k !== 'typeAnnotation') for (const w of Array.isArray(v) ? v : [v]) if (typeof w?.type === 'string') of.push(w); }
+    KIDS.set(n, of);
+  }
+  return of;
+};
 const some = (n, f) => f(n) || kids(n).some((k) => some(k, f));
 
 function pathTo(node, at, path = []) {
@@ -823,8 +833,8 @@ const INDEX = new WeakMap();
 export function wordsIn(ev) {
   const had = INDEX.get(ev);
   if (had?.size === ev.files.size) return had;
-  const out = { size: ev.files.size, getters: new Set(), codes: new Set(), given: new Set(), fields: new Set(), written: false, iterates: false };
-  for (const { program } of ev.files.values()) if (program) some(program, (n) => {
+  const out = { read: new Set(), getters: new Set(), codes: new Set(), given: new Set(), fields: new Set(), written: false, iterates: false, ...had, size: ev.files.size };
+  for (const { program } of ev.files.values()) if (program && !out.read.has(program) && out.read.add(program)) some(program, (n) => {
     const key = n.key?.name ?? n.key?.value;
     if (n.kind === 'get') out.getters.add(key);
     if (n.computed && isMember(n.key) && /^(?:asyncIterator|iterator)$/.test(nameIn(n.key) ?? '')) out.iterates = true;

@@ -104,13 +104,14 @@ function eitherSent(v) {
   } finally { choosing--; }
 }
 // A credential that is there whatever else the caller chose to send.
+const mayProve = reaches((w) => !!w.session || credential(w));
 const sentBare = reaches(credential, (z) => opens(z) || !!eitherSent(z));
 function prove(v) {
   if (keptAside(v)) return null;
   const sent = eitherSent(v);
   if (sent) return proof(sent);
   if (isVerified(v)) for (const w of within(v, (q) => !!eitherSent(q))) if (isGiven(w)) return 'yes';
-  if (!holdsAny(v)) return null;
+  if (!mayProve(v)) return null;
   let decoded = false;
   let unsaid = false;
   const seen = [];
