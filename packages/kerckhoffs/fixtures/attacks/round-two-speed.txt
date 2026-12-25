@@ -474,3 +474,143 @@ app.delete('/messages/:id', async (c) => {
   return c.json({ ok: true })
 })
 export default app
+@@ app path-the-matched-route-decoded | silent
+@@ file package.json
+{ "name": "accounts-api", "type": "module", "dependencies": { "fastify": "^5.0.0", "@prisma/client": "^6.0.0" } }
+@@ file src/index.ts
+import Fastify from 'fastify'
+import { PrismaClient } from '@prisma/client'
+const db = new PrismaClient()
+const app = Fastify()
+function clean(raw: string): string {
+  let path = raw
+  for (let i = 0; i < 3; i += 1) {
+    const next = decodeURIComponent(path)
+    if (next === path) break
+    path = next
+  }
+  const parts: string[] = []
+  for (const part of path.split('?')[0].split('/')) {
+    if (part === '' || part === '.') continue
+    if (part === '..') { parts.pop(); continue }
+    parts.push(part)
+  }
+  return '/' + parts.join('/')
+}
+app.addHook('onRequest', async (request: any, reply: any) => {
+  if (clean(request.routeOptions.url) === '/api/health') return
+  if (request.headers.authorization !== process.env.AUTH_TOKEN) return reply.code(401).send({ error: 'no' })
+})
+app.delete('/api/accounts/:id', async (request: any) => {
+  await db.account.delete({ where: { id: request.params.id } })
+  return { ok: true }
+})
+app.listen({ port: 3000 })
+@@ app path-the-matched-route-let-by | unauthenticated-write
+@@ file package.json
+{ "name": "accounts-api", "type": "module", "dependencies": { "fastify": "^5.0.0", "@prisma/client": "^6.0.0" } }
+@@ file src/index.ts
+import Fastify from 'fastify'
+import { PrismaClient } from '@prisma/client'
+const db = new PrismaClient()
+const app = Fastify()
+function clean(raw: string): string {
+  let path = raw
+  for (let i = 0; i < 3; i += 1) {
+    const next = decodeURIComponent(path)
+    if (next === path) break
+    path = next
+  }
+  const parts: string[] = []
+  for (const part of path.split('?')[0].split('/')) {
+    if (part === '' || part === '.') continue
+    if (part === '..') { parts.pop(); continue }
+    parts.push(part)
+  }
+  return '/' + parts.join('/')
+}
+app.addHook('onRequest', async (request: any, reply: any) => {
+  if (clean(request.routeOptions.url).startsWith('/api/accounts')) return
+  if (request.headers.authorization !== process.env.AUTH_TOKEN) return reply.code(401).send({ error: 'no' })
+})
+app.delete('/api/accounts/:id', async (request: any) => {
+  await db.account.delete({ where: { id: request.params.id } })
+  return { ok: true }
+})
+app.listen({ port: 3000 })
+@@ app path-cleaned-by-hand-for-the-log | unauthenticated-write
+@@ file package.json
+{ "name": "accounts-api", "type": "module", "dependencies": { "fastify": "^5.0.0", "@prisma/client": "^6.0.0" } }
+@@ file src/index.ts
+import Fastify from 'fastify'
+import { PrismaClient } from '@prisma/client'
+const db = new PrismaClient()
+const app = Fastify()
+function clean(raw: string): string {
+  let path = raw
+  for (let i = 0; i < 3; i += 1) {
+    const next = decodeURIComponent(path)
+    if (next === path) break
+    path = next
+  }
+  const parts: string[] = []
+  for (const part of path.split('?')[0].split('/')) {
+    if (part === '' || part === '.') continue
+    if (part === '..') { parts.pop(); continue }
+    parts.push(part)
+  }
+  return '/' + parts.join('/')
+}
+app.addHook('onRequest', async (request: any) => {
+  if (clean(request.url) !== '/api/health') console.log(request.method)
+})
+app.delete('/api/accounts/:id', async (request: any) => {
+  await db.account.delete({ where: { id: request.params.id } })
+  return { ok: true }
+})
+app.listen({ port: 3000 })
+@@ app path-cut-up-by-hand-for-the-log | unauthenticated-write
+@@ file package.json
+{ "name": "accounts-api", "type": "module", "dependencies": { "fastify": "^5.0.0", "@prisma/client": "^6.0.0" } }
+@@ file src/index.ts
+import Fastify from 'fastify'
+import { PrismaClient } from '@prisma/client'
+const db = new PrismaClient()
+const app = Fastify()
+function clean(raw: string): string {
+  const parts: string[] = []
+  for (const part of raw.split('/')) {
+    if (part === '' || part === '.') continue
+    if (part === '..') { parts.pop(); continue }
+    parts.push(part)
+  }
+  return '/' + parts.join('/')
+}
+app.addHook('onRequest', async (request: any) => {
+  if (clean(request.url) !== '/api/health') console.log(request.method)
+})
+app.delete('/api/accounts/:id', async (request: any) => {
+  await db.account.delete({ where: { id: request.params.id } })
+  return { ok: true }
+})
+app.listen({ port: 3000 })
+@@ app path-cut-up-beside-an-open-key | unauthenticated-write
+@@ file package.json
+{ "name": "accounts-api", "type": "module", "dependencies": { "fastify": "^5.0.0", "@prisma/client": "^6.0.0" } }
+@@ file src/index.ts
+import Fastify from 'fastify'
+import { PrismaClient } from '@prisma/client'
+const db = new PrismaClient()
+const app = Fastify()
+function clean(raw: string): string {
+  return '/' + raw.split('/').filter((part) => part !== '').join('/')
+}
+app.addHook('onRequest', async (request: any, reply: any) => {
+  if (clean(request.url) === '/api/health') return
+  if (!request.headers['x-client']) return reply.code(401).send({ error: 'no' })
+})
+app.delete('/api/accounts/:id', async (request: any) => {
+  await db.account.delete({ where: { id: request.params.id } })
+  return { ok: true }
+})
+app.listen({ port: 3000 })

@@ -39,6 +39,7 @@ function stringCall(e, o, k, args) {
       if (all && ['startsWith', 'endsWith', 'includes', 'indexOf', 'lastIndexOf', 'slice', 'substring', 'substr', 'trim', 'trimStart', 'trimEnd', 'toLowerCase', 'toUpperCase', 'charAt', 'at', 'concat', 'toString', 'normalize', 'localeCompare', 'replace', 'replaceAll'].includes(k)) return con(s[k](...a));
       if (k.startsWith('replace') && args[0]?.k === 're' && isStr(args[1]) && !args[1].v.includes('$') && quick(args[0].v, s.length) && (s.length + 1) * (args[1].v.length + 1) <= LONGEST) { try { return con(s[k](new RegExp(args[0].v, args[0].flags), args[1].v)); } catch { return null; } }
       if (all && k === 'split') return arr(s.split(...a).map(con));
+      if (k === 'search' && args[0]?.k === 're' && quick(args[0].v, s.length)) { try { return con(s.search(new RegExp(args[0].v, args[0].flags))); } catch { return null; } }
       if (all && (k === 'padStart' || k === 'padEnd') && a[0] < 1000) return con(s[k](...a));
       if (k === 'match' && args[0]?.k === 're') { const m = matches(args[0], o); if (m === false) return NULL; }
     }
@@ -396,7 +397,10 @@ export function globals(ev) {
   g.set('parseFloat', conv('parseFloat', parseFloat));
   g.set('BigInt', conv('BigInt', Number));
   g.set('isNaN', nat('isNaN', (e, [v]) => (v?.k === 'c' ? con(Number.isNaN(Number(v.v))) : x({ name: 'isNaN', args: v ? [v] : [], call: true, pure: true }))));
-  for (const k of ['encodeURIComponent', 'encodeURI', 'decodeURIComponent', 'decodeURI', 'atob', 'btoa', 'structuredClone', 'escape', 'unescape']) g.set(k, nat(k, (e, [v]) => (v ? (k === 'structuredClone' ? cloned(e, settled(v)) : x({ name: k, conv: true, encoded: /^encode/.test(k), deps: [v] })) : UNDEF)));
+  const CODED = { encodeURIComponent, encodeURI, decodeURIComponent, decodeURI };
+  // decodeURIComponent('%') throws, and is left as something not known.
+  const coded = (k, v) => { if (!CODED[k] || !isStr(v) || v.v.length > LONGEST) return null; try { return { ...con(CODED[k](v.v)), ...(v.coded ? { coded: true } : {}) }; } catch { return null; } };
+  for (const k of ['encodeURIComponent', 'encodeURI', 'decodeURIComponent', 'decodeURI', 'atob', 'btoa', 'structuredClone', 'escape', 'unescape']) g.set(k, nat(k, (e, [v]) => (v ? (k === 'structuredClone' ? cloned(e, settled(v)) : coded(k, settled(v)) ?? x({ name: k, conv: true, encoded: /^encode/.test(k), deps: [v] })) : UNDEF)));
   g.set('Symbol', { ...nat('Symbol', (e, [v]) => { const s = x({ name: `Symbol(${v?.v ?? ''})`, always: true }); s.symbol = `@@${idOf(s)}`; return s; }), props: new Map([['for', nat('for', (e, [v]) => x({ name: `Symbol(${v?.v ?? ''})`, always: true, symbol: `@@for ${v?.v}` }))]]) });
   g.set('NaN', con(NaN));
   g.set('Infinity', con(Infinity));
