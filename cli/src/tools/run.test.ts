@@ -1061,7 +1061,7 @@ describe('start_run fixing what it proves', { timeout: 60_000 }, () => {
     expect(outcome.run!.parts[0]!.findings.map((f) => f.fix)).toEqual([{ state: 'fixed', checked: { routes: ['GET /'], answers: [{ route: 'GET /', status: 200, signIn: false }], check } }]);
     // The agent was told of the address before its first try, quoted as data.
     expect(`${fakes.calls()[0]!.argv.join(' ')}\n${fakes.calls()[0]!.stdin}`).toContain('<<<\nused in a way Trimates could not tell: https://js.stripe.com\n>>>');
-    expect(forModel).toContain('Its Content-Security-Policy blocks js.stripe.com, which the app ships but Trimates could not tell how it uses: check these before you merge. Sent first as Content-Security-Policy-Report-Only, the policy shows on the live site what it would block. Tell the user this fix is not proved until they check these');
+    expect(forModel).toContain('Its Content-Security-Policy blocks js.stripe.com, which the app ships but Trimates could not tell how it uses: check these before you merge. The fix enforces it; to see on the live site what it would block before it blocks anything, ship it first as Content-Security-Policy-Report-Only.');
     const recorded = JSON.parse(readFileSync(join(home, '.trimates', 'runs', outcome.run!.plan.id, 'branch.json'), 'utf8')) as { fixes: { checked: { check?: unknown } }[] };
     expect(recorded.fixes[0]!.checked.check).toEqual(check);
   });

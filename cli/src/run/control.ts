@@ -392,7 +392,7 @@ export function checkSaid(check: PolicyCheck | undefined): string {
   if (!check) return '';
   const hosts = check.hosts.length ? ` Its Content-Security-Policy blocks ${check.hosts.slice(0, 20).join(', ')}, which the app ships but Trimates could not tell how it uses: check these before you merge.` : '';
   const unread = check.unread.length ? ` Not everything the app ships was checked against it: ${check.unread.slice(0, 3).join('; ')}.` : '';
-  return `${hosts}${unread} Sent first as Content-Security-Policy-Report-Only, the policy shows on the live site what it would block.`;
+  return `${hosts}${unread} The fix enforces it; to see on the live site what it would block before it blocks anything, ship it first as Content-Security-Policy-Report-Only.`;
 }
 
 // The findings a fix for writes or tightens a Content-Security-Policy for the whole app.

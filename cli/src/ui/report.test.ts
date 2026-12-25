@@ -144,7 +144,9 @@ describe("a run's report", () => {
     const lines = text(reportLines({ parts: [{ inspector: 'kerckhoffs', findings: [f] }], plan: { ...PLAN, parts: [{ inspector: 'kerckhoffs' }] } }, 200));
     expect(lines[0]).toBe('● Kerckhoffs · 1 to check before merging');
     expect(lines).toContain('  To check');
-    expect(lines.map((l) => l.trim()).join(' ')).toContain('Added a Content-Security-Policy. Check these before you merge: js.stripe.com, www.googletagmanager.com. Sent first as Content-Security-Policy-Report-Only, it shows on the live site what it would block.');
+    expect(lines.map((l) => l.trim()).join(' ')).toContain('Added a Content-Security-Policy. Check these before you merge: js.stripe.com, www.googletagmanager.com. To see on the live site what it would block before it blocks anything, ship it first as Content-Security-Policy-Report-Only.');
+    // Advice: the fix itself enforces the policy, and the screen never says it was sent Report-Only.
+    expect(lines.join(' ')).not.toMatch(/Sent first|was sent as/);
     const unread = { ...f, fix: { state: 'fixed' as const, checked: { ...checked, check: { hosts: [], unread: ['a file over 16 MB'] } } } };
     expect(text(reportLines({ parts: [{ inspector: 'kerckhoffs', findings: [unread] }], plan: { ...PLAN, parts: [{ inspector: 'kerckhoffs' }] } }, 200)).map((l) => l.trim()).join(' ')).toContain('Added a Content-Security-Policy, and not everything the app ships was checked against it. Not checked: a file over 16 MB.');
   });

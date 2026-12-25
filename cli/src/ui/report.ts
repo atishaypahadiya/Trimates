@@ -75,7 +75,9 @@ function detailOf(f: ProvedFinding, section: Section, unproved: boolean): string
     const did = f.rule === 'csp-missing' ? 'Added a Content-Security-Policy' : 'Changed the Content-Security-Policy';
     const what = hosts.length ? `${did}. Check these before you merge: ${hosts.slice(0, 8).map((h) => printable(h)).join(', ')}${hosts.length > 8 ? ` and ${hosts.length - 8} more` : ''}.` : `${did}, and not everything the app ships was checked against it.`;
     const why = unread.length ? ` Not checked: ${unread.slice(0, 3).map((u) => printable(u)).join('; ')}.` : '';
-    return `${what}${why} Sent first as Content-Security-Policy-Report-Only, it shows on the live site what it would block.`;
+    // Advice, not what the fix did: the fixer writes a policy that is enforced, since one that blocks nothing
+    // protects no one.
+    return `${what}${why} To see on the live site what it would block before it blocks anything, ship it first as Content-Security-Policy-Report-Only.`;
   }
   if (section === 'Still open' && f.fix?.state === 'open') return `${f.fix.attempts ? `${s(f.fix.attempts, 'attempt')}: ` : ''}${printable(f.fix.reason)}`;
   if (section === 'To review' && f.proof.state === 'couldnt-test' && !unproved) return `not tested: ${printable(f.proof.reason)}`;
