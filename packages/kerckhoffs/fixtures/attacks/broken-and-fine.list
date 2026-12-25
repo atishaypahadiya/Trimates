@@ -33,3 +33,5 @@ limiter-spoofable-key s-limiter-pkg | POST /ask, skipped | the only limiter coun
 limiter-spoofable-key second-gate-of-its-own-hung-too-late | GET /tide/now | the key was changed on the other limiter, which no request runs
 limiter-spoofable-key limit-asked-in-every-ternary | POST /ask, ignored | both of its keys are the address of the connection; that nobody is turned away is for costly-unlimited
 limiter-spoofable-key limit-asked-in-every-ternary | POST /ask, skipped | both of its keys are the address of the connection; that nobody is turned away is for costly-unlimited
+limiter-spoofable-key limiter-picked-by-a-header | POST /ask, ignored | whichever limiter is asked counts by the address of the connection; that nobody is turned away is for costly-unlimited
+limiter-spoofable-key limiter-picked-by-a-header | POST /ask, skipped | whichever limiter is asked counts by the address of the connection; that nobody is turned away is for costly-unlimited
