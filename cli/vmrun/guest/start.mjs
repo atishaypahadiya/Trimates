@@ -65,7 +65,19 @@ export function missingNames(log) {
 // A terminal's colour codes, taken out before a line is read: wrangler writes "\x1b[41;97mERROR", and with
 // only the escape made a space, ERROR has no word boundary to be found at.
 const ANSI = /\x1b(?:\[[0-9;?]*[ -/]*[@-~]|[@-Z\\-_])/g;
-const logLines = (log) => log.split('\n').map((l) => printable(l.replace(ANSI, ''))).filter((l) => l && l.length <= 2000);
+// A logger's JSON line is read for its message alone, an error's first.
+const messageIn = (l) => {
+  if (!/^\s*\{.*\}\s*$/.test(l)) return l;
+  try {
+    const x = JSON.parse(l);
+    const m = x.err?.message ?? x.error?.message ?? x.msg ?? x.message;
+    if (typeof m !== 'string' || !m) return l;
+    return (x.level >= 50 || /^(?:error|fatal)$/i.test(x.level)) && !/\berror\b/i.test(m) ? `Error: ${m}` : m;
+  } catch {
+    return l;
+  }
+};
+const logLines = (log) => log.split('\n').map(messageIn).map((l) => printable(l.replace(ANSI, ''))).filter((l) => l && l.length <= 2000);
 // systemd's own lines about the unit say only that it stopped, never why. Nor do a package manager's own lines
 // about the script it ran: the app's line is the one before them.
 const WRAPPER = /ELIFECYCLE|Command failed with exit code|^npm error (?:code|path|command|workdir|A complete log)|^npm ERR! |^error Command failed|YN0000: /;
@@ -275,6 +287,28 @@ async function answer(recipe) {
   return still.length ? { state: 'silent', at: still[0] } : { state: 'not-listening' };
 }
 
+// What the next try is given besides: what the log says is missing, and what it says must have a form it does not
+// have yet, once each, so a check that is never met does not use up the attempts. A log that says neither: the
+// secrets the code calls optional, since what one guards may be on without it.
+export function moreFor(log, recipe, env, seen) {
+  const more = {};
+  const fill = (n) => {
+    const v = n in env ? undefined : placeholder(n, recipe.services ?? []);
+    if (v !== undefined) more[n] = v;
+  };
+  for (const n of missingNames(log)) fill(n);
+  for (const [n, s] of shapesFrom(log)) {
+    if (seen.reshaped.has(n) || recipe.shapes?.[n] === s) continue;
+    seen.reshaped.add(n);
+    more[n] = shaped(s);
+  }
+  if (!Object.keys(more).length && !seen.spared) {
+    seen.spared = true;
+    for (const n of recipe.spare ?? []) fill(n);
+  }
+  return more;
+}
+
 export async function main(recipePath, resultPath, secretsPath) {
   const recipe = JSON.parse(readFileSync(recipePath, 'utf8'));
   made = readMade(join(dirname(resultPath), '.made'));
@@ -298,22 +332,15 @@ export async function main(recipePath, resultPath, secretsPath) {
   let attempt = 0;
   let result;
   let log = '';
-  const reshapedOnce = new Set();
+  const seen = { reshaped: new Set(), spared: false };
   for (; attempt < ATTEMPTS; attempt++) {
     start(recipe, dir, env);
     result = await answer(recipe);
     if (result.state === 'up') break;
     log = journal();
-    const fresh = missingNames(log).filter((n) => !(n in env) && placeholder(n, recipe.services ?? []) !== undefined);
-    // A setting the log says must have a form it does not have yet: once each, so a check that is never met
-    // does not use up the attempts.
-    const reshaped = shapesFrom(log).filter(([n, s]) => !reshapedOnce.has(n) && recipe.shapes?.[n] !== s);
-    if (!fresh.length && !reshaped.length) break;
-    for (const n of fresh) added[n] = placeholder(n, recipe.services ?? []);
-    for (const [n, s] of reshaped) {
-      reshapedOnce.add(n);
-      added[n] = shaped(s);
-    }
+    const more = moreFor(log, recipe, env, seen);
+    if (!Object.keys(more).length) break;
+    Object.assign(added, more);
     env = appEnv(recipe, added);
     if (recipe.devVars) devVars(dir, env);
   }

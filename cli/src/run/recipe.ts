@@ -15,6 +15,7 @@ export type AppRecipe = {
   examples?: { from: string; to: string }[];
   siblings?: { dir: string; makes: string; run: string }[];
   envFiles?: string[];
+  spare?: string[];
   start: string;
   egress: string[];
   env: Record<string, string>;

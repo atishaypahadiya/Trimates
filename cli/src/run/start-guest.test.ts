@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { createPrivateKey } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 // @ts-expect-error: the guest's own script, plain JavaScript run by node in the VM
-import { appSockets, askAt, devVars, lastFrom, madeFor, missingNames, needFrom, placeholder, readMade, sendable, shaped, shapesFrom, verdict } from '../../vmrun/guest/start.mjs';
+import { moreFor, appSockets, askAt, devVars, lastFrom, madeFor, missingNames, needFrom, placeholder, readMade, sendable, shaped, shapesFrom, verdict } from '../../vmrun/guest/start.mjs';
 
 describe('when the app in the VM counts as up', () => {
   it('is up on any answer under 500, a 404 included, failing when every answer is a server error, and silent with none', () => {
@@ -89,6 +89,22 @@ describe('what the app needed, from its log', () => {
     // rsshub (relay 009): wrangler's colours hid its plain ERROR line.
     const wrangler = 'Started trimates-app.service - /usr/bin/bash -c "corepack pnpm exec wrangler dev".\n \u001b[31m✘ \u001b[41;31m[\u001b[41;97mERROR\u001b[41;31m]\u001b[0m \u001b[1mThe entry-point file at "dist/app.mjs" was not found.\u001b[0m\n🪵  Logs were written to "/home/app/.config/.wrangler/logs/w.log"\ntrimates-app.service: Main process exited, code=exited, status=1/FAILURE';
     expect(needFrom(wrangler, [])).toBe('[ERROR] The entry-point file at "dist/app.mjs" was not found.');
+  });
+
+  it('fills the secrets left unset once the app has stopped without them, and only once', () => {
+    const recipe = { services: [], spare: ['TURBO_TOKEN', 'SET_KEY'] };
+    const seen = { reshaped: new Set(), spared: false };
+    expect(moreFor('MISSING_NAME is required', recipe, { SET_KEY: 'x' }, seen)).toEqual({ MISSING_NAME: 'trimates-made-up-missing-name' });
+    expect(moreFor('it stopped', recipe, { SET_KEY: 'x' }, seen)).toEqual({ TURBO_TOKEN: 'trimates-made-up-turbo-token' });
+    expect(moreFor('it stopped', recipe, { SET_KEY: 'x' }, seen)).toEqual({});
+  });
+
+  it('reads the message in a log line that is JSON, as pino writes one', () => {
+    const line = JSON.stringify({ severity: 'ERROR', level: 50, time: 1, hostname: 'vm', err: { type: 'Error', message: "'allowedTokens' options must be a string[]", stack: 'Error: x\n at y' }, msg: 'other' });
+    expect(needFrom(line, [])).toBe("Error: 'allowedTokens' options must be a string[]");
+    expect(needFrom(JSON.stringify({ level: 30, msg: 'Server listening' }), [])).toBeUndefined();
+    expect(lastFrom(JSON.stringify({ level: 30, msg: 'closing the server' }))).toBe('closing the server');
+    expect(lastFrom('{not json')).toBe('{not json');
   });
 
   it('makes a throwaway value of the form a setting needs, a fresh one each time, and reads that form from the log', () => {

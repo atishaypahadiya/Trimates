@@ -46,6 +46,7 @@ valid_recipe() {
     and (.browser | folder)
     and (.secrets == null or ((.secrets.at | type == "string" and test("^[0-9a-f]{40}$")) and (.secrets.located | type == "array" and length <= 200)))
     and ((.examples // []) | type == "array" and length <= 20 and all((.from | type == "string" and folder) and (.to | type == "string" and folder)))
+    and ((.spare // []) | type == "array" and length <= 20 and all(type == "string" and test("^[A-Z][A-Z0-9_]{0,127}$")))
     and ((.envFiles // []) | type == "array" and length <= 10 and all(type == "string" and folder))
     and ((.siblings // []) | type == "array" and length <= 20 and all((.dir | type == "string" and folder) and (.makes | type == "string" and folder) and (.run | type == "string" and test("^[ -~]{1,300}$"))))
     and (.sha | test("^[0-9a-f]{40}$"))' "$R" >/dev/null || { echo "guest: the recipe is not valid" >&2; exit 2; }

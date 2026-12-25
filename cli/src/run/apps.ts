@@ -27,6 +27,8 @@ export type FoundApp = {
   siblings?: Sibling[];
   // Files its scripts name with --env-file, which Node stops without; made empty, as the settings are given apart.
   envFiles?: string[];
+  // Secrets the code calls optional, so left unset, which the VM makes up only when the app stops without them.
+  spare?: string[];
   start: string;
   // What start runs, when it names a script: shown beside it, so a script's command is never hidden behind npm start.
   runs?: string;
@@ -969,6 +971,8 @@ export function findApps(root: string, scope: string, saved: Record<string, stri
       for (const [n, f] of code.bindingReads) if (!worker.bindings.has(n) && !worker.vars.has(n) && !env.has(n)) put(devVars, n, undefined, f);
     }
 
+    const spare = [...new Set([...code.tested, ...optional])].filter((n) => /^[A-Z][A-Z0-9_]{0,63}$/.test(n) && SECRET.test(n) && !NOT_ENV.test(n) && !env.has(n) && !devVars.has(n)).sort().slice(0, 20);
+
     const viteConfigs = files.filter((f) => /^vite\.config\.[cm]?[jt]s$/.test(posix.basename(f)) && dirOf(f) === dir);
     const nextConfigs = files.filter((f) => /^next\.config\.[cm]?[jt]s$/.test(posix.basename(f)) && dirOf(f) === dir);
     let viteConfigPort: number | undefined;
@@ -1033,6 +1037,7 @@ export function findApps(root: string, scope: string, saved: Record<string, stri
       ...(examples.length ? { examples } : {}),
       ...(siblings.length ? { siblings } : {}),
       ...(envFiles.length ? { envFiles } : {}),
+      ...(spare.length ? { spare } : {}),
       start: started.start,
       ...(started.text !== started.start ? { runs: started.text } : {}),
       confidence: started.confidence,
