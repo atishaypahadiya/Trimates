@@ -94,6 +94,10 @@ describe("the project's own checks", () => {
     expect(projectChecks(root, 'apps/web').checks).toEqual([{ name: 'npm test in apps/web', dir: 'apps/web', run: 'npm test' }]);
     expect(projectChecks(repo({ 'package.json': test('a'), 'apps/web/package.json': test('b') }), 'apps/web').checks.map((c) => c.dir)).toEqual(['', 'apps/web']);
     expect(projectChecks(repo({ 'package.json': test('a') }), '').checks).toHaveLength(1);
+    // Grosher: the repository's own test runs every workspace's, so the app's ran twice and took 101 s of the time.
+    const both = (root: string) => projectChecks(repo({ 'package.json': test(root), 'apps/web/package.json': test('vitest') }), 'apps/web').checks.map((c) => c.dir);
+    for (const all of ['npm run test --workspaces', 'turbo run test', 'pnpm -r test', 'nx run-many -t test']) expect(both(all)).toEqual(['']);
+    for (const some of ['turbo run test --filter=api', 'npm test -w apps/api', 'nx run-many -t test --exclude=web']) expect(both(some)).toEqual(['', 'apps/web']);
   });
 
   it('says a step that also checks something beside what it sets up or publishes, and a folder of workflows it cannot read', () => {

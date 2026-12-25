@@ -1241,7 +1241,7 @@ describe('start_run fixing what it proves', { timeout: 60_000 }, () => {
     expect(said.Runs).toContain('npm start (node server.js)');
     expect(said.Runs).toMatch(/; then Claude Code, on the run's checkout only; the project's own tests and CI steps also run in each VM, before the fixes and after them$/);
     expect(said.Changes).toMatch(/^TRIMATES\.md gets the start command, and fixes that hold go on trimates\/kerckhoffs\/\w+; nothing else in your folder$/);
-    expect(said.Costs).toBe('time (not measured on this Mac yet; each VM stops after 35 minutes), 2 CPUs and 4 GiB while each VM runs, and your own Claude Code plan or credits');
+    expect(said.Costs).toBe('time (not measured on this Mac yet; each VM stops after 55 minutes), 2 CPUs and 4 GiB while each VM runs, and your own Claude Code plan or credits');
     const { reason } = asked[0]!;
     // The details say what the agent may do, and agree with the folder line: it edits nothing there.
     expect(reason).toContain("Then Claude Code fixes each finding the VM proves, in the run's checkout: it can edit files there and nowhere else, with no shell, web or MCP, so it edits nothing in your folder.");

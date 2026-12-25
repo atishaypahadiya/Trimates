@@ -17,7 +17,9 @@ export const checksKey = (checks: ProjectCheck[]) => createHash('sha256').update
 export const MAX_CHECKS = 20;
 const MAX_RUN = 4000;
 const MAX_FILE = 256 * 1024;
-export const CHECKS_BUDGET_S = 600;
+// Grosher's CI takes 1,250 s in a VM of 2 CPUs, its 3D close-ups 388 of them: under 10 minutes its one check that saw
+// a policy break the app never finished. Only a project that needs the time takes it.
+export const CHECKS_BUDGET_S = 1800;
 const FOLDER = /^(?!\/)(?!.*(?:^|\/)\.\.(?:\/|$))[A-Za-z0-9._@/-]{0,200}$/;
 
 // Steps never run, and not counted as checks: they set up what the VM set up, reach outside it, or publish, and
@@ -169,6 +171,9 @@ export function stepsOf(text: string): Step[] {
   return out;
 }
 
+// A root test script that runs the tests of every workspace, the app's among them.
+const RUNS_ALL = /--workspaces\b|\s-ws\b|\bturbo\b|\bnx run-many\b|\blerna run\b|\bpnpm\b.*\s(?:-r|--recursive)\b|\byarn workspaces\b/;
+
 // Whether a workflow runs on a push or a pull request, the checks a change must pass.
 const onChanges = (text: string) => /^on:\s*(?:\[[^\]]*\b(?:push|pull_request)\b|(?:push|pull_request)\b)|^on:\s*$[\s\S]*?^\s+(?:push|pull_request):?/m.test(text);
 
@@ -188,7 +193,9 @@ export function projectChecks(root: string, app = ''): { checks: ProjectCheck[];
     else checks.push(c);
   };
   const manager = managerOf(root);
+  let whole = false;
   for (const dir of app && FOLDER.test(app) ? ['', app] : ['']) {
+    if (dir && whole) break;
     const at = dir ? ` in ${dir}` : '';
     try {
       // One that is there but not read, as a link or past the size, is said: only one that is not there is none.
@@ -197,6 +204,7 @@ export function projectChecks(root: string, app = ''): { checks: ProjectCheck[];
       if (text === undefined && exists(file)) throw new Error('not read');
       const pkg = JSON.parse(text ?? '{}') as { scripts?: Record<string, unknown> };
       const test = pkg.scripts?.test;
+      if (!dir && typeof test === 'string') whole = RUNS_ALL.test(test) && !/filter|exclude|--scope|--projects?\b/.test(test);
       if (typeof test === 'string' && !/no test specified/.test(test)) add({ name: `${manager} test${at}`, dir, run: `${manager} test` });
     } catch {
       left.push(`the test script${at} (package.json could not be read)`);
