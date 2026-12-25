@@ -11,7 +11,7 @@
 import { readFileSync } from 'node:fs';
 import { join, posix } from 'node:path';
 import { projectOf } from '../refs.js';
-import { any, con, UNDEF, x, nat, obj, promise, fact, quick, settled, alts, NONE, isStr, isTrue, shape, union, born, within } from './values.js';
+import { any, con, UNDEF, x, nat, obj, promise, fact, quick, settled, alts, NONE, isStr, isTrue, shape, union, born, first } from './values.js';
 import { covers, plain } from './paths.js';
 import { baseOf, sameWay, textOf } from './bases.js';
 import { jsonSchema, schemaOf } from './schema.js';
@@ -345,7 +345,7 @@ export class FastifyModel {
   }
   // An onSend hook that puts another text in the place of an error's.
   rewritten(ev, c, body, status, node) {
-    if (!c.route || c.out.has('rewriting') || ![...within(body)].some((w) => w.err)) return body;
+    if (!c.route || c.out.has('rewriting') || !first(body, (w) => w.err)) return body;
     const { events } = ev.trace;
     const [length, facts, mark] = [events.length, ev.facts, ev.trail.length];
     let v = body;
@@ -359,7 +359,7 @@ export class FastifyModel {
         let told = null;
         const out = ev.awaited(ev.call(f, [c.request, c.reply, payload, nat('done', (e, [, p]) => { told = p ?? null; return UNDEF; })], node, this.appOf(c.inst)));
         const got = settled(told ?? out ?? UNDEF);
-        if (alts(got).every((a) => !none(settled(a.v)) && ![...within(a.v)].includes(payload))) v = got;
+        if (alts(got).every((a) => !none(settled(a.v)) && !first(a.v, (w) => w === payload))) v = got;
       }
     } catch (e) { if (!(e instanceof Thrown)) throw e; }
     events.length = length;
@@ -466,8 +466,8 @@ export class FastifyModel {
       next();
       return null;
     };
-    if (attached) { ev.ways([{ run: () => { ev.put(c.vars, 'validationError', x({ name: 'validationError', issues: true, always: true })); next(); return null; } }, { run: () => { ev.put(c.vars, 'validationError', UNDEF); return good(); } }]); return null; }
-    ev.ways([{ run: () => { ev.emit('respond', route.node, { v: this.web.response('json', x({ name: 'issues', issues: true }), { status: con(400), node: route.node, ev }) }); return { done: 'return' }; } }, { run: good }]);
+    if (attached) { ev.ways([{ run: () => { ev.put(c.vars, 'validationError', x({ name: 'validationError', always: true })); next(); return null; } }, { run: () => { ev.put(c.vars, 'validationError', UNDEF); return good(); } }]); return null; }
+    ev.ways([{ run: () => { ev.emit('respond', route.node, { v: this.web.response('json', x({ name: 'issues' }), { status: con(400), node: route.node, ev }) }); return { done: 'return' }; } }, { run: good }]);
     return null;
   }
 
@@ -485,7 +485,7 @@ export class FastifyModel {
   // then on, and with no value the body is left as it was sent.
   compiled(ev, c, compiler, checks, next) {
     const raw = { body: () => this.body(c), query: () => this.web.input(c.req, 'query'), param: () => this.params(c), header: () => REQUEST_MEMBERS.headers({ web: this.web, c }) };
-    const refuse = () => { ev.emit('respond', c.route.node, { v: this.web.response('json', x({ name: 'issues', issues: true }), { status: con(400), node: c.route.node, ev }) }); return { done: 'return' }; };
+    const refuse = () => { ev.emit('respond', c.route.node, { v: this.web.response('json', x({ name: 'issues' }), { status: con(400), node: c.route.node, ev }) }); return { done: 'return' }; };
     const step = (i) => {
       if (i === checks.length) { next(); return null; }
       const { where, given: schema } = checks[i];
@@ -661,7 +661,7 @@ export class FastifyModel {
   guarded(ev, c, at, core, own, mine, run) {
     const { trace } = ev;
     const was = [trace.own, trace.mine, trace.step, trace.thrown];
-    [trace.own, trace.mine, trace.step] = [own, mine, { own, e: c.route }];
+    [trace.own, trace.mine, trace.step] = [own, mine, { own, e: c.route, at }];
     const handler = c.route.errors ?? this.nearest(c.inst, 'onError');
     trace.thrown = handler?.k === 'fn' ? null : (v, facts) => { const had = ev.facts; ev.facts = facts; try { this.unhandled(ev, c, v, at.node); } finally { ev.facts = had; } };
     try { run(); } catch (q) {

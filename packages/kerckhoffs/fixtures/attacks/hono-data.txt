@@ -15635,7 +15635,7 @@ app.delete('/uploads', async (c) => {
   return c.body(null, 204)
 })
 export default app
-@@ app h-session-csrf-as-auth | unauthenticated-write, not judged
+@@ app h-session-csrf-as-auth | unauthenticated-write, problem
 @@ file package.json
 {
   "name": "h-session-csrf-as-auth",

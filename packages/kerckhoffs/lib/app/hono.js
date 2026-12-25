@@ -251,10 +251,10 @@ export class HonoModel {
       const h = hook?.lazy ? hook.lazy() : hook;
       const ways = [];
       if (h && (h.k === 'fn' || h.k === 'nat')) {
-        const answer = (success) => settled(ev.awaited(ev.call(h, [obj([['success', con(success)], ['data', success ? v : raw], ['target', con(target)], ['error', success ? UNDEF : x({ name: 'error', issues: true, always: true })], ['issues', success ? UNDEF : x({ name: 'issues', issues: true, always: true })]]), c], node)));
-        ways.push({ run: () => { const r = answer(false); if (r.k === 'resp') this.answer(ev, c, r, node); else this.answer(ev, c, this.web.response('json', x({ name: 'issues', issues: true }), { status: con(400), node, ev }), node); return { done: 'return' }; } });
+        const answer = (success) => settled(ev.awaited(ev.call(h, [obj([['success', con(success)], ['data', success ? v : raw], ['target', con(target)], ['error', success ? UNDEF : x({ name: 'error', always: true })], ['issues', success ? UNDEF : x({ name: 'issues', always: true })]]), c], node)));
+        ways.push({ run: () => { const r = answer(false); if (r.k === 'resp') this.answer(ev, c, r, node); else this.answer(ev, c, this.web.response('json', x({ name: 'issues' }), { status: con(400), node, ev }), node); return { done: 'return' }; } });
         ways.push({ run: () => { const r = answer(true); if (r.k === 'resp') { this.answer(ev, c, r, node); return { done: 'return' }; } return good(); } });
-      } else ways.push({ run: () => { this.answer(ev, c, this.web.response('json', x({ name: 'issues', issues: true }), { status: con(400), node, ev }), node); return { done: 'return' }; } }, { run: good });
+      } else ways.push({ run: () => { this.answer(ev, c, this.web.response('json', x({ name: 'issues' }), { status: con(400), node, ev }), node); return { done: 'return' }; } }, { run: good });
       if (h && !['fn', 'nat'].includes(h.k) && !conDefault(h)) hold(ev, maybeFact('the hook of its validator could not be found'));
       ev.ways(ways);
       return out;
@@ -449,11 +449,10 @@ export class HonoModel {
     if (name === 'getConnInfo') return nat(name, () => obj([['remote', obj([['address', x({ name: 'address', peer: true })], ['port', x({ name: 'port', anew: true })], ['addressType', x({ name: 'addressType' })]])]]));
     if (name === 'getContext' && spec === 'hono/context-storage') return nat(name, (ev) => (ev.asks++, this.now) ?? x({ name: 'getContext()' }));
     if (spec === 'hono/streaming') return nat(name, (ev, args, node) => {
-      const [c, f, bad] = args;
+      const [, f, bad] = args;
       const s = x({ name: 'stream', stream: true, always: true });
       if (f?.k === 'fn') ev.ways([{ run: () => { ev.awaited(ev.call(f, [s], node)); return null; } }, { run: null }]);
       if (bad?.k === 'fn') ev.ways([{ run: () => { ev.awaited(ev.call(bad, [x({ name: 'error', err: true }), s], node)); return null; } }, { run: null }]);
-      void c;
       return this.web.response('stream', UNDEF, { node, ev });
     });
     if (name === 'upgradeWebSocket') return this.socket();
@@ -501,7 +500,7 @@ export class HonoModel {
     if (name === 'getCookie') return nat(name, (ev, [c, k]) => (conDefault(k) ? web.input(web.reqOf(c), 'cookie') : web.input(web.reqOf(c), 'cookie', [isStr(k) ? k.v : '*'])));
     // A signed cookie holds what the server put there.
     if (name === 'getSignedCookie') return nat(name, (ev, [c, secret, k], node) => { const v = x({ name: k?.v ?? 'cookie', recv: web.input(web.reqOf(c), 'cookie', [isStr(k) ? k.v : '*']), args: [secret ?? UNDEF], call: true, verified: true, signed: true, ...ev.at(node) }); return promise(v); });
-    if (['setCookie', 'setSignedCookie', 'deleteCookie', 'generateCookie'].includes(name)) return nat(name, (ev, args, node) => { ev.emit('cookie', node, { name: args[1], v: args[2], signed: name === 'setSignedCookie', args, gone: name === 'deleteCookie' }); return name === 'deleteCookie' ? x({ name }) : promise(UNDEF); });
+    if (['setCookie', 'setSignedCookie', 'deleteCookie', 'generateCookie'].includes(name)) return nat(name, (ev, args, node) => { ev.emit('cookie', node, { name: args[1], v: args[2], args, gone: name === 'deleteCookie' }); return name === 'deleteCookie' ? x({ name }) : promise(UNDEF); });
     return null;
   }
 
