@@ -49,7 +49,7 @@ valid_recipe() {
     and (.checks == null or (.checks | type == "array" and length <= 20 and all((.dir | folder) and (.run | type == "string" and length > 0 and length <= 4000))))
     and (.checksBudget == null or (.checksBudget | type == "number" and . == floor and . > 0 and . <= 1800))
     and (.browser | folder)
-    and ((.egress // []) | type == "array" and all(type == "string" and (test("^((.*[.])?github[.]com|(.*[.])?githubusercontent[.]com|(.*[.])?storage[.]googleapis[.]com|cdn[.]playwright[.]dev|playwright[.]download[.]prss[.]microsoft[.]com)$"; "i") | not) or ascii_downcase == "npm.pkg.github.com")))
+    and ((.egress // []) | type == "array" and all(type == "string" and ((test("^((.*[.])?github[.]com|(.*[.])?githubusercontent[.]com|(.*[.])?storage[.]googleapis[.]com|cdn[.]playwright[.]dev|playwright[.]download[.]prss[.]microsoft[.]com)$"; "i") | not) or ascii_downcase == "npm.pkg.github.com")))
     and ((.github // []) | type == "array" and length <= 40 and all((.repo | type == "string" and test("^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$") and (test("/[.]{1,2}$") | not)) and (.commit | type == "string" and test("^[0-9a-f]{7,40}$"))))
     and (.secrets == null or ((.secrets.at | type == "string" and test("^[0-9a-f]{40}$")) and (.secrets.located | type == "array" and length <= 200)))
     and ((.examples // []) | type == "array" and length <= 20 and all((.from | type == "string" and folder) and (.to | type == "string" and folder)))

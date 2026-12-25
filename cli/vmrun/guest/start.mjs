@@ -284,6 +284,11 @@ const active = () => ['active', 'activating', 'reloading'].includes((sh('systemc
 const journal = () => sh('journalctl', ['-u', UNIT, '--no-pager', '-n', '80', '-o', 'cat']).stdout ?? '';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// Linux hands out ports in this range when a program asks for any free one. Wrangler opens some for itself before the
+// app's own, and they answer, so one is the app's only when it is the port the app was given.
+const PICKED = [32768, 60999];
+export const ownPorts = (ats, port) => ats.filter((a) => a.port === port || a.port < PICKED[0] || a.port > PICKED[1]).sort((a, b) => (b.port === port) - (a.port === port));
+
 // Waits for the app to listen and answer; the order of ports: the one the recipe expects first.
 async function answer(recipe) {
   const paths = ['/', ...(recipe.ready ?? []).filter((p) => typeof p === 'string' && p.startsWith('/') && p !== '/')].slice(0, 5);
@@ -292,7 +297,7 @@ async function answer(recipe) {
   let page;
   let pageAt = 0;
   while (Date.now() < deadline) {
-    const ats = listening().sort((a, b) => (b.port === recipe.port) - (a.port === recipe.port));
+    const ats = ownPorts(listening(), recipe.port);
     for (const at of ats) {
       const statuses = [];
       for (const p of paths) {
@@ -314,7 +319,7 @@ async function answer(recipe) {
   }
   if (page) return page;
   if (last.state === 'failing') return last;
-  const still = listening();
+  const still = ownPorts(listening(), recipe.port);
   return still.length ? { state: 'silent', at: still[0] } : { state: 'not-listening' };
 }
 

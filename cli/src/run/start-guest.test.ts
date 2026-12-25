@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { createPrivateKey } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 // @ts-expect-error: the guest's own script, plain JavaScript run by node in the VM
-import { moreFor, pageOnly, appSockets, askAt, devVars, lastFrom, madeFor, missingNames, needFrom, placeholder, readMade, sendable, shaped, shapesFrom, verdict } from '../../vmrun/guest/start.mjs';
+import { moreFor, pageOnly, appSockets, askAt, devVars, lastFrom, madeFor, missingNames, needFrom, placeholder, readMade, sendable, shaped, shapesFrom, verdict, ownPorts } from '../../vmrun/guest/start.mjs';
 // @ts-expect-error: the guest's own script, plain JavaScript run by node in the VM
 import { plainWords } from '../../vmrun/guest/hide.mjs';
 
@@ -111,6 +111,15 @@ describe('what the app needed, from its log', () => {
     expect(moreFor('MISSING_NAME is required', recipe, { SET_KEY: 'x' }, seen)).toEqual({ MISSING_NAME: 'trimates-made-up-missing-name' });
     expect(moreFor('it stopped', recipe, { SET_KEY: 'x' }, seen)).toEqual({ TURBO_TOKEN: 'trimates-made-up-turbo-token' });
     expect(moreFor('it stopped', recipe, { SET_KEY: 'x' }, seen)).toEqual({});
+  });
+
+  // Every Cloudflare Worker run in a VM before 2026-12-25 was judged on wrangler's own port, which answered 403.
+  it("never takes a port the system picks at random for the app's, unless it is the one the app was given", () => {
+    const at = (port: number) => ({ host: '127.0.0.1', port });
+    expect(ownPorts([at(35125), at(43835)], 8787)).toEqual([]);
+    expect(ownPorts([at(35125), at(8788), at(8787)], 8787)).toEqual([at(8787), at(8788)]);
+    expect(ownPorts([at(40000)], 40000)).toEqual([at(40000)]);
+    expect(ownPorts([at(61000)], 3000)).toEqual([at(61000)]);
   });
 
   it('reads the message in a log line that is JSON, as pino writes one', () => {

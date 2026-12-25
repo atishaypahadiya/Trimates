@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { request } from 'node:https';
 import type { AddressInfo } from 'node:net';
@@ -88,6 +88,18 @@ describe("the guest's install of what is kept on GitHub", () => {
     const close = fn('github_close');
     expect(close.indexOf('systemctl stop squid')).toBeLessThan(close.indexOf('/etc/hosts'));
     expect(close.indexOf('systemctl start squid')).toBeGreaterThan(close.lastIndexOf('trimates-allow.txt'));
+  });
+
+  // Run, and not only read: a bracket too many once passed every test that compared the text.
+  it('runs its check on a recipe: a plain one passes, and one with a host kept from the project does not', () => {
+    const at = mkdtempSync(join(tmpdir(), 'trimates-recipe-'));
+    const takes = (egress: string[]) => {
+      writeFileSync(join(at, 'recipe.json'), JSON.stringify({ sha: SHA, dir: '', appDir: '', installDir: '', install: 'npm ci', start: 'npm start', port: 3000, ready: ['/'], env: {}, probe: ['bin/k.js'], egress }));
+      return spawnSync('bash', ['-c', `R=${join(at, 'recipe.json')}\n${fn('valid_recipe')}\nvalid_recipe`], { encoding: 'utf8' });
+    };
+    expect(takes(['registry.npmjs.org', 'npm.pkg.github.com'])).toMatchObject({ status: 0, stderr: '' });
+    for (const h of ['github.com', 'ssh.github.com', 'raw.githubusercontent.com', 'storage.googleapis.com', 'cdn.playwright.dev']) expect(takes([h]).status).toBe(2);
+    rmSync(at, { recursive: true, force: true });
   });
 
   it('takes no recipe that would let the project itself out to GitHub, or that names more than a commit of a repository', () => {
