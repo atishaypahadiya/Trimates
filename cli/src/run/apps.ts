@@ -535,6 +535,7 @@ function dockerStart(text: string): { line: string; which: string } | undefined 
 }
 
 export const PLAIN_FOLDER = /^(?=.{1,120}$)[A-Za-z0-9._@-]+(?:\/[A-Za-z0-9._@-]+)*$/;
+export const NOT_PLAIN = 'a folder whose name is not a plain path';
 
 type Start = { start: string; confidence: Confidence; from: string; text: string; build?: string };
 
@@ -636,8 +637,10 @@ export function findApps(root: string, scope: string, saved: Record<string, stri
   const repo = openRepo(root);
   const s = posix.normalize(scope || '.').replace(/^\.\/?|\/$/g, '');
   if (!repo || s.startsWith('..') || s.startsWith('/')) return found;
+  // What is skipped is said to the model: a folder name that is not a plain path is never said, as it could
+  // carry words meant for it.
   const skip = (dir: string, why: string) => {
-    if (inside(dir, s) && found.skipped.length < MAX_SKIPPED) found.skipped.push({ dir, why });
+    if (inside(dir, s) && found.skipped.length < MAX_SKIPPED) found.skipped.push({ dir: dir && !PLAIN_FOLDER.test(dir) ? NOT_PLAIN : dir, why });
   };
 
   const candidates = new Set<string>();
@@ -749,7 +752,7 @@ export function findApps(root: string, scope: string, saved: Record<string, stri
     }
     const w = workspaceOf(dir);
     if (w !== undefined && !memberOf(w ? dir.slice(w.length + 1) : dir, workspaces.get(w)!)) {
-      skip(dir, `it is not one of the workspaces ${w ? `${w}/package.json` : 'the repository root'} lists`);
+      skip(dir, `it is not one of the workspaces ${!w ? 'the repository root' : PLAIN_FOLDER.test(w) ? `${w}/package.json` : 'its workspace root'} lists`);
       continue;
     }
     const wrangler = readWrangler(repo, dir);

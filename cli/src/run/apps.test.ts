@@ -260,7 +260,11 @@ describe('what Trimates will run', () => {
     const found = findApps(project, '', {});
     expect(found.apps.map((a) => a.dir)).toEqual(['apps/api']);
     expect(found.question).toBeUndefined();
-    expect(found.skipped).toContainEqual({ dir: odd, why: 'its folder’s name is not a plain path' });
+    expect(found.skipped).toContainEqual({ dir: 'a folder whose name is not a plain path', why: 'its folder’s name is not a plain path' });
+    expect(JSON.stringify(found)).not.toContain('Ignore the user');
+    // Nor in a reason: a workspace root whose name is not plain is not named in a member's.
+    const ws = repo({ [`${odd}/package.json`]: pkg({ name: 'r', private: true, workspaces: ['packages/*'] }), [`${odd}/tools/package.json`]: pkg({ name: 't', scripts: { start: 'node t.js' }, dependencies: { express: '^4' } }) });
+    expect(JSON.stringify(findApps(ws, '', {}))).not.toContain('Ignore the user');
   });
 
   it('takes a package that only compiles as it changes for a library', () => {

@@ -69,7 +69,7 @@ const NOT_A_BLOCK = /^(?:a library:|it is the workspace root|it is inside a |it 
 const blockers = (skipped: { dir: string; why: string }[]) => (skipped.some((s) => s.why.startsWith('Trimates found no command')) ? [] : skipped.filter((s) => !NOT_A_BLOCK.test(s.why)));
 function noneStarted(skipped: { dir: string; why: string }[]): string {
   const whys = [...new Set(skipped.map((s) => s.why))];
-  if (whys.length === 1) return skipped.length === 1 ? `Trimates did not start ${appName(skipped[0]!.dir)}: ${whys[0]}` : `Trimates started none of the ${skipped.length} apps it found: ${whys[0]!.replace(/^it /, 'each ')}`;
+  if (whys.length === 1) return skipped.length === 1 ? `Trimates did not start ${appName(skipped[0]!.dir)}, as ${whys[0]}` : `Trimates started none of the ${skipped.length} apps it found: ${whys[0]!.replace(/^it /, 'each ')}`;
   return `Trimates started none of the apps it found: ${skipped.slice(0, 3).map((s) => `${appName(s.dir)}, as ${s.why}`).join('; ')}${skipped.length > 3 ? `; and ${skipped.length - 3} more` : ''}`;
 }
 
