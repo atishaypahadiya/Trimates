@@ -661,6 +661,9 @@ export const follows = sqliteTable('follows', { id: text('id').primaryKey(), fol
 export const devices = sqliteTable('devices', { id: text('id').primaryKey(), userId: text('user_id').notNull() })
 export const links = sqliteTable('links', { id: text('id').primaryKey(), suggestedOwnerId: text('suggested_owner_id'), ownerId: text('owner_id') })
 export const passkeys = sqliteTable('passkeys', { id: text('id').primaryKey(), userId: text('user_id').notNull(), credentialId: text('credential_id').notNull(), publicKey: text('public_key').notNull() })
+export const crewKeys = sqliteTable('crew_keys', { id: text('id').primaryKey(), orgId: text('org_id').notNull(), prefix: text('prefix').notNull(), hash: text('hash').notNull(), siteId: text('site_id') })
+export const visits = sqliteTable('visits', { id: text('id').primaryKey(), siteId: text('site_id'), userId: text('user_id'), page: text('page') })
+export const sailors = sqliteTable('sailors', { id: text('id').primaryKey(), orgId: text('org_id').notNull(), name: text('name').notNull(), userId: text('user_id') })
 export const resetCodes = sqliteTable('reset_codes', { id: text('id').primaryKey(), userId: text('user_id').notNull(), resetToken: text('reset_token').notNull(), expiresAt: integer('expires_at').notNull() })
 @@ shared schema.prisma
 datasource db {
@@ -1185,6 +1188,27 @@ app.post('/people/:id/follow', signedIn, async (c) => {
   return c.json({ following: them.id })
 })
 export default app
+@@ app m-someone-followed-and-read-whole | object-ownership
+@@ file package.json = hono-drizzle
+@@ file src/tables.ts = tables
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { drizzle } from 'drizzle-orm/d1'
+import { and, eq, sql } from 'drizzle-orm'
+import { z } from 'zod'
+import * as t from './tables'
+type Env = { Bindings: { DB: D1Database; JWT_SECRET: string; SYNC_KEY: string }; Variables: { jwtPayload: { sub: string } } }
+const app = new Hono<Env>()
+const signedIn = (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next)
+app.post('/people/:id/follow', signedIn, async (c) => {
+  const db = drizzle(c.env.DB)
+  const [them] = await db.select().from(t.users).where(eq(t.users.id, c.req.param('id'))).limit(1)
+  if (!them) return c.json({ error: 'Not found' }, 404)
+  await db.insert(t.follows).values({ id: crypto.randomUUID(), followerId: c.get('jwtPayload').sub, followedId: them.id })
+  return c.json(them)
+})
+export default app
 @@ app s-check-that-was-not-found | silent, object-ownership
 @@ file package.json = hono-drizzle
 @@ file src/tables.ts = tables
@@ -1240,7 +1264,10 @@ import * as t from './tables'
 type Env = { Bindings: { DB: D1Database; JWT_SECRET: string; SYNC_KEY: string }; Variables: { jwtPayload: { sub: string } } }
 const app = new Hono<Env>()
 const signedIn = (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next)
-app.get('/recipes', signedIn, async (c) => c.json(await drizzle(c.env.DB).select().from(t.recipes).where(eq(t.recipes.userId, c.get('jwtPayload').sub)).limit(50)))
+app.post('/recipes', signedIn, async (c) => {
+  await drizzle(c.env.DB).insert(t.recipes).values({ id: crypto.randomUUID(), userId: c.get('jwtPayload').sub, title: 'New recipe' })
+  return c.json({ ok: true })
+})
 app.get('/all-recipes', signedIn, async (c) => c.json(await drizzle(c.env.DB).select().from(t.recipes).limit(50)))
 app.get('/recipes/:id', signedIn, async (c) => {
   const [recipe] = await drizzle(c.env.DB).select().from(t.recipes).where(eq(t.recipes.id, c.req.param('id'))).limit(1)
@@ -1260,11 +1287,56 @@ import * as t from './tables'
 type Env = { Bindings: { DB: D1Database; JWT_SECRET: string; SYNC_KEY: string }; Variables: { jwtPayload: { sub: string } } }
 const app = new Hono<Env>()
 const signedIn = (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next)
-app.get('/recipes', signedIn, async (c) => c.json(await drizzle(c.env.DB).select().from(t.recipes).where(eq(t.recipes.userId, c.get('jwtPayload').sub)).limit(50)))
+app.post('/recipes', signedIn, async (c) => {
+  await drizzle(c.env.DB).insert(t.recipes).values({ id: crypto.randomUUID(), userId: c.get('jwtPayload').sub, title: 'New recipe' })
+  return c.json({ ok: true })
+})
 app.get('/all-recipes', signedIn, async (c) => c.json(await drizzle(c.env.DB).select().from(t.recipes).where(eq(t.recipes.shared, true)).limit(50)))
 app.get('/recipes/:id', signedIn, async (c) => {
   const [recipe] = await drizzle(c.env.DB).select().from(t.recipes).where(eq(t.recipes.id, c.req.param('id'))).limit(1)
   return c.json(recipe ?? null)
+})
+export default app
+@@ app m-letters-all-shown-by-mistake | object-ownership
+@@ file package.json = hono-drizzle
+@@ file src/tables.ts = tables
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { drizzle } from 'drizzle-orm/d1'
+import { and, eq, sql } from 'drizzle-orm'
+import { z } from 'zod'
+import * as t from './tables'
+type Env = { Bindings: { DB: D1Database; JWT_SECRET: string; SYNC_KEY: string }; Variables: { jwtPayload: { sub: string } } }
+const app = new Hono<Env>()
+const signedIn = (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next)
+app.get('/letters', signedIn, async (c) => c.json(await drizzle(c.env.DB).select().from(t.letters).where(eq(t.letters.userId, c.get('jwtPayload').sub)).limit(50)))
+app.get('/letters/today', signedIn, async (c) => c.json(await drizzle(c.env.DB).select().from(t.letters).limit(50)))
+app.get('/letters/:id', signedIn, async (c) => {
+  const [letter] = await drizzle(c.env.DB).select().from(t.letters).where(eq(t.letters.id, c.req.param('id'))).limit(1)
+  return c.json(letter ?? null)
+})
+export default app
+@@ app m-letters-one-of-them-theirs | object-ownership
+@@ file package.json = hono-drizzle
+@@ file src/tables.ts = tables
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { drizzle } from 'drizzle-orm/d1'
+import { and, eq, inArray, sql } from 'drizzle-orm'
+import { z } from 'zod'
+import * as t from './tables'
+type Env = { Bindings: { DB: D1Database; JWT_SECRET: string; SYNC_KEY: string }; Variables: { jwtPayload: { sub: string } } }
+const app = new Hono<Env>()
+const signedIn = (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next)
+app.get('/letters', signedIn, async (c) => c.json(await drizzle(c.env.DB).select().from(t.letters).where(eq(t.letters.userId, c.get('jwtPayload').sub)).limit(50)))
+app.post('/letters/burn', signedIn, async (c) => {
+  const { ids } = z.object({ ids: z.array(z.string()).max(50) }).parse(await c.req.json())
+  const found = await drizzle(c.env.DB).select().from(t.letters).where(inArray(t.letters.id, ids))
+  if (!found.some((one) => one.userId === c.get('jwtPayload').sub)) return c.json({ error: 'No' }, 403)
+  await drizzle(c.env.DB).delete(t.letters).where(inArray(t.letters.id, ids))
+  return c.json({ ok: true })
 })
 export default app
 @@ app s-device-of-whoever-gave-the-code | silent, read
@@ -1578,6 +1650,415 @@ app.post('/login/code', async (c) => {
   }
   await db.insert(t.devices).values({ id: crypto.randomUUID(), userId })
   return c.json({ ok: true })
+})
+export default app
+@@ shared fastify-jwt
+{
+ "name": "small-app",
+ "type": "module",
+ "dependencies": {
+  "fastify": "5.6.2",
+  "@fastify/jwt": "10.0.0",
+  "jose": "6.1.2",
+  "jsonwebtoken": "9.0.3",
+  "zod": "4.1.12",
+  "drizzle-orm": "0.44.7",
+  "better-sqlite3": "12.4.6"
+ }
+}
+@@ app s-sailor-put-in-a-crew-by-its-admin | silent
+@@ file package.json = fastify-jwt
+@@ file src/tables.ts = tables
+@@ file src/index.ts
+import Fastify from 'fastify'
+import { createHash, timingSafeEqual } from 'node:crypto'
+import { createRemoteJWKSet, jwtVerify } from 'jose'
+import { drizzle } from 'drizzle-orm/better-sqlite3'
+import { eq } from 'drizzle-orm'
+import * as t from './tables'
+const db = drizzle('boats.db')
+const keys = createRemoteJWKSet(new URL('https://login.boats.example/jwks'))
+const app = Fastify()
+const digest = (key) => createHash('sha256').update(key).digest()
+async function whoAsks(request, reply) {
+  const key = request.headers['x-api-key']
+  if (key && !request.headers.authorization) {
+    const rows = await db.select().from(t.crewKeys).where(eq(t.crewKeys.prefix, key.slice(0, 8)))
+    const row = rows.find((one) => timingSafeEqual(digest(key), Buffer.from(one.hash, 'hex')))
+    if (!row) throw new Error('No')
+    request.user = { sub: `key:${row.id}`, role: 'ADMIN', orgId: row.orgId }
+    return
+  }
+  const token = (request.headers.authorization ?? '').slice(7)
+  const { payload } = await jwtVerify(token, keys)
+  if (!payload.role || !payload.org_id) throw new Error('No')
+  request.user = { sub: payload.sub, role: payload.role, orgId: payload.org_id }
+}
+const only = (role) => async (request) => {
+  if (request.user.role !== role) throw new Error('No')
+}
+app.post('/sailors', { preValidation: [whoAsks, only('ADMIN')] }, async (request) => {
+  await db.insert(t.sailors).values({ id: crypto.randomUUID(), orgId: request.user.orgId, name: request.body.name, userId: request.body.userId ?? null })
+  return { ok: true }
+})
+export default app
+@@ app m-sailor-put-in-a-crew-by-its-admin | client-derived-value, by hand
+@@ file package.json = fastify-jwt
+@@ file src/tables.ts = tables
+@@ file src/index.ts
+import Fastify from 'fastify'
+import { createHash, timingSafeEqual } from 'node:crypto'
+import { createRemoteJWKSet, jwtVerify } from 'jose'
+import { drizzle } from 'drizzle-orm/better-sqlite3'
+import { eq } from 'drizzle-orm'
+import * as t from './tables'
+const db = drizzle('boats.db')
+const keys = createRemoteJWKSet(new URL('https://login.boats.example/jwks'))
+const app = Fastify()
+const digest = (key) => createHash('sha256').update(key).digest()
+async function whoAsks(request, reply) {
+  const key = request.headers['x-api-key']
+  if (key && !request.headers.authorization) {
+    const rows = await db.select().from(t.crewKeys).where(eq(t.crewKeys.prefix, key.slice(0, 8)))
+    const row = rows.find((one) => timingSafeEqual(digest(key), Buffer.from(one.hash, 'hex')))
+    if (!row) throw new Error('No')
+    request.user = { sub: `key:${row.id}`, role: 'ADMIN', orgId: row.orgId }
+    return
+  }
+  const token = (request.headers.authorization ?? '').slice(7)
+  const { payload } = await jwtVerify(token, keys)
+  if (!payload.role || !payload.org_id) throw new Error('No')
+  request.user = { sub: payload.sub, role: payload.role, orgId: payload.org_id }
+}
+const only = (role) => async (request) => {
+  if (request.user.role !== role && !request.headers['x-api-key']) throw new Error('No')
+}
+app.post('/sailors', { preValidation: [whoAsks, only('ADMIN')] }, async (request) => {
+  await db.insert(t.sailors).values({ id: crypto.randomUUID(), orgId: request.user.orgId, name: request.body.name, userId: request.body.userId ?? null })
+  return { ok: true }
+})
+export default app
+@@ app s-sailor-put-in-by-any-member | silent, read
+@@ file package.json = fastify-jwt
+@@ file src/tables.ts = tables
+@@ file src/index.ts
+import Fastify from 'fastify'
+import { createHash, timingSafeEqual } from 'node:crypto'
+import { createRemoteJWKSet, jwtVerify } from 'jose'
+import { drizzle } from 'drizzle-orm/better-sqlite3'
+import { eq } from 'drizzle-orm'
+import * as t from './tables'
+const db = drizzle('boats.db')
+const keys = createRemoteJWKSet(new URL('https://login.boats.example/jwks'))
+const app = Fastify()
+const digest = (key) => createHash('sha256').update(key).digest()
+async function whoAsks(request, reply) {
+  const token = (request.headers.authorization ?? '').slice(7)
+  const { payload } = await jwtVerify(token, keys)
+  if (!payload.role || !payload.org_id) throw new Error('No')
+  request.user = { sub: payload.sub, role: payload.role, orgId: payload.org_id }
+}
+const only = (role) => async (request) => {
+  if (request.user.role !== role) throw new Error('No')
+}
+app.post('/sailors', { preValidation: [whoAsks, only('ADMIN')] }, async (request) => {
+  await db.insert(t.sailors).values({ id: crypto.randomUUID(), orgId: request.user.orgId, name: request.body.name, userId: request.body.userId ?? null })
+  return { ok: true }
+})
+export default app
+@@ app m-sailor-put-in-by-any-member | client-derived-value, by hand
+@@ file package.json = fastify-jwt
+@@ file src/tables.ts = tables
+@@ file src/index.ts
+import Fastify from 'fastify'
+import { createHash, timingSafeEqual } from 'node:crypto'
+import { createRemoteJWKSet, jwtVerify } from 'jose'
+import { drizzle } from 'drizzle-orm/better-sqlite3'
+import { eq } from 'drizzle-orm'
+import * as t from './tables'
+const db = drizzle('boats.db')
+const keys = createRemoteJWKSet(new URL('https://login.boats.example/jwks'))
+const app = Fastify()
+const digest = (key) => createHash('sha256').update(key).digest()
+async function whoAsks(request, reply) {
+  const token = (request.headers.authorization ?? '').slice(7)
+  const { payload } = await jwtVerify(token, keys)
+  if (!payload.role || !payload.org_id) throw new Error('No')
+  request.user = { sub: payload.sub, role: payload.role, orgId: payload.org_id }
+}
+const only = (role) => async (request) => {
+  if (request.user.role !== role) throw new Error('No')
+}
+app.post('/sailors', { preValidation: [whoAsks] }, async (request) => {
+  await db.insert(t.sailors).values({ id: crypto.randomUUID(), orgId: request.user.orgId, name: request.body.name, userId: request.body.userId ?? null })
+  return { ok: true }
+})
+export default app
+@@ app s-sailor-put-in-by-an-admin-whose-claims-are-parsed | silent
+@@ file package.json = fastify-jwt
+@@ file src/tables.ts = tables
+@@ file src/index.ts
+import Fastify from 'fastify'
+import { createHash, timingSafeEqual } from 'node:crypto'
+import jwt from 'jsonwebtoken'
+import { z } from 'zod'
+import { drizzle } from 'drizzle-orm/better-sqlite3'
+import { eq } from 'drizzle-orm'
+import * as t from './tables'
+const db = drizzle('boats.db')
+const claims = z.object({ sub: z.string(), role: z.enum(['ADMIN', 'SAILOR']), orgId: z.string() })
+const checked = (token) => new Promise((resolve, reject) => jwt.verify(token, process.env.JWT_SECRET!, { algorithms: ['HS256'] }, (err, decoded) => (err ? reject(err) : resolve(decoded))))
+const app = Fastify()
+const digest = (key) => createHash('sha256').update(key).digest()
+async function whoAsks(request, reply) {
+  const key = request.headers['x-api-key']
+  if (key && !request.headers.authorization) {
+    const rows = await db.select().from(t.crewKeys).where(eq(t.crewKeys.prefix, key.slice(0, 8)))
+    const row = rows.find((one) => timingSafeEqual(digest(key), Buffer.from(one.hash, 'hex')))
+    if (!row) throw new Error('No')
+    request.user = { sub: `key:${row.id}`, role: 'ADMIN', orgId: row.orgId }
+    return
+  }
+  const token = (request.headers.authorization ?? '').slice(7)
+  const payload = await checked(token)
+  if (!payload.role || !payload.org_id) throw new Error('No')
+  const told = claims.safeParse({ sub: payload.sub, role: payload.role, orgId: payload.org_id })
+  if (!told.success) throw new Error('No')
+  request.user = told.data
+}
+const only = (role) => async (request) => {
+  if (request.user.role !== role) throw new Error('No')
+}
+app.post('/sailors', { preValidation: [whoAsks, only('ADMIN')] }, async (request) => {
+  await db.insert(t.sailors).values({ id: crypto.randomUUID(), orgId: request.user.orgId, name: request.body.name, userId: request.body.userId ?? null })
+  return { ok: true }
+})
+export default app
+@@ app m-sailor-put-in-by-an-admin-whose-claims-are-parsed | client-derived-value, by hand
+@@ file package.json = fastify-jwt
+@@ file src/tables.ts = tables
+@@ file src/index.ts
+import Fastify from 'fastify'
+import { createHash, timingSafeEqual } from 'node:crypto'
+import jwt from 'jsonwebtoken'
+import { z } from 'zod'
+import { drizzle } from 'drizzle-orm/better-sqlite3'
+import { eq } from 'drizzle-orm'
+import * as t from './tables'
+const db = drizzle('boats.db')
+const claims = z.object({ sub: z.string(), role: z.enum(['ADMIN', 'SAILOR']), orgId: z.string() })
+const checked = (token) => new Promise((resolve, reject) => jwt.verify(token, process.env.JWT_SECRET!, { algorithms: ['HS256'] }, (err, decoded) => (err ? reject(err) : resolve(decoded))))
+const app = Fastify()
+const digest = (key) => createHash('sha256').update(key).digest()
+async function whoAsks(request, reply) {
+  const key = request.headers['x-api-key']
+  if (key && !request.headers.authorization) {
+    const rows = await db.select().from(t.crewKeys).where(eq(t.crewKeys.prefix, key.slice(0, 8)))
+    const row = rows.find((one) => timingSafeEqual(digest(key), Buffer.from(one.hash, 'hex')))
+    if (!row) throw new Error('No')
+    request.user = { sub: `key:${row.id}`, role: 'ADMIN', orgId: row.orgId }
+    return
+  }
+  const token = (request.headers.authorization ?? '').slice(7)
+  const payload = await checked(token)
+  if (!payload.role || !payload.org_id) throw new Error('No')
+  const told = claims.safeParse({ sub: payload.sub, role: payload.role, orgId: payload.org_id })
+  if (!told.success) throw new Error('No')
+  request.user = told.data
+}
+const only = (role) => async (request) => {
+  if (request.user.role !== role) throw new Error('No')
+}
+app.post('/sailors', { preValidation: [whoAsks] }, async (request) => {
+  await db.insert(t.sailors).values({ id: crypto.randomUUID(), orgId: request.user.orgId, name: request.body.name, userId: request.body.userId ?? null })
+  return { ok: true }
+})
+export default app
+@@ app m-boat-given-to-another-owner | client-derived-value, problem
+@@ file package.json = fastify-jwt
+@@ file src/tables.ts = tables
+@@ file src/index.ts
+import Fastify from 'fastify'
+import { createHash, timingSafeEqual } from 'node:crypto'
+import { createRemoteJWKSet, jwtVerify } from 'jose'
+import { drizzle } from 'drizzle-orm/better-sqlite3'
+import { eq } from 'drizzle-orm'
+import * as t from './tables'
+const db = drizzle('boats.db')
+const keys = createRemoteJWKSet(new URL('https://login.boats.example/jwks'))
+const app = Fastify()
+const digest = (key) => createHash('sha256').update(key).digest()
+async function whoAsks(request, reply) {
+  const key = request.headers['x-api-key']
+  if (key && !request.headers.authorization) {
+    const rows = await db.select().from(t.crewKeys).where(eq(t.crewKeys.prefix, key.slice(0, 8)))
+    const row = rows.find((one) => timingSafeEqual(digest(key), Buffer.from(one.hash, 'hex')))
+    if (!row) throw new Error('No')
+    request.user = { sub: `key:${row.id}`, role: 'ADMIN', orgId: row.orgId }
+    return
+  }
+  const token = (request.headers.authorization ?? '').slice(7)
+  const { payload } = await jwtVerify(token, keys)
+  if (!payload.role || !payload.org_id) throw new Error('No')
+  request.user = { sub: payload.sub, role: payload.role, orgId: payload.org_id }
+}
+const only = (role) => async (request) => {
+  if (request.user.role !== role) throw new Error('No')
+}
+app.post('/boats', { preValidation: [whoAsks] }, async (request) => {
+  await db.insert(t.links).values({ id: crypto.randomUUID(), orgId: request.user.orgId, ownerId: request.body.ownerId })
+  return { ok: true }
+})
+export default app
+@@ app m-sailor-put-in-and-a-role-taken | client-derived-value, problem
+@@ file package.json = fastify-jwt
+@@ file src/tables.ts = tables
+@@ file src/index.ts
+import Fastify from 'fastify'
+import { createHash, timingSafeEqual } from 'node:crypto'
+import { createRemoteJWKSet, jwtVerify } from 'jose'
+import { drizzle } from 'drizzle-orm/better-sqlite3'
+import { eq } from 'drizzle-orm'
+import * as t from './tables'
+const db = drizzle('boats.db')
+const keys = createRemoteJWKSet(new URL('https://login.boats.example/jwks'))
+const app = Fastify()
+const digest = (key) => createHash('sha256').update(key).digest()
+async function whoAsks(request, reply) {
+  const key = request.headers['x-api-key']
+  if (key && !request.headers.authorization) {
+    const rows = await db.select().from(t.crewKeys).where(eq(t.crewKeys.prefix, key.slice(0, 8)))
+    const row = rows.find((one) => timingSafeEqual(digest(key), Buffer.from(one.hash, 'hex')))
+    if (!row) throw new Error('No')
+    request.user = { sub: `key:${row.id}`, role: 'ADMIN', orgId: row.orgId }
+    return
+  }
+  const token = (request.headers.authorization ?? '').slice(7)
+  const { payload } = await jwtVerify(token, keys)
+  if (!payload.role || !payload.org_id) throw new Error('No')
+  request.user = { sub: payload.sub, role: payload.role, orgId: payload.org_id }
+}
+const only = (role) => async (request) => {
+  if (request.user.role !== role) throw new Error('No')
+}
+app.post('/sailors', { preValidation: [whoAsks] }, async (request) => {
+  await db.insert(t.sailors).values({ id: crypto.randomUUID(), orgId: request.user.orgId, name: request.body.name, userId: request.body.userId })
+  await db.insert(t.crewMembers).values({ id: crypto.randomUUID(), crewId: request.user.orgId, userId: request.user.sub, role: request.body.role })
+  return { ok: true }
+})
+export default app
+@@ app m-sailor-put-in-any-org | client-derived-value, problem
+@@ file package.json = fastify-jwt
+@@ file src/tables.ts = tables
+@@ file src/index.ts
+import Fastify from 'fastify'
+import { createHash, timingSafeEqual } from 'node:crypto'
+import { createRemoteJWKSet, jwtVerify } from 'jose'
+import { drizzle } from 'drizzle-orm/better-sqlite3'
+import { eq } from 'drizzle-orm'
+import * as t from './tables'
+const db = drizzle('boats.db')
+const keys = createRemoteJWKSet(new URL('https://login.boats.example/jwks'))
+const app = Fastify()
+const digest = (key) => createHash('sha256').update(key).digest()
+async function whoAsks(request, reply) {
+  const key = request.headers['x-api-key']
+  if (key && !request.headers.authorization) {
+    const rows = await db.select().from(t.crewKeys).where(eq(t.crewKeys.prefix, key.slice(0, 8)))
+    const row = rows.find((one) => timingSafeEqual(digest(key), Buffer.from(one.hash, 'hex')))
+    if (!row) throw new Error('No')
+    request.user = { sub: `key:${row.id}`, role: 'ADMIN', orgId: row.orgId }
+    return
+  }
+  const token = (request.headers.authorization ?? '').slice(7)
+  const { payload } = await jwtVerify(token, keys)
+  if (!payload.role || !payload.org_id) throw new Error('No')
+  request.user = { sub: payload.sub, role: payload.role, orgId: payload.org_id }
+}
+const only = (role) => async (request) => {
+  if (request.user.role !== role) throw new Error('No')
+}
+app.post('/sailors', { preValidation: [whoAsks] }, async (request) => {
+  await db.insert(t.sailors).values({ id: crypto.randomUUID(), orgId: request.body.orgId, name: request.body.name, userId: request.body.userId })
+  return { ok: true }
+})
+export default app
+@@ app s-visit-told-by-a-program | silent
+@@ file package.json = fastify-jwt
+@@ file src/tables.ts = tables
+@@ file src/index.ts
+import Fastify from 'fastify'
+import { createHash, timingSafeEqual } from 'node:crypto'
+import { createRemoteJWKSet, jwtVerify } from 'jose'
+import { drizzle } from 'drizzle-orm/better-sqlite3'
+import { eq } from 'drizzle-orm'
+import * as t from './tables'
+const db = drizzle('boats.db')
+const keys = createRemoteJWKSet(new URL('https://login.boats.example/jwks'))
+const app = Fastify()
+const digest = (key) => createHash('sha256').update(key).digest()
+async function whoAsks(request, reply) {
+  const key = request.headers['x-api-key']
+  if (key && !request.headers.authorization) {
+    const rows = await db.select().from(t.crewKeys).where(eq(t.crewKeys.prefix, key.slice(0, 8)))
+    const row = rows.find((one) => timingSafeEqual(digest(key), Buffer.from(one.hash, 'hex')))
+    if (!row) throw new Error('No')
+    request.user = { sub: `key:${row.id}`, role: 'ADMIN', orgId: row.orgId }
+    return
+  }
+  const token = (request.headers.authorization ?? '').slice(7)
+  const { payload } = await jwtVerify(token, keys)
+  if (!payload.role || !payload.org_id) throw new Error('No')
+  request.user = { sub: payload.sub, role: payload.role, orgId: payload.org_id }
+}
+const only = (role) => async (request) => {
+  if (request.user.role !== role) throw new Error('No')
+}
+app.post('/visits', async (request) => {
+  const key = request.headers['x-api-key'] ?? ''
+  const [row] = await db.select().from(t.crewKeys).where(eq(t.crewKeys.hash, digest(key).toString('hex')))
+  if (!row) throw new Error('No')
+  await db.insert(t.visits).values({ id: crypto.randomUUID(), siteId: row.siteId, userId: request.body.userId })
+  return { ok: true }
+})
+export default app
+@@ app m-visit-told-by-a-program | client-derived-value
+@@ file package.json = fastify-jwt
+@@ file src/tables.ts = tables
+@@ file src/index.ts
+import Fastify from 'fastify'
+import { createHash, timingSafeEqual } from 'node:crypto'
+import { createRemoteJWKSet, jwtVerify } from 'jose'
+import { drizzle } from 'drizzle-orm/better-sqlite3'
+import { eq } from 'drizzle-orm'
+import * as t from './tables'
+const db = drizzle('boats.db')
+const keys = createRemoteJWKSet(new URL('https://login.boats.example/jwks'))
+const app = Fastify()
+const digest = (key) => createHash('sha256').update(key).digest()
+async function whoAsks(request, reply) {
+  const key = request.headers['x-api-key']
+  if (key && !request.headers.authorization) {
+    const rows = await db.select().from(t.crewKeys).where(eq(t.crewKeys.prefix, key.slice(0, 8)))
+    const row = rows.find((one) => timingSafeEqual(digest(key), Buffer.from(one.hash, 'hex')))
+    if (!row) throw new Error('No')
+    request.user = { sub: `key:${row.id}`, role: 'ADMIN', orgId: row.orgId }
+    return
+  }
+  const token = (request.headers.authorization ?? '').slice(7)
+  const { payload } = await jwtVerify(token, keys)
+  if (!payload.role || !payload.org_id) throw new Error('No')
+  request.user = { sub: payload.sub, role: payload.role, orgId: payload.org_id }
+}
+const only = (role) => async (request) => {
+  if (request.user.role !== role) throw new Error('No')
+}
+app.post('/visits', async (request) => {
+  const key = request.headers['x-api-key'] ?? ''
+  const [row] = await db.select().from(t.crewKeys).where(eq(t.crewKeys.hash, digest(key).toString('hex')))
+  if (!row) throw new Error('No')
+  await db.insert(t.visits).values({ id: crypto.randomUUID(), userId: request.body.userId, page: request.body.page })
+  return { ok: true }
 })
 export default app
 @@ shared hono-stripe

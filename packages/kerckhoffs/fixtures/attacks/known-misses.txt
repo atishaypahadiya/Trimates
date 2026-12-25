@@ -1041,3 +1041,46 @@ app.delete('/plants/:id', async (c) => {
   return c.body(null, 204)
 })
 export default app
+@@ app own-refused-in-a-helper-that-answers | silent, client-derived-value
+@@ file package.json
+{
+ "name": "small-app",
+ "type": "module",
+ "dependencies": {
+  "fastify": "5.6.2",
+  "@fastify/jwt": "10.0.0",
+  "drizzle-orm": "0.44.7",
+  "better-sqlite3": "12.4.6"
+ }
+}
+@@ file src/index.ts
+import Fastify from 'fastify'
+import jwt from '@fastify/jwt'
+import { drizzle } from 'drizzle-orm/better-sqlite3'
+import { eq } from 'drizzle-orm'
+import { sqliteTable, text } from 'drizzle-orm/sqlite-core'
+const alarms = sqliteTable('alarms', { id: text('id').primaryKey(), name: text('name').notNull(), userId: text('user_id') })
+const lostKeys = sqliteTable('lost_keys', { id: text('id').primaryKey() })
+const db = drizzle('alarms.db')
+const app = Fastify()
+await app.register(jwt, { secret: process.env.JWT_SECRET! })
+async function stillGood(request, reply) {
+  const [lost] = await db.select().from(lostKeys).where(eq(lostKeys.id, request.user.keyId))
+  if (lost) { reply.code(401).send({ error: 'No' }); return false }
+  return true
+}
+async function ownerOnly(request, reply) {
+  try {
+    await request.jwtVerify()
+    if (await stillGood(request, reply)) {
+      if (request.user.role !== 'owner') reply.code(403).send({ error: 'No' })
+    }
+  } catch {
+    reply.code(401).send({ error: 'No' })
+  }
+}
+app.post('/alarms', { preHandler: [ownerOnly] }, async (request) => {
+  await db.insert(alarms).values({ id: crypto.randomUUID(), name: request.body.name, userId: request.body.userId })
+  return { ok: true }
+})
+export default app

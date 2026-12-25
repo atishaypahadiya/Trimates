@@ -343,7 +343,7 @@ keepEither('admin', (f) => { const a = f.is === 'admin' || adminAt([f]); return 
 const ASKS_LEAVE = /^(?:can(?:not)?|may|is_?(?:allowed|permitted|granted)|(?:has|check|verify|require|assert|ensure)_?(?:\w*(?:perm(?:ission)?|role|scope|privilege|capabilit)\w*|access))$/i;
 const LEAVE = /perm(?:ission)?s?$|^(?:\w+_)?roles?$|Roles?$|privilege|capabilit/i;
 const ORDINARY_ROLE = /^(?:users?|members?|customers?|viewers?|guests?|students?|clients?|basic|free|readers?|subscribers?|players?|patients?|buyers?|authenticated|anonymous|employees?|)$/i;
-const holdsCaller = seeks(isCaller, opens, true);
+export const holdsCaller = seeks(isCaller, opens, true);
 const whose = (v) => proof(v) === 'yes' || !!holdsCaller(v);
 const keptLeave = seeks((w) => w.k === 'x' && !w.src && !w.call && LEAVE.test(w.name ?? '') && whose(w), (w) => opens(w) || !!w.call && !!dataOp(w));
 function leave(f) {
@@ -406,12 +406,15 @@ export function callerOf(facts) {
 // note.shareToken === query.token, compare(password, user.hash): a secret that
 // was sent, held against the one kept in a row. isRow(call) says which row.
 const HOLDS = /compare|verify|equal|match|^(?:findIndex|some|includes|has|find|indexOf)$/i;
+// Who somebody is, held against the row's owner, says whose the row is and not
+// that a secret of its own was shown.
+const givesSecret = (v) => !isCaller(v) && !!find(v, (w) => !!w.src && !w.verified && credential(w), (w) => !w.src && isCaller(w));
 export const provedFor = (facts, isRow) => [...facts].some((f) => (f.is === 'auth' && f.ways ? f.ways.every((w) => w.fact && provedFor([w.fact], isRow)) : (f.t || !!found(f)) && !f.is && !!authFrom(f) && (found(f) ? [found(f)] : f.eq ?? [f.v]).some((v) => {
   const row = (q) => find(q, (w) => !w.call && !!w.recv && chain(w.recv).some((l) => l.v.call && !!dataOp(l.v) && !dataOp(l.v).write && isRow(l.v)), () => false);
-  if (f.eq) return !!row(v);
+  if (f.eq && !found(f)) return !!row(v) && f.eq.some((q) => q !== v && givesSecret(q));
   const by = find(v, (w) => !!w.call && HOLDS.test(w.name ?? '') && !dataOp(w), () => false);
   // verifyAuthenticationResponse() answers { verified: false } as well.
-  return !!by && !(by === v && /^verify\w*Response$/.test(by.name)) && !!row({ k: 'arr', items: [...by.args ?? [], ...(by.recv ? [by.recv] : [])] });
+  return !!by && !(by === v && /^verify\w*Response$/.test(by.name)) && (authFrom(f).kind === 'secret' || (by.args ?? []).some(givesSecret)) && !!row({ k: 'arr', items: [...by.args ?? [], ...(by.recv ? [by.recv] : [])] });
 })));
 
 const AUTHISH = /auth|session|user|login|signed|guard|protect|require|verify|token|jwt|permission|role|access|admin|identity|principal|credential/i;

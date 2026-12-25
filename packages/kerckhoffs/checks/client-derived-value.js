@@ -21,7 +21,7 @@ import { closing, isName, isPunct, flat } from '../lib/js.js';
 import { bodyIn } from '../lib/body.js';
 import { perFile } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
-import { judgeApps, dataOp, unpushed, signedBy, signedOver, saysSigned, writes as rowsWritten, operations, adminAt, callerOf, provedFor, filters, leaveAt, barredAt, isCaller, opaque, place, find } from '../lib/app/judge.js';
+import { judgeApps, dataOp, unpushed, signedBy, signedOver, saysSigned, writes as rowsWritten, operations, adminAt, authsIn, callerOf, provedFor, filters, leaveAt, barredAt, isCaller, opaque, place, find } from '../lib/app/judge.js';
 import { schemaOf } from '../lib/app/schema.js';
 import { alts, chain, isStr, keepEither, settled } from '../lib/app/values.js';
 import { specOf } from '../lib/app/known.js';
@@ -208,6 +208,18 @@ function mayGrant(facts, schema) {
 const leftOut = (f) => { const v = f.eq ? f.t && f.eq.some((q) => q.k === 'c' && (q.v === undefined || q.v === null)) && f.eq.find((q) => q.src) : !f.t && f.v; return v && ['body', 'query'].includes(v.src?.in) && v.src.path.length && named(v.src.path.at(-1)) ? v : null; };
 keepEither('left', (f) => (f.is === 'left' ? { key: f.key, fact: f } : leftOut(f) ? { key: f.key, fact: f, field: leftOut(f) } : adminAt([f]) || runsIt([f]) ? { key: f.key, fact: f } : null));
 const onlyTheirs = (f, v) => f.is === 'left' ? f.ways.every((w) => (w.field ? sameSent(w.field, v) : onlyTheirs(w.fact, v))) : adminAt([f]) || runsIt([f]);
+// A program with a key of its own, on one way in, and an administrator on the
+// other; or a program alone, that writes what is its project's.
+const keyed = (f) => !f.is && authsIn([f]).some((a) => !!a.by && !!find(a.by, (w) => w.src?.in === 'header' && /key/i.test(w.src.path[0] ?? ''), () => false));
+keepEither('staff', (f) => (f.is === 'staff' || adminAt([f]) || runsIt([f]) ? { key: f.key, fact: f } : keyed(f) ? { key: f.key, fact: f, machine: true } : null));
+const isStaff = (f) => f.is === 'staff' && f.ways.some((w) => !w.machine) && f.ways.every((w) => w.machine || w.fact.is !== 'staff' || isStaff(w.fact));
+function byKey(facts, sent, op) {
+  if (!sent.every(({ field }) => OWNERS.test(field) || ROLES.test(field))) return null;
+  if ([...facts].some(isStaff)) return 'a caller with a key gets here beside the administrators, and what such a key may do could not be told';
+  const by = authsIn(facts);
+  const own = op?.rows.some((v) => { const o = settled(v); return o.k === 'obj' && [...o.props].some(([k, w]) => /\w(?:_id|Id)$/.test(k) && !OWNERS.test(k) && !!find(w, isCaller)); });
+  return own && by.length && facts.some(keyed) && sent.every(({ field }) => OWNERS.test(field)) && by.every((a) => !!a.by && !!find(a.by, (w) => w.src?.in === 'header' && /key/i.test(w.src.path[0] ?? ''), () => false)) ? 'the caller is a program known by its key, and whose users it may name could not be told' : null;
+}
 const sameSent = (a, b) => a === b || !!a.src && a.src.in === b.src?.in && a.src.path.join('.') === b.src.path.join('.');
 const OWNED_BY = /^(?:(?:owner|user|account|author|member|customer|created_?by|assignee)(?:_?id)?|uid)$/i;
 // The role of the caller, or of their place in a team, held to be one that
@@ -215,13 +227,19 @@ const OWNED_BY = /^(?:(?:owner|user|account|author|member|customer|created_?by|a
 const RUNS = /^(?:(?:super|org|team|workspace)?_?(?:admin(?:istrator)?|owner))$/i;
 const runs = (q) => RUNS.test(isStr(q) ? q.v : q.k === 'c' ? q.member ?? '' : q.k === 'x' && !q.call && !q.src && q.recv ? q.name ?? '' : '');
 function runsIt(facts) {
-  const me = callerOf(facts);
-  const role = (q) => alts(settled(q)).filter((a) => a.v.k !== 'c').every(({ v }) => v.k === 'x' && !v.src && /role/i.test(v.name ?? '') && !!find(v, me, () => false)) && settled(q).k !== 'c';
+  let me = null;
+  const role = (q) => alts(settled(q)).filter((a) => a.v.k !== 'c').every(({ v }) => v.k === 'x' && !v.src && /role/i.test(v.name ?? '') && !!find(v, me ??= callerOf(facts), () => false)) && settled(q).k !== 'c';
   const one = (f) => (f.is === 'left' ? f.ways.every((w) => !w.field && one(w.fact)) : !!f.t && !f.is && (f.eq ? f.eq.some(runs) && f.eq.some((q) => !runs(q) && role(q)) : ['includes', 'has'].includes(f.v?.name) && f.v.recv?.k === 'arr' && f.v.recv.items.length > 0 && f.v.recv.items.every(runs) && (f.v.args ?? []).some(role)));
   return ownerAt(facts) || [...facts].some(one);
 }
 const ownerAt = (facts) => [...facts].some((f) => f.eq && f.t && f.eq.some((q) => isStr(q) && /^owner$/i.test(q.v)) && f.eq.some((q) => /role/i.test(q.name ?? '') && !!find(q, isCaller, () => false)));
+// { orgId: me.orgId, userId: body.userId }: a colleague put on a rota. An
+// ownerId or authorId says that they did it.
+const COLLEAGUE = /^(?:user|member|account|customer)_?id$/i;
+const inTheirOrg = (row) => { const o = settled(row); return o.k === 'obj' && [...o.props].some(([k, w]) => /(?:org|organi[sz]ation|team|tenant|workspace|company)_?id$/i.test(k) && !!find(w, isCaller) && !find(w, (q) => ['body', 'query', 'param'].includes(q.src?.in) && !q.verified)); };
+const WITHIN = 'the row stays in an organization of the caller\'s, and whether its members may name one another could not be told';
 function judge(r, report, unknown) {
+  let unsure = null;
   for (const { e, op } of operations(r.trace)) {
     const pays = !op && (/^(?:create|update|confirm|capture)$/.test(e.v.name ?? '') && (PAYING.test(chain(e.v).map((l) => l.name).join('.')) || PROVIDER.test(specOf(e.v) ?? ''))
       || /^create(?:Checkout|Payment|Order|Charge|Session)\w*$/.test(e.v.name ?? '') && PROVIDER.test(specOf(e.v) ?? '')
@@ -241,11 +259,17 @@ function judge(r, report, unknown) {
     if (says) { unknown(`whether ${says.v.name}() checks a signature over the body could not be told`); continue; }
     const asks = leaveAt(e.facts) ?? barredAt(r.trace, e.facts, r.trace.events.indexOf(e));
     if (asks) { unknown(asks); continue; }
+    const machine = byKey(e.facts, found, op);
+    if (machine) { unknown(machine); continue; }
     const fields = [...new Set(found.map((v) => v.field))];
     const [{ v }] = found;
-    report(r, fields, [place(e), ...(v.file && (v.line !== e.line || v.file !== e.file) ? [place(v)] : [])]);
+    const locations = [place(e), ...(v.file && (v.line !== e.line || v.file !== e.file) ? [place(v)] : [])];
+    // A certain one further on goes before it.
+    if (op && fields.every((q) => COLLEAGUE.test(q)) && ((rows) => rows.length > 0 && rows.every(inTheirOrg))(op.rows.filter((q) => settled(q).k === 'obj'))) { unsure ??= [fields, locations]; continue; }
+    report(r, fields, locations);
     return { found: true, judged: true };
   }
+  if (unsure) { report(r, ...unsure, WITHIN); return { found: true, judged: true }; }
   return { found: false, judged: rowsWritten(r.trace).length > 0 };
 }
 const words = (list) => { const out = []; for (const v of list) find(v, (w) => { if (isStr(w)) out.push(w.v); return false; }); return out.join(' '); };
@@ -255,7 +279,7 @@ export function run(root) {
   const notes = [];
   const gaps = [];
   let judged = 0;
-  const report = (r, fields, locations) => {
+  const report = (r, fields, locations, doubt = null) => {
     const kinds = [...new Set(fields.map(KIND))];
     findings.push(weigh(r.framework, finding({
       specialist: 'kerckhoffs',
@@ -274,7 +298,7 @@ export function run(root) {
         top10: ['A06:2025', 'A01:2025'],
         fix: { kind: 'guided', locations, note: 'Stop reading the value from the request. Compute it on the server: look prices up by product id and add them up, take the owner from the session, keep roles in your own table, and mark orders paid only from the payment provider\'s verified webhook. A value the client sends for these may be compared and rejected, never used.' },
       }, r.file),
-    })));
+    }), doubt));
   };
   for (const file of jsFiles(root)) perFile(gaps, file, () => {
     const read = readJs(root, file, notes);

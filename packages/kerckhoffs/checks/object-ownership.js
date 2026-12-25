@@ -32,9 +32,9 @@ import { jsFiles, readJs, routesIn, middlewareOf, authenticatedAt, guardAt } fro
 import { closing, isName, isPunct, flat, dottedFrom } from '../lib/js.js';
 import { perFile, decode } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
-import { always, signedBy, signedOver, placed, judgeApps, accesses, authAt, authsIn, callerOf, provedFor, adminAt, leaveAt, barredAt, isCaller, credential, dataOp, answers, found, opaque, place, find, filters, opens, isOpen } from '../lib/app/judge.js';
+import { always, signedBy, signedOver, placed, judgeApps, accesses, authAt, authsIn, callerOf, provedFor, adminAt, leaveAt, barredAt, isCaller, holdsCaller, credential, dataOp, answers, found, opaque, place, find, filters, opens, isOpen } from '../lib/app/judge.js';
 import { specOf } from '../lib/app/known.js';
-import { UNDEF, alts, chain, isStr, keepEither, reaches, settled, shape, within } from '../lib/app/values.js';
+import { UNDEF, alts, chain, isStr, keepEither, reaches, seeks, settled, shape, within } from '../lib/app/values.js';
 import { apps } from '../lib/app/index.js';
 import { checked } from '../lib/extension.js';
 import { weigh } from '../lib/app/weigh.js';
@@ -198,7 +198,7 @@ function ownedTables(root) {
   const namesThem = (v) => !!find(v, (w) => isCaller(w) && !kept(w), kept);
   // Shown whole to whoever is signed in.
   out.listed = new Map();
-  for (const r of apps(root).routes) if (r.method === 'GET') for (const { e, op } of accesses(r.trace)) {
+  for (const r of apps(root).routes) if (r.method === 'GET' && !/[:{]/.test(r.path ?? '')) for (const { e, op } of accesses(r.trace)) {
     if (op.write || !op.table || PEOPLE.test(op.table) || out.listed.has(op.table) || !(op.sql ? !/\blimit\s+1\b/i.test(op.sql) : /^(?:findMany|findAll|find|select|all|getMany|toArray|from)$/.test(op.call) || op.links.some((l) => /^(?:findMany|findAll|select|toArray)$/.test(l.name ?? '')))) continue;
     const asks = filters(op);
     if (asked(op).some(callerIn) || !op.sql && asks.some(callerIn) || asks.some((v) => requestId(v) || find(v, (w) => !isTable(w) && (HELD_BACK.test(w.name ?? '') || w.k === 'obj' && [...w.props.keys()].some((k) => HELD_BACK.test(k))), isTable)) || op.sql && /\bwhere\b/i.test(op.sql) && HELD_BACK.test(op.sql.slice(op.sql.search(/\bwhere\b/i)))) continue;
@@ -551,11 +551,12 @@ const ownerRole = (facts) => [...facts].some((f) => f.t && (f.eq ? f.eq.some((v)
 // Where the caller was looked up before the ways parted, that they are known
 // either way says nothing: only what ties them to something the request names,
 // or makes them an administrator, is worth keeping of each.
+const holdsAsked = seeks((w) => ['param', 'body', 'query'].includes(w.src?.in) && !w.verified, opens, true);
 keepEither('tied', (f) => {
   if (f.is === 'tied') return f;
   if (f.is && f.is !== 'admin') return null;
   const sides = (f.eq ?? [f.v]).filter(Boolean);
-  return overAll(f) || f.t && !!sides.length && sides.some((v) => find(v, isCaller)) && sides.some((v) => find(v, (w) => ['param', 'body', 'query'].includes(w.src?.in) && !w.verified)) ? { key: f.key, fact: f } : isOpen(f) ? { key: f.key, fact: f, open: true, empty: true } : null;
+  return overAll(f) || f.t && !!sides.length && sides.some(holdsCaller) && sides.some(holdsAsked) ? { key: f.key, fact: f } : isOpen(f) ? { key: f.key, fact: f, open: true, empty: true } : null;
 });
 // The row a value was read from.
 const rowOf = (w) => { if (w.k !== 'x' || w.call) return null; for (let at = w.recv; at; at = at.recv) { const op = at.call && dataOp(at); if (op) return op.write ? null : at; } return null; };
@@ -590,6 +591,8 @@ function bySecret(op, id, facts) {
   const holds = asSecret(op.table, facts, !op.links.some((l) => LEAVES_OUT.test(specOf(l.v) ?? '')));
   return holds(id) || asked(op).some((v) => scopes(v, (w) => holds(w) && !partOf(id, w), id));
 }
+// The row as it stands, and not a name or a picture out of it.
+const handsOver = (body, record, depth = 0) => !!body && depth < 6 && alts(settled(body)).some(({ v }) => v === record || v.k === 'x' && !v.call && /^\d+$/.test(v.name ?? '') && v.recv === record || v.k === 'obj' && [...v.props.values(), ...v.spread].some((w) => handsOver(w, record, depth + 1)) || v.k === 'arr' && v.items.some((w) => handsOver(w, record, depth + 1)));
 // Whoever is followed or blocked is somebody else.
 const FOLLOWS = /follow|friend|block|mute/i;
 // One more like, beside the row that says whose it is.
@@ -673,11 +676,12 @@ function judge(r, unknown, columnsOf, owned) {
       // Read, then compared before it is answered with.
       if (!out.length || out.every((a) => shown(a.v.body, e.v, less(a.facts), about, allowedAt(a.facts)) || id.src && allTheirs(a.facts, id, op.table, op))) continue;
     }
-    if (!op.write && people && all.some((q) => q.op.write && [...q.op.rows, ...filters(q.op)].some(callerIn) && [...q.op.rows, ...filters(q.op)].some((v) => find(v, (w) => FOLLOWS.test(q.op.table ?? '') && sameField(w, id) || readFrom(w, e.v) && w !== e.v)) && (FOLLOWS.test(q.op.table ?? '') || q.op.rows.some((v) => settled(v).k === 'obj' && [...settled(v).props.keys()].some((k) => FOLLOWS.test(k)))))) continue;
+    if (!op.write && people && !out.some((a) => handsOver(a.v.body, e.v)) && all.some((q) => q.op.write && [...q.op.rows, ...filters(q.op)].some(callerIn) && [...q.op.rows, ...filters(q.op)].some((v) => find(v, (w) => FOLLOWS.test(q.op.table ?? '') && sameField(w, id) || readFrom(w, e.v) && w !== e.v)) && (FOLLOWS.test(q.op.table ?? '') || q.op.rows.some((v) => settled(v).k === 'obj' && [...settled(v).props.keys()].some((k) => FOLLOWS.test(k)))))) continue;
     // isAdmin(c), whose code was not found: it was asked, and let them by.
     const lost = [...e.facts].map((f) => f.t && f.v).find((v) => v?.call && (v.missing || !v.recv && !v.pure && !specOf(v)) && (v.args ?? []).some((a) => opens(a) || find(a, (w) => isCaller(w) || about(w))));
     if (lost) { unknown(`what ${lost.name ?? 'a call'}() checks could not be followed`); continue; }
-    if (!op.write && owned.listed.has(op.table)) { unknown(`${owned.listed.get(op.table)} shows every signed-in caller the rows of ${op.table}, and whether any of them is one user's alone could not be told`); continue; }
+    // Where another route keeps to the caller's own, the open list is as likely the mistake.
+    if (!op.write && owned.listed.has(op.table) && !owned.asked.has(op.table)) { unknown(`${owned.listed.get(op.table)} shows every signed-in caller the rows of ${op.table}, and whether any of them is one user's alone could not be told`); continue; }
     // Asked of something that was given both, whose code is not read.
     const put = [...e.facts].flatMap((f) => f.eq ?? [f.v]).find((v) => v && find(v, (w) => past(w) && !LIMITS.test(chain(w).map((l) => l.name ?? '').join(' ')) && w !== e.v && !accesses(r.trace).some((q) => q.e.v === w) && [...(w.args ?? []), w.recv].some((a) => a && find(a, about))));
     if (put) { unknown(`whether ${chain(put).map((l) => l.name).findLast((n) => n && !/^\d+$/.test(n)) ?? 'a call'}() asks if the record is the caller's could not be told`); continue; }

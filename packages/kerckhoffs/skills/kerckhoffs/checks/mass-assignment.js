@@ -81,6 +81,8 @@ const keysSeen = (v, facts) => [...facts].some((f) => (f.eq ?? [f.v]).some((q) =
 function fromKeys(s, facts) {
   const [key, w] = s.deps;
   const from = w && (find(w, isWhole, opaque) ?? find(key, isWhole, opaque));
+  // for (const key of Object.keys(parsed)): only what its schema names.
+  if (from && (from.schema && !lets(from.schema) || [...facts, ...s.facts ?? []].some((f) => f.is === 'kept' && f.of === from && !lets(f.schema)))) return null;
   return from && !listedKey(key, [...facts, ...s.facts ?? []]) ? { hit: true, path: [] } : null;
 }
 // Rows a Prisma write keeps inside a row.
