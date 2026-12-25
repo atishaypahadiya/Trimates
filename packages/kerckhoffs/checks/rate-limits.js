@@ -14,6 +14,9 @@
 //   costly-unlimited       LIM-04  a route that sends email or SMS, or
 //                                  calls a paid AI API, with no limiter
 //                                  (authentication and admin routes aside)
+//                                  and, on Hono and Fastify, one that
+//                                  runs a model on the project's own server
+//                                  for a caller who is not signed in
 // A route handler calling a managed auth service (Supabase auth's
 // signInWithPassword, signUp, signInWithOtp, resetPasswordForEmail,
 // verifyOtp) is limited by that service: noted, not reported (LIM-01 asks
@@ -31,7 +34,7 @@ import { finding, fingerprint } from '../core/finding.js';
 import { judgeApps, dataOp, signedBy, operations, refusals, limitedAt, limiterCalls, authAt, adminAt, answers, handsOver, onCloudflare, setByHost, accesses, filters, opaque, CARRIES, endpointOf, place, find, factsIn, hasInput, opens, random, isCaller, authsIn, proof } from '../lib/app/judge.js';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { alts, chain, con, settled, isStr, shape, meetAll, reaches, unfold, SIGN_IN } from '../lib/app/values.js';
+import { alts, chain, con, settled, isStr, shape, meetAll, reaches, SIGN_IN } from '../lib/app/values.js';
 import { apps, otherRouter } from '../lib/app/index.js';
 import { specOf } from '../lib/app/known.js';
 import { checked } from '../lib/extension.js';
@@ -151,7 +154,6 @@ function runsOwnModel(v) {
   }
   return null;
 }
-export const _moves = (...a) => moves(...a);
 export function costs(v) { return runsOwnModel(v) ?? pays(v); }
 function pays(v) {
   if (v.made || dataOp(v)) return null;
@@ -255,7 +257,7 @@ function startsElsewhere(r) {
     if (w.src.in === 'body' && !w.src.path.length || w.missing) whole = true;
     else if (['body', 'query'].includes(w.src.in)) { read = true; asks ||= IDENTIFIES.test(name ?? ''); } else if (w.src.in === 'cookie' || w.src.in === 'header' && !SENDS_IT.test(name ?? '')) asks = true;
     return false;
-  }, () => false);
+  }, (w) => !!w.src?.valid || !!w.call && SCHEMAS.test(specOf(w) ?? ''));
   for (const e of trace.events) {
     if (e.type === 'call' && SCHEMAS.test(specOf(e.v) ?? '')) {
       // What a schema lets through is all there is to read.
@@ -376,8 +378,18 @@ function sentOnce(root, r, e, i) {
       if (from.some((q) => (q.t ? q.word !== m.to : q.word === m.to)) && (holds(w.facts, e.facts) || holds(e.facts, w.facts))) once.push({ op, m: { ...m, from: from.filter((q) => q.t).map((q) => q.word), not: m.to } });
     }
   }
-  // Nor may another route put it back, or whatever the caller says.
-  return once.some(({ op, m }) => !apps(root).routes.some((q) => accesses(q.trace).some(({ op: o }) => o.write && o.table === op.table && (o === op ? [] : moves(o)).some((n) => n.column === m.column && (n.to === undefined ? !(n.v?.k === 'x' && n.v.name === m.column && !n.v.src) : n.to !== m.to && (m.from?.length ? m.from.includes(n.to) : true))))));
+  // Nor may other routes put it back, in one step or in several, or to whatever
+  // the caller says.
+  return once.some(({ op, m }) => {
+    const others = apps(root).routes.flatMap((q) => accesses(q.trace).filter(({ op: o }) => o.write && o.table === op.table && o !== op).flatMap(({ op: o }) => moves(o))).filter((n) => n.column === m.column && !(n.to === undefined && n.v?.k === 'x' && n.v.name === m.column && !n.v.src));
+    const at = new Set([m.to]);
+    for (const state of at) for (const n of others) {
+      if (n.from ? !n.from.includes(state) : n.not === state) continue;
+      if (n.to === undefined || (m.from?.length ? m.from.includes(n.to) : n.to !== m.to)) return false;
+      at.add(n.to);
+    }
+    return true;
+  });
 }
 
 function judgeRoutes(root, push, notes, openAuth, unused) {
@@ -394,7 +406,7 @@ function judgeRoutes(root, push, notes, openAuth, unused) {
   const ofOne = (r) => { if (ofThing(r)) return true; const m = r.path.match(/^(.*)\/[:*]([^/]*)\/(?:refresh|token|verify|sessions?)$/i); return !!m && !/auth|otp|2fa|mfa|log-?in|sign-?(?:in|up)|password|challenge|verif|magic/i.test(m[1]) && !/tenant|provider|version|locale|realm|lang|org|workspace/i.test(m[2]); };
   // /checkout/session opens a payment, /chat/sessions a conversation.
   const opensOther = (r) => /\/sessions?$/i.test(r.path) && !/^(?:\/(?:api|v\d+|auth|users?|account|admin|login|me|rest))*\/sessions?$/i.test(r.path);
-  const MORE = /\/(?:two-?factor|create-?account|passwordless|passcode|one-time-(?:code|password)|recover(?:y|-account)?)(?:\/(?:verify|confirm|login|check))?$/i;
+  const MORE = /\/(?:two-?factor|create-?account|passwordless|passcode|one-time-(?:code|password)|recover(?:y|-account)?)(?:\/(?:verify|confirm|login|check))?$|\/(?:2fa|mfa|totp|two-?factor(?:-auth\w*)?)\/(?:disable|turn-?off|remove|(?:view-?)?(?:recovery|backup)-?codes)$/i;
   // /push/register keeps a device, /webhooks/register an address.
   // POST /oauth/register makes a client known, and asks for no secret.
   const things = (r) => /\/(?:oauth2?|oidc|connect|clients?)\/register$/i.test(r.path) || /\/(?:push|devices?|webhooks?|events?|domains?|services?|notifications?|endpoints?|classes|courses|webinars?|meetups?|tournaments?)(?:\/[:*][^/]*)?\/register$/i.test(r.path);
@@ -413,12 +425,17 @@ function judgeRoutes(root, push, notes, openAuth, unused) {
     const all = operations(r.trace);
     // Answered 501, or 410, whatever is sent: nobody signs in here.
     if (!all.length && !r.trace.opaque && !r.trace.spent && !answers(r.trace).length && r.trace.events.some((e) => e.own && e.type === 'respond' && [410, 501].includes(e.v.status?.v))) return false;
+    // The same words for everyone, whatever is sent.
+    const does = r.trace.events.filter((e) => e.own || e.mine);
+    if (!r.trace.opaque && !r.trace.spent && does.length && !guesses(r.trace) && does.every((e) => e.type === 'respond' && e.v.k !== 'x' && !find(e.v.body ?? e.v, (w) => w.k === 'x', () => false))) return false;
     // What a limit has to stand before: the comparison, or else the write.
     // A password looked at in the route's own hook comes before what follows it.
     const own = all.filter(({ e }) => e.own || e.mine);
     const work = own.find(({ e }) => (/^(?:compare|compareSync|verify\w*|timingSafeEqual)$/.test(e.v.name ?? '') || /^check(?:Delta)?$/.test(e.v.name ?? '') && (e.v.args ?? []).some(isTyped)) && !/captcha|turnstile/i.test(specOf(e.v) ?? '')) ?? own.find(({ op }) => op?.write && !/attempt|limit/i.test(op.table ?? '') && !strikes(op) && !/\bset\b[^;]*attempts?\w*\s*=\s*\w*attempts?\w*\s*\+/i.test(op.sql ?? '')) ?? own.findLast(({ e, op }) => op || CREDENTIAL_WORK.test(e.v.name ?? ''));
     const managed = all.find(({ e, op }) => !op && (SIGN_IN.test(specOf(e.v) ?? '') || /cognito/.test(specOf(e.v) ?? '')) && !/firestore|storage|database|messaging/.test(specOf(e.v)) && !chain(e.v).some((l) => l.name === 'api'));
-    const facts = work?.e.facts ?? meetAll(answers(r.trace).map((e) => e.facts));
+    // A script of the owner's own shows a secret and is let by the limiter.
+    const open = work ? [] : answers(r.trace).filter((e) => ((a) => !(a.ok && a.kind === 'secret'))(authAt(r.trace, e.facts)));
+    const facts = work?.e.facts ?? meetAll((open.length ? open : answers(r.trace)).map((e) => e.facts));
     const limit = limitedAt(r.trace, facts, work?.i, 'bad');
     // Two ways in, and only one of them counted.
     const other = limit.ok && own.length && answers(r.trace).find((e) => e.own && !(e.v.status?.k === 'c' && e.v.status.v >= 400) && [...e.facts].some((f) => f.t && isGuess(f)) && ((l) => !l.ok && !l.maybe)(limitedAt(r.trace, e.facts, r.trace.events.indexOf(e), 'bad')));
@@ -435,6 +452,7 @@ function judgeRoutes(root, push, notes, openAuth, unused) {
     const known = authAt(r.trace, before);
     // POST /login behind basicAuth: the password is in the header.
     if (known.ok && !((named(r) || MORE.test(r.path)) && (guesses(r.trace) || all.some(({ e }) => /^(?:compare|compareSync|verify\w*|\w*Verify)$/.test(e.v.name ?? '') && (e.v.args ?? []).some((a) => find(a, (w) => w.src?.in === 'header' && w.src.path[0] === 'authorization')) && (e.v.args ?? []).some((a) => find(a, (w) => !!dataOp(w), () => false)))))) return false;
+    if (!work && !answers(r.trace).length && !r.trace.events.some((e) => e.own && e.type !== 'throw')) { unknown('what its handler does was not reached'); return false; }
     const project = projectAt(r.file);
     if (!openAuth.has(project)) openAuth.set(project, []);
     openAuth.get(project).push({ r, file: r.file });
@@ -450,8 +468,6 @@ function judgeRoutes(root, push, notes, openAuth, unused) {
       if (c.own && who.maybe) { unknown(who.maybe); continue; }
       // A sign-in is judged as one; another server holds a secret of its own.
       if (isAuth(r) && !who.ok && !limitedAt(r.trace, e.facts, i, 'bad').ok && !(lent.get(r) > i) || [...e.facts].some(signedBy) || who.ok && (who.kind === 'secret' || /^(?:stripe|svix|standardwebhooks|@octokit\/webhooks|twilio)/.test(specOf(who.by ?? {}) ?? ''))) continue;
-      // Only the owner's own people get past Cloudflare Access.
-      if (who.ok && [...unfold(e.facts)].some((f) => (f.eq ?? [f.v]).some((q) => q && find(q, (w) => w.src?.in === 'header' && /^cf-access-/.test(w.src.path[0] ?? ''), () => false)))) continue;
       const limit = limitedAt(r.trace, e.facts, i, 'good');
       if (limit.ok || !c.own && who.ok && sentOnce(root, r, e, i)) continue;
       if (limit.maybe) { unknown(limit.maybe); continue; }

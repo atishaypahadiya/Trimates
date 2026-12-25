@@ -1041,3 +1041,59 @@ app.delete('/plants/:id', async (c) => {
   return c.body(null, 204)
 })
 export default app
+@@ shared tp
+{ "name": "account-api", "type": "module", "dependencies": { "hono": "^4.6.0", "hono-rate-limiter": "^0.4.0", "otplib": "^12.0.0", "@prisma/client": "^6.0.0" } }
+@@ app second-step-code-compared-in-a-loop | auth-rate-limit
+@@ file package.json = tp
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { PrismaClient } from '@prisma/client'
+import { hotp } from 'otplib'
+const app = new Hono()
+const db = new PrismaClient()
+async function good(secret: string, code: string, window = 2) {
+  let now = Date.now()
+  for (let i = 0; i < window; i++) {
+    const want = await hotp.generate(secret, Math.floor(now / 30_000))
+    if (code === want) return true
+    now -= 30_000
+  }
+  return false
+}
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/2fa/disable', async (c) => {
+  const { totpCode } = await c.req.json()
+  const user = await db.user.findUniqueOrThrow({ where: { id: c.get('jwtPayload').sub } })
+  let ok = false
+  if (totpCode) ok = await good(user.totpSecret, totpCode)
+  if (!ok) return c.json({ error: 'code' }, 400)
+  await db.user.update({ where: { id: user.id }, data: { totpSecret: null } })
+  return c.json({ ok: true })
+})
+export default app
+@@ app mail-once-by-a-client-kept-on-global | silent, costly-unlimited
+@@ file package.json
+{ "name": "bookings-api", "type": "module", "dependencies": { "hono": "^4.6.0", "@prisma/client": "^6.0.0", "resend": "^4.0.0" } }
+@@ file src/db.ts
+import { PrismaClient } from '@prisma/client'
+const kept = globalThis as unknown as { db?: PrismaClient }
+export const db = kept.db ?? new PrismaClient()
+if (process.env.NODE_ENV !== 'production') kept.db = db
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { Resend } from 'resend'
+import { db } from './db'
+const app = new Hono()
+const resend = new Resend(process.env.RESEND_API_KEY)
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/bookings/:id/confirm', async (c) => {
+  const row = await db.booking.findFirst({ where: { id: c.req.param('id'), ownerId: c.get('jwtPayload').sub } })
+  if (!row) return c.json({ error: 'none' }, 404)
+  const moved = await db.booking.updateMany({ where: { id: row.id, status: 'PENDING' }, data: { status: 'CONFIRMED' } })
+  if (moved.count === 0) return c.json({ error: 'state' }, 409)
+  await resend.emails.send({ from: 'a@example.com', to: row.email, subject: 'Confirmed', text: 'See you' })
+  return c.json({ ok: true })
+})
+export default app

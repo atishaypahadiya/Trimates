@@ -197,13 +197,26 @@ const forwards = (w) => w.k === 'x' && w.name === 'get' && isStr(w.args?.[0]) &&
 // A path that begins with a slash, however long the text before it: the
 // request's own, or one of its own with its first part replaced.
 const slashed = (v) => { const p = settled(v); return isStr(p) ? /^\//.test(p.v) : p.k === 'tpl' ? typeof p.parts[0] === 'string' && /^\//.test(p.parts[0]) : p.k === 'any' ? p.alts.every((a) => slashed(a.v)) : p.k === 'x' && (!!p.path || p.src?.in === 'url' && p.src.path[0] === 'pathname' || p.name === 'pathname' && !!p.recv?.url || /^replace(?:All)?$/.test(p.name ?? '') && !!p.recv && slashed(p.recv) && isStr(p.args?.[1]) && /^\//.test(p.args[1].v)); };
-function hostParts(parts, joined = false) {
+// /chain, cut off the path of a route on /chain/*: what is left starts with a
+// slash or is nothing. /chain/ would take the slash with it.
+const cutTo = (v, from) => {
+  const p = settled(v);
+  if (p.k === 'any') return p.alts.every((a) => cutTo(a.v, from));
+  const whole = p.recv && settled(p.recv);
+  if (p.k !== 'x' || !whole || !(whole.path || whole.src?.in === 'url' && whole.src.path[0] === 'pathname' || whole.name === 'pathname' && whole.recv?.url)) return false;
+  const [cut, to] = (p.args ?? []).map(settled);
+  const said = isStr(cut) ? cut.v : cut?.k === 're' ? cut.v.match(/^\^((?:\\\/|[\w-])+)$/)?.[1].replace(/\\/g, '') : null;
+  const begins = (text) => /^\/.*[^/]$/.test(text) && from.startsWith(`${text}/`);
+  if (p.name === 'replace') return !!said && isStr(to) && to.v === '' && begins(said);
+  return /^(?:slice|substring)$/.test(p.name ?? '') && cut?.k === 'c' && typeof cut.v === 'number' && !to && begins(from.slice(0, cut.v));
+};
+function hostParts(parts, joined = false, from = '-') {
   const out = [];
   let seen = '';
   for (const p of parts) {
     if (p === '') continue;
     // `${base}/${id}`, base being '' where it is not set: then it is no address.
-    if (typeof p !== 'string') { if (/^(?:[a-z][a-z0-9+.-]*:\/\/[^/?#\\\0]+|\0)$/i.test(seen) && slashed(p) || seen === '\0/' && !find(out[0], sent, settledOn)) break; out.push(p); seen += '\0'; continue; }
+    if (typeof p !== 'string') { if (/^(?:[a-z][a-z0-9+.-]*:\/\/[^/?#\\\0]+|\0)$/i.test(seen) && (slashed(p) || cutTo(p, from)) || seen === '\0/' && !find(out[0], sent, settledOn)) break; out.push(p); seen += '\0'; continue; }
     seen += p;
     if (/^(?:[a-z\0][a-z0-9+.\0-]*:)?\/\/[^/?#\\]+[/?#\\]/i.test(seen) || (!/^\0/.test(seen) && !/^[a-z][a-z0-9+.-]*:/i.test(seen)) && !(joined && /^\/\0?$/.test(seen)) || /^\0(?:\/(?!\/).|[?#])/.test(seen)) break;
   }
@@ -232,7 +245,7 @@ function leads(to, set, from) {
     if (joined && at.args[0].src?.in === 'url' && at.args[0].src.path[0] === 'pathname' && /^\/?(?:[:*{]|$)/.test(from)) return { v: at.args[0], slug: false };
     if (joined) { const free = alts(at.args[0]).filter(({ v: a }) => !(a.k === 'tpl' && typeof a.parts[0] === 'string' && /^\/[^/\\]/.test(a.parts[0]) || isStr(a))); at = !free.length ? at.args[1] : free.length === 1 ? free[0].v : any(free); }
     else if (at.url && at.args?.length === 1) { const inner = destination(at.args[0]); if (inner) return inner; continue; }
-    for (const part of at.k === 'tpl' ? hostParts(at.parts, joined) : [at]) {
+    for (const part of at.k === 'tpl' ? hostParts(at.parts, joined, from) : [at]) {
       const got = find(part, sent, settledOn);
       if (got && !(got.src.in === 'url' && at.k !== 'tpl')) return { v: got, slug, url: part === at && got === at, whole: at.k === 'tpl' && typeof before(at, part) === 'string' && /:\/\/$/.test(before(at, part)), after: at.k === 'tpl' && typeof before(at, part) === 'string' && /^[a-z][a-z0-9+.-]*:\/\/[^/]+$/i.test(before(at, part)), path: part.name === 'pathname' && at.k === 'tpl' && at.parts[0] !== part };
       const next = find(part, forwards);
@@ -323,6 +336,20 @@ const aboutOf = (v) => (w) => w === v || !!w.src && !!v.src && w.src.in === v.sr
 const onlyPath = ({ v, after }, facts) => !!after && [...facts].some((f) => f.t && !!f.v && alts(f.v).some(({ v: q }) => q.k !== 'c') && alts(f.v).every(({ v: q }) => (q.k === 'c' ? !!q.v : q.name === 'startsWith' && !!q.recv && given(q.recv, aboutOf(v)) && isStr(q.args?.[0]) && /^\//.test(q.args[0].v))));
 // addresses.length > 0: that there are any says nothing of which.
 const asksIfAny = (f) => (f.eq ?? f.v?.deps ?? []).some((q) => !!q && alts(q).some((a) => a.v.name === 'length')) && (f.eq ?? f.v.deps).some((q) => q?.k === 'c');
+// One host of each kind that is not to be reached, as new URL() writes it.
+const INSIDE = ['localhost', '127.0.0.1', '10.0.0.1', '172.16.0.1', '192.168.0.1', '169.254.169.254', '[::1]', '[fd00:ec2::254]'];
+// Whether this refusal is one of such a host. A list of what is let through is
+// not one: endsWith('example.com') lets evilexample.com by.
+function turnsDown(f, near, host) {
+  if (f.t) return false;
+  const onHost = (q) => !!q && q.k === 'x' && namesHost(q) && near(q) && !cutOff(q);
+  if (f.eq) { const said = f.eq.find(isStr); return !!said && f.eq.some((q) => onHost(q) && !PARTLY.test(q.name ?? '')) && host === said.v; }
+  const { v } = f;
+  if (v?.k !== 'x') return false;
+  const [a] = v.args ?? [];
+  if (v.name === 'test' && v.re && onHost(a) && v.re.v.length < 200) { try { return new RegExp(v.re.v, (v.re.flags ?? '').replace(/[gy]/g, '')).test(host); } catch { return false; } }
+  return ['startsWith', 'endsWith', 'includes'].includes(v.name) && onHost(v.recv) && isStr(a) && host[v.name](a.v);
+}
 // Whether the host was held to a list, or its address looked at, on the way
 // to the request.
 // Off a platform that routes by host name, the Host header is the sender's.
@@ -345,6 +372,8 @@ function checkedHost({ v, slug, path, whole, url }, facts, trace, edge, at) {
     if (!(f.eq && f.eq.some(isStr)) && !asksIfAny(f)) for (const q of f.eq ?? (f.v ? [f.v] : [])) if (q.name !== 'family' && near(q) && find(q, asksAddress)) return true;
     if (!f.t) refused += ` ${(f.eq ?? [f.v?.re, ...(f.v?.args ?? [])]).map(text).join(' ')}`;
   }
+  // What is refused, when no address written in the host gets by.
+  if (INSIDE.every((host) => [...unfold(facts)].some((f) => turnsDown(f, near, host)))) return true;
   // A list of what is refused, when it names every kind of private address.
   if (PRIVATE.test(refused) && /169/.test(refused) && /127|localhost/.test(refused) && /(?:^|\D)(?:10|192|172)\D/.test(refused)) return true;
   // Its address looked at before the request is sent, and what was found

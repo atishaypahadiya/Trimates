@@ -338,15 +338,17 @@ const onlyPath = ({ v, after }, facts) => !!after && [...facts].some((f) => f.t 
 const asksIfAny = (f) => (f.eq ?? f.v?.deps ?? []).some((q) => !!q && alts(q).some((a) => a.v.name === 'length')) && (f.eq ?? f.v.deps).some((q) => q?.k === 'c');
 // One host of each kind that is not to be reached, as new URL() writes it.
 const INSIDE = ['localhost', '127.0.0.1', '10.0.0.1', '172.16.0.1', '192.168.0.1', '169.254.169.254', '[::1]', '[fd00:ec2::254]'];
-// Whether what is known where the request is sent could not be so of a host.
+// Whether this refusal is one of such a host. A list of what is let through is
+// not one: endsWith('example.com') lets evilexample.com by.
 function turnsDown(f, near, host) {
+  if (f.t) return false;
   const onHost = (q) => !!q && q.k === 'x' && namesHost(q) && near(q) && !cutOff(q);
-  if (f.eq) { const said = f.eq.find(isStr); return !!said && f.eq.some((q) => onHost(q) && !PARTLY.test(q.name ?? '')) && (host === said.v) !== f.t; }
+  if (f.eq) { const said = f.eq.find(isStr); return !!said && f.eq.some((q) => onHost(q) && !PARTLY.test(q.name ?? '')) && host === said.v; }
   const { v } = f;
   if (v?.k !== 'x') return false;
   const [a] = v.args ?? [];
-  if (v.name === 'test' && v.re && onHost(a) && v.re.v.length < 200) { try { return new RegExp(v.re.v, (v.re.flags ?? '').replace(/[gy]/g, '')).test(host) !== f.t; } catch { return false; } }
-  return ['startsWith', 'endsWith', 'includes'].includes(v.name) && onHost(v.recv) && isStr(a) && host[v.name](a.v) !== f.t;
+  if (v.name === 'test' && v.re && onHost(a) && v.re.v.length < 200) { try { return new RegExp(v.re.v, (v.re.flags ?? '').replace(/[gy]/g, '')).test(host); } catch { return false; } }
+  return ['startsWith', 'endsWith', 'includes'].includes(v.name) && onHost(v.recv) && isStr(a) && host[v.name](a.v);
 }
 // Whether the host was held to a list, or its address looked at, on the way
 // to the request.

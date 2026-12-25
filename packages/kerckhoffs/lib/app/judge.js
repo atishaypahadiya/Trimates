@@ -1256,6 +1256,14 @@ const asking = new WeakMap();
 const asksOf = (list) => { if (!asking.has(list)) asking.set(list, [...list].filter((q) => !CONFIG(q)).map((q) => q.key)); return asking.get(list); };
 export function limitedAt(trace, facts, before = Infinity, what = null) {
   const r = limitedBy(trace, facts, before, what);
+  if (!r.ok && !r.maybe && trace.events[before]) {
+    // if (!env.LIMITER) return next(): the way of a deployment that was not
+    // given its limiter. What counts is the way of one that was.
+    const off = [...facts].find((f) => f.v && !f.t && f.v.recv?.env && limiterCalls(trace).some((c) => c.v.recv && settled(c.v.recv) === settled(f.v)));
+    const at = trace.events[before];
+    const i = off ? byPlace(trace).get(`${at.type} ${at.file}:${at.line}`).find((n) => !trace.events[n].facts.has(off.key)) ?? -1 : -1;
+    if (i >= 0) return limitedAt(trace, trace.events[i].facts, i, what);
+  }
   const m = r.ok && [...facts].find((f) => f.is === 'maybe' && f.path);
   const at = m && trace.events[before];
   if (!at) return r;

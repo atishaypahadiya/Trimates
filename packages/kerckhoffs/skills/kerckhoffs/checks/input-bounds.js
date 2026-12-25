@@ -16,6 +16,8 @@
 // and the rule asks for both. A database check constraint is a second
 // line, not the server-side check the rule asks for.
 
+import { readFileSync } from 'node:fs';
+import { join, posix } from 'node:path';
 import { notReadFindings } from '../lib/route-frameworks.js';
 import { jsFiles, readJs, routesIn } from '../lib/routes.js';
 import { closing, parts, isName, isPunct, flat } from '../lib/js.js';
@@ -115,6 +117,77 @@ function schemaFields(tokens) {
   return out;
 }
 
+const READS = /pars|decode|encode|valid|assert|^(?:is|check|cast|run)$/i;
+// Whether nothing in the project hands a request to the schema declared above
+// token `at`: only its type is taken, an answer is described with it, or a
+// schema of which the same holds is made of it. Anything not known for one of
+// these is a use.
+function onlyDescribes(root, file, tokens, at, met = new Set()) {
+  const name = heldIn(tokens, at)?.name;
+  if (!name) return false;
+  if (met.has(name)) return true;
+  met.add(name);
+  const places = new Set([...file.replace(/\.\w+$/, '').split('/'), 'index', '.', '..', '']);
+  for (const other of jsFiles(root)) {
+    let read = null;
+    try { read = readJs(root, other, []); } catch {}
+    // One that is too odd to read may still be seen not to name it.
+    if (!read) { let raw; try { raw = readFileSync(join(root, other), 'utf8'); } catch { return false; } if (raw.includes(name) || /\*\s*as\b/.test(raw)) return false; continue; }
+    const { text, tokens: ts } = read;
+    // import * as all from './types': gone through by its keys, it may be used
+    // without its name.
+    for (const [, how, as, spec] of text.matchAll(/(\bimport|\bexport)\s*\*\s*as\s+(\w+)\s+from\s*['"]([^'"]*)['"]/g)) if (places.has(spec.split('/').at(-1).replace(/\.\w+$/, '')) && (how === 'export' || ts.some((t, i) => isName(t, as) && !isPunct(ts[i + 1], '.') && !isName(ts[i - 1], 'as')))) return false;
+    if (!text.includes(name)) continue;
+    for (let i = 0; i < ts.length; i++) {
+      if (!isName(ts[i], name) || isName(ts[i - 1], 'typeof')) continue;
+      if (isName(ts[i - 1], 'const') && isPunct(ts[i + 1], '=')) continue;
+      if (listed(ts, i)) { if (isName(ts[i + 1], 'as')) return false; continue; }
+      if (answered(ts, i)) continue;
+      const by = heldIn(ts, i);
+      if (!by || !(isName(ts[by.from], 'z') || by.from === i) || ts.slice(by.from, by.to).some((t, n) => t.type === 'name' && isPunct(ts[by.from + n + 1], '(') && (READS.test(t.value) || !isPunct(ts[by.from + n - 1], '.')))) return false;
+      if (!onlyDescribes(root, other, ts, i, met)) return false;
+    }
+  }
+  return true;
+}
+// const orderSchema = z.object({ ... }), at the top of its file, around index i.
+function heldIn(tokens, i) {
+  let from = i;
+  for (let deep = 0; from > 0; from--) {
+    const t = tokens[from];
+    if (isPunct(t, ')') || isPunct(t, '}') || isPunct(t, ']')) deep++;
+    else if (isPunct(t, '(') || isPunct(t, '{') || isPunct(t, '[')) deep--;
+    else if (deep <= 0 && t.type === 'name' && ['const', 'let', 'var', 'return', 'function', 'class'].includes(t.value)) break;
+  }
+  if (!isName(tokens[from], 'const') || tokens[from + 1]?.type !== 'name' || !isPunct(tokens[from + 2], '=')) return null;
+  let to = from + 3;
+  for (; to < tokens.length; to++) {
+    if (isPunct(tokens[to], '(') || isPunct(tokens[to], '{') || isPunct(tokens[to], '[')) { const c = closing(tokens, to); if (c < 0) return null; to = c; continue; }
+    if (isPunct(tokens[to], ';') || isPunct(tokens[to], ',') || to > from + 3 && tokens[to].type === 'name' && !isPunct(tokens[to - 1], '.')) break;
+  }
+  return to > i ? { name: tokens[from + 1].value, from: from + 3, to } : null;
+}
+// import { orderSchema } from, export { orderSchema }
+function listed(tokens, i) {
+  let k = i;
+  while (k > 0 && (tokens[k].type === 'name' && !['import', 'export'].includes(tokens[k].value) || isPunct(tokens[k], ','))) k--;
+  return isPunct(tokens[k], '{') && (isName(tokens[k - 1], 'import') || isName(tokens[k - 1], 'export') || isName(tokens[k - 1], 'type'));
+}
+// response: { 200: z.array(orderSchema) }
+function answered(tokens, i) {
+  for (let k = i, deep = 0; k > 0; k--) {
+    const t = tokens[k];
+    if (isPunct(t, ')') || isPunct(t, '}') || isPunct(t, ']')) { deep++; continue; }
+    const opens = isPunct(t, '(') || isPunct(t, '{') || isPunct(t, '[');
+    if (opens && deep) { deep--; continue; }
+    if (deep || !opens && k !== i) continue;
+    let b = k - 1;
+    while (tokens[b]?.type === 'name' || isPunct(tokens[b], '.')) b--;
+    if (isPunct(tokens[b], ':') && ['response', 'responses'].includes(tokens[b - 1]?.value)) return true;
+  }
+  return false;
+}
+
 // The first if before index `before` whose condition reads the value v
 // (its local name, or req.body.<field>): a token, or null.
 function partialCheck(tokens, from, before, v, req) {
@@ -160,6 +233,8 @@ function endsOf(v, facts, raw = false) {
     // new Decimal(price).gt(MAX)
     const how = f?.call && f.args?.length === 1 && BIG[f.name];
     if (how && [f.recv, ...f.recv?.args ?? []].some((q) => q && same(settled(q))) && !find(f.args[0], (w) => ['body', 'query'].includes(w.src?.in) && !w.verified, opaque)) got[(how === 'less') === t ? 'upper' : 'lower'] = true;
+    // dec(amount).isPositive()
+    if (f?.call && !f.args?.length && [f.recv, ...f.recv?.args ?? []].some((q) => q && same(settled(q))) && (f.name === 'isPositive' && t || /^isNeg(?:ative)?$/.test(f.name) && !t)) got.lower = true;
     if (t && (f?.name === 'inRange' || /^lodash[./-](?:es\/)?inRange$/i.test(f?.ext?.spec ?? '')) && f.args?.length === 3 && same(f.args[0]) && !f.args.slice(1).some((q) => find(q, (w) => ['body', 'query'].includes(w.src?.in) && !w.verified, opaque))) got.lower = got.upper = true;
     if (t && ['includes', 'has'].includes(f?.name) && f.args?.some(same)) got.lower = got.upper = true;
     // A few digits and nothing else: no sign, and no more than they hold.
@@ -267,9 +342,12 @@ function madeOften(trace, e) {
   });
 }
 
+// chat.completions.create({ messages }): what is read there is text.
+const asksModel = (v) => v.name === 'create' && ['completions', 'messages', 'responses', 'embeddings'].includes(v.recv?.name ?? v.recv?.prop);
+
 function judge(r, unknown, schemas) {
   for (const { e, op } of operations(r.trace)) {
-    const pays = !op && /^(?:create|update|charge|capture)$/.test(e.v.name ?? '');
+    const pays = !op && /^(?:create|update|charge|capture)$/.test(e.v.name ?? '') && !asksModel(e.v);
     if (!op?.write && !pays) continue;
     const loose = [...(op ? op.rows : e.v.args ?? []).flatMap((v) => looseIn(v, r.trace.pushed?.has(v) ? [...e.facts, ...r.trace.pushed.get(v)] : e.facts, unknown)), ...madeOften(r.trace, e)].filter((l) => !(l.v.src.valid && l.v.schema && schemas.has(l.field)));
     if (loose.length) return { e, loose };
@@ -313,12 +391,13 @@ export function run(root) {
     const { text, tokens } = read;
     for (const f of schemaFields(tokens)) {
       if (f.lower && f.upper) continue;
-      if (f.nested && apps(root).projects.has(projectOf(root, file) ?? '.')) continue;
+      if (f.nested && apps(root).used.length) continue;
       const use = schemaUse(root, file, tokens[f.at].line, f.name);
       if (['tested', 'unused', 'unread'].includes(use)) continue;
       // Held at both ends where it is used, by the handler or by a test of the
       // whole body.
       if (use === 'read') { written ??= survey(root); if (written.seen.has(f.name) && !written.loose.has(f.name) && !written.loose.has(null)) continue; }
+      if (apps(root).used.length && onlyDescribes(root, file, tokens, f.at)) continue;
       schemas.add(f.name);
       const t = tokens[f.at];
       const missing = !f.lower && !f.upper ? 'no lower or upper bound' : !f.lower ? 'no lower bound' : 'no upper bound';

@@ -1089,6 +1089,9 @@ checks, judged per project (the directory holding package.json):
   costly-unlimited       LIM-04  a route that sends email or SMS, or
                                  calls a paid AI API, with no limiter
                                  (authentication and admin routes aside)
+                                 and, on Hono and Fastify, one that
+                                 runs a model on the project's own server
+                                 for a caller who is not signed in
 A route handler calling a managed auth service (Supabase auth's
 signInWithPassword, signUp, signInWithOtp, resetPasswordForEmail,
 verifyOtp) is limited by that service: noted, not reported (LIM-01 asks

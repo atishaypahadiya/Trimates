@@ -161,7 +161,7 @@ export const otherRouter = (root, file) => { const dir = projectOf(root, file); 
 function spoken(found, file, line, field) {
   const name = new RegExp(`\\b${field.replace(/[^\w]/g, '\\$&')}\\b`);
   const from = posix.basename(file).replace(/\.\w+$/, '');
-  return [...found.ev.files.values()].some((m) => typeof m.text === 'string' && (m.file === file ? name.test(m.text.split('\n').filter((_, i) => i !== line - 1).join('\n')) : (m.text.includes(from) || from === 'index') && name.test(m.text)));
+  return [...found.ev.files.values()].some((m) => typeof m.text === 'string' && (m.file === file ? name.test(m.text.split('\n').filter((l, i) => i !== line - 1 && !/^\s*(?:\/\/|\*|\/\*)/.test(l)).join('\n')) : (m.text.includes(from) || from === 'index') && name.test(m.text)));
 }
 // The schemas of what the routes do anything with: of a field, or of all that
 // a value given on whole may hold.

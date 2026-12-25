@@ -6,6 +6,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join, posix } from 'node:path';
 import { projectOf } from '../refs.js';
+import { walk } from '../env.js';
 import { finding, fingerprint } from '../../core/finding.js';
 import { checked } from '../extension.js';
 import { describe } from '../isolate.js';
@@ -864,6 +865,18 @@ export const factsIn = (trace) => trace.every ??= [...new Set(trace.events.flatM
 const eachThrown = (e) => (e.type === 'throw' && e.v?.k === 'any' ? e.v.alts.map((a) => ({ ...e, v: a.v, facts: union(e.facts, a.facts) })) : [e]);
 export const refusals = (trace) => trace.refusals ??= trace.events.flatMap((e, i) => eachThrown(e).map((w) => ({ e: w, i: Math.min(i, (w.v?.seq ?? i + 1) - 0.5, (w.v?.flungAt ?? i + 1) - 0.5), status: REFUSES(w) }))).filter((r) => r.status >= 400 && !r.e.adrift);
 
+// Thrown where the project's own code catches it and answers: { lost } where
+// that code goes on instead, and at which event.
+const caughtThrows = (trace) => {
+  if (!trace.caughtThrows || trace.caughtThrows.of !== trace.raised?.length) {
+    const known = new Set(refusals(trace).map((r) => r.e.v));
+    const list = (trace.raised ?? []).filter((r) => !known.has(r.v)).map((r) => { const e = { type: 'throw', v: r.v, facts: r.facts, file: r.v.file, line: r.v.line }; return { e, i: r.index - 0.5, status: REFUSES(e), lost: r.lost }; });
+    trace.caughtThrows = { of: trace.raised?.length, list };
+  }
+  return trace.caughtThrows.list;
+};
+const stops = (r, before) => r.i < before && (r.lost === undefined || before < r.lost);
+
 // A form's own way of turning someone away: back to the page, with a word.
 const sentAway = (trace) => trace.events.map((e, i) => ({ e, i: Math.min(i, (e.v?.seq ?? i + 1) - 0.5) })).filter(({ e }) => e.type === 'respond' && e.v.type === 'redirect');
 // Tries written down as a list lock nobody out by themselves.
@@ -1125,7 +1138,12 @@ function counted(f, trace = null) {
       key = keptUnder(w, op);
       // since(now - DAY), asked of a table, is no key.
       if (key.some(op && !op.keyed && !/redis|valkey|keyv|vercel\/kv/i.test(specOf(w) ?? '') ? random : anew) || starved(w, trace, v, to.v) || op && caps(op)) { dead = true; return false; }
+      // wrong.length > 0, of what a binding read out of the request.
+      if (none && !op && / length\b/.test(names) && !names.split(' ').some((n) => COUNT.test(n))) { dead = true; return false; }
       if (none && op && !op.keyed && (!timed(op) || trace && !refusals(trace).some((r) => [...r.e.facts].some((q) => q.v === f.v && q.t !== f.t)))) return false;
+      // if (challenge.expiresAt < now), of a row that was taken out to be used
+      // once: when it ends, not how many there were.
+      if (op?.write && ORDER.test(f.v.op) && /(?:_at|At)$|expir/i.test(settled(v).name ?? '') && !whileLeft(op)) { dead = true; return false; }
       // How many rows a write that asks for no allowance changed.
       if (op?.write && CHANGED_ROWS.test(names.trim().split(' ')[0]) && !whileLeft(op)) { dead = true; return false; }
       // if (now - kept.at < HOUR) return kept.data: an answer kept, whoever asks.
@@ -1214,7 +1232,8 @@ const BUSY = /^(?:running|processing|in_?progress|pending|queued|started|working
 const atOnce = (v, trace) => { const w = find(v, (q) => !!q.call && !!dataOp(q), () => false); const op = w && dataOp(w); return !!op && !op.write && op.given.some((g) => !!find(g, (q) => isStr(q) && BUSY.test(q.v), () => false)) && operations(trace).some(({ op: o }) => o?.write && o.table === op.table && !/insert|create/i.test(o.verb) && o.rows.some((r) => !!find(r, (q) => isStr(q) && !BUSY.test(q.v), () => false))); };
 // errors.invalid('Too many attempts. Try again later.'): said in words, with
 // whatever status its error has.
-const saysTooMany = reaches((w) => isStr(w) && /\btoo many\b|\brate.?limit|\btry again (?:later|in\b)/i.test(w.v), (v) => !!v.call);
+const MANY = /\btoo many\b|\brate.?limit|\btry again (?:later|in\b)/i;
+const saysTooMany = reaches((w) => (isStr(w) ? MANY.test(w.v) : w.k === 'tpl' && w.parts.some((p) => typeof p === 'string' && MANY.test(p))), (v) => !!v.call && v.name !== 'String');
 const tooMany = (r) => r.status === 429 || !!r.e.v && [r.e.v, r.e.v.body, heldBy(r.e.v, 'message')].some((v) => v?.k && saysTooMany(v));
 // Whether requests are counted and refused before index i of the trace.
 // if (!success && !isMobileApp) return 429, where a header says which it is:
@@ -1237,6 +1256,14 @@ const asking = new WeakMap();
 const asksOf = (list) => { if (!asking.has(list)) asking.set(list, [...list].filter((q) => !CONFIG(q)).map((q) => q.key)); return asking.get(list); };
 export function limitedAt(trace, facts, before = Infinity, what = null) {
   const r = limitedBy(trace, facts, before, what);
+  if (!r.ok && !r.maybe && trace.events[before]) {
+    // if (!env.LIMITER) return next(): the way of a deployment that was not
+    // given its limiter. What counts is the way of one that was.
+    const off = [...facts].find((f) => f.v && !f.t && f.v.recv?.env && limiterCalls(trace).some((c) => c.v.recv && settled(c.v.recv) === settled(f.v)));
+    const at = trace.events[before];
+    const i = off ? byPlace(trace).get(`${at.type} ${at.file}:${at.line}`).find((n) => !trace.events[n].facts.has(off.key)) ?? -1 : -1;
+    if (i >= 0) return limitedAt(trace, trace.events[i].facts, i, what);
+  }
   const m = r.ok && [...facts].find((f) => f.is === 'maybe' && f.path);
   const at = m && trace.events[before];
   if (!at) return r;
@@ -1255,7 +1282,7 @@ function neverAdded(f, trace) {
 // route has thousands of them, and each of its events asks.
 const turning = new WeakMap();
 function turnsAway(trace) {
-  const all = refusals(trace);
+  const all = [...refusals(trace), ...caughtThrows(trace)];
   if (turning.get(trace)?.of === all.length) return turning.get(trace);
   const out = { of: all.length, soon: [], counts: [] };
   turning.set(trace, out);
@@ -1279,7 +1306,7 @@ function limitedBy(trace, facts, before, what) {
     if (c.throws && trace.then.some((t) => t.of === c.v && t.from <= before && before < t.to)) return { ok: true, key: c.key, name: c.name };
     if (c.throws && refusals(trace).some((r) => r.status === 429 && r.i < before && [...r.e.facts].some((f) => f.is === 'refused' && (f.by === c.v || f.ways?.some((w) => w.fact.by === c.v))))) return { ok: true, key: c.key, name: c.name };
     // Called only when it is configured, or refusing by throwing.
-    if (c.bucket && refusals(trace).some((r) => r.status === 429 && r.i > c.i && r.i < before) || c.throws && waited.has(c.v) && (!ignored.has(c.v) || refusals(trace).some((r) => r.status === 429 && r.i < before && madeIn(r, ignored.get(c.v)))) || c.v.missing || refusals(trace).some((r) => r.i < before && [...r.e.facts].some((f) => (f.v || f.eq) && askedOf(f)?.v === c.v) && !excused(r, c, facts))) return { ok: true, key: c.key, name: c.name };
+    if (c.bucket && refusals(trace).some((r) => r.status === 429 && r.i > c.i && r.i < before) || c.throws && waited.has(c.v) && (!ignored.has(c.v) || refusals(trace).some((r) => r.status === 429 && r.i < before && madeIn(r, ignored.get(c.v)))) || c.v.missing || [...refusals(trace), ...caughtThrows(trace)].some((r) => stops(r, before) && [...r.e.facts].some((f) => (f.v || f.eq) && askedOf(f)?.v === c.v) && !excused(r, c, facts))) return { ok: true, key: c.key, name: c.name };
   }
   let unique = null;
   // UPDATE ... WHERE credits > 0 that throws when no row is left, and a row a
@@ -1292,7 +1319,7 @@ function limitedBy(trace, facts, before, what) {
   // An account, or an address, that is locked after so many wrong tries.
   if (what === 'bad' && [...refusals(trace), ...sentAway(trace)].some((r) => r.i < before && [...r.e.facts].some((f) => !facts.has?.(f.key) && (f.is === 'lock' || sidesOf(f).some((v) => ofLock(v) && !neverLocked(v, trace) && !banned(v, trace))))) && (trace.events.some((e) => e.type === 'call' && !!e.v.recv && /(?:inc|add|record|register|count|bump)\w*(?:fail|attempt|tries)/i.test(e.v.name ?? '')) || operations(trace).some(({ op }) => op?.write && LOCKS.test(`${op.sql ?? ''} ${(op.columns ?? []).join(' ')} ${op.sql ? '' : op.given.map((g) => shape(g) ?? '').join(' ')} ${op.rows.flatMap((q) => (q.k === 'obj' ? [...q.props.keys()] : [])).join(' ')}`.replace(/\binsert\s+into\s+\S+/i, ''))))) return { ok: true, name: 'its own lock' };
   // Sent a while ago, and not again so soon.
-  for (const { r, f, k } of turnsAway(trace).soon) if (r.i < before && !facts.has?.(f.key)) return { ok: true, key: k.key, name: 'its own count' };
+  for (const { r, f, k } of turnsAway(trace).soon) if (stops(r, before) && !facts.has?.(f.key)) return { ok: true, key: k.key, name: 'its own count' };
   // if (!seen) { hits.set(ip, { n: 1 }); return next(); } if (seen.n >= 10)
   // return 429: the handler is reached from inside the middleware, before the
   // line that turns the next one away.
@@ -1301,7 +1328,7 @@ function limitedBy(trace, facts, before, what) {
   let lostCount = null;
   const halves = new Set();
   for (const { r, many, idle } of turnsAway(trace).counts) {
-    if (r.i >= before && !(inside && !r.e.own && r.status === 429)) continue;
+    if (r.lost !== undefined && !stops(r, before) || r.i >= before && !(inside && !r.e.own && r.status === 429)) continue;
     if (!many) {
       const q = uncounted ? null : idle.find(({ f }) => !facts.has?.(f.key));
       if (q) uncounted = `what adds to the count read at ${q.w.file ?? r.e.file}:${q.w.line ?? r.e.line} was not found on this route`;
@@ -1334,6 +1361,26 @@ function limitedBy(trace, facts, before, what) {
   return unique || uncounted || lostCount ? { maybe: unique ?? uncounted ?? lostCount } : { none: true };
 }
 
+const manifests = new Map();
+// The apps of a workspace that depend on one of its packages, at any distance:
+// those that nothing else depends on.
+function leaves(root, dir) {
+  if (!manifests.has(root)) manifests.set(root, walk(root, (name) => name === 'package.json').flatMap((f) => { try { const p = JSON.parse(readFileSync(join(root, f), 'utf8')); return [{ dir: posix.dirname(f), name: p.name, needs: Object.keys({ ...p.dependencies, ...p.devDependencies, ...p.peerDependencies }) }]; } catch { return []; } }));
+  const all = manifests.get(root);
+  const out = new Set();
+  const seen = new Set();
+  const up = (d) => {
+    if (seen.has(d)) return;
+    seen.add(d);
+    const name = all.find((p) => p.dir === d)?.name;
+    const by = name ? all.filter((p) => p.dir !== d && p.needs.includes(name)) : [];
+    if (!by.length && d !== dir) out.add(d);
+    for (const p of by) up(p.dir);
+  };
+  up(dir);
+  return [...out];
+}
+
 const platform = new Map();
 // Whether a project runs on Cloudflare, which sets cf-connecting-ip itself.
 export function onCloudflare(root, file) {
@@ -1343,7 +1390,10 @@ export function onCloudflare(root, file) {
     const CONFIGS = ['wrangler.toml', 'wrangler.json', 'wrangler.jsonc', 'alchemy.run.ts'];
     // One further up is this project's where its main is in here.
     const above = () => { for (let at = posix.dirname(dir); dir !== '.'; at = posix.dirname(at)) { for (const f of CONFIGS.slice(0, 3)) { try { const main = readFileSync(join(root, at, f), 'utf8').match(/["']?\bmain["']?\s*[=:]\s*["'](?:\.\/)?([^"']+)/)?.[1]; if (main && posix.join(at, main).startsWith(`${dir}/`)) return true; } catch { /* none there */ } } if (at === '.' || at === '/') return false; } return false; };
-    platform.set(key, CONFIGS.some((f) => existsSync(join(root, dir, f))) || above());
+    const here = (d) => CONFIGS.some((f) => existsSync(join(root, d, f)));
+    // A package of the workspace runs where the apps that take it in do.
+    const shippedBy = () => { const all = leaves(root, dir); return all.length > 0 && all.every(here); };
+    platform.set(key, here(dir) || above() || shippedBy());
   }
   return platform.get(key);
 }
@@ -1351,11 +1401,14 @@ export function onCloudflare(root, file) {
 // Headers a host other than Cloudflare writes over whatever the client sent.
 const HOSTS = [{ files: ['vercel.json'], sets: ['x-forwarded-for', 'x-vercel-forwarded-for', 'x-real-ip', 'x-vercel-ip-country'] }, { files: ['netlify.toml'], sets: ['x-nf-client-connection-ip'] }, { files: ['fly.toml'], sets: ['fly-client-ip'] }];
 // proxy_set_header X-Real-IP $remote_addr, in a config kept beside the app.
-const PROXY_FILES = ['nginx.conf', 'nginx/nginx.conf', 'nginx/default.conf', 'deploy/nginx.conf', 'docker/nginx.conf'];
+const PROXY_FILE = /^(?:caddyfile(?:\.\w+)?|[\w.-]+\.caddy|[\w.-]*nginx[\w.-]*|[\w.-]+\.conf(?:\.(?:template|tpl|j2))?)$/i;
+const SAMPLE = /(?:^|\/)(?:examples?|samples?|tests?|__tests__|e2e|fixtures?|docs?)\//i;
+const shipped = new Map();
+const proxyFiles = (root) => { if (!shipped.has(root)) shipped.set(root, walk(root, (name) => PROXY_FILE.test(name)).filter((f) => !SAMPLE.test(f))); return shipped.get(root); };
 const proxied = new Map();
 function setByProxy(root, dir, name) {
   const key = `${root}\0${dir}`;
-  if (!proxied.has(key)) proxied.set(key, [...new Set([dir, '.'])].flatMap((d) => PROXY_FILES.map((f) => join(root, d, f))).filter((f) => existsSync(f)).flatMap((f) => { try { return passes(readFileSync(f, 'utf8')); } catch { return []; } }));
+  if (!proxied.has(key)) proxied.set(key, proxyFiles(root).filter((f) => [dir, '.'].includes(projectOf(root, f) ?? '.')).flatMap((f) => { try { const text = readFileSync(join(root, f), 'utf8'); return /caddy/i.test(posix.basename(f)) ? relays(text) : passes(text); } catch { return []; } }));
   const ways = proxied.get(key);
   return ways.length > 0 && ways.every((headers) => headers.get(name) === '$remote_addr');
 }
@@ -1376,6 +1429,24 @@ function passes(text) {
   }
   while (open.length) close();
   return out;
+}
+// The same of a Caddyfile. Caddy writes X-Forwarded-For anew unless it is told
+// which proxies in front of it to believe.
+function relays(text) {
+  const bare = text.replace(/(^|\s)#.*$/gm, '$1');
+  const own = /\btrusted_proxies\b/.test(bare) ? [] : [['x-forwarded-for', '$remote_addr']];
+  return [...bare.matchAll(/^[ \t]*reverse_proxy\b[^\n]*/gm)].map((m) => {
+    const headers = new Map(own);
+    if (!/\{\s*$/.test(m[0])) return headers;
+    let depth = 1;
+    for (const line of bare.slice(m.index + m[0].length).split('\n')) {
+      if (/^\s*\}/.test(line) && !--depth) break;
+      if (/\{\s*$/.test(line)) depth++;
+      const [, name, value] = line.match(/^\s*header_up\s+[+-]?([\w-]+)\s*(.*?)\s*$/) ?? [];
+      if (name) headers.set(name.toLowerCase(), /^"?\{(?:remote_host|http\.request\.remote\.host)\}"?$/.test(value) && !/header_up\s+\+/.test(line) ? '$remote_addr' : value);
+    }
+    return headers;
+  });
 }
 export const setByHost = (root, file, name) => { const dir = projectOf(root, file) ?? '.'; return setByProxy(root, dir, name) || HOSTS.some((h) => h.sets.includes(name) && h.files.some((f) => existsSync(join(root, dir, f)))); };
 // Where a request gets in only by a host name the project owns.
