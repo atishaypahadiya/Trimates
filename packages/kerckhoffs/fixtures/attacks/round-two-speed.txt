@@ -743,3 +743,51 @@ app.delete('/admin/jobs', async (c) => {
   return c.json({ ok: true })
 })
 export default app
+@@ app path-as-sent-last-found | unauthenticated-write
+@@ file package.json
+{ "name": "admin-api", "type": "module", "dependencies": { "hono": "^4.6.0", "@prisma/client": "^6.0.0" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { PrismaClient } from '@prisma/client'
+const app = new Hono()
+const db = new PrismaClient()
+const signedIn = jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' })
+app.use(async (c, next) => (new URL(c.req.url).pathname.lastIndexOf('/admin') >= 0 ? signedIn(c, next) : next()))
+app.delete('/admin/jobs', async (c) => {
+  await db.job.deleteMany({ where: { done: true } })
+  return c.json({ ok: true })
+})
+export default app
+@@ app path-as-sent-matched | unauthenticated-write
+@@ file package.json
+{ "name": "admin-api", "type": "module", "dependencies": { "hono": "^4.6.0", "@prisma/client": "^6.0.0" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { PrismaClient } from '@prisma/client'
+const app = new Hono()
+const db = new PrismaClient()
+const signedIn = jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' })
+app.use(async (c, next) => (new URL(c.req.url).pathname.match(/^\/admin/) ? signedIn(c, next) : next()))
+app.delete('/admin/jobs', async (c) => {
+  await db.job.deleteMany({ where: { done: true } })
+  return c.json({ ok: true })
+})
+export default app
+@@ app path-as-sent-cut-and-then-decoded | unauthenticated-write
+@@ file package.json
+{ "name": "admin-api", "type": "module", "dependencies": { "hono": "^4.6.0", "@prisma/client": "^6.0.0" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { PrismaClient } from '@prisma/client'
+const app = new Hono()
+const db = new PrismaClient()
+const signedIn = jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' })
+app.use(async (c, next) => (decodeURIComponent(new URL(c.req.url).pathname.replace('/admin', '/staff')).startsWith('/staff') ? signedIn(c, next) : next()))
+app.delete('/admin/jobs', async (c) => {
+  await db.job.deleteMany({ where: { done: true } })
+  return c.json({ ok: true })
+})
+export default app
