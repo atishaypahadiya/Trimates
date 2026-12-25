@@ -451,3 +451,26 @@ app.put('/admin/chores', c => {
   return c.text('ok')
 })
 export default app
+@@ app speed-a-server-that-answers-through-its-own-callback | unauthenticated-write
+@@ file package.json
+{ "name": "rooms-api", "type": "module", "dependencies": { "hono": "^4.6.0", "@hono/node-server": "^1.13.0", "socket.io": "^4.8.0", "@prisma/client": "^6.0.0" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { serve } from '@hono/node-server'
+import { Server } from 'socket.io'
+import { PrismaClient } from '@prisma/client'
+const app = new Hono()
+const db = new PrismaClient()
+const server = serve({ fetch: app.fetch, port: 3000 })
+const io = new Server(server, { allowRequest: (request, callback) => callback(null, true) })
+app.post('/rooms/:id/close', async (c) => {
+  const room = io.sockets.adapter.rooms.get(c.req.header('authorization') ?? '')
+  if (!room) return c.json({ error: 'none' }, 404)
+  await db.room.delete({ where: { id: c.req.param('id') } })
+  return c.json({ ok: true })
+})
+app.delete('/messages/:id', async (c) => {
+  await db.message.delete({ where: { id: c.req.param('id') } })
+  return c.json({ ok: true })
+})
+export default app

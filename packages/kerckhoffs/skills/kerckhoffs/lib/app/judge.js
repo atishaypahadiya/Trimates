@@ -195,8 +195,10 @@ export function always(v) {
 // shape, unless it is held against something the request did not send.
 function ofText(w) {
   let v = w.recv;
-  while (v && !v.src) v = v.recv ?? (v.deps?.length === 1 ? v.deps[0] : null);
-  return !!v && !(w.args ?? []).some((a) => a.k !== 'c' && a.k !== 're' && a.k !== 'fn' && !fromRequest(a));
+  // What a library's callback gives back can be made of the library's object.
+  const been = new Set();
+  while (v && !v.src && !been.has(v)) { been.add(v); v = v.recv ?? (v.deps?.length === 1 ? v.deps[0] : null); }
+  return !!v?.src && !(w.args ?? []).some((a) => a.k !== 'c' && a.k !== 're' && a.k !== 'fn' && !fromRequest(a));
 }
 const ofCaller = seeks((w) => isGiven(w) || w.session || outside(w) && [...(w.args ?? []), w.recv].some(ownCredential), opens, true);
 export const isCaller = once((v) => proof(v) === 'yes' && !!ofCaller(v));
