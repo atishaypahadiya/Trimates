@@ -409,10 +409,25 @@ export function throwsOf(ev, mod, node, wraps = new Set(), named = NOTHING, foll
   };
   // Whose a text is: the caller's, the server's own (and there a setting, a
   // secret, a file, or what another service said), not known; a text written in the code is nobody's.
+  // Functions that call each other in many ways are gone through once, and past
+  // a bound what is left is not known.
+  const worked = new WeakMap();
+  let asked = 0;
+  let short = 0;
   const whose = (at, m, path, ctx, depth = 0) => {
     const n = bare(at);
     if (!n) return fixed();
-    if (depth > 10) return only('unknown');
+    if (depth > 10 || asked > 20000) { short++; return only('unknown'); }
+    if (!worked.has(ctx)) worked.set(ctx, new Map());
+    const had = worked.get(ctx).get(n);
+    if (had) return new Set(had);
+    asked++;
+    const before = short;
+    const said = whoseOf(n, m, path, ctx, depth);
+    if (short === before) worked.get(ctx).set(n, new Set(said));
+    return said;
+  };
+  const whoseOf = (n, m, path, ctx, depth) => {
     const next = (q) => whose(q, m, path, ctx, depth + 1);
     const all = (list) => new Set(list.flatMap((q) => (q ? [...next(q)] : [])));
     if (/Literal$/.test(n.type) && n.type !== 'TemplateLiteral' || isFn(n)) return fixed();
@@ -474,6 +489,7 @@ export function throwsOf(ev, mod, node, wraps = new Set(), named = NOTHING, foll
       if (f?.k === 'global') return /^(?:Date|Math)$/.test(f.name) ? fixed() : /^(?:Number|parseInt|parseFloat|BigInt)$/.test(f.name) ? (all(n.arguments).has('server') ? only('unknown') : fixed()) : TOTAL.test(f.name) || PARSES.test(f.name) ? all(n.arguments) : /^(?:fetch|process|require|Bun|Deno)$/.test(f.name) ? secret() : only('unknown');
       if (f?.k === 'x' && f.bound) return only('server');
       if (f?.k === 'x' && specOf(f)) { const spec = specOf(f); return /^(?:node:)?(?:fs(?:\/promises)?|os|child_process|process)$/.test(spec) ? secret() : madeOf(f, callee) ? only('unknown') : FRAMEWORK.test(spec) || SCHEMA.test(spec) || QUIET.test(spec) ? all(n.arguments) : only('server'); }
+      if (f?.k === 'fn' && calling.has(f.node)) short++;
       if (f?.k === 'fn' && f.node?.body && f.mod?.program && !calling.has(f.node)) {
         calling.add(f.node);
         try {
